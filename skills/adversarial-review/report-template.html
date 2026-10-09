@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}}</title>
+<style>
+:root {
+	--bg: #ffffff;
+	--fg: #1c1e21;
+	--muted: #5f6672;
+	--line: #d8dce2;
+	--panel: #f5f6f8;
+	--high: #b3261e;
+	--medium: #a15c00;
+	--low: #2b6cb0;
+}
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) {
+		--bg: #15171a;
+		--fg: #e6e8eb;
+		--muted: #9aa3ae;
+		--line: #2c3138;
+		--panel: #1d2024;
+		--high: #ff8a80;
+		--medium: #ffb454;
+		--low: #7fb4ff;
+	}
+}
+:root[data-theme="dark"] {
+	--bg: #15171a;
+	--fg: #e6e8eb;
+	--muted: #9aa3ae;
+	--line: #2c3138;
+	--panel: #1d2024;
+	--high: #ff8a80;
+	--medium: #ffb454;
+	--low: #7fb4ff;
+}
+* { box-sizing: border-box; }
+body {
+	margin: 0;
+	background: var(--bg);
+	color: var(--fg);
+	font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+main { max-width: 60rem; margin: 0 auto; padding: 1.5rem 16px 4rem; }
+h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+h2 { font-size: 1.05rem; margin: 2rem 0 .5rem; }
+.state { color: var(--muted); margin: 0 0 1rem; }
+dl.meta { display: grid; grid-template-columns: max-content 1fr; gap: .15rem 1rem; margin: 0; }
+dl.meta dt { color: var(--muted); }
+dl.meta dd { margin: 0; overflow-wrap: anywhere; }
+.counts { display: flex; flex-wrap: wrap; gap: .75rem; }
+.count { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: .5rem 1rem; min-width: 7rem; }
+.count b { display: block; font-size: 1.6rem; line-height: 1.2; }
+.count.high b { color: var(--high); }
+.count.medium b { color: var(--medium); }
+.count.low b { color: var(--low); }
+table { border-collapse: collapse; width: 100%; }
+td, th { text-align: left; padding: .3rem .6rem; border-bottom: 1px solid var(--line); }
+ul.checks { margin: 0; padding-left: 1.2rem; }
+ul.checks .covered { color: var(--muted); }
+details.finding { border: 1px solid var(--line); border-radius: 6px; margin: .5rem 0; background: var(--panel); }
+details.finding > summary { cursor: pointer; padding: .55rem .75rem; }
+details.finding .body { padding: 0 .75rem .75rem; }
+details.finding dt { color: var(--muted); margin-top: .5rem; }
+details.finding dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.badge { font-weight: 600; text-transform: uppercase; font-size: .75rem; margin-right: .4rem; }
+.sev-high .badge { color: var(--high); }
+.sev-medium .badge { color: var(--medium); }
+.sev-low .badge { color: var(--low); }
+.id { font-family: ui-monospace, Menlo, monospace; color: var(--muted); margin-right: .4rem; }
+.tags { display: block; color: var(--muted); font-size: .85rem; margin-top: .15rem; }
+.empty { color: var(--muted); }
+blockquote { margin: 0; padding: .5rem .75rem; border-left: 3px solid var(--line); background: var(--panel); white-space: pre-wrap; overflow-wrap: anywhere; }
+ul.checks details > summary { cursor: pointer; }
+ul.checks p.covered { margin: .35rem 0 .6rem 1rem; }
+ul.checks li { margin: .3rem 0; }
+ul.also { margin: 0; padding-left: 1.2rem; white-space: normal; }
+</style>
+</head>
+<body>
+<main>
+<h1>{{TITLE}}</h1>
+<p class="state">{{STATE}}</p>
+<dl class="meta">{{META}}</dl>
+{{GOAL}}
+
+<h2>Findings by severity</h2>
+<div class="counts">{{COUNTS}}</div>
+
+<h2>By dimension</h2>
+{{DIMENSIONS}}
+
+<h2>Findings</h2>
+{{FINDINGS}}
+{{DISCARDED}}
+
+<h2>Checks run</h2>
+{{CHECKS}}
+</main>
+</body>
+</html>

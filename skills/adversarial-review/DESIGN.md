@@ -1,0 +1,407 @@
+# /adversarial-review — design
+
+Status: draft for review. Nothing in this document is implemented.
+
+## 1. Purpose
+
+Green gates prove that what was checked still passes. They do not prove
+that the right things were checked. An adversarial review is a second
+reader with no stake in the implementation: it receives the change, the
+documents that govern it, and optionally a statement of the goal, and
+tries to show where the code and those disagree.
+
+The tool is self-contained. A person can run it on code they wrote
+themselves, with no orchestrating agent, no tracker, and no session
+history. Nothing in it assumes any of those exist.
+
+It is not a replacement for `/code-review`. That command looks for bugs in
+a diff. This one checks a change against what governs it, records findings
+that outlive the session, and tracks them to resolution.
+
+## 2. Invocation
+
+```
+/adversarial-review [deep] [--no-wovenspec] [--goal "<text>" | --goal-from <id>]
+/adversarial-review-resolve [<run-dir> | <report.html> | <findings.jsonl>]
+/adversarial-review-resolve --list | --list-resolved | --list-pending
+```
+
+| Argument | Effect |
+|---|---|
+| none | One reviewer agent, one pass. |
+| `deep` | A workflow: parallel reviewers, one per dimension, and an independent verifier per finding. Costs several times more. |
+| `--no-wovenspec` | Skip wovenspec detection and run the generic review. |
+| `--goal "<text>"` | The task statement (§5.1), passed through verbatim. |
+| `--goal-from <id>` | Take the statement from a tracker entry's description, verbatim. Only in a repository that has a tracker. |
+
+The two review axes are independent. Whether a goal is given decides what
+the review is *about* (§5.1); `deep` decides how much machinery runs.
+There is no `wovenspec` flag: the skill detects it (§3).
+
+Every question in §4 is skipped when an argument already answers it.
+
+## 3. Wovenspec detection
+
+The wovenspec variant runs only when both hold:
+
+1. `wovenspec.toml` exists at the repository root.
+2. The `wovenspec_*` MCP tools are connected in this session.
+
+If the file exists but the tools are absent, the skill says so in one line
+and runs the generic variant. It never falls silently into the weaker
+review, because a reader would take the report to be a spec-governed one.
+
+The report header names the variant that ran.
+
+## 4. Configuration questions
+
+Asked with `AskUserQuestion`, which allows four questions per call and two
+to four options per question. Deep mode uses all four.
+
+1. **Scope.** Options are built from the detected stack: the whole branch
+   against the default branch; uncommitted changes only; a unit chosen
+   from the changed ones (Cargo crate, Gradle or Maven module, package
+   directory, Python package). With more changed units than options, the
+   most-changed are listed and "Other" takes a path.
+2. **Goal.** "None (blind review)", or "Other" for the statement typed
+   in. Skipped when `--goal` or `--goal-from` is given.
+3. **Reviewer model.** Choices come from `config.toml` (§9), not from the
+   skill text, so a new model is a one-line edit. The Agent tool accepts
+   `sonnet`, `opus`, `haiku` and `fable`; `config.toml` maps a label to one
+   of those values and marks a default per mode.
+4. **Verifier model** (`deep` only). The verifier checks a finding against
+   the tree, which is cheaper than finding it, so its default is a tier
+   below the reviewer's.
+
+Defaults follow the tiering in the working-practice guide: the reviewer on
+the top tier, verifiers on the execution tier.
+
+The first version only reports. Fixing findings is the resolve skill's job
+(§7); there is no "after the review" question.
+
+### 4.1 Configuration layers
+
+Settings come from four layers, each overriding the one before it
+key by key (a layer that omits a key leaves the earlier value in place):
+
+1. `~/.claude/skills/adversarial-review/config.toml`: global defaults.
+2. `<repo>/.claude/adversarial-review.toml`: project defaults, which may be
+   committed so a team shares them.
+3. `<repo>/.claude/adversarial-review.local.toml`: personal overrides for
+   one clone, never committed.
+4. Command-line arguments.
+
+The project layers may set: the default scope; the default reviewer and
+verifier models; the `deep` dimension list, cap and verifier batching; the
+paths the review ignores (generated code, vendored code); extra governing
+documents the reviewer must read; and `no_wovenspec` for a repository that
+has `wovenspec.toml` but should not use it.
+
+A configured default is offered first in its question. `ask = false` skips
+the question and uses the default, so a project can make the command
+prompt-free.
+
+The files hold values from a fixed schema and nothing executable. An
+unknown key is reported and ignored, not guessed at. Because a project file
+arrives with the repository, it cannot hide cost: the agent count is
+stated before a `deep` run whatever the file says.
+
+The skill adds `adversarial-review.local.toml` to `.git/info/exclude`
+alongside the output directory (§6).
+
+## 5. The review
+
+### 5.1 Independence, and what a goal is
+
+The reviewer reads the whole tree, with the diff as its focus. A reviewer
+limited to the diff reviews like someone unfamiliar with the project: it
+finds surface problems and cannot find a defect that depends on how the
+rest of the code behaves.
+
+The brief names the command that produces the diff, the governing
+documents, the optional goal, and the output contract; the reviewer runs
+the command itself, so a large diff never passes through the coordinator.
+It never contains the implementer's reasoning,
+the conversation, or any claim that the change works. A reviewer told
+that the change works confirms it.
+
+The goal is the line between the two:
+
+- A **goal** states what must be true, as a requirement: "importing a file
+  with duplicate IDs must be rejected." It lets the reviewer test the
+  implied edge cases, which is where the deeper defects are.
+- A **claim** states what the implementer did or believes: "duplicate
+  handling now uses a set check and works." It is excluded.
+
+The goal is passed through verbatim. The skill never paraphrases or
+summarizes it, because a paraphrase carries the paraphraser's reasoning.
+
+**With a goal**, the review checks the change against the goal as well as
+the governing documents, and the report is marked *goal-checked*.
+
+**Without a goal**, the review is blind: a code-quality review of whatever
+the scope contains, against the governing documents if the repository
+has them. The report is marked *blind*. Because it needs no context, it
+suits code the person wrote directly.
+
+### 5.2 What the reviewer checks
+
+Generic variant: the diff against commit messages, any plan or design
+document the repository keeps, the repository's own `CLAUDE.md`, and the
+tests that changed alongside it. Dimensions: spec or plan drift, missing
+or weak tests, edge cases and error paths, public-interface changes, and
+concurrency or ordering where the code has any. A repository with no
+governing documents gets only the dimensions that need none, and the
+report says which were skipped.
+
+Wovenspec variant adds, through the MCP (never by grepping `specs/`):
+
+- `wovenspec_start_here` first, for the addressing line and freshness.
+- For each changed annotated item, `wovenspec_bridge_for_section` on its
+  claimed coordinate, and whether the spec text still describes what the
+  code now does.
+- `wovenspec_citation_check` on every coordinate the diff adds or edits.
+- Changed items with no claim, through `wovenspec_features_unclaimed`.
+- `wovenspec validate --working-tree` for the exact drift list.
+
+An empty bridge result is not a finding; the reviewer walks subsections
+before concluding anything, as the repository's `CLAUDE.md` requires.
+
+### 5.3 A clean review must show its work
+
+"No findings" from a reviewer that did not look is indistinguishable from
+"no findings" from one that did. The report lists every check run and what
+it covered even when the findings list is empty. Each check is appended to
+`checks.jsonl` as it is run, for the same reason findings are appended
+as they are confirmed.
+
+### 5.4 Finding record
+
+One JSON object per line in `findings.jsonl`, appended as each finding is
+confirmed, not at the end, so a reviewer that dies mid-run leaves a usable
+file.
+
+| Field | Meaning |
+|---|---|
+| `id` | Run-unique, stable. |
+| `severity` | `high`, `medium`, `low`. |
+| `dimension` | Which check produced it. |
+| `file`, `line` | Anchor. Line anchors rot, so the resolve skill re-verifies them (§7). |
+| `summary` | One sentence naming the defect. |
+| `failure_scenario` | One concrete case in two to four sentences: the input or state, the path through the code, the wrong result. |
+| `evidence` | Optional. What the reviewer ran or read to confirm it, and what it saw. |
+| `also_at` | Optional list of other places with the same defect, `file:line - note` each. |
+| `verdict` | `confirmed` or `plausible`. Set by a verifier in `deep`; in base mode the reviewer sets it and states what it checked against the tree. |
+| `status` | `open`, `fixed`, `invalid`, `deferred`. |
+| `resolution` | Free text, filled when status leaves `open`. |
+
+### 5.5 Modes
+
+**Base.** One agent, the §5.1 brief, findings appended as it goes.
+
+**Deep.** A `Workflow` run. One reviewer per dimension in parallel; each
+finding then goes to a verifier agent that tries to refute it against the
+current tree. Findings a verifier refutes are recorded with
+`status: invalid` and kept in the report under a collapsed section, so a
+reader can see what was discarded and why.
+
+`config.toml` sets the dimension cap and whether verifiers run one per
+finding (the default) or in batches of a stated size. The workflow size
+guideline in this setup is "under ten agents" and is not a hard limit; the
+run states its agent count before it starts.
+
+The workflow cannot write files, so it returns the verdicts and the
+coordinator applies them with `runs.py apply-verdicts`; no two agents ever
+rewrite `findings.jsonl`. Reviewers number findings per dimension (`D2-F1`)
+so their appends to the shared file cannot collide. A dimension whose
+reviewer did not return, and a finding no verifier answered, are named to
+the user as unreviewed or unchecked, never treated as clean.
+
+A verifier reports whether it located the code a finding cites. One that
+did not has checked nothing, so its answer is never applied: the finding
+is listed as unverified, not refuted. Agents may run in a directory other
+than the repository, so every agent is given the repository root and told to
+use absolute paths.
+
+Invoking `deep` is the opt-in the Workflow tool requires.
+
+## 6. Output
+
+```
+.adversarial-review/
+  current                    pointer to the active run's directory
+  <run-id>/
+    run.json                 run id, variant, review kind, mode, scope, base
+                             commit, reviewer model, goal source, goal
+                             (verbatim, empty when blind), state
+    findings.jsonl           §5.4
+    checks.jsonl             one {name, covered} per check run
+    report.html              static report
+```
+
+`<run-id>` is a UTC timestamp plus the short head commit.
+
+Severity counts are computed from `findings.jsonl` when the report is
+rendered, not stored, so a status change can never leave them stale.
+`report.html` is self-contained: inline CSS, no scripts from the network,
+light and dark themes. It shows the variant and whether the review was
+goal-checked or blind, the goal itself when there is one, severity counts, a
+per-dimension breakdown, each finding as an expandable block with its anchor,
+failure scenario, verdict and status, and last the checks-run list, where a
+long description collapses behind its first words. Findings come before
+checks: they are what the reader came for. It is written locally and never
+published.
+
+The skill adds `.adversarial-review/` to `.git/info/exclude`, which is
+local to the clone and leaves no tracked change to review.
+
+## 7. Resolution and cleanup
+
+Reports accumulate, so a report that is finished with has to be removable
+without anyone wondering whether something in it still mattered.
+
+### 7.1 Resolving
+
+`/adversarial-review-resolve` takes a run directory, a `report.html` path,
+or a `findings.jsonl` path, and resolves any of them to the run directory.
+It reads `findings.jsonl` and `run.json`, never the HTML, which is only a
+rendering. With no argument it takes the latest run with open findings, and
+asks when several qualify.
+
+1. Lists the open findings of the run.
+2. Re-verifies each against the current tree before acting on it, using
+   the base commit in `run.json`, since an anchor may have moved or the
+   code may have changed since.
+3. Walks the findings with the user: fix, mark `invalid` with a reason,
+   or `deferred`. A deferred finding that is out of scope for the current
+   work gets an offer to create a tracker entry, in repositories that use
+   one.
+4. Updates `status` and `resolution`, regenerates `report.html`.
+5. When no finding is `open`, offers to delete the run directory. Deleting
+   needs explicit approval, per the standing rule on deleting files.
+
+A run with any `open` finding is never offered for deletion.
+
+### 7.2 Listing
+
+A run is **pending** when at least one finding is `open`, and **resolved**
+when none is. A resolved run can still hold `deferred` findings, so the
+listing shows the deferred count beside the status.
+
+| Flag | Shows |
+|---|---|
+| `--list` | Every run on disk: id, age, status (`resolved` or `pending`), counts by finding status. |
+| `--list-pending` | Only runs with open findings. |
+| `--list-resolved` | Only runs with none, which are the ones ready to delete. |
+
+Giving a run to any of these lists its findings instead of its row.
+
+### 7.3 Retention
+
+Manual. Nothing is deleted on a timer, and nothing is deleted except a run
+the user approves for deletion through the resolve skill.
+
+## 8. Terminal pane (last deliverable)
+
+The skill works alone. The pane is a separate plugin that reads the files
+the skill already writes, so neither depends on the other being installed.
+
+What it shows while a run is active:
+
+- Status line: `review: 3H 5M 2L · running`, cleared when the run ends, with
+  a toast stating the final counts.
+- A pane, opened by the `/review-pane` command (so it seats at any terminal
+  width), drawn from `findings.jsonl` and `run.json`: severity counts, the
+  run's kind and state, and the finding list.
+- Selecting a finding (a button per row) shows its summary, anchor,
+  verdict, status, the code around the cited line (read from the working
+  tree, line numbers from the file, the cited line marked `▸`) and then the
+  failure scenario, with dividers between sections. From 90 columns
+  of body width the list and detail sit side by side; narrower, stacked.
+- Keys, shown in the pane as `n: next` and so on: `n`/`p` step through the
+  findings, `h`/`m`/`l` show only that severity (again to clear), `o` opens
+  the file at the line in an editor, `r` lists past runs (`0` is the latest,
+  `1`-`8` pin one).
+- The editor is `[pane].editor` from the local, project or global config
+  (first found), else Zed's CLI at `/Applications/Zed.app/Contents/MacOS/cli`,
+  else `idea`, else `code` on PATH. A bare `zed` on PATH is never used: it
+  may be OpenZFS's daemon. A finding's path is the reviewer's text, so it
+  must resolve inside the repository root or the pane neither reads nor
+  opens it.
+- Resolving findings from the pane is not built; it waits for the resolve
+  skill to be used.
+
+Mechanism, from the plugin API: `$.command.register` for the command, a
+`ui.render` hook on `Pane`, and a `$.clock.every` timer started at
+`session.start` that re-reads the files with `$.fs.read` every two seconds
+and updates atoms. The timer looks for `.adversarial-review/current` in the
+session's directory and each parent, so a session started in a
+subdirectory still finds it. Without that file the timer clears the status
+line and does nothing else, so the plugin is inert in other projects. A
+tick that fails (a file caught mid-write) is retried by the next. Parsing
+tolerates a half-written last line and refuses damage elsewhere, as the
+report renderer does; refuted (`invalid`) findings stay out of every count.
+
+The pure parsing and counting live in `hooks/summary.ts`, which the plugin's
+tests exercise; `hooks/register.tsx` holds the engine wiring.
+
+Not confirmed by tests, only by use in a live session:
+
+- Whether the timer keeps firing while a workflow is in flight.
+- How the pane draws and responds at different widths, and whether the
+  finding buttons behave as the API documents.
+
+Hot reloading asks the person once when the first file is written under
+the mods folder.
+
+## 9. Files
+
+```
+~/.claude/skills/adversarial-review/
+  SKILL.md                   arguments, detection, questions, orchestration
+  DESIGN.md                  this document
+  config.toml                global defaults (§4.1): model labels and per-mode
+                             defaults; deep: dimension cap, verifier batching
+<repo>/.claude/adversarial-review.toml         project defaults (optional)
+<repo>/.claude/adversarial-review.local.toml   personal overrides (optional)
+  reviewer-brief.md          the §5.1 brief, generic and wovenspec sections
+  report-template.html       §6
+  deep-review.workflow.js    the `deep` workflow (§5.5)
+  scripts/render_report.py   run directory -> report.html; `--self-test`
+  scripts/runs.py            list / locate / set / apply-verdicts; `--self-test`
+~/.claude/skills/adversarial-review-resolve/
+  SKILL.md
+~/.claude/dev-mods/<session>/adversarial-review-pane/   (then installed)
+  .claude-plugin/plugin.json
+  hooks/hooks.json
+  hooks/register.tsx        engine wiring: command, timer, pane
+  hooks/summary.ts          parsing and counting, tested
+  hooks/summary.test.ts
+  types/index.d.ts
+```
+
+## 10. Delivery order
+
+1. Base mode, generic variant, blind and goal-checked, report,
+   `findings.jsonl`.
+2. Wovenspec variant.
+3. `/adversarial-review-resolve` with the three listing flags.
+4. `deep`.
+5. Fixing findings from within the resolve skill. Not built: the resolve
+   skill records decisions and does not edit source.
+6. Pane plugin.
+
+Each stage is usable on its own. The first two give a reviewer that has not
+seen the implementer's reasoning; the third makes reports safe to
+accumulate.
+
+## 11. Open questions
+
+1. **Whether the committed project file is wanted.** Some repositories
+   gitignore their whole `.claude/` directory; there the project layer is
+   effectively personal and the `.local` file is redundant.
+2. **Tracker detection for `--goal-from`.** Only a `.beads/` directory is
+   recognized; other trackers are not.
+3. **Stage 5.** Whether fixing should exist at all, and if so whether it
+   belongs in the resolve skill or in a separate step.
+4. **Pane behaviors** listed in §8 that only a live session can confirm.

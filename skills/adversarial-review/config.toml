@@ -1,0 +1,77 @@
+# Global defaults for /adversarial-review.
+#
+# Layered, later layers overriding earlier ones key by key:
+#   1. this file
+#   2. <repo>/.claude/adversarial-review.toml        (project, may be committed)
+#   3. <repo>/.claude/adversarial-review.local.toml  (personal, never committed)
+#   4. command-line arguments
+# A key a layer omits keeps the earlier value. Unknown keys are reported
+# and ignored.
+
+# Model choices offered by the reviewer-model question. `agent_model` is the
+# value the Agent tool accepts (sonnet, opus, haiku, fable); `label` and
+# `note` are what the question shows. When a new model ships, edit here.
+[models.fable]
+agent_model = "fable"
+label = "Fable"
+note = "Top tier: judgement, design, adversarial review"
+
+[models.opus]
+agent_model = "opus"
+label = "Opus"
+note = "Execution tier: well-specified work, verification against the tree"
+
+[models.sonnet]
+agent_model = "sonnet"
+label = "Sonnet"
+note = "Search tier: cheap, shallower reviews"
+
+[models.haiku]
+agent_model = "haiku"
+label = "Haiku"
+note = "Search tier: mechanical checks only"
+
+[defaults]
+# false skips every question that has a configured default.
+ask = true
+# branch | uncommitted | unit
+scope = "branch"
+reviewer_model = "fable"
+# Read only by `deep`.
+verifier_model = "opus"
+
+[deep]
+# Read only by `deep`.
+max_dimensions = 5
+# Findings per verifier; 1 means one verifier per finding.
+verifier_batch = 1
+dimensions = [
+	"spec-or-plan-drift",
+	"test-gaps",
+	"edge-cases-and-errors",
+	"public-interface",
+	"concurrency-and-ordering",
+]
+
+# Focus text for a dimension the project names itself; the built-in
+# dimensions take theirs from reviewer-brief.md.
+# [deep.focus]
+# api-compat = "Changes that break callers of the public API."
+
+[ignore]
+# Repository-relative pathspecs the review leaves out (generated, vendored).
+paths = []
+
+[governing]
+# Extra documents the reviewer must read besides the ones it discovers.
+extra_documents = []
+
+[wovenspec]
+# true runs the generic review in a repository that has wovenspec.toml.
+no_wovenspec = false
+
+[pane]
+# Editor the terminal pane opens a finding in (its `o` key). Unset: Zed's
+# command-line tool if installed, else `idea`, else `code`. Put a personal
+# choice in .claude/adversarial-review.local.toml.
+# editor = "idea"

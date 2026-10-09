@@ -1,0 +1,5 @@
+{
+  "name": "adversarial-review-mods",
+  "owner": { "name": "Rich" },
+  "plugins": [{ "name": "adversarial-review-pane", "source": "./" }]
+}

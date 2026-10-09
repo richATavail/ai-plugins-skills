@@ -1,0 +1,102 @@
+---
+name: adversarial-review-resolve
+description: "Work through the findings of an /adversarial-review run: re-check each against the current code, record fixed, invalid or deferred, and delete the run once nothing is open. Also lists runs on disk. Usage: /adversarial-review-resolve [<run dir> | <report.html> | <findings.jsonl> | <run id>] or --list | --list-pending | --list-resolved"
+argument-hint: "[<run> | --list | --list-pending | --list-resolved]"
+disable-model-invocation: true
+---
+
+# /adversarial-review-resolve
+
+The design is in `~/.claude/skills/adversarial-review/DESIGN.md` §7. Runs
+are written by `/adversarial-review`. In this version the skill records
+decisions; it does not edit source. A finding is marked `fixed` after the
+user, or a session of theirs, has fixed it.
+
+The invoking message reads: $ARGUMENTS
+
+Scripts (call them, never edit `findings.jsonl` or `report.html` by hand):
+
+```bash
+RUNS="python3 ~/.claude/skills/adversarial-review/scripts/runs.py"
+```
+
+Run them from inside the repository. Add `--root <dir>` for another one.
+
+## 1. Listing
+
+`--list`, `--list-pending` or `--list-resolved` (alone): run
+`$RUNS list` with the matching flag and show the output as is. A run is
+**pending** while its reviewer is running or any finding is `open`, and
+**resolved** otherwise; a resolved run may still hold `deferred` findings,
+shown in its counts. A run marked `unreadable` has damaged or missing
+files: say which and stop; do not repair it.
+
+With a run named as well, show that run's findings instead (id, severity,
+status, `file:line`, summary) from its `findings.jsonl`.
+
+## 2. Choose the run
+
+- A path, report, findings file or id: `$RUNS locate <arg>` gives the run
+  directory.
+- No argument: `$RUNS list --pending`. One row: use it. Several: ask which.
+  None: say there is nothing pending and offer `--list-resolved`.
+
+Read `run.json` and `findings.jsonl` from the run directory, never the HTML.
+If `state` is `running`, say the reviewer may still be writing and stop.
+
+## 3. Re-verify before deciding
+
+A finding was true of the tree the review saw (`base_commit` and the code
+then). Anchors rot. For each `open` finding, read the code now:
+
+- Open `file` near `line`. If the code moved, find it by the symbol or text
+  the finding names.
+- Decide whether `failure_scenario` still follows from the code as it is
+  now: **still present**, **gone** (changed so the scenario no longer
+  holds; say what changed), or **cannot tell**.
+- Do not argue with the finding. If you disagree with it, say what you
+  checked and leave the verdict to the user.
+
+Show the results as one table: id, severity, summary, your verdict, and the
+evidence in a few words. Do not change any status yet.
+
+## 4. Decide with the user
+
+Ask, grouped by verdict so the user answers per group and not per finding
+(`AskUserQuestion`, at most four findings per call; if more, work in
+rounds). Options for each finding:
+
+- **Fixed**: the code now handles it. For a "gone" verdict this is the
+  expected answer. Record what changed as the resolution.
+- **Invalid**: the finding is wrong or intended. Ask for the reason; it is
+  the resolution.
+- **Deferred**: real, but not now. Ask for the reason.
+- **Leave open**.
+
+For each **deferred** finding, if the repository has a tracker (a `.beads/`
+directory, so `bd`), offer to create an entry and wait for the answer. The
+entry must stand alone: title, the failure scenario, the anchor, and where
+the report lives. Create nothing unasked.
+
+## 5. Record
+
+For each decision: `$RUNS set <run dir> <id> <status> --resolution "<text>"`.
+It rewrites `findings.jsonl` and regenerates `report.html`; it refuses a
+file with a damaged line, in which case show the error and stop.
+
+Afterwards run `$RUNS list` once and show the run's new status and counts.
+
+## 6. Delete
+
+Only when the run has **no `open` finding** (check the status the script
+printed, not your memory of it): ask whether to delete the run directory,
+naming it and its path, and listing its deferred findings if it has any.
+Delete on an explicit yes only:
+
+```bash
+rm -r "<run dir>"
+```
+
+If `.adversarial-review/current` names the deleted run, remove that file
+too. Never delete any other run, never delete a run with an open finding,
+and never offer deletion without having asked. Do not commit anything.

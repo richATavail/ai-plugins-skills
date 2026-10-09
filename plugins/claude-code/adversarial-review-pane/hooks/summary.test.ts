@@ -1,0 +1,140 @@
+import { expect, test } from 'claude-code/testing'
+
+import {
+  buildRun,
+  clip,
+  editorArgv,
+  excerpt,
+  filterFindings,
+  parseEditor,
+  resolveInside,
+  rule,
+  runIds,
+  statusText,
+  stepSelection,
+} from './summary'
+
+const RUN = JSON.stringify({ run_id: 'r1', state: 'running', review: 'blind', mode: 'base', variant: 'generic' })
+
+function line(id: string, severity: string, status = 'open'): string {
+  return JSON.stringify({ id, severity, status, summary: 's', failure_scenario: 'f', verdict: 'confirmed' })
+}
+
+test('refuted findings stay out of every count', () => {
+  // `invalid` means a verifier refuted it; counting it would overstate the review.
+  const view = buildRun(RUN, [line('F1', 'high'), line('F2', 'high', 'invalid'), line('F3', 'low')].join('\n'))
+  expect(view.counts).toEqual({ high: 1, medium: 0, low: 1 })
+})
+
+test('a cut-off last line is dropped and the rest survives', () => {
+  // A reviewer interrupted mid-write must not blank the pane.
+  const view = buildRun(RUN, line('F1', 'medium') + '\n{"id": "F2", "seve')
+  expect(view.findings).toHaveLength(1)
+})
+
+test('a damaged line anywhere else is an error', () => {
+  // Silently rendering around it would hide findings.
+  expect(() => buildRun(RUN, '{"id": "F1", "seve\n' + line('F2', 'low'))).toThrow()
+})
+
+test('findings are ordered most severe first', () => {
+  const view = buildRun(RUN, [line('F1', 'low'), line('F2', 'high')].join('\n'))
+  expect(view.findings[0]?.id).toBe('F2')
+})
+
+test('the status line names the counts and the state', () => {
+  const view = buildRun(RUN, [line('F1', 'high'), line('F2', 'low')].join('\n'))
+  expect(statusText(view)).toBe('review: 1H 0M 1L · running')
+})
+
+test('a clipped label never exceeds the pane width', () => {
+  // Labels wider than the pane body wrap and break the list into pieces.
+  expect(clip('abcdefghij', 6)).toBe('abcde…')
+  expect(clip('abc', 6)).toBe('abc')
+})
+
+const FINDINGS = buildRun(RUN, [line('F1', 'high'), line('F2', 'medium'), line('F3', 'low')].join('\n')).findings
+
+test('a severity filter keeps only that severity, and null keeps all', () => {
+  expect(filterFindings(FINDINGS, 'medium').map(f => f.id)).toEqual(['F2'])
+  expect(filterFindings(FINDINGS, null)).toHaveLength(3)
+})
+
+test('stepping stays at the ends and starts sensibly from nothing', () => {
+  expect(stepSelection(FINDINGS, 'F1', -1)).toBe('F1')
+  expect(stepSelection(FINDINGS, 'F3', 1)).toBe('F3')
+  expect(stepSelection(FINDINGS, 'F1', 1)).toBe('F2')
+  expect(stepSelection(FINDINGS, null, 1)).toBe('F1')
+  expect(stepSelection(FINDINGS, 'gone', -1)).toBe('F3')
+  expect(stepSelection([], null, 1)).toBe(null)
+})
+
+test('a finding path leads only to files inside the repository', () => {
+  // The path is model output: it must not read or open anything outside root.
+  expect(resolveInside('/r/repo', 'src/a.py')).toBe('/r/repo/src/a.py')
+  expect(resolveInside('/r/repo', './src//a.py')).toBe('/r/repo/src/a.py')
+  expect(resolveInside('/r/repo', '/r/repo/src/a.py')).toBe('/r/repo/src/a.py')
+  expect(resolveInside('/r/repo', 'src/../a.py')).toBe('/r/repo/a.py')
+  expect(resolveInside('/r/repo', '../etc/passwd')).toBe(null)
+  expect(resolveInside('/r/repo', 'src/../../etc/passwd')).toBe(null)
+  expect(resolveInside('/r/repo', '/etc/passwd')).toBe(null)
+  expect(resolveInside('/r/repo', '/r/repo-other/x')).toBe(null)
+  expect(resolveInside('/r/repo', '/r/repo')).toBe(null)
+  expect(resolveInside('/r/repo', '')).toBe(null)
+  expect(resolveInside('relative', 'a.py')).toBe(null)
+})
+
+test('each editor gets the form that opens a file at a line', () => {
+  const zed = '/Applications/Zed.app/Contents/MacOS/cli'
+  expect(editorArgv(zed, '/r/a.py', 42)).toEqual([zed, '/r/a.py:42'])
+  expect(editorArgv(zed, '/r/a.py', 0)).toEqual([zed, '/r/a.py'])
+  expect(editorArgv('idea', '/r/a.py', 42)).toEqual(['idea', '--line', '42', '/r/a.py'])
+  expect(editorArgv('code', '/r/a.py', 42)).toEqual(['code', '-g', '/r/a.py:42'])
+  expect(editorArgv('nvim', '/r/a.py', 42)).toEqual(['nvim', '/r/a.py'])
+})
+
+test('the editor setting is read from a config file, and odd values are refused', () => {
+  expect(parseEditor('[pane]\neditor = "idea"\n')).toBe('idea')
+  expect(parseEditor('# editor = "zed"\n')).toBe(null)
+  expect(parseEditor('editor = "x; rm -rf /"\n')).toBe(null)
+  expect(parseEditor('nothing here')).toBe(null)
+})
+
+test('an excerpt is centered on the line and clipped to the file', () => {
+  const text = Array.from({ length: 20 }, (_, i) => `l${i + 1}`).join('\n')
+  expect(excerpt(text, 10, 2)).toEqual({ before: 'l8\nl9', cited: 'l10', after: 'l11\nl12', startLine: 8 })
+  expect(excerpt(text, 1, 2)).toEqual({ before: '', cited: 'l1', after: 'l2\nl3', startLine: 1 })
+  expect(excerpt(text, 20, 2)).toEqual({ before: 'l18\nl19', cited: 'l20', after: '', startLine: 18 })
+  expect(excerpt(text, 0)).toBe(null)
+  expect(excerpt(text, 21)).toBe(null)
+})
+
+test('run ids are listed newest first and other names are ignored', () => {
+  const names = ['current', '20261008T164026Z-620db48', '20261009T010000Z-abc1234', 'notes.txt']
+  expect(runIds(names, 5)).toEqual(['20261009T010000Z-abc1234', '20261008T164026Z-620db48'])
+  expect(runIds(names, 1)).toHaveLength(1)
+})
+
+test('checks recorded so far are counted', () => {
+  const checks = '{"name":"a","covered":"x"}\n{"name":"b","covered":"y"}\n'
+  expect(buildRun(RUN, '', checks).checks).toBe(2)
+})
+
+test('a divider is at least one cell and as wide as asked', () => {
+  expect(rule(5)).toBe('─────')
+  expect(rule(0)).toBe('─')
+})
+
+test('evidence and other places are read when present and default to none', () => {
+  const rich = JSON.stringify({
+    id: 'F9', severity: 'low', status: 'open', summary: 's', failure_scenario: 'f', verdict: 'confirmed',
+    evidence: 'ran it', also_at: ['a.py:3 - same', 7, 'b.py:9 - too'],
+  })
+  const view = buildRun(RUN, rich)
+  expect(view.findings[0]?.evidence).toBe('ran it')
+  // A non-string entry is dropped rather than shown as junk.
+  expect(view.findings[0]?.alsoAt).toEqual(['a.py:3 - same', 'b.py:9 - too'])
+  const old = buildRun(RUN, line('F1', 'low'))
+  expect(old.findings[0]?.evidence).toBe('')
+  expect(old.findings[0]?.alsoAt).toEqual([])
+})

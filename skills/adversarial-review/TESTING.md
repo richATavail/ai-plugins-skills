@@ -1,0 +1,111 @@
+# Testing notes
+
+What was built, what was checked and how, what was not, and a checklist for
+a first real pass. Written after building stages 1 to 4 and part of 6; updated after the
+first round of user testing and the report changes that followed.
+
+## Built
+
+| Stage | What | Where |
+|---|---|---|
+| 1 | Base review, blind or goal-checked, report | `SKILL.md`, `reviewer-brief.md`, `config.toml`, `report-template.html`, `scripts/render_report.py` |
+| 2 | Wovenspec variant | the marked section at the end of `reviewer-brief.md`; detection in `SKILL.md` §2 |
+| 3 | Resolve skill and listing flags | `~/.claude/skills/adversarial-review-resolve/SKILL.md`, `scripts/runs.py` |
+| 4 | `deep` | `deep-review.workflow.js`, `SKILL.md` §6b |
+| 5 | Fixing findings | **not built**, by decision |
+| 6 | Pane plugin | `~/.claude/mods/adversarial-review-pane/` (installable folder marketplace) |
+
+## Checked
+
+- `render_report.py` and `runs.py`: ruff, strict pyright, and their own
+  `--self-test` (escaping of hostile finding text, half-written last line,
+  damaged middle line refused, missing file refused, pending/resolved/
+  unreadable status, every way of naming a run, verdict application
+  all-or-nothing).
+- **Base review** on a scratch repo with planted bugs (a default changed
+  against the README, an off-by-one in paging, a loosened guard, a swallowed
+  exception, an untested new function): the reviewer found all of them, with
+  failure scenarios and a checks list. Rendered, listed, and every finding
+  set to `fixed` through `runs.py`, after which the run listed as resolved.
+- **`deep`** on the same repo, two dimensions, Sonnet reviewers and Haiku
+  verifiers: 9 findings, 8 confirmed, 1 refuted on its merits. Verdicts
+  applied; the refuted finding became `invalid`.
+- **The pane**: `claude plugin validate` passes, its 6 tests pass, and
+  `tsc --noEmit` (TypeScript 5.6.3 via npx) is clean. The first `tsc` run
+  found a real bug: `/review-pane` passed an unawaited `$.session.cwd()`
+  promise to the poller. Fixed, along with the unexported `Engine` type
+  name and two unchecked index accesses.
+- **Report layout** (self-test only, not seen in a browser): findings
+  before checks, checks over 110 characters collapse, the goal appears in a
+  Goal block (omitted for a blind review), the base commit shows 12
+  characters, and an old `run.json` without `goal` still renders.
+
+## Found by your first real run
+
+- Agents launch in the background, so `SKILL.md` §6 no longer says to wait
+  in the same turn: it reports the start and continues on the completion
+  notification.
+- The goal prompt now offers "None (blind review)" and "Describe the goal
+  in the Other field"; text typed there is the goal, verbatim.
+- Pane labels overflowed. They are now clipped to the pane body width and
+  the selected finding carries a `▸` marker.
+- Report: long `covered` lines buried results, so the brief asks for one or
+  two sentences and the report collapses long ones.
+
+## A defect the testing found
+
+The first `deep` run refuted all 9 findings without examining any. Verifiers
+ran in the session's directory, not the repository, could not find the cited
+file, and "default to refuted when uncertain" turned that into a refutation.
+Fixed: every agent now gets the repository root, and a verifier must report
+whether it located the cited code; if not, the finding is `unverified`, never
+refuted. The re-run confirmed the fix. The same repo-root rule is in the base
+brief.
+
+## Not checked
+
+- **Slash commands.** `/adversarial-review` and `/adversarial-review-resolve`
+  are user-only, so I could not invoke them. The argument parsing, the
+  `AskUserQuestion` prompts, config layering, and the skill text as a whole
+  have been read but not run. The setup shell snippet was run in a scratch
+  repo. They may not appear in the slash menu until a new session.
+- **The wovenspec variant.** Written, not run: no review was done over a
+  wovenspec repo.
+- **`--goal-from`.** Never run. A goal typed under Other was exercised in
+  your run; the `--goal` flag and the tracker lookup were not.
+- **Real-model quality.** Reviews used Sonnet and Haiku to keep cost down.
+  Whether Fable finds more, and whether the brief holds up on a large diff,
+  is unknown.
+- **The resolve skill's conversation** (re-verification, the grouped
+  questions, the delete confirmation). Its scripts are tested; the skill
+  text is not.
+- **The pane after the width fix.** You saw it work before the
+  `bodyColumns` change. Not confirmed since: the clipped labels at several
+  widths, and that the status line clears. Installing from the folder
+  marketplace (`/plugin install adversarial-review-pane --marketplace
+  ~/.claude/mods/adversarial-review-pane`, then `/reload-plugins`) has not
+  been tried.
+- **The new report layout in a browser**, in particular the collapsed
+  checks and the Goal block in dark mode.
+
+## Sample output
+
+Scratch repo, safe to open and delete:
+`/private/tmp/claude-501/-Users-Rich-Development-RustProjects-wovenspec/516e7e03-cf53-45ea-8fde-9328631a595a/scratchpad/repo2/.adversarial-review/`
+(this location is temporary and may disappear).
+
+## Checklist for a first pass
+
+1. New session. Is `/adversarial-review` in the slash menu?
+2. Run it on a small branch with no arguments. Do the questions make sense,
+   and in a sensible order? Is the report readable in a browser?
+3. Run it with `--goal "<one sentence>"`. Does the report say goal-checked?
+4. Run it in a wovenspec repo. Which variant did it report?
+5. Run `deep` once on a small diff. Is the up-front cost line clear? Are the
+   discarded findings believable?
+6. `/adversarial-review-resolve --list`, then resolve one run and delete it.
+7. `/review-pane` during a run (restart first so 0.2.0 loads). Does the
+   status line appear and clear, do labels fit, and do the keys work: `n`/`p`,
+   `h`/`m`/`l`, `r` with `0`-`8`, and `o` opening Zed at the right line? Does
+   the side-by-side layout appear in your dock width, or only stacked?
+8. Anything in `DESIGN.md` §11 you want to decide.
