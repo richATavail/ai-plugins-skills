@@ -1,6 +1,6 @@
 {
   "name": "adversarial-review-pane",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "description": "Live severity counts and a findings pane for /adversarial-review runs, read from .adversarial-review/",
   "types": "./types/index.d.ts"
 }

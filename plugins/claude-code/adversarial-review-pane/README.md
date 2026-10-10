@@ -27,11 +27,30 @@ writes them. Give it the keyboard with ctrl+x then tab. The keys:
 | `n`, `p` | Next or previous finding |
 | `h`, `m`, `l` | Limit the list to high, medium or low severity (press again to clear) |
 | `o` | Open the selected finding's file and line in your editor |
-| `r` | Choose among recent runs |
+| `r` | Open the list of recent reviews (press again to close) |
 | `0` to `9` | Pick the latest run, or a numbered run from the chooser |
 
 The editor is Zed's command-line tool if installed, else `idea`, else `code`; the
 review skill's `[pane].editor` setting overrides that.
+
+## Finding a past, resolved or running review
+
+The pane shows one run at a time, the latest by default. Press `r` for the
+eight most recent, one row each:
+
+```
+1: Oct 9, 3:11 AM · 1 open · The goal of this review is to review the updat… ◂
+2: Oct 8, 9:00 PM · resolved · branch chore/linux-gate-fixes against main
+```
+
+A row gives when the run started (your local time), where it stands (`running`,
+`N open`, `deferred` or `resolved`) and what it was asked: its goal, else its
+scope. `◂` marks the one on screen. Press its number to open it, or `0` for the
+latest. The pane header says "Press r to switch" whenever more than one run exists.
+
+To list every run, including older ones, with the same states, use
+`/adversarial-review-resolve --list` (or `--list-pending`, `--list-resolved`).
+That is a command typed at the Claude Code prompt, not a pane key.
 
 ## Files
 

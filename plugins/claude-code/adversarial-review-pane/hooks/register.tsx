@@ -1,10 +1,12 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { FindingView, RunView, Severity } from '../types'
+import type { FindingView, RunChoice, RunView, Severity } from '../types'
 import {
   buildRun,
+  choiceLabel,
   clip,
+  describeRun,
   editorArgv,
   excerpt,
   filterFindings,
@@ -30,6 +32,7 @@ const filterAtom = atom({ plugin: 'adversarial-review-pane', key: 'filter' } as 
 const pickingAtom = atom({ plugin: 'adversarial-review-pane', key: 'picking' } as const, false)
 const pinnedAtom = atom({ plugin: 'adversarial-review-pane', key: 'pinned' } as const, null)
 const runsAtom = atom({ plugin: 'adversarial-review-pane', key: 'runs' } as const, [])
+const choicesAtom = atom({ plugin: 'adversarial-review-pane', key: 'choices' } as const, [])
 const excerptAtom = atom({ plugin: 'adversarial-review-pane', key: 'excerpt' } as const, null)
 
 // Zed's own command-line tool. A bare `zed` on PATH may be something else
@@ -56,6 +59,8 @@ type Files = {
   findingsText: string
   checksText: string
   runs: string[]
+  // Each listed run's run.json and findings.jsonl; read only while the chooser is open.
+  summaries: [string, string, string][]
 }
 
 async function readOptional($: EngineInterface, path: string): Promise<string> {
@@ -78,9 +83,16 @@ async function readRun($: EngineInterface, cwd: string, pinned: string | null): 
     )
     const runId = pinned ?? (await readOptional($, `${base}/current`)).trim()
     if (runId === '') return null
+    const summaries: [string, string, string][] = []
+    if (pickerOpen) {
+      for (const id of runs) {
+        summaries.push([id, await readOptional($, `${base}/${id}/run.json`), await readOptional($, `${base}/${id}/findings.jsonl`)])
+      }
+    }
     return {
       root,
       runs,
+      summaries,
       runText: await $.fs.read(`${base}/${runId}/run.json`),
       findingsText: await $.fs.read(`${base}/${runId}/findings.jsonl`),
       checksText: await readOptional($, `${base}/${runId}/checks.jsonl`),
@@ -93,6 +105,7 @@ let wasRunning = false
 let lastSeen = ''
 let lastCwd = ''
 let pinnedRun: string | null = null
+let pickerOpen = false
 let editorCache: string | null | undefined
 
 // Files may be mid-write or absent; a failed tick is retried by the next
@@ -106,11 +119,20 @@ async function poll($: EngineInterface, cwd: string): Promise<void> {
       return
     }
     const view = buildRun(files.runText, files.findingsText, files.checksText, files.root)
-    const snapshot = JSON.stringify([view, files.runs])
+    const choices = files.summaries.flatMap(([id, runText, findingsText]): RunChoice[] => {
+      try {
+        return [describeRun(id, runText, findingsText)]
+      } catch {
+        // A run still being written is listed by its id alone.
+        return [{ id, when: id, standing: '', text: '' }]
+      }
+    })
+    const snapshot = JSON.stringify([view, files.runs, choices])
     if (snapshot !== lastSeen) {
       lastSeen = snapshot
       await update($, runAtom, () => view)
       await update($, runsAtom, () => files.runs)
+      await update($, choicesAtom, () => choices)
     }
     if (view.state === 'running') {
       wasRunning = true
@@ -156,8 +178,22 @@ async function setFilter($: EngineInterface, root: string, view: RunView, picked
   await select($, root, filterFindings(view.findings, next)[0])
 }
 
+// The chooser's rows come from reading every listed run, so that happens only
+// while it is open.
+async function togglePicker($: EngineInterface) {
+  pickerOpen = !pickerOpen
+  lastSeen = ''
+  await update($, pickingAtom, () => pickerOpen)
+  await poll($, lastCwd)
+}
+
+function pickerLabel(choice: RunChoice | undefined, id: string, current: boolean, width: number): string {
+  return choice === undefined ? `${id}${current ? ' ◂' : ''}` : choiceLabel(choice, width, current)
+}
+
 async function switchRun($: EngineInterface, id: string | null) {
   pinnedRun = id
+  pickerOpen = false
   lastSeen = ''
   await update($, pinnedAtom, () => id)
   await update($, pickingAtom, () => false)
@@ -254,12 +290,14 @@ export const register: Register = on => {
     const filter = await read($, filterAtom)
     const picking = await read($, pickingAtom)
     const runs = await read($, runsAtom)
+    const choices = (await read($, choicesAtom)) as RunChoice[]
     const shownExcerpt = await read($, excerptAtom)
 
     if (view === null) {
       return (
         <Box>
           <Text dimColor>No adversarial-review run found in this repository.</Text>
+          <Text dimColor>Start one with /adversarial-review; /adversarial-review-resolve --list shows past runs.</Text>
         </Box>
       )
     }
@@ -278,6 +316,7 @@ export const register: Register = on => {
     const header = (
       <Box flexDirection="column">
         <Text bold>Run {view.runId}</Text>
+        {runs.length > 1 && <Text dimColor>Press r to switch to another review ({runs.length} recent).</Text>}
         <Text dimColor>
           {view.review} · {view.variant} · {view.mode} · {view.state} · {view.checks} checks
         </Text>
@@ -295,20 +334,21 @@ export const register: Register = on => {
         <Button plain hotkey="m" label={mark('medium', 'medium')} onPress={() => setFilter($, root, view, 'medium')} />
         <Button plain hotkey="l" label={mark('low', 'low')} onPress={() => setFilter($, root, view, 'low')} />
         <Button plain hotkey="o" label="open" onPress={() => openInEditor($, root, detail)} />
-        <Button plain hotkey="r" label="runs" onPress={() => update($, pickingAtom, p => !p)} />
+        <Button plain hotkey="r" label="runs" onPress={() => togglePicker($)} />
       </Box>
     )
 
     const picker = (
       <Box flexDirection="column">
-        <Text bold>Runs</Text>
+        <Text bold>Reviews</Text>
+        <Text dimColor>Press 0-9 to open one, r to close this list.</Text>
         <Button plain hotkey="0" label="latest" onPress={() => switchRun($, null)} />
         {runs.map((id, i) => (
           <Button
             plain
             key={id}
             hotkey={String(i + 1)}
-            label={`${id}${id === view.runId ? ' ◂' : ''}`}
+            label={pickerLabel(choices.find(c => c.id === id), id, id === view.runId, e.props.bodyColumns - 10)}
             onPress={() => switchRun($, id)}
           />
         ))}

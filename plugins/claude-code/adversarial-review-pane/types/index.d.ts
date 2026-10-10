@@ -28,6 +28,13 @@ export type RunView = {
   root: string
 }
 
+export type RunChoice = {
+  id: string
+  when: string
+  standing: string
+  text: string
+}
+
 export type Excerpt = {
   id: string
   path: string
@@ -49,6 +56,7 @@ declare module 'claude-code' {
       picking: boolean
       pinned: string | null
       runs: string[]
+      choices: RunChoice[]
       excerpt: Excerpt | null
     }
   }

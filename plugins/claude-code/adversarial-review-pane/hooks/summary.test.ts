@@ -2,7 +2,9 @@ import { expect, test } from 'claude-code/testing'
 
 import {
   buildRun,
+  choiceLabel,
   clip,
+  describeRun,
   editorArgv,
   excerpt,
   filterFindings,
@@ -10,6 +12,7 @@ import {
   resolveInside,
   rule,
   runIds,
+  runWhen,
   statusText,
   stepSelection,
 } from './summary'
@@ -137,4 +140,36 @@ test('evidence and other places are read when present and default to none', () =
   const old = buildRun(RUN, line('F1', 'low'))
   expect(old.findings[0]?.evidence).toBe('')
   expect(old.findings[0]?.alsoAt).toEqual([])
+})
+
+test('a run is dated from its id, and an id without a timestamp is left alone', () => {
+  expect(runWhen('20261009T031100Z-c2a99427')).toMatch(/^[A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} (AM|PM)$/)
+  expect(runWhen('scratch')).toBe('scratch')
+})
+
+test('a run is described by its goal, else its scope, else its kind', () => {
+  const id = '20261009T031100Z-c2a99427'
+  const none = ''
+  const goal = JSON.stringify({ state: 'complete', goal: 'Fix  the\ngate', scope: 'branch x', review: 'blind' })
+  expect(describeRun(id, goal, none).text).toBe('Fix the gate')
+  expect(describeRun(id, JSON.stringify({ state: 'complete', scope: 'branch x' }), none).text).toBe('branch x')
+  expect(describeRun(id, JSON.stringify({ state: 'complete', review: 'blind' }), none).text).toBe('blind')
+})
+
+test('where a run stands comes from its state and its findings', () => {
+  const id = '20261009T031100Z-c2a99427'
+  const done = JSON.stringify({ state: 'complete' })
+  expect(describeRun(id, JSON.stringify({ state: 'running' }), line('a', 'low')).standing).toBe('running')
+  expect(describeRun(id, done, `${line('a', 'low')}\n${line('b', 'high', 'fixed')}`).standing).toBe('1 open')
+  expect(describeRun(id, done, line('a', 'low', 'deferred')).standing).toBe('deferred')
+  expect(describeRun(id, done, `${line('a', 'low', 'fixed')}\n${line('b', 'low', 'invalid')}`).standing).toBe('resolved')
+})
+
+test('a chooser row fits its width, giving up the goal before the date and state', () => {
+  const run = { id: 'x', when: 'Oct 9, 3:11 AM', standing: '1 open', text: 'A long goal that goes on and on' }
+  for (const width of [12, 20, 30, 50, 90]) {
+    expect(choiceLabel(run, width, true).length <= width).toBe(true)
+  }
+  expect(choiceLabel(run, 90, false)).toBe('Oct 9, 3:11 AM · 1 open · A long goal that goes on and on')
+  expect(choiceLabel(run, 24, false)).toBe('Oct 9, 3:11 AM · 1 open')
 })

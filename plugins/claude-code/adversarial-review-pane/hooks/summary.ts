@@ -1,4 +1,4 @@
-import type { Counts, Excerpt, FindingView, RunView, Severity } from '../types'
+import type { Counts, Excerpt, FindingView, RunChoice, RunView, Severity } from '../types'
 
 const SEVERITIES: Severity[] = ['high', 'medium', 'low']
 
@@ -185,4 +185,43 @@ export function runIds(names: string[], limit: number): string[] {
     .sort()
     .reverse()
     .slice(0, limit)
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/**
+ * The local date and time a run started, e.g. `Oct 9, 3:11 AM`, read from the
+ * UTC timestamp its id starts with; the id itself when it has none.
+ */
+export function runWhen(id: string): string {
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-/.exec(id)
+  if (m === null) return id
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6])))
+  const hour = d.getHours()
+  const minute = String(d.getMinutes()).padStart(2, '0')
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}, ${hour % 12 === 0 ? 12 : hour % 12}:${minute} ${hour < 12 ? 'AM' : 'PM'}`
+}
+
+/**
+ * One line a person can tell a run by: when it started, where it stands, and
+ * what it was asked (its goal, else its scope, else the kind of review).
+ */
+export function describeRun(id: string, runText: string, findingsText: string): RunChoice {
+  const meta = JSON.parse(runText) as Record<string, unknown>
+  const live = parseLines(findingsText).filter(f => f.status !== 'invalid')
+  const open = live.filter(f => f.status === undefined || f.status === 'open').length
+  const deferred = live.filter(f => f.status === 'deferred').length
+  const state = str(meta.state, 'unknown')
+  const standing = state === 'running' ? 'running' : open > 0 ? `${open} open` : deferred > 0 ? 'deferred' : 'resolved'
+  const asked = [str(meta.goal), str(meta.scope), str(meta.review)].map(s => s.replace(/\s+/g, ' ').trim()).find(s => s !== '')
+  return { id, when: runWhen(id), standing, text: asked ?? '' }
+}
+
+/** A chooser row for `run`, cut to `width` cells with the goal or scope giving way first. */
+export function choiceLabel(run: RunChoice, width: number, current: boolean): string {
+  const mark = current ? ' ◂' : ''
+  const head = `${run.when} · ${run.standing}`
+  const room = width - head.length - mark.length - 3
+  const text = run.text === '' || room < 4 ? '' : ` · ${clip(run.text, room)}`
+  return clip(`${head}${text}${mark}`, width)
 }

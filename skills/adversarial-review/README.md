@@ -32,7 +32,8 @@ The review runs in the background. Each run is written to
 `.adversarial-review/<run id>/` in the repository (`findings.jsonl`,
 `checks.jsonl`, `run.json` and `report.html`); the folder is added to the
 repository's local git exclude. Reports are kept until you remove them.
-Findings are worked through with
+To see past or running reviews, press `r` in the pane (recent runs, by date,
+state and goal) or run `/adversarial-review-resolve --list`. Findings are worked through with
 [`/adversarial-review-resolve`](../adversarial-review-resolve/README.md), and
 shown live by the [`adversarial-review-pane`](../../plugins/claude-code/adversarial-review-pane/README.md)
 plugin.
