@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 # /adversarial-review-resolve
 
-The design is in `~/.claude/skills/adversarial-review/DESIGN.md` §7. Runs
+The design is in `${CLAUDE_SKILL_DIR}/../adversarial-review/DESIGN.md` §7. Runs
 are written by `/adversarial-review`. In this version the skill records
 decisions; it does not edit source. A finding is marked `fixed` after the
 user, or a session of theirs, has fixed it.
@@ -17,7 +17,7 @@ The invoking message reads: $ARGUMENTS
 Scripts (call them, never edit `findings.jsonl` or `report.html` by hand):
 
 ```bash
-RUNS="python3 ~/.claude/skills/adversarial-review/scripts/runs.py"
+RUNS="python3 ${CLAUDE_SKILL_DIR}/../adversarial-review/scripts/runs.py"
 ```
 
 Run them from inside the repository. Add `--root <dir>` for another one.

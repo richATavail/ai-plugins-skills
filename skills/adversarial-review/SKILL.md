@@ -183,7 +183,7 @@ It runs in the background and notifies on completion; do not poll. When it
 returns, write its `verdicts` array to `$RUN_DIR/verdicts.json` and apply it:
 
 ```bash
-python3 ~/.claude/skills/adversarial-review/scripts/runs.py \
+python3 ${CLAUDE_SKILL_DIR}/scripts/runs.py \
 	apply-verdicts "$RUN_DIR" "$RUN_DIR/verdicts.json"
 ```
 

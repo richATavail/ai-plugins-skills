@@ -10,10 +10,9 @@ for, by name or as a slash command.
 
 ## Installing
 
-Claude Code finds a user-level skill at `~/.claude/skills/<name>/`. These skills
-refer to their own scripts by that path
-(`~/.claude/skills/adversarial-review/scripts/...`), so each must be installed
-under its own name there. Link them from a checkout of this repository:
+Claude Code finds a user-level skill at `~/.claude/skills/<name>/`. The resolve
+skill calls the review skill's scripts as a sibling folder, so install both side
+by side. Link them from a checkout of this repository:
 
 ```bash
 ln -s "$(pwd)/skills/adversarial-review"         ~/.claude/skills/adversarial-review

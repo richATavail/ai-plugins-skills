@@ -10,7 +10,7 @@ first round of user testing and the report changes that followed.
 |---|---|---|
 | 1 | Base review, blind or goal-checked, report | `SKILL.md`, `reviewer-brief.md`, `config.toml`, `report-template.html`, `scripts/render_report.py` |
 | 2 | Wovenspec variant | the marked section at the end of `reviewer-brief.md`; detection in `SKILL.md` §2 |
-| 3 | Resolve skill and listing flags | `~/.claude/skills/adversarial-review-resolve/SKILL.md`, `scripts/runs.py` |
+| 3 | Resolve skill and listing flags | the resolve skill's `SKILL.md`, `scripts/runs.py` |
 | 4 | `deep` | `deep-review.workflow.js`, `SKILL.md` §6b |
 | 5 | Fixing findings | **not built**, by decision |
 | 6 | Pane plugin | `~/.claude/mods/adversarial-review-pane/` (installable folder marketplace) |
@@ -87,12 +87,6 @@ brief.
   been tried.
 - **The new report layout in a browser**, in particular the collapsed
   checks and the Goal block in dark mode.
-
-## Sample output
-
-Scratch repo, safe to open and delete:
-`/private/tmp/claude-501/-Users-Rich-Development-RustProjects-wovenspec/516e7e03-cf53-45ea-8fde-9328631a595a/scratchpad/repo2/.adversarial-review/`
-(this location is temporary and may disappear).
 
 ## Checklist for a first pass
 
