@@ -58,6 +58,11 @@ dimensions = [
 # [deep.focus]
 # api-compat = "Changes that break callers of the public API."
 
+[cleanup]
+# Pending runs older than this many days are named at the start of a review
+# as a reminder to finish them. Closed runs are always offered for deletion.
+stale_days = 14
+
 [ignore]
 # Repository-relative pathspecs the review leaves out (generated, vendored).
 paths = []

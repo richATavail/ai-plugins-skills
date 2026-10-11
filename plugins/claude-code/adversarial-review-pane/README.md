@@ -28,6 +28,7 @@ writes them. Give it the keyboard with ctrl+x then tab. The keys:
 | `h`, `m`, `l` | Limit the list to high, medium or low severity (press again to clear) |
 | `o` | Open the selected finding's file and line in your editor |
 | `r` | Open the list of recent reviews (press again to close) |
+| `x` | Delete the run on screen, when it is closed (asks first: `y` deletes, `x` cancels) |
 | `0` to `9` | Pick the latest run, or a numbered run from the chooser |
 
 The editor is Zed's command-line tool if installed, else `idea`, else `code`; the
@@ -47,6 +48,11 @@ A row gives when the run started (your local time), where it stands (`running`,
 `N open`, `deferred` or `resolved`) and what it was asked: its goal, else its
 scope. `◂` marks the one on screen. Press its number to open it, or `0` for the
 latest. The pane header says "Press r to switch" whenever more than one run exists.
+
+A run shows `closed` once `runs.py close` has marked it (see the review skill's
+README). Only a closed run can be deleted from the pane: `x` appears next to the
+keys then, asks you to confirm, and removes just that run's folder. The pane
+never closes a run itself.
 
 To list every run, including older ones, with the same states, use
 `/adversarial-review-resolve --list` (or `--list-pending`, `--list-resolved`).

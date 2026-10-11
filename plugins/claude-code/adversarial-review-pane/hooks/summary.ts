@@ -20,6 +20,10 @@ function parseLines(text: string): Record<string, unknown>[] {
   return out
 }
 
+function isRecord(value: unknown): boolean {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
 function str(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback
 }
@@ -65,6 +69,7 @@ export function buildRun(runText: string, findingsText: string, checksText = '',
   return {
     runId: str(meta.run_id),
     state: str(meta.state, 'unknown'),
+    closed: isRecord(meta.closed),
     review: str(meta.review),
     mode: str(meta.mode),
     variant: str(meta.variant),
@@ -212,7 +217,11 @@ export function describeRun(id: string, runText: string, findingsText: string): 
   const open = live.filter(f => f.status === undefined || f.status === 'open').length
   const deferred = live.filter(f => f.status === 'deferred').length
   const state = str(meta.state, 'unknown')
-  const standing = state === 'running' ? 'running' : open > 0 ? `${open} open` : deferred > 0 ? 'deferred' : 'resolved'
+  const standing = isRecord(meta.closed)
+    ? 'closed'
+    : state === 'running'
+      ? 'running'
+      : open > 0 ? `${open} open` : deferred > 0 ? 'deferred' : 'resolved'
   const asked = [str(meta.goal), str(meta.scope), str(meta.review)].map(s => s.replace(/\s+/g, ' ').trim()).find(s => s !== '')
   return { id, when: runWhen(id), standing, text: asked ?? '' }
 }
@@ -224,4 +233,17 @@ export function choiceLabel(run: RunChoice, width: number, current: boolean): st
   const room = width - head.length - mark.length - 3
   const text = run.text === '' || room < 4 ? '' : ` · ${clip(run.text, room)}`
   return clip(`${head}${text}${mark}`, width)
+}
+
+/**
+ * The folder of run `runId` under `root`, or null when either is not what it
+ * must be. Deleting is the one thing the pane does to the disk, and a run id
+ * is read from a directory listing, so the folder is built from a strict id
+ * and an absolute root, never from a path taken as given.
+ */
+export function runDirectory(root: string, runId: string): string | null {
+  if (!root.startsWith('/') || root.includes('\0')) return null
+  if (root.split('/').some(part => part === '.' || part === '..')) return null
+  if (!/^\d{8}T\d{6}Z-[A-Za-z0-9]+$/.test(runId)) return null
+  return `${root.replace(/\/+$/, '')}/.adversarial-review/${runId}`
 }

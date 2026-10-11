@@ -1,7 +1,7 @@
 ---
 name: adversarial-review-resolve
-description: "Work through the findings of an /adversarial-review run: re-check each against the current code, record fixed, invalid or deferred, and delete the run once nothing is open. Also lists runs on disk. Usage: /adversarial-review-resolve [<run dir> | <report.html> | <findings.jsonl> | <run id>] or --list | --list-pending | --list-resolved"
-argument-hint: "[<run> | --list | --list-pending | --list-resolved]"
+description: "Work through the findings of an /adversarial-review run: re-check each against the current code, record fixed, invalid or deferred, close the run once nothing is open, and delete a closed run. Also lists runs on disk. Usage: /adversarial-review-resolve [<run dir> | <report.html> | <findings.jsonl> | <run id>] or --list | --list-pending | --list-resolved | --list-closed"
+argument-hint: "[<run> | --list | --list-pending | --list-resolved | --list-closed]"
 disable-model-invocation: true
 ---
 
@@ -24,11 +24,12 @@ Run them from inside the repository. Add `--root <dir>` for another one.
 
 ## 1. Listing
 
-`--list`, `--list-pending` or `--list-resolved` (alone): run
-`$RUNS list` with the matching flag and show the output as is. A run is
-**pending** while its reviewer is running or any finding is `open`, and
-**resolved** otherwise; a resolved run may still hold `deferred` findings,
-shown in its counts. A run marked `unreadable` has damaged or missing
+`--list`, `--list-pending`, `--list-resolved` or `--list-closed` (alone):
+run `$RUNS list` with the matching flag (`--pending`, `--resolved`,
+`--closed`) and show the output as is. A run is **pending** while its
+reviewer is running or any finding is `open`, **resolved** when none is,
+and **closed** once `close` has marked it; a resolved or closed run may
+still hold `deferred` findings, shown in its counts. A run marked `unreadable` has damaged or missing
 files: say which and stop; do not repair it.
 
 With a run named as well, show that run's findings instead (id, severity,
@@ -39,7 +40,9 @@ status, `file:line`, summary) from its `findings.jsonl`.
 - A path, report, findings file or id: `$RUNS locate <arg>` gives the run
   directory.
 - No argument: `$RUNS list --pending`. One row: use it. Several: ask which.
-  None: say there is nothing pending and offer `--list-resolved`.
+  None: say there is nothing pending. Runs from `$RUNS list --resolved`
+  have no open finding and only need closing: offer to close each (§5),
+  and offer `--list-closed` for the ones ready to delete.
 
 Read `run.json` and `findings.jsonl` from the run directory, never the HTML.
 If `state` is `running`, say the reviewer may still be writing and stop.
@@ -86,17 +89,24 @@ file with a damaged line, in which case show the error and stop.
 
 Afterwards run `$RUNS list` once and show the run's new status and counts.
 
+When no finding is `open` (check the status the script printed), close the
+run: `$RUNS close <run dir> --by person --note "<what was done>"`. It
+refuses while a finding is `open` and while a `deferred` finding has no
+resolution saying where it went; if it refuses, say which findings and go
+back to §4 for them. A run is finished only when it is closed.
+
 ## 6. Delete
 
-Only when the run has **no `open` finding** (check the status the script
-printed, not your memory of it): ask whether to delete the run directory,
+Only a **closed** run can be deleted. When the run is closed (check the
+status the script printed, not your memory of it), ask whether to delete it,
 naming it and its path, and listing its deferred findings if it has any.
 Delete on an explicit yes only:
 
 ```bash
-rm -r "<run dir>"
+$RUNS delete "<run dir>"
 ```
 
-If `.adversarial-review/current` names the deleted run, remove that file
-too. Never delete any other run, never delete a run with an open finding,
-and never offer deletion without having asked. Do not commit anything.
+The script refuses a run that is not closed or not inside this repository,
+and clears `.adversarial-review/current` if it named that run. Never delete
+any other run, and never offer deletion without having asked. Do not commit
+anything.

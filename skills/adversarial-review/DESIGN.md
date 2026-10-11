@@ -233,7 +233,8 @@ Invoking `deep` is the opt-in the Workflow tool requires.
   <run-id>/
     run.json                 run id, variant, review kind, mode, scope, base
                              commit, reviewer model, goal source, goal
-                             (verbatim, empty when blind), state
+                             (verbatim, empty when blind), state, and
+                             `closed` {at, by, note} once §7.1 closes it
     findings.jsonl           §5.4
     checks.jsonl             one {name, covered} per check run
     report.html              static report
@@ -277,34 +278,71 @@ asks when several qualify.
    work gets an offer to create a tracker entry, in repositories that use
    one.
 4. Updates `status` and `resolution`, regenerates `report.html`.
-5. When no finding is `open`, offers to delete the run directory. Deleting
-   needs explicit approval, per the standing rule on deleting files.
+5. When no finding is `open`, **closes** the run (`runs.py close`), then
+   offers to delete it. Deleting needs explicit approval, per the standing
+   rule on deleting files.
 
 A run with any `open` finding is never offered for deletion.
 
+### 7.1.1 Closing
+
+Resolution is not only done in the resolve skill: an agent that fixes the
+code in an ordinary session is the common case, and if recording that were
+left to the resolve skill it would not happen, and runs would stay pending
+for good. So the review's final report ends with the exact commands to
+record each finding and to close the run, and anyone acting on the findings
+runs them.
+
+A run is **closed** when every finding has been resolved individually: fixed
+(the code now handles it) or invalid (its premise is wrong, with the
+reason). `deferred` counts only when its resolution says where it went (a
+tracker id or a written reason), so it cannot be a silent way to leave
+something. There is no bulk "mark everything fixed": `set` takes several
+ids in one call only with a resolution, and the whole call applies or none
+of it does. `close` refuses while the reviewer is running, while any finding
+is `open`, and while a deferred finding has no resolution. It writes
+`closed` {at, by (agent or person), note} into `run.json`; `reopen` removes
+it, and a closed run's findings cannot change until it is reopened.
+Closing never deletes anything.
+
 ### 7.2 Listing
 
-A run is **pending** when at least one finding is `open`, and **resolved**
-when none is. A resolved run can still hold `deferred` findings, so the
+A run is **pending** when at least one finding is `open` (or its reviewer is
+running), **resolved** when none is, and **closed** once §7.1.1 has marked
+it. Closed runs are listed last. A resolved run can still hold `deferred` findings, so the
 listing shows the deferred count beside the status.
 
 | Flag | Shows |
 |---|---|
 | `--list` | Every run on disk: id, age, status (`resolved` or `pending`), counts by finding status. |
 | `--list-pending` | Only runs with open findings. |
-| `--list-resolved` | Only runs with none, which are the ones ready to delete. |
+| `--list-resolved` | Only runs with none that are not yet closed: they need `close`. |
+| `--list-closed` | Only closed runs, which are the ones ready to delete. |
 
 Giving a run to any of these lists its findings instead of its row.
 
 ### 7.3 Retention
 
-Manual. Nothing is deleted on a timer, and nothing is deleted except a run
-the user approves for deletion through the resolve skill.
+Nothing is deleted unprompted, and only a closed run can be deleted
+(`runs.py delete` refuses any other, and any folder that is not directly
+inside `.adversarial-review/`). A deletion is always the user's choice, made
+in one of three places, which all end in `runs.py delete`:
+
+- the resolve skill, after closing;
+- the start of the next `/adversarial-review`, which lists the closed runs
+  (id, age, goal or scope, counts) and asks which to delete, none being an
+  allowed answer; pending runs older than `[cleanup].stale_days` are named
+  as a reminder but are never offered for deletion;
+- the pane's `x` key on a closed run, after a y/n confirm.
+
+There is no timer and no age limit that removes anything.
 
 ## 8. Terminal pane (last deliverable)
 
 The skill works alone. The pane is a separate plugin that reads the files
 the skill already writes, so neither depends on the other being installed.
+It reads, and has one write: it deletes a closed run on a confirm (§7.3).
+It never marks anything closed; that is §7.1.1.
 
 What it shows while a run is active:
 
@@ -321,7 +359,13 @@ What it shows while a run is active:
 - Keys, shown in the pane as `n: next` and so on: `n`/`p` step through the
   findings, `h`/`m`/`l` show only that severity (again to clear), `o` opens
   the file at the line in an editor, `r` lists past runs (`0` is the latest,
-  `1`-`8` pin one).
+  `1`-`8` pin one; each row gives date, standing and goal), and `x` deletes
+  the viewed run when it is closed (a confirm names the run; `y` deletes,
+  `x` cancels). The pane re-reads the run before removing it, refuses a run
+  that is not closed or whose id is not a strict run id, removes only
+  `<repo>/.adversarial-review/<run id>`, and clears `current` if it named
+  it. The plugin API has no file-delete call, so it runs `rm -r` by argument
+  vector.
 - The editor is `[pane].editor` from the local, project or global config
   (first found), else Zed's CLI at `/Applications/Zed.app/Contents/MacOS/cli`,
   else `idea`, else `code` on PATH. A bare `zed` on PATH is never used: it

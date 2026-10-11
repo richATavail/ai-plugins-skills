@@ -21,7 +21,17 @@ first round of user testing and the report changes that followed.
   `--self-test` (escaping of hostile finding text, half-written last line,
   damaged middle line refused, missing file refused, pending/resolved/
   unreadable status, every way of naming a run, verdict application
-  all-or-nothing).
+  all-or-nothing; and the run lifecycle: `close` refused for an open finding,
+  a running reviewer, an unknown closer or a deferred finding with no
+  resolution, a refused close writing nothing, a batch `set` needing a
+  resolution and applying all-or-nothing, a closed run refusing changes until
+  reopened, closed runs listed last, `delete` refusing an unclosed run or a
+  folder outside the output directory and clearing `current` only when it
+  named that run). The commands were also run by hand in a scratch repository.
+- **The pane's delete guard** (`runDirectory`: only a strict run id under an
+  absolute root without `.` or `..` segments) and the closed marker, by
+  unit tests. A first version of the guard let `/repo/../etc` through; the
+  test caught it.
 - **Base review** on a scratch repo with planted bugs (a default changed
   against the README, an off-by-one in paging, a loosened guard, a swallowed
   exception, an untested new function): the reviewer found all of them, with
@@ -76,6 +86,11 @@ brief.
 - **Real-model quality.** Reviews used Sonnet and Haiku to keep cost down.
   Whether Fable finds more, and whether the brief holds up on a large diff,
   is unknown.
+- **Closing and deleting as a user.** The pane's `x` confirm and delete, the
+  fallback to the newest run after a delete, the "closed" standing in the
+  chooser, the cleanup listing at the start of `/adversarial-review`, and the
+  hand-off block at the end of a report have not been seen working. Only the
+  scripts underneath them are tested. Try it on a scratch run, not a real one.
 - **The resolve skill's conversation** (re-verification, the grouped
   questions, the delete confirmation). Its scripts are tested; the skill
   text is not.
@@ -97,7 +112,11 @@ brief.
 4. Run it in a wovenspec repo. Which variant did it report?
 5. Run `deep` once on a small diff. Is the up-front cost line clear? Are the
    discarded findings believable?
-6. `/adversarial-review-resolve --list`, then resolve one run and delete it.
+6. `/adversarial-review-resolve --list`, then resolve one run, close it and
+   delete it.
+7. Close a scratch run with `runs.py close`, press `r` and check it reads
+   `closed`, press `x` and confirm. Is the next run shown? Start another
+   review: does it list the closed runs?
 7. `/review-pane` during a run (restart first so 0.2.0 loads). Does the
    status line appear and clear, do labels fit, and do the keys work: `n`/`p`,
    `h`/`m`/`l`, `r` with `0`-`8`, and `o` opening Zed at the right line? Does

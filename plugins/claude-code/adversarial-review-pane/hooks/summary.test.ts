@@ -11,6 +11,7 @@ import {
   parseEditor,
   resolveInside,
   rule,
+  runDirectory,
   runIds,
   runWhen,
   statusText,
@@ -172,4 +173,31 @@ test('a chooser row fits its width, giving up the goal before the date and state
   }
   expect(choiceLabel(run, 90, false)).toBe('Oct 9, 3:11 AM · 1 open · A long goal that goes on and on')
   expect(choiceLabel(run, 24, false)).toBe('Oct 9, 3:11 AM · 1 open')
+})
+
+test('a run is closed only when its run.json carries the marker', () => {
+  const closed = JSON.stringify({ run_id: 'r1', state: 'complete', closed: { at: 'x', by: 'agent', note: '' } })
+  expect(buildRun(closed, '').closed).toBe(true)
+  expect(buildRun(RUN, '').closed).toBe(false)
+  expect(buildRun(JSON.stringify({ run_id: 'r1', closed: true }), '').closed).toBe(false)
+})
+
+test('a closed run is listed as closed whatever its findings say', () => {
+  const id = '20261009T031100Z-c2a99427'
+  const closed = JSON.stringify({ state: 'complete', closed: { at: 'x', by: 'agent', note: '' } })
+  expect(describeRun(id, closed, line('a', 'low', 'deferred')).standing).toBe('closed')
+})
+
+test('only a strict run id under an absolute root names a folder to delete', () => {
+  const id = '20261009T031100Z-c2a99427'
+  expect(runDirectory('/repo', id)).toBe(`/repo/.adversarial-review/${id}`)
+  expect(runDirectory('/repo/', id)).toBe(`/repo/.adversarial-review/${id}`)
+  expect(runDirectory('repo', id)).toBe(null)
+  expect(runDirectory('', id)).toBe(null)
+  expect(runDirectory('/repo/../etc', id)).toBe(null)
+  expect(runDirectory('/repo', '..')).toBe(null)
+  expect(runDirectory('/repo', `../${id}`)).toBe(null)
+  expect(runDirectory('/repo', `${id}/x`)).toBe(null)
+  expect(runDirectory('/repo', 'current')).toBe(null)
+  expect(runDirectory('/repo', '')).toBe(null)
 })

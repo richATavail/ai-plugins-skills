@@ -52,6 +52,16 @@ repository, say so and stop):
 3. **Stack**, for the scope question: the nearest ancestor manifest of each
    changed file (`Cargo.toml`, `build.gradle(.kts)`, `pom.xml`,
    `package.json`, `pyproject.toml`) gives the unit.
+4. **Cleanup.** Run `python3 ${CLAUDE_SKILL_DIR}/scripts/runs.py list --closed`
+   (and `--pending` for the information below). If there are closed runs,
+   show them before the questions: id, age, the goal from `run.json` (else
+   its `scope`), and its finding counts. Then ask which to delete, with
+   "none" as an option, and delete each pick with
+   `runs.py delete <run dir>`. Delete nothing unasked, and carry on with the
+   review whatever the answer. Once §3 has read the configuration, pending
+   runs older than `[cleanup].stale_days` are named in one line as
+   information only: they have open findings, so
+   they are not offered for deletion. With nothing to show, say nothing.
 
 ## 3. Configuration
 
@@ -207,6 +217,25 @@ continue at §7.
    findings.jsonl`), and the one-line summary of each `high` finding. Say
    which review it was: goal-checked or blind.
 
+4. End the report with this hand-off, filled in, so whoever acts on the
+   findings (the user, or an agent of theirs) closes the run when done. It
+   is how a run stops being pending:
+
+   > When the findings have been acted on, record each one and close the
+   > run. `fixed` means the code now handles it; `invalid` means the
+   > finding's premise is wrong, with the reason; `deferred` needs a
+   > resolution saying where it went (a tracker id or a written reason).
+   >
+   > ```bash
+   > python3 ${CLAUDE_SKILL_DIR}/scripts/runs.py set "$RUN_DIR" F1,F2 fixed --resolution "<what changed>"
+   > python3 ${CLAUDE_SKILL_DIR}/scripts/runs.py close "$RUN_DIR" --by agent --note "<commit or tracker id>"
+   > ```
+   >
+   > `close` refuses while any finding is `open`. Do not delete the run.
+
+   With `--goal-from <id>`, name that id in the suggested `--note`.
+
 Do not fix anything, and do not commit. The findings are the user's to
-read. Reports are kept until the user removes them; never delete a run
-directory.
+read. A run is finished when it is closed. Never delete a run directory
+yourself: closed runs are deleted from the pane, or at the start of the
+next review, on the user's choice.

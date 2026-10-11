@@ -31,7 +31,16 @@ including code you wrote yourself, and it never fixes anything or commits.
 The review runs in the background. Each run is written to
 `.adversarial-review/<run id>/` in the repository (`findings.jsonl`,
 `checks.jsonl`, `run.json` and `report.html`); the folder is added to the
-repository's local git exclude. Reports are kept until you remove them.
+repository's local git exclude. Reports are kept until you delete them.
+
+**Closing a run.** The report ends with the commands to record each finding
+(`fixed`, `invalid` with the reason, or `deferred` with where it went) and to
+close the run. Whoever acts on the findings, you or an agent, runs them; a
+run is finished only when closed, and `close` refuses while any finding is
+open. Closed runs are what gets cleaned up: the next `/adversarial-review`
+lists them and asks which to delete, and the pane deletes one on a confirm.
+Nothing is deleted without your choice, and nothing deletes a run that is
+not closed.
 To see past or running reviews, press `r` in the pane (recent runs, by date,
 state and goal) or run `/adversarial-review-resolve --list`. Findings are worked through with
 [`/adversarial-review-resolve`](../adversarial-review-resolve/README.md), and

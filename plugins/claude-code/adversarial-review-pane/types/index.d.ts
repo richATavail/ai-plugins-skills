@@ -19,6 +19,8 @@ export type FindingView = {
 export type RunView = {
   runId: string
   state: string
+  // Whether `runs.py close` has marked the run finished.
+  closed: boolean
   review: string
   mode: string
   variant: string
@@ -56,6 +58,8 @@ declare module 'claude-code' {
       picking: boolean
       pinned: string | null
       runs: string[]
+      // The id of the closed run whose deletion awaits a y or x.
+      deleting: string | null
       choices: RunChoice[]
       excerpt: Excerpt | null
     }

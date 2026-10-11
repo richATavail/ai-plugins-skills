@@ -13,6 +13,7 @@ import {
   parseEditor,
   resolveInside,
   rule,
+  runDirectory,
   runIds,
   statusText,
   stepSelection,
@@ -31,6 +32,7 @@ const selectedAtom = atom({ plugin: 'adversarial-review-pane', key: 'selected' }
 const filterAtom = atom({ plugin: 'adversarial-review-pane', key: 'filter' } as const, null)
 const pickingAtom = atom({ plugin: 'adversarial-review-pane', key: 'picking' } as const, false)
 const pinnedAtom = atom({ plugin: 'adversarial-review-pane', key: 'pinned' } as const, null)
+const deletingAtom = atom({ plugin: 'adversarial-review-pane', key: 'deleting' } as const, null)
 const runsAtom = atom({ plugin: 'adversarial-review-pane', key: 'runs' } as const, [])
 const choicesAtom = atom({ plugin: 'adversarial-review-pane', key: 'choices' } as const, [])
 const excerptAtom = atom({ plugin: 'adversarial-review-pane', key: 'excerpt' } as const, null)
@@ -81,7 +83,16 @@ async function readRun($: EngineInterface, cwd: string, pinned: string | null): 
       entries.filter(entry => entry.kind === 'dir').map(entry => entry.name),
       RUN_CHOICES,
     )
-    const runId = pinned ?? (await readOptional($, `${base}/current`)).trim()
+    // A pinned or current run that is gone (deleted here or elsewhere) gives
+    // way to the newest one left.
+    const wanted = [pinned ?? '', (await readOptional($, `${base}/current`)).trim(), runs[0] ?? '']
+    let runId = ''
+    for (const id of wanted) {
+      if (id !== '' && (await $.fs.exists(`${base}/${id}/run.json`))) {
+        runId = id
+        break
+      }
+    }
     if (runId === '') return null
     const summaries: [string, string, string][] = []
     if (pickerOpen) {
@@ -116,6 +127,12 @@ async function poll($: EngineInterface, cwd: string): Promise<void> {
     const files = await readRun($, cwd, pinnedRun)
     if (files === null) {
       $.ui.status(undefined)
+      if (lastSeen !== '') {
+        lastSeen = ''
+        await update($, runAtom, () => null)
+        await update($, runsAtom, () => [])
+        await update($, choicesAtom, () => [])
+      }
       return
     }
     const view = buildRun(files.runText, files.findingsText, files.checksText, files.root)
@@ -191,9 +208,53 @@ function pickerLabel(choice: RunChoice | undefined, id: string, current: boolean
   return choice === undefined ? `${id}${current ? ' ◂' : ''}` : choiceLabel(choice, width, current)
 }
 
+// Deleting a run is asked for first and done on y, after the run is read from
+// the disk once more: the pane's copy may be a poll behind a reopened run.
+async function askDelete($: EngineInterface, view: RunView) {
+  if (!view.closed || view.state === 'running') {
+    $.ui.toast('Only a closed run can be deleted.')
+    return
+  }
+  await update($, deletingAtom, () => view.runId)
+}
+
+async function cancelDelete($: EngineInterface) {
+  await update($, deletingAtom, () => null)
+}
+
+async function confirmDelete($: EngineInterface, root: string, runId: string) {
+  await update($, deletingAtom, () => null)
+  const dir = runDirectory(root, runId)
+  if (dir === null) {
+    $.ui.toast('Refused: that is not a run folder of this repository.')
+    return
+  }
+  try {
+    const fresh = buildRun(await $.fs.read(`${dir}/run.json`), '', '', root)
+    if (fresh.runId !== runId || !fresh.closed || fresh.state === 'running') {
+      $.ui.toast('Refused: the run is no longer closed.')
+      return
+    }
+    const out = `${root}/${OUTPUT}`
+    const current = (await readOptional($, `${out}/current`)).trim()
+    const removed = await $.process.run(['rm', '-r', '--', dir])
+    if (removed.exitCode !== 0) {
+      $.ui.toast(`Could not delete the run: ${removed.stderr.trim()}`)
+      return
+    }
+    if (current === runId) await $.process.run(['rm', '-f', '--', `${out}/current`])
+    $.ui.toast(`Deleted run ${runId}.`)
+  } catch {
+    $.ui.toast('Could not read the run, so it was not deleted.')
+    return
+  }
+  await switchRun($, null)
+}
+
 async function switchRun($: EngineInterface, id: string | null) {
   pinnedRun = id
   pickerOpen = false
+  await update($, deletingAtom, () => null)
   lastSeen = ''
   await update($, pinnedAtom, () => id)
   await update($, pickingAtom, () => false)
@@ -291,6 +352,7 @@ export const register: Register = on => {
     const picking = await read($, pickingAtom)
     const runs = await read($, runsAtom)
     const choices = (await read($, choicesAtom)) as RunChoice[]
+    const deleting = await read($, deletingAtom)
     const shownExcerpt = await read($, excerptAtom)
 
     if (view === null) {
@@ -318,7 +380,7 @@ export const register: Register = on => {
         <Text bold>Run {view.runId}</Text>
         {runs.length > 1 && <Text dimColor>Press r to switch to another review ({runs.length} recent).</Text>}
         <Text dimColor>
-          {view.review} · {view.variant} · {view.mode} · {view.state} · {view.checks} checks
+          {view.review} · {view.variant} · {view.mode} · {view.closed ? 'closed' : view.state} · {view.checks} checks
         </Text>
         <Text>
           {high} high · {medium} medium · {low} low
@@ -335,6 +397,9 @@ export const register: Register = on => {
         <Button plain hotkey="l" label={mark('low', 'low')} onPress={() => setFilter($, root, view, 'low')} />
         <Button plain hotkey="o" label="open" onPress={() => openInEditor($, root, detail)} />
         <Button plain hotkey="r" label="runs" onPress={() => togglePicker($)} />
+        {view.closed && view.state !== 'running' && deleting === null && (
+          <Button plain hotkey="x" label="delete run" onPress={() => askDelete($, view)} />
+        )}
       </Box>
     )
 
@@ -446,6 +511,17 @@ export const register: Register = on => {
         {keys}
         {!e.props.isFocused && <Text dimColor>Keys are off: press ctrl+x then tab to use them (esc returns).</Text>}
         {divider}
+        {deleting !== null && (
+          <Box flexDirection="column">
+            <Text bold>Delete closed run {deleting}?</Text>
+            <Text dimColor>This removes its folder, findings and report. It cannot be undone.</Text>
+            <Box columnGap={2}>
+              <Button plain hotkey="y" label="delete" onPress={() => confirmDelete($, root, deleting)} />
+              <Button plain hotkey="x" label="cancel" onPress={() => cancelDelete($)} />
+            </Box>
+          </Box>
+        )}
+        {deleting !== null && divider}
         {picking && picker}
         {picking && divider}
         {wide ? (
