@@ -3,6 +3,7 @@
 | Plugin | What it does |
 |---|---|
 | [`adversarial-review-pane`](adversarial-review-pane/README.md) | A terminal pane that shows an `/adversarial-review` run's findings live |
+| [`email-guard`](email-guard/README.md) | Refuses agent requests that would send your email address to an unauthenticated URL |
 
 ## Installing
 

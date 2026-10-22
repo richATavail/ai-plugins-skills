@@ -8,6 +8,10 @@
     {
       "name": "adversarial-review-pane",
       "source": "./plugins/claude-code/adversarial-review-pane"
+    },
+    {
+      "name": "email-guard",
+      "source": "./plugins/claude-code/email-guard"
     }
   ]
 }
