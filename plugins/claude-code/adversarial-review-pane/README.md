@@ -10,8 +10,8 @@ folder (`.adversarial-review/` in the repository) and changes nothing.
 See [`../README.md`](../README.md); the short form:
 
 ```bash
-claude plugin marketplace add "$(pwd)/plugins/claude-code/adversarial-review-pane"
-claude plugin install adversarial-review-pane@adversarial-review-mods -s user
+claude plugin marketplace add "$(pwd)"
+claude plugin install adversarial-review-pane@plugins-skills -s user
 ```
 
 Restart Claude Code afterwards.

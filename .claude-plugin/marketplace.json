@@ -1,0 +1,13 @@
+{
+  "name": "plugins-skills",
+  "owner": {
+    "name": "Rich"
+  },
+  "description": "Rich's general-purpose Claude Code plugins, read in place from this checkout",
+  "plugins": [
+    {
+      "name": "adversarial-review-pane",
+      "source": "./plugins/claude-code/adversarial-review-pane"
+    }
+  ]
+}

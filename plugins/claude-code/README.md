@@ -6,21 +6,29 @@
 
 ## Installing
 
-Each plugin folder is its own local marketplace. From a checkout of this
-repository, register the plugin's folder and install it:
+The repository root is one local marketplace, `plugins-skills`, declared in
+`.claude-plugin/marketplace.json`; each plugin is listed there by its path
+relative to the root. From a checkout of this repository, register the
+marketplace once, then install each plugin you want:
 
 ```bash
-claude plugin marketplace add "$(pwd)/plugins/claude-code/adversarial-review-pane"
-claude plugin install adversarial-review-pane@adversarial-review-mods -s user
+claude plugin marketplace add "$(pwd)"
+claude plugin install adversarial-review-pane@plugins-skills -s user
 ```
 
 Restart Claude Code afterwards; `claude plugin list` shows whether it is
-enabled.
+enabled and the folder it is read from.
 
 ## Changing a plugin
 
-Claude Code runs a cached copy of an installed plugin, keyed by the version in
-its `.claude-plugin/plugin.json`, so an edit shows up only after the version is
-bumped and the plugin updated. Each plugin's `DEVELOPMENT.md` gives the steps.
+Because the marketplace is a local folder and each plugin's source is a
+relative path, Claude Code reads a plugin from this checkout itself, not from
+a cached copy. An edit takes effect at the next session start or after
+`/reload-plugins`, with no version bump and no `claude plugin update`. Each
+plugin's `DEVELOPMENT.md` gives its checks.
+
+A new plugin is added by listing it in `.claude-plugin/marketplace.json` and
+installing it as above.
+
 The `.claude-plugin/types/` folder is written by Claude Code when it loads the
 plugin; git ignores it.

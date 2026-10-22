@@ -1,29 +1,22 @@
 # Developing and updating this plugin
 
-The plugin is installed globally (user scope) from this folder, which is
-also a local marketplace (`adversarial-review-mods`). Claude Code runs a
-**cached copy** under `~/.claude/plugins/cache/adversarial-review-mods/`,
-keyed by the version in `.claude-plugin/plugin.json`. Editing this folder
-changes nothing a session sees until the steps below are run.
+The plugin is installed globally (user scope) from the repository's
+`plugins-skills` marketplace. That marketplace is a local folder listing this
+plugin by a relative path, so Claude Code reads the plugin from this folder
+itself, not from a cached copy: `claude plugin list` shows it as
+`Read from:` this folder.
 
 ## After every change
 
-1. Check it:
+1. Check it, from this folder:
    ```bash
-   cd ~/.claude/mods/adversarial-review-pane
    claude plugin validate .
    claude plugin test .
    npx --yes -p typescript@5.6.3 tsc --noEmit -p .
    ```
-2. Bump `version` in `.claude-plugin/plugin.json`. Updates are detected by
-   version; the same number means the cached copy is kept.
-3. Refresh and update:
-   ```bash
-   claude plugin marketplace update adversarial-review-mods
-   claude plugin update adversarial-review-pane@adversarial-review-mods -s user
-   ```
-4. Restart Claude Code (or start a new session). The update says
-   "restart required to apply".
+2. Run `/reload-plugins` in a session, or start a new one. No version bump
+   or `claude plugin update` is needed; bump `version` in
+   `.claude-plugin/plugin.json` only to mark a release.
 
 ## Notes
 

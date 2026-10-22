@@ -13,7 +13,7 @@ first round of user testing and the report changes that followed.
 | 3 | Resolve skill and listing flags | the resolve skill's `SKILL.md`, `scripts/runs.py` |
 | 4 | `deep` | `deep-review.workflow.js`, `SKILL.md` §6b |
 | 5 | Fixing findings | **not built**, by decision |
-| 6 | Pane plugin | `~/.claude/mods/adversarial-review-pane/` (installable folder marketplace) |
+| 6 | Pane plugin | `plugins/claude-code/adversarial-review-pane/` (installed from the repository's `plugins-skills` marketplace) |
 
 ## Checked
 
@@ -96,10 +96,7 @@ brief.
   text is not.
 - **The pane after the width fix.** You saw it work before the
   `bodyColumns` change. Not confirmed since: the clipped labels at several
-  widths, and that the status line clears. Installing from the folder
-  marketplace (`/plugin install adversarial-review-pane --marketplace
-  ~/.claude/mods/adversarial-review-pane`, then `/reload-plugins`) has not
-  been tried.
+  widths, and that the status line clears.
 - **The new report layout in a browser**, in particular the collapsed
   checks and the Goal block in dark mode.
 
