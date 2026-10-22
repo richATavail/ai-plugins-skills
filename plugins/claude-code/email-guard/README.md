@@ -17,6 +17,11 @@ In every loop (the main one, subagents, workflow agents):
   URL-encoded or base64, or a way of fetching it (`git config user.email`,
   `%ae`, `$GIT_AUTHOR_EMAIL`, `$EMAIL`). A request carrying credentials (an
   Authorization header, `-u` / `--user`, `gh api`) is out of scope.
+- **Bash, writing a file**: a command that writes through `>`, `>>` or
+  `tee` to anything but a document is held to the Write / Edit rule below,
+  its whole text (a heredoc's body included) standing for the file's
+  content. Copies, `sed -i` and writes made from inside an interpreter are
+  not seen.
 - **WebFetch**: the address in the URL.
 - **Write / Edit**: a script holding both the address and HTTP code, which
   closes the write-then-run route. Documents (`.md`, `.markdown`, `.txt`,

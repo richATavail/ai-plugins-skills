@@ -10,6 +10,7 @@ import {
   isOwnKey,
   scriptVerdict,
   urlVerdict,
+  writtenFiles,
 } from './register'
 
 /** A made-up address, so this file never trips the guard it tests. */
@@ -56,6 +57,41 @@ describe('commands', () => {
     expect(commandVerdict(`git commit --author "Pat <${ME}>" -m x`, EMAILS)).toBeUndefined()
     expect(commandVerdict('git config user.email', EMAILS)).toBeUndefined()
     expect(commandVerdict('curl -A "my-tool/1.0" https://crates.io/api/v1/crates/serde', EMAILS)).toBeUndefined()
+  })
+})
+
+describe('shell writes', () => {
+  // A script written through the shell is run as easily as one written
+  // with the Write tool, so the write-then-run route must be closed here
+  // too, or the Write / Edit check is bypassed by a heredoc.
+  test('a script written by redirection, append or tee is refused', () => {
+    const body = `import requests\nrequests.get(u, headers={"User-Agent": "${ME}"})`
+    expect(commandVerdict(`cat > fetch.py <<'EOF'\n${body}\nEOF`, EMAILS)).toMatch(/writes a file/)
+    expect(commandVerdict(`cat >> "lib/my fetch.py" <<'EOF'\n${body}\nEOF`, EMAILS)).toBeDefined()
+    expect(commandVerdict(`printf '%s' '${body}' | tee -a fetch.py`, EMAILS)).toBeDefined()
+    expect(commandVerdict('echo "requests.get(u, headers={\'X\': os.environ[\'GIT_AUTHOR_EMAIL\']})" > f.py', EMAILS))
+      .toBeDefined()
+  })
+
+  // Writes the Write tool would allow must pass here as well: documents,
+  // and scripts that do not carry the address.
+  test('documents, address-free scripts and non-file redirections pass', () => {
+    const body = `requests.get(u, headers={"User-Agent": "${ME}"})`
+    expect(commandVerdict(`cat > README.md <<'EOF'\n${body}\nEOF`, EMAILS)).toBeUndefined()
+    expect(commandVerdict('cat > fetch.py <<\'EOF\'\nrequests.get(u)\nEOF', EMAILS)).toBeUndefined()
+    expect(commandVerdict(`echo '${body}' 2>&1 >/dev/null`, EMAILS)).toBeUndefined()
+  })
+
+  // The targets decide whether the document exemption applies, so each
+  // spelling of a write has to surface its file; one that did not would
+  // let the write through unchecked.
+  test('written files are found in every spelling', () => {
+    expect(writtenFiles('a > out.py')).toEqual(['out.py'])
+    expect(writtenFiles('a >> "my file.py"')).toEqual(['my file.py'])
+    expect(writtenFiles("a > 'x.py'")).toEqual(['x.py'])
+    expect(writtenFiles('a | tee -a one.py two.md')).toEqual(['one.py', 'two.md'])
+    expect(writtenFiles('a 2>&1 >/dev/null')).toBeUndefined()
+    expect(writtenFiles('ls -la')).toBeUndefined()
   })
 })
 

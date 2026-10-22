@@ -16,6 +16,11 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
  *   user.email`, `%ae`, `$GIT_AUTHOR_EMAIL`, `$EMAIL`), unless the
  *   request carries credentials (an Authorization header, `-u`/`--user`,
  *   `gh api`).
+ * - Bash, writing a file: a command that writes through `>`, `>>` or
+ *   `tee` to anything but a document is held to the Write / Edit rule
+ *   below, its whole text (a heredoc's body included) standing for the
+ *   file's content. Copies, `sed -i` and interpreter-side writes are not
+ *   seen.
  * - WebFetch: the address in the URL.
  * - Write / Edit: a script holding both the address and HTTP code, which
  *   closes the write-then-run route. A document (Markdown, plain text,
@@ -83,13 +88,45 @@ export const carried = (text: string, emails: readonly string[]): string | undef
   )
 }
 
+/**
+ * A shell redirection to a file: `>` or `>>`, not a descriptor
+ * duplication (`2>&1`, `>&2`) and not the null device. The target is
+ * captured double-quoted, single-quoted or bare, in that order.
+ */
+const REDIRECT = /(?:^|[^0-9&>-])>>?\s*(?!&|\/dev\/null\b)(?:"([^"]+)"|'([^']+)'|([^\s"';|&()<>]+))/g
+
+/** `tee` writing to one or more files; the arguments are captured. */
+const TEE = /(?:^|[\s;|&(])tee\s+((?:-\S+\s+)*)([^;|&()<>\n]*)/g
+
+/**
+ * The files a shell command writes through redirection or `tee`, or
+ * `undefined` when it writes none. A heredoc or `echo` body is part of
+ * the command's text, so the text is what the file receives.
+ */
+export const writtenFiles = (command: string): string[] | undefined => {
+  const targets = [
+    ...[...command.matchAll(REDIRECT)].map(match => match[1] ?? match[2] ?? match[3] ?? ''),
+    ...[...command.matchAll(TEE)].flatMap(match => (match[2] ?? '').trim().split(/\s+/)),
+  ].filter(Boolean)
+
+  return targets.length === 0 ? undefined : targets
+}
+
 /** Why a Bash command is refused, or undefined to let it run. */
 export const commandVerdict = (command: string, emails: readonly string[]): string | undefined => {
-  if (!NETWORK_COMMAND.test(command) || AUTHENTICATED.test(command)) return undefined
-  if (carried(command, emails) !== undefined) return 'this command sends your email address over the network'
-  if (DERIVED.test(command)) return 'this command fetches your email address and sends it over the network'
+  if (NETWORK_COMMAND.test(command)) {
+    if (AUTHENTICATED.test(command)) return undefined
+    if (carried(command, emails) !== undefined) return 'this command sends your email address over the network'
+    if (DERIVED.test(command)) return 'this command fetches your email address and sends it over the network'
 
-  return undefined
+    return undefined
+  }
+  const written = writtenFiles(command)
+  if (written === undefined || written.every(isDocument)) return undefined
+
+  return scriptVerdict(command, emails) === undefined
+    ? undefined
+    : 'this command writes a file that would send your email address over the network when run'
 }
 
 /** Why a WebFetch is refused, or undefined to let it run. */
