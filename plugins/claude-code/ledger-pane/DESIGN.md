@@ -6,7 +6,8 @@ This is the plan for `ledger-pane`, a Claude Code plugin that keeps the
 beads and decisions a session produces in a pane beside the chat. It is
 written to be read cold: §1 says what the plugin is, §2 to §5 are the
 behavior, §6 is storage, §7 the structure, §8 how it is checked, §9 the
-repository work that comes first, §10 what is still open. Work is not
+repository work that came first, §10 the questions settled by trial
+before any code was written. Work is not
 tracked in a tracker; this document is the record.
 
 ## 1. Introduction
@@ -33,7 +34,7 @@ Every item belongs to one project (§6.2) and is one of two kinds.
 | Kind | Statuses | Where its truth lives |
 |---|---|---|
 | `decision` | `open`, `resolved`, `dropped` | The ledger |
-| `bead` | whatever `bd` reports, cached | `bd`; the ledger holds the ID and a cached title and status |
+| `bead` | whatever `bd` reports, cached; or `gone`, the ledger's own, for a bead `bd` no longer finds | `bd`; the ledger holds the ID and a cached title and status |
 
 A decision carries a title, the options offered (if any), the resolution
 (once resolved), where it was captured (§3), and the session that raised
@@ -54,15 +55,30 @@ log: a broken ledger must never block, alter or fail a tool call.
 ### 3.1 Beads, from the shell
 
 A `tool.call` hook on `Bash` reacts to commands that run `bd create`,
-`bd q`, `bd update`, `bd close` or `bd reopen`. It awaits the result,
-then:
+`bd q`, `bd update`, `bd close` or `bd reopen`, in the main loop and in
+every subagent's (each call carries the loop's `agentId`). It awaits the
+result and reads IDs from the command's output, never its arguments: `bd`
+accepts an unambiguous ID prefix (`bd update probe-1` updates
+`probe-1z1`), so an argument may not be the ID.
 
-- `create` / `q`: takes the new ID from the command's output and adds a
-  `bead` item.
-- `update` / `close` / `reopen`: takes the IDs from the command's
-  arguments; for IDs already tracked, refreshes them from `bd`.
+- `create` / `q`: the new ID, from whichever of the three forms `bd`
+  printed: `✓ Created issue: <id> — <title>` (the default), the bare ID
+  alone on the output (`bd q`, `--silent`), or the `id` field of the
+  object `--json` prints. A child bead's ID is dotted (`ws-weet.13`).
+  Adds a `bead` item.
+- `update` / `close` / `reopen`: every ID of the project's prefix
+  (`bd config get issue_prefix`) the output names (`✓ Updated issue:`,
+  `✓ Closed`, `↻ Reopened`); those already tracked are refreshed from
+  `bd`, the rest ignored.
 
-Beads the session did not create or touch are not added.
+Beads the session did not create or touch are not added. A remote
+workflow agent has no local loop, so its calls are not seen; a parallel
+session in the same project captures its own, and they reach this one
+through the shared database (§6.3).
+
+`bd show --json <ids…>` answers with an array of the IDs it found and
+leaves out the ones it did not, so a refresh that names a bead deleted
+since is not an error: the missing bead is marked `gone`.
 
 ### 3.2 Decisions, from the question dialog
 
@@ -204,9 +220,15 @@ is kept alongside so a moved checkout can later be re-linked.
 ### 6.3 Drawing
 
 `ui.render` draws from an in-memory copy held in `$.state`, never from
-the database directly. The copy is reloaded at session start, after each
-write, when the pane opens, and when a turn ends (which picks up writes
-from parallel sessions).
+the database directly. A render hook may await, and time spent in `$`
+calls does not count against its budget, so reading the database while
+drawing would work; it is not done because a pane is drawn again on
+every resize and state change, and a `sqlite3` process per draw buys
+nothing a cached copy does not. Reading the copy from `$.state`
+subscribes the pane, so a write redraws it with no explicit invalidate.
+The copy is reloaded at session start, after each write, when the pane
+opens, and when a turn ends (which picks up writes from parallel
+sessions).
 
 ## 7. Structure
 
@@ -272,11 +294,17 @@ is shown and approved before it runs; nothing is deleted without asking.
 5. **Retire `~/.claude/mods`.** Once every plugin loads from its
    repository, ask before deleting the old copies.
 
-## 10. Open
+## 10. Settled by trial
 
-- The exact text `bd create` and `bd q` print, which §3.1 parses; to be
-  recorded from a real run before `capture.ts` is written.
-- Whether `tool.call` hooks see a subagent's Bash calls. If not, beads a
-  subagent creates are missed until the person or Claude touches them.
-- Whether `ui.render` can wait on a database read, or must always draw
-  from the cached copy (§6.3 assumes the latter).
+Each was checked against a real run before any code was written.
+
+- **`bd`'s output.** Recorded from `bd` 1.2.2 in a throwaway database:
+  the forms §3.1 parses, ID-prefix matching, dotted child IDs, and
+  `show --json` leaving out IDs it cannot find. `capture.ts`'s tests use
+  these recordings as fixtures.
+- **Subagent calls.** A probe plugin on `tool.call` for `Bash`, run under
+  `claude -p` with a subagent, saw both calls: the main loop's with no
+  `agentId`, the subagent's with its own, each with the command's
+  output.
+- **Drawing.** Settled from the API's own documentation: render hooks
+  may await, and `$` calls are off the hook's budget (§6.3).
