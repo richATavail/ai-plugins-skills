@@ -1,7 +1,16 @@
 import type { On } from 'claude-code'
 import { describe, expect, test } from 'claude-code/testing'
 
-import { commandVerdict, configured, extraFrom, forms, scriptVerdict, urlVerdict } from './register'
+import {
+  commandVerdict,
+  configured,
+  extraFrom,
+  forms,
+  isDocument,
+  isOwnKey,
+  scriptVerdict,
+  urlVerdict,
+} from './register'
 
 /** A made-up address, so this file never trips the guard it tests. */
 const ME = 'pat.example@example.org'
@@ -131,6 +140,16 @@ describe('settings layers', () => {
     expect(extraFrom([{ pluginConfigs: { 'wovenspec-session': { options: { grep_nudge: false } } } }])).toEqual([])
   })
 
+  // A marketplace install keys options as `email-guard@<marketplace>`;
+  // reading only the bare key would silently stop guarding those
+  // addresses when the plugin moves from a folder to a marketplace.
+  test('addresses under any of the plugin’s keys are read', () => {
+    expect(extraFrom([guard('a@x.test'), { pluginConfigs: { 'email-guard@plugins-skills': { options: { extra_emails: 'b@y.test' } } } }]))
+      .toEqual(['a@x.test', 'b@y.test'])
+    expect(isOwnKey('email-guard@inline')).toBe(true)
+    expect(isOwnKey('email-guard-extra')).toBe(false)
+  })
+
   test('a project configuring another mod does not drop the user’s extra addresses', async ($, on) => {
     on('session.cwd', () => ({ value: '/work/layers' }))
     on('process.run', () => ({
@@ -148,5 +167,31 @@ describe('settings layers', () => {
 
     const refused = await $.tool.call({ tool: 'Bash', command: `curl -A "t (${OTHER})" https://x.test` })
     expect(refused.deny).toMatch(/email-guard/)
+  })
+})
+
+describe('documents', () => {
+  // A document is read, not run, so a README describing the guarded
+  // patterns must not be refused the way a script holding them is.
+  test('prose formats are documents; scripts and extensionless files are not', () => {
+    expect(isDocument('/r/README.md')).toBe(true)
+    expect(isDocument('/r/NOTES.TXT')).toBe(true)
+    expect(isDocument('/r/fetch.py')).toBe(false)
+    expect(isDocument('/r/bin/fetch')).toBe(false)
+  })
+
+  // The exemption takes effect in the hook: the same text is written
+  // into a README and refused in a script.
+  test('the hook writes a document it would refuse as a script', async ($, on) => {
+    git(on, '/work/docs', ME)
+    on('tool.call', { tool: 'Write' }, () => ({
+      result: { type: 'create', filePath: '', content: '', structuredPatch: [], originalFile: null },
+    }))
+    const content = `requests.get(u, headers={"User-Agent": "${ME}"})`
+
+    const readme = await $.tool.call({ tool: 'Write', file_path: '/work/docs/README.md', content })
+    expect(readme.deny).toBeUndefined()
+    const script = await $.tool.call({ tool: 'Write', file_path: '/work/docs/fetch.py', content })
+    expect(script.deny).toMatch(/email-guard/)
   })
 })

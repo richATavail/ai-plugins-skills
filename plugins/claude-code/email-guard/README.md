@@ -19,7 +19,9 @@ In every loop (the main one, subagents, workflow agents):
   Authorization header, `-u` / `--user`, `gh api`) is out of scope.
 - **WebFetch**: the address in the URL.
 - **Write / Edit**: a script holding both the address and HTTP code, which
-  closes the write-then-run route.
+  closes the write-then-run route. Documents (`.md`, `.markdown`, `.txt`,
+  `.rst`, `.adoc`) are read, not run, and are not checked; every other file
+  is, extensionless ones included.
 
 MCP tools are not checked: a mail or calendar server takes addresses as its
 ordinary arguments.
@@ -39,16 +41,14 @@ project, local, `--settings`, policy) may add to and none may remove:
 }
 ```
 
+Claude Code keys a plugin's options by how it is loaded: `email-guard` from
+a plugin folder, `email-guard@<marketplace>` when installed from a
+marketplace. Addresses under either key are guarded.
+
 ## Allowing one request
 
 `/allow-email-once` lets the next refused request through. The agent cannot
 type it.
-
-## Known limits
-
-The Write / Edit check reads every file the same way, so a document that
-describes these patterns (this README, for one) is refused like a script
-would be. Write such a file after `/allow-email-once`.
 
 ## Install
 

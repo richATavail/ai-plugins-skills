@@ -18,11 +18,13 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
  *   `gh api`).
  * - WebFetch: the address in the URL.
  * - Write / Edit: a script holding both the address and HTTP code, which
- *   closes the write-then-run route.
+ *   closes the write-then-run route. A document (Markdown, plain text,
+ *   reStructuredText, AsciiDoc) is read, not run, and is not checked.
  *
  * The guarded addresses are git's `user.email` (repository and global)
  * and every `extra_emails` any settings file names — user, project,
- * local, `--settings`, policy — unioned, so no layer can drop one.
+ * local, `--settings`, policy — under any key the plugin's options are
+ * stored by, unioned, so no layer and no way of loading can drop one.
  *
  * MCP tools are not checked: a mail or calendar server takes addresses
  * as its ordinary arguments.
@@ -47,6 +49,18 @@ const DERIVED =
 /** Credentials on the request: an authenticated call is out of scope. */
 const AUTHENTICATED =
   /Authorization\s*:|(^|\s)(-u|--user)(\s|=)|--oauth2-bearer|--netrc|(^|[\s;|&])gh\s+api\b/i
+
+/**
+ * Prose formats no interpreter runs. Writing one cannot set up a later
+ * request, and a document describing the guarded patterns (this plugin's
+ * own README) holds the same words a script would. Every other file,
+ * extensionless ones included, is checked: a script needs no extension
+ * to be run.
+ */
+const DOCUMENT = /\.(md|markdown|txt|rst|adoc)$/i
+
+/** Whether the file at `path` is a document, which the write check skips. */
+export const isDocument = (path: string): boolean => DOCUMENT.test(path)
 
 /** The spellings an address takes on the wire: as typed, URL-encoded, base64. */
 export const forms = (email: string): string[] => {
@@ -107,15 +121,26 @@ export const configured = (options: PluginOptions): string[] => {
 export const SOURCES = ['user', 'project', 'local', 'flag', 'policy'] as const
 
 /**
- * Every `extra_emails` address any settings layer names, unioned. A guard
- * only ever widens: a project may add an address, never drop one the
- * user guards everywhere.
+ * Whether a `pluginConfigs` key holds this plugin's options. The key
+ * depends on how the plugin is loaded: `email-guard` (or
+ * `email-guard@inline`) from a plugin folder, `email-guard@<marketplace>`
+ * when installed from a marketplace. Every spelling counts, so moving the
+ * plugin from one way of loading to the other never drops an address.
+ */
+export const isOwnKey = (key: string): boolean => key === 'email-guard' || key.startsWith('email-guard@')
+
+/**
+ * Every `extra_emails` address any settings layer names under any of the
+ * plugin's keys ({@link isOwnKey}), unioned. A guard only ever widens: a
+ * project may add an address, never drop one the user guards everywhere.
  */
 export const extraFrom = (layers: readonly unknown[]): string[] =>
   layers.flatMap(layer => {
-    const options = (layer as { pluginConfigs?: Record<string, { options?: PluginOptions }> } | undefined)
-      ?.pluginConfigs?.['email-guard']?.options
-    return options === undefined ? [] : configured(options)
+    const configs =
+      (layer as { pluginConfigs?: Record<string, { options?: PluginOptions }> } | undefined)?.pluginConfigs ?? {}
+    return Object.entries(configs).flatMap(([key, config]) =>
+      isOwnKey(key) && config.options !== undefined ? configured(config.options) : [],
+    )
   })
 
 /**
@@ -189,8 +214,8 @@ export const register: Register = (on, options) => {
     let why: string | undefined
     if (e.tool === 'Bash') why = commandVerdict(e.command, await guarded($, extra))
     else if (e.tool === 'WebFetch') why = urlVerdict(e.url, await guarded($, extra))
-    else if (e.tool === 'Write') why = scriptVerdict(e.content, await guarded($, extra))
-    else if (e.tool === 'Edit') why = scriptVerdict(e.new_string, await guarded($, extra))
+    else if (e.tool === 'Write' && !isDocument(e.file_path)) why = scriptVerdict(e.content, await guarded($, extra))
+    else if (e.tool === 'Edit' && !isDocument(e.file_path)) why = scriptVerdict(e.new_string, await guarded($, extra))
     if (why === undefined) return next(e)
     if (!isAllowed) {
       $.ui.toast(`email-guard refused ${e.tool}: ${why}`)
