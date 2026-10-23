@@ -236,13 +236,13 @@ sessions).
 ledger-pane/
   .claude-plugin/plugin.json
   hooks/hooks.json
-  hooks/register.tsx      wiring: hooks, the command, the tool, the pane
+  hooks/register.tsx      the hooks, the command, the tool, and the pane's drawing
   hooks/store.ts          the only module that touches SQLite
   hooks/capture.ts        parsing bd commands and output, question results
   hooks/model.ts          pure: filtering, grouping, ordering for the pane
-  hooks/pane.tsx          drawing and key handling
-  hooks/*.test.ts
-  types/index.d.ts        the $.state contract
+  hooks/*.test.ts(x)      the plugin's own tests, sqlite3 and bd stood in for
+  integration/            store.ts against a real sqlite3, under node --test
+  types/index.d.ts        the items and the $.state contract
   README.md, DEVELOPMENT.md
 ```
 

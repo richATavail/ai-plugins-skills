@@ -1,0 +1,14 @@
+{
+  "name": "ledger-pane",
+  "version": "0.1.0",
+  "description": "A pane of a project's outstanding decisions and beads, kept across sessions",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "retention_days": {
+      "type": "number",
+      "title": "Retention",
+      "description": "Days a settled item is kept before it is pruned; open items are never pruned",
+      "default": 90
+    }
+  }
+}

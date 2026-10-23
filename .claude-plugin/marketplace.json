@@ -12,6 +12,10 @@
     {
       "name": "email-guard",
       "source": "./plugins/claude-code/email-guard"
+    },
+    {
+      "name": "ledger-pane",
+      "source": "./plugins/claude-code/ledger-pane"
     }
   ]
 }
