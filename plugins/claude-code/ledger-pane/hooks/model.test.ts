@@ -1,15 +1,41 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import type { BeadItem, DecisionItem } from '../types'
-import { decisionList, noteText, promotionDescription, rowLabel, settledCount, toolRequest, viewOf } from './model'
+import type { BeadItem, DecisionItem, LedgerSession } from '../types'
+import {
+  countLabel,
+  dayLabel,
+  decisionDetail,
+  decisionList,
+  noteText,
+  promotionDescription,
+  promptName,
+  rowLabel,
+  toolRequest,
+  topicInstruction,
+  wrapDetail,
+} from './model'
 
 const HERE = '/work/here'
 const THERE = '/work/there'
+
+/** A ledger session with every field filled in; tests override what they vary. */
+const session = (id: string, overrides: Partial<LedgerSession> = {}): LedgerSession => ({
+  project: HERE,
+  id,
+  topic: null,
+  name: `Session ${id}`,
+  nameSource: 'prompt',
+  topicAskedAt: null,
+  createdAt: '2026-10-22T00:00:00Z',
+  updatedAt: '2026-10-22T00:00:00Z',
+  ...overrides,
+})
 
 /** A decision with every field filled in; tests override what they vary. */
 const decision = (id: string, overrides: Partial<DecisionItem> = {}): DecisionItem => ({
   project: HERE,
   id,
+  ledgerSession: 'S-0001',
   kind: 'decision',
   title: `Decision ${id}`,
   status: 'open',
@@ -28,6 +54,7 @@ const decision = (id: string, overrides: Partial<DecisionItem> = {}): DecisionIt
 const bead = (id: string, overrides: Partial<BeadItem> = {}): BeadItem => ({
   project: HERE,
   id,
+  ledgerSession: 'S-0001',
   kind: 'bead',
   title: `Bead ${id}`,
   status: 'open',
@@ -39,41 +66,33 @@ const bead = (id: string, overrides: Partial<BeadItem> = {}): BeadItem => ({
   ...overrides,
 })
 
-describe('the pane’s groups', () => {
-  const items = [
-    bead('ws-a1'),
-    decision('D-AAAA'),
-    bead('ws-b2', { status: 'closed' }),
-    decision('D-BBBB', { status: 'resolved' }),
-    bead('ws-c3', { status: 'gone' }),
-    decision('D-CCCC', { project: THERE }),
-  ]
-
-  // Decisions wait on the person, so they lead the outstanding group; the
-  // settled group stays empty until asked for, and other projects stay out.
-  test('decisions lead, settled items wait to be asked for, other projects stay out', () => {
-    const view = viewOf(items, { project: HERE, isShowingSettled: false, isShowingAllProjects: false })
-    expect(view.outstanding.map(item => item.id)).toEqual(['D-AAAA', 'ws-a1'])
-    expect(view.settled).toEqual([])
-    expect(settledCount(items, { project: HERE, isShowingSettled: false, isShowingAllProjects: false })).toBe(3)
-  })
-
-  // Closed and gone beads, resolved decisions: all settled.
-  test('the settled group and every project are shown when asked', () => {
-    const view = viewOf(items, { project: HERE, isShowingSettled: true, isShowingAllProjects: true })
-    expect(view.outstanding.map(item => item.id)).toEqual(['D-AAAA', 'D-CCCC', 'ws-a1'])
-    expect(view.settled.map(item => item.id)).toEqual(['ws-b2', 'D-BBBB', 'ws-c3'])
-  })
-})
-
 describe('row labels', () => {
   // The mark, the status and the carried-over sign are how a row is read
   // at a glance; a long title must be cut, not wrap the row.
-  test('labels carry mark, status, origin and project, and are cut to width', () => {
-    expect(rowLabel(decision('D-AAAA'), false, false, 80)).toBe('? D-AAAA Decision D-AAAA')
-    expect(rowLabel(bead('ws-a1', { status: 'in_progress' }), false, true, 80)).toBe('● ws-a1 Bead ws-a1 [in_progress] ↩')
-    expect(rowLabel(decision('D-AAAA', { project: THERE }), true, false, 80)).toBe('? there: D-AAAA Decision D-AAAA')
-    expect(rowLabel(decision('D-AAAA', { title: 'x'.repeat(100) }), false, false, 20)).toHaveLength(20)
+  test('labels carry mark, status and origin, and are cut to width', () => {
+    expect(rowLabel(decision('D-AAAA'), false, 80)).toBe('? D-AAAA Decision D-AAAA')
+    expect(rowLabel(bead('ws-a1', { status: 'in_progress' }), true, 80)).toBe('● ws-a1 Bead ws-a1 [in_progress] ↩')
+    expect(rowLabel(decision('D-AAAA', { status: 'dropped' }), false, 80)).toBe('✗ D-AAAA Decision D-AAAA')
+    expect(rowLabel(decision('D-AAAA', { title: 'x'.repeat(100) }), false, 20)).toHaveLength(20)
+  })
+
+  // A tier row's counts read at a glance, and say nothing when nothing is
+  // outstanding rather than a row of zeros.
+  test('counts name only what is outstanding', () => {
+    expect(countLabel({ decisions: 2, beads: 3 })).toBe('2 ? · 3 ●')
+    expect(countLabel({ decisions: 0, beads: 1 })).toBe('1 ●')
+    expect(countLabel({ decisions: 0, beads: 0 })).toBe('')
+  })
+})
+
+describe('ledger session names', () => {
+  // A session is found again by its day and what it was about; a long or
+  // multi-line prompt must still make a one-line name.
+  test('the first prompt names the session on one line', () => {
+    expect(promptName('2026-10-25T12:00:00Z', 'I want to update\n  the plugin')).toBe('Oct 25 · I want to update the plugin')
+    expect(promptName('2026-10-25T12:00:00Z', 'x'.repeat(100))).toHaveLength('Oct 25 · '.length + 40)
+    expect(promptName('2026-10-25T12:00:00Z', '   ')).toBe('Oct 25')
+    expect(dayLabel('2026-01-02T12:00:00Z')).toBe('Jan 2')
   })
 })
 
@@ -99,11 +118,60 @@ describe('what Claude is told', () => {
     expect(noteText([])).toBeNull()
   })
 
-  // list is how Claude recovers the open decisions after compaction.
-  test('list names this project’s open decisions with their options', () => {
-    const items = [decision('D-AAAA', { options: ['a', 'b'] }), decision('D-BBBB', { status: 'resolved' }), decision('D-CCCC', { project: THERE })]
-    expect(decisionList(items, HERE)).toBe('D-AAAA: Decision D-AAAA (options: a; b)')
-    expect(decisionList([], HERE)).toBe('No open decisions.')
+  // Each kind of tier change reads as what the person did, so Claude knows
+  // where its session now lives and what was cleared away.
+  test('tier changes read as what happened', () => {
+    const text = noteText([
+      { itemId: 'T-AAAA', title: 'Parser', action: 'created', detail: null },
+      { itemId: 'S-AAAA', title: 'Oct 25', action: 'attached', detail: 'Parser' },
+      { itemId: 'S-AAAA', title: 'Oct 25', action: 'attached', detail: null },
+      { itemId: 'T-AAAA', title: 'Parser', action: 'merged', detail: 'Lexer' },
+      { itemId: 'S-BBBB', title: 'Oct 22', action: 'continued', detail: null },
+      { itemId: 'T-BBBB', title: 'Lexer', action: 'cleared', detail: 'topic' },
+    ])
+    expect(text?.split('\n').slice(1)).toEqual([
+      '- created topic T-AAAA (Parser)',
+      '- attached ledger session S-AAAA (Oct 25) to topic "Parser"',
+      '- moved ledger session S-AAAA (Oct 25) to Unsorted',
+      '- merged topic T-AAAA (Parser) into "Lexer"',
+      '- made this session continue ledger session S-BBBB (Oct 22)',
+      '- cleared topic T-BBBB (Lexer) from the ledger',
+    ])
+  })
+
+  // list is how Claude recovers the open decisions after compaction; its
+  // scope widens from this session to its topic to the project, and a
+  // decision from another session says which one.
+  test('list answers for the scope asked, naming other sessions', () => {
+    const sessions = [session('S-0001', { topic: 'T-1' }), session('S-0002', { topic: 'T-1' }), session('S-0003')]
+    const items = [
+      decision('D-AAAA', { options: ['a', 'b'] }),
+      decision('D-BBBB', { ledgerSession: 'S-0002' }),
+      decision('D-CCCC', { ledgerSession: 'S-0003' }),
+      decision('D-DDDD', { status: 'resolved' }),
+      decision('D-EEEE', { project: THERE }),
+    ]
+    const current = { project: HERE, session: 'S-0001' }
+    expect(decisionList(items, sessions, current, 'session')).toBe('D-AAAA: Decision D-AAAA (options: a; b)')
+    expect(decisionList(items, sessions, current, 'topic')).toBe(
+      'D-AAAA: Decision D-AAAA (options: a; b)\nD-BBBB: Decision D-BBBB [S-0002 "Session S-0002"]',
+    )
+    expect(decisionList(items, sessions, current, 'project').split('\n')).toHaveLength(3)
+    expect(decisionList(items, sessions, { project: HERE, session: 'S-0003' }, 'topic')).toBe(
+      'D-CCCC: Decision D-CCCC',
+    )
+    expect(decisionList([], sessions, current, 'topic')).toBe('No open decisions.')
+  })
+
+  // The topic question must be put in the exact words the plugin
+  // recognizes, offering at most three topics so the dialog's four-option
+  // limit holds with "No topic for now".
+  test('the topic instruction names the question and its options', () => {
+    const text = topicInstruction(['A', 'B', 'C', 'D'])
+    expect(text).toContain('question exactly "Which ledger topic should this session belong to?"')
+    expect(text).toContain('header "Topic"')
+    expect(text).toContain('"A", "B", "C", "No topic for now".')
+    expect(topicInstruction([])).toContain('"No topic for now", "I\'ll choose in /ledger".')
   })
 })
 
@@ -114,13 +182,15 @@ describe('the tool’s input', () => {
     expect(toolRequest({ action: 'open', title: ' Which? ', options: ['a', 3, 'b'] })).toEqual({ action: 'open', title: 'Which?', options: ['a', 'b'] })
     expect(toolRequest({ action: 'resolve', id: 'D-AAAA', resolution: 'a' })).toEqual({ action: 'resolve', id: 'D-AAAA', resolution: 'a' })
     expect(toolRequest({ action: 'drop', id: 'D-AAAA' })).toEqual({ action: 'drop', id: 'D-AAAA', reason: null })
-    expect(toolRequest({ action: 'list' })).toEqual({ action: 'list' })
+    expect(toolRequest({ action: 'list' })).toEqual({ action: 'list', scope: 'topic' })
+    expect(toolRequest({ action: 'list', scope: 'project' })).toEqual({ action: 'list', scope: 'project' })
   })
 
   test('malformed calls are refused', () => {
     expect(toolRequest({ action: 'open' })).toEqual({ refusal: 'open needs a title.' })
     expect(toolRequest({ action: 'resolve', id: 'D-AAAA' })).toHaveProperty('refusal')
     expect(toolRequest({ action: 'close' })).toHaveProperty('refusal')
+    expect(toolRequest({ action: 'list', scope: 'everything' })).toHaveProperty('refusal')
   })
 })
 
@@ -130,5 +200,27 @@ describe('promotion', () => {
     expect(promotionDescription(decision('D-AAAA', { options: ['a', 'b'], resolution: 'a' }))).toBe(
       'Options considered:\n- a\n- b\n\nDecided: a\n\nRecorded in the session ledger as D-AAAA.',
     )
+  })
+})
+
+describe('detail', () => {
+  // A decision's detail is everything the row leaves out: what was weighed,
+  // how it ended, where it came from, and the bead it became.
+  test('a decision’s detail names options, outcome, origin and promotion', () => {
+    const item = decision('D-AAAA', { options: ['a', 'b'], status: 'resolved', resolution: 'a', promotedTo: 'ws-k2', createdAt: '2026-10-22T12:00:00Z' })
+    expect(decisionDetail(item, [session('S-0001')]).split('\n')).toEqual([
+      'Options: a; b',
+      'Resolved: a',
+      'Raised in S-0001 "Session S-0001" by Claude Code session s1, Oct 22',
+      'Promoted to ws-k2',
+    ])
+    expect(decisionDetail(decision('D-BBBB'), []).split('\n').slice(0, 2)).toEqual(['No options were offered', 'Open'])
+  })
+
+  // bd pads its lines and leaves blank lines behind; the pane must show
+  // its text without either, and never wider than the pane.
+  test('detail text is trimmed and wrapped to the pane', () => {
+    expect(wrapDetail('\nTitle   \n\n\n  one two three four   \n\n\n', 12)).toEqual(['Title', '', '  one two', 'three four'])
+    expect(wrapDetail('abcdefghij', 4)).toEqual(['abcd', 'efgh', 'ij'])
   })
 })

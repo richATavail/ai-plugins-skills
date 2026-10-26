@@ -54,7 +54,9 @@ function world(
     if (e.argv[0] === 'sqlite3') {
       const sql = e.init?.stdin ?? ''
       calls.sql.push(sql)
-      const answer = sqlite(sql)
+      // Every session links to a ledger session at start; a stand-in that
+      // holds nothing for the link answers with this one.
+      const answer = sql.includes('SELECT ledger_session FROM session_links') ? (sqlite(sql) || LINKED) : sqlite(sql)
       return answer === null
         ? { value: { exitCode: 1, stdout: '', stderr: 'Error: disk I/O error', isStdoutTruncated: false, isStderrTruncated: false } }
         : ok(answer)
@@ -69,8 +71,19 @@ function world(
   return calls
 }
 
+/** The ledger session every test session is linked to. */
+const LINKED = '[{"ledger_session":"S-0001"}]'
+
 /** A database that accepts every script and holds nothing. */
 const empty = (): string => ''
+
+/** The row `load` reads for the test session's ledger session, in no topic and not yet asked. */
+const UNASKED =
+  '[{"project":"/work/repo","id":"S-0001","topic":null,"name":"Oct 25","name_source":"date",' +
+  '"topic_asked_at":null,"created_at":"2026-10-25T12:00:00.000Z","updated_at":"2026-10-25T12:00:00.000Z"}]'
+
+/** A database holding only the test session's unasked ledger session. */
+const unasked = (sql: string): string => (sql.includes('FROM sessions\nORDER BY') ? UNASKED : '')
 
 const start = ($: Engine) => $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
 
@@ -171,6 +184,50 @@ describe('capture', () => {
     const recorded = calls.sql.find(sql => sql.includes('Which store?'))
     expect(recorded).toMatch(/"status":"resolved"/)
     expect(recorded).toMatch(/"resolution":"SQLite"/)
+    expect(recorded).toMatch(/"ledgerSession":"S-0001"/)
+  })
+
+  // The topic question's answer is the person's choice of topic: the
+  // plugin makes the topic and files the session under it, and the
+  // question itself is never recorded as a decision.
+  test('an answered topic question files the session, and is not a decision', async ($, on) => {
+    const calls = world(on, sql => (sql.includes('SELECT id FROM topics') ? '[{"id":"T-0001"}]' : ''))
+    on('tool.call', { tool: 'AskUserQuestion' }, () => ({
+      result: { questions: [], answers: { 'Which ledger topic should this session belong to?': 'Parser' } },
+    }))
+    await start($)
+
+    await $.tool.call({
+      tool: 'AskUserQuestion',
+      questions: [
+        {
+          question: 'Which ledger topic should this session belong to?',
+          header: 'Topic',
+          multiSelect: false,
+          options: [{ label: 'No topic for now', description: '' }, { label: "I'll choose in /ledger", description: '' }],
+        },
+      ],
+    })
+    expect(calls.sql.some(sql => sql.includes('topic_asked_at = COALESCE'))).toBe(true)
+    expect(calls.sql.find(sql => sql.includes('INSERT INTO topics'))).toMatch(/"name":"Parser"/)
+    expect(calls.sql.find(sql => sql.includes('UPDATE sessions SET topic = '))).toMatch(/"topic":"T-0001"/)
+    expect(calls.sql.some(sql => sql.includes("'decision'") && sql.includes('Which ledger topic'))).toBe(false)
+  })
+
+  // A dialog the idle timeout resolved was answered by no one: the session
+  // stays unsorted, whatever the timeout picked.
+  test('an idle-resolved topic question files nothing', async ($, on) => {
+    const calls = world(on, empty)
+    on('tool.call', { tool: 'AskUserQuestion' }, () => ({
+      result: { questions: [], answers: { 'Which ledger topic should this session belong to?': 'Parser' }, afkTimeoutMs: 60000 },
+    }))
+    await start($)
+
+    await $.tool.call({
+      tool: 'AskUserQuestion',
+      questions: [{ question: 'Which ledger topic should this session belong to?', header: 'Topic', multiSelect: false, options: [] }],
+    })
+    expect(calls.sql.some(sql => sql.includes('INSERT INTO topics'))).toBe(false)
   })
 })
 
@@ -204,5 +261,133 @@ describe('telling Claude', () => {
     expect('drop' in entered ? [] : entered.context).toEqual([
       'Since your last turn, the person changed the decision ledger:\n- resolved D-AAAA (Which store?): SQLite',
     ])
+  })
+
+  // An interactive session not yet in a topic is asked once, on its first
+  // prompt, which also names its ledger session.
+  test('the first prompt carries the topic question and names the session', async ($, on) => {
+    const calls = world(on, unasked)
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    await start($)
+
+    const entered = await $.prompt.submit({ text: 'Update the parser', wait: false, origin: { kind: 'composer' } })
+    const context = 'drop' in entered ? [] : (entered.context ?? [])
+    expect(context.some(text => text.includes('Which ledger topic should this session belong to?'))).toBe(true)
+    expect(calls.sql.find(sql => sql.includes("name_source = 'prompt'"))).toMatch(/Oct 25 · Update the parser/)
+    expect(calls.sql.some(sql => sql.includes('topic_asked_at = COALESCE'))).toBe(true)
+  })
+})
+
+describe('the pane', () => {
+  // The pane opens on the session's own topic, here Unsorted, and pressing
+  // a tier row twice drills into it: the first press selects, the second
+  // acts.
+  test('opens at the session’s tier and drills on a second press', async ($, on) => {
+    world(on, unasked)
+    await start($)
+
+    const ui = await $.ui.mount(PANE)
+    expect((await ui.find({ type: 'Text', text: /^Ledger · / }))?.text).toBe('Ledger · All › repo › Unsorted')
+    const row = JSON.stringify({ row: 'session', project: ROOT, session: 'S-0001' })
+    expect((await ui.find({ key: row }))?.text).toMatch(/S-0001 Oct 25 ◂ this session/)
+    await ui.press({ key: row })
+    await ui.press({ key: row })
+    expect((await ui.find({ type: 'Text', text: /^Ledger · / }))?.text).toBe('Ledger · All › repo › Unsorted › S-0001 Oct 25')
+    await ui.press({ key: 'up' })
+    await ui.press({ key: 'up' })
+    expect((await ui.find({ type: 'Text', text: /^Ledger · / }))?.text).toBe('Ledger · All › repo')
+    await ui.unmount()
+  })
+
+  // A bead's row expands to bd's own text, asked when expanded; pressing
+  // it again folds it away.
+  test('a bead’s detail expands from bd show and collapses', async ($, on) => {
+    const bead =
+      '[{"project":"/work/repo","id":"probe-1z1","ledger_session":"S-0001","kind":"bead","title":"First probe",' +
+      '"status":"open","options":"[]","resolution":null,"source":"shell","promoted_to":null,"session_id":"s1",' +
+      '"created_at":"2026-10-25T12:00:00.000Z","updated_at":"2026-10-25T12:00:00.000Z","settled_at":null}]'
+    const calls = world(
+      on,
+      sql => (sql.includes('FROM items\nORDER BY') ? bead : unasked(sql)),
+      argv => (argv[1] === 'show' && argv[2] === 'probe-1z1' ? 'probe-1z1 · First probe   [P2 · OPEN]   \n\nDESCRIPTION\n' : '[]'),
+    )
+    await start($)
+
+    const ui = await $.ui.mount(PANE)
+    const row = JSON.stringify({ row: 'item', project: ROOT, id: 'probe-1z1' })
+    await ui.press({ key: row })
+    await ui.press({ key: row })
+    expect(calls.bd.at(-1)).toEqual({ argv: ['bd', 'show', 'probe-1z1'], cwd: ROOT })
+    expect((await ui.find({ type: 'Text', text: /DESCRIPTION/ }))?.text).toBe('      DESCRIPTION')
+    await ui.press({ key: row })
+    expect(await ui.find({ type: 'Text', text: /DESCRIPTION/ })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  // Filing a session is the person's act: t opens a picker of the
+  // project's active topics, and picking one files the session there and
+  // waits as a note for Claude.
+  test('t files this session under a picked topic', async ($, on) => {
+    const topics =
+      '[{"project":"/work/repo","id":"T-0001","name":"Parser","archived_at":null,' +
+      '"created_at":"2026-10-25T12:00:00.000Z","updated_at":"2026-10-25T12:00:00.000Z"}]'
+    const calls = world(on, sql => (sql.includes('FROM topics\nORDER BY') ? topics : unasked(sql)))
+    await start($)
+
+    const ui = await $.ui.mount(PANE)
+    await ui.press({ key: 'file this session' })
+    await ui.press({ key: 'pick-T-0001' })
+    const attached = calls.sql.find(sql => sql.includes('UPDATE sessions SET topic = '))
+    expect(attached).toMatch(/"session":"S-0001"/)
+    expect(attached).toMatch(/"topic":"T-0001"/)
+    expect(attached).toMatch(/'attached'/)
+    await ui.unmount()
+  })
+
+  // Continuing an earlier session moves this session's writing there, so
+  // later captures land in it.
+  test('c makes this session continue an earlier one', async ($, on) => {
+    const earlier =
+      '[{"project":"/work/repo","id":"S-0002","topic":null,"name":"Oct 22","name_source":"prompt",' +
+      '"topic_asked_at":"2026-10-22T12:00:00.000Z","created_at":"2026-10-22T12:00:00.000Z","updated_at":"2026-10-22T12:00:00.000Z"}]'
+    const item =
+      '[{"project":"/work/repo","id":"D-AAAA","ledger_session":"S-0002","kind":"decision","title":"Old",' +
+      '"status":"open","options":"[]","resolution":null,"source":"tool","promoted_to":null,"session_id":"old",' +
+      '"created_at":"2026-10-22T12:00:00.000Z","updated_at":"2026-10-22T12:00:00.000Z","settled_at":null}]'
+    const calls = world(on, sql =>
+      sql.includes('FROM sessions\nORDER BY')
+        ? JSON.stringify([...JSON.parse(UNASKED), ...JSON.parse(earlier)])
+        : sql.includes('FROM items\nORDER BY')
+          ? item
+          : '',
+    )
+    await start($)
+
+    const ui = await $.ui.mount(PANE)
+    const row = JSON.stringify({ row: 'session', project: ROOT, session: 'S-0002' })
+    await ui.press({ key: row })
+    await ui.press({ key: 'continue here' })
+    const moved = calls.sql.find(sql => sql.includes('UPDATE session_links SET ledger_session'))
+    expect(moved).toMatch(/"from":"S-0001"/)
+    expect(moved).toMatch(/"to":"S-0002"/)
+    expect((await ui.find({ key: row }))?.text).toMatch(/◂ this session/)
+    await ui.unmount()
+  })
+
+  // Clearing deletes ledger rows only: no bd command may run, whatever is
+  // cleared.
+  test('clearing a session asks first and never runs bd', async ($, on) => {
+    const calls = world(on, unasked)
+    await start($)
+
+    const ui = await $.ui.mount(PANE)
+    await ui.press({ key: JSON.stringify({ row: 'session', project: ROOT, session: 'S-0001' }) })
+    await ui.press({ key: 'clear' })
+    expect((await ui.find({ type: 'Text', text: /^Clear session/ }))?.text).toMatch(/Beads in bd are untouched/)
+    const before = calls.bd.length
+    await ui.press({ key: 'confirm-clear' })
+    expect(calls.sql.some(sql => sql.includes('DELETE FROM session_links') && sql.includes('"action":"cleared"'))).toBe(true)
+    expect(calls.bd.length).toBe(before)
+    await ui.unmount()
   })
 })

@@ -1,0 +1,249 @@
+import { describe, expect, test } from 'claude-code/testing'
+
+import type { BeadItem, DecisionItem, LedgerSession, Topic } from '../types'
+import type { Ledger } from './store'
+import { breadcrumb, clearQuestion, clearSummary, homePath, isLive, parentPath, pathOf, recentTopics, tierView } from './tiers'
+import type { ViewLine, ViewOptions } from './tiers'
+
+const HERE = '/work/here'
+const THERE = '/work/there'
+const AT = '2026-10-22T00:00:00Z'
+
+/** A decision in ledger session `session` of HERE; tests override what they vary. */
+const decision = (id: string, session: string, overrides: Partial<DecisionItem> = {}): DecisionItem => ({
+  project: HERE,
+  id,
+  ledgerSession: session,
+  kind: 'decision',
+  title: id,
+  status: 'open',
+  options: [],
+  resolution: null,
+  promotedTo: null,
+  source: 'tool',
+  sessionId: 'c1',
+  createdAt: AT,
+  updatedAt: AT,
+  settledAt: null,
+  ...overrides,
+})
+
+/** A bead in ledger session `session` of HERE; tests override what they vary. */
+const bead = (id: string, session: string, overrides: Partial<BeadItem> = {}): BeadItem => ({
+  project: HERE,
+  id,
+  ledgerSession: session,
+  kind: 'bead',
+  title: id,
+  status: 'open',
+  source: 'shell',
+  sessionId: 'c1',
+  createdAt: AT,
+  updatedAt: AT,
+  settledAt: null,
+  ...overrides,
+})
+
+/** A ledger session of HERE in `topic` (null for Unsorted). */
+const session = (id: string, topic: string | null, overrides: Partial<LedgerSession> = {}): LedgerSession => ({
+  project: HERE,
+  id,
+  topic,
+  name: `name ${id}`,
+  nameSource: 'prompt',
+  topicAskedAt: AT,
+  createdAt: AT,
+  updatedAt: AT,
+  ...overrides,
+})
+
+/** A topic of HERE. */
+const topic = (id: string, name: string, overrides: Partial<Topic> = {}): Topic => ({
+  project: HERE,
+  id,
+  name,
+  archivedAt: null,
+  createdAt: AT,
+  updatedAt: AT,
+  ...overrides,
+})
+
+/**
+ * One project with a topic "Parser" holding a working session (S-1), a
+ * finished one (S-2) and an empty one (S-3); an archived topic; an
+ * Unsorted session (S-4); and a second project with nothing outstanding.
+ */
+const LEDGER: Ledger = {
+  // By name, as the store loads them.
+  topics: [topic('T-3', 'Lexer'), topic('T-2', 'Old', { archivedAt: AT }), topic('T-1', 'Parser', { updatedAt: '2026-10-23T00:00:00Z' })],
+  sessions: [
+    session('S-1', 'T-1'),
+    session('S-2', 'T-1'),
+    session('S-3', 'T-1'),
+    session('S-4', null),
+    session('S-9', null, { project: THERE }),
+  ],
+  items: [
+    bead('ws-1', 'S-1'),
+    decision('D-1', 'S-1'),
+    decision('D-2', 'S-1', { status: 'resolved' }),
+    bead('ws-2', 'S-2', { status: 'closed' }),
+    decision('D-4', 'S-4'),
+    decision('D-9', 'S-9', { project: THERE, status: 'dropped' }),
+  ],
+}
+
+const FOLDED: ViewOptions = { current: null, isShowingSettled: false, isFlat: false }
+
+/** A view's lines as short strings, so a test reads the whole view at once. */
+const shape = (lines: readonly ViewLine[]): string[] =>
+  lines.map(line => {
+    switch (line.line) {
+      case 'heading':
+        return `# ${line.text}`
+      case 'fold':
+        return `~ ${line.text}`
+      case 'tier':
+        return `> ${line.label}${line.counts === '' ? '' : ` [${line.counts}]`}`
+      case 'item':
+        return `- ${line.item.id}`
+    }
+  })
+
+describe('what each tier shows', () => {
+  // The top tier is a list of projects with counts; a project with nothing
+  // outstanding is noise until asked for.
+  test('all projects: quiet projects fold', () => {
+    expect(shape(tierView(LEDGER, { tier: 'all' }, FOLDED))).toEqual([
+      '> here [2 ? · 1 ●]',
+      '~ 1 project with nothing outstanding; s shows them',
+    ])
+    expect(shape(tierView(LEDGER, { tier: 'all' }, { ...FOLDED, isShowingSettled: true }))).toEqual([
+      '> here [2 ? · 1 ●]',
+      '> there',
+    ])
+  })
+
+  // A project lists its active topics, then Unsorted, each with the counts
+  // rolled up from its sessions; archived topics fold.
+  test('a project: topics roll up, archived ones fold', () => {
+    expect(shape(tierView(LEDGER, { tier: 'project', project: HERE }, FOLDED))).toEqual([
+      '> Lexer',
+      '> Parser [1 ? · 1 ●]',
+      '> Unsorted [1 ?]',
+      '~ 1 archived topic; s shows them',
+    ])
+  })
+
+  // A topic is the roll-up of its sessions: each session heads its own
+  // outstanding items. A finished session folds; an empty one is not
+  // listed at all.
+  test('a topic: sessions head their items; finished fold; empty hidden', () => {
+    expect(shape(tierView(LEDGER, { tier: 'topic', project: HERE, topic: 'T-1' }, FOLDED))).toEqual([
+      '> S-1 name S-1 [1 ? · 1 ●]',
+      '- D-1',
+      '- ws-1',
+      '~ 1 settled item; s shows them',
+      '~ 1 finished session; s shows them',
+    ])
+    expect(shape(tierView(LEDGER, { tier: 'topic', project: HERE, topic: 'T-1' }, { ...FOLDED, isShowingSettled: true }))).toEqual([
+      '> S-1 name S-1 [1 ? · 1 ●]',
+      '- D-1',
+      '- ws-1',
+      '- D-2',
+      '> S-2 name S-2',
+      '- ws-2',
+    ])
+  })
+
+  // The session this Claude Code session writes to always has a place to
+  // look, even before it holds anything or once everything in it is
+  // settled.
+  test('the current session is listed even when empty', () => {
+    const current = { project: HERE, session: 'S-3' }
+    expect(shape(tierView(LEDGER, { tier: 'topic', project: HERE, topic: 'T-1' }, { ...FOLDED, current }))).toContain(
+      '> S-3 name S-3 ◂ this session',
+    )
+  })
+
+  // A session lists decisions before beads, then folds what is settled.
+  test('a session: its items, settled folded', () => {
+    expect(shape(tierView(LEDGER, { tier: 'session', project: HERE, session: 'S-1' }, FOLDED))).toEqual([
+      '- D-1',
+      '- ws-1',
+      '~ 1 settled item; s shows them',
+    ])
+  })
+
+  // Flattened, a project is every outstanding item under its topic, and
+  // the top tier names the project in each heading.
+  test('flat views group outstanding items by topic and project', () => {
+    expect(shape(tierView(LEDGER, { tier: 'project', project: HERE }, { ...FOLDED, isFlat: true }))).toEqual([
+      '# Parser',
+      '- D-1',
+      '- ws-1',
+      '# Unsorted',
+      '- D-4',
+    ])
+    expect(shape(tierView(LEDGER, { tier: 'all' }, { ...FOLDED, isFlat: true }))[0]).toBe('# here › Parser')
+  })
+})
+
+describe('moving between tiers', () => {
+  // The pane opens where the session's work is: its topic, or Unsorted.
+  test('home is the current session’s topic, or Unsorted', () => {
+    expect(homePath(LEDGER, { project: HERE, session: 'S-1' })).toEqual({ tier: 'topic', project: HERE, topic: 'T-1' })
+    expect(homePath(LEDGER, { project: HERE, session: 'S-4' })).toEqual({ tier: 'topic', project: HERE, topic: null })
+    expect(homePath(LEDGER, null)).toEqual({ tier: 'all' })
+  })
+
+  // Up from a session goes to the topic it is in, wherever it was opened from.
+  test('up climbs one tier at a time', () => {
+    expect(parentPath(LEDGER, { tier: 'session', project: HERE, session: 'S-1' })).toEqual({ tier: 'topic', project: HERE, topic: 'T-1' })
+    expect(parentPath(LEDGER, { tier: 'topic', project: HERE, topic: null })).toEqual({ tier: 'project', project: HERE })
+    expect(parentPath(LEDGER, { tier: 'project', project: HERE })).toEqual({ tier: 'all' })
+    expect(parentPath(LEDGER, { tier: 'all' })).toBeNull()
+  })
+
+  // Tier rows drill; item rows do not.
+  test('tier rows name the tier they drill into', () => {
+    expect(pathOf({ row: 'topic', project: HERE, topic: null })).toEqual({ tier: 'topic', project: HERE, topic: null })
+    expect(pathOf({ row: 'item', project: HERE, id: 'D-1' })).toBeNull()
+  })
+
+  // A tier cleared or merged away must send the pane home, not leave it
+  // showing nothing under a stale name.
+  test('a path to a tier that is gone is not live', () => {
+    expect(isLive(LEDGER, { tier: 'topic', project: HERE, topic: 'T-1' })).toBe(true)
+    expect(isLive(LEDGER, { tier: 'topic', project: HERE, topic: 'T-404' })).toBe(false)
+    expect(isLive(LEDGER, { tier: 'session', project: HERE, session: 'S-404' })).toBe(false)
+  })
+
+  // The breadcrumb says where the pane is, from the top.
+  test('the breadcrumb names every tier above', () => {
+    expect(breadcrumb(LEDGER, { tier: 'all' })).toBe('All')
+    expect(breadcrumb(LEDGER, { tier: 'topic', project: HERE, topic: null })).toBe('All › here › Unsorted')
+    expect(breadcrumb(LEDGER, { tier: 'session', project: HERE, session: 'S-1' })).toBe('All › here › Parser › S-1 name S-1')
+  })
+})
+
+describe('the topic question’s offer', () => {
+  // The question offers the topics most likely wanted: active ones, most
+  // recently used first.
+  test('active topics, most recently used first', () => {
+    expect(recentTopics(LEDGER, HERE).map(one => one.name)).toEqual(['Parser', 'Lexer'])
+  })
+})
+
+describe('clearing', () => {
+  // The confirmation must count everything that goes, open and settled,
+  // so the person knows what they are deleting.
+  test('the confirmation counts what a topic holds', () => {
+    const summary = clearSummary(LEDGER, { tier: 'topic', project: HERE, topic: 'T-1' })
+    expect(summary).toEqual({ name: 'Parser', sessions: 3, decisions: 2, openDecisions: 1, beads: 2, openBeads: 1 })
+    expect(clearQuestion('topic', summary)).toBe(
+      'Clear topic "Parser": 3 sessions, 2 decisions (1 open), 2 beads (1 open)? Beads in bd are untouched.',
+    )
+    expect(clearSummary(LEDGER, { tier: 'project', project: HERE }).sessions).toBe(4)
+  })
+})

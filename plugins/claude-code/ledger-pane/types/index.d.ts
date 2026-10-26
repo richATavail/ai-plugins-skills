@@ -15,9 +15,13 @@ export type ItemCommon = {
   project: string
   // `D-` and four base32 characters for a decision; the bead's own ID.
   id: string
+  // The ledger session it is filed under (`S-` and four base32 characters).
+  // Its topic is the ledger session's, so moving a session moves its items.
+  ledgerSession: string
   title: string
   source: Source
-  // The session that first recorded it; a different one reads as carried over.
+  // The Claude Code session that first recorded it; a different one reads
+  // as carried over.
   sessionId: string
   // ISO 8601, UTC.
   createdAt: string
@@ -57,23 +61,194 @@ export type Item = DecisionItem | BeadItem
 /** Names one item: an ID is unique within its project only. */
 export type ItemKey = { project: string; id: string }
 
+/**
+ * A flat, named group of ledger sessions the person chooses: a feature, a
+ * subsystem, anything that keeps related work together. Topics do not
+ * nest, and only the person creates, renames, merges, archives or clears
+ * one.
+ */
+export type Topic = {
+  project: string
+  // `T-` and four base32 characters, unique within the project.
+  id: string
+  // Unique within the project, compared without regard to case.
+  name: string
+  // ISO 8601, UTC; null while the topic is active. An archived topic is
+  // folded out of the project's view and offered for nothing.
+  archivedAt: string | null
+  createdAt: string
+  // Also moved when a session is attached, so the topic question offers
+  // the most recently used topics first.
+  updatedAt: string
+}
+
+/** Names one topic: an ID is unique within its project only. */
+export type TopicKey = { project: string; topic: string }
+
+/**
+ * How a ledger session got its name: the date it began, that date and the
+ * opening words of its first prompt, or the person's own words. Only a
+ * `date` name is replaced by the first prompt's.
+ */
+export type NameSource = 'date' | 'prompt' | 'person'
+
+/**
+ * Where captured items are written. One belongs to at most one topic;
+ * one in none is listed under the project's Unsorted group. Several Claude
+ * Code sessions may write to one ledger session, each through its link.
+ */
+export type LedgerSession = {
+  project: string
+  // `S-` and four base32 characters, unique within the project.
+  id: string
+  // The topic's ID; null for Unsorted.
+  topic: string | null
+  name: string
+  nameSource: NameSource
+  // When the topic question was answered or dismissed; null until then,
+  // which is while the question is put.
+  topicAskedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+/** Names one ledger session: an ID is unique within its project only. */
+export type SessionKey = { project: string; session: string }
+
+/**
+ * The tier the pane shows. `topic` null is the project's Unsorted group,
+ * the sessions in no topic.
+ */
+export type TierPath =
+  | { tier: 'all' }
+  | { tier: 'project'; project: string }
+  | { tier: 'topic'; project: string; topic: string | null }
+  | { tier: 'session'; project: string; session: string }
+
+/** One selectable row of the pane: a tier beneath the one shown, or an item. */
+export type RowKey =
+  | { row: 'project'; project: string }
+  | { row: 'topic'; project: string; topic: string | null }
+  | { row: 'session'; project: string; session: string }
+  | { row: 'item'; project: string; id: string }
+
+/** A tier the person may clear: everything beneath it is deleted. */
+export type ClearTarget =
+  | { tier: 'project'; project: string }
+  | { tier: 'topic'; project: string; topic: string }
+  | { tier: 'session'; project: string; session: string }
+
+/** What a name typed in the pane is for. */
+export type Naming =
+  | { purpose: 'new-topic'; project: string }
+  | { purpose: 'rename-topic'; project: string; topic: string }
+  | { purpose: 'rename-session'; project: string; session: string }
+
+/** What a tracker says of one of its issues now: the ledger caches the title and status. */
+export type IssueState = { id: string; title: string; status: string }
+
+/** What running one command printed, as a {@link CommandRunner} hands it back. */
+export type CommandResult = { exitCode: number; stdout: string; stderr: string }
+
+/**
+ * Runs one command in `cwd` and returns what it printed; rejects when the
+ * command could not be started at all. The plugin's runs it through
+ * `$.process.run`; a test's answers from recordings. `env` adds to the
+ * session's environment.
+ */
+export type CommandRunner = (
+  argv: readonly string[],
+  cwd: string,
+  env?: Readonly<Record<string, string>>,
+) => Promise<CommandResult>
+
+/**
+ * An issue tracker the ledger makes discoverable: it recognizes the
+ * commands that create and change the tracker's issues, reads their IDs
+ * from what those commands print, asks the tracker for an issue's current
+ * state and for its full text, and creates the issue a decision is
+ * promoted to. The tracker stays the issues' source of truth; the ledger
+ * never changes an issue except by that promotion, which the person asks
+ * for.
+ *
+ * Implementers hold no state: whatever they need of a project (its issue
+ * prefix) is asked for through `prefix` and kept by the caller.
+ */
+export interface Tracker {
+  // The tracker's name in messages to the person: `bd`.
+  readonly name: string
+  /**
+   * Whether a shell command runs one of the tracker's commands that
+   * create issues, and one that changes them; both false for a command
+   * the ledger need not look at.
+   */
+  effectOf(command: string): { isCreating: boolean; isChanging: boolean }
+  /** The project's issue-ID prefix, or null where the tracker is not set up. */
+  prefix(run: CommandRunner, project: string): Promise<string | null>
+  /** The IDs of issues a creating command's output says it created. */
+  createdIds(output: string, prefix: string | null): string[]
+  /** Every ID of the project's prefix a changing command's output names. */
+  mentionedIds(output: string, prefix: string): string[]
+  /**
+   * What the tracker says now of `ids`: the ones it found, leaving out the
+   * ones it did not; null when it did not answer at all.
+   */
+  states(run: CommandRunner, project: string, ids: readonly string[]): Promise<IssueState[] | null>
+  /** The issue's full text as the tracker prints it, or why it could not be had. */
+  detail(run: CommandRunner, project: string, id: string): Promise<{ text: string } | { failure: string }>
+  /** Creates the issue a decision is promoted to, and returns its ID, or why it could not. */
+  createDecision(
+    run: CommandRunner,
+    project: string,
+    title: string,
+    description: string,
+  ): Promise<{ id: string } | { failure: string }>
+}
+
+/**
+ * An expanded item's detail. A bead's text comes from its tracker and is
+ * held only while expanded; `text` is null while it is being fetched, and
+ * `isFailed` says the tracker could not be asked.
+ */
+export type Detail = { key: ItemKey; text: string | null; isFailed: boolean }
+
 declare module 'claude-code' {
   interface PluginState {
     'ledger-pane': {
-      // Every project's items, as last read from the database.
+      // Every project's items, topics and ledger sessions, as last read
+      // from the database; the tier views are computed from these.
       items: Item[]
+      topics: Topic[]
+      sessions: LedgerSession[]
       // This session's project root; null until the session has started.
       project: string | null
+      // The ledger session this Claude Code session writes to.
+      current: SessionKey | null
       // Why the database cannot be used, shown in the pane; null when it can.
       error: string | null
+      // The tier shown; null is the session's own topic, or Unsorted.
+      path: TierPath | null
       // The row the actions apply to.
-      selected: ItemKey | null
+      selected: RowKey | null
+      // Settled items, finished sessions, archived topics and quiet
+      // projects, which are otherwise folded into counts.
       isShowingSettled: boolean
-      isShowingAllProjects: boolean
+      // Every outstanding item beneath the tier, rather than its tiers.
+      isFlat: boolean
       // The selected decision whose resolution is being typed.
       resolving: ItemKey | null
       // The selected decision awaiting a y or x before it is promoted.
       promoting: ItemKey | null
+      // A name being typed for a new topic, or a rename.
+      naming: Naming | null
+      // The ledger session whose topic is being picked.
+      picking: SessionKey | null
+      // The topic whose merge target is being picked.
+      merging: TopicKey | null
+      // The tier awaiting a y or x before it is cleared.
+      clearing: ClearTarget | null
+      // The item whose detail is shown beneath its row.
+      detail: Detail | null
     }
   }
 }

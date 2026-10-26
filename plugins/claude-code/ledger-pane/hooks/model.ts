@@ -1,48 +1,16 @@
 /**
- * What the pane shows and what Claude is told, computed from the items:
- * grouping, ordering, row labels, and the texts composed for the model.
- * Pure, so `model.test.ts` covers it without a session.
+ * What the pane's rows say and what Claude is told, computed from the
+ * items: row labels, ledger session names, the texts composed for the
+ * model, and the checking of the tool's input. Pure, so `model.test.ts`
+ * covers it without a session. Which rows a tier shows is `tiers.ts`'s.
  */
-import type { DecisionItem, Item, ItemKey } from '../types'
+import type { DecisionItem, Item, LedgerSession, SessionKey } from '../types'
+import { CHOOSE_LATER, NO_TOPIC, TOPIC_HEADER, TOPIC_QUESTION } from './capture'
 import type { Note } from './store'
 
 /** Whether an item belongs in the outstanding group: an open decision, or a bead not closed or gone. */
 export const isOutstanding = (item: Item): boolean =>
   item.kind === 'decision' ? item.status === 'open' : item.status !== 'closed' && item.status !== 'gone'
-
-/** Whether two keys name the same item. */
-export const isSameKey = (a: ItemKey | null, b: ItemKey | null): boolean =>
-  a !== null && b !== null && a.project === b.project && a.id === b.id
-
-/** What the pane is asked to show. */
-export type ViewOptions = {
-  project: string | null
-  isShowingSettled: boolean
-  isShowingAllProjects: boolean
-}
-
-/** The pane's two groups, each in the order drawn. */
-export type View = { outstanding: Item[]; settled: Item[] }
-
-/**
- * Groups the items for the pane. Outstanding decisions come before
- * outstanding beads, since a decision waits on the person and a bead on
- * work; within each kind the newest comes first, the order `load` reads
- * them in. The settled group is empty unless asked for.
- */
-export const viewOf = (items: readonly Item[], options: ViewOptions): View => {
-  const shown = items.filter(item => options.isShowingAllProjects || item.project === options.project)
-  const outstanding = shown.filter(isOutstanding)
-
-  return {
-    outstanding: [...outstanding.filter(item => item.kind === 'decision'), ...outstanding.filter(item => item.kind === 'bead')],
-    settled: options.isShowingSettled ? shown.filter(item => !isOutstanding(item)) : [],
-  }
-}
-
-/** How many settled items the folded group stands for. */
-export const settledCount = (items: readonly Item[], options: ViewOptions): number =>
-  items.filter(item => (options.isShowingAllProjects || item.project === options.project) && !isOutstanding(item)).length
 
 /** A project's folder name, for rows drawn from every project. */
 export const projectName = (root: string): string => root.slice(root.lastIndexOf('/') + 1) || root
@@ -51,28 +19,58 @@ export const projectName = (root: string): string => root.slice(root.lastIndexOf
 export const clip = (text: string, width: number): string =>
   text.length <= width ? text : `${text.slice(0, Math.max(0, width - 1))}…`
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** The local day of an ISO 8601 time, as a ledger session's name begins: `Oct 25`. */
+export const dayLabel = (iso: string): string => {
+  const at = new Date(iso)
+  return `${MONTHS[at.getMonth()] ?? '?'} ${at.getDate()}`
+}
+
+/** How many characters of the first prompt a ledger session's name keeps. */
+const PROMPT_NAME_LENGTH = 40
+
 /**
- * One row's label: a mark for its kind and standing, the ID, the title,
- * the bead's status when it is not plain `open`, `↩` for an item carried
- * over from an earlier session, and the project when rows from every
- * project are shown. For example `? D-7KQ2 Which store?` for an open
- * decision, `● ws-a1 Fix the parser [in_progress] ↩` for a bead.
+ * A ledger session's name from the day it began and its first prompt's
+ * opening words, on one line: `Oct 25 · I want to update the plugins…`.
+ * A prompt with no words leaves the day alone.
  */
-export const rowLabel = (item: Item, isShowingProject: boolean, isCarried: boolean, width: number): string => {
+export const promptName = (startedAt: string, prompt: string): string => {
+  const words = prompt.replace(/\s+/g, ' ').trim()
+  return words === '' ? dayLabel(startedAt) : `${dayLabel(startedAt)} · ${clip(words, PROMPT_NAME_LENGTH)}`
+}
+
+/**
+ * One item's label: a mark for its kind and standing, the ID, the title,
+ * the bead's status when it is not plain `open`, and `↩` for an item
+ * recorded by another Claude Code session. For example `? D-7KQ2 Which
+ * store?` for an open decision, `● ws-a1 Fix the parser [in_progress] ↩`
+ * for a bead.
+ */
+export const rowLabel = (item: Item, isCarried: boolean, width: number): string => {
   const mark = item.kind === 'decision' ? decisionMark(item) : isOutstanding(item) ? '●' : '○'
   const status = item.kind === 'bead' && item.status !== 'open' ? ` [${item.status}]` : ''
-  const where = isShowingProject ? `${projectName(item.project)}: ` : ''
   const carried = isCarried ? ' ↩' : ''
 
-  return clip(`${mark} ${where}${item.id} ${item.title}${status}${carried}`, width)
+  return clip(`${mark} ${item.id} ${item.title}${status}${carried}`, width)
 }
 
 /** `?` waiting on the person, `✓` resolved, `✗` dropped. */
 const decisionMark = (item: DecisionItem): string =>
   item.status === 'open' ? '?' : item.status === 'resolved' ? '✓' : '✗'
 
-/** Whether an item was first recorded in an earlier session than this one. */
+/** Whether an item was first recorded in another Claude Code session than this one. */
 export const isCarriedOver = (item: Item, sessionId: string): boolean => item.sessionId !== sessionId
+
+/**
+ * The outstanding counts a tier row carries: `2 ? · 3 ●` for two open
+ * decisions and three outstanding beads; empty when nothing is
+ * outstanding.
+ */
+export const countLabel = (counts: { decisions: number; beads: number }): string =>
+  [counts.decisions > 0 ? `${counts.decisions} ?` : '', counts.beads > 0 ? `${counts.beads} ●` : '']
+    .filter(Boolean)
+    .join(' · ')
 
 /**
  * The context attached to the person's next prompt telling Claude what
@@ -94,6 +92,24 @@ export const noteText = (notes: readonly Note[]): string | null => {
         return `promoted ${what} to bead ${note.detail ?? ''}`.trimEnd()
       case 'untracked':
         return `stopped tracking ${what}`
+      case 'created':
+        return `created topic ${what}`
+      case 'renamed':
+        return `renamed ${note.itemId} to "${note.title}"`
+      case 'attached':
+        return note.detail === null
+          ? `moved ledger session ${what} to Unsorted`
+          : `attached ledger session ${what} to topic "${note.detail}"`
+      case 'merged':
+        return `merged topic ${what} into "${note.detail ?? ''}"`
+      case 'archived':
+        return `archived topic ${what}`
+      case 'unarchived':
+        return `unarchived topic ${what}`
+      case 'continued':
+        return `made this session continue ledger session ${what}`
+      case 'cleared':
+        return `cleared ${note.detail ?? 'tier'} ${what} from the ledger`
       default:
         return `${note.action} ${what}`
     }
@@ -108,8 +124,34 @@ export const PROMPT_SECTION = [
   'When you ask the person to choose between options in prose, call mcp__ledger-pane__record_decision',
   'with action "open" (a short title and the options) before asking, and with "resolve" (or "drop")',
   'once they answer. Questions asked through AskUserQuestion are recorded on their own; do not record',
-  'them again. Call it with action "list" to see the open decisions, for example after compaction.',
+  'them again. Call it with action "list" to see the open decisions, for example after compaction;',
+  'its "scope" is "topic" by default, or "session" or "project". Settle a decision as soon as it is',
+  'settled. You never attach, move or clear ledger sessions or topics; the person does that.',
 ].join(' ')
+
+/** How many existing topics the topic question offers; the dialog takes four options at most. */
+const OFFERED_TOPICS = 3
+
+/**
+ * The instruction that has Claude put the topic question, attached to the
+ * first prompt of a session whose ledger session has no topic and has not
+ * been asked. `topics` are the project's active topic names, most recently
+ * used first.
+ */
+export const topicInstruction = (topics: readonly string[]): string => {
+  const offered = topics.slice(0, OFFERED_TOPICS)
+  const options = offered.length === 0 ? [NO_TOPIC, CHOOSE_LATER] : [...offered, NO_TOPIC]
+
+  return [
+    'Ledger topic: this session is not yet in a ledger topic.',
+    'At the start of this reply, before other work, ask the person with AskUserQuestion,',
+    `one question, header "${TOPIC_HEADER}", question exactly "${TOPIC_QUESTION}",`,
+    `multiSelect false, and these option labels in this order: ${options.map(option => JSON.stringify(option)).join(', ')}.`,
+    'Each option\'s description says what it does; the dialog\'s own "Other" lets the person type a new topic\'s name.',
+    'The ledger acts on the answer itself: do not attach or create anything, and do not record the question.',
+    'Ask it once; if the person dismisses it, carry on.',
+  ].join(' ')
+}
 
 /** The `record_decision` tool's input schema, as the model reads it. */
 export const TOOL_SCHEMA = {
@@ -121,16 +163,24 @@ export const TOOL_SCHEMA = {
     id: { type: 'string', description: 'resolve, drop: the decision ID that open returned (D-XXXX)' },
     resolution: { type: 'string', description: 'resolve: what the person decided' },
     reason: { type: 'string', description: 'drop: why the decision no longer applies' },
+    scope: {
+      type: 'string',
+      enum: ['session', 'topic', 'project'],
+      description: 'list: this session only, its topic (the default), or the whole project',
+    },
   },
   required: ['action'],
 } as const
+
+/** Which decisions `list` answers for. */
+export type ListScope = 'session' | 'topic' | 'project'
 
 /** One call of the `record_decision` tool, checked. */
 export type ToolRequest =
   | { action: 'open'; title: string; options: string[] }
   | { action: 'resolve'; id: string; resolution: string }
   | { action: 'drop'; id: string; reason: string | null }
-  | { action: 'list' }
+  | { action: 'list'; scope: ListScope }
 
 /**
  * Checks the tool's input, which the model wrote: a request, or the
@@ -158,23 +208,103 @@ export const toolRequest = (input: Readonly<Record<string, unknown>>): ToolReque
       const id = text('id')
       return id === null ? { refusal: 'drop needs the decision id.' } : { action: 'drop', id, reason: text('reason') }
     }
-    case 'list':
-      return { action: 'list' }
+    case 'list': {
+      const scope = text('scope') ?? 'topic'
+      return scope === 'session' || scope === 'topic' || scope === 'project'
+        ? { action: 'list', scope }
+        : { refusal: 'scope must be one of session, topic, project.' }
+    }
     default:
       return { refusal: 'action must be one of open, resolve, drop, list.' }
   }
 }
 
-/** The tool's answer to `list`: the project's open decisions, one per line. */
-export const decisionList = (items: readonly Item[], project: string): string => {
+/**
+ * The tool's answer to `list`: the open decisions in `scope`, one per
+ * line, each naming its ledger session when that is not `current`. The
+ * topic scope of a session in no topic is the session alone.
+ */
+export const decisionList = (
+  items: readonly Item[],
+  sessions: readonly LedgerSession[],
+  current: SessionKey,
+  scope: ListScope,
+): string => {
+  const here = sessions.filter(session => session.project === current.project)
+  const topic = here.find(session => session.id === current.session)?.topic ?? null
+  const inScope = (item: Item): boolean => {
+    if (scope === 'project') return true
+    if (scope === 'session' || topic === null) return item.ledgerSession === current.session
+    return here.some(session => session.id === item.ledgerSession && session.topic === topic)
+  }
   const open = items.filter(
-    (item): item is DecisionItem => item.kind === 'decision' && item.project === project && item.status === 'open',
+    (item): item is DecisionItem =>
+      item.kind === 'decision' && item.project === current.project && item.status === 'open' && inScope(item),
   )
   if (open.length === 0) return 'No open decisions.'
 
   return open
-    .map(item => `${item.id}: ${item.title}${item.options.length > 0 ? ` (options: ${item.options.join('; ')})` : ''}`)
+    .map(item => {
+      const options = item.options.length > 0 ? ` (options: ${item.options.join('; ')})` : ''
+      const session = here.find(one => one.id === item.ledgerSession)
+      const where = item.ledgerSession === current.session ? '' : ` [${item.ledgerSession} ${JSON.stringify(session?.name ?? '')}]`
+      return `${item.id}: ${item.title}${options}${where}`
+    })
     .join('\n')
+}
+
+/**
+ * A decision's detail, as expanded beneath its row: the options offered,
+ * how it was settled, and where and when it was raised.
+ *
+ * ```
+ * Options: SQLite; JSON
+ * Resolved: SQLite
+ * Raised in S-3PZ8 "Oct 22 · migrate the schema" by Claude Code session 1f0e…, Oct 22
+ * Promoted to ws-k2
+ * ```
+ */
+export const decisionDetail = (item: DecisionItem, sessions: readonly LedgerSession[]): string => {
+  const session = sessions.find(one => one.project === item.project && one.id === item.ledgerSession)
+  const settled =
+    item.status === 'open'
+      ? 'Open'
+      : `${item.status === 'resolved' ? 'Resolved' : 'Dropped'}${item.resolution === null ? '' : `: ${item.resolution}`}`
+  const where = session === undefined ? item.ledgerSession : `${session.id} ${JSON.stringify(session.name)}`
+
+  return [
+    item.options.length > 0 ? `Options: ${item.options.join('; ')}` : 'No options were offered',
+    settled,
+    `Raised in ${where} by Claude Code session ${item.sessionId}, ${dayLabel(item.createdAt)}`,
+    item.promotedTo === null ? '' : `Promoted to ${item.promotedTo}`,
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+/**
+ * Detail text as pane lines `width` wide: each line's trailing spaces
+ * trimmed (`bd show` pads its lines), runs of blank lines kept to one,
+ * leading and trailing blank lines dropped, and a line too long broken at
+ * its last space that fits, or mid-word when none does.
+ */
+export const wrapDetail = (text: string, width: number): string[] => {
+  const room = Math.max(1, width)
+  const lines: string[] = []
+  for (const raw of text.split('\n')) {
+    let line = raw.trimEnd()
+    if (line === '' && (lines.length === 0 || lines.at(-1) === '')) continue
+    while (line.length > room) {
+      const cut = line.lastIndexOf(' ', room)
+      const at = cut > 0 ? cut : room
+      lines.push(line.slice(0, at).trimEnd())
+      line = line.slice(at).trimStart()
+    }
+    lines.push(line)
+  }
+  while (lines.at(-1) === '') lines.pop()
+
+  return lines
 }
 
 /** The description of the bead a decision is promoted to: its options and its resolution. */

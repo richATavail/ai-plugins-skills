@@ -1,12 +1,15 @@
 /**
- * The ledger pane: a project's outstanding decisions and beads, kept
- * across sessions in one SQLite database (`store.ts`).
+ * The ledger pane: the outstanding decisions and beads of the session's
+ * work, organized as all projects → project → topic → ledger session, and
+ * kept across sessions in one SQLite database (`store.ts`).
  *
  * Items arrive three ways: `bd` commands any loop of the session runs
  * (beads), the AskUserQuestion dialog (decisions, answered or not), and
  * the `record_decision` tool Claude calls for decisions raised in prose.
- * The person works the list from the pane, and what they change there is
- * told to Claude with their next prompt.
+ * Each is written to the ledger session this Claude Code session is
+ * linked to. The person browses the tiers, works the items, and files
+ * sessions under topics from the pane; what they change there is told to
+ * Claude with their next prompt.
  *
  * Every capture hook runs the tool first and records afterwards, and a
  * failure to record is logged and shown in the pane, never raised: a
@@ -15,26 +18,52 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { DecisionItem, Item, ItemKey } from '../types'
-import { askedQuestions, bdChanges, createdIds, mentionedIds, shownBeads } from './capture'
-import type { BdChange } from './capture'
+import type {
+  ClearTarget,
+  CommandRunner,
+  DecisionItem,
+  Item,
+  ItemKey,
+  Naming,
+  RowKey,
+  SessionKey,
+  TierPath,
+  TopicKey,
+} from '../types'
+import { BEADS } from './beads'
+import { askedQuestions, topicAnswer } from './capture'
 import {
   PROMPT_SECTION,
   TOOL_SCHEMA,
+  dayLabel,
+  decisionDetail,
   decisionList,
   isCarriedOver,
   isOutstanding,
-  isSameKey,
   noteText,
   projectName,
   promotionDescription,
+  promptName,
   rowLabel,
-  settledCount,
+  topicInstruction,
   toolRequest,
-  viewOf,
+  wrapDetail,
 } from './model'
 import * as store from './store'
-import type { BeadState, Runner } from './store'
+import type { BeadState, Ledger, Runner } from './store'
+import {
+  breadcrumb,
+  clearQuestion,
+  clearSummary,
+  countsOf,
+  homePath,
+  isLive,
+  isSameRow,
+  parentPath,
+  pathOf,
+  recentTopics,
+  tierView,
+} from './tiers'
 
 const PANE = 'ledger'
 const TOOL = 'record_decision'
@@ -47,22 +76,41 @@ const BD_TIMEOUT_MS = 15_000
 const DAY_MS = 86_400_000
 // A Button draws two brackets and their padding around its label.
 const BUTTON_CHROME = 6
+// The topic pickers number their choices with the digit hotkeys.
+const PICKABLE = 9
 
 const itemsAtom = atom({ plugin: 'ledger-pane', key: 'items' } as const, [])
+const topicsAtom = atom({ plugin: 'ledger-pane', key: 'topics' } as const, [])
+const sessionsAtom = atom({ plugin: 'ledger-pane', key: 'sessions' } as const, [])
 const projectAtom = atom({ plugin: 'ledger-pane', key: 'project' } as const, null)
+const currentAtom = atom({ plugin: 'ledger-pane', key: 'current' } as const, null)
 const errorAtom = atom({ plugin: 'ledger-pane', key: 'error' } as const, null)
+const pathAtom = atom({ plugin: 'ledger-pane', key: 'path' } as const, null)
 const selectedAtom = atom({ plugin: 'ledger-pane', key: 'selected' } as const, null)
 const settledAtom = atom({ plugin: 'ledger-pane', key: 'isShowingSettled' } as const, false)
-const allAtom = atom({ plugin: 'ledger-pane', key: 'isShowingAllProjects' } as const, false)
+const flatAtom = atom({ plugin: 'ledger-pane', key: 'isFlat' } as const, false)
 const resolvingAtom = atom({ plugin: 'ledger-pane', key: 'resolving' } as const, null)
 const promotingAtom = atom({ plugin: 'ledger-pane', key: 'promoting' } as const, null)
+const namingAtom = atom({ plugin: 'ledger-pane', key: 'naming' } as const, null)
+const pickingAtom = atom({ plugin: 'ledger-pane', key: 'picking' } as const, null)
+const mergingAtom = atom({ plugin: 'ledger-pane', key: 'merging' } as const, null)
+const clearingAtom = atom({ plugin: 'ledger-pane', key: 'clearing' } as const, null)
+const detailAtom = atom({ plugin: 'ledger-pane', key: 'detail' } as const, null)
+
+// The tracker beads come from; the only place the hooks name it.
+const TRACKER = BEADS
 
 // Set at session start, and again after a reload runs it anew. `dbPath`
 // stays null when the database could not be opened, which turns every
 // capture off.
 let dbPath: string | null = null
+// The Claude Code session the current link was made for. A `/clear` goes
+// on under a new ID without a session start, so it is compared before each
+// capture (`ensureCurrent`).
 let sessionId = ''
-// Each project's `bd` issue prefix, or null where `bd` gave none.
+// Whether a person is at the prompt to answer the topic question.
+let isInteractive = false
+// Each project's issue prefix, or null where the tracker gave none.
 const prefixes = new Map<string, string | null>()
 
 const now = (): string => new Date().toISOString()
@@ -88,6 +136,21 @@ function runner($: EngineInterface): Runner {
   return sql => runSql($, sql)
 }
 
+/** Runs one tracker command through `$.process.run`, as {@link CommandRunner} says. */
+async function runCommand(
+  $: EngineInterface,
+  argv: readonly string[],
+  cwd: string,
+  env: Readonly<Record<string, string>> | undefined,
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const ran = await $.process.run([...argv], { cwd, timeoutMs: BD_TIMEOUT_MS, ...(env === undefined ? {} : { env: { ...env } }) })
+  return { exitCode: ran.exitCode, stdout: ran.stdout, stderr: ran.stderr }
+}
+
+function commands($: EngineInterface): CommandRunner {
+  return (argv, cwd, env) => runCommand($, argv, cwd, env)
+}
+
 /**
  * Records a failure where the person can find it: the debug log always,
  * and the pane, which shows the latest one.
@@ -98,23 +161,60 @@ async function fail($: EngineInterface, where: string, error: unknown): Promise<
   await update($, errorAtom, () => `${where}: ${message}`)
 }
 
-/** Reads every project's items into the state the pane draws from. */
+/** The ledger as last read, from the state the pane draws from. */
+async function ledgerOf($: EngineInterface): Promise<Ledger> {
+  return { items: await read($, itemsAtom), topics: await read($, topicsAtom), sessions: await read($, sessionsAtom) }
+}
+
+/**
+ * Reads every project's items, topics and ledger sessions into the state
+ * the pane draws from. A tier shown that no longer exists (cleared,
+ * merged, pruned) sends the pane home.
+ */
 async function reload($: EngineInterface): Promise<void> {
   if (dbPath === null) return
   try {
-    const items = await store.load(runner($), null)
-    await update($, itemsAtom, () => items)
+    const ledger = await store.load(runner($))
+    await update($, itemsAtom, () => ledger.items)
+    await update($, topicsAtom, () => ledger.topics)
+    await update($, sessionsAtom, () => ledger.sessions)
+    const path = await read($, pathAtom)
+    if (path !== null && !isLive(ledger, path)) await update($, pathAtom, () => null)
   } catch (error) {
     await fail($, 'reading the ledger', error)
   }
 }
 
 /**
- * Opens the database, names the session's project, prunes what has aged
- * out, and asks `bd` for the current state of the project's tracked beads.
+ * The ledger session this Claude Code session writes to, linked anew when
+ * the session's ID has changed since the last link (a `/clear`) or when
+ * `isForced` because the old one was cleared or continued away from. A new
+ * ledger session goes under `topic`, null for Unsorted. Null while the
+ * ledger cannot be used.
+ */
+async function ensureCurrent($: EngineInterface, isForced = false, topic: string | null = null): Promise<SessionKey | null> {
+  const project = await read($, projectAtom)
+  if (dbPath === null || project === null) return null
+  const id = await $.session.id()
+  const current = await read($, currentAtom)
+  if (!isForced && id === sessionId && current !== null) return current
+  sessionId = id
+  const at = now()
+  const session = await store.linkSession(runner($), { project, claudeSession: id, name: dayLabel(at), topic }, at)
+  const key = { project, session }
+  await update($, currentAtom, () => key)
+
+  return key
+}
+
+/**
+ * Opens the database, names the session's project and its ledger session,
+ * prunes what has aged out, and asks the tracker for the current state of the
+ * project's tracked beads.
  */
 async function start($: EngineInterface, retentionDays: number): Promise<void> {
-  sessionId = await $.session.id()
+  sessionId = ''
+  await update($, currentAtom, () => null)
   const repo = await $.session.repo()
   const project = repo?.root ?? (await $.session.root())
   await update($, projectAtom, () => project)
@@ -131,7 +231,8 @@ async function start($: EngineInterface, retentionDays: number): Promise<void> {
     const run = runner($)
     await store.open(run)
     await store.ensureProject(run, project, repo?.remote ?? null, now())
-    await store.prune(run, new Date(Date.now() - retentionDays * DAY_MS).toISOString())
+    const current = await ensureCurrent($)
+    await store.prune(run, new Date(Date.now() - retentionDays * DAY_MS).toISOString(), current)
     await update($, errorAtom, () => null)
   } catch (error) {
     dbPath = null
@@ -142,39 +243,22 @@ async function start($: EngineInterface, retentionDays: number): Promise<void> {
   await reload($)
 }
 
-/** The project's `bd` issue prefix, asked once per project. */
+/** The project's issue prefix, asked of the tracker once per project. */
 async function prefixOf($: EngineInterface, project: string): Promise<string | null> {
   if (prefixes.has(project)) return prefixes.get(project) ?? null
-  let prefix: string | null = null
-  try {
-    const ran = await $.process.run(['bd', 'config', 'get', 'issue_prefix'], { cwd: project, timeoutMs: BD_TIMEOUT_MS })
-    const text = ran.stdout.trim()
-    if (ran.exitCode === 0 && /^[\w-]+$/.test(text)) prefix = text
-  } catch {
-    // No bd here: the project has no prefix, and bare IDs are not read.
-  }
+  const prefix = await TRACKER.prefix(commands($), project)
   prefixes.set(project, prefix)
 
   return prefix
 }
 
-/** What `bd show --json` says of `ids`, or null when `bd` did not answer. */
-async function showBeads($: EngineInterface, project: string, ids: readonly string[]): Promise<BeadState[] | null> {
-  try {
-    const ran = await $.process.run(['bd', 'show', '--json', ...ids], { cwd: project, timeoutMs: BD_TIMEOUT_MS })
-    return shownBeads(ran.stdout)
-  } catch {
-    return null
-  }
-}
-
-/** Asks `bd` about every tracked bead of the project and writes what it says. */
+/** Asks the tracker about every tracked bead of the project and writes what it says. */
 async function refreshTracked($: EngineInterface, project: string): Promise<void> {
   try {
     const run = runner($)
     const ids = await store.trackedBeads(run, project)
     if (ids.length === 0) return
-    const shown = await showBeads($, project, ids)
+    const shown = await TRACKER.states(commands($), project, ids)
     if (shown === null) return
     const missing = ids.filter(id => !shown.some(bead => bead.id === id))
     await store.refreshBeads(run, project, shown, missing, now())
@@ -184,26 +268,27 @@ async function refreshTracked($: EngineInterface, project: string): Promise<void
 }
 
 /**
- * Records what a shell command's `bd` calls did: each bead it created is
- * tracked, and each tracked bead its output names is refreshed. IDs come
- * from the output, never the command, since `bd` accepts a prefix of one.
+ * Records what a shell command's tracker calls did: each bead it created
+ * is tracked in this session's ledger session, and each tracked bead its
+ * output names is refreshed. IDs come from the output, never the command,
+ * since `bd` accepts a prefix of one.
  */
-async function captureShell($: EngineInterface, changes: readonly BdChange[], stdout: string): Promise<void> {
-  const project = await read($, projectAtom)
-  if (project === null) return
+async function captureShell($: EngineInterface, isCreating: boolean, stdout: string): Promise<void> {
+  const current = await ensureCurrent($)
+  if (current === null) return
+  const { project } = current
   const run = runner($)
   const prefix = await prefixOf($, project)
-  const isCreating = changes.includes('create') || changes.includes('q')
-  const created = isCreating ? createdIds(stdout, prefix ?? '') : []
+  const created = isCreating ? TRACKER.createdIds(stdout, prefix) : []
   const tracked = await store.trackedBeads(run, project)
-  const mentioned = prefix === null ? [] : mentionedIds(stdout, prefix).filter(id => tracked.includes(id))
+  const mentioned = prefix === null ? [] : TRACKER.mentionedIds(stdout, prefix).filter(id => tracked.includes(id))
   const asked = [...new Set([...created, ...mentioned])]
   if (asked.length === 0) return
-  const shown = await showBeads($, project, asked)
+  const shown = await TRACKER.states(commands($), project, asked)
   if (shown === null) return
   for (const id of created) {
     const bead = shown.find(one => one.id === id)
-    if (bead !== undefined) await store.trackBead(run, project, bead, sessionId, now())
+    if (bead !== undefined) await store.trackBead(run, current, bead, sessionId, now())
   }
   await store.refreshBeads(
     run,
@@ -216,23 +301,47 @@ async function captureShell($: EngineInterface, changes: readonly BdChange[], st
 }
 
 /**
+ * Acts on the person's answer to the topic question: the ledger session is
+ * filed under the topic named, made when the project has none of that
+ * name; null leaves it in Unsorted. An archived topic is not attached to.
+ */
+async function answerTopic($: EngineInterface, current: SessionKey, name: string | null): Promise<void> {
+  const run = runner($)
+  await store.markTopicAsked(run, current, now())
+  if (name === null) return
+  const existing = (await read($, topicsAtom)).find(
+    topic => topic.project === current.project && topic.name.toLowerCase() === name.toLowerCase(),
+  )
+  if (existing !== undefined && existing.archivedAt !== null) {
+    $.ui.toast(`Topic "${existing.name}" is archived; unarchive it in /ledger to attach this session.`)
+    return
+  }
+  const topic = await store.findOrCreateTopic(run, current.project, name, sessionId, now())
+  await store.attachSession(run, current, topic.id, sessionId, now())
+}
+
+/**
  * Records each question the dialog put: resolved with the person's answer,
  * or open when they left it unanswered. Claude saw the answers, so these
- * are not told back to it.
+ * are not told back to it. The topic question is acted on, not recorded.
  */
 async function captureQuestions(
   $: EngineInterface,
-  questions: readonly { question: string; options?: readonly { label: string }[] }[],
+  questions: readonly { question: string; header?: string; options?: readonly { label: string }[] }[],
   answers: Readonly<Record<string, unknown>> | undefined,
+  isIdleTimeout: boolean,
 ): Promise<void> {
-  const project = await read($, projectAtom)
-  if (project === null) return
+  const current = await ensureCurrent($)
+  if (current === null) return
+  const named = topicAnswer(questions, answers, isIdleTimeout)
+  if (named !== undefined) await answerTopic($, current, named)
   const run = runner($)
   for (const asked of askedQuestions(questions, answers)) {
     await store.openDecision(
       run,
       {
-        project,
+        project: current.project,
+        ledgerSession: current.session,
         title: asked.title,
         options: asked.options,
         source: 'question',
@@ -252,8 +361,13 @@ async function serveTool(
   $: EngineInterface,
   input: Readonly<Record<string, unknown>>,
 ): Promise<{ result: string } | { deny: string }> {
-  const project = await read($, projectAtom)
-  if (dbPath === null || project === null) {
+  let current: SessionKey | null = null
+  try {
+    current = await ensureCurrent($)
+  } catch (error) {
+    await fail($, 'linking the session', error)
+  }
+  if (current === null) {
     return { deny: `The decision ledger is unavailable: ${(await read($, errorAtom)) ?? 'it has not started'}.` }
   }
   const request = toolRequest(input)
@@ -264,7 +378,16 @@ async function serveTool(
       case 'open': {
         const id = await store.openDecision(
           run,
-          { project, title: request.title, options: request.options, source: 'tool', sessionId, status: 'open', resolution: null },
+          {
+            project: current.project,
+            ledgerSession: current.session,
+            title: request.title,
+            options: request.options,
+            source: 'tool',
+            sessionId,
+            status: 'open',
+            resolution: null,
+          },
           'agent',
           now(),
         )
@@ -278,13 +401,16 @@ async function serveTool(
             ? ({ status: 'resolved', resolution: request.resolution } as const)
             : ({ status: 'dropped', resolution: request.reason } as const)
         const action = request.action === 'resolve' ? 'resolved' : 'dropped'
-        const changed = await store.changeDecision(run, { project, id: request.id }, change, 'agent', action, sessionId, now())
+        const key = { project: current.project, id: request.id }
+        const changed = await store.changeDecision(run, key, change, 'agent', action, sessionId, now())
         await reload($)
-        return changed ? { result: `${action === 'resolved' ? 'Resolved' : 'Dropped'} ${request.id}.` } : { deny: `No decision ${request.id} in this project.` }
+        return changed
+          ? { result: `${action === 'resolved' ? 'Resolved' : 'Dropped'} ${request.id}.` }
+          : { deny: `No decision ${request.id} in this project.` }
       }
       case 'list':
         await reload($)
-        return { result: decisionList(await read($, itemsAtom), project) }
+        return { result: decisionList(await read($, itemsAtom), await read($, sessionsAtom), current, request.scope) }
     }
   } catch (error) {
     await fail($, 'recording a decision', error)
@@ -292,10 +418,108 @@ async function serveTool(
   }
 }
 
-/** The selected item, if it is still in the list. */
+/**
+ * The context for the person's next prompt: their pane changes since the
+ * last one, and, for an interactive session whose ledger session has no
+ * topic and has not been asked, the instruction to put the topic question,
+ * sent once. The first prompt also names the ledger session.
+ */
+async function promptContext($: EngineInterface, prompt: string): Promise<string[]> {
+  const current = await ensureCurrent($)
+  if (current === null) return []
+  const run = runner($)
+  const context: string[] = []
+  const notes = noteText(await store.takeNotes(run, sessionId))
+  if (notes !== null) context.push(notes)
+  const own = async () => (await read($, sessionsAtom)).find(one => one.project === current.project && one.id === current.session)
+  // A session linked since the last read (after a `/clear`) is read in first.
+  const session = (await own()) ?? (await reload($), await own())
+  if (session?.nameSource === 'date') await store.nameFromPrompt(run, current, promptName(session.createdAt, prompt), now())
+  if (isInteractive && session !== undefined && session.topic === null && session.topicAskedAt === null) {
+    const ledger = await ledgerOf($)
+    context.push(topicInstruction(recentTopics(ledger, current.project).map(topic => topic.name)))
+    await store.markTopicAsked(run, current, now())
+  }
+  await reload($)
+
+  return context
+}
+
+/** The tier the pane shows: the one navigated to, else the session's home. */
+async function shownPath($: EngineInterface): Promise<TierPath> {
+  return (await read($, pathAtom)) ?? homePath(await ledgerOf($), await read($, currentAtom))
+}
+
+/** Closes every prompt the pane may have open: a resolution, a name, a picker, a confirmation. */
+async function closePrompts($: EngineInterface): Promise<void> {
+  await update($, resolvingAtom, () => null)
+  await update($, promotingAtom, () => null)
+  await update($, namingAtom, () => null)
+  await update($, pickingAtom, () => null)
+  await update($, mergingAtom, () => null)
+  await update($, clearingAtom, () => null)
+}
+
+/** Shows another tier, with nothing selected. */
+async function navigate($: EngineInterface, path: TierPath): Promise<void> {
+  await update($, pathAtom, () => path)
+  await update($, selectedAtom, () => null)
+  await update($, detailAtom, () => null)
+  await closePrompts($)
+}
+
+/**
+ * A row was pressed: the first press selects it; pressing the selected
+ * row again drills into the tier it names.
+ */
+async function press($: EngineInterface, key: RowKey): Promise<void> {
+  if (!isSameRow(await read($, selectedAtom), key)) {
+    await update($, selectedAtom, () => key)
+    await update($, detailAtom, () => null)
+    await closePrompts($)
+    return
+  }
+  const path = pathOf(key)
+  if (path !== null) await navigate($, path)
+  else if (key.row === 'item') await toggleDetail($, { project: key.project, id: key.id })
+}
+
+/**
+ * Expands an item's detail beneath its row, or collapses it when it is
+ * expanded. A bead's text is asked of the tracker on each expand and kept
+ * only while expanded; a decision's is drawn from the ledger.
+ */
+async function toggleDetail($: EngineInterface, key: ItemKey): Promise<void> {
+  const shown = await read($, detailAtom)
+  if (shown !== null && shown.key.project === key.project && shown.key.id === key.id) {
+    await update($, detailAtom, () => null)
+    return
+  }
+  const item = (await read($, itemsAtom)).find(one => one.project === key.project && one.id === key.id)
+  if (item === undefined) return
+  await update($, detailAtom, () => ({ key, text: null, isFailed: false }))
+  if (item.kind !== 'bead') return
+  const fetched = await TRACKER.detail(commands($), item.project, item.id)
+  await update($, detailAtom, open =>
+    open === null || open.key.project !== key.project || open.key.id !== key.id
+      ? open
+      : 'text' in fetched
+        ? { key, text: fetched.text, isFailed: false }
+        : { key, text: fetched.failure, isFailed: true },
+  )
+}
+
+/** u: shows the tier above. */
+async function goUp($: EngineInterface): Promise<void> {
+  const parent = parentPath(await ledgerOf($), await shownPath($))
+  if (parent !== null) await navigate($, parent)
+}
+
+/** The selected item, if an item row is selected and still in the list. */
 async function selectedItem($: EngineInterface): Promise<Item | undefined> {
   const selected = await read($, selectedAtom)
-  return (await read($, itemsAtom)).find(item => isSameKey(item, selected))
+  if (selected?.row !== 'item') return undefined
+  return (await read($, itemsAtom)).find(item => item.project === selected.project && item.id === selected.id)
 }
 
 /** Changes the selected decision's standing on the person's behalf, to be told to Claude. */
@@ -313,12 +537,6 @@ async function changeSelected(
   await reload($)
 }
 
-async function select($: EngineInterface, item: Item): Promise<void> {
-  await update($, selectedAtom, () => ({ project: item.project, id: item.id }))
-  await update($, resolvingAtom, () => null)
-  await update($, promotingAtom, () => null)
-}
-
 /** r: asks for the selected open decision's resolution. */
 async function askResolution($: EngineInterface): Promise<void> {
   const item = await selectedItem($)
@@ -326,13 +544,13 @@ async function askResolution($: EngineInterface): Promise<void> {
     $.ui.toast('Select an open decision to resolve.')
     return
   }
-  await update($, promotingAtom, () => null)
+  await closePrompts($)
   await update($, resolvingAtom, () => ({ project: item.project, id: item.id }))
 }
 
 async function submitResolution($: EngineInterface, key: ItemKey, text: string): Promise<void> {
   await update($, resolvingAtom, () => null)
-  const item = (await read($, itemsAtom)).find(one => isSameKey(one, key))
+  const item = (await read($, itemsAtom)).find(one => one.project === key.project && one.id === key.id)
   if (item?.kind !== 'decision') return
   await changeSelected($, item, { status: 'resolved', resolution: text.trim() === '' ? null : text.trim() }, 'resolved')
 }
@@ -379,41 +597,246 @@ async function askPromotion($: EngineInterface): Promise<void> {
     $.ui.toast(`${item.id} is already promoted to ${item.promotedTo}.`)
     return
   }
-  await update($, resolvingAtom, () => null)
+  await closePrompts($)
   await update($, promotingAtom, () => ({ project: item.project, id: item.id }))
 }
 
 /**
- * y: creates a decision bead in the decision's own project, tracks it, and
- * links the decision to it.
+ * y: creates a decision bead in the decision's own project, tracks it in
+ * the decision's ledger session, and links the decision to it.
  */
 async function promote($: EngineInterface, key: ItemKey): Promise<void> {
   await update($, promotingAtom, () => null)
-  const item = (await read($, itemsAtom)).find(one => isSameKey(one, key))
+  const item = (await read($, itemsAtom)).find(one => one.project === key.project && one.id === key.id)
   if (item?.kind !== 'decision') return
-  let ran
-  try {
-    ran = await $.process.run(
-      ['bd', 'create', '--type=decision', `--title=${item.title}`, `--description=${promotionDescription(item)}`, '--silent'],
-      { cwd: item.project, timeoutMs: BD_TIMEOUT_MS },
-    )
-  } catch (error) {
-    $.ui.toast(`Could not run bd: ${String(error)}`)
+  const created = await TRACKER.createDecision(commands($), item.project, item.title, promotionDescription(item))
+  if ('failure' in created) {
+    $.ui.toast(created.failure)
     return
   }
-  const id = ran.stdout.trim()
-  if (ran.exitCode !== 0 || id === '' || /\s/.test(id)) {
-    $.ui.toast(`bd create failed: ${(ran.stderr.trim() || ran.stdout.trim()).slice(0, 200)}`)
-    return
-  }
+  const { id } = created
   try {
     const run = runner($)
-    await store.trackBead(run, item.project, { id, title: item.title, status: 'open' }, sessionId, now())
+    const where = { project: item.project, session: item.ledgerSession }
+    await store.trackBead(run, where, { id, title: item.title, status: 'open' }, sessionId, now())
     await store.changeDecision(run, item, { status: item.status, resolution: item.resolution, promotedTo: id }, 'person', 'promoted', sessionId, now())
     $.ui.toast(`Promoted ${item.id} to ${id}.`)
   } catch (error) {
     await fail($, 'recording a promotion', error)
   }
+  await reload($)
+}
+
+/** n: asks for a new topic's name, in the project shown. */
+async function askNewTopic($: EngineInterface): Promise<void> {
+  const path = await shownPath($)
+  if (path.tier === 'all') {
+    $.ui.toast('Open a project to make a topic in it.')
+    return
+  }
+  await closePrompts($)
+  await update($, namingAtom, () => ({ purpose: 'new-topic', project: path.project }))
+}
+
+/** e: asks for the selected topic's or ledger session's new name. */
+async function askRename($: EngineInterface): Promise<void> {
+  const selected = await read($, selectedAtom)
+  let naming: Naming | null = null
+  if (selected?.row === 'topic' && selected.topic !== null) {
+    naming = { purpose: 'rename-topic', project: selected.project, topic: selected.topic }
+  } else if (selected?.row === 'session') {
+    naming = { purpose: 'rename-session', project: selected.project, session: selected.session }
+  }
+  if (naming === null) {
+    $.ui.toast('Select a topic or a session to rename.')
+    return
+  }
+  await closePrompts($)
+  await update($, namingAtom, () => naming)
+}
+
+/** Whether a topic of the project other than `except` already has `name`, compared without regard to case. */
+async function isNameTaken($: EngineInterface, project: string, name: string, except: string | null): Promise<boolean> {
+  return (await read($, topicsAtom)).some(
+    topic => topic.project === project && topic.id !== except && topic.name.toLowerCase() === name.toLowerCase(),
+  )
+}
+
+/** Acts on a name typed in the pane: a new topic, or a rename. An empty name changes nothing. */
+async function submitName($: EngineInterface, naming: Naming, text: string): Promise<void> {
+  await update($, namingAtom, () => null)
+  const name = text.trim()
+  if (name === '') return
+  const run = runner($)
+  try {
+    switch (naming.purpose) {
+      case 'new-topic':
+        if (await isNameTaken($, naming.project, name, null)) {
+          $.ui.toast(`A topic named "${name}" already exists.`)
+          return
+        }
+        await store.findOrCreateTopic(run, naming.project, name, sessionId, now())
+        break
+      case 'rename-topic':
+        if (!(await store.renameTopic(run, { project: naming.project, topic: naming.topic }, name, sessionId, now()))) {
+          $.ui.toast(`A topic named "${name}" already exists.`)
+        }
+        break
+      case 'rename-session':
+        await store.renameSession(run, { project: naming.project, session: naming.session }, name, sessionId, now())
+        break
+    }
+  } catch (error) {
+    await fail($, 'naming', error)
+  }
+  await reload($)
+}
+
+/** t: opens the topic picker for the selected ledger session, else this session's own. */
+async function askTopic($: EngineInterface): Promise<void> {
+  const selected = await read($, selectedAtom)
+  const target = selected?.row === 'session' ? { project: selected.project, session: selected.session } : await read($, currentAtom)
+  if (target === null) return
+  await closePrompts($)
+  await update($, pickingAtom, () => target)
+}
+
+/** Files a ledger session under a topic picked, or Unsorted for null. */
+async function pickTopic($: EngineInterface, key: SessionKey, topic: string | null): Promise<void> {
+  await update($, pickingAtom, () => null)
+  try {
+    await store.attachSession(runner($), key, topic, sessionId, now())
+  } catch (error) {
+    await fail($, 'attaching a session', error)
+  }
+  await reload($)
+}
+
+/** Files a ledger session under a topic typed by name, made when the project has none of that name. */
+async function pickNewTopic($: EngineInterface, key: SessionKey, text: string): Promise<void> {
+  const name = text.trim()
+  if (name === '') return
+  const existing = (await read($, topicsAtom)).find(
+    topic => topic.project === key.project && topic.name.toLowerCase() === name.toLowerCase(),
+  )
+  if (existing !== undefined && existing.archivedAt !== null) {
+    $.ui.toast(`Topic "${existing.name}" is archived; unarchive it first.`)
+    return
+  }
+  try {
+    const topic = await store.findOrCreateTopic(runner($), key.project, name, sessionId, now())
+    await pickTopic($, key, topic.id)
+  } catch (error) {
+    await fail($, 'making a topic', error)
+  }
+}
+
+/** m: opens the merge picker for the selected topic. */
+async function askMerge($: EngineInterface): Promise<void> {
+  const selected = await read($, selectedAtom)
+  if (selected?.row !== 'topic' || selected.topic === null) {
+    $.ui.toast('Select a topic to merge into another.')
+    return
+  }
+  const source = { project: selected.project, topic: selected.topic }
+  await closePrompts($)
+  await update($, mergingAtom, () => source)
+}
+
+async function mergeInto($: EngineInterface, source: TopicKey, target: string): Promise<void> {
+  await update($, mergingAtom, () => null)
+  try {
+    await store.mergeTopic(runner($), source, target, sessionId, now())
+  } catch (error) {
+    await fail($, 'merging topics', error)
+  }
+  await update($, selectedAtom, () => null)
+  await reload($)
+}
+
+/** z: archives the selected topic, or makes an archived one active again. */
+async function toggleArchive($: EngineInterface): Promise<void> {
+  const selected = await read($, selectedAtom)
+  const topic =
+    selected?.row === 'topic'
+      ? (await read($, topicsAtom)).find(one => one.project === selected.project && one.id === selected.topic)
+      : undefined
+  if (topic === undefined) {
+    $.ui.toast('Select a topic to archive.')
+    return
+  }
+  try {
+    await store.archiveTopic(runner($), { project: topic.project, topic: topic.id }, topic.archivedAt === null, sessionId, now())
+  } catch (error) {
+    await fail($, 'archiving a topic', error)
+  }
+  await reload($)
+}
+
+/**
+ * c: makes this Claude Code session continue the selected earlier ledger
+ * session of its project: what it captured so far moves there, and
+ * captures write there from now on.
+ */
+async function continueSelected($: EngineInterface): Promise<void> {
+  const selected = await read($, selectedAtom)
+  const current = await read($, currentAtom)
+  if (selected?.row !== 'session' || current === null || selected.project !== current.project || selected.session === current.session) {
+    $.ui.toast('Select an earlier session of this project to continue it.')
+    return
+  }
+  try {
+    await store.continueSession(runner($), current.project, current.session, selected.session, sessionId, now())
+    await update($, currentAtom, () => ({ project: current.project, session: selected.session }))
+  } catch (error) {
+    await fail($, 'continuing a session', error)
+  }
+  await reload($)
+}
+
+/** k: asks to clear the selected project, topic or ledger session. */
+async function askClear($: EngineInterface): Promise<void> {
+  const selected = await read($, selectedAtom)
+  let target: ClearTarget | null = null
+  if (selected?.row === 'project') target = { tier: 'project', project: selected.project }
+  if (selected?.row === 'topic' && selected.topic !== null) target = { tier: 'topic', project: selected.project, topic: selected.topic }
+  if (selected?.row === 'session') target = { tier: 'session', project: selected.project, session: selected.session }
+  if (target === null) {
+    $.ui.toast('Select a project, a topic or a session to clear.')
+    return
+  }
+  await closePrompts($)
+  await update($, clearingAtom, () => target)
+}
+
+/**
+ * y: clears the tier asked about. When the tier held this session's own
+ * ledger session, a new one is linked so capture goes on: in the same
+ * topic for a cleared session, in Unsorted for a cleared topic or project.
+ */
+async function clear($: EngineInterface, target: ClearTarget): Promise<void> {
+  await update($, clearingAtom, () => null)
+  const ledger = await ledgerOf($)
+  const current = await read($, currentAtom)
+  const own = ledger.sessions.find(session => current !== null && session.project === current.project && session.id === current.session)
+  const isOwnGone =
+    own !== undefined &&
+    own.project === target.project &&
+    (target.tier === 'project' ||
+      (target.tier === 'topic' && own.topic === target.topic) ||
+      (target.tier === 'session' && own.id === target.session))
+  try {
+    const run = runner($)
+    await store.clearTier(run, target, clearSummary(ledger, target).name, sessionId, now())
+    if (target.tier === 'project') {
+      const repo = await $.session.repo()
+      if (current?.project === target.project) await store.ensureProject(run, target.project, repo?.remote ?? null, now())
+    }
+    if (isOwnGone) await ensureCurrent($, true, target.tier === 'session' ? (own?.topic ?? null) : null)
+  } catch (error) {
+    await fail($, 'clearing', error)
+  }
+  await update($, selectedAtom, () => null)
   await reload($)
 }
 
@@ -435,7 +858,8 @@ export const register: Register = (on, options) => {
   const retentionDays = typeof options.retention_days === 'number' && options.retention_days > 0 ? options.retention_days : 90
 
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: 'ledger', description: 'Show or hide the outstanding decisions and beads of this project' })
+    isInteractive = e.isInteractive
+    await $.command.register({ name: 'ledger', description: 'Show or hide the ledger of decisions and beads, by project, topic and session' })
     await $.tool.register({
       name: TOOL,
       description:
@@ -468,23 +892,23 @@ export const register: Register = (on, options) => {
 
   on('prompt.submit', async ($, e, next) => {
     if (dbPath === null) return next(e)
-    let text: string | null = null
+    let context: string[] = []
     try {
-      text = noteText(await store.takeNotes(runner($), sessionId))
+      context = await promptContext($, e.text)
     } catch (error) {
-      await fail($, 'reading the pane’s changes', error)
+      await fail($, 'preparing the prompt’s context', error)
     }
 
-    return next(text === null ? e : { ...e, context: [...(e.context ?? []), text] })
+    return next(context.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...context] })
   })
 
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const result = await next(e)
     if (e.tool !== 'Bash' || dbPath === null || 'deny' in result) return result
-    const changes = bdChanges(e.command)
-    if (changes.length === 0) return result
+    const effect = TRACKER.effectOf(e.command)
+    if (!effect.isChanging) return result
     try {
-      await captureShell($, changes, (result.result as { stdout?: string }).stdout ?? '')
+      await captureShell($, effect.isCreating, (result.result as { stdout?: string }).stdout ?? '')
     } catch (error) {
       await fail($, 'recording beads', error)
     }
@@ -495,9 +919,9 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: 'AskUserQuestion' }, async ($, e, next) => {
     const result = await next(e)
     if (e.tool !== 'AskUserQuestion' || dbPath === null) return result
-    const answers = 'deny' in result ? undefined : (result.result as { answers?: Readonly<Record<string, unknown>> }).answers
+    const answered = 'deny' in result ? undefined : (result.result as { answers?: Readonly<Record<string, unknown>>; afkTimeoutMs?: number })
     try {
-      await captureQuestions($, e.questions, answers)
+      await captureQuestions($, e.questions, answered?.answers, answered?.afkTimeoutMs !== undefined)
     } catch (error) {
       await fail($, 'recording questions', error)
     }
@@ -511,72 +935,85 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const elements = $.ui.resolve(e)
     const { Box, Button, Text } = elements
-    // Mobile has no text field; a resolution is then recorded without words.
+    // Mobile has no text field: a resolution is then recorded without
+    // words, a topic is picked from those there are, and naming is off.
     const Input = 'Input' in elements ? elements.Input : undefined
-    const items = await read($, itemsAtom)
-    const project = await read($, projectAtom)
+    const ledger: Ledger = { items: await read($, itemsAtom), topics: await read($, topicsAtom), sessions: await read($, sessionsAtom) }
+    const current = await read($, currentAtom)
     const error = await read($, errorAtom)
     const selected = await read($, selectedAtom)
     const isShowingSettled = await read($, settledAtom)
-    const isShowingAllProjects = await read($, allAtom)
+    const isFlat = await read($, flatAtom)
     const resolving = await read($, resolvingAtom)
     const promoting = await read($, promotingAtom)
+    const naming = await read($, namingAtom)
+    const picking = await read($, pickingAtom)
+    const merging = await read($, mergingAtom)
+    const clearing = await read($, clearingAtom)
+    const detail = await read($, detailAtom)
+    const path = (await read($, pathAtom)) ?? homePath(ledger, current)
     const width = Math.max(10, e.props.bodyColumns - BUTTON_CHROME)
-    const viewOptions = { project, isShowingSettled, isShowingAllProjects }
-    const view = viewOf(items, viewOptions)
-    const hidden = isShowingSettled ? 0 : settledCount(items, viewOptions)
-    const chosen = items.find(item => isSameKey(item, selected))
+    const canFlatten = path.tier === 'all' || path.tier === 'project'
+    const lines = tierView(ledger, path, { current, isShowingSettled, isFlat: isFlat && canFlatten })
+    const indent = path.tier === 'session' ? '' : '  '
+    const chosenItem = selected?.row === 'item' ? ledger.items.find(item => item.project === selected.project && item.id === selected.id) : undefined
+    const mark = (key: RowKey): string => (isSameRow(selected, key) ? '▸' : ' ')
 
-    const row = (item: Item) => (
-      <Button
-        plain
-        key={`${item.project}\n${item.id}`}
-        label={`${isSameKey(item, selected) ? '▸' : ' '}${rowLabel(item, isShowingAllProjects, isCarriedOver(item, sessionId), width - 2)}`}
-        onPress={() => select($, item)}
-      />
-    )
-
-    const decisions = view.outstanding.filter(item => item.kind === 'decision').length
+    const shownItems =
+      path.tier === 'all'
+        ? ledger.items
+        : path.tier === 'project'
+          ? ledger.items.filter(item => item.project === path.project)
+          : lines.flatMap(line => (line.line === 'item' ? [line.item] : []))
+    const counts = countsOf(shownItems)
     const header = (
       <Box flexDirection="column">
-        <Text bold>
-          {project === null ? 'Ledger' : isShowingAllProjects ? 'Ledger · all projects' : `Ledger · ${projectName(project)}`}
-        </Text>
+        <Text bold>Ledger · {breadcrumb(ledger, path)}</Text>
         <Text dimColor>
-          {decisions} open decision{decisions === 1 ? '' : 's'} · {view.outstanding.length - decisions} bead
-          {view.outstanding.length - decisions === 1 ? '' : 's'}
+          {counts.decisions} open decision{counts.decisions === 1 ? '' : 's'} · {counts.beads} bead
+          {counts.beads === 1 ? '' : 's'}
         </Text>
       </Box>
     )
 
+    const topicRow = selected?.row === 'topic' && selected.topic !== null
+    const sessionRow = selected?.row === 'session'
     const keys = (
       <Box flexWrap="wrap" columnGap={2}>
-        {chosen?.kind === 'decision' && chosen.status === 'open' && (
+        {chosenItem?.kind === 'decision' && chosenItem.status === 'open' && (
           <Button plain hotkey="r" label="resolve" onPress={() => askResolution($)} />
         )}
-        {chosen !== undefined && isOutstanding(chosen) && (
-          <Button plain hotkey="d" label={chosen.kind === 'bead' ? 'untrack' : 'drop'} onPress={() => dropSelected($)} />
+        {chosenItem !== undefined && isOutstanding(chosenItem) && (
+          <Button plain hotkey="d" label={chosenItem.kind === 'bead' ? 'untrack' : 'drop'} onPress={() => dropSelected($)} />
         )}
-        {chosen?.kind === 'decision' && chosen.status !== 'open' && (
+        {chosenItem?.kind === 'decision' && chosenItem.status !== 'open' && (
           <Button plain hotkey="o" label="reopen" onPress={() => reopenSelected($)} />
         )}
-        {chosen?.kind === 'decision' && chosen.promotedTo === null && (
+        {chosenItem?.kind === 'decision' && chosenItem.promotedTo === null && (
           <Button plain hotkey="p" label="promote" onPress={() => askPromotion($)} />
         )}
-        <Button plain hotkey="s" label={isShowingSettled ? 'hide settled' : 'settled'} onPress={() => update($, settledAtom, isOn => !isOn)} />
-        <Button plain hotkey="a" label={isShowingAllProjects ? 'this project' : 'all projects'} onPress={() => update($, allAtom, isOn => !isOn)} />
+        {path.tier !== 'all' && Input !== undefined && <Button plain hotkey="n" label="new topic" onPress={() => askNewTopic($)} />}
+        {current !== null && <Button plain hotkey="t" label={sessionRow ? 'file session' : 'file this session'} onPress={() => askTopic($)} />}
+        {(topicRow || sessionRow) && Input !== undefined && <Button plain hotkey="e" label="rename" onPress={() => askRename($)} />}
+        {topicRow && <Button plain hotkey="m" label="merge" onPress={() => askMerge($)} />}
+        {topicRow && <Button plain hotkey="z" label="archive" onPress={() => toggleArchive($)} />}
+        {sessionRow && current !== null && selected.session !== current.session && selected.project === current.project && (
+          <Button plain hotkey="c" label="continue here" onPress={() => continueSelected($)} />
+        )}
+        {(selected?.row === 'project' || topicRow || sessionRow) && <Button plain hotkey="k" label="clear" onPress={() => askClear($)} />}
+        <Button plain hotkey="s" label={isShowingSettled ? 'fold' : 'unfold'} onPress={() => update($, settledAtom, isOn => !isOn)} />
+        {canFlatten && <Button plain hotkey="i" label={isFlat ? 'tiers' : 'items'} onPress={() => update($, flatAtom, isOn => !isOn)} />}
+        {path.tier !== 'all' && <Button plain hotkey="u" label="up" onPress={() => goUp($)} />}
       </Box>
     )
 
-    const resolvingItem = items.find(item => isSameKey(item, resolving))
-    const promotingItem = items.find(item => isSameKey(item, promoting))
+    const resolvingItem = resolving === null ? undefined : ledger.items.find(item => item.project === resolving.project && item.id === resolving.id)
+    const promotingItem = promoting === null ? undefined : ledger.items.find(item => item.project === promoting.project && item.id === promoting.id)
+    const pickable = (project: string, except: string | null) =>
+      ledger.topics.filter(topic => topic.project === project && topic.archivedAt === null && topic.id !== except).slice(0, PICKABLE)
 
-    return (
+    const prompts = (
       <Box flexDirection="column">
-        {header}
-        {error !== null && <Text color="red">Ledger error: {error}</Text>}
-        {keys}
-        {!e.props.isFocused && <Text dimColor>Keys are off: press ctrl+x then tab to use them (esc returns).</Text>}
         {resolvingItem !== undefined && resolving !== null && (
           <Box flexDirection="column">
             <Text bold>Resolve {resolvingItem.id}: {resolvingItem.title}</Text>
@@ -590,7 +1027,7 @@ export const register: Register = (on, options) => {
                 onSubmit={(value: string) => submitResolution($, resolving, value)}
               />
             ) : (
-              <Button plain hotkey="y" label="resolve" onPress={() => submitResolution($, resolving, '')} />
+              <Button plain key="confirm-resolve" hotkey="y" label="resolve" onPress={() => submitResolution($, resolving, '')} />
             )}
             <Button plain hotkey="x" label="cancel" onPress={() => update($, resolvingAtom, () => null)} />
           </Box>
@@ -604,20 +1041,116 @@ export const register: Register = (on, options) => {
             </Box>
           </Box>
         )}
-        <Text bold>Outstanding</Text>
-        {view.outstanding.length === 0 && <Text dimColor>Nothing outstanding.</Text>}
-        {view.outstanding.map(row)}
-        {view.outstanding.some(item => isCarriedOver(item, sessionId)) && (
-          <Text dimColor>↩ recorded in an earlier session</Text>
-        )}
-        {isShowingSettled ? (
+        {naming !== null && Input !== undefined && (
           <Box flexDirection="column">
-            <Text bold>Settled</Text>
-            {view.settled.length === 0 && <Text dimColor>Nothing settled.</Text>}
-            {view.settled.map(row)}
+            <Text bold>{naming.purpose === 'new-topic' ? 'New topic' : 'Rename'}</Text>
+            <Input key="naming" label="Name" placeholder="a name" submitLabel="save" autoFocus onSubmit={(value: string) => submitName($, naming, value)} />
+            <Button plain hotkey="x" label="cancel" onPress={() => update($, namingAtom, () => null)} />
           </Box>
-        ) : (
-          hidden > 0 && <Text dimColor>{hidden} settled; s shows them.</Text>
+        )}
+        {picking !== null && (
+          <Box flexDirection="column">
+            <Text bold>File {picking.session} under:</Text>
+            {pickable(picking.project, null).map((topic, index) => (
+              <Button plain key={`pick-${topic.id}`} hotkey={String(index + 1)} label={topic.name} onPress={() => pickTopic($, picking, topic.id)} />
+            ))}
+            <Button plain key="pick-unsorted" hotkey="0" label="Unsorted" onPress={() => pickTopic($, picking, null)} />
+            {Input !== undefined && (
+              <Input key="pick-new" label="New topic" placeholder="a new topic's name" submitLabel="file" onSubmit={(value: string) => pickNewTopic($, picking, value)} />
+            )}
+            <Button plain hotkey="x" label="cancel" onPress={() => update($, pickingAtom, () => null)} />
+          </Box>
+        )}
+        {merging !== null && (
+          <Box flexDirection="column">
+            <Text bold>Merge {ledger.topics.find(topic => topic.project === merging.project && topic.id === merging.topic)?.name ?? merging.topic} into:</Text>
+            {pickable(merging.project, merging.topic).map((topic, index) => (
+              <Button plain key={`merge-${topic.id}`} hotkey={String(index + 1)} label={topic.name} onPress={() => mergeInto($, merging, topic.id)} />
+            ))}
+            <Button plain hotkey="x" label="cancel" onPress={() => update($, mergingAtom, () => null)} />
+          </Box>
+        )}
+        {clearing !== null && (
+          <Box flexDirection="column">
+            <Text bold>{clearQuestion(clearing.tier, clearSummary(ledger, clearing))}</Text>
+            <Box columnGap={2}>
+              <Button plain key="confirm-clear" hotkey="y" label="clear" onPress={() => clear($, clearing)} />
+              <Button plain hotkey="x" label="cancel" onPress={() => update($, clearingAtom, () => null)} />
+            </Box>
+          </Box>
+        )}
+      </Box>
+    )
+
+    const body = lines.map((line, index) => {
+      switch (line.line) {
+        case 'heading':
+          return <Text key={`h${index}`} bold>{line.text}</Text>
+        case 'fold':
+          return <Text key={`f${index}`} dimColor>{line.text}</Text>
+        case 'tier': {
+          const counted = line.counts === '' ? '' : `  ${line.counts}`
+          return (
+            <Button
+              plain
+              key={JSON.stringify(line.key)}
+              label={`${mark(line.key)}${line.label}${counted}`.slice(0, width)}
+              onPress={() => press($, line.key)}
+            />
+          )
+        }
+        case 'item': {
+          const key: RowKey = { row: 'item', project: line.item.project, id: line.item.id }
+          const row = (
+            <Button
+              plain
+              key={JSON.stringify(key)}
+              label={`${mark(key)}${indent}${rowLabel(line.item, isCarriedOver(line.item, sessionId), width - 1 - indent.length)}`}
+              onPress={() => press($, key)}
+            />
+          )
+          if (detail === null || detail.key.project !== key.project || detail.key.id !== key.id) return row
+          const pad = `${indent}    `
+          const text =
+            line.item.kind === 'decision'
+              ? decisionDetail(line.item, ledger.sessions)
+              : detail.text === null
+                ? `Asking ${TRACKER.name}…`
+                : detail.isFailed
+                  ? `${detail.text}\nCached: ${line.item.title} [${line.item.status}]`
+                  : detail.text
+          return (
+            <Box key={`${JSON.stringify(key)}+detail`} flexDirection="column">
+              {row}
+              {wrapDetail(text, width - pad.length).map((part, at) =>
+                detail.isFailed && at === 0 ? (
+                  <Text key={`d${at}`} color="red">
+                    {pad}
+                    {part}
+                  </Text>
+                ) : (
+                  <Text key={`d${at}`} dimColor>
+                    {pad}
+                    {part}
+                  </Text>
+                ),
+              )}
+            </Box>
+          )
+        }
+      }
+    })
+
+    return (
+      <Box flexDirection="column">
+        {header}
+        {error !== null && <Text color="red">Ledger error: {error}</Text>}
+        {keys}
+        {!e.props.isFocused && <Text dimColor>Keys are off: press ctrl+x then tab to use them (esc returns).</Text>}
+        {prompts}
+        {body}
+        {shownItems.some(item => isOutstanding(item) && isCarriedOver(item, sessionId)) && (
+          <Text dimColor>↩ recorded in another session</Text>
         )}
       </Box>
     )

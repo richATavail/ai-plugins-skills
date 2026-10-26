@@ -1,8 +1,9 @@
 # ledger-pane
 
-A pane beside the chat listing a project's outstanding decisions and beads,
-kept across sessions, so finding what is still open does not mean scrolling
-back through the transcript.
+A pane beside the chat listing the outstanding decisions and beads of your
+work, kept across sessions and organized as **all projects → project → topic
+→ session**, so finding what is still open does not mean scrolling back
+through transcripts.
 
 ## What it tracks
 
@@ -15,44 +16,80 @@ back through the transcript.
   `record_decision` tool the plugin gives it: opened before it asks you,
   resolved or dropped once you answer.
 
-Items belong to the project the session is in: the repository root, shared by
-its worktrees, or the session's folder outside a repository.
+## Projects, topics and sessions
+
+- A **project** is the repository root (shared by its worktrees), or the
+  session's folder outside a repository.
+- A **topic** is any grouping you choose for related sessions: a feature, a
+  subsystem, anything. Topics are flat and only you make or change them.
+- A **ledger session** is where a Claude Code session's items are written. It
+  belongs to one topic, or to the project's **Unsorted** group. A resumed
+  session keeps its ledger session; several Claude Code sessions can share
+  one (see `c` below).
+
+At the start of an interactive session not yet in a topic, Claude asks which
+topic it belongs to, offering your recent topics; type a new name to make one,
+or choose none and file it later from the pane. The plugin acts on your
+answer; Claude never files a session on its own.
 
 ## The pane
 
-`/ledger` opens it, and closes it when it is open. Outstanding items come
-first, decisions before beads; settled ones are folded into a count. `↩` marks
-an item recorded in an earlier session.
+`/ledger` opens it, and closes it when it is open. It opens on this session's
+topic (or Unsorted), with a breadcrumb such as
+`Ledger · All › plugins-skills › ledger tiers`.
 
-Select a row, then:
+| Tier | Shows |
+|---|---|
+| All projects | Each project, with its outstanding counts (`2 ? · 3 ●`: two open decisions, three beads) |
+| Project | Each topic and Unsorted, with counts |
+| Topic or Unsorted | Each ledger session, with its outstanding items beneath it |
+| Ledger session | Its items |
 
-| Key | Decision | Bead |
+Press a row to select it; press it again to drill into a tier or to expand an
+item's detail (a bead shows `bd show`; a decision its options, outcome and
+origin). Settled items, finished sessions, archived topics and quiet projects
+are folded into counts until you unfold them. `↩` marks an item recorded by
+another Claude Code session.
+
+| Key | On | Does |
 |---|---|---|
-| `r` | Resolve, typing the resolution (optional) | |
-| `d` | Drop | Stop tracking it (the bead itself is untouched) |
-| `o` | Reopen a resolved or dropped one | |
-| `p` | Promote to a `bd` decision bead, after a `y` to confirm | |
-| `s` | Show or hide settled items | |
-| `a` | Show every project, or this one | |
+| `r` | open decision | Resolve, typing the resolution (optional) |
+| `d` | open decision / bead | Drop it / stop tracking it (the bead itself is untouched) |
+| `o` | settled decision | Reopen |
+| `p` | decision | Promote to a `bd` decision bead, after a `y` to confirm |
+| `n` | project or topic | New topic |
+| `t` | session (or this one) | File it under a topic, a new topic, or Unsorted |
+| `e` | topic or session | Rename |
+| `m` | topic | Merge into another topic |
+| `z` | topic | Archive, or unarchive |
+| `c` | an earlier session | Continue it: this session writes there from now on |
+| `k` | project, topic or session | Clear it from the ledger, after a `y` (beads in `bd` are untouched) |
+| `s` | any | Unfold or fold what is settled |
+| `i` | project or all projects | Every outstanding item, or back to tiers |
+| `u` | any but the top | Up one tier |
 
 What you change in the pane is told to Claude with your next prompt.
 
 ## Where it keeps things
 
 One SQLite database, `~/.claude/ledger-pane/ledger.db`, shared by every session
-on the machine, so parallel sessions in one project see each other's items. It
-needs the `sqlite3` command-line shell (macOS ships it). Query it directly:
+on the machine, so parallel sessions see each other's items. It needs the
+`sqlite3` command-line shell (macOS ships it). Query it directly:
 
 ```bash
-sqlite3 -header -column ~/.claude/ledger-pane/ledger.db \
-  "SELECT id, kind, status, title FROM items WHERE settled_at IS NULL"
+sqlite3 -header -column ~/.claude/ledger-pane/ledger.db "
+  SELECT t.name AS topic, s.id AS session, i.id, i.kind, i.status, i.title
+  FROM items i JOIN sessions s ON s.project = i.project AND s.id = i.ledger_session
+  LEFT JOIN topics t ON t.project = s.project AND t.id = s.topic
+  WHERE i.settled_at IS NULL"
 ```
 
-Settled items are pruned after `retention_days` (default 90); open items are
-never pruned. The ledger is a working list, not a record: a decision worth
-keeping is promoted to `bd`.
+Settled items, and sessions left empty, are pruned after `retention_days`
+(default 90); open items and topics are never pruned. The ledger is a working
+list, not a record: a decision worth keeping is promoted to `bd`, and clearing
+a tier deletes only the ledger's rows.
 
 ## Install
 
-See [`../README.md`](../README.md). `DESIGN.md` is the plan it was built to;
+See [`../README.md`](../README.md). `DESIGN.md` is the plan it is built to;
 `DEVELOPMENT.md` covers checking a change.

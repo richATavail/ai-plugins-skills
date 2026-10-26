@@ -1,82 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { askedQuestions, bdChanges, createdIds, mentionedIds, shownBeads } from './capture'
-
-/** Output recorded from `bd` 1.2.2 in a throwaway database whose prefix is `probe`. */
-const BD = {
-  create: '✓ Created issue: probe-1z1 — First probe\n  Priority: P2\n  Status: open\n',
-  child: '✓ Created issue: probe-1z1.1 — Child\n  Priority: P2\n  Status: open\n',
-  quick: 'probe-015\n',
-  json: '{\n  "created_at": "2026-10-22T23:23:57.014349Z",\n  "id": "probe-g0c",\n  "status": "open",\n  "title": "Second probe"\n}\n',
-  update: '✓ Updated issue: probe-1z1 — First probe\n',
-  close: '✓ Closed probe-g0c — Second probe: Closed\n✓ Closed probe-015 — Quick probe: Closed\n',
-  reopen: '↻ Reopened probe-g0c\n',
-  missing: '{\n  "error": "no issues found matching the provided IDs",\n  "hint": "…",\n  "schema_version": 1\n}\n',
-}
-
-describe('which bd commands ran', () => {
-  // Only commands that create or change a bead can add to or move the
-  // ledger; reading commands and mere mentions of bd must not trigger a
-  // capture.
-  test('changing subcommands are found, in chains and after global flags', () => {
-    expect(bdChanges('bd create --title="x" --description="y"')).toEqual(['create'])
-    expect(bdChanges('cd /r && bd --json close ws-a1 && bd q "z"')).toEqual(['close', 'q'])
-    expect(bdChanges('bd update ws-a1 --claim; bd reopen ws-b2')).toEqual(['update', 'reopen'])
-  })
-
-  test('reads and mentions are not changes', () => {
-    expect(bdChanges('bd show ws-a1')).toEqual([])
-    expect(bdChanges('bd list --status=open')).toEqual([])
-    expect(bdChanges('echo bd close ws-a1')).toEqual([])
-    expect(bdChanges('grep "bd create" notes.md')).toEqual([])
-  })
-})
-
-describe('created beads', () => {
-  // bd prints a new bead in one of three forms depending on the flags; a
-  // form not read is a bead the ledger silently misses.
-  test('every form bd prints a new bead in is read', () => {
-    expect(createdIds(BD.create, 'probe')).toEqual(['probe-1z1'])
-    expect(createdIds(BD.child, 'probe')).toEqual(['probe-1z1.1'])
-    expect(createdIds(BD.quick, 'probe')).toEqual(['probe-015'])
-    expect(createdIds(BD.json, 'probe')).toEqual(['probe-g0c'])
-  })
-
-  // A bare line is taken only when it has the project's prefix, so other
-  // output that happens to look like an ID is not tracked as a bead.
-  test('bare lines without the prefix are not taken', () => {
-    expect(createdIds('main-branch\nprobe-015\n', 'probe')).toEqual(['probe-015'])
-    expect(createdIds('probe-015\n', '')).toEqual([])
-  })
-})
-
-describe('mentioned beads', () => {
-  // IDs come from the output because bd resolves a typed prefix to the
-  // full ID it prints; every changing form must surface its IDs.
-  test('update, close and reopen output name their beads', () => {
-    expect(mentionedIds(BD.update, 'probe')).toEqual(['probe-1z1'])
-    expect(mentionedIds(BD.close, 'probe')).toEqual(['probe-g0c', 'probe-015'])
-    expect(mentionedIds(BD.reopen, 'probe')).toEqual(['probe-g0c'])
-    expect(mentionedIds(BD.child, 'probe')).toEqual(['probe-1z1.1'])
-  })
-
-  // A prefix that ends another word must not match inside it.
-  test('the prefix matches only at a word boundary', () => {
-    expect(mentionedIds('news-abc and ws-abc', 'ws')).toEqual(['ws-abc'])
-  })
-})
-
-describe('what bd show said', () => {
-  // A refresh marks every bead bd did not return as gone, so "bd found
-  // none" and "bd did not answer" must never be confused.
-  test('found beads, none found, and no answer are told apart', () => {
-    const shown = shownBeads('[{"id":"probe-1z1","title":"First","status":"in_progress","priority":2}]')
-    expect(shown).toEqual([{ id: 'probe-1z1', title: 'First', status: 'in_progress' }])
-    expect(shownBeads(BD.missing)).toEqual([])
-    expect(shownBeads('Error: no beads database found')).toBeNull()
-    expect(shownBeads('{"error":"database is locked"}')).toBeNull()
-  })
-})
+import { TOPIC_HEADER, TOPIC_QUESTION, askedQuestions, topicAnswer } from './capture'
 
 describe('questions the dialog put', () => {
   const questions = [
@@ -97,5 +21,37 @@ describe('questions the dialog put', () => {
   test('a dialog with no answers leaves every question open', () => {
     expect(askedQuestions(questions, undefined).map(one => one.answer)).toEqual([null, null])
     expect(askedQuestions(questions, { 'Which store?': '  ' })[0]?.answer).toBeNull()
+  })
+})
+
+describe('the topic question', () => {
+  const topic = { question: TOPIC_QUESTION, header: TOPIC_HEADER, options: [{ label: 'Parser' }, { label: 'No topic for now' }] }
+  const other = { question: 'Which store?', header: 'Store', options: [{ label: 'SQLite' }, { label: 'JSON' }] }
+
+  // The plugin, not Claude, acts on this answer, so a topic picked or
+  // typed must come through as its name, and every way of not choosing
+  // must leave the session unsorted.
+  test('a topic picked or typed is named; declining, dismissing or idling is none', () => {
+    expect(topicAnswer([topic], { [TOPIC_QUESTION]: 'Parser' }, false)).toBe('Parser')
+    expect(topicAnswer([topic], { [TOPIC_QUESTION]: '  New work  ' }, false)).toBe('New work')
+    expect(topicAnswer([topic], { [TOPIC_QUESTION]: 'No topic for now' }, false)).toBeNull()
+    expect(topicAnswer([topic], { [TOPIC_QUESTION]: "I'll choose in /ledger" }, false)).toBeNull()
+    expect(topicAnswer([topic], undefined, false)).toBeNull()
+    expect(topicAnswer([topic], { [TOPIC_QUESTION]: 'Parser' }, true)).toBeNull()
+  })
+
+  // Only the exact question counts: a question that merely looks like it,
+  // or a call without it, is an ordinary decision.
+  test('other questions are not the topic question', () => {
+    expect(topicAnswer([other], { 'Which store?': 'SQLite' }, false)).toBeUndefined()
+    expect(topicAnswer([{ ...topic, header: 'Area' }], { [TOPIC_QUESTION]: 'Parser' }, false)).toBeUndefined()
+  })
+
+  // The topic question is acted on, never recorded as a decision, while the
+  // questions beside it are recorded as usual.
+  test('the topic question is not recorded as a decision', () => {
+    expect(askedQuestions([topic, other], { [TOPIC_QUESTION]: 'Parser', 'Which store?': 'SQLite' }).map(one => one.title)).toEqual([
+      'Which store?',
+    ])
   })
 })

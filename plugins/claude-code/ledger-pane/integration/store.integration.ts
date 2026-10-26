@@ -17,13 +17,24 @@ import {
   LedgerDbError,
   PRELUDE,
   SCHEMA_VERSION,
+  archiveTopic,
+  attachSession,
   changeDecision,
+  clearTier,
+  continueSession,
   ensureProject,
+  findOrCreateTopic,
+  linkSession,
   load,
+  markTopicAsked,
+  mergeTopic,
+  nameFromPrompt,
   open,
   openDecision,
   prune,
   refreshBeads,
+  renameSession,
+  renameTopic,
   rows,
   takeNotes,
   trackBead,
@@ -62,8 +73,17 @@ async function ready(): Promise<Runner> {
   return run
 }
 
-const decision = (overrides: Partial<NewDecision> = {}): NewDecision => ({
+/** Links a Claude Code session to a new ledger session in Unsorted and returns that ledger session's ID. */
+const link = (run: Runner, claudeSession = 's1', topic: string | null = null): Promise<string> =>
+  linkSession(run, { project: ROOT, claudeSession, name: 'Oct 22', topic }, NOW)
+
+/** Every item of the project the tests use. */
+const itemsOf = async (run: Runner) => (await load(run)).items.filter(item => item.project === ROOT)
+
+/** A decision in the ledger session `ledgerSession`, with every field filled in. */
+const decision = (ledgerSession: string, overrides: Partial<NewDecision> = {}): NewDecision => ({
   project: ROOT,
+  ledgerSession,
   title: 'Which store?',
   options: ['SQLite', 'JSON'],
   source: 'tool',
@@ -72,6 +92,35 @@ const decision = (overrides: Partial<NewDecision> = {}): NewDecision => ({
   resolution: null,
   ...overrides,
 })
+
+/**
+ * The first schema, as the plugin wrote it before the tiers, holding two
+ * Claude Code sessions' items: the database a migration starts from. Like
+ * every database that schema opened, it is in WAL mode.
+ */
+const FIRST_SCHEMA = `
+PRAGMA journal_mode = WAL;
+CREATE TABLE projects (root TEXT PRIMARY KEY, remote TEXT, first_seen TEXT NOT NULL);
+CREATE TABLE items (
+  project TEXT NOT NULL REFERENCES projects(root), id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('decision', 'bead')), title TEXT NOT NULL, status TEXT NOT NULL,
+  options TEXT NOT NULL DEFAULT '[]', resolution TEXT, source TEXT NOT NULL, promoted_to TEXT,
+  session_id TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, settled_at TEXT,
+  PRIMARY KEY (project, id)
+);
+CREATE TABLE events (
+  seq INTEGER PRIMARY KEY, project TEXT NOT NULL, item_id TEXT NOT NULL, title TEXT NOT NULL,
+  session_id TEXT NOT NULL, at TEXT NOT NULL, actor TEXT NOT NULL CHECK (actor IN ('agent', 'person', 'bd')),
+  action TEXT NOT NULL, detail TEXT, delivered INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX events_waiting ON events (session_id, delivered);
+INSERT INTO projects VALUES ('${ROOT}', NULL, '${NOW}');
+INSERT INTO items (project, id, kind, title, status, source, session_id, created_at, updated_at)
+VALUES ('${ROOT}', 'D-AAAA', 'decision', 'Old', 'open', 'tool', 'old-1', '${NOW}', '${NOW}'),
+  ('${ROOT}', 'ws-a1', 'bead', 'Old bead', 'open', 'shell', 'old-1', '${LATER}', '${LATER}'),
+  ('${ROOT}', 'D-BBBB', 'decision', 'Other', 'open', 'tool', 'old-2', '${LATER}', '${LATER}');
+PRAGMA user_version = 1;
+`
 
 // Opening must create the schema once and be safe to repeat, since every
 // session opens the same file at start.
@@ -90,31 +139,201 @@ test('a newer schema is refused', async () => {
   await assert.rejects(open(run), /schema/)
 })
 
+// A database from before the tiers keeps every item: each Claude Code
+// session becomes a ledger session in Unsorted, already asked about a
+// topic, and the session that wrote them still finds it through its link.
+test('the first schema migrates, one ledger session per Claude Code session', async () => {
+  const run = fresh()
+  await run(FIRST_SCHEMA)
+  await open(run)
+  assert.equal(rows(await run('PRAGMA user_version;'))[0]?.user_version, SCHEMA_VERSION)
+  const ledger = await load(run)
+  assert.equal(ledger.items.length, 3)
+  assert.equal(ledger.sessions.length, 2)
+  const first = ledger.sessions.find(session => session.id === ledger.items.find(item => item.id === 'D-AAAA')?.ledgerSession)
+  assert.equal(first?.name, `Before topics · ${NOW.slice(0, 10)}`)
+  assert.equal(first?.topic, null)
+  assert.notEqual(first?.topicAskedAt, null)
+  assert.equal(ledger.items.find(item => item.id === 'ws-a1')?.ledgerSession, first?.id)
+  assert.equal(await link(run, 'old-1'), first?.id)
+  await open(run)
+  assert.equal((await load(run)).sessions.length, 2)
+})
+
+// Two sessions starting at once may both find the old schema; the second
+// to migrate must succeed without migrating twice.
+test('two opens racing over the first schema both succeed', async () => {
+  const run = fresh()
+  await run(FIRST_SCHEMA)
+  await Promise.all([open(run), open(run)])
+  assert.equal((await load(run)).sessions.length, 2)
+})
+
+// A Claude Code session finds the ledger session it was linked to (a
+// resume keeps its ID), and a new one gets a ledger session of its own.
+test('linking is stable per Claude Code session', async () => {
+  const run = await ready()
+  const first = await link(run, 's1')
+  assert.match(first, /^S-[0-9A-HJKMNP-TV-Z]{4}$/)
+  assert.equal(await link(run, 's1'), first)
+  assert.notEqual(await link(run, 's2'), first)
+  assert.equal((await load(run)).sessions.length, 2)
+})
+
+// The first prompt names a session once; a later prompt, or a name the
+// person gave, is never overwritten by one.
+test('a ledger session is named by its first prompt only', async () => {
+  const run = await ready()
+  const session = await link(run)
+  const key = { project: ROOT, session }
+  await nameFromPrompt(run, key, 'Oct 22 · first', NOW)
+  await nameFromPrompt(run, key, 'Oct 22 · second', NOW)
+  assert.equal((await load(run)).sessions[0]?.name, 'Oct 22 · first')
+  await renameSession(run, key, 'Mine', 's1', NOW)
+  await markTopicAsked(run, key, LATER)
+  const [named] = (await load(run)).sessions
+  assert.equal(named?.name, 'Mine')
+  assert.equal(named?.nameSource, 'person')
+  assert.equal(named?.topicAskedAt, LATER)
+})
+
+// A topic named again in another case is the same topic, so the topic
+// question and the pane never make near-duplicates; quotes and separators
+// in a name round-trip.
+test('topics are found by name without regard to case', async () => {
+  const run = await ready()
+  const name = `it's "the parser"; DROP TABLE topics; --`
+  const made = await findOrCreateTopic(run, ROOT, name, 's1', NOW)
+  assert.equal(made.isNew, true)
+  const again = await findOrCreateTopic(run, ROOT, name.toUpperCase(), 's1', NOW)
+  assert.deepEqual(again, { id: made.id, isNew: false })
+  assert.equal((await load(run)).topics[0]?.name, name)
+  assert.deepEqual(await takeNotes(run, 's1'), [{ itemId: made.id, title: name, action: 'created', detail: null }])
+})
+
+// Attaching moves the session and so every item in it, and tells Claude
+// which topic; a rename may not take another topic's name.
+test('sessions attach to topics, and topic names stay unique', async () => {
+  const run = await ready()
+  const session = await link(run)
+  const id = await openDecision(run, decision(session), 'agent', NOW)
+  const parser = await findOrCreateTopic(run, ROOT, 'Parser', 's1', NOW)
+  const lexer = await findOrCreateTopic(run, ROOT, 'Lexer', 's1', NOW)
+  await takeNotes(run, 's1')
+  await attachSession(run, { project: ROOT, session }, parser.id, 's1', LATER)
+  const ledger = await load(run)
+  assert.equal(ledger.sessions[0]?.topic, parser.id)
+  assert.equal(ledger.items.find(item => item.id === id)?.ledgerSession, session)
+  assert.equal(ledger.topics.find(topic => topic.id === parser.id)?.updatedAt, LATER)
+  assert.deepEqual(await takeNotes(run, 's1'), [{ itemId: session, title: 'Oct 22', action: 'attached', detail: 'Parser' }])
+  assert.equal(await renameTopic(run, { project: ROOT, topic: lexer.id }, 'PARSER', 's1', NOW), false)
+  assert.equal(await renameTopic(run, { project: ROOT, topic: lexer.id }, 'Tokens', 's1', NOW), true)
+  await attachSession(run, { project: ROOT, session }, null, 's1', LATER)
+  assert.equal((await load(run)).sessions[0]?.topic, null)
+})
+
+// A merge leaves every session of the source in the target and no source
+// behind; archiving changes only the topic.
+test('topics merge and archive', async () => {
+  const run = await ready()
+  const a = await link(run, 's1')
+  const b = await link(run, 's2')
+  const source = await findOrCreateTopic(run, ROOT, 'Old', 's1', NOW)
+  const target = await findOrCreateTopic(run, ROOT, 'New', 's1', NOW)
+  await attachSession(run, { project: ROOT, session: a }, source.id, 's1', NOW)
+  await attachSession(run, { project: ROOT, session: b }, source.id, 's1', NOW)
+  await takeNotes(run, 's1')
+  await mergeTopic(run, { project: ROOT, topic: source.id }, target.id, 's1', LATER)
+  let ledger = await load(run)
+  assert.deepEqual(ledger.topics.map(topic => topic.id), [target.id])
+  assert.deepEqual(ledger.sessions.map(session => session.topic), [target.id, target.id])
+  assert.deepEqual(await takeNotes(run, 's1'), [{ itemId: source.id, title: 'Old', action: 'merged', detail: 'New' }])
+  await archiveTopic(run, { project: ROOT, topic: target.id }, true, 's1', LATER)
+  ledger = await load(run)
+  assert.equal(ledger.topics[0]?.archivedAt, LATER)
+  assert.equal(ledger.sessions.length, 2)
+  await archiveTopic(run, { project: ROOT, topic: target.id }, false, 's1', LATER)
+  assert.equal((await load(run)).topics[0]?.archivedAt, null)
+})
+
+// Continuing an earlier ledger session moves what this session captured
+// into it, relinks this session there, and leaves no empty session behind.
+test('a session continues an earlier ledger session', async () => {
+  const run = await ready()
+  const earlier = await link(run, 'old')
+  const mine = await link(run, 's1')
+  const id = await openDecision(run, decision(mine), 'agent', NOW)
+  await continueSession(run, ROOT, mine, earlier, 's1', LATER)
+  const ledger = await load(run)
+  assert.deepEqual(ledger.sessions.map(session => session.id), [earlier])
+  assert.equal(ledger.items.find(item => item.id === id)?.ledgerSession, earlier)
+  assert.equal(await link(run, 's1'), earlier)
+  assert.equal(await link(run, 'old'), earlier)
+})
+
+// Clearing deletes exactly the tier asked for and what is beneath it,
+// drops the changes waiting about it for one note naming the clear, and
+// leaves the rest of the project alone.
+test('clearing a session, a topic and a project', async () => {
+  const run = await ready()
+  const kept = await link(run, 's0')
+  const a = await link(run, 's1')
+  const b = await link(run, 's2')
+  const topic = await findOrCreateTopic(run, ROOT, 'Parser', 's0', NOW)
+  await attachSession(run, { project: ROOT, session: b }, topic.id, 's0', NOW)
+  const keptId = await openDecision(run, decision(kept), 'agent', NOW)
+  const doomed = await openDecision(run, decision(a), 'agent', NOW)
+  await trackBead(run, { project: ROOT, session: b }, { id: 'ws-b1', title: 'B', status: 'open' }, 's1', NOW)
+  await changeDecision(run, { project: ROOT, id: doomed }, { status: 'dropped', resolution: null }, 'person', 'dropped', 's1', NOW)
+  await takeNotes(run, 's0')
+  await takeNotes(run, 's2')
+
+  await clearTier(run, { tier: 'session', project: ROOT, session: a }, 'Oct 22', 's1', LATER)
+  let ledger = await load(run)
+  assert.deepEqual(ledger.items.map(item => item.id).sort(), [keptId, 'ws-b1'].sort())
+  assert.equal(ledger.sessions.some(session => session.id === a), false)
+  assert.deepEqual(await takeNotes(run, 's1'), [{ itemId: a, title: 'Oct 22', action: 'cleared', detail: 'session' }])
+  assert.notEqual(await link(run, 's1'), a)
+
+  await clearTier(run, { tier: 'topic', project: ROOT, topic: topic.id }, 'Parser', 's1', LATER)
+  ledger = await load(run)
+  assert.deepEqual(ledger.items.map(item => item.id), [keptId])
+  assert.deepEqual(ledger.topics, [])
+
+  await clearTier(run, { tier: 'project', project: ROOT }, 'project', 's1', LATER)
+  ledger = await load(run)
+  assert.deepEqual(ledger, { items: [], topics: [], sessions: [] })
+  assert.deepEqual(rows(await run('SELECT root FROM projects;')), [])
+})
+
 // User text reaches SQL only inside a JSON literal; quotes, statement
 // separators and control characters must come back byte for byte. A NUL,
 // which sqlite3 would end the text at, comes back as U+FFFD with the rest
 // of the text intact.
 test('hostile text round-trips unchanged', async () => {
   const run = await ready()
+  const session = await link(run)
   const title = `it's "quoted"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 \u0000 end`
-  await openDecision(run, decision({ title, options: ["a'b", 'c;d'] }), 'agent', NOW)
-  const [item] = await load(run, ROOT)
+  await openDecision(run, decision(session, { title, options: ["a'b", 'c;d'] }), 'agent', NOW)
+  const [item] = await itemsOf(run)
   assert.equal(item?.title, title.replace('\u0000', '�'))
   assert.deepEqual(item?.kind === 'decision' ? item.options : null, ["a'b", 'c;d'])
+  await renameSession(run, { project: ROOT, session }, title, 's1', NOW)
+  assert.equal((await load(run)).sessions[0]?.name, title.replace('\u0000', '�'))
 })
 
 // A decision's standing moves open → resolved → open, and settledAt follows
 // it, since the pane groups by it.
 test('a decision resolves and reopens', async () => {
   const run = await ready()
-  const id = await openDecision(run, decision(), 'agent', NOW)
+  const id = await openDecision(run, decision(await link(run)), 'agent', NOW)
   assert.match(id, /^D-[0-9A-HJKMNP-TV-Z]{4}$/)
   assert.equal(await changeDecision(run, { project: ROOT, id }, { status: 'resolved', resolution: 'SQLite' }, 'person', 'resolved', 's1', LATER), true)
-  let [item] = await load(run, ROOT)
+  let [item] = await itemsOf(run)
   assert.equal(item?.status, 'resolved')
   assert.equal(item?.settledAt, LATER)
   await changeDecision(run, { project: ROOT, id }, { status: 'open', resolution: null }, 'person', 'reopened', 's1', LATER)
-  ;[item] = await load(run, ROOT)
+  ;[item] = await itemsOf(run)
   assert.equal(item?.settledAt, null)
 })
 
@@ -128,18 +347,22 @@ test('changing a missing decision reports false and records nothing', async () =
 })
 
 // Beads keep bd's status; a bead bd no longer finds becomes gone and stops
-// being asked about.
+// being asked about. A bead is tracked once per project, in the ledger
+// session that first captured it.
 test('beads are tracked once and refreshed from bd', async () => {
   const run = await ready()
-  await trackBead(run, ROOT, { id: 'ws-a1', title: 'First', status: 'open' }, 's1', NOW)
-  await trackBead(run, ROOT, { id: 'ws-a1', title: 'Duplicate', status: 'open' }, 's1', NOW)
-  await trackBead(run, ROOT, { id: 'ws-b2.1', title: 'Child', status: 'open' }, 's1', NOW)
+  const first = { project: ROOT, session: await link(run, 's1') }
+  const second = { project: ROOT, session: await link(run, 's2') }
+  await trackBead(run, first, { id: 'ws-a1', title: 'First', status: 'open' }, 's1', NOW)
+  await trackBead(run, second, { id: 'ws-a1', title: 'Duplicate', status: 'open' }, 's2', NOW)
+  await trackBead(run, first, { id: 'ws-b2.1', title: 'Child', status: 'open' }, 's1', NOW)
   await refreshBeads(run, ROOT, [{ id: 'ws-a1', title: 'First, renamed', status: 'closed' }], ['ws-b2.1'], LATER)
-  const items = await load(run, ROOT)
-  const first = items.find(item => item.id === 'ws-a1')
+  const items = await itemsOf(run)
+  const tracked = items.find(item => item.id === 'ws-a1')
   assert.equal(items.length, 2)
-  assert.equal(first?.title, 'First, renamed')
-  assert.equal(first?.settledAt, LATER)
+  assert.equal(tracked?.title, 'First, renamed')
+  assert.equal(tracked?.ledgerSession, first.session)
+  assert.equal(tracked?.settledAt, LATER)
   assert.equal(items.find(item => item.id === 'ws-b2.1')?.status, 'gone')
   assert.deepEqual(await trackedBeads(run, ROOT), ['ws-a1'])
 })
@@ -148,33 +371,45 @@ test('beads are tracked once and refreshed from bd', async () => {
 // were made in, and each only once.
 test('notes are the person’s, per session, delivered once', async () => {
   const run = await ready()
-  const id = await openDecision(run, decision(), 'agent', NOW)
+  const session = await link(run)
+  const id = await openDecision(run, decision(session), 'agent', NOW)
   await changeDecision(run, { project: ROOT, id }, { status: 'resolved', resolution: 'SQLite' }, 'person', 'resolved', 's1', NOW)
-  await trackBead(run, ROOT, { id: 'ws-c3', title: 'Bead', status: 'open' }, 's1', NOW)
+  await trackBead(run, { project: ROOT, session }, { id: 'ws-c3', title: 'Bead', status: 'open' }, 's1', NOW)
   await untrack(run, { project: ROOT, id: 'ws-c3' }, 'Bead', 's2', NOW)
   assert.deepEqual(await takeNotes(run, 's1'), [{ itemId: id, title: 'Which store?', action: 'resolved', detail: 'SQLite' }])
   assert.deepEqual(await takeNotes(run, 's1'), [])
   assert.deepEqual(await takeNotes(run, 's2'), [{ itemId: 'ws-c3', title: 'Bead', action: 'untracked', detail: null }])
-  assert.equal((await load(run, ROOT)).length, 1)
+  assert.equal((await itemsOf(run)).length, 1)
 })
 
-// Pruning keeps every outstanding item, however old.
-test('prune removes old settled items only', async () => {
+// Pruning keeps every outstanding item however old, and removes a ledger
+// session left empty, except the one this session writes to; topics are
+// the person's and are never pruned.
+test('prune removes old settled items and empty sessions only', async () => {
   const run = await ready()
-  const settled = await openDecision(run, decision({ status: 'resolved', resolution: 'x' }), 'agent', NOW)
-  const outstanding = await openDecision(run, decision(), 'agent', NOW)
-  await prune(run, LATER)
-  assert.deepEqual((await load(run, ROOT)).map(item => item.id), [outstanding])
+  const session = await link(run, 's1')
+  const empty = await link(run, 's2')
+  const mine = await link(run, 's3')
+  await findOrCreateTopic(run, ROOT, 'Kept', 's1', NOW)
+  const settled = await openDecision(run, decision(session, { status: 'resolved', resolution: 'x' }), 'agent', NOW)
+  const outstanding = await openDecision(run, decision(session), 'agent', NOW)
+  await prune(run, LATER, { project: ROOT, session: mine })
+  const ledger = await load(run)
+  assert.deepEqual(ledger.items.map(item => item.id), [outstanding])
   assert.notEqual(settled, outstanding)
+  assert.deepEqual(ledger.sessions.map(one => one.id).sort(), [session, mine].sort())
+  assert.equal(ledger.sessions.some(one => one.id === empty), false)
+  assert.equal(ledger.topics.length, 1)
 })
 
 // Parallel sessions write the same file; WAL and the busy timeout must
 // serialize them without losing a write.
 test('concurrent writers all land', async () => {
   const run = await ready()
+  const session = await link(run)
   const ids = await Promise.all(
-    Array.from({ length: 20 }, (_, i) => openDecision(run, decision({ title: `D${i}`, sessionId: `s${i}` }), 'agent', NOW)),
+    Array.from({ length: 20 }, (_, i) => openDecision(run, decision(session, { title: `D${i}`, sessionId: `s${i}` }), 'agent', NOW)),
   )
   assert.equal(new Set(ids).size, 20)
-  assert.equal((await load(run, ROOT)).length, 20)
+  assert.equal((await itemsOf(run)).length, 20)
 })

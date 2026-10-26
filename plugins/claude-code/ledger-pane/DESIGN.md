@@ -3,33 +3,99 @@
 ## Preface
 
 This is the plan for `ledger-pane`, a Claude Code plugin that keeps the
-beads and decisions a session produces in a pane beside the chat. It is
-written to be read cold: §1 says what the plugin is, §2 to §5 are the
-behavior, §6 is storage, §7 the structure, §8 how it is checked, §9 the
-repository work that came first, §10 the questions settled by trial
-before any code was written. Work is not
-tracked in a tracker; this document is the record.
+beads and decisions a session produces in a pane beside the chat,
+organized as all projects → project → topic → session. It is written to
+be read cold: §1 says what the plugin is, §2 defines the tiers and every
+identity rule, §3 to §7 are the behavior, §8 is storage, §9 the seam for
+other trackers, §10 the structure, §11 how it is checked, §12 the
+repository work that came first, §13 what was settled by trial, §14 the
+roadmap, §15 the change log.
+
+This document is authoritative for what the plugin is. The work that
+builds it is tracked as beads in this repository's `ps` database; a bead
+whose premise disagrees with this document is wrong, and the document is
+edited first when the direction changes.
 
 ## 1. Introduction
 
 **What it is.** A user-level plugin that draws one pane listing the
-outstanding items of the project the session is in: decisions waiting on
-the person, and beads created or touched in it. The person resolves,
-drops and promotes items from the pane; Claude records them as they come
-up.
+outstanding items of the session's work: decisions waiting on the person,
+and beads created or touched in it. Items are filed under a ledger
+session, ledger sessions under a topic the person chooses, and topics
+under the project. The person browses any tier, resolves, drops and
+promotes items, and clears whole tiers; Claude records items as they come
+up and settles them one at a time.
 
 **The problem.** A long session raises decisions and creates beads in
 prose and tool output. Finding the ones still open means scrolling the
 transcript, and they are lost entirely when the session ends or compacts.
+Across many sessions in one project the list grows past usefulness unless
+related sessions can be kept together and finished work cleared away.
 
-**What it is not.** A record. The ledger is a working list. A decision
-that should outlive its usefulness in the list is promoted to `bd` (§4),
-where it is reviewable; the ledger is not the place durable knowledge
-lives.
+**What it is not.**
 
-## 2. What it tracks
+- A record. The ledger is a working list. A decision worth keeping is
+  promoted to `bd` (§5.4), where it is reviewable.
+- A tracker. Beads track work; the ledger only makes the beads a session
+  created discoverable. It never creates, changes or closes a bead except
+  through the person's explicit promotion of a decision.
+- A planner. A topic is an organizing label for sessions, not an epic,
+  milestone or scope; it has no status of its own beyond being archived.
 
-Every item belongs to one project (§6.2) and is one of two kinds.
+**Questions it answers.**
+
+- What is still open from the sessions I ran on this feature?
+- Which beads did last Tuesday's session create, and what does each say?
+- Which projects have decisions waiting on me?
+- Which of my sessions in this project have nothing left open?
+
+## 2. The tiers
+
+| Tier | What it is | Created by | Holds |
+|---|---|---|---|
+| All projects | Every project in the database | (implicit) | Projects |
+| Project | A repository, or a folder outside one | The first session in it | Topics, and the sessions in no topic |
+| Topic | A flat, named group of sessions the person chooses: a feature, a subsystem, anything | The person | Ledger sessions |
+| Ledger session | Where captured items are written | The plugin, for a Claude Code session that has none | Items |
+| Item | A decision or a bead | Capture (§4) | |
+
+Topics do not nest. A ledger session belongs to at most one topic; one in
+no topic is listed under the project's **Unsorted** group, which is not a
+topic and has no row of its own.
+
+### 2.1 Identity rules
+
+All identity rules are collected here; the rest of the document refers
+to them.
+
+- **Project**: the repository root `$.session.repo()` returns, which for a
+  worktree is the main checkout's, so every worktree of a repository
+  shares one ledger. Outside a repository it is `$.session.root()`. The
+  origin URL is kept alongside so a moved checkout can later be
+  re-linked.
+- **Topic**: `T-` and four Crockford base32 characters, unique within the
+  project. Its name is unique within the project, compared without
+  regard to case.
+- **Ledger session**: `S-` and four base32 characters, unique within the
+  project.
+- **Claude Code session**: the ID `$.session.id()` returns. Each one is
+  linked to exactly one ledger session; one ledger session may be linked
+  to many Claude Code sessions (§6.3).
+- **Decision**: `D-` and four base32 characters, unique within the
+  project, so IDs from different sessions never collide and Claude and
+  the person can both name one.
+- **Bead**: its `bd` ID. A bead is tracked at most once per project, in
+  the ledger session that first captured it.
+- **Item key**: (project, item ID). Moving a ledger session between
+  topics changes no item key, since items name their ledger session and
+  not their topic.
+
+Every short ID draws four random base32 characters and draws again when
+the primary key refuses it.
+
+## 3. What it tracks
+
+Every item belongs to one ledger session and is one of two kinds.
 
 | Kind | Statuses | Where its truth lives |
 |---|---|---|
@@ -37,22 +103,27 @@ Every item belongs to one project (§6.2) and is one of two kinds.
 | `bead` | whatever `bd` reports, cached; or `gone`, the ledger's own, for a bead `bd` no longer finds | `bd`; the ledger holds the ID and a cached title and status |
 
 A decision carries a title, the options offered (if any), the resolution
-(once resolved), where it was captured (§3), and the session that raised
-it. Its ID is short and unique within the project, `D-` and four base32
-characters (`D-7KQ2`), so IDs from different sessions never collide and
-Claude and the person can both name one.
+(once resolved), where it was captured (§4), and the Claude Code session
+that raised it.
+
+An item is **outstanding** while it is an open decision or a bead not
+`closed` or `gone`; otherwise it is **settled**. A ledger session is
+**finished** when it has items and none is outstanding; a finished
+session folds out of its topic's view (§5.2) but keeps its rows until it
+is cleared or pruned.
 
 A bead's title and status are refreshed from `bd show --json`, run in the
 project root, at session start, when the pane opens, and after each `bd`
-command the hook sees. The ledger never edits a bead.
+command the hook sees.
 
-## 3. How items are captured
+## 4. How items are captured
 
-Three sources, each independent of the others. Every capture hook calls
-`next(e)` unconditionally and swallows its own failures into the debug
-log: a broken ledger must never block, alter or fail a tool call.
+Items are written to the ledger session linked to the Claude Code
+session that captured them. Every capture hook calls `next(e)`
+unconditionally and swallows its own failures into the debug log: a
+broken ledger must never block, alter or fail a tool call.
 
-### 3.1 Beads, from the shell
+### 4.1 Beads, from the shell
 
 A `tool.call` hook on `Bash` reacts to commands that run `bd create`,
 `bd q`, `bd update`, `bd close` or `bd reopen`, in the main loop and in
@@ -71,87 +142,263 @@ accepts an unambiguous ID prefix (`bd update probe-1` updates
   `✓ Closed`, `↻ Reopened`); those already tracked are refreshed from
   `bd`, the rest ignored.
 
-Beads the session did not create or touch are not added. A remote
-workflow agent has no local loop, so its calls are not seen; a parallel
-session in the same project captures its own, and they reach this one
-through the shared database (§6.3).
+Beads the session did not create are not added. A remote workflow agent
+has no local loop, so its calls are not seen; a parallel session in the
+same project captures its own, and they reach this one through the
+shared database (§8.4).
 
 `bd show --json <ids…>` answers with an array of the IDs it found and
 leaves out the ones it did not, so a refresh that names a bead deleted
 since is not an error: the missing bead is marked `gone`.
 
-### 3.2 Decisions, from the question dialog
+### 4.2 Decisions, from the question dialog
 
 A `tool.call` hook on `AskUserQuestion` awaits the result. Each question
 answered becomes a `resolved` decision whose resolution is the option
 picked (or the "Other" text). A question dismissed unanswered becomes an
-`open` decision.
+`open` decision. The topic question (§6.2) is the one exception: it is
+recognized by its header and text, acted on, and never recorded as a
+decision.
 
-### 3.3 Decisions, from Claude
+### 4.3 Decisions, from Claude
 
-The plugin registers a tool, `record_decision`, that Claude calls:
+The plugin registers one tool, `record_decision`:
 
 | Action | Input | Effect |
 |---|---|---|
-| `open` | `title`, optional `options` | Adds an `open` decision; returns its ID |
+| `open` | `title`, optional `options` | Adds an `open` decision to this session's ledger session; returns its ID |
 | `resolve` | `id`, `resolution` | Marks it `resolved` |
 | `drop` | `id`, optional `reason` | Marks it `dropped` |
-| `list` | none | Returns the project's open decisions |
+| `list` | optional `scope`: `session`, `topic` (default) or `project` | Returns the open decisions in that scope, one per line |
 
-`list` lets Claude re-read the outstanding decisions after compaction
-rather than reconstruct them from memory.
+`resolve` and `drop` accept any decision of the project, so Claude can
+settle an item raised in another session of the topic. Claude has no
+action that clears, moves or attaches anything; those are the person's
+(§6).
+
+`list` with `topic` scope answers for the session's topic, or for its
+ledger session alone when the session is in no topic. Each line names
+the decision's ledger session when it is not this one:
+
+```
+D-7KQ2: Which store? (options: SQLite; plugin store)
+D-M41C: Keep the flat layout? [S-3PZ8 "Oct 22 · migrate the schema"]
+```
 
 A `prompt.compose` hook adds one short section to the system prompt:
 open a decision when asking the person to choose something not asked
-through the question dialog, and resolve it when they answer. This source
-is only as reliable as Claude's adherence to that line; §3.1 and §3.2 do
-not depend on it.
+through the question dialog, and resolve it when they answer. The topic
+question is asked for through the prompt instead (§6.2), since it is
+wanted once, not in every system prompt.
 
-## 4. The pane
+## 5. The pane
 
 `/ledger` opens and closes the pane. It does not open unasked.
 
-**Layout.** One list, in two groups:
+### 5.1 Navigation
 
-1. **Outstanding**: open decisions, then beads not closed; newest first.
-2. **Settled**: resolved and dropped decisions, closed beads; folded into
-   a count until expanded.
+The pane shows one tier at a time, with a breadcrumb at the top:
 
-Each row shows the ID, the title, and for an item from an earlier session
-a dim "carried over" mark.
+```
+Ledger · All › plugins-skills › ledger tiers
+```
 
-**Views.** The default is this project's outstanding items. `s` toggles
-the settled group; `a` toggles all projects, each row then prefixed by
-the project's folder name.
+It opens at the session's topic, or at the project's Unsorted group when
+the session is in no topic. `u` goes up one tier. Pressing the selected
+row again acts on it: a tier row drills into that tier; an item row
+expands its detail (§5.3).
 
-**Actions** on the selected row (`↑`/`↓` to select):
+### 5.2 What each tier shows
 
-| Key | Decision | Bead |
+Counts are of outstanding items: `2 ? · 3 ●` is two open decisions and
+three outstanding beads.
+
+| Tier | Rows | Folded |
 |---|---|---|
-| `r` | Resolve, with an optional one-line resolution typed in the pane | |
-| `d` | Drop | Stop tracking (removes it from the ledger only) |
-| `o` | Reopen | |
-| `p` | Promote: `bd create --type=decision` with the title, options and resolution, after a confirmation row; the decision then links to the new bead's ID | |
+| All projects | One row per project, with counts | Projects with nothing outstanding, into a count |
+| Project | One row per active topic, with counts, then an `Unsorted` row | Archived topics, into a count; `s` shows them |
+| Topic, or Unsorted | One heading per ledger session (ID, name, counts) and its outstanding items beneath it: the topic's roll-up | Finished sessions, into a count; `s` shows them with their settled items |
+| Ledger session | Its outstanding items | Its settled items, into a count; `s` shows them |
 
-No key writes to a bead. Closing a bead goes through `bd` and the
-person's usual approval.
+At the project and all-projects tiers, `i` flattens the view to every
+outstanding item beneath it, grouped by topic (and by project at the top
+tier).
 
-**Claude hears about the person's changes.** Every change made in the
-pane is logged as an event (§6.1) not yet delivered. At the next
-`prompt.submit`, the hook attaches the undelivered events as context
-("since your last turn the person resolved D-7KQ2: …") and marks them
-delivered, so Claude does not act on a list that has moved on.
+Within any list of items, open decisions come before beads, newest
+first. A ledger session with no items at all is not listed, except the
+session's own, so a session that has captured nothing yet still has a
+place to look.
 
-## 5. Lifetime across sessions
+Each item row shows a mark for its kind and standing, the ID, the title,
+a bead's status when it is not plain `open`, and `↩` when the item was
+recorded by a different Claude Code session than this one.
 
-Items are kept per project across sessions (§6). At session start the
-plugin refreshes the project's tracked beads from `bd` and prunes settled
-items older than the retention period (a plugin option, 90 days by
-default). Open items are never pruned; the person drops them.
+### 5.3 Detail
 
-## 6. Storage
+Pressing a selected item row expands its detail beneath it; pressing it
+again, or selecting another row, collapses it.
 
-### 6.1 SQLite
+- A bead's detail is what `bd show <id>` prints, run in the project root
+  with color off (`NO_COLOR=1`), each line trimmed and wrapped to the
+  pane's width. It is fetched on each
+  expand and held only while expanded. When `bd` fails, the detail says
+  so and shows the cached title and status.
+- A decision's detail is its options, its resolution or drop reason, the
+  ledger session and Claude Code session that raised it, when, and the
+  bead it was promoted to.
+
+### 5.4 Actions
+
+| Key | On | Action |
+|---|---|---|
+| `r` | open decision | Resolve, with an optional one-line resolution typed in the pane |
+| `d` | open decision | Drop |
+| `d` | bead | Stop tracking it (the bead itself is untouched) |
+| `o` | settled decision | Reopen |
+| `p` | decision | Promote: `bd create --type=decision` with the title, options and resolution, after a `y` to confirm; the decision then links to the new bead's ID |
+| `n` | project, topic or Unsorted tier | New topic, named in the pane |
+| `t` | ledger session | Attach to, or move to, a topic: pick one, type a new name, or choose Unsorted |
+| `c` | an earlier ledger session | Continue it: this Claude Code session writes there from now on (§6.3) |
+| `e` | topic or ledger session | Rename |
+| `m` | topic | Merge into another topic, picked from the project's |
+| `z` | topic | Archive, or unarchive an archived one |
+| `k` | project, topic or ledger session row | Clear it (§6.5), after a confirmation showing what goes |
+| `s` | any | Show or hide what is folded: settled items, finished sessions, archived topics, quiet projects |
+| `i` | project or all projects | Flatten to items, or back to tiers |
+| `u` | any but the top | Up one tier |
+
+Hotkeys are single lowercase letters, which is all a pane `Button` takes. No key changes a bead in `bd` except `p`, which creates one. On mobile,
+which has no text field, a topic is picked from the existing ones and a
+resolution is recorded without words; creating and renaming need a text
+field.
+
+### 5.5 Claude hears about the person's changes
+
+Every change made in the pane is logged as an event (§8.1) not yet
+delivered. At the next `prompt.submit`, the hook attaches the
+undelivered events as context ("since your last turn the person resolved
+D-7KQ2: …; attached this session to topic `ledger tiers`") and marks
+them delivered, so Claude does not act on a list that has moved on.
+
+## 6. Sessions and topics
+
+### 6.1 A session's ledger session
+
+At `session.start`, and again before every capture and every
+`prompt.submit`, the plugin reads the Claude Code session's ID and looks
+up its link. A resumed or continued session keeps its ID and so finds
+its ledger session; a forked one, or the session a `/clear` starts
+(which fires no `session.start`), has a new ID. A session with no link
+gets a new ledger session in no topic, linked to it. The new ledger
+session is named from the start date (`Oct 25`) and, at the first
+`prompt.submit`, the opening words of the prompt
+(`Oct 25 · I want to update the plugins`), until the person renames it.
+
+### 6.2 The topic question
+
+When an interactive session's ledger session has no topic and has not
+been asked, the `prompt.submit` hook attaches to that prompt, as context,
+an instruction to ask the topic question in the question dialog at the
+start of the reply, before other work, and marks the ledger session
+asked, so the instruction is sent once. The question is put with:
+
+- header `Topic` and the question `Which ledger topic should this
+  session belong to?`
+- as options, up to three of the project's active topics, most recently
+  used first, then `No topic for now`; with no topics, `No topic for now`
+  and `I'll choose in /ledger`
+- the dialog's own "Other" for a new topic's name
+
+The instruction lists the topics to offer by name. The
+`AskUserQuestion` hook, not Claude, acts on the answer:
+
+| Answer | Effect |
+|---|---|
+| An existing topic's name (picked, or typed into Other, either case) | Attach to it |
+| Other text naming no topic | Create the topic and attach to it |
+| `No topic for now`, `I'll choose in /ledger`, dismissed, or resolved by the dialog's idle timeout | Stay in Unsorted |
+
+The answer is acted on whenever the question is put, and a session left
+in Unsorted is attached later from the pane. Claude never attaches,
+creates or moves on its own: it has no tool that does, and the dialog's
+answer is the person's.
+
+### 6.3 Continuing an earlier ledger session
+
+`c` on an earlier ledger session of the project links this Claude Code
+session to it. Items this session already captured move into it, its
+own now-empty ledger session is deleted, and every capture from then on
+writes to the continued one. Several Claude Code sessions may so share
+one ledger session; the ledger session belongs to whatever topic it is
+in, regardless of which Claude Code sessions write to it.
+
+### 6.4 Managing topics
+
+All by the person, from the pane (§5.4):
+
+- **Create**: a name unique in the project.
+- **Rename**: the same rule.
+- **Attach / move**: a ledger session's topic is set, changed, or cleared
+  to Unsorted. Its items go with it.
+- **Merge**: every ledger session of the source topic moves to the
+  target, and the source topic is deleted.
+- **Archive**: the topic folds out of the project view and is not offered
+  in the topic question; its sessions and items are unchanged. A session
+  cannot be attached to an archived topic until it is unarchived.
+
+### 6.5 Clearing
+
+Clearing is the person's act of deleting a tier's content from the
+database to reduce noise. It never touches `bd`. Claude cannot clear;
+it settles items one at a time with `record_decision`.
+
+| Cleared | Deleted |
+|---|---|
+| Ledger session | Its items, its events, its links |
+| Topic | Every ledger session in it, as above, then the topic |
+| Project | Every topic, ledger session, item and event of the project, then the project |
+
+The confirmation names the tier and counts what goes, open and settled
+separately: `Clear topic "ledger tiers": 3 sessions, 5 decisions (2
+open), 4 beads (1 open)? Beads in bd are untouched.` Undelivered events
+of a cleared tier are delivered first, as one line naming the clear.
+
+When the cleared tier holds this session's own ledger session, the
+session gets a new one in the same topic (or Unsorted when the topic or
+project went), so capture continues.
+
+### 6.6 Lifetime
+
+At session start the plugin refreshes the project's tracked beads from
+`bd` and prunes, older than the retention period (a plugin option, 90
+days by default):
+
+- settled items, and events;
+- ledger sessions with no items, and their links, other than the
+  session's own.
+
+Outstanding items, and topics, are never pruned; the person drops or
+clears them.
+
+## 7. Commands and tools
+
+| Surface | Purpose | Inputs | Outputs | When |
+|---|---|---|---|---|
+| `/ledger` | Open or close the pane | none | `Ledger opened.` / `Ledger closed.` | Any time |
+| `record_decision` | Claude records and settles decisions | §4.3 | The decision's ID, a confirmation, or the list | Before and after asking the person to choose in prose |
+
+Example: Claude asks in prose whether to keep the flat layout.
+
+```
+record_decision {"action": "open", "title": "Keep the flat layout?", "options": ["Flat", "Nested"]}
+→ Opened D-M41C. Resolve it with this id once the person answers.
+record_decision {"action": "resolve", "id": "D-M41C", "resolution": "Flat"}
+→ Resolved D-M41C.
+```
+
+## 8. Storage
+
+### 8.1 SQLite
 
 One database, `~/.claude/ledger-pane/ledger.db`, outside the plugin
 folder so the repository never holds the person's data.
@@ -161,76 +408,133 @@ file whose behavior under two sessions writing at once is not
 documented, and the person routinely runs sessions in parallel. SQLite in
 WAL mode with a busy timeout serializes writers correctly. It is also
 queryable from a shell without the pane, and scopes by project with a
-column rather than by key encoding. Size was not the reason: a few
-hundred bytes an item fits thousands in the store's 4 MiB.
+column rather than by key encoding.
 
 **Access.** A hooks module has no Node and no native modules, so every
 read and write runs `/usr/bin/sqlite3 -bail -json <db>` through
 `$.process.run`, with the SQL on standard input. User text never becomes
 SQL: each statement's values travel as one JSON string literal (its
 single quotes doubled), unpacked with `json_extract`. The schema version
-is the database's `user_version`; the plugin migrates on open.
+is the database's `user_version`; the plugin migrates on open, and
+refuses a database newer than itself.
 
 If `sqlite3` is missing or the database cannot be opened, capture does
 nothing and the pane says why.
 
-**Schema (v1).**
+**Schema (v2).**
 
 ```sql
 CREATE TABLE projects (
-  root      TEXT PRIMARY KEY,   -- repository root, else session root
-  remote    TEXT,               -- origin URL when known; kept for a moved checkout
+  root       TEXT PRIMARY KEY,  -- repository root, else session root
+  remote     TEXT,              -- origin URL when known; kept for a moved checkout
   first_seen TEXT NOT NULL
 );
-CREATE TABLE items (
-  project    TEXT NOT NULL REFERENCES projects(root),
-  id         TEXT NOT NULL,     -- D-XXXX for a decision, the bead ID for a bead
-  kind       TEXT NOT NULL CHECK (kind IN ('decision', 'bead')),
-  title      TEXT NOT NULL,
-  status     TEXT NOT NULL,
-  options    TEXT,              -- JSON array, decisions only
-  resolution TEXT,
-  source     TEXT NOT NULL,     -- shell | question | tool | pane
-  promoted_to TEXT,             -- bead ID once promoted
-  session_id TEXT NOT NULL,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  settled_at TEXT,
+CREATE TABLE topics (
+  project     TEXT NOT NULL REFERENCES projects(root),
+  id          TEXT NOT NULL,    -- T-XXXX
+  name        TEXT NOT NULL,
+  archived_at TEXT,             -- null while active
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL,    -- also bumped when a session is attached; orders the topic question
   PRIMARY KEY (project, id)
 );
-CREATE TABLE events (
-  seq        INTEGER PRIMARY KEY,
-  project    TEXT NOT NULL,
-  item_id    TEXT NOT NULL,
-  at         TEXT NOT NULL,
-  actor      TEXT NOT NULL,     -- agent | person | bd
-  action     TEXT NOT NULL,
-  detail     TEXT,
-  delivered  INTEGER NOT NULL DEFAULT 0
+CREATE UNIQUE INDEX topics_name ON topics (project, name COLLATE NOCASE);
+CREATE TABLE sessions (           -- ledger sessions
+  project        TEXT NOT NULL REFERENCES projects(root),
+  id             TEXT NOT NULL,   -- S-XXXX
+  topic          TEXT,            -- null: Unsorted
+  name           TEXT NOT NULL,
+  name_source    TEXT NOT NULL CHECK (name_source IN ('date', 'prompt', 'person')),
+  topic_asked_at TEXT,            -- set once the topic question was answered or dismissed
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT NOT NULL,
+  PRIMARY KEY (project, id),
+  FOREIGN KEY (project, topic) REFERENCES topics(project, id)
 );
+CREATE TABLE session_links (
+  claude_session TEXT NOT NULL,   -- $.session.id()
+  project        TEXT NOT NULL,
+  ledger_session TEXT NOT NULL,
+  linked_at      TEXT NOT NULL,
+  PRIMARY KEY (claude_session, project),
+  FOREIGN KEY (project, ledger_session) REFERENCES sessions(project, id)
+);
+CREATE TABLE items (
+  project        TEXT NOT NULL REFERENCES projects(root),
+  id             TEXT NOT NULL,   -- D-XXXX for a decision, the bead ID for a bead
+  ledger_session TEXT NOT NULL,
+  kind           TEXT NOT NULL CHECK (kind IN ('decision', 'bead')),
+  title          TEXT NOT NULL,
+  status         TEXT NOT NULL,
+  options        TEXT NOT NULL DEFAULT '[]',  -- JSON array, decisions only
+  resolution     TEXT,
+  source         TEXT NOT NULL,   -- shell | question | tool | pane
+  promoted_to    TEXT,            -- bead ID once promoted
+  session_id     TEXT NOT NULL,   -- the Claude Code session that recorded it
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT NOT NULL,
+  settled_at     TEXT,
+  PRIMARY KEY (project, id),
+  FOREIGN KEY (project, ledger_session) REFERENCES sessions(project, id)
+);
+CREATE TABLE events (
+  seq            INTEGER PRIMARY KEY,
+  project        TEXT NOT NULL,
+  item_id        TEXT NOT NULL,   -- an item, topic or ledger session ID
+  title          TEXT NOT NULL,   -- its title or name at the time
+  session_id     TEXT NOT NULL,   -- the Claude Code session it is told to
+  at             TEXT NOT NULL,
+  actor          TEXT NOT NULL CHECK (actor IN ('agent', 'person', 'bd')),
+  action         TEXT NOT NULL,
+  detail         TEXT,
+  delivered      INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX events_waiting ON events (session_id, delivered);
 ```
 
-### 6.2 Project identity
+`action` is one of `opened`, `resolved`, `dropped`, `reopened`,
+`promoted`, `tracked`, `untracked`, `refreshed` for items, and
+`created`, `renamed`, `attached`, `merged`, `archived`, `unarchived`,
+`continued`, `cleared` for topics and ledger sessions.
 
-A project is the repository root `$.session.repo()` returns, which for a
-worktree is the main checkout's, so every worktree of a repository shares
-one ledger. Outside a repository it is `$.session.root()`. The origin URL
-is kept alongside so a moved checkout can later be re-linked.
+### 8.2 Migration from v1
 
-### 6.3 Drawing
+In one transaction, for each distinct (project, `session_id`) among the
+v1 items: a ledger session in no topic, named `Before topics · <date of
+its first item>`, marked asked, and a link from that Claude Code session
+to it; then `items` is rebuilt with `ledger_session` filled in. The IDs
+are drawn in TypeScript and passed in, as every other value is.
+
+### 8.3 Drawing
 
 `ui.render` draws from an in-memory copy held in `$.state`, never from
-the database directly. A render hook may await, and time spent in `$`
-calls does not count against its budget, so reading the database while
-drawing would work; it is not done because a pane is drawn again on
-every resize and state change, and a `sqlite3` process per draw buys
-nothing a cached copy does not. Reading the copy from `$.state`
-subscribes the pane, so a write redraws it with no explicit invalidate.
-The copy is reloaded at session start, after each write, when the pane
-opens, and when a turn ends (which picks up writes from parallel
-sessions).
+the database directly: a pane is drawn again on every resize and state
+change, and a `sqlite3` process per draw buys nothing a cached copy does
+not. The copy holds every project's items, topics and ledger sessions;
+the tier views are computed from it by pure functions. Reading the copy
+from `$.state` subscribes the pane, so a write redraws it with no
+explicit invalidate.
 
-## 7. Structure
+### 8.4 Freshness
+
+The copy is reloaded at session start, after each write, when the pane
+opens, and when a turn ends, which picks up writes from parallel
+sessions.
+
+## 9. Other trackers
+
+Only `bd` is supported. Everything that knows `bd` lives in one module
+behind a `Tracker` interface: recognizing the commands that create and
+change its issues, reading IDs from their output, fetching current state
+for refresh, and fetching detail text for §5.3. The pane, store and
+model do not name `bd` except through it.
+
+Adding a tracker (GitHub, Azure DevOps, Jira) is a later change: a
+module implementing `Tracker`, a schema migration that widens `kind` (or
+adds a `tracker` column), and a configuration of which trackers a
+project uses. None of those is built now.
+
+## 10. Structure
 
 ```
 ledger-pane/
@@ -238,29 +542,34 @@ ledger-pane/
   hooks/hooks.json
   hooks/register.tsx      the hooks, the command, the tool, and the pane's drawing
   hooks/store.ts          the only module that touches SQLite
-  hooks/capture.ts        parsing bd commands and output, question results
-  hooks/model.ts          pure: filtering, grouping, ordering for the pane
+  hooks/capture.ts        the question dialog's answers, the topic question's answer
+  hooks/beads.ts          the Tracker for bd: commands, output, refresh, detail
+  hooks/tiers.ts          pure: the tier views, counts, folding, breadcrumb
+  hooks/model.ts          pure: row labels, the texts Claude is given, tool input checking
   hooks/*.test.ts(x)      the plugin's own tests, sqlite3 and bd stood in for
   integration/            store.ts against a real sqlite3, under node --test
-  types/index.d.ts        the items and the $.state contract
+  types/index.d.ts        items, topics, ledger sessions, the Tracker interface, the $.state contract
   README.md, DEVELOPMENT.md
 ```
 
-## 8. Checking it
+## 11. Checking it
 
 - `claude plugin validate` and `tsc -p` on the plugin folder.
 - `claude plugin test` over recorded inputs: `bd create` / `update` /
-  `close` output, an answered and a dismissed question, the
-  `record_decision` cycle, and `model.ts` views.
-- `store.ts` against a throwaway database in the scratch directory: the
-  schema, the quoting of hostile text (quotes, newlines, `;`), and two
-  writers at once.
-- A live session: create a bead, answer a dialog question, have Claude
-  open and resolve a decision, resolve one from the pane and see Claude
-  told of it, then start a second session in the same project and see
-  the open items carried over.
+  `close` output, an answered and a dismissed question, every answer to
+  the topic question, the `record_decision` cycle with each `list`
+  scope, and `tiers.ts` views at every tier, folded and not.
+- `store.ts` against a throwaway database: the schema, the v1 → v2
+  migration on a recorded v1 database, the quoting of hostile text
+  (quotes, newlines, `;`) in topic and session names, merge, clear at
+  each tier, prune, and two writers at once.
+- A live session: answer the topic question with a new topic; create a
+  bead and expand it; have Claude open and resolve a decision; start a
+  second session, attach it to the same topic, and see the topic roll
+  both up; continue the first session's ledger session from a third;
+  merge, archive and clear a topic; see Claude told of each.
 
-## 9. Before building: the repository
+## 12. Before building: the repository
 
 The ledger is built in its final home, so the repository is restructured
 first. Each step that moves folders or edits `~/.claude/settings.json`
@@ -294,17 +603,88 @@ is shown and approved before it runs; nothing is deleted without asking.
 5. **Retire `~/.claude/mods`.** Once every plugin loads from its
    repository, ask before deleting the old copies.
 
-## 10. Settled by trial
+## 13. Settled by trial
 
-Each was checked against a real run before any code was written.
+Each was checked against a real run before the code that depends on it
+was written.
 
 - **`bd`'s output.** Recorded from `bd` 1.2.2 in a throwaway database:
-  the forms §3.1 parses, ID-prefix matching, dotted child IDs, and
-  `show --json` leaving out IDs it cannot find. `capture.ts`'s tests use
+  the forms §4.1 parses, ID-prefix matching, dotted child IDs, and
+  `show --json` leaving out IDs it cannot find. `beads.ts`'s tests use
   these recordings as fixtures.
 - **Subagent calls.** A probe plugin on `tool.call` for `Bash`, run under
   `claude -p` with a subagent, saw both calls: the main loop's with no
   `agentId`, the subagent's with its own, each with the command's
   output.
 - **Drawing.** Settled from the API's own documentation: render hooks
-  may await, and `$` calls are off the hook's budget (§6.3).
+  may await, and `$` calls are off the hook's budget (§8.3).
+- **Session IDs.** A probe plugin logging `$.session.id()` at
+  `session.start` and `prompt.submit`, under `claude -p` on Claude Code
+  2.1.310, agreed with each run's own `session_id`: `--resume <id>` and
+  `--continue` kept the ID, `--fork-session` got a new one. The API's
+  documentation adds that a `/clear` goes on under a new ID with no
+  `session.start`, which is why §6.1 looks the link up before each
+  capture rather than once.
+- **The topic question's answer.** From the `AskUserQuestion` tool's
+  types: the call's input carries each question's `header` and text, and
+  the result's `answers` maps question text to the option picked or the
+  "Other" text. A result carrying `afkTimeoutMs` was resolved by the
+  idle timeout, not the person (§6.2).
+- **Pressing a selected row.** From the `Button` element's
+  documentation: every press raises `onPress`; which row is selected is
+  the plugin's own state, so a press handler decides between selecting,
+  drilling and expanding (§5.1).
+
+- **`bd show` as text.** Recorded from `bd` 1.3.1 in a throwaway
+  database: piped, `bd show <id>` prints no color whether or not
+  `NO_COLOR` is set, wraps its description at a fixed width whatever
+  `COLUMNS` says, and pads lines with trailing spaces; an ID it cannot
+  find exits 1 with the message on standard error and nothing on standard
+  output. §5.3 trims each line and rewraps to the pane. The same run
+  confirmed that 1.3.1 prints every form §4.1 parses exactly as 1.2.2
+  did.
+
+## 14. Roadmap
+
+*Supported-with-audit*: built and covered by the automated checks of §11,
+with the live-session check of §11 still to run.
+
+| Capability | Status | Bead | What's needed in code |
+|---|---|---|---|
+| Capture beads from `bd` commands | Supported | | |
+| Capture decisions from the dialog and `record_decision` | Supported | | |
+| Resolve, drop, reopen, promote, untrack from the pane | Supported | | |
+| Tell Claude of the person's pane changes | Supported | | |
+| Schema v2 and migration from v1 | Supported | ps-8be.2 | None: migrated the author's own database in use |
+| Ledger session per Claude Code session, auto-named | Supported-with-audit | ps-8be.3 | Live-session check (§11) |
+| Topic question at session start | Supported-with-audit | ps-8be.4 | Live-session check (§11) |
+| Drill-down pane across the four tiers, with folding | Supported-with-audit | ps-8be.5 | Live-session check (§11) |
+| `record_decision` `list` scopes | Supported-with-audit | ps-8be.7 | Live-session check (§11) |
+| Create, rename, attach and move topics from the pane | Supported-with-audit | ps-8be.6, ps-s1e.1 | Live-session check (§11) |
+| Merge and archive topics | Supported-with-audit | ps-s1e.1 | Live-session check (§11) |
+| Continue an earlier ledger session | Supported-with-audit | ps-s1e.2 | Live-session check (§11) |
+| Clear a session, topic or project | Supported-with-audit | ps-s1e.3 | Live-session check (§11) |
+| Prune empty ledger sessions | Supported-with-audit | ps-s1e.4 | Live-session check (§11) |
+| Expand a bead's or decision's detail | Supported-with-audit | ps-y6n.3 | Live-session check (§11) |
+| `Tracker` interface with `bd` behind it | Supported | ps-y6n.2 | |
+| GitHub, Azure DevOps, Jira trackers | Deferred | | A `Tracker` each, a `kind` migration, per-project configuration |
+| Nested topics | Deferred | | Not wanted: topics are flat by design |
+
+## 15. Change log
+
+- **2026-10-25.** Organized the ledger into all projects → project →
+  topic → ledger session. Ledger sessions are distinct from Claude Code
+  sessions and may be shared by several. Topics are flat and the
+  person's alone to create, attach, rename, merge, archive and clear;
+  Claude asks the topic question at session start and the plugin acts on
+  the answer. Clearing deletes a tier's rows and never touches `bd`. A
+  finished session folds but is kept. Item detail expands in place. Other
+  trackers are left to a `Tracker` interface, not built. Work is tracked
+  as beads from here on.
+- **2026-10-25, later.** Built to this plan. Trials settled session IDs
+  across resume, fork and `/clear`, the topic question's answer, and
+  `bd show` text (§13). The topic question rides on the first prompt's
+  context rather than the system prompt, so it is sent once; a dialog the
+  idle timeout resolved files nothing. Pane hotkeys are single lowercase
+  letters, so clearing is `k`, and `s` unfolds archived topics with the
+  rest of what is folded.
