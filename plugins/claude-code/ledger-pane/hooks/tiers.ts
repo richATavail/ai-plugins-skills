@@ -10,7 +10,7 @@
  * items beneath each, which is the topic's roll-up; a ledger session lists
  * its items.
  */
-import type { ClearTarget, Item, LedgerSession, RowKey, SessionKey, TierPath, Topic } from '../types'
+import type { ClearTarget, Item, ItemKey, LedgerSession, RowKey, SessionKey, TierPath, Topic } from '../types'
 import { countLabel, isOutstanding, projectName } from './model'
 import type { Ledger } from './store'
 
@@ -384,3 +384,38 @@ export const clearQuestion = (tier: ClearTarget['tier'], summary: ClearSummary):
   `Clear ${tier} "${summary.name}": ${several(summary.sessions, 'session')}, ` +
   `${several(summary.decisions, 'decision')} (${summary.openDecisions} open), ` +
   `${several(summary.beads, 'bead')} (${summary.openBeads} open)? Beads in bd are untouched.`
+
+/**
+ * Where a held item goes when m is pressed: into an existing ledger
+ * session, or into a new one made for it under a topic (null for
+ * Unsorted).
+ */
+export type MoveTarget = { into: 'session'; session: string } | { into: 'new'; topic: string | null }
+
+/**
+ * Where m would move the held item, from what is selected and shown: a
+ * session row's session; an item row's session, so an item can be dropped
+ * among those it belongs with in a topic's view; a topic or Unsorted row,
+ * as a new session there; with nothing selected inside a session, that
+ * session. Null where m has nowhere to put it: another project, the
+ * session it is already in, a project row, or an item that is gone.
+ */
+export const moveTarget = (ledger: Ledger, held: ItemKey, selected: RowKey | null, path: TierPath): MoveTarget | null => {
+  const item = ledger.items.find(one => one.project === held.project && one.id === held.id)
+  if (item === undefined) return null
+  const into = (session: string): MoveTarget | null => (session === item.ledgerSession ? null : { into: 'session', session })
+  if (selected === null) return path.tier === 'session' && path.project === held.project ? into(path.session) : null
+  if (selected.project !== held.project) return null
+  switch (selected.row) {
+    case 'session':
+      return into(selected.session)
+    case 'item': {
+      const beside = ledger.items.find(one => one.project === selected.project && one.id === selected.id)
+      return beside === undefined ? null : into(beside.ledgerSession)
+    }
+    case 'topic':
+      return { into: 'new', topic: selected.topic }
+    case 'project':
+      return null
+  }
+}

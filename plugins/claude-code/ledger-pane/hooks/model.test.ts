@@ -118,6 +118,19 @@ describe('what Claude is told', () => {
     expect(noteText([])).toBeNull()
   })
 
+  // A moved item names where it went, so Claude knows which session and
+  // topic now hold it.
+  test('a moved item names its new session and topic', () => {
+    expect(
+      noteText([{ itemId: 'D-AAAA', title: 'Which store?', action: 'moved', detail: 'S-4ABC (Oct 26 · parser) in topic "Parser"' }]),
+    ).toBe(
+      [
+        'Since your last turn, the person changed the decision ledger:',
+        '- moved D-AAAA (Which store?) to ledger session S-4ABC (Oct 26 · parser) in topic "Parser"',
+      ].join('\n'),
+    )
+  })
+
   // Each kind of tier change reads as what the person did, so Claude knows
   // where its session now lives and what was cleared away.
   test('tier changes read as what happened', () => {

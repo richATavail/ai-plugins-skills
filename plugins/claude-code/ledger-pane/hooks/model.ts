@@ -110,6 +110,8 @@ export const noteText = (notes: readonly Note[]): string | null => {
         return `made this session continue ledger session ${what}`
       case 'cleared':
         return `cleared ${note.detail ?? 'tier'} ${what} from the ledger`
+      case 'moved':
+        return `moved ${what} to ledger session ${note.detail ?? ''}`.trimEnd()
       default:
         return `${note.action} ${what}`
     }

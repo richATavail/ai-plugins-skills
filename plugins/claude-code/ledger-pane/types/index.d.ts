@@ -260,6 +260,10 @@ declare module 'claude-code' {
       clearing: ClearTarget | null
       // The item whose detail is shown beneath its row.
       detail: Detail | null
+      // The item held to be moved, until m is pressed on where it goes or
+      // the hold is cancelled; kept across navigation, which is how a
+      // target is reached.
+      moving: ItemKey | null
     }
   }
 }

@@ -54,6 +54,9 @@ function world(
   on('session.root', () => ({ value: rootOf() }))
   on('ui.panes', () => ({ value: [] }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
+  // The ring moves wherever it is asked; a test's pane holds no keyboard
+  // for the engine to refuse it by.
+  on('ui.focus', () => ({}))
   on('env.get', () => ({ value: '/home/pat' }))
   on('command.register', () => ({ value: { command: 'ledger' } }))
   on('tool.register', () => ({ value: { tool: TOOL } }))
@@ -485,6 +488,105 @@ describe('the pane', () => {
     expect(moved).toMatch(/"to":"S-0002"/)
     expect((await ui.find({ key: row }))?.text).toMatch(/◂ this session/)
     await ui.unmount()
+  })
+
+  // Moving is cut and paste: m holds an item, the hold outlasts navigation,
+  // and m on a session, or on a topic or Unsorted, puts the item there.
+  describe('moving an item', () => {
+    const earlier =
+      '[{"project":"/work/repo","id":"S-0002","topic":null,"name":"Oct 22","name_source":"prompt",' +
+      '"topic_asked_at":"2026-10-22T12:00:00.000Z","created_at":"2026-10-22T12:00:00.000Z","updated_at":"2026-10-22T12:00:00.000Z"}]'
+    const item =
+      '[{"project":"/work/repo","id":"D-AAAA","ledger_session":"S-0002","kind":"decision","title":"Old",' +
+      '"status":"open","options":"[]","resolution":null,"source":"tool","promoted_to":null,"session_id":"old",' +
+      '"created_at":"2026-10-22T12:00:00.000Z","updated_at":"2026-10-22T12:00:00.000Z","settled_at":null}]'
+    const topics =
+      '[{"project":"/work/repo","id":"T-0001","name":"Parser","archived_at":null,' +
+      '"created_at":"2026-10-25T12:00:00.000Z","updated_at":"2026-10-25T12:00:00.000Z"}]'
+    const ledger = (sql: string): string =>
+      sql.includes('FROM sessions\nORDER BY')
+        ? JSON.stringify([...JSON.parse(UNASKED), ...JSON.parse(earlier)])
+        : sql.includes('FROM items\nORDER BY')
+          ? item
+          : sql.includes('FROM topics\nORDER BY')
+            ? topics
+            : ''
+    const itemRow = JSON.stringify({ row: 'item', project: ROOT, id: 'D-AAAA' })
+    const held = { type: 'Text', text: /^Moving D-AAAA/ } as const
+
+    test('into another session', async ($, on) => {
+      const calls = world(on, ledger)
+      await start($)
+      const ui = await openPane($)
+      await ui.press({ key: itemRow })
+      await ui.press({ key: 'move' })
+      expect(await ui.find(held)).toBeDefined()
+
+      const sessionRow = JSON.stringify({ row: 'session', project: ROOT, session: 'S-0001' })
+      await ui.press({ key: sessionRow })
+      expect((await ui.find({ key: 'move-here' }))?.text).toMatch(/move here/)
+      await ui.press({ key: 'move-here' })
+      const moved = calls.sql.find(sql => sql.includes('UPDATE items SET ledger_session'))
+      expect(moved).toMatch(/"id":"D-AAAA"/)
+      expect(moved).toMatch(/"target":"S-0001"/)
+      expect(await ui.find(held)).toBeUndefined()
+      await ui.unmount()
+    })
+
+    // Held across going up a tier, onto a topic row: m there makes a session
+    // for the item, named after it; with an item held, m no longer merges.
+    test('into a new session under a topic', async ($, on) => {
+      const calls = world(on, ledger)
+      await start($)
+      const ui = await openPane($)
+      await ui.press({ key: itemRow })
+      await ui.press({ key: 'move' })
+      await ui.press({ key: 'up' })
+      expect(await ui.find(held)).toBeDefined()
+
+      await ui.press({ key: JSON.stringify({ row: 'topic', project: ROOT, topic: 'T-0001' }) })
+      expect(await ui.find({ key: 'merge' })).toBeUndefined()
+      expect((await ui.find({ key: 'move-here' }))?.text).toMatch(/move to a new session/)
+      await ui.press({ key: 'move-here' })
+      const made = calls.sql.find(sql => sql.includes('INSERT INTO sessions') && sql.includes('D-AAAA'))
+      expect(made).toMatch(/"topic":"T-0001"/)
+      expect(made).toMatch(/"name":"[A-Z][a-z]{2} \d+ · Old"/)
+      await ui.unmount()
+    })
+
+    // The keys act on the row the focus ring is on: Tab onto an item, and m
+    // holds it without the item being pressed first.
+    test('on the row the focus ring is on', async ($, on) => {
+      world(on, ledger)
+      await start($)
+      const ui = await openPane($)
+      expect(await ui.find({ key: 'move' })).toBeUndefined()
+      // As the person's Tab raises it: the event's own form, not the op's.
+      await $.ui.focus({ component: 'Pane', requestId: 'ledger', element: itemRow, origin: { kind: 'person' } } as unknown as Parameters<
+        Engine['ui']['focus']
+      >[0])
+      expect((await ui.find({ key: itemRow }))?.text).toMatch(/^▸/)
+      await ui.press({ key: 'move' })
+      expect(await ui.find(held)).toBeDefined()
+      await ui.unmount()
+    })
+
+    // x lets the item go; with nothing held, m on a topic merges as before.
+    test('cancelled, and merge when nothing is held', async ($, on) => {
+      const calls = world(on, ledger)
+      await start($)
+      const ui = await openPane($)
+      await ui.press({ key: itemRow })
+      await ui.press({ key: 'move' })
+      await ui.press({ key: 'cancel-move' })
+      expect(await ui.find(held)).toBeUndefined()
+      expect(calls.sql.some(sql => sql.includes('UPDATE items SET ledger_session'))).toBe(false)
+
+      await ui.press({ key: 'up' })
+      await ui.press({ key: JSON.stringify({ row: 'topic', project: ROOT, topic: 'T-0001' }) })
+      expect(await ui.find({ key: 'merge' })).toBeDefined()
+      await ui.unmount()
+    })
   })
 
   // Clearing deletes ledger rows only: no bd command may run, whatever is

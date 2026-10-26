@@ -28,6 +28,8 @@ import {
   load,
   markTopicAsked,
   mergeTopic,
+  moveItem,
+  moveItemToNewSession,
   nameFromPrompt,
   open,
   openDecision,
@@ -420,6 +422,59 @@ test('prune removes old empty projects only', async () => {
   await prune(run, LATER, { project: ROOT, session: mine })
   const roots = rows(await run('SELECT root FROM projects ORDER BY root;')).map(row => String(row.root))
   assert.deepEqual(roots, [ROOT, fresh, topical].sort())
+})
+
+// Moving an item changes only where it is filed: who recorded it and when
+// stay, so it still reads as carried over where it was. The move waits as
+// a note naming the target and its topic; a move to where it already is,
+// or out of its project, writes nothing.
+test('an item moves into another session, keeping who recorded it', async () => {
+  const run = await ready()
+  const from = await link(run, 's1')
+  const parser = await findOrCreateTopic(run, ROOT, 'Parser', 's0', NOW)
+  const into = await link(run, 's2', parser.id)
+  const id = await openDecision(run, decision(from, { sessionId: 's1' }), 'agent', NOW)
+
+  assert.equal(await moveItem(run, { project: ROOT, id }, { project: ROOT, session: into }, 's3', LATER), true)
+  const moved = (await itemsOf(run)).find(item => item.id === id)
+  assert.equal(moved?.ledgerSession, into)
+  assert.equal(moved?.sessionId, 's1')
+  assert.equal(moved?.source, 'tool')
+  assert.equal(moved?.createdAt, NOW)
+  assert.equal(moved?.updatedAt, LATER)
+  const notes = await takeNotes(run, 's3')
+  assert.deepEqual(notes, [{ itemId: id, title: 'Which store?', action: 'moved', detail: `${into} (Oct 22) in topic "Parser"` }])
+
+  assert.equal(await moveItem(run, { project: ROOT, id }, { project: ROOT, session: into }, 's3', LATER), false)
+  assert.equal(await moveItem(run, { project: ROOT, id }, { project: '/work/other', session: from }, 's3', LATER), false)
+  assert.equal(await moveItem(run, { project: ROOT, id }, { project: ROOT, session: 'S-NONE' }, 's3', LATER), false)
+  assert.deepEqual(await takeNotes(run, 's3'), [])
+  assert.equal((await itemsOf(run)).find(item => item.id === id)?.ledgerSession, into)
+})
+
+// A topic, or Unsorted, is a target too: the item gets a ledger session of
+// its own there, named as the pane names it and not asked about a topic.
+test('an item moved to a topic gets a new session there', async () => {
+  const run = await ready()
+  const from = await link(run, 's1')
+  const parser = await findOrCreateTopic(run, ROOT, 'Parser', 's0', NOW)
+  const id = await openDecision(run, decision(from), 'agent', NOW)
+
+  const made = await moveItemToNewSession(run, { project: ROOT, id }, parser.id, 'Oct 23 · Which store?', 's3', LATER)
+  assert.notEqual(made, null)
+  const ledger = await load(run)
+  const session = ledger.sessions.find(one => one.project === ROOT && one.id === made)
+  assert.equal(session?.topic, parser.id)
+  assert.equal(session?.name, 'Oct 23 · Which store?')
+  assert.equal(session?.nameSource, 'prompt')
+  assert.equal(session?.topicAskedAt, LATER)
+  assert.equal(ledger.items.find(item => item.id === id)?.ledgerSession, made)
+  assert.equal((await takeNotes(run, 's3'))[0]?.detail, `${made} (Oct 23 · Which store?) in topic "Parser"`)
+
+  const unsorted = await moveItemToNewSession(run, { project: ROOT, id }, null, 'Oct 23 · Which store?', 's3', LATER)
+  assert.equal((await takeNotes(run, 's3'))[0]?.detail, `${unsorted} (Oct 23 · Which store?) in Unsorted`)
+  assert.equal(await moveItemToNewSession(run, { project: ROOT, id: 'D-NONE' }, null, 'x', 's3', LATER), null)
+  assert.equal((await load(run)).sessions.some(one => one.name === 'x'), false)
 })
 
 // Parallel sessions write the same file; WAL and the busy timeout must

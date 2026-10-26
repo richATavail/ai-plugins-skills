@@ -211,9 +211,20 @@ Ledger · All › plugins-skills › ledger tiers
 ```
 
 It opens at the session's topic, or at the project's Unsorted group when
-the session is in no topic. `u` goes up one tier. Pressing the selected
-row again acts on it: a tier row drills into that tier; an item row
-expands its detail (§5.3).
+the session is in no topic. `u` goes up one tier.
+
+The selected row is the one the keys act on, and it is the row the focus
+ring is on: Tab onto a row selects it, as a click does.
+Pressing the selected row acts on it: a tier row drills into that tier;
+an item row expands its detail (§5.3). Were the ring and the selection
+apart, a key pressed with the ring on an unselected row would find no
+button of the pane's to press, and the pane would give up the keyboard
+(§13).
+
+Tab and shift+Tab move the ring between the pane's rows and keys. The
+arrows scroll a pane whose content is taller than it, and move the ring
+only while the content fits; the engine decides this, not the plugin
+(§13).
 
 ### 5.2 What each tier shows
 
@@ -267,7 +278,10 @@ again, or selecting another row, collapses it.
 | `t` | ledger session | Attach to, or move to, a topic: pick one, type a new name, or choose Unsorted |
 | `c` | an earlier ledger session | Continue it: this Claude Code session writes there from now on (§6.3) |
 | `e` | topic or ledger session | Rename |
-| `m` | topic | Merge into another topic, picked from the project's |
+| `m` | item | Hold it to move (§6.7); `x` lets it go |
+| `m` | with an item held: a session row, an item row, or a session shown | Move the held item into that session (an item row's own session) |
+| `m` | with an item held: a topic or Unsorted row | Move the held item into a new ledger session made there |
+| `m` | topic, with nothing held | Merge into another topic, picked from the project's |
 | `z` | topic | Archive, or unarchive an archived one |
 | `k` | project, topic or ledger session row | Clear it (§6.5), after a confirmation showing what goes |
 | `s` | any | Show or hide what is folded: settled items, finished sessions, archived topics, quiet projects |
@@ -410,6 +424,31 @@ plugin option, 90 days by default):
 
 Outstanding items, and topics, are never pruned; the person drops or
 clears them.
+
+### 6.7 Moving an item
+
+An item is moved by cut and paste: `m` on it holds it, and a line beneath
+the keys names it until it is put somewhere or `x` lets it go. The hold
+outlasts navigation, which is how a target in another topic is reached.
+With an item held, `m` puts it in a ledger session of its project: the
+session row pressed, the session of the item row pressed (so it can be
+dropped among the items it belongs with in a topic's view), or the
+session shown with nothing selected. On a topic or Unsorted row, `m`
+makes a new ledger session there for the item, named after it as a
+first prompt names one (`Oct 26 · Which store?`) and already asked about
+a topic, since it was made in one; the person cannot otherwise make a
+ledger session. `m` is not offered where it has nowhere to put the item:
+another project (IDs are unique per project only, and a bead belongs to
+its repository's `bd`), a project row, or the session the item is in.
+
+Only the item's ledger session and update time change: its source, the
+Claude Code session that recorded it (so `↩` stays true), and when it
+was created and settled are kept. Its topic is the new session's. Open
+and settled items move alike. A session left empty by a move is hidden
+and pruned with age, like any empty session. Each move is logged as a
+`moved` event naming the target session and its topic, told to Claude
+with the next prompt (§5.5). Only the person moves an item; Claude has no
+tool for it.
 
 ## 7. Commands and tools
 
@@ -687,6 +726,16 @@ was written.
   second `session.start`. A terminal session started in the project the
   ordinary way, interactive with a `terminal` surface. §6.1 and §6.2
   follow from this.
+- **The focus ring and the selection.** Logged with a probe on every
+  `ui.focus` and every change of the pane's `isFocused`: Tab moves the
+  ring row by row (`origin: person`), and no `ui.press`
+  comes with them, so a row the ring is on was not selected and its keys
+  were not drawn. About a second after the ring reached an item, the
+  person pressed `m`, and the pane lost the keyboard with nothing pressed.
+  A second probe logged `ui.scroll` as well: with 42 rows of content in a
+  39-row window, every arrow press was a scroll (`by` ±1) before and
+  after `m`, while Tab moved the ring row by row; `$.ui.focus` onto the
+  ring's own row answered `{}` and moved nothing. §5.1 follows from this.
 - **Refreshing by `bd list`, not `bd show`.** Measured in this
   repository's own database with `bd` 1.3.1: `bd show --json` costs
   about 3.5 seconds a bead (1 bead 3.4 s, 3 beads 11.2 s, 15 beads
@@ -724,6 +773,7 @@ with the live-session check of §11 still to run.
 | Expand a bead's or decision's detail | Supported-with-audit | ps-y6n.3 | Live-session check (§11) |
 | `Tracker` interface with `bd` behind it | Supported | ps-y6n.2 | |
 | Bead refresh in one `bd list` call; a failed refresh shown | Supported | ps-326 | |
+| Move one item by cut and paste | Supported-with-audit | ps-0t1 | Live check: hold, move into a session and into a topic |
 | Link on first use; follow the root; desktop spares filed where taken up | Supported-with-audit | ps-boy | Live check: a desktop session taken up from a spare, asked and filed in its project |
 | GitHub, Azure DevOps, Jira trackers | Deferred | | A `Tracker` each, a `kind` migration, per-project configuration |
 | Nested topics | Deferred | | Not wanted: topics are flat by design |
@@ -759,3 +809,7 @@ with the live-session check of §11 still to run.
   §6.2, §13). Pruning also drops old empty projects. Tracked beads are
   no longer refreshed at session start, which no longer knows the
   project; the pane refreshes them as it opens.
+- **2026-10-26, last.** One item can be moved to another ledger session,
+  or to a new one under a topic, by cut and paste on `m` (§6.7); `m` on a
+  topic still merges when nothing is held. The focus ring's row is the
+  selected row, so the keys act where the ring is (§5.1).

@@ -51,9 +51,10 @@ topic (or Unsorted), with a breadcrumb such as
 | Topic or Unsorted | Each ledger session, with its outstanding items beneath it |
 | Ledger session | Its items |
 
-Press a row to select it; press it again to drill into a tier or to expand an
-item's detail (a bead shows `bd show`; a decision its options, outcome and
-origin). Settled items, finished sessions, archived topics and quiet projects
+Tab (shift+Tab back) or a click onto a row selects it, and the keys act on it;
+press it to drill into a tier or to expand an item's detail (a bead shows
+`bd show`; a decision its options, outcome and origin). The arrows scroll a
+pane longer than its window. Settled items, finished sessions, archived topics and quiet projects
 are folded into counts until you unfold them. `↩` marks an item recorded by
 another Claude Code session.
 
@@ -66,7 +67,8 @@ another Claude Code session.
 | `n` | project or topic | New topic |
 | `t` | session (or this one) | File it under a topic, a new topic, or Unsorted |
 | `e` | topic or session | Rename |
-| `m` | topic | Merge into another topic |
+| `m` | item | Hold it to move; then `m` on a session (or an item in one) moves it there, on a topic or Unsorted into a new session there; `x` lets it go |
+| `m` | topic, nothing held | Merge into another topic |
 | `z` | topic | Archive, or unarchive |
 | `c` | an earlier session | Continue it: this session writes there from now on |
 | `k` | project, topic or session | Clear it from the ledger, after a `y` (beads in `bd` are untouched) |

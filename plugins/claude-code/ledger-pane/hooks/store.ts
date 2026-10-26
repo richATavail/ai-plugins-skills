@@ -172,6 +172,7 @@ export type Action =
   | 'unarchived'
   | 'continued'
   | 'cleared'
+  | 'moved'
 
 /**
  * A change the person made in the pane that Claude has not yet been told
@@ -183,8 +184,9 @@ export type Note = {
   itemId: string
   title: string
   action: Action
-  // The resolution, the reason, the bead a decision was promoted to, or
-  // the topic a session was attached to, merged into or renamed to.
+  // The resolution, the reason, the bead a decision was promoted to, the
+  // topic a session was attached to, merged into or renamed to, or the
+  // ledger session an item was moved to, with its topic.
   detail: string | null
 }
 
@@ -841,6 +843,73 @@ WHERE project = json_extract(${v}, '$.project') AND kind = 'bead' AND status <> 
   )
 
   return found.map(row => String(row.id))
+}
+
+/**
+ * The SQL moving an item into another ledger session of its project and
+ * logging the move, in the caller's transaction; `v` holds the item's
+ * `project` and `id`, the `target` session, `sessionId` and `now`. Only the
+ * item's ledger session and update time change: who recorded it, and
+ * when, stay. Nothing is written when the item is already there or the
+ * target is not a session of the item's project. The note names the
+ * target session and its topic.
+ */
+const moveSql = (v: string): string => `UPDATE items SET ledger_session = json_extract(${v}, '$.target'), updated_at = json_extract(${v}, '$.now')
+WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id')
+  AND ledger_session <> json_extract(${v}, '$.target')
+  AND EXISTS (SELECT 1 FROM sessions WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.target'));
+INSERT INTO events (project, item_id, title, session_id, at, actor, action, detail)
+SELECT i.project, i.id, i.title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'), 'person', 'moved',
+  s.id || ' (' || s.name || ')' || CASE WHEN t.name IS NULL THEN ' in Unsorted' ELSE ' in topic "' || t.name || '"' END
+FROM items AS i
+JOIN sessions AS s ON s.project = i.project AND s.id = i.ledger_session
+LEFT JOIN topics AS t ON t.project = s.project AND t.id = s.topic
+WHERE changes() = 1 AND i.project = json_extract(${v}, '$.project') AND i.id = json_extract(${v}, '$.id');`
+
+/**
+ * Moves an item into another ledger session of its project, and with it
+ * into that session's topic; returns whether it moved. An item moves only
+ * within its project, whose IDs it is unique among, and only the person
+ * moves one; the move waits as a {@link Note}.
+ */
+export async function moveItem(run: Runner, item: ItemKey, target: SessionKey, sessionId: string, now: string): Promise<boolean> {
+  if (target.project !== item.project) return false
+  const v = literal({ ...item, target: target.session, sessionId, now })
+  const found = rows(await run(`BEGIN IMMEDIATE;
+${moveSql(v)}
+COMMIT;
+SELECT changes() AS moved;`))
+
+  return Number(found[0]?.moved ?? 0) === 1
+}
+
+/**
+ * Moves an item into a new ledger session made for it under `topic` (null
+ * for Unsorted), named `name` and already asked about a topic, since it
+ * was made in one; returns the new session's ID, or null when the item is
+ * gone and nothing was made.
+ */
+export async function moveItemToNewSession(
+  run: Runner,
+  item: ItemKey,
+  topic: string | null,
+  name: string,
+  sessionId: string,
+  now: string,
+): Promise<string | null> {
+  return withFreshId('S', async id => {
+    const v = literal({ ...item, target: id, topic, name, sessionId, now })
+    const found = rows(await run(`BEGIN IMMEDIATE;
+INSERT INTO sessions (project, id, topic, name, name_source, topic_asked_at, created_at, updated_at)
+SELECT json_extract(${v}, '$.project'), json_extract(${v}, '$.target'), json_extract(${v}, '$.topic'),
+  json_extract(${v}, '$.name'), 'prompt', json_extract(${v}, '$.now'), json_extract(${v}, '$.now'), json_extract(${v}, '$.now')
+WHERE EXISTS (SELECT 1 FROM items WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id'));
+${moveSql(v)}
+COMMIT;
+SELECT changes() AS moved;`))
+
+    return Number(found[0]?.moved ?? 0) === 1 ? id : null
+  })
 }
 
 /** Stops tracking an item: its row goes, and the person's untracking waits as a {@link Note}. */

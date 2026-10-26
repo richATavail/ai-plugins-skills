@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import type { BeadItem, DecisionItem, LedgerSession, Topic } from '../types'
 import type { Ledger } from './store'
-import { breadcrumb, clearQuestion, clearSummary, homePath, isLive, parentPath, pathOf, recentTopics, tierView } from './tiers'
+import { breadcrumb, clearQuestion, clearSummary, homePath, isLive, moveTarget, parentPath, pathOf, recentTopics, tierView } from './tiers'
 import type { ViewLine, ViewOptions } from './tiers'
 
 const HERE = '/work/here'
@@ -245,5 +245,41 @@ describe('clearing', () => {
       'Clear topic "Parser": 3 sessions, 2 decisions (1 open), 2 beads (1 open)? Beads in bd are untouched.',
     )
     expect(clearSummary(LEDGER, { tier: 'project', project: HERE }).sessions).toBe(4)
+  })
+})
+
+describe('where a held item goes', () => {
+  const held = { project: HERE, id: 'D-1' }
+  const topicPath = { tier: 'topic', project: HERE, topic: 'T-1' } as const
+
+  // Pressing m on a session, or on an item among a session's, puts the held
+  // item in that session; on a topic or Unsorted, in a new session there.
+  test('a session, an item in one, or a topic', () => {
+    expect(moveTarget(LEDGER, held, { row: 'session', project: HERE, session: 'S-2' }, topicPath)).toEqual({ into: 'session', session: 'S-2' })
+    expect(moveTarget(LEDGER, held, { row: 'item', project: HERE, id: 'ws-2' }, topicPath)).toEqual({ into: 'session', session: 'S-2' })
+    expect(moveTarget(LEDGER, held, { row: 'topic', project: HERE, topic: 'T-3' }, { tier: 'project', project: HERE })).toEqual({
+      into: 'new',
+      topic: 'T-3',
+    })
+    expect(moveTarget(LEDGER, held, { row: 'topic', project: HERE, topic: null }, { tier: 'project', project: HERE })).toEqual({
+      into: 'new',
+      topic: null,
+    })
+  })
+
+  // Inside a session with nothing selected, the session shown is the target.
+  test('the session shown, with nothing selected', () => {
+    expect(moveTarget(LEDGER, held, null, { tier: 'session', project: HERE, session: 'S-4' })).toEqual({ into: 'session', session: 'S-4' })
+    expect(moveTarget(LEDGER, held, null, topicPath)).toBeNull()
+  })
+
+  // Nowhere to put it: where it already is, another project, a project row,
+  // or an item that has gone since it was held.
+  test('nowhere to put it', () => {
+    expect(moveTarget(LEDGER, held, { row: 'session', project: HERE, session: 'S-1' }, topicPath)).toBeNull()
+    expect(moveTarget(LEDGER, held, { row: 'item', project: HERE, id: 'ws-1' }, topicPath)).toBeNull()
+    expect(moveTarget(LEDGER, held, { row: 'session', project: THERE, session: 'S-9' }, { tier: 'all' })).toBeNull()
+    expect(moveTarget(LEDGER, held, { row: 'project', project: HERE }, { tier: 'all' })).toBeNull()
+    expect(moveTarget(LEDGER, { project: HERE, id: 'D-404' }, { row: 'session', project: HERE, session: 'S-2' }, topicPath)).toBeNull()
   })
 })

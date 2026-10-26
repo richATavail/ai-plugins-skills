@@ -60,11 +60,13 @@ import {
   homePath,
   isLive,
   isSameRow,
+  moveTarget,
   parentPath,
   pathOf,
   recentTopics,
   tierView,
 } from './tiers'
+import type { MoveTarget } from './tiers'
 
 const PANE = 'ledger'
 const TOOL = 'record_decision'
@@ -98,6 +100,7 @@ const pickingAtom = atom({ plugin: 'ledger-pane', key: 'picking' } as const, nul
 const mergingAtom = atom({ plugin: 'ledger-pane', key: 'merging' } as const, null)
 const clearingAtom = atom({ plugin: 'ledger-pane', key: 'clearing' } as const, null)
 const detailAtom = atom({ plugin: 'ledger-pane', key: 'detail' } as const, null)
+const movingAtom = atom({ plugin: 'ledger-pane', key: 'moving' } as const, null)
 
 // The tracker beads come from; the only place the hooks name it.
 const TRACKER = BEADS
@@ -502,15 +505,39 @@ async function navigate($: EngineInterface, path: TierPath): Promise<void> {
   await closePrompts($)
 }
 
+/** Selects a row, folding away another's detail and closing any prompt. */
+async function select($: EngineInterface, key: RowKey): Promise<void> {
+  await update($, selectedAtom, () => key)
+  await update($, detailAtom, () => null)
+  await closePrompts($)
+}
+
 /**
- * A row was pressed: the first press selects it; pressing the selected
- * row again drills into the tier it names.
+ * The focus ring moved onto an element of the pane: a row it lands on is
+ * selected, so the keys act on the row the ring is on. Were they apart, a
+ * key pressed with the ring on an unselected row would find no button of
+ * the pane's to press, and the pane would give up the keyboard.
+ */
+async function focusRow($: EngineInterface, element: string | undefined): Promise<void> {
+  if (element === undefined || !element.startsWith('{')) return
+  let key: RowKey
+  try {
+    key = JSON.parse(element) as RowKey
+  } catch {
+    return
+  }
+  if (!['project', 'topic', 'session', 'item'].includes(key.row)) return
+  if (!isSameRow(await read($, selectedAtom), key)) await select($, key)
+}
+
+/**
+ * A row was pressed: one not yet selected (by a click) is selected; the
+ * selected row, which the focus ring's row is, drills into the tier it
+ * names or expands its item.
  */
 async function press($: EngineInterface, key: RowKey): Promise<void> {
   if (!isSameRow(await read($, selectedAtom), key)) {
-    await update($, selectedAtom, () => key)
-    await update($, detailAtom, () => null)
-    await closePrompts($)
+    await select($, key)
     return
   }
   const path = pathOf(key)
@@ -766,6 +793,40 @@ async function pickNewTopic($: EngineInterface, key: SessionKey, text: string): 
 }
 
 /** m: opens the merge picker for the selected topic. */
+/**
+ * m on an item: holds it, to be moved into wherever m is pressed next. The
+ * hold outlasts navigation, which is how the target is reached.
+ */
+async function holdItem($: EngineInterface): Promise<void> {
+  const selected = await read($, selectedAtom)
+  if (selected?.row !== 'item') return
+  await closePrompts($)
+  await update($, movingAtom, () => ({ project: selected.project, id: selected.id }))
+}
+
+/**
+ * m while an item is held: moves it into the session picked, or into a new
+ * session made for it under the topic picked, named after the item.
+ */
+async function moveHeld($: EngineInterface, held: ItemKey, target: MoveTarget): Promise<void> {
+  await update($, movingAtom, () => null)
+  try {
+    const run = runner($)
+    if (target.into === 'session') {
+      await store.moveItem(run, held, { project: held.project, session: target.session }, sessionId, now())
+    } else {
+      const item = (await read($, itemsAtom)).find(one => one.project === held.project && one.id === held.id)
+      if (item !== undefined) {
+        const at = now()
+        await store.moveItemToNewSession(run, held, target.topic, promptName(at, item.title), sessionId, at)
+      }
+    }
+  } catch (error) {
+    await fail($, 'moving an item', error)
+  }
+  await reload($)
+}
+
 async function askMerge($: EngineInterface): Promise<void> {
   const selected = await read($, selectedAtom)
   if (selected?.row !== 'topic' || selected.topic === null) {
@@ -983,6 +1044,13 @@ export const register: Register = (on, options) => {
   // The matcher takes built-in names or a pattern; a registered tool is matched by pattern.
   on('tool.call', { tool: TOOL_PATTERN }, async ($, e) => serveTool($, e as unknown as Readonly<Record<string, unknown>>))
 
+  on('ui.focus', { requestId: PANE }, async ($, e, next) => {
+    const result = await next(e)
+    if (result.deny === undefined) await focusRow($, e.element)
+
+    return result
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const elements = $.ui.resolve(e)
     const { Box, Button, Text } = elements
@@ -1003,6 +1071,7 @@ export const register: Register = (on, options) => {
     const merging = await read($, mergingAtom)
     const clearing = await read($, clearingAtom)
     const detail = await read($, detailAtom)
+    const moving = await read($, movingAtom)
     const path = (await read($, pathAtom)) ?? homePath(ledger, current)
     const width = Math.max(10, e.props.bodyColumns - BUTTON_CHROME)
     const canFlatten = path.tier === 'all' || path.tier === 'project'
@@ -1030,6 +1099,8 @@ export const register: Register = (on, options) => {
 
     const topicRow = selected?.row === 'topic' && selected.topic !== null
     const sessionRow = selected?.row === 'session'
+    const heldItem = moving === null ? undefined : ledger.items.find(item => item.project === moving.project && item.id === moving.id)
+    const target = moving === null || heldItem === undefined ? null : moveTarget(ledger, moving, selected, path)
     const keys = (
       <Box flexWrap="wrap" columnGap={2}>
         {chosenItem?.kind === 'decision' && chosenItem.status === 'open' && (
@@ -1047,7 +1118,17 @@ export const register: Register = (on, options) => {
         {path.tier !== 'all' && Input !== undefined && <Button plain hotkey="n" label="new topic" onPress={() => askNewTopic($)} />}
         {current !== null && <Button plain hotkey="t" label={sessionRow ? 'file session' : 'file this session'} onPress={() => askTopic($)} />}
         {(topicRow || sessionRow) && Input !== undefined && <Button plain hotkey="e" label="rename" onPress={() => askRename($)} />}
-        {topicRow && <Button plain hotkey="m" label="merge" onPress={() => askMerge($)} />}
+        {heldItem === undefined && chosenItem !== undefined && <Button plain hotkey="m" label="move" onPress={() => holdItem($)} />}
+        {heldItem === undefined && topicRow && <Button plain hotkey="m" label="merge" onPress={() => askMerge($)} />}
+        {moving !== null && target !== null && (
+          <Button
+            plain
+            key="move-here"
+            hotkey="m"
+            label={target.into === 'session' ? 'move here' : 'move to a new session'}
+            onPress={() => moveHeld($, moving, target)}
+          />
+        )}
         {topicRow && <Button plain hotkey="z" label="archive" onPress={() => toggleArchive($)} />}
         {sessionRow && current !== null && selected.session !== current.session && selected.project === current.project && (
           <Button plain hotkey="c" label="continue here" onPress={() => continueSelected($)} />
@@ -1064,8 +1145,18 @@ export const register: Register = (on, options) => {
     const pickable = (project: string, except: string | null) =>
       ledger.topics.filter(topic => topic.project === project && topic.archivedAt === null && topic.id !== except).slice(0, PICKABLE)
 
+    const isPrompting =
+      resolving !== null || promoting !== null || naming !== null || picking !== null || merging !== null || clearing !== null
     const prompts = (
       <Box flexDirection="column">
+        {heldItem !== undefined && (
+          <Box flexDirection="column">
+            <Text bold>
+              Moving {heldItem.id} {heldItem.title}: m on a session, an item in one, or a topic puts it there
+            </Text>
+            {!isPrompting && <Button plain key="cancel-move" hotkey="x" label="cancel move" onPress={() => update($, movingAtom, () => null)} />}
+          </Box>
+        )}
         {resolvingItem !== undefined && resolving !== null && (
           <Box flexDirection="column">
             <Text bold>Resolve {resolvingItem.id}: {resolvingItem.title}</Text>
