@@ -32,18 +32,28 @@ type Calls = { sql: string[]; bd: { argv: readonly string[]; cwd: string | undef
 
 /**
  * Stands the session, `sqlite3` and `bd` in. `sqlite` answers each script
- * (stdout, or null for a failure); `bd` answers each `bd` argv.
+ * (stdout, or null for a failure); `bd` answers each `bd` argv; `rootOf`
+ * says where the session is at each ask, a folder under `/work/` being a
+ * repository of its own and any other none.
  */
 function world(
   on: On,
   sqlite: (sql: string) => string | null,
   bd: (argv: readonly string[]) => string = () => '',
+  rootOf: () => string = () => ROOT,
 ): Calls {
   const calls: Calls = { sql: [], bd: [] }
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
+  on('session.attach', (_$, e) => ({ clientId: e.clientId }))
   on('ui.log', () => ({ value: undefined }))
   on('session.id', () => ({ value: 's1' }))
-  on('session.repo', () => ({ value: { root: ROOT, remote: null, internal: false, name: null } }))
+  on('session.repo', () => {
+    const root = rootOf()
+    return { value: root.startsWith('/work/') ? { root, remote: null, internal: false, name: null } : null }
+  })
+  on('session.root', () => ({ value: rootOf() }))
+  on('ui.panes', () => ({ value: [] }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   on('env.get', () => ({ value: '/home/pat' }))
   on('command.register', () => ({ value: { command: 'ledger' } }))
   on('tool.register', () => ({ value: { tool: TOOL } }))
@@ -86,6 +96,20 @@ const UNASKED =
 const unasked = (sql: string): string => (sql.includes('FROM sessions\nORDER BY') ? UNASKED : '')
 
 const start = ($: Engine) => $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+
+/**
+ * Opens the pane as the person does, with /ledger, which links the session
+ * on its first use, then mounts it to be read and pressed.
+ */
+const openPane = async ($: Engine) => {
+  await $.command.run({
+    command: 'ledger',
+    args: '',
+    origin: { kind: 'composer' },
+    presentation: { isFullscreen: false, columns: 80 },
+  } as Parameters<Engine['command']['run']>[0])
+  return $.ui.mount(PANE)
+}
 
 /**
  * Calls the plugin's own tool. The generated tool types list a plugin's
@@ -305,6 +329,68 @@ describe('telling Claude', () => {
   })
 })
 
+/** Whether any script registered `root` as a project. */
+const registered = (calls: Calls, root: string): boolean =>
+  calls.sql.some(sql => sql.includes('INSERT INTO projects') && sql.includes(`"root":"${root}"`))
+
+describe('where a session is', () => {
+  // A desktop spare starts in a folder of its own, with no one at it and
+  // nothing attached, and may never be used: starting must leave nothing in
+  // the ledger. Taken up, it keeps its ID and a client attaches, by when its
+  // root is the project; the first prompt then files it there and puts the
+  // topic question, as the person is now at it.
+  test('a spare taken up is filed in the project it was opened in, and asked', async ($, on) => {
+    let root = '/home/pat/.claude/spares/spare-7Q5HYK'
+    const calls = world(on, unasked, () => '', () => root)
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    await $.session.start({ cwd: root, surface: null, isInteractive: false })
+    expect(calls.sql.some(sql => /INSERT INTO (projects|sessions|session_links)/.test(sql))).toBe(false)
+
+    root = ROOT
+    await $.session.attach({ surface: 'desktop', clientId: 'desktop-2' })
+    const entered = await $.prompt.submit({ text: 'Review the open beads', wait: false, origin: { kind: 'composer' } })
+    const context = 'drop' in entered ? [] : (entered.context ?? [])
+    expect(registered(calls, ROOT)).toBe(true)
+    expect(calls.sql.some(sql => sql.includes('spares'))).toBe(false)
+    expect(context.some(text => text.includes('Which ledger topic should this session belong to?'))).toBe(true)
+  })
+
+  // A `/cd` moves the session's root: what it records from then on is the
+  // new project's, under a ledger session of its own there.
+  test('a session whose root moves is linked again in the new project', async ($, on) => {
+    let root = ROOT
+    const calls = world(on, unasked, () => '', () => root)
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    await start($)
+    await $.prompt.submit({ text: 'First', wait: false, origin: { kind: 'composer' } })
+    expect(registered(calls, ROOT)).toBe(true)
+
+    root = '/work/other'
+    await $.prompt.submit({ text: 'Second', wait: false, origin: { kind: 'composer' } })
+    expect(registered(calls, '/work/other')).toBe(true)
+    expect(calls.sql.some(sql => sql.includes('session_links') && sql.includes('"project":"/work/other"'))).toBe(true)
+  })
+
+  // A run with no one at it (`-p`, the SDK) never attaches: it records what
+  // it does, and is never asked which topic it belongs to.
+  test('a run no one attaches to captures, and is not asked', async ($, on) => {
+    const calls = world(on, unasked, argv =>
+      argv[1] === 'config' ? 'probe\n' : '[{"id":"probe-1z1","title":"First probe","status":"open"}]',
+    )
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    on('tool.call', { tool: 'Bash' }, () => ({
+      result: { stdout: '✓ Created issue: probe-1z1 — First probe\n', stderr: '', interrupted: false },
+    }))
+    await $.session.start({ cwd: ROOT, surface: null, isInteractive: false })
+
+    const entered = await $.prompt.submit({ text: 'Make a bead', wait: false, origin: { kind: 'composer' } })
+    const context = 'drop' in entered ? [] : (entered.context ?? [])
+    expect(context.some(text => text.includes('Which ledger topic'))).toBe(false)
+    await $.tool.call({ tool: 'Bash', command: 'bd create --title="First probe" --description=x' })
+    expect(calls.sql.some(sql => sql.includes("'bead'") && sql.includes('probe-1z1'))).toBe(true)
+  })
+})
+
 describe('the pane', () => {
   // The pane opens on the session's own topic, here Unsorted, and pressing
   // a tier row twice drills into it: the first press selects, the second
@@ -313,7 +399,7 @@ describe('the pane', () => {
     world(on, unasked)
     await start($)
 
-    const ui = await $.ui.mount(PANE)
+    const ui = await openPane($)
     expect((await ui.find({ type: 'Text', text: /^Ledger · / }))?.text).toBe('Ledger · All › repo › Unsorted')
     const row = JSON.stringify({ row: 'session', project: ROOT, session: 'S-0001' })
     expect((await ui.find({ key: row }))?.text).toMatch(/S-0001 Oct 25 ◂ this session/)
@@ -340,7 +426,7 @@ describe('the pane', () => {
     )
     await start($)
 
-    const ui = await $.ui.mount(PANE)
+    const ui = await openPane($)
     const row = JSON.stringify({ row: 'item', project: ROOT, id: 'probe-1z1' })
     await ui.press({ key: row })
     await ui.press({ key: row })
@@ -361,7 +447,7 @@ describe('the pane', () => {
     const calls = world(on, sql => (sql.includes('FROM topics\nORDER BY') ? topics : unasked(sql)))
     await start($)
 
-    const ui = await $.ui.mount(PANE)
+    const ui = await openPane($)
     await ui.press({ key: 'file this session' })
     await ui.press({ key: 'pick-T-0001' })
     const attached = calls.sql.find(sql => sql.includes('UPDATE sessions SET topic = '))
@@ -390,7 +476,7 @@ describe('the pane', () => {
     )
     await start($)
 
-    const ui = await $.ui.mount(PANE)
+    const ui = await openPane($)
     const row = JSON.stringify({ row: 'session', project: ROOT, session: 'S-0002' })
     await ui.press({ key: row })
     await ui.press({ key: 'continue here' })
@@ -407,7 +493,7 @@ describe('the pane', () => {
     const calls = world(on, unasked)
     await start($)
 
-    const ui = await $.ui.mount(PANE)
+    const ui = await openPane($)
     await ui.press({ key: JSON.stringify({ row: 'session', project: ROOT, session: 'S-0001' }) })
     await ui.press({ key: 'clear' })
     expect((await ui.find({ type: 'Text', text: /^Clear session/ }))?.text).toMatch(/Beads in bd are untouched/)

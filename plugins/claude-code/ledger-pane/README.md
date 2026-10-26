@@ -21,7 +21,10 @@ through transcripts.
 ## Projects, topics and sessions
 
 - A **project** is the repository root (shared by its worktrees), or the
-  session's folder outside a repository.
+  session's folder outside a repository. A session is filed when it is first
+  used, in the project it is in then; one that moves (`/cd`, or a desktop
+  session taken up from a pre-started spare) files what it records from then
+  on in its new project.
 - A **topic** is any grouping you choose for related sessions: a feature, a
   subsystem, anything. Topics are flat and only you make or change them.
 - A **ledger session** is where a Claude Code session's items are written. It
@@ -29,7 +32,8 @@ through transcripts.
   session keeps its ledger session; several Claude Code sessions can share
   one (see `c` below).
 
-At the start of an interactive session not yet in a topic, Claude asks which
+On the first prompt of an interactive session not yet in a topic (in the
+desktop app, once you open it), Claude asks which
 topic it belongs to, offering your recent topics; type a new name to make one,
 or choose none and file it later from the pane. The plugin acts on your
 answer; Claude never files a session on its own.

@@ -879,10 +879,13 @@ COMMIT;`),
 
 /**
  * Deletes what has aged past `cutoff` (ISO 8601): settled items, events,
- * and ledger sessions left with no items, with their links. `keep`, the
- * session's own ledger session, is never pruned, so capture always has a
- * place to write. Outstanding items and topics are never pruned: only the
- * person drops or clears those.
+ * ledger sessions left with no items, with their links, and projects left
+ * with no sessions, topics or items. `keep`, the session's own ledger
+ * session, is never pruned, so capture always has a place to write.
+ * Outstanding items and topics are never pruned: only the person drops or
+ * clears those. A project is pruned only once it is as old as the cutoff,
+ * since a session links in two steps (the project, then its ledger
+ * session) and a new project is empty between them.
  */
 export async function prune(run: Runner, cutoff: string, keep: SessionKey | null): Promise<void> {
   const v = literal({ cutoff, project: keep?.project ?? null, session: keep?.session ?? null })
@@ -895,5 +898,10 @@ DELETE FROM items WHERE settled_at IS NOT NULL AND settled_at < json_extract(${v
 DELETE FROM events WHERE at < json_extract(${v}, '$.cutoff');
 DELETE FROM session_links WHERE (project, ledger_session) IN (${empty});
 DELETE FROM sessions WHERE (project, id) IN (${empty});
+DELETE FROM projects
+  WHERE first_seen < json_extract(${v}, '$.cutoff')
+    AND NOT EXISTS (SELECT 1 FROM sessions AS s WHERE s.project = projects.root)
+    AND NOT EXISTS (SELECT 1 FROM topics AS t WHERE t.project = projects.root)
+    AND NOT EXISTS (SELECT 1 FROM items AS i WHERE i.project = projects.root);
 COMMIT;`)
 }

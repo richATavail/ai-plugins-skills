@@ -54,7 +54,7 @@ related sessions can be kept together and finished work cleared away.
 | Tier | What it is | Created by | Holds |
 |---|---|---|---|
 | All projects | Every project in the database | (implicit) | Projects |
-| Project | A repository, or a folder outside one | The first session in it | Topics, and the sessions in no topic |
+| Project | A repository, or a folder outside one | The first session used in it | Topics, and the sessions in no topic |
 | Topic | A flat, named group of sessions the person chooses: a feature, a subsystem, anything | The person | Ledger sessions |
 | Ledger session | Where captured items are written | The plugin, for a Claude Code session that has none | Items |
 | Item | A decision or a bead | Capture (§4) | |
@@ -113,9 +113,8 @@ session folds out of its topic's view (§5.2) but keeps its rows until it
 is cleared or pruned.
 
 A bead's title and status are refreshed from `bd list --json --all
---include-ephemeral --limit 0 --id <ids>`, run in the project root, at
-session start, when the pane opens, and after each `bd` command the hook
-sees. `--all` keeps closed beads, `--include-ephemeral` the ephemeral
+--include-ephemeral --limit 0 --id <ids>`, run in the project root, when
+the pane opens and after each `bd` command the hook sees. `--all` keeps closed beads, `--include-ephemeral` the ephemeral
 ones `bd list` otherwise hides, and `--limit 0` lifts the default limit
 of 50, which caps `--id` too (§13). When `bd` does not answer (it is
 missing, fails or outlasts its 15-second timeout), the pane says so in a
@@ -292,20 +291,42 @@ them delivered, so Claude does not act on a list that has moved on.
 
 ### 6.1 A session's ledger session
 
-At `session.start`, and again before every capture and every
-`prompt.submit`, the plugin reads the Claude Code session's ID and looks
-up its link. A resumed or continued session keeps its ID and so finds
-its ledger session; a forked one, or the session a `/clear` starts
-(which fires no `session.start`), has a new ID. A session with no link
-gets a new ledger session in no topic, linked to it. The new ledger
+A session is linked on its first use, not at `session.start`: its first
+prompt, capture, `record_decision` call or `/ledger`. Before each, the
+plugin reads the Claude Code session's ID and its root
+(`$.session.root()`) and compares them with the ones its link was made
+for:
+
+- A resumed or continued session keeps its ID and so finds its ledger
+  session; a forked one, or the session a `/clear` starts (which fires no
+  `session.start`), has a new ID.
+- A session whose root has moved is linked again in the project the new
+  root belongs to. The root moves when the Claude desktop app takes up a
+  spare session: it starts each one ahead of need in a folder of its own
+  under `~/.claude/spares/`, with no one at it, and when a person opens a
+  session the spare keeps its ID, its root becomes the project, and a
+  client attaches, with no second `session.start` (§13). `/cd` and a
+  worktree move change the root too; what was recorded before a move
+  stays where it was filed.
+- The project is the root's repository root, else the root itself, and
+  is asked of the repository only when the root has moved, so an ordinary
+  prompt costs no `git` call.
+
+A session with no link in its project gets a new ledger session in no
+topic, linked to it, and the project is registered then. A spare that is
+never taken up is never used, so it leaves nothing in the ledger. The new ledger
 session is named from the start date (`Oct 25`) and, at the first
 `prompt.submit`, the opening words of the prompt
 (`Oct 25 · I want to update the plugins`), until the person renames it.
 
 ### 6.2 The topic question
 
-When an interactive session's ledger session has no topic and has not
-been asked, the `prompt.submit` hook attaches to that prompt, as context,
+A session is interactive when it started with a person at the prompt,
+or once a client that draws has attached (`session.attach`): a desktop
+spare starts with no one at it, and the attach is the sign a person has
+taken it up. A `-p` run or an SDK session never attaches and is never
+asked. When an interactive session's ledger session has no topic and has
+not been asked, the `prompt.submit` hook attaches to that prompt, as context,
 an instruction to ask the topic question in the question dialog at the
 start of the reply, before other work, and marks the ledger session
 asked, so the instruction is sent once. The question is put with:
@@ -377,13 +398,15 @@ project went), so capture continues.
 
 ### 6.6 Lifetime
 
-At session start the plugin refreshes the project's tracked beads from
-`bd` and prunes, older than the retention period (a plugin option, 90
-days by default):
+At session start the plugin prunes, older than the retention period (a
+plugin option, 90 days by default):
 
 - settled items, and events;
 - ledger sessions with no items, and their links, other than the
-  session's own.
+  session's own;
+- projects with no ledger sessions, topics or items left. Only an old
+  one: a session links in two steps (the project, then its ledger
+  session), and a new project is empty between them.
 
 Outstanding items, and topics, are never pruned; the person drops or
 clears them.
@@ -651,6 +674,19 @@ was written.
   output. §5.3 trims each line and rewraps to the pane. The same run
   confirmed that 1.3.1 prints every form §4.1 parses exactly as 1.2.2
   did.
+- **Desktop spares.** Seen in the ledger: a session started in
+  `~/.claude/spares/spare-Au9RRX` was taken up 28 seconds later in
+  another project with the same session ID, did all its work there, and
+  stayed filed under the spare, never asked the topic question. Then
+  watched with a probe logging each hook (Claude desktop, 2026-10-26):
+  `session.start` came with the spare's folder as `cwd` and root,
+  `isInteractive` false and no surface; about a second later
+  `session.attach` came for a `desktop` client, by when `$.session.cwd()`,
+  `root()` and `repo()` already answered the project; the first
+  `prompt.submit` came a tenth of a second after that, and there was no
+  second `session.start`. A terminal session started in the project the
+  ordinary way, interactive with a `terminal` surface. §6.1 and §6.2
+  follow from this.
 - **Refreshing by `bd list`, not `bd show`.** Measured in this
   repository's own database with `bd` 1.3.1: `bd show --json` costs
   about 3.5 seconds a bead (1 bead 3.4 s, 3 beads 11.2 s, 15 beads
@@ -688,6 +724,7 @@ with the live-session check of §11 still to run.
 | Expand a bead's or decision's detail | Supported-with-audit | ps-y6n.3 | Live-session check (§11) |
 | `Tracker` interface with `bd` behind it | Supported | ps-y6n.2 | |
 | Bead refresh in one `bd list` call; a failed refresh shown | Supported | ps-326 | |
+| Link on first use; follow the root; desktop spares filed where taken up | Supported-with-audit | ps-boy | Live check: a desktop session taken up from a spare, asked and filed in its project |
 | GitHub, Azure DevOps, Jira trackers | Deferred | | A `Tracker` each, a `kind` migration, per-project configuration |
 | Nested topics | Deferred | | Not wanted: topics are flat by design |
 
@@ -714,3 +751,11 @@ with the live-session check of §11 still to run.
   timed out on more than about four, leaving their statuses stale
   without a word (§13). A refresh `bd` does not answer is now shown in
   the pane until one succeeds.
+- **2026-10-26, later.** A session is linked on its first use rather
+  than at session start, and linked again when its root moves, so a
+  Claude desktop spare is filed in the project it is taken up in, and
+  one never taken up leaves nothing; a client attaching makes the session
+  interactive, so a taken-up spare is asked the topic question (§6.1,
+  §6.2, §13). Pruning also drops old empty projects. Tracked beads are
+  no longer refreshed at session start, which no longer knows the
+  project; the pane refreshes them as it opens.

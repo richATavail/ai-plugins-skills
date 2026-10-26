@@ -402,6 +402,26 @@ test('prune removes old settled items and empty sessions only', async () => {
   assert.equal(ledger.topics.length, 1)
 })
 
+// A project left with nothing (a desktop spare's folder, linked and never
+// used) is pruned once old; one with a session or a topic is kept, and so
+// is an empty one newer than the cutoff, which another session may be
+// about to link a ledger session to.
+test('prune removes old empty projects only', async () => {
+  const run = await ready()
+  const spare = '/home/pat/.claude/spares/spare-1'
+  const fresh = '/work/new'
+  const topical = '/work/topical'
+  await ensureProject(run, spare, null, NOW)
+  await ensureProject(run, fresh, null, LATER)
+  await ensureProject(run, topical, null, NOW)
+  await findOrCreateTopic(run, topical, 'Kept', 's1', NOW)
+  await linkSession(run, { project: spare, claudeSession: 's9', name: 'Oct 22', topic: null }, NOW)
+  const mine = await link(run, 's1')
+  await prune(run, LATER, { project: ROOT, session: mine })
+  const roots = rows(await run('SELECT root FROM projects ORDER BY root;')).map(row => String(row.root))
+  assert.deepEqual(roots, [ROOT, fresh, topical].sort())
+})
+
 // Parallel sessions write the same file; WAL and the busy timeout must
 // serialize them without losing a write.
 test('concurrent writers all land', async () => {

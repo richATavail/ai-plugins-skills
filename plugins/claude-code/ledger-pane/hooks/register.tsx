@@ -110,7 +110,12 @@ let dbPath: string | null = null
 // on under a new ID without a session start, so it is compared before each
 // capture (`ensureCurrent`).
 let sessionId = ''
-// Whether a person is at the prompt to answer the topic question.
+// The session root the current link was made for. A desktop spare starts
+// in a folder of its own and is taken up in a project without a session
+// start, and `/cd` moves the root too, so it is compared as the ID is.
+let linkedRoot: string | null = null
+// Whether a person is at the prompt to answer the topic question: true for
+// a session started under one, or once a client that draws has attached.
 let isInteractive = false
 // Each project's issue prefix, or null where the tracker gave none.
 const prefixes = new Map<string, string | null>()
@@ -188,21 +193,35 @@ async function reload($: EngineInterface): Promise<void> {
 }
 
 /**
- * The ledger session this Claude Code session writes to, linked anew when
- * the session's ID has changed since the last link (a `/clear`) or when
- * `isForced` because the old one was cleared or continued away from. A new
- * ledger session goes under `topic`, null for Unsorted. Null while the
- * ledger cannot be used.
+ * The ledger session this Claude Code session writes to, linked on first
+ * use rather than at session start, so a desktop spare that is never taken
+ * up leaves nothing behind. It is linked anew when the session's ID has
+ * changed since the last link (a `/clear`), when its root has moved (a
+ * spare taken up, a `/cd`), or when `isForced` because the old one was
+ * cleared or continued away from. The project is the root's repository,
+ * else the root itself, and is asked of the repository only when the root
+ * has moved. A new ledger session goes under `topic`, null for Unsorted.
+ * Null while the ledger cannot be used.
  */
 async function ensureCurrent($: EngineInterface, isForced = false, topic: string | null = null): Promise<SessionKey | null> {
-  const project = await read($, projectAtom)
-  if (dbPath === null || project === null) return null
+  if (dbPath === null) return null
   const id = await $.session.id()
+  const root = await $.session.root()
   const current = await read($, currentAtom)
-  if (!isForced && id === sessionId && current !== null) return current
-  sessionId = id
+  if (!isForced && id === sessionId && root === linkedRoot && current !== null) return current
+  const run = runner($)
   const at = now()
-  const session = await store.linkSession(runner($), { project, claudeSession: id, name: dayLabel(at), topic }, at)
+  let project = await read($, projectAtom)
+  if (root !== linkedRoot || project === null) {
+    const repo = await $.session.repo()
+    const found = repo?.root ?? root
+    await store.ensureProject(run, found, repo?.remote ?? null, at)
+    await update($, projectAtom, () => found)
+    project = found
+    linkedRoot = root
+  }
+  sessionId = id
+  const session = await store.linkSession(run, { project, claudeSession: id, name: dayLabel(at), topic }, at)
   const key = { project, session }
   await update($, currentAtom, () => key)
 
@@ -210,16 +229,15 @@ async function ensureCurrent($: EngineInterface, isForced = false, topic: string
 }
 
 /**
- * Opens the database, names the session's project and its ledger session,
- * prunes what has aged out, and asks the tracker for the current state of the
- * project's tracked beads.
+ * Opens the database and prunes what has aged out. The session's project
+ * and ledger session are left to its first use (`ensureCurrent`): a desktop
+ * spare starts in a folder of its own and may never be taken up.
  */
 async function start($: EngineInterface, retentionDays: number): Promise<void> {
   sessionId = ''
+  linkedRoot = null
   await update($, currentAtom, () => null)
-  const repo = await $.session.repo()
-  const project = repo?.root ?? (await $.session.root())
-  await update($, projectAtom, () => project)
+  await update($, projectAtom, () => null)
   const home = await $.env.get('HOME')
   if (home === undefined) {
     await fail($, 'opening the ledger', 'HOME is not set, so there is nowhere to keep the database')
@@ -232,16 +250,13 @@ async function start($: EngineInterface, retentionDays: number): Promise<void> {
     dbPath = `${folder}/ledger.db`
     const run = runner($)
     await store.open(run)
-    await store.ensureProject(run, project, repo?.remote ?? null, now())
-    const current = await ensureCurrent($)
-    await store.prune(run, new Date(Date.now() - retentionDays * DAY_MS).toISOString(), current)
+    await store.prune(run, new Date(Date.now() - retentionDays * DAY_MS).toISOString(), null)
     await update($, errorAtom, () => null)
   } catch (error) {
     dbPath = null
     await fail($, 'opening the ledger', error)
     return
   }
-  await refreshTracked($, project)
   await reload($)
 }
 
@@ -865,8 +880,15 @@ async function togglePane($: EngineInterface): Promise<string> {
     await $.ui.close({ id: PANE })
     return 'Ledger closed.'
   }
-  const project = await read($, projectAtom)
-  if (project !== null) await refreshTracked($, project)
+  // Opening the pane is a use: it links the session, so the pane opens on
+  // the session's own topic.
+  let current: SessionKey | null = null
+  try {
+    current = await ensureCurrent($)
+  } catch (error) {
+    await fail($, 'linking the session', error)
+  }
+  if (current !== null) await refreshTracked($, current.project)
   await reload($)
   await $.ui.open({ id: PANE, title: 'Ledger', focus: true })
 
@@ -889,6 +911,16 @@ export const register: Register = (on, options) => {
       isDeferred: false,
     })
     await start($, retentionDays)
+
+    return next(e)
+  })
+
+  // A desktop spare starts with no one at it and nothing attached; a person
+  // arrives as a client that draws attaches, by when the session's root is
+  // already the project they opened it in. The link follows the root at the
+  // session's next use, and the topic question is put on the next prompt.
+  on('session.attach', async ($, e, next) => {
+    isInteractive = true
 
     return next(e)
   })

@@ -225,7 +225,8 @@ declare module 'claude-code' {
       items: Item[]
       topics: Topic[]
       sessions: LedgerSession[]
-      // This session's project root; null until the session has started.
+      // This session's project root, as of its last link; null until its
+      // first use links it.
       project: string | null
       // The ledger session this Claude Code session writes to.
       current: SessionKey | null
