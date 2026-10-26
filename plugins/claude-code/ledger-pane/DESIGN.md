@@ -773,8 +773,8 @@ with the live-session check of §11 still to run.
 | Expand a bead's or decision's detail | Supported-with-audit | ps-y6n.3 | Live-session check (§11) |
 | `Tracker` interface with `bd` behind it | Supported | ps-y6n.2 | |
 | Bead refresh in one `bd list` call; a failed refresh shown | Supported | ps-326 | |
-| Move one item by cut and paste | Supported-with-audit | ps-0t1 | Live check: hold, move into a session and into a topic |
-| Link on first use; follow the root; desktop spares filed where taken up | Supported-with-audit | ps-boy | Live check: a desktop session taken up from a spare, asked and filed in its project |
+| Move one item by cut and paste | Supported | ps-0t1 | None: moved into a session and into a new session under a topic, live |
+| Link on first use; follow the root; desktop spares filed where taken up | Supported | ps-boy | None: a desktop session taken up from a spare was asked and filed in its project, live |
 | GitHub, Azure DevOps, Jira trackers | Deferred | | A `Tracker` each, a `kind` migration, per-project configuration |
 | Nested topics | Deferred | | Not wanted: topics are flat by design |
 
