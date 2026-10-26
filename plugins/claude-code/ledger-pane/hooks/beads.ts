@@ -1,14 +1,14 @@
 /**
  * The ledger's one tracker, `bd` (beads): which of its commands a shell
- * command ran, the bead IDs their output names, what `bd show` says of a
- * bead, and the decision bead a promotion creates. Everything the ledger
+ * command ran, the bead IDs their output names, what `bd list` and `bd
+ * show` say of a bead, and the decision bead a promotion creates. Everything the ledger
  * knows of `bd` is here, behind {@link Tracker}; the rest of the plugin
  * names `bd` only through {@link BEADS}.
  *
  * The output formats are those of `bd` 1.3.1, which prints every one of
  * them as 1.2.2 did; `beads.test.ts` holds recordings of each.
  */
-import type { CommandRunner, IssueState, Tracker } from '../types'
+import type { CommandResult, CommandRunner, IssueState, Tracker } from '../types'
 
 /** The `bd` subcommands that create or change a bead. */
 type BdChange = 'create' | 'q' | 'update' | 'close' | 'reopen'
@@ -80,29 +80,38 @@ const mentionedIds = (stdout: string, prefix: string): string[] => {
 }
 
 /**
- * What `bd show --json <ids…>` said: an array of the beads it found, the
- * ones it did not left out; when it found none it prints an error object
- * saying so, read here as no beads. Anything else (no `bd`, no database,
- * another error) is `null`: `bd` did not answer, which must not be taken
- * for every bead being gone.
+ * What `bd list --json` said: an array of the beads it found, the ones it
+ * did not left out, and `[]` when it found none. Anything else (no `bd`, no
+ * database, another error) is a failure: `bd` did not answer, which must
+ * not be taken for every bead being gone.
  */
-const shownBeads = (stdout: string): IssueState[] | null => {
+const listedBeads = (ran: CommandResult): { states: IssueState[] } | { failure: string } => {
   let parsed: unknown
   try {
-    parsed = JSON.parse(stdout)
+    parsed = JSON.parse(ran.stdout)
   } catch {
-    return null
+    parsed = undefined
   }
-  if (!Array.isArray(parsed)) {
-    const error = (parsed as { error?: unknown } | null)?.error
-    return typeof error === 'string' && error.startsWith('no issues found') ? [] : null
+  if (ran.exitCode !== 0 || !Array.isArray(parsed)) {
+    return { failure: (ran.stderr.trim().split('\n')[0] ?? '') || `bd list exited ${ran.exitCode} without a list` }
   }
 
-  return parsed.flatMap((one: unknown) => {
-    const { id, title, status } = one as { id?: unknown; title?: unknown; status?: unknown }
-    return typeof id === 'string' && typeof title === 'string' && typeof status === 'string' ? [{ id, title, status }] : []
-  })
+  return {
+    states: parsed.flatMap((one: unknown) => {
+      const { id, title, status } = one as { id?: unknown; title?: unknown; status?: unknown }
+      return typeof id === 'string' && typeof title === 'string' && typeof status === 'string' ? [{ id, title, status }] : []
+    }),
+  }
 }
+
+/**
+ * Asks for exactly the beads named, whatever their state: `--all` keeps
+ * closed ones, `--include-ephemeral` the ephemeral ones `bd list` otherwise
+ * hides, and `--limit 0` lifts the default limit of 50, which caps `--id`
+ * too. One call costs about the same for 1 ID as for 60, where `bd show
+ * --json` costs seconds per bead.
+ */
+const LIST_BY_ID = ['bd', 'list', '--json', '--all', '--include-ephemeral', '--limit', '0', '--id'] as const
 
 /** `bd show` text: no color, whatever the terminal it thinks it has. */
 const PLAIN = { NO_COLOR: '1' }
@@ -137,11 +146,13 @@ export const BEADS: Tracker = {
   mentionedIds,
 
   async states(run: CommandRunner, project: string, ids: readonly string[]) {
+    let ran
     try {
-      return shownBeads((await run(['bd', 'show', '--json', ...ids], project)).stdout)
-    } catch {
-      return null
+      ran = await run([...LIST_BY_ID, ids.join(',')], project)
+    } catch (error) {
+      return { failure: `could not run bd: ${String(error)}` }
     }
+    return listedBeads(ran)
   },
 
   async detail(run: CommandRunner, project: string, id: string) {

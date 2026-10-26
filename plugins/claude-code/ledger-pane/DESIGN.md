@@ -112,9 +112,16 @@ An item is **outstanding** while it is an open decision or a bead not
 session folds out of its topic's view (§5.2) but keeps its rows until it
 is cleared or pruned.
 
-A bead's title and status are refreshed from `bd show --json`, run in the
-project root, at session start, when the pane opens, and after each `bd`
-command the hook sees.
+A bead's title and status are refreshed from `bd list --json --all
+--include-ephemeral --limit 0 --id <ids>`, run in the project root, at
+session start, when the pane opens, and after each `bd` command the hook
+sees. `--all` keeps closed beads, `--include-ephemeral` the ephemeral
+ones `bd list` otherwise hides, and `--limit 0` lifts the default limit
+of 50, which caps `--id` too (§13). When `bd` does not answer (it is
+missing, fails or outlasts its 15-second timeout), the pane says so in a
+line beneath the counts, since every bead status it shows may then be
+stale, and the next refresh that succeeds takes the line away; nothing
+is marked `gone` on a failure.
 
 ## 4. How items are captured
 
@@ -147,9 +154,10 @@ has no local loop, so its calls are not seen; a parallel session in the
 same project captures its own, and they reach this one through the
 shared database (§8.4).
 
-`bd show --json <ids…>` answers with an array of the IDs it found and
-leaves out the ones it did not, so a refresh that names a bead deleted
-since is not an error: the missing bead is marked `gone`.
+`bd list --json --id` answers with an array of the IDs it found and
+leaves out the ones it did not (`[]` when it found none), so a refresh
+that names a bead deleted since is not an error: the missing bead is
+marked `gone`.
 
 ### 4.2 Decisions, from the question dialog
 
@@ -643,6 +651,18 @@ was written.
   output. §5.3 trims each line and rewraps to the pane. The same run
   confirmed that 1.3.1 prints every form §4.1 parses exactly as 1.2.2
   did.
+- **Refreshing by `bd list`, not `bd show`.** Measured in this
+  repository's own database with `bd` 1.3.1: `bd show --json` costs
+  about 3.5 seconds a bead (1 bead 3.4 s, 3 beads 11.2 s, 15 beads
+  54 s), so a refresh of more than about four outlasted the timeout;
+  `bd list --json --all --id` answered the same 15 in 3.7 s, and 60 in
+  0.4 s in a throwaway database. In that database, with the flags of §3,
+  it returned exactly what `bd show` did for open, in-progress, blocked,
+  deferred, pinned and closed beads, an ephemeral bead and a dotted
+  child, leaving out an ID it could not find. Without `--limit 0`,
+  `--limit 2` cut three IDs to two, so the default of 50 would cut a
+  longer list; without `--include-ephemeral` the ephemeral bead was left
+  out. With no database it exits 1 with the reason on standard error.
 
 ## 14. Roadmap
 
@@ -657,16 +677,17 @@ with the live-session check of §11 still to run.
 | Tell Claude of the person's pane changes | Supported | | |
 | Schema v2 and migration from v1 | Supported | ps-8be.2 | None: migrated the author's own database in use |
 | Ledger session per Claude Code session, auto-named | Supported-with-audit | ps-8be.3 | Live-session check (§11) |
-| Topic question at session start | Supported-with-audit | ps-8be.4 | Live-session check (§11) |
+| Topic question at session start | Supported | ps-8be.4 | None: answered in a live session |
 | Drill-down pane across the four tiers, with folding | Supported-with-audit | ps-8be.5 | Live-session check (§11) |
 | `record_decision` `list` scopes | Supported-with-audit | ps-8be.7 | Live-session check (§11) |
-| Create, rename, attach and move topics from the pane | Supported-with-audit | ps-8be.6, ps-s1e.1 | Live-session check (§11) |
+| Create, rename, attach and move topics from the pane | Supported-with-audit | ps-8be.6, ps-s1e.1 | Live-session check (§11) of rename and move; create and attach were done live |
 | Merge and archive topics | Supported-with-audit | ps-s1e.1 | Live-session check (§11) |
 | Continue an earlier ledger session | Supported-with-audit | ps-s1e.2 | Live-session check (§11) |
 | Clear a session, topic or project | Supported-with-audit | ps-s1e.3 | Live-session check (§11) |
 | Prune empty ledger sessions | Supported-with-audit | ps-s1e.4 | Live-session check (§11) |
 | Expand a bead's or decision's detail | Supported-with-audit | ps-y6n.3 | Live-session check (§11) |
 | `Tracker` interface with `bd` behind it | Supported | ps-y6n.2 | |
+| Bead refresh in one `bd list` call; a failed refresh shown | Supported | ps-326 | |
 | GitHub, Azure DevOps, Jira trackers | Deferred | | A `Tracker` each, a `kind` migration, per-project configuration |
 | Nested topics | Deferred | | Not wanted: topics are flat by design |
 
@@ -688,3 +709,8 @@ with the live-session check of §11 still to run.
   idle timeout resolved files nothing. Pane hotkeys are single lowercase
   letters, so clearing is `k`, and `s` unfolds archived topics with the
   rest of what is folded.
+- **2026-10-26.** Bead states are refreshed with one `bd list --json
+  --id` call instead of `bd show --json`, which took seconds a bead and
+  timed out on more than about four, leaving their statuses stale
+  without a word (§13). A refresh `bd` does not answer is now shown in
+  the pane until one succeeds.

@@ -9,7 +9,9 @@ through transcripts.
 
 - **Beads** a session creates with `bd create` or `bd q`, in the main
   conversation or a subagent's. Their title and status come from `bd`, which
-  stays their source of truth; the ledger never changes a bead.
+  stays their source of truth; the ledger never changes a bead. When `bd`
+  does not answer a refresh, the pane says its statuses may be stale until
+  one succeeds.
 - **Decisions put to you in the question dialog**, recorded as resolved with
   your answer, or open when you left a question unanswered.
 - **Decisions raised in prose**, which Claude records with the

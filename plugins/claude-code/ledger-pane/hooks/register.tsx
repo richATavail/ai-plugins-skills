@@ -22,6 +22,7 @@ import type {
   ClearTarget,
   CommandRunner,
   DecisionItem,
+  IssueState,
   Item,
   ItemKey,
   Naming,
@@ -85,6 +86,7 @@ const sessionsAtom = atom({ plugin: 'ledger-pane', key: 'sessions' } as const, [
 const projectAtom = atom({ plugin: 'ledger-pane', key: 'project' } as const, null)
 const currentAtom = atom({ plugin: 'ledger-pane', key: 'current' } as const, null)
 const errorAtom = atom({ plugin: 'ledger-pane', key: 'error' } as const, null)
+const trackerFailureAtom = atom({ plugin: 'ledger-pane', key: 'trackerFailure' } as const, null)
 const pathAtom = atom({ plugin: 'ledger-pane', key: 'path' } as const, null)
 const selectedAtom = atom({ plugin: 'ledger-pane', key: 'selected' } as const, null)
 const settledAtom = atom({ plugin: 'ledger-pane', key: 'isShowingSettled' } as const, false)
@@ -252,13 +254,30 @@ async function prefixOf($: EngineInterface, project: string): Promise<string | n
   return prefix
 }
 
+/**
+ * What the tracker says now of `ids`, or null when it did not answer. Its
+ * failure is shown in the pane, since every bead status the ledger shows
+ * may then be stale, and the next answer clears it.
+ */
+async function statesOf($: EngineInterface, project: string, ids: readonly string[]): Promise<IssueState[] | null> {
+  const answer = await TRACKER.states(commands($), project, ids)
+  if ('failure' in answer) {
+    $.ui.log(`ledger-pane: refreshing beads: ${answer.failure}`, { to: 'debug' })
+    await update($, trackerFailureAtom, () => answer.failure)
+    return null
+  }
+  await update($, trackerFailureAtom, () => null)
+
+  return answer.states
+}
+
 /** Asks the tracker about every tracked bead of the project and writes what it says. */
 async function refreshTracked($: EngineInterface, project: string): Promise<void> {
   try {
     const run = runner($)
     const ids = await store.trackedBeads(run, project)
     if (ids.length === 0) return
-    const shown = await TRACKER.states(commands($), project, ids)
+    const shown = await statesOf($, project, ids)
     if (shown === null) return
     const missing = ids.filter(id => !shown.some(bead => bead.id === id))
     await store.refreshBeads(run, project, shown, missing, now())
@@ -284,7 +303,7 @@ async function captureShell($: EngineInterface, isCreating: boolean, stdout: str
   const mentioned = prefix === null ? [] : TRACKER.mentionedIds(stdout, prefix).filter(id => tracked.includes(id))
   const asked = [...new Set([...created, ...mentioned])]
   if (asked.length === 0) return
-  const shown = await TRACKER.states(commands($), project, asked)
+  const shown = await statesOf($, project, asked)
   if (shown === null) return
   for (const id of created) {
     const bead = shown.find(one => one.id === id)
@@ -941,6 +960,7 @@ export const register: Register = (on, options) => {
     const ledger: Ledger = { items: await read($, itemsAtom), topics: await read($, topicsAtom), sessions: await read($, sessionsAtom) }
     const current = await read($, currentAtom)
     const error = await read($, errorAtom)
+    const trackerFailure = await read($, trackerFailureAtom)
     const selected = await read($, selectedAtom)
     const isShowingSettled = await read($, settledAtom)
     const isFlat = await read($, flatAtom)
@@ -1145,6 +1165,11 @@ export const register: Register = (on, options) => {
       <Box flexDirection="column">
         {header}
         {error !== null && <Text color="red">Ledger error: {error}</Text>}
+        {trackerFailure !== null && (
+          <Text color="yellow">
+            {TRACKER.name} did not answer ({trackerFailure}); bead statuses may be stale
+          </Text>
+        )}
         {keys}
         {!e.props.isFocused && <Text dimColor>Keys are off: press ctrl+x then tab to use them (esc returns).</Text>}
         {prompts}

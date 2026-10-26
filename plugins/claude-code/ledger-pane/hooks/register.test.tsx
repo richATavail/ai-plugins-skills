@@ -140,7 +140,7 @@ describe('a failing write', () => {
 
 describe('capture', () => {
   // A bead created in the shell is tracked under the ID bd printed, with
-  // the title bd show gives, asked in the project's own folder.
+  // the title bd list gives, asked in the project's own folder.
   test('a bd create is tracked from its output', async ($, on) => {
     const calls = world(on, empty, argv =>
       argv[1] === 'config' ? 'probe\n' : '[{"id":"probe-1z1","title":"First probe","status":"open"}]',
@@ -151,9 +151,36 @@ describe('capture', () => {
     await start($)
 
     await $.tool.call({ tool: 'Bash', command: 'bd create --title="First probe" --description=x' })
-    expect(calls.bd.at(-1)).toEqual({ argv: ['bd', 'show', '--json', 'probe-1z1'], cwd: ROOT })
+    expect(calls.bd.at(-1)).toEqual({
+      argv: ['bd', 'list', '--json', '--all', '--include-ephemeral', '--limit', '0', '--id', 'probe-1z1'],
+      cwd: ROOT,
+    })
     const tracked = calls.sql.find(sql => sql.includes("'bead'") && sql.includes('probe-1z1'))
     expect(tracked).toMatch(/First probe/)
+  })
+
+  // When bd does not answer, every bead status shown may be stale: the pane
+  // says so rather than skipping the refresh unseen, and the next answer
+  // takes the warning away.
+  test('a refresh bd does not answer is shown until one succeeds', async ($, on) => {
+    let isAnswering = false
+    world(on, empty, argv => {
+      if (argv[1] === 'config') return 'probe\n'
+      return isAnswering ? '[{"id":"probe-1z1","title":"First probe","status":"open"}]' : 'Error: timed out'
+    })
+    on('tool.call', { tool: 'Bash' }, () => ({
+      result: { stdout: '✓ Created issue: probe-1z1 — First probe\n', stderr: '', interrupted: false },
+    }))
+    await start($)
+
+    await $.tool.call({ tool: 'Bash', command: 'bd create --title="First probe" --description=x' })
+    const ui = await $.ui.mount(PANE)
+    expect((await ui.find({ type: 'Text', text: /did not answer/ }))?.text).toMatch(/bd did not answer .*may be stale/)
+
+    isAnswering = true
+    await $.tool.call({ tool: 'Bash', command: 'bd create --title="First probe" --description=x' })
+    expect(await ui.find({ type: 'Text', text: /did not answer/ })).toBeUndefined()
+    await ui.unmount()
   })
 
   // A command that runs no changing bd subcommand costs nothing.

@@ -6,7 +6,8 @@ import { BEADS } from './beads'
 /**
  * Output recorded from `bd` 1.2.2 in a throwaway database whose prefix is
  * `probe`, and found unchanged in `bd` 1.3.1; `show` and `showMissing` are
- * 1.3.1's text form, which the pane's detail shows.
+ * 1.3.1's text form, which the pane's detail shows, and `list…` are 1.3.1's
+ * `bd list --json --id` (with the owner and author fields left out).
  */
 const BD = {
   create: '✓ Created issue: probe-1z1 — First probe\n  Priority: P2\n  Status: open\n',
@@ -16,7 +17,13 @@ const BD = {
   update: '✓ Updated issue: probe-1z1 — First probe\n',
   close: '✓ Closed probe-g0c — Second probe: Closed\n✓ Closed probe-015 — Quick probe: Closed\n',
   reopen: '↻ Reopened probe-g0c\n',
-  missing: '{\n  "error": "no issues found matching the provided IDs",\n  "hint": "…",\n  "schema_version": 1\n}\n',
+  list:
+    '[\n  {\n    "id": "probe-ul1",\n    "title": "Blocked probe",\n    "status": "blocked",\n    "priority": 2,\n' +
+    '    "issue_type": "task",\n    "created_at": "2026-10-26T12:41:55Z",\n    "updated_at": "2026-10-26T12:42:04Z",\n' +
+    '    "dependency_count": 0,\n    "dependent_count": 0,\n    "comment_count": 0\n  }\n]\n',
+  listNone: '[]\n',
+  listNoDatabase:
+    "Error: no beads database found\nHint: run 'bd where' to inspect the resolved workspace, or 'bd init' to create a new database\n",
   show:
     '○ probe-gcc · First probe   [P2 · OPEN]\nCreated by: pat · Type: task\nCreated: 2026-10-26 · Updated: 2026-10-26\n\n' +
     'DESCRIPTION\n\n  Line one of the description, which is long enough to see whether bd wraps   \n' +
@@ -98,24 +105,40 @@ describe('mentioned beads', () => {
   })
 })
 
-describe('what bd show said', () => {
+describe('what bd list said of tracked beads', () => {
   // A refresh marks every bead bd did not return as gone, so "bd found
   // none" and "bd did not answer" must never be confused.
   test('found beads, none found, and no answer are told apart', async () => {
-    const states = (stdout: string) => BEADS.states(recorded(() => ok(stdout)).run, '/work', ['probe-1z1'])
-    expect(await states('[{"id":"probe-1z1","title":"First","status":"in_progress","priority":2}]')).toEqual([
-      { id: 'probe-1z1', title: 'First', status: 'in_progress' },
-    ])
-    expect(await states(BD.missing)).toEqual([])
-    expect(await states('Error: no beads database found')).toBeNull()
-    expect(await states('{"error":"database is locked"}')).toBeNull()
+    const states = (result: CommandResult) => BEADS.states(recorded(() => result).run, '/work', ['probe-ul1'])
+    expect(await states(ok(BD.list))).toEqual({ states: [{ id: 'probe-ul1', title: 'Blocked probe', status: 'blocked' }] })
+    expect(await states(ok(BD.listNone))).toEqual({ states: [] })
+    expect(await states({ exitCode: 1, stdout: '', stderr: BD.listNoDatabase })).toEqual({
+      failure: 'Error: no beads database found',
+    })
+    expect(await states(ok('{"error":"database is locked"}'))).toEqual({ failure: 'bd list exited 0 without a list' })
   })
 
-  // The refresh asks for every bead in one call, in the project's folder.
-  test('states are asked in one call, in the project', async () => {
+  // A timeout rejects the run; it is a failure to say, not an empty answer.
+  test('a command that cannot run or times out is a failure', async () => {
+    const late: CommandRunner = async () => {
+      throw new Error('timed out')
+    }
+    expect(await BEADS.states(late, '/work', ['probe-ul1'])).toEqual({ failure: 'could not run bd: Error: timed out' })
+  })
+
+  // One call for every bead, in the project's folder, asking for each
+  // whatever its state: bd show cost seconds a bead, and bd list hides
+  // closed and ephemeral beads, and caps --id at 50, unless told not to.
+  test('states are asked in one call, in the project, for every state', async () => {
     const stand = recorded(() => ok('[]'))
-    await BEADS.states(stand.run, '/work', ['probe-a', 'probe-b'])
-    expect(stand.asked).toEqual([{ argv: ['bd', 'show', '--json', 'probe-a', 'probe-b'], cwd: '/work', env: undefined }])
+    await BEADS.states(stand.run, '/work', ['probe-a', 'probe-b.1'])
+    expect(stand.asked).toEqual([
+      {
+        argv: ['bd', 'list', '--json', '--all', '--include-ephemeral', '--limit', '0', '--id', 'probe-a,probe-b.1'],
+        cwd: '/work',
+        env: undefined,
+      },
+    ])
   })
 })
 

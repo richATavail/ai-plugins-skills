@@ -191,9 +191,14 @@ export interface Tracker {
   mentionedIds(output: string, prefix: string): string[]
   /**
    * What the tracker says now of `ids`: the ones it found, leaving out the
-   * ones it did not; null when it did not answer at all.
+   * ones it did not; or why it did not answer at all, which must never be
+   * read as every issue being gone.
    */
-  states(run: CommandRunner, project: string, ids: readonly string[]): Promise<IssueState[] | null>
+  states(
+    run: CommandRunner,
+    project: string,
+    ids: readonly string[],
+  ): Promise<{ states: IssueState[] } | { failure: string }>
   /** The issue's full text as the tracker prints it, or why it could not be had. */
   detail(run: CommandRunner, project: string, id: string): Promise<{ text: string } | { failure: string }>
   /** Creates the issue a decision is promoted to, and returns its ID, or why it could not. */
@@ -226,6 +231,11 @@ declare module 'claude-code' {
       current: SessionKey | null
       // Why the database cannot be used, shown in the pane; null when it can.
       error: string | null
+      // Why the tracker did not answer the last refresh of bead states, so
+      // the statuses shown may be stale; null once one succeeds. Kept apart
+      // from `error`, which stays until the session starts again, so a
+      // refresh that succeeds cannot clear a database failure with it.
+      trackerFailure: string | null
       // The tier shown; null is the session's own topic, or Unsorted.
       path: TierPath | null
       // The row the actions apply to.
