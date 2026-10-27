@@ -716,6 +716,30 @@ ${eventSql({ project: target.project, id }, title, sessionId, now, 'person', 'cl
 COMMIT;`)
 }
 
+/**
+ * Clears one settled item from the ledger: its row and its events go, and
+ * one `cleared` event (detail `item`) is left for the note telling Claude.
+ * An outstanding item is left alone, since dropping or untracking is how
+ * one is let go; returns whether the item was cleared. A bead in its
+ * tracker is never touched.
+ */
+export async function clearItem(run: Runner, key: ItemKey, sessionId: string, now: string): Promise<boolean> {
+  const v = literal({ ...key, sessionId, now })
+  const settled = `SELECT 1 FROM items WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id')
+  AND settled_at IS NOT NULL`
+  const found = rows(await run(`BEGIN IMMEDIATE;
+DELETE FROM events WHERE project = json_extract(${v}, '$.project') AND item_id = json_extract(${v}, '$.id')
+  AND EXISTS (${settled});
+INSERT INTO events (project, item_id, title, session_id, at, actor, action, detail)
+SELECT project, id, title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'), 'person', 'cleared', 'item'
+FROM items WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id') AND settled_at IS NOT NULL;
+DELETE FROM items WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id') AND settled_at IS NOT NULL;
+COMMIT;
+SELECT changes() AS cleared;`))
+
+  return Number(found[0]?.cleared ?? 0) === 1
+}
+
 /** What opening a decision takes: the rest of its row is filled in here. */
 export type NewDecision = {
   project: string

@@ -100,6 +100,7 @@ const namingAtom = atom({ plugin: 'ledger-pane', key: 'naming' } as const, null)
 const pickingAtom = atom({ plugin: 'ledger-pane', key: 'picking' } as const, null)
 const mergingAtom = atom({ plugin: 'ledger-pane', key: 'merging' } as const, null)
 const clearingAtom = atom({ plugin: 'ledger-pane', key: 'clearing' } as const, null)
+const clearingItemAtom = atom({ plugin: 'ledger-pane', key: 'clearingItem' } as const, null)
 const detailAtom = atom({ plugin: 'ledger-pane', key: 'detail' } as const, null)
 const movingAtom = atom({ plugin: 'ledger-pane', key: 'moving' } as const, null)
 const promptOpenAtom = atom({ plugin: 'ledger-pane', key: 'isPromptOpen' } as const, false)
@@ -498,6 +499,7 @@ async function closePrompts($: EngineInterface): Promise<void> {
   await update($, pickingAtom, () => null)
   await update($, mergingAtom, () => null)
   await update($, clearingAtom, () => null)
+  await update($, clearingItemAtom, () => null)
 }
 
 /** Shows another tier, with nothing selected. */
@@ -896,6 +898,16 @@ async function continueSelected($: EngineInterface): Promise<void> {
 /** k: asks to clear the selected project, topic or ledger session. */
 async function askClear($: EngineInterface): Promise<void> {
   const selected = await read($, selectedAtom)
+  if (selected?.row === 'item') {
+    const item = await selectedItem($)
+    if (item === undefined || isOutstanding(item)) {
+      $.ui.toast('Only a settled item can be cleared; d drops or untracks an open one.')
+      return
+    }
+    await closePrompts($)
+    await update($, clearingItemAtom, () => ({ project: item.project, id: item.id }))
+    return
+  }
   let target: ClearTarget | null = null
   if (selected?.row === 'project') target = { tier: 'project', project: selected.project }
   if (selected?.row === 'topic' && selected.topic !== null) target = { tier: 'topic', project: selected.project, topic: selected.topic }
@@ -906,6 +918,19 @@ async function askClear($: EngineInterface): Promise<void> {
   }
   await closePrompts($)
   await update($, clearingAtom, () => target)
+}
+
+/** y: clears the settled item asked about from the ledger; its bead, if any, is untouched. */
+async function clearOneItem($: EngineInterface, key: ItemKey): Promise<void> {
+  await update($, clearingItemAtom, () => null)
+  try {
+    await store.clearItem(runner($), key, sessionId, now())
+  } catch (error) {
+    await fail($, 'clearing an item', error)
+  }
+  await update($, selectedAtom, () => null)
+  await update($, detailAtom, () => null)
+  await reload($)
 }
 
 /**
@@ -1074,6 +1099,7 @@ export const register: Register = (on, options) => {
     const picking = await read($, pickingAtom)
     const merging = await read($, mergingAtom)
     const clearing = await read($, clearingAtom)
+    const clearingItem = await read($, clearingItemAtom)
     const detail = await read($, detailAtom)
     const moving = await read($, movingAtom)
     const isPromptOpen = await read($, promptOpenAtom)
@@ -1160,7 +1186,9 @@ export const register: Register = (on, options) => {
         {sessionRow && current !== null && selected.session !== current.session && selected.project === current.project && (
           <Button plain hotkey="c" label="continue here" onPress={() => continueSelected($)} />
         )}
-        {(selected?.row === 'project' || topicRow || sessionRow) && <Button plain hotkey="k" label="clear" onPress={() => askClear($)} />}
+        {(selected?.row === 'project' || topicRow || sessionRow || (chosenItem !== undefined && !isOutstanding(chosenItem))) && (
+          <Button plain hotkey="k" label="clear" onPress={() => askClear($)} />
+        )}
         <Button plain hotkey="s" label={isShowingSettled ? 'fold' : 'unfold'} onPress={() => update($, settledAtom, isOn => !isOn)} />
         {canFlatten && <Button plain hotkey="i" label={isFlat ? 'tiers' : 'items'} onPress={() => update($, flatAtom, isOn => !isOn)} />}
         {path.tier !== 'all' && <Button plain hotkey="u" label="up" onPress={() => goUp($)} />}
@@ -1173,7 +1201,7 @@ export const register: Register = (on, options) => {
       ledger.topics.filter(topic => topic.project === project && topic.archivedAt === null && topic.id !== except).slice(0, PICKABLE)
 
     const isPrompting =
-      resolving !== null || promoting !== null || naming !== null || picking !== null || merging !== null || clearing !== null
+      resolving !== null || promoting !== null || naming !== null || picking !== null || merging !== null || clearing !== null || clearingItem !== null
     const prompts = (
       <Box flexDirection="column">
         {heldItem !== undefined && (
@@ -1238,6 +1266,18 @@ export const register: Register = (on, options) => {
               <Button plain key={`merge-${topic.id}`} hotkey={String(index + 1)} label={topic.name} onPress={() => mergeInto($, merging, topic.id)} />
             ))}
             <Button plain hotkey="x" label="cancel" onPress={() => update($, mergingAtom, () => null)} />
+          </Box>
+        )}
+        {clearingItem !== null && (
+          <Box flexDirection="column">
+            <Text bold>
+              Clear {clearingItem.id} {ledger.items.find(item => item.project === clearingItem.project && item.id === clearingItem.id)?.title ?? ''}
+              {' '}from the ledger? A bead in {TRACKER.name} is untouched.
+            </Text>
+            <Box columnGap={2}>
+              <Button plain key="confirm-clear-item" hotkey="y" label="clear" onPress={() => clearOneItem($, clearingItem)} />
+              <Button plain key="cancel-clear-item" hotkey="x" label="cancel" onPress={() => update($, clearingItemAtom, () => null)} />
+            </Box>
           </Box>
         )}
         {clearing !== null && (

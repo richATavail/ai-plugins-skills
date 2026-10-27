@@ -289,6 +289,7 @@ again, or selecting another row, collapses it.
 | `m` | topic, with nothing held | Merge into another topic, picked from the project's |
 | `z` | topic | Archive, or unarchive an archived one |
 | `k` | project, topic or ledger session row | Clear it (§6.5), after a confirmation showing what goes |
+| `k` | settled item | Clear it alone (§6.5), after a confirmation |
 | `s` | any | Show or hide what is folded: settled items, finished sessions, archived topics, quiet projects |
 | `i` | project or all projects | Flatten to items, or back to tiers |
 | `u` | any but the top | Up one tier |
@@ -400,12 +401,14 @@ All by the person, from the pane (§5.4):
 
 ### 6.5 Clearing
 
-Clearing is the person's act of deleting a tier's content from the
-database to reduce noise. It never touches `bd`. Claude cannot clear;
-it settles items one at a time with `record_decision`.
+Clearing is the person's act of deleting a tier's content, or one
+settled item, from the database to reduce noise. It never touches `bd`.
+Claude cannot clear; it settles items one at a time with
+`record_decision`.
 
 | Cleared | Deleted |
 |---|---|
+| Settled item (a bead `closed` or `gone`, a decision resolved or dropped) | The item and its events |
 | Ledger session | Its items, its events, its links |
 | Topic | Every ledger session in it, as above, then the topic |
 | Project | Every topic, ledger session, item and event of the project, then the project |
@@ -414,6 +417,11 @@ The confirmation names the tier and counts what goes, open and settled
 separately: `Clear topic "ledger tiers": 3 sessions, 5 decisions (2
 open), 4 beads (1 open)? Beads in bd are untouched.` Undelivered events
 of a cleared tier are delivered first, as one line naming the clear.
+
+An item is cleared only once settled: an outstanding one is let go by
+`d`, which drops a decision or stops tracking a bead. Its confirmation
+names it: `Clear ws-a1 Fix the parser from the ledger? A bead in bd is
+untouched.` Its session keeps everything else.
 
 When the cleared tier holds this session's own ledger session, the
 session gets a new one in the same topic (or Unsorted when the topic or
@@ -783,6 +791,7 @@ with the live-session check of §11 still to run.
 | Resolve, drop, reopen, promote, untrack from the pane | Supported | | |
 | Tell Claude of the person's pane changes | Supported | | |
 | Schema v2 and migration from v1 | Supported | ps-8be.2 | None: migrated the author's own database in use |
+| Clear one settled item | Supported | ps-7ui | None: a closed bead and a resolved decision cleared live |
 | Schema v3: the opening prompt kept whole and shown folded | Supported-with-audit | ps-7ry | Live check: a new session's prompt kept and opened in the pane |
 | Ledger session per Claude Code session, auto-named | Supported-with-audit | ps-8be.3 | Live-session check (§11) |
 | Topic question at session start | Supported | ps-8be.4 | None: answered in a live session |
@@ -841,3 +850,6 @@ with the live-session check of §11 still to run.
   prompt: it is the date, and the first prompt is kept whole (schema v3)
   and shown in the session's view, folded until opened (§5.2, §6.1,
   §8.2).
+- **2026-10-27, later.** One settled item can be cleared on its own with
+  `k`, after a confirmation; an outstanding one is still let go by `d`
+  (§6.5).

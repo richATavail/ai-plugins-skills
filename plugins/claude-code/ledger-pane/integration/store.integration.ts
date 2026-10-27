@@ -20,6 +20,7 @@ import {
   archiveTopic,
   attachSession,
   changeDecision,
+  clearItem,
   clearTier,
   continueSession,
   ensureProject,
@@ -300,6 +301,36 @@ test('a session continues an earlier ledger session', async () => {
 // Clearing deletes exactly the tier asked for and what is beneath it,
 // drops the changes waiting about it for one note naming the clear, and
 // leaves the rest of the project alone.
+// One settled item can be cleared on its own: its row and its events go,
+// one note tells Claude, and the rest of its session stays. An outstanding
+// item is not cleared: dropping or untracking is how one is let go.
+test('clearing one settled item', async () => {
+  const run = await ready()
+  const session = await link(run, 's1')
+  await trackBead(run, { project: ROOT, session }, { id: 'ws-c1', title: 'Closed one', status: 'open' }, 's1', NOW)
+  await trackBead(run, { project: ROOT, session }, { id: 'ws-o1', title: 'Open one', status: 'open' }, 's1', NOW)
+  await refreshBeads(run, ROOT, [{ id: 'ws-c1', title: 'Closed one', status: 'closed' }], [], NOW)
+  const resolved = await openDecision(run, decision(session, { status: 'resolved', resolution: 'x' }), 'agent', NOW)
+
+  assert.equal(await clearItem(run, { project: ROOT, id: 'ws-o1' }, 's2', LATER), false)
+  assert.equal(await clearItem(run, { project: ROOT, id: 'ws-c1' }, 's2', LATER), true)
+  assert.equal(await clearItem(run, { project: ROOT, id: resolved }, 's2', LATER), true)
+  assert.deepEqual((await itemsOf(run)).map(item => item.id), ['ws-o1'])
+  const left = rows(await run("SELECT item_id, action, detail FROM events WHERE item_id IN ('ws-c1', 'ws-o1') ORDER BY seq;"))
+  assert.deepEqual(left, [
+    { item_id: 'ws-o1', action: 'tracked', detail: null },
+    { item_id: 'ws-c1', action: 'cleared', detail: 'item' },
+  ])
+  assert.deepEqual(
+    (await takeNotes(run, 's2')).map(note => [note.itemId, note.action, note.detail]),
+    [
+      ['ws-c1', 'cleared', 'item'],
+      [resolved, 'cleared', 'item'],
+    ],
+  )
+  assert.equal(await clearItem(run, { project: ROOT, id: 'ws-c1' }, 's2', LATER), false)
+})
+
 test('clearing a session, a topic and a project', async () => {
   const run = await ready()
   const kept = await link(run, 's0')

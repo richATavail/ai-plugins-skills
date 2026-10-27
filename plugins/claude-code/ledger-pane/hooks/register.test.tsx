@@ -631,4 +631,35 @@ describe('the pane', () => {
     expect(calls.bd.length).toBe(before)
     await ui.unmount()
   })
+
+  // A settled item can be cleared on its own, asked first, and never by
+  // running bd; an outstanding one has no k, since d lets it go.
+  test('k clears one settled item, asked first', async ($, on) => {
+    const row = (id: string, status: string, settled: string | null) =>
+      `{"project":"/work/repo","id":"${id}","ledger_session":"S-0001","kind":"bead","title":"Bead ${id}",` +
+      `"status":"${status}","options":"[]","resolution":null,"source":"shell","promoted_to":null,"session_id":"s1",` +
+      `"created_at":"2026-10-25T12:00:00.000Z","updated_at":"2026-10-25T12:00:00.000Z","settled_at":${settled === null ? 'null' : `"${settled}"`}}`
+    const items = `[${row('ws-o1', 'open', null)},${row('ws-c1', 'closed', '2026-10-26T12:00:00.000Z')}]`
+    const calls = world(on, sql => (sql.includes('FROM items\nORDER BY') ? items : unasked(sql)))
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: 'unfold' })
+
+    await ui.press({ key: JSON.stringify({ row: 'item', project: ROOT, id: 'ws-o1' }) })
+    expect(await ui.find({ key: 'clear' })).toBeUndefined()
+
+    await ui.press({ key: JSON.stringify({ row: 'item', project: ROOT, id: 'ws-c1' }) })
+    await ui.press({ key: 'clear' })
+    expect((await ui.find({ type: 'Text', text: /^Clear ws-c1/ }))?.text).toMatch(/A bead in bd is untouched/)
+    await ui.press({ key: 'cancel-clear-item' })
+    expect(await ui.find({ type: 'Text', text: /^Clear ws-c1/ })).toBeUndefined()
+    expect(calls.sql.some(sql => sql.includes('DELETE FROM items') && sql.includes('ws-c1'))).toBe(false)
+
+    await ui.press({ key: 'clear' })
+    const before = calls.bd.length
+    await ui.press({ key: 'confirm-clear-item' })
+    expect(calls.sql.some(sql => sql.includes('DELETE FROM items') && sql.includes('"id":"ws-c1"'))).toBe(true)
+    expect(calls.bd.length).toBe(before)
+    await ui.unmount()
+  })
 })

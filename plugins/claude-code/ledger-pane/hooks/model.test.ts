@@ -144,6 +144,7 @@ describe('what Claude is told', () => {
       { itemId: 'T-AAAA', title: 'Parser', action: 'merged', detail: 'Lexer' },
       { itemId: 'S-BBBB', title: 'Oct 22', action: 'continued', detail: null },
       { itemId: 'T-BBBB', title: 'Lexer', action: 'cleared', detail: 'topic' },
+      { itemId: 'ws-c1', title: 'Closed one', action: 'cleared', detail: 'item' },
     ])
     expect(text?.split('\n').slice(1)).toEqual([
       '- created topic T-AAAA (Parser)',
@@ -152,6 +153,7 @@ describe('what Claude is told', () => {
       '- merged topic T-AAAA (Parser) into "Lexer"',
       '- made this session continue ledger session S-BBBB (Oct 22)',
       '- cleared topic T-BBBB (Lexer) from the ledger',
+      '- cleared item ws-c1 (Closed one) from the ledger',
     ])
   })
 

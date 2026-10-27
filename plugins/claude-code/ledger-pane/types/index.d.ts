@@ -263,6 +263,8 @@ declare module 'claude-code' {
       merging: TopicKey | null
       // The tier awaiting a y or x before it is cleared.
       clearing: ClearTarget | null
+      // The settled item awaiting a y or x before it is cleared.
+      clearingItem: ItemKey | null
       // The item whose detail is shown beneath its row.
       detail: Detail | null
       // Whether the shown session's opening prompt is unfolded in full.

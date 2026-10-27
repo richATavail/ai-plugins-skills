@@ -74,6 +74,7 @@ another Claude Code session.
 | `z` | topic | Archive, or unarchive |
 | `c` | an earlier session | Continue it: this session writes there from now on |
 | `k` | project, topic or session | Clear it from the ledger, after a `y` (beads in `bd` are untouched) |
+| `k` | settled item (closed bead, resolved or dropped decision) | Clear just that item from the ledger, after a `y` |
 | `s` | any | Unfold or fold what is settled |
 | `i` | project or all projects | Every outstanding item, or back to tiers |
 | `u` | any but the top | Up one tier |
