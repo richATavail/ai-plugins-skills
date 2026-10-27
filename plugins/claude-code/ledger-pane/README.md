@@ -56,8 +56,9 @@ topic (or Unsorted), with a breadcrumb such as
 Tab (shift+Tab back) or a click onto a row selects it, and the keys act on it;
 press it to drill into a tier or to expand an item's detail (a bead shows
 `bd show`; a decision its options, outcome and origin). The arrows scroll a
-pane longer than its window. Settled items, finished sessions, archived topics and quiet projects
-are folded into counts until you unfold them. `↩` marks an item recorded by
+pane longer than its window. Long titles wrap rather than being cut off. Settled
+items, finished sessions, archived topics and quiet projects are folded into
+counts until you unfold them. `↩` marks an item recorded by
 another Claude Code session.
 
 | Key | On | Does |
@@ -95,10 +96,11 @@ sqlite3 -header -column ~/.claude/ledger-pane/ledger.db "
   WHERE i.settled_at IS NULL"
 ```
 
-Settled items, and sessions left empty, are pruned after `retention_days`
-(default 90); open items and topics are never pruned. The ledger is a working
-list, not a record: a decision worth keeping is promoted to `bd`, and clearing
-a tier deletes only the ledger's rows.
+Settled items, and sessions and projects left empty, are pruned after
+`retention_days` (default 90); open items and topics are never pruned. The
+ledger is a working list, not a record: a decision worth keeping is promoted to
+`bd`, and clearing a tier or a settled item deletes the ledger's rows from the
+database; beads in `bd` are untouched.
 
 ## Install
 
