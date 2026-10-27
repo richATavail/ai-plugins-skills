@@ -229,7 +229,12 @@ only while the content fits; the engine decides this, not the plugin
 ### 5.2 What each tier shows
 
 Counts are of outstanding items: `2 ? · 3 ●` is two open decisions and
-three outstanding beads.
+three outstanding beads. A session's view shows its opening prompt
+(§6.1) under the counts as `▸ Opened with: I want to…`, folded to the
+start of its first line; Enter opens it in full, wrapped, and closes it
+again. Every row is drawn whole: one wider than the pane
+wraps onto the rows beneath it, and is still one row to Tab and Enter, so
+a long title or session name can be read where it is listed.
 
 | Tier | Rows | Folded |
 |---|---|---|
@@ -329,9 +334,13 @@ for:
 A session with no link in its project gets a new ledger session in no
 topic, linked to it, and the project is registered then. A spare that is
 never taken up is never used, so it leaves nothing in the ledger. The new ledger
-session is named from the start date (`Oct 25`) and, at the first
-`prompt.submit`, the opening words of the prompt
-(`Oct 25 · I want to update the plugins`), until the person renames it.
+session is named with the date it began (`Oct 25`), a label to tell
+sessions apart by, until the person renames it. Its name is not taken
+from the prompt: a cut prompt says little and loses the rest. Instead the
+first `prompt.submit` keeps the prompt whole as the session's opening
+prompt; a later prompt, or another Claude Code session continuing it,
+leaves it as it is. The topic is the title of a working set; the opening
+prompt is what started one of its sessions.
 
 ### 6.2 The topic question
 
@@ -491,7 +500,7 @@ refuses a database newer than itself.
 If `sqlite3` is missing or the database cannot be opened, capture does
 nothing and the pane says why.
 
-**Schema (v2).**
+**Schema (v3).**
 
 ```sql
 CREATE TABLE projects (
@@ -516,6 +525,7 @@ CREATE TABLE sessions (           -- ledger sessions
   name           TEXT NOT NULL,
   name_source    TEXT NOT NULL CHECK (name_source IN ('date', 'prompt', 'person')),
   topic_asked_at TEXT,            -- set once the topic question was answered or dismissed
+  first_prompt   TEXT,            -- the opening prompt, whole; null before one
   created_at     TEXT NOT NULL,
   updated_at     TEXT NOT NULL,
   PRIMARY KEY (project, id),
@@ -567,13 +577,22 @@ CREATE INDEX events_waiting ON events (session_id, delivered);
 `created`, `renamed`, `attached`, `merged`, `archived`, `unarchived`,
 `continued`, `cleared` for topics and ledger sessions.
 
-### 8.2 Migration from v1
+### 8.2 Migrations
 
-In one transaction, for each distinct (project, `session_id`) among the
-v1 items: a ledger session in no topic, named `Before topics · <date of
-its first item>`, marked asked, and a link from that Claude Code session
-to it; then `items` is rebuilt with `ledger_session` filled in. The IDs
-are drawn in TypeScript and passed in, as every other value is.
+From v1, in one transaction, for each distinct (project, `session_id`)
+among the v1 items: a ledger session in no topic, named `Before topics ·
+<date of its first item>`, marked asked, and a link from that Claude
+Code session to it; then `items` is rebuilt with `ledger_session` filled
+in. The IDs are drawn in TypeScript and passed in, as every other value
+is.
+
+From v2, in one transaction: `sessions` gains `first_prompt`, set to
+`''` on every existing session: its opening prompt is not on record, and
+must not be taken from the next prompt written into it, which only a
+`NULL` invites. The pane shows nothing for `''`. The opening prompts of
+the sessions already in the author's ledger were filled in once, by hand,
+from their Claude Code transcripts; the plugin does not read
+transcripts.
 
 ### 8.3 Drawing
 
@@ -629,8 +648,8 @@ ledger-pane/
   `close` output, an answered and a dismissed question, every answer to
   the topic question, the `record_decision` cycle with each `list`
   scope, and `tiers.ts` views at every tier, folded and not.
-- `store.ts` against a throwaway database: the schema, the v1 → v2
-  migration on a recorded v1 database, the quoting of hostile text
+- `store.ts` against a throwaway database: the schema, the v1 → v3
+  migration on a recorded v1 database, the v2 → v3 migration, the quoting of hostile text
   (quotes, newlines, `;`) in topic and session names, merge, clear at
   each tier, prune, and two writers at once.
 - A live session: answer the topic question with a new topic; create a
@@ -736,6 +755,9 @@ was written.
   39-row window, every arrow press was a scroll (`by` ±1) before and
   after `m`, while Tab moved the ring row by row; `$.ui.focus` onto the
   ring's own row answered `{}` and moved nothing. §5.1 follows from this.
+- **Rows wrap.** Tried in the terminal: a `Button` whose plain `label`
+  is wider than the pane wraps onto the rows beneath, and so does one
+  whose child is a `Text`; the docs say neither. §5.2 follows from this.
 - **Refreshing by `bd list`, not `bd show`.** Measured in this
   repository's own database with `bd` 1.3.1: `bd show --json` costs
   about 3.5 seconds a bead (1 bead 3.4 s, 3 beads 11.2 s, 15 beads
@@ -761,6 +783,7 @@ with the live-session check of §11 still to run.
 | Resolve, drop, reopen, promote, untrack from the pane | Supported | | |
 | Tell Claude of the person's pane changes | Supported | | |
 | Schema v2 and migration from v1 | Supported | ps-8be.2 | None: migrated the author's own database in use |
+| Schema v3: the opening prompt kept whole and shown folded | Supported-with-audit | ps-7ry | Live check: a new session's prompt kept and opened in the pane |
 | Ledger session per Claude Code session, auto-named | Supported-with-audit | ps-8be.3 | Live-session check (§11) |
 | Topic question at session start | Supported | ps-8be.4 | None: answered in a live session |
 | Drill-down pane across the four tiers, with folding | Supported-with-audit | ps-8be.5 | Live-session check (§11) |
@@ -813,3 +836,8 @@ with the live-session check of §11 still to run.
   or to a new one under a topic, by cut and paste on `m` (§6.7); `m` on a
   topic still merges when nothing is held. The focus ring's row is the
   selected row, so the keys act where the ring is (§5.1).
+- **2026-10-27.** Rows are drawn whole and wrap, rather than being cut
+  to the pane's width. A session's name is no longer cut from its first
+  prompt: it is the date, and the first prompt is kept whole (schema v3)
+  and shown in the session's view, folded until opened (§5.2, §6.1,
+  §8.2).

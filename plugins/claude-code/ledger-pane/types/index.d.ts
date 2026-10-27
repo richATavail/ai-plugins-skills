@@ -86,9 +86,9 @@ export type Topic = {
 export type TopicKey = { project: string; topic: string }
 
 /**
- * How a ledger session got its name: the date it began, that date and the
- * opening words of its first prompt, or the person's own words. Only a
- * `date` name is replaced by the first prompt's.
+ * How a ledger session got its name: the date it began; the plugin's own
+ * words for a session it made (one an item was moved into, named after the
+ * item, or one the first schema's sessions became); or the person's.
  */
 export type NameSource = 'date' | 'prompt' | 'person'
 
@@ -108,6 +108,11 @@ export type LedgerSession = {
   // When the topic question was answered or dismissed; null until then,
   // which is while the question is put.
   topicAskedAt: string | null
+  // The first prompt written into it, whole; null before one, and for a
+  // session made without one; '' for one from before prompts were kept,
+  // whose opening prompt is not on record and is never taken from a
+  // later one.
+  firstPrompt: string | null
   createdAt: string
   updatedAt: string
 }
@@ -260,6 +265,8 @@ declare module 'claude-code' {
       clearing: ClearTarget | null
       // The item whose detail is shown beneath its row.
       detail: Detail | null
+      // Whether the shown session's opening prompt is unfolded in full.
+      isPromptOpen: boolean
       // The item held to be moved, until m is pressed on where it goes or
       // the hold is cancelled; kept across navigation, which is how a
       // target is reached.

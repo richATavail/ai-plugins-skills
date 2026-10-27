@@ -47,7 +47,7 @@ import type {
 export type Runner = (sql: string) => Promise<string>
 
 /** The schema this module reads and writes, kept as the database's `user_version`. */
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 /**
  * Prepended to every script. `.timeout` makes a writer wait up to five
@@ -80,6 +80,7 @@ CREATE TABLE sessions (
   name TEXT NOT NULL,
   name_source TEXT NOT NULL CHECK (name_source IN ('date', 'prompt', 'person')),
   topic_asked_at TEXT,
+  first_prompt TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   PRIMARY KEY (project, id),
@@ -235,9 +236,9 @@ async function schemaVersion(run: Runner): Promise<number> {
 
 /**
  * Prepares the database: WAL mode, so readers never wait on a writer, then
- * the tables, when the file is new, or the migration from the first
- * schema. A database written by a newer schema is refused rather than read
- * as this one.
+ * the tables, when the file is new, or the migration from an older schema:
+ * the first had no tiers; the second kept no opening prompt. A database
+ * written by a newer schema is refused rather than read as this one.
  *
  * Two sessions starting at once may both find the file new or old. The
  * second to take the write lock fails on a table the first created, and
@@ -252,7 +253,14 @@ export async function open(run: Runner): Promise<void> {
   if (version === SCHEMA_VERSION) return
   try {
     if (version === 0) await run(`BEGIN IMMEDIATE;${SCHEMA}PRAGMA user_version = ${SCHEMA_VERSION};COMMIT;`)
-    else await migrateFromFirst(run)
+    else if (version === 1) await migrateFromFirst(run)
+    // Sessions from before have no opening prompt on record, and must not
+    // take the next prompt written into them as one: '' marks them so.
+    else await run(`BEGIN IMMEDIATE;
+ALTER TABLE sessions ADD COLUMN first_prompt TEXT;
+UPDATE sessions SET first_prompt = '';
+PRAGMA user_version = ${SCHEMA_VERSION};
+COMMIT;`)
   } catch (error) {
     if ((await schemaVersion(run)) !== SCHEMA_VERSION) throw error
   }
@@ -327,7 +335,7 @@ ORDER BY created_at DESC, id;`),
 ORDER BY name COLLATE NOCASE, id;`),
   ).map(toTopic)
   const sessions = rows(
-    await run(`SELECT project, id, topic, name, name_source, topic_asked_at, created_at, updated_at FROM sessions
+    await run(`SELECT project, id, topic, name, name_source, topic_asked_at, first_prompt, created_at, updated_at FROM sessions
 ORDER BY created_at DESC, id;`),
   ).map(toSession)
 
@@ -380,6 +388,7 @@ const toSession = (row: Record<string, unknown>): LedgerSession => ({
   name: String(row.name),
   nameSource: String(row.name_source) as NameSource,
   topicAskedAt: textOrNull(row.topic_asked_at),
+  firstPrompt: textOrNull(row.first_prompt),
   createdAt: String(row.created_at),
   updatedAt: String(row.updated_at),
 })
@@ -477,15 +486,15 @@ WHERE claude_session = json_extract(${v}, '$.claudeSession') AND project = json_
 }
 
 /**
- * Names a ledger session after its first prompt. Only a session still
- * named for its date is renamed: a later prompt, a second Claude Code
- * session continuing it, or the person's own name leaves it as it is.
+ * Keeps a ledger session's opening prompt, whole: only the first is kept,
+ * so a later prompt, or a second Claude Code session continuing it, leaves
+ * it as it is. The session's name is not taken from it; the pane shows the
+ * prompt itself, folded until opened.
  */
-export async function nameFromPrompt(run: Runner, key: SessionKey, name: string, now: string): Promise<void> {
-  const v = literal({ ...key, name, now })
-  await run(`UPDATE sessions SET name = json_extract(${v}, '$.name'), name_source = 'prompt',
-  updated_at = json_extract(${v}, '$.now')
-WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.session') AND name_source = 'date';`)
+export async function keepFirstPrompt(run: Runner, key: SessionKey, prompt: string, now: string): Promise<void> {
+  const v = literal({ ...key, prompt, now })
+  await run(`UPDATE sessions SET first_prompt = json_extract(${v}, '$.prompt'), updated_at = json_extract(${v}, '$.now')
+WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.session') AND first_prompt IS NULL;`)
 }
 
 /** Records that the topic question was put, so it is not put again for this ledger session. */

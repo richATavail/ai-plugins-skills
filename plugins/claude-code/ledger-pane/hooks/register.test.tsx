@@ -319,7 +319,7 @@ describe('telling Claude', () => {
 
   // An interactive session not yet in a topic is asked once, on its first
   // prompt, which also names its ledger session.
-  test('the first prompt carries the topic question and names the session', async ($, on) => {
+  test('the first prompt carries the topic question and is kept whole', async ($, on) => {
     const calls = world(on, unasked)
     on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
     await start($)
@@ -327,7 +327,8 @@ describe('telling Claude', () => {
     const entered = await $.prompt.submit({ text: 'Update the parser', wait: false, origin: { kind: 'composer' } })
     const context = 'drop' in entered ? [] : (entered.context ?? [])
     expect(context.some(text => text.includes('Which ledger topic should this session belong to?'))).toBe(true)
-    expect(calls.sql.find(sql => sql.includes("name_source = 'prompt'"))).toMatch(/Oct 25 · Update the parser/)
+    expect(calls.sql.find(sql => sql.includes('SET first_prompt'))).toMatch(/"prompt":"Update the parser"/)
+    expect(calls.sql.some(sql => sql.includes("name_source = 'prompt'"))).toBe(false)
     expect(calls.sql.some(sql => sql.includes('topic_asked_at = COALESCE'))).toBe(true)
   })
 })
@@ -487,6 +488,31 @@ describe('the pane', () => {
     expect(moved).toMatch(/"from":"S-0001"/)
     expect(moved).toMatch(/"to":"S-0002"/)
     expect((await ui.find({ key: row }))?.text).toMatch(/◂ this session/)
+    await ui.unmount()
+  })
+
+  // A session's opening prompt is shown folded to its start, and opened in
+  // full: nothing of it is cut away for good, and a long one does not fill
+  // the pane until asked for.
+  test('a session shows its opening prompt, folded until opened', async ($, on) => {
+    const prompt = `I want to add the ability to clear a bead from the ledger.\n\nAnd ${'more '.repeat(40)}Zebra`
+    const withPrompt = JSON.stringify(
+      JSON.parse(UNASKED).map((row: Record<string, unknown>) => ({ ...row, first_prompt: prompt })),
+    )
+    world(on, sql => (sql.includes('FROM sessions\nORDER BY') ? withPrompt : ''))
+    await start($)
+    const ui = await openPane($)
+    const row = JSON.stringify({ row: 'session', project: ROOT, session: 'S-0001' })
+    await ui.press({ key: row })
+    await ui.press({ key: row })
+
+    expect((await ui.find({ key: 'opened-with' }))?.text).toMatch(/^▸ Opened with: I want to add the ability/)
+    expect(await ui.find({ type: 'Text', text: /Zebra/ })).toBeUndefined()
+    await ui.press({ key: 'opened-with' })
+    expect((await ui.find({ key: 'opened-with' }))?.text).toBe('▾ Opened with:')
+    expect(await ui.find({ type: 'Text', text: /Zebra/ })).toBeDefined()
+    await ui.press({ key: 'opened-with' })
+    expect(await ui.find({ type: 'Text', text: /Zebra/ })).toBeUndefined()
     await ui.unmount()
   })
 

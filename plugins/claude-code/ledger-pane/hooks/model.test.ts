@@ -8,7 +8,7 @@ import {
   decisionList,
   noteText,
   promotionDescription,
-  promptName,
+  namedAfter,
   rowLabel,
   toolRequest,
   topicInstruction,
@@ -26,6 +26,7 @@ const session = (id: string, overrides: Partial<LedgerSession> = {}): LedgerSess
   name: `Session ${id}`,
   nameSource: 'prompt',
   topicAskedAt: null,
+  firstPrompt: null,
   createdAt: '2026-10-22T00:00:00Z',
   updatedAt: '2026-10-22T00:00:00Z',
   ...overrides,
@@ -68,12 +69,13 @@ const bead = (id: string, overrides: Partial<BeadItem> = {}): BeadItem => ({
 
 describe('row labels', () => {
   // The mark, the status and the carried-over sign are how a row is read
-  // at a glance; a long title must be cut, not wrap the row.
-  test('labels carry mark, status and origin, and are cut to width', () => {
-    expect(rowLabel(decision('D-AAAA'), false, 80)).toBe('? D-AAAA Decision D-AAAA')
-    expect(rowLabel(bead('ws-a1', { status: 'in_progress' }), true, 80)).toBe('● ws-a1 Bead ws-a1 [in_progress] ↩')
-    expect(rowLabel(decision('D-AAAA', { status: 'dropped' }), false, 80)).toBe('✗ D-AAAA Decision D-AAAA')
-    expect(rowLabel(decision('D-AAAA', { title: 'x'.repeat(100) }), false, 20)).toHaveLength(20)
+  // at a glance; a long title is kept whole, for the pane to wrap, since a
+  // cut one cannot be read anywhere.
+  test('labels carry mark, status and origin, and the whole title', () => {
+    expect(rowLabel(decision('D-AAAA'), false)).toBe('? D-AAAA Decision D-AAAA')
+    expect(rowLabel(bead('ws-a1', { status: 'in_progress' }), true)).toBe('● ws-a1 Bead ws-a1 [in_progress] ↩')
+    expect(rowLabel(decision('D-AAAA', { status: 'dropped' }), false)).toBe('✗ D-AAAA Decision D-AAAA')
+    expect(rowLabel(decision('D-AAAA', { title: 'x'.repeat(100) }), false)).toBe(`? D-AAAA ${'x'.repeat(100)}`)
   })
 
   // A tier row's counts read at a glance, and say nothing when nothing is
@@ -86,12 +88,13 @@ describe('row labels', () => {
 })
 
 describe('ledger session names', () => {
-  // A session is found again by its day and what it was about; a long or
-  // multi-line prompt must still make a one-line name.
-  test('the first prompt names the session on one line', () => {
-    expect(promptName('2026-10-25T12:00:00Z', 'I want to update\n  the plugin')).toBe('Oct 25 · I want to update the plugin')
-    expect(promptName('2026-10-25T12:00:00Z', 'x'.repeat(100))).toHaveLength('Oct 25 · '.length + 40)
-    expect(promptName('2026-10-25T12:00:00Z', '   ')).toBe('Oct 25')
+  // A session the plugin makes for an item is named after it, on one line;
+  // a name is a label, so a pasted page must still make one.
+  test('a session made for some text is named after it on one line', () => {
+    expect(namedAfter('2026-10-25T12:00:00Z', 'Which\n  store?')).toBe('Oct 25 · Which store?')
+    expect(namedAfter('2026-10-25T12:00:00Z', 'x'.repeat(100))).toBe(`Oct 25 · ${'x'.repeat(100)}`)
+    expect(namedAfter('2026-10-25T12:00:00Z', 'x'.repeat(500))).toHaveLength('Oct 25 · '.length + 120)
+    expect(namedAfter('2026-10-25T12:00:00Z', '   ')).toBe('Oct 25')
     expect(dayLabel('2026-01-02T12:00:00Z')).toBe('Jan 2')
   })
 })

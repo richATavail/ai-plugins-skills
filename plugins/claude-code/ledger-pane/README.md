@@ -30,7 +30,9 @@ through transcripts.
 - A **ledger session** is where a Claude Code session's items are written. It
   belongs to one topic, or to the project's **Unsorted** group. A resumed
   session keeps its ledger session; several Claude Code sessions can share
-  one (see `c` below).
+  one (see `c` below). It is named by the date it began (`e` renames it),
+  and keeps its opening prompt whole: open the session and press Enter on
+  `▸ Opened with:` to read it.
 
 On the first prompt of an interactive session not yet in a topic (in the
 desktop app, once you open it), Claude asks which

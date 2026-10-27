@@ -27,17 +27,21 @@ export const dayLabel = (iso: string): string => {
   return `${MONTHS[at.getMonth()] ?? '?'} ${at.getDate()}`
 }
 
-/** How many characters of the first prompt a ledger session's name keeps. */
-const PROMPT_NAME_LENGTH = 40
+/**
+ * How many characters of its text a name made by {@link namedAfter}
+ * keeps: a name is a label, and a pasted page must still make one rather
+ * than a document. The pane wraps a long name rather than cutting it.
+ */
+const NAME_LENGTH = 120
 
 /**
- * A ledger session's name from the day it began and its first prompt's
- * opening words, on one line: `Oct 25 · I want to update the plugins…`.
- * A prompt with no words leaves the day alone.
+ * A name for a ledger session the plugin makes for some text, the day it
+ * was made and the text on one line: `Oct 26 · Which store?` for the
+ * session an item is moved into. Text with no words leaves the day alone.
  */
-export const promptName = (startedAt: string, prompt: string): string => {
-  const words = prompt.replace(/\s+/g, ' ').trim()
-  return words === '' ? dayLabel(startedAt) : `${dayLabel(startedAt)} · ${clip(words, PROMPT_NAME_LENGTH)}`
+export const namedAfter = (madeAt: string, text: string): string => {
+  const words = text.replace(/\s+/g, ' ').trim()
+  return words === '' ? dayLabel(madeAt) : `${dayLabel(madeAt)} · ${clip(words, NAME_LENGTH)}`
 }
 
 /**
@@ -45,14 +49,15 @@ export const promptName = (startedAt: string, prompt: string): string => {
  * the bead's status when it is not plain `open`, and `↩` for an item
  * recorded by another Claude Code session. For example `? D-7KQ2 Which
  * store?` for an open decision, `● ws-a1 Fix the parser [in_progress] ↩`
- * for a bead.
+ * for a bead. Whole: the pane wraps a label wider than itself, so a long
+ * title can be read where it is listed.
  */
-export const rowLabel = (item: Item, isCarried: boolean, width: number): string => {
+export const rowLabel = (item: Item, isCarried: boolean): string => {
   const mark = item.kind === 'decision' ? decisionMark(item) : isOutstanding(item) ? '●' : '○'
   const status = item.kind === 'bead' && item.status !== 'open' ? ` [${item.status}]` : ''
   const carried = isCarried ? ' ↩' : ''
 
-  return clip(`${mark} ${item.id} ${item.title}${status}${carried}`, width)
+  return `${mark} ${item.id} ${item.title}${status}${carried}`
 }
 
 /** `?` waiting on the person, `✓` resolved, `✗` dropped. */

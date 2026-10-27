@@ -52,6 +52,7 @@ const session = (id: string, topic: string | null, overrides: Partial<LedgerSess
   name: `name ${id}`,
   nameSource: 'prompt',
   topicAskedAt: AT,
+  firstPrompt: null,
   createdAt: AT,
   updatedAt: AT,
   ...overrides,

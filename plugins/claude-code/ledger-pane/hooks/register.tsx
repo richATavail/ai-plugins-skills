@@ -36,6 +36,7 @@ import { askedQuestions, topicAnswer } from './capture'
 import {
   PROMPT_SECTION,
   TOOL_SCHEMA,
+  clip,
   dayLabel,
   decisionDetail,
   decisionList,
@@ -44,7 +45,7 @@ import {
   noteText,
   projectName,
   promotionDescription,
-  promptName,
+  namedAfter,
   rowLabel,
   topicInstruction,
   toolRequest,
@@ -101,6 +102,7 @@ const mergingAtom = atom({ plugin: 'ledger-pane', key: 'merging' } as const, nul
 const clearingAtom = atom({ plugin: 'ledger-pane', key: 'clearing' } as const, null)
 const detailAtom = atom({ plugin: 'ledger-pane', key: 'detail' } as const, null)
 const movingAtom = atom({ plugin: 'ledger-pane', key: 'moving' } as const, null)
+const promptOpenAtom = atom({ plugin: 'ledger-pane', key: 'isPromptOpen' } as const, false)
 
 // The tracker beads come from; the only place the hooks name it.
 const TRACKER = BEADS
@@ -459,7 +461,8 @@ async function serveTool(
  * The context for the person's next prompt: their pane changes since the
  * last one, and, for an interactive session whose ledger session has no
  * topic and has not been asked, the instruction to put the topic question,
- * sent once. The first prompt also names the ledger session.
+ * sent once. The first prompt is also kept, whole, as the ledger
+ * session's opening prompt.
  */
 async function promptContext($: EngineInterface, prompt: string): Promise<string[]> {
   const current = await ensureCurrent($)
@@ -471,7 +474,7 @@ async function promptContext($: EngineInterface, prompt: string): Promise<string
   const own = async () => (await read($, sessionsAtom)).find(one => one.project === current.project && one.id === current.session)
   // A session linked since the last read (after a `/clear`) is read in first.
   const session = (await own()) ?? (await reload($), await own())
-  if (session?.nameSource === 'date') await store.nameFromPrompt(run, current, promptName(session.createdAt, prompt), now())
+  if (session !== undefined && session.firstPrompt === null) await store.keepFirstPrompt(run, current, prompt, now())
   if (isInteractive && session !== undefined && session.topic === null && session.topicAskedAt === null) {
     const ledger = await ledgerOf($)
     context.push(topicInstruction(recentTopics(ledger, current.project).map(topic => topic.name)))
@@ -502,6 +505,7 @@ async function navigate($: EngineInterface, path: TierPath): Promise<void> {
   await update($, pathAtom, () => path)
   await update($, selectedAtom, () => null)
   await update($, detailAtom, () => null)
+  await update($, promptOpenAtom, () => false)
   await closePrompts($)
 }
 
@@ -818,7 +822,7 @@ async function moveHeld($: EngineInterface, held: ItemKey, target: MoveTarget): 
       const item = (await read($, itemsAtom)).find(one => one.project === held.project && one.id === held.id)
       if (item !== undefined) {
         const at = now()
-        await store.moveItemToNewSession(run, held, target.topic, promptName(at, item.title), sessionId, at)
+        await store.moveItemToNewSession(run, held, target.topic, namedAfter(at, item.title), sessionId, at)
       }
     }
   } catch (error) {
@@ -1072,6 +1076,7 @@ export const register: Register = (on, options) => {
     const clearing = await read($, clearingAtom)
     const detail = await read($, detailAtom)
     const moving = await read($, movingAtom)
+    const isPromptOpen = await read($, promptOpenAtom)
     const path = (await read($, pathAtom)) ?? homePath(ledger, current)
     const width = Math.max(10, e.props.bodyColumns - BUTTON_CHROME)
     const canFlatten = path.tier === 'all' || path.tier === 'project'
@@ -1087,6 +1092,12 @@ export const register: Register = (on, options) => {
           ? ledger.items.filter(item => item.project === path.project)
           : lines.flatMap(line => (line.line === 'item' ? [line.item] : []))
     const counts = countsOf(shownItems)
+    // A session's opening prompt, folded to the start of its first line
+    // until opened: whole, it can run to pages.
+    const opening =
+      path.tier === 'session'
+        ? ledger.sessions.find(one => one.project === path.project && one.id === path.session)?.firstPrompt || null
+        : null
     const header = (
       <Box flexDirection="column">
         <Text bold>Ledger · {breadcrumb(ledger, path)}</Text>
@@ -1094,6 +1105,22 @@ export const register: Register = (on, options) => {
           {counts.decisions} open decision{counts.decisions === 1 ? '' : 's'} · {counts.beads} bead
           {counts.beads === 1 ? '' : 's'}
         </Text>
+        {opening !== null && (
+          <Button
+            plain
+            key="opened-with"
+            label={isPromptOpen ? '▾ Opened with:' : `▸ Opened with: ${clip(opening.replace(/\s+/g, ' ').trim(), width - 16)}`}
+            onPress={() => update($, promptOpenAtom, isOn => !isOn)}
+          />
+        )}
+        {opening !== null &&
+          isPromptOpen &&
+          wrapDetail(opening, width - 2).map((part, at) => (
+            <Text key={`p${at}`} dimColor>
+              {'  '}
+              {part}
+            </Text>
+          ))}
       </Box>
     )
 
@@ -1237,7 +1264,7 @@ export const register: Register = (on, options) => {
             <Button
               plain
               key={JSON.stringify(line.key)}
-              label={`${mark(line.key)}${line.label}${counted}`.slice(0, width)}
+              label={`${mark(line.key)}${line.label}${counted}`}
               onPress={() => press($, line.key)}
             />
           )
@@ -1248,7 +1275,7 @@ export const register: Register = (on, options) => {
             <Button
               plain
               key={JSON.stringify(key)}
-              label={`${mark(key)}${indent}${rowLabel(line.item, isCarriedOver(line.item, sessionId), width - 1 - indent.length)}`}
+              label={`${mark(key)}${indent}${rowLabel(line.item, isCarriedOver(line.item, sessionId))}`}
               onPress={() => press($, key)}
             />
           )

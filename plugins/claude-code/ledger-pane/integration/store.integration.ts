@@ -30,7 +30,7 @@ import {
   mergeTopic,
   moveItem,
   moveItemToNewSession,
-  nameFromPrompt,
+  keepFirstPrompt,
   open,
   openDecision,
   prune,
@@ -162,6 +162,26 @@ test('the first schema migrates, one ledger session per Claude Code session', as
   assert.equal((await load(run)).sessions.length, 2)
 })
 
+// The second schema had no opening prompt: it gains the column, empty,
+// and keeps every session, link and item; two sessions racing to migrate
+// both succeed.
+test('the second schema migrates, keeping every session', async () => {
+  const run = await ready()
+  const session = await link(run, 's1')
+  await openDecision(run, decision(session), 'agent', NOW)
+  await run('ALTER TABLE sessions DROP COLUMN first_prompt; PRAGMA user_version = 2;')
+  await Promise.all([open(run), open(run)])
+  assert.equal(rows(await run('PRAGMA user_version;'))[0]?.user_version, SCHEMA_VERSION)
+  const ledger = await load(run)
+  assert.equal(ledger.sessions.length, 1)
+  // Not on record, and not to be taken from the next prompt written in.
+  assert.equal(ledger.sessions[0]?.firstPrompt, '')
+  await keepFirstPrompt(run, { project: ROOT, session }, 'a later prompt', LATER)
+  assert.equal((await load(run)).sessions[0]?.firstPrompt, '')
+  assert.equal(ledger.items.length, 1)
+  assert.equal(await link(run, 's1'), session)
+})
+
 // Two sessions starting at once may both find the old schema; the second
 // to migrate must succeed without migrating twice.
 test('two opens racing over the first schema both succeed', async () => {
@@ -182,15 +202,19 @@ test('linking is stable per Claude Code session', async () => {
   assert.equal((await load(run)).sessions.length, 2)
 })
 
-// The first prompt names a session once; a later prompt, or a name the
-// person gave, is never overwritten by one.
-test('a ledger session is named by its first prompt only', async () => {
+// The opening prompt is kept whole, once: a later prompt never replaces
+// it, and it never renames the session, whose name stays the date until
+// the person gives one.
+test('a ledger session keeps its first prompt, whole, and its own name', async () => {
   const run = await ready()
   const session = await link(run)
   const key = { project: ROOT, session }
-  await nameFromPrompt(run, key, 'Oct 22 · first', NOW)
-  await nameFromPrompt(run, key, 'Oct 22 · second', NOW)
-  assert.equal((await load(run)).sessions[0]?.name, 'Oct 22 · first')
+  const long = `first line\n\n${'a long prompt '.repeat(100)}`
+  await keepFirstPrompt(run, key, long, NOW)
+  await keepFirstPrompt(run, key, 'second', NOW)
+  const [kept] = (await load(run)).sessions
+  assert.equal(kept?.firstPrompt, long)
+  assert.equal(kept?.name, 'Oct 22')
   await renameSession(run, key, 'Mine', 's1', NOW)
   await markTopicAsked(run, key, LATER)
   const [named] = (await load(run)).sessions
