@@ -36,19 +36,40 @@ an egress proxy is the backstop.
 
 ## Which addresses
 
-Git's `user.email`, for the working directory and globally, plus every
-address in the `extra_emails` option, which every settings layer (user,
-project, local, `--settings`, policy) may add to and none may remove:
+Git's `user.email`, for the working directory and globally, is always
+guarded. To guard more addresses, list them in the plugin's
+`extra_emails` option, separated by commas.
+
+### Setting them from Claude Code
+
+Run `/plugin`, open email-guard from the installed plugins, and edit its
+options. Claude Code saves what you enter in your user settings,
+`~/.claude/settings.json`:
 
 ```json
 "pluginConfigs": {
-  "email-guard": { "options": { "extra_emails": "a@example.org, b@example.net" } }
+  "email-guard@plugins-skills": {
+    "options": { "extra_emails": "a@example.org, b@example.net" }
+  }
 }
 ```
 
-Claude Code keys a plugin's options by how it is loaded: `email-guard` from
-a plugin folder, `email-guard@<marketplace>` when installed from a
-marketplace. Addresses under either key are guarded.
+The change takes effect at the next session start or after
+`/reload-plugins`.
+
+### Setting them by hand
+
+You can also write the same block into any settings layer: user
+(`~/.claude/settings.json`), project (`.claude/settings.json`), local
+(`.claude/settings.local.json`), a `--settings` file, or managed policy.
+The guarded set is the union of every layer, so a layer can add
+addresses but can't remove any that another layer names.
+
+Claude Code keys a plugin's options by how it is loaded:
+`email-guard@<marketplace>` when installed from a marketplace (as
+above, from this repository's `plugins-skills` marketplace), and
+`email-guard` when loaded from a plugin folder. Addresses under either
+key are guarded.
 
 ## Allowing one request
 
