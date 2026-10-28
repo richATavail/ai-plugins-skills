@@ -759,11 +759,25 @@ async function submitName($: EngineInterface, naming: Naming, text: string): Pro
   await reload($)
 }
 
-/** t: opens the topic picker for the selected ledger session, else this session's own. */
+/**
+ * The ledger session t files: the selected session row, else the session
+ * whose items are shown; null elsewhere, so t never reaches a session the
+ * person is not looking at.
+ */
+const topicTarget = (selected: RowKey | null, path: TierPath): SessionKey | null =>
+  selected?.row === 'session'
+    ? { project: selected.project, session: selected.session }
+    : path.tier === 'session'
+      ? { project: path.project, session: path.session }
+      : null
+
+/** t: opens the topic picker for the session {@link topicTarget} names. */
 async function askTopic($: EngineInterface): Promise<void> {
-  const selected = await read($, selectedAtom)
-  const target = selected?.row === 'session' ? { project: selected.project, session: selected.session } : await read($, currentAtom)
-  if (target === null) return
+  const target = topicTarget(await read($, selectedAtom), await shownPath($))
+  if (target === null) {
+    $.ui.toast('Select a session to add it to a topic.')
+    return
+  }
   await closePrompts($)
   await update($, pickingAtom, () => target)
 }
@@ -1152,6 +1166,10 @@ export const register: Register = (on, options) => {
 
     const topicRow = selected?.row === 'topic' && selected.topic !== null
     const sessionRow = selected?.row === 'session'
+    const sessionOf = (key: SessionKey | null) =>
+      key === null ? undefined : ledger.sessions.find(session => session.project === key.project && session.id === key.session)
+    const filed = sessionOf(topicTarget(selected, path))
+    const pickedTopic = sessionOf(picking)?.topic ?? null
     const heldItem = moving === null ? undefined : ledger.items.find(item => item.project === moving.project && item.id === moving.id)
     const target = moving === null || heldItem === undefined ? null : moveTarget(ledger, moving, selected, path)
     const keys = (
@@ -1168,8 +1186,10 @@ export const register: Register = (on, options) => {
         {chosenItem?.kind === 'decision' && chosenItem.promotedTo === null && (
           <Button plain hotkey="p" label="promote" onPress={() => askPromotion($)} />
         )}
-        {path.tier !== 'all' && Input !== undefined && <Button plain hotkey="n" label="new topic" onPress={() => askNewTopic($)} />}
-        {current !== null && <Button plain hotkey="t" label={sessionRow ? 'file session' : 'file this session'} onPress={() => askTopic($)} />}
+        {path.tier === 'project' && Input !== undefined && <Button plain hotkey="n" label="new topic" onPress={() => askNewTopic($)} />}
+        {filed !== undefined && (
+          <Button plain hotkey="t" label={filed.topic === null ? 'add to topic' : 'move to topic'} onPress={() => askTopic($)} />
+        )}
         {(topicRow || sessionRow) && Input !== undefined && <Button plain hotkey="e" label="rename" onPress={() => askRename($)} />}
         {heldItem === undefined && chosenItem !== undefined && <Button plain hotkey="m" label="move" onPress={() => holdItem($)} />}
         {heldItem === undefined && topicRow && <Button plain hotkey="m" label="merge" onPress={() => askMerge($)} />}
@@ -1248,11 +1268,13 @@ export const register: Register = (on, options) => {
         )}
         {picking !== null && (
           <Box flexDirection="column">
-            <Text bold>File {picking.session} under:</Text>
-            {pickable(picking.project, null).map((topic, index) => (
+            <Text bold>{pickedTopic === null ? `Add ${picking.session} to a topic:` : `Move ${picking.session} to:`}</Text>
+            {pickable(picking.project, pickedTopic).map((topic, index) => (
               <Button plain key={`pick-${topic.id}`} hotkey={String(index + 1)} label={topic.name} onPress={() => pickTopic($, picking, topic.id)} />
             ))}
-            <Button plain key="pick-unsorted" hotkey="0" label="Unsorted" onPress={() => pickTopic($, picking, null)} />
+            {pickedTopic !== null && (
+              <Button plain key="pick-unsorted" hotkey="0" label="Unsorted" onPress={() => pickTopic($, picking, null)} />
+            )}
             {Input !== undefined && (
               <Input key="pick-new" label="New topic" placeholder="a new topic's name" submitLabel="file" onSubmit={(value: string) => pickNewTopic($, picking, value)} />
             )}

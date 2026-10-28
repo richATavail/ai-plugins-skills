@@ -279,8 +279,8 @@ again, or selecting another row, collapses it.
 | `d` | bead | Stop tracking it (the bead itself is untouched) |
 | `o` | settled decision | Reopen |
 | `p` | decision | Promote: `bd create --type=decision` with the title, options and resolution, after a `y` to confirm; the decision then links to the new bead's ID |
-| `n` | project, topic or Unsorted tier | New topic, named in the pane |
-| `t` | ledger session | Attach to, or move to, a topic: pick one, type a new name, or choose Unsorted |
+| `n` | project tier | New topic, named in the pane |
+| `t` | ledger session row, or the session tier's own | `add to topic` for an Unsorted session, `move to topic` for one in a topic: pick a topic (not its own), type a new name, or, from a topic, Unsorted |
 | `c` | an earlier ledger session | Continue it: this Claude Code session writes there from now on (§6.3) |
 | `e` | topic or ledger session | Rename |
 | `m` | item | Hold it to move (§6.7); `x` lets it go |
@@ -857,3 +857,9 @@ with the live-session check of §11 still to run.
   get it back. The `s` key reads `show done` / `hide done`, a hidden
   count of settled items says "done items", and the opening prompt is
   collapsed and expanded rather than folded (§5.2, §5.4).
+- **2026-10-28.** The keys follow the tier. `n` is shown only where
+  topics are listed, the project tier, since topics do not nest. `t`
+  acts only on a session row or the session shown, never on this
+  session from elsewhere, and says what it does: `add to topic` for an
+  Unsorted session, `move to topic` for one in a topic, whose picker
+  leaves out that topic and offers Unsorted (§5.4).

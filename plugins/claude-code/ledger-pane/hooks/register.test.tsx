@@ -441,10 +441,11 @@ describe('the pane', () => {
     await ui.unmount()
   })
 
-  // Filing a session is the person's act: t opens a picker of the
-  // project's active topics, and picking one files the session there and
-  // waits as a note for Claude.
-  test('t files this session under a picked topic', async ($, on) => {
+  // Filing a session is the person's act: t on a session row opens a
+  // picker of the project's active topics, and picking one files the
+  // session there and waits as a note for Claude. An Unsorted session is
+  // not offered Unsorted.
+  test('t adds a selected Unsorted session to a picked topic', async ($, on) => {
     const topics =
       '[{"project":"/work/repo","id":"T-0001","name":"Parser","archived_at":null,' +
       '"created_at":"2026-10-25T12:00:00.000Z","updated_at":"2026-10-25T12:00:00.000Z"}]'
@@ -452,12 +453,54 @@ describe('the pane', () => {
     await start($)
 
     const ui = await openPane($)
-    await ui.press({ key: 'file this session' })
+    expect(await ui.find({ key: 'add to topic' })).toBeUndefined()
+    await ui.press({ key: JSON.stringify({ row: 'session', project: ROOT, session: 'S-0001' }) })
+    await ui.press({ key: 'add to topic' })
+    expect(await ui.find({ type: 'Text', text: 'Add S-0001 to a topic:' })).toBeDefined()
+    expect(await ui.find({ key: 'pick-unsorted' })).toBeUndefined()
     await ui.press({ key: 'pick-T-0001' })
     const attached = calls.sql.find(sql => sql.includes('UPDATE sessions SET topic = '))
     expect(attached).toMatch(/"session":"S-0001"/)
     expect(attached).toMatch(/"topic":"T-0001"/)
     expect(attached).toMatch(/'attached'/)
+    await ui.unmount()
+  })
+
+  // A session already in a topic is moved: the picker leaves out the
+  // topic it is in and offers Unsorted.
+  test('t moves a session in a topic to another, or to Unsorted', async ($, on) => {
+    const topics =
+      '[{"project":"/work/repo","id":"T-0001","name":"Parser","archived_at":null,' +
+      '"created_at":"2026-10-25T12:00:00.000Z","updated_at":"2026-10-25T12:00:00.000Z"},' +
+      '{"project":"/work/repo","id":"T-0002","name":"Lexer","archived_at":null,' +
+      '"created_at":"2026-10-25T12:00:00.000Z","updated_at":"2026-10-25T12:00:00.000Z"}]'
+    const filed = UNASKED.replace('"topic":null', '"topic":"T-0001"').replace('"topic_asked_at":null', '"topic_asked_at":"2026-10-25T12:00:00.000Z"')
+    world(on, sql => (sql.includes('FROM topics\nORDER BY') ? topics : sql.includes('FROM sessions\nORDER BY') ? filed : ''))
+    await start($)
+
+    const ui = await openPane($)
+    await ui.press({ key: JSON.stringify({ row: 'session', project: ROOT, session: 'S-0001' }) })
+    await ui.press({ key: 'move to topic' })
+    expect(await ui.find({ type: 'Text', text: 'Move S-0001 to:' })).toBeDefined()
+    expect(await ui.find({ key: 'pick-T-0001' })).toBeUndefined()
+    expect(await ui.find({ key: 'pick-T-0002' })).toBeDefined()
+    expect(await ui.find({ key: 'pick-unsorted' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  // The keys follow the tier: topics are made in a project, and sessions
+  // are filed where they are listed or shown.
+  test('n shows only in a project, t only on a session', async ($, on) => {
+    world(on, unasked)
+    await start($)
+
+    const ui = await openPane($)
+    expect(await ui.find({ key: 'new topic' })).toBeUndefined()
+    await ui.press({ key: 'up' })
+    expect(await ui.find({ key: 'new topic' })).toBeDefined()
+    expect(await ui.find({ key: 'add to topic' })).toBeUndefined()
+    await ui.press({ key: 'up' })
+    expect(await ui.find({ key: 'new topic' })).toBeUndefined()
     await ui.unmount()
   })
 

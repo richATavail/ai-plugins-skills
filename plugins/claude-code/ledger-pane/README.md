@@ -67,8 +67,8 @@ another Claude Code session.
 | `d` | open decision / bead | Drop it / stop tracking it (the bead itself is untouched) |
 | `o` | settled decision | Reopen |
 | `p` | decision | Promote to a `bd` decision bead, after a `y` to confirm |
-| `n` | project or topic | New topic |
-| `t` | session (or this one) | File it under a topic, a new topic, or Unsorted |
+| `n` | project (its topics listed) | New topic |
+| `t` | session row, or the session shown | `add to topic` for an Unsorted session; `move to topic` for one in a topic, to another or back to Unsorted. Typing a name makes a new topic |
 | `e` | topic or session | Rename |
 | `m` | item | Hold it to move; then `m` on a session (or an item in one) moves it there, on a topic or Unsorted into a new session there; `x` lets it go |
 | `m` | topic, nothing held | Merge into another topic |
