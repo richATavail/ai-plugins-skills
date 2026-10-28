@@ -99,7 +99,7 @@ const itemLines = (items: readonly Item[], isShowingSettled: boolean): ViewLine[
   const settled = ordered(items.filter(item => !isOutstanding(item)))
   const lines: ViewLine[] = outstanding.map(item => ({ line: 'item', item }))
   if (isShowingSettled) lines.push(...settled.map((item): ViewLine => ({ line: 'item', item })))
-  else if (settled.length > 0) lines.push({ line: 'fold', text: `${several(settled.length, 'settled item')}; s shows them` })
+  else if (settled.length > 0) lines.push({ line: 'fold', text: `${several(settled.length, 'done item')}; s shows them` })
 
   return lines
 }

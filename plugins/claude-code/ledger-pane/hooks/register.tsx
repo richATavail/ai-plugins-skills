@@ -1118,7 +1118,7 @@ export const register: Register = (on, options) => {
           ? ledger.items.filter(item => item.project === path.project)
           : lines.flatMap(line => (line.line === 'item' ? [line.item] : []))
     const counts = countsOf(shownItems)
-    // A session's opening prompt, folded to the start of its first line
+    // A session's opening prompt, collapsed to the start of its first line
     // until opened: whole, it can run to pages.
     const opening =
       path.tier === 'session'
@@ -1189,7 +1189,7 @@ export const register: Register = (on, options) => {
         {(selected?.row === 'project' || topicRow || sessionRow || (chosenItem !== undefined && !isOutstanding(chosenItem))) && (
           <Button plain hotkey="k" label="clear" onPress={() => askClear($)} />
         )}
-        <Button plain hotkey="s" label={isShowingSettled ? 'fold' : 'unfold'} onPress={() => update($, settledAtom, isOn => !isOn)} />
+        <Button plain hotkey="s" label={isShowingSettled ? 'hide done' : 'show done'} onPress={() => update($, settledAtom, isOn => !isOn)} />
         {canFlatten && <Button plain hotkey="i" label={isFlat ? 'tiers' : 'items'} onPress={() => update($, flatAtom, isOn => !isOn)} />}
         {path.tier !== 'all' && <Button plain hotkey="u" label="up" onPress={() => goUp($)} />}
       </Box>

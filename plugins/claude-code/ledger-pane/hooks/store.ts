@@ -489,7 +489,7 @@ WHERE claude_session = json_extract(${v}, '$.claudeSession') AND project = json_
  * Keeps a ledger session's opening prompt, whole: only the first is kept,
  * so a later prompt, or a second Claude Code session continuing it, leaves
  * it as it is. The session's name is not taken from it; the pane shows the
- * prompt itself, folded until opened.
+ * prompt itself, collapsed until expanded.
  */
 export async function keepFirstPrompt(run: Runner, key: SessionKey, prompt: string, now: string): Promise<void> {
   const v = literal({ ...key, prompt, now })

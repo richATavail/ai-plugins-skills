@@ -57,8 +57,8 @@ Tab (shift+Tab back) or a click onto a row selects it, and the keys act on it;
 press it to drill into a tier or to expand an item's detail (a bead shows
 `bd show`; a decision its options, outcome and origin). The arrows scroll a
 pane longer than its window. Long titles wrap rather than being cut off. Settled
-items, finished sessions, archived topics and quiet projects are folded into
-counts until you unfold them. `↩` marks an item recorded by
+items, finished sessions, archived topics and quiet projects are hidden behind a
+count until `s` shows what is done. `↩` marks an item recorded by
 another Claude Code session.
 
 | Key | On | Does |
@@ -76,7 +76,7 @@ another Claude Code session.
 | `c` | an earlier session | Continue it: this session writes there from now on |
 | `k` | project, topic or session | Clear it from the ledger, after a `y` (beads in `bd` are untouched) |
 | `k` | settled item (closed bead, resolved or dropped decision) | Clear just that item from the ledger, after a `y` |
-| `s` | any | Unfold or fold what is settled |
+| `s` | any | Show done / hide done: settled items, finished sessions, archived topics, quiet projects |
 | `i` | project or all projects | Every outstanding item, or back to tiers |
 | `u` | any but the top | Up one tier |
 

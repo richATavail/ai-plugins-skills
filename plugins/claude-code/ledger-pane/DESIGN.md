@@ -109,7 +109,7 @@ that raised it.
 An item is **outstanding** while it is an open decision or a bead not
 `closed` or `gone`; otherwise it is **settled**. A ledger session is
 **finished** when it has items and none is outstanding; a finished
-session folds out of its topic's view (§5.2) but keeps its rows until it
+session is hidden from its topic's view (§5.2) but keeps its rows until it
 is cleared or pruned.
 
 A bead's title and status are refreshed from `bd list --json --all
@@ -230,13 +230,13 @@ only while the content fits; the engine decides this, not the plugin
 
 Counts are of outstanding items: `2 ? · 3 ●` is two open decisions and
 three outstanding beads. A session's view shows its opening prompt
-(§6.1) under the counts as `▸ Opened with: I want to…`, folded to the
-start of its first line; Enter opens it in full, wrapped, and closes it
-again. Every row is drawn whole: one wider than the pane
+(§6.1) under the counts as `▸ Opened with: I want to…`, collapsed to the
+start of its first line; Enter expands it in full, wrapped, and collapses
+it again. Every row is drawn whole: one wider than the pane
 wraps onto the rows beneath it, and is still one row to Tab and Enter, so
 a long title or session name can be read where it is listed.
 
-| Tier | Rows | Folded |
+| Tier | Rows | Hidden until `s` shows done |
 |---|---|---|
 | All projects | One row per project, with counts | Projects with nothing outstanding, into a count |
 | Project | One row per active topic, with counts, then an `Unsorted` row | Archived topics, into a count; `s` shows them |
@@ -290,7 +290,7 @@ again, or selecting another row, collapses it.
 | `z` | topic | Archive, or unarchive an archived one |
 | `k` | project, topic or ledger session row | Clear it (§6.5), after a confirmation showing what goes |
 | `k` | settled item | Clear it alone (§6.5), after a confirmation |
-| `s` | any | Show or hide what is folded: settled items, finished sessions, archived topics, quiet projects |
+| `s` | any | `show done` / `hide done`: settled items, finished sessions, archived topics, quiet projects |
 | `i` | project or all projects | Flatten to items, or back to tiers |
 | `u` | any but the top | Up one tier |
 
@@ -395,7 +395,7 @@ All by the person, from the pane (§5.4):
   to Unsorted. Its items go with it.
 - **Merge**: every ledger session of the source topic moves to the
   target, and the source topic is deleted.
-- **Archive**: the topic folds out of the project view and is not offered
+- **Archive**: the topic is hidden from the project view and is not offered
   in the topic question; its sessions and items are unchanged. A session
   cannot be attached to an archived topic until it is unarchived.
 
@@ -641,7 +641,7 @@ ledger-pane/
   hooks/store.ts          the only module that touches SQLite
   hooks/capture.ts        the question dialog's answers, the topic question's answer
   hooks/beads.ts          the Tracker for bd: commands, output, refresh, detail
-  hooks/tiers.ts          pure: the tier views, counts, folding, breadcrumb
+  hooks/tiers.ts          pure: the tier views, counts, what is hidden, breadcrumb
   hooks/model.ts          pure: row labels, the texts Claude is given, tool input checking
   hooks/*.test.ts(x)      the plugin's own tests, sqlite3 and bd stood in for
   integration/            store.ts against a real sqlite3, under node --test
@@ -655,7 +655,7 @@ ledger-pane/
 - `claude plugin test` over recorded inputs: `bd create` / `update` /
   `close` output, an answered and a dismissed question, every answer to
   the topic question, the `record_decision` cycle with each `list`
-  scope, and `tiers.ts` views at every tier, folded and not.
+  scope, and `tiers.ts` views at every tier, done hidden and shown.
 - `store.ts` against a throwaway database: the schema, the v1 → v3
   migration on a recorded v1 database, the v2 → v3 migration, the quoting of hostile text
   (quotes, newlines, `;`) in topic and session names, merge, clear at
@@ -792,10 +792,10 @@ with the live-session check of §11 still to run.
 | Tell Claude of the person's pane changes | Supported | | |
 | Schema v2 and migration from v1 | Supported | ps-8be.2 | None: migrated the author's own database in use |
 | Clear one settled item | Supported | ps-7ui | None: a closed bead and a resolved decision cleared live |
-| Schema v3: the opening prompt kept whole and shown folded | Supported-with-audit | ps-7ry | Live check: a new session's prompt kept and opened in the pane |
+| Schema v3: the opening prompt kept whole and shown collapsed | Supported-with-audit | ps-7ry | Live check: a new session's prompt kept and opened in the pane |
 | Ledger session per Claude Code session, auto-named | Supported-with-audit | ps-8be.3 | Live-session check (§11) |
 | Topic question at session start | Supported | ps-8be.4 | None: answered in a live session |
-| Drill-down pane across the four tiers, with folding | Supported-with-audit | ps-8be.5 | Live-session check (§11) |
+| Drill-down pane across the four tiers, hiding what is done | Supported-with-audit | ps-8be.5 | Live-session check (§11) |
 | `record_decision` `list` scopes | Supported-with-audit | ps-8be.7 | Live-session check (§11) |
 | Create, rename, attach and move topics from the pane | Supported-with-audit | ps-8be.6, ps-s1e.1 | Live-session check (§11) of rename and move; create and attach were done live |
 | Merge and archive topics | Supported-with-audit | ps-s1e.1 | Live-session check (§11) |
@@ -853,3 +853,7 @@ with the live-session check of §11 still to run.
 - **2026-10-27, later.** One settled item can be cleared on its own with
   `k`, after a confirmation; an outstanding one is still let go by `d`
   (§6.5).
+- **2026-10-27, last.** "Fold" said neither what was hidden nor how to
+  get it back. The `s` key reads `show done` / `hide done`, a hidden
+  count of settled items says "done items", and the opening prompt is
+  collapsed and expanded rather than folded (§5.2, §5.4).

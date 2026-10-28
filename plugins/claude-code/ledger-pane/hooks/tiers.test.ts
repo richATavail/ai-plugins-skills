@@ -144,7 +144,7 @@ describe('what each tier shows', () => {
       '> S-1 name S-1 [1 ? · 1 ●]',
       '- D-1',
       '- ws-1',
-      '~ 1 settled item; s shows them',
+      '~ 1 done item; s shows them',
       '~ 1 finished session; s shows them',
     ])
     expect(shape(tierView(LEDGER, { tier: 'topic', project: HERE, topic: 'T-1' }, { ...FOLDED, isShowingSettled: true }))).toEqual([
@@ -172,7 +172,7 @@ describe('what each tier shows', () => {
     expect(shape(tierView(LEDGER, { tier: 'session', project: HERE, session: 'S-1' }, FOLDED))).toEqual([
       '- D-1',
       '- ws-1',
-      '~ 1 settled item; s shows them',
+      '~ 1 done item; s shows them',
     ])
   })
 

@@ -491,10 +491,10 @@ describe('the pane', () => {
     await ui.unmount()
   })
 
-  // A session's opening prompt is shown folded to its start, and opened in
+  // A session's opening prompt is shown collapsed to its start, and opened in
   // full: nothing of it is cut away for good, and a long one does not fill
   // the pane until asked for.
-  test('a session shows its opening prompt, folded until opened', async ($, on) => {
+  test('a session shows its opening prompt, collapsed until expanded', async ($, on) => {
     const prompt = `I want to add the ability to clear a bead from the ledger.\n\nAnd ${'more '.repeat(40)}Zebra`
     const withPrompt = JSON.stringify(
       JSON.parse(UNASKED).map((row: Record<string, unknown>) => ({ ...row, first_prompt: prompt })),
@@ -643,7 +643,7 @@ describe('the pane', () => {
     const calls = world(on, sql => (sql.includes('FROM items\nORDER BY') ? items : unasked(sql)))
     await start($)
     const ui = await openPane($)
-    await ui.press({ key: 'unfold' })
+    await ui.press({ key: 'show done' })
 
     await ui.press({ key: JSON.stringify({ row: 'item', project: ROOT, id: 'ws-o1' }) })
     expect(await ui.find({ key: 'clear' })).toBeUndefined()
