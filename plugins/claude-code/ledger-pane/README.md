@@ -37,7 +37,7 @@ through transcripts.
 On the first prompt of an interactive session not yet in a topic (in the
 desktop app, once you open it), Claude asks which
 topic it belongs to, offering your recent topics; type a new name to make one,
-or choose none and file it later from the pane. The plugin acts on your
+or choose none and add it to a topic later with `t` in the pane. The plugin acts on your
 answer; Claude never files a session on its own.
 
 ## The pane
