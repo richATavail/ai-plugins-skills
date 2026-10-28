@@ -83,6 +83,14 @@ const BUTTON_CHROME = 6
 // The topic pickers number their choices with the digit hotkeys.
 const PICKABLE = 9
 
+/**
+ * A key the pane's bar shows: its letter, its label, what it does in a
+ * line (shown on hover and listed by h), and what pressing it runs. `key`
+ * names a Button a test or the engine must find again under a label that
+ * changes.
+ */
+type ShownKey = { key?: string; hotkey: string; label: string; about: string; onPress: () => unknown }
+
 const itemsAtom = atom({ plugin: 'ledger-pane', key: 'items' } as const, [])
 const topicsAtom = atom({ plugin: 'ledger-pane', key: 'topics' } as const, [])
 const sessionsAtom = atom({ plugin: 'ledger-pane', key: 'sessions' } as const, [])
@@ -94,6 +102,7 @@ const pathAtom = atom({ plugin: 'ledger-pane', key: 'path' } as const, null)
 const selectedAtom = atom({ plugin: 'ledger-pane', key: 'selected' } as const, null)
 const settledAtom = atom({ plugin: 'ledger-pane', key: 'isShowingSettled' } as const, false)
 const flatAtom = atom({ plugin: 'ledger-pane', key: 'isFlat' } as const, false)
+const helpAtom = atom({ plugin: 'ledger-pane', key: 'isShowingHelp' } as const, false)
 const resolvingAtom = atom({ plugin: 'ledger-pane', key: 'resolving' } as const, null)
 const promotingAtom = atom({ plugin: 'ledger-pane', key: 'promoting' } as const, null)
 const namingAtom = atom({ plugin: 'ledger-pane', key: 'naming' } as const, null)
@@ -1107,6 +1116,7 @@ export const register: Register = (on, options) => {
     const selected = await read($, selectedAtom)
     const isShowingSettled = await read($, settledAtom)
     const isFlat = await read($, flatAtom)
+    const isShowingHelp = await read($, helpAtom)
     const resolving = await read($, resolvingAtom)
     const promoting = await read($, promotingAtom)
     const naming = await read($, namingAtom)
@@ -1172,46 +1182,114 @@ export const register: Register = (on, options) => {
     const pickedTopic = sessionOf(picking)?.topic ?? null
     const heldItem = moving === null ? undefined : ledger.items.find(item => item.project === moving.project && item.id === moving.id)
     const target = moving === null || heldItem === undefined ? null : moveTarget(ledger, moving, selected, path)
+    const chosenTopic = topicRow ? ledger.topics.find(topic => topic.project === selected.project && topic.id === selected.topic) : undefined
+    const isSettledChosen = chosenItem !== undefined && !isOutstanding(chosenItem)
+    const clearedTier = selected?.row === 'project' ? 'project' : topicRow ? 'topic' : sessionRow ? 'session' : null
+    // Each key the selection and tier allow, with what it does: the bar
+    // shows the label, hovering a key shows its line, and h lists them all.
+    const shownKeys: ShownKey[] = [
+      ...(chosenItem?.kind === 'decision' && chosenItem.status === 'open'
+        ? [{ hotkey: 'r', label: 'resolve', about: 'settles this decision with the answer you type, or none', onPress: () => askResolution($) }]
+        : []),
+      ...(chosenItem !== undefined && isOutstanding(chosenItem)
+        ? [
+            chosenItem.kind === 'bead'
+              ? { hotkey: 'd', label: 'untrack', about: 'stops listing this bead in the ledger; the bead in bd is untouched', onPress: () => dropSelected($) }
+              : { hotkey: 'd', label: 'drop', about: 'settles this decision as no longer needing an answer; o reopens it', onPress: () => dropSelected($) },
+          ]
+        : []),
+      ...(chosenItem?.kind === 'decision' && chosenItem.status !== 'open'
+        ? [{ hotkey: 'o', label: 'reopen', about: 'makes this settled decision open again', onPress: () => reopenSelected($) }]
+        : []),
+      ...(chosenItem?.kind === 'decision' && chosenItem.promotedTo === null
+        ? [{ hotkey: 'p', label: 'promote', about: "creates a bd decision bead holding this decision's options and answer, after a y", onPress: () => askPromotion($) }]
+        : []),
+      ...(path.tier === 'project' && Input !== undefined
+        ? [{ hotkey: 'n', label: 'new topic', about: 'makes a topic in this project to group sessions; t on a session adds it', onPress: () => askNewTopic($) }]
+        : []),
+      ...(filed !== undefined
+        ? [
+            filed.topic === null
+              ? { hotkey: 't', label: 'add to topic', about: 'files this session and its items under a topic, or a new one you name', onPress: () => askTopic($) }
+              : { hotkey: 't', label: 'move to topic', about: 'moves this session and its items to another topic, a new one, or Unsorted', onPress: () => askTopic($) },
+          ]
+        : []),
+      ...((topicRow || sessionRow) && Input !== undefined
+        ? [{ hotkey: 'e', label: 'rename', about: `renames this ${topicRow ? 'topic' : 'session'}`, onPress: () => askRename($) }]
+        : []),
+      ...(heldItem === undefined && chosenItem !== undefined
+        ? [{ hotkey: 'm', label: 'move', about: 'holds this item to move it: then m on another session or topic puts it there; x lets it go', onPress: () => holdItem($) }]
+        : []),
+      ...(heldItem === undefined && topicRow
+        ? [{ hotkey: 'm', label: 'merge', about: 'moves every session of this topic into another topic, then deletes this one', onPress: () => askMerge($) }]
+        : []),
+      ...(moving !== null && target !== null
+        ? [
+            target.into === 'session'
+              ? { key: 'move-here', hotkey: 'm', label: 'move here', about: 'puts the held item in this session', onPress: () => moveHeld($, moving, target) }
+              : {
+                  key: 'move-here',
+                  hotkey: 'm',
+                  label: 'move to a new session',
+                  about: 'puts the held item in a new session made here, named after it',
+                  onPress: () => moveHeld($, moving, target),
+                },
+          ]
+        : []),
+      ...(chosenTopic !== undefined
+        ? [
+            chosenTopic.archivedAt === null
+              ? { hotkey: 'z', label: 'archive', about: 'hides this topic from the project and the topic question; its sessions are kept', onPress: () => toggleArchive($) }
+              : { hotkey: 'z', label: 'unarchive', about: 'shows this topic again and offers it in the topic question', onPress: () => toggleArchive($) },
+          ]
+        : []),
+      ...(sessionRow && current !== null && selected.session !== current.session && selected.project === current.project
+        ? [{ hotkey: 'c', label: 'continue here', about: 'makes this Claude Code session write to this earlier session from now on', onPress: () => continueSelected($) }]
+        : []),
+      ...(clearedTier !== null
+        ? [{ hotkey: 'k', label: 'clear', about: `deletes this ${clearedTier} and everything in it from the ledger, after a y; beads in bd are untouched`, onPress: () => askClear($) }]
+        : isSettledChosen
+          ? [{ hotkey: 'k', label: 'clear', about: 'deletes this settled item from the ledger, after a y; a bead in bd is untouched', onPress: () => askClear($) }]
+          : []),
+      isShowingSettled
+        ? { hotkey: 's', label: 'hide done', about: 'hides settled items, finished sessions, archived topics and quiet projects again', onPress: () => update($, settledAtom, isOn => !isOn) }
+        : { hotkey: 's', label: 'show done', about: 'shows settled items, finished sessions, archived topics and quiet projects', onPress: () => update($, settledAtom, isOn => !isOn) },
+      ...(canFlatten
+        ? [
+            isFlat
+              ? { hotkey: 'i', label: 'tiers', about: 'goes back to the tiers beneath this one', onPress: () => update($, flatAtom, isOn => !isOn) }
+              : { hotkey: 'i', label: 'items', about: 'lists every outstanding item beneath this tier, without its tiers', onPress: () => update($, flatAtom, isOn => !isOn) },
+          ]
+        : []),
+      ...(path.tier !== 'all' ? [{ hotkey: 'u', label: 'up', about: 'goes up one tier', onPress: () => goUp($) }] : []),
+      isShowingHelp
+        ? { hotkey: 'h', label: 'hide help', about: 'hides the list of what each key does', onPress: () => update($, helpAtom, isOn => !isOn) }
+        : { hotkey: 'h', label: 'help', about: 'lists what each key shown does', onPress: () => update($, helpAtom, isOn => !isOn) },
+    ]
     const keys = (
-      <Box flexWrap="wrap" columnGap={2}>
-        {chosenItem?.kind === 'decision' && chosenItem.status === 'open' && (
-          <Button plain hotkey="r" label="resolve" onPress={() => askResolution($)} />
-        )}
-        {chosenItem !== undefined && isOutstanding(chosenItem) && (
-          <Button plain hotkey="d" label={chosenItem.kind === 'bead' ? 'untrack' : 'drop'} onPress={() => dropSelected($)} />
-        )}
-        {chosenItem?.kind === 'decision' && chosenItem.status !== 'open' && (
-          <Button plain hotkey="o" label="reopen" onPress={() => reopenSelected($)} />
-        )}
-        {chosenItem?.kind === 'decision' && chosenItem.promotedTo === null && (
-          <Button plain hotkey="p" label="promote" onPress={() => askPromotion($)} />
-        )}
-        {path.tier === 'project' && Input !== undefined && <Button plain hotkey="n" label="new topic" onPress={() => askNewTopic($)} />}
-        {filed !== undefined && (
-          <Button plain hotkey="t" label={filed.topic === null ? 'add to topic' : 'move to topic'} onPress={() => askTopic($)} />
-        )}
-        {(topicRow || sessionRow) && Input !== undefined && <Button plain hotkey="e" label="rename" onPress={() => askRename($)} />}
-        {heldItem === undefined && chosenItem !== undefined && <Button plain hotkey="m" label="move" onPress={() => holdItem($)} />}
-        {heldItem === undefined && topicRow && <Button plain hotkey="m" label="merge" onPress={() => askMerge($)} />}
-        {moving !== null && target !== null && (
-          <Button
-            plain
-            key="move-here"
-            hotkey="m"
-            label={target.into === 'session' ? 'move here' : 'move to a new session'}
-            onPress={() => moveHeld($, moving, target)}
-          />
-        )}
-        {topicRow && <Button plain hotkey="z" label="archive" onPress={() => toggleArchive($)} />}
-        {sessionRow && current !== null && selected.session !== current.session && selected.project === current.project && (
-          <Button plain hotkey="c" label="continue here" onPress={() => continueSelected($)} />
-        )}
-        {(selected?.row === 'project' || topicRow || sessionRow || (chosenItem !== undefined && !isOutstanding(chosenItem))) && (
-          <Button plain hotkey="k" label="clear" onPress={() => askClear($)} />
-        )}
-        <Button plain hotkey="s" label={isShowingSettled ? 'hide done' : 'show done'} onPress={() => update($, settledAtom, isOn => !isOn)} />
-        {canFlatten && <Button plain hotkey="i" label={isFlat ? 'tiers' : 'items'} onPress={() => update($, flatAtom, isOn => !isOn)} />}
-        {path.tier !== 'all' && <Button plain hotkey="u" label="up" onPress={() => goUp($)} />}
+      <Box flexDirection="column">
+        <Box flexWrap="wrap" columnGap={2}>
+          {shownKeys.map(shown => (
+            <Box key={`key-${shown.hotkey}`} hover={{ scope: `about-${shown.hotkey}` }}>
+              <Button plain key={shown.key} hotkey={shown.hotkey} label={shown.label} onPress={shown.onPress} />
+            </Box>
+          ))}
+        </Box>
+        {isShowingHelp
+          ? shownKeys.map(shown => (
+              <Box key={`help-${shown.hotkey}`}>
+                <Text dimColor>
+                  {shown.hotkey} {shown.label}: {shown.about}
+                </Text>
+              </Box>
+            ))
+          : shownKeys.map(shown => (
+              <Box key={`about-${shown.hotkey}`} display="none" hover={{ scope: `about-${shown.hotkey}`, display: 'flex' }}>
+                <Text dimColor>
+                  {shown.hotkey} {shown.label}: {shown.about}
+                </Text>
+              </Box>
+            ))}
       </Box>
     )
 

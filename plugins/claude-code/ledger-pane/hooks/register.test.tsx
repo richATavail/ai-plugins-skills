@@ -488,6 +488,27 @@ describe('the pane', () => {
     await ui.unmount()
   })
 
+  // A label alone does not say what a key does: each key's line waits
+  // hidden for a hover, and h lists every key shown with its line,
+  // following the tier; h again hides the list.
+  test('h lists what each shown key does', async ($, on) => {
+    world(on, unasked)
+    await start($)
+
+    const ui = await openPane($)
+    expect((await ui.find({ key: 'about-u' }))?.props).toMatchObject({ display: 'none' })
+    expect(await ui.find({ key: 'help-u' })).toBeUndefined()
+    await ui.press({ key: 'help' })
+    expect(await ui.find({ key: 'help-s' })).toBeDefined()
+    expect((await ui.find({ key: 'help-u' }))?.text).toBe('u up: goes up one tier')
+    expect(await ui.find({ key: 'help-n' })).toBeUndefined()
+    await ui.press({ key: 'up' })
+    expect((await ui.find({ key: 'help-n' }))?.text).toMatch(/^n new topic: makes a topic in this project/)
+    await ui.press({ key: 'hide help' })
+    expect(await ui.find({ key: 'help-u' })).toBeUndefined()
+    await ui.unmount()
+  })
+
   // The keys follow the tier: topics are made in a project, and sessions
   // are filed where they are listed or shown.
   test('n shows only in a project, t only on a session', async ($, on) => {

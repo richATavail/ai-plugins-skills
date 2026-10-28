@@ -79,6 +79,10 @@ another Claude Code session.
 | `s` | any | Show done / hide done: settled items, finished sessions, archived topics, quiet projects |
 | `i` | project or all projects | Every outstanding item, or back to tiers |
 | `u` | any but the top | Up one tier |
+| `h` | any | List what every shown key does, or hide the list |
+
+Only the keys that apply where you are are shown. Rest the pointer on one
+to read what it does beneath the key bar, or press `h` for the whole list.
 
 What you change in the pane is told to Claude with your next prompt.
 

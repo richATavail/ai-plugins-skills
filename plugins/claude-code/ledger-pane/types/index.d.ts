@@ -251,6 +251,9 @@ declare module 'claude-code' {
       isShowingSettled: boolean
       // Every outstanding item beneath the tier, rather than its tiers.
       isFlat: boolean
+      // Whether the list of what each shown key does is open beneath the
+      // key bar.
+      isShowingHelp: boolean
       // The selected decision whose resolution is being typed.
       resolving: ItemKey | null
       // The selected decision awaiting a y or x before it is promoted.

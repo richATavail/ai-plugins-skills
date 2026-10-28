@@ -293,8 +293,13 @@ again, or selecting another row, collapses it.
 | `s` | any | `show done` / `hide done`: settled items, finished sessions, archived topics, quiet projects |
 | `i` | project or all projects | Flatten to items, or back to tiers |
 | `u` | any but the top | Up one tier |
+| `h` | any | `help` / `hide help`: list every key shown, each with a line on what it does |
 
-Hotkeys are single lowercase letters, which is all a pane `Button` takes. No key changes a bead in `bd` except `p`, which creates one. On mobile,
+The bar shows only the keys the tier and selection allow, each labeled by
+what it does there. Hovering a key shows its line beneath the bar, through
+a hover group, so nothing is drawn over the keys and the one hovered stays
+pressable; `h` lists the same lines for the keyboard, which never hovers
+(§13). Hotkeys are single lowercase letters, which is all a pane `Button` takes. No key changes a bead in `bd` except `p`, which creates one. On mobile,
 which has no text field, a topic is picked from the existing ones and a
 resolution is recorded without words; creating and renaming need a text
 field.
@@ -778,6 +783,15 @@ was written.
   `--limit 2` cut three IDs to two, so the default of 50 would cut a
   longer list; without `--include-ephemeral` the ephemeral bead was left
   out. With no database it exits 1 with the reason on standard error.
+- **A key's description shows on hover, beneath the bar.** Tried in the
+  terminal: a hover reveal fires as the pointer rests on a key, with no
+  click, and goes when it leaves. A card drawn `position: "absolute"`
+  above the key was painted over by the keys drawn after it, covered the
+  key so it could not be clicked, and lost its top edge at the pane's
+  top, where the bar sits. A line in the flow beneath the bar, revealed
+  through a hover `scope` the key's Box joins, read cleanly and left the
+  key pressable; the rows below move down while it shows. `?` cannot be
+  the list's key: a pane hotkey is a digit or a lowercase letter.
 
 ## 14. Roadmap
 
@@ -792,6 +806,7 @@ with the live-session check of §11 still to run.
 | Tell Claude of the person's pane changes | Supported | | |
 | Schema v2 and migration from v1 | Supported | ps-8be.2 | None: migrated the author's own database in use |
 | Clear one settled item | Supported | ps-7ui | None: a closed bead and a resolved decision cleared live |
+| Key descriptions on hover, and `h` to list them | Supported | ps-dvp | None: hovered and listed live |
 | Schema v3: the opening prompt kept whole and shown collapsed | Supported-with-audit | ps-7ry | Live check: a new session's prompt kept and opened in the pane |
 | Ledger session per Claude Code session, auto-named | Supported-with-audit | ps-8be.3 | Live-session check (§11) |
 | Topic question at session start | Supported | ps-8be.4 | None: answered in a live session |
@@ -863,3 +878,7 @@ with the live-session check of §11 still to run.
   session from elsewhere, and says what it does: `add to topic` for an
   Unsorted session, `move to topic` for one in a topic, whose picker
   leaves out that topic and offers Unsorted (§5.4).
+- **2026-10-28, later.** Each key has a line on what it does, shown
+  beneath the bar while it is hovered, and `h` lists every shown key's
+  line for the keyboard (§5.4, §13). `z` reads `unarchive` on an
+  archived topic.
