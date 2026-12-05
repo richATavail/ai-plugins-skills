@@ -33,6 +33,18 @@ export type ItemCommon = {
 /** A decision's standing: waiting on the person, answered, or abandoned. */
 export type DecisionStatus = 'open' | 'resolved' | 'dropped'
 
+/**
+ * The latest answer the person sent Claude from the pane for an open
+ * decision: an option pressed, or a reply they drafted from `Something
+ * else…` and sent. An answer leaves the decision open until Claude judges
+ * whether it settles it, so this is what the pane shows meanwhile.
+ */
+export type Answer =
+  // An option pressed: its text as offered.
+  | { kind: 'option'; option: string; at: string }
+  // A reply the person wrote after `Answer: ` and sent: its text, whole.
+  | { kind: 'reply'; text: string; at: string }
+
 /** A decision: the ledger is where its truth lives. */
 export type DecisionItem = ItemCommon & {
   kind: 'decision'
@@ -44,6 +56,9 @@ export type DecisionItem = ItemCommon & {
   resolution: string | null
   // The bead it was promoted to with `bd create --type=decision`.
   promotedTo: string | null
+  // The latest answer sent from the pane while the decision is open; null
+  // when none was, and always null once it is settled.
+  answer: Answer | null
 }
 
 /**

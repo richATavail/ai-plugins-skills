@@ -24,6 +24,7 @@
  * several may link to one.
  */
 import type {
+  Answer,
   BeadItem,
   ClearTarget,
   DecisionItem,
@@ -152,12 +153,14 @@ CREATE INDEX events_waiting ON events (session_id, delivered);
 export type Actor = 'agent' | 'person' | 'bd'
 
 /**
- * What a change did. The first eight are done to items; the rest to
+ * What a change did. The first ten are done to items; the rest to
  * topics and ledger sessions, whose event names the topic's or session's
  * ID in place of an item's.
  */
 export type Action =
   | 'opened'
+  | 'answered'
+  | 'replied'
   | 'resolved'
   | 'dropped'
   | 'reopened'
@@ -326,7 +329,12 @@ ON CONFLICT (root) DO UPDATE SET remote = COALESCE(excluded.remote, projects.rem
 export async function load(run: Runner): Promise<Ledger> {
   const items = rows(
     await run(`SELECT project, id, ledger_session, kind, title, status, options, resolution, source, promoted_to,
-  session_id, created_at, updated_at, settled_at
+  session_id, created_at, updated_at, settled_at,
+  CASE WHEN kind = 'decision' AND status = 'open' THEN (
+    SELECT json_object('action', e.action, 'detail', e.detail, 'at', e.at) FROM events AS e
+    WHERE e.project = items.project AND e.item_id = items.id AND e.action IN ('answered', 'replied')
+    ORDER BY e.seq DESC LIMIT 1
+  ) END AS answer
 FROM items
 ORDER BY created_at DESC, id;`),
   ).map(toItem)
@@ -340,6 +348,20 @@ ORDER BY created_at DESC, id;`),
   ).map(toSession)
 
   return { items, topics, sessions }
+}
+
+/**
+ * The `answer` column `load` builds from the latest `answered` or
+ * `replied` event, as JSON: the event's action says which the detail is,
+ * the option pressed or the reply's text.
+ */
+function toAnswer(json: string): Answer {
+  const parsed = JSON.parse(json) as { action: 'answered' | 'replied'; detail: string | null; at: string }
+  const detail = parsed.detail ?? ''
+
+  return parsed.action === 'answered'
+    ? { kind: 'option', option: detail, at: parsed.at }
+    : { kind: 'reply', text: detail, at: parsed.at }
 }
 
 /** A nullable text column as a string or null. */
@@ -367,6 +389,7 @@ function toItem(row: Record<string, unknown>): Item {
     options: JSON.parse(String(row.options)) as string[],
     resolution: textOrNull(row.resolution),
     promotedTo: textOrNull(row.promoted_to),
+    answer: row.answer === null || row.answer === undefined ? null : toAnswer(String(row.answer)),
   } satisfies DecisionItem
 }
 
@@ -769,6 +792,45 @@ ${eventSql({ project: decision.project, id }, decision.title, decision.sessionId
 COMMIT;`)
     return id
   })
+}
+
+/** An answer the person sent from the pane: an option pressed, or a reply they wrote. */
+export type SentAnswer = { kind: 'option'; option: string } | { kind: 'reply'; text: string }
+
+/**
+ * Records that the person sent Claude an answer to an open decision from
+ * the pane, as an `answered` event holding the option or a `replied` one
+ * holding the reply's text. The decision itself is left open, since Claude
+ * judges whether the answer settles it. The event is written delivered:
+ * the answer reached Claude as a prompt of its own, so it is no
+ * {@link Note}. Returns false when the project has no such open decision,
+ * and then writes nothing.
+ */
+export async function logAnswer(
+  run: Runner,
+  key: ItemKey,
+  answer: SentAnswer,
+  sessionId: string,
+  now: string,
+): Promise<boolean> {
+  const v = literal({
+    ...key,
+    action: answer.kind === 'option' ? 'answered' : 'replied',
+    detail: answer.kind === 'option' ? answer.option : answer.text,
+    sessionId,
+    now,
+  })
+  const found = rows(
+    await run(`INSERT INTO events (project, item_id, title, session_id, at, actor, action, detail, delivered)
+SELECT project, id, title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'),
+  'person', json_extract(${v}, '$.action'), json_extract(${v}, '$.detail'), 1
+FROM items
+WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id')
+  AND kind = 'decision' AND status = 'open'
+RETURNING item_id;`),
+  )
+
+  return found.length > 0
 }
 
 /** A decision's new standing; `promotedTo`, when absent, is left as it was. */

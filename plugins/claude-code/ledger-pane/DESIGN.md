@@ -174,12 +174,16 @@ The plugin registers one tool, `record_decision`:
 | Action | Input | Effect |
 |---|---|---|
 | `open` | `title`, optional `options` | Adds an `open` decision to this session's ledger session; returns its ID |
-| `resolve` | `id`, `resolution` | Marks it `resolved` |
-| `drop` | `id`, optional `reason` | Marks it `dropped` |
+| `resolve` | `id`, `resolution`, optional `project` | Marks it `resolved` |
+| `drop` | `id`, optional `reason`, optional `project` | Marks it `dropped` |
 | `list` | optional `scope`: `session`, `topic` (default) or `project` | Returns the open decisions in that scope, one per line |
 
 `resolve` and `drop` accept any decision of the project, so Claude can
-settle an item raised in another session of the topic. Claude has no
+settle an item raised in another session of the topic. With `project`
+they settle a decision of another project, named as the pane names it
+(the root's last folder) or by its root; a name two projects share is
+refused, naming both roots. This is how Claude settles a decision the
+person answered from another project's tier (§5.6). Claude has no
 action that clears, moves or attaches anything; those are the person's
 (§6).
 
@@ -269,12 +273,37 @@ again, or selecting another row, collapses it.
 - A decision's detail is its options, its resolution or drop reason, the
   ledger session and Claude Code session that raised it, when, and the
   bead it was promoted to.
+- An open decision's options are rows of their own, one per option,
+  each a plain `Button` drawn as the question dialog draws its choices
+  (`1: (a) As 3.12 says: …`), followed by a `Something else…` row. The
+  first nine options carry the digits `1`–`9` as hotkeys; a tenth and
+  later are reached by Tab. Any press of an option answers the decision
+  with it (§5.6): a click, Enter with the ring on it, or its digit, as the
+  question dialog's choices are answered. Option rows are not selected
+  first, as §5.1's rows are: a press tells the plugin nothing of how it
+  was made, so a digit could not answer at once where a click only
+  selected. The decision stays selected, so the bar's keys still act on
+  it with the ring on an option. While a prompt of the pane's is open
+  (a resolution, a topic picker, a confirmation), the options give up
+  their digits, which the prompt's own choices use, and read `2. (b) …`.
+  A settled decision lists its options as one line of text, with no rows
+  to press.
+- An open decision answered from the pane shows the last answer sent
+  above its options, `Answered (b), Dec 5 · awaiting Claude`: the
+  option's label up to its first space when it opens with one in
+  parentheses, else `option 2`. A reply sent from `Something else…`
+  reads `Answered with a reply, Dec 5 · awaiting Claude`, with the
+  reply's text whole beneath it, wrapped, so the person sees what they
+  said. Either shows until the decision is settled.
 
 ### 5.4 Actions
 
 | Key | On | Action |
 |---|---|---|
-| `r` | open decision | Resolve, with an optional one-line resolution typed in the pane |
+| `1`–`9` | an open decision expanded | Answer it with that option and send the answer to Claude (§5.6) |
+| Enter | an option row | The same, for the option selected |
+| Enter | `Something else…` | Put a reply to the decision in the prompt box, left open (§5.6) |
+| `r` | open decision | Resolve, with an optional one-line resolution typed in the pane; Claude hears of it with the next prompt (§5.5) |
 | `d` | open decision | Drop |
 | `d` | bead | Stop tracking it (the bead itself is untouched) |
 | `o` | settled decision | Reopen |
@@ -299,7 +328,10 @@ The bar shows only the keys the tier and selection allow, each labeled by
 what it does there. Hovering a key shows its line beneath the bar, through
 a hover group, so nothing is drawn over the keys and the one hovered stays
 pressable; `h` lists the same lines for the keyboard, which never hovers
-(§13). Hotkeys are single lowercase letters, which is all a pane `Button` takes. No key changes a bead in `bd` except `p`, which creates one. On mobile,
+(§13). A key's hotkey is a lowercase letter, and an option's a digit:
+a pane `Button` takes a digit, a lowercase letter or an ASCII
+punctuation mark, and letters keep the bar's keys apart from the
+options'. No key changes a bead in `bd` except `p`, which creates one. On mobile,
 which has no text field, a topic is picked from the existing ones and a
 resolution is recorded without words; creating and renaming need a text
 field.
@@ -311,6 +343,57 @@ delivered. At the next `prompt.submit`, the hook attaches the
 undelivered events as context ("since your last turn the person resolved
 D-7KQ2: …; attached this session to topic `ledger tiers`") and marks
 them delivered, so Claude does not act on a list that has moved on.
+
+### 5.6 Answering a decision from the pane
+
+Choosing an option in the pane is the person answering the question,
+as choosing one in the question dialog is, so it reaches Claude at once
+rather than waiting for the person's next prompt. An answer is not a
+resolution: the agent reads it and decides whether it settles the
+decision, and resolves it with `record_decision` when it does (§4.3).
+The pane changes nothing in the ledger when an option is pressed.
+
+Pressing an option (§5.3) submits the answer with
+`$.prompt.submit({ text, asUser: true })`: a turn of the session the
+pane is open in, whichever Claude Code session raised the decision. It
+waits for the session to be idle, never entering a running turn;
+answers given while one waits arrive together in one turn, in the order
+given (§13).
+
+The text names the decision by its place in the ledger, project
+included, so the agent can settle it with `record_decision` (§4.3)
+from any project, and carries the question and the answer whole:
+
+```
+From the ledger pane: answering D-A9Z6 in wovenspec › code-spec-changes › S-6VMD "Nov 21", still open.
+Question: SR-M-U12-1: how a suffix match's resolved path reaches the caller (blocks serving Java, bead ws-dfm8j.54)
+Answer: (b) Reword 3.12: the caller derives the path; path_candidates returns complete paths to count
+```
+
+The place is the breadcrumb's (§5.1) from the project down, with the
+ledger session; a session in no topic reads `Unsorted`. An agent whose
+work the decision is not part of says so, and leaves it open.
+
+Each answer sent is logged as an `answered` event, its detail the
+option's text, actor `person`, and marked delivered, since the answer
+itself told Claude; the decision's detail reads the latest (§5.3).
+
+A prompt the plugin submits does not pass through the plugin's own
+`prompt.submit` hook (§13). So undelivered pane changes do not ride
+along with an answer; they wait for the person's next prompt (§5.5).
+And an answer is never kept as a ledger session's opening prompt
+(§6.1), with nothing for the hook to leave out.
+
+`Something else…` puts the same text in the prompt box with
+`$.prompt.fill`, its `Answer: ` line left empty, for the person to
+write their own answer, ask a question, or start a conversation about
+the decision, and send it. Such a reply is logged as `replied`, its
+detail the reply's text (all that follows `Answer: `), when the person
+sends it: the prompt is theirs, typed or
+not, so the plugin's `prompt.submit` hook hears it and knows it by its
+opening line naming an open decision; a draft never sent leaves
+nothing. On a surface with no prompt box
+(`isFilled: false`), the pane says so.
 
 ## 6. Sessions and topics
 
@@ -585,7 +668,7 @@ CREATE TABLE events (
 CREATE INDEX events_waiting ON events (session_id, delivered);
 ```
 
-`action` is one of `opened`, `resolved`, `dropped`, `reopened`,
+`action` is one of `opened`, `answered`, `replied`, `resolved`, `dropped`, `reopened`,
 `promoted`, `tracked`, `untracked`, `refreshed` for items, and
 `created`, `renamed`, `attached`, `merged`, `archived`, `unarchived`,
 `continued`, `cleared` for topics and ledger sessions.
@@ -660,11 +743,19 @@ ledger-pane/
 - `claude plugin test` over recorded inputs: `bd create` / `update` /
   `close` output, an answered and a dismissed question, every answer to
   the topic question, the `record_decision` cycle with each `list`
-  scope, and `tiers.ts` views at every tier, done hidden and shown.
+  scope and a named project, answering a decision from the pane (the
+  prompt sent, the option rows' digits, `Something else…`, a sent draft
+  recorded), and `tiers.ts` views at every tier, done hidden and shown.
 - `store.ts` against a throwaway database: the schema, the v1 → v3
   migration on a recorded v1 database, the v2 → v3 migration, the quoting of hostile text
   (quotes, newlines, `;`) in topic and session names, merge, clear at
-  each tier, prune, and two writers at once.
+  each tier, prune, an answer recorded and shown only while its decision
+  is open, and two writers at once.
+- A live session: answer a decision by its digit and by Enter on an
+  option, while Claude is idle and while a turn runs, and see the answer
+  arrive bare and the detail read `awaiting Claude` until Claude settles
+  it; answer one of another project and see Claude settle it with
+  `project`; send one `Something else…` draft and discard another.
 - A live session: answer the topic question with a new topic; create a
   bead and expand it; have Claude open and resolve a decision; start a
   second session, attach it to the same topic, and see the topic roll
@@ -792,6 +883,21 @@ was written.
   through a hover `scope` the key's Box joins, read cleanly and left the
   key pressable; the rows below move down while it shows. `?` cannot be
   the list's key: a pane hotkey is a digit or a lowercase letter.
+- **A plugin's own prompts.** A probe plugin (Claude Code 2.1.336,
+  terminal, 2026-12-05) submitted prompts from a pane `Button` with
+  `$.prompt.submit`, and had a `prompt.submit` hook attach a context
+  block naming each prompt's `origin` it heard. The hook heard the
+  engine's own notice (`task-notification`), and none of the plugin's
+  four prompts: a plugin's own hook does not hear what it submits. With
+  `asUser: true` the model read the text bare; without it, under "The
+  submit-probe plugin sent a message:" and a line saying the plugin
+  speaks in the person's place. Two prompts submitted in one press, the
+  session idle, arrived together as one turn, in the order submitted.
+  Another plugin's hook does hear them: with the probe still loaded,
+  ledger-pane's answers reached its hook as `{ kind: 'plugin', name:
+  'ledger-pane', asUser: true }`, and a reply the person sent from the
+  prompt box as `composer`. §5.6 follows from this. That a prompt submitted during a running turn
+  waits for idle is the API's documented behavior, not tried here.
 
 ## 14. Roadmap
 
@@ -803,6 +909,7 @@ with the live-session check of §11 still to run.
 | Capture beads from `bd` commands | Supported | | |
 | Capture decisions from the dialog and `record_decision` | Supported | | |
 | Resolve, drop, reopen, promote, untrack from the pane | Supported | | |
+| Answer a decision by its option in the pane, sent to Claude at once | Supported-with-audit | ps-fif | Live check (§11) of an answer queued during a running turn, and of a decision of another project settled with `project` (`project` was used live by name within this one); the rest was done live |
 | Tell Claude of the person's pane changes | Supported | | |
 | Schema v2 and migration from v1 | Supported | ps-8be.2 | None: migrated the author's own database in use |
 | Clear one settled item | Supported | ps-7ui | None: a closed bead and a resolved decision cleared live |
@@ -882,3 +989,20 @@ with the live-session check of §11 still to run.
   beneath the bar while it is hovered, and `h` lists every shown key's
   line for the keyboard (§5.4, §13). `z` reads `unarchive` on an
   archived topic.
+- **2026-12-05.** A decision's options can be answered from the pane:
+  pressing one, or its digit, submits the answer to the session the
+  pane is open in as soon as it is idle, naming the decision by its
+  place in the ledger; `Something else…` drafts a reply in the prompt
+  box instead, and a reply sent is shown with its text. Neither resolves
+  the decision: the agent decides whether
+  the answer settles it, and `record_decision` `resolve` and `drop` take
+  a `project` so it can settle one of another project. Until it does,
+  the decision's detail shows the last answer sent (§4.3, §5.3, §5.4,
+  §5.6, §8.1).
+- **2026-12-05, later.** Built and checked live. A press tells the plugin
+  nothing of how it was made, so any press of an option answers at once;
+  options are not selected first (§5.3). A plugin's own `prompt.submit`
+  hook does not hear what it submits (§13), so pane changes do not ride
+  along with an answer. A reply sent from `Something else…` is kept whole
+  as a `replied` event and shown beneath the awaiting line (§5.3, §5.6,
+  §8.1).

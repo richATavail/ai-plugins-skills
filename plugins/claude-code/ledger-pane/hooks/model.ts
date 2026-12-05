@@ -4,7 +4,7 @@
  * model, and the checking of the tool's input. Pure, so `model.test.ts`
  * covers it without a session. Which rows a tier shows is `tiers.ts`'s.
  */
-import type { DecisionItem, Item, LedgerSession, SessionKey } from '../types'
+import type { DecisionItem, Item, ItemKey, LedgerSession, SessionKey, Topic } from '../types'
 import { CHOOSE_LATER, NO_TOPIC, TOPIC_HEADER, TOPIC_QUESTION } from './capture'
 import type { Note } from './store'
 
@@ -14,6 +14,14 @@ export const isOutstanding = (item: Item): boolean =>
 
 /** A project's folder name, for rows drawn from every project. */
 export const projectName = (root: string): string => root.slice(root.lastIndexOf('/') + 1) || root
+
+/**
+ * The words every answer the pane sends Claude opens with, before the
+ * decision's ID and place ({@link answerText}). The system prompt's section
+ * names them so Claude knows such a prompt for the person answering, and
+ * {@link draftedReply} knows a reply the person drafted by them.
+ */
+export const ANSWER_LEAD = 'From the ledger pane: answering'
 
 /** Shortens text to `width` characters, ending a cut one with an ellipsis. */
 export const clip = (text: string, width: number): string =>
@@ -133,7 +141,10 @@ export const PROMPT_SECTION = [
   'once they answer. Questions asked through AskUserQuestion are recorded on their own; do not record',
   'them again. Call it with action "list" to see the open decisions, for example after compaction;',
   'its "scope" is "topic" by default, or "session" or "project". Settle a decision as soon as it is',
-  'settled. You never attach, move or clear ledger sessions or topics; the person does that.',
+  `settled. A prompt "${ANSWER_LEAD} D-XXXX in <project> › …" is the person answering`,
+  'that decision: it stays open until you judge whether the answer settles it and resolve it if so;',
+  'when its project is not this session\'s, pass the project as "project" to resolve or drop.',
+  'You never attach, move or clear ledger sessions or topics; the person does that.',
 ].join(' ')
 
 /** How many existing topics the topic question offers; the dialog takes four options at most. */
@@ -170,6 +181,11 @@ export const TOOL_SCHEMA = {
     id: { type: 'string', description: 'resolve, drop: the decision ID that open returned (D-XXXX)' },
     resolution: { type: 'string', description: 'resolve: what the person decided' },
     reason: { type: 'string', description: 'drop: why the decision no longer applies' },
+    project: {
+      type: 'string',
+      description:
+        "resolve, drop: the decision's project when it is not this session's, by the name the ledger pane gives it (its folder's name) or its root path; omit for this project",
+    },
     scope: {
       type: 'string',
       enum: ['session', 'topic', 'project'],
@@ -185,8 +201,8 @@ export type ListScope = 'session' | 'topic' | 'project'
 /** One call of the `record_decision` tool, checked. */
 export type ToolRequest =
   | { action: 'open'; title: string; options: string[] }
-  | { action: 'resolve'; id: string; resolution: string }
-  | { action: 'drop'; id: string; reason: string | null }
+  | { action: 'resolve'; id: string; resolution: string; project: string | null }
+  | { action: 'drop'; id: string; reason: string | null; project: string | null }
   | { action: 'list'; scope: ListScope }
 
 /**
@@ -209,11 +225,11 @@ export const toolRequest = (input: Readonly<Record<string, unknown>>): ToolReque
       const resolution = text('resolution')
       return id === null || resolution === null
         ? { refusal: 'resolve needs the decision id and a resolution.' }
-        : { action: 'resolve', id, resolution }
+        : { action: 'resolve', id, resolution, project: text('project') }
     }
     case 'drop': {
       const id = text('id')
-      return id === null ? { refusal: 'drop needs the decision id.' } : { action: 'drop', id, reason: text('reason') }
+      return id === null ? { refusal: 'drop needs the decision id.' } : { action: 'drop', id, reason: text('reason'), project: text('project') }
     }
     case 'list': {
       const scope = text('scope') ?? 'topic'
@@ -224,6 +240,22 @@ export const toolRequest = (input: Readonly<Record<string, unknown>>): ToolReque
     default:
       return { refusal: 'action must be one of open, resolve, drop, list.' }
   }
+}
+
+/**
+ * The ledger project a `record_decision` call's `project` names, among
+ * `roots`, the ledger's projects: a root as written, or the name the pane
+ * shows for one, its last folder ({@link projectName}). A name two
+ * projects share names neither, and the refusal lists their roots so the
+ * call can be made again by root.
+ */
+export const projectNamed = (given: string, roots: readonly string[]): { root: string } | { refusal: string } => {
+  if (roots.includes(given)) return { root: given }
+  const [only, ...others] = roots.filter(root => projectName(root) === given)
+  if (only === undefined) return { refusal: `No project ${given} in the ledger.` }
+  if (others.length === 0) return { root: only }
+
+  return { refusal: `More than one project is named ${given}: ${[only, ...others].join(', ')}. Give its root instead.` }
 }
 
 /**
@@ -279,8 +311,11 @@ export const decisionDetail = (item: DecisionItem, sessions: readonly LedgerSess
       : `${item.status === 'resolved' ? 'Resolved' : 'Dropped'}${item.resolution === null ? '' : `: ${item.resolution}`}`
   const where = session === undefined ? item.ledgerSession : `${session.id} ${JSON.stringify(session.name)}`
 
+  // An open decision's options are drawn as rows to press, not as text.
+  const isPressable = item.status === 'open' && item.options.length > 0
+
   return [
-    item.options.length > 0 ? `Options: ${item.options.join('; ')}` : 'No options were offered',
+    isPressable ? '' : item.options.length > 0 ? `Options: ${item.options.join('; ')}` : 'No options were offered',
     settled,
     `Raised in ${where} by Claude Code session ${item.sessionId}, ${dayLabel(item.createdAt)}`,
     item.promotedTo === null ? '' : `Promoted to ${item.promotedTo}`,
@@ -288,6 +323,91 @@ export const decisionDetail = (item: DecisionItem, sessions: readonly LedgerSess
     .filter(Boolean)
     .join('\n')
 }
+
+/**
+ * Where a decision sits in the ledger, as an answer names it: its project's
+ * folder, its topic or `Unsorted`, and its ledger session with that
+ * session's name, `wovenspec › code-spec-changes › S-6VMD "Nov 21"`. The
+ * project comes first so Claude can name it to `record_decision` when it
+ * is not its own.
+ */
+export const answerPlace = (item: DecisionItem, sessions: readonly LedgerSession[], topics: readonly Topic[]): string => {
+  const session = sessions.find(one => one.project === item.project && one.id === item.ledgerSession)
+  const topic = session?.topic == null ? undefined : topics.find(one => one.project === item.project && one.id === session.topic)
+  const where = session === undefined ? item.ledgerSession : `${session.id} ${JSON.stringify(session.name)}`
+
+  return [projectName(item.project), topic?.name ?? 'Unsorted', where].join(' › ')
+}
+
+/**
+ * The prompt that answers `item` from the pane: the decision by its ID and
+ * `place` ({@link answerPlace}), its question whole, and `option`, the
+ * option the person pressed. With `option` null the `Answer:` line is left
+ * empty, for a reply the person writes in the prompt box. The text carries
+ * the question and answer whole, so Claude needs no lookup to act on it.
+ *
+ * ```
+ * From the ledger pane: answering D-A9Z6 in wovenspec › code-spec-changes › S-6VMD "Nov 21", still open.
+ * Question: how a suffix match's resolved path reaches the caller
+ * Answer: (b) Reword 3.12: the caller derives the path
+ * ```
+ */
+export const answerText = (item: DecisionItem, place: string, option: string | null): string =>
+  [`${ANSWER_LEAD} ${item.id} in ${place}, still open.`, `Question: ${item.title}`, `Answer: ${option ?? ''}`].join('\n')
+
+/**
+ * The reply a prompt the person sent makes to an open decision, when it
+ * opens as {@link answerText} does: one drafted from `Something else…`,
+ * sent. The reply's text is what follows `Answer: `, to the prompt's end,
+ * trimmed; the person may have written past that line, or changed the
+ * question's, so no more of the draft is assumed. The ID is matched with
+ * the project's folder name from the place. Null when the prompt opens
+ * otherwise, or no single open decision matches.
+ */
+export const draftedReply = (prompt: string, items: readonly Item[]): { key: ItemKey; text: string } | null => {
+  const opening = new RegExp(`^${ANSWER_LEAD} (\\S+) in (.+?) › `).exec(prompt)
+  if (opening === null) return null
+  const [, id, project] = opening
+  const matches = items.filter(
+    item => item.kind === 'decision' && item.status === 'open' && item.id === id && projectName(item.project) === project,
+  )
+  const [only, ...others] = matches
+  if (only === undefined || others.length > 0) return null
+  const answer = /\nAnswer: ?/.exec(prompt)
+
+  return {
+    key: { project: only.project, id: only.id },
+    text: answer === null ? '' : prompt.slice(answer.index + answer[0].length).trim(),
+  }
+}
+
+/**
+ * The line an open decision's detail shows while an answer sent from the
+ * pane awaits Claude, `Answered (b), Dec 5 · awaiting Claude`; null when
+ * none was sent or the decision is settled. An option is named by the
+ * label it opens with in parentheses, else by its place in the list; a
+ * reply reads `Answered with a reply`, its text shown beneath the line
+ * ({@link replyText}).
+ */
+export const answerLine = (item: DecisionItem): string | null => {
+  if (item.status !== 'open' || item.answer === null) return null
+  const answer = item.answer
+  if (answer.kind === 'reply') return `Answered with a reply, ${dayLabel(answer.at)} · awaiting Claude`
+  const label = /^(\([^()\s]+\))\s/.exec(answer.option)?.[1]
+  const place = item.options.indexOf(answer.option)
+  const name = label ?? (place === -1 ? 'an option' : `option ${place + 1}`)
+
+  return `Answered ${name}, ${dayLabel(answer.at)} · awaiting Claude`
+}
+
+/**
+ * The text of the reply an open decision awaits Claude with, shown whole
+ * beneath {@link answerLine}, so the person sees what they said; null when
+ * the latest answer is an option, there is none, or the decision is
+ * settled.
+ */
+export const replyText = (item: DecisionItem): string | null =>
+  item.status === 'open' && item.answer?.kind === 'reply' && item.answer.text !== '' ? item.answer.text : null
 
 /**
  * Detail text as pane lines `width` wide: each line's trailing spaces

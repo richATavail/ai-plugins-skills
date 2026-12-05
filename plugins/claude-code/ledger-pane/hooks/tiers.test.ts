@@ -20,6 +20,7 @@ const decision = (id: string, session: string, overrides: Partial<DecisionItem> 
   options: [],
   resolution: null,
   promotedTo: null,
+  answer: null,
   source: 'tool',
   sessionId: 'c1',
   createdAt: AT,

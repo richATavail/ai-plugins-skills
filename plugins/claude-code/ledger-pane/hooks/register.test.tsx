@@ -301,6 +301,58 @@ describe('the tool', () => {
   })
 })
 
+describe('the tool across projects', () => {
+  /** One ledger session row of `project`, as `load` reads it. */
+  const sessionRow = (project: string, id: string): string =>
+    `{"project":"${project}","id":"${id}","topic":null,"name":"Dec 5","name_source":"date",` +
+    '"topic_asked_at":"2026-12-05T12:00:00.000Z","created_at":"2026-12-05T12:00:00.000Z","updated_at":"2026-12-05T12:00:00.000Z"}'
+  /** A ledger holding sessions in this project, in `/work/other`, and in `/elsewhere/twin` and `/work/twin`. */
+  const projects = (sql: string): string =>
+    sql.includes('FROM sessions\nORDER BY')
+      ? `[${[
+          sessionRow(ROOT, 'S-0001'),
+          sessionRow('/work/other', 'S-0002'),
+          sessionRow('/work/twin', 'S-0003'),
+          sessionRow('/elsewhere/twin', 'S-0004'),
+        ].join(',')}]`
+      : sql.includes('UPDATE items SET')
+        ? '[{"id":"D-AAAA"}]'
+        : ''
+
+  // A decision answered from another project's tier is settled there: the
+  // update must name that project's root, not the session's own.
+  test('resolve with a project name settles the decision in that project', async ($, on) => {
+    const calls = world(on, projects)
+    await start($)
+
+    const resolved = await callLedger($, { action: 'resolve', id: 'D-AAAA', resolution: 'b', project: 'other' })
+    expect(resolved.result).toBe('Resolved D-AAAA.')
+    const update = calls.sql.find(sql => sql.includes('UPDATE items SET'))
+    expect(update).toContain('"project":"/work/other"')
+  })
+
+  // Settling in the wrong one of two same-named projects would close the
+  // wrong decision, so a shared name is refused and nothing is written.
+  test('a name two projects share is refused, and nothing is settled', async ($, on) => {
+    const calls = world(on, projects)
+    await start($)
+
+    const dropped = await callLedger($, { action: 'drop', id: 'D-AAAA', project: 'twin' })
+    expect(dropped.deny).toBe('More than one project is named twin: /work/twin, /elsewhere/twin. Give its root instead.')
+    expect(calls.sql.some(sql => sql.includes('UPDATE items SET'))).toBe(false)
+  })
+
+  // The refusal must say which project was searched, since it is not the
+  // session's own.
+  test('an unknown ID in a named project is refused naming that project', async ($, on) => {
+    world(on, sql => (sql.includes('UPDATE items SET') ? '' : projects(sql)))
+    await start($)
+
+    const unknown = await callLedger($, { action: 'resolve', id: 'D-ZZZZ', resolution: 'x', project: '/work/other' })
+    expect(unknown.deny).toBe('No decision D-ZZZZ in other.')
+  })
+})
+
 describe('telling Claude', () => {
   // What the person changed in the pane reaches Claude with their next
   // prompt, so it does not act on a list that has moved on.
@@ -725,5 +777,179 @@ describe('the pane', () => {
     expect(calls.sql.some(sql => sql.includes('DELETE FROM items') && sql.includes('"id":"ws-c1"'))).toBe(true)
     expect(calls.bd.length).toBe(before)
     await ui.unmount()
+  })
+})
+
+describe('answering a decision from the pane', () => {
+  /** An open decision row of the test session, as `load` reads it, with the answer `load` builds. */
+  const decisionRow = (status: string, answer: string | null = null): string =>
+    '{"project":"/work/repo","id":"D-A9Z6","ledger_session":"S-0001","kind":"decision","title":"Which way?",' +
+    `"status":"${status}","options":"[\\"(a) Up\\",\\"(b) Down\\"]","resolution":null,"source":"tool","promoted_to":null,` +
+    '"session_id":"s1","created_at":"2026-12-05T12:00:00.000Z","updated_at":"2026-12-05T12:00:00.000Z",' +
+    `"settled_at":null,"answer":${answer === null ? 'null' : JSON.stringify(answer)}}`
+  const ITEM = JSON.stringify({ row: 'item', project: ROOT, id: 'D-A9Z6' })
+  const OPTION_B = `option ${ROOT} D-A9Z6 1`
+  const ELSE = `option ${ROOT} D-A9Z6 else`
+  // What only the script recording an answer holds; the load reads answered events too.
+  const LOGGED = "'person', json_extract("
+
+  /** A ledger holding the decision as `row` says, the session unasked; logging an answer finds it. */
+  const holding = (row: string) => (sql: string): string =>
+    sql.includes('FROM items\nORDER BY') ? `[${row}]` : sql.includes(LOGGED) ? '[{"item_id":"D-A9Z6"}]' : unasked(sql)
+
+  /** Stands the prompt box in: what was submitted and filled, and the draft `read` answers. */
+  const promptBox = (on: On, draft = '') => {
+    const seen = { submitted: [] as { text: string; asUser?: true }[], filled: [] as { text: string; mode?: string }[] }
+    on('prompt.submit', (_$, e) => {
+      if (e.origin?.kind === 'plugin') seen.submitted.push({ text: e.text, asUser: e.origin.asUser })
+      return { text: e.text }
+    })
+    on('prompt.read', () => ({ value: { text: draft, cursor: draft.length } }))
+    on('prompt.fill', (_$, e) => {
+      seen.filled.push({ text: e.text, mode: e.mode })
+      return { isFilled: true }
+    })
+    return seen
+  }
+
+  // Pressing an option is the person answering: it reaches Claude at once,
+  // in their own words, naming the decision, and the ledger records only
+  // that it was answered; Claude decides whether it settles the decision.
+  test('an option row sends the answer and leaves the decision open', async ($, on) => {
+    const calls = world(on, holding(decisionRow('open')))
+    const seen = promptBox(on)
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: ITEM })
+
+    expect((await ui.find({ key: OPTION_B }))?.props.hotkey).toBe('2')
+    expect(await ui.find({ key: ELSE })).toBeDefined()
+    await ui.press({ key: OPTION_B })
+    expect(seen.submitted).toEqual([
+      {
+        text: 'From the ledger pane: answering D-A9Z6 in repo › Unsorted › S-0001 "Oct 25", still open.\nQuestion: Which way?\nAnswer: (b) Down',
+        asUser: true,
+      },
+    ])
+    const logged = calls.sql.find(sql => sql.includes(LOGGED))
+    expect(logged).toContain('"action":"answered","detail":"(b) Down"')
+    expect(logged).toContain("status = 'open'")
+    expect(calls.sql.some(sql => sql.includes('UPDATE items SET'))).toBe(false)
+    await ui.unmount()
+  })
+
+  // An answer a hook refused never reached Claude, so the pane must not
+  // say it awaits Claude.
+  test('an answer a hook drops is not recorded', async ($, on) => {
+    const calls = world(on, holding(decisionRow('open')))
+    on('prompt.submit', () => ({ drop: 'blocked by a hook' }))
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: ITEM })
+    await ui.press({ key: OPTION_B })
+
+    expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(false)
+    await ui.unmount()
+  })
+
+  // While a prompt of the pane's numbers its own choices, a digit must
+  // press that choice, never send an answer.
+  test('the options give up their digits while a prompt is open', async ($, on) => {
+    world(on, holding(decisionRow('open')))
+    promptBox(on)
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: ITEM })
+    await ui.press({ key: 'resolve' })
+
+    expect((await ui.find({ key: OPTION_B }))?.props.hotkey).toBeUndefined()
+    expect((await ui.find({ key: OPTION_B }))?.props.label).toBe('2. (b) Down')
+    await ui.unmount()
+  })
+
+  // A sent answer awaits Claude; the pane says so, so it is not sent twice.
+  test('the detail shows the answer awaiting Claude', async ($, on) => {
+    world(on, holding(decisionRow('open', '{"action":"answered","detail":"(b) Down","at":"2026-12-05T15:00:00.000Z"}')))
+    promptBox(on)
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: ITEM })
+
+    expect(await ui.find({ type: 'Text', text: 'Answered (b), Dec 5 · awaiting Claude' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  // A reply awaiting Claude shows what the person wrote, every line of it.
+  test('the detail shows a reply awaiting Claude, whole', async ($, on) => {
+    world(on, holding(decisionRow('open', '{"action":"replied","detail":"neither:\\nsideways","at":"2026-12-05T15:00:00.000Z"}')))
+    promptBox(on)
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: ITEM })
+
+    expect(await ui.find({ type: 'Text', text: 'Answered with a reply, Dec 5 · awaiting Claude' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '  neither:' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '  sideways' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  // A settled decision has nothing left to answer.
+  test('a settled decision has no option rows', async ($, on) => {
+    world(on, holding(decisionRow('resolved')))
+    promptBox(on)
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: 'show done' })
+    await ui.press({ key: ITEM })
+    await ui.press({ key: ITEM })
+
+    expect(await ui.find({ key: OPTION_B })).toBeUndefined()
+    expect(await ui.find({ key: ELSE })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  // Something else… drafts a reply for the person to write, keeping what
+  // they had typed, and records nothing until it is sent.
+  test('Something else… drafts a reply after any draft, recording nothing', async ($, on) => {
+    const calls = world(on, holding(decisionRow('open')))
+    const seen = promptBox(on, 'half a thought')
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: ITEM })
+    await ui.press({ key: ELSE })
+
+    expect(seen.filled).toEqual([
+      {
+        text: '\nFrom the ledger pane: answering D-A9Z6 in repo › Unsorted › S-0001 "Oct 25", still open.\nQuestion: Which way?\nAnswer: ',
+        mode: 'append',
+      },
+    ])
+    expect(seen.submitted).toEqual([])
+    expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(false)
+    await ui.unmount()
+  })
+
+  // The drafted reply, once the person sends it, is recorded as their
+  // answer, with no option; an ordinary prompt, or a plugin's, records none.
+  test('a sent draft is recorded as a reply; another prompt is not', async ($, on) => {
+    const calls = world(on, holding(decisionRow('open')))
+    promptBox(on)
+    await start($)
+    await openPane($)
+
+    const reply =
+      'From the ledger pane: answering D-A9Z6 in repo › Unsorted › S-0001 "Oct 25", still open.\nQuestion: Which way?\nAnswer: sideways'
+    await $.prompt.submit({ text: 'carry on', origin: { kind: 'composer' }, wait: true })
+    await $.prompt.submit({ text: reply, origin: { kind: 'plugin', name: 'other' }, wait: true })
+    expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(false)
+    await $.prompt.submit({ text: reply, origin: { kind: 'composer' }, wait: true })
+    const logged = calls.sql.find(sql => sql.includes(LOGGED))
+    expect(logged).toContain('"action":"replied","detail":"sideways"')
   })
 })

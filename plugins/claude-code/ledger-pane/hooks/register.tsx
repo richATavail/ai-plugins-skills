@@ -16,7 +16,7 @@
  * broken ledger must not block, alter or fail a tool call.
  */
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, PromptOrigin, Register } from 'claude-code'
 
 import type {
   ClearTarget,
@@ -36,14 +36,20 @@ import { askedQuestions, topicAnswer } from './capture'
 import {
   PROMPT_SECTION,
   TOOL_SCHEMA,
+  answerLine,
+  answerPlace,
+  answerText,
+  replyText,
   clip,
   dayLabel,
   decisionDetail,
   decisionList,
+  draftedReply,
   isCarriedOver,
   isOutstanding,
   noteText,
   projectName,
+  projectNamed,
   promotionDescription,
   namedAfter,
   rowLabel,
@@ -405,6 +411,24 @@ async function captureQuestions(
   await reload($)
 }
 
+/**
+ * The project a `resolve` or `drop` acts in: the session's own, `here`,
+ * when the call names none, else the ledger project `given` names, read
+ * from the ledger as it stands so a project first seen by another session
+ * since this one last read is found.
+ */
+async function projectOf(
+  $: EngineInterface,
+  given: string | null,
+  here: string,
+): Promise<{ root: string } | { refusal: string }> {
+  if (given === null) return { root: here }
+  await reload($)
+  const roots = [...new Set((await read($, sessionsAtom)).map(session => session.project))]
+
+  return projectNamed(given, roots)
+}
+
 /** Serves one call of the `record_decision` tool: its answer, or a refusal. */
 async function serveTool(
   $: EngineInterface,
@@ -450,12 +474,15 @@ async function serveTool(
             ? ({ status: 'resolved', resolution: request.resolution } as const)
             : ({ status: 'dropped', resolution: request.reason } as const)
         const action = request.action === 'resolve' ? 'resolved' : 'dropped'
-        const key = { project: current.project, id: request.id }
+        const project = await projectOf($, request.project, current.project)
+        if ('refusal' in project) return { deny: project.refusal }
+        const key = { project: project.root, id: request.id }
         const changed = await store.changeDecision(run, key, change, 'agent', action, sessionId, now())
         await reload($)
+        const where = project.root === current.project ? 'this project' : projectName(project.root)
         return changed
           ? { result: `${action === 'resolved' ? 'Resolved' : 'Dropped'} ${request.id}.` }
-          : { deny: `No decision ${request.id} in this project.` }
+          : { deny: `No decision ${request.id} in ${where}.` }
       }
       case 'list':
         await reload($)
@@ -493,6 +520,21 @@ async function promptContext($: EngineInterface, prompt: string): Promise<string
   await reload($)
 
   return context
+}
+
+/**
+ * A prompt the person sent that opens as a pane answer does is a reply they
+ * drafted from `Something else…`: it is recorded as their answer to that
+ * decision, which stays open for Claude to settle. A plugin's prompt is
+ * never taken for one, so an answer the pane sent itself is recorded once,
+ * when it was sent.
+ */
+async function recordDraftedReply($: EngineInterface, prompt: string, origin: PromptOrigin | undefined): Promise<void> {
+  if (origin?.kind === 'plugin') return
+  const reply = draftedReply(prompt, await read($, itemsAtom))
+  if (reply === null) return
+  await store.logAnswer(runner($), reply.key, { kind: 'reply', text: reply.text }, sessionId, now())
+  await reload($)
 }
 
 /** The tier the pane shows: the one navigated to, else the session's home. */
@@ -583,6 +625,71 @@ async function toggleDetail($: EngineInterface, key: ItemKey): Promise<void> {
         ? { key, text: fetched.text, isFailed: false }
         : { key, text: fetched.failure, isFailed: true },
   )
+}
+
+/** An open decision of the ledger as it stands, or undefined when it is gone or settled. */
+async function openDecision($: EngineInterface, key: ItemKey): Promise<DecisionItem | undefined> {
+  const item = (await read($, itemsAtom)).find(one => one.project === key.project && one.id === key.id)
+  return item?.kind === 'decision' && item.status === 'open' ? item : undefined
+}
+
+/**
+ * An option row was pressed: the option goes to Claude as the person's
+ * answer, a prompt of its own once the session is idle, and the decision
+ * stays open for Claude to settle. The prompt reads as the person's own
+ * words (`asUser`), since they chose it. This plugin's own `prompt.submit`
+ * hook does not hear what it submits, so no pane changes ride along; they
+ * wait for the person's next prompt.
+ *
+ * The submission resolves only as the prompt enters, which waits out a
+ * running turn, so the press does not wait on it (the row's `onPress`
+ * drops the promise) and a toast says the answer is on its way. The answer
+ * is recorded once the prompt has entered, never for one a hook dropped.
+ */
+async function answerWith($: EngineInterface, key: ItemKey, option: string): Promise<void> {
+  const item = await openDecision($, key)
+  if (item === undefined) return
+  const text = answerText(item, answerPlace(item, await read($, sessionsAtom), await read($, topicsAtom)), option)
+  $.ui.toast(`Sending ${item.id}'s answer to Claude.`)
+  try {
+    const sent = await $.prompt.submit({ text, asUser: true })
+    if (sent.drop !== undefined) {
+      $.ui.toast(`${item.id}'s answer was not sent: ${sent.drop}`)
+      return
+    }
+  } catch (error) {
+    await fail($, 'sending the answer to Claude', error)
+    return
+  }
+  try {
+    await store.logAnswer(runner($), key, { kind: 'option', option }, sessionId, now())
+  } catch (error) {
+    await fail($, 'recording the answer', error)
+  }
+  await reload($)
+}
+
+/**
+ * `Something else…` was pressed: the answer's opening and question go in
+ * the prompt box with the answer left empty, for the person to write their
+ * own answer or start a conversation about the decision. Nothing is
+ * recorded until they send it (the `prompt.submit` hook); a draft never
+ * sent leaves nothing. A draft already in the box is kept, the reply put
+ * after it.
+ */
+async function draftReply($: EngineInterface, key: ItemKey): Promise<void> {
+  const item = await openDecision($, key)
+  if (item === undefined) return
+  const text = answerText(item, answerPlace(item, await read($, sessionsAtom), await read($, topicsAtom)), null)
+  const draft = await $.prompt.read()
+  const filled = await $.prompt.fill(draft.text.trim() === '' ? { text } : { text: `\n${text}`, mode: 'append' })
+  if (!filled.isFilled) {
+    $.ui.toast(
+      filled.refusal === 'dialog'
+        ? 'Close the open dialog, then press Something else… again.'
+        : 'There is no prompt box here to write a reply in.',
+    )
+  }
 }
 
 /** u: shows the tier above. */
@@ -1062,6 +1169,11 @@ export const register: Register = (on, options) => {
     } catch (error) {
       await fail($, 'preparing the prompt’s context', error)
     }
+    try {
+      await recordDraftedReply($, e.text, e.origin)
+    } catch (error) {
+      await fail($, 'recording a reply to a decision', error)
+    }
 
     return next(context.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...context] })
   })
@@ -1421,9 +1533,41 @@ export const register: Register = (on, options) => {
           )
           if (detail === null || detail.key.project !== key.project || detail.key.id !== key.id) return row
           const pad = `${indent}    `
+          const decision = line.item.kind === 'decision' ? line.item : undefined
+          const awaiting = decision === undefined ? null : answerLine(decision)
+          const reply = decision === undefined ? null : replyText(decision)
+          const options = decision?.status === 'open' ? decision.options : []
+          // A prompt open in the pane numbers its own choices with the
+          // digits; the options give theirs up meanwhile, so a digit presses
+          // the prompt's choice and never sends an answer by surprise.
+          const optionRows =
+            decision === undefined || options.length === 0 ? null : (
+              <Box key={`${JSON.stringify(key)}+options`} flexDirection="column" paddingLeft={pad.length}>
+                {awaiting !== null && <Text dimColor>{awaiting}</Text>}
+                {reply !== null &&
+                  wrapDetail(reply, width - pad.length - 2).map((part, at) => (
+                    <Text key={`r${at}`} dimColor>
+                      {'  '}
+                      {part}
+                    </Text>
+                  ))}
+                {options.map((option, at) => (
+                  <Button
+                    plain
+                    key={`option ${decision.project} ${decision.id} ${at}`}
+                    hotkey={!isPrompting && at < PICKABLE ? String(at + 1) : undefined}
+                    label={!isPrompting && at < PICKABLE ? option : `${at + 1}. ${option}`}
+                    onPress={() => void answerWith($, decision, option)}
+                  />
+                ))}
+                <Button plain key={`option ${decision.project} ${decision.id} else`} label="Something else…" onPress={() => draftReply($, decision)} />
+              </Box>
+            )
           const text =
             line.item.kind === 'decision'
-              ? decisionDetail(line.item, ledger.sessions)
+              ? [...(optionRows === null ? [awaiting, reply] : []), decisionDetail(line.item, ledger.sessions)]
+                  .filter(part => part !== null)
+                  .join('\n')
               : detail.text === null
                 ? `Asking ${TRACKER.name}…`
                 : detail.isFailed
@@ -1432,6 +1576,7 @@ export const register: Register = (on, options) => {
           return (
             <Box key={`${JSON.stringify(key)}+detail`} flexDirection="column">
               {row}
+              {optionRows}
               {wrapDetail(text, width - pad.length).map((part, at) =>
                 detail.isFailed && at === 0 ? (
                   <Text key={`d${at}`} color="red">

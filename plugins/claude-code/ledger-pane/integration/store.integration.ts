@@ -27,6 +27,7 @@ import {
   findOrCreateTopic,
   linkSession,
   load,
+  logAnswer,
   markTopicAsked,
   mergeTopic,
   moveItem,
@@ -401,6 +402,29 @@ test('changing a missing decision reports false and records nothing', async () =
   const changed = await changeDecision(run, { project: ROOT, id: 'D-ZZZZ' }, { status: 'dropped', resolution: null }, 'person', 'dropped', 's1', NOW)
   assert.equal(changed, false)
   assert.deepEqual(await takeNotes(run, 's1'), [])
+})
+
+// An answer sent from the pane, an option or a reply with hostile text, is
+// shown, the latest one, while the decision is open; it is never told to Claude again as a note, since it
+// reached Claude as a prompt; and a settled or missing decision takes none.
+test('answers are recorded, the latest shown while open, never as notes', async () => {
+  const run = await ready()
+  const id = await openDecision(run, decision(await link(run)), 'agent', NOW)
+  assert.equal(await logAnswer(run, { project: ROOT, id }, { kind: 'option', option: 'JSON' }, 's1', NOW), true)
+  let [item] = await itemsOf(run)
+  assert.deepEqual(item?.kind === 'decision' ? item.answer : undefined, { kind: 'option', option: 'JSON', at: NOW })
+  const reply = "neither: it's 'both'\nfor now"
+  assert.equal(await logAnswer(run, { project: ROOT, id }, { kind: 'reply', text: reply }, 's1', LATER), true)
+  ;[item] = await itemsOf(run)
+  assert.deepEqual(item?.kind === 'decision' ? item.answer : undefined, { kind: 'reply', text: reply, at: LATER })
+  assert.equal(item?.status, 'open')
+  assert.deepEqual(await takeNotes(run, 's1'), [])
+
+  await changeDecision(run, { project: ROOT, id }, { status: 'resolved', resolution: 'JSON' }, 'agent', 'resolved', 's1', LATER)
+  ;[item] = await itemsOf(run)
+  assert.deepEqual(item?.kind === 'decision' ? item.answer : undefined, null)
+  assert.equal(await logAnswer(run, { project: ROOT, id }, { kind: 'option', option: 'SQLite' }, 's1', LATER), false)
+  assert.equal(await logAnswer(run, { project: ROOT, id: 'D-ZZZZ' }, { kind: 'option', option: 'SQLite' }, 's1', LATER), false)
 })
 
 // Beads keep bd's status; a bead bd no longer finds becomes gone and stops

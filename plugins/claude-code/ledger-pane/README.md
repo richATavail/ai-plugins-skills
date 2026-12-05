@@ -16,7 +16,9 @@ through transcripts.
   your answer, or open when you left a question unanswered.
 - **Decisions raised in prose**, which Claude records with the
   `record_decision` tool the plugin gives it: opened before it asks you,
-  resolved or dropped once you answer.
+  resolved or dropped once you answer. It can settle a decision of
+  another project by naming that project, as the pane does or by its
+  root.
 
 ## Projects, topics and sessions
 
@@ -61,8 +63,41 @@ items, finished sessions, archived topics and quiet projects are hidden behind a
 count until `s` shows what is done. `↩` marks an item recorded by
 another Claude Code session.
 
+### Answering a decision
+
+An open decision with options, expanded, lists them as numbered rows, as the
+question dialog does:
+
+```
+▸ ? D-A9Z6 SR-M-U12-1: how a suffix match's resolved path reaches the caller
+      1: (a) As 3.12 says: the suffix stage returns its path; …
+      2: (b) Reword 3.12: the caller derives the path; …
+      Something else…
+```
+
+Press an option's digit, or click it or Enter on it, and it goes to the
+Claude Code session the pane is open in, as your answer, once Claude is
+free:
+
+```
+From the ledger pane: answering D-A9Z6 in wovenspec › code-spec-changes › S-6VMD "Nov 21", still open.
+Question: SR-M-U12-1: how a suffix match's resolved path reaches the caller …
+Answer: (b) Reword 3.12: the caller derives the path; …
+```
+
+`Something else…` puts the same text in the prompt box with the answer left
+empty, for you to write your own or ask about the decision, and send.
+
+Answering does not resolve the decision: Claude reads the answer and decides
+whether it settles it, then resolves it with `record_decision`, naming the
+project when it is not its own. Until then the decision's detail reads
+`Answered (b), Dec 5 · awaiting Claude`, or, for a reply, `Answered with a
+reply` with what you wrote beneath it. Other changes you made in the pane
+are told to Claude with your next typed prompt, not with an answer.
+
 | Key | On | Does |
 |---|---|---|
+| `1`–`9` | open decision, expanded | Answer it with that option, sent to Claude (see above) |
 | `r` | open decision | Resolve, typing the resolution (optional) |
 | `d` | open decision / bead | Drop it / stop tracking it (the bead itself is untouched) |
 | `o` | settled decision | Reopen |

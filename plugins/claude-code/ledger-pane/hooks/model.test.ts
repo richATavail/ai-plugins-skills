@@ -1,13 +1,19 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import type { BeadItem, DecisionItem, LedgerSession } from '../types'
+import type { BeadItem, DecisionItem, LedgerSession, Topic } from '../types'
 import {
+  answerLine,
+  answerPlace,
+  answerText,
   countLabel,
   dayLabel,
   decisionDetail,
   decisionList,
+  draftedReply,
   noteText,
+  projectNamed,
   promotionDescription,
+  replyText,
   namedAfter,
   rowLabel,
   toolRequest,
@@ -43,6 +49,7 @@ const decision = (id: string, overrides: Partial<DecisionItem> = {}): DecisionIt
   options: [],
   resolution: null,
   promotedTo: null,
+  answer: null,
   source: 'tool',
   sessionId: 's1',
   createdAt: '2026-10-22T00:00:00Z',
@@ -198,8 +205,25 @@ describe('the tool’s input', () => {
   // sentence saying what is missing, not recorded half-formed.
   test('well-formed calls become requests', () => {
     expect(toolRequest({ action: 'open', title: ' Which? ', options: ['a', 3, 'b'] })).toEqual({ action: 'open', title: 'Which?', options: ['a', 'b'] })
-    expect(toolRequest({ action: 'resolve', id: 'D-AAAA', resolution: 'a' })).toEqual({ action: 'resolve', id: 'D-AAAA', resolution: 'a' })
-    expect(toolRequest({ action: 'drop', id: 'D-AAAA' })).toEqual({ action: 'drop', id: 'D-AAAA', reason: null })
+    expect(toolRequest({ action: 'resolve', id: 'D-AAAA', resolution: 'a' })).toEqual({
+      action: 'resolve',
+      id: 'D-AAAA',
+      resolution: 'a',
+      project: null,
+    })
+    expect(toolRequest({ action: 'drop', id: 'D-AAAA' })).toEqual({ action: 'drop', id: 'D-AAAA', reason: null, project: null })
+    expect(toolRequest({ action: 'resolve', id: 'D-AAAA', resolution: 'a', project: ' there ' })).toEqual({
+      action: 'resolve',
+      id: 'D-AAAA',
+      resolution: 'a',
+      project: 'there',
+    })
+    expect(toolRequest({ action: 'drop', id: 'D-AAAA', project: THERE })).toEqual({
+      action: 'drop',
+      id: 'D-AAAA',
+      reason: null,
+      project: THERE,
+    })
     expect(toolRequest({ action: 'list' })).toEqual({ action: 'list', scope: 'topic' })
     expect(toolRequest({ action: 'list', scope: 'project' })).toEqual({ action: 'list', scope: 'project' })
   })
@@ -209,6 +233,99 @@ describe('the tool’s input', () => {
     expect(toolRequest({ action: 'resolve', id: 'D-AAAA' })).toHaveProperty('refusal')
     expect(toolRequest({ action: 'close' })).toHaveProperty('refusal')
     expect(toolRequest({ action: 'list', scope: 'everything' })).toHaveProperty('refusal')
+  })
+})
+
+describe('naming a project', () => {
+  // Claude settles a decision the person answered from another project's
+  // tier by naming that project as the pane does, or by its root; a name
+  // two projects share must not settle a decision in the wrong one.
+  test('a root or an unshared folder name finds the project', () => {
+    expect(projectNamed(THERE, [HERE, THERE])).toEqual({ root: THERE })
+    expect(projectNamed('there', [HERE, THERE])).toEqual({ root: THERE })
+  })
+
+  test('a shared name is refused with both roots, and an unknown one is refused', () => {
+    expect(projectNamed('there', [HERE, THERE, '/elsewhere/there'])).toEqual({
+      refusal: 'More than one project is named there: /work/there, /elsewhere/there. Give its root instead.',
+    })
+    expect(projectNamed('/elsewhere/there', [HERE, THERE, '/elsewhere/there'])).toEqual({ root: '/elsewhere/there' })
+    expect(projectNamed('nowhere', [HERE, THERE])).toEqual({ refusal: 'No project nowhere in the ledger.' })
+  })
+})
+
+describe('answering from the pane', () => {
+  /** A topic of this project; tests name it. */
+  const topic = (id: string, name: string): Topic => ({
+    project: HERE,
+    id,
+    name,
+    archivedAt: null,
+    createdAt: '2026-10-22T00:00:00Z',
+    updatedAt: '2026-10-22T00:00:00Z',
+  })
+  const asked = decision('D-A9Z6', {
+    title: 'How does the path reach the caller?',
+    options: ['(a) The suffix stage returns it', '(b) The caller derives it'],
+    ledgerSession: 'S-6VMD',
+  })
+
+  // Claude must find the decision from the text alone, even one of another
+  // project: the place names the project first, then the topic or
+  // Unsorted, then the ledger session.
+  test('the place names project, topic or Unsorted, and session', () => {
+    const filed = [session('S-6VMD', { topic: 'T-0001', name: 'Nov 21' })]
+    expect(answerPlace(asked, filed, [topic('T-0001', 'code-spec-changes')])).toBe('here › code-spec-changes › S-6VMD "Nov 21"')
+    expect(answerPlace(asked, [session('S-6VMD', { name: 'Nov 21' })], [])).toBe('here › Unsorted › S-6VMD "Nov 21"')
+  })
+
+  // The answer carries the question and the option whole, and says the
+  // decision is still open, so Claude knows it is its to settle.
+  test('an answer carries the decision, the question and the option', () => {
+    expect(answerText(asked, 'here › Unsorted › S-6VMD "Nov 21"', '(b) The caller derives it')).toBe(
+      'From the ledger pane: answering D-A9Z6 in here › Unsorted › S-6VMD "Nov 21", still open.\n' +
+        'Question: How does the path reach the caller?\n' +
+        'Answer: (b) The caller derives it',
+    )
+    expect(answerText(asked, 'here › Unsorted › S-6VMD "Nov 21"', null).split('\n')[2]).toBe('Answer: ')
+  })
+
+  // A reply drafted from Something else… and sent is recorded against its
+  // decision with what the person wrote after Answer:, however many lines;
+  // any other prompt, or one naming a decision that is settled or not in
+  // that project, is not.
+  test('a sent draft is known by its opening line, and its reply kept whole', () => {
+    const draft = answerText(asked, 'here › Unsorted › S-6VMD "Nov 21"', null) + 'neither:\nuse a third way '
+    expect(draftedReply(draft, [asked])).toEqual({ key: { project: HERE, id: 'D-A9Z6' }, text: 'neither:\nuse a third way' })
+    expect(draftedReply('neither, use a third way', [asked])).toBeNull()
+    expect(draftedReply(draft, [{ ...asked, status: 'resolved' }])).toBeNull()
+    expect(draftedReply(draft, [{ ...asked, project: THERE }])).toBeNull()
+  })
+
+  // The pane shows what was sent and that Claude has yet to settle it, so
+  // the person does not answer twice; once settled the line goes.
+  test('the awaiting line names the answer sent, and goes once settled', () => {
+    const at = '2026-12-05T15:00:00Z'
+    expect(answerLine({ ...asked, answer: { kind: 'option', option: '(b) The caller derives it', at } })).toBe(
+      'Answered (b), Dec 5 · awaiting Claude',
+    )
+    expect(answerLine(decision('D-BBBB', { options: ['Yes', 'No'], answer: { kind: 'option', option: 'No', at } }))).toBe(
+      'Answered option 2, Dec 5 · awaiting Claude',
+    )
+    expect(answerLine({ ...asked, answer: { kind: 'reply', text: 'sideways', at } })).toBe(
+      'Answered with a reply, Dec 5 · awaiting Claude',
+    )
+    expect(answerLine(asked)).toBeNull()
+    expect(answerLine({ ...asked, status: 'resolved', answer: { kind: 'reply', text: 'sideways', at } })).toBeNull()
+  })
+
+  // The person must see what they replied, not only that they did; an
+  // option names itself in the line above, so it has no text here.
+  test('a reply shows its text while it awaits Claude', () => {
+    const at = '2026-12-05T15:00:00Z'
+    expect(replyText({ ...asked, answer: { kind: 'reply', text: 'sideways', at } })).toBe('sideways')
+    expect(replyText({ ...asked, answer: { kind: 'option', option: '(a) The suffix stage returns it', at } })).toBeNull()
+    expect(replyText({ ...asked, status: 'dropped', answer: { kind: 'reply', text: 'sideways', at } })).toBeNull()
   })
 })
 
@@ -233,6 +350,12 @@ describe('detail', () => {
       'Promoted to ws-k2',
     ])
     expect(decisionDetail(decision('D-BBBB'), []).split('\n').slice(0, 2)).toEqual(['No options were offered', 'Open'])
+  })
+
+  // An open decision's options are drawn as rows to press; listing them
+  // as text too would show each twice.
+  test('an open decision with options leaves them out of its text', () => {
+    expect(decisionDetail(decision('D-CCCC', { options: ['a', 'b'] }), []).split('\n')[0]).toBe('Open')
   })
 
   // bd pads its lines and leaves blank lines behind; the pane must show
