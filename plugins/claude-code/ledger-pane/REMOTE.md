@@ -16,15 +16,24 @@ log.
 It is a brainstorm turned into a plan: nothing here is built, and
 nothing in §13 has been tried yet.
 
+**Who it is for.** The plugin is open source, so "the person" is anyone
+who installs it, not its author. The plan ships as much of the
+infrastructure as it can, ready to deploy, and leaves each choice that
+depends on the person (where it runs, who signs in, what it stores) to
+configuration with a working default. No one but the person holds their
+data: the project hosts nothing for its users.
+
 ## 1. Introduction
 
 **What it is.** An optional **replica**: a copy of the ledger kept at a
 remote **target**, pushed from the person's computers and readable from
 the Claude mobile app. Two targets are offered:
 
-- **Service** (§6): a small HTTPS service the person runs. It holds the
-  replica, takes pushes from the plugin, and serves the replica over MCP
-  as a claude.ai custom connector, behind the person's own login. Claude
+- **Service** (§6): a small HTTPS service the person deploys from the
+  kit the repository ships (§6.5), configured for their host and sign-in
+  (§9.2). It holds the replica, takes pushes from the plugin, and serves
+  the replica over MCP as a claude.ai custom connector, behind the
+  person's own login. Claude
   in the mobile app can then answer "what is open in wovenspec?", and a
   page can draw the tiers through that connector.
 - **Artifact** (§5): the database of a private claude.ai artifact, for
@@ -240,8 +249,30 @@ Stated in the README, and shown once when the target is chosen:
 
 ## 6. Target: service
 
-The recommended target. A service the person runs, single-owner by
-design.
+The recommended target. A service the person deploys from the kit in
+`remote/service/`, owned by them. One deployment serves the identities
+it is configured to let in (§9.2), one by default; each identity's
+replica is kept apart from every other's (§8).
+
+### 6.0 One codebase, several hosts
+
+The service is written once, in TypeScript, on a web framework that
+runs unchanged on Node, Bun, Deno and Cloudflare Workers (Hono, or one
+like it), so each deployment kit (§6.5) is configuration around the
+same code rather than a port. What differs between hosts sits behind
+three small interfaces, each with the implementations named:
+
+| Interface | Does | Implementations |
+|---|---|---|
+| `Store` | Applies batches, answers the read tools, prunes | SQLite (a file on a volume), Postgres, Cloudflare D1 |
+| `IdentityProvider` | Signs the person in upstream and names them | GitHub, any OpenID Connect issuer (Google, Microsoft Entra, Auth0, Okta, Keycloak, Authentik, …) |
+| `Secrets` | Reads the signing key and the provider's client secret | Environment variables, the host's secret store |
+
+The service is its own OAuth authorization server toward claude.ai and
+the plugin, issuing its own short-lived tokens, and hands only the
+sign-in itself to the upstream provider. So the connector and the push
+tokens work the same whichever provider the person picks, and adding a
+provider is one `IdentityProvider`.
 
 ### 6.1 Parts
 
@@ -288,24 +319,63 @@ The `Authorization` header goes in through `--config -`, on standard
 input with the body, never as an argument, where other processes on the
 computer could read it.
 
+When a computer connects, the plugin also checks the floor: it tries
+the URL once with `--tls-max 1.2` and refuses to connect if the service
+answers, naming the kit setting that fixes it. The same check runs in
+the service's own start-up self-test where the host allows it.
+
 ### 6.4 The connector
 
 The person adds `<url>/mcp` as a custom connector on claude.ai. claude.ai
-runs the OAuth flow against the service's authorization server; the
-service lets in only the identity it was set up for. From then on,
+runs the OAuth flow against the service's authorization server, which
+registers claude.ai as a client (dynamic client registration, or a
+client ID and secret the setup prints for the person to paste, §13);
+the service lets in only the identities it was set up for. From then on,
 Claude in any surface where the connector is offered, the mobile app
 among them (§13), can call the read tools, and the page (§7) can draw
 from them through the viewer's own credentials.
 
-### 6.5 Hosting
+### 6.5 Deployment kits
 
-Not chosen (§14). It must be reachable from the public internet, since
-claude.ai connects from Anthropic's servers: a home server behind a
-VPN alone will not do, though one behind a public tunnel will. Options
-to weigh: a serverless platform with a managed database, a small
-container host, or a box the person already runs. The repository ships
-the service as a reference implementation with a container image; the
-person deploys it.
+The service must be reachable from the public internet, since claude.ai
+connects from Anthropic's servers: a home server behind a VPN alone
+will not do, though one behind a public tunnel will. The repository
+ships a kit for each common way to run it, each complete enough to
+deploy with the host's own command-line tool and the settings of §9.2:
+
+| Kit | Runs as | Store | TLS 1.3 floor enforced by | Suits |
+|---|---|---|---|---|
+| `container` | A container image, with Caddy in front in a compose file | SQLite on a volume, or Postgres | Caddy, `protocols tls1.3`, certificates from Let's Encrypt | A VPS or a box the person already runs |
+| `container` + tunnel | The same, behind Cloudflare Tunnel or Tailscale Funnel | As above | The tunnel's edge (setting per tunnel, §13) | A home server with no public address |
+| `cloudflare` | A Worker | D1 | The zone's minimum TLS version, set by the kit's script | No server at all; a free tier covers one person |
+| `fly` | A Fly.io app | SQLite on a Fly volume, or Postgres | To be settled (§13); the kit is not shipped until it can be | A managed container host |
+
+Each kit has: the deploy files (compose file, `wrangler.toml`,
+`fly.toml`), a `.env.example` naming every setting of §9.2 with its
+default, a script that creates the secrets in the host's secret store,
+and a README that goes from nothing to a connected phone. A kit that
+cannot enforce TLS 1.3 is not shipped.
+
+### 6.6 Guided setup
+
+`/ledger remote setup` runs a skill the plugin ships, in which Claude
+walks the person through the whole of it, doing each step itself where
+it can and asking before each one that creates or changes anything
+outside the computer:
+
+1. Choose the target: service or artifact (§5.3 and §8 shown side by
+   side).
+2. For a service: choose a kit and a sign-in provider; Claude writes the
+   kit's configuration, prints the callback URL to register with the
+   provider, and runs the host's deploy command if its CLI is installed
+   and signed in.
+3. Check the deployment: health, the TLS floor (§6.3), sign-in.
+4. Connect this computer (§6.2) and push in full.
+5. Give the person the connector URL to add on claude.ai, and publish
+   the page (§7).
+
+Every step can also be done by hand from the kit's README; the skill is
+a convenience, not the only way in.
 
 ## 7. The page
 
@@ -330,7 +400,7 @@ phone first.
 
 | Property | Service | Artifact |
 |---|---|---|
-| Who can read the replica | The one identity the service allows, through the connector or page | The artifact's owner, by its `db` rules; Anthropic, as host |
+| Who can read the replica | Each identity the deployment lets in, its own replica only, through the connector or page; whoever runs the host | The artifact's owner, by its `db` rules; Anthropic, as host |
 | Who can write it | Machines holding a push token | The owner, through Claude |
 | Transport | TLS 1.3 only, enforced by the service; `curl --tlsv1.3` on push | Anthropic's; not under the person's control |
 | At rest | Encrypted volume or database encryption, the host's choice | Anthropic's storage |
@@ -353,10 +423,23 @@ Rules for both:
 - **Hostile text.** Titles are typed by people and by Claude: the
   service stores them as values and the page draws them as text, as
   `store.ts` already does for SQL (`DESIGN.md` §8.1).
-- **One owner.** The service refuses every identity but its owner's.
-  Serving several people is not a goal.
+- **Owners kept apart.** The service refuses every identity not in
+  `ALLOWED_IDENTITIES`, which by default holds one. Every row it stores
+  carries its owner, every query is scoped to the caller's, and push
+  tokens are bound to theirs, so a deployment several people share (a
+  household, a small team) never shows one person another's ledger.
+  Sharing a ledger between people is not a goal.
+- **TLS 1.3 is a floor, not a setting.** No kit offers an older
+  version, and the plugin will not push to a service that accepts one
+  (§6.3).
+- **Secure by default.** Every setting of §9.2 has a default that is
+  safe for one person on the public internet; loosening one is a
+  deliberate edit, and the service logs at start-up each setting that
+  departs from its default.
 
 ## 9. Configuration
+
+### 9.1 The plugin
 
 Added to `plugin.json`'s `userConfig`:
 
@@ -375,11 +458,41 @@ Commands, beside `/ledger`:
 
 | Command | Does |
 |---|---|
+| `/ledger remote setup` | The guided setup of §6.6, for either target |
 | `/ledger remote` | Shows the target, this machine, the last push and any failure |
 | `/ledger remote service <url>` | Connects this computer to a service (§6.2) |
 | `/ledger remote artifact` | Has Claude publish the page and set up the artifact target (§5.1) |
 | `/ledger remote push` | Pushes now (by Claude, for `artifact`) |
 | `/ledger remote off` | Stops pushing; asks before deleting this machine's part of the replica |
+
+### 9.2 The service
+
+Read from the environment, so every kit sets them the same way; the
+kits' `.env.example` lists them all. Secrets come from the host's
+secret store, never from a file in the repository.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `PUBLIC_URL` | (required) | The HTTPS URL the service is reached at; fixes the OAuth callback and the connector URL |
+| `IDP` | `github` | `github` or `oidc` |
+| `IDP_ISSUER` | | The OpenID Connect issuer URL, for `oidc` |
+| `IDP_CLIENT_ID`, `IDP_CLIENT_SECRET` | (required) | The service's registration with the provider; the secret from the secret store |
+| `ALLOWED_IDENTITIES` | (required) | Who may sign in: GitHub logins, or OIDC subjects or verified emails |
+| `STORE` | per kit | `sqlite:<path>`, `postgres:<url>` or `d1:<binding>` |
+| `SIGNING_KEY` | (required, secret) | Signs the service's own tokens; the setup script generates it |
+| `TOKEN_TTL_MINUTES` | `60` | Lifetime of a connector access token; refresh tokens rotate |
+| `MAX_DETAIL` | `titles` | The most detail the service accepts (§3): a push with more is cut down to it, so the service, not each computer, decides whether opening prompts may be stored |
+| `RETENTION_DAYS` | `90` | Settled rows older than this are pruned at the service too |
+| `ANSWERS` | `off` | Turns on answering from the phone, when §10 is built |
+
+### 9.3 Defaults for someone new
+
+A person who installs the plugin and does nothing has no target: nothing
+leaves the computer until they run `/ledger remote setup` or set
+`remote_target`. The setup's defaults are the safest working choice at
+each step: `titles`, the person's own identity alone, the `cloudflare`
+kit for someone with no server (it needs no machine of theirs and has a
+free tier) and `container` otherwise.
 
 ## 10. Later: answering from the phone
 
@@ -408,8 +521,14 @@ ledger-pane/
   hooks/keychain.ts        reading and writing the push token
   hooks/register.tsx       gains /ledger remote, ledger_replica, the push hooks, the failure line
   hooks/store.ts           gains schema v4 and the outbox triggers
+  skills/remote-setup/     the guided setup of §6.6
   remote/page/             the page of §7, one source for both targets
-  remote/service/          the reference service: push API, MCP endpoint, authorization, store
+  remote/service/          the service: push API, MCP endpoint, authorization
+    src/stores/            sqlite, postgres, d1
+    src/identity/          github, oidc
+    kits/container/        compose file with Caddy, Dockerfile, .env.example, README
+    kits/cloudflare/       wrangler.toml, D1 schema, secrets script, README
+    kits/fly/              fly.toml, README (once §13 settles its TLS floor)
   REMOTE.md                this plan
 ```
 
@@ -426,8 +545,14 @@ normalization), with the `curl` and keychain calls passed in, as
 - `store.ts` against a real `sqlite3`: the v3 → v4 migration; the
   triggers on insert, update, delete and pruning; no outbox rows with no
   target.
-- The service: its own test suite; a TLS 1.2 client refused; a revoked
-  machine token refused; a second identity refused at the connector.
+- The service: its own test suite, run against each `Store` and each
+  `IdentityProvider` (an OIDC issuer stood in for); a revoked machine
+  token refused; an identity not allowed refused at the connector; two
+  allowed identities that cannot see each other's rows; a push with more
+  detail than `MAX_DETAIL` cut down.
+- Each kit, in CI where the host allows it and by hand where it does
+  not: deployed from its README alone, a TLS 1.2 client refused, the
+  plugin connected, a push applied.
 - The page: drawn from a recorded replica for each target, hostile
   titles drawn as text.
 - Live: a decision opened on the computer shows on the phone, through
@@ -454,11 +579,20 @@ changes the plan before code is written.
    code, as it does for `sqlite3`.
 8. A hooks module can reach the keychain through `security` and
    `secret-tool` without a prompt on every push.
+9. Whether claude.ai's custom connectors use dynamic client
+   registration, or need a client ID and secret entered by hand; the
+   service offers both until this is known.
+10. Which hosts can hold a TLS 1.3 floor: Fly.io's edge, Cloudflare
+    Tunnel and Tailscale Funnel each need checking before their kit or
+    variant ships.
+11. Windows: the keychain (Credential Manager) and `curl` with
+    `--tlsv1.3`, for people who run Claude Code there.
 
 ## 14. Open questions
 
-1. **Hosting and identity provider** for the reference service. Both
-   shape how much of the OAuth work is ready-made.
+1. **Which kits and providers ship first.** Proposed: `container` and
+   `cloudflare`, with GitHub and generic OIDC; `fly` and the tunnel
+   variants once §13 settles their TLS floor.
 2. **Default for `remote_projects`**: all projects (convenient) or none
    until listed (private by default).
 3. **Machine names** on the page: the host name may say more than the
@@ -468,7 +602,14 @@ changes the plan before code is written.
    behind the same login.
 5. **Retention at the target**: follow each machine's `retention_days`
    (pruning already reaches the replica through the triggers), or keep
-   its own.
+   its own. The service has `RETENTION_DAYS` as a backstop either way.
+6. **Where the service lives**: in this plugin's folder, as planned
+   (§11), or in a repository of its own, which would let it be versioned,
+   released as an image and contributed to apart from the plugin.
+7. **A hosted service.** The project hosts nothing for its users (see
+   the preface). Whether to ever offer one is left open; it would make
+   the project a holder of other people's data, with everything that
+   brings.
 
 ## 15. Roadmap
 
@@ -477,8 +618,13 @@ changes the plan before code is written.
 | Schema v4: machine, outbox, triggers | Planned | | §4.1 |
 | Filtering by `remote_detail` and `remote_projects` | Planned | | §3 |
 | Artifact target, pushed by Claude | Planned | | §5; trials 4 to 6 |
-| Service target: push API, machine tokens | Planned | | §6.1 to §6.3; trials 7, 8 |
-| Service target: MCP connector | Planned | | §6.4; trials 1, 2 |
+| Service target: push API, machine tokens | Planned | | §6.1 to §6.3; trials 7, 8, 11 |
+| Service target: MCP connector, authorization, owners kept apart | Planned | | §6.0, §6.4, §8; trials 1, 2, 9 |
+| Stores: SQLite, Postgres, D1 | Planned | | §6.0 |
+| Sign-in: GitHub, generic OIDC | Planned | | §6.0 |
+| Kits: `container`, `cloudflare` | Planned | | §6.5 |
+| Kits: `fly`, tunnel variants | Planned | | §6.5; trial 10 |
+| Guided setup | Planned | | §6.6 |
 | The page, for both targets | Planned | | §7; trial 3 |
 | Answering from the phone | Deferred | | §10 |
 
@@ -490,3 +636,10 @@ changes the plan before code is written.
   infrastructure, weaker and pushed by Claude. One page draws both.
   Read-only from the phone first; answering later, through the pane's
   existing answer path.
+- **2026-12-11, later.** Written for anyone who installs the plugin, not
+  its author. The service is one codebase with its store, sign-in and
+  secrets behind interfaces, shipped as deployment kits (`container`,
+  `cloudflare`, later `fly` and tunnels), each enforcing the TLS 1.3
+  floor, configured by environment with safe defaults, and set up by a
+  guided skill or by hand. A deployment may let in several people, each
+  seeing only their own ledger. The project hosts nothing.
