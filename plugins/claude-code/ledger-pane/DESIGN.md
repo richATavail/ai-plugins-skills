@@ -931,6 +931,7 @@ with the live-session check of §11 still to run.
 | Link on first use; follow the root; desktop spares filed where taken up | Supported | ps-boy | None: a desktop session taken up from a spare was asked and filed in its project, live |
 | GitHub, Azure DevOps, Jira trackers | Deferred | | A `Tracker` each, a `kind` migration, per-project configuration |
 | Nested topics | Deferred | | Not wanted: topics are flat by design |
+| A remote copy, read from the phone | Planned | | Planned in `REMOTE.md`: a service or an artifact as target |
 
 ## 15. Change log
 
