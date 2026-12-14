@@ -19,6 +19,14 @@ through transcripts.
   resolved or dropped once you answer. It can settle a decision of
   another project by naming that project, as the pane does or by its
   root.
+- **Edits to an open decision.** When the question narrows before it is
+  settled, Claude rewords it or changes its options with
+  `record_decision`'s `edit` action instead of dropping it and opening
+  another, so it keeps its `D-` ID. New options replace the old list
+  whole. The tool's description and the system prompt tell Claude it can.
+  The old wording is kept in the ledger's history, and the decision's
+  detail reads `Edited by Claude, Dec 14`. A settled decision cannot be
+  edited.
 
 ## Projects, topics and sessions
 
@@ -92,7 +100,9 @@ Answering does not resolve the decision: Claude reads the answer and decides
 whether it settles it, then resolves it with `record_decision`, naming the
 project when it is not its own. Until then the decision's detail reads
 `Answered (b), Dec 5 · awaiting Claude`, or, for a reply, `Answered with a
-reply` with what you wrote beneath it. Other changes you made in the pane
+reply` with what you wrote beneath it. If Claude edits the decision instead,
+say because your reply asked for it to be put another way, the edit
+supersedes that answer and the line goes. Other changes you made in the pane
 are told to Claude with your next typed prompt, not with an answer.
 
 | Key | On | Does |

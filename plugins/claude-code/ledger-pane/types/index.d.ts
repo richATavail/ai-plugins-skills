@@ -57,8 +57,12 @@ export type DecisionItem = ItemCommon & {
   // The bead it was promoted to with `bd create --type=decision`.
   promotedTo: string | null
   // The latest answer sent from the pane while the decision is open; null
-  // when none was, and always null once it is settled.
+  // when none was, and always null once it is settled. An answer sent
+  // before Claude's latest edit is superseded by it and not shown.
   answer: Answer | null
+  // When Claude last changed its title or options with `edit`; null when
+  // it never has.
+  editedAt: string | null
 }
 
 /**

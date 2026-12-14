@@ -11,11 +11,13 @@ import {
   decisionList,
   draftedReply,
   noteText,
+  PROMPT_SECTION,
   projectNamed,
   promotionDescription,
   replyText,
   namedAfter,
   rowLabel,
+  TOOL_SCHEMA,
   toolRequest,
   topicInstruction,
   wrapDetail,
@@ -50,6 +52,7 @@ const decision = (id: string, overrides: Partial<DecisionItem> = {}): DecisionIt
   resolution: null,
   promotedTo: null,
   answer: null,
+  editedAt: null,
   source: 'tool',
   sessionId: 's1',
   createdAt: '2026-10-22T00:00:00Z',
@@ -200,6 +203,17 @@ describe('what Claude is told', () => {
   })
 })
 
+describe('what Claude is told of the tool', () => {
+  // Claude only uses an action it knows of: the schema offers edit, and
+  // the system prompt says when to reach for it rather than drop and reopen.
+  test('the schema and the system prompt offer edit', () => {
+    expect(TOOL_SCHEMA.properties.action.enum).toContain('edit')
+    expect(TOOL_SCHEMA.properties.title.description).toContain('edit')
+    expect(TOOL_SCHEMA.properties.options.description).toContain('replace the old list whole')
+    expect(PROMPT_SECTION).toContain('action "edit"')
+  })
+})
+
 describe('the tool’s input', () => {
   // The model writes this input; a malformed call must be refused with a
   // sentence saying what is missing, not recorded half-formed.
@@ -224,6 +238,28 @@ describe('the tool’s input', () => {
       reason: null,
       project: THERE,
     })
+    expect(toolRequest({ action: 'edit', id: 'D-AAAA', title: ' Which, now? ' })).toEqual({
+      action: 'edit',
+      id: 'D-AAAA',
+      title: 'Which, now?',
+      options: null,
+      project: null,
+    })
+    // A given list replaces the old one whole, so an empty one clears it.
+    expect(toolRequest({ action: 'edit', id: 'D-AAAA', options: ['a', 3, 'b'], project: THERE })).toEqual({
+      action: 'edit',
+      id: 'D-AAAA',
+      title: null,
+      options: ['a', 'b'],
+      project: THERE,
+    })
+    expect(toolRequest({ action: 'edit', id: 'D-AAAA', options: [] })).toEqual({
+      action: 'edit',
+      id: 'D-AAAA',
+      title: null,
+      options: [],
+      project: null,
+    })
     expect(toolRequest({ action: 'list' })).toEqual({ action: 'list', scope: 'topic' })
     expect(toolRequest({ action: 'list', scope: 'project' })).toEqual({ action: 'list', scope: 'project' })
   })
@@ -232,6 +268,9 @@ describe('the tool’s input', () => {
     expect(toolRequest({ action: 'open' })).toEqual({ refusal: 'open needs a title.' })
     expect(toolRequest({ action: 'resolve', id: 'D-AAAA' })).toHaveProperty('refusal')
     expect(toolRequest({ action: 'close' })).toHaveProperty('refusal')
+    expect(toolRequest({ action: 'edit', title: 'Which?' })).toEqual({ refusal: 'edit needs the decision id.' })
+    expect(toolRequest({ action: 'edit', id: 'D-AAAA' })).toEqual({ refusal: 'edit needs a new title, new options, or both.' })
+    expect(toolRequest({ action: 'edit', id: 'D-AAAA', title: '  ' })).toHaveProperty('refusal')
     expect(toolRequest({ action: 'list', scope: 'everything' })).toHaveProperty('refusal')
   })
 })
@@ -350,6 +389,14 @@ describe('detail', () => {
       'Promoted to ws-k2',
     ])
     expect(decisionDetail(decision('D-BBBB'), []).split('\n').slice(0, 2)).toEqual(['No options were offered', 'Open'])
+  })
+
+  // Claude may reword a decision after the person has read it; the detail
+  // says so, so a changed question is not mistaken for the one first asked.
+  test('an edited decision’s detail says when Claude edited it', () => {
+    const item = decision('D-DDDD', { editedAt: '2026-12-14T09:00:00Z' })
+    expect(decisionDetail(item, []).split('\n')).toContain('Edited by Claude, Dec 14')
+    expect(decisionDetail(decision('D-EEEE'), []).split('\n').some(line => line.startsWith('Edited'))).toBe(false)
   })
 
   // An open decision's options are drawn as rows to press; listing them

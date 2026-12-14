@@ -21,6 +21,7 @@ const decision = (id: string, session: string, overrides: Partial<DecisionItem> 
   resolution: null,
   promotedTo: null,
   answer: null,
+  editedAt: null,
   source: 'tool',
   sessionId: 'c1',
   createdAt: AT,

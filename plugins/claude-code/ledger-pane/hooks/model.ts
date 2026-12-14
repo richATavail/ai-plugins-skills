@@ -138,7 +138,10 @@ export const PROMPT_SECTION = [
   'Decision ledger: the person tracks open decisions in a pane.',
   'When you ask the person to choose between options in prose, call mcp__ledger-pane__record_decision',
   'with action "open" (a short title and the options) before asking, and with "resolve" (or "drop")',
-  'once they answer. Questions asked through AskUserQuestion are recorded on their own; do not record',
+  'once they answer. When the question or its options change before it is settled, call it with action',
+  '"edit" (the id, and a new "title", new "options", or both) instead of dropping it and opening another;',
+  'the new options replace the old list whole, and the decision keeps its id.',
+  'Questions asked through AskUserQuestion are recorded on their own; do not record',
   'them again. Call it with action "list" to see the open decisions, for example after compaction;',
   'its "scope" is "topic" by default, or "session" or "project". Settle a decision as soon as it is',
   `settled. A prompt "${ANSWER_LEAD} D-XXXX in <project> › …" is the person answering`,
@@ -175,16 +178,20 @@ export const topicInstruction = (topics: readonly string[]): string => {
 export const TOOL_SCHEMA = {
   type: 'object',
   properties: {
-    action: { type: 'string', enum: ['open', 'resolve', 'drop', 'list'] },
-    title: { type: 'string', description: 'open: the decision, in a short line' },
-    options: { type: 'array', items: { type: 'string' }, description: 'open: the choices offered, if any' },
-    id: { type: 'string', description: 'resolve, drop: the decision ID that open returned (D-XXXX)' },
+    action: { type: 'string', enum: ['open', 'edit', 'resolve', 'drop', 'list'] },
+    title: { type: 'string', description: 'open: the decision, in a short line; edit: its new wording' },
+    options: {
+      type: 'array',
+      items: { type: 'string' },
+      description: 'open: the choices offered, if any; edit: the new choices, which replace the old list whole ([] clears it)',
+    },
+    id: { type: 'string', description: 'edit, resolve, drop: the decision ID that open returned (D-XXXX)' },
     resolution: { type: 'string', description: 'resolve: what the person decided' },
     reason: { type: 'string', description: 'drop: why the decision no longer applies' },
     project: {
       type: 'string',
       description:
-        "resolve, drop: the decision's project when it is not this session's, by the name the ledger pane gives it (its folder's name) or its root path; omit for this project",
+        "edit, resolve, drop: the decision's project when it is not this session's, by the name the ledger pane gives it (its folder's name) or its root path; omit for this project",
     },
     scope: {
       type: 'string',
@@ -201,6 +208,8 @@ export type ListScope = 'session' | 'topic' | 'project'
 /** One call of the `record_decision` tool, checked. */
 export type ToolRequest =
   | { action: 'open'; title: string; options: string[] }
+  // null leaves that part as it is; options, when given, replace the list whole.
+  | { action: 'edit'; id: string; title: string | null; options: string[] | null; project: string | null }
   | { action: 'resolve'; id: string; resolution: string; project: string | null }
   | { action: 'drop'; id: string; reason: string | null; project: string | null }
   | { action: 'list'; scope: ListScope }
@@ -214,11 +223,21 @@ export const toolRequest = (input: Readonly<Record<string, unknown>>): ToolReque
     const value = input[key]
     return typeof value === 'string' && value.trim() !== '' ? value.trim() : null
   }
+  const options = (): string[] | null =>
+    Array.isArray(input.options) ? input.options.filter((o): o is string => typeof o === 'string') : null
   switch (input.action) {
     case 'open': {
       const title = text('title')
-      const options = Array.isArray(input.options) ? input.options.filter((o): o is string => typeof o === 'string') : []
-      return title === null ? { refusal: 'open needs a title.' } : { action: 'open', title, options }
+      return title === null ? { refusal: 'open needs a title.' } : { action: 'open', title, options: options() ?? [] }
+    }
+    case 'edit': {
+      const id = text('id')
+      const title = text('title')
+      const replaced = options()
+      if (id === null) return { refusal: 'edit needs the decision id.' }
+      return title === null && replaced === null
+        ? { refusal: 'edit needs a new title, new options, or both.' }
+        : { action: 'edit', id, title, options: replaced, project: text('project') }
     }
     case 'resolve': {
       const id = text('id')
@@ -294,12 +313,14 @@ export const decisionList = (
 
 /**
  * A decision's detail, as expanded beneath its row: the options offered,
- * how it was settled, and where and when it was raised.
+ * how it was settled, where and when it was raised, and when Claude last
+ * edited it, if it did.
  *
  * ```
  * Options: SQLite; JSON
  * Resolved: SQLite
  * Raised in S-3PZ8 "Oct 22 · migrate the schema" by Claude Code session 1f0e…, Oct 22
+ * Edited by Claude, Oct 23
  * Promoted to ws-k2
  * ```
  */
@@ -318,6 +339,7 @@ export const decisionDetail = (item: DecisionItem, sessions: readonly LedgerSess
     isPressable ? '' : item.options.length > 0 ? `Options: ${item.options.join('; ')}` : 'No options were offered',
     settled,
     `Raised in ${where} by Claude Code session ${item.sessionId}, ${dayLabel(item.createdAt)}`,
+    item.editedAt === null ? '' : `Edited by Claude, ${dayLabel(item.editedAt)}`,
     item.promotedTo === null ? '' : `Promoted to ${item.promotedTo}`,
   ]
     .filter(Boolean)

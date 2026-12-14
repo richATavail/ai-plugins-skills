@@ -153,12 +153,13 @@ CREATE INDEX events_waiting ON events (session_id, delivered);
 export type Actor = 'agent' | 'person' | 'bd'
 
 /**
- * What a change did. The first ten are done to items; the rest to
+ * What a change did. The first eleven are done to items; the rest to
  * topics and ledger sessions, whose event names the topic's or session's
  * ID in place of an item's.
  */
 export type Action =
   | 'opened'
+  | 'edited'
   | 'answered'
   | 'replied'
   | 'resolved'
@@ -333,8 +334,13 @@ export async function load(run: Runner): Promise<Ledger> {
   CASE WHEN kind = 'decision' AND status = 'open' THEN (
     SELECT json_object('action', e.action, 'detail', e.detail, 'at', e.at) FROM events AS e
     WHERE e.project = items.project AND e.item_id = items.id AND e.action IN ('answered', 'replied')
+      AND e.seq > COALESCE((SELECT MAX(x.seq) FROM events AS x
+        WHERE x.project = items.project AND x.item_id = items.id AND x.action = 'edited'), 0)
     ORDER BY e.seq DESC LIMIT 1
-  ) END AS answer
+  ) END AS answer,
+  CASE WHEN kind = 'decision' THEN (
+    SELECT MAX(e.at) FROM events AS e WHERE e.project = items.project AND e.item_id = items.id AND e.action = 'edited'
+  ) END AS edited_at
 FROM items
 ORDER BY created_at DESC, id;`),
   ).map(toItem)
@@ -390,6 +396,7 @@ function toItem(row: Record<string, unknown>): Item {
     resolution: textOrNull(row.resolution),
     promotedTo: textOrNull(row.promoted_to),
     answer: row.answer === null || row.answer === undefined ? null : toAnswer(String(row.answer)),
+    editedAt: textOrNull(row.edited_at),
   } satisfies DecisionItem
 }
 
@@ -877,6 +884,61 @@ COMMIT;`),
   )
 
   return found.length > 0
+}
+
+/** A change to an open decision's wording: null leaves that part as it is. */
+export type DecisionEdit = {
+  title: string | null
+  // When given, replaces the list whole.
+  options: string[] | null
+}
+
+/** How an edit ended: made, or why not. */
+export type EditOutcome = 'edited' | 'missing' | 'settled' | 'unchanged'
+
+/**
+ * Changes an open decision's title, options, or both, keeping its ID, and
+ * records it as Claude's `edited` event whose detail is the wording it
+ * replaced, `{"title": …, "options": […]}`. A settled decision is left
+ * alone, as is one the edit would not change. The event is written first,
+ * since it copies the old wording from the row; it carries the new title,
+ * as every event carries the title the item has after it.
+ */
+export async function editDecision(
+  run: Runner,
+  key: ItemKey,
+  edit: DecisionEdit,
+  sessionId: string,
+  now: string,
+): Promise<EditOutcome> {
+  const v = literal({
+    ...key,
+    title: edit.title,
+    options: edit.options === null ? null : JSON.stringify(edit.options),
+    sessionId,
+    now,
+  })
+  const newTitle = `COALESCE(json_extract(${v}, '$.title'), title)`
+  const newOptions = `COALESCE(json_extract(${v}, '$.options'), options)`
+  const editable = `project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id')
+  AND kind = 'decision' AND status = 'open' AND (${newTitle} <> title OR ${newOptions} <> options)`
+  const found = rows(
+    await run(`BEGIN IMMEDIATE;
+INSERT INTO events (project, item_id, title, session_id, at, actor, action, detail)
+SELECT project, id, ${newTitle}, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'), 'agent', 'edited',
+  json_object('title', title, 'options', json(options))
+FROM items
+WHERE ${editable};
+UPDATE items SET title = ${newTitle}, options = ${newOptions}, updated_at = json_extract(${v}, '$.now')
+WHERE ${editable};
+SELECT CASE WHEN changes() > 0 THEN 'edited' ELSE COALESCE((
+  SELECT CASE WHEN status = 'open' THEN 'unchanged' ELSE 'settled' END FROM items
+  WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id') AND kind = 'decision'
+), 'missing') END AS outcome;
+COMMIT;`),
+  )
+
+  return String(found[0]?.outcome ?? 'missing') as EditOutcome
 }
 
 /**

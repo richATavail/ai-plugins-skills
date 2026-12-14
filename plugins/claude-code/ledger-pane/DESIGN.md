@@ -174,11 +174,25 @@ The plugin registers one tool, `record_decision`:
 | Action | Input | Effect |
 |---|---|---|
 | `open` | `title`, optional `options` | Adds an `open` decision to this session's ledger session; returns its ID |
+| `edit` | `id`, `title` and/or `options`, optional `project` | Changes an `open` decision's wording in place, keeping its ID; `options` replaces the list whole |
 | `resolve` | `id`, `resolution`, optional `project` | Marks it `resolved` |
 | `drop` | `id`, optional `reason`, optional `project` | Marks it `dropped` |
 | `list` | optional `scope`: `session`, `topic` (default) or `project` | Returns the open decisions in that scope, one per line |
 
-`resolve` and `drop` accept any decision of the project, so Claude can
+`edit` exists so a decision sharpened in conversation keeps its ID rather
+than being dropped and reopened. It is refused for a settled decision, a
+missing one, or an edit that changes nothing. It writes an `edited` event
+(actor `agent`) whose detail is the previous wording as JSON
+(`{"title": …, "options": […]}`), and the decision's detail in the pane
+reads `Edited by Claude, <day>`. An answer sent from the pane (§5.6) before
+the latest edit is superseded by it: the pane's `awaiting Claude` line shows
+only an answer sent after it. The answer reached Claude as a prompt before
+it could edit, so the edit is Claude acting on it, and refusing an edit
+while an answer waits would forbid editing for good, since that answer
+stays attached until the decision is settled. The person has no key to
+edit a decision.
+
+`edit`, `resolve` and `drop` accept any decision of the project, so Claude can
 settle an item raised in another session of the topic. With `project`
 they settle a decision of another project, named as the pane names it
 (the root's last folder) or by its root; a name two projects share is
@@ -198,7 +212,8 @@ D-M41C: Keep the flat layout? [S-3PZ8 "Oct 22 · migrate the schema"]
 
 A `prompt.compose` hook adds one short section to the system prompt:
 open a decision when asking the person to choose something not asked
-through the question dialog, and resolve it when they answer. The topic
+through the question dialog, edit it rather than drop and reopen it when
+the question changes, and resolve it when they answer. The topic
 question is asked for through the prompt instead (§6.2), since it is
 wanted once, not in every system prompt.
 
@@ -668,7 +683,7 @@ CREATE TABLE events (
 CREATE INDEX events_waiting ON events (session_id, delivered);
 ```
 
-`action` is one of `opened`, `answered`, `replied`, `resolved`, `dropped`, `reopened`,
+`action` is one of `opened`, `edited`, `answered`, `replied`, `resolved`, `dropped`, `reopened`,
 `promoted`, `tracked`, `untracked`, `refreshed` for items, and
 `created`, `renamed`, `attached`, `merged`, `archived`, `unarchived`,
 `continued`, `cleared` for topics and ledger sessions.

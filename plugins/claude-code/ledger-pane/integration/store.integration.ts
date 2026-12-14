@@ -23,6 +23,7 @@ import {
   clearItem,
   clearTier,
   continueSession,
+  editDecision,
   ensureProject,
   findOrCreateTopic,
   linkSession,
@@ -430,6 +431,43 @@ test('answers are recorded, the latest shown while open, never as notes', async 
 // Beads keep bd's status; a bead bd no longer finds becomes gone and stops
 // being asked about. A bead is tracked once per project, in the ledger
 // session that first captured it.
+// An edit keeps the ID and keeps the old wording in its event; an answer
+// sent before it is superseded, one sent after it is shown; a settled,
+// missing or no-op edit changes nothing.
+test('an open decision is edited in place', async () => {
+  const run = await ready()
+  const session = await link(run)
+  const id = await openDecision(run, decision(session, { title: 'Which store?', options: ['SQLite', 'JSON'] }), 'agent', NOW)
+  const key = { project: ROOT, id }
+  await logAnswer(run, key, { kind: 'option', option: 'JSON' }, 's1', NOW)
+
+  assert.equal(await editDecision(run, key, { title: "Which store, 'now'?", options: null }, 's1', LATER), 'edited')
+  let item = (await load(run)).items.find(one => one.id === id)
+  assert.equal(item?.kind, 'decision')
+  if (item?.kind !== 'decision') return
+  assert.equal(item.title, "Which store, 'now'?")
+  assert.deepEqual(item.options, ['SQLite', 'JSON'])
+  assert.equal(item.editedAt, LATER)
+  assert.equal(item.answer, null)
+  const [event] = rows(await run(`SELECT title, actor, detail FROM events WHERE item_id = '${id}' AND action = 'edited';`))
+  assert.deepEqual(event, {
+    title: "Which store, 'now'?",
+    actor: 'agent',
+    detail: JSON.stringify({ title: 'Which store?', options: ['SQLite', 'JSON'] }),
+  })
+
+  assert.equal(await editDecision(run, key, { title: null, options: [] }, 's1', LATER), 'edited')
+  assert.equal(await editDecision(run, key, { title: "Which store, 'now'?", options: [] }, 's1', LATER), 'unchanged')
+  await logAnswer(run, key, { kind: 'reply', text: 'sideways' }, 's1', LATER)
+  item = (await load(run)).items.find(one => one.id === id)
+  assert.deepEqual(item?.kind === 'decision' ? [item.options, item.answer?.kind] : null, [[], 'reply'])
+
+  assert.equal(await editDecision(run, { project: ROOT, id: 'D-ZZZZ' }, { title: 'x', options: null }, 's1', LATER), 'missing')
+  await changeDecision(run, key, { status: 'resolved', resolution: 'x' }, 'agent', 'resolved', 's1', LATER)
+  assert.equal(await editDecision(run, key, { title: 'x', options: null }, 's1', LATER), 'settled')
+  assert.equal(rows(await run(`SELECT 1 FROM events WHERE item_id = '${id}' AND action = 'edited';`)).length, 2)
+})
+
 test('beads are tracked once and refreshed from bd', async () => {
   const run = await ready()
   const first = { project: ROOT, session: await link(run, 's1') }

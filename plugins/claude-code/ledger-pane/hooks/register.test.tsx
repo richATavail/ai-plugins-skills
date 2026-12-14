@@ -299,6 +299,39 @@ describe('the tool', () => {
     const malformed = await callLedger($, { action: 'open' })
     expect(malformed.deny).toBe('open needs a title.')
   })
+  /** The ledger answering an edit with `outcome`, as its closing SELECT prints it. */
+  const editing = (outcome: string) => (sql: string): string =>
+    sql.includes("'agent', 'edited'") ? `[{"outcome":"${outcome}"}]` : ''
+
+  // An edit keeps the decision's ID, so Claude goes on resolving the same
+  // one; the new wording must reach the store as given.
+  test('edit changes an open decision and keeps its id', async ($, on) => {
+    const calls = world(on, editing('edited'))
+    await start($)
+
+    const edited = await callLedger($, { action: 'edit', id: 'D-AAAA', title: 'Which store, now?', options: ['SQLite'] })
+    expect(edited.result).toBe('Edited D-AAAA; it keeps its id.')
+    const script = calls.sql.find(sql => sql.includes("'agent', 'edited'"))
+    expect(script).toContain('"title":"Which store, now?"')
+    expect(script).toContain('"options":"[\\"SQLite\\"]"')
+  })
+
+  // Each way an edit can fail says why, so Claude neither believes it
+  // edited nor retries something that cannot succeed.
+  test('edit is refused, saying why, when it cannot be made', async ($, on) => {
+    let outcome = 'missing'
+    world(on, sql => editing(outcome)(sql))
+    await start($)
+
+    expect((await callLedger($, { action: 'edit', id: 'D-ZZZZ', title: 'x' })).deny).toBe('No decision D-ZZZZ in this project.')
+    outcome = 'settled'
+    expect((await callLedger($, { action: 'edit', id: 'D-AAAA', title: 'x' })).deny).toBe(
+      'D-AAAA is settled; only an open decision can be edited.',
+    )
+    outcome = 'unchanged'
+    expect((await callLedger($, { action: 'edit', id: 'D-AAAA', title: 'x' })).deny).toBe('That edit leaves D-AAAA as it is.')
+    expect((await callLedger($, { action: 'edit', id: 'D-AAAA' })).deny).toBe('edit needs a new title, new options, or both.')
+  })
 })
 
 describe('the tool across projects', () => {

@@ -412,7 +412,7 @@ async function captureQuestions(
 }
 
 /**
- * The project a `resolve` or `drop` acts in: the session's own, `here`,
+ * The project an `edit`, `resolve` or `drop` acts in: the session's own, `here`,
  * when the call names none, else the ledger project `given` names, read
  * from the ledger as it stands so a project first seen by another session
  * since this one last read is found.
@@ -466,6 +466,24 @@ async function serveTool(
         )
         await reload($)
         return { result: `Opened ${id}. Resolve it with this id once the person answers.` }
+      }
+      case 'edit': {
+        const project = await projectOf($, request.project, current.project)
+        if ('refusal' in project) return { deny: project.refusal }
+        const key = { project: project.root, id: request.id }
+        const outcome = await store.editDecision(run, key, { title: request.title, options: request.options }, sessionId, now())
+        await reload($)
+        const where = project.root === current.project ? 'this project' : projectName(project.root)
+        switch (outcome) {
+          case 'edited':
+            return { result: `Edited ${request.id}; it keeps its id.` }
+          case 'unchanged':
+            return { deny: `That edit leaves ${request.id} as it is.` }
+          case 'settled':
+            return { deny: `${request.id} is settled; only an open decision can be edited.` }
+          case 'missing':
+            return { deny: `No decision ${request.id} in ${where}.` }
+        }
       }
       case 'resolve':
       case 'drop': {
@@ -1125,8 +1143,8 @@ export const register: Register = (on, options) => {
       name: TOOL,
       description:
         'Records a decision the person is asked to make, so it is tracked in their ledger pane: open it before ' +
-        'asking, resolve or drop it once they answer, list the open ones. Not for AskUserQuestion questions, ' +
-        'which are recorded on their own.',
+        'asking, edit its title or options while it is open, resolve or drop it once they answer, list the open ' +
+        'ones. Not for AskUserQuestion questions, which are recorded on their own.',
       inputSchema: TOOL_SCHEMA,
       isDeferred: false,
     })
