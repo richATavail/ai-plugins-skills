@@ -1134,7 +1134,7 @@ async function togglePane($: EngineInterface): Promise<string> {
 }
 
 export const register: Register = (on, options) => {
-  const retentionDays = typeof options.retention_days === 'number' && options.retention_days > 0 ? options.retention_days : 90
+  const retentionDays = typeof options.retention_days === 'number' && options.retention_days > 0 ? options.retention_days : 30
 
   on('session.start', async ($, e, next) => {
     isInteractive = e.isInteractive

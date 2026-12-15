@@ -146,7 +146,7 @@ sqlite3 -header -column ~/.claude/ledger-pane/ledger.db "
 ```
 
 Settled items, and sessions and projects left empty, are pruned after
-`retention_days` (default 90); open items and topics are never pruned. The
+`retention_days` (default 30); open items and topics are never pruned. The
 ledger is a working list, not a record: a decision worth keeping is promoted to
 `bd`, and clearing a tier or a settled item deletes the ledger's rows from the
 database; beads in `bd` are untouched.
