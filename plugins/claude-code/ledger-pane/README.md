@@ -155,5 +155,23 @@ database; beads in `bd` are untouched.
 
 ## Install
 
-See [`../README.md`](../README.md). `DESIGN.md` is the plan it is built to;
+It needs the `sqlite3` command-line shell, which macOS ships. Beads are
+tracked only where `bd` is installed; without it the pane holds decisions
+alone. Install from GitHub, no clone needed:
+
+```bash
+claude plugin install ledger-pane --marketplace richATavail/ai-plugins-skills
+```
+
+or, inside Claude Code,
+`/plugin install ledger-pane --marketplace richATavail/ai-plugins-skills`.
+It loads in the next session, or after `/reload-plugins`. The install notes
+that `retention_days` is not set; it need not be, and defaults to 30 (see
+[Where it keeps things](#where-it-keeps-things)). Update it with
+`claude plugin update ledger-pane@plugins-skills`.
+
+The install name is `ledger-pane@plugins-skills`: the marketplace is
+`plugins-skills`, not the repository's name. [`../README.md`](../README.md)
+covers older Claude Code, updating, the `No marketplace by that name` error,
+and working from a checkout. `DESIGN.md` is the plan it is built to;
 `DEVELOPMENT.md` covers checking a change.

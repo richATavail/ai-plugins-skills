@@ -3,7 +3,7 @@
   "owner": {
     "name": "Rich"
   },
-  "description": "Rich's general-purpose Claude Code plugins, read in place from this checkout",
+  "description": "Rich's general-purpose Claude Code plugins",
   "plugins": [
     {
       "name": "adversarial-review-pane",

@@ -7,14 +7,23 @@ folder (`.adversarial-review/` in the repository) and changes nothing.
 
 ## Install
 
-See [`../README.md`](../README.md); the short form:
+The pane shows what the `/adversarial-review` skill writes, so install the
+skills too ([`../../../skills/README.md`](../../../skills/README.md)). Install
+the pane from GitHub, no clone needed:
 
 ```bash
-claude plugin marketplace add "$(pwd)"
-claude plugin install adversarial-review-pane@plugins-skills -s user
+claude plugin install adversarial-review-pane --marketplace richATavail/ai-plugins-skills
 ```
 
-Restart Claude Code afterwards.
+or, inside Claude Code,
+`/plugin install adversarial-review-pane --marketplace richATavail/ai-plugins-skills`.
+It loads in the next session, or after `/reload-plugins`. Update it with
+`claude plugin update adversarial-review-pane@plugins-skills`.
+
+The install name is `adversarial-review-pane@plugins-skills`: the
+marketplace is `plugins-skills`, not the repository's name.
+[`../README.md`](../README.md) covers older Claude Code, updating, the
+`No marketplace by that name` error, and working from a checkout.
 
 ## Use
 

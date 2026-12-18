@@ -8,29 +8,87 @@
 
 ## Installing
 
-The repository root is one local marketplace, `plugins-skills`, declared in
-`.claude-plugin/marketplace.json`; each plugin is listed there by its path
-relative to the root. From a checkout of this repository, register the
-marketplace once, then install each plugin you want:
+The plugins are published from the GitHub repository
+`richATavail/ai-plugins-skills`, whose root is a marketplace named
+`plugins-skills`. No clone is needed. Install a plugin with one command,
+which adds the marketplace the first time:
+
+```bash
+claude plugin install ledger-pane --marketplace richATavail/ai-plugins-skills
+claude plugin install email-guard --marketplace richATavail/ai-plugins-skills
+claude plugin install adversarial-review-pane --marketplace richATavail/ai-plugins-skills
+```
+
+Inside a Claude Code session the same command is
+`/plugin install ledger-pane --marketplace richATavail/ai-plugins-skills`.
+The one-command form needs Claude Code 2.1.292 or later; on an older one,
+add the marketplace first and install by name:
+
+```bash
+claude plugin marketplace add richATavail/ai-plugins-skills
+claude plugin install ledger-pane@plugins-skills
+```
+
+A plugin is installed for your user (every project) unless `-s project` or
+`-s local` says otherwise. It loads in the next session, or in the current
+one after `/reload-plugins`; `claude plugin list` shows whether it is
+enabled and its version. Each plugin's README names anything it needs
+beyond Claude Code.
+
+### The marketplace's name
+
+A plugin's install name is `<plugin>@plugins-skills`. `plugins-skills` is
+the `name` in `.claude-plugin/marketplace.json`, not the repository's name
+(`ai-plugins-skills`), and it is plural: `plugin-skills` names no
+marketplace.
+
+`No marketplace by that name has been added` means the name after the `@`
+is not a marketplace this machine knows. Check its spelling; if it is
+right, the marketplace has not been added here yet: install with
+`--marketplace richATavail/ai-plugins-skills`, or run
+`claude plugin marketplace add richATavail/ai-plugins-skills` first.
+
+### Updating
+
+Claude Code does not update this marketplace's plugins on its own unless
+you turn that on: in `/plugin`, open the Marketplaces tab, select
+`plugins-skills`, and turn on auto-update. Otherwise update a plugin when
+you choose:
+
+```bash
+claude plugin update ledger-pane@plugins-skills
+```
+
+A plugin changes only when its `version` in `plugin.json` does, so an
+update brings nothing until a new version is pushed.
+
+## Developing from a checkout
+
+To change a plugin, add the marketplace from a checkout of this repository
+instead of from GitHub:
 
 ```bash
 claude plugin marketplace add "$(pwd)"
-claude plugin install adversarial-review-pane@plugins-skills -s user
+claude plugin install ledger-pane@plugins-skills
 ```
 
-Restart Claude Code afterwards; `claude plugin list` shows whether it is
-enabled and the folder it is read from.
+Because that marketplace is a local folder and each plugin's source is a
+path relative to it, Claude Code reads the plugin from the checkout
+itself, not from a cached copy: an edit takes effect at the next session
+start or after `/reload-plugins`, with no `claude plugin update`. Each
+plugin's `DEVELOPMENT.md` gives its checks.
+
+A machine knows one marketplace named `plugins-skills`, from GitHub or
+from a checkout. To switch, remove it first with
+`claude plugin marketplace remove plugins-skills`, then add the other and
+install again.
 
 ## Changing a plugin
 
-Because the marketplace is a local folder and each plugin's source is a
-relative path, Claude Code reads a plugin from this checkout itself, not from
-a cached copy. An edit takes effect at the next session start or after
-`/reload-plugins`, with no version bump and no `claude plugin update`. Each
-plugin's `DEVELOPMENT.md` gives its checks.
-
-A new plugin is added by listing it in `.claude-plugin/marketplace.json` and
-installing it as above.
+Bump the plugin's `version` in its `.claude-plugin/plugin.json` with every
+change pushed: installs from GitHub see a new version only when that
+string changes. A new plugin is added by listing it in
+`.claude-plugin/marketplace.json`.
 
 The `.claude-plugin/types/` folder is written by Claude Code when it loads the
 plugin; git ignores it.

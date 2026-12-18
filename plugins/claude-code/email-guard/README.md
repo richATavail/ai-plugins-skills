@@ -78,4 +78,18 @@ type it.
 
 ## Install
 
-See [`../README.md`](../README.md).
+Install from GitHub, no clone needed:
+
+```bash
+claude plugin install email-guard --marketplace richATavail/ai-plugins-skills
+```
+
+or, inside Claude Code,
+`/plugin install email-guard --marketplace richATavail/ai-plugins-skills`.
+It loads in the next session, or after `/reload-plugins`. Update it with
+`claude plugin update email-guard@plugins-skills`.
+
+The install name is `email-guard@plugins-skills`: the marketplace is
+`plugins-skills`, not the repository's name. [`../README.md`](../README.md)
+covers older Claude Code, updating, the `No marketplace by that name` error,
+and working from a checkout.
