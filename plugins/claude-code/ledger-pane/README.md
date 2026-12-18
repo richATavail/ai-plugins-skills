@@ -58,6 +58,13 @@ topic (or Unsorted), with a breadcrumb such as
 shown, such as `All` or the project, to go straight there; `u` goes up one
 tier at a time.
 
+The pane paints its own background by default, which covers a background
+image or transparency set in the terminal. To let the terminal's show
+through, set the plugin's `background` option to `transparent`: run
+`/plugin`, open ledger-pane from the installed plugins, and edit its options.
+`/ledger-background` switches between the two for the current session,
+whether the pane is open or not, and leaves the option as it is.
+
 | Tier | Shows |
 |---|---|
 | All projects | Each project, with its outstanding counts (`2 ? · 3 ●`: two open decisions, three beads) |
@@ -166,8 +173,9 @@ claude plugin install ledger-pane --marketplace richATavail/ai-plugins-skills
 or, inside Claude Code,
 `/plugin install ledger-pane --marketplace richATavail/ai-plugins-skills`.
 It loads in the next session, or after `/reload-plugins`. The install notes
-that `retention_days` is not set; it need not be, and defaults to 30 (see
-[Where it keeps things](#where-it-keeps-things)). Update it with
+that `retention_days` and `background` are not set; they need not be, and
+default to 30 (see [Where it keeps things](#where-it-keeps-things)) and
+`opaque` (see [The pane](#the-pane)). Update it with
 `claude plugin update ledger-pane@plugins-skills`.
 
 The install name is `ledger-pane@plugins-skills`: the marketplace is

@@ -27,6 +27,9 @@ const PANE = {
   },
 } as const
 
+/** Whether the ledger's pane is up, and the background each open asked for: undefined for opaque. */
+type PaneSurface = { isUp: boolean; painted: (string | undefined)[] }
+
 /** What the stood-in tools were asked: each SQL script, and each `bd` argv. */
 type Calls = { sql: string[]; bd: { argv: readonly string[]; cwd: string | undefined }[] }
 
@@ -34,13 +37,15 @@ type Calls = { sql: string[]; bd: { argv: readonly string[]; cwd: string | undef
  * Stands the session, `sqlite3` and `bd` in. `sqlite` answers each script
  * (stdout, or null for a failure); `bd` answers each `bd` argv; `rootOf`
  * says where the session is at each ask, a folder under `/work/` being a
- * repository of its own and any other none.
+ * repository of its own and any other none. `pane` starts open or not, and
+ * gathers the background of each open.
  */
 function world(
   on: On,
   sqlite: (sql: string) => string | null,
   bd: (argv: readonly string[]) => string = () => '',
   rootOf: () => string = () => ROOT,
+  pane: PaneSurface = { isUp: false, painted: [] },
 ): Calls {
   const calls: Calls = { sql: [], bd: [] }
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
@@ -52,8 +57,14 @@ function world(
     return { value: root.startsWith('/work/') ? { root, remote: null, internal: false, name: null } : null }
   })
   on('session.root', () => ({ value: rootOf() }))
-  on('ui.panes', () => ({ value: [] }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.panes', () => ({
+    value: pane.isUp ? [{ id: 'ledger', title: 'Ledger', isShown: true, isFocused: false, isPlaced: true }] : [],
+  }))
+  on('ui.open', (_$, e) => {
+    pane.isUp = true
+    pane.painted.push(e.backgroundColor)
+    return { value: { isPlaced: true } }
+  })
   // The ring moves wherever it is asked; a test's pane holds no keyboard
   // for the engine to refuse it by.
   on('ui.focus', () => ({}))
@@ -1004,5 +1015,55 @@ describe('answering a decision from the pane', () => {
     await $.prompt.submit({ text: reply, origin: { kind: 'composer' }, wait: true })
     const logged = calls.sql.find(sql => sql.includes(LOGGED))
     expect(logged).toContain('"action":"replied","detail":"sideways"')
+  })
+})
+
+describe('the pane’s background', () => {
+  const run = async ($: Engine, command: string) =>
+    $.command.run({
+      command,
+      args: '',
+      origin: { kind: 'composer' },
+      presentation: { isFullscreen: false, columns: 80 },
+    } as Parameters<Engine['command']['run']>[0])
+
+  /** Stands the world in around a pane open or not, and returns the background of each open. */
+  const surface = (on: On, isUp = false): (string | undefined)[] => {
+    const pane: PaneSurface = { isUp, painted: [] }
+    world(on, empty, undefined, undefined, pane)
+    return pane.painted
+  }
+
+  test('is opaque unless the option says otherwise', async ($, on) => {
+    const painted = surface(on)
+    await start($)
+    await run($, 'ledger')
+    expect(painted).toEqual([undefined])
+  })
+
+  test('/ledger-background repaints an open pane, and back', { options: { background: 'transparent' } }, async ($, on) => {
+    const painted = surface(on)
+    await start($)
+    await run($, 'ledger')
+    expect((await run($, 'ledger-background')).text).toContain('opaque')
+    expect((await run($, 'ledger-background')).text).toContain('transparent')
+    expect(painted).toEqual(['transparent', undefined, 'transparent'])
+  })
+
+  // Toggling must not open a pane the person has closed.
+  test('/ledger-background with the pane closed waits for the next /ledger', async ($, on) => {
+    const painted = surface(on)
+    await start($)
+    await run($, 'ledger-background')
+    expect(painted).toEqual([])
+    await run($, 'ledger')
+    expect(painted).toEqual(['transparent'])
+  })
+
+  // Changing the option loads the plugin again under the open pane.
+  test('a load under an open pane gives it the option’s background', { options: { background: 'transparent' } }, async ($, on) => {
+    const painted = surface(on, true)
+    await start($)
+    expect(painted).toEqual(['transparent'])
   })
 })

@@ -138,6 +138,10 @@ let linkedRoot: string | null = null
 // Whether a person is at the prompt to answer the topic question: true for
 // a session started under one, or once a client that draws has attached.
 let isInteractive = false
+// Whether the pane lets the terminal's own background show through: the
+// `background` option's value at each load, which /ledger-background
+// switches until the session ends or the plugin is loaded again.
+let isTransparent = false
 // Each project's issue prefix, or null where the tracker gave none.
 const prefixes = new Map<string, string | null>()
 
@@ -1112,9 +1116,31 @@ async function clear($: EngineInterface, target: ClearTarget): Promise<void> {
   await reload($)
 }
 
+/** What `$.ui.open` is given for the pane's background: nothing for opaque, which leaves the surface's own. */
+function background(): { backgroundColor?: 'transparent' } {
+  return isTransparent ? { backgroundColor: 'transparent' } : {}
+}
+
+async function isPaneOpen($: EngineInterface): Promise<boolean> {
+  return (await $.ui.panes()).some(pane => pane.id === PANE)
+}
+
+/** Gives an open pane the background now chosen: opening an open pane again only changes how it is drawn. */
+async function repaintPane($: EngineInterface): Promise<void> {
+  if (await isPaneOpen($)) await $.ui.open({ id: PANE, title: 'Ledger', ...background() })
+}
+
+/** /ledger-background: switches the pane between opaque and transparent for this session, open or not. */
+async function toggleBackground($: EngineInterface): Promise<string> {
+  isTransparent = !isTransparent
+  await repaintPane($)
+
+  return `Ledger background: ${isTransparent ? 'transparent' : 'opaque'} for this session.`
+}
+
 /** /ledger: opens the pane, or closes it when it is open. */
 async function togglePane($: EngineInterface): Promise<string> {
-  if ((await $.ui.panes()).some(pane => pane.id === PANE)) {
+  if (await isPaneOpen($)) {
     await $.ui.close({ id: PANE })
     return 'Ledger closed.'
   }
@@ -1128,17 +1154,19 @@ async function togglePane($: EngineInterface): Promise<string> {
   }
   if (current !== null) await refreshTracked($, current.project)
   await reload($)
-  await $.ui.open({ id: PANE, title: 'Ledger', focus: true })
+  await $.ui.open({ id: PANE, title: 'Ledger', focus: true, ...background() })
 
   return 'Ledger opened.'
 }
 
 export const register: Register = (on, options) => {
   const retentionDays = typeof options.retention_days === 'number' && options.retention_days > 0 ? options.retention_days : 30
+  isTransparent = options.background === 'transparent'
 
   on('session.start', async ($, e, next) => {
     isInteractive = e.isInteractive
     await $.command.register({ name: 'ledger', description: 'Show or hide the ledger of decisions and beads, by project, topic and session' })
+    await $.command.register({ name: 'ledger-background', description: 'Switch the ledger pane between an opaque and a transparent background for this session' })
     await $.tool.register({
       name: TOOL,
       description:
@@ -1149,6 +1177,8 @@ export const register: Register = (on, options) => {
       isDeferred: false,
     })
     await start($, retentionDays)
+    // A change to the options loads the plugin again under an open pane.
+    await repaintPane($)
 
     return next(e)
   })
@@ -1164,6 +1194,8 @@ export const register: Register = (on, options) => {
   })
 
   on('command.run', { command: 'ledger' }, async $ => ({ text: await togglePane($) }))
+
+  on('command.run', { command: 'ledger-background' }, async $ => ({ text: await toggleBackground($) }))
 
   on('turn.complete', async ($, e, next) => {
     // Picks up what parallel sessions in this project recorded meanwhile.

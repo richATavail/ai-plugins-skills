@@ -221,6 +221,13 @@ wanted once, not in every system prompt.
 
 `/ledger` opens and closes the pane. It does not open unasked.
 
+Its background is the surface's own (`opaque`, the default) or
+`transparent`, which paints nothing so the terminal's shows through. The
+`background` option sets which; `/ledger-background` switches it for the
+session, repainting an open pane in place, and does not write the option.
+A change to the option loads the plugin again, which puts the option's
+value back in force.
+
 ### 5.1 Navigation
 
 The pane shows one tier at a time, with a breadcrumb at the top:
@@ -579,6 +586,7 @@ tool for it.
 | Surface | Purpose | Inputs | Outputs | When |
 |---|---|---|---|---|
 | `/ledger` | Open or close the pane | none | `Ledger opened.` / `Ledger closed.` | Any time |
+| `/ledger-background` | Switch the pane between opaque and transparent for this session | none | `Ledger background: transparent for this session.` / `… opaque …` | Any time |
 | `record_decision` | Claude records and settles decisions | §4.3 | The decision's ID, a confirmation, or the list | Before and after asking the person to choose in prose |
 
 Example: Claude asks in prose whether to keep the flat layout.
@@ -1025,3 +1033,6 @@ with the live-session check of §11 still to run.
   along with an answer. A reply sent from `Something else…` is kept whole
   as a `replied` event and shown beneath the awaiting line (§5.3, §5.6,
   §8.1).
+- **2026-12-18.** The pane's background can be transparent: the
+  `background` option sets the default, opaque as before, and
+  `/ledger-background` switches it for the session (§5, §7).

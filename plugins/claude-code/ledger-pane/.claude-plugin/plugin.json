@@ -1,6 +1,6 @@
 {
   "name": "ledger-pane",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "A pane of outstanding decisions and beads, kept across sessions and organized by project, topic and session",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -9,6 +9,13 @@
       "title": "Retention",
       "description": "Days a settled item is kept before it is pruned; open items are never pruned",
       "default": 30
+    },
+    "background": {
+      "type": "string",
+      "title": "Pane background",
+      "description": "opaque paints the pane's own background; transparent lets the terminal's show through. /ledger-background switches it for one session",
+      "options": ["opaque", "transparent"],
+      "default": "opaque"
     }
   }
 }
