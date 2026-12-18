@@ -5,16 +5,16 @@ Claude Code and an independent code-review workflow.
 
 | Folder | Holds | See |
 |---|---|---|
-| `skills/` | Skills: a folder with a `SKILL.md` that an agent loads on request | [`skills/README.md`](skills/README.md) |
 | `plugins/` | Plugins, one folder per host they run in | [`plugins/claude-code/README.md`](plugins/claude-code/README.md) |
 
-The review workflow is a pair of skills (`adversarial-review` and
-`adversarial-review-resolve`) and a terminal pane plugin that shows a run's
-findings as they arrive (`adversarial-review-pane`). The skills work on their
-own; the pane only reads what they write.
+Every plugin installs from this repository's GitHub marketplace with one
+command and no clone.
 
-A skill is not a kind of plugin: a plugin is a package for a host, and a skill is
-one thing a host can load. They sit side by side here for that reason.
+The review workflow is one plugin, `adversarial-review`: a pair of skills
+(`/adversarial-review` and `/adversarial-review-resolve`) and a terminal pane
+that shows a run's findings as they arrive (`/review-pane`). A skill is one
+thing a host can load, and a plugin is the package that delivers it, so the
+skills ship inside the plugin with the pane that reads what they write.
 
 ## Optional wovenspec integration
 

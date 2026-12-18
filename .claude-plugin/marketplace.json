@@ -6,8 +6,8 @@
   "description": "Rich's general-purpose Claude Code plugins",
   "plugins": [
     {
-      "name": "adversarial-review-pane",
-      "source": "./plugins/claude-code/adversarial-review-pane"
+      "name": "adversarial-review",
+      "source": "./plugins/claude-code/adversarial-review"
     },
     {
       "name": "email-guard",

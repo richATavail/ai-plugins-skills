@@ -153,6 +153,28 @@ export function editorArgv(editor: string, path: string, line: number): string[]
   return [editor, path]
 }
 
+/**
+ * The configuration files that may set `[pane].editor`, most specific
+ * first, so the first that sets it wins. They are the review skill's own
+ * layers read in reverse: the repository's personal and shared files,
+ * the person's `~/.claude/adversarial-review.toml`, then the defaults the
+ * plugin ships beside the skill. `home` is undefined where `HOME` is not
+ * set, and the person's file is then skipped.
+ *
+ * @example
+ * editorConfigFiles('/r', '/u', '/p')
+ * // ['/r/.claude/adversarial-review.local.toml', '/r/.claude/adversarial-review.toml',
+ * //  '/u/.claude/adversarial-review.toml', '/p/skills/adversarial-review/config.toml']
+ */
+export function editorConfigFiles(root: string, home: string | undefined, pluginRoot: string): string[] {
+  return [
+    `${root}/.claude/adversarial-review.local.toml`,
+    `${root}/.claude/adversarial-review.toml`,
+    ...(home === undefined ? [] : [`${home}/.claude/adversarial-review.toml`]),
+    `${pluginRoot}/skills/adversarial-review/config.toml`,
+  ]
+}
+
 /** The `editor = "..."` setting from a config file's text, if it is plausible. */
 export function parseEditor(toml: string): string | null {
   const m = /^\s*editor\s*=\s*"([^"\n]+)"/m.exec(toml)

@@ -8,6 +8,7 @@ import {
   clip,
   describeRun,
   editorArgv,
+  editorConfigFiles,
   excerpt,
   filterFindings,
   parseEditor,
@@ -27,15 +28,15 @@ const LIST_WIDTH = 36
 const GUTTER = 2
 const RUN_CHOICES = 8
 
-const runAtom = atom({ plugin: 'adversarial-review-pane', key: 'run' } as const, null)
-const selectedAtom = atom({ plugin: 'adversarial-review-pane', key: 'selected' } as const, null)
-const filterAtom = atom({ plugin: 'adversarial-review-pane', key: 'filter' } as const, null)
-const pickingAtom = atom({ plugin: 'adversarial-review-pane', key: 'picking' } as const, false)
-const pinnedAtom = atom({ plugin: 'adversarial-review-pane', key: 'pinned' } as const, null)
-const deletingAtom = atom({ plugin: 'adversarial-review-pane', key: 'deleting' } as const, null)
-const runsAtom = atom({ plugin: 'adversarial-review-pane', key: 'runs' } as const, [])
-const choicesAtom = atom({ plugin: 'adversarial-review-pane', key: 'choices' } as const, [])
-const excerptAtom = atom({ plugin: 'adversarial-review-pane', key: 'excerpt' } as const, null)
+const runAtom = atom({ plugin: 'adversarial-review', key: 'run' } as const, null)
+const selectedAtom = atom({ plugin: 'adversarial-review', key: 'selected' } as const, null)
+const filterAtom = atom({ plugin: 'adversarial-review', key: 'filter' } as const, null)
+const pickingAtom = atom({ plugin: 'adversarial-review', key: 'picking' } as const, false)
+const pinnedAtom = atom({ plugin: 'adversarial-review', key: 'pinned' } as const, null)
+const deletingAtom = atom({ plugin: 'adversarial-review', key: 'deleting' } as const, null)
+const runsAtom = atom({ plugin: 'adversarial-review', key: 'runs' } as const, [])
+const choicesAtom = atom({ plugin: 'adversarial-review', key: 'choices' } as const, [])
+const excerptAtom = atom({ plugin: 'adversarial-review', key: 'excerpt' } as const, null)
 
 // Zed's own command-line tool. A bare `zed` on PATH may be something else
 // entirely (OpenZFS ships a daemon of that name), so it is never trusted.
@@ -264,13 +265,10 @@ async function switchRun($: EngineInterface, id: string | null) {
   await poll($, lastCwd)
 }
 
+// The review skill's `[pane].editor`, from its configuration layers (see
+// `editorConfigFiles`); null when none sets a usable one.
 async function configuredEditor($: EngineInterface, root: string): Promise<string | null> {
-  const home = await $.env.get('HOME')
-  const files = [
-    `${root}/.claude/adversarial-review.local.toml`,
-    `${root}/.claude/adversarial-review.toml`,
-    ...(home === undefined ? [] : [`${home}/.claude/skills/adversarial-review/config.toml`]),
-  ]
+  const files = editorConfigFiles(root, await $.env.get('HOME'), $.plugin.root)
   for (const file of files) {
     const found = parseEditor(await readOptional($, file))
     if (found !== null) return found

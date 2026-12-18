@@ -2,7 +2,7 @@
 
 | Plugin | What it does |
 |---|---|
-| [`adversarial-review-pane`](adversarial-review-pane/README.md) | A terminal pane that shows an `/adversarial-review` run's findings live |
+| [`adversarial-review`](adversarial-review/README.md) | An independent reviewer for a change, a skill to work through its findings, and a pane that shows them live |
 | [`email-guard`](email-guard/README.md) | Refuses agent requests that would send your email address to an unauthenticated URL |
 | [`ledger-pane`](ledger-pane/README.md) | A pane of outstanding decisions and beads, kept across sessions and organized by project, topic and session |
 
@@ -16,7 +16,7 @@ which adds the marketplace the first time:
 ```bash
 claude plugin install ledger-pane --marketplace richATavail/ai-plugins-skills
 claude plugin install email-guard --marketplace richATavail/ai-plugins-skills
-claude plugin install adversarial-review-pane --marketplace richATavail/ai-plugins-skills
+claude plugin install adversarial-review --marketplace richATavail/ai-plugins-skills
 ```
 
 Inside a Claude Code session the same command is

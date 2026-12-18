@@ -81,15 +81,19 @@ The first version only reports. Fixing findings is the resolve skill's job
 
 ### 4.1 Configuration layers
 
-Settings come from four layers, each overriding the one before it
+Settings come from five layers, each overriding the one before it
 key by key (a layer that omits a key leaves the earlier value in place):
 
-1. `~/.claude/skills/adversarial-review/config.toml`: global defaults.
-2. `<repo>/.claude/adversarial-review.toml`: project defaults, which may be
+1. `config.toml` beside `SKILL.md`: the defaults the plugin ships. It is
+   read, never edited by the person: a plugin install is a cached copy
+   that each update replaces, so an edit there would be lost.
+2. `~/.claude/adversarial-review.toml`: the person's own defaults, for
+   every repository. It lives outside the plugin so it survives updates.
+3. `<repo>/.claude/adversarial-review.toml`: project defaults, which may be
    committed so a team shares them.
-3. `<repo>/.claude/adversarial-review.local.toml`: personal overrides for
+4. `<repo>/.claude/adversarial-review.local.toml`: personal overrides for
    one clone, never committed.
-4. Command-line arguments.
+5. Command-line arguments.
 
 The project layers may set: the default scope; the default reviewer and
 verifier models; the `deep` dimension list, cap and verifier batching; the
@@ -339,8 +343,9 @@ There is no timer and no age limit that removes anything.
 
 ## 8. Terminal pane (last deliverable)
 
-The skill works alone. The pane is a separate plugin that reads the files
-the skill already writes, so neither depends on the other being installed.
+The pane ships in the same plugin as the skills and reads the files the
+skill already writes. It opens only on `/review-pane`, so a review never
+needs it; installed together, the two cannot drift apart in version.
 It reads, and has one write: it deletes a closed run on a confirm (§7.3).
 It never marks anything closed; that is §7.1.1.
 
@@ -366,8 +371,9 @@ What it shows while a run is active:
   `<repo>/.adversarial-review/<run id>`, and clears `current` if it named
   it. The plugin API has no file-delete call, so it runs `rm -r` by argument
   vector.
-- The editor is `[pane].editor` from the local, project or global config
-  (first found), else Zed's CLI at `/Applications/Zed.app/Contents/MacOS/cli`,
+- The editor is `[pane].editor` from the configuration layers (§4.1),
+  most specific first: local, project, the person's own file, then the
+  shipped defaults found under the plugin's root. Else Zed's CLI at `/Applications/Zed.app/Contents/MacOS/cli`,
   else `idea`, else `code` on PATH. A bare `zed` on PATH is never used: it
   may be OpenZFS's daemon. A finding's path is the reviewer's text, so it
   must resolve inside the repository root or the pane neither reads nor
@@ -395,34 +401,43 @@ Not confirmed by tests, only by use in a live session:
 - How the pane draws and responds at different widths, and whether the
   finding buttons behave as the API documents.
 
-Hot reloading asks the person once when the first file is written under
-the mods folder.
-
 ## 9. Files
 
+The plugin, `plugins/claude-code/adversarial-review/` in the repository and
+a cached copy of it once installed:
+
 ```
-~/.claude/skills/adversarial-review/
+.claude-plugin/plugin.json   the plugin's name, version and state contract
+skills/adversarial-review/
   SKILL.md                   arguments, detection, questions, orchestration
   DESIGN.md                  this document
-  config.toml                global defaults (§4.1): model labels and per-mode
+  config.toml                shipped defaults (§4.1): model labels and per-mode
                              defaults; deep: dimension cap, verifier batching
-<repo>/.claude/adversarial-review.toml         project defaults (optional)
-<repo>/.claude/adversarial-review.local.toml   personal overrides (optional)
   reviewer-brief.md          the §5.1 brief, generic and wovenspec sections
   report-template.html       §6
   deep-review.workflow.js    the `deep` workflow (§5.5)
   scripts/render_report.py   run directory -> report.html; `--self-test`
   scripts/runs.py            list / locate / set / apply-verdicts; `--self-test`
-~/.claude/skills/adversarial-review-resolve/
-  SKILL.md
-~/.claude/dev-mods/<session>/adversarial-review-pane/   (then installed)
-  .claude-plugin/plugin.json
-  hooks/hooks.json
-  hooks/register.tsx        engine wiring: command, timer, pane
-  hooks/summary.ts          parsing and counting, tested
-  hooks/summary.test.ts
-  types/index.d.ts
+skills/adversarial-review-resolve/
+  SKILL.md                   reaches runs.py through ${CLAUDE_PLUGIN_ROOT}
+hooks/hooks.json
+hooks/register.tsx           engine wiring: command, timer, pane
+hooks/summary.ts             parsing, counting, config file order; tested
+hooks/summary.test.ts
+types/index.d.ts
 ```
+
+Outside the plugin, and so kept across updates:
+
+```
+~/.claude/adversarial-review.toml              personal defaults (optional)
+<repo>/.claude/adversarial-review.toml         project defaults (optional)
+<repo>/.claude/adversarial-review.local.toml   personal overrides (optional)
+<repo>/.adversarial-review/<run id>/           each run (§6)
+```
+
+The skills run their scripts with `python3 -B`, so nothing is written into
+the plugin's folder.
 
 ## 10. Delivery order
 

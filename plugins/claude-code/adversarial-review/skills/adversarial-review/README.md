@@ -44,17 +44,19 @@ not closed.
 To see past or running reviews, press `r` in the pane (recent runs, by date,
 state and goal) or run `/adversarial-review-resolve --list`. Findings are worked through with
 [`/adversarial-review-resolve`](../adversarial-review-resolve/README.md), and
-shown live by the [`adversarial-review-pane`](../../plugins/claude-code/adversarial-review-pane/README.md)
-plugin.
+shown live by the plugin's pane, `/review-pane` (see the
+[plugin's README](../../README.md)).
 
 ## Configure
 
-`config.toml` in this folder holds the defaults. A repository overrides them
-key by key in `.claude/adversarial-review.toml` (may be committed) and
-`.claude/adversarial-review.local.toml` (personal, never committed), and
-arguments override all of them. It sets the models offered, the default scope,
-the deep dimensions, paths to leave out, extra documents the reviewer must read,
-and the editor the pane opens findings in.
+`config.toml` in this folder holds the defaults the plugin ships; an update
+replaces it, so do not edit it. Your own defaults go in
+`~/.claude/adversarial-review.toml`, for every repository. A repository
+overrides both key by key in `.claude/adversarial-review.toml` (may be
+committed) and `.claude/adversarial-review.local.toml` (personal, never
+committed), and arguments override all of them. It sets the models offered,
+the default scope, the deep dimensions, paths to leave out, extra documents the
+reviewer must read, and the editor the pane opens findings in.
 
 ## Files
 

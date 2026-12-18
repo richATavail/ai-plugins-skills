@@ -13,7 +13,7 @@ first round of user testing and the report changes that followed.
 | 3 | Resolve skill and listing flags | the resolve skill's `SKILL.md`, `scripts/runs.py` |
 | 4 | `deep` | `deep-review.workflow.js`, `SKILL.md` §6b |
 | 5 | Fixing findings | **not built**, by decision |
-| 6 | Pane plugin | `plugins/claude-code/adversarial-review-pane/` (installed from the repository's `plugins-skills` marketplace) |
+| 6 | Pane | `hooks/` of the `adversarial-review` plugin, which also holds both skills (installed from the repository's `plugins-skills` marketplace) |
 
 ## Checked
 
@@ -114,7 +114,7 @@ brief.
 7. Close a scratch run with `runs.py close`, press `r` and check it reads
    `closed`, press `x` and confirm. Is the next run shown? Start another
    review: does it list the closed runs?
-7. `/review-pane` during a run (restart first so 0.2.0 loads). Does the
+7. `/review-pane` during a run. Does the
    status line appear and clear, do labels fit, and do the keys work: `n`/`p`,
    `h`/`m`/`l`, `r` with `0`-`8`, and `o` opening Zed at the right line? Does
    the side-by-side layout appear in your dock width, or only stacked?

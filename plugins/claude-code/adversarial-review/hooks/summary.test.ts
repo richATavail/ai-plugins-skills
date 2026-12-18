@@ -6,6 +6,7 @@ import {
   clip,
   describeRun,
   editorArgv,
+  editorConfigFiles,
   excerpt,
   filterFindings,
   parseEditor,
@@ -95,6 +96,24 @@ test('each editor gets the form that opens a file at a line', () => {
   expect(editorArgv('idea', '/r/a.py', 42)).toEqual(['idea', '--line', '42', '/r/a.py'])
   expect(editorArgv('code', '/r/a.py', 42)).toEqual(['code', '-g', '/r/a.py:42'])
   expect(editorArgv('nvim', '/r/a.py', 42)).toEqual(['nvim', '/r/a.py'])
+})
+
+// The pane must pick the editor the review skill's layers would: the most
+// specific file wins, the person's own file sits between the repository's
+// and the shipped defaults, and the defaults are found beside the skill in
+// the plugin, never at a path outside it that a plugin install lacks.
+test('the editor is looked for from the most specific config file to the shipped defaults', () => {
+  expect(editorConfigFiles('/r', '/u', '/p')).toEqual([
+    '/r/.claude/adversarial-review.local.toml',
+    '/r/.claude/adversarial-review.toml',
+    '/u/.claude/adversarial-review.toml',
+    '/p/skills/adversarial-review/config.toml',
+  ])
+  expect(editorConfigFiles('/r', undefined, '/p')).toEqual([
+    '/r/.claude/adversarial-review.local.toml',
+    '/r/.claude/adversarial-review.toml',
+    '/p/skills/adversarial-review/config.toml',
+  ])
 })
 
 test('the editor setting is read from a config file, and odd values are refused', () => {

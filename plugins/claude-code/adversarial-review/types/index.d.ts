@@ -51,7 +51,7 @@ export type Excerpt = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'adversarial-review-pane': {
+    'adversarial-review': {
       run: RunView | null
       selected: string | null
       filter: Severity | null

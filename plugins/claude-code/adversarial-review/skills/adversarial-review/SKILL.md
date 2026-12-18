@@ -52,7 +52,7 @@ repository, say so and stop):
 3. **Stack**, for the scope question: the nearest ancestor manifest of each
    changed file (`Cargo.toml`, `build.gradle(.kts)`, `pom.xml`,
    `package.json`, `pyproject.toml`) gives the unit.
-4. **Cleanup.** Run `python3 ${CLAUDE_SKILL_DIR}/scripts/runs.py list --closed`
+4. **Cleanup.** Run `python3 -B ${CLAUDE_SKILL_DIR}/scripts/runs.py list --closed`
    (and `--pending` for the information below). If there are closed runs,
    show them before the questions: id, age, the goal from `run.json` (else
    its `scope`), and its finding counts. Then ask which to delete, with
@@ -68,12 +68,15 @@ repository, say so and stop):
 Read these in order; a later file overrides an earlier one key by key, and
 a file that does not exist is skipped:
 
-1. `${CLAUDE_SKILL_DIR}/config.toml`
-2. `<root>/.claude/adversarial-review.toml`
-3. `<root>/.claude/adversarial-review.local.toml`
+1. `${CLAUDE_SKILL_DIR}/config.toml`: the defaults the plugin ships. Never
+   edit it: an update replaces it.
+2. `~/.claude/adversarial-review.toml`: the person's own defaults, for every
+   repository.
+3. `<root>/.claude/adversarial-review.toml`
+4. `<root>/.claude/adversarial-review.local.toml`
 
 Report any key you do not recognize and ignore it. Arguments override all
-three.
+four.
 
 ## 4. Questions
 
@@ -193,7 +196,7 @@ It runs in the background and notifies on completion; do not poll. When it
 returns, write its `verdicts` array to `$RUN_DIR/verdicts.json` and apply it:
 
 ```bash
-python3 ${CLAUDE_SKILL_DIR}/scripts/runs.py \
+python3 -B ${CLAUDE_SKILL_DIR}/scripts/runs.py \
 	apply-verdicts "$RUN_DIR" "$RUN_DIR/verdicts.json"
 ```
 
@@ -209,7 +212,7 @@ continue at §7.
    `state` to `failed` in `run.json`, say what happened, and stop. A review
    that produced no checks did not run.
 2. Otherwise set `state` to `complete` and render:
-   `python3 -I ${CLAUDE_SKILL_DIR}/scripts/render_report.py "$RUN_DIR"`.
+   `python3 -I -B ${CLAUDE_SKILL_DIR}/scripts/render_report.py "$RUN_DIR"`.
    If it reports a bad line, show the error and the file; do not edit the
    reviewer's output to make it pass.
 3. Tell the user: the report as a `file://` path, the counts by severity
@@ -227,8 +230,8 @@ continue at §7.
    > resolution saying where it went (a tracker id or a written reason).
    >
    > ```bash
-   > python3 ${CLAUDE_SKILL_DIR}/scripts/runs.py set "$RUN_DIR" F1,F2 fixed --resolution "<what changed>"
-   > python3 ${CLAUDE_SKILL_DIR}/scripts/runs.py close "$RUN_DIR" --by agent --note "<commit or tracker id>"
+   > python3 -B ${CLAUDE_SKILL_DIR}/scripts/runs.py set "$RUN_DIR" F1,F2 fixed --resolution "<what changed>"
+   > python3 -B ${CLAUDE_SKILL_DIR}/scripts/runs.py close "$RUN_DIR" --by agent --note "<commit or tracker id>"
    > ```
    >
    > `close` refuses while any finding is `open`. Do not delete the run.

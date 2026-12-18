@@ -28,4 +28,5 @@ only after you, or a session of yours, have fixed it.
 It reads `run.json` and `findings.jsonl`, never the HTML, and it changes them
 only through `scripts/runs.py` in the review skill's folder.
 
-Install it with the review skill: see [`../README.md`](../README.md).
+It ships with the review skill in the `adversarial-review` plugin: see the
+[plugin's README](../../README.md) to install it.
