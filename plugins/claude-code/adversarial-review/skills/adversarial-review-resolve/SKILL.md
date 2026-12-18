@@ -14,18 +14,16 @@ user, or a session of theirs, has fixed it.
 
 The invoking message reads: $ARGUMENTS
 
-Scripts (call them, never edit `findings.jsonl` or `report.html` by hand):
-
-```bash
-RUNS="python3 -B ${CLAUDE_PLUGIN_ROOT}/skills/adversarial-review/scripts/runs.py"
-```
-
-Run them from inside the repository. Add `--root <dir>` for another one.
+Every change goes through the review skill's `runs.py`; never edit
+`findings.jsonl` or `report.html` by hand. Each command below is complete:
+run it as written, from inside the repository, and add `--root <dir>` for
+another one. Do not store the command in a shell variable: zsh does not split
+an unquoted variable into words, so `$VAR list` would fail there.
 
 ## 1. Listing
 
 `--list`, `--list-pending`, `--list-resolved` or `--list-closed` (alone):
-run `$RUNS list` with the matching flag (`--pending`, `--resolved`,
+run `python3 -B ${CLAUDE_PLUGIN_ROOT}/skills/adversarial-review/scripts/runs.py list` with the matching flag (`--pending`, `--resolved`,
 `--closed`) and show the output as is. A run is **pending** while its
 reviewer is running or any finding is `open`, **resolved** when none is,
 and **closed** once `close` has marked it; a resolved or closed run may
@@ -37,10 +35,10 @@ status, `file:line`, summary) from its `findings.jsonl`.
 
 ## 2. Choose the run
 
-- A path, report, findings file or id: `$RUNS locate <arg>` gives the run
+- A path, report, findings file or id: `python3 -B ${CLAUDE_PLUGIN_ROOT}/skills/adversarial-review/scripts/runs.py locate <arg>` gives the run
   directory.
-- No argument: `$RUNS list --pending`. One row: use it. Several: ask which.
-  None: say there is nothing pending. Runs from `$RUNS list --resolved`
+- No argument: `python3 -B ${CLAUDE_PLUGIN_ROOT}/skills/adversarial-review/scripts/runs.py list --pending`. One row: use it. Several: ask which.
+  None: say there is nothing pending. Runs from `python3 -B ${CLAUDE_PLUGIN_ROOT}/skills/adversarial-review/scripts/runs.py list --resolved`
   have no open finding and only need closing: offer to close each (§5),
   and offer `--list-closed` for the ones ready to delete.
 
@@ -83,14 +81,14 @@ the report lives. Create nothing unasked.
 
 ## 5. Record
 
-For each decision: `$RUNS set <run dir> <id> <status> --resolution "<text>"`.
+For each decision: `python3 -B ${CLAUDE_PLUGIN_ROOT}/skills/adversarial-review/scripts/runs.py set <run dir> <id> <status> --resolution "<text>"`.
 It rewrites `findings.jsonl` and regenerates `report.html`; it refuses a
 file with a damaged line, in which case show the error and stop.
 
-Afterwards run `$RUNS list` once and show the run's new status and counts.
+Afterwards run `python3 -B ${CLAUDE_PLUGIN_ROOT}/skills/adversarial-review/scripts/runs.py list` once and show the run's new status and counts.
 
 When no finding is `open` (check the status the script printed), close the
-run: `$RUNS close <run dir> --by person --note "<what was done>"`. It
+run: `python3 -B ${CLAUDE_PLUGIN_ROOT}/skills/adversarial-review/scripts/runs.py close <run dir> --by person --note "<what was done>"`. It
 refuses while a finding is `open` and while a `deferred` finding has no
 resolution saying where it went; if it refuses, say which findings and go
 back to §4 for them. A run is finished only when it is closed.
@@ -103,7 +101,7 @@ naming it and its path, and listing its deferred findings if it has any.
 Delete on an explicit yes only:
 
 ```bash
-$RUNS delete "<run dir>"
+python3 -B ${CLAUDE_PLUGIN_ROOT}/skills/adversarial-review/scripts/runs.py delete "<run dir>"
 ```
 
 The script refuses a run that is not closed or not inside this repository,
