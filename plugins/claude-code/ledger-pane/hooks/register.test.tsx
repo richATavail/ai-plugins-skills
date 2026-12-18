@@ -489,15 +489,35 @@ describe('the pane', () => {
     await start($)
 
     const ui = await openPane($)
-    expect((await ui.find({ type: 'Text', text: /^Ledger · / }))?.text).toBe('Ledger · All › repo › Unsorted')
+    expect((await ui.find({ key: 'breadcrumb' }))?.text).toBe('Ledger · All › repo › Unsorted')
     const row = JSON.stringify({ row: 'session', project: ROOT, session: 'S-0001' })
     expect((await ui.find({ key: row }))?.text).toMatch(/S-0001 Oct 25 ◂ this session/)
     await ui.press({ key: row })
     await ui.press({ key: row })
-    expect((await ui.find({ type: 'Text', text: /^Ledger · / }))?.text).toBe('Ledger · All › repo › Unsorted › S-0001 Oct 25')
+    expect((await ui.find({ key: 'breadcrumb' }))?.text).toBe('Ledger · All › repo › Unsorted › S-0001 Oct 25')
     await ui.press({ key: 'up' })
     await ui.press({ key: 'up' })
-    expect((await ui.find({ type: 'Text', text: /^Ledger · / }))?.text).toBe('Ledger · All › repo')
+    expect((await ui.find({ key: 'breadcrumb' }))?.text).toBe('Ledger · All › repo')
+    await ui.unmount()
+  })
+
+  // A crumb above the tier shown goes straight to its tier in one press,
+  // without stepping up through the tiers between; the tier shown is not
+  // a button, since pressing it would go nowhere.
+  test('a crumb goes straight to its tier', async ($, on) => {
+    world(on, unasked)
+    await start($)
+
+    const ui = await openPane($)
+    const row = JSON.stringify({ row: 'session', project: ROOT, session: 'S-0001' })
+    await ui.press({ key: row })
+    await ui.press({ key: row })
+    expect((await ui.find({ key: 'breadcrumb' }))?.text).toBe('Ledger · All › repo › Unsorted › S-0001 Oct 25')
+    expect(await ui.find({ type: 'Button', key: 'crumb-topic' })).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'crumb-session' })).toBeUndefined()
+    await ui.press({ key: 'crumb-all' })
+    expect((await ui.find({ key: 'breadcrumb' }))?.text).toBe('Ledger · All')
+    expect(await ui.find({ type: 'Button', key: 'crumb-all' })).toBeUndefined()
     await ui.unmount()
   })
 

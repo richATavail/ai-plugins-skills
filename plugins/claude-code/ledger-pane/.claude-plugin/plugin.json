@@ -1,6 +1,6 @@
 {
   "name": "ledger-pane",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "A pane of outstanding decisions and beads, kept across sessions and organized by project, topic and session",
   "types": "./types/index.d.ts",
   "userConfig": {

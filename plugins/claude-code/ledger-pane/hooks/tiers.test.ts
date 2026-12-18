@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import type { BeadItem, DecisionItem, LedgerSession, Topic } from '../types'
+import type { BeadItem, DecisionItem, LedgerSession, TierPath, Topic } from '../types'
 import type { Ledger } from './store'
 import { breadcrumb, clearQuestion, clearSummary, homePath, isLive, moveTarget, parentPath, pathOf, recentTopics, tierView } from './tiers'
 import type { ViewLine, ViewOptions } from './tiers'
@@ -222,11 +222,37 @@ describe('moving between tiers', () => {
     expect(isLive(LEDGER, { tier: 'session', project: HERE, session: 'S-404' })).toBe(false)
   })
 
-  // The breadcrumb says where the pane is, from the top.
+  // The breadcrumb says where the pane is, from the top, ending at the
+  // tier shown.
   test('the breadcrumb names every tier above', () => {
-    expect(breadcrumb(LEDGER, { tier: 'all' })).toBe('All')
-    expect(breadcrumb(LEDGER, { tier: 'topic', project: HERE, topic: null })).toBe('All › here › Unsorted')
-    expect(breadcrumb(LEDGER, { tier: 'session', project: HERE, session: 'S-1' })).toBe('All › here › Parser › S-1 name S-1')
+    const labels = (path: TierPath): string[] => breadcrumb(LEDGER, path).map(crumb => crumb.label)
+    expect(labels({ tier: 'all' })).toEqual(['All'])
+    expect(labels({ tier: 'project', project: HERE })).toEqual(['All', 'here'])
+    expect(labels({ tier: 'topic', project: HERE, topic: null })).toEqual(['All', 'here', 'Unsorted'])
+    expect(labels({ tier: 'session', project: HERE, session: 'S-1' })).toEqual(['All', 'here', 'Parser', 'S-1 name S-1'])
+  })
+
+  // A click on a crumb must land on the tier it names, so each crumb's
+  // path is that tier, and the last is the tier shown.
+  test('each crumb leads to the tier it names', () => {
+    const shown: TierPath = { tier: 'topic', project: HERE, topic: null }
+    expect(breadcrumb(LEDGER, shown).map(crumb => crumb.path)).toEqual([
+      { tier: 'all' },
+      { tier: 'project', project: HERE },
+      shown,
+    ])
+  })
+
+  // Inside a session the topic is not in the path, so the topic crumb has
+  // to be found from the session: S-1 is filed under Parser (T-1).
+  test('a session’s topic crumb leads to the session’s own topic', () => {
+    const session: TierPath = { tier: 'session', project: HERE, session: 'S-1' }
+    expect(breadcrumb(LEDGER, session).map(crumb => crumb.path)).toEqual([
+      { tier: 'all' },
+      { tier: 'project', project: HERE },
+      { tier: 'topic', project: HERE, topic: 'T-1' },
+      session,
+    ])
   })
 })
 

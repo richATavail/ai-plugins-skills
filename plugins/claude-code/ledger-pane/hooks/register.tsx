@@ -1278,9 +1278,29 @@ export const register: Register = (on, options) => {
       path.tier === 'session'
         ? ledger.sessions.find(one => one.project === path.project && one.id === path.session)?.firstPrompt || null
         : null
+    // Each tier above the one shown is a button that goes straight there;
+    // the tier shown, last, is only text. A crumb's key is not a row's
+    // JSON, so the focus ring landing on it selects no row (`focusRow`).
+    const crumbs = breadcrumb(ledger, path)
     const header = (
       <Box flexDirection="column">
-        <Text bold>Ledger · {breadcrumb(ledger, path)}</Text>
+        <Box key="breadcrumb" flexWrap="wrap">
+          <Text bold>Ledger · </Text>
+          {crumbs.map((crumb, at) =>
+            at === crumbs.length - 1 ? (
+              <Text key={`crumb-${crumb.path.tier}`} bold>
+                {crumb.label}
+              </Text>
+            ) : (
+              <Box key={`crumb-row-${crumb.path.tier}`}>
+                <Button plain key={`crumb-${crumb.path.tier}`} onPress={() => navigate($, crumb.path)}>
+                  <Text bold>{crumb.label}</Text>
+                </Button>
+                <Text bold> › </Text>
+              </Box>
+            ),
+          )}
+        </Box>
         <Text dimColor>
           {counts.decisions} open decision{counts.decisions === 1 ? '' : 's'} · {counts.beads} bead
           {counts.beads === 1 ? '' : 's'}

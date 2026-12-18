@@ -230,7 +230,11 @@ Ledger · All › plugins-skills › ledger tiers
 ```
 
 It opens at the session's topic, or at the project's Unsorted group when
-the session is in no topic. `u` goes up one tier.
+the session is in no topic. `u` goes up one tier. Each tier above the
+one shown is a button in the breadcrumb: a click on it goes straight to
+that tier, past any between. Inside a session, its topic's crumb leads
+to that session's topic. The tier shown is only text. A crumb takes the
+focus ring like any button and selects no row.
 
 The selected row is the one the keys act on, and it is the row the focus
 ring is on: Tab onto a row selects it, as a click does.

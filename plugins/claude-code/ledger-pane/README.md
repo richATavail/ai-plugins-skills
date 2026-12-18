@@ -54,7 +54,9 @@ answer; Claude never files a session on its own.
 
 `/ledger` opens it, and closes it when it is open. It opens on this session's
 topic (or Unsorted), with a breadcrumb such as
-`Ledger · All › plugins-skills › ledger tiers`.
+`Ledger · All › plugins-skills › ledger tiers`. Click a tier above the one
+shown, such as `All` or the project, to go straight there; `u` goes up one
+tier at a time.
 
 | Tier | Shows |
 |---|---|

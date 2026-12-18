@@ -297,23 +297,45 @@ export const isLive = (ledger: Ledger, path: TierPath): boolean => {
 }
 
 /**
- * The breadcrumb naming `path` from the top: `All › plugins-skills ›
- * ledger tiers › S-4F2A Oct 25 · I want to…`.
+ * One tier named in the breadcrumb: what it reads as, and the tier a click
+ * on it shows.
  */
-export const breadcrumb = (ledger: Ledger, path: TierPath): string => {
-  if (path.tier === 'all') return 'All'
-  const parts = ['All', projectName(path.project)]
-  const topicName = (topic: string | null): string =>
-    topic === null
-      ? 'Unsorted'
-      : (ledger.topics.find(one => one.project === path.project && one.id === topic)?.name ?? topic)
-  if (path.tier === 'topic') parts.push(topicName(path.topic))
-  if (path.tier === 'session') {
-    const session = ledger.sessions.find(one => one.project === path.project && one.id === path.session)
-    parts.push(topicName(session?.topic ?? null), session === undefined ? path.session : `${session.id} ${session.name}`)
-  }
+export type Crumb = {
+  // `All`, the project's folder name, the topic's name or `Unsorted`, or
+  // the ledger session's ID and name.
+  label: string
+  path: TierPath
+}
 
-  return parts.join(' › ')
+/**
+ * The breadcrumb naming `path` from the top, one {@link Crumb} per tier:
+ * `All › plugins-skills › ledger tiers › S-4F2A Oct 25` read as labels.
+ * The last crumb is `path` itself; each before it is a tier above, which
+ * the pane draws as a button that goes straight there. A session's topic
+ * crumb leads to the session's own topic, or Unsorted when it has none.
+ */
+export const breadcrumb = (ledger: Ledger, path: TierPath): Crumb[] => {
+  const all: Crumb = { label: 'All', path: { tier: 'all' } }
+  if (path.tier === 'all') return [all]
+  const project: Crumb = { label: projectName(path.project), path: { tier: 'project', project: path.project } }
+  const topic = (id: string | null): Crumb => ({
+    label:
+      id === null
+        ? 'Unsorted'
+        : (ledger.topics.find(one => one.project === path.project && one.id === id)?.name ?? id),
+    path: { tier: 'topic', project: path.project, topic: id },
+  })
+  switch (path.tier) {
+    case 'project':
+      return [all, project]
+    case 'topic':
+      return [all, project, topic(path.topic)]
+    case 'session': {
+      const session = ledger.sessions.find(one => one.project === path.project && one.id === path.session)
+      const label = session === undefined ? path.session : `${session.id} ${session.name}`
+      return [all, project, topic(session?.topic ?? null), { label, path }]
+    }
+  }
 }
 
 /** Whether two row keys name the same row. */
