@@ -83,3 +83,28 @@ no_wovenspec = false
 # command-line tool if installed, else `idea`, else `code`. Put a personal
 # choice in .claude/adversarial-review.local.toml.
 # editor = "idea"
+
+[path]
+# Folder names that usually hold dependencies, build output or caches. A
+# review of existing code flags them for a decision; it does not drop them.
+build_folders = [
+	"node_modules",
+	"bower_components",
+	"vendor",
+	"third_party",
+	"venv",
+	".venv",
+	"target",
+	"build",
+	"dist",
+	"out",
+	"bin",
+	"obj",
+	"__pycache__",
+	".gradle",
+	".next",
+	".tox",
+	"coverage",
+	"Pods",
+	"DerivedData",
+]
