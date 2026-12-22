@@ -1,0 +1,259 @@
+/**
+ * What the `query_ledger` tool takes and answers: the ledger's beads and
+ * decisions, by status, for a session, a topic or the project, or one
+ * decision in full. Pure, so `query.test.ts` covers it without a session;
+ * `register.tsx` refreshes the beads and reads the ledger before asking it.
+ */
+import type { DecisionItem, Item, LedgerSession, SessionKey, Topic } from '../types'
+import { clip, dayLabel, isOutstanding } from './model'
+import type { Ledger } from './store'
+
+const KINDS = ['bead', 'decision', 'all'] as const
+const STATUSES = ['open', 'closed', 'all'] as const
+const SCOPES = ['session', 'topic', 'project'] as const
+
+/** How many closed items a list holds unless told otherwise: enough to see what was lately done. */
+const DEFAULT_LIMIT = 50
+
+/** A call of the `query_ledger` tool for a list, checked, its defaults filled in. */
+export type ListQuery = {
+  kind: (typeof KINDS)[number]
+  // `open` is what the pane calls outstanding (`isOutstanding`), whatever
+  // the item's own status word; `closed` is everything else.
+  status: (typeof STATUSES)[number]
+  scope: (typeof SCOPES)[number]
+  // A topic's name or ID as Claude gave it, not yet looked up; null for the
+  // session's own.
+  topic: string | null
+  // The most closed items to list; open ones are never left out.
+  limit: number
+}
+
+/** A call of the `query_ledger` tool for one decision, by its ID. */
+export type Lookup = { id: string }
+
+/** The `query_ledger` tool's input schema, as the model reads it. */
+export const QUERY_SCHEMA = {
+  type: 'object',
+  properties: {
+    kind: { type: 'string', enum: KINDS, description: 'which items to list; all by default' },
+    status: {
+      type: 'string',
+      enum: STATUSES,
+      description:
+        'open (the default): open decisions, and beads not yet closed, such as those in progress or blocked; ' +
+        'closed: resolved and dropped decisions, and beads closed or gone from bd; all: both',
+    },
+    scope: {
+      type: 'string',
+      enum: SCOPES,
+      description: 'this session only, its topic (the default), or the whole project',
+    },
+    topic: {
+      type: 'string',
+      description: "another topic of this project, by its name or ID (T-XXXX); omit for this session's topic",
+    },
+    limit: {
+      type: 'integer',
+      minimum: 1,
+      description: `how many closed items to list, the last closed first; ${DEFAULT_LIMIT} by default. Open items are always all listed`,
+    },
+    id: {
+      type: 'string',
+      description: 'a decision ID (D-XXXX), given alone: that decision in full, with its options, answer or outcome, and origin',
+    },
+  },
+} as const
+
+/**
+ * Checks the tool's input, which the model wrote: a list to make, a
+ * decision to look up, or the sentence to refuse it with. A value not offered is refused rather than defaulted,
+ * since the answer would pass for the one asked for.
+ */
+export const queryRequest = (input: Readonly<Record<string, unknown>>): ListQuery | Lookup | { refusal: string } => {
+  const id = input.id ?? null
+  if (id !== null) {
+    if (typeof id !== 'string' || id.trim() === '') return { refusal: 'id must be a decision ID.' }
+    const beside = ['kind', 'status', 'scope', 'topic', 'limit'].filter(key => (input[key] ?? null) !== null)
+    return beside.length > 0 ? { refusal: `id goes alone, without ${beside.join(', ')}.` } : { id: id.trim() }
+  }
+  const kind = KINDS.find(one => one === (input.kind ?? 'all'))
+  if (kind === undefined) return { refusal: `kind must be one of ${KINDS.join(', ')}.` }
+  const status = STATUSES.find(one => one === (input.status ?? 'open'))
+  if (status === undefined) return { refusal: `status must be one of ${STATUSES.join(', ')}.` }
+  const scope = SCOPES.find(one => one === (input.scope ?? 'topic'))
+  if (scope === undefined) return { refusal: `scope must be one of ${SCOPES.join(', ')}.` }
+  const limit = input.limit ?? DEFAULT_LIMIT
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1) {
+    return { refusal: 'limit must be a whole number, 1 or more.' }
+  }
+  const given = input.topic ?? null
+  if (given === null) return { kind, status, scope, topic: null, limit }
+  if (typeof given !== 'string' || given.trim() === '') return { refusal: 'topic must be a topic name or ID.' }
+  if (scope !== 'topic') return { refusal: 'topic goes only with scope "topic".' }
+
+  return { kind, status, scope, topic: given.trim(), limit }
+}
+
+/** Text on one line: an item is one line of the answer, whatever its text holds. */
+const flat = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+/** The topic `given` names among a project's `topics`: by ID, else by name in any case. */
+const topicNamed = (given: string, topics: readonly Topic[]): Topic | undefined =>
+  topics.find(topic => topic.id === given) ?? topics.find(topic => topic.name.toLowerCase() === given.toLowerCase())
+
+/** What a query covers: the heading's words for it, and the ledger sessions in it. */
+type Coverage = { label: string; sessions: readonly LedgerSession[] }
+
+/**
+ * What the query covers among the project's `topics` and `sessions`, or
+ * the refusal of a topic it does not have. A session in no topic covers
+ * itself alone, and its label says so.
+ */
+const coverageOf = (
+  query: ListQuery,
+  topics: readonly Topic[],
+  sessions: readonly LedgerSession[],
+  current: SessionKey,
+): Coverage | { refusal: string } => {
+  if (query.scope === 'project') return { label: 'This project', sessions }
+  const own = sessions.filter(session => session.id === current.session)
+  if (query.scope === 'session') return { label: 'This session', sessions: own }
+  const wanted = query.topic ?? own[0]?.topic ?? null
+  if (wanted === null) return { label: 'This session (in no topic)', sessions: own }
+  const topic = topicNamed(wanted, topics)
+  if (topic === undefined) {
+    const active = topics.filter(one => one.archivedAt === null).map(one => one.name)
+    const offer = active.length === 0 ? 'It has no active topics.' : `Its topics: ${active.join(', ')}.`
+    return { refusal: `No topic ${JSON.stringify(wanted)} in this project. ${offer}` }
+  }
+
+  return { label: `Topic ${JSON.stringify(topic.name)}`, sessions: sessions.filter(session => session.topic === topic.id) }
+}
+
+/** How much of an answer given in the pane a list line carries; a lookup by ID gives it whole. */
+const ANSWER_WIDTH = 80
+
+/** What the person said in the pane of a decision still open; null when nothing awaits Claude. */
+const awaitingAnswer = (item: DecisionItem): { text: string; at: string } | null => {
+  if (item.status !== 'open' || item.answer === null) return null
+  const { answer } = item
+
+  return { text: answer.kind === 'option' ? answer.option : answer.text, at: answer.at }
+}
+
+/** The ID, kind, status and title every answer names an item by. */
+const itemHeading = (item: Item): string => `${item.id}  ${item.kind}  ${item.status}  ${flat(item.title)}`
+
+/** An item's line in a list, naming its ledger session when that is not the current one. */
+const itemLine = (item: Item, current: SessionKey): string => {
+  const awaiting = item.kind === 'decision' ? awaitingAnswer(item) : null
+  const answered = awaiting === null ? '' : ` (answered in the pane: ${clip(flat(awaiting.text), ANSWER_WIDTH)}; not yet settled)`
+  const where = item.ledgerSession === current.session ? '' : ` [${item.ledgerSession}]`
+
+  return `${itemHeading(item)}${answered}${where}`
+}
+
+/** Decisions before beads, each kind in the order given. */
+const byKind = (items: readonly Item[]): Item[] => [
+  ...items.filter(item => item.kind === 'decision'),
+  ...items.filter(item => item.kind === 'bead'),
+]
+
+/** Newest settled first. Times are ISO 8601 in UTC, which sort as text. */
+const bySettled = (a: Item, b: Item): number => {
+  const [left, right] = [a.settledAt ?? '', b.settledAt ?? '']
+  if (left === right) return 0
+
+  return left < right ? 1 : -1
+}
+
+/**
+ * The tool's answer to a list `query`, asked from the ledger session
+ * `current`: a heading that says what is covered and counts the statuses
+ * asked for, then an item to a line, open before closed and decisions
+ * before beads. Open items are all listed, newest first as `ledger` holds
+ * them; closed ones up to the query's limit, the last closed first.
+ *
+ * It is an index: options, outcomes and origins are left to
+ * {@link decisionAnswer}, since a topic can hold hundreds of items and
+ * the answer goes into Claude's context. `staleBecause` is why the beads
+ * could not be refreshed, null when they were or none was asked for.
+ *
+ * ```
+ * Topic "Parser": 1 open, 1 closed
+ * D-7KQ2  decision  open  Which store?
+ * ws-k2  bead  closed  Add the schema [S-3PZ8]
+ * ```
+ */
+export const queryAnswer = (
+  ledger: Ledger,
+  current: SessionKey,
+  query: ListQuery,
+  staleBecause: string | null,
+): { text: string } | { refusal: string } => {
+  const isHere = (one: { project: string }): boolean => one.project === current.project
+  const sessions = ledger.sessions.filter(isHere)
+  const coverage = coverageOf(query, ledger.topics.filter(isHere), sessions, current)
+  if ('refusal' in coverage) return coverage
+
+  const covered = new Set(coverage.sessions.map(session => session.id))
+  const items = ledger.items.filter(
+    item => isHere(item) && covered.has(item.ledgerSession) && (query.kind === 'all' || item.kind === query.kind),
+  )
+  const open = query.status === 'closed' ? [] : items.filter(isOutstanding)
+  const closed = query.status === 'open' ? [] : items.filter(item => !isOutstanding(item)).sort(bySettled)
+  // Cut before grouping by kind, or many decisions would crowd out every bead.
+  const shown = closed.slice(0, query.limit)
+
+  const cut = shown.length < closed.length ? ` (the last ${shown.length} closed shown; limit sets how many)` : ''
+  const counts = [
+    ...(query.status === 'closed' ? [] : [`${open.length} open`]),
+    ...(query.status === 'open' ? [] : [`${closed.length} closed${cut}`]),
+  ]
+  const only = query.kind === 'all' ? '' : ` (${query.kind}s only)`
+  const text = [
+    `${coverage.label}${only}: ${counts.join(', ')}`,
+    ...[...byKind(open), ...byKind(shown)].map(item => itemLine(item, current)),
+    ...(staleBecause === null ? [] : [`Warning: bead statuses may be stale: ${flat(staleBecause)}`]),
+  ].join('\n')
+
+  return { text }
+}
+
+/**
+ * The tool's answer to a lookup of the decision `id` in the current
+ * project: all the ledger holds of it. The options are a line each, since
+ * one may hold any separator. A tracked bead is refused with the command
+ * that shows it, `bd` holding all but its title and status.
+ *
+ * ```
+ * D-7KQ2  decision  open  Which store?
+ * Options:
+ * - SQLite
+ * - plugin store
+ * Answered in the pane, Dec 5, not yet settled: SQLite
+ * Raised in S-3PZ8 "Oct 22", Oct 22
+ * ```
+ */
+export const decisionAnswer = (ledger: Ledger, current: SessionKey, id: string): { text: string } | { refusal: string } => {
+  const item = ledger.items.find(one => one.project === current.project && one.id === id)
+  if (item === undefined) return { refusal: `No decision ${id} in this project.` }
+  if (item.kind === 'bead') return { refusal: `${id} is a bead; run bd show ${id}.` }
+
+  const awaiting = awaitingAnswer(item)
+  const outcome = item.resolution === null ? '' : `: ${item.resolution}`
+  const session = ledger.sessions.find(one => one.project === item.project && one.id === item.ledgerSession)
+  const where = session === undefined ? item.ledgerSession : `${session.id} ${JSON.stringify(session.name)}`
+  const text = [
+    itemHeading(item),
+    ...(item.options.length === 0 ? [] : ['Options:', ...item.options.map(option => `- ${flat(option)}`)]),
+    ...(awaiting === null ? [] : [`Answered in the pane, ${dayLabel(awaiting.at)}, not yet settled: ${awaiting.text}`]),
+    ...(item.status === 'open' ? [] : [`${item.status === 'resolved' ? 'Resolved' : 'Dropped'}${outcome}`]),
+    `Raised in ${where}, ${dayLabel(item.createdAt)}`,
+    ...(item.editedAt === null ? [] : [`Edited by Claude, ${dayLabel(item.editedAt)}`]),
+    ...(item.promotedTo === null ? [] : [`Promoted to ${item.promotedTo}`]),
+  ].join('\n')
+
+  return { text }
+}

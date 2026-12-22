@@ -11,6 +11,7 @@ import type { On } from 'claude-code'
 
 const ROOT = '/work/repo'
 const TOOL = 'mcp__ledger-pane__record_decision'
+const QUERY_TOOL = 'mcp__ledger-pane__query_ledger'
 
 const PANE = {
   plugin: 'ledger-pane',
@@ -132,10 +133,14 @@ const openPane = async ($: Engine) => {
 const callLedger = ($: Engine, input: Readonly<Record<string, unknown>>) =>
   $.tool.call({ tool: TOOL, ...input } as unknown as Parameters<Engine['tool']['call']>[0])
 
+/** Calls the plugin's reading tool, its input cast for the same reason. */
+const callQuery = ($: Engine, input: Readonly<Record<string, unknown>>) =>
+  $.tool.call({ tool: QUERY_TOOL, ...input } as unknown as Parameters<Engine['tool']['call']>[0])
+
 describe('a broken database', () => {
   // The ledger is an aid; when it cannot write, the session's own work must
   // go on exactly as without it, and the person must be able to see why.
-  test('never touches a tool call, refuses its own tool, and says why in the pane', async ($, on) => {
+  test('never touches a tool call, refuses its own tools, and says why in the pane', async ($, on) => {
     world(on, () => null)
     on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '✓ Created issue: probe-1z1 — x', stderr: '', interrupted: false } }))
     await start($)
@@ -144,8 +149,10 @@ describe('a broken database', () => {
     expect(ran.deny).toBeUndefined()
     expect((ran.result as { stdout: string }).stdout).toBe('✓ Created issue: probe-1z1 — x')
 
-    const refused = await callLedger($, { action: 'list' })
+    const refused = await callLedger($, { action: 'open', title: 'x' })
     expect(refused.deny).toMatch(/unavailable/)
+    const unread = await callQuery($, {})
+    expect(unread.deny).toMatch(/unavailable/)
 
     const ui = await $.ui.mount(PANE)
     expect((await ui.find({ type: 'Text', text: /Ledger error/ }))?.text).toMatch(/disk I\/O error/)
@@ -342,6 +349,83 @@ describe('the tool', () => {
     outcome = 'unchanged'
     expect((await callLedger($, { action: 'edit', id: 'D-AAAA', title: 'x' })).deny).toBe('That edit leaves D-AAAA as it is.')
     expect((await callLedger($, { action: 'edit', id: 'D-AAAA' })).deny).toBe('edit needs a new title, new options, or both.')
+  })
+})
+
+describe('the reading tool', () => {
+  /** The rows `load` reads for one bead the session tracks, whose cached status is open. */
+  const TRACKED =
+    '[{"project":"/work/repo","id":"ws-a","ledger_session":"S-0001","kind":"bead","title":"First bead","status":"open",' +
+    '"options":"[]","resolution":null,"source":"shell","promoted_to":null,"session_id":"s1",' +
+    '"created_at":"2026-10-25T12:00:00.000Z","updated_at":"2026-10-25T12:00:00.000Z","settled_at":null}]'
+  const isItemsLoad = (sql: string): boolean => sql.includes('FROM items\nORDER BY')
+  /** A database holding the test session and that bead. */
+  const tracking = (sql: string): string => {
+    if (isItemsLoad(sql)) return TRACKED
+    return sql.includes('SELECT id FROM items') ? '[{"id":"ws-a"}]' : unasked(sql)
+  }
+
+  // Claude acts on the status it is told, so bd is asked first and what it
+  // says is written before the ledger is read for the answer.
+  test('beads are refreshed before the ledger is read', async ($, on) => {
+    const calls = world(on, tracking, () => '[{"id":"ws-a","title":"First bead","status":"blocked"}]')
+    await start($)
+
+    const answer = await callQuery($, {})
+    expect(answer.result).toBe('This session (in no topic): 1 open\nws-a  bead  open  First bead')
+    expect(calls.bd.map(call => call.argv[1])).toEqual(['list'])
+    const refreshed = calls.sql.findIndex(sql => sql.includes('"status":"blocked"'))
+    expect(refreshed).toBeGreaterThan(-1)
+    expect(calls.sql.map(isItemsLoad).lastIndexOf(true)).toBeGreaterThan(refreshed)
+  })
+
+  // What the ledger holds is worth having when bd is away, so long as it
+  // does not pass for fresh.
+  test('a bd that does not answer leaves the cache, with a warning', async ($, on) => {
+    world(on, tracking, () => 'Error: timed out')
+    await start($)
+
+    const lines = String((await callQuery($, {})).result).split('\n')
+    expect(lines[1]).toBe('ws-a  bead  open  First bead')
+    expect(lines.at(-1)).toBe('Warning: bead statuses may be stale: bd list exited 0 without a list')
+  })
+
+  // bd takes seconds to answer; a query it has no part in does not wait,
+  // nor does a malformed one.
+  test('bd is not asked when no bead is', async ($, on) => {
+    const calls = world(on, tracking)
+    await start($)
+
+    expect((await callQuery($, { kind: 'decision' })).result).toBe('This session (in no topic) (decisions only): 0 open')
+    expect((await callQuery($, { id: 'ws-a' })).deny).toBe('ws-a is a bead; run bd show ws-a.')
+    expect((await callQuery($, { kind: 'epic' })).deny).toBe('kind must be one of bead, decision, all.')
+    expect(calls.bd).toEqual([])
+  })
+
+  // The state still holds the ledger as last read; answering from it would
+  // pass old items off as the present ones.
+  test('a ledger that cannot be read is refused, not answered from memory', async ($, on) => {
+    let isFailing = false
+    world(on, sql => (isFailing && isItemsLoad(sql) ? null : tracking(sql)))
+    await start($)
+
+    isFailing = true
+    const refused = await callQuery($, { kind: 'decision' })
+    expect(refused.result).toBeUndefined()
+    expect(refused.deny).toMatch(/^The ledger could not be read: .*disk I\/O error/)
+  })
+
+  // The beads' own bookkeeping failing in the database is not bd's doing,
+  // but leaves their statuses as stale.
+  test('a refresh the database refuses is warned of too', async ($, on) => {
+    world(
+      on,
+      sql => (sql.includes('"status":"blocked"') ? null : tracking(sql)),
+      () => '[{"id":"ws-a","title":"First bead","status":"blocked"}]',
+    )
+    await start($)
+
+    expect(String((await callQuery($, {})).result)).toMatch(/\nWarning: bead statuses may be stale: .*disk I\/O error/)
   })
 })
 
@@ -851,6 +935,9 @@ describe('answering a decision from the pane', () => {
     `"status":"${status}","options":"[\\"(a) Up\\",\\"(b) Down\\"]","resolution":null,"source":"tool","promoted_to":null,` +
     '"session_id":"s1","created_at":"2026-12-05T12:00:00.000Z","updated_at":"2026-12-05T12:00:00.000Z",' +
     `"settled_at":null,"answer":${answer === null ? 'null' : JSON.stringify(answer)}}`
+  // December 5 where the test runs: the pane prints the reader's local day,
+  // so a time fixed in UTC would be another day in some time zones.
+  const ANSWERED_AT = new Date(2026, 11, 5, 12).toISOString()
   const ITEM = JSON.stringify({ row: 'item', project: ROOT, id: 'D-A9Z6' })
   const OPTION_B = `option ${ROOT} D-A9Z6 1`
   const ELSE = `option ${ROOT} D-A9Z6 else`
@@ -936,7 +1023,7 @@ describe('answering a decision from the pane', () => {
 
   // A sent answer awaits Claude; the pane says so, so it is not sent twice.
   test('the detail shows the answer awaiting Claude', async ($, on) => {
-    world(on, holding(decisionRow('open', '{"action":"answered","detail":"(b) Down","at":"2026-12-05T15:00:00.000Z"}')))
+    world(on, holding(decisionRow('open', `{"action":"answered","detail":"(b) Down","at":"${ANSWERED_AT}"}`)))
     promptBox(on)
     await start($)
     const ui = await openPane($)
@@ -949,7 +1036,7 @@ describe('answering a decision from the pane', () => {
 
   // A reply awaiting Claude shows what the person wrote, every line of it.
   test('the detail shows a reply awaiting Claude, whole', async ($, on) => {
-    world(on, holding(decisionRow('open', '{"action":"replied","detail":"neither:\\nsideways","at":"2026-12-05T15:00:00.000Z"}')))
+    world(on, holding(decisionRow('open', `{"action":"replied","detail":"neither:\\nsideways","at":"${ANSWERED_AT}"}`)))
     promptBox(on)
     await start($)
     const ui = await openPane($)

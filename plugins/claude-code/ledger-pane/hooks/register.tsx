@@ -9,7 +9,8 @@
  * Each is written to the ledger session this Claude Code session is
  * linked to. The person browses the tiers, works the items, and files
  * sessions under topics from the pane; what they change there is told to
- * Claude with their next prompt.
+ * Claude with their next prompt. Claude reads the items back with the
+ * `query_ledger` tool.
  *
  * Every capture hook runs the tool first and records afterwards, and a
  * failure to record is logged and shown in the pane, never raised: a
@@ -43,7 +44,6 @@ import {
   clip,
   dayLabel,
   decisionDetail,
-  decisionList,
   draftedReply,
   isCarriedOver,
   isOutstanding,
@@ -57,6 +57,7 @@ import {
   toolRequest,
   wrapDetail,
 } from './model'
+import { QUERY_SCHEMA, decisionAnswer, queryAnswer, queryRequest } from './query'
 import * as store from './store'
 import type { BeadState, Ledger, Runner } from './store'
 import {
@@ -79,6 +80,8 @@ const PANE = 'ledger'
 const TOOL = 'record_decision'
 const TOOL_NAME = 'mcp__ledger-pane__record_decision'
 const TOOL_PATTERN = /^mcp__ledger-pane__record_decision$/
+const QUERY_TOOL = 'query_ledger'
+const QUERY_TOOL_PATTERN = /^mcp__ledger-pane__query_ledger$/
 const SECTION_ID = 'ledger-pane:decisions'
 const DB_FOLDER = '.claude/ledger-pane'
 const SQLITE_TIMEOUT_MS = 15_000
@@ -201,10 +204,12 @@ async function ledgerOf($: EngineInterface): Promise<Ledger> {
 /**
  * Reads every project's items, topics and ledger sessions into the state
  * the pane draws from. A tier shown that no longer exists (cleared,
- * merged, pruned) sends the pane home.
+ * merged, pruned) sends the pane home. False when the database could not
+ * be read, which leaves the state as last read: good enough to draw, with
+ * the error beside it, but not to answer Claude from.
  */
-async function reload($: EngineInterface): Promise<void> {
-  if (dbPath === null) return
+async function reload($: EngineInterface): Promise<boolean> {
+  if (dbPath === null) return false
   try {
     const ledger = await store.load(runner($))
     await update($, itemsAtom, () => ledger.items)
@@ -212,8 +217,10 @@ async function reload($: EngineInterface): Promise<void> {
     await update($, sessionsAtom, () => ledger.sessions)
     const path = await read($, pathAtom)
     if (path !== null && !isLive(ledger, path)) await update($, pathAtom, () => null)
+    return true
   } catch (error) {
     await fail($, 'reading the ledger', error)
+    return false
   }
 }
 
@@ -311,18 +318,24 @@ async function statesOf($: EngineInterface, project: string, ids: readonly strin
   return answer.states
 }
 
-/** Asks the tracker about every tracked bead of the project and writes what it says. */
-async function refreshTracked($: EngineInterface, project: string): Promise<void> {
+/**
+ * Asks the tracker about every tracked bead of the project and writes what
+ * it says. Null when the beads are now fresh, or none is tracked; else why
+ * their cached statuses may be stale.
+ */
+async function refreshTracked($: EngineInterface, project: string): Promise<string | null> {
   try {
     const run = runner($)
     const ids = await store.trackedBeads(run, project)
-    if (ids.length === 0) return
+    if (ids.length === 0) return null
     const shown = await statesOf($, project, ids)
-    if (shown === null) return
+    if (shown === null) return (await read($, trackerFailureAtom)) ?? 'bd did not answer'
     const missing = ids.filter(id => !shown.some(bead => bead.id === id))
     await store.refreshBeads(run, project, shown, missing, now())
+    return null
   } catch (error) {
     await fail($, 'refreshing beads', error)
+    return error instanceof Error ? error.message : String(error)
   }
 }
 
@@ -506,14 +519,44 @@ async function serveTool(
           ? { result: `${action === 'resolved' ? 'Resolved' : 'Dropped'} ${request.id}.` }
           : { deny: `No decision ${request.id} in ${where}.` }
       }
-      case 'list':
-        await reload($)
-        return { result: decisionList(await read($, itemsAtom), await read($, sessionsAtom), current, request.scope) }
     }
   } catch (error) {
     await fail($, 'recording a decision', error)
     return { deny: `The decision ledger could not record that: ${error instanceof Error ? error.message : String(error)}` }
   }
+}
+
+/**
+ * Serves one call of the `query_ledger` tool: its answer, or a refusal.
+ * The beads are refreshed first when a list may hold any, since `bd` may have
+ * changed them outside this session; when that fails the answer comes from
+ * the cache and says so.
+ */
+async function serveQuery(
+  $: EngineInterface,
+  input: Readonly<Record<string, unknown>>,
+): Promise<{ result: string } | { deny: string }> {
+  let current: SessionKey | null = null
+  try {
+    current = await ensureCurrent($)
+  } catch (error) {
+    await fail($, 'linking the session', error)
+  }
+  if (current === null) {
+    return { deny: `The ledger is unavailable: ${(await read($, errorAtom)) ?? 'it has not started'}.` }
+  }
+  const query = queryRequest(input)
+  if ('refusal' in query) return { deny: query.refusal }
+  const isAboutBeads = !('id' in query) && query.kind !== 'decision'
+  const staleBecause = !isAboutBeads ? null : await refreshTracked($, current.project)
+  if (!(await reload($))) {
+    return { deny: `The ledger could not be read: ${(await read($, errorAtom)) ?? 'the database did not answer'}.` }
+  }
+  const ledger = await ledgerOf($)
+  const answer =
+    'id' in query ? decisionAnswer(ledger, current, query.id) : queryAnswer(ledger, current, query, staleBecause)
+
+  return 'refusal' in answer ? { deny: answer.refusal } : { result: answer.text }
 }
 
 /**
@@ -1171,9 +1214,19 @@ export const register: Register = (on, options) => {
       name: TOOL,
       description:
         'Records a decision the person is asked to make, so it is tracked in their ledger pane: open it before ' +
-        'asking, edit its title or options while it is open, resolve or drop it once they answer, list the open ' +
-        'ones. Not for AskUserQuestion questions, which are recorded on their own.',
+        'asking, edit its title or options while it is open, resolve or drop it once they answer. ' +
+        'Not for AskUserQuestion questions, which are recorded on their own.',
       inputSchema: TOOL_SCHEMA,
+      isDeferred: false,
+    })
+    await $.tool.register({
+      name: QUERY_TOOL,
+      description:
+        "Lists what the person's decision ledger holds: the beads and decisions captured in this session's topic, " +
+        'another topic, this session or the whole project, by status, as IDs and titles. Give a decision\'s id ' +
+        'alone to read it in full; open a bead with bd show. Read-only. Beads it did not capture, and ' +
+        'closed items since pruned or cleared, are not listed; bd has every bead.',
+      inputSchema: QUERY_SCHEMA,
       isDeferred: false,
     })
     await start($, retentionDays)
@@ -1257,6 +1310,8 @@ export const register: Register = (on, options) => {
 
   // The matcher takes built-in names or a pattern; a registered tool is matched by pattern.
   on('tool.call', { tool: TOOL_PATTERN }, async ($, e) => serveTool($, e as unknown as Readonly<Record<string, unknown>>))
+
+  on('tool.call', { tool: QUERY_TOOL_PATTERN }, async ($, e) => serveQuery($, e as unknown as Readonly<Record<string, unknown>>))
 
   on('ui.focus', { requestId: PANE }, async ($, e, next) => {
     const result = await next(e)

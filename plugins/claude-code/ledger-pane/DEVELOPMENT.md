@@ -30,11 +30,12 @@ node --test integration/store.integration.ts
 
 | File | What it holds |
 |---|---|
-| `hooks/register.tsx` | The hooks, the `/ledger` command, the `record_decision` tool, the pane |
+| `hooks/register.tsx` | The hooks, the `/ledger` command, the `record_decision` and `query_ledger` tools, the pane |
 | `hooks/store.ts` | Every SQL statement and the schema migration; nothing else speaks to the database |
 | `hooks/beads.ts` | The `bd` tracker: its commands, its output, refresh, detail and promotion |
 | `hooks/capture.ts` | The question dialog's answers, and the topic question's |
 | `hooks/tiers.ts` | What each tier lists and folds, the breadcrumb, moving between tiers |
+| `hooks/query.ts` | What `query_ledger` takes and answers |
 | `hooks/model.ts` | Row labels, session names, detail text, and the texts Claude is given |
 | `types/index.d.ts` | Items, topics, ledger sessions, the `Tracker` interface, and the pane's `$.state` contract |
 

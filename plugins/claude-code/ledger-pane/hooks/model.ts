@@ -4,7 +4,7 @@
  * model, and the checking of the tool's input. Pure, so `model.test.ts`
  * covers it without a session. Which rows a tier shows is `tiers.ts`'s.
  */
-import type { DecisionItem, Item, ItemKey, LedgerSession, SessionKey, Topic } from '../types'
+import type { DecisionItem, Item, ItemKey, LedgerSession, Topic } from '../types'
 import { CHOOSE_LATER, NO_TOPIC, TOPIC_HEADER, TOPIC_QUESTION } from './capture'
 import type { Note } from './store'
 
@@ -142,8 +142,10 @@ export const PROMPT_SECTION = [
   '"edit" (the id, and a new "title", new "options", or both) instead of dropping it and opening another;',
   'the new options replace the old list whole, and the decision keeps its id.',
   'Questions asked through AskUserQuestion are recorded on their own; do not record',
-  'them again. Call it with action "list" to see the open decisions, for example after compaction;',
-  'its "scope" is "topic" by default, or "session" or "project". Settle a decision as soon as it is',
+  'them again. To see what the ledger holds, for example after compaction, call',
+  'mcp__ledger-pane__query_ledger: it lists beads and decisions, open ones in this session\'s topic by default,',
+  'or closed ones, another topic, this session or the whole project, and gives one decision in full by its id.',
+  'Settle a decision as soon as it is',
   `settled. A prompt "${ANSWER_LEAD} D-XXXX in <project> › …" is the person answering`,
   'that decision: it stays open until you judge whether the answer settles it and resolve it if so;',
   'when its project is not this session\'s, pass the project as "project" to resolve or drop.',
@@ -178,7 +180,7 @@ export const topicInstruction = (topics: readonly string[]): string => {
 export const TOOL_SCHEMA = {
   type: 'object',
   properties: {
-    action: { type: 'string', enum: ['open', 'edit', 'resolve', 'drop', 'list'] },
+    action: { type: 'string', enum: ['open', 'edit', 'resolve', 'drop'] },
     title: { type: 'string', description: 'open: the decision, in a short line; edit: its new wording' },
     options: {
       type: 'array',
@@ -193,17 +195,9 @@ export const TOOL_SCHEMA = {
       description:
         "edit, resolve, drop: the decision's project when it is not this session's, by the name the ledger pane gives it (its folder's name) or its root path; omit for this project",
     },
-    scope: {
-      type: 'string',
-      enum: ['session', 'topic', 'project'],
-      description: 'list: this session only, its topic (the default), or the whole project',
-    },
   },
   required: ['action'],
 } as const
-
-/** Which decisions `list` answers for. */
-export type ListScope = 'session' | 'topic' | 'project'
 
 /** One call of the `record_decision` tool, checked. */
 export type ToolRequest =
@@ -212,7 +206,6 @@ export type ToolRequest =
   | { action: 'edit'; id: string; title: string | null; options: string[] | null; project: string | null }
   | { action: 'resolve'; id: string; resolution: string; project: string | null }
   | { action: 'drop'; id: string; reason: string | null; project: string | null }
-  | { action: 'list'; scope: ListScope }
 
 /**
  * Checks the tool's input, which the model wrote: a request, or the
@@ -250,14 +243,8 @@ export const toolRequest = (input: Readonly<Record<string, unknown>>): ToolReque
       const id = text('id')
       return id === null ? { refusal: 'drop needs the decision id.' } : { action: 'drop', id, reason: text('reason'), project: text('project') }
     }
-    case 'list': {
-      const scope = text('scope') ?? 'topic'
-      return scope === 'session' || scope === 'topic' || scope === 'project'
-        ? { action: 'list', scope }
-        : { refusal: 'scope must be one of session, topic, project.' }
-    }
     default:
-      return { refusal: 'action must be one of open, resolve, drop, list.' }
+      return { refusal: 'action must be one of open, edit, resolve, drop. To list items, call query_ledger.' }
   }
 }
 
@@ -275,40 +262,6 @@ export const projectNamed = (given: string, roots: readonly string[]): { root: s
   if (others.length === 0) return { root: only }
 
   return { refusal: `More than one project is named ${given}: ${[only, ...others].join(', ')}. Give its root instead.` }
-}
-
-/**
- * The tool's answer to `list`: the open decisions in `scope`, one per
- * line, each naming its ledger session when that is not `current`. The
- * topic scope of a session in no topic is the session alone.
- */
-export const decisionList = (
-  items: readonly Item[],
-  sessions: readonly LedgerSession[],
-  current: SessionKey,
-  scope: ListScope,
-): string => {
-  const here = sessions.filter(session => session.project === current.project)
-  const topic = here.find(session => session.id === current.session)?.topic ?? null
-  const inScope = (item: Item): boolean => {
-    if (scope === 'project') return true
-    if (scope === 'session' || topic === null) return item.ledgerSession === current.session
-    return here.some(session => session.id === item.ledgerSession && session.topic === topic)
-  }
-  const open = items.filter(
-    (item): item is DecisionItem =>
-      item.kind === 'decision' && item.project === current.project && item.status === 'open' && inScope(item),
-  )
-  if (open.length === 0) return 'No open decisions.'
-
-  return open
-    .map(item => {
-      const options = item.options.length > 0 ? ` (options: ${item.options.join('; ')})` : ''
-      const session = here.find(one => one.id === item.ledgerSession)
-      const where = item.ledgerSession === current.session ? '' : ` [${item.ledgerSession} ${JSON.stringify(session?.name ?? '')}]`
-      return `${item.id}: ${item.title}${options}${where}`
-    })
-    .join('\n')
 }
 
 /**

@@ -8,7 +8,6 @@ import {
   countLabel,
   dayLabel,
   decisionDetail,
-  decisionList,
   draftedReply,
   noteText,
   PROMPT_SECTION,
@@ -25,6 +24,13 @@ import {
 
 const HERE = '/work/here'
 const THERE = '/work/there'
+
+/**
+ * Noon of a day where the test runs, as the ISO 8601 UTC time the ledger
+ * keeps. The pane and the answers print the reader's local day, so a time
+ * fixed in UTC would be another day in some time zones.
+ */
+const localNoon = (year: number, month: number, day: number): string => new Date(year, month - 1, day, 12).toISOString()
 
 /** A ledger session with every field filled in; tests override what they vary. */
 const session = (id: string, overrides: Partial<LedgerSession> = {}): LedgerSession => ({
@@ -101,11 +107,11 @@ describe('ledger session names', () => {
   // A session the plugin makes for an item is named after it, on one line;
   // a name is a label, so a pasted page must still make one.
   test('a session made for some text is named after it on one line', () => {
-    expect(namedAfter('2026-10-25T12:00:00Z', 'Which\n  store?')).toBe('Oct 25 · Which store?')
-    expect(namedAfter('2026-10-25T12:00:00Z', 'x'.repeat(100))).toBe(`Oct 25 · ${'x'.repeat(100)}`)
-    expect(namedAfter('2026-10-25T12:00:00Z', 'x'.repeat(500))).toHaveLength('Oct 25 · '.length + 120)
-    expect(namedAfter('2026-10-25T12:00:00Z', '   ')).toBe('Oct 25')
-    expect(dayLabel('2026-01-02T12:00:00Z')).toBe('Jan 2')
+    expect(namedAfter(localNoon(2026, 10, 25), 'Which\n  store?')).toBe('Oct 25 · Which store?')
+    expect(namedAfter(localNoon(2026, 10, 25), 'x'.repeat(100))).toBe(`Oct 25 · ${'x'.repeat(100)}`)
+    expect(namedAfter(localNoon(2026, 10, 25), 'x'.repeat(500))).toHaveLength('Oct 25 · '.length + 120)
+    expect(namedAfter(localNoon(2026, 10, 25), '   ')).toBe('Oct 25')
+    expect(dayLabel(localNoon(2026, 1, 2))).toBe('Jan 2')
   })
 })
 
@@ -167,30 +173,6 @@ describe('what Claude is told', () => {
     ])
   })
 
-  // list is how Claude recovers the open decisions after compaction; its
-  // scope widens from this session to its topic to the project, and a
-  // decision from another session says which one.
-  test('list answers for the scope asked, naming other sessions', () => {
-    const sessions = [session('S-0001', { topic: 'T-1' }), session('S-0002', { topic: 'T-1' }), session('S-0003')]
-    const items = [
-      decision('D-AAAA', { options: ['a', 'b'] }),
-      decision('D-BBBB', { ledgerSession: 'S-0002' }),
-      decision('D-CCCC', { ledgerSession: 'S-0003' }),
-      decision('D-DDDD', { status: 'resolved' }),
-      decision('D-EEEE', { project: THERE }),
-    ]
-    const current = { project: HERE, session: 'S-0001' }
-    expect(decisionList(items, sessions, current, 'session')).toBe('D-AAAA: Decision D-AAAA (options: a; b)')
-    expect(decisionList(items, sessions, current, 'topic')).toBe(
-      'D-AAAA: Decision D-AAAA (options: a; b)\nD-BBBB: Decision D-BBBB [S-0002 "Session S-0002"]',
-    )
-    expect(decisionList(items, sessions, current, 'project').split('\n')).toHaveLength(3)
-    expect(decisionList(items, sessions, { project: HERE, session: 'S-0003' }, 'topic')).toBe(
-      'D-CCCC: Decision D-CCCC',
-    )
-    expect(decisionList([], sessions, current, 'topic')).toBe('No open decisions.')
-  })
-
   // The topic question must be put in the exact words the plugin
   // recognizes, offering at most three topics so the dialog's four-option
   // limit holds with "No topic for now".
@@ -211,6 +193,17 @@ describe('what Claude is told of the tool', () => {
     expect(TOOL_SCHEMA.properties.title.description).toContain('edit')
     expect(TOOL_SCHEMA.properties.options.description).toContain('replace the old list whole')
     expect(PROMPT_SECTION).toContain('action "edit"')
+  })
+
+  // Reading is the other tool's. A session that still asks this one to
+  // list is sent there rather than left to guess, and the system prompt
+  // names the tool to start with.
+  test('listing is left to query_ledger', () => {
+    expect(TOOL_SCHEMA.properties.action.enum).not.toContain('list')
+    expect(toolRequest({ action: 'list' })).toEqual({
+      refusal: 'action must be one of open, edit, resolve, drop. To list items, call query_ledger.',
+    })
+    expect(PROMPT_SECTION).toContain('mcp__ledger-pane__query_ledger')
   })
 })
 
@@ -260,8 +253,6 @@ describe('the tool’s input', () => {
       options: [],
       project: null,
     })
-    expect(toolRequest({ action: 'list' })).toEqual({ action: 'list', scope: 'topic' })
-    expect(toolRequest({ action: 'list', scope: 'project' })).toEqual({ action: 'list', scope: 'project' })
   })
 
   test('malformed calls are refused', () => {
@@ -271,7 +262,6 @@ describe('the tool’s input', () => {
     expect(toolRequest({ action: 'edit', title: 'Which?' })).toEqual({ refusal: 'edit needs the decision id.' })
     expect(toolRequest({ action: 'edit', id: 'D-AAAA' })).toEqual({ refusal: 'edit needs a new title, new options, or both.' })
     expect(toolRequest({ action: 'edit', id: 'D-AAAA', title: '  ' })).toHaveProperty('refusal')
-    expect(toolRequest({ action: 'list', scope: 'everything' })).toHaveProperty('refusal')
   })
 })
 
@@ -344,7 +334,7 @@ describe('answering from the pane', () => {
   // The pane shows what was sent and that Claude has yet to settle it, so
   // the person does not answer twice; once settled the line goes.
   test('the awaiting line names the answer sent, and goes once settled', () => {
-    const at = '2026-12-05T15:00:00Z'
+    const at = localNoon(2026, 12, 5)
     expect(answerLine({ ...asked, answer: { kind: 'option', option: '(b) The caller derives it', at } })).toBe(
       'Answered (b), Dec 5 · awaiting Claude',
     )
@@ -361,7 +351,7 @@ describe('answering from the pane', () => {
   // The person must see what they replied, not only that they did; an
   // option names itself in the line above, so it has no text here.
   test('a reply shows its text while it awaits Claude', () => {
-    const at = '2026-12-05T15:00:00Z'
+    const at = localNoon(2026, 12, 5)
     expect(replyText({ ...asked, answer: { kind: 'reply', text: 'sideways', at } })).toBe('sideways')
     expect(replyText({ ...asked, answer: { kind: 'option', option: '(a) The suffix stage returns it', at } })).toBeNull()
     expect(replyText({ ...asked, status: 'dropped', answer: { kind: 'reply', text: 'sideways', at } })).toBeNull()
@@ -381,7 +371,7 @@ describe('detail', () => {
   // A decision's detail is everything the row leaves out: what was weighed,
   // how it ended, where it came from, and the bead it became.
   test('a decision’s detail names options, outcome, origin and promotion', () => {
-    const item = decision('D-AAAA', { options: ['a', 'b'], status: 'resolved', resolution: 'a', promotedTo: 'ws-k2', createdAt: '2026-10-22T12:00:00Z' })
+    const item = decision('D-AAAA', { options: ['a', 'b'], status: 'resolved', resolution: 'a', promotedTo: 'ws-k2', createdAt: localNoon(2026, 10, 22) })
     expect(decisionDetail(item, [session('S-0001')]).split('\n')).toEqual([
       'Options: a; b',
       'Resolved: a',
@@ -394,7 +384,7 @@ describe('detail', () => {
   // Claude may reword a decision after the person has read it; the detail
   // says so, so a changed question is not mistaken for the one first asked.
   test('an edited decision’s detail says when Claude edited it', () => {
-    const item = decision('D-DDDD', { editedAt: '2026-12-14T09:00:00Z' })
+    const item = decision('D-DDDD', { editedAt: localNoon(2026, 12, 14) })
     expect(decisionDetail(item, []).split('\n')).toContain('Edited by Claude, Dec 14')
     expect(decisionDetail(decision('D-EEEE'), []).split('\n').some(line => line.startsWith('Edited'))).toBe(false)
   })

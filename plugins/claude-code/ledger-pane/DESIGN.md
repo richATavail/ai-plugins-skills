@@ -114,7 +114,8 @@ is cleared or pruned.
 
 A bead's title and status are refreshed from `bd list --json --all
 --include-ephemeral --limit 0 --id <ids>`, run in the project root, when
-the pane opens and after each `bd` command the hook sees. `--all` keeps closed beads, `--include-ephemeral` the ephemeral
+the pane opens, after each `bd` command the hook sees, and before
+`query_ledger` answers for beads (§4.4). `--all` keeps closed beads, `--include-ephemeral` the ephemeral
 ones `bd list` otherwise hides, and `--limit 0` lifts the default limit
 of 50, which caps `--id` too (§13). When `bd` does not answer (it is
 missing, fails or outlasts its 15-second timeout), the pane says so in a
@@ -169,7 +170,7 @@ decision.
 
 ### 4.3 Decisions, from Claude
 
-The plugin registers one tool, `record_decision`:
+Claude records decisions with the `record_decision` tool:
 
 | Action | Input | Effect |
 |---|---|---|
@@ -177,7 +178,6 @@ The plugin registers one tool, `record_decision`:
 | `edit` | `id`, `title` and/or `options`, optional `project` | Changes an `open` decision's wording in place, keeping its ID; `options` replaces the list whole |
 | `resolve` | `id`, `resolution`, optional `project` | Marks it `resolved` |
 | `drop` | `id`, optional `reason`, optional `project` | Marks it `dropped` |
-| `list` | optional `scope`: `session`, `topic` (default) or `project` | Returns the open decisions in that scope, one per line |
 
 `edit` exists so a decision sharpened in conversation keeps its ID rather
 than being dropped and reopened. It is refused for a settled decision, a
@@ -201,21 +201,85 @@ person answered from another project's tier (§5.6). Claude has no
 action that clears, moves or attaches anything; those are the person's
 (§6).
 
-`list` with `topic` scope answers for the session's topic, or for its
-ledger session alone when the session is in no topic. Each line names
-the decision's ledger session when it is not this one:
-
-```
-D-7KQ2: Which store? (options: SQLite; plugin store)
-D-M41C: Keep the flat layout? [S-3PZ8 "Oct 22 · migrate the schema"]
-```
+It has no action that lists; reading is `query_ledger`'s (§4.4), and a call
+that asks it to list is refused with that tool's name.
 
 A `prompt.compose` hook adds one short section to the system prompt:
 open a decision when asking the person to choose something not asked
 through the question dialog, edit it rather than drop and reopen it when
 the question changes, and resolve it when they answer. The topic
 question is asked for through the prompt instead (§6.2), since it is
-wanted once, not in every system prompt.
+wanted once, not in every system prompt. The section also names
+`query_ledger` as the way to see what the ledger holds.
+
+### 4.4 Reading the ledger back, for Claude
+
+`query_ledger` lists beads and decisions together, so an agent can pick up a
+topic's state after compaction or in a new session. Every input is optional,
+and a value not offered is refused rather than defaulted, since the answer
+would pass for the one asked for.
+
+| Input | Values | Default |
+|---|---|---|
+| `kind` | `bead`, `decision`, `all` | `all` |
+| `status` | `open`, `closed`, `all` | `open` |
+| `scope` | `session`, `topic`, `project` | `topic` |
+| `topic` | a topic's name or `T-` ID, in this project | the session's topic |
+| `limit` | a whole number, 1 or more: how many closed items to list | 50 |
+| `id` | a decision's ID, in this project, given alone: that decision in full | none |
+
+`open` is outstanding and `closed` is settled, as §3 defines them. `topic`
+matches an ID first, then a name without regard to case, archived topics
+included; an unknown one is refused with the active topics' names, since an
+empty answer would read as nothing being open. `topic` with another `scope`
+is refused. A session in no topic is answered for itself alone.
+
+```
+Topic "ledger tiers": 1 open, 2 closed
+D-7KQ2  decision  open  Which store? (answered in the pane: SQLite; not yet settled)
+D-M41C  decision  resolved  Keep the flat layout? [S-3PZ8]
+ws-k2  bead  closed  Add the schema
+```
+
+A list is an index, not the items' contents: it goes into the agent's
+context, and a topic can hold hundreds of items. Each item is one line,
+whatever line breaks its title holds, and names its ledger session when that
+is not this one. Open items come first and are all listed, newest first.
+Closed ones follow, the last closed first, up to `limit`; the heading counts
+them all and says when some are left out. Within each group decisions precede
+beads. The heading counts only the statuses asked for, and says
+`(beads only)` or `(decisions only)` when one kind was.
+
+An answer sent from the pane (§5.6) that Claude has not settled is on the
+decision's line, cut to 80 characters: the decision is still open, and an
+agent that saw only that would ask again.
+
+`id` gives everything the ledger holds of one decision:
+
+```
+D-7KQ2  decision  open  Which store?
+Options:
+- SQLite
+- plugin store
+Answered in the pane, Dec 5, not yet settled: SQLite
+Raised in S-3PZ8 "Oct 22", Oct 22
+```
+
+A settled one gives its outcome (`Resolved: SQLite`), and either says when
+Claude last edited it and what bead it was promoted to. A tracked bead's ID
+is refused with the `bd show` command that opens it, since the ledger holds
+only its title and status.
+
+When a list may hold beads, the project's are refreshed from `bd` first (§3).
+If that fails the answer comes from the cache, its last line warning that
+bead statuses may be stale and why. If the database cannot be read the call
+is refused: the pane may go on drawing the ledger as last read, with the
+error beside it, but Claude would take it for the present one.
+
+It is read-only: the one thing it writes about an item is the refreshed
+title and status of a bead, and, as any first use does, it links a session
+not yet linked (§6.1). Other projects, and Unsorted by name, are out of its
+reach.
 
 ## 5. The pane
 
@@ -426,7 +490,7 @@ nothing. On a surface with no prompt box
 ### 6.1 A session's ledger session
 
 A session is linked on its first use, not at `session.start`: its first
-prompt, capture, `record_decision` call or `/ledger`. Before each, the
+prompt, capture, `record_decision` or `query_ledger` call, or `/ledger`. Before each, the
 plugin reads the Claude Code session's ID and its root
 (`$.session.root()`) and compares them with the ones its link was made
 for:
@@ -544,7 +608,7 @@ project went), so capture continues.
 ### 6.6 Lifetime
 
 At session start the plugin prunes, older than the retention period (a
-plugin option, 90 days by default):
+plugin option, 30 days by default):
 
 - settled items, and events;
 - ledger sessions with no items, and their links, other than the
@@ -587,7 +651,8 @@ tool for it.
 |---|---|---|---|---|
 | `/ledger` | Open or close the pane | none | `Ledger opened.` / `Ledger closed.` | Any time |
 | `/ledger-background` | Switch the pane between opaque and transparent for this session | none | `Ledger background: transparent for this session.` / `… opaque …` | Any time |
-| `record_decision` | Claude records and settles decisions | §4.3 | The decision's ID, a confirmation, or the list | Before and after asking the person to choose in prose |
+| `record_decision` | Claude records and settles decisions | §4.3 | The decision's ID, or a confirmation | Before and after asking the person to choose in prose |
+| `query_ledger` | Claude lists beads and decisions | §4.4 | A heading with counts, then one item to a line; or one decision in full | To see what a topic, session or project holds, such as after compaction |
 
 Example: Claude asks in prose whether to keep the flat layout.
 
@@ -596,6 +661,14 @@ record_decision {"action": "open", "title": "Keep the flat layout?", "options": 
 → Opened D-M41C. Resolve it with this id once the person answers.
 record_decision {"action": "resolve", "id": "D-M41C", "resolution": "Flat"}
 → Resolved D-M41C.
+```
+
+Example: Claude is asked which beads a topic has finished.
+
+```
+query_ledger {"kind": "bead", "status": "closed", "topic": "ledger tiers"}
+→ Topic "ledger tiers" (beads only): 1 closed
+  ws-k2  bead  closed  Add the schema
 ```
 
 ## 8. Storage
@@ -752,11 +825,12 @@ project uses. None of those is built now.
 ledger-pane/
   .claude-plugin/plugin.json
   hooks/hooks.json
-  hooks/register.tsx      the hooks, the command, the tool, and the pane's drawing
+  hooks/register.tsx      the hooks, the commands, the tools, and the pane's drawing
   hooks/store.ts          the only module that touches SQLite
   hooks/capture.ts        the question dialog's answers, the topic question's answer
   hooks/beads.ts          the Tracker for bd: commands, output, refresh, detail
   hooks/tiers.ts          pure: the tier views, counts, what is hidden, breadcrumb
+  hooks/query.ts          pure: what query_ledger takes and answers
   hooks/model.ts          pure: row labels, the texts Claude is given, tool input checking
   hooks/*.test.ts(x)      the plugin's own tests, sqlite3 and bd stood in for
   integration/            store.ts against a real sqlite3, under node --test
@@ -769,8 +843,9 @@ ledger-pane/
 - `claude plugin validate` and `tsc -p` on the plugin folder.
 - `claude plugin test` over recorded inputs: `bd create` / `update` /
   `close` output, an answered and a dismissed question, every answer to
-  the topic question, the `record_decision` cycle with each `list`
-  scope and a named project, answering a decision from the pane (the
+  the topic question, the `record_decision` cycle with a named
+  project, `query_ledger` by each kind, status and scope with `bd` or the
+  database failing, answering a decision from the pane (the
   prompt sent, the option rows' digits, `Something else…`, a sent draft
   recorded), and `tiers.ts` views at every tier, done hidden and shown.
 - `store.ts` against a throwaway database: the schema, the v1 → v3
@@ -778,6 +853,9 @@ ledger-pane/
   (quotes, newlines, `;`) in topic and session names, merge, clear at
   each tier, prune, an answer recorded and shown only while its decision
   is open, and two writers at once.
+- A live session: `query_ledger` for one topic, open, closed and both, its
+  items compared with a read-only SQL query of the same topic; then one
+  decision by its ID.
 - A live session: answer a decision by its digit and by Enter on an
   option, while Claude is idle and while a turn runs, and see the answer
   arrive bare and the detail read `awaiting Claude` until Claude settles
@@ -945,7 +1023,7 @@ with the live-session check of §11 still to run.
 | Ledger session per Claude Code session, auto-named | Supported-with-audit | ps-8be.3 | Live-session check (§11) |
 | Topic question at session start | Supported | ps-8be.4 | None: answered in a live session |
 | Drill-down pane across the four tiers, hiding what is done | Supported-with-audit | ps-8be.5 | Live-session check (§11) |
-| `record_decision` `list` scopes | Supported-with-audit | ps-8be.7 | Live-session check (§11) |
+| `query_ledger`: beads and decisions by status, scope and topic | Supported | ps-rff | None: open, closed and both compared with SQL live, and a decision looked up by its ID |
 | Create, rename, attach and move topics from the pane | Supported-with-audit | ps-8be.6, ps-s1e.1 | Live-session check (§11) of rename and move; create and attach were done live |
 | Merge and archive topics | Supported-with-audit | ps-s1e.1 | Live-session check (§11) |
 | Continue an earlier ledger session | Supported-with-audit | ps-s1e.2 | Live-session check (§11) |
@@ -1036,3 +1114,9 @@ with the live-session check of §11 still to run.
 - **2026-12-18.** The pane's background can be transparent: the
   `background` option sets the default, opaque as before, and
   `/ledger-background` switches it for the session (§5, §7).
+- **2026-12-21.** Version 1.0.0. Claude reads the ledger with a tool of its
+  own, `query_ledger`, which lists beads as well as decisions, settled as
+  well as open, and any topic of the project, as IDs and titles, and gives
+  one decision in full by its ID (§4.4). It replaces
+  `record_decision`'s `list`, which is removed: a breaking change, hence
+  the major version. The database is unchanged.

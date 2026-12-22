@@ -28,6 +28,34 @@ through transcripts.
   detail reads `Edited by Claude, Dec 14`. A settled decision cannot be
   edited.
 
+## What Claude can look up
+
+Claude reads the ledger with the `query_ledger` tool, so you can ask it
+"which beads are still open in this topic?" It lists beads, decisions or
+both, open, closed or both, for this session, its topic, another topic of
+the project (by name or `T-` ID) or the whole project. Asked for nothing in
+particular, it lists what is open in the session's topic.
+
+A list gives IDs, statuses and titles only, so a large topic does not fill
+Claude's context. For the rest, Claude looks up a decision by its `D-` ID with
+the same tool, and opens a bead with `bd show`.
+
+- **Open** is an open decision, or a bead not yet closed, in progress and
+  blocked ones included. **Closed** is a resolved or dropped decision, or a
+  bead closed in `bd` or gone from it.
+- Every open item is listed, but only the last 50 closed; Claude can set
+  another `limit`, and is told how many there are.
+- A decision you answered from the pane that Claude has not settled yet shows
+  your answer, so it is not asked again.
+- Beads are refreshed from `bd` first. When `bd` does not answer, Claude gets
+  the statuses the ledger last saw, with a warning that they may be stale.
+- Only beads a ledger session created are listed, and closed items go once
+  they are pruned or cleared (see below). `bd` has every bead.
+- It changes no decision, topic or bead, and does not reach other projects.
+
+`record_decision` has no `list` action; a call that uses one is told to use
+`query_ledger`.
+
 ## Projects, topics and sessions
 
 - A **project** is the repository root (shared by its worktrees), or the
