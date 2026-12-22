@@ -3,8 +3,13 @@
 A pane beside the chat listing the outstanding decisions and tickets of your
 work, kept across sessions and organized as **all projects → project → topic
 → session**, so finding what is still open does not mean scrolling back
-through transcripts. A ticket is an issue in any tracker: a bead in `bd`, or
-one in GitHub, GitLab, Jira or whatever you use.
+through transcripts. A ticket is an issue in any tracker: GitHub, GitLab, Jira
+or whatever you use.
+
+One tracker works with nothing to set up:
+[Beads](https://github.com/gastownhall/beads), an issue tracker made for coding
+agents. Its command is `bd`, and it calls an issue a *bead*. You don't need it
+to use the ledger.
 
 Coming from 1.0.0? Read [Upgrading from 1.0.0](#upgrading-from-100) before you
 load this version.
@@ -478,8 +483,9 @@ Anything recorded since the upgrade is not in the copy and is lost.
 ## Install
 
 It needs the `sqlite3` command-line shell, which macOS ships. Beads are
-tracked only where `bd` is installed; without it the pane holds decisions and
-the tickets of other trackers. Install from GitHub, no clone needed:
+tracked only where [`bd`](https://github.com/gastownhall/beads) is installed;
+without it the pane holds decisions and the tickets of other trackers. Install
+from GitHub, no clone needed:
 
 ```bash
 claude plugin install ledger-pane --marketplace richATavail/ai-plugins-skills

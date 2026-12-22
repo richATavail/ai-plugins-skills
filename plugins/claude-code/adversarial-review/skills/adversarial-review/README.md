@@ -18,7 +18,8 @@ including code you wrote yourself, and it never fixes anything or commits.
 - **`--goal "<text>"`** makes it a goal-checked review: the reviewer tests the
   code against what must be true, taken verbatim. Without a goal it is a blind
   review against the repository's own documents.
-- **`--goal-from <id>`** takes the goal from a beads issue (`bd show <id>`).
+- **`--goal-from <id>`** takes the goal from a
+  [Beads](https://github.com/gastownhall/beads) issue (`bd show <id>`).
 - **`deep`** runs several reviewers, one per dimension (spec or plan drift, test
   gaps, edge cases and errors, public interface, concurrency and ordering), then
   verifiers that try to refute each finding. It costs several times a base
