@@ -23,10 +23,13 @@ The four are independent, so they run at the same time.
   and when, not what SQLite or a real tracker does with them.
 - `integration/*.integration.ts` run `store.ts` against a real `sqlite3`, each
   test in a temporary directory: `migrations` the schema, its migrations and
-  twenty writers at once, `tiers` topics and ledger sessions, `store` items and
-  hostile text. `node --test` runs the files side by side and the tests of one
-  file in turn, so keep the files about as long as each other; `harness.ts` is
-  what they share. They need Node 23.6 or later, which runs TypeScript directly.
+  twenty writers at once, `backups` the copy made before one, with real files,
+  `whereabouts` the `git` and `grep` commands on real repositories, `tiers`
+  topics and ledger sessions, `store` items and hostile text.
+  `node --test` runs the files side by side and the tests of one file in turn,
+  so keep the files about as long as each other; `harness.ts` is what they
+  share, and `schemas.ts` holds databases as older versions wrote them. They
+  need Node 23.6 or later, which runs TypeScript directly.
   The folder sits outside the plugin's tsconfig, whose types are the hooks
   runtime's.
 - `tsc` needs `.claude-plugin/types/`, which Claude Code writes when it loads
@@ -40,10 +43,12 @@ The four are independent, so they run at the same time.
 |---|---|
 | `hooks/register.tsx` | The hooks, the `/ledger` commands, the `record_decision`, `record_ticket` and `query_ledger` tools, the pane |
 | `hooks/store.ts` | Every SQL statement and the schema migration; nothing else speaks to the database |
+| `hooks/backups.ts` | The copy of the ledger made before an upgrade: naming, making and deleting it |
 | `hooks/beads.ts` | The `bd` tracker: its commands, its output, refresh, detail and promotion |
 | `hooks/commands.ts` | Why a command-line tool gave no answer: too slow, or not run |
 | `hooks/tickets.ts` | What `record_ticket` takes, which IDs and links are accepted, and the detail of a ticket whose tracker shows nothing |
 | `hooks/trackers.ts` | The person's tracker commands: reading their settings, filling a command in, reading what it prints, which tickets to check |
+| `hooks/whereabouts.ts` | Where a session belongs: the repository its root is in, asked of `git`, and the session it carries on, read from its transcript |
 | `hooks/capture.ts` | The question dialog's answers, and the topic question's |
 | `hooks/tiers.ts` | What each tier lists and folds, the breadcrumb, moving between tiers |
 | `hooks/query.ts` | What `query_ledger` takes and answers |

@@ -315,6 +315,9 @@ declare module 'claude-code' {
       // What is wrong with the person's tracker settings, as last read; empty
       // when nothing is.
       settingsProblems: string[]
+      // Where the copy of the ledger made before today's upgrade is and how
+      // long it is kept; null on any other day.
+      upgradeNotice: string | null
       // The tier shown; null is the session's own topic, or Unsorted.
       path: TierPath | null
       // The row the actions apply to.

@@ -313,20 +313,69 @@ async function schemaVersion(run: Runner): Promise<number> {
   return Number(rows(await run('PRAGMA user_version;'))[0]?.user_version ?? 0)
 }
 
+/** A database file as a whole, for copying it and judging a copy (`backups.ts`). */
+export type LedgerFile = {
+  /** Writes a copy to a path where there is no file yet; rejects when there is one, or it cannot be written. */
+  copyTo: (path: string) => Promise<void>
+  /** Whether SQLite finds nothing wrong with it. */
+  isSound: () => Promise<boolean>
+  /** Its schema's version. */
+  version: () => Promise<number>
+  /** When the oldest project, topic or ledger session in it was first recorded (ISO 8601); null when it has none. */
+  oldestRecord: () => Promise<string | null>
+}
+
+/** The {@link LedgerFile} a runner works on. */
+export const ledgerFile = (run: Runner): LedgerFile => ({
+  // Unlike a file copied from under a running session, this one is whole, and
+  // is not in WAL mode, so it is one file and opens read-only.
+  copyTo: async path => {
+    await run(`VACUUM INTO json_extract(${literal({ path })}, '$.path');`)
+  },
+  isSound: async () => rows(await run('PRAGMA integrity_check;'))[0]?.integrity_check === 'ok',
+  version: () => schemaVersion(run),
+  oldestRecord: async () =>
+    textOrNull(
+      rows(
+        await run(`SELECT MIN(at) AS oldest FROM (
+  SELECT first_seen AS at FROM projects UNION ALL SELECT created_at FROM topics UNION ALL SELECT created_at FROM sessions);`),
+      )[0]?.oldest,
+    ),
+})
+
 /**
  * Prepares the database: WAL mode, so readers never wait on a writer, then
  * the tables, when the file is new, or each migration in turn from the
  * schema it has. One a newer tool wrote is used as it is when it says this
  * version can ({@link assertReadable}).
  *
+ * `beforeUpgrade` is given the version of a ledger about to be migrated, to
+ * copy it. When it rejects, nothing is migrated, as there would be no way
+ * back, unless another session has migrated it in the meantime. One taken
+ * only part of the way, as an older plugin does, is copied as it then is.
+ *
  * Two sessions starting at once may both find the file new or old. The
  * second to take the write lock fails on a table or column the first
  * created; that failure is harmless once the version has moved on, and the
  * second carries on from there.
  */
-export async function open(run: Runner): Promise<void> {
+export async function open(run: Runner, beforeUpgrade: (version: number) => Promise<void> = async () => {}): Promise<void> {
   await run('PRAGMA journal_mode = WAL;')
   let version = await schemaVersion(run)
+  let isCopied = false
+  while (!isCopied && version > 0 && version < SCHEMA_VERSION) {
+    try {
+      await beforeUpgrade(version)
+      isCopied = true
+    } catch (error) {
+      const reached = await schemaVersion(run)
+      if (reached === version) {
+        const reason = error instanceof Error ? error.message : String(error)
+        throw new LedgerDbError(`the ledger was not upgraded, since it could not be copied first: ${reason}`)
+      }
+      version = reached
+    }
+  }
   while (version < SCHEMA_VERSION) {
     let failure: unknown = null
     try {
@@ -653,6 +702,43 @@ export type NewLink = {
   name: string
   // The new ledger session's topic; null for Unsorted.
   topic: string | null
+  // When the person was asked for one, if they were before this session began.
+  topicAskedAt: string | null
+}
+
+/** Whether a Claude Code session has a ledger session in a project. */
+export async function isLinked(run: Runner, project: string, claudeSession: string): Promise<boolean> {
+  const v = literal({ project, claudeSession })
+  const found = await run(`SELECT 1 AS linked FROM session_links
+WHERE project = json_extract(${v}, '$.project') AND claude_session = json_extract(${v}, '$.claudeSession');`)
+
+  return rows(found).length > 0
+}
+
+/**
+ * Where the work of earlier Claude Code sessions in a project was filed, for
+ * one that carries it on: the topic, and when the person was asked for it, of
+ * whichever linked last. Null when none of them is in the project. A topic
+ * archived since is no place for new work, so the person is asked again.
+ */
+export async function carriedTopic(
+  run: Runner,
+  project: string,
+  claudeSessions: readonly string[],
+): Promise<Pick<NewLink, 'topic' | 'topicAskedAt'> | null> {
+  const v = literal({ project, claudeSessions })
+  const [found] = rows(
+    await run(`SELECT 1 AS carried, CASE WHEN t.archived_at IS NULL THEN s.topic END AS topic,
+  CASE WHEN t.archived_at IS NULL THEN s.topic_asked_at END AS asked
+FROM session_links AS l
+JOIN sessions AS s ON s.project = l.project AND s.id = l.ledger_session
+LEFT JOIN topics AS t ON t.project = s.project AND t.id = s.topic
+WHERE l.project = json_extract(${v}, '$.project')
+  AND l.claude_session IN (SELECT value FROM json_each(json_extract(${v}, '$.claudeSessions')))
+ORDER BY l.linked_at DESC LIMIT 1;`),
+  )
+
+  return found === undefined ? null : { topic: textOrNull(found.topic), topicAskedAt: textOrNull(found.asked) }
 }
 
 /**
@@ -670,7 +756,7 @@ export async function linkSession(run: Runner, link: NewLink, now: string): Prom
       await run(`BEGIN IMMEDIATE;
 INSERT INTO sessions (project, id, topic, name, name_source, topic_asked_at, created_at, updated_at)
 SELECT json_extract(${v}, '$.project'), json_extract(${v}, '$.id'), json_extract(${v}, '$.topic'),
-  json_extract(${v}, '$.name'), 'date', NULL, json_extract(${v}, '$.now'), json_extract(${v}, '$.now')
+  json_extract(${v}, '$.name'), 'date', json_extract(${v}, '$.topicAskedAt'), json_extract(${v}, '$.now'), json_extract(${v}, '$.now')
 WHERE NOT EXISTS (${linked});
 INSERT INTO session_links (claude_session, project, ledger_session, linked_at)
 SELECT json_extract(${v}, '$.claudeSession'), json_extract(${v}, '$.project'), json_extract(${v}, '$.id'),

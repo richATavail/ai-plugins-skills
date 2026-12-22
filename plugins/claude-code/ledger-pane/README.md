@@ -93,8 +93,14 @@ has its link and where it was recorded, not its content.
 On the first prompt of an interactive session not yet in a topic (in the
 desktop app, once you open it), Claude asks which
 topic it belongs to, offering your recent topics; type a new name to make one,
-or choose none and add it to a topic later with `t` in the pane. The plugin acts on your
-answer; Claude never files a session on its own.
+or choose none and add it to a topic later with `t` in the pane, then the number
+beside a topic. The plugin acts on your answer; Claude never files a session on
+its own. A conversation that Claude Code carries on under a new session ID
+begins in the topic it was in, without asking.
+
+Topics belong to a project, so only those of the project you are in are offered.
+The project is the git repository Claude Code was started in, or moved to with
+`/cd`; a shell command that changes folder does not change it.
 
 ## The pane
 
@@ -350,14 +356,27 @@ database; tickets in their trackers are untouched.
 
 ## Upgrading from 1.0.0
 
-The first session to load 2.0.0 upgrades the database in place and keeps
-everything in it. 1.0.0 cannot open it afterward. To keep a way back, make a
-copy. Run this once, before you load 2.0.0: run again later, it would replace
-the copy with the upgraded database.
+The first session to load version 2 upgrades the database in place and keeps
+everything in it. 1.0.0 cannot open it afterward.
 
-```bash
-sqlite3 ~/.claude/ledger-pane/ledger.db ".backup '$HOME/ledger-1.0.0.db'"
-```
+The plugin copies the database first, to a file beside it named for the old
+database's version and the day, such as
+`~/.claude/ledger-pane/ledger-v3-2026-12-21.db`. That day, the pane says where
+the copy is and how long it is kept. If the copy cannot be made, the database is
+not upgraded, and the pane says why; the next session tries again.
+
+The copy is deleted when a session starts after `retention_days` have passed,
+the setting for done items too (30 by default), provided the database is sound
+and holds something from before the day of the copy. A new database, begun
+because the old one was lost, does not, so the copies are kept. They are also
+kept if you first used the ledger that day, or everything older has since been
+cleared or pruned; delete them yourself then. Before you put back an older
+backup of your own, move the copies elsewhere.
+You can delete it yourself sooner. Until it is gone, items you clear from the
+ledger are still in the copy.
+
+Version 2.0.0 made no copy. If you upgraded with it, there is one only if you
+made it yourself.
 
 Reload (`/reload-plugins`) or close sessions still running 1.0.0. Until then
 they go on recording decisions, but fail to record beads, with an error in
@@ -368,17 +387,24 @@ those rows.
 
 Anything recorded since the upgrade is not in the copy and is lost.
 
-1. Close every Claude Code session. Run the rest in a terminal. First check
-   that you have a copy 1.0.0 can read:
+1. Close every Claude Code session. Run the rest in one terminal window. Find
+   the copy:
 
    ```bash
-   sqlite3 "file:$HOME/ledger-1.0.0.db?mode=rw" "PRAGMA user_version"
+   ls -l ~/.claude/ledger-pane/ledger-v3-*.db
    ```
 
-   It must print `3`. If it prints anything else, or an error, stop: there is
-   no way back, and step 4 would replace your ledger with an empty or an
-   upgraded one.
-2. Remove 2.0.0, or the next session would upgrade the copy again. This also
+   If there are several, the one you want is usually the newest; in one day,
+   `-2` was made after the first, `-3` after that. If there is none, stop: there
+   is no way back. Name the one you chose, in place of this one, and check it:
+
+   ```bash
+   COPY=~/.claude/ledger-pane/ledger-v3-2026-12-21.db
+   sqlite3 -readonly "$COPY" "PRAGMA user_version"
+   ```
+
+   It must print `3`. If it prints anything else, or an error, stop.
+2. Remove version 2, or the next session would upgrade the copy again. This also
    forgets the plugin's options, so note any you have set. Removing the
    marketplace lets you add it from a checkout:
 
@@ -406,13 +432,20 @@ Anything recorded since the upgrade is not in the copy and is lost.
    Install any other plugin you use from this repository again too.
    [`../README.md`](../README.md#developing-from-a-checkout) has more on
    working from a checkout.
-4. Restore the copy, before you start a session. Use `.restore` rather than
-   copying the file over: SQLite may have left recent changes in `ledger.db-wal`
-   beside it, which would be applied to the copied file.
+4. Before you start a session, save the ledger as it is now, then restore the
+   copy. Use `.restore` rather than copying the file over: SQLite may have left
+   recent changes in `ledger.db-wal` beside it, which would be applied to the
+   copied file.
 
    ```bash
-   sqlite3 ~/.claude/ledger-pane/ledger.db ".restore '$HOME/ledger-1.0.0.db'"
+   test -s "$COPY" &&
+     sqlite3 ~/.claude/ledger-pane/ledger.db "VACUUM INTO '$HOME/ledger-before-going-back.db'" &&
+     sqlite3 ~/.claude/ledger-pane/ledger.db ".restore '$COPY'"
    ```
+
+   Each part runs only if the one before it worked, so a mistyped name restores
+   nothing. If it says the output file already exists, you saved a ledger there
+   before: rename that file and try again. It is yours to delete.
 
 ## Install
 

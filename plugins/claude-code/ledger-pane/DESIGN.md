@@ -69,9 +69,9 @@ topic and has no row of its own.
 All identity rules are collected here; the rest of the document refers
 to them.
 
-- **Project**: the repository root `$.session.repo()` returns, which for a
-  worktree is the main checkout's, so every worktree of a repository
-  shares one ledger. Outside a repository it is `$.session.root()`. The
+- **Project**: the root of the repository that `$.session.root()` is in,
+  which for a worktree is the main checkout's, so every worktree of a
+  repository shares one ledger (§6.1 says how it is found). Outside a repository it is `$.session.root()`. The
   origin URL is kept alongside so a moved checkout can later be
   re-linked.
 - **Topic**: `T-` and four Crockford base32 characters, unique within the
@@ -599,6 +599,20 @@ Before each, the plugin reads the Claude Code session's ID and its root
 - A resumed or continued session keeps its ID and so finds its ledger
   session; a forked one, or the session a `/clear` starts (which fires no
   `session.start`), has a new ID.
+- A conversation may go on under a new ID in another process, as when
+  Claude Code moves it to the background, and to the person it is the
+  same session. A session new to the ledger is therefore looked up once in
+  its own transcript, whose `derived-from` line names the session it was
+  forked from (§13). If that one is linked in the project, the new ledger
+  session begins in its topic, and counts as asked if it was. A fork the
+  person makes should begin there too, if its transcript is written by
+  its first prompt, which has not been tried. The line's form is not documented: when it
+  is missing or not as expected, the session is an ordinary new one. A
+  topic archived since is not carried over.
+- Several hooks may need the link at once, and making one takes several
+  commands, so one hook makes it and the others wait for it. It counts
+  only once it is whole: a capture meanwhile, or after a link that failed,
+  must not be written to the ledger session of the conversation before.
 - A session whose root has moved is linked again in the project the new
   root belongs to. The root moves when the Claude desktop app takes up a
   spare session: it starts each one ahead of need in a folder of its own
@@ -608,11 +622,16 @@ Before each, the plugin reads the Claude Code session's ID and its root
   worktree move change the root too; what was recorded before a move
   stays where it was filed.
 - The project is the root's repository root, else the root itself, and
-  is asked of the repository only when the root has moved, so an ordinary
-  prompt costs no `git` call.
+  is looked up only when the root has moved, so an ordinary prompt costs
+  no `git` call. `$.session.repo()` answers for the folder the shell is
+  in, which a `cd` may have left in a repository nested in the project, so
+  it is used only when that folder is the root; otherwise the plugin asks
+  `git` about the root, taking the main working tree for a linked one, as
+  the host does. A linked tree of a bare repository or of a submodule is
+  taken for a project of its own.
 
-A session with no link in its project gets a new ledger session in no
-topic, linked to it, and the project is registered then. A spare that is
+A session with no link in its project gets a new ledger session, in no
+topic unless it carries a conversation on, linked to it, and the project is registered then. A spare that is
 never taken up is never used, so it leaves nothing in the ledger. The new ledger
 session is named with the date it began (`Oct 25`), a label to tell
 sessions apart by, until the person renames it. Its name is not taken
@@ -910,6 +929,26 @@ runs fails on what the first has already changed, and since the version
 has moved on the second carries on from there. A step that fails with the
 version where it was is an error.
 
+**The copy made first.** An older plugin cannot open a migrated database,
+so before the first step the plugin copies it, as the one way back. Each
+session makes its own with `VACUUM INTO`, which gives one whole file that
+is not in WAL mode, checks that it is sound and still of the old version,
+and only then names it `ledger-v<version>-<day>.db`, beside the database,
+where it is checked once more. A name already taken is not replaced: a
+copy the same to the byte, as sessions starting together make, is
+dropped, and any other is named `-2` and so on. Without a copy nothing is
+migrated, unless another session has migrated the database meanwhile; one
+migrated only part of the way is copied as it then is. The name is the only record: the day it
+gives, in the person's time zone, says when the copy expires,
+`retention_days` full days later, as done items do. A session's start
+deletes expired copies, by that exact form of name and only while the
+database passes `integrity_check` and holds a project, topic or ledger
+session older than the copy: a damaged database is when a copy is needed,
+and so is a new one, begun when the old was lost. A failure to delete is
+logged and tried again. Every session that
+starts on the day of the copy says in the pane where it is, since the one
+that upgraded may have had no one at it.
+
 From v1 to v3, in one transaction, for each distinct (project, `session_id`)
 among the v1 items: a ledger session in no topic, named `Before topics ·
 <date of its first item>`, marked asked, and a link from that Claude
@@ -1093,7 +1132,9 @@ ledger-pane/
   hooks/hooks.json
   hooks/register.tsx      the hooks, the commands, the tools, and the pane's drawing
   hooks/store.ts          the only module that touches SQLite
+  hooks/whereabouts.ts    where a session belongs: its root's repository, the session it carries on
   hooks/capture.ts        the question dialog's answers, the topic question's answer
+  hooks/backups.ts        the copy made before an upgrade: its name, its making, its end
   hooks/beads.ts          the Tracker for bd: commands, output, refresh, detail
   hooks/commands.ts       why a command-line tool gave no answer, in words
   hooks/tiers.ts          pure: the tier views, counts, what is hidden, breadcrumb
@@ -1199,6 +1240,16 @@ was written.
   documentation adds that a `/clear` goes on under a new ID with no
   `session.start`, which is why §6.1 looks the link up before each
   capture rather than once.
+- **A conversation under a new ID.** Seen on Claude Code 2.1.354: a
+  session's transcript ended with a `continued-in` record naming the new
+  ID, and the new session's began with a `derived-from` record naming the
+  old one, `via` `fork`. The new session ran in another process, which
+  was told nothing of the old. One case only, so §6.1 falls back to asking.
+- **Where a session is.** A probe under `claude -p` on Claude Code 2.1.354,
+  after a shell `cd` into a repository nested in the project: `root()`
+  stayed, and `cwd()` and `repo()` both followed the shell. `/reload-plugins`
+  starts a plugin again only when its files have changed, by what its
+  output says and by a wrong link that outlived three reloads.
 - **The topic question's answer.** From the `AskUserQuestion` tool's
   types: the call's input carries each question's `header` and text, and
   the result's `answers` maps question text to the option picked or the
@@ -1313,6 +1364,7 @@ with the live-session check of §11 still to run.
 | Tickets of any tracker with `record_ticket`, marked done and reopened from the pane | Supported | | None: recorded, expanded, marked done and reopened, live |
 | Tracker commands the person configures, for status and content | Supported-with-audit | | The README's `glab` entry; its `gh` entry refreshed and showed tickets, live |
 | Schema v4, and living with other versions through `oldest_reader` | Supported | | None: a database in use was upgraded live with no row lost, after a copy of it was migrated (671 items, 1,053 events, 15 topics, 21 sessions), every row compared both ways and equal, integrity and foreign keys clean |
+| A copy of the database before an upgrade, deleted when its time is up | Supported-with-audit | ps-98h | The next upgrade on a person's machine: only the test kit has shown the pane's line |
 | Capture of other trackers' tickets from the shell | Deferred | | A module implementing `Tracker` for each |
 | Nested topics | Deferred | | Not wanted: topics are flat by design |
 
@@ -1410,3 +1462,9 @@ with the live-session check of §11 still to run.
   text, and long details are cut (§5.3). Schema v4 records the oldest
   version that can still use the database (§8.1, §8.2); 1.0.0 cannot, a
   breaking change, hence the major version.
+- **2026-12-21, last.** Version 2.1.0. The database is copied before it is
+  upgraded, and not upgraded without a copy; the copy is kept as long as
+  done items are (§8.2). Until now the README asked the person to copy it.
+  A session stays in its project when its shell is in a repository nested
+  there, and a conversation that goes on under a new ID begins in its old
+  topic without asking (§6.1).

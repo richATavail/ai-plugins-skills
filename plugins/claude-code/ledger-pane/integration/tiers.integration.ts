@@ -9,11 +9,13 @@ import { test } from 'node:test'
 import {
   archiveTopic,
   attachSession,
+  carriedTopic,
   changeDecision,
   clearTier,
   continueSession,
   ensureProject,
   findOrCreateTopic,
+  isLinked,
   linkSession,
   load,
   markTopicAsked,
@@ -39,6 +41,34 @@ test('linking is stable per Claude Code session', async () => {
   assert.equal(await link(run, 's1'), first)
   assert.notEqual(await link(run, 's2'), first)
   assert.equal((await load(run)).sessions.length, 2)
+})
+
+// A conversation that goes on under a new ID begins where it was, asked or
+// not, and one the ledger never filed begins nowhere.
+test('a session that carries on others begins in the topic of the latest', async () => {
+  const run = await ready()
+  const topic = (await findOrCreateTopic(run, ROOT, 'Parser', 's1', NOW)).id
+  const first = await link(run, 's1', topic)
+  await markTopicAsked(run, { project: ROOT, session: first }, NOW)
+  assert.equal(await isLinked(run, ROOT, 's1'), true)
+  assert.equal(await isLinked(run, ROOT, 's2'), false)
+  assert.equal(await isLinked(run, '/work/other', 's1'), false)
+  assert.equal(await carriedTopic(run, ROOT, ['s7']), null)
+  assert.equal(await carriedTopic(run, '/work/other', ['s1']), null)
+
+  const carried = await carriedTopic(run, ROOT, ['s7', 's1'])
+  assert.deepEqual(carried, { topic, topicAskedAt: NOW })
+  const second = await linkSession(run, { project: ROOT, claudeSession: 's2', name: 'Oct 23', topic: null, topicAskedAt: null, ...carried }, LATER)
+  assert.notEqual(second, first)
+  const made = (await load(run)).sessions.find(session => session.id === second)
+  assert.equal(made?.topic, topic)
+  assert.equal(made?.topicAskedAt, NOW)
+
+  // "No topic for now" was an answer too; an archived topic takes no new work.
+  await attachSession(run, { project: ROOT, session: second }, null, 's2', LATER)
+  assert.deepEqual(await carriedTopic(run, ROOT, ['s1', 's2']), { topic: null, topicAskedAt: NOW })
+  await archiveTopic(run, { project: ROOT, topic }, true, 's1', LATER)
+  assert.deepEqual(await carriedTopic(run, ROOT, ['s1']), { topic: null, topicAskedAt: null })
 })
 
 // The opening prompt is kept whole, once: a later prompt never replaces
@@ -222,7 +252,7 @@ test('prune removes old empty projects only', async () => {
   await ensureProject(run, fresh, null, LATER)
   await ensureProject(run, topical, null, NOW)
   await findOrCreateTopic(run, topical, 'Kept', 's1', NOW)
-  await linkSession(run, { project: spare, claudeSession: 's9', name: 'Oct 22', topic: null }, NOW)
+  await linkSession(run, { project: spare, claudeSession: 's9', name: 'Oct 22', topic: null, topicAskedAt: null }, NOW)
   const mine = await link(run, 's1')
   await prune(run, LATER, { project: ROOT, session: mine })
   const roots = rows(await run('SELECT root FROM projects ORDER BY root;')).map(row => String(row.root))

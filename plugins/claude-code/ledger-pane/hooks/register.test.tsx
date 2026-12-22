@@ -37,8 +37,12 @@ type PaneSurface = { isUp: boolean; painted: (string | undefined)[] }
 /** One command the hooks ran, and where. */
 type Ran = { argv: readonly string[]; cwd: string | undefined }
 
-/** What the stood-in tools were asked: each SQL script, each `bd` and `trk` argv, and each file read. */
-type Calls = { sql: string[]; bd: Ran[]; trk: Ran[]; read: string[] }
+/**
+ * What the stood-in tools were asked: each SQL script, each `bd` and `trk`
+ * argv, each file read, each file deleted, and each folder searched for
+ * transcripts.
+ */
+type Calls = { sql: string[]; bd: Ran[]; trk: Ran[]; read: string[]; deleted: string[]; searched: string[] }
 
 /**
  * The person's machine as tracker commands see it: the files on it, by path,
@@ -48,6 +52,16 @@ type Calls = { sql: string[]; bd: Ran[]; trk: Ran[]; read: string[] }
  */
 type Machine = {
   files: Readonly<Record<string, string | null>>
+  // Where the shell is, when that is not the session's root.
+  cwd?: () => string
+  // What git says of a folder (`git -C <folder> …`), null outside a repository.
+  git?: (folder: string) => string | null
+  // The line of a session's transcript that names what it was forked from.
+  forkedFrom?: string | (() => Promise<string>)
+  // The session's ID, when it changes under the plugin.
+  id?: () => string
+  // Environment variables besides HOME.
+  env?: Readonly<Record<string, string>>
   trk?: (argv: readonly string[]) => Promise<{ exitCode?: number; stdout?: string; stderr?: string; isStdoutTruncated?: boolean } | { deny: string }>
 }
 
@@ -67,13 +81,17 @@ function world(
   pane: PaneSurface = { isUp: false, painted: [] },
   machine: Machine = { files: {} },
 ): Calls {
-  const calls: Calls = { sql: [], bd: [], trk: [], read: [] }
+  const calls: Calls = { sql: [], bd: [], trk: [], read: [], deleted: [], searched: [] }
+  // The files there are now: copies of the ledger come, are renamed and go.
+  const files = new Set(Object.keys(machine.files))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.attach', (_$, e) => ({ clientId: e.clientId }))
   on('ui.log', () => ({ value: undefined }))
-  on('session.id', () => ({ value: 's1' }))
+  on('session.id', () => ({ value: machine.id?.() ?? 's1' }))
+  on('session.cwd', () => ({ value: machine.cwd?.() ?? rootOf() }))
+  // The host reads the repository the shell is in, wherever the root is.
   on('session.repo', () => {
-    const root = rootOf()
+    const root = machine.cwd?.() ?? rootOf()
     return { value: root.startsWith('/work/') ? { root, remote: null, internal: false, name: null } : null }
   })
   on('session.root', () => ({ value: rootOf() }))
@@ -88,7 +106,7 @@ function world(
   // The ring moves wherever it is asked; a test's pane holds no keyboard
   // for the engine to refuse it by.
   on('ui.focus', () => ({}))
-  on('env.get', () => ({ value: '/home/pat' }))
+  on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/pat' : machine.env?.[e.name] }))
   on('command.register', () => ({ value: { command: 'ledger' } }))
   on('tool.register', () => ({ value: { tool: TOOL } }))
   on('fs.exists', (_$, e) => ({ value: e.path in machine.files }))
@@ -115,6 +133,8 @@ function world(
           : ''
       const held = await sqlite(sql)
       const answer = held === '' ? unheld : held
+      const copy = /VACUUM INTO .*"path":"([^"]+)"/.exec(sql)?.[1]
+      if (copy !== undefined && answer !== null) files.add(copy)
       return answer === null
         ? { value: { exitCode: 1, stdout: '', stderr: 'Error: disk I/O error', isStdoutTruncated: false, isStderrTruncated: false } }
         : ok(answer)
@@ -128,6 +148,24 @@ function world(
       const ran = (await machine.trk?.(e.argv)) ?? {}
       if ('deny' in ran) return ran
       return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false, ...ran } }
+    }
+    if (e.argv[0] === 'git' || e.argv[0] === 'grep') {
+      if (e.argv[0] === 'grep') calls.searched.push(e.argv.at(-1) ?? '')
+      const line = typeof machine.forkedFrom === 'function' ? await machine.forkedFrom() : machine.forkedFrom
+      const said = e.argv[0] === 'git' ? (machine.git?.(e.argv[2] ?? '') ?? null) : (line ?? null)
+      return said === null ? { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } : ok(said)
+    }
+    if (e.argv[0] === 'ls') {
+      const folder = `${e.argv.at(-1)}/`
+      return ok([...files].flatMap(path => (path.startsWith(folder) ? [`${path.slice(folder.length)}\n`] : [])).join(''))
+    }
+    if (e.argv[0] === 'mv') {
+      const [from = '', to = ''] = e.argv.slice(2)
+      if (!files.has(to) && files.delete(from)) files.add(to)
+    }
+    if (e.argv[0] === 'rm') {
+      for (const path of e.argv.slice(2)) files.delete(path)
+      calls.deleted.push(...e.argv.slice(2))
     }
     return ok('')
   })
@@ -770,6 +808,149 @@ describe('where a session is', () => {
     expect(calls.sql.some(sql => sql.includes('session_links') && sql.includes('"project":"/work/other"'))).toBe(true)
   })
 
+  // A shell left in a repository inside the project, as by a `cd` before the
+  // plugin is reloaded, does not make that repository the session's project.
+  test('a shell in a nested repository does not move the session there', async ($, on) => {
+    const nested = `${ROOT}/internal`
+    const calls = world(on, unasked, undefined, undefined, undefined, {
+      files: {},
+      cwd: () => nested,
+      git: folder => (folder === ROOT ? `${ROOT}\n${ROOT}/.git\n` : null),
+    })
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    await start($)
+    await $.prompt.submit({ text: 'First', wait: false, origin: { kind: 'composer' } })
+    expect(registered(calls, ROOT)).toBe(true)
+    expect(registered(calls, nested)).toBe(false)
+  })
+
+  // The host names the main working tree for a linked one, so this must too,
+  // or one project would be two in the ledger.
+  test('a linked working tree is its repository’s project, wherever the shell is', async ($, on) => {
+    const calls = world(on, unasked, undefined, () => '/work/tree', undefined, {
+      files: {},
+      cwd: () => '/work/tree/src/nested',
+      git: () => `/work/tree\n${ROOT}/.git/worktrees/tree\n`,
+    })
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    await start($)
+    await $.prompt.submit({ text: 'First', wait: false, origin: { kind: 'composer' } })
+    expect(registered(calls, ROOT)).toBe(true)
+    expect(registered(calls, '/work/tree')).toBe(false)
+  })
+
+  test('a root outside any repository is a project of its own', async ($, on) => {
+    const calls = world(on, unasked, undefined, () => '/home/pat/notes', undefined, { files: {}, cwd: () => ROOT })
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    await start($)
+    await $.prompt.submit({ text: 'First', wait: false, origin: { kind: 'composer' } })
+    expect(registered(calls, '/home/pat/notes')).toBe(true)
+    expect(registered(calls, ROOT)).toBe(false)
+  })
+
+  // Claude Code may carry a conversation on in another process under a new
+  // ID; to the person it is the same session, already in its topic.
+  const FORKED = '{"type":"derived-from","v":1,"sessionId":"s1","sessions":[{"type":"claude_code_session","id":"s0","via":"fork"}]}\n'
+  const newLink = (calls: Calls): string => calls.sql.find(sql => sql.includes('INSERT INTO session_links')) ?? ''
+
+  test('a conversation that goes on under a new ID stays in its topic', async ($, on) => {
+    const calls = world(
+      on,
+      sql => (sql.includes('AS carried') ? '[{"carried":1,"topic":"T-0001","asked":"2026-12-21T12:00:00.000Z"}]' : unasked(sql)),
+      undefined, undefined, undefined, { files: {}, forkedFrom: FORKED },
+    )
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    await start($)
+    await $.prompt.submit({ text: 'Go on', wait: false, origin: { kind: 'composer' } })
+    expect(calls.sql.find(sql => sql.includes('AS carried'))).toMatch(/"s0"/)
+    expect(newLink(calls)).toMatch(/"topic":"T-0001"/)
+    expect(newLink(calls)).toMatch(/"topicAskedAt":"2026-12-21T12:00:00.000Z"/)
+    expect(calls.searched).toEqual(['/home/pat/.claude/projects/'])
+  })
+
+  // Claude Code keeps its transcripts where this variable says, when set.
+  test('transcripts are looked for in the folder Claude Code uses', async ($, on) => {
+    const calls = world(on, unasked, undefined, undefined, undefined, { files: {}, env: { CLAUDE_CONFIG_DIR: '/home/pat/other' } })
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    await start($)
+    await $.prompt.submit({ text: 'Hello', wait: false, origin: { kind: 'composer' } })
+    expect(calls.searched).toEqual(['/home/pat/other/projects/'])
+  })
+
+  /** A database that links each Claude Code session to a ledger session of its own, `S-` and its ID. */
+  const linking = (sql: string): string => {
+    const id = /"claudeSession":"(s\d)"/.exec(sql)?.[1]
+    return sql.includes('SELECT ledger_session FROM session_links') ? `[{"ledger_session":"S-${id}"}]` : ''
+  }
+  /** The ledger session a decision was written to. */
+  const writtenTo = (calls: Calls, title: string): string | undefined =>
+    /"ledgerSession":"([^"]+)"/.exec(calls.sql.find(sql => sql.includes('INSERT INTO items') && sql.includes(title)) ?? '')?.[1]
+
+  // After a `/clear` the first use looks up where the session belongs, and
+  // what is recorded meanwhile is the new conversation's too.
+  test('what is recorded while a session is being linked is that session’s', async ($, on) => {
+    const clock = mock.clock(on)
+    let id = 's1'
+    let release = (_line: string): void => undefined
+    const held = new Promise<string>(resolve => (release = resolve))
+    const calls = world(on, linking, undefined, undefined, undefined, { files: {}, id: () => id, forkedFrom: () => (id === 's1' ? Promise.resolve('') : held) })
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    await start($)
+    await $.prompt.submit({ text: 'First', wait: false, origin: { kind: 'composer' } })
+    id = 's2'
+    const first = $.prompt.submit({ text: 'Second', wait: false, origin: { kind: 'composer' } })
+    // Each use goes as far as it can while the lookup is held.
+    await clock.settle()
+    const second = callLedger($, { action: 'open', title: 'Meanwhile' })
+    await clock.settle()
+    release('')
+    await Promise.all([first, second])
+    expect(writtenTo(calls, 'Meanwhile')).toBe('S-s2')
+  })
+
+  // One failure must not leave the rest of the conversation in the last one's.
+  test('a session that could not be linked is linked at its next use', async ($, on) => {
+    let id = 's1'
+    let isFailing = false
+    const calls = world(on, sql => (isFailing ? null : linking(sql)), undefined, undefined, undefined, { files: {}, id: () => id })
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    await start($)
+    await $.prompt.submit({ text: 'First', wait: false, origin: { kind: 'composer' } })
+    id = 's2'
+    isFailing = true
+    await $.prompt.submit({ text: 'Second', wait: false, origin: { kind: 'composer' } })
+    expect((await callLedger($, { action: 'open', title: 'Lost' })).deny).toBeDefined()
+    isFailing = false
+    await callLedger($, { action: 'open', title: 'Afterward' })
+    expect(writtenTo(calls, 'Afterward')).toBe('S-s2')
+  })
+
+  // Without that line there is nothing to go by, and the question is put.
+  for (const [what, forkedFrom] of [
+    ['no line', undefined],
+    ['no JSON', 'not JSON\n'],
+    ['another form', '{"type":"derived-from","sessions":"?"}\n'],
+  ] as const) {
+    test(`a session whose transcript has ${what} on its past starts in no topic`, async ($, on) => {
+      const calls = world(on, unasked, undefined, undefined, undefined, { files: {}, ...(forkedFrom === undefined ? {} : { forkedFrom }) })
+      on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+      await start($)
+      const entered = await $.prompt.submit({ text: 'Hello', wait: false, origin: { kind: 'composer' } })
+      expect(newLink(calls)).toMatch(/"topic":null/)
+      expect(calls.sql.some(sql => sql.includes('AS carried'))).toBe(false)
+      expect(('drop' in entered ? [] : (entered.context ?? [])).some(text => text.includes('Which ledger topic'))).toBe(true)
+    })
+  }
+
+  // Looked for once: a reload, or a resumed session, finds its own link.
+  test('a session the ledger knows is not looked up', async ($, on) => {
+    const calls = world(on, sql => (sql.includes('AS linked') ? '[{"linked":1}]' : unasked(sql)), undefined, undefined, undefined, { files: {}, forkedFrom: FORKED })
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    await start($)
+    await $.prompt.submit({ text: 'Hello', wait: false, origin: { kind: 'composer' } })
+    expect(calls.sql.some(sql => sql.includes('AS carried'))).toBe(false)
+  })
+
   // A run with no one at it (`-p`, the SDK) never attaches: it records what
   // it does, and is never asked which topic it belongs to.
   test('a run no one attaches to captures, and is not asked', async ($, on) => {
@@ -1226,6 +1407,32 @@ describe('the pane', () => {
     await ui.press({ key: 'confirm-clear' })
     expect(calls.sql.some(sql => sql.includes('DELETE FROM session_links') && sql.includes('"action":"cleared"'))).toBe(true)
     expect(calls.bd.length).toBe(before)
+    await ui.unmount()
+  })
+
+  // The session shown is this one's own: what is recorded after it is gone
+  // must go to a new one, though making that failed the first time.
+  test('after its own session is cleared, a decision goes to a new one', async ($, on) => {
+    let isCleared = false
+    let isFailing = false
+    const calls = world(on, sql => {
+      if (sql.includes('"action":"cleared"')) {
+        isCleared = isFailing = true
+        return ''
+      }
+      if (isFailing) return null
+      return isCleared && sql.includes('SELECT ledger_session FROM session_links') ? '[{"ledger_session":"S-0002"}]' : unasked(sql)
+    })
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: JSON.stringify({ row: 'session', project: ROOT, session: 'S-0001' }) })
+    await ui.press({ key: 'clear' })
+    await ui.press({ key: 'confirm-clear' })
+    expect(isCleared).toBe(true)
+    isFailing = false
+    await callLedger($, { action: 'open', title: 'After the clear' })
+    const written = calls.sql.find(sql => sql.includes('INSERT INTO items') && sql.includes('After the clear'))
+    expect(written).toMatch(/"ledgerSession":"S-0002"/)
     await ui.unmount()
   })
 
@@ -2051,6 +2258,89 @@ describe('commands the person configures', () => {
     await ui.press({ key: keyOf('ws-a', 'bd') })
     expect(calls.bd.at(-1)?.argv[1]).toBe('show')
     expect(await ui.find({ type: 'Text', text: '      ws-a text' })).toBeDefined()
+    await ui.unmount()
+  })
+})
+
+describe('the copy made before an upgrade', () => {
+  const FOLDER = '/home/pat/.claude/ledger-pane'
+  /** A copy's name as one made `days` days ago, where the test runs, has it. */
+  const madeAgo = (days: number): string => {
+    const today = new Date()
+    const at = new Date(today.getFullYear(), today.getMonth(), today.getDate() - days)
+    return `ledger-v3-${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}.db`
+  }
+  const holdingFiles = (...names: string[]): Machine => ({ files: Object.fromEntries(names.map(name => [`${FOLDER}/${name}`, ''])) })
+  /** A sound database holding nothing, of schema `version` until it is migrated. */
+  const sound = (version: number = SCHEMA_VERSION) => {
+    let held = version
+    return (sql: string): string => {
+      if (sql.includes(`PRAGMA user_version = ${SCHEMA_VERSION};`)) held = SCHEMA_VERSION
+      if (sql.includes('PRAGMA integrity_check;')) return '[{"integrity_check":"ok"}]'
+      if (sql.includes('AS oldest')) return '[{"oldest":"2020-01-01T00:00:00.000Z"}]'
+      return sql.includes('PRAGMA user_version;') ? `[{"user_version":${held}}]` : ''
+    }
+  }
+
+  // The order is the point: a copy made after is a copy of the wrong thing.
+  test('an older ledger is copied, then upgraded', async ($, on) => {
+    const calls = world(on, sound(3))
+    await start($)
+    const copied = calls.sql.findIndex(sql => sql.includes('VACUUM INTO'))
+    const migrated = calls.sql.findIndex(sql => sql.includes('PRAGMA user_version = 4;'))
+    expect(copied).toBeGreaterThan(-1)
+    expect(migrated).toBeGreaterThan(copied)
+    const ui = await openPane($, 200)
+    expect((await ui.find({ type: 'Text', text: /upgraded today/ }))?.text).toContain(madeAgo(0))
+    await ui.unmount()
+  })
+
+  test('a ledger that cannot be copied is left as it is, and the pane says why', async ($, on) => {
+    const database = sound(3)
+    const calls = world(on, sql => (sql.includes('VACUUM INTO') ? null : database(sql)))
+    await start($)
+    expect(calls.sql.some(sql => sql.includes('PRAGMA user_version = 4;'))).toBe(false)
+    const ui = await openPane($)
+    expect((await ui.find({ type: 'Text', text: /not upgraded/ }))?.text).toMatch(/could not be copied first: Error: disk I\/O error/)
+    await ui.unmount()
+  })
+
+  // The person must learn of the copy while it is there to be used.
+  test('the pane says where the copy is and how long it is kept, on the day it is made', async ($, on) => {
+    world(on, sound(), undefined, undefined, { isUp: false, painted: [] }, holdingFiles(madeAgo(0), madeAgo(3)))
+    await start($)
+    const ui = await openPane($, 200)
+    const said = (await ui.find({ type: 'Text', text: /upgraded today/ }))?.text ?? ''
+    expect(said).toContain(`~/.claude/ledger-pane/${madeAgo(0)}`)
+    const until = new Date()
+    until.setDate(until.getDate() + 30)
+    expect(said).toMatch(new RegExp(`kept until [A-Z][a-z]+ ${until.getDate()}, ${until.getFullYear()}`))
+    await ui.unmount()
+  })
+
+  test('nothing is said of a copy on later days', async ($, on) => {
+    world(on, sound(), undefined, undefined, { isUp: false, painted: [] }, holdingFiles(madeAgo(1)))
+    await start($)
+    const ui = await openPane($)
+    expect(await ui.find({ type: 'Text', text: /upgraded today/ })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  // Kept as long as done items are, 30 days unless the person says otherwise.
+  test('a session’s start deletes the copies whose time is up, and nothing else', async ($, on) => {
+    const calls = world(on, sound(), undefined, undefined, { isUp: false, painted: [] }, holdingFiles(madeAgo(31), madeAgo(30), 'trackers.json.bak', 'ledger-1.0.0.db'))
+    await start($)
+    expect(calls.deleted).toEqual([`${FOLDER}/${madeAgo(31)}`])
+  })
+
+  // Tidying is no reason to be without a ledger.
+  test('a copy that cannot be judged or deleted does not stop the ledger', async ($, on) => {
+    const database = sound()
+    const calls = world(on, sql => (sql.includes('integrity_check') ? null : database(sql)), undefined, undefined, { isUp: false, painted: [] }, holdingFiles(madeAgo(31)))
+    await start($)
+    expect(calls.deleted).toEqual([])
+    const ui = await openPane($)
+    expect(await ui.find({ type: 'Text', text: /Ledger error/ })).toBeUndefined()
     await ui.unmount()
   })
 })

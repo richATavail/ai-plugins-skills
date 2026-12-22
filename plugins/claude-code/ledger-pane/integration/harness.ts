@@ -14,24 +14,39 @@ import { after } from 'node:test'
 
 import { LedgerDbError, PRELUDE, ensureProject, linkSession, load, open } from '../hooks/store.ts'
 import type { NewDecision, NewTicket, Runner } from '../hooks/store.ts'
+import type { CommandRunner } from '../types'
 
 const dirs: string[] = []
 after(() => dirs.forEach(dir => rmSync(dir, { recursive: true, force: true })))
 
-/** A runner over a new database, as the plugin's runner is over the real one. */
-export function fresh(): Runner {
+/** A runner over the database at `db`, as the plugin's is over the real one. */
+export const runnerOf = (db: string): Runner => sql =>
+  new Promise((resolve, reject) => {
+    const child = execFile('sqlite3', ['-bail', '-json', db], (error, stdout, stderr) =>
+      error === null ? resolve(stdout) : reject(new LedgerDbError(stderr.trim() || error.message)),
+    )
+    child.stdin?.end(PRELUDE + sql)
+  })
+
+/** Runs a real command, as the plugin's runner does. */
+export const command: CommandRunner = (argv, cwd) =>
+  new Promise((resolve, reject) => {
+    execFile(argv[0] ?? '', argv.slice(1), { cwd }, (error, stdout, stderr) => {
+      if (error !== null && typeof error.code !== 'number') reject(error)
+      else resolve({ exitCode: error === null ? 0 : Number(error.code), stdout, stderr })
+    })
+  })
+
+/** A new folder, removed when the tests end. */
+export function freshFolder(): string {
   const dir = mkdtempSync(join(tmpdir(), 'ledger-store-'))
   dirs.push(dir)
-  const db = join(dir, 'ledger.db')
 
-  return sql =>
-    new Promise((resolve, reject) => {
-      const child = execFile('sqlite3', ['-bail', '-json', db], (error, stdout, stderr) =>
-        error === null ? resolve(stdout) : reject(new LedgerDbError(stderr.trim() || error.message)),
-      )
-      child.stdin?.end(PRELUDE + sql)
-    })
+  return dir
 }
+
+/** A runner over a new database. */
+export const fresh = (): Runner => runnerOf(join(freshFolder(), 'ledger.db'))
 
 export const NOW = '2026-10-22T12:00:00.000Z'
 export const LATER = '2026-10-23T12:00:00.000Z'
@@ -47,7 +62,7 @@ export async function ready(): Promise<Runner> {
 
 /** Links a Claude Code session to a new ledger session in Unsorted and returns that ledger session's ID. */
 export const link = (run: Runner, claudeSession = 's1', topic: string | null = null): Promise<string> =>
-  linkSession(run, { project: ROOT, claudeSession, name: 'Oct 22', topic }, NOW)
+  linkSession(run, { project: ROOT, claudeSession, name: 'Oct 22', topic, topicAskedAt: null }, NOW)
 
 /** Every item of the project the tests use. */
 export const itemsOf = async (run: Runner) => (await load(run)).items.filter(item => item.project === ROOT)

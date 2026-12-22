@@ -38,6 +38,8 @@ import type {
   TierPath,
   TopicKey,
 } from '../types'
+import { LONGEST_KEPT_DAYS, copyOfToday, deleteExpired, keepCopy, listCopies } from './backups'
+import type { BackupTools } from './backups'
 import { BEADS } from './beads'
 import { askedQuestions, topicAnswer } from './capture'
 import { runFailure } from './commands'
@@ -89,6 +91,7 @@ import { TICKET_SCHEMA, ticketDetail, ticketRequest } from './tickets'
 import type { TicketRequest } from './tickets'
 import { NO_SETTINGS, commandFor, isCheckable, liveTrackersOf, parseTrackers, plainContent, plainLine, plainReason, plainText, readContent, readStatus, ticketsToCheck } from './trackers'
 import type { Content, TrackerCommands, TrackerSettings } from './trackers'
+import { earlierSessions, repositoryAt } from './whereabouts'
 
 const PANE = 'ledger'
 const TOOL = 'record_decision'
@@ -104,6 +107,8 @@ const SQLITE_TIMEOUT_MS = 15_000
 const TRACKERS_FILE = 'trackers.json'
 // The limit on one command of any tracker, bd's or the person's.
 const TRACKER_TIMEOUT_MS = 15_000
+/** How long the first use of a session may wait to learn where it belongs. */
+const LOOKUP_TIMEOUT_MS = 2_000
 // How many of the person's status commands run at a time.
 const CHECKS_AT_ONCE = 4
 const DAY_MS = 86_400_000
@@ -129,6 +134,7 @@ const errorAtom = atom({ plugin: 'ledger-pane', key: 'error' } as const, null)
 const trackerFailureAtom = atom({ plugin: 'ledger-pane', key: 'trackerFailure' } as const, null)
 const liveTrackersAtom = atom({ plugin: 'ledger-pane', key: 'liveTrackers' } as const, [])
 const settingsProblemsAtom = atom({ plugin: 'ledger-pane', key: 'settingsProblems' } as const, [])
+const upgradeNoticeAtom = atom({ plugin: 'ledger-pane', key: 'upgradeNotice' } as const, null)
 const pathAtom = atom({ plugin: 'ledger-pane', key: 'path' } as const, null)
 const selectedAtom = atom({ plugin: 'ledger-pane', key: 'selected' } as const, null)
 const settledAtom = atom({ plugin: 'ledger-pane', key: 'isShowingSettled' } as const, false)
@@ -156,13 +162,19 @@ let dbPath: string | null = null
 // on under a new ID without a session start, so it is compared before each
 // capture (`ensureCurrent`).
 let sessionId = ''
-// The session root the current link was made for. A desktop spare starts
-// in a folder of its own and is taken up in a project without a session
-// start, and `/cd` moves the root too, so it is compared as the ID is.
-let linkedRoot: string | null = null
-// The project the current link is in, as `projectAtom` has it. A hook reads
-// the state as of when it began; this says where the session is by now.
-let linkedProject: string | null = null
+/**
+ * What ties this session to the ledger: its ID and its root when it was made,
+ * and the ledger session it writes to. A desktop spare starts in a folder of
+ * its own and is taken up in a project without a session start, and `/cd`
+ * moves the root too, so the root is compared as the ID is.
+ */
+type Link = { id: string; root: string; key: SessionKey }
+
+// The link now, null before the first use. Kept here as well as in the state,
+// since a hook reads the state as of when it began.
+let link: Link | null = null
+// The making of the latest link, for the next to wait on.
+let linking: Promise<unknown> = Promise.resolve()
 // Whether a person is at the prompt to answer the topic question: true for
 // a session started under one, or once a client that draws has attached.
 let isInteractive = false
@@ -194,12 +206,11 @@ const prefixes = new Map<string, string | null>()
 
 const now = (): string => new Date().toISOString()
 
-/** Runs one script through `sqlite3`, rejecting as {@link Runner} says it does. */
-async function runSql($: EngineInterface, sql: string): Promise<string> {
-  if (dbPath === null) throw new store.LedgerDbError('the database is not open')
+/** Runs one script on the database at `path` through `sqlite3`, rejecting as {@link Runner} says it does. */
+async function runSqlOn($: EngineInterface, path: string, sql: string): Promise<string> {
   let ran
   try {
-    ran = await $.process.run(['sqlite3', '-bail', '-json', dbPath], {
+    ran = await $.process.run(['sqlite3', '-bail', '-json', path], {
       stdin: store.PRELUDE + sql,
       timeoutMs: SQLITE_TIMEOUT_MS,
     })
@@ -209,6 +220,13 @@ async function runSql($: EngineInterface, sql: string): Promise<string> {
   if (ran.exitCode !== 0) throw new store.LedgerDbError(ran.stderr.trim() || `sqlite3 exited ${ran.exitCode}`)
 
   return ran.stdout
+}
+
+/** Runs one script on the ledger. */
+async function runSql($: EngineInterface, sql: string): Promise<string> {
+  if (dbPath === null) throw new store.LedgerDbError('the database is not open')
+
+  return runSqlOn($, dbPath, sql)
 }
 
 function runner($: EngineInterface): Runner {
@@ -294,56 +312,146 @@ async function reload($: EngineInterface): Promise<boolean> {
   }
 }
 
+/** Runs a command that looks up where a session belongs, for `whereabouts.ts`. */
+const lookups = ($: EngineInterface): CommandRunner => async argv => $.process.run([...argv], { timeoutMs: LOOKUP_TIMEOUT_MS })
+
+/**
+ * The project a session's root is in: its repository, else the root itself.
+ * The host answers for the folder the shell is in, which a `cd` may have left
+ * in a repository nested in the project, so it is asked only when that is the
+ * root too, and `git` is asked of the root otherwise.
+ */
+async function projectAt($: EngineInterface, root: string): Promise<{ root: string; remote: string | null }> {
+  const repo = (await $.session.cwd()) === root ? await $.session.repo() : await repositoryAt(lookups($), root)
+
+  return { root: repo?.root ?? root, remote: repo?.remote ?? null }
+}
+
+/**
+ * The topic a session new to the ledger begins in, when it carries on a
+ * conversation the ledger has already filed; null when it does not, or that
+ * cannot be told, and the person is then asked as for any new session.
+ */
+async function topicCarried($: EngineInterface, project: string, id: string) {
+  const folder = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${homeFolder}/.claude`
+  const earlier = await earlierSessions(lookups($), folder, id)
+
+  return earlier.length === 0 ? null : store.carriedTopic(runner($), project, earlier)
+}
+
+/** The link, when it is the one a session of this ID with this root needs. */
+const linkFor = (id: string, root: string): Link | null => (link?.id === id && link.root === root ? link : null)
+
 /**
  * The ledger session this Claude Code session writes to, linked on first
  * use rather than at session start, so a desktop spare that is never taken
  * up leaves nothing behind. It is linked anew when the session's ID has
- * changed since the last link (a `/clear`), when its root has moved (a
- * spare taken up, a `/cd`), or when `isForced` because the old one was
- * cleared or continued away from. The project is the root's repository,
- * else the root itself, and is asked of the repository only when the root
- * has moved. A new ledger session goes under `topic`, null for Unsorted.
- * Null while the ledger cannot be used.
+ * changed since the last link (a `/clear`), or its root has moved (a spare
+ * taken up, a `/cd`). A new ledger session goes in no topic, or where the
+ * conversation it carries on was ({@link topicCarried}). Null while the
+ * ledger cannot be used.
+ *
+ * Several hooks may need the link at once, and making it takes a while, so
+ * it is made by one at a time and the others then find it. It is kept only
+ * once it is whole: until then nothing may be written under the old one.
  */
-async function ensureCurrent($: EngineInterface, isForced = false, topic: string | null = null): Promise<SessionKey | null> {
+async function ensureCurrent($: EngineInterface): Promise<SessionKey | null> {
   if (dbPath === null) return null
+  const found = linkFor(await $.session.id(), await $.session.root()) ?? (await inTurn(() => makeLink($)))
+
+  return showLink($, found)
+}
+
+/** Runs a step that changes the link once those before it have ended, however they did. */
+function inTurn<T>(step: () => Promise<T>): Promise<T> {
+  const taken = linking.then(step)
+  linking = taken.catch(() => undefined)
+
+  return taken
+}
+
+/**
+ * Links the session as it is by now, unless another hook has just done so.
+ * `topic` is where a new ledger session goes when that is already known, null
+ * for Unsorted; left out, it is looked for.
+ */
+async function makeLink($: EngineInterface, topic?: string | null): Promise<Link> {
   const id = await $.session.id()
   const root = await $.session.root()
-  const current = await read($, currentAtom)
-  if (!isForced && id === sessionId && root === linkedRoot && current !== null) return current
+  const found = linkFor(id, root)
+  if (found !== null) return found
   const run = runner($)
   const at = now()
-  let project = await read($, projectAtom)
-  if (root !== linkedRoot || project === null) {
-    const repo = await $.session.repo()
-    const found = repo?.root ?? root
-    await store.ensureProject(run, found, repo?.remote ?? null, at)
-    // What bd failed to say of the project left is no warning about this one.
-    if (found !== project) await update($, trackerFailureAtom, () => null)
-    await update($, projectAtom, () => found)
-    linkedProject = found
-    project = found
-    linkedRoot = root
+  let project = link?.root === root ? link.key.project : null
+  if (project === null) {
+    const place = await projectAt($, root)
+    await store.ensureProject(run, place.root, place.remote, at)
+    project = place.root
   }
+  const isLookedFor = topic === undefined && !(await store.isLinked(run, project, id))
+  const begins = (isLookedFor ? await topicCarried($, project, id) : null) ?? { topic: topic ?? null, topicAskedAt: null }
+  const session = await store.linkSession(run, { project, claudeSession: id, name: dayLabel(at), ...begins }, at)
+  // What bd failed to say of the project left is no warning about this one.
+  if (link !== null && link.key.project !== project) await update($, trackerFailureAtom, () => null)
+  link = { id, root, key: { project, session } }
   sessionId = id
-  const session = await store.linkSession(run, { project, claudeSession: id, name: dayLabel(at), topic }, at)
-  const key = { project, session }
-  await update($, currentAtom, () => key)
+
+  return link
+}
+
+/**
+ * Puts a link in the state the pane draws from and returns its key. Another
+ * hook may have made it, and this one reads the state as of when it began,
+ * so what it goes on to read must be written by itself.
+ */
+async function showLink($: EngineInterface, { key }: Link): Promise<SessionKey> {
+  const current = await read($, currentAtom)
+  if (current?.project !== key.project || current.session !== key.session) await update($, currentAtom, () => key)
+  if ((await read($, projectAtom)) !== key.project) await update($, projectAtom, () => key.project)
 
   return key
 }
 
+/** What `backups.ts` copies the ledger with. */
+const backupTools = ($: EngineInterface): BackupTools => ({
+  run: commands($),
+  database: path => store.ledgerFile(sql => runSqlOn($, path, sql)),
+})
+
 /**
- * Opens the database and prunes what has aged out. The session's project
+ * Says in the pane where today's copy of the ledger is, if there is one, and
+ * deletes those whose time is up. The ledger is open and in use either way, so
+ * what goes wrong here is only logged, and tried again by the next session.
+ */
+async function tendCopies($: EngineInterface, folder: string, retentionDays: number): Promise<void> {
+  const tools = backupTools($)
+  const at = new Date()
+  try {
+    const copies = await listCopies(tools, folder)
+    const made = copyOfToday(copies, retentionDays, at)
+    if (made !== null) {
+      const until = `${dayLabel(made.keptUntil.toISOString())}, ${made.keptUntil.getFullYear()}`
+      const notice = `The ledger was upgraded today. A copy from before is kept until ${until}: ~/${DB_FOLDER}/${made.name}`
+      await update($, upgradeNoticeAtom, () => notice)
+    }
+    await deleteExpired(tools, folder, copies, retentionDays, at)
+  } catch (error) {
+    $.ui.log(`ledger-pane: looking after copies of the ledger: ${String(error)}`, { to: 'debug' })
+  }
+}
+
+/**
+ * Opens the database, copying it first when that means upgrading it, and
+ * prunes what has aged out. The session's project
  * and ledger session are left to its first use (`ensureCurrent`): a desktop
  * spare starts in a folder of its own and may never be taken up.
  */
 async function start($: EngineInterface, retentionDays: number): Promise<void> {
   sessionId = ''
-  linkedRoot = null
-  linkedProject = null
+  link = null
   await update($, currentAtom, () => null)
   await update($, projectAtom, () => null)
+  await update($, upgradeNoticeAtom, () => null)
   const home = await $.env.get('HOME')
   if (home === undefined) {
     await fail($, 'opening the ledger', 'HOME is not set, so there is nowhere to keep the database')
@@ -356,7 +464,9 @@ async function start($: EngineInterface, retentionDays: number): Promise<void> {
     if (made.exitCode !== 0) throw new store.LedgerDbError(made.stderr.trim())
     dbPath = `${folder}/ledger.db`
     const run = runner($)
-    await store.open(run)
+    await store.open(run, async version => {
+      await keepCopy(backupTools($), folder, version, new Date())
+    })
     await store.prune(run, new Date(Date.now() - retentionDays * DAY_MS).toISOString(), null)
     await update($, errorAtom, () => null)
   } catch (error) {
@@ -364,6 +474,7 @@ async function start($: EngineInterface, retentionDays: number): Promise<void> {
     await fail($, 'opening the ledger', error)
     return
   }
+  await tendCopies($, folder, retentionDays)
   await loadSettings($)
   await reload($)
 }
@@ -438,7 +549,7 @@ async function statesOf(
   const answer = await TRACKER.states(commands($), project, ids)
   const failure = 'failure' in answer ? plainReason(answer.failure) : null
   if (failure !== null) $.ui.log(`ledger-pane: refreshing beads: ${failure}`, { to: 'debug' })
-  if (linkedProject === project) await update($, trackerFailureAtom, () => failure)
+  if (link?.key.project === project) await update($, trackerFailureAtom, () => failure)
   if ('failure' in answer) return { failure: failure ?? '' }
 
   return { states: answer.states.map(bead => ({ ...bead, title: plainLine(bead.title), status: plainLine(bead.status) })) }
@@ -1517,8 +1628,13 @@ async function continueSelected($: EngineInterface): Promise<void> {
     return
   }
   try {
-    await store.continueSession(runner($), current.project, current.session, selected.session, sessionId, now())
-    await update($, currentAtom, () => ({ project: current.project, session: selected.session }))
+    await inTurn(async () => {
+      await store.continueSession(runner($), current.project, current.session, selected.session, sessionId, now())
+      // Not one made since for another conversation, after a `/clear`.
+      if (link === null || link.key.project !== current.project || link.key.session !== current.session) return
+      link = { ...link, key: { project: current.project, session: selected.session } }
+      await showLink($, link)
+    })
   } catch (error) {
     await fail($, 'continuing a session', error)
   }
@@ -1581,12 +1697,14 @@ async function clear($: EngineInterface, target: ClearTarget): Promise<void> {
       (target.tier === 'session' && own.id === target.session))
   try {
     const run = runner($)
-    await store.clearTier(run, target, clearSummary(ledger, target).name, sessionId, now())
-    if (target.tier === 'project') {
-      const repo = await $.session.repo()
-      if (current?.project === target.project) await store.ensureProject(run, target.project, repo?.remote ?? null, now())
-    }
-    if (isOwnGone) await ensureCurrent($, true, target.tier === 'session' ? (own?.topic ?? null) : null)
+    await inTurn(async () => {
+      const place = target.tier === 'project' && link?.key.project === target.project ? await projectAt($, link.root) : null
+      // Gone before what it names is, so nothing is written there meanwhile.
+      if (isOwnGone) link = null
+      await store.clearTier(run, target, clearSummary(ledger, target).name, sessionId, now())
+      if (place !== null) await store.ensureProject(run, target.project, place.root === target.project ? place.remote : null, now())
+      if (isOwnGone) await showLink($, await makeLink($, target.tier === 'session' ? (own?.topic ?? null) : null))
+    })
   } catch (error) {
     await fail($, 'clearing', error)
   }
@@ -1641,7 +1759,8 @@ async function togglePane($: EngineInterface): Promise<string> {
 }
 
 export const register: Register = (on, options) => {
-  const retentionDays = typeof options.retention_days === 'number' && options.retention_days > 0 ? options.retention_days : 30
+  // Capped, since a time too long to count back from is no date.
+  const retentionDays = typeof options.retention_days === 'number' && options.retention_days > 0 ? Math.min(options.retention_days, LONGEST_KEPT_DAYS) : 30
   isTransparent = options.background === 'transparent'
   trackersFile = typeof options.trackers_file === 'string' ? options.trackers_file.trim() : ''
 
@@ -1781,6 +1900,7 @@ export const register: Register = (on, options) => {
     const error = await read($, errorAtom)
     const trackerFailure = await read($, trackerFailureAtom)
     const settingsProblems = await read($, settingsProblemsAtom)
+    const upgradeNotice = await read($, upgradeNoticeAtom)
     const live = await read($, liveTrackersAtom)
     const liveNames = new Set(live.map(tracker => tracker.name))
     const selected = await read($, selectedAtom)
@@ -2181,6 +2301,7 @@ export const register: Register = (on, options) => {
       <Box flexDirection="column">
         {header}
         {error !== null && <Text color="red">Ledger error: {error}</Text>}
+        {upgradeNotice !== null && <Text color="yellow">{upgradeNotice}</Text>}
         {trackerFailure !== null && (
           <Text color="yellow">
             {TRACKER.name} did not answer ({trackerFailure}); bead statuses may be stale
