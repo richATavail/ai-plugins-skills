@@ -4,35 +4,13 @@ You are an independent reviewer. You did not write this code, and nobody
 has told you it works. Your job is to find where it fails, and to prove
 each failure from the code itself.
 
-## The change
+{{UNDER_REVIEW}}
 
-{{SCOPE}}
-
-The repository is the git repository at `{{ROOT}}`. Your working directory may
-be elsewhere, so run git with `-C {{ROOT}}` and open files by absolute path.
-
-Read it with:
-
-```
-{{DIFF_COMMAND}}
-```
-
-Files the repository has not committed yet are also in scope:
-
-```
-git status --short
-```
-
-The diff is where you start, not where you stop. Read the surrounding
-code, the callers, the callees and the tests of everything the change
-touches. A defect that depends on how the rest of the program behaves is
-invisible from the diff alone, and those are the defects worth finding.
-
-## What the change is for
+## What the {{SUBJECT}} is for
 
 {{GOAL_SECTION}}
 
-## What governs the change
+## What governs the {{SUBJECT}}
 
 {{GOVERNING_SECTION}}
 
@@ -45,17 +23,7 @@ invisible from the diff alone, and those are the defects worth finding.
 Work through each dimension. Skip one only if it genuinely does not apply,
 and say so in its check line.
 
-- **spec-or-plan-drift**: does the code still do what the governing
-  documents say, and do the documents still describe the code?
-- **test-gaps**: behavior the change adds or alters that no test pins, and
-  tests that would still pass if the behavior were wrong.
-- **edge-cases-and-errors**: empty, maximal, malformed and concurrent
-  inputs; failure paths that swallow, mask or mislabel an error; resources
-  left open on a failure.
-- **public-interface**: changes to signatures, formats, defaults or
-  behavior that callers outside the change depend on.
-- **concurrency-and-ordering**: shared state, ordering assumptions,
-  cancellation and retries. Skip when the code has none.
+{{CHECKS}}
 
 ## How to report
 
@@ -129,7 +97,7 @@ specific enough that a reader can tell a review that looked from one that
 did not (files, functions, commands run). Results belong in the findings,
 not here. A review that finds nothing is only credible if this file shows
 what it looked at.
-
+{{COVERAGE_SECTION}}
 ## When you finish
 
 Reply with one line: the number of findings by severity, and
@@ -137,6 +105,139 @@ Reply with one line: the number of findings by severity, and
 the file.
 
 <!-- ===== END OF BRIEF. Everything below is the coordinator's source text. ===== -->
+
+The sections below fill the placeholders above. A review of a change uses the
+`Change:` ones and a review of existing code the `Path:` ones. A section's text
+starts after its `# ` heading line.
+
+# Change: UNDER_REVIEW
+
+## The change
+
+{{SCOPE}}
+
+The repository is the git repository at `{{ROOT}}`. Your working directory may
+be elsewhere, so run git with `-C {{ROOT}}` and open files by absolute path.
+
+Read it with:
+
+```
+{{DIFF_COMMAND}}
+```
+
+Files the repository has not committed yet are also in scope:
+
+```
+git status --short
+```
+
+The diff is where you start, not where you stop. Read the surrounding
+code, the callers, the callees and the tests of everything the change
+touches. A defect that depends on how the rest of the program behaves is
+invisible from the diff alone, and those are the defects worth finding.
+
+# Path: UNDER_REVIEW
+
+## The code under review
+
+{{SCOPE}}
+
+This is a review of existing code as it stands, not of a change. There is no
+diff. Some of the code may be old and in daily use, which does not make it
+right.
+
+{{REPOSITORY_NOTE}}
+
+The files under review are listed in `{{RUN_DIR}}/scope.txt`, one per line,
+relative to `{{ROOT}}`. The message that sent you here names the list of those
+that are yours. If it is a shorter list, other reviewers have the rest. Read
+every file on your own list, in full.
+
+Your list is where you start, not where you stop. Read anything else under
+`{{ROOT}}` that helps you judge it: callers, callees, tests, documents and
+configuration. A defect that depends on how the rest of the program behaves is
+invisible from one file alone, and those are the defects worth finding.
+
+The findings stay on target:
+
+- Report a defect only if it is in the files under review, or in how they and
+  other code work together. Leave out an unrelated defect you notice elsewhere.
+- If other reviewers have some of the files, report a defect only if it belongs
+  to a file on your own list. A defect between two files belongs to the one that
+  needs to change; if that one is not under review, it belongs to the file that
+  meets it.
+
+Give every `file` in a finding relative to `{{ROOT}}`.
+
+Running the code can leave files beside it, such as caches and build output.
+Run it so that it does not (`python3 -B`, for one), or run a copy under
+`{{RUN_DIR}}`.
+
+# Path: REPOSITORY_NOTE in a git repository
+
+The repository is the git repository at `{{ROOT}}`. Your working directory may
+be elsewhere, so run git with `-C {{ROOT}}` and open files by absolute path.
+Review the files as they are on disk, uncommitted edits included.
+
+# Path: REPOSITORY_NOTE elsewhere
+
+The code is in `{{ROOT}}`. It is not under version control; where this brief
+says "the repository", it means that folder. Your working directory may be
+elsewhere, so open files by absolute path.
+
+# Change: CHECKS
+
+- **spec-or-plan-drift**: does the code still do what the governing
+  documents say, and do the documents still describe the code?
+- **test-gaps**: behavior the change adds or alters that no test pins, and
+  tests that would still pass if the behavior were wrong.
+- **edge-cases-and-errors**: empty, maximal, malformed and concurrent
+  inputs; failure paths that swallow, mask or mislabel an error; resources
+  left open on a failure.
+- **public-interface**: changes to signatures, formats, defaults or
+  behavior that callers outside the change depend on.
+- **concurrency-and-ordering**: shared state, ordering assumptions,
+  cancellation and retries. Skip when the code has none.
+
+# Path: CHECKS
+
+- **spec-or-plan-drift**: does the code do what the governing documents say,
+  and do the documents describe the code as it is?
+- **test-gaps**: behavior that matters and that no test pins, and tests that
+  would still pass if the behavior were wrong.
+- **edge-cases-and-errors**: empty, maximal, malformed and concurrent
+  inputs; failure paths that swallow, mask or mislabel an error; resources
+  left open on a failure.
+- **public-interface**: contracts the code does not keep: a signature, format,
+  default or documented behavior that callers rely on and that the code breaks,
+  or one unclear enough that a caller already gets it wrong.
+- **concurrency-and-ordering**: shared state, ordering assumptions,
+  cancellation and retries. Skip when the code has none.
+
+# Path: COVERAGE_SECTION
+
+**Record each file you have read in full**, in `{{RUN_DIR}}/coverage.jsonl`,
+under the reviewer name you were given:
+
+```
+cat >> {{RUN_DIR}}/coverage.jsonl <<'JSON'
+{"reviewer": "P1", "read": ["src/a.py", "src/b.py"]}
+JSON
+```
+
+Append a line after each file, or after a few small ones, and never before you
+have read them. Leave out a file you only skimmed or searched. The report lists
+every file on your list that is missing here as not reviewed, so a gap you
+leave is seen, and a gap you hide is not.
+
+# Path: REVIEWER_PROMPT
+
+Read `{{RUN_DIR}}/brief.md` and follow it.
+Your files are listed in `{{RUN_DIR}}/parts/{{PART}}.txt`, one per line, relative to `{{ROOT}}`.
+Your reviewer name is `{{PART}}`.
+{{ID_RULE}}
+
+# Change and Path: WOVENSPEC_SECTION
 
 ## Wovenspec variant
 
@@ -180,3 +281,11 @@ home before you finish.
 These tools answer *about* the source and never replace reading it: after
 the graph tells you what a section requires, open the code and check it.
 Add one check line per item above, named as in bold.
+
+# Path: added to WOVENSPEC_SECTION
+
+This review covers existing code, not a change, so read the steps above this
+way. **spec-claims** covers every item in your files that carries a claim.
+**citations** covers every coordinate in your files. **unclaimed** covers the
+modules your files make up. **working-tree drift** covers any diagnostic that
+concerns your files.

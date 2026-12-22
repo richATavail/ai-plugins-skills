@@ -1,0 +1,112 @@
+// Tests deep-review.workflow.js without starting any agent: the workflow's
+// host functions are replaced by ones that record the prompts it sends.
+//
+// Usage: node deep_review_test.mjs [WORKFLOW_FILE]
+
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+
+const file = process.argv[2] ?? new URL('../deep-review.workflow.js', import.meta.url)
+const source = readFileSync(file, 'utf8').replace(/^export const meta/, 'const meta')
+const AsyncFunction = (async () => {}).constructor
+const workflow = new AsyncFunction('args', 'agent', 'pipeline', 'parallel', 'log', source)
+
+const DIMENSIONS = [
+  { name: 'test-gaps', focus: 'behavior no test pins' },
+  { name: 'public-interface', focus: 'broken contracts' },
+]
+const CHANGE = {
+  runDir: '/r/run', repoRoot: '/r', brief: 'THE BRIEF', dimensions: DIMENSIONS,
+  reviewerModel: 'big', verifierModel: 'small', verifierBatch: 1,
+}
+const { brief: _, ...PATH } = { ...CHANGE, isGit: true }
+
+// Runs the workflow. Each reviewer reports one finding, numbered by the
+// prefix its prompt gives it, unless `fails` names that prefix.
+async function run(args, fails = []) {
+  const calls = []
+  const agent = async (prompt, options) => {
+    calls.push({ prompt, ...options })
+    if (options.phase === 'Verify') {
+      const id = /"id": "([^"]+)"/.exec(prompt)[1]
+      return { verdicts: [{ id, refuted: false, verdict: 'confirmed', reason: 'r', located: true }] }
+    }
+    const prefix = /Number your findings (\S+)-F1/.exec(prompt)[1]
+    return fails.includes(prefix) ? null : { findings: [{ id: `${prefix}-F1` }] }
+  }
+  const parallel = thunks => Promise.all(thunks.map(thunk => thunk()))
+  const pipeline = (items, ...stages) =>
+    Promise.all(items.map(async (item, i) => {
+      let value = item
+      for (const stage of stages) value = await stage(value, item, i)
+      return value
+    }))
+  const result = await workflow(args, agent, pipeline, parallel, () => {})
+  return { result, reviews: calls.filter(c => c.phase === 'Review'), checks: calls.filter(c => c.phase === 'Verify') }
+}
+
+const tests = {
+  // A review of a change must not notice that parts exist.
+  'a change gets one reviewer per dimension and the whole brief': async () => {
+    const { result, reviews, checks } = await run(CHANGE)
+    assert.deepEqual(reviews.map(r => r.label), ['review:test-gaps', 'review:public-interface'])
+    assert.ok(reviews[1].prompt.startsWith('You are one of 2 parallel reviewers.'))
+    assert.ok(reviews[1].prompt.includes('D2-F1, D2-F2'))
+    assert.ok(reviews[1].prompt.endsWith('\n\nTHE BRIEF'))
+    assert.ok(!reviews[1].prompt.includes('coverage'))
+    assert.ok(checks[0].prompt.includes('git repository at /r'))
+    assert.deepEqual(result.verdicts.map(v => v.id), ['D1-F1', 'D2-F1'])
+  },
+  // Every part needs every dimension, and ids that cannot collide in the
+  // one findings file.
+  'parts are crossed with dimensions': async () => {
+    const { result, reviews } = await run({ ...PATH, parts: ['P1', 'P2'] })
+    assert.deepEqual(result.verdicts.map(v => v.id), ['P1-D1-F1', 'P1-D2-F1', 'P2-D1-F1', 'P2-D2-F1'])
+    assert.equal(result.reviewers, 4)
+    const last = reviews[3].prompt
+    assert.ok(last.includes('/r/run/brief.md'))
+    assert.ok(last.includes('/r/run/parts/P2.txt'))
+    assert.ok(last.includes('"reviewer": "P2-D2"'))
+    assert.ok(last.includes('broken contracts'))
+    assert.ok(reviews.every(r => r.model === 'big'))
+  },
+  // An undivided target keeps the ids people know; coverage still names it.
+  'one part keeps plain finding ids': async () => {
+    const { result, reviews } = await run({ ...PATH, parts: ['P1'] })
+    assert.deepEqual(result.verdicts.map(v => v.id), ['D1-F1', 'D2-F1'])
+    assert.ok(reviews[0].prompt.includes('"reviewer": "P1-D1"'))
+  },
+  // A lost reviewer is named exactly: its dimension may have been covered
+  // in the other part.
+  'a reviewer that does not return is named': async () => {
+    const { result } = await run({ ...PATH, parts: ['P1', 'P2'] }, ['P2-D1'])
+    assert.deepEqual(result.failedReviewers, ['P2-D1'])
+    assert.deepEqual(result.failedDimensions, ['test-gaps'])
+    assert.equal(result.verdicts.length, 3)
+  },
+  // Told of a repository that is not there, an agent wastes its time on git.
+  'no one is told of git where there is none': async () => {
+    const { reviews, checks } = await run({ ...PATH, isGit: false, parts: ['P1'] })
+    for (const call of [...reviews, ...checks]) assert.ok(!/\bgit\b/.test(call.prompt), call.prompt)
+    assert.ok(checks[0].prompt.includes('/r'))
+  },
+  // No dimensions would start no one and look like a clean review.
+  'dimensions are required': async () => {
+    await assert.rejects(run({ ...PATH, parts: ['P1'], dimensions: [] }), /no dimensions/)
+  },
+  // Without either there is nothing to review.
+  'a brief or parts are required': async () => {
+    await assert.rejects(run(PATH), /missing arg brief/)
+    await assert.rejects(run({ ...PATH, parts: [] }), /missing arg brief/)
+  },
+}
+
+for (const [name, test] of Object.entries(tests)) {
+  try {
+    await test()
+  } catch (error) {
+    process.stderr.write(`FAILED: ${name}\n${error.message}\n`)
+    process.exitCode = 1
+  }
+}
+if (!process.exitCode) process.stdout.write('self-test passed\n')

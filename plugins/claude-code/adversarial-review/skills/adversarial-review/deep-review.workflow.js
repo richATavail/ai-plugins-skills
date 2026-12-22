@@ -7,25 +7,33 @@ export const meta = {
   ],
 }
 
-// Run by /adversarial-review when `deep` is given. Inputs, all required:
+// Run by /adversarial-review when `deep` is given. Inputs, required unless
+// marked optional:
 //   runDir          absolute run directory (findings.jsonl, checks.jsonl live here)
 //   repoRoot        absolute repository root; agents may not be running in it
-//   brief           the filled reviewer brief, as for a base review
-//   dimensions      [{ name, focus }] one reviewer each
+//   brief           the filled reviewer brief, as for a base review; for a
+//                   review of a change
+//   parts           ['P1', ...] the parts of a review of existing code, in
+//                   place of `brief`: its brief is runDir/brief.md, and each
+//                   part's files are listed in runDir/parts/<part>.txt
+//   isGit           optional; false when repoRoot is not a git repository
+//   dimensions      [{ name, focus }] one reviewer each, for every part
 //   reviewerModel   Agent model value for reviewers
 //   verifierModel   Agent model value for verifiers
 //   verifierBatch   findings per verifier; 1 means one verifier per finding
-// Returns { verdicts, unverified, failedDimensions, reviewers, verifiers }.
+// Returns { verdicts, unverified, failedDimensions, failedReviewers, reviewers,
+// verifiers }. `failedReviewers` holds ids such as D2, or P1-D2 with parts.
 // The workflow cannot touch files; the coordinator writes `verdicts` to a
 // file and applies them with runs.py, so no two agents rewrite findings.jsonl.
 
-const REQUIRED = ['runDir', 'repoRoot', 'brief', 'dimensions', 'reviewerModel', 'verifierModel', 'verifierBatch']
+const parts = args?.parts ?? []
+const REQUIRED = ['runDir', 'repoRoot', ...(parts.length ? [] : ['brief']), 'dimensions', 'reviewerModel', 'verifierModel', 'verifierBatch']
 for (const key of REQUIRED) {
   if (args === undefined || args === null || args[key] === undefined) {
     throw new Error(`adversarial-review-deep: missing arg ${key}`)
   }
 }
-const { runDir, repoRoot, brief, dimensions, reviewerModel, verifierModel, verifierBatch } = args
+const { runDir, repoRoot, brief, dimensions, reviewerModel, verifierModel, verifierBatch, isGit = true } = args
 
 const FINDING = {
   type: 'object',
@@ -69,10 +77,41 @@ const VERDICT_SCHEMA = {
   required: ['verdicts'],
 }
 
-function reviewerPrompt(dim, index) {
-  const prefix = `D${index + 1}`
+if (!dimensions.length) throw new Error('adversarial-review-deep: no dimensions to review')
+
+// One entry per reviewer. `id` names it in coverage.jsonl and in the result;
+// `prefix` numbers its findings, and carries the part only when several parts
+// write to the one findings file.
+const assignments = dimensions.flatMap((dim, d) => {
+  const plain = `D${d + 1}`
+  if (!parts.length) return [{ dim, id: plain, prefix: plain, part: null }]
+  return parts.map(part => ({
+    dim,
+    id: `${part}-${plain}`,
+    prefix: parts.length > 1 ? `${part}-${plain}` : plain,
+    part,
+  }))
+})
+if (parts.length) assignments.sort((a, b) => parts.indexOf(a.part) - parts.indexOf(b.part))
+
+function pathReviewerPrompt({ dim, id, prefix, part }) {
   return [
-    `You are one of ${dimensions.length} parallel reviewers. Your assignment is ONLY the`,
+    `Read ${runDir}/brief.md and follow it, with these changes.`,
+    `You are one of ${assignments.length} parallel reviewers. Your assignment is ONLY the`,
+    `dimension "${dim.name}": ${dim.focus}`,
+    `Ignore the brief's instruction to work through every dimension; the others are covered.`,
+    `Your files are listed in ${runDir}/parts/${part}.txt, one per line, relative to ${repoRoot}.`,
+    `Your coverage lines begin {"reviewer": "${id}", "read": [`,
+    `Number your findings ${prefix}-F1, ${prefix}-F2, ... so they cannot collide with the`,
+    `other reviewers' ids in the shared file. Append one check line for your dimension to`,
+    `${runDir}/checks.jsonl. When you finish, also reply with the findings you recorded as`,
+    `structured output (the same objects, status omitted), since the verifiers receive them from you.`,
+  ].join('\n')
+}
+
+function changeReviewerPrompt({ dim, prefix }) {
+  return [
+    `You are one of ${assignments.length} parallel reviewers. Your assignment is ONLY the`,
     `dimension "${dim.name}": ${dim.focus}`,
     `Ignore the instruction below to work through every dimension; the others are covered.`,
     `Number your findings ${prefix}-F1, ${prefix}-F2, ... so they cannot collide with the`,
@@ -85,10 +124,18 @@ function reviewerPrompt(dim, index) {
 }
 
 function verifierPrompt(batch) {
+  const where = isGit
+    ? [
+        `git repository at ${repoRoot} (your working directory may be elsewhere; run git with`,
+        `-C and open files by absolute path). Try to REFUTE each one. You have not seen the`,
+      ]
+    : [
+        `code at ${repoRoot} (your working directory may be elsewhere; open files by`,
+        `absolute path). Try to REFUTE each one. You have not seen the`,
+      ]
   return [
     `You are an independent verifier. A reviewer reported the findings below about the`,
-    `git repository at ${repoRoot} (your working directory may be elsewhere; run git with`,
-    `-C and open files by absolute path). Try to REFUTE each one. You have not seen the`,
+    ...where,
     `reviewer's reasoning and must not trust it: read the cited code and its callers and`,
     `trace the failure scenario through it, or run it, before deciding.`,
     ``,
@@ -112,23 +159,28 @@ function chunk(items, size) {
   return out
 }
 
+function label({ dim, part }) {
+  return parts.length > 1 ? `${part}:${dim.name}` : dim.name
+}
+
 const results = await pipeline(
-  dimensions,
-  (dim, _item, index) =>
-    agent(reviewerPrompt(dim, index), {
-      label: `review:${dim.name}`,
+  assignments,
+  assignment =>
+    agent(assignment.part ? pathReviewerPrompt(assignment) : changeReviewerPrompt(assignment), {
+      label: `review:${label(assignment)}`,
       phase: 'Review',
       model: reviewerModel,
       agentType: 'general-purpose',
       schema: REVIEW_SCHEMA,
     }),
-  async (review, dim) => {
-    if (!review) return { dimension: dim.name, failed: true, verdicts: [], unverified: [] }
+  async (review, assignment) => {
+    const { dim, id } = assignment
+    if (!review) return { id, dimension: dim.name, failed: true, verdicts: [], unverified: [] }
     const batches = chunk(review.findings, Math.max(1, verifierBatch))
     const outs = await parallel(
       batches.map((batch, b) => () =>
         agent(verifierPrompt(batch), {
-          label: `verify:${dim.name}:${b + 1}`,
+          label: `verify:${label(assignment)}:${b + 1}`,
           phase: 'Verify',
           model: verifierModel,
           agentType: 'general-purpose',
@@ -155,13 +207,15 @@ const results = await pipeline(
     for (const f of review.findings) {
       if (!answered.has(f.id) && !unverified.includes(f.id)) unverified.push(f.id)
     }
-    return { dimension: dim.name, failed: false, findingCount: review.findings.length, verdicts, unverified, batches: batches.length }
+    return { id, dimension: dim.name, failed: false, findingCount: review.findings.length, verdicts, unverified, batches: batches.length }
   },
 )
 
-const settled = results.map((r, i) => r || { dimension: dimensions[i].name, failed: true, verdicts: [], unverified: [] })
-const failedDimensions = settled.filter(r => r.failed).map(r => r.dimension)
-if (failedDimensions.length) log(`reviewers that did not return: ${failedDimensions.join(', ')}`)
+const settled = results.map((r, i) => r || { id: assignments[i].id, dimension: assignments[i].dim.name, failed: true, verdicts: [], unverified: [] })
+const failed = settled.filter(r => r.failed)
+const failedDimensions = [...new Set(failed.map(r => r.dimension))]
+const failedReviewers = failed.map(r => r.id)
+if (failed.length) log(`reviewers that did not return: ${failed.map(r => `${r.id} (${r.dimension})`).join(', ')}`)
 const unverified = settled.flatMap(r => r.unverified)
 if (unverified.length) log(`unverified findings: ${unverified.join(', ')}`)
 
@@ -169,6 +223,7 @@ return {
   verdicts: settled.flatMap(r => r.verdicts),
   unverified,
   failedDimensions,
-  reviewers: dimensions.length,
+  failedReviewers,
+  reviewers: assignments.length,
   verifiers: settled.reduce((n, r) => n + (r.batches || 0), 0),
 }
