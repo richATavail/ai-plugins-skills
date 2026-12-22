@@ -302,6 +302,10 @@ declare module 'claude-code' {
       current: SessionKey | null
       // Why the database cannot be used, shown in the pane; null when it can.
       error: string | null
+      // Why the last read of the ledger failed; null once one succeeds. Apart
+      // from `error`, since a read that succeeds says nothing of a write that
+      // did not.
+      readError: string | null
       // Why the tracker did not answer the last refresh of bead states, so
       // the statuses shown may be stale; null once one succeeds. Kept apart
       // from `error`, which stays until the session starts again, so a

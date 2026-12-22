@@ -19,6 +19,7 @@ import {
   replyText,
   namedAfter,
   rowLabel,
+  settledText,
   statusText,
   TOOL_SCHEMA,
   toolRequest,
@@ -294,6 +295,16 @@ describe('what Claude is told of the tool', () => {
       refusal: 'action must be one of open, edit, resolve, drop. To list items, call query_ledger.',
     })
     expect(PROMPT_SECTION).toContain('mcp__ledger-pane__query_ledger')
+  })
+})
+
+describe('a decision settled already', () => {
+  // Whoever settles a decision too late must learn what stands, in a
+  // sentence that reads on whether or not the outcome ends in a full stop.
+  test('says how it was settled, as one sentence', () => {
+    expect(settledText('D-7KQ2', { status: 'resolved', resolution: 'SQLite' })).toBe('D-7KQ2 is already resolved: SQLite.')
+    expect(settledText('D-7KQ2', { status: 'dropped', resolution: 'Not needed.' })).toBe('D-7KQ2 is already dropped: Not needed.')
+    expect(settledText('D-7KQ2', { status: 'dropped', resolution: null })).toBe('D-7KQ2 is already dropped.')
   })
 })
 

@@ -5,29 +5,38 @@
  * 23.6 or later, which runs TypeScript directly).
  */
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { existsSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import {
-  changeDecision,
   clearItem,
   editDecision,
+  ensureProject,
   findOrCreateTopic,
   load,
   logAnswer,
   markChecked,
   moveItem,
   moveItemToNewSession,
+  open,
   openDecision,
   refreshTickets,
+  promoteDecision,
   renameSession,
+  reopenDecision,
   rows,
+  settleDecision,
   takeNotes,
   trackTicket,
   trackedTickets,
   untrack,
   updateTicket,
 } from '../hooks/store.ts'
-import { LATER, NOW, ROOT, decision, itemsOf, link, ready, ticket } from './harness.ts'
+import type { Runner } from '../hooks/store.ts'
+import { LATER, NOW, ROOT, decision, freshFolder, itemsOf, link, ready, runnerOf, ticket } from './harness.ts'
 
 // One settled item can be cleared on its own: its row and its events go,
 // one note tells Claude, and the rest of its session stays. An outstanding
@@ -81,22 +90,86 @@ test('a decision resolves and reopens', async () => {
   const run = await ready()
   const id = await openDecision(run, decision(await link(run)), 'agent', NOW)
   assert.match(id, /^D-[0-9A-HJKMNP-TV-Z]{4}$/)
-  assert.equal(await changeDecision(run, { project: ROOT, tracker: '', id }, { status: 'resolved', resolution: 'SQLite' }, 'person', 'resolved', 's1', LATER), true)
+  assert.deepEqual(await settleDecision(run, { project: ROOT, tracker: '', id }, { status: 'resolved', resolution: 'SQLite' }, 'person', 's1', LATER), { kind: 'settled' })
   let [item] = await itemsOf(run)
   assert.equal(item?.status, 'resolved')
   assert.equal(item?.settledAt, LATER)
-  await changeDecision(run, { project: ROOT, tracker: '', id }, { status: 'open', resolution: null }, 'person', 'reopened', 's1', LATER)
+  assert.equal(await reopenDecision(run, { project: ROOT, tracker: '', id }, 's1', LATER), true)
   ;[item] = await itemsOf(run)
-  assert.equal(item?.settledAt, null)
+  assert.deepEqual(item?.kind === 'decision' ? [item.status, item.resolution, item.settledAt] : null, ['open', null, null])
 })
 
 // Claude may name a decision that does not exist; that must be reported,
 // and must leave no event behind to be told back to it.
-test('changing a missing decision reports false and records nothing', async () => {
+test('settling, reopening or promoting a missing decision records nothing', async () => {
   const run = await ready()
-  const changed = await changeDecision(run, { project: ROOT, tracker: '', id: 'D-ZZZZ' }, { status: 'dropped', resolution: null }, 'person', 'dropped', 's1', NOW)
-  assert.equal(changed, false)
+  const key = { project: ROOT, tracker: '', id: 'D-ZZZZ' }
+  assert.deepEqual(await settleDecision(run, key, { status: 'dropped', resolution: null }, 'person', 's1', NOW), { kind: 'missing' })
+  assert.equal(await reopenDecision(run, key, 's1', NOW), false)
+  assert.equal(await promoteDecision(run, key, 'ws-a1', 's1', NOW), false)
   assert.deepEqual(await takeNotes(run, 's1'), [])
+})
+
+/** How many events of `action` the ledger holds for the decision `id`. */
+const eventsOf = async (run: Runner, id: string, action: string): Promise<number> =>
+  Number(rows(await run(`SELECT COUNT(*) AS n FROM events WHERE item_id = '${id}' AND action = '${action}';`))[0]?.n)
+
+// Two agents, or an agent and the person, may settle one decision at once.
+// The first answer must stand, since work may already rest on it, and each
+// of the others must learn what it is.
+test('a decision settled by many at once keeps the first answer', async () => {
+  const run = await ready()
+  const id = await openDecision(run, decision(await link(run)), 'agent', NOW)
+  const key = { project: ROOT, tracker: '', id }
+  const answers = Array.from({ length: 12 }, (_, i) => `answer ${i}, it's "mine"`)
+  const outcomes = await Promise.all(
+    answers.map((resolution, i) => settleDecision(run, key, { status: 'resolved', resolution }, i % 2 === 0 ? 'agent' : 'person', `s${i}`, LATER)),
+  )
+  const won = outcomes.findIndex(outcome => outcome.kind === 'settled')
+  const [item] = await itemsOf(run)
+  assert.equal(item?.kind === 'decision' ? item.resolution : null, answers[won])
+  assert.equal(outcomes.filter(outcome => outcome.kind === 'settled').length, 1)
+  assert.deepEqual(
+    outcomes.filter((_, i) => i !== won),
+    Array.from({ length: 11 }, () => ({ kind: 'already', status: 'resolved', resolution: answers[won] })),
+  )
+  assert.equal(await eventsOf(run, id, 'resolved'), 1)
+})
+
+// A later attempt changes nothing, not even the settled time or a note to
+// tell; only reopening makes the decision one that can be settled again,
+// and only a settled one can be reopened.
+test('a settled decision is settled again only once reopened', async () => {
+  const run = await ready()
+  const id = await openDecision(run, decision(await link(run)), 'agent', NOW)
+  const key = { project: ROOT, tracker: '', id }
+  assert.equal(await reopenDecision(run, key, 's1', NOW), false)
+  await settleDecision(run, key, { status: 'dropped', resolution: null }, 'agent', 's1', NOW)
+  const before = await itemsOf(run)
+  assert.deepEqual(await settleDecision(run, key, { status: 'resolved', resolution: 'JSON' }, 'person', 's1', LATER), {
+    kind: 'already',
+    status: 'dropped',
+    resolution: null,
+  })
+  assert.deepEqual(await itemsOf(run), before)
+  assert.deepEqual(await takeNotes(run, 's1'), [])
+
+  assert.equal(await reopenDecision(run, key, 's1', LATER), true)
+  assert.deepEqual(await settleDecision(run, key, { status: 'resolved', resolution: 'JSON' }, 'agent', 's1', LATER), { kind: 'settled' })
+  assert.deepEqual((await takeNotes(run, 's1')).map(note => note.action), ['reopened'])
+})
+
+// The pane may promote a decision it last read as open after another
+// session settled it: the bead is recorded and the answer kept.
+test('promoting a decision leaves its standing alone', async () => {
+  const run = await ready()
+  const id = await openDecision(run, decision(await link(run)), 'agent', NOW)
+  const key = { project: ROOT, tracker: '', id }
+  await settleDecision(run, key, { status: 'resolved', resolution: 'SQLite' }, 'agent', 's2', NOW)
+  assert.equal(await promoteDecision(run, key, 'ws-a1', 's1', LATER), true)
+  const [item] = await itemsOf(run)
+  assert.deepEqual(item?.kind === 'decision' ? [item.status, item.resolution, item.settledAt, item.promotedTo] : null, ['resolved', 'SQLite', NOW, 'ws-a1'])
+  assert.deepEqual(await takeNotes(run, 's1'), [{ tracker: '', itemId: id, title: 'Which store?', action: 'promoted', detail: 'ws-a1' }])
 })
 
 // An answer sent from the pane, an option or a reply with hostile text, is
@@ -115,7 +188,7 @@ test('answers are recorded, the latest shown while open, never as notes', async 
   assert.equal(item?.status, 'open')
   assert.deepEqual(await takeNotes(run, 's1'), [])
 
-  await changeDecision(run, { project: ROOT, tracker: '', id }, { status: 'resolved', resolution: 'JSON' }, 'agent', 'resolved', 's1', LATER)
+  await settleDecision(run, { project: ROOT, tracker: '', id }, { status: 'resolved', resolution: 'JSON' }, 'agent', 's1', LATER)
   ;[item] = await itemsOf(run)
   assert.deepEqual(item?.kind === 'decision' ? item.answer : undefined, null)
   assert.equal(await logAnswer(run, { project: ROOT, tracker: '', id }, { kind: 'option', option: 'SQLite' }, 's1', LATER), false)
@@ -154,7 +227,7 @@ test('an open decision is edited in place', async () => {
   assert.deepEqual(item?.kind === 'decision' ? [item.options, item.answer?.kind] : null, [[], 'reply'])
 
   assert.equal(await editDecision(run, { project: ROOT, tracker: '', id: 'D-ZZZZ' }, { title: 'x', options: null }, 's1', LATER), 'missing')
-  await changeDecision(run, key, { status: 'resolved', resolution: 'x' }, 'agent', 'resolved', 's1', LATER)
+  await settleDecision(run, key, { status: 'resolved', resolution: 'x' }, 'agent', 's1', LATER)
   assert.equal(await editDecision(run, key, { title: 'x', options: null }, 's1', LATER), 'settled')
   assert.equal(rows(await run(`SELECT 1 FROM events WHERE item_id = '${id}' AND action = 'edited';`)).length, 2)
 })
@@ -197,7 +270,7 @@ test('notes are the person’s, per session, delivered once', async () => {
   const run = await ready()
   const session = await link(run)
   const id = await openDecision(run, decision(session), 'agent', NOW)
-  await changeDecision(run, { project: ROOT, tracker: '', id }, { status: 'resolved', resolution: 'SQLite' }, 'person', 'resolved', 's1', NOW)
+  await settleDecision(run, { project: ROOT, tracker: '', id }, { status: 'resolved', resolution: 'SQLite' }, 'person', 's1', NOW)
   await trackTicket(run, { project: ROOT, session }, ticket('ws-c3', 'Bead'), 'tracker', 's1', NOW)
   await untrack(run, { project: ROOT, tracker: 'bd', id: 'ws-c3' }, 'Bead', 's2', NOW)
   assert.deepEqual(await takeNotes(run, 's1'), [{ tracker: '', itemId: id, title: 'Which store?', action: 'resolved', detail: 'SQLite' }])
@@ -399,4 +472,39 @@ test('updating a missing ticket reports false; the person’s marking is told', 
   assert.equal(await updateTicket(run, key, { isOpen: false }, 'person', 's1', LATER), true)
   assert.equal(await run('SELECT * FROM events WHERE seq > 0 ORDER BY seq;'), logged)
   assert.deepEqual(await takeNotes(run, 's1'), [])
+})
+
+// An open pane learns of another tool's writes from the size and modified
+// time of the database and its -wal file. That holds only if every write
+// moves one of them and a read moves neither, with or without another
+// connection open, which decides what SQLite does with the -wal file. An
+// empty -wal file counts as none, since a read may make one.
+test('writes show on the ledger’s files, and reads do not', async () => {
+  const db = join(freshFolder(), 'ledger.db')
+  const run = runnerOf(db)
+  await open(run)
+  await ensureProject(run, ROOT, null, NOW)
+  const session = await link(run)
+  const look = (): string =>
+    [db, `${db}-wal`].map(path => (existsSync(path) && statSync(path).size > 0 ? `${statSync(path).size}:${statSync(path).mtimeMs}` : 'none')).join(' ')
+
+  const check = async (): Promise<void> => {
+    const before = look()
+    await load(run)
+    await open(run)
+    assert.equal(look(), before)
+    const id = await openDecision(run, decision(session), 'agent', NOW)
+    const opened = look()
+    assert.notEqual(opened, before)
+    await settleDecision(run, { project: ROOT, tracker: '', id }, { status: 'dropped', resolution: null }, 'agent', 's1', NOW)
+    assert.notEqual(look(), opened)
+  }
+  await check()
+
+  const other = spawn('sqlite3', [db], { stdio: ['pipe', 'pipe', 'ignore'] })
+  other.stdin.write('BEGIN; SELECT COUNT(*) FROM items;\n')
+  await once(other.stdout, 'data')
+  await check()
+  other.stdin.end()
+  await once(other, 'close')
 })

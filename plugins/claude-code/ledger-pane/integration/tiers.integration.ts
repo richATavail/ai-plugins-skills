@@ -10,7 +10,6 @@ import {
   archiveTopic,
   attachSession,
   carriedTopic,
-  changeDecision,
   clearTier,
   continueSession,
   ensureProject,
@@ -27,6 +26,7 @@ import {
   renameSession,
   renameTopic,
   rows,
+  settleDecision,
   takeNotes,
   trackTicket,
 } from '../hooks/store.ts'
@@ -179,7 +179,7 @@ test('clearing a session, a topic and a project', async () => {
   const keptId = await openDecision(run, decision(kept), 'agent', NOW)
   const doomed = await openDecision(run, decision(a), 'agent', NOW)
   await trackTicket(run, { project: ROOT, session: b }, ticket('ws-b1', 'B'), 'tracker', 's1', NOW)
-  await changeDecision(run, { project: ROOT, tracker: '', id: doomed }, { status: 'dropped', resolution: null }, 'person', 'dropped', 's1', NOW)
+  await settleDecision(run, { project: ROOT, tracker: '', id: doomed }, { status: 'dropped', resolution: null }, 'person', 's1', NOW)
   await takeNotes(run, 's0')
   await takeNotes(run, 's2')
 

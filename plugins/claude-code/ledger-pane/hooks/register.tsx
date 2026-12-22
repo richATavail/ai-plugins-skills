@@ -19,7 +19,7 @@
  * broken ledger must not block, alter or fail a tool call.
  */
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, PromptOrigin, Register } from 'claude-code'
+import type { EngineInterface, PromptOrigin, Register, Timer } from 'claude-code'
 
 import type {
   ClearTarget,
@@ -66,6 +66,7 @@ import {
   promotionDescription,
   namedAfter,
   rowLabel,
+  settledText,
   topicInstruction,
   toolRequest,
 } from './model'
@@ -112,6 +113,8 @@ const LOOKUP_TIMEOUT_MS = 2_000
 // How many of the person's status commands run at a time.
 const CHECKS_AT_ONCE = 4
 const DAY_MS = 86_400_000
+/** How long an open pane goes between two looks for what other sessions and tools wrote. */
+const LOOK_MS = 2_000
 // A Button draws two brackets and their padding around its label.
 const BUTTON_CHROME = 6
 // The topic pickers number their choices with the digit hotkeys.
@@ -131,6 +134,7 @@ const sessionsAtom = atom({ plugin: 'ledger-pane', key: 'sessions' } as const, [
 const projectAtom = atom({ plugin: 'ledger-pane', key: 'project' } as const, null)
 const currentAtom = atom({ plugin: 'ledger-pane', key: 'current' } as const, null)
 const errorAtom = atom({ plugin: 'ledger-pane', key: 'error' } as const, null)
+const readErrorAtom = atom({ plugin: 'ledger-pane', key: 'readError' } as const, null)
 const trackerFailureAtom = atom({ plugin: 'ledger-pane', key: 'trackerFailure' } as const, null)
 const liveTrackersAtom = atom({ plugin: 'ledger-pane', key: 'liveTrackers' } as const, [])
 const settingsProblemsAtom = atom({ plugin: 'ledger-pane', key: 'settingsProblems' } as const, [])
@@ -197,10 +201,20 @@ const beadRefreshes = new Map<string, Promise<string | null>>()
 const configuredRefreshes = new Map<string, Promise<void>>()
 // Reads of the ledger are numbered as they begin, and the one begun last is
 // kept: one that ends after it may lack what was written between the two.
-// `applying` puts them in the state one at a time.
+// `applying` puts them in the state one at a time. `files` is what the
+// database's files were like just before that read (`ledgerFiles`), null when
+// that could not be told, and `shownFiles` that of the read now in the state.
 let readsBegun = 0
-let newestRead: { turn: number; ledger: Ledger } = { turn: 0, ledger: { items: [], topics: [], sessions: [] } }
+let newestRead: { turn: number; ledger: Ledger; files: string | null } = {
+  turn: 0,
+  ledger: { items: [], topics: [], sessions: [] },
+  files: null,
+}
+let shownFiles: string | null = null
 let applying: Promise<unknown> = Promise.resolve()
+// The open pane's looks for what others wrote, and whether one is under way.
+let looks: Timer | null = null
+let isLooking = false
 // Each project's issue prefix, or null where the tracker gave none.
 const prefixes = new Map<string, string | null>()
 
@@ -279,13 +293,28 @@ async function ledgerOf($: EngineInterface): Promise<Ledger> {
  * writes, so the caller would otherwise go on with an older ledger. A tier
  * shown that no longer exists (cleared, merged, pruned) sends the pane home.
  */
-async function applyRead($: EngineInterface, turn: number, found: Ledger): Promise<void> {
-  if (turn > newestRead.turn) newestRead = { turn, ledger: found }
-  const { ledger } = newestRead
+async function applyRead($: EngineInterface, turn: number, found: Ledger, files: string | null): Promise<void> {
+  if (turn > newestRead.turn) newestRead = { turn, ledger: found, files }
+  const { ledger, files: readFiles } = newestRead
   await update($, itemsAtom, () => ledger.items.map(plainItem))
   await update($, topicsAtom, () => ledger.topics)
   await update($, sessionsAtom, () => ledger.sessions)
   await update($, pathAtom, path => (path !== null && !isLive(ledger, path) ? null : path))
+  shownFiles = readFiles
+}
+
+/**
+ * The size and modified time of the database at `path` and of its `-wal`
+ * file, one of which every write changes and no read does. A read may make
+ * an empty `-wal` file and some builds of SQLite remove it afterwards, so an
+ * empty one counts as none; rejects when the database itself cannot be
+ * looked at.
+ */
+async function ledgerFiles($: EngineInterface, path: string): Promise<string> {
+  const database = await $.fs.stat(path)
+  const wal = await $.fs.stat(`${path}-wal`).catch(() => null)
+
+  return [database, wal].map(file => (file === null || file.size === 0 ? 'none' : `${file.size}:${file.mtimeMs}`)).join(' ')
 }
 
 /**
@@ -293,21 +322,29 @@ async function applyRead($: EngineInterface, turn: number, found: Ledger): Promi
  * the pane draws from, which on return is as new as this read or newer.
  * False when the database could not be read, which leaves the state as last
  * read: good enough to draw, with the error beside it, but not to answer
- * Claude from.
+ * Claude from. The next read that succeeds takes that error away.
  */
 async function reload($: EngineInterface): Promise<boolean> {
   if (dbPath === null) return false
   readsBegun += 1
   const turn = readsBegun
+  // Before the read, so that a write during it is still seen as a change.
+  const files = await ledgerFiles($, dbPath).catch(() => null)
   try {
     const ledger = await store.load(runner($))
     // After the one before, whether or not that one could be written.
-    const applied = applying.then(() => applyRead($, turn, ledger))
+    const applied = applying.then(() => applyRead($, turn, ledger, files))
     applying = applied.catch(() => undefined)
     await applied
+    await update($, readErrorAtom, () => null)
     return true
   } catch (error) {
-    await fail($, 'reading the ledger', error)
+    const message = `reading the ledger: ${error instanceof Error ? error.message : String(error)}`
+    $.ui.log(`ledger-pane: ${message}`, { to: 'debug' })
+    await update($, readErrorAtom, () => message)
+    // Set last, since a read that ended meanwhile sets it too: whatever this
+    // one was for, the open pane's next look reads again.
+    shownFiles = null
     return false
   }
 }
@@ -469,6 +506,7 @@ async function start($: EngineInterface, retentionDays: number): Promise<void> {
     })
     await store.prune(run, new Date(Date.now() - retentionDays * DAY_MS).toISOString(), null)
     await update($, errorAtom, () => null)
+    await update($, readErrorAtom, () => null)
   } catch (error) {
     dbPath = null
     await fail($, 'opening the ledger', error)
@@ -893,20 +931,24 @@ async function serveTool(
       }
       case 'resolve':
       case 'drop': {
-        const change =
+        const settlement: store.Settlement =
           request.action === 'resolve'
-            ? ({ status: 'resolved', resolution: request.resolution } as const)
-            : ({ status: 'dropped', resolution: request.reason } as const)
-        const action = request.action === 'resolve' ? 'resolved' : 'dropped'
+            ? { status: 'resolved', resolution: request.resolution }
+            : { status: 'dropped', resolution: request.reason }
         const project = await projectOf($, request.project, current.project)
         if ('refusal' in project) return { deny: project.refusal }
         const key = { project: project.root, tracker: '', id: request.id }
-        const changed = await store.changeDecision(run, key, change, 'agent', action, sessionId, now())
+        const outcome = await store.settleDecision(run, key, settlement, 'agent', sessionId, now())
         await reload($)
         const where = project.root === current.project ? 'this project' : projectName(project.root)
-        return changed
-          ? { result: `${action === 'resolved' ? 'Resolved' : 'Dropped'} ${request.id}.` }
-          : { deny: `No decision ${request.id} in ${where}.` }
+        switch (outcome.kind) {
+          case 'settled':
+            return { result: `${settlement.status === 'resolved' ? 'Resolved' : 'Dropped'} ${request.id}.` }
+          case 'already':
+            return { deny: `${plainText(settledText(request.id, outcome))} Only the person can reopen it, with o in the pane.` }
+          case 'missing':
+            return { deny: `No decision ${request.id} in ${where}.` }
+        }
       }
     }
   } catch (error) {
@@ -917,7 +959,7 @@ async function serveTool(
 
 /** Whether the ledger, as it stands in the database, tracks the ticket; throws when it cannot be read. */
 async function isTracked($: EngineInterface, key: ItemKey): Promise<boolean> {
-  if (!(await reload($))) throw new store.LedgerDbError((await read($, errorAtom)) ?? 'the database did not answer')
+  if (!(await reload($))) throw new store.LedgerDbError((await read($, readErrorAtom)) ?? 'the database did not answer')
 
   return (await read($, itemsAtom)).some(item => isSameItem(item, key))
 }
@@ -1033,7 +1075,7 @@ async function serveQuery(
   }
   const query = queryRequest(input)
   if ('refusal' in query) return { deny: query.refusal }
-  const unread = async () => ({ deny: `The ledger could not be read: ${(await read($, errorAtom)) ?? 'the database did not answer'}.` })
+  const unread = async () => ({ deny: `The ledger could not be read: ${(await read($, readErrorAtom)) ?? 'the database did not answer'}.` })
   if (!(await reload($))) return unread()
   const ledger = await ledgerOf($)
   let answer = 'id' in query ? lookupAnswer(ledger, current, query.id, liveTrackers) : queryAnswer(ledger, current, query, null, liveTrackers)
@@ -1296,17 +1338,18 @@ async function selectedItem($: EngineInterface): Promise<Item | undefined> {
   return (await read($, itemsAtom)).find(item => isSameItem(item, selected))
 }
 
-/** Changes the selected decision's standing on the person's behalf, to be told to Claude. */
-async function changeSelected(
-  $: EngineInterface,
-  item: DecisionItem,
-  change: store.DecisionChange,
-  action: store.Action,
-): Promise<void> {
+/**
+ * Settles a decision on the person's behalf, to be told to Claude. The pane
+ * may show as open one settled since it was read: that one is left as it is,
+ * and a toast says how it was settled.
+ */
+async function settle($: EngineInterface, item: DecisionItem, settlement: store.Settlement): Promise<void> {
   try {
-    await store.changeDecision(runner($), item, change, 'person', action, sessionId, now())
+    const outcome = await store.settleDecision(runner($), item, settlement, 'person', sessionId, now())
+    if (outcome.kind === 'already') $.ui.toast(plainReason(settledText(item.id, outcome)))
+    if (outcome.kind === 'missing') $.ui.toast(`${item.id} is no longer in the ledger.`)
   } catch (error) {
-    await fail($, 'changing a decision', error)
+    await fail($, 'settling a decision', error)
   }
   await reload($)
 }
@@ -1346,7 +1389,7 @@ async function submitResolution($: EngineInterface, key: ItemKey, text: string):
   await update($, resolvingAtom, () => null)
   const item = (await read($, itemsAtom)).find(one => isSameItem(one, key))
   if (item?.kind !== 'decision') return
-  await changeSelected($, item, { status: 'resolved', resolution: text.trim() === '' ? null : text.trim() }, 'resolved')
+  await settle($, item, { status: 'resolved', resolution: text.trim() === '' ? null : text.trim() })
 }
 
 /** d: drops the selected open decision, or stops tracking the selected ticket. */
@@ -1358,7 +1401,7 @@ async function dropSelected($: EngineInterface): Promise<void> {
       $.ui.toast('Only an open decision can be dropped; o reopens this one.')
       return
     }
-    await changeSelected($, item, { status: 'dropped', resolution: null }, 'dropped')
+    await settle($, item, { status: 'dropped', resolution: null })
     return
   }
   try {
@@ -1377,7 +1420,13 @@ async function reopenSelected($: EngineInterface): Promise<void> {
     $.ui.toast('Select a resolved or dropped decision to reopen.')
     return
   }
-  await changeSelected($, item, { status: 'open', resolution: null }, 'reopened')
+  try {
+    const isReopened = await store.reopenDecision(runner($), item, sessionId, now())
+    if (!isReopened) $.ui.toast(`${item.id} is open already, or no longer in the ledger.`)
+  } catch (error) {
+    await fail($, 'reopening a decision', error)
+  }
+  await reload($)
 }
 
 /** p: asks to promote the selected decision to a bead. */
@@ -1413,8 +1462,8 @@ async function promote($: EngineInterface, key: ItemKey): Promise<void> {
     const run = runner($)
     const where = { project: item.project, session: item.ledgerSession }
     await trackBead(run, where, { id, title: item.title, status: 'open' })
-    await store.changeDecision(run, item, { status: item.status, resolution: item.resolution, promotedTo: id }, 'person', 'promoted', sessionId, now())
-    $.ui.toast(`Promoted ${item.id} to ${id}.`)
+    const isPromoted = await store.promoteDecision(run, item, id, sessionId, now())
+    $.ui.toast(isPromoted ? `Promoted ${item.id} to ${id}.` : `Created ${id}, but ${item.id} is no longer in the ledger.`)
   } catch (error) {
     await fail($, 'recording a promotion', error)
   }
@@ -1721,6 +1770,35 @@ async function isPaneOpen($: EngineInterface): Promise<boolean> {
   return (await $.ui.panes()).some(pane => pane.id === PANE)
 }
 
+/**
+ * One look for what other sessions and tools wrote: reads the ledger again
+ * when its files are not as they were before the read shown. `timer` is the
+ * one it was made by, which the look that finds the pane closed ends; the
+ * pane may have been opened again since, with a timer of its own.
+ */
+async function look($: EngineInterface, timer: Timer): Promise<void> {
+  if (isLooking) return
+  isLooking = true
+  try {
+    if (!(await isPaneOpen($))) {
+      timer.cancel()
+      return
+    }
+    if (dbPath !== null && (await ledgerFiles($, dbPath)) !== shownFiles) await reload($)
+  } catch (error) {
+    $.ui.log(`ledger-pane: looking for changes to the ledger: ${String(error)}`, { to: 'debug' })
+  } finally {
+    isLooking = false
+  }
+}
+
+/** Begins the open pane's looks for what others write, in place of any already going. */
+function keepLooking($: EngineInterface): void {
+  looks?.cancel()
+  const timer = $.clock.every(LOOK_MS, () => void look($, timer))
+  looks = timer
+}
+
 /** Gives an open pane the background now chosen: opening an open pane again only changes how it is drawn. */
 async function repaintPane($: EngineInterface): Promise<void> {
   if (await isPaneOpen($)) await $.ui.open({ id: PANE, title: 'Ledger', ...background() })
@@ -1750,6 +1828,7 @@ async function togglePane($: EngineInterface): Promise<string> {
   }
   await reload($)
   await $.ui.open({ id: PANE, title: 'Ledger', focus: true, ...background() })
+  keepLooking($)
   // Left to run: trackers take seconds, and the open pane shows each answer
   // as it arrives. It rejects only once the plugin is unloaded, with nowhere
   // left to say so.
@@ -1799,6 +1878,7 @@ export const register: Register = (on, options) => {
     await start($, retentionDays)
     // A change to the options loads the plugin again under an open pane.
     await repaintPane($)
+    if (await isPaneOpen($)) keepLooking($)
 
     return next(e)
   })
@@ -1898,6 +1978,7 @@ export const register: Register = (on, options) => {
     const ledger: Ledger = { items: await read($, itemsAtom), topics: await read($, topicsAtom), sessions: await read($, sessionsAtom) }
     const current = await read($, currentAtom)
     const error = await read($, errorAtom)
+    const readError = await read($, readErrorAtom)
     const trackerFailure = await read($, trackerFailureAtom)
     const settingsProblems = await read($, settingsProblemsAtom)
     const upgradeNotice = await read($, upgradeNoticeAtom)
@@ -2301,6 +2382,7 @@ export const register: Register = (on, options) => {
       <Box flexDirection="column">
         {header}
         {error !== null && <Text color="red">Ledger error: {error}</Text>}
+        {readError !== null && <Text color="red">Ledger error: {readError}</Text>}
         {upgradeNotice !== null && <Text color="yellow">{upgradeNotice}</Text>}
         {trackerFailure !== null && (
           <Text color="yellow">

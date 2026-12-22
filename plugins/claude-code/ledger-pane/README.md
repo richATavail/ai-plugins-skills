@@ -44,6 +44,12 @@ load this version.
   The old wording is kept in the ledger's history, and the decision's
   detail reads `Edited, Dec 14`. A settled decision cannot be edited.
 
+A decision is settled once. When two sessions, or Claude and you, settle the
+same one, the first answer is kept and the later attempt is told what it is.
+Only you can reopen a decision, with `o` in the pane, so Claude can't change an
+answer it has already recorded. A session still running a version before 2.2.0
+doesn't follow this rule until you run `/reload-plugins` in it or restart it.
+
 ## Adding tickets
 
 **Beads are added for you.** The plugin sees the `bd` commands a session runs
@@ -370,7 +376,8 @@ the rest of it is right.
 ## Where it keeps things
 
 One SQLite database, `~/.claude/ledger-pane/ledger.db`, shared by every session
-on the machine, so parallel sessions see each other's items. It needs the
+on the machine, so parallel sessions see each other's items. An open pane shows
+what another session changes within a few seconds. It needs the
 `sqlite3` command-line shell (macOS ships it). Query it directly:
 
 ```bash

@@ -32,17 +32,24 @@ const PANE = {
 } as const
 
 /** Whether the ledger's pane is up, and the background each open asked for: undefined for opaque. */
-type PaneSurface = { isUp: boolean; painted: (string | undefined)[] }
+type PaneSurface = {
+  isUp: boolean
+  painted: (string | undefined)[]
+  // How many times the plugin asked whether it is up.
+  asked?: number
+  // Waited on before that is answered, with what held when it was asked.
+  answering?: () => Promise<void>
+}
 
 /** One command the hooks ran, and where. */
 type Ran = { argv: readonly string[]; cwd: string | undefined }
 
 /**
  * What the stood-in tools were asked: each SQL script, each `bd` and `trk`
- * argv, each file read, each file deleted, and each folder searched for
- * transcripts.
+ * argv, each file read, each file deleted, each folder searched for
+ * transcripts, and how many times the database's own file was looked at.
  */
-type Calls = { sql: string[]; bd: Ran[]; trk: Ran[]; read: string[]; deleted: string[]; searched: string[] }
+type Calls = { sql: string[]; bd: Ran[]; trk: Ran[]; read: string[]; deleted: string[]; searched: string[]; looked: number }
 
 /**
  * The person's machine as tracker commands see it: the files on it, by path,
@@ -60,6 +67,10 @@ type Machine = {
   forkedFrom?: string | (() => Promise<string>)
   // The session's ID, when it changes under the plugin.
   id?: () => string
+  // The size and modified time of the ledger's files by name, `ledger.db` or
+  // `ledger.db-wal`; null for one not there. Without this, a database that
+  // never changes.
+  stat?: (name: string) => { size: number; mtimeMs: number } | null
   // Environment variables besides HOME.
   env?: Readonly<Record<string, string>>
   trk?: (argv: readonly string[]) => Promise<{ exitCode?: number; stdout?: string; stderr?: string; isStdoutTruncated?: boolean } | { deny: string }>
@@ -81,7 +92,7 @@ function world(
   pane: PaneSurface = { isUp: false, painted: [] },
   machine: Machine = { files: {} },
 ): Calls {
-  const calls: Calls = { sql: [], bd: [], trk: [], read: [], deleted: [], searched: [] }
+  const calls: Calls = { sql: [], bd: [], trk: [], read: [], deleted: [], searched: [], looked: 0 }
   // The files there are now: copies of the ledger come, are renamed and go.
   const files = new Set(Object.keys(machine.files))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
@@ -95,9 +106,12 @@ function world(
     return { value: root.startsWith('/work/') ? { root, remote: null, internal: false, name: null } : null }
   })
   on('session.root', () => ({ value: rootOf() }))
-  on('ui.panes', () => ({
-    value: pane.isUp ? [{ id: 'ledger', title: 'Ledger', isShown: true, isFocused: false, isPlaced: true }] : [],
-  }))
+  on('ui.panes', async () => {
+    pane.asked = (pane.asked ?? 0) + 1
+    const value = pane.isUp ? [{ id: 'ledger', title: 'Ledger', isShown: true, isFocused: false, isPlaced: true }] : []
+    await pane.answering?.()
+    return { value }
+  })
   on('ui.open', (_$, e) => {
     pane.isUp = true
     pane.painted.push(e.backgroundColor)
@@ -110,6 +124,12 @@ function world(
   on('command.register', () => ({ value: { command: 'ledger' } }))
   on('tool.register', () => ({ value: { tool: TOOL } }))
   on('fs.exists', (_$, e) => ({ value: e.path in machine.files }))
+  on('fs.stat', (_$, e) => {
+    const name = e.path.slice(e.path.lastIndexOf('/') + 1)
+    if (name === 'ledger.db') calls.looked += 1
+    const found = machine.stat === undefined ? { size: 4096, mtimeMs: 1 } : machine.stat(name)
+    return found === null ? { deny: `ENOENT: ${e.path}` } : { value: { kind: 'file', isLink: false, ...found } }
+  })
   on('fs.read', (_$, e) => {
     calls.read.push(e.path)
     const text = machine.files[e.path] ?? null
@@ -697,7 +717,7 @@ describe('the tool across projects', () => {
           sessionRow('/elsewhere/twin', 'S-0004'),
         ].join(',')}]`
       : sql.includes('UPDATE items SET')
-        ? '[{"id":"D-AAAA"}]'
+        ? '[{"settled":1,"status":"resolved","resolution":"b"}]'
         : ''
 
   // A decision answered from another project's tier is settled there: the
@@ -710,6 +730,19 @@ describe('the tool across projects', () => {
     expect(resolved.result).toBe('Resolved D-AAAA.')
     const update = calls.sql.find(sql => sql.includes('UPDATE items SET'))
     expect(update).toContain('"project":"/work/other"')
+  })
+
+  // Another session settled it first: Claude must learn the answer that
+  // stands rather than believe its own was taken, in either project.
+  test('a decision settled already is refused with how it was settled', async ($, on) => {
+    world(on, sql =>
+      sql.includes('UPDATE items SET') ? '[{"settled":0,"status":"resolved","resolution":"SQLite"}]' : projects(sql),
+    )
+    await start($)
+
+    const refusal = 'D-AAAA is already resolved: SQLite. Only the person can reopen it, with o in the pane.'
+    expect((await callLedger($, { action: 'resolve', id: 'D-AAAA', resolution: 'JSON' })).deny).toBe(refusal)
+    expect((await callLedger($, { action: 'drop', id: 'D-AAAA', project: 'other' })).deny).toBe(refusal)
   })
 
   // Settling in the wrong one of two same-named projects would close the
@@ -1464,6 +1497,404 @@ describe('the pane', () => {
     await ui.press({ key: 'confirm-clear-item' })
     expect(calls.sql.some(sql => sql.includes('DELETE FROM items') && sql.includes('"id":"ws-c1"'))).toBe(true)
     expect(calls.bd.length).toBe(before)
+    await ui.unmount()
+  })
+})
+
+describe('an open pane and what others write', () => {
+  /** How long the pane goes between two looks at the ledger's files. */
+  const LOOK_MS = 2_000
+
+  /** A ticket's row as `load` reads it, titled `title`. */
+  const titled = (title: string): string => `[${JSON.stringify(ticketRow('jira', 'PROJ-1', { title }))}]`
+
+  /**
+   * A ledger another session writes to: `write` gives its one ticket a new
+   * title and moves the time on the file named, as SQLite does.
+   */
+  const shared = () => {
+    const times: Record<string, number> = { 'ledger.db': 1, 'ledger.db-wal': 1 }
+    let title = 'Before'
+    return {
+      sqlite: (sql: string): string => (isItemsLoad(sql) ? titled(title) : unasked(sql)),
+      stat: (name: string) => ({ size: 4096, mtimeMs: times[name] ?? 0 }),
+      write: (to: string, name = 'ledger.db') => {
+        title = to
+        times[name] = (times[name] ?? 0) + 1
+      },
+    }
+  }
+
+  /** How many times the ledger was read whole. */
+  const loads = (calls: Calls): number => calls.sql.filter(isItemsLoad).length
+
+  /** The one ticket's row in the pane. */
+  const TICKET = JSON.stringify({ row: 'item', project: ROOT, tracker: 'jira', id: 'PROJ-1' })
+
+  /** Runs /ledger, which opens the pane or closes it, without mounting a drawing. */
+  const toggle = ($: Engine) =>
+    $.command.run({
+      command: 'ledger',
+      args: '',
+      origin: { kind: 'composer' },
+      presentation: { isFullscreen: false, columns: 80 },
+    } as Parameters<Engine['command']['run']>[0])
+
+  // An idle session's turn never ends, so without a look of its own its pane
+  // would go on showing what another session has changed. SQLite may write to
+  // either file.
+  for (const name of ['ledger.db', 'ledger.db-wal']) {
+    test(`shows another session’s change to ${name}`, async ($, on) => {
+      const clock = mock.clock(on)
+      const ledger = shared()
+      world(on, ledger.sqlite, undefined, undefined, { isUp: false, painted: [] }, { files: {}, stat: ledger.stat })
+      await start($)
+      const ui = await openPane($)
+      ledger.write('After', name)
+      await clock.advance(LOOK_MS)
+      expect((await ui.find({ key: TICKET }))?.text).toMatch(/After/)
+      await ui.unmount()
+    })
+  }
+
+  // The looks go on for as long as the pane is open, so one that finds
+  // nothing must not start a process.
+  test('runs nothing while nothing has changed', async ($, on) => {
+    const clock = mock.clock(on)
+    const ledger = shared()
+    const calls = world(on, ledger.sqlite, undefined, undefined, { isUp: false, painted: [] }, { files: {}, stat: ledger.stat })
+    await start($)
+    await toggle($)
+    await clock.settle()
+    const [ran, looked] = [calls.sql.length, calls.looked]
+    await clock.advance(10 * LOOK_MS)
+    expect(calls.sql.length).toBe(ran)
+    expect(calls.looked).toBe(looked + 10)
+  })
+
+  // A closed pane has nothing to show, and closing it must end the looks
+  // rather than leave one more running each time it is opened.
+  test('looks only while the pane is open, once per interval however often it was opened', async ($, on) => {
+    const clock = mock.clock(on)
+    const pane: PaneSurface = { isUp: false, painted: [] }
+    const ledger = shared()
+    const calls = world(on, ledger.sqlite, undefined, undefined, pane, { files: {}, stat: ledger.stat })
+    await start($)
+    await clock.advance(3 * LOOK_MS)
+    const atStart = calls.looked
+    await clock.advance(3 * LOOK_MS)
+    expect(calls.looked).toBe(atStart)
+
+    await toggle($)
+    pane.isUp = false
+    await toggle($)
+    await clock.settle()
+    const reopened = calls.looked
+    await clock.advance(3 * LOOK_MS)
+    expect(calls.looked).toBe(reopened + 3)
+
+    pane.isUp = false
+    await clock.advance(LOOK_MS)
+    const closed = pane.asked
+    await clock.advance(5 * LOOK_MS)
+    expect(pane.asked).toBe(closed)
+  })
+
+  // A look that found the pane closed may end after it was opened again; it
+  // must end its own timer and not the one the open pane now goes by.
+  test('a late look does not end the looks of a pane opened since', async ($, on) => {
+    const clock = mock.clock(on)
+    const pane: PaneSurface = { isUp: false, painted: [] }
+    const ledger = shared()
+    const calls = world(on, ledger.sqlite, undefined, undefined, pane, { files: {}, stat: ledger.stat })
+    await start($)
+    await toggle($)
+    await clock.settle()
+
+    let release = (): void => undefined
+    pane.isUp = false
+    pane.answering = () => new Promise(resolve => (release = resolve))
+    await clock.advance(LOOK_MS)
+    delete pane.answering
+    await toggle($)
+    release()
+    await clock.settle()
+    const reopened = calls.looked
+    await clock.advance(2 * LOOK_MS)
+    expect(calls.looked).toBe(reopened + 2)
+  })
+
+  // A read that failed says so, since the pane may be out of date; once one
+  // succeeds it is not, and an error left there would say it still was. The
+  // error of a failed write stays, as no read makes up for it, even when the
+  // read after it fails too.
+  test('a failed read is shown until one succeeds, a failed write after it', async ($, on) => {
+    const clock = mock.clock(on)
+    const ledger = shared()
+    let failing: 'read' | 'write' | 'both' | null = null
+    const sqlite = (sql: string): string | null => {
+      if ((failing === 'read' || failing === 'both') && isItemsLoad(sql)) return null
+      if (failing === 'both' && sql.includes('DELETE FROM items')) return null
+      if (failing === 'write' && sql.includes('INSERT INTO items')) return null
+      return ledger.sqlite(sql)
+    }
+    world(on, sqlite, undefined, undefined, { isUp: false, painted: [] }, { files: {}, stat: ledger.stat })
+    await start($)
+    const ui = await openPane($)
+    const error = async () => (await ui.find({ type: 'Text', text: /Ledger error/ }))?.text
+
+    failing = 'read'
+    ledger.write('After')
+    await clock.advance(LOOK_MS)
+    expect(await error()).toMatch(/reading the ledger/)
+    failing = null
+    await clock.advance(LOOK_MS)
+    expect(await error()).toBeUndefined()
+    expect((await ui.find({ key: TICKET }))?.text).toMatch(/After/)
+
+    // Nothing was written since, so only the failure calls for another read.
+    failing = 'read'
+    await callQuery($, {})
+    expect(await error()).toMatch(/reading the ledger/)
+    failing = null
+    await clock.advance(LOOK_MS)
+    expect(await error()).toBeUndefined()
+
+    failing = 'both'
+    await ui.press({ key: TICKET })
+    await ui.press({ key: 'untrack' })
+    failing = null
+    await clock.advance(LOOK_MS)
+    expect(await error()).toMatch(/untracking a ticket/)
+
+    failing = 'write'
+    await callLedger($, { action: 'open', title: 'Which?' })
+    failing = null
+    ledger.write('Later')
+    await clock.advance(LOOK_MS)
+    expect((await ui.find({ key: TICKET }))?.text).toMatch(/Later/)
+    expect(await error()).toMatch(/recording a decision/)
+    await ui.unmount()
+  })
+
+  // Reloading the plugin starts it anew under a pane that stays open, which
+  // must go on being kept up to date.
+  test('a plugin loaded again under an open pane looks too', async ($, on) => {
+    const clock = mock.clock(on)
+    const ledger = shared()
+    const calls = world(on, ledger.sqlite, undefined, undefined, { isUp: true, painted: [] }, { files: {}, stat: ledger.stat })
+    await start($)
+    const before = loads(calls)
+    ledger.write('After')
+    await clock.advance(LOOK_MS)
+    expect(loads(calls)).toBe(before + 1)
+  })
+
+  // What is written while the ledger is being read may be missing from what
+  // was read, so the next look must read it again.
+  test('a change during a read is read by the next look', async ($, on) => {
+    const clock = mock.clock(on)
+    const ledger = shared()
+    let duringLoad = (): void => undefined
+    const sqlite = (sql: string): string => {
+      const answer = ledger.sqlite(sql)
+      if (isItemsLoad(sql)) duringLoad()
+      return answer
+    }
+    world(on, sqlite, undefined, undefined, { isUp: false, painted: [] }, { files: {}, stat: ledger.stat })
+    await start($)
+    const ui = await openPane($)
+    duringLoad = () => {
+      duringLoad = () => undefined
+      ledger.write('Last')
+    }
+    ledger.write('First')
+    await clock.advance(LOOK_MS)
+    expect((await ui.find({ key: TICKET }))?.text).toMatch(/First/)
+    await clock.advance(LOOK_MS)
+    expect((await ui.find({ key: TICKET }))?.text).toMatch(/Last/)
+    await ui.unmount()
+  })
+
+  // Some builds of SQLite make an empty -wal file for a read and remove it
+  // afterwards: its absence is no failure, and an empty one no change.
+  test('a missing -wal file is neither an error nor a change', async ($, on) => {
+    const clock = mock.clock(on)
+    const ledger = shared()
+    let isWalThere = false
+    const stat = (name: string) => (name === 'ledger.db' ? ledger.stat(name) : isWalThere ? { size: 0, mtimeMs: 9 } : null)
+    const calls = world(on, ledger.sqlite, undefined, undefined, { isUp: false, painted: [] }, { files: {}, stat })
+    await start($)
+    const ui = await openPane($)
+    await clock.settle()
+    const before = loads(calls)
+    await clock.advance(3 * LOOK_MS)
+    isWalThere = true
+    await clock.advance(LOOK_MS)
+    expect(loads(calls)).toBe(before)
+    expect(await ui.find({ type: 'Text', text: /Ledger error/ })).toBeUndefined()
+    ledger.write('After')
+    await clock.advance(LOOK_MS)
+    expect((await ui.find({ key: TICKET }))?.text).toMatch(/After/)
+    await ui.unmount()
+  })
+
+  // The look is a convenience: when it fails, the pane goes on as it was,
+  // says nothing, and starts no read, and the next look may succeed.
+  test('a look that fails does no harm, and the next goes on', async ($, on) => {
+    const clock = mock.clock(on)
+    const ledger = shared()
+    let isReadable = true
+    const stat = (name: string) => (isReadable ? ledger.stat(name) : null)
+    const calls = world(on, ledger.sqlite, undefined, undefined, { isUp: false, painted: [] }, { files: {}, stat })
+    await start($)
+    const ui = await openPane($)
+    await clock.settle()
+    const before = loads(calls)
+    isReadable = false
+    ledger.write('After')
+    await clock.advance(2 * LOOK_MS)
+    expect(loads(calls)).toBe(before)
+    expect(await ui.find({ type: 'Text', text: /Ledger error/ })).toBeUndefined()
+    isReadable = true
+    await clock.advance(LOOK_MS)
+    expect((await ui.find({ key: TICKET }))?.text).toMatch(/After/)
+    await ui.unmount()
+  })
+
+  // A slow read must not have more started behind it at each interval.
+  test('a look waits for the one before', async ($, on) => {
+    const clock = mock.clock(on)
+    const ledger = shared()
+    let release = (): void => undefined
+    let isHeld = false
+    const sqlite = async (sql: string): Promise<string> => {
+      if (isHeld && isItemsLoad(sql)) await new Promise<void>(resolve => (release = resolve))
+      return ledger.sqlite(sql)
+    }
+    const calls = world(on, sqlite, undefined, undefined, { isUp: false, painted: [] }, { files: {}, stat: ledger.stat })
+    await start($)
+    await toggle($)
+    await clock.settle()
+    const before = loads(calls)
+    isHeld = true
+    ledger.write('After')
+    await clock.advance(4 * LOOK_MS)
+    expect(loads(calls)).toBe(before + 1)
+    isHeld = false
+    release()
+    await clock.settle()
+    await clock.advance(LOOK_MS)
+    expect(loads(calls)).toBe(before + 1)
+  })
+})
+
+describe('settling a decision from an out-of-date pane', () => {
+  const ITEM = JSON.stringify({ row: 'item', project: ROOT, tracker: '', id: 'D-A9Z6' })
+  /** The decision's row as `load` reads it, resolved with SQLite unless it is open. */
+  const row = (isOpen: boolean): string =>
+    '{"project":"/work/repo","id":"D-A9Z6","ledger_session":"S-0001","kind":"decision","tracker":"","title":"Which store?",' +
+    `"status":"${isOpen ? 'open' : 'resolved'}","options":"[]","resolution":${isOpen ? 'null' : '"SQLite"'},"source":"tool",` +
+    '"promoted_to":null,"session_id":"s1","created_at":"2026-12-05T12:00:00.000Z","updated_at":"2026-12-05T12:00:00.000Z",' +
+    `"settled_at":${isOpen ? 'null' : '"2026-12-05T13:00:00.000Z"'},"answer":null}`
+
+  /**
+   * A ledger whose decision reads as open until something is written about
+   * it, by when another session has settled it; `write` answers the write.
+   */
+  const settledMeanwhile = (write: string) => {
+    let isOpen = true
+    return (sql: string): string => {
+      if (sql.includes('UPDATE items SET')) {
+        isOpen = false
+        return write
+      }
+      return isItemsLoad(sql) ? `[${row(isOpen)}]` : unasked(sql)
+    }
+  }
+
+  /** Gathers the toasts the plugin shows. */
+  const toastsOf = (on: On): string[] => {
+    const shown: string[] = []
+    on('ui.toast', (_$, e) => {
+      shown.push(e.text)
+      return { value: undefined }
+    })
+    return shown
+  }
+
+  // The person acts on a row another session settled since it was read: the
+  // key must not replace that answer, and must say what it is.
+  test('d leaves it as it was settled, and says how', async ($, on) => {
+    const toasts = toastsOf(on)
+    const calls = world(on, settledMeanwhile('[{"settled":0,"status":"resolved","resolution":"SQLite"}]'))
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: 'drop' })
+    expect(toasts).toEqual(['D-A9Z6 is already resolved: SQLite.'])
+    expect(await ui.find({ key: 'drop' })).toBeUndefined()
+    // Claude is told only of what the person did, so it must be theirs.
+    expect(calls.sql.find(sql => sql.includes('UPDATE items SET'))).toContain('"actor":"person"')
+    await ui.unmount()
+  })
+
+  // The same for r, whose prompt stays open while the person decides what to
+  // write.
+  test('r leaves it as it was settled, and says how', async ($, on) => {
+    const toasts = toastsOf(on)
+    world(on, settledMeanwhile('[{"settled":0,"status":"resolved","resolution":"SQLite"}]'))
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: 'resolve' })
+    await $.ui.input({ plugin: 'ledger-pane', key: 'resolution', text: 'JSON' })
+    expect(toasts).toEqual(['D-A9Z6 is already resolved: SQLite.'])
+    expect(await ui.find({ key: 'resolution' })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  // Reopening what another session has reopened already changes nothing, and
+  // the key must not seem to have failed unseen.
+  test('o on a decision open already says so', async ($, on) => {
+    const toasts = toastsOf(on)
+    world(on, sql => (isItemsLoad(sql) ? `[${row(false)}]` : unasked(sql)))
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: 'show done' })
+    await ui.press({ key: ITEM })
+    await ui.press({ key: 'reopen' })
+    expect(toasts).toEqual(['D-A9Z6 is open already, or no longer in the ledger.'])
+    await ui.unmount()
+  })
+
+  // The same for a decision cleared from the ledger meanwhile.
+  test('a decision gone from the ledger is said to be', async ($, on) => {
+    const toasts = toastsOf(on)
+    world(on, settledMeanwhile(''))
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: 'drop' })
+    expect(toasts).toEqual(['D-A9Z6 is no longer in the ledger.'])
+    await ui.unmount()
+  })
+
+  // Promotion must write only the bead: the standing the pane last read may
+  // be out of date, and writing it back would reopen the decision.
+  test('p writes the bead and no standing', async ($, on) => {
+    toastsOf(on)
+    const calls = world(on, settledMeanwhile('[{"item_id":"D-A9Z6"}]'), argv =>
+      argv[1] === 'create' ? 'probe-1z1\n' : argv[1] === 'config' ? 'probe\n' : '[]',
+    )
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: 'promote' })
+    await ui.press({ key: 'create' })
+    const written = calls.sql.find(sql => sql.includes('UPDATE items SET') && sql.includes('promoted_to ='))
+    expect(written).toContain('"bead":"probe-1z1"')
+    expect(written).not.toMatch(/status =|settled_at =|resolution =/)
     await ui.unmount()
   })
 })

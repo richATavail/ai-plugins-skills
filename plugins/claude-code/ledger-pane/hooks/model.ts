@@ -7,7 +7,7 @@
 import type { DecisionItem, Item, ItemKey, LedgerSession, TicketItem, Topic } from '../types'
 import { BEADS } from './beads'
 import { CHOOSE_LATER, NO_TOPIC, TOPIC_HEADER, TOPIC_QUESTION } from './capture'
-import type { Note } from './store'
+import type { Note, Settlement } from './store'
 
 /**
  * Whether an item belongs in the outstanding group: an open decision, or a
@@ -76,6 +76,13 @@ const NAME_LENGTH = 120
 export const namedAfter = (madeAt: string, text: string): string => {
   const words = text.replace(/\s+/g, ' ').trim()
   return words === '' ? dayLabel(madeAt) : `${dayLabel(madeAt)} · ${clip(words, NAME_LENGTH)}`
+}
+
+/** That a decision someone went to settle is settled already, and how: `D-7KQ2 is already resolved: SQLite.` */
+export const settledText = (id: string, { status, resolution }: Settlement): string => {
+  const outcome = resolution === null ? status : `${status}: ${resolution}`
+
+  return `${id} is already ${outcome}${/[.!?]$/.test(outcome) ? '' : '.'}`
 }
 
 /**

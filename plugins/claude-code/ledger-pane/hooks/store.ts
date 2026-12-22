@@ -1097,46 +1097,95 @@ RETURNING item_id;`),
   return found.length > 0
 }
 
-/** A decision's new standing; `promotedTo`, when absent, is left as it was. */
-export type DecisionChange = {
-  status: DecisionStatus
+/** How a decision is settled: `resolution` is its outcome, or why it was dropped, null when no words were given. */
+export type Settlement = {
+  status: Exclude<DecisionStatus, 'open'>
   resolution: string | null
-  promotedTo?: string
 }
 
+/** How settling a decision ended: done, no such decision, or the settlement it already had. */
+export type SettleOutcome = { kind: 'settled' } | { kind: 'missing' } | ({ kind: 'already' } & Settlement)
+
 /**
- * Changes a decision's standing and records who did it; returns false when
- * the project has no such decision. A change by the person waits as a
- * {@link Note} for the session it was made in. The event copies its title
- * from the row, so it is written only when the row exists.
+ * Settles an open decision and records who did it. One already settled is
+ * left as it is, and its settlement returned: of several sessions or tools
+ * settling the same decision, the first is kept, as the check and the write
+ * are one transaction. A change by the person waits as a {@link Note} for
+ * the session it was made in.
  */
-export async function changeDecision(
+export async function settleDecision(
   run: Runner,
   key: ItemKey,
-  change: DecisionChange,
+  settlement: Settlement,
   actor: Actor,
-  action: Action,
   sessionId: string,
   now: string,
-): Promise<boolean> {
-  const v = literal({ ...key, ...change, promotedTo: change.promotedTo ?? null, now })
-  const e = literal({ sessionId, now, actor, action, detail: change.promotedTo ?? change.resolution })
-  const found = rows(
+): Promise<SettleOutcome> {
+  const v = literal({ ...key, ...settlement, actor, sessionId, now })
+  const isOpen = `${isItem(v)} AND kind = 'decision' AND status = 'open'`
+  const [found] = rows(
     await run(`BEGIN IMMEDIATE;
+INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail)
+SELECT project, tracker, id, title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'),
+  json_extract(${v}, '$.actor'), json_extract(${v}, '$.status'), json_extract(${v}, '$.resolution')
+FROM items
+WHERE ${isOpen};
 UPDATE items SET
   status = json_extract(${v}, '$.status'),
   resolution = json_extract(${v}, '$.resolution'),
-  promoted_to = COALESCE(json_extract(${v}, '$.promotedTo'), promoted_to),
   updated_at = json_extract(${v}, '$.now'),
-  settled_at = CASE WHEN json_extract(${v}, '$.status') = 'open' THEN NULL
-    ELSE COALESCE(settled_at, json_extract(${v}, '$.now')) END
-WHERE ${isItem(v)} AND kind = 'decision'
-RETURNING id;
-INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail)
-SELECT project, tracker, id, title, json_extract(${e}, '$.sessionId'), json_extract(${e}, '$.now'),
-  json_extract(${e}, '$.actor'), json_extract(${e}, '$.action'), json_extract(${e}, '$.detail')
-FROM items
+  settled_at = json_extract(${v}, '$.now')
+WHERE ${isOpen};
+SELECT changes() AS settled, status, resolution FROM items
 WHERE ${isItem(v)} AND kind = 'decision';
+COMMIT;`),
+  )
+  if (found === undefined) return { kind: 'missing' }
+  if (Number(found.settled) > 0) return { kind: 'settled' }
+
+  return { kind: 'already', status: found.status as Settlement['status'], resolution: textOrNull(found.resolution) }
+}
+
+/**
+ * Makes a settled decision open again, without the resolution it had, on the
+ * person's behalf, who alone may; it waits as a {@link Note}. Returns false,
+ * changing nothing, when the project has no such decision or it is open.
+ */
+export async function reopenDecision(run: Runner, key: ItemKey, sessionId: string, now: string): Promise<boolean> {
+  const v = literal({ ...key, sessionId, now })
+  const found = rows(
+    await run(`BEGIN IMMEDIATE;
+UPDATE items SET status = 'open', resolution = NULL, updated_at = json_extract(${v}, '$.now'), settled_at = NULL
+WHERE ${isItem(v)} AND kind = 'decision' AND status <> 'open';
+INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail)
+SELECT project, tracker, id, title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'), 'person', 'reopened', NULL
+FROM items
+WHERE changes() = 1 AND ${isItem(v)}
+RETURNING item_id;
+COMMIT;`),
+  )
+
+  return found.length > 0
+}
+
+/**
+ * Records the bead the person promoted a decision to, which waits as a
+ * {@link Note}. The decision's standing is left alone, as another session may
+ * have settled it since the person's pane last read it. Returns false when
+ * the project has no such decision.
+ */
+export async function promoteDecision(run: Runner, key: ItemKey, bead: string, sessionId: string, now: string): Promise<boolean> {
+  const v = literal({ ...key, bead, sessionId, now })
+  const found = rows(
+    await run(`BEGIN IMMEDIATE;
+UPDATE items SET promoted_to = json_extract(${v}, '$.bead'), updated_at = json_extract(${v}, '$.now')
+WHERE ${isItem(v)} AND kind = 'decision';
+INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail)
+SELECT project, tracker, id, title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'), 'person', 'promoted',
+  json_extract(${v}, '$.bead')
+FROM items
+WHERE changes() = 1 AND ${isItem(v)}
+RETURNING item_id;
 COMMIT;`),
   )
 

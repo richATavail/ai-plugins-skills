@@ -222,6 +222,22 @@ person answered from another project's tier (§5.6). Claude has no
 action that clears, moves or attaches anything; those are the person's
 (§6).
 
+A decision is settled once. `resolve` and `drop` apply only to an open
+decision, checked in the transaction that writes, so of two agents, or an
+agent and the person, settling one at the same moment, the first is kept and
+the other is refused with what stands:
+
+```
+D-7KQ2 is already resolved: SQLite. Only the person can reopen it, with o in the pane.
+```
+
+Nothing is logged for a refused one. Claude therefore cannot correct a
+resolution it has recorded, its own included; the person reopens the
+decision first (§5.4). A session still running a version before 2.2.0 does not
+check, and can replace an outcome until it is reloaded. A trigger in the
+database could refuse it, but would change the schema for the sake of a short
+transition.
+
 It has no action that lists; reading is `query_ledger`'s (§4.4), and a call
 that asks it to list is refused with that tool's name.
 
@@ -521,7 +537,11 @@ hover group, so nothing is drawn over the keys and the one hovered stays
 pressable; `h` lists the same lines for the keyboard, which never hovers
 (§13). A key's hotkey is a lowercase letter, and an option's a digit: a pane
 `Button` takes a digit, a lowercase letter or an ASCII punctuation mark, and
-letters keep the bar's keys apart from the options'. No key changes a ticket
+letters keep the bar's keys apart from the options'. Another session may settle or
+reopen a decision after the pane last read it: `r` and `d` then change
+nothing, a toast says how the decision was settled, and the pane is read
+again. `p` records only the bead, so a decision settled meanwhile stays as it
+was settled. No key changes a ticket
 in its tracker; `p` creates a bead in `bd`. A bead takes neither `r` nor
 `o`, since `bd` says whether it is closed. On mobile, which has no text
 field, a topic is picked from the existing ones and a resolution is recorded
@@ -1000,6 +1020,20 @@ was applied puts that later one in place of its own, which could undo what
 was changed between them. It is written again rather than skipped because a
 hook sees the state as it was when the hook began, but for its own writes.
 
+An idle session's turn does not end, so an open pane also looks for what
+other sessions and tools wrote. Every two seconds it compares the size and
+modified time of `ledger.db` and `ledger.db-wal` with what they were just
+before the newest applied read, and reads the ledger again only when they
+differ, so a look that finds nothing starts no process. Taking them before
+the read means a write that lands during it is found by the next look. A
+missing `-wal` file is an ordinary state, and an empty one counts as missing,
+since some builds of SQLite make one for a read and remove it afterwards. A
+look that cannot see the files is logged, and the next one tries again. A
+read that fails, whatever asked for it, is shown in the pane until one
+succeeds, and a look tries it again. The looks begin when the pane opens, or when the
+plugin is loaded again under an open pane, and end when one finds the pane
+closed. Trackers are not asked again.
+
 ## 9. Other trackers
 
 A ticket of any tracker can be recorded, listed, settled, moved and cleared
@@ -1186,6 +1220,10 @@ ledger-pane/
   second session, attach it to the same topic, and see the topic roll
   both up; continue the first session's ledger session from a third;
   merge, archive and clear a topic; see Claude told of each.
+- Two live sessions of one project, the first idle with its pane open: a
+  decision the second opens, then resolves, appears in the first's pane
+  within a few seconds; resolving it again from the first is refused with
+  the outcome it has.
 
 ## 12. Before building: the repository
 
@@ -1333,6 +1371,13 @@ was written.
   'ledger-pane', asUser: true }`, and a reply the person sent from the
   prompt box as `composer`. §5.6 follows from this. That a prompt submitted during a running turn
   waits for idle is the API's documented behavior, not tried here.
+- **What a write leaves on the files.** Tried with `sqlite3` 3.54.0 on macOS,
+  a process for each script as the plugin runs them: every write changed the
+  size or modified time of the database or its `-wal` file, whether or not
+  another connection was open. A read (but for an empty `-wal` file), `PRAGMA journal_mode = WAL` on a
+  database already in it, and an `UPDATE` matching no row changed neither.
+  `PRAGMA data_version` cannot serve: it compares only within one connection.
+  §8.4 follows from this.
 
 ## 14. Roadmap
 
@@ -1368,6 +1413,8 @@ with the live-session check of §11 still to run.
 | Tracker commands the person configures, for status and content | Supported-with-audit | | The README's `glab` entry; its `gh` entry refreshed and showed tickets, live |
 | Schema v4, and living with other versions through `oldest_reader` | Supported | | None: a database in use was upgraded live with no row lost, after a copy of it was migrated (671 items, 1,053 events, 15 topics, 21 sessions), every row compared both ways and equal, integrity and foreign keys clean |
 | A copy of the database before an upgrade, deleted when its time is up | Supported-with-audit | ps-98h | The next upgrade on a person's machine: only the test kit has shown the pane's line |
+| A decision settled once, the later attempt told how | Supported-with-audit | ps-4vi.1 | Live check (§11) |
+| An open pane shows what other sessions and tools write | Supported-with-audit | ps-4vi.2 | Live check (§11) |
 | Capture of other trackers' tickets from the shell | Deferred | | A module implementing `Tracker` for each |
 | Nested topics | Deferred | | Not wanted: topics are flat by design |
 
@@ -1474,3 +1521,11 @@ with the live-session check of §11 still to run.
 - **2026-12-22.** Version 2.1.1. Beads made in a shell loop or function are
   captured (§4.1), and an unknown key in the tracker settings is named in
   the pane (§9.1).
+- **2026-12-22, later.** Version 2.2.0. Every tool that shares the ledger
+  opens its file directly, through this plugin's store code: `sqlite3`
+  makes writers take turns, and up to 24 processes writing at once lost
+  nothing. A background service was not wanted, since it would have to be
+  installed and kept running. Two gaps around the writes are closed: a
+  decision is settled only once, the later attempt being told how it stands
+  (§4.3, §5.4), and an open pane shows what other sessions and tools write
+  without waiting for a turn to end (§8.4).
