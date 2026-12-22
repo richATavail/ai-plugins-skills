@@ -76,6 +76,22 @@ describe('which bd commands ran', () => {
     expect(BEADS.effectOf('cd /r\n\n  bd q x')).toEqual(create)
   })
 
+  // Claude makes several beads at once with a loop or a function of its own,
+  // so missing one of these misses them all.
+  test('changing subcommands are found in loops, branches and functions', () => {
+    const create = { isCreating: true, isChanging: true }
+    const change = { isCreating: false, isChanging: true }
+    expect(BEADS.effectOf('for t in a b; do bd create --title="$t"; done')).toEqual(create)
+    expect(BEADS.effectOf('mk(){ bd create --title="$1"; }; mk one; mk two')).toEqual(create)
+    expect(BEADS.effectOf('mk() {\tbd q "$1"; }')).toEqual(create)
+    expect(BEADS.effectOf('for i in a b; do A=1 bd --json close $i; done')).toEqual(change)
+    expect(BEADS.effectOf('if true; then bd close a; else bd reopen a; fi')).toEqual(change)
+    expect(BEADS.effectOf('if false; then true; else  bd update a; fi')).toEqual(change)
+    expect(BEADS.effectOf('for i in a; do { bd update $i; }; done')).toEqual(change)
+    expect(BEADS.effectOf('A=${X} B={a,b} bd close a')).toEqual(change)
+    expect(BEADS.effectOf('mk() { A="{ x" bd q y; }')).toEqual(create)
+  })
+
   test('reads and mentions are not changes', () => {
     const none = { isCreating: false, isChanging: false }
     expect(BEADS.effectOf('bd show ws-a1')).toEqual(none)
@@ -83,6 +99,10 @@ describe('which bd commands ran', () => {
     expect(BEADS.effectOf('echo bd close ws-a1')).toEqual(none)
     expect(BEADS.effectOf('grep "bd create" notes.md')).toEqual(none)
     expect(BEADS.effectOf('A=1 bd show ws-a1')).toEqual(none)
+    expect(BEADS.effectOf('for i in a; do bd show $i; done')).toEqual(none)
+    expect(BEADS.effectOf('echo do bd close ws-a1')).toEqual(none)
+    expect(BEADS.effectOf('redo bd close ws-a1; undo bd close ws-a1')).toEqual(none)
+    expect(BEADS.effectOf('echo {bd create,x}')).toEqual(none)
     expect(BEADS.effectOf('A=1 echo bd close ws-a1')).toEqual(none)
     expect(BEADS.effectOf('A="1 bd close ws-a1"')).toEqual(none)
     // Long and never matching: it must be given up on at once, not tried every way.
@@ -91,6 +111,13 @@ describe('which bd commands ran', () => {
     expect(BEADS.effectOf(`A=${'"'.repeat(20001)}`)).toEqual(none)
     expect(BEADS.effectOf('\nA=1'.repeat(20_000))).toEqual(none)
     expect(BEADS.effectOf('\n'.repeat(80_000))).toEqual(none)
+    expect(BEADS.effectOf(`;${'do '.repeat(30_000)}`)).toEqual(none)
+    expect(BEADS.effectOf('; do'.repeat(20_000))).toEqual(none)
+    expect(BEADS.effectOf('{ '.repeat(40_000))).toEqual(none)
+    expect(BEADS.effectOf('A={ '.repeat(25_000))).toEqual(none)
+    expect(BEADS.effectOf(`{ A='"' A="`.repeat(9_000))).toEqual(none)
+    expect(BEADS.effectOf(`bd ${'--a '.repeat(25)}list`)).toEqual(none)
+    expect(BEADS.effectOf(`bd ${'--a '.repeat(12_000)}list`)).toEqual(none)
     expect(Date.now() - start).toBeLessThan(1000)
   })
 })

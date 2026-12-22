@@ -157,7 +157,8 @@ result and reads IDs from the command's output, never its arguments: `bd`
 accepts an unambiguous ID prefix (`bd update probe-1` updates
 `probe-1z1`), so an argument may not be the ID. The command counts at the
 start or after a separator, with or without variables set for it
-(`PATH="…:$PATH" bd create`).
+(`PATH="…:$PATH" bd create`), after `do`, `then` or `else`, and after an
+opening brace, as in a function (`mk() { bd create …; }`).
 
 - `create` / `q`: the new ID, from whichever of the three forms `bd`
   printed: `✓ Created issue: <id> — <title>` (the default), the bare ID
@@ -1064,6 +1065,8 @@ nothing is said; one that `trackers_file` names and that is not there is
 reported, since a mistyped name would otherwise go unseen. An entry
 that does not hold up is left out, the others kept, and the pane says which
 and why: `Tracker settings: gitlab: status needs state and closed`.
+A key that is not known, a slip most likely, is named the same way, but
+does not cost the entry.
 
 **What keeps a command the person's own.**
 
@@ -1468,3 +1471,6 @@ with the live-session check of §11 still to run.
   A session stays in its project when its shell is in a repository nested
   there, and a conversation that goes on under a new ID begins in its old
   topic without asking (§6.1).
+- **2026-12-22.** Version 2.1.1. Beads made in a shell loop or function are
+  captured (§4.1), and an unknown key in the tracker settings is named in
+  the pane (§9.1).

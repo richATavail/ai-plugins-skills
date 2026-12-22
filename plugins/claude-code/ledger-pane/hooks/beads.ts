@@ -18,15 +18,22 @@ type BdChange = 'create' | 'q' | 'update' | 'close' | 'reopen'
 /**
  * A `bd` invocation of one of the changing subcommands, after any global
  * flags (`bd --json close …`), at the start of the command or after a
- * separator, so `echo bd close` does not count. Variables may be set for it
- * first (`PATH="…:$PATH" bd create`), their values quoted in whole or part.
+ * separator, so `echo bd close` does not count. An opening brace is one, as
+ * in a function (`mk() { bd create …; }`), and the words of a loop or branch
+ * may come between (`; do bd close …`). Variables may be set for it first
+ * (`PATH="…:$PATH" bd create`), their values quoted in whole or part.
  *
  * Only the separator is consumed, so a `bd` inside a value
  * (`ID="$(bd q x)" bd update y`) is found as well as the one after it. A
  * line's end is itself a separator, so nothing before `bd` crosses one.
+ *
+ * It runs on every shell command, so no part may match one text in two ways:
+ * a value holds no separator unquoted, and a flag's dashes are read as one.
+ * Text that quotes such a command after a separator counts too, at little
+ * cost, as IDs are read from what the command printed.
  */
 const BD_CHANGE =
-  /(?:^|[;&|(\n])(?=[^\S\n]*(?:[A-Za-z_]\w*=(?:[^\s"';&|()]|"(?:[^"\\]|\\.)*"|'[^']*')*[^\S\n]+)*bd\s+(?:--?[\w-]+(?:=\S+)?\s+)*(create|q|update|close|reopen)\b)/g
+  /(?:^|[;&|(\n]|\{(?=\s))(?=[^\S\n]*(?:(?:do|then|else)[^\S\n]+)?(?:[A-Za-z_]\w*=(?:[^\s"';&|(){]|\{(?!\s)|"(?:[^"\\]|\\.)*"|'[^']*')*[^\S\n]+)*bd\s+(?:-[\w-]+(?:=\S+)?\s+)*(create|q|update|close|reopen)\b)/g
 
 /** Every changing `bd` subcommand a shell command runs, in order; empty for none. */
 const bdChanges = (command: string): BdChange[] =>

@@ -67,6 +67,49 @@ describe('reading the settings', () => {
     }
   })
 
+  // A mistyped key is otherwise ignored in silence, and the person is left
+  // to wonder why nothing is shown. What they did get right still works.
+  test('a key that is not known is named, and the rest of the entry works', () => {
+    const { content, ...rest } = GITLAB
+    const settings = parsed({ gitlab: { ...rest, contnet: content, status: { ...GITLAB.status, tilte: 'title' } } })
+    expect(settings.problems).toEqual(['gitlab: unknown keys "contnet", "status.tilte"'])
+    expect(settings.trackers.get('gitlab')?.status?.run).toEqual(GITLAB.status.run)
+    expect(settings.trackers.get('gitlab')?.content).toBe(null)
+    expect(parsed({ gitlab: { ...GITLAB, Links: [] } }).problems).toEqual(['gitlab: unknown key "Links"'])
+    expect(parsed({ gitlab: GITLAB }).problems).toEqual([])
+  })
+
+  // Such a key reads as a right one, which is what makes it hard to find.
+  test('a key that only looks right says what is wrong with it', () => {
+    for (const key of ['content ', 'con\u200btent']) {
+      expect(parsed({ gitlab: { ...GITLAB, [key]: ['trk'] } }).problems[0]).toMatch(/\(with hidden characters or spaces\)$/)
+    }
+    expect(parsed({ gitlab: { ...GITLAB, 'a", "b': 1 } }).problems).toEqual(['gitlab: unknown key "a\\", \\"b"'])
+  })
+
+  test('an entry refused as a repeat is not looked into', () => {
+    const { problems } = parsed({ Jira: { content: ['trk'], x: 1 }, jira: { content: ['trk'], x: 1 } })
+    expect(problems).toEqual(['jira: unknown key "x"', 'jira: named more than once'])
+  })
+
+  // The mistyped key is often why the entry does not hold up.
+  test('an unknown key is named beside what it leaves missing', () => {
+    const { state, ...status } = GITLAB.status
+    expect(parsed({ gitlab: { ...GITLAB, status: { ...status, stat: state } } }).problems).toEqual([
+      'gitlab: status needs state and closed',
+      'gitlab: unknown key "status.stat"',
+    ])
+  })
+
+  // The pane draws what the file holds, so it is drawn as text and not at length.
+  test('unknown keys are shown plain and cut short', () => {
+    const [problem = ''] = parsed({ gitlab: { ...GITLAB, ['\u001b[31mred\nx']: 1, ['k'.repeat(5000)]: 1 } }).problems
+    expect(problem).toMatch(/^gitlab: unknown keys "red x" \(with hidden characters or spaces\), "k+…"$/)
+    expect(problem.length).toBeLessThan(140)
+    const many = parsed({ gitlab: { ...GITLAB, ...Object.fromEntries(Array.from({ length: 9 }, (_, at) => [`k${at}`, 1])) } })
+    expect(many.problems).toEqual(['gitlab: unknown keys "k0", "k1", "k2", "k3", "k4" and 4 more'])
+  })
+
   // Otherwise whoever names a ticket would name the program that runs.
   test('the program cannot be a placeholder', () => {
     for (const program of ['{id}', '{url}', './{id}']) {

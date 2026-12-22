@@ -297,7 +297,11 @@ the pane says what is wrong:
 
 ```
 Tracker settings: gitlab: status needs state and closed
+Tracker settings: github: unknown key "contnet"
 ```
+
+An entry with a key the plugin does not know is still used, without that key, if
+the rest of it is right.
 
 ### What keeps this safe
 

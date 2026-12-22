@@ -177,11 +177,39 @@ const commandsOf = (entry: unknown): TrackerCommands | { problem: string } => {
   return { links, status: checked, content }
 }
 
+const ENTRY_KEYS: ReadonlySet<string> = new Set(['status', 'content', 'links'])
+const STATUS_KEYS: ReadonlySet<string> = new Set(['run', 'title', 'state', 'closed'])
+
+/** How many of an entry's unknown keys are named, and how much of each: enough to find a slip by. */
+const NAMED_KEYS = 5
+const NAMED_LENGTH = 30
+
+/** The keys of an entry, and of its status, that mean nothing here, or null when there are none. */
+const unknownKeys = (entry: unknown): string | null => {
+  if (!isObject(entry)) return null
+  const status = own(entry, 'status')
+  const unknown = [
+    ...Object.keys(entry).filter(key => !ENTRY_KEYS.has(key)),
+    ...(isObject(status) ? Object.keys(status).filter(key => !STATUS_KEYS.has(key)).map(key => `status.${key}`) : []),
+  ]
+  if (unknown.length === 0) return null
+  const named = unknown.slice(0, NAMED_KEYS).map(key => {
+    const plain = plainLine(key)
+    const shown = JSON.stringify(plain.length > NAMED_LENGTH ? `${cutTo(plain, NAMED_LENGTH)}…` : plain)
+    // Such a key may read as a right one.
+    return plain === key && !/[\p{Cf}]/u.test(key) ? shown : `${shown} (with hidden characters or spaces)`
+  })
+  const more = unknown.length - named.length
+
+  return `unknown ${unknown.length === 1 ? 'key' : 'keys'} ${named.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
+}
+
 /**
  * Reads the person's tracker settings, a JSON object of an entry per
  * tracker. An entry that does not hold up is left out, with a problem that
- * names it and says what to fix; the others are kept. Nothing the text
- * holds makes it throw.
+ * names it and says what to fix; the others are kept. A key that is not
+ * known, a slip most likely, is a problem too, but does not cost the entry.
+ * Nothing the text holds makes it throw.
  */
 export const parseTrackers = (text: string): TrackerSettings => {
   let parsed: unknown
@@ -200,8 +228,12 @@ export const parseTrackers = (text: string): TrackerSettings => {
     if (name === BEADS.name) problems.push(`${name}: built in, and cannot be redefined`)
     else if (!isTrackerName(name)) problems.push(`${plainLine(name)}: a tracker is named with letters, digits, - and _`)
     else if (trackers.has(name)) problems.push(`${name}: named more than once`)
-    else if ('problem' in commands) problems.push(`${name}: ${commands.problem}`)
-    else trackers.set(name, commands)
+    else {
+      if ('problem' in commands) problems.push(`${name}: ${commands.problem}`)
+      else trackers.set(name, commands)
+      const unknown = unknownKeys(entry)
+      if (unknown !== null) problems.push(`${name}: ${unknown}`)
+    }
   }
 
   return { trackers, problems }
