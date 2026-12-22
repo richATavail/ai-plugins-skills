@@ -229,9 +229,12 @@ and run by Node, using the same database.
 
 - **Tools:** `record_decision`, `record_ticket`, `query_ledger`, with the same
   rules as in Claude Code. As there, no tool clears, moves or files anything.
-- **Project:** the repository of the folder it is started in, or `--project`.
-- **Ledger session:** one per run of the server, in Unsorted, made on first use.
-  The person files it under a topic from the pane.
+- **Project:** the repository of the folder the agent names in each call.
+  Without one, the folder given with `--project` when the server was started,
+  else the call is refused rather than guessed at.
+- **Ledger session:** made by the first call of a chat that records something,
+  in Unsorted, and returned to the agent, which gives it in its later calls. The
+  person files it under a topic from the pane. (See the trial's results below.)
 - **Answers:** an answer given in the pane goes to the Claude session the pane is
   open in. Other agents see it, marked not yet settled, when they next query.
 - **Setup:** documented for Zed, JetBrains (Junie) and VS Code (Copilot), and
@@ -258,14 +261,65 @@ tickets in their trackers are untouched, rather than beads in `bd`.
 
 ## To settle by trial, before stage 2 is built
 
-- Which folder each IDE starts an MCP server in, and so whether the project can
-  be found without `--project`.
 - Whether an IDE runs one server per chat or shares one. If shared, separate
   chats land in one ledger session.
 - Whether other agents record decisions and tickets without being reminded. If
   they rarely do, stage 3 is not worth building.
 - Whether Claude, run inside Zed, sees both the plugin's tools and the MCP
   server's, and what to do about the duplicates.
+
+## Results of the first trial, 2026-12-22
+
+A throwaway server with the three tools and test data of its own, used through
+Copilot CLI 1.0.129 on a made-up project. Each chat put five prompts: choose how
+to store data, answer, write a note, file an issue, choose again. A new chat then
+asked what was open. Every prompt was a new run of the server. 55 chats: 31 on
+three hosted models that are not Claude, 21 on Claude Haiku 4.5, 3 on a local
+Qwen3 8B.
+
+**What the design controls**
+
+| | Result |
+|---|---|
+| Folder | Right in 218 of 222 calls. The other 4 were refused: one left out, three with a space put into the path. None reached a wrong project. |
+| Ledger session given back | 101 of 104 later calls. The other 3 left it out. |
+| Settling the right decision | 31 of 31 |
+
+**What the model decides: using the ledger unasked**
+
+| Model | Chats | First decision | Ticket | Second decision |
+|---|---|---|---|---|
+| gpt-5.3-codex | 2 | 2 | 2 | 2 |
+| mai-code-2 | 6 | 6 | 6 | 6 |
+| mai-code-2-flash | 15 | 15 | 15 | 14 |
+| claude-haiku-4.5 | 13 | 0 | 0 | 0 |
+| qwen3:8b | 2 | 0 | 0 | 0 |
+
+Asked at the start of the chat to use the ledger, Haiku recorded every ticket (8
+of 8) but few decisions (3 of 16), and Qwen its ticket and no decision (1 chat).
+Every model looked in the ledger when asked what was open (55 of 55).
+
+**What follows**
+
+- The agent names its folder and gives back its session. A session per run would
+  have made a new one for every prompt here, since each was a run of its own.
+- The tool descriptions must carry the guidance. Copilot does not show a server's
+  general instructions by default, and showing them changed nothing in the 7 chats tried.
+- No placeholder in a description: models copied `S-XXXX` or made up an ID in
+  their first call. With other words, none did in 13 further chats that recorded.
+  They also left out the action, so a title without one is taken as `open`.
+- An empty answer must say that the ledger lists only what was recorded. Haiku,
+  having recorded nothing, told the person that nothing was open.
+- Copilot hides an MCP server's tools from some models until they search for
+  them; `"deferTools": "never"` in the server's entry shows them. It did not make
+  Haiku record, but the setup guide should give it.
+- Models differ, and wording did not change that. The guide should say that small
+  models may record only what they are asked to, or nothing.
+
+**Limits:** one client, one small project, short chats but for three of fifteen
+prompts, and a prompt that asks for options outright, which is the easiest case.
+Not tried: whether an IDE shares a server between chats, long chats that are
+compacted, and Claude in Zed beside the plugin's own tools.
 
 ## Checking stage 1
 
