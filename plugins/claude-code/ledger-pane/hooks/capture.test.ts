@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { TOPIC_HEADER, TOPIC_QUESTION, askedQuestions, topicAnswer } from './capture'
+import { TOPIC_HEADER, TOPIC_QUESTION, askedQuestions, topicAnswer } from './capture.ts'
 
 describe('questions the dialog put', () => {
   const questions = [

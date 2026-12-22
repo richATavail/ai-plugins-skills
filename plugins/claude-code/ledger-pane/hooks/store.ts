@@ -211,6 +211,13 @@ ${EVENTS_INDEX}
 ${COMPATIBILITY}
 `
 
+/**
+ * What the session of an agent other than Claude begins with, where a Claude
+ * Code session's ID would stand: the ledger's MCP server follows it with the
+ * ID of the first ledger session it made for the chat.
+ */
+export const OTHER_AGENT = 'mcp:'
+
 /** Who made a change: Claude, the person in the pane, or a tracker whose own output reported it. */
 export type Actor = 'agent' | 'person' | 'tracker'
 
@@ -276,14 +283,18 @@ export class LedgerDbError extends Error {
 }
 
 /**
- * A value as one SQL string literal holding its JSON: single quotes
- * doubled, which is the whole of SQLite's string-literal escaping.
- *
- * A NUL character in any string becomes U+FFFD first: `sqlite3` ends text
- * at a NUL, so it would otherwise cut the rest of the string off unseen.
+ * A value as JSON, a NUL character in any string become U+FFFD: `sqlite3`
+ * ends text at a NUL, so it would otherwise cut the rest of the string off
+ * unseen.
  */
-export const literal = (value: unknown): string =>
-  `'${JSON.stringify(value, (_key, v: unknown) => (typeof v === 'string' ? v.replaceAll('\u0000', '�') : v)).replaceAll("'", "''")}'`
+const json = (value: unknown): string =>
+  JSON.stringify(value, (_key, v: unknown) => (typeof v === 'string' ? v.replaceAll('\u0000', '�') : v))
+
+/**
+ * A value as one SQL string literal holding its JSON ({@link json}): single
+ * quotes doubled, which is the whole of SQLite's string-literal escaping.
+ */
+export const literal = (value: unknown): string => `'${json(value).replaceAll("'", "''")}'`
 
 /** Reads the one array of rows a script printed; a script that printed none has no rows. */
 export const rows = (stdout: string): Record<string, unknown>[] => {
@@ -528,6 +539,20 @@ ON CONFLICT (root) DO UPDATE SET remote = COALESCE(excluded.remote, projects.rem
 }
 
 /**
+ * The `seq` of the answer that stands for the row of `items` in the query
+ * around it: the latest the person gave while the decision is open, unless its
+ * wording was edited or it was reopened since. An edit changed the question,
+ * and a reopening put aside what the decision was settled with.
+ */
+const STANDING_ANSWER = `SELECT MAX(e.seq) FROM events AS e
+    WHERE items.kind = 'decision' AND items.status = 'open'
+      AND e.project = items.project AND e.tracker = items.tracker AND e.item_id = items.id
+      AND e.action IN ('answered', 'replied')
+      AND e.seq > COALESCE((SELECT MAX(x.seq) FROM events AS x
+        WHERE x.project = items.project AND x.tracker = items.tracker AND x.item_id = items.id
+          AND x.action IN ('edited', 'reopened')), 0)`
+
+/**
  * Every project's items, topics and ledger sessions: three scripts, since
  * each prints the rows of one statement. Items come newest first, topics
  * by name, ledger sessions newest first. An item of a kind a newer tool
@@ -538,14 +563,8 @@ export async function load(run: Runner): Promise<Ledger> {
   const items = rows(
     await run(`SELECT project, tracker, id, ledger_session, kind, title, status, url, options, resolution, source, promoted_to,
   session_id, created_at, updated_at, settled_at, reported_at, checked_at,
-  CASE WHEN kind = 'decision' AND status = 'open' THEN (
-    SELECT json_object('action', e.action, 'detail', e.detail, 'at', e.at) FROM events AS e
-    WHERE e.project = items.project AND e.tracker = items.tracker AND e.item_id = items.id
-      AND e.action IN ('answered', 'replied')
-      AND e.seq > COALESCE((SELECT MAX(x.seq) FROM events AS x
-        WHERE x.project = items.project AND x.tracker = items.tracker AND x.item_id = items.id AND x.action = 'edited'), 0)
-    ORDER BY e.seq DESC LIMIT 1
-  ) END AS answer,
+  (SELECT json_object('action', a.action, 'detail', a.detail, 'at', a.at) FROM events AS a
+    WHERE a.seq = (${STANDING_ANSWER})) AS answer,
   CASE WHEN kind = 'decision' THEN (
     SELECT MAX(e.at) FROM events AS e
     WHERE e.project = items.project AND e.tracker = items.tracker AND e.item_id = items.id AND e.action = 'edited'
@@ -964,15 +983,60 @@ COMMIT;`)
 }
 
 /**
+ * The events a clear leaves for another agent to read: word of an earlier clear
+ * and of an untracking, neither of which has an item left to be told of by.
+ */
+const UNREAD_WORD = `(action IN ('cleared', 'untracked') AND delivered = 0 AND session_id LIKE '${OTHER_AGENT}%')`
+
+/**
+ * Two statements around the deletes of a clear that leave each other agent
+ * whose items go one `cleared` event, since their own events go with them:
+ * `gather`, before the deletes, puts by what each is to be told of the rows of
+ * `items` that `doomed` matches, and `tell`, after them, writes it. `cleared`
+ * is the project, and the ID and title of what was cleared, as SQL.
+ *
+ * An agent is told the person's answer to a decision still open, or that they
+ * settled one and how, if it stands so and the agent had not been told. The table is the connection's own and
+ * goes when the script ends.
+ */
+const leavingWord = (doomed: string, tier: ClearTarget['tier'] | 'item', cleared: { project: string; id: string; title: string }, now: string) => ({
+  gather: `CREATE TEMP TABLE told AS
+SELECT raiser, json_group_array(json(item)) AS items FROM (
+  SELECT items.session_id AS raiser, json_object('tracker', items.tracker, 'id', items.id, 'title', items.title, 'untold', json((
+    SELECT json_object('action', e.action, 'detail', e.detail) FROM events AS e
+    WHERE e.seq = CASE WHEN items.settled_at IS NULL THEN (${STANDING_ANSWER}) ELSE (
+        SELECT MAX(s.seq) FROM events AS s
+        WHERE s.project = items.project AND s.tracker = items.tracker AND s.item_id = items.id
+          AND s.action IN ('resolved', 'dropped')) END
+      AND (items.settled_at IS NULL OR (e.actor = 'person' AND e.delivered = 0 AND e.session_id = items.session_id))
+  ))) AS item
+  FROM items WHERE items.session_id LIKE '${OTHER_AGENT}%' AND ${doomed}
+  ORDER BY items.created_at, items.id)
+GROUP BY raiser;`,
+  tell: `INSERT INTO events (project, item_id, title, session_id, at, actor, action, detail)
+SELECT ${cleared.project}, ${cleared.id}, ${cleared.title}, raiser, ${now}, 'person', 'cleared',
+  json_object('tier', '${tier}', 'items', json(items)) FROM told;`,
+})
+
+/**
  * Deletes a tier and everything beneath it: for a ledger session its
  * items, their events and its links; for a topic each of its sessions so,
  * then the topic; for a project every row it has. No tracker is touched.
  *
  * Changes waiting to be told to Claude about what goes are dropped with
- * it, and one note naming the clear (`title`) takes their place.
+ * it, and one note naming the clear (`title`) takes their place. Another agent
+ * whose items go is left word of its own ({@link leavingWord}).
  */
 export async function clearTier(run: Runner, target: ClearTarget, title: string, sessionId: string, now: string): Promise<void> {
-  const v = literal({ ...target, topic: 'topic' in target ? target.topic : null, session: 'session' in target ? target.session : null })
+  const id = target.tier === 'project' ? target.project : target.tier === 'topic' ? target.topic : target.session
+  const v = literal({
+    ...target,
+    topic: 'topic' in target ? target.topic : null,
+    session: 'session' in target ? target.session : null,
+    id,
+    title,
+    now,
+  })
   const project = `json_extract(${v}, '$.project')`
   // The ledger sessions the clear takes, as a subquery.
   const doomed =
@@ -981,11 +1045,10 @@ export async function clearTier(run: Runner, target: ClearTarget, title: string,
       : target.tier === 'topic'
         ? `SELECT id FROM sessions WHERE project = ${project} AND topic = json_extract(${v}, '$.topic')`
         : `SELECT id FROM sessions WHERE project = ${project}`
-  const id = target.tier === 'project' ? target.project : target.tier === 'topic' ? target.topic : target.session
   const tierEvents =
     target.tier === 'project'
-      ? `DELETE FROM events WHERE project = ${project};`
-      : `DELETE FROM events WHERE project = ${project} AND (
+      ? `DELETE FROM events WHERE project = ${project} AND NOT ${UNREAD_WORD};`
+      : `DELETE FROM events WHERE project = ${project} AND NOT ${UNREAD_WORD} AND (
   (tracker = '' AND (item_id IN (${doomed}) OR item_id = json_extract(${v}, '$.topic')))
   OR (tracker, item_id) IN (SELECT tracker, id FROM items WHERE project = ${project} AND ledger_session IN (${doomed})));`
   const tail =
@@ -995,19 +1058,28 @@ export async function clearTier(run: Runner, target: ClearTarget, title: string,
         ? `DELETE FROM topics WHERE project = ${project};
 DELETE FROM projects WHERE root = ${project};`
         : ''
+  const word = leavingWord(
+    `items.project = ${project} AND items.ledger_session IN (${doomed})`,
+    target.tier,
+    { project, id: `json_extract(${v}, '$.id')`, title: `json_extract(${v}, '$.title')` },
+    `json_extract(${v}, '$.now')`,
+  )
   await run(`BEGIN IMMEDIATE;
+${word.gather}
 ${tierEvents}
 DELETE FROM items WHERE project = ${project} AND ledger_session IN (${doomed});
 DELETE FROM session_links WHERE project = ${project} AND ledger_session IN (${doomed});
 DELETE FROM sessions WHERE project = ${project} AND id IN (${doomed});
 ${tail}
 ${eventSql({ project: target.project, tracker: '', id }, title, sessionId, now, 'person', 'cleared', target.tier)}
+${word.tell}
 COMMIT;`)
 }
 
 /**
  * Clears one settled item from the ledger: its row and its events go, and
- * one `cleared` event (detail `item`) is left for the note telling Claude.
+ * one `cleared` event (detail `item`) is left for the note telling Claude,
+ * or word for the other agent that raised it ({@link leavingWord}).
  * An outstanding item is left alone, since dropping or untracking is how
  * one is let go; returns whether the item was cleared. A ticket in its
  * tracker is never touched.
@@ -1015,12 +1087,24 @@ COMMIT;`)
 export async function clearItem(run: Runner, key: ItemKey, sessionId: string, now: string): Promise<boolean> {
   const v = literal({ ...key, sessionId, now })
   const settled = `${isItem(v)} AND settled_at IS NOT NULL`
+  const word = leavingWord(
+    settled,
+    'item',
+    {
+      project: `json_extract(${v}, '$.project')`,
+      id: `json_extract(${v}, '$.id')`,
+      title: `(SELECT title FROM items WHERE ${isItem(v)})`,
+    },
+    `json_extract(${v}, '$.now')`,
+  )
   const found = rows(await run(`BEGIN IMMEDIATE;
+${word.gather}
 DELETE FROM events WHERE project = json_extract(${v}, '$.project') AND tracker = json_extract(${v}, '$.tracker')
-  AND item_id = json_extract(${v}, '$.id') AND EXISTS (SELECT 1 FROM items WHERE ${settled});
+  AND item_id = json_extract(${v}, '$.id') AND NOT ${UNREAD_WORD} AND EXISTS (SELECT 1 FROM items WHERE ${settled});
 INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail)
 SELECT project, tracker, id, title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'), 'person', 'cleared', 'item'
-FROM items WHERE ${settled};
+FROM items WHERE ${settled} AND session_id NOT LIKE '${OTHER_AGENT}%';
+${word.tell}
 DELETE FROM items WHERE ${settled};
 COMMIT;
 SELECT changes() AS cleared;`))
@@ -1044,7 +1128,7 @@ export type NewDecision = {
 /** Adds a decision under a fresh ID and returns that ID. */
 export async function openDecision(run: Runner, decision: NewDecision, actor: Actor, now: string): Promise<string> {
   return withFreshId('D', async id => {
-    const v = literal({ ...decision, id, now, options: JSON.stringify(decision.options) })
+    const v = literal({ ...decision, id, now, options: json(decision.options) })
     const settled = decision.status === 'open' ? 'NULL' : `json_extract(${v}, '$.now')`
     await run(`BEGIN IMMEDIATE;
 INSERT INTO items (project, id, ledger_session, kind, title, status, options, resolution, source, session_id,
@@ -1063,13 +1147,19 @@ COMMIT;`)
 export type SentAnswer = { kind: 'option'; option: string } | { kind: 'reply'; text: string }
 
 /**
- * Records that the person sent Claude an answer to an open decision from
- * the pane, as an `answered` event holding the option or a `replied` one
- * holding the reply's text. The decision itself is left open, since Claude
- * judges whether the answer settles it. The event is written delivered:
- * the answer reached Claude as a prompt of its own, so it is no
- * {@link Note}. Returns false when the project has no such open decision,
- * and then writes nothing.
+ * Records the answer the person gave in the pane to an open decision, as an
+ * `answered` event holding the option or a `replied` one holding the reply's
+ * text. The decision itself is left open, since whoever raised it judges
+ * whether the answer settles it. The event is written delivered, as it is no
+ * {@link Note}: Claude was sent the answer as a prompt of its own, and another
+ * agent is given it from the decision until that is settled.
+ *
+ * `seen`, for an answer no prompt carries with its question, is when the
+ * decision had last been edited as the person read it: one reworded since is
+ * not the question they answered.
+ *
+ * @returns Whether it was recorded: false, writing nothing, when the project
+ *   has no such open decision, or it was reworded since.
  */
 export async function logAnswer(
   run: Runner,
@@ -1077,9 +1167,11 @@ export async function logAnswer(
   answer: SentAnswer,
   sessionId: string,
   now: string,
+  seen?: { editedAt: string | null },
 ): Promise<boolean> {
   const v = literal({
     ...key,
+    editedAt: seen?.editedAt ?? null,
     action: answer.kind === 'option' ? 'answered' : 'replied',
     detail: answer.kind === 'option' ? answer.option : answer.text,
     sessionId,
@@ -1090,7 +1182,14 @@ export async function logAnswer(
 SELECT project, tracker, id, title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'),
   'person', json_extract(${v}, '$.action'), json_extract(${v}, '$.detail'), 1
 FROM items
-WHERE ${isItem(v)} AND kind = 'decision' AND status = 'open'
+WHERE ${isItem(v)} AND kind = 'decision' AND status = 'open'${
+      seen === undefined
+        ? ''
+        : `
+  AND NOT EXISTS (SELECT 1 FROM events AS e
+    WHERE e.project = items.project AND e.tracker = items.tracker AND e.item_id = items.id
+      AND e.action = 'edited' AND e.at > COALESCE(json_extract(${v}, '$.editedAt'), ''))`
+    }
 RETURNING item_id;`),
   )
 
@@ -1220,7 +1319,7 @@ export async function editDecision(
   const v = literal({
     ...key,
     title: edit.title,
-    options: edit.options === null ? null : JSON.stringify(edit.options),
+    options: edit.options === null ? null : json(edit.options),
     sessionId,
     now,
   })
@@ -1539,7 +1638,8 @@ COMMIT;`),
 }
 
 /**
- * Deletes what has aged past `cutoff` (ISO 8601): settled items, events,
+ * Deletes what has aged past `cutoff` (ISO 8601): settled items, events but
+ * for an open decision's answer that stands ({@link STANDING_ANSWER}),
  * ledger sessions left with no items, with their links, and projects left
  * with no sessions, topics or items. `keep`, the session's own ledger
  * session, is never pruned, so capture always has a place to write.
@@ -1556,7 +1656,9 @@ export async function prune(run: Runner, cutoff: string, keep: SessionKey | null
     AND NOT (s.project IS json_extract(${v}, '$.project') AND s.id IS json_extract(${v}, '$.session'))`
   await run(`BEGIN IMMEDIATE;
 DELETE FROM items WHERE settled_at IS NOT NULL AND settled_at < json_extract(${v}, '$.cutoff');
-DELETE FROM events WHERE at < json_extract(${v}, '$.cutoff');
+DELETE FROM events WHERE at < json_extract(${v}, '$.cutoff')
+  AND seq NOT IN (SELECT answer FROM (
+    SELECT (${STANDING_ANSWER}) AS answer FROM items WHERE kind = 'decision' AND status = 'open') WHERE answer IS NOT NULL);
 DELETE FROM session_links WHERE (project, ledger_session) IN (${empty});
 DELETE FROM sessions WHERE (project, id) IN (${empty});
 DELETE FROM projects

@@ -1,0 +1,200 @@
+/**
+ * The ledger's rules as the shared cases give them (`contract/ledger-pane`, at
+ * the top of the repository), run through the plugin's own code: what each
+ * action writes through `store.ts` and a real `sqlite3`, and what each tool
+ * takes. The ledger's other program runs the same cases, which is what keeps
+ * the two alike.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
+import { test } from 'node:test'
+
+import { toolRequest } from '../hooks/model.ts'
+import { editDecision, literal, load, open, openDecision, rows, settleDecision, takeNotes, trackTicket, updateTicket } from '../hooks/store.ts'
+import type { Runner } from '../hooks/store.ts'
+import { ticketRequest } from '../hooks/tickets.ts'
+import { LATER, NOW, ROOT, fresh } from './harness.ts'
+
+/** A JSON object whose fields each step or row reads as it needs. */
+type Fields = Record<string, unknown>
+type Case = {
+  start: { sessions?: { id: string; raiser: string }[]; items?: Fields[]; events?: Fields[] }
+  steps: (Fields & { do: string; by?: string; gives: unknown })[]
+  end: { items: Fields[]; events: Fields[] }
+}
+
+const CASES = new URL('../../../../contract/ledger-pane/', import.meta.url)
+const readCase = <T>(path: string): T => JSON.parse(readFileSync(new URL(path, CASES), 'utf8')) as T
+const names = (folder: string): string[] => readdirSync(new URL(folder, CASES)).filter(name => name.endsWith('.json'))
+
+/** Inserts one row of `table`, with a value for each column the case leaves out in `base`. */
+const insert = (table: string, base: Fields, row: Fields): string => {
+  const { is_settled: isSettled, delivered, ...given } = row
+  const all: Fields = { ...base, ...given }
+  if (table === 'items') all.settled_at = isSettled === true ? NOW : null
+  if (table === 'events') all.delivered = delivered === true ? 1 : 0
+  if (Array.isArray(all.options)) all.options = JSON.stringify(all.options)
+  const v = literal(all)
+
+  return `INSERT INTO ${table} (${Object.keys(all).join(', ')}) VALUES (${Object.keys(all)
+    .map(column => `json_extract(${v}, '$.${column}')`)
+    .join(', ')});`
+}
+
+/** Puts in what a case starts from. */
+async function begin(run: Runner, { sessions = [], items = [], events = [] }: Case['start']): Promise<void> {
+  await run(
+    [
+      'BEGIN IMMEDIATE;',
+      insert('projects', { root: ROOT, first_seen: NOW }, {}),
+      ...sessions.flatMap(({ id, raiser }) => [
+        insert('sessions', { project: ROOT, id, name: 'Oct 22', name_source: 'date', created_at: NOW, updated_at: NOW }, {}),
+        insert('session_links', { claude_session: raiser, project: ROOT, ledger_session: id, linked_at: NOW }, {}),
+      ]),
+      ...items.map(row =>
+        insert(
+          'items',
+          { project: ROOT, source: 'tool', created_at: NOW, updated_at: NOW, reported_at: row.kind === 'ticket' ? NOW : null },
+          row,
+        ),
+      ),
+      ...events.map(row => insert('events', { project: ROOT, at: NOW }, row)),
+      'COMMIT;',
+    ].join('\n'),
+  )
+}
+
+/** Does one step as the chat `raiser` does, and returns what it gives. */
+async function act(run: Runner, step: Case['steps'][number], session: string, raiser: string, ids: Map<string, string>): Promise<unknown> {
+  const id = ids.get(String(step.id)) ?? String(step.id)
+  const text = (field: string): string => String(step[field])
+  const decision = { project: ROOT, tracker: '', id }
+  switch (step.do) {
+    case 'open': {
+      const made = await openDecision(
+        run,
+        {
+          project: ROOT,
+          ledgerSession: session,
+          title: text('title'),
+          options: step.options as string[],
+          source: 'tool',
+          sessionId: raiser,
+          status: 'open',
+          resolution: null,
+        },
+        'agent',
+        LATER,
+      )
+      ids.set(text('as'), made)
+      return { kind: 'opened' }
+    }
+    case 'edit':
+      return { kind: await editDecision(run, decision, { title: step.title as string | null, options: step.options as string[] | null }, raiser, LATER) }
+    case 'settle':
+      return settleDecision(run, decision, { status: step.status as 'resolved' | 'dropped', resolution: step.resolution as string | null }, 'agent', raiser, LATER)
+    case 'track': {
+      const ticket = {
+        tracker: text('tracker'),
+        id,
+        title: text('title'),
+        status: text('status'),
+        isOpen: step.is_open === true,
+        isChecked: false,
+        url: step.url as string | null,
+        source: 'tool',
+      } as const
+      return { kind: (await trackTicket(run, { project: ROOT, session }, ticket, 'agent', raiser, LATER)) ? 'tracked' : 'already' }
+    }
+    case 'update': {
+      const change = {
+        ...('title' in step ? { title: text('title') } : {}),
+        ...('url' in step ? { url: text('url') } : {}),
+        ...('status' in step ? { status: text('status') } : {}),
+        ...('is_open' in step ? { isOpen: step.is_open === true } : {}),
+      }
+      return { kind: (await updateTicket(run, { project: ROOT, tracker: text('tracker'), id }, change, 'agent', raiser, LATER)) ? 'updated' : 'missing' }
+    }
+    case 'answers':
+      return (await load(run)).items.flatMap(item => {
+        if (item.kind !== 'decision' || item.sessionId !== raiser || item.answer === null) return []
+        const { answer } = item
+        return [{ id: item.id, kind: answer.kind, text: answer.kind === 'option' ? answer.option : answer.text }]
+      })
+    case 'take':
+      return (await takeNotes(run, raiser)).map(note => ({ id: note.itemId, action: note.action, detail: note.detail }))
+    default:
+      throw new Error(`no step does ${step.do}`)
+  }
+}
+
+/** The rows of a query, each cut to the fields the case gives of the row in its place. */
+const matching = (found: Fields[], expected: Fields[]): Fields[] =>
+  found.map((row, at) => Object.fromEntries(Object.keys(expected[at] ?? row).map(field => [field, row[field]])))
+
+for (const name of names('written/')) {
+  // The `why` of each case says what it holds the ledger to.
+  test(`written: ${name.replace('.json', '')}`, async () => {
+    const { start, steps, end } = readCase<Case>(`written/${name}`)
+    const run = fresh()
+    await open(run)
+    await begin(run, start)
+    const raisers = new Map((start.sessions ?? []).map(({ id, raiser }) => [id, raiser]))
+    const ids = new Map<string, string>()
+    for (const [at, step] of steps.entries()) {
+      const session = step.by ?? 'S-0001'
+      const raiser = raisers.get(session)
+      assert.ok(raiser !== undefined, `step ${at + 1} is by ${session}, which the case does not start with`)
+      assert.deepEqual(await act(run, step, session, raiser, ids), step.gives, `step ${at + 1}, ${step.do}`)
+    }
+    const named = (row: Fields, field: string): Fields => ({ ...row, [field]: ids.get(String(row[field])) ?? row[field] })
+
+    // The options are compared as they are stored, since both programs compare
+    // that text to tell whether an edit changes them.
+    const items = end.items.map(row => ({ ...named(row, 'id'), ...('options' in row ? { options: JSON.stringify(row.options) } : {}) }))
+    const heldItems = rows(await run('SELECT * FROM items ORDER BY tracker, id;')).map(row => ({
+      ...row,
+      is_settled: row.settled_at !== null,
+      is_reported: row.reported_at !== null,
+      is_checked: row.checked_at !== null,
+    }))
+    assert.deepEqual(matching(heldItems, items), items)
+
+    const events = end.events.map(row => named(row, 'item_id'))
+    const heldEvents = rows(await run('SELECT * FROM events ORDER BY seq;')).map(row => ({ ...row, delivered: row.delivered === 1 }))
+    assert.deepEqual(matching(heldEvents, events), events)
+  })
+}
+
+/** What each tool's input is read as, in the words of the cases. */
+const READERS: Record<string, (input: Fields) => Fields | { refusal: string }> = {
+  record_ticket: input => {
+    const read = ticketRequest(input)
+    if ('refusal' in read) return read
+    const { isOpen, ...rest } = read
+    return { ...rest, is_open: isOpen }
+  },
+  record_decision: input => {
+    const read = toolRequest(input)
+    if ('refusal' in read || read.action === 'open') return read
+    // Only the plugin takes a project here; the other program is given a folder.
+    const { project, ...rest } = read
+    assert.equal(project, null)
+    return rest
+  },
+}
+
+for (const name of names('accepted/')) {
+  const tool = name.replace('.json', '')
+  // What one program refuses the other must not write, and what both take
+  // they must read alike.
+  test(`accepted: ${tool}`, () => {
+    const read = READERS[tool]
+    assert.ok(read !== undefined, `nothing reads ${tool}`)
+    for (const { input, reads } of readCase<{ input: Fields; reads?: Fields; refused?: true }[]>(`accepted/${name}`)) {
+      const got = read(input)
+      if (reads === undefined) assert.ok('refusal' in got, `${JSON.stringify(input)} was read as ${JSON.stringify(got)}`)
+      else assert.deepEqual(got, reads, JSON.stringify(input))
+    }
+  })
+}

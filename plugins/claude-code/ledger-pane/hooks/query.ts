@@ -5,8 +5,8 @@
  * `register.tsx` refreshes the beads and reads the ledger before asking it.
  */
 import type { DecisionItem, Item, LedgerSession, SessionKey, TicketItem, Topic } from '../types'
-import { clip, dayLabel, isBead, isOutstanding, itemName, statusText } from './model'
-import type { Ledger } from './store'
+import { clip, dayLabel, isBead, isOutstanding, isRaisedElsewhere, itemName, statusText } from './model.ts'
+import type { Ledger } from './store.ts'
 
 // `bead` is the tickets of `bd`; `ticket` is every tracker's, those included.
 const KINDS = ['ticket', 'bead', 'decision', 'all'] as const
@@ -137,13 +137,19 @@ const coverageOf = (
 /** How much of an answer given in the pane a list line carries; a lookup by ID gives it whole. */
 const ANSWER_WIDTH = 80
 
-/** What the person said in the pane of a decision still open; null when nothing awaits Claude. */
+/** What the person said in the pane of a decision still open; null when they have said nothing. */
 const awaitingAnswer = (item: DecisionItem): { text: string; at: string } | null => {
   if (item.status !== 'open' || item.answer === null) return null
   const { answer } = item
 
   return { text: answer.kind === 'option' ? answer.option : answer.text, at: answer.at }
 }
+
+/**
+ * What an answer given in the pane waits on: Claude to settle the decision, or
+ * the other agent that raised it, whose it is to settle and not Claude's.
+ */
+const unsettled = (item: DecisionItem): string => (isRaisedElsewhere(item) ? 'awaiting the agent that raised it' : 'not yet settled')
 
 /**
  * The name, kind, status and title every answer names an item by. A bead's
@@ -163,7 +169,10 @@ const itemHeading = (item: Item, liveTrackers: ReadonlySet<string>): string => {
 /** An item's line in a list, naming its ledger session when that is not the current one. */
 const itemLine = (item: Item, current: SessionKey, liveTrackers: ReadonlySet<string>): string => {
   const awaiting = item.kind === 'decision' ? awaitingAnswer(item) : null
-  const answered = awaiting === null ? '' : ` (answered in the pane: ${clip(flat(awaiting.text), ANSWER_WIDTH)}; not yet settled)`
+  const answered =
+    item.kind !== 'decision' || awaiting === null
+      ? ''
+      : ` (answered in the pane: ${clip(flat(awaiting.text), ANSWER_WIDTH)}; ${unsettled(item)})`
   const where = item.ledgerSession === current.session ? '' : ` [${item.ledgerSession}]`
 
   return `${itemHeading(item, liveTrackers)}${answered}${where}`
@@ -260,7 +269,7 @@ const decisionText = (item: DecisionItem, ledger: Ledger, liveTrackers: Readonly
   return [
     itemHeading(item, liveTrackers),
     ...(item.options.length === 0 ? [] : ['Options:', ...item.options.map(option => `- ${flat(option)}`)]),
-    ...(awaiting === null ? [] : [`Answered in the pane, ${dayLabel(awaiting.at)}, not yet settled: ${awaiting.text}`]),
+    ...(awaiting === null ? [] : [`Answered in the pane, ${dayLabel(awaiting.at)}, ${unsettled(item)}: ${awaiting.text}`]),
     ...(item.status === 'open' ? [] : [`${item.status === 'resolved' ? 'Resolved' : 'Dropped'}${outcome}`]),
     `Raised in ${originOf(item, ledger)}`,
     ...(item.editedAt === null ? [] : [`Edited, ${dayLabel(item.editedAt)}`]),

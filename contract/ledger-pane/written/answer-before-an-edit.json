@@ -1,0 +1,94 @@
+{
+  "why": "An answer to the old wording is no answer to the new; one given since is.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      }
+    ],
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "S-0001",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "mcp:S-0001"
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "answered",
+        "detail": "JSON",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "edit",
+      "id": "D-0001",
+      "title": "Which store, now?",
+      "options": null,
+      "gives": {
+        "kind": "edited"
+      }
+    },
+    {
+      "do": "answers",
+      "gives": []
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "",
+        "id": "D-0001",
+        "kind": "decision",
+        "ledger_session": "S-0001",
+        "title": "Which store, now?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "resolution": null,
+        "source": "tool",
+        "session_id": "mcp:S-0001",
+        "is_settled": false
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "answered",
+        "detail": "JSON",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store, now?",
+        "actor": "agent",
+        "action": "edited",
+        "detail": "{\"title\":\"Which store?\",\"options\":[\"SQLite\",\"JSON\"]}",
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      }
+    ]
+  }
+}

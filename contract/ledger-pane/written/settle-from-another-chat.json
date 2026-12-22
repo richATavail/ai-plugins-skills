@@ -1,0 +1,73 @@
+{
+  "why": "Any chat of the project may settle a decision; the event names the one that did.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "s2"
+      }
+    ],
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "S-0001",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "mcp:S-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "settle",
+      "id": "D-0001",
+      "by": "S-0002",
+      "status": "resolved",
+      "resolution": "JSON",
+      "gives": {
+        "kind": "settled"
+      }
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "",
+        "id": "D-0001",
+        "kind": "decision",
+        "ledger_session": "S-0001",
+        "title": "Which store?",
+        "status": "resolved",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "resolution": "JSON",
+        "source": "tool",
+        "session_id": "mcp:S-0001",
+        "is_settled": true
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "agent",
+        "action": "resolved",
+        "detail": "JSON",
+        "session_id": "s2",
+        "delivered": false
+      }
+    ]
+  }
+}

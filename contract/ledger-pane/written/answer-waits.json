@@ -1,0 +1,143 @@
+{
+  "why": "What the person answered in the pane waits for the chat that raised the decision, wherever that was moved, the latest of it, until the decision is settled.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "s2"
+      }
+    ],
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "S-0002",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "mcp:S-0001"
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "answered",
+        "detail": "JSON",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "replied",
+        "detail": "neither",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "answers",
+      "gives": [
+        {
+          "id": "D-0001",
+          "kind": "reply",
+          "text": "neither"
+        }
+      ]
+    },
+    {
+      "do": "answers",
+      "by": "S-0002",
+      "gives": []
+    },
+    {
+      "do": "answers",
+      "gives": [
+        {
+          "id": "D-0001",
+          "kind": "reply",
+          "text": "neither"
+        }
+      ]
+    },
+    {
+      "do": "settle",
+      "id": "D-0001",
+      "status": "resolved",
+      "resolution": "neither",
+      "gives": {
+        "kind": "settled"
+      }
+    },
+    {
+      "do": "answers",
+      "gives": []
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "",
+        "id": "D-0001",
+        "kind": "decision",
+        "ledger_session": "S-0002",
+        "title": "Which store?",
+        "status": "resolved",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "resolution": "neither",
+        "source": "tool",
+        "session_id": "mcp:S-0001",
+        "is_settled": true
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "answered",
+        "detail": "JSON",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "replied",
+        "detail": "neither",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "agent",
+        "action": "resolved",
+        "detail": "neither",
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      }
+    ]
+  }
+}

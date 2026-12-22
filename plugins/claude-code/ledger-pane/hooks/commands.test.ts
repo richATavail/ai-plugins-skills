@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { runFailure } from './commands'
+import { runFailure } from './commands.ts'
 
 describe('why a command gave no answer', () => {
   // The host's own words for a slow command, taken from a live pane, read

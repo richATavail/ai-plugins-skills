@@ -1,0 +1,164 @@
+{
+  "why": "The person's changes, and no one else's, are told to the chat they are for, in order, and once.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "s2"
+      }
+    ],
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "S-0001",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "mcp:S-0001"
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "resolved",
+        "detail": "SQLite",
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0002",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "dropped",
+        "detail": null,
+        "session_id": "s2",
+        "delivered": false
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "reopened",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "settle",
+      "id": "D-0001",
+      "status": "resolved",
+      "resolution": "JSON",
+      "gives": {
+        "kind": "settled"
+      }
+    },
+    {
+      "do": "take",
+      "by": "S-0002",
+      "gives": [
+        {
+          "id": "D-0002",
+          "action": "dropped",
+          "detail": null
+        }
+      ]
+    },
+    {
+      "do": "take",
+      "gives": [
+        {
+          "id": "D-0001",
+          "action": "resolved",
+          "detail": "SQLite"
+        },
+        {
+          "id": "D-0001",
+          "action": "reopened",
+          "detail": null
+        }
+      ]
+    },
+    {
+      "do": "take",
+      "gives": []
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "",
+        "id": "D-0001",
+        "kind": "decision",
+        "ledger_session": "S-0001",
+        "title": "Which store?",
+        "status": "resolved",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "resolution": "JSON",
+        "source": "tool",
+        "session_id": "mcp:S-0001",
+        "is_settled": true
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "resolved",
+        "detail": "SQLite",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0002",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "dropped",
+        "detail": null,
+        "session_id": "s2",
+        "delivered": true
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "reopened",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "agent",
+        "action": "resolved",
+        "detail": "JSON",
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      }
+    ]
+  }
+}

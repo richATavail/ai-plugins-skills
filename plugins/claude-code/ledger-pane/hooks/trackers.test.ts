@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { TicketItem } from '../types'
-import type { StatusCommand } from './trackers'
-import { commandFor, parseTrackers, plainLine, plainText, readContent, readStatus, ticketsToCheck } from './trackers'
+import type { StatusCommand } from './trackers.ts'
+import { commandFor, parseTrackers, plainLine, plainText, readContent, readStatus, ticketsToCheck } from './trackers.ts'
 
 /** The entry the documentation gives as its example, which must work as printed. */
 const GITLAB = {

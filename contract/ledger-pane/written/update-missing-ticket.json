@@ -1,0 +1,26 @@
+{
+  "why": "A ticket not recorded is reported, and nothing is written.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "update",
+      "tracker": "jira",
+      "id": "PROJ-9",
+      "status": "Done",
+      "gives": {
+        "kind": "missing"
+      }
+    }
+  ],
+  "end": {
+    "items": [],
+    "events": []
+  }
+}

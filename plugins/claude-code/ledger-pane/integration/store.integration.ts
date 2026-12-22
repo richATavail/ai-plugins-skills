@@ -172,6 +172,87 @@ test('promoting a decision leaves its standing alone', async () => {
   assert.deepEqual(await takeNotes(run, 's1'), [{ tracker: '', itemId: id, title: 'Which store?', action: 'promoted', detail: 'ws-a1' }])
 })
 
+// Another agent may be away when its item is cleared, and the item's events
+// go with it: it must still learn how the person settled its decision, unless
+// it was told, and Claude has no part in it.
+test('clearing another agent’s item leaves it word of how that was settled', async () => {
+  const run = await ready()
+  const session = await link(run, 'mcp:S-0009')
+  const clearedOne = async (title: string, isTold: boolean) => {
+    const id = await openDecision(run, decision(session, { title, sessionId: 'mcp:S-0009' }), 'agent', NOW)
+    const key = { project: ROOT, tracker: '', id }
+    await logAnswer(run, key, { kind: 'option', option: 'JSON' }, 'mcp:S-0009', NOW)
+    await settleDecision(run, key, { status: 'resolved', resolution: 'SQLite' }, 'person', 'mcp:S-0009', NOW)
+    if (isTold) await takeNotes(run, 'mcp:S-0009')
+    assert.equal(await clearItem(run, key, 's1', LATER), true)
+    return id
+  }
+  const told = await clearedOne('Told', true)
+  const untold = await clearedOne("Which 'store'?", false)
+  const word = (id: string, title: string, outcome: unknown) => ({
+    tracker: '',
+    itemId: id,
+    title,
+    action: 'cleared',
+    detail: JSON.stringify({ tier: 'item', items: [{ tracker: '', id, title, untold: outcome }] }),
+  })
+  assert.deepEqual(await takeNotes(run, 'mcp:S-0009'), [
+    word(told, 'Told', null),
+    word(untold, "Which 'store'?", { action: 'resolved', detail: 'SQLite' }),
+  ])
+  assert.deepEqual(await takeNotes(run, 's1'), [])
+  assert.deepEqual(await itemsOf(run), [])
+})
+
+// What the agent is left must be how the decision stood when it was cleared. The
+// person's own settling may have been undone since, and another chat's is no
+// word of theirs.
+test('word of a cleared decision does not repeat a settling undone since', async () => {
+  const run = await ready()
+  const session = await link(run, 'mcp:S-0009')
+  const id = await openDecision(run, decision(session, { sessionId: 'mcp:S-0009' }), 'agent', NOW)
+  const key = { project: ROOT, tracker: '', id }
+  await settleDecision(run, key, { status: 'resolved', resolution: 'SQLite' }, 'person', 'mcp:S-0009', NOW)
+  await reopenDecision(run, key, 'mcp:S-0009', NOW)
+  await settleDecision(run, key, { status: 'resolved', resolution: 'JSON' }, 'agent', 's2', NOW)
+  await clearItem(run, key, 's1', LATER)
+  const word = (await takeNotes(run, 'mcp:S-0009')).at(-1)
+  assert.deepEqual(JSON.parse(word?.detail ?? ''), { tier: 'item', items: [{ tracker: '', id, title: 'Which store?', untold: null }] })
+})
+
+// The same ticket may be tracked again after the person untracked it, and that
+// one cleared, before the agent that had it looks: it must still hear that its
+// own is gone.
+test('clearing a ticket tracked again keeps word of its untracking', async () => {
+  const run = await ready()
+  const session = await link(run, 'mcp:S-0009')
+  const key = { project: ROOT, tracker: 'jira', id: 'PROJ-1' }
+  const track = (raiser: string) =>
+    trackTicket(run, { project: ROOT, session }, ticket('PROJ-1', 'Fix login', { tracker: 'jira', isOpen: false }), 'agent', raiser, NOW)
+  await track('mcp:S-0009')
+  await untrack(run, key, 'Fix login', 'mcp:S-0009', NOW)
+  await track('s1')
+  await clearItem(run, key, 's1', LATER)
+  assert.deepEqual((await takeNotes(run, 'mcp:S-0009')).map(note => note.action), ['untracked'])
+})
+
+// The person answers what they read. An agent may reword its decision between
+// the pane's last look and the press, and the answer would then be to a
+// question they have not seen.
+test('an answer to wording changed since is not saved', async () => {
+  const run = await ready()
+  const id = await openDecision(run, decision(await link(run)), 'agent', NOW)
+  const key = { project: ROOT, tracker: '', id }
+  const answer = { kind: 'option', option: 'SQLite' } as const
+  await editDecision(run, key, { title: 'Delete the old store?', options: ['Yes', 'No'] }, 's1', LATER)
+  assert.equal(await logAnswer(run, key, answer, 's1', LATER, { editedAt: null }), false)
+  assert.equal(await logAnswer(run, key, answer, 's1', LATER, { editedAt: NOW }), false)
+  assert.equal(await logAnswer(run, key, answer, 's1', LATER, { editedAt: LATER }), true)
+  // The record of an edit may be pruned once the pane has read it.
+  await run('DELETE FROM events;')
+  assert.equal(await logAnswer(run, key, answer, 's1', LATER, { editedAt: LATER }), true)
+})
+
 // An answer sent from the pane, an option or a reply with hostile text, is
 // shown, the latest one, while the decision is open; it is never told to Claude again as a note, since it
 // reached Claude as a prompt; and a settled or missing decision takes none.
@@ -193,6 +274,25 @@ test('answers are recorded, the latest shown while open, never as notes', async 
   assert.deepEqual(item?.kind === 'decision' ? item.answer : undefined, null)
   assert.equal(await logAnswer(run, { project: ROOT, tracker: '', id }, { kind: 'option', option: 'SQLite' }, 's1', LATER), false)
   assert.equal(await logAnswer(run, { project: ROOT, tracker: '', id: 'D-ZZZZ' }, { kind: 'option', option: 'SQLite' }, 's1', LATER), false)
+})
+
+// Reopening puts aside what the decision was settled with, the answer that
+// led to it included: told again, it would settle at once what the person has
+// just reopened.
+test('an answer from before a reopening no longer counts', async () => {
+  const run = await ready()
+  const id = await openDecision(run, decision(await link(run)), 'agent', NOW)
+  const key = { project: ROOT, tracker: '', id }
+  const answer = async () => {
+    const [item] = await itemsOf(run)
+    return item?.kind === 'decision' ? item.answer : undefined
+  }
+  await logAnswer(run, key, { kind: 'option', option: 'SQLite' }, 's1', NOW)
+  await settleDecision(run, key, { status: 'resolved', resolution: 'SQLite' }, 'agent', 's1', NOW)
+  await reopenDecision(run, key, 's1', LATER)
+  assert.equal(await answer(), null)
+  await logAnswer(run, key, { kind: 'option', option: 'JSON' }, 's1', LATER)
+  assert.deepEqual(await answer(), { kind: 'option', option: 'JSON', at: LATER })
 })
 
 // An edit keeps the ID and keeps the old wording in its event; an answer

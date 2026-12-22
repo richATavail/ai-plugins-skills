@@ -10,13 +10,16 @@ import {
   archiveTopic,
   attachSession,
   carriedTopic,
+  clearItem,
   clearTier,
   continueSession,
+  editDecision,
   ensureProject,
   findOrCreateTopic,
   isLinked,
   linkSession,
   load,
+  logAnswer,
   markTopicAsked,
   mergeTopic,
   moveItemToNewSession,
@@ -25,11 +28,14 @@ import {
   prune,
   renameSession,
   renameTopic,
+  reopenDecision,
   rows,
   settleDecision,
   takeNotes,
   trackTicket,
+  untrack,
 } from '../hooks/store.ts'
+import type { ItemKey } from '../types'
 import { LATER, NOW, ROOT, decision, link, ready, ticket } from './harness.ts'
 
 // A Claude Code session finds the ledger session it was linked to (a
@@ -41,6 +47,100 @@ test('linking is stable per Claude Code session', async () => {
   assert.equal(await link(run, 's1'), first)
   assert.notEqual(await link(run, 's2'), first)
   assert.equal((await load(run)).sessions.length, 2)
+})
+
+// A clear takes the items of several chats at once. Each other agent must
+// learn which of its own went and what it had not been told of them, from
+// whichever tier was cleared, and the session clearing hears of the clear as
+// it always has.
+for (const tier of ['session', 'topic', 'project'] as const) {
+  test(`clearing a ${tier} leaves word for each other agent whose items go`, async () => {
+    const run = await ready()
+    const session = await link(run, 'mcp:S-0009')
+    const topic = await findOrCreateTopic(run, ROOT, 'Parser', 's1', NOW)
+    await attachSession(run, { project: ROOT, session }, topic.id, 's1', NOW)
+    const elsewhere = await link(run, 's1')
+    const make = async (title: string, sessionId: string, at = NOW, where = session) => ({
+      project: ROOT,
+      tracker: '',
+      id: await openDecision(run, decision(where, { title, sessionId }), 'agent', at),
+    })
+    const answered = await make('Answered', 'mcp:S-0009')
+    const dropped = await make('Dropped', 'mcp:S-0009', LATER)
+    const other = await make('Another agent’s', 'mcp:S-0010')
+    await make('Claude’s', 's1')
+    await logAnswer(run, answered, { kind: 'reply', text: 'neither' }, 'mcp:S-0009', NOW)
+    await settleDecision(run, dropped, { status: 'dropped', resolution: null }, 'person', 'mcp:S-0009', NOW)
+    // An earlier clear's word, still unread, must outlast this one.
+    const early = await make('Early', 'mcp:S-0011', NOW, elsewhere)
+    await settleDecision(run, early, { status: 'resolved', resolution: 'x' }, 'agent', 'mcp:S-0011', NOW)
+    await clearItem(run, early, 's1', NOW)
+    // So must word of a ticket the person untracked, which has no row left.
+    await trackTicket(run, { project: ROOT, session }, ticket('PROJ-1', 'Fix login', { tracker: 'jira' }), 'agent', 'mcp:S-0011', NOW)
+    await untrack(run, { project: ROOT, tracker: 'jira', id: 'PROJ-1' }, 'Fix login', 'mcp:S-0011', NOW)
+    // What an agent settled itself, or was already told, is not news to it.
+    const own = await make('Settled by it', 'mcp:S-0010')
+    await settleDecision(run, own, { status: 'resolved', resolution: 'JSON' }, 'agent', 'mcp:S-0010', NOW)
+    await takeNotes(run, 's1')
+
+    const [target, id, name] =
+      tier === 'session'
+        ? ([{ tier, project: ROOT, session }, session, 'Oct 22'] as const)
+        : tier === 'topic'
+          ? ([{ tier, project: ROOT, topic: topic.id }, topic.id, 'Parser'] as const)
+          : ([{ tier, project: ROOT }, ROOT, 'project'] as const)
+    await clearTier(run, target, name, 's1', LATER)
+
+    const heard = async (raiser: string) =>
+      (await takeNotes(run, raiser)).map(note => [note.itemId, note.title, note.action, note.detail?.startsWith('{') ? JSON.parse(note.detail) : note.detail])
+    const gone = (key: ItemKey, title: string, untold: unknown) => ({ tracker: '', id: key.id, title, untold })
+    assert.deepEqual(await heard('mcp:S-0009'), [
+      [
+        id,
+        name,
+        'cleared',
+        { tier, items: [gone(answered, 'Answered', { action: 'replied', detail: 'neither' }), gone(dropped, 'Dropped', { action: 'dropped', detail: null })] },
+      ],
+    ])
+    assert.deepEqual(await heard('mcp:S-0010'), [
+      [id, name, 'cleared', { tier, items: [gone(other, 'Another agent’s', null), gone(own, 'Settled by it', null)].sort((a, b) => (a.id < b.id ? -1 : 1)) }],
+    ])
+    assert.deepEqual((await heard('mcp:S-0011')).map(([itemId]) => itemId), [early.id, 'PROJ-1'])
+    assert.deepEqual(await heard('s1'), [[id, name, 'cleared', tier]])
+  })
+}
+
+// Whoever is to act on an answer may be away for longer than events are kept.
+// Only one that stands is spared: kept past the edit or the reopening that put
+// it aside, it would count again.
+test('pruning keeps an open decision’s answer only while it stands', async () => {
+  const run = await ready()
+  const session = await link(run)
+  const make = async (title: string) => ({ project: ROOT, tracker: '', id: await openDecision(run, decision(session, { title }), 'agent', NOW) })
+  const answer = (key: ItemKey, option: string) => logAnswer(run, key, { kind: 'option', option }, 's1', NOW)
+  const waiting = await make('Waiting')
+  await answer(waiting, 'SQLite')
+  await answer(waiting, 'JSON')
+  const edited = await make('Edited')
+  await answer(edited, 'SQLite')
+  await editDecision(run, edited, { title: 'Edited since', options: null }, 's1', NOW)
+  const reopened = await make('Reopened')
+  await answer(reopened, 'SQLite')
+  await settleDecision(run, reopened, { status: 'resolved', resolution: 'SQLite' }, 'agent', 's1', NOW)
+  await reopenDecision(run, reopened, 's1', NOW)
+  const settled = await make('Settled')
+  await answer(settled, 'SQLite')
+  await settleDecision(run, settled, { status: 'resolved', resolution: 'SQLite' }, 'agent', 's1', LATER)
+
+  await prune(run, LATER, null)
+  const answers = (await load(run)).items.map(item => [item.title, item.kind === 'decision' ? item.answer : undefined])
+  assert.deepEqual(Object.fromEntries(answers), {
+    Waiting: { kind: 'option', option: 'JSON', at: NOW },
+    'Edited since': null,
+    Reopened: null,
+    Settled: null,
+  })
+  assert.deepEqual(rows(await run("SELECT item_id, detail FROM events WHERE action = 'answered';")), [{ item_id: waiting.id, detail: 'JSON' }])
 })
 
 // A conversation that goes on under a new ID begins where it was, asked or

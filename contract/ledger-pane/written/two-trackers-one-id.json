@@ -1,0 +1,110 @@
+{
+  "why": "Two trackers may use the same ID; each is a ticket of its own.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "track",
+      "tracker": "jira",
+      "id": "PROJ-41",
+      "title": "Fix login",
+      "status": "In Progress",
+      "url": null,
+      "is_open": true,
+      "gives": {
+        "kind": "tracked"
+      }
+    },
+    {
+      "do": "track",
+      "tracker": "linear",
+      "id": "PROJ-41",
+      "title": "Other",
+      "status": "",
+      "url": null,
+      "is_open": true,
+      "gives": {
+        "kind": "tracked"
+      }
+    },
+    {
+      "do": "update",
+      "tracker": "linear",
+      "id": "PROJ-41",
+      "is_open": false,
+      "gives": {
+        "kind": "updated"
+      }
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "jira",
+        "id": "PROJ-41",
+        "kind": "ticket",
+        "ledger_session": "S-0001",
+        "title": "Fix login",
+        "status": "In Progress",
+        "url": null,
+        "source": "tool",
+        "session_id": "mcp:S-0001",
+        "is_settled": false,
+        "is_reported": true,
+        "is_checked": false
+      },
+      {
+        "tracker": "linear",
+        "id": "PROJ-41",
+        "kind": "ticket",
+        "ledger_session": "S-0001",
+        "title": "Other",
+        "status": "",
+        "url": null,
+        "source": "tool",
+        "session_id": "mcp:S-0001",
+        "is_settled": true,
+        "is_reported": true,
+        "is_checked": false
+      }
+    ],
+    "events": [
+      {
+        "tracker": "jira",
+        "item_id": "PROJ-41",
+        "title": "Fix login",
+        "actor": "agent",
+        "action": "tracked",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      },
+      {
+        "tracker": "linear",
+        "item_id": "PROJ-41",
+        "title": "Other",
+        "actor": "agent",
+        "action": "tracked",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      },
+      {
+        "tracker": "linear",
+        "item_id": "PROJ-41",
+        "title": "Other",
+        "actor": "agent",
+        "action": "resolved",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      }
+    ]
+  }
+}

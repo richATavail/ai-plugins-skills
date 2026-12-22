@@ -5,9 +5,10 @@
  * covers it without a session. Which rows a tier shows is `tiers.ts`'s.
  */
 import type { DecisionItem, Item, ItemKey, LedgerSession, TicketItem, Topic } from '../types'
-import { BEADS } from './beads'
-import { CHOOSE_LATER, NO_TOPIC, TOPIC_HEADER, TOPIC_QUESTION } from './capture'
-import type { Note, Settlement } from './store'
+import { BEADS } from './beads.ts'
+import { CHOOSE_LATER, NO_TOPIC, TOPIC_HEADER, TOPIC_QUESTION } from './capture.ts'
+import { OTHER_AGENT } from './store.ts'
+import type { Note, Settlement } from './store.ts'
 
 /**
  * Whether an item belongs in the outstanding group: an open decision, or a
@@ -77,6 +78,12 @@ export const namedAfter = (madeAt: string, text: string): string => {
   const words = text.replace(/\s+/g, ' ').trim()
   return words === '' ? dayLabel(madeAt) : `${dayLabel(madeAt)} · ${clip(words, NAME_LENGTH)}`
 }
+
+/** Whether an agent other than Claude raised the item, through the ledger's MCP server. */
+export const isRaisedElsewhere = (item: Item): boolean => item.sessionId.startsWith(OTHER_AGENT)
+
+/** Whom the person's change to an item is told to: the other agent that raised it, else this Claude Code session. */
+export const toldTo = (item: Item, sessionId: string): string => (isRaisedElsewhere(item) ? item.sessionId : sessionId)
 
 /** That a decision someone went to settle is settled already, and how: `D-7KQ2 is already resolved: SQLite.` */
 export const settledText = (id: string, { status, resolution }: Settlement): string => {
@@ -409,9 +416,12 @@ export const draftedReply = (prompt: string, items: readonly Item[]): { key: Ite
   }
 }
 
+/** Whom an answer to a decision waits for, as the pane says it. */
+const awaited = (item: DecisionItem): string => (isRaisedElsewhere(item) ? 'the agent that raised it' : 'Claude')
+
 /**
  * The line an open decision's detail shows while an answer sent from the
- * pane awaits Claude, `Answered (b), Dec 5 · awaiting Claude`; null when
+ * pane awaits Claude, or the other agent that raised it, `Answered (b), Dec 5 · awaiting Claude`; null when
  * none was sent or the decision is settled. An option is named by the
  * label it opens with in parentheses, else by its place in the list; a
  * reply reads `Answered with a reply`, its text shown beneath the line
@@ -420,12 +430,12 @@ export const draftedReply = (prompt: string, items: readonly Item[]): { key: Ite
 export const answerLine = (item: DecisionItem): string | null => {
   if (item.status !== 'open' || item.answer === null) return null
   const answer = item.answer
-  if (answer.kind === 'reply') return `Answered with a reply, ${dayLabel(answer.at)} · awaiting Claude`
+  if (answer.kind === 'reply') return `Answered with a reply, ${dayLabel(answer.at)} · awaiting ${awaited(item)}`
   const label = /^(\([^()\s]+\))\s/.exec(answer.option)?.[1]
   const place = item.options.indexOf(answer.option)
   const name = label ?? (place === -1 ? 'an option' : `option ${place + 1}`)
 
-  return `Answered ${name}, ${dayLabel(answer.at)} · awaiting Claude`
+  return `Answered ${name}, ${dayLabel(answer.at)} · awaiting ${awaited(item)}`
 }
 
 /**

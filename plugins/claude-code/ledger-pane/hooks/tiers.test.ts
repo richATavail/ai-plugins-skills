@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { DecisionItem, LedgerSession, TicketItem, TierPath, Topic } from '../types'
-import type { Ledger } from './store'
-import { breadcrumb, clearQuestion, clearSummary, homePath, isLive, isSameRow, moveTarget, parentPath, pathOf, recentTopics, tierView } from './tiers'
-import type { ViewLine, ViewOptions } from './tiers'
+import type { Ledger } from './store.ts'
+import { breadcrumb, clearQuestion, clearSummary, homePath, isLive, isSameRow, moveTarget, parentPath, pathOf, recentTopics, tierView } from './tiers.ts'
+import type { ViewLine, ViewOptions } from './tiers.ts'
 
 const HERE = '/work/here'
 const THERE = '/work/there'

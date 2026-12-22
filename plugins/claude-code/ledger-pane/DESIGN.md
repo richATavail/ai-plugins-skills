@@ -295,7 +295,8 @@ tickets. The heading counts only the statuses asked for, and says
 
 An answer sent from the pane (§5.6) that Claude has not settled is on the
 decision's line, cut to 80 characters: the decision is still open, and an
-agent that saw only that would ask again.
+agent that saw only that would ask again. One to a decision another agent raised
+reads `(answered in the pane: SQLite; awaiting the agent that raised it)`.
 
 `id` gives everything the ledger holds of one decision:
 
@@ -500,16 +501,18 @@ again, or selecting another row, collapses it.
   parentheses, else `option 2`. A reply sent from `Something else…`
   reads `Answered with a reply, Dec 5 · awaiting Claude`, with the
   reply's text whole beneath it, wrapped, so the person sees what they
-  said. Either shows until the decision is settled.
+  said. Either shows until the decision is settled, or put aside by an edit or
+  a reopening (§5.6). For a decision another agent raised, it ends `awaiting the
+  agent that raised it`.
 
 ### 5.4 Actions
 
 | Key | On | Action |
 |---|---|---|
 | `1`–`9` | an open decision expanded | Answer it with that option and send the answer to Claude (§5.6) |
-| Enter | an option row | The same, for the option selected |
-| Enter | `Something else…` | Put a reply to the decision in the prompt box, left open (§5.6) |
-| `r` | open decision | Resolve, with an optional one-line resolution typed in the pane; Claude hears of it with the next prompt (§5.5) |
+| Enter | an option row | The same, for the option selected; either saves the answer for the agent that raised the decision, when that is not Claude |
+| Enter | `Something else…` | Put a reply to the decision in the prompt box, left open; for another agent's decision, open a field for one (§5.6) |
+| `r` | open decision | Resolve, with an optional one-line resolution typed in the pane; Claude, or the agent that raised it, hears of it (§5.5) |
 | `d` | open decision | Drop |
 | `r` | open ticket whose tracker cannot be asked about it (§9.1) | `done`: mark it settled in the ledger, leaving its status word and that word's day as they were; Claude hears of it with the next prompt |
 | `d` | open ticket | Stop tracking it (the ticket itself is untouched) |
@@ -557,6 +560,12 @@ them delivered, so Claude does not act on a list that has moved on. A
 ticket is named with its tracker there, as in its row, and one settled with
 `r` reads `marked jira PROJ-41 (Fix login) as done`.
 
+An item another agent raised, through the ledger's MCP server, is that agent's
+work and not Claude's. What the person does to it (resolves, drops, reopens,
+promotes, untracks, marks or moves it) is told to that agent instead, which
+reads it with its next call. What they do to a topic or a ledger session is
+told to Claude, whoever's items are in it.
+
 ### 5.6 Answering a decision from the pane
 
 Choosing an option in the pane is the person answering the question,
@@ -591,13 +600,29 @@ Each answer sent is logged as an `answered` event, its detail the
 option's text, actor `person`, and marked delivered, since the answer
 itself told Claude; the decision's detail reads the latest (§5.3).
 
+An answer **stands** while its decision is open and neither its wording has
+been edited nor it has been reopened since: the edit changed the question, and
+the reopening put aside what the decision was settled with. Only the latest that
+stands is shown or told.
+
 A prompt the plugin submits does not pass through the plugin's own
 `prompt.submit` hook (§13). So undelivered pane changes do not ride
 along with an answer; they wait for the person's next prompt (§5.5).
 And an answer is never kept as a ledger session's opening prompt
 (§6.1), with nothing for the hook to leave out.
 
-`Something else…` puts the same text in the prompt box with
+**A decision another agent raised** is that agent's to act on, so an answer to
+it is saved and never sent to Claude: the `answered` event is written, and a
+toast says `Saved. The agent sees it the next time it uses the ledger; send it a
+message if it is waiting.` The ledger's MCP server gives it to that agent with
+each reply until the decision is settled. No question goes with it, so an
+answer is refused, and the person told, when the decision was settled or
+reworded since they read it, or since they began to type. `Something else…`
+opens a field in the pane for the reply, which is logged as `replied`; on a
+surface without a text field the row is not drawn. `query_ledger` says such an answer awaits the agent
+that raised it, so that Claude does not settle it.
+
+For one of Claude's own, `Something else…` puts the same text in the prompt box with
 `$.prompt.fill`, its `Answer: ` line left empty, for the person to
 write their own answer, ask a question, or start a conversation about
 the decision, and send it. Such a reply is logged as `replied`, its
@@ -744,6 +769,24 @@ open), 4 tickets (1 open)? Tickets in their trackers are untouched.`
 Undelivered events of a cleared tier are delivered first, as one line
 naming the clear.
 
+An agent other than Claude may be away when its items are cleared, and their
+events go with them. So each such agent is left one `cleared` event, written
+after the deletes, naming its items that went and what it had not been told of
+each: the person's answer to an open decision, or how they settled one. Its
+detail is JSON:
+
+```json
+{"tier": "session", "items": [{"tracker": "", "id": "D-7KQ2", "title": "Which store?",
+  "untold": {"action": "resolved", "detail": "SQLite"}}]}
+```
+
+`tier` is `item` for one cleared alone, which is then told to its agent and not to
+Claude; `untold` is null where there was nothing, or what the person had said no
+longer stood. The event's own `tracker` is empty, a ticket's being in the detail,
+so that clearing a ticket tracked again leaves it. A clear also spares what such
+an agent has not read of an earlier clear or an untracking, neither of which has
+an item left.
+
 An item is cleared only once settled: an outstanding one is let go by
 `d`, which drops a decision or stops tracking a ticket. Its confirmation
 names it: `Clear ws-a1 Fix the parser from the ledger? Tickets in their
@@ -758,7 +801,9 @@ project went), so capture continues.
 At session start the plugin prunes, older than the retention period (a
 plugin option, 30 days by default):
 
-- settled items, and events;
+- settled items, and events, but for an open decision's answer that stands
+  (§5.6), since whoever is to act on it may not have seen it yet. Changes
+  another agent has not been told of go with age as others do;
 - ledger sessions with no items, and their links, other than the
   session's own;
 - projects with no ledger sessions, topics or items left. Only an old
@@ -897,7 +942,7 @@ CREATE TABLE sessions (           -- ledger sessions
   FOREIGN KEY (project, topic) REFERENCES topics(project, id)
 );
 CREATE TABLE session_links (
-  claude_session TEXT NOT NULL,   -- $.session.id()
+  claude_session TEXT NOT NULL,   -- $.session.id(); 'mcp:' and an ID for another agent's chat
   project        TEXT NOT NULL,
   ledger_session TEXT NOT NULL,
   linked_at      TEXT NOT NULL,
@@ -917,7 +962,7 @@ CREATE TABLE items (
   resolution     TEXT,
   source         TEXT NOT NULL,   -- shell | question | tool | pane
   promoted_to    TEXT,            -- bead ID once promoted
-  session_id     TEXT NOT NULL,   -- the Claude Code session that recorded it
+  session_id     TEXT NOT NULL,   -- the session that recorded it, as session_links names it
   created_at     TEXT NOT NULL,
   updated_at     TEXT NOT NULL,
   settled_at     TEXT,            -- null while outstanding
@@ -932,7 +977,7 @@ CREATE TABLE events (
   tracker        TEXT NOT NULL DEFAULT '',  -- the item's; empty for a topic or ledger session
   item_id        TEXT NOT NULL,   -- an item, topic or ledger session ID
   title          TEXT NOT NULL,   -- its title or name at the time
-  session_id     TEXT NOT NULL,   -- the Claude Code session it is told to
+  session_id     TEXT NOT NULL,   -- the session it is told to, as session_links names it
   at             TEXT NOT NULL,
   actor          TEXT NOT NULL,   -- agent | person | tracker
   action         TEXT NOT NULL,
@@ -1226,6 +1271,9 @@ ledger-pane/
   second session, attach it to the same topic, and see the topic roll
   both up; continue the first session's ledger session from a third;
   merge, archive and clear a topic; see Claude told of each.
+- An agent using the ledger's MCP server: answer its decision by an option and by
+  `Something else…`, and see the agent told and Claude not; resolve, move and
+  clear others of its items, and see it told of each.
 - Two live sessions of one project, the first idle with its pane open: a
   decision the second opens, then resolves, appears in the first's pane
   within a few seconds; resolving it again from the first is refused with
@@ -1436,6 +1484,8 @@ with the live-session check of §11 still to run.
 | A decision settled once, the later attempt told how | Supported-with-audit | ps-4vi.1 | Live check (§11) |
 | An open pane shows what other sessions and tools write | Supported-with-audit | ps-4vi.2 | Live check (§11) |
 | The topic question in an IDE's Claude chat | Supported | ps-cyi | None: asked and answered in Zed's own form, live |
+| Items another agent raised: answers saved for it, the person's changes told to it, word left by a clear | Supported-with-audit | ps-85g | Live check with the ledger's MCP server (§11) |
+| The ledger's rules as shared cases, `contract/ledger-pane` | Supported | ps-85g.1 | None: run by `contract.integration.ts` |
 | Capture of other trackers' tickets from the shell | Deferred | | A module implementing `Tracker` for each |
 | Nested topics | Deferred | | Not wanted: topics are flat by design |
 
@@ -1553,3 +1603,11 @@ with the live-session check of §11 still to run.
 - **2026-12-22, last.** Version 2.3.0. A Claude chat in an IDE such as Zed is
   asked which topic it belongs to, as a terminal's is (§6.2). Until now it was
   taken for a scripted run and stayed in Unsorted.
+- **2026-12-22, version 2.4.0.** Ready for items raised by agents other than
+  Claude, through an MCP server that will use the same database. An answer to
+  one is saved for its agent and not sent to Claude (§5.6), the person's changes
+  to it are told to that agent (§5.5), and a clear leaves it word of what it had
+  not been told (§6.5). An answer from before a decision was reopened no longer
+  counts, and pruning keeps one that stands (§5.6, §6.6); both hold for Claude's
+  own decisions too. The rules both programs must follow are kept as cases that
+  each runs, in `contract/ledger-pane`. The database's schema is unchanged.

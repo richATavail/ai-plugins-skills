@@ -1,0 +1,87 @@
+{
+  "why": "A decision may be dropped with no words given.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "open",
+      "as": "$d",
+      "title": "Which store?",
+      "options": [
+        "SQLite",
+        "JSON"
+      ],
+      "gives": {
+        "kind": "opened"
+      }
+    },
+    {
+      "do": "settle",
+      "id": "$d",
+      "status": "dropped",
+      "resolution": null,
+      "gives": {
+        "kind": "settled"
+      }
+    },
+    {
+      "do": "settle",
+      "id": "$d",
+      "status": "resolved",
+      "resolution": "JSON",
+      "gives": {
+        "kind": "already",
+        "status": "dropped",
+        "resolution": null
+      }
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "",
+        "id": "$d",
+        "kind": "decision",
+        "ledger_session": "S-0001",
+        "title": "Which store?",
+        "status": "dropped",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "resolution": null,
+        "source": "tool",
+        "session_id": "mcp:S-0001",
+        "is_settled": true
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "$d",
+        "title": "Which store?",
+        "actor": "agent",
+        "action": "opened",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      },
+      {
+        "tracker": "",
+        "item_id": "$d",
+        "title": "Which store?",
+        "actor": "agent",
+        "action": "dropped",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      }
+    ]
+  }
+}

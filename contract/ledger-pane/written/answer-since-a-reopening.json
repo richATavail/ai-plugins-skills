@@ -1,0 +1,141 @@
+{
+  "why": "An answer given since the decision was reopened counts.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      }
+    ],
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "S-0001",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "mcp:S-0001"
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "answered",
+        "detail": "JSON",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "agent",
+        "action": "resolved",
+        "detail": "JSON",
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "reopened",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "replied",
+        "detail": "neither",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "answers",
+      "gives": [
+        {
+          "id": "D-0001",
+          "kind": "reply",
+          "text": "neither"
+        }
+      ]
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "",
+        "id": "D-0001",
+        "kind": "decision",
+        "ledger_session": "S-0001",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "resolution": null,
+        "source": "tool",
+        "session_id": "mcp:S-0001",
+        "is_settled": false
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "answered",
+        "detail": "JSON",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "agent",
+        "action": "resolved",
+        "detail": "JSON",
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "reopened",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "replied",
+        "detail": "neither",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      }
+    ]
+  }
+}

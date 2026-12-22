@@ -1,0 +1,72 @@
+{
+  "why": "A ticket is recorded once in a project, where it was first recorded.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "s2"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "track",
+      "tracker": "jira",
+      "id": "PROJ-41",
+      "title": "Fix login",
+      "status": "In Progress",
+      "url": null,
+      "is_open": true,
+      "gives": {
+        "kind": "tracked"
+      }
+    },
+    {
+      "do": "track",
+      "tracker": "jira",
+      "id": "PROJ-41",
+      "title": "Another",
+      "status": "In Progress",
+      "url": null,
+      "is_open": true,
+      "gives": {
+        "kind": "already"
+      },
+      "by": "S-0002"
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "jira",
+        "id": "PROJ-41",
+        "kind": "ticket",
+        "ledger_session": "S-0001",
+        "title": "Fix login",
+        "status": "In Progress",
+        "url": null,
+        "source": "tool",
+        "session_id": "mcp:S-0001",
+        "is_settled": false,
+        "is_reported": true,
+        "is_checked": false
+      }
+    ],
+    "events": [
+      {
+        "tracker": "jira",
+        "item_id": "PROJ-41",
+        "title": "Fix login",
+        "actor": "agent",
+        "action": "tracked",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      }
+    ]
+  }
+}

@@ -6,7 +6,7 @@
  * `store.ts`'s, behind {@link LedgerFile}.
  */
 import type { CommandRunner } from '../types'
-import type { LedgerFile } from './store'
+import type { LedgerFile } from './store.ts'
 
 /** What the copies are made and deleted with: commands, and any database file by its path. */
 export type BackupTools = { run: CommandRunner; database: (path: string) => LedgerFile }

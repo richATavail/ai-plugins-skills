@@ -11,6 +11,7 @@ import {
   detailLines,
   draftedReply,
   isOutstanding,
+  isRaisedElsewhere,
   isSameItem,
   noteText,
   PROMPT_SECTION,
@@ -22,10 +23,11 @@ import {
   settledText,
   statusText,
   TOOL_SCHEMA,
+  toldTo,
   toolRequest,
   topicInstruction,
   wrapDetail,
-} from './model'
+} from './model.ts'
 
 const HERE = '/work/here'
 const THERE = '/work/there'
@@ -112,6 +114,17 @@ describe('what an item is', () => {
     expect(isSameItem(key, { ...key, tracker: 'azure' })).toBe(false)
     expect(isSameItem(key, { ...key, project: THERE })).toBe(false)
     expect(isSameItem(key, { ...key, id: 'X-2' })).toBe(false)
+  })
+})
+
+describe('whose item it is', () => {
+  // An item another agent raised is that agent's to hear about; every other
+  // is told to the Claude Code session the person is in, whichever raised it.
+  test('the person’s change to an item is told to the agent that raised it, or to this session', () => {
+    const theirs = decision('D-AAAA', { sessionId: 'mcp:S-0009' })
+    const ours = decision('D-BBBB', { sessionId: 'an earlier session' })
+    expect([isRaisedElsewhere(theirs), toldTo(theirs, 's1')]).toEqual([true, 'mcp:S-0009'])
+    expect([isRaisedElsewhere(ours), toldTo(ours, 's1')]).toEqual([false, 's1'])
   })
 })
 

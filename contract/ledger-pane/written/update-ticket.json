@@ -1,0 +1,141 @@
+{
+  "why": "Only what is given changes, and the event says what it did.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      }
+    ],
+    "items": [
+      {
+        "tracker": "jira",
+        "id": "PROJ-41",
+        "ledger_session": "S-0001",
+        "kind": "ticket",
+        "title": "Fix login",
+        "status": "In Progress",
+        "session_id": "mcp:S-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "update",
+      "tracker": "jira",
+      "id": "PROJ-41",
+      "title": "Fix the login",
+      "url": "https://x.test/PROJ-41",
+      "gives": {
+        "kind": "updated"
+      }
+    },
+    {
+      "do": "update",
+      "tracker": "jira",
+      "id": "PROJ-41",
+      "status": "In Review",
+      "gives": {
+        "kind": "updated"
+      }
+    },
+    {
+      "do": "update",
+      "tracker": "jira",
+      "id": "PROJ-41",
+      "status": "Done",
+      "is_open": false,
+      "gives": {
+        "kind": "updated"
+      }
+    },
+    {
+      "do": "update",
+      "tracker": "jira",
+      "id": "PROJ-41",
+      "is_open": false,
+      "gives": {
+        "kind": "updated"
+      }
+    },
+    {
+      "do": "update",
+      "tracker": "jira",
+      "id": "PROJ-41",
+      "is_open": true,
+      "gives": {
+        "kind": "updated"
+      }
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "jira",
+        "id": "PROJ-41",
+        "kind": "ticket",
+        "ledger_session": "S-0001",
+        "title": "Fix the login",
+        "status": "Done",
+        "url": "https://x.test/PROJ-41",
+        "source": "tool",
+        "session_id": "mcp:S-0001",
+        "is_settled": false,
+        "is_reported": true,
+        "is_checked": false
+      }
+    ],
+    "events": [
+      {
+        "tracker": "jira",
+        "item_id": "PROJ-41",
+        "title": "Fix the login",
+        "actor": "agent",
+        "action": "edited",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      },
+      {
+        "tracker": "jira",
+        "item_id": "PROJ-41",
+        "title": "Fix the login",
+        "actor": "agent",
+        "action": "refreshed",
+        "detail": "In Review",
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      },
+      {
+        "tracker": "jira",
+        "item_id": "PROJ-41",
+        "title": "Fix the login",
+        "actor": "agent",
+        "action": "resolved",
+        "detail": "Done",
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      },
+      {
+        "tracker": "jira",
+        "item_id": "PROJ-41",
+        "title": "Fix the login",
+        "actor": "agent",
+        "action": "refreshed",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      },
+      {
+        "tracker": "jira",
+        "item_id": "PROJ-41",
+        "title": "Fix the login",
+        "actor": "agent",
+        "action": "reopened",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      }
+    ]
+  }
+}

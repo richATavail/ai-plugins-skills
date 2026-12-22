@@ -11,8 +11,8 @@
  * its items.
  */
 import type { ClearTarget, Item, ItemKey, LedgerSession, RowKey, SessionKey, TierPath, Topic } from '../types'
-import { countLabel, isOutstanding, isSameItem, projectName } from './model'
-import type { Ledger } from './store'
+import { countLabel, isOutstanding, isSameItem, projectName } from './model.ts'
+import type { Ledger } from './store.ts'
 
 /** What the pane is asked to show, beside the tier. */
 export type ViewOptions = {

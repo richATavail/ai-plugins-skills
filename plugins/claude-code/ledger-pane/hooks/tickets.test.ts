@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { TicketItem } from '../types'
-import { TICKET_SCHEMA, ticketDetail, ticketRequest } from './tickets'
+import { TICKET_SCHEMA, ticketDetail, ticketRequest } from './tickets.ts'
 
 // December 21 where the test runs: the pane prints the reader's local day,
 // so a time fixed in UTC would be another day in some time zones.

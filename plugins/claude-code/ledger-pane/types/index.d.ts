@@ -24,8 +24,9 @@ export type ItemCommon = {
   ledgerSession: string
   title: string
   source: Source
-  // The Claude Code session that first recorded it; a different one reads
-  // as carried over.
+  // The session that first recorded it: a Claude Code session's ID, or `mcp:`
+  // and an ID for a chat of another agent's. One not this session's reads as
+  // carried over.
   sessionId: string
   // ISO 8601, UTC.
   createdAt: string
@@ -39,9 +40,10 @@ export type ItemCommon = {
 export type DecisionStatus = 'open' | 'resolved' | 'dropped'
 
 /**
- * The latest answer the person sent Claude from the pane for an open
+ * The latest answer the person gave in the pane to an open
  * decision: an option pressed, or a reply they drafted from `Something
- * else…` and sent. An answer leaves the decision open until Claude judges
+ * else…` and sent. An answer leaves the decision open until Claude, or the
+ * other agent that raised it, judges
  * whether it settles it, so this is what the pane shows meanwhile.
  */
 export type Answer =
@@ -63,12 +65,19 @@ export type DecisionItem = ItemCommon & {
   promotedTo: string | null
   // The latest answer sent from the pane while the decision is open; null
   // when none was, and always null once it is settled. An answer sent
-  // before Claude's latest edit is superseded by it and not shown.
+  // before the latest edit or reopening is put aside by it and not shown.
   answer: Answer | null
   // When Claude last changed its title or options with `edit`; null when
   // it never has.
   editedAt: string | null
 }
+
+/**
+ * Another agent's decision as the person read it when they began a reply: it
+ * may be settled or reworded while they type. `raiser` is the session that
+ * raised it, and `editedAt` when it had last been edited.
+ */
+export type Replying = ItemKey & { raiser: string; editedAt: string | null }
 
 /**
  * A ticket: an issue in some tracker, which holds its truth, the ledger a
@@ -336,6 +345,8 @@ declare module 'claude-code' {
       isShowingHelp: boolean
       // The selected decision whose resolution is being typed.
       resolving: ItemKey | null
+      // The decision of another agent's that a reply is being typed to.
+      replying: Replying | null
       // The selected decision awaiting a y or x before it is promoted.
       promoting: ItemKey | null
       // A name being typed for a new topic, or a rename.

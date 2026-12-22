@@ -25,7 +25,8 @@ The four are independent, so they run at the same time.
   test in a temporary directory: `migrations` the schema, its migrations and
   twenty writers at once, `backups` the copy made before one, with real files,
   `whereabouts` the `git` and `grep` commands on real repositories, `tiers`
-  topics and ledger sessions, `store` items and hostile text.
+  topics and ledger sessions, `store` items and hostile text, `contract` the
+  shared cases.
   `node --test` runs the files side by side and the tests of one file in turn,
   so keep the files about as long as each other; `harness.ts` is what they
   share, and `schemas.ts` holds databases as older versions wrote them. They
@@ -36,6 +37,13 @@ The four are independent, so they run at the same time.
   the plugin. Without it, type-check from a `tsconfig.json` kept outside the
   folder that includes the API's `claude-code.d.ts` with `hooks/` and `types/`
   (the recipe is at the top of that file).
+
+## The shared cases
+
+`contract/ledger-pane/`, at the top of the repository, holds the ledger's rules
+as JSON cases, which the ledger's other program runs too. To change what is
+written, or what a tool takes, change its case there first; a new file is found
+by its name, with nothing to add here. The folder's README gives the format.
 
 ## Layout
 
@@ -53,7 +61,8 @@ The four are independent, so they run at the same time.
 | `hooks/tiers.ts` | What each tier lists and folds, the breadcrumb, moving between tiers |
 | `hooks/query.ts` | What `query_ledger` takes and answers |
 | `hooks/model.ts` | Row labels, session names, detail text, and the texts Claude is given |
-| `integration/*.integration.ts` | `migrations`, `tiers` and `store`: `store.ts` against a real `sqlite3` |
+| `integration/contract.integration.ts` | The shared cases, run through the plugin's code |
+| `integration/*.integration.ts` | The rest, such as `migrations`, `tiers` and `store`: `store.ts` against a real `sqlite3` |
 | `integration/harness.ts` | What those three share: a new database for each test, and rows to put in it |
 | `types/index.d.ts` | Items, topics, ledger sessions, the `Tracker` interface, and the pane's `$.state` contract |
 

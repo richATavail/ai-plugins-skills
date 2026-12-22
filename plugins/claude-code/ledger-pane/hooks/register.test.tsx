@@ -2,7 +2,7 @@ import { describe, expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { SCHEMA_VERSION } from './store'
+import { SCHEMA_VERSION } from './store.ts'
 
 /**
  * The hooks' wiring, with `sqlite3` and `bd` stood in for: the scripts the
@@ -1817,6 +1817,241 @@ describe('an open pane and what others write', () => {
     await clock.settle()
     await clock.advance(LOOK_MS)
     expect(loads(calls)).toBe(before + 1)
+  })
+})
+
+describe('an item another agent raised', () => {
+  const THEIRS = 'mcp:S-0009'
+  const base = { ledger_session: 'S-0002', session_id: THEIRS, reported_at: '2026-12-21T12:00:00.000Z' }
+  const decided = (isOpen: boolean, raiser: string) => ({
+    ...ticketRow('', 'D-A9Z6', base),
+    kind: 'decision',
+    title: 'Which store?',
+    status: isOpen ? 'open' : 'resolved',
+    settled_at: isOpen ? null : '2026-12-21T13:00:00.000Z',
+    session_id: raiser,
+    answer: null,
+    edited_at: null,
+  })
+  const ticketed = (isOpen: boolean, raiser: string) =>
+    ticketRow('jira', 'PROJ-1', { ...base, settled_at: isOpen ? null : '2026-12-21T13:00:00.000Z', session_id: raiser })
+  /** The test session's ledger session, to move an item into, and the one the item is in. */
+  const TWO_SESSIONS = JSON.stringify([JSON.parse(UNASKED)[0], { ...JSON.parse(UNASKED)[0], id: 'S-0002', name: 'Oct 26' }])
+
+  const TOPIC =
+    '[{"project":"/work/repo","id":"T-0001","name":"Parser","archived_at":null,"created_at":"2026-10-25T12:00:00.000Z","updated_at":"2026-10-25T12:00:00.000Z"}]'
+
+  type Act = {
+    does: string
+    row: (raiser: string) => Record<string, unknown>
+    press: (ui: Awaited<ReturnType<typeof openPane>>, $: Engine) => Promise<unknown>
+    // What only the script that does it holds.
+    script: string
+  }
+  const ACTS: Act[] = [
+    {
+      does: 'resolving it',
+      row: raiser => decided(true, raiser),
+      press: async (ui, $) => {
+        await ui.press({ key: 'resolve' })
+        await $.ui.input({ plugin: 'ledger-pane', key: 'resolution', text: 'SQLite' })
+      },
+      script: 'settled_at = json_extract(',
+    },
+    { does: 'dropping it', row: raiser => decided(true, raiser), press: ui => ui.press({ key: 'drop' }), script: 'settled_at = json_extract(' },
+    { does: 'reopening it', row: raiser => decided(false, raiser), press: ui => ui.press({ key: 'reopen' }), script: "SET status = 'open'" },
+    {
+      does: 'promoting it',
+      row: raiser => decided(true, raiser),
+      press: async ui => {
+        await ui.press({ key: 'promote' })
+        await ui.press({ key: 'create' })
+      },
+      script: 'SET promoted_to =',
+    },
+    { does: 'untracking a ticket', row: raiser => ticketed(true, raiser), press: ui => ui.press({ key: 'untrack' }), script: '"action":"untracked"' },
+    {
+      does: 'moving it to a new session',
+      row: raiser => decided(true, raiser),
+      press: async ui => {
+        await ui.press({ key: 'move' })
+        await ui.press({ key: 'up' })
+        await ui.press({ key: JSON.stringify({ row: 'topic', project: ROOT, topic: 'T-0001' }) })
+        await ui.press({ key: 'move-here' })
+      },
+      script: 'UPDATE items SET ledger_session',
+    },
+    { does: 'marking a ticket done', row: raiser => ticketed(true, raiser), press: ui => ui.press({ key: 'done' }), script: 'reported_at = CASE status' },
+    { does: 'reopening a ticket', row: raiser => ticketed(false, raiser), press: ui => ui.press({ key: 'reopen' }), script: 'reported_at = CASE status' },
+    {
+      does: 'moving it to another session',
+      row: raiser => decided(true, raiser),
+      press: async ui => {
+        await ui.press({ key: 'move' })
+        await ui.press({ key: JSON.stringify({ row: 'session', project: ROOT, session: 'S-0001' }) })
+        await ui.press({ key: 'move-here' })
+      },
+      script: 'UPDATE items SET ledger_session',
+    },
+  ]
+  for (const { does, row, press, script } of ACTS) {
+    // The change is the raising agent's to hear of; told to Claude, it would
+    // set it on work that is not its own.
+    for (const [raiser, hearer] of [
+      [THEIRS, THEIRS],
+      ['an earlier session', 's1'],
+    ] as const) {
+      test(`${does} is told to ${raiser === THEIRS ? 'that agent' : 'this session when Claude raised it'}`, async ($, on) => {
+        const held = row(raiser)
+        const calls = world(
+          on,
+          sql =>
+            isItemsLoad(sql)
+              ? JSON.stringify([held])
+              : sql.includes('FROM sessions\nORDER BY')
+                ? TWO_SESSIONS
+                : sql.includes('FROM topics\nORDER BY')
+                  ? TOPIC
+                  : '',
+          argv => (argv[1] === 'create' ? 'probe-1z1\n' : argv[1] === 'config' ? 'probe\n' : '[]'),
+        )
+        await start($)
+        const ui = await openPane($)
+        if (held.settled_at !== null) await ui.press({ key: 'show done' })
+        await ui.press({ key: JSON.stringify({ row: 'item', project: ROOT, tracker: held.tracker, id: held.id }) })
+        await press(ui, $)
+        expect(calls.sql.find(sql => sql.includes(script))).toContain(`"sessionId":"${hearer}"`)
+        await ui.unmount()
+      })
+    }
+  }
+})
+
+describe('answering another agent’s decision', () => {
+  const ITEM = JSON.stringify({ row: 'item', project: ROOT, tracker: '', id: 'D-A9Z6' })
+  const OPTION_B = `option ${ROOT} D-A9Z6 1`
+  const ELSE = `option ${ROOT} D-A9Z6 else`
+  const SAVED = 'Saved. The agent sees it the next time it uses the ledger; send it a message if it is waiting.'
+  const UNSAVED = 'D-A9Z6 was settled or reworded since, so the answer was not saved. Look at it again.'
+  // What only the script recording an answer holds.
+  const LOGGED = "'person', json_extract("
+
+  /** Opens the pane on a decision of another agent's, expanded; `isFound` is whether it is still open when answered. */
+  const expanded = async ($: Engine, on: On, isFound = true, answer: unknown = null) => {
+    const row = {
+      ...ticketRow('', 'D-A9Z6', { reported_at: null, session_id: 'mcp:S-0009' }),
+      kind: 'decision',
+      title: 'Which way?',
+      status: 'open',
+      options: '["(a) Up","(b) Down"]',
+      answer: answer === null ? null : JSON.stringify(answer),
+      edited_at: null,
+    }
+    const seen = { submitted: 0, filled: 0, toasts: [] as string[] }
+    on('ui.toast', (_$, e) => {
+      seen.toasts.push(e.text)
+      return { value: undefined }
+    })
+    on('prompt.submit', (_$, e) => {
+      seen.submitted += 1
+      return { text: e.text }
+    })
+    on('prompt.fill', () => {
+      seen.filled += 1
+      return { isFilled: true }
+    })
+    // The row as the ledger holds it, for a test to change under the pane.
+    const calls = world(on, sql =>
+      isItemsLoad(sql) ? JSON.stringify([row]) : sql.includes(LOGGED) ? (isFound ? '[{"item_id":"D-A9Z6"}]' : '') : unasked(sql),
+    )
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: ITEM })
+    return { calls, seen, ui, row }
+  }
+
+  // Sent as a prompt, the answer would set Claude on another agent's work: it
+  // is only saved, for the agent that asked.
+  test('an option is saved for that agent and never sent to Claude', async ($, on) => {
+    const { calls, seen, ui } = await expanded($, on)
+    await ui.press({ key: OPTION_B })
+    const logged = calls.sql.find(sql => sql.includes(LOGGED))
+    expect(logged).toContain('"action":"answered","detail":"(b) Down"')
+    expect(logged).toContain('"sessionId":"mcp:S-0009"')
+    expect(seen).toEqual({ submitted: 0, filled: 0, toasts: [SAVED] })
+    await ui.unmount()
+  })
+
+  // The prompt box is Claude's, so a reply to another agent is written in the
+  // pane; an empty one says nothing and is not kept.
+  test('Something else… takes the reply in the pane', async ($, on) => {
+    const { calls, seen, ui } = await expanded($, on)
+    await ui.press({ key: ELSE })
+    await $.ui.input({ plugin: 'ledger-pane', key: 'reply', text: '  ' })
+    expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(false)
+    expect(await ui.find({ key: 'reply' })).toBeUndefined()
+
+    await ui.press({ key: ELSE })
+    await $.ui.input({ plugin: 'ledger-pane', key: 'reply', text: ' neither, wait ' })
+    expect(calls.sql.find(sql => sql.includes(LOGGED))).toContain('"action":"replied","detail":"neither, wait"')
+    expect(seen).toEqual({ submitted: 0, filled: 0, toasts: [SAVED] })
+    expect(await ui.find({ key: 'reply' })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  // Its agent may have settled it since the pane read it, and then the answer
+  // reaches no one: the person must not be told that it was saved.
+  test('an answer to one settled since is said not to be saved', async ($, on) => {
+    const { seen, ui } = await expanded($, on, false)
+    await ui.press({ key: OPTION_B })
+    expect(seen.toasts).toEqual([UNSAVED])
+    await ui.unmount()
+  })
+
+  // The reply takes time to write, and the open pane goes on looking. What was
+  // typed must not vanish unsaid when the decision was settled, or be given as
+  // the answer to wording the person had not seen when they began.
+  for (const [what, change] of [
+    ['settled', { status: 'resolved', settled_at: '2026-12-21T13:00:00.000Z' }],
+    ['reworded', { title: 'Delete it?', edited_at: '2026-12-21T13:00:00.000Z' }],
+  ] as const) {
+    test(`a reply to one ${what} while it was typed is said not to be saved`, async ($, on) => {
+      const { calls, seen, ui, row } = await expanded($, on, false)
+      await ui.press({ key: ELSE })
+      Object.assign(row, change)
+      // Reading the ledger for Claude refreshes the pane, as its own look does.
+      await callQuery($, { kind: 'decision' })
+      await $.ui.input({ plugin: 'ledger-pane', key: 'reply', text: 'neither' })
+      expect(seen.toasts).toEqual([UNSAVED])
+      // Held to the wording there when the field was opened, not to the new one.
+      expect(calls.sql.find(sql => sql.includes(LOGGED))).toContain('"editedAt":null')
+      await ui.unmount()
+    })
+  }
+
+  // While the field is open a digit is typed into it, and must not answer; and
+  // another prompt takes its place rather than standing beside it.
+  test('the field takes the digits, and gives way to another prompt', async ($, on) => {
+    const { ui } = await expanded($, on)
+    await ui.press({ key: ELSE })
+    expect((await ui.find({ key: OPTION_B }))?.props.hotkey).toBeUndefined()
+    await ui.press({ key: ITEM })
+    await ui.press({ key: 'resolve' })
+    expect(await ui.find({ key: 'reply' })).toBeUndefined()
+    expect(await ui.find({ key: 'resolution' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  // Not tested: `Something else…` left out where a surface has no text field,
+  // which Claude Code's mobile app had not in older versions. Every surface the
+  // kit draws has one.
+
+  // The person reads whom the answer waits for, and does not wait on Claude.
+  test('the detail says which agent the answer awaits', async ($, on) => {
+    const { ui } = await expanded($, on, true, { action: 'answered', detail: '(b) Down', at: new Date(2026, 11, 5, 12).toISOString() })
+    expect(await ui.find({ type: 'Text', text: 'Answered (b), Dec 5 · awaiting the agent that raised it' })).toBeDefined()
+    await ui.unmount()
   })
 })
 

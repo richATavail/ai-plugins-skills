@@ -109,6 +109,20 @@ has its link and where it was recorded, not its content.
 `record_decision` has no `list` action; a call that uses one is told to use
 `query_ledger`.
 
+## Decisions from other agents
+
+The ledger can also hold decisions and tickets raised by agents other than
+Claude, through an MCP server that is being built. The pane shows them beside
+Claude's. The difference is who hears from you:
+
+- **Your answer to another agent's decision is saved for that agent** and never
+  sent to Claude. `Something else…` opens a field in the pane for a reply.
+- **What you do to its items**, such as resolving, moving or clearing one, is
+  told to that agent too.
+
+An agent sees either the next time it uses the ledger. If it is waiting for you,
+send it a message.
+
 ## Projects, topics and sessions
 
 - A **project** is the repository root (shared by its worktrees), or the
@@ -219,7 +233,7 @@ are told to Claude with your next typed prompt, not with an answer.
 
 | Key | On | Does |
 |---|---|---|
-| `1`–`9` | open decision, expanded | Answer it with that option, sent to Claude (see above) |
+| `1`–`9` | open decision, expanded | Answer it with that option, sent to Claude, or saved for the other agent that raised it (see above) |
 | `r` | open decision | Resolve, typing the resolution (optional) |
 | `r` | open ticket the ledger cannot ask its tracker about | Mark it done in the ledger; its last status word stays |
 | `d` | open decision / ticket | Drop it / stop tracking it (the ticket itself is untouched) |

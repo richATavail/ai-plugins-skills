@@ -32,17 +32,18 @@ import type {
   ItemKey,
   LiveTracker,
   Naming,
+  Replying,
   RowKey,
   SessionKey,
   TicketItem,
   TierPath,
   TopicKey,
 } from '../types'
-import { LONGEST_KEPT_DAYS, copyOfToday, deleteExpired, keepCopy, listCopies } from './backups'
-import type { BackupTools } from './backups'
-import { BEADS } from './beads'
-import { askedQuestions, topicAnswer } from './capture'
-import { runFailure } from './commands'
+import { LONGEST_KEPT_DAYS, copyOfToday, deleteExpired, keepCopy, listCopies } from './backups.ts'
+import type { BackupTools } from './backups.ts'
+import { BEADS } from './beads.ts'
+import { askedQuestions, topicAnswer } from './capture.ts'
+import { runFailure } from './commands.ts'
 import {
   PROMPT_SECTION,
   TOOL_SCHEMA,
@@ -58,6 +59,7 @@ import {
   isBead,
   isCarriedOver,
   isOutstanding,
+  isRaisedElsewhere,
   isSameItem,
   itemName,
   noteText,
@@ -67,12 +69,13 @@ import {
   namedAfter,
   rowLabel,
   settledText,
+  toldTo,
   topicInstruction,
   toolRequest,
-} from './model'
-import { QUERY_SCHEMA, lookupAnswer, queryAnswer, queryRequest } from './query'
-import * as store from './store'
-import type { Ledger, Runner, TicketState } from './store'
+} from './model.ts'
+import { QUERY_SCHEMA, lookupAnswer, queryAnswer, queryRequest } from './query.ts'
+import * as store from './store.ts'
+import type { Ledger, Runner, TicketState } from './store.ts'
 import {
   breadcrumb,
   clearQuestion,
@@ -86,13 +89,13 @@ import {
   pathOf,
   recentTopics,
   tierView,
-} from './tiers'
-import type { MoveTarget } from './tiers'
-import { TICKET_SCHEMA, ticketDetail, ticketRequest } from './tickets'
-import type { TicketRequest } from './tickets'
-import { NO_SETTINGS, commandFor, isCheckable, liveTrackersOf, parseTrackers, plainContent, plainLine, plainReason, plainText, readContent, readStatus, ticketsToCheck } from './trackers'
-import type { Content, TrackerCommands, TrackerSettings } from './trackers'
-import { earlierSessions, repositoryAt } from './whereabouts'
+} from './tiers.ts'
+import type { MoveTarget } from './tiers.ts'
+import { TICKET_SCHEMA, ticketDetail, ticketRequest } from './tickets.ts'
+import type { TicketRequest } from './tickets.ts'
+import { NO_SETTINGS, commandFor, isCheckable, liveTrackersOf, parseTrackers, plainContent, plainLine, plainReason, plainText, readContent, readStatus, ticketsToCheck } from './trackers.ts'
+import type { Content, TrackerCommands, TrackerSettings } from './trackers.ts'
+import { earlierSessions, repositoryAt } from './whereabouts.ts'
 
 const PANE = 'ledger'
 const TOOL = 'record_decision'
@@ -145,6 +148,7 @@ const settledAtom = atom({ plugin: 'ledger-pane', key: 'isShowingSettled' } as c
 const flatAtom = atom({ plugin: 'ledger-pane', key: 'isFlat' } as const, false)
 const helpAtom = atom({ plugin: 'ledger-pane', key: 'isShowingHelp' } as const, false)
 const resolvingAtom = atom({ plugin: 'ledger-pane', key: 'resolving' } as const, null)
+const replyingAtom = atom({ plugin: 'ledger-pane', key: 'replying' } as const, null)
 const promotingAtom = atom({ plugin: 'ledger-pane', key: 'promoting' } as const, null)
 const namingAtom = atom({ plugin: 'ledger-pane', key: 'naming' } as const, null)
 const pickingAtom = atom({ plugin: 'ledger-pane', key: 'picking' } as const, null)
@@ -1167,9 +1171,10 @@ async function shownPath($: EngineInterface): Promise<TierPath> {
   return (await read($, pathAtom)) ?? homePath(await ledgerOf($), await read($, currentAtom))
 }
 
-/** Closes every prompt the pane may have open: a resolution, a name, a picker, a confirmation. */
+/** Closes every prompt the pane may have open: a resolution, a reply, a name, a picker, a confirmation. */
 async function closePrompts($: EngineInterface): Promise<void> {
   await update($, resolvingAtom, () => null)
+  await update($, replyingAtom, () => null)
   await update($, promotingAtom, () => null)
   await update($, namingAtom, () => null)
   await update($, pickingAtom, () => null)
@@ -1284,6 +1289,40 @@ async function openDecision($: EngineInterface, key: ItemKey): Promise<DecisionI
 }
 
 /**
+ * Saves the person's answer to a decision another agent raised, for that
+ * agent to be given with its next call. It is no prompt, since the work is
+ * not Claude's.
+ */
+async function saveAnswer($: EngineInterface, decision: Replying, answer: store.SentAnswer): Promise<void> {
+  try {
+    const isSaved = await store.logAnswer(runner($), decision, answer, decision.raiser, now(), { editedAt: decision.editedAt })
+    $.ui.toast(
+      isSaved
+        ? 'Saved. The agent sees it the next time it uses the ledger; send it a message if it is waiting.'
+        : `${decision.id} was settled or reworded since, so the answer was not saved. Look at it again.`,
+    )
+  } catch (error) {
+    await fail($, 'recording the answer', error)
+  }
+  await reload($)
+}
+
+/** Another agent's decision as the pane shows it now, to hold an answer to what the person read. */
+const asRead = (item: DecisionItem): Replying => ({
+  project: item.project,
+  tracker: item.tracker,
+  id: item.id,
+  raiser: item.sessionId,
+  editedAt: item.editedAt,
+})
+
+/** The reply typed to another agent's decision was entered; an empty one says nothing. */
+async function submitReply($: EngineInterface, decision: Replying, text: string): Promise<void> {
+  await update($, replyingAtom, () => null)
+  if (text.trim() !== '') await saveAnswer($, decision, { kind: 'reply', text: text.trim() })
+}
+
+/**
  * An option row was pressed: the option goes to Claude as the person's
  * answer, a prompt of its own once the session is idle, and the decision
  * stays open for Claude to settle. The prompt reads as the person's own
@@ -1299,6 +1338,10 @@ async function openDecision($: EngineInterface, key: ItemKey): Promise<DecisionI
 async function answerWith($: EngineInterface, key: ItemKey, option: string): Promise<void> {
   const item = await openDecision($, key)
   if (item === undefined) return
+  if (isRaisedElsewhere(item)) {
+    await saveAnswer($, asRead(item), { kind: 'option', option })
+    return
+  }
   const text = answerText(item, answerPlace(item, await read($, sessionsAtom), await read($, topicsAtom)), option)
   $.ui.toast(`Sending ${item.id}'s answer to Claude.`)
   try {
@@ -1330,6 +1373,11 @@ async function answerWith($: EngineInterface, key: ItemKey, option: string): Pro
 async function draftReply($: EngineInterface, key: ItemKey): Promise<void> {
   const item = await openDecision($, key)
   if (item === undefined) return
+  if (isRaisedElsewhere(item)) {
+    await closePrompts($)
+    await update($, replyingAtom, () => asRead(item))
+    return
+  }
   const text = answerText(item, answerPlace(item, await read($, sessionsAtom), await read($, topicsAtom)), null)
   const draft = await $.prompt.read()
   const filled = await $.prompt.fill(draft.text.trim() === '' ? { text } : { text: `\n${text}`, mode: 'append' })
@@ -1362,7 +1410,7 @@ async function selectedItem($: EngineInterface): Promise<Item | undefined> {
  */
 async function settle($: EngineInterface, item: DecisionItem, settlement: store.Settlement): Promise<void> {
   try {
-    const outcome = await store.settleDecision(runner($), item, settlement, 'person', sessionId, now())
+    const outcome = await store.settleDecision(runner($), item, settlement, 'person', toldTo(item, sessionId), now())
     if (outcome.kind === 'already') $.ui.toast(plainReason(settledText(item.id, outcome)))
     if (outcome.kind === 'missing') $.ui.toast(`${item.id} is no longer in the ledger.`)
   } catch (error) {
@@ -1384,7 +1432,7 @@ const isSettledByHand = (item: Item, live: readonly LiveTracker[]): item is Tick
 async function markTicket($: EngineInterface, item: TicketItem, isOpen: boolean): Promise<void> {
   const key = { project: item.project, tracker: item.tracker, id: item.id }
   try {
-    await store.updateTicket(runner($), key, { isOpen }, 'person', sessionId, now())
+    await store.updateTicket(runner($), key, { isOpen }, 'person', toldTo(item, sessionId), now())
   } catch (error) {
     await fail($, 'marking a ticket', error)
   }
@@ -1422,7 +1470,7 @@ async function dropSelected($: EngineInterface): Promise<void> {
     return
   }
   try {
-    await store.untrack(runner($), item, item.title, sessionId, now())
+    await store.untrack(runner($), item, item.title, toldTo(item, sessionId), now())
   } catch (error) {
     await fail($, 'untracking a ticket', error)
   }
@@ -1438,7 +1486,7 @@ async function reopenSelected($: EngineInterface): Promise<void> {
     return
   }
   try {
-    const isReopened = await store.reopenDecision(runner($), item, sessionId, now())
+    const isReopened = await store.reopenDecision(runner($), item, toldTo(item, sessionId), now())
     if (!isReopened) $.ui.toast(`${item.id} is open already, or no longer in the ledger.`)
   } catch (error) {
     await fail($, 'reopening a decision', error)
@@ -1479,7 +1527,7 @@ async function promote($: EngineInterface, key: ItemKey): Promise<void> {
     const run = runner($)
     const where = { project: item.project, session: item.ledgerSession }
     await trackBead(run, where, { id, title: item.title, status: 'open' })
-    const isPromoted = await store.promoteDecision(run, item, id, sessionId, now())
+    const isPromoted = await store.promoteDecision(run, item, id, toldTo(item, sessionId), now())
     $.ui.toast(isPromoted ? `Promoted ${item.id} to ${id}.` : `Created ${id}, but ${item.id} is no longer in the ledger.`)
   } catch (error) {
     await fail($, 'recording a promotion', error)
@@ -1625,14 +1673,11 @@ async function moveHeld($: EngineInterface, held: ItemKey, target: MoveTarget): 
   await update($, movingAtom, () => null)
   try {
     const run = runner($)
-    if (target.into === 'session') {
-      await store.moveItem(run, held, { project: held.project, session: target.session }, sessionId, now())
-    } else {
-      const item = (await read($, itemsAtom)).find(one => isSameItem(one, held))
-      if (item !== undefined) {
-        const at = now()
-        await store.moveItemToNewSession(run, held, target.topic, namedAfter(at, item.title), sessionId, at)
-      }
+    const item = (await read($, itemsAtom)).find(one => isSameItem(one, held))
+    if (item !== undefined) {
+      const [at, hearer] = [now(), toldTo(item, sessionId)]
+      if (target.into === 'session') await store.moveItem(run, held, { project: held.project, session: target.session }, hearer, at)
+      else await store.moveItemToNewSession(run, held, target.topic, namedAfter(at, item.title), hearer, at)
     }
   } catch (error) {
     await fail($, 'moving an item', error)
@@ -2006,6 +2051,7 @@ export const register: Register = (on, options) => {
     const isFlat = await read($, flatAtom)
     const isShowingHelp = await read($, helpAtom)
     const resolving = await read($, resolvingAtom)
+    const replying = await read($, replyingAtom)
     const promoting = await read($, promotingAtom)
     const naming = await read($, namingAtom)
     const picking = await read($, pickingAtom)
@@ -2209,12 +2255,20 @@ export const register: Register = (on, options) => {
     )
 
     const resolvingItem = resolving === null ? undefined : ledger.items.find(item => isSameItem(item, resolving))
+    const replyingItem = replying === null ? undefined : ledger.items.find(item => isSameItem(item, replying))
     const promotingItem = promoting === null ? undefined : ledger.items.find(item => isSameItem(item, promoting))
     const pickable = (project: string, except: string | null) =>
       ledger.topics.filter(topic => topic.project === project && topic.archivedAt === null && topic.id !== except).slice(0, PICKABLE)
 
     const isPrompting =
-      resolving !== null || promoting !== null || naming !== null || picking !== null || merging !== null || clearing !== null || clearingItem !== null
+      resolving !== null ||
+      replying !== null ||
+      promoting !== null ||
+      naming !== null ||
+      picking !== null ||
+      merging !== null ||
+      clearing !== null ||
+      clearingItem !== null
     const prompts = (
       <Box flexDirection="column">
         {heldItem !== undefined && (
@@ -2241,6 +2295,23 @@ export const register: Register = (on, options) => {
               <Button plain key="confirm-resolve" hotkey="y" label="resolve" onPress={() => submitResolution($, resolving, '')} />
             )}
             <Button plain hotkey="x" label="cancel" onPress={() => update($, resolvingAtom, () => null)} />
+          </Box>
+        )}
+        {replying !== null && Input !== undefined && (
+          <Box flexDirection="column">
+            <Text bold>
+              Reply to {replying.id}
+              {replyingItem === undefined ? '' : `: ${replyingItem.title}`}
+            </Text>
+            <Input
+              key="reply"
+              label="Reply"
+              placeholder="what to tell the agent that raised it"
+              submitLabel="save"
+              autoFocus
+              onSubmit={(value: string) => submitReply($, replying, value)}
+            />
+            <Button plain hotkey="x" label="cancel" onPress={() => update($, replyingAtom, () => null)} />
           </Box>
         )}
         {promotingItem !== undefined && promoting !== null && (
@@ -2363,7 +2434,9 @@ export const register: Register = (on, options) => {
                     onPress={() => void answerWith($, decision, option)}
                   />
                 ))}
-                <Button plain key={`option ${decision.project} ${decision.id} else`} label="Something else…" onPress={() => draftReply($, decision)} />
+                {(Input !== undefined || !isRaisedElsewhere(decision)) && (
+                  <Button plain key={`option ${decision.project} ${decision.id} else`} label="Something else…" onPress={() => draftReply($, decision)} />
+                )}
               </Box>
             )
           const text =

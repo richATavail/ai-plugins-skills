@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { CommandResult, CommandRunner } from '../types'
-import { BEADS } from './beads'
+import { BEADS } from './beads.ts'
 
 /**
  * Output recorded from `bd` 1.2.2 in a throwaway database whose prefix is

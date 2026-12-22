@@ -1,0 +1,153 @@
+{
+  "why": "Text reaches the ledger as it is, whatever it holds; a NUL, which SQLite would end it at, becomes U+FFFD.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "open",
+      "as": "$d",
+      "title": "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 \u0000 end",
+      "options": [
+        "a'b",
+        "c;d",
+        "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 \u0000 end"
+      ],
+      "gives": {
+        "kind": "opened"
+      }
+    },
+    {
+      "do": "edit",
+      "id": "$d",
+      "title": "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 \u0000 end!",
+      "options": [
+        "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 \u0000 end"
+      ],
+      "gives": {
+        "kind": "edited"
+      }
+    },
+    {
+      "do": "settle",
+      "id": "$d",
+      "status": "resolved",
+      "resolution": "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 \u0000 end",
+      "gives": {
+        "kind": "settled"
+      }
+    },
+    {
+      "do": "track",
+      "tracker": "jira",
+      "id": "PROJ-41",
+      "title": "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 \u0000 end",
+      "status": "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 \u0000 end",
+      "url": null,
+      "is_open": true,
+      "gives": {
+        "kind": "tracked"
+      }
+    },
+    {
+      "do": "update",
+      "tracker": "jira",
+      "id": "PROJ-41",
+      "title": "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 \u0000 end!",
+      "status": "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 \u0000 end!",
+      "gives": {
+        "kind": "updated"
+      }
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "",
+        "id": "$d",
+        "kind": "decision",
+        "ledger_session": "S-0001",
+        "title": "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 � end!",
+        "status": "resolved",
+        "options": [
+          "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 � end"
+        ],
+        "resolution": "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 � end",
+        "source": "tool",
+        "session_id": "mcp:S-0001",
+        "is_settled": true
+      },
+      {
+        "tracker": "jira",
+        "id": "PROJ-41",
+        "kind": "ticket",
+        "ledger_session": "S-0001",
+        "title": "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 � end!",
+        "status": "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 � end!",
+        "url": null,
+        "source": "tool",
+        "session_id": "mcp:S-0001",
+        "is_settled": false,
+        "is_reported": true,
+        "is_checked": false
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "$d",
+        "title": "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 � end",
+        "actor": "agent",
+        "action": "opened",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      },
+      {
+        "tracker": "",
+        "item_id": "$d",
+        "title": "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 � end!",
+        "actor": "agent",
+        "action": "edited",
+        "detail": "{\"title\":\"it's \\\"quoted\\\"; DROP TABLE items; -- \\\\ back\\nslash\\t✓ \\\\u0000 � end\",\"options\":[\"a'b\",\"c;d\",\"it's \\\"quoted\\\"; DROP TABLE items; -- \\\\ back\\nslash\\t✓ \\\\u0000 � end\"]}",
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      },
+      {
+        "tracker": "",
+        "item_id": "$d",
+        "title": "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 � end!",
+        "actor": "agent",
+        "action": "resolved",
+        "detail": "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 � end",
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      },
+      {
+        "tracker": "jira",
+        "item_id": "PROJ-41",
+        "title": "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 � end",
+        "actor": "agent",
+        "action": "tracked",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      },
+      {
+        "tracker": "jira",
+        "item_id": "PROJ-41",
+        "title": "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 � end!",
+        "actor": "agent",
+        "action": "refreshed",
+        "detail": "it's \"quoted\"; DROP TABLE items; -- \\ back\nslash\t✓ \\u0000 � end!",
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      }
+    ]
+  }
+}

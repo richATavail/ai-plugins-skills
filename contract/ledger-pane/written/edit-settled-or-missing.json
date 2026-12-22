@@ -1,0 +1,68 @@
+{
+  "why": "A settled decision's wording is what was answered, so it stays.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      }
+    ],
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "S-0001",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "resolved",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "mcp:S-0001",
+        "resolution": "SQLite",
+        "is_settled": true
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "edit",
+      "id": "D-0001",
+      "title": "x",
+      "options": null,
+      "gives": {
+        "kind": "settled"
+      }
+    },
+    {
+      "do": "edit",
+      "id": "D-ZZZZ",
+      "title": "x",
+      "options": null,
+      "gives": {
+        "kind": "missing"
+      }
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "",
+        "id": "D-0001",
+        "kind": "decision",
+        "ledger_session": "S-0001",
+        "title": "Which store?",
+        "status": "resolved",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "resolution": "SQLite",
+        "source": "tool",
+        "session_id": "mcp:S-0001",
+        "is_settled": true
+      }
+    ],
+    "events": []
+  }
+}

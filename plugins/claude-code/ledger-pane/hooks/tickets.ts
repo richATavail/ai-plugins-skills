@@ -4,7 +4,7 @@
  * it without a session. It knows no tracker by name: any may be given.
  */
 import type { TicketItem } from '../types'
-import { dayLabel, isOutstanding } from './model'
+import { dayLabel, isOutstanding } from './model.ts'
 
 /** One call of the `record_ticket` tool, checked; null for what was not given. */
 export type TicketRequest = {

@@ -10,7 +10,7 @@
  * them as 1.2.2 did; `beads.test.ts` holds recordings of each.
  */
 import type { CommandResult, CommandRunner, IssueState, Tracker } from '../types'
-import { runFailure } from './commands'
+import { runFailure } from './commands.ts'
 
 /** The `bd` subcommands that create or change a bead. */
 type BdChange = 'create' | 'q' | 'update' | 'close' | 'reopen'

@@ -6,10 +6,10 @@
  * so any host can supply both. It names no tracker's tool.
  */
 import type { CommandResult, Item, LiveTracker, TicketItem } from '../types'
-import { BEADS } from './beads'
-import { DETAIL_LENGTH, cutTo, isOutstanding } from './model'
-import type { TicketState } from './store'
-import { isPlainHttps, isPlainId, isTrackerName } from './tickets'
+import { BEADS } from './beads.ts'
+import { DETAIL_LENGTH, cutTo, isOutstanding } from './model.ts'
+import type { TicketState } from './store.ts'
+import { isPlainHttps, isPlainId, isTrackerName } from './tickets.ts'
 
 /** The command that prints a ticket's status as a JSON object, and how to read it. */
 export type StatusCommand = {

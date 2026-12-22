@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { DecisionItem, LedgerSession, TicketItem, Topic } from '../types'
-import { QUERY_SCHEMA, lookupAnswer, queryAnswer, queryRequest } from './query'
-import type { ListQuery } from './query'
-import type { Ledger } from './store'
+import { QUERY_SCHEMA, lookupAnswer, queryAnswer, queryRequest } from './query.ts'
+import type { ListQuery } from './query.ts'
+import type { Ledger } from './store.ts'
 
 const HERE = '/work/here'
 const THERE = '/work/there'
@@ -211,11 +211,14 @@ describe('answering a query', () => {
       ...LEDGER,
       items: [
         decision('D-AAAA', { answer: { kind: 'option', option: 'SQLite', at: AT } }),
+        // Another agent's: Claude would settle work that is not its own if told only that it is not settled.
+        decision('D-DDDD', { sessionId: 'mcp:S-0009', answer: { kind: 'option', option: 'JSON', at: AT } }),
         decision('D-CCCC', { answer: { kind: 'reply', text: 'x'.repeat(200), at: AT } }),
       ],
     }
     expect(lines({}, CURRENT, answered).slice(1)).toEqual([
       'D-AAAA  decision  open  Decision D-AAAA (answered in the pane: SQLite; not yet settled)',
+      'D-DDDD  decision  open  Decision D-DDDD (answered in the pane: JSON; awaiting the agent that raised it)',
       `D-CCCC  decision  open  Decision D-CCCC (answered in the pane: ${'x'.repeat(79)}…; not yet settled)`,
     ])
   })
@@ -348,6 +351,7 @@ describe('looking a decision up', () => {
       'for now',
       'Raised in S-0001 "Session S-0001", Oct 22',
     ])
+    expect(found('D-AAAA', [{ ...item, sessionId: 'mcp:S-0009' }])).toContain('Answered in the pane, Oct 22, awaiting the agent that raised it: Both,')
   })
 
   // A settled one says how it ended, and where it went.
