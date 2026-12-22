@@ -131,7 +131,8 @@ topic it belongs to, offering your recent topics; type a new name to make one,
 or choose none and add it to a topic later with `t` in the pane, then the number
 beside a topic. The plugin acts on your answer; Claude never files a session on
 its own. A conversation that Claude Code carries on under a new session ID
-begins in the topic it was in, without asking.
+begins in the topic it was in, without asking. A Claude chat in an IDE such as
+Zed is asked in the same way.
 
 Topics belong to a project, so only those of the project you are in are offered.
 The project is the git repository Claude Code was started in, or moved to with

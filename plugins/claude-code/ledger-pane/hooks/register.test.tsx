@@ -958,6 +958,37 @@ describe('where a session is', () => {
     expect(writtenTo(calls, 'Afterward')).toBe('S-s2')
   })
 
+  // An IDE such as Zed starts a chat as a script would, with no one at a
+  // prompt and nothing attached, yet a person is at it: it is asked, once. A
+  // real script has no one to answer, and must not get the question in its
+  // output.
+  const ADAPTER = { CLAUDE_CODE_ENTRYPOINT: 'sdk-ts', CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' }
+  for (const [what, env, isAsked] of [
+    ['a chat in an IDE is asked', ADAPTER, true],
+    ['a claude -p run is not asked', { ...ADAPTER, CLAUDE_CODE_ENTRYPOINT: 'sdk-cli' }, false],
+    ['another SDK program is not asked', { CLAUDE_CODE_ENTRYPOINT: 'sdk-ts' }, false],
+    // It inherits what the adapter set for the chat it is run from.
+    ['a claude -p run from an IDE chat’s own shell is not asked', { ...ADAPTER, CLAUDE_CODE_CHILD_SESSION: '1' }, false],
+  ] as const) {
+    test(what, async ($, on) => {
+      let hasBeenAsked = false
+      const sqlite = (sql: string): string => {
+        if (sql.includes('topic_asked_at = COALESCE')) hasBeenAsked = true
+        const answer = unasked(sql)
+        return hasBeenAsked ? answer.replace('"topic_asked_at":null', '"topic_asked_at":"2026-10-25T12:00:00.000Z"') : answer
+      }
+      world(on, sqlite, undefined, undefined, undefined, { files: {}, env })
+      on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+      await $.session.start({ cwd: ROOT, surface: null, isInteractive: false })
+      const isQuestionSent = async (text: string): Promise<boolean> => {
+        const entered = await $.prompt.submit({ text, wait: false, origin: { kind: 'sdk' } })
+        return ('drop' in entered ? [] : (entered.context ?? [])).some(one => one.includes('Which ledger topic'))
+      }
+      expect(await isQuestionSent('Fix the parser')).toBe(isAsked)
+      expect(await isQuestionSent('Go on')).toBe(false)
+    })
+  }
+
   // Without that line there is nothing to go by, and the question is put.
   for (const [what, forkedFrom] of [
     ['no line', undefined],

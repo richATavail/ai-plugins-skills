@@ -667,8 +667,14 @@ prompt is what started one of its sessions.
 A session is interactive when it started with a person at the prompt,
 or once a client that draws has attached (`session.attach`): a desktop
 spare starts with no one at it, and the attach is the sign a person has
-taken it up. A `-p` run or an SDK session never attaches and is never
-asked. When an interactive session's ledger session has no topic and has
+taken it up. An IDE that runs Claude through the `claude-agent-acp` adapter,
+as Zed does, starts it as a script would, so it is known by what the adapter
+sets in its environment: `CLAUDE_CODE_ENTRYPOINT` is `sdk-ts` and
+`CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS` is `1` (§13). A `claude -p` run from
+that chat's own shell inherits both, and is told apart by
+`CLAUDE_CODE_CHILD_SESSION`. The IDE draws the question dialog as a form; where
+one shows no forms, the adapter turns the dialog off and the session stays in
+Unsorted. Any other `-p` run or SDK session never attaches and is never asked. When an interactive session's ledger session has no topic and has
 not been asked, the `prompt.submit` hook attaches to that prompt, as context,
 an instruction to ask the topic question in the question dialog at the
 start of the reply, before other work, and marks the ledger session
@@ -1224,6 +1230,8 @@ ledger-pane/
   decision the second opens, then resolves, appears in the first's pane
   within a few seconds; resolving it again from the first is refused with
   the outcome it has.
+- A new Claude chat in Zed: the topic question comes as a form with the first
+  message, and the chat is filed under the topic picked.
 
 ## 12. Before building: the repository
 
@@ -1378,6 +1386,18 @@ was written.
   database already in it, and an `UPDATE` matching no row changed neither.
   `PRAGMA data_version` cannot serve: it compares only within one connection.
   §8.4 follows from this.
+- **Claude in Zed.** Seen with `claude-agent-acp` 0.119.2 and Claude Code
+  2.1.355 and 2.1.356: the ledger's tools work and the first prompt reaches the
+  hook, but `isInteractive` is false and nothing attaches. Both running chats had
+  `CLAUDE_CODE_ENTRYPOINT=sdk-ts` and
+  `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1`; the adapter's source sets the second
+  for every chat. A `claude -p` run by the Bash tool of a session with both had
+  both too, and `CLAUDE_CODE_CHILD_SESSION=1`, which the outer session had not.
+  None of these is documented. Were either of the first two to go, these chats
+  would again not be asked; were the third, a run inside one would be. Asked, the
+  chat put `AskUserQuestion`, Zed drew it as a form, and the answer reached the
+  hook as a terminal's does. By the adapter's source, text typed beside a picked
+  option is a note and leaves the answer as it is. §6.2 follows from this.
 
 ## 14. Roadmap
 
@@ -1415,6 +1435,7 @@ with the live-session check of §11 still to run.
 | A copy of the database before an upgrade, deleted when its time is up | Supported-with-audit | ps-98h | The next upgrade on a person's machine: only the test kit has shown the pane's line |
 | A decision settled once, the later attempt told how | Supported-with-audit | ps-4vi.1 | Live check (§11) |
 | An open pane shows what other sessions and tools write | Supported-with-audit | ps-4vi.2 | Live check (§11) |
+| The topic question in an IDE's Claude chat | Supported | ps-cyi | None: asked and answered in Zed's own form, live |
 | Capture of other trackers' tickets from the shell | Deferred | | A module implementing `Tracker` for each |
 | Nested topics | Deferred | | Not wanted: topics are flat by design |
 
@@ -1529,3 +1550,6 @@ with the live-session check of §11 still to run.
   decision is settled only once, the later attempt being told how it stands
   (§4.3, §5.4), and an open pane shows what other sessions and tools write
   without waiting for a turn to end (§8.4).
+- **2026-12-22, last.** Version 2.3.0. A Claude chat in an IDE such as Zed is
+  asked which topic it belongs to, as a terminal's is (§6.2). Until now it was
+  taken for a scripted run and stayed in Unsorted.

@@ -180,7 +180,8 @@ let link: Link | null = null
 // The making of the latest link, for the next to wait on.
 let linking: Promise<unknown> = Promise.resolve()
 // Whether a person is at the prompt to answer the topic question: true for
-// a session started under one, or once a client that draws has attached.
+// a session started under one, for a chat in an IDE (`isAdapterChat`), or once
+// a client that draws has attached.
 let isInteractive = false
 // Whether the pane lets the terminal's own background show through: the
 // `background` option's value at each load, which /ledger-background
@@ -797,6 +798,22 @@ async function captureShell($: EngineInterface, isCreating: boolean, stdout: str
   }
   await store.refreshTickets(run, project, TRACKER.name, ticketStates(mentioned, shown), now())
   await reload($)
+}
+
+/**
+ * Whether an IDE runs this chat through the `claude-agent-acp` adapter, as
+ * Zed does. A person is at it, though Claude Code starts it as it would a
+ * script's session. Known by two variables the adapter's chats have, which a
+ * `claude -p` run from the chat's own shell inherits: a third says it is such a
+ * run. None is documented, and without the first two the chat is taken for a
+ * script's.
+ */
+async function isAdapterChat($: EngineInterface): Promise<boolean> {
+  return (
+    (await $.env.get('CLAUDE_CODE_ENTRYPOINT')) === 'sdk-ts' &&
+    (await $.env.get('CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS')) === '1' &&
+    (await $.env.get('CLAUDE_CODE_CHILD_SESSION')) === undefined
+  )
 }
 
 /**
@@ -1844,7 +1861,7 @@ export const register: Register = (on, options) => {
   trackersFile = typeof options.trackers_file === 'string' ? options.trackers_file.trim() : ''
 
   on('session.start', async ($, e, next) => {
-    isInteractive = e.isInteractive
+    isInteractive = e.isInteractive || (await isAdapterChat($))
     await $.command.register({ name: 'ledger', description: 'Show or hide the ledger of decisions and tickets, by project, topic and session' })
     await $.command.register({ name: 'ledger-background', description: 'Switch the ledger pane between an opaque and a transparent background for this session' })
     await $.tool.register({
