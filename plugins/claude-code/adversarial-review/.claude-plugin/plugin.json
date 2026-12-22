@@ -1,6 +1,6 @@
 {
   "name": "adversarial-review",
-  "version": "0.5.1",
-  "description": "An independent reviewer for a change (/adversarial-review), working through its findings (/adversarial-review-resolve), and a live findings pane (/review-pane)",
+  "version": "0.6.0",
+  "description": "An independent reviewer for a change or for existing code (/adversarial-review), working through its findings (/adversarial-review-resolve), and a live findings pane (/review-pane)",
   "types": "./types/index.d.ts"
 }

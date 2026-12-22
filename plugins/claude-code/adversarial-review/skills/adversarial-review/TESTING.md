@@ -50,6 +50,24 @@ first round of user testing and the report changes that followed.
   Goal block (omitted for a blind review), the base commit shows 12
   characters, and an old `run.json` without `goal` still renders.
 
+- **Existing code** (`--path`): `target.py --self-test` covers picks, exclusions
+  and their nesting, both kinds of decision on a flagged folder, awkward names,
+  links, nested repositories, configuration, and the same folder with and without
+  git; `render_report.py --self-test` covers coverage and exclusions. A review of
+  a change was compared with the version before this feature: its filled brief,
+  its deep prompts and its report are identical, byte for byte.
+- **One reviewer of existing code**, by hand from `path-review.md` with a Haiku
+  reviewer, on a folder outside git with a space in its name, an excluded folder
+  and a `build` folder: it found both planted bugs, left out a planted bug
+  outside the target, and recorded both files as read. Its test run left a
+  `__pycache__` in the reviewed folder, so the brief now says how to avoid that.
+
+- **An independent review of the `--path` feature** found that an exclusion
+  inside a hidden folder brought the rest of that folder in, that a reviewer
+  missing from `run.json` shrank the target the report measured against, and that
+  whole folders left out were not in the report. Each has a self-test that failed
+  before its fix.
+
 ## Found by your first real run
 
 - Agents launch in the background, so `SKILL.md` §6 no longer says to wait
@@ -81,6 +99,8 @@ brief.
   repo. They may not appear in the slash menu until a new session.
 - **The wovenspec variant.** Written, not run: no review was done over a
   wovenspec repo.
+- **Existing code, as a user**: the questions and confirmation, a divided
+  target, `deep` with parts, and changing the selection.
 - **`--goal-from`.** Never run. A goal typed under Other was exercised in
   your run; the `--goal` flag and the tracker lookup were not.
 - **Real-model quality.** Reviews used Sonnet and Haiku to keep cost down.

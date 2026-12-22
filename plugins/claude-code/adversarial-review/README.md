@@ -1,12 +1,14 @@
 # adversarial-review
 
-An independent review of a change in Claude Code, and the tools to act on it:
+An independent review of a change, or of existing code, in Claude Code, and the
+tools to act on it:
 
 - [`/adversarial-review`](skills/adversarial-review/README.md) launches one
   reviewer agent that has not seen your reasoning. It reads the diff, the code
   around it and the governing documents, tries to show where they disagree,
   and writes findings plus an HTML report to `.adversarial-review/` in the
-  repository.
+  repository. With `--path` it reviews files and folders as they stand, with no
+  change needed, in or out of a git repository.
 - [`/adversarial-review-resolve`](skills/adversarial-review-resolve/README.md)
   works through a run's findings, records each as fixed, invalid or deferred,
   and closes the run.

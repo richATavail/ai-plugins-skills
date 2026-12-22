@@ -10,6 +10,9 @@ reader with no stake in the implementation: it receives the change, the
 documents that govern it, and optionally a statement of the goal, and
 tries to show where the code and those disagree.
 
+It also reviews code that has not changed: a person can point it at files and
+folders and have them read as they stand (§5.6).
+
 The tool is self-contained. A person can run it on code they wrote
 themselves, with no orchestrating agent, no tracker, and no session
 history. Nothing in it assumes any of those exist.
@@ -21,7 +24,7 @@ that outlive the session, and tracks them to resolution.
 ## 2. Invocation
 
 ```
-/adversarial-review [deep] [--no-wovenspec] [--goal "<text>" | --goal-from <id>]
+/adversarial-review [--path <path>]... [--exclude <path>]... [deep] [--no-wovenspec] [--goal "<text>" | --goal-from <id>]
 /adversarial-review-resolve [<run-dir> | <report.html> | <findings.jsonl>]
 /adversarial-review-resolve --list | --list-resolved | --list-pending
 ```
@@ -29,6 +32,8 @@ that outlive the session, and tracks them to resolution.
 | Argument | Effect |
 |---|---|
 | none | One reviewer agent, one pass. |
+| `--path <path>` | Review a file or folder as it stands, with no diff (§5.6). Repeatable. |
+| `--exclude <path>` | Leave a file or folder out of what `--path` picks. Repeatable. |
 | `deep` | A workflow: parallel reviewers, one per dimension, and an independent verifier per finding. Costs several times more. |
 | `--no-wovenspec` | Skip wovenspec detection and run the generic review. |
 | `--goal "<text>"` | The task statement (§5.1), passed through verbatim. |
@@ -61,8 +66,9 @@ to four options per question. Deep mode uses all four.
 1. **Scope.** Options are built from the detected stack: the whole branch
    against the default branch; uncommitted changes only; a unit chosen
    from the changed ones (Cargo crate, Gradle or Maven module, package
-   directory, Python package). With more changed units than options, the
-   most-changed are listed and "Other" takes a path.
+   directory, Python package); or existing code at a path (§5.6). The
+   question holds four options, so only the most-changed unit is listed, and
+   "Other" takes the path of another.
 2. **Goal.** "None (blind review)", or "Other" for the statement typed
    in. Skipped when `--goal` or `--goal-from` is given.
 3. **Reviewer model.** Choices come from `config.toml` (§9), not from the
@@ -229,6 +235,62 @@ use absolute paths.
 
 Invoking `deep` is the opt-in the Workflow tool requires.
 
+### 5.6 Reviewing existing code
+
+With `--path`, the target is chosen files and folders as they are on disk,
+uncommitted edits included. The coordinator's steps are in `path-review.md`,
+which replaces some of `SKILL.md`'s and is read only for such a review.
+
+**Same machinery, its own words.** The run, report, pane and resolve steps are
+those of a diff review. The brief shares its reporting rules, and has a second
+wording for the passages that speak of a change. Diffing against an empty tree
+would need no second wording, but would present old code as new, and the
+reviewer would judge it as that.
+
+**The root** is the widest folder reviewers may read, and holds the run. It is
+the git repository that contains every pick; else the session's directory, if it
+contains them; else the deepest folder that does. A target outside the
+session's directory is therefore not visible in the pane, and the skill says so.
+Git is not needed: without a repository a run id ends in `nogit` and
+`base_commit` is empty.
+
+**What is in scope** is decided by `scripts/target.py`, not by the coordinator's
+own search, so it does not depend on the platform's tools and is the same each
+time. The decision nearest to a file wins, so a file can be picked from an
+excluded folder. In a repository, files git ignores are out unless picked. The
+script names what it could not include: binaries, links that lead outside the
+root, hidden folders where there is no git to judge them, submodules and the
+like. The report lists these too.
+
+**Dependencies and build output** are left out on purpose. The script flags
+folders by name (`[path].build_folders`) and the manifest beside them, but does
+not drop them, because `build` or `target` can hold source. The coordinator
+decides on each, asks when it cannot tell, and records the reason. It cannot
+overrule the person: a folder they picked is reviewed.
+
+**How many reviewers** is the coordinator's judgment from file and line counts,
+since a folder, unlike a diff, has no natural size. It never opens the code to
+decide, which keeps it independent. Files are divided among parts `P1`, `P2` and
+so on, and the script refuses a division that drops a file or gives it to two
+parts. With `deep`, every part gets a reviewer per dimension.
+
+**Staying on target.** Reviewers read anything under the root, but report only
+defects in the target or in how it and other code work together. In a divided
+review a defect belongs to the part whose file has to change, so that it is
+reported once.
+
+**Confirmation.** The person sees the picks, the exclusions with their reasons,
+the size and the reviewers, and starts, changes or cancels. Nothing is created
+before that. `ask = false` states the same facts and goes on. The script writes
+the file lists only if the files are the ones that were confirmed.
+
+**Coverage** answers for a folder what §5.3 answers for a check: whether it was
+looked at. Reviewers record each file they have read in full. The report
+compares that with every file in scope and names the rest, so a reviewer that
+dies, or skims, or was never started, shows as a gap. It rests on the reviewer's word, and the
+report says so. Records for files outside the reviewer's list count for nothing,
+and neither do those of a reviewer that failed.
+
 ## 6. Output
 
 ```
@@ -238,13 +300,22 @@ Invoking `deep` is the opt-in the Workflow tool requires.
     run.json                 run id, variant, review kind, mode, scope, base
                              commit, reviewer model, goal source, goal
                              (verbatim, empty when blind), state, and
-                             `closed` {at, by, note} once §7.1 closes it
+                             `closed` {at, by, note} once §7.1 closes it; for
+                             existing code also `target` ("path"), `paths`,
+                             `excluded` [{path, by, reason}] and `reviewers`
+                             [{id, files, failed}]
     findings.jsonl           §5.4
     checks.jsonl             one {name, covered} per check run
+    brief.md                 existing code only: the brief all reviewers read
+    scope.txt, parts/P1.txt  existing code only: every file, and each part's
+    left_out.jsonl           existing code only: {path, reason} for each file or
+                             folder that could not be reviewed
+    coverage.jsonl           existing code only: {reviewer, read: [files]}
     report.html              static report
 ```
 
-`<run-id>` is a UTC timestamp plus the short head commit.
+`<run-id>` is a UTC timestamp plus the short head commit, or `nocommit` or
+`nogit` without one.
 
 Severity counts are computed from `findings.jsonl` when the report is
 rendered, not stored, so a status change can never leave them stale.
@@ -413,10 +484,15 @@ skills/adversarial-review/
   DESIGN.md                  this document
   config.toml                shipped defaults (§4.1): model labels and per-mode
                              defaults; deep: dimension cap, verifier batching
-  reviewer-brief.md          the §5.1 brief, generic and wovenspec sections
+  path-review.md             the steps for existing code (§5.6)
+  reviewer-brief.md          the §5.1 brief, and the sections that fill it for a
+                             change, for existing code and for wovenspec
   report-template.html       §6
   deep-review.workflow.js    the `deep` workflow (§5.5)
   scripts/render_report.py   run directory -> report.html; `--self-test`
+  scripts/target.py          picked paths -> files, sizes and parts (§5.6);
+                             `--self-test`
+  scripts/deep_review_test.mjs  tests the workflow without starting agents
   scripts/runs.py            list / locate / set / apply-verdicts; `--self-test`
 skills/adversarial-review-resolve/
   SKILL.md                   reaches runs.py through ${CLAUDE_PLUGIN_ROOT}

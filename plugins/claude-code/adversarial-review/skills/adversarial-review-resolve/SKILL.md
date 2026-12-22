@@ -48,7 +48,9 @@ If `state` is `running`, say the reviewer may still be writing and stop.
 ## 3. Re-verify before deciding
 
 A finding was true of the tree the review saw (`base_commit` and the code
-then). Anchors rot. For each `open` finding, read the code now:
+then). An empty `base_commit` means there was no commit, often because the code
+is not in a git repository: there is nothing to compare with, so go by the
+files. Anchors rot. For each `open` finding, read the code now:
 
 - Open `file` near `line`. If the code moved, find it by the symbol or text
   the finding names.

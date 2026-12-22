@@ -17,11 +17,21 @@ claude plugin test .
 npx --yes -p typescript@5.6.3 tsc --noEmit -p .
 python3 -B skills/adversarial-review/scripts/runs.py --self-test
 python3 -B skills/adversarial-review/scripts/render_report.py --self-test
+python3 -B skills/adversarial-review/scripts/target.py --self-test
+node skills/adversarial-review/scripts/deep_review_test.mjs
 ```
 
 - `claude plugin test` runs the pane's `hooks/*.test.ts` files.
-- The two scripts are also held to ruff and strict pyright
-  (`skills/adversarial-review/TESTING.md`).
+- The Python scripts are also held to strict pyright and to ruff, with tabs and
+  80 columns:
+
+  ```bash
+  npx --yes pyright skills/adversarial-review/scripts
+  ruff check --line-length 80 --ignore EXE001,TRY004,W191,D206 skills/adversarial-review/scripts
+  ruff format --check --line-length 80 --config "format.indent-style='tab'" skills/adversarial-review/scripts
+  ```
+- `deep_review_test.mjs` runs the deep workflow with stand-ins for the agents, so
+  it costs nothing.
 - `tsc` needs `.claude-plugin/types/`, which Claude Code writes when it loads
   the plugin. Without it, type-check from a `tsconfig.json` kept outside the
   folder that includes the API's `claude-code.d.ts` with `hooks/` and `types/`
