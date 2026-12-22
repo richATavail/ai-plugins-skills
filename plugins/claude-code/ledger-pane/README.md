@@ -16,12 +16,10 @@ load this version.
   stays their source of truth; the ledger never changes a bead. When `bd`
   does not answer a refresh, the pane says its statuses may be stale until
   one succeeds. To track a bead that already exists, such as one from another
-  session, ask Claude to record it: `record_ticket` with the tracker `bd`.
-- **Tickets of any other tracker**, which Claude records with the
-  `record_ticket` tool when it creates or closes one: the tracker, the
+  session, ask Claude to add it to the ledger.
+- **Tickets of any other tracker**, such as GitHub, GitLab or Jira, which
+  Claude records (see [Adding tickets](#adding-tickets)): the tracker, the
   ticket's ID and title, and its link and status when there are any. The
-  ledger does not watch other trackers' command-line tools as it does `bd`, so
-  a ticket Claude did not record is not listed; ask it to record one. The
   status is as good as the day Claude reported it, which the pane shows, unless
   you give the ledger a command to ask with (see
   [Asking your trackers](#asking-your-trackers)).
@@ -40,6 +38,32 @@ load this version.
   whole. The tool's description and the system prompt tell Claude it can.
   The old wording is kept in the ledger's history, and the decision's
   detail reads `Edited, Dec 14`. A settled decision cannot be edited.
+
+## Adding tickets
+
+**Beads are added for you.** The plugin sees the `bd` commands a session runs
+and records the beads they create.
+
+**Tickets from GitHub, GitLab, Jira or any other tracker are added by Claude**,
+with the plugin's `record_ticket` tool. The plugin tells Claude to record a
+ticket whenever it creates or closes one, so you normally don't need to ask. It
+can miss one, because nothing watches those trackers' tools; if a ticket isn't
+in the pane, ask for it.
+
+**Ask Claude to add any other ticket**, such as one that already exists or that
+someone else made:
+
+- "Add https://github.com/owner/repo/issues/12 to the ledger."
+- "Add Jira ticket PROJ-41, 'Fix the login page', to the ledger. It's in
+  progress."
+- "Add my open GitHub issues in this repository to the ledger."
+
+Give the link when there is one: the GitHub and GitLab examples below need it to
+refresh a ticket. For a tracker Claude can't read, give the title too.
+
+You can't add a ticket from the pane itself. The commands in
+[Asking your trackers](#asking-your-trackers) refresh tickets that are already
+in the ledger; they never add any.
 
 ## What Claude can look up
 
