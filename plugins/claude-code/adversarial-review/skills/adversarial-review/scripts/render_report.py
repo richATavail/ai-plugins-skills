@@ -6,8 +6,10 @@ Usage:
 	render_report.py --self-test
 
 Reads `run.json`, `findings.jsonl` and `checks.jsonl` from RUN_DIR and the
-page template beside the skill, and writes `RUN_DIR/report.html`. The report
-is a pure function of those files, so the resolve skill can regenerate it
+page template beside the skill, and writes `RUN_DIR/report.html`. For a review
+of existing code it also reads `scope.txt`, `left_out.jsonl`, the file lists in
+`parts/` and what the reviewers recorded in `coverage.jsonl`, and prints how many files were read
+after the report's path. The report is a pure function of those files, so the resolve skill can regenerate it
 after it changes a finding's status.
 
 A reviewer that dies mid-write leaves a half-written last line in a
@@ -18,13 +20,15 @@ not merely cut short.
 Needs Python 3.12 or newer and the standard library only.
 """
 
+import contextlib
 import html
+import io
 import json
 import re
 import sys
 import tempfile
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast
@@ -44,6 +48,10 @@ STATES: Final = ("running", "complete", "failed")
 COMMIT_WIDTH: Final = 12
 """How many characters of a commit hash the report shows."""
 
+OPEN_LIST: Final = 20
+"""Longest list of paths left out that is shown without being opened: a
+folder of images would otherwise push everything after it off the page."""
+
 SUMMARY_WIDTH: Final = 110
 """Longest check description shown before the check collapses."""
 
@@ -51,6 +59,120 @@ TEMPLATE: Final = (
 	Path(__file__).resolve().parent.parent / "report-template.html"
 )
 """The page the report is poured into."""
+
+
+TARGETS: Final = ("change", "path")
+"""What a run reviews: a diff, or existing code at chosen paths."""
+
+DECIDERS: Final = ("person", "agent", "config")
+"""Who can have kept a path out of a review."""
+
+PART_FILE: Final = re.compile(r"parts/P[1-9][0-9]*\.txt")
+"""A reviewer's file list. `run.json` names it, and the report reads it, so
+nothing outside the run's own `parts` folder is accepted."""
+
+
+@dataclass(frozen=True, slots=True)
+class Exclusion:
+	"""A path kept out of a review of existing code.
+
+	Attributes:
+		path: The path, or the configured pattern.
+		by: One of `DECIDERS`.
+		reason: Why.
+	"""
+
+	path: str
+	by: str
+	reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class Reviewer:
+	"""One reviewer of existing code and what it was given.
+
+	Attributes:
+		id: Such as `P1`, or `P1-D2` for one dimension of a deep review.
+		files: Its file list, relative to the run directory.
+		is_failed: Whether it did not finish.
+	"""
+
+	id: str
+	files: str
+	is_failed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Coverage:
+	"""Files a reviewer says it read, from a `coverage.jsonl` line.
+
+	Attributes:
+		reviewer: The reviewer's id.
+		read: The files it read in full.
+	"""
+
+	reviewer: str
+	read: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Reading:
+	"""How much of its list one reviewer read.
+
+	Attributes:
+		reviewer: The reviewer.
+		read: Files on its list that it recorded; none if it failed, since
+			nothing says what it would have reported on them.
+		unread: The rest of its list.
+	"""
+
+	reviewer: Reviewer
+	read: tuple[str, ...]
+	unread: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class LeftOut:
+	"""A path that could not be reviewed, from a `left_out.jsonl` line.
+
+	Attributes:
+		path: The file, or a whole folder.
+		reason: Why.
+	"""
+
+	path: str
+	reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class Scope:
+	"""What a review of existing code set out to read, and what it read.
+
+	Attributes:
+		files: Every file of the target. The total comes from here and not
+			from the reviewers' lists, so that a reviewer missing from
+			`run.json` shows as a gap instead of a smaller target.
+		left_out: What could not be reviewed.
+		readings: How far each reviewer got.
+	"""
+
+	files: tuple[str, ...]
+	left_out: tuple[LeftOut, ...]
+	readings: tuple[Reading, ...]
+
+	def read_count(self) -> int:
+		"""How many of the files at least one reviewer read."""
+		read = {path for reading in self.readings for path in reading.read}
+		return len(read.intersection(self.files))
+
+	def unassigned(self) -> tuple[str, ...]:
+		"""The files that are on no reviewer's list."""
+		given = {
+			path
+			for reading in self.readings
+			for path in reading.read + reading.unread
+		}
+		return tuple(path for path in self.files if path not in given)
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +191,10 @@ class Run:
 		goal: The goal as the user gave it, verbatim; empty for a blind
 			review.
 		state: `running`, `complete` or `failed`.
+		target: One of `TARGETS`.
+		paths: What was picked for review; empty for a change.
+		excluded: What was kept out, for a review of existing code.
+		reviewers: Who read which files, for a review of existing code.
 	"""
 
 	run_id: str
@@ -81,6 +207,10 @@ class Run:
 	goal_source: str
 	goal: str
 	state: str
+	target: str = "change"
+	paths: tuple[str, ...] = ()
+	excluded: tuple[Exclusion, ...] = ()
+	reviewers: tuple[Reviewer, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +354,51 @@ def decode_object(text: str) -> dict[str, object]:
 	return cast("dict[str, object]", raw)
 
 
+def _objects(raw: dict[str, object], key: str) -> tuple[dict[str, object], ...]:
+	"""Read an optional list of objects.
+
+	Raises:
+		ValueError: If the field is not a list of objects.
+	"""
+	value = raw.get(key, [])
+	items = cast("list[object]", value) if isinstance(value, list) else [None]
+	if not all(isinstance(item, dict) for item in items):
+		raise ValueError(f"field {key!r} must be a list of objects")
+	return tuple(cast("list[dict[str, object]]", items))
+
+
+def _exclusion(raw: dict[str, object]) -> Exclusion:
+	"""Build an `Exclusion` from its object in `run.json`."""
+	return Exclusion(
+		path=_text(raw, "path"),
+		by=_choice(raw, "by", DECIDERS),
+		reason=_text(raw, "reason"),
+	)
+
+
+def _reviewer(raw: dict[str, object]) -> Reviewer:
+	"""Build a `Reviewer` from its object in `run.json`.
+
+	Raises:
+		ValueError: If its file list is not one of the run's own, or
+			`failed` is not a boolean.
+	"""
+	files = _text(raw, "files")
+	if not PART_FILE.fullmatch(files):
+		raise ValueError(f"field 'files' must be parts/P<n>.txt, not {files!r}")
+	is_failed = raw.get("failed", False)
+	if not isinstance(is_failed, bool):
+		raise ValueError("field 'failed' must be true or false")
+	return Reviewer(id=_text(raw, "id"), files=files, is_failed=is_failed)
+
+
+def _coverage(raw: dict[str, object]) -> Coverage:
+	"""Build a `Coverage` from a decoded line."""
+	return Coverage(
+		reviewer=_text(raw, "reviewer"), read=_text_list(raw, "read")
+	)
+
+
 def _parse_lines[T](
 	text: str, what: str, build: Callable[[dict[str, object]], T]
 ) -> tuple[T, ...]:
@@ -324,6 +499,13 @@ def parse_run(text: str) -> Run:
 		raw = decode_object(text)
 	except json.JSONDecodeError as error:
 		raise ValueError("run.json: not valid JSON") from error
+	target = _choice(raw, "target", TARGETS, "change")
+	paths = _text_list(raw, "paths")
+	if target == "path" and not paths:
+		raise ValueError("field 'paths' must name what was reviewed")
+	reviewers = tuple(map(_reviewer, _objects(raw, "reviewers")))
+	if target == "path" and not reviewers:
+		raise ValueError("field 'reviewers' must name who reviewed it")
 	return Run(
 		run_id=_text(raw, "run_id"),
 		variant=_choice(raw, "variant", ("generic", "wovenspec")),
@@ -337,6 +519,10 @@ def parse_run(text: str) -> Run:
 		),
 		goal=_text(raw, "goal", ""),
 		state=_choice(raw, "state", STATES),
+		target=target,
+		paths=paths,
+		excluded=tuple(map(_exclusion, _objects(raw, "excluded"))),
+		reviewers=reviewers,
 	)
 
 
@@ -370,6 +556,56 @@ def parse_checks(text: str) -> tuple[Check, ...]:
 	return _parse_lines(text, "checks.jsonl", _check)
 
 
+def parse_coverage(text: str) -> tuple[Coverage, ...]:
+	"""Parse the contents of `coverage.jsonl`.
+
+	Args:
+		text: The file's contents.
+
+	Returns:
+		The records in file order.
+
+	Raises:
+		ValueError: If a line other than a half-written last one is bad.
+	"""
+	return _parse_lines(text, "coverage.jsonl", _coverage)
+
+
+def match_coverage(
+	reviewers: tuple[Reviewer, ...],
+	assigned: Mapping[str, tuple[str, ...]],
+	records: tuple[Coverage, ...],
+) -> tuple[Reading, ...]:
+	"""Compare what each reviewer recorded with what it was given.
+
+	Args:
+		reviewers: The run's reviewers.
+		assigned: The files on each list, by the list's name.
+		records: What was recorded, by any reviewer.
+
+	Returns:
+		One entry per reviewer. A path that is not on the reviewer's own
+		list counts for nothing.
+	"""
+	readings: list[Reading] = []
+	for reviewer in reviewers:
+		claimed = {
+			path
+			for record in records
+			if record.reviewer == reviewer.id and not reviewer.is_failed
+			for path in record.read
+		}
+		files = assigned[reviewer.files]
+		readings.append(
+			Reading(
+				reviewer=reviewer,
+				read=tuple(f for f in files if f in claimed),
+				unread=tuple(f for f in files if f not in claimed),
+			)
+		)
+	return tuple(readings)
+
+
 def _esc(value: str) -> str:
 	"""Escape text for HTML element and attribute content."""
 	return html.escape(value, quote=True)
@@ -377,17 +613,23 @@ def _esc(value: str) -> str:
 
 def _meta_html(run: Run) -> str:
 	"""Render the run's facts as definition-list rows."""
+	is_path = run.target == "path"
+	scope = f"Existing code at {', '.join(run.paths)}" if is_path else run.scope
 	rows = (
 		("Review", run.review),
 		("Variant", run.variant),
 		("Mode", run.mode),
-		("Scope", run.scope),
+		("Scope", scope),
 		("Base commit", run.base_commit[:COMMIT_WIDTH]),
 		("Reviewer model", run.reviewer_model),
 		("Goal source", run.goal_source),
 		("Run", run.run_id),
 	)
-	return "".join(f"<dt>{_esc(k)}</dt><dd>{_esc(v)}</dd>" for k, v in rows)
+	return "".join(
+		f"<dt>{_esc(k)}</dt><dd>{_esc(v)}</dd>"
+		for k, v in rows
+		if v or k != "Base commit"
+	)
 
 
 def _counts_html(live: tuple[Finding, ...]) -> str:
@@ -510,11 +752,67 @@ def _discarded_html(discarded: tuple[Finding, ...]) -> str:
 	)
 
 
+def _paths_html(paths: Iterable[str]) -> str:
+	"""Render paths as a list."""
+	return f"<ul>{''.join(f'<li>{_esc(path)}</li>' for path in paths)}</ul>"
+
+
+def _reading_html(reading: Reading) -> str:
+	"""Render one reviewer's coverage, naming every file it did not read."""
+	name = _esc(reading.reviewer.id)
+	if reading.reviewer.is_failed:
+		title = f"{name} did not finish: its files are unreviewed"
+	else:
+		total = len(reading.read) + len(reading.unread)
+		title = f"{name}: {len(reading.read)} of {total} files read"
+	if not reading.unread:
+		return f"<p>{title}</p>"
+	return (
+		f"<details open><summary>{title}; not read:</summary>"
+		f"{_paths_html(reading.unread)}</details>"
+	)
+
+
+def _coverage_html(run: Run, scope: Scope | None) -> str:
+	"""Render what a review of existing code read, or nothing for a change."""
+	if scope is None:
+		return ""
+	unassigned = scope.unassigned()
+	left_out = "".join(
+		f"<li>{_esc(item.path)} &mdash; {_esc(item.reason)}</li>"
+		for item in scope.left_out
+	)
+	excluded = "".join(
+		f"<li>{_esc(e.path)} &mdash; {e.by}: {_esc(e.reason)}</li>"
+		for e in run.excluded
+	)
+	return (
+		f"<h2>Coverage</h2><p>{scope.read_count()} of {len(scope.files)} files "
+		"read in full. "
+		"Coverage is each reviewer's own account of what it read in full.</p>"
+		+ "".join(_reading_html(reading) for reading in scope.readings)
+		+ (
+			f"<h3>Given to no reviewer</h3>{_paths_html(unassigned)}"
+			if unassigned
+			else ""
+		)
+		+ (f"<h3>Excluded</h3><ul>{excluded}</ul>" if excluded else "")
+		+ (
+			f"<details{' open' if len(scope.left_out) <= OPEN_LIST else ''}>"
+			f"<summary>{len(scope.left_out)} could not be reviewed</summary>"
+			f"<ul>{left_out}</ul></details>"
+			if left_out
+			else ""
+		)
+	)
+
+
 def render(
 	run: Run,
 	findings: tuple[Finding, ...],
 	checks: tuple[Check, ...],
 	template: str,
+	scope: Scope | None = None,
 ) -> str:
 	"""Pour a run into the page template.
 
@@ -523,6 +821,7 @@ def render(
 		findings: Every finding, `invalid` ones included.
 		checks: The checks the reviewer ran.
 		template: The page, with `{{NAME}}` placeholders.
+		scope: What was read, for a review of existing code.
 
 	Returns:
 		The finished HTML. Placeholders are substituted in one pass, so
@@ -540,6 +839,7 @@ def render(
 		"CHECKS": _checks_html(checks),
 		"FINDINGS": _findings_html(live),
 		"DISCARDED": _discarded_html(discarded),
+		"COVERAGE": _coverage_html(run, scope),
 	}
 	return re.sub(
 		r"\{\{([A-Z]+)\}\}",
@@ -548,12 +848,46 @@ def render(
 	)
 
 
+def _left_out(raw: dict[str, object]) -> LeftOut:
+	"""Build a `LeftOut` from a decoded line."""
+	return LeftOut(path=_text(raw, "path"), reason=_text(raw, "reason"))
+
+
+def _read_scope(run_dir: Path, run: Run) -> Scope | None:
+	"""Read what a review of existing code covered; `None` for a change.
+
+	Raises:
+		OSError: If a file list, or the list of what was left out, cannot be
+			read.
+		ValueError: If a `.jsonl` file is damaged.
+	"""
+	if run.target != "path":
+		return None
+	path = run_dir / "coverage.jsonl"
+	text = path.read_text(encoding="utf-8") if path.is_file() else ""
+	assigned = {
+		name: tuple((run_dir / name).read_text(encoding="utf-8").splitlines())
+		for name in {reviewer.files for reviewer in run.reviewers}
+	}
+	left_out = (run_dir / "left_out.jsonl").read_text(encoding="utf-8")
+	return Scope(
+		files=tuple(
+			(run_dir / "scope.txt").read_text(encoding="utf-8").splitlines()
+		),
+		left_out=_parse_lines(left_out, "left_out.jsonl", _left_out),
+		readings=match_coverage(run.reviewers, assigned, parse_coverage(text)),
+	)
+
+
 def render_run(run_dir: Path) -> Path:
 	"""Write `report.html` for a run directory.
 
 	Args:
 		run_dir: A directory holding `run.json`, `findings.jsonl` and
-			`checks.jsonl`.
+			`checks.jsonl`, and for a review of existing code
+			`scope.txt`, `left_out.jsonl` and the lists in `parts/`. A
+			missing `coverage.jsonl` means that
+			nothing was read.
 
 	Returns:
 		The path written.
@@ -569,7 +903,13 @@ def render_run(run_dir: Path) -> Path:
 	checks = parse_checks(
 		(run_dir / "checks.jsonl").read_text(encoding="utf-8")
 	)
-	page = render(run, findings, checks, TEMPLATE.read_text(encoding="utf-8"))
+	page = render(
+		run,
+		findings,
+		checks,
+		TEMPLATE.read_text(encoding="utf-8"),
+		_read_scope(run_dir, run),
+	)
 	target = run_dir / "report.html"
 	target.write_text(page, encoding="utf-8")
 	return target
@@ -703,6 +1043,172 @@ def _detail_cases(template: str) -> None:
 	raise AssertionError("a string where a list belongs was accepted")
 
 
+def _path_run(**changes: object) -> str:
+	"""Encode the `run.json` of a review of existing code."""
+	meta = json.loads(_RUN_JSON)
+	meta |= {
+		"target": "path",
+		"scope": "existing code",
+		"paths": ["src", "tools/cli.py"],
+		"excluded": [
+			{"path": "src/<gen>", "by": "agent", "reason": "<i>made</i>"}
+		],
+		"reviewers": [
+			{"id": "P1", "files": "parts/P1.txt"},
+			{"id": "P2", "files": "parts/P2.txt"},
+		],
+	}
+	return json.dumps(meta | changes)
+
+
+def _coverage_cases() -> None:
+	"""Self-test cases for a review of existing code."""
+	with tempfile.TemporaryDirectory() as raw_dir:
+		run_dir = Path(raw_dir)
+		(run_dir / "parts").mkdir()
+
+		def page(run: str, coverage: str | None) -> str:
+			"""Render a run whose reviewers recorded `coverage`."""
+			files = {
+				"run.json": run,
+				"findings.jsonl": "",
+				"checks.jsonl": "",
+				"parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+				"parts/P2.txt": "tools/cli.py\n",
+				"scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+				"left_out.jsonl": _record(path=".<h>", reason="hidden folder"),
+			}
+			for name, text in files.items():
+				(run_dir / name).write_text(text, encoding="utf-8")
+			(run_dir / "coverage.jsonl").unlink(missing_ok=True)
+			if coverage is not None:
+				(run_dir / "coverage.jsonl").write_text(
+					coverage, encoding="utf-8"
+				)
+			return render_run(run_dir).read_text(encoding="utf-8")
+
+		# A file no one recorded reading must be named: a partly read target
+		# that looks clean is the failure this section exists to prevent.
+		first = _record(reviewer="P1", read=["src/a.py"])
+		got = page(_path_run(), first)
+		_expect(
+			"<dt>Scope</dt><dd>Existing code at src, tools/cli.py</dd>" in got,
+			"the header does not name the target",
+		)
+		_expect("1 of 3 files read in full" in got, "the total is wrong")
+		_expect("P1: 1 of 2 files read" in got, "a reviewer's count is wrong")
+		_expect("P2: 0 of 1 files read" in got, "a silent reviewer is hidden")
+		_expect("<li>src/&lt;b&gt;.py</li>" in got, "unread or unescaped")
+		_expect("<li>src/a.py</li>" not in got, "a read file is listed unread")
+		_expect("src/&lt;gen&gt;" in got, "an exclusion is missing")
+		_expect(
+			"agent: &lt;i&gt;made" in got, "who excluded it and why is missing"
+		)
+		_expect("reviewer's own account" in got, "coverage is overstated")
+		_expect(
+			"<li>.&lt;h&gt; &mdash; hidden folder</li>" in got,
+			"a folder that was left out is not named",
+		)
+
+		# A reviewer missing from the record must not shrink the target.
+		alone = [{"id": "P1", "files": "parts/P1.txt"}]
+		got = page(_path_run(reviewers=alone), first)
+		_expect("1 of 3 files read in full" in got, "the target shrank")
+		_expect(
+			"Given to no reviewer" in got and "<li>tools/cli.py</li>" in got,
+			"an unassigned file is not named",
+		)
+
+		# Claims beyond the assigned list, repeats and strangers add nothing.
+		inflated = "\n".join(
+			(
+				first,
+				_record(reviewer="P1", read=["src/a.py", "tools/cli.py", "x"]),
+				_record(reviewer="P9", read=["src/<b>.py"]),
+				'{"reviewer": "P2", "read": ["tools/c',
+			)
+		)
+		got = page(_path_run(), inflated)
+		_expect("1 of 3 files read in full" in got, "a claim raised the count")
+
+		# The closing message is written from this line.
+		out = io.StringIO()
+		with contextlib.redirect_stdout(out):
+			main([str(run_dir)])
+		_expect(
+			out.getvalue().endswith("\ncoverage: 1 of 3 files read in full\n"),
+			"the count is not printed",
+		)
+
+		got = page(_path_run(), None)
+		_expect("0 of 3 files read in full" in got, "no record, yet covered")
+
+		# What a reviewer read before failing was never reported on.
+		failed = [
+			{"id": "P1", "files": "parts/P1.txt", "failed": True},
+			{"id": "P2", "files": "parts/P2.txt"},
+		]
+		got = page(_path_run(reviewers=failed), first)
+		_expect(
+			"P1 did not finish: its files are unreviewed" in got,
+			"a failed reviewer is not named",
+		)
+		_expect("0 of 3 files read in full" in got, "a failure counted as read")
+
+		# Two reviewers of one list, as in a deep review, count a file once.
+		deep = [{"id": f"P1-D{n}", "files": "parts/P1.txt"} for n in (1, 2)]
+		both = _record(reviewer="P1-D2", read=["src/a.py"])
+		got = page(_path_run(reviewers=deep), both)
+		_expect("1 of 3 files read in full" in got, "files counted twice")
+		_expect("P1-D1: 0 of 2 files read" in got, "a dimension's gap hidden")
+
+		_expect("<dt>Base commit</dt>" in got, "the commit row is missing")
+		got = page(_path_run(base_commit=""), None)
+		_expect("<dt>Base commit</dt>" not in got, "an empty commit is shown")
+
+		# A review of a change says nothing about coverage.
+		got = page(_RUN_JSON, None)
+		_expect("Coverage" not in got, "a diff review shows coverage")
+		_expect(
+			"<dt>Scope</dt><dd>branch against main</dd>"
+			"<dt>Base commit</dt><dd>abc1234</dd>" in got,
+			"a diff review's header changed",
+		)
+
+		damaged = (
+			({"reviewers": [{"id": "P1", "files": "../run.json"}]}, "parts/"),
+			(
+				{"reviewers": [{"id": "P1", "files": "parts/P1.txt/x"}]},
+				"parts/",
+			),
+			({"target": "diff"}, "target"),
+			({"paths": []}, "paths"),
+			({"reviewers": []}, "reviewers"),
+			(
+				{
+					"reviewers": [
+						{"id": "P1", "files": "parts/P1.txt", "failed": "true"}
+					]
+				},
+				"failed",
+			),
+			({"excluded": [{"path": "a", "by": "x", "reason": "r"}]}, "by"),
+		)
+		for change, word in damaged:
+			try:
+				page(_path_run(**change), None)
+			except ValueError as error:
+				_expect(word in str(error), f"{word} is not named: {error}")
+			else:
+				raise AssertionError(f"accepted a bad run: {change}")
+		try:
+			page(_path_run(), '{"reviewer": "P1"\n' + first)
+		except ValueError as error:
+			_expect("coverage.jsonl line 1" in str(error), "bad line not named")
+		else:
+			raise AssertionError("a damaged coverage line was accepted")
+
+
 def _self_test() -> int:
 	"""Run the built-in cases.
 
@@ -774,6 +1280,7 @@ def _self_test() -> int:
 
 	_presentation_cases(template)
 	_detail_cases(template)
+	_coverage_cases()
 	sys.stdout.write("self-test passed\n")
 	return 0
 
@@ -792,12 +1299,20 @@ def main(argv: list[str]) -> int:
 	if len(argv) != 1:
 		sys.stderr.write("usage: render_report.py RUN_DIR | --self-test\n")
 		return 2
+	run_dir = Path(argv[0])
 	try:
-		target = render_run(Path(argv[0]))
+		target = render_run(run_dir)
+		run = parse_run((run_dir / "run.json").read_text(encoding="utf-8"))
+		scope = _read_scope(run_dir, run)
 	except (OSError, ValueError) as error:
 		sys.stderr.write(f"render_report: {error}\n")
 		return 1
 	sys.stdout.write(f"{target}\n")
+	if scope is not None:
+		sys.stdout.write(
+			f"coverage: {scope.read_count()} of {len(scope.files)} "
+			"files read in full\n"
+		)
 	return 0
 
 

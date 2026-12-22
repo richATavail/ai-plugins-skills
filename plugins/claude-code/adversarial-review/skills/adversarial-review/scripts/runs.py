@@ -33,6 +33,7 @@ Needs Python 3.12 or newer and the standard library only.
 """
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -79,15 +80,19 @@ def output_dir(root: Path | None) -> Path:
 
 	Returns:
 		`<repository root>/.adversarial-review`, falling back to the given
-		or current directory when it is not inside a git repository.
+		or current directory when it is not inside a git repository or
+		git is not installed.
 	"""
 	start = root if root is not None else Path.cwd()
-	result = subprocess.run(
-		["git", "-C", str(start), "rev-parse", "--show-toplevel"],
-		capture_output=True,
-		text=True,
-		check=False,
-	)
+	try:
+		result = subprocess.run(
+			["git", "-C", str(start), "rev-parse", "--show-toplevel"],
+			capture_output=True,
+			text=True,
+			check=False,
+		)
+	except FileNotFoundError:
+		return start / OUTPUT_DIR
 	top = Path(result.stdout.strip()) if result.returncode == 0 else start
 	return top / OUTPUT_DIR
 
@@ -585,6 +590,19 @@ def _lifecycle_cases(out: Path, now: datetime) -> None:
 	_expect((out / "current").exists(), "current of another run was removed")
 
 
+def _no_git_cases(out: Path, now: datetime) -> None:
+	"""Self-test cases for a machine without the git program."""
+	run_dir = _make_run(out, "20260109T000000Z-nogit", "complete", ["fixed"])
+	search = os.environ["PATH"]
+	os.environ["PATH"] = str(out)
+	try:
+		_expect(output_dir(out.parent) == out, "runs not found without git")
+		close_run(run_dir, "agent", "", now)
+	finally:
+		os.environ["PATH"] = search
+	_expect(_is_closed(run_dir), "a run was not closed without git")
+
+
 def _self_test() -> int:
 	"""Run the built-in cases.
 
@@ -630,6 +648,7 @@ def _self_test() -> int:
 
 		_verdict_cases(out, now)
 		_lifecycle_cases(out, now)
+		_no_git_cases(out, now)
 
 		# A typo in an id must not silently succeed.
 		try:

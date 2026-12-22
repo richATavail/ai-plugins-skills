@@ -42,6 +42,17 @@ test('a damaged line anywhere else is an error', () => {
   expect(() => buildRun(RUN, '{"id": "F1", "seve\n' + line('F2', 'low'))).toThrow()
 })
 
+test('a review of existing code outside git reads like any other', () => {
+  // Its run id has no commit and its ids carry a part; neither may keep the
+  // pane from showing the run or from deleting it once closed.
+  const id = '20261222T230000Z-nogit'
+  const run = JSON.stringify({ run_id: id, state: 'complete', target: 'path', paths: ['src'], base_commit: '', scope: 'src' })
+  const view = buildRun(run, line('P1-D2-F1', 'high'))
+  expect(view.findings[0]?.id).toBe('P1-D2-F1')
+  expect(runIds([id], 8)).toEqual([id])
+  expect(runDirectory('/r', id)).toBe(`/r/.adversarial-review/${id}`)
+})
+
 test('findings are ordered most severe first', () => {
   const view = buildRun(RUN, [line('F1', 'low'), line('F2', 'high')].join('\n'))
   expect(view.findings[0]?.id).toBe('F2')
