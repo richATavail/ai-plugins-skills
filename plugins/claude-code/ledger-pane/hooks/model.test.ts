@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import type { BeadItem, DecisionItem, LedgerSession, Topic } from '../types'
+import type { DecisionItem, LedgerSession, TicketItem, Topic } from '../types'
 import {
   answerLine,
   answerPlace,
@@ -8,7 +8,10 @@ import {
   countLabel,
   dayLabel,
   decisionDetail,
+  detailLines,
   draftedReply,
+  isOutstanding,
+  isSameItem,
   noteText,
   PROMPT_SECTION,
   projectNamed,
@@ -16,6 +19,7 @@ import {
   replyText,
   namedAfter,
   rowLabel,
+  statusText,
   TOOL_SCHEMA,
   toolRequest,
   topicInstruction,
@@ -49,6 +53,7 @@ const session = (id: string, overrides: Partial<LedgerSession> = {}): LedgerSess
 /** A decision with every field filled in; tests override what they vary. */
 const decision = (id: string, overrides: Partial<DecisionItem> = {}): DecisionItem => ({
   project: HERE,
+  tracker: '',
   id,
   ledgerSession: 'S-0001',
   kind: 'decision',
@@ -68,19 +73,45 @@ const decision = (id: string, overrides: Partial<DecisionItem> = {}): DecisionIt
 })
 
 /** A bead with every field filled in; tests override what they vary. */
-const bead = (id: string, overrides: Partial<BeadItem> = {}): BeadItem => ({
+const bead = (id: string, overrides: Partial<TicketItem> = {}): TicketItem => ({
   project: HERE,
+  tracker: 'bd',
   id,
   ledgerSession: 'S-0001',
-  kind: 'bead',
+  kind: 'ticket',
   title: `Bead ${id}`,
   status: 'open',
   source: 'shell',
   sessionId: 's1',
   createdAt: '2026-10-22T00:00:00Z',
   updatedAt: '2026-10-22T00:00:00Z',
+  url: null,
   settledAt: null,
+  reportedAt: '2026-10-22T00:00:00Z',
+  checkedAt: null,
   ...overrides,
+})
+
+describe('what an item is', () => {
+  // Every tracker has its own words for closed, so the settled time decides,
+  // whatever the status reads.
+  test('an item is outstanding until it has a settled time', () => {
+    const at = '2026-10-23T00:00:00Z'
+    expect(isOutstanding(decision('D-AAAA'))).toBe(true)
+    expect(isOutstanding(decision('D-AAAA', { status: 'dropped', settledAt: at }))).toBe(false)
+    expect(isOutstanding(bead('X-1', { tracker: 'jira', status: 'In Review' }))).toBe(true)
+    expect(isOutstanding(bead('X-1', { tracker: 'jira', status: 'Done', settledAt: at }))).toBe(false)
+  })
+
+  // Acting on the wrong tracker's ticket, or another project's, is what the
+  // whole key guards against.
+  test('two keys name one item only when project, tracker and ID all match', () => {
+    const key = { project: HERE, tracker: 'jira', id: 'X-1' }
+    expect(isSameItem(key, { ...key })).toBe(true)
+    expect(isSameItem(key, { ...key, tracker: 'azure' })).toBe(false)
+    expect(isSameItem(key, { ...key, project: THERE })).toBe(false)
+    expect(isSameItem(key, { ...key, id: 'X-2' })).toBe(false)
+  })
 })
 
 describe('row labels', () => {
@@ -88,18 +119,52 @@ describe('row labels', () => {
   // at a glance; a long title is kept whole, for the pane to wrap, since a
   // cut one cannot be read anywhere.
   test('labels carry mark, status and origin, and the whole title', () => {
-    expect(rowLabel(decision('D-AAAA'), false)).toBe('? D-AAAA Decision D-AAAA')
-    expect(rowLabel(bead('ws-a1', { status: 'in_progress' }), true)).toBe('● ws-a1 Bead ws-a1 [in_progress] ↩')
-    expect(rowLabel(decision('D-AAAA', { status: 'dropped' }), false)).toBe('✗ D-AAAA Decision D-AAAA')
-    expect(rowLabel(decision('D-AAAA', { title: 'x'.repeat(100) }), false)).toBe(`? D-AAAA ${'x'.repeat(100)}`)
+    expect(rowLabel(decision('D-AAAA'), false, new Set())).toBe('? D-AAAA Decision D-AAAA')
+    expect(rowLabel(bead('ws-a1', { status: 'in_progress' }), true, new Set())).toBe('● ws-a1 Bead ws-a1 [in_progress] ↩')
+    expect(rowLabel(decision('D-AAAA', { status: 'dropped' }), false, new Set())).toBe('✗ D-AAAA Decision D-AAAA')
+    expect(rowLabel(decision('D-AAAA', { title: 'x'.repeat(100) }), false, new Set())).toBe(`? D-AAAA ${'x'.repeat(100)}`)
+  })
+
+  /** No tracker's status can be asked for, which leaves every report as old as it is. */
+  const none: ReadonlySet<string> = new Set()
+  const at = localNoon(2026, 12, 21)
+  /** A ticket of a tracker other than bd, reported Dec 21. */
+  const ticket = (tracker: string, id: string, title: string, status: string, overrides: Partial<TicketItem> = {}): TicketItem =>
+    bead(id, { tracker, title, status, reportedAt: at, ...overrides })
+
+  // A ticket's ID means nothing without its tracker, and a status only told
+  // to the ledger may be long out of date, so its day is beside it.
+  test('a ticket names its tracker, and the day its status is from', () => {
+    const jira = ticket('jira', 'PROJ-41', 'Fix login', 'In Progress')
+    expect(rowLabel(jira, false, none)).toBe('● jira PROJ-41 Fix login [In Progress, as of Dec 21]')
+    expect(rowLabel({ ...jira, settledAt: at }, true, none)).toBe('○ jira PROJ-41 Fix login [In Progress, as of Dec 21] ↩')
+    expect(rowLabel({ ...jira, status: '' }, false, none)).toBe('● jira PROJ-41 Fix login')
+  })
+
+  // The day goes only when the tracker itself gave the status when last
+  // asked: a later ask that failed, or a report by Claude since, leaves it.
+  test('a status its tracker just gave has no day', () => {
+    const live = new Set(['github'])
+    const github = ticket('github', 'owner/repo#12', 'Fix the parser', 'OPEN', { checkedAt: at })
+    expect(rowLabel(github, false, live)).toBe('● github owner/repo#12 Fix the parser [OPEN]')
+    expect(rowLabel(github, false, none)).toBe('● github owner/repo#12 Fix the parser [OPEN, as of Dec 21]')
+    expect(statusText({ ...github, checkedAt: localNoon(2026, 12, 22) }, true)).toBe('OPEN, as of Dec 21')
+    expect(statusText({ ...github, checkedAt: null }, true)).toBe('OPEN, as of Dec 21')
+  })
+
+  // Beads read as they always have, whatever the ledger was last told.
+  test('a bead has no tracker and no day', () => {
+    const one = ticket('bd', 'ps-rff', 'Let Claude query', 'in_progress')
+    expect(rowLabel(one, false, none)).toBe('● ps-rff Let Claude query [in_progress]')
+    expect(rowLabel({ ...one, status: 'open' }, false, none)).toBe('● ps-rff Let Claude query')
   })
 
   // A tier row's counts read at a glance, and say nothing when nothing is
   // outstanding rather than a row of zeros.
   test('counts name only what is outstanding', () => {
-    expect(countLabel({ decisions: 2, beads: 3 })).toBe('2 ? · 3 ●')
-    expect(countLabel({ decisions: 0, beads: 1 })).toBe('1 ●')
-    expect(countLabel({ decisions: 0, beads: 0 })).toBe('')
+    expect(countLabel({ decisions: 2, tickets: 3 })).toBe('2 ? · 3 ●')
+    expect(countLabel({ decisions: 0, tickets: 1 })).toBe('1 ●')
+    expect(countLabel({ decisions: 0, tickets: 0 })).toBe('')
   })
 })
 
@@ -120,10 +185,10 @@ describe('what Claude is told', () => {
   // pane; each action must read as what happened.
   test('the person’s changes become one note', () => {
     const text = noteText([
-      { itemId: 'D-AAAA', title: 'Which store?', action: 'resolved', detail: 'SQLite' },
-      { itemId: 'D-BBBB', title: 'Rename?', action: 'dropped', detail: null },
-      { itemId: 'D-CCCC', title: 'Keys', action: 'promoted', detail: 'ws-z9' },
-      { itemId: 'ws-a1', title: 'Fix', action: 'untracked', detail: null },
+      { tracker: '', itemId: 'D-AAAA', title: 'Which store?', action: 'resolved', detail: 'SQLite' },
+      { tracker: '', itemId: 'D-BBBB', title: 'Rename?', action: 'dropped', detail: null },
+      { tracker: '', itemId: 'D-CCCC', title: 'Keys', action: 'promoted', detail: 'ws-z9' },
+      { tracker: 'bd', itemId: 'ws-a1', title: 'Fix', action: 'untracked', detail: null },
     ])
     expect(text).toBe(
       [
@@ -137,11 +202,36 @@ describe('what Claude is told', () => {
     expect(noteText([])).toBeNull()
   })
 
+  // Two trackers may each have an X-1, so a ticket is told with its
+  // tracker; a bead, which has always been told by its ID, still is. A
+  // ticket marked done was not answered, as a decision is.
+  test('a ticket outside bd is told with its tracker', () => {
+    const jira = { tracker: 'jira', itemId: 'X-1', title: 'Fix login', detail: null }
+    const text = noteText([
+      { ...jira, action: 'resolved' },
+      { ...jira, action: 'reopened' },
+      { ...jira, action: 'untracked' },
+      { ...jira, action: 'cleared', detail: 'item' },
+      { ...jira, action: 'moved', detail: 'S-4ABC (Oct 26) in Unsorted' },
+      { ...jira, tracker: 'bd', action: 'untracked' },
+      { tracker: '', itemId: 'D-AAAA', title: 'Which?', action: 'reopened', detail: null },
+    ])
+    expect(text?.split('\n').slice(1)).toEqual([
+      '- marked jira X-1 (Fix login) as done',
+      '- reopened jira X-1 (Fix login)',
+      '- stopped tracking jira X-1 (Fix login)',
+      '- cleared item jira X-1 (Fix login) from the ledger',
+      '- moved jira X-1 (Fix login) to ledger session S-4ABC (Oct 26) in Unsorted',
+      '- stopped tracking X-1 (Fix login)',
+      '- reopened D-AAAA (Which?)',
+    ])
+  })
+
   // A moved item names where it went, so Claude knows which session and
   // topic now hold it.
   test('a moved item names its new session and topic', () => {
     expect(
-      noteText([{ itemId: 'D-AAAA', title: 'Which store?', action: 'moved', detail: 'S-4ABC (Oct 26 · parser) in topic "Parser"' }]),
+      noteText([{ tracker: '', itemId: 'D-AAAA', title: 'Which store?', action: 'moved', detail: 'S-4ABC (Oct 26 · parser) in topic "Parser"' }]),
     ).toBe(
       [
         'Since your last turn, the person changed the decision ledger:',
@@ -154,13 +244,13 @@ describe('what Claude is told', () => {
   // where its session now lives and what was cleared away.
   test('tier changes read as what happened', () => {
     const text = noteText([
-      { itemId: 'T-AAAA', title: 'Parser', action: 'created', detail: null },
-      { itemId: 'S-AAAA', title: 'Oct 25', action: 'attached', detail: 'Parser' },
-      { itemId: 'S-AAAA', title: 'Oct 25', action: 'attached', detail: null },
-      { itemId: 'T-AAAA', title: 'Parser', action: 'merged', detail: 'Lexer' },
-      { itemId: 'S-BBBB', title: 'Oct 22', action: 'continued', detail: null },
-      { itemId: 'T-BBBB', title: 'Lexer', action: 'cleared', detail: 'topic' },
-      { itemId: 'ws-c1', title: 'Closed one', action: 'cleared', detail: 'item' },
+      { tracker: '', itemId: 'T-AAAA', title: 'Parser', action: 'created', detail: null },
+      { tracker: '', itemId: 'S-AAAA', title: 'Oct 25', action: 'attached', detail: 'Parser' },
+      { tracker: '', itemId: 'S-AAAA', title: 'Oct 25', action: 'attached', detail: null },
+      { tracker: '', itemId: 'T-AAAA', title: 'Parser', action: 'merged', detail: 'Lexer' },
+      { tracker: '', itemId: 'S-BBBB', title: 'Oct 22', action: 'continued', detail: null },
+      { tracker: '', itemId: 'T-BBBB', title: 'Lexer', action: 'cleared', detail: 'topic' },
+      { tracker: 'bd', itemId: 'ws-c1', title: 'Closed one', action: 'cleared', detail: 'item' },
     ])
     expect(text?.split('\n').slice(1)).toEqual([
       '- created topic T-AAAA (Parser)',
@@ -204,6 +294,16 @@ describe('what Claude is told of the tool', () => {
       refusal: 'action must be one of open, edit, resolve, drop. To list items, call query_ledger.',
     })
     expect(PROMPT_SECTION).toContain('mcp__ledger-pane__query_ledger')
+  })
+})
+
+describe('what Claude is told of tickets', () => {
+  // Nothing captures another tracker's tickets, so one Claude is not told to
+  // record never reaches the ledger.
+  test('the system prompt asks for tickets outside bd, before it names the reading tool', () => {
+    const asked =
+      'When you create or close a ticket in a tracker other than bd, record it with mcp__ledger-pane__record_ticket. To see what the ledger holds'
+    expect(PROMPT_SECTION).toContain(asked)
   })
 })
 
@@ -325,7 +425,7 @@ describe('answering from the pane', () => {
   // that project, is not.
   test('a sent draft is known by its opening line, and its reply kept whole', () => {
     const draft = answerText(asked, 'here › Unsorted › S-6VMD "Nov 21"', null) + 'neither:\nuse a third way '
-    expect(draftedReply(draft, [asked])).toEqual({ key: { project: HERE, id: 'D-A9Z6' }, text: 'neither:\nuse a third way' })
+    expect(draftedReply(draft, [asked])).toEqual({ key: { project: HERE, tracker: '', id: 'D-A9Z6' }, text: 'neither:\nuse a third way' })
     expect(draftedReply('neither, use a third way', [asked])).toBeNull()
     expect(draftedReply(draft, [{ ...asked, status: 'resolved' }])).toBeNull()
     expect(draftedReply(draft, [{ ...asked, project: THERE }])).toBeNull()
@@ -375,7 +475,7 @@ describe('detail', () => {
     expect(decisionDetail(item, [session('S-0001')]).split('\n')).toEqual([
       'Options: a; b',
       'Resolved: a',
-      'Raised in S-0001 "Session S-0001" by Claude Code session s1, Oct 22',
+      'Raised in S-0001 "Session S-0001", Oct 22',
       'Promoted to ws-k2',
     ])
     expect(decisionDetail(decision('D-BBBB'), []).split('\n').slice(0, 2)).toEqual(['No options were offered', 'Open'])
@@ -383,9 +483,9 @@ describe('detail', () => {
 
   // Claude may reword a decision after the person has read it; the detail
   // says so, so a changed question is not mistaken for the one first asked.
-  test('an edited decision’s detail says when Claude edited it', () => {
+  test('an edited decision’s detail says when', () => {
     const item = decision('D-DDDD', { editedAt: localNoon(2026, 12, 14) })
-    expect(decisionDetail(item, []).split('\n')).toContain('Edited by Claude, Dec 14')
+    expect(decisionDetail(item, []).split('\n')).toContain('Edited, Dec 14')
     expect(decisionDetail(decision('D-EEEE'), []).split('\n').some(line => line.startsWith('Edited'))).toBe(false)
   })
 
@@ -400,5 +500,16 @@ describe('detail', () => {
   test('detail text is trimmed and wrapped to the pane', () => {
     expect(wrapDetail('\nTitle   \n\n\n  one two three four   \n\n\n', 12)).toEqual(['Title', '', '  one two', 'three four'])
     expect(wrapDetail('abcdefghij', 4)).toEqual(['abcd', 'efgh', 'ij'])
+  })
+
+  // The host draws nothing of a pane with too many lines, and no text past
+  // its limit, so any long text is cut, and the reader told.
+  test('a detail too long to draw is cut, by lines and by length', () => {
+    expect(detailLines('x\n'.repeat(1_000), 80, false)).toHaveLength(1_000)
+    expect(detailLines('x\n'.repeat(1_001), 80, false).slice(-2)).toEqual(['x', '… cut here: 1 more line'])
+    expect(detailLines('short', 80, true)).toEqual(['short', '… cut here: there is more'])
+    const wide = detailLines(`${'y'.repeat(299)}\n`.repeat(900), 300, false)
+    expect(wide.join('').length).toBeLessThan(51_000)
+    expect(wide.at(-1)).toBe('… cut here: there is more')
   })
 })

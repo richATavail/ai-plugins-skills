@@ -25,17 +25,16 @@
  */
 import type {
   Answer,
-  BeadItem,
   ClearTarget,
   DecisionItem,
   DecisionStatus,
-  IssueState,
   Item,
   ItemKey,
   LedgerSession,
   NameSource,
   SessionKey,
   Source,
+  TicketItem,
   Topic,
   TopicKey,
 } from '../types'
@@ -48,7 +47,17 @@ import type {
 export type Runner = (sql: string) => Promise<string>
 
 /** The schema this module reads and writes, kept as the database's `user_version`. */
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
+
+/**
+ * The oldest schema whose tools can use a database of {@link SCHEMA_VERSION},
+ * which the database itself records for tools older than it to read. It is
+ * raised only by a change they cannot live with, not by one that adds.
+ */
+const OLDEST_READER = 4
+
+/** The tracker a bead belongs to, for the migration from when every ticket was one. */
+const BD = 'bd'
 
 /**
  * Prepended to every script. `.timeout` makes a writer wait up to five
@@ -97,9 +106,12 @@ CREATE TABLE session_links (
 );
 `
 
-/** `items` as this schema has it, under `name`, so a migration can build it beside the old one. */
-const itemsTable = (name: string): string => `
-CREATE TABLE ${name} (
+/**
+ * `items` as the third schema had it, under a name of its own: the first
+ * schema's migration builds it beside the table it replaces.
+ */
+const TIERED_ITEMS = `
+CREATE TABLE items_tiered (
   project TEXT NOT NULL REFERENCES projects(root),
   id TEXT NOT NULL,
   ledger_session TEXT NOT NULL,
@@ -120,9 +132,69 @@ CREATE TABLE ${name} (
 `
 
 /**
+ * `items` as this schema has it, under `name`, so a migration can build it
+ * beside the old one. `kind` has no CHECK, so a tool that adds one need not
+ * rebuild the table; `load` leaves out a kind it does not know.
+ */
+const itemsTable = (name: string): string => `
+CREATE TABLE ${name} (
+  project TEXT NOT NULL REFERENCES projects(root),
+  tracker TEXT NOT NULL DEFAULT '',
+  id TEXT NOT NULL,
+  ledger_session TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL,
+  url TEXT,
+  options TEXT NOT NULL DEFAULT '[]',
+  resolution TEXT,
+  source TEXT NOT NULL,
+  promoted_to TEXT,
+  session_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  settled_at TEXT,
+  reported_at TEXT,
+  checked_at TEXT,
+  PRIMARY KEY (project, tracker, id),
+  FOREIGN KEY (project, ledger_session) REFERENCES sessions(project, id)
+);
+`
+
+/**
+ * `events` as this schema has it, under `name` as {@link itemsTable} is. A
+ * topic's or ledger session's event leaves `tracker` empty, as a decision's
+ * does; `actor` has no CHECK, for the reason `kind` has none.
+ */
+const eventsTable = (name: string): string => `
+CREATE TABLE ${name} (
+  seq INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  tracker TEXT NOT NULL DEFAULT '',
+  item_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  at TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  detail TEXT,
+  delivered INTEGER NOT NULL DEFAULT 0
+);
+`
+
+/** The index `takeNotes` finds a session's waiting events by. */
+const EVENTS_INDEX = 'CREATE INDEX events_waiting ON events (session_id, delivered);'
+
+/** The one-row table saying which tools can use the database; see {@link OLDEST_READER}. */
+const COMPATIBILITY = `
+CREATE TABLE compatibility (oldest_reader INTEGER NOT NULL);
+INSERT INTO compatibility (oldest_reader) VALUES (${OLDEST_READER});
+`
+
+/**
  * Every table, for a database new to this module. `projects` names each
- * project once; `items` holds both kinds, a bead's row caching what `bd`
- * last said of it; `events` records every change with who made it, and
+ * project once; `items` holds both kinds, a ticket's row caching what its
+ * tracker last said of it; `events` records every change with who made it, and
  * the person's changes wait there, undelivered, until the Claude Code
  * session they were made in tells Claude of them.
  */
@@ -134,23 +206,13 @@ CREATE TABLE projects (
 );
 ${TIER_TABLES}
 ${itemsTable('items')}
-CREATE TABLE events (
-  seq INTEGER PRIMARY KEY,
-  project TEXT NOT NULL,
-  item_id TEXT NOT NULL,
-  title TEXT NOT NULL,
-  session_id TEXT NOT NULL,
-  at TEXT NOT NULL,
-  actor TEXT NOT NULL CHECK (actor IN ('agent', 'person', 'bd')),
-  action TEXT NOT NULL,
-  detail TEXT,
-  delivered INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX events_waiting ON events (session_id, delivered);
+${eventsTable('events')}
+${EVENTS_INDEX}
+${COMPATIBILITY}
 `
 
-/** Who made a change: Claude, the person in the pane, or `bd` reporting a bead's state. */
-export type Actor = 'agent' | 'person' | 'bd'
+/** Who made a change: Claude, the person in the pane, or a tracker whose own output reported it. */
+export type Actor = 'agent' | 'person' | 'tracker'
 
 /**
  * What a change did. The first eleven are done to items; the rest to
@@ -185,6 +247,8 @@ export type Action =
  * gone by the time the note is composed.
  */
 export type Note = {
+  // The tracker of the ticket `itemId` names; empty for anything else.
+  tracker: string
   // An item's, topic's or ledger session's ID.
   itemId: string
   title: string
@@ -195,8 +259,13 @@ export type Note = {
   detail: string | null
 }
 
-/** What `bd` said of one bead, as its tracker reports it. */
-export type BeadState = IssueState
+/**
+ * What a tracker says of one ticket now. `title` null leaves the title as
+ * it was. `status` is the tracker's word, or `gone` for a ticket it no
+ * longer finds; `isOpen` says whether that word counts as outstanding, which
+ * only whoever knows the tracker can tell.
+ */
+export type TicketState = { id: string; title: string | null; status: string; isOpen: boolean }
 
 /** Everything the pane draws from: every project's items, topics and ledger sessions. */
 export type Ledger = { items: Item[]; topics: Topic[]; sessions: LedgerSession[] }
@@ -226,8 +295,14 @@ export const rows = (stdout: string): Record<string, unknown>[] => {
   return parsed as Record<string, unknown>[]
 }
 
-/** Whether a bead's status takes it out of the outstanding group. */
-export const isSettledBead = (status: string): boolean => status === 'closed' || status === 'gone'
+/**
+ * The SQL condition matching the one item an {@link ItemKey} names, its key
+ * read from the literal `v`; `table` is the alias of `items` in a join. An
+ * ID alone never names an item: two trackers may each have it.
+ */
+const isItem = (v: string, table = 'items'): string =>
+  `${table}.project = json_extract(${v}, '$.project') AND ${table}.tracker = json_extract(${v}, '$.tracker')
+  AND ${table}.id = json_extract(${v}, '$.id')`
 
 /** Whether a script failed on a primary key or unique index, which a fresh ID or a re-read answers. */
 const isUniqueFailure = (error: unknown): boolean =>
@@ -240,38 +315,73 @@ async function schemaVersion(run: Runner): Promise<number> {
 
 /**
  * Prepares the database: WAL mode, so readers never wait on a writer, then
- * the tables, when the file is new, or the migration from an older schema:
- * the first had no tiers; the second kept no opening prompt. A database
- * written by a newer schema is refused rather than read as this one.
+ * the tables, when the file is new, or each migration in turn from the
+ * schema it has. One a newer tool wrote is used as it is when it says this
+ * version can ({@link assertReadable}).
  *
  * Two sessions starting at once may both find the file new or old. The
- * second to take the write lock fails on a table the first created, and
- * that failure is harmless once the version reads as this module's.
+ * second to take the write lock fails on a table or column the first
+ * created; that failure is harmless once the version has moved on, and the
+ * second carries on from there.
  */
 export async function open(run: Runner): Promise<void> {
   await run('PRAGMA journal_mode = WAL;')
-  const version = await schemaVersion(run)
-  if (version > SCHEMA_VERSION) {
+  let version = await schemaVersion(run)
+  while (version < SCHEMA_VERSION) {
+    let failure: unknown = null
+    try {
+      await migrateFrom(run, version)
+    } catch (error) {
+      failure = error
+    }
+    const reached = await schemaVersion(run)
+    // Without this, a database that takes a step and does not show it would be migrated forever.
+    if (reached === version) throw failure ?? new LedgerDbError(`the database stayed at schema ${version} when migrated`)
+    version = reached
+  }
+  if (version > SCHEMA_VERSION) await assertReadable(run, version)
+}
+
+/**
+ * Refuses a database of the newer schema `version` unless its
+ * `compatibility` table says tools of this one can still use it.
+ */
+async function assertReadable(run: Runner, version: number): Promise<void> {
+  const isRecorded = rows(await run("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'compatibility';")).length > 0
+  const oldest = isRecorded ? rows(await run('SELECT oldest_reader FROM compatibility;'))[0]?.oldest_reader : undefined
+  if (typeof oldest !== 'number' || oldest > SCHEMA_VERSION) {
     throw new LedgerDbError(`the database has schema ${version}; this plugin reads ${SCHEMA_VERSION}`)
   }
-  if (version === SCHEMA_VERSION) return
-  try {
-    if (version === 0) await run(`BEGIN IMMEDIATE;${SCHEMA}PRAGMA user_version = ${SCHEMA_VERSION};COMMIT;`)
-    else if (version === 1) await migrateFromFirst(run)
-    // Sessions from before have no opening prompt on record, and must not
-    // take the next prompt written into them as one: '' marks them so.
-    else await run(`BEGIN IMMEDIATE;
+}
+
+/** Takes a database one step on from schema `version`, in one transaction that ends by setting the version reached. */
+async function migrateFrom(run: Runner, version: number): Promise<void> {
+  switch (version) {
+    case 0:
+      await run(`BEGIN IMMEDIATE;${SCHEMA}PRAGMA user_version = ${SCHEMA_VERSION};COMMIT;`)
+      return
+    case 1:
+      await migrateFromFirst(run)
+      return
+    case 2:
+      // Sessions from before have no opening prompt on record, and must not
+      // take the next prompt written into them as one: '' marks them so.
+      await run(`BEGIN IMMEDIATE;
 ALTER TABLE sessions ADD COLUMN first_prompt TEXT;
 UPDATE sessions SET first_prompt = '';
-PRAGMA user_version = ${SCHEMA_VERSION};
+PRAGMA user_version = 3;
 COMMIT;`)
-  } catch (error) {
-    if ((await schemaVersion(run)) !== SCHEMA_VERSION) throw error
+      return
+    case 3:
+      await migrateFromThird(run)
+      return
+    default:
+      throw new LedgerDbError(`the database has schema ${version}, which no version of this plugin wrote`)
   }
 }
 
 /**
- * Moves a database of the first schema, which had no tiers, to this one.
+ * Moves a database of the first schema, which had no tiers, to the third.
  * Each Claude Code session that recorded items becomes a ledger session of
  * its own, in no topic and named for the day (UTC) of its first item, already
  * asked about a topic so the question is not put for a session long over;
@@ -302,7 +412,7 @@ INSERT INTO session_links (claude_session, project, ledger_session, linked_at)
 SELECT json_extract(s.value, '$.claudeSession'), json_extract(s.value, '$.project'), json_extract(s.value, '$.id'),
   json_extract(s.value, '$.first')
 FROM json_each(json_extract(${v}, '$.sessions')) AS s;
-${itemsTable('items_tiered')}
+${TIERED_ITEMS}
 INSERT INTO items_tiered (project, id, ledger_session, kind, title, status, options, resolution, source,
   promoted_to, session_id, created_at, updated_at, settled_at)
 SELECT i.project, i.id, l.ledger_session, i.kind, i.title, i.status, i.options, i.resolution, i.source,
@@ -310,7 +420,53 @@ SELECT i.project, i.id, l.ledger_session, i.kind, i.title, i.status, i.options, 
 FROM items AS i JOIN session_links AS l ON l.project = i.project AND l.claude_session = i.session_id;
 DROP TABLE items;
 ALTER TABLE items_tiered RENAME TO items;
-PRAGMA user_version = ${SCHEMA_VERSION};
+PRAGMA user_version = 3;
+COMMIT;`)
+}
+
+/** Matches the ID of a decision, a topic or a ledger session, as {@link shortId} makes them. */
+const SHORT_ID_GLOB = '[DTS]-[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]'
+
+/**
+ * Moves a database of the third schema, whose one tracker was `bd`, to this
+ * one, copying every row: a bead becomes a ticket of `bd`'s, its status
+ * reported when its row last changed. `settled_at` is brought into line
+ * with the status, which until now was what said whether an item was
+ * outstanding.
+ *
+ * An event names only an ID, and an untracked bead's outlives its row, so
+ * one naming neither an item, the project, nor a short ID is a bead's.
+ */
+async function migrateFromThird(run: Runner): Promise<void> {
+  await run(`BEGIN IMMEDIATE;
+${COMPATIBILITY}
+${itemsTable('items_tracked')}
+INSERT INTO items_tracked (project, tracker, id, ledger_session, kind, title, status, options, resolution, source,
+  promoted_to, session_id, created_at, updated_at, settled_at, reported_at)
+SELECT project, CASE kind WHEN 'bead' THEN '${BD}' ELSE '' END, id, ledger_session,
+  CASE kind WHEN 'bead' THEN 'ticket' ELSE kind END, title, status, options, resolution, source,
+  promoted_to, session_id, created_at, updated_at,
+  CASE WHEN (kind = 'bead' AND status IN ('closed', 'gone')) OR (kind = 'decision' AND status <> 'open')
+    THEN COALESCE(settled_at, updated_at) END,
+  CASE kind WHEN 'bead' THEN updated_at END
+FROM items;
+${eventsTable('events_tracked')}
+INSERT INTO events_tracked (seq, project, tracker, item_id, title, session_id, at, actor, action, detail, delivered)
+SELECT e.seq, e.project,
+  CASE
+    WHEN EXISTS (SELECT 1 FROM items AS i WHERE i.project = e.project AND i.id = e.item_id AND i.kind = 'bead') THEN '${BD}'
+    WHEN e.item_id = e.project OR e.item_id GLOB '${SHORT_ID_GLOB}' THEN ''
+    ELSE '${BD}'
+  END,
+  e.item_id, e.title, e.session_id, e.at, CASE e.actor WHEN 'bd' THEN 'tracker' ELSE e.actor END, e.action, e.detail,
+  e.delivered
+FROM events AS e;
+DROP TABLE items;
+ALTER TABLE items_tracked RENAME TO items;
+DROP TABLE events;
+ALTER TABLE events_tracked RENAME TO events;
+${EVENTS_INDEX}
+PRAGMA user_version = 4;
 COMMIT;`)
 }
 
@@ -325,23 +481,28 @@ ON CONFLICT (root) DO UPDATE SET remote = COALESCE(excluded.remote, projects.rem
 /**
  * Every project's items, topics and ledger sessions: three scripts, since
  * each prints the rows of one statement. Items come newest first, topics
- * by name, ledger sessions newest first.
+ * by name, ledger sessions newest first. An item of a kind a newer tool
+ * added is left out, since read as either kind here it would be acted on
+ * as one.
  */
 export async function load(run: Runner): Promise<Ledger> {
   const items = rows(
-    await run(`SELECT project, id, ledger_session, kind, title, status, options, resolution, source, promoted_to,
-  session_id, created_at, updated_at, settled_at,
+    await run(`SELECT project, tracker, id, ledger_session, kind, title, status, url, options, resolution, source, promoted_to,
+  session_id, created_at, updated_at, settled_at, reported_at, checked_at,
   CASE WHEN kind = 'decision' AND status = 'open' THEN (
     SELECT json_object('action', e.action, 'detail', e.detail, 'at', e.at) FROM events AS e
-    WHERE e.project = items.project AND e.item_id = items.id AND e.action IN ('answered', 'replied')
+    WHERE e.project = items.project AND e.tracker = items.tracker AND e.item_id = items.id
+      AND e.action IN ('answered', 'replied')
       AND e.seq > COALESCE((SELECT MAX(x.seq) FROM events AS x
-        WHERE x.project = items.project AND x.item_id = items.id AND x.action = 'edited'), 0)
+        WHERE x.project = items.project AND x.tracker = items.tracker AND x.item_id = items.id AND x.action = 'edited'), 0)
     ORDER BY e.seq DESC LIMIT 1
   ) END AS answer,
   CASE WHEN kind = 'decision' THEN (
-    SELECT MAX(e.at) FROM events AS e WHERE e.project = items.project AND e.item_id = items.id AND e.action = 'edited'
+    SELECT MAX(e.at) FROM events AS e
+    WHERE e.project = items.project AND e.tracker = items.tracker AND e.item_id = items.id AND e.action = 'edited'
   ) END AS edited_at
 FROM items
+WHERE kind IN ('decision', 'ticket')
 ORDER BY created_at DESC, id;`),
   ).map(toItem)
   const topics = rows(
@@ -377,6 +538,7 @@ const textOrNull = (value: unknown): string | null => (value === null || value =
 function toItem(row: Record<string, unknown>): Item {
   const common = {
     project: String(row.project),
+    tracker: String(row.tracker),
     id: String(row.id),
     ledgerSession: String(row.ledger_session),
     title: String(row.title),
@@ -386,7 +548,16 @@ function toItem(row: Record<string, unknown>): Item {
     updatedAt: String(row.updated_at),
     settledAt: textOrNull(row.settled_at),
   }
-  if (row.kind === 'bead') return { ...common, kind: 'bead', status: String(row.status) } satisfies BeadItem
+  if (row.kind === 'ticket') {
+    return {
+      ...common,
+      kind: 'ticket',
+      status: String(row.status),
+      url: textOrNull(row.url),
+      reportedAt: String(row.reported_at),
+      checkedAt: textOrNull(row.checked_at),
+    } satisfies TicketItem
+  }
 
   return {
     ...common,
@@ -425,8 +596,9 @@ const toSession = (row: Record<string, unknown>): LedgerSession => ({
 
 /**
  * The SQL that records one event; written into the same transaction as its
- * change. `id` is an item's ID, or a topic's or ledger session's for a
- * change to one of those.
+ * change. `key` names an item, or a topic or ledger session for a change
+ * to one of those, whose tracker is empty; the statements that write such
+ * an event themselves leave the column to its default.
  */
 function eventSql(
   key: ItemKey,
@@ -438,8 +610,8 @@ function eventSql(
   detail: string | null,
 ): string {
   const v = literal({ ...key, title, sessionId, now, actor, action, detail })
-  return `INSERT INTO events (project, item_id, title, session_id, at, actor, action, detail)
-VALUES (json_extract(${v}, '$.project'), json_extract(${v}, '$.id'), json_extract(${v}, '$.title'),
+  return `INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail)
+VALUES (json_extract(${v}, '$.project'), json_extract(${v}, '$.tracker'), json_extract(${v}, '$.id'), json_extract(${v}, '$.title'),
   json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'), json_extract(${v}, '$.actor'),
   json_extract(${v}, '$.action'), json_extract(${v}, '$.detail'));`
 }
@@ -613,7 +785,7 @@ export async function renameTopic(run: Runner, key: TopicKey, name: string, sess
 UPDATE topics SET name = json_extract(${v}, '$.name'), updated_at = json_extract(${v}, '$.now')
 WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.topic')
 RETURNING id;
-${eventSql({ project: key.project, id: key.topic }, name, sessionId, now, 'person', 'renamed', null)}
+${eventSql({ project: key.project, tracker: '', id: key.topic }, name, sessionId, now, 'person', 'renamed', null)}
 COMMIT;`),
     )
     return found.length > 0
@@ -629,7 +801,7 @@ export async function renameSession(run: Runner, key: SessionKey, name: string, 
   await run(`BEGIN IMMEDIATE;
 UPDATE sessions SET name = json_extract(${v}, '$.name'), name_source = 'person', updated_at = json_extract(${v}, '$.now')
 WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.session');
-${eventSql({ project: key.project, id: key.session }, name, sessionId, now, 'person', 'renamed', null)}
+${eventSql({ project: key.project, tracker: '', id: key.session }, name, sessionId, now, 'person', 'renamed', null)}
 COMMIT;`)
 }
 
@@ -708,7 +880,7 @@ COMMIT;`)
 /**
  * Deletes a tier and everything beneath it: for a ledger session its
  * items, their events and its links; for a topic each of its sessions so,
- * then the topic; for a project every row it has. `bd` is never touched.
+ * then the topic; for a project every row it has. No tracker is touched.
  *
  * Changes waiting to be told to Claude about what goes are dropped with
  * it, and one note naming the clear (`title`) takes their place.
@@ -727,8 +899,9 @@ export async function clearTier(run: Runner, target: ClearTarget, title: string,
   const tierEvents =
     target.tier === 'project'
       ? `DELETE FROM events WHERE project = ${project};`
-      : `DELETE FROM events WHERE project = ${project} AND (item_id IN (${doomed}) OR item_id = json_extract(${v}, '$.topic')
-  OR item_id IN (SELECT id FROM items WHERE project = ${project} AND ledger_session IN (${doomed})));`
+      : `DELETE FROM events WHERE project = ${project} AND (
+  (tracker = '' AND (item_id IN (${doomed}) OR item_id = json_extract(${v}, '$.topic')))
+  OR (tracker, item_id) IN (SELECT tracker, id FROM items WHERE project = ${project} AND ledger_session IN (${doomed})));`
   const tail =
     target.tier === 'topic'
       ? `DELETE FROM topics WHERE project = ${project} AND id = json_extract(${v}, '$.topic');`
@@ -742,7 +915,7 @@ DELETE FROM items WHERE project = ${project} AND ledger_session IN (${doomed});
 DELETE FROM session_links WHERE project = ${project} AND ledger_session IN (${doomed});
 DELETE FROM sessions WHERE project = ${project} AND id IN (${doomed});
 ${tail}
-${eventSql({ project: target.project, id }, title, sessionId, now, 'person', 'cleared', target.tier)}
+${eventSql({ project: target.project, tracker: '', id }, title, sessionId, now, 'person', 'cleared', target.tier)}
 COMMIT;`)
 }
 
@@ -750,20 +923,19 @@ COMMIT;`)
  * Clears one settled item from the ledger: its row and its events go, and
  * one `cleared` event (detail `item`) is left for the note telling Claude.
  * An outstanding item is left alone, since dropping or untracking is how
- * one is let go; returns whether the item was cleared. A bead in its
+ * one is let go; returns whether the item was cleared. A ticket in its
  * tracker is never touched.
  */
 export async function clearItem(run: Runner, key: ItemKey, sessionId: string, now: string): Promise<boolean> {
   const v = literal({ ...key, sessionId, now })
-  const settled = `SELECT 1 FROM items WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id')
-  AND settled_at IS NOT NULL`
+  const settled = `${isItem(v)} AND settled_at IS NOT NULL`
   const found = rows(await run(`BEGIN IMMEDIATE;
-DELETE FROM events WHERE project = json_extract(${v}, '$.project') AND item_id = json_extract(${v}, '$.id')
-  AND EXISTS (${settled});
-INSERT INTO events (project, item_id, title, session_id, at, actor, action, detail)
-SELECT project, id, title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'), 'person', 'cleared', 'item'
-FROM items WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id') AND settled_at IS NOT NULL;
-DELETE FROM items WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id') AND settled_at IS NOT NULL;
+DELETE FROM events WHERE project = json_extract(${v}, '$.project') AND tracker = json_extract(${v}, '$.tracker')
+  AND item_id = json_extract(${v}, '$.id') AND EXISTS (SELECT 1 FROM items WHERE ${settled});
+INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail)
+SELECT project, tracker, id, title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'), 'person', 'cleared', 'item'
+FROM items WHERE ${settled};
+DELETE FROM items WHERE ${settled};
 COMMIT;
 SELECT changes() AS cleared;`))
 
@@ -795,7 +967,7 @@ VALUES (json_extract(${v}, '$.project'), json_extract(${v}, '$.id'), json_extrac
   json_extract(${v}, '$.title'), json_extract(${v}, '$.status'), json_extract(${v}, '$.options'),
   json_extract(${v}, '$.resolution'), json_extract(${v}, '$.source'), json_extract(${v}, '$.sessionId'),
   json_extract(${v}, '$.now'), json_extract(${v}, '$.now'), ${settled});
-${eventSql({ project: decision.project, id }, decision.title, decision.sessionId, now, actor, 'opened', null)}
+${eventSql({ project: decision.project, tracker: '', id }, decision.title, decision.sessionId, now, actor, 'opened', null)}
 COMMIT;`)
     return id
   })
@@ -828,12 +1000,11 @@ export async function logAnswer(
     now,
   })
   const found = rows(
-    await run(`INSERT INTO events (project, item_id, title, session_id, at, actor, action, detail, delivered)
-SELECT project, id, title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'),
+    await run(`INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail, delivered)
+SELECT project, tracker, id, title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'),
   'person', json_extract(${v}, '$.action'), json_extract(${v}, '$.detail'), 1
 FROM items
-WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id')
-  AND kind = 'decision' AND status = 'open'
+WHERE ${isItem(v)} AND kind = 'decision' AND status = 'open'
 RETURNING item_id;`),
   )
 
@@ -873,13 +1044,13 @@ UPDATE items SET
   updated_at = json_extract(${v}, '$.now'),
   settled_at = CASE WHEN json_extract(${v}, '$.status') = 'open' THEN NULL
     ELSE COALESCE(settled_at, json_extract(${v}, '$.now')) END
-WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id') AND kind = 'decision'
+WHERE ${isItem(v)} AND kind = 'decision'
 RETURNING id;
-INSERT INTO events (project, item_id, title, session_id, at, actor, action, detail)
-SELECT project, id, title, json_extract(${e}, '$.sessionId'), json_extract(${e}, '$.now'),
+INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail)
+SELECT project, tracker, id, title, json_extract(${e}, '$.sessionId'), json_extract(${e}, '$.now'),
   json_extract(${e}, '$.actor'), json_extract(${e}, '$.action'), json_extract(${e}, '$.detail')
 FROM items
-WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id') AND kind = 'decision';
+WHERE ${isItem(v)} AND kind = 'decision';
 COMMIT;`),
   )
 
@@ -920,12 +1091,12 @@ export async function editDecision(
   })
   const newTitle = `COALESCE(json_extract(${v}, '$.title'), title)`
   const newOptions = `COALESCE(json_extract(${v}, '$.options'), options)`
-  const editable = `project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id')
+  const editable = `${isItem(v)}
   AND kind = 'decision' AND status = 'open' AND (${newTitle} <> title OR ${newOptions} <> options)`
   const found = rows(
     await run(`BEGIN IMMEDIATE;
-INSERT INTO events (project, item_id, title, session_id, at, actor, action, detail)
-SELECT project, id, ${newTitle}, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'), 'agent', 'edited',
+INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail)
+SELECT project, tracker, id, ${newTitle}, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'), 'agent', 'edited',
   json_object('title', title, 'options', json(options))
 FROM items
 WHERE ${editable};
@@ -933,7 +1104,7 @@ UPDATE items SET title = ${newTitle}, options = ${newOptions}, updated_at = json
 WHERE ${editable};
 SELECT CASE WHEN changes() > 0 THEN 'edited' ELSE COALESCE((
   SELECT CASE WHEN status = 'open' THEN 'unchanged' ELSE 'settled' END FROM items
-  WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id') AND kind = 'decision'
+  WHERE ${isItem(v)} AND kind = 'decision'
 ), 'missing') END AS outcome;
 COMMIT;`),
   )
@@ -941,62 +1112,190 @@ COMMIT;`),
   return String(found[0]?.outcome ?? 'missing') as EditOutcome
 }
 
-/**
- * Starts tracking a bead the session created, in its ledger session; a
- * bead already tracked anywhere in the project is left where it is.
- */
-export async function trackBead(
-  run: Runner,
-  key: SessionKey,
-  bead: BeadState,
-  sessionId: string,
-  now: string,
-): Promise<void> {
-  const v = literal({ ...key, ...bead, sessionId, now })
-  const settled = isSettledBead(bead.status) ? `json_extract(${v}, '$.now')` : 'NULL'
-  await run(`BEGIN IMMEDIATE;
-INSERT INTO items (project, id, ledger_session, kind, title, status, source, session_id, created_at, updated_at,
-  settled_at)
-VALUES (json_extract(${v}, '$.project'), json_extract(${v}, '$.id'), json_extract(${v}, '$.session'), 'bead',
-  json_extract(${v}, '$.title'), json_extract(${v}, '$.status'), 'shell', json_extract(${v}, '$.sessionId'),
-  json_extract(${v}, '$.now'), json_extract(${v}, '$.now'), ${settled})
-ON CONFLICT (project, id) DO NOTHING;
-${eventSql({ project: key.project, id: bead.id }, bead.title, sessionId, now, 'bd', 'tracked', null)}
-COMMIT;`)
+/** What tracking a ticket takes: the rest of its row is filled in here. */
+export type NewTicket = {
+  tracker: string
+  id: string
+  title: string
+  // The tracker's own word; empty when none was reported.
+  status: string
+  // Whether that status counts as outstanding.
+  isOpen: boolean
+  // Whether the tracker itself was just asked, rather than the caller
+  // saying what it knows of the ticket.
+  isChecked: boolean
+  url: string | null
+  source: Source
 }
 
 /**
- * Writes what `bd` now says of tracked beads: each found one's title and
- * status, and `gone` for each asked about that `bd` did not find. Beads
- * not tracked are left alone.
+ * Starts tracking a ticket in the ledger session `key`; one already tracked
+ * anywhere in the project is left as and where it is, and nothing is
+ * logged. Returns whether this call tracked it: false tells the caller that
+ * what it gave was not written. Its status counts as reported now, and as
+ * checked now too when `isChecked`.
  */
-export async function refreshBeads(
+export async function trackTicket(
+  run: Runner,
+  key: SessionKey,
+  ticket: NewTicket,
+  actor: Actor,
+  sessionId: string,
+  now: string,
+): Promise<boolean> {
+  const v = literal({ ...key, ...ticket, actor, sessionId, now })
+  const at = `json_extract(${v}, '$.now')`
+  const found = rows(await run(`BEGIN IMMEDIATE;
+INSERT INTO items (project, tracker, id, ledger_session, kind, title, status, url, source, session_id, created_at,
+  updated_at, settled_at, reported_at, checked_at)
+VALUES (json_extract(${v}, '$.project'), json_extract(${v}, '$.tracker'), json_extract(${v}, '$.id'),
+  json_extract(${v}, '$.session'), 'ticket', json_extract(${v}, '$.title'), json_extract(${v}, '$.status'),
+  json_extract(${v}, '$.url'), json_extract(${v}, '$.source'), json_extract(${v}, '$.sessionId'), ${at},
+  ${at}, ${ticket.isOpen ? 'NULL' : at}, ${at}, ${ticket.isChecked ? at : 'NULL'})
+ON CONFLICT (project, tracker, id) DO NOTHING;
+INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail)
+SELECT json_extract(${v}, '$.project'), json_extract(${v}, '$.tracker'), json_extract(${v}, '$.id'),
+  json_extract(${v}, '$.title'), json_extract(${v}, '$.sessionId'), ${at}, json_extract(${v}, '$.actor'), 'tracked', NULL
+WHERE changes() = 1;
+COMMIT;
+SELECT changes() AS tracked;`))
+
+  return Number(found[0]?.tracked ?? 0) === 1
+}
+
+/** What to change of a ticket already tracked; a field left out stays as it is. */
+export type TicketChange = {
+  title?: string
+  url?: string
+  // The tracker's own word.
+  status?: string
+  // Whether it is outstanding: false settles it, true makes it outstanding again.
+  isOpen?: boolean
+}
+
+/**
+ * Changes a tracked ticket by what someone says of it, and records who did;
+ * returns false when the project has no such ticket. It stays in its ledger
+ * session. A status counts as reported now; so does a standing, but only
+ * where no status is on record, since a new day beside an old word would
+ * say the word was heard then. The tracker does not count as asked. A change
+ * by the person waits as a {@link Note}, unless it leaves the ticket's
+ * standing as it was, which is nothing to tell and is not logged.
+ *
+ * The event names what the change did: `resolved` or `reopened` when the
+ * ticket's standing changes, else `refreshed` for a report and `edited` for
+ * the rest. It is written first, since only the row as it was tells, and
+ * carries the title the ticket has after it, as every event does.
+ */
+export async function updateTicket(
+  run: Runner,
+  key: ItemKey,
+  change: TicketChange,
+  actor: Actor,
+  sessionId: string,
+  now: string,
+): Promise<boolean> {
+  const v = literal({
+    project: key.project,
+    tracker: key.tracker,
+    id: key.id,
+    title: change.title ?? null,
+    url: change.url ?? null,
+    status: change.status ?? null,
+    isOpen: change.isOpen ?? null,
+    actor,
+    sessionId,
+    now,
+  })
+  const isReport = change.status !== undefined || change.isOpen !== undefined
+  const newTitle = `COALESCE(json_extract(${v}, '$.title'), title)`
+  const settles = `(json_extract(${v}, '$.isOpen') = 0 AND settled_at IS NULL)`
+  const reopens = `(json_extract(${v}, '$.isOpen') = 1 AND settled_at IS NOT NULL)`
+  const reportedAt =
+    change.status !== undefined
+      ? `json_extract(${v}, '$.now')`
+      : change.isOpen !== undefined
+        ? `CASE status WHEN '' THEN json_extract(${v}, '$.now') ELSE reported_at END`
+        : 'reported_at'
+  const found = rows(
+    await run(`BEGIN IMMEDIATE;
+INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail)
+SELECT project, tracker, id, ${newTitle}, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'),
+  json_extract(${v}, '$.actor'),
+  CASE
+    WHEN ${settles} THEN 'resolved'
+    WHEN ${reopens} THEN 'reopened'
+    ELSE ${isReport ? "'refreshed'" : "'edited'"}
+  END,
+  json_extract(${v}, '$.status')
+FROM items
+WHERE ${isItem(v)} AND kind = 'ticket'${actor === 'person' ? ` AND (${settles} OR ${reopens})` : ''};
+UPDATE items SET
+  title = ${newTitle},
+  url = COALESCE(json_extract(${v}, '$.url'), url),
+  status = COALESCE(json_extract(${v}, '$.status'), status),
+  updated_at = json_extract(${v}, '$.now'),
+  reported_at = ${reportedAt},
+  settled_at = CASE json_extract(${v}, '$.isOpen')
+    WHEN 1 THEN NULL
+    WHEN 0 THEN COALESCE(settled_at, json_extract(${v}, '$.now'))
+    ELSE settled_at END
+WHERE ${isItem(v)} AND kind = 'ticket'
+RETURNING id;
+COMMIT;`),
+  )
+
+  return found.length > 0
+}
+
+/**
+ * Writes what `tracker`, just asked, now says of its tickets: each one's
+ * status and, when given, its title. Tickets not tracked, and another
+ * tracker's of the same ID, are left alone.
+ */
+export async function refreshTickets(
   run: Runner,
   project: string,
-  found: BeadState[],
-  missing: string[],
+  tracker: string,
+  states: TicketState[],
   now: string,
 ): Promise<void> {
-  const states = [...found, ...missing.map(id => ({ id, title: null, status: 'gone' }))]
   if (states.length === 0) return
-  const v = literal({ project, now, states })
+  const v = literal({ project, tracker, now, states })
   await run(`UPDATE items SET
   title = COALESCE(json_extract(s.value, '$.title'), items.title),
   status = json_extract(s.value, '$.status'),
   updated_at = json_extract(${v}, '$.now'),
-  settled_at = CASE WHEN json_extract(s.value, '$.status') IN ('closed', 'gone')
-    THEN COALESCE(items.settled_at, json_extract(${v}, '$.now')) ELSE NULL END
+  reported_at = json_extract(${v}, '$.now'),
+  checked_at = json_extract(${v}, '$.now'),
+  settled_at = CASE WHEN json_extract(s.value, '$.isOpen') THEN NULL
+    ELSE COALESCE(items.settled_at, json_extract(${v}, '$.now')) END
 FROM json_each(json_extract(${v}, '$.states')) AS s
-WHERE items.project = json_extract(${v}, '$.project') AND items.kind = 'bead'
-  AND items.id = json_extract(s.value, '$.id');`)
+WHERE items.project = json_extract(${v}, '$.project') AND items.tracker = json_extract(${v}, '$.tracker')
+  AND items.kind = 'ticket' AND items.id = json_extract(s.value, '$.id');`)
 }
 
-/** The IDs of a project's tracked beads that `bd` may still change: every one not `gone`. */
-export async function trackedBeads(run: Runner, project: string): Promise<string[]> {
-  const v = literal({ project })
+/**
+ * Notes that a tracker was asked about tickets and gave no answer to go by.
+ * Their status, its day and their standing are left alone, so the check
+ * reads as later than the report and the status as an old one.
+ */
+export async function markChecked(run: Runner, keys: ItemKey[], now: string): Promise<void> {
+  if (keys.length === 0) return
+  const v = literal({ keys: keys.map(({ project, tracker, id }) => ({ project, tracker, id })), now })
+  await run(`UPDATE items SET checked_at = json_extract(${v}, '$.now')
+FROM json_each(json_extract(${v}, '$.keys')) AS k
+WHERE items.project = json_extract(k.value, '$.project') AND items.tracker = json_extract(k.value, '$.tracker')
+  AND items.id = json_extract(k.value, '$.id') AND items.kind = 'ticket';`)
+}
+
+/** The IDs of a project's tickets in `tracker` that it may still change: every one not `gone`. */
+export async function trackedTickets(run: Runner, project: string, tracker: string): Promise<string[]> {
+  const v = literal({ project, tracker })
   const found = rows(
     await run(`SELECT id FROM items
-WHERE project = json_extract(${v}, '$.project') AND kind = 'bead' AND status <> 'gone';`),
+WHERE project = json_extract(${v}, '$.project') AND tracker = json_extract(${v}, '$.tracker')
+  AND kind = 'ticket' AND status <> 'gone';`),
   )
 
   return found.map(row => String(row.id))
@@ -1005,23 +1304,23 @@ WHERE project = json_extract(${v}, '$.project') AND kind = 'bead' AND status <> 
 /**
  * The SQL moving an item into another ledger session of its project and
  * logging the move, in the caller's transaction; `v` holds the item's
- * `project` and `id`, the `target` session, `sessionId` and `now`. Only the
+ * key, the `target` session, `sessionId` and `now`. Only the
  * item's ledger session and update time change: who recorded it, and
  * when, stay. Nothing is written when the item is already there or the
  * target is not a session of the item's project. The note names the
  * target session and its topic.
  */
 const moveSql = (v: string): string => `UPDATE items SET ledger_session = json_extract(${v}, '$.target'), updated_at = json_extract(${v}, '$.now')
-WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id')
+WHERE ${isItem(v)}
   AND ledger_session <> json_extract(${v}, '$.target')
   AND EXISTS (SELECT 1 FROM sessions WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.target'));
-INSERT INTO events (project, item_id, title, session_id, at, actor, action, detail)
-SELECT i.project, i.id, i.title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'), 'person', 'moved',
+INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail)
+SELECT i.project, i.tracker, i.id, i.title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'), 'person', 'moved',
   s.id || ' (' || s.name || ')' || CASE WHEN t.name IS NULL THEN ' in Unsorted' ELSE ' in topic "' || t.name || '"' END
 FROM items AS i
 JOIN sessions AS s ON s.project = i.project AND s.id = i.ledger_session
 LEFT JOIN topics AS t ON t.project = s.project AND t.id = s.topic
-WHERE changes() = 1 AND i.project = json_extract(${v}, '$.project') AND i.id = json_extract(${v}, '$.id');`
+WHERE changes() = 1 AND ${isItem(v, 'i')};`
 
 /**
  * Moves an item into another ledger session of its project, and with it
@@ -1060,7 +1359,7 @@ export async function moveItemToNewSession(
 INSERT INTO sessions (project, id, topic, name, name_source, topic_asked_at, created_at, updated_at)
 SELECT json_extract(${v}, '$.project'), json_extract(${v}, '$.target'), json_extract(${v}, '$.topic'),
   json_extract(${v}, '$.name'), 'prompt', json_extract(${v}, '$.now'), json_extract(${v}, '$.now'), json_extract(${v}, '$.now')
-WHERE EXISTS (SELECT 1 FROM items WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id'));
+WHERE EXISTS (SELECT 1 FROM items WHERE ${isItem(v)});
 ${moveSql(v)}
 COMMIT;
 SELECT changes() AS moved;`))
@@ -1073,7 +1372,7 @@ SELECT changes() AS moved;`))
 export async function untrack(run: Runner, key: ItemKey, title: string, sessionId: string, now: string): Promise<void> {
   const v = literal(key)
   await run(`BEGIN IMMEDIATE;
-DELETE FROM items WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.id');
+DELETE FROM items WHERE ${isItem(v)};
 ${eventSql(key, title, sessionId, now, 'person', 'untracked', null)}
 COMMIT;`)
 }
@@ -1087,7 +1386,7 @@ export async function takeNotes(run: Runner, sessionId: string): Promise<Note[]>
   const v = literal({ sessionId })
   const found = rows(
     await run(`BEGIN IMMEDIATE;
-SELECT item_id, title, action, detail FROM events
+SELECT item_id, tracker, title, action, detail FROM events
 WHERE session_id = json_extract(${v}, '$.sessionId') AND actor = 'person' AND delivered = 0
 ORDER BY seq;
 UPDATE events SET delivered = 1
@@ -1096,6 +1395,7 @@ COMMIT;`),
   )
 
   return found.map(row => ({
+    tracker: String(row.tracker),
     itemId: String(row.item_id),
     title: String(row.title),
     action: String(row.action) as Action,

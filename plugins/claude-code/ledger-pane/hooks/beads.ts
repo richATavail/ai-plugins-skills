@@ -1,14 +1,16 @@
 /**
- * The ledger's one tracker, `bd` (beads): which of its commands a shell
- * command ran, the bead IDs their output names, what `bd list` and `bd
- * show` say of a bead, and the decision bead a promotion creates. Everything the ledger
- * knows of `bd` is here, behind {@link Tracker}; the rest of the plugin
- * names `bd` only through {@link BEADS}.
+ * `bd` (beads), the one tracker the plugin reads by itself, with nothing
+ * configured: which of its commands a shell command ran, the bead IDs their
+ * output names, what `bd list` and `bd show` say of a bead, and the decision
+ * bead a promotion creates. Everything the ledger knows of `bd` is here,
+ * behind {@link Tracker}; the rest of the plugin names `bd` only through
+ * {@link BEADS}.
  *
  * The output formats are those of `bd` 1.3.1, which prints every one of
  * them as 1.2.2 did; `beads.test.ts` holds recordings of each.
  */
 import type { CommandResult, CommandRunner, IssueState, Tracker } from '../types'
+import { runFailure } from './commands'
 
 /** The `bd` subcommands that create or change a bead. */
 type BdChange = 'create' | 'q' | 'update' | 'close' | 'reopen'
@@ -16,9 +18,15 @@ type BdChange = 'create' | 'q' | 'update' | 'close' | 'reopen'
 /**
  * A `bd` invocation of one of the changing subcommands, after any global
  * flags (`bd --json close …`), at the start of the command or after a
- * separator, so `echo bd close` does not count.
+ * separator, so `echo bd close` does not count. Variables may be set for it
+ * first (`PATH="…:$PATH" bd create`), their values quoted in whole or part.
+ *
+ * Only the separator is consumed, so a `bd` inside a value
+ * (`ID="$(bd q x)" bd update y`) is found as well as the one after it. A
+ * line's end is itself a separator, so nothing before `bd` crosses one.
  */
-const BD_CHANGE = /(?:^|[;&|(\n])\s*bd\s+(?:--?[\w-]+(?:=\S+)?\s+)*(create|q|update|close|reopen)\b/g
+const BD_CHANGE =
+  /(?:^|[;&|(\n])(?=[^\S\n]*(?:[A-Za-z_]\w*=(?:[^\s"';&|()]|"(?:[^"\\]|\\.)*"|'[^']*')*[^\S\n]+)*bd\s+(?:--?[\w-]+(?:=\S+)?\s+)*(create|q|update|close|reopen)\b)/g
 
 /** Every changing `bd` subcommand a shell command runs, in order; empty for none. */
 const bdChanges = (command: string): BdChange[] =>
@@ -128,6 +136,10 @@ export const BEADS: Tracker = {
     }
   },
 
+  isOpen(status: string) {
+    return status !== 'closed'
+  },
+
   async prefix(run: CommandRunner, project: string) {
     try {
       const ran = await run(['bd', 'config', 'get', 'issue_prefix'], project)
@@ -150,7 +162,7 @@ export const BEADS: Tracker = {
     try {
       ran = await run([...LIST_BY_ID, ids.join(',')], project)
     } catch (error) {
-      return { failure: `could not run bd: ${String(error)}` }
+      return { failure: runFailure('bd', error) }
     }
     return listedBeads(ran)
   },
@@ -160,10 +172,10 @@ export const BEADS: Tracker = {
     try {
       ran = await run(['bd', 'show', id], project, PLAIN)
     } catch (error) {
-      return { failure: `could not run bd: ${String(error)}` }
+      return { failure: runFailure('bd', error) }
     }
     return ran.exitCode === 0 && ran.stdout.trim() !== ''
-      ? { text: ran.stdout }
+      ? { text: ran.stdout, ...(ran.isStdoutTruncated === true ? { isCut: true } : {}) }
       : { failure: (ran.stderr.trim().split('\n')[0] ?? '') || `bd show exited ${ran.exitCode}` }
   },
 
@@ -172,7 +184,7 @@ export const BEADS: Tracker = {
     try {
       ran = await run(['bd', 'create', '--type=decision', `--title=${title}`, `--description=${description}`, '--silent'], project)
     } catch (error) {
-      return { failure: `could not run bd: ${String(error)}` }
+      return { failure: runFailure('bd', error) }
     }
     const id = ran.stdout.trim()
     return ran.exitCode !== 0 || id === '' || /\s/.test(id)

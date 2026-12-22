@@ -4,13 +4,31 @@
  * model, and the checking of the tool's input. Pure, so `model.test.ts`
  * covers it without a session. Which rows a tier shows is `tiers.ts`'s.
  */
-import type { DecisionItem, Item, ItemKey, LedgerSession, Topic } from '../types'
+import type { DecisionItem, Item, ItemKey, LedgerSession, TicketItem, Topic } from '../types'
+import { BEADS } from './beads'
 import { CHOOSE_LATER, NO_TOPIC, TOPIC_HEADER, TOPIC_QUESTION } from './capture'
 import type { Note } from './store'
 
-/** Whether an item belongs in the outstanding group: an open decision, or a bead not closed or gone. */
-export const isOutstanding = (item: Item): boolean =>
-  item.kind === 'decision' ? item.status === 'open' : item.status !== 'closed' && item.status !== 'gone'
+/**
+ * Whether an item belongs in the outstanding group: an open decision, or a
+ * ticket its tracker does not count as closed. Its settled time says so,
+ * since the status words that mean closed differ by tracker.
+ */
+export const isOutstanding = (item: Item): boolean => item.settledAt === null
+
+/** Whether two keys name the same item; an ID alone does not, as two trackers may each have it. */
+export const isSameItem = (a: ItemKey, b: ItemKey): boolean =>
+  a.project === b.project && a.tracker === b.tracker && a.id === b.id
+
+/** Whether an item, or a key naming one, is a bead: a ticket the `bd` tracker holds. */
+export const isBead = (item: { tracker: string }): boolean => item.tracker === BEADS.name
+
+/**
+ * What an item is called: a decision or bead by its ID, any other ticket by
+ * its tracker too, `jira PROJ-41`, since two trackers may share an ID.
+ */
+export const itemName = (item: { tracker: string; id: string }): string =>
+  item.tracker === '' || isBead(item) ? item.id : `${item.tracker} ${item.id}`
 
 /** A project's folder name, for rows drawn from every project. */
 export const projectName = (root: string): string => root.slice(root.lastIndexOf('/') + 1) || root
@@ -26,6 +44,14 @@ export const ANSWER_LEAD = 'From the ledger pane: answering'
 /** Shortens text to `width` characters, ending a cut one with an ellipsis. */
 export const clip = (text: string, width: number): string =>
   text.length <= width ? text : `${text.slice(0, Math.max(0, width - 1))}…`
+
+/** The start of a text, at most `length` long, never ending in half a surrogate pair. */
+export const cutTo = (text: string, length: number): string => {
+  if (text.length <= length) return text
+  const isSplit = /[\ud800-\udbff]/.test(text[length - 1] ?? '')
+
+  return text.slice(0, isSplit ? length - 1 : length)
+}
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
@@ -53,19 +79,36 @@ export const namedAfter = (madeAt: string, text: string): string => {
 }
 
 /**
- * One item's label: a mark for its kind and standing, the ID, the title,
- * the bead's status when it is not plain `open`, and `↩` for an item
- * recorded by another Claude Code session. For example `? D-7KQ2 Which
- * store?` for an open decision, `● ws-a1 Fix the parser [in_progress] ↩`
- * for a bead. Whole: the pane wraps a label wider than itself, so a long
- * title can be read where it is listed.
+ * A ticket's status as the pane and Claude are shown it: its tracker's
+ * word, with the day it was reported, `In Progress, as of Dec 21`; empty
+ * when none was. The day is left out for a bead, and where `isLive`, the
+ * ledger being able to ask the tracker, and the status is its answer to the
+ * last ask: a later ask that failed leaves the two times apart.
  */
-export const rowLabel = (item: Item, isCarried: boolean): string => {
+export const statusText = (item: TicketItem, isLive: boolean): string => {
+  if (item.status === '') return ''
+  const isFresh = isBead(item) || (isLive && item.checkedAt === item.reportedAt)
+
+  return isFresh ? item.status : `${item.status}, as of ${dayLabel(item.reportedAt)}`
+}
+
+/**
+ * One item's label: a mark for its kind and standing, its name, the title,
+ * a ticket's status ({@link statusText}) unless it is a bead's plain
+ * `open`, and `↩` for an item recorded by another Claude Code session.
+ * `liveTrackers` are those whose tickets the ledger can ask about. For
+ * example `? D-7KQ2 Which store?` for an open decision, `● ws-a1 Fix the
+ * parser [in_progress] ↩` for a bead, `● jira PROJ-41 Fix login [In
+ * Progress, as of Dec 21]` for another ticket. Whole: the pane wraps a label
+ * wider than itself, so a long title can be read where it is listed.
+ */
+export const rowLabel = (item: Item, isCarried: boolean, liveTrackers: ReadonlySet<string>): string => {
   const mark = item.kind === 'decision' ? decisionMark(item) : isOutstanding(item) ? '●' : '○'
-  const status = item.kind === 'bead' && item.status !== 'open' ? ` [${item.status}]` : ''
+  const isPlain = item.kind === 'decision' || (isBead(item) && item.status === 'open')
+  const status = isPlain ? '' : statusText(item, liveTrackers.has(item.tracker))
   const carried = isCarried ? ' ↩' : ''
 
-  return `${mark} ${item.id} ${item.title}${status}${carried}`
+  return `${mark} ${itemName(item)} ${item.title}${status === '' ? '' : ` [${status}]`}${carried}`
 }
 
 /** `?` waiting on the person, `✓` resolved, `✗` dropped. */
@@ -77,11 +120,11 @@ export const isCarriedOver = (item: Item, sessionId: string): boolean => item.se
 
 /**
  * The outstanding counts a tier row carries: `2 ? · 3 ●` for two open
- * decisions and three outstanding beads; empty when nothing is
+ * decisions and three outstanding tickets; empty when nothing is
  * outstanding.
  */
-export const countLabel = (counts: { decisions: number; beads: number }): string =>
-  [counts.decisions > 0 ? `${counts.decisions} ?` : '', counts.beads > 0 ? `${counts.beads} ●` : '']
+export const countLabel = (counts: { decisions: number; tickets: number }): string =>
+  [counts.decisions > 0 ? `${counts.decisions} ?` : '', counts.tickets > 0 ? `${counts.tickets} ●` : '']
     .filter(Boolean)
     .join(' · ')
 
@@ -93,9 +136,11 @@ export const countLabel = (counts: { decisions: number; beads: number }): string
 export const noteText = (notes: readonly Note[]): string | null => {
   if (notes.length === 0) return null
   const lines = notes.map(note => {
-    const what = `${note.itemId} (${note.title})`
+    const what = `${itemName({ tracker: note.tracker, id: note.itemId })} (${note.title})`
     switch (note.action) {
       case 'resolved':
+        // A ticket is not answered, as a decision is: the person marked it done.
+        if (note.tracker !== '') return `marked ${what} as done`
         return note.detail === null ? `resolved ${what}` : `resolved ${what}: ${note.detail}`
       case 'dropped':
         return `dropped ${what}`
@@ -133,7 +178,7 @@ export const noteText = (notes: readonly Note[]): string | null => {
   return ['Since your last turn, the person changed the decision ledger:', ...lines.map(line => `- ${line}`)].join('\n')
 }
 
-/** The system prompt's section, telling Claude when to record decisions. */
+/** The system prompt's section, telling Claude when to record decisions and tickets. */
 export const PROMPT_SECTION = [
   'Decision ledger: the person tracks open decisions in a pane.',
   'When you ask the person to choose between options in prose, call mcp__ledger-pane__record_decision',
@@ -142,9 +187,10 @@ export const PROMPT_SECTION = [
   '"edit" (the id, and a new "title", new "options", or both) instead of dropping it and opening another;',
   'the new options replace the old list whole, and the decision keeps its id.',
   'Questions asked through AskUserQuestion are recorded on their own; do not record',
-  'them again. To see what the ledger holds, for example after compaction, call',
-  'mcp__ledger-pane__query_ledger: it lists beads and decisions, open ones in this session\'s topic by default,',
-  'or closed ones, another topic, this session or the whole project, and gives one decision in full by its id.',
+  'them again. When you create or close a ticket in a tracker other than bd, record it with',
+  'mcp__ledger-pane__record_ticket. To see what the ledger holds, for example after compaction, call',
+  'mcp__ledger-pane__query_ledger: it lists tickets, beads among them, and decisions, open ones in this session\'s topic by default,',
+  'or closed ones, another topic, this session or the whole project, and gives one item in full by its id.',
   'Settle a decision as soon as it is',
   `settled. A prompt "${ANSWER_LEAD} D-XXXX in <project> › …" is the person answering`,
   'that decision: it stays open until you judge whether the answer settles it and resolve it if so;',
@@ -266,14 +312,14 @@ export const projectNamed = (given: string, roots: readonly string[]): { root: s
 
 /**
  * A decision's detail, as expanded beneath its row: the options offered,
- * how it was settled, where and when it was raised, and when Claude last
- * edited it, if it did.
+ * how it was settled, where and when it was raised, and when it was last
+ * edited, if it was.
  *
  * ```
  * Options: SQLite; JSON
  * Resolved: SQLite
- * Raised in S-3PZ8 "Oct 22 · migrate the schema" by Claude Code session 1f0e…, Oct 22
- * Edited by Claude, Oct 23
+ * Raised in S-3PZ8 "Oct 22", Oct 22
+ * Edited, Oct 23
  * Promoted to ws-k2
  * ```
  */
@@ -291,8 +337,8 @@ export const decisionDetail = (item: DecisionItem, sessions: readonly LedgerSess
   return [
     isPressable ? '' : item.options.length > 0 ? `Options: ${item.options.join('; ')}` : 'No options were offered',
     settled,
-    `Raised in ${where} by Claude Code session ${item.sessionId}, ${dayLabel(item.createdAt)}`,
-    item.editedAt === null ? '' : `Edited by Claude, ${dayLabel(item.editedAt)}`,
+    `Raised in ${where}, ${dayLabel(item.createdAt)}`,
+    item.editedAt === null ? '' : `Edited, ${dayLabel(item.editedAt)}`,
     item.promotedTo === null ? '' : `Promoted to ${item.promotedTo}`,
   ]
     .filter(Boolean)
@@ -351,7 +397,7 @@ export const draftedReply = (prompt: string, items: readonly Item[]): { key: Ite
   const answer = /\nAnswer: ?/.exec(prompt)
 
   return {
-    key: { project: only.project, id: only.id },
+    key: { project: only.project, tracker: only.tracker, id: only.id },
     text: answer === null ? '' : prompt.slice(answer.index + answer[0].length).trim(),
   }
 }
@@ -407,6 +453,36 @@ export const wrapDetail = (text: string, width: number): string[] => {
   while (lines.at(-1) === '') lines.pop()
 
   return lines
+}
+
+/**
+ * The most lines of a detail that are drawn. The host draws nothing of a
+ * pane whose tree has more than 20,000 nodes, a few of which go to each
+ * line, and then the row that would collapse the detail is gone too.
+ */
+const DETAIL_LINES = 1_000
+
+/**
+ * The most characters of a detail that are drawn: half of the 100,000 the
+ * host draws of a pane's text, the rest being left for its rows and the
+ * indent of each line.
+ */
+export const DETAIL_LENGTH = 50_000
+
+/**
+ * A long text, such as a detail, as the lines drawn of it: wrapped to
+ * `width`, and past {@link DETAIL_LINES} cut, with a last line that says so
+ * and counts the lines left out: `… cut here: 19000 more lines`. Their
+ * number is not known, and not given, when the text itself lost its end:
+ * before it came here, as `isCut` says, or past {@link DETAIL_LENGTH}.
+ */
+export const detailLines = (text: string, width: number, isCut: boolean): string[] => {
+  const lines = wrapDetail(cutTo(text, DETAIL_LENGTH), width)
+  const left = Math.max(0, lines.length - DETAIL_LINES)
+  const isEndLost = isCut || text.length > DETAIL_LENGTH
+  if (!isEndLost && left === 0) return lines
+
+  return [...lines.slice(0, DETAIL_LINES), `… cut here: ${isEndLost ? 'there is more' : `${left} more line${left === 1 ? '' : 's'}`}`]
 }
 
 /** The description of the bead a decision is promoted to: its options and its resolution. */

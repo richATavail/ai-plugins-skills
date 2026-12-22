@@ -62,12 +62,36 @@ describe('which bd commands ran', () => {
     expect(BEADS.effectOf('bd update ws-a1 --claim; bd reopen ws-b2')).toEqual({ isCreating: false, isChanging: true })
   })
 
+  // Claude sets variables in front of a command, such as a PATH that finds
+  // bd; a bead made that way must not be missed.
+  test('changing subcommands are found after variables set for them', () => {
+    const create = { isCreating: true, isChanging: true }
+    expect(BEADS.effectOf('PATH="/opt/homebrew/bin:$PATH" bd create --title=x')).toEqual(create)
+    expect(BEADS.effectOf("cd /r; A=1 B='two words' C= bd q z")).toEqual(create)
+    expect(BEADS.effectOf('X="a \\" b"/c bd create y')).toEqual(create)
+    expect(BEADS.effectOf('export A=1\nBD_ACTOR=me bd close ws-a1')).toEqual({ isCreating: false, isChanging: true })
+    // A bead made inside a variable's value, then changed by a second command.
+    expect(BEADS.effectOf('ID="$(bd create --title=x --silent)"\nbd update "$ID" --claim')).toEqual(create)
+    expect(BEADS.effectOf('ID="$(bd q x)" bd update y')).toEqual(create)
+    expect(BEADS.effectOf('cd /r\n\n  bd q x')).toEqual(create)
+  })
+
   test('reads and mentions are not changes', () => {
     const none = { isCreating: false, isChanging: false }
     expect(BEADS.effectOf('bd show ws-a1')).toEqual(none)
     expect(BEADS.effectOf('bd list --status=open')).toEqual(none)
     expect(BEADS.effectOf('echo bd close ws-a1')).toEqual(none)
     expect(BEADS.effectOf('grep "bd create" notes.md')).toEqual(none)
+    expect(BEADS.effectOf('A=1 bd show ws-a1')).toEqual(none)
+    expect(BEADS.effectOf('A=1 echo bd close ws-a1')).toEqual(none)
+    expect(BEADS.effectOf('A="1 bd close ws-a1"')).toEqual(none)
+    // Long and never matching: it must be given up on at once, not tried every way.
+    const start = Date.now()
+    expect(BEADS.effectOf(`${'A=b"c"\'d\' '.repeat(5000)}x`)).toEqual(none)
+    expect(BEADS.effectOf(`A=${'"'.repeat(20001)}`)).toEqual(none)
+    expect(BEADS.effectOf('\nA=1'.repeat(20_000))).toEqual(none)
+    expect(BEADS.effectOf('\n'.repeat(80_000))).toEqual(none)
+    expect(Date.now() - start).toBeLessThan(1000)
   })
 })
 
@@ -86,6 +110,14 @@ describe('created beads', () => {
   test('bare lines without the prefix are not taken', () => {
     expect(BEADS.createdIds('main-branch\nprobe-015\n', 'probe')).toEqual(['probe-015'])
     expect(BEADS.createdIds('probe-015\n', '')).toEqual([])
+  })
+})
+
+describe('which statuses are open', () => {
+  // A bead in progress or blocked still waits on someone; only closed is
+  // done, and one read as open or closed wrongly is listed or hidden wrongly.
+  test('every status but closed', () => {
+    expect(['open', 'in_progress', 'blocked', 'deferred', 'pinned', 'closed'].filter(status => !BEADS.isOpen(status))).toEqual(['closed'])
   })
 })
 

@@ -4,7 +4,7 @@
 |---|---|
 | [`adversarial-review`](adversarial-review/README.md) | An independent reviewer for a change, a skill to work through its findings, and a pane that shows them live |
 | [`email-guard`](email-guard/README.md) | Refuses agent requests that would send your email address to an unauthenticated URL |
-| [`ledger-pane`](ledger-pane/README.md) | A pane of outstanding decisions and beads, kept across sessions and organized by project, topic and session |
+| [`ledger-pane`](ledger-pane/README.md) | A pane of outstanding decisions and tickets from any tracker, kept across sessions and organized by project, topic and session |
 
 ## Installing
 

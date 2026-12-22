@@ -1,7 +1,7 @@
 {
   "name": "ledger-pane",
-  "version": "1.0.0",
-  "description": "A pane of outstanding decisions and beads, kept across sessions and organized by project, topic and session",
+  "version": "2.0.0",
+  "description": "A pane of outstanding decisions and tickets from any tracker, kept across sessions and organized by project, topic and session",
   "types": "./types/index.d.ts",
   "userConfig": {
     "retention_days": {
@@ -16,6 +16,12 @@
       "description": "opaque paints the pane's own background; transparent lets the terminal's show through. /ledger-background switches it for one session",
       "options": ["opaque", "transparent"],
       "default": "opaque"
+    },
+    "trackers_file": {
+      "type": "file",
+      "title": "Tracker settings file",
+      "description": "JSON file of the commands that fetch a ticket's status and content from its tracker; ~/.claude/ledger-pane/trackers.json when empty",
+      "required": false
     }
   }
 }

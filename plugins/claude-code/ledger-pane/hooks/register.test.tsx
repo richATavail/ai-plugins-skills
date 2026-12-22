@@ -1,6 +1,8 @@
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
+
+import { SCHEMA_VERSION } from './store'
 
 /**
  * The hooks' wiring, with `sqlite3` and `bd` stood in for: the scripts the
@@ -12,6 +14,7 @@ import type { On } from 'claude-code'
 const ROOT = '/work/repo'
 const TOOL = 'mcp__ledger-pane__record_decision'
 const QUERY_TOOL = 'mcp__ledger-pane__query_ledger'
+const TICKET_TOOL = 'mcp__ledger-pane__record_ticket'
 
 const PANE = {
   plugin: 'ledger-pane',
@@ -31,24 +34,40 @@ const PANE = {
 /** Whether the ledger's pane is up, and the background each open asked for: undefined for opaque. */
 type PaneSurface = { isUp: boolean; painted: (string | undefined)[] }
 
-/** What the stood-in tools were asked: each SQL script, and each `bd` argv. */
-type Calls = { sql: string[]; bd: { argv: readonly string[]; cwd: string | undefined }[] }
+/** One command the hooks ran, and where. */
+type Ran = { argv: readonly string[]; cwd: string | undefined }
+
+/** What the stood-in tools were asked: each SQL script, each `bd` and `trk` argv, and each file read. */
+type Calls = { sql: string[]; bd: Ran[]; trk: Ran[]; read: string[] }
+
+/**
+ * The person's machine as tracker commands see it: the files on it, by path,
+ * null for one that cannot be read, and what the made-up tool `trk` answers,
+ * a `deny` making the call reject, as one that cannot start or outlasts its
+ * limit does.
+ */
+type Machine = {
+  files: Readonly<Record<string, string | null>>
+  trk?: (argv: readonly string[]) => Promise<{ exitCode?: number; stdout?: string; stderr?: string; isStdoutTruncated?: boolean } | { deny: string }>
+}
 
 /**
  * Stands the session, `sqlite3` and `bd` in. `sqlite` answers each script
  * (stdout, or null for a failure); `bd` answers each `bd` argv; `rootOf`
  * says where the session is at each ask, a folder under `/work/` being a
  * repository of its own and any other none. `pane` starts open or not, and
- * gathers the background of each open.
+ * gathers the background of each open. `machine` holds no tracker settings
+ * unless a test gives it some.
  */
 function world(
   on: On,
-  sqlite: (sql: string) => string | null,
-  bd: (argv: readonly string[]) => string = () => '',
+  sqlite: (sql: string) => string | null | Promise<string | null>,
+  bd: (argv: readonly string[]) => string | Promise<string> = () => '',
   rootOf: () => string = () => ROOT,
   pane: PaneSurface = { isUp: false, painted: [] },
+  machine: Machine = { files: {} },
 ): Calls {
-  const calls: Calls = { sql: [], bd: [] }
+  const calls: Calls = { sql: [], bd: [], trk: [], read: [] }
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.attach', (_$, e) => ({ clientId: e.clientId }))
   on('ui.log', () => ({ value: undefined }))
@@ -72,23 +91,43 @@ function world(
   on('env.get', () => ({ value: '/home/pat' }))
   on('command.register', () => ({ value: { command: 'ledger' } }))
   on('tool.register', () => ({ value: { tool: TOOL } }))
-  on('process.run', (_$, e) => {
+  on('fs.exists', (_$, e) => ({ value: e.path in machine.files }))
+  on('fs.read', (_$, e) => {
+    calls.read.push(e.path)
+    const text = machine.files[e.path] ?? null
+    if (text === null) return { deny: `fs.read of ${e.path} failed` }
+    return { value: text }
+  })
+  on('process.run', async (_$, e) => {
     const ok = (stdout: string) => ({
       value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
     })
     if (e.argv[0] === 'sqlite3') {
       const sql = e.init?.stdin ?? ''
       calls.sql.push(sql)
-      // Every session links to a ledger session at start; a stand-in that
-      // holds nothing for the link answers with this one.
-      const answer = sql.includes('SELECT ledger_session FROM session_links') ? (sqlite(sql) || LINKED) : sqlite(sql)
+      // Every session links to a ledger session at start, and opens a
+      // database of a known version; a stand-in that holds nothing for
+      // either answers with these.
+      const unheld = sql.includes('SELECT ledger_session FROM session_links')
+        ? LINKED
+        : sql.includes('PRAGMA user_version;')
+          ? `[{"user_version":${SCHEMA_VERSION}}]`
+          : ''
+      const held = await sqlite(sql)
+      const answer = held === '' ? unheld : held
       return answer === null
         ? { value: { exitCode: 1, stdout: '', stderr: 'Error: disk I/O error', isStdoutTruncated: false, isStderrTruncated: false } }
         : ok(answer)
     }
     if (e.argv[0] === 'bd') {
       calls.bd.push({ argv: e.argv, cwd: e.init?.cwd })
-      return ok(bd(e.argv))
+      return ok(await bd(e.argv))
+    }
+    if (e.argv[0] === 'trk') {
+      calls.trk.push({ argv: e.argv, cwd: e.init?.cwd })
+      const ran = (await machine.trk?.(e.argv)) ?? {}
+      if ('deny' in ran) return ran
+      return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false, ...ran } }
     }
     return ok('')
   })
@@ -116,14 +155,14 @@ const start = ($: Engine) => $.session.start({ cwd: ROOT, surface: 'terminal', i
  * Opens the pane as the person does, with /ledger, which links the session
  * on its first use, then mounts it to be read and pressed.
  */
-const openPane = async ($: Engine) => {
+const openPane = async ($: Engine, bodyColumns: number = PANE.props.bodyColumns) => {
   await $.command.run({
     command: 'ledger',
     args: '',
     origin: { kind: 'composer' },
     presentation: { isFullscreen: false, columns: 80 },
   } as Parameters<Engine['command']['run']>[0])
-  return $.ui.mount(PANE)
+  return $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns } })
 }
 
 /**
@@ -136,6 +175,36 @@ const callLedger = ($: Engine, input: Readonly<Record<string, unknown>>) =>
 /** Calls the plugin's reading tool, its input cast for the same reason. */
 const callQuery = ($: Engine, input: Readonly<Record<string, unknown>>) =>
   $.tool.call({ tool: QUERY_TOOL, ...input } as unknown as Parameters<Engine['tool']['call']>[0])
+
+/** Calls the plugin's ticket tool, its input cast for the same reason. */
+const callTicket = ($: Engine, input: Readonly<Record<string, unknown>>) =>
+  $.tool.call({ tool: TICKET_TOOL, ...input } as unknown as Parameters<Engine['tool']['call']>[0])
+
+/** Whether a script is the one `load` reads every item with. */
+const isItemsLoad = (sql: string): boolean => sql.includes('FROM items\nWHERE kind IN')
+
+/** The row `load` reads for one ticket of the test session, open and reported Dec 21, varied by `overrides`. */
+const ticketRow = (tracker: string, id: string, overrides: Readonly<Record<string, unknown>> = {}) => ({
+  project: ROOT,
+  tracker,
+  id,
+  ledger_session: 'S-0001',
+  kind: 'ticket',
+  title: 'Fix login',
+  status: 'In Progress',
+  url: null,
+  options: '[]',
+  resolution: null,
+  source: 'tool',
+  promoted_to: null,
+  session_id: 's1',
+  created_at: '2026-12-21T12:00:00.000Z',
+  updated_at: '2026-12-21T12:00:00.000Z',
+  settled_at: null,
+  reported_at: new Date(2026, 11, 21, 12).toISOString(),
+  checked_at: null,
+  ...overrides,
+})
 
 describe('a broken database', () => {
   // The ledger is an aid; when it cannot write, the session's own work must
@@ -153,6 +222,8 @@ describe('a broken database', () => {
     expect(refused.deny).toMatch(/unavailable/)
     const unread = await callQuery($, {})
     expect(unread.deny).toMatch(/unavailable/)
+    const unrecorded = await callTicket($, { tracker: 'jira', id: 'PROJ-41', title: 'x' })
+    expect(unrecorded.deny).toMatch(/unavailable/)
 
     const ui = await $.ui.mount(PANE)
     expect((await ui.find({ type: 'Text', text: /Ledger error/ }))?.text).toMatch(/disk I\/O error/)
@@ -200,7 +271,7 @@ describe('capture', () => {
       argv: ['bd', 'list', '--json', '--all', '--include-ephemeral', '--limit', '0', '--id', 'probe-1z1'],
       cwd: ROOT,
     })
-    const tracked = calls.sql.find(sql => sql.includes("'bead'") && sql.includes('probe-1z1'))
+    const tracked = calls.sql.find(sql => sql.includes("'ticket'") && sql.includes('probe-1z1'))
     expect(tracked).toMatch(/First probe/)
   })
 
@@ -355,10 +426,9 @@ describe('the tool', () => {
 describe('the reading tool', () => {
   /** The rows `load` reads for one bead the session tracks, whose cached status is open. */
   const TRACKED =
-    '[{"project":"/work/repo","id":"ws-a","ledger_session":"S-0001","kind":"bead","title":"First bead","status":"open",' +
+    '[{"project":"/work/repo","id":"ws-a","ledger_session":"S-0001","kind":"ticket","tracker":"bd","url":null,"reported_at":"2026-10-25T12:00:00.000Z","checked_at":null,"title":"First bead","status":"open",' +
     '"options":"[]","resolution":null,"source":"shell","promoted_to":null,"session_id":"s1",' +
     '"created_at":"2026-10-25T12:00:00.000Z","updated_at":"2026-10-25T12:00:00.000Z","settled_at":null}]'
-  const isItemsLoad = (sql: string): boolean => sql.includes('FROM items\nORDER BY')
   /** A database holding the test session and that bead. */
   const tracking = (sql: string): string => {
     if (isItemsLoad(sql)) return TRACKED
@@ -399,7 +469,7 @@ describe('the reading tool', () => {
     expect((await callQuery($, { kind: 'decision' })).result).toBe('This session (in no topic) (decisions only): 0 open')
     expect((await callQuery($, { topic: 'Nope' })).deny).toBe('No topic "Nope" in this project. It has no active topics.')
     expect((await callQuery($, { id: 'ws-a' })).deny).toBe('ws-a is a bead; run bd show ws-a.')
-    expect((await callQuery($, { kind: 'epic' })).deny).toBe('kind must be one of bead, decision, all.')
+    expect((await callQuery($, { kind: 'epic' })).deny).toBe('kind must be one of ticket, bead, decision, all.')
     expect(calls.bd).toEqual([])
   })
 
@@ -427,6 +497,150 @@ describe('the reading tool', () => {
     await start($)
 
     expect(String((await callQuery($, {})).result)).toMatch(/\nWarning: bead statuses may be stale: .*disk I\/O error/)
+  })
+})
+
+describe('the ticket tool', () => {
+  /** The script that changes a tracked ticket, which answers with a row only when there is one. */
+  const isUpdate = (sql: string): boolean => sql.includes('url = COALESCE(') && sql.includes('RETURNING id')
+  /** The script that starts tracking a ticket. */
+  const isInsert = (sql: string): boolean => sql.includes('INSERT INTO items') && sql.includes("'ticket'")
+  /** A database holding the test session, which tracks whatever ticket it is given. */
+  const tracking = (sql: string): string => (isInsert(sql) ? '[{"tracked":1}]' : unasked(sql))
+  /** A database holding the test session and `row`, a ticket already tracked. */
+  const holding =
+    (row: Readonly<Record<string, unknown>>) =>
+    (sql: string): string =>
+      isItemsLoad(sql) ? JSON.stringify([row]) : isUpdate(sql) ? JSON.stringify([{ id: row.id }]) : unasked(sql)
+
+  // A ticket nothing captures is in the ledger only if this records it, in
+  // the session Claude is working in, as Claude's word and not the tracker's.
+  test('a new ticket is tracked in this session', async ($, on) => {
+    const calls = world(on, tracking)
+    await start($)
+
+    const url = 'https://jira.test/PROJ-41'
+    expect((await callTicket($, { tracker: 'Jira', id: 'PROJ-41', title: 'Fix login', url, status: 'To Do' })).result).toBe('Tracking jira PROJ-41.')
+    const script = calls.sql.find(isInsert)
+    expect(script).toContain('"session":"S-0001","tracker":"jira","id":"PROJ-41","title":"Fix login","status":"To Do","isOpen":true')
+    expect(script).toContain(`"url":"${url}"`)
+    expect(script).toContain('"actor":"agent"')
+    expect(calls.bd).toEqual([])
+
+    await callTicket($, { tracker: 'jira', id: 'PROJ-42', title: 'Done already', is_open: false })
+    expect(calls.sql.filter(isInsert).at(-1)).toContain('"id":"PROJ-42","title":"Done already","status":"","isOpen":false')
+  })
+
+  // A row with no title could not be told from another; and a call that
+  // changes nothing must not read as one that did.
+  test('a call that lacks what it needs is refused', async ($, on) => {
+    let held = unasked
+    const calls = world(on, sql => held(sql))
+    await start($)
+
+    const untitled = 'title is needed: jira PROJ-41 is not tracked yet.'
+    expect((await callTicket($, { tracker: 'jira', id: 'PROJ-41' })).deny).toBe(untitled)
+    expect((await callTicket($, { tracker: 'jira', id: 'PROJ-41', status: 'Done' })).deny).toBe(untitled)
+    expect((await callTicket($, { tracker: 'jira', id: '-rf', title: 'x' })).deny).toBe('id must not start with "-" or contain spaces.')
+    held = holding(ticketRow('jira', 'PROJ-41'))
+    expect((await callTicket($, { tracker: 'jira', id: 'PROJ-41' })).deny).toBe('Nothing to update: give a title, url, status or is_open.')
+    expect(calls.sql.some(isInsert)).toBe(false)
+  })
+
+  // Only what is given may reach the store: a title left out must not blank
+  // the one there, nor a status alone say the ticket is open.
+  test('a tracked ticket is updated with the fields given', async ($, on) => {
+    const calls = world(on, holding(ticketRow('jira', 'PROJ-41')))
+    await start($)
+
+    expect((await callTicket($, { tracker: 'jira', id: 'PROJ-41', status: 'Done', is_open: false })).result).toBe('Updated jira PROJ-41.')
+    const script = calls.sql.find(isUpdate)
+    expect(script).toContain('"tracker":"jira","id":"PROJ-41","title":null,"url":null,"status":"Done","isOpen":false')
+    expect(script).toContain('"actor":"agent"')
+    expect(calls.sql.some(isInsert)).toBe(false)
+  })
+
+  // bd is the authority on its own beads: what it says is kept, whatever
+  // Claude believed, and only the link, which bd does not hold, is Claude's.
+  test('a bead takes its title and status from bd', async ($, on) => {
+    const calls = world(on, tracking, () => '[{"id":"ws-a","title":"From bd","status":"closed"}]')
+    await start($)
+
+    const given = { tracker: 'bd', id: 'ws-a', title: 'Made up', status: 'open', is_open: true, url: 'https://x.test/a' }
+    expect((await callTicket($, given)).result).toBe('Tracking ws-a.')
+    const script = calls.sql.find(isInsert)
+    expect(script).toContain('"id":"ws-a","title":"From bd","status":"closed"')
+    expect(script).toContain('"isOpen":false')
+    expect(script).toContain('"url":"https://x.test/a"')
+    expect((await callTicket($, { tracker: 'bd', id: 'ws-a' })).result).toBe('Tracking ws-a.')
+  })
+
+  // A parallel session may track the ticket between the look and the write.
+  // What Claude gave must then change the one there, not be dropped under
+  // an answer that says it was recorded.
+  test('a ticket another session tracked meanwhile is updated', async ($, on) => {
+    let isThere = false
+    const calls = world(on, sql => {
+      if (isInsert(sql)) {
+        isThere = true
+        return '[{"tracked":0}]'
+      }
+      return isUpdate(sql) && isThere ? '[{"id":"PROJ-41"}]' : unasked(sql)
+    })
+    await start($)
+
+    const answer = await callTicket($, { tracker: 'jira', id: 'PROJ-41', title: 'Fix login', status: 'Done', is_open: false })
+    expect(answer.result).toBe('Updated jira PROJ-41.')
+    expect(calls.sql.filter(isUpdate).at(-1)).toContain('"title":"Fix login","url":null,"status":"Done","isOpen":false')
+    expect(calls.sql.findLastIndex(isUpdate)).toBeGreaterThan(calls.sql.findIndex(isInsert))
+  })
+
+  // The same for a bead, whose link is all that is Claude's to give.
+  test('a bead another session tracked meanwhile keeps the link given', async ($, on) => {
+    const calls = world(
+      on,
+      sql => (isInsert(sql) ? '[{"tracked":0}]' : isUpdate(sql) ? '[{"id":"ws-a"}]' : unasked(sql)),
+      () => '[{"id":"ws-a","title":"From bd","status":"open"}]',
+    )
+    await start($)
+
+    expect((await callTicket($, { tracker: 'bd', id: 'ws-a', url: 'https://x.test/a' })).result).toBe('Updated ws-a.')
+    expect(calls.sql.find(isUpdate)).toContain('"url":"https://x.test/a"')
+  })
+
+  // Already tracked, a bead is refreshed from bd, and its link kept; with
+  // nothing given there is still bd's word to take.
+  test('a tracked bead is refreshed from bd', async ($, on) => {
+    const calls = world(on, holding(ticketRow('bd', 'ws-a')), () => '[{"id":"ws-a","title":"From bd","status":"blocked"}]')
+    await start($)
+
+    expect((await callTicket($, { tracker: 'bd', id: 'ws-a', title: 'Made up', url: 'https://x.test/a' })).result).toBe('Updated ws-a.')
+    expect(calls.sql.some(sql => sql.includes('"title":"From bd","status":"blocked","isOpen":true'))).toBe(true)
+    expect(calls.sql.find(isUpdate)).toContain('"title":null,"url":"https://x.test/a","status":null,"isOpen":null')
+    expect((await callTicket($, { tracker: 'bd', id: 'ws-a' })).result).toBe('Updated ws-a.')
+    expect(calls.sql.filter(isUpdate)).toHaveLength(1)
+    expect(calls.sql.some(sql => sql.includes('Made up'))).toBe(false)
+  })
+
+  // A bead that does not exist, or that bd could not be asked about, must
+  // not be tracked on Claude's word.
+  test('a bead bd does not vouch for is refused', async ($, on) => {
+    let answer = '[]'
+    const calls = world(on, unasked, () => answer)
+    await start($)
+
+    expect((await callTicket($, { tracker: 'bd', id: 'ws-zz', title: 'x' })).deny).toBe('bd has no bead ws-zz.')
+    answer = 'Error: timed out'
+    expect((await callTicket($, { tracker: 'bd', id: 'ws-zz', title: 'x' })).deny).toBe('bd did not answer: bd list exited 0 without a list.')
+    expect(calls.sql.some(isInsert)).toBe(false)
+  })
+
+  // Claude must not go on believing the ticket is on record.
+  test('a write the database refuses is reported', async ($, on) => {
+    world(on, sql => (isInsert(sql) ? null : unasked(sql)))
+    await start($)
+
+    expect((await callTicket($, { tracker: 'jira', id: 'PROJ-41', title: 'x' })).deny).toMatch(/^The ledger could not record that: .*disk I\/O error/)
   })
 })
 
@@ -487,7 +701,7 @@ describe('telling Claude', () => {
   // prompt, so it does not act on a list that has moved on.
   test('the person’s changes ride along with the next prompt', async ($, on) => {
     world(on, sql =>
-      sql.includes('SELECT item_id') ? '[{"item_id":"D-AAAA","title":"Which store?","action":"resolved","detail":"SQLite"}]' : '',
+      sql.includes('SELECT item_id') ? '[{"tracker":"","item_id":"D-AAAA","title":"Which store?","action":"resolved","detail":"SQLite"}]' : '',
     )
     on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
     await start($)
@@ -572,7 +786,7 @@ describe('where a session is', () => {
     const context = 'drop' in entered ? [] : (entered.context ?? [])
     expect(context.some(text => text.includes('Which ledger topic'))).toBe(false)
     await $.tool.call({ tool: 'Bash', command: 'bd create --title="First probe" --description=x' })
-    expect(calls.sql.some(sql => sql.includes("'bead'") && sql.includes('probe-1z1'))).toBe(true)
+    expect(calls.sql.some(sql => sql.includes("'ticket'") && sql.includes('probe-1z1'))).toBe(true)
   })
 })
 
@@ -621,24 +835,142 @@ describe('the pane', () => {
   // it again folds it away.
   test('a bead’s detail expands from bd show and collapses', async ($, on) => {
     const bead =
-      '[{"project":"/work/repo","id":"probe-1z1","ledger_session":"S-0001","kind":"bead","title":"First probe",' +
+      '[{"project":"/work/repo","id":"probe-1z1","ledger_session":"S-0001","kind":"ticket","tracker":"bd","url":null,"reported_at":"2026-10-25T12:00:00.000Z","checked_at":null,"title":"First probe",' +
       '"status":"open","options":"[]","resolution":null,"source":"shell","promoted_to":null,"session_id":"s1",' +
       '"created_at":"2026-10-25T12:00:00.000Z","updated_at":"2026-10-25T12:00:00.000Z","settled_at":null}]'
     const calls = world(
       on,
-      sql => (sql.includes('FROM items\nORDER BY') ? bead : unasked(sql)),
+      sql => (sql.includes('FROM items\nWHERE kind IN') ? bead : unasked(sql)),
       argv => (argv[1] === 'show' && argv[2] === 'probe-1z1' ? 'probe-1z1 · First probe   [P2 · OPEN]   \n\nDESCRIPTION\n' : '[]'),
     )
     await start($)
 
     const ui = await openPane($)
-    const row = JSON.stringify({ row: 'item', project: ROOT, id: 'probe-1z1' })
+    const row = JSON.stringify({ row: 'item', project: ROOT, tracker: 'bd', id: 'probe-1z1' })
     await ui.press({ key: row })
     await ui.press({ key: row })
     expect(calls.bd.at(-1)).toEqual({ argv: ['bd', 'show', 'probe-1z1'], cwd: ROOT })
     expect((await ui.find({ type: 'Text', text: /DESCRIPTION/ }))?.text).toBe('      DESCRIPTION')
     await ui.press({ key: row })
     expect(await ui.find({ type: 'Text', text: /DESCRIPTION/ })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  // Nothing can tell the ledger a ticket is done where its tracker cannot be
+  // asked, so the person can, and Claude hears of it with the next prompt.
+  test('r marks another tracker’s ticket done, and o reopens it', async ($, on) => {
+    let row: Readonly<Record<string, unknown>> = ticketRow('jira', 'PROJ-41')
+    let notes = ''
+    const calls = world(on, sql => {
+      if (isItemsLoad(sql)) return JSON.stringify([row])
+      if (sql.includes('SELECT item_id')) return notes
+      if (!sql.includes('"actor":"person"') || !sql.includes('RETURNING id')) return unasked(sql)
+      const isOpen = sql.includes('"isOpen":true')
+      row = { ...row, settled_at: isOpen ? null : '2026-12-22T12:00:00.000Z' }
+      notes = JSON.stringify([
+        { tracker: 'jira', item_id: 'PROJ-41', title: 'Fix login', action: isOpen ? 'reopened' : 'resolved', detail: null },
+      ])
+      return '[{"id":"PROJ-41"}]'
+    })
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    await start($)
+
+    const ui = await openPane($)
+    const key = JSON.stringify({ row: 'item', project: ROOT, tracker: 'jira', id: 'PROJ-41' })
+    expect((await ui.find({ key }))?.text).toMatch(/● jira PROJ-41 Fix login \[In Progress, as of Dec 21\]/)
+    await ui.press({ key })
+    expect((await ui.find({ key: 'done' }))?.props.hotkey).toBe('r')
+    expect(await ui.find({ key: 'reopen' })).toBeUndefined()
+    await ui.press({ key: 'done' })
+    expect(calls.sql.find(sql => sql.includes('"isOpen":false'))).toMatch(/"tracker":"jira","id":"PROJ-41".*"actor":"person"/)
+
+    const entered = await $.prompt.submit({ text: 'carry on', wait: false, origin: { kind: 'composer' } })
+    expect('drop' in entered ? [] : entered.context).toContain(
+      'Since your last turn, the person changed the decision ledger:\n- marked jira PROJ-41 (Fix login) as done',
+    )
+    await ui.press({ key: 'show done' })
+    expect(await ui.find({ key: 'done' })).toBeUndefined()
+    expect((await ui.find({ key: 'reopen' }))?.props.hotkey).toBe('o')
+    await ui.press({ key: 'reopen' })
+    expect(calls.sql.some(sql => sql.includes('"isOpen":true') && sql.includes('"actor":"person"'))).toBe(true)
+    await ui.unmount()
+  })
+
+  // bd says whether a bead is closed; a key that said otherwise would be
+  // undone by the next refresh.
+  test('a bead offers neither done nor reopen', async ($, on) => {
+    const rows = [ticketRow('bd', 'ws-a'), ticketRow('bd', 'ws-b', { status: 'closed', settled_at: '2026-12-21T12:00:00.000Z' })]
+    world(on, sql => (isItemsLoad(sql) ? JSON.stringify(rows) : unasked(sql)))
+    await start($)
+
+    const ui = await openPane($)
+    await ui.press({ key: 'show done' })
+    for (const id of ['ws-a', 'ws-b']) {
+      await ui.press({ key: JSON.stringify({ row: 'item', project: ROOT, tracker: 'bd', id }) })
+      expect(await ui.find({ key: 'done' })).toBeUndefined()
+      expect(await ui.find({ key: 'reopen' })).toBeUndefined()
+    }
+    await ui.unmount()
+  })
+
+  // With no tracker to ask, the detail is what the ledger holds, at once,
+  // and bd is not asked about a ticket that is not its own.
+  test('another tracker’s ticket expands to what the ledger holds', async ($, on) => {
+    const row = ticketRow('jira', 'PROJ-41', { url: 'https://jira.test/PROJ-41' })
+    const calls = world(on, sql => (isItemsLoad(sql) ? JSON.stringify([row]) : unasked(sql)))
+    await start($)
+
+    const ui = await openPane($)
+    const key = JSON.stringify({ row: 'item', project: ROOT, tracker: 'jira', id: 'PROJ-41' })
+    await ui.press({ key })
+    await ui.press({ key })
+    expect(await ui.find({ type: 'Text', text: '      https://jira.test/PROJ-41' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '      In Progress, as of Dec 21' })).toBeDefined()
+    expect(calls.bd).toEqual([])
+    await ui.unmount()
+  })
+
+  // Beads and other tickets are counted together, so the words must cover both.
+  test('the counts and the untracking help speak of tickets', async ($, on) => {
+    const rows = [ticketRow('jira', 'PROJ-41'), ticketRow('bd', 'ws-a')]
+    world(on, sql => (isItemsLoad(sql) ? JSON.stringify(rows) : unasked(sql)))
+    await start($)
+
+    const ui = await openPane($)
+    expect(await ui.find({ type: 'Text', text: /0 open decisions · 2 tickets/ })).toBeDefined()
+    await ui.press({ key: JSON.stringify({ row: 'item', project: ROOT, tracker: 'jira', id: 'PROJ-41' }) })
+    await ui.press({ key: 'help' })
+    expect((await ui.find({ key: 'help-d' }))?.text).toBe(
+      'd untrack: stops listing this ticket in the ledger; tickets in their trackers are untouched',
+    )
+    await ui.unmount()
+  })
+
+  // Two trackers may each have an X-1: selecting, expanding and untracking
+  // one must leave the other's row as it was.
+  test('tickets sharing an ID are selected and acted on apart', async ($, on) => {
+    const row = (tracker: string) =>
+      `{"project":"/work/repo","tracker":"${tracker}","id":"X-1","ledger_session":"S-0001","kind":"ticket","title":"In ${tracker}",` +
+      '"status":"open","url":null,"options":"[]","resolution":null,"source":"shell","promoted_to":null,"session_id":"s1",' +
+      '"created_at":"2026-10-25T12:00:00.000Z","updated_at":"2026-10-25T12:00:00.000Z","settled_at":null,' +
+      '"reported_at":"2026-10-25T12:00:00.000Z","checked_at":null}'
+    const calls = world(
+      on,
+      sql => (sql.includes('FROM items\nWHERE kind IN') ? `[${row('jira')},${row('bd')}]` : unasked(sql)),
+      argv => (argv[1] === 'show' ? 'DESCRIPTION\n' : '[]'),
+    )
+    await start($)
+
+    const ui = await openPane($)
+    const key = (tracker: string) => JSON.stringify({ row: 'item', project: ROOT, tracker, id: 'X-1' })
+    await ui.press({ key: key('bd') })
+    expect((await ui.find({ key: key('bd') }))?.text).toMatch(/^▸/)
+    expect((await ui.find({ key: key('jira') }))?.text).toMatch(/^ /)
+    await ui.press({ key: key('bd') })
+    expect(await ui.find({ key: `${key('bd')}+detail` })).toBeDefined()
+    expect(await ui.find({ key: `${key('jira')}+detail` })).toBeUndefined()
+    await ui.press({ key: 'untrack' })
+    expect(calls.sql.find(sql => sql.includes('"action":"untracked"'))).toMatch(/"tracker":"bd","id":"X-1"/)
     await ui.unmount()
   })
 
@@ -733,13 +1065,13 @@ describe('the pane', () => {
       '[{"project":"/work/repo","id":"S-0002","topic":null,"name":"Oct 22","name_source":"prompt",' +
       '"topic_asked_at":"2026-10-22T12:00:00.000Z","created_at":"2026-10-22T12:00:00.000Z","updated_at":"2026-10-22T12:00:00.000Z"}]'
     const item =
-      '[{"project":"/work/repo","id":"D-AAAA","ledger_session":"S-0002","kind":"decision","title":"Old",' +
+      '[{"project":"/work/repo","id":"D-AAAA","ledger_session":"S-0002","kind":"decision","tracker":"","title":"Old",' +
       '"status":"open","options":"[]","resolution":null,"source":"tool","promoted_to":null,"session_id":"old",' +
       '"created_at":"2026-10-22T12:00:00.000Z","updated_at":"2026-10-22T12:00:00.000Z","settled_at":null}]'
     const calls = world(on, sql =>
       sql.includes('FROM sessions\nORDER BY')
         ? JSON.stringify([...JSON.parse(UNASKED), ...JSON.parse(earlier)])
-        : sql.includes('FROM items\nORDER BY')
+        : sql.includes('FROM items\nWHERE kind IN')
           ? item
           : '',
     )
@@ -788,7 +1120,7 @@ describe('the pane', () => {
       '[{"project":"/work/repo","id":"S-0002","topic":null,"name":"Oct 22","name_source":"prompt",' +
       '"topic_asked_at":"2026-10-22T12:00:00.000Z","created_at":"2026-10-22T12:00:00.000Z","updated_at":"2026-10-22T12:00:00.000Z"}]'
     const item =
-      '[{"project":"/work/repo","id":"D-AAAA","ledger_session":"S-0002","kind":"decision","title":"Old",' +
+      '[{"project":"/work/repo","id":"D-AAAA","ledger_session":"S-0002","kind":"decision","tracker":"","title":"Old",' +
       '"status":"open","options":"[]","resolution":null,"source":"tool","promoted_to":null,"session_id":"old",' +
       '"created_at":"2026-10-22T12:00:00.000Z","updated_at":"2026-10-22T12:00:00.000Z","settled_at":null}]'
     const topics =
@@ -797,12 +1129,12 @@ describe('the pane', () => {
     const ledger = (sql: string): string =>
       sql.includes('FROM sessions\nORDER BY')
         ? JSON.stringify([...JSON.parse(UNASKED), ...JSON.parse(earlier)])
-        : sql.includes('FROM items\nORDER BY')
+        : sql.includes('FROM items\nWHERE kind IN')
           ? item
           : sql.includes('FROM topics\nORDER BY')
             ? topics
             : ''
-    const itemRow = JSON.stringify({ row: 'item', project: ROOT, id: 'D-AAAA' })
+    const itemRow = JSON.stringify({ row: 'item', project: ROOT, tracker: '', id: 'D-AAAA' })
     const held = { type: 'Text', text: /^Moving D-AAAA/ } as const
 
     test('into another session', async ($, on) => {
@@ -889,7 +1221,7 @@ describe('the pane', () => {
     const ui = await openPane($)
     await ui.press({ key: JSON.stringify({ row: 'session', project: ROOT, session: 'S-0001' }) })
     await ui.press({ key: 'clear' })
-    expect((await ui.find({ type: 'Text', text: /^Clear session/ }))?.text).toMatch(/Beads in bd are untouched/)
+    expect((await ui.find({ type: 'Text', text: /^Clear session/ }))?.text).toMatch(/Tickets in their trackers are untouched/)
     const before = calls.bd.length
     await ui.press({ key: 'confirm-clear' })
     expect(calls.sql.some(sql => sql.includes('DELETE FROM session_links') && sql.includes('"action":"cleared"'))).toBe(true)
@@ -901,21 +1233,21 @@ describe('the pane', () => {
   // running bd; an outstanding one has no k, since d lets it go.
   test('k clears one settled item, asked first', async ($, on) => {
     const row = (id: string, status: string, settled: string | null) =>
-      `{"project":"/work/repo","id":"${id}","ledger_session":"S-0001","kind":"bead","title":"Bead ${id}",` +
+      `{"project":"/work/repo","id":"${id}","ledger_session":"S-0001","kind":"ticket","tracker":"bd","url":null,"reported_at":"2026-10-25T12:00:00.000Z","checked_at":null,"title":"Bead ${id}",` +
       `"status":"${status}","options":"[]","resolution":null,"source":"shell","promoted_to":null,"session_id":"s1",` +
       `"created_at":"2026-10-25T12:00:00.000Z","updated_at":"2026-10-25T12:00:00.000Z","settled_at":${settled === null ? 'null' : `"${settled}"`}}`
     const items = `[${row('ws-o1', 'open', null)},${row('ws-c1', 'closed', '2026-10-26T12:00:00.000Z')}]`
-    const calls = world(on, sql => (sql.includes('FROM items\nORDER BY') ? items : unasked(sql)))
+    const calls = world(on, sql => (sql.includes('FROM items\nWHERE kind IN') ? items : unasked(sql)))
     await start($)
     const ui = await openPane($)
     await ui.press({ key: 'show done' })
 
-    await ui.press({ key: JSON.stringify({ row: 'item', project: ROOT, id: 'ws-o1' }) })
+    await ui.press({ key: JSON.stringify({ row: 'item', project: ROOT, tracker: 'bd', id: 'ws-o1' }) })
     expect(await ui.find({ key: 'clear' })).toBeUndefined()
 
-    await ui.press({ key: JSON.stringify({ row: 'item', project: ROOT, id: 'ws-c1' }) })
+    await ui.press({ key: JSON.stringify({ row: 'item', project: ROOT, tracker: 'bd', id: 'ws-c1' }) })
     await ui.press({ key: 'clear' })
-    expect((await ui.find({ type: 'Text', text: /^Clear ws-c1/ }))?.text).toMatch(/A bead in bd is untouched/)
+    expect((await ui.find({ type: 'Text', text: /^Clear ws-c1/ }))?.text).toMatch(/Tickets in their trackers are untouched/)
     await ui.press({ key: 'cancel-clear-item' })
     expect(await ui.find({ type: 'Text', text: /^Clear ws-c1/ })).toBeUndefined()
     expect(calls.sql.some(sql => sql.includes('DELETE FROM items') && sql.includes('ws-c1'))).toBe(false)
@@ -932,14 +1264,14 @@ describe('the pane', () => {
 describe('answering a decision from the pane', () => {
   /** An open decision row of the test session, as `load` reads it, with the answer `load` builds. */
   const decisionRow = (status: string, answer: string | null = null): string =>
-    '{"project":"/work/repo","id":"D-A9Z6","ledger_session":"S-0001","kind":"decision","title":"Which way?",' +
+    '{"project":"/work/repo","id":"D-A9Z6","ledger_session":"S-0001","kind":"decision","tracker":"","title":"Which way?",' +
     `"status":"${status}","options":"[\\"(a) Up\\",\\"(b) Down\\"]","resolution":null,"source":"tool","promoted_to":null,` +
     '"session_id":"s1","created_at":"2026-12-05T12:00:00.000Z","updated_at":"2026-12-05T12:00:00.000Z",' +
     `"settled_at":null,"answer":${answer === null ? 'null' : JSON.stringify(answer)}}`
   // December 5 where the test runs: the pane prints the reader's local day,
   // so a time fixed in UTC would be another day in some time zones.
   const ANSWERED_AT = new Date(2026, 11, 5, 12).toISOString()
-  const ITEM = JSON.stringify({ row: 'item', project: ROOT, id: 'D-A9Z6' })
+  const ITEM = JSON.stringify({ row: 'item', project: ROOT, tracker: '', id: 'D-A9Z6' })
   const OPTION_B = `option ${ROOT} D-A9Z6 1`
   const ELSE = `option ${ROOT} D-A9Z6 else`
   // What only the script recording an answer holds; the load reads answered events too.
@@ -947,7 +1279,7 @@ describe('answering a decision from the pane', () => {
 
   /** A ledger holding the decision as `row` says, the session unasked; logging an answer finds it. */
   const holding = (row: string) => (sql: string): string =>
-    sql.includes('FROM items\nORDER BY') ? `[${row}]` : sql.includes(LOGGED) ? '[{"item_id":"D-A9Z6"}]' : unasked(sql)
+    sql.includes('FROM items\nWHERE kind IN') ? `[${row}]` : sql.includes(LOGGED) ? '[{"item_id":"D-A9Z6"}]' : unasked(sql)
 
   /** Stands the prompt box in: what was submitted and filled, and the draft `read` answers. */
   const promptBox = (on: On, draft = '') => {
@@ -1047,6 +1379,21 @@ describe('answering a decision from the pane', () => {
     expect(await ui.find({ type: 'Text', text: 'Answered with a reply, Dec 5 · awaiting Claude' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: '  neither:' })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: '  sideways' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  // The options beneath a long reply must stay within reach.
+  test('a long reply is cut, and the options stay', async ($, on) => {
+    const reply = JSON.stringify({ action: 'replied', detail: 'x\n'.repeat(20_000), at: ANSWERED_AT })
+    world(on, holding(decisionRow('open', reply)))
+    promptBox(on)
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: ITEM })
+
+    expect(await ui.find({ type: 'Text', text: '  … cut here: 19000 more lines' })).toBeDefined()
+    expect(await ui.find({ type: 'Button', text: /Something else/ })).toBeDefined()
     await ui.unmount()
   })
 
@@ -1153,5 +1500,557 @@ describe('the pane’s background', () => {
     const painted = surface(on, true)
     await start($)
     expect(painted).toEqual(['transparent'])
+  })
+})
+
+describe('commands the person configures', () => {
+  const SETTINGS_PATH = '/home/pat/.claude/ledger-pane/trackers.json'
+  /** Settings for a tracker `made` asked by ID, with both commands. */
+  const SETTINGS = JSON.stringify({
+    made: {
+      status: { run: ['trk', 'status', '{id}'], title: 'title', state: 'state', closed: ['done'] },
+      content: ['trk', 'show', '{id}'],
+    },
+  })
+  /** A closed pane, for the tests that do not look at it. */
+  const closedPane = (): PaneSurface => ({ isUp: false, painted: [] })
+
+  /** What a script was given: the JSON object `store.ts` puts its values in. */
+  const valuesOf = (sql: string): Readonly<Record<string, unknown>> => {
+    const found = /'(\{(?:[^']|'')*\})'/.exec(sql)?.[1] ?? '{}'
+    return JSON.parse(found.replace(/''/g, "'")) as Readonly<Record<string, unknown>>
+  }
+
+  /**
+   * A database holding the test session and `rows`, on which a refresh's
+   * scripts take effect as `integration/` shows they do, so a test sees what
+   * the pane then draws.
+   */
+  const holding = (rows: Readonly<Record<string, unknown>>[]) => {
+    let held = rows
+    return (sql: string): string => {
+      if (isItemsLoad(sql)) return JSON.stringify(held)
+      if (sql.includes('SELECT id FROM items')) {
+        const { tracker } = valuesOf(sql)
+        return JSON.stringify(held.filter(row => row.tracker === tracker).map(row => ({ id: row.id })))
+      }
+      if (sql.includes('"states":')) {
+        const { tracker, now, states } = valuesOf(sql) as { tracker: string; now: string; states: { id: string; title: string | null; status: string; isOpen: boolean }[] }
+        held = held.map(row => {
+          const state = states.find(one => row.tracker === tracker && row.id === one.id)
+          return state === undefined
+            ? row
+            : { ...row, title: state.title ?? row.title, status: state.status, reported_at: now, checked_at: now, settled_at: state.isOpen ? null : now }
+        })
+      }
+      if (sql.includes('"keys":')) {
+        const { now, keys } = valuesOf(sql) as { now: string; keys: { tracker: string; id: string }[] }
+        held = held.map(row => (keys.some(key => key.tracker === row.tracker && key.id === row.id) ? { ...row, checked_at: now } : row))
+      }
+      return unasked(sql)
+    }
+  }
+
+  /** What `trk status` prints of a ticket in `state`. */
+  const status = (state: string, title = 'Fix login') => ({ stdout: JSON.stringify({ title, state }) })
+  const keyOf = (id: string, tracker = 'made') => JSON.stringify({ row: 'item', project: ROOT, tracker, id })
+
+  // A tracker takes seconds to answer: the pane must be there to use
+  // meanwhile, and show the answer without being opened again.
+  test('the pane is drawn first, then shows what the tracker says', async ($, on) => {
+    const clock = mock.clock(on)
+    let answer = (_: { stdout: string }): void => undefined
+    const pane = closedPane()
+    const trk = () => new Promise<{ stdout: string }>(resolve => (answer = resolve))
+    const calls = world(on, holding([ticketRow('made', 'X-1')]), undefined, undefined, pane, { files: { [SETTINGS_PATH]: SETTINGS }, trk })
+    await start($)
+
+    const ui = await openPane($)
+    await clock.settle()
+    expect(pane.painted).toHaveLength(1)
+    expect((await ui.find({ key: keyOf('X-1') }))?.text).toMatch(/Fix login \[In Progress, as of Dec 21\]/)
+    expect(calls.trk).toEqual([{ argv: ['trk', 'status', 'X-1'], cwd: '/home/pat' }])
+
+    answer(status('Doing', 'Fix the login'))
+    await clock.settle()
+    expect((await ui.find({ key: keyOf('X-1') }))?.text).toMatch(/● made X-1 Fix the login \[Doing\]/)
+    await ui.unmount()
+  })
+
+  // Claude acts on the status it is told, so it waits for the tracker; a
+  // list with no tickets in it has nothing to wait for.
+  test('query_ledger waits for the refresh, but not for decisions', async ($, on) => {
+    const calls = world(on, holding([ticketRow('made', 'X-1')]), undefined, undefined, closedPane(), {
+      files: { [SETTINGS_PATH]: SETTINGS },
+      trk: async () => status('Done'),
+    })
+    await start($)
+
+    await callQuery($, { kind: 'decision' })
+    expect((await callQuery($, { kind: 'epic' })).deny).toBeDefined()
+    expect((await callQuery($, { id: 'X-1' })).deny).toBeUndefined()
+    expect(calls.trk).toEqual([])
+    const answer = await callQuery($, { status: 'all' })
+    expect(answer.result).toBe('This session (in no topic): 0 open, 1 closed\nmade X-1  ticket  closed  Fix login (Done)')
+    // Closed now, and lately checked: nothing more to ask.
+    await callQuery($, {})
+    expect(calls.trk).toHaveLength(1)
+  })
+
+  // A failed login looks the same as a missing ticket: neither may settle a
+  // ticket, and the day says the status is an old one.
+  test('a failure keeps the status, with its day', async ($, on) => {
+    const failures = [{ exitCode: 1, stderr: 'not logged in' }, { stdout: 'not JSON' }, { stdout: '{}' }]
+    const rows = failures.map((_, at) => ticketRow('made', `X-${at}`, { reported_at: ticketRow('', '').reported_at, checked_at: ticketRow('', '').reported_at }))
+    const calls = world(on, holding(rows), undefined, undefined, closedPane(), {
+      files: { [SETTINGS_PATH]: SETTINGS },
+      trk: async argv => failures[Number(argv[2]?.slice(2))] ?? {},
+    })
+    await start($)
+
+    const lines = String((await callQuery($, {})).result).split('\n')
+    expect(calls.trk).toHaveLength(3)
+    expect(lines).toHaveLength(4)
+    for (const line of lines.slice(1)) expect(line).toMatch(/ticket  open  Fix login \(In Progress, as of Dec 21\)$/)
+    expect(calls.sql.some(sql => sql.includes('"states":'))).toBe(false)
+  })
+
+  // One tracker that hangs must cost one limit, not one per ticket, and
+  // must not hold back bd or another tracker.
+  test('a tracker that never answers is given up on', async ($, on) => {
+    const clock = mock.clock(on)
+    const other = { status: { run: ['trk', 'other', '{id}'], state: 'state', closed: [] } }
+    const rows = [...Array.from({ length: 6 }, (_, at) => ticketRow('made', `X-${at}`)), ticketRow('other', 'Y-1'), ticketRow('bd', 'ws-a')]
+    const calls = world(on, holding(rows), () => '[{"id":"ws-a","title":"A bead","status":"blocked"}]', undefined, closedPane(), {
+      files: { [SETTINGS_PATH]: JSON.stringify({ ...JSON.parse(SETTINGS), other }) },
+      trk: async argv => {
+        if (argv[1] === 'other') return status('Review')
+        await clock.sleep(15_000)
+        return { deny: 'timed out' }
+      },
+    })
+    await start($)
+
+    const asked = callQuery($, {})
+    await clock.settle()
+    expect(calls.trk).toHaveLength(4)
+    await clock.advance(15_000)
+    const text = String((await asked).result)
+    expect(calls.trk.filter(call => call.argv[1] === 'status')).toHaveLength(4)
+    expect(text).toContain('This session (in no topic): 8 open')
+    expect(text).toContain('other Y-1  ticket  open  Fix login (Review)')
+    expect(text).toContain('ws-a  bead  blocked  A bead')
+
+    // The two never asked count as checked too, or this would wait again.
+    await callQuery($, {})
+    expect(calls.trk.filter(call => call.argv[1] === 'status')).toHaveLength(4)
+  })
+
+  // bd failing is no reason not to ask the others.
+  test('bd failing leaves the other trackers refreshed', async ($, on) => {
+    world(on, holding([ticketRow('made', 'X-1'), ticketRow('bd', 'ws-a')]), () => 'Error', undefined, closedPane(), {
+      files: { [SETTINGS_PATH]: SETTINGS },
+      trk: async () => status('Doing'),
+    })
+    await start($)
+
+    const text = String((await callQuery($, {})).result)
+    expect(text).toContain('made X-1  ticket  open  Fix login (Doing)')
+    expect(text).toMatch(/Warning: bead statuses may be stale/)
+  })
+
+  // Each answer is read back as it comes, and a read may be slow: one begun
+  // before a later write must not put back what that write changed.
+  test('a slow read does not undo a later one', async ($, on) => {
+    const clock = mock.clock(on)
+    const held = holding([ticketRow('made', 'X-1'), ticketRow('made', 'X-2')])
+    let slowReads = 0
+    const sqlite = async (sql: string): Promise<string> => {
+      const answer = held(sql)
+      if (isItemsLoad(sql) && answer.includes('"First done"') && !answer.includes('"Second done"')) {
+        slowReads += 1
+        await clock.sleep(5_000)
+      }
+      return answer
+    }
+    world(on, sqlite, undefined, undefined, closedPane(), {
+      files: { [SETTINGS_PATH]: SETTINGS },
+      trk: async argv => {
+        if (argv[2] === 'X-1') return status('First done')
+        await clock.sleep(1_000)
+        return status('Second done')
+      },
+    })
+    await start($)
+
+    const ui = await openPane($)
+    await clock.settle()
+    expect(slowReads).toBeGreaterThan(0)
+    for (const wait of [1_000, 5_000]) {
+      await clock.advance(wait)
+      expect((await ui.find({ key: keyOf('X-1') }))?.text).toContain('[First done]')
+      expect((await ui.find({ key: keyOf('X-2') }))?.text).toContain('[Second done]')
+    }
+    await ui.unmount()
+  })
+
+  // The same for Claude, who is told what the state holds once its own read
+  // ends: here another query's read, begun later, has ended before it.
+  test('a query whose own read ends late still answers from the latest', async ($, on) => {
+    const clock = mock.clock(on)
+    let row = ticketRow('jira', 'X-1', { title: 'Old title' })
+    let isSlow = false
+    const calls = world(on, async sql => {
+      if (!isItemsLoad(sql)) return unasked(sql)
+      const answer = JSON.stringify([row])
+      if (isSlow) await clock.sleep(1_000)
+      return answer
+    })
+    await start($)
+    await callQuery($, {})
+
+    isSlow = true
+    const before = calls.sql.filter(isItemsLoad).length
+    const late = callQuery($, { id: 'X-1' })
+    await clock.settle()
+    expect(calls.sql.filter(isItemsLoad)).toHaveLength(before + 1)
+    isSlow = false
+    row = ticketRow('jira', 'X-1', { title: 'New title' })
+    expect((await callQuery($, { id: 'X-1' })).result).toContain('New title')
+    await clock.advance(1_000)
+    expect((await late).result).toContain('New title')
+  })
+
+  // What bd said of a project the session has left is no warning about the
+  // beads of the one it is in.
+  test('a refresh that ends after the session moved warns of nothing', async ($, on) => {
+    const clock = mock.clock(on)
+    let root = ROOT
+    const calls = world(
+      on,
+      holding([ticketRow('bd', 'ws-a')]),
+      async () => {
+        await clock.sleep(1_000)
+        return 'Error: timed out'
+      },
+      () => root,
+    )
+    await start($)
+
+    const asked = callQuery($, {})
+    await clock.settle()
+    expect(calls.bd).toHaveLength(1)
+    root = '/work/other'
+    await callQuery($, { kind: 'decision' })
+    await clock.advance(1_000)
+    // The call that asked is still told.
+    expect((await asked).result).toContain('Warning: bead statuses may be stale: bd list exited 0 without a list')
+    const ui = await $.ui.mount(PANE)
+    expect(await ui.find({ type: 'Text', text: /did not answer/ })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  // Beads are bd's alone: a list of them must not wait on a tracker that has
+  // no part in it, even one the open pane is already asking.
+  test('a list of beads waits for bd only', async ($, on) => {
+    const clock = mock.clock(on)
+    const calls = world(on, holding([ticketRow('made', 'X-1'), ticketRow('bd', 'ws-a')]), () => '[{"id":"ws-a","title":"A bead","status":"blocked"}]', undefined, closedPane(), {
+      files: { [SETTINGS_PATH]: SETTINGS },
+      trk: async () => {
+        await clock.sleep(15_000)
+        return { deny: 'timed out' }
+      },
+    })
+    await start($)
+
+    expect((await callQuery($, { kind: 'bead' })).result).toContain('ws-a  bead  blocked  A bead')
+    expect(calls.trk).toEqual([])
+    const ui = await openPane($)
+    await clock.settle()
+    expect(calls.trk).toHaveLength(1)
+    expect((await callQuery($, { kind: 'bead' })).result).toContain('ws-a  bead  blocked  A bead')
+    expect((await callQuery($, { kind: 'decision' })).result).toContain('0 open')
+    await clock.advance(15_000)
+    await ui.unmount()
+  })
+
+  // Claude often queries as the pane opens; each command must run once.
+  test('a refresh under way is waited for, not repeated', async ($, on) => {
+    const clock = mock.clock(on)
+    let answer = (_: { stdout: string }): void => undefined
+    const calls = world(on, holding([ticketRow('made', 'X-1'), ticketRow('bd', 'ws-a')]), () => '[]', undefined, closedPane(), {
+      files: { [SETTINGS_PATH]: SETTINGS },
+      trk: () => new Promise<{ stdout: string }>(resolve => (answer = resolve)),
+    })
+    await start($)
+
+    const asked = [callQuery($, {}), callQuery($, {})]
+    await clock.settle()
+    answer(status('Doing'))
+    for (const one of await Promise.all(asked)) expect(one.result).toContain('Fix login (Doing)')
+    expect(calls.trk).toHaveLength(1)
+    expect(calls.bd).toHaveLength(1)
+  })
+
+  // Anyone may write a ticket: what they wrote is shown, and what a terminal
+  // would act on is not. The status stays as it was.
+  test('a ticket expands to what its content command prints', async ($, on) => {
+    const row = ticketRow('made', 'X-1', { status: 'Done', settled_at: '2026-12-21T12:00:00.000Z' })
+    const calls = world(on, holding([row]), undefined, undefined, closedPane(), {
+      files: { [SETTINGS_PATH]: SETTINGS },
+      trk: async () => ({ stdout: '\u001b[31mBroken\u001b[0m login\u0007\n\u001b]0;owned\u0007Steps\n' }),
+    })
+    await start($)
+
+    const ui = await openPane($)
+    await ui.press({ key: 'show done' })
+    await ui.press({ key: keyOf('X-1') })
+    await ui.press({ key: keyOf('X-1') })
+    expect(await ui.find({ type: 'Text', text: '      Broken login' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: '      Steps' })).toBeDefined()
+    expect(calls.trk).toEqual([{ argv: ['trk', 'show', 'X-1'], cwd: '/home/pat' }])
+    expect(calls.sql.some(sql => sql.includes('"states":'))).toBe(false)
+    await ui.press({ key: keyOf('X-1') })
+    expect(await ui.find({ type: 'Text', text: '      Steps' })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  // An answer comes seconds later, when the person may have moved on: it must
+  // not open again what they closed, nor stand under another ticket.
+  test('an answer that comes after another ticket was expanded is dropped', async ($, on) => {
+    const clock = mock.clock(on)
+    const files = { [SETTINGS_PATH]: JSON.stringify({ made: { content: ['trk', 'show', '{id}'] } }) }
+    const trk = async (argv: readonly string[]) => {
+      if (argv[2] === 'X-1') await clock.sleep(1_000)
+      return { stdout: `Text of ${argv[2]}` }
+    }
+    world(on, holding([ticketRow('made', 'X-1'), ticketRow('made', 'X-2')]), undefined, undefined, closedPane(), { files, trk })
+    await start($)
+
+    const ui = await openPane($)
+    await ui.press({ key: keyOf('X-1') })
+    const slow = ui.press({ key: keyOf('X-1') })
+    await clock.settle()
+    expect(await ui.find({ type: 'Text', text: '      Asking made…' })).toBeDefined()
+    await ui.press({ key: keyOf('X-2') })
+    await ui.press({ key: keyOf('X-2') })
+    await clock.advance(1_000)
+    await slow
+    expect(await ui.find({ type: 'Text', text: '      Text of X-2' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /Text of X-1/ })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  // The host draws nothing at all of a tree too large, not even the row that
+  // would collapse it: a long ticket must leave the pane usable. Wide lines
+  // reach that limit as short ones do.
+  test('content too long to draw is cut, and the row still collapses it', async ($, on) => {
+    let text = 'x\n'.repeat(20_000)
+    let isStdoutTruncated = false
+    const rows = [ticketRow('made', 'X-1'), ticketRow('bd', 'ws-a')]
+    world(on, holding(rows), argv => (argv[1] === 'show' ? text : '[{"id":"ws-a","title":"A bead","status":"open"}]'), undefined, closedPane(), {
+      files: { [SETTINGS_PATH]: SETTINGS },
+      trk: async argv => (argv[1] === 'show' ? { stdout: text, isStdoutTruncated } : { exitCode: 1 }),
+    })
+    await start($)
+
+    const ui = await openPane($, 300)
+    const expand = async (key: string) => {
+      // The first press selects a row that is not selected yet.
+      await ui.press({ key })
+      if ((await ui.find({ key: `${key}+detail` })) === undefined) await ui.press({ key })
+      const cut = await ui.find({ type: 'Text', text: /cut here/ })
+      expect(await ui.find({ key: `${key}+detail` })).toBeDefined()
+      await ui.press({ key })
+      expect(await ui.find({ key: `${key}+detail` })).toBeUndefined()
+      return cut?.text.trim()
+    }
+    for (const key of [keyOf('X-1'), keyOf('ws-a', 'bd')]) {
+      text = 'x\n'.repeat(20_000)
+      expect(await expand(key)).toBe('… cut here: 19000 more lines')
+      text = `${'y'.repeat(280)}\n`.repeat(20_000)
+      expect(await expand(key)).toBe('… cut here: there is more')
+      text = 'short\n'
+      expect(await expand(key)).toBeUndefined()
+    }
+    isStdoutTruncated = true
+    expect(await expand(keyOf('X-1'))).toBe('… cut here: there is more')
+    await ui.unmount()
+  })
+
+  // Why it failed, then what there is to show anyway.
+  test('a content command that fails gives the reason, then what the ledger holds', async ($, on) => {
+    let fail = async (): Promise<{ exitCode: number; stderr: string } | { deny: string }> => ({ exitCode: 1, stderr: '\u001b[31mno such issue\nmore' })
+    world(on, holding([ticketRow('made', 'X-1')]), undefined, undefined, closedPane(), {
+      files: { [SETTINGS_PATH]: SETTINGS },
+      trk: async argv => (argv[1] === 'show' ? fail() : { exitCode: 1 }),
+    })
+    await start($)
+
+    const ui = await openPane($)
+    await ui.press({ key: keyOf('X-1') })
+    await ui.press({ key: keyOf('X-1') })
+    expect((await ui.find({ type: 'Text', text: '      no such issue' }))?.props.color).toBe('red')
+    expect(await ui.find({ type: 'Text', text: '      In Progress, as of Dec 21' })).toBeDefined()
+    await ui.press({ key: keyOf('X-1') })
+    fail = async () => ({ deny: 'timed out' })
+    await ui.press({ key: keyOf('X-1') })
+    expect((await ui.find({ type: 'Text', text: /could not run trk/ }))?.text).toMatch(/timed out/)
+    await ui.unmount()
+  })
+
+  // Most people have no such file, and must not be told so; one that does
+  // not work must say why, without costing them their beads.
+  test('no settings say nothing; bad ones say why, and beads go on', async ($, on) => {
+    const files: Record<string, string | null> = {}
+    const calls = world(on, holding([ticketRow('bd', 'ws-a')]), () => '[{"id":"ws-a","title":"A bead","status":"blocked"}]', undefined, closedPane(), { files })
+    await start($)
+
+    const ui = await openPane($)
+    expect(calls.read).toContain(SETTINGS_PATH)
+    expect(await ui.find({ type: 'Text', text: /Tracker settings/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /Ledger error/ })).toBeUndefined()
+
+    files[SETTINGS_PATH] = '{"made": {"content": []}}'
+    await callQuery($, {})
+    expect((await ui.find({ type: 'Text', text: /Tracker settings/ }))?.text).toBe('Tracker settings: made: content must be a list of text')
+    files[SETTINGS_PATH] = null
+    expect((await callQuery($, {})).result).toContain('ws-a  bead  blocked  A bead')
+    expect((await ui.find({ type: 'Text', text: /Tracker settings/ }))?.text).toMatch(/^Tracker settings: the file could not be read/)
+    files[SETTINGS_PATH] = '{}'
+    await callQuery($, {})
+    expect(await ui.find({ type: 'Text', text: /Tracker settings/ })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('trackers_file names another file, from the home folder', { options: { trackers_file: '~/mine/trackers.json' } }, async ($, on) => {
+    const calls = world(on, holding([ticketRow('made', 'X-1')]), undefined, undefined, closedPane(), {
+      files: { '/home/pat/mine/trackers.json': SETTINGS },
+      trk: async () => status('Doing'),
+    })
+    await start($)
+
+    expect((await callQuery($, {})).result).toContain('(Doing)')
+    expect(new Set(calls.read)).toEqual(new Set(['/home/pat/mine/trackers.json']))
+  })
+
+  // The person named this file, so its absence is a mistake to be told of.
+  test('a trackers_file that is not there is a problem', { options: { trackers_file: '~/mine/trackers.json' } }, async ($, on) => {
+    world(on, holding([]))
+    await start($)
+    const ui = await openPane($)
+    expect((await ui.find({ type: 'Text', text: /Tracker settings/ }))?.text).toBe(
+      'Tracker settings: trackers_file names a file that is not there: /home/pat/mine/trackers.json',
+    )
+    await ui.unmount()
+  })
+
+  // Read from the working folder, a relative path would let a cloned
+  // repository supply the commands.
+  test('a relative trackers_file never names a project’s file', { options: { trackers_file: 'trackers.json' } }, async ($, on) => {
+    const calls = world(on, holding([]), undefined, undefined, closedPane())
+    await start($)
+    await callQuery($, {})
+    expect(new Set(calls.read)).toEqual(new Set(['/home/pat/trackers.json']))
+  })
+
+  test('an empty trackers_file is the default file', { options: { trackers_file: ' ' } }, async ($, on) => {
+    const calls = world(on, holding([]), undefined, undefined, closedPane())
+    await start($)
+    await callQuery($, {})
+    expect(new Set(calls.read)).toEqual(new Set([SETTINGS_PATH]))
+  })
+
+  // An open ticket's tracker says when it is done. A settled one is asked
+  // about no more, so one reopened upstream would stay done but for the
+  // person; and one whose command cannot be built is never asked about.
+  test('a live tracker’s ticket offers reopen when settled, and done only when it cannot be asked', async ($, on) => {
+    const linked = { links: ['https://x.test/'], status: { run: ['trk', 'status', '{url}'], state: 'state', closed: [] } }
+    const settled = { settled_at: '2026-12-21T12:00:00.000Z' }
+    const rows = [
+      ticketRow('made', 'X-1'),
+      ticketRow('made', 'X-2', settled),
+      ticketRow('jira', 'X-3'),
+      ticketRow('linked', 'L-1', { url: 'https://x.test/1' }),
+      ticketRow('linked', 'L-2'),
+      ticketRow('linked', 'L-3', { url: 'https://y.test/1' }),
+      ticketRow('linked', 'L-4', settled),
+    ]
+    const calls = world(on, holding(rows), undefined, undefined, closedPane(), {
+      files: { [SETTINGS_PATH]: JSON.stringify({ ...JSON.parse(SETTINGS), linked }) },
+      trk: async () => ({ exitCode: 1 }),
+    })
+    await start($)
+
+    const ui = await openPane($)
+    await ui.press({ key: 'show done' })
+    const offers = async (tracker: string, id: string) => {
+      await ui.press({ key: keyOf(id, tracker) })
+      return [(await ui.find({ key: 'done' })) !== undefined, (await ui.find({ key: 'reopen' })) !== undefined]
+    }
+    expect(await offers('made', 'X-1')).toEqual([false, false])
+    expect(await offers('made', 'X-2')).toEqual([false, true])
+    expect(await offers('jira', 'X-3')).toEqual([true, false])
+    expect(await offers('linked', 'L-1')).toEqual([false, false])
+    expect(await offers('linked', 'L-2')).toEqual([true, false])
+    expect(await offers('linked', 'L-3')).toEqual([true, false])
+    expect(await offers('linked', 'L-4')).toEqual([false, true])
+    await ui.press({ key: 'reopen' })
+    expect(calls.sql.find(sql => sql.includes('"actor":"person"'))).toMatch(/"id":"L-4".*"isOpen":true/)
+    await ui.unmount()
+  })
+
+  // The person corrects their file and looks again at once: a ticket that
+  // could not be asked about must not count as asked.
+  test('corrected settings take effect at the next refresh', async ($, on) => {
+    const entry = (link: string) => JSON.stringify({ made: { links: [link], status: { run: ['trk', 'status', '{url}'], state: 'state', closed: [] } } })
+    const files: Record<string, string> = { [SETTINGS_PATH]: entry('https://y.test/') }
+    const calls = world(on, holding([ticketRow('made', 'X-1', { url: 'https://x.test/1' })]), undefined, undefined, closedPane(), {
+      files,
+      trk: async () => status('Doing'),
+    })
+    await start($)
+
+    await callQuery($, {})
+    expect(calls.trk).toEqual([])
+    files[SETTINGS_PATH] = entry('https://x.test/')
+    expect((await callQuery($, {})).result).toContain('(Doing)')
+  })
+
+  // The person's own long text blanks the pane as a tracker's would.
+  test('a long opening prompt is cut', async ($, on) => {
+    const session = JSON.parse(UNASKED)[0]
+    const long = JSON.stringify([{ ...session, first_prompt: 'x\n'.repeat(20_000) }])
+    world(on, sql => (sql.includes('FROM sessions\nORDER BY') ? long : ''))
+    await start($)
+
+    const ui = await openPane($)
+    const row = JSON.stringify({ row: 'session', project: ROOT, session: 'S-0001' })
+    await ui.press({ key: row })
+    await ui.press({ key: row })
+    await ui.press({ key: 'opened-with' })
+    expect((await ui.find({ type: 'Text', text: /cut here/ }))?.text).toBe('  … cut here: 19000 more lines')
+    await ui.press({ key: 'opened-with' })
+    expect(await ui.find({ type: 'Text', text: /cut here/ })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  // What a terminal would act on may already be in the database, written by
+  // a version that kept it, or come from bd.
+  test('titles, statuses and bd’s words are drawn and told as plain text', async ($, on) => {
+    const hostile = { title: 'Fix\u001b[2J\n● ws-fake', status: '\u001b]0;owned\u0007Doing' }
+    let show = 'Error: \u001b[31mno'
+    const calls = world(on, holding([ticketRow('jira', 'X-1', hostile), ticketRow('bd', 'ws-a')]), argv => (argv[1] === 'show' ? show : 'x'))
+    await start($)
+
+    expect((await callQuery($, {})).result).toContain('jira X-1  ticket  open  Fix ● ws-fake (Doing, as of Dec 21)')
+    const ui = await openPane($)
+    expect((await ui.find({ key: keyOf('X-1', 'jira') }))?.text).toMatch(/● jira X-1 Fix ● ws-fake \[Doing, as of Dec 21\]$/)
+    show = '\u001b[1mws-a\u001b[0m\u0007 text\n'
+    await ui.press({ key: keyOf('ws-a', 'bd') })
+    await ui.press({ key: keyOf('ws-a', 'bd') })
+    expect(calls.bd.at(-1)?.argv[1]).toBe('show')
+    expect(await ui.find({ type: 'Text', text: '      ws-a text' })).toBeDefined()
+    await ui.unmount()
   })
 })

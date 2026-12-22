@@ -3,13 +3,13 @@
 ## Preface
 
 This is the plan for `ledger-pane`, a Claude Code plugin that keeps the
-beads and decisions a session produces in a pane beside the chat,
+tickets and decisions a session produces in a pane beside the chat,
 organized as all projects → project → topic → session. It is written to
 be read cold: §1 says what the plugin is, §2 defines the tiers and every
 identity rule, §3 to §7 are the behavior, §8 is storage, §9 the seam for
-other trackers, §10 the structure, §11 how it is checked, §12 the
-repository work that came first, §13 what was settled by trial, §14 the
-roadmap, §15 the change log.
+other trackers and the commands that reach them, §10 the structure, §11
+how it is checked, §12 the repository work that came first, §13 what was
+settled by trial, §14 the roadmap, §15 the change log.
 
 This document is authoritative for what the plugin is. The work that
 builds it is tracked as beads in this repository's `ps` database; a bead
@@ -36,16 +36,17 @@ related sessions can be kept together and finished work cleared away.
 
 - A record. The ledger is a working list. A decision worth keeping is
   promoted to `bd` (§5.4), where it is reviewable.
-- A tracker. Beads track work; the ledger only makes the beads a session
-  created discoverable. It never creates, changes or closes a bead except
-  through the person's explicit promotion of a decision.
+- A tracker. Tickets track work; the ledger only makes the ones a session
+  created or recorded discoverable. It never creates, changes or closes a
+  ticket in its tracker, except for the bead made by the person's explicit
+  promotion of a decision.
 - A planner. A topic is an organizing label for sessions, not an epic,
   milestone or scope; it has no status of its own beyond being archived.
 
 **Questions it answers.**
 
 - What is still open from the sessions I ran on this feature?
-- Which beads did last Tuesday's session create, and what does each say?
+- Which tickets did last Tuesday's session create, and what does each say?
 - Which projects have decisions waiting on me?
 - Which of my sessions in this project have nothing left open?
 
@@ -57,7 +58,7 @@ related sessions can be kept together and finished work cleared away.
 | Project | A repository, or a folder outside one | The first session used in it | Topics, and the sessions in no topic |
 | Topic | A flat, named group of sessions the person chooses: a feature, a subsystem, anything | The person | Ledger sessions |
 | Ledger session | Where captured items are written | The plugin, for a Claude Code session that has none | Items |
-| Item | A decision or a bead | Capture (§4) | |
+| Item | A decision or a ticket | Capture (§4) | |
 
 Topics do not nest. A ledger session belongs to at most one topic; one in
 no topic is listed under the project's **Unsorted** group, which is not a
@@ -84,9 +85,13 @@ to them.
 - **Decision**: `D-` and four base32 characters, unique within the
   project, so IDs from different sessions never collide and Claude and
   the person can both name one.
-- **Bead**: its `bd` ID. A bead is tracked at most once per project, in
-  the ledger session that first captured it.
-- **Item key**: (project, item ID). Moving a ledger session between
+- **Ticket**: an issue in some tracker, named by the tracker's lowercase
+  name and the ID it has there. The tracker is part of its identity, since
+  two trackers may both have a `PROJ-41`. A **bead** is a ticket whose
+  tracker is `bd`. A ticket is tracked at most once per project, in the
+  ledger session that first captured it.
+- **Item key**: (project, tracker, item ID), the tracker empty for a
+  decision, which only the ledger holds. Moving a ledger session between
   topics changes no item key, since items name their ledger session and
   not their topic.
 
@@ -100,28 +105,41 @@ Every item belongs to one ledger session and is one of two kinds.
 | Kind | Statuses | Where its truth lives |
 |---|---|---|
 | `decision` | `open`, `resolved`, `dropped` | The ledger |
-| `bead` | whatever `bd` reports, cached; or `gone`, the ledger's own, for a bead `bd` no longer finds | `bd`; the ledger holds the ID and a cached title and status |
+| `ticket` | the tracker's own word, cached, or empty when none was reported; or `gone`, the ledger's own, for a bead `bd` no longer finds | Its tracker; the ledger holds its tracker and ID, an optional link, and a cached title and status |
 
 A decision carries a title, the options offered (if any), the resolution
 (once resolved), where it was captured (§4), and the Claude Code session
 that raised it.
 
-An item is **outstanding** while it is an open decision or a bead not
-`closed` or `gone`; otherwise it is **settled**. A ledger session is
+A ticket also carries when its status was last reported, and when its
+tracker was last asked, whether or not it answered. Beads are captured
+from the shell (§4.1); a ticket of any other tracker is recorded by Claude
+(§4.5), so its status is only as good as the day it was reported, which the
+pane and `query_ledger` say beside it: `In Progress, as of Dec 21`; a
+command the person configures (§9.1) can keep it fresh, and then no day is
+shown. A
+bead's never carries a date, since `bd` is asked at every refresh. A ticket
+is named by its tracker and ID, `jira PROJ-41`, and a bead by its ID alone.
+
+An item is **outstanding** until it is **settled**, which its settled time
+records: a decision once it is resolved or dropped, a ticket once its
+tracker counts it as closed. Each tracker has its own words for that, so
+whoever reports a status says whether it is an open one; for `bd`, every
+status is but `closed`, and `gone` is not. A ledger session is
 **finished** when it has items and none is outstanding; a finished
 session is hidden from its topic's view (§5.2) but keeps its rows until it
 is cleared or pruned.
 
 A bead's title and status are refreshed from `bd list --json --all
---include-ephemeral --limit 0 --id <ids>`, run in the project root, when
-the pane opens, after each `bd` command the hook sees, and before
-`query_ledger` answers for beads (§4.4). `--all` keeps closed beads, `--include-ephemeral` the ephemeral
-ones `bd list` otherwise hides, and `--limit 0` lifts the default limit
-of 50, which caps `--id` too (§13). When `bd` does not answer (it is
-missing, fails or outlasts its 15-second timeout), the pane says so in a
-line beneath the counts, since every bead status it shows may then be
-stale, and the next refresh that succeeds takes the line away; nothing
-is marked `gone` on a failure.
+--include-ephemeral --limit 0 --id <ids>`, run in the project root, when the
+pane opens, after each `bd` command the hook sees, and before `query_ledger`
+answers for beads (§4.4). `--all` keeps closed beads, `--include-ephemeral`
+the ephemeral ones `bd list` otherwise hides, and `--limit 0` lifts the
+default limit of 50, which caps `--id` too (§13). When `bd` does not answer
+(it is missing, fails or outlasts its 15-second timeout), the pane says so
+in a line beneath the counts, since every bead status it shows may then be
+stale, and the next refresh that succeeds takes the line away; nothing is
+marked `gone` on a failure.
 
 ## 4. How items are captured
 
@@ -137,13 +155,15 @@ A `tool.call` hook on `Bash` reacts to commands that run `bd create`,
 every subagent's (each call carries the loop's `agentId`). It awaits the
 result and reads IDs from the command's output, never its arguments: `bd`
 accepts an unambiguous ID prefix (`bd update probe-1` updates
-`probe-1z1`), so an argument may not be the ID.
+`probe-1z1`), so an argument may not be the ID. The command counts at the
+start or after a separator, with or without variables set for it
+(`PATH="…:$PATH" bd create`).
 
 - `create` / `q`: the new ID, from whichever of the three forms `bd`
   printed: `✓ Created issue: <id> — <title>` (the default), the bare ID
   alone on the output (`bd q`, `--silent`), or the `id` field of the
   object `--json` prints. A child bead's ID is dotted (`ws-weet.13`).
-  Adds a `bead` item.
+  Adds a ticket whose tracker is `bd`.
 - `update` / `close` / `reopen`: every ID of the project's prefix
   (`bd config get issue_prefix`) the output names (`✓ Updated issue:`,
   `✓ Closed`, `↻ Reopened`); those already tracked are refreshed from
@@ -184,7 +204,7 @@ than being dropped and reopened. It is refused for a settled decision, a
 missing one, or an edit that changes nothing. It writes an `edited` event
 (actor `agent`) whose detail is the previous wording as JSON
 (`{"title": …, "options": […]}`), and the decision's detail in the pane
-reads `Edited by Claude, <day>`. An answer sent from the pane (§5.6) before
+reads `Edited, <day>`. An answer sent from the pane (§5.6) before
 the latest edit is superseded by it: the pane's `awaiting Claude` line shows
 only an answer sent after it. The answer reached Claude as a prompt before
 it could edit, so the edit is Claude acting on it, and refusing an edit
@@ -210,23 +230,24 @@ through the question dialog, edit it rather than drop and reopen it when
 the question changes, and resolve it when they answer. The topic
 question is asked for through the prompt instead (§6.2), since it is
 wanted once, not in every system prompt. The section also names
-`query_ledger` as the way to see what the ledger holds.
+`query_ledger` as the way to see what the ledger holds, and
+`record_ticket` (§4.5) for tickets of trackers other than `bd`.
 
 ### 4.4 Reading the ledger back, for Claude
 
-`query_ledger` lists beads and decisions together, so an agent can pick up a
+`query_ledger` lists tickets and decisions together, so an agent can pick up a
 topic's state after compaction or in a new session. Every input is optional,
 and a value not offered is refused rather than defaulted, since the answer
 would pass for the one asked for.
 
 | Input | Values | Default |
 |---|---|---|
-| `kind` | `bead`, `decision`, `all` | `all` |
+| `kind` | `ticket`, `bead` (the tickets of `bd`), `decision`, `all` | `all` |
 | `status` | `open`, `closed`, `all` | `open` |
 | `scope` | `session`, `topic`, `project` | `topic` |
 | `topic` | a topic's name or `T-` ID, in this project | the session's topic |
 | `limit` | a whole number, 1 or more: how many closed items to list | 50 |
-| `id` | a decision's ID, in this project, given alone: that decision in full | none |
+| `id` | a decision's or ticket's ID, in this project, given alone: what the ledger holds of it | none |
 
 `open` is outstanding and `closed` is settled, as §3 defines them. `topic`
 matches an ID first, then a name without regard to case, archived topics
@@ -238,8 +259,13 @@ is refused. A session in no topic is answered for itself alone.
 Topic "ledger tiers": 1 open, 2 closed
 D-7KQ2  decision  open  Which store? (answered in the pane: SQLite; not yet settled)
 D-M41C  decision  resolved  Keep the flat layout? [S-3PZ8]
+jira PROJ-41  ticket  closed  Fix login (Done, as of Dec 21)
 ws-k2  bead  closed  Add the schema
 ```
+
+A bead's line gives `bd`'s status. Any other ticket's gives `open` or
+`closed`, since its tracker's word need not say which, and then that word
+with the day it was reported, or nothing when none was.
 
 A list is an index, not the items' contents: it goes into the agent's
 context, and a topic can hold hundreds of items. Each item is one line,
@@ -247,8 +273,8 @@ whatever line breaks its title holds, and names its ledger session when that
 is not this one. Open items come first and are all listed, newest first.
 Closed ones follow, the last closed first, up to `limit`; the heading counts
 them all and says when some are left out. Within each group decisions precede
-beads. The heading counts only the statuses asked for, and says
-`(beads only)` or `(decisions only)` when one kind was.
+tickets. The heading counts only the statuses asked for, and says
+`(tickets only)`, `(beads only)` or `(decisions only)` when one kind was.
 
 An answer sent from the pane (§5.6) that Claude has not settled is on the
 decision's line, cut to 80 characters: the decision is still open, and an
@@ -266,22 +292,62 @@ Raised in S-3PZ8 "Oct 22", Oct 22
 ```
 
 A settled one gives its outcome (`Resolved: SQLite`), and either says when
-Claude last edited it and what bead it was promoted to. A tracked bead's ID
-is refused with the `bd show` command that opens it, since the ledger holds
-only its title and status.
+it was last edited and what bead it was promoted to. A ticket's ID, alone
+or as a list prints it (`jira PROJ-41`), gives its line, its link and the
+ledger session it is in; when several trackers have the ID, each one's in
+turn. A tracked bead's ID is refused with the
+`bd show` command that opens it, since the ledger holds only its title and
+status; where another tracker shares the ID, that sentence stands in the
+bead's place among the answers.
 
-When a list may hold beads, the project's are refreshed from `bd` first (§3),
-once the query is known to be answerable: a refusal, such as of an unknown
-topic, does not wait for `bd`.
-If that fails the answer comes from the cache, its last line warning that
+When a list may hold tickets, the project's are refreshed first, from `bd`
+(§3) and by the person's commands (§9.2), once the query is known to be
+answerable: a refusal, such as of an unknown topic, does not wait for either.
+A list of beads alone waits for `bd` alone.
+If `bd` fails the answer comes from the cache, its last line warning that
 bead statuses may be stale and why. If the database cannot be read the call
 is refused: the pane may go on drawing the ledger as last read, with the
 error beside it, but Claude would take it for the present one.
 
 It is read-only: the one thing it writes about an item is the refreshed
-title and status of a bead, and, as any first use does, it links a session
+title and status of a ticket, and, as any first use does, it links a session
 not yet linked (§6.1). Other projects, and Unsorted by name, are out of its
 reach.
+
+### 4.5 Tickets, from Claude
+
+`record_ticket` records a ticket of any tracker, or updates one already
+there. Nothing is read from the shell for a tracker other than `bd`, so a
+ticket Claude does not record is not in the ledger.
+
+| Input | Required | Meaning |
+|---|---|---|
+| `tracker` | yes | The tracker's name, kept in lowercase: letters, digits, `-` and `_` |
+| `id` | yes | The ticket's ID there. Refused when it starts with `-` or holds a space, control character or invisible formatting character, since it may become a command's argument |
+| `title` | when new | Kept on one line, control characters removed |
+| `url` | no | Where the tracker shows it; an `https` address with a host, nothing before an `@` there, and no character the ID may not hold |
+| `status` | no | The tracker's own word, cleaned as the title is |
+| `is_open` | no | Whether it is outstanding; true when new and not given |
+
+- A ticket not yet tracked is filed in this session's ledger session.
+- For one already tracked, only the fields given change, and it stays in
+  its ledger session. A `status` is dated now. `is_open` without one is
+  dated only where no status is on record: a new day beside an old word
+  would say the word was heard then. `title` and `url` date nothing. A
+  call that gives nothing to change is refused.
+- A bead may be recorded too, such as one another session created. Its title
+  and status are what `bd` says, whatever was given, and only a `url` is
+  kept from the call. A bead `bd` does not find is refused, as is any when
+  `bd` does not answer.
+
+A change is logged with the actor who made it, under the action that fits:
+`resolved` or `reopened` when it settles the ticket or makes it outstanding
+again, `refreshed` for a status alone, `edited` for a title or link. A
+change by the person that leaves the standing as it was, such as marking
+done a ticket another session just did, is not logged: there is nothing to
+tell. When another session tracks the same ticket first, what this call gave
+updates that one, and the answer says so.
+Nothing is ever written to the tracker.
 
 ## 5. The pane
 
@@ -325,7 +391,7 @@ only while the content fits; the engine decides this, not the plugin
 ### 5.2 What each tier shows
 
 Counts are of outstanding items: `2 ? · 3 ●` is two open decisions and
-three outstanding beads. A session's view shows its opening prompt
+three outstanding tickets. A session's view shows its opening prompt
 (§6.1) under the counts as `▸ Opened with: I want to…`, collapsed to the
 start of its first line; Enter expands it in full, wrapped, and collapses
 it again. Every row is drawn whole: one wider than the pane
@@ -343,14 +409,25 @@ At the project and all-projects tiers, `i` flattens the view to every
 outstanding item beneath it, grouped by topic (and by project at the top
 tier).
 
-Within any list of items, open decisions come before beads, newest
+Within any list of items, open decisions come before tickets, newest
 first. A ledger session with no items at all is not listed, except the
 session's own, so a session that has captured nothing yet still has a
 place to look.
 
 Each item row shows a mark for its kind and standing, the ID, the title,
-a bead's status when it is not plain `open`, and `↩` when the item was
-recorded by a different Claude Code session than this one.
+a ticket's status, and `↩` when the item was recorded by a different Claude
+Code session than this one. A ticket of a tracker other than `bd` names it:
+
+```
+● ps-rff Let Claude query the ledger [in_progress]
+● jira PROJ-41 Fix login [In Progress, as of Dec 21]
+● azure 812 Rotate the keys
+```
+
+A bead's status is left out when it is plain `open`, and any ticket's when
+none was reported. The day is that of the last report. It is left out only
+when the tracker is one the ledger asks and that report is its answer to
+the last ask, so a status without a day is one the ledger saw for itself.
 
 ### 5.3 Detail
 
@@ -362,9 +439,29 @@ again, or selecting another row, collapses it.
   pane's width. It is fetched on each
   expand and held only while expanded. When `bd` fails, the detail says
   so and shows the cached title and status.
+- Any other ticket's detail is what its tracker's content command prints
+  (§9.1), fetched and held as a bead's is. Where that fails, the reason comes
+  first and what the ledger holds follows; where there is no such command,
+  what the ledger holds is all: its title, its link, and its last status with
+  the day it was reported, a line each. One with no status reads `Open` or
+  `Closed` there. Expanding a ticket never changes its status.
+- A detail is drawn to 1,000 lines, and 50,000 characters of a tracker's
+  text are kept; past either, a last line says it was cut and, where it is
+  known, how much is left out: `… cut here: 19000 more lines`. The host draws
+  nothing at all of a pane with more than 20,000 nodes, and no text past its
+  first 100,000 characters, so a long ticket would otherwise take away the
+  row that collapses it or the rows beneath. A session's opening prompt
+  (§5.2) and a reply shown with a decision are cut in the same way.
+- Text from a tracker is drawn, and given to Claude, as plain text: escape
+  sequences, control characters and the characters that reorder text are
+  dropped, and Unicode's line separators made line breaks, from titles,
+  statuses, what commands print and why they failed, `bd`'s included.
+  Whoever may write a ticket could otherwise act on the person's terminal. A
+  ticket's title and status are kept to one line, so neither can pass for
+  another row, and to 500 characters each when a status command gives them.
 - A decision's detail is its options, its resolution or drop reason, the
-  ledger session and Claude Code session that raised it, when, and the
-  bead it was promoted to.
+  ledger session it was raised in and when, the day it was last edited, and
+  the bead it was promoted to.
 - An open decision's options are rows of their own, one per option,
   each a plain `Button` drawn as the question dialog draws its choices
   (`1: (a) As 3.12 says: …`), followed by a `Something else…` row. The
@@ -397,8 +494,9 @@ again, or selecting another row, collapses it.
 | Enter | `Something else…` | Put a reply to the decision in the prompt box, left open (§5.6) |
 | `r` | open decision | Resolve, with an optional one-line resolution typed in the pane; Claude hears of it with the next prompt (§5.5) |
 | `d` | open decision | Drop |
-| `d` | bead | Stop tracking it (the bead itself is untouched) |
-| `o` | settled decision | Reopen |
+| `r` | open ticket whose tracker cannot be asked about it (§9.1) | `done`: mark it settled in the ledger, leaving its status word and that word's day as they were; Claude hears of it with the next prompt |
+| `d` | open ticket | Stop tracking it (the ticket itself is untouched) |
+| `o` | settled decision, or settled ticket of any tracker but `bd` | Reopen |
 | `p` | decision | Promote: `bd create --type=decision` with the title, options and resolution, after a `y` to confirm; the decision then links to the new bead's ID |
 | `n` | project tier | New topic, named in the pane |
 | `t` | ledger session row, or the session tier's own | `add to topic` for an Unsorted session, `move to topic` for one in a topic: pick a topic (not its own), type a new name, or, from a topic, Unsorted |
@@ -417,16 +515,16 @@ again, or selecting another row, collapses it.
 | `h` | any | `help` / `hide help`: list every key shown, each with a line on what it does |
 
 The bar shows only the keys the tier and selection allow, each labeled by
-what it does there. Hovering a key shows its line beneath the bar, through
-a hover group, so nothing is drawn over the keys and the one hovered stays
+what it does there. Hovering a key shows its line beneath the bar, through a
+hover group, so nothing is drawn over the keys and the one hovered stays
 pressable; `h` lists the same lines for the keyboard, which never hovers
-(§13). A key's hotkey is a lowercase letter, and an option's a digit:
-a pane `Button` takes a digit, a lowercase letter or an ASCII
-punctuation mark, and letters keep the bar's keys apart from the
-options'. No key changes a bead in `bd` except `p`, which creates one. On mobile,
-which has no text field, a topic is picked from the existing ones and a
-resolution is recorded without words; creating and renaming need a text
-field.
+(§13). A key's hotkey is a lowercase letter, and an option's a digit: a pane
+`Button` takes a digit, a lowercase letter or an ASCII punctuation mark, and
+letters keep the bar's keys apart from the options'. No key changes a ticket
+in its tracker; `p` creates a bead in `bd`. A bead takes neither `r` nor
+`o`, since `bd` says whether it is closed. On mobile, which has no text
+field, a topic is picked from the existing ones and a resolution is recorded
+without words; creating and renaming need a text field.
 
 ### 5.5 Claude hears about the person's changes
 
@@ -434,7 +532,9 @@ Every change made in the pane is logged as an event (§8.1) not yet
 delivered. At the next `prompt.submit`, the hook attaches the
 undelivered events as context ("since your last turn the person resolved
 D-7KQ2: …; attached this session to topic `ledger tiers`") and marks
-them delivered, so Claude does not act on a list that has moved on.
+them delivered, so Claude does not act on a list that has moved on. A
+ticket is named with its tracker there, as in its row, and one settled with
+`r` reads `marked jira PROJ-41 (Fix login) as done`.
 
 ### 5.6 Answering a decision from the pane
 
@@ -492,10 +592,9 @@ nothing. On a surface with no prompt box
 ### 6.1 A session's ledger session
 
 A session is linked on its first use, not at `session.start`: its first
-prompt, capture, `record_decision` or `query_ledger` call, or `/ledger`. Before each, the
-plugin reads the Claude Code session's ID and its root
-(`$.session.root()`) and compares them with the ones its link was made
-for:
+prompt, capture, `record_decision` or `query_ledger` call, or `/ledger`.
+Before each, the plugin reads the Claude Code session's ID and its root
+(`$.session.root()`) and compares them with the ones its link was made for:
 
 - A resumed or continued session keeps its ID and so finds its ledger
   session; a forked one, or the session a `/clear` starts (which fires no
@@ -582,26 +681,27 @@ All by the person, from the pane (§5.4):
 ### 6.5 Clearing
 
 Clearing is the person's act of deleting a tier's content, or one
-settled item, from the database to reduce noise. It never touches `bd`.
+settled item, from the database to reduce noise. It never touches a tracker.
 Claude cannot clear; it settles items one at a time with
 `record_decision`.
 
 | Cleared | Deleted |
 |---|---|
-| Settled item (a bead `closed` or `gone`, a decision resolved or dropped) | The item and its events |
+| Settled item (a ticket no longer outstanding, a decision resolved or dropped) | The item and its events |
 | Ledger session | Its items, its events, its links |
 | Topic | Every ledger session in it, as above, then the topic |
 | Project | Every topic, ledger session, item and event of the project, then the project |
 
 The confirmation names the tier and counts what goes, open and settled
 separately: `Clear topic "ledger tiers": 3 sessions, 5 decisions (2
-open), 4 beads (1 open)? Beads in bd are untouched.` Undelivered events
-of a cleared tier are delivered first, as one line naming the clear.
+open), 4 tickets (1 open)? Tickets in their trackers are untouched.`
+Undelivered events of a cleared tier are delivered first, as one line
+naming the clear.
 
 An item is cleared only once settled: an outstanding one is let go by
-`d`, which drops a decision or stops tracking a bead. Its confirmation
-names it: `Clear ws-a1 Fix the parser from the ledger? A bead in bd is
-untouched.` Its session keeps everything else.
+`d`, which drops a decision or stops tracking a ticket. Its confirmation
+names it: `Clear ws-a1 Fix the parser from the ledger? Tickets in their
+trackers are untouched.` Its session keeps everything else.
 
 When the cleared tier holds this session's own ledger session, the
 session gets a new one in the same topic (or Unsorted when the topic or
@@ -654,7 +754,8 @@ tool for it.
 | `/ledger` | Open or close the pane | none | `Ledger opened.` / `Ledger closed.` | Any time |
 | `/ledger-background` | Switch the pane between opaque and transparent for this session | none | `Ledger background: transparent for this session.` / `… opaque …` | Any time |
 | `record_decision` | Claude records and settles decisions | §4.3 | The decision's ID, or a confirmation | Before and after asking the person to choose in prose |
-| `query_ledger` | Claude lists beads and decisions | §4.4 | A heading with counts, then one item to a line; or one decision in full | To see what a topic, session or project holds, such as after compaction |
+| `record_ticket` | Claude records or updates a ticket of any tracker | §4.5 | `Tracking jira PROJ-41.` / `Updated jira PROJ-41.` | After creating, changing or closing a ticket in a tracker other than `bd` |
+| `query_ledger` | Claude lists tickets and decisions | §4.4 | A heading with counts, then one item to a line; or one item in full | To see what a topic, session or project holds, such as after compaction |
 
 Example: Claude asks in prose whether to keep the flat layout.
 
@@ -663,6 +764,15 @@ record_decision {"action": "open", "title": "Keep the flat layout?", "options": 
 → Opened D-M41C. Resolve it with this id once the person answers.
 record_decision {"action": "resolve", "id": "D-M41C", "resolution": "Flat"}
 → Resolved D-M41C.
+```
+
+Example: Claude creates a ticket in Jira, and later closes it.
+
+```
+record_ticket {"tracker": "jira", "id": "PROJ-41", "title": "Fix login", "url": "https://example.atlassian.net/browse/PROJ-41"}
+→ Tracking jira PROJ-41.
+record_ticket {"tracker": "jira", "id": "PROJ-41", "status": "Done", "is_open": false}
+→ Updated jira PROJ-41.
 ```
 
 Example: Claude is asked which beads a topic has finished.
@@ -692,15 +802,26 @@ read and write runs `/usr/bin/sqlite3 -bail -json <db>` through
 `$.process.run`, with the SQL on standard input. User text never becomes
 SQL: each statement's values travel as one JSON string literal (its
 single quotes doubled), unpacked with `json_extract`. The schema version
-is the database's `user_version`; the plugin migrates on open, and
-refuses a database newer than itself.
+is the database's `user_version`; the plugin migrates on open.
+
+**Living with other versions.** Tools updated separately share this file,
+so a newer database is not refused for being newer. `compatibility` holds
+the oldest schema version whose tools can still use the database: a tool
+opens a newer one when its own version is at least that, leaving its
+version as it is, and otherwise refuses it. A change that only adds
+something leaves `oldest_reader` alone. Reading skips an item whose kind
+it does not know, rather than taking it for a decision, and `kind` and
+`actor` have no `CHECK`, so a new one needs no table rebuilt.
 
 If `sqlite3` is missing or the database cannot be opened, capture does
 nothing and the pane says why.
 
-**Schema (v3).**
+**Schema (v4).**
 
 ```sql
+CREATE TABLE compatibility (      -- one row
+  oldest_reader INTEGER NOT NULL  -- the oldest schema version that can use this database
+);
 CREATE TABLE projects (
   root       TEXT PRIMARY KEY,  -- repository root, else session root
   remote     TEXT,              -- origin URL when known; kept for a moved checkout
@@ -739,11 +860,13 @@ CREATE TABLE session_links (
 );
 CREATE TABLE items (
   project        TEXT NOT NULL REFERENCES projects(root),
-  id             TEXT NOT NULL,   -- D-XXXX for a decision, the bead ID for a bead
+  tracker        TEXT NOT NULL DEFAULT '',  -- 'bd' for a bead; empty for a decision
+  id             TEXT NOT NULL,   -- D-XXXX for a decision, the tracker's ID for a ticket
   ledger_session TEXT NOT NULL,
-  kind           TEXT NOT NULL CHECK (kind IN ('decision', 'bead')),
+  kind           TEXT NOT NULL,   -- decision | ticket
   title          TEXT NOT NULL,
-  status         TEXT NOT NULL,
+  status         TEXT NOT NULL,   -- a ticket's: its tracker's word, empty when none was reported
+  url            TEXT,            -- tickets only
   options        TEXT NOT NULL DEFAULT '[]',  -- JSON array, decisions only
   resolution     TEXT,
   source         TEXT NOT NULL,   -- shell | question | tool | pane
@@ -751,18 +874,21 @@ CREATE TABLE items (
   session_id     TEXT NOT NULL,   -- the Claude Code session that recorded it
   created_at     TEXT NOT NULL,
   updated_at     TEXT NOT NULL,
-  settled_at     TEXT,
-  PRIMARY KEY (project, id),
+  settled_at     TEXT,            -- null while outstanding
+  reported_at    TEXT,            -- tickets only: when the status was last reported
+  checked_at     TEXT,            -- tickets only: when the tracker was last asked
+  PRIMARY KEY (project, tracker, id),
   FOREIGN KEY (project, ledger_session) REFERENCES sessions(project, id)
 );
 CREATE TABLE events (
   seq            INTEGER PRIMARY KEY,
   project        TEXT NOT NULL,
+  tracker        TEXT NOT NULL DEFAULT '',  -- the item's; empty for a topic or ledger session
   item_id        TEXT NOT NULL,   -- an item, topic or ledger session ID
   title          TEXT NOT NULL,   -- its title or name at the time
   session_id     TEXT NOT NULL,   -- the Claude Code session it is told to
   at             TEXT NOT NULL,
-  actor          TEXT NOT NULL CHECK (actor IN ('agent', 'person', 'bd')),
+  actor          TEXT NOT NULL,   -- agent | person | tracker
   action         TEXT NOT NULL,
   detail         TEXT,
   delivered      INTEGER NOT NULL DEFAULT 0
@@ -777,20 +903,42 @@ CREATE INDEX events_waiting ON events (session_id, delivered);
 
 ### 8.2 Migrations
 
-From v1, in one transaction, for each distinct (project, `session_id`)
+A database is migrated a step at a time, each step one transaction that
+ends by setting its `user_version`, and the version is read again after
+each. Two sessions may start on the same old database: the step the second
+runs fails on what the first has already changed, and since the version
+has moved on the second carries on from there. A step that fails with the
+version where it was is an error.
+
+From v1 to v3, in one transaction, for each distinct (project, `session_id`)
 among the v1 items: a ledger session in no topic, named `Before topics ·
 <date of its first item>`, marked asked, and a link from that Claude
 Code session to it; then `items` is rebuilt with `ledger_session` filled
 in. The IDs are drawn in TypeScript and passed in, as every other value
 is.
 
-From v2, in one transaction: `sessions` gains `first_prompt`, set to
+From v2 to v3, in one transaction: `sessions` gains `first_prompt`, set to
 `''` on every existing session: its opening prompt is not on record, and
 must not be taken from the next prompt written into it, which only a
 `NULL` invites. The pane shows nothing for `''`. The opening prompts of
 the sessions already in the author's ledger were filled in once, by hand,
 from their Claude Code transcripts; the plugin does not read
 transcripts.
+
+From v3 to v4, in one transaction: `items` and `events` are rebuilt by
+copy, every row kept and events with their `seq`. Kind `bead` becomes
+`ticket` with tracker `bd`, reported when its row was last updated and
+never checked. Actor `bd` becomes `tracker`. An event of a bead gains
+tracker `bd`, also when the bead's own row is gone: it is one whose ID is
+neither the project's root nor a `D-`, `T-` or `S-` ID. `settled_at` is
+made to agree with the status, since it alone now says whether an item is
+outstanding: a settled item without one takes the time it was last
+updated.
+
+Version 4 is not usable by 1.0.0, which checks the version only when a
+session starts. A session already running 1.0.0 when the database is
+migrated goes on recording decisions, but cannot record beads, its pane
+saying why, and shows existing beads as decisions, until it is reloaded.
 
 ### 8.3 Drawing
 
@@ -805,21 +953,137 @@ explicit invalidate.
 ### 8.4 Freshness
 
 The copy is reloaded at session start, after each write, when the pane
-opens, and when a turn ends, which picks up writes from parallel
-sessions.
+opens, as each tracker answers a refresh (§9.2), and when a turn ends, which
+picks up writes from parallel sessions. Reloads may overlap and end out of
+order, so each is numbered as it begins, and one that ends after a later one
+was applied puts that later one in place of its own, which could undo what
+was changed between them. It is written again rather than skipped because a
+hook sees the state as it was when the hook began, but for its own writes.
 
 ## 9. Other trackers
 
-Only `bd` is supported. Everything that knows `bd` lives in one module
-behind a `Tracker` interface: recognizing the commands that create and
-change its issues, reading IDs from their output, fetching current state
-for refresh, and fetching detail text for §5.3. The pane, store and
-model do not name `bd` except through it.
+A ticket of any tracker can be recorded, listed, settled, moved and cleared
+with nothing here knowing the tracker: its name is free text and part of the
+item's key (§2.1), so a new one needs neither code nor a migration. What the
+ledger holds of such a ticket is what it was told (§4.5), unless the person
+gives it commands to ask with (§9.1).
 
-Adding a tracker (GitHub, Azure DevOps, Jira) is a later change: a
-module implementing `Tracker`, a schema migration that widens `kind` (or
-adds a `tracker` column), and a configuration of which trackers a
-project uses. None of those is built now.
+Only `bd` is read by the plugin itself. Everything that knows `bd` lives in
+one module behind a `Tracker` interface: recognizing the commands that
+create and change its issues, reading IDs from their output, fetching
+current state for refresh, saying which statuses are open, and fetching
+detail text for §5.3. The pane, the model and the tools do not name `bd`
+except through it; the store does only to migrate databases from when every
+ticket was a bead. Capturing another tracker's tickets from the shell would
+take a module implementing `Tracker`. None but `bd`'s is built.
+
+### 9.1 Commands the person configures
+
+A person may name, for any tracker but `bd`, a command that prints a ticket's
+status and one that prints its content. They are settings, not code: a
+tracker's command line changes over time, and then the person edits a file
+and nothing here needs a release. So no tracker's tool is named in the code.
+
+The file is `~/.claude/ledger-pane/trackers.json`, or the one the
+`trackers_file` option names; `~/` there is the home folder, and a relative
+path starts from it too, never from the project. `trackers.ts` is given the
+file's text and does not know where it came from, so another host can supply
+the same settings.
+
+```json
+{
+  "gitlab": {
+    "links": ["https://gitlab.com/"],
+    "status": {
+      "run": ["glab", "issue", "view", "{url}", "--output", "json"],
+      "title": "title",
+      "state": "state",
+      "closed": ["closed"]
+    },
+    "content": ["glab", "issue", "view", "{url}"]
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `status.run`, `content` | Argument lists, in which `{id}` and `{url}` are filled in. Each is optional |
+| `status.title`, `status.state` | The fields of the JSON object the status command prints that hold the title (optional) and the state |
+| `status.closed` | The states that mean closed, compared without regard to case |
+| `links` | The `https` addresses a ticket's link must be under before it is used; needed when a command uses `{url}` |
+
+A tracker is **live** when it has a status command. The person cannot mark a
+live tracker's open ticket done (§5.4), since the tracker says when it is,
+unless the command cannot be filled in for that ticket: it has no link, say, or
+one outside `links`, and so is never asked about. A settled ticket may be
+reopened whatever its tracker: it is not asked about again (§9.2), so one
+reopened upstream would otherwise stay done.
+
+The file is read at session start, at each refresh and at each expand, so an
+edit needs no restart. No file at the default place is no settings, and
+nothing is said; one that `trackers_file` names and that is not there is
+reported, since a mistyped name would otherwise go unseen. An entry
+that does not hold up is left out, the others kept, and the pane says which
+and why: `Tracker settings: gitlab: status needs state and closed`.
+
+**What keeps a command the person's own.**
+
+- Settings come only from that file: never from a project's, and no tool can
+  set them. Claude Code ignores plugin options in a project's settings, so a
+  repository cannot point `trackers_file` at itself.
+- A command runs as an argument list, without a shell, in the person's home
+  folder, so nothing in a project's folder is picked up by it.
+- The program is never a placeholder. Placeholders are filled in one pass, so
+  an ID that reads `{url}` stays as it is.
+- A placeholder cannot be inside a shell's command text, as in
+  `["sh", "-c", "tool view {id} | jq ."]`: the shell reads it as code, and
+  `X;touch${IFS}f` is a fit ID. Such an entry is refused, wherever among the
+  arguments the shell (`sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`) is named.
+  Arguments after the text reach the shell as text and may be filled in:
+  `["sh", "-c", "tool view \"$1\" | jq '{state: .fields.status.name}'", "sh", "{url}"]`.
+  The same goes for any program that runs an argument as code, such as
+  `python -c`, which is not checked for and is the person's to avoid.
+- An ID or link that §4.5 would refuse is refused again before use, since the
+  database may hold older rows. So is an ID that holds `://` or starts with
+  `@`: a tool may take an address, or the name of a file, where it takes an
+  ID, and that would get past `links`.
+- A link must have the same origin as an address in `links`, both parsed as
+  URLs: compared as text, `https://gitlab.com@evil.test/` would start with
+  `https://gitlab.com`. Its path must be the address's or beneath it, by whole
+  segments: `/acme` takes in `/acme/1` and not `/acme-other`. Where the
+  address has a path, a link with an encoded slash or backslash in its own is
+  refused, since a server may read it as one. Under an address with a query,
+  the path must be the same and the query begin with the address's, by whole
+  fields: `?p=A` takes in `?p=A&id=1` and not `?p=AB`. A link's fragment does
+  not matter.
+
+An agent allowed to edit files in the home folder could edit this one; its own
+permission settings guard against that, not the ledger.
+
+### 9.2 Refreshing
+
+The current project's tickets are refreshed when the pane opens and before
+`query_ledger` lists tickets, from `bd` (§3) and by the status commands at the
+same time; neither's failure affects the other. The pane is drawn first and
+updates as answers arrive; `query_ledger` waits for them, or for `bd` alone
+when only beads are asked for. A refresh asked for while one of the same
+trackers is under way for the project waits for that one instead. `bd`
+failing is not shown once the session has moved to another project.
+
+- A status command takes a call per ticket, so only open tickets are checked,
+  at most 20 a refresh, never-checked ones first and then the longest ago,
+  four at a time, and none checked in the last five minutes. One whose command
+  cannot be filled in is left out before those are counted and is not noted as
+  checked, so it keeps out no other, and is asked about as soon as its link or
+  the settings are put right.
+- Each call has a 15-second limit. Once a tracker's command cannot start or
+  outlasts it, the rest of that tracker's tickets in the refresh are not asked
+  about but noted as checked, so one that hangs costs one limit and not one per
+  ticket, nor another at each query that follows.
+- A failure is noted as a check and changes nothing else, so the row shows the
+  day of its last status again (§5.2), and the reason goes to the debug log. It
+  never settles a ticket or marks it `gone`: a failed login looks the same as
+  a missing ticket.
 
 ## 10. Structure
 
@@ -831,11 +1095,14 @@ ledger-pane/
   hooks/store.ts          the only module that touches SQLite
   hooks/capture.ts        the question dialog's answers, the topic question's answer
   hooks/beads.ts          the Tracker for bd: commands, output, refresh, detail
+  hooks/commands.ts       why a command-line tool gave no answer, in words
   hooks/tiers.ts          pure: the tier views, counts, what is hidden, breadcrumb
   hooks/query.ts          pure: what query_ledger takes and answers
+  hooks/tickets.ts        pure: what record_ticket takes, and a ticket's detail
+  hooks/trackers.ts       pure: the person's tracker commands, filling them in, reading their output
   hooks/model.ts          pure: row labels, the texts Claude is given, tool input checking
-  hooks/*.test.ts(x)      the plugin's own tests, sqlite3 and bd stood in for
-  integration/            store.ts against a real sqlite3, under node --test
+  hooks/*.test.ts(x)      the plugin's own tests, every command stood in for
+  integration/            store.ts against a real sqlite3, under node --test, in files that run side by side
   types/index.d.ts        items, topics, ledger sessions, the Tracker interface, the $.state contract
   README.md, DEVELOPMENT.md
 ```
@@ -850,11 +1117,18 @@ ledger-pane/
   database failing, answering a decision from the pane (the
   prompt sent, the option rows' digits, `Something else…`, a sent draft
   recorded), and `tiers.ts` views at every tier, done hidden and shown.
-- `store.ts` against a throwaway database: the schema, the v1 → v3
-  migration on a recorded v1 database, the v2 → v3 migration, the quoting of hostile text
+- The same, for the person's tracker commands, with a made-up tool: settings
+  that are missing, broken or hostile; a link outside `links`; an ID that
+  starts with `-`; a status command that answers, fails, prints no JSON or
+  never answers; and escape codes in what a tracker says.
+- `store.ts` against a throwaway database: the schema, the migrations from
+  recorded v1, v2 and v3 databases, two sessions migrating at once, a newer
+  database opened or refused by its `oldest_reader`, an unknown kind left
+  out, one ID in two trackers kept apart, the quoting of hostile text
   (quotes, newlines, `;`) in topic and session names, merge, clear at
   each tier, prune, an answer recorded and shown only while its decision
-  is open, and two writers at once.
+  is open, a failed check noted without touching the status, and two writers
+  at once.
 - A live session: `query_ledger` for one topic, open, closed and both, its
   items compared with a read-only SQL query of the same topic; then one
   decision by its ID.
@@ -1025,18 +1299,21 @@ with the live-session check of §11 still to run.
 | Ledger session per Claude Code session, auto-named | Supported-with-audit | ps-8be.3 | Live-session check (§11) |
 | Topic question at session start | Supported | ps-8be.4 | None: answered in a live session |
 | Drill-down pane across the four tiers, hiding what is done | Supported-with-audit | ps-8be.5 | Live-session check (§11) |
-| `query_ledger`: beads and decisions by status, scope and topic | Supported | ps-rff | None: open, closed and both compared with SQL live, and a decision looked up by its ID |
+| `query_ledger`: tickets and decisions by status, scope and topic | Supported | ps-rff | None: open, closed and both compared with SQL live, and a decision looked up by its ID |
 | Create, rename, attach and move topics from the pane | Supported-with-audit | ps-8be.6, ps-s1e.1 | Live-session check (§11) of rename and move; create and attach were done live |
 | Merge and archive topics | Supported-with-audit | ps-s1e.1 | Live-session check (§11) |
 | Continue an earlier ledger session | Supported-with-audit | ps-s1e.2 | Live-session check (§11) |
 | Clear a session, topic or project | Supported-with-audit | ps-s1e.3 | Live-session check (§11) |
 | Prune empty ledger sessions | Supported-with-audit | ps-s1e.4 | Live-session check (§11) |
-| Expand a bead's or decision's detail | Supported-with-audit | ps-y6n.3 | Live-session check (§11) |
+| Expand a ticket's or decision's detail | Supported-with-audit | ps-y6n.3 | Live-session check (§11) |
 | `Tracker` interface with `bd` behind it | Supported | ps-y6n.2 | |
 | Bead refresh in one `bd list` call; a failed refresh shown | Supported | ps-326 | |
 | Move one item by cut and paste | Supported | ps-0t1 | None: moved into a session and into a new session under a topic, live |
 | Link on first use; follow the root; desktop spares filed where taken up | Supported | ps-boy | None: a desktop session taken up from a spare was asked and filed in its project, live |
-| GitHub, Azure DevOps, Jira trackers | Deferred | | A `Tracker` each, a `kind` migration, per-project configuration |
+| Tickets of any tracker with `record_ticket`, marked done and reopened from the pane | Supported | | None: recorded, expanded, marked done and reopened, live |
+| Tracker commands the person configures, for status and content | Supported-with-audit | | The README's `glab` entry; its `gh` entry refreshed and showed tickets, live |
+| Schema v4, and living with other versions through `oldest_reader` | Supported | | None: a database in use was upgraded live with no row lost, after a copy of it was migrated (671 items, 1,053 events, 15 topics, 21 sessions), every row compared both ways and equal, integrity and foreign keys clean |
+| Capture of other trackers' tickets from the shell | Deferred | | A module implementing `Tracker` for each |
 | Nested topics | Deferred | | Not wanted: topics are flat by design |
 
 ## 15. Change log
@@ -1122,3 +1399,14 @@ with the live-session check of §11 still to run.
   one decision in full by its ID (§4.4). It replaces
   `record_decision`'s `list`, which is removed: a breaking change, hence
   the major version. The database is unchanged.
+- **2026-12-21, later.** Version 2.0.0. A ticket replaces the bead as the
+  general item, identified by project, tracker and ID; a bead is a ticket
+  of `bd`'s and is captured, refreshed and shown as before (§2.1, §3).
+  Claude records other trackers' tickets with `record_ticket` (§4.5), and
+  `query_ledger` lists them and looks one up by its ID (§4.4). The person
+  may configure commands that fetch a ticket's status and content (§9.1,
+  §9.2), marks a ticket its tracker cannot be asked about done with `r`, and
+  reopens any settled one with `o` (§5.4). Text from a tracker is drawn as plain
+  text, and long details are cut (§5.3). Schema v4 records the oldest
+  version that can still use the database (§8.1, §8.2); 1.0.0 cannot, a
+  breaking change, hence the major version.

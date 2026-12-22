@@ -1,9 +1,13 @@
 # ledger-pane
 
-A pane beside the chat listing the outstanding decisions and beads of your
+A pane beside the chat listing the outstanding decisions and tickets of your
 work, kept across sessions and organized as **all projects → project → topic
 → session**, so finding what is still open does not mean scrolling back
-through transcripts.
+through transcripts. A ticket is an issue in any tracker: a bead in `bd`, or
+one in GitHub, GitLab, Jira or whatever you use.
+
+Coming from 1.0.0? Read [Upgrading from 1.0.0](#upgrading-from-100) before you
+load this version.
 
 ## What it tracks
 
@@ -11,7 +15,17 @@ through transcripts.
   conversation or a subagent's. Their title and status come from `bd`, which
   stays their source of truth; the ledger never changes a bead. When `bd`
   does not answer a refresh, the pane says its statuses may be stale until
-  one succeeds.
+  one succeeds. To track a bead that already exists, such as one from another
+  session, ask Claude to record it: `record_ticket` with the tracker `bd`.
+- **Tickets of any other tracker**, which Claude records with the
+  `record_ticket` tool when it creates or closes one: the tracker, the
+  ticket's ID and title, and its link and status when there are any. The
+  ledger does not watch other trackers' command-line tools as it does `bd`, so
+  a ticket Claude did not record is not listed; ask it to record one. The
+  status is as good as the day Claude reported it, which the pane shows, unless
+  you give the ledger a command to ask with (see
+  [Asking your trackers](#asking-your-trackers)).
+  The ledger never changes a ticket in its tracker.
 - **Decisions put to you in the question dialog**, recorded as resolved with
   your answer, or open when you left a question unanswered.
 - **Decisions raised in prose**, which Claude records with the
@@ -25,33 +39,37 @@ through transcripts.
   another, so it keeps its `D-` ID. New options replace the old list
   whole. The tool's description and the system prompt tell Claude it can.
   The old wording is kept in the ledger's history, and the decision's
-  detail reads `Edited by Claude, Dec 14`. A settled decision cannot be
-  edited.
+  detail reads `Edited, Dec 14`. A settled decision cannot be edited.
 
 ## What Claude can look up
 
 Claude reads the ledger with the `query_ledger` tool, so you can ask it
-"which beads are still open in this topic?" It lists beads, decisions or
-both, open, closed or both, for this session, its topic, another topic of
-the project (by name or `T-` ID) or the whole project. Asked for nothing in
-particular, it lists what is open in the session's topic.
+"which tickets are still open in this topic?" It lists tickets, beads alone,
+decisions or everything, open, closed or both, for this session, its topic,
+another topic of the project (by name or `T-` ID) or the whole project. Asked
+for nothing in particular, it lists what is open in the session's topic.
 
 A list gives IDs, statuses and titles only, so a large topic does not fill
-Claude's context. For the rest, Claude looks up a decision by its `D-` ID with
-the same tool, and opens a bead with `bd show`.
+Claude's context. For the rest, Claude looks up a decision or a ticket by its
+ID with the same tool, and opens a bead with `bd show`. Of a ticket, the ledger
+has its link and where it was recorded, not its content.
 
-- **Open** is an open decision, or a bead not yet closed, in progress and
+- **Open** is an open decision, or a ticket not yet closed, in progress and
   blocked ones included. **Closed** is a resolved or dropped decision, or a
-  bead closed in `bd` or gone from it.
+  ticket that is closed, or a bead gone from `bd`.
 - Every open item is listed, but only the last 50 closed; Claude can set
   another `limit`, and is told how many there are.
 - A decision you answered from the pane that Claude has not settled yet shows
   your answer, so it is not asked again.
 - Beads are refreshed from `bd` first. When `bd` does not answer, Claude gets
   the statuses the ledger last saw, with a warning that they may be stale.
-- Only beads a ledger session created are listed, and closed items go once
-  they are pruned or cleared (see below). `bd` has every bead.
-- It changes no decision, topic or bead, and does not reach other projects.
+  Other tickets are refreshed too, where you gave the ledger a command for
+  their tracker; a status that is not fresh carries its day.
+- Only beads a session created and tickets Claude recorded are listed,
+  and closed items go once they are pruned or cleared (see below). Each
+  tracker has all of its own.
+- It changes no decision or topic, and nothing in a tracker, and does not
+  reach other projects.
 
 `record_decision` has no `list` action; a call that uses one is told to use
 `query_ledger`.
@@ -95,18 +113,33 @@ whether the pane is open or not, and leaves the option as it is.
 
 | Tier | Shows |
 |---|---|
-| All projects | Each project, with its outstanding counts (`2 ? · 3 ●`: two open decisions, three beads) |
+| All projects | Each project, with its outstanding counts (`2 ? · 3 ●`: two open decisions, three tickets) |
 | Project | Each topic and Unsorted, with counts |
 | Topic or Unsorted | Each ledger session, with its outstanding items beneath it |
 | Ledger session | Its items |
 
 Tab (shift+Tab back) or a click onto a row selects it, and the keys act on it;
 press it to drill into a tier or to expand an item's detail (a bead shows
-`bd show`; a decision its options, outcome and origin). The arrows scroll a
+`bd show`; another ticket what its tracker's content command prints, or else
+its link and last status; a decision its options, outcome and origin). A
+detail is cut at 1,000 lines, and a ticket's text at 50,000 characters, with a
+last line that says so. The arrows scroll a
 pane longer than its window. Long titles wrap rather than being cut off. Settled
 items, finished sessions, archived topics and quiet projects are hidden behind a
 count until `s` shows what is done. `↩` marks an item recorded by
 another Claude Code session.
+
+A ticket's row gives its status in the tracker's own word, and names the
+tracker unless it is `bd`:
+
+```
+● ps-rff Let Claude query the ledger [in_progress]
+● github owner/repo#12 Fix the parser [OPEN]
+● jira PROJ-41 Fix login [In Progress, as of Dec 21]
+```
+
+`as of` means the status is not from a successful check at the last try: it is
+what was reported that day. A bead's plain `open` is left out.
 
 ### Answering a decision
 
@@ -146,8 +179,9 @@ are told to Claude with your next typed prompt, not with an answer.
 |---|---|---|
 | `1`–`9` | open decision, expanded | Answer it with that option, sent to Claude (see above) |
 | `r` | open decision | Resolve, typing the resolution (optional) |
-| `d` | open decision / bead | Drop it / stop tracking it (the bead itself is untouched) |
-| `o` | settled decision | Reopen |
+| `r` | open ticket the ledger cannot ask its tracker about | Mark it done in the ledger; its last status word stays |
+| `d` | open decision / ticket | Drop it / stop tracking it (the ticket itself is untouched) |
+| `o` | settled decision, or closed ticket of any tracker but `bd` | Reopen it in the ledger |
 | `p` | decision | Promote to a `bd` decision bead, after a `y` to confirm |
 | `n` | project (its topics listed) | New topic |
 | `t` | session row, or the session shown | `add to topic` for an Unsorted session; `move to topic` for one in a topic, to another or back to Unsorted. Typing a name makes a new topic |
@@ -156,8 +190,8 @@ are told to Claude with your next typed prompt, not with an answer.
 | `m` | topic, nothing held | Merge into another topic |
 | `z` | topic | Archive, or unarchive |
 | `c` | an earlier session | Continue it: this session writes there from now on |
-| `k` | project, topic or session | Clear it from the ledger, after a `y` (beads in `bd` are untouched) |
-| `k` | settled item (closed bead, resolved or dropped decision) | Clear just that item from the ledger, after a `y` |
+| `k` | project, topic or session | Clear it from the ledger, after a `y` (tickets in their trackers are untouched) |
+| `k` | settled item (closed ticket, resolved or dropped decision) | Clear just that item from the ledger, after a `y` |
 | `s` | any | Show done / hide done: settled items, finished sessions, archived topics, quiet projects |
 | `i` | project or all projects | Every outstanding item, or back to tiers |
 | `u` | any but the top | Up one tier |
@@ -166,7 +200,133 @@ are told to Claude with your next typed prompt, not with an answer.
 Only the keys that apply where you are are shown. Rest the pointer on one
 to read what it does beneath the key bar, or press `h` for the whole list.
 
+`bd` says itself whether a bead is closed, so a bead has neither `r` nor `o`. A
+tracker you gave a status command says when its open tickets are done, so `r`
+is offered on one only when the command cannot be used for it: it has no link,
+or one that `links` does not allow. The ledger does not ask about a closed
+ticket again, so if it was reopened in its tracker, press `o`.
+
 What you change in the pane is told to Claude with your next prompt.
+
+## Asking your trackers
+
+`bd` works with nothing to set up. For any other tracker you can give the
+ledger two commands, either or both: one that prints a ticket's status, which
+keeps its row fresh, and one that prints its content, shown when you expand it.
+Any command-line tool will do that is installed and logged in.
+
+They go in `~/.claude/ledger-pane/trackers.json`, a file you create. To keep it
+elsewhere, set the plugin's `trackers_file` option to its path. The file is
+read again at each refresh and each time you expand a ticket, so an edit needs
+no restart.
+
+It is a JSON object with an entry per tracker, under the name Claude records
+its tickets with, such as `github`. `bd` is built in and cannot be redefined.
+
+| Key | Holds |
+|---|---|
+| `status.run` | The command that prints the status, as a list: the program, then each argument. It must print one JSON object |
+| `status.state` | The name of that object's top-level field that holds the state |
+| `status.closed` | A list of the states that mean closed, in upper or lower case; any other state is open |
+| `status.title` | The name of the field that holds the title. Optional: without it the title on record stays |
+| `content` | The command that prints the content, as a list. What it prints is shown as plain text |
+| `links` | A list of the `https` addresses a ticket's link must be under before it is used. Needed when a command uses `{url}` |
+
+In a command's arguments, `{url}` becomes the ticket's link and `{id}` its
+whole ID, such as `owner/repo#12`. The program itself cannot be either.
+
+### Examples for GitHub and GitLab
+
+These are examples to copy, not something the plugin keeps up to date: when a
+tool changes its options or output, change your file. Keep the entries you use.
+
+```json
+{
+  "github": {
+    "links": ["https://github.com/"],
+    "status": {
+      "run": ["gh", "issue", "view", "{url}", "--json", "number,title,state,url"],
+      "title": "title",
+      "state": "state",
+      "closed": ["CLOSED", "MERGED"]
+    },
+    "content": ["gh", "issue", "view", "{url}"]
+  },
+  "gitlab": {
+    "links": ["https://gitlab.com/"],
+    "status": {
+      "run": ["glab", "issue", "view", "{url}", "--output", "json"],
+      "title": "title",
+      "state": "state",
+      "closed": ["closed"]
+    },
+    "content": ["glab", "issue", "view", "{url}"]
+  }
+}
+```
+
+- **GitHub** uses [`gh`](https://cli.github.com). `gh issue view` also answers
+  for a pull request, whose state can be `MERGED`, so `closed` lists both.
+- **GitLab** uses [`glab`](https://gitlab.com/gitlab-org/cli). This entry is
+  **untested**: it is written from `glab`'s documentation.
+- For a server of your own, put its address in `links`.
+
+Both use `{url}`, so they work only for tickets recorded with a link. One
+without it keeps the status Claude reported until you mark it done with `r`, or
+ask Claude to record its link.
+
+### When they run
+
+Open tickets of the current project are checked when the pane opens and before
+Claude lists tickets: at most 20 each time, those checked longest ago first,
+four at a time, and none checked in the last five minutes. A command has 15
+seconds to answer. One that takes longer, or cannot start, stops that tracker's
+other checks for that refresh, and they too wait five minutes.
+
+A check that fails leaves the ticket as it was, and its status shows its day
+again; a failed login never closes a ticket. The reason is in Claude Code's
+debug log. When a content command fails, the reason is shown above what the
+ledger holds. An entry with a mistake is left out and the others still work;
+the pane says what is wrong:
+
+```
+Tracker settings: gitlab: status needs state and closed
+```
+
+### What keeps this safe
+
+- The commands run with your own logins, so they can do what you can. Use only
+  ones that read.
+- Only your settings file chooses them: never a project's files, and no tool
+  Claude has from this plugin can set them. But an agent you allow to edit
+  files in your home folder could edit this one. Your agent's permission
+  settings guard against that; the ledger does not.
+- Keep the settings file outside your projects. In one, whoever can change the
+  project could change your commands.
+- They run in your home folder, not the project, and without a shell, so
+  pipes, `~` and variables do not work in them. The repository must therefore
+  come from the ticket.
+- **Never put `{id}` or `{url}` in a shell's command text.** The agent supplies
+  them, and the shell would run what they hold as code. The plugin refuses
+  such an entry. When you need a pipe, pass the value as an argument after the
+  text, where it stays text, and use it as `"$1"`:
+
+  ```json
+  ["sh", "-c", "tool view \"$1\" | jq '{state: .fields.status.name}'", "sh", "{url}"]
+  ```
+
+  The same goes for any program that runs its argument as code, such as
+  `python -c`; the plugin does not check for those.
+- **Prefer `{url}` to `{id}`.** Both are supplied by the agent, but a link is
+  used only when it is under an address in `links`, and nothing limits an ID
+  that way. An ID that starts with `-` or `@`, or holds a space or `://`, is
+  refused. Give `{id}` an argument to itself; do not put it inside a path or an
+  address, where an ID such as `../other` would lead elsewhere.
+- An address in `links` takes in whatever is beneath it by whole path segments:
+  `https://github.com/acme` allows `/acme/app/issues/1` and not `/acme-other`.
+  One with a query (`?…`) allows only links with the same path whose query
+  begins with the same fields in the same order: `?project=A` allows
+  `?project=A&id=1`, not `?project=AB` or `?id=1&project=A`.
 
 ## Where it keeps things
 
@@ -176,7 +336,7 @@ on the machine, so parallel sessions see each other's items. It needs the
 
 ```bash
 sqlite3 -header -column ~/.claude/ledger-pane/ledger.db "
-  SELECT t.name AS topic, s.id AS session, i.id, i.kind, i.status, i.title
+  SELECT t.name AS topic, s.id AS session, i.kind, i.tracker, i.id, i.status, i.title
   FROM items i JOIN sessions s ON s.project = i.project AND s.id = i.ledger_session
   LEFT JOIN topics t ON t.project = s.project AND t.id = s.topic
   WHERE i.settled_at IS NULL"
@@ -186,13 +346,79 @@ Settled items, and sessions and projects left empty, are pruned after
 `retention_days` (default 30); open items and topics are never pruned. The
 ledger is a working list, not a record: a decision worth keeping is promoted to
 `bd`, and clearing a tier or a settled item deletes the ledger's rows from the
-database; beads in `bd` are untouched.
+database; tickets in their trackers are untouched.
+
+## Upgrading from 1.0.0
+
+The first session to load 2.0.0 upgrades the database in place and keeps
+everything in it. 1.0.0 cannot open it afterward. To keep a way back, make a
+copy. Run this once, before you load 2.0.0: run again later, it would replace
+the copy with the upgraded database.
+
+```bash
+sqlite3 ~/.claude/ledger-pane/ledger.db ".backup '$HOME/ledger-1.0.0.db'"
+```
+
+Reload (`/reload-plugins`) or close sessions still running 1.0.0. Until then
+they go on recording decisions, but fail to record beads, with an error in
+their pane, and show every ticket, beads included, as a decision. Do not act on
+those rows.
+
+### Going back to 1.0.0
+
+Anything recorded since the upgrade is not in the copy and is lost.
+
+1. Close every Claude Code session. Run the rest in a terminal. First check
+   that you have a copy 1.0.0 can read:
+
+   ```bash
+   sqlite3 "file:$HOME/ledger-1.0.0.db?mode=rw" "PRAGMA user_version"
+   ```
+
+   It must print `3`. If it prints anything else, or an error, stop: there is
+   no way back, and step 4 would replace your ledger with an empty or an
+   upgraded one.
+2. Remove 2.0.0, or the next session would upgrade the copy again. This also
+   forgets the plugin's options, so note any you have set. Removing the
+   marketplace lets you add it from a checkout:
+
+   ```bash
+   claude plugin uninstall ledger-pane@plugins-skills
+   claude plugin marketplace remove plugins-skills
+   ```
+
+3. Install 1.0.0 from a checkout of this repository at `91cd529`, the last
+   commit of that version. Claude Code reads the plugin from this folder, so
+   keep it:
+
+   ```bash
+   git clone https://github.com/richATavail/ai-plugins-skills ledger-1.0.0
+   cd ledger-1.0.0
+   git checkout 91cd529
+   claude plugin marketplace add "$(pwd)"
+   claude plugin install ledger-pane@plugins-skills
+   ```
+
+   If you had set `retention_days`, add it to the last command, for example
+   `--config retention_days=365`. Without it, the first session goes back to 30
+   days and deletes older settled items. Set `background` the same way; 1.0.0
+   has no `trackers_file`.
+   Install any other plugin you use from this repository again too.
+   [`../README.md`](../README.md#developing-from-a-checkout) has more on
+   working from a checkout.
+4. Restore the copy, before you start a session. Use `.restore` rather than
+   copying the file over: SQLite may have left recent changes in `ledger.db-wal`
+   beside it, which would be applied to the copied file.
+
+   ```bash
+   sqlite3 ~/.claude/ledger-pane/ledger.db ".restore '$HOME/ledger-1.0.0.db'"
+   ```
 
 ## Install
 
 It needs the `sqlite3` command-line shell, which macOS ships. Beads are
-tracked only where `bd` is installed; without it the pane holds decisions
-alone. Install from GitHub, no clone needed:
+tracked only where `bd` is installed; without it the pane holds decisions and
+the tickets of other trackers. Install from GitHub, no clone needed:
 
 ```bash
 claude plugin install ledger-pane --marketplace richATavail/ai-plugins-skills
@@ -200,10 +426,12 @@ claude plugin install ledger-pane --marketplace richATavail/ai-plugins-skills
 
 or, inside Claude Code,
 `/plugin install ledger-pane --marketplace richATavail/ai-plugins-skills`.
-It loads in the next session, or after `/reload-plugins`. The install notes
-that `retention_days` and `background` are not set; they need not be, and
-default to 30 (see [Where it keeps things](#where-it-keeps-things)) and
-`opaque` (see [The pane](#the-pane)). Update it with
+It loads in the next session, or after `/reload-plugins`. The install
+may note that `retention_days`, `background` and `trackers_file` are not set;
+they need not be. They default to 30 (see
+[Where it keeps things](#where-it-keeps-things)), `opaque` (see
+[The pane](#the-pane)) and `~/.claude/ledger-pane/trackers.json` (see
+[Asking your trackers](#asking-your-trackers)). Update it with
 `claude plugin update ledger-pane@plugins-skills`.
 
 The install name is `ledger-pane@plugins-skills`: the marketplace is

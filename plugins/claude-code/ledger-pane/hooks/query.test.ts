@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import type { BeadItem, DecisionItem, LedgerSession, Topic } from '../types'
-import { QUERY_SCHEMA, decisionAnswer, queryAnswer, queryRequest } from './query'
+import type { DecisionItem, LedgerSession, TicketItem, Topic } from '../types'
+import { QUERY_SCHEMA, lookupAnswer, queryAnswer, queryRequest } from './query'
 import type { ListQuery } from './query'
 import type { Ledger } from './store'
 
@@ -39,6 +39,7 @@ const topic = (id: string, name: string, overrides: Partial<Topic> = {}): Topic 
 /** An open decision raised in the current session. */
 const decision = (id: string, overrides: Partial<DecisionItem> = {}): DecisionItem => ({
   project: HERE,
+  tracker: '',
   id,
   ledgerSession: 'S-0001',
   kind: 'decision',
@@ -58,18 +59,22 @@ const decision = (id: string, overrides: Partial<DecisionItem> = {}): DecisionIt
 })
 
 /** An open bead captured in the current session. */
-const bead = (id: string, overrides: Partial<BeadItem> = {}): BeadItem => ({
+const bead = (id: string, overrides: Partial<TicketItem> = {}): TicketItem => ({
   project: HERE,
+  tracker: 'bd',
   id,
   ledgerSession: 'S-0001',
-  kind: 'bead',
+  kind: 'ticket',
   title: `Bead ${id}`,
   status: 'open',
   source: 'shell',
   sessionId: 's1',
   createdAt: AT,
   updatedAt: AT,
+  url: null,
   settledAt: null,
+  reportedAt: AT,
+  checkedAt: null,
   ...overrides,
 })
 
@@ -101,6 +106,9 @@ const LEDGER: Ledger = {
   ],
 }
 
+/** No tracker's status can be asked for. */
+const NONE: ReadonlySet<string> = new Set()
+
 const CURRENT = { project: HERE, session: 'S-0001' }
 
 /** The list asked for by default. */
@@ -108,7 +116,7 @@ const DEFAULTS: ListQuery = { kind: 'all', status: 'open', scope: 'topic', topic
 
 /** The answer's lines to a query that varies from the defaults by `overrides`. */
 const lines = (overrides: Partial<ListQuery> = {}, current = CURRENT, ledger = LEDGER): string[] => {
-  const answer = queryAnswer(ledger, current, { ...DEFAULTS, ...overrides }, null)
+  const answer = queryAnswer(ledger, current, { ...DEFAULTS, ...overrides }, null, NONE)
   if ('refusal' in answer) throw new Error(answer.refusal)
   return answer.text.split('\n')
 }
@@ -136,14 +144,14 @@ describe('checking a query', () => {
   // A mistaken value must not quietly become the default: the agent would
   // take the answer for what it asked. The refusal names what is allowed.
   test('a value not offered is refused', () => {
-    expect(queryRequest({ kind: 'epic' })).toEqual({ refusal: 'kind must be one of bead, decision, all.' })
+    expect(queryRequest({ kind: 'epic' })).toEqual({ refusal: 'kind must be one of ticket, bead, decision, all.' })
     expect(queryRequest({ status: 5 })).toEqual({ refusal: 'status must be one of open, closed, all.' })
     expect(queryRequest({ scope: 'all' })).toEqual({ refusal: 'scope must be one of session, topic, project.' })
     expect(queryRequest({ topic: '' })).toEqual({ refusal: 'topic must be a topic name or ID.' })
     for (const limit of [0, 2.5, '10']) {
       expect(queryRequest({ limit })).toEqual({ refusal: 'limit must be a whole number, 1 or more.' })
     }
-    expect(queryRequest({ id: ' ' })).toEqual({ refusal: 'id must be a decision ID.' })
+    expect(queryRequest({ id: ' ' })).toEqual({ refusal: 'id must be a decision or ticket ID.' })
   })
 
   // A lookup by ID has nothing to filter; taking the filters without a
@@ -228,6 +236,33 @@ describe('answering a query', () => {
     expect(ids({ kind: 'decision' })).toEqual(['D-AAAA'])
   })
 
+  // Every tracker's tickets are listed together, each naming its tracker and
+  // the day its status is from; a bead's line is as it always was. A word
+  // such as Done says nothing sure of the standing, so the line does.
+  test('tickets of any tracker', () => {
+    const at = new Date(2026, 11, 21, 12).toISOString()
+    const jira = bead('PROJ-41', { tracker: 'jira', title: 'Fix\nlogin', status: 'In Progress', reportedAt: at, checkedAt: at })
+    const ledger: Ledger = {
+      ...LEDGER,
+      items: [
+        decision('D-AAAA'),
+        bead('ws-a', { status: 'in_progress' }),
+        jira,
+        bead('812', { tracker: 'azure', title: 'Rotate', status: '', settledAt: AT, ledgerSession: 'S-0002' }),
+      ],
+    }
+    expect(lines({ kind: 'ticket' }, CURRENT, ledger)).toEqual([
+      'Topic "Parser" (tickets only): 2 open',
+      'ws-a  bead  in_progress  Bead ws-a',
+      'jira PROJ-41  ticket  open  Fix login (In Progress, as of Dec 21)',
+    ])
+    expect(lines({ kind: 'ticket', status: 'closed' }, CURRENT, ledger)[1]).toBe('azure 812  ticket  closed  Rotate [S-0002]')
+    expect(lines({ kind: 'bead' }, CURRENT, ledger)).toHaveLength(2)
+    expect(lines({}, CURRENT, ledger)).toHaveLength(4)
+    const live = queryAnswer(ledger, CURRENT, { ...DEFAULTS, kind: 'ticket' }, null, new Set(['jira']))
+    expect('text' in live && live.text).toContain('Fix login (In Progress)')
+  })
+
   // An agent knows a topic by the name the person uses, in any case, or by
   // the ID a note gave it; an archived topic is still on record.
   test('a topic by name or ID, archived or not', () => {
@@ -259,7 +294,7 @@ describe('answering a query', () => {
   // open; the refusal offers the names to choose from.
   test('an unknown topic is refused, naming the active ones', () => {
     const named = (ledger: Ledger) =>
-      queryAnswer(ledger, CURRENT, { ...DEFAULTS, topic: 'Nope' }, null)
+      queryAnswer(ledger, CURRENT, { ...DEFAULTS, topic: 'Nope' }, null, NONE)
     expect(named(LEDGER)).toEqual({ refusal: 'No topic "Nope" in this project. Its topics: Parser.' })
     expect(named({ ...LEDGER, topics: [] })).toEqual({ refusal: 'No topic "Nope" in this project. It has no active topics.' })
   })
@@ -287,7 +322,7 @@ describe('answering a query', () => {
 
   // Statuses from the cache must not pass for what bd says now.
   test('stale beads are warned of', () => {
-    const answer = queryAnswer(LEDGER, CURRENT, DEFAULTS, 'timed out')
+    const answer = queryAnswer(LEDGER, CURRENT, DEFAULTS, 'timed out', NONE)
     expect('text' in answer && answer.text.split('\n').at(-1)).toBe('Warning: bead statuses may be stale: timed out')
   })
 })
@@ -295,7 +330,7 @@ describe('answering a query', () => {
 describe('looking a decision up', () => {
   /** The lines of the answer to a lookup of `id` among `items`. */
   const found = (id: string, items: Ledger['items']): string[] => {
-    const answer = decisionAnswer({ ...LEDGER, items }, CURRENT, id)
+    const answer = lookupAnswer({ ...LEDGER, items }, CURRENT, id, NONE)
     if ('refusal' in answer) throw new Error(answer.refusal)
     return answer.text.split('\n')
   }
@@ -322,17 +357,60 @@ describe('looking a decision up', () => {
       'D-BBBB  decision  resolved  Decision D-BBBB',
       'Resolved: SQLite',
       'Raised in S-0001 "Session S-0001", Oct 22',
-      'Edited by Claude, Oct 22',
+      'Edited, Oct 22',
       'Promoted to ws-k2',
     ])
     expect(found('D-CCCC', [decision('D-CCCC', { status: 'dropped' })])[1]).toBe('Dropped')
   })
 
+  // For a tracker the ledger cannot read, the line and the link are all
+  // Claude can be given; the session says where it was recorded.
+  test('a ticket, with its link and session', () => {
+    const url = 'https://jira.test/PROJ-41'
+    const item = bead('PROJ-41', { tracker: 'jira', title: 'Fix login', status: 'In Progress', url })
+    expect(found('PROJ-41', [item])).toEqual([
+      'jira PROJ-41  ticket  open  Fix login (In Progress, as of Oct 22)',
+      `Link: ${url}`,
+      'Recorded in S-0001 "Session S-0001", Oct 22',
+    ])
+    expect(found('PROJ-41', [{ ...item, url: null }])).toHaveLength(2)
+  })
+
+  // A list prints a ticket with its tracker, and Claude gives back what it
+  // read; so named, it is that tracker's alone.
+  test('a ticket by the name a list prints', () => {
+    const items = [bead('X-1', { tracker: 'jira', title: 'In Jira' }), bead('X-1', { tracker: 'azure', title: 'In Azure' })]
+    expect(found('azure X-1', items)[0]).toBe('azure X-1  ticket  open  In Azure (open, as of Oct 22)')
+    expect(found('azure X-1', items)).toHaveLength(2)
+    expect(lookupAnswer({ ...LEDGER, items }, CURRENT, 'gitlab X-1', NONE)).toEqual({
+      refusal: 'No decision or ticket gitlab X-1 in this project.',
+    })
+  })
+
+  // An ID alone may name several tickets, and answering with one would hide
+  // the others. Only bd's are beads, whatever the ID, and a bead is still
+  // left to bd: beside other answers it is a line, alone it is a refusal.
+  test('an ID several trackers have answers each in turn', () => {
+    const items = [bead('X-1', { tracker: 'jira', title: 'In Jira' }), bead('X-1', { title: 'In bd' }), bead('X-1', { tracker: 'azure', title: 'In Azure' })]
+    const ledger = { ...LEDGER, items }
+    const listed = queryAnswer(ledger, CURRENT, { ...DEFAULTS, kind: 'bead' }, null, NONE)
+    expect('text' in listed && listed.text).toBe('Topic "Parser" (beads only): 1 open\nX-1  bead  open  In bd')
+    expect(found('X-1', items)).toEqual([
+      'jira X-1  ticket  open  In Jira (open, as of Oct 22)',
+      'Recorded in S-0001 "Session S-0001", Oct 22',
+      '',
+      'X-1 is a bead; run bd show X-1.',
+      '',
+      'azure X-1  ticket  open  In Azure (open, as of Oct 22)',
+      'Recorded in S-0001 "Session S-0001", Oct 22',
+    ])
+  })
+
   // The ledger holds only a bead's title and status, so the refusal says
   // where the rest is. Another project's item is as unknown as none.
   test('a bead is left to bd, and an unknown ID refused', () => {
-    expect(decisionAnswer(LEDGER, CURRENT, 'ws-a')).toEqual({ refusal: 'ws-a is a bead; run bd show ws-a.' })
-    expect(decisionAnswer(LEDGER, CURRENT, 'D-ZZZZ')).toEqual({ refusal: 'No decision D-ZZZZ in this project.' })
-    expect(decisionAnswer(LEDGER, CURRENT, 'there-a')).toEqual({ refusal: 'No decision there-a in this project.' })
+    expect(lookupAnswer(LEDGER, CURRENT, 'ws-a', NONE)).toEqual({ refusal: 'ws-a is a bead; run bd show ws-a.' })
+    expect(lookupAnswer(LEDGER, CURRENT, 'D-ZZZZ', NONE)).toEqual({ refusal: 'No decision or ticket D-ZZZZ in this project.' })
+    expect(lookupAnswer(LEDGER, CURRENT, 'there-a', NONE)).toEqual({ refusal: 'No decision or ticket there-a in this project.' })
   })
 })

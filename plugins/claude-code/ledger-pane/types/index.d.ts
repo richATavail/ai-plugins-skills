@@ -13,7 +13,11 @@ export type Source =
 export type ItemCommon = {
   // The project's root: the repository root, else the session's root.
   project: string
-  // `D-` and four base32 characters for a decision; the bead's own ID.
+  // The tracker a ticket belongs to, by its lowercase name: `bd` for a bead.
+  // Empty for a decision, which only the ledger holds.
+  tracker: string
+  // `D-` and four base32 characters for a decision; the ID its tracker gave
+  // a ticket.
   id: string
   // The ledger session it is filed under (`S-` and four base32 characters).
   // Its topic is the ledger session's, so moving a session moves its items.
@@ -26,7 +30,8 @@ export type ItemCommon = {
   // ISO 8601, UTC.
   createdAt: string
   updatedAt: string
-  // When it left the outstanding group; null while it is outstanding.
+  // When it left the outstanding group; null while it is outstanding, which
+  // is what says so for either kind.
   settledAt: string | null
 }
 
@@ -66,19 +71,31 @@ export type DecisionItem = ItemCommon & {
 }
 
 /**
- * A bead: `bd` holds its truth, the ledger a cached title and status. The
- * status is `bd`'s own word (`open`, `in_progress`, `closed`, …), or `gone`
- * for a bead `bd` no longer finds.
+ * A ticket: an issue in some tracker, which holds its truth, the ledger a
+ * cached title and status. A bead is a ticket whose tracker is `bd`.
  */
-export type BeadItem = ItemCommon & {
-  kind: 'bead'
+export type TicketItem = ItemCommon & {
+  kind: 'ticket'
+  // The tracker's own word (`open`, `in_progress`, `In Review`, …), or `gone`
+  // for a bead `bd` no longer finds; empty when none was reported.
   status: string
+  // Where the tracker shows it; null when no link was given.
+  url: string | null
+  // When the status was last reported, by the tracker or by Claude. ISO 8601,
+  // UTC, as `checkedAt` is.
+  reportedAt: string
+  // When a command last asked the tracker, whether or not it answered; null
+  // when none has.
+  checkedAt: string | null
 }
 
-export type Item = DecisionItem | BeadItem
+export type Item = DecisionItem | TicketItem
 
-/** Names one item: an ID is unique within its project only. */
-export type ItemKey = { project: string; id: string }
+/**
+ * Names one item: an ID is unique within its project and tracker only, since
+ * two trackers may each have a `PROJ-41`. `tracker` is empty for a decision.
+ */
+export type ItemKey = { project: string; tracker: string; id: string }
 
 /**
  * A flat, named group of ledger sessions the person chooses: a feature, a
@@ -154,7 +171,7 @@ export type RowKey =
   | { row: 'project'; project: string }
   | { row: 'topic'; project: string; topic: string | null }
   | { row: 'session'; project: string; session: string }
-  | { row: 'item'; project: string; id: string }
+  | { row: 'item'; project: string; tracker: string; id: string }
 
 /** A tier the person may clear: everything beneath it is deleted. */
 export type ClearTarget =
@@ -168,11 +185,25 @@ export type Naming =
   | { purpose: 'rename-topic'; project: string; topic: string }
   | { purpose: 'rename-session'; project: string; session: string }
 
+/**
+ * A tracker the person has given a status command, by name: the command's
+ * arguments before they are filled in, and the addresses a ticket's link must
+ * be under for it to be used in them.
+ */
+export type LiveTracker = { name: string; run: string[]; links: string[] }
+
 /** What a tracker says of one of its issues now: the ledger caches the title and status. */
 export type IssueState = { id: string; title: string; status: string }
 
 /** What running one command printed, as a {@link CommandRunner} hands it back. */
-export type CommandResult = { exitCode: number; stdout: string; stderr: string }
+export type CommandResult = {
+  exitCode: number
+  stdout: string
+  stderr: string
+  // Whether the runner kept only the start of a long output; left out by one
+  // that keeps it all.
+  isStdoutTruncated?: boolean
+}
 
 /**
  * Runs one command in `cwd` and returns what it printed; rejects when the
@@ -207,6 +238,11 @@ export interface Tracker {
    * the ledger need not look at.
    */
   effectOf(command: string): { isCreating: boolean; isChanging: boolean }
+  /**
+   * Whether an issue in this state is still outstanding: which of its words
+   * mean finished is the tracker's own.
+   */
+  isOpen(status: string): boolean
   /** The project's issue-ID prefix, or null where the tracker is not set up. */
   prefix(run: CommandRunner, project: string): Promise<string | null>
   /** The IDs of issues a creating command's output says it created. */
@@ -223,8 +259,11 @@ export interface Tracker {
     project: string,
     ids: readonly string[],
   ): Promise<{ states: IssueState[] } | { failure: string }>
-  /** The issue's full text as the tracker prints it, or why it could not be had. */
-  detail(run: CommandRunner, project: string, id: string): Promise<{ text: string } | { failure: string }>
+  /**
+   * The issue's full text as the tracker prints it, or why it could not be
+   * had. `isCut` when the runner kept only the start of it.
+   */
+  detail(run: CommandRunner, project: string, id: string): Promise<{ text: string; isCut?: boolean } | { failure: string }>
   /** Creates the issue a decision is promoted to, and returns its ID, or why it could not. */
   createDecision(
     run: CommandRunner,
@@ -235,11 +274,18 @@ export interface Tracker {
 }
 
 /**
- * An expanded item's detail. A bead's text comes from its tracker and is
- * held only while expanded; `text` is null while it is being fetched, and
- * `isFailed` says the tracker could not be asked.
+ * An expanded item's detail, held only while it is expanded: what the ledger
+ * itself holds of the item, which is drawn from its row, or what its tracker
+ * was asked for and has not answered, answered, or failed to.
  */
-export type Detail = { key: ItemKey; text: string | null; isFailed: boolean }
+export type Detail = { key: ItemKey } & (
+  | { shows: 'ledger' }
+  | { shows: 'asking' }
+  // As plain text, as `reason` is, which is one line. `isCut` when there was
+  // more of it than is kept.
+  | { shows: 'answer'; text: string; isCut: boolean }
+  | { shows: 'failure'; reason: string }
+)
 
 declare module 'claude-code' {
   interface PluginState {
@@ -261,6 +307,14 @@ declare module 'claude-code' {
       // from `error`, which stays until the session starts again, so a
       // refresh that succeeds cannot clear a database failure with it.
       trackerFailure: string | null
+      // The trackers the person has given a status command, as the settings
+      // were last read: their tickets are asked about, so a status is dated
+      // only when it is not their latest answer, and the person marks an open
+      // one done only where the command cannot be run for it.
+      liveTrackers: LiveTracker[]
+      // What is wrong with the person's tracker settings, as last read; empty
+      // when nothing is.
+      settingsProblems: string[]
       // The tier shown; null is the session's own topic, or Unsorted.
       path: TierPath | null
       // The row the actions apply to.

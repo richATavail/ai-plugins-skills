@@ -11,7 +11,7 @@
  * its items.
  */
 import type { ClearTarget, Item, ItemKey, LedgerSession, RowKey, SessionKey, TierPath, Topic } from '../types'
-import { countLabel, isOutstanding, projectName } from './model'
+import { countLabel, isOutstanding, isSameItem, projectName } from './model'
 import type { Ledger } from './store'
 
 /** What the pane is asked to show, beside the tier. */
@@ -39,13 +39,13 @@ export type ViewLine =
   | { line: 'item'; item: Item }
   | { line: 'fold'; text: string }
 
-/** Outstanding counts: open decisions and outstanding beads. */
-export type Counts = { decisions: number; beads: number }
+/** Outstanding counts: open decisions and outstanding tickets. */
+export type Counts = { decisions: number; tickets: number }
 
 /** Counts the outstanding items among `items`. */
 export const countsOf = (items: readonly Item[]): Counts => ({
   decisions: items.filter(item => item.kind === 'decision' && isOutstanding(item)).length,
-  beads: items.filter(item => item.kind === 'bead' && isOutstanding(item)).length,
+  tickets: items.filter(item => item.kind === 'ticket' && isOutstanding(item)).length,
 })
 
 /** Whether two ledger session keys name the same session. */
@@ -81,10 +81,10 @@ const itemsInTopic = (ledger: Ledger, project: string, topic: string | null): It
 /** Whether a ledger session is finished: it holds items and none is outstanding. */
 export const isFinished = (items: readonly Item[]): boolean => items.length > 0 && !items.some(isOutstanding)
 
-/** Items in the order a list draws them: decisions before beads, each newest first as given. */
+/** Items in the order a list draws them: decisions before tickets, each newest first as given. */
 const ordered = (items: readonly Item[]): Item[] => [
   ...items.filter(item => item.kind === 'decision'),
-  ...items.filter(item => item.kind === 'bead'),
+  ...items.filter(item => item.kind === 'ticket'),
 ]
 
 /** `n` of a noun, pluralized with an s. */
@@ -136,7 +136,7 @@ function allView(ledger: Ledger, options: ViewOptions): ViewLine[] {
   let folded = 0
   for (const project of projectsOf(ledger, options.current)) {
     const counts = countsOf(ledger.items.filter(item => item.project === project))
-    const isQuiet = counts.decisions + counts.beads === 0
+    const isQuiet = counts.decisions + counts.tickets === 0
     if (isQuiet && !options.isShowingSettled && project !== options.current?.project) {
       folded += 1
       continue
@@ -349,7 +349,7 @@ export const isSameRow = (a: RowKey | null, b: RowKey | null): boolean => {
     case 'session':
       return b.row === 'session' && a.session === b.session
     case 'item':
-      return b.row === 'item' && a.id === b.id
+      return b.row === 'item' && isSameItem(a, b)
   }
 }
 
@@ -367,8 +367,8 @@ export type ClearSummary = {
   sessions: number
   decisions: number
   openDecisions: number
-  beads: number
-  openBeads: number
+  tickets: number
+  openTickets: number
 }
 
 /** Counts what clearing `target` deletes: its ledger sessions and their items. */
@@ -383,7 +383,7 @@ export const clearSummary = (ledger: Ledger, target: ClearTarget): ClearSummary 
   const ids = new Set(sessions.map(session => session.id))
   const items = ledger.items.filter(item => item.project === target.project && ids.has(item.ledgerSession))
   const decisions = items.filter(item => item.kind === 'decision')
-  const beads = items.filter(item => item.kind === 'bead')
+  const tickets = items.filter(item => item.kind === 'ticket')
   const name =
     target.tier === 'project'
       ? projectName(target.project)
@@ -396,16 +396,16 @@ export const clearSummary = (ledger: Ledger, target: ClearTarget): ClearSummary 
     sessions: sessions.length,
     decisions: decisions.length,
     openDecisions: decisions.filter(isOutstanding).length,
-    beads: beads.length,
-    openBeads: beads.filter(isOutstanding).length,
+    tickets: tickets.length,
+    openTickets: tickets.filter(isOutstanding).length,
   }
 }
 
-/** The clear confirmation's sentence: `Clear topic "parser": 3 sessions, 5 decisions (2 open), 4 beads (1 open)?` */
+/** The clear confirmation's sentence: `Clear topic "parser": 3 sessions, 5 decisions (2 open), 4 tickets (1 open)?` */
 export const clearQuestion = (tier: ClearTarget['tier'], summary: ClearSummary): string =>
   `Clear ${tier} "${summary.name}": ${several(summary.sessions, 'session')}, ` +
   `${several(summary.decisions, 'decision')} (${summary.openDecisions} open), ` +
-  `${several(summary.beads, 'bead')} (${summary.openBeads} open)? Beads in bd are untouched.`
+  `${several(summary.tickets, 'ticket')} (${summary.openTickets} open)? Tickets in their trackers are untouched.`
 
 /**
  * Where a held item goes when m is pressed: into an existing ledger
@@ -423,7 +423,7 @@ export type MoveTarget = { into: 'session'; session: string } | { into: 'new'; t
  * session it is already in, a project row, or an item that is gone.
  */
 export const moveTarget = (ledger: Ledger, held: ItemKey, selected: RowKey | null, path: TierPath): MoveTarget | null => {
-  const item = ledger.items.find(one => one.project === held.project && one.id === held.id)
+  const item = ledger.items.find(one => isSameItem(one, held))
   if (item === undefined) return null
   const into = (session: string): MoveTarget | null => (session === item.ledgerSession ? null : { into: 'session', session })
   if (selected === null) return path.tier === 'session' && path.project === held.project ? into(path.session) : null
@@ -432,7 +432,7 @@ export const moveTarget = (ledger: Ledger, held: ItemKey, selected: RowKey | nul
     case 'session':
       return into(selected.session)
     case 'item': {
-      const beside = ledger.items.find(one => one.project === selected.project && one.id === selected.id)
+      const beside = ledger.items.find(one => isSameItem(one, selected))
       return beside === undefined ? null : into(beside.ledgerSession)
     }
     case 'topic':

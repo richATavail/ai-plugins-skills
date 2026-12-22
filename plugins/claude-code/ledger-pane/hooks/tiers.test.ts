@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import type { BeadItem, DecisionItem, LedgerSession, TierPath, Topic } from '../types'
+import type { DecisionItem, LedgerSession, TicketItem, TierPath, Topic } from '../types'
 import type { Ledger } from './store'
-import { breadcrumb, clearQuestion, clearSummary, homePath, isLive, moveTarget, parentPath, pathOf, recentTopics, tierView } from './tiers'
+import { breadcrumb, clearQuestion, clearSummary, homePath, isLive, isSameRow, moveTarget, parentPath, pathOf, recentTopics, tierView } from './tiers'
 import type { ViewLine, ViewOptions } from './tiers'
 
 const HERE = '/work/here'
@@ -12,6 +12,7 @@ const AT = '2026-10-22T00:00:00Z'
 /** A decision in ledger session `session` of HERE; tests override what they vary. */
 const decision = (id: string, session: string, overrides: Partial<DecisionItem> = {}): DecisionItem => ({
   project: HERE,
+  tracker: '',
   id,
   ledgerSession: session,
   kind: 'decision',
@@ -31,18 +32,22 @@ const decision = (id: string, session: string, overrides: Partial<DecisionItem> 
 })
 
 /** A bead in ledger session `session` of HERE; tests override what they vary. */
-const bead = (id: string, session: string, overrides: Partial<BeadItem> = {}): BeadItem => ({
+const bead = (id: string, session: string, overrides: Partial<TicketItem> = {}): TicketItem => ({
   project: HERE,
+  tracker: 'bd',
   id,
   ledgerSession: session,
-  kind: 'bead',
+  kind: 'ticket',
   title: id,
   status: 'open',
   source: 'shell',
   sessionId: 'c1',
   createdAt: AT,
   updatedAt: AT,
+  url: null,
   settledAt: null,
+  reportedAt: AT,
+  checkedAt: null,
   ...overrides,
 })
 
@@ -89,10 +94,10 @@ const LEDGER: Ledger = {
   items: [
     bead('ws-1', 'S-1'),
     decision('D-1', 'S-1'),
-    decision('D-2', 'S-1', { status: 'resolved' }),
-    bead('ws-2', 'S-2', { status: 'closed' }),
+    decision('D-2', 'S-1', { status: 'resolved', settledAt: AT }),
+    bead('ws-2', 'S-2', { status: 'closed', settledAt: AT }),
     decision('D-4', 'S-4'),
-    decision('D-9', 'S-9', { project: THERE, status: 'dropped' }),
+    decision('D-9', 'S-9', { project: THERE, status: 'dropped', settledAt: AT }),
   ],
 }
 
@@ -211,7 +216,7 @@ describe('moving between tiers', () => {
   // Tier rows drill; item rows do not.
   test('tier rows name the tier they drill into', () => {
     expect(pathOf({ row: 'topic', project: HERE, topic: null })).toEqual({ tier: 'topic', project: HERE, topic: null })
-    expect(pathOf({ row: 'item', project: HERE, id: 'D-1' })).toBeNull()
+    expect(pathOf({ row: 'item', project: HERE, tracker: '', id: 'D-1' })).toBeNull()
   })
 
   // A tier cleared or merged away must send the pane home, not leave it
@@ -269,23 +274,23 @@ describe('clearing', () => {
   // so the person knows what they are deleting.
   test('the confirmation counts what a topic holds', () => {
     const summary = clearSummary(LEDGER, { tier: 'topic', project: HERE, topic: 'T-1' })
-    expect(summary).toEqual({ name: 'Parser', sessions: 3, decisions: 2, openDecisions: 1, beads: 2, openBeads: 1 })
+    expect(summary).toEqual({ name: 'Parser', sessions: 3, decisions: 2, openDecisions: 1, tickets: 2, openTickets: 1 })
     expect(clearQuestion('topic', summary)).toBe(
-      'Clear topic "Parser": 3 sessions, 2 decisions (1 open), 2 beads (1 open)? Beads in bd are untouched.',
+      'Clear topic "Parser": 3 sessions, 2 decisions (1 open), 2 tickets (1 open)? Tickets in their trackers are untouched.',
     )
     expect(clearSummary(LEDGER, { tier: 'project', project: HERE }).sessions).toBe(4)
   })
 })
 
 describe('where a held item goes', () => {
-  const held = { project: HERE, id: 'D-1' }
+  const held = { project: HERE, tracker: '', id: 'D-1' }
   const topicPath = { tier: 'topic', project: HERE, topic: 'T-1' } as const
 
   // Pressing m on a session, or on an item among a session's, puts the held
   // item in that session; on a topic or Unsorted, in a new session there.
   test('a session, an item in one, or a topic', () => {
     expect(moveTarget(LEDGER, held, { row: 'session', project: HERE, session: 'S-2' }, topicPath)).toEqual({ into: 'session', session: 'S-2' })
-    expect(moveTarget(LEDGER, held, { row: 'item', project: HERE, id: 'ws-2' }, topicPath)).toEqual({ into: 'session', session: 'S-2' })
+    expect(moveTarget(LEDGER, held, { row: 'item', project: HERE, tracker: 'bd', id: 'ws-2' }, topicPath)).toEqual({ into: 'session', session: 'S-2' })
     expect(moveTarget(LEDGER, held, { row: 'topic', project: HERE, topic: 'T-3' }, { tier: 'project', project: HERE })).toEqual({
       into: 'new',
       topic: 'T-3',
@@ -294,6 +299,17 @@ describe('where a held item goes', () => {
       into: 'new',
       topic: null,
     })
+  })
+
+  // Two trackers may each have an X-1, filed in different sessions: the held
+  // one, and the one it is dropped beside, are found by tracker too.
+  test('tickets sharing an ID are told apart', () => {
+    const ledger = { ...LEDGER, items: [bead('X-1', 'S-1', { tracker: 'jira' }), bead('X-1', 'S-2', { tracker: 'azure' })] }
+    const jira = { project: HERE, tracker: 'jira', id: 'X-1' }
+    const azure = { ...jira, tracker: 'azure' }
+    expect(moveTarget(ledger, jira, { row: 'item', ...azure }, topicPath)).toEqual({ into: 'session', session: 'S-2' })
+    expect(moveTarget(ledger, azure, { row: 'item', ...jira }, topicPath)).toEqual({ into: 'session', session: 'S-1' })
+    expect(isSameRow({ row: 'item', ...jira }, { row: 'item', ...azure })).toBe(false)
   })
 
   // Inside a session with nothing selected, the session shown is the target.
@@ -306,9 +322,9 @@ describe('where a held item goes', () => {
   // or an item that has gone since it was held.
   test('nowhere to put it', () => {
     expect(moveTarget(LEDGER, held, { row: 'session', project: HERE, session: 'S-1' }, topicPath)).toBeNull()
-    expect(moveTarget(LEDGER, held, { row: 'item', project: HERE, id: 'ws-1' }, topicPath)).toBeNull()
+    expect(moveTarget(LEDGER, held, { row: 'item', project: HERE, tracker: 'bd', id: 'ws-1' }, topicPath)).toBeNull()
     expect(moveTarget(LEDGER, held, { row: 'session', project: THERE, session: 'S-9' }, { tier: 'all' })).toBeNull()
     expect(moveTarget(LEDGER, held, { row: 'project', project: HERE }, { tier: 'all' })).toBeNull()
-    expect(moveTarget(LEDGER, { project: HERE, id: 'D-404' }, { row: 'session', project: HERE, session: 'S-2' }, topicPath)).toBeNull()
+    expect(moveTarget(LEDGER, { project: HERE, tracker: '', id: 'D-404' }, { row: 'session', project: HERE, session: 'S-2' }, topicPath)).toBeNull()
   })
 })

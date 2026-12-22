@@ -1,14 +1,15 @@
 /**
- * What the `query_ledger` tool takes and answers: the ledger's beads and
- * decisions, by status, for a session, a topic or the project, or one
- * decision in full. Pure, so `query.test.ts` covers it without a session;
+ * What the `query_ledger` tool takes and answers: the ledger's tickets and
+ * decisions, by status, for a session, a topic or the project, or what it
+ * holds of one item. Pure, so `query.test.ts` covers it without a session;
  * `register.tsx` refreshes the beads and reads the ledger before asking it.
  */
-import type { DecisionItem, Item, LedgerSession, SessionKey, Topic } from '../types'
-import { clip, dayLabel, isOutstanding } from './model'
+import type { DecisionItem, Item, LedgerSession, SessionKey, TicketItem, Topic } from '../types'
+import { clip, dayLabel, isBead, isOutstanding, itemName, statusText } from './model'
 import type { Ledger } from './store'
 
-const KINDS = ['bead', 'decision', 'all'] as const
+// `bead` is the tickets of `bd`; `ticket` is every tracker's, those included.
+const KINDS = ['ticket', 'bead', 'decision', 'all'] as const
 const STATUSES = ['open', 'closed', 'all'] as const
 const SCOPES = ['session', 'topic', 'project'] as const
 
@@ -29,20 +30,20 @@ export type ListQuery = {
   limit: number
 }
 
-/** A call of the `query_ledger` tool for one decision, by its ID. */
+/** A call of the `query_ledger` tool for one item, by its ID. */
 export type Lookup = { id: string }
 
 /** The `query_ledger` tool's input schema, as the model reads it. */
 export const QUERY_SCHEMA = {
   type: 'object',
   properties: {
-    kind: { type: 'string', enum: KINDS, description: 'which items to list; all by default' },
+    kind: { type: 'string', enum: KINDS, description: 'which items to list: tickets of any tracker, beads (the tickets of bd) alone, or decisions; all by default' },
     status: {
       type: 'string',
       enum: STATUSES,
       description:
-        'open (the default): open decisions, and beads not yet closed, such as those in progress or blocked; ' +
-        'closed: resolved and dropped decisions, and beads closed or gone from bd; all: both',
+        'open (the default): open decisions, and tickets not yet closed, such as those in progress or blocked; ' +
+        'closed: resolved and dropped decisions, and tickets closed, or gone from bd; all: both',
     },
     scope: {
       type: 'string',
@@ -60,20 +61,22 @@ export const QUERY_SCHEMA = {
     },
     id: {
       type: 'string',
-      description: 'a decision ID (D-XXXX), given alone: that decision in full, with its options, answer or outcome, and origin',
+      description:
+        'a decision ID (D-XXXX) or a ticket ID, alone or after its tracker as a list prints it (jira PROJ-41), and no other input: that decision in full, with its options, answer or outcome, and origin; ' +
+        'or that ticket, with its link and origin',
     },
   },
 } as const
 
 /**
- * Checks the tool's input, which the model wrote: a list to make, a
- * decision to look up, or the sentence to refuse it with. A value not offered is refused rather than defaulted,
+ * Checks the tool's input, which the model wrote: a list to make, an
+ * item to look up, or the sentence to refuse it with. A value not offered is refused rather than defaulted,
  * since the answer would pass for the one asked for.
  */
 export const queryRequest = (input: Readonly<Record<string, unknown>>): ListQuery | Lookup | { refusal: string } => {
   const id = input.id ?? null
   if (id !== null) {
-    if (typeof id !== 'string' || id.trim() === '') return { refusal: 'id must be a decision ID.' }
+    if (typeof id !== 'string' || id.trim() === '') return { refusal: 'id must be a decision or ticket ID.' }
     const beside = ['kind', 'status', 'scope', 'topic', 'limit'].filter(key => (input[key] ?? null) !== null)
     return beside.length > 0 ? { refusal: `id goes alone, without ${beside.join(', ')}.` } : { id: id.trim() }
   }
@@ -142,22 +145,34 @@ const awaitingAnswer = (item: DecisionItem): { text: string; at: string } | null
   return { text: answer.kind === 'option' ? answer.option : answer.text, at: answer.at }
 }
 
-/** The ID, kind, status and title every answer names an item by. */
-const itemHeading = (item: Item): string => `${item.id}  ${item.kind}  ${item.status}  ${flat(item.title)}`
+/**
+ * The name, kind, status and title every answer names an item by. A bead's
+ * kind reads `bead` and its status is `bd`'s word; any other ticket's word
+ * need not say whether it is closed, so its status reads `open` or `closed`
+ * and the word follows the title, with the day it is from.
+ */
+const itemHeading = (item: Item, liveTrackers: ReadonlySet<string>): string => {
+  if (item.kind === 'decision' || isBead(item)) {
+    return `${item.id}  ${item.kind === 'decision' ? 'decision' : 'bead'}  ${item.status}  ${flat(item.title)}`
+  }
+  const reported = statusText(item, liveTrackers.has(item.tracker))
+
+  return `${itemName(item)}  ticket  ${isOutstanding(item) ? 'open' : 'closed'}  ${flat(item.title)}${reported === '' ? '' : ` (${reported})`}`
+}
 
 /** An item's line in a list, naming its ledger session when that is not the current one. */
-const itemLine = (item: Item, current: SessionKey): string => {
+const itemLine = (item: Item, current: SessionKey, liveTrackers: ReadonlySet<string>): string => {
   const awaiting = item.kind === 'decision' ? awaitingAnswer(item) : null
   const answered = awaiting === null ? '' : ` (answered in the pane: ${clip(flat(awaiting.text), ANSWER_WIDTH)}; not yet settled)`
   const where = item.ledgerSession === current.session ? '' : ` [${item.ledgerSession}]`
 
-  return `${itemHeading(item)}${answered}${where}`
+  return `${itemHeading(item, liveTrackers)}${answered}${where}`
 }
 
-/** Decisions before beads, each kind in the order given. */
+/** Decisions before tickets, each kind in the order given. */
 const byKind = (items: readonly Item[]): Item[] => [
   ...items.filter(item => item.kind === 'decision'),
-  ...items.filter(item => item.kind === 'bead'),
+  ...items.filter(item => item.kind === 'ticket'),
 ]
 
 /** Newest settled first. Times are ISO 8601 in UTC, which sort as text. */
@@ -172,13 +187,15 @@ const bySettled = (a: Item, b: Item): number => {
  * The tool's answer to a list `query`, asked from the ledger session
  * `current`: a heading that says what is covered and counts the statuses
  * asked for, then an item to a line, open before closed and decisions
- * before beads. Open items are all listed, newest first as `ledger` holds
+ * before tickets. Open items are all listed, newest first as `ledger` holds
  * them; closed ones up to the query's limit, the last closed first.
  *
  * It is an index: options, outcomes and origins are left to
- * {@link decisionAnswer}, since a topic can hold hundreds of items and
+ * {@link lookupAnswer}, since a topic can hold hundreds of items and
  * the answer goes into Claude's context. `staleBecause` is why the beads
  * could not be refreshed, null when they were or none was asked for.
+ * `liveTrackers` are those whose tickets the ledger can ask about, as
+ * `statusText` takes them.
  *
  * ```
  * Topic "Parser": 1 open, 1 closed
@@ -191,6 +208,7 @@ export const queryAnswer = (
   current: SessionKey,
   query: ListQuery,
   staleBecause: string | null,
+  liveTrackers: ReadonlySet<string>,
 ): { text: string } | { refusal: string } => {
   const isHere = (one: { project: string }): boolean => one.project === current.project
   const sessions = ledger.sessions.filter(isHere)
@@ -198,12 +216,11 @@ export const queryAnswer = (
   if ('refusal' in coverage) return coverage
 
   const covered = new Set(coverage.sessions.map(session => session.id))
-  const items = ledger.items.filter(
-    item => isHere(item) && covered.has(item.ledgerSession) && (query.kind === 'all' || item.kind === query.kind),
-  )
+  const isAsked = (item: Item): boolean => query.kind === 'all' || (query.kind === 'bead' ? isBead(item) : item.kind === query.kind)
+  const items = ledger.items.filter(item => isHere(item) && covered.has(item.ledgerSession) && isAsked(item))
   const open = query.status === 'closed' ? [] : items.filter(isOutstanding)
   const closed = query.status === 'open' ? [] : items.filter(item => !isOutstanding(item)).sort(bySettled)
-  // Cut before grouping by kind, or many decisions would crowd out every bead.
+  // Cut before grouping by kind, or many decisions would crowd out every ticket.
   const shown = closed.slice(0, query.limit)
 
   const cut = shown.length < closed.length ? ` (the last ${shown.length} closed shown; limit sets how many)` : ''
@@ -214,18 +231,58 @@ export const queryAnswer = (
   const only = query.kind === 'all' ? '' : ` (${query.kind}s only)`
   const text = [
     `${coverage.label}${only}: ${counts.join(', ')}`,
-    ...[...byKind(open), ...byKind(shown)].map(item => itemLine(item, current)),
+    ...[...byKind(open), ...byKind(shown)].map(item => itemLine(item, current, liveTrackers)),
     ...(staleBecause === null ? [] : [`Warning: bead statuses may be stale: ${flat(staleBecause)}`]),
   ].join('\n')
 
   return { text }
 }
 
+/** The ledger session an item is in, by ID and name, and the day it was recorded. */
+const originOf = (item: Item, ledger: Ledger): string => {
+  const session = ledger.sessions.find(one => one.project === item.project && one.id === item.ledgerSession)
+  const where = session === undefined ? item.ledgerSession : `${session.id} ${JSON.stringify(session.name)}`
+
+  return `${where}, ${dayLabel(item.createdAt)}`
+}
+
+/** The sentence that sends Claude to `bd`, which holds all of a bead but its title and status. */
+const beadPointer = (id: string): string => `${id} is a bead; run bd show ${id}.`
+
 /**
- * The tool's answer to a lookup of the decision `id` in the current
- * project: all the ledger holds of it. The options are a line each, since
- * one may hold any separator. A tracked bead is refused with the command
- * that shows it, `bd` holding all but its title and status.
+ * All the ledger holds of a decision. The options are a line each, since
+ * one may hold any separator.
+ */
+const decisionText = (item: DecisionItem, ledger: Ledger, liveTrackers: ReadonlySet<string>): string => {
+  const awaiting = awaitingAnswer(item)
+  const outcome = item.resolution === null ? '' : `: ${item.resolution}`
+
+  return [
+    itemHeading(item, liveTrackers),
+    ...(item.options.length === 0 ? [] : ['Options:', ...item.options.map(option => `- ${flat(option)}`)]),
+    ...(awaiting === null ? [] : [`Answered in the pane, ${dayLabel(awaiting.at)}, not yet settled: ${awaiting.text}`]),
+    ...(item.status === 'open' ? [] : [`${item.status === 'resolved' ? 'Resolved' : 'Dropped'}${outcome}`]),
+    `Raised in ${originOf(item, ledger)}`,
+    ...(item.editedAt === null ? [] : [`Edited, ${dayLabel(item.editedAt)}`]),
+    ...(item.promotedTo === null ? [] : [`Promoted to ${item.promotedTo}`]),
+  ].join('\n')
+}
+
+/** All the ledger holds of a ticket outside `bd`: its line, its link and where it was recorded. */
+const ticketText = (item: TicketItem, ledger: Ledger, liveTrackers: ReadonlySet<string>): string =>
+  [
+    itemHeading(item, liveTrackers),
+    ...(item.url === null ? [] : [`Link: ${item.url}`]),
+    `Recorded in ${originOf(item, ledger)}`,
+  ].join('\n')
+
+/**
+ * The tool's answer to a lookup of `id` in the current project: all the
+ * ledger holds of the item it names, by its ID or as a list prints it
+ * (`jira PROJ-41`). Several trackers may have the ID, and
+ * then each one's answer follows in turn after a blank line, since taking
+ * one would hide the rest. A bead is refused with the command that shows
+ * it, or, among others, has that sentence in its place.
  *
  * ```
  * D-7KQ2  decision  open  Which store?
@@ -235,25 +292,26 @@ export const queryAnswer = (
  * Answered in the pane, Dec 5, not yet settled: SQLite
  * Raised in S-3PZ8 "Oct 22", Oct 22
  * ```
+ *
+ * ```
+ * jira PROJ-41  ticket  open  Fix login (In Progress, as of Dec 21)
+ * Link: https://example.atlassian.net/browse/PROJ-41
+ * Recorded in S-3PZ8 "Oct 22", Oct 22
+ * ```
  */
-export const decisionAnswer = (ledger: Ledger, current: SessionKey, id: string): { text: string } | { refusal: string } => {
-  const item = ledger.items.find(one => one.project === current.project && one.id === id)
-  if (item === undefined) return { refusal: `No decision ${id} in this project.` }
-  if (item.kind === 'bead') return { refusal: `${id} is a bead; run bd show ${id}.` }
+export const lookupAnswer = (
+  ledger: Ledger,
+  current: SessionKey,
+  id: string,
+  liveTrackers: ReadonlySet<string>,
+): { text: string } | { refusal: string } => {
+  const named = ledger.items.filter(item => item.project === current.project && (item.id === id || itemName(item) === id))
+  if (named.length === 0) return { refusal: `No decision or ticket ${id} in this project.` }
+  if (named.every(isBead)) return { refusal: beadPointer(id) }
+  const texts = named.map(item => {
+    if (item.kind === 'decision') return decisionText(item, ledger, liveTrackers)
+    return isBead(item) ? beadPointer(id) : ticketText(item, ledger, liveTrackers)
+  })
 
-  const awaiting = awaitingAnswer(item)
-  const outcome = item.resolution === null ? '' : `: ${item.resolution}`
-  const session = ledger.sessions.find(one => one.project === item.project && one.id === item.ledgerSession)
-  const where = session === undefined ? item.ledgerSession : `${session.id} ${JSON.stringify(session.name)}`
-  const text = [
-    itemHeading(item),
-    ...(item.options.length === 0 ? [] : ['Options:', ...item.options.map(option => `- ${flat(option)}`)]),
-    ...(awaiting === null ? [] : [`Answered in the pane, ${dayLabel(awaiting.at)}, not yet settled: ${awaiting.text}`]),
-    ...(item.status === 'open' ? [] : [`${item.status === 'resolved' ? 'Resolved' : 'Dropped'}${outcome}`]),
-    `Raised in ${where}, ${dayLabel(item.createdAt)}`,
-    ...(item.editedAt === null ? [] : [`Edited by Claude, ${dayLabel(item.editedAt)}`]),
-    ...(item.promotedTo === null ? [] : [`Promoted to ${item.promotedTo}`]),
-  ].join('\n')
-
-  return { text }
+  return { text: texts.join('\n\n') }
 }

@@ -1,16 +1,18 @@
 /**
- * The ledger pane: the outstanding decisions and beads of the session's
+ * The ledger pane: the outstanding decisions and tickets of the session's
  * work, organized as all projects → project → topic → ledger session, and
  * kept across sessions in one SQLite database (`store.ts`).
  *
- * Items arrive three ways: `bd` commands any loop of the session runs
- * (beads), the AskUserQuestion dialog (decisions, answered or not), and
- * the `record_decision` tool Claude calls for decisions raised in prose.
+ * Items arrive four ways: `bd` commands any loop of the session runs
+ * (beads), the AskUserQuestion dialog (decisions, answered or not), the
+ * `record_decision` tool Claude calls for decisions raised in prose, and the
+ * `record_ticket` tool it calls for tickets of any other tracker.
  * Each is written to the ledger session this Claude Code session is
  * linked to. The person browses the tiers, works the items, and files
  * sessions under topics from the pane; what they change there is told to
  * Claude with their next prompt. Claude reads the items back with the
- * `query_ledger` tool.
+ * `query_ledger` tool. A ticket's status is refreshed from its tracker: a
+ * bead's from `bd`, another's by the command the person configured for it.
  *
  * Every capture hook runs the tool first and records afterwards, and a
  * failure to record is logged and shown in the pane, never raised: a
@@ -21,19 +23,24 @@ import type { EngineInterface, PromptOrigin, Register } from 'claude-code'
 
 import type {
   ClearTarget,
+  CommandResult,
   CommandRunner,
   DecisionItem,
+  Detail,
   IssueState,
   Item,
   ItemKey,
+  LiveTracker,
   Naming,
   RowKey,
   SessionKey,
+  TicketItem,
   TierPath,
   TopicKey,
 } from '../types'
 import { BEADS } from './beads'
 import { askedQuestions, topicAnswer } from './capture'
+import { runFailure } from './commands'
 import {
   PROMPT_SECTION,
   TOOL_SCHEMA,
@@ -44,9 +51,13 @@ import {
   clip,
   dayLabel,
   decisionDetail,
+  detailLines,
   draftedReply,
+  isBead,
   isCarriedOver,
   isOutstanding,
+  isSameItem,
+  itemName,
   noteText,
   projectName,
   projectNamed,
@@ -55,11 +66,10 @@ import {
   rowLabel,
   topicInstruction,
   toolRequest,
-  wrapDetail,
 } from './model'
-import { QUERY_SCHEMA, decisionAnswer, queryAnswer, queryRequest } from './query'
+import { QUERY_SCHEMA, lookupAnswer, queryAnswer, queryRequest } from './query'
 import * as store from './store'
-import type { BeadState, Ledger, Runner } from './store'
+import type { Ledger, Runner, TicketState } from './store'
 import {
   breadcrumb,
   clearQuestion,
@@ -75,6 +85,10 @@ import {
   tierView,
 } from './tiers'
 import type { MoveTarget } from './tiers'
+import { TICKET_SCHEMA, ticketDetail, ticketRequest } from './tickets'
+import type { TicketRequest } from './tickets'
+import { NO_SETTINGS, commandFor, isCheckable, liveTrackersOf, parseTrackers, plainContent, plainLine, plainReason, plainText, readContent, readStatus, ticketsToCheck } from './trackers'
+import type { Content, TrackerCommands, TrackerSettings } from './trackers'
 
 const PANE = 'ledger'
 const TOOL = 'record_decision'
@@ -82,10 +96,16 @@ const TOOL_NAME = 'mcp__ledger-pane__record_decision'
 const TOOL_PATTERN = /^mcp__ledger-pane__record_decision$/
 const QUERY_TOOL = 'query_ledger'
 const QUERY_TOOL_PATTERN = /^mcp__ledger-pane__query_ledger$/
+const TICKET_TOOL = 'record_ticket'
+const TICKET_TOOL_PATTERN = /^mcp__ledger-pane__record_ticket$/
 const SECTION_ID = 'ledger-pane:decisions'
 const DB_FOLDER = '.claude/ledger-pane'
 const SQLITE_TIMEOUT_MS = 15_000
-const BD_TIMEOUT_MS = 15_000
+const TRACKERS_FILE = 'trackers.json'
+// The limit on one command of any tracker, bd's or the person's.
+const TRACKER_TIMEOUT_MS = 15_000
+// How many of the person's status commands run at a time.
+const CHECKS_AT_ONCE = 4
 const DAY_MS = 86_400_000
 // A Button draws two brackets and their padding around its label.
 const BUTTON_CHROME = 6
@@ -107,6 +127,8 @@ const projectAtom = atom({ plugin: 'ledger-pane', key: 'project' } as const, nul
 const currentAtom = atom({ plugin: 'ledger-pane', key: 'current' } as const, null)
 const errorAtom = atom({ plugin: 'ledger-pane', key: 'error' } as const, null)
 const trackerFailureAtom = atom({ plugin: 'ledger-pane', key: 'trackerFailure' } as const, null)
+const liveTrackersAtom = atom({ plugin: 'ledger-pane', key: 'liveTrackers' } as const, [])
+const settingsProblemsAtom = atom({ plugin: 'ledger-pane', key: 'settingsProblems' } as const, [])
 const pathAtom = atom({ plugin: 'ledger-pane', key: 'path' } as const, null)
 const selectedAtom = atom({ plugin: 'ledger-pane', key: 'selected' } as const, null)
 const settledAtom = atom({ plugin: 'ledger-pane', key: 'isShowingSettled' } as const, false)
@@ -138,6 +160,9 @@ let sessionId = ''
 // in a folder of its own and is taken up in a project without a session
 // start, and `/cd` moves the root too, so it is compared as the ID is.
 let linkedRoot: string | null = null
+// The project the current link is in, as `projectAtom` has it. A hook reads
+// the state as of when it began; this says where the session is by now.
+let linkedProject: string | null = null
 // Whether a person is at the prompt to answer the topic question: true for
 // a session started under one, or once a client that draws has attached.
 let isInteractive = false
@@ -145,6 +170,25 @@ let isInteractive = false
 // `background` option's value at each load, which /ledger-background
 // switches until the session ends or the plugin is loaded again.
 let isTransparent = false
+// The person's home folder, set at session start. Their tracker commands run
+// there, so nothing in a project's folder is picked up by one.
+let homeFolder: string | null = null
+// The `trackers_file` option at each load; empty for the default file.
+let trackersFile = ''
+// The trackers whose tickets a status command is asked about, as the settings
+// were last read; `liveTrackersAtom` holds them for the pane to draw by.
+let liveTrackers: ReadonlySet<string> = new Set()
+// The refreshes under way by project, for another asked for meanwhile to wait
+// on: bd's, which end with why bead statuses may be stale, and the
+// configured trackers'. Apart, since a list of beads waits for bd only.
+const beadRefreshes = new Map<string, Promise<string | null>>()
+const configuredRefreshes = new Map<string, Promise<void>>()
+// Reads of the ledger are numbered as they begin, and the one begun last is
+// kept: one that ends after it may lack what was written between the two.
+// `applying` puts them in the state one at a time.
+let readsBegun = 0
+let newestRead: { turn: number; ledger: Ledger } = { turn: 0, ledger: { items: [], topics: [], sessions: [] } }
+let applying: Promise<unknown> = Promise.resolve()
 // Each project's issue prefix, or null where the tracker gave none.
 const prefixes = new Map<string, string | null>()
 
@@ -160,7 +204,7 @@ async function runSql($: EngineInterface, sql: string): Promise<string> {
       timeoutMs: SQLITE_TIMEOUT_MS,
     })
   } catch (error) {
-    throw new store.LedgerDbError(`could not run sqlite3: ${String(error)}`)
+    throw new store.LedgerDbError(runFailure('sqlite3', error))
   }
   if (ran.exitCode !== 0) throw new store.LedgerDbError(ran.stderr.trim() || `sqlite3 exited ${ran.exitCode}`)
 
@@ -177,9 +221,9 @@ async function runCommand(
   argv: readonly string[],
   cwd: string,
   env: Readonly<Record<string, string>> | undefined,
-): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const ran = await $.process.run([...argv], { cwd, timeoutMs: BD_TIMEOUT_MS, ...(env === undefined ? {} : { env: { ...env } }) })
-  return { exitCode: ran.exitCode, stdout: ran.stdout, stderr: ran.stderr }
+): Promise<CommandResult> {
+  const ran = await $.process.run([...argv], { cwd, timeoutMs: TRACKER_TIMEOUT_MS, ...(env === undefined ? {} : { env: { ...env } }) })
+  return { exitCode: ran.exitCode, stdout: ran.stdout, stderr: ran.stderr, isStdoutTruncated: ran.isStdoutTruncated }
 }
 
 function commands($: EngineInterface): CommandRunner {
@@ -196,27 +240,53 @@ async function fail($: EngineInterface, where: string, error: unknown): Promise<
   await update($, errorAtom, () => `${where}: ${message}`)
 }
 
+/**
+ * An item as it may be shown or given to Claude. What was written of it may
+ * be from a version that kept what a terminal acts on, or from bd as it came.
+ */
+const plainItem = (item: Item): Item =>
+  item.kind === 'ticket'
+    ? { ...item, title: plainLine(item.title), status: plainLine(item.status) }
+    : { ...item, title: plainText(item.title) }
+
 /** The ledger as last read, from the state the pane draws from. */
 async function ledgerOf($: EngineInterface): Promise<Ledger> {
   return { items: await read($, itemsAtom), topics: await read($, topicsAtom), sessions: await read($, sessionsAtom) }
 }
 
 /**
+ * Puts what read number `turn` found in the state the pane draws from, or,
+ * when a later read has ended already, what that one found. It is written
+ * even then: a hook reads the state as of when it began, but for its own
+ * writes, so the caller would otherwise go on with an older ledger. A tier
+ * shown that no longer exists (cleared, merged, pruned) sends the pane home.
+ */
+async function applyRead($: EngineInterface, turn: number, found: Ledger): Promise<void> {
+  if (turn > newestRead.turn) newestRead = { turn, ledger: found }
+  const { ledger } = newestRead
+  await update($, itemsAtom, () => ledger.items.map(plainItem))
+  await update($, topicsAtom, () => ledger.topics)
+  await update($, sessionsAtom, () => ledger.sessions)
+  await update($, pathAtom, path => (path !== null && !isLive(ledger, path) ? null : path))
+}
+
+/**
  * Reads every project's items, topics and ledger sessions into the state
- * the pane draws from. A tier shown that no longer exists (cleared,
- * merged, pruned) sends the pane home. False when the database could not
- * be read, which leaves the state as last read: good enough to draw, with
- * the error beside it, but not to answer Claude from.
+ * the pane draws from, which on return is as new as this read or newer.
+ * False when the database could not be read, which leaves the state as last
+ * read: good enough to draw, with the error beside it, but not to answer
+ * Claude from.
  */
 async function reload($: EngineInterface): Promise<boolean> {
   if (dbPath === null) return false
+  readsBegun += 1
+  const turn = readsBegun
   try {
     const ledger = await store.load(runner($))
-    await update($, itemsAtom, () => ledger.items)
-    await update($, topicsAtom, () => ledger.topics)
-    await update($, sessionsAtom, () => ledger.sessions)
-    const path = await read($, pathAtom)
-    if (path !== null && !isLive(ledger, path)) await update($, pathAtom, () => null)
+    // After the one before, whether or not that one could be written.
+    const applied = applying.then(() => applyRead($, turn, ledger))
+    applying = applied.catch(() => undefined)
+    await applied
     return true
   } catch (error) {
     await fail($, 'reading the ledger', error)
@@ -248,7 +318,10 @@ async function ensureCurrent($: EngineInterface, isForced = false, topic: string
     const repo = await $.session.repo()
     const found = repo?.root ?? root
     await store.ensureProject(run, found, repo?.remote ?? null, at)
+    // What bd failed to say of the project left is no warning about this one.
+    if (found !== project) await update($, trackerFailureAtom, () => null)
     await update($, projectAtom, () => found)
+    linkedProject = found
     project = found
     linkedRoot = root
   }
@@ -268,6 +341,7 @@ async function ensureCurrent($: EngineInterface, isForced = false, topic: string
 async function start($: EngineInterface, retentionDays: number): Promise<void> {
   sessionId = ''
   linkedRoot = null
+  linkedProject = null
   await update($, currentAtom, () => null)
   await update($, projectAtom, () => null)
   const home = await $.env.get('HOME')
@@ -275,6 +349,7 @@ async function start($: EngineInterface, retentionDays: number): Promise<void> {
     await fail($, 'opening the ledger', 'HOME is not set, so there is nowhere to keep the database')
     return
   }
+  homeFolder = home
   const folder = `${home}/${DB_FOLDER}`
   try {
     const made = await $.process.run(['mkdir', '-p', folder], { timeoutMs: 5_000 })
@@ -289,7 +364,55 @@ async function start($: EngineInterface, retentionDays: number): Promise<void> {
     await fail($, 'opening the ledger', error)
     return
   }
+  await loadSettings($)
   await reload($)
+}
+
+/**
+ * Where the person's tracker settings are: the file the option names, else
+ * the one beside the database. A relative name starts from the home folder:
+ * from the working folder, a cloned repository could supply the file.
+ */
+function settingsPath(home: string): string {
+  if (trackersFile === '') return `${home}/${DB_FOLDER}/${TRACKERS_FILE}`
+  if (trackersFile.startsWith('/')) return trackersFile
+
+  return `${home}/${trackersFile.replace(/^~\//, '')}`
+}
+
+/**
+ * What the settings file holds. None at the default place is no settings,
+ * but one the person named and that is not there is a problem to show, as
+ * one that cannot be read is.
+ */
+async function readSettings($: EngineInterface): Promise<TrackerSettings> {
+  if (homeFolder === null) return NO_SETTINGS
+  const path = settingsPath(homeFolder)
+  try {
+    return parseTrackers(await $.fs.read(path))
+  } catch (error) {
+    // A missing file rejects as an unreadable one does, so it is asked for.
+    // One that may not even be looked for is there, as far as can be told.
+    const isThere = await $.fs.exists(path).catch(() => true)
+    if (isThere) return { ...NO_SETTINGS, problems: [`the file could not be read: ${plainReason(String(error))}`] }
+    return trackersFile === ''
+      ? NO_SETTINGS
+      : { ...NO_SETTINGS, problems: [`trackers_file names a file that is not there: ${plainLine(path)}`] }
+  }
+}
+
+/**
+ * Reads the person's tracker settings anew, so an edit needs no restart, and
+ * shows the pane which trackers are live and what is wrong with the rest.
+ */
+async function loadSettings($: EngineInterface): Promise<TrackerSettings> {
+  const settings = await readSettings($)
+  const live = liveTrackersOf(settings)
+  liveTrackers = new Set(live.map(tracker => tracker.name))
+  await update($, liveTrackersAtom, () => live)
+  await update($, settingsProblemsAtom, () => settings.problems)
+
+  return settings
 }
 
 /** The project's issue prefix, asked of the tracker once per project. */
@@ -302,21 +425,36 @@ async function prefixOf($: EngineInterface, project: string): Promise<string | n
 }
 
 /**
- * What the tracker says now of `ids`, or null when it did not answer. Its
- * failure is shown in the pane, since every bead status the ledger shows
- * may then be stale, and the next answer clears it.
+ * What the tracker says now of `ids`, or why it did not answer. Its failure
+ * is also shown in the pane, since every bead status the ledger shows may
+ * then be stale, and the next answer clears it; but not for a project the
+ * session has left meanwhile, which is not the one the pane warns about.
  */
-async function statesOf($: EngineInterface, project: string, ids: readonly string[]): Promise<IssueState[] | null> {
+async function statesOf(
+  $: EngineInterface,
+  project: string,
+  ids: readonly string[],
+): Promise<{ states: IssueState[] } | { failure: string }> {
   const answer = await TRACKER.states(commands($), project, ids)
-  if ('failure' in answer) {
-    $.ui.log(`ledger-pane: refreshing beads: ${answer.failure}`, { to: 'debug' })
-    await update($, trackerFailureAtom, () => answer.failure)
-    return null
-  }
-  await update($, trackerFailureAtom, () => null)
+  const failure = 'failure' in answer ? plainReason(answer.failure) : null
+  if (failure !== null) $.ui.log(`ledger-pane: refreshing beads: ${failure}`, { to: 'debug' })
+  if (linkedProject === project) await update($, trackerFailureAtom, () => failure)
+  if ('failure' in answer) return { failure: failure ?? '' }
 
-  return answer.states
+  return { states: answer.states.map(bead => ({ ...bead, title: plainLine(bead.title), status: plainLine(bead.status) })) }
 }
+
+/**
+ * What the ledger writes of the beads `asked` about, given the ones the
+ * tracker `found`: its word for each, and `gone` for each it did not find.
+ */
+const ticketStates = (asked: readonly string[], found: readonly IssueState[]): TicketState[] =>
+  asked.map(id => {
+    const bead = found.find(one => one.id === id)
+    return bead === undefined
+      ? { id, title: null, status: 'gone', isOpen: false }
+      : { ...bead, isOpen: TRACKER.isOpen(bead.status) }
+  })
 
 /**
  * Asks the tracker about every tracked bead of the project and writes what
@@ -326,17 +464,162 @@ async function statesOf($: EngineInterface, project: string, ids: readonly strin
 async function refreshTracked($: EngineInterface, project: string): Promise<string | null> {
   try {
     const run = runner($)
-    const ids = await store.trackedBeads(run, project)
+    const ids = await store.trackedTickets(run, project, TRACKER.name)
     if (ids.length === 0) return null
-    const shown = await statesOf($, project, ids)
-    if (shown === null) return (await read($, trackerFailureAtom)) ?? 'bd did not answer'
-    const missing = ids.filter(id => !shown.some(bead => bead.id === id))
-    await store.refreshBeads(run, project, shown, missing, now())
+    const answer = await statesOf($, project, ids)
+    if ('failure' in answer) return answer.failure
+    await store.refreshTickets(run, project, TRACKER.name, ticketStates(ids, answer.states), now())
     return null
   } catch (error) {
     await fail($, 'refreshing beads', error)
     return error instanceof Error ? error.message : String(error)
   }
+}
+
+/**
+ * Runs one command the person configured, filled in for a ticket, or says
+ * why it was not run. `isUnanswered` marks a command that could not start or
+ * outlasted its limit, which the tracker's next ticket would meet too.
+ */
+async function askTracker(
+  $: EngineInterface,
+  argv: readonly string[],
+  ticket: TicketItem,
+  links: readonly string[],
+): Promise<{ ran: CommandResult } | { failure: string; isUnanswered: boolean }> {
+  const filled = commandFor(argv, ticket, links)
+  if ('failure' in filled) return { failure: filled.failure, isUnanswered: false }
+  if (homeFolder === null) return { failure: 'there is no home folder to run it in', isUnanswered: true }
+  try {
+    return { ran: await commands($)(filled.argv, homeFolder) }
+  } catch (error) {
+    return { failure: plainReason(runFailure(filled.argv[0] ?? 'the command', error)), isUnanswered: true }
+  }
+}
+
+/**
+ * Asks a tracker about one ticket and writes what it says; a failure is
+ * written as a check alone and its reason logged, which the row shows by the
+ * day beside its status. Returns whether to go on to the tracker's next one.
+ */
+async function checkTicket($: EngineInterface, ticket: TicketItem, configured: TrackerCommands): Promise<boolean> {
+  if (configured.status === null) return false
+  const asked = await askTracker($, configured.status.run, ticket, configured.links)
+  const answer = 'ran' in asked ? readStatus(asked.ran, configured.status, ticket.id) : asked
+  try {
+    if ('failure' in answer) {
+      $.ui.log(`ledger-pane: checking ${itemName(ticket)}: ${answer.failure}`, { to: 'debug' })
+      await store.markChecked(runner($), [ticket], now())
+    } else {
+      await store.refreshTickets(runner($), ticket.project, ticket.tracker, [answer], now())
+    }
+  } catch (error) {
+    await fail($, 'refreshing tickets', error)
+    return false
+  }
+  await reload($)
+
+  return !('isUnanswered' in asked && asked.isUnanswered)
+}
+
+/**
+ * Notes tickets as checked though their tracker was not asked about them,
+ * having just failed to answer for another. Left as they were, they would
+ * have the next refresh wait on it over again.
+ */
+async function passOver($: EngineInterface, tickets: TicketItem[]): Promise<void> {
+  if (tickets.length === 0) return
+  try {
+    await store.markChecked(runner($), tickets, now())
+  } catch (error) {
+    await fail($, 'refreshing tickets', error)
+  }
+  await reload($)
+}
+
+/**
+ * Asks the trackers the person configured about the project's tickets, a few
+ * at a time. One whose command does not answer is asked nothing more, so it
+ * costs a refresh one limit and not one per ticket.
+ */
+async function refreshConfigured($: EngineInterface, project: string): Promise<void> {
+  try {
+    const settings = await loadSettings($)
+    let waiting = ticketsToCheck(await read($, itemsAtom), project, settings, now())
+    const work = async (): Promise<void> => {
+      for (let ticket = waiting.shift(); ticket !== undefined; ticket = waiting.shift()) {
+        const { tracker } = ticket
+        const configured = settings.trackers.get(tracker)
+        if (configured === undefined || (await checkTicket($, ticket, configured))) continue
+        const left = waiting.filter(one => one.tracker === tracker)
+        waiting = waiting.filter(one => one.tracker !== tracker)
+        await passOver($, left)
+      }
+    }
+    await Promise.all(Array.from({ length: CHECKS_AT_ONCE }, work))
+  } catch (error) {
+    await fail($, 'refreshing tickets', error)
+  }
+}
+
+/**
+ * Runs a refresh of `project`, or waits for the one of its kind under way
+ * there, so no command runs twice over.
+ */
+async function oncePerProject<T>(underway: Map<string, Promise<T>>, project: string, refresh: () => Promise<T>): Promise<T> {
+  for (let other = underway.get(project); other !== undefined; other = underway.get(project)) {
+    try {
+      return await other
+    } catch {
+      // The call that began it was cut short, which says nothing of this one.
+    }
+  }
+  // Taken off before it settles, so one that waited never finds it here again.
+  const begun = refresh().finally(() => underway.delete(project))
+  underway.set(project, begun)
+
+  return begun
+}
+
+/**
+ * Refreshes the project's beads and reads the ledger again. Returns why
+ * their statuses may be stale, as {@link refreshTracked} does.
+ */
+function refreshBeads($: EngineInterface, project: string): Promise<string | null> {
+  return oncePerProject(beadRefreshes, project, async () => {
+    const staleBecause = await refreshTracked($, project)
+    await reload($)
+    return staleBecause
+  })
+}
+
+/**
+ * Refreshes the project's tickets, from bd and the configured trackers at
+ * once, and reads the ledger again as answers arrive. Returns what
+ * {@link refreshBeads} does. A tracker's failure or the database's never
+ * rejects it; only the plugin being unloaded meanwhile does, when there is no
+ * state left to write to.
+ */
+async function refreshAll($: EngineInterface, project: string): Promise<string | null> {
+  const [staleBecause] = await Promise.all([
+    refreshBeads($, project),
+    oncePerProject(configuredRefreshes, project, () => refreshConfigured($, project)),
+  ])
+
+  return staleBecause
+}
+
+/** A bead as the tracker itself just reported it, ready to track. */
+const checkedBead = (bead: IssueState): Omit<store.NewTicket, 'url' | 'source'> => ({
+  ...bead,
+  tracker: TRACKER.name,
+  isOpen: TRACKER.isOpen(bead.status),
+  isChecked: true,
+})
+
+/** Tracks a bead in the ledger session `where`, as the tracker itself just reported it. */
+async function trackBead(run: Runner, where: SessionKey, bead: IssueState): Promise<void> {
+  await store.trackTicket(run, where, { ...checkedBead(bead), url: null, source: 'shell' }, 'tracker', sessionId, now())
 }
 
 /**
@@ -352,23 +635,18 @@ async function captureShell($: EngineInterface, isCreating: boolean, stdout: str
   const run = runner($)
   const prefix = await prefixOf($, project)
   const created = isCreating ? TRACKER.createdIds(stdout, prefix) : []
-  const tracked = await store.trackedBeads(run, project)
+  const tracked = await store.trackedTickets(run, project, TRACKER.name)
   const mentioned = prefix === null ? [] : TRACKER.mentionedIds(stdout, prefix).filter(id => tracked.includes(id))
   const asked = [...new Set([...created, ...mentioned])]
   if (asked.length === 0) return
-  const shown = await statesOf($, project, asked)
-  if (shown === null) return
+  const answer = await statesOf($, project, asked)
+  if ('failure' in answer) return
+  const shown = answer.states
   for (const id of created) {
     const bead = shown.find(one => one.id === id)
-    if (bead !== undefined) await store.trackBead(run, current, bead, sessionId, now())
+    if (bead !== undefined) await trackBead(run, current, bead)
   }
-  await store.refreshBeads(
-    run,
-    project,
-    shown.filter(bead => mentioned.includes(bead.id)),
-    mentioned.filter(id => !shown.some(bead => bead.id === id)),
-    now(),
-  )
+  await store.refreshTickets(run, project, TRACKER.name, ticketStates(mentioned, shown), now())
   await reload($)
 }
 
@@ -487,7 +765,7 @@ async function serveTool(
       case 'edit': {
         const project = await projectOf($, request.project, current.project)
         if ('refusal' in project) return { deny: project.refusal }
-        const key = { project: project.root, id: request.id }
+        const key = { project: project.root, tracker: '', id: request.id }
         const outcome = await store.editDecision(run, key, { title: request.title, options: request.options }, sessionId, now())
         await reload($)
         const where = project.root === current.project ? 'this project' : projectName(project.root)
@@ -511,7 +789,7 @@ async function serveTool(
         const action = request.action === 'resolve' ? 'resolved' : 'dropped'
         const project = await projectOf($, request.project, current.project)
         if ('refusal' in project) return { deny: project.refusal }
-        const key = { project: project.root, id: request.id }
+        const key = { project: project.root, tracker: '', id: request.id }
         const changed = await store.changeDecision(run, key, change, 'agent', action, sessionId, now())
         await reload($)
         const where = project.root === current.project ? 'this project' : projectName(project.root)
@@ -526,12 +804,108 @@ async function serveTool(
   }
 }
 
+/** Whether the ledger, as it stands in the database, tracks the ticket; throws when it cannot be read. */
+async function isTracked($: EngineInterface, key: ItemKey): Promise<boolean> {
+  if (!(await reload($))) throw new store.LedgerDbError((await read($, errorAtom)) ?? 'the database did not answer')
+
+  return (await read($, itemsAtom)).some(item => isSameItem(item, key))
+}
+
+/**
+ * Records a bead Claude names, such as one another session created: its
+ * title and status are what the tracker says, whatever Claude gave, and
+ * only the link is kept from the call. One the tracker does not find, or
+ * does not answer for, is refused.
+ */
+async function recordBead(
+  $: EngineInterface,
+  current: SessionKey,
+  request: TicketRequest,
+): Promise<{ result: string } | { deny: string }> {
+  const run = runner($)
+  const key = { project: current.project, tracker: request.tracker, id: request.id }
+  const answer = await statesOf($, current.project, [request.id])
+  if ('failure' in answer) return { deny: `${TRACKER.name} did not answer: ${answer.failure}.` }
+  const found = answer.states
+  const bead = found.find(one => one.id === request.id)
+  if (bead === undefined) return { deny: `${TRACKER.name} has no bead ${request.id}.` }
+  const ticket = { ...checkedBead(bead), url: request.url, source: 'tool' } as const
+  // Another session may have tracked it since the look: then it is updated, as one already there is.
+  if (!(await isTracked($, key)) && (await store.trackTicket(run, current, ticket, 'agent', sessionId, now()))) {
+    return { result: `Tracking ${itemName(key)}.` }
+  }
+  await store.refreshTickets(run, current.project, TRACKER.name, ticketStates([request.id], found), now())
+  if (request.url !== null) await store.updateTicket(run, key, { url: request.url }, 'agent', sessionId, now())
+
+  return { result: `Updated ${itemName(key)}.` }
+}
+
+/**
+ * Records a ticket of a tracker other than bd, on Claude's word:
+ * the fields given change one already tracked, and one that is not is
+ * tracked in this session's ledger session.
+ */
+async function recordReported(
+  $: EngineInterface,
+  current: SessionKey,
+  request: TicketRequest,
+): Promise<{ result: string } | { deny: string }> {
+  const run = runner($)
+  const { tracker, id, title, url, status, isOpen } = request
+  const key = { project: current.project, tracker, id }
+  const change: store.TicketChange = {
+    ...(title === null ? {} : { title }),
+    ...(url === null ? {} : { url }),
+    ...(status === null ? {} : { status }),
+    ...(isOpen === null ? {} : { isOpen }),
+  }
+  if (Object.keys(change).length === 0) {
+    if (await isTracked($, key)) return { deny: 'Nothing to update: give a title, url, status or is_open.' }
+  } else if (await store.updateTicket(run, key, change, 'agent', sessionId, now())) {
+    return { result: `Updated ${itemName(key)}.` }
+  }
+  if (title === null) return { deny: `title is needed: ${itemName(key)} is not tracked yet.` }
+  const ticket = { tracker, id, title, status: status ?? '', isOpen: isOpen ?? true, isChecked: false, url, source: 'tool' } as const
+  if (await store.trackTicket(run, current, ticket, 'agent', sessionId, now())) return { result: `Tracking ${itemName(key)}.` }
+  // Another session tracked it since the update found nothing: what was given changes that one.
+  if (await store.updateTicket(run, key, change, 'agent', sessionId, now())) return { result: `Updated ${itemName(key)}.` }
+  throw new store.LedgerDbError(`${itemName(key)} was not written`)
+}
+
+/** Serves one call of the `record_ticket` tool: its answer, or a refusal. */
+async function serveTicket(
+  $: EngineInterface,
+  input: Readonly<Record<string, unknown>>,
+): Promise<{ result: string } | { deny: string }> {
+  let current: SessionKey | null = null
+  try {
+    current = await ensureCurrent($)
+  } catch (error) {
+    await fail($, 'linking the session', error)
+  }
+  if (current === null) {
+    return { deny: `The ledger is unavailable: ${(await read($, errorAtom)) ?? 'it has not started'}.` }
+  }
+  const request = ticketRequest(input)
+  if ('refusal' in request) return { deny: request.refusal }
+  try {
+    const answer = isBead(request) ? await recordBead($, current, request) : await recordReported($, current, request)
+    if ('result' in answer) await reload($)
+    return answer
+  } catch (error) {
+    await fail($, 'recording a ticket', error)
+    return { deny: `The ledger could not record that: ${error instanceof Error ? error.message : String(error)}` }
+  }
+}
+
 /**
  * Serves one call of the `query_ledger` tool: its answer, or a refusal.
  * It is answered from the ledger as it stands, so a refusal never waits
- * for `bd`. A list that may hold beads is then answered again once they are
- * refreshed, since `bd` may have changed them outside this session; when
- * that fails the answer comes from the cache and says so.
+ * for a tracker. A list that may hold tickets is then answered again once
+ * they are refreshed, since they change outside this session; when that
+ * fails the answer comes from the cache and says so, for beads in a line of
+ * its own and for others by the day beside the status. A list of beads
+ * alone waits for bd alone.
  */
 async function serveQuery(
   $: EngineInterface,
@@ -551,11 +925,11 @@ async function serveQuery(
   const unread = async () => ({ deny: `The ledger could not be read: ${(await read($, errorAtom)) ?? 'the database did not answer'}.` })
   if (!(await reload($))) return unread()
   const ledger = await ledgerOf($)
-  let answer = 'id' in query ? decisionAnswer(ledger, current, query.id) : queryAnswer(ledger, current, query, null)
+  let answer = 'id' in query ? lookupAnswer(ledger, current, query.id, liveTrackers) : queryAnswer(ledger, current, query, null, liveTrackers)
   if (!('id' in query) && query.kind !== 'decision' && !('refusal' in answer)) {
-    const staleBecause = await refreshTracked($, current.project)
+    const staleBecause = await (query.kind === 'bead' ? refreshBeads($, current.project) : refreshAll($, current.project))
     if (!(await reload($))) return unread()
-    answer = queryAnswer(await ledgerOf($), current, query, staleBecause)
+    answer = queryAnswer(await ledgerOf($), current, query, staleBecause, liveTrackers)
   }
 
   return 'refusal' in answer ? { deny: answer.refusal } : { result: answer.text }
@@ -574,7 +948,7 @@ async function promptContext($: EngineInterface, prompt: string): Promise<string
   const run = runner($)
   const context: string[] = []
   const notes = noteText(await store.takeNotes(run, sessionId))
-  if (notes !== null) context.push(notes)
+  if (notes !== null) context.push(plainText(notes))
   const own = async () => (await read($, sessionsAtom)).find(one => one.project === current.project && one.id === current.session)
   // A session linked since the last read (after a `/clear`) is read in first.
   const session = (await own()) ?? (await reload($), await own())
@@ -602,6 +976,20 @@ async function recordDraftedReply($: EngineInterface, prompt: string, origin: Pr
   if (reply === null) return
   await store.logAnswer(runner($), reply.key, { kind: 'reply', text: reply.text }, sessionId, now())
   await reload($)
+}
+
+/** A ticket's expanded text. A failure's reason comes first, in the line the pane colors, then what the ledger holds. */
+const ticketText = (item: TicketItem, detail: Detail): string => {
+  switch (detail.shows) {
+    case 'ledger':
+      return ticketDetail(item)
+    case 'asking':
+      return `Asking ${item.tracker}…`
+    case 'answer':
+      return detail.text
+    case 'failure':
+      return isBead(item) ? `${detail.reason}\nCached: ${item.title} [${item.status}]` : `${detail.reason}\n${ticketDetail(item)}`
+  }
 }
 
 /** The tier the pane shows: the one navigated to, else the session's home. */
@@ -666,37 +1054,62 @@ async function press($: EngineInterface, key: RowKey): Promise<void> {
   }
   const path = pathOf(key)
   if (path !== null) await navigate($, path)
-  else if (key.row === 'item') await toggleDetail($, { project: key.project, id: key.id })
+  else if (key.row === 'item') await toggleDetail($, { project: key.project, tracker: key.tracker, id: key.id })
+}
+
+/**
+ * What a ticket's content command prints, asked for with the settings as
+ * they are now; null when its tracker has none. `onAsking` is called before
+ * the command is run.
+ */
+async function configuredContent(
+  $: EngineInterface,
+  ticket: TicketItem,
+  onAsking: () => Promise<void>,
+): Promise<Content | { failure: string } | null> {
+  const configured = (await loadSettings($)).trackers.get(ticket.tracker)
+  if (configured === undefined || configured.content === null) return null
+  await onAsking()
+  const asked = await askTracker($, configured.content, ticket, configured.links)
+
+  return 'ran' in asked ? readContent(asked.ran) : asked
+}
+
+/** What bd shows of a bead, or why it does not, as plain text. */
+async function beadContent($: EngineInterface, bead: TicketItem): Promise<Content | { failure: string }> {
+  const fetched = await TRACKER.detail(commands($), bead.project, bead.id)
+
+  return 'text' in fetched ? plainContent(fetched.text, fetched.isCut === true) : { failure: plainReason(fetched.failure) }
 }
 
 /**
  * Expands an item's detail beneath its row, or collapses it when it is
- * expanded. A bead's text is asked of the tracker on each expand and kept
- * only while expanded; a decision's is drawn from the ledger.
+ * expanded. A ticket's text is asked of its tracker on each expand, where
+ * there is a command to ask with, and kept only while expanded; any other
+ * detail is drawn from the ledger. The ticket itself is not changed.
  */
 async function toggleDetail($: EngineInterface, key: ItemKey): Promise<void> {
   const shown = await read($, detailAtom)
-  if (shown !== null && shown.key.project === key.project && shown.key.id === key.id) {
+  if (shown !== null && isSameItem(shown.key, key)) {
     await update($, detailAtom, () => null)
     return
   }
-  const item = (await read($, itemsAtom)).find(one => one.project === key.project && one.id === key.id)
+  const item = (await read($, itemsAtom)).find(one => isSameItem(one, key))
   if (item === undefined) return
-  await update($, detailAtom, () => ({ key, text: null, isFailed: false }))
-  if (item.kind !== 'bead') return
-  const fetched = await TRACKER.detail(commands($), item.project, item.id)
-  await update($, detailAtom, open =>
-    open === null || open.key.project !== key.project || open.key.id !== key.id
-      ? open
-      : 'text' in fetched
-        ? { key, text: fetched.text, isFailed: false }
-        : { key, text: fetched.failure, isFailed: true },
-  )
+  // An answer may come after the item was collapsed, or another expanded.
+  const show = async (detail: Detail): Promise<void> => {
+    await update($, detailAtom, open => (open === null || !isSameItem(open.key, key) ? open : detail))
+  }
+  await update($, detailAtom, (): Detail => ({ key, shows: isBead(item) ? 'asking' : 'ledger' }))
+  if (item.kind !== 'ticket') return
+  const fetched = isBead(item) ? await beadContent($, item) : await configuredContent($, item, () => show({ key, shows: 'asking' }))
+  if (fetched === null) return
+  await show('text' in fetched ? { key, shows: 'answer', ...fetched } : { key, shows: 'failure', reason: fetched.failure })
 }
 
 /** An open decision of the ledger as it stands, or undefined when it is gone or settled. */
 async function openDecision($: EngineInterface, key: ItemKey): Promise<DecisionItem | undefined> {
-  const item = (await read($, itemsAtom)).find(one => one.project === key.project && one.id === key.id)
+  const item = (await read($, itemsAtom)).find(one => isSameItem(one, key))
   return item?.kind === 'decision' && item.status === 'open' ? item : undefined
 }
 
@@ -769,7 +1182,7 @@ async function goUp($: EngineInterface): Promise<void> {
 async function selectedItem($: EngineInterface): Promise<Item | undefined> {
   const selected = await read($, selectedAtom)
   if (selected?.row !== 'item') return undefined
-  return (await read($, itemsAtom)).find(item => item.project === selected.project && item.id === selected.id)
+  return (await read($, itemsAtom)).find(item => isSameItem(item, selected))
 }
 
 /** Changes the selected decision's standing on the person's behalf, to be told to Claude. */
@@ -787,6 +1200,26 @@ async function changeSelected(
   await reload($)
 }
 
+/**
+ * Whether the person may say a ticket's standing: that a settled one is open
+ * again, always, since no tracker but bd is asked about a settled ticket; and
+ * that an open one is done, only where none of the `live` trackers can be
+ * asked about it, whose word would otherwise undo theirs. Never of a bead.
+ */
+const isSettledByHand = (item: Item, live: readonly LiveTracker[]): item is TicketItem =>
+  item.kind === 'ticket' && !isBead(item) && (!isOutstanding(item) || !isCheckable(item, live.find(one => one.name === item.tracker)))
+
+/** r and o on such a ticket: marks it done, or not done, which is told to Claude. */
+async function markTicket($: EngineInterface, item: TicketItem, isOpen: boolean): Promise<void> {
+  const key = { project: item.project, tracker: item.tracker, id: item.id }
+  try {
+    await store.updateTicket(runner($), key, { isOpen }, 'person', sessionId, now())
+  } catch (error) {
+    await fail($, 'marking a ticket', error)
+  }
+  await reload($)
+}
+
 /** r: asks for the selected open decision's resolution. */
 async function askResolution($: EngineInterface): Promise<void> {
   const item = await selectedItem($)
@@ -795,17 +1228,17 @@ async function askResolution($: EngineInterface): Promise<void> {
     return
   }
   await closePrompts($)
-  await update($, resolvingAtom, () => ({ project: item.project, id: item.id }))
+  await update($, resolvingAtom, () => ({ project: item.project, tracker: item.tracker, id: item.id }))
 }
 
 async function submitResolution($: EngineInterface, key: ItemKey, text: string): Promise<void> {
   await update($, resolvingAtom, () => null)
-  const item = (await read($, itemsAtom)).find(one => one.project === key.project && one.id === key.id)
+  const item = (await read($, itemsAtom)).find(one => isSameItem(one, key))
   if (item?.kind !== 'decision') return
   await changeSelected($, item, { status: 'resolved', resolution: text.trim() === '' ? null : text.trim() }, 'resolved')
 }
 
-/** d: drops the selected open decision, or stops tracking the selected bead. */
+/** d: drops the selected open decision, or stops tracking the selected ticket. */
 async function dropSelected($: EngineInterface): Promise<void> {
   const item = await selectedItem($)
   if (item === undefined) return
@@ -820,7 +1253,7 @@ async function dropSelected($: EngineInterface): Promise<void> {
   try {
     await store.untrack(runner($), item, item.title, sessionId, now())
   } catch (error) {
-    await fail($, 'untracking a bead', error)
+    await fail($, 'untracking a ticket', error)
   }
   await update($, selectedAtom, () => null)
   await reload($)
@@ -848,7 +1281,7 @@ async function askPromotion($: EngineInterface): Promise<void> {
     return
   }
   await closePrompts($)
-  await update($, promotingAtom, () => ({ project: item.project, id: item.id }))
+  await update($, promotingAtom, () => ({ project: item.project, tracker: item.tracker, id: item.id }))
 }
 
 /**
@@ -857,18 +1290,18 @@ async function askPromotion($: EngineInterface): Promise<void> {
  */
 async function promote($: EngineInterface, key: ItemKey): Promise<void> {
   await update($, promotingAtom, () => null)
-  const item = (await read($, itemsAtom)).find(one => one.project === key.project && one.id === key.id)
+  const item = (await read($, itemsAtom)).find(one => isSameItem(one, key))
   if (item?.kind !== 'decision') return
   const created = await TRACKER.createDecision(commands($), item.project, item.title, promotionDescription(item))
   if ('failure' in created) {
-    $.ui.toast(created.failure)
+    $.ui.toast(plainText(created.failure))
     return
   }
   const { id } = created
   try {
     const run = runner($)
     const where = { project: item.project, session: item.ledgerSession }
-    await store.trackBead(run, where, { id, title: item.title, status: 'open' }, sessionId, now())
+    await trackBead(run, where, { id, title: item.title, status: 'open' })
     await store.changeDecision(run, item, { status: item.status, resolution: item.resolution, promotedTo: id }, 'person', 'promoted', sessionId, now())
     $.ui.toast(`Promoted ${item.id} to ${id}.`)
   } catch (error) {
@@ -1004,7 +1437,7 @@ async function holdItem($: EngineInterface): Promise<void> {
   const selected = await read($, selectedAtom)
   if (selected?.row !== 'item') return
   await closePrompts($)
-  await update($, movingAtom, () => ({ project: selected.project, id: selected.id }))
+  await update($, movingAtom, () => ({ project: selected.project, tracker: selected.tracker, id: selected.id }))
 }
 
 /**
@@ -1018,7 +1451,7 @@ async function moveHeld($: EngineInterface, held: ItemKey, target: MoveTarget): 
     if (target.into === 'session') {
       await store.moveItem(run, held, { project: held.project, session: target.session }, sessionId, now())
     } else {
-      const item = (await read($, itemsAtom)).find(one => one.project === held.project && one.id === held.id)
+      const item = (await read($, itemsAtom)).find(one => isSameItem(one, held))
       if (item !== undefined) {
         const at = now()
         await store.moveItemToNewSession(run, held, target.topic, namedAfter(at, item.title), sessionId, at)
@@ -1102,7 +1535,7 @@ async function askClear($: EngineInterface): Promise<void> {
       return
     }
     await closePrompts($)
-    await update($, clearingItemAtom, () => ({ project: item.project, id: item.id }))
+    await update($, clearingItemAtom, () => ({ project: item.project, tracker: item.tracker, id: item.id }))
     return
   }
   let target: ClearTarget | null = null
@@ -1117,7 +1550,7 @@ async function askClear($: EngineInterface): Promise<void> {
   await update($, clearingAtom, () => target)
 }
 
-/** y: clears the settled item asked about from the ledger; its bead, if any, is untouched. */
+/** y: clears the settled item asked about from the ledger; a ticket stays as it is in its tracker. */
 async function clearOneItem($: EngineInterface, key: ItemKey): Promise<void> {
   await update($, clearingItemAtom, () => null)
   try {
@@ -1197,9 +1630,12 @@ async function togglePane($: EngineInterface): Promise<string> {
   } catch (error) {
     await fail($, 'linking the session', error)
   }
-  if (current !== null) await refreshTracked($, current.project)
   await reload($)
   await $.ui.open({ id: PANE, title: 'Ledger', focus: true, ...background() })
+  // Left to run: trackers take seconds, and the open pane shows each answer
+  // as it arrives. It rejects only once the plugin is unloaded, with nowhere
+  // left to say so.
+  if (current !== null) void refreshAll($, current.project).catch(() => undefined)
 
   return 'Ledger opened.'
 }
@@ -1207,10 +1643,11 @@ async function togglePane($: EngineInterface): Promise<string> {
 export const register: Register = (on, options) => {
   const retentionDays = typeof options.retention_days === 'number' && options.retention_days > 0 ? options.retention_days : 30
   isTransparent = options.background === 'transparent'
+  trackersFile = typeof options.trackers_file === 'string' ? options.trackers_file.trim() : ''
 
   on('session.start', async ($, e, next) => {
     isInteractive = e.isInteractive
-    await $.command.register({ name: 'ledger', description: 'Show or hide the ledger of decisions and beads, by project, topic and session' })
+    await $.command.register({ name: 'ledger', description: 'Show or hide the ledger of decisions and tickets, by project, topic and session' })
     await $.command.register({ name: 'ledger-background', description: 'Switch the ledger pane between an opaque and a transparent background for this session' })
     await $.tool.register({
       name: TOOL,
@@ -1222,12 +1659,21 @@ export const register: Register = (on, options) => {
       isDeferred: false,
     })
     await $.tool.register({
+      name: TICKET_TOOL,
+      description:
+        "Records a ticket (issue, work item) in the person's ledger pane, or updates one already there: any tracker, " +
+        'such as github, gitlab, jira or azure. Include the repository in a GitHub or GitLab id (owner/repo#12), ' +
+        'and the url when there is one. Beads created with bd in the shell are recorded on their own.',
+      inputSchema: TICKET_SCHEMA,
+      isDeferred: false,
+    })
+    await $.tool.register({
       name: QUERY_TOOL,
       description:
-        "Lists what the person's decision ledger holds: the beads and decisions captured in this session's topic, " +
-        'another topic, this session or the whole project, by status, as IDs and titles. Give a decision\'s id ' +
-        'alone to read it in full; open a bead with bd show. Read-only. Beads it did not capture, and ' +
-        'closed items since pruned or cleared, are not listed; bd has every bead.',
+        "Lists what the person's ledger holds: the tickets, beads among them, and decisions recorded in this session's topic, " +
+        'another topic, this session or the whole project, by status, as IDs and titles. Give a decision\'s or ' +
+        'ticket\'s id alone to read all the ledger holds of it; open a bead with bd show. Read-only. Tickets never ' +
+        'recorded, and closed items since pruned or cleared, are not listed; each tracker has every one of its own.',
       inputSchema: QUERY_SCHEMA,
       isDeferred: false,
     })
@@ -1313,6 +1759,8 @@ export const register: Register = (on, options) => {
   // The matcher takes built-in names or a pattern; a registered tool is matched by pattern.
   on('tool.call', { tool: TOOL_PATTERN }, async ($, e) => serveTool($, e as unknown as Readonly<Record<string, unknown>>))
 
+  on('tool.call', { tool: TICKET_TOOL_PATTERN }, async ($, e) => serveTicket($, e as unknown as Readonly<Record<string, unknown>>))
+
   on('tool.call', { tool: QUERY_TOOL_PATTERN }, async ($, e) => serveQuery($, e as unknown as Readonly<Record<string, unknown>>))
 
   on('ui.focus', { requestId: PANE }, async ($, e, next) => {
@@ -1332,6 +1780,9 @@ export const register: Register = (on, options) => {
     const current = await read($, currentAtom)
     const error = await read($, errorAtom)
     const trackerFailure = await read($, trackerFailureAtom)
+    const settingsProblems = await read($, settingsProblemsAtom)
+    const live = await read($, liveTrackersAtom)
+    const liveNames = new Set(live.map(tracker => tracker.name))
     const selected = await read($, selectedAtom)
     const isShowingSettled = await read($, settledAtom)
     const isFlat = await read($, flatAtom)
@@ -1351,7 +1802,7 @@ export const register: Register = (on, options) => {
     const canFlatten = path.tier === 'all' || path.tier === 'project'
     const lines = tierView(ledger, path, { current, isShowingSettled, isFlat: isFlat && canFlatten })
     const indent = path.tier === 'session' ? '' : '  '
-    const chosenItem = selected?.row === 'item' ? ledger.items.find(item => item.project === selected.project && item.id === selected.id) : undefined
+    const chosenItem = selected?.row === 'item' ? ledger.items.find(item => isSameItem(item, selected)) : undefined
     const mark = (key: RowKey): string => (isSameRow(selected, key) ? '▸' : ' ')
 
     const shownItems =
@@ -1391,8 +1842,8 @@ export const register: Register = (on, options) => {
           )}
         </Box>
         <Text dimColor>
-          {counts.decisions} open decision{counts.decisions === 1 ? '' : 's'} · {counts.beads} bead
-          {counts.beads === 1 ? '' : 's'}
+          {counts.decisions} open decision{counts.decisions === 1 ? '' : 's'} · {counts.tickets} ticket
+          {counts.tickets === 1 ? '' : 's'}
         </Text>
         {opening !== null && (
           <Button
@@ -1404,7 +1855,7 @@ export const register: Register = (on, options) => {
         )}
         {opening !== null &&
           isPromptOpen &&
-          wrapDetail(opening, width - 2).map((part, at) => (
+          detailLines(opening, width - 2, false).map((part, at) => (
             <Text key={`p${at}`} dimColor>
               {'  '}
               {part}
@@ -1419,7 +1870,7 @@ export const register: Register = (on, options) => {
       key === null ? undefined : ledger.sessions.find(session => session.project === key.project && session.id === key.session)
     const filed = sessionOf(topicTarget(selected, path))
     const pickedTopic = sessionOf(picking)?.topic ?? null
-    const heldItem = moving === null ? undefined : ledger.items.find(item => item.project === moving.project && item.id === moving.id)
+    const heldItem = moving === null ? undefined : ledger.items.find(item => isSameItem(item, moving))
     const target = moving === null || heldItem === undefined ? null : moveTarget(ledger, moving, selected, path)
     const chosenTopic = topicRow ? ledger.topics.find(topic => topic.project === selected.project && topic.id === selected.topic) : undefined
     const isSettledChosen = chosenItem !== undefined && !isOutstanding(chosenItem)
@@ -1430,10 +1881,17 @@ export const register: Register = (on, options) => {
       ...(chosenItem?.kind === 'decision' && chosenItem.status === 'open'
         ? [{ hotkey: 'r', label: 'resolve', about: 'settles this decision with the answer you type, or none', onPress: () => askResolution($) }]
         : []),
+      ...(chosenItem !== undefined && isSettledByHand(chosenItem, live)
+        ? [
+            isOutstanding(chosenItem)
+              ? { hotkey: 'r', label: 'done', about: 'marks this ticket done in the ledger; tickets in their trackers are untouched', onPress: () => markTicket($, chosenItem, false) }
+              : { hotkey: 'o', label: 'reopen', about: 'makes this ticket open again in the ledger; tickets in their trackers are untouched', onPress: () => markTicket($, chosenItem, true) },
+          ]
+        : []),
       ...(chosenItem !== undefined && isOutstanding(chosenItem)
         ? [
-            chosenItem.kind === 'bead'
-              ? { hotkey: 'd', label: 'untrack', about: 'stops listing this bead in the ledger; the bead in bd is untouched', onPress: () => dropSelected($) }
+            chosenItem.kind === 'ticket'
+              ? { hotkey: 'd', label: 'untrack', about: 'stops listing this ticket in the ledger; tickets in their trackers are untouched', onPress: () => dropSelected($) }
               : { hotkey: 'd', label: 'drop', about: 'settles this decision as no longer needing an answer; o reopens it', onPress: () => dropSelected($) },
           ]
         : []),
@@ -1486,9 +1944,9 @@ export const register: Register = (on, options) => {
         ? [{ hotkey: 'c', label: 'continue here', about: 'makes this Claude Code session write to this earlier session from now on', onPress: () => continueSelected($) }]
         : []),
       ...(clearedTier !== null
-        ? [{ hotkey: 'k', label: 'clear', about: `deletes this ${clearedTier} and everything in it from the ledger, after a y; beads in bd are untouched`, onPress: () => askClear($) }]
+        ? [{ hotkey: 'k', label: 'clear', about: `deletes this ${clearedTier} and everything in it from the ledger, after a y; tickets in their trackers are untouched`, onPress: () => askClear($) }]
         : isSettledChosen
-          ? [{ hotkey: 'k', label: 'clear', about: 'deletes this settled item from the ledger, after a y; a bead in bd is untouched', onPress: () => askClear($) }]
+          ? [{ hotkey: 'k', label: 'clear', about: 'deletes this settled item from the ledger, after a y; tickets in their trackers are untouched', onPress: () => askClear($) }]
           : []),
       isShowingSettled
         ? { hotkey: 's', label: 'hide done', about: 'hides settled items, finished sessions, archived topics and quiet projects again', onPress: () => update($, settledAtom, isOn => !isOn) }
@@ -1532,8 +1990,8 @@ export const register: Register = (on, options) => {
       </Box>
     )
 
-    const resolvingItem = resolving === null ? undefined : ledger.items.find(item => item.project === resolving.project && item.id === resolving.id)
-    const promotingItem = promoting === null ? undefined : ledger.items.find(item => item.project === promoting.project && item.id === promoting.id)
+    const resolvingItem = resolving === null ? undefined : ledger.items.find(item => isSameItem(item, resolving))
+    const promotingItem = promoting === null ? undefined : ledger.items.find(item => isSameItem(item, promoting))
     const pickable = (project: string, except: string | null) =>
       ledger.topics.filter(topic => topic.project === project && topic.archivedAt === null && topic.id !== except).slice(0, PICKABLE)
 
@@ -1544,7 +2002,7 @@ export const register: Register = (on, options) => {
         {heldItem !== undefined && (
           <Box flexDirection="column">
             <Text bold>
-              Moving {heldItem.id} {heldItem.title}: m on a session, an item in one, or a topic puts it there
+              Moving {itemName(heldItem)} {heldItem.title}: m on a session, an item in one, or a topic puts it there
             </Text>
             {!isPrompting && <Button plain key="cancel-move" hotkey="x" label="cancel move" onPress={() => update($, movingAtom, () => null)} />}
           </Box>
@@ -1610,8 +2068,8 @@ export const register: Register = (on, options) => {
         {clearingItem !== null && (
           <Box flexDirection="column">
             <Text bold>
-              Clear {clearingItem.id} {ledger.items.find(item => item.project === clearingItem.project && item.id === clearingItem.id)?.title ?? ''}
-              {' '}from the ledger? A bead in {TRACKER.name} is untouched.
+              Clear {itemName(clearingItem)} {ledger.items.find(item => isSameItem(item, clearingItem))?.title ?? ''}
+              {' '}from the ledger? Tickets in their trackers are untouched.
             </Text>
             <Box columnGap={2}>
               <Button plain key="confirm-clear-item" hotkey="y" label="clear" onPress={() => clearOneItem($, clearingItem)} />
@@ -1649,16 +2107,16 @@ export const register: Register = (on, options) => {
           )
         }
         case 'item': {
-          const key: RowKey = { row: 'item', project: line.item.project, id: line.item.id }
+          const key: RowKey = { row: 'item', project: line.item.project, tracker: line.item.tracker, id: line.item.id }
           const row = (
             <Button
               plain
               key={JSON.stringify(key)}
-              label={`${mark(key)}${indent}${rowLabel(line.item, isCarriedOver(line.item, sessionId))}`}
+              label={`${mark(key)}${indent}${rowLabel(line.item, isCarriedOver(line.item, sessionId), liveNames)}`}
               onPress={() => press($, key)}
             />
           )
-          if (detail === null || detail.key.project !== key.project || detail.key.id !== key.id) return row
+          if (detail === null || !isSameItem(detail.key, line.item)) return row
           const pad = `${indent}    `
           const decision = line.item.kind === 'decision' ? line.item : undefined
           const awaiting = decision === undefined ? null : answerLine(decision)
@@ -1672,7 +2130,7 @@ export const register: Register = (on, options) => {
               <Box key={`${JSON.stringify(key)}+options`} flexDirection="column" paddingLeft={pad.length}>
                 {awaiting !== null && <Text dimColor>{awaiting}</Text>}
                 {reply !== null &&
-                  wrapDetail(reply, width - pad.length - 2).map((part, at) => (
+                  detailLines(reply, width - pad.length - 2, false).map((part, at) => (
                     <Text key={`r${at}`} dimColor>
                       {'  '}
                       {part}
@@ -1695,17 +2153,13 @@ export const register: Register = (on, options) => {
               ? [...(optionRows === null ? [awaiting, reply] : []), decisionDetail(line.item, ledger.sessions)]
                   .filter(part => part !== null)
                   .join('\n')
-              : detail.text === null
-                ? `Asking ${TRACKER.name}…`
-                : detail.isFailed
-                  ? `${detail.text}\nCached: ${line.item.title} [${line.item.status}]`
-                  : detail.text
+              : ticketText(line.item, detail)
           return (
             <Box key={`${JSON.stringify(key)}+detail`} flexDirection="column">
               {row}
               {optionRows}
-              {wrapDetail(text, width - pad.length).map((part, at) =>
-                detail.isFailed && at === 0 ? (
+              {detailLines(text, width - pad.length, detail.shows === 'answer' && detail.isCut).map((part, at) =>
+                detail.shows === 'failure' && at === 0 ? (
                   <Text key={`d${at}`} color="red">
                     {pad}
                     {part}
@@ -1732,6 +2186,11 @@ export const register: Register = (on, options) => {
             {TRACKER.name} did not answer ({trackerFailure}); bead statuses may be stale
           </Text>
         )}
+        {settingsProblems.map((problem, at) => (
+          <Text key={`settings-${at}`} color="yellow">
+            Tracker settings: {problem}
+          </Text>
+        ))}
         {keys}
         {!e.props.isFocused && <Text dimColor>Keys are off: press ctrl+x then tab to use them (esc returns).</Text>}
         {prompts}
