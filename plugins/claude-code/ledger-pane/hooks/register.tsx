@@ -528,9 +528,10 @@ async function serveTool(
 
 /**
  * Serves one call of the `query_ledger` tool: its answer, or a refusal.
- * The beads are refreshed first when a list may hold any, since `bd` may have
- * changed them outside this session; when that fails the answer comes from
- * the cache and says so.
+ * It is answered from the ledger as it stands, so a refusal never waits
+ * for `bd`. A list that may hold beads is then answered again once they are
+ * refreshed, since `bd` may have changed them outside this session; when
+ * that fails the answer comes from the cache and says so.
  */
 async function serveQuery(
   $: EngineInterface,
@@ -547,14 +548,15 @@ async function serveQuery(
   }
   const query = queryRequest(input)
   if ('refusal' in query) return { deny: query.refusal }
-  const isAboutBeads = !('id' in query) && query.kind !== 'decision'
-  const staleBecause = !isAboutBeads ? null : await refreshTracked($, current.project)
-  if (!(await reload($))) {
-    return { deny: `The ledger could not be read: ${(await read($, errorAtom)) ?? 'the database did not answer'}.` }
-  }
+  const unread = async () => ({ deny: `The ledger could not be read: ${(await read($, errorAtom)) ?? 'the database did not answer'}.` })
+  if (!(await reload($))) return unread()
   const ledger = await ledgerOf($)
-  const answer =
-    'id' in query ? decisionAnswer(ledger, current, query.id) : queryAnswer(ledger, current, query, staleBecause)
+  let answer = 'id' in query ? decisionAnswer(ledger, current, query.id) : queryAnswer(ledger, current, query, null)
+  if (!('id' in query) && query.kind !== 'decision' && !('refusal' in answer)) {
+    const staleBecause = await refreshTracked($, current.project)
+    if (!(await reload($))) return unread()
+    answer = queryAnswer(await ledgerOf($), current, query, staleBecause)
+  }
 
   return 'refusal' in answer ? { deny: answer.refusal } : { result: answer.text }
 }

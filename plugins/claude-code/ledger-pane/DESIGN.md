@@ -270,7 +270,9 @@ Claude last edited it and what bead it was promoted to. A tracked bead's ID
 is refused with the `bd show` command that opens it, since the ledger holds
 only its title and status.
 
-When a list may hold beads, the project's are refreshed from `bd` first (§3).
+When a list may hold beads, the project's are refreshed from `bd` first (§3),
+once the query is known to be answerable: a refusal, such as of an unknown
+topic, does not wait for `bd`.
 If that fails the answer comes from the cache, its last line warning that
 bead statuses may be stale and why. If the database cannot be read the call
 is refused: the pane may go on drawing the ledger as last read, with the

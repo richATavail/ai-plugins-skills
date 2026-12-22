@@ -391,12 +391,13 @@ describe('the reading tool', () => {
   })
 
   // bd takes seconds to answer; a query it has no part in does not wait,
-  // nor does a malformed one.
-  test('bd is not asked when no bead is', async ($, on) => {
+  // nor does one that is refused, whether malformed or naming no topic.
+  test('bd is asked only for a list that may hold beads', async ($, on) => {
     const calls = world(on, tracking)
     await start($)
 
     expect((await callQuery($, { kind: 'decision' })).result).toBe('This session (in no topic) (decisions only): 0 open')
+    expect((await callQuery($, { topic: 'Nope' })).deny).toBe('No topic "Nope" in this project. It has no active topics.')
     expect((await callQuery($, { id: 'ws-a' })).deny).toBe('ws-a is a bead; run bd show ws-a.')
     expect((await callQuery($, { kind: 'epic' })).deny).toBe('kind must be one of bead, decision, all.')
     expect(calls.bd).toEqual([])
