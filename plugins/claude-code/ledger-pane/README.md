@@ -277,7 +277,7 @@ its tickets with, such as `github`. `bd` is built in and cannot be redefined.
 In a command's arguments, `{url}` becomes the ticket's link and `{id}` its
 whole ID, such as `owner/repo#12`. The program itself cannot be either.
 
-### Examples for GitHub and GitLab
+### Examples for GitHub, GitLab and Jira
 
 These are examples to copy, not something the plugin keeps up to date: when a
 tool changes its options or output, change your file. Keep the entries you use.
@@ -303,6 +303,19 @@ tool changes its options or output, change your file. Keep the entries you use.
       "closed": ["closed"]
     },
     "content": ["glab", "issue", "view", "{url}"]
+  },
+  "jira": {
+    "status": {
+      "run": [
+        "sh", "-c",
+        "out=$(acli jira workitem view \"$1\" --fields summary,status --json) && printf '%s' \"$out\" | jq '{title: .fields.summary, state: (.fields.status | if .statusCategory.key == \"done\" then \"Done\" else .name end)}'",
+        "sh", "{id}"
+      ],
+      "title": "title",
+      "state": "state",
+      "closed": ["Done"]
+    },
+    "content": ["acli", "jira", "workitem", "view", "{id}"]
   }
 }
 ```
@@ -311,11 +324,22 @@ tool changes its options or output, change your file. Keep the entries you use.
   for a pull request, whose state can be `MERGED`, so `closed` lists both.
 - **GitLab** uses [`glab`](https://gitlab.com/gitlab-org/cli). This entry is
   **untested**: it is written from `glab`'s documentation.
-- For a server of your own, put its address in `links`.
+- **Jira** uses Atlassian's
+  [`acli`](https://developer.atlassian.com/cloud/acli/reference/commands/jira/),
+  and [`jq`](https://jqlang.org) to bring the title and status to the top level.
+  This entry is **untested** against a real Jira: Atlassian documents the
+  commands but not the JSON they print, so its field names are assumed. To check
+  them, run `acli jira workitem view PROJ-41 --fields summary,status --json`
+  with a key of yours, and look for `fields.summary`, `fields.status.name` and
+  `fields.status.statusCategory.key`. Any status in Jira's "done" category shows
+  as `Done` and counts as closed. The key is looked up on the site `acli` is
+  logged in to, so use this entry with one site only.
+- For a GitHub or GitLab server of your own, put its address in `links`.
 
-Both use `{url}`, so they work only for tickets recorded with a link. One
-without it keeps the status Claude reported until you mark it done with `r`, or
-ask Claude to record its link.
+The GitHub and GitLab entries use `{url}`, so they work only for tickets
+recorded with a link; the Jira entry uses `{id}` and needs none. A ticket
+without a link that its entry needs keeps the status Claude reported until you
+mark it done with `r`, or ask Claude to record its link.
 
 ### When they run
 
