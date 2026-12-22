@@ -1611,6 +1611,18 @@ ${eventSql(key, title, sessionId, now, 'person', 'untracked', null)}
 COMMIT;`)
 }
 
+/** The person's changes that a session (`v`, a literal holding `sessionId`) has not been told of, as a condition on `events`. */
+const isUntold = (v: string): string => `session_id = json_extract(${v}, '$.sessionId') AND actor = 'person' AND delivered = 0`
+
+/** An event's row as the change it tells of. */
+const toNote = (row: Record<string, unknown>): Note => ({
+  tracker: String(row.tracker),
+  itemId: String(row.item_id),
+  title: String(row.title),
+  action: String(row.action) as Action,
+  detail: textOrNull(row.detail),
+})
+
 /**
  * The person's changes in this session that Claude has not been told of,
  * oldest first, marked told in the same transaction so no prompt carries
@@ -1621,20 +1633,42 @@ export async function takeNotes(run: Runner, sessionId: string): Promise<Note[]>
   const found = rows(
     await run(`BEGIN IMMEDIATE;
 SELECT item_id, tracker, title, action, detail FROM events
-WHERE session_id = json_extract(${v}, '$.sessionId') AND actor = 'person' AND delivered = 0
+WHERE ${isUntold(v)}
 ORDER BY seq;
 UPDATE events SET delivered = 1
-WHERE session_id = json_extract(${v}, '$.sessionId') AND actor = 'person' AND delivered = 0;
+WHERE ${isUntold(v)};
 COMMIT;`),
   )
 
-  return found.map(row => ({
-    tracker: String(row.tracker),
-    itemId: String(row.item_id),
-    title: String(row.title),
-    action: String(row.action) as Action,
-    detail: textOrNull(row.detail),
-  }))
+  return found.map(toNote)
+}
+
+/**
+ * What tells one event from every other. Its `seq` alone does not: SQLite gives
+ * the number of a deleted last row to the next one, and a clear deletes events.
+ */
+export type EventMark = { seq: number; itemId: string; action: string; at: string }
+
+/**
+ * The same changes, left unmarked, for a prompt that may yet not reach
+ * Claude: once it has, {@link markTold} marks the events in `read`.
+ */
+export async function readNotes(run: Runner, sessionId: string): Promise<{ notes: Note[]; read: EventMark[] }> {
+  const v = literal({ sessionId })
+  const found = rows(await run(`SELECT seq, at, item_id, tracker, title, action, detail FROM events WHERE ${isUntold(v)} ORDER BY seq;`))
+
+  return {
+    notes: found.map(toNote),
+    read: found.map(row => ({ seq: Number(row.seq), itemId: String(row.item_id), action: String(row.action), at: String(row.at) })),
+  }
+}
+
+/** Marks as told the changes {@link readNotes} gave in `read`, and none made since. */
+export async function markTold(run: Runner, sessionId: string, read: readonly EventMark[]): Promise<void> {
+  const v = literal({ sessionId, read })
+  await run(`UPDATE events SET delivered = 1 WHERE ${isUntold(v)} AND (seq, item_id, action, at) IN (
+  SELECT json_extract(value, '$.seq'), json_extract(value, '$.itemId'), json_extract(value, '$.action'), json_extract(value, '$.at')
+  FROM json_each(${v}, '$.read'));`)
 }
 
 /**

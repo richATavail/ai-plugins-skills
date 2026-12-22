@@ -410,6 +410,16 @@ describe('looking a decision up', () => {
     ])
   })
 
+  // bd show would not find it, so Claude is given what the ledger holds. A bead
+  // can be restored, and the ledger does not ask about one gone again.
+  test('a bead bd no longer has is not left to bd', () => {
+    expect(found('ws-c', LEDGER.items)).toEqual([
+      'ws-c  bead  gone  Bead ws-c',
+      'bd did not have it when last asked. If it was restored since, bd show ws-c opens it.',
+      'Recorded in S-0001 "Session S-0001", Oct 22',
+    ])
+  })
+
   // The ledger holds only a bead's title and status, so the refusal says
   // where the rest is. Another project's item is as unknown as none.
   test('a bead is left to bd, and an unknown ID refused', () => {

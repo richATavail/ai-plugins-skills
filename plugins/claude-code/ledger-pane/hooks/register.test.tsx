@@ -473,7 +473,7 @@ describe('the tool', () => {
     expect((await callLedger($, { action: 'edit', id: 'D-ZZZZ', title: 'x' })).deny).toBe('No decision D-ZZZZ in this project.')
     outcome = 'settled'
     expect((await callLedger($, { action: 'edit', id: 'D-AAAA', title: 'x' })).deny).toBe(
-      'D-AAAA is settled; only an open decision can be edited.',
+      'D-AAAA is settled; only an open decision can be edited. Only the person can reopen it, with o in the pane.',
     )
     outcome = 'unchanged'
     expect((await callLedger($, { action: 'edit', id: 'D-AAAA', title: 'x' })).deny).toBe('That edit leaves D-AAAA as it is.')
@@ -2000,6 +2000,17 @@ describe('answering another agent’s decision', () => {
     await ui.unmount()
   })
 
+  // An answer is held to the wording the person read, which for a decision
+  // edited before that is the edited one.
+  test('an answer to a decision edited earlier is saved', async ($, on) => {
+    const { calls, ui, row } = await expanded($, on)
+    Object.assign(row, { edited_at: '2026-12-21T13:00:00.000Z' })
+    await callQuery($, { kind: 'decision' })
+    await ui.press({ key: OPTION_B })
+    expect(calls.sql.find(sql => sql.includes(LOGGED))).toContain('"editedAt":"2026-12-21T13:00:00.000Z"')
+    await ui.unmount()
+  })
+
   // Its agent may have settled it since the pane read it, and then the answer
   // reaches no one: the person must not be told that it was saved.
   test('an answer to one settled since is said not to be saved', async ($, on) => {
@@ -2224,6 +2235,48 @@ describe('answering a decision from the pane', () => {
     expect(logged).toContain('"action":"answered","detail":"(b) Down"')
     expect(logged).toContain("status = 'open'")
     expect(calls.sql.some(sql => sql.includes('UPDATE items SET'))).toBe(false)
+    await ui.unmount()
+  })
+
+  /** A ledger holding the decision, and a reopening of it that Claude has not been told of. */
+  const reopened = (sql: string): string =>
+    sql.includes('SELECT seq, at, item_id')
+      ? '[{"seq":7,"at":"2026-12-21T12:00:00.000Z","tracker":"","item_id":"D-A9Z6","title":"Which way?","action":"reopened","detail":null}]'
+      : holding(decisionRow('open'))(sql)
+  // What only the script marking changes as told holds.
+  const TOLD = 'FROM json_each('
+
+  // Claude settled the decision, and the person reopened it before answering:
+  // told only the answer, Claude reads that a decision it closed is open.
+  test('an answer tells Claude the changes it has not heard of, then marks them told', async ($, on) => {
+    const calls = world(on, reopened)
+    const seen = promptBox(on)
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: ITEM })
+    await ui.press({ key: OPTION_B })
+
+    expect(seen.submitted[0]?.text).toMatch(
+      /Answer: \(b\) Down\n\nSince your last turn, the person changed the decision ledger:\n- reopened D-A9Z6$/,
+    )
+    // Only the changes read, since the person may make another meanwhile.
+    expect(calls.sql.find(sql => sql.includes(TOLD))).toContain('"read":[{"seq":7,"itemId":"D-A9Z6","action":"reopened"')
+    await ui.unmount()
+  })
+
+  // Marked told by an answer Claude never got, the change would be lost.
+  test('an answer a hook drops leaves the changes to be told', async ($, on) => {
+    const calls = world(on, reopened)
+    on('prompt.submit', () => ({ drop: 'blocked by a hook' }))
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: ITEM })
+    await ui.press({ key: OPTION_B })
+
+    expect(calls.sql.some(sql => sql.includes('SELECT seq, at, item_id'))).toBe(true)
+    expect(calls.sql.some(sql => sql.includes(TOLD) || sql.includes('SET delivered = 1'))).toBe(false)
     await ui.unmount()
   })
 

@@ -316,7 +316,9 @@ ledger session it is in; when several trackers have the ID, each one's in
 turn. A tracked bead's ID is refused with the
 `bd show` command that opens it, since the ledger holds only its title and
 status; where another tracker shares the ID, that sentence stands in the
-bead's place among the answers.
+bead's place among the answers. One that `bd` had no longer when last asked
+(`gone`) is not sent there: its line, that `bd` did not have it, and the
+ledger session it was recorded in are given instead.
 
 When a list may hold tickets, the project's are refreshed first, from `bd`
 (§3) and by the person's commands (§9.2), once the query is known to be
@@ -514,7 +516,7 @@ again, or selecting another row, collapses it.
 | Enter | `Something else…` | Put a reply to the decision in the prompt box, left open; for another agent's decision, open a field for one (§5.6) |
 | `r` | open decision | Resolve, with an optional one-line resolution typed in the pane; Claude, or the agent that raised it, hears of it (§5.5) |
 | `d` | open decision | Drop |
-| `r` | open ticket whose tracker cannot be asked about it (§9.1) | `done`: mark it settled in the ledger, leaving its status word and that word's day as they were; Claude hears of it with the next prompt |
+| `r` | open ticket whose tracker cannot be asked about it (§9.1) | `done`: mark it settled in the ledger, leaving its status word and that word's day as they were; Claude, or the agent that raised it, hears of it (§5.5) |
 | `d` | open ticket | Stop tracking it (the ticket itself is untouched) |
 | `o` | settled decision, or settled ticket of any tracker but `bd` | Reopen |
 | `p` | decision | Promote: `bd create --type=decision` with the title, options and resolution, after a `y` to confirm; the decision then links to the new bead's ID |
@@ -553,7 +555,8 @@ without words; creating and renaming need a text field.
 ### 5.5 Claude hears about the person's changes
 
 Every change made in the pane is logged as an event (§8.1) not yet
-delivered. At the next `prompt.submit`, the hook attaches the
+delivered. An answer sent from the pane tells Claude of them (§5.6). Otherwise,
+at the next `prompt.submit`, the hook attaches the
 undelivered events as context ("since your last turn the person resolved
 D-7KQ2: …; attached this session to topic `ledger tiers`") and marks
 them delivered, so Claude does not act on a list that has moved on. A
@@ -606,8 +609,17 @@ the reopening put aside what the decision was settled with. Only the latest that
 stands is shown or told.
 
 A prompt the plugin submits does not pass through the plugin's own
-`prompt.submit` hook (§13). So undelivered pane changes do not ride
-along with an answer; they wait for the person's next prompt (§5.5).
+`prompt.submit` hook (§13), and cannot carry context of its own. So the
+answer's text ends with the pane changes Claude has not been told of
+(§5.5), after a blank line: the person may have reopened the very decision
+they are answering, and Claude would otherwise read that it is still open
+having settled it. The prompt reads as the person's own words, and a title may
+be anyone's, so items, topics and sessions go by their IDs alone there.
+
+The changes count as told once the prompt has entered; an answer that a hook
+drops, or that fails, leaves them for the next prompt. Until then another
+answer or prompt that enters may tell them too.
+
 And an answer is never kept as a ledger session's opening prompt
 (§6.1), with nothing for the hook to leave out.
 
@@ -834,8 +846,8 @@ Claude Code session that recorded it (so `↩` stays true), and when it
 was created and settled are kept. Its topic is the new session's. Open
 and settled items move alike. A session left empty by a move is hidden
 and pruned with age, like any empty session. Each move is logged as a
-`moved` event naming the target session and its topic, told to Claude
-with the next prompt (§5.5). Only the person moves an item; Claude has no
+`moved` event naming the target session and its topic, and told as other
+changes are (§5.5). Only the person moves an item; Claude has no
 tool for it.
 
 ## 7. Commands and tools
@@ -1611,3 +1623,9 @@ with the live-session check of §11 still to run.
   counts, and pruning keeps one that stands (§5.6, §6.6); both hold for Claude's
   own decisions too. The rules both programs must follow are kept as cases that
   each runs, in `contract/ledger-pane`. The database's schema is unchanged.
+- **2026-12-22, version 2.4.1.** From a live test of 2.4.0. An answer sent from
+  the pane tells Claude the person's changes it has not heard of, such as the
+  reopening of the decision answered (§5.6); they used to wait for the next
+  typed prompt. Editing a settled decision is refused with how it can be
+  reopened, as settling one again is. A lookup of a bead deleted from `bd` says
+  so, and no longer points to `bd show` (§4.4).

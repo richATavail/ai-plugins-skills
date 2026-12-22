@@ -5,7 +5,7 @@
  * `register.tsx` refreshes the beads and reads the ledger before asking it.
  */
 import type { DecisionItem, Item, LedgerSession, SessionKey, TicketItem, Topic } from '../types'
-import { clip, dayLabel, isBead, isOutstanding, isRaisedElsewhere, itemName, statusText } from './model.ts'
+import { GONE, clip, dayLabel, isBead, isOutstanding, isRaisedElsewhere, itemName, statusText } from './model.ts'
 import type { Ledger } from './store.ts'
 
 // `bead` is the tickets of `bd`; `ticket` is every tracker's, those included.
@@ -258,6 +258,9 @@ const originOf = (item: Item, ledger: Ledger): string => {
 /** The sentence that sends Claude to `bd`, which holds all of a bead but its title and status. */
 const beadPointer = (id: string): string => `${id} is a bead; run bd show ${id}.`
 
+/** Whether `bd` had the bead no longer when it was last asked, so that the ledger holds all there is of it. */
+const isGone = (item: Item): boolean => isBead(item) && item.status === GONE
+
 /**
  * All the ledger holds of a decision. The options are a line each, since
  * one may hold any separator.
@@ -277,10 +280,11 @@ const decisionText = (item: DecisionItem, ledger: Ledger, liveTrackers: Readonly
   ].join('\n')
 }
 
-/** All the ledger holds of a ticket outside `bd`: its line, its link and where it was recorded. */
+/** All the ledger holds of a ticket outside `bd`, or of a bead gone from it: its line, its link and where it was recorded. */
 const ticketText = (item: TicketItem, ledger: Ledger, liveTrackers: ReadonlySet<string>): string =>
   [
     itemHeading(item, liveTrackers),
+    ...(isGone(item) ? [`bd did not have it when last asked. If it was restored since, bd show ${item.id} opens it.`] : []),
     ...(item.url === null ? [] : [`Link: ${item.url}`]),
     `Recorded in ${originOf(item, ledger)}`,
   ].join('\n')
@@ -291,7 +295,8 @@ const ticketText = (item: TicketItem, ledger: Ledger, liveTrackers: ReadonlySet<
  * (`jira PROJ-41`). Several trackers may have the ID, and
  * then each one's answer follows in turn after a blank line, since taking
  * one would hide the rest. A bead is refused with the command that shows
- * it, or, among others, has that sentence in its place.
+ * it, or, among others, has that sentence in its place; one gone from `bd` is
+ * answered from the ledger, as nothing else holds it.
  *
  * ```
  * D-7KQ2  decision  open  Which store?
@@ -316,10 +321,10 @@ export const lookupAnswer = (
 ): { text: string } | { refusal: string } => {
   const named = ledger.items.filter(item => item.project === current.project && (item.id === id || itemName(item) === id))
   if (named.length === 0) return { refusal: `No decision or ticket ${id} in this project.` }
-  if (named.every(isBead)) return { refusal: beadPointer(id) }
+  if (named.every(item => isBead(item) && !isGone(item))) return { refusal: beadPointer(id) }
   const texts = named.map(item => {
     if (item.kind === 'decision') return decisionText(item, ledger, liveTrackers)
-    return isBead(item) ? beadPointer(id) : ticketText(item, ledger, liveTrackers)
+    return isBead(item) && !isGone(item) ? beadPointer(id) : ticketText(item, ledger, liveTrackers)
   })
 
   return { text: texts.join('\n\n') }

@@ -228,8 +228,9 @@ project when it is not its own. Until then the decision's detail reads
 `Answered (b), Dec 5 · awaiting Claude`, or, for a reply, `Answered with a
 reply` with what you wrote beneath it. If Claude edits the decision instead,
 say because your reply asked for it to be put another way, the edit
-supersedes that answer and the line goes. Other changes you made in the pane
-are told to Claude with your next typed prompt, not with an answer.
+supersedes that answer and the line goes. Other changes you made in the pane,
+such as reopening the decision, are told to Claude at the end of the answer,
+by ID.
 
 | Key | On | Does |
 |---|---|---|
@@ -262,7 +263,7 @@ is offered on one only when the command cannot be used for it: it has no link,
 or one that `links` does not allow. The ledger does not ask about a closed
 ticket again, so if it was reopened in its tracker, press `o`.
 
-What you change in the pane is told to Claude with your next prompt.
+What you change in the pane is told to Claude with your next prompt or answer.
 
 ## Asking your trackers
 

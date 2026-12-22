@@ -10,7 +10,7 @@
  * Each is written to the ledger session this Claude Code session is
  * linked to. The person browses the tiers, works the items, and files
  * sessions under topics from the pane; what they change there is told to
- * Claude with their next prompt. Claude reads the items back with the
+ * Claude with their next prompt or answer. Claude reads the items back with the
  * `query_ledger` tool. A ticket's status is refreshed from its tracker: a
  * bead's from `bd`, another's by the command the person configured for it.
  *
@@ -45,6 +45,7 @@ import { BEADS } from './beads.ts'
 import { askedQuestions, topicAnswer } from './capture.ts'
 import { runFailure } from './commands.ts'
 import {
+  GONE,
   PROMPT_SECTION,
   TOOL_SCHEMA,
   answerLine,
@@ -606,7 +607,7 @@ const ticketStates = (asked: readonly string[], found: readonly IssueState[]): T
   asked.map(id => {
     const bead = found.find(one => one.id === id)
     return bead === undefined
-      ? { id, title: null, status: 'gone', isOpen: false }
+      ? { id, title: null, status: GONE, isOpen: false }
       : { ...bead, isOpen: TRACKER.isOpen(bead.status) }
   })
 
@@ -945,7 +946,7 @@ async function serveTool(
           case 'unchanged':
             return { deny: `That edit leaves ${request.id} as it is.` }
           case 'settled':
-            return { deny: `${request.id} is settled; only an open decision can be edited.` }
+            return { deny: `${request.id} is settled; only an open decision can be edited. ${HOW_TO_REOPEN}` }
           case 'missing':
             return { deny: `No decision ${request.id} in ${where}.` }
         }
@@ -966,7 +967,7 @@ async function serveTool(
           case 'settled':
             return { result: `${settlement.status === 'resolved' ? 'Resolved' : 'Dropped'} ${request.id}.` }
           case 'already':
-            return { deny: `${plainText(settledText(request.id, outcome))} Only the person can reopen it, with o in the pane.` }
+            return { deny: `${plainText(settledText(request.id, outcome))} ${HOW_TO_REOPEN}` }
           case 'missing':
             return { deny: `No decision ${request.id} in ${where}.` }
         }
@@ -1071,6 +1072,9 @@ async function serveTicket(
     return { deny: `The ledger could not record that: ${error instanceof Error ? error.message : String(error)}` }
   }
 }
+
+/** What Claude is told when a decision it would change is settled. */
+const HOW_TO_REOPEN = 'Only the person can reopen it, with o in the pane.'
 
 /**
  * Serves one call of the `query_ledger` tool: its answer, or a refusal.
@@ -1327,8 +1331,10 @@ async function submitReply($: EngineInterface, decision: Replying, text: string)
  * answer, a prompt of its own once the session is idle, and the decision
  * stays open for Claude to settle. The prompt reads as the person's own
  * words (`asUser`), since they chose it. This plugin's own `prompt.submit`
- * hook does not hear what it submits, so no pane changes ride along; they
- * wait for the person's next prompt.
+ * hook does not hear what it submits, so the text itself ends with the
+ * person's changes Claude has not been told of, such as the reopening of this
+ * very decision. They are marked told only once the prompt has entered, so
+ * that one dropped loses none.
  *
  * The submission resolves only as the prompt enters, which waits out a
  * running turn, so the press does not wait on it (the row's `onPress`
@@ -1342,7 +1348,17 @@ async function answerWith($: EngineInterface, key: ItemKey, option: string): Pro
     await saveAnswer($, asRead(item), { kind: 'option', option })
     return
   }
-  const text = answerText(item, answerPlace(item, await read($, sessionsAtom), await read($, topicsAtom)), option)
+  // The session told is the one that was read for, whatever a `/clear` makes current while the answer waits.
+  const told = sessionId
+  let untold: Awaited<ReturnType<typeof store.readNotes>> = { notes: [], read: [] }
+  try {
+    untold = await store.readNotes(runner($), told)
+  } catch (error) {
+    await fail($, 'reading the changes to tell Claude', error)
+  }
+  const changes = noteText(untold.notes, true)
+  const answer = answerText(item, answerPlace(item, await read($, sessionsAtom), await read($, topicsAtom)), option)
+  const text = changes === null ? answer : `${answer}\n\n${plainText(changes)}`
   $.ui.toast(`Sending ${item.id}'s answer to Claude.`)
   try {
     const sent = await $.prompt.submit({ text, asUser: true })
@@ -1353,6 +1369,11 @@ async function answerWith($: EngineInterface, key: ItemKey, option: string): Pro
   } catch (error) {
     await fail($, 'sending the answer to Claude', error)
     return
+  }
+  try {
+    if (untold.read.length > 0) await store.markTold(runner($), told, untold.read)
+  } catch (error) {
+    await fail($, 'marking the changes told', error)
   }
   try {
     await store.logAnswer(runner($), key, { kind: 'option', option }, sessionId, now())

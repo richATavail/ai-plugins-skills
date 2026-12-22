@@ -79,6 +79,9 @@ export const namedAfter = (madeAt: string, text: string): string => {
   return words === '' ? dayLabel(madeAt) : `${dayLabel(madeAt)} · ${clip(words, NAME_LENGTH)}`
 }
 
+/** The status of a bead that `bd` had no longer when it was last asked. */
+export const GONE = 'gone'
+
 /** Whether an agent other than Claude raised the item, through the ledger's MCP server. */
 export const isRaisedElsewhere = (item: Item): boolean => item.sessionId.startsWith(OTHER_AGENT)
 
@@ -142,15 +145,24 @@ export const countLabel = (counts: { decisions: number; tickets: number }): stri
     .filter(Boolean)
     .join(' · ')
 
+/** What the list of the person's changes opens with, wherever Claude is told them. */
+const CHANGES_LEAD = 'Since your last turn, the person changed the decision ledger:'
+
 /**
- * The context attached to the person's next prompt telling Claude what
- * they changed in the pane, so it does not act on a list that has moved
- * on; null when there is nothing to tell.
+ * What tells Claude the changes the person made in the pane, so it does not
+ * act on a list that has moved on; null when there is nothing to tell. It is
+ * attached to their next prompt as context, or, with `isInPrompt`, ends an
+ * answer the pane sends.
+ *
+ * Claude reads that answer as the person's own words, and a title may be
+ * anyone's: a ticket's is written by whoever filed it, and a session may be
+ * named after one. So there an item, topic or session goes by its ID alone.
  */
-export const noteText = (notes: readonly Note[]): string | null => {
+export const noteText = (notes: readonly Note[], isInPrompt = false): string | null => {
   if (notes.length === 0) return null
   const lines = notes.map(note => {
-    const what = `${itemName({ tracker: note.tracker, id: note.itemId })} (${note.title})`
+    const name = itemName({ tracker: note.tracker, id: note.itemId })
+    const what = isInPrompt ? name : `${name} (${note.title})`
     switch (note.action) {
       case 'resolved':
         // A ticket is not answered, as a decision is: the person marked it done.
@@ -183,13 +195,14 @@ export const noteText = (notes: readonly Note[]): string | null => {
       case 'cleared':
         return `cleared ${note.detail ?? 'tier'} ${what} from the ledger`
       case 'moved':
-        return `moved ${what} to ledger session ${note.detail ?? ''}`.trimEnd()
+        // The detail is the session's ID, then its name in parentheses.
+        return `moved ${what} to ledger session ${(isInPrompt ? note.detail?.split(' ')[0] : note.detail) ?? ''}`.trimEnd()
       default:
         return `${note.action} ${what}`
     }
   })
 
-  return ['Since your last turn, the person changed the decision ledger:', ...lines.map(line => `- ${line}`)].join('\n')
+  return [CHANGES_LEAD, ...lines.map(line => `- ${isInPrompt ? line.replace(/\s+/g, ' ') : line}`)].join('\n')
 }
 
 /** The system prompt's section, telling Claude when to record decisions and tickets. */
@@ -395,7 +408,9 @@ export const answerText = (item: DecisionItem, place: string, option: string | n
  * opens as {@link answerText} does: one drafted from `Something else…`,
  * sent. The reply's text is what follows `Answer: `, to the prompt's end,
  * trimmed; the person may have written past that line, or changed the
- * question's, so no more of the draft is assumed. The ID is matched with
+ * question's, so no more of the draft is assumed. The changes an answer from
+ * the pane ends with ({@link noteText}) are no part of it, when the person
+ * goes back to one and sends it again. The ID is matched with
  * the project's folder name from the place. Null when the prompt opens
  * otherwise, or no single open decision matches.
  */
@@ -408,11 +423,12 @@ export const draftedReply = (prompt: string, items: readonly Item[]): { key: Ite
   )
   const [only, ...others] = matches
   if (only === undefined || others.length > 0) return null
-  const answer = /\nAnswer: ?/.exec(prompt)
+  const [said = ''] = prompt.split(`\n\n${CHANGES_LEAD}\n`)
+  const answer = /\nAnswer: ?/.exec(said)
 
   return {
     key: { project: only.project, tracker: only.tracker, id: only.id },
-    text: answer === null ? '' : prompt.slice(answer.index + answer[0].length).trim(),
+    text: answer === null ? '' : said.slice(answer.index + answer[0].length).trim(),
   }
 }
 

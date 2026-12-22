@@ -18,6 +18,7 @@ import {
   findOrCreateTopic,
   load,
   logAnswer,
+  markTold,
   markChecked,
   moveItem,
   moveItemToNewSession,
@@ -26,6 +27,7 @@ import {
   refreshTickets,
   promoteDecision,
   renameSession,
+  readNotes,
   reopenDecision,
   rows,
   settleDecision,
@@ -36,6 +38,7 @@ import {
   updateTicket,
 } from '../hooks/store.ts'
 import type { Runner } from '../hooks/store.ts'
+import type { ItemKey } from '../types'
 import { LATER, NOW, ROOT, decision, freshFolder, itemsOf, link, ready, runnerOf, ticket } from './harness.ts'
 
 // One settled item can be cleared on its own: its row and its events go,
@@ -204,6 +207,48 @@ test('clearing another agent’s item leaves it word of how that was settled', a
   assert.deepEqual(await itemsOf(run), [])
 })
 
+// An answer from the pane reads the changes before it is sent and marks them
+// after, and the person may make another in between: that one is still to be
+// told, and other sessions' are not this one's to mark.
+test('marking changes told takes only those read, of that session', async () => {
+  const run = await ready()
+  const session = await link(run)
+  const open = async (sessionId: string) => ({ project: ROOT, tracker: '', id: await openDecision(run, decision(session, { sessionId }), 'agent', NOW) })
+  const [first, second, other] = [await open('s1'), await open('s1'), await open('s2')]
+  const settleBy = (key: ItemKey, sessionId: string) =>
+    settleDecision(run, key, { status: 'dropped', resolution: null }, 'person', sessionId, NOW)
+  await settleBy(other, 's2')
+  await settleBy(first, 's1')
+  const waiting = await readNotes(run, 's1')
+  assert.deepEqual(waiting.notes.map(note => note.itemId), [first.id])
+  await settleBy(second, 's1')
+  await markTold(run, 's1', waiting.read)
+  assert.deepEqual((await takeNotes(run, 's1')).map(note => note.itemId), [second.id])
+  assert.deepEqual((await takeNotes(run, 's2')).map(note => note.itemId), [other.id])
+  assert.deepEqual(await readNotes(run, 's1'), { notes: [], read: [] })
+})
+
+// SQLite gives a deleted last event's number to the next one. A clear made while
+// the answer waits writes its own event under a number already read, which must
+// not pass for the one that was told.
+test('a clear made since the changes were read is still to be told', async () => {
+  const run = await ready()
+  const session = await link(run)
+  const drop = async (title: string) => {
+    const key = { project: ROOT, tracker: '', id: await openDecision(run, decision(session, { title }), 'agent', NOW) }
+    await settleDecision(run, key, { status: 'dropped', resolution: null }, 'person', 's1', NOW)
+    return key
+  }
+  const cleared = await drop('Cleared')
+  const { read } = await readNotes(run, 's1')
+  await clearItem(run, cleared, 's1', LATER)
+  await drop('Next')
+  // The clear's event is given the very number read, as a larger clear would give it.
+  await run(`UPDATE events SET seq = -seq; UPDATE events SET seq = ${read[0]?.seq} WHERE action = 'cleared';`)
+  await markTold(run, 's1', read)
+  assert.deepEqual((await takeNotes(run, 's1')).map(note => note.action).sort(), ['cleared', 'dropped'])
+})
+
 // What the agent is left must be how the decision stood when it was cleared. The
 // person's own settling may have been undone since, and another chat's is no
 // word of theirs.
@@ -214,7 +259,8 @@ test('word of a cleared decision does not repeat a settling undone since', async
   const key = { project: ROOT, tracker: '', id }
   await settleDecision(run, key, { status: 'resolved', resolution: 'SQLite' }, 'person', 'mcp:S-0009', NOW)
   await reopenDecision(run, key, 'mcp:S-0009', NOW)
-  await settleDecision(run, key, { status: 'resolved', resolution: 'JSON' }, 'agent', 's2', NOW)
+  // As a plugin from before other agents writes the person's settling: told to its own session.
+  await settleDecision(run, key, { status: 'resolved', resolution: 'JSON' }, 'person', 's2', NOW)
   await clearItem(run, key, 's1', LATER)
   const word = (await takeNotes(run, 'mcp:S-0009')).at(-1)
   assert.deepEqual(JSON.parse(word?.detail ?? ''), { tier: 'item', items: [{ tracker: '', id, title: 'Which store?', untold: null }] })
