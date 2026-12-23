@@ -489,7 +489,8 @@ def _git_candidates(root: Path, pick: str) -> dict[str, str]:
 
 	Returns:
 		Each path with the reason it cannot be read, or an empty string.
-		Empty when the pick itself is ignored by git.
+		Empty when the pick is ignored by git or is a repository of its
+		own, which this one says nothing about.
 	"""
 	ignored = _git(root, "check-ignore", "-q", "--no-index", "--", _shown(pick))
 	if ignored is not None and ignored.returncode == 0:
@@ -509,7 +510,7 @@ def _git_candidates(root: Path, pick: str) -> dict[str, str]:
 			found.setdefault(name.rstrip("/"), "nested repository")
 		elif name:
 			found.setdefault(name, "")
-	return found
+	return {} if found.get(pick) else found
 
 
 def _walk(root: Path, pick: str, marks: _Marks) -> dict[str, str]:
@@ -646,7 +647,13 @@ def measure(selection: Selection, home: Path | None = None) -> Measurement:
 	picked = [path for path, is_in in person.items() if is_in]
 	for pick in picked:
 		listed = _git_candidates(root, pick) if is_git else {}
-		candidates |= listed or _walk(root, pick, marks)
+		listed = listed or _walk(root, pick, marks)
+		# A repository found under one pick may be a pick of its own.
+		candidates |= {
+			path: reason
+			for path, reason in listed.items()
+			if not (reason and path != pick and person.get(path))
+		}
 
 	files: list[SourceFile] = []
 	left_out: list[Note] = []
@@ -1153,6 +1160,13 @@ def _name_and_link_cases(base: Path, home: Path) -> None:
 		_reasons(got) == {"sub": "submodule", "loose": "nested repository"},
 		f"nested repositories are not named: {_reasons(got)}",
 	)
+	# Unless the person asks for one: their pick is always reviewed.
+	got = measure(Selection(outer, (".", "sub", "loose")), home)
+	_expect(
+		_paths(got) == ["a.py", "loose/c.py", "sub/b.py"],
+		f"a picked repository was left out: {_paths(got)}",
+	)
+	_expect(not got.left_out, "a reviewed repository is listed as left out")
 
 
 def _plain_cases(base: Path, home: Path) -> None:
