@@ -86,6 +86,10 @@ first round of user testing and the report changes that followed.
   a git and a plain folder with nested, ignored, hidden, linked and oddly named
   files. It showed that a repository inside a picked folder was left out even
   when picked itself, which is fixed.
+- **Naming what git ignores**: `target.py --self-test` covers whole folders,
+  picks and exclusions in and around them, and tracked files in an ignored
+  folder; `render_report.py --self-test` covers short and long lists and a run
+  recorded before the list existed.
 - **An independent review of the pane** found picks inside a picked folder being
   dropped, and the pane staying on the tree when another review ran. Both have
   tests.

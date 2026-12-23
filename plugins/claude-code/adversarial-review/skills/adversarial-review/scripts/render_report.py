@@ -7,10 +7,11 @@ Usage:
 
 Reads `run.json`, `findings.jsonl` and `checks.jsonl` from RUN_DIR and the
 page template beside the skill, and writes `RUN_DIR/report.html`. For a review
-of existing code it also reads `scope.txt`, `left_out.jsonl`, the file lists in
-`parts/` and what the reviewers recorded in `coverage.jsonl`, and prints how many files were read
-after the report's path. The report is a pure function of those files, so the resolve skill can regenerate it
-after it changes a finding's status.
+of existing code it also reads `scope.txt`, `left_out.jsonl`,
+`git_ignored.jsonl`, the file lists in `parts/` and what the reviewers recorded
+in `coverage.jsonl`, and prints how many files were read after the report's
+path. The report is a pure function of those files, so the resolve skill can
+regenerate it after it changes a finding's status.
 
 A reviewer that dies mid-write leaves a half-written last line in a
 `.jsonl` file, without the newline that ends a whole one. That line is dropped
@@ -51,6 +52,12 @@ COMMIT_WIDTH: Final = 12
 OPEN_LIST: Final = 20
 """Longest list of paths left out that is shown without being opened: a
 folder of images would otherwise push everything after it off the page."""
+
+GIT_IGNORED: Final = "ignored by git"
+"""The reason `target.py` gives for a path skipped as a whole."""
+
+NAMED: Final = 3
+"""How many paths the heading of a closed list names."""
 
 SUMMARY_WIDTH: Final = 110
 """Longest check description shown before the check collapses."""
@@ -133,7 +140,9 @@ class Reading:
 
 @dataclass(frozen=True, slots=True)
 class LeftOut:
-	"""A path that could not be reviewed, from a `left_out.jsonl` line.
+	"""A path that was not reviewed.
+
+	From a line of `left_out.jsonl` or `git_ignored.jsonl`.
 
 	Attributes:
 		path: The file, or a whole folder.
@@ -153,11 +162,14 @@ class Scope:
 			from the reviewers' lists, so that a reviewer missing from
 			`run.json` shows as a gap instead of a smaller target.
 		left_out: What could not be reviewed.
+		git_ignored: What was skipped because git ignores it; empty too for
+			a run recorded before these were.
 		readings: How far each reviewer got.
 	"""
 
 	files: tuple[str, ...]
 	left_out: tuple[LeftOut, ...]
+	git_ignored: tuple[LeftOut, ...]
 	readings: tuple[Reading, ...]
 
 	def read_count(self) -> int:
@@ -808,6 +820,37 @@ def _reading_html(reading: Reading) -> str:
 	)
 
 
+def _git_ignored_html(items: tuple[LeftOut, ...]) -> str:
+	"""Render what was skipped because git ignores it, or nothing.
+
+	A long list is closed, so its heading names the first few.
+	"""
+	if not items:
+		return ""
+	is_open = len(items) <= OPEN_LIST
+	title = f"{len(items)} skipped because git ignores them"
+	if len(items) == 1:
+		title = "1 skipped because git ignores it"
+	if not is_open:
+		first = ", ".join(_esc(item.path) for item in items[:NAMED])
+		title += f": {first} and {len(items) - NAMED} more"
+	# The heading gives the plain reason; only a different one is repeated.
+	entries = "".join(
+		f"<li>{_esc(item.path)}"
+		+ (
+			""
+			if item.reason == GIT_IGNORED
+			else f" &mdash; {_esc(item.reason)}"
+		)
+		+ "</li>"
+		for item in items
+	)
+	return (
+		f"<details{' open' if is_open else ''}><summary>{title}</summary>"
+		f"<ul>{entries}</ul></details>"
+	)
+
+
 def _coverage_html(run: Run, scope: Scope | None) -> str:
 	"""Render what a review of existing code read, or nothing for a change."""
 	if scope is None:
@@ -839,6 +882,7 @@ def _coverage_html(run: Run, scope: Scope | None) -> str:
 			if left_out
 			else ""
 		)
+		+ _git_ignored_html(scope.git_ignored)
 	)
 
 
@@ -905,11 +949,15 @@ def _read_scope(run_dir: Path, run: Run) -> Scope | None:
 		for name in {reviewer.files for reviewer in run.reviewers}
 	}
 	left_out = (run_dir / "left_out.jsonl").read_text(encoding="utf-8")
+	path = run_dir / "git_ignored.jsonl"
+	# Runs recorded before ignored files were have no such list.
+	ignored = path.read_text(encoding="utf-8") if path.is_file() else ""
 	return Scope(
 		files=tuple(
 			(run_dir / "scope.txt").read_text(encoding="utf-8").splitlines()
 		),
 		left_out=_parse_lines(left_out, "left_out.jsonl", _left_out),
+		git_ignored=_parse_lines(ignored, "git_ignored.jsonl", _left_out),
 		readings=match_coverage(run.reviewers, assigned, parse_coverage(text)),
 	)
 
@@ -921,8 +969,8 @@ def render_run(run_dir: Path) -> Path:
 		run_dir: A directory holding `run.json`, `findings.jsonl` and
 			`checks.jsonl`, and for a review of existing code
 			`scope.txt`, `left_out.jsonl` and the lists in `parts/`. A
-			missing `coverage.jsonl` means that
-			nothing was read.
+			missing `coverage.jsonl` means that nothing was read, and a
+			missing `git_ignored.jsonl` that the run is older than it.
 
 	Returns:
 		The path written.
@@ -1144,6 +1192,54 @@ def _coverage_cases() -> None:
 			"<li>.&lt;h&gt; &mdash; hidden folder</li>" in got,
 			"a folder that was left out is not named",
 		)
+
+		# A run recorded before ignored files were has no list of them, and
+		# must render without a claim either way.
+		_expect("git ignores" not in got, "ignored files without a record")
+		ignored = run_dir / "git_ignored.jsonl"
+		ignored.write_text("", encoding="utf-8")
+		_expect(
+			"git ignores" not in page(_path_run(), first),
+			"no ignored files, yet mentioned",
+		)
+		why = "ignored by git"
+		ignored.write_text(
+			_record(path="<d>/", reason=why)
+			+ "\n"
+			+ _record(path="e/", reason=f"{why}, except what was picked in it")
+			+ "\n",
+			encoding="utf-8",
+		)
+		got = page(_path_run(), first)
+		_expect(
+			"<details open><summary>2 skipped because git ignores them"
+			"</summary><ul><li>&lt;d&gt;/</li><li>e/ &mdash; ignored by git, "
+			"except what was picked in it</li></ul>" in got,
+			"what git ignores is not named",
+		)
+		_expect("1 could not be reviewed" in got, "ignored files miscounted")
+
+		ignored.write_text(
+			_record(path="e/", reason=why) + "\n", encoding="utf-8"
+		)
+		_expect(
+			"1 skipped because git ignores it<" in page(_path_run(), first),
+			"one ignored path is misworded",
+		)
+
+		# A long list is closed, so its first names go on the line that shows.
+		names = [f"d{n:02}/" for n in range(OPEN_LIST + 1)]
+		ignored.write_text(
+			"".join(_record(path=n, reason=why) + "\n" for n in names),
+			encoding="utf-8",
+		)
+		_expect(
+			"<details><summary>21 skipped because git ignores them: "
+			"d00/, d01/, d02/ and 18 more</summary>"
+			in page(_path_run(), first),
+			"a long list hides every name",
+		)
+		ignored.unlink()
 
 		# A reviewer missing from the record must not shrink the target.
 		alone = [{"id": "P1", "files": "parts/P1.txt"}]

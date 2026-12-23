@@ -72,6 +72,10 @@ folder names that raise the question are `[path].build_folders` in the
 configuration. Here `[ignore].paths` takes plain paths and `*` patterns, not
 git's `:(...)` forms.
 
+In a git repository, files and folders that git ignores are skipped too. The
+confirmation and the report say how many and name them; pick one with `--path` to
+have it reviewed.
+
 The report has a Coverage section: which files each reviewer says it read in
 full, and which it did not.
 

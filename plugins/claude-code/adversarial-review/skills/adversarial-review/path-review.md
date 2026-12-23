@@ -22,9 +22,11 @@ TARGET measure --cwd '<session directory>' --path '<path>' ... --exclude '<path>
 
 If it fails, show its message and stop; nothing has been created. Otherwise it
 prints the root, the files with line counts, totals by folder, the folders
-still to be decided (`flagged`), and what was left out and why. Lists stop at
-400 entries: when `files_listed` or `left_out_listed` is below its total, go by
-the totals and folders, which are always complete.
+still to be decided (`flagged`), what was left out and why, and what is skipped
+because git ignores it (`git_ignored`, a whole folder being one entry). Lists
+stop at 400 entries: when `files_listed`, `left_out_listed` or
+`git_ignored_listed` is below its total, go by the totals and folders, which are
+always complete.
 
 The root is where the run is written and the widest folder reviewers may read.
 Name it to the person. Then do §2 items 2 to 4 and §3 of `SKILL.md` with it,
@@ -81,8 +83,13 @@ questions of `SKILL.md` §4 where they still apply, and last:
 **Confirm**: the question text holds the facts, one to a line, since the person
 may see nothing else: what was picked; what is excluded, by whom and why; every whole
 folder in `left_out` (hidden, a link, a submodule or another repository) by name
-and reason, and the files there as a count with reasons; the files and lines; how many reviewers,
-and which folders each takes. For `deep` add `then <ceil(findings /
+and reason, and the files there as a count with reasons; what git ignores, when
+`git_ignored` has entries; the files and lines; how many reviewers, and which
+folders each takes. Give what git ignores a line of its own, with the first few
+entries as listed and a count of the rest from `git_ignored_total`: "Skipped
+because git ignores them: node_modules/, dist/ and 3 more. Pick one with --path
+to review it." Keep an entry's "except what was picked in it" where it has one.
+For `deep` add `then <ceil(findings /
 verifier_batch)> verifiers once findings exist`. The options:
 
 - **Start the review**
@@ -125,8 +132,8 @@ picks, `base_commit` is `head` from `measure` (an empty string without one), and
 
 With `deep`, `reviewers` has one entry for every part and dimension: `P1-D1`,
 `P1-D2` and so on, `D1` being the first dimension run. Each names its part's
-list. `divide` also wrote `scope.txt` and `left_out.jsonl`, which the report
-reads; leave them as they are.
+list. `divide` also wrote `scope.txt`, `left_out.jsonl` and
+`git_ignored.jsonl`, which the report reads; leave them as they are.
 
 ## 6. Launch
 

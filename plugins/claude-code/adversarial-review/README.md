@@ -108,6 +108,9 @@ ignores, repositories inside it, or, outside git, hidden folders. They stay
 unmarked in the tree; pick one yourself to have it reviewed. Paths your
 configuration ignores are left out too, though the tree does not show that.
 
+Before a review starts, the confirmation names what is skipped because git
+ignores it, and the report's Coverage section does so afterward.
+
 | Key | Does |
 |---|---|
 | `o` | Open or close the highlighted folder |

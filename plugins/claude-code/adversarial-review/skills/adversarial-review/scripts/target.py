@@ -18,13 +18,15 @@ dependencies or build output; they are relative to the root it reports. The
 mark nearest to a file decides whether it is reviewed.
 
 `measure` prints JSON: the root, the files with their line counts, totals by
-folder, the folders still to be decided, and what was left out and why. A
-long list is cut, with `files_listed` or `left_out_listed` saying how many of
-the total are shown. `divide` checks that every file falls in exactly one
+folder, the folders still to be decided, what was left out and why, and what
+was skipped because git ignores it. A long list is cut, with `files_listed`,
+`left_out_listed` or `git_ignored_listed` saying how many of the total are
+shown. `divide` checks that every file falls in exactly one
 part, `P1`, `P2` and so on; its paths are relative to the root. It prints a
 `scope` that identifies the set of files. Given that back with `--write`, and
 only if the files are still the same, it writes into the run directory
-`parts/<id>.txt` and `scope.txt`, one path per line, and `left_out.jsonl`.
+`parts/<id>.txt` and `scope.txt`, one path per line, and `left_out.jsonl` and
+`git_ignored.jsonl`.
 
 Works with or without a git repository, and without git installed. Needs
 Python 3.12 or newer and the standard library only.
@@ -161,6 +163,10 @@ class Measurement:
 		flagged: Likely dependency or build folders awaiting a decision.
 			Their files are not in `files`.
 		left_out: Paths that cannot be reviewed.
+		git_ignored: What git ignores in the picked folders, which is skipped
+			unless picked itself. A whole folder is one entry and ends in
+			`/`. Kept apart from `left_out`, whose few entries a long list
+			would bury.
 	"""
 
 	root: Path
@@ -172,6 +178,7 @@ class Measurement:
 	files: tuple[SourceFile, ...]
 	flagged: tuple[Note, ...]
 	left_out: tuple[Note, ...]
+	git_ignored: tuple[Note, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -513,6 +520,63 @@ def _git_candidates(root: Path, pick: str) -> dict[str, str]:
 	return {} if found.get(pick) else found
 
 
+def _git_ignored(
+	root: Path, pick: str, person: Mapping[str, bool], marks: _Marks
+) -> list[Note]:
+	"""Name what git ignores under a pick whose files git listed.
+
+	Args:
+		root: The repository.
+		pick: The pick, relative to the root.
+		person: The person's picks and exclusions.
+		marks: Every decision, the person's included.
+
+	Returns:
+		The outermost ignored folders and files. Those under a nearer pick
+		are left to that pick, and those decided against are already named
+		as excluded.
+	"""
+	# Without `--no-empty-directory`, which also drops ignored files that
+	# share a folder with a nested repository.
+	listed = _git_output(
+		root,
+		*("ls-files", "--others", "--ignored", "--exclude-standard"),
+		*("--directory", "-z", "--", _shown(pick)),
+	)
+	names = {os.fsdecode(name) for name in listed.split(b"\0") if name}
+	found: list[Note] = []
+	for name in names:
+		path = name.rstrip("/")
+		# Git lists some folders and then their contents too.
+		above = list(_ancestry(path))[1:]
+		if (
+			any(f"{folder}/" in names for folder in above)
+			or not SKIPPED_FOLDERS.isdisjoint(path.split("/"))
+			or _nearest(person, path) != pick
+			or path == pick
+			or not marks.covers(path)
+		):
+			continue
+		has_pick = any(
+			is_in and _is_within(other, path) for other, is_in in person.items()
+		)
+		rest = ", except what was picked in it" if has_pick else ""
+		# A name that is not valid text could not be written to the report.
+		shown = os.fsencode(name).decode("utf-8", "backslashreplace")
+		found.append(Note(shown, f"ignored by git{rest}"))
+	return found
+
+
+def _by_prominence(note: Note) -> tuple[bool, int, str]:
+	"""Sort key: folders first, then those nearest the root.
+
+	Only the first few names of a long list are read, and a folder at the top
+	usually stands for the most files.
+	"""
+	is_file = not note.path.endswith("/")
+	return is_file, note.path.rstrip("/").count("/"), note.path
+
+
 def _walk(root: Path, pick: str, marks: _Marks) -> dict[str, str]:
 	"""List what is on disk under a pick, without following links.
 
@@ -644,10 +708,14 @@ def measure(selection: Selection, home: Path | None = None) -> Measurement:
 	marks = _marks(root, person, selection, settings.build_folders)
 
 	candidates: dict[str, str] = {}
+	git_ignored: list[Note] = []
 	picked = [path for path, is_in in person.items() if is_in]
 	for pick in picked:
 		listed = _git_candidates(root, pick) if is_git else {}
-		listed = listed or _walk(root, pick, marks)
+		if listed:
+			git_ignored += _git_ignored(root, pick, person, marks)
+		else:
+			listed = _walk(root, pick, marks)
 		# A repository found under one pick may be a pick of its own.
 		candidates |= {
 			path: reason
@@ -695,6 +763,7 @@ def measure(selection: Selection, home: Path | None = None) -> Measurement:
 		files=tuple(files),
 		flagged=tuple(_flag(root, folder) for folder in sorted(flagged)),
 		left_out=tuple(left_out),
+		git_ignored=tuple(sorted(git_ignored, key=_by_prominence)),
 	)
 
 
@@ -754,18 +823,22 @@ def divide(
 def _write_parts(
 	run_dir: Path, measured: Measurement, divided: Mapping[str, tuple[str, ...]]
 ) -> None:
-	"""Write the parts, the scope and what was left out into a run directory.
+	"""Write the parts, the scope and what is not reviewed into a run directory.
 
 	Raises:
 		TargetError: If there is no such directory.
 	"""
 	if not run_dir.is_dir():
 		raise TargetError(f"no such run directory: {run_dir}")
-	left_out = "".join(
-		json.dumps({"path": note.path, "reason": note.reason}) + "\n"
-		for note in measured.left_out
-	)
-	(run_dir / "left_out.jsonl").write_text(left_out, encoding="utf-8")
+	for name, notes in (
+		("left_out.jsonl", measured.left_out),
+		("git_ignored.jsonl", measured.git_ignored),
+	):
+		text = "".join(
+			json.dumps({"path": note.path, "reason": note.reason}) + "\n"
+			for note in notes
+		)
+		(run_dir / name).write_text(text, encoding="utf-8")
 	folder = run_dir / "parts"
 	folder.mkdir(exist_ok=True)
 	lists = {folder / f"{part}.txt": files for part, files in divided.items()}
@@ -798,6 +871,9 @@ def _describe(measured: Measurement) -> dict[str, object]:
 	"""A measurement as `measure` prints it."""
 	files = [{"path": f.path, "lines": f.lines} for f in measured.files]
 	left_out = [{"path": n.path, "reason": n.reason} for n in measured.left_out]
+	git_ignored = [
+		{"path": n.path, "reason": n.reason} for n in measured.git_ignored
+	]
 	return {
 		"root": str(measured.root),
 		"is_git": measured.is_git,
@@ -821,6 +897,9 @@ def _describe(measured: Measurement) -> dict[str, object]:
 		"left_out_total": len(left_out),
 		"left_out_listed": min(len(left_out), LIST_LIMIT),
 		"left_out": left_out[:LIST_LIMIT],
+		"git_ignored_total": len(git_ignored),
+		"git_ignored_listed": min(len(git_ignored), LIST_LIMIT),
+		"git_ignored": git_ignored[:LIST_LIMIT],
 	}
 
 
@@ -1078,6 +1157,76 @@ def _repository_cases(base: Path, home: Path) -> None:
 	unborn = pick("a.py", cwd=fresh)
 	_expect(unborn.run_suffix == "nocommit", "no commit is not said")
 	_expect(unborn.head == "", "a head without a commit")
+
+
+def _git_ignored_cases(base: Path, home: Path) -> None:
+	"""Self-test cases for naming what git ignores in a picked folder."""
+	repo = base / "skips"
+	_make(
+		repo,
+		{
+			".gitignore": "node_modules/\n__pycache__/\n*.log\nout/\n",
+			"src/a.py": "1\n",
+			"out/kept.py": "1\n",
+		},
+	)
+	_init(repo)
+	subprocess.run(
+		["git", "-C", str(repo), "add", "-f", "out/kept.py"], check=True
+	)
+	_make(
+		repo,
+		{
+			"src/x.log": "1\n",
+			"src/deep/__pycache__/m.pyc": "1\n",
+			"logs/1.log": "1\n",
+			"node_modules/m/i.js": "1\n",
+			"node_modules/n/i.js": "1\n",
+			"out/made.py": "1\n",
+			f"{OUTPUT_DIR}/r/x.log": "1\n",
+		},
+	)
+
+	def skipped(*paths: str, **more: tuple[str, ...]) -> list[str]:
+		"""The paths named as ignored by git for a selection."""
+		got = measure(Selection(repo, paths, **more), home)
+		return [note.path for note in got.git_ignored]
+
+	# A whole folder is one entry, though git also lists what is in some of
+	# them; the folders nearest the root come first. A tracked file is
+	# reviewed whatever the rules say, so its folder is not named whole.
+	everything = ["logs/", "node_modules/", "src/deep/"]
+	everything += ["out/made.py", "src/x.log"]
+	_expect(skipped(".") == everything, f"ignored: {skipped('.')}")
+	_expect(skipped("src") == ["src/deep/", "src/x.log"], "not only the pick")
+	_expect(skipped("src/a.py") == [], "a file has nothing beneath it")
+
+	# What the person picked is reviewed, so it is not named as skipped.
+	_expect(skipped("node_modules") == [], "a pick is named as skipped")
+	_expect(
+		skipped(".", "node_modules", "src/x.log", "logs")
+		== ["src/deep/", "out/made.py"],
+		"a pick beside a wider one is named as skipped",
+	)
+	got = measure(Selection(repo, (".", "node_modules/m")), home)
+	_expect("node_modules/m/i.js" in _paths(got), "a pick was not reviewed")
+	_expect(
+		Note("node_modules/", "ignored by git, except what was picked in it")
+		in got.git_ignored,
+		"the rest of a folder with a pick in it is not named",
+	)
+
+	# What was decided against is already named as excluded.
+	_expect(
+		skipped(".", excludes=("src", "logs"))
+		== ["node_modules/", "out/made.py"],
+		"an exclusion is named twice",
+	)
+	_expect(
+		skipped(".", leave_outs=("src=x",))
+		== ["logs/", "node_modules/", "out/made.py"],
+		"the agent's exclusion is named twice",
+	)
 
 
 def _name_and_link_cases(base: Path, home: Path) -> None:
@@ -1424,6 +1573,15 @@ def _command_cases(base: Path) -> None:
 		"the cut changed the total",
 	)
 
+	many = replace(few, git_ignored=tuple(Note(name, "x") for name in names))
+	cut = _describe(many)
+	_expect(
+		len(cast("list[object]", cut["git_ignored"])) == LIST_LIMIT
+		and cut["git_ignored_listed"] == LIST_LIMIT
+		and cut["git_ignored_total"] == len(names),
+		"a long list of ignored paths is not cut, or not said to be",
+	)
+
 	# Checking writes nothing; writing covers the scope exactly.
 	run = base / "run"
 	run.mkdir()
@@ -1459,6 +1617,27 @@ def _command_cases(base: Path) -> None:
 		],
 		"what was left out is not recorded",
 	)
+	_expect(
+		(run / "git_ignored.jsonl").read_text(encoding="utf-8") == "",
+		"something is ignored without git",
+	)
+	repo_run = base / "repo-run"
+	repo_run.mkdir()
+	split_repo = ("--cwd", str(base / "skips"), "--path", "src")
+	split_repo += ("--part", "P1=src")
+	_, out, _ = _run("divide", *split_repo)
+	agreed_repo = ("--scope", json.loads(out)["scope"], "--write")
+	_run("divide", *split_repo, *agreed_repo, str(repo_run))
+	left = (repo_run / "git_ignored.jsonl").read_text(encoding="utf-8")
+	_expect(
+		[json.loads(line)["path"] for line in left.splitlines()]
+		== ["src/deep/", "src/x.log"],
+		"what git ignores is not recorded",
+	)
+	_expect(
+		(repo_run / "left_out.jsonl").read_text(encoding="utf-8") == "",
+		"ignored files are mixed with those that could not be read",
+	)
 	scope = (run / "scope.txt").read_text(encoding="utf-8").splitlines()
 	listed = [
 		line
@@ -1493,6 +1672,7 @@ def _self_test() -> int:
 		home = Path(raw) / "home"
 		home.mkdir()
 		_repository_cases(base, home)
+		_git_ignored_cases(base, home)
 		_name_and_link_cases(base, home)
 		_plain_cases(base, home)
 		_config_cases(base, home)

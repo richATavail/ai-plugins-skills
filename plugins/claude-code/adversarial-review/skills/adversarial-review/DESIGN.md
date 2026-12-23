@@ -262,6 +262,13 @@ script names what it could not include: binaries, links that lead outside the
 root, hidden folders where there is no git to judge them, submodules and the
 like. The report lists these too.
 
+**What git ignores** is skipped by design, but said: otherwise "12 of 12 files
+read" could be taken to cover it. The confirmation and the report's Coverage
+section give a count and names. A whole ignored folder is one entry, so
+`node_modules` is one line and is not walked. The entries have a file of their
+own, because a long list among the paths that could not be read would bury them.
+A run recorded before that file existed says nothing about ignored files.
+
 **Dependencies and build output** are left out on purpose. The script flags
 folders by name (`[path].build_folders`) and the manifest beside them, but does
 not drop them, because `build` or `target` can hold source. The coordinator
@@ -310,6 +317,8 @@ and neither do those of a reviewer that failed.
     scope.txt, parts/P1.txt  existing code only: every file, and each part's
     left_out.jsonl           existing code only: {path, reason} for each file or
                              folder that could not be reviewed
+    git_ignored.jsonl        existing code only: {path, reason} for each file or
+                             whole folder skipped because git ignores it
     coverage.jsonl           existing code only: {reviewer, read: [files]}
     report.html              static report
 ```
