@@ -12,9 +12,10 @@ tools to act on it:
 - [`/adversarial-review-resolve`](skills/adversarial-review-resolve/README.md)
   works through a run's findings, records each as fixed, invalid or deferred,
   and closes the run.
-- `/review-pane` opens a pane beside the chat with a run's live severity
-  counts, its findings and their detail. It only reads the run folder, and it
-  opens only when you type the command.
+- `/review-pane` opens a pane beside the chat. In it you can start a review,
+  picking files and folders from the project's tree, and follow a run's live
+  severity counts, findings and their detail. It opens only when you type the
+  command.
 
 The skills are also named with the plugin's prefix,
 `/adversarial-review:adversarial-review` and
@@ -60,7 +61,8 @@ opens findings in (`[pane].editor`).
 
 ## The pane
 
-Type `/review-pane` while a run exists (or is running) in the repository. The pane
+Type `/review-pane`. With no review in the project it offers a new one;
+otherwise it shows the latest run. The pane
 polls the run folder every two seconds, so findings appear as the reviewer
 writes them. Give it the keyboard with ctrl+x then tab. The keys:
 
@@ -70,11 +72,53 @@ writes them. Give it the keyboard with ctrl+x then tab. The keys:
 | `h`, `m`, `l` | Limit the list to high, medium or low severity (press again to clear) |
 | `o` | Open the selected finding's file and line in your editor |
 | `r` | Open the list of recent reviews (press again to close) |
+| `w` | Start a new review, unless one is running (see below) |
 | `x` | Delete the run on screen, when it is closed (asks first: `y` deletes, `x` cancels) |
 | `0` to `9` | Pick the latest run, or a numbered run from the chooser |
 
 The editor is Zed's command-line tool if installed, else `idea`, else `code`;
 `[pane].editor` in any configuration layer overrides that.
+
+### Starting a review from the pane
+
+Press `w` (or just open the pane, when there are no runs) and choose:
+
+- **changes** (`b`): starts `/adversarial-review`, which asks in the conversation what
+  to compare.
+- **files and folders, as they stand** (`f`): opens the project's tree.
+
+```
+Choose what to review: 2 picked · 1 excluded
+[ ] whole project
+[ ]   node_modules/ ▸ open (build output or dependencies?)
+[+]   src/ ▾ close
+[-]     generated/ ▸ open
+ +      main.ts
+[ ]   tools/ ▾ close
+[+]     cli.py
+```
+
+Move with the arrow keys or the mouse. Enter on a name picks it, then excludes
+it, then clears it. `o` opens or closes the folder you are on, as does clicking
+`▸ open`. Brackets hold a mark you set, and
+a mark without them comes from a folder above.
+
+Picking a folder does not bring in likely build output and dependencies, files git
+ignores, repositories inside it, or, outside git, hidden folders. They stay
+unmarked in the tree; pick one yourself to have it reviewed. Paths your
+configuration ignores are left out too, though the tree does not show that.
+
+| Key | Does |
+|---|---|
+| `o` | Open or close the highlighted folder |
+| `s` | Start the review: the conversation asks for the goal and models, and to confirm |
+| `e` | Put the command in your prompt instead, to add a `--goal` or change a path |
+| `d` | Turn the `deep` review on or off |
+| `c` | Clear the selection |
+| `w` | Go back |
+
+The selection stays until its review starts, so you can return to it if you
+choose "Change the selection". It is not saved when the session ends.
 
 ## Finding a past, resolved or running review
 
@@ -105,6 +149,8 @@ That is a command typed at the Claude Code prompt, not a pane key.
 - `skills/adversarial-review/`: the review skill. Its `DESIGN.md` is the plan
   the plugin is built to; `TESTING.md` says what was checked.
 - `skills/adversarial-review-resolve/`: the resolve skill.
-- `hooks/summary.ts`: reading a run folder into the view the pane draws (pure,
-  with `summary.test.ts`); `hooks/register.tsx` is the engine wiring.
+- `hooks/summary.ts`: reading a run folder into the view the pane draws;
+  `hooks/tree.ts`: the new-review tree and the command it builds. Both are pure,
+  with tests beside them. `hooks/register.tsx` is the engine wiring, and
+  `hooks/register.test.tsx` presses the new-review screens.
 - `DEVELOPMENT.md`: checking a change.

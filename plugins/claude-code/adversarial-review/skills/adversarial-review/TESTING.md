@@ -68,6 +68,28 @@ first round of user testing and the report changes that followed.
   whole folders left out were not in the report. Each has a self-test that failed
   before its fix.
 
+- **Starting from the pane**: a throwaway plugin, tried by a person, showed that a
+  pane can start a skill only a person may start, with quoted arguments intact,
+  that its questions can be answered with the pane open, and that a pane scrolls.
+  `register.test.tsx` presses the real screens over a project held in memory:
+  both kinds of review, picking and excluding, the prompt box with and without a
+  draft, a run replacing the selection, a folder that cannot be read, a project
+  outside git and a command that cannot be run.
+- **By a person, in this repository**: the tree was browsed and its folders
+  opened, and one file was picked and sent with Start. The skill ran, asked for
+  the goal and the model, and confirmed the root, the pick, the size and the
+  number of reviewers. A Sonnet reviewer read the one file, recorded it, and
+  reported six findings, each reproduced by running the code; the pane moved to
+  the run, and the run's files and coverage line were checked afterward.
+- **The tree against the command**: a one-time script fed selections through
+  `reviewArgs` into `target.py measure` and compared every file with its row, for
+  a git and a plain folder with nested, ignored, hidden, linked and oddly named
+  files. It showed that a repository inside a picked folder was left out even
+  when picked itself, which is fixed.
+- **An independent review of the pane** found picks inside a picked folder being
+  dropped, and the pane staying on the tree when another review ran. Both have
+  tests.
+
 ## Found by your first real run
 
 - Agents launch in the background, so `SKILL.md` §6 no longer says to wait
@@ -101,6 +123,8 @@ brief.
   wovenspec repo.
 - **Existing code, as a user**: the questions and confirmation, a divided
   target, `deep` with parts, and changing the selection.
+- **Starting from the pane, as a user**: "Change the selection", Edit command, and
+  a narrow pane.
 - **`--goal-from`.** Never run. A goal typed under Other was exercised in
   your run; the `--goal` flag and the tracker lookup were not.
 - **Real-model quality.** Reviews used Sonnet and Haiku to keep cost down.

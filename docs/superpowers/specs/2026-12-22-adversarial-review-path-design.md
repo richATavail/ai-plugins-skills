@@ -192,13 +192,14 @@ Choose what to review          2 picked · 1 excluded
  s: start   e: edit command   d: deep off   c: clear
 ```
 
-- Enter on a row cycles it through picked, excluded and unset; a separate
-  control opens and closes a folder. Anything inside a marked folder follows it
+- Enter on a row cycles it through picked, excluded and unset; `o`, or a separate
+  button, opens and closes the folder. Anything inside a marked folder follows it
   unless marked differently, the same rule as the command's.
 - The tree starts at the root for the session's directory, reads a folder when
   it is opened, and scrolls when it is longer than the pane.
-- Likely build and dependency folders and git-ignored entries are labeled, not
-  hidden. Left unset, they are for the primary agent to judge.
+- Likely build and dependency folders, git-ignored entries and repositories
+  inside the project are labeled, not hidden. Picking a folder above them does
+  not mark them; each can be picked itself.
 - **Start** runs the full command, as if typed. The transcript then asks its
   questions and confirms.
 - **Edit command** puts the same command in the prompt box, for the person to
@@ -211,10 +212,12 @@ Choose what to review          2 picked · 1 excluded
 The pane never decides what is reviewed: it only builds a command that could
 have been typed. Paths are quoted so that spaces and shell characters survive.
 
-**To prove first.** The plugin API documents running a slash command as if typed
-and filling the prompt box. It does not say whether that reaches a skill only the
-person may invoke, as this one is. A small trial settles it before the picker is
-built. If it does not, Start fills the prompt box and the person presses Enter.
+**What a trial showed** (2026-12-22, a throwaway plugin). A pane can run a skill
+that only a person may start: the command appears in the transcript as if typed,
+its quoted arguments arrive unchanged, and a question the skill asks can be
+answered with the pane open. A pane scrolls through 60 rows by arrow keys and
+mouse wheel, so the tree needs no paging. Claude Code lists the skill by its full
+name only, so the pane uses that: `/adversarial-review:adversarial-review`.
 
 ## What a reviewer is told
 

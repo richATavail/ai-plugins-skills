@@ -78,16 +78,18 @@ uses it to make sure that what is reviewed is what the person confirmed.
 One `AskUserQuestion` call, with the goal, reviewer model and verifier model
 questions of `SKILL.md` §4 where they still apply, and last:
 
-**Confirm**: the question text holds the facts, since the person may see
-nothing else: what was picked; what is excluded, by whom and why; every whole
+**Confirm**: the question text holds the facts, one to a line, since the person
+may see nothing else: what was picked; what is excluded, by whom and why; every whole
 folder in `left_out` (hidden, a link, a submodule or another repository) by name
 and reason, and the files there as a count with reasons; the files and lines; how many reviewers,
 and which folders each takes. For `deep` add `then <ceil(findings /
 verifier_batch)> verifiers once findings exist`. The options:
 
 - **Start the review**
-- **Change the selection**: launch nothing. Ask in chat what to change, and
-  start again at step 1 with it.
+- **Change the selection**: launch nothing. Say that they can tell you in chat
+  what to change, and you start again at step 1 with it; or, if they made the
+  selection in the pane (`/review-pane`), that it is still there to change and
+  start again. Then end the turn.
 - **Cancel**: stop. Nothing has been created.
 
 When `defaults.ask` is `false`, state the same facts and go on.

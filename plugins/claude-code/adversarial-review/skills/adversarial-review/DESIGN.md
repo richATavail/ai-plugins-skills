@@ -417,8 +417,9 @@ There is no timer and no age limit that removes anything.
 The pane ships in the same plugin as the skills and reads the files the
 skill already writes. It opens only on `/review-pane`, so a review never
 needs it; installed together, the two cannot drift apart in version.
-It reads, and has one write: it deletes a closed run on a confirm (§7.3).
-It never marks anything closed; that is §7.1.1.
+It reads, and does two things more: it deletes a closed run on a confirm
+(§7.3), and it starts a review (§8.1). It never marks anything closed; that is
+§7.1.1.
 
 What it shows while a run is active:
 
@@ -472,6 +473,43 @@ Not confirmed by tests, only by use in a live session:
 - How the pane draws and responds at different widths, and whether the
   finding buttons behave as the API documents.
 
+### 8.1 Starting a review
+
+The pane offers a new review whenever none is running: as its opening screen
+where there are no runs, else on `w`. One choice runs the command as it is, for
+a review of a change. The other opens the project's tree, to pick and exclude
+files and folders (§5.6).
+
+**The pane only builds a command that could have been typed.** It decides
+nothing about the review. Start runs that command, and the conversation asks what
+is left and confirms, so what was picked is seen a second time with its size
+before anything runs. Edit puts the same command in the prompt box, for adding a
+goal; it never writes over a draft.
+
+**A row that says picked is reviewed.** The marks follow the command's rule, the
+nearest one deciding, and every row shows the mark in force. A folder's pick does
+not show on what it does not settle: files git ignores, likely dependencies
+(which the coordinator judges), repositories of their own, and hidden folders
+where there is no git. Each can be picked itself, and every pick is sent, even
+inside a picked folder. Links the review does not follow cannot be marked. The
+one thing the tree does not show is `[ignore].paths`, which the confirmation
+does.
+
+**The newest run decides what is offered**, not the one on screen, so looking
+back at an old run is no way to start a second review over one in progress. A
+review that starts takes the pane from these screens, and the marks are kept
+unless it is the one they were for.
+
+**The selection is kept** until a review of existing code newer than it appears,
+so "Change the selection" returns to it. It lives in the session and is not
+written to disk: a saved one could be sent later by mistake.
+
+Names are quoted for a shell. A name with a backtick or a control character is
+refused, since skill text can run commands written in backticks. The command is
+sent under the skill's full name, `adversarial-review:adversarial-review`, the
+one Claude Code lists. A folder shows at most 500 entries and says how many more
+there are.
+
 ## 9. Files
 
 The plugin, `plugins/claude-code/adversarial-review/` in the repository and
@@ -499,7 +537,8 @@ skills/adversarial-review-resolve/
 hooks/hooks.json
 hooks/register.tsx           engine wiring: command, timer, pane
 hooks/summary.ts             parsing, counting, config file order; tested
-hooks/summary.test.ts
+hooks/tree.ts                the new-review tree and its command (§8.1); tested
+hooks/summary.test.ts, tree.test.ts, register.test.tsx
 types/index.d.ts
 ```
 

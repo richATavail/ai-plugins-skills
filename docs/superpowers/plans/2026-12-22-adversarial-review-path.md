@@ -263,7 +263,7 @@ expect(reviewArgs({ '': 'picked' }, false, '/r', '/r')).toEqual({ args: '--path 
 expect(reviewArgs({ src: 'excluded' }, false, '/r', '/r')).toEqual({ refusal: 'Pick at least one file or folder.' })
 ```
 
-  Also: a mark that repeats what it inherits, and an exclusion outside every pick, are left out of the arguments; a path with a backtick or control character is refused by name, since skill text can run commands written in backticks; `treeRows` shows children only of open folders, folders first, then by name; `parseBuildFolders` reads a list over several lines; `offersNewReview` is true for null, `complete` and `failed`, false for `running`.
+  Also: an exclusion outside every pick is left out of the arguments, while every pick is sent; a path with a backtick or control character is refused by name, since skill text can run commands written in backticks; `treeRows` shows children only of open folders, folders first, then by name; `parseBuildFolders` reads a list over several lines; `offersNewReview` is true for null, `complete` and `failed`, false for `running`.
 - [ ] **Step 2:** Run `claude plugin test .`. Expected: failure.
 - [ ] **Step 3:** Implement. Everything here is pure; reading disk belongs to `register.tsx`.
 - [ ] **Step 4:** Run the gate. Expected: pass.
@@ -273,6 +273,10 @@ expect(reviewArgs({ src: 'excluded' }, false, '/r', '/r')).toEqual({ refusal: 'P
 **Files:** Modify `hooks/register.tsx`, `types/index.d.ts`, `README.md`, `S/DESIGN.md` §8, `S/TESTING.md`, `.claude-plugin/plugin.json` (`0.7.0`).
 
 **Interfaces:** Consumes Task 7's functions and Task 6's answers. Adds one state key, `builder: { step: 'closed' | 'choose' | 'tree'; marks: Marks; open: string[]; listing: Record<string, Entry[]>; deep: boolean }`.
+
+**Changed after review:** the types in `types/index.d.ts` and the behavior in `S/DESIGN.md` §8.1 supersede the shapes and keys below where they differ.
+
+**Trial results (Task 6):** `$.command.run` starts the skill, arguments intact, under its full name `adversarial-review:adversarial-review`. Questions work with the pane open. The pane scrolls by itself, so every row is drawn and there is no paging.
 
 **Behavior:**
 - With no runs, the pane opens on the choice between Changes and Existing code. With an ended run on screen, `w: new review` opens it, and `w` again returns to the run. Neither shows while a run is active.

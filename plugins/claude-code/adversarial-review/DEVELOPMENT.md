@@ -53,5 +53,6 @@ installs from GitHub see a new version only when it changes.
 - Do not also load the plugin from a `dev-mods` folder or `--plugin-dir`; two
   copies register `/review-pane` twice.
 - Behavior that needs no UI (parsing, counting, status text, the order of
-  configuration files) lives in `hooks/summary.ts` so `summary.test.ts` can
-  cover it.
+  configuration files) lives in `hooks/summary.ts`, and the new-review tree's in
+  `hooks/tree.ts`, so that plain tests can cover it. `hooks/register.test.tsx`
+  mounts the pane over a project held in memory.

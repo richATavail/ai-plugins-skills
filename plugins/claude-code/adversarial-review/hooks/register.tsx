@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { FindingView, RunChoice, RunView, Severity } from '../types'
+import type { Builder, Entry, FindingView, RunChoice, RunView, Severity } from '../types'
 import {
   buildRun,
   choiceLabel,
@@ -19,6 +19,18 @@ import {
   statusText,
   stepSelection,
 } from './summary'
+import {
+  cycleMark,
+  dropMissing,
+  folderEntries,
+  isAwaitedRun,
+  markCounts,
+  parseBuildFolders,
+  reviewArgs,
+  rowLabel,
+  treeRows,
+} from './tree'
+import type { Found } from './tree'
 
 const PANE = 'adversarial-review'
 const OUTPUT = '.adversarial-review'
@@ -27,6 +39,21 @@ const WIDE = 90
 const LIST_WIDTH = 36
 const GUTTER = 2
 const RUN_CHOICES = 8
+// The skill's full name, the only one Claude Code lists it under.
+const REVIEW = 'adversarial-review:adversarial-review'
+
+const NO_BUILDER: Builder = {
+  step: 'closed',
+  marks: {},
+  open: [],
+  listing: {},
+  deep: false,
+  root: '',
+  cwd: '',
+  isGit: false,
+  trouble: {},
+  message: '',
+}
 
 const runAtom = atom({ plugin: 'adversarial-review', key: 'run' } as const, null)
 const selectedAtom = atom({ plugin: 'adversarial-review', key: 'selected' } as const, null)
@@ -37,6 +64,9 @@ const deletingAtom = atom({ plugin: 'adversarial-review', key: 'deleting' } as c
 const runsAtom = atom({ plugin: 'adversarial-review', key: 'runs' } as const, [])
 const choicesAtom = atom({ plugin: 'adversarial-review', key: 'choices' } as const, [])
 const excerptAtom = atom({ plugin: 'adversarial-review', key: 'excerpt' } as const, null)
+
+const builderAtom = atom({ plugin: 'adversarial-review', key: 'builder' } as const, NO_BUILDER)
+const busyAtom = atom({ plugin: 'adversarial-review', key: 'busy' } as const, false)
 
 // Zed's own command-line tool. A bare `zed` on PATH may be something else
 // entirely (OpenZFS ships a daemon of that name), so it is never trusted.
@@ -62,6 +92,8 @@ type Files = {
   findingsText: string
   checksText: string
   runs: string[]
+  // The newest run's run.json, whichever run is on screen; '' if unreadable.
+  newestText: string
   // Each listed run's run.json and findings.jsonl; read only while the chooser is open.
   summaries: [string, string, string][]
 }
@@ -108,6 +140,7 @@ async function readRun($: EngineInterface, cwd: string, pinned: string | null): 
       runText: await $.fs.read(`${base}/${runId}/run.json`),
       findingsText: await $.fs.read(`${base}/${runId}/findings.jsonl`),
       checksText: await readOptional($, `${base}/${runId}/checks.jsonl`),
+      newestText: await readOptional($, `${base}/${runs[0] ?? runId}/run.json`),
     }
   }
   return null
@@ -119,11 +152,45 @@ let lastCwd = ''
 let pinnedRun: string | null = null
 let pickerOpen = false
 let editorCache: string | null | undefined
+// The newest run when a selection was sent, '' if there was none, or null when
+// no review of it is expected. The selection is kept until its run appears.
+let newestWhenSent: string | null = null
+// The run last seen going, so that its start is acted on once.
+let lastBusy = ''
 
 // Files may be mid-write or absent; a failed tick is retried by the next
 // one, so nothing here is allowed to throw out of the timer.
 async function poll($: EngineInterface, cwd: string): Promise<void> {
   lastCwd = cwd
+  // Following a run that was waited for changes which one is shown.
+  if (await showRun($, cwd)) await showRun($, cwd)
+}
+
+// Act on the newest run, whichever is on screen. A review in progress takes the
+// pane from the new-review screens, and one that was sent from them ends the
+// selection. True when the run on screen has to change.
+async function followNewest($: EngineInterface, newestText: string): Promise<boolean> {
+  if (newestText === '') return false
+  const newest = buildRun(newestText, '')
+  const isBusy = newest.state === 'running'
+  if ((await read($, busyAtom)) !== isBusy) await update($, busyAtom, () => isBusy)
+  if (isAwaitedRun(newestWhenSent, newest)) {
+    newestWhenSent = null
+    lastBusy = newest.runId
+    await update($, builderAtom, () => NO_BUILDER)
+    if (pinnedRun === null || pinnedRun === newest.runId) return false
+    pinnedRun = null
+    await update($, pinnedAtom, () => null)
+    return true
+  }
+  if (isBusy && lastBusy !== newest.runId) {
+    lastBusy = newest.runId
+    await change($, { step: 'closed', message: '' })
+  }
+  return false
+}
+
+async function showRun($: EngineInterface, cwd: string): Promise<boolean> {
   try {
     const files = await readRun($, cwd, pinnedRun)
     if (files === null) {
@@ -133,9 +200,11 @@ async function poll($: EngineInterface, cwd: string): Promise<void> {
         await update($, runAtom, () => null)
         await update($, runsAtom, () => [])
         await update($, choicesAtom, () => [])
+        await update($, busyAtom, () => false)
       }
-      return
+      return false
     }
+    if (await followNewest($, files.newestText)) return true
     const view = buildRun(files.runText, files.findingsText, files.checksText, files.root)
     const choices = files.summaries.flatMap(([id, runText, findingsText]): RunChoice[] => {
       try {
@@ -165,6 +234,7 @@ async function poll($: EngineInterface, cwd: string): Promise<void> {
   } catch {
     // Retried on the next tick.
   }
+  return false
 }
 
 // Make `f` the selected finding and read the code around it. The path is the
@@ -265,6 +335,200 @@ async function switchRun($: EngineInterface, id: string | null) {
   await poll($, lastCwd)
 }
 
+async function change($: EngineInterface, part: Partial<Builder>): Promise<void> {
+  await update($, builderAtom, builder => ({ ...(builder as Builder), ...part }))
+}
+
+async function runGit($: EngineInterface, cwd: string, args: string[], stdin?: string): Promise<string> {
+  try {
+    const result = await $.process.run(['git', '-C', cwd, ...args], stdin === undefined ? {} : { stdin })
+    return result.exitCode === 0 ? result.stdout : ''
+  } catch {
+    return ''
+  }
+}
+
+async function buildFolders($: EngineInterface, root: string): Promise<string[]> {
+  for (const path of editorConfigFiles(root, await $.env.get('HOME'), $.plugin.root)) {
+    const found = parseBuildFolders(await readOptional($, path))
+    if (found !== null) return found
+  }
+  return []
+}
+
+async function linkTarget($: EngineInterface, path: string, root: string): Promise<Found['link']> {
+  try {
+    const { kind, realPath } = await $.fs.stat(path, { resolve: true })
+    if (realPath === undefined || !realPath.startsWith(`${root}/`)) return 'outside'
+    return kind === 'dir' ? 'folder' : 'file'
+  } catch {
+    // Leads nowhere, so there is nothing in the project to review.
+    return 'outside'
+  }
+}
+
+// Read one folder of the tree. A folder that cannot be read says so on its own
+// row, and the rest of the tree still works. What was read is dropped if the
+// tree has moved to another root meanwhile.
+async function readFolder($: EngineInterface, folder: string): Promise<void> {
+  const { root, isGit } = (await read($, builderAtom)) as Builder
+  const settle = (next: (builder: Builder) => Partial<Builder>) =>
+    update($, builderAtom, current => {
+      const builder = current as Builder
+      return builder.root === root ? { ...builder, ...next(builder) } : builder
+    })
+  const say = (builder: Builder, text: string) => {
+    const { [folder]: _, ...others } = builder.trouble
+    return text === '' ? others : { ...others, [folder]: text }
+  }
+  try {
+    const at = folder === '' ? root : `${root}/${folder}`
+    const listed = await $.fs.list(at === '' ? '/' : at)
+    const found = await Promise.all(
+      listed.map(async ({ name, kind, isLink }): Promise<Found> => ({
+        name,
+        kind,
+        link: isLink ? await linkTarget($, `${at}/${name}`, root) : null,
+        isRepository: isGit && kind === 'dir' && name !== '.git' && (await $.fs.exists(`${at}/${name}/.git`)),
+      })),
+    )
+    const names = listed.map(({ name }) => name)
+    const paths = names.map(name => (folder === '' ? name : `${folder}/${name}`))
+    const ignored = isGit ? await runGit($, root || '/', ['check-ignore', '-z', '--stdin'], paths.join('\0')) : ''
+    const { entries, hidden } = folderEntries(found, folder, await buildFolders($, root), ignored.split('\0'))
+    await settle(builder => ({
+      listing: { ...builder.listing, [folder]: entries },
+      marks: dropMissing(builder.marks, folder, names),
+      trouble: say(builder, hidden === 0 ? '' : `${hidden} more not shown`),
+    }))
+  } catch {
+    await settle(builder => ({ trouble: say(builder, 'cannot be read') }))
+  }
+}
+
+// What a press does may fail (a prompt box that is gone, a folder that is);
+// the person is told, rather than left with a key that does nothing.
+async function attempt($: EngineInterface, work: () => Promise<void>): Promise<void> {
+  try {
+    await work()
+  } catch (error) {
+    $.ui.toast(`That did not work: ${String(error)}`)
+  }
+}
+
+// The session's directory may be reached through a link, while git reports the
+// real path, so both are resolved before one is compared with the other.
+async function openTree($: EngineInterface): Promise<void> {
+  const given = await $.session.cwd()
+  const cwd = (await $.fs.stat(given, { resolve: true })).realPath ?? given
+  const top = (await runGit($, cwd, ['rev-parse', '--show-toplevel'])).replace(/\n$/, '')
+  const at = { root: (top || cwd).replace(/^\/$/, ''), cwd, isGit: top !== '' }
+  await update($, builderAtom, current => {
+    const builder = current as Builder
+    const kept = builder.root === at.root ? builder : { ...NO_BUILDER, deep: builder.deep }
+    return { ...kept, ...at, step: 'tree' as const, message: '' }
+  })
+  const { open } = (await read($, builderAtom)) as Builder
+  for (const folder of ['', ...open]) await readFolder($, folder)
+}
+
+async function toggleFolder($: EngineInterface, folder: string): Promise<void> {
+  let isOpening = false
+  await update($, builderAtom, current => {
+    const builder = current as Builder
+    isOpening = !builder.open.includes(folder)
+    const others = builder.open.filter(path => path !== folder)
+    return { ...builder, open: isOpening ? [...others, folder] : others }
+  })
+  if (isOpening) await readFolder($, folder)
+}
+
+// The folder or file whose row was last highlighted. Pressing a key can move
+// the highlight to that key's own button, which is not a row.
+let highlighted: string | null = null
+
+const ROW_KEY = /^(?:mark|open):/
+
+async function toggleHighlighted($: EngineInterface): Promise<void> {
+  const { listing } = (await read($, builderAtom)) as Builder
+  const entry = Object.values(listing)
+    .flat()
+    .find(({ path }) => path === highlighted)
+  if (entry?.isFolder) await toggleFolder($, entry.path)
+  else await change($, { message: 'Move to a folder to open it.' })
+}
+
+async function toggleMark($: EngineInterface, entry: Entry): Promise<void> {
+  if (entry.isFixed) {
+    await change($, { message: 'A review does not follow this link. Pick what it leads to instead.' })
+    return
+  }
+  await update($, builderAtom, current => {
+    const builder = current as Builder
+    return { ...builder, marks: cycleMark(builder.marks, entry.path), message: '' }
+  })
+}
+
+// Run the review command. A second press while the first is on its way would
+// queue a second review.
+let isSending = false
+
+async function runReview($: EngineInterface, args: string): Promise<boolean> {
+  if (isSending) return false
+  isSending = true
+  try {
+    await $.command.run({ command: REVIEW, args })
+    return true
+  } catch (error) {
+    const message = `Could not start the review: ${String(error)}`
+    $.ui.toast(message)
+    await change($, { message })
+    return false
+  } finally {
+    isSending = false
+  }
+}
+
+async function startChanges($: EngineInterface): Promise<void> {
+  await change($, { message: 'Answer the questions in the conversation.' })
+  await runReview($, '')
+}
+
+// The arguments for the selection, or null after saying why there are none.
+async function selectionArgs($: EngineInterface): Promise<string | null> {
+  const { marks, deep, root, cwd } = (await read($, builderAtom)) as Builder
+  const result = reviewArgs(marks, deep, root, cwd)
+  if ('args' in result) return result.args
+  await change($, { message: result.refusal })
+  return null
+}
+
+async function expectRun($: EngineInterface): Promise<void> {
+  newestWhenSent = ((await read($, runsAtom)) as string[])[0] ?? ''
+}
+
+async function startSelection($: EngineInterface): Promise<void> {
+  const args = await selectionArgs($)
+  if (args === null || isSending) return
+  await expectRun($)
+  await change($, { message: 'Sent: answer in the conversation. Your selection stays until the review starts.' })
+  await runReview($, args)
+}
+
+async function editCommand($: EngineInterface): Promise<void> {
+  const args = await selectionArgs($)
+  if (args === null) return
+  if ((await $.prompt.read()).text.trim() !== '') {
+    await change($, { message: 'Your prompt has a draft; send or clear it first.' })
+    return
+  }
+  const { isFilled } = await $.prompt.fill({ text: `/${REVIEW} ${args}` })
+  if (isFilled) await expectRun($)
+  await change($, {
+    message: isFilled ? 'The command is in your prompt, to edit and send.' : 'The prompt box is busy; try again.',
+  })
+}
+
 // The review skill's `[pane].editor`, from its configuration layers (see
 // `editorConfigFiles`); null when none sets a usable one.
 async function configuredEditor($: EngineInterface, root: string): Promise<string | null> {
@@ -325,7 +589,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'review-pane',
-      description: 'Show the findings of the latest /adversarial-review run',
+      description: 'Show the findings of the latest /adversarial-review run, or start a new one',
     })
     $.clock.every(POLL_MS, () => {
       void poll($, e.cwd)
@@ -342,6 +606,11 @@ export const register: Register = on => {
     return { text: 'Adversarial review pane opened.' }
   })
 
+  on('ui.focus', { component: 'Pane', requestId: PANE }, ($, e, next) => {
+    if (e.element !== undefined && ROW_KEY.test(e.element)) highlighted = e.element.replace(ROW_KEY, '')
+    return next(e)
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Code, Text } = $.ui.resolve(e)
     const view = (await read($, runAtom)) as RunView | null
@@ -353,11 +622,87 @@ export const register: Register = on => {
     const deleting = await read($, deletingAtom)
     const shownExcerpt = await read($, excerptAtom)
 
-    if (view === null) {
+    const builder = (await read($, builderAtom)) as Builder
+    const isOffered = !(await read($, busyAtom))
+    const focusHint = !e.props.isFocused && (
+      <Text dimColor>Keys are off: press ctrl+x then tab to use them (esc returns).</Text>
+    )
+
+    if (isOffered && builder.step === 'tree') {
+      const counts = markCounts(builder.marks)
       return (
-        <Box>
-          <Text dimColor>No adversarial-review run found in this repository.</Text>
-          <Text dimColor>Start one with /adversarial-review; /adversarial-review-resolve --list shows past runs.</Text>
+        <Box flexDirection="column">
+          <Text bold>
+            Choose what to review: {counts.picked} picked · {counts.excluded} excluded
+          </Text>
+          <Text dimColor>Enter on a name: pick, exclude, unset. o: open or close that folder.</Text>
+          <Box flexWrap="wrap" columnGap={2}>
+            <Button
+              plain
+              key="toggle"
+              hotkey="o"
+              label="open/close folder"
+              onPress={() => attempt($, () => toggleHighlighted($))}
+            />
+            <Button plain hotkey="s" label="start" onPress={() => attempt($, () => startSelection($))} />
+            <Button plain hotkey="e" label="edit command" onPress={() => attempt($, () => editCommand($))} />
+            <Button
+              plain
+              hotkey="d"
+              label={builder.deep ? 'deep on' : 'deep off'}
+              onPress={() =>
+                update($, builderAtom, current => ({ ...(current as Builder), deep: !(current as Builder).deep }))
+              }
+            />
+            <Button plain hotkey="c" label="clear" onPress={() => change($, { marks: {}, message: '' })} />
+            <Button plain hotkey="w" label="back" onPress={() => change($, { step: 'choose', message: '' })} />
+          </Box>
+          {focusHint}
+          {builder.message !== '' && <Text bold>{builder.message}</Text>}
+          <Text dimColor>{rule(e.props.bodyColumns)}</Text>
+          {treeRows(builder.listing, builder.open, builder.marks, builder.isGit).map(row => {
+            const { path, isFolder } = row.entry
+            const notes = [row.entry.note, builder.trouble[path] ?? ''].filter(text => text !== '').join('; ')
+            // The name comes first; a note takes the room that is left.
+            const label = rowLabel(row, Math.max(10, e.props.bodyColumns - (isFolder && path !== '' ? 9 : 1)))
+            const room = e.props.bodyColumns - label.length - (isFolder && path !== '' ? 11 : 2)
+            const note = notes === '' || room < 8 ? '' : `(${clip(notes, room - 2)})`
+            return (
+              <Box key={`row:${path}`} columnGap={1}>
+                <Button
+                  plain
+                  key={`mark:${path}`}
+                  label={label}
+                  onPress={() => toggleMark($, row.entry)}
+                />
+                {isFolder && path !== '' && (
+                  <Button
+                    plain
+                    key={`open:${path}`}
+                    label={row.isOpen ? '▾ close' : '▸ open'}
+                    onPress={() => toggleFolder($, path)}
+                  />
+                )}
+                {note !== '' && <Text dimColor>{note}</Text>}
+              </Box>
+            )
+          })}
+        </Box>
+      )
+    }
+
+    if (view === null || (isOffered && builder.step === 'choose')) {
+      return (
+        <Box flexDirection="column">
+          <Text bold>New review</Text>
+          {view === null && <Text dimColor>No review has been run here yet.</Text>}
+          <Button plain hotkey="b" label="changes: a branch, or uncommitted work" onPress={() => attempt($, () => startChanges($))} />
+          <Button plain hotkey="f" label="files and folders, as they stand" onPress={() => attempt($, () => openTree($))} />
+          {view !== null && (
+            <Button plain hotkey="w" label="back to the last review" onPress={() => change($, { step: 'closed' })} />
+          )}
+          {focusHint}
+          {builder.message !== '' && <Text bold>{builder.message}</Text>}
         </Box>
       )
     }
@@ -395,6 +740,9 @@ export const register: Register = on => {
         <Button plain hotkey="l" label={mark('low', 'low')} onPress={() => setFilter($, root, view, 'low')} />
         <Button plain hotkey="o" label="open" onPress={() => openInEditor($, root, detail)} />
         <Button plain hotkey="r" label="runs" onPress={() => togglePicker($)} />
+        {isOffered && (
+          <Button plain hotkey="w" label="new review" onPress={() => change($, { step: 'choose', message: '' })} />
+        )}
         {view.closed && view.state !== 'running' && deleting === null && (
           <Button plain hotkey="x" label="delete run" onPress={() => askDelete($, view)} />
         )}
@@ -507,7 +855,7 @@ export const register: Register = on => {
         {header}
         {divider}
         {keys}
-        {!e.props.isFocused && <Text dimColor>Keys are off: press ctrl+x then tab to use them (esc returns).</Text>}
+        {focusHint}
         {divider}
         {deleting !== null && (
           <Box flexDirection="column">
