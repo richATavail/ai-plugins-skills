@@ -295,10 +295,6 @@ A view for people without Claude Code comes after these.
 
 ## Still to try
 
-- That a Claude chat in Zed no longer has each tool twice. Zed gives its servers to
-  every agent run in it, and no setting of Zed's was found that keeps one from
-  some of them. A rule in Claude Code's settings, denying the server by its name,
-  hid its tools and kept the plugin's in a terminal session; the README gives it.
 - That our own zip, from a GitHub release, installs and runs, on a Mac and on
   Linux. Stage 4 rests on it.
 - That the server answers OpenCode, which is left for later. `rmcp` 3.17 answered both the current
@@ -313,6 +309,12 @@ the agent that they had. It read the answer from the ledger, a reply of the
 person's own words included, and settled the decision, and the open pane showed
 it settled. The person filed the first chat's ledger session under a topic before
 answering, and its answer still reached the agent.
+
+Zed gives its servers to every agent run in it, and no setting of Zed's was found
+that keeps one from some of them. A Claude chat there had each of the three tools
+twice, the plugin's and the server's. With a rule in Claude Code's settings that
+denies the server by its name, a new chat had the plugin's three alone. The
+README gives the rule.
 
 ## Checking it
 
