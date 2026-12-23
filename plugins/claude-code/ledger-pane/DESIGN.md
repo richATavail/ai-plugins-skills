@@ -960,6 +960,7 @@ JSON on standard input and output:
 | `sql` | Runs a script on a database, making its folder where there is none, until a statement fails; gives the last rows. It waits up to 5 seconds for another writer |
 | `copy` | Makes the copy kept from before an upgrade (below) |
 | `chats` | Finds the lines of a type in the transcripts of the chats named (§6.1) |
+| `project` | Tells which project a folder is in, by the folder's true name; asked on Windows, where a folder opens in any letter case |
 
 The plugin holds a build for each system and processor, in
 `programs/<system>-<processor>/`, and picks one by `$.session.machine()`. It is

@@ -16,6 +16,7 @@ only, and may turn out otherwise.
 | `HOME` is not set, for a plugin either; `USERPROFILE` is. An SSH session sets it, so a test made over SSH must clear it first | Tried |
 | Rust's `home_dir` reads `USERPROFILE` on Windows and, since 1.85, never `HOME` | Read |
 | Git writes paths as `C:/work/app`, and a shared folder as `//server/share`. Claude Code gives a plugin `C:\work\app`, for the project (`$.session.root()`) and for the plugin's folder (`$.plugin.root`) | Tried |
+| A folder opens in whatever letter case it is typed, and a terminal and Claude Code both keep what was typed: one folder in two cases was two projects | Tried |
 | A plugin can start a program in its own folder, by a path with either stroke, with `.exe` or without. The first start took 3.3 s, later ones 60 ms. The program was not signed, but built on that machine | Tried |
 | Text that is not English goes through a program's input and output whole | Tried |
 | `$.process.run` refuses a command that is found only in the current folder, which keeps a repository from supplying one | Tried |
@@ -86,7 +87,10 @@ means testing two ways for good.
 ### One spelling for a path
 
 A path is kept as git writes it, `C:/work/app`, whoever gives it. Two spellings made two
-projects of one folder. *For the others:* the same wherever a path is stored or compared.
+projects of one folder. Letter case makes two as well, and only the system knows a folder's
+true name, so `ledger-pane` has its program ask (Rust's `fs::canonicalize`).
+*For the others:* the same wherever a path is stored or compared. Without a program, compare
+paths on Windows without regard to case.
 
 ### The home folder is `USERPROFILE` first
 

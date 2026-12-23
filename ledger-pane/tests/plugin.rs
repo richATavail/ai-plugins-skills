@@ -473,3 +473,58 @@ fn a_line_that_is_not_text_is_passed_over() {
 	let nowhere = folder.path().join("nowhere");
 	assert_eq!(forks(&nowhere, &["new"]), json!({"new": []}));
 }
+
+/// Runs git in a folder, with an identity of its own.
+fn git(folder: &Path, arguments: &[&str]) {
+	let done = Command::new("git")
+		.arg("-C")
+		.arg(folder)
+		.args(["-c", "user.name=t", "-c", "user.email=t@t.test"])
+		.args(arguments)
+		.output()
+		.expect("git runs");
+	assert!(done.status.success(), "{done:?}");
+}
+
+/// The project a folder is in, by the rule the server files an agent's items
+/// by, so that the plugin files the same work in the same place.
+#[test]
+fn a_folders_project_is_told() {
+	let top = TempDir::new().expect("a folder can be made");
+	let (app, below) = (top.path().join("App"), top.path().join("App/src"));
+	fs::create_dir_all(&below).expect("the folder is made");
+	git(&app, &["init", "-q"]);
+	git(&app, &["remote", "add", "origin", "https://git.test/app"]);
+	let told = |folder: &Path| {
+		done(
+			"project",
+			&json!({"folder": folder.to_str().expect("text")}),
+		)
+	};
+	let given = told(&below).expect("it is told");
+	assert_eq!(given["remote"], "https://git.test/app");
+	let root = given["root"].as_str().expect("it is text");
+	assert!(root.ends_with("/App"), "{root}");
+	assert_eq!(told(&app), Ok(given));
+	assert!(told(&top.path().join("nowhere")).is_err());
+}
+
+/// Windows opens a folder in whatever letter case it is typed, and a terminal
+/// keeps what was typed: one project would be two.
+#[cfg(windows)]
+#[test]
+fn a_folder_has_one_project_in_any_letter_case() {
+	let top = TempDir::new().expect("a folder can be made");
+	let app = top.path().join("App");
+	let plain = top.path().join("Plain");
+	fs::create_dir_all(&app).expect("the folder is made");
+	fs::create_dir_all(&plain).expect("the folder is made");
+	git(&app, &["init", "-q"]);
+	for folder in [&app, &plain] {
+		let folder = folder.to_str().expect("it is text");
+		let told = |folder: &str| done("project", &json!({"folder": folder}));
+		let given = told(folder).expect("it is told");
+		assert_eq!(told(&folder.to_uppercase()), Ok(given.clone()));
+		assert_eq!(told(&folder.to_lowercase()), Ok(given));
+	}
+}

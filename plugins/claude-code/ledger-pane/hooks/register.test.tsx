@@ -79,6 +79,8 @@ type Machine = {
   stat?: (name: string) => { size: number; mtimeMs: number } | null
   // What the host says it runs on; without this, a Mac.
   machine?: { sysname: string; machine: string }
+  // What the ledger's program says of a folder's project, which is asked on Windows.
+  projectOf?: (folder: string) => { root: string; remote: string | null } | null
   // Whether the ledger can be copied; without this, it can.
   isCopied?: boolean
   // Whether the ledger's program starts; without this, it does.
@@ -180,6 +182,12 @@ function world(
         const chats = input.chats as string[]
         const lines = await Promise.all(chats.map(async chat => [chat, (await found(chat)).split('\n').filter(line => line !== '')]))
         return ok(JSON.stringify(Object.fromEntries(lines)))
+      }
+      if (e.argv[2] === 'project') {
+        const project = machine.projectOf?.(String(input.folder)) ?? null
+        return project === null
+          ? { value: { exitCode: 1, stdout: '', stderr: 'git cannot be run', isStdoutTruncated: false, isStderrTruncated: false } }
+          : ok(JSON.stringify(project))
       }
       calls.databases.add(String(input.database))
       if (e.argv[2] === 'copy') {
@@ -3686,6 +3694,17 @@ describe('the ledger’s program on each kind of machine', () => {
     expect([...calls.programs].every(path => path.endsWith('programs/windows-x86_64/ledger-pane.exe'))).toBe(true)
     expect([...calls.databases]).toEqual(['C:/Users/pat/.claude/ledger-pane/ledger.db'])
     expect(registered(calls, 'C:/work/app')).toBe(true)
+  })
+
+  // A terminal there keeps a folder as it was typed, in any letter case.
+  test('on Windows a folder’s project is the one the program tells', async ($, on) => {
+    const projectOf = (folder: string) => (folder === 'C:/work/app/src' ? { root: 'C:/Work/App', remote: null } : null)
+    const calls = world(on, empty, undefined, () => 'c:\\work\\app\\src', undefined, { files: {}, env: { USERPROFILE: 'C:\\Users\\pat' }, machine: WINDOWS, projectOf })
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    await start($)
+    await $.prompt.submit({ text: 'hello', wait: false, origin: { kind: 'composer' } })
+    expect(registered(calls, 'C:/Work/App')).toBe(true)
+    expect(registered(calls, 'C:/work/app/src')).toBe(false)
   })
 
   test('on Windows a bead made through PowerShell is recorded', async ($, on) => {

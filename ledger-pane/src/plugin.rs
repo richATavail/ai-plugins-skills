@@ -26,6 +26,8 @@ use rusqlite::{
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
+use crate::project::{Project, project_of};
+
 /// How long a script waits for another program's write to end.
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -63,6 +65,13 @@ struct ToFind {
 	is_first_only: bool,
 }
 
+/// What the `project` job is given.
+#[derive(Deserialize)]
+struct ToPlace {
+	/// Any folder, by its whole path.
+	folder: String,
+}
+
 /// Does the job named, reading what it needs from `input` and writing what it
 /// gives to `output` once it is whole.
 ///
@@ -95,6 +104,12 @@ pub fn run(
 				is_first_only,
 			} = read(input)?;
 			chats::lines(&folder, &kind, &chats, is_first_only).into()
+		}
+		"project" => {
+			let ToPlace { folder } = read(input)?;
+			let Project { root, remote } =
+				project_of(&folder).map_err(|why| why.0)?;
+			json!({"root": root, "remote": remote})
 		}
 		_ => return Err(format!("there is no job {job}")),
 	};

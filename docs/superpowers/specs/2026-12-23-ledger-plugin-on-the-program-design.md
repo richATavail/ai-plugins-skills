@@ -93,8 +93,9 @@ job reads JSON on standard input and writes JSON.
   way back to an older ledger, and it sets no permissions.
 - **A project has one name.** Every path is kept as git writes it, by the rule the
   program has already (`written`, `windows_path`), and shared cases hold the plugin to
-  the same. Asking the program each time was thought of, and is a start of it for what
-  the plugin can do itself.
+  the same. On Windows the plugin has the program tell a session's project once, by a
+  fourth job, `project`: a folder opens there in any letter case, and only the system
+  knows its true name.
 - **The home folder is the program's too.** On Windows that is `USERPROFILE` before
   `HOME`, as Rust has it: a Unix shell there may set `HOME` to another
   folder, and the pane and the view would then show two ledgers.

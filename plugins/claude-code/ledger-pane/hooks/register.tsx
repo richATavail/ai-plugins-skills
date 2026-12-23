@@ -387,8 +387,16 @@ const lookups = ($: EngineInterface): CommandRunner => async argv => $.process.r
  * The host answers for the folder the shell is in, which a `cd` may have left
  * in a repository nested in the project, so it is asked only when that is the
  * root too, and `git` is asked of the root otherwise.
+ *
+ * On Windows the ledger's program is asked instead. A folder opens there in
+ * whatever letter case it is typed, and the program finds its true name, as it
+ * does for other agents' items; else one project would be two.
  */
 async function projectAt($: EngineInterface, root: string): Promise<{ root: string; remote: string | null }> {
+  if (onWindows) {
+    const told = await programIn($)('project', { folder: root }).catch(() => null)
+    if (told !== null) return told as { root: string; remote: string | null }
+  }
   const isShellThere = written(await $.session.cwd()) === root
   const repo = isShellThere ? await $.session.repo() : await repositoryAt(lookups($), root)
 

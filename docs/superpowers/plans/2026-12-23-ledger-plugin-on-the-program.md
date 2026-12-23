@@ -292,6 +292,8 @@ Needs the branch pushed, which is asked for first.
   any repository. Expect one project each, the view and the pane agreeing.
 - [ ] See that a bead made through each of Claude's two command tools is recorded, and what
   becomes of a `bd` that is a `.cmd` file.
+- [x] A folder in another letter case was a second project: have the program tell a
+  session's project on Windows, by a job `project`.
 - [ ] See that no console window flashes while the plugin works.
 - [ ] Put each result in `docs/windows-support.md`, what failed too. Independent review of the
   epic; stop for the person.
