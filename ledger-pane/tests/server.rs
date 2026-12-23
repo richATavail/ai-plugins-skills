@@ -324,7 +324,7 @@ fn a_call_that_cannot_be_placed_is_refused_to_the_agent() {
 	let (is_refused, why) = client.call_bare("record_decision", ask.clone());
 	assert!(is_refused && why.contains("folder is needed"), "{why}");
 	let mut nowhere = ask.clone();
-	nowhere["folder"] = json!("/no/such/folder");
+	nowhere["folder"] = json!(client.folder.path().join("gone"));
 	let (is_refused, why) = client.call_bare("record_decision", nowhere);
 	assert!(is_refused && why.contains("no folder"), "{why}");
 	let mut unknown = ask;
@@ -497,5 +497,11 @@ fn the_project_is_the_folders_whatever_the_surroundings_say() {
 		.raw()
 		.query_row("SELECT root FROM projects", [], |row| row.get(0))
 		.expect("the ledger answers");
-	assert_eq!(Some(root.as_str()), top.to_str());
+	// Written as git prints it, which on Windows is not as the system does.
+	let shown = Command::new("git")
+		.args(["rev-parse", "--show-toplevel"])
+		.current_dir(&below)
+		.output()
+		.expect("git can be run");
+	assert_eq!(root, String::from_utf8_lossy(&shown.stdout).trim_end());
 }

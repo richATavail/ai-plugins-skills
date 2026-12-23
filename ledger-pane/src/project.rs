@@ -75,6 +75,33 @@ fn is_in_repository(folder: &Path) -> bool {
 	folder.ancestors().any(|above| above.join(".git").exists())
 }
 
+/// A path as the ledger writes it: on Windows as git prints one, which is what
+/// is compared, and elsewhere as it is.
+fn written(path: &str) -> String {
+	if cfg!(windows) {
+		windows_path(path)
+	} else {
+		path.to_owned()
+	}
+}
+
+/// A path of Windows' own as git prints it: `C:/work`, for the `\\?\C:\work`
+/// that resolving links gives, and `//server/share` for a shared folder's.
+fn windows_path(path: &str) -> String {
+	let plain = path.strip_prefix(r"\\?\UNC\").map_or_else(
+		|| path.strip_prefix(r"\\?\").unwrap_or(path).to_owned(),
+		|share| format!(r"\\{share}"),
+	);
+	let mut plain = plain.replace('\\', "/");
+	// The same drive is given in either case, and a project has one name.
+	if plain.as_bytes().get(1) == Some(&b':')
+		&& let Some(drive) = plain.get_mut(..1)
+	{
+		drive.make_ascii_uppercase();
+	}
+	plain
+}
+
 /// The folder as given, absolute and there, with its links resolved.
 fn real_folder(folder: &str) -> Result<PathBuf, Refusal> {
 	if !Path::new(folder).is_absolute() {
@@ -108,14 +135,14 @@ fn project_with(
 	ask: impl Fn(&str, &[&str]) -> std::io::Result<Said>,
 ) -> Result<Project, Refusal> {
 	let path = real_folder(folder)?;
-	let Some(real) = path.to_str() else {
+	let Some(real) = path.to_str().map(written) else {
 		return Err(Refusal(format!(
 			"The path of {} is not text the ledger can hold.",
 			plain_line(folder)
 		)));
 	};
 	let outside = || Project {
-		root: real.to_owned(),
+		root: real.clone(),
 		remote: None,
 	};
 	let places = ["rev-parse", "--show-toplevel", "--absolute-git-dir"];
@@ -128,7 +155,7 @@ fn project_with(
 			plain_line(why).trim_end_matches('.')
 		))
 	};
-	let said = match ask(real, &places) {
+	let said = match ask(&real, &places) {
 		Ok(Said::Answer(said)) => said,
 		Ok(Said::Failure(why)) => {
 			if is_outside(&why) || !is_in_repository(&path) {
@@ -144,11 +171,12 @@ fn project_with(
 	let mut lines = said.lines();
 	// An option some version of git does not know is printed back as if it
 	// were the answer, so only a whole path is taken.
-	let Some(tree) = lines.next().filter(|tree| tree.starts_with('/')) else {
+	let Some(tree) = lines.next().filter(|tree| Path::new(tree).is_absolute())
+	else {
 		return Ok(outside());
 	};
-	let root = lines.next().and_then(main_tree).unwrap_or(tree).to_owned();
-	let remote = match ask(real, &["remote", "get-url", "--push", "origin"]) {
+	let root = written(lines.next().and_then(main_tree).unwrap_or(tree));
+	let remote = match ask(&real, &["remote", "get-url", "--push", "origin"]) {
 		Ok(Said::Answer(address)) => Some(address.trim().to_owned())
 			.filter(|address| !address.is_empty()),
 		_ => None,
@@ -158,7 +186,7 @@ fn project_with(
 
 #[cfg(test)]
 mod tests {
-	use std::{io, os::unix::fs::symlink};
+	use std::io;
 
 	use tempfile::TempDir;
 
@@ -172,14 +200,14 @@ mod tests {
 		(held, path)
 	}
 
-	/// A path as text.
-	fn text(path: &Path) -> &str {
-		path.to_str().expect("the test's paths are text")
+	/// A path as the ledger writes it.
+	fn text(path: &Path) -> String {
+		written(path.to_str().expect("the test's paths are text"))
 	}
 
 	/// Runs git in a folder, for a test to set up a repository.
 	fn run(folder: &Path, arguments: &[&str]) {
-		let said = git(text(folder), arguments).expect("git can be run");
+		let said = git(&text(folder), arguments).expect("git can be run");
 		assert!(matches!(said, Said::Answer(_)), "{arguments:?}: {said:?}");
 	}
 
@@ -216,10 +244,10 @@ mod tests {
 		let below = top.join("a/b");
 		fs::create_dir_all(&below).expect("a folder can be made");
 		let expected = Project {
-			root: text(&top).to_owned(),
+			root: text(&top),
 			remote: Some(address.to_owned()),
 		};
-		assert_eq!(project_of(text(&below)), Ok(expected));
+		assert_eq!(project_of(&text(&below)), Ok(expected));
 	}
 
 	/// Agents are often given a working tree of their own; the person sees
@@ -229,24 +257,57 @@ mod tests {
 		let (_held, top) = folder();
 		let (main, linked) = (top.join("main"), top.join("linked"));
 		repository(&main);
-		run(&main, &["worktree", "add", "-q", text(&linked)]);
-		let project = project_of(text(&linked)).expect("it is a project");
+		run(&main, &["worktree", "add", "-q", &text(&linked)]);
+		let project = project_of(&text(&linked)).expect("it is a project");
 		assert_eq!(project.root, text(&main));
 	}
 
-	/// Claude Code gives a session's folder with its links resolved, so one
-	/// reached through a link must not become a project of its own.
+	/// Every spelling of a folder's path must come to the one that git and
+	/// the plugin give it, or one project would be shown as several.
+	#[test]
+	fn a_windows_path_is_written_as_git_prints_it() {
+		for (path, expected) in [
+			(r"\\?\C:\work\app", "C:/work/app"),
+			(r"c:\work\app", "C:/work/app"),
+			("c:/work/app", "C:/work/app"),
+			(r"\\?\C:\", "C:/"),
+			(r"\\?\UNC\server\share\app", "//server/share/app"),
+			(r"\\server\share", "//server/share"),
+			(r"C:\wörk\é", "C:/wörk/é"),
+			("é", "é"),
+		] {
+			assert_eq!(windows_path(path), expected, "{path}");
+		}
+	}
+
+	/// Work outside any repository is filed by the folder it is done in.
 	#[test]
 	fn outside_a_repository_it_is_the_folder_itself() {
 		let (_held, top) = folder();
-		let (real, link) = (top.join("real"), top.join("link"));
-		fs::create_dir(&real).expect("a folder can be made");
-		symlink(&real, &link).expect("a link can be made");
+		let below = top.join("a b");
+		fs::create_dir(&below).expect("a folder can be made");
 		let expected = Project {
-			root: text(&real).to_owned(),
+			root: text(&below),
 			remote: None,
 		};
-		assert_eq!(project_of(text(&link)), Ok(expected));
+		assert_eq!(project_of(&text(&below)), Ok(expected));
+	}
+
+	/// Claude Code gives a session's folder with its links resolved, so one
+	/// reached through a link must not become a project of its own. Windows
+	/// lets only some users make a link.
+	#[cfg(unix)]
+	#[test]
+	fn a_folder_reached_through_a_link_is_the_real_one() {
+		let (_held, top) = folder();
+		let (real, link) = (top.join("real"), top.join("link"));
+		fs::create_dir(&real).expect("a folder can be made");
+		std::os::unix::fs::symlink(&real, &link).expect("a link can be made");
+		let expected = Project {
+			root: text(&real),
+			remote: None,
+		};
+		assert_eq!(project_of(&text(&link)), Ok(expected));
 	}
 
 	/// A folder that names nothing would file work where no one looks.
@@ -260,8 +321,8 @@ mod tests {
 		};
 		assert!(words("work/here").contains("absolute"));
 		assert!(words("~/work").contains("absolute"));
-		assert!(words(text(&top.join("gone"))).contains("no folder"));
-		assert!(words(text(&file)).contains("no folder"));
+		assert!(words(&text(&top.join("gone"))).contains("no folder"));
+		assert!(words(&text(&file)).contains("no folder"));
 	}
 
 	/// Without git, a subfolder would pass for a project; outside a
@@ -271,11 +332,11 @@ mod tests {
 		let absent =
 			|_: &str, _: &[&str]| Err(io::Error::from(io::ErrorKind::NotFound));
 		let (_held, top) = folder();
-		assert!(project_with(text(&top), absent).is_ok());
+		assert!(project_with(&text(&top), absent).is_ok());
 		fs::create_dir(top.join(".git")).expect("a folder can be made");
 		let below = top.join("a");
 		fs::create_dir(&below).expect("a folder can be made");
-		let refused = project_with(text(&below), absent);
+		let refused = project_with(&text(&below), absent);
 		assert!(refused.is_err_and(|no| no.0.contains("git")));
 	}
 
@@ -292,7 +353,7 @@ mod tests {
 		let below = top.join("a");
 		fs::create_dir(&below).expect("a folder can be made");
 		let license = "You have not agreed to the license.\nRun this.";
-		let refused = project_with(text(&below), failing(license))
+		let refused = project_with(&text(&below), failing(license))
 			.expect_err("it cannot be told");
 		assert!(refused.0.contains("agreed to the license. The person"));
 		// Something else is named `.git` there, or the folder is git's own.
@@ -300,11 +361,8 @@ mod tests {
 			"fatal: not a git repository (or any of the parent directories)",
 			"fatal: this operation must be run in a work tree",
 		] {
-			let project = project_with(text(&below), failing(why));
-			assert_eq!(
-				project.map(|one| one.root),
-				Ok(text(&below).to_owned())
-			);
+			let project = project_with(&text(&below), failing(why));
+			assert_eq!(project.map(|one| one.root), Ok(text(&below)));
 		}
 	}
 }

@@ -10,9 +10,8 @@ and an answer you give there reaches the agent.
 
 **Claude Code needs only the plugin**, not this program.
 
-**It works on macOS. Linux is untested, and Windows is not supported yet**: it
-does not understand Windows paths, and the plugin that shows the ledger does not
-run there.
+**It works on macOS. Linux is untested.** On Windows its tests pass, but no agent
+has used it there yet, and the plugin that shows the ledger does not run there.
 
 ## Build it
 
