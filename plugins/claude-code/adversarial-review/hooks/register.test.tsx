@@ -441,3 +441,11 @@ test('the button beside a folder says what it does', async ($, on) => {
   await ui.press({ key: 'open:src' })
   expect(await button()).toBe('▾ close')
 })
+
+test('a finding that cannot be read is announced', async ($, on) => {
+  const files = { ...project().files, ...run(OLD_RUN, 'complete') }
+  files[`${ROOT}/.adversarial-review/${OLD_RUN}/findings.jsonl`] = '{"id": "\\d"}\n'
+  stand(on, project({ files }))
+  const ui = await open($)
+  expect(await shows(ui, '1 finding could not be read')).toBe(true)
+})

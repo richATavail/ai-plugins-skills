@@ -13,9 +13,9 @@ after the report's path. The report is a pure function of those files, so the re
 after it changes a finding's status.
 
 A reviewer that dies mid-write leaves a half-written last line in a
-`.jsonl` file. That one line is dropped and the rest is rendered; a bad
-line anywhere else is an error, since it means the file was damaged and
-not merely cut short.
+`.jsonl` file, without the newline that ends a whole one. That line is dropped
+and the rest is rendered; any other bad line is an error, since dropping it
+could hide a finding.
 
 Needs Python 3.12 or newer and the standard library only.
 """
@@ -410,20 +410,22 @@ def _parse_lines[T](
 		build: Turns a decoded object into a record.
 
 	Returns:
-		The records in file order. A last line that is not valid JSON is
-		dropped as a half-written line.
+		The records in file order. A last line that is not valid JSON and
+		has no newline after it is dropped as half-written.
 
 	Raises:
 		ValueError: If any other line is invalid JSON, or `build` rejects
 			a line, naming the line.
 	"""
-	lines = [line for line in text.splitlines() if line.strip()]
+	# Not `splitlines`: it also splits at characters that JSON allows in text.
+	lines = [line for line in text.split("\n") if line.strip()]
+	is_cut = not text.endswith("\n")
 	records: list[T] = []
 	for number, line in enumerate(lines, start=1):
 		try:
 			raw = decode_object(line)
 		except json.JSONDecodeError as error:
-			if number == len(lines):
+			if is_cut and number == len(lines):
 				break
 			raise ValueError(f"{what} line {number}: not valid JSON") from error
 		except ValueError as error:
@@ -433,6 +435,29 @@ def _parse_lines[T](
 		except ValueError as error:
 			raise ValueError(f"{what} line {number}: {error}") from error
 	return tuple(records)
+
+
+def read_jsonl(path: Path) -> str:
+	"""Read a `.jsonl` file that a reviewer may have been cut off writing.
+
+	Args:
+		path: The file.
+
+	Returns:
+		Its text, without a last line that ends in the middle of a character.
+
+	Raises:
+		OSError: If the file cannot be read.
+		ValueError: If it is not UTF-8 anywhere else.
+	"""
+	data = path.read_bytes()
+	try:
+		return data.decode("utf-8")
+	except UnicodeDecodeError as error:
+		whole = data.rfind(b"\n") + 1
+		if error.start < whole:
+			raise ValueError(f"{path.name}: not valid UTF-8") from error
+		return data[:whole].decode("utf-8")
 
 
 def _finding(raw: dict[str, object]) -> Finding:
@@ -732,11 +757,21 @@ def _finding_html(finding: Finding) -> str:
 	)
 
 
+def _id_order(ident: str) -> list[tuple[int, str]]:
+	"""Sort key that puts `F2` before `F10`, and `P2-F1` before `P10-F1`."""
+	return [
+		(int(part), "") if part.isdecimal() else (-1, part)
+		for part in re.split(r"([0-9]+)", ident)
+	]
+
+
 def _findings_html(live: tuple[Finding, ...]) -> str:
 	"""Render the findings, most severe first."""
 	if not live:
 		return '<p class="empty">No findings.</p>'
-	ordered = sorted(live, key=lambda f: (SEVERITIES.index(f.severity), f.id))
+	ordered = sorted(
+		live, key=lambda f: (SEVERITIES.index(f.severity), _id_order(f.id))
+	)
 	return "".join(_finding_html(finding) for finding in ordered)
 
 
@@ -864,7 +899,7 @@ def _read_scope(run_dir: Path, run: Run) -> Scope | None:
 	if run.target != "path":
 		return None
 	path = run_dir / "coverage.jsonl"
-	text = path.read_text(encoding="utf-8") if path.is_file() else ""
+	text = read_jsonl(path) if path.is_file() else ""
 	assigned = {
 		name: tuple((run_dir / name).read_text(encoding="utf-8").splitlines())
 		for name in {reviewer.files for reviewer in run.reviewers}
@@ -897,12 +932,8 @@ def render_run(run_dir: Path) -> Path:
 		ValueError: If a file's contents are invalid.
 	"""
 	run = parse_run((run_dir / "run.json").read_text(encoding="utf-8"))
-	findings = parse_findings(
-		(run_dir / "findings.jsonl").read_text(encoding="utf-8")
-	)
-	checks = parse_checks(
-		(run_dir / "checks.jsonl").read_text(encoding="utf-8")
-	)
+	findings = parse_findings(read_jsonl(run_dir / "findings.jsonl"))
+	checks = parse_checks(read_jsonl(run_dir / "checks.jsonl"))
 	page = render(
 		run,
 		findings,
@@ -911,7 +942,11 @@ def render_run(run_dir: Path) -> Path:
 		_read_scope(run_dir, run),
 	)
 	target = run_dir / "report.html"
-	target.write_text(page, encoding="utf-8")
+	# Written beside it first, so that a failure leaves the last report whole.
+	# JSON text can hold half of a surrogate pair, which has no UTF-8 form.
+	scratch = run_dir / "report.html.tmp"
+	scratch.write_text(page, encoding="utf-8", errors="backslashreplace")
+	scratch.replace(target)
 	return target
 
 
@@ -1209,6 +1244,87 @@ def _coverage_cases() -> None:
 			raise AssertionError("a damaged coverage line was accepted")
 
 
+def _damage_cases() -> None:
+	"""Self-test cases for run files that are cut short or damaged."""
+	whole = _finding_line("F1", "high", "kept")
+	escape = whole.replace("kept", r"\d")
+
+	# A complete last line that is not JSON is a finding someone recorded:
+	# dropping it could turn the report into "No findings".
+	try:
+		parse_findings(escape + "\n")
+	except ValueError as error:
+		_expect("line 1" in str(error), "the bad last line is not named")
+	else:
+		raise AssertionError("a complete bad last line was dropped")
+	_expect(not parse_findings(escape[:-5]), "a cut last line was kept")
+
+	# These end a line for Python but are ordinary text inside JSON.
+	for char in "\u2028\u2029\x85":
+		text = whole.replace("kept", f"a{char}b")
+		raw = json.dumps(json.loads(text), ensure_ascii=False)
+		_expect(len(parse_findings(f"{raw}\n{whole}\n")) > 1, "a line split")
+
+	with tempfile.TemporaryDirectory() as raw_dir:
+		run_dir = Path(raw_dir)
+		findings = run_dir / "findings.jsonl"
+		(run_dir / "run.json").write_text(_RUN_JSON, encoding="utf-8")
+		(run_dir / "checks.jsonl").write_text("", encoding="utf-8")
+
+		# A reviewer can die in the middle of a character, not only of a line.
+		findings.write_bytes(f'{whole}\n{{"id": "'.encode() + b"\xe2")
+		page = render_run(run_dir).read_text(encoding="utf-8")
+		_expect("kept" in page, "a cut character lost the whole findings")
+
+		# Anywhere else it is damage, and the person needs to know where.
+		findings.write_bytes(b"\xe2\n" + whole.encode() + b"\n")
+		try:
+			render_run(run_dir)
+		except ValueError as error:
+			_expect("findings.jsonl" in str(error), "the file is not named")
+		else:
+			raise AssertionError("undecodable bytes were accepted")
+		_expect(
+			(run_dir / "report.html").read_text(encoding="utf-8") == page,
+			"a failed render changed the report",
+		)
+
+		# JSON can hold half a character pair, which no file can.
+		findings.write_text(
+			whole.replace("kept", r"a\ud800b") + "\n", encoding="utf-8"
+		)
+		page = render_run(run_dir).read_text(encoding="utf-8")
+		_expect(r"a\ud800b" in page, "a lone surrogate is not shown")
+		_expect(
+			sorted(path.name for path in run_dir.iterdir())
+			== ["checks.jsonl", "findings.jsonl", "report.html", "run.json"],
+			"a scratch file was left behind",
+		)
+
+
+def _order_cases(template: str) -> None:
+	"""Self-test cases for the findings' order and what each one shows."""
+	run = parse_run(_RUN_JSON)
+	lines = [_finding_line(f"P1-F{n}", "low", "s") for n in (10, 2, 1)]
+	lines.append(_finding_line("P1-F11", "high", "s"))
+	page = render(run, parse_findings("\n".join(lines)), (), template)
+	shown = re.findall(r'class="id">([^<]+)<', page)
+	_expect(
+		shown == ["P1-F11", "P1-F1", "P1-F2", "P1-F10"],
+		f"findings are out of order: {shown}",
+	)
+	_expect(
+		"<tr><td>edge-cases-and-errors</td>"
+		"<td>1</td><td>0</td><td>3</td><td>4</td></tr>" in page,
+		"the table by dimension is wrong",
+	)
+	_expect(
+		"<dd>empty input returns the wrong result</dd>" in page,
+		"the failure scenario is missing",
+	)
+	_expect("src/a.py:7" in page, "the place is missing")
+
+
 def _self_test() -> int:
 	"""Run the built-in cases.
 
@@ -1281,6 +1397,8 @@ def _self_test() -> int:
 	_presentation_cases(template)
 	_detail_cases(template)
 	_coverage_cases()
+	_damage_cases()
+	_order_cases(template)
 	sys.stdout.write("self-test passed\n")
 	return 0
 

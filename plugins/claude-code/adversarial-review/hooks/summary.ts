@@ -2,22 +2,28 @@ import type { Counts, Excerpt, FindingView, RunChoice, RunView, Severity } from 
 
 const SEVERITIES: Severity[] = ['high', 'medium', 'low']
 
-// A reviewer interrupted mid-write leaves a cut-off last line; it is the only
-// line allowed to fail to parse, mirroring the report renderer.
-function parseLines(text: string): Record<string, unknown>[] {
+// A reviewer interrupted mid-write leaves a cut-off last line, without the
+// newline that ends a whole one; that is dropped, as the report renderer does.
+// Any other line that cannot be read is counted: the renderer refuses the file,
+// while the pane shows the rest and says how many are missing.
+function readLines(text: string): { records: Record<string, unknown>[]; damaged: number } {
   const lines = text.split('\n').filter(line => line.trim() !== '')
+  const isCut = !text.endsWith('\n')
   const out: Record<string, unknown>[] = []
+  let damaged = 0
   lines.forEach((line, index) => {
     try {
       const value: unknown = JSON.parse(line)
       if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
         out.push(value as Record<string, unknown>)
+      } else {
+        damaged += 1
       }
-    } catch (error) {
-      if (index !== lines.length - 1) throw error
+    } catch {
+      if (!isCut || index !== lines.length - 1) damaged += 1
     }
   })
-  return out
+  return { records: out, damaged }
 }
 
 function isRecord(value: unknown): boolean {
@@ -53,16 +59,15 @@ function toFinding(raw: Record<string, unknown>): FindingView | null {
  */
 export function buildRun(runText: string, findingsText: string, checksText = '', root = ''): RunView {
   const meta = JSON.parse(runText) as Record<string, unknown>
-  const all = parseLines(findingsText)
-    .map(toFinding)
-    .filter((f): f is FindingView => f !== null)
+  const read = readLines(findingsText)
+  const all = read.records.map(toFinding).filter((f): f is FindingView => f !== null)
   // Refuted findings (`invalid`) are not live: they stay out of every count.
   const findings = all
     .filter(f => f.status !== 'invalid')
     .sort(
       (a, b) =>
         SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) ||
-        a.id.localeCompare(b.id),
+        a.id.localeCompare(b.id, 'en', { numeric: true }),
     )
   const counts: Counts = { high: 0, medium: 0, low: 0 }
   for (const f of findings) counts[f.severity] += 1
@@ -76,7 +81,8 @@ export function buildRun(runText: string, findingsText: string, checksText = '',
     target: str(meta.target, 'change'),
     counts,
     findings,
-    checks: parseLines(checksText).length,
+    unreadable: read.damaged + read.records.length - all.length,
+    checks: readLines(checksText).records.length,
     root,
   }
 }
@@ -236,7 +242,7 @@ export function runWhen(id: string): string {
  */
 export function describeRun(id: string, runText: string, findingsText: string): RunChoice {
   const meta = JSON.parse(runText) as Record<string, unknown>
-  const live = parseLines(findingsText).filter(f => f.status !== 'invalid')
+  const live = readLines(findingsText).records.filter(f => f.status !== 'invalid')
   const open = live.filter(f => f.status === undefined || f.status === 'open').length
   const deferred = live.filter(f => f.status === 'deferred').length
   const state = str(meta.state, 'unknown')

@@ -37,9 +37,20 @@ test('a cut-off last line is dropped and the rest survives', () => {
   expect(view.findings).toHaveLength(1)
 })
 
-test('a damaged line anywhere else is an error', () => {
-  // Silently rendering around it would hide findings.
-  expect(() => buildRun(RUN, '{"id": "F1", "seve\n' + line('F2', 'low'))).toThrow()
+test('a damaged line is counted, and the rest survives', () => {
+  // Leaving it out without a word would hide a finding, and refusing to draw
+  // would hide them all.
+  const damaged = buildRun(RUN, '{"id": "F1", "seve\n' + line('F2', 'low'))
+  expect([damaged.findings.length, damaged.unreadable]).toEqual([1, 1])
+  // A last line that is complete is damaged too, not cut short.
+  const last = buildRun(RUN, line('F1', 'low') + '\n{"id": "\\d"}\n')
+  expect([last.findings.length, last.unreadable]).toEqual([1, 1])
+  expect(buildRun(RUN, line('F1', 'low') + '\n{"id": "F2", "seve').unreadable).toBe(0)
+})
+
+test('findings of one severity are in number order', () => {
+  const view = buildRun(RUN, ['P1-F10', 'P1-F2', 'P1-F1'].map(id => line(id, 'low')).join('\n'))
+  expect(view.findings.map(f => f.id)).toEqual(['P1-F1', 'P1-F2', 'P1-F10'])
 })
 
 test('a review of existing code outside git reads like any other', () => {

@@ -461,8 +461,9 @@ session's directory and each parent, so a session started in a
 subdirectory still finds it. Without that file the timer clears the status
 line and does nothing else, so the plugin is inert in other projects. A
 tick that fails (a file caught mid-write) is retried by the next. Parsing
-tolerates a half-written last line and refuses damage elsewhere, as the
-report renderer does; refuted (`invalid`) findings stay out of every count.
+drops a half-written last line, one with no newline after it, as the report
+renderer does. At any other bad line the renderer stops with an error, and the
+pane shows the rest and says how many findings it could not read; refuted (`invalid`) findings stay out of every count.
 
 The pure parsing and counting live in `hooks/summary.ts`, which the plugin's
 tests exercise; `hooks/register.tsx` holds the engine wiring.

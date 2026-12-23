@@ -728,6 +728,9 @@ export const register: Register = on => {
         <Text>
           {high} high · {medium} medium · {low} low
         </Text>
+        {view.unreadable > 0 && (
+          <Text bold>{`${view.unreadable} finding${view.unreadable === 1 ? '' : 's'} could not be read; see findings.jsonl.`}</Text>
+        )}
       </Box>
     )
 

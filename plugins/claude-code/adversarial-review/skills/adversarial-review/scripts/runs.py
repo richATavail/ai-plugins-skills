@@ -122,7 +122,7 @@ def summarize(run_dir: Path, now: datetime) -> Summary:
 			(run_dir / "run.json").read_text(encoding="utf-8")
 		)
 		findings = render_report.parse_findings(
-			(run_dir / "findings.jsonl").read_text(encoding="utf-8")
+			render_report.read_jsonl(run_dir / "findings.jsonl")
 		)
 	except (OSError, ValueError):
 		return Summary(run_dir.name, age, "unreadable", "", Counter())
@@ -354,7 +354,8 @@ def _load_records(run_dir: Path) -> list[dict[str, object]]:
 	"""Read `findings.jsonl` as raw objects, refusing a damaged file."""
 	text = (run_dir / "findings.jsonl").read_text(encoding="utf-8")
 	records: list[dict[str, object]] = []
-	for number, line in enumerate(text.splitlines(), start=1):
+	# Not `splitlines`: it also splits at characters that JSON allows in text.
+	for number, line in enumerate(text.split("\n"), start=1):
 		if not line.strip():
 			continue
 		try:
@@ -381,7 +382,8 @@ def _store_records(run_dir: Path, records: list[dict[str, object]]) -> None:
 	path = run_dir / "findings.jsonl"
 	text = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records)
 	scratch = path.with_suffix(".jsonl.tmp")
-	scratch.write_text(text, encoding="utf-8")
+	# Half of a surrogate pair is written as the JSON escape it came from.
+	scratch.write_text(text, encoding="utf-8", errors="backslashreplace")
 	scratch.replace(path)
 	render_report.render_run(run_dir)
 
@@ -590,6 +592,15 @@ def _lifecycle_cases(out: Path, now: datetime) -> None:
 	_expect((out / "current").exists(), "current of another run was removed")
 
 
+def _separator_cases(out: Path, now: datetime) -> None:
+	"""Self-test cases for text that Python, but not JSON, splits into lines."""
+	run_dir = _make_run(out, "20260110T000000Z-sep", "complete", ["open"])
+	# `set` writes these characters as they are, so the next one reads them.
+	for text in ("a\u2028b", "c\x85d", "e\ud800f", "g"):
+		set_status(run_dir, ["F1"], "fixed", text)
+	_expect(summarize(run_dir, now).counts["fixed"] == 1, "a line was split")
+
+
 def _no_git_cases(out: Path, now: datetime) -> None:
 	"""Self-test cases for a machine without the git program."""
 	run_dir = _make_run(out, "20260109T000000Z-nogit", "complete", ["fixed"])
@@ -648,6 +659,7 @@ def _self_test() -> int:
 
 		_verdict_cases(out, now)
 		_lifecycle_cases(out, now)
+		_separator_cases(out, now)
 		_no_git_cases(out, now)
 
 		# A typo in an id must not silently succeed.

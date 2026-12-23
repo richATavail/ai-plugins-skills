@@ -28,6 +28,8 @@ export type RunView = {
   target: string
   counts: Counts
   findings: FindingView[]
+  // Recorded findings that could not be read, so are missing from the rest.
+  unreadable: number
   checks: number
   root: string
 }
