@@ -5,6 +5,7 @@ use std::mem;
 
 use ratatui::{
 	Frame,
+	crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
 	layout::{Position, Rect},
 	style::Style,
 	text::{Line, Span},
@@ -36,6 +37,8 @@ pub(crate) struct Places {
 	pub(crate) seen: Seen,
 	/// Where the trail at the top names each tier, from every project down.
 	pub(crate) trail: Vec<Rect>,
+	/// Where the line at the bottom names each key, with the words and the key.
+	pub(crate) keys: Vec<(Rect, &'static str, KeyEvent)>,
 	/// Where the list is.
 	pub(crate) list: Rect,
 	/// The row on each line of the list, by its place among the rows.
@@ -533,8 +536,9 @@ fn keys(state: &State) -> Vec<&'static str> {
 	}
 }
 
-/// Draws the line of keys, as many as there is room for.
-fn draw_keys(part: &mut Part<'_, '_>, state: &State) {
+/// Draws the line of keys, as many as there is room for, and notes in `places`
+/// where each is.
+fn draw_keys(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 	part.clear();
 	let room = usize::from(part.at.width);
 	if state.is_refused {
@@ -555,12 +559,39 @@ fn draw_keys(part: &mut Part<'_, '_>, state: &State) {
 			_ if keys.contains(&"? help") => width(help),
 			_ => 0,
 		};
-		if width(&line) + width(gap) + width(key) + kept < room {
+		let from = width(&line) + width(gap);
+		if from + width(key) + kept < room {
 			line.push_str(gap);
 			line.push_str(key);
+			let indent = u16::try_from(from).unwrap_or(u16::MAX);
+			let at = part.text_at(0, indent, &vec![piece(*key, None)]);
+			// As this drawing has it, which is what the key will go by.
+			let shows_options = places.seen.is_side || state.is_open;
+			let pressed = key_of(key, shows_options);
+			let named = at.zip(pressed).map(|(at, one)| (at, *key, one));
+			places.keys.extend(named);
 		}
 	}
 	part.line(0, &vec![piece(line, None)], &[]);
+}
+
+/// The key that is named by these words of the line of keys, for a click on
+/// them; `None` where they name none by itself.
+fn key_of(words: &str, shows_options: bool) -> Option<KeyEvent> {
+	let (name, _) = words.split_once(' ')?;
+	let code = match name {
+		// Which option is not said, but one not on the screen is shown first.
+		"1-9" if shows_options => return None,
+		"1-9" => KeyCode::Char('1'),
+		"enter" => KeyCode::Enter,
+		"alt-enter" => {
+			return Some(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
+		}
+		// Any key does, or any but the one named before.
+		"esc" | "any" => KeyCode::Esc,
+		_ => KeyCode::Char(name.chars().next()?),
+	};
+	Some(KeyEvent::from(code))
 }
 
 /// Every key, for the person who asks.
@@ -934,12 +965,17 @@ pub(crate) fn draw(
 				at,
 			});
 		};
+	places.seen.is_side = match looks.layout {
+		Layout::Auto => all.width >= SIDE_FROM,
+		Layout::Side => true,
+		Layout::Stacked => false,
+	};
 	part(Tag::Top, row(all.y, 1), &mut |part| {
 		draw_top(part, state, &mut places)
 	});
 	let bottom = all.y + all.height - 1;
 	part(Tag::Keys, row(bottom, 1), &mut |part| {
-		draw_keys(part, state)
+		draw_keys(part, state, &mut places);
 	});
 	let room = usize::from(all.width) - 2;
 	let told = notices(state, mistakes, room);
@@ -957,11 +993,6 @@ pub(crate) fn draw(
 		part(Tag::List, body, &mut draw_help);
 		return places;
 	}
-	places.seen.is_side = match looks.layout {
-		Layout::Auto => all.width >= SIDE_FROM,
-		Layout::Side => true,
-		Layout::Stacked => false,
-	};
 	if !places.seen.is_side {
 		let body = draw_field(frame, looks, state, body);
 		let mut part = Part {
@@ -1010,11 +1041,7 @@ pub(crate) fn draw(
 #[cfg(test)]
 mod tests {
 	use ratatui::{
-		Terminal,
-		backend::TestBackend,
-		buffer::Buffer,
-		crossterm::event::{KeyCode, KeyEvent},
-		style::Color,
+		Terminal, backend::TestBackend, buffer::Buffer, style::Color,
 	};
 
 	use super::*;
@@ -1287,6 +1314,63 @@ mod tests {
 		state.selected = settled.expect("it is shown");
 		let (_, places) = show(&mut state, &Looks::default(), (112, 20));
 		assert!(places.options.is_empty());
+	}
+
+	/// Each key named at the bottom is there for the mouse too, as far as there
+	/// is room for it, whatever has the keyboard.
+	#[test]
+	fn every_key_named_can_be_clicked() {
+		let named = |state: &mut State, columns| {
+			let (screen, places) =
+				show(state, &Looks::default(), (columns, 14));
+			let read = |(at, words, key): &(Rect, &str, KeyEvent)| {
+				let cells = at.positions().map(|one| screen[one].symbol());
+				let shown = cells.collect::<String>();
+				assert_eq!(shown, *words);
+				(shown, *key)
+			};
+			places.keys.iter().map(read).collect::<Vec<_>>()
+		};
+		let is = |words: &str, code| (words.to_owned(), KeyEvent::from(code));
+		let mut state = view(contents());
+		let expected = [
+			is("r resolve", KeyCode::Char('r')),
+			is("d drop", KeyCode::Char('d')),
+			is("u up", KeyCode::Char('u')),
+			is("s show done", KeyCode::Char('s')),
+			is("i fold", KeyCode::Char('i')),
+			is("? help", KeyCode::Char('?')),
+			is("q quit", KeyCode::Char('q')),
+		];
+		assert_eq!(named(&mut state, 112), expected);
+		// The options are not shown there yet, and a digit shows them. The
+		// first drawing in another layout must know that already: then the
+		// digit would answer, or do nothing.
+		let mut terminal = Terminal::new(TestBackend::new(40, 14))
+			.expect("the test's screen can be drawn on");
+		let mut places = Places::default();
+		terminal
+			.draw(|frame| {
+				places = draw(frame, &state, &Looks::default(), &[]);
+			})
+			.expect("it draws");
+		assert_eq!(places.keys[0].1, "1-9 answer");
+		let narrow = named(&mut state, 40);
+		assert_eq!(narrow[0], is("1-9 answer", KeyCode::Char('1')));
+		assert_eq!(narrow.last(), Some(&expected[5]));
+		press(&mut state, KeyCode::Char('r'));
+		let mut broken = KeyEvent::from(KeyCode::Enter);
+		broken.modifiers = KeyModifiers::ALT;
+		let expected = [
+			is("enter send", KeyCode::Enter),
+			("alt-enter new line".to_owned(), broken),
+			is("esc put aside", KeyCode::Esc),
+		];
+		assert_eq!(named(&mut state, 112), expected);
+		press(&mut state, KeyCode::Esc);
+		press(&mut state, KeyCode::Char('?'));
+		let expected = [is("any key back", KeyCode::Esc)];
+		assert_eq!(named(&mut state, 112), expected);
 	}
 
 	/// Each name in the trail is where a click finds that tier, as far as it is

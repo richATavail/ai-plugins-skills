@@ -22,7 +22,7 @@ use ratatui::{
 		cursor,
 		event::{
 			self, DisableBracketedPaste, DisableMouseCapture,
-			EnableBracketedPaste, EnableMouseCapture, Event, KeyCode,
+			EnableBracketedPaste, EnableMouseCapture, Event, KeyCode, KeyEvent,
 			KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
 			MouseEventKind,
 		},
@@ -34,7 +34,7 @@ use ratatui::{
 use super::{
 	draw::{Places, draw},
 	looks::{Looks, Mistake},
-	state::{Act, Done, Held, SURPRISE, State},
+	state::{Act, Done, Held, Key, SURPRISE, State},
 };
 use crate::{
 	item::{Contents, Item, Settlement, name},
@@ -262,6 +262,18 @@ const fn breaking(event: &mut Event) {
 	}
 }
 
+/// A key of the line of keys, with the mouse's button down on it.
+struct HeldKey {
+	/// The key.
+	key: KeyEvent,
+	/// When the button was pressed.
+	when: Instant,
+	/// Where it was.
+	at: Position,
+	/// What was selected then, which the key is for.
+	selected: Option<Key>,
+}
+
 /// The view as it runs.
 struct Running {
 	/// Where the ledger is.
@@ -286,6 +298,10 @@ struct Running {
 	/// When and where the mouse's button was pressed on which option, until it
 	/// is let go.
 	pressed: Option<(Instant, Position, usize)>,
+	/// The key of the line of keys that the button was pressed on, likewise.
+	pressed_key: Option<HeldKey>,
+	/// Since when the line of keys has been as it is.
+	keys_still: Instant,
 	/// When which option was last clicked.
 	chosen: Option<(Instant, usize)>,
 }
@@ -346,16 +362,13 @@ impl Running {
 		if *act == Act::Quit {
 			return false;
 		}
+		let begun = Instant::now();
 		let done = perform(&self.database, act)
 			.unwrap_or_else(|error| Done::No(error.to_string()));
 		self.ledger_seen = None;
 		self.look_at_ledger();
 		self.state.done(done);
-		// The ledger may have been waited for, and the second click of a
-		// double one with it.
-		if let Some((when, _)) = &mut self.chosen {
-			*when = Instant::now();
-		}
+		self.leave_out(begun);
 		true
 	}
 
@@ -381,10 +394,42 @@ impl Running {
 		found.map(|(_, option)| *option)
 	}
 
-	/// Takes the mouse's button pressed here. An option is answered with only
-	/// when it is let go there.
+	/// The key named at this place of the line of keys.
+	fn key_at(&self, at: Position) -> Option<KeyEvent> {
+		let mut keys = self.places.keys.iter();
+		let found = keys.find(|(place, ..)| place.contains(at));
+		found.map(|(.., key)| *key)
+	}
+
+	/// Takes the button let go here after it was pressed on a key of the line
+	/// of keys, and does what the key does: not when it was dragged, nor when
+	/// the keys or what is selected changed while it was down.
+	fn release_key(&mut self, at: Position, held: &HeldKey) -> Option<Act> {
+		if self.keys_still > held.when
+			|| held.at.x.abs_diff(at.x) > 1
+			|| self.key_at(at) != Some(held.key)
+			|| self.state.selected_key() != held.selected
+		{
+			return None;
+		}
+		self.state.key(held.key)
+	}
+
+	/// Takes the mouse's button pressed here. An option is answered with, and a
+	/// key of the line of keys pressed, only when it is let go there.
 	fn press(&mut self, at: Position) {
 		self.pressed = None;
+		// Another key may have taken the place of the one clicked first, even
+		// the one that says yes to what that one asks: the second click of a
+		// double one is not for it.
+		let is_known = self.keys_still.elapsed() >= DOUBLE;
+		let key = self.key_at(at).filter(|_| is_known);
+		self.pressed_key = key.map(|key| HeldKey {
+			key,
+			when: Instant::now(),
+			at,
+			selected: self.state.selected_key(),
+		});
 		let mut trail = self.places.trail.iter();
 		if let Some(option) = self.option_at(at) {
 			// What moved the option here may be the first click of a double
@@ -393,7 +438,7 @@ impl Running {
 			if self.state.is_writing() {
 			} else if self.still.elapsed() < SURPRISE {
 				self.state.is_refused = true;
-			} else {
+			} else if !self.is_chosen_just_now(option) {
 				self.pressed = Some((Instant::now(), at, option));
 			}
 		} else if let Some(tier) = trail.position(|one| one.contains(at)) {
@@ -410,21 +455,35 @@ impl Running {
 	/// on: not when it was dragged, as over text to select it, nor when the
 	/// options have moved since.
 	fn release(&mut self, at: Position) -> Option<Act> {
+		if let Some(key) = self.pressed_key.take() {
+			return self.release_key(at, &key);
+		}
 		let (when, from, option) = self.pressed.take()?;
-		if self.still > when
-			|| from.x.abs_diff(at.x) > 1
-			|| self.option_at(at) != Some(option)
-		{
+		if self.still > when {
+			self.state.is_refused = true;
 			return None;
 		}
-		// The second click of a double one is for what the first did.
-		let last = self.chosen.replace((Instant::now(), option));
-		if last.is_some_and(|(when, same)| {
-			same == option && when.elapsed() < DOUBLE
-		}) {
+		if from.x.abs_diff(at.x) > 1 || self.option_at(at) != Some(option) {
 			return None;
 		}
+		self.chosen = Some((Instant::now(), option));
 		self.state.click_option(option)
+	}
+
+	/// Whether a press on this option is the second of a double click, and for
+	/// what the first did.
+	fn is_chosen_just_now(&self, option: usize) -> bool {
+		self.chosen.is_some_and(|(when, same)| {
+			same == option && when.elapsed() < DOUBLE
+		})
+	}
+
+	/// Leaves the time since `begun` out of what is between two clicks: the
+	/// second may have been made while the ledger was waited for.
+	fn leave_out(&mut self, begun: Instant) {
+		if let Some((when, _)) = &mut self.chosen {
+			*when += begun.elapsed();
+		}
 	}
 
 	/// Takes one thing the terminal reports. Returns whether to go on.
@@ -478,6 +537,9 @@ impl Running {
 				{
 					self.still = Instant::now();
 				}
+				if places.keys != self.places.keys {
+					self.keys_still = Instant::now();
+				}
 				self.places = places;
 				is_new = false;
 			}
@@ -518,6 +580,7 @@ impl Running {
 				looked = Instant::now();
 				is_new |= self.look_at_ledger();
 				is_new |= self.look_at_settings();
+				self.leave_out(looked);
 			}
 		}
 		Ok(())
@@ -577,6 +640,8 @@ pub fn run(database: PathBuf, settings_at: PathBuf) -> io::Result<()> {
 		places: Places::default(),
 		still: Instant::now(),
 		pressed: None,
+		pressed_key: None,
+		keys_still: Instant::now(),
 		chosen: None,
 	};
 	running.look_at_ledger();

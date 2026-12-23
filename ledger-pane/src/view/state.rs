@@ -108,7 +108,7 @@ pub(crate) enum Row {
 
 /// What tells one row from every other, however the ledger changes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Key {
+pub(crate) enum Key {
 	/// A project's folder.
 	Project(String),
 	/// A topic's ID.
@@ -708,6 +708,11 @@ impl State {
 			}
 		}
 		self.mode = Mode::List;
+	}
+
+	/// What the selected row is of.
+	pub(crate) fn selected_key(&self) -> Option<Key> {
+		self.rows.get(self.selected).map(Row::key)
 	}
 
 	/// Answers the selected decision with its option of this number, or opens

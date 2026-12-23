@@ -86,7 +86,11 @@ frames around them.
   one on "Something else…" opens the field for a reply. An option past the eighth
   has no number, and is chosen by a click. The line at the top names every tier down
   to where the person is, and a click on one goes up to it, to the row they came
-  from, as `u` does a tier at a time. Everything else can be done without a
+  from, as `u` does a tier at a time. The line at the bottom names the keys, and a
+  click on one presses it, but for `1-9 answer` where the options are on the screen
+  to be clicked themselves. A key takes no click until it has been there for half a
+  second, since the one that confirms may take the place of the one just clicked,
+  and none when what is selected changed while the button was down. Everything else can be done without a
   mouse.
 
 | Key | Does |

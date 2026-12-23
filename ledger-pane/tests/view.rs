@@ -20,7 +20,7 @@ use std::{
 use common::{Held, ROOT, project};
 use ledger_pane::{
 	item::{By, ItemKind, Outcome, Raiser, Said, Settlement},
-	store::Ledger,
+	store::{Ledger, NewTicket},
 };
 use portable_pty::{
 	Child, CommandBuilder, MasterPty, PtySize, native_pty_system,
@@ -448,6 +448,174 @@ fn a_drag_over_an_option_answers_nothing() {
 	shown.press("?");
 	shown.see("the wheel scrolls");
 	assert_eq!(answers(&held), [""; 0]);
+}
+
+/// The keys at the bottom do with a click what they do pressed.
+#[test]
+fn the_keys_at_the_bottom_can_be_clicked() {
+	let held = Held::new();
+	let mut shown = beside(&held);
+	thread::sleep(STILL);
+	shown.click(shown.place_of("r resolve"));
+	shown.see("How is");
+	shown.press("No");
+	shown.see("No");
+	thread::sleep(STILL);
+	shown.click(shown.place_of("enter send"));
+	shown.see("is resolved.");
+	thread::sleep(STILL);
+	shown.click(shown.place_of("s show done"));
+	shown.see("s hide done");
+	// Dragged off, it is taken back.
+	let (line, column) = shown.place_of("q quit");
+	let (y, x) = (line + 1, column + 1);
+	shown.press(&format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{}m", y - 1));
+	thread::sleep(STILL);
+	shown.click(shown.place_of("? help"));
+	shown.see("the wheel scrolls");
+	thread::sleep(STILL);
+	shown.click(shown.place_of("any key back"));
+	shown.see("q quit");
+	thread::sleep(STILL);
+	shown.click(shown.place_of("q quit"));
+	assert!(shown.end() && shown.is_put_back());
+}
+
+/// The question that a click on "d untrack" puts has its answer in the very
+/// same place, and the second click of a double one must not give it.
+#[test]
+fn a_double_click_on_a_key_is_one_press() {
+	let held = Held::new();
+	track(&held, "bd", "hb-1");
+	let mut shown = Shown::new(&held.path);
+	shown.see("0 ?  1 ●");
+	shown.press("\r");
+	shown.see("d untrack");
+	thread::sleep(STILL);
+	let place = shown.place_of("d untrack");
+	shown.click(place);
+	shown.click(place);
+	shown.see("y stop tracking it");
+	assert_eq!(shown.place_of("y stop tracking it"), place);
+	thread::sleep(STILL);
+	let tracked =
+		|| held.ledger().contents(ROOT).expect("it reads").items.len();
+	assert_eq!(tracked(), 1);
+	shown.click(place);
+	shown.see("is not tracked any more");
+	assert_eq!(tracked(), 0);
+}
+
+/// Has the button pressed or let go at a place.
+fn button((line, column): (u16, u16), is_down: bool) -> String {
+	let end = if is_down { 'M' } else { 'm' };
+	format!("\x1b[<0;{};{}{end}", column + 1, line + 1)
+}
+
+/// The second click may be slow, long and off the mark, and is still not meant
+/// for the key that took the place of the first.
+#[test]
+fn a_slow_double_click_confirms_nothing() {
+	let held = Held::new();
+	track(&held, "bd", "hb-1");
+	let mut shown = Shown::new(&held.path);
+	shown.see("0 ?  1 ●");
+	shown.press("\r");
+	shown.see("d untrack");
+	thread::sleep(STILL);
+	let (line, column) = shown.place_of("d untrack");
+	shown.click((line, column));
+	thread::sleep(Duration::from_millis(300));
+	shown.press(&button((line, column + 5), true));
+	thread::sleep(Duration::from_millis(400));
+	shown.press(&button((line, column + 5), false));
+	shown.see("y stop tracking it");
+	// Nor is a drag over its words, to select them.
+	thread::sleep(STILL);
+	shown.press(&button((line, column), true));
+	shown.press(&button((line, column + 9), false));
+	shown.press("?");
+	shown.see("d untrack");
+	let items = held.ledger().contents(ROOT).expect("it reads").items;
+	assert_eq!(items.len(), 1);
+}
+
+/// While the button is down an agent may put another ticket under the key.
+#[test]
+fn a_key_let_go_after_a_change_does_nothing() {
+	let held = Held::new();
+	track(&held, "jira", "P-1");
+	track(&held, "jira", "P-2");
+	let mut shown = Shown::new(&held.path);
+	shown.see("0 ?  2 ●");
+	shown.press("\r");
+	shown.see("r done");
+	let first = shown.screen.screen().contents();
+	let chosen = if first.find("P-2") < first.find("P-1") {
+		"P-2"
+	} else {
+		"P-1"
+	};
+	thread::sleep(STILL);
+	let place = shown.place_of("r done");
+	shown.press(&button(place, true));
+	held.ledger()
+		.mark_ticket(ROOT, "jira", chosen, false)
+		.expect("it is written");
+	shown.see("0 ?  1 ●");
+	thread::sleep(STILL);
+	shown.press(&button(place, false));
+	shown.press("?");
+	shown.see("the wheel scrolls");
+	let items = held.ledger().contents(ROOT).expect("it reads").items;
+	let open = items.iter().filter(|item| item.is_outstanding()).count();
+	assert_eq!(open, 1);
+}
+
+/// A click on an option long ago has no part in one made now, whatever the
+/// keyboard did between them; and one refused as it is let go says so.
+#[test]
+fn a_click_is_a_second_one_only_soon_after_the_first() {
+	let held = Held::new();
+	let mut shown = beside(&held);
+	shown.click(shown.place_of("Stripe"));
+	shown.see("answered: Stripe");
+	thread::sleep(STILL);
+	shown.press("2");
+	shown.see("answered: Adyen");
+	shown.click(shown.place_of("Stripe"));
+	shown.see("answered: Stripe");
+	assert_eq!(answers(&held), ["Stripe", "Adyen", "Stripe"]);
+
+	thread::sleep(STILL);
+	let place = shown.place_of("Adyen");
+	shown.press(&button(place, true));
+	let id = held.ledger().contents(ROOT).expect("it reads").items[0]
+		.id
+		.clone();
+	let title = Some("Which bank?");
+	held.ledger()
+		.edit_decision(ROOT, &id, title, None, &Raiser::unnamed())
+		.expect("it is written");
+	shown.see("Which bank?");
+	shown.press(&button(place, false));
+	shown.see(REFUSED);
+	assert_eq!(answers(&held).len(), 3);
+}
+
+/// Has the ledger track a ticket.
+fn track(held: &Held, tracker: &str, id: &str) {
+	let ticket = NewTicket {
+		tracker: tracker.to_owned(),
+		id: id.to_owned(),
+		title: "Round the refunds".to_owned(),
+		status: "open".to_owned(),
+		is_open: true,
+		url: None,
+	};
+	held.ledger()
+		.track_ticket(&project(), None, &ticket)
+		.expect("it is written");
 }
 
 /// Every answer given, the first one first.
