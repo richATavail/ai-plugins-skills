@@ -1,7 +1,7 @@
 /**
  * The ledger's rules as the shared cases give them (`contract/ledger-pane`, at
  * the top of the repository), run through the plugin's own code: what each
- * action writes through `store.ts` and a real `sqlite3`, and what each tool
+ * action writes through `store.ts` and the ledger's own program, and what each tool
  * takes. The ledger's other program runs the same cases, which is what keeps
  * the two alike.
  */
@@ -18,7 +18,6 @@ import {
   open,
   openDecision,
   reopenDecision,
-  rows,
   settleDecision,
   takeNotes,
   trackTicket,
@@ -26,6 +25,7 @@ import {
   updateTicket,
 } from '../hooks/store.ts'
 import type { Runner } from '../hooks/store.ts'
+import { windowsPath } from '../hooks/paths.ts'
 import { ticketRequest } from '../hooks/tickets.ts'
 import { commandFor, parseTrackers } from '../hooks/trackers.ts'
 import { LATER, NOW, ROOT, fresh } from './harness.ts'
@@ -183,7 +183,7 @@ for (const name of names('written/')) {
     // The options are compared as they are stored, since both programs compare
     // that text to tell whether an edit changes them.
     const items = end.items.map(row => ({ ...named(row, 'id'), ...('options' in row ? { options: JSON.stringify(row.options) } : {}) }))
-    const heldItems = rows(await run('SELECT * FROM items ORDER BY tracker, id;')).map(row => ({
+    const heldItems = (await run('SELECT * FROM items ORDER BY tracker, id;')).map(row => ({
       ...row,
       is_settled: row.settled_at !== null,
       is_reported: row.reported_at !== null,
@@ -193,7 +193,7 @@ for (const name of names('written/')) {
     assert.deepEqual(matching(heldItems, items), items)
 
     const events = end.events.map(row => named(row, 'item_id'))
-    const heldEvents = rows(await run('SELECT * FROM events ORDER BY seq;')).map(row => ({ ...row, delivered: row.delivered === 1 }))
+    const heldEvents = (await run('SELECT * FROM events ORDER BY seq;')).map(row => ({ ...row, delivered: row.delivered === 1 }))
     assert.deepEqual(matching(heldEvents, events), events)
   })
 }
@@ -237,6 +237,12 @@ test('trackers: which settings hold up', () => {
   for (const { settings, kept } of readCase<{ settings: unknown; kept: Fields }[]>('trackers/settings.json')) {
     const { trackers } = parseTrackers(JSON.stringify(settings))
     assert.deepEqual(Object.fromEntries([...trackers].map(([name, { content }]) => [name, content])), kept, JSON.stringify(settings))
+  }
+})
+
+test('paths: how one of Windows’ is written', () => {
+  for (const { given, written } of readCase<{ given: string; written: string }[]>('paths/windows.json')) {
+    assert.equal(windowsPath(given), written, given)
   }
 })
 

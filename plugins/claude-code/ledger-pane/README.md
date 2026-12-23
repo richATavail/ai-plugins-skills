@@ -413,6 +413,9 @@ the rest of it is right.
   ["sh", "-c", "tool view \"$1\" | jq '{state: .fields.status.name}'", "sh", "{url}"]
   ```
 
+  On Windows, neither may come after `cmd`, `powershell`, `pwsh`, `wsl`, or a
+  `.cmd` or `.bat` file at all: they may read all that follows them as code.
+
   The same goes for any program that runs its argument as code, such as
   `python -c`; the plugin does not check for those.
 - **Prefer `{url}` to `{id}`.** Both are supplied by the agent, but a link is

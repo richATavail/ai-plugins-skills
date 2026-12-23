@@ -1,4 +1,5 @@
 __pycache__/
 .DS_Store
 plugins/claude-code/*/.claude-plugin/types/
+plugins/claude-code/ledger-pane/programs/
 .ruff_cache/

@@ -5,7 +5,9 @@ takes effect at the next session start or after `/reload-plugins`.
 
 ## After every change
 
-From this folder:
+From this folder, with the program built, since the integration tests run it
+(`cargo build` in `ledger-pane/`, at the top of the repository;
+`LEDGER_PANE_PROGRAM` names another build):
 
 ```bash
 claude plugin validate . &
@@ -17,14 +19,14 @@ wait
 
 The four are independent, so they run at the same time.
 
-- `claude plugin test` runs the `hooks/*.test.ts(x)` files. `sqlite3`, `bd` and
-  `trk`, a made-up tool for the person's tracker commands, are stood in for
-  there, so `register.test.tsx` checks which scripts and commands the hooks send
+- `claude plugin test` runs the `hooks/*.test.ts(x)` files. The ledger's
+  program, `bd` and `trk`, a made-up tool for the person's tracker commands, are
+  stood in for there, so `register.test.tsx` checks which scripts and commands the hooks send
   and when, not what SQLite or a real tracker does with them.
-- `integration/*.integration.ts` run `store.ts` against a real `sqlite3`, each
+- `integration/*.integration.ts` run `store.ts` through the real program, each
   test in a temporary directory: `migrations` the schema, its migrations and
   twenty writers at once, `backups` the copy made before one, with real files,
-  `whereabouts` the `git` and `grep` commands on real repositories, `tiers`
+  `whereabouts` `git` on real repositories and the search of transcripts, `tiers`
   topics and ledger sessions, `store` items and hostile text, `contract` the
   shared cases.
   `node --test` runs the files side by side and the tests of one file in turn,
@@ -51,7 +53,9 @@ by its name, with nothing to add here. The folder's README gives the format.
 |---|---|
 | `hooks/register.tsx` | The hooks, the `/ledger` commands, the `record_decision`, `record_ticket` and `query_ledger` tools, the pane |
 | `hooks/store.ts` | Every SQL statement and the schema migration; nothing else speaks to the database |
-| `hooks/backups.ts` | The copy of the ledger made before an upgrade: naming, making and deleting it |
+| `hooks/backups.ts` | The copy of the ledger made before an upgrade: having it made, finding and deleting it |
+| `hooks/program.ts` | The program the plugin carries: which build is the machine's, running a job, the home folder |
+| `hooks/paths.ts` | How a folder's path is written, on Windows too |
 | `hooks/beads.ts` | The `bd` tracker: its commands, its output, refresh, detail and promotion |
 | `hooks/commands.ts` | Why a command-line tool gave no answer: too slow, or not run |
 | `hooks/tickets.ts` | What `record_ticket` takes, which IDs and links are accepted, and the detail of a ticket whose tracker shows nothing |
@@ -62,7 +66,7 @@ by its name, with nothing to add here. The folder's README gives the format.
 | `hooks/query.ts` | What `query_ledger` takes and answers |
 | `hooks/model.ts` | Row labels, session names, detail text, and the texts Claude is given |
 | `integration/contract.integration.ts` | The shared cases, run through the plugin's code |
-| `integration/*.integration.ts` | The rest, such as `migrations`, `tiers` and `store`: `store.ts` against a real `sqlite3` |
+| `integration/*.integration.ts` | The rest, such as `migrations`, `tiers` and `store`: `store.ts` through the real program |
 | `integration/harness.ts` | What those three share: a new database for each test, and rows to put in it |
 | `types/index.d.ts` | Items, topics, ledger sessions, the `Tracker` interface, and the pane's `$.state` contract |
 

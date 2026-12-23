@@ -1,6 +1,6 @@
 //! One ledger used by this program and by the Claude Code plugin's own code,
-//! which `node` runs over the `sqlite3` shell as the plugin does. Where
-//! either is missing the tests say so and pass: they can show nothing there.
+//! which `node` runs over this program as the plugin does. Where there is no
+//! `node` the tests say so and pass: they can show nothing there.
 
 mod common;
 
@@ -18,30 +18,31 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 /// What every script begins with: the plugin's store, and a runner over the
-/// ledger named by the first argument.
+/// ledger named by the first argument, through the program named by the third.
 const PLUGIN: &str = "
 import { execFile } from 'node:child_process'
-const [db, hooks, ...rest] = process.argv.slice(2)
-const store = await import(hooks + '/store.ts')
-const run = sql => new Promise((resolve, reject) => {
-  const child = execFile('sqlite3', ['-bail', '-json', db], (error, out, err) =>
-    error === null ? resolve(out) : reject(new store.LedgerDbError(err)))
-  child.stdin.end(store.PRELUDE + sql)
-})
+import { pathToFileURL } from 'node:url'
+const [db, hooks, build, ...rest] = process.argv.slice(2)
+const [store, { programOf }] = await Promise.all(
+  ['store', 'program'].map(name => import(pathToFileURL(hooks + '/' + name + '.ts'))))
+const program = programOf((job, input) => new Promise(resolve => {
+  const child = execFile(build, ['plugin', job], (error, stdout, stderr) =>
+    resolve({ exitCode: error?.code ?? 0, stdout, stderr }))
+  child.stdin.end(input)
+}))
+const run = store.runnerOn(program, db)
 const ROOT = '/work/project', NOW = new Date().toISOString()
 await store.open(run)
 ";
 
 /// Whether the plugin's code can be run here.
 fn has_plugin() -> bool {
-	let has = ["node", "sqlite3"].iter().all(|program| {
-		Command::new(program)
-			.arg("--version")
-			.output()
-			.is_ok_and(|output| output.status.success())
-	});
+	let has = Command::new("node")
+		.arg("--version")
+		.output()
+		.is_ok_and(|output| output.status.success());
 	if !has {
-		eprintln!("skipped: it takes node and sqlite3");
+		eprintln!("skipped: it takes node");
 	}
 	has
 }
@@ -57,6 +58,7 @@ fn plugin(db: &Path, script: &str, argument: &str) -> Value {
 	let mut child = Command::new("node")
 		.args(["--input-type=module", "-"])
 		.args([db, hooks.as_path()])
+		.arg(env!("CARGO_BIN_EXE_ledger-pane"))
 		.arg(argument)
 		.stdin(Stdio::piped())
 		.stdout(Stdio::piped())

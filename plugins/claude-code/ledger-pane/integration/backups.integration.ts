@@ -1,21 +1,27 @@
 /**
- * The copy made before an upgrade, against a real `sqlite3` and real files:
+ * The copy made before an upgrade, against the ledger's own program and real files:
  * made and checked before anything changes, kept apart from any other, and
  * deleted when its time is up and never otherwise. Run with
  * `node --test integration/backups.integration.ts`.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { type BackupTools, copyOfToday, deleteExpired, keepCopy, listCopies } from '../hooks/backups.ts'
-import { SCHEMA_VERSION, ensureProject, ledgerFile, open, rows } from '../hooks/store.ts'
+import { SCHEMA_VERSION, ensureProject, ledgerFile, open, } from '../hooks/store.ts'
 import type { Runner } from '../hooks/store.ts'
-import { ROOT, command, freshFolder, runnerOf } from './harness.ts'
+import { ROOT, freshFolder, program, runnerOf } from './harness.ts'
 import { FIRST_SCHEMA, THIRD_SCHEMA } from './schemas.ts'
 
-const TOOLS: BackupTools = { run: command, database: path => ledgerFile(runnerOf(path)) }
+const TOOLS: BackupTools = {
+  program,
+  database: path => ledgerFile(runnerOf(path)),
+  list: async folder =>
+    readdirSync(folder, { withFileTypes: true }).map(one => ({ name: one.name, kind: one.isFile() ? 'file' : one.isDirectory() ? 'dir' : 'other' })),
+  remove: async path => unlinkSync(path),
+}
 
 const schemaVersion = (run: Runner): Promise<number> => ledgerFile(run).version()
 
@@ -40,7 +46,7 @@ async function older(schema: string) {
 /** The files in a folder but for the ledger's own. */
 const besideLedger = (folder: string): string[] => readdirSync(folder).filter(name => !/^ledger\.db(-wal|-shm)?$/.test(name)).sort()
 
-const titles = async (run: Runner): Promise<unknown[]> => rows(await run('SELECT title FROM items ORDER BY title;')).map(row => row.title)
+const titles = async (run: Runner): Promise<unknown[]> => (await run('SELECT title FROM items ORDER BY title;')).map(row => row.title)
 
 // The one way back: every row, at the version the older plugin reads.
 test('an upgrade leaves a sound copy of what was there, at its old version', async () => {
@@ -86,7 +92,8 @@ test('sessions starting at once leave one copy between them', async () => {
 test('a second upgrade in a day keeps its own copy beside the first', async () => {
   const { folder, run, start } = await older(THIRD_SCHEMA)
   await start()
-  await run(`.restore '${join(folder, 'ledger-v3-2026-12-21.db')}'`)
+  for (const beside of ['-wal', '-shm']) rmSync(join(folder, `ledger.db${beside}`), { force: true })
+  copyFileSync(join(folder, 'ledger-v3-2026-12-21.db'), join(folder, 'ledger.db'))
   await run("UPDATE items SET title = 'Changed since' WHERE id = 'ws-a1';")
   await start()
   assert.deepEqual(besideLedger(folder), ['ledger-v3-2026-12-21-2.db', 'ledger-v3-2026-12-21.db'])
@@ -98,36 +105,14 @@ test('a second upgrade in a day keeps its own copy beside the first', async () =
 test('a ledger that cannot be copied is not upgraded, and says why', async () => {
   const { folder, run, start } = await older(THIRD_SCHEMA)
   const before = await titles(run)
-  const lost: BackupTools = { ...TOOLS, database: path => ({ ...TOOLS.database(path), copyTo: to => TOOLS.database(path).copyTo(`${folder}/no-such-folder/${to}`) }) }
-  await assert.rejects(start(DEC_21, lost), /the ledger was not upgraded, since it could not be copied first: /)
+  const lost: BackupTools = { ...TOOLS, program: (job, input) => program(job, { ...(input as object), database: `${folder}/no-such-folder/ledger.db` }) }
+  await assert.rejects(start(DEC_21, lost), /the ledger was not upgraded, since it could not be copied first: unable to open/)
   assert.equal(await schemaVersion(run), 3)
   assert.deepEqual(await titles(run), before)
   assert.deepEqual(besideLedger(folder), [])
   // The next start, with the trouble gone, goes through.
   await start()
   assert.equal(await schemaVersion(run), SCHEMA_VERSION)
-})
-
-test('a copy that is damaged or of another version is thrown away', async () => {
-  for (const [name, spoil] of [
-    ['damaged', async (path: string) => writeFileSync(path, 'not a database, but long enough to be read as the start of one'.repeat(20))],
-    ['another version', async (path: string) => void (await runnerOf(path)('PRAGMA user_version = 4;'))],
-  ] as const) {
-    const { folder, run, start } = await older(THIRD_SCHEMA)
-    const spoiling: BackupTools = {
-      ...TOOLS,
-      database: path => ({
-        ...TOOLS.database(path),
-        copyTo: async to => {
-          await TOOLS.database(path).copyTo(to)
-          await spoil(to)
-        },
-      }),
-    }
-    await assert.rejects(start(DEC_21, spoiling), /not upgraded/, name)
-    assert.equal(await schemaVersion(run), 3, name)
-    assert.deepEqual(besideLedger(folder), [], name)
-  }
 })
 
 // Another session may upgrade while this one copies; that is no failure.
@@ -168,23 +153,52 @@ test('no other file is ever deleted', async () => {
 test('an expired copy outlives a ledger that is not sound', async () => {
   const { folder, start } = await older(THIRD_SCHEMA)
   await start()
-  const answer = async () => '[{"integrity_check":"row 3 missing from index events_waiting"}]'
+  const answer = async () => [{ integrity_check: 'row 3 missing from index events_waiting' }]
   const damaged: BackupTools = { ...TOOLS, database: () => ({ ...ledgerFile(answer), oldestRecord: async () => '2026-01-01T00:00:00.000Z' }) }
   await assert.rejects(expire(damaged, folder, day(2030, 1, 1)), /not sound/)
   assert.equal(besideLedger(folder).length, 1)
 })
 
-test('a copy that cannot be deleted is reported', async () => {
-  const { folder, run, start } = await older(THIRD_SCHEMA)
+// One that is stuck must not keep the others from going.
+test('a copy that cannot be deleted is reported, and the rest go', async () => {
+  const { folder, start } = await older(THIRD_SCHEMA)
   await start()
-  const stuck: BackupTools = { ...TOOLS, run: async (argv, cwd) => (argv[0] === 'rm' ? { exitCode: 1, stdout: '', stderr: 'rm: not permitted\n' } : command(argv, cwd)) }
-  await assert.rejects(expire(stuck, folder, day(2030, 1, 1)), /rm: not permitted/)
+  const [stuck, other] = ['ledger-v3-2026-12-21.db', 'ledger-v3-2026-12-21-2.db']
+  writeFileSync(join(folder, other), '')
+  const tools: BackupTools = { ...TOOLS, remove: path => (path.endsWith(stuck) ? Promise.reject(new Error('not permitted')) : TOOLS.remove(path)) }
+  await assert.rejects(expire(tools, folder, day(2030, 1, 1)), /not permitted/)
+  assert.deepEqual(besideLedger(folder), [stuck])
+})
+
+// Sessions that start together find the same copies due to go.
+test('a copy another session deleted first is no failure', async () => {
+  const { folder, start } = await older(THIRD_SCHEMA)
+  await start()
+  const late: BackupTools = {
+    ...TOOLS,
+    remove: async path => {
+      await TOOLS.remove(path)
+      await TOOLS.remove(path)
+    },
+  }
+  await expire(late, folder, day(2030, 1, 1))
+  assert.deepEqual(besideLedger(folder), [])
+})
+
+// What is in it is not the plugin's, whatever it is called.
+test('a folder named as a copy is not taken for one', async () => {
+  const { folder, start } = await older(THIRD_SCHEMA)
+  await start()
+  mkdirSync(join(folder, 'ledger-v3-2026-12-20.db'))
+  assert.deepEqual((await listCopies(TOOLS, folder)).map(copy => copy.name), ['ledger-v3-2026-12-21.db'])
+  await expire(TOOLS, folder, day(2030, 1, 1))
+  assert.deepEqual(besideLedger(folder), ['ledger-v3-2026-12-20.db'])
 })
 
 // A folder's name is the person's, and reaches SQL as a value, not as text.
 test('a home folder with a quote and a space in its name works', async () => {
   const folder = join(freshFolder(), "pat's home")
-  await command(['mkdir', folder], '/')
+  mkdirSync(folder)
   const run = runnerOf(join(folder, 'ledger.db'))
   await run(THIRD_SCHEMA)
   await open(run, async version => void (await keepCopy(TOOLS, folder, version, DEC_21)))
@@ -214,21 +228,6 @@ test('the newest of a day’s copies is the one named', async () => {
   assert.equal(copyOfToday(await listCopies(TOOLS, folder), 20, DEC_21)?.name, 'ledger-v3-2026-12-21-10.db')
 })
 
-// Success is a copy that is there and good, not a command that said so.
-test('a copy lost while it is named is a failure, not a success', async () => {
-  const { folder, run, start } = await older(THIRD_SCHEMA)
-  const losing: BackupTools = {
-    ...TOOLS,
-    run: async (argv, cwd) => {
-      if (argv[0] !== 'mv') return command(argv, cwd)
-      rmSync(argv[2] ?? '')
-      return { exitCode: 1, stdout: '', stderr: 'mv: input/output error\n' }
-    },
-  }
-  await assert.rejects(start(DEC_21, losing), /not upgraded.*input\/output error/)
-  assert.equal(await schemaVersion(run), 3)
-})
-
 test('a folder, or a file of the person’s, in the copy’s place is left alone', async () => {
   const { folder, start } = await older(THIRD_SCHEMA)
   mkdirSync(join(folder, 'ledger-v3-2026-12-21.db'))
@@ -237,23 +236,6 @@ test('a folder, or a file of the person’s, in the copy’s place is left alone
   assert.deepEqual(readdirSync(join(folder, 'ledger-v3-2026-12-21.db')), [])
   assert.equal(statSync(join(folder, 'ledger-v3-2026-12-21-2.db')).size, 6)
   assert.equal(await schemaVersion(runnerOf(join(folder, 'ledger-v3-2026-12-21-3.db'))), 3)
-})
-
-// Listing cut short may leave out the very name that is taken.
-test('a listing that was cut short is not relied on', async () => {
-  const { folder, run, start } = await older(THIRD_SCHEMA)
-  const short: BackupTools = { ...TOOLS, run: async (argv, cwd) => ({ ...(await command(argv, cwd)), isStdoutTruncated: argv[0] === 'ls' }) }
-  await assert.rejects(start(DEC_21, short), /not upgraded/)
-  assert.equal(await schemaVersion(run), 3)
-})
-
-// Some systems have no cmp; one copy too many is better than no ledger.
-test('without a way to compare, a second copy is kept', async () => {
-  const { folder, start } = await older(THIRD_SCHEMA)
-  const plain: BackupTools = { ...TOOLS, run: async (argv, cwd) => (argv[0] === 'cmp' ? Promise.reject(new Error('cmp: not found')) : command(argv, cwd)) }
-  await keepCopy(plain, folder, 3, DEC_21)
-  await start(DEC_21, plain)
-  assert.deepEqual(besideLedger(folder), ['ledger-v3-2026-12-21-2.db', 'ledger-v3-2026-12-21.db'])
 })
 
 // An older plugin may take the ledger part of the way while this one copies.
@@ -266,43 +248,6 @@ test('a ledger upgraded part of the way meanwhile is copied again', async () => 
     isFirst = false
     await keepCopy(TOOLS, folder, version, DEC_21)
   })
-  assert.equal(await schemaVersion(run), SCHEMA_VERSION)
-  assert.deepEqual(besideLedger(folder), ['ledger-v3-2026-12-21.db'])
-})
-
-// It holds what the ledger does, so no one else may read it either.
-test('a copy is the person’s alone to read', async () => {
-  const { folder, start } = await older(THIRD_SCHEMA)
-  await start()
-  assert.equal(statSync(join(folder, 'ledger-v3-2026-12-21.db')).mode & 0o777, 0o600)
-})
-
-// Another session may take the name after this one saw it free.
-test('a name taken at the last moment is not replaced', async () => {
-  const { folder, start } = await older(THIRD_SCHEMA)
-  const taken = join(folder, 'ledger-v3-2026-12-21.db')
-  let isTaken = false
-  const racing: BackupTools = {
-    ...TOOLS,
-    run: async (argv, cwd) => {
-      if (argv[0] === 'mv' && !isTaken) {
-        writeFileSync(taken, 'theirs')
-        isTaken = true
-      }
-      return command(argv, cwd)
-    },
-  }
-  await start(DEC_21, racing)
-  assert.equal(statSync(taken).size, 6)
-  assert.equal(await schemaVersion(runnerOf(join(folder, 'ledger-v3-2026-12-21-2.db'))), 3)
-})
-
-// Some network and memory-card disks refuse it, and a stricter mode is not
-// worth going without a ledger for.
-test('a disk that will not change who may read a file does not stop the upgrade', async () => {
-  const { folder, run, start } = await older(THIRD_SCHEMA)
-  const fixed: BackupTools = { ...TOOLS, run: async (argv, cwd) => (argv[0] === 'chmod' ? { exitCode: 1, stdout: '', stderr: 'chmod: not supported' } : command(argv, cwd)) }
-  await start(DEC_21, fixed)
   assert.equal(await schemaVersion(run), SCHEMA_VERSION)
   assert.deepEqual(besideLedger(folder), ['ledger-v3-2026-12-21.db'])
 })

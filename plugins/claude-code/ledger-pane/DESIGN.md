@@ -150,7 +150,8 @@ broken ledger must never block, alter or fail a tool call.
 
 ### 4.1 Beads, from the shell
 
-A `tool.call` hook on `Bash` reacts to commands that run `bd create`,
+A `tool.call` hook on `Bash`, and on `PowerShell`, which Claude has as well on
+Windows, reacts to commands that run `bd create`,
 `bd q`, `bd update`, `bd close` or `bd reopen`, in the main loop and in
 every subagent's (each call carries the loop's `agentId`). It awaits the
 result and reads IDs from the command's output, never its arguments: `bd`
@@ -948,10 +949,26 @@ WAL mode with a busy timeout serializes writers correctly. It is also
 queryable from a shell without the pane, and scopes by project with a
 column rather than by key encoding.
 
-**Access.** A hooks module has no Node and no native modules, so every
-read and write runs `/usr/bin/sqlite3 -bail -json <db>` through
-`$.process.run`, with the SQL on standard input. User text never becomes
-SQL: each statement's values travel as one JSON string literal (its
+**Access.** A hooks module has no Node and no native modules, and can count
+on few commands: Windows has neither `sqlite3` nor `grep`. So the plugin
+carries the `ledger-pane` program, with an SQLite of its own, and runs it
+through `$.process.run` for one job at a time, `ledger-pane plugin <job>`,
+JSON on standard input and output:
+
+| Job | Does |
+|---|---|
+| `sql` | Runs a script on a database, making its folder where there is none, until a statement fails; gives the last rows. It waits up to 5 seconds for another writer |
+| `copy` | Makes the copy kept from before an upgrade (below) |
+| `chats` | Finds the lines of a type in the transcripts of the chats named (§6.1) |
+
+The plugin holds a build for each system and processor, in
+`programs/<system>-<processor>/`, and picks one by `$.session.machine()`. It is
+not in `bin/`, which Claude Code puts on the path of the commands it runs.
+The jobs are the plugin's alone: the two are delivered together, so a job may
+change with any version. Windows may look a new program over before it first
+starts, so a job has 15 seconds.
+
+User text never becomes SQL: each statement's values travel as one JSON string literal (its
 single quotes doubled), unpacked with `json_extract`. The schema version
 is the database's `user_version`; the plugin migrates on open.
 
@@ -966,13 +983,20 @@ it does not know, rather than taking it for a decision, and `kind` and
 
 **Who else writes.** The `ledger-pane` program, in the repository's
 `ledger-pane/`, opens the same file for agents other than Claude, as an MCP
-server. It carries its own SQLite, creates a ledger of this schema where there
+server, and shows it in a terminal. There it follows the rules by itself, where
+the plugin sends its own SQL. It creates a ledger of this schema where there
 is none, and leaves upgrading and pruning to the plugin. What both write
 follows the cases in `contract/ledger-pane`. Its items are marked by a
 `session_id` beginning `mcp:` (§5.5, §5.6).
 
-If `sqlite3` is missing or the database cannot be opened, capture does
-nothing and the pane says why.
+If there is no build for the machine, or the database cannot be opened, capture
+does nothing and the pane says why.
+
+**Paths and the home folder.** A folder is written as git writes it, on Windows
+`C:/work/app`, where Claude Code gives `C:\work\app`: with two spellings one
+project would be two. The rule is a shared case (`contract/ledger-pane/paths`).
+The home folder is `HOME`, but on Windows `USERPROFILE` before it, as for the
+program run by itself: a Unix shell there may set `HOME` to a folder of its own.
 
 **Schema (v4).**
 
@@ -1069,11 +1093,12 @@ has moved on the second carries on from there. A step that fails with the
 version where it was is an error.
 
 **The copy made first.** An older plugin cannot open a migrated database,
-so before the first step the plugin copies it, as the one way back. Each
-session makes its own with `VACUUM INTO`, which gives one whole file that
-is not in WAL mode, checks that it is sound and still of the old version,
-and only then names it `ledger-v<version>-<day>.db`, beside the database,
-where it is checked once more. A name already taken is not replaced: a
+so before the first step the plugin has the program copy it, as the one way
+back. Each session makes its own with `VACUUM INTO`, which gives one whole file
+that is not in WAL mode, into a file only the person can read. It checks that
+the copy is sound and still of the old version, and only then names it
+`ledger-v<version>-<day>.db`, beside the database, by a link, which cannot
+replace a file even if two sessions name theirs at once. A name already taken is not replaced: a
 copy the same to the byte, as sessions starting together make, is
 dropped, and any other is named `-2` and so on. Without a copy nothing is
 migrated, unless another session has migrated the database meanwhile; one
@@ -1122,7 +1147,7 @@ saying why, and shows existing beads as decisions, until it is reloaded.
 
 `ui.render` draws from an in-memory copy held in `$.state`, never from
 the database directly: a pane is drawn again on every resize and state
-change, and a `sqlite3` process per draw buys nothing a cached copy does
+change, and a run of the program per draw buys nothing a cached copy does
 not. The copy holds every project's items, topics and ledger sessions;
 the tier views are computed from it by pure functions. Reading the copy
 from `$.state` subscribes the pane, so a write redraws it with no
@@ -1238,6 +1263,9 @@ does not cost the entry.
   arguments the shell (`sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`) is named.
   Arguments after the text reach the shell as text and may be filled in:
   `["sh", "-c", "tool view \"$1\" | jq '{state: .fields.status.name}'", "sh", "{url}"]`.
+  Nothing is filled in after `cmd`, `powershell`, `pwsh` or `wsl`, which may read
+  all that follows them as code, nor after a `.cmd` or `.bat` file, which Windows
+  runs through `cmd`.
   The same goes for any program that runs an argument as code, such as
   `python -c`, which is not checked for and is the person's to avoid.
 - An ID or link that §4.5 would refuse is refused again before use, since the
@@ -1289,10 +1317,12 @@ ledger-pane/
   .claude-plugin/plugin.json
   hooks/hooks.json
   hooks/register.tsx      the hooks, the commands, the tools, and the pane's drawing
-  hooks/store.ts          the only module that touches SQLite
+  hooks/store.ts          the only module that speaks SQL
+  hooks/program.ts        the program the plugin carries: which build, running a job, the home folder
+  hooks/paths.ts          pure: how a folder's path is written
   hooks/whereabouts.ts    where a session belongs: its root's repository, the session it carries on
   hooks/capture.ts        the question dialog's answers, the topic question's answer
-  hooks/backups.ts        the copy made before an upgrade: its name, its making, its end
+  hooks/backups.ts        the copy made before an upgrade: its name, having it made, its end
   hooks/beads.ts          the Tracker for bd: commands, output, refresh, detail
   hooks/commands.ts       why a command-line tool gave no answer, in words
   hooks/tiers.ts          pure: the tier views, counts, what is hidden, breadcrumb
@@ -1301,7 +1331,7 @@ ledger-pane/
   hooks/trackers.ts       pure: the person's tracker commands, filling them in, reading their output
   hooks/model.ts          pure: row labels, the texts Claude is given, tool input checking
   hooks/*.test.ts(x)      the plugin's own tests, every command stood in for
-  integration/            store.ts against a real sqlite3, under node --test, in files that run side by side
+  integration/            store.ts through the real program, under node --test, in files that run side by side
   types/index.d.ts        items, topics, ledger sessions, the Tracker interface, the $.state contract
   README.md, DEVELOPMENT.md
 ```
@@ -1695,3 +1725,8 @@ with the live-session check of §11 still to run.
   that wait for its chat and sends them, one to a turn (§5.6, §8.4). It is for the
   `ledger-pane` program's view, which can start no turn of Claude's. As in the view,
   a decision reworded since the person read it is not resolved or dropped (§4.3).
+- **2026-12-23.** Version 3.0.0. The plugin carries the `ledger-pane` program and
+  runs it where it ran `sqlite3`, `grep`, `mkdir` and other commands that
+  Windows lacks (§8). Folders are written as git writes them, beads are captured
+  from PowerShell too, and no placeholder is filled in after a Windows shell
+  (§9.1). It needs Claude Code 2.1.357. The database's schema is unchanged.

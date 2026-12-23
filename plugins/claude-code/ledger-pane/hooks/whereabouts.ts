@@ -1,18 +1,16 @@
 /**
- * Where a session belongs, asked of command-line tools because the host does
- * not say: the project its root is in, and the session its conversation was
- * carried on from. Each answer that cannot be had is no answer rather than an
+ * Where a session belongs, asked of `git` and the ledger's program because the
+ * host does not say: the project its root is in, and the session its
+ * conversation was carried on from. Each answer that cannot be had is no answer rather than an
  * error, since a session must be recorded somewhere all the same.
  */
-import type { CommandResult, CommandRunner } from '../types'
-
-/** What running a command came to, or null when it could not be run. */
-const ranOrNull = (run: CommandRunner, argv: readonly string[], cwd: string): Promise<CommandResult | null> =>
-  run(argv, cwd).catch(() => null)
+import type { CommandRunner } from '../types'
+import { isWholePath } from './paths.ts'
+import type { Program } from './program.ts'
 
 /** What a command printed, or null when it failed. */
 const printed = async (run: CommandRunner, argv: readonly string[], cwd: string): Promise<string | null> => {
-  const ran = await ranOrNull(run, argv, cwd)
+  const ran = await run(argv, cwd).catch(() => null)
 
   return ran?.exitCode === 0 ? ran.stdout : null
 }
@@ -30,10 +28,23 @@ const LINKED_TREE = /^(.+)\/\.git\/worktrees\/[^/]+$/
 export async function repositoryAt(run: CommandRunner, root: string): Promise<{ root: string; remote: string | null } | null> {
   const said = await printed(run, ['git', '-C', root, 'rev-parse', '--show-toplevel', '--absolute-git-dir'], root)
   const [tree = '', folder = ''] = said?.split('\n') ?? []
-  if (!tree.startsWith('/')) return null
+  if (!isWholePath(tree)) return null
   const remote = (await printed(run, ['git', '-C', root, 'remote', 'get-url', '--push', 'origin'], root))?.trim()
 
   return { root: LINKED_TREE.exec(folder)?.[1] ?? tree, remote: remote || null }
+}
+
+/**
+ * The lines of one type in the transcripts of `chats`, by the chat's ID; none
+ * for each when they could not be looked for. Which project's folder under
+ * `claudeFolder` holds a transcript is not known, and more than one may, so all
+ * are looked through.
+ */
+async function linesOf(program: Program, claudeFolder: string, type: string, chats: readonly string[], isFirstOnly: boolean) {
+  const asked = { folder: `${claudeFolder}/projects`, type, chats, is_first_only: isFirstOnly }
+  const found = (await program('chats', asked).catch(() => ({}))) as Readonly<Record<string, readonly string[]>>
+
+  return (chat: string): readonly string[] => found[chat] ?? []
 }
 
 /** The sessions one line of a transcript says it was forked from; those it only drew on are not its past. */
@@ -58,17 +69,11 @@ const forksIn = (line: string): string[] => {
  * no word of the old one to a plugin; what says so is a line near the top of
  * the new session's transcript, where the search of a file stops. The form
  * is Claude Code's own and not documented, so one not as expected names none.
- *
- * Which project's folder under `claudeFolder` holds the transcript is not
- * known, and more than one may, so all are looked through for its name.
  */
-export async function earlierSessions(run: CommandRunner, claudeFolder: string, id: string): Promise<string[]> {
-  // The slash at the end has grep enter a folder that is a link.
-  const argv = ['grep', '-rhF', '-m1', `--include=${id}.jsonl`, '"type":"derived-from"', `${claudeFolder}/projects/`]
-  // grep calls it a failure when any folder could not be read, whatever it found.
-  const said = await ranOrNull(run, argv, claudeFolder)
+export async function earlierSessions(program: Program, claudeFolder: string, id: string): Promise<string[]> {
+  const lines = await linesOf(program, claudeFolder, 'derived-from', [id], true)
 
-  return [...new Set((said?.stdout ?? '').split('\n').flatMap(forksIn))].filter(earlier => earlier !== id)
+  return [...new Set(lines(id).flatMap(forksIn))].filter(earlier => earlier !== id)
 }
 
 /** The ID that a transcript's line says its session went on under, or null when it says no such thing. */
@@ -86,13 +91,8 @@ const wentOnAs = (line: string): string | null => {
  * which a line of their own transcripts says. A person's fork of a session has
  * none: that one may still be running, or be opened again.
  */
-export async function endedAs(run: CommandRunner, claudeFolder: string, id: string, earlier: readonly string[]): Promise<string[]> {
-  const isEnded = async (one: string) => {
-    const argv = ['grep', '-rhF', `--include=${one}.jsonl`, '"type":"continued-in"', `${claudeFolder}/projects/`]
-    const said = await ranOrNull(run, argv, claudeFolder)
-    return (said?.stdout ?? '').split('\n').some(line => wentOnAs(line) === id)
-  }
-  const found = await Promise.all(earlier.map(isEnded))
+export async function endedAs(program: Program, claudeFolder: string, id: string, earlier: readonly string[]): Promise<string[]> {
+  const lines = await linesOf(program, claudeFolder, 'continued-in', earlier, false)
 
-  return earlier.filter((_, at) => found[at])
+  return earlier.filter(one => lines(one).some(line => wentOnAs(line) === id))
 }

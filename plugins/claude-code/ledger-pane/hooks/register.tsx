@@ -74,6 +74,9 @@ import {
   topicInstruction,
   toolRequest,
 } from './model.ts'
+import { isWholePath, windowsPath } from './paths.ts'
+import { buildFor, homeFrom, isWindows, noBuildFor, programOf } from './program.ts'
+import type { Program } from './program.ts'
 import { QUERY_SCHEMA, lookupAnswer, queryAnswer, queryRequest } from './query.ts'
 import * as store from './store.ts'
 import type { Ledger, Runner, TicketState } from './store.ts'
@@ -106,9 +109,13 @@ const QUERY_TOOL = 'query_ledger'
 const QUERY_TOOL_PATTERN = /^mcp__ledger-pane__query_ledger$/
 const TICKET_TOOL = 'record_ticket'
 const TICKET_TOOL_PATTERN = /^mcp__ledger-pane__record_ticket$/
+/** The tools Claude runs commands with: on Windows it has both. */
+const SHELL_PATTERN = /^(?:Bash|PowerShell)$/
 const SECTION_ID = 'ledger-pane:decisions'
 const DB_FOLDER = '.claude/ledger-pane'
-const SQLITE_TIMEOUT_MS = 15_000
+// The limit on one job of the ledger's program. Windows may look a new file
+// over for some seconds before it first starts.
+const PROGRAM_TIMEOUT_MS = 15_000
 const TRACKERS_FILE = 'trackers.json'
 // The limit on one command of any tracker, bd's or the person's.
 const TRACKER_TIMEOUT_MS = 15_000
@@ -167,6 +174,10 @@ const TRACKER = BEADS
 // stays null when the database could not be opened, which turns every
 // capture off.
 let dbPath: string | null = null
+// The build of the ledger's program for this machine, and whether that is
+// Windows, set at session start.
+let programPath: string | null = null
+let onWindows = false
 // The Claude Code session the current link was made for. A `/clear` goes
 // on under a new ID without a session start, so it is compared before each
 // capture (`ensureCurrent`).
@@ -243,32 +254,28 @@ const prefixes = new Map<string, string | null>()
 
 const now = (): string => new Date().toISOString()
 
-/** Runs one script on the database at `path` through `sqlite3`, rejecting as {@link Runner} says it does. */
-async function runSqlOn($: EngineInterface, path: string, sql: string): Promise<string> {
-  let ran
-  try {
-    ran = await $.process.run(['sqlite3', '-bail', '-json', path], {
-      stdin: store.PRELUDE + sql,
-      timeoutMs: SQLITE_TIMEOUT_MS,
-    })
-  } catch (error) {
-    throw new store.LedgerDbError(runFailure('sqlite3', error))
-  }
-  if (ran.exitCode !== 0) throw new store.LedgerDbError(ran.stderr.trim() || `sqlite3 exited ${ran.exitCode}`)
+/** The ledger's own program, as {@link Program} says, stopped after `timeoutMs`. */
+const programIn = ($: EngineInterface, timeoutMs = PROGRAM_TIMEOUT_MS): Program =>
+  programOf(async (job, input) => {
+    if (programPath === null) throw new Error('it is not known which build to run')
 
-  return ran.stdout
-}
+    return $.process.run([programPath, 'plugin', job], { stdin: input, timeoutMs })
+  })
 
-/** Runs one script on the ledger. */
-async function runSql($: EngineInterface, sql: string): Promise<string> {
-  if (dbPath === null) throw new store.LedgerDbError('the database is not open')
-
-  return runSqlOn($, dbPath, sql)
-}
-
+/** Runs scripts on the ledger, wherever it is when each is run. */
 function runner($: EngineInterface): Runner {
-  return sql => runSql($, sql)
+  return async sql => {
+    if (dbPath === null) throw new store.LedgerDbError('the database is not open')
+
+    return store.runnerOn(programIn($), dbPath)(sql)
+  }
 }
+
+/** A folder's path as the ledger writes it, however the host or git gave it. */
+const written = (path: string): string => (onWindows ? windowsPath(path) : path)
+
+/** The session's root, as the ledger writes it. */
+const rootOf = async ($: EngineInterface): Promise<string> => written(await $.session.root())
 
 /** Runs one tracker command through `$.process.run`, as {@link CommandRunner} says. */
 async function runCommand(
@@ -382,9 +389,10 @@ const lookups = ($: EngineInterface): CommandRunner => async argv => $.process.r
  * root too, and `git` is asked of the root otherwise.
  */
 async function projectAt($: EngineInterface, root: string): Promise<{ root: string; remote: string | null }> {
-  const repo = (await $.session.cwd()) === root ? await $.session.repo() : await repositoryAt(lookups($), root)
+  const isShellThere = written(await $.session.cwd()) === root
+  const repo = isShellThere ? await $.session.repo() : await repositoryAt(lookups($), root)
 
-  return { root: repo?.root ?? root, remote: repo?.remote ?? null }
+  return { root: written(repo?.root ?? root), remote: repo?.remote ?? null }
 }
 
 /**
@@ -393,7 +401,7 @@ async function projectAt($: EngineInterface, root: string): Promise<{ root: stri
  * cannot be told, and the person is then asked as for any new session.
  */
 async function topicCarried($: EngineInterface, project: string, id: string) {
-  const earlier = await earlierSessions(lookups($), await claudeFolder($), id)
+  const earlier = await earlierSessions(programIn($, LOOKUP_TIMEOUT_MS), await claudeFolder($), id)
 
   return earlier.length === 0 ? null : store.carriedTopic(runner($), project, earlier)
 }
@@ -414,10 +422,10 @@ async function ownAmong($: EngineInterface, id: string, awaited: readonly string
   if (carried?.id !== id) {
     const asked = [id, ...awaited].join(' ')
     if (foundNone === asked) return []
-    const [run, folder] = [lookups($), await claudeFolder($)]
+    const [program, folder] = [programIn($, LOOKUP_TIMEOUT_MS), await claudeFolder($)]
     const from: string[] = []
     for (const one of chain(id, from)) {
-      const ended = await endedAs(run, folder, one, await earlierSessions(run, folder, one))
+      const ended = await endedAs(program, folder, one, await earlierSessions(program, folder, one))
       from.push(...ended.filter(earlier => earlier !== id && !from.includes(earlier)))
     }
     if (from.length === 0) {
@@ -455,7 +463,7 @@ const linkFor = (id: string, root: string): Link | null => (link?.id === id && l
  */
 async function ensureCurrent($: EngineInterface): Promise<SessionKey | null> {
   if (dbPath === null) return null
-  const found = linkFor(await $.session.id(), await $.session.root()) ?? (await inTurn(() => makeLink($)))
+  const found = linkFor(await $.session.id(), await rootOf($)) ?? (await inTurn(() => makeLink($)))
 
   return showLink($, found)
 }
@@ -475,7 +483,7 @@ function inTurn<T>(step: () => Promise<T>): Promise<T> {
  */
 async function makeLink($: EngineInterface, topic?: string | null): Promise<Link> {
   const id = await $.session.id()
-  const root = await $.session.root()
+  const root = await rootOf($)
   const found = linkFor(id, root)
   if (found !== null) return found
   const run = runner($)
@@ -512,8 +520,10 @@ async function showLink($: EngineInterface, { key }: Link): Promise<SessionKey> 
 
 /** What `backups.ts` copies the ledger with. */
 const backupTools = ($: EngineInterface): BackupTools => ({
-  run: commands($),
-  database: path => store.ledgerFile(sql => runSqlOn($, path, sql)),
+  program: programIn($),
+  database: path => store.ledgerFile(store.runnerOn(programIn($), path)),
+  list: folder => $.fs.list(folder),
+  remove: path => $.fs.remove(path),
 })
 
 /**
@@ -554,16 +564,30 @@ async function start($: EngineInterface, retentionDays: number): Promise<void> {
   await update($, currentAtom, () => null)
   await update($, projectAtom, () => null)
   await update($, upgradeNoticeAtom, () => null)
-  const home = await $.env.get('HOME')
+  dbPath = null
+  let machine
+  try {
+    machine = await $.session.machine()
+  } catch (error) {
+    await fail($, 'opening the ledger', `Claude Code does not say what it runs on: ${String(error)}`)
+    return
+  }
+  const build = buildFor(machine)
+  if (build === null) {
+    await fail($, 'opening the ledger', noBuildFor(machine))
+    return
+  }
+  programPath = `${$.plugin.root}/${build}`
+  onWindows = isWindows(machine)
+  const home = homeFrom(onWindows, { HOME: await $.env.get('HOME'), USERPROFILE: await $.env.get('USERPROFILE') })
   if (home === undefined) {
-    await fail($, 'opening the ledger', 'HOME is not set, so there is nowhere to keep the database')
+    const name = onWindows ? 'USERPROFILE' : 'HOME'
+    await fail($, 'opening the ledger', `${name} is not set, so there is nowhere to keep the database`)
     return
   }
   homeFolder = home
   const folder = `${home}/${DB_FOLDER}`
   try {
-    const made = await $.process.run(['mkdir', '-p', folder], { timeoutMs: 5_000 })
-    if (made.exitCode !== 0) throw new store.LedgerDbError(made.stderr.trim())
     dbPath = `${folder}/ledger.db`
     const run = runner($)
     await store.open(run, async version => {
@@ -589,9 +613,9 @@ async function start($: EngineInterface, retentionDays: number): Promise<void> {
  */
 function settingsPath(home: string): string {
   if (trackersFile === '') return `${home}/${DB_FOLDER}/${TRACKERS_FILE}`
-  if (trackersFile.startsWith('/')) return trackersFile
+  if (isWholePath(trackersFile)) return trackersFile
 
-  return `${home}/${trackersFile.replace(/^~\//, '')}`
+  return `${home}/${trackersFile.replace(/^~[\\/]/, '')}`
 }
 
 /**
@@ -2263,10 +2287,11 @@ export const register: Register = (on, options) => {
     return next(context.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...context] })
   })
 
-  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+  on('tool.call', { tool: SHELL_PATTERN }, async ($, e, next) => {
     const result = await next(e)
-    if (e.tool !== 'Bash' || dbPath === null || 'deny' in result) return result
-    const effect = TRACKER.effectOf(e.command)
+    if (dbPath === null || 'deny' in result) return result
+    const { command } = e as { command?: unknown }
+    const effect = TRACKER.effectOf(typeof command === 'string' ? command : '')
     if (!effect.isChanging) return result
     try {
       await captureShell($, effect.isCreating, (result.result as { stdout?: string }).stdout ?? '')

@@ -1,27 +1,30 @@
 /**
- * The database as a whole, against a real `sqlite3`: made, migrated from a
+ * The database as a whole, against the ledger's own program: made, migrated from a
  * recorded database of each older schema, refused or opened when a newer
  * tool wrote it, and written by several sessions at once. Run with
  * `node --test integration/migrations.integration.ts`.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { join } from 'node:path'
 import { test } from 'node:test'
 
 import {
+  LedgerDbError,
   SCHEMA_VERSION,
+  ensureProject,
   load,
   keepFirstPrompt,
   open,
   openDecision,
-  rows,
   takeNotes,
 } from '../hooks/store.ts'
 import type { Runner } from '../hooks/store.ts'
-import { LATER, NOW, ROOT, decision, fresh, itemsOf, link, ready } from './harness.ts'
+import { LATER, NOW, ROOT, decision, execute, fresh, freshFolder, itemsOf, link, ready, runnerOf } from './harness.ts'
 import { FIRST_SCHEMA, THIRD_SCHEMA } from './schemas.ts'
 
 /** The database's schema version. */
-const versionOf = async (run: Runner): Promise<unknown> => rows(await run('PRAGMA user_version;'))[0]?.user_version
+const versionOf = async (run: Runner): Promise<unknown> => (await run('PRAGMA user_version;'))[0]?.user_version
 
 // Opening must create the schema once and be safe to repeat, since every
 // session opens the same file at start.
@@ -30,7 +33,7 @@ test('open creates the schema once and is idempotent', async () => {
   await open(run)
   await open(run)
   assert.equal(await versionOf(run), SCHEMA_VERSION)
-  assert.equal(rows(await run('PRAGMA journal_mode;'))[0]?.journal_mode, 'wal')
+  assert.equal((await run('PRAGMA journal_mode;'))[0]?.journal_mode, 'wal')
 })
 
 // A plugin older than the database must not read a schema it does not know.
@@ -108,7 +111,7 @@ test('the third schema migrates, beads becoming tickets', async () => {
   assert.equal(ledger.sessions[0]?.firstPrompt, 'the first prompt')
   assert.equal(await link(run, 's1'), 'S-0001')
 
-  assert.deepEqual(rows(await run('SELECT seq, tracker, item_id, actor, delivered FROM events ORDER BY seq;')), [
+  assert.deepEqual(await run('SELECT seq, tracker, item_id, actor, delivered FROM events ORDER BY seq;'), [
     { seq: 3, tracker: 'bd', item_id: 'ws-a1', actor: 'tracker', delivered: 0 },
     { seq: 5, tracker: '', item_id: 'D-AAAA', actor: 'agent', delivered: 0 },
     { seq: 6, tracker: '', item_id: 'D-AAAA', actor: 'person', delivered: 1 },
@@ -128,7 +131,7 @@ test('opens racing over the third schema all succeed', async () => {
   await Promise.all([open(run), open(run), open(run)])
   assert.equal(await versionOf(run), SCHEMA_VERSION)
   assert.equal((await load(run)).items.length, 5)
-  assert.equal(rows(await run('SELECT seq FROM events;')).length, 6)
+  assert.equal((await run('SELECT seq FROM events;')).length, 6)
 })
 
 // A step that fails with no other session having made it is a real failure:
@@ -139,7 +142,7 @@ test('a migration that fails is reported and changes nothing', async () => {
   await run('CREATE TABLE compatibility (in_the_way TEXT);')
   await assert.rejects(open(run), /already exists/)
   assert.equal(await versionOf(run), 3)
-  assert.equal(rows(await run("SELECT id FROM items WHERE kind = 'bead';")).length, 3)
+  assert.equal((await run("SELECT id FROM items WHERE kind = 'bead';")).length, 3)
 })
 
 // Migrating goes on until the version is reached, so a database that takes
@@ -190,4 +193,25 @@ test('concurrent writers all land', async () => {
   )
   assert.equal(new Set(ids).size, 20)
   assert.equal((await itemsOf(run)).length, 20)
+})
+
+// Until every session is restarted, one of version 2.5 or older writes here
+// through the `sqlite3` shell and the SQLite in it, another build than ours.
+test('an older plugin and this one write one ledger at once', { skip: spawnSync('sqlite3', ['--version']).status !== 0 && 'there is no sqlite3' }, async () => {
+  const db = join(freshFolder(), 'ledger.db')
+  const older: Runner = async sql => {
+    const ran = await execute(['sqlite3', '-bail', '-json', db], undefined, `.timeout 5000\nPRAGMA foreign_keys = ON;\n${sql}`)
+    if (ran.exitCode !== 0) throw new LedgerDbError(ran.stderr)
+    return ran.stdout.trim() === '' ? [] : JSON.parse(ran.stdout)
+  }
+  const newer = runnerOf(db)
+  await open(older)
+  await ensureProject(newer, ROOT, null, NOW)
+  const session = await link(older)
+  await Promise.all(
+    Array.from({ length: 40 }, (_, i) =>
+      openDecision(i % 2 === 0 ? older : newer, decision(session, { title: `D${i}`, sessionId: `s${i}` }), 'agent', NOW),
+    ),
+  )
+  for (const run of [older, newer]) assert.equal((await itemsOf(run)).length, 40)
 })

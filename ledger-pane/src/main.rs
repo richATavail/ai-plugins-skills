@@ -1,6 +1,6 @@
 //! The `ledger-pane` program: see [`ledger_pane`].
 
-use std::{env, ffi::OsString, path::PathBuf, process::ExitCode};
+use std::{env, ffi::OsString, io, path::PathBuf, process::ExitCode};
 
 /// How the program is used, as `--help` gives it.
 const USAGE: &str = "\
@@ -25,6 +25,9 @@ enum Asked {
 	View(Option<PathBuf>),
 	/// The view's looks.
 	Looks,
+	/// To do this job for the Claude Code plugin. It is no part of how people
+	/// use the program, so [`USAGE`] says nothing of it.
+	Plugin(String),
 	/// The version.
 	Version,
 	/// How it is used.
@@ -40,6 +43,10 @@ fn asked(
 	let is_view = match first.to_str() {
 		Some("--version" | "-V") => return Ok(Asked::Version),
 		Some("--help" | "-h") => return Ok(Asked::Help),
+		Some("plugin") => {
+			let job = arguments.next().unwrap_or_default();
+			return Ok(Asked::Plugin(job.to_string_lossy().into_owned()));
+		}
 		Some("mcp") => false,
 		Some("view") => true,
 		_ => return Err("Say what to do, such as: ledger-pane view".to_owned()),
@@ -86,9 +93,9 @@ fn settings_at() -> Result<PathBuf, String> {
 	Ok(folder.join("view.toml"))
 }
 
-/// Does what the command line asks, or says what is wrong with it.
-fn run() -> Result<(), String> {
-	match asked(env::args_os().skip(1))? {
+/// Does what the command line asked, or says why not.
+fn run(asked: Asked) -> Result<(), String> {
+	match asked {
 		Asked::Version => {
 			println!("ledger-pane {}", env!("CARGO_PKG_VERSION"));
 			Ok(())
@@ -105,6 +112,11 @@ fn run() -> Result<(), String> {
 			ledger_pane::view::run(database_at(database)?, settings_at()?)
 				.map_err(|error| format!("{error}."))
 		}
+		Asked::Plugin(job) => ledger_pane::plugin::run(
+			&job,
+			io::stdin().lock(),
+			io::stdout().lock(),
+		),
 		Asked::Looks => {
 			let settings = settings_at()?;
 			let (looks, mistakes) = ledger_pane::view::looks_in_force(
@@ -125,10 +137,16 @@ fn run() -> Result<(), String> {
 /// Runs the program. Only protocol goes to standard output while it serves,
 /// so what is wrong goes to standard error, where clients log it.
 fn main() -> ExitCode {
-	match run() {
+	let asked = asked(env::args_os().skip(1));
+	// The plugin's pane shows the reason in a sentence of its own.
+	let lead = match asked {
+		Ok(Asked::Plugin(_)) => "",
+		_ => "ledger-pane: ",
+	};
+	match asked.and_then(run) {
 		Ok(()) => ExitCode::SUCCESS,
 		Err(why) => {
-			eprintln!("ledger-pane: {why}");
+			eprintln!("{lead}{why}");
 			ExitCode::FAILURE
 		}
 	}

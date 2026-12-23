@@ -43,6 +43,11 @@ program leaves it waiting for the plugin to send. A name such as
 One file for each tool: an `input` as an agent sent it, with what it `reads` as,
 or that it is `refused`. The words of a refusal are each program's own.
 
+## `paths/`: how a path is written
+
+`windows.json` has paths of Windows' as a program may be `given` them, and each as it is
+`written` in the ledger: as git writes it, so that one folder is one project.
+
 ## `trackers/`: which commands of the person's are run
 
 | File | Holds |

@@ -1,7 +1,7 @@
 /**
- * Where a session belongs, asked of the real `git` and `grep` on real
- * repositories and transcripts: the flags are theirs to accept, which a
- * stand-in cannot tell. Run with
+ * Where a session belongs, asked of the real `git` and the ledger's own
+ * program, on real repositories and transcripts: the flags are git's to
+ * accept, which a stand-in cannot tell. Run with
  * `node --test integration/whereabouts.integration.ts`.
  */
 import assert from 'node:assert/strict'
@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { earlierSessions, endedAs, repositoryAt } from '../hooks/whereabouts.ts'
-import { command, freshFolder } from './harness.ts'
+import { command, freshFolder, program } from './harness.ts'
 
 /** Runs git with an identity of its own, so the person's settings are not needed. */
 const git = async (folder: string, ...args: string[]): Promise<void> => {
@@ -84,37 +84,30 @@ test('the session forked from is found by the new one’s name, among others', a
     '-work-b/new.jsonl': `{"type":"mode"}\n${derived('new', 'old')}{"type":"user"}\n`,
     '-work-b/plain.jsonl': `{"type":"user","text":"\\"type\\":\\"derived-from\\""}\n`,
   })
-  assert.deepEqual(await earlierSessions(command, folder, 'new'), ['old'])
-  assert.deepEqual(await earlierSessions(command, folder, 'plain'), [])
-  assert.deepEqual(await earlierSessions(command, folder, 'missing'), [])
+  assert.deepEqual(await earlierSessions(program, folder, 'new'), ['old'])
+  assert.deepEqual(await earlierSessions(program, folder, 'plain'), [])
+  assert.deepEqual(await earlierSessions(program, folder, 'missing'), [])
 })
 
 // A session moved between folders leaves a transcript in each.
 test('a session with two transcripts is read from both', async () => {
   const folder = claudeFolder({ '-work-a/new.jsonl': derived('new', 'old'), '-work-b/new.jsonl': derived('new', 'old', 'other') })
-  assert.deepEqual((await earlierSessions(command, folder, 'new')).sort(), ['old', 'other'])
+  assert.deepEqual((await earlierSessions(program, folder, 'new')).sort(), ['old', 'other'])
 })
 
 test('a projects folder that is a link is entered', async () => {
   const folder = claudeFolder({ '-work-a/new.jsonl': derived('new', 'old') })
   const other = freshFolder()
   symlinkSync(join(folder, 'projects'), join(other, 'projects'))
-  assert.deepEqual(await earlierSessions(command, other, 'new'), ['old'])
+  assert.deepEqual(await earlierSessions(program, other, 'new'), ['old'])
 })
 
 // The form may change under the plugin; that must cost a question, not a prompt.
 test('a line in another form names none, nor does a failure', async () => {
   for (const line of ['{"type":"derived-from"}', '{"type":"derived-from","sessions":[null,1,{"via":"fork"},{"id":7,"via":"fork"},{"id":"new","via":"fork"}]}', '{"type":"derived-from","sess']) {
-    assert.deepEqual(await earlierSessions(command, claudeFolder({ '-w/new.jsonl': `${line}\n` }), 'new'), [], line)
+    assert.deepEqual(await earlierSessions(program, claudeFolder({ '-w/new.jsonl': `${line}\n` }), 'new'), [], line)
   }
-  assert.deepEqual(await earlierSessions(async () => Promise.reject(new Error('grep: not found')), '/x', 'new'), [])
-})
-
-// Another project's folder may be closed to this session.
-test('what grep found counts, though it could not read everything', async () => {
-  const folder = claudeFolder({ '-work-a/new.jsonl': derived('new', 'old') })
-  const partly = async (argv: readonly string[], cwd: string) => ({ ...(await command(argv, cwd)), exitCode: 2 })
-  assert.deepEqual(await earlierSessions(partly, folder, 'new'), ['old'])
+  assert.deepEqual(await earlierSessions(async () => Promise.reject(new Error('it is blocked')), '/x', 'new'), [])
 })
 
 // A person's fork leaves the session it came from as it was, to be opened again.
@@ -126,6 +119,6 @@ test('only a session that says it went on as this one ended so', async () => {
     '-w/elsewhere.jsonl': wentOn('another'),
     '-w/quoting.jsonl': `{"type":"user","text":"new","note":{"type":"continued-in","continuedInSessionId":"new"}}\n`,
   })
-  assert.deepEqual(await endedAs(command, folder, 'new', ['moved', 'forked', 'elsewhere', 'quoting', 'gone']), ['moved'])
-  assert.deepEqual(await endedAs(async () => Promise.reject(new Error('grep: not found')), '/x', 'new', ['moved']), [])
+  assert.deepEqual(await endedAs(program, folder, 'new', ['moved', 'forked', 'elsewhere', 'quoting', 'gone']), ['moved'])
+  assert.deepEqual(await endedAs(async () => Promise.reject(new Error('it is blocked')), '/x', 'new', ['moved']), [])
 })

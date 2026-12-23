@@ -12,6 +12,7 @@
 //! - [`item`] is what the store gives back.
 //! - [`reply`] words the answer an agent reads.
 //! - [`server`] is the thin MCP layer over all of these.
+//! - [`plugin`] does for the plugin what it cannot do by itself.
 //! - [`view`] shows the ledger to the person, in a terminal.
 //!
 //! The rules are shared with the plugin as JSON cases, in
@@ -20,6 +21,7 @@
 
 pub mod input;
 pub mod item;
+pub mod plugin;
 pub mod project;
 pub mod reply;
 pub mod server;

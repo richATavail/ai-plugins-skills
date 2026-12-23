@@ -30,6 +30,7 @@ only, and may turn out otherwise.
 | `$.session.machine()` names the system and the processor: `Windows_NT` and `x86_64`, `Darwin` and `arm64` | Tried |
 | A command started with `CREATE_NO_WINDOW` cannot write to the console of what started it, not even through `CON` | Tried |
 | A job object ends a command with all it started. Waiting for the job, and not for the command, would also wait for a server the command leaves running | Tried |
+| Claude Code refuses to load a plugin that calls `$.env.get` with a name that is not written out there, so a helper is given the values and not the function | Tried |
 | `$.process.run` starts a program without a shell, and only a real program: a `.cmd` file needs another way | Read |
 
 ## Decisions
@@ -93,9 +94,24 @@ On Windows a plugin asks for `USERPROFILE` and then `HOME`. The other way round,
 shell that sets `HOME` to a folder of its own would give the plugin other data than the
 person's other programs use. *For the others:* the same wherever they use `HOME`.
 
+### Listen to both of Claude's command tools
+
+A hook on the `Bash` tool alone misses what Claude runs with `PowerShell`. `ledger-pane`
+hooks both by a pattern, `/^(?:Bash|PowerShell)$/`, and takes `bd.exe` for `bd`. That the
+two give their output in one form is assumed until it is seen. *For the others:* the
+same, and for `email-guard` it is the first thing to do.
+
+### Test on a Mac what a Mac can show
+
+The plugin's own tests stand in for the machine (`session.machine`), the environment and
+the paths, so most of what Windows changes is tested anywhere. They do not show how the
+real file functions take a path: on a Mac, `D:\t.json` is a file's name. *For the others:*
+the same, and then once on Windows.
+
 ### Never fill a value into a Windows shell's command
 
-`cmd` and `powershell` read all that follows them as code, so what an agent or a tracker
+`cmd` and `powershell` read all that follows them as code, and Windows runs a `.cmd` or
+`.bat` file through `cmd`, so what an agent or a tracker
 supplied is never put after one. *For the others:* the same wherever a command is made
 from somebody else's text.
 

@@ -273,19 +273,19 @@ mod tests {
 	/// gives it, or one project would be shown as several.
 	#[test]
 	fn a_windows_path_is_written_as_git_prints_it() {
-		for (path, expected) in [
-			(r"\\?\C:\work\app", "C:/work/app"),
-			(r"c:\work\app", "C:/work/app"),
-			("c:/work/app", "C:/work/app"),
-			(r"\\?\C:\", "C:/"),
-			(r"\\?\UNC\server\share\app", "//server/share/app"),
-			(r"\\server\share", "//server/share"),
-			(r"\\?\UNC\server\share\", "//server/share"),
-			("C:", "C:/"),
-			(r"C:\wörk\é", "C:/wörk/é"),
-			("é", "é"),
-		] {
-			assert_eq!(windows_path(path), expected, "{path}");
+		#[derive(serde::Deserialize)]
+		struct Case {
+			given: String,
+			written: String,
+		}
+		let cases = Path::new(env!("CARGO_MANIFEST_DIR"))
+			.join("../contract/ledger-pane/paths/windows.json");
+		let cases = fs::read_to_string(cases).expect("the cases are there");
+		let cases: Vec<Case> =
+			serde_json::from_str(&cases).expect("the cases read");
+		assert!(!cases.is_empty());
+		for Case { given, written } in cases {
+			assert_eq!(windows_path(&given), written, "{given}");
 		}
 	}
 

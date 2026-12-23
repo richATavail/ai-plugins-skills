@@ -120,8 +120,23 @@ const PROGRAM_FILLED = 'the program cannot be a placeholder'
 
 const SHELLS: ReadonlySet<string> = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'])
 
-/** Whether an argument names a shell, by itself or by its path. */
-const isShell = (argument: string): boolean => SHELLS.has(argument.slice(argument.lastIndexOf('/') + 1).toLowerCase())
+/** Programs of Windows' that read all that follows them as code, or may. */
+const READS_ALL: ReadonlySet<string> = new Set(['cmd', 'powershell', 'pwsh', 'wsl'])
+
+/** Whether an argument names one of these programs, by itself or by its path, which on Windows may have other strokes and an ending. */
+const isOneOf = (programs: ReadonlySet<string>, argument: string): boolean =>
+  programs.has(argument.replace(/^.*[\\/]/s, '').toLowerCase().replace(/\.exe$/, ''))
+
+/** Whether an argument has something to be filled in. */
+const isFilled = (argument: string): boolean => uses([argument], 'id') || uses([argument], 'url')
+
+/** Whether a command would fill something in after a program that would read it as code, whatever comes between. */
+const isFilledAfterWindowsShell = (argv: readonly string[]): boolean => {
+  // Windows runs a batch file through `cmd`.
+  const at = argv.findIndex(one => isOneOf(READS_ALL, one) || /\.(?:cmd|bat)$/i.test(one))
+
+  return at !== -1 && argv.slice(at).some(isFilled)
+}
 
 /**
  * Whether a command would put an ID or link inside the command text of a
@@ -133,8 +148,7 @@ const isShell = (argument: string): boolean => SHELLS.has(argument.slice(argumen
  * reaches the shell as arguments, not code, and may be filled in.
  */
 const isShellTextFilled = (argv: readonly string[]): boolean => {
-  const isFilled = (argument: string): boolean => uses([argument], 'id') || uses([argument], 'url')
-  const shell = argv.findIndex(isShell)
+  const shell = argv.findIndex(one => isOneOf(SHELLS, one))
   if (shell === -1) return false
 
   return argv.some((option, at) => {
@@ -149,6 +163,8 @@ const isShellTextFilled = (argv: readonly string[]): boolean => {
 }
 
 const SHELL_TEXT_FILLED = "a placeholder cannot be inside a shell's command text; pass it as an argument"
+
+const WINDOWS_SHELL_FILLED = 'a placeholder cannot come after cmd, powershell, pwsh, wsl or a .cmd or .bat file, which may read it as code'
 
 /** Checks one entry: the commands it gives, or what is wrong with it. */
 const commandsOf = (entry: unknown): TrackerCommands | { problem: string } => {
@@ -170,6 +186,7 @@ const commandsOf = (entry: unknown): TrackerCommands | { problem: string } => {
   const commands = [...(checked === null ? [] : [checked.run]), ...(content === null ? [] : [content])]
   if (commands.some(isProgramFilled)) return { problem: PROGRAM_FILLED }
   if (commands.some(isShellTextFilled)) return { problem: SHELL_TEXT_FILLED }
+  if (commands.some(isFilledAfterWindowsShell)) return { problem: WINDOWS_SHELL_FILLED }
   if (links.length === 0 && commands.some(argv => uses(argv, 'url'))) {
     return { problem: 'links is needed, since a command uses {url}' }
   }

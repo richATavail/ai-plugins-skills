@@ -5,10 +5,10 @@ import type { On } from 'claude-code'
 import { SCHEMA_VERSION } from './store.ts'
 
 /**
- * The hooks' wiring, with `sqlite3` and `bd` stood in for: the scripts the
+ * The hooks' wiring, with the ledger's program and `bd` stood in for: the scripts the
  * hooks send are recorded rather than run, so these tests check what is
  * written and when, not SQL behavior, which `integration/` checks against
- * a real `sqlite3`.
+ * the real one.
  */
 
 const ROOT = '/work/repo'
@@ -45,11 +45,13 @@ type PaneSurface = {
 type Ran = { argv: readonly string[]; cwd: string | undefined }
 
 /**
- * What the stood-in tools were asked: each SQL script, each `bd` and `trk`
+ * What the stood-in tools were asked: each SQL script, which builds of the
+ * program ran them and on which databases, each copy
+ * asked for and after how many scripts, each `bd` and `trk`
  * argv, each file read, each file deleted, each folder searched for
  * transcripts, and how many times the database's own file was looked at.
  */
-type Calls = { sql: string[]; bd: Ran[]; trk: Ran[]; read: string[]; deleted: string[]; searched: string[]; looked: number }
+type Calls = { sql: string[]; programs: Set<string>; databases: Set<string>; copied: Record<string, unknown>[]; bd: Ran[]; trk: Ran[]; read: string[]; deleted: string[]; searched: string[]; looked: number }
 
 /**
  * The person's machine as tracker commands see it: the files on it, by path,
@@ -75,13 +77,19 @@ type Machine = {
   // `ledger.db-wal`; null for one not there. Without this, a database that
   // never changes.
   stat?: (name: string) => { size: number; mtimeMs: number } | null
+  // What the host says it runs on; without this, a Mac.
+  machine?: { sysname: string; machine: string }
+  // Whether the ledger can be copied; without this, it can.
+  isCopied?: boolean
+  // Whether the ledger's program starts; without this, it does.
+  isStarting?: boolean
   // Environment variables besides HOME.
   env?: Readonly<Record<string, string>>
   trk?: (argv: readonly string[]) => Promise<{ exitCode?: number; stdout?: string; stderr?: string; isStdoutTruncated?: boolean } | { deny: string }>
 }
 
 /**
- * Stands the session, `sqlite3` and `bd` in. `sqlite` answers each script
+ * Stands the session, the ledger's program and `bd` in. `sqlite` answers each script
  * (stdout, or null for a failure); `bd` answers each `bd` argv; `rootOf`
  * says where the session is at each ask, a folder under `/work/` being a
  * repository of its own and any other none. `pane` starts open or not, and
@@ -96,7 +104,7 @@ function world(
   pane: PaneSurface = { isUp: false, painted: [] },
   machine: Machine = { files: {} },
 ): Calls {
-  const calls: Calls = { sql: [], bd: [], trk: [], read: [], deleted: [], searched: [], looked: 0 }
+  const calls: Calls = { sql: [], programs: new Set(), databases: new Set(), copied: [], bd: [], trk: [], read: [], deleted: [], searched: [], looked: 0 }
   // The files there are now: copies of the ledger come, are renamed and go.
   const files = new Set(Object.keys(machine.files))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
@@ -110,6 +118,9 @@ function world(
     return { value: root.startsWith('/work/') ? { root, remote: null, internal: false, name: null } : null }
   })
   on('session.root', () => ({ value: rootOf() }))
+  on('session.machine', () => ({
+    value: { sysname: 'Darwin', machine: 'arm64', ...machine.machine, release: '1', packageManagers: [], runtimes: [] },
+  }))
   on('session.surfaces', () => ({ value: (machine.surfaces ?? []) as never }))
   on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
   on('ui.panes', async () => {
@@ -126,7 +137,7 @@ function world(
   // The ring moves wherever it is asked; a test's pane holds no keyboard
   // for the engine to refuse it by.
   on('ui.focus', () => ({}))
-  on('env.get', (_$, e) => ({ value: e.name === 'HOME' ? '/home/pat' : machine.env?.[e.name] }))
+  on('env.get', (_$, e) => ({ value: machine.env?.[e.name] ?? (e.name === 'HOME' ? '/home/pat' : undefined) }))
   on('command.register', () => ({ value: { command: 'ledger' } }))
   on('tool.register', () => ({ value: { tool: TOOL } }))
   on('fs.exists', (_$, e) => ({ value: e.path in machine.files }))
@@ -135,6 +146,16 @@ function world(
     if (name === 'ledger.db') calls.looked += 1
     const found = machine.stat === undefined ? { size: 4096, mtimeMs: 1 } : machine.stat(name)
     return found === null ? { deny: `ENOENT: ${e.path}` } : { value: { kind: 'file', isLink: false, ...found } }
+  })
+  on('fs.list', (_$, e) => ({
+    value: [...files].flatMap(path =>
+      path.startsWith(`${e.path}/`) ? [{ name: path.slice(e.path.length + 1), kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false }] : [],
+    ),
+  }))
+  on('fs.remove', (_$, e) => {
+    if (!files.delete(e.path)) return { deny: `ENOENT: ${e.path}` }
+    calls.deleted.push(e.path)
+    return { value: undefined }
   })
   on('fs.read', (_$, e) => {
     calls.read.push(e.path)
@@ -146,8 +167,29 @@ function world(
     const ok = (stdout: string) => ({
       value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
     })
-    if (e.argv[0] === 'sqlite3') {
-      const sql = e.init?.stdin ?? ''
+    if (/[\\/]programs\/[\w-]+\/ledger-pane(?:\.exe)?$/.test(e.argv[0] ?? '')) {
+      if (machine.isStarting === false) return { deny: 'it is blocked' }
+      calls.programs.add(e.argv[0] ?? '')
+      const input = JSON.parse(e.init?.stdin ?? '') as Record<string, unknown>
+      if (e.argv[2] === 'chats') {
+        calls.searched.push(String(input.folder))
+        const found = async (chat: string) =>
+          input.type === 'continued-in'
+            ? (machine.wentOn?.(chat) ?? '')
+            : ((typeof machine.forkedFrom === 'function' ? await machine.forkedFrom(chat) : machine.forkedFrom) ?? '')
+        const chats = input.chats as string[]
+        const lines = await Promise.all(chats.map(async chat => [chat, (await found(chat)).split('\n').filter(line => line !== '')]))
+        return ok(JSON.stringify(Object.fromEntries(lines)))
+      }
+      calls.databases.add(String(input.database))
+      if (e.argv[2] === 'copy') {
+        calls.copied.push({ after: calls.sql.length, ...input })
+        if (machine.isCopied === false) return { value: { exitCode: 1, stdout: '', stderr: 'disk I/O error', isStdoutTruncated: false, isStderrTruncated: false } }
+        const name = `ledger-v${String(input.version)}-${String(input.day)}.db`
+        files.add(`${String(input.database).replace(/[^/]*$/, '')}${name}`)
+        return ok(JSON.stringify({ name }))
+      }
+      const sql = String(input.sql)
       calls.sql.push(sql)
       // Every session links to a ledger session at start, and opens a
       // database of a known version; a stand-in that holds nothing for
@@ -159,11 +201,9 @@ function world(
           : ''
       const held = await sqlite(sql)
       const answer = held === '' ? unheld : held
-      const copy = /VACUUM INTO .*"path":"([^"]+)"/.exec(sql)?.[1]
-      if (copy !== undefined && answer !== null) files.add(copy)
       return answer === null
-        ? { value: { exitCode: 1, stdout: '', stderr: 'Error: disk I/O error', isStdoutTruncated: false, isStderrTruncated: false } }
-        : ok(answer)
+        ? { value: { exitCode: 1, stdout: '', stderr: 'disk I/O error', isStdoutTruncated: false, isStderrTruncated: false } }
+        : ok(answer === '' ? '[]' : answer)
     }
     if (e.argv[0] === 'bd') {
       calls.bd.push({ argv: e.argv, cwd: e.init?.cwd })
@@ -175,25 +215,9 @@ function world(
       if ('deny' in ran) return ran
       return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false, ...ran } }
     }
-    if (e.argv[0] === 'git' || e.argv[0] === 'grep') {
-      if (e.argv[0] === 'grep') calls.searched.push(e.argv.at(-1) ?? '')
-      const asked = e.argv.find(one => one.startsWith('--include='))?.slice('--include='.length, -'.jsonl'.length) ?? ''
-      if (e.argv.some(one => one.includes('continued-in'))) return ok(machine.wentOn?.(asked) ?? '')
-      const line = typeof machine.forkedFrom === 'function' ? await machine.forkedFrom(asked) : machine.forkedFrom
-      const said = e.argv[0] === 'git' ? (machine.git?.(e.argv[2] ?? '') ?? null) : (line ?? null)
+    if (e.argv[0] === 'git') {
+      const said = machine.git?.(e.argv[2] ?? '') ?? null
       return said === null ? { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } : ok(said)
-    }
-    if (e.argv[0] === 'ls') {
-      const folder = `${e.argv.at(-1)}/`
-      return ok([...files].flatMap(path => (path.startsWith(folder) ? [`${path.slice(folder.length)}\n`] : [])).join(''))
-    }
-    if (e.argv[0] === 'mv') {
-      const [from = '', to = ''] = e.argv.slice(2)
-      if (!files.has(to) && files.delete(from)) files.add(to)
-    }
-    if (e.argv[0] === 'rm') {
-      for (const path of e.argv.slice(2)) files.delete(path)
-      calls.deleted.push(...e.argv.slice(2))
     }
     return ok('')
   })
@@ -909,7 +933,7 @@ describe('where a session is', () => {
     expect(calls.sql.find(sql => sql.includes('AS carried'))).toMatch(/"s0"/)
     expect(newLink(calls)).toMatch(/"topic":"T-0001"/)
     expect(newLink(calls)).toMatch(/"topicAskedAt":"2026-12-21T12:00:00.000Z"/)
-    expect(calls.searched).toEqual(['/home/pat/.claude/projects/'])
+    expect(calls.searched).toEqual(['/home/pat/.claude/projects'])
   })
 
   // Claude Code keeps its transcripts where this variable says, when set.
@@ -918,7 +942,7 @@ describe('where a session is', () => {
     on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
     await start($)
     await $.prompt.submit({ text: 'Hello', wait: false, origin: { kind: 'composer' } })
-    expect(calls.searched).toEqual(['/home/pat/other/projects/'])
+    expect(calls.searched).toEqual(['/home/pat/other/projects'])
   })
 
   /** A database that links each Claude Code session to a ledger session of its own, `S-` and its ID. */
@@ -3408,6 +3432,23 @@ describe('commands the person configures', () => {
     expect(new Set(calls.read)).toEqual(new Set(['/home/pat/mine/trackers.json']))
   })
 
+  test('on Windows trackers_file may name a drive', { options: { trackers_file: 'D:\\t.json' } }, async ($, on) => {
+    const env = { USERPROFILE: 'C:\\Users\\pat' }
+    const calls = world(on, holding([]), undefined, undefined, closedPane(), { files: {}, env, machine: { sysname: 'Windows_NT', machine: 'arm64' } })
+    await start($)
+    // The host these tests run on is no Windows, and takes the path for one within its folder.
+    expect(calls.read.length).toBeGreaterThan(0)
+    expect(calls.read.every(path => path.endsWith('/ledger-pane/D:\\t.json'))).toBe(true)
+  })
+
+  test('on Windows trackers_file may begin at the home folder', { options: { trackers_file: '~\\t.json' } }, async ($, on) => {
+    const env = { USERPROFILE: 'C:\\Users\\pat' }
+    const calls = world(on, holding([]), undefined, undefined, closedPane(), { files: {}, env, machine: { sysname: 'Windows_NT', machine: 'arm64' } })
+    await start($)
+    expect(calls.read.length).toBeGreaterThan(0)
+    expect(calls.read.every(path => path.endsWith('/ledger-pane/C:/Users/pat/t.json'))).toBe(true)
+  })
+
   // The person named this file, so its absence is a mistake to be told of.
   test('a trackers_file that is not there is a problem', { options: { trackers_file: '~/mine/trackers.json' } }, async ($, on) => {
     world(on, holding([]))
@@ -3553,22 +3594,20 @@ describe('the copy made before an upgrade', () => {
   test('an older ledger is copied, then upgraded', async ($, on) => {
     const calls = world(on, sound(3))
     await start($)
-    const copied = calls.sql.findIndex(sql => sql.includes('VACUUM INTO'))
     const migrated = calls.sql.findIndex(sql => sql.includes('PRAGMA user_version = 4;'))
-    expect(copied).toBeGreaterThan(-1)
-    expect(migrated).toBeGreaterThan(copied)
+    expect(calls.copied).toEqual([{ after: expect.any(Number), database: `${FOLDER}/ledger.db`, version: 3, day: madeAgo(0).slice(10, 20) }])
+    expect(migrated).toBeGreaterThanOrEqual(calls.copied[0]?.after as number)
     const ui = await openPane($, 200)
     expect((await ui.find({ type: 'Text', text: /upgraded today/ }))?.text).toContain(madeAgo(0))
     await ui.unmount()
   })
 
   test('a ledger that cannot be copied is left as it is, and the pane says why', async ($, on) => {
-    const database = sound(3)
-    const calls = world(on, sql => (sql.includes('VACUUM INTO') ? null : database(sql)))
+    const calls = world(on, sound(3), undefined, undefined, undefined, { files: {}, isCopied: false })
     await start($)
     expect(calls.sql.some(sql => sql.includes('PRAGMA user_version = 4;'))).toBe(false)
     const ui = await openPane($)
-    expect((await ui.find({ type: 'Text', text: /not upgraded/ }))?.text).toMatch(/could not be copied first: Error: disk I\/O error/)
+    expect((await ui.find({ type: 'Text', text: /not upgraded/ }))?.text).toMatch(/could not be copied first: disk I\/O error/)
     await ui.unmount()
   })
 
@@ -3609,5 +3648,51 @@ describe('the copy made before an upgrade', () => {
     const ui = await openPane($)
     expect(await ui.find({ type: 'Text', text: /Ledger error/ })).toBeUndefined()
     await ui.unmount()
+  })
+})
+
+describe('the ledger’s program on each kind of machine', () => {
+  const WINDOWS = { sysname: 'Windows_NT', machine: 'x86_64' }
+
+  test('the pane says when there is no build for the machine, and work goes on', async ($, on) => {
+    const calls = world(on, empty, undefined, undefined, undefined, { files: {}, machine: { sysname: 'FreeBSD', machine: 'x86_64' } })
+    on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: 'done', stderr: '', interrupted: false } }))
+    await start($)
+    const ui = await openPane($, 300)
+    expect((await ui.find({ type: 'Text', text: /no build/ }))?.text).toContain(
+      'there is no build of the ledger’s program for FreeBSD x86_64. There are builds for macOS, Linux and Windows, each for ARM and for Intel or AMD.',
+    )
+    await ui.unmount()
+    const ran = await $.tool.call({ tool: 'Bash', command: 'bd create --title=x' })
+    expect('result' in ran && (ran.result as { stdout: string }).stdout).toBe('done')
+    expect(calls.sql).toEqual([])
+  })
+
+  test('the pane says when the program will not start', async ($, on) => {
+    world(on, empty, undefined, undefined, undefined, { files: {}, isStarting: false })
+    await start($)
+    const ui = await openPane($, 300)
+    expect((await ui.find({ type: 'Text', text: /could not run the ledger’s program/ }))?.text).toContain('it is blocked')
+    await ui.unmount()
+  })
+
+  // Claude Code and git name one folder in two ways there.
+  test('on Windows the ledger and a project are named as git names them', async ($, on) => {
+    const env = { USERPROFILE: 'C:\\Users\\pat' }
+    const calls = world(on, empty, undefined, () => 'c:\\work\\app', undefined, { files: {}, env, machine: WINDOWS })
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    await start($)
+    await $.prompt.submit({ text: 'hello', wait: false, origin: { kind: 'composer' } })
+    expect([...calls.programs].every(path => path.endsWith('programs/windows-x86_64/ledger-pane.exe'))).toBe(true)
+    expect([...calls.databases]).toEqual(['C:/Users/pat/.claude/ledger-pane/ledger.db'])
+    expect(registered(calls, 'C:/work/app')).toBe(true)
+  })
+
+  test('on Windows a bead made through PowerShell is recorded', async ($, on) => {
+    const calls = world(on, empty, argv => (argv[1] === 'config' ? 'probe\n' : '[{"id":"probe-1z1","title":"x","status":"open"}]'), undefined, undefined, { files: {}, env: { USERPROFILE: 'C:\\Users\\pat' }, machine: WINDOWS })
+    on('tool.call', { tool: /^PowerShell$/ }, () => ({ result: { stdout: '✓ Created issue: probe-1z1 — x', stderr: '', interrupted: false } }))
+    await start($)
+    await $.tool.call({ tool: 'PowerShell', command: 'bd.exe create --title=x' } as never)
+    expect(calls.sql.some(sql => sql.includes('INSERT INTO items') && sql.includes('probe-1z1'))).toBe(true)
   })
 })

@@ -45,5 +45,20 @@
   {"settings": {"a": {"content": ["sh", "-c", "tool view \"$1\"", "sh", "{id}"]}}, "kept": {"a": ["sh", "-c", "tool view \"$1\"", "sh", "{id}"]}},
   {"settings": {"a": {"content": ["sh", "tool.sh", "{id}"]}}, "kept": {"a": ["sh", "tool.sh", "{id}"]}},
   {"settings": {"a": {"content": ["tool", "-c", "{id}"]}}, "kept": {"a": ["tool", "-c", "{id}"]}},
-  {"settings": {"a": {"content": ["bash", "-c", "-o", "pipefail", "tool \"$1\"", "sh", "{id}"]}}, "kept": {"a": ["bash", "-c", "-o", "pipefail", "tool \"$1\"", "sh", "{id}"]}}
+  {"settings": {"a": {"content": ["bash", "-c", "-o", "pipefail", "tool \"$1\"", "sh", "{id}"]}}, "kept": {"a": ["bash", "-c", "-o", "pipefail", "tool \"$1\"", "sh", "{id}"]}},
+  {"settings": {"a": {"content": ["C:\\bin\\Sh.exe", "-c", "tool {id}"]}}, "kept": {}},
+  {"settings": {"a": {"content": ["cmd", "/c", "tool", "{id}"]}}, "kept": {}},
+  {"settings": {"a": {"content": ["CMD.EXE", "/k", "tool {id}"]}}, "kept": {}},
+  {"settings": {"a": {"content": ["C:\\Windows\\System32\\cmd.exe", "/c", "tool", "{id}"]}}, "kept": {}},
+  {"settings": {"a": {"content": ["powershell", "-File", "tool.ps1", "{id}"]}}, "kept": {}},
+  {"settings": {"a": {"content": ["pwsh", "-c", "tool {id}"]}}, "kept": {}},
+  {"settings": {"a": {"content": ["wsl", "tool", "{id}"]}}, "kept": {}},
+  {"settings": {"a": {"content": ["cmd", "/c", "tool"]}}, "kept": {"a": ["cmd", "/c", "tool"]}},
+  {"settings": {"a": {"content": ["tool", "cmd", "{id}"]}}, "kept": {}},
+  {"settings": {"a": {"content": ["tool", "{id}", "cmd"]}}, "kept": {"a": ["tool", "{id}", "cmd"]}},
+  {"settings": {"a": {"content": ["jira.cmd", "view", "{id}"]}}, "kept": {}},
+  {"settings": {"a": {"content": ["C:\\npm\\Az.BAT", "{id}"]}}, "kept": {}},
+  {"settings": {"a": {"content": ["env", "tool.cmd", "{id}"]}}, "kept": {}},
+  {"settings": {"a": {"content": ["jira.cmd", "list"]}}, "kept": {"a": ["jira.cmd", "list"]}},
+  {"settings": {"a": {"content": ["tool", "{id}", "x.cmd"]}}, "kept": {"a": ["tool", "{id}", "x.cmd"]}}
 ]

@@ -74,7 +74,7 @@ Result<(), String>`.
 `sql` takes `{"database": "<path>", "sql": "<script>"}` and gives the rows of the last
 statement that returned any, `[]` when none did.
 
-- [ ] Write the failing tests in `tests/plugin.rs`, running the built program:
+- [x] Write the failing tests in `tests/plugin.rs`, running the built program:
   - `the_last_rows_are_given`: `SELECT 1 AS a; SELECT 2 AS b, NULL AS c, 1.5 AS d, 'é' AS e;`
     gives `[{"b":2,"c":null,"d":1.5,"e":"é"}]`; `CREATE TABLE t (x);` gives `[]`.
   - `the_first_failure_ends_the_script`: a transaction that inserts one
@@ -84,11 +84,11 @@ statement that returned any, `[]` when none did.
   - `the_folder_is_made`: a database two missing folders down opens.
   - `a_job_it_does_not_know_and_input_that_is_not_json_are_refused`: exit 1, a sentence,
     no panic.
-- [ ] Run `cargo test --test plugin`; expect failures for the unknown command `plugin`.
-- [ ] Implement `run` and `fn sql(database: &Path, script: &str) -> Result<Value, String>`
+- [x] Run `cargo test --test plugin`; expect failures for the unknown command `plugin`.
+- [x] Implement `run` and `fn sql(database: &Path, script: &str) -> Result<Value, String>`
   with `rusqlite::Batch`; wait 5 s for a lock, `foreign_keys` on. A blob is an error,
   since the plugin stores none. `plugin` is left out of `--help`.
-- [ ] Run the program's checks; expect all to pass.
+- [x] Run the program's checks; expect all to pass.
 
 ### Task 2: the `copy` job
 
@@ -100,7 +100,7 @@ the person's own, which the plugin knows. Makes the copy beside the database and
 made it is called `<name>.<token>.part`, `<token>` of `[0-9a-z]+`: the names
 `backups.ts` reads and deletes by.
 
-- [ ] Write the failing tests:
+- [x] Write the failing tests:
   - `a_copy_is_whole_and_of_the_version_asked_for`: rows equal, `user_version` 3, no
     `.part` left.
   - `a_copy_is_the_persons_alone` (Unix): mode `0600`, and already so while it is a part.
@@ -110,14 +110,14 @@ made it is called `<name>.<token>.part`, `<token>` of `[0-9a-z]+`: the names
   - `a_ledger_upgraded_meanwhile_is_refused`: version 4 where 3 was asked: exit 1, no file.
   - `twenty_a_day_and_no_more`: exit 1, `there are 20 copies from today already`.
   - `a_day_that_is_no_day_is_refused`: `../x` as `day` writes nothing.
-- [ ] Run them; expect `no job copy`.
-- [ ] Implement `fn copy(database: &Path, version: i64, day: &str) -> Result<String, String>`:
+- [x] Run them; expect `no job copy`.
+- [x] Implement `fn copy(database: &Path, version: i64, day: &str) -> Result<String, String>`:
   create the part empty with mode `0600`, `VACUUM INTO` it, check `integrity_check` and
   the version, then name it with `fs::hard_link`, which refuses a name that is taken, and
   remove the part. A name taken by the same bytes is that copy. On a disk without hard
   links, claim the name with `create_new` and rename over the claim. Any failure removes
   the part and gives the first reason.
-- [ ] Run the program's checks; expect all to pass.
+- [x] Run the program's checks; expect all to pass.
 
 ### Task 3: the `chats` job
 
@@ -128,14 +128,14 @@ made it is called `<name>.<token>.part`, `<token>` of `[0-9a-z]+`: the names
 holding `"type":"<type>"` in every `<id>.jsonl` at any depth. What a line means stays the
 plugin's to judge.
 
-- [ ] Write the failing tests: `lines_are_found_in_every_folder`,
+- [x] Write the failing tests: `lines_are_found_in_every_folder`,
   `only_the_first_of_a_file_when_asked`, `a_projects_folder_that_is_a_link_is_entered`,
   `a_folder_that_cannot_be_read_hides_no_other` (Unix), `an_id_is_a_name_and_no_pattern`
   (`*` finds nothing), `a_line_that_is_not_text_is_passed_over`.
-- [ ] Run them; expect `no job chats`.
-- [ ] Implement `fn chats(...) -> Map<String, Value>`: one walk for all the IDs, links
+- [x] Run them; expect `no job chats`.
+- [x] Implement `fn chats(...) -> Map<String, Value>`: one walk for all the IDs, links
   below the top not followed, files read line by line.
-- [ ] Time it on the person's real transcripts, reading only, against the `grep` it
+- [x] Time it on the person's real transcripts, reading only, against the `grep` it
   replaces; expect well inside the 2 s limit. Say the numbers in the review.
 
 ### Task 4: one spelling for a path, and shells known on Windows
@@ -150,16 +150,16 @@ plugin's to judge.
 `windowsPath(path: string): string`; `isWholePath(path: string): boolean`, true of
 `/work`, `C:/work`, `C:\work` and `//server/share`, false of `C:work` and `--show-toplevel`.
 
-- [ ] Move the ten pairs of `a_windows_path_is_written_as_git_prints_it` into
+- [x] Move the ten pairs of `a_windows_path_is_written_as_git_prints_it` into
   `windows.json` as `[{"given", "written"}]`, and run them from both programs. The plugin's
   run fails: no `paths.ts`.
-- [ ] Implement `windowsPath` by the same rule as `windows_path` in `project.rs`.
-- [ ] Add to `commands.json`, each `refused`: `["C:\\bin\\Sh.exe","-c","x {id}"]`,
+- [x] Implement `windowsPath` by the same rule as `windows_path` in `project.rs`.
+- [x] Add to `settings.json`, where a shell is refused, none `kept`: `["C:\\bin\\Sh.exe","-c","x {id}"]`,
   `["cmd","/c","x","{id}"]`, `["CMD.EXE","/k","{url}"]`, `["powershell","-File","x.ps1","{id}"]`,
-  `["pwsh","-c","x {id}"]`; and one that `gives`: `["cmd","/c","x"]`. Both programs' runs fail.
-- [ ] In both programs refuse a placeholder anywhere after `cmd`, `powershell` or `pwsh`,
-  and give the plugin's `isShell` the program's rule for `\` and `.exe`.
-- [ ] Run both programs' checks; expect all to pass.
+  `["pwsh","-c","x {id}"]`; and one that is: `["cmd","/c","x"]`. Both programs' runs fail.
+- [x] In both programs refuse a placeholder anywhere after `cmd`, `powershell`, `pwsh`,
+  `wsl` or a `.cmd` or `.bat` file, which Windows runs through `cmd`, and give the plugin's `isShell` the program's rule for `\` and `.exe`.
+- [x] Run both programs' checks; expect all to pass.
 
 ### Task 5: the plugin's SQL goes through the program
 
@@ -181,12 +181,14 @@ export const buildFor = (machine: Machine): string | null
 /** Runs one job; rejects with the program's own reason. */
 export type Program = (job: 'sql' | 'copy' | 'chats', input: unknown) => Promise<unknown>
 /** The person's home folder, or undefined. */
-export const homeFrom = (isWindows: boolean, env: (name: string) => Promise<string | undefined>): Promise<string | undefined>
+export const homeFrom = (isWindows: boolean, env: { HOME?: string; USERPROFILE?: string }): string | undefined
 ```
 
-- [ ] Refresh `.claude-plugin/types` by loading the plugin once in a Claude Code 2.1.357
+- [x] Refresh `.claude-plugin/types` by loading the plugin once in a Claude Code 2.1.357
   session with the installed plugins off; `tsc` then knows `$.session.machine()`.
-- [ ] Write the failing tests:
+- [x] Capture beads from the `PowerShell` tool as from `Bash`, and from `bd.exe`: on
+  Windows Claude has both tools.
+- [x] Write the failing tests:
   - `buildFor`: `Darwin`/`arm64`, `Linux`/`aarch64` and `Windows_NT`/`x86_64` give
     `programs/macos-arm64/ledger-pane`, `programs/linux-arm64/ledger-pane`,
     `programs/windows-x86_64/ledger-pane.exe`; `FreeBSD`/`x86_64` gives null.
@@ -198,18 +200,18 @@ export const homeFrom = (isWindows: boolean, env: (name: string) => Promise<stri
     not start is named in the pane; on Windows a root of `c:\work\app` is recorded as
     `C:/work/app`; a `trackers_file` of `D:\t.json` is read there and `~\t.json` in the
     home folder.
-- [ ] Implement. Send `{database, sql}`; drop `PRELUDE`; `rows` takes the parsed array.
+- [x] Implement. Send `{database, sql}`; drop `PRELUDE`; `rows` takes the parsed array.
   The stand-in in `register.test.tsx` answers the program where it answered `sqlite3`.
   Keep the 15 s limit, which covers a slow first start.
-- [ ] Point `harness.ts` and `shared.rs` at the built program: `LEDGER_PANE_PROGRAM`, else
+- [x] Point `harness.ts` and `shared.rs` at the built program: `LEDGER_PANE_PROGRAM`, else
   `ledger-pane/target/debug/ledger-pane`, with a sentence saying to build it when it is
   not there. Set up the `.restore` test by copying the closed files, and hold the reader of
   `store.integration.ts` open with Node's own `node:sqlite`.
-- [ ] Add `an older plugin and this one write one ledger at once`: twenty writers through
+- [x] Add `an older plugin and this one write one ledger at once`: twenty writers through
   the `sqlite3` shell and twenty through the program, forty rows after. Skipped where
   there is no `sqlite3`.
-- [ ] In `plugin.json` add `"engines": {"claude-code": ">=2.1.357"}`; ignore `programs/` in git.
-- [ ] Run all checks of both; expect all to pass.
+- [x] In `plugin.json` add `"engines": {"claude-code": ">=2.1.357"}`; ignore `programs/` in git.
+- [x] Run all checks of both; expect all to pass.
 
 ### Task 6: copies and carried-on chats go through the program
 
@@ -222,19 +224,19 @@ tests and `integration/backups.integration.ts`, `integration/whereabouts.integra
 Promise<{ name: string; kind: string }[]>; remove: (path: string) => Promise<void> }`.
 `earlierSessions` and `endedAs` take a `Program` where they took a `CommandRunner`.
 
-- [ ] Change the integration tests to the new tools first. Those on racing, naming,
+- [x] Change the integration tests to the new tools first. Those on racing, naming,
   comparing and permissions go, since task 2 holds them now; all on expiry stay. Add: a
   folder named as a copy is neither listed nor removed; a copy already gone when it is
   removed is no failure; one that cannot be removed is reported and the rest still go.
-- [ ] Implement `keepCopy(tools, folder, version, at): Promise<string>` as one `copy` job;
+- [x] Implement `keepCopy(tools, folder, version, at): Promise<string>` as one `copy` job;
   delete `settle`, `isSame`, `mustRun`, `namesIn` and `LedgerFile.copyTo`.
-- [ ] Ask for all of `endedAs`'s chats in one `chats` job.
-- [ ] Search `hooks/` for `sqlite3`, `mkdir`, `'ls'`, `'mv'`, `'rm'`, `cmp`, `chmod` and
+- [x] Ask for all of `endedAs`'s chats in one `chats` job.
+- [x] Search `hooks/` for `sqlite3`, `mkdir`, `'ls'`, `'mv'`, `'rm'`, `cmp`, `chmod` and
   `grep`; expect no command left but `git`, `bd` and the person's own.
-- [ ] Try it live on the Mac: `--plugin-dir`, a home folder of its own, and a build put in
+- [x] Try it live on the Mac: `--plugin-dir`, a home folder of its own, and a build put in
   `programs/`. Record, answer in the pane, settle, `/clear`, open a chat again, and
   upgrade a version 3 ledger.
-- [ ] Run all checks; independent review of the whole epic; stop for the person.
+- [x] Run all checks; independent review of the whole epic; stop for the person.
 
 ---
 
@@ -288,6 +290,8 @@ Needs the branch pushed, which is asked for first.
 - [ ] Open one project from a folder typed in another letter case, from a linked working
   tree, from a path with a space, from another drive where there is one, and outside
   any repository. Expect one project each, the view and the pane agreeing.
+- [ ] See that a bead made through each of Claude's two command tools is recorded, and what
+  becomes of a `bd` that is a `.cmd` file.
 - [ ] See that no console window flashes while the plugin works.
 - [ ] Put each result in `docs/windows-support.md`, what failed too. Independent review of the
   epic; stop for the person.

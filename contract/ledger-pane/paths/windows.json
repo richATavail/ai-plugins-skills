@@ -1,0 +1,12 @@
+[
+  {"given": "\\\\?\\C:\\work\\app", "written": "C:/work/app"},
+  {"given": "c:\\work\\app", "written": "C:/work/app"},
+  {"given": "c:/work/app", "written": "C:/work/app"},
+  {"given": "\\\\?\\C:\\", "written": "C:/"},
+  {"given": "\\\\?\\UNC\\server\\share\\app", "written": "//server/share/app"},
+  {"given": "\\\\server\\share", "written": "//server/share"},
+  {"given": "\\\\?\\UNC\\server\\share\\", "written": "//server/share"},
+  {"given": "C:", "written": "C:/"},
+  {"given": "C:\\wörk\\é", "written": "C:/wörk/é"},
+  {"given": "é", "written": "é"}
+]

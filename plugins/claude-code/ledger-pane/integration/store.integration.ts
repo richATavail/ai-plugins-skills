@@ -1,14 +1,13 @@
 /**
- * The store's statements on items, against a real `sqlite3`, which the
+ * The store's statements on items, against the ledger's own program, which the
  * plugin's own test runner cannot reach: it answers `$.process.run` with
  * stand-ins. Run with `node --test integration/store.integration.ts` (Node
  * 23.6 or later, which runs TypeScript directly).
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 
 import {
@@ -30,7 +29,6 @@ import {
   renameSession,
   readNotes,
   reopenDecision,
-  rows,
   returnAnswer,
   settleDecision,
   takeAnswer,
@@ -59,7 +57,7 @@ test('clearing one settled item', async () => {
   assert.equal(await clearItem(run, { project: ROOT, tracker: 'bd', id: 'ws-c1' }, 's2', LATER), true)
   assert.equal(await clearItem(run, { project: ROOT, tracker: '', id: resolved }, 's2', LATER), true)
   assert.deepEqual((await itemsOf(run)).map(item => item.id), ['ws-o1'])
-  const left = rows(await run("SELECT item_id, action, detail FROM events WHERE item_id IN ('ws-c1', 'ws-o1') ORDER BY seq;"))
+  const left = await run("SELECT item_id, action, detail FROM events WHERE item_id IN ('ws-c1', 'ws-o1') ORDER BY seq;")
   assert.deepEqual(left, [
     { item_id: 'ws-o1', action: 'tracked', detail: null },
     { item_id: 'ws-c1', action: 'cleared', detail: 'item' },
@@ -118,7 +116,7 @@ test('settling, reopening or promoting a missing decision records nothing', asyn
 
 /** How many events of `action` the ledger holds for the decision `id`. */
 const eventsOf = async (run: Runner, id: string, action: string): Promise<number> =>
-  Number(rows(await run(`SELECT COUNT(*) AS n FROM events WHERE item_id = '${id}' AND action = '${action}';`))[0]?.n)
+  Number((await run(`SELECT COUNT(*) AS n FROM events WHERE item_id = '${id}' AND action = '${action}';`))[0]?.n)
 
 // Two agents, or an agent and the person, may settle one decision at once.
 // The first answer must stand, since work may already rest on it, and each
@@ -252,7 +250,7 @@ test('of the answers that wait, the last to each decision is taken, once', async
   await givenOutside(run, second, 'neither', 's1', NOW, 'replied')
   await givenOutside(run, first, 'JSON')
   assert.deepEqual([await taken(run), await taken(run), await taken(run)], [[second, 'neither'], [first, 'JSON'], null])
-  assert.deepEqual(rows(await run('SELECT 1 FROM events WHERE delivered = 0 AND actor = \'person\';')), [])
+  assert.deepEqual(await run('SELECT 1 FROM events WHERE delivered = 0 AND actor = \'person\';'), [])
 })
 
 // Claude must not be sent an answer to a question since reworded, put aside
@@ -469,7 +467,7 @@ test('an open decision is edited in place', async () => {
   assert.deepEqual(item.options, ['SQLite', 'JSON'])
   assert.equal(item.editedAt, LATER)
   assert.equal(item.answer, null)
-  const [event] = rows(await run(`SELECT title, actor, detail FROM events WHERE item_id = '${id}' AND action = 'edited';`))
+  const [event] = await run(`SELECT title, actor, detail FROM events WHERE item_id = '${id}' AND action = 'edited';`)
   assert.deepEqual(event, {
     title: "Which store, 'now'?",
     actor: 'agent',
@@ -485,7 +483,7 @@ test('an open decision is edited in place', async () => {
   assert.equal(await editDecision(run, { project: ROOT, tracker: '', id: 'D-ZZZZ' }, { title: 'x', options: null }, 's1', LATER), 'missing')
   await settleDecision(run, key, { status: 'resolved', resolution: 'x' }, 'agent', 's1', LATER)
   assert.equal(await editDecision(run, key, { title: 'x', options: null }, 's1', LATER), 'settled')
-  assert.equal(rows(await run(`SELECT 1 FROM events WHERE item_id = '${id}' AND action = 'edited';`)).length, 2)
+  assert.equal((await run(`SELECT 1 FROM events WHERE item_id = '${id}' AND action = 'edited';`)).length, 2)
 })
 
 // Beads keep bd's status; a bead bd no longer finds becomes gone and stops
@@ -575,7 +573,7 @@ test('one ID in two trackers is two tickets, each acted on alone', async () => {
   /** What the ledger holds of the ticket named `X-1` in `azure`: its row and its events. */
   const azure = async () => [
     (await itemsOf(run)).find(item => item.tracker === 'azure'),
-    rows(await run("SELECT seq, action FROM events WHERE tracker = 'azure' ORDER BY seq;")),
+    await run("SELECT seq, action FROM events WHERE tracker = 'azure' ORDER BY seq;"),
   ]
   // Whether it was tracked by this call is what tells a caller its fields were written.
   const isNew = await trackTicket(run, key, ticket('X-1', 'In Jira', { tracker: 'jira', status: 'To Do', isChecked: false, url: 'https://jira.test/X-1', source: 'tool' }), 'agent', 's1', NOW)
@@ -593,7 +591,7 @@ test('one ID in two trackers is two tickets, each acted on alone', async () => {
   const eventsBefore = await run('SELECT * FROM events ORDER BY seq;')
   assert.equal(await trackTicket(run, { project: ROOT, session: into }, ticket('X-1', 'Again', { tracker: 'jira' }), 'agent', 's2', LATER), false)
   assert.deepEqual(await itemsOf(run), both)
-  assert.equal(await run('SELECT * FROM events ORDER BY seq;'), eventsBefore)
+  assert.deepEqual(await run('SELECT * FROM events ORDER BY seq;'), eventsBefore)
 
   assert.equal(await moveItem(run, jira, { project: ROOT, session: into }, 's1', LATER), true)
   assert.deepEqual(await azure(), untouched)
@@ -683,7 +681,7 @@ test('a ticket is updated by the fields given', async () => {
   assert.equal((await jira())?.ledgerSession, session)
 
   assert.deepEqual(await azure(), untouched)
-  const events = rows(await run("SELECT tracker, title, actor, action, detail FROM events WHERE action <> 'tracked' ORDER BY seq;"))
+  const events = await run("SELECT tracker, title, actor, action, detail FROM events WHERE action <> 'tracked' ORDER BY seq;")
   assert.deepEqual(events, [
     { tracker: 'jira', title, actor: 'agent', action: 'edited', detail: null },
     { tracker: 'jira', title, actor: 'agent', action: 'refreshed', detail: 'In Review' },
@@ -726,7 +724,7 @@ test('updating a missing ticket reports false; the person’s marking is told', 
   // there is nothing to tell.
   const logged = await run('SELECT * FROM events WHERE seq > 0 ORDER BY seq;')
   assert.equal(await updateTicket(run, key, { isOpen: false }, 'person', 's1', LATER), true)
-  assert.equal(await run('SELECT * FROM events WHERE seq > 0 ORDER BY seq;'), logged)
+  assert.deepEqual(await run('SELECT * FROM events WHERE seq > 0 ORDER BY seq;'), logged)
   assert.deepEqual(await takeNotes(run, 's1'), [])
 })
 
@@ -757,10 +755,8 @@ test('writes show on the ledger’s files, and reads do not', async () => {
   }
   await check()
 
-  const other = spawn('sqlite3', [db], { stdio: ['pipe', 'pipe', 'ignore'] })
-  other.stdin.write('BEGIN; SELECT COUNT(*) FROM items;\n')
-  await once(other.stdout, 'data')
+  const other = new DatabaseSync(db)
+  other.exec('BEGIN; SELECT COUNT(*) FROM items;')
   await check()
-  other.stdin.end()
-  await once(other, 'close')
+  other.close()
 })

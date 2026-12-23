@@ -4,19 +4,18 @@
  * The ledger lives in one SQLite file shared by every session on the
  * machine, so parallel sessions in one project see each other's items. A
  * hooks module has neither Node nor native modules, so each script runs
- * through the `sqlite3` command-line shell: a {@link Runner} hands it the
- * SQL on standard input and returns what it printed under `-json`. The
- * runner is passed in rather than built here, so the plugin runs scripts
- * through `$.process.run` and the integration test through Node's own
- * child processes, both on these same statements.
+ * through the ledger's own program (`program.ts`): a {@link Runner} hands it
+ * the SQL and returns the rows it gave. The runner is passed in rather than
+ * built here, so the plugin runs scripts through `$.process.run` and the
+ * integration test through Node's own child processes, both on these same
+ * statements.
  *
  * User text never becomes SQL. Each script's values travel as one JSON
  * document written as a single SQL string literal ({@link literal}), and
  * the statements read fields out of it with `json_extract`.
  *
- * Every script prints the rows of at most one statement: `sqlite3 -json`
- * prints each statement's rows as an array of its own, and the parser
- * reads exactly one.
+ * Every script asks for the rows of at most one statement, since the program
+ * gives those of the last that had any.
  *
  * The tiers are tables: a project holds topics, a topic holds ledger
  * sessions (`sessions`), a ledger session holds items. A Claude Code
@@ -38,13 +37,33 @@ import type {
   Topic,
   TopicKey,
 } from '../types'
+import type { Program } from './program.ts'
+
+/** A row as the program gives it: each column's value by its name. */
+export type Row = Readonly<Record<string, unknown>>
 
 /**
- * Runs one SQL script against the database and returns its `-json` output;
- * rejects with a {@link LedgerDbError} carrying `sqlite3`'s standard error
- * when the script fails, which `-bail` makes the first failing statement.
+ * Runs one SQL script against the database and returns its rows; rejects with
+ * a {@link LedgerDbError} carrying SQLite's words when a statement fails,
+ * after which none of the script runs. A write waits up to five seconds for
+ * another session's to end, and foreign keys are held to.
  */
-export type Runner = (sql: string) => Promise<string>
+export type Runner = (sql: string) => Promise<readonly Row[]>
+
+/** The runner that has `program` run scripts on the database at `path`. */
+export const runnerOn =
+  (program: Program, path: string): Runner =>
+  async sql => {
+    let given: unknown
+    try {
+      given = await program('sql', { database: path, sql })
+    } catch (error) {
+      throw new LedgerDbError(error instanceof Error ? error.message : String(error))
+    }
+    if (!Array.isArray(given)) throw new LedgerDbError('the ledger’s program gave something other than rows')
+
+    return given as Row[]
+  }
 
 /** The schema this module reads and writes, kept as the database's `user_version`. */
 export const SCHEMA_VERSION = 4
@@ -58,13 +77,6 @@ const OLDEST_READER = 4
 
 /** The tracker a bead belongs to, for the migration from when every ticket was one. */
 const BD = 'bd'
-
-/**
- * Prepended to every script. `.timeout` makes a writer wait up to five
- * seconds for another session's transaction rather than fail at once;
- * foreign keys are off by default in SQLite and per connection.
- */
-export const PRELUDE = '.timeout 5000\nPRAGMA foreign_keys = ON;\n'
 
 /**
  * The tiers' tables, which a database new to this module and one migrated
@@ -277,15 +289,15 @@ export type TicketState = { id: string; title: string | null; status: string; is
 /** Everything the pane draws from: every project's items, topics and ledger sessions. */
 export type Ledger = { items: Item[]; topics: Topic[]; sessions: LedgerSession[] }
 
-/** The database cannot be used: `sqlite3` is missing, or a script failed. */
+/** The database cannot be used: the program did not run, or a script failed. */
 export class LedgerDbError extends Error {
   override name = 'LedgerDbError'
 }
 
 /**
- * A value as JSON, a NUL character in any string become U+FFFD: `sqlite3`
- * ends text at a NUL, so it would otherwise cut the rest of the string off
- * unseen.
+ * A value as JSON, a NUL character in any string become U+FFFD: SQLite's
+ * JSON functions end text at a NUL, so the rest of the string would otherwise
+ * be cut off unseen.
  */
 const json = (value: unknown): string =>
   JSON.stringify(value, (_key, v: unknown) => (typeof v === 'string' ? v.replaceAll('\u0000', '�') : v))
@@ -295,16 +307,6 @@ const json = (value: unknown): string =>
  * quotes doubled, which is the whole of SQLite's string-literal escaping.
  */
 export const literal = (value: unknown): string => `'${json(value).replaceAll("'", "''")}'`
-
-/** Reads the one array of rows a script printed; a script that printed none has no rows. */
-export const rows = (stdout: string): Record<string, unknown>[] => {
-  const text = stdout.trim()
-  if (text === '') return []
-  const parsed: unknown = JSON.parse(text)
-  if (!Array.isArray(parsed)) throw new LedgerDbError(`sqlite3 printed something other than rows: ${text.slice(0, 200)}`)
-
-  return parsed as Record<string, unknown>[]
-}
 
 /**
  * The SQL condition matching the one item an {@link ItemKey} names, its key
@@ -321,13 +323,11 @@ const isUniqueFailure = (error: unknown): boolean =>
 
 /** The database's schema version, 0 for a file no version of this module has written. */
 async function schemaVersion(run: Runner): Promise<number> {
-  return Number(rows(await run('PRAGMA user_version;'))[0]?.user_version ?? 0)
+  return Number((await run('PRAGMA user_version;'))[0]?.user_version ?? 0)
 }
 
-/** A database file as a whole, for copying it and judging a copy (`backups.ts`). */
+/** A database file as a whole, for judging it (`backups.ts`). */
 export type LedgerFile = {
-  /** Writes a copy to a path where there is no file yet; rejects when there is one, or it cannot be written. */
-  copyTo: (path: string) => Promise<void>
   /** Whether SQLite finds nothing wrong with it. */
   isSound: () => Promise<boolean>
   /** Its schema's version. */
@@ -338,19 +338,12 @@ export type LedgerFile = {
 
 /** The {@link LedgerFile} a runner works on. */
 export const ledgerFile = (run: Runner): LedgerFile => ({
-  // Unlike a file copied from under a running session, this one is whole, and
-  // is not in WAL mode, so it is one file and opens read-only.
-  copyTo: async path => {
-    await run(`VACUUM INTO json_extract(${literal({ path })}, '$.path');`)
-  },
-  isSound: async () => rows(await run('PRAGMA integrity_check;'))[0]?.integrity_check === 'ok',
+  isSound: async () => (await run('PRAGMA integrity_check;'))[0]?.integrity_check === 'ok',
   version: () => schemaVersion(run),
   oldestRecord: async () =>
     textOrNull(
-      rows(
-        await run(`SELECT MIN(at) AS oldest FROM (
-  SELECT first_seen AS at FROM projects UNION ALL SELECT created_at FROM topics UNION ALL SELECT created_at FROM sessions);`),
-      )[0]?.oldest,
+      (await run(`SELECT MIN(at) AS oldest FROM (
+  SELECT first_seen AS at FROM projects UNION ALL SELECT created_at FROM topics UNION ALL SELECT created_at FROM sessions);`))[0]?.oldest,
     ),
 })
 
@@ -407,8 +400,8 @@ export async function open(run: Runner, beforeUpgrade: (version: number) => Prom
  * `compatibility` table says tools of this one can still use it.
  */
 async function assertReadable(run: Runner, version: number): Promise<void> {
-  const isRecorded = rows(await run("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'compatibility';")).length > 0
-  const oldest = isRecorded ? rows(await run('SELECT oldest_reader FROM compatibility;'))[0]?.oldest_reader : undefined
+  const isRecorded = (await run("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'compatibility';")).length > 0
+  const oldest = isRecorded ? (await run('SELECT oldest_reader FROM compatibility;'))[0]?.oldest_reader : undefined
   if (typeof oldest !== 'number' || oldest > SCHEMA_VERSION) {
     throw new LedgerDbError(`the database has schema ${version}; this plugin reads ${SCHEMA_VERSION}`)
   }
@@ -448,9 +441,7 @@ COMMIT;`)
  * its items are filed under it and the session is linked to it.
  */
 async function migrateFromFirst(run: Runner): Promise<void> {
-  const found = rows(
-    await run(`SELECT project, session_id, MIN(created_at) AS first FROM items GROUP BY project, session_id;`),
-  )
+  const found = await run(`SELECT project, session_id, MIN(created_at) AS first FROM items GROUP BY project, session_id;`)
   const taken = new Set<string>()
   const sessions = found.map(row => {
     const project = String(row.project)
@@ -560,8 +551,7 @@ const STANDING_ANSWER = `SELECT MAX(e.seq) FROM events AS e
  * as one.
  */
 export async function load(run: Runner): Promise<Ledger> {
-  const items = rows(
-    await run(`SELECT project, tracker, id, ledger_session, kind, title, status, url, options, resolution, source, promoted_to,
+  const items = (await run(`SELECT project, tracker, id, ledger_session, kind, title, status, url, options, resolution, source, promoted_to,
   session_id, created_at, updated_at, settled_at, reported_at, checked_at,
   (SELECT json_object('action', a.action, 'detail', a.detail, 'at', a.at) FROM events AS a
     WHERE a.seq = (${STANDING_ANSWER})) AS answer,
@@ -571,16 +561,11 @@ export async function load(run: Runner): Promise<Ledger> {
   ) END AS edited_at
 FROM items
 WHERE kind IN ('decision', 'ticket')
-ORDER BY created_at DESC, id;`),
-  ).map(toItem)
-  const topics = rows(
-    await run(`SELECT project, id, name, archived_at, created_at, updated_at FROM topics
-ORDER BY name COLLATE NOCASE, id;`),
-  ).map(toTopic)
-  const sessions = rows(
-    await run(`SELECT project, id, topic, name, name_source, topic_asked_at, first_prompt, created_at, updated_at FROM sessions
-ORDER BY created_at DESC, id;`),
-  ).map(toSession)
+ORDER BY created_at DESC, id;`)).map(toItem)
+  const topics = (await run(`SELECT project, id, name, archived_at, created_at, updated_at FROM topics
+ORDER BY name COLLATE NOCASE, id;`)).map(toTopic)
+  const sessions = (await run(`SELECT project, id, topic, name, name_source, topic_asked_at, first_prompt, created_at, updated_at FROM sessions
+ORDER BY created_at DESC, id;`)).map(toSession)
 
   return { items, topics, sessions }
 }
@@ -731,7 +716,7 @@ export async function isLinked(run: Runner, project: string, claudeSession: stri
   const found = await run(`SELECT 1 AS linked FROM session_links
 WHERE project = json_extract(${v}, '$.project') AND claude_session = json_extract(${v}, '$.claudeSession');`)
 
-  return rows(found).length > 0
+  return found.length > 0
 }
 
 /**
@@ -746,16 +731,14 @@ export async function carriedTopic(
   claudeSessions: readonly string[],
 ): Promise<Pick<NewLink, 'topic' | 'topicAskedAt'> | null> {
   const v = literal({ project, claudeSessions })
-  const [found] = rows(
-    await run(`SELECT 1 AS carried, CASE WHEN t.archived_at IS NULL THEN s.topic END AS topic,
+  const [found] = await run(`SELECT 1 AS carried, CASE WHEN t.archived_at IS NULL THEN s.topic END AS topic,
   CASE WHEN t.archived_at IS NULL THEN s.topic_asked_at END AS asked
 FROM session_links AS l
 JOIN sessions AS s ON s.project = l.project AND s.id = l.ledger_session
 LEFT JOIN topics AS t ON t.project = s.project AND t.id = s.topic
 WHERE l.project = json_extract(${v}, '$.project')
   AND l.claude_session IN (SELECT value FROM json_each(json_extract(${v}, '$.claudeSessions')))
-ORDER BY l.linked_at DESC LIMIT 1;`),
-  )
+ORDER BY l.linked_at DESC LIMIT 1;`)
 
   return found === undefined ? null : { topic: textOrNull(found.topic), topicAskedAt: textOrNull(found.asked) }
 }
@@ -771,8 +754,7 @@ export async function linkSession(run: Runner, link: NewLink, now: string): Prom
     const v = literal({ ...link, id, now })
     const linked = `SELECT 1 FROM session_links
   WHERE claude_session = json_extract(${v}, '$.claudeSession') AND project = json_extract(${v}, '$.project')`
-    const found = rows(
-      await run(`BEGIN IMMEDIATE;
+    const found = await run(`BEGIN IMMEDIATE;
 INSERT INTO sessions (project, id, topic, name, name_source, topic_asked_at, created_at, updated_at)
 SELECT json_extract(${v}, '$.project'), json_extract(${v}, '$.id'), json_extract(${v}, '$.topic'),
   json_extract(${v}, '$.name'), 'date', json_extract(${v}, '$.topicAskedAt'), json_extract(${v}, '$.now'), json_extract(${v}, '$.now')
@@ -783,8 +765,7 @@ SELECT json_extract(${v}, '$.claudeSession'), json_extract(${v}, '$.project'), j
 WHERE NOT EXISTS (${linked});
 COMMIT;
 SELECT ledger_session FROM session_links
-WHERE claude_session = json_extract(${v}, '$.claudeSession') AND project = json_extract(${v}, '$.project');`),
-    )
+WHERE claude_session = json_extract(${v}, '$.claudeSession') AND project = json_extract(${v}, '$.project');`)
     const ledgerSession = found[0]?.ledger_session
     if (ledgerSession === undefined) throw new LedgerDbError('the session link was not written')
 
@@ -828,8 +809,7 @@ export async function findOrCreateTopic(
   return withFreshId('T', async id => {
     const v = literal({ project, name, id, now })
     const e = literal({ project, id, name, sessionId, now })
-    const found = rows(
-      await run(`BEGIN IMMEDIATE;
+    const found = await run(`BEGIN IMMEDIATE;
 INSERT INTO topics (project, id, name, archived_at, created_at, updated_at)
 SELECT json_extract(${v}, '$.project'), json_extract(${v}, '$.id'), json_extract(${v}, '$.name'), NULL,
   json_extract(${v}, '$.now'), json_extract(${v}, '$.now')
@@ -841,8 +821,7 @@ SELECT json_extract(${e}, '$.project'), json_extract(${e}, '$.id'), json_extract
 WHERE changes() = 1;
 COMMIT;
 SELECT id FROM topics
-WHERE project = json_extract(${v}, '$.project') AND name = json_extract(${v}, '$.name') COLLATE NOCASE;`),
-    )
+WHERE project = json_extract(${v}, '$.project') AND name = json_extract(${v}, '$.name') COLLATE NOCASE;`)
     const topic = found[0]?.id
     if (topic === undefined) throw new LedgerDbError('the topic was not written')
 
@@ -885,14 +864,12 @@ COMMIT;`)
 export async function renameTopic(run: Runner, key: TopicKey, name: string, sessionId: string, now: string): Promise<boolean> {
   const v = literal({ ...key, name, now })
   try {
-    const found = rows(
-      await run(`BEGIN IMMEDIATE;
+    const found = await run(`BEGIN IMMEDIATE;
 UPDATE topics SET name = json_extract(${v}, '$.name'), updated_at = json_extract(${v}, '$.now')
 WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.topic')
 RETURNING id;
 ${eventSql({ project: key.project, tracker: '', id: key.topic }, name, sessionId, now, 'person', 'renamed', null)}
-COMMIT;`),
-    )
+COMMIT;`)
     return found.length > 0
   } catch (error) {
     if (isUniqueFailure(error)) return false
@@ -1097,7 +1074,7 @@ export async function clearItem(run: Runner, key: ItemKey, sessionId: string, no
     },
     `json_extract(${v}, '$.now')`,
   )
-  const found = rows(await run(`BEGIN IMMEDIATE;
+  const found = await run(`BEGIN IMMEDIATE;
 ${word.gather}
 DELETE FROM events WHERE project = json_extract(${v}, '$.project') AND tracker = json_extract(${v}, '$.tracker')
   AND item_id = json_extract(${v}, '$.id') AND NOT ${UNREAD_WORD} AND EXISTS (SELECT 1 FROM items WHERE ${settled});
@@ -1107,7 +1084,7 @@ FROM items WHERE ${settled} AND session_id NOT LIKE '${OTHER_AGENT}%';
 ${word.tell}
 DELETE FROM items WHERE ${settled};
 COMMIT;
-SELECT changes() AS cleared;`))
+SELECT changes() AS cleared;`)
 
   return Number(found[0]?.cleared ?? 0) === 1
 }
@@ -1183,14 +1160,12 @@ export async function logAnswer(
     sessionId,
     now,
   })
-  const found = rows(
-    await run(`INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail, delivered)
+  const found = await run(`INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail, delivered)
 SELECT project, tracker, id, title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'),
   'person', json_extract(${v}, '$.action'), json_extract(${v}, '$.detail'), 1
 FROM items
 WHERE ${isItem(v)} AND kind = 'decision' AND status = 'open'${seen === undefined ? '' : isAsRead(v)}
-RETURNING item_id;`),
-  )
+RETURNING item_id;`)
 
   return found.length > 0
 }
@@ -1231,8 +1206,7 @@ export async function settleDecision(
 ): Promise<SettleOutcome> {
   const v = literal({ ...key, ...settlement, actor, sessionId, now, editedAt: seen?.editedAt ?? null })
   const isOpen = `${isItem(v)} AND kind = 'decision' AND status = 'open'${seen === undefined ? '' : isAsRead(v)}`
-  const [found] = rows(
-    await run(`BEGIN IMMEDIATE;
+  const [found] = await run(`BEGIN IMMEDIATE;
 INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail)
 SELECT project, tracker, id, title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'),
   json_extract(${v}, '$.actor'), json_extract(${v}, '$.status'), json_extract(${v}, '$.resolution')
@@ -1246,8 +1220,7 @@ UPDATE items SET
 WHERE ${isOpen};
 SELECT changes() AS settled, status, resolution FROM items
 WHERE ${isItem(v)} AND kind = 'decision';
-COMMIT;`),
-  )
+COMMIT;`)
   if (found === undefined) return { kind: 'missing' }
   if (Number(found.settled) > 0) return { kind: 'settled' }
   if (found.status === 'open') return { kind: 'reworded' }
@@ -1262,8 +1235,7 @@ COMMIT;`),
  */
 export async function reopenDecision(run: Runner, key: ItemKey, sessionId: string, now: string): Promise<boolean> {
   const v = literal({ ...key, sessionId, now })
-  const found = rows(
-    await run(`BEGIN IMMEDIATE;
+  const found = await run(`BEGIN IMMEDIATE;
 UPDATE items SET status = 'open', resolution = NULL, updated_at = json_extract(${v}, '$.now'), settled_at = NULL
 WHERE ${isItem(v)} AND kind = 'decision' AND status <> 'open';
 INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail)
@@ -1271,8 +1243,7 @@ SELECT project, tracker, id, title, json_extract(${v}, '$.sessionId'), json_extr
 FROM items
 WHERE changes() = 1 AND ${isItem(v)}
 RETURNING item_id;
-COMMIT;`),
-  )
+COMMIT;`)
 
   return found.length > 0
 }
@@ -1285,8 +1256,7 @@ COMMIT;`),
  */
 export async function promoteDecision(run: Runner, key: ItemKey, bead: string, sessionId: string, now: string): Promise<boolean> {
   const v = literal({ ...key, bead, sessionId, now })
-  const found = rows(
-    await run(`BEGIN IMMEDIATE;
+  const found = await run(`BEGIN IMMEDIATE;
 UPDATE items SET promoted_to = json_extract(${v}, '$.bead'), updated_at = json_extract(${v}, '$.now')
 WHERE ${isItem(v)} AND kind = 'decision';
 INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail)
@@ -1295,8 +1265,7 @@ SELECT project, tracker, id, title, json_extract(${v}, '$.sessionId'), json_extr
 FROM items
 WHERE changes() = 1 AND ${isItem(v)}
 RETURNING item_id;
-COMMIT;`),
-  )
+COMMIT;`)
 
   return found.length > 0
 }
@@ -1337,8 +1306,7 @@ export async function editDecision(
   const newOptions = `COALESCE(json_extract(${v}, '$.options'), options)`
   const editable = `${isItem(v)}
   AND kind = 'decision' AND status = 'open' AND (${newTitle} <> title OR ${newOptions} <> options)`
-  const found = rows(
-    await run(`BEGIN IMMEDIATE;
+  const found = await run(`BEGIN IMMEDIATE;
 INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail)
 SELECT project, tracker, id, ${newTitle}, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'), 'agent', 'edited',
   json_object('title', title, 'options', json(options))
@@ -1350,8 +1318,7 @@ SELECT CASE WHEN changes() > 0 THEN 'edited' ELSE COALESCE((
   SELECT CASE WHEN status = 'open' THEN 'unchanged' ELSE 'settled' END FROM items
   WHERE ${isItem(v)} AND kind = 'decision'
 ), 'missing') END AS outcome;
-COMMIT;`),
-  )
+COMMIT;`)
 
   return String(found[0]?.outcome ?? 'missing') as EditOutcome
 }
@@ -1389,7 +1356,7 @@ export async function trackTicket(
 ): Promise<boolean> {
   const v = literal({ ...key, ...ticket, actor, sessionId, now })
   const at = `json_extract(${v}, '$.now')`
-  const found = rows(await run(`BEGIN IMMEDIATE;
+  const found = await run(`BEGIN IMMEDIATE;
 INSERT INTO items (project, tracker, id, ledger_session, kind, title, status, url, source, session_id, created_at,
   updated_at, settled_at, reported_at, checked_at)
 VALUES (json_extract(${v}, '$.project'), json_extract(${v}, '$.tracker'), json_extract(${v}, '$.id'),
@@ -1402,7 +1369,7 @@ SELECT json_extract(${v}, '$.project'), json_extract(${v}, '$.tracker'), json_ex
   json_extract(${v}, '$.title'), json_extract(${v}, '$.sessionId'), ${at}, json_extract(${v}, '$.actor'), 'tracked', NULL
 WHERE changes() = 1;
 COMMIT;
-SELECT changes() AS tracked;`))
+SELECT changes() AS tracked;`)
 
   return Number(found[0]?.tracked ?? 0) === 1
 }
@@ -1461,8 +1428,7 @@ export async function updateTicket(
       : change.isOpen !== undefined
         ? `CASE status WHEN '' THEN json_extract(${v}, '$.now') ELSE reported_at END`
         : 'reported_at'
-  const found = rows(
-    await run(`BEGIN IMMEDIATE;
+  const found = await run(`BEGIN IMMEDIATE;
 INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail)
 SELECT project, tracker, id, ${newTitle}, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'),
   json_extract(${v}, '$.actor'),
@@ -1486,8 +1452,7 @@ UPDATE items SET
     ELSE settled_at END
 WHERE ${isItem(v)} AND kind = 'ticket'
 RETURNING id;
-COMMIT;`),
-  )
+COMMIT;`)
 
   return found.length > 0
 }
@@ -1536,11 +1501,9 @@ WHERE items.project = json_extract(k.value, '$.project') AND items.tracker = jso
 /** The IDs of a project's tickets in `tracker` that it may still change: every one not `gone`. */
 export async function trackedTickets(run: Runner, project: string, tracker: string): Promise<string[]> {
   const v = literal({ project, tracker })
-  const found = rows(
-    await run(`SELECT id FROM items
+  const found = await run(`SELECT id FROM items
 WHERE project = json_extract(${v}, '$.project') AND tracker = json_extract(${v}, '$.tracker')
-  AND kind = 'ticket' AND status <> 'gone';`),
-  )
+  AND kind = 'ticket' AND status <> 'gone';`)
 
   return found.map(row => String(row.id))
 }
@@ -1575,10 +1538,10 @@ WHERE changes() = 1 AND ${isItem(v, 'i')};`
 export async function moveItem(run: Runner, item: ItemKey, target: SessionKey, sessionId: string, now: string): Promise<boolean> {
   if (target.project !== item.project) return false
   const v = literal({ ...item, target: target.session, sessionId, now })
-  const found = rows(await run(`BEGIN IMMEDIATE;
+  const found = await run(`BEGIN IMMEDIATE;
 ${moveSql(v)}
 COMMIT;
-SELECT changes() AS moved;`))
+SELECT changes() AS moved;`)
 
   return Number(found[0]?.moved ?? 0) === 1
 }
@@ -1599,14 +1562,14 @@ export async function moveItemToNewSession(
 ): Promise<string | null> {
   return withFreshId('S', async id => {
     const v = literal({ ...item, target: id, topic, name, sessionId, now })
-    const found = rows(await run(`BEGIN IMMEDIATE;
+    const found = await run(`BEGIN IMMEDIATE;
 INSERT INTO sessions (project, id, topic, name, name_source, topic_asked_at, created_at, updated_at)
 SELECT json_extract(${v}, '$.project'), json_extract(${v}, '$.target'), json_extract(${v}, '$.topic'),
   json_extract(${v}, '$.name'), 'prompt', json_extract(${v}, '$.now'), json_extract(${v}, '$.now'), json_extract(${v}, '$.now')
 WHERE EXISTS (SELECT 1 FROM items WHERE ${isItem(v)});
 ${moveSql(v)}
 COMMIT;
-SELECT changes() AS moved;`))
+SELECT changes() AS moved;`)
 
     return Number(found[0]?.moved ?? 0) === 1 ? id : null
   })
@@ -1619,16 +1582,14 @@ SELECT changes() AS moved;`))
  */
 export async function untrack(run: Runner, key: ItemKey, title: string, sessionId: string, now: string): Promise<boolean> {
   const v = literal({ ...key, title, sessionId, now, action: 'untracked' })
-  const found = rows(
-    await run(`BEGIN IMMEDIATE;
+  const found = await run(`BEGIN IMMEDIATE;
 DELETE FROM items WHERE ${isItem(v)};
 INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action)
 SELECT json_extract(${v}, '$.project'), json_extract(${v}, '$.tracker'), json_extract(${v}, '$.id'), json_extract(${v}, '$.title'),
   json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'), 'person', json_extract(${v}, '$.action')
 WHERE changes() = 1
 RETURNING item_id;
-COMMIT;`),
-  )
+COMMIT;`)
 
   return found.length > 0
 }
@@ -1657,15 +1618,13 @@ const toNote = (row: Record<string, unknown>): Note => ({
  */
 export async function takeNotes(run: Runner, sessionId: string): Promise<Note[]> {
   const v = literal({ sessionId })
-  const found = rows(
-    await run(`BEGIN IMMEDIATE;
+  const found = await run(`BEGIN IMMEDIATE;
 SELECT item_id, tracker, title, action, detail FROM events
 WHERE ${isUntold(v)}
 ORDER BY seq;
 UPDATE events SET delivered = 1
 WHERE ${isUntold(v)};
-COMMIT;`),
-  )
+COMMIT;`)
 
   return found.map(toNote)
 }
@@ -1682,7 +1641,7 @@ export type EventMark = { seq: number; itemId: string; action: string; at: strin
  */
 export async function readNotes(run: Runner, sessionId: string): Promise<{ notes: Note[]; read: EventMark[] }> {
   const v = literal({ sessionId })
-  const found = rows(await run(`SELECT seq, at, item_id, tracker, title, action, detail FROM events WHERE ${isUntold(v)} ORDER BY seq;`))
+  const found = await run(`SELECT seq, at, item_id, tracker, title, action, detail FROM events WHERE ${isUntold(v)} ORDER BY seq;`)
 
   return {
     notes: found.map(toNote),
@@ -1706,7 +1665,7 @@ const WAITS = `w.actor = 'person' AND w.delivered = 0 AND w.action IN ('answered
 
 /** The Claude chats that an answer waits for, standing or not. It only reads: every session looks at each write. */
 export async function awaitedChats(run: Runner): Promise<string[]> {
-  return rows(await run(`SELECT DISTINCT w.session_id FROM events AS w WHERE ${WAITS} ORDER BY w.session_id;`)).map(row => String(row.session_id))
+  return (await run(`SELECT DISTINCT w.session_id FROM events AS w WHERE ${WAITS} ORDER BY w.session_id;`)).map(row => String(row.session_id))
 }
 
 /**
@@ -1719,15 +1678,13 @@ export async function takeAnswer(run: Runner, chats: readonly string[]): Promise
   const waits = `${WAITS} AND w.session_id IN (SELECT value FROM json_each(${literal(chats)}))`
   const stands = `EXISTS (SELECT 1 FROM items
     WHERE items.project = w.project AND items.tracker = w.tracker AND items.id = w.item_id AND w.seq = (${STANDING_ANSWER}))`
-  const [row] = rows(
-    await run(`BEGIN IMMEDIATE;
+  const [row] = await run(`BEGIN IMMEDIATE;
 SELECT w.seq, w.project, w.tracker, w.item_id, w.at, w.action, w.detail FROM events AS w
 WHERE ${waits} AND ${stands}
 ORDER BY w.seq LIMIT 1;
 UPDATE events AS w SET delivered = 1
 WHERE ${waits} AND (NOT ${stands} OR w.seq = (SELECT MIN(w.seq) FROM events AS w WHERE ${waits} AND ${stands}));
-COMMIT;`),
-  )
+COMMIT;`)
   if (row === undefined) return null
   const [itemId, action, detail] = [String(row.item_id), String(row.action), String(row.detail)]
 

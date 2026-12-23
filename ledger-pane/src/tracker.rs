@@ -87,12 +87,31 @@ fn is_filled(argument: &str) -> bool {
 	PLACEHOLDER.is_match(argument)
 }
 
-/// Whether an argument names a shell, by itself or by its path.
-fn is_shell(argument: &str) -> bool {
+/// The shells whose command text is told from the arguments after it.
+const SHELLS: [&str; 6] = ["sh", "bash", "zsh", "dash", "ksh", "fish"];
+
+/// Programs of Windows' that read all that follows them as code, or may.
+const READS_ALL: [&str; 4] = ["cmd", "powershell", "pwsh", "wsl"];
+
+/// Whether an argument names one of these programs, by itself or by its path,
+/// which on Windows may have other strokes and an ending.
+fn is_one_of(programs: &[&str], argument: &str) -> bool {
 	let name = argument.rsplit(['/', '\\']).next().unwrap_or_default();
 	let name = name.to_lowercase();
-	let name = name.strip_suffix(".exe").unwrap_or(&name);
-	["sh", "bash", "zsh", "dash", "ksh", "fish"].contains(&name)
+	programs.contains(&name.strip_suffix(".exe").unwrap_or(&name))
+}
+
+/// Whether a command would fill something in after a program that would read
+/// it as code, whatever comes between.
+fn is_filled_after_windows_shell(run: &[String]) -> bool {
+	// Windows runs a batch file through `cmd`.
+	let is_batch = |one: &str| {
+		let one = one.to_lowercase();
+		one.ends_with(".cmd") || one.ends_with(".bat")
+	};
+	run.iter()
+		.skip_while(|one| !is_one_of(&READS_ALL, one) && !is_batch(one))
+		.any(|one| is_filled(one))
 }
 
 /// Whether a command would put an ID or a link inside the text that a shell
@@ -100,7 +119,7 @@ fn is_shell(argument: &str) -> bool {
 /// looked for among all the arguments, since another program may start it.
 /// What comes after the text reaches the shell as arguments, and may be filled.
 fn is_code_filled(run: &[String]) -> bool {
-	let Some(shell) = run.iter().position(|one| is_shell(one)) else {
+	let Some(shell) = run.iter().position(|one| is_one_of(&SHELLS, one)) else {
 		return false;
 	};
 	let is_text_filled = |option: usize| {
@@ -168,6 +187,11 @@ fn commands(entry: &Value) -> Result<Commands, String> {
 	if runs.iter().any(|run| is_code_filled(run)) {
 		return Err("a placeholder cannot be inside a shell's command text; \
 		            pass it as an argument"
+			.to_owned());
+	}
+	if runs.iter().any(|run| is_filled_after_windows_shell(run)) {
+		return Err("a placeholder cannot come after cmd, powershell, pwsh, \
+		            wsl or a .cmd or .bat file, which may read it as code"
 			.to_owned());
 	}
 	if links.is_empty()
@@ -595,9 +619,9 @@ mod tests {
 	#[test]
 	fn a_shell_is_known_on_windows_too() {
 		for shell in [r"C:\bin\Sh.exe", "bash.EXE", "/bin/zsh"] {
-			assert!(is_shell(shell), "{shell}");
+			assert!(is_one_of(&SHELLS, shell), "{shell}");
 		}
-		assert!(!is_shell("show"));
+		assert!(!is_one_of(&SHELLS, "show"));
 	}
 
 	/// What a shell's script comes to, given two seconds at most.

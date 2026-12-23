@@ -1,6 +1,6 @@
 /**
- * The store's statements on topics and ledger sessions, against a real
- * `sqlite3`: linking, filing, merging, clearing and pruning. Run with
+ * The store's statements on topics and ledger sessions, through the real
+ * program: linking, filing, merging, clearing and pruning. Run with
  * `node --test integration/tiers.integration.ts`.
  */
 import assert from 'node:assert/strict'
@@ -29,7 +29,6 @@ import {
   renameSession,
   renameTopic,
   reopenDecision,
-  rows,
   settleDecision,
   takeNotes,
   trackTicket,
@@ -140,7 +139,7 @@ test('pruning keeps an open decision’s answer only while it stands', async () 
     Reopened: null,
     Settled: null,
   })
-  assert.deepEqual(rows(await run("SELECT item_id, detail FROM events WHERE action = 'answered';")), [{ item_id: waiting.id, detail: 'JSON' }])
+  assert.deepEqual(await run("SELECT item_id, detail FROM events WHERE action = 'answered';"), [{ item_id: waiting.id, detail: 'JSON' }])
 })
 
 // A conversation that goes on under a new ID begins where it was, asked or
@@ -298,7 +297,7 @@ test('clearing a session, a topic and a project', async () => {
   await clearTier(run, { tier: 'project', project: ROOT }, 'project', 's1', LATER)
   ledger = await load(run)
   assert.deepEqual(ledger, { items: [], topics: [], sessions: [] })
-  assert.deepEqual(rows(await run('SELECT root FROM projects;')), [])
+  assert.deepEqual(await run('SELECT root FROM projects;'), [])
 })
 
 // A tier's clear names what it deletes by ID, and a tracker's ID may read
@@ -312,7 +311,7 @@ test('clearing a session leaves the events of tickets that share its IDs', async
   await trackTicket(run, kept, ticket('X-1', 'In Azure', { tracker: 'azure' }), 'agent', 's2', NOW)
   await trackTicket(run, kept, ticket(doomed, 'Named as the session is', { tracker: 'jira' }), 'agent', 's2', NOW)
   await clearTier(run, { tier: 'session', project: ROOT, session: doomed }, 'Oct 22', 's1', LATER)
-  assert.deepEqual(rows(await run("SELECT tracker, item_id FROM events WHERE action = 'tracked' ORDER BY seq;")), [
+  assert.deepEqual(await run("SELECT tracker, item_id FROM events WHERE action = 'tracked' ORDER BY seq;"), [
     { tracker: 'azure', item_id: 'X-1' },
     { tracker: 'jira', item_id: doomed },
   ])
@@ -355,7 +354,7 @@ test('prune removes old empty projects only', async () => {
   await linkSession(run, { project: spare, claudeSession: 's9', name: 'Oct 22', topic: null, topicAskedAt: null }, NOW)
   const mine = await link(run, 's1')
   await prune(run, LATER, { project: ROOT, session: mine })
-  const roots = rows(await run('SELECT root FROM projects ORDER BY root;')).map(row => String(row.root))
+  const roots = (await run('SELECT root FROM projects ORDER BY root;')).map(row => String(row.root))
   assert.deepEqual(roots, [ROOT, fresh, topical].sort())
 })
 

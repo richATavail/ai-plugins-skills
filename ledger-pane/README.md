@@ -215,4 +215,4 @@ cargo doc --no-deps
 The rules for what is written, and for what a tool takes, are shared with the
 plugin as [cases](../contract/ledger-pane) that both programs' tests run: change
 the case first. Some tests run the plugin's own code beside this program, and
-need `node` and `sqlite3`; without them they say so and are skipped.
+need `node`; without it they say so and are skipped.
