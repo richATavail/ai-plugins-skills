@@ -24,9 +24,9 @@ export type TicketRequest = {
 export const TICKET_SCHEMA = {
   type: 'object',
   properties: {
-    tracker: { type: 'string', description: 'the tracker the ticket is in, by name: github, gitlab, jira, azure, …' },
-    id: { type: 'string', description: "the ticket's ID in that tracker, such as PROJ-41 or owner/repo#12" },
-    title: { type: 'string', description: "the ticket's title; needed the first time it is recorded" },
+    tracker: { type: 'string', description: 'the tracker the ticket is in, by name: github, gitlab, jira, azure, …, or bd for a bead' },
+    id: { type: 'string', description: "the ticket's ID in that tracker, such as PROJ-41 or owner/repo#12, or the bead's" },
+    title: { type: 'string', description: "the ticket's title; needed the first time it is recorded, but not for a bead" },
     url: { type: 'string', description: 'the https address the tracker shows it at' },
     status: { type: 'string', description: "its status in the tracker's own word, such as In Progress" },
     is_open: {

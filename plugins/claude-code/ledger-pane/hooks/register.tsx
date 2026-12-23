@@ -1038,6 +1038,26 @@ async function serveTool(
   }
 }
 
+/** What recording a ticket came to: what Claude is told, and whether it was new to the ledger. */
+type Recorded = { result: string; isNew: boolean } | { deny: string }
+
+/**
+ * Where a ticket just recorded is, for Claude to tell a person who asked for it
+ * to be put in a topic; null for one that was in this session already, of
+ * which nothing is new.
+ */
+async function whereTicketIs($: EngineInterface, current: SessionKey, key: ItemKey, isNew: boolean): Promise<string | null> {
+  const { items, sessions, topics } = await ledgerOf($)
+  const held = isNew ? current.session : items.find(item => isSameItem(item, key))?.ledgerSession
+  if (held === undefined || (!isNew && held === current.session)) return null
+  const session = sessions.find(one => one.project === key.project && one.id === held)
+  const topic = topics.find(one => one.project === key.project && one.id === session?.topic)
+  const place = topic === undefined ? 'in no topic' : `in the topic ${JSON.stringify(plainLine(topic.name))}`
+  if (!isNew) return `It is in the ledger session ${held} ${JSON.stringify(session?.name ?? '')}, ${place}; the person can move it from the pane.`
+
+  return `It is in this session, ${place}${topic === undefined ? '; the person can put the session in one from the pane' : ''}.`
+}
+
 /** Whether the ledger, as it stands in the database, tracks the ticket; throws when it cannot be read. */
 async function isTracked($: EngineInterface, key: ItemKey): Promise<boolean> {
   if (!(await reload($))) throw new store.LedgerDbError((await read($, readErrorAtom)) ?? 'the database did not answer')
@@ -1055,7 +1075,7 @@ async function recordBead(
   $: EngineInterface,
   current: SessionKey,
   request: TicketRequest,
-): Promise<{ result: string } | { deny: string }> {
+): Promise<Recorded> {
   const run = runner($)
   const key = { project: current.project, tracker: request.tracker, id: request.id }
   const answer = await statesOf($, current.project, [request.id])
@@ -1066,12 +1086,12 @@ async function recordBead(
   const ticket = { ...checkedBead(bead), url: request.url, source: 'tool' } as const
   // Another session may have tracked it since the look: then it is updated, as one already there is.
   if (!(await isTracked($, key)) && (await store.trackTicket(run, current, ticket, 'agent', sessionId, now()))) {
-    return { result: `Tracking ${itemName(key)}.` }
+    return { result: `Tracking ${itemName(key)}.`, isNew: true }
   }
   await store.refreshTickets(run, current.project, TRACKER.name, ticketStates([request.id], found), now())
   if (request.url !== null) await store.updateTicket(run, key, { url: request.url }, 'agent', sessionId, now())
 
-  return { result: `Updated ${itemName(key)}.` }
+  return { result: `Updated ${itemName(key)}.`, isNew: false }
 }
 
 /**
@@ -1083,7 +1103,7 @@ async function recordReported(
   $: EngineInterface,
   current: SessionKey,
   request: TicketRequest,
-): Promise<{ result: string } | { deny: string }> {
+): Promise<Recorded> {
   const run = runner($)
   const { tracker, id, title, url, status, isOpen } = request
   const key = { project: current.project, tracker, id }
@@ -1096,13 +1116,13 @@ async function recordReported(
   if (Object.keys(change).length === 0) {
     if (await isTracked($, key)) return { deny: 'Nothing to update: give a title, url, status or is_open.' }
   } else if (await store.updateTicket(run, key, change, 'agent', sessionId, now())) {
-    return { result: `Updated ${itemName(key)}.` }
+    return { result: `Updated ${itemName(key)}.`, isNew: false }
   }
   if (title === null) return { deny: `title is needed: ${itemName(key)} is not tracked yet.` }
   const ticket = { tracker, id, title, status: status ?? '', isOpen: isOpen ?? true, isChecked: false, url, source: 'tool' } as const
-  if (await store.trackTicket(run, current, ticket, 'agent', sessionId, now())) return { result: `Tracking ${itemName(key)}.` }
+  if (await store.trackTicket(run, current, ticket, 'agent', sessionId, now())) return { result: `Tracking ${itemName(key)}.`, isNew: true }
   // Another session tracked it since the update found nothing: what was given changes that one.
-  if (await store.updateTicket(run, key, change, 'agent', sessionId, now())) return { result: `Updated ${itemName(key)}.` }
+  if (await store.updateTicket(run, key, change, 'agent', sessionId, now())) return { result: `Updated ${itemName(key)}.`, isNew: false }
   throw new store.LedgerDbError(`${itemName(key)} was not written`)
 }
 
@@ -1124,8 +1144,11 @@ async function serveTicket(
   if ('refusal' in request) return { deny: request.refusal }
   try {
     const answer = isBead(request) ? await recordBead($, current, request) : await recordReported($, current, request)
-    if ('result' in answer) await reload($)
-    return answer
+    if ('deny' in answer) return answer
+    await reload($)
+    const { result, isNew } = answer
+    const where = await whereTicketIs($, current, { project: current.project, tracker: request.tracker, id: request.id }, isNew)
+    return { result: where === null ? result : `${result} ${where}` }
   } catch (error) {
     await fail($, 'recording a ticket', error)
     return { deny: `The ledger could not record that: ${error instanceof Error ? error.message : String(error)}` }
@@ -2169,7 +2192,9 @@ export const register: Register = (on, options) => {
       description:
         "Records a ticket (issue, work item) in the person's ledger pane, or updates one already there: any tracker, " +
         'such as github, gitlab, jira or azure. Include the repository in a GitHub or GitLab id (owner/repo#12), ' +
-        'and the url when there is one. Beads created with bd in the shell are recorded on their own.',
+        'and the url when there is one. A bead that already exists is added the same way: tracker bd and its id, ' +
+        'and its title and status are read from bd. Only beads created with bd in the shell are recorded on their own. ' +
+        "A new one goes in this session, and so in the session's topic, if the person has put it in one.",
       inputSchema: TICKET_SCHEMA,
       isDeferred: false,
     })
@@ -2691,12 +2716,12 @@ export const register: Register = (on, options) => {
           const decision = line.item.kind === 'decision' ? line.item : undefined
           const awaiting = decision === undefined ? null : answerLine(decision)
           const reply = decision === undefined ? null : replyText(decision)
-          const options = decision?.status === 'open' ? decision.options : []
+          // An open decision always has the row for a reply, options or not.
           // A prompt open in the pane numbers its own choices with the
           // digits; the options give theirs up meanwhile, so a digit presses
           // the prompt's choice and never sends an answer by surprise.
           const optionRows =
-            decision === undefined || options.length === 0 ? null : (
+            decision?.status !== 'open' ? null : (
               <Box key={`${JSON.stringify(key)}+options`} flexDirection="column" paddingLeft={pad.length}>
                 {awaiting !== null && <Text dimColor>{awaiting}</Text>}
                 {reply !== null &&
@@ -2706,7 +2731,7 @@ export const register: Register = (on, options) => {
                       {part}
                     </Text>
                   ))}
-                {options.map((option, at) => (
+                {decision.options.map((option, at) => (
                   <Button
                     plain
                     key={`option ${decision.project} ${decision.id} ${at}`}

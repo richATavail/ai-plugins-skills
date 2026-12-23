@@ -215,14 +215,16 @@ export const PROMPT_SECTION = [
   'the new options replace the old list whole, and the decision keeps its id.',
   'Questions asked through AskUserQuestion are recorded on their own; do not record',
   'them again. When you create or close a ticket in a tracker other than bd, record it with',
-  'mcp__ledger-pane__record_ticket. To see what the ledger holds, for example after compaction, call',
+  'mcp__ledger-pane__record_ticket. When the person asks you to add a ticket to the ledger or to this topic,',
+  'record it with that tool as well: one that already exists, a bead too. What you record goes in this session,',
+  'and so in its topic, or in none while the person has put the session in none. To see what the ledger holds, for example after compaction, call',
   'mcp__ledger-pane__query_ledger: it lists tickets, beads among them, and decisions, open ones in this session\'s topic by default,',
   'or closed ones, another topic, this session or the whole project, and gives one item in full by its id.',
   'Settle a decision as soon as it is',
   `settled. A prompt "${ANSWER_LEAD} D-XXXX in <project> › …" is the person answering`,
   'that decision: it stays open until you judge whether the answer settles it and resolve it if so;',
   'when its project is not this session\'s, pass the project as "project" to resolve or drop.',
-  'You never attach, move or clear ledger sessions or topics; the person does that.',
+  'You never attach, move or clear ledger sessions or topics, nor move an item already in the ledger; the person does that.',
 ].join(' ')
 
 /** How many existing topics the topic question offers; the dialog takes four options at most. */

@@ -326,6 +326,8 @@ describe('what Claude is told of the tool', () => {
       refusal: 'action must be one of open, edit, resolve, drop. To list items, call query_ledger.',
     })
     expect(PROMPT_SECTION).toContain('mcp__ledger-pane__query_ledger')
+    // Told only of tickets it makes, Claude says that it cannot add one.
+    expect(PROMPT_SECTION).toContain('one that already exists, a bead too')
   })
 })
 
@@ -343,9 +345,8 @@ describe('what Claude is told of tickets', () => {
   // Nothing captures another tracker's tickets, so one Claude is not told to
   // record never reaches the ledger.
   test('the system prompt asks for tickets outside bd, before it names the reading tool', () => {
-    const asked =
-      'When you create or close a ticket in a tracker other than bd, record it with mcp__ledger-pane__record_ticket. To see what the ledger holds'
-    expect(PROMPT_SECTION).toContain(asked)
+    expect(PROMPT_SECTION).toContain('When you create or close a ticket in a tracker other than bd, record it with mcp__ledger-pane__record_ticket.')
+    expect(PROMPT_SECTION.indexOf('record_ticket')).toBeLessThan(PROMPT_SECTION.indexOf('query_ledger'))
   })
 })
 
