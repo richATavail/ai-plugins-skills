@@ -6,6 +6,18 @@
 | [`email-guard`](email-guard/README.md) | Refuses agent requests that would send your email address to an unauthenticated URL |
 | [`ledger-pane`](ledger-pane/README.md) | A pane of outstanding decisions and tickets from any tracker, kept across sessions and organized by project, topic and session |
 
+## Systems
+
+All three are made and used on macOS.
+
+| Plugin | macOS | Linux | Windows |
+|---|---|---|---|
+| `adversarial-review` | Works | Untested | **Not supported**: it runs commands Windows does not have |
+| `email-guard` | Works | Untested | Untested |
+| `ledger-pane` | Works | Untested; needs `sqlite3` | **Not supported**: see [its README](ledger-pane/README.md#systems) |
+
+WSL counts as Linux: untested.
+
 ## Installing
 
 The plugins are published from the GitHub repository

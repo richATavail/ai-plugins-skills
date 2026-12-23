@@ -11,6 +11,9 @@ One tracker works with nothing to set up:
 agents. Its command is `bd`, and it calls an issue a *bead*. You don't need it
 to use the ledger.
 
+**It works on macOS. It does not work on Windows, and Linux is untested.** See
+[Systems](#systems).
+
 Coming from 1.0.0? Read [Upgrading from 1.0.0](#upgrading-from-100) before you
 load this version.
 
@@ -526,6 +529,17 @@ Anything recorded since the upgrade is not in the copy and is lost.
    Each part runs only if the one before it worked, so a mistyped name restores
    nothing. If it says the output file already exists, you saved a ledger there
    before: rename that file and try again. It is yours to delete.
+
+## Systems
+
+| System | |
+|---|---|
+| macOS | Works, with nothing more to install |
+| Linux | Untested. It needs the `sqlite3` command-line shell, which your system may not have installed |
+| Windows | **Not supported.** It runs `sqlite3` and `mkdir -p`, which Windows does not have, and does not understand Windows paths. Nothing is recorded, and the pane shows an error |
+
+Windows support is planned, by moving the plugin onto a program that needs none
+of those commands.
 
 ## Install
 

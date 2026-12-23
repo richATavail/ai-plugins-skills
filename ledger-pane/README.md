@@ -10,6 +10,10 @@ and an answer you give there reaches the agent.
 
 **Claude Code needs only the plugin**, not this program.
 
+**It works on macOS. Linux is untested, and Windows is not supported yet**: it
+does not understand Windows paths, and the plugin that shows the ledger does not
+run there.
+
 ## Build it
 
 It takes [Rust](https://rustup.rs) 1.90 or later and a C compiler, which SQLite
@@ -40,8 +44,8 @@ For Zed, add this to its `settings.json`:
 }
 ```
 
-**It has been tried with Zed's own agent, on a Mac.** OpenCode, JetBrains IDEs,
-VS Code and Linux are untried.
+**It has been tried with Zed's own agent, on a Mac.** OpenCode, JetBrains IDEs
+and VS Code are untried.
 
 | Option | Meaning | Default |
 |---|---|---|
