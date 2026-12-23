@@ -37,7 +37,7 @@ struct Shown {
 	/// What the person types goes in here.
 	keys: Box<dyn Write + Send>,
 	/// The terminal's own side, held for as long as the program runs.
-	_master: Box<dyn MasterPty + Send>,
+	master: Box<dyn MasterPty + Send>,
 	/// What the program writes, as it comes.
 	output: Receiver<Vec<u8>>,
 	/// The terminal as all of that has left it.
@@ -81,7 +81,7 @@ impl Shown {
 		Self {
 			child,
 			keys: pair.master.take_writer().expect("it can be typed to"),
-			_master: pair.master,
+			master: pair.master,
 			output,
 			screen: vt100::Parser::new(24, 112, 0),
 			written: Vec::new(),
@@ -302,6 +302,69 @@ fn the_terminal_is_put_back_however_it_ends() {
 		assert!(shown.end(), "{how:?}");
 		assert!(shown.is_put_back(), "{how:?}");
 	}
+}
+
+/// Closing an editor's terminal must not leave the program behind it, at work
+/// for no one.
+#[test]
+fn it_ends_when_its_terminal_is_closed() {
+	let held = Held::new();
+	asked(&held, "Which provider?");
+	let home = TempDir::new().expect("a folder can be made");
+	let pair = native_pty_system()
+		.openpty(PtySize::default())
+		.expect("a terminal");
+	let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_ledger-pane"));
+	command.args(["view", "--database"]);
+	command.arg(&held.path);
+	command.cwd(home.path());
+	command.env("HOME", home.path());
+	let mut child = pair.slave.spawn_command(command).expect("it starts");
+	drop(pair.slave);
+	// Read here and by no thread, which would hold the terminal open.
+	let mut reader = pair.master.try_clone_reader().expect("it is read");
+	let (mut written, mut buffer) = (String::new(), [0; 4096]);
+	while !written.contains("quit") {
+		let count = reader.read(&mut buffer).expect("it is shown");
+		written.push_str(&String::from_utf8_lossy(&buffer[..count]));
+	}
+	drop((reader, pair.master));
+	let begun = Instant::now();
+	while child.try_wait().expect("it is a child").is_none() {
+		if begun.elapsed() > PATIENCE {
+			let _ = child.kill();
+			panic!("it goes on without a terminal");
+		}
+		thread::sleep(Duration::from_millis(50));
+	}
+}
+
+/// A panel is dragged wider while the person writes.
+#[test]
+fn it_can_be_resized_with_a_field_open() {
+	let held = Held::new();
+	asked(&held, "Which provider?");
+	let mut shown = Shown::new(&held.path);
+	shown.see("1 ?  0 ●");
+	shown.press("\r");
+	shown.see("Which provider?");
+	shown.press("rAs before");
+	shown.see("As before");
+	for (rows, cols) in [(6, 20), (1, 1), (40, 60), (24, 112)] {
+		let size = PtySize {
+			rows,
+			cols,
+			..PtySize::default()
+		};
+		shown.master.resize(size).expect("it can be resized");
+		shown.screen.screen_mut().set_size(rows, cols);
+		thread::sleep(Duration::from_millis(400));
+		shown.take();
+	}
+	shown.press(".");
+	shown.see("As before.");
+	shown.press("\r");
+	shown.see("is resolved.");
 }
 
 /// In a pipe there is no one to press a key.

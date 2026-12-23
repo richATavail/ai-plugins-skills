@@ -6,10 +6,12 @@ use std::{
 	io::{self, IsTerminal, stdout},
 	panic,
 	path::{Path, PathBuf},
+	process,
 	sync::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
 	},
+	thread,
 	time::{Duration, Instant, SystemTime},
 };
 
@@ -18,8 +20,9 @@ use ratatui::{
 	crossterm::{
 		event::{
 			self, DisableBracketedPaste, DisableMouseCapture,
-			EnableBracketedPaste, EnableMouseCapture, Event, KeyEventKind,
-			MouseButton, MouseEvent, MouseEventKind,
+			EnableBracketedPaste, EnableMouseCapture, Event, KeyCode,
+			KeyEventKind, KeyModifiers, MouseButton, MouseEvent,
+			MouseEventKind,
 		},
 		execute,
 	},
@@ -42,6 +45,9 @@ const LOOK: Duration = Duration::from_secs(1);
 
 /// The longest it waits for a key, so that being told to end is noticed.
 const WAIT: Duration = Duration::from_millis(250);
+
+/// How long the view has to end by itself once it is told to.
+const LAST: Duration = Duration::from_secs(1);
 
 /// What to say when the ledger the view showed is there no longer.
 const NO_LEDGER: &str = "The ledger is not there any more.";
@@ -183,6 +189,20 @@ fn perform(database: &Path, act: &Act) -> Result<Done, LedgerError> {
 	})
 }
 
+/// Whether something may be drawn otherwise after this. The terminal reports
+/// every movement of the mouse, which none of it goes by.
+const fn is_seen(event: &Event) -> bool {
+	!matches!(
+		event,
+		Event::Mouse(MouseEvent {
+			kind: MouseEventKind::Moved
+				| MouseEventKind::Drag(_)
+				| MouseEventKind::Up(_),
+			..
+		})
+	)
+}
+
 /// The view as it runs.
 struct Running {
 	/// Where the ledger is.
@@ -217,13 +237,14 @@ impl Running {
 		match read(&self.database, self.state.project()) {
 			Ok(held) => {
 				self.state.take(held);
+				self.state.trouble = None;
 				self.ledger_seen = Some(now);
 			}
 			Err(LedgerError::Unusable(error))
 				if self.state.contents().is_some() =>
 			{
 				let words = LedgerError::Unusable(error).to_string();
-				self.state.notice = Some((words, true));
+				self.state.trouble = Some(words);
 				self.ledger_seen = None;
 			}
 			Err(error) => {
@@ -290,7 +311,16 @@ impl Running {
 		let project = self.state.project().map(str::to_owned);
 		let act = match event {
 			// Windows reports a key's release as well.
-			Event::Key(key) if key.kind != KeyEventKind::Release => {
+			Event::Key(mut key) if key.kind != KeyEventKind::Release => {
+				// There a paste comes as keys, and its first line must not be
+				// sent by itself.
+				if cfg!(windows)
+					&& key.code == KeyCode::Enter
+					&& self.state.is_writing()
+					&& event::poll(Duration::ZERO).unwrap_or(false)
+				{
+					key.modifiers = KeyModifiers::ALT;
+				}
 				self.state.key(key)
 			}
 			Event::Mouse(event) => {
@@ -334,14 +364,18 @@ impl Running {
 			}
 			let until = LOOK.saturating_sub(looked.elapsed()).min(WAIT);
 			if event::poll(until)? {
-				is_new = true;
 				// All there is by now, before drawing: a held key and the
-				// wheel come faster than a slow terminal draws.
+				// wheel come faster than a slow terminal draws. But what an
+				// act came to is drawn before the next key can take it away.
 				loop {
-					if !self.take(event::read()?) {
+					let event = event::read()?;
+					is_new |= is_seen(&event);
+					let told = self.state.notice.clone();
+					if !self.take(event) {
 						return Ok(());
 					}
-					if !event::poll(Duration::ZERO)? {
+					let is_told = self.state.notice != told;
+					if is_told || !event::poll(Duration::ZERO)? {
 						break;
 					}
 				}
@@ -407,9 +441,14 @@ pub fn run(database: PathBuf, settings_at: PathBuf) -> io::Result<()> {
 
 	let is_ended = Arc::new(AtomicBool::new(false));
 	let ends = Arc::clone(&is_ended);
-	// Being told to stop from outside ends it as `q` does. Where that cannot be
-	// arranged the view still works.
-	let _ = ctrlc::set_handler(move || ends.store(true, Ordering::Relaxed));
+	// Being told to stop from outside ends it as `q` does. But when its terminal
+	// was closed, waiting for a key never ends, and nothing is left to put back.
+	// Where this cannot be arranged the view still works.
+	let _ = ctrlc::set_handler(move || {
+		ends.store(true, Ordering::Relaxed);
+		thread::sleep(LAST);
+		process::exit(1);
+	});
 	// Ratatui puts its own hook before this one.
 	let hook = panic::take_hook();
 	panic::set_hook(Box::new(move |info| {

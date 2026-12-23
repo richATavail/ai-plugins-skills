@@ -2,7 +2,11 @@
 //! touches the ledger: it is given what the ledger holds, and says what is to
 //! be done with it.
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::time::{Duration, Instant};
+
+use ratatui::crossterm::event::{
+	KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
+};
 
 use super::field::Field;
 use crate::{
@@ -135,6 +139,46 @@ pub(crate) enum Writing {
 	Reason,
 }
 
+/// How long after what is selected changed by itself a key does nothing to it:
+/// the person may have pressed it for what was there before.
+const SURPRISE: Duration = Duration::from_millis(700);
+
+/// How long word of something gone wrong is kept whatever is pressed: keys may
+/// have been waiting while the ledger was busy.
+const KEPT: Duration = Duration::from_millis(1500);
+
+/// An item that something is written or asked about, with its project: the
+/// person may be shown another by then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct About {
+	/// The project's folder.
+	root: String,
+	/// The item, as the person read it.
+	pub(crate) item: Item,
+}
+
+/// What was typed and not saved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Draft {
+	/// The project's folder.
+	root: String,
+	/// The item's name.
+	name: String,
+	/// What it was for.
+	writing: Writing,
+	/// The text.
+	text: String,
+}
+
+impl Draft {
+	/// Whether it was typed for this.
+	fn is_for(&self, about: &About, writing: Writing) -> bool {
+		self.root == about.root
+			&& self.name == about.item.name()
+			&& self.writing == writing
+	}
+}
+
 /// What has the keyboard besides the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -143,9 +187,9 @@ pub(crate) enum Mode {
 	/// The list of keys is shown until any key.
 	Help,
 	/// A field is typed in, about the item.
-	Writing(Box<Item>, Writing, Field),
+	Writing(Box<About>, Writing, Field),
 	/// It is asked whether to stop tracking the ticket.
-	Untracking(Box<Item>),
+	Untracking(Box<About>),
 }
 
 /// Something to be done to the ledger, or with the view.
@@ -211,12 +255,18 @@ pub(crate) struct State {
 	pub(crate) mode: Mode,
 	/// What there is to tell the person, and whether something went wrong.
 	pub(crate) notice: Option<(String, bool)>,
+	/// When that was said.
+	noticed: Option<Instant>,
+	/// Why the ledger cannot be read for the moment.
+	pub(crate) trouble: Option<String>,
+	/// When what is selected last changed without the person's doing.
+	surprised: Option<Instant>,
 	/// Whether a project shows its topics only.
 	is_folded: bool,
 	/// What the last drawing showed.
 	seen: Seen,
-	/// What was typed and put aside, with the name of its item.
-	draft: Option<(String, Writing, String)>,
+	/// What was typed and put aside.
+	drafts: Vec<Draft>,
 }
 
 /// The tracker and ID that name a ticket.
@@ -356,9 +406,12 @@ impl State {
 			scroll: 0,
 			mode: Mode::List,
 			notice: None,
+			noticed: None,
+			trouble: None,
+			surprised: None,
 			is_folded: false,
 			seen: Seen::default(),
-			draft: None,
+			drafts: Vec::new(),
 		}
 	}
 
@@ -412,11 +465,16 @@ impl State {
 			}
 		}
 		let old = self.rows.get(self.selected).map(Row::key);
+		let read = self.item().and_then(read_at);
 		self.gather();
 		if is_first || old.is_none() {
 			self.select_first();
 		} else {
 			self.select(old.as_ref());
+			let is_same = self.rows.get(self.selected).map(Row::key) == old;
+			if !is_same || self.item().and_then(read_at) != read {
+				self.surprised = Some(Instant::now());
+			}
 		}
 	}
 
@@ -493,15 +551,16 @@ impl State {
 	/// Tells the person something.
 	fn say(&mut self, words: impl Into<String>, is_error: bool) {
 		self.notice = Some((words.into(), is_error));
+		self.noticed = Some(Instant::now());
 	}
 
 	/// Takes what an act came to.
 	pub(crate) fn done(&mut self, done: Done) {
 		match done {
 			Done::Yes(words) => {
-				if matches!(self.mode, Mode::Writing(..)) {
+				if let Mode::Writing(about, writing, _) = &self.mode {
+					self.drafts.retain(|one| !one.is_for(about, *writing));
 					self.mode = Mode::List;
-					self.draft = None;
 				}
 				self.say(words, false);
 			}
@@ -542,6 +601,7 @@ impl State {
 	fn move_by(&mut self, rows: isize) {
 		let last = self.rows.len().saturating_sub(1);
 		self.selected = self.selected.saturating_add_signed(rows).min(last);
+		self.surprised = None;
 		self.close();
 	}
 
@@ -592,15 +652,37 @@ impl State {
 		}
 	}
 
+	/// The selected item, to write or ask about.
+	fn about(&self) -> Option<Box<About>> {
+		let (root, item) = (self.project()?.to_owned(), self.item()?.clone());
+		Some(Box::new(About { root, item }))
+	}
+
 	/// Begins writing about the selected item, going on with what was typed
 	/// for it before.
-	fn write(&mut self, item: Item, writing: Writing) {
-		let is_same = |(name, what, _): &(String, Writing, String)| {
-			*name == item.name() && *what == writing
+	fn write(&mut self, writing: Writing) {
+		let Some(about) = self.about() else {
+			return;
 		};
-		let text = self.draft.take_if(|draft| is_same(draft));
-		let field = Field::new(text.map(|(.., text)| text).unwrap_or_default());
-		self.mode = Mode::Writing(Box::new(item), writing, field);
+		let draft = self.drafts.iter().find(|one| one.is_for(&about, writing));
+		let text = draft.map(|one| one.text.clone()).unwrap_or_default();
+		self.mode = Mode::Writing(about, writing, Field::new(text));
+	}
+
+	/// Leaves the field, keeping what is typed in it.
+	fn put_aside(&mut self) {
+		if let Mode::Writing(about, writing, field) = &self.mode {
+			self.drafts.retain(|one| !one.is_for(about, *writing));
+			if !field.text().is_empty() {
+				self.drafts.push(Draft {
+					root: about.root.clone(),
+					name: about.item.name(),
+					writing: *writing,
+					text: field.text().to_owned(),
+				});
+			}
+		}
+		self.mode = Mode::List;
 	}
 
 	/// Answers the selected decision with its option of this number, or opens
@@ -619,7 +701,7 @@ impl State {
 			return None;
 		}
 		if number == reply_number(options) {
-			self.write(item, Writing::Reply);
+			self.write(Writing::Reply);
 			return None;
 		}
 		if number > reply_number(options) {
@@ -638,7 +720,7 @@ impl State {
 			return None;
 		}
 		let Some(key) = ticket_key(&item) else {
-			self.write(item, Writing::Resolution);
+			self.write(Writing::Resolution);
 			return None;
 		};
 		if item.is_bead() {
@@ -655,9 +737,11 @@ impl State {
 			return;
 		};
 		if matches!(item.kind, ItemKind::Ticket { .. }) {
-			self.mode = Mode::Untracking(Box::new(item));
+			if let Some(about) = self.about() {
+				self.mode = Mode::Untracking(about);
+			}
 		} else if item.is_outstanding() {
-			self.write(item, Writing::Reason);
+			self.write(Writing::Reason);
 		}
 	}
 
@@ -721,10 +805,10 @@ impl State {
 
 	/// What the field's text is to do, when it can be sent.
 	fn send(&mut self) -> Option<Act> {
-		let root = self.project()?.to_owned();
-		let Mode::Writing(item, writing, field) = &self.mode else {
+		let Mode::Writing(about, writing, field) = &self.mode else {
 			return None;
 		};
+		let About { root, item } = &**about;
 		let text = trim(field.text()).to_owned();
 		let settle = |outcome, text: String| {
 			let words = Some(text).filter(|text| !text.is_empty());
@@ -742,14 +826,19 @@ impl State {
 			Writing::Reply => {
 				let seen = read_at(item);
 				let said = Said::Reply(text);
-				Some(Act::Answer(root.clone(), item.clone(), said, seen))
+				Some(Act::Answer(
+					root.clone(),
+					Box::new(item.clone()),
+					said,
+					seen,
+				))
 			}
 		}
 	}
 
 	/// Does what a key pressed in a field does.
 	fn field_key(&mut self, key: KeyEvent) -> Option<Act> {
-		let Mode::Writing(item, writing, field) = &mut self.mode else {
+		let Mode::Writing(_, _, field) = &mut self.mode else {
 			return None;
 		};
 		let has = |modifier| key.modifiers.contains(modifier);
@@ -762,11 +851,7 @@ impl State {
 				field.insert("\n");
 			}
 			KeyCode::Enter => return self.send(),
-			KeyCode::Esc => {
-				let text = field.text().to_owned();
-				self.draft = Some((item.name(), *writing, text));
-				self.mode = Mode::List;
-			}
+			KeyCode::Esc => self.put_aside(),
 			// AltGr, which types characters on many keyboards, comes as both.
 			KeyCode::Char(c)
 				if has(KeyModifiers::CONTROL) == has(KeyModifiers::ALT) =>
@@ -787,27 +872,57 @@ impl State {
 		None
 	}
 
+	/// Whether an act is what the person can have meant by the key: not when
+	/// what is selected has only just changed by itself, nor when the key is
+	/// held down, which would do the same to one item after another.
+	fn is_meant(&mut self, act: &Act, kind: KeyEventKind) -> bool {
+		if *act == Act::Quit {
+			return true;
+		}
+		let since = self.surprised.map(|since| since.elapsed());
+		if since.is_some_and(|since| since < SURPRISE) {
+			let words = "The list changed just then, so nothing was done. \
+			             Press it again if you mean this one.";
+			self.say(words, true);
+			return false;
+		}
+		kind != KeyEventKind::Repeat
+	}
+
+	/// Whether a field is typed in.
+	pub(crate) const fn is_writing(&self) -> bool {
+		matches!(self.mode, Mode::Writing(..))
+	}
+
 	/// Does what a key does, and returns what is to be done with the ledger.
 	pub(crate) fn key(&mut self, key: KeyEvent) -> Option<Act> {
 		let is_control = key.modifiers.contains(KeyModifiers::CONTROL);
 		if is_control && key.code == KeyCode::Char('c') {
 			return Some(Act::Quit);
 		}
-		self.notice = None;
+		let is_kept =
+			self.notice.as_ref().is_some_and(|(_, is_error)| *is_error)
+				&& self.noticed.is_some_and(|since| since.elapsed() < KEPT);
+		if !is_kept {
+			self.notice = None;
+		}
 		match &self.mode {
 			Mode::List if is_control => None,
-			Mode::List => self.list_key(key.code),
+			Mode::List => {
+				let act = self.list_key(key.code)?;
+				self.is_meant(&act, key.kind).then_some(act)
+			}
 			Mode::Help => {
 				self.mode = Mode::List;
 				None
 			}
 			Mode::Writing(..) => self.field_key(key),
-			Mode::Untracking(item) => {
-				let key = (key.code == KeyCode::Char('y'))
-					.then(|| ticket_key(item))
-					.flatten();
+			Mode::Untracking(about) => {
+				let act = ticket_key(&about.item)
+					.filter(|_| key.code == KeyCode::Char('y'))
+					.map(|key| Act::Untrack(about.root.clone(), key));
 				self.mode = Mode::List;
-				Some(Act::Untrack(self.project()?.to_owned(), key?))
+				act
 			}
 		}
 	}
@@ -829,6 +944,7 @@ impl State {
 			self.enter();
 		} else {
 			self.selected = row;
+			self.surprised = None;
 			self.close();
 		}
 	}
@@ -838,7 +954,9 @@ impl State {
 		if self.mode != Mode::List {
 			return;
 		}
-		if is_detail {
+		// Beneath the row the details are in the list.
+		let is_within = self.is_open && !self.seen.is_side;
+		if is_detail || (is_within && self.seen.further > 0) {
 			let scroll =
 				self.scroll
 					.saturating_add_signed(if is_down { 1 } else { -1 });
@@ -1240,6 +1358,122 @@ mod tests {
 		assert!(
 			matches!(&state.mode, Mode::Writing(_, _, f) if f.text().is_empty())
 		);
+	}
+
+	/// A person goes from one question to another and back before they are done
+	/// with either.
+	#[test]
+	fn what_is_put_aside_is_kept_for_each_item_and_use() {
+		let mut state = view();
+		let typed = |state: &State| match &state.mode {
+			Mode::Writing(_, _, field) => field.text().to_owned(),
+			_ => panic!("the field is open"),
+		};
+		tap(&mut state, 'r');
+		state.paste("long thought");
+		press(&mut state, KeyCode::Esc);
+		tap(&mut state, 'd');
+		assert_eq!(typed(&state), "");
+		press(&mut state, KeyCode::Esc);
+		pick(&mut state, "D-3");
+		tap(&mut state, 'r');
+		assert_eq!(typed(&state), "");
+		state.paste("other");
+		state.done(Done::Yes("Resolved.".to_owned()));
+		pick(&mut state, "D-1");
+		tap(&mut state, 'r');
+		assert_eq!(typed(&state), "long thought");
+	}
+
+	/// The ledger may be put back or made anew while a reply is typed.
+	#[test]
+	fn a_reply_goes_to_its_project_wherever_the_view_is_by_then() {
+		let mut state = view();
+		tap(&mut state, '4');
+		state.paste("Both");
+		state.take(Held::Ledger(Vec::new(), Contents::default()));
+		assert_eq!(state.place, Place::All);
+		let act = press(&mut state, KeyCode::Enter);
+		assert!(matches!(act, Some(Act::Answer(root, ..)) if root == ROOT));
+	}
+
+	/// An agent settles the question in the moment the person presses a key
+	/// for it, and the next question is in its place.
+	#[test]
+	fn a_key_does_nothing_to_what_has_just_taken_a_place() {
+		let mut state = view();
+		let mut fewer = contents();
+		fewer.items.retain(|item| item.id != "D-1");
+		pick(&mut state, "D-1");
+		state.take(held(fewer.clone()));
+		assert_eq!(picked(&state), "jira P-1");
+		assert_eq!(tap(&mut state, 'r'), None);
+		assert!(state.notice.is_some());
+		// Moving there is meant, and so is a key some time after.
+		press(&mut state, KeyCode::Up);
+		press(&mut state, KeyCode::Down);
+		assert!(tap(&mut state, 'r').is_some());
+		state.take(held(contents()));
+		pick(&mut state, "D-1");
+		state.take(held(fewer));
+		state.surprised = Instant::now().checked_sub(SURPRISE);
+		assert!(tap(&mut state, 'r').is_some());
+	}
+
+	/// The same goes for a question whose words changed as it was answered.
+	#[test]
+	fn a_key_does_nothing_to_a_question_just_reworded() {
+		let mut state = view();
+		let mut newer = contents();
+		if let ItemKind::Decision { edited_at, .. } = &mut newer.items[1].kind {
+			*edited_at = Some("since".to_owned());
+		}
+		state.take(held(contents()));
+		assert!(tap(&mut state, '1').is_some());
+		state.take(held(newer));
+		assert_eq!(picked(&state), "D-1");
+		assert_eq!(tap(&mut state, '1'), None);
+	}
+
+	/// A key held down would mark one ticket after another.
+	#[test]
+	fn a_key_held_down_acts_once() {
+		let mut state = view();
+		pick(&mut state, "jira P-1");
+		let mut key = KeyEvent::from(KeyCode::Char('r'));
+		assert!(state.key(key).is_some());
+		key.kind = KeyEventKind::Repeat;
+		assert_eq!(state.key(key), None);
+		key.code = KeyCode::Down;
+		state.key(key);
+		assert_ne!(picked(&state), "jira P-1");
+	}
+
+	/// Keys pressed while the ledger was busy come right after the refusal.
+	#[test]
+	fn word_of_a_failure_outlasts_the_keys_already_pressed() {
+		let mut state = view();
+		state.done(Done::No("It was not saved.".to_owned()));
+		press(&mut state, KeyCode::Down);
+		assert!(state.notice.is_some());
+		state.noticed = Instant::now().checked_sub(KEPT);
+		press(&mut state, KeyCode::Down);
+		assert_eq!(state.notice, None);
+	}
+
+	/// In a narrow panel the details are in the list, under the same wheel.
+	#[test]
+	fn the_wheel_scrolls_details_beneath_their_row() {
+		let mut state = view();
+		press(&mut state, KeyCode::Enter);
+		state.saw(Seen {
+			further: 1,
+			..Seen::default()
+		});
+		state.wheel(true, false);
+		state.wheel(true, false);
+		assert_eq!((state.scroll, state.is_open), (1, true));
+		assert_eq!(picked(&state), "D-1");
 	}
 
 	/// The words are the person's to leave out.

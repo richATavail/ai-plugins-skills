@@ -301,6 +301,10 @@ pub struct TicketChange {
 	pub is_open: Option<bool>,
 }
 
+/// How long a program that shows the ledger waits for its turn at it: a person
+/// sits before a screen that does not answer meanwhile.
+const PATIENCE_SHOWN: Duration = Duration::from_secs(2);
+
 /// The ledger, open. It holds the file for as long as it lives, so a program
 /// that stays up opens it anew for each call and notices an upgrade.
 #[derive(Debug)]
@@ -687,7 +691,7 @@ impl Ledger {
 			path,
 			OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
 		)?;
-		connection.busy_timeout(PATIENCE)?;
+		connection.busy_timeout(PATIENCE_SHOWN)?;
 		connection.pragma_update(None, "foreign_keys", true)?;
 		if version_of(&connection)? == 0 {
 			let is_empty: bool = connection.query_row(

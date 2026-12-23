@@ -625,7 +625,8 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 		}
 		part.line(y, line, marks);
 		part.area = Tag::List;
-		places.rows[y] = *row;
+		// A click on the details is not one on their row, which closes them.
+		places.rows[y] = row.filter(|_| !is_detail);
 	}
 }
 
@@ -663,8 +664,8 @@ struct Typed {
 fn field_box(mode: &Mode, room: usize) -> Option<Typed> {
 	match mode {
 		Mode::List | Mode::Help => None,
-		Mode::Untracking(item) => {
-			let name = plain_line(&item.name());
+		Mode::Untracking(about) => {
+			let name = plain_line(&about.item.name());
 			let words = format!("Stop tracking {name}? The tracker keeps it.");
 			Some(Typed {
 				head: String::new(),
@@ -672,7 +673,8 @@ fn field_box(mode: &Mode, room: usize) -> Option<Typed> {
 				at: None,
 			})
 		}
-		Mode::Writing(item, writing, field) => {
+		Mode::Writing(about, writing, field) => {
+			let item = &about.item;
 			let head = match writing {
 				Writing::Reply => format!("Reply to {}", item.id),
 				Writing::Resolution => {
@@ -763,7 +765,7 @@ fn draw_field(
 		part.line(y + head, &line, &[]);
 	}
 	if let Some((line, column)) = shown.at
-		&& let Some(row) = part.row(line - top + head)
+		&& let Some(row) = part.row((line + head).saturating_sub(top))
 	{
 		let x = u16::try_from(column + 1).unwrap_or(0).min(row.width - 1);
 		frame.set_cursor_position(Position::new(row.x + x, row.y));
@@ -782,6 +784,11 @@ fn notices(
 		let mark = is_error.then_some(Tag::Error);
 		let lines = wrap(&plain(words), room);
 		return lines.into_iter().take(3).map(|line| (line, mark)).collect();
+	}
+	if let Some(why) = &state.trouble {
+		let lines = wrap(&plain(why), room);
+		let marked = |line| (line, Some(Tag::Error));
+		return lines.into_iter().take(3).map(marked).collect();
 	}
 	let Some(first) = mistakes.first() else {
 		return Vec::new();
@@ -1243,6 +1250,12 @@ mod tests {
 				let shown = text(&screen).concat();
 				let is_acted_on = |c: char| c.is_control() || c == '\u{202e}';
 				assert!(!shown.contains(is_acted_on), "{shown:?}");
+				// Ratatui drops what it cannot draw, and would leave the rest
+				// of a sequence standing there.
+				let is_left = ["[2J", "0;x", "31m", "[1m"]
+					.iter()
+					.any(|rest| shown.contains(rest));
+				assert!(!is_left, "{shown}");
 			}
 		}
 	}
@@ -1276,6 +1289,8 @@ mod tests {
 				.enumerate()
 			{
 				state.is_open = n % 2 == 0;
+				let long = "Something went wrong, at some length. ".repeat(3);
+				state.notice = (n % 5 == 0).then_some((long, true));
 				show(state, &looks[n % 3], size);
 			}
 		}

@@ -8,6 +8,19 @@ pub(crate) fn width(text: &str) -> usize {
 	text.width()
 }
 
+/// Text as runs of spaces and runs of anything else, in turn. A mark stays with
+/// the word it is at: a line that begins with a closing quote reads badly.
+fn runs(text: &str) -> impl Iterator<Item = &str> {
+	let mut rest = text;
+	std::iter::from_fn(move || {
+		let is_space = rest.chars().next()?.is_whitespace();
+		let end = rest.find(|c: char| c.is_whitespace() != is_space);
+		let (run, after) = rest.split_at(end.unwrap_or(rest.len()));
+		rest = after;
+		Some(run)
+	})
+}
+
 /// Text broken into lines of at most `room` columns: at its own breaks, else
 /// between words, and within a word only when it is longer than a line. There
 /// is always a line, if an empty one.
@@ -16,7 +29,7 @@ pub(crate) fn wrap(text: &str, room: usize) -> Vec<String> {
 	let mut lines = Vec::new();
 	for given in text.split('\n') {
 		let mut line = String::new();
-		for word in given.split_word_bounds() {
+		for word in runs(given) {
 			if width(&line) + width(word) <= room {
 				line.push_str(word);
 				continue;
@@ -66,7 +79,7 @@ fn chop(text: &str, room: usize) -> Vec<String> {
 pub(crate) fn flow(text: &str, room: usize) -> Vec<String> {
 	let room = room.max(1);
 	let mut lines = vec![String::new()];
-	for word in text.split_word_bounds() {
+	for word in runs(text) {
 		let taken = lines.last().map_or(0, |line| width(line));
 		let is_space = word.chars().all(char::is_whitespace);
 		if taken + width(word) <= room || (is_space && taken > 0) {
@@ -143,6 +156,10 @@ mod tests {
 		let lines = wrap("one two  three\n\nfour", 8);
 		assert_eq!(lines, ["one two", "three", "", "four"]);
 		assert_eq!(wrap("a longest", 5), ["a", "longe", "st"]);
+		assert_eq!(
+			wrap("in \"Dec 23\", then", 7),
+			["in \"Dec", "23\",", "then"]
+		);
 		assert_eq!([cut("abcd", 4), cut("abcde", 4)], ["abcd", "abc…"]);
 		assert_eq!([cut("支払い", 4), cut("支", 1)], ["支…", "…"]);
 	}
