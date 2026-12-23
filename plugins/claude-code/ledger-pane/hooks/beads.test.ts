@@ -199,6 +199,45 @@ describe('what bd list said of tracked beads', () => {
       },
     ])
   })
+
+  // bd 1.2.2 does not know the option for ephemeral beads and lists none of
+  // them. One it leaves out is asked for by itself, since a bead bd is taken
+  // not to have is marked gone.
+  describe('with a bd that has no option for ephemeral beads', () => {
+    const [plain, short] = [
+      { id: 'probe-a', title: 'Plain', status: 'open' },
+      { id: 'probe-wisp-b', title: 'Short', status: 'in_progress' },
+    ]
+    const older = (show: CommandResult) =>
+      recorded(argv =>
+        argv.includes('--include-ephemeral')
+          ? { exitCode: 1, stdout: '', stderr: 'Error: unknown flag: --include-ephemeral\n' }
+          : argv[1] === 'list'
+            ? ok(JSON.stringify([plain]))
+            : show,
+      )
+    const missing = {
+      exitCode: 1,
+      stdout: '{\n  "error": "no issues found matching the provided IDs",\n  "schema_version": 1\n}\n',
+      stderr: 'Error fetching probe-wisp-b: no issue found matching "probe-wisp-b"\n',
+    }
+
+    test('one the list leaves out is asked for by itself', async () => {
+      const stand = older(ok(JSON.stringify([short])))
+      expect(await BEADS.states(stand.run, '/work', ['probe-a', 'probe-wisp-b'])).toEqual({ states: [plain, short] })
+      expect(stand.asked.slice(1).map(one => one.argv)).toEqual([
+        ['bd', 'list', '--json', '--all', '--limit', '0', '--id', 'probe-a,probe-wisp-b'],
+        ['bd', 'show', 'probe-wisp-b', '--json'],
+      ])
+    })
+
+    test('one bd does not have is none, and no answer is a failure', async () => {
+      const ids = ['probe-a', 'probe-wisp-b']
+      expect(await BEADS.states(older(missing).run, '/work', ids)).toEqual({ states: [plain] })
+      const locked = { exitCode: 1, stdout: '', stderr: 'Error: database is locked\n' }
+      expect(await BEADS.states(older(locked).run, '/work', ids)).toEqual({ failure: 'Error: database is locked' })
+    })
+  })
 })
 
 describe('a bead’s detail', () => {

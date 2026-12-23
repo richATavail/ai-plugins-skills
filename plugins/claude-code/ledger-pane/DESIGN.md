@@ -141,6 +141,10 @@ in a line beneath the counts, since every bead status it shows may then be
 stale, and the next refresh that succeeds takes the line away; nothing is
 marked `gone` on a failure.
 
+An older `bd`, such as 1.2.2, does not know `--include-ephemeral`. It is asked
+again without it, and then with `bd show <id> --json` for each bead its list left
+out, since an ephemeral one is not gone.
+
 ## 4. How items are captured
 
 Items are written to the ledger session linked to the Claude Code

@@ -130,6 +130,32 @@ const listedBeads = (ran: CommandResult): { states: IssueState[] } | { failure: 
  */
 const LIST_BY_ID = ['bd', 'list', '--json', '--all', '--include-ephemeral', '--limit', '0', '--id'] as const
 
+/** What `bd` says of {@link LIST_BY_ID} when it is older than `--include-ephemeral`, as 1.2.2 is. */
+const NO_EPHEMERAL = /unknown flag: --include-ephemeral/
+
+/** What `bd` says when it has no bead of the ID it was asked for, unlike when it cannot tell. */
+const NOT_FOUND = /no issues? found matching/
+
+/**
+ * What a `bd` without `--include-ephemeral` says of the beads named. It lists
+ * no ephemeral bead, so one that is missing is asked for by itself: a bead
+ * that `bd` is taken not to have is marked gone.
+ */
+async function statesWithoutOption(run: CommandRunner, project: string, ids: readonly string[]) {
+  const listed = listedBeads(await run([...LIST_BY_ID.filter(one => one !== '--include-ephemeral'), ids.join(',')], project))
+  if ('failure' in listed) return listed
+  const states = [...listed.states]
+  for (const id of ids.filter(one => !states.some(state => state.id === one))) {
+    const ran = await run(['bd', 'show', id, '--json'], project)
+    if (ran.exitCode !== 0 && NOT_FOUND.test(`${ran.stderr}${ran.stdout}`)) continue
+    const shown = listedBeads(ran)
+    if ('failure' in shown) return shown
+    states.push(...shown.states)
+  }
+
+  return { states }
+}
+
 /** `bd show` text: no color, whatever the terminal it thinks it has. */
 const PLAIN = { NO_COLOR: '1' }
 
@@ -167,13 +193,12 @@ export const BEADS: Tracker = {
   mentionedIds,
 
   async states(run: CommandRunner, project: string, ids: readonly string[]) {
-    let ran
     try {
-      ran = await run([...LIST_BY_ID, ids.join(',')], project)
+      const ran = await run([...LIST_BY_ID, ids.join(',')], project)
+      return NO_EPHEMERAL.test(ran.stderr) ? await statesWithoutOption(run, project, ids) : listedBeads(ran)
     } catch (error) {
       return { failure: runFailure('bd', error) }
     }
-    return listedBeads(ran)
   },
 
   async detail(run: CommandRunner, project: string, id: string) {

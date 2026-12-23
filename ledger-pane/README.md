@@ -66,6 +66,10 @@ is open, only the keys in the line at the bottom take clicks.
 or later: the chat that asked gets the answer at once if it is running, and otherwise
 when you next open it. Any other agent gets it the next time it uses the ledger.
 
+A chat keeps the plugin it began with. After you update it, run `/reload-plugins` in a
+chat that is open, or close it and open it again; until then it does not see answers
+given here.
+
 **A ticket shows its full text** when you open it, or stay on it with the details beside
 the list. For a bead that is what `bd show` prints. For any other tracker, name the
 command that prints a ticket in `~/.claude/ledger-pane/trackers.json`, the file the
