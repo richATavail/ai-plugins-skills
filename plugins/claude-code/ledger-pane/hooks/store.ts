@@ -1612,13 +1612,25 @@ SELECT changes() AS moved;`))
   })
 }
 
-/** Stops tracking an item: its row goes, and the person's untracking waits as a {@link Note}. */
-export async function untrack(run: Runner, key: ItemKey, title: string, sessionId: string, now: string): Promise<void> {
-  const v = literal(key)
-  await run(`BEGIN IMMEDIATE;
+/**
+ * Stops tracking an item: its row goes, and the person's untracking waits as a
+ * {@link Note}. Returns whether it was there: one already gone, as by another
+ * program, is nothing to tell of.
+ */
+export async function untrack(run: Runner, key: ItemKey, title: string, sessionId: string, now: string): Promise<boolean> {
+  const v = literal({ ...key, title, sessionId, now, action: 'untracked' })
+  const found = rows(
+    await run(`BEGIN IMMEDIATE;
 DELETE FROM items WHERE ${isItem(v)};
-${eventSql(key, title, sessionId, now, 'person', 'untracked', null)}
-COMMIT;`)
+INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action)
+SELECT json_extract(${v}, '$.project'), json_extract(${v}, '$.tracker'), json_extract(${v}, '$.id'), json_extract(${v}, '$.title'),
+  json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'), 'person', json_extract(${v}, '$.action')
+WHERE changes() = 1
+RETURNING item_id;
+COMMIT;`),
+  )
+
+  return found.length > 0
 }
 
 /**

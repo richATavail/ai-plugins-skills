@@ -381,3 +381,29 @@ fn projects_are_counted_by_what_waits_in_them() {
 	let expected = [(other.root, 2, 1), (ROOT.to_owned(), 0, 0)];
 	assert_eq!(found, expected);
 }
+
+/// A field may be open for a long while, and the agent may turn its question
+/// around meanwhile: `No` would then settle the opposite.
+#[test]
+fn the_person_settles_only_the_wording_they_read() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	let opened = ledger
+		.open_decision(&project(), None, "Delete the copies?", &[])
+		.expect("it is written");
+	let raiser = Raiser::unnamed();
+	ledger
+		.edit_decision(ROOT, &opened.id, Some("Keep them?"), None, &raiser)
+		.expect("it is written");
+	let mut settle = |seen: Option<&str>| {
+		ledger
+			.settle_as_read(ROOT, &opened.id, &resolved("No"), seen)
+			.expect("the ledger answers")
+	};
+	assert_eq!(settle(None), SettleOutcome::Reworded);
+	let read = held.ledger().contents(ROOT).expect("it reads");
+	let ItemKind::Decision { edited_at, .. } = &read.items[0].kind else {
+		panic!("it is a decision");
+	};
+	assert_eq!(settle(edited_at.as_deref()), SettleOutcome::Settled);
+}

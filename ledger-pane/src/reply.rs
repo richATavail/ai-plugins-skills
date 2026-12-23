@@ -124,6 +124,9 @@ pub(crate) fn settled(
 			"{} Only the person can reopen it.",
 			ended(format!("{id} is already {}", outcome(standing)))
 		))),
+		SettleOutcome::Reworded => {
+			Err(Refusal(format!("{id} was reworded since it was read.")))
+		}
 		SettleOutcome::Unfamiliar => unfamiliar(id),
 		SettleOutcome::Missing => no_decision(id),
 	}

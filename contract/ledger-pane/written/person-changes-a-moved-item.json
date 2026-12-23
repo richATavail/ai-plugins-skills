@@ -1,0 +1,162 @@
+{
+  "why": "An item the person moved is still its own chat's: that one is told what they do to it, and not the chat whose ledger session it is in now.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "mcp:S-0002"
+      }
+    ],
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "S-0002",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [],
+        "session_id": "mcp:S-0001"
+      },
+      {
+        "tracker": "jira",
+        "id": "PROJ-1",
+        "ledger_session": "S-0002",
+        "kind": "ticket",
+        "title": "Fix the pager",
+        "status": "",
+        "session_id": "mcp:S-0001"
+      }
+    ],
+    "events": []
+  },
+  "steps": [
+    {
+      "do": "settle",
+      "person": true,
+      "id": "D-0001",
+      "status": "dropped",
+      "resolution": "Not now",
+      "gives": {
+        "kind": "settled"
+      }
+    },
+    {
+      "do": "reopen",
+      "person": true,
+      "id": "D-0001",
+      "gives": {
+        "kind": "reopened"
+      }
+    },
+    {
+      "do": "mark",
+      "person": true,
+      "tracker": "jira",
+      "id": "PROJ-1",
+      "is_open": false,
+      "gives": {
+        "kind": "updated"
+      }
+    },
+    {
+      "do": "untrack",
+      "person": true,
+      "tracker": "jira",
+      "id": "PROJ-1",
+      "gives": {
+        "kind": "untracked"
+      }
+    },
+    {
+      "do": "take",
+      "by": "S-0002",
+      "gives": []
+    },
+    {
+      "do": "take",
+      "gives": [
+        {
+          "id": "D-0001",
+          "action": "dropped",
+          "detail": "Not now"
+        },
+        {
+          "id": "D-0001",
+          "action": "reopened",
+          "detail": null
+        },
+        {
+          "id": "PROJ-1",
+          "action": "resolved",
+          "detail": null
+        },
+        {
+          "id": "PROJ-1",
+          "action": "untracked",
+          "detail": null
+        }
+      ]
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "S-0002",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [],
+        "session_id": "mcp:S-0001",
+        "resolution": null,
+        "is_settled": false
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "dropped",
+        "detail": "Not now",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "reopened",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      },
+      {
+        "tracker": "jira",
+        "item_id": "PROJ-1",
+        "title": "Fix the pager",
+        "actor": "person",
+        "action": "resolved",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      },
+      {
+        "tracker": "jira",
+        "item_id": "PROJ-1",
+        "title": "Fix the pager",
+        "actor": "person",
+        "action": "untracked",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      }
+    ]
+  }
+}

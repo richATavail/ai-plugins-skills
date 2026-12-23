@@ -154,6 +154,8 @@ pub enum LedgerError {
 	Newer(i64),
 	/// The folder it is to be in cannot be made.
 	Folder(io::Error),
+	/// It cannot be looked at, as where its folder may not be entered.
+	Unreachable(io::Error),
 	/// It holds something else's tables, which must not be mixed with.
 	Foreign,
 	/// It cannot be opened, read or written.
@@ -183,6 +185,9 @@ impl fmt::Display for LedgerError {
 			),
 			Self::Folder(error) => {
 				write!(f, "The ledger's folder could not be made: {error}.")
+			}
+			Self::Unreachable(error) => {
+				write!(f, "The ledger could not be looked at: {error}.")
 			}
 			Self::Foreign => f.write_str(
 				"The file given as the ledger holds tables and is no ledger this \
@@ -232,6 +237,9 @@ pub enum SettleOutcome {
 	Settled,
 	/// It was settled before, thus.
 	Already(Settlement),
+	/// It was reworded since the person read it, and is no longer the
+	/// question they settled. Never so for an agent, which reworded it.
+	Reworded,
 	/// It is open in some way that this version does not know.
 	Unfamiliar,
 	/// The project has no such decision.
@@ -451,6 +459,20 @@ fn session_of(
 		.optional()
 }
 
+/// When a decision was last reworded.
+fn edited_at(
+	connection: &Connection,
+	project: &str,
+	id: &str,
+) -> rusqlite::Result<Option<String>> {
+	connection.query_row(
+		"SELECT MAX(at) FROM events WHERE project = ?1 AND tracker = ''
+		   AND item_id = ?2 AND action = 'edited'",
+		[project, id],
+		|row| row.get(0),
+	)
+}
+
 /// The ledger's word for who acts.
 const fn actor(by: By<'_>) -> &'static str {
 	match by {
@@ -654,8 +676,12 @@ impl Ledger {
 	/// # Errors
 	/// See [`LedgerError`].
 	pub fn open_existing(path: &Path) -> Result<Option<Self>> {
-		if !path.is_file() {
-			return Ok(None);
+		match fs::metadata(path) {
+			Ok(_) => {}
+			Err(error) if error.kind() == io::ErrorKind::NotFound => {
+				return Ok(None);
+			}
+			Err(error) => return Err(LedgerError::Unreachable(error)),
 		}
 		let connection = Connection::open_with_flags(
 			path,
@@ -858,6 +884,33 @@ impl Ledger {
 		settled: &Settlement,
 		by: By<'_>,
 	) -> Result<SettleOutcome> {
+		self.settle(project, id, settled, by, None)
+	}
+
+	/// Settles an open decision for the person, as they read it: `seen` is
+	/// when it had last been reworded then.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn settle_as_read(
+		&mut self,
+		project: &str,
+		id: &str,
+		settled: &Settlement,
+		seen: Option<&str>,
+	) -> Result<SettleOutcome> {
+		self.settle(project, id, settled, By::Person, Some(seen))
+	}
+
+	/// See [`Ledger::settle_decision`] and [`Ledger::settle_as_read`].
+	fn settle(
+		&mut self,
+		project: &str,
+		id: &str,
+		settled: &Settlement,
+		by: By<'_>,
+		seen: Option<Option<&str>>,
+	) -> Result<SettleOutcome> {
 		let at = now();
 		let words = settled.words.as_deref().map(storable);
 		let transaction = self.write()?;
@@ -880,6 +933,11 @@ impl Ledger {
 			} else {
 				SettleOutcome::Already(standing)
 			});
+		}
+		if let Some(seen) = seen
+			&& edited_at(&transaction, project, id)?.as_deref() > seen
+		{
+			return Ok(SettleOutcome::Reworded);
 		}
 		let named = named_params! {
 			":project": project,
@@ -1024,6 +1082,9 @@ impl Ledger {
 			_ if status.is_some() || change.is_open.is_some() => "refreshed",
 			_ => "edited",
 		};
+		// Marked as it stands already, a ticket is nothing to tell of.
+		let is_told =
+			by != By::Person || matches!(action, "resolved" | "reopened");
 		let is_dated = status.is_some()
 			|| (change.is_open.is_some() && old_status.is_empty());
 		transaction.execute(
@@ -1032,7 +1093,7 @@ impl Ledger {
 				   session_id, at, actor, action, detail)
 				 SELECT project, tracker, id, :title,
 				   COALESCE(:raiser, session_id), :at, :actor, :action, :status
-				 FROM items WHERE {NAMED}"
+				 FROM items WHERE {NAMED} AND :is_told"
 			),
 			named_params! {
 				":project": project,
@@ -1041,6 +1102,7 @@ impl Ledger {
 				":title": title,
 				":actor": actor(by),
 				":raiser": agent(by),
+				":is_told": is_told,
 				":at": at,
 				":action": action,
 				":status": status,
@@ -1093,23 +1155,20 @@ impl Ledger {
 			Said::Reply(_) => "replied",
 		};
 		let transaction = self.write()?;
-		let found: Option<(String, Option<String>)> = transaction
+		let raiser: Option<String> = transaction
 			.query_row(
 				&format!(
-					"SELECT session_id, (SELECT MAX(e.at) FROM events AS e
-					   WHERE e.project = items.project AND e.tracker = ''
-					     AND e.item_id = items.id AND e.action = 'edited')
-					 FROM items
+					"SELECT session_id FROM items
 					 WHERE {NAMED} AND kind = 'decision' AND status = 'open'"
 				),
 				named_params! {":project": project, ":tracker": "", ":id": id},
-				|row| Ok((row.get(0)?, row.get(1)?)),
+				|row| row.get(0),
 			)
 			.optional()?;
-		let Some((raiser, edited_at)) = found else {
+		let Some(raiser) = raiser else {
 			return Ok(AnswerOutcome::NotOpen);
 		};
-		if edited_at.as_deref() > seen {
+		if edited_at(&transaction, project, id)?.as_deref() > seen {
 			return Ok(AnswerOutcome::Reworded);
 		}
 		let raiser = Raiser::claude(&raiser);
@@ -1162,7 +1221,7 @@ impl Ledger {
 	}
 
 	/// Marks a ticket done or open for the person, and returns whether the
-	/// project has it. A bead is left alone, since `bd` speaks for it.
+	/// project has it and may: a bead is left alone, since `bd` speaks for it.
 	///
 	/// # Errors
 	/// When the file cannot be written.

@@ -143,8 +143,7 @@ async function act(run: Runner, step: Case['steps'][number], session: string, ra
       return { kind: (await updateTicket(run, ticket, { isOpen: step.is_open === true }, actor, raiser, LATER)) ? 'updated' : 'missing' }
     case 'untrack': {
       const item = (await load(run)).items.find(one => one.id === id && one.tracker === ticket.tracker)
-      await untrack(run, ticket, item?.title ?? '', raiser, LATER)
-      return { kind: 'untracked' }
+      return { kind: (await untrack(run, ticket, item?.title ?? '', raiser, LATER)) ? 'untracked' : 'missing' }
     }
     case 'answers':
       return (await load(run)).items.flatMap(item => {
@@ -187,6 +186,7 @@ for (const name of names('written/')) {
       ...row,
       is_settled: row.settled_at !== null,
       is_reported: row.reported_at !== null,
+      is_reported_anew: row.reported_at !== null && row.reported_at !== NOW,
       is_checked: row.checked_at !== null,
     }))
     assert.deepEqual(matching(heldItems, items), items)

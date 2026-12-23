@@ -187,3 +187,22 @@ fn opening_what_is_no_ledger_changes_nothing() {
 	let refused = Ledger::open_existing(&held.path);
 	assert!(matches!(refused, Err(LedgerError::Foreign)));
 }
+
+/// One that may not be looked at is not one that is missing.
+#[cfg(unix)]
+#[test]
+fn a_ledger_that_cannot_be_looked_at_is_not_taken_for_none() {
+	use std::os::unix::fs::PermissionsExt;
+
+	let held = Held::new();
+	drop(held.ledger());
+	let folder = held.path.parent().expect("it has a folder");
+	let allow = |mode| {
+		fs::set_permissions(folder, fs::Permissions::from_mode(mode))
+			.expect("they can be set");
+	};
+	allow(0o000);
+	let found = Ledger::open_existing(&held.path);
+	allow(0o700);
+	assert!(matches!(found, Err(LedgerError::Unreachable(_))));
+}

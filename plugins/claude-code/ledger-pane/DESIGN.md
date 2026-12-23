@@ -575,6 +575,11 @@ promotes, untracks, marks or moves it) is told to that agent instead, which
 reads it with its next call. What they do to a topic or a ledger session is
 told to Claude, whoever's items are in it.
 
+What the person does in another program, as the `ledger-pane` view, to an item a
+Claude chat raised is told to that chat, by its ID. Unlike an answer (§5.6), it is
+not passed on when Claude Code carries that chat on under a new ID: the ledger shows
+it, and Claude finds it with `query_ledger`.
+
 ### 5.6 Answering a decision from the pane
 
 Choosing an option in the pane is the person answering the question,

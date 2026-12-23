@@ -210,6 +210,7 @@ fn act(
 				SettleOutcome::Settled => json!({"kind": "settled"}),
 				SettleOutcome::Missing => json!({"kind": "missing"}),
 				SettleOutcome::Unfamiliar => json!({"kind": "unfamiliar"}),
+				SettleOutcome::Reworded => json!({"kind": "reworded"}),
 				SettleOutcome::Already(standing) => json!({
 					"kind": "already",
 					"status": standing.outcome.as_str(),
@@ -392,6 +393,8 @@ fn hold(name: &str, case: &Value) {
 		&raw,
 		"SELECT *, settled_at IS NOT NULL AS is_settled,
 		   reported_at IS NOT NULL AS is_reported,
+		   COALESCE(reported_at <> '2026-10-22T12:00:00.000Z', 0)
+		     AS is_reported_anew,
 		   checked_at IS NOT NULL AS is_checked
 		 FROM items ORDER BY tracker, id",
 	);

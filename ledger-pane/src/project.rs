@@ -93,6 +93,13 @@ fn windows_path(path: &str) -> String {
 		|share| format!(r"\\{share}"),
 	);
 	let mut plain = plain.replace('\\', "/");
+	// A drive's top ends in a slash and nothing else does, however it is given.
+	while plain.len() > 1 && plain.ends_with('/') {
+		plain.pop();
+	}
+	if plain.len() == 2 && plain.ends_with(':') {
+		plain.push('/');
+	}
 	// The same drive is given in either case, and a project has one name.
 	if plain.as_bytes().get(1) == Some(&b':')
 		&& let Some(drive) = plain.get_mut(..1)
@@ -262,8 +269,8 @@ mod tests {
 		assert_eq!(project.root, text(&main));
 	}
 
-	/// Every spelling of a folder's path must come to the one that git and
-	/// the plugin give it, or one project would be shown as several.
+	/// Every spelling of a folder's path must come to the one that git
+	/// gives it, or one project would be shown as several.
 	#[test]
 	fn a_windows_path_is_written_as_git_prints_it() {
 		for (path, expected) in [
@@ -273,6 +280,8 @@ mod tests {
 			(r"\\?\C:\", "C:/"),
 			(r"\\?\UNC\server\share\app", "//server/share/app"),
 			(r"\\server\share", "//server/share"),
+			(r"\\?\UNC\server\share\", "//server/share"),
+			("C:", "C:/"),
 			(r"C:\wörk\é", "C:/wörk/é"),
 			("é", "é"),
 		] {

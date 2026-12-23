@@ -13,7 +13,7 @@ and the steps are done one after another on a new database.
 | Part | Holds |
 |---|---|
 | `why` | The rule, in a sentence |
-| `start` | What is there first: `sessions` with who raises items in each, then `items` and `events`. `session_id` is who raised an item, or whom an event is told to; `is_settled`, `is_reported` and `is_checked` stand for whether that time is set |
+| `start` | What is there first: `sessions` with who raises items in each, then `items` and `events`. `session_id` is who raised an item, or whom an event is told to; `is_settled`, `is_reported` and `is_checked` stand for whether that time is set, and `is_reported_anew` for whether a report came since the start |
 | `steps` | What is done, and what each `gives` |
 | `end` | Every item, by tracker and ID, and every event, in order |
 
@@ -27,7 +27,7 @@ and the steps are done one after another on a new database.
 | `answer` | Answers an open decision of another agent's with an option or a reply (`kind`); `is_read` says that the person has read its last wording | `saved`, `refused` |
 | `reopen` | Makes a settled decision open again | `reopened`, `missing` |
 | `mark` | Marks a ticket done or open, by `is_open` | `updated`, `missing` |
-| `untrack` | Stops tracking a ticket | `untracked` |
+| `untrack` | Stops tracking a ticket | `untracked`, `missing` |
 | `answers` | Reads the person's answers waiting for the chat | Each decision's ID, and the answer |
 | `take` | Takes the person's changes the chat has not been told | Each one, oldest first |
 

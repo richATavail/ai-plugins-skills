@@ -44,6 +44,15 @@
       }
     },
     {
+      "do": "untrack",
+      "person": true,
+      "tracker": "jira",
+      "id": "7",
+      "gives": {
+        "kind": "missing"
+      }
+    },
+    {
       "do": "take",
       "gives": [
         {
