@@ -282,6 +282,8 @@ pub(crate) struct State {
 	surprised: Option<Instant>,
 	/// Whether a click on an option was just refused, as they had just moved.
 	pub(crate) is_refused: bool,
+	/// What the last drawing showed the details of.
+	drawn: Option<Key>,
 	/// What the tracker said of the selected ticket.
 	pub(crate) told: Option<Rc<Told>>,
 	/// Whether the details are beside the list, where the person said so with a
@@ -438,6 +440,7 @@ impl State {
 			surprised: None,
 			is_refused: false,
 			told: None,
+			drawn: None,
 			is_side: None,
 			is_folded: true,
 			seen: Seen::default(),
@@ -573,6 +576,9 @@ impl State {
 	/// Takes note of what a drawing showed.
 	pub(crate) fn saw(&mut self, seen: Seen) {
 		self.seen = seen;
+		self.drawn = (seen.is_side || self.is_open)
+			.then(|| self.selected_key())
+			.flatten();
 		self.scroll = self.scroll.min(seen.further);
 	}
 
@@ -765,6 +771,11 @@ impl State {
 		// What is not on the screen is not answered unread.
 		if !self.seen.is_side && !self.is_open {
 			self.is_open = true;
+			return None;
+		}
+		// Nor is what will be there with the next drawing: keys may come
+		// faster than a slow terminal draws.
+		if self.drawn != self.selected_key() {
 			return None;
 		}
 		let reply = reply_number(options);
@@ -1236,6 +1247,7 @@ mod tests {
 			})
 			.unwrap_or_else(|| panic!("no row {name}"));
 		state.close();
+		state.saw(state.seen);
 	}
 
 	/// The name of the selected row.
@@ -1377,7 +1389,28 @@ mod tests {
 		state.saw(Seen::default());
 		assert_eq!(tap(&mut state, '1'), None);
 		assert!(state.is_open);
+		// Keys may come faster than the terminal draws.
+		assert_eq!(tap(&mut state, '1'), None);
+		state.saw(state.seen);
 		assert!(tap(&mut state, '1').is_some());
+	}
+
+	/// The same goes for another layout, and for another decision.
+	#[test]
+	fn options_not_drawn_yet_are_not_answered() {
+		let mut state = view();
+		state.saw(Seen::default());
+		tap(&mut state, 'v');
+		assert!(state.seen.is_side);
+		assert_eq!(tap(&mut state, '1'), None);
+		state.saw(state.seen);
+		assert!(tap(&mut state, '1').is_some());
+		pick(&mut state, "D-1");
+		let first = state.selected;
+		pick(&mut state, "D-3");
+		state.saw(state.seen);
+		state.selected = first;
+		assert_eq!(tap(&mut state, '1'), None);
 	}
 
 	/// A list of options may be longer than there are digits, and a reply

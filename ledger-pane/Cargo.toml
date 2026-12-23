@@ -16,7 +16,7 @@ fastrand = "2"
 jiff = "0.2"
 # Runs a tracker's command away from the view's terminal, and ends it with all
 # it started.
-process-wrap = { version = "11", default-features = false, features = ["std", "process-session", "job-object"] }
+process-wrap = { version = "11", default-features = false, features = ["std", "process-session", "job-object", "creation-flags"] }
 # Draws the view, and gives the crossterm it draws with.
 ratatui = "0.30.2"
 rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io"] }

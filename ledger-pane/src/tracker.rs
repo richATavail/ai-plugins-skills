@@ -7,14 +7,12 @@
 //! filled into it is what the shared cases in `contract/ledger-pane/trackers`
 //! say, which the Claude Code plugin is held to as well.
 
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
 use std::{
 	collections::HashMap,
 	fs,
 	io::{self, Read},
 	path::{Path, PathBuf},
-	process::{Command, Stdio},
+	process::{Command, ExitStatus, Stdio},
 	sync::{
 		Arc, LazyLock, Mutex, PoisonError,
 		atomic::{AtomicBool, Ordering},
@@ -23,11 +21,11 @@ use std::{
 	time::{Duration, Instant},
 };
 
-#[cfg(windows)]
-use process_wrap::std::JobObject;
 #[cfg(unix)]
 use process_wrap::std::ProcessSession;
 use process_wrap::std::{ChildWrapper, CommandWrap};
+#[cfg(windows)]
+use process_wrap::std::{CreationFlags, JobObject};
 use regex::{Captures, Regex};
 use serde_json::{Map, Value};
 use url::Url;
@@ -428,11 +426,27 @@ fn start(command: Command) -> io::Result<Box<dyn ChildWrapper>> {
 
 /// Starts a command away from the console the view is in; see the other.
 #[cfg(windows)]
-fn start(mut command: Command) -> io::Result<Box<dyn ChildWrapper>> {
+fn start(command: Command) -> io::Result<Box<dyn ChildWrapper>> {
 	/// `CREATE_NO_WINDOW`: a console of its own, which is not shown.
 	const OWN_CONSOLE: u32 = 0x0800_0000;
-	command.creation_flags(OWN_CONSOLE);
-	CommandWrap::from(command).wrap(JobObject).spawn()
+	// Given to the command itself, the job would overwrite it.
+	CommandWrap::from(command)
+		.wrap(CreationFlags(OWN_CONSOLE))
+		.wrap(JobObject)
+		.spawn()
+}
+
+/// How the command ended, if it has.
+#[cfg(unix)]
+fn ended(child: &mut dyn ChildWrapper) -> io::Result<Option<ExitStatus>> {
+	child.try_wait()
+}
+
+/// How the command ended, if it has. The job is not asked: it ends only with
+/// everything the command left running, such as a server.
+#[cfg(windows)]
+fn ended(child: &mut dyn ChildWrapper) -> io::Result<Option<ExitStatus>> {
+	child.inner_mut().try_wait()
 }
 
 /// Runs a command and gives what it printed. Once `is_ended` says so the
@@ -470,7 +484,7 @@ fn answer(
 	let printed = child.stdout().take().map(hear).unwrap_or_default();
 	let failed = child.stderr().take().map(hear).unwrap_or_default();
 	let status = loop {
-		match child.try_wait() {
+		match ended(child.as_mut()) {
 			Ok(Some(status)) => break status,
 			Ok(None)
 				if begun.elapsed() < patience

@@ -54,7 +54,7 @@ your editor's own terminal: Zed, VS Code and the JetBrains IDEs each have one.
 | `u`, Backspace | Goes up |
 | `s` | Shows or hides what is done |
 | `i` | Shows a project's topics only, or what is in them too |
-| `v` | Puts the details beside the list, or beneath the row, until you quit |
+| `v` | Puts the details beside the list, or beneath the row, until you quit or change `layout` in `view.toml` |
 | `?` | Lists the keys |
 | `q`, Ctrl-C | Quits |
 
