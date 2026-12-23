@@ -413,7 +413,9 @@ to that session's topic. The tier shown is only text. A crumb takes the
 focus ring like any button and selects no row.
 
 The selected row is the one the keys act on, and it is the row the focus
-ring is on: Tab onto a row selects it, as a click does.
+ring is on: Tab onto a row selects it, as a click does. The row is selected and
+its keys drawn before the ring moves, since Claude Code keeps the ring's place by
+number and the keys are above the rows: moved first, it was left on a key (§13).
 Pressing the selected row acts on it: a tier row drills into that tier;
 an item row expands its detail (§5.3). Were the ring and the selection
 apart, a key pressed with the ring on an unselected row would find no
@@ -1500,6 +1502,14 @@ was written.
   39-row window, every arrow press was a scroll (`by` ±1) before and
   after `m`, while Tab moved the ring row by row; `$.ui.focus` onto the
   ring's own row answered `{}` and moved nothing. §5.1 follows from this.
+- **The ring keeps its place by number.** With 2.1.357, on a Mac and on Windows:
+  Tab onto a decision drew its four keys above, and Enter then pressed `show done`.
+  Moving the ring only once those are drawn keeps it on the row, and Enter opens it.
+  A busy computer may draw later than the plugin waits, so 250 ms after, the ring is
+  put on the row again, unless it has moved since. A field's `autoFocus` takes the
+  ring only while the person has never moved it: after Tab and `r`, what was typed
+  went to Claude's prompt, so the plugin moves the ring onto a field it opens. §5.1
+  follows from this.
 - **Rows wrap.** Tried in the terminal: a `Button` whose plain `label`
   is wider than the pane wraps onto the rows beneath, and so does one
   whose child is a `Text`; the docs say neither. §5.2 follows from this.
@@ -1745,3 +1755,5 @@ with the live-session check of §11 still to run.
   Windows lacks (§8). Folders are written as git writes them, beads are captured
   from PowerShell too, and no placeholder is filled in after a Windows shell
   (§9.1). It needs Claude Code 2.1.357. The database's schema is unchanged.
+  With the keyboard, Enter after Tab acts on the row it is on, and a field that
+  opens takes what is typed (§5.1).

@@ -231,6 +231,11 @@ let shownFiles: string | null = null
 let applying: Promise<unknown> = Promise.resolve()
 // The session's looks for what others wrote, and whether one is under way.
 let looks: Timer | null = null
+// The row the focus ring waits to move onto, and what tells it that the pane
+// is being drawn with that row selected.
+let awaitedRow: { key: RowKey; tell: () => void } | null = null
+// How many times the ring has moved, but for being put where it already was.
+let ringMoves = 0
 let isLooking = false
 // The chat's ID and the ledger's files as answers were last sought; null to
 // seek them whatever these are.
@@ -1321,22 +1326,68 @@ async function select($: EngineInterface, key: RowKey): Promise<void> {
   await closePrompts($)
 }
 
+/** The longest the ring waits for the pane to be drawn: it may not be at all. */
+const DRAWN_WITHIN_MS = 500
+/** From when the pane says what to draw until the terminal has drawn it, as a rule. */
+const DRAWING_MS = 60
+/** After that, even on a busy computer. */
+const SURELY_DRAWN_MS = 250
+
 /**
- * The focus ring moved onto an element of the pane: a row it lands on is
- * selected, so the keys act on the row the ring is on. Were they apart, a
- * key pressed with the ring on an unselected row would find no button of
+ * The focus ring is about to move onto an element of the pane: a row is
+ * selected first, so the keys act on the row the ring is on. Were they apart,
+ * a key pressed with the ring on an unselected row would find no button of
  * the pane's to press, and the pane would give up the keyboard.
+ *
+ * It returns once the pane is drawn so, whether the row was newly selected. The host keeps the ring's place by
+ * number, and a row's keys are drawn above it: moved any sooner, the ring
+ * would be left on one of them, and Enter would press that.
  */
-async function focusRow($: EngineInterface, element: string | undefined): Promise<void> {
-  if (element === undefined || !element.startsWith('{')) return
+async function focusRow($: EngineInterface, element: string | undefined): Promise<boolean> {
+  if (element === undefined || !element.startsWith('{')) return false
   let key: RowKey
   try {
     key = JSON.parse(element) as RowKey
   } catch {
-    return
+    return false
   }
-  if (!['project', 'topic', 'session', 'item'].includes(key.row)) return
-  if (!isSameRow(await read($, selectedAtom), key)) await select($, key)
+  if (!['project', 'topic', 'session', 'item'].includes(key.row)) return false
+  if (isSameRow(await read($, selectedAtom), key)) return false
+  const drawn = new Promise<void>(tell => {
+    awaitedRow = { key, tell }
+  })
+  await select($, key)
+  await Promise.race([drawn, $.clock.sleep(DRAWN_WITHIN_MS)])
+  await $.clock.sleep(DRAWING_MS)
+
+  return true
+}
+
+/**
+ * Puts the ring on `element` again, a row it has just moved onto, in case the
+ * pane was drawn late and left it elsewhere. Not once it has moved since: the
+ * person may be elsewhere by then, or typing in a field.
+ */
+function putBack($: EngineInterface, element: string): void {
+  const move = ringMoves
+  $.clock.after(SURELY_DRAWN_MS, async () => {
+    if (move !== ringMoves) return
+    // One that is gone by now, its tier left, is refused.
+    await $.ui.focus({ requestId: PANE, key: element }).catch(() => undefined)
+  })
+}
+
+/**
+ * Has the ring move onto a text field that is about to be drawn. By itself a
+ * field takes it only while the person has never moved it, and what they then
+ * type would go to Claude's prompt.
+ */
+function focusField($: EngineInterface, key: 'resolution' | 'reply' | 'naming'): void {
+  ringMoves += 1
+  // The host waits for the field to be drawn, which is after this press ends.
+  $.clock.after(0, async () => {
+    await $.ui.focus({ requestId: PANE, key }).catch(() => undefined)
+  })
 }
 
 /**
@@ -1633,6 +1684,7 @@ async function draftReply($: EngineInterface, key: ItemKey): Promise<void> {
   if (isRaisedElsewhere(item)) {
     await closePrompts($)
     await update($, replyingAtom, () => ({ ...asRead(item), draft: '', isSaving: false }))
+    focusField($, 'reply')
     return
   }
   const text = answerText(item, answerPlace(item, await read($, sessionsAtom), await read($, topicsAtom)), null)
@@ -1719,6 +1771,7 @@ async function askResolution($: EngineInterface): Promise<void> {
   }
   await closePrompts($)
   await update($, resolvingAtom, () => ({ ...asRead(item), draft: '', isSaving: false }))
+  focusField($, 'resolution')
 }
 
 /**
@@ -1835,6 +1888,7 @@ async function askNewTopic($: EngineInterface): Promise<void> {
   }
   await closePrompts($)
   await update($, namingAtom, () => ({ purpose: 'new-topic', project: path.project }))
+  focusField($, 'naming')
 }
 
 /** e: asks for the selected topic's or ledger session's new name. */
@@ -1852,6 +1906,7 @@ async function askRename($: EngineInterface): Promise<void> {
   }
   await closePrompts($)
   await update($, namingAtom, () => naming)
+  focusField($, 'naming')
 }
 
 /** Whether a topic of the project other than `except` already has `name`, compared without regard to case. */
@@ -2360,8 +2415,10 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: QUERY_TOOL_PATTERN }, async ($, e) => serveQuery($, e as unknown as Readonly<Record<string, unknown>>))
 
   on('ui.focus', { requestId: PANE }, async ($, e, next) => {
+    ringMoves += 1
+    const isNew = await focusRow($, e.element)
     const result = await next(e)
-    if (result.deny === undefined) await focusRow($, e.element)
+    if (isNew && e.element !== undefined && result.deny === undefined) putBack($, e.element)
 
     return result
   })
@@ -2382,6 +2439,10 @@ export const register: Register = (on, options) => {
     const live = await read($, liveTrackersAtom)
     const liveNames = new Set(live.map(tracker => tracker.name))
     const selected = await read($, selectedAtom)
+    if (awaitedRow !== null && isSameRow(selected, awaitedRow.key)) {
+      awaitedRow.tell()
+      awaitedRow = null
+    }
     const isShowingSettled = await read($, settledAtom)
     const isFlat = await read($, flatAtom)
     const isShowingHelp = await read($, helpAtom)

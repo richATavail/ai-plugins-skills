@@ -39,6 +39,8 @@ type PaneSurface = {
   asked?: number
   // Waited on before that is answered, with what held when it was asked.
   answering?: () => Promise<void>
+  // Waited on as the ring moves, with what is drawn then.
+  focusing?: (element?: string) => Promise<void>
 }
 
 /** One command the hooks ran, and where. */
@@ -138,7 +140,15 @@ function world(
   })
   // The ring moves wherever it is asked; a test's pane holds no keyboard
   // for the engine to refuse it by.
-  on('ui.focus', () => ({}))
+  on('ui.focus', async () => {
+    await pane.focusing?.()
+    return {}
+  })
+  // As the plugin itself asks for it, when it names the plugin too.
+  on('ui.focus', { plugin: '*' }, async (_$, e) => {
+    await pane.focusing?.(e.element)
+    return { value: {} } as never
+  })
   on('env.get', (_$, e) => ({ value: machine.env?.[e.name] ?? (e.name === 'HOME' ? '/home/pat' : undefined) }))
   on('command.register', () => ({ value: { command: 'ledger' } }))
   on('tool.register', () => ({ value: { tool: TOOL } }))
@@ -1509,6 +1519,75 @@ describe('the pane', () => {
       expect((await ui.find({ key: itemRow }))?.text).toMatch(/^▸/)
       await ui.press({ key: 'move' })
       expect(await ui.find(held)).toBeDefined()
+      await ui.unmount()
+    })
+
+    // The host keeps the ring's place by number: moved before the row's own
+    // keys are drawn above it, it would end up on one of those.
+    test('drawn before the ring moves onto the row', async ($, on) => {
+      const pane: PaneSurface = { isUp: false, painted: [] }
+      world(on, ledger, undefined, undefined, pane)
+      await start($)
+      const ui = await openPane($)
+      let isDrawn: boolean | null = null
+      pane.focusing = async () => {
+        isDrawn = (await ui.find({ key: 'move' })) !== undefined
+      }
+      await $.ui.focus({ component: 'Pane', requestId: 'ledger', element: itemRow, origin: { kind: 'person' } } as unknown as Parameters<
+        Engine['ui']['focus']
+      >[0])
+      expect(isDrawn).toBe(true)
+      await ui.unmount()
+    })
+
+    // A busy computer draws late, and the ring is then left on a key.
+    test('the ring is put on the row again, unless the person moved on', async ($, on) => {
+      const clock = mock.clock(on)
+      const pane: PaneSurface = { isUp: false, painted: [] }
+      world(on, ledger, undefined, undefined, pane)
+      await start($)
+      const ui = await openPane($)
+      let moves = 0
+      pane.focusing = async () => void (moves += 1)
+      const tab = (element: string) =>
+        $.ui.focus({ component: 'Pane', requestId: 'ledger', element, origin: { kind: 'person' } } as unknown as Parameters<Engine['ui']['focus']>[0])
+      const landed = tab(itemRow)
+      await clock.advance(1_000)
+      await landed
+      await clock.advance(1_000)
+      await clock.settle()
+      expect(moves).toBe(2)
+      // Onto another row, and off it before the ring is looked at again.
+      const again = tab(JSON.stringify({ row: 'session', project: ROOT, session: 'S-0002' }))
+      await clock.advance(100)
+      await again
+      await tab('help')
+      await clock.advance(1_000)
+      await clock.settle()
+      expect(moves).toBe(4)
+      await ui.unmount()
+    })
+
+    // What is typed after r would go to Claude's prompt: a field takes the
+    // keyboard by itself only while the ring has never been moved.
+    test('a field that opens gets the ring', async ($, on) => {
+      const clock = mock.clock(on)
+      const pane: PaneSurface = { isUp: false, painted: [] }
+      world(on, ledger, undefined, undefined, pane)
+      await start($)
+      const ui = await openPane($)
+      const onto: (string | undefined)[] = []
+      pane.focusing = async element => void onto.push(element)
+      const press = async (key: string) => {
+        await ui.press({ key })
+        await clock.advance(100)
+        await clock.settle()
+      }
+      await press(itemRow)
+      await press('resolve')
+      await press(JSON.stringify({ row: 'session', project: ROOT, session: 'S-0002' }))
+      await press('rename')
+      expect(onto.filter(one => one === 'resolution' || one === 'naming')).toEqual(['resolution', 'naming'])
       await ui.unmount()
     })
 
