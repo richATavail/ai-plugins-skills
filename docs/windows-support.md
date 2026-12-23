@@ -14,6 +14,7 @@ only, and may turn out otherwise.
 |---|---|
 | Git for Windows puts `git` on the `PATH`, but not its shell or its `ls`, `grep` and `mkdir` | Tried |
 | `HOME` is not set, for a plugin either; `USERPROFILE` is. An SSH session sets it, so a test made over SSH must clear it first | Tried |
+| Rust's `home_dir` reads `USERPROFILE` on Windows and, since 1.85, never `HOME` | Read |
 | Git writes paths as `C:/work/app`, and a shared folder as `//server/share`. Claude Code gives a plugin `C:\work\app`, for the project (`$.session.root()`) and for the plugin's folder (`$.plugin.root`) | Tried |
 | A plugin can start a program in its own folder, by a path with either stroke, with `.exe` or without. The first start took 3.3 s, later ones 60 ms. The program was not signed, but built on that machine | Tried |
 | Text that is not English goes through a program's input and output whole | Tried |
@@ -23,7 +24,9 @@ only, and may turn out otherwise.
 | The terminal reports a key's release as well as its press, and a paste as single keys | Tried |
 | `claude --plugin-dir <folder>` loads a plugin for one session, with no change to settings. The plugins that are installed run too, so a session made for a trial can write to their data | Tried |
 | A plugin can read, write and look at files itself (`$.fs`), and a write makes the folders it needs | Tried |
-| `$.fs` also lists, copies, renames and removes. A rename replaces a file already there, where `mv -n` would not, and it sets no permissions | Read |
+| `$.fs` also lists, copies, renames and removes. A rename replaces a file already there, where `mv -n` would not, and it sets no permissions. A folder is made only by writing a file into it. A network location is refused by `exists` | Read |
+| `$.fs.remove`, `$.fs.rename` and `$.session.machine()` are missing from the types an older Claude Code wrote. `engines["claude-code"]` in `plugin.json` keeps a plugin off on a version outside its range | Read |
+| GitHub's own runners for a public repository include Windows on x64 and on ARM, free | Read |
 | `$.session.machine()` names the system and the processor: `Windows_NT` and `x86_64`, `Darwin` and `arm64` | Tried |
 | A command started with `CREATE_NO_WINDOW` cannot write to the console of what started it, not even through `CON` | Tried |
 | A job object ends a command with all it started. Waiting for the job, and not for the command, would also wait for a server the command leaves running | Tried |
@@ -62,7 +65,7 @@ deliver for six kinds of computer.
 
 ### Let Claude Code handle files, on every system
 
-`$.fs` takes the place of `mkdir`, `ls` and `rm` on a Mac too, not on Windows only, so
+`$.fs` takes the place of `ls` and `rm` on a Mac too, not on Windows only, so
 that there is one way to write and test. Where a file must not be replaced, `ledger-pane`
 uses its program instead, since `$.fs.rename` replaces. Having the program do it was the first draft,
 and was dropped once `$.fs` was seen to work on Windows: less of our own to deliver.
@@ -83,6 +86,18 @@ means testing two ways for good.
 
 A path is kept as git writes it, `C:/work/app`, whoever gives it. Two spellings made two
 projects of one folder. *For the others:* the same wherever a path is stored or compared.
+
+### The home folder is `USERPROFILE` first
+
+On Windows a plugin asks for `USERPROFILE` and then `HOME`. The other way round, a Unix
+shell that sets `HOME` to a folder of its own would give the plugin other data than the
+person's other programs use. *For the others:* the same wherever they use `HOME`.
+
+### Never fill a value into a Windows shell's command
+
+`cmd` and `powershell` read all that follows them as code, so what an agent or a tracker
+supplied is never put after one. *For the others:* the same wherever a command is made
+from somebody else's text.
 
 ### Keep commands away from the person's terminal
 

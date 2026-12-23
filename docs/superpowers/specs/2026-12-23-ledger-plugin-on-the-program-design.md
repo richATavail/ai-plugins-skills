@@ -25,9 +25,10 @@ the approaches below (D-E9EK, 2026-12-23).
 |---|---|---|
 | `sqlite3` | Not there | The program |
 | `grep` through transcripts, for what a chat was carried on from | Not there | The program |
-| `mkdir`, `ls`, `rm` | Not there | Claude Code's own `$.fs`, on every system |
+| `mkdir` | Not there | The program |
+| `ls`, `rm` | Not there | Claude Code's own `$.fs`, on every system |
 | `mv`, `cmp`, `chmod`, for the copy made before an upgrade | Not there | The program |
-| `HOME` | Not set | `USERPROFILE` |
+| `HOME` | Not set, or set by a Unix shell to a folder of its own | `USERPROFILE` |
 | Project paths that begin with `/` | `C:/work/app` from git, `C:\work\app` from Claude Code | One spelling, git's |
 
 `git` is on the `PATH`, and `bd` where the person has it. What this work teaches for the
@@ -81,18 +82,25 @@ job reads JSON on standard input and writes JSON.
 
 | Job | In place of |
 |---|---|
-| `sql` | `sqlite3 -bail -json`: runs a script on a database, and gives the last rows |
+| `sql` | `sqlite3 -bail -json`: runs a script on a database, making its folder first where there is none, and gives the last rows |
 | `chats` | `grep` through transcripts |
 | `copy` | `mv -n`, `cmp` and `chmod`: makes the copy kept from before an upgrade, readable by the person alone, under the first name free that day, and never over another file |
 
-- **Other files are Claude Code's to handle.** Making the ledger's folder, and listing
-  and deleting old copies, go through `$.fs` on every system, so that there is one way
-  to test. Making a copy does not: `$.fs.rename` replaces what is in its place, which
-  could be the only way back to an older ledger, and it sets no permissions.
+- **Other files are Claude Code's to handle.** Listing and deleting old copies go
+  through `$.fs` on every system, so that there is one way to test. Making the ledger's
+  folder does not, since `$.fs` makes one only by writing a file into it. Nor does
+  making a copy: `$.fs.rename` replaces what is in its place, which could be the only
+  way back to an older ledger, and it sets no permissions.
 - **A project has one name.** Every path is kept as git writes it, by the rule the
   program has already (`written`, `windows_path`), and shared cases hold the plugin to
   the same. Asking the program each time was thought of, and is a start of it for what
   the plugin can do itself.
+- **The home folder is the program's too.** On Windows that is `USERPROFILE` before
+  `HOME`, as Rust has it: a Unix shell there may set `HOME` to another
+  folder, and the pane and the view would then show two ledgers.
+- **A tracker's command is guarded as in the program**, which knows a shell by its
+  Windows path too (`C:\bin\Sh.exe`). Neither knows `cmd` and `powershell` yet, and both
+  read their arguments as code, so an ID or a link is never filled in after one.
 - **The SQL is the plugin's own**, sent as now with every value as JSON.
 - **The first start may be slow**, so what waits for it waits at least 15 s, as for
   `sqlite3` today.
@@ -100,7 +108,11 @@ job reads JSON on standard input and writes JSON.
 **The right build.** The plugin holds one build for each system and processor and
 picks by itself, by what `$.session.machine()` says of the system and the processor. A
 shell script, meant for this before, cannot run on Windows. For a
-computer with no build the pane says so and which there are.
+computer with no build the pane says so and which there are. The builds are in
+`programs/`, not `bin/`, which Claude Code puts on the path of the commands it runs.
+
+**An older Claude Code** may lack `$.fs.remove` or `$.session.machine()`. The plugin's
+manifest names the oldest it was tried with (`engines`), and stays off on one older.
 
 | | ARM | Intel or AMD |
 |---|---|---|
@@ -110,7 +122,13 @@ computer with no build the pane says so and which there are.
 
 **Delivery** is as decided (D-7ARE): a zip on a GitHub release, named with its checksum
 in the marketplace. The builds are made by a GitHub workflow, one machine for each
-system, from the tagged commit. The Linux ones need no library of the system's.
+system, from the tagged commit. The Linux and Windows ones need no
+library of the system's.
+
+**`main` never holds the new plugin without its zip.** Until the marketplace names the
+zip, a new install takes the plugin's folder from `main`, where there are no builds. So
+the release is made from a tag on the branch, and `main` gets the code and the
+marketplace's new entry in one push.
 
 **The Mac's ledger is untouched.** The schema does not change, so version 2.5.0 can be
 installed again at any time.
