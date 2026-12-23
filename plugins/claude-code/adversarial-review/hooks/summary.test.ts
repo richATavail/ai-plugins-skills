@@ -49,6 +49,8 @@ test('a review of existing code outside git reads like any other', () => {
   const run = JSON.stringify({ run_id: id, state: 'complete', target: 'path', paths: ['src'], base_commit: '', scope: 'src' })
   const view = buildRun(run, line('P1-D2-F1', 'high'))
   expect(view.findings[0]?.id).toBe('P1-D2-F1')
+  expect(view.target).toBe('path')
+  expect(buildRun(RUN, '').target).toBe('change')
   expect(runIds([id], 8)).toEqual([id])
   expect(runDirectory('/r', id)).toBe(`/r/.adversarial-review/${id}`)
 })

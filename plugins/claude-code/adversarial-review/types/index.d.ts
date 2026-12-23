@@ -24,10 +24,62 @@ export type RunView = {
   review: string
   mode: string
   variant: string
+  // 'change' for a diff, 'path' for existing code.
+  target: string
   counts: Counts
   findings: FindingView[]
   checks: number
   root: string
+}
+
+/** What the person decided about a path in the new-review tree. */
+export type Mark = 'picked' | 'excluded'
+
+/** Marks by path from the root of the tree; '' is the root itself. */
+export type Marks = Record<string, Mark>
+
+/** A file or folder in the new-review tree. */
+export type Entry = {
+  // From the root of the tree; '' is the root itself.
+  path: string
+  isFolder: boolean
+  // Shown beside the name, such as why the folder is likely left out; '' for none.
+  note: string
+  // Git ignores it, so a pick of a folder above does not bring it in.
+  isIgnored: boolean
+  // Likely build output, or a repository of its own: a pick of a folder above
+  // does not settle whether it is reviewed.
+  isAside: boolean
+  // A link the review does not follow, so it cannot be marked.
+  isFixed: boolean
+}
+
+/** The new-review screens: what kind of review, then the tree. */
+export type Builder = {
+  step: 'closed' | 'choose' | 'tree'
+  marks: Marks
+  open: string[]
+  listing: Record<string, Entry[]>
+  deep: boolean
+  // The root of the tree and the session's directory, both without links.
+  root: string
+  cwd: string
+  isGit: boolean
+  // By folder, what went wrong or was cut when it was last read.
+  trouble: Record<string, string>
+  // What happened last, shown under the keys; '' for nothing.
+  message: string
+}
+
+/** One line of the new-review tree. */
+export type Row = {
+  entry: Entry
+  depth: number
+  isOpen: boolean
+  // The mark set on this path, and the one in force: its own, else the
+  // nearest above, where the review follows that.
+  own: Mark | null
+  effective: Mark | null
 }
 
 export type RunChoice = {
@@ -62,6 +114,9 @@ declare module 'claude-code' {
       deleting: string | null
       choices: RunChoice[]
       excerpt: Excerpt | null
+      builder: Builder
+      // Whether the newest run is still going, whichever run is on screen.
+      busy: boolean
     }
   }
 }
