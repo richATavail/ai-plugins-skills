@@ -15,7 +15,11 @@
     },
     {
       "name": "ledger-pane",
-      "source": "./plugins/claude-code/ledger-pane"
+      "source": {
+        "source": "archive",
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/ledger-pane-3.0.0/ledger-pane.zip",
+        "sha256": "254c82927f3681857cca7a75f7e55ce7a46e10c5d675542e44b5e7620fe0ae83"
+      }
     }
   ]
 }

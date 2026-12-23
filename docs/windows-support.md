@@ -28,6 +28,8 @@ only, and may turn out otherwise.
 | `$.fs` also lists, copies, renames and removes. A rename replaces a file already there, where `mv -n` would not, and it sets no permissions. A folder is made only by writing a file into it. A network location is refused by `exists` | Read |
 | `$.fs.remove`, `$.fs.rename` and `$.session.machine()` are missing from the types an older Claude Code wrote. `engines["claude-code"]` in `plugin.json` keeps a plugin off on a version outside its range, but only from 2.1.323 on; 2.0.15 to 2.1.75 refuse a plugin that has it | Read |
 | GitHub's own runners for a public repository include Windows on x64 and on ARM, free. Both have Rust and Node | Tried |
+| An unsigned program in a plugin's zip runs after a real install from a GitHub release: Claude Code's download leaves no mark on it that Windows would ask about. Tried with Smart App Control off | Tried |
+| A plugin whose marketplace entry changes from a folder to a zip updates as any other | Tried, on a Mac |
 | A Rust program built with `+crt-static` needs only Windows' own libraries | Tried |
 | `PowerShell`'s result reaches a hook as `Bash`'s does: `stdout`, `stderr`, `interrupted` | Tried |
 | Claude Code may draw without taking the whole terminal, and then takes no mouse: a pane has to be usable by its keys alone. It does so on a Mac too | Tried |
@@ -169,7 +171,6 @@ While a rule is in two languages, both run the same cases (`contract/ledger-pane
 
 ## Not known yet
 
-- Whether Windows blocks an unsigned program that was downloaded with a plugin.
 - Anything live on a Windows machine with an ARM processor. The program and the storage
   tests pass on GitHub's.
 - Whether a console window flashes when a plugin runs a program: a trial over SSH shows no

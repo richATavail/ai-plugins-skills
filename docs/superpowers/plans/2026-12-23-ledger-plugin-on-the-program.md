@@ -327,13 +327,13 @@ Every step that others can see is asked for by itself.
 
 ### Task 11: the release
 
-- [ ] On that commit, on the Mac, run `claude plugin validate .`, `claude plugin test .` and
+- [x] On that commit, on the Mac, run `claude plugin validate .`, `claude plugin test .` and
   `tsc`: GitHub runs none of the three, since it has no Claude Code.
-- [ ] Ask, then tag the branch's commit and push the tag. Expect a draft release.
-- [ ] Ask, then publish it.
-- [ ] On the branch, change the marketplace's entry to
+- [x] Ask, then tag the branch's commit and push the tag. Expect a draft release.
+- [x] Ask, then publish it.
+- [x] On the branch, change the marketplace's entry to
   `{"source": "archive", "url": "<the release's zip>", "sha256": "<its SHA-256>"}`.
-- [ ] Before `main` changes, install from a marketplace folder with that entry, in a home
+- [x] Before `main` changes, install from a marketplace folder with that entry, in a home
   folder of its own on the Mac, and on Windows if the person allows an install there.
   Expect the pane to work, and on Windows no block of the downloaded program. This
   settles both items of the design's "Still to try".

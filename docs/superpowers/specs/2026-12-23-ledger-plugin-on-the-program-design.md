@@ -147,16 +147,12 @@ today: topics, moving, renaming and clearing.
 tickets too. On Windows many such commands are `.cmd` files, which have to be started
 in another way.
 
-## Still to try
+## Tried with the release
 
-1. **That our own zip, from a GitHub release, installs** on a Mac, on Linux and on
-   Windows, with the programs still allowed to run. It takes a release, which waits for
-   the person's approval, and so comes with the first version made this way.
-2. **Whether Windows stops a program that was downloaded.** It is not signed. Claude Code
-   downloads it, not a browser, so the usual warning may not come. Smart App Control, on
-   some new installs of Windows 11, may refuse it; it is off on the machine at hand.
-
-Neither holds up building: `--plugin-dir` runs the plugin from a folder until then.
+On 2026-12-23 the zip of 3.0.0, from its GitHub release, installed on a Mac and on
+Windows 11, and the programs in it were allowed to run, though not signed. An install of
+2.5.1 updated to it. Not tried: Linux, and Windows with Smart App Control on, which may
+refuse a program that is not signed.
 
 ## Checking it
 
