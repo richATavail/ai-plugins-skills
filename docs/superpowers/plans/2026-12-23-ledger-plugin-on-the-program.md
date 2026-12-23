@@ -339,7 +339,7 @@ Every step that others can see is asked for by itself.
   settles both items of the design's "Still to try".
 - [ ] Ask, then bring `main` to the branch in one push, and update the person's own plugin.
 - [ ] If the zip is wrong after that: put the marketplace's old entry and the plugin's folder
-  as at 2.5.0 back on `main`. The ledger needs nothing.
+  as at 2.5.1 (`5aa5381`) back on `main`. The ledger needs nothing.
 
 ## Not in this plan
 

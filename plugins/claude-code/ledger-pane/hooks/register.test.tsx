@@ -1591,6 +1591,55 @@ describe('the pane', () => {
       await ui.unmount()
     })
 
+    // Keys typed into a field act on the pane when the ring is not in it, and d
+    // drops a decision without asking.
+    test('a row the ring was on its way to does not take it from a field', async ($, on) => {
+      const clock = mock.clock(on)
+      const pane: PaneSurface = { isUp: false, painted: [] }
+      world(on, ledger, undefined, undefined, pane)
+      await start($)
+      const ui = await openPane($)
+      await ui.press({ key: itemRow })
+      const onto: (string | undefined)[] = []
+      pane.focusing = async element => void onto.push(element)
+      const late = $.ui.focus({
+        component: 'Pane',
+        requestId: 'ledger',
+        element: JSON.stringify({ row: 'session', project: ROOT, session: 'S-0002' }),
+        origin: { kind: 'person' },
+      } as unknown as Parameters<Engine['ui']['focus']>[0])
+      await clock.advance(10)
+      await ui.press({ key: 'rename' })
+      await clock.advance(1_000)
+      await late
+      await clock.advance(1_000)
+      await clock.settle()
+      expect(onto).toEqual(['naming'])
+      await ui.unmount()
+    })
+
+    // With no topic there is no digit to press: a name is all there is to give.
+    for (const [name, held, expected] of [
+      ['the field for a first topic gets the ring', (sql: string) => (sql.includes('FROM topics\nORDER BY') ? '' : ledger(sql)), ['pick-new']],
+      ['the field for a new topic beside others does not', ledger, []],
+    ] as const) {
+      test(name, async ($, on) => {
+        const clock = mock.clock(on)
+        const pane: PaneSurface = { isUp: false, painted: [] }
+        world(on, held, undefined, undefined, pane)
+        await start($)
+        const ui = await openPane($)
+        await ui.press({ key: JSON.stringify({ row: 'session', project: ROOT, session: 'S-0002' }) })
+        const onto: (string | undefined)[] = []
+        pane.focusing = async element => void onto.push(element)
+        await ui.press({ key: 'add to topic' })
+        await clock.advance(100)
+        await clock.settle()
+        expect(onto).toEqual([...expected])
+        await ui.unmount()
+      })
+    }
+
     // x lets the item go; with nothing held, m on a topic merges as before.
     test('cancelled, and merge when nothing is held', async ($, on) => {
       const calls = world(on, ledger)

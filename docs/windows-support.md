@@ -26,7 +26,7 @@ only, and may turn out otherwise.
 | `claude --plugin-dir <folder>` loads a plugin for one session, with no change to settings. The plugins that are installed run too, so a session made for a trial can write to their data | Tried |
 | A plugin can read, write and look at files itself (`$.fs`), and a write makes the folders it needs | Tried |
 | `$.fs` also lists, copies, renames and removes. A rename replaces a file already there, where `mv -n` would not, and it sets no permissions. A folder is made only by writing a file into it. A network location is refused by `exists` | Read |
-| `$.fs.remove`, `$.fs.rename` and `$.session.machine()` are missing from the types an older Claude Code wrote. `engines["claude-code"]` in `plugin.json` keeps a plugin off on a version outside its range | Read |
+| `$.fs.remove`, `$.fs.rename` and `$.session.machine()` are missing from the types an older Claude Code wrote. `engines["claude-code"]` in `plugin.json` keeps a plugin off on a version outside its range, but only from 2.1.323 on; 2.0.15 to 2.1.75 refuse a plugin that has it | Read |
 | GitHub's own runners for a public repository include Windows on x64 and on ARM, free. Both have Rust and Node | Tried |
 | A Rust program built with `+crt-static` needs only Windows' own libraries | Tried |
 | `PowerShell`'s result reaches a hook as `Bash`'s does: `stdout`, `stderr`, `interrupted` | Tried |

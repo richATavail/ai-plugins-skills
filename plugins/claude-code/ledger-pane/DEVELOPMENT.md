@@ -26,7 +26,7 @@ to be built and copied again. **It uses your own ledger.**
 3. Tag the commit `ledger-pane-<version>` and push the tag. That makes a draft of a
    release with the zip. Look it over and publish it.
 4. Name the zip and its SHA-256 in `.claude-plugin/marketplace.json`, install from
-   that, and only then push `main`. Without the zip's address, `main` gives people
+   that, and only then push `main`, the plugin and the new address in one push. Without the zip's address, `main` gives people
    the plugin without its program.
 
 ## After every change

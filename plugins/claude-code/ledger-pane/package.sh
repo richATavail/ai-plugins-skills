@@ -4,11 +4,11 @@
 #   package.sh <builds> <licenses> <out.zip>
 #
 # <builds> holds a folder for each build, named as in hooks/program.ts, with
-# the program in it, and <licenses> is what ledger-pane/licenses.py printed.
+# the program in it, and <licenses> is the folder ledger-pane/licenses.py filled.
 # Prints the zip's SHA-256, which the marketplace names.
 set -euo pipefail
 builds="$(cd "$1" && pwd)"
-licenses="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+licenses="$(cd "$2" && pwd)"
 out="$(cd "$(dirname "$3")" && pwd)/$(basename "$3")"
 cd "$(dirname "$0")"
 
@@ -20,10 +20,11 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/plugin" "$work/unpacked"
 
-test -s "$licenses"
+test -s "$licenses/LIBRARIES.txt"
+test -s "$licenses/RUST.html"
 cp ../../../LICENSE-MIT ../../../LICENSE-APACHE "$work/plugin/"
-mkdir "$work/plugin/programs"
-cp "$licenses" "$work/plugin/programs/LICENSES.txt"
+mkdir -p "$work/plugin/programs/licenses"
+cp "$licenses/LIBRARIES.txt" "$licenses/RUST.html" "$work/plugin/programs/licenses/"
 
 # What git tracks, but for what only a developer runs.
 git ls-files -z -- . ':!integration' ':!hooks/*.test.ts' ':!hooks/*.test.tsx' ':!package.sh' |

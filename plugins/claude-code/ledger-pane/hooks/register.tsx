@@ -1382,7 +1382,7 @@ function putBack($: EngineInterface, element: string): void {
  * field takes it only while the person has never moved it, and what they then
  * type would go to Claude's prompt.
  */
-function focusField($: EngineInterface, key: 'resolution' | 'reply' | 'naming'): void {
+function focusField($: EngineInterface, key: 'resolution' | 'reply' | 'naming' | 'pick-new'): void {
   ringMoves += 1
   // The host waits for the field to be drawn, which is after this press ends.
   $.clock.after(0, async () => {
@@ -1967,6 +1967,9 @@ async function askTopic($: EngineInterface): Promise<void> {
   }
   await closePrompts($)
   await update($, pickingAtom, () => target)
+  // Where there are topics, a digit picks one.
+  const isAnyTopic = (await read($, topicsAtom)).some(topic => topic.project === target.project && topic.archivedAt === null)
+  if (!isAnyTopic) focusField($, 'pick-new')
 }
 
 /** Files a ledger session under a topic picked, or Unsorted for null. */
@@ -2416,7 +2419,10 @@ export const register: Register = (on, options) => {
 
   on('ui.focus', { requestId: PANE }, async ($, e, next) => {
     ringMoves += 1
+    const move = ringMoves
     const isNew = await focusRow($, e.element)
+    // While it waited, a field may have opened and taken the ring.
+    if (move !== ringMoves) return { deny: 'the ring has moved since' }
     const result = await next(e)
     if (isNew && e.element !== undefined && result.deny === undefined) putBack($, e.element)
 
