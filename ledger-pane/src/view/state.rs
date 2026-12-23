@@ -2,7 +2,10 @@
 //! touches the ledger: it is given what the ledger holds, and says what is to
 //! be done with it.
 
-use std::time::{Duration, Instant};
+use std::{
+	cmp::Ordering,
+	time::{Duration, Instant},
+};
 
 use ratatui::crossterm::event::{
 	KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
@@ -27,6 +30,18 @@ pub(crate) enum Place {
 	Topic(String, Option<String>),
 	/// In a ledger session of a project, by its ID.
 	Session(String, String),
+}
+
+impl Place {
+	/// How many tiers down from every project it is.
+	const fn tier(&self) -> usize {
+		match self {
+			Self::All => 0,
+			Self::Project(_) => 1,
+			Self::Topic(..) => 2,
+			Self::Session(..) => 3,
+		}
+	}
 }
 
 impl Place {
@@ -141,7 +156,7 @@ pub(crate) enum Writing {
 
 /// How long after what is selected changed by itself a key does nothing to it:
 /// the person may have pressed it for what was there before.
-const SURPRISE: Duration = Duration::from_millis(700);
+pub(crate) const SURPRISE: Duration = Duration::from_millis(700);
 
 /// How long word of something gone wrong is kept whatever is pressed: keys may
 /// have been waiting while the ledger was busy.
@@ -263,6 +278,8 @@ pub(crate) struct State {
 	missed: Option<Key>,
 	/// When what is selected last changed without the person's doing.
 	surprised: Option<Instant>,
+	/// Whether a click on an option was just refused, as they had just moved.
+	pub(crate) is_refused: bool,
 	/// Whether a project shows its topics only.
 	is_folded: bool,
 	/// What the last drawing showed.
@@ -412,6 +429,7 @@ impl State {
 			trouble: None,
 			missed: None,
 			surprised: None,
+			is_refused: false,
 			is_folded: false,
 			seen: Seen::default(),
 			drafts: Vec::new(),
@@ -707,14 +725,30 @@ impl State {
 			self.is_open = true;
 			return None;
 		}
-		if number == reply_number(options) {
+		let reply = reply_number(options);
+		let at = match number.cmp(&reply) {
+			Ordering::Less => number - 1,
+			Ordering::Equal => options.len(),
+			Ordering::Greater => return None,
+		};
+		self.choose(at)
+	}
+
+	/// Answers the selected decision with its option at this place, or opens a
+	/// field for a reply at the one after the last.
+	fn choose(&mut self, at: usize) -> Option<Act> {
+		let item = self.item()?.clone();
+		let ItemKind::Decision { options, .. } = &item.kind else {
+			return None;
+		};
+		if !item.is_outstanding() {
+			return None;
+		}
+		if at == options.len() {
 			self.write(Writing::Reply);
 			return None;
 		}
-		if number > reply_number(options) {
-			return None;
-		}
-		let said = Said::Option(options.get(number - 1)?.clone());
+		let said = Said::Option(options.get(at)?.clone());
 		let root = self.project()?.to_owned();
 		let seen = read_at(&item);
 		Some(Act::Answer(root, Box::new(item), said, seen))
@@ -959,6 +993,29 @@ impl State {
 			self.selected = row;
 			self.close();
 		}
+	}
+
+	/// Takes a click on a tier's name in the trail, counted from every project
+	/// down, and goes up to that tier. On the one the person is at it does
+	/// nothing.
+	pub(crate) fn click_trail(&mut self, tier: usize) {
+		if self.mode != Mode::List {
+			return;
+		}
+		self.notice = None;
+		while self.place.tier() > tier {
+			self.up();
+		}
+	}
+
+	/// Takes a click on the option at this place of the selected decision, and
+	/// returns what is to be done with the ledger.
+	pub(crate) fn click_option(&mut self, at: usize) -> Option<Act> {
+		if self.mode != Mode::List {
+			return None;
+		}
+		self.notice = None;
+		self.choose(at)
 	}
 
 	/// Takes a turn of the wheel, over the details or the list.
@@ -1601,6 +1658,61 @@ mod tests {
 		tap(&mut state, 'r');
 		state.click(2);
 		assert_eq!(picked(&state), "D-3");
+	}
+
+	/// As `u` does, it selects what the person came from.
+	#[test]
+	fn a_click_on_the_trail_goes_up_to_that_tier() {
+		let mut state = view();
+		let session = Place::Session(ROOT.to_owned(), "S-A".to_owned());
+		state.go(session.clone());
+		state.click_trail(3);
+		assert_eq!(state.place, session);
+		state.click_trail(1);
+		assert_eq!(state.place, Place::Project(ROOT.to_owned()));
+		let topic = Some(Key::Topic(Some("T-1".to_owned())));
+		assert_eq!(state.rows.get(state.selected).map(Row::key), topic);
+		// It never goes down, nor away from what is being typed.
+		state.click_trail(2);
+		assert_eq!(state.place, Place::Project(ROOT.to_owned()));
+		pick(&mut state, "D-1");
+		tap(&mut state, 'r');
+		state.click_trail(0);
+		assert_eq!(state.place, Place::Project(ROOT.to_owned()));
+		press(&mut state, KeyCode::Esc);
+		state.click_trail(0);
+		assert_eq!(state.place, Place::All);
+	}
+
+	/// An option clicked is one chosen, also where it has no digit.
+	#[test]
+	fn a_click_on_an_option_answers_with_it() {
+		let said = |act| match act {
+			Some(Act::Answer(_, item, said, _)) => Some((item.id, said)),
+			_ => None,
+		};
+		let mut many = contents();
+		if let ItemKind::Decision { options, .. } = &mut many.items[1].kind {
+			*options = (1..=10).map(|n| format!("Way {n}")).collect();
+		}
+		let mut state = view();
+		state.take(held(many));
+		state.surprised = None;
+		let tenth = Some(("D-1".to_owned(), Said::Option("Way 10".to_owned())));
+		assert_eq!(said(state.click_option(9)), tenth);
+		assert_eq!(state.click_option(11), None);
+		assert_eq!(state.mode, Mode::List);
+		// The one after the last is for a reply, and the field then open
+		// takes no clicks.
+		assert_eq!(state.click_option(10), None);
+		assert!(state.is_writing());
+		assert_eq!(state.click_option(0), None);
+		press(&mut state, KeyCode::Esc);
+		tap(&mut state, 's');
+		for other in ["D-2", "jira P-1", "S-A"] {
+			pick(&mut state, other);
+			assert_eq!(state.click_option(0), None, "{other}");
+		}
 	}
 
 	/// Ctrl-C ends any program, whatever it is doing.

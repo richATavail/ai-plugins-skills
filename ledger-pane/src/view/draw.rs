@@ -1,6 +1,8 @@
 //! Drawing the view. It only shows what the state holds, and says where on
 //! the screen it put what, for the mouse and the next key to go by.
 
+use std::mem;
+
 use ratatui::{
 	Frame,
 	layout::{Position, Rect},
@@ -32,12 +34,49 @@ const SMALLEST: (u16, u16) = (20, 6);
 pub(crate) struct Places {
 	/// What the state goes by.
 	pub(crate) seen: Seen,
+	/// Where the trail at the top names each tier, from every project down.
+	pub(crate) trail: Vec<Rect>,
 	/// Where the list is.
 	pub(crate) list: Rect,
 	/// The row on each line of the list, by its place among the rows.
 	pub(crate) rows: Vec<Option<usize>>,
 	/// Where the details are, when they are beside the list.
 	pub(crate) detail: Option<Rect>,
+	/// Where a decision's options are, line by line, each with its place among
+	/// them; the one after the last is for a reply.
+	pub(crate) options: Vec<(Rect, usize)>,
+	/// The decision they are of: its ID, its title and all its options.
+	pub(crate) asked: Option<(String, String, Vec<String>)>,
+}
+
+impl Places {
+	/// Notes which decision the options are of, when there are any.
+	fn note_asked(&mut self, item: &Item) {
+		if let ItemKind::Decision { options, .. } = &item.kind
+			&& !self.options.is_empty()
+		{
+			self.asked =
+				Some((item.id.clone(), item.title.clone(), options.clone()));
+		}
+	}
+}
+
+/// The lines that tell all of an item.
+#[derive(Default)]
+struct Details {
+	/// The lines.
+	lines: Vec<Pieces>,
+	/// Which of them the first line of the options is.
+	first: usize,
+	/// The option that each line from there on is of.
+	options: Vec<usize>,
+}
+
+impl Details {
+	/// The option that a line is of.
+	fn option_at(&self, line: usize) -> Option<usize> {
+		self.options.get(line.checked_sub(self.first)?).copied()
+	}
 }
 
 /// A line being put together, of texts each with its marks.
@@ -88,6 +127,18 @@ impl Part<'_, '_> {
 		self.frame.buffer_mut().set_style(at, ground);
 		self.frame
 			.render_widget(Line::from(spans).style(Style::new()), at);
+	}
+
+	/// Where the text of a line is, after an `indent`.
+	fn text_at(&self, y: usize, indent: u16, text: &Pieces) -> Option<Rect> {
+		let row = self.row(y)?;
+		let wide = u16::try_from(pieces_width(text)).unwrap_or(u16::MAX);
+		let at = Rect {
+			x: row.x.saturating_add(indent),
+			width: wide,
+			..row
+		};
+		Some(at.intersection(row))
 	}
 
 	/// Where a line of the part is; `None` past its end.
@@ -257,18 +308,19 @@ fn lines_of(text: &str, mark: Option<Tag>, room: usize) -> Vec<Pieces> {
 		.collect()
 }
 
-/// A decision's options, each at the digit that answers with it.
-fn option_lines(options: &[String], room: usize) -> Vec<Pieces> {
+/// A decision's options, each at the digit that answers with it, and each line
+/// with the place of its option among them.
+fn option_lines(options: &[String], room: usize) -> Vec<(Pieces, usize)> {
 	let mut lines = Vec::new();
 	let more = (String::from("Something else…"), Some(reply_number(options)));
 	let numbered = options.iter().enumerate().map(|(at, option)| {
 		(plain_line(option), Some(at + 1).filter(|n| *n <= NUMBERED))
 	});
-	for (text, number) in numbered.chain([more]) {
+	for (at, (text, number)) in numbered.chain([more]).enumerate() {
 		let digit = number.map_or_else(|| "·".to_owned(), |n| n.to_string());
 		let mut lead = piece(format!(" {digit}  "), Some(Tag::Heading));
 		for text in wrap(&text, room.saturating_sub(4)) {
-			lines.push(vec![lead, piece(text, None)]);
+			lines.push((vec![lead, piece(text, None)], at));
 			lead = piece("    ", None);
 		}
 	}
@@ -276,8 +328,9 @@ fn option_lines(options: &[String], room: usize) -> Vec<Pieces> {
 }
 
 /// Everything the ledger holds of an item, to be read beside the list.
-fn detail_lines(item: &Item, contents: &Contents, room: usize) -> Vec<Pieces> {
+fn detail_lines(item: &Item, contents: &Contents, room: usize) -> Details {
 	let (_, tag) = item_mark(item);
+	let (mut first, mut chosen) = (0, Vec::new());
 	let mut lines =
 		vec![vec![piece(cut(&plain_line(&item.name()), room), Some(tag))]];
 	let standing = match &item.kind {
@@ -312,7 +365,11 @@ fn detail_lines(item: &Item, contents: &Contents, room: usize) -> Vec<Pieces> {
 					lines.push(Vec::new());
 				}
 			} else {
-				lines.extend(option_lines(options, room));
+				first = lines.len();
+				for (line, at) in option_lines(options, room) {
+					lines.push(line);
+					chosen.push(at);
+				}
 				lines.push(Vec::new());
 			}
 			if let Some(answer) = answer {
@@ -361,37 +418,41 @@ fn detail_lines(item: &Item, contents: &Contents, room: usize) -> Vec<Pieces> {
 		name.unwrap_or_default(),
 		day_label(&item.created_at)
 	)));
-	lines
+	Details {
+		lines,
+		first,
+		options: chosen,
+	}
 }
 
 /// Where the person is, from every project down.
-fn path(state: &State) -> String {
-	let mut path = vec!["All".to_owned()];
-	path.extend(state.project().map(|root| plain_line(project_name(root))));
+fn trail(state: &State) -> Vec<String> {
+	let mut trail = vec!["All".to_owned()];
+	trail.extend(state.project().map(|root| plain_line(project_name(root))));
 	let contents = state.contents();
+	let named = |topic: Option<&String>| {
+		let topics = contents.map(|all| &all.topics);
+		let found = topics
+			.and_then(|all| all.iter().find(|one| Some(&one.id) == topic));
+		plain_line(found.map_or("Unsorted", |one| one.name.as_str()))
+	};
 	match &state.place {
 		Place::All | Place::Project(_) => {}
-		Place::Topic(_, topic) => {
-			let named = contents.and_then(|all| {
-				all.topics
-					.iter()
-					.find(|one| Some(&one.id) == topic.as_ref())
-			});
-			let name = named.map_or("Unsorted", |one| one.name.as_str());
-			path.push(plain_line(name));
-		}
+		Place::Topic(_, topic) => trail.push(named(topic.as_ref())),
 		Place::Session(_, id) => {
-			let named = contents
+			let session = contents
 				.and_then(|all| all.sessions.iter().find(|one| one.id == *id));
-			let name = named.map_or("", |one| one.name.as_str());
-			path.push(format!("{id} {}", plain_line(name)));
+			trail.push(named(session.and_then(|one| one.topic.as_ref())));
+			let name = session.map_or("", |one| one.name.as_str());
+			trail.push(format!("{id} {}", plain_line(name)));
 		}
 	}
-	path.join(" › ")
+	trail
 }
 
-/// Draws the line at the top: where the person is, and what waits there.
-fn draw_top(part: &mut Part<'_, '_>, state: &State) {
+/// Draws the line at the top: where the person is, and what waits there. Notes
+/// in `places` where each tier is named.
+fn draw_top(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 	part.clear();
 	let room = usize::from(part.at.width);
 	let count = match (&state.held, state.contents()) {
@@ -404,7 +465,24 @@ fn draw_top(part: &mut Part<'_, '_>, state: &State) {
 	};
 	let count = counted(count);
 	let left = room.saturating_sub(width(&count) + 3);
-	let path = cut(&format!(" Ledger  {}", path(state)), left);
+	let (lead, between) = (" Ledger  ", " › ");
+	let trail = trail(state);
+	let path = cut(&format!("{lead}{}", trail.join(between)), left);
+	let mut from = width(lead);
+	for name in &trail {
+		// What was cut off has no width, but its place among them.
+		let to = (from + width(name)).min(width(&path));
+		if let (Ok(x), Ok(wide)) =
+			(u16::try_from(from), u16::try_from(to.saturating_sub(from)))
+		{
+			places.trail.push(Rect {
+				x: part.at.x + x,
+				width: wide,
+				..part.at
+			});
+		}
+		from += width(name) + width(between);
+	}
 	let gap = " ".repeat((left + 2).saturating_sub(width(&path)));
 	let line = vec![piece(path, None), piece(gap + &count, None)];
 	part.line(0, &line, &[]);
@@ -459,6 +537,13 @@ fn keys(state: &State) -> Vec<&'static str> {
 fn draw_keys(part: &mut Part<'_, '_>, state: &State) {
 	part.clear();
 	let room = usize::from(part.at.width);
+	if state.is_refused {
+		// Said here, and not above, since that would move the options again.
+		let words = cut("Options just moved. Click again.", room - 1);
+		let line = vec![piece(" ", None), piece(words, Some(Tag::Error))];
+		part.line(0, &line, &[]);
+		return;
+	}
 	let mut line = String::new();
 	let keys = keys(state);
 	// The key that lists the others is there whatever is left out for it.
@@ -495,7 +580,10 @@ const HELP: [(&str, &str); 14] = [
 		"leave the details, or a field: what is typed is kept",
 	),
 	("alt-enter, ctrl-j", "in a field, a new line"),
-	("mouse", "click to select, again to open; the wheel scrolls"),
+	(
+		"mouse",
+		"click to select, open, answer or go up; the wheel scrolls",
+	),
 	("q, ctrl-c", "quit"),
 ];
 
@@ -567,6 +655,7 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 		.collect();
 	// Each line with its row, and whether it is one of its details'.
 	let mut lines: Vec<(Pieces, Option<usize>, bool)> = Vec::new();
+	let mut details = Details::default();
 	let mut chosen = 0..0;
 	for (at, row) in state.rows.iter().enumerate() {
 		if at > 0 && matches!(row, Row::Topic { .. }) {
@@ -582,7 +671,7 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 				(row, state.contents(), state.is_open && !places.seen.is_side)
 			{
 				let room = room.saturating_sub(7);
-				let detail = detail_lines(item, contents, room);
+				details = detail_lines(item, contents, room);
 				// The row gives its name already, and its title when that has
 				// no lines of its own.
 				let title = plain(&item.title);
@@ -591,7 +680,12 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 				} else {
 					3 + lines_of(&title, None, room).len()
 				};
-				lines.extend(detail.into_iter().skip(known).map(|mut line| {
+				let own = details.lines.drain(..).skip(known);
+				// Where the options are among the list's lines instead.
+				// Without any, there may be fewer lines before them than known.
+				details.first =
+					lines.len() + details.first.saturating_sub(known);
+				lines.extend(own.map(|mut line| {
 					line.insert(0, piece("   │  ", Some(Tag::Border)));
 					(line, Some(at), true)
 				}));
@@ -625,8 +719,16 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 		}
 		part.line(y, line, marks);
 		part.area = Tag::List;
+		if let Some(option) = details.option_at(top + y) {
+			let text = line[1..].to_vec();
+			let at = part.text_at(y, 6, &text);
+			places.options.extend(at.map(|at| (at, option)));
+		}
 		// A click on the details is not one on their row, which closes them.
 		places.rows[y] = row.filter(|_| !is_detail);
+	}
+	if let Some(item) = state.item() {
+		places.note_asked(item);
 	}
 }
 
@@ -639,14 +741,20 @@ fn draw_detail(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 	};
 	let room = usize::from(part.at.width).saturating_sub(3);
 	let height = usize::from(part.at.height).saturating_sub(1);
-	let lines = detail_lines(item, contents, room);
+	let mut details = detail_lines(item, contents, room);
+	let lines = mem::take(&mut details.lines);
 	places.seen.further = lines.len().saturating_sub(height);
 	let scroll = state.scroll.min(places.seen.further);
 	for (y, mut line) in lines.into_iter().skip(scroll).take(height).enumerate()
 	{
+		if let Some(option) = details.option_at(scroll + y) {
+			let at = part.text_at(y + 1, 2, &line);
+			places.options.extend(at.map(|at| (at, option)));
+		}
 		line.insert(0, piece("  ", None));
 		part.line(y + 1, &line, &[]);
 	}
+	places.note_asked(item);
 }
 
 /// What a field shows: what it is for, its lines, and where in
@@ -826,7 +934,9 @@ pub(crate) fn draw(
 				at,
 			});
 		};
-	part(Tag::Top, row(all.y, 1), &mut |part| draw_top(part, state));
+	part(Tag::Top, row(all.y, 1), &mut |part| {
+		draw_top(part, state, &mut places)
+	});
 	let bottom = all.y + all.height - 1;
 	part(Tag::Keys, row(bottom, 1), &mut |part| {
 		draw_keys(part, state)
@@ -1132,6 +1242,97 @@ mod tests {
 		// The mouse goes by what is on each line.
 		let rows = [Some(0), Some(1), Some(2), Some(3), Some(4), None, Some(5)];
 		assert_eq!(places.rows[..7], rows);
+		assert_eq!(
+			clickable(&screen, &places),
+			[
+				(0, " 1  Stripe".to_owned()),
+				(1, " 2  Adyen".to_owned()),
+				(2, " 3  Both, behind one interface".to_owned()),
+				(3, " 4  Something else…".to_owned()),
+			]
+		);
+	}
+
+	/// A long option is one wherever it is clicked, scrolled or not, and one
+	/// that is settled has none.
+	#[test]
+	fn the_mouse_finds_options_beneath_the_row() {
+		let mut contents = contents();
+		if let ItemKind::Decision { options, .. } = &mut contents.items[0].kind
+		{
+			options[1] = "Adyen, though only after the summer sale".to_owned();
+		}
+		let mut state = view(contents);
+		press(&mut state, KeyCode::Enter);
+		let (screen, places) = show(&mut state, &Looks::default(), (40, 20));
+		let expected = [
+			(0, " 1  Stripe"),
+			(1, " 2  Adyen, though only after the"),
+			(1, "    summer sale"),
+			(2, " 3  Both, behind one interface"),
+			(3, " 4  Something else…"),
+		]
+		.map(|(at, text)| (at, text.to_owned()));
+		assert_eq!(clickable(&screen, &places), expected);
+		// Taller than the terminal, it shows its end when scrolled there.
+		state.scroll = usize::MAX;
+		let (screen, places) = show(&mut state, &Looks::default(), (40, 8));
+		let found = clickable(&screen, &places);
+		assert!(!found.is_empty() && found.len() < expected.len());
+		assert!(expected.ends_with(&found));
+		press(&mut state, KeyCode::Char('s'));
+		let is_settled =
+			|row: &Row| matches!(row, Row::Item(item) if item.id == "D-1ZN4");
+		let settled = state.rows.iter().position(is_settled);
+		state.selected = settled.expect("it is shown");
+		let (_, places) = show(&mut state, &Looks::default(), (112, 20));
+		assert!(places.options.is_empty());
+	}
+
+	/// Each name in the trail is where a click finds that tier, as far as it is
+	/// shown.
+	#[test]
+	fn the_trail_names_every_tier_and_where_it_is() {
+		let mut state = view(contents());
+		state.place = Place::Session(ROOT.to_owned(), "S-4KT2".to_owned());
+		let trail = |state: &mut State, columns| {
+			let (screen, places) =
+				show(state, &Looks::default(), (columns, 14));
+			let read = |at: &Rect| {
+				let cells = at.positions().map(|one| screen[one].symbol());
+				cells.collect::<String>()
+			};
+			places.trail.iter().map(read).collect::<Vec<_>>()
+		};
+		let all = ["All", "harbor-app", "checkout", "S-4KT2 Dec 22"];
+		assert_eq!(trail(&mut state, 112), all);
+		assert_eq!(trail(&mut state, 40), ["All", "harbor-app", "…", ""]);
+		state.place = Place::Session(ROOT.to_owned(), "S-0RPC".to_owned());
+		assert_eq!(trail(&mut state, 112)[2], "Unsorted");
+		state.place = Place::All;
+		assert_eq!(trail(&mut state, 112), ["All"]);
+	}
+
+	/// What has no options is opened all the same, also as the first row.
+	#[test]
+	fn a_ticket_opens_beneath_its_row() {
+		let mut contents = contents();
+		contents.items = vec![ticket("jira", "SHOP-118", "S-0RPC", "Open")];
+		let mut state = view(contents);
+		press(&mut state, KeyCode::Enter);
+		let (screen, places) = show(&mut state, &Looks::default(), (60, 20));
+		assert!(text(&screen).concat().contains("Last heard: Open"));
+		assert_eq!((places.options, places.asked), (vec![], None));
+	}
+
+	/// Each place a click finds an option, with what the screen has there.
+	fn clickable(screen: &Buffer, places: &Places) -> Vec<(usize, String)> {
+		let read = |at: &Rect| {
+			let cells = at.positions().map(|one| screen[one].symbol());
+			cells.collect::<String>()
+		};
+		let options = places.options.iter();
+		options.map(|(at, option)| (*option, read(at))).collect()
 	}
 
 	/// In an editor's side panel there is no room beside the list.

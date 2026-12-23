@@ -47,6 +47,7 @@ your editor's own terminal: Zed, VS Code and the JetBrains IDEs each have one.
 | Arrows, `j` `k`, Page Up and Down, Home, End | Move |
 | Enter | Opens a project, topic or session, or goes into an item's details |
 | `1` to `9` | Answers the decision with that option. The last number, `Something else…`, opens a field for a reply |
+| Click | Selects a row, and opens it when it is selected already. On one of a decision's options, answers with that option, once the options have been still for a moment. On a name in the line at the top, goes up to it |
 | `r` | Resolves the decision, or marks the ticket done |
 | `d` | Drops the decision, or stops tracking the ticket after a `y` |
 | `o` | Opens again what is done |
@@ -57,7 +58,8 @@ your editor's own terminal: Zed, VS Code and the JetBrains IDEs each have one.
 | `q`, Ctrl-C | Quits |
 
 In a field, Enter sends, and Alt-Enter or Ctrl-J begins a new line. Esc puts what you
-typed aside, and it is there again when you come back to that field.
+typed aside, and it is there again when you come back to that field. Clicks do nothing
+while a field is open.
 
 **An answer goes to the agent that asked.** Claude Code needs the plugin, version 2.5.0
 or later: the chat that asked gets the answer at once if it is running, and otherwise

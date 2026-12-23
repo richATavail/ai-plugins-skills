@@ -34,7 +34,7 @@ use ratatui::{
 use super::{
 	draw::{Places, draw},
 	looks::{Looks, Mistake},
-	state::{Act, Done, Held, State},
+	state::{Act, Done, Held, SURPRISE, State},
 };
 use crate::{
 	item::{Contents, Item, Settlement, name},
@@ -50,6 +50,9 @@ const WAIT: Duration = Duration::from_millis(250);
 
 /// How soon the next key of a paste follows the last.
 const PASTE: Duration = Duration::from_millis(15);
+
+/// How soon the second click of a double one follows the first.
+const DOUBLE: Duration = Duration::from_millis(500);
 
 /// How long the view has to end by itself once it is told to.
 const LAST: Duration = Duration::from_secs(1);
@@ -200,9 +203,30 @@ const fn is_seen(event: &Event) -> bool {
 	!matches!(
 		event,
 		Event::Mouse(MouseEvent {
-			kind: MouseEventKind::Moved
-				| MouseEventKind::Drag(_)
-				| MouseEventKind::Up(_),
+			kind: MouseEventKind::Moved | MouseEventKind::Drag(_),
+			..
+		})
+	)
+}
+
+/// Whether the person does something new with this, and does not only let go
+/// of a key or a button.
+fn is_begun(event: &Event) -> bool {
+	match event {
+		Event::Key(key) => key.kind != KeyEventKind::Release,
+		Event::Mouse(mouse) => {
+			is_seen(event) && !matches!(mouse.kind, MouseEventKind::Up(_))
+		}
+		_ => false,
+	}
+}
+
+/// Whether this is a click, or either half of one, which is for what is on the screen.
+const fn is_click(event: &Event) -> bool {
+	matches!(
+		event,
+		Event::Mouse(MouseEvent {
+			kind: MouseEventKind::Down(_) | MouseEventKind::Up(_),
 			..
 		})
 	)
@@ -257,6 +281,13 @@ struct Running {
 	settings_seen: Option<Stamp>,
 	/// Where the last drawing put things.
 	places: Places,
+	/// Since when the options have been where they are.
+	still: Instant,
+	/// When and where the mouse's button was pressed on which option, until it
+	/// is let go.
+	pressed: Option<(Instant, Position, usize)>,
+	/// When which option was last clicked.
+	chosen: Option<(Instant, usize)>,
 }
 
 impl Running {
@@ -320,41 +351,95 @@ impl Running {
 		self.ledger_seen = None;
 		self.look_at_ledger();
 		self.state.done(done);
+		// The ledger may have been waited for, and the second click of a
+		// double one with it.
+		if let Some((when, _)) = &mut self.chosen {
+			*when = Instant::now();
+		}
 		true
 	}
 
-	/// Takes what the mouse did, on what is under it.
-	fn mouse(&mut self, event: MouseEvent) {
+	/// Takes what the mouse did, on what is under it, and returns what is to be
+	/// done with the ledger.
+	fn mouse(&mut self, event: MouseEvent) -> Option<Act> {
 		let at = Position::new(event.column, event.row);
 		let is_detail = self.places.detail.is_some_and(|one| one.contains(at));
 		match event.kind {
 			MouseEventKind::ScrollUp => self.state.wheel(false, is_detail),
 			MouseEventKind::ScrollDown => self.state.wheel(true, is_detail),
-			MouseEventKind::Down(MouseButton::Left)
-				if self.places.list.contains(at) =>
-			{
-				let line = usize::from(at.y - self.places.list.y);
-				if let Some(Some(row)) = self.places.rows.get(line) {
-					self.state.click(*row);
-				}
-			}
+			MouseEventKind::Down(MouseButton::Left) => self.press(at),
+			MouseEventKind::Up(MouseButton::Left) => return self.release(at),
 			_ => {}
 		}
+		None
+	}
+
+	/// The option at this place, by its place among them.
+	fn option_at(&self, at: Position) -> Option<usize> {
+		let mut options = self.places.options.iter();
+		let found = options.find(|(place, _)| place.contains(at));
+		found.map(|(_, option)| *option)
+	}
+
+	/// Takes the mouse's button pressed here. An option is answered with only
+	/// when it is let go there.
+	fn press(&mut self, at: Position) {
+		self.pressed = None;
+		let mut trail = self.places.trail.iter();
+		if let Some(option) = self.option_at(at) {
+			// What moved the option here may be the first click of a double
+			// one, a turn of the wheel or an agent: the person aimed at what
+			// was here before.
+			if self.state.is_writing() {
+			} else if self.still.elapsed() < SURPRISE {
+				self.state.is_refused = true;
+			} else {
+				self.pressed = Some((Instant::now(), at, option));
+			}
+		} else if let Some(tier) = trail.position(|one| one.contains(at)) {
+			self.state.click_trail(tier);
+		} else if self.places.list.contains(at) {
+			let line = usize::from(at.y - self.places.list.y);
+			if let Some(Some(row)) = self.places.rows.get(line) {
+				self.state.click(*row);
+			}
+		}
+	}
+
+	/// Takes the button let go here, and answers with the option it was pressed
+	/// on: not when it was dragged, as over text to select it, nor when the
+	/// options have moved since.
+	fn release(&mut self, at: Position) -> Option<Act> {
+		let (when, from, option) = self.pressed.take()?;
+		if self.still > when
+			|| from.x.abs_diff(at.x) > 1
+			|| self.option_at(at) != Some(option)
+		{
+			return None;
+		}
+		// The second click of a double one is for what the first did.
+		let last = self.chosen.replace((Instant::now(), option));
+		if last.is_some_and(|(when, same)| {
+			same == option && when.elapsed() < DOUBLE
+		}) {
+			return None;
+		}
+		self.state.click_option(option)
 	}
 
 	/// Takes one thing the terminal reports. Returns whether to go on.
 	fn take(&mut self, event: Event) -> bool {
 		let project = self.state.project().map(str::to_owned);
+		if is_begun(&event) {
+			self.state.is_refused = false;
+		}
 		let act = match event {
 			// Windows reports a key's release as well.
 			// Windows reports a key's release as well.
 			Event::Key(key) if key.kind != KeyEventKind::Release => {
 				self.state.key(key)
 			}
-			Event::Mouse(event) => {
-				self.mouse(event);
-				None
-			}
+			Event::Mouse(event) => self.mouse(event),
 			Event::Paste(text) => {
 				self.state.paste(&text);
 				None
@@ -388,6 +473,11 @@ impl Running {
 						draw(frame, &self.state, &self.looks, &self.mistakes);
 				})?;
 				self.state.saw(places.seen);
+				if (&places.options, &places.asked)
+					!= (&self.places.options, &self.places.asked)
+				{
+					self.still = Instant::now();
+				}
 				self.places = places;
 				is_new = false;
 			}
@@ -399,6 +489,11 @@ impl Running {
 			// come faster than a slow terminal draws. But what an act came to is
 			// drawn before the next key can take it away.
 			while let Some(mut event) = waiting.pop_front() {
+				// Places are known only for what is drawn.
+				if is_new && is_click(&event) {
+					waiting.push_front(event);
+					break;
+				}
 				is_new |= is_seen(&event);
 				// On Windows a paste comes as keys, and its first line must not
 				// be sent by itself.
@@ -480,6 +575,9 @@ pub fn run(database: PathBuf, settings_at: PathBuf) -> io::Result<()> {
 		ledger_seen: None,
 		settings_seen: None,
 		places: Places::default(),
+		still: Instant::now(),
+		pressed: None,
+		chosen: None,
 	};
 	running.look_at_ledger();
 	running.look_at_settings();

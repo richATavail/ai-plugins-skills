@@ -118,6 +118,30 @@ impl Shown {
 		self.keys.flush().expect("it reads");
 	}
 
+	/// Writes the person's settings.
+	fn set(&self, settings: &str) {
+		let folder = self.home.path().join(".claude/ledger-pane");
+		fs::create_dir_all(&folder).expect("a folder can be made");
+		fs::write(folder.join("view.toml"), settings).expect("it is written");
+	}
+
+	/// The first place that shows some words, by its line and column.
+	fn place_of(&self, words: &str) -> (u16, u16) {
+		let screen = self.screen.screen();
+		let mut lines = screen.rows(0, screen.size().1).zip(0..);
+		let at = lines.find_map(|(line, row)| {
+			let before = &line[..line.find(words)?];
+			Some((row, u16::try_from(before.chars().count()).ok()?))
+		});
+		at.expect("the words are shown")
+	}
+
+	/// Clicks on a place.
+	fn click(&mut self, (line, column): (u16, u16)) {
+		let at = format!("{};{}", column + 1, line + 1);
+		self.press(&format!("\x1b[<0;{at}M\x1b[<0;{at}m"));
+	}
+
 	/// Waits for the program to end, and returns whether it did well.
 	fn end(&mut self) -> bool {
 		let begun = Instant::now();
@@ -172,7 +196,13 @@ fn an_answer_given_here_reaches_the_ledger() {
 	let held = Held::new();
 	let id = asked(&held, "Which provider?");
 	let mut shown = Shown::new(&held.path);
-	// Started in a folder the ledger does not know, it opens at them all.
+	// Started in a folder the ledger does not know, it opens at them all, and
+	// the trail leads back there.
+	shown.see("1 ?  0 ●");
+	shown.press("\r");
+	shown.see("All › project");
+	shown.click(shown.place_of("All"));
+	shown.until("at them all", |screen| !screen.contents().contains('›'));
 	shown.see("1 ?  0 ●");
 	shown.press("\r");
 	shown.see("Adyen");
@@ -193,6 +223,244 @@ fn an_answer_given_here_reaches_the_ledger() {
 	assert_eq!(answers[0].said, Said::Reply("quick\none".to_owned()));
 	shown.press("q");
 	assert!(shown.end() && shown.is_put_back());
+}
+
+/// The mouse alone is enough to choose an option.
+#[test]
+fn an_option_is_answered_with_by_a_click() {
+	let held = Held::new();
+	asked(&held, "Which provider?");
+	let mut shown = Shown::new(&held.path);
+	shown.see("1 ?  0 ●");
+	shown.press("\r");
+	shown.see("Adyen");
+	thread::sleep(STILL);
+	shown.click(shown.place_of("Adyen"));
+	shown.see("answered: Adyen");
+	thread::sleep(STILL);
+	shown.click(shown.place_of("Something else"));
+	shown.see("Reply to");
+	shown.press("\x1b");
+	shown.see("r resolve");
+	thread::sleep(STILL);
+	shown.click(shown.place_of("Stripe"));
+	shown.see("answered: Stripe");
+	shown.press("q");
+	assert!(shown.end() && shown.is_put_back());
+}
+
+/// A row opened by a double click may move, and put an option where the row
+/// was: the second click must not answer with it.
+#[test]
+fn a_double_click_answers_nothing() {
+	let held = Held::new();
+	let titles = (1..=30).map(|n| format!("Question {n:02}?"));
+	for title in titles {
+		asked(&held, &title);
+	}
+	let mut shown = Shown::new(&held.path);
+	shown.see("30 ?");
+	shown.set("layout = \"stacked\"\n");
+	shown.press("\r");
+	shown.see("Question 22?");
+	shown.until("in one column", |screen| !screen.contents().contains('│'));
+	// Opened, this one is moved up by the two lines its details have no room
+	// for, and its second option is where it was.
+	let place = shown.place_of("Question 22?");
+	for _ in 0..3 {
+		shown.click(place);
+	}
+	shown.see("Something else");
+	assert_eq!(shown.place_of("Adyen").0, place.0);
+	shown.press("?");
+	shown.see("the wheel scrolls");
+	assert_eq!(answers(&held), [""; 0]);
+}
+
+/// What is said of a click that is not taken.
+const REFUSED: &str = "Options just moved. Click again.";
+
+/// Longer than options must have been still, or two clicks of a double one
+/// are apart.
+const STILL: Duration = Duration::from_millis(900);
+
+/// The person aims at what is on the screen, and by the time of the click a
+/// key or the wheel may have put something else there.
+#[test]
+fn a_click_on_options_that_just_moved_answers_nothing() {
+	let held = Held::new();
+	let ways: Vec<String> = (1..=40).map(|n| format!("Way {n:02}")).collect();
+	for title in ["First?", "Second?"] {
+		held.ledger()
+			.open_decision(&project(), None, title, &ways)
+			.expect("it is written");
+	}
+	let mut shown = Shown::new(&held.path);
+	shown.see("2 ?  0 ●");
+	shown.press("\r");
+	shown.see("Way 05");
+	thread::sleep(STILL);
+	let place = shown.place_of("Way 05");
+	// Another decision, with its options in the very same places.
+	shown.press("\x1b[B\x1b[B");
+	shown.click(place);
+	shown.see(REFUSED);
+	thread::sleep(STILL);
+	let (line, column) = place;
+	let wheel = format!("\x1b[<65;{};{}M", column + 1, line + 1);
+	shown.press(&wheel.repeat(3));
+	shown.click(place);
+	shown.see(REFUSED);
+	shown.see("Way 08");
+	assert_eq!(answers(&held), [""; 0]);
+}
+
+/// An agent asks something else just as the person clicks, and the options are
+/// not where they were.
+#[test]
+fn a_click_on_options_an_agent_moved_answers_nothing() {
+	let held = Held::new();
+	asked(&held, "Which provider?");
+	let mut shown = Shown::new(&held.path);
+	shown.set("layout = \"stacked\"\n");
+	shown.see("1 ?  0 ●");
+	shown.press("\r");
+	shown.see("Which provider?");
+	shown.until("in one column", |screen| !screen.contents().contains('│'));
+	shown.press("\r");
+	shown.see("Adyen");
+	thread::sleep(STILL);
+	asked(&held, "Which bank?");
+	shown.see("Which bank?");
+	let place = shown.place_of("Adyen");
+	shown.click(place);
+	shown.see(REFUSED);
+	// The second click of a double one is told the same.
+	shown.click(place);
+	thread::sleep(Duration::from_millis(100));
+	shown.take();
+	shown.see(REFUSED);
+	assert_eq!(answers(&held), [""; 0]);
+	// The refusal leaves them where they are, for the click it asks for.
+	assert_eq!(shown.place_of("Adyen"), place);
+	thread::sleep(STILL);
+	shown.click(place);
+	shown.see("answered: Adyen");
+	assert_eq!(answers(&held), ["Adyen"]);
+}
+
+/// The answer itself moves the options, and the ledger may be busy for longer
+/// than the two clicks of a double one are apart.
+#[test]
+fn a_double_click_on_an_option_answers_once() {
+	let held = Held::new();
+	// With the answer beside it, the title takes a line more.
+	let title = "Which of the providers of payments should be the first that \
+	             the harbor's new shop is connected to?";
+	asked(&held, title);
+	let mut shown = Shown::new(&held.path);
+	shown.set("layout = \"stacked\"\n");
+	shown.see("1 ?  0 ●");
+	shown.press("\r");
+	shown.see("Which of the");
+	shown.until("in one column", |screen| !screen.contents().contains('│'));
+	shown.press("\r");
+	shown.see("Adyen");
+	thread::sleep(STILL);
+	let place = shown.place_of("Adyen");
+	let first = shown.place_of("Stripe");
+	let busy = held.raw();
+	busy.execute_batch("BEGIN IMMEDIATE").expect("it is held");
+	shown.click(place);
+	thread::sleep(Duration::from_millis(100));
+	shown.click(place);
+	thread::sleep(Duration::from_millis(700));
+	busy.execute_batch("COMMIT").expect("it is let go");
+	shown.see("answered: Adyen");
+	shown.press("?");
+	shown.see("the wheel scrolls");
+	assert_eq!(answers(&held), ["Adyen"]);
+	shown.press("?");
+	shown.see("Stripe");
+	// Which is of note only as the answer did move them.
+	assert_ne!(shown.place_of("Stripe"), first);
+}
+
+/// Shows a decision beside the list, its options still.
+fn beside(held: &Held) -> Shown {
+	asked(held, "Which provider?");
+	let mut shown = Shown::new(&held.path);
+	shown.see("1 ?  0 ●");
+	shown.press("\r");
+	shown.see("Adyen");
+	thread::sleep(STILL);
+	shown
+}
+
+/// Beside the list the options stay where they are, and the second click would
+/// be for the same one: the agent would be told twice. A hand is not steady.
+#[test]
+fn a_double_click_is_one_answer_where_nothing_moves() {
+	let held = Held::new();
+	let mut shown = beside(&held);
+	let (line, column) = shown.place_of("Adyen");
+	let busy = held.raw();
+	busy.execute_batch("BEGIN IMMEDIATE").expect("it is held");
+	shown.click((line, column));
+	thread::sleep(Duration::from_millis(100));
+	shown.click((line, column + 2));
+	thread::sleep(Duration::from_millis(700));
+	busy.execute_batch("COMMIT").expect("it is let go");
+	shown.see("answered: Adyen");
+	shown.press("?");
+	shown.see("the wheel scrolls");
+	assert_eq!(answers(&held), ["Adyen"]);
+}
+
+/// The person corrects themselves at once, on the line next to it, and what
+/// they chose last is what counts.
+#[test]
+fn a_quick_click_on_another_option_counts() {
+	let held = Held::new();
+	let mut shown = beside(&held);
+	let busy = held.raw();
+	busy.execute_batch("BEGIN IMMEDIATE").expect("it is held");
+	shown.click(shown.place_of("Stripe"));
+	thread::sleep(Duration::from_millis(200));
+	shown.click(shown.place_of("Adyen"));
+	thread::sleep(Duration::from_millis(500));
+	busy.execute_batch("COMMIT").expect("it is let go");
+	shown.see("answered: Adyen");
+	assert_eq!(answers(&held), ["Stripe", "Adyen"]);
+}
+
+/// Text is selected by dragging over it, and a press is taken back by letting
+/// go elsewhere.
+#[test]
+fn a_drag_over_an_option_answers_nothing() {
+	let held = Held::new();
+	let mut shown = beside(&held);
+	let (line, column) = shown.place_of("Stripe");
+	let (y, x) = (line + 1, column + 1);
+	shown.press(&format!("\x1b[<0;{x};{y}M"));
+	shown.press(&format!("\x1b[<32;{};{y}M\x1b[<0;{};{y}m", x + 4, x + 4));
+	shown.press(&format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{}m", y + 1));
+	shown.press("?");
+	shown.see("the wheel scrolls");
+	assert_eq!(answers(&held), [""; 0]);
+}
+
+/// Every answer given, the first one first.
+fn answers(held: &Held) -> Vec<String> {
+	let ledger = held.raw();
+	let mut asked = ledger
+		.prepare(
+			"SELECT detail FROM events
+			 WHERE action IN ('answered', 'replied') ORDER BY rowid",
+		)
+		.expect("it reads");
+	let found = asked.query_map([], |row| row.get(0)).expect("it reads");
+	found.collect::<Result<_, _>>().expect("it reads")
 }
 
 /// Agents write while the person looks on.

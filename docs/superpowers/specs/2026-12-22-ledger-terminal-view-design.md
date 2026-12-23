@@ -82,7 +82,12 @@ frames around them.
 - **Colors** come from tags the person can set (see "Its looks"). None carries
   meaning alone: a mark or a word always says the same.
 - **Mouse:** a click selects, a click on the selected row opens it, the wheel
-  scrolls. Everything can be done without one.
+  scrolls. A click on a decision's option answers with it, as its number does, and
+  one on "Something else…" opens the field for a reply. An option past the eighth
+  has no number, and is chosen by a click. The line at the top names every tier down
+  to where the person is, and a click on one goes up to it, to the row they came
+  from, as `u` does a tier at a time. Everything else can be done without a
+  mouse.
 
 | Key | Does |
 |---|---|
@@ -121,7 +126,14 @@ server does.
 reworded by someone else, another item may be under the next key. So for 0.7 seconds
 after, a key that acts does nothing and says so; each one refused begins that anew, so
 that a key held down does not mark one ticket after another. A decision is settled, as
-it is answered, only in the wording the person read.
+it is answered, only in the wording the person read. A click on an option goes by where
+the option is, so it counts only when the same options of the same decision have been
+in the same places for 0.7 seconds, whatever moved them: an agent, the wheel, or the
+person's last answer. One refused says so in the line of keys, since a notice above
+would move them again. The click counts when the button is let go on the option it was pressed on, so
+that dragging over the words to select them answers nothing. The second click of a
+double one, which is on the same option within half a second, does not answer again;
+one on another option does.
 
 **When there is nothing to show** it says why: no ledger yet, one that the plugin
 must upgrade first, or one too new. It goes on looking, and never makes a ledger.
