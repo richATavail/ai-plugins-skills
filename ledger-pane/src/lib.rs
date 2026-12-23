@@ -1,0 +1,26 @@
+//! The ledger of what is waiting on a person working with AI agents: the
+//! decisions they are asked to make, and the tickets they track.
+//!
+//! The ledger is one `SQLite` file that every tool on the machine opens
+//! directly, the Claude Code plugin of the same name among them. This crate
+//! holds the rules for what is written there, and serves them to agents over
+//! MCP, the Model Context Protocol.
+//!
+//! - [`input`] checks what an agent sent.
+//! - [`project`] finds the project a folder belongs to.
+//! - [`store`] reads and writes the file; it alone speaks SQL.
+//! - [`item`] is what the store gives back.
+//! - [`reply`] words the answer an agent reads.
+//! - [`server`] is the thin MCP layer over all of these.
+//!
+//! The rules are shared with the plugin as JSON cases, in
+//! `contract/ledger-pane` at the top of the repository, which both programs'
+//! tests run.
+
+pub mod input;
+pub mod item;
+pub mod project;
+pub mod reply;
+pub mod server;
+pub mod store;
+mod text;

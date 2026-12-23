@@ -919,6 +919,13 @@ something leaves `oldest_reader` alone. Reading skips an item whose kind
 it does not know, rather than taking it for a decision, and `kind` and
 `actor` have no `CHECK`, so a new one needs no table rebuilt.
 
+**Who else writes.** The `ledger-pane` program, in the repository's
+`ledger-pane/`, opens the same file for agents other than Claude, as an MCP
+server. It carries its own SQLite, creates a ledger of this schema where there
+is none, and leaves upgrading and pruning to the plugin. What both write
+follows the cases in `contract/ledger-pane`. Its items are marked by a
+`session_id` beginning `mcp:` (§5.5, §5.6).
+
 If `sqlite3` is missing or the database cannot be opened, capture does
 nothing and the pane says why.
 

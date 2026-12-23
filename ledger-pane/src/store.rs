@@ -1,0 +1,1135 @@
+//! The ledger's file, and the only module that speaks SQL.
+//!
+//! The file is shared with every other program that keeps the ledger, each
+//! opening it for itself, so nothing here is kept in memory between calls.
+//! Every write is one transaction that takes the write lock at its start:
+//! what it goes by is still so when it writes. Every value is bound to its
+//! statement, never put into the SQL.
+//!
+//! An event is written with every change, saying who made it. Those by the
+//! person wait there until the chat they are for is told; see
+//! [`Ledger::waiting`].
+
+use std::{
+	fmt, fs, io,
+	path::Path,
+	time::{Duration, Instant},
+};
+
+use rusqlite::{
+	Connection, ErrorCode, OptionalExtension, Row, Transaction,
+	TransactionBehavior, named_params, types::Type,
+};
+use serde_json::Value;
+
+use crate::{
+	item::{
+		Answer, Change, Contents, Item, ItemKind, Outcome, Raiser, Said,
+		Session, Settlement, Topic, Waiting, WaitingAnswer,
+	},
+	project::Project,
+	text::{day_label, now, short_id, storable},
+};
+
+/// The schema this program reads and writes, which the file keeps as its
+/// `user_version`.
+const SCHEMA_VERSION: i64 = 4;
+
+/// How long to wait for another program's transaction.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// Every table, as the plugin makes them; a test holds the two alike.
+/// `projects` names each project once, `topics` and `sessions` are the
+/// person's grouping, and `session_links` ties a chat to the ledger session it
+/// writes to. `items` holds both kinds. `events` holds every change, and
+/// `compatibility` the oldest schema whose programs can use this one.
+const SCHEMA: &str = "
+CREATE TABLE projects (
+  root TEXT PRIMARY KEY,
+  remote TEXT,
+  first_seen TEXT NOT NULL
+);
+CREATE TABLE topics (
+  project TEXT NOT NULL REFERENCES projects(root),
+  id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  archived_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (project, id)
+);
+CREATE UNIQUE INDEX topics_name ON topics (project, name COLLATE NOCASE);
+CREATE TABLE sessions (
+  project TEXT NOT NULL REFERENCES projects(root),
+  id TEXT NOT NULL,
+  topic TEXT,
+  name TEXT NOT NULL,
+  name_source TEXT NOT NULL CHECK (name_source IN ('date', 'prompt', 'person')),
+  topic_asked_at TEXT,
+  first_prompt TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (project, id),
+  FOREIGN KEY (project, topic) REFERENCES topics(project, id)
+);
+CREATE TABLE session_links (
+  claude_session TEXT NOT NULL,
+  project TEXT NOT NULL,
+  ledger_session TEXT NOT NULL,
+  linked_at TEXT NOT NULL,
+  PRIMARY KEY (claude_session, project),
+  FOREIGN KEY (project, ledger_session) REFERENCES sessions(project, id)
+);
+CREATE TABLE items (
+  project TEXT NOT NULL REFERENCES projects(root),
+  tracker TEXT NOT NULL DEFAULT '',
+  id TEXT NOT NULL,
+  ledger_session TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL,
+  url TEXT,
+  options TEXT NOT NULL DEFAULT '[]',
+  resolution TEXT,
+  source TEXT NOT NULL,
+  promoted_to TEXT,
+  session_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  settled_at TEXT,
+  reported_at TEXT,
+  checked_at TEXT,
+  PRIMARY KEY (project, tracker, id),
+  FOREIGN KEY (project, ledger_session) REFERENCES sessions(project, id)
+);
+CREATE TABLE events (
+  seq INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  tracker TEXT NOT NULL DEFAULT '',
+  item_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  at TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  detail TEXT,
+  delivered INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX events_waiting ON events (session_id, delivered);
+CREATE TABLE compatibility (oldest_reader INTEGER NOT NULL);
+INSERT INTO compatibility (oldest_reader) VALUES (4);
+PRAGMA user_version = 4;
+";
+
+/// The `seq` of the answer that stands for the row of `items` in the query
+/// around it: the last the person gave while the decision is open, unless it
+/// was reworded or reopened since. Rewording changed the question, and
+/// reopening put aside what the decision was settled with.
+const STANDING_ANSWER: &str = "SELECT MAX(e.seq) FROM events AS e
+WHERE items.kind = 'decision' AND items.status = 'open'
+  AND e.project = items.project AND e.tracker = items.tracker
+  AND e.item_id = items.id AND e.action IN ('answered', 'replied')
+  AND e.seq > COALESCE((SELECT MAX(x.seq) FROM events AS x
+    WHERE x.project = items.project AND x.tracker = items.tracker
+      AND x.item_id = items.id AND x.action IN ('edited', 'reopened')), 0)";
+
+/// The person's changes a chat has not been told of, as a condition on
+/// `events`. A ledger session's ID is unique only in its project, and so is a
+/// chat's name, which is made of one.
+const UNTOLD: &str = "project = :project AND session_id = :raiser
+  AND actor = 'person' AND delivered = 0";
+
+/// The one item of a project's that `:tracker` and `:id` name, as a condition
+/// on `items`: two trackers may share an ID.
+const NAMED: &str = "project = :project AND tracker = :tracker AND id = :id";
+
+/// Why the ledger could not be used.
+#[derive(Debug)]
+pub enum LedgerError {
+	/// It has this older schema, which only the plugin upgrades.
+	Older(i64),
+	/// It has this newer schema, which this program cannot use.
+	Newer(i64),
+	/// The folder it is to be in cannot be made.
+	Folder(io::Error),
+	/// It holds something else's tables, which must not be mixed with.
+	Foreign,
+	/// It cannot be opened, read or written.
+	Unusable(rusqlite::Error),
+}
+
+impl From<rusqlite::Error> for LedgerError {
+	fn from(error: rusqlite::Error) -> Self {
+		Self::Unusable(error)
+	}
+}
+
+impl fmt::Display for LedgerError {
+	/// Says what the person can do about it.
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Older(version) => write!(
+				f,
+				"The ledger has schema {version}; this program needs \
+				 {SCHEMA_VERSION}. Open Claude Code with the ledger-pane \
+				 plugin once, which upgrades it."
+			),
+			Self::Newer(version) => write!(
+				f,
+				"The ledger has schema {version}, which this program is too \
+				 old to use. Install a newer ledger-pane."
+			),
+			Self::Folder(error) => {
+				write!(f, "The ledger's folder could not be made: {error}.")
+			}
+			Self::Foreign => f.write_str(
+				"The file given as the ledger holds tables and is no ledger this \
+				 program knows. Nothing was changed in it.",
+			),
+			Self::Unusable(error) => {
+				write!(f, "The ledger could not be used: {error}.")
+			}
+		}
+	}
+}
+
+impl std::error::Error for LedgerError {}
+
+/// What using the ledger comes to.
+type Result<T> = std::result::Result<T, LedgerError>;
+
+/// What recording a new item came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recorded {
+	/// The new item's ID.
+	pub id: String,
+	/// The ledger session begun for the chat, when it had none. The chat is
+	/// known by it from then on.
+	pub begun: Option<String>,
+}
+
+/// How an edit ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditOutcome {
+	/// It was made.
+	Edited,
+	/// It would change nothing.
+	Unchanged,
+	/// The decision is settled, and its wording is what was decided on.
+	Settled,
+	/// The decision is open in some way that this version does not know.
+	Unfamiliar,
+	/// The project has no such decision.
+	Missing,
+}
+
+/// How settling a decision ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettleOutcome {
+	/// It was settled by this call.
+	Settled,
+	/// It was settled before, thus.
+	Already(Settlement),
+	/// It is open in some way that this version does not know.
+	Unfamiliar,
+	/// The project has no such decision.
+	Missing,
+}
+
+/// A ticket not yet in the ledger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewTicket {
+	/// Its tracker's name, in lowercase.
+	pub tracker: String,
+	/// Its ID there.
+	pub id: String,
+	/// Its title.
+	pub title: String,
+	/// Its tracker's own word for where it stands; empty when none was given.
+	pub status: String,
+	/// Whether it is still to be done.
+	pub is_open: bool,
+	/// Where the tracker shows it.
+	pub url: Option<String>,
+}
+
+/// What recording a ticket came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TicketOutcome {
+	/// It is new to the ledger, which began this ledger session for it when
+	/// the chat had none.
+	Tracked {
+		/// See [`Recorded::begun`].
+		begun: Option<String>,
+	},
+	/// It was there, in whichever ledger session, and is left as it is.
+	Already,
+}
+
+/// What to change of a ticket: `None` leaves a part as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TicketChange {
+	/// Its title.
+	pub title: Option<String>,
+	/// Where the tracker shows it.
+	pub url: Option<String>,
+	/// Its tracker's own word for where it stands.
+	pub status: Option<String>,
+	/// Whether it is still to be done.
+	pub is_open: Option<bool>,
+}
+
+/// The ledger, open. It holds the file for as long as it lives, so a program
+/// that stays up opens it anew for each call and notices an upgrade.
+#[derive(Debug)]
+pub struct Ledger {
+	/// The connection, set to wait for other programs.
+	connection: Connection,
+}
+
+/// Whether an error is another program's having the file.
+fn is_busy(error: &rusqlite::Error) -> bool {
+	matches!(
+		error.sqlite_error_code(),
+		Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+	)
+}
+
+/// The file's schema version; 0 for one just made.
+fn version_of(connection: &Connection) -> rusqlite::Result<i64> {
+	connection.query_row("PRAGMA user_version", [], |row| row.get(0))
+}
+
+/// Has the file kept in write-ahead mode, in which reading never waits for a
+/// writer. `SQLite` does not wait its turn for this one change, so two
+/// programs making the file at once are told to try again.
+fn keep_ahead(connection: &Connection) -> rusqlite::Result<()> {
+	let until = Instant::now() + PATIENCE;
+	loop {
+		let tried =
+			connection.query_row("PRAGMA journal_mode = WAL", [], |row| {
+				row.get::<_, String>(0)
+			});
+		match tried {
+			Err(error) if is_busy(&error) && Instant::now() < until => {
+				std::thread::sleep(Duration::from_millis(20));
+			}
+			tried => return tried.map(drop),
+		}
+	}
+}
+
+/// Makes the tables, unless another program does so first. Of several making
+/// one ledger only one need write, so the others look again between short
+/// waits rather than each hold out for a turn at the lock.
+fn make(connection: &mut Connection) -> rusqlite::Result<()> {
+	let until = Instant::now() + PATIENCE;
+	connection.busy_timeout(Duration::from_millis(100))?;
+	while version_of(connection)? == 0 {
+		let tried = connection
+			.transaction_with_behavior(TransactionBehavior::Immediate);
+		match tried {
+			Err(error) if is_busy(&error) && Instant::now() < until => {}
+			Err(error) => return Err(error),
+			Ok(transaction) => {
+				if version_of(&transaction)? == 0 {
+					transaction.execute_batch(SCHEMA)?;
+				}
+				transaction.commit()?;
+			}
+		}
+	}
+	connection.busy_timeout(PATIENCE)
+}
+
+/// Refuses a ledger of a schema this program cannot use. A newer one says
+/// itself whether it can; one that does not say is not guessed at.
+fn assert_usable(connection: &Connection) -> Result<()> {
+	let version = version_of(connection)?;
+	if version < SCHEMA_VERSION {
+		return Err(LedgerError::Older(version));
+	}
+	if version > SCHEMA_VERSION {
+		let oldest: Option<i64> = connection
+			.query_row("SELECT oldest_reader FROM compatibility", [], |row| {
+				row.get(0)
+			})
+			.ok();
+		if oldest.is_none_or(|oldest| oldest > SCHEMA_VERSION) {
+			return Err(LedgerError::Newer(version));
+		}
+	}
+	Ok(())
+}
+
+/// Records one event about something of the project's. `key` is the tracker,
+/// empty but for a ticket, and the ID.
+fn log(
+	transaction: &Transaction<'_>,
+	project: &str,
+	key: (&str, &str),
+	title: &str,
+	raiser: &Raiser,
+	at: &str,
+	action: &str,
+) -> rusqlite::Result<()> {
+	transaction
+		.prepare_cached(
+			"INSERT INTO events (project, tracker, item_id, title, session_id,
+			   at, actor, action)
+			 VALUES (:project, :tracker, :id, :title, :raiser, :at, 'agent',
+			   :action)",
+		)?
+		.execute(named_params! {
+			":project": project,
+			":tracker": key.0,
+			":id": key.1,
+			":title": title,
+			":raiser": raiser.as_str(),
+			":at": at,
+			":action": action,
+		})
+		.map(drop)
+}
+
+/// The ledger session a chat writes to: not always the one it began, since
+/// the person may have had Claude continue that one in another.
+fn session_of(
+	connection: &Connection,
+	project: &str,
+	raiser: &Raiser,
+) -> rusqlite::Result<Option<String>> {
+	connection
+		.prepare_cached(
+			"SELECT ledger_session FROM session_links
+			 WHERE project = ?1 AND claude_session = ?2",
+		)?
+		.query_row([project, raiser.as_str()], |row| row.get(0))
+		.optional()
+}
+
+/// Where a new item goes: the chat's ledger session, or one begun for it.
+struct Place {
+	/// The ledger session.
+	session: String,
+	/// Who the item is raised by.
+	raiser: Raiser,
+	/// The ledger session's ID again, when it was begun here.
+	begun: Option<String>,
+}
+
+/// Finds where a chat's new item goes. Without a chat, or for one whose
+/// ledger session has just been cleared, it begins a ledger session in no
+/// topic, named by its day as the plugin's are.
+fn place(
+	transaction: &Transaction<'_>,
+	project: &Project,
+	chat: Option<&Raiser>,
+	at: &str,
+) -> rusqlite::Result<Place> {
+	if let Some(raiser) = chat
+		&& let Some(session) = session_of(transaction, &project.root, raiser)?
+	{
+		return Ok(Place {
+			session,
+			raiser: raiser.clone(),
+			begun: None,
+		});
+	}
+	transaction.execute(
+		"INSERT INTO projects (root, remote, first_seen) VALUES (?1, ?2, ?3)
+		 ON CONFLICT (root) DO UPDATE
+		 SET remote = COALESCE(excluded.remote, projects.remote)",
+		(&project.root, project.remote.as_deref().map(storable), at),
+	)?;
+	// Free of every chat's name too, even of one whose ledger session is
+	// gone: the new chat would be told what waits for the old.
+	let mut is_taken = transaction.prepare(
+		"SELECT EXISTS (SELECT 1 FROM sessions
+		     WHERE project = ?1 AND id = ?2)
+		   OR EXISTS (SELECT 1 FROM session_links
+		     WHERE project = ?1 AND claude_session = ?3)
+		   OR EXISTS (SELECT 1 FROM events
+		     WHERE project = ?1 AND session_id = ?3)",
+	)?;
+	let (session, raiser) = loop {
+		let session = short_id('S');
+		let raiser = Raiser::chat(&session);
+		let key = (&project.root, &session, raiser.as_str());
+		if !is_taken.query_row(key, |row| row.get(0))? {
+			break (session, raiser);
+		}
+	};
+	transaction.execute(
+		"INSERT INTO sessions (project, id, name, name_source, created_at,
+		   updated_at)
+		 VALUES (?1, ?2, ?3, 'date', ?4, ?4)",
+		(&project.root, &session, day_label(at), at),
+	)?;
+	transaction.execute(
+		"INSERT INTO session_links (claude_session, project, ledger_session,
+		   linked_at)
+		 VALUES (?1, ?2, ?3, ?4)",
+		(raiser.as_str(), &project.root, &session, at),
+	)?;
+	Ok(Place {
+		session: session.clone(),
+		raiser,
+		begun: Some(session),
+	})
+}
+
+/// The error for a decision's options that are not the JSON every version
+/// writes.
+fn unread(error: serde_json::Error) -> rusqlite::Error {
+	rusqlite::Error::FromSqlConversionFailure(0, Type::Text, error.into())
+}
+
+/// A settled decision's outcome, from its status; `None` while it is open.
+fn settlement(status: &str, words: Option<String>) -> Option<Settlement> {
+	let outcome = match status {
+		"open" => return None,
+		"dropped" => Outcome::Dropped,
+		_ => Outcome::Resolved,
+	};
+	Some(Settlement { outcome, words })
+}
+
+/// What an answering event says, from its action and detail.
+fn said(action: &str, detail: Option<String>) -> Said {
+	let text = detail.unwrap_or_default();
+	if action == "answered" {
+		Said::Option(text)
+	} else {
+		Said::Reply(text)
+	}
+}
+
+/// Reads a row that [`Ledger::contents`] asks for.
+fn item(row: &Row<'_>) -> rusqlite::Result<Item> {
+	let status: String = row.get("status")?;
+	let settled_at: Option<String> = row.get("settled_at")?;
+	let kind = if row.get::<_, String>("kind")? == "ticket" {
+		ItemKind::Ticket {
+			tracker: row.get("tracker")?,
+			status,
+			url: row.get("url")?,
+			reported_at: row
+				.get::<_, Option<String>>("reported_at")?
+				.unwrap_or_default(),
+		}
+	} else {
+		let options: String = row.get("options")?;
+		let answer = match row.get::<_, Option<String>>("answer_action")? {
+			None => None,
+			Some(action) => Some(Answer {
+				said: said(&action, row.get("answer_detail")?),
+				at: row.get("answer_at")?,
+			}),
+		};
+		ItemKind::Decision {
+			options: serde_json::from_str::<Vec<Value>>(&options)
+				.map_err(unread)?
+				.into_iter()
+				.map(|option| match option {
+					Value::String(text) => text,
+					other => other.to_string(),
+				})
+				.collect(),
+			// By the time it was settled, as every program tells whether an
+			// item is outstanding: another version may have other words.
+			settlement: settlement(&status, row.get("resolution")?)
+				.filter(|_| settled_at.is_some()),
+			answer,
+			edited_at: row.get("edited_at")?,
+			promoted_to: row.get("promoted_to")?,
+		}
+	};
+	Ok(Item {
+		id: row.get("id")?,
+		ledger_session: row.get("ledger_session")?,
+		title: row.get("title")?,
+		raiser: Raiser::claude(&row.get::<_, String>("session_id")?),
+		created_at: row.get("created_at")?,
+		settled_at,
+		kind,
+	})
+}
+
+impl Ledger {
+	/// Opens the ledger, making one of the present schema where there is
+	/// none. One of another schema is left untouched.
+	///
+	/// # Errors
+	/// See [`LedgerError`].
+	pub fn open(path: &Path) -> Result<Self> {
+		if let Some(folder) = path.parent() {
+			fs::create_dir_all(folder).map_err(LedgerError::Folder)?;
+		}
+		let mut connection = Connection::open(path)?;
+		connection.busy_timeout(PATIENCE)?;
+		connection.pragma_update(None, "foreign_keys", true)?;
+		if version_of(&connection)? == 0 {
+			let is_empty: bool = connection.query_row(
+				"SELECT NOT EXISTS (SELECT 1 FROM sqlite_master)",
+				[],
+				|row| row.get(0),
+			)?;
+			// Read again, as another program may just have made it.
+			if !is_empty && version_of(&connection)? == 0 {
+				return Err(LedgerError::Foreign);
+			}
+			keep_ahead(&connection)?;
+			make(&mut connection)?;
+		}
+		assert_usable(&connection)?;
+		// A copy put back in the ledger's place is not kept so.
+		keep_ahead(&connection)?;
+		Ok(Self { connection })
+	}
+
+	/// Begins a write, holding the write lock from the start. While it waited
+	/// for the lock, another program may have upgraded the ledger.
+	fn write(&mut self) -> Result<Transaction<'_>> {
+		let transaction = self
+			.connection
+			.transaction_with_behavior(TransactionBehavior::Immediate)?;
+		assert_usable(&transaction)?;
+		Ok(transaction)
+	}
+
+	/// The ledger session a chat writes to; `None` when it has none here,
+	/// because it never did or the person cleared it.
+	///
+	/// # Errors
+	/// When the file cannot be read.
+	pub fn session_of(
+		&self,
+		project: &str,
+		raiser: &Raiser,
+	) -> Result<Option<String>> {
+		Ok(session_of(&self.connection, project, raiser)?)
+	}
+
+	/// Records an open decision, beginning a ledger session when `chat` is
+	/// `None`.
+	///
+	/// # Errors
+	/// When the file cannot be written; nothing is then written at all.
+	pub fn open_decision(
+		&mut self,
+		project: &Project,
+		chat: Option<&Raiser>,
+		title: &str,
+		options: &[String],
+	) -> Result<Recorded> {
+		let at = now();
+		let title = storable(title);
+		let options: Vec<String> =
+			options.iter().map(|option| storable(option)).collect();
+		let transaction = self.write()?;
+		let place = place(&transaction, project, chat, &at)?;
+		let id = loop {
+			let id = short_id('D');
+			let is_taken: bool = transaction.query_row(
+				"SELECT EXISTS (SELECT 1 FROM items
+				   WHERE project = ?1 AND tracker = '' AND id = ?2)",
+				[&project.root, &id],
+				|row| row.get(0),
+			)?;
+			if !is_taken {
+				break id;
+			}
+		};
+		transaction.execute(
+			"INSERT INTO items (project, id, ledger_session, kind, title,
+			   status, options, source, session_id, created_at, updated_at)
+			 VALUES (:project, :id, :session, 'decision', :title, 'open',
+			   :options, 'tool', :raiser, :at, :at)",
+			named_params! {
+				":project": project.root,
+				":id": id,
+				":session": place.session,
+				":title": title,
+				":options": Value::from(options).to_string(),
+				":raiser": place.raiser.as_str(),
+				":at": at,
+			},
+		)?;
+		let key = ("", id.as_str());
+		let raiser = &place.raiser;
+		log(
+			&transaction,
+			&project.root,
+			key,
+			&title,
+			raiser,
+			&at,
+			"opened",
+		)?;
+		transaction.commit()?;
+		Ok(Recorded {
+			id,
+			begun: place.begun,
+		})
+	}
+
+	/// Rewords an open decision, which keeps its ID; the event keeps the old
+	/// wording. `None` leaves a part as it is.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn edit_decision(
+		&mut self,
+		project: &str,
+		id: &str,
+		title: Option<&str>,
+		options: Option<&[String]>,
+		raiser: &Raiser,
+	) -> Result<EditOutcome> {
+		let title = title.map(storable);
+		let options = options.map(|options| {
+			let kept: Vec<String> =
+				options.iter().map(|option| storable(option)).collect();
+			Value::from(kept).to_string()
+		});
+		let transaction = self.write()?;
+		let old: Option<(String, String, String, bool)> = transaction
+			.query_row(
+				&format!(
+					"SELECT status, title, options, settled_at IS NULL
+					 FROM items WHERE {NAMED} AND kind = 'decision'"
+				),
+				named_params! {":project": project, ":tracker": "", ":id": id},
+				|row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+			)
+			.optional()?;
+		let Some((status, old_title, old_options, is_outstanding)) = old else {
+			return Ok(EditOutcome::Missing);
+		};
+		if status != "open" {
+			return Ok(if is_outstanding {
+				EditOutcome::Unfamiliar
+			} else {
+				EditOutcome::Settled
+			});
+		}
+		let title = title.unwrap_or_else(|| old_title.clone());
+		let options = options.unwrap_or_else(|| old_options.clone());
+		if title == old_title && options == old_options {
+			return Ok(EditOutcome::Unchanged);
+		}
+		let at = now();
+		transaction.execute(
+			"INSERT INTO events (project, item_id, title, session_id, at,
+			   actor, action, detail)
+			 VALUES (:project, :id, :title, :raiser, :at, 'agent', 'edited',
+			   json_object('title', :old_title, 'options', json(:old_options)))",
+			named_params! {
+				":project": project,
+				":id": id,
+				":title": title,
+				":raiser": raiser.as_str(),
+				":at": at,
+				":old_title": old_title,
+				":old_options": old_options,
+			},
+		)?;
+		transaction.execute(
+			&format!(
+				"UPDATE items SET title = :title, options = :options,
+				   updated_at = :at
+				 WHERE {NAMED}"
+			),
+			named_params! {
+				":project": project,
+				":tracker": "",
+				":id": id,
+				":title": title,
+				":options": options,
+				":at": at,
+			},
+		)?;
+		transaction.commit()?;
+		Ok(EditOutcome::Edited)
+	}
+
+	/// Settles an open decision. Of several settling one, the first is kept
+	/// and the others are told what stands; only the person can undo it.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn settle_decision(
+		&mut self,
+		project: &str,
+		id: &str,
+		settled: &Settlement,
+		raiser: &Raiser,
+	) -> Result<SettleOutcome> {
+		let at = now();
+		let words = settled.words.as_deref().map(storable);
+		let transaction = self.write()?;
+		let found: Option<(String, Option<String>, bool)> = transaction
+			.query_row(
+				&format!(
+					"SELECT status, resolution, settled_at IS NULL FROM items
+					 WHERE {NAMED} AND kind = 'decision'"
+				),
+				named_params! {":project": project, ":tracker": "", ":id": id},
+				|row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+			)
+			.optional()?;
+		let Some((status, resolution, is_outstanding)) = found else {
+			return Ok(SettleOutcome::Missing);
+		};
+		if let Some(standing) = settlement(&status, resolution) {
+			return Ok(if is_outstanding {
+				SettleOutcome::Unfamiliar
+			} else {
+				SettleOutcome::Already(standing)
+			});
+		}
+		let named = named_params! {
+			":project": project,
+			":tracker": "",
+			":id": id,
+			":raiser": raiser.as_str(),
+			":at": at,
+			":status": settled.outcome.as_str(),
+			":words": words,
+		};
+		transaction.execute(
+			&format!(
+				"INSERT INTO events (project, tracker, item_id, title,
+				   session_id, at, actor, action, detail)
+				 SELECT project, tracker, id, title, :raiser, :at, 'agent',
+				   :status, :words
+				 FROM items WHERE {NAMED}"
+			),
+			named,
+		)?;
+		transaction.execute(
+			&format!(
+				"UPDATE items SET status = :status, resolution = :words,
+				   updated_at = :at, settled_at = :at
+				 WHERE {NAMED}"
+			),
+			named_params! {
+				":project": project,
+				":tracker": "",
+				":id": id,
+				":at": at,
+				":status": settled.outcome.as_str(),
+				":words": words,
+			},
+		)?;
+		transaction.commit()?;
+		Ok(SettleOutcome::Settled)
+	}
+
+	/// Records a ticket new to the project, beginning a ledger session when
+	/// `chat` is `None`. One already there is left as and where it is.
+	///
+	/// # Errors
+	/// When the file cannot be written; nothing is then written at all.
+	pub fn track_ticket(
+		&mut self,
+		project: &Project,
+		chat: Option<&Raiser>,
+		ticket: &NewTicket,
+	) -> Result<TicketOutcome> {
+		let at = now();
+		let title = storable(&ticket.title);
+		let transaction = self.write()?;
+		let is_there: bool = transaction.query_row(
+			&format!("SELECT EXISTS (SELECT 1 FROM items WHERE {NAMED})"),
+			named_params! {
+				":project": project.root,
+				":tracker": ticket.tracker,
+				":id": ticket.id,
+			},
+			|row| row.get(0),
+		)?;
+		if is_there {
+			return Ok(TicketOutcome::Already);
+		}
+		let place = place(&transaction, project, chat, &at)?;
+		transaction.execute(
+			"INSERT INTO items (project, tracker, id, ledger_session, kind,
+			   title, status, url, source, session_id, created_at, updated_at,
+			   settled_at, reported_at)
+			 VALUES (:project, :tracker, :id, :session, 'ticket', :title,
+			   :status, :url, 'tool', :raiser, :at, :at,
+			   CASE WHEN :is_open THEN NULL ELSE :at END, :at)",
+			named_params! {
+				":project": project.root,
+				":tracker": ticket.tracker,
+				":id": ticket.id,
+				":session": place.session,
+				":title": title,
+				":status": storable(&ticket.status),
+				":url": ticket.url,
+				":raiser": place.raiser.as_str(),
+				":at": at,
+				":is_open": ticket.is_open,
+			},
+		)?;
+		let key = (ticket.tracker.as_str(), ticket.id.as_str());
+		let raiser = &place.raiser;
+		log(
+			&transaction,
+			&project.root,
+			key,
+			&title,
+			raiser,
+			&at,
+			"tracked",
+		)?;
+		transaction.commit()?;
+		Ok(TicketOutcome::Tracked { begun: place.begun })
+	}
+
+	/// Changes a ticket by what someone says of it, and returns whether the
+	/// project has it. It stays in its ledger session.
+	///
+	/// A status is dated now. So is a standing given alone, but only where no
+	/// status is on record: a new day beside an old word would say the word
+	/// was heard then. The event is named for what the change did.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn update_ticket(
+		&mut self,
+		project: &str,
+		tracker: &str,
+		id: &str,
+		change: &TicketChange,
+		raiser: &Raiser,
+	) -> Result<bool> {
+		let at = now();
+		let status = change.status.as_deref().map(storable);
+		let transaction = self.write()?;
+		let found: Option<(String, bool, String)> = transaction
+			.query_row(
+				&format!(
+					"SELECT title, settled_at IS NOT NULL, status FROM items
+					 WHERE {NAMED} AND kind = 'ticket'"
+				),
+				named_params! {
+					":project": project, ":tracker": tracker, ":id": id,
+				},
+				|row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+			)
+			.optional()?;
+		let Some((old_title, is_settled, old_status)) = found else {
+			return Ok(false);
+		};
+		let title = change.title.as_deref().map_or(old_title, storable);
+		let action = match (change.is_open, is_settled) {
+			(Some(false), false) => "resolved",
+			(Some(true), true) => "reopened",
+			_ if status.is_some() || change.is_open.is_some() => "refreshed",
+			_ => "edited",
+		};
+		let is_dated = status.is_some()
+			|| (change.is_open.is_some() && old_status.is_empty());
+		transaction.execute(
+			"INSERT INTO events (project, tracker, item_id, title, session_id,
+			   at, actor, action, detail)
+			 VALUES (:project, :tracker, :id, :title, :raiser, :at, 'agent',
+			   :action, :status)",
+			named_params! {
+				":project": project,
+				":tracker": tracker,
+				":id": id,
+				":title": title,
+				":raiser": raiser.as_str(),
+				":at": at,
+				":action": action,
+				":status": status,
+			},
+		)?;
+		transaction.execute(
+			&format!(
+				"UPDATE items SET title = :title, url = COALESCE(:url, url),
+				   status = COALESCE(:status, status), updated_at = :at,
+				   reported_at = CASE WHEN :is_dated THEN :at
+				     ELSE reported_at END,
+				   settled_at = CASE :is_open WHEN 1 THEN NULL
+				     WHEN 0 THEN COALESCE(settled_at, :at)
+				     ELSE settled_at END
+				 WHERE {NAMED}"
+			),
+			named_params! {
+				":project": project,
+				":tracker": tracker,
+				":id": id,
+				":title": title,
+				":url": change.url,
+				":status": status,
+				":at": at,
+				":is_dated": is_dated,
+				":is_open": change.is_open,
+			},
+		)?;
+		transaction.commit()?;
+		Ok(true)
+	}
+
+	/// All that the ledger holds of a project, as it stood at one moment.
+	/// An item of a kind this version does not know is left out.
+	///
+	/// # Errors
+	/// When the file cannot be read.
+	pub fn contents(&mut self, project: &str) -> Result<Contents> {
+		let transaction = self.connection.transaction()?;
+		let items = transaction
+			.prepare(&format!(
+				"SELECT items.*, a.action AS answer_action,
+				   a.detail AS answer_detail, a.at AS answer_at,
+				   (SELECT MAX(e.at) FROM events AS e
+				     WHERE e.project = items.project
+				       AND e.tracker = items.tracker AND e.item_id = items.id
+				       AND e.action = 'edited') AS edited_at
+				 FROM items
+				 LEFT JOIN events AS a ON a.seq = ({STANDING_ANSWER})
+				 WHERE items.project = ?1
+				   AND items.kind IN ('decision', 'ticket')
+				 ORDER BY items.created_at DESC, items.id"
+			))?
+			.query_map([project], item)?
+			.collect::<rusqlite::Result<_>>()?;
+		let topics = transaction
+			.prepare(
+				"SELECT id, name, archived_at IS NOT NULL FROM topics
+				 WHERE project = ?1 ORDER BY name COLLATE NOCASE, id",
+			)?
+			.query_map([project], |row| {
+				Ok(Topic {
+					id: row.get(0)?,
+					name: row.get(1)?,
+					is_archived: row.get(2)?,
+				})
+			})?
+			.collect::<rusqlite::Result<_>>()?;
+		let sessions = transaction
+			.prepare(
+				"SELECT id, name, topic FROM sessions
+				 WHERE project = ?1 ORDER BY created_at DESC, id",
+			)?
+			.query_map([project], |row| {
+				Ok(Session {
+					id: row.get(0)?,
+					name: row.get(1)?,
+					topic: row.get(2)?,
+				})
+			})?
+			.collect::<rusqlite::Result<_>>()?;
+		Ok(Contents {
+			items,
+			topics,
+			sessions,
+		})
+	}
+
+	/// The person's answers to a chat's open decisions, each until the chat
+	/// settles it. They are found by the decision and not by whom the answer
+	/// was told to: an older plugin logs every answer as told to Claude.
+	///
+	/// # Errors
+	/// When the file cannot be read.
+	pub fn answers(
+		&self,
+		project: &str,
+		raiser: &Raiser,
+	) -> Result<Vec<WaitingAnswer>> {
+		self.connection
+			.prepare(&format!(
+				"SELECT items.id, items.title, a.action, a.detail FROM items
+				 JOIN events AS a ON a.seq = ({STANDING_ANSWER})
+				 WHERE items.project = ?1 AND items.session_id = ?2
+				 ORDER BY a.seq"
+			))?
+			.query_map([project, raiser.as_str()], |row| {
+				Ok(WaitingAnswer {
+					id: row.get(0)?,
+					title: row.get(1)?,
+					said: said(&row.get::<_, String>(2)?, row.get(3)?),
+				})
+			})?
+			.collect::<rusqlite::Result<_>>()
+			.map_err(LedgerError::from)
+	}
+
+	/// The person's changes a chat has not been told of, oldest first, which
+	/// count as told from then on: unless `is_awaited` says, just before that
+	/// is written, that no one waits for the answer any more. They are then
+	/// left for the next call, and none is returned.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn take_changes(
+		&mut self,
+		project: &str,
+		raiser: &Raiser,
+		is_awaited: impl Fn() -> bool,
+	) -> Result<Vec<Change>> {
+		let named = named_params! {
+			":project": project, ":raiser": raiser.as_str(),
+		};
+		// Most calls find none, and a write would make every open pane read
+		// the ledger again.
+		let has_any: bool = self.connection.query_row(
+			&format!("SELECT EXISTS (SELECT 1 FROM events WHERE {UNTOLD})"),
+			named,
+			|row| row.get(0),
+		)?;
+		if !has_any {
+			return Ok(Vec::new());
+		}
+		let transaction = self.write()?;
+		let changes = transaction
+			.prepare(&format!(
+				"SELECT tracker, item_id, title, action, detail FROM events
+				 WHERE {UNTOLD} ORDER BY seq"
+			))?
+			.query_map(named, |row| {
+				Ok(Change {
+					tracker: row.get(0)?,
+					id: row.get(1)?,
+					title: row.get(2)?,
+					action: row.get(3)?,
+					detail: row.get(4)?,
+				})
+			})?
+			.collect::<rusqlite::Result<_>>()?;
+		transaction.execute(
+			&format!("UPDATE events SET delivered = 1 WHERE {UNTOLD}"),
+			named,
+		)?;
+		if !is_awaited() {
+			return Ok(Vec::new());
+		}
+		transaction.commit()?;
+		Ok(changes)
+	}
+
+	/// All that a chat has to be told: see [`Ledger::answers`] and
+	/// [`Ledger::take_changes`]. What cannot be read, as while another program
+	/// holds the file, is said to be missing: the rest still stands, and so
+	/// does whatever the call did.
+	pub fn waiting(
+		&mut self,
+		project: &str,
+		raiser: &Raiser,
+		is_awaited: impl Fn() -> bool,
+	) -> Waiting {
+		let answers = self.answers(project, raiser);
+		let changes = self.take_changes(project, raiser, is_awaited);
+		Waiting {
+			is_partial: answers.is_err() || changes.is_err(),
+			answers: answers.unwrap_or_default(),
+			changes: changes.unwrap_or_default(),
+		}
+	}
+}

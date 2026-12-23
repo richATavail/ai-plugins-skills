@@ -88,20 +88,21 @@ The same three as in Claude Code, with the same rules, and two more inputs:
   once; a later attempt is refused with the outcome it has. There is no `project`
   input, since `folder` says it.
 - `record_ticket`: as in the plugin. For a bead, the agent's word is kept until
-  the plugin next asks `bd`.
+  the plugin next asks `bd`. `gone` is refused, being the plugin's word for a bead
+  `bd` did not have.
 - `query_ledger`: `kind`, `status`, `limit` and `id` as in the plugin. `scope` is
   `project` unless given; a `topic` named implies its own scope. Only the scope
   `session`, or `topic` without a name, needs a `session`. An empty answer adds
   that the ledger lists only what was recorded in it.
 
-No tool moves, clears, files or reopens anything.
+No tool moves, clears or files anything, or reopens a decision.
 
 Descriptions carry all the guidance, since a client may not show a server's
 general instructions. They hold no sample ID, since models copied one. A refusal
 says what to give instead.
 
 **The project** is found as `hooks/whereabouts.ts` finds it, so that both name the
-same one. Where a `.git` is found but `git` cannot be run, the call is refused:
+same one. Where a `.git` is found but `git` cannot be run, or will not tell, the call is refused:
 a subfolder would otherwise become a project of its own.
 
 ## A chat's ledger session
@@ -179,7 +180,8 @@ start a turn.
   them as text.
 - Every write is one `BEGIN IMMEDIATE` transaction and waits up to five seconds
   for another's, as the plugin's do. Every value is bound, never put into SQL.
-- **None there:** it creates one of the present schema, version 4.
+- **None there:** it creates one of the present schema, version 4. A file that
+  holds other tables is refused and left alone.
 - **An older one:** refused, asking the person to open Claude Code with the
   plugin, which copies and upgrades it.
 - **A newer one:** used when its `oldest_reader` allows, else refused, asking for
@@ -293,12 +295,24 @@ A view for people without Claude Code comes after these.
 
 ## Still to try
 
-- Whether Zed gives its MCP servers to its Claude agent too. Claude would then
-  have each tool twice. If so, the guide must say how to avoid it.
+- How to keep Zed from giving the server to its Claude agent. It does so: tried on
+  2026-12-22, a Claude chat there had each of the three tools twice, the plugin's
+  and the server's. It used the plugin's, in the one chat seen. The guide must say
+  how to avoid it.
 - That our own zip, from a GitHub release, installs and runs, on a Mac and on
   Linux. Stage 4 rests on it.
-- That the server answers Zed and OpenCode. `rmcp` 3.17 answered both the current
+- That the server answers OpenCode, which is left for later. `rmcp` 3.17 answered both the current
   protocol and clients of 2025-11-25 and 2024-11-05 in a test of its own.
+
+## Tried in Zed
+
+On 2026-12-22, on a copy of a ledger, with Zed's own agent and the plugin's pane
+in a terminal beside it. Two decisions went the whole way: the agent recorded
+each, the person answered one by an option and one by `Something else…`, and told
+the agent that they had. It read the answer from the ledger, a reply of the
+person's own words included, and settled the decision, and the open pane showed
+it settled. The person filed the first chat's ledger session under a topic before
+answering, and its answer still reached the agent.
 
 ## Checking it
 

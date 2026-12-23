@@ -1,0 +1,96 @@
+# ledger-pane
+
+A ledger of what is waiting on you when you work with AI agents: the decisions
+they ask you to make, and the tickets you track. This program gives the ledger
+to any agent that speaks MCP (the Model Context Protocol), such as Zed's own.
+
+It is the same ledger the [Claude Code plugin](../plugins/claude-code/ledger-pane)
+of this name keeps. What an agent records here is shown in the plugin's pane,
+and an answer you give there reaches the agent.
+
+**Claude Code needs only the plugin**, not this program.
+
+## Build it
+
+It takes [Rust](https://rustup.rs) 1.90 or later and a C compiler, which SQLite
+needs.
+
+```sh
+cargo build --release
+```
+
+The program is then `target/release/ledger-pane`.
+
+## Give it to an agent
+
+Add it to your agent's MCP servers with this command:
+
+```sh
+/path/to/ledger-pane mcp
+```
+
+For Zed, add this to its `settings.json`:
+
+```json
+"context_servers": {
+  "ledger": {
+    "command": "/path/to/ledger-pane",
+    "args": ["mcp"]
+  }
+}
+```
+
+**It has been tried with Zed's own agent, on a Mac.** OpenCode, JetBrains IDEs,
+VS Code and Linux are untried.
+
+Zed gives its servers to its Claude agent too. If you also have the plugin,
+Claude then sees each ledger tool twice, and what it records through this server
+is taken for another agent's: your answers are not sent to it at once.
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--database <path>` | The ledger's file | `~/.claude/ledger-pane/ledger.db` |
+
+To see what agents record, and to answer it, you need the plugin, version 2.4.0
+or later. An older one sends your answer to Claude instead of the agent that
+asked.
+
+## What an agent can do
+
+| Tool | Does |
+|---|---|
+| `record_decision` | Records a decision it asks you to make, rewords it, and settles it once you answer |
+| `record_ticket` | Records a ticket of any tracker, or what became of one |
+| `query_ledger` | Lists what the ledger holds for the project, or all it holds of one item |
+
+- Every call names the **folder** the agent works in. The ledger files the item
+  under the repository that folder is in.
+- An agent's first recording begins a **ledger session** for its chat, whose ID
+  it gives in later calls.
+- **When you answer in the pane, the agent sees it the next time it uses the
+  ledger.** MCP gives a server no way to start a turn, so if the agent is
+  waiting for you, send it a message.
+- An agent cannot move or clear anything, or reopen a decision. Only you can, in
+  the pane.
+- Whether an agent uses the ledger without being asked is up to its model.
+
+## What it leaves alone
+
+- **Your trackers.** It never asks or changes them. A ticket shows the status it
+  was last reported with, and the day.
+- **An older ledger.** It asks you to open Claude Code with the plugin, which
+  makes a copy and upgrades it.
+
+## Working on it
+
+```sh
+cargo fmt -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo doc --no-deps
+```
+
+The rules for what is written, and for what a tool takes, are shared with the
+plugin as [cases](../contract/ledger-pane) that both programs' tests run: change
+the case first. Some tests run the plugin's own code beside this program, and
+need `node` and `sqlite3`; without them they say so and are skipped.

@@ -1,0 +1,156 @@
+//! Opening the ledger: made where there is none, and left alone where this
+//! program cannot use it.
+
+mod common;
+
+use std::{fs, thread};
+
+use common::Held;
+use ledger_pane::store::{Ledger, LedgerError};
+
+/// Sets the schema version a ledger says it has, and the oldest it says may
+/// use it.
+fn pretend(held: &Held, version: i64, oldest_reader: i64) {
+	drop(held.ledger());
+	held.raw()
+		.execute_batch(&format!(
+			"PRAGMA user_version = {version};
+			 UPDATE compatibility SET oldest_reader = {oldest_reader};"
+		))
+		.expect("the version can be set");
+}
+
+/// A person without the plugin has no ledger until an agent records to one,
+/// and the plugin must be able to use it afterward.
+#[test]
+fn a_ledger_is_made_where_there_is_none() {
+	let held = Held::new();
+	drop(held.ledger());
+	let raw = held.raw();
+	let one = |sql: &str| -> String {
+		raw.query_row(sql, [], |row| {
+			row.get_ref(0).map(|value| match value {
+				rusqlite::types::ValueRef::Integer(n) => n.to_string(),
+				other => other.as_str().unwrap_or_default().to_owned(),
+			})
+		})
+		.expect("the ledger answers")
+	};
+	assert_eq!(one("PRAGMA journal_mode"), "wal");
+	assert_eq!(one("PRAGMA user_version"), "4");
+	assert_eq!(one("SELECT oldest_reader FROM compatibility"), "4");
+}
+
+/// Only the plugin upgrades, having copied the ledger first, so nothing of an
+/// older one may change here.
+#[test]
+fn an_older_ledger_is_refused_and_untouched() {
+	let held = Held::new();
+	pretend(&held, 3, 3);
+	let before = fs::read(&held.path).expect("the file reads");
+	assert!(matches!(
+		Ledger::open(&held.path),
+		Err(LedgerError::Older(3))
+	));
+	assert_eq!(fs::read(&held.path).expect("the file reads"), before);
+}
+
+/// A newer ledger says itself whether this program may use it; one that does
+/// not say may not be guessed at.
+#[test]
+fn a_newer_ledger_is_used_only_when_it_allows() {
+	let held = Held::new();
+	pretend(&held, 5, 4);
+	assert!(Ledger::open(&held.path).is_ok());
+	pretend_newer_only(&held);
+	assert!(matches!(
+		Ledger::open(&held.path),
+		Err(LedgerError::Newer(5))
+	));
+	held.raw()
+		.execute_batch("DROP TABLE compatibility")
+		.expect("the table can go");
+	assert!(matches!(
+		Ledger::open(&held.path),
+		Err(LedgerError::Newer(5))
+	));
+}
+
+/// Raises the oldest version that may use a ledger already at the fifth.
+fn pretend_newer_only(held: &Held) {
+	held.raw()
+		.execute_batch("UPDATE compatibility SET oldest_reader = 5")
+		.expect("the version can be set");
+}
+
+/// Some other file in the ledger's place must not be written over.
+#[test]
+fn a_file_that_is_no_ledger_is_refused_and_untouched() {
+	let held = Held::new();
+	fs::create_dir_all(held.path.parent().expect("it is in a folder"))
+		.expect("a folder can be made");
+	let text = "Not a database, but long enough to be looked at.".repeat(40);
+	fs::write(&held.path, &text).expect("a file can be written");
+	assert!(matches!(
+		Ledger::open(&held.path),
+		Err(LedgerError::Unusable(_))
+	));
+	assert_eq!(fs::read_to_string(&held.path).expect("it reads"), text);
+}
+
+/// Two agents may be the first to record at the same moment. Connections of
+/// one process wait on each other as those of two do.
+#[test]
+fn many_opening_none_at_once_make_one() {
+	for _ in 0..8 {
+		let held = Held::new();
+		thread::scope(|scope| {
+			for _ in 0..8 {
+				scope.spawn(|| held.ledger());
+			}
+		});
+		let tables: i64 = held
+			.raw()
+			.query_row(
+				"SELECT count(*) FROM sqlite_master WHERE name = 'items'",
+				[],
+				|row| row.get(0),
+			)
+			.expect("the ledger answers");
+		assert_eq!(tables, 1);
+	}
+}
+
+/// A path given by mistake may lead to another program's database, which must
+/// not gain the ledger's tables.
+#[test]
+fn another_programs_database_is_refused_and_untouched() {
+	let held = Held::new();
+	fs::create_dir_all(held.path.parent().expect("it is in a folder"))
+		.expect("a folder can be made");
+	held.raw()
+		.execute_batch("CREATE TABLE theirs (x)")
+		.expect("a table can be made");
+	let before = fs::read(&held.path).expect("the file reads");
+	assert!(matches!(
+		Ledger::open(&held.path),
+		Err(LedgerError::Foreign)
+	));
+	assert_eq!(fs::read(&held.path).expect("the file reads"), before);
+}
+
+/// A copy put back in the ledger's place is not in write-ahead mode, without
+/// which reading waits for every writer.
+#[test]
+fn a_restored_copy_is_put_in_write_ahead_mode() {
+	let held = Held::new();
+	drop(held.ledger());
+	let mode = |sql: &str| -> String {
+		held.raw()
+			.query_row(sql, [], |row| row.get(0))
+			.expect("the ledger answers")
+	};
+	assert_eq!(mode("PRAGMA journal_mode = DELETE"), "delete");
+	drop(held.ledger());
+	assert_eq!(mode("PRAGMA journal_mode"), "wal");
+}
