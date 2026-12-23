@@ -33,7 +33,7 @@ For Zed, add this to its `settings.json`:
 
 ```json
 "context_servers": {
-  "ledger": {
+  "ledger-pane-server": {
     "command": "/path/to/ledger-pane",
     "args": ["mcp"]
   }
@@ -43,10 +43,6 @@ For Zed, add this to its `settings.json`:
 **It has been tried with Zed's own agent, on a Mac.** OpenCode, JetBrains IDEs,
 VS Code and Linux are untried.
 
-Zed gives its servers to its Claude agent too. If you also have the plugin,
-Claude then sees each ledger tool twice, and what it records through this server
-is taken for another agent's: your answers are not sent to it at once.
-
 | Option | Meaning | Default |
 |---|---|---|
 | `--database <path>` | The ledger's file | `~/.claude/ledger-pane/ledger.db` |
@@ -54,6 +50,31 @@ is taken for another agent's: your answers are not sent to it at once.
 To see what agents record, and to answer it, you need the plugin, version 2.4.0
 or later. An older one sends your answer to Claude instead of the agent that
 asked.
+
+### Zed gives the server to every agent you run in it
+
+Zed passes its MCP servers on to outside agents, such as Claude or Codex, as
+well as to its own. They should then have the ledger with nothing more to set up,
+though only Claude has been seen to.
+
+**Claude with the plugin should not use this server.** It would have each ledger
+tool twice, the plugin's and this server's. What it records through this server
+is taken for another agent's, so your answer is not sent to it at once: it sees
+the answer only when it next calls the server.
+
+To hide the server from Claude, add this to `~/.claude/settings.json`:
+
+```json
+"permissions": {
+  "deny": ["mcp__ledger-pane-server"]
+}
+```
+
+- The part after `mcp__` is the server's name in Zed's settings. If you give it
+  another name there, change it here too.
+- The rule holds for every Claude Code session, and hides only a server of that
+  name. The plugin's tools, and Zed's own agent, are not affected.
+- Claude without the plugin has only this server's tools. Leave the rule out.
 
 ## What an agent can do
 
