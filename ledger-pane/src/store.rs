@@ -137,7 +137,8 @@ WHERE items.kind = 'decision' AND items.status = 'open'
 /// `events`. A ledger session's ID is unique only in its project, and so is a
 /// chat's name, which is made of one.
 const UNTOLD: &str = "project = :project AND session_id = :raiser
-  AND actor = 'person' AND delivered = 0";
+  AND actor = 'person' AND delivered = 0
+  AND action NOT IN ('answered', 'replied')";
 
 /// The one item of a project's that `:tracker` and `:id` name, as a condition
 /// on `items`: two trackers may share an ID.

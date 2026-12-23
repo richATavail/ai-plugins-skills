@@ -96,7 +96,7 @@ import { TICKET_SCHEMA, ticketDetail, ticketRequest } from './tickets.ts'
 import type { TicketRequest } from './tickets.ts'
 import { NO_SETTINGS, commandFor, isCheckable, liveTrackersOf, parseTrackers, plainContent, plainLine, plainReason, plainText, readContent, readStatus, ticketsToCheck } from './trackers.ts'
 import type { Content, TrackerCommands, TrackerSettings } from './trackers.ts'
-import { earlierSessions, repositoryAt } from './whereabouts.ts'
+import { earlierSessions, endedAs, repositoryAt } from './whereabouts.ts'
 
 const PANE = 'ledger'
 const TOOL = 'record_decision'
@@ -117,7 +117,7 @@ const LOOKUP_TIMEOUT_MS = 2_000
 // How many of the person's status commands run at a time.
 const CHECKS_AT_ONCE = 4
 const DAY_MS = 86_400_000
-/** How long an open pane goes between two looks for what other sessions and tools wrote. */
+/** How long a session goes between two looks for what other sessions and tools wrote. */
 const LOOK_MS = 2_000
 // A Button draws two brackets and their padding around its label.
 const BUTTON_CHROME = 6
@@ -218,9 +218,26 @@ let newestRead: { turn: number; ledger: Ledger; files: string | null } = {
 }
 let shownFiles: string | null = null
 let applying: Promise<unknown> = Promise.resolve()
-// The open pane's looks for what others wrote, and whether one is under way.
+// The session's looks for what others wrote, and whether one is under way.
 let looks: Timer | null = null
 let isLooking = false
+// The chat's ID and the ledger's files as answers were last sought; null to
+// seek them whatever these are.
+let sought: { id: string; files: string } | null = null
+// Whether an answer may be sent: not while a turn of the person's chat runs,
+// nor from when one was sent until the turn it begins has ended, nor, once
+// Claude Code would not take one, until a turn has.
+let isTurnRunning = false
+let isTurnAwaited = false
+let isHeldBack = false
+// Whether a waiting answer is being seen to, and the one taken from the ledger
+// that Claude does not have yet: to be sent, or to be left waiting again.
+let isSending = false
+let inHand: { mark: store.EventMark; isLeft: boolean } | null = null
+// The chats that ended by going on as the one of this ID, once any is found;
+// and the ID and awaited chats that none was found for since a turn last ended.
+let carried: { id: string; from: readonly string[] } | null = null
+let foundNone: string | null = null
 // Each project's issue prefix, or null where the tracker gave none.
 const prefixes = new Map<string, string | null>()
 
@@ -376,10 +393,48 @@ async function projectAt($: EngineInterface, root: string): Promise<{ root: stri
  * cannot be told, and the person is then asked as for any new session.
  */
 async function topicCarried($: EngineInterface, project: string, id: string) {
-  const folder = (await $.env.get('CLAUDE_CONFIG_DIR')) || `${homeFolder}/.claude`
-  const earlier = await earlierSessions(lookups($), folder, id)
+  const earlier = await earlierSessions(lookups($), await claudeFolder($), id)
 
   return earlier.length === 0 ? null : store.carriedTopic(runner($), project, earlier)
+}
+
+/** Where Claude Code keeps what is its own, transcripts among it. */
+const claudeFolder = async ($: EngineInterface): Promise<string> => (await $.env.get('CLAUDE_CONFIG_DIR')) || `${homeFolder}/.claude`
+
+/**
+ * Which of the chats `awaited`, that answers wait for, are this one: itself, or
+ * one that ended by going on under its ID, by way of others or not. Those are
+ * looked for only when an answer waits for some other chat, since that reads
+ * transcripts, and again after a turn when none is found, since one may not
+ * have been written yet.
+ */
+async function ownAmong($: EngineInterface, id: string, awaited: readonly string[]): Promise<readonly string[]> {
+  if (awaited.length === 0) return []
+  if (awaited.includes(id)) return [id]
+  if (carried?.id !== id) {
+    const asked = [id, ...awaited].join(' ')
+    if (foundNone === asked) return []
+    const [run, folder] = [lookups($), await claudeFolder($)]
+    const from: string[] = []
+    for (const one of chain(id, from)) {
+      const ended = await endedAs(run, folder, one, await earlierSessions(run, folder, one))
+      from.push(...ended.filter(earlier => earlier !== id && !from.includes(earlier)))
+    }
+    if (from.length === 0) {
+      foundNone = asked
+      return []
+    }
+    carried = { id, from }
+  }
+  const { from } = carried
+
+  return awaited.filter(chat => from.includes(chat))
+}
+
+/** `first`, then each of `more`, those added on the way too. */
+function* chain(first: string, more: readonly string[]): Generator<string> {
+  yield first
+  yield* more
 }
 
 /** The link, when it is the one a session of this ID with this root needs. */
@@ -492,6 +547,10 @@ async function tendCopies($: EngineInterface, folder: string, retentionDays: num
 async function start($: EngineInterface, retentionDays: number): Promise<void> {
   sessionId = ''
   link = null
+  sought = null
+  isTurnRunning = false
+  isTurnAwaited = false
+  isHeldBack = false
   await update($, currentAtom, () => null)
   await update($, projectAtom, () => null)
   await update($, upgradeNoticeAtom, () => null)
@@ -1380,39 +1439,114 @@ async function answerWith($: EngineInterface, key: ItemKey, option: string): Pro
     await saveAnswer($, asRead(item), { kind: 'option', option })
     return
   }
-  // The session told is the one that was read for, whatever a `/clear` makes current while the answer waits.
-  const told = sessionId
-  let untold: Awaited<ReturnType<typeof store.readNotes>> = { notes: [], read: [] }
-  try {
-    untold = await store.readNotes(runner($), told)
-  } catch (error) {
-    await fail($, 'reading the changes to tell Claude', error)
-  }
-  const changes = noteText(untold.notes, true)
-  const answer = answerText(item, answerPlace(item, await read($, sessionsAtom), await read($, topicsAtom)), option)
-  const text = changes === null ? answer : `${answer}\n\n${plainText(changes)}`
+  const place = answerPlace(item, await read($, sessionsAtom), await read($, topicsAtom))
   $.ui.toast(`Sending ${item.id}'s answer to Claude.`)
-  try {
-    const sent = await $.prompt.submit({ text, asUser: true })
-    if (sent.drop !== undefined) {
-      $.ui.toast(`${item.id}'s answer was not sent: ${sent.drop}`)
-      return
-    }
-  } catch (error) {
-    await fail($, 'sending the answer to Claude', error)
-    return
-  }
-  try {
-    if (untold.read.length > 0) await store.markTold(runner($), told, untold.read)
-  } catch (error) {
-    await fail($, 'marking the changes told', error)
-  }
+  const untold = await changesToTell($, sessionId)
+  if (!(await submitAnswer($, item, place, option, untold, () => undefined))) return
   try {
     await store.logAnswer(runner($), key, { kind: 'option', option }, sessionId, now())
   } catch (error) {
     await fail($, 'recording the answer', error)
   }
   await reload($)
+}
+
+/** Changes the session `told` has not heard of, for an answer to end with. */
+type Untold = Awaited<ReturnType<typeof store.readNotes>> & { told: string }
+
+/** Reads what the session `told` has not heard of; nothing, saying why, when it cannot be read. */
+async function changesToTell($: EngineInterface, told: string): Promise<Untold> {
+  try {
+    return { ...(await store.readNotes(runner($), told)), told }
+  } catch (error) {
+    await fail($, 'reading the changes to tell Claude', error)
+    return { notes: [], read: [], told }
+  }
+}
+
+/**
+ * Sends Claude the person's answer to `item`, `said` in their words, with the
+ * changes `untold` after it, which are then marked told. Returns whether it
+ * reached Claude; when not, the person is told why. Nothing is waited for
+ * before it is submitted, and `enters` is called as soon as it has gone in.
+ */
+async function submitAnswer($: EngineInterface, item: DecisionItem, place: string, said: string, untold: Untold, enters: () => void): Promise<boolean> {
+  const changes = noteText(untold.notes, true)
+  const answer = answerText(item, place, said)
+  const text = changes === null ? answer : `${answer}\n\n${plainText(changes)}`
+  try {
+    const sent = await $.prompt.submit({ text, asUser: true })
+    if (sent.drop !== undefined) {
+      $.ui.toast(`${item.id}'s answer was not sent: ${sent.drop}`)
+      return false
+    }
+  } catch (error) {
+    await fail($, 'sending the answer to Claude', error)
+    return false
+  }
+  // Before anything else is waited for: a turn may be a short one.
+  isTurnAwaited = true
+  enters()
+  try {
+    if (untold.read.length > 0) await store.markTold(runner($), untold.told, untold.read)
+  } catch (error) {
+    await fail($, 'marking the changes told', error)
+  }
+
+  return true
+}
+
+/** Leaves the answer in hand waiting in the ledger again. One that cannot be left so is kept in hand, for the next look. */
+async function leaveWaiting($: EngineInterface): Promise<void> {
+  if (inHand === null) return
+  inHand.isLeft = true
+  await store.returnAnswer(runner($), inHand.mark)
+  inHand = null
+}
+
+/**
+ * Sends Claude the oldest answer that waits for this chat, given where no
+ * prompt could carry it, unless one may not be sent now. `files` is what the
+ * ledger's files are like: answers are sought once for each change of them, and
+ * after each turn. All that takes time is done before the answer is taken,
+ * since what is taken may no longer stand, or be this chat's, by the time a
+ * prompt that had to wait goes in.
+ */
+async function sendWaiting($: EngineInterface, files: string): Promise<void> {
+  if (inHand?.isLeft === true) await leaveWaiting($)
+  if (!isInteractive || isTurnRunning) return
+  const id = await $.session.id()
+  // A `/clear` leaves behind the turn that was waited for.
+  if (sought !== null && sought.id !== id) isTurnAwaited = isHeldBack = false
+  if (isTurnAwaited || isHeldBack || (sought?.id === id && sought.files === files)) return
+  const chats = await ownAmong($, id, await store.awaitedChats(runner($)))
+  if (chats.length > 0) {
+    if (!(await reload($))) return
+    const untold = await changesToTell($, id)
+    if (isTurnRunning || (await $.session.id()) !== id) return
+    const taken = await store.takeAnswer(runner($), chats)
+    if (taken !== null) {
+      inHand = { mark: taken.mark, isLeft: false }
+      const { items, sessions, topics } = newestRead.ledger
+      const item = items.map(plainItem).find(one => isSameItem(one, taken.key))
+      const isCleared = (await $.session.id()) !== id
+      // Asked and answered since the read, or no longer the chat's to be told: the next look is in time.
+      if (item?.kind !== 'decision' || isCleared || isTurnRunning) {
+        await leaveWaiting($)
+        return
+      }
+      const said = plainText(taken.said.kind === 'option' ? taken.said.option : taken.said.text)
+      $.ui.toast(`Sending ${item.id}'s answer to Claude.`)
+      const enters = () => {
+        inHand = null
+      }
+      if (!(await submitAnswer($, item, answerPlace(item, sessions, topics), said, untold, enters))) {
+        isHeldBack = true
+        await leaveWaiting($)
+      }
+    }
+  }
+  sought = { id, files }
 }
 
 /**
@@ -1887,19 +2021,32 @@ async function isPaneOpen($: EngineInterface): Promise<boolean> {
 
 /**
  * One look for what other sessions and tools wrote: reads the ledger again
- * when its files are not as they were before the read shown. `timer` is the
- * one it was made by, which the look that finds the pane closed ends; the
- * pane may have been opened again since, with a timer of its own.
+ * for an open pane when its files are not as they were before the read shown,
+ * and sends Claude an answer that waits for it. `timer` is the one it was made
+ * by, which the look that finds no pane and no person ends; the pane may have
+ * been opened again since, with a timer of its own.
  */
 async function look($: EngineInterface, timer: Timer): Promise<void> {
   if (isLooking) return
   isLooking = true
   try {
-    if (!(await isPaneOpen($))) {
+    const isShown = await isPaneOpen($)
+    if (!isShown && !isInteractive) {
       timer.cancel()
       return
     }
-    if (dbPath !== null && (await ledgerFiles($, dbPath)) !== shownFiles) await reload($)
+    if (dbPath === null) return
+    const files = await ledgerFiles($, dbPath)
+    if (isShown && files !== shownFiles) await reload($)
+    // Not waited for: a prompt goes in when a running turn ends, and an open pane is kept current meanwhile.
+    if (!isSending) {
+      isSending = true
+      void sendWaiting($, files)
+        .catch((error: unknown) => $.ui.log(`ledger-pane: sending an answer that waits: ${String(error)}`, { to: 'debug' }))
+        .finally(() => {
+          isSending = false
+        })
+    }
   } catch (error) {
     $.ui.log(`ledger-pane: looking for changes to the ledger: ${String(error)}`, { to: 'debug' })
   } finally {
@@ -1907,7 +2054,7 @@ async function look($: EngineInterface, timer: Timer): Promise<void> {
   }
 }
 
-/** Begins the open pane's looks for what others write, in place of any already going. */
+/** Begins the session's looks for what others write, in place of any already going. */
 function keepLooking($: EngineInterface): void {
   looks?.cancel()
   const timer = $.clock.every(LOOK_MS, () => void look($, timer))
@@ -1959,7 +2106,8 @@ export const register: Register = (on, options) => {
   trackersFile = typeof options.trackers_file === 'string' ? options.trackers_file.trim() : ''
 
   on('session.start', async ($, e, next) => {
-    isInteractive = e.isInteractive || (await isAdapterChat($))
+    // A desktop app or a phone may have been attached since before the plugin was loaded again.
+    isInteractive = e.isInteractive || (await isAdapterChat($)) || (await $.session.surfaces()).length > 0
     await $.command.register({ name: 'ledger', description: 'Show or hide the ledger of decisions and tickets, by project, topic and session' })
     await $.command.register({ name: 'ledger-background', description: 'Switch the ledger pane between an opaque and a transparent background for this session' })
     await $.tool.register({
@@ -1993,7 +2141,7 @@ export const register: Register = (on, options) => {
     await start($, retentionDays)
     // A change to the options loads the plugin again under an open pane.
     await repaintPane($)
-    if (await isPaneOpen($)) keepLooking($)
+    if (isInteractive || (await isPaneOpen($))) keepLooking($)
 
     return next(e)
   })
@@ -2004,6 +2152,19 @@ export const register: Register = (on, options) => {
   // session's next use, and the topic question is put on the next prompt.
   on('session.attach', async ($, e, next) => {
     isInteractive = true
+    keepLooking($)
+
+    return next(e)
+  })
+
+  // An answer taken and not yet with Claude would be lost with the process. After
+  // a `/clear` or a resume that goes on, and what was submitted goes in.
+  on('session.end', async ($, e, next) => {
+    try {
+      if (e.reason !== 'clear' && e.reason !== 'resume') await leaveWaiting($)
+    } catch (error) {
+      $.ui.log(`ledger-pane: leaving an answer waiting: ${String(error)}`, { to: 'debug' })
+    }
 
     return next(e)
   })
@@ -2012,7 +2173,21 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: 'ledger-background' }, async $ => ({ text: await toggleBackground($) }))
 
+  on('turn.start', async ($, e, next) => {
+    isTurnRunning = true
+
+    return next(e)
+  })
+
   on('turn.complete', async ($, e, next) => {
+    // A subagent's turn ends within one of the chat's own.
+    if (e.agentId === undefined) {
+      isTurnRunning = false
+      isTurnAwaited = false
+      isHeldBack = false
+      sought = null
+      foundNone = null
+    }
     // Picks up what parallel sessions in this project recorded meanwhile.
     await reload($)
 

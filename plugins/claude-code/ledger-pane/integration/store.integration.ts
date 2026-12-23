@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import {
+  awaitedChats,
   clearItem,
   editDecision,
   ensureProject,
@@ -30,7 +31,9 @@ import {
   readNotes,
   reopenDecision,
   rows,
+  returnAnswer,
   settleDecision,
+  takeAnswer,
   takeNotes,
   trackTicket,
   trackedTickets,
@@ -205,6 +208,92 @@ test('clearing another agent’s item leaves it word of how that was settled', a
   ])
   assert.deepEqual(await takeNotes(run, 's1'), [])
   assert.deepEqual(await itemsOf(run), [])
+})
+
+/** An answer the person gave outside Claude Code, waiting for the chat `raiser`. */
+const givenOutside = (run: Runner, id: string, detail: string, raiser = 's1', at = NOW, action = 'answered') =>
+  run(`INSERT INTO events (project, item_id, title, session_id, at, actor, action, detail)
+VALUES ('${ROOT}', '${id}', 'Which store?', '${raiser}', '${at}', 'person', '${action}', '${detail}');`)
+
+/** What is taken for a chat that was carried on from none, as an ID and words. */
+const taken = async (run: Runner, chat = 's1') => {
+  const found = await takeAnswer(run, [chat])
+  return found === null ? null : [found.key.id, found.said.kind === 'option' ? found.said.option : found.said.text]
+}
+
+// The person may answer again before Claude has been sent the first, and that
+// one is no longer what they say. Each decision's answer is a prompt of its own.
+test('of the answers that wait, the last to each decision is taken, once', async () => {
+  const run = await ready()
+  const session = await link(run)
+  const [first, second] = [await openDecision(run, decision(session), 'agent', NOW), await openDecision(run, decision(session), 'agent', NOW)]
+  await givenOutside(run, first, 'SQLite')
+  await givenOutside(run, second, 'neither', 's1', NOW, 'replied')
+  await givenOutside(run, first, 'JSON')
+  assert.deepEqual([await taken(run), await taken(run), await taken(run)], [[second, 'neither'], [first, 'JSON'], null])
+  assert.deepEqual(rows(await run('SELECT 1 FROM events WHERE delivered = 0 AND actor = \'person\';')), [])
+})
+
+// Claude must not be sent an answer to a question since reworded, put aside
+// or settled; and one that the pane sent itself has reached it.
+test('an answer that does not stand is not taken', async () => {
+  const run = await ready()
+  const session = await link(run)
+  const make = async () => ({ project: ROOT, tracker: '', id: await openDecision(run, decision(session), 'agent', NOW) })
+  const edited = await make()
+  await givenOutside(run, edited.id, 'JSON')
+  await editDecision(run, edited, { title: 'Now?', options: null }, 's1', NOW)
+  const settled = await make()
+  await givenOutside(run, settled.id, 'JSON')
+  await settleDecision(run, settled, { status: 'resolved', resolution: 'JSON' }, 'person', 's1', NOW)
+  await reopenDecision(run, settled, 's1', NOW)
+  const sent = await make()
+  await givenOutside(run, sent.id, 'JSON')
+  await logAnswer(run, sent, { kind: 'option', option: 'SQLite' }, 's1', NOW)
+  assert.equal(await taken(run), null)
+  // The person's other changes are left for what tells of them.
+  assert.deepEqual((await takeNotes(run, 's1')).map(note => note.action), ['resolved', 'reopened'])
+})
+
+// An answer belongs to the chat that asked, under whichever ID it goes on.
+test('an answer is taken for the chats asked for, and no other', async () => {
+  const run = await ready()
+  const id = await openDecision(run, decision(await link(run)), 'agent', NOW)
+  await givenOutside(run, id, 'JSON')
+  assert.deepEqual([await awaitedChats(run), await takeAnswer(run, ['s2'])], [['s1'], null])
+  assert.equal((await takeAnswer(run, ['s2', 's1']))?.key.id, id)
+  assert.deepEqual(await awaitedChats(run), [])
+})
+
+// The answer never reached Claude, so it must be there for the next try.
+test('an answer returned is taken again', async () => {
+  const run = await ready()
+  const id = await openDecision(run, decision(await link(run)), 'agent', NOW)
+  await givenOutside(run, id, 'JSON')
+  const found = await takeAnswer(run, ['s1'])
+  assert.ok(found !== null)
+  await returnAnswer(run, found.mark)
+  assert.deepEqual(await taken(run), [id, 'JSON'])
+})
+
+// An editor may reopen a chat that also runs in a terminal. Each process looks
+// at the same moment, as the same write tells them to.
+test('of many processes taking one answer, one gets it', async () => {
+  const run = await ready()
+  const id = await openDecision(run, decision(await link(run)), 'agent', NOW)
+  await givenOutside(run, id, 'JSON')
+  const found = await Promise.all(Array.from({ length: 8 }, () => taken(run)))
+  assert.deepEqual(found.filter(one => one !== null), [[id, 'JSON']])
+})
+
+// Every session looks at every change, and a write would be one more change
+// for each of the others to look at, without end.
+test('looking for an answer when there is none writes nothing', async () => {
+  const run = await ready()
+  await openDecision(run, decision(await link(run)), 'agent', NOW)
+  const scripts: string[] = []
+  assert.deepEqual(await awaitedChats(async sql => (scripts.push(sql), run(sql))), [])
+  assert.ok(scripts.every(sql => !/BEGIN|UPDATE|CREATE/.test(sql)), scripts.join('\n'))
 })
 
 // An answer from the pane reads the changes before it is sent and marks them

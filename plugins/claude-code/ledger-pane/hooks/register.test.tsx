@@ -64,7 +64,11 @@ type Machine = {
   // What git says of a folder (`git -C <folder> …`), null outside a repository.
   git?: (folder: string) => string | null
   // The line of a session's transcript that names what it was forked from.
-  forkedFrom?: string | (() => Promise<string>)
+  forkedFrom?: string | ((id: string) => Promise<string>)
+  // The line of an earlier one's that says what it went on as.
+  wentOn?: (id: string) => string
+  // Where the session draws, by the host's names.
+  surfaces?: readonly string[]
   // The session's ID, when it changes under the plugin.
   id?: () => string
   // The size and modified time of the ledger's files by name, `ledger.db` or
@@ -106,6 +110,8 @@ function world(
     return { value: root.startsWith('/work/') ? { root, remote: null, internal: false, name: null } : null }
   })
   on('session.root', () => ({ value: rootOf() }))
+  on('session.surfaces', () => ({ value: (machine.surfaces ?? []) as never }))
+  on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
   on('ui.panes', async () => {
     pane.asked = (pane.asked ?? 0) + 1
     const value = pane.isUp ? [{ id: 'ledger', title: 'Ledger', isShown: true, isFocused: false, isPlaced: true }] : []
@@ -171,7 +177,9 @@ function world(
     }
     if (e.argv[0] === 'git' || e.argv[0] === 'grep') {
       if (e.argv[0] === 'grep') calls.searched.push(e.argv.at(-1) ?? '')
-      const line = typeof machine.forkedFrom === 'function' ? await machine.forkedFrom() : machine.forkedFrom
+      const asked = e.argv.find(one => one.startsWith('--include='))?.slice('--include='.length, -'.jsonl'.length) ?? ''
+      if (e.argv.some(one => one.includes('continued-in'))) return ok(machine.wentOn?.(asked) ?? '')
+      const line = typeof machine.forkedFrom === 'function' ? await machine.forkedFrom(asked) : machine.forkedFrom
       const said = e.argv[0] === 'git' ? (machine.git?.(e.argv[2] ?? '') ?? null) : (line ?? null)
       return said === null ? { value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } : ok(said)
     }
@@ -192,6 +200,9 @@ function world(
 
   return calls
 }
+
+/** How long the plugin goes between two looks at the ledger's files. */
+const LOOK_MS = 2_000
 
 /** The ledger session every test session is linked to. */
 const LINKED = '[{"ledger_session":"S-0001"}]'
@@ -1533,8 +1544,6 @@ describe('the pane', () => {
 })
 
 describe('an open pane and what others write', () => {
-  /** How long the pane goes between two looks at the ledger's files. */
-  const LOOK_MS = 2_000
 
   /** A ticket's row as `load` reads it, titled `title`. */
   const titled = (title: string): string => `[${JSON.stringify(ticketRow('jira', 'PROJ-1', { title }))}]`
@@ -1596,16 +1605,17 @@ describe('an open pane and what others write', () => {
     const calls = world(on, ledger.sqlite, undefined, undefined, { isUp: false, painted: [] }, { files: {}, stat: ledger.stat })
     await start($)
     await toggle($)
-    await clock.settle()
+    // The first look seeks the answers that wait.
+    await clock.advance(LOOK_MS)
     const [ran, looked] = [calls.sql.length, calls.looked]
     await clock.advance(10 * LOOK_MS)
     expect(calls.sql.length).toBe(ran)
     expect(calls.looked).toBe(looked + 10)
   })
 
-  // A closed pane has nothing to show, and closing it must end the looks
-  // rather than leave one more running each time it is opened.
-  test('looks only while the pane is open, once per interval however often it was opened', async ($, on) => {
+  // The pane and the answers that wait share one look, and opening the pane
+  // must not leave one more running each time.
+  test('looks once per interval, whether the pane is open or not and however often it was', async ($, on) => {
     const clock = mock.clock(on)
     const pane: PaneSurface = { isUp: false, painted: [] }
     const ledger = shared()
@@ -1614,7 +1624,7 @@ describe('an open pane and what others write', () => {
     await clock.advance(3 * LOOK_MS)
     const atStart = calls.looked
     await clock.advance(3 * LOOK_MS)
-    expect(calls.looked).toBe(atStart)
+    expect(calls.looked).toBe(atStart + 3)
 
     await toggle($)
     pane.isUp = false
@@ -1624,11 +1634,20 @@ describe('an open pane and what others write', () => {
     await clock.advance(3 * LOOK_MS)
     expect(calls.looked).toBe(reopened + 3)
 
+  })
+
+  // A script's session has no person to look for, and no pane once it closes.
+  test('a session with no person stops looking when its pane closes', async ($, on) => {
+    const clock = mock.clock(on)
+    const pane: PaneSurface = { isUp: true, painted: [] }
+    const calls = world(on, shared().sqlite, undefined, undefined, pane)
+    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: false })
+    await clock.advance(LOOK_MS)
     pane.isUp = false
     await clock.advance(LOOK_MS)
-    const closed = pane.asked
+    const closed = [pane.asked, calls.looked]
     await clock.advance(5 * LOOK_MS)
-    expect(pane.asked).toBe(closed)
+    expect([pane.asked, calls.looked]).toEqual(closed)
   })
 
   // A look that found the pane closed may end after it was opened again; it
@@ -2280,6 +2299,357 @@ describe('answering a decision from the pane', () => {
     expect(logged).toContain("status = 'open'")
     expect(calls.sql.some(sql => sql.includes('UPDATE items SET'))).toBe(false)
     await ui.unmount()
+  })
+
+  /**
+   * A ledger in which answers wait to the one open decision, given by the
+   * person outside Claude Code. `write` adds one, as another program does;
+   * `asker` is the chat they are for, `chats` gathers whose were taken, `left` those taken and left waiting
+   * again, and `fails` makes the scripts holding it fail.
+   */
+  const waiting = (...given: string[]) => {
+    let wrote = 1
+    let taken: string | undefined
+    const ledger = {
+      asker: 's1',
+      chats: [] as string[][],
+      given,
+      left: 0,
+      fails: null as string | null,
+      write: (...answers: string[]) => {
+        given.push(...answers)
+        wrote += 1
+      },
+      stat: (name: string) => (name === 'ledger.db' ? { size: 4096, mtimeMs: wrote } : null),
+      sqlite: (sql: string): string | null => {
+        if (ledger.fails !== null && sql.includes(ledger.fails)) return null
+        if (sql.includes(SEEKING)) return given.length > 0 ? JSON.stringify([{ session_id: ledger.asker }]) : ''
+        if (sql.includes(TAKING)) {
+          wrote += 1
+          ledger.chats.push(JSON.parse(/json_each\('(.*?)'\)/.exec(sql)?.[1] ?? '[]'))
+          taken = given.shift()
+          return taken === undefined
+            ? ''
+            : JSON.stringify([{ seq: 9, project: ROOT, tracker: '', item_id: 'D-A9Z6', at: ANSWERED_AT, action: 'replied', detail: taken }])
+        }
+        if (sql.includes(LEAVING)) {
+          wrote += 1
+          ledger.left += 1
+          if (taken !== undefined) given.unshift(taken)
+          taken = undefined
+        }
+        return holding(decisionRow('open'))(sql)
+      },
+    }
+    return ledger
+  }
+  // What only the scripts seeking answers, taking one, and leaving it waiting again, hold.
+  const SEEKING = 'SELECT DISTINCT w.session_id'
+  const TAKING = 'UPDATE events AS w'
+  const LEAVING = 'SET delivered = 0'
+
+  /** A session whose ledger is `ledger`, and the clock its looks go by. */
+  const lookingAt = (on: On, ledger: ReturnType<typeof waiting>, machine: Partial<Machine> = {}, pane?: PaneSurface) => {
+    const clock = mock.clock(on)
+    on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+    on('turn.complete', (_$, e) => ({ text: e.answer }))
+    const calls = world(on, sql => ledger.sqlite(sql), undefined, undefined, pane, { files: {}, stat: ledger.stat, ...machine })
+    return { clock, calls }
+  }
+
+  /** A turn of the chat, or of a subagent, beginning and ending. */
+  const begin = ($: Engine) => $.turn.start({ turnId: 't1' } as Parameters<Engine['turn']['start']>[0])
+  const end = ($: Engine, agentId?: string) =>
+    $.turn.complete({ turnId: 't1', answer: '', durationMs: 1, isAborted: false, reason: 'answer', ...(agentId === undefined ? {} : { agentId }) } as Parameters<
+      Engine['turn']['complete']
+    >[0])
+
+  const said = (seen: { submitted: { text: string }[] }) => seen.submitted.map(one => one.text.split('Answer: ')[1])
+
+  // The person answered in a terminal beside their editor: the chat that asked
+  // is idle, and no one will press anything in it.
+  test('an answer given elsewhere is sent to an idle chat with its pane closed', async ($, on) => {
+    const ledger = waiting()
+    const { clock } = lookingAt(on, ledger)
+    const seen = promptBox(on)
+    await start($)
+    await clock.advance(LOOK_MS)
+    expect(seen.submitted).toEqual([])
+    ledger.write('neither\nof them')
+    await clock.advance(LOOK_MS)
+    expect(seen.submitted).toEqual([
+      {
+        text: 'From the ledger pane: answering D-A9Z6 in repo › Unsorted › S-0001 "Oct 25", still open.\nQuestion: Which way?\nAnswer: neither\nof them',
+        asUser: true,
+      },
+    ])
+    expect(ledger.chats.at(-1)).toEqual(['s1'])
+  })
+
+  // Claude answers only the later of two that come in one turn.
+  test('answers that wait are sent one to a turn, and none while one runs', async ($, on) => {
+    const ledger = waiting('one', 'two', 'three')
+    const { clock } = lookingAt(on, ledger)
+    const seen = promptBox(on)
+    await start($)
+    await begin($)
+    await clock.advance(3 * LOOK_MS)
+    expect(said(seen)).toEqual([])
+    await end($, 'a-subagent')
+    await clock.advance(2 * LOOK_MS)
+    expect(said(seen)).toEqual([])
+    await end($)
+    await clock.advance(3 * LOOK_MS)
+    expect(said(seen)).toEqual(['one'])
+    await begin($)
+    await end($)
+    await clock.advance(3 * LOOK_MS)
+    expect(said(seen)).toEqual(['one', 'two'])
+    await end($)
+    await clock.advance(LOOK_MS)
+    expect(said(seen)).toEqual(['one', 'two', 'three'])
+  })
+
+  // Another plugin may refuse every prompt, and a try each look would never end.
+  test('an answer that does not reach Claude waits again, and is not tried until a turn ends', async ($, on) => {
+    const ledger = waiting('one')
+    const { clock } = lookingAt(on, ledger)
+    let tried = 0
+    on('prompt.submit', () => {
+      tried += 1
+      return { drop: 'not now' }
+    })
+    await start($)
+    await clock.advance(5 * LOOK_MS)
+    expect(tried).toBe(1)
+    expect([ledger.left, ledger.given]).toEqual([1, ['one']])
+    await end($)
+    await clock.advance(LOOK_MS)
+    expect(tried).toBe(2)
+  })
+
+  // `claude -p` in a script must do what it was asked and end. An open pane has
+  // it look at the ledger all the same.
+  test('a session run by a script is sent no answer', async ($, on) => {
+    const ledger = waiting('one')
+    const { clock } = lookingAt(on, ledger, {}, { isUp: true, painted: [] })
+    const seen = promptBox(on)
+    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: false })
+    await clock.advance(3 * LOOK_MS)
+    expect([seen.submitted, ledger.chats]).toEqual([[], []])
+  })
+
+  // Every session looks every two seconds for as long as it is open.
+  test('a look that finds nothing changed runs nothing', async ($, on) => {
+    const { clock, calls } = lookingAt(on, waiting())
+    await start($)
+    await clock.advance(LOOK_MS)
+    const ran = [calls.sql.length, calls.searched.length]
+    await clock.advance(30 * LOOK_MS)
+    expect([calls.sql.length, calls.searched.length]).toEqual(ran)
+  })
+
+  const FORK = '{"type":"derived-from","v":1,"sessionId":"s1","sessions":[{"type":"claude_code_session","id":"s0","via":"fork"}]}\n'
+  const wentOnAs = (id: string) => `{"type":"continued-in","timestamp":"2026-12-22T12:00:00Z","sessionId":"s0","continuedInSessionId":"${id}"}\n`
+
+  // Claude Code may go on with a chat under a new ID. A fork the person made
+  // looks the same from its own side, but the chat it came from lives on.
+  test('a chat is sent the answers of the one it goes on from, and a fork is not', async ($, on) => {
+    const ledger = waiting('one')
+    ledger.asker = 's0'
+    let went = wentOnAs('another')
+    const { clock } = lookingAt(on, ledger, { forkedFrom: FORK, wentOn: () => went })
+    const seen = promptBox(on)
+    await start($)
+    await clock.advance(LOOK_MS)
+    expect(ledger.chats).toEqual([])
+    // Its transcript may be written late, so it is asked again after a turn.
+    went = wentOnAs('s1')
+    await end($)
+    await clock.advance(LOOK_MS)
+    expect([ledger.chats, said(seen)]).toEqual([[['s0']], ['one']])
+  })
+
+  // A chat may be carried on more than once, each time from the last.
+  test('a chat is sent the answers of the first it goes on from by way of another', async ($, on) => {
+    const ledger = waiting('one')
+    ledger.asker = 's8'
+    const from: Record<string, string> = { s1: 's9', s9: 's8' }
+    const to: Record<string, string> = { s8: 's9', s9: 's1' }
+    const { clock } = lookingAt(on, ledger, {
+      forkedFrom: async id => (id in from ? FORK.replace('"id":"s0"', `"id":"${from[id]}"`) : ''),
+      wentOn: id => wentOnAs(to[id] ?? 'none'),
+    })
+    await start($)
+    await clock.advance(LOOK_MS)
+    expect(ledger.chats).toEqual([['s8']])
+  })
+
+  // An answer may wait for good for a chat that is never opened again, and a
+  // search reads transcripts, which grow long.
+  test('transcripts are not searched at each change of the ledger', async ($, on) => {
+    const ledger = waiting('one')
+    ledger.asker = 'gone'
+    const { clock, calls } = lookingAt(on, ledger)
+    await start($)
+    await clock.advance(LOOK_MS)
+    const searched = calls.searched.length
+    expect(searched).toBeGreaterThan(0)
+    for (let at = 0; at < 5; at += 1) {
+      ledger.write()
+      await clock.advance(LOOK_MS)
+    }
+    expect(calls.searched.length).toBe(searched)
+  })
+
+  // The person cleared the chat in the moment its answer was taken.
+  test('an answer is not sent to the chat a `/clear` made meanwhile', async ($, on) => {
+    const ledger = waiting('one')
+    let id = 's1'
+    const { clock } = lookingAt(on, { ...ledger, sqlite: sql => {
+      if (sql.includes(TAKING)) id = 's2'
+      return ledger.sqlite(sql)
+    } }, { id: () => id })
+    const seen = promptBox(on)
+    await start($)
+    await clock.advance(3 * LOOK_MS)
+    expect([seen.submitted, ledger.given]).toEqual([[], ['one']])
+  })
+
+  /** A prompt box that takes a prompt only once let, as one does while a turn runs. */
+  const busyBox = (on: On) => {
+    const box = { entered: [] as string[], let: () => {} }
+    const idle = new Promise<void>(resolve => {
+      box.let = resolve
+    })
+    on('prompt.submit', async (_$, e) => {
+      await idle
+      box.entered.push(e.text)
+      return { text: e.text }
+    })
+    return box
+  }
+
+  // The person sent a prompt in the moment the answer was taken, and it waits
+  // out their turn: the open pane must go on showing what others write.
+  test('while an answer waits to go in, the ledger is still looked at', async ($, on) => {
+    const { clock, calls } = lookingAt(on, waiting('one'))
+    busyBox(on)
+    await start($)
+    await clock.advance(LOOK_MS)
+    const looked = calls.looked
+    await clock.advance(5 * LOOK_MS)
+    expect(calls.looked).toBeGreaterThan(looked + 4)
+  })
+
+  // Closing the terminal in that moment must not lose what the person said.
+  test('an answer that has not gone in when the session ends is left waiting', async ($, on) => {
+    const ledger = waiting('one')
+    const { clock } = lookingAt(on, ledger)
+    busyBox(on)
+    await start($)
+    await clock.advance(LOOK_MS)
+    expect(ledger.given).toEqual([])
+    // It goes in all the same after a `/clear`, and must not be sent twice.
+    await $.session.end({ reason: 'clear', sessionId: 's1' } as Parameters<Engine['session']['end']>[0])
+    expect(ledger.given).toEqual([])
+    await $.session.end({ reason: 'prompt_input_exit', sessionId: 's1' } as Parameters<Engine['session']['end']>[0])
+    expect(ledger.given).toEqual(['one'])
+  })
+
+  // The pane sends its own answers the same way, and the one that waits must
+  // not be taken for sent with it.
+  test('an option pressed while an answer waits to go in does not lose that one', async ($, on) => {
+    const ledger = waiting('one')
+    const { clock } = lookingAt(on, ledger)
+    on('prompt.submit', async (_$, e) => (e.text.includes('Answer: one') ? new Promise<never>(() => {}) : { text: e.text }))
+    await start($)
+    await clock.advance(LOOK_MS)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: ITEM })
+    await ui.press({ key: OPTION_B })
+    await $.session.end({ reason: 'prompt_input_exit', sessionId: 's1' } as Parameters<Engine['session']['end']>[0])
+    expect(ledger.given).toEqual(['one'])
+    await ui.unmount()
+  })
+
+  // An idle chat has no turn to end, so nothing else would ever set it going.
+  test('a read that fails is no reason to hold an answer back', async ($, on) => {
+    const ledger = waiting('one')
+    const { clock } = lookingAt(on, ledger)
+    const seen = promptBox(on)
+    await start($)
+    ledger.fails = 'FROM items\nWHERE kind IN'
+    await clock.advance(2 * LOOK_MS)
+    expect(seen.submitted).toEqual([])
+    ledger.fails = null
+    await clock.advance(LOOK_MS)
+    expect(said(seen)).toEqual(['one'])
+  })
+
+  // The ledger is busy as the answer is put back: it must not stay marked told.
+  test('an answer that cannot be left waiting is left so by a later look', async ($, on) => {
+    const ledger = waiting('one')
+    const { clock } = lookingAt(on, ledger)
+    on('prompt.submit', () => ({ drop: 'not now' }))
+    ledger.fails = LEAVING
+    await start($)
+    await clock.advance(2 * LOOK_MS)
+    expect(ledger.given).toEqual([])
+    ledger.fails = null
+    await clock.advance(LOOK_MS)
+    expect(ledger.given).toEqual(['one'])
+  })
+
+  // An interrupted turn can be over before the changes are marked told.
+  test('a turn that ends at once does not hold back the next answer', async ($, on) => {
+    const ledger = waiting('one', 'two')
+    const clock = mock.clock(on)
+    on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+    on('turn.complete', (_$, e) => ({ text: e.answer }))
+    world(
+      on,
+      async sql => {
+        if (sql.includes('SELECT seq, at, item_id')) return reopened(sql)
+        if (sql.includes('UPDATE events SET delivered = 1')) {
+          await begin($)
+          await end($)
+        }
+        return ledger.sqlite(sql)
+      },
+      undefined, undefined, undefined, { files: {}, stat: ledger.stat },
+    )
+    const seen = promptBox(on)
+    await start($)
+    await clock.advance(4 * LOOK_MS)
+    expect(seen.submitted).toHaveLength(2)
+    expect(seen.submitted[0]?.text).toContain('Answer: one\n\n')
+    expect(seen.submitted[0]?.text).toContain('reopened')
+  })
+
+  // The desktop app is not attached anew when the plugin is loaded again.
+  test('a session that a client draws is a person’s from its start', async ($, on) => {
+    const ledger = waiting('one')
+    const { clock } = lookingAt(on, ledger, { surfaces: ['desktop'] })
+    const seen = promptBox(on)
+    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: false })
+    await clock.advance(LOOK_MS)
+    expect(said(seen)).toEqual(['one'])
+  })
+
+  // `/clear` gives the chat a new ID, and what was asked before it is another's.
+  test('answers are sought for the chat’s ID as it is now', async ($, on) => {
+    let id = 's1'
+    const ledger = waiting()
+    const { clock } = lookingAt(on, ledger, { id: () => id })
+    await start($)
+    await clock.advance(LOOK_MS)
+    id = 's2'
+    ledger.asker = 's2'
+    ledger.given.push('one')
+    await clock.advance(LOOK_MS)
+    expect(ledger.chats).toEqual([['s2']])
   })
 
   /** A ledger holding the decision, and a reopening of it that Claude has not been told of. */

@@ -70,3 +70,29 @@ export async function earlierSessions(run: CommandRunner, claudeFolder: string, 
 
   return [...new Set((said?.stdout ?? '').split('\n').flatMap(forksIn))].filter(earlier => earlier !== id)
 }
+
+/** The ID that a transcript's line says its session went on under, or null when it says no such thing. */
+const wentOnAs = (line: string): string | null => {
+  try {
+    const { type, continuedInSessionId } = (JSON.parse(line) ?? {}) as { type?: unknown; continuedInSessionId?: unknown }
+    return type === 'continued-in' && typeof continuedInSessionId === 'string' ? continuedInSessionId : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Those of the sessions `earlier` that ended by going on as session `id`,
+ * which a line of their own transcripts says. A person's fork of a session has
+ * none: that one may still be running, or be opened again.
+ */
+export async function endedAs(run: CommandRunner, claudeFolder: string, id: string, earlier: readonly string[]): Promise<string[]> {
+  const isEnded = async (one: string) => {
+    const argv = ['grep', '-rhF', `--include=${one}.jsonl`, '"type":"continued-in"', `${claudeFolder}/projects/`]
+    const said = await ranOrNull(run, argv, claudeFolder)
+    return (said?.stdout ?? '').split('\n').some(line => wentOnAs(line) === id)
+  }
+  const found = await Promise.all(earlier.map(isEnded))
+
+  return earlier.filter((_, at) => found[at])
+}

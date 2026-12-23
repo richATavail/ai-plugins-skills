@@ -1611,8 +1611,13 @@ ${eventSql(key, title, sessionId, now, 'person', 'untracked', null)}
 COMMIT;`)
 }
 
-/** The person's changes that a session (`v`, a literal holding `sessionId`) has not been told of, as a condition on `events`. */
-const isUntold = (v: string): string => `session_id = json_extract(${v}, '$.sessionId') AND actor = 'person' AND delivered = 0`
+/**
+ * The person's changes that a session (`v`, a literal holding `sessionId`) has
+ * not been told of, as a condition on `events`. An answer that waits is none of
+ * them: it is sent whole, by {@link takeAnswer}.
+ */
+const isUntold = (v: string): string =>
+  `session_id = json_extract(${v}, '$.sessionId') AND actor = 'person' AND delivered = 0 AND action NOT IN ('answered', 'replied')`
 
 /** An event's row as the change it tells of. */
 const toNote = (row: Record<string, unknown>): Note => ({
@@ -1669,6 +1674,54 @@ export async function markTold(run: Runner, sessionId: string, read: readonly Ev
   await run(`UPDATE events SET delivered = 1 WHERE ${isUntold(v)} AND (seq, item_id, action, at) IN (
   SELECT json_extract(value, '$.seq'), json_extract(value, '$.itemId'), json_extract(value, '$.action'), json_extract(value, '$.at')
   FROM json_each(${v}, '$.read'));`)
+}
+
+/** An answer taken to be sent to Claude, and what {@link returnAnswer} finds it by. */
+export type TakenAnswer = { key: ItemKey; said: SentAnswer; mark: EventMark }
+
+/** An answer that waits for a Claude chat, standing or not, as a condition on `events` as `w`. */
+const WAITS = `w.actor = 'person' AND w.delivered = 0 AND w.action IN ('answered', 'replied')`
+
+/** The Claude chats that an answer waits for, standing or not. It only reads: every session looks at each write. */
+export async function awaitedChats(run: Runner): Promise<string[]> {
+  return rows(await run(`SELECT DISTINCT w.session_id FROM events AS w WHERE ${WAITS} ORDER BY w.session_id;`)).map(row => String(row.session_id))
+}
+
+/**
+ * Takes the oldest answer that waits for one of the Claude chats `chats` and
+ * still stands ({@link STANDING_ANSWER}), marking it delivered in the same
+ * transaction, so that of several processes of one chat one gets it. Those
+ * that no longer stand are marked too, and never given.
+ */
+export async function takeAnswer(run: Runner, chats: readonly string[]): Promise<TakenAnswer | null> {
+  const waits = `${WAITS} AND w.session_id IN (SELECT value FROM json_each(${literal(chats)}))`
+  const stands = `EXISTS (SELECT 1 FROM items
+    WHERE items.project = w.project AND items.tracker = w.tracker AND items.id = w.item_id AND w.seq = (${STANDING_ANSWER}))`
+  const [row] = rows(
+    await run(`BEGIN IMMEDIATE;
+SELECT w.seq, w.project, w.tracker, w.item_id, w.at, w.action, w.detail FROM events AS w
+WHERE ${waits} AND ${stands}
+ORDER BY w.seq LIMIT 1;
+UPDATE events AS w SET delivered = 1
+WHERE ${waits} AND (NOT ${stands} OR w.seq = (SELECT MIN(w.seq) FROM events AS w WHERE ${waits} AND ${stands}));
+COMMIT;`),
+  )
+  if (row === undefined) return null
+  const [itemId, action, detail] = [String(row.item_id), String(row.action), String(row.detail)]
+
+  return {
+    key: { project: String(row.project), tracker: String(row.tracker), id: itemId },
+    said: action === 'answered' ? { kind: 'option', option: detail } : { kind: 'reply', text: detail },
+    mark: { seq: Number(row.seq), itemId, action, at: String(row.at) },
+  }
+}
+
+/** Leaves an answer that {@link takeAnswer} gave, and that did not reach Claude, waiting as it was. */
+export async function returnAnswer(run: Runner, mark: EventMark): Promise<void> {
+  const v = literal(mark)
+  await run(`UPDATE events SET delivered = 0
+WHERE seq = json_extract(${v}, '$.seq') AND item_id = json_extract(${v}, '$.itemId')
+  AND action = json_extract(${v}, '$.action') AND at = json_extract(${v}, '$.at');`)
 }
 
 /**

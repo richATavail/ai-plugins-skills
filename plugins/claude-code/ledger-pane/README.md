@@ -235,6 +235,12 @@ supersedes that answer and the line goes. Other changes you made in the pane,
 such as reopening the decision, are told to Claude at the end of the answer,
 by ID.
 
+An answer can also be given outside Claude Code, by a program that shares the
+ledger. The Claude chat that asked sends itself the answer within a few seconds,
+its pane open or not, or when you next open that chat. Several are sent one at a
+time, each after Claude has replied to the last. An editor may show only Claude's
+reply: Zed does not show the answer above it.
+
 | Key | On | Does |
 |---|---|---|
 | `1`–`9` | open decision, expanded | Answer it with that option, sent to Claude, or saved for the other agent that raised it (see above) |

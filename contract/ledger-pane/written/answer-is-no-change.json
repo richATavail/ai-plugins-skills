@@ -1,0 +1,131 @@
+{
+  "why": "An answer that waits for a chat is no change to tell of: it is left waiting, whole, for what sends answers.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "s2"
+      }
+    ],
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "S-0002",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "s2"
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "answered",
+        "detail": "JSON",
+        "session_id": "s2",
+        "delivered": false
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "moved",
+        "detail": "S-0002",
+        "session_id": "s2",
+        "delivered": false
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "replied",
+        "detail": "neither",
+        "session_id": "s2",
+        "delivered": false
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "take",
+      "by": "S-0002",
+      "gives": [
+        {
+          "id": "D-0001",
+          "action": "moved",
+          "detail": "S-0002"
+        }
+      ]
+    },
+    {
+      "do": "take",
+      "by": "S-0002",
+      "gives": []
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "",
+        "id": "D-0001",
+        "kind": "decision",
+        "ledger_session": "S-0002",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "resolution": null,
+        "source": "tool",
+        "session_id": "s2",
+        "is_settled": false
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "answered",
+        "detail": "JSON",
+        "session_id": "s2",
+        "delivered": false
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "moved",
+        "detail": "S-0002",
+        "session_id": "s2",
+        "delivered": true
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "replied",
+        "detail": "neither",
+        "session_id": "s2",
+        "delivered": false
+      }
+    ]
+  }
+}

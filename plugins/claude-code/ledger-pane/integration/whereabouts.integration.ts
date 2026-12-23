@@ -9,7 +9,7 @@ import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { earlierSessions, repositoryAt } from '../hooks/whereabouts.ts'
+import { earlierSessions, endedAs, repositoryAt } from '../hooks/whereabouts.ts'
 import { command, freshFolder } from './harness.ts'
 
 /** Runs git with an identity of its own, so the person's settings are not needed. */
@@ -115,4 +115,17 @@ test('what grep found counts, though it could not read everything', async () => 
   const folder = claudeFolder({ '-work-a/new.jsonl': derived('new', 'old') })
   const partly = async (argv: readonly string[], cwd: string) => ({ ...(await command(argv, cwd)), exitCode: 2 })
   assert.deepEqual(await earlierSessions(partly, folder, 'new'), ['old'])
+})
+
+// A person's fork leaves the session it came from as it was, to be opened again.
+test('only a session that says it went on as this one ended so', async () => {
+  const wentOn = (as: string) => `{"type":"user"}\n{"type":"continued-in","timestamp":"2026-12-22T12:00:00Z","sessionId":"x","continuedInSessionId":"${as}"}\n`
+  const folder = claudeFolder({
+    '-w/moved.jsonl': wentOn('new'),
+    '-w/forked.jsonl': '{"type":"user"}\n',
+    '-w/elsewhere.jsonl': wentOn('another'),
+    '-w/quoting.jsonl': `{"type":"user","text":"new","note":{"type":"continued-in","continuedInSessionId":"new"}}\n`,
+  })
+  assert.deepEqual(await endedAs(command, folder, 'new', ['moved', 'forked', 'elsewhere', 'quoting', 'gone']), ['moved'])
+  assert.deepEqual(await endedAs(async () => Promise.reject(new Error('grep: not found')), '/x', 'new', ['moved']), [])
 })

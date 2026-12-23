@@ -623,6 +623,40 @@ answer or prompt that enters may tell them too.
 And an answer is never kept as a ledger session's opening prompt
 (§6.1), with nothing for the hook to leave out.
 
+**An answer given outside Claude Code**, as in the `ledger-pane` program's view,
+cannot be sent to Claude as it is given. It waits in the ledger: an `answered` or
+`replied` event told to the chat that raised the decision and not yet delivered.
+Every interactive session looks for those of its own chat, whether its pane is open
+or not, once when it starts and then whenever the ledger's files have changed
+(§8.4). It sends one as the pane sends an answer, in the same words and with the
+person's other changes after it.
+
+- **Only what stands is sent.** The oldest answer that stands is taken; those put
+  aside by a later answer, an edit, a reopening or a settling are marked delivered
+  and never sent.
+- **Once.** It is marked delivered in the transaction that takes it, so of several
+  processes with one chat, as when an editor reopens it, one sends it. An answer
+  that a hook drops, or that fails, is marked as waiting again, and nothing more is
+  sent until a turn has ended, or it would be tried without end. So is one that has
+  not gone in when the session ends. A process that is killed in that moment loses
+  it: the pane still shows it on its decision.
+- **Taken last.** A prompt goes in only once the chat is idle, and until then the
+  decision may change or a `/clear` make the chat another. So all else is done
+  first, and it is taken only if no turn is known to run. What is left is the
+  moment of the taking itself, and a plugin loaded while a turn runs, which hears
+  of no turn until the next. An answer caught by a `/clear` goes in all the same,
+  to the new chat, since a submitted prompt cannot be withdrawn and it is not sent
+  twice; it names its decision, so Claude can settle it from there.
+- **One at a time.** The next is taken only when the turn the last one began has
+  ended, however it ended: Claude has passed one over when two came in one turn.
+- **To the chat that asked.** A chat that Claude Code carries on under a new ID also
+  takes those of the chat it was, when the old transcript ends by saying that it
+  went on as this one (§13), through several such chats too. A person's fork takes none: the chat it was forked from
+  may be running, or be opened again.
+
+It is not among the changes a prompt's context tells of (§5.5), which would use it
+up without its words.
+
 **A decision another agent raised** is that agent's to act on, so an answer to
 it is saved and never sent to Claude: the `answered` event is written, and a
 toast says `Saved. The agent sees it the next time it uses the ledger; send it a
@@ -1093,19 +1127,22 @@ was applied puts that later one in place of its own, which could undo what
 was changed between them. It is written again rather than skipped because a
 hook sees the state as it was when the hook began, but for its own writes.
 
-An idle session's turn does not end, so an open pane also looks for what
-other sessions and tools wrote. Every two seconds it compares the size and
+An idle session's turn does not end, so a session also looks for what other
+sessions and tools wrote: to keep an open pane as the ledger is, and to send
+Claude the answers that wait for its chat (§5.6), which needs no pane. Every two
+seconds it compares the size and
 modified time of `ledger.db` and `ledger.db-wal` with what they were just
 before the newest applied read, and reads the ledger again only when they
-differ, so a look that finds nothing starts no process. Taking them before
+differ. It seeks answers only when they are not as they were when it last did. So
+a look that finds nothing starts no process. Taking them before
 the read means a write that lands during it is found by the next look. A
 missing `-wal` file is an ordinary state, and an empty one counts as missing,
 since some builds of SQLite make one for a read and remove it afterwards. A
 look that cannot see the files is logged, and the next one tries again. A
 read that fails, whatever asked for it, is shown in the pane until one
-succeeds, and a look tries it again. The looks begin when the pane opens, or when the
-plugin is loaded again under an open pane, and end when one finds the pane
-closed. Trackers are not asked again.
+succeeds, and a look tries it again. The looks go on for as long as
+an interactive session does. A session run by a script looks only while it has a
+pane open, and is sent no answers. Trackers are not asked again.
 
 ## 9. Other trackers
 
@@ -1642,3 +1679,7 @@ with the live-session check of §11 still to run.
 - **2026-12-22, version 2.4.2.** A reply to another agent's decision that cannot
   be saved stays in its field, to be sent again or copied (§5.6). It used to be
   lost.
+- **2026-12-23, version 2.5.0.** An answer the person gives outside Claude Code
+  reaches the Claude chat that asked: every interactive session looks for those
+  that wait for its chat and sends them, one to a turn (§5.6, §8.4). It is for the
+  `ledger-pane` program's view, which can start no turn of Claude's.
