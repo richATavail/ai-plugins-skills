@@ -366,6 +366,12 @@ ticket Claude does not record is not in the ledger.
   and status are what `bd` says, whatever was given, and only a `url` is
   kept from the call. A bead `bd` does not find is refused, as is any when
   `bd` does not answer.
+- The tool's description and the system prompt say that a ticket which already
+  exists can be added, a bead too, and that it lands in this session and so in
+  its topic. Told only of the ones it creates, and that topics are the
+  person's, Claude answers that it cannot add one. The answer to a call says
+  which topic a new ticket is in, or that its session is in none, and where one
+  is that another session holds, which only the person can move.
 
 A change is logged with the actor who made it, under the action that fits:
 `resolved` or `reopened` when it settles the ticket or makes it outstanding
@@ -491,7 +497,8 @@ again, or selecting another row, collapses it.
   the bead it was promoted to.
 - An open decision's options are rows of their own, one per option,
   each a plain `Button` drawn as the question dialog draws its choices
-  (`1: (a) As 3.12 says: …`), followed by a `Something else…` row. The
+  (`1: (a) As 3.12 says: …`), followed by a `Something else…` row, which one
+  raised with no options has alone. The
   first nine options carry the digits `1`–`9` as hotkeys; a tenth and
   later are reached by Tab. Any press of an option answers the decision
   with it (§5.6): a click, Enter with the ring on it, or its digit, as the
@@ -906,7 +913,7 @@ tool for it.
 | `/ledger` | Open or close the pane | none | `Ledger opened.` / `Ledger closed.` | Any time |
 | `/ledger-background` | Switch the pane between opaque and transparent for this session | none | `Ledger background: transparent for this session.` / `… opaque …` | Any time |
 | `record_decision` | Claude records and settles decisions | §4.3 | The decision's ID, or a confirmation | Before and after asking the person to choose in prose |
-| `record_ticket` | Claude records or updates a ticket of any tracker | §4.5 | `Tracking jira PROJ-41.` / `Updated jira PROJ-41.` | After creating, changing or closing a ticket in a tracker other than `bd` |
+| `record_ticket` | Claude records or updates a ticket of any tracker | §4.5 | `Tracking jira PROJ-41. It is in this session, in the topic "Parser".` / `Updated jira PROJ-41.` | After creating, changing or closing a ticket in a tracker other than `bd` |
 | `query_ledger` | Claude lists tickets and decisions | §4.4 | A heading with counts, then one item to a line; or one item in full | To see what a topic, session or project holds, such as after compaction |
 
 Example: Claude asks in prose whether to keep the flat layout.
@@ -922,7 +929,7 @@ Example: Claude creates a ticket in Jira, and later closes it.
 
 ```
 record_ticket {"tracker": "jira", "id": "PROJ-41", "title": "Fix login", "url": "https://example.atlassian.net/browse/PROJ-41"}
-→ Tracking jira PROJ-41.
+→ Tracking jira PROJ-41. It is in this session, in the topic "Parser".
 record_ticket {"tracker": "jira", "id": "PROJ-41", "status": "Done", "is_open": false}
 → Updated jira PROJ-41.
 ```
@@ -1726,7 +1733,10 @@ with the live-session check of §11 still to run.
   that wait for its chat and sends them, one to a turn (§5.6, §8.4). It is for the
   `ledger-pane` program's view, which can start no turn of Claude's. As in the view,
   a decision reworded since the person read it is not resolved or dropped (§4.3).
-- **2026-12-23.** Version 3.0.0. The plugin carries the `ledger-pane` program and
+- **2026-12-23, version 2.5.1.** A question Claude raised with no options can be
+  answered from the pane: it has the `Something else…` row too (§5.3).
+  Claude is told that it can add a ticket or bead that already exists (§4.5).
+- **2026-12-23, version 3.0.0.** The plugin carries the `ledger-pane` program and
   runs it where it ran `sqlite3`, `grep`, `mkdir` and other commands that
   Windows lacks (§8). Folders are written as git writes them, beads are captured
   from PowerShell too, and no placeholder is filled in after a Windows shell

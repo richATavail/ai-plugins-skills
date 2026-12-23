@@ -602,6 +602,7 @@ describe('the reading tool', () => {
 })
 
 describe('the ticket tool', () => {
+  const NOWHERE = 'It is in this session, in no topic; the person can put the session in one from the pane.'
   /** The script that changes a tracked ticket, which answers with a row only when there is one. */
   const isUpdate = (sql: string): boolean => sql.includes('url = COALESCE(') && sql.includes('RETURNING id')
   /** The script that starts tracking a ticket. */
@@ -621,7 +622,7 @@ describe('the ticket tool', () => {
     await start($)
 
     const url = 'https://jira.test/PROJ-41'
-    expect((await callTicket($, { tracker: 'Jira', id: 'PROJ-41', title: 'Fix login', url, status: 'To Do' })).result).toBe('Tracking jira PROJ-41.')
+    expect((await callTicket($, { tracker: 'Jira', id: 'PROJ-41', title: 'Fix login', url, status: 'To Do' })).result).toBe(`Tracking jira PROJ-41. ${NOWHERE}`)
     const script = calls.sql.find(isInsert)
     expect(script).toContain('"session":"S-0001","tracker":"jira","id":"PROJ-41","title":"Fix login","status":"To Do","isOpen":true')
     expect(script).toContain(`"url":"${url}"`)
@@ -630,6 +631,23 @@ describe('the ticket tool', () => {
 
     await callTicket($, { tracker: 'jira', id: 'PROJ-42', title: 'Done already', is_open: false })
     expect(calls.sql.filter(isInsert).at(-1)).toContain('"id":"PROJ-42","title":"Done already","status":"","isOpen":false')
+  })
+
+  // Asked to add a ticket to a topic, Claude can tell the person whether it
+  // did only if it is told.
+  test('the answer says which topic a ticket went to, or is in', async ($, on) => {
+    const [first] = JSON.parse(UNASKED) as object[]
+    const topics = '[{"project":"/work/repo","id":"T-0001","name":"Parser","archived_at":null,"created_at":"x","updated_at":"x"}]'
+    const sessions = JSON.stringify([{ ...first, topic: 'T-0001' }, { ...first, id: 'S-0002', name: 'Oct 26' }])
+    let held = tracking
+    world(on, sql => (sql.includes('FROM topics\nORDER BY') ? topics : sql.includes('FROM sessions\nORDER BY') ? sessions : held(sql)))
+    await start($)
+    const given = { tracker: 'jira', id: 'PROJ-41', title: 'Fix login' }
+    expect((await callTicket($, given)).result).toBe('Tracking jira PROJ-41. It is in this session, in the topic "Parser".')
+    held = holding({ ...ticketRow('jira', 'PROJ-41'), ledger_session: 'S-0002' })
+    expect((await callTicket($, given)).result).toBe(
+      'Updated jira PROJ-41. It is in the ledger session S-0002 "Oct 26", in no topic; the person can move it from the pane.',
+    )
   })
 
   // A row with no title could not be told from another; and a call that
@@ -668,12 +686,12 @@ describe('the ticket tool', () => {
     await start($)
 
     const given = { tracker: 'bd', id: 'ws-a', title: 'Made up', status: 'open', is_open: true, url: 'https://x.test/a' }
-    expect((await callTicket($, given)).result).toBe('Tracking ws-a.')
+    expect((await callTicket($, given)).result).toBe(`Tracking ws-a. ${NOWHERE}`)
     const script = calls.sql.find(isInsert)
     expect(script).toContain('"id":"ws-a","title":"From bd","status":"closed"')
     expect(script).toContain('"isOpen":false')
     expect(script).toContain('"url":"https://x.test/a"')
-    expect((await callTicket($, { tracker: 'bd', id: 'ws-a' })).result).toBe('Tracking ws-a.')
+    expect((await callTicket($, { tracker: 'bd', id: 'ws-a' })).result).toBe(`Tracking ws-a. ${NOWHERE}`)
   })
 
   // A parallel session may track the ticket between the look and the write.
@@ -2915,6 +2933,23 @@ describe('answering a decision from the pane', () => {
 
     expect(await ui.find({ key: OPTION_B })).toBeUndefined()
     expect(await ui.find({ key: ELSE })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  // Claude may ask with no choices to offer, and the person must be able to
+  // answer that too.
+  test('a question without options is answered with a reply', async ($, on) => {
+    const row = JSON.parse(decisionRow('open', `{"action":"replied","detail":"sideways","at":"${ANSWERED_AT}"}`)) as object
+    world(on, holding(JSON.stringify({ ...row, options: '[]' })))
+    const seen = promptBox(on)
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: ITEM })
+    expect((await ui.findAll({ type: 'Text', text: 'Answered with a reply, Dec 5 · awaiting Claude' })).length).toBe(1)
+    await ui.press({ key: ELSE })
+
+    expect(seen.filled[0]?.text).toContain('Question: Which way?\nAnswer: ')
     await ui.unmount()
   })
 

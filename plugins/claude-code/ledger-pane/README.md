@@ -206,8 +206,8 @@ what was reported that day. A bead's plain `open` is left out.
 
 ### Answering a decision
 
-An open decision with options, expanded, lists them as numbered rows, as the
-question dialog does:
+An open decision, expanded, lists its options as numbered rows, as the question
+dialog does. One raised without options has only the last row:
 
 ```
 ▸ ? D-A9Z6 SR-M-U12-1: how a suffix match's resolved path reaches the caller

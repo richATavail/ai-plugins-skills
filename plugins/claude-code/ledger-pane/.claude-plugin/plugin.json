@@ -1,6 +1,6 @@
 {
   "name": "ledger-pane",
-  "version": "2.5.0",
+  "version": "2.5.1",
   "description": "A pane of outstanding decisions and tickets from any tracker, kept across sessions and organized by project, topic and session",
   "engines": { "claude-code": ">=2.1.357" },
   "types": "./types/index.d.ts",
