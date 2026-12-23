@@ -73,14 +73,14 @@ export type DecisionItem = ItemCommon & {
 }
 
 /**
- * Another agent's decision as the person read it when they began a reply: it
- * may be settled or reworded while they type. `raiser` is the session that
+ * A decision as the person read it when they began a reply or a resolution:
+ * it may be settled or reworded while they type. `raiser` is the session that
  * raised it, and `editedAt` when it had last been edited.
  */
 export type AsRead = ItemKey & { raiser: string; editedAt: string | null }
 
 /**
- * A reply being typed to such a decision. `draft` is what a refused one said,
+ * A reply or a resolution being typed to such a decision. `draft` is what a refused one said,
  * to begin again from; while `isSaving`, it has been entered and is on its way.
  */
 export type Replying = AsRead & { draft: string; isSaving: boolean }
@@ -350,7 +350,7 @@ declare module 'claude-code' {
       // key bar.
       isShowingHelp: boolean
       // The selected decision whose resolution is being typed.
-      resolving: ItemKey | null
+      resolving: Replying | null
       // The decision of another agent's that a reply is being typed to.
       replying: Replying | null
       // The selected decision awaiting a y or x before it is promoted.

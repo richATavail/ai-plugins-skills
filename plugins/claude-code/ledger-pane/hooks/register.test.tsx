@@ -2077,6 +2077,23 @@ describe('answering another agent’s decision', () => {
     })
   }
 
+  // An error says nothing of new wording, so the reply is still for the old.
+  test('a reply sent again after a failed write is still for the wording read', async ($, on) => {
+    const { calls, ui, row, reopen } = await expanded($, on)
+    await ui.press({ key: ELSE })
+    reopen.during = async () => {
+      Object.assign(row, { title: 'Delete it?', edited_at: '2026-12-21T13:00:00.000Z' })
+      throw new Error('database is locked')
+    }
+    await $.ui.input({ plugin: 'ledger-pane', key: 'reply', text: 'neither' })
+    expect((await ui.find({ key: 'reply' }))?.props.value).toBe('neither')
+    await $.ui.input({ plugin: 'ledger-pane', key: 'reply', text: 'neither' })
+    const logged = calls.sql.filter(sql => sql.includes(LOGGED))
+    expect(logged.length).toBe(2)
+    expect(logged[1]).toContain('"editedAt":null')
+    await ui.unmount()
+  })
+
   // Saving takes a moment, in which Enter may be pressed again.
   test('a reply entered twice is saved once', async ($, on) => {
     const { calls, seen, ui } = await expanded($, on)
@@ -2191,6 +2208,92 @@ describe('settling a decision from an out-of-date pane', () => {
     await $.ui.input({ plugin: 'ledger-pane', key: 'resolution', text: 'JSON' })
     expect(toasts).toEqual(['D-A9Z6 is already resolved: SQLite.'])
     expect(await ui.find({ key: 'resolution' })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  const REWORDED = 'D-A9Z6 was reworded since you read it, so nothing was changed. Look at it again.'
+  const EDITED = '2026-12-05T12:30:00.000Z'
+  /** A ledger whose decision stays open and is reworded once `ledger.isReworded`, refusing the first write. */
+  const reworded = () => {
+    const ledger = { isReworded: false, writes: 0 }
+    const answer = (sql: string): string => {
+      if (sql.includes('UPDATE items SET')) {
+        ledger.isReworded = true
+        ledger.writes += 1
+        return ledger.writes === 1 ? '[{"settled":0,"status":"open","resolution":null}]' : '[{"settled":1,"status":"resolved","resolution":"JSON"}]'
+      }
+      if (!isItemsLoad(sql)) return unasked(sql)
+      const now = JSON.parse(row(true))
+      return JSON.stringify([ledger.isReworded ? { ...now, title: 'Which store not?', edited_at: EDITED } : { ...now, edited_at: null }])
+    }
+    return { ledger, answer }
+  }
+
+  // What the person wrote was for the old question: it must be neither saved
+  // for the new one nor lost.
+  test('r does not resolve one reworded while they typed, and keeps the words', async ($, on) => {
+    const toasts = toastsOf(on)
+    const { ledger, answer } = reworded()
+    const calls = world(on, answer)
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: 'resolve' })
+    expect((await ui.find({ key: 'resolution' }))?.props.value).toBeUndefined()
+    // The pane may well show the new wording before Enter is pressed.
+    ledger.isReworded = true
+    await callQuery($, { kind: 'decision' })
+    await $.ui.input({ plugin: 'ledger-pane', key: 'resolution', text: 'JSON' })
+    expect(toasts).toEqual([REWORDED])
+    const writes = () => calls.sql.filter(sql => sql.includes('UPDATE items SET'))
+    expect(writes()[0]).toContain('"editedAt":null')
+    expect((await ui.find({ key: 'resolution' }))?.props.value).toBe('JSON')
+
+    // Entered again, it is for the wording now shown above the field.
+    await $.ui.input({ plugin: 'ledger-pane', key: 'resolution', text: 'JSON' })
+    expect(writes()[1]).toContain(`"editedAt":"${EDITED}"`)
+    expect(toasts).toEqual([REWORDED])
+    expect(await ui.find({ key: 'resolution' })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  // An error says nothing of new wording, so what is sent again is still for the
+  // old, and is refused with the reason.
+  test('r sent again after a failed write is still for the wording read', async ($, on) => {
+    const toasts = toastsOf(on)
+    const { ledger, answer } = reworded()
+    let isBroken = true
+    const calls = world(on, sql => {
+      if (isBroken && sql.includes('UPDATE items SET')) {
+        isBroken = false
+        throw new Error('database is locked')
+      }
+      return answer(sql)
+    })
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: 'resolve' })
+    ledger.isReworded = true
+    await $.ui.input({ plugin: 'ledger-pane', key: 'resolution', text: 'JSON' })
+    expect(toasts).toEqual([])
+    expect((await ui.find({ key: 'resolution' }))?.props.value).toBe('JSON')
+    await $.ui.input({ plugin: 'ledger-pane', key: 'resolution', text: 'JSON' })
+    expect(toasts).toEqual([REWORDED])
+    expect(calls.sql.findLast(sql => sql.includes('UPDATE items SET'))).toContain('"editedAt":null')
+    await ui.unmount()
+  })
+
+  test('d does not drop one reworded since it was shown', async ($, on) => {
+    const toasts = toastsOf(on)
+    const calls = world(on, reworded().answer)
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: 'drop' })
+    expect(toasts).toEqual([REWORDED])
+    expect(calls.sql.find(sql => sql.includes('UPDATE items SET'))).toContain('"editedAt":null')
+    expect(await ui.find({ key: 'drop' })).toBeDefined()
     await ui.unmount()
   })
 

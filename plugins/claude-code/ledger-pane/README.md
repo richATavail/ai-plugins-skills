@@ -53,6 +53,10 @@ Only you can reopen a decision, with `o` in the pane, so Claude can't change an
 answer it has already recorded. A session still running a version before 2.2.0
 doesn't follow this rule until you run `/reload-plugins` in it or restart it.
 
+If a question is reworded while you are resolving or dropping it, nothing is changed
+and the pane says so. What you typed stays in its field, to be sent again if it still
+answers the question.
+
 ## Adding tickets
 
 **Beads are added for you.** The plugin sees the `bd` commands a session runs

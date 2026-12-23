@@ -1146,6 +1146,12 @@ COMMIT;`)
 /** An answer the person sent from the pane: an option pressed, or a reply they wrote. */
 export type SentAnswer = { kind: 'option'; option: string } | { kind: 'reply'; text: string }
 
+/** Holds a row of `items` to the wording last edited at the `editedAt` of the literal `v`, or never when that is null. */
+const isAsRead = (v: string): string => `
+  AND NOT EXISTS (SELECT 1 FROM events AS e
+    WHERE e.project = items.project AND e.tracker = items.tracker AND e.item_id = items.id
+      AND e.action = 'edited' AND e.at > COALESCE(json_extract(${v}, '$.editedAt'), ''))`
+
 /**
  * Records the answer the person gave in the pane to an open decision, as an
  * `answered` event holding the option or a `replied` one holding the reply's
@@ -1182,14 +1188,7 @@ export async function logAnswer(
 SELECT project, tracker, id, title, json_extract(${v}, '$.sessionId'), json_extract(${v}, '$.now'),
   'person', json_extract(${v}, '$.action'), json_extract(${v}, '$.detail'), 1
 FROM items
-WHERE ${isItem(v)} AND kind = 'decision' AND status = 'open'${
-      seen === undefined
-        ? ''
-        : `
-  AND NOT EXISTS (SELECT 1 FROM events AS e
-    WHERE e.project = items.project AND e.tracker = items.tracker AND e.item_id = items.id
-      AND e.action = 'edited' AND e.at > COALESCE(json_extract(${v}, '$.editedAt'), ''))`
-    }
+WHERE ${isItem(v)} AND kind = 'decision' AND status = 'open'${seen === undefined ? '' : isAsRead(v)}
 RETURNING item_id;`),
   )
 
@@ -1202,8 +1201,8 @@ export type Settlement = {
   resolution: string | null
 }
 
-/** How settling a decision ended: done, no such decision, or the settlement it already had. */
-export type SettleOutcome = { kind: 'settled' } | { kind: 'missing' } | ({ kind: 'already' } & Settlement)
+/** How settling a decision ended: done, no such decision, reworded since it was read, or the settlement it already had. */
+export type SettleOutcome = { kind: 'settled' } | { kind: 'missing' } | { kind: 'reworded' } | ({ kind: 'already' } & Settlement)
 
 /**
  * Settles an open decision and records who did it. One already settled is
@@ -1211,7 +1210,16 @@ export type SettleOutcome = { kind: 'settled' } | { kind: 'missing' } | ({ kind:
  * settling the same decision, the first is kept, as the check and the write
  * are one transaction. A change by the person waits as a {@link Note} for
  * the session it was made in.
+ *
+ * `seen` is when the decision had last been edited as the person read it: one
+ * reworded since is not the question they settled, and is left open.
  */
+export async function settleDecision(
+  ...args: [run: Runner, key: ItemKey, settlement: Settlement, actor: Actor, sessionId: string, now: string]
+): Promise<Exclude<SettleOutcome, { kind: 'reworded' }>>
+export async function settleDecision(
+  ...args: [run: Runner, key: ItemKey, settlement: Settlement, actor: Actor, sessionId: string, now: string, seen: { editedAt: string | null }]
+): Promise<SettleOutcome>
 export async function settleDecision(
   run: Runner,
   key: ItemKey,
@@ -1219,9 +1227,10 @@ export async function settleDecision(
   actor: Actor,
   sessionId: string,
   now: string,
+  seen?: { editedAt: string | null },
 ): Promise<SettleOutcome> {
-  const v = literal({ ...key, ...settlement, actor, sessionId, now })
-  const isOpen = `${isItem(v)} AND kind = 'decision' AND status = 'open'`
+  const v = literal({ ...key, ...settlement, actor, sessionId, now, editedAt: seen?.editedAt ?? null })
+  const isOpen = `${isItem(v)} AND kind = 'decision' AND status = 'open'${seen === undefined ? '' : isAsRead(v)}`
   const [found] = rows(
     await run(`BEGIN IMMEDIATE;
 INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail)
@@ -1241,6 +1250,7 @@ COMMIT;`),
   )
   if (found === undefined) return { kind: 'missing' }
   if (Number(found.settled) > 0) return { kind: 'settled' }
+  if (found.status === 'open') return { kind: 'reworded' }
 
   return { kind: 'already', status: found.status as Settlement['status'], resolution: textOrNull(found.resolution) }
 }

@@ -165,6 +165,27 @@ test('a settled decision is settled again only once reopened', async () => {
   assert.deepEqual((await takeNotes(run, 's1')).map(note => note.action), ['reopened'])
 })
 
+// The words may have come to mean the opposite: "yes" to the old question is
+// not "yes" to the new one.
+test('a decision reworded since the person read it is not settled by them', async () => {
+  const run = await ready()
+  const id = await openDecision(run, decision(await link(run)), 'agent', NOW)
+  const key = { project: ROOT, tracker: '', id }
+  await editDecision(run, key, { title: 'Which store not?', options: null }, 's1', LATER)
+  const before = await itemsOf(run)
+  const settlement = { status: 'resolved', resolution: 'JSON' } as const
+  assert.deepEqual(await settleDecision(run, key, settlement, 'person', 's1', LATER, { editedAt: null }), { kind: 'reworded' })
+  assert.deepEqual(await itemsOf(run), before)
+  assert.equal(await eventsOf(run, id, 'resolved'), 0)
+
+  // As it stands now they have read it, and an agent is not asked.
+  assert.deepEqual(await settleDecision(run, key, settlement, 'person', 's1', LATER, { editedAt: LATER }), { kind: 'settled' })
+  await reopenDecision(run, key, 's1', LATER)
+  assert.deepEqual(await settleDecision(run, key, settlement, 'agent', 's1', LATER), { kind: 'settled' })
+  // One settled meanwhile is said to be, reworded or not.
+  assert.deepEqual(await settleDecision(run, key, settlement, 'person', 's1', LATER, { editedAt: null }), { kind: 'already', ...settlement })
+})
+
 // The pane may promote a decision it last read as open after another
 // session settled it: the bead is recorded and the answer kept.
 test('promoting a decision leaves its standing alone', async () => {

@@ -231,6 +231,12 @@ the other is refused with what stands:
 D-7KQ2 is already resolved: SQLite. Only the person can reopen it, with o in the pane.
 ```
 
+The person settles the question they read. When it was reworded since, or
+since they pressed `r` and began to type, neither `r` nor `d` settles it, and a
+toast says `D-7KQ2 was reworded since you read it, so nothing was changed. Look at
+it again.` The resolution's field stays, with what was written, and is held to the
+new wording when entered again, as a reply to another agent's decision is (§5.6).
+
 Nothing is logged for a refused one. Claude therefore cannot correct a
 resolution it has recorded, its own included; the person reopens the
 decision first (§5.4). A session still running a version before 2.2.0 does not
@@ -1682,4 +1688,5 @@ with the live-session check of §11 still to run.
 - **2026-12-23, version 2.5.0.** An answer the person gives outside Claude Code
   reaches the Claude chat that asked: every interactive session looks for those
   that wait for its chat and sends them, one to a turn (§5.6, §8.4). It is for the
-  `ledger-pane` program's view, which can start no turn of Claude's.
+  `ledger-pane` program's view, which can start no turn of Claude's. As in the view,
+  a decision reworded since the person read it is not resolved or dropped (§4.3).

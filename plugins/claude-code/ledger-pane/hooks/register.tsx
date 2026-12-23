@@ -1352,14 +1352,21 @@ async function openDecision($: EngineInterface, key: ItemKey): Promise<DecisionI
 }
 
 /**
+ * What came of writing what the person typed: done, refused since the decision
+ * is no longer as they read it, or failed, which says nothing of the decision.
+ */
+type Written = 'done' | 'refused' | 'failed'
+
+/**
  * Saves the person's answer to a decision another agent raised, for that
  * agent to be given with its next call. It is no prompt, since the work is
- * not Claude's. Returns whether it was saved; when not, the person is told why.
+ * not Claude's. Returns what came of it, which the person is told.
  */
-async function saveAnswer($: EngineInterface, decision: AsRead, answer: store.SentAnswer): Promise<boolean> {
-  let isSaved = false
+async function saveAnswer($: EngineInterface, decision: AsRead, answer: store.SentAnswer): Promise<Written> {
+  let written: Written = 'failed'
   try {
-    isSaved = await store.logAnswer(runner($), decision, answer, decision.raiser, now(), { editedAt: decision.editedAt })
+    const isSaved = await store.logAnswer(runner($), decision, answer, decision.raiser, now(), { editedAt: decision.editedAt })
+    written = isSaved ? 'done' : 'refused'
     $.ui.toast(
       isSaved
         ? 'Saved. The agent sees it the next time it uses the ledger; send it a message if it is waiting.'
@@ -1370,10 +1377,10 @@ async function saveAnswer($: EngineInterface, decision: AsRead, answer: store.Se
   }
   await reload($)
 
-  return isSaved
+  return written
 }
 
-/** Another agent's decision as the pane shows it now, to hold an answer to what the person read. */
+/** A decision as the pane shows it now, to hold an answer or a settlement to what the person read. */
 const asRead = (item: DecisionItem): AsRead => ({
   project: item.project,
   tracker: item.tracker,
@@ -1389,10 +1396,13 @@ const asRead = (item: DecisionItem): AsRead => ({
  */
 let typedReply = ''
 
+/** What the resolution's field holds, kept for the same reason. */
+let typedResolution = ''
+
 /**
  * The reply typed to another agent's decision was entered; an empty one says
- * nothing. One not saved took writing, so its field stays with it, held from
- * then on to the decision's present wording. Saving takes a moment, in which
+ * nothing. One not saved took writing, so its field stays with it, and once
+ * refused is held to the decision's present wording. Saving takes a moment, in which
  * Enter may be pressed again, and the field canceled or opened for another
  * decision: only the reply being saved is closed or given back.
  */
@@ -1406,12 +1416,13 @@ async function submitReply($: EngineInterface, decision: AsRead, text: string): 
     return isEmpty ? null : { ...now, isSaving: true }
   })
   if (!isTaken || isEmpty) return
-  const isSaved = await saveAnswer($, decision, { kind: 'reply', text: text.trim() })
+  const written = await saveAnswer($, decision, { kind: 'reply', text: text.trim() })
   const item = (await read($, itemsAtom)).find(one => isSameItem(one, decision))
-  const seen = item?.kind === 'decision' && item.status === 'open' ? asRead(item) : decision
+  const isTold = written === 'refused' && item?.kind === 'decision' && item.status === 'open'
+  const seen = isTold ? asRead(item) : decision
   await update($, replyingAtom, now => {
     if (now === null || !now.isSaving || !isSameItem(now, decision)) return now
-    if (isSaved) return null
+    if (written === 'done') return null
     typedReply = text
     return { ...seen, draft: text, isSaving: false }
   })
@@ -1593,17 +1604,31 @@ async function selectedItem($: EngineInterface): Promise<Item | undefined> {
 /**
  * Settles a decision on the person's behalf, to be told to Claude. The pane
  * may show as open one settled since it was read: that one is left as it is,
- * and a toast says how it was settled.
+ * and a toast says how it was settled. So is one reworded since the person
+ * read it, at `editedAt`, which alone counts as refused: with the others there
+ * is nothing left to settle.
  */
-async function settle($: EngineInterface, item: DecisionItem, settlement: store.Settlement): Promise<void> {
+async function settle(
+  $: EngineInterface,
+  item: DecisionItem,
+  settlement: store.Settlement,
+  editedAt: string | null,
+): Promise<Written> {
+  let written: Written = 'failed'
   try {
-    const outcome = await store.settleDecision(runner($), item, settlement, 'person', toldTo(item, sessionId), now())
+    const outcome = await store.settleDecision(runner($), item, settlement, 'person', toldTo(item, sessionId), now(), { editedAt })
+    written = outcome.kind === 'reworded' ? 'refused' : 'done'
+    if (outcome.kind === 'reworded') {
+      $.ui.toast(`${item.id} was reworded since you read it, so nothing was changed. Look at it again.`)
+    }
     if (outcome.kind === 'already') $.ui.toast(plainReason(settledText(item.id, outcome)))
     if (outcome.kind === 'missing') $.ui.toast(`${item.id} is no longer in the ledger.`)
   } catch (error) {
     await fail($, 'settling a decision', error)
   }
   await reload($)
+
+  return written
 }
 
 /**
@@ -1634,14 +1659,34 @@ async function askResolution($: EngineInterface): Promise<void> {
     return
   }
   await closePrompts($)
-  await update($, resolvingAtom, () => ({ project: item.project, tracker: item.tracker, id: item.id }))
+  await update($, resolvingAtom, () => ({ ...asRead(item), draft: '', isSaving: false }))
 }
 
-async function submitResolution($: EngineInterface, key: ItemKey, text: string): Promise<void> {
-  await update($, resolvingAtom, () => null)
-  const item = (await read($, itemsAtom)).find(one => isSameItem(one, key))
-  if (item?.kind !== 'decision') return
-  await settle($, item, { status: 'resolved', resolution: text.trim() === '' ? null : text.trim() })
+/**
+ * A resolution was entered; an empty one resolves without words. One refused
+ * since the decision was reworded keeps its field, held from then on to the
+ * present wording, as a refused reply does ({@link submitReply}).
+ */
+async function submitResolution($: EngineInterface, decision: AsRead, text: string): Promise<void> {
+  // Checked and marked in one step, or a second Enter would pass the check too.
+  let isTaken = false
+  await update($, resolvingAtom, now => {
+    isTaken = now !== null && !now.isSaving && isSameItem(now, decision)
+    return now === null || !isTaken ? now : { ...now, isSaving: true }
+  })
+  if (!isTaken) return
+  const find = async () => (await read($, itemsAtom)).find(one => isSameItem(one, decision))
+  const item = await find()
+  const settlement = { status: 'resolved', resolution: text.trim() === '' ? null : text.trim() } as const
+  const written = item?.kind === 'decision' ? await settle($, item, settlement, decision.editedAt) : 'done'
+  const present = await find()
+  await update($, resolvingAtom, now => {
+    if (now === null || !now.isSaving || !isSameItem(now, decision)) return now
+    if (written === 'done' || present?.kind !== 'decision') return null
+    typedResolution = text
+    // Only a refusal tells the person of new wording to hold it to.
+    return { ...(written === 'refused' ? asRead(present) : decision), draft: text, isSaving: false }
+  })
 }
 
 /** d: drops the selected open decision, or stops tracking the selected ticket. */
@@ -1653,7 +1698,7 @@ async function dropSelected($: EngineInterface): Promise<void> {
       $.ui.toast('Only an open decision can be dropped; o reopens this one.')
       return
     }
-    await settle($, item, { status: 'dropped', resolution: null })
+    await settle($, item, { status: 'dropped', resolution: null }, item.editedAt)
     return
   }
   try {
@@ -2515,6 +2560,10 @@ export const register: Register = (on, options) => {
                 key="resolution"
                 label="Resolution"
                 placeholder="what was decided (optional)"
+                value={resolving.draft === '' ? undefined : typedResolution}
+                onInput={(value: string) => {
+                  typedResolution = value
+                }}
                 submitLabel="resolve"
                 autoFocus
                 onSubmit={(value: string) => submitResolution($, resolving, value)}
