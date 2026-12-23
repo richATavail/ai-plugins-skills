@@ -37,8 +37,8 @@ The program is then `target/release/ledger-pane`.
 ledger-pane view
 ```
 
-It opens at the project of the folder you are in, with everything that waits on you
-there. In a wide terminal the details are beside the list; in a narrow one, as in an
+It opens at the project of the folder you are in, with its topics and how much waits
+in each. Enter opens one, and `i` shows what is in them all. In a wide terminal the details are beside the list; in a narrow one, as in an
 editor's side panel, they open beneath the row. To have it beside your work, run it in
 your editor's own terminal: Zed, VS Code and the JetBrains IDEs each have one.
 

@@ -528,7 +528,11 @@ fn keys(state: &State) -> Vec<&'static str> {
 			};
 			keys.push(done);
 			if matches!(state.place, Place::Project(_)) {
-				keys.push("i fold");
+				keys.push(if state.is_folded {
+					"i unfold"
+				} else {
+					"i fold"
+				});
 			}
 			keys.extend(["? help", "q quit"]);
 			keys
@@ -1158,7 +1162,15 @@ mod tests {
 			tickets: 2,
 		};
 		state.take(Held::Ledger(vec![project], contents));
+		press(&mut state, KeyCode::Char('i'));
+		pick(&mut state);
 		state
+	}
+
+	/// Selects the first item.
+	fn pick(state: &mut State) {
+		let is_item = |row: &Row| matches!(row, Row::Item(_));
+		state.selected = state.rows.iter().position(is_item).unwrap_or(0);
 	}
 
 	/// Draws the state on a screen of this size, as often as it takes for what
@@ -1358,6 +1370,11 @@ mod tests {
 		let narrow = named(&mut state, 40);
 		assert_eq!(narrow[0], is("1-9 answer", KeyCode::Char('1')));
 		assert_eq!(narrow.last(), Some(&expected[5]));
+		press(&mut state, KeyCode::Char('i'));
+		let unfold = is("i unfold", KeyCode::Char('i'));
+		assert!(named(&mut state, 112).contains(&unfold));
+		press(&mut state, KeyCode::Char('i'));
+		pick(&mut state);
 		press(&mut state, KeyCode::Char('r'));
 		let mut broken = KeyEvent::from(KeyCode::Enter);
 		broken.modifiers = KeyModifiers::ALT;

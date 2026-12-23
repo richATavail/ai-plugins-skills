@@ -76,9 +76,10 @@ frames around them.
   terminal narrower than 100 columns, as an editor's side panel is, the detail
   opens beneath the selected row instead, as in the pane.
 - **Tiers:** all projects, a project with its topics, a topic with its ledger
-  sessions, and a session, as the pane has them. A project opens with every
-  outstanding item listed under its topic, since that is what a person looks for
-  first; `i` folds it to topics and back.
+  sessions, and a session, as the pane has them. A project opens at its
+  topics, each with how much waits in it: one may hold hundreds of items, as the
+  person found when they tried it. `i` unfolds them to every outstanding item under
+  its topic, and folds them again.
 - **Colors** come from tags the person can set (see "Its looks"). None carries
   meaning alone: a mark or a word always says the same.
 - **Mouse:** a click selects, a click on the selected row opens it, the wheel
@@ -302,7 +303,7 @@ continuing, clearing, and promoting to a bead.
 These were not discussed; each can be changed:
 
 - `ledger-pane view` as its name.
-- A project opens with its items listed rather than its topics.
+- A project opens at its topics, as the person asked after trying it with its items listed.
 - Side by side from 100 columns; the detail beneath the row below that.
 - The view asks no tracker, `bd` included.
 - An answer goes only to the chat that asked, however long that takes.

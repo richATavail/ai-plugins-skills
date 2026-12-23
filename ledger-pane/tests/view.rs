@@ -30,6 +30,9 @@ use tempfile::TempDir;
 /// The longest anything may take to show.
 const PATIENCE: Duration = Duration::from_secs(20);
 
+/// Opens the first project, and in it the topic of what is in none.
+const INTO: &str = "\r\r";
+
 /// The program showing the view, and the terminal it does so in.
 struct Shown {
 	/// The program.
@@ -204,7 +207,7 @@ fn an_answer_given_here_reaches_the_ledger() {
 	shown.click(shown.place_of("All"));
 	shown.until("at them all", |screen| !screen.contents().contains('›'));
 	shown.see("1 ?  0 ●");
-	shown.press("\r");
+	shown.press(INTO);
 	shown.see("Adyen");
 	shown.press("2");
 	shown.see("Saved. The agent sees it");
@@ -232,7 +235,7 @@ fn an_option_is_answered_with_by_a_click() {
 	asked(&held, "Which provider?");
 	let mut shown = Shown::new(&held.path);
 	shown.see("1 ?  0 ●");
-	shown.press("\r");
+	shown.press(INTO);
 	shown.see("Adyen");
 	thread::sleep(STILL);
 	shown.click(shown.place_of("Adyen"));
@@ -261,7 +264,7 @@ fn a_double_click_answers_nothing() {
 	let mut shown = Shown::new(&held.path);
 	shown.see("30 ?");
 	shown.set("layout = \"stacked\"\n");
-	shown.press("\r");
+	shown.press("\ri");
 	shown.see("Question 22?");
 	shown.until("in one column", |screen| !screen.contents().contains('│'));
 	// Opened, this one is moved up by the two lines its details have no room
@@ -297,7 +300,7 @@ fn a_click_on_options_that_just_moved_answers_nothing() {
 	}
 	let mut shown = Shown::new(&held.path);
 	shown.see("2 ?  0 ●");
-	shown.press("\r");
+	shown.press(INTO);
 	shown.see("Way 05");
 	thread::sleep(STILL);
 	let place = shown.place_of("Way 05");
@@ -324,7 +327,7 @@ fn a_click_on_options_an_agent_moved_answers_nothing() {
 	let mut shown = Shown::new(&held.path);
 	shown.set("layout = \"stacked\"\n");
 	shown.see("1 ?  0 ●");
-	shown.press("\r");
+	shown.press(INTO);
 	shown.see("Which provider?");
 	shown.until("in one column", |screen| !screen.contents().contains('│'));
 	shown.press("\r");
@@ -361,7 +364,7 @@ fn a_double_click_on_an_option_answers_once() {
 	let mut shown = Shown::new(&held.path);
 	shown.set("layout = \"stacked\"\n");
 	shown.see("1 ?  0 ●");
-	shown.press("\r");
+	shown.press(INTO);
 	shown.see("Which of the");
 	shown.until("in one column", |screen| !screen.contents().contains('│'));
 	shown.press("\r");
@@ -391,7 +394,7 @@ fn beside(held: &Held) -> Shown {
 	asked(held, "Which provider?");
 	let mut shown = Shown::new(&held.path);
 	shown.see("1 ?  0 ●");
-	shown.press("\r");
+	shown.press(INTO);
 	shown.see("Adyen");
 	thread::sleep(STILL);
 	shown
@@ -489,7 +492,7 @@ fn a_double_click_on_a_key_is_one_press() {
 	track(&held, "bd", "hb-1");
 	let mut shown = Shown::new(&held.path);
 	shown.see("0 ?  1 ●");
-	shown.press("\r");
+	shown.press(INTO);
 	shown.see("d untrack");
 	thread::sleep(STILL);
 	let place = shown.place_of("d untrack");
@@ -520,7 +523,7 @@ fn a_slow_double_click_confirms_nothing() {
 	track(&held, "bd", "hb-1");
 	let mut shown = Shown::new(&held.path);
 	shown.see("0 ?  1 ●");
-	shown.press("\r");
+	shown.press(INTO);
 	shown.see("d untrack");
 	thread::sleep(STILL);
 	let (line, column) = shown.place_of("d untrack");
@@ -548,7 +551,7 @@ fn a_key_let_go_after_a_change_does_nothing() {
 	track(&held, "jira", "P-2");
 	let mut shown = Shown::new(&held.path);
 	shown.see("0 ?  2 ●");
-	shown.press("\r");
+	shown.press(INTO);
 	shown.see("r done");
 	let first = shown.screen.screen().contents();
 	let chosen = if first.find("P-2") < first.find("P-1") {
@@ -638,7 +641,7 @@ fn what_another_program_writes_is_shown() {
 	let id = asked(&held, "Which provider?");
 	let mut shown = Shown::new(&held.path);
 	shown.see("1 ?  0 ●");
-	shown.press("\r");
+	shown.press(INTO);
 	shown.see("Which provider?");
 	asked(&held, "Keep guest checkout?");
 	shown.see("Keep guest checkout?");
@@ -658,7 +661,7 @@ fn a_question_reworded_meanwhile_is_not_settled() {
 	let id = asked(&held, "Delete the copies?");
 	let mut shown = Shown::new(&held.path);
 	shown.see("1 ?  0 ●");
-	shown.press("\r");
+	shown.press(INTO);
 	shown.see("Delete the copies?");
 	shown.press("rNo");
 	shown.see("No");
@@ -749,7 +752,7 @@ fn the_terminal_is_put_back_when_it_ends_while_the_ledger_is_busy() {
 	asked(&held, "Which provider?");
 	let mut shown = Shown::new(&held.path);
 	shown.see("1 ?  0 ●");
-	shown.press("\r");
+	shown.press(INTO);
 	shown.see("Adyen");
 	let busy = held.raw();
 	busy.execute_batch("BEGIN IMMEDIATE")
@@ -805,7 +808,7 @@ fn it_can_be_resized_with_a_field_open() {
 	asked(&held, "Which provider?");
 	let mut shown = Shown::new(&held.path);
 	shown.see("1 ?  0 ●");
-	shown.press("\r");
+	shown.press(INTO);
 	shown.see("Which provider?");
 	shown.press("rAs before");
 	shown.see("As before");
@@ -880,7 +883,7 @@ fn what_an_agent_settled_first_stands() {
 	let id = asked(&held, "Which provider?");
 	let mut shown = Shown::new(&held.path);
 	shown.see("1 ?  0 ●");
-	shown.press("\r");
+	shown.press(INTO);
 	shown.see("Which provider?");
 	shown.press("d");
 	shown.see("Why is");

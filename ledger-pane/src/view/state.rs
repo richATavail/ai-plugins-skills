@@ -281,7 +281,7 @@ pub(crate) struct State {
 	/// Whether a click on an option was just refused, as they had just moved.
 	pub(crate) is_refused: bool,
 	/// Whether a project shows its topics only.
-	is_folded: bool,
+	pub(crate) is_folded: bool,
 	/// What the last drawing showed.
 	seen: Seen,
 	/// What was typed and put aside.
@@ -430,7 +430,7 @@ impl State {
 			missed: None,
 			surprised: None,
 			is_refused: false,
-			is_folded: false,
+			is_folded: true,
 			seen: Seen::default(),
 			drafts: Vec::new(),
 		}
@@ -1149,9 +1149,11 @@ mod tests {
 		Held::Ledger(projects, contents)
 	}
 
-	/// A view open at the project, with the details beside the list.
+	/// A view open at the project, all of it unfolded, with the details beside
+	/// the list.
 	fn view() -> State {
 		let mut state = State::new(Some(ROOT.to_owned()));
+		state.is_folded = false;
 		state.take(held(contents()));
 		state.saw(Seen {
 			is_side: true,
@@ -1205,7 +1207,7 @@ mod tests {
 
 	/// A person comes for what waits on them, wherever in the project it is.
 	#[test]
-	fn a_project_opens_with_what_is_outstanding() {
+	fn a_project_unfolds_to_what_is_outstanding() {
 		let mut state = view();
 		assert_eq!(
 			rows(&state),
@@ -1748,6 +1750,19 @@ mod tests {
 			panic!("the field is open");
 		};
 		assert_eq!(field.text(), "@É");
+	}
+
+	/// A project may hold hundreds of items, and its topics tell the person
+	/// where to look.
+	#[test]
+	fn a_project_opens_at_its_topics() {
+		let mut state = State::new(Some(ROOT.to_owned()));
+		state.take(held(contents()));
+		assert_eq!(rows(&state), ["checkout 1?1", "Unsorted 1?1"]);
+		assert_eq!(state.selected, 0);
+		tap(&mut state, 'i');
+		assert!(rows(&state).contains(&"D-1".to_owned()));
+		assert_eq!(picked(&state), "checkout 1?1");
 	}
 
 	/// A project's folder may be a drive or the top of the disk.
