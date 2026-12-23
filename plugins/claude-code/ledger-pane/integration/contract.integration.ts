@@ -10,7 +10,21 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { toolRequest } from '../hooks/model.ts'
-import { editDecision, literal, load, open, openDecision, rows, settleDecision, takeNotes, trackTicket, updateTicket } from '../hooks/store.ts'
+import {
+  editDecision,
+  literal,
+  load,
+  logAnswer,
+  open,
+  openDecision,
+  reopenDecision,
+  rows,
+  settleDecision,
+  takeNotes,
+  trackTicket,
+  untrack,
+  updateTicket,
+} from '../hooks/store.ts'
 import type { Runner } from '../hooks/store.ts'
 import { ticketRequest } from '../hooks/tickets.ts'
 import { LATER, NOW, ROOT, fresh } from './harness.ts'
@@ -69,6 +83,8 @@ async function act(run: Runner, step: Case['steps'][number], session: string, ra
   const id = ids.get(String(step.id)) ?? String(step.id)
   const text = (field: string): string => String(step[field])
   const decision = { project: ROOT, tracker: '', id }
+  const ticket = { project: ROOT, tracker: text('tracker'), id }
+  const actor = step.person === true ? 'person' : 'agent'
   switch (step.do) {
     case 'open': {
       const made = await openDecision(
@@ -92,9 +108,9 @@ async function act(run: Runner, step: Case['steps'][number], session: string, ra
     case 'edit':
       return { kind: await editDecision(run, decision, { title: step.title as string | null, options: step.options as string[] | null }, raiser, LATER) }
     case 'settle':
-      return settleDecision(run, decision, { status: step.status as 'resolved' | 'dropped', resolution: step.resolution as string | null }, 'agent', raiser, LATER)
+      return settleDecision(run, decision, { status: step.status as 'resolved' | 'dropped', resolution: step.resolution as string | null }, actor, raiser, LATER)
     case 'track': {
-      const ticket = {
+      const added = {
         tracker: text('tracker'),
         id,
         title: text('title'),
@@ -104,7 +120,7 @@ async function act(run: Runner, step: Case['steps'][number], session: string, ra
         url: step.url as string | null,
         source: 'tool',
       } as const
-      return { kind: (await trackTicket(run, { project: ROOT, session }, ticket, 'agent', raiser, LATER)) ? 'tracked' : 'already' }
+      return { kind: (await trackTicket(run, { project: ROOT, session }, added, 'agent', raiser, LATER)) ? 'tracked' : 'already' }
     }
     case 'update': {
       const change = {
@@ -113,7 +129,22 @@ async function act(run: Runner, step: Case['steps'][number], session: string, ra
         ...('status' in step ? { status: text('status') } : {}),
         ...('is_open' in step ? { isOpen: step.is_open === true } : {}),
       }
-      return { kind: (await updateTicket(run, { project: ROOT, tracker: text('tracker'), id }, change, 'agent', raiser, LATER)) ? 'updated' : 'missing' }
+      return { kind: (await updateTicket(run, ticket, change, 'agent', raiser, LATER)) ? 'updated' : 'missing' }
+    }
+    case 'answer': {
+      const item = (await load(run)).items.find(one => one.id === id)
+      const answer = step.kind === 'option' ? ({ kind: 'option', option: text('text') } as const) : ({ kind: 'reply', text: text('text') } as const)
+      const editedAt = step.is_read === true && item?.kind === 'decision' ? item.editedAt : null
+      return { kind: (await logAnswer(run, decision, answer, raiser, LATER, { editedAt })) ? 'saved' : 'refused' }
+    }
+    case 'reopen':
+      return { kind: (await reopenDecision(run, decision, raiser, LATER)) ? 'reopened' : 'missing' }
+    case 'mark':
+      return { kind: (await updateTicket(run, ticket, { isOpen: step.is_open === true }, actor, raiser, LATER)) ? 'updated' : 'missing' }
+    case 'untrack': {
+      const item = (await load(run)).items.find(one => one.id === id && one.tracker === ticket.tracker)
+      await untrack(run, ticket, item?.title ?? '', raiser, LATER)
+      return { kind: 'untracked' }
     }
     case 'answers':
       return (await load(run)).items.flatMap(item => {

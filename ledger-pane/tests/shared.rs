@@ -12,7 +12,8 @@ use std::{
 };
 
 use common::{Held, ROOT, project};
-use ledger_pane::item::{ItemKind, Outcome, Raiser, Said, Settlement};
+use ledger_pane::item::{By, ItemKind, Outcome, Raiser, Said, Settlement};
+use ledger_pane::store::AnswerOutcome;
 use rusqlite::Connection;
 use serde_json::{Value, json};
 
@@ -144,7 +145,7 @@ fn an_answer_in_the_pane_reaches_the_agent() {
 		words: Some(options[1].clone()),
 	};
 	ledger
-		.settle_decision(ROOT, &opened.id, &settlement, &chat)
+		.settle_decision(ROOT, &opened.id, &settlement, By::Agent(&chat))
 		.expect("it is written");
 	let seen = plugin(
 		&held.path,
@@ -159,6 +160,44 @@ fn an_answer_in_the_pane_reaches_the_agent() {
 			"kind": "already", "status": "resolved", "resolution": options[1],
 		})
 	);
+}
+
+/// An answer given outside Claude Code reaches Claude only if the plugin finds
+/// it as this program left it: for the chat that asked, whole, and once.
+#[test]
+fn an_answer_to_claude_is_the_plugins_to_send() {
+	if !has_plugin() {
+		return;
+	}
+	let held = Held::new();
+	let begun = "await store.ensureProject(run, ROOT, null, NOW)
+		const s = await store.linkSession(run, { project: ROOT,
+		  claudeSession: 'chat-1', name: 'x', topic: null,
+		  topicAskedAt: null }, NOW)
+		console.log(JSON.stringify(await store.openDecision(run,
+		  { project: ROOT, ledgerSession: s, title: 'Which store?',
+		    options: ['SQLite'], source: 'tool', sessionId: 'chat-1',
+		    status: 'open', resolution: null }, 'agent', NOW)))";
+	std::fs::create_dir_all(held.path.parent().expect("it has a folder"))
+		.expect("a folder can be made");
+	let id = plugin(&held.path, begun, "");
+	let id = id.as_str().expect("the plugin gives its ID");
+	let words = "it's \"JSON\"\n✓";
+	let outcome = held
+		.ledger()
+		.answer(ROOT, id, &Said::Reply(words.to_owned()), None)
+		.expect("it is written");
+	assert_eq!(outcome, AnswerOutcome::Saved);
+	let taken = plugin(
+		&held.path,
+		"const chats = await store.awaitedChats(run)
+		const first = await store.takeAnswer(run, chats)
+		console.log(JSON.stringify([chats, first.key.id, first.said,
+		  await store.takeAnswer(run, chats)]))",
+		"",
+	);
+	let said = json!({"kind": "reply", "text": words});
+	assert_eq!(taken, json!([["chat-1"], id, said, null]));
 }
 
 /// What the plugin leaves an agent when the person clears its work must be

@@ -154,3 +154,36 @@ fn a_restored_copy_is_put_in_write_ahead_mode() {
 	drop(held.ledger());
 	assert_eq!(mode("PRAGMA journal_mode"), "wal");
 }
+
+/// A program that only shows the ledger must not be what makes it: the person
+/// would be shown an empty one for a mistyped path.
+#[test]
+fn opening_one_that_is_there_makes_none() {
+	let held = Held::new();
+	let found = Ledger::open_existing(&held.path).expect("it can look");
+	assert!(found.is_none());
+	assert!(!held.path.parent().expect("it has a folder").exists());
+	drop(held.ledger());
+	let found = Ledger::open_existing(&held.path).expect("it opens");
+	assert!(found.is_some_and(|ledger| ledger.projects().is_ok()));
+	held.raw()
+		.execute_batch("PRAGMA user_version = 3")
+		.expect("it can be set");
+	let refused = Ledger::open_existing(&held.path);
+	assert!(matches!(refused, Err(LedgerError::Older(3))));
+}
+
+/// Something else's file, and one another program has only begun to make.
+#[test]
+fn opening_what_is_no_ledger_changes_nothing() {
+	let held = Held::new();
+	let folder = held.path.parent().expect("it has a folder");
+	std::fs::create_dir_all(folder).expect("a folder can be made");
+	std::fs::write(&held.path, "").expect("a file can be written");
+	assert!(Ledger::open_existing(&held.path).is_ok_and(|one| one.is_none()));
+	held.raw()
+		.execute_batch("CREATE TABLE notes (text)")
+		.expect("a table can be made");
+	let refused = Ledger::open_existing(&held.path);
+	assert!(matches!(refused, Err(LedgerError::Foreign)));
+}

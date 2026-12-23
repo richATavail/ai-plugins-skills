@@ -17,15 +17,16 @@ use std::{
 };
 
 use rusqlite::{
-	Connection, ErrorCode, OptionalExtension, Row, Transaction,
+	Connection, ErrorCode, OpenFlags, OptionalExtension, Row, Transaction,
 	TransactionBehavior, named_params, types::Type,
 };
 use serde_json::Value;
 
 use crate::{
 	item::{
-		Answer, Change, Contents, Item, ItemKind, Outcome, Raiser, Said,
-		Session, Settlement, Topic, Waiting, WaitingAnswer,
+		Answer, BEADS, By, Change, Contents, Item, ItemKind, Outcome,
+		ProjectSummary, Raiser, Said, Session, Settlement, Topic, Waiting,
+		WaitingAnswer,
 	},
 	project::Project,
 	text::{day_label, now, short_id, storable},
@@ -237,6 +238,18 @@ pub enum SettleOutcome {
 	Missing,
 }
 
+/// What keeping the person's answer came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerOutcome {
+	/// It is kept for the chat that asked.
+	Saved,
+	/// The project has no such decision that is open.
+	NotOpen,
+	/// The decision was reworded since the person read it, and is no longer
+	/// the question they answered.
+	Reworded,
+}
+
 /// A ticket not yet in the ledger.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewTicket {
@@ -393,6 +406,35 @@ fn log(
 		.map(drop)
 }
 
+/// Records something the person did to an item, for the chat that raised it to
+/// be told. `key` is as [`log`]'s; nothing is recorded of an item not there.
+fn tell(
+	transaction: &Transaction<'_>,
+	project: &str,
+	key: (&str, &str),
+	at: &str,
+	action: &str,
+) -> rusqlite::Result<()> {
+	transaction
+		.execute(
+			&format!(
+				"INSERT INTO events (project, tracker, item_id, title,
+				   session_id, at, actor, action)
+				 SELECT project, tracker, id, title, session_id, :at, 'person',
+				   :action
+				 FROM items WHERE {NAMED}"
+			),
+			named_params! {
+				":project": project,
+				":tracker": key.0,
+				":id": key.1,
+				":at": at,
+				":action": action,
+			},
+		)
+		.map(drop)
+}
+
 /// The ledger session a chat writes to: not always the one it began, since
 /// the person may have had Claude continue that one in another.
 fn session_of(
@@ -407,6 +449,23 @@ fn session_of(
 		)?
 		.query_row([project, raiser.as_str()], |row| row.get(0))
 		.optional()
+}
+
+/// The ledger's word for who acts.
+const fn actor(by: By<'_>) -> &'static str {
+	match by {
+		By::Agent(_) => "agent",
+		By::Person => "person",
+	}
+}
+
+/// The chat that acts; `None` for the person, whose change is told to the
+/// item's own.
+fn agent(by: By<'_>) -> Option<&str> {
+	match by {
+		By::Agent(raiser) => Some(raiser.as_str()),
+		By::Person => None,
+	}
 }
 
 /// Where a new item goes: the chat's ledger session, or one begun for it.
@@ -589,6 +648,38 @@ impl Ledger {
 		Ok(Self { connection })
 	}
 
+	/// Opens a ledger that is there, for a program that only shows one: it
+	/// makes none, and `None` says that there is none yet.
+	///
+	/// # Errors
+	/// See [`LedgerError`].
+	pub fn open_existing(path: &Path) -> Result<Option<Self>> {
+		if !path.is_file() {
+			return Ok(None);
+		}
+		let connection = Connection::open_with_flags(
+			path,
+			OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+		)?;
+		connection.busy_timeout(PATIENCE)?;
+		connection.pragma_update(None, "foreign_keys", true)?;
+		if version_of(&connection)? == 0 {
+			let is_empty: bool = connection.query_row(
+				"SELECT NOT EXISTS (SELECT 1 FROM sqlite_master)",
+				[],
+				|row| row.get(0),
+			)?;
+			// Another program may be making it just now.
+			return if is_empty || version_of(&connection)? != 0 {
+				Ok(None)
+			} else {
+				Err(LedgerError::Foreign)
+			};
+		}
+		assert_usable(&connection)?;
+		Ok(Some(Self { connection }))
+	}
+
 	/// Begins a write, holding the write lock from the start. While it waited
 	/// for the lock, another program may have upgraded the ledger.
 	fn write(&mut self) -> Result<Transaction<'_>> {
@@ -765,7 +856,7 @@ impl Ledger {
 		project: &str,
 		id: &str,
 		settled: &Settlement,
-		raiser: &Raiser,
+		by: By<'_>,
 	) -> Result<SettleOutcome> {
 		let at = now();
 		let words = settled.words.as_deref().map(storable);
@@ -794,7 +885,8 @@ impl Ledger {
 			":project": project,
 			":tracker": "",
 			":id": id,
-			":raiser": raiser.as_str(),
+			":actor": actor(by),
+			":raiser": agent(by),
 			":at": at,
 			":status": settled.outcome.as_str(),
 			":words": words,
@@ -803,8 +895,8 @@ impl Ledger {
 			&format!(
 				"INSERT INTO events (project, tracker, item_id, title,
 				   session_id, at, actor, action, detail)
-				 SELECT project, tracker, id, title, :raiser, :at, 'agent',
-				   :status, :words
+				 SELECT project, tracker, id, title,
+				   COALESCE(:raiser, session_id), :at, :actor, :status, :words
 				 FROM items WHERE {NAMED}"
 			),
 			named,
@@ -905,7 +997,7 @@ impl Ledger {
 		tracker: &str,
 		id: &str,
 		change: &TicketChange,
-		raiser: &Raiser,
+		by: By<'_>,
 	) -> Result<bool> {
 		let at = now();
 		let status = change.status.as_deref().map(storable);
@@ -935,16 +1027,20 @@ impl Ledger {
 		let is_dated = status.is_some()
 			|| (change.is_open.is_some() && old_status.is_empty());
 		transaction.execute(
-			"INSERT INTO events (project, tracker, item_id, title, session_id,
-			   at, actor, action, detail)
-			 VALUES (:project, :tracker, :id, :title, :raiser, :at, 'agent',
-			   :action, :status)",
+			&format!(
+				"INSERT INTO events (project, tracker, item_id, title,
+				   session_id, at, actor, action, detail)
+				 SELECT project, tracker, id, :title,
+				   COALESCE(:raiser, session_id), :at, :actor, :action, :status
+				 FROM items WHERE {NAMED}"
+			),
 			named_params! {
 				":project": project,
 				":tracker": tracker,
 				":id": id,
 				":title": title,
-				":raiser": raiser.as_str(),
+				":actor": actor(by),
+				":raiser": agent(by),
 				":at": at,
 				":action": action,
 				":status": status,
@@ -975,6 +1071,167 @@ impl Ledger {
 		)?;
 		transaction.commit()?;
 		Ok(true)
+	}
+
+	/// Keeps the person's answer to an open decision, which stays open: the
+	/// chat that asked judges whether that settles it. An answer to Claude's
+	/// waits for the plugin to send it; any other agent is given it with its
+	/// next call. `seen` is when the decision had last been reworded as the
+	/// person read it.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn answer(
+		&mut self,
+		project: &str,
+		id: &str,
+		said: &Said,
+		seen: Option<&str>,
+	) -> Result<AnswerOutcome> {
+		let action = match said {
+			Said::Option(_) => "answered",
+			Said::Reply(_) => "replied",
+		};
+		let transaction = self.write()?;
+		let found: Option<(String, Option<String>)> = transaction
+			.query_row(
+				&format!(
+					"SELECT session_id, (SELECT MAX(e.at) FROM events AS e
+					   WHERE e.project = items.project AND e.tracker = ''
+					     AND e.item_id = items.id AND e.action = 'edited')
+					 FROM items
+					 WHERE {NAMED} AND kind = 'decision' AND status = 'open'"
+				),
+				named_params! {":project": project, ":tracker": "", ":id": id},
+				|row| Ok((row.get(0)?, row.get(1)?)),
+			)
+			.optional()?;
+		let Some((raiser, edited_at)) = found else {
+			return Ok(AnswerOutcome::NotOpen);
+		};
+		if edited_at.as_deref() > seen {
+			return Ok(AnswerOutcome::Reworded);
+		}
+		let raiser = Raiser::claude(&raiser);
+		transaction.execute(
+			&format!(
+				"INSERT INTO events (project, tracker, item_id, title,
+				   session_id, at, actor, action, detail, delivered)
+				 SELECT project, tracker, id, title, session_id, :at, 'person',
+				   :action, :detail, :is_told
+				 FROM items WHERE {NAMED}"
+			),
+			named_params! {
+				":project": project,
+				":tracker": "",
+				":id": id,
+				":at": now(),
+				":action": action,
+				":detail": storable(said.text()),
+				":is_told": !raiser.is_claude(),
+			},
+		)?;
+		transaction.commit()?;
+		Ok(AnswerOutcome::Saved)
+	}
+
+	/// Makes a settled decision open again for the person, who alone may,
+	/// without the outcome it had. Returns whether it was settled.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn reopen_decision(&mut self, project: &str, id: &str) -> Result<bool> {
+		let at = now();
+		let transaction = self.write()?;
+		let changed = transaction.execute(
+			&format!(
+				"UPDATE items SET status = 'open', resolution = NULL,
+				   updated_at = :at, settled_at = NULL
+				 WHERE {NAMED} AND kind = 'decision' AND status <> 'open'"
+			),
+			named_params! {
+				":project": project, ":tracker": "", ":id": id, ":at": at,
+			},
+		)?;
+		if changed == 0 {
+			return Ok(false);
+		}
+		tell(&transaction, project, ("", id), &at, "reopened")?;
+		transaction.commit()?;
+		Ok(true)
+	}
+
+	/// Marks a ticket done or open for the person, and returns whether the
+	/// project has it. A bead is left alone, since `bd` speaks for it.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn mark_ticket(
+		&mut self,
+		project: &str,
+		tracker: &str,
+		id: &str,
+		is_open: bool,
+	) -> Result<bool> {
+		if tracker == BEADS {
+			return Ok(false);
+		}
+		let change = TicketChange {
+			is_open: Some(is_open),
+			..TicketChange::default()
+		};
+		self.update_ticket(project, tracker, id, &change, By::Person)
+	}
+
+	/// Stops tracking a ticket for the person, and returns whether the
+	/// project had it.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn untrack(
+		&mut self,
+		project: &str,
+		tracker: &str,
+		id: &str,
+	) -> Result<bool> {
+		let transaction = self.write()?;
+		tell(&transaction, project, (tracker, id), &now(), "untracked")?;
+		let gone = transaction.execute(
+			&format!("DELETE FROM items WHERE {NAMED} AND kind = 'ticket'"),
+			named_params! {
+				":project": project, ":tracker": tracker, ":id": id,
+			},
+		)?;
+		if gone == 0 {
+			return Ok(false);
+		}
+		transaction.commit()?;
+		Ok(true)
+	}
+
+	/// Every project, by its folder, with how much waits on the person there.
+	///
+	/// # Errors
+	/// When the file cannot be read.
+	pub fn projects(&self) -> Result<Vec<ProjectSummary>> {
+		self.connection
+			.prepare(
+				"SELECT root,
+				   (SELECT COUNT(*) FROM items WHERE project = root
+				     AND kind = 'decision' AND settled_at IS NULL),
+				   (SELECT COUNT(*) FROM items WHERE project = root
+				     AND kind = 'ticket' AND settled_at IS NULL)
+				 FROM projects ORDER BY root",
+			)?
+			.query_map([], |row| {
+				Ok(ProjectSummary {
+					root: row.get(0)?,
+					decisions: row.get(1)?,
+					tickets: row.get(2)?,
+				})
+			})?
+			.collect::<rusqlite::Result<_>>()
+			.map_err(LedgerError::from)
 	}
 
 	/// All that the ledger holds of a project, as it stood at one moment.

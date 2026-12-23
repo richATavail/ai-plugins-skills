@@ -1,0 +1,128 @@
+{
+  "why": "A ticket the person marks done or open keeps its tracker's own word, and the day that was heard, and its chat is told.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "s2"
+      }
+    ],
+    "items": [
+      {
+        "tracker": "jira",
+        "id": "PROJ-1",
+        "ledger_session": "S-0001",
+        "kind": "ticket",
+        "title": "Fix the pager",
+        "status": "Open",
+        "session_id": "mcp:S-0001"
+      },
+      {
+        "tracker": "jira",
+        "id": "PROJ-2",
+        "ledger_session": "S-0002",
+        "kind": "ticket",
+        "title": "Fix the pager",
+        "status": "Open",
+        "session_id": "s2",
+        "is_settled": true
+      }
+    ],
+    "events": []
+  },
+  "steps": [
+    {
+      "do": "mark",
+      "person": true,
+      "tracker": "jira",
+      "id": "PROJ-1",
+      "is_open": false,
+      "gives": {
+        "kind": "updated"
+      }
+    },
+    {
+      "do": "mark",
+      "person": true,
+      "by": "S-0002",
+      "tracker": "jira",
+      "id": "PROJ-2",
+      "is_open": true,
+      "gives": {
+        "kind": "updated"
+      }
+    },
+    {
+      "do": "mark",
+      "person": true,
+      "tracker": "jira",
+      "id": "PROJ-9",
+      "is_open": true,
+      "gives": {
+        "kind": "missing"
+      }
+    },
+    {
+      "do": "take",
+      "gives": [
+        {
+          "id": "PROJ-1",
+          "action": "resolved",
+          "detail": null
+        }
+      ]
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "jira",
+        "id": "PROJ-1",
+        "ledger_session": "S-0001",
+        "kind": "ticket",
+        "title": "Fix the pager",
+        "status": "Open",
+        "session_id": "mcp:S-0001",
+        "is_settled": true,
+        "is_reported": true
+      },
+      {
+        "tracker": "jira",
+        "id": "PROJ-2",
+        "ledger_session": "S-0002",
+        "kind": "ticket",
+        "title": "Fix the pager",
+        "status": "Open",
+        "session_id": "s2",
+        "is_settled": false,
+        "is_reported": true
+      }
+    ],
+    "events": [
+      {
+        "tracker": "jira",
+        "item_id": "PROJ-1",
+        "title": "Fix the pager",
+        "actor": "person",
+        "action": "resolved",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      },
+      {
+        "tracker": "jira",
+        "item_id": "PROJ-2",
+        "title": "Fix the pager",
+        "actor": "person",
+        "action": "reopened",
+        "detail": null,
+        "session_id": "s2",
+        "delivered": false
+      }
+    ]
+  }
+}

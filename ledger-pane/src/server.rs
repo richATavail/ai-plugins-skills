@@ -29,7 +29,7 @@ use crate::{
 		Arguments, DEFAULT_LIMIT, DecisionRequest, Origin, QueryRequest,
 		Refusal, TicketRequest,
 	},
-	item::{Raiser, Waiting},
+	item::{By, Raiser, Waiting},
 	project::{Project, project_of},
 	reply::{self, Asker},
 	store::{Ledger, LedgerError, NewTicket, TicketChange, TicketOutcome},
@@ -283,8 +283,12 @@ fn decide(
 			reply::edited(&id, outcome)
 		}
 		DecisionRequest::Settle { id, settlement } => {
-			let outcome =
-				ledger.settle_decision(root, &id, &settlement, &raiser)?;
+			let outcome = ledger.settle_decision(
+				root,
+				&id,
+				&settlement,
+				By::Agent(&raiser),
+			)?;
 			reply::settled(&id, &settlement, &outcome)
 		}
 	}
@@ -312,7 +316,7 @@ fn ticket(
 			&request.tracker,
 			&request.id,
 			&change,
-			&raiser,
+			By::Agent(&raiser),
 		)
 	};
 	if request.says_nothing() {

@@ -10,11 +10,11 @@ use std::{collections::HashMap, fs, path::PathBuf, thread};
 use common::{Held, ROOT};
 use ledger_pane::{
 	input::{Arguments, DecisionRequest, TicketRequest},
-	item::{Outcome, Raiser, Said, Settlement},
+	item::{By, ItemKind, Outcome, Raiser, Said, Settlement},
 	project::Project,
 	store::{
-		EditOutcome, Ledger, NewTicket, SettleOutcome, TicketChange,
-		TicketOutcome,
+		AnswerOutcome, EditOutcome, Ledger, NewTicket, SettleOutcome,
+		TicketChange, TicketOutcome,
 	},
 };
 use rusqlite::{Connection, types::ValueRef};
@@ -155,6 +155,11 @@ fn act(
 			.map(|one| one.as_str().expect("an option is text").to_owned())
 			.collect::<Vec<_>>()
 	});
+	let by = if step["person"] == true {
+		By::Person
+	} else {
+		By::Agent(raiser)
+	};
 	match text(step, "do") {
 		"open" => {
 			let recorded = ledger
@@ -199,7 +204,7 @@ fn act(
 				words: maybe(step, "resolution"),
 			};
 			let outcome = ledger
-				.settle_decision(ROOT, &id, &settlement, raiser)
+				.settle_decision(ROOT, &id, &settlement, by)
 				.expect("it is written");
 			match outcome {
 				SettleOutcome::Settled => json!({"kind": "settled"}),
@@ -241,9 +246,50 @@ fn act(
 			};
 			let tracker = text(step, "tracker");
 			let is_there = ledger
-				.update_ticket(ROOT, tracker, &id, &change, raiser)
+				.update_ticket(ROOT, tracker, &id, &change, by)
 				.expect("it is written");
 			json!({"kind": if is_there { "updated" } else { "missing" }})
+		}
+		"answer" => {
+			let words = text(step, "text").to_owned();
+			let said = match text(step, "kind") {
+				"option" => Said::Option(words),
+				_ => Said::Reply(words),
+			};
+			let held = ledger.contents(ROOT).expect("it reads").items;
+			let seen = held.iter().find(|item| item.id == id);
+			let seen = seen.and_then(|item| match &item.kind {
+				ItemKind::Decision { edited_at, .. } => edited_at.as_deref(),
+				ItemKind::Ticket { .. } => None,
+			});
+			let seen = seen.filter(|_| step["is_read"] == true);
+			let outcome = ledger
+				.answer(ROOT, &id, &said, seen)
+				.expect("it is written");
+			let is_saved = outcome == AnswerOutcome::Saved;
+			json!({"kind": if is_saved { "saved" } else { "refused" }})
+		}
+		"reopen" => {
+			let is_done =
+				ledger.reopen_decision(ROOT, &id).expect("it is written");
+			json!({"kind": if is_done { "reopened" } else { "missing" }})
+		}
+		"mark" => {
+			let is_there = ledger
+				.mark_ticket(
+					ROOT,
+					text(step, "tracker"),
+					&id,
+					step["is_open"] == true,
+				)
+				.expect("it is written");
+			json!({"kind": if is_there { "updated" } else { "missing" }})
+		}
+		"untrack" => {
+			let is_done = ledger
+				.untrack(ROOT, text(step, "tracker"), &id)
+				.expect("it is written");
+			json!({"kind": if is_done { "untracked" } else { "missing" }})
 		}
 		"answers" => ledger
 			.answers(ROOT, raiser)

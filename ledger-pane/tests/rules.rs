@@ -8,7 +8,7 @@ use std::thread;
 
 use common::{Held, ROOT, project};
 use ledger_pane::{
-	item::{ItemKind, Outcome, Raiser, Settlement},
+	item::{By, ItemKind, Outcome, Raiser, Settlement},
 	project::Project,
 	store::{
 		EditOutcome, LedgerError, NewTicket, SettleOutcome, TicketOutcome,
@@ -84,7 +84,7 @@ fn what_records_nothing_begins_no_ledger_session() {
 	assert_eq!(again, TicketOutcome::Already);
 	let nobody = Raiser::unnamed();
 	let settled = ledger
-		.settle_decision(ROOT, "D-0000", &resolved("x"), &nobody)
+		.settle_decision(ROOT, "D-0000", &resolved("x"), By::Agent(&nobody))
 		.expect("it is written");
 	assert_eq!(settled, SettleOutcome::Missing);
 	assert_eq!(count(&held, "sessions"), 1);
@@ -202,7 +202,7 @@ fn of_many_settling_one_decision_one_does() {
 							ROOT,
 							id,
 							&resolved(&words),
-							&Raiser::unnamed(),
+							By::Agent(&Raiser::unnamed()),
 						)
 						.expect("it waits its turn");
 					(words, outcome)
@@ -288,8 +288,96 @@ fn a_row_of_another_versions_stops_no_answer() {
 	// Neither settled nor open as this version knows it: calling it either
 	// would be untrue.
 	let (id, nobody) = (contents.items[0].id.as_str(), Raiser::unnamed());
-	let settled = ledger.settle_decision(ROOT, id, &resolved("x"), &nobody);
+	let settled =
+		ledger.settle_decision(ROOT, id, &resolved("x"), By::Agent(&nobody));
 	assert_eq!(settled.expect("it reads"), SettleOutcome::Unfamiliar);
 	let edited = ledger.edit_decision(ROOT, id, Some("Now?"), None, &nobody);
 	assert_eq!(edited.expect("it reads"), EditOutcome::Unfamiliar);
+}
+
+/// `bd` is asked about its own, so a bead marked here would be put back, and
+/// the person told something that is not so.
+#[test]
+fn a_bead_is_not_marked_by_hand() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	ledger
+		.track_ticket(
+			&project(),
+			None,
+			&NewTicket {
+				tracker: "bd".to_owned(),
+				..ticket("ab-1")
+			},
+		)
+		.expect("it is written");
+	let is_marked = ledger.mark_ticket(ROOT, "bd", "ab-1", false);
+	assert!(!is_marked.expect("it reads"));
+	let items = ledger.contents(ROOT).expect("it reads").items;
+	assert!(items[0].is_outstanding());
+}
+
+/// A decision's ID is no ticket's, and a decision is dropped, not removed: it
+/// is the record of what the agent asked.
+#[test]
+fn only_a_ticket_is_untracked() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	let opened = ledger
+		.open_decision(&project(), None, "Which store?", &[])
+		.expect("it is written");
+	assert!(!ledger.untrack(ROOT, "", &opened.id).expect("it reads"));
+	assert!(!ledger.untrack(ROOT, "jira", "PROJ-9").expect("it reads"));
+	assert_eq!(ledger.contents(ROOT).expect("it reads").items.len(), 1);
+	let changes: i64 = held
+		.raw()
+		.query_row(
+			"SELECT COUNT(*) FROM events WHERE actor = 'person'",
+			[],
+			|row| row.get(0),
+		)
+		.expect("the ledger answers");
+	assert_eq!(changes, 0);
+}
+
+/// The person chooses where to go by what waits there, in every project.
+#[test]
+fn projects_are_counted_by_what_waits_in_them() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	let other = Project {
+		root: "/work/other".to_owned(),
+		remote: None,
+	};
+	let settled = ledger
+		.open_decision(&project(), None, "Which store?", &[])
+		.expect("it is written");
+	ledger
+		.settle_decision(ROOT, &settled.id, &resolved("x"), By::Person)
+		.expect("it is written");
+	for title in ["One?", "Two?"] {
+		ledger
+			.open_decision(&other, None, title, &[])
+			.expect("it is written");
+	}
+	for (id, is_open) in [("1", true), ("2", false)] {
+		ledger
+			.track_ticket(
+				&other,
+				None,
+				&NewTicket {
+					is_open,
+					..ticket(id)
+				},
+			)
+			.expect("it is written");
+	}
+	let found: Vec<(String, u32, u32)> = ledger
+		.projects()
+		.expect("it reads")
+		.into_iter()
+		.map(|one| (one.root, one.decisions, one.tickets))
+		.collect();
+	let expected = [(other.root, 2, 1), (ROOT.to_owned(), 0, 0)];
+	assert_eq!(found, expected);
 }

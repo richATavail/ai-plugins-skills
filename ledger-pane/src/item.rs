@@ -41,6 +41,22 @@ impl Raiser {
 	pub fn as_str(&self) -> &str {
 		&self.0
 	}
+
+	/// Whether it is a Claude Code session, which the plugin sends what waits
+	/// for it. Any other agent asks the ledger for its own.
+	#[must_use]
+	pub fn is_claude(&self) -> bool {
+		!self.0.starts_with(Self::OTHER_AGENT)
+	}
+}
+
+/// Who changes an item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum By<'a> {
+	/// A chat, which knows what it did.
+	Agent(&'a Raiser),
+	/// The person. The chat that raised the item is told.
+	Person,
 }
 
 /// How a decision was settled.
@@ -196,6 +212,17 @@ pub struct Topic {
 	pub name: String,
 	/// Whether the person has put it away.
 	pub is_archived: bool,
+}
+
+/// How much waits on the person in a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectSummary {
+	/// The project's folder.
+	pub root: String,
+	/// How many of its decisions are open.
+	pub decisions: u32,
+	/// How many of its tickets are.
+	pub tickets: u32,
 }
 
 /// Where items are filed: one for each chat, until the person rearranges

@@ -24,10 +24,17 @@ and the steps are done one after another on a new database.
 | `settle` | Resolves or drops an open decision | `settled`, `missing`, or `already` and how |
 | `track` | Records a ticket | `tracked`, `already` |
 | `update` | Changes a tracked ticket by the fields given | `updated`, `missing` |
+| `answer` | Answers an open decision of another agent's with an option or a reply (`kind`); `is_read` says that the person has read its last wording | `saved`, `refused` |
+| `reopen` | Makes a settled decision open again | `reopened`, `missing` |
+| `mark` | Marks a ticket done or open, by `is_open` | `updated`, `missing` |
+| `untrack` | Stops tracking a ticket | `untracked` |
 | `answers` | Reads the person's answers waiting for the chat | Each decision's ID, and the answer |
 | `take` | Takes the person's changes the chat has not been told | Each one, oldest first |
 
-`by` is the ledger session whose chat acts, `S-0001` when left out. A name such as
+`by` is the ledger session whose chat acts, `S-0001` when left out. A step with
+`person` is done by the person, and `by` is then the one whose chat raised the item.
+An answer to Claude's own is no case here: the plugin sends one itself, and another
+program leaves it waiting for the plugin to send. A name such as
 `$d` stands for an ID a step made. No time is compared, only whether one is set.
 `options` is compared as the text stored: compact JSON.
 
