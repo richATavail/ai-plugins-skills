@@ -1,0 +1,113 @@
+# Making a plugin work on Windows
+
+What was learned and decided while bringing `ledger-pane` to Windows, with the reasons,
+so that the other plugins need not find it out again. It is kept up as the work goes:
+add a fact when it has been seen, and a decision when it has been made.
+
+A fact says how it is known. **Tried** means on Windows 11, x64, with Claude Code and Git
+installed, and neither Node nor `sqlite3`. **Read** means from documentation or source
+only, and may turn out otherwise.
+
+## Facts
+
+| Fact | Known |
+|---|---|
+| Git for Windows puts `git` on the `PATH`, but not its shell or its `ls`, `grep` and `mkdir` | Tried |
+| `HOME` is not set, for a plugin either; `USERPROFILE` is. An SSH session sets it, so a test made over SSH must clear it first | Tried |
+| Git writes paths as `C:/work/app`, and a shared folder as `//server/share`. Claude Code gives a plugin `C:\work\app`, for the project (`$.session.root()`) and for the plugin's folder (`$.plugin.root`) | Tried |
+| A plugin can start a program in its own folder, by a path with either stroke, with `.exe` or without. The first start took 3.3 s, later ones 60 ms. The program was not signed, but built on that machine | Tried |
+| Text that is not English goes through a program's input and output whole | Tried |
+| `$.process.run` refuses a command that is found only in the current folder, which keeps a repository from supplying one | Tried |
+| Claude has two tools for commands there, `Bash` and `PowerShell` | Tried |
+| `python.exe` and `python3.exe` may be there and only lead to the Store | Tried |
+| The terminal reports a key's release as well as its press, and a paste as single keys | Tried |
+| `claude --plugin-dir <folder>` loads a plugin for one session, with no change to settings. The plugins that are installed run too, so a session made for a trial can write to their data | Tried |
+| A plugin can read, write and look at files itself (`$.fs`), and a write makes the folders it needs | Tried |
+| `$.fs` also lists, copies, renames and removes. A rename replaces a file already there, where `mv -n` would not, and it sets no permissions | Read |
+| `$.session.machine()` names the system and the processor: `Windows_NT` and `x86_64`, `Darwin` and `arm64` | Tried |
+| A command started with `CREATE_NO_WINDOW` cannot write to the console of what started it, not even through `CON` | Tried |
+| A job object ends a command with all it started. Waiting for the job, and not for the command, would also wait for a server the command leaves running | Tried |
+| `$.process.run` starts a program without a shell, and only a real program: a `.cmd` file needs another way | Read |
+
+## Decisions
+
+Each has its reason and what was turned down, so that another plugin can tell whether it
+holds there too.
+
+### Say plainly that Windows is not supported until it is
+
+READMEs name the systems each plugin works on and what fails elsewhere (D-JBK4). A
+public plugin that fails without a word costs a stranger an evening.
+
+*For the others:* the same, now.
+
+### Ask people to install nothing
+
+A plugin has to work from its one install. Telling people to install `sqlite3`, Node or a
+Unix shell was turned down: each is one more thing to be missing, too old, or not on the
+`PATH` that Claude Code sees.
+
+*For the others:* the same. `git` is taken to be there where the plugin is about a
+repository, since nothing would work without it.
+
+### Ship a program where the plugin needs what Claude Code cannot do
+
+`ledger-pane` needs SQLite, so it carries its own program, in Rust, which holds SQLite
+and needs nothing of the system's (D-X3BE). Node was turned down: Windows machines often
+have none.
+
+*For the others:* first see whether `$.fs`, `$.env` and `$.session` do. A plugin that only
+runs `git` and handles files should need no program, and then has none to build, sign and
+deliver for six kinds of computer.
+
+### Let Claude Code handle files, on every system
+
+`$.fs` takes the place of `mkdir`, `ls` and `rm` on a Mac too, not on Windows only, so
+that there is one way to write and test. Where a file must not be replaced, `ledger-pane`
+uses its program instead, since `$.fs.rename` replaces. Having the program do it was the first draft,
+and was dropped once `$.fs` was seen to work on Windows: less of our own to deliver.
+
+*For the others:* the same. It may be all that `adversarial-review` needs besides Python.
+
+### Move in steps, delivery first
+
+The program first stands in for `sqlite3`, with the plugin's own SQL unchanged, and the
+rules move into Rust after (D-E9EK). Delivering a program inside a plugin is the part most
+likely to go wrong, so it is tried with the least else changed. Moving everything at once,
+and a program on Windows only, were turned down: the first delays Windows, and the second
+means testing two ways for good.
+
+*For the others:* change how a thing is reached before what it does.
+
+### One spelling for a path
+
+A path is kept as git writes it, `C:/work/app`, whoever gives it. Two spellings made two
+projects of one folder. *For the others:* the same wherever a path is stored or compared.
+
+### Keep commands away from the person's terminal
+
+A command that a plugin or its program starts may ask for a password at the terminal
+itself, drawing over the screen and taking keys. It is given no terminal, and is ended
+with all it started when it takes too long.
+
+*For the others:* this concerns a program of ours that owns a terminal. Claude Code runs
+the commands of a plugin.
+
+### Shared cases where two programs follow one rule
+
+While a rule is in two languages, both run the same cases (`contract/ledger-pane`).
+*For the others:* only if a plugin gains a program.
+
+## What each plugin uses that Windows lacks
+
+| Plugin | Uses | First thought |
+|---|---|---|
+| `ledger-pane` | `sqlite3`, `mkdir`, `ls`, `mv`, `rm`, `cmp`, `chmod`, `grep`, `HOME`, paths that begin with `/` | A program for SQLite, `$.fs` for most of the rest |
+| `adversarial-review` | `which`, `rm`, `HOME`, paths that begin with `/`, and `python3` scripts in its skill | `$.fs` for the files. Python is the open question: Windows may have none, and what answers to `python3` may only lead to the Store |
+| `email-guard` | Only `git`. But it reads the commands of the `Bash` tool alone | Commands Claude runs with the `PowerShell` tool pass it unread, which for a guard is worse than failing |
+
+## Not known yet
+
+- Whether Windows blocks an unsigned program that was downloaded with a plugin.
+- What a hook sees of a command run with the `PowerShell` tool.
+- Any of this on a Windows machine with an ARM processor.
