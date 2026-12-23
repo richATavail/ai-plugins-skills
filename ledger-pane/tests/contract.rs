@@ -16,6 +16,7 @@ use ledger_pane::{
 		AnswerOutcome, EditOutcome, Ledger, NewTicket, SettleOutcome,
 		TicketChange, TicketOutcome,
 	},
+	tracker::{fill, read_settings},
 };
 use rusqlite::{Connection, types::ValueRef};
 use serde_json::{Map, Value, json};
@@ -465,5 +466,42 @@ fn every_accepted_case_holds() {
 				(case["refused"] != true).then(|| case["reads"].clone());
 			assert_eq!(read(&tool, input), expected, "{tool}: {input:?}");
 		}
+	}
+}
+
+/// Which of the person's settings hold up. A repository or a ticket must not
+/// get either program to run what the person did not mean.
+#[test]
+fn every_tracker_setting_holds_up_or_not() {
+	let all: HashMap<_, _> = cases("trackers").into_iter().collect();
+	for case in all["settings"].as_array().expect("a list") {
+		let read = read_settings(&case["settings"].to_string());
+		let kept: Map<String, Value> = read
+			.unwrap_or_default()
+			.into_iter()
+			.filter_map(|(name, one)| Some((name, json!(one.ok()?.content))))
+			.collect();
+		assert_eq!(Value::Object(kept), case["kept"], "{case}");
+	}
+}
+
+/// What a command is filled in with for a ticket.
+#[test]
+fn every_command_is_filled_in_or_refused() {
+	let texts = |value: &Value| -> Vec<String> {
+		let all = value.as_array().expect("a list").iter();
+		all.map(|one| one.as_str().expect("text").to_owned())
+			.collect()
+	};
+	let all: HashMap<_, _> = cases("trackers").into_iter().collect();
+	for case in all["commands"].as_array().expect("a list") {
+		let filled = fill(
+			&texts(&case["run"]),
+			text(case, "id"),
+			case["url"].as_str(),
+			&texts(&case["links"]),
+		);
+		let gives = (case["refused"] != true).then(|| texts(&case["gives"]));
+		assert_eq!(filled.ok(), gives, "{case}");
 	}
 }

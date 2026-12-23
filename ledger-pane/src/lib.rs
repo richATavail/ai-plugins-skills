@@ -25,4 +25,5 @@ pub mod reply;
 pub mod server;
 pub mod store;
 mod text;
+pub mod tracker;
 pub mod view;

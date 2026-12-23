@@ -621,6 +621,102 @@ fn track(held: &Held, tracker: &str, id: &str) {
 		.expect("it is written");
 }
 
+/// Gives a tracker a command of the person's: a script that notes each ticket
+/// it is asked about, and what it prints.
+fn tool(shown: &Shown, script: &str) {
+	let folder = shown.home.path().join(".claude/ledger-pane");
+	fs::create_dir_all(&folder).expect("a folder can be made");
+	let script = format!("echo \"$1\" >> asked\n{script}");
+	fs::write(shown.home.path().join("tool.sh"), script)
+		.expect("it is written");
+	let settings = r#"{"jira": {"content": ["sh", "tool.sh", "{id}"]}}"#;
+	fs::write(folder.join("trackers.json"), settings).expect("it is written");
+}
+
+/// The tickets the script was asked about, in order.
+fn asked_about(shown: &Shown) -> Vec<String> {
+	let asked = fs::read_to_string(shown.home.path().join("asked"));
+	asked
+		.unwrap_or_default()
+		.lines()
+		.map(str::to_owned)
+		.collect()
+}
+
+/// The ledger holds little of a ticket, and the person wants to read it. The
+/// view is theirs meanwhile, and going through a list asks nothing.
+#[test]
+fn a_ticket_shows_what_its_tracker_says() {
+	let held = Held::new();
+	for id in ["P-1", "P-2", "P-3", "P-4"] {
+		track(&held, "jira", id);
+	}
+	let mut shown = Shown::new(&held.path);
+	tool(
+		&shown,
+		"sleep 1; printf 'All of %s\\n\\033[2J  * more\\n' \"$1\"",
+	);
+	shown.see("0 ?  4 ●");
+	shown.press(INTO);
+	shown.see("Asking jira…");
+	shown.press("?");
+	shown.see("the wheel scrolls");
+	shown.press("?");
+	shown.see("  * more");
+	let first = asked_about(&shown);
+	assert_eq!(first.len(), 1);
+	shown.see(&format!("All of {}", first[0]));
+	shown.press(&"\x1b[B".repeat(4));
+	shown.see("Asking jira…");
+	shown.until("the text", |screen| {
+		screen.contents().contains("All of")
+			&& !screen.contents().contains(&format!("All of {}", first[0]))
+	});
+	assert_eq!(asked_about(&shown).len(), 2);
+	// Back at the first, its text is there without asking.
+	shown.press(&"\x1b[A".repeat(4));
+	shown.see(&format!("All of {}", first[0]));
+	thread::sleep(Duration::from_millis(600));
+	assert_eq!(asked_about(&shown).len(), 2);
+}
+
+/// A program that wants a password asks at the terminal itself, where it would
+/// draw over the view and take the person's keys.
+#[test]
+fn a_command_is_kept_from_the_terminal() {
+	let held = Held::new();
+	track(&held, "jira", "P-1");
+	let mut shown = Shown::new(&held.path);
+	let script = "if (echo Password: > /dev/tty) 2> /dev/null; \
+	              then echo it asked; else echo no terminal; fi";
+	tool(&shown, script);
+	shown.see("0 ?  1 ●");
+	shown.press(INTO);
+	shown.see("no terminal");
+	assert!(!shown.screen.screen().contents().contains("Password"));
+}
+
+/// In one column it is asked for when the person opens the ticket, and a
+/// failure is said with what the ledger holds.
+#[test]
+fn an_opened_ticket_says_why_it_has_no_text() {
+	let held = Held::new();
+	track(&held, "jira", "P-1");
+	let mut shown = Shown::new(&held.path);
+	shown.set("layout = \"stacked\"\n");
+	tool(&shown, "echo 'log in first' >&2; exit 1");
+	shown.see("0 ?  1 ●");
+	shown.until("in one column", |screen| !screen.contents().contains('│'));
+	shown.press(INTO);
+	shown.see("P-1");
+	thread::sleep(Duration::from_millis(600));
+	assert_eq!(asked_about(&shown), [""; 0]);
+	shown.press("\r");
+	shown.see("jira: log in first");
+	shown.see("Last heard: open");
+	assert_eq!(asked_about(&shown), ["P-1"]);
+}
+
 /// Every answer given, the first one first.
 fn answers(held: &Held) -> Vec<String> {
 	let ledger = held.raw();

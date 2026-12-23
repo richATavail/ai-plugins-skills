@@ -32,6 +32,7 @@ use ratatui::{
 };
 
 use super::{
+	ask::Asker,
 	draw::{Places, draw},
 	looks::{Looks, Mistake},
 	state::{Act, Done, Held, Key, SURPRISE, State},
@@ -47,6 +48,9 @@ const LOOK: Duration = Duration::from_secs(1);
 
 /// The longest it waits for a key, so that being told to end is noticed.
 const WAIT: Duration = Duration::from_millis(250);
+
+/// The longest it waits while a tracker is asked, or is about to be.
+const SOON: Duration = Duration::from_millis(50);
 
 /// How soon the next key of a paste follows the last.
 const PASTE: Duration = Duration::from_millis(15);
@@ -291,6 +295,8 @@ struct Running {
 	ledger_seen: Option<[Stamp; 2]>,
 	/// What the settings were like likewise.
 	settings_seen: Option<Stamp>,
+	/// Asks trackers about tickets.
+	asker: Asker,
 	/// Where the last drawing put things.
 	places: Places,
 	/// Since when the options have been where they are.
@@ -525,6 +531,11 @@ impl Running {
 		let mut is_new = true;
 		let mut waiting = VecDeque::new();
 		while !is_ended.load(Ordering::Relaxed) {
+			let told = self.asker.look(self.state.ticket_shown());
+			if self.state.told != told {
+				self.state.told = told;
+				is_new = true;
+			}
 			if is_new {
 				let mut places = Places::default();
 				terminal.draw(|frame| {
@@ -543,7 +554,8 @@ impl Running {
 				self.places = places;
 				is_new = false;
 			}
-			let until = LOOK.saturating_sub(looked.elapsed()).min(WAIT);
+			let wait = if self.asker.is_waiting() { SOON } else { WAIT };
+			let until = LOOK.saturating_sub(looked.elapsed()).min(wait);
 			if waiting.is_empty() {
 				gather(&mut waiting, until)?;
 			}
@@ -629,8 +641,14 @@ pub fn run(database: PathBuf, settings_at: PathBuf) -> io::Result<()> {
 			if projects.iter().any(|one| one.root == *root))
 	};
 	let project = here.map(|project| project.root).filter(is_known);
+	let is_ended = Arc::new(AtomicBool::new(false));
 	let mut running = Running {
 		database,
+		asker: Asker::new(
+			settings_at.with_file_name("trackers.json"),
+			env::home_dir().filter(|home| !home.as_os_str().is_empty()),
+			Arc::clone(&is_ended),
+		),
 		settings: settings_at,
 		state: State::new(project),
 		looks: Looks::default(),
@@ -647,7 +665,6 @@ pub fn run(database: PathBuf, settings_at: PathBuf) -> io::Result<()> {
 	running.look_at_ledger();
 	running.look_at_settings();
 
-	let is_ended = Arc::new(AtomicBool::new(false));
 	let ends = Arc::clone(&is_ended);
 	// Being told to stop from outside ends it as `q` does. But when its terminal
 	// was closed waiting for a key never ends, and the ledger may be waited for

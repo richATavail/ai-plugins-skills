@@ -4,6 +4,7 @@
 
 use std::{
 	cmp::Ordering,
+	rc::Rc,
 	time::{Duration, Instant},
 };
 
@@ -11,12 +12,13 @@ use ratatui::crossterm::event::{
 	KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
 };
 
-use super::field::Field;
+use super::{ask::Told, field::Field};
 use crate::{
 	item::{
 		Contents, Item, ItemKind, Outcome, ProjectSummary, Said, Settlement,
 	},
 	text::trim,
+	tracker::Ticket,
 };
 
 /// Where in the ledger the person is.
@@ -280,6 +282,8 @@ pub(crate) struct State {
 	surprised: Option<Instant>,
 	/// Whether a click on an option was just refused, as they had just moved.
 	pub(crate) is_refused: bool,
+	/// What the tracker said of the selected ticket.
+	pub(crate) told: Option<Rc<Told>>,
 	/// Whether a project shows its topics only.
 	pub(crate) is_folded: bool,
 	/// What the last drawing showed.
@@ -430,6 +434,7 @@ impl State {
 			missed: None,
 			surprised: None,
 			is_refused: false,
+			told: None,
 			is_folded: true,
 			seen: Seen::default(),
 			drafts: Vec::new(),
@@ -708,6 +713,23 @@ impl State {
 			}
 		}
 		self.mode = Mode::List;
+	}
+
+	/// The ticket whose details are on the screen, and whether the person opened
+	/// them, which beside the list they need not.
+	pub(crate) fn ticket_shown(&self) -> Option<(Ticket, bool)> {
+		let item = self.item()?;
+		let ItemKind::Ticket { tracker, url, .. } = &item.kind else {
+			return None;
+		};
+		(self.seen.is_side || self.is_open).then_some(())?;
+		let ticket = Ticket {
+			root: self.project()?.to_owned(),
+			tracker: tracker.clone(),
+			id: item.id.clone(),
+			url: url.clone(),
+		};
+		Some((ticket, self.is_open))
 	}
 
 	/// What the selected row is of.

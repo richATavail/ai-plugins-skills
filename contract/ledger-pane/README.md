@@ -42,3 +42,13 @@ program leaves it waiting for the plugin to send. A name such as
 
 One file for each tool: an `input` as an agent sent it, with what it `reads` as,
 or that it is `refused`. The words of a refusal are each program's own.
+
+## `trackers/`: which commands of the person's are run
+
+| File | Holds |
+|---|---|
+| `settings.json` | What `trackers.json` may say: the `settings`, and the `content` command `kept` of each tracker whose entry holds up |
+| `commands.json` | Filling a command in for one ticket: `run`, the ticket's `id` and `url`, and the tracker's `links`, with the arguments it `gives` or that it is `refused` |
+
+A ticket's ID and link may be anyone's, so what these refuse is what keeps them from
+running code, or from sending the person's login elsewhere.

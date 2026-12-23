@@ -12,6 +12,7 @@ use ratatui::{
 };
 
 use super::{
+	ask::Told,
 	looks::{Layout, Looks, Mistake, Tag},
 	state::{
 		Count, Held, Mode, NUMBERED, Place, Row, Seen, State, Writing,
@@ -26,6 +27,9 @@ use crate::{
 
 /// From how many columns on the details are beside the list.
 const SIDE_FROM: u16 = 100;
+
+/// How many lines of a tracker's text are shown.
+const TOLD_MOST: usize = 1000;
 
 /// The smallest screen there is anything to be shown on.
 const SMALLEST: (u16, u16) = (20, 6);
@@ -330,8 +334,37 @@ fn option_lines(options: &[String], room: usize) -> Vec<(Pieces, usize)> {
 	lines
 }
 
-/// Everything the ledger holds of an item, to be read beside the list.
-fn detail_lines(item: &Item, contents: &Contents, room: usize) -> Details {
+/// What a tracker said of a ticket, or why it did not.
+fn told_lines(tracker: &str, told: &Told, room: usize) -> Vec<Pieces> {
+	let tracker = plain_line(tracker);
+	match told {
+		Told::Asking => {
+			lines_of(&format!("Asking {tracker}…"), Some(Tag::Muted), room)
+		}
+		Told::Failed(why) => {
+			lines_of(&format!("{tracker}: {why}"), Some(Tag::Error), room)
+		}
+		Told::Text(printed) => {
+			let mut lines = lines_of(&printed.text, None, room);
+			let is_long = lines.len() > TOLD_MOST;
+			lines.truncate(TOLD_MOST);
+			if is_long || printed.is_cut {
+				let cut = "… cut here; the tracker has the rest";
+				lines.extend(lines_of(cut, Some(Tag::Muted), room));
+			}
+			lines
+		}
+	}
+}
+
+/// Everything the ledger holds of an item, and what its tracker said of it, to
+/// be read beside the list.
+fn detail_lines(
+	item: &Item,
+	contents: &Contents,
+	told: Option<&Told>,
+	room: usize,
+) -> Details {
 	let (_, tag) = item_mark(item);
 	let (mut first, mut chosen) = (0, Vec::new());
 	let mut lines =
@@ -421,6 +454,12 @@ fn detail_lines(item: &Item, contents: &Contents, room: usize) -> Details {
 		name.unwrap_or_default(),
 		day_label(&item.created_at)
 	)));
+	if let ItemKind::Ticket { tracker, .. } = &item.kind
+		&& let Some(told) = told
+	{
+		lines.push(Vec::new());
+		lines.extend(told_lines(tracker, told, room));
+	}
 	Details {
 		lines,
 		first,
@@ -706,7 +745,8 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 				(row, state.contents(), state.is_open && !places.seen.is_side)
 			{
 				let room = room.saturating_sub(7);
-				details = detail_lines(item, contents, room);
+				let told = state.told.as_deref();
+				details = detail_lines(item, contents, told, room);
 				// The row gives its name already, and its title when that has
 				// no lines of its own.
 				let title = plain(&item.title);
@@ -776,7 +816,8 @@ fn draw_detail(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 	};
 	let room = usize::from(part.at.width).saturating_sub(3);
 	let height = usize::from(part.at.height).saturating_sub(1);
-	let mut details = detail_lines(item, contents, room);
+	let told = state.told.as_deref();
+	let mut details = detail_lines(item, contents, told, room);
 	let lines = mem::take(&mut details.lines);
 	places.seen.further = lines.len().saturating_sub(height);
 	let scroll = state.scroll.min(places.seen.further);

@@ -27,6 +27,7 @@ import {
 } from '../hooks/store.ts'
 import type { Runner } from '../hooks/store.ts'
 import { ticketRequest } from '../hooks/tickets.ts'
+import { commandFor, parseTrackers } from '../hooks/trackers.ts'
 import { LATER, NOW, ROOT, fresh } from './harness.ts'
 
 /** A JSON object whose fields each step or row reads as it needs. */
@@ -229,3 +230,20 @@ for (const name of names('accepted/')) {
     }
   })
 }
+
+// A repository or a ticket must not get either program to run what the person
+// did not mean.
+test('trackers: which settings hold up', () => {
+  for (const { settings, kept } of readCase<{ settings: unknown; kept: Fields }[]>('trackers/settings.json')) {
+    const { trackers } = parseTrackers(JSON.stringify(settings))
+    assert.deepEqual(Object.fromEntries([...trackers].map(([name, { content }]) => [name, content])), kept, JSON.stringify(settings))
+  }
+})
+
+test('trackers: what a command is filled in with', () => {
+  type Filling = { run: string[]; id: string; url: string | null; links: string[]; gives?: string[]; refused?: true }
+  for (const one of readCase<Filling[]>('trackers/commands.json')) {
+    const filled = commandFor(one.run, one, one.links)
+    assert.deepEqual('argv' in filled ? filled.argv : undefined, one.gives, JSON.stringify(one))
+  }
+})

@@ -65,8 +65,24 @@ is open, only the keys in the line at the bottom take clicks.
 or later: the chat that asked gets the answer at once if it is running, and otherwise
 when you next open it. Any other agent gets it the next time it uses the ledger.
 
-The view never makes a ledger, and asks no tracker: a ticket shows what was last heard
-of it, with the day. Beads are closed and reopened with `bd`.
+**A ticket shows its full text** when you open it, or stay on it with the details beside
+the list. For a bead that is what `bd show` prints. For any other tracker, name the
+command that prints a ticket in `~/.claude/ledger-pane/trackers.json`, the file the
+Claude Code plugin uses too:
+
+```json
+{
+  "github": {
+    "links": ["https://github.com/"],
+    "content": ["gh", "issue", "view", "{url}"]
+  }
+}
+```
+
+`{url}` is the ticket's link, used only when it is under one of `links`, and `{id}` its
+ID. The command runs in your home folder, without a shell. Without one, a ticket shows
+what the ledger holds. The view only reads: `Last heard` is what the plugin or an agent
+last recorded, and beads are closed and reopened with `bd`. It never makes a ledger.
 
 ### Make it look as you like
 

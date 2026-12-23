@@ -14,6 +14,9 @@ ctrlc = { version = "3", features = ["termination"] }
 fastrand = "2"
 # The person's own time zone, for the day a line gives.
 jiff = "0.2"
+# Runs a tracker's command away from the view's terminal, and ends it with all
+# it started.
+process-wrap = { version = "11", default-features = false, features = ["std", "process-session", "job-object"] }
 # Draws the view, and gives the crossterm it draws with.
 ratatui = "0.30.2"
 rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io"] }
@@ -21,7 +24,9 @@ rmcp = { version = "3.17", default-features = false, features = ["server", "tran
 # writing at once.
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# With the entries of an object as they are written, since of two for one
+# tracker the first counts.
+serde_json = { version = "1", features = ["preserve_order"] }
 toml = "1"
 tokio = { version = "1", features = ["rt", "io-std"] }
 # Unicode classes, for the invisible characters an ID or a title may not hold.

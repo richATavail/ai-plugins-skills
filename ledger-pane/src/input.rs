@@ -207,7 +207,7 @@ pub struct TicketRequest {
 /// leading to. Nothing may stand before an `@` there, and a backslash is
 /// refused because programs differ on whether it ends the host. The parser
 /// alone is not enough: it finds a host in `https:///x.test`.
-fn is_plain_https(address: &str) -> bool {
+pub(crate) fn is_plain_https(address: &str) -> bool {
 	let Some((scheme, rest)) = address.split_once("://") else {
 		return false;
 	};
@@ -220,6 +220,14 @@ fn is_plain_https(address: &str) -> bool {
 		&& Url::parse(address).is_ok_and(|url| url.has_host())
 }
 
+/// Whether text names a tracker as the ledger records it.
+pub(crate) fn is_tracker_name(name: &str) -> bool {
+	let is_fit = |c: char| {
+		c.is_ascii_lowercase() || c.is_ascii_digit() || "_-".contains(c)
+	};
+	!name.is_empty() && name.chars().all(is_fit)
+}
+
 impl TicketRequest {
 	/// Reads a call.
 	///
@@ -229,10 +237,7 @@ impl TicketRequest {
 	pub fn read(input: &Arguments) -> Result<Self, Refusal> {
 		let tracker =
 			words(input, "tracker").unwrap_or_default().to_lowercase();
-		let is_name = |c: char| {
-			c.is_ascii_lowercase() || c.is_ascii_digit() || "_-".contains(c)
-		};
-		if tracker.is_empty() || !tracker.chars().all(is_name) {
+		if !is_tracker_name(&tracker) {
 			return refuse(
 				"tracker must be a name such as github or jira: letters, \
 				 digits, - and _.",

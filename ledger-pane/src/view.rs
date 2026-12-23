@@ -3,6 +3,7 @@
 //! What is shown and what each key does is kept apart from how it is drawn,
 //! and both from the terminal, so that each is tested without the next.
 
+mod ask;
 mod draw;
 mod field;
 mod looks;

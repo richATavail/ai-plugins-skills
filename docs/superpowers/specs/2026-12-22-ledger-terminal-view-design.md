@@ -25,8 +25,9 @@ Zed lets no extension draw a panel, so a terminal is also the only place there.
 ## Non-goals
 
 - **Replacing the plugin's pane.** It stays as it is.
-- **Asking trackers.** A ticket shows its last report and the day. `bd` and the
-  person's tracker commands stay the plugin's until it moves onto this program.
+- **Refreshing tickets.** The view asks a tracker for a ticket's text and shows it,
+  but writes nothing it says: what was last heard, and the day, stay the plugin's
+  to update until it moves onto this program.
 - **Starting agents, or showing their chats.**
 - **Windows, for now.** It comes with the plugin's move onto this program, for the
   plugin, server and view together (D-X3BE). What is written here is kept ready for
@@ -139,6 +140,27 @@ would move them again. The click counts when the button is let go on the option 
 that dragging over the words to select them answers nothing. The second click of a
 double one, which is on the same option within half a second, does not answer again;
 one on another option does.
+
+**A ticket's text** is asked of its tracker and shown beneath what the ledger holds,
+as the plugin's pane does (its design, §5.3 and §9.1): `bd show` for a bead, in its
+project's folder, and for any other the `content` command that the person gave its
+tracker in `~/.claude/ledger-pane/trackers.json`, in their home folder.
+
+- It is asked for when a ticket is opened beneath its row, or has been selected for
+  0.3 seconds beside the list, so that going through a long list starts no commands.
+- Commands run in the background, at most three at once, for at most 15 seconds
+  each. `Asking bd…` stands there meanwhile. One that takes longer is ended with all
+  it started, and so are those still running when the view ends.
+- A command has no terminal: one that would ask for a password there fails, rather
+  than drawing over the view and taking the person's keys.
+- A text is kept for a minute, and asked for anew when the person comes back after
+  that; the old one stays until the new one is there.
+- When it fails, the reason stands there; with no command for that tracker, nothing.
+- The rules that keep a command the person's own are the plugin's, and shared cases
+  hold both programs to them. A text is shown as plain text, 50,000 characters or
+  1,000 lines of it at most.
+- The `trackers_file` option of the plugin is not known here: the view reads the
+  usual file.
 
 **When there is nothing to show** it says why: no ledger yet, one that the plugin
 must upgrade first, or one too new. It goes on looking, and never makes a ledger.
@@ -305,7 +327,8 @@ These were not discussed; each can be changed:
 - `ledger-pane view` as its name.
 - A project opens at its topics, as the person asked after trying it with its items listed.
 - Side by side from 100 columns; the detail beneath the row below that.
-- The view asks no tracker, `bd` included.
+- The view asked no tracker, `bd` included, until the person missed the text the
+  plugin shows (D-BPVS).
 - An answer goes only to the chat that asked, however long that takes.
 - Answering in the plugin's pane still goes to the session the pane is in.
 - Fourteen tags and no themes by name: a file is a theme, and can be shared as one.
