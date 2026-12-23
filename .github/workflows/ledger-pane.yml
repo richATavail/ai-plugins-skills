@@ -72,7 +72,7 @@ jobs:
           cp "$program" "../build/${{ matrix.build }}/"
           ls -l "../build/${{ matrix.build }}"
       - name: See that it needs nothing installed
-        run: .github/needs-nothing.sh build/${{ matrix.build }}/ledger-pane*
+        run: .github/needs-nothing.sh build/${{ matrix.build }}/ledger-pane* "ledger-pane/target/$TARGET"
       - name: Test the program
         working-directory: ledger-pane
         run: cargo test --locked --target "$TARGET"

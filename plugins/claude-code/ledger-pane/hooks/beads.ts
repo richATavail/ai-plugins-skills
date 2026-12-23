@@ -138,22 +138,23 @@ const NOT_FOUND = /no issues? found matching/
 
 /**
  * What a `bd` without `--include-ephemeral` says of the beads named. It lists
- * no ephemeral bead, so one that is missing is asked for by itself: a bead
- * that `bd` is taken not to have is marked gone.
+ * no ephemeral bead, so those missing are asked for by name: a bead that `bd`
+ * is taken not to have is marked gone.
  */
 async function statesWithoutOption(run: CommandRunner, project: string, ids: readonly string[]) {
   const listed = listedBeads(await run([...LIST_BY_ID.filter(one => one !== '--include-ephemeral'), ids.join(',')], project))
   if ('failure' in listed) return listed
-  const states = [...listed.states]
-  for (const id of ids.filter(one => !states.some(state => state.id === one))) {
-    const ran = await run(['bd', 'show', id, '--json'], project)
-    if (ran.exitCode !== 0 && NOT_FOUND.test(`${ran.stderr}${ran.stdout}`)) continue
-    const shown = listedBeads(ran)
-    if ('failure' in shown) return shown
-    states.push(...shown.states)
-  }
+  const missing = ids.filter(id => !listed.states.some(state => state.id === id))
+  if (missing.length === 0) return listed
+  const ran = await run(['bd', 'show', ...missing, '--json'], project)
+  // It says of each it could not show why, and ends well if it showed any.
+  const troubles = ran.stderr.split('\n').filter(line => line.startsWith('Error'))
+  const trouble = troubles.find(line => !NOT_FOUND.test(line))
+  if (trouble !== undefined) return { failure: trouble.trim() }
+  if (ran.exitCode !== 0 && troubles.length > 0) return listed
+  const shown = listedBeads(ran)
 
-  return { states }
+  return 'failure' in shown ? shown : { states: [...listed.states, ...shown.states] }
 }
 
 /** `bd show` text: no color, whatever the terminal it thinks it has. */

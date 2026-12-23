@@ -18,6 +18,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/plugin" "$work/unpacked"
 
+cp ../../../LICENSE-MIT ../../../LICENSE-APACHE "$work/plugin/"
+
 # What git tracks, but for what only a developer runs.
 git ls-files -z -- . ':!integration' ':!hooks/*.test.ts' ':!hooks/*.test.tsx' ':!package.sh' |
 	tar --null --files-from=- --create --file=- | tar --extract --file=- --directory="$work/plugin"
@@ -35,6 +37,7 @@ done
 # As it comes out at the other end.
 unzip -q "$out" -d "$work/unpacked"
 test -f "$work/unpacked/.claude-plugin/plugin.json"
+test -f "$work/unpacked/LICENSE-MIT"
 test "$(find "$work/unpacked/programs" -type f -perm -u+x | wc -l)" -eq 6
 case "$(uname -s)-$(uname -m)" in
 Linux-x86_64) "$work/unpacked/programs/linux-x86_64/ledger-pane" --version ;;

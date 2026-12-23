@@ -248,7 +248,7 @@ Needs the branch pushed, which is asked for first.
 
 **Files:** create `.github/workflows/ledger-pane.yml`, `ledger-pane/.cargo/config.toml`.
 
-- [ ] On a push that touches the program, the plugin or `contract/`, on each machine:
+- [x] On a push that touches the program, the plugin or `contract/`, on each machine:
   build for release, run the program's tests and the plugin's integration tests (Node 24)
   through that build, and keep the build. The workflow's token may only read.
 
@@ -261,41 +261,43 @@ Needs the branch pushed, which is asked for first.
   | `windows-arm64` | `windows-11-arm` | `aarch64-pc-windows-msvc` |
   | `windows-x86_64` | `windows-2025` | `x86_64-pc-windows-msvc` |
 
-- [ ] In `config.toml` set `+crt-static` for both Windows targets, and
+- [x] In `config.toml` set `+crt-static` for both Windows targets, and
   `MACOSX_DEPLOYMENT_TARGET` to `11.0`. Check with `ldd`, `otool -L` and `dumpbin
   /dependents` that a build needs nothing beyond the system's own; fail the run otherwise.
-- [ ] Skip on Windows only tests of links and of Unix permissions, each saying why.
-- [ ] Push, and expect six green runs. This is the first run on Linux and on ARM Windows:
+- [x] Skip on Windows only tests of links and of Unix permissions, each saying why.
+- [x] Push, and expect six green runs. This is the first run on Linux and on ARM Windows:
   record in `docs/windows-support.md` what it shows.
 
 ### Task 8: the zip
 
 **Files:** create `plugins/claude-code/ledger-pane/package.sh`; modify the workflow.
 
-- [ ] After the six, one Linux job runs `package.sh <builds> <out.zip>`: the plugin's
+- [x] After the six, one Linux job runs `package.sh <builds> <out.zip>`: the plugin's
   tracked files without its tests and `integration/`, and the builds in `programs/`, each made
   executable, which GitHub's own keeping of files undoes. It prints the zip's SHA-256.
-- [ ] The job fails unless the zip holds all six builds, `plugin.json` is at its top, and
+- [x] The job fails unless the zip holds all six builds, `plugin.json` is at its top, and
   `ledger-pane --version` runs from the unpacked Linux one.
-- [ ] On a tag `ledger-pane-<version>` that equals `plugin.json`'s version, it makes a
+- [x] On a tag `ledger-pane-<version>` that equals `plugin.json`'s version, it makes a
   **draft** release with the zip. Not `ledger-pane--v<version>`: Claude Code looks for tags of
   that form, and the tagged folder has no builds. Only this job may write.
 
 ### Task 9: live on Windows
 
-- [ ] On the Windows machine, inside `ledger-pane-build` only, unpack the zip and run
+- [x] On the Windows machine, inside `ledger-pane-build` only, unpack the zip and run
   `claude --plugin-dir` on it with `HOME` cleared. Expect each to work: the pane opens;
   record; answer in the pane; answer in the view; settle; `/clear`; open a chat again; a
   title with accents, Japanese and a line break; a bead's text.
-- [ ] Open one project from a folder typed in another letter case, from a linked working
+- [x] Open one project from a folder typed in another letter case, from a linked working
   tree, from a path with a space, from another drive where there is one, and outside
   any repository. Expect one project each, the view and the pane agreeing.
-- [ ] See that a bead made through each of Claude's two command tools is recorded, and what
+- [x] See that a bead made through each of Claude's two command tools is recorded, and what
   becomes of a `bd` that is a `.cmd` file.
+- [x] `bd` 1.2.2, on that machine, does not know `--include-ephemeral`, so no bead was
+  recorded: ask again without it (D-H1AW).
 - [x] A folder in another letter case was a second project: have the program tell a
   session's project on Windows, by a job `project`.
 - [ ] See that no console window flashes while the plugin works.
-- [ ] Put each result in `docs/windows-support.md`, what failed too. Independent review of the
+- [x] Put each result in `docs/windows-support.md`, what failed too. Independent review of the
   epic; stop for the person.
 
 ---
@@ -313,11 +315,14 @@ Every step that others can see is asked for by itself.
 - [ ] Say which systems work and how each is known, the Claude Code needed, and that
   `sqlite3` is needed only to query the ledger by hand. Going back to 2.5.0 is a checkout
   of its commit, with the ledger left as it is.
+- [ ] List the licenses of the crates in the program, for the zip.
 - [ ] A checkout no longer runs the plugin by itself: say how to build the program into
   `programs/` and start `claude --plugin-dir`.
 
 ### Task 11: the release
 
+- [ ] On that commit, on the Mac, run `claude plugin validate .`, `claude plugin test .` and
+  `tsc`: GitHub runs none of the three, since it has no Claude Code.
 - [ ] Ask, then tag the branch's commit and push the tag. Expect a draft release.
 - [ ] Ask, then publish it.
 - [ ] On the branch, change the marketplace's entry to

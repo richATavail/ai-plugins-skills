@@ -27,7 +27,11 @@ only, and may turn out otherwise.
 | A plugin can read, write and look at files itself (`$.fs`), and a write makes the folders it needs | Tried |
 | `$.fs` also lists, copies, renames and removes. A rename replaces a file already there, where `mv -n` would not, and it sets no permissions. A folder is made only by writing a file into it. A network location is refused by `exists` | Read |
 | `$.fs.remove`, `$.fs.rename` and `$.session.machine()` are missing from the types an older Claude Code wrote. `engines["claude-code"]` in `plugin.json` keeps a plugin off on a version outside its range | Read |
-| GitHub's own runners for a public repository include Windows on x64 and on ARM, free | Read |
+| GitHub's own runners for a public repository include Windows on x64 and on ARM, free. Both have Rust and Node | Tried |
+| A Rust program built with `+crt-static` needs only Windows' own libraries | Tried |
+| `PowerShell`'s result reaches a hook as `Bash`'s does: `stdout`, `stderr`, `interrupted` | Tried |
+| Claude Code may draw without taking the whole terminal, and then takes no mouse: a pane has to be usable by its keys alone. It does so on a Mac too | Tried |
+| Claude Code asks whether to trust a new folder before it opens there, and keeps the answer in its settings. `claude -p` does not ask | Tried |
 | `$.session.machine()` names the system and the processor: `Windows_NT` and `x86_64`, `Darwin` and `arm64` | Tried |
 | A command started with `CREATE_NO_WINDOW` cannot write to the console of what started it, not even through `CON` | Tried |
 | A job object ends a command with all it started. Waiting for the job, and not for the command, would also wait for a server the command leaves running | Tried |
@@ -92,6 +96,14 @@ true name, so `ledger-pane` has its program ask (Rust's `fs::canonicalize`).
 *For the others:* the same wherever a path is stored or compared. Without a program, compare
 paths on Windows without regard to case.
 
+### Test on GitHub's machines, then by hand on one
+
+The machine at hand has neither Node nor a second processor to try. A workflow runs the
+program's and the storage tests on all six kinds of computer at each push, and a person's
+machine shows only what a test cannot: Claude Code itself. The one bug that trial found, a
+folder in two letter cases, was in how Claude Code names a folder. *For the others:* the
+same; the workflow is `.github/workflows/ledger-pane.yml`.
+
 ### The home folder is `USERPROFILE` first
 
 On Windows a plugin asks for `USERPROFILE` and then `HOME`. The other way round, a Unix
@@ -101,8 +113,8 @@ person's other programs use. *For the others:* the same wherever they use `HOME`
 ### Listen to both of Claude's command tools
 
 A hook on the `Bash` tool alone misses what Claude runs with `PowerShell`. `ledger-pane`
-hooks both by a pattern, `/^(?:Bash|PowerShell)$/`, and takes `bd.exe` for `bd`. That the
-two give their output in one form is assumed until it is seen. *For the others:* the
+hooks both by a pattern, `/^(?:Bash|PowerShell)$/`, and takes `bd.exe` for `bd`. The
+two give their output in one form. *For the others:* the
 same, and for `email-guard` it is the first thing to do.
 
 ### Test on a Mac what a Mac can show
@@ -144,5 +156,7 @@ While a rule is in two languages, both run the same cases (`contract/ledger-pane
 ## Not known yet
 
 - Whether Windows blocks an unsigned program that was downloaded with a plugin.
-- What a hook sees of a command run with the `PowerShell` tool.
-- Any of this on a Windows machine with an ARM processor.
+- Anything live on a Windows machine with an ARM processor. The program and the storage
+  tests pass on GitHub's.
+- Whether a console window flashes when a plugin runs a program: a trial over SSH shows no
+  windows.

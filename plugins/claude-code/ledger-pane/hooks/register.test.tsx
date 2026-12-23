@@ -650,6 +650,18 @@ describe('the ticket tool', () => {
     )
   })
 
+  // Where it is comes from what is read after; unread, it is not guessed.
+  test('the answer names no place when the ledger cannot be read again', async ($, on) => {
+    let isWritten = false
+    world(on, sql => {
+      if (isWritten && isItemsLoad(sql)) return null
+      isWritten ||= isInsert(sql)
+      return tracking(sql)
+    })
+    await start($)
+    expect((await callTicket($, { tracker: 'jira', id: 'PROJ-41', title: 'Fix login' })).result).toBe('Tracking jira PROJ-41.')
+  })
+
   // A row with no title could not be told from another; and a call that
   // changes nothing must not read as one that did.
   test('a call that lacks what it needs is refused', async ($, on) => {
@@ -3740,6 +3752,18 @@ describe('the ledger’s program on each kind of machine', () => {
     await $.prompt.submit({ text: 'hello', wait: false, origin: { kind: 'composer' } })
     expect(registered(calls, 'C:/Work/App')).toBe(true)
     expect(registered(calls, 'C:/work/app/src')).toBe(false)
+  })
+
+  // Filed by a guess, the same work may be two projects, so the person is told.
+  test('on Windows a project the program cannot tell is said in the pane', async ($, on) => {
+    const calls = world(on, empty, undefined, () => 'C:\\work\\app', undefined, { files: {}, env: { USERPROFILE: 'C:\\Users\\pat' }, machine: WINDOWS })
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    await start($)
+    await $.prompt.submit({ text: 'hello', wait: false, origin: { kind: 'composer' } })
+    expect(registered(calls, 'C:/work/app')).toBe(true)
+    const ui = await openPane($, 300)
+    expect((await ui.find({ type: 'Text', text: /finding the project/ }))?.text).toContain('git cannot be run')
+    await ui.unmount()
   })
 
   test('on Windows a bead made through PowerShell is recorded', async ($, on) => {

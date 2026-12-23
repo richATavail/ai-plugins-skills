@@ -394,8 +394,12 @@ const lookups = ($: EngineInterface): CommandRunner => async argv => $.process.r
  */
 async function projectAt($: EngineInterface, root: string): Promise<{ root: string; remote: string | null }> {
   if (onWindows) {
-    const told = await programIn($)('project', { folder: root }).catch(() => null)
-    if (told !== null) return told as { root: string; remote: string | null }
+    try {
+      return (await programIn($)('project', { folder: root })) as { root: string; remote: string | null }
+    } catch (error) {
+      // Filed by the host's word for it, which may be a second name for it.
+      await fail($, 'finding the project', error)
+    }
   }
   const isShellThere = written(await $.session.cwd()) === root
   const repo = isShellThere ? await $.session.repo() : await repositoryAt(lookups($), root)
@@ -1177,8 +1181,8 @@ async function serveTicket(
   try {
     const answer = isBead(request) ? await recordBead($, current, request) : await recordReported($, current, request)
     if ('deny' in answer) return answer
-    await reload($)
     const { result, isNew } = answer
+    if (!(await reload($))) return { result }
     const where = await whereTicketIs($, current, { project: current.project, tracker: request.tracker, id: request.id }, isNew)
     return { result: where === null ? result : `${result} ${where}` }
   } catch (error) {

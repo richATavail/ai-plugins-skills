@@ -142,8 +142,8 @@ stale, and the next refresh that succeeds takes the line away; nothing is
 marked `gone` on a failure.
 
 An older `bd`, such as 1.2.2, does not know `--include-ephemeral`. It is asked
-again without it, and then with `bd show <id> --json` for each bead its list left
-out, since an ephemeral one is not gone.
+again without it, and then with one `bd show <ids> --json` for the beads its list
+left out, since an ephemeral one is not gone.
 
 ## 4. How items are captured
 
@@ -971,7 +971,7 @@ JSON on standard input and output:
 | `sql` | Runs a script on a database, making its folder where there is none, until a statement fails; gives the last rows. It waits up to 5 seconds for another writer |
 | `copy` | Makes the copy kept from before an upgrade (below) |
 | `chats` | Finds the lines of a type in the transcripts of the chats named (§6.1) |
-| `project` | Tells which project a folder is in, by the folder's true name; asked on Windows, where a folder opens in any letter case |
+| `project` | Tells which project a folder is in, by the folder's true name; asked on Windows, where a folder opens in any letter case. When it cannot, the pane says why and the project is Claude Code's word for it |
 
 The plugin holds a build for each system and processor, in
 `programs/<system>-<processor>/`, and picks one by `$.session.machine()`. It is

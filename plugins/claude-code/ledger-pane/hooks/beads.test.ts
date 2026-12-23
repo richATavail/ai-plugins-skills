@@ -201,7 +201,7 @@ describe('what bd list said of tracked beads', () => {
   })
 
   // bd 1.2.2 does not know the option for ephemeral beads and lists none of
-  // them. One it leaves out is asked for by itself, since a bead bd is taken
+  // them. Those it leaves out are asked for by name, since a bead bd is taken
   // not to have is marked gone.
   describe('with a bd that has no option for ephemeral beads', () => {
     const [plain, short] = [
@@ -222,12 +222,12 @@ describe('what bd list said of tracked beads', () => {
       stderr: 'Error fetching probe-wisp-b: no issue found matching "probe-wisp-b"\n',
     }
 
-    test('one the list leaves out is asked for by itself', async () => {
-      const stand = older(ok(JSON.stringify([short])))
-      expect(await BEADS.states(stand.run, '/work', ['probe-a', 'probe-wisp-b'])).toEqual({ states: [plain, short] })
+    test('those the list leaves out are asked for in one call', async () => {
+      const stand = older({ ...ok(JSON.stringify([short])), stderr: 'Error fetching probe-c: no issue found matching "probe-c"\n' })
+      expect(await BEADS.states(stand.run, '/work', ['probe-a', 'probe-wisp-b', 'probe-c'])).toEqual({ states: [plain, short] })
       expect(stand.asked.slice(1).map(one => one.argv)).toEqual([
-        ['bd', 'list', '--json', '--all', '--limit', '0', '--id', 'probe-a,probe-wisp-b'],
-        ['bd', 'show', 'probe-wisp-b', '--json'],
+        ['bd', 'list', '--json', '--all', '--limit', '0', '--id', 'probe-a,probe-wisp-b,probe-c'],
+        ['bd', 'show', 'probe-wisp-b', 'probe-c', '--json'],
       ])
     })
 
@@ -236,6 +236,9 @@ describe('what bd list said of tracked beads', () => {
       expect(await BEADS.states(older(missing).run, '/work', ids)).toEqual({ states: [plain] })
       const locked = { exitCode: 1, stdout: '', stderr: 'Error: database is locked\n' }
       expect(await BEADS.states(older(locked).run, '/work', ids)).toEqual({ failure: 'Error: database is locked' })
+      // It ends well when it could show any, whatever became of the rest.
+      const partly = { ...ok('[]'), stderr: 'Error fetching probe-wisp-b: database is locked\n' }
+      expect(await BEADS.states(older(partly).run, '/work', ids)).toEqual({ failure: 'Error fetching probe-wisp-b: database is locked' })
     })
   })
 })

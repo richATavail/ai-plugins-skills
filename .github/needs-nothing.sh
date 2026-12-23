@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # Fails when a build of ledger-pane needs a library that a computer may lack,
 # or a newer macOS than the plugin says it runs on.
+#
+#   needs-nothing.sh <program> <cargo's target folder>
 set -euo pipefail
 program="$1"
+target="$2"
+test -s "$program"
 
 case "$(uname -s)" in
 Darwin)
@@ -13,10 +17,23 @@ Darwin)
 	fi
 	otool -l "$program" | grep -A 4 -E 'LC_BUILD_VERSION|LC_VERSION_MIN' |
 		grep -E '(minos|version) 11\.0'
+	# The linker only warns when SQLite was built for a newer macOS.
+	sqlite="$(find "$target" -name libsqlite3.a)"
+	test -n "$sqlite"
+	while read -r library; do
+		built="$(otool -l "$library" | grep -E '^ +(minos|version) [0-9]' | sort -u)"
+		echo "SQLite: $built"
+		if ! grep -qE ' 11\.0$' <<<"$built" || grep -vE ' 11\.0$' <<<"$built"; then
+			echo "SQLite was built for a newer macOS." >&2
+			exit 1
+		fi
+	done <<<"$sqlite"
 	;;
 Linux)
 	file "$program"
-	if readelf --dynamic "$program" | grep NEEDED; then
+	# By itself, so that its failure is not taken for an answer.
+	dynamic="$(readelf --dynamic "$program")"
+	if grep NEEDED <<<"$dynamic"; then
 		echo "It needs a library." >&2
 		exit 1
 	fi
@@ -25,8 +42,11 @@ Linux)
 	# The names of the libraries it asks for are in it as they are.
 	names="$(grep -aoiE '[a-z0-9_.-]+\.dll' "$program" | tr '[:upper:]' '[:lower:]' | sort -u)"
 	echo "$names"
-	if grep -E '^(vcruntime|msvcp|ucrtbase|api-ms-win-crt)' <<<"$names"; then
-		echo "It needs Microsoft's C library." >&2
+	# Those every Windows has. Microsoft's C library is not one.
+	system='^(api-ms-win-core-[a-z0-9-]+|bcryptprimitives|dbghelp|kernel32|ntdll|oleaut32|user32|userenv)\.dll$'
+	grep -q '^kernel32\.dll$' <<<"$names"
+	if grep -vE "$system" <<<"$names"; then
+		echo "It needs a library that a computer may lack." >&2
 		exit 1
 	fi
 	;;
