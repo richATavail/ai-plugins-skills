@@ -531,7 +531,7 @@ fn draw_top(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 }
 
 /// The keys to be named for what has the keyboard, the most useful first.
-fn keys(state: &State) -> Vec<&'static str> {
+fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 	match &state.mode {
 		Mode::Writing(..) => {
 			vec!["enter send", "alt-enter new line", "esc put aside"]
@@ -573,6 +573,11 @@ fn keys(state: &State) -> Vec<&'static str> {
 					"i fold"
 				});
 			}
+			keys.push(if is_side {
+				"v stacked"
+			} else {
+				"v side by side"
+			});
 			keys.extend(["? help", "q quit"]);
 			keys
 		}
@@ -592,7 +597,7 @@ fn draw_keys(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 		return;
 	}
 	let mut line = String::new();
-	let keys = keys(state);
+	let keys = keys(state, places.seen.is_side);
 	// The key that lists the others is there whatever is left out for it.
 	let help = "   ? help";
 	for key in &keys {
@@ -638,7 +643,7 @@ fn key_of(words: &str, shows_options: bool) -> Option<KeyEvent> {
 }
 
 /// Every key, for the person who asks.
-const HELP: [(&str, &str); 14] = [
+const HELP: [(&str, &str); 15] = [
 	("↑ ↓  k j", "move"),
 	("page up, page down, home, end", "move further"),
 	("enter", "open what is selected, or go into its details"),
@@ -649,6 +654,7 @@ const HELP: [(&str, &str); 14] = [
 	("o", "open again what is done"),
 	("s", "show or hide what is done"),
 	("i", "show a project's topics only, or what is in them too"),
+	("v", "put the details beside the list, or beneath the row"),
 	(
 		"esc",
 		"leave the details, or a field: what is typed is kept",
@@ -1010,11 +1016,11 @@ pub(crate) fn draw(
 				at,
 			});
 		};
-	places.seen.is_side = match looks.layout {
+	places.seen.is_side = state.is_side.unwrap_or(match looks.layout {
 		Layout::Auto => all.width >= SIDE_FROM,
 		Layout::Side => true,
 		Layout::Stacked => false,
-	};
+	});
 	part(Tag::Top, row(all.y, 1), &mut |part| {
 		draw_top(part, state, &mut places)
 	});
@@ -1315,7 +1321,7 @@ mod tests {
 			"                                                                   │   4  Something else…",
 			" Unsorted                                                 1 ?  0 ● │",
 			"  S-0RPC  Dec 22                                                   │  Raised by Claude in S-4KT2 \"Dec 22\", Dec",
-			" 1-9 answer   r resolve   d drop   u up   s show done   i fold   ? help   q quit",
+			" 1-9 answer   r resolve   d drop   u up   s show done   i fold   v stacked   ? help   q quit",
 		];
 		assert_eq!(text(&screen), expected);
 		assert!(places.seen.is_side);
@@ -1392,6 +1398,7 @@ mod tests {
 			is("u up", KeyCode::Char('u')),
 			is("s show done", KeyCode::Char('s')),
 			is("i fold", KeyCode::Char('i')),
+			is("v stacked", KeyCode::Char('v')),
 			is("? help", KeyCode::Char('?')),
 			is("q quit", KeyCode::Char('q')),
 		];
@@ -1410,7 +1417,7 @@ mod tests {
 		assert_eq!(places.keys[0].1, "1-9 answer");
 		let narrow = named(&mut state, 40);
 		assert_eq!(narrow[0], is("1-9 answer", KeyCode::Char('1')));
-		assert_eq!(narrow.last(), Some(&expected[5]));
+		assert_eq!(narrow.last(), Some(&expected[6]));
 		press(&mut state, KeyCode::Char('i'));
 		let unfold = is("i unfold", KeyCode::Char('i'));
 		assert!(named(&mut state, 112).contains(&unfold));
@@ -1505,6 +1512,25 @@ mod tests {
 			]
 		);
 		assert!(text(&screen)[19].ends_with("? help"));
+	}
+
+	/// What the person was reading stays on the screen, whatever the settings
+	/// and the width would have.
+	#[test]
+	fn a_key_switches_the_layout() {
+		let shown = |state: &mut State, source: &str, width| {
+			let (looks, _) = Looks::read(source, true);
+			let (screen, places) = show(state, &looks, (width, 20));
+			let text = text(&screen).concat();
+			assert!(text.contains("Stripe"), "{text}");
+			(places.seen.is_side, text.contains("v side by side"))
+		};
+		let mut state = view(contents());
+		assert_eq!(shown(&mut state, "", 112), (true, false));
+		press(&mut state, KeyCode::Char('v'));
+		assert_eq!(shown(&mut state, "layout = \"side\"", 112), (false, true));
+		press(&mut state, KeyCode::Char('v'));
+		assert_eq!(shown(&mut state, "", 80), (true, false));
 	}
 
 	/// The person chooses the layout whatever the width.

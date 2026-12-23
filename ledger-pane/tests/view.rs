@@ -717,6 +717,21 @@ fn an_opened_ticket_says_why_it_has_no_text() {
 	assert_eq!(asked_about(&shown), ["P-1"]);
 }
 
+/// The key goes before the settings, until the person changes the layout there.
+#[test]
+fn the_layout_is_switched_while_it_is_open() {
+	let held = Held::new();
+	let mut shown = beside(&held);
+	shown.press("v");
+	shown.see("v side by side");
+	shown.see("   │   2  Adyen");
+	shown.set("[colors]\nheading = \"red\"\n");
+	thread::sleep(Duration::from_millis(1500));
+	shown.see("v side by side");
+	shown.set("layout = \"side\"\n");
+	shown.see("v stacked");
+}
+
 /// Every answer given, the first one first.
 fn answers(held: &Held) -> Vec<String> {
 	let ledger = held.raw();

@@ -353,7 +353,11 @@ impl Running {
 		self.settings_seen = Some(now);
 		match settings(&self.settings) {
 			Ok(source) => {
+				let before = self.looks.layout;
 				(self.looks, self.mistakes) = Looks::read(&source, has_color());
+				if self.looks.layout != before {
+					self.state.is_side = None;
+				}
 			}
 			Err(error) => {
 				let words = format!("view.toml could not be read: {error}.");

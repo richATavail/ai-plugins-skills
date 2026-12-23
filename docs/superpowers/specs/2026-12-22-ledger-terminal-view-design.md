@@ -106,6 +106,7 @@ frames around them.
 | `u`, Backspace | Up a tier |
 | `s` | Shows or hides what is done |
 | `i` | Folds or unfolds a project's items |
+| `v` | Switches between side by side and stacked, whatever the width and the settings say, until the view ends or `layout` is changed in the settings. What was being read stays on the screen |
 | `?` | Lists the keys |
 | Esc | Leaves a field or question; at the list, does nothing |
 | `q`, Ctrl-C | Quits. In a field `q` is a letter |

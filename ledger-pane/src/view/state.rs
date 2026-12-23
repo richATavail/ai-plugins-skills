@@ -284,6 +284,9 @@ pub(crate) struct State {
 	pub(crate) is_refused: bool,
 	/// What the tracker said of the selected ticket.
 	pub(crate) told: Option<Rc<Told>>,
+	/// Whether the details are beside the list, where the person said so with a
+	/// key; else the settings and the width decide.
+	pub(crate) is_side: Option<bool>,
 	/// Whether a project shows its topics only.
 	pub(crate) is_folded: bool,
 	/// What the last drawing showed.
@@ -435,6 +438,7 @@ impl State {
 			surprised: None,
 			is_refused: false,
 			told: None,
+			is_side: None,
 			is_folded: true,
 			seen: Seen::default(),
 			drafts: Vec::new(),
@@ -732,6 +736,17 @@ impl State {
 		Some((ticket, self.is_open))
 	}
 
+	/// Puts the details beside the list, or beneath the row, whichever they are
+	/// not now. What the person was reading is still on the screen after.
+	fn switch_layout(&mut self) {
+		let is_side = !self.seen.is_side;
+		self.is_side = Some(is_side);
+		// The next key may come before the next drawing.
+		self.seen.is_side = is_side;
+		self.is_open = !is_side && self.item().is_some();
+		self.scroll = 0;
+	}
+
 	/// What the selected row is of.
 	pub(crate) fn selected_key(&self) -> Option<Key> {
 		self.rows.get(self.selected).map(Row::key)
@@ -860,6 +875,7 @@ impl State {
 				self.is_folded = !self.is_folded;
 				self.regather();
 			}
+			KeyCode::Char('v') => self.switch_layout(),
 			KeyCode::Char('r') => return self.resolve(),
 			KeyCode::Char('d') => self.drop_it(),
 			KeyCode::Char('o') => return self.reopen(),
