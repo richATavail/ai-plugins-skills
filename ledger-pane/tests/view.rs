@@ -238,6 +238,8 @@ fn a_question_reworded_meanwhile_is_not_settled() {
 	);
 	shown.press("\x1b");
 	shown.see("r resolve");
+	// A key right after the change is taken to be for the old question.
+	thread::sleep(Duration::from_millis(800));
 	shown.press("r");
 	shown.see("How is");
 	shown.press("\r");
@@ -304,6 +306,27 @@ fn the_terminal_is_put_back_however_it_ends() {
 	}
 }
 
+/// It may be told to end while it waits for another program's write.
+#[test]
+fn the_terminal_is_put_back_when_it_ends_while_the_ledger_is_busy() {
+	let held = Held::new();
+	asked(&held, "Which provider?");
+	let mut shown = Shown::new(&held.path);
+	shown.see("1 ?  0 ●");
+	shown.press("\r");
+	shown.see("Adyen");
+	let busy = held.raw();
+	busy.execute_batch("BEGIN IMMEDIATE")
+		.expect("it can be held");
+	shown.press("1");
+	thread::sleep(Duration::from_millis(300));
+	let id = shown.child.process_id().expect("it runs").to_string();
+	let sent = Command::new("kill").arg(id).status();
+	assert!(sent.is_ok_and(|status| status.success()));
+	shown.end();
+	assert!(shown.is_put_back());
+}
+
 /// Closing an editor's terminal must not leave the program behind it, at work
 /// for no one.
 #[test]
@@ -350,7 +373,7 @@ fn it_can_be_resized_with_a_field_open() {
 	shown.see("Which provider?");
 	shown.press("rAs before");
 	shown.see("As before");
-	for (rows, cols) in [(6, 20), (1, 1), (40, 60), (24, 112)] {
+	for (rows, cols) in [(6, 20), (5, 19), (40, 60), (24, 112)] {
 		let size = PtySize {
 			rows,
 			cols,

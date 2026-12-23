@@ -2,6 +2,7 @@
 //! what the keys ask, and leaving the terminal as it was.
 
 use std::{
+	collections::VecDeque,
 	env, fs,
 	io::{self, IsTerminal, stdout},
 	panic,
@@ -18,6 +19,7 @@ use std::{
 use ratatui::{
 	DefaultTerminal,
 	crossterm::{
+		cursor,
 		event::{
 			self, DisableBracketedPaste, DisableMouseCapture,
 			EnableBracketedPaste, EnableMouseCapture, Event, KeyCode,
@@ -45,6 +47,9 @@ const LOOK: Duration = Duration::from_secs(1);
 
 /// The longest it waits for a key, so that being told to end is noticed.
 const WAIT: Duration = Duration::from_millis(250);
+
+/// How soon the next key of a paste follows the last.
+const PASTE: Duration = Duration::from_millis(15);
 
 /// How long the view has to end by itself once it is told to.
 const LAST: Duration = Duration::from_secs(1);
@@ -203,6 +208,36 @@ const fn is_seen(event: &Event) -> bool {
 	)
 }
 
+/// All that the terminal has reported by now, after what is `waiting`.
+fn gather(waiting: &mut VecDeque<Event>, patience: Duration) -> io::Result<()> {
+	let mut patience = patience;
+	while event::poll(patience)? {
+		waiting.push_back(event::read()?);
+		patience = Duration::ZERO;
+	}
+	Ok(())
+}
+
+/// Whether a key was pressed among these, and not only let go.
+fn has_press(waiting: &VecDeque<Event>) -> bool {
+	waiting.iter().any(
+		|event| matches!(event, Event::Key(key) if key.kind != KeyEventKind::Release),
+	)
+}
+
+/// Whether this is Enter pressed.
+fn is_enter(event: &Event) -> bool {
+	matches!(event, Event::Key(key)
+		if key.code == KeyCode::Enter && key.kind != KeyEventKind::Release)
+}
+
+/// Has Enter break the line, as it does with Alt held.
+const fn breaking(event: &mut Event) {
+	if let Event::Key(key) = event {
+		key.modifiers = KeyModifiers::ALT;
+	}
+}
+
 /// The view as it runs.
 struct Running {
 	/// Where the ledger is.
@@ -249,6 +284,7 @@ impl Running {
 			}
 			Err(error) => {
 				self.state.take(Held::Unusable(error.to_string()));
+				self.state.trouble = None;
 				self.ledger_seen = None;
 			}
 		}
@@ -311,16 +347,8 @@ impl Running {
 		let project = self.state.project().map(str::to_owned);
 		let act = match event {
 			// Windows reports a key's release as well.
-			Event::Key(mut key) if key.kind != KeyEventKind::Release => {
-				// There a paste comes as keys, and its first line must not be
-				// sent by itself.
-				if cfg!(windows)
-					&& key.code == KeyCode::Enter
-					&& self.state.is_writing()
-					&& event::poll(Duration::ZERO).unwrap_or(false)
-				{
-					key.modifiers = KeyModifiers::ALT;
-				}
+			// Windows reports a key's release as well.
+			Event::Key(key) if key.kind != KeyEventKind::Release => {
 				self.state.key(key)
 			}
 			Event::Mouse(event) => {
@@ -351,6 +379,7 @@ impl Running {
 	) -> io::Result<()> {
 		let mut looked = Instant::now();
 		let mut is_new = true;
+		let mut waiting = VecDeque::new();
 		while !is_ended.load(Ordering::Relaxed) {
 			if is_new {
 				let mut places = Places::default();
@@ -363,21 +392,31 @@ impl Running {
 				is_new = false;
 			}
 			let until = LOOK.saturating_sub(looked.elapsed()).min(WAIT);
-			if event::poll(until)? {
-				// All there is by now, before drawing: a held key and the
-				// wheel come faster than a slow terminal draws. But what an
-				// act came to is drawn before the next key can take it away.
-				loop {
-					let event = event::read()?;
-					is_new |= is_seen(&event);
-					let told = self.state.notice.clone();
-					if !self.take(event) {
-						return Ok(());
+			if waiting.is_empty() {
+				gather(&mut waiting, until)?;
+			}
+			// All there is by now, before drawing: a held key and the wheel
+			// come faster than a slow terminal draws. But what an act came to is
+			// drawn before the next key can take it away.
+			while let Some(mut event) = waiting.pop_front() {
+				is_new |= is_seen(&event);
+				// On Windows a paste comes as keys, and its first line must not
+				// be sent by itself.
+				if cfg!(windows) && self.state.is_writing() && is_enter(&event)
+				{
+					if !has_press(&waiting) {
+						gather(&mut waiting, PASTE)?;
 					}
-					let is_told = self.state.notice != told;
-					if is_told || !event::poll(Duration::ZERO)? {
-						break;
+					if has_press(&waiting) {
+						breaking(&mut event);
 					}
+				}
+				let told = self.state.notice.clone();
+				if !self.take(event) {
+					return Ok(());
+				}
+				if self.state.notice != told {
+					break;
 				}
 			}
 			if looked.elapsed() >= LOOK {
@@ -390,10 +429,16 @@ impl Running {
 	}
 }
 
-/// Turns off what Ratatui does not know was turned on. It fails only where
+/// Turns off what Ratatui does not know was turned on, and shows the cursor,
+/// which it does only when it ends in the ordinary way. It fails only where
 /// there is no terminal left to put right.
 fn put_back() {
-	let _ = execute!(stdout(), DisableMouseCapture, DisableBracketedPaste);
+	let _ = execute!(
+		stdout(),
+		DisableMouseCapture,
+		DisableBracketedPaste,
+		cursor::Show
+	);
 }
 
 /// The settings in force, complete, for the person to start a file from, and
@@ -442,11 +487,13 @@ pub fn run(database: PathBuf, settings_at: PathBuf) -> io::Result<()> {
 	let is_ended = Arc::new(AtomicBool::new(false));
 	let ends = Arc::clone(&is_ended);
 	// Being told to stop from outside ends it as `q` does. But when its terminal
-	// was closed, waiting for a key never ends, and nothing is left to put back.
-	// Where this cannot be arranged the view still works.
+	// was closed waiting for a key never ends, and the ledger may be waited for
+	// just then. Where this cannot be arranged the view still works.
 	let _ = ctrlc::set_handler(move || {
 		ends.store(true, Ordering::Relaxed);
 		thread::sleep(LAST);
+		put_back();
+		let _ = ratatui::try_restore();
 		process::exit(1);
 	});
 	// Ratatui puts its own hook before this one.

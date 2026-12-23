@@ -259,6 +259,8 @@ pub(crate) struct State {
 	noticed: Option<Instant>,
 	/// Why the ledger cannot be read for the moment.
 	pub(crate) trouble: Option<String>,
+	/// What was selected before the ledger could not be shown.
+	missed: Option<Key>,
 	/// When what is selected last changed without the person's doing.
 	surprised: Option<Instant>,
 	/// Whether a project shows its topics only.
@@ -408,6 +410,7 @@ impl State {
 			notice: None,
 			noticed: None,
 			trouble: None,
+			missed: None,
 			surprised: None,
 			is_folded: false,
 			seen: Seen::default(),
@@ -440,7 +443,6 @@ impl State {
 	/// stay as they are, and so does what was shown when the ledger cannot be
 	/// read for the moment.
 	pub(crate) fn take(&mut self, held: Held) {
-		let is_first = self.held == Held::Nothing;
 		self.held = held;
 		if let Held::Ledger(projects, contents) = &self.held {
 			let is_gone = match &self.place {
@@ -465,9 +467,13 @@ impl State {
 			}
 		}
 		let old = self.rows.get(self.selected).map(Row::key);
+		let old = old.or_else(|| self.missed.take());
 		let read = self.item().and_then(read_at);
 		self.gather();
-		if is_first || old.is_none() {
+		if self.rows.is_empty() {
+			self.missed = old;
+			self.select_first();
+		} else if old.is_none() {
 			self.select_first();
 		} else {
 			self.select(old.as_ref());
@@ -571,6 +577,7 @@ impl State {
 	/// Goes to a place whose rows are to be read, or are there already.
 	fn go(&mut self, place: Place) {
 		self.place = place;
+		self.missed = None;
 		self.gather();
 		self.select_first();
 	}
@@ -601,7 +608,6 @@ impl State {
 	fn move_by(&mut self, rows: isize) {
 		let last = self.rows.len().saturating_sub(1);
 		self.selected = self.selected.saturating_add_signed(rows).min(last);
-		self.surprised = None;
 		self.close();
 	}
 
@@ -629,6 +635,7 @@ impl State {
 		let Some(root) = self.project().map(str::to_owned) else {
 			if let Some(Row::Project(one)) = self.rows.get(self.selected) {
 				self.place = Place::Project(one.root.clone());
+				self.missed = None;
 				// Its contents are yet to be read, and are not this one's.
 				self.rows = Vec::new();
 				if let Held::Ledger(_, contents) = &mut self.held {
@@ -872,18 +879,18 @@ impl State {
 		None
 	}
 
-	/// Whether an act is what the person can have meant by the key: not when
-	/// what is selected has only just changed by itself, nor when the key is
-	/// held down, which would do the same to one item after another.
-	fn is_meant(&mut self, act: &Act, kind: KeyEventKind) -> bool {
-		if *act == Act::Quit {
-			return true;
-		}
+	/// Whether the person can have meant a key for what is selected now: not
+	/// when that has only just changed by itself, nor when the key is held
+	/// down, which would do the same to one item after another. Many terminals
+	/// do not tell a held key from one pressed again, so each one refused has
+	/// the next wait as long again.
+	fn is_meant(&mut self, kind: KeyEventKind) -> bool {
 		let since = self.surprised.map(|since| since.elapsed());
 		if since.is_some_and(|since| since < SURPRISE) {
 			let words = "The list changed just then, so nothing was done. \
 			             Press it again if you mean this one.";
 			self.say(words, true);
+			self.surprised = Some(Instant::now());
 			return false;
 		}
 		kind != KeyEventKind::Repeat
@@ -909,8 +916,14 @@ impl State {
 		match &self.mode {
 			Mode::List if is_control => None,
 			Mode::List => {
-				let act = self.list_key(key.code)?;
-				self.is_meant(&act, key.kind).then_some(act)
+				let is_done_to_item = matches!(
+					key.code,
+					KeyCode::Char('1'..='9' | 'r' | 'd' | 'o')
+				);
+				if is_done_to_item && !self.is_meant(key.kind) {
+					return None;
+				}
+				self.list_key(key.code)
 			}
 			Mode::Help => {
 				self.mode = Mode::List;
@@ -944,7 +957,6 @@ impl State {
 			self.enter();
 		} else {
 			self.selected = row;
-			self.surprised = None;
 			self.close();
 		}
 	}
@@ -1319,6 +1331,8 @@ mod tests {
 		}
 		state.take(held(newer));
 		pick(&mut state, "D-1");
+		// Some time after the change.
+		state.surprised = None;
 		tap(&mut state, 'r');
 		let act = press(&mut state, KeyCode::Enter);
 		let Some(Act::Settle(_, _, settlement, seen)) = act else {
@@ -1328,6 +1342,7 @@ mod tests {
 		assert_eq!(seen.as_deref(), Some("since"));
 		state.done(Done::Yes("Resolved.".to_owned()));
 		state.take(held(contents()));
+		state.surprised = None;
 		pick(&mut state, "D-1");
 		// A reason to drop it is something else than how it was resolved.
 		tap(&mut state, 'd');
@@ -1409,15 +1424,36 @@ mod tests {
 		assert_eq!(picked(&state), "jira P-1");
 		assert_eq!(tap(&mut state, 'r'), None);
 		assert!(state.notice.is_some());
-		// Moving there is meant, and so is a key some time after.
-		press(&mut state, KeyCode::Up);
-		press(&mut state, KeyCode::Down);
-		assert!(tap(&mut state, 'r').is_some());
-		state.take(held(contents()));
-		pick(&mut state, "D-1");
-		state.take(held(fewer));
+		// Nor when it would open a field or a question first, nor after a
+		// move that was for the old list too.
+		for letter in ['d', 'o', '1'] {
+			press(&mut state, KeyCode::Down);
+			press(&mut state, KeyCode::Up);
+			assert_eq!(tap(&mut state, letter), None);
+			assert_eq!(state.mode, Mode::List);
+		}
+		// Some time after, it is meant; and each refusal began that anew.
+		let since = state.surprised.map(|since| since.elapsed());
+		assert!(since.is_some_and(|since| since < SURPRISE / 2));
 		state.surprised = Instant::now().checked_sub(SURPRISE);
 		assert!(tap(&mut state, 'r').is_some());
+	}
+
+	/// The plugin may be upgrading the ledger, which cannot be shown meanwhile.
+	/// The person's place in it is kept.
+	#[test]
+	fn the_selection_outlasts_a_ledger_away_for_a_moment() {
+		let mut state = view();
+		pick(&mut state, "D-3");
+		state.take(Held::Unusable("Older.".to_owned()));
+		state.take(Held::Nothing);
+		state.take(held(contents()));
+		assert_eq!(picked(&state), "D-3");
+		state.take(Held::Nothing);
+		let mut fewer = contents();
+		fewer.items.retain(|item| item.id != "D-3");
+		state.take(held(fewer));
+		assert_eq!(tap(&mut state, '1'), None);
 	}
 
 	/// The same goes for a question whose words changed as it was answered.

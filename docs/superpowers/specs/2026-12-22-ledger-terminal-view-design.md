@@ -30,7 +30,8 @@ Zed lets no extension draw a panel, so a terminal is also the only place there.
 - **Starting agents, or showing their chats.**
 - **Windows, for now.** It comes with the plugin's move onto this program, for the
   plugin, server and view together (D-X3BE). What is written here is kept ready for
-  it: no path is assumed to begin with `/`, and no command of Unix's is run.
+  it: no path is assumed to begin with `/`, and no command of Unix's is run. Built and
+  tried on Windows 11 on 2026-12-23: it opened, answered and took replies.
 
 ## Approaches
 
@@ -100,7 +101,8 @@ frames around them.
 
 **Answering.** An option is sent as it is pressed, as in the pane. `Something
 else…` opens a field for a reply of several lines: Enter sends it, Alt-Enter or
-Ctrl-J breaks the line. What was typed is kept until it is saved or put aside. An
+Ctrl-J breaks the line. What was typed is kept until it is saved, and put aside it is
+kept for that item and use until the view ends. An
 answer to wording that changed since it was read is refused, and says so.
 
 After either, a line says who gets it:
@@ -115,10 +117,17 @@ again only then. What is selected stays so by its ID, and a field being typed in
 left alone. The ledger is opened for each read and write and closed after, as the
 server does.
 
+**Only what the person was looking at is acted on.** When what is selected goes or is
+reworded by someone else, another item may be under the next key. So for 0.7 seconds
+after, a key that acts does nothing and says so; each one refused begins that anew, so
+that a key held down does not mark one ticket after another. A decision is settled, as
+it is answered, only in the wording the person read.
+
 **When there is nothing to show** it says why: no ledger yet, one that the plugin
 must upgrade first, or one too new. It goes on looking, and never makes a ledger.
 
-**The terminal is put back** as it was when the program ends, in whatever way.
+**The terminal is put back** as it was when the program ends, in whatever way. When its
+terminal is closed the program ends too.
 
 Text in the ledger may be anyone's, so nothing in it reaches the terminal but as
 plain text, as the program's replies do now.
