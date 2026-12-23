@@ -9,21 +9,32 @@ repository = "https://github.com/richATavail/ai-plugins-skills"
 publish = false
 
 [dependencies]
+# Has the view end as it should when it is told to stop from outside.
+ctrlc = { version = "3", features = ["termination"] }
 fastrand = "2"
 # The person's own time zone, for the day a line gives.
 jiff = "0.2"
+# Draws the view, and gives the crossterm it draws with.
+ratatui = "0.30.2"
 rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io"] }
 # With its own SQLite: a machine's may lack the fix for two programs
 # writing at once.
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+toml = "1"
 tokio = { version = "1", features = ["rt", "io-std"] }
 # Unicode classes, for the invisible characters an ID or a title may not hold.
 regex = "1"
+# How many columns a character takes, as Ratatui counts it.
+unicode-segmentation = "1"
+unicode-width = "0.2"
 url = "2"
 
 [dev-dependencies]
+# A terminal for the tests to run the view in, and to read its screen.
+portable-pty = "0.9"
+vt100 = "0.16"
 tempfile = "3"
 
 [lints.rust]

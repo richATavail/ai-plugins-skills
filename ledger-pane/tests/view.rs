@@ -1,0 +1,377 @@
+//! The built program's view, in a terminal of the test's own. The person's
+//! home folder is one of the test's too, so that no settings of theirs count.
+
+// Windows' own terminal has to be asked for in other ways, and is tried by
+// hand.
+#![cfg(unix)]
+
+mod common;
+
+use std::{
+	fs,
+	io::{Read, Write},
+	path::Path,
+	process::{Command, Stdio},
+	sync::mpsc::{Receiver, channel},
+	thread,
+	time::{Duration, Instant},
+};
+
+use common::{Held, ROOT, project};
+use ledger_pane::{
+	item::{By, ItemKind, Outcome, Raiser, Said, Settlement},
+	store::Ledger,
+};
+use portable_pty::{
+	Child, CommandBuilder, MasterPty, PtySize, native_pty_system,
+};
+use tempfile::TempDir;
+
+/// The longest anything may take to show.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// The program showing the view, and the terminal it does so in.
+struct Shown {
+	/// The program.
+	child: Box<dyn Child + Send + Sync>,
+	/// What the person types goes in here.
+	keys: Box<dyn Write + Send>,
+	/// The terminal's own side, held for as long as the program runs.
+	_master: Box<dyn MasterPty + Send>,
+	/// What the program writes, as it comes.
+	output: Receiver<Vec<u8>>,
+	/// The terminal as all of that has left it.
+	screen: vt100::Parser,
+	/// All of it, as written.
+	written: Vec<u8>,
+	/// The person's home folder.
+	home: TempDir,
+}
+
+impl Shown {
+	/// Starts the view on a ledger.
+	fn new(database: &Path) -> Self {
+		let home = TempDir::new().expect("a folder can be made");
+		let size = PtySize {
+			rows: 24,
+			cols: 112,
+			..PtySize::default()
+		};
+		let pair = native_pty_system().openpty(size).expect("a terminal");
+		let mut command =
+			CommandBuilder::new(env!("CARGO_BIN_EXE_ledger-pane"));
+		command.args(["view", "--database"]);
+		command.arg(database);
+		command.cwd(home.path());
+		command.env("HOME", home.path());
+		command.env("TERM", "xterm-256color");
+		command.env_remove("NO_COLOR");
+		let child = pair.slave.spawn_command(command).expect("it starts");
+		drop(pair.slave);
+		let mut reader = pair.master.try_clone_reader().expect("it is read");
+		let (sender, output) = channel();
+		thread::spawn(move || {
+			let mut buffer = [0; 4096];
+			while let Ok(count @ 1..) = reader.read(&mut buffer) {
+				if sender.send(buffer[..count].to_vec()).is_err() {
+					break;
+				}
+			}
+		});
+		Self {
+			child,
+			keys: pair.master.take_writer().expect("it can be typed to"),
+			_master: pair.master,
+			output,
+			screen: vt100::Parser::new(24, 112, 0),
+			written: Vec::new(),
+			home,
+		}
+	}
+
+	/// Takes in what the program has written by now, waiting a little for it.
+	fn take(&mut self) {
+		if let Ok(bytes) = self.output.recv_timeout(Duration::from_millis(50)) {
+			self.screen.process(&bytes);
+			self.written.extend(bytes);
+		}
+	}
+
+	/// Waits until the screen is as `is_so` says.
+	fn until(&mut self, what: &str, is_so: impl Fn(&vt100::Screen) -> bool) {
+		let begun = Instant::now();
+		while !is_so(self.screen.screen()) {
+			let shown = self.screen.screen().contents();
+			assert!(begun.elapsed() < PATIENCE, "not {what}:\n{shown}");
+			self.take();
+		}
+	}
+
+	/// Waits until the screen shows some words.
+	fn see(&mut self, words: &str) {
+		self.until(words, |screen| screen.contents().contains(words));
+	}
+
+	/// Types.
+	fn press(&mut self, keys: &str) {
+		self.keys.write_all(keys.as_bytes()).expect("it reads");
+		self.keys.flush().expect("it reads");
+	}
+
+	/// Waits for the program to end, and returns whether it did well.
+	fn end(&mut self) -> bool {
+		let begun = Instant::now();
+		loop {
+			self.take();
+			if let Some(status) = self.child.try_wait().expect("it is a child")
+			{
+				// What it wrote last may still be on its way.
+				while let Ok(bytes) =
+					self.output.recv_timeout(Duration::from_millis(200))
+				{
+					self.screen.process(&bytes);
+					self.written.extend(bytes);
+				}
+				return status.success();
+			}
+			assert!(begun.elapsed() < PATIENCE, "it goes on");
+		}
+	}
+
+	/// Whether the terminal is as a program finds it: its own screen shown,
+	/// the cursor on it, and neither the mouse nor pastes taken.
+	fn is_put_back(&self) -> bool {
+		let screen = self.screen.screen();
+		!screen.alternate_screen()
+			&& !screen.hide_cursor()
+			&& !screen.bracketed_paste()
+			&& screen.mouse_protocol_mode() == vt100::MouseProtocolMode::None
+	}
+}
+
+impl Drop for Shown {
+	/// A test that fails leaves no program running.
+	fn drop(&mut self) {
+		let _ = self.child.kill();
+	}
+}
+
+/// A ledger with one decision, and its ID.
+fn asked(held: &Held, title: &str) -> String {
+	let options = ["Stripe", "Adyen"].map(str::to_owned);
+	held.ledger()
+		.open_decision(&project(), None, title, &options)
+		.expect("it is written")
+		.id
+}
+
+/// The person's whole way: they find the question, answer it, and the agent
+/// that asked has the answer.
+#[test]
+fn an_answer_given_here_reaches_the_ledger() {
+	let held = Held::new();
+	let id = asked(&held, "Which provider?");
+	let mut shown = Shown::new(&held.path);
+	// Started in a folder the ledger does not know, it opens at them all.
+	shown.see("1 ?  0 ●");
+	shown.press("\r");
+	shown.see("Adyen");
+	shown.press("2");
+	shown.see("Saved. The agent sees it");
+	shown.see("answered: Adyen");
+	shown.press("3");
+	shown.see("Reply to");
+	shown.press("quick\x1b\rone");
+	shown.see("one");
+	shown.press("\r");
+	shown.see("answered: quick one");
+	let raiser = held.ledger().contents(ROOT).expect("it reads").items[0]
+		.raiser
+		.clone();
+	let answers = held.ledger().answers(ROOT, &raiser).expect("it reads");
+	assert_eq!(answers[0].id, id);
+	assert_eq!(answers[0].said, Said::Reply("quick\none".to_owned()));
+	shown.press("q");
+	assert!(shown.end() && shown.is_put_back());
+}
+
+/// Agents write while the person looks on.
+#[test]
+fn what_another_program_writes_is_shown() {
+	let held = Held::new();
+	let id = asked(&held, "Which provider?");
+	let mut shown = Shown::new(&held.path);
+	shown.see("1 ?  0 ●");
+	shown.press("\r");
+	shown.see("Which provider?");
+	asked(&held, "Keep guest checkout?");
+	shown.see("Keep guest checkout?");
+	let raiser = Raiser::unnamed();
+	let title = Some("Which bank?");
+	held.ledger()
+		.edit_decision(ROOT, &id, title, None, &raiser)
+		.expect("it is written");
+	shown.see("Which bank?");
+}
+
+/// The question may change while the person writes. What they wrote was for
+/// the old one, and must be neither saved for the new nor lost.
+#[test]
+fn a_question_reworded_meanwhile_is_not_settled() {
+	let held = Held::new();
+	let id = asked(&held, "Delete the copies?");
+	let mut shown = Shown::new(&held.path);
+	shown.see("1 ?  0 ●");
+	shown.press("\r");
+	shown.see("Delete the copies?");
+	shown.press("rNo");
+	shown.see("No");
+	let title = Some("Keep the copies?");
+	held.ledger()
+		.edit_decision(ROOT, &id, title, None, &Raiser::unnamed())
+		.expect("it is written");
+	shown.press("\r");
+	shown.see("was reworded since you read it");
+	assert!(
+		held.ledger().contents(ROOT).expect("it reads").items[0]
+			.is_outstanding()
+	);
+	shown.press("\x1b");
+	shown.see("r resolve");
+	shown.press("r");
+	shown.see("How is");
+	shown.press("\r");
+	shown.see(&format!("{id} is resolved."));
+	let items = held.ledger().contents(ROOT).expect("it reads").items;
+	let ItemKind::Decision { settlement, .. } = &items[0].kind else {
+		panic!("it is a decision");
+	};
+	let words = settlement.as_ref().and_then(|one| one.words.as_deref());
+	assert_eq!(words, Some("No"));
+}
+
+/// Colors are tried out with the view open.
+#[test]
+fn settings_count_as_soon_as_they_are_saved() {
+	let held = Held::new();
+	asked(&held, "Which provider?");
+	let mut shown = Shown::new(&held.path);
+	shown.see("Ledger  All");
+	let folder = shown.home.path().join(".claude/ledger-pane");
+	fs::create_dir_all(&folder).expect("a folder can be made");
+	let settings = "[colors]\ntop = \"#123456\"\nbordr = \"red\"\n";
+	fs::write(folder.join("view.toml"), settings).expect("it is written");
+	shown.see("there is no tag \"bordr\"");
+	let is_blue = |screen: &vt100::Screen| {
+		let cell = screen.cell(0, 1).map(vt100::Cell::fgcolor);
+		cell == Some(vt100::Color::Rgb(0x12, 0x34, 0x56))
+	};
+	shown.until("colored", is_blue);
+}
+
+/// It only shows the ledger: a mistyped path must not become an empty one. One
+/// made later is shown when it is there.
+#[test]
+fn it_makes_no_ledger_and_waits_for_one() {
+	let held = Held::new();
+	let mut shown = Shown::new(&held.path);
+	shown.see("There is no ledger yet.");
+	assert!(!held.path.exists());
+	asked(&held, "Which provider?");
+	shown.see("1 ?  0 ●");
+}
+
+/// However it ends, the person goes on in the same terminal.
+#[test]
+fn the_terminal_is_put_back_however_it_ends() {
+	let held = Held::new();
+	asked(&held, "Which provider?");
+	let stop = |shown: &mut Shown, how: &str| match how {
+		"terminated" => {
+			let id = shown.child.process_id().expect("it runs").to_string();
+			let sent = Command::new("kill").arg(id).status();
+			assert!(sent.is_ok_and(|status| status.success()));
+		}
+		keys => shown.press(keys),
+	};
+	for how in ["q", "\x03", "terminated"] {
+		let mut shown = Shown::new(&held.path);
+		shown.see("Ledger  All");
+		assert!(!shown.is_put_back());
+		stop(&mut shown, how);
+		assert!(shown.end(), "{how:?}");
+		assert!(shown.is_put_back(), "{how:?}");
+	}
+}
+
+/// In a pipe there is no one to press a key.
+#[test]
+fn without_a_terminal_it_says_so_and_ends() {
+	let held = Held::new();
+	let output = Command::new(env!("CARGO_BIN_EXE_ledger-pane"))
+		.args(["view", "--database"])
+		.arg(&held.path)
+		.stdin(Stdio::null())
+		.output()
+		.expect("it runs");
+	assert!(!output.status.success() && output.stdout.is_empty());
+	let why = String::from_utf8_lossy(&output.stderr);
+	assert_eq!(why, "ledger-pane: the view needs a terminal.\n");
+}
+
+/// The person starts their settings from what this prints.
+#[test]
+fn the_looks_in_force_are_printed() {
+	let home = TempDir::new().expect("a folder can be made");
+	let folder = home.path().join(".claude/ledger-pane");
+	fs::create_dir_all(&folder).expect("a folder can be made");
+	let settings = folder.join("view.toml");
+	let print = || {
+		let output = Command::new(env!("CARGO_BIN_EXE_ledger-pane"))
+			.args(["view", "--looks"])
+			.env("HOME", home.path())
+			.env_remove("NO_COLOR")
+			.output()
+			.expect("it runs");
+		assert!(output.status.success());
+		let text = |bytes| String::from_utf8(bytes).expect("it is text");
+		(text(output.stdout), text(output.stderr))
+	};
+	let (built_in, _) = print();
+	assert!(built_in.contains("decision = { text = \"yellow\", bold = true }"));
+	fs::write(&settings, "colors.ticket = \"red\"\nfont = 1\n")
+		.expect("written");
+	let (changed, wrong) = print();
+	assert!(changed.contains("ticket   = { text = \"red\" }"));
+	assert_eq!(
+		wrong,
+		"ledger-pane: view.toml, line 2: there is no setting \"font\"\n"
+	);
+	fs::write(&settings, &changed).expect("written");
+	assert_eq!(print(), (changed, String::new()));
+}
+
+/// A decision settled elsewhere is not settled again, and the person is told.
+#[test]
+fn what_an_agent_settled_first_stands() {
+	let held = Held::new();
+	let id = asked(&held, "Which provider?");
+	let mut shown = Shown::new(&held.path);
+	shown.see("1 ?  0 ●");
+	shown.press("\r");
+	shown.see("Which provider?");
+	shown.press("d");
+	shown.see("Why is");
+	let settlement = Settlement {
+		outcome: Outcome::Resolved,
+		words: Some("Stripe".to_owned()),
+	};
+	Ledger::open(&held.path)
+		.and_then(|mut ledger| {
+			let raiser = Raiser::unnamed();
+			ledger.settle_decision(ROOT, &id, &settlement, By::Agent(&raiser))
+		})
+		.expect("it is written");
+	shown.press("\r");
+	shown.see(&format!("{id} is already resolved."));
+}

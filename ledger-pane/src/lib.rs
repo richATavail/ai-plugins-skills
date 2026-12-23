@@ -12,6 +12,7 @@
 //! - [`item`] is what the store gives back.
 //! - [`reply`] words the answer an agent reads.
 //! - [`server`] is the thin MCP layer over all of these.
+//! - [`view`] shows the ledger to the person, in a terminal.
 //!
 //! The rules are shared with the plugin as JSON cases, in
 //! `contract/ledger-pane` at the top of the repository, which both programs'
@@ -24,3 +25,4 @@ pub mod reply;
 pub mod server;
 pub mod store;
 mod text;
+pub mod view;

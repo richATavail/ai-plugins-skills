@@ -7,17 +7,24 @@ const USAGE: &str = "\
 ledger-pane: a ledger of the decisions and tickets waiting on you
 
 Usage:
+  ledger-pane view [--database <path>]  show the ledger in this terminal
+  ledger-pane view --looks              print the view's looks, to change them
   ledger-pane mcp [--database <path>]   serve the ledger to an agent over MCP
   ledger-pane --version
   ledger-pane --help
 
 The ledger is ~/.claude/ledger-pane/ledger.db unless --database gives another.
+The view's looks are in view.toml beside it.
 ";
 
 /// What a command line asks for.
 enum Asked {
 	/// To serve the ledger in this file, or in the usual one.
 	Serve(Option<PathBuf>),
+	/// To show the ledger in this file, or in the usual one.
+	View(Option<PathBuf>),
+	/// The view's looks.
+	Looks,
 	/// The version.
 	Version,
 	/// How it is used.
@@ -30,14 +37,18 @@ fn asked(
 ) -> Result<Asked, String> {
 	let mut arguments = arguments.into_iter();
 	let first = arguments.next().unwrap_or_default();
-	match first.to_str() {
+	let is_view = match first.to_str() {
 		Some("--version" | "-V") => return Ok(Asked::Version),
 		Some("--help" | "-h") => return Ok(Asked::Help),
-		Some("mcp") => {}
-		_ => return Err("Say what to do, such as: ledger-pane mcp".to_owned()),
-	}
+		Some("mcp") => false,
+		Some("view") => true,
+		_ => return Err("Say what to do, such as: ledger-pane view".to_owned()),
+	};
 	let mut database = None;
 	while let Some(argument) = arguments.next() {
+		if is_view && argument == "--looks" {
+			return Ok(Asked::Looks);
+		}
 		if argument != "--database" {
 			let argument = argument.to_string_lossy();
 			return Err(format!("There is no option {argument}."));
@@ -45,14 +56,34 @@ fn asked(
 		let path = arguments.next().filter(|path| !path.is_empty());
 		database = Some(path.ok_or("--database needs a path.")?.into());
 	}
-	Ok(Asked::Serve(database))
+	Ok(if is_view {
+		Asked::View(database)
+	} else {
+		Asked::Serve(database)
+	})
 }
 
-/// Where the Claude Code plugin keeps the ledger; `None` when the person's
-/// home folder is not known.
-fn usual_database() -> Option<PathBuf> {
+/// What to say when the person's home folder is not known.
+const HOMELESS: &str = "Your home folder is not known; give --database.";
+
+/// The folder the Claude Code plugin keeps the ledger in; `None` when the
+/// person's home folder is not known.
+fn usual_folder() -> Option<PathBuf> {
 	let home = env::home_dir().filter(|home| !home.as_os_str().is_empty())?;
-	Some(home.join(".claude/ledger-pane/ledger.db"))
+	Some(home.join(".claude").join("ledger-pane"))
+}
+
+/// The ledger's file: the one given, or the usual one.
+fn database_at(given: Option<PathBuf>) -> Result<PathBuf, String> {
+	given
+		.or_else(|| Some(usual_folder()?.join("ledger.db")))
+		.ok_or_else(|| HOMELESS.to_owned())
+}
+
+/// The person's settings for the view, wherever the ledger shown is.
+fn settings_at() -> Result<PathBuf, String> {
+	let folder = usual_folder().ok_or("Your home folder is not known.")?;
+	Ok(folder.join("view.toml"))
 }
 
 /// Does what the command line asks, or says what is wrong with it.
@@ -67,11 +98,26 @@ fn run() -> Result<(), String> {
 			Ok(())
 		}
 		Asked::Serve(database) => {
-			let database = database
-				.or_else(usual_database)
-				.ok_or("Your home folder is not known; give --database.")?;
-			ledger_pane::server::run(database)
+			ledger_pane::server::run(database_at(database)?)
 				.map_err(|error| error.to_string())
+		}
+		Asked::View(database) => {
+			ledger_pane::view::run(database_at(database)?, settings_at()?)
+				.map_err(|error| format!("{error}."))
+		}
+		Asked::Looks => {
+			let settings = settings_at()?;
+			let (looks, mistakes) = ledger_pane::view::looks_in_force(
+				&settings,
+			)
+			.map_err(|error| {
+				format!("{} could not be read: {error}.", settings.display())
+			})?;
+			print!("{looks}");
+			for mistake in mistakes {
+				eprintln!("ledger-pane: {mistake}");
+			}
+			Ok(())
 		}
 	}
 }

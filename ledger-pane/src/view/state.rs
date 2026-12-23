@@ -1,0 +1,1372 @@
+//! What the view shows, and what each key does to it. Nothing here draws or
+//! touches the ledger: it is given what the ledger holds, and says what is to
+//! be done with it.
+
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use super::field::Field;
+use crate::{
+	item::{
+		Contents, Item, ItemKind, Outcome, ProjectSummary, Said, Settlement,
+	},
+	text::trim,
+};
+
+/// Where in the ledger the person is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Place {
+	/// At every project.
+	All,
+	/// In a project, by its folder.
+	Project(String),
+	/// In a topic of a project, by its ID; `None` is what is in no topic.
+	Topic(String, Option<String>),
+	/// In a ledger session of a project, by its ID.
+	Session(String, String),
+}
+
+impl Place {
+	/// The project it is in.
+	pub(crate) fn project(&self) -> Option<&str> {
+		match self {
+			Self::All => None,
+			Self::Project(root)
+			| Self::Topic(root, _)
+			| Self::Session(root, _) => Some(root),
+		}
+	}
+}
+
+/// How much is outstanding.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Count {
+	/// Open decisions.
+	pub(crate) decisions: usize,
+	/// Open tickets.
+	pub(crate) tickets: usize,
+}
+
+impl Count {
+	/// Counts what is outstanding among some items.
+	pub(crate) fn of<'a>(items: impl IntoIterator<Item = &'a Item>) -> Self {
+		let mut count = Self::default();
+		for item in items.into_iter().filter(|item| item.is_outstanding()) {
+			match item.kind {
+				ItemKind::Decision { .. } => count.decisions += 1,
+				ItemKind::Ticket { .. } => count.tickets += 1,
+			}
+		}
+		count
+	}
+}
+
+/// One row of the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Row {
+	/// A project, with how much waits there.
+	Project(ProjectSummary),
+	/// A topic, by its ID; `None` is what is in no topic.
+	Topic {
+		/// Its ID.
+		id: Option<String>,
+		/// Its name.
+		name: String,
+		/// Whether it was put away.
+		is_archived: bool,
+		/// What is outstanding in it.
+		count: Count,
+	},
+	/// A ledger session.
+	Session {
+		/// Its ID.
+		id: String,
+		/// Its name.
+		name: String,
+	},
+	/// A decision or a ticket.
+	Item(Box<Item>),
+}
+
+/// What tells one row from every other, however the ledger changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Key {
+	/// A project's folder.
+	Project(String),
+	/// A topic's ID.
+	Topic(Option<String>),
+	/// A ledger session's ID.
+	Session(String),
+	/// An item's name, which its tracker is part of.
+	Item(String),
+}
+
+impl Row {
+	/// The row's key.
+	fn key(&self) -> Key {
+		match self {
+			Self::Project(summary) => Key::Project(summary.root.clone()),
+			Self::Topic { id, .. } => Key::Topic(id.clone()),
+			Self::Session { id, .. } => Key::Session(id.clone()),
+			Self::Item(item) => Key::Item(item.name()),
+		}
+	}
+}
+
+/// What reading the ledger came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Held {
+	/// There is none yet.
+	Nothing,
+	/// It cannot be shown, and this is why.
+	Unusable(String),
+	/// What it holds: every project, and all of the one that
+	/// [`State::project`] names.
+	Ledger(Vec<ProjectSummary>, Contents),
+}
+
+/// What the person writes in a field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Writing {
+	/// A reply to a decision.
+	Reply,
+	/// What was decided, which may be left empty.
+	Resolution,
+	/// Why it is dropped, which may be left empty.
+	Reason,
+}
+
+/// What has the keyboard besides the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Mode {
+	/// Nothing has.
+	List,
+	/// The list of keys is shown until any key.
+	Help,
+	/// A field is typed in, about the item.
+	Writing(Box<Item>, Writing, Field),
+	/// It is asked whether to stop tracking the ticket.
+	Untracking(Box<Item>),
+}
+
+/// Something to be done to the ledger, or with the view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Act {
+	/// To keep an answer to a decision of the project's, as the person read
+	/// it: with when it had last been reworded.
+	Answer(String, Box<Item>, Said, Option<String>),
+	/// To settle a decision of the project's, as the person read it likewise.
+	Settle(String, String, Settlement, Option<String>),
+	/// To open a settled decision of the project's again.
+	Reopen(String, String),
+	/// To mark a ticket of the project's, by tracker and ID, as open or not.
+	Mark(String, (String, String), bool),
+	/// To stop tracking a ticket of the project's, by tracker and ID.
+	Untrack(String, (String, String)),
+	/// To end the view.
+	Quit,
+}
+
+/// What an act came to, in words for the person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Done {
+	/// It was done.
+	Yes(String),
+	/// It was not, and what they typed for it is kept.
+	No(String),
+}
+
+/// What the last drawing showed, which the next key goes by.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Seen {
+	/// Whether the details are beside the list.
+	pub(crate) is_side: bool,
+	/// How many lines of the list there is room for.
+	pub(crate) page: usize,
+	/// The first line of the list that is shown.
+	pub(crate) top: usize,
+	/// How far the details can be scrolled.
+	pub(crate) further: usize,
+}
+
+/// The view, but for how it looks.
+#[derive(Debug)]
+pub(crate) struct State {
+	/// Where the person is.
+	pub(crate) place: Place,
+	/// What the ledger holds.
+	pub(crate) held: Held,
+	/// The rows of the list.
+	pub(crate) rows: Vec<Row>,
+	/// How much is left out of the list for being done.
+	pub(crate) hidden: usize,
+	/// The selected row, by its place among them.
+	pub(crate) selected: usize,
+	/// Whether what is done is shown.
+	pub(crate) shows_done: bool,
+	/// Whether the person went into the selected item's details.
+	pub(crate) is_open: bool,
+	/// How far they are scrolled.
+	pub(crate) scroll: usize,
+	/// What has the keyboard.
+	pub(crate) mode: Mode,
+	/// What there is to tell the person, and whether something went wrong.
+	pub(crate) notice: Option<(String, bool)>,
+	/// Whether a project shows its topics only.
+	is_folded: bool,
+	/// What the last drawing showed.
+	seen: Seen,
+	/// What was typed and put aside, with the name of its item.
+	draft: Option<(String, Writing, String)>,
+}
+
+/// The tracker and ID that name a ticket.
+fn ticket_key(item: &Item) -> Option<(String, String)> {
+	match &item.kind {
+		ItemKind::Ticket { tracker, .. } => {
+			Some((tracker.clone(), item.id.clone()))
+		}
+		ItemKind::Decision { .. } => None,
+	}
+}
+
+/// When a decision had last been reworded, as this item was read.
+fn read_at(item: &Item) -> Option<String> {
+	match &item.kind {
+		ItemKind::Decision { edited_at, .. } => edited_at.clone(),
+		ItemKind::Ticket { .. } => None,
+	}
+}
+
+/// A project's name: its folder's.
+pub(crate) fn project_name(root: &str) -> &str {
+	let name = root.trim_end_matches('/').rsplit('/').next();
+	name.filter(|name| !name.is_empty()).unwrap_or(root)
+}
+
+/// The items of one ledger session as they are listed: open decisions, then
+/// open tickets, and what is done last, each the newest first.
+fn in_session<'a>(contents: &'a Contents, session: &str) -> Vec<&'a Item> {
+	let mut items: Vec<&Item> = contents
+		.items
+		.iter()
+		.filter(|item| item.ledger_session == session)
+		.collect();
+	// They come the newest first, and sorting keeps that.
+	items.sort_by_key(|item| {
+		let is_ticket = matches!(item.kind, ItemKind::Ticket { .. });
+		(!item.is_outstanding(), is_ticket)
+	});
+	items
+}
+
+/// Rows being gathered, and how much was left out of them.
+struct Gathering<'a> {
+	/// The project's items.
+	contents: &'a Contents,
+	/// Whether what is done is wanted.
+	shows_done: bool,
+	/// The rows.
+	rows: Vec<Row>,
+	/// How many were left out.
+	hidden: usize,
+}
+
+impl Gathering<'_> {
+	/// Adds what a ledger session holds.
+	fn items(&mut self, session: &str) {
+		for item in in_session(self.contents, session) {
+			if self.shows_done || item.is_outstanding() {
+				self.rows.push(Row::Item(Box::new(item.clone())));
+			} else {
+				self.hidden += 1;
+			}
+		}
+	}
+
+	/// Adds the ledger sessions of a topic, each with what it holds. One with
+	/// nothing to show is left out.
+	fn sessions(&mut self, topic: Option<&str>) {
+		for session in &self.contents.sessions {
+			if session.topic.as_deref() != topic {
+				continue;
+			}
+			let at = self.rows.len();
+			self.items(&session.id);
+			if self.rows.len() > at {
+				let row = Row::Session {
+					id: session.id.clone(),
+					name: session.name.clone(),
+				};
+				self.rows.insert(at, row);
+			}
+		}
+	}
+
+	/// What is outstanding in a topic.
+	fn count(&self, topic: Option<&str>) -> Count {
+		let is_in = |item: &&Item| {
+			self.contents.sessions.iter().any(|session| {
+				session.id == item.ledger_session
+					&& session.topic.as_deref() == topic
+			})
+		};
+		Count::of(self.contents.items.iter().filter(is_in))
+	}
+
+	/// Adds a project's topics, and beneath each what it holds unless they
+	/// are folded.
+	fn topics(&mut self, is_folded: bool) {
+		let mut topics: Vec<(Option<&str>, &str, bool)> = self
+			.contents
+			.topics
+			.iter()
+			.map(|one| (Some(one.id.as_str()), &*one.name, one.is_archived))
+			.collect();
+		topics.push((None, "Unsorted", false));
+		for (id, name, is_archived) in topics {
+			let count = self.count(id);
+			if is_archived && !self.shows_done {
+				self.hidden += 1;
+				continue;
+			}
+			self.rows.push(Row::Topic {
+				id: id.map(str::to_owned),
+				name: name.to_owned(),
+				is_archived,
+				count,
+			});
+			if !is_folded {
+				self.sessions(id);
+			}
+		}
+	}
+}
+
+impl State {
+	/// A view that opens at a project, or at every one.
+	pub(crate) fn new(project: Option<String>) -> Self {
+		Self {
+			place: project.map_or(Place::All, Place::Project),
+			held: Held::Nothing,
+			rows: Vec::new(),
+			hidden: 0,
+			selected: 0,
+			shows_done: false,
+			is_open: false,
+			scroll: 0,
+			mode: Mode::List,
+			notice: None,
+			is_folded: false,
+			seen: Seen::default(),
+			draft: None,
+		}
+	}
+
+	/// The project whose contents are to be read.
+	pub(crate) fn project(&self) -> Option<&str> {
+		self.place.project()
+	}
+
+	/// What the project the person is in holds.
+	pub(crate) const fn contents(&self) -> Option<&Contents> {
+		match &self.held {
+			Held::Ledger(_, contents) => Some(contents),
+			Held::Nothing | Held::Unusable(_) => None,
+		}
+	}
+
+	/// The selected item, if an item is selected.
+	pub(crate) fn item(&self) -> Option<&Item> {
+		match self.rows.get(self.selected) {
+			Some(Row::Item(item)) => Some(item),
+			_ => None,
+		}
+	}
+
+	/// Takes what the ledger holds now. What is selected and what is typed
+	/// stay as they are, and so does what was shown when the ledger cannot be
+	/// read for the moment.
+	pub(crate) fn take(&mut self, held: Held) {
+		let is_first = self.held == Held::Nothing;
+		self.held = held;
+		if let Held::Ledger(projects, contents) = &self.held {
+			let is_gone = match &self.place {
+				Place::All => false,
+				Place::Project(root) => {
+					!projects.iter().any(|one| one.root == *root)
+				}
+				Place::Topic(_, topic) => topic.as_ref().is_some_and(|id| {
+					!contents.topics.iter().any(|one| one.id == *id)
+				}),
+				Place::Session(_, id) => {
+					!contents.sessions.iter().any(|one| one.id == *id)
+				}
+			};
+			if is_gone {
+				self.place = match &self.place {
+					Place::Topic(root, _) | Place::Session(root, _) => {
+						Place::Project(root.clone())
+					}
+					Place::All | Place::Project(_) => Place::All,
+				};
+			}
+		}
+		let old = self.rows.get(self.selected).map(Row::key);
+		self.gather();
+		if is_first || old.is_none() {
+			self.select_first();
+		} else {
+			self.select(old.as_ref());
+		}
+	}
+
+	/// Makes the rows anew.
+	fn gather(&mut self) {
+		(self.rows, self.hidden) = (Vec::new(), 0);
+		let Held::Ledger(projects, contents) = &self.held else {
+			return;
+		};
+		if self.place == Place::All {
+			let mut shown: Vec<&ProjectSummary> = projects.iter().collect();
+			if !self.shows_done {
+				shown.retain(|one| one.decisions > 0 || one.tickets > 0);
+			}
+			self.hidden = projects.len() - shown.len();
+			shown.sort_by_cached_key(|one| {
+				(project_name(&one.root).to_lowercase(), one.root.clone())
+			});
+			self.rows = shown.into_iter().cloned().map(Row::Project).collect();
+			return;
+		}
+		let mut found = Gathering {
+			contents,
+			shows_done: self.shows_done,
+			rows: Vec::new(),
+			hidden: 0,
+		};
+		match &self.place {
+			Place::All => {}
+			Place::Project(_) => found.topics(self.is_folded),
+			Place::Topic(_, topic) => found.sessions(topic.as_deref()),
+			Place::Session(_, id) => found.items(id),
+		}
+		(self.rows, self.hidden) = (found.rows, found.hidden);
+	}
+
+	/// Selects the row of this key, or what took its place in the list, and
+	/// closes the details when they are another's.
+	fn select(&mut self, key: Option<&Key>) {
+		let found = self.rows.iter().position(|row| Some(&row.key()) == key);
+		if let Some(at) = found {
+			self.selected = at;
+			return;
+		}
+		self.selected = self.selected.min(self.rows.len().saturating_sub(1));
+		self.close();
+	}
+
+	/// Selects the first item, which is what a person comes for, or the first
+	/// row where there is none.
+	fn select_first(&mut self) {
+		let is_item = |row: &Row| matches!(row, Row::Item(_));
+		self.selected = self.rows.iter().position(is_item).unwrap_or(0);
+		self.close();
+	}
+
+	/// Leaves the details.
+	const fn close(&mut self) {
+		self.is_open = false;
+		self.scroll = 0;
+	}
+
+	/// Takes note of what a drawing showed.
+	pub(crate) fn saw(&mut self, seen: Seen) {
+		self.seen = seen;
+		self.scroll = self.scroll.min(seen.further);
+	}
+
+	/// The first line of the list that was shown last.
+	pub(crate) const fn top(&self) -> usize {
+		self.seen.top
+	}
+
+	/// Tells the person something.
+	fn say(&mut self, words: impl Into<String>, is_error: bool) {
+		self.notice = Some((words.into(), is_error));
+	}
+
+	/// Takes what an act came to.
+	pub(crate) fn done(&mut self, done: Done) {
+		match done {
+			Done::Yes(words) => {
+				if matches!(self.mode, Mode::Writing(..)) {
+					self.mode = Mode::List;
+					self.draft = None;
+				}
+				self.say(words, false);
+			}
+			Done::No(words) => self.say(words, true),
+		}
+	}
+
+	/// Goes to a place whose rows are to be read, or are there already.
+	fn go(&mut self, place: Place) {
+		self.place = place;
+		self.gather();
+		self.select_first();
+	}
+
+	/// Goes up a tier, to the row of what was left.
+	fn up(&mut self) {
+		let (place, left) = match self.place.clone() {
+			Place::All => return,
+			Place::Project(root) => (Place::All, Key::Project(root)),
+			Place::Topic(root, topic) => {
+				(Place::Project(root), Key::Topic(topic))
+			}
+			Place::Session(root, id) => {
+				let sessions = self.contents().map(|all| &all.sessions);
+				let topic = sessions
+					.and_then(|all| all.iter().find(|one| one.id == id))
+					.and_then(|session| session.topic.clone());
+				(Place::Topic(root, topic), Key::Session(id))
+			}
+		};
+		self.place = place;
+		self.gather();
+		self.select_first();
+		self.select(Some(&left));
+	}
+
+	/// Moves the selection by so many rows.
+	fn move_by(&mut self, rows: isize) {
+		let last = self.rows.len().saturating_sub(1);
+		self.selected = self.selected.saturating_add_signed(rows).min(last);
+		self.close();
+	}
+
+	/// Moves by a line: through the details when the person is in them and
+	/// they go on that way, and else to the next row.
+	fn step(&mut self, is_down: bool) {
+		let is_more = if is_down {
+			self.scroll < self.seen.further
+		} else {
+			self.scroll > 0
+		};
+		if self.is_open && is_more {
+			self.scroll = if is_down {
+				self.scroll + 1
+			} else {
+				self.scroll - 1
+			};
+		} else {
+			self.move_by(if is_down { 1 } else { -1 });
+		}
+	}
+
+	/// Goes into the selected row, or out of its details.
+	fn enter(&mut self) {
+		let Some(root) = self.project().map(str::to_owned) else {
+			if let Some(Row::Project(one)) = self.rows.get(self.selected) {
+				self.place = Place::Project(one.root.clone());
+				// Its contents are yet to be read, and are not this one's.
+				self.rows = Vec::new();
+				if let Held::Ledger(_, contents) = &mut self.held {
+					*contents = Contents::default();
+				}
+			}
+			return;
+		};
+		match self.rows.get(self.selected) {
+			Some(Row::Topic { id, .. }) => {
+				self.go(Place::Topic(root, id.clone()));
+			}
+			Some(Row::Session { id, .. }) => {
+				self.go(Place::Session(root, id.clone()));
+			}
+			Some(Row::Item(_)) => {
+				self.is_open = !self.is_open;
+				self.scroll = 0;
+			}
+			Some(Row::Project(_)) | None => {}
+		}
+	}
+
+	/// Begins writing about the selected item, going on with what was typed
+	/// for it before.
+	fn write(&mut self, item: Item, writing: Writing) {
+		let is_same = |(name, what, _): &(String, Writing, String)| {
+			*name == item.name() && *what == writing
+		};
+		let text = self.draft.take_if(|draft| is_same(draft));
+		let field = Field::new(text.map(|(.., text)| text).unwrap_or_default());
+		self.mode = Mode::Writing(Box::new(item), writing, field);
+	}
+
+	/// Answers the selected decision with its option of this number, or opens
+	/// a field for a reply with the number after the last.
+	fn answer(&mut self, number: usize) -> Option<Act> {
+		let item = self.item()?.clone();
+		let ItemKind::Decision { options, .. } = &item.kind else {
+			return None;
+		};
+		if !item.is_outstanding() {
+			return None;
+		}
+		// What is not on the screen is not answered unread.
+		if !self.seen.is_side && !self.is_open {
+			self.is_open = true;
+			return None;
+		}
+		if number == reply_number(options) {
+			self.write(item, Writing::Reply);
+			return None;
+		}
+		if number > reply_number(options) {
+			return None;
+		}
+		let said = Said::Option(options.get(number - 1)?.clone());
+		let root = self.project()?.to_owned();
+		let seen = read_at(&item);
+		Some(Act::Answer(root, Box::new(item), said, seen))
+	}
+
+	/// `r`: asks how the decision was resolved, or marks the ticket done.
+	fn resolve(&mut self) -> Option<Act> {
+		let item = self.item()?.clone();
+		if !item.is_outstanding() {
+			return None;
+		}
+		let Some(key) = ticket_key(&item) else {
+			self.write(item, Writing::Resolution);
+			return None;
+		};
+		if item.is_bead() {
+			self.say("A bead is closed with bd, which speaks for it.", true);
+			return None;
+		}
+		Some(Act::Mark(self.project()?.to_owned(), key, false))
+	}
+
+	/// `d`: asks why the decision is dropped, or whether to stop tracking the
+	/// ticket.
+	fn drop_it(&mut self) {
+		let Some(item) = self.item().cloned() else {
+			return;
+		};
+		if matches!(item.kind, ItemKind::Ticket { .. }) {
+			self.mode = Mode::Untracking(Box::new(item));
+		} else if item.is_outstanding() {
+			self.write(item, Writing::Reason);
+		}
+	}
+
+	/// `o`: opens again what is settled.
+	fn reopen(&mut self) -> Option<Act> {
+		let item = self.item()?.clone();
+		if item.is_outstanding() {
+			return None;
+		}
+		let root = self.project()?.to_owned();
+		let Some(key) = ticket_key(&item) else {
+			return Some(Act::Reopen(root, item.id));
+		};
+		if item.is_bead() {
+			self.say("A bead is reopened with bd, which speaks for it.", true);
+			return None;
+		}
+		Some(Act::Mark(root, key, true))
+	}
+
+	/// Shows other rows than before, keeping to the selected one.
+	fn regather(&mut self) {
+		let old = self.rows.get(self.selected).map(Row::key);
+		self.gather();
+		self.select(old.as_ref());
+	}
+
+	/// Does what a key pressed in the list does.
+	fn list_key(&mut self, code: KeyCode) -> Option<Act> {
+		let page = isize::try_from(self.seen.page.max(2) - 1).unwrap_or(1);
+		match code {
+			KeyCode::Up | KeyCode::Char('k') => self.step(false),
+			KeyCode::Down | KeyCode::Char('j') => self.step(true),
+			KeyCode::PageUp => self.move_by(-page),
+			KeyCode::PageDown => self.move_by(page),
+			KeyCode::Home => self.move_by(isize::MIN),
+			KeyCode::End => self.move_by(isize::MAX),
+			KeyCode::Enter => self.enter(),
+			KeyCode::Esc => self.close(),
+			KeyCode::Backspace | KeyCode::Char('u') => self.up(),
+			KeyCode::Char('q') => return Some(Act::Quit),
+			KeyCode::Char('?') => self.mode = Mode::Help,
+			KeyCode::Char('s') => {
+				self.shows_done = !self.shows_done;
+				self.regather();
+			}
+			KeyCode::Char('i') if matches!(self.place, Place::Project(_)) => {
+				self.is_folded = !self.is_folded;
+				self.regather();
+			}
+			KeyCode::Char('r') => return self.resolve(),
+			KeyCode::Char('d') => self.drop_it(),
+			KeyCode::Char('o') => return self.reopen(),
+			KeyCode::Char(digit @ '1'..='9') => {
+				return self.answer(digit as usize - '0' as usize);
+			}
+			_ => {}
+		}
+		None
+	}
+
+	/// What the field's text is to do, when it can be sent.
+	fn send(&mut self) -> Option<Act> {
+		let root = self.project()?.to_owned();
+		let Mode::Writing(item, writing, field) = &self.mode else {
+			return None;
+		};
+		let text = trim(field.text()).to_owned();
+		let settle = |outcome, text: String| {
+			let words = Some(text).filter(|text| !text.is_empty());
+			let settlement = Settlement { outcome, words };
+			let seen = read_at(item);
+			Some(Act::Settle(root.clone(), item.id.clone(), settlement, seen))
+		};
+		match writing {
+			Writing::Resolution => settle(Outcome::Resolved, text),
+			Writing::Reason => settle(Outcome::Dropped, text),
+			Writing::Reply if text.is_empty() => {
+				self.say("Write an answer, or press Esc to leave it.", true);
+				None
+			}
+			Writing::Reply => {
+				let seen = read_at(item);
+				let said = Said::Reply(text);
+				Some(Act::Answer(root.clone(), item.clone(), said, seen))
+			}
+		}
+	}
+
+	/// Does what a key pressed in a field does.
+	fn field_key(&mut self, key: KeyEvent) -> Option<Act> {
+		let Mode::Writing(item, writing, field) = &mut self.mode else {
+			return None;
+		};
+		let has = |modifier| key.modifiers.contains(modifier);
+		let breaks = KeyModifiers::ALT | KeyModifiers::SHIFT;
+		match key.code {
+			KeyCode::Enter if key.modifiers.intersects(breaks) => {
+				field.insert("\n");
+			}
+			KeyCode::Char('j') if has(KeyModifiers::CONTROL) => {
+				field.insert("\n");
+			}
+			KeyCode::Enter => return self.send(),
+			KeyCode::Esc => {
+				let text = field.text().to_owned();
+				self.draft = Some((item.name(), *writing, text));
+				self.mode = Mode::List;
+			}
+			// AltGr, which types characters on many keyboards, comes as both.
+			KeyCode::Char(c)
+				if has(KeyModifiers::CONTROL) == has(KeyModifiers::ALT) =>
+			{
+				field.insert(c.encode_utf8(&mut [0; 4]));
+			}
+			KeyCode::Tab => field.insert("\t"),
+			KeyCode::Backspace => field.backspace(),
+			KeyCode::Delete => field.delete(),
+			KeyCode::Left => field.left(),
+			KeyCode::Right => field.right(),
+			KeyCode::Up => field.up(),
+			KeyCode::Down => field.down(),
+			KeyCode::Home => field.home(),
+			KeyCode::End => field.end(),
+			_ => {}
+		}
+		None
+	}
+
+	/// Does what a key does, and returns what is to be done with the ledger.
+	pub(crate) fn key(&mut self, key: KeyEvent) -> Option<Act> {
+		let is_control = key.modifiers.contains(KeyModifiers::CONTROL);
+		if is_control && key.code == KeyCode::Char('c') {
+			return Some(Act::Quit);
+		}
+		self.notice = None;
+		match &self.mode {
+			Mode::List if is_control => None,
+			Mode::List => self.list_key(key.code),
+			Mode::Help => {
+				self.mode = Mode::List;
+				None
+			}
+			Mode::Writing(..) => self.field_key(key),
+			Mode::Untracking(item) => {
+				let key = (key.code == KeyCode::Char('y'))
+					.then(|| ticket_key(item))
+					.flatten();
+				self.mode = Mode::List;
+				Some(Act::Untrack(self.project()?.to_owned(), key?))
+			}
+		}
+	}
+
+	/// Takes text pasted, which only a field has a use for.
+	pub(crate) fn paste(&mut self, text: &str) {
+		if let Mode::Writing(_, _, field) = &mut self.mode {
+			field.insert(text);
+		}
+	}
+
+	/// Takes a click on a row: it selects one, and goes into one selected.
+	pub(crate) fn click(&mut self, row: usize) {
+		if self.mode != Mode::List || row >= self.rows.len() {
+			return;
+		}
+		self.notice = None;
+		if row == self.selected {
+			self.enter();
+		} else {
+			self.selected = row;
+			self.close();
+		}
+	}
+
+	/// Takes a turn of the wheel, over the details or the list.
+	pub(crate) fn wheel(&mut self, is_down: bool, is_detail: bool) {
+		if self.mode != Mode::List {
+			return;
+		}
+		if is_detail {
+			let scroll =
+				self.scroll
+					.saturating_add_signed(if is_down { 1 } else { -1 });
+			self.scroll = scroll.min(self.seen.further);
+		} else {
+			self.move_by(if is_down { 1 } else { -1 });
+		}
+	}
+}
+
+/// How many of a decision's options have a digit: `9` is kept for a reply.
+pub(crate) const NUMBERED: usize = 8;
+
+/// The digit that opens a field for a reply: the one after the last option's.
+pub(crate) fn reply_number(options: &[String]) -> usize {
+	options.len().min(NUMBERED) + 1
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::item::{BEADS, Raiser, Session, Topic};
+
+	/// The project of the tests.
+	const ROOT: &str = "/work/app";
+
+	/// A decision in a ledger session, with three options.
+	fn decision(id: &str, session: &str) -> Item {
+		Item {
+			id: id.to_owned(),
+			ledger_session: session.to_owned(),
+			title: format!("What of {id}?"),
+			raiser: Raiser::claude("chat"),
+			created_at: "2026-12-22T12:00:00.000Z".to_owned(),
+			settled_at: None,
+			kind: ItemKind::Decision {
+				options: ["One", "Two", "Three"].map(str::to_owned).to_vec(),
+				settlement: None,
+				answer: None,
+				edited_at: Some("then".to_owned()),
+				promoted_to: None,
+			},
+		}
+	}
+
+	/// A ticket of a tracker's in a ledger session.
+	fn ticket(tracker: &str, id: &str, session: &str) -> Item {
+		Item {
+			title: format!("Do {id}"),
+			kind: ItemKind::Ticket {
+				tracker: tracker.to_owned(),
+				status: "Open".to_owned(),
+				url: None,
+				reported_at: "2026-12-22T12:00:00.000Z".to_owned(),
+			},
+			..decision(id, session)
+		}
+	}
+
+	/// The same item, done.
+	fn done(item: Item) -> Item {
+		Item {
+			settled_at: Some("2026-12-22T13:00:00.000Z".to_owned()),
+			..item
+		}
+	}
+
+	/// A project with a topic, one put away, and a ledger session of each
+	/// sort: in the topic, unsorted, finished, and in the topic put away.
+	fn contents() -> Contents {
+		let topic = |id: &str, name: &str, is_archived| Topic {
+			id: id.to_owned(),
+			name: name.to_owned(),
+			is_archived,
+		};
+		let session = |id: &str, topic: Option<&str>| Session {
+			id: id.to_owned(),
+			name: "Dec 22".to_owned(),
+			topic: topic.map(str::to_owned),
+		};
+		Contents {
+			items: vec![
+				ticket("jira", "P-1", "S-A"),
+				decision("D-1", "S-A"),
+				done(decision("D-2", "S-A")),
+				decision("D-3", "S-B"),
+				ticket(BEADS, "ab-1", "S-B"),
+				done(ticket("jira", "P-2", "S-C")),
+				decision("D-4", "S-D"),
+			],
+			topics: vec![
+				topic("T-1", "checkout", false),
+				topic("T-2", "old", true),
+			],
+			sessions: vec![
+				session("S-A", Some("T-1")),
+				session("S-B", None),
+				session("S-C", None),
+				session("S-D", Some("T-2")),
+			],
+		}
+	}
+
+	/// The ledger with some contents of the project's.
+	fn held(contents: Contents) -> Held {
+		let summary = |root: &str, decisions, tickets| ProjectSummary {
+			root: root.to_owned(),
+			decisions,
+			tickets,
+		};
+		let projects = vec![
+			summary(ROOT, 3, 2),
+			summary("/work/idle", 0, 0),
+			summary("/work/Alone", 1, 0),
+		];
+		Held::Ledger(projects, contents)
+	}
+
+	/// A view open at the project, with the details beside the list.
+	fn view() -> State {
+		let mut state = State::new(Some(ROOT.to_owned()));
+		state.take(held(contents()));
+		state.saw(Seen {
+			is_side: true,
+			page: 10,
+			..Seen::default()
+		});
+		state
+	}
+
+	/// The rows, each by what names it.
+	fn rows(state: &State) -> Vec<String> {
+		state
+			.rows
+			.iter()
+			.map(|row| match row {
+				Row::Project(one) => project_name(&one.root).to_owned(),
+				Row::Topic { name, count, .. } => {
+					format!("{name} {}?{}", count.decisions, count.tickets)
+				}
+				Row::Session { id, .. } => id.clone(),
+				Row::Item(item) => item.name(),
+			})
+			.collect()
+	}
+
+	/// Presses a key with nothing held.
+	fn press(state: &mut State, code: KeyCode) -> Option<Act> {
+		state.key(KeyEvent::from(code))
+	}
+
+	/// Presses a letter or digit.
+	fn tap(state: &mut State, letter: char) -> Option<Act> {
+		press(state, KeyCode::Char(letter))
+	}
+
+	/// Selects the row of this name.
+	fn pick(state: &mut State, name: &str) {
+		state.selected = rows(state)
+			.iter()
+			.position(|row| {
+				row.split(' ').next_back() == Some(name) || row == name
+			})
+			.unwrap_or_else(|| panic!("no row {name}"));
+		state.close();
+	}
+
+	/// The name of the selected row.
+	fn picked(state: &State) -> String {
+		rows(state)[state.selected].clone()
+	}
+
+	/// A person comes for what waits on them, wherever in the project it is.
+	#[test]
+	fn a_project_opens_with_what_is_outstanding() {
+		let mut state = view();
+		assert_eq!(
+			rows(&state),
+			[
+				"checkout 1?1",
+				"S-A",
+				"D-1",
+				"jira P-1",
+				"Unsorted 1?1",
+				"S-B",
+				"D-3",
+				"ab-1",
+			]
+		);
+		assert_eq!(state.hidden, 3);
+		assert_eq!(picked(&state), "D-1");
+		tap(&mut state, 's');
+		assert_eq!(
+			rows(&state),
+			[
+				"checkout 1?1",
+				"S-A",
+				"D-1",
+				"jira P-1",
+				"D-2",
+				"old 1?0",
+				"S-D",
+				"D-4",
+				"Unsorted 1?1",
+				"S-B",
+				"D-3",
+				"ab-1",
+				"S-C",
+				"jira P-2",
+			]
+		);
+		assert_eq!((state.hidden, picked(&state)), (0, "D-1".to_owned()));
+		tap(&mut state, 's');
+		tap(&mut state, 'i');
+		assert_eq!(rows(&state), ["checkout 1?1", "Unsorted 1?1"]);
+	}
+
+	/// Going up must lead back to where one came from.
+	#[test]
+	fn the_tiers_are_gone_through_and_back() {
+		let mut state = view();
+		pick(&mut state, "Unsorted 1?1");
+		press(&mut state, KeyCode::Enter);
+		assert_eq!(state.place, Place::Topic(ROOT.to_owned(), None));
+		assert_eq!(rows(&state), ["S-B", "D-3", "ab-1"]);
+		pick(&mut state, "S-B");
+		press(&mut state, KeyCode::Enter);
+		assert_eq!(rows(&state), ["D-3", "ab-1"]);
+		press(&mut state, KeyCode::Backspace);
+		assert_eq!(picked(&state), "S-B");
+		tap(&mut state, 'u');
+		assert_eq!(picked(&state), "Unsorted 1?1");
+		tap(&mut state, 'u');
+		assert_eq!(rows(&state), ["Alone", "app"]);
+		assert_eq!((state.hidden, picked(&state)), (1, "app".to_owned()));
+		tap(&mut state, 'u');
+		assert_eq!(state.place, Place::All);
+		pick(&mut state, "Alone");
+		press(&mut state, KeyCode::Enter);
+		// What was read is the other project's, and is not shown as this one's.
+		assert_eq!(state.project(), Some("/work/Alone"));
+		assert_eq!(rows(&state), [""; 0]);
+	}
+
+	/// Other programs write all the while. What the person is about to act on
+	/// must not change under their finger.
+	#[test]
+	fn the_selection_stays_on_its_item_as_the_ledger_changes() {
+		let mut state = view();
+		pick(&mut state, "D-3");
+		press(&mut state, KeyCode::Enter);
+		let mut more = contents();
+		more.items.insert(0, decision("D-9", "S-A"));
+		state.take(held(more));
+		assert_eq!((picked(&state), state.is_open), ("D-3".to_owned(), true));
+		let mut fewer = contents();
+		fewer.items.retain(|item| item.id != "D-3");
+		state.take(held(fewer));
+		// The next takes its place, without its details being opened.
+		assert_eq!((picked(&state), state.is_open), ("ab-1".to_owned(), false));
+	}
+
+	/// The person may clear a topic or a project in the pane while it is open
+	/// here.
+	#[test]
+	fn a_place_that_goes_leads_up() {
+		let mut state = view();
+		state.go(Place::Session(ROOT.to_owned(), "S-A".to_owned()));
+		let mut fewer = contents();
+		fewer.sessions.remove(0);
+		state.take(held(fewer));
+		assert_eq!(state.place, Place::Project(ROOT.to_owned()));
+		state.take(Held::Ledger(Vec::new(), Contents::default()));
+		assert_eq!(state.place, Place::All);
+		state.take(Held::Unusable("Why.".to_owned()));
+		assert_eq!(rows(&state), [""; 0]);
+		assert_eq!(press(&mut state, KeyCode::Enter), None);
+	}
+
+	/// An option goes off as it is pressed, so it must be the one shown.
+	#[test]
+	fn a_digit_answers_with_the_option_it_stands_at() {
+		let mut state = view();
+		let act = tap(&mut state, '2').expect("it answers");
+		let Act::Answer(root, item, said, seen) = act else {
+			panic!("it is an answer");
+		};
+		assert_eq!((root.as_str(), item.id.as_str()), (ROOT, "D-1"));
+		assert_eq!(said, Said::Option("Two".to_owned()));
+		assert_eq!(seen.as_deref(), Some("then"));
+		assert_eq!(tap(&mut state, '5'), None);
+		assert_eq!(state.mode, Mode::List);
+		tap(&mut state, 's');
+		for other in ["D-2", "jira P-1", "S-A"] {
+			pick(&mut state, other);
+			assert_eq!(tap(&mut state, '1'), None, "{other}");
+		}
+	}
+
+	/// Beneath the row, the options are not on the screen until it is opened.
+	#[test]
+	fn options_not_shown_are_shown_and_not_answered() {
+		let mut state = view();
+		state.saw(Seen::default());
+		assert_eq!(tap(&mut state, '1'), None);
+		assert!(state.is_open);
+		assert!(tap(&mut state, '1').is_some());
+	}
+
+	/// A list of options may be longer than there are digits, and a reply
+	/// must still be possible.
+	#[test]
+	fn nine_is_kept_for_a_reply() {
+		let options = |n: usize| vec![String::new(); n];
+		let numbers = [0, 3, 8, 12].map(|n| reply_number(&options(n)));
+		assert_eq!(numbers, [1, 4, 9, 9]);
+	}
+
+	/// Letters are letters in a field, whatever they do in the list.
+	#[test]
+	fn a_reply_is_typed_and_sent_whole() {
+		let mut state = view();
+		assert_eq!(tap(&mut state, '4'), None);
+		assert_eq!(press(&mut state, KeyCode::Enter), None);
+		assert!(state.notice.as_ref().is_some_and(|(_, is_error)| *is_error));
+		for letter in "q2".chars() {
+			tap(&mut state, letter);
+		}
+		let break_line = KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT);
+		state.key(break_line);
+		state.key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
+		state.paste("u\nd ");
+		let act = press(&mut state, KeyCode::Enter);
+		let Some(Act::Answer(_, _, Said::Reply(text), _)) = act else {
+			panic!("it is a reply");
+		};
+		assert_eq!(text, "q2\n\nu\nd");
+	}
+
+	/// The agent may reword its question while the person writes. What they
+	/// wrote took thought, and must not be lost with the refusal.
+	#[test]
+	fn what_is_typed_is_kept_until_it_is_saved() {
+		let mut state = view();
+		tap(&mut state, 'r');
+		state.paste("Use it");
+		state.take(held(Contents::default()));
+		state.done(Done::No("It was reworded.".to_owned()));
+		let Mode::Writing(_, _, field) = &state.mode else {
+			panic!("the field stays");
+		};
+		assert_eq!(field.text(), "Use it");
+		state.take(held(contents()));
+		press(&mut state, KeyCode::Esc);
+		assert_eq!(state.mode, Mode::List);
+		// Reworded meanwhile, it is written about again as it now stands.
+		let mut newer = contents();
+		if let ItemKind::Decision { edited_at, .. } = &mut newer.items[1].kind {
+			*edited_at = Some("since".to_owned());
+		}
+		state.take(held(newer));
+		pick(&mut state, "D-1");
+		tap(&mut state, 'r');
+		let act = press(&mut state, KeyCode::Enter);
+		let Some(Act::Settle(_, _, settlement, seen)) = act else {
+			panic!("it is settled");
+		};
+		assert_eq!(settlement.words.as_deref(), Some("Use it"));
+		assert_eq!(seen.as_deref(), Some("since"));
+		state.done(Done::Yes("Resolved.".to_owned()));
+		state.take(held(contents()));
+		pick(&mut state, "D-1");
+		// A reason to drop it is something else than how it was resolved.
+		tap(&mut state, 'd');
+		assert!(
+			matches!(&state.mode, Mode::Writing(_, _, f) if f.text().is_empty())
+		);
+		press(&mut state, KeyCode::Esc);
+		tap(&mut state, 'd');
+		state.paste("No need");
+		press(&mut state, KeyCode::Esc);
+		tap(&mut state, 'd');
+		let act = press(&mut state, KeyCode::Enter);
+		let settlement = Settlement {
+			outcome: Outcome::Dropped,
+			words: Some("No need".to_owned()),
+		};
+		let expected = Act::Settle(
+			ROOT.to_owned(),
+			"D-1".to_owned(),
+			settlement,
+			Some("then".to_owned()),
+		);
+		assert_eq!(act, Some(expected));
+		state.done(Done::Yes("Dropped.".to_owned()));
+		assert_eq!(state.mode, Mode::List);
+		pick(&mut state, "D-1");
+		tap(&mut state, 'd');
+		assert!(
+			matches!(&state.mode, Mode::Writing(_, _, f) if f.text().is_empty())
+		);
+	}
+
+	/// The words are the person's to leave out.
+	#[test]
+	fn a_decision_is_resolved_without_words_too() {
+		let mut state = view();
+		tap(&mut state, 'r');
+		let act = press(&mut state, KeyCode::Enter);
+		let Some(Act::Settle(_, _, settlement, _)) = act else {
+			panic!("it is settled");
+		};
+		let expected = Settlement {
+			outcome: Outcome::Resolved,
+			words: None,
+		};
+		assert_eq!(settlement, expected);
+	}
+
+	/// A bead's standing is asked of `bd`, which would undo a mark made here.
+	#[test]
+	fn a_ticket_is_marked_but_a_bead_is_not() {
+		let mut state = view();
+		let mark = |id: &str, is_open| {
+			let key = ("jira".to_owned(), id.to_owned());
+			Some(Act::Mark(ROOT.to_owned(), key, is_open))
+		};
+		pick(&mut state, "jira P-1");
+		assert_eq!(tap(&mut state, 'o'), None);
+		assert_eq!(tap(&mut state, 'r'), mark("P-1", false));
+		pick(&mut state, "ab-1");
+		assert_eq!(tap(&mut state, 'r'), None);
+		assert!(state.notice.is_some());
+		tap(&mut state, 's');
+		pick(&mut state, "jira P-2");
+		assert_eq!(tap(&mut state, 'r'), None);
+		assert_eq!(tap(&mut state, 'o'), mark("P-2", true));
+		pick(&mut state, "D-2");
+		assert_eq!(tap(&mut state, 'd'), None);
+		assert_eq!(state.mode, Mode::List);
+		let reopen = Act::Reopen(ROOT.to_owned(), "D-2".to_owned());
+		assert_eq!(tap(&mut state, 'o'), Some(reopen));
+	}
+
+	/// Untracking cannot be undone from here.
+	#[test]
+	fn untracking_takes_a_yes() {
+		let mut state = view();
+		pick(&mut state, "ab-1");
+		tap(&mut state, 'd');
+		assert_eq!(tap(&mut state, 'd'), None);
+		assert_eq!(state.mode, Mode::List);
+		tap(&mut state, 'd');
+		let key = (BEADS.to_owned(), "ab-1".to_owned());
+		let untrack = Act::Untrack(ROOT.to_owned(), key);
+		assert_eq!(tap(&mut state, 'y'), Some(untrack));
+		assert_eq!(state.mode, Mode::List);
+	}
+
+	/// Long details are read to their end before the next row is come to.
+	#[test]
+	fn arrows_go_through_open_details_and_on() {
+		let mut state = view();
+		press(&mut state, KeyCode::Enter);
+		state.saw(Seen {
+			further: 1,
+			..Seen::default()
+		});
+		press(&mut state, KeyCode::Down);
+		assert_eq!((picked(&state), state.scroll), ("D-1".to_owned(), 1));
+		press(&mut state, KeyCode::Down);
+		assert_eq!((picked(&state), state.scroll), ("jira P-1".to_owned(), 0));
+		press(&mut state, KeyCode::End);
+		assert_eq!(picked(&state), "ab-1");
+		press(&mut state, KeyCode::Home);
+		press(&mut state, KeyCode::Up);
+		assert_eq!(state.selected, 0);
+	}
+
+	/// The mouse does what Enter does, on what is under it.
+	#[test]
+	fn a_click_selects_and_another_opens() {
+		let mut state = view();
+		state.click(6);
+		assert_eq!((picked(&state), state.is_open), ("D-3".to_owned(), false));
+		state.click(6);
+		assert!(state.is_open);
+		state.click(99);
+		assert_eq!(picked(&state), "D-3");
+		tap(&mut state, 'r');
+		state.click(2);
+		assert_eq!(picked(&state), "D-3");
+	}
+
+	/// Ctrl-C ends any program, whatever it is doing.
+	#[test]
+	fn it_ends_when_told_to() {
+		let mut state = view();
+		let stop = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+		assert_eq!(tap(&mut state, 'q'), Some(Act::Quit));
+		tap(&mut state, 'r');
+		assert_eq!(tap(&mut state, 'q'), None);
+		assert_eq!(state.key(stop), Some(Act::Quit));
+		press(&mut state, KeyCode::Esc);
+		tap(&mut state, '?');
+		assert_eq!(tap(&mut state, 'q'), None);
+		assert_eq!(state.mode, Mode::List);
+	}
+
+	/// Typed with AltGr, `@` and `{` come with two modifiers held.
+	#[test]
+	fn characters_of_other_keyboards_are_typed() {
+		let mut state = view();
+		tap(&mut state, 'r');
+		let both = KeyModifiers::CONTROL | KeyModifiers::ALT;
+		state.key(KeyEvent::new(KeyCode::Char('@'), both));
+		state.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+		state.key(KeyEvent::new(KeyCode::Char('É'), KeyModifiers::SHIFT));
+		let Mode::Writing(_, _, field) = &state.mode else {
+			panic!("the field is open");
+		};
+		assert_eq!(field.text(), "@É");
+	}
+
+	/// A project's folder may be a drive or the top of the disk.
+	#[test]
+	fn a_project_is_named_by_its_folder() {
+		let names = ["/work/app", "C:/work/app", "C:/", "/"].map(project_name);
+		assert_eq!(names, ["app", "app", "C:", "/"]);
+	}
+}

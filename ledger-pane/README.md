@@ -13,6 +13,12 @@ and an answer you give there reaches the agent.
 **It works on macOS. Linux is untested.** On Windows its tests pass, but no agent
 has used it there yet, and the plugin that shows the ledger does not run there.
 
+It does two things:
+
+- [`ledger-pane view`](#see-it-in-a-terminal) shows the ledger in any terminal, to
+  browse and answer.
+- [`ledger-pane mcp`](#give-it-to-an-agent) serves it to an agent.
+
 ## Build it
 
 It takes [Rust](https://rustup.rs) 1.90 or later and a C compiler, which SQLite
@@ -23,6 +29,78 @@ cargo build --release
 ```
 
 The program is then `target/release/ledger-pane`.
+
+## See it in a terminal
+
+```sh
+ledger-pane view
+```
+
+It opens at the project of the folder you are in, with everything that waits on you
+there. In a wide terminal the details are beside the list; in a narrow one, as in an
+editor's side panel, they open beneath the row. To have it beside your work, run it in
+your editor's own terminal: Zed, VS Code and the JetBrains IDEs each have one.
+
+| Key | Does |
+|---|---|
+| Arrows, `j` `k`, Page Up and Down, Home, End | Move |
+| Enter | Opens a project, topic or session, or goes into an item's details |
+| `1` to `9` | Answers the decision with that option. The last number, `Something else…`, opens a field for a reply |
+| `r` | Resolves the decision, or marks the ticket done |
+| `d` | Drops the decision, or stops tracking the ticket after a `y` |
+| `o` | Opens again what is done |
+| `u`, Backspace | Goes up |
+| `s` | Shows or hides what is done |
+| `i` | Shows a project's topics only, or what is in them too |
+| `?` | Lists the keys |
+| `q`, Ctrl-C | Quits |
+
+In a field, Enter sends, and Alt-Enter or Ctrl-J begins a new line. Esc puts what you
+typed aside, and it is there again when you come back to that field.
+
+**An answer goes to the agent that asked.** Claude Code needs the plugin, version 2.5.0
+or later: the chat that asked gets the answer at once if it is running, and otherwise
+when you next open it. Any other agent gets it the next time it uses the ledger.
+
+The view never makes a ledger, and asks no tracker: a ticket shows what was last heard
+of it, with the day. Beads are closed and reopened with `bd`.
+
+### Make it look as you like
+
+Every part has a tag, and you give tags their colors in
+`~/.claude/ledger-pane/view.toml`. A change shows at once in an open view.
+
+```toml
+background = "transparent"   # or "opaque"
+layout = "auto"              # or "side" or "stacked"
+
+[colors]
+decision = "bright-yellow"
+selected = { text = "black", background = "magenta", bold = true }
+detail   = { background = "#1e1e2e" }
+muted    = { dim = false, text = "#8f97a5" }
+```
+
+`ledger-pane view --looks` prints the settings in force, complete, to start from.
+
+| Tag | What it is on |
+|---|---|
+| `top`, `list`, `detail`, `field`, `keys` | The areas: the line at the top, the list, the details, a field or question, and the line of keys |
+| `heading` | Names of projects and topics, and an option's number |
+| `border` | The line between the parts |
+| `decision`, `ticket` | The mark and ID of one that is open |
+| `done` | What is settled |
+| `answered` | An answer that waits for its agent |
+| `muted` | Days, counts and other small print |
+| `error` | What went wrong |
+| `selected` | The selected row, over all the others |
+
+A color is one of your terminal's sixteen (`black`, `red`, `green`, `yellow`, `blue`,
+`magenta`, `cyan`, `white`, and each with `bright-` before it) or `#rrggbb`. A tag takes
+`text`, `background`, `bold`, `dim`, `italic`, `underline` and `reverse`; a color alone is
+the text's. What you leave out keeps its built-in look, which uses the sixteen only and
+so follows your terminal's theme. With `NO_COLOR` set no color is used. The font is your
+terminal's.
 
 ## Give it to an agent
 
@@ -50,9 +128,9 @@ and VS Code are untried.
 |---|---|---|
 | `--database <path>` | The ledger's file | `~/.claude/ledger-pane/ledger.db` |
 
-To see what agents record, and to answer it, you need the plugin, version 2.4.0
-or later. An older one sends your answer to Claude instead of the agent that
-asked.
+What agents record is shown in the view above and in the plugin's pane. The pane needs
+version 2.4.0 or later of the plugin: an older one sends your answer to Claude instead of
+the agent that asked.
 
 ### Zed gives the server to every agent you run in it
 

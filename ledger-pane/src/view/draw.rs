@@ -1,0 +1,1422 @@
+//! Drawing the view. It only shows what the state holds, and says where on
+//! the screen it put what, for the mouse and the next key to go by.
+
+use ratatui::{
+	Frame,
+	layout::{Position, Rect},
+	style::Style,
+	text::{Line, Span},
+};
+
+use super::{
+	looks::{Layout, Looks, Mistake, Tag},
+	state::{
+		Count, Held, Mode, NUMBERED, Place, Row, Seen, State, Writing,
+		project_name, reply_number,
+	},
+	wrap::{cut, flow, width, wrap},
+};
+use crate::{
+	item::{Contents, GONE, Item, ItemKind},
+	text::{day_label, plain, plain_line},
+};
+
+/// From how many columns on the details are beside the list.
+const SIDE_FROM: u16 = 100;
+
+/// The smallest screen there is anything to be shown on.
+const SMALLEST: (u16, u16) = (20, 6);
+
+/// Where things were put on the screen.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Places {
+	/// What the state goes by.
+	pub(crate) seen: Seen,
+	/// Where the list is.
+	pub(crate) list: Rect,
+	/// The row on each line of the list, by its place among the rows.
+	pub(crate) rows: Vec<Option<usize>>,
+	/// Where the details are, when they are beside the list.
+	pub(crate) detail: Option<Rect>,
+}
+
+/// A line being put together, of texts each with its marks.
+type Pieces = Vec<(String, Vec<Tag>)>;
+
+/// A piece with one mark, or none.
+fn piece(text: impl Into<String>, mark: Option<Tag>) -> (String, Vec<Tag>) {
+	(text.into(), mark.into_iter().collect())
+}
+
+/// How many columns pieces take.
+fn pieces_width(pieces: &Pieces) -> usize {
+	pieces.iter().map(|(text, _)| width(text)).sum()
+}
+
+/// A part of the screen, drawn on line by line.
+struct Part<'a, 'f> {
+	/// What is drawn on.
+	frame: &'a mut Frame<'f>,
+	/// The looks in force.
+	looks: &'a Looks,
+	/// Which area it is.
+	area: Tag,
+	/// Where it is.
+	at: Rect,
+}
+
+impl Part<'_, '_> {
+	/// Fills the part with its area's look.
+	fn clear(&mut self) {
+		let style = self.looks.style(self.area, &[]);
+		self.frame.buffer_mut().set_style(self.at, style);
+	}
+
+	/// Draws one line, `marks` lying over all of it to its end.
+	fn line(&mut self, y: usize, pieces: &Pieces, marks: &[Tag]) {
+		let Some(at) = self.row(y) else {
+			return;
+		};
+		let ground = self.looks.style(self.area, marks);
+		let spans: Vec<Span<'_>> = pieces
+			.iter()
+			.map(|(text, own)| {
+				let all: Vec<Tag> = own.iter().chain(marks).copied().collect();
+				Span::styled(text, self.looks.style(self.area, &all))
+			})
+			.collect();
+		self.frame.buffer_mut().set_style(at, ground);
+		self.frame
+			.render_widget(Line::from(spans).style(Style::new()), at);
+	}
+
+	/// Where a line of the part is; `None` past its end.
+	fn row(&self, y: usize) -> Option<Rect> {
+		let y = u16::try_from(y).ok().filter(|y| *y < self.at.height)?;
+		Some(Rect {
+			y: self.at.y + y,
+			height: 1,
+			..self.at
+		})
+	}
+}
+
+/// How much is outstanding, as the pane writes it: `3 ?  1 ●`.
+fn counted(count: Count) -> String {
+	format!("{} ?  {} ●", count.decisions, count.tickets)
+}
+
+/// Text at the left and small print at the right of one line, or on two where
+/// one has no room.
+fn with_note(mut left: Pieces, note: Pieces, room: usize) -> Vec<Pieces> {
+	let (taken, wide) = (pieces_width(&left), pieces_width(&note));
+	if wide == 0 {
+		return vec![left];
+	}
+	let gap = |taken: usize| {
+		piece(" ".repeat(room.saturating_sub(1 + wide + taken)), None)
+	};
+	if taken + 2 + wide < room {
+		left.push(gap(taken));
+		left.extend(note);
+		return vec![left];
+	}
+	let mut below = vec![gap(0)];
+	below.extend(note);
+	vec![left, below]
+}
+
+/// What is said of an item at the right of its row.
+fn item_note(item: &Item, room: usize) -> Pieces {
+	let room = room.saturating_sub(4).min(40);
+	let said = match &item.kind {
+		ItemKind::Decision {
+			settlement: Some(settled),
+			..
+		} => {
+			let words = settled.words.as_deref().map(plain_line);
+			let words = words.filter(|words| !words.is_empty());
+			let word = settled.outcome.as_str().to_owned();
+			(words.unwrap_or(word), Tag::Done)
+		}
+		ItemKind::Decision {
+			answer: Some(answer),
+			..
+		} => {
+			let words = plain_line(answer.said.text());
+			(format!("answered: {words}"), Tag::Answered)
+		}
+		ItemKind::Decision { .. } => return Vec::new(),
+		ItemKind::Ticket { .. } => (ticket_status(item), Tag::Muted),
+	};
+	if said.0.is_empty() {
+		return Vec::new();
+	}
+	vec![piece(cut(&said.0, room), Some(said.1))]
+}
+
+/// A ticket's status in its tracker's own word, with the day it was heard.
+/// Empty when none was, and for a bead that is simply open.
+fn ticket_status(item: &Item) -> String {
+	let ItemKind::Ticket {
+		status,
+		reported_at,
+		..
+	} = &item.kind
+	else {
+		return String::new();
+	};
+	if status.is_empty() || (item.is_bead() && status == "open") {
+		return String::new();
+	}
+	format!("{}, {}", plain_line(status), day_label(reported_at))
+}
+
+/// An item's mark and its tag: a sign and a color say the same.
+fn item_mark(item: &Item) -> (&'static str, Tag) {
+	match (&item.kind, item.is_outstanding()) {
+		(_, false) => ("✓", Tag::Done),
+		(ItemKind::Decision { .. }, true) => ("?", Tag::Decision),
+		(ItemKind::Ticket { .. }, true) => ("●", Tag::Ticket),
+	}
+}
+
+/// An item's row, on as many lines as its title takes.
+fn item_lines(item: &Item, room: usize) -> Vec<Pieces> {
+	let (sign, tag) = item_mark(item);
+	let name = format!("   {sign} {}", plain_line(&item.name()));
+	let title_mark = (tag == Tag::Done).then_some(Tag::Done);
+	let title = plain_line(&item.title);
+	let beside = width(&name) + 2;
+	let mut lines: Vec<Pieces> = Vec::new();
+	let indent = if beside <= room / 2 { beside } else { 5 };
+	let mut texts = wrap(&title, room.saturating_sub(indent + 1)).into_iter();
+	let mut first = vec![piece(cut(&name, room), Some(tag))];
+	if indent == beside {
+		first.push(piece("  ", None));
+		first.push(piece(texts.next().unwrap_or_default(), title_mark));
+	}
+	lines.push(first);
+	lines.extend(texts.map(|text| {
+		vec![piece(" ".repeat(indent), None), piece(text, title_mark)]
+	}));
+	let last = lines.pop().unwrap_or_default();
+	lines.extend(with_note(last, item_note(item, room), room));
+	lines
+}
+
+/// A row of the list, on as many lines as it takes.
+fn row_lines(row: &Row, is_shared: bool, room: usize) -> Vec<Pieces> {
+	let named = |name: String, mark, indent: usize| -> Vec<Pieces> {
+		let texts = wrap(&name, room.saturating_sub(indent + 1));
+		let indent = " ".repeat(indent);
+		let line = |text| vec![piece(&*indent, None), piece(text, Some(mark))];
+		texts.into_iter().map(line).collect()
+	};
+	let (mut lines, note) = match row {
+		Row::Item(item) => return item_lines(item, room),
+		Row::Project(one) => {
+			let name = if is_shared {
+				&one.root
+			} else {
+				project_name(&one.root)
+			};
+			let count = Count {
+				decisions: one.decisions as usize,
+				tickets: one.tickets as usize,
+			};
+			(named(plain_line(name), Tag::Heading, 1), counted(count))
+		}
+		Row::Topic {
+			name,
+			is_archived,
+			count,
+			..
+		} => {
+			let away = if *is_archived { " (archived)" } else { "" };
+			let name = format!("{}{away}", plain_line(name));
+			(named(name, Tag::Heading, 1), counted(*count))
+		}
+		Row::Session { id, name } => {
+			let name = format!("{id}  {}", plain_line(name));
+			return named(name, Tag::Muted, 2);
+		}
+	};
+	let last = lines.pop().unwrap_or_default();
+	let note = vec![piece(note, Some(Tag::Muted))];
+	lines.extend(with_note(last, note, room));
+	lines
+}
+
+/// Text in as many lines as it takes, all with one mark.
+fn lines_of(text: &str, mark: Option<Tag>, room: usize) -> Vec<Pieces> {
+	let texts = wrap(text, room);
+	texts
+		.into_iter()
+		.map(|text| vec![piece(text, mark)])
+		.collect()
+}
+
+/// A decision's options, each at the digit that answers with it.
+fn option_lines(options: &[String], room: usize) -> Vec<Pieces> {
+	let mut lines = Vec::new();
+	let more = (String::from("Something else…"), Some(reply_number(options)));
+	let numbered = options.iter().enumerate().map(|(at, option)| {
+		(plain_line(option), Some(at + 1).filter(|n| *n <= NUMBERED))
+	});
+	for (text, number) in numbered.chain([more]) {
+		let digit = number.map_or_else(|| "·".to_owned(), |n| n.to_string());
+		let mut lead = piece(format!(" {digit}  "), Some(Tag::Heading));
+		for text in wrap(&text, room.saturating_sub(4)) {
+			lines.push(vec![lead, piece(text, None)]);
+			lead = piece("    ", None);
+		}
+	}
+	lines
+}
+
+/// Everything the ledger holds of an item, to be read beside the list.
+fn detail_lines(item: &Item, contents: &Contents, room: usize) -> Vec<Pieces> {
+	let (_, tag) = item_mark(item);
+	let mut lines =
+		vec![vec![piece(cut(&plain_line(&item.name()), room), Some(tag))]];
+	let standing = match &item.kind {
+		ItemKind::Decision {
+			settlement: Some(settled),
+			..
+		} => settled.outcome.as_str(),
+		_ if item.is_outstanding() => "open",
+		_ => "done",
+	};
+	lines[0].push(piece(format!("  {standing}"), Some(Tag::Muted)));
+	lines.push(Vec::new());
+	lines.extend(lines_of(&plain(&item.title), None, room));
+	lines.push(Vec::new());
+	let muted = |text: &str| lines_of(text, Some(Tag::Muted), room);
+	let who = if item.raiser.is_claude() {
+		"Claude"
+	} else {
+		"another agent"
+	};
+	match &item.kind {
+		ItemKind::Decision {
+			options,
+			settlement,
+			answer,
+			edited_at,
+			promoted_to,
+		} => {
+			if let Some(settled) = settlement {
+				if let Some(words) = &settled.words {
+					lines.extend(lines_of(&plain(words), None, room));
+					lines.push(Vec::new());
+				}
+			} else {
+				lines.extend(option_lines(options, room));
+				lines.push(Vec::new());
+			}
+			if let Some(answer) = answer {
+				let day = day_label(&answer.at);
+				let head = format!(
+					"You answered, {day}, and {who} has yet to settle it:"
+				);
+				lines.extend(lines_of(&head, Some(Tag::Answered), room));
+				lines.extend(lines_of(&plain(answer.said.text()), None, room));
+				lines.push(Vec::new());
+			}
+			if let Some(at) = edited_at {
+				let day = day_label(at);
+				lines.extend(muted(&format!("Reworded, {day}")));
+			}
+			if let Some(bead) = promoted_to {
+				let bead = plain_line(bead);
+				lines.extend(muted(&format!("Promoted to {bead}")));
+			}
+		}
+		ItemKind::Ticket { status, url, .. } => {
+			if item.is_bead() && status == GONE {
+				lines.extend(muted("bd did not have it when last asked."));
+			} else if !status.is_empty() {
+				let said = ticket_status(item);
+				let said = if said.is_empty() {
+					status.clone()
+				} else {
+					said
+				};
+				lines.extend(muted(&format!("Last heard: {}", plain(&said))));
+			}
+			if let Some(url) = url {
+				lines.extend(lines_of(&plain_line(url), None, room));
+			}
+		}
+	}
+	let name = contents
+		.sessions
+		.iter()
+		.find(|session| session.id == item.ledger_session)
+		.map(|session| format!(" \"{}\"", plain_line(&session.name)));
+	lines.extend(muted(&format!(
+		"Raised by {who} in {}{}, {}",
+		item.ledger_session,
+		name.unwrap_or_default(),
+		day_label(&item.created_at)
+	)));
+	lines
+}
+
+/// Where the person is, from every project down.
+fn path(state: &State) -> String {
+	let mut path = vec!["All".to_owned()];
+	path.extend(state.project().map(|root| plain_line(project_name(root))));
+	let contents = state.contents();
+	match &state.place {
+		Place::All | Place::Project(_) => {}
+		Place::Topic(_, topic) => {
+			let named = contents.and_then(|all| {
+				all.topics
+					.iter()
+					.find(|one| Some(&one.id) == topic.as_ref())
+			});
+			let name = named.map_or("Unsorted", |one| one.name.as_str());
+			path.push(plain_line(name));
+		}
+		Place::Session(_, id) => {
+			let named = contents
+				.and_then(|all| all.sessions.iter().find(|one| one.id == *id));
+			let name = named.map_or("", |one| one.name.as_str());
+			path.push(format!("{id} {}", plain_line(name)));
+		}
+	}
+	path.join(" › ")
+}
+
+/// Draws the line at the top: where the person is, and what waits there.
+fn draw_top(part: &mut Part<'_, '_>, state: &State) {
+	part.clear();
+	let room = usize::from(part.at.width);
+	let count = match (&state.held, state.contents()) {
+		(Held::Ledger(projects, _), _) if state.place == Place::All => Count {
+			decisions: projects.iter().map(|one| one.decisions as usize).sum(),
+			tickets: projects.iter().map(|one| one.tickets as usize).sum(),
+		},
+		(_, Some(contents)) => Count::of(&contents.items),
+		_ => Count::default(),
+	};
+	let count = counted(count);
+	let left = room.saturating_sub(width(&count) + 3);
+	let path = cut(&format!(" Ledger  {}", path(state)), left);
+	let gap = " ".repeat((left + 2).saturating_sub(width(&path)));
+	let line = vec![piece(path, None), piece(gap + &count, None)];
+	part.line(0, &line, &[]);
+}
+
+/// The keys to be named for what has the keyboard, the most useful first.
+fn keys(state: &State) -> Vec<&'static str> {
+	match &state.mode {
+		Mode::Writing(..) => {
+			vec!["enter send", "alt-enter new line", "esc put aside"]
+		}
+		Mode::Untracking(_) => vec!["y stop tracking it", "any other key not"],
+		Mode::Help => vec!["any key back"],
+		Mode::List => {
+			let mut keys = Vec::new();
+			if let Some(item) = state.item() {
+				let is_ticket = matches!(item.kind, ItemKind::Ticket { .. });
+				let act = match (is_ticket, item.is_outstanding()) {
+					(false, true) => &["1-9 answer", "r resolve", "d drop"][..],
+					(true, true) if !item.is_bead() => {
+						&["r done", "d untrack"][..]
+					}
+					(false, false) => &["o reopen"][..],
+					(true, false) if !item.is_bead() => {
+						&["o reopen", "d untrack"][..]
+					}
+					(true, _) => &["d untrack"][..],
+				};
+				keys.extend(act);
+			} else {
+				keys.push("enter open");
+			}
+			if state.place != Place::All {
+				keys.push("u up");
+			}
+			let done = if state.shows_done {
+				"s hide done"
+			} else {
+				"s show done"
+			};
+			keys.push(done);
+			if matches!(state.place, Place::Project(_)) {
+				keys.push("i fold");
+			}
+			keys.extend(["? help", "q quit"]);
+			keys
+		}
+	}
+}
+
+/// Draws the line of keys, as many as there is room for.
+fn draw_keys(part: &mut Part<'_, '_>, state: &State) {
+	part.clear();
+	let room = usize::from(part.at.width);
+	let mut line = String::new();
+	let keys = keys(state);
+	// The key that lists the others is there whatever is left out for it.
+	let help = "   ? help";
+	for key in &keys {
+		let gap = if line.is_empty() { " " } else { "   " };
+		let kept = match *key {
+			"q quit" | "? help" => 0,
+			_ if keys.contains(&"? help") => width(help),
+			_ => 0,
+		};
+		if width(&line) + width(gap) + width(key) + kept < room {
+			line.push_str(gap);
+			line.push_str(key);
+		}
+	}
+	part.line(0, &vec![piece(line, None)], &[]);
+}
+
+/// Every key, for the person who asks.
+const HELP: [(&str, &str); 14] = [
+	("↑ ↓  k j", "move"),
+	("page up, page down, home, end", "move further"),
+	("enter", "open what is selected, or go into its details"),
+	("u, backspace", "go up"),
+	("1 to 9", "answer the decision with that option"),
+	("r", "resolve the decision, or mark the ticket done"),
+	("d", "drop the decision, or stop tracking the ticket"),
+	("o", "open again what is done"),
+	("s", "show or hide what is done"),
+	("i", "show a project's topics only, or what is in them too"),
+	(
+		"esc",
+		"leave the details, or a field: what is typed is kept",
+	),
+	("alt-enter, ctrl-j", "in a field, a new line"),
+	("mouse", "click to select, again to open; the wheel scrolls"),
+	("q, ctrl-c", "quit"),
+];
+
+/// Draws the list of keys in place of everything else.
+fn draw_help(part: &mut Part<'_, '_>) {
+	part.clear();
+	let room = usize::from(part.at.width);
+	let beside = room >= 80;
+	let mut y = 1;
+	for (key, does) in HELP {
+		let lead = if beside {
+			format!(" {key:<31}")
+		} else {
+			format!(" {key}  ")
+		};
+		let indent = width(&lead);
+		let mut lead = piece(lead, Some(Tag::Heading));
+		for text in wrap(does, room.saturating_sub(indent + 1)) {
+			part.line(y, &vec![lead, piece(text, None)], &[]);
+			lead = piece(" ".repeat(indent), None);
+			y += 1;
+		}
+	}
+}
+
+/// What to say where the list has no rows.
+fn empty_words(state: &State) -> (String, Option<Tag>) {
+	match &state.held {
+		Held::Nothing => (
+			"There is no ledger yet. It is made when an agent first records \
+			 a decision or a ticket."
+				.to_owned(),
+			None,
+		),
+		Held::Unusable(why) => (plain(why), Some(Tag::Error)),
+		Held::Ledger(..) => ("Nothing is waiting here.".to_owned(), None),
+	}
+}
+
+/// Draws the list, with the details of the open row beneath it when they have
+/// no place of their own, and notes in `places` what is where.
+fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
+	part.clear();
+	let (room, height) =
+		(usize::from(part.at.width), usize::from(part.at.height));
+	places.list = part.at;
+	places.rows = vec![None; height];
+	places.seen.page = height;
+	if state.rows.is_empty() {
+		let (words, mark) = empty_words(state);
+		let mut lines = lines_of(&words, mark, room.saturating_sub(3));
+		if state.hidden > 0 {
+			let more = format!("{} done; s shows them.", state.hidden);
+			lines.push(vec![piece(more, Some(Tag::Muted))]);
+		}
+		for (y, mut line) in lines.into_iter().enumerate() {
+			line.insert(0, piece("  ", None));
+			part.line(y + 1, &line, &[]);
+		}
+		return;
+	}
+	let names: Vec<&str> = state
+		.rows
+		.iter()
+		.filter_map(|row| match row {
+			Row::Project(one) => Some(project_name(&one.root)),
+			_ => None,
+		})
+		.collect();
+	// Each line with its row, and whether it is one of its details'.
+	let mut lines: Vec<(Pieces, Option<usize>, bool)> = Vec::new();
+	let mut chosen = 0..0;
+	for (at, row) in state.rows.iter().enumerate() {
+		if at > 0 && matches!(row, Row::Topic { .. }) {
+			lines.push((Vec::new(), None, false));
+		}
+		let start = lines.len();
+		let is_shared = matches!(row, Row::Project(one)
+			if names.iter().filter(|name| **name == project_name(&one.root)).count() > 1);
+		let own = row_lines(row, is_shared, room);
+		lines.extend(own.into_iter().map(|line| (line, Some(at), false)));
+		if at == state.selected {
+			if let (Row::Item(item), Some(contents), true) =
+				(row, state.contents(), state.is_open && !places.seen.is_side)
+			{
+				let room = room.saturating_sub(7);
+				let detail = detail_lines(item, contents, room);
+				// The row gives its name already, and its title when that has
+				// no lines of its own.
+				let title = plain(&item.title);
+				let known = if title.contains('\n') {
+					2
+				} else {
+					3 + lines_of(&title, None, room).len()
+				};
+				lines.extend(detail.into_iter().skip(known).map(|mut line| {
+					line.insert(0, piece("   │  ", Some(Tag::Border)));
+					(line, Some(at), true)
+				}));
+			}
+			chosen = start..lines.len();
+		}
+	}
+	if state.hidden > 0 {
+		let more = format!("  {} done; s shows them.", state.hidden);
+		lines.push((Vec::new(), None, false));
+		lines.push((vec![piece(more, Some(Tag::Muted))], None, false));
+	}
+	let mut top = state.top().min(lines.len().saturating_sub(height));
+	if chosen.len() > height {
+		places.seen.further = chosen.len() - height;
+		top = chosen.start + state.scroll.min(places.seen.further);
+	} else {
+		top = top.min(chosen.start).max(chosen.end.saturating_sub(height));
+		// The headings above the first rows are shown with them.
+		if chosen.end <= height {
+			top = 0;
+		}
+	}
+	places.seen.top = top;
+	let shown = lines.iter().skip(top).take(height).enumerate();
+	for (y, (line, row, is_detail)) in shown {
+		let is_selected = *row == Some(state.selected) && !is_detail;
+		let marks: &[Tag] = if is_selected { &[Tag::Selected] } else { &[] };
+		if *is_detail {
+			part.area = Tag::Detail;
+		}
+		part.line(y, line, marks);
+		part.area = Tag::List;
+		places.rows[y] = *row;
+	}
+}
+
+/// Draws the details beside the list.
+fn draw_detail(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
+	part.clear();
+	places.detail = Some(part.at);
+	let (Some(item), Some(contents)) = (state.item(), state.contents()) else {
+		return;
+	};
+	let room = usize::from(part.at.width).saturating_sub(3);
+	let height = usize::from(part.at.height).saturating_sub(1);
+	let lines = detail_lines(item, contents, room);
+	places.seen.further = lines.len().saturating_sub(height);
+	let scroll = state.scroll.min(places.seen.further);
+	for (y, mut line) in lines.into_iter().skip(scroll).take(height).enumerate()
+	{
+		line.insert(0, piece("  ", None));
+		part.line(y + 1, &line, &[]);
+	}
+}
+
+/// What a field shows: what it is for, its lines, and where in
+/// them the next character goes, as line and column.
+struct Typed {
+	/// What it is for.
+	head: String,
+	/// What is typed.
+	lines: Vec<String>,
+	/// Where the place is; `None` for a question, which is not typed in.
+	at: Option<(usize, usize)>,
+}
+
+/// What to show of the field or the question that has the keyboard.
+fn field_box(mode: &Mode, room: usize) -> Option<Typed> {
+	match mode {
+		Mode::List | Mode::Help => None,
+		Mode::Untracking(item) => {
+			let name = plain_line(&item.name());
+			let words = format!("Stop tracking {name}? The tracker keeps it.");
+			Some(Typed {
+				head: String::new(),
+				lines: wrap(&words, room),
+				at: None,
+			})
+		}
+		Mode::Writing(item, writing, field) => {
+			let head = match writing {
+				Writing::Reply => format!("Reply to {}", item.id),
+				Writing::Resolution => {
+					format!("How is {} resolved? May be empty", item.id)
+				}
+				Writing::Reason => {
+					format!("Why is {} dropped? May be empty", item.id)
+				}
+			};
+			let (before, after) = field.parts();
+			// The lines are those of the whole text, so that they do not move
+			// with the place, which is found by counting through them.
+			let mut lines = Vec::new();
+			let (mut at, mut left) = ((0, 0), Some(before.len()));
+			for given in format!("{before}{after}").split('\n') {
+				let shown = flow(given, room);
+				let last = shown.len() - 1;
+				for (n, line) in shown.into_iter().enumerate() {
+					// At the end of a broken line the place is on the next.
+					let is_here = |left| left < line.len() || n == last;
+					if let Some(past) = left.filter(|left| *left <= line.len())
+						&& is_here(past)
+					{
+						at = (lines.len(), width(&line[..past]).min(room));
+						left = None;
+					}
+					left = left.map(|left| left - line.len());
+					lines.push(line);
+				}
+				// The break itself is a character too.
+				left = left.map(|left| left - 1);
+			}
+			Some(Typed {
+				head,
+				lines,
+				at: Some(at),
+			})
+		}
+	}
+}
+
+/// Draws the field or question at the bottom of `at`, and returns what is left
+/// of it above.
+fn draw_field(
+	frame: &mut Frame<'_>,
+	looks: &Looks,
+	state: &State,
+	at: Rect,
+) -> Rect {
+	let room = usize::from(at.width).saturating_sub(2).max(1);
+	let Some(shown) = field_box(&state.mode, room) else {
+		return at;
+	};
+	let is_typed = shown.at.is_some();
+	let last = shown.at.map_or(0, |(line, _)| line + 1);
+	let lines = shown.lines.len().max(last);
+	let head = usize::from(is_typed);
+	let most = (usize::from(at.height) * 2 / 3).max(head + 1);
+	let height = (lines + head).min(most);
+	let height = u16::try_from(height).unwrap_or(at.height).min(at.height);
+	let (above, below) = (
+		Rect {
+			height: at.height - height,
+			..at
+		},
+		Rect {
+			y: at.y + at.height - height,
+			height,
+			..at
+		},
+	);
+	let mut part = Part {
+		frame,
+		looks,
+		area: Tag::Field,
+		at: below,
+	};
+	part.clear();
+	if is_typed {
+		let head = cut(&format!(" {}", shown.head), room + 1);
+		part.line(0, &vec![piece(head, Some(Tag::Heading))], &[]);
+	}
+	let fits = usize::from(height).saturating_sub(head);
+	let line = shown.at.map_or(0, |(line, _)| line);
+	let top = (line + 1).saturating_sub(fits);
+	for (y, text) in shown.lines.iter().skip(top).take(fits).enumerate() {
+		let line = vec![piece(" ", None), piece(text.as_str(), None)];
+		part.line(y + head, &line, &[]);
+	}
+	if let Some((line, column)) = shown.at
+		&& let Some(row) = part.row(line - top + head)
+	{
+		let x = u16::try_from(column + 1).unwrap_or(0).min(row.width - 1);
+		frame.set_cursor_position(Position::new(row.x + x, row.y));
+	}
+	above
+}
+
+/// What there is to tell the person: what their last key came to, or else what
+/// is wrong with their settings.
+fn notices(
+	state: &State,
+	mistakes: &[Mistake],
+	room: usize,
+) -> Vec<(String, Option<Tag>)> {
+	if let Some((words, is_error)) = &state.notice {
+		let mark = is_error.then_some(Tag::Error);
+		let lines = wrap(&plain(words), room);
+		return lines.into_iter().take(3).map(|line| (line, mark)).collect();
+	}
+	let Some(first) = mistakes.first() else {
+		return Vec::new();
+	};
+	let more = match mistakes.len() - 1 {
+		0 => String::new(),
+		more => format!(" (and {more} more)"),
+	};
+	let lines = wrap(&format!("{first}{more}"), room);
+	let marked = |line| (line, Some(Tag::Error));
+	lines.into_iter().take(3).map(marked).collect()
+}
+
+/// Draws the whole view, and says what is where.
+pub(crate) fn draw(
+	frame: &mut Frame<'_>,
+	state: &State,
+	looks: &Looks,
+	mistakes: &[Mistake],
+) -> Places {
+	let all = frame.area();
+	let mut places = Places::default();
+	if all.width < SMALLEST.0 || all.height < SMALLEST.1 {
+		let words = "Too small to show the ledger";
+		frame.render_widget(Line::raw(words), all);
+		return places;
+	}
+	let row = |y: u16, height: u16| Rect { y, height, ..all };
+	let mut part =
+		|area: Tag, at: Rect, draw: &mut dyn FnMut(&mut Part<'_, '_>)| {
+			draw(&mut Part {
+				frame,
+				looks,
+				area,
+				at,
+			});
+		};
+	part(Tag::Top, row(all.y, 1), &mut |part| draw_top(part, state));
+	let bottom = all.y + all.height - 1;
+	part(Tag::Keys, row(bottom, 1), &mut |part| {
+		draw_keys(part, state)
+	});
+	let room = usize::from(all.width) - 2;
+	let told = notices(state, mistakes, room);
+	let told_height = u16::try_from(told.len()).unwrap_or(0);
+	let body = row(all.y + 1, all.height - 2 - told_height);
+	let told_at = row(body.y + body.height, told_height);
+	part(Tag::List, told_at, &mut |part| {
+		part.clear();
+		for (y, (text, mark)) in told.iter().enumerate() {
+			let line = vec![piece(" ", None), piece(text.as_str(), *mark)];
+			part.line(y, &line, &[]);
+		}
+	});
+	if state.mode == Mode::Help {
+		part(Tag::List, body, &mut draw_help);
+		return places;
+	}
+	places.seen.is_side = match looks.layout {
+		Layout::Auto => all.width >= SIDE_FROM,
+		Layout::Side => true,
+		Layout::Stacked => false,
+	};
+	if !places.seen.is_side {
+		let body = draw_field(frame, looks, state, body);
+		let mut part = Part {
+			frame,
+			looks,
+			area: Tag::List,
+			at: body,
+		};
+		draw_list(&mut part, state, &mut places);
+		return places;
+	}
+	let list = Rect {
+		width: all.width * 3 / 5,
+		..body
+	};
+	let line = Rect {
+		x: list.x + list.width,
+		width: 1,
+		..body
+	};
+	let beside = Rect {
+		x: line.x + 1,
+		width: all.width - list.width - 1,
+		..body
+	};
+	part(Tag::List, list, &mut |part| {
+		draw_list(part, state, &mut places)
+	});
+	part(Tag::List, line, &mut |part| {
+		part.clear();
+		for y in 0..usize::from(part.at.height) {
+			part.line(y, &vec![piece("│", Some(Tag::Border))], &[]);
+		}
+	});
+	let beside = draw_field(frame, looks, state, beside);
+	let mut part = Part {
+		frame,
+		looks,
+		area: Tag::Detail,
+		at: beside,
+	};
+	draw_detail(&mut part, state, &mut places);
+	places
+}
+
+#[cfg(test)]
+mod tests {
+	use ratatui::{
+		Terminal,
+		backend::TestBackend,
+		buffer::Buffer,
+		crossterm::event::{KeyCode, KeyEvent},
+		style::Color,
+	};
+
+	use super::*;
+	use crate::item::{
+		Answer, BEADS, Outcome, ProjectSummary, Raiser, Said, Session,
+		Settlement, Topic,
+	};
+
+	/// The project of the tests.
+	const ROOT: &str = "/work/harbor-app";
+
+	/// A decision with these options.
+	fn decision(
+		id: &str,
+		session: &str,
+		title: &str,
+		options: &[&str],
+	) -> Item {
+		Item {
+			id: id.to_owned(),
+			ledger_session: session.to_owned(),
+			title: title.to_owned(),
+			raiser: Raiser::claude("chat"),
+			created_at: "2026-12-22T12:00:00.000Z".to_owned(),
+			settled_at: None,
+			kind: ItemKind::Decision {
+				options: options.iter().copied().map(str::to_owned).collect(),
+				settlement: None,
+				answer: None,
+				edited_at: None,
+				promoted_to: None,
+			},
+		}
+	}
+
+	/// A ticket with this status.
+	fn ticket(tracker: &str, id: &str, session: &str, status: &str) -> Item {
+		Item {
+			title: "Refund rounding".to_owned(),
+			kind: ItemKind::Ticket {
+				tracker: tracker.to_owned(),
+				status: status.to_owned(),
+				url: Some("https://example.test/SHOP-118".to_owned()),
+				reported_at: "2026-12-21T12:00:00.000Z".to_owned(),
+			},
+			..decision(id, session, "", &[])
+		}
+	}
+
+	/// The same decision, answered or settled.
+	fn with(mut item: Item, said: Option<&str>, settled: Option<&str>) -> Item {
+		if let ItemKind::Decision {
+			answer, settlement, ..
+		} = &mut item.kind
+		{
+			*answer = said.map(|text| Answer {
+				said: Said::Reply(text.to_owned()),
+				at: "2026-12-22T12:00:00.000Z".to_owned(),
+			});
+			*settlement = settled.map(|words| Settlement {
+				outcome: Outcome::Resolved,
+				words: Some(words.to_owned()),
+			});
+		}
+		item.settled_at =
+			settled.map(|_| "2026-12-22T13:00:00.000Z".to_owned());
+		item
+	}
+
+	/// What the mockups show.
+	fn contents() -> Contents {
+		let providers = ["Stripe", "Adyen", "Both, behind one interface"];
+		let topic = |id: &str, name: &str| Topic {
+			id: id.to_owned(),
+			name: name.to_owned(),
+			is_archived: false,
+		};
+		let session = |id: &str, name: &str, topic: Option<&str>| Session {
+			id: id.to_owned(),
+			name: name.to_owned(),
+			topic: topic.map(str::to_owned),
+		};
+		let keep = decision("D-M3FA", "S-4KT2", "Keep guest checkout?", &[]);
+		let engine = decision("D-1ZN4", "S-WW61", "Which search engine?", &[]);
+		Contents {
+			items: vec![
+				decision(
+					"D-7QX1",
+					"S-4KT2",
+					"Which payment provider should we integrate first?",
+					&providers,
+				),
+				with(keep, Some("Yes"), None),
+				ticket("jira", "SHOP-118", "S-4KT2", "In Review"),
+				ticket(BEADS, "hb-3fa", "S-WW61", "in_progress"),
+				with(engine, None, Some("Meilisearch")),
+				decision("D-K85J", "S-0RPC", "Which date library?", &[]),
+			],
+			topics: vec![topic("T-1", "checkout"), topic("T-2", "search")],
+			sessions: vec![
+				session("S-4KT2", "Dec 22", Some("T-1")),
+				session("S-WW61", "Dec 20", Some("T-2")),
+				session("S-0RPC", "Dec 22", None),
+			],
+		}
+	}
+
+	/// The view open at the project, holding these.
+	fn view(contents: Contents) -> State {
+		let mut state = State::new(Some(ROOT.to_owned()));
+		let project = ProjectSummary {
+			root: ROOT.to_owned(),
+			decisions: 3,
+			tickets: 2,
+		};
+		state.take(Held::Ledger(vec![project], contents));
+		state
+	}
+
+	/// Draws the state on a screen of this size, as often as it takes for what
+	/// is seen to be taken into account.
+	fn show(
+		state: &mut State,
+		looks: &Looks,
+		(width, height): (u16, u16),
+	) -> (Buffer, Places) {
+		let mut terminal = Terminal::new(TestBackend::new(width, height))
+			.expect("the test's screen can be drawn on");
+		let mut places = Places::default();
+		for _ in 0..2 {
+			terminal
+				.draw(|frame| places = draw(frame, state, looks, &[]))
+				.expect("it draws");
+			state.saw(places.seen);
+		}
+		(terminal.backend().buffer().clone(), places)
+	}
+
+	/// The text on a screen, line by line.
+	fn text(screen: &Buffer) -> Vec<String> {
+		let area = screen.area;
+		(0..area.height)
+			.map(|y| {
+				let mut line = String::new();
+				let mut x = 0;
+				while x < area.width {
+					let symbol = screen[(x, y)].symbol();
+					line.push_str(symbol);
+					x += u16::try_from(width(symbol).max(1)).unwrap_or(1);
+				}
+				line.trim_end().to_owned()
+			})
+			.collect()
+	}
+
+	/// Presses a key.
+	fn press(state: &mut State, code: KeyCode) {
+		state.key(KeyEvent::from(code));
+	}
+
+	/// Looks in which every tag has a color of its own, found by its name.
+	fn told_apart() -> (Looks, impl Fn(&str) -> Color) {
+		let names = [
+			"top", "list", "detail", "field", "keys", "border", "heading",
+			"muted", "decision", "ticket", "done", "answered", "error",
+			"selected",
+		];
+		let lines: Vec<String> = names
+			.iter()
+			.enumerate()
+			.map(|(n, name)| format!("{name} = \"#0000{n:02x}\""))
+			.collect();
+		let source = format!("[colors]\n{}", lines.join("\n"));
+		let (looks, mistakes) = Looks::read(&source, true);
+		assert_eq!(mistakes, []);
+		let color = move |name: &str| {
+			let n = names.iter().position(|one| *one == name);
+			let n = n.unwrap_or_else(|| panic!("no tag {name}"));
+			Color::Rgb(0, 0, u8::try_from(n).expect("there are few"))
+		};
+		(looks, color)
+	}
+
+	/// The color of the first character of `words` on a screen.
+	fn color_of(screen: &Buffer, words: &str) -> Color {
+		let (y, line) = text(screen)
+			.into_iter()
+			.enumerate()
+			.find(|(_, line)| line.contains(words))
+			.unwrap_or_else(|| panic!("{words} is not on the screen"));
+		let before = line.split(words).next().unwrap_or_default();
+		let at = (width(before), y);
+		let at = [at.0, at.1].map(|n| u16::try_from(n).expect("it is near"));
+		screen[(at[0], at[1])].fg
+	}
+
+	/// The look the person chose from the mockups.
+	#[test]
+	fn the_details_are_beside_the_list_where_there_is_room() {
+		let mut state = view(contents());
+		let (screen, places) = show(&mut state, &Looks::default(), (112, 14));
+		let day = day_label("2026-12-21T12:00:00.000Z");
+		let expected = [
+			" Ledger  All › harbor-app                                                                              3 ?  2 ●",
+			" checkout                                                 2 ?  1 ● │",
+			"  S-4KT2  Dec 22                                                   │  D-7QX1  open",
+			"   ? D-7QX1  Which payment provider should we integrate first?     │",
+			"   ? D-M3FA  Keep guest checkout?                    answered: Yes │  Which payment provider should we",
+			&format!(
+				"   ● jira SHOP-118  Refund rounding              In Review, {day} │  integrate first?"
+			),
+			"                                                                   │",
+			" search                                                   0 ?  1 ● │   1  Stripe",
+			"  S-WW61  Dec 20                                                   │   2  Adyen",
+			&format!(
+				"   ● hb-3fa  Refund rounding                   in_progress, {day} │   3  Both, behind one interface"
+			),
+			"                                                                   │   4  Something else…",
+			" Unsorted                                                 1 ?  0 ● │",
+			"  S-0RPC  Dec 22                                                   │  Raised by Claude in S-4KT2 \"Dec 22\", Dec",
+			" 1-9 answer   r resolve   d drop   u up   s show done   i fold   ? help   q quit",
+		];
+		assert_eq!(text(&screen), expected);
+		assert!(places.seen.is_side);
+		// The mouse goes by what is on each line.
+		let rows = [Some(0), Some(1), Some(2), Some(3), Some(4), None, Some(5)];
+		assert_eq!(places.rows[..7], rows);
+	}
+
+	/// In an editor's side panel there is no room beside the list.
+	#[test]
+	fn the_details_open_beneath_the_row_in_a_narrow_terminal() {
+		let mut state = view(contents());
+		let (screen, places) = show(&mut state, &Looks::default(), (40, 20));
+		assert!(!places.seen.is_side);
+		assert!(!text(&screen).concat().contains("Stripe"));
+		press(&mut state, KeyCode::Enter);
+		let (screen, _) = show(&mut state, &Looks::default(), (40, 20));
+		assert_eq!(
+			text(&screen)[..13],
+			[
+				" Ledger  All › harbor-app      3 ?  2 ●",
+				" checkout                      2 ?  1 ●",
+				"  S-4KT2  Dec 22",
+				"   ? D-7QX1  Which payment provider",
+				"             should we integrate first?",
+				"   │   1  Stripe",
+				"   │   2  Adyen",
+				"   │   3  Both, behind one interface",
+				"   │   4  Something else…",
+				"   │",
+				"   │  Raised by Claude in S-4KT2 \"Dec",
+				"   │  22\", Dec 22",
+				"   ? D-M3FA  Keep guest checkout?",
+			]
+		);
+		assert!(text(&screen)[19].ends_with("? help"));
+	}
+
+	/// The person chooses the layout whatever the width.
+	#[test]
+	fn the_layout_can_be_set() {
+		let is_side = |layout: &str, width| {
+			let source = format!("layout = \"{layout}\"");
+			let (looks, _) = Looks::read(&source, true);
+			show(&mut view(contents()), &looks, (width, 20))
+				.1
+				.seen
+				.is_side
+		};
+		assert!(is_side("side", 40) && !is_side("stacked", 200));
+		assert!(is_side("auto", 100) && !is_side("auto", 99));
+	}
+
+	/// The person sets a color by a tag's name, and it must be on what the
+	/// table in the design says.
+	#[test]
+	fn every_part_is_drawn_by_its_tag() {
+		let (looks, color) = told_apart();
+		let mut state = view(contents());
+		press(&mut state, KeyCode::Char('s'));
+		press(&mut state, KeyCode::Down);
+		let (screen, _) = show(&mut state, &looks, (112, 24));
+		for (words, tag) in [
+			("Ledger  All", "top"),
+			("checkout", "heading"),
+			("2 ?  1 ●", "muted"),
+			("S-4KT2  Dec", "muted"),
+			("? D-7QX1", "decision"),
+			("Which payment", "list"),
+			("? D-M3FA", "selected"),
+			("answered: Yes", "selected"),
+			("● jira", "ticket"),
+			("In Review", "muted"),
+			("✓ D-1ZN4", "done"),
+			("Meilisearch", "done"),
+			("│", "border"),
+			("You answered", "answered"),
+			("Something else", "detail"),
+			("1  Something", "heading"),
+			("Raised by", "muted"),
+			("1-9 answer", "keys"),
+		] {
+			assert_eq!(color_of(&screen, words), color(tag), "{words}");
+		}
+		press(&mut state, KeyCode::Char('r'));
+		state.paste("Yes, keep it");
+		state.notice = Some(("It went wrong.".to_owned(), true));
+		let (screen, _) = show(&mut state, &looks, (112, 24));
+		for (words, tag) in [
+			("How is", "heading"),
+			("Yes, keep it", "field"),
+			("It went", "error"),
+		] {
+			assert_eq!(color_of(&screen, words), color(tag), "{words}");
+		}
+		// The selected row is marked to its end, not only under its words.
+		let (screen, places) = show(&mut state, &Looks::default(), (112, 24));
+		let y = places.rows.iter().position(|row| *row == Some(3));
+		let y = u16::try_from(y.expect("it is shown")).expect("near") + 1;
+		assert!((0..67).all(|x| screen[(x, y)].bg == Color::Cyan));
+		assert!(screen[(68, y)].bg != Color::Cyan);
+	}
+
+	/// Titles and replies are anyone's text, and a terminal acts on some.
+	#[test]
+	fn nothing_in_the_ledger_reaches_the_terminal_but_as_plain_text() {
+		let hostile = "\x1b]0;x\x07\x1b[2J支払い\u{202e}\r\n\t👨‍👩‍👧 \u{9b}31m end";
+		let mut all = contents();
+		all.items[0] =
+			decision("D-\x1b[1m1", "S-4KT2", hostile, &[hostile; 12]);
+		all.items[1] = with(all.items[1].clone(), Some(hostile), None);
+		all.items[4] = with(all.items[4].clone(), None, Some(hostile));
+		all.items[2] = ticket(hostile, hostile, "S-4KT2", hostile);
+		all.topics[0].name = hostile.to_owned();
+		all.sessions[0].name = hostile.to_owned();
+		let mut state = view(all);
+		press(&mut state, KeyCode::Char('s'));
+		for size in [(112, 40), (60, 90), (21, 60)] {
+			for row in 0..state.rows.len() {
+				(state.selected, state.is_open) = (row, true);
+				let (screen, _) = show(&mut state, &Looks::default(), size);
+				let shown = text(&screen).concat();
+				let is_acted_on = |c: char| c.is_control() || c == '\u{202e}';
+				assert!(!shown.contains(is_acted_on), "{shown:?}");
+			}
+		}
+	}
+
+	/// The person may make the terminal any size, with anything open.
+	#[test]
+	fn it_draws_at_any_size() {
+		let mut states: Vec<State> = Vec::new();
+		for keys in ["", "?", "4", "r", "s"] {
+			let mut state = view(contents());
+			for key in keys.chars() {
+				show(&mut state, &Looks::default(), (112, 24));
+				press(&mut state, KeyCode::Char(key));
+			}
+			state.paste("a reply of some length\n\nand lines");
+			states.push(state);
+		}
+		let mut asking = view(contents());
+		asking.selected = 4;
+		press(&mut asking, KeyCode::Char('d'));
+		states.push(asking);
+		states.push(State::new(None));
+		let layouts = ["auto", "side", "stacked"];
+		let looks = layouts.map(|layout| {
+			Looks::read(&format!("layout = \"{layout}\""), true).0
+		});
+		for state in &mut states {
+			for (n, size) in (1..130)
+				.step_by(3)
+				.flat_map(|wide| [1, 5, 6, 7, 9, 25].map(|high| (wide, high)))
+				.enumerate()
+			{
+				state.is_open = n % 2 == 0;
+				show(state, &looks[n % 3], size);
+			}
+		}
+	}
+
+	/// What is selected must be on the screen, wherever it is in the list.
+	#[test]
+	fn the_selected_row_is_always_in_view() {
+		let mut all = contents();
+		for n in 0..60 {
+			let id = format!("D-{n:04}");
+			all.items
+				.push(decision(&id, "S-WW61", "One more?", &["Yes"]));
+		}
+		for (size, is_open) in [((112, 12), false), ((50, 12), true)] {
+			let mut state = view(all.clone());
+			let last = state.rows.len() - 1;
+			for row in (0..=last).chain((0..=last).rev()) {
+				(state.selected, state.is_open) = (row, is_open);
+				let (_, places) = show(&mut state, &Looks::default(), size);
+				assert!(places.rows.contains(&Some(row)), "{row}");
+			}
+		}
+	}
+
+	/// A long reply or a list of options may be taller than the terminal.
+	#[test]
+	fn long_details_can_be_read_to_their_end() {
+		let mut all = contents();
+		let many: Vec<String> = (0..40).map(|n| format!("Way {n}")).collect();
+		let many: Vec<&str> = many.iter().map(String::as_str).collect();
+		all.items[0] = decision("D-7QX1", "S-4KT2", "Which way?", &many);
+		for size in [(112, 14), (50, 14)] {
+			let mut state = view(all.clone());
+			press(&mut state, KeyCode::Enter);
+			let (screen, places) = show(&mut state, &Looks::default(), size);
+			assert!(!text(&screen).concat().contains("Raised by"));
+			for _ in 0..places.seen.further {
+				press(&mut state, KeyCode::Down);
+			}
+			let (screen, _) = show(&mut state, &Looks::default(), size);
+			assert!(text(&screen).concat().contains("Raised by"));
+			assert_eq!(state.selected, 2);
+			press(&mut state, KeyCode::Down);
+			assert_eq!(state.selected, 3);
+		}
+	}
+
+	/// The cursor is where the next character goes, on lines broken to fit.
+	#[test]
+	fn the_cursor_is_at_the_place_in_the_field() {
+		let mut state = view(contents());
+		press(&mut state, KeyCode::Char('r'));
+		state.paste("one two three four five six\nab");
+		let mut place = |keys: &[KeyCode]| {
+			for key in keys {
+				press(&mut state, *key);
+			}
+			let backend = TestBackend::new(24, 16);
+			let mut terminal = Terminal::new(backend).expect("a screen");
+			let drawn = terminal
+				.draw(|frame| {
+					draw(frame, &state, &Looks::default(), &[]);
+				})
+				.map(|_| ());
+			drawn.expect("it draws");
+			let at = terminal.backend().cursor_position();
+			let line =
+				text(terminal.backend().buffer())[usize::from(at.y)].clone();
+			(line, at.x)
+		};
+		assert_eq!(place(&[]), (" ab".to_owned(), 3));
+		assert_eq!(
+			place(&[KeyCode::Up]),
+			(" one two three four".to_owned(), 3)
+		);
+		assert_eq!(place(&[KeyCode::End]), (" five six".to_owned(), 9));
+		assert_eq!(place(&[KeyCode::Left; 8]), (" five six".to_owned(), 1));
+		let back = (" one two three four".to_owned(), 19);
+		assert_eq!(place(&[KeyCode::Left]), back);
+	}
+
+	/// The person must learn why there is nothing, and what would help.
+	#[test]
+	fn with_nothing_to_show_it_says_why() {
+		let words = |state: &mut State| {
+			let (screen, _) = show(state, &Looks::default(), (80, 10));
+			text(&screen).concat()
+		};
+		let mut state = State::new(None);
+		assert!(words(&mut state).contains("There is no ledger yet."));
+		state.take(Held::Unusable("The ledger has schema 3.".to_owned()));
+		assert!(words(&mut state).contains("has schema 3."));
+		let idle = ProjectSummary {
+			root: ROOT.to_owned(),
+			decisions: 0,
+			tickets: 0,
+		};
+		state.take(Held::Ledger(vec![idle], Contents::default()));
+		let said = words(&mut state);
+		assert!(said.contains("Nothing is waiting here."), "{said}");
+		assert!(said.contains("1 done; s shows them."), "{said}");
+	}
+
+	/// Two projects may have one name, and a person must tell them apart.
+	#[test]
+	fn projects_of_one_name_are_shown_by_their_folders() {
+		let project = |root: &str| ProjectSummary {
+			root: root.to_owned(),
+			decisions: 1,
+			tickets: 0,
+		};
+		let all = ["/a/app", "/b/app", "/b/other"].map(project).to_vec();
+		let mut state = State::new(None);
+		state.take(Held::Ledger(all, Contents::default()));
+		let (screen, _) = show(&mut state, &Looks::default(), (60, 10));
+		let lines = text(&screen);
+		assert!(
+			lines[1].starts_with(" /a/app") && lines[2].starts_with(" /b/app")
+		);
+		assert!(lines[3].starts_with(" other"));
+	}
+
+	/// A person changing colors sees at once what was not understood.
+	#[test]
+	fn mistakes_in_the_settings_are_told() {
+		let source = "[colors]\nbordr = \"red\"\nfoo = 1";
+		let (looks, mistakes) = Looks::read(source, true);
+		let state = view(contents());
+		let mut terminal =
+			Terminal::new(TestBackend::new(80, 12)).expect("a screen");
+		let drawn = terminal
+			.draw(|frame| {
+				draw(frame, &state, &looks, &mistakes);
+			})
+			.map(|_| ());
+		drawn.expect("it draws");
+		let line = &text(terminal.backend().buffer())[10];
+		assert_eq!(
+			line,
+			" view.toml, line 2: there is no tag \"bordr\" (and 1 more)"
+		);
+	}
+}

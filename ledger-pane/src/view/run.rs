@@ -1,0 +1,425 @@
+//! Running the view in a terminal: reading the ledger when it changes, doing
+//! what the keys ask, and leaving the terminal as it was.
+
+use std::{
+	env, fs,
+	io::{self, IsTerminal, stdout},
+	panic,
+	path::{Path, PathBuf},
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
+	time::{Duration, Instant, SystemTime},
+};
+
+use ratatui::{
+	DefaultTerminal,
+	crossterm::{
+		event::{
+			self, DisableBracketedPaste, DisableMouseCapture,
+			EnableBracketedPaste, EnableMouseCapture, Event, KeyEventKind,
+			MouseButton, MouseEvent, MouseEventKind,
+		},
+		execute,
+	},
+	layout::Position,
+};
+
+use super::{
+	draw::{Places, draw},
+	looks::{Looks, Mistake},
+	state::{Act, Done, Held, State},
+};
+use crate::{
+	item::{Contents, Item, Settlement, name},
+	project::project_of,
+	store::{AnswerOutcome, Ledger, LedgerError, SettleOutcome},
+};
+
+/// How long the view goes between two looks at the files.
+const LOOK: Duration = Duration::from_secs(1);
+
+/// The longest it waits for a key, so that being told to end is noticed.
+const WAIT: Duration = Duration::from_millis(250);
+
+/// What to say when the ledger the view showed is there no longer.
+const NO_LEDGER: &str = "The ledger is not there any more.";
+
+/// What a file is like, which every write changes: its size and when it was
+/// modified. `None` for one that is not there.
+type Stamp = Option<(u64, Option<SystemTime>)>;
+
+/// What a file is like now.
+fn stamp(path: &Path) -> Stamp {
+	let found = fs::metadata(path).ok()?;
+	Some((found.len(), found.modified().ok()))
+}
+
+/// What the ledger's files are like now: the database, and beside it what was
+/// written and not yet moved into it.
+fn stamps(database: &Path) -> [Stamp; 2] {
+	let mut ahead = database.as_os_str().to_owned();
+	ahead.push("-wal");
+	// A reader may make an empty one, which is no change.
+	let ahead = stamp(Path::new(&ahead)).filter(|(size, _)| *size > 0);
+	[stamp(database), ahead]
+}
+
+/// Reads what the view shows: every project, and all of the one it is in.
+fn read(
+	database: &Path,
+	project: Option<&str>,
+) -> std::result::Result<Held, LedgerError> {
+	let Some(mut ledger) = Ledger::open_existing(database)? else {
+		return Ok(Held::Nothing);
+	};
+	let projects = ledger.projects()?;
+	let contents = match project {
+		Some(root) => ledger.contents(root)?,
+		None => Contents::default(),
+	};
+	Ok(Held::Ledger(projects, contents))
+}
+
+/// The settings as written; empty where there are none.
+fn settings(path: &Path) -> io::Result<String> {
+	match fs::read_to_string(path) {
+		Err(error) if error.kind() == io::ErrorKind::NotFound => {
+			Ok(String::new())
+		}
+		read => read,
+	}
+}
+
+/// Whether the person wants color: `NO_COLOR` set to anything says no.
+fn has_color() -> bool {
+	env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
+}
+
+/// Who gets an answer, and when.
+fn saved(item: &Item) -> String {
+	if item.raiser.is_claude() {
+		"Saved. The Claude chat that asked gets it now, or when you next open \
+		 it."
+	} else {
+		"Saved. The agent sees it the next time it uses the ledger; send it a \
+		 message if it is waiting."
+	}
+	.to_owned()
+}
+
+/// What to say of a decision reworded since the person read it.
+fn reworded(id: &str) -> Done {
+	Done::No(format!(
+		"{id} was reworded since you read it, so nothing was saved. Look at it \
+		 again; what you typed is kept."
+	))
+}
+
+/// What settling a decision came to, in words.
+fn settled(id: &str, asked: &Settlement, outcome: SettleOutcome) -> Done {
+	match outcome {
+		SettleOutcome::Settled => {
+			Done::Yes(format!("{id} is {}.", asked.outcome.as_str()))
+		}
+		SettleOutcome::Already(standing) => Done::No(format!(
+			"{id} is already {}. Press o to reopen it.",
+			standing.outcome.as_str()
+		)),
+		SettleOutcome::Reworded => reworded(id),
+		SettleOutcome::Unfamiliar | SettleOutcome::Missing => {
+			Done::No(format!("{id} is not open any more."))
+		}
+	}
+}
+
+/// Does what the person asked to the ledger, and says what came of it.
+fn perform(database: &Path, act: &Act) -> Result<Done, LedgerError> {
+	let Some(mut ledger) = Ledger::open_existing(database)? else {
+		return Ok(Done::No(NO_LEDGER.to_owned()));
+	};
+	let gone = |name: &str| Done::No(format!("{name} has changed meanwhile."));
+	Ok(match act {
+		Act::Quit => Done::Yes(String::new()),
+		Act::Answer(root, item, said, seen) => {
+			match ledger.answer(root, &item.id, said, seen.as_deref())? {
+				AnswerOutcome::Saved => Done::Yes(saved(item)),
+				AnswerOutcome::NotOpen => {
+					Done::No(format!("{} is not open any more.", item.id))
+				}
+				AnswerOutcome::Reworded => reworded(&item.id),
+			}
+		}
+		Act::Settle(root, id, asked, seen) => {
+			let outcome =
+				ledger.settle_as_read(root, id, asked, seen.as_deref())?;
+			settled(id, asked, outcome)
+		}
+		Act::Reopen(root, id) => {
+			if ledger.reopen_decision(root, id)? {
+				Done::Yes(format!("{id} is open again."))
+			} else {
+				gone(id)
+			}
+		}
+		Act::Mark(root, (tracker, id), is_open) => {
+			let name = name(tracker, id);
+			if ledger.mark_ticket(root, tracker, id, *is_open)? {
+				let now = if *is_open { "open again" } else { "done" };
+				Done::Yes(format!("{name} is marked {now} here."))
+			} else {
+				gone(&name)
+			}
+		}
+		Act::Untrack(root, (tracker, id)) => {
+			let name = name(tracker, id);
+			if ledger.untrack(root, tracker, id)? {
+				Done::Yes(format!("{name} is not tracked any more."))
+			} else {
+				gone(&name)
+			}
+		}
+	})
+}
+
+/// The view as it runs.
+struct Running {
+	/// Where the ledger is.
+	database: PathBuf,
+	/// Where the person's settings for the view are.
+	settings: PathBuf,
+	/// What is shown.
+	state: State,
+	/// The looks in force.
+	looks: Looks,
+	/// What was not understood in the settings.
+	mistakes: Vec<Mistake>,
+	/// What the ledger's files were like just before they were last read;
+	/// `None` when they are to be read whatever they are like.
+	ledger_seen: Option<[Stamp; 2]>,
+	/// What the settings were like likewise.
+	settings_seen: Option<Stamp>,
+	/// Where the last drawing put things.
+	places: Places,
+}
+
+impl Running {
+	/// Reads the ledger again if it changed. One that cannot be read for the
+	/// moment leaves what is shown, says so, and is tried at the next look.
+	/// Returns whether anything did.
+	fn look_at_ledger(&mut self) -> bool {
+		// Before reading, so that a write meanwhile is seen as a change.
+		let now = stamps(&self.database);
+		if self.ledger_seen.as_ref() == Some(&now) {
+			return false;
+		}
+		match read(&self.database, self.state.project()) {
+			Ok(held) => {
+				self.state.take(held);
+				self.ledger_seen = Some(now);
+			}
+			Err(LedgerError::Unusable(error))
+				if self.state.contents().is_some() =>
+			{
+				let words = LedgerError::Unusable(error).to_string();
+				self.state.notice = Some((words, true));
+				self.ledger_seen = None;
+			}
+			Err(error) => {
+				self.state.take(Held::Unusable(error.to_string()));
+				self.ledger_seen = None;
+			}
+		}
+		true
+	}
+
+	/// Reads the settings again if they changed. Returns whether they did.
+	fn look_at_settings(&mut self) -> bool {
+		let now = stamp(&self.settings);
+		if self.settings_seen == Some(now) {
+			return false;
+		}
+		self.settings_seen = Some(now);
+		match settings(&self.settings) {
+			Ok(source) => {
+				(self.looks, self.mistakes) = Looks::read(&source, has_color());
+			}
+			Err(error) => {
+				let words = format!("view.toml could not be read: {error}.");
+				self.state.notice = Some((words, true));
+			}
+		}
+		true
+	}
+
+	/// Does an act, and reads what it changed. Returns whether to go on.
+	fn act(&mut self, act: &Act) -> bool {
+		if *act == Act::Quit {
+			return false;
+		}
+		let done = perform(&self.database, act)
+			.unwrap_or_else(|error| Done::No(error.to_string()));
+		self.ledger_seen = None;
+		self.look_at_ledger();
+		self.state.done(done);
+		true
+	}
+
+	/// Takes what the mouse did, on what is under it.
+	fn mouse(&mut self, event: MouseEvent) {
+		let at = Position::new(event.column, event.row);
+		let is_detail = self.places.detail.is_some_and(|one| one.contains(at));
+		match event.kind {
+			MouseEventKind::ScrollUp => self.state.wheel(false, is_detail),
+			MouseEventKind::ScrollDown => self.state.wheel(true, is_detail),
+			MouseEventKind::Down(MouseButton::Left)
+				if self.places.list.contains(at) =>
+			{
+				let line = usize::from(at.y - self.places.list.y);
+				if let Some(Some(row)) = self.places.rows.get(line) {
+					self.state.click(*row);
+				}
+			}
+			_ => {}
+		}
+	}
+
+	/// Takes one thing the terminal reports. Returns whether to go on.
+	fn take(&mut self, event: Event) -> bool {
+		let project = self.state.project().map(str::to_owned);
+		let act = match event {
+			// Windows reports a key's release as well.
+			Event::Key(key) if key.kind != KeyEventKind::Release => {
+				self.state.key(key)
+			}
+			Event::Mouse(event) => {
+				self.mouse(event);
+				None
+			}
+			Event::Paste(text) => {
+				self.state.paste(&text);
+				None
+			}
+			_ => None,
+		};
+		if act.is_some_and(|act| !self.act(&act)) {
+			return false;
+		}
+		if self.state.project() != project.as_deref() {
+			self.ledger_seen = None;
+			self.look_at_ledger();
+		}
+		true
+	}
+
+	/// Shows the view until the person quits or `is_ended` says to.
+	fn go(
+		&mut self,
+		terminal: &mut DefaultTerminal,
+		is_ended: &AtomicBool,
+	) -> io::Result<()> {
+		let mut looked = Instant::now();
+		let mut is_new = true;
+		while !is_ended.load(Ordering::Relaxed) {
+			if is_new {
+				let mut places = Places::default();
+				terminal.draw(|frame| {
+					places =
+						draw(frame, &self.state, &self.looks, &self.mistakes);
+				})?;
+				self.state.saw(places.seen);
+				self.places = places;
+				is_new = false;
+			}
+			let until = LOOK.saturating_sub(looked.elapsed()).min(WAIT);
+			if event::poll(until)? {
+				is_new = true;
+				// All there is by now, before drawing: a held key and the
+				// wheel come faster than a slow terminal draws.
+				loop {
+					if !self.take(event::read()?) {
+						return Ok(());
+					}
+					if !event::poll(Duration::ZERO)? {
+						break;
+					}
+				}
+			}
+			if looked.elapsed() >= LOOK {
+				looked = Instant::now();
+				is_new |= self.look_at_ledger();
+				is_new |= self.look_at_settings();
+			}
+		}
+		Ok(())
+	}
+}
+
+/// Turns off what Ratatui does not know was turned on. It fails only where
+/// there is no terminal left to put right.
+fn put_back() {
+	let _ = execute!(stdout(), DisableMouseCapture, DisableBracketedPaste);
+}
+
+/// The settings in force, complete, for the person to start a file from, and
+/// what in their file was not understood.
+///
+/// # Errors
+/// When there is a file and it cannot be read.
+pub fn looks_in_force(settings_at: &Path) -> io::Result<(String, Vec<String>)> {
+	let (looks, mistakes) = Looks::read(&settings(settings_at)?, has_color());
+	let mistakes = mistakes.iter().map(ToString::to_string).collect();
+	Ok((looks.to_toml(), mistakes))
+}
+
+/// Shows the ledger in this terminal until the person quits. It opens at the
+/// project of the folder it is started in when the ledger has that one, and
+/// else at them all. It never makes a ledger.
+///
+/// # Errors
+/// When this is no terminal, or the terminal fails; it is put back as it was
+/// all the same.
+pub fn run(database: PathBuf, settings_at: PathBuf) -> io::Result<()> {
+	if !io::stdin().is_terminal() || !stdout().is_terminal() {
+		return Err(io::Error::other("the view needs a terminal"));
+	}
+	let here = env::current_dir().ok();
+	let here = here.as_deref().and_then(Path::to_str);
+	let here = here.and_then(|folder| project_of(folder).ok());
+	let is_known = |root: &String| {
+		matches!(read(&database, None), Ok(Held::Ledger(projects, _))
+			if projects.iter().any(|one| one.root == *root))
+	};
+	let project = here.map(|project| project.root).filter(is_known);
+	let mut running = Running {
+		database,
+		settings: settings_at,
+		state: State::new(project),
+		looks: Looks::default(),
+		mistakes: Vec::new(),
+		ledger_seen: None,
+		settings_seen: None,
+		places: Places::default(),
+	};
+	running.look_at_ledger();
+	running.look_at_settings();
+
+	let is_ended = Arc::new(AtomicBool::new(false));
+	let ends = Arc::clone(&is_ended);
+	// Being told to stop from outside ends it as `q` does. Where that cannot be
+	// arranged the view still works.
+	let _ = ctrlc::set_handler(move || ends.store(true, Ordering::Relaxed));
+	// Ratatui puts its own hook before this one.
+	let hook = panic::take_hook();
+	panic::set_hook(Box::new(move |info| {
+		put_back();
+		hook(info);
+	}));
+	let mut terminal = ratatui::try_init()?;
+	let shown = execute!(stdout(), EnableMouseCapture, EnableBracketedPaste)
+		.and_then(|()| running.go(&mut terminal, &is_ended));
+	put_back();
+	let restored = ratatui::try_restore();
+	shown.and(restored)
+}
