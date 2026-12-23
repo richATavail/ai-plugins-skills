@@ -10,9 +10,9 @@ Claude Code and an independent code-review workflow.
 Every plugin installs from this repository's GitHub marketplace with one
 command and no clone.
 
-**These are made and used on macOS. Windows is not supported, and Linux is
-untested.** [Which systems each plugin works on](plugins/claude-code/README.md#systems)
-says why.
+**These are made and used on macOS. `ledger-pane` works on Windows too; the others are
+not made for it, and Linux is untested by hand.**
+[Which systems each plugin works on](plugins/claude-code/README.md#systems) says more.
 
 The review workflow is one plugin, `adversarial-review`: a pair of skills
 (`/adversarial-review` and `/adversarial-review-resolve`) and a terminal pane

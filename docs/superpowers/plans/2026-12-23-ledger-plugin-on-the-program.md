@@ -312,12 +312,18 @@ Every step that others can see is asked for by itself.
 `DEVELOPMENT.md`, `DESIGN.md`, `plugins/claude-code/README.md`, `README.md`,
 `ledger-pane/README.md`, `plugin.json` (`3.0.0`).
 
-- [ ] Say which systems work and how each is known, the Claude Code needed, and that
+- [x] Say which systems work and how each is known, the Claude Code needed, and that
   `sqlite3` is needed only to query the ledger by hand. Going back to 2.5.0 is a checkout
   of its commit, with the ledger left as it is.
-- [ ] List the licenses of the crates in the program, for the zip.
-- [ ] A checkout no longer runs the plugin by itself: say how to build the program into
+- [x] List the licenses of the crates in the program, for the zip.
+- [x] A checkout no longer runs the plugin by itself: say how to build the program into
   `programs/` and start `claude --plugin-dir`.
+
+### Task 10a: the pane by its keys alone (D-80R3)
+
+- [x] Tab onto a row and Enter acts on that row, whatever keys are drawn above it.
+- [x] What is typed after `r`, `e`, `n` or `Something else…` goes into the field that opens.
+- [x] Each has a test that fails without it, and both were tried live on a Mac and on Windows.
 
 ### Task 11: the release
 

@@ -11,7 +11,7 @@ One tracker works with nothing to set up:
 agents. Its command is `bd`, and it calls an issue a *bead*. You don't need it
 to use the ledger.
 
-**It works on macOS. It does not work on Windows, and Linux is untested.** See
+**It works on macOS and Windows. On Linux only its tests have run.** See
 [Systems](#systems).
 
 Coming from 1.0.0? Read [Upgrading from 1.0.0](#upgrading-from-100) before you
@@ -433,8 +433,8 @@ the rest of it is right.
 
 One SQLite database, `~/.claude/ledger-pane/ledger.db`, shared by every session
 on the machine, so parallel sessions see each other's items. An open pane shows
-what another session changes within a few seconds. It needs the
-`sqlite3` command-line shell (macOS ships it). Query it directly:
+what another session changes within a few seconds. If you have the `sqlite3`
+command-line shell, which macOS ships, you can query it yourself:
 
 ```bash
 sqlite3 -header -column ~/.claude/ledger-pane/ledger.db "
@@ -543,20 +543,47 @@ Anything recorded since the upgrade is not in the copy and is lost.
    nothing. If it says the output file already exists, you saved a ledger there
    before: rename that file and try again. It is yours to delete.
 
+## Going back to 2.5.1
+
+Version 3 changes nothing in the database, so nothing in it is lost, and the two can
+use it side by side. 2.5.1 needs the `sqlite3` command-line shell and does not
+work on Windows. Install it from a checkout of its commit, and keep the folder, as
+Claude Code reads the plugin from there:
+
+```bash
+claude plugin uninstall ledger-pane@plugins-skills
+claude plugin marketplace remove plugins-skills
+git clone https://github.com/richATavail/ai-plugins-skills ledger-2.5.1
+cd ledger-2.5.1
+git checkout 5aa5381
+claude plugin marketplace add "$(pwd)"
+claude plugin install ledger-pane@plugins-skills
+```
+
+This forgets the plugin's options, so set them again, `retention_days` above all:
+without it the first session deletes items settled more than 30 days ago. Install any
+other plugin you use from this repository again too.
+
 ## Systems
 
 | System | |
 |---|---|
-| macOS | Works, with nothing more to install |
-| Linux | Untested. It needs the `sqlite3` command-line shell, which your system may not have installed |
-| Windows | **Not supported.** It runs `sqlite3` and `mkdir -p`, which Windows does not have, and does not understand Windows paths. Nothing is recorded, and the pane shows an error |
+| macOS | Works. It is made and used on a current version, and built for 11 and later |
+| Windows 11 | Works. Tried by hand on an Intel or AMD computer; on ARM only its tests have run |
+| Linux | Its tests pass, on Intel or AMD and on ARM. It has not been tried by hand |
 
-Windows support is planned, by moving the plugin onto a program that needs none
-of those commands.
+There is nothing else to install: the plugin carries a small program of its own,
+[`ledger-pane`](../../../ledger-pane), built for each of these systems, and runs the
+one for yours. It is not signed. If something on your computer keeps it from
+running, the pane says so. On any other system the pane says that there is no build,
+and the rest of Claude Code is not affected.
+
+On Windows, the commands you configure for a tracker have to be real programs (`.exe`):
+one that is a `.cmd` or `.bat` file, as many tools installed with `npm` are, may not start, and is never given an ID or a link.
 
 ## Install
 
-It needs the `sqlite3` command-line shell, which macOS ships. Beads are
+It needs Claude Code 2.1.357 or later, and stays off on an older one. Beads are
 tracked only where [`bd`](https://github.com/gastownhall/beads) is installed;
 without it the pane holds decisions and the tickets of other trackers. Install
 from GitHub, no clone needed:

@@ -140,6 +140,20 @@ with all it started when it takes too long.
 *For the others:* this concerns a program of ours that owns a terminal. Claude Code runs
 the commands of a plugin.
 
+### A pane works by its keys alone
+
+Where Claude Code takes no mouse, Tab and Enter are all there is. It keeps the focus ring's
+place by number, so a button drawn above the ring moves it to another; and a field takes
+the ring by itself only while the person has never moved it. `ledger-pane` moves the ring
+once the pane is drawn, and onto a field it opens (`$.ui.focus`). *For the others:* try
+`/review-pane` with Tab, Enter and typing only.
+
+### Say what a build holds
+
+A program is made of other people's libraries, most of which ask that their license goes
+with each copy. `ledger-pane/licenses.py` lists them for the zip. *For the others:* only
+if a plugin gains a program.
+
 ### Shared cases where two programs follow one rule
 
 While a rule is in two languages, both run the same cases (`contract/ledger-pane`).

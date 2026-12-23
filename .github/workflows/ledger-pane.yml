@@ -100,8 +100,14 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: build
+      - name: List the licenses of what the program holds
+        working-directory: ledger-pane
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          ./licenses.py > ../licenses.txt
       - name: Pack the plugin
-        run: plugins/claude-code/ledger-pane/package.sh build ledger-pane.zip | tee -a "$GITHUB_STEP_SUMMARY"
+        run: plugins/claude-code/ledger-pane/package.sh build licenses.txt ledger-pane.zip | tee -a "$GITHUB_STEP_SUMMARY"
       - name: See that a tag names the version
         if: github.ref_type == 'tag'
         run: |

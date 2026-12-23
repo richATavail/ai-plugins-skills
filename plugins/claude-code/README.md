@@ -14,7 +14,7 @@ All three are made and used on macOS.
 |---|---|---|---|
 | `adversarial-review` | Works | Untested | **Not supported**: it runs commands Windows does not have |
 | `email-guard` | Works | Untested | Untested |
-| `ledger-pane` | Works | Untested; needs `sqlite3` | **Not supported**: see [its README](ledger-pane/README.md#systems) |
+| `ledger-pane` | Works | Its tests pass; not tried by hand | Works: see [its README](ledger-pane/README.md#systems) |
 
 WSL counts as Linux: untested.
 
@@ -84,7 +84,11 @@ claude plugin marketplace add "$(pwd)"
 claude plugin install ledger-pane@plugins-skills
 ```
 
-Because that marketplace is a local folder and each plugin's source is a
+That is for `adversarial-review` and `email-guard`. `ledger-pane` is delivered as a zip
+with a program inside, which a checkout does not have: its
+[`DEVELOPMENT.md`](ledger-pane/DEVELOPMENT.md) says how to run it from one.
+
+Because that marketplace is a local folder and the source of these two is a
 path relative to it, Claude Code reads the plugin from the checkout
 itself, not from a cached copy: an edit takes effect at the next session
 start or after `/reload-plugins`, with no `claude plugin update`. Each
@@ -101,6 +105,9 @@ Bump the plugin's `version` in its `.claude-plugin/plugin.json` with every
 change pushed: installs from GitHub see a new version only when that
 string changes. A new plugin is added by listing it in
 `.claude-plugin/marketplace.json`.
+
+For `ledger-pane` that is not enough: a version reaches people when it is released and
+the marketplace names its zip, as its `DEVELOPMENT.md` tells.
 
 The `.claude-plugin/types/` folder is written by Claude Code when it loads the
 plugin; git ignores it.

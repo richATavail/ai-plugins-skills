@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Packs the plugin, with the builds of its program, as people get it.
 #
-#   package.sh <builds> <out.zip>
+#   package.sh <builds> <licenses> <out.zip>
 #
 # <builds> holds a folder for each build, named as in hooks/program.ts, with
-# the program in it. Prints the zip's SHA-256, which the marketplace names.
+# the program in it, and <licenses> is what ledger-pane/licenses.py printed.
+# Prints the zip's SHA-256, which the marketplace names.
 set -euo pipefail
 builds="$(cd "$1" && pwd)"
-out="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+licenses="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+out="$(cd "$(dirname "$3")" && pwd)/$(basename "$3")"
 cd "$(dirname "$0")"
 
 if [ -e "$out" ]; then
@@ -18,7 +20,10 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/plugin" "$work/unpacked"
 
+test -s "$licenses"
 cp ../../../LICENSE-MIT ../../../LICENSE-APACHE "$work/plugin/"
+mkdir "$work/plugin/programs"
+cp "$licenses" "$work/plugin/programs/LICENSES.txt"
 
 # What git tracks, but for what only a developer runs.
 git ls-files -z -- . ':!integration' ':!hooks/*.test.ts' ':!hooks/*.test.tsx' ':!package.sh' |
@@ -38,7 +43,7 @@ done
 unzip -q "$out" -d "$work/unpacked"
 test -f "$work/unpacked/.claude-plugin/plugin.json"
 test -f "$work/unpacked/LICENSE-MIT"
-test "$(find "$work/unpacked/programs" -type f -perm -u+x | wc -l)" -eq 6
+test "$(find "$work/unpacked/programs" -type f -name 'ledger-pane*' -perm -u+x | wc -l)" -eq 6
 case "$(uname -s)-$(uname -m)" in
 Linux-x86_64) "$work/unpacked/programs/linux-x86_64/ledger-pane" --version ;;
 Darwin-arm64) "$work/unpacked/programs/macos-arm64/ledger-pane" --version ;;
