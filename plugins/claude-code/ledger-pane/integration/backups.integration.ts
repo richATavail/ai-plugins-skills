@@ -142,7 +142,9 @@ test('a copy is deleted once done items of its day are, and not before', async (
 test('no other file is ever deleted', async () => {
   const { folder, run, start } = await older(THIRD_SCHEMA)
   await start()
-  const theirs = ['ledger-1.0.0.db', 'ledger-v3-2026-12-21.db.bak', 'my ledger-v3-2026-12-21.db', 'ledger-v3.db', 'trackers.json', 'x\nledger-v3-2026-12-21.db.txt']
+  const theirs = ['ledger-1.0.0.db', 'ledger-v3-2026-12-21.db.bak', 'my ledger-v3-2026-12-21.db', 'ledger-v3.db', 'trackers.json']
+  // Windows has no such names.
+  if (process.platform !== 'win32') theirs.push('x\nledger-v3-2026-12-21.db.txt')
   for (const name of theirs) writeFileSync(join(folder, name), 'theirs')
   await expire(TOOLS, folder, day(2030, 1, 1))
   assert.deepEqual(besideLedger(folder), [...theirs].sort())

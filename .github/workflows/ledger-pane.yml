@@ -1,0 +1,136 @@
+# Builds the ledger-pane program for each kind of computer, runs its tests and
+# the plugin's integration tests there, and packs the plugin with the builds.
+# A tag makes a draft of a release, which a person looks over and publishes.
+name: ledger-pane
+
+on:
+  push:
+    branches: ['**']
+    tags: ['ledger-pane-*']
+    paths:
+      - .github/workflows/ledger-pane.yml
+      - contract/ledger-pane/**
+      - ledger-pane/**
+      - plugins/claude-code/ledger-pane/**
+
+permissions:
+  contents: read
+
+# A newer push to a branch takes the place of the one before.
+concurrency:
+  group: ledger-pane-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: ${{ matrix.build }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      # Each tells something of its own.
+      fail-fast: false
+      matrix:
+        include:
+          - { build: macos-arm64, runner: macos-15, target: aarch64-apple-darwin }
+          - { build: macos-x86_64, runner: macos-15-intel, target: x86_64-apple-darwin }
+          - { build: linux-arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { build: linux-x86_64, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { build: windows-arm64, runner: windows-11-arm, target: aarch64-pc-windows-msvc }
+          - { build: windows-x86_64, runner: windows-2025, target: x86_64-pc-windows-msvc }
+    env:
+      TARGET: ${{ matrix.target }}
+      CARGO_TERM_COLOR: never
+    steps:
+      # The files as they are in the repository, on Windows too.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install musl's C compiler
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -qy musl-tools
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target "$TARGET"
+          rustup default stable
+          rustc -vV
+      - name: Build
+        working-directory: ledger-pane
+        run: |
+          cargo build --release --locked --target "$TARGET"
+          program="target/$TARGET/release/ledger-pane"
+          mkdir -p "../build/${{ matrix.build }}"
+          if [ "$RUNNER_OS" = Windows ]; then program="$program.exe"; fi
+          cp "$program" "../build/${{ matrix.build }}/"
+          ls -l "../build/${{ matrix.build }}"
+      - name: See that it needs nothing installed
+        run: .github/needs-nothing.sh build/${{ matrix.build }}/ledger-pane*
+      - name: Test the program
+        working-directory: ledger-pane
+        run: cargo test --locked --target "$TARGET"
+      - name: Test the plugin with this build
+        if: ${{ !cancelled() }}
+        working-directory: plugins/claude-code/ledger-pane
+        run: |
+          export LEDGER_PANE_PROGRAM="$(node -p 'require("path").resolve(process.argv[1])' "$(ls ../../../build/*/ledger-pane*)")"
+          node --test 'integration/*.integration.ts'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.build }}
+          path: build/${{ matrix.build }}
+          if-no-files-found: error
+          retention-days: 14
+
+  pack:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: build
+      - name: Pack the plugin
+        run: plugins/claude-code/ledger-pane/package.sh build ledger-pane.zip | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: See that a tag names the version
+        if: github.ref_type == 'tag'
+        run: |
+          version="$(jq -r .version plugins/claude-code/ledger-pane/.claude-plugin/plugin.json)"
+          test "$GITHUB_REF_NAME" = "ledger-pane-$version"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plugin
+          path: ledger-pane.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  # Alone in being able to write, and it runs nothing of the repository's.
+  release:
+    if: github.ref_type == 'tag'
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plugin
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sum="$(sha256sum ledger-pane.zip | cut -d ' ' -f 1)"
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes "SHA-256 of ledger-pane.zip: $sum" ledger-pane.zip

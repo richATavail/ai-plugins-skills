@@ -6,11 +6,18 @@
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { posix } from 'node:path'
 import { test } from 'node:test'
 
+import { windowsPath } from '../hooks/paths.ts'
 import { earlierSessions, endedAs, repositoryAt } from '../hooks/whereabouts.ts'
 import { command, freshFolder, program } from './harness.ts'
+
+/** A new folder by the name git gives it, whatever leads there. */
+const realFolder = (): string => {
+  const folder = realpathSync.native(freshFolder())
+  return process.platform === 'win32' ? windowsPath(folder) : folder
+}
 
 /** Runs git with an identity of its own, so the person's settings are not needed. */
 const git = async (folder: string, ...args: string[]): Promise<void> => {
@@ -28,33 +35,33 @@ const repository = async (path: string): Promise<string> => {
 
 // The bug this is for: the root's own repository, whatever is nested in it.
 test('a folder’s repository is the one it is in, not one inside or around that', async () => {
-  const top = realpathSync(freshFolder())
-  const project = await repository(join(top, 'project'))
-  const nested = await repository(join(project, 'nested'))
-  mkdirSync(join(project, 'a', 'b'), { recursive: true })
+  const top = realFolder()
+  const project = await repository(posix.join(top, 'project'))
+  const nested = await repository(posix.join(project, 'nested'))
+  mkdirSync(posix.join(project, 'a', 'b'), { recursive: true })
   assert.equal((await repositoryAt(command, project))?.root, project)
-  assert.equal((await repositoryAt(command, join(project, 'a', 'b')))?.root, project)
+  assert.equal((await repositoryAt(command, posix.join(project, 'a', 'b')))?.root, project)
   assert.equal((await repositoryAt(command, nested))?.root, nested)
 })
 
 test('a linked working tree is its main one', async () => {
-  const top = realpathSync(freshFolder())
-  const project = await repository(join(top, 'project'))
-  await git(project, 'worktree', 'add', '-q', join(top, 'tree'))
-  assert.equal((await repositoryAt(command, join(top, 'tree')))?.root, project)
+  const top = realFolder()
+  const project = await repository(posix.join(top, 'project'))
+  await git(project, 'worktree', 'add', '-q', posix.join(top, 'tree'))
+  assert.equal((await repositoryAt(command, posix.join(top, 'tree')))?.root, project)
 })
 
 test('the origin’s address is given when there is one', async () => {
-  const project = await repository(join(realpathSync(freshFolder()), 'project'))
+  const project = await repository(posix.join(realFolder(), 'project'))
   assert.equal((await repositoryAt(command, project))?.remote, null)
   await git(project, 'remote', 'add', 'origin', 'https://git.test/project')
   assert.equal((await repositoryAt(command, project))?.remote, 'https://git.test/project')
 })
 
 test('outside a repository, in no folder, or with no git, there is none', async () => {
-  const folder = realpathSync(freshFolder())
+  const folder = realFolder()
   assert.equal(await repositoryAt(command, folder), null)
-  assert.equal(await repositoryAt(command, join(folder, 'missing')), null)
+  assert.equal(await repositoryAt(command, posix.join(folder, 'missing')), null)
   assert.equal(await repositoryAt(async () => Promise.reject(new Error('git: not found')), folder), null)
 })
 
@@ -72,8 +79,8 @@ const derived = (id: string, ...forks: string[]): string =>
 const claudeFolder = (transcripts: Record<string, string>): string => {
   const folder = freshFolder()
   for (const [path, text] of Object.entries(transcripts)) {
-    mkdirSync(join(folder, 'projects', path, '..'), { recursive: true })
-    writeFileSync(join(folder, 'projects', path), text)
+    mkdirSync(posix.join(folder, 'projects', path, '..'), { recursive: true })
+    writeFileSync(posix.join(folder, 'projects', path), text)
   }
   return folder
 }
@@ -95,10 +102,11 @@ test('a session with two transcripts is read from both', async () => {
   assert.deepEqual((await earlierSessions(program, folder, 'new')).sort(), ['old', 'other'])
 })
 
-test('a projects folder that is a link is entered', async () => {
+// Windows lets only some people make a link.
+test('a projects folder that is a link is entered', { skip: process.platform === 'win32' && 'links are not everyone’s to make' }, async () => {
   const folder = claudeFolder({ '-work-a/new.jsonl': derived('new', 'old') })
   const other = freshFolder()
-  symlinkSync(join(folder, 'projects'), join(other, 'projects'))
+  symlinkSync(posix.join(folder, 'projects'), posix.join(other, 'projects'))
   assert.deepEqual(await earlierSessions(program, other, 'new'), ['old'])
 })
 

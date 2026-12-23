@@ -1,0 +1,10 @@
+# A build is to run on a computer that has nothing installed for it.
+
+# Without this it needs Microsoft's C library, which many computers lack.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# The oldest macOS a build runs on. Without this, SQLite is built for no
+# older one than that of the computer it was built on.
+[env]
+MACOSX_DEPLOYMENT_TARGET = "11.0"
