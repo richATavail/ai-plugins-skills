@@ -77,7 +77,13 @@ export type DecisionItem = ItemCommon & {
  * may be settled or reworded while they type. `raiser` is the session that
  * raised it, and `editedAt` when it had last been edited.
  */
-export type Replying = ItemKey & { raiser: string; editedAt: string | null }
+export type AsRead = ItemKey & { raiser: string; editedAt: string | null }
+
+/**
+ * A reply being typed to such a decision. `draft` is what a refused one said,
+ * to begin again from; while `isSaving`, it has been entered and is on its way.
+ */
+export type Replying = AsRead & { draft: string; isSaving: boolean }
 
 /**
  * A ticket: an issue in some tracker, which holds its truth, the ledger a

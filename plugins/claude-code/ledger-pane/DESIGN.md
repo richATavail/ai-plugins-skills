@@ -631,7 +631,10 @@ each reply until the decision is settled. No question goes with it, so an
 answer is refused, and the person told, when the decision was settled or
 reworded since they read it, or since they began to type. `Something else…`
 opens a field in the pane for the reply, which is logged as `replied`; on a
-surface without a text field the row is not drawn. `query_ledger` says such an answer awaits the agent
+surface without a text field the row is not drawn. The field stays, with what was
+written, until that is saved, the person cancels, or they open another prompt.
+A reply refused because the decision was reworded is held to the new wording
+when entered again. `query_ledger` says such an answer awaits the agent
 that raised it, so that Claude does not settle it.
 
 For one of Claude's own, `Something else…` puts the same text in the prompt box with
@@ -1629,3 +1632,6 @@ with the live-session check of §11 still to run.
   typed prompt. Editing a settled decision is refused with how it can be
   reopened, as settling one again is. A lookup of a bead deleted from `bd` says
   so, and no longer points to `bd show` (§4.4).
+- **2026-12-22, version 2.4.2.** A reply to another agent's decision that cannot
+  be saved stays in its field, to be sent again or copied (§5.6). It used to be
+  lost.

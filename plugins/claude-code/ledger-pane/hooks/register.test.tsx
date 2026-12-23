@@ -1961,14 +1961,21 @@ describe('answering another agent’s decision', () => {
       return { isFilled: true }
     })
     // The row as the ledger holds it, for a test to change under the pane.
-    const calls = world(on, sql =>
-      isItemsLoad(sql) ? JSON.stringify([row]) : sql.includes(LOGGED) ? (isFound ? '[{"item_id":"D-A9Z6"}]' : '') : unasked(sql),
-    )
+    // What the person does while the answer is being written, once.
+    const reopen: { during?: () => Promise<unknown> } = {}
+    const calls = world(on, async sql => {
+      if (isItemsLoad(sql)) return JSON.stringify([row])
+      if (!sql.includes(LOGGED)) return unasked(sql)
+      const { during } = reopen
+      delete reopen.during
+      await during?.()
+      return isFound ? '[{"item_id":"D-A9Z6"}]' : ''
+    })
     await start($)
     const ui = await openPane($)
     await ui.press({ key: ITEM })
     await ui.press({ key: ITEM })
-    return { calls, seen, ui, row }
+    return { calls, seen, ui, row, reopen }
   }
 
   // Sent as a prompt, the answer would set Claude on another agent's work: it
@@ -1993,6 +2000,8 @@ describe('answering another agent’s decision', () => {
     expect(await ui.find({ key: 'reply' })).toBeUndefined()
 
     await ui.press({ key: ELSE })
+    // Text set on the field, even none, could be drawn over what is being typed.
+    expect((await ui.find({ key: 'reply' }))?.props.value).toBeUndefined()
     await $.ui.input({ plugin: 'ledger-pane', key: 'reply', text: ' neither, wait ' })
     expect(calls.sql.find(sql => sql.includes(LOGGED))).toContain('"action":"replied","detail":"neither, wait"')
     expect(seen).toEqual({ submitted: 0, filled: 0, toasts: [SAVED] })
@@ -2037,6 +2046,41 @@ describe('answering another agent’s decision', () => {
       expect(seen.toasts).toEqual([UNSAVED])
       // Held to the wording there when the field was opened, not to the new one.
       expect(calls.sql.find(sql => sql.includes(LOGGED))).toContain('"editedAt":null')
+      // It took writing, so it is there to send again or copy.
+      expect((await ui.find({ key: 'reply' }))?.props.value).toBe('neither')
+
+      // Entered again, it answers the wording now shown above the field.
+      await $.ui.input({ plugin: 'ledger-pane', key: 'reply', text: 'neither still' })
+      const again = calls.sql.findLast(sql => sql.includes(LOGGED))
+      expect(again).toContain(what === 'reworded' ? '"editedAt":"2026-12-21T13:00:00.000Z"' : '"editedAt":null')
+      expect(again).toContain('"detail":"neither still"')
+      await ui.unmount()
+    })
+  }
+
+  // Saving takes a moment, in which Enter may be pressed again.
+  test('a reply entered twice is saved once', async ($, on) => {
+    const { calls, seen, ui } = await expanded($, on)
+    await ui.press({ key: ELSE })
+    const enter = () => $.ui.input({ plugin: 'ledger-pane', key: 'reply', text: 'neither' })
+    // The second finds the field gone when the first is already saved.
+    await Promise.allSettled([enter(), enter()])
+    expect(calls.sql.filter(sql => sql.includes(LOGGED)).length).toBe(1)
+    expect(seen.toasts).toEqual([SAVED])
+    await ui.unmount()
+  })
+
+  // A field opened while a reply is being saved is a new one, not the reply's
+  // to close, nor to fill with what was refused.
+  for (const isFound of [true, false]) {
+    test(`a reply ${isFound ? 'saved' : 'refused'} leaves a field opened since alone`, async ($, on) => {
+      const { reopen, ui } = await expanded($, on, isFound)
+      await ui.press({ key: ELSE })
+      reopen.during = () => ui.press({ key: ELSE })
+      await $.ui.input({ plugin: 'ledger-pane', key: 'reply', text: 'neither' })
+      const field = await ui.find({ key: 'reply' })
+      expect(field).toBeDefined()
+      expect(field?.props.value).toBeUndefined()
       await ui.unmount()
     })
   }

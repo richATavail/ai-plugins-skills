@@ -22,6 +22,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PromptOrigin, Register, Timer } from 'claude-code'
 
 import type {
+  AsRead,
   ClearTarget,
   CommandResult,
   CommandRunner,
@@ -32,7 +33,6 @@ import type {
   ItemKey,
   LiveTracker,
   Naming,
-  Replying,
   RowKey,
   SessionKey,
   TicketItem,
@@ -1295,11 +1295,12 @@ async function openDecision($: EngineInterface, key: ItemKey): Promise<DecisionI
 /**
  * Saves the person's answer to a decision another agent raised, for that
  * agent to be given with its next call. It is no prompt, since the work is
- * not Claude's.
+ * not Claude's. Returns whether it was saved; when not, the person is told why.
  */
-async function saveAnswer($: EngineInterface, decision: Replying, answer: store.SentAnswer): Promise<void> {
+async function saveAnswer($: EngineInterface, decision: AsRead, answer: store.SentAnswer): Promise<boolean> {
+  let isSaved = false
   try {
-    const isSaved = await store.logAnswer(runner($), decision, answer, decision.raiser, now(), { editedAt: decision.editedAt })
+    isSaved = await store.logAnswer(runner($), decision, answer, decision.raiser, now(), { editedAt: decision.editedAt })
     $.ui.toast(
       isSaved
         ? 'Saved. The agent sees it the next time it uses the ledger; send it a message if it is waiting.'
@@ -1309,10 +1310,12 @@ async function saveAnswer($: EngineInterface, decision: Replying, answer: store.
     await fail($, 'recording the answer', error)
   }
   await reload($)
+
+  return isSaved
 }
 
 /** Another agent's decision as the pane shows it now, to hold an answer to what the person read. */
-const asRead = (item: DecisionItem): Replying => ({
+const asRead = (item: DecisionItem): AsRead => ({
   project: item.project,
   tracker: item.tracker,
   id: item.id,
@@ -1320,10 +1323,39 @@ const asRead = (item: DecisionItem): Replying => ({
   editedAt: item.editedAt,
 })
 
-/** The reply typed to another agent's decision was entered; an empty one says nothing. */
-async function submitReply($: EngineInterface, decision: Replying, text: string): Promise<void> {
-  await update($, replyingAtom, () => null)
-  if (text.trim() !== '') await saveAnswer($, decision, { kind: 'reply', text: text.trim() })
+/**
+ * What the reply field holds, kept as it is typed: a refused reply is set as
+ * the field's text, and drawing the old one again could undo what was typed
+ * since. Not in `$.state`, which would draw the pane at every key.
+ */
+let typedReply = ''
+
+/**
+ * The reply typed to another agent's decision was entered; an empty one says
+ * nothing. One not saved took writing, so its field stays with it, held from
+ * then on to the decision's present wording. Saving takes a moment, in which
+ * Enter may be pressed again, and the field canceled or opened for another
+ * decision: only the reply being saved is closed or given back.
+ */
+async function submitReply($: EngineInterface, decision: AsRead, text: string): Promise<void> {
+  const isEmpty = text.trim() === ''
+  // Checked and marked in one step, or a second Enter would pass the check too.
+  let isTaken = false
+  await update($, replyingAtom, now => {
+    isTaken = now !== null && !now.isSaving && isSameItem(now, decision)
+    if (now === null || !isTaken) return now
+    return isEmpty ? null : { ...now, isSaving: true }
+  })
+  if (!isTaken || isEmpty) return
+  const isSaved = await saveAnswer($, decision, { kind: 'reply', text: text.trim() })
+  const item = (await read($, itemsAtom)).find(one => isSameItem(one, decision))
+  const seen = item?.kind === 'decision' && item.status === 'open' ? asRead(item) : decision
+  await update($, replyingAtom, now => {
+    if (now === null || !now.isSaving || !isSameItem(now, decision)) return now
+    if (isSaved) return null
+    typedReply = text
+    return { ...seen, draft: text, isSaving: false }
+  })
 }
 
 /**
@@ -1396,7 +1428,7 @@ async function draftReply($: EngineInterface, key: ItemKey): Promise<void> {
   if (item === undefined) return
   if (isRaisedElsewhere(item)) {
     await closePrompts($)
-    await update($, replyingAtom, () => asRead(item))
+    await update($, replyingAtom, () => ({ ...asRead(item), draft: '', isSaving: false }))
     return
   }
   const text = answerText(item, answerPlace(item, await read($, sessionsAtom), await read($, topicsAtom)), null)
@@ -2328,6 +2360,10 @@ export const register: Register = (on, options) => {
               key="reply"
               label="Reply"
               placeholder="what to tell the agent that raised it"
+              value={replying.draft === '' ? undefined : typedReply}
+              onInput={(value: string) => {
+                typedReply = value
+              }}
               submitLabel="save"
               autoFocus
               onSubmit={(value: string) => submitReply($, replying, value)}
