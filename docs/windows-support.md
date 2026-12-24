@@ -117,7 +117,25 @@ person's other programs use. *For the others:* the same wherever they use `HOME`
 A hook on the `Bash` tool alone misses what Claude runs with `PowerShell`. `ledger-pane`
 hooks both by a pattern, `/^(?:Bash|PowerShell)$/`, and takes `bd.exe` for `bd`. The
 two give their output in one form. *For the others:* the
-same, and for `email-guard` it is the first thing to do.
+same. `email-guard` does so from 0.2.0, and reads `Monitor` too, which runs a shell command
+on every system.
+
+### Know PowerShell's spellings, not only its tool
+
+Reading the `PowerShell` tool is of little use to a guard that knows Unix commands alone.
+`email-guard` 0.2.0 knows `iwr`, `irm` and `curl.exe` in any letter case and with a folder
+before them, a command handed on in quotes (`powershell "iwr …"`), files written with
+`Set-Content` and its like, `$env:EMAIL`, and `-Credential`.
+Some of what this turned up was wrong on a Mac too: `/usr/bin/curl` was not seen, and
+`wget -U` was taken for curl's `-u`, a sign-in. *For the others:* wherever a command's text
+is matched, try it as PowerShell writes it.
+
+### Look first at what Claude Code does itself
+
+Claude Code gained a privacy plugin of its own (2.1.317) after `email-guard` was written.
+Its source is published, in `mods/privacy` of `anthropics/claude-code`. Comparing the two
+showed what ours is still for, and kept us from building the rest again (D-3RX0). *For the
+others:* the same before a gap is closed.
 
 ### Test on a Mac what a Mac can show
 
@@ -243,7 +261,7 @@ While a rule is in two languages, both run the same cases (`contract/ledger-pane
 |---|---|---|
 | `ledger-pane` | `sqlite3`, `mkdir`, `ls`, `mv`, `rm`, `cmp`, `chmod`, `grep`, `HOME`, paths that begin with `/` | A program for SQLite, `$.fs` for most of the rest |
 | `adversarial-review` | Until 0.7.1: `which`, `rm`, `HOME`, paths that begin with `/`, and `python3` scripts and Unix shell steps in its skills | A program and tools for Claude (0.8.0). `$.fs` for what the pane reads |
-| `email-guard` | Only `git`. But it reads the commands of the `Bash` tool alone | Commands Claude runs with the `PowerShell` tool pass it unread, which for a guard is worse than failing |
+| `email-guard` | Only `git`. But until 0.2.0 it read the commands of the `Bash` tool alone | Commands Claude ran with the `PowerShell` tool passed it unread, which for a guard is worse than failing |
 
 ### Ask for the oldest Claude Code that works, not the newest
 

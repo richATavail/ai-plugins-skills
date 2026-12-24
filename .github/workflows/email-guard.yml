@@ -1,0 +1,53 @@
+# Runs the email-guard plugin's tests on each system, with a current Claude
+# Code and with the oldest one that this repository's plugins support. It
+# needs no sign-in: the tests call no model.
+name: email-guard
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - .github/workflows/email-guard.yml
+      - plugins/claude-code/email-guard/**
+
+permissions:
+  contents: read
+
+# A newer push to a branch takes the place of the one before.
+concurrency:
+  group: email-guard-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: ${{ matrix.runner }}, Claude Code ${{ matrix.claude }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      # Each tells something of its own.
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-2025, macos-15]
+        claude: [2.1.348, 2.1.358]
+    steps:
+      # The files as they are in the repository, on Windows too.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install Claude Code
+        run: |
+          npm install --global --no-fund --no-audit "@anthropic-ai/claude-code@${{ matrix.claude }}"
+          claude --version
+      - name: Check the plugin
+        run: claude plugin validate plugins/claude-code/email-guard
+      - name: Test the plugin
+        run: claude plugin test plugins/claude-code/email-guard

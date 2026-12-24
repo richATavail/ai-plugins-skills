@@ -55,25 +55,39 @@ installed version may differ.
 except in a cell given as `markdown`, and when a cell is deleted.
 
 **What counts as a web command.** Those known today, and `iwr`, `irm`, `Invoke-WebRequest`,
-`Invoke-RestMethod` and `Start-BitsTransfer`, in any letter case, with or without `.exe` and a
-path before the name. It counts where a command can begin: at the start of a line, after a
-space, `;`, `|`, `&`, `(`, `{`, `` ` `` or `$`, and after the quote that opens the command given
-to a shell (`bash -c "`, `-Command "`). Quoted elsewhere, as in `grep "Invoke-WebRequest"`, it
-does not. An unquoted mention (`grep curl notes`) still counts.
+`Invoke-RestMethod` and `Start-BitsTransfer`, in any letter case. The Unix ones count in lower
+case or with `.exe`: HTTP and Curl are also plain words.
 
-**HTTP code in a file** also includes the PowerShell names above, in any letter case.
+- The bare name counts after any space, separator or opening bracket, after `$name=`, and
+  after the quote that opens a command handed to a shell (`bash -c "`, `ssh host "`,
+  `powershell "`). Quoted elsewhere, as in `grep "Invoke-WebRequest"`, it does not. An unquoted
+  mention (`grep curl notes`) still counts.
+- With a folder before it, quoted or not, it counts only where a command begins. Elsewhere it
+  is an argument: `git add internal/http`.
+- .NET's `Net.WebClient` and `Net.Http.HttpClient` count anywhere.
+- Code handed to an interpreter (`-c`, a heredoc, a pipe into `python -`) is read over all its
+  lines, and `py`, the launcher on Windows, is an interpreter too.
+
+The first draft let a folder come before the name after any space, which refused plain git
+commands, and took no quote but that of `-c`, which lost what 0.1.0 had caught. A review
+found both.
+
+**HTTP code in a file** also includes the PowerShell names above, in any letter case, and
+`Net.WebClient`.
 
 **Files written from the shell** also include `Set-Content`, `Add-Content`, `Out-File` and
-`Tee-Object`. The file is the value of `-Path`, `-LiteralPath` or `-FilePath`, else the first
-word after the name that is no option. Where none is found, it is taken for a script and
+`Tee-Object`. The file is the value of `-Path`, `-LiteralPath` or `-FilePath`, else the
+word right after the name, if that is no option. Where none is found, it is taken for a script and
 checked. `$null` is no file.
 
 **Reading the address** also includes `$env:EMAIL` and `git config get user.email`.
 
 **Credentials.** `-u` and `--user` count only in lower case and in the same command as a web
-command, up to the next `;`, `|`, `&` or newline. Today `wget -U`, which sets a User-Agent,
-and an unrelated `sort -u` make a request pass unread. PowerShell's `-Credential`, `-Token`,
-`-UseDefaultCredentials` and an `Authorization` key (`Authorization =`) count as well.
+command, up to the next `;`, `|`, `&` or newline that is not quoted, in braces or continued.
+In 0.1.0 `wget -U`, which sets a User-Agent, and an unrelated `sort -u` made a request pass
+unread. PowerShell's `-Credential`, `-Token` and `-UseDefaultCredentials` count in the same
+command as one of its own web commands. An `Authorization` key counts anywhere, as before:
+scripts set it ahead of the call.
 
 ## What stays refused though harmless
 
@@ -87,7 +101,7 @@ the command themselves with `!`. The README and the command's answer say so.
 
 ## Tests
 
-- Each rule above is a test that is seen to fail first, with addresses at `example.com`.
+- Each rule above is a test that is seen to fail first, with addresses at `example.org`.
 - The hook is tested with `PowerShell`, `Monitor` and `NotebookEdit` calls, not only its
   functions.
 - A workflow runs `claude plugin test` on Linux, Windows and macOS at each push that touches

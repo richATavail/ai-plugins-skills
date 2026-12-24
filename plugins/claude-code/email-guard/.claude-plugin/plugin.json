@@ -1,6 +1,6 @@
 {
   "name": "email-guard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Refuses agent requests that would send the user's email address to an unauthenticated URL without the user's permission",
   "userConfig": {
     "extra_emails": {
