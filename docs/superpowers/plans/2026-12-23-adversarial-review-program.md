@@ -218,7 +218,7 @@ skill's shell lines (§5, §7) and the reviewers' `cat >>`.
 - [x] As `ledger-pane`'s, each a file of its own, with its own paths and tag.
 - [x] `ledger-pane`'s README names its own releases, and a release of this one is not marked
   as the latest.
-- [ ] Six systems pass, and packing refuses a missing build or text.
+- [x] Six systems pass, and packing refuses a missing build or text.
 - No download for each system yet, which the design foresaw: until the terminal app
   (0.9.0) the program does nothing for a person by itself.
 
@@ -238,7 +238,7 @@ skill's shell lines (§5, §7) and the reviewers' `cat >>`.
 ### Task 13: without Python, and the release
 
 - [x] Ask, then delete the three scripts and `make.py`. The answers they gave stay as cases.
-- [ ] Ask, then tag; look over the draft; ask, then publish; the marketplace names the zip;
+- [x] Ask, then tag; look over the draft; ask, then publish; the marketplace names the zip;
   update from 0.7.1 in a trial configuration, also with Zed's Claude Code; ask, then `main`.
 
 ## Not in this plan
