@@ -541,7 +541,6 @@ skills/adversarial-review/
   path-review.md             the steps for existing code (§5.6)
   reviewer-brief.md          the §5.1 brief, and the sections that fill it for a
                              change, for existing code and for wovenspec
-  report-template.html       §6
   deep-review.workflow.js    the `deep` workflow (§5.5)
   scripts/deep_review_test.mjs  tests the workflow without starting agents
   scripts/words_test.mjs     holds the skills' text to §9.1

@@ -63,8 +63,6 @@ own checks too, from its folder: `cargo fmt -- --check`, `cargo clippy --all-tar
 - `words_test.mjs` finds a step in the skills' text that needs Python or a Unix shell.
 - `deep_review_test.mjs` runs the deep workflow with stand-ins for the agents, so
   it costs nothing.
-- The three Python scripts in `skills/adversarial-review/scripts/` are what the program
-  took the place of. Nothing runs them but `contract/adversarial-review/make.py`.
 - `tsc` needs `.claude-plugin/types/`, which Claude Code writes when it loads
   the plugin. Without it, type-check from a `tsconfig.json` kept outside the
   folder that includes the API's `claude-code.d.ts` with `hooks/` and `types/`

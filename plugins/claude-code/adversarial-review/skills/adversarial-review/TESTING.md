@@ -8,7 +8,7 @@ first round of user testing and the report changes that followed.
 
 | Stage | What | Where |
 |---|---|---|
-| 1 | Base review, blind or goal-checked, report | `SKILL.md`, `reviewer-brief.md`, `config.toml`, `report-template.html`, the program |
+| 1 | Base review, blind or goal-checked, report | `SKILL.md`, `reviewer-brief.md`, `config.toml`, the program |
 | 2 | Wovenspec variant | the marked section at the end of `reviewer-brief.md`; detection in `SKILL.md` §2 |
 | 3 | Resolve skill and listing flags | the resolve skill's `SKILL.md`, the program |
 | 4 | `deep` | `deep-review.workflow.js`, `SKILL.md` §6b |
@@ -32,6 +32,13 @@ first round of user testing and the report changes that followed.
   folder with a space and a quote in its name; two reviewers and their verifiers found
   the planted faults and both files were recorded as read. The Workflow tool refused the
   script's path in that trial, and took it inline, which `SKILL.md` now says.
+- **On Windows 11, live**, with PowerShell as Claude's only shell and the session in a
+  subfolder: a change, existing code in a folder with a quote in its name, and then
+  settling, closing and deleting. A Haiku reviewer found every planted fault. Run with
+  nobody there to allow it, the reviewer was refused `git diff` with `-C`, said so, and read
+  the files. The coordinator once gave the root as `cwd` with paths from the session's
+  folder and was refused; the text now says not to.
+- **The pane on Windows 11, by a person**: it looks right and responds.
 - **The hand-off, live**: told that findings had been dealt with, an agent recorded them with
   `review_run`, and left open two whose fix it could not find in the code.
 - **The pane's delete guard** (`isRunId`: only a strict run id) and the closed marker, by

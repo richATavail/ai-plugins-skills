@@ -215,8 +215,8 @@ skill's shell lines (§5, §7) and the reviewers' `cat >>`.
 `adversarial-review/{licenses.py,notes.sh,RELEASE.md}`; modify
 `ledger-pane/README.md`.
 
-- [ ] As `ledger-pane`'s, each a file of its own, with its own paths and tag.
-- [ ] `ledger-pane`'s README names its own releases, and a release of this one is not marked
+- [x] As `ledger-pane`'s, each a file of its own, with its own paths and tag.
+- [x] `ledger-pane`'s README names its own releases, and a release of this one is not marked
   as the latest.
 - [ ] Six systems pass, and packing refuses a missing build or text.
 - No download for each system yet, which the design foresaw: until the terminal app
@@ -224,20 +224,20 @@ skill's shell lines (§5, §7) and the reviewers' `cat >>`.
 
 ### Task 11: live, on a Mac and on Windows
 
-- [ ] Ask first for a folder on the Windows computer, and for whether Git for Windows may be
+- [x] Ask first for a folder on the Windows computer, and for whether Git for Windows may be
   hidden from a trial, so that Claude has PowerShell alone.
-- [ ] On each: a review of a change; of existing code with two reviewers; `deep`; resolving,
+- [x] On each: a review of a change; of existing code with two reviewers; `deep`; resolving,
   closing, deleting; the pane. The repository of the trial has planted faults.
-- [ ] Findings go into `docs/windows-support.md`.
+- [x] Findings go into `docs/windows-support.md`.
 
 ### Task 12: what people read
 
-- [ ] The plugin's README (systems, install, going back to 0.7.1), `../README.md`'s table of
+- [x] The plugin's README (systems, install, going back to 0.7.1), `../README.md`'s table of
   systems, `DEVELOPMENT.md`.
 
 ### Task 13: without Python, and the release
 
-- [ ] Ask, then delete the three scripts and `make.py`. The answers they gave stay as cases.
+- [x] Ask, then delete the three scripts and `make.py`. The answers they gave stay as cases.
 - [ ] Ask, then tag; look over the draft; ask, then publish; the marketplace names the zip;
   update from 0.7.1 in a trial configuration, also with Zed's Claude Code; ask, then `main`.
 

@@ -15,5 +15,5 @@ answered, and the tests of the Rust program (`adversarial-review/tests/`) hold i
 - The commit and the root differ each time, so only that there is one, and where the root
   lies, are kept.
 
-`make.py` writes all three from the scripts. Once those are deleted it goes too, and the
-answers stay.
+The scripts, and the `make.py` that recorded their answers, are in git's history: commit
+`dadc74e` is the last that has them.

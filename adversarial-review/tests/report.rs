@@ -34,22 +34,15 @@ fn every_report_is_the_one_python_made() {
 	}
 }
 
-/// The program carries copies of what the skill has, and neither may change
-/// without the other.
+/// The program carries a copy of the settings that the skill has, and neither
+/// may change without the other.
 #[test]
-fn what_is_built_in_is_the_skills() {
+fn the_built_in_settings_are_the_skills() {
 	let skill = repository().join(
 		"plugins/claude-code/adversarial-review/skills/adversarial-review",
 	);
-	for (name, built_in) in [
-		(
-			"report-template.html",
-			include_str!("../src/report-template.html"),
-		),
-		("config.toml", include_str!("../src/config.toml")),
-	] {
-		let skills = fs::read_to_string(skill.join(name)).expect(name);
-		// Git may write them otherwise on Windows, but not those here.
-		assert!(skills.replace("\r\n", "\n") == built_in, "{name}");
-	}
+	let skills = fs::read_to_string(skill.join("config.toml"));
+	let skills = skills.expect("the skill has them").replace("\r\n", "\n");
+	// Git may write its line ends otherwise on Windows, but not those here.
+	assert!(skills == include_str!("../src/config.toml"));
 }

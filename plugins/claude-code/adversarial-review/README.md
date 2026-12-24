@@ -50,11 +50,12 @@ and working from a checkout.
 | System | |
 |---|---|
 | macOS 11 or later, Apple silicon or Intel | Works |
-| Windows, Intel or AMD | Works, with or without Git for Windows |
+| Windows 11, Intel or AMD | Works, also where Claude has only PowerShell |
 | Windows, ARM | Its tests pass; not tried by hand |
 | Linux, Intel or AMD, or ARM | Its tests pass; not tried by hand |
 
-The plugin carries a program of its own for each, which keeps the runs. It sends
+To review a change takes git; to review existing code does not. The plugin carries a
+program of its own for each system, which keeps the runs. It sends
 nothing anywhere. For a project on a Windows shared folder (`\\server\share`) the pane
 shows no reviews, since Claude Code lets no plugin read one.
 

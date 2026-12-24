@@ -28,7 +28,8 @@ always complete.
 
 The root is where the run is written and the widest folder reviewers may read.
 Name it to the person. Then do §2 items 2 to 4 and §3 of `SKILL.md` with it,
-giving the root as `cwd` to `review_run` and `review_delete` there.
+giving the root as `cwd` to `review_run` and `review_delete` **there only**: in every call
+with a `code`, a `cwd` would have the person's paths start from another folder.
 
 ## 2. Leave out dependencies and build output
 
@@ -103,7 +104,7 @@ When `defaults.ask` is `false`, state the same facts and go on.
 ## 5. Create the run
 
 `review_run` with `action` `start`, as in `SKILL.md` §5 but with `code` in place of
-`change`: the same `code` as the check that passed, with its `scope`. With `deep`,
+`change`, and no `cwd`: the same `code` as the check that passed, with its `scope`. With `deep`,
 `code` also has `dimensions`, how many are run.
 
 It refuses if a file has come or gone since the check. Then nothing was made: show

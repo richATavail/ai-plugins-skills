@@ -28,7 +28,7 @@ const object = (properties: Readonly<Record<string, unknown>>, required: readonl
 })
 const list = (items: unknown, description: string) => ({ type: 'array', items, description })
 
-const CWD = text("a folder of the project, when that is not the one this session started in")
+const CWD = text("a folder of the project, when that is not the one this session started in; leave it out with code, whose paths start from there")
 const RUN = text("the run: its folder, a file in it such as report.html, or its ID")
 
 const CODE = {
