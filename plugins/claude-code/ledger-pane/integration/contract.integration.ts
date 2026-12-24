@@ -9,12 +9,14 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { test } from 'node:test'
 
-import { toolRequest } from '../hooks/model.ts'
+import { dayLabel, namedAfter, toolRequest } from '../hooks/model.ts'
 import {
   editDecision,
   literal,
   load,
   logAnswer,
+  moveItem,
+  moveItemToNewSession,
   open,
   openDecision,
   reopenDecision,
@@ -33,9 +35,9 @@ import { LATER, NOW, ROOT, fresh } from './harness.ts'
 /** A JSON object whose fields each step or row reads as it needs. */
 type Fields = Record<string, unknown>
 type Case = {
-  start: { sessions?: { id: string; raiser: string }[]; items?: Fields[]; events?: Fields[] }
+  start: { topics?: { id: string; name: string }[]; sessions?: { id: string; raiser: string; topic?: string }[]; items?: Fields[]; events?: Fields[] }
   steps: (Fields & { do: string; by?: string; gives: unknown })[]
-  end: { items: Fields[]; events: Fields[] }
+  end: { items: Fields[]; events: Fields[]; sessions?: Fields[] }
 }
 
 const CASES = new URL('../../../../contract/ledger-pane/', import.meta.url)
@@ -57,13 +59,14 @@ const insert = (table: string, base: Fields, row: Fields): string => {
 }
 
 /** Puts in what a case starts from. */
-async function begin(run: Runner, { sessions = [], items = [], events = [] }: Case['start']): Promise<void> {
+async function begin(run: Runner, { topics = [], sessions = [], items = [], events = [] }: Case['start']): Promise<void> {
   await run(
     [
       'BEGIN IMMEDIATE;',
       insert('projects', { root: ROOT, first_seen: NOW }, {}),
-      ...sessions.flatMap(({ id, raiser }) => [
-        insert('sessions', { project: ROOT, id, name: 'Oct 22', name_source: 'date', created_at: NOW, updated_at: NOW }, {}),
+      ...topics.map(row => insert('topics', { project: ROOT, created_at: NOW, updated_at: NOW }, row)),
+      ...sessions.flatMap(({ id, raiser, topic = null }) => [
+        insert('sessions', { project: ROOT, id, topic, name: 'Oct 22', name_source: 'date', created_at: NOW, updated_at: NOW }, {}),
         insert('session_links', { claude_session: raiser, project: ROOT, ledger_session: id, linked_at: NOW }, {}),
       ]),
       ...items.map(row =>
@@ -146,6 +149,13 @@ async function act(run: Runner, step: Case['steps'][number], session: string, ra
       const item = (await load(run)).items.find(one => one.id === id && one.tracker === ticket.tracker)
       return { kind: (await untrack(run, ticket, item?.title ?? '', raiser, LATER)) ? 'untracked' : 'missing' }
     }
+    case 'move': {
+      const to = step.to as { session: string } | { topic: string | null; name: string }
+      if ('session' in to) return { kind: (await moveItem(run, ticket, { project: ROOT, session: to.session }, raiser, LATER)) ? 'moved' : 'missing' }
+      const made = await moveItemToNewSession(run, ticket, to.topic, to.name, raiser, LATER)
+      if (made !== null) ids.set(text('as'), made)
+      return { kind: made === null ? 'missing' : 'moved' }
+    }
     case 'answers':
       return (await load(run)).items.flatMap(item => {
         if (item.kind !== 'decision' || item.sessionId !== raiser || item.answer === null) return []
@@ -178,25 +188,40 @@ for (const name of names('written/')) {
       assert.ok(raiser !== undefined, `step ${at + 1} is by ${session}, which the case does not start with`)
       assert.deepEqual(await act(run, step, session, raiser, ids), step.gives, `step ${at + 1}, ${step.do}`)
     }
-    const named = (row: Fields, field: string): Fields => ({ ...row, [field]: ids.get(String(row[field])) ?? row[field] })
+    // A step's name for an ID may stand in any text the case gives.
+    const known = (value: unknown): unknown =>
+      typeof value === 'string' ? value.replace(/^\$\w+/, name => ids.get(name) ?? name) : value
+    const named = (row: Fields): Fields => Object.fromEntries(Object.entries(row).map(([field, value]) => [field, known(value)]))
 
     // The options are compared as they are stored, since both programs compare
     // that text to tell whether an edit changes them.
-    const items = end.items.map(row => ({ ...named(row, 'id'), ...('options' in row ? { options: JSON.stringify(row.options) } : {}) }))
+    const items = end.items.map(row => ({ ...named(row), ...('options' in row ? { options: JSON.stringify(row.options) } : {}) }))
     const heldItems = (await run('SELECT * FROM items ORDER BY tracker, id;')).map(row => ({
       ...row,
       is_settled: row.settled_at !== null,
       is_reported: row.reported_at !== null,
       is_reported_anew: row.reported_at !== null && row.reported_at !== NOW,
       is_checked: row.checked_at !== null,
+      is_updated: row.updated_at !== NOW,
+      is_created_anew: row.created_at !== NOW,
     }))
     assert.deepEqual(matching(heldItems, items), items)
 
-    const events = end.events.map(row => named(row, 'item_id'))
+    const events = end.events.map(named)
     const heldEvents = (await run('SELECT * FROM events ORDER BY seq;')).map(row => ({ ...row, delivered: row.delivered === 1 }))
     assert.deepEqual(matching(heldEvents, events), events)
+    if (end.sessions === undefined) return
+    const sessions = end.sessions.map(named)
+    const heldSessions = (await run('SELECT * FROM sessions ORDER BY rowid;')).map(row => ({ ...row, is_asked: row.topic_asked_at !== null }))
+    assert.deepEqual(matching(heldSessions, sessions), sessions)
   })
 }
+
+test('names: sessions', () => {
+  for (const { title, named } of readCase<{ title: string; named: string }[]>('names/sessions.json')) {
+    assert.equal(namedAfter(LATER, title), named.replace('DAY', dayLabel(LATER)))
+  }
+})
 
 /** What each tool's input is read as, in the words of the cases. */
 const READERS: Record<string, (input: Fields) => Fields | { refusal: string }> = {

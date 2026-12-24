@@ -35,6 +35,7 @@ in the plugin's pane, without going there.
 | Another item | Into that item's session |
 | A topic, or Unsorted | Into a new session there, named for the day and the item: `Dec 23 · Which store?` |
 | Nothing, inside a session | Into that session |
+| Nothing, inside a topic that is empty | Into a new session there, as from its row |
 
 - Where it cannot go (another project, a project's row, the session it is in), `m` is not
   among the keys at the bottom. Pressed all the same, it says why, and the item stays held.

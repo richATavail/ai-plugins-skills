@@ -17,7 +17,8 @@ use crate::{
 	item::{
 		Contents, Item, ItemKind, Outcome, ProjectSummary, Said, Settlement,
 	},
-	text::trim,
+	store::Target,
+	text::{named_after, now, trim},
 	tracker::Ticket,
 };
 
@@ -223,6 +224,9 @@ pub(crate) enum Act {
 	Mark(String, (String, String), bool),
 	/// To stop tracking a ticket of the project's, by tracker and ID.
 	Untrack(String, (String, String)),
+	/// To move an item of the project's, by tracker and ID; then come its name,
+	/// and what to say once it is there.
+	Move(String, (String, String), Target, (String, String)),
 	/// To end the view.
 	Quit,
 }
@@ -232,6 +236,8 @@ pub(crate) enum Act {
 pub(crate) enum Done {
 	/// It was done.
 	Yes(String),
+	/// The item of this name was moved.
+	Moved(String, String),
 	/// It was not, and what they typed for it is kept.
 	No(String),
 }
@@ -295,6 +301,12 @@ pub(crate) struct State {
 	seen: Seen,
 	/// What was typed and put aside.
 	drafts: Vec<Draft>,
+	/// The item held to be moved, until it is put down.
+	pub(crate) moving: Option<Box<About>>,
+	/// When the last one was.
+	moved: Option<Instant>,
+	/// Whether the place's contents are yet to be read for the first time.
+	is_awaited: bool,
 }
 
 /// The tracker and ID that name a ticket.
@@ -445,6 +457,9 @@ impl State {
 			is_folded: true,
 			seen: Seen::default(),
 			drafts: Vec::new(),
+			moving: None,
+			moved: None,
+			is_awaited: true,
 		}
 	}
 
@@ -473,6 +488,9 @@ impl State {
 	/// stay as they are, and so does what was shown when the ledger cannot be
 	/// read for the moment.
 	pub(crate) fn take(&mut self, held: Held) {
+		let was_known =
+			!self.is_awaited && matches!(self.held, Held::Ledger(..));
+		let (place, was_empty) = (self.place.clone(), self.rows.is_empty());
 		self.held = held;
 		if let Held::Ledger(projects, contents) = &self.held {
 			let is_gone = match &self.place {
@@ -500,6 +518,7 @@ impl State {
 		let old = old.or_else(|| self.missed.take());
 		let read = self.item().and_then(read_at);
 		self.gather();
+		self.follow_hold();
 		if self.rows.is_empty() {
 			self.missed = old;
 			self.select_first();
@@ -509,6 +528,15 @@ impl State {
 			self.select(old.as_ref());
 			let is_same = self.rows.get(self.selected).map(Row::key) == old;
 			if !is_same || self.item().and_then(read_at) != read {
+				self.surprised = Some(Instant::now());
+			}
+		}
+		if matches!(self.held, Held::Ledger(..)) {
+			self.is_awaited = false;
+			// A key does something in an empty place too.
+			let is_other =
+				self.place != place || self.rows.is_empty() != was_empty;
+			if was_known && is_other {
 				self.surprised = Some(Instant::now());
 			}
 		}
@@ -603,6 +631,18 @@ impl State {
 				}
 				self.say(words, false);
 			}
+			Done::Moved(name, words) => {
+				self.moving = None;
+				// Followed to where it is now, if that is on the screen.
+				let key = Key::Item(name);
+				if self.rows.iter().any(|row| row.key() == key) {
+					self.select(Some(&key));
+					self.close();
+				}
+				self.surprised = None;
+				self.moved = Some(Instant::now());
+				self.say(words, false);
+			}
 			Done::No(words) => self.say(words, true),
 		}
 	}
@@ -669,6 +709,7 @@ impl State {
 			if let Some(Row::Project(one)) = self.rows.get(self.selected) {
 				self.place = Place::Project(one.root.clone());
 				self.missed = None;
+				self.is_awaited = true;
 				// Its contents are yet to be read, and are not this one's.
 				self.rows = Vec::new();
 				if let Held::Ledger(_, contents) = &mut self.held {
@@ -856,6 +897,132 @@ impl State {
 		Some(Act::Mark(root, key, true))
 	}
 
+	/// Where the held item would go from here; else why it cannot, in words for
+	/// the person.
+	pub(crate) fn target(&self) -> Result<Target, String> {
+		let Some(about) = &self.moving else {
+			return Err("Nothing is held to be moved.".to_owned());
+		};
+		let name = about.item.name();
+		let Some(contents) = self.contents() else {
+			return Err(format!(
+				"The ledger cannot be read, so {name} cannot be moved now."
+			));
+		};
+		if self.project() != Some(&*about.root) {
+			let project = project_name(&about.root);
+			return Err(format!(
+				"{name} can only be moved within its project, {project}."
+			));
+		}
+		let new = |topic: &Option<String>| Target::New {
+			topic: topic.clone(),
+			name: named_after(&now(), &about.item.title),
+		};
+		let target = match (self.rows.get(self.selected), &self.place) {
+			(Some(Row::Topic { id, .. }), _) => new(id),
+			(Some(Row::Session { id, .. }), _) => Target::Session(id.clone()),
+			(Some(Row::Item(item)), _) => {
+				Target::Session(item.ledger_session.clone())
+			}
+			// Nothing to select there: it goes into the place itself.
+			(None, Place::Topic(_, topic)) => new(topic),
+			(None, Place::Session(_, id)) => Target::Session(id.clone()),
+			(Some(Row::Project(_)), _)
+			| (None, Place::All | Place::Project(_)) => {
+				return Err(format!("Select where {name} is to go."));
+			}
+		};
+		// Where it is by now, which may not be where it was when taken up.
+		let is_there = contents.items.iter().any(|item| {
+			item.name() == name
+				&& target == Target::Session(item.ledger_session.clone())
+		});
+		if is_there {
+			return Err(format!("{name} is in this session already."));
+		}
+		Ok(target)
+	}
+
+	/// What to say of an item that went there.
+	fn told_of(&self, name: &str, target: &Target) -> String {
+		let sessions = self.contents().map_or(&[][..], |all| &all.sessions);
+		let topics = self.contents().map_or(&[][..], |all| &all.topics);
+		let (session, topic) = match target {
+			Target::Session(id) => {
+				let session = sessions.iter().find(|one| one.id == *id);
+				let named = session.map_or(&**id, |one| &*one.name);
+				let topic = session.and_then(|one| one.topic.as_ref());
+				(format!("\"{named}\" now"), topic)
+			}
+			Target::New { topic, .. } => {
+				("a new session now".to_owned(), topic.as_ref())
+			}
+		};
+		let topic =
+			topic.and_then(|id| topics.iter().find(|one| one.id == *id));
+		let topic = topic.map_or_else(
+			|| "Unsorted".to_owned(),
+			|topic| format!("topic \"{}\"", topic.name),
+		);
+		format!("{name} is in {session}, in {topic}.")
+	}
+
+	/// `m`: holds the selected item, or puts the one held where the person is.
+	fn hold_or_move(&mut self) -> Option<Act> {
+		let Some(about) = &self.moving else {
+			self.moving = self.about();
+			if self.moving.is_none() {
+				self.say("Select a decision or ticket to move first.", true);
+			}
+			return None;
+		};
+		let (root, name) = (about.root.clone(), about.item.name());
+		let key = ticket_key(&about.item)
+			.unwrap_or_else(|| (String::new(), about.item.id.clone()));
+		match self.target() {
+			Ok(target) => {
+				let words = self.told_of(&name, &target);
+				Some(Act::Move(root, key, target, (name, words)))
+			}
+			Err(why) => {
+				self.say(why, true);
+				None
+			}
+		}
+	}
+
+	/// `x`: lets the held item go.
+	fn let_go(&mut self) {
+		if let Some(about) = self.moving.take() {
+			let name = about.item.name();
+			self.say(format!("{name} stays where it was."), false);
+		}
+	}
+
+	/// Keeps to the held item as it is by now, whose title names a session made
+	/// for it, and lets it go when its project does not have it any more.
+	fn follow_hold(&mut self) {
+		let Some(about) = &self.moving else {
+			return;
+		};
+		if self.project() != Some(&*about.root) {
+			return;
+		}
+		let Some(contents) = self.contents() else {
+			return;
+		};
+		let name = about.item.name();
+		let now = contents.items.iter().find(|item| item.name() == name);
+		let now = now.cloned();
+		if let (Some(item), Some(about)) = (now, &mut self.moving) {
+			about.item = item;
+			return;
+		}
+		self.moving = None;
+		self.say(format!("{name} is not in the ledger any more."), true);
+	}
+
 	/// Shows other rows than before, keeping to the selected one.
 	fn regather(&mut self) {
 		let old = self.rows.get(self.selected).map(Row::key);
@@ -890,6 +1057,8 @@ impl State {
 			KeyCode::Char('r') => return self.resolve(),
 			KeyCode::Char('d') => self.drop_it(),
 			KeyCode::Char('o') => return self.reopen(),
+			KeyCode::Char('m') => return self.hold_or_move(),
+			KeyCode::Char('x') => self.let_go(),
 			KeyCode::Char(digit @ '1'..='9') => {
 				return self.answer(digit as usize - '0' as usize);
 			}
@@ -995,6 +1164,17 @@ impl State {
 		if is_control && key.code == KeyCode::Char('c') {
 			return Some(Act::Quit);
 		}
+		// Pressed once too often, or held down, it would take up what is
+		// selected now, and what was said of the move would be gone.
+		let is_just_moved =
+			self.moved.is_some_and(|since| since.elapsed() < SURPRISE);
+		if is_just_moved
+			&& self.mode == Mode::List
+			&& key.code == KeyCode::Char('m')
+		{
+			self.moved = Some(Instant::now());
+			return None;
+		}
 		let is_kept =
 			self.notice.as_ref().is_some_and(|(_, is_error)| *is_error)
 				&& self.noticed.is_some_and(|since| since.elapsed() < KEPT);
@@ -1006,7 +1186,7 @@ impl State {
 			Mode::List => {
 				let is_done_to_item = matches!(
 					key.code,
-					KeyCode::Char('1'..='9' | 'r' | 'd' | 'o')
+					KeyCode::Char('1'..='9' | 'r' | 'd' | 'o' | 'm')
 				);
 				if is_done_to_item && !self.is_meant(key.kind) {
 					return None;
@@ -1701,6 +1881,265 @@ mod tests {
 		let untrack = Act::Untrack(ROOT.to_owned(), key);
 		assert_eq!(tap(&mut state, 'y'), Some(untrack));
 		assert_eq!(state.mode, Mode::List);
+	}
+
+	/// What `m` asks for: the held item's key, where it goes, and the words.
+	fn moved(act: Option<Act>) -> (String, Target, String) {
+		match act {
+			Some(Act::Move(root, (tracker, id), target, (name, words))) => {
+				assert_eq!(root, ROOT);
+				assert_eq!(name, [&*tracker, &*id].join(" ").trim_start());
+				(id, target, words)
+			}
+			other => panic!("nothing is moved: {other:?}"),
+		}
+	}
+
+	/// The held item goes where the person is by then.
+	#[test]
+	fn an_item_goes_where_m_is_pressed_again() {
+		let into = |id: &str| Target::Session(id.to_owned());
+		let mut state = view();
+		pick(&mut state, "D-1");
+		assert_eq!(tap(&mut state, 'm'), None);
+		assert_eq!(state.moving.as_ref().map(|one| &*one.item.id), Some("D-1"));
+		pick(&mut state, "S-B");
+		let (id, target, words) = moved(tap(&mut state, 'm'));
+		assert_eq!((&*id, target), ("D-1", into("S-B")));
+		assert_eq!(words, "D-1 is in \"Dec 22\" now, in Unsorted.");
+		pick(&mut state, "ab-1");
+		assert_eq!(moved(tap(&mut state, 'm')).1, into("S-B"));
+
+		let new = |topic: Option<&str>| {
+			let title = "What of D-1?";
+			(topic.map(str::to_owned), named_after(&now(), title))
+		};
+		for (row, topic, place) in [
+			("checkout", Some("T-1"), "topic \"checkout\""),
+			("Unsorted", None, "Unsorted"),
+		] {
+			state.selected = rows(&state)
+				.iter()
+				.position(|one| one.starts_with(row))
+				.expect("the topic is there");
+			let (_, target, words) = moved(tap(&mut state, 'm'));
+			let (topic, name) = new(topic);
+			assert_eq!(target, Target::New { topic, name });
+			assert_eq!(
+				words,
+				format!("D-1 is in a new session now, in {place}.")
+			);
+		}
+	}
+
+	/// The place may have nothing in it to select.
+	#[test]
+	fn an_item_goes_into_an_empty_place_too() {
+		let mut state = view();
+		pick(&mut state, "D-1");
+		tap(&mut state, 'm');
+		state.go(Place::Session(ROOT.to_owned(), "S-C".to_owned()));
+		assert_eq!(state.rows, []);
+		let target = moved(tap(&mut state, 'm')).1;
+		assert_eq!(target, Target::Session("S-C".to_owned()));
+		let mut contents = contents();
+		contents.topics.push(Topic {
+			id: "T-3".to_owned(),
+			name: "empty".to_owned(),
+			is_archived: false,
+		});
+		state.take(held(contents));
+		state.go(Place::Topic(ROOT.to_owned(), Some("T-3".to_owned())));
+		assert_eq!(state.rows, []);
+		let target = moved(tap(&mut state, 'm')).1;
+		assert!(
+			matches!(target, Target::New { topic: Some(id), .. } if id == "T-3")
+		);
+	}
+
+	/// An ID is an item's in its own project only.
+	#[test]
+	fn where_an_item_cannot_go_it_stays_held() {
+		let mut state = view();
+		pick(&mut state, "S-A");
+		assert_eq!(tap(&mut state, 'm'), None);
+		let said = |state: &State| state.notice.clone().expect("it says why");
+		assert_eq!(
+			said(&state).0,
+			"Select a decision or ticket to move first."
+		);
+		pick(&mut state, "D-1");
+		tap(&mut state, 'm');
+		for row in ["S-A", "jira P-1"] {
+			pick(&mut state, row);
+			assert_eq!(tap(&mut state, 'm'), None);
+			assert_eq!(
+				said(&state),
+				("D-1 is in this session already.".to_owned(), true)
+			);
+		}
+		for (_, project) in [(0, "all"), (1, "alone")] {
+			while project == "all" && state.place != Place::All {
+				tap(&mut state, 'u');
+			}
+			if project == "alone" {
+				pick(&mut state, "Alone");
+				press(&mut state, KeyCode::Enter);
+				state.take(held(Contents::default()));
+			}
+			assert_eq!(tap(&mut state, 'm'), None);
+			let words = "D-1 can only be moved within its project, app.";
+			assert_eq!(said(&state).0, words);
+			assert!(state.moving.is_some());
+		}
+	}
+
+	/// Moving something is no reason to lose a hold by the way.
+	#[test]
+	fn an_item_is_held_until_it_is_put_down() {
+		let mut state = view();
+		pick(&mut state, "jira P-1");
+		tap(&mut state, 'm');
+		tap(&mut state, 'u');
+		pick(&mut state, "app");
+		press(&mut state, KeyCode::Enter);
+		assert!(state.moving.is_some(), "its project is yet to be read");
+		state.take(held(contents()));
+		state.done(Done::Yes("Something else was done.".to_owned()));
+		state.done(Done::No("The ledger is busy.".to_owned()));
+		assert!(state.moving.is_some());
+
+		let mut after = contents();
+		after.items[0].ledger_session = "S-B".to_owned();
+		state.take(held(after));
+		state.done(Done::Moved("jira P-1".to_owned(), "There.".to_owned()));
+		assert!(state.moving.is_none());
+		assert_eq!(state.notice, Some(("There.".to_owned(), false)));
+		assert_eq!(picked(&state), "jira P-1");
+	}
+
+	/// The hold ends by `x`, or with the item.
+	#[test]
+	fn x_lets_an_item_go() {
+		let mut state = view();
+		assert_eq!(tap(&mut state, 'x'), None);
+		assert_eq!(state.notice, None, "nothing is held");
+		pick(&mut state, "D-1");
+		tap(&mut state, 'm');
+		tap(&mut state, 'x');
+		assert!(state.moving.is_none());
+		assert_eq!(
+			state.notice,
+			Some(("D-1 stays where it was.".to_owned(), false))
+		);
+
+		tap(&mut state, 'm');
+		let mut without = contents();
+		without.items.retain(|item| item.id != "D-1");
+		state.take(held(without));
+		assert!(state.moving.is_none());
+	}
+
+	/// Nothing to select is something to put an item into, so a key is not
+	/// meant for a list that has only just become empty, or been filled.
+	#[test]
+	fn an_item_is_not_put_where_the_list_just_changed() {
+		let with = |change: &dyn Fn(&mut Contents)| {
+			let mut all = contents();
+			all.topics.push(Topic {
+				id: "T-3".to_owned(),
+				name: "empty".to_owned(),
+				is_archived: false,
+			});
+			change(&mut all);
+			held(all)
+		};
+		let nothing = |_: &mut Contents| {};
+		let holding = |place: Place| {
+			let mut state = view();
+			state.take(with(&nothing));
+			pick(&mut state, "D-1");
+			tap(&mut state, 'm');
+			state.go(place);
+			state
+		};
+		let topic =
+			|id: &str| Place::Topic(ROOT.to_owned(), Some(id.to_owned()));
+		// The topic goes, and the view up to the project.
+		let mut state = holding(topic("T-3"));
+		assert!(state.target().is_ok(), "it could go there before");
+		state.take(with(&|all| all.topics.retain(|one| one.id != "T-3")));
+		assert_eq!(state.place, Place::Project(ROOT.to_owned()));
+		assert_eq!(tap(&mut state, 'm'), None);
+		assert!(state.moving.is_some());
+		// An agent's item comes into the empty topic.
+		let mut state = holding(topic("T-3"));
+		state.take(with(&|all| all.sessions[1].topic = Some("T-3".to_owned())));
+		assert_eq!(tap(&mut state, 'm'), None);
+		// The last item there is settled.
+		let mut state = holding(topic("T-2"));
+		state.take(with(&|all| all.items.retain(|one| one.id != "D-4")));
+		assert_eq!(state.rows, []);
+		assert_eq!(tap(&mut state, 'm'), None);
+		// What is read for the first time is no surprise.
+		let mut state = holding(Place::Project(ROOT.to_owned()));
+		tap(&mut state, 'u');
+		pick(&mut state, "app");
+		press(&mut state, KeyCode::Enter);
+		state.take(with(&nothing));
+		pick(&mut state, "S-B");
+		assert!(tap(&mut state, 'm').is_some());
+	}
+
+	/// The new session keeps the title for good.
+	#[test]
+	fn a_held_item_is_known_as_it_is_by_now() {
+		let mut state = view();
+		pick(&mut state, "D-1");
+		tap(&mut state, 'm');
+		let mut reworded = contents();
+		reworded.items[1].title = "Which one, then?".to_owned();
+		state.take(held(reworded));
+		let about = state.moving.as_ref().expect("it is held still");
+		assert_eq!(about.item.title, "Which one, then?");
+	}
+
+	/// The key may be pressed twice, or be held down.
+	#[test]
+	fn a_second_m_takes_nothing_up_again() {
+		let mut state = view();
+		pick(&mut state, "D-1");
+		tap(&mut state, 'm');
+		state.done(Done::Moved("D-1".to_owned(), "There.".to_owned()));
+		assert_eq!(tap(&mut state, 'm'), None);
+		assert!(state.moving.is_none());
+		assert_eq!(state.notice, Some(("There.".to_owned(), false)));
+	}
+
+	/// It is not the project that is wrong when nothing can be read.
+	#[test]
+	fn a_ledger_that_cannot_be_read_is_what_is_told_of() {
+		let mut state = view();
+		pick(&mut state, "D-1");
+		tap(&mut state, 'm');
+		state.take(Held::Unusable("It is of a newer kind.".to_owned()));
+		let words = "The ledger cannot be read, so D-1 cannot be moved now.";
+		assert_eq!(state.target(), Err(words.to_owned()));
+	}
+
+	/// In a field they are letters like any other.
+	#[test]
+	fn m_and_x_are_typed_in_a_field() {
+		let mut state = view();
+		pick(&mut state, "D-1");
+		tap(&mut state, 'r');
+		tap(&mut state, 'm');
+		tap(&mut state, 'x');
+		let Mode::Writing(_, _, field) = &state.mode else {
+			panic!("no field is open");
+		};
+		assert_eq!(field.text(), "mx");
+		assert!(state.moving.is_none());
 	}
 
 	/// Long details are read to their end before the next row is come to.

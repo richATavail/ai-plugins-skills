@@ -134,6 +134,33 @@ pub(crate) fn day_label(time: &str) -> String {
 	)
 }
 
+/// How many characters of a title a session's name keeps, as JavaScript counts
+/// them, which the plugin is written in.
+const NAME_MOST: usize = 120;
+
+/// A name for a ledger session made for an item at `time`, of the day and
+/// the item's title on one line: `Dec 23 · Which store?`. The plugin names
+/// one so too, by the cases in `contract/ledger-pane/names`.
+pub(crate) fn named_after(time: &str, title: &str) -> String {
+	let (day, words) = (day_label(time), flat(title));
+	if words.is_empty() {
+		return day;
+	}
+	if words.encode_utf16().count() <= NAME_MOST {
+		return format!("{day} · {words}");
+	}
+	let mut room = NAME_MOST - 1;
+	let kept: String = words
+		.chars()
+		.take_while(|c| {
+			let left = room.checked_sub(c.len_utf16());
+			room = left.unwrap_or(0);
+			left.is_some()
+		})
+		.collect();
+	format!("{day} · {kept}…")
+}
+
 /// Crockford's base32, which leaves out I, L, O and U.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -192,5 +219,21 @@ mod tests {
 	fn a_cut_text_is_as_wide_as_allowed() {
 		assert_eq!(clip("ééééé", 5), "ééééé");
 		assert_eq!(clip("éééééé", 5), "éééé…");
+	}
+
+	/// The plugin names such a session too, and by the same cases.
+	#[test]
+	fn a_session_is_named_as_the_plugin_names_it() {
+		let cases =
+			include_str!("../../contract/ledger-pane/names/sessions.json");
+		let cases: serde_json::Value =
+			serde_json::from_str(cases).expect("the cases are JSON");
+		let time = "2026-10-23T12:00:00.000Z";
+		for case in cases.as_array().expect("a list") {
+			let [title, named] =
+				["title", "named"].map(|key| case[key].as_str().expect("text"));
+			let named = named.replace("DAY", &day_label(time));
+			assert_eq!(named_after(time, title), named);
+		}
 	}
 }

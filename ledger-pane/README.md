@@ -50,12 +50,18 @@ your editor's own terminal: Zed, VS Code and the JetBrains IDEs each have one.
 | `r` | Resolves the decision, or marks the ticket done |
 | `d` | Drops the decision, or stops tracking the ticket after a `y` |
 | `o` | Opens again what is done |
+| `m` | Takes up the selected decision or ticket, to be moved. Go to where it belongs, and `m` puts it there: into the session you are on, or the session of the item you are on; on a topic or Unsorted, into a new session made for it. It stays in its project |
+| `x` | Lets go of what `m` took up, which then stays where it was |
 | `u`, Backspace | Goes up |
 | `s` | Shows or hides what is done |
 | `i` | Shows a project's topics only, or what is in them too |
 | `v` | Puts the details beside the list, or beneath the row, until you quit or change `layout` in `view.toml` |
 | `?` | Lists the keys |
 | `q`, Ctrl-C | Quits |
+
+**Some things are done only in the Claude Code plugin's pane:** moving a whole session to
+another topic, making, renaming, merging, archiving and clearing topics, and promoting a decision to a
+bead.
 
 In a field, Enter sends, and Alt-Enter or Ctrl-J begins a new line. Esc puts what you
 typed aside, and it is there again when you come back to that field. While a field

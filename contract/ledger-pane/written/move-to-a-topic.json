@@ -1,0 +1,159 @@
+{
+  "why": "An item moved to a topic, or to none, gets a ledger session of its own there, which is named by what moves it and is not asked about a topic. None is made for an item that is not there.",
+  "start": {
+    "topics": [
+      {
+        "id": "T-0001",
+        "name": "Parser"
+      }
+    ],
+    "sessions": [
+      {
+        "id": "S-0003",
+        "raiser": "mcp:S-0003"
+      }
+    ],
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "S-0003",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [],
+        "session_id": "mcp:S-0003"
+      },
+      {
+        "tracker": "jira",
+        "id": "PROJ-1",
+        "ledger_session": "S-0003",
+        "kind": "ticket",
+        "title": "Fix the pager",
+        "status": "Done",
+        "session_id": "mcp:S-0003",
+        "is_settled": true
+      }
+    ],
+    "events": []
+  },
+  "steps": [
+    {
+      "do": "move",
+      "person": true,
+      "tracker": "",
+      "id": "D-0001",
+      "to": {
+        "topic": "T-0001",
+        "name": "Dec 23 · Which store?"
+      },
+      "by": "S-0003",
+      "as": "$a",
+      "gives": {
+        "kind": "moved"
+      }
+    },
+    {
+      "do": "move",
+      "person": true,
+      "tracker": "jira",
+      "id": "PROJ-1",
+      "to": {
+        "topic": null,
+        "name": "Dec 23 · Fix the pager"
+      },
+      "by": "S-0003",
+      "as": "$b",
+      "gives": {
+        "kind": "moved"
+      }
+    },
+    {
+      "do": "move",
+      "person": true,
+      "tracker": "",
+      "id": "D-0404",
+      "to": {
+        "topic": "T-0001",
+        "name": "Dec 23 · Nothing"
+      },
+      "by": "S-0003",
+      "gives": {
+        "kind": "missing"
+      }
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "$a",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [],
+        "session_id": "mcp:S-0003",
+        "is_updated": true,
+        "is_created_anew": false,
+        "source": "tool",
+        "is_checked": false
+      },
+      {
+        "tracker": "jira",
+        "id": "PROJ-1",
+        "ledger_session": "$b",
+        "kind": "ticket",
+        "title": "Fix the pager",
+        "status": "Done",
+        "session_id": "mcp:S-0003",
+        "is_settled": true,
+        "is_updated": true,
+        "is_created_anew": false,
+        "source": "tool",
+        "is_checked": false
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "moved",
+        "detail": "$a (Dec 23 · Which store?) in topic \"Parser\"",
+        "session_id": "mcp:S-0003",
+        "delivered": false
+      },
+      {
+        "tracker": "jira",
+        "item_id": "PROJ-1",
+        "title": "Fix the pager",
+        "actor": "person",
+        "action": "moved",
+        "detail": "$b (Dec 23 · Fix the pager) in Unsorted",
+        "session_id": "mcp:S-0003",
+        "delivered": false
+      }
+    ],
+    "sessions": [
+      {
+        "id": "S-0003",
+        "topic": null,
+        "name": "Oct 22"
+      },
+      {
+        "id": "$a",
+        "topic": "T-0001",
+        "name": "Dec 23 · Which store?",
+        "name_source": "prompt",
+        "is_asked": true
+      },
+      {
+        "id": "$b",
+        "topic": null,
+        "name": "Dec 23 · Fix the pager",
+        "name_source": "prompt",
+        "is_asked": true
+      }
+    ]
+  }
+}

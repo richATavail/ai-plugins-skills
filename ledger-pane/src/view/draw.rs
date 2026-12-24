@@ -540,6 +540,12 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 		Mode::Help => vec!["any key back"],
 		Mode::List => {
 			let mut keys = Vec::new();
+			if state.moving.is_some() {
+				if state.target().is_ok() {
+					keys.push("m put it here");
+				}
+				keys.push("x let go");
+			}
 			if let Some(item) = state.item() {
 				let is_ticket = matches!(item.kind, ItemKind::Ticket { .. });
 				let act = match (is_ticket, item.is_outstanding()) {
@@ -554,6 +560,9 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 					(true, _) => &["d untrack"][..],
 				};
 				keys.extend(act);
+				if state.moving.is_none() {
+					keys.push("m move");
+				}
 			} else {
 				keys.push("enter open");
 			}
@@ -643,7 +652,7 @@ fn key_of(words: &str, shows_options: bool) -> Option<KeyEvent> {
 }
 
 /// Every key, for the person who asks.
-const HELP: [(&str, &str); 15] = [
+const HELP: [(&str, &str); 16] = [
 	("↑ ↓  k j", "move"),
 	("page up, page down, home, end", "move further"),
 	("enter", "open what is selected, or go into its details"),
@@ -652,6 +661,7 @@ const HELP: [(&str, &str); 15] = [
 	("r", "resolve the decision, or mark the ticket done"),
 	("d", "drop the decision, or stop tracking the ticket"),
 	("o", "open again what is done"),
+	("m", "take up an item, then put it where you are; x lets go"),
 	("s", "show or hide what is done"),
 	("i", "show a project's topics only, or what is in them too"),
 	("v", "put the details beside the list, or beneath the row"),
@@ -963,6 +973,27 @@ fn draw_field(
 	above
 }
 
+/// The line that names the item held to be moved, and says what to do with it.
+/// Of a long title there is as much as there is room for.
+fn held_line(state: &State, room: usize) -> Option<String> {
+	let item = &state.moving.as_ref()?.item;
+	let lead = format!("Moving {}", plain_line(&item.name()));
+	let long = ". Go where it belongs and press m; x lets it go.";
+	let short = ": m puts, x lets it go.";
+	// With at least the beginning of the title, and its quotes and space.
+	let left = |tail: &str| {
+		room.checked_sub(width(&lead) + width(tail) + 3)
+			.filter(|left| *left >= 8)
+	};
+	let (tail, left) = match (left(long), left(short)) {
+		(Some(left), _) => (long, left),
+		(None, Some(left)) => (short, left),
+		(None, None) => return Some(cut(&format!("{lead}{short}"), room)),
+	};
+	let title = cut(&plain_line(&item.title), left);
+	Some(format!("{lead} \"{title}\"{tail}"))
+}
+
 /// What there is to tell the person: what their last key came to, or else what
 /// is wrong with their settings.
 fn notices(
@@ -1029,7 +1060,8 @@ pub(crate) fn draw(
 		draw_keys(part, state, &mut places);
 	});
 	let room = usize::from(all.width) - 2;
-	let told = notices(state, mistakes, room);
+	let mut told = notices(state, mistakes, room);
+	told.extend(held_line(state, room).map(|line| (line, None)));
 	let told_height = u16::try_from(told.len()).unwrap_or(0);
 	let body = row(all.y + 1, all.height - 2 - told_height);
 	let told_at = row(body.y + body.height, told_height);
@@ -1321,7 +1353,7 @@ mod tests {
 			"                                                                   │   4  Something else…",
 			" Unsorted                                                 1 ?  0 ● │",
 			"  S-0RPC  Dec 22                                                   │  Raised by Claude in S-4KT2 \"Dec 22\", Dec",
-			" 1-9 answer   r resolve   d drop   u up   s show done   i fold   v stacked   ? help   q quit",
+			" 1-9 answer   r resolve   d drop   m move   u up   s show done   i fold   v stacked   ? help   q quit",
 		];
 		assert_eq!(text(&screen), expected);
 		assert!(places.seen.is_side);
@@ -1395,6 +1427,7 @@ mod tests {
 		let expected = [
 			is("r resolve", KeyCode::Char('r')),
 			is("d drop", KeyCode::Char('d')),
+			is("m move", KeyCode::Char('m')),
 			is("u up", KeyCode::Char('u')),
 			is("s show done", KeyCode::Char('s')),
 			is("i fold", KeyCode::Char('i')),
@@ -1417,7 +1450,7 @@ mod tests {
 		assert_eq!(places.keys[0].1, "1-9 answer");
 		let narrow = named(&mut state, 40);
 		assert_eq!(narrow[0], is("1-9 answer", KeyCode::Char('1')));
-		assert_eq!(narrow.last(), Some(&expected[6]));
+		assert_eq!(narrow.last(), Some(&expected[7]));
 		press(&mut state, KeyCode::Char('i'));
 		let unfold = is("i unfold", KeyCode::Char('i'));
 		assert!(named(&mut state, 112).contains(&unfold));
@@ -1436,6 +1469,42 @@ mod tests {
 		press(&mut state, KeyCode::Char('?'));
 		let expected = [is("any key back", KeyCode::Esc)];
 		assert_eq!(named(&mut state, 112), expected);
+	}
+
+	/// What is held is named for as long as it is, with what can be done.
+	#[test]
+	fn a_held_item_is_named_above_the_keys() {
+		let mut contents = contents();
+		let long = "Which of the many stores is it to be then? ".repeat(9);
+		contents.items[0].title = long;
+		let mut state = view(contents);
+		let id = state.item().expect("an item is selected").id.clone();
+		let lines = |state: &mut State, size| {
+			text(&show(state, &Looks::default(), size).0)
+		};
+		let shown = lines(&mut state, (112, 14));
+		assert!(shown[13].contains("   m move   "), "{}", shown[13]);
+		press(&mut state, KeyCode::Char('m'));
+		assert!(state.target().is_err(), "it is there already");
+		for columns in [112, 60, 40] {
+			let shown = lines(&mut state, (columns, 14));
+			let line = &shown[12];
+			assert!(line.starts_with(&format!(" Moving {id}")), "{line}");
+			assert!(line.ends_with("x lets it go."), "{line}");
+			assert!(shown[13].starts_with(" x let go   "), "{}", shown[13]);
+		}
+		for columns in 60..=112 {
+			let shown = lines(&mut state, (columns, 14));
+			let line = &shown[12];
+			assert!(line.contains(" \"Which o"), "at {columns}: {line}");
+		}
+		// Where it can go, that is the first key.
+		press(&mut state, KeyCode::End);
+		assert!(state.target().is_ok(), "the last row is another session's");
+		let (screen, places) = show(&mut state, &Looks::default(), (112, 14));
+		assert!(text(&screen)[13].starts_with(" m put it here   x let go   "));
+		assert_eq!(places.keys[0].2, KeyEvent::from(KeyCode::Char('m')));
+		assert_eq!(places.keys[1].2, KeyEvent::from(KeyCode::Char('x')));
 	}
 
 	/// Each name in the trail is where a click finds that tier, as far as it is

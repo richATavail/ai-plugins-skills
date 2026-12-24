@@ -11,7 +11,8 @@ use ledger_pane::{
 	item::{By, ItemKind, Outcome, Raiser, Settlement},
 	project::Project,
 	store::{
-		EditOutcome, LedgerError, NewTicket, SettleOutcome, TicketOutcome,
+		EditOutcome, LedgerError, NewTicket, SettleOutcome, Target,
+		TicketOutcome,
 	},
 };
 
@@ -406,4 +407,34 @@ fn the_person_settles_only_the_wording_they_read() {
 		panic!("it is a decision");
 	};
 	assert_eq!(settle(edited_at.as_deref()), SettleOutcome::Settled);
+}
+
+/// A topic may be cleared while an item is on its way to it, and a ledger
+/// session of another project may have the ID of one here.
+#[test]
+fn an_item_goes_nowhere_that_is_gone_or_another_projects() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	let opened = ledger
+		.open_decision(&project(), None, "Which store?", &[])
+		.expect("it is written");
+	let other = Project {
+		root: "/work/other".to_owned(),
+		remote: None,
+	};
+	let theirs = ledger
+		.open_decision(&other, None, "Theirs?", &[])
+		.expect("it is written");
+	let topic = Some("T-0404".to_owned());
+	for target in [
+		Target::New {
+			topic,
+			name: "Dec 23".to_owned(),
+		},
+		Target::Session(theirs.begun.expect("a session was begun")),
+	] {
+		let moved = ledger.move_item(ROOT, "", &opened.id, &target);
+		assert_eq!(moved.expect("the ledger answers"), None);
+	}
+	assert_eq!((count(&held, "sessions"), count(&held, "events")), (2, 2));
 }

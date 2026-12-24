@@ -103,6 +103,7 @@ frames around them.
 | `r` | Resolves a decision, with words or without; marks a ticket done, but not a bead, which `bd` speaks for |
 | `d` | Drops a decision, with a reason or without; stops tracking a ticket, after `y` |
 | `o` | Reopens a settled decision, or a ticket that is no bead |
+| `m`, `x` | Take up an item and put it down elsewhere, and let it go: `2026-12-23-ledger-view-moving-design.md` |
 | `u`, Backspace | Up a tier |
 | `s` | Shows or hides what is done |
 | `i` | Folds or unfolds a project's items |

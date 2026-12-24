@@ -494,6 +494,20 @@ fn agent(by: By<'_>) -> Option<&str> {
 	}
 }
 
+/// Where the person moves an item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+	/// Into a ledger session, by its ID.
+	Session(String),
+	/// Into a new one made for it.
+	New {
+		/// The topic it is in, by its ID; `None` for none.
+		topic: Option<String>,
+		/// Its name.
+		name: String,
+	},
+}
+
 /// Where a new item goes: the chat's ledger session, or one begun for it.
 struct Place {
 	/// The ledger session.
@@ -1244,6 +1258,93 @@ impl Ledger {
 			..TicketChange::default()
 		};
 		self.update_ticket(project, tracker, id, &change, By::Person)
+	}
+
+	/// Moves an item for the person to another ledger session of its project,
+	/// and with it to that session's topic. Returns the session, or `None`
+	/// when nothing moved: the item, the session or the topic is not there, or
+	/// the item is in that session already.
+	///
+	/// # Errors
+	/// When the file cannot be written; no session is then made either.
+	pub fn move_item(
+		&mut self,
+		project: &str,
+		tracker: &str,
+		id: &str,
+		target: &Target,
+	) -> Result<Option<String>> {
+		let at = now();
+		let transaction = self.write()?;
+		let session = match target {
+			Target::Session(session) => session.clone(),
+			Target::New { topic, name } => {
+				let topic = topic.as_deref();
+				let is_there: bool = transaction.query_row(
+					"SELECT ?2 IS NULL OR EXISTS (SELECT 1 FROM topics
+					   WHERE project = ?1 AND id = ?2)",
+					(project, topic),
+					|row| row.get(0),
+				)?;
+				if !is_there {
+					return Ok(None);
+				}
+				let mut is_taken = transaction.prepare(
+					"SELECT EXISTS (SELECT 1 FROM sessions
+					   WHERE project = ?1 AND id = ?2)",
+				)?;
+				let session = loop {
+					let id = short_id('S');
+					if !is_taken.query_row((project, &id), |row| row.get(0))? {
+						break id;
+					}
+				};
+				// Made in a topic, or in none, by the person's own choice, so
+				// they are not asked for one. It goes again with this
+				// transaction when there is no item to move.
+				transaction.execute(
+					"INSERT INTO sessions (project, id, topic, name,
+					   name_source, topic_asked_at, created_at, updated_at)
+					 SELECT root, ?2, ?3, ?4, 'prompt', ?5, ?5, ?5
+					 FROM projects WHERE root = ?1",
+					(project, &session, topic, storable(name), &at),
+				)?;
+				session
+			}
+		};
+		let moved = transaction.execute(
+			&format!(
+				"UPDATE items SET ledger_session = :session, updated_at = :at
+				 WHERE {NAMED} AND ledger_session <> :session
+				   AND EXISTS (SELECT 1 FROM sessions
+				     WHERE project = :project AND id = :session)"
+			),
+			named_params! {
+				":project": project, ":tracker": tracker, ":id": id,
+				":at": at, ":session": session,
+			},
+		)?;
+		if moved == 0 {
+			return Ok(None);
+		}
+		// The words are the plugin's too.
+		transaction.execute(
+			"INSERT INTO events (project, tracker, item_id, title, session_id,
+			   at, actor, action, detail)
+			 SELECT i.project, i.tracker, i.id, i.title, i.session_id, ?4,
+			   'person', 'moved', s.id || ' (' || s.name || ')' ||
+			   CASE WHEN t.name IS NULL THEN ' in Unsorted'
+			     ELSE ' in topic \"' || t.name || '\"' END
+			 FROM items AS i
+			 JOIN sessions AS s
+			   ON s.project = i.project AND s.id = i.ledger_session
+			 LEFT JOIN topics AS t
+			   ON t.project = s.project AND t.id = s.topic
+			 WHERE i.project = ?1 AND i.tracker = ?2 AND i.id = ?3",
+			(project, tracker, id, &at),
+		)?;
+		transaction.commit()?;
+		Ok(Some(session))
 	}
 
 	/// Stops tracking a ticket for the person, and returns whether the

@@ -190,6 +190,15 @@ fn perform(database: &Path, act: &Act) -> Result<Done, LedgerError> {
 				gone(&name)
 			}
 		}
+		Act::Move(root, (tracker, id), target, (name, words)) => {
+			match ledger.move_item(root, tracker, id, target)? {
+				Some(_) => Done::Moved(name.clone(), words.clone()),
+				// It, the session or the topic went meanwhile.
+				None => Done::No(format!(
+					"{name} was not moved: it or that place has changed."
+				)),
+			}
+		}
 		Act::Untrack(root, (tracker, id)) => {
 			let name = name(tracker, id);
 			if ledger.untrack(root, tracker, id)? {

@@ -1,0 +1,239 @@
+{
+  "why": "An item moved goes to another ledger session of its project and changes in nothing else; whoever raised it is told where it is now. One already there, or a session or item that is not there, changes nothing.",
+  "start": {
+    "topics": [
+      {
+        "id": "T-0001",
+        "name": "Parser"
+      },
+      {
+        "id": "T-0002",
+        "name": "Storage"
+      }
+    ],
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001",
+        "topic": "T-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "mcp:S-0002",
+        "topic": "T-0002"
+      },
+      {
+        "id": "S-0003",
+        "raiser": "mcp:S-0003"
+      }
+    ],
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "S-0001",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [],
+        "session_id": "mcp:S-0001"
+      },
+      {
+        "id": "D-0002",
+        "ledger_session": "S-0002",
+        "kind": "decision",
+        "title": "Which bank?",
+        "status": "open",
+        "options": [],
+        "session_id": "mcp:S-0002"
+      },
+      {
+        "tracker": "jira",
+        "id": "PROJ-1",
+        "ledger_session": "S-0001",
+        "kind": "ticket",
+        "title": "Fix the pager",
+        "status": "Done",
+        "session_id": "mcp:S-0001",
+        "is_settled": true
+      }
+    ],
+    "events": []
+  },
+  "steps": [
+    {
+      "do": "move",
+      "person": true,
+      "tracker": "",
+      "id": "D-0001",
+      "to": {
+        "session": "S-0002"
+      },
+      "gives": {
+        "kind": "moved"
+      }
+    },
+    {
+      "do": "move",
+      "person": true,
+      "tracker": "",
+      "id": "D-0002",
+      "to": {
+        "session": "S-0002"
+      },
+      "gives": {
+        "kind": "missing"
+      }
+    },
+    {
+      "do": "move",
+      "person": true,
+      "tracker": "",
+      "id": "D-0001",
+      "to": {
+        "session": "S-0002"
+      },
+      "gives": {
+        "kind": "missing"
+      }
+    },
+    {
+      "do": "move",
+      "person": true,
+      "tracker": "",
+      "id": "D-0001",
+      "to": {
+        "session": "S-0404"
+      },
+      "gives": {
+        "kind": "missing"
+      }
+    },
+    {
+      "do": "move",
+      "person": true,
+      "tracker": "",
+      "id": "D-0404",
+      "to": {
+        "session": "S-0002"
+      },
+      "gives": {
+        "kind": "missing"
+      }
+    },
+    {
+      "do": "move",
+      "person": true,
+      "tracker": "jira",
+      "id": "PROJ-1",
+      "to": {
+        "session": "S-0003"
+      },
+      "gives": {
+        "kind": "moved"
+      }
+    },
+    {
+      "do": "take",
+      "by": "S-0002",
+      "gives": []
+    },
+    {
+      "do": "take",
+      "gives": [
+        {
+          "id": "D-0001",
+          "action": "moved",
+          "detail": "S-0002 (Oct 22) in topic \"Storage\""
+        },
+        {
+          "id": "PROJ-1",
+          "action": "moved",
+          "detail": "S-0003 (Oct 22) in Unsorted"
+        }
+      ]
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "S-0002",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [],
+        "session_id": "mcp:S-0001",
+        "resolution": null,
+        "is_settled": false,
+        "is_updated": true,
+        "is_created_anew": false,
+        "source": "tool",
+        "is_checked": false
+      },
+      {
+        "id": "D-0002",
+        "ledger_session": "S-0002",
+        "kind": "decision",
+        "title": "Which bank?",
+        "status": "open",
+        "options": [],
+        "session_id": "mcp:S-0002",
+        "is_updated": false
+      },
+      {
+        "tracker": "jira",
+        "id": "PROJ-1",
+        "ledger_session": "S-0003",
+        "kind": "ticket",
+        "title": "Fix the pager",
+        "status": "Done",
+        "session_id": "mcp:S-0001",
+        "is_settled": true,
+        "is_reported_anew": false,
+        "is_updated": true,
+        "is_created_anew": false,
+        "source": "tool",
+        "is_checked": false
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "moved",
+        "detail": "S-0002 (Oct 22) in topic \"Storage\"",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      },
+      {
+        "tracker": "jira",
+        "item_id": "PROJ-1",
+        "title": "Fix the pager",
+        "actor": "person",
+        "action": "moved",
+        "detail": "S-0003 (Oct 22) in Unsorted",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      }
+    ],
+    "sessions": [
+      {
+        "id": "S-0001",
+        "topic": "T-0001",
+        "name": "Oct 22"
+      },
+      {
+        "id": "S-0002",
+        "topic": "T-0002",
+        "name": "Oct 22"
+      },
+      {
+        "id": "S-0003",
+        "topic": null,
+        "name": "Oct 22"
+      }
+    ]
+  }
+}

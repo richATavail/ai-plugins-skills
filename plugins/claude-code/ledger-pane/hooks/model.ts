@@ -44,7 +44,7 @@ export const ANSWER_LEAD = 'From the ledger pane: answering'
 
 /** Shortens text to `width` characters, ending a cut one with an ellipsis. */
 export const clip = (text: string, width: number): string =>
-  text.length <= width ? text : `${text.slice(0, Math.max(0, width - 1))}…`
+  text.length <= width ? text : `${cutTo(text, Math.max(0, width - 1))}…`
 
 /** The start of a text, at most `length` long, never ending in half a surrogate pair. */
 export const cutTo = (text: string, length: number): string => {

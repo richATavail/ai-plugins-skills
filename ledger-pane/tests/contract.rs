@@ -13,7 +13,7 @@ use ledger_pane::{
 	item::{By, ItemKind, Outcome, Raiser, Said, Settlement},
 	project::Project,
 	store::{
-		AnswerOutcome, EditOutcome, Ledger, NewTicket, SettleOutcome,
+		AnswerOutcome, EditOutcome, Ledger, NewTicket, SettleOutcome, Target,
 		TicketChange, TicketOutcome,
 	},
 	tracker::{fill, read_settings},
@@ -100,9 +100,16 @@ fn begin(raw: &Connection, start: &Value) {
 		(ROOT, EARLIER),
 	)
 	.expect("the project can be written");
+	for given in list(start, "topics") {
+		let row = json!({
+			"project": ROOT, "created_at": EARLIER, "updated_at": EARLIER,
+		});
+		insert(raw, "topics", &over(row, given));
+	}
 	for session in list(start, "sessions") {
 		let row = json!({
 			"project": ROOT, "id": text(session, "id"), "name": "Oct 22",
+			"topic": session["topic"],
 			"name_source": "date", "created_at": EARLIER,
 			"updated_at": EARLIER,
 		});
@@ -293,6 +300,24 @@ fn act(
 				.expect("it is written");
 			json!({"kind": if is_done { "untracked" } else { "missing" }})
 		}
+		"move" => {
+			let to = &step["to"];
+			let target = match to["session"].as_str() {
+				Some(session) => Target::Session(session.to_owned()),
+				None => Target::New {
+					topic: maybe(to, "topic"),
+					name: text(to, "name").to_owned(),
+				},
+			};
+			let session = ledger
+				.move_item(ROOT, text(step, "tracker"), &id, &target)
+				.expect("it is written");
+			if let (Some(session), Some(name)) = (&session, step["as"].as_str())
+			{
+				ids.insert(name.to_owned(), session.clone());
+			}
+			json!({"kind": if session.is_some() { "moved" } else { "missing" }})
+		}
 		"answers" => ledger
 			.answers(ROOT, raiser)
 			.expect("it reads")
@@ -348,12 +373,11 @@ fn rows(raw: &Connection, sql: &str) -> Vec<Value> {
 }
 
 /// Holds what the ledger has to what a case expects, in the fields it gives.
-/// `named` is the field a step's name for an ID may stand in.
+/// A step's name for an ID may stand at the start of any text.
 fn compare(
 	case: &str,
 	found: &[Value],
 	expected: &[Value],
-	named: &str,
 	ids: &HashMap<String, String>,
 ) {
 	assert_eq!(found.len(), expected.len(), "{case}: rows in {found:#?}");
@@ -363,8 +387,10 @@ fn compare(
 				// Compared as the text kept, since both programs tell by it
 				// whether an edit changes anything.
 				Value::Array(_) => json!(value.to_string()),
-				Value::String(id) if field == named => {
-					json!(ids.get(id).unwrap_or(id))
+				Value::String(text) if text.starts_with('$') => {
+					let name = text.split(' ').next().unwrap_or(text);
+					let id = ids.get(name).map_or(name, String::as_str);
+					json!(text.replacen(name, id, 1))
 				}
 				_ => value.clone(),
 			};
@@ -396,13 +422,23 @@ fn hold(name: &str, case: &Value) {
 		   reported_at IS NOT NULL AS is_reported,
 		   COALESCE(reported_at <> '2026-10-22T12:00:00.000Z', 0)
 		     AS is_reported_anew,
-		   checked_at IS NOT NULL AS is_checked
+		   checked_at IS NOT NULL AS is_checked,
+		   updated_at <> '2026-10-22T12:00:00.000Z' AS is_updated,
+		   created_at <> '2026-10-22T12:00:00.000Z' AS is_created_anew
 		 FROM items ORDER BY tracker, id",
 	);
-	compare(name, &items, list(&case["end"], "items"), "id", &ids);
+	compare(name, &items, list(&case["end"], "items"), &ids);
 	let events = rows(&raw, "SELECT * FROM events ORDER BY seq");
 	let expected = list(&case["end"], "events");
-	compare(name, &events, expected, "item_id", &ids);
+	compare(name, &events, expected, &ids);
+	if case["end"]["sessions"].is_array() {
+		let sessions = rows(
+			&raw,
+			"SELECT *, topic_asked_at IS NOT NULL AS is_asked
+			 FROM sessions ORDER BY rowid",
+		);
+		compare(name, &sessions, list(&case["end"], "sessions"), &ids);
+	}
 }
 
 /// Each rule for what is written; the `why` of a case says what it holds the

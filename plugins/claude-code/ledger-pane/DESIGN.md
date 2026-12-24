@@ -1780,4 +1780,4 @@ with the live-session check of §11 still to run.
 - **2026-12-23, version 3.1.0.** `/ledger-terminal` puts the `ledger-pane` program
   at a path that stays and says how to start its terminal view; the plugin keeps that
   copy up to date (§7, §8). The program has the plugin's version, no longer one of
-  its own.
+  its own. Its view moves items as the pane does (§6.7), by the same shared cases.

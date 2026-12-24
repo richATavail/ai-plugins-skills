@@ -136,7 +136,7 @@ impl Shown {
 			let before = &line[..line.find(words)?];
 			Some((row, u16::try_from(before.chars().count()).ok()?))
 		});
-		at.expect("the words are shown")
+		at.unwrap_or_else(|| panic!("no {words}:\n{}", screen.contents()))
 	}
 
 	/// Clicks on a place.
@@ -476,6 +476,7 @@ fn the_keys_at_the_bottom_can_be_clicked() {
 	thread::sleep(STILL);
 	shown.click(shown.place_of("? help"));
 	shown.see("the wheel scrolls");
+	shown.see("any key back");
 	thread::sleep(STILL);
 	shown.click(shown.place_of("any key back"));
 	shown.see("q quit");
@@ -762,6 +763,58 @@ fn what_another_program_writes_is_shown() {
 		.edit_decision(ROOT, &id, title, None, &raiser)
 		.expect("it is written");
 	shown.see("Which bank?");
+}
+
+/// An item is taken up in one topic and put down in another, and the agent
+/// that raised it is told.
+#[test]
+fn an_item_is_moved_to_another_topic() {
+	let held = Held::new();
+	let id = asked(&held, "Which provider?");
+	held.raw()
+		.execute(
+			"INSERT INTO topics (project, id, name, created_at, updated_at)
+			 VALUES (?1, 'T-0001', 'Storage', '', '')",
+			[ROOT],
+		)
+		.expect("a topic can be made");
+	let mut shown = Shown::new(&held.path);
+	shown.see("1 ?  0 ●");
+	shown.press(INTO);
+	// The first topic is entered, and has nothing in it.
+	shown.see("Nothing is waiting here.");
+	shown.press("u\x1b[B\r");
+	shown.see("Adyen");
+	shown.press("m");
+	shown.see(&format!("Moving {id} \"Which provider?\"."));
+	shown.press("u");
+	shown.see("m put it here");
+	shown.press("\x1b[A");
+	thread::sleep(STILL);
+	shown.click(shown.place_of("m put it here"));
+	shown.see(&format!(
+		"{id} is in a new session now, in topic \"Storage\"."
+	));
+	shown.until("let go", |screen| !screen.contents().contains("Moving"));
+	shown.press("\r");
+	shown.see("· Which provider?");
+	shown.see("Adyen");
+	let item = held
+		.ledger()
+		.contents(ROOT)
+		.expect("it reads")
+		.items
+		.remove(0);
+	let told = held
+		.ledger()
+		.take_changes(ROOT, &item.raiser, || true)
+		.expect("it reads");
+	let detail = told[0].detail.clone().expect("it says where");
+	assert_eq!((told.len(), &*told[0].action), (1, "moved"));
+	assert!(detail.starts_with(&item.ledger_session), "{detail}");
+	assert!(detail.ends_with("in topic \"Storage\""), "{detail}");
+	shown.press("q");
+	assert!(shown.end());
 }
 
 /// The question may change while the person writes. What they wrote was for

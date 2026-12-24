@@ -13,9 +13,10 @@ and the steps are done one after another on a new database.
 | Part | Holds |
 |---|---|
 | `why` | The rule, in a sentence |
-| `start` | What is there first: `sessions` with who raises items in each, then `items` and `events`. `session_id` is who raised an item, or whom an event is told to; `is_settled`, `is_reported` and `is_checked` stand for whether that time is set, and `is_reported_anew` for whether a report came since the start |
+| `start` | What is there first: `topics`, `sessions` with who raises items in each and its `topic`, then `items` and `events`. `session_id` is who raised an item, or whom an event is told to; `is_settled`, `is_reported` and `is_checked` stand for whether that time is set, `is_reported_anew` for whether a report came since the start, and `is_updated` and
+`is_created_anew` for whether those times are others than at the start |
 | `steps` | What is done, and what each `gives` |
-| `end` | Every item, by tracker and ID, and every event, in order |
+| `end` | Every item, by tracker and ID, and every event, in order; where `sessions` is given, every ledger session too, in the order they were made, with `is_asked` for whether it was asked about a topic |
 
 | `do` | Does | `gives` |
 |---|---|---|
@@ -28,6 +29,7 @@ and the steps are done one after another on a new database.
 | `reopen` | Makes a settled decision open again | `reopened`, `missing` |
 | `mark` | Marks a ticket done or open, by `is_open` | `updated`, `missing` |
 | `untrack` | Stops tracking a ticket | `untracked`, `missing` |
+| `move` | Moves an item `to` another `session`, or to a new one with this `name` in a `topic`, null for none; `as` names the ID that one gets | `moved`, `missing` |
 | `answers` | Reads the person's answers waiting for the chat | Each decision's ID, and the answer |
 | `take` | Takes the person's changes the chat has not been told | Each one, oldest first |
 
@@ -37,6 +39,11 @@ An answer to Claude's own is no case here: the plugin sends one itself, and anot
 program leaves it waiting for the plugin to send. A name such as
 `$d` stands for an ID a step made. No time is compared, only whether one is set.
 `options` is compared as the text stored: compact JSON.
+
+## `names/`: what a ledger session is called
+
+`sessions.json` has the name of a session made for an item's `title`, with `DAY` for the
+day it is made. Its length counts as JavaScript's does.
 
 ## `accepted/`: what a tool takes
 
