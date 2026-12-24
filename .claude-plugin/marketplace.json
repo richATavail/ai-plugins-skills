@@ -21,8 +21,8 @@
       "name": "ledger-pane",
       "source": {
         "source": "archive",
-        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/ledger-pane-3.1.0/ledger-pane.zip",
-        "sha256": "e2e1a7d1a9fcf752d237320d90132494b277f7b7943dd4014a9b0626af8c09cd"
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/ledger-pane-3.1.1/ledger-pane.zip",
+        "sha256": "96fc21a367fa3450e0b0bb99a48f3e89fe18698c0e4567c60a3c40249e4581b9"
       }
     }
   ]
