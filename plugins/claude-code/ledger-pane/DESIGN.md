@@ -918,6 +918,7 @@ tool for it.
 |---|---|---|---|---|
 | `/ledger` | Open or close the pane | none | `Ledger opened.` / `Ledger closed.` | Any time |
 | `/ledger-background` | Switch the pane between opaque and transparent for this session | none | `Ledger background: transparent for this session.` / `… opaque …` | Any time |
+| `/ledger-terminal` | Put the `ledger-pane` program where the person can start its terminal view (§8) | none | The line that starts it, and how to give it a short name; or why it could not be put there | Any time, also when the ledger cannot be opened |
 | `record_decision` | Claude records and settles decisions | §4.3 | The decision's ID, or a confirmation | Before and after asking the person to choose in prose |
 | `record_ticket` | Claude records or updates a ticket of any tracker | §4.5 | `Tracking jira PROJ-41. It is in this session, in the topic "Parser".` / `Updated jira PROJ-41.` | After creating, changing or closing a ticket in a tracker other than `bd` |
 | `query_ledger` | Claude lists tickets and decisions | §4.4 | A heading with counts, then one item to a line; or one item in full | To see what a topic, session or project holds, such as after compaction |
@@ -974,6 +975,7 @@ JSON on standard input and output:
 | `copy` | Makes the copy kept from before an upgrade (below) |
 | `chats` | Finds the lines of a type in the transcripts of the chats named (§6.1) |
 | `project` | Tells which project a folder is in, by the folder's true name; asked on Windows, where a folder opens in any letter case. When it cannot, the pane says why and the project is Claude Code's word for it |
+| `install` | Copies the program itself to a folder, or brings the copy there up to date (below) |
 
 The plugin holds a build for each system and processor, in
 `programs/<system>-<processor>/`, and picks one by `$.session.machine()`. It is
@@ -981,6 +983,20 @@ not in `bin/`, which Claude Code puts on the path of the commands it runs.
 The jobs are the plugin's alone: the two are delivered together, so a job may
 change with any version. Windows may look a new program over before it first
 starts, so a job has 15 seconds.
+
+**The person's own copy of the program.** The plugin's folder has another path
+with each version, so `/ledger-terminal` puts a copy at
+`~/.claude/ledger-pane/bin/ledger-pane` (`.exe` on Windows), which an alias or an
+editor's settings can name. No copy is made unasked, and the plugin never changes
+`PATH` or a shell's profile. Once there is one, each session's start replaces it
+if it is older than the plugin's own or is no such program: the path is the plugin's.
+A newer one, from a session with a newer plugin, stays, and so does one that does not
+say its version within 5 seconds, which may be a newer one that Windows is looking
+over; the command replaces that one. The start does not
+wait for this, and a failure is only logged. The new file takes the old one's name
+once it is whole. Windows does not let a running program be replaced, so there it
+is renamed first, and deleted by a later session. What runs goes on with the old one
+until it is started again.
 
 User text never becomes SQL: each statement's values travel as one JSON string literal (its
 single quotes doubled), unpacked with `json_extract`. The schema version
@@ -1333,6 +1349,7 @@ ledger-pane/
   hooks/register.tsx      the hooks, the commands, the tools, and the pane's drawing
   hooks/store.ts          the only module that speaks SQL
   hooks/program.ts        the program the plugin carries: which build, running a job, the home folder
+  hooks/terminal.ts       pure: what /ledger-terminal says
   hooks/paths.ts          pure: how a folder's path is written
   hooks/whereabouts.ts    where a session belongs: its root's repository, the session it carries on
   hooks/capture.ts        the question dialog's answers, the topic question's answer
@@ -1757,3 +1774,7 @@ with the live-session check of §11 still to run.
   (§9.1). It needs Claude Code 2.1.357. The database's schema is unchanged.
   With the keyboard, Enter after Tab acts on the row it is on, and a field that
   opens takes what is typed (§5.1).
+- **2026-12-23, version 3.1.0.** `/ledger-terminal` puts the `ledger-pane` program
+  at a path that stays and says how to start its terminal view; the plugin keeps that
+  copy up to date (§7, §8). The program has the plugin's version, no longer one of
+  its own.

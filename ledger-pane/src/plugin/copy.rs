@@ -10,12 +10,12 @@ use std::{
 	fs::{self, File, OpenOptions},
 	io::{self, BufReader, Read},
 	path::{Path, PathBuf},
-	time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+	time::{Duration, Instant},
 };
 
 use rusqlite::{Connection, OpenFlags};
 
-use super::{PATIENCE, reason};
+use super::{PATIENCE, reason, token};
 
 /// How many copies a day may leave. Past it something is wrong, and more
 /// would only fill the disk.
@@ -32,11 +32,8 @@ impl Part {
 	/// Makes the file, empty and the person's alone to read from the start:
 	/// it will hold what the ledger does, which may be closed to others.
 	fn new(folder: &Path, stem: &str) -> io::Result<Self> {
-		let since = SystemTime::now()
-			.duration_since(UNIX_EPOCH)
-			.unwrap_or_default();
 		// Letters and digits alone, as the plugin knows such a name by.
-		let token = format!("{:x}{:x}", since.as_micros(), fastrand::u32(..));
+		let token = token();
 		let path = folder.join(format!("{stem}.db.{token}.part"));
 		let mut options = OpenOptions::new();
 		options.write(true).create_new(true);

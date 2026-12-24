@@ -150,6 +150,19 @@ the ring by itself only while the person has never moved it. `ledger-pane` moves
 once the pane is drawn, and onto a field it opens (`$.ui.focus`). *For the others:* try
 `/review-pane` with Tab, Enter and typing only.
 
+### A program people start themselves gets a path that stays
+
+A plugin's folder has another path with each version. `ledger-pane` copies its program to
+`~/.claude/ledger-pane/bin` when the person asks for it, and keeps that copy up to date. On
+Windows a running program can be renamed but not replaced or deleted, so the old one is
+moved aside and deleted by a later session. *For the others:* the same, should one bring a
+program that people start.
+
+### Set in by four spaces what is to be typed
+
+A command's answer is drawn as markdown, which takes the backslash out of `\.claude`. As
+code it stays. *For the others:* look at each path an answer shows, on Windows.
+
 ### Say what a build holds
 
 A program is made of other people's libraries, most of which ask that their license goes

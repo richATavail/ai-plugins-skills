@@ -3,6 +3,7 @@ import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { SCHEMA_VERSION } from './store.ts'
+import { terminalWords } from './terminal.ts'
 
 /**
  * The hooks' wiring, with the ledger's program and `bd` stood in for: the scripts the
@@ -85,6 +86,9 @@ type Machine = {
   projectOf?: (folder: string) => { root: string; remote: string | null } | null
   // Whether the ledger can be copied; without this, it can.
   isCopied?: boolean
+  // What the program answers when it is to copy itself: the copy, null for none
+  // to update, or why it could not; without this, null.
+  install?: (input: Readonly<Record<string, unknown>>) => Promise<{ path: string; version: string } | string | null>
   // Whether the ledger's program starts; without this, it does.
   isStarting?: boolean
   // Environment variables besides HOME.
@@ -198,6 +202,12 @@ function world(
         return project === null
           ? { value: { exitCode: 1, stdout: '', stderr: 'git cannot be run', isStdoutTruncated: false, isStderrTruncated: false } }
           : ok(JSON.stringify(project))
+      }
+      if (e.argv[2] === 'install') {
+        const copy = (await machine.install?.(input)) ?? null
+        return typeof copy === 'string'
+          ? { value: { exitCode: 1, stdout: '', stderr: copy, isStdoutTruncated: false, isStderrTruncated: false } }
+          : ok(JSON.stringify(copy))
       }
       calls.databases.add(String(input.database))
       if (e.argv[2] === 'copy') {
@@ -3900,5 +3910,80 @@ describe('the ledger’s program on each kind of machine', () => {
     await start($)
     await $.tool.call({ tool: 'PowerShell', command: 'bd.exe create --title=x' } as never)
     expect(calls.sql.some(sql => sql.includes('INSERT INTO items') && sql.includes('probe-1z1'))).toBe(true)
+  })
+})
+
+describe('the terminal view', () => {
+  const BIN = '/home/pat/.claude/ledger-pane/bin'
+  const type = async ($: Engine) =>
+    $.command.run({ command: 'ledger-terminal', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as Parameters<Engine['command']['run']>[0])
+
+  test('/ledger-terminal has the program copy itself and says how to start it', async ($, on) => {
+    const asked: unknown[] = []
+    world(on, empty, undefined, undefined, undefined, {
+      files: {},
+      install: async input => {
+        asked.push(input)
+        return input.is_update === true ? null : { path: `${BIN}/ledger-pane`, version: '3.2.0' }
+      },
+    })
+    await start($)
+    expect((await type($)).text).toBe(terminalWords(false, '3.2.0'))
+    expect(asked).toEqual([
+      { folder: BIN, is_update: true },
+      { folder: BIN, is_update: false },
+    ])
+  })
+
+  test('on Windows it is for PowerShell', async ($, on) => {
+    world(on, empty, undefined, undefined, undefined, {
+      files: {},
+      machine: { sysname: 'Windows_NT', machine: 'x86_64' },
+      env: { USERPROFILE: 'C:\\Users\\Pat Doe' },
+      install: async input => ({ path: String(input.folder), version: '3.1.0' }),
+    })
+    await start($)
+    expect((await type($)).text).toBe(terminalWords(true, '3.1.0'))
+  })
+
+  test('/ledger-terminal says why there is no copy', async ($, on) => {
+    world(on, empty, undefined, undefined, undefined, {
+      files: {},
+      install: async () => 'the program could not be copied: no space left',
+    })
+    await start($)
+    expect((await type($)).text).toBe('The terminal view could not be put in place: the program could not be copied: no space left')
+  })
+
+  // The view may say more of what is wrong with a ledger than the pane does.
+  test('/ledger-terminal works when the ledger does not open', async ($, on) => {
+    world(on, () => null, undefined, undefined, undefined, {
+      files: {},
+      install: async () => ({ path: `${BIN}/ledger-pane`, version: '3.1.0' }),
+    })
+    await start($)
+    expect((await type($)).text).toBe(terminalWords(false, '3.1.0'))
+  })
+
+  // Running the old copy for its version may take seconds.
+  test('a start does not wait for the copy, and says nothing when it fails', async ($, on) => {
+    let fail = (): void => {}
+    const failing = new Promise<string>(resolve => {
+      fail = () => resolve('the program could not be copied: no')
+    })
+    let isAsked = false
+    world(on, empty, undefined, undefined, undefined, {
+      files: {},
+      install: () => {
+        isAsked = true
+        return failing
+      },
+    })
+    await start($)
+    expect(isAsked).toBe(true)
+    fail()
+    const ui = await openPane($)
+    expect(await ui.find({ type: 'Text', text: /could not be copied/ })).toBeUndefined()
+    await ui.unmount()
   })
 })

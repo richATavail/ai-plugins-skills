@@ -35,11 +35,12 @@ Windows), beside the ledger, and answers, on a Mac or Linux:
 ```
 The ledger's terminal view is ready (3.1.0). In any terminal:
 
-  ~/.claude/ledger-pane/bin/ledger-pane view
+    ~/.claude/ledger-pane/bin/ledger-pane view
 
-For a short name, add this to your shell's profile, such as ~/.zshrc:
+For a short name, run this too, or add it to your shell's profile, such as
+~/.zshrc, to have it in every new terminal:
 
-  alias ledger='~/.claude/ledger-pane/bin/ledger-pane'
+    alias ledger='~/.claude/ledger-pane/bin/ledger-pane'
 
 Then "ledger view" starts it. The plugin keeps this copy up to date.
 ```
@@ -47,11 +48,12 @@ Then "ledger view" starts it. The plugin keeps this copy up to date.
 On Windows the two lines are PowerShell's:
 
 ```
-  & "$env:USERPROFILE\.claude\ledger-pane\bin\ledger-pane.exe" view
-  Set-Alias ledger "$env:USERPROFILE\.claude\ledger-pane\bin\ledger-pane.exe"
+    & "$env:USERPROFILE\.claude\ledger-pane\bin\ledger-pane.exe" view
+    Set-Alias ledger "$env:USERPROFILE\.claude\ledger-pane\bin\ledger-pane.exe"
 ```
 
-and the profile is `$PROFILE`. The name is not `lp`, which PowerShell keeps for printing.
+and it names the PowerShell profile. The lines are set in by four spaces: Claude Code draws
+the answer as markdown, which would take the backslash out of `\.claude`. The name is not `lp`, which PowerShell keeps for printing.
 
 If the copy cannot be made, the answer says why, and nothing else changes.
 
@@ -61,7 +63,10 @@ If the copy cannot be made, the answer says why, and nothing else changes.
   program. Where there is no copy it makes none: only the command does.
 - **Never with an older one.** Two sessions may run two versions of the plugin, and the
   older must not undo the newer's work. The copy is asked for its version by running it.
-  One that does not start, or does not tell its version within 5 seconds, is replaced.
+  One that does not start, or tells no version, is replaced. One that says nothing within 5
+  seconds is left by an update, since Windows may be looking a newer one over before it first
+  starts, and replaced when the person asks with the command. (The review found that the
+  first rule, to replace that one too, could undo a newer copy.)
 - This happens beside the start and does not hold it up. What goes wrong is logged, and
   tried again by the next session.
 - The new file is written whole under another name in the same folder and then takes the

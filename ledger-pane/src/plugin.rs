@@ -11,12 +11,14 @@
 
 mod chats;
 mod copy;
+mod install;
 
 use std::{
 	fs,
 	io::{Read, Write},
 	path::{Path, PathBuf},
-	time::Duration,
+	process,
+	time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use rusqlite::{
@@ -72,6 +74,15 @@ struct ToPlace {
 	folder: String,
 }
 
+/// What the `install` job is given.
+#[derive(Deserialize)]
+struct ToInstall {
+	/// The folder a copy of this program goes in, made where there is none.
+	folder: PathBuf,
+	/// Whether only a copy that is there already is brought up to date.
+	is_update: bool,
+}
+
 /// Does the job named, reading what it needs from `input` and writing what it
 /// gives to `output` once it is whole.
 ///
@@ -111,11 +122,29 @@ pub fn run(
 				project_of(&folder).map_err(|why| why.0)?;
 			json!({"root": root, "remote": remote})
 		}
+		"install" => {
+			let ToInstall { folder, is_update } = read(input)?;
+			install::keep(&folder, is_update)?.map_or(
+				Value::Null,
+				|copy| json!({"path": copy.path, "version": copy.version}),
+			)
+		}
 		_ => return Err(format!("there is no job {job}")),
 	};
 	writeln!(output, "{given}")
 		.and_then(|()| output.flush())
 		.map_err(|error| format!("the answer could not be written: {error}"))
+}
+
+/// Letters and digits for the name of a file that no other run of the program
+/// makes, now or later. The random part is not enough: it begins with the
+/// clock, and two sessions that start together may read the same time.
+fn token() -> String {
+	let since = SystemTime::now()
+		.duration_since(UNIX_EPOCH)
+		.unwrap_or_default();
+	let nth = fastrand::u32(..);
+	format!("{:x}{nth:x}z{:x}", since.as_micros(), process::id())
 }
 
 /// Reads what a job is given.
@@ -184,5 +213,19 @@ fn reason(error: &rusqlite::Error) -> String {
 	match error {
 		rusqlite::Error::SqlInputError { msg, .. } => msg.clone(),
 		other => other.to_string(),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// Two processes on Windows once drew one name, at one moment.
+	#[test]
+	fn a_token_is_no_other_process_s() {
+		let token = token();
+		let own = format!("{:x}", std::process::id());
+		assert!(token.ends_with(&format!("z{own}")), "{token} without {own}");
+		assert!(token.bytes().all(|byte| byte.is_ascii_alphanumeric()));
 	}
 }

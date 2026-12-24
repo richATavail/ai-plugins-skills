@@ -13,10 +13,11 @@ import { windowsPath } from './paths.ts'
 /**
  * A job of the program's: `sql` runs a script on a database and gives the last
  * rows, `copy` makes the copy kept from before an upgrade, `chats` finds lines in
- * transcripts, and `project` tells which project a folder is in. Rejects with the program's own reason, or why there
- * is none.
+ * transcripts, `project` tells which project a folder is in, and `install` copies
+ * the program to a folder. Rejects with the program's own reason, or why there is
+ * none.
  */
-export type Program = (job: 'sql' | 'copy' | 'chats' | 'project', input: unknown) => Promise<unknown>
+export type Program = (job: 'sql' | 'copy' | 'chats' | 'project' | 'install', input: unknown) => Promise<unknown>
 
 /** What the pane calls the program, which the person did not install and may not know of. */
 const PROGRAM = 'the ledger’s program'

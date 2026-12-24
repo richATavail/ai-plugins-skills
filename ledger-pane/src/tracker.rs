@@ -323,13 +323,13 @@ pub(crate) struct Ticket {
 	pub(crate) url: Option<String>,
 }
 
-/// A command ready to be run for a ticket.
+/// A command ready to be run.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Question {
 	/// The program and its arguments.
-	run: Vec<String>,
+	pub(crate) run: Vec<String>,
 	/// The folder it is run in.
-	folder: PathBuf,
+	pub(crate) folder: PathBuf,
 }
 
 /// The command that prints a ticket's text, with the person's settings in the
@@ -479,7 +479,7 @@ fn ended(child: &mut dyn ChildWrapper) -> io::Result<Option<ExitStatus>> {
 /// # Errors
 /// Why there is nothing: it could not be started, took longer than `patience`,
 /// failed, or printed nothing.
-fn answer(
+pub(crate) fn answer(
 	question: &Question,
 	patience: Duration,
 	is_ended: &AtomicBool,

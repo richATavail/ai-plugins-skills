@@ -95,6 +95,7 @@ import {
   tierView,
 } from './tiers.ts'
 import type { MoveTarget } from './tiers.ts'
+import { COPY_FOLDER, terminalWords } from './terminal.ts'
 import { TICKET_SCHEMA, ticketDetail, ticketRequest } from './tickets.ts'
 import type { TicketRequest } from './tickets.ts'
 import { NO_SETTINGS, commandFor, isCheckable, liveTrackersOf, parseTrackers, plainContent, plainLine, plainReason, plainText, readContent, readStatus, ticketsToCheck } from './trackers.ts'
@@ -116,6 +117,8 @@ const DB_FOLDER = '.claude/ledger-pane'
 // The limit on one job of the ledger's program. Windows may look a new file
 // over for some seconds before it first starts.
 const PROGRAM_TIMEOUT_MS = 15_000
+// The program copying itself may first wait 5 seconds for the old copy.
+const INSTALL_TIMEOUT_MS = 30_000
 const TRACKERS_FILE = 'trackers.json'
 // The limit on one command of any tracker, bd's or the person's.
 const TRACKER_TIMEOUT_MS = 15_000
@@ -603,6 +606,11 @@ async function start($: EngineInterface, retentionDays: number): Promise<void> {
     return
   }
   homeFolder = home
+  // Left to run: asking the old copy its version may take seconds. The next
+  // session tries again, and the person did not ask for this one.
+  void installCopy($, true).catch((error: unknown) => {
+    $.ui.log(`ledger-pane: updating the terminal's copy: ${String(error)}`, { to: 'debug' })
+  })
   const folder = `${home}/${DB_FOLDER}`
   try {
     dbPath = `${folder}/ledger.db`
@@ -2236,6 +2244,31 @@ async function toggleBackground($: EngineInterface): Promise<string> {
   return `Ledger background: ${isTransparent ? 'transparent' : 'opaque'} for this session.`
 }
 
+/**
+ * Has the program copy itself to where the person can start it, and gives the
+ * copy's version. An update replaces only a copy that is there, and gives null
+ * where there is none.
+ */
+async function installCopy($: EngineInterface, isUpdate: boolean): Promise<string | null> {
+  if (homeFolder === null) throw new Error('your home folder is not known')
+  const folder = `${homeFolder}/${DB_FOLDER}/${COPY_FOLDER}`
+  const copy = await programIn($, INSTALL_TIMEOUT_MS)('install', { folder, is_update: isUpdate })
+
+  return (copy as { version: string } | null)?.version ?? null
+}
+
+/** /ledger-terminal: puts the program where it can be started from any terminal, and says how. */
+async function giveTerminal($: EngineInterface): Promise<string> {
+  try {
+    const version = await installCopy($, false)
+    if (version === null) throw new Error('the program made no copy')
+
+    return terminalWords(onWindows, version)
+  } catch (error) {
+    return `The terminal view could not be put in place: ${plainReason(error instanceof Error ? error.message : String(error))}`
+  }
+}
+
 /** /ledger: opens the pane, or closes it when it is open. */
 async function togglePane($: EngineInterface): Promise<string> {
   if (await isPaneOpen($)) {
@@ -2272,6 +2305,7 @@ export const register: Register = (on, options) => {
     isInteractive = e.isInteractive || (await isAdapterChat($)) || (await $.session.surfaces()).length > 0
     await $.command.register({ name: 'ledger', description: 'Show or hide the ledger of decisions and tickets, by project, topic and session' })
     await $.command.register({ name: 'ledger-background', description: 'Switch the ledger pane between an opaque and a transparent background for this session' })
+    await $.command.register({ name: 'ledger-terminal', description: 'Put the ledger’s terminal view on this computer and show how to start it' })
     await $.tool.register({
       name: TOOL,
       description:
@@ -2336,6 +2370,8 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'ledger' }, async $ => ({ text: await togglePane($) }))
 
   on('command.run', { command: 'ledger-background' }, async $ => ({ text: await toggleBackground($) }))
+
+  on('command.run', { command: 'ledger-terminal' }, async $ => ({ text: await giveTerminal($) }))
 
   on('turn.start', async ($, e, next) => {
     isTurnRunning = true
