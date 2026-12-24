@@ -111,6 +111,43 @@ name), create `hooks/terminal.ts` with its test, `hooks/register.tsx`,
 
 ---
 
+# Epic 1b: moving items in the view (D-FWFG)
+
+**Spec:** `docs/superpowers/specs/2026-12-23-ledger-view-moving-design.md`, approved
+2026-12-23 (D-2GSE).
+
+### Task 3a: the rule, in both programs
+
+**Files:** `contract/ledger-pane/README.md` and new cases in `written/`;
+`ledger-pane/src/store.rs`, `tests/contract.rs`; the plugin's
+`integration/contract.integration.ts`.
+
+**Produces:** in Rust, `Store::move_item(project, tracker, id, target: &Target) ->
+Result<bool>`, where `Target` is `Session(id)` or `New { topic: Option<id>, name }`. The
+case step is `{"do": "move", "tracker", "id", "to": {"session"} or {"topic", "name"}}` and
+gives `moved` or `missing`.
+
+- [ ] Write the cases the design lists, with their `end`. The plugin passes them with its
+  `moveItem` and `moveItemToNewSession` as they are; Rust fails for want of the step.
+- [ ] Implement in one transaction, with the event's words exactly as the plugin's.
+- [ ] A test that a session's name is made as the plugin's `namedAfter` makes it, by
+  cases shared with it: the day, line breaks, a long title, no words.
+
+### Task 3b: the keys in the view
+
+**Files:** `ledger-pane/src/view/state.rs`, `draw.rs`, `run.rs`; `tests/view.rs`; the
+program's README.
+
+- [ ] Tests on the state: each row of the design's table; the hold outlasting tiers; what
+  `m` says where it cannot go; `x`; letters in a field; an item that goes while held.
+- [ ] Tests on the drawing: the line that names the item, also one too long for the
+  window; the keys shown and clicked.
+- [ ] Implement. A test in a real terminal moves an item to another topic.
+- [ ] By hand on the Mac and on Windows; the README's keys, and what is done only in the
+  pane.
+
+---
+
 # Epic 2: downloads and the release
 
 ### Task 4: GitHub makes the downloads and the text
