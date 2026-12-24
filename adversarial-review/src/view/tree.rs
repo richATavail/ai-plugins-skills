@@ -24,20 +24,6 @@ const NEVER_SHOWN: [&str; 2] = [".git", FOLDER];
 /// How many of a folder's entries are shown.
 const MOST: usize = 500;
 
-/// How a file or folder takes to being picked with the folder above it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Nature {
-	/// It goes along.
-	Plain,
-	/// It is likely build output, or a repository of its own, and is picked
-	/// only by itself.
-	Aside,
-	/// Git ignores it, so it goes along only in a folder that git ignores.
-	Ignored,
-	/// It cannot be reviewed.
-	Fixed,
-}
-
 /// A file or folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Entry {
@@ -47,8 +33,13 @@ pub(crate) struct Entry {
 	pub(crate) is_folder: bool,
 	/// Why it may not go along, for the person; empty for most.
 	pub(crate) note: String,
-	/// How it takes to being picked.
-	nature: Nature,
+	/// Whether it is likely build output, or a repository of its own, and is
+	/// picked only by itself.
+	is_aside: bool,
+	/// Whether git ignores it.
+	is_ignored: bool,
+	/// Whether it cannot be reviewed.
+	is_fixed: bool,
 }
 
 impl Entry {
@@ -58,23 +49,25 @@ impl Entry {
 			path: String::new(),
 			is_folder: true,
 			note: String::new(),
-			nature: Nature::Plain,
+			is_aside: false,
+			is_ignored: false,
+			is_fixed: false,
 		}
 	}
 
-	/// Whether a pick of `above`, or of a folder over it, leaves this out.
-	fn stops_pick(&self, above: &Self, is_git: bool) -> bool {
-		let is_within_ignored = above.nature == Nature::Ignored;
-		match self.nature {
-			Nature::Aside | Nature::Fixed => return true,
-			Nature::Ignored if !is_within_ignored => return true,
-			Nature::Ignored | Nature::Plain => {}
-		}
-		// Git says which hidden folders belong to a project. Without it, or in
-		// a folder it ignores, none are taken to.
-		self.is_folder
-			&& name(&self.path).starts_with('.')
-			&& (!is_git || is_within_ignored)
+	/// Whether a pick of a folder above leaves this out. `is_by_git` says
+	/// whether git tells what is in that pick: it passes over what it ignores,
+	/// and knows which hidden folders belong to a project. Else the disk does,
+	/// where everything counts but hidden folders.
+	fn stops_pick(&self, is_by_git: bool) -> bool {
+		let is_hidden = self.is_folder && name(&self.path).starts_with('.');
+		self.is_aside
+			|| self.is_fixed
+			|| if is_by_git {
+				self.is_ignored
+			} else {
+				is_hidden
+			}
 	}
 }
 
@@ -115,6 +108,9 @@ pub(crate) struct Tree {
 	open: HashSet<String>,
 	/// What they hold, once it was read.
 	listed: HashMap<String, Listing>,
+	/// For each path that was picked, whether git tells what is in it. It does
+	/// not for one that it ignores, nor where all it knows of is ignored.
+	by_git: HashMap<String, bool>,
 }
 
 impl Tree {
@@ -148,12 +144,29 @@ impl Tree {
 	/// Has all of it be read again.
 	pub(crate) fn forget_files(&mut self) {
 		self.listed.clear();
+		self.by_git.clear();
+	}
+
+	/// Asks git about what was picked and is not known yet. Returns whether
+	/// there was any.
+	pub(crate) fn ask_git(&mut self, root: &Path) -> bool {
+		let picks = self.marks.iter();
+		let picks = picks.filter(|(_, mark)| **mark == Mark::Picked);
+		let new: Vec<String> = picks
+			.map(|(path, _)| path.clone())
+			.filter(|path| !self.by_git.contains_key(path))
+			.collect();
+		for path in &new {
+			let is_known = self.is_git && target::is_by_git(root, path);
+			self.by_git.insert(path.clone(), is_known);
+		}
+		!new.is_empty()
 	}
 
 	/// Moves the mark on a path on: none, picked, left out, none. Refuses what
 	/// cannot be reviewed.
 	pub(crate) fn mark(&mut self, entry: &Entry) -> Result<(), String> {
-		if entry.nature == Nature::Fixed {
+		if entry.is_fixed {
 			return Err(format!("It cannot be reviewed: {}.", entry.note));
 		}
 		match self.marks.remove(&entry.path) {
@@ -197,7 +210,7 @@ impl Tree {
 	/// The rows from top to bottom, the root first, which is always open.
 	pub(crate) fn rows(&self) -> Vec<Branch> {
 		let mut rows = Vec::new();
-		self.add(Entry::root(), 0, &Entry::root(), None, &mut rows);
+		self.add(Entry::root(), 0, None, self.is_git, &mut rows);
 		rows
 	}
 
@@ -206,16 +219,21 @@ impl Tree {
 		&self,
 		entry: Entry,
 		depth: usize,
-		above: &Entry,
 		inherited: Option<Mark>,
+		is_by_git: bool,
 		rows: &mut Vec<Branch>,
 	) {
 		let is_open =
 			depth == 0 || (entry.is_folder && self.open.contains(&entry.path));
 		let own = self.marks.get(&entry.path).copied();
-		let is_stopped = inherited == Some(Mark::Picked)
-			&& entry.stops_pick(above, self.is_git);
+		let is_stopped =
+			inherited == Some(Mark::Picked) && entry.stops_pick(is_by_git);
 		let mark = own.or(inherited.filter(|_| !is_stopped));
+		let is_by_git = if own == Some(Mark::Picked) {
+			self.by_git.get(&entry.path).copied().unwrap_or(self.is_git)
+		} else {
+			is_by_git
+		};
 		let listing = self.listed.get(&entry.path).filter(|_| is_open);
 		let mut shown = entry.clone();
 		if let Some(trouble) = listing.map(|one| &one.trouble)
@@ -234,7 +252,7 @@ impl Tree {
 			mark,
 		});
 		for child in listing.map_or(&[][..], |one| &one.entries) {
-			self.add(child.clone(), depth + 1, &entry, mark, rows);
+			self.add(child.clone(), depth + 1, mark, is_by_git, rows);
 		}
 	}
 }
@@ -302,37 +320,38 @@ pub(crate) fn list(
 	let entry = |((name, is_folder, is_link), path): (_, String)| {
 		let name: String = name;
 		let mut notes = Vec::new();
-		let mut nature = Nature::Plain;
-		if is_folder && settings.build_folders.contains(&name) {
+		let is_build = is_folder && settings.build_folders.contains(&name);
+		if is_build {
 			notes.push("build output or dependencies?");
-			nature = Nature::Aside;
 		}
-		if ignored.contains(&path) {
+		let is_ignored = ignored.contains(&path);
+		if is_ignored {
 			notes.push("git ignores it");
-			if nature == Nature::Plain {
-				nature = Nature::Ignored;
-			}
 		}
-		if is_git && is_folder && at.join(&name).join(".git").exists() {
+		let is_other =
+			is_git && is_folder && at.join(&name).join(".git").exists();
+		if is_other {
 			notes.push("a repository of its own");
-			nature = Nature::Aside;
 		}
+		let link = if is_link {
+			link(root, &at.join(&name))
+		} else {
+			""
+		};
 		if is_link {
-			let link = link(root, &at.join(&name));
 			notes.push(link);
-			if link != "link" {
-				nature = Nature::Fixed;
-			}
 		}
-		if target::is_ignored(settings, &path) {
+		let is_left_out = target::is_ignored(settings, &path);
+		if is_left_out {
 			notes.push("left out by your settings");
-			nature = Nature::Fixed;
 		}
 		Entry {
 			path,
 			is_folder,
 			note: notes.join("; "),
-			nature,
+			is_aside: is_build || is_other,
+			is_ignored,
+			is_fixed: is_left_out || (is_link && link != "link"),
 		}
 	};
 	Listing {
@@ -372,6 +391,11 @@ mod tests {
 			"docs/left/out.md",
 			"docs/in.md",
 			"other/d.rs",
+			"other/.github/ci.yml",
+			"secrets/a.env",
+			"secrets/b.env",
+			"gen/keep.txt",
+			"gen/out.js",
 		] {
 			let path = root.join(path);
 			fs::create_dir_all(path.parent().expect("it is in a folder"))
@@ -385,8 +409,11 @@ mod tests {
 		)
 		.expect("it is written");
 		if is_git {
-			fs::write(root.join(".gitignore"), "cache\n*.env\n")
-				.expect("it is written");
+			fs::write(
+				root.join(".gitignore"),
+				"cache\nnode_modules\ngen\n*.env\n",
+			)
+			.expect("it is written");
 			for at in [root.to_owned(), root.join("other")] {
 				let ran = Command::new("git")
 					.args(["init", "-q"])
@@ -394,6 +421,11 @@ mod tests {
 					.status();
 				assert!(ran.expect("git runs").success());
 			}
+			let ran = Command::new("git")
+				.args(["add", "-f", "gen/keep.txt"])
+				.current_dir(root)
+				.status();
+			assert!(ran.expect("git runs").success());
 		}
 		held
 	}
@@ -416,6 +448,7 @@ mod tests {
 		}
 		let marks = marks.iter().map(|(path, mark)| ((*path).into(), *mark));
 		tree.marks = marks.collect();
+		tree.ask_git(root);
 		tree
 	}
 
@@ -426,8 +459,8 @@ mod tests {
 		use Mark::{Excluded, Picked};
 		for is_git in [true, false] {
 			let held = project(is_git);
-			let root = &held.path().canonicalize().expect("it is there");
-			let sets: [&[(&str, Mark)]; 11] = [
+			let root = &crate::path::real(held.path());
+			let sets: [&[(&str, Mark)]; 18] = [
 				&[("", Picked)],
 				&[("src", Picked)],
 				&[("src", Picked), ("src/b", Excluded)],
@@ -439,6 +472,13 @@ mod tests {
 				&[("src/secret.env", Picked)],
 				&[("", Picked), ("other", Picked), ("docs", Excluded)],
 				&[("src/.hidden", Picked), ("src", Picked)],
+				&[("secrets", Picked)],
+				&[("secrets", Picked), ("src", Picked)],
+				&[("node_modules", Picked)],
+				&[("gen", Picked)],
+				&[("", Picked), ("gen", Picked)],
+				&[("src", Picked), ("other", Picked)],
+				&[("cache", Picked), ("cache/node_modules", Picked)],
 			];
 			for marks in sets {
 				let tree = whole(root, is_git, marks);

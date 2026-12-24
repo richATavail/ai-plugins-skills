@@ -127,12 +127,26 @@ pub(crate) fn claude(places: &Places, root: &Path) -> Option<PathBuf> {
 
 /// Has Claude Code run in this terminal, begun with a command, until the
 /// person leaves it.
-pub(crate) fn start(claude: &Path, root: &Path, line: &str) -> io::Result<()> {
-	Command::new(claude)
-		.arg(line)
-		.current_dir(root)
-		.status()
-		.map(drop)
+///
+/// # Errors
+/// That it could not be started, or ended with an error.
+pub(crate) fn start(
+	claude: &Path,
+	root: &Path,
+	line: &str,
+) -> Result<(), String> {
+	let ran = Command::new(claude).arg(line).current_dir(root).status();
+	match ran {
+		Ok(status) if status.success() => Ok(()),
+		// What it said went with the screen it said it on.
+		Ok(status) => Err(format!(
+			"Claude Code ended with an error ({status}). Start it by itself \
+			 to see what it says."
+		)),
+		Err(error) => {
+			Err(format!("Claude Code could not be started: {error}."))
+		}
+	}
 }
 
 /// Puts text on the clipboard: by the system's own program, and where there

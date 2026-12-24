@@ -26,6 +26,18 @@ TARGETS = [
 
 NAMED = re.compile(r"licen[sc]e|copying|copyright|notice", re.IGNORECASE)
 
+# Libraries whose packages leave their license out, and the file here that has
+# it, from the project each is part of.
+SUPPLIED = {
+    "block2": "objc2",
+    "dispatch2": "objc2",
+    "objc2": "objc2",
+    "objc2-encode": "objc2",
+    "ratatui-termina": "ratatui",
+    "vtparse": "wezterm",
+    "wezterm-input-types": "wezterm",
+}
+
 def told(*command: str) -> str:
     """What a command prints; one that fails ends this too."""
     return subprocess.run(command, check=True, stdout=subprocess.PIPE, cwd=HERE, text=True, encoding="utf-8").stdout
@@ -74,8 +86,10 @@ def main() -> None:
     ]
     for one in sorted(packages.values(), key=lambda one: (one["name"], one["version"])):
         found = texts(one)
+        if not found and one["name"] in SUPPLIED:
+            found = [(HERE / "licenses" / f"{SUPPLIED[one['name']]}.txt").read_text(encoding="utf-8").strip()]
         if not found:
-            sys.exit(f"{one['name']} {one['version']} has no license text; ledger-pane/licenses.py shows how to supply one.")
+            sys.exit(f"{one['name']} {one['version']} has no license text: add its project's to licenses/ and SUPPLIED.")
         lines.append(f"- {one['name']} {one['version']}: {one['license'] or 'see its text'}")
         for text in found:
             users.setdefault(text, []).append(one["name"])

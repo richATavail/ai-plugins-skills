@@ -410,6 +410,7 @@ impl Running {
 			}
 			is_new = true;
 		}
+		is_new |= new.tree.ask_git(&self.root);
 		let picked = new.picked();
 		if picked != self.picked.0 {
 			self.picked = (picked.clone(), Instant::now());
@@ -460,7 +461,7 @@ impl Running {
 		let chats = caller.chats(SystemTime::now());
 		let mut is_new = self.state.take_chats(chats);
 		if self.state.new.is_looking && self.called.0.elapsed() >= ANSWER {
-			self.state.new.is_looking = false;
+			self.state.stop_looking();
 			is_new = true;
 		}
 		is_new
@@ -561,9 +562,8 @@ impl Running {
 		// the terminal where the cursor is, which not every one answers.
 		*terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
 		self.is_away.store(false, Ordering::Relaxed);
-		if let Err(error) = ran {
-			let words = format!("Claude Code could not be started: {error}.");
-			self.state.done(Done::No(words));
+		if let Err(why) = ran {
+			self.state.done(Done::No(why));
 		}
 		Ok(())
 	}
@@ -928,6 +928,11 @@ pub fn run(here: &Path, settings_at: PathBuf, home: PathBuf) -> io::Result<()> {
 		return Err(io::Error::other("the view needs a terminal"));
 	}
 	let root = runs::project_of(here).map_err(io::Error::other)?;
+	if root.join(FOLDER).is_symlink() {
+		// It would show another project's reviews, and change them.
+		let words = format!("{FOLDER} is a link here, which is not followed");
+		return Err(io::Error::other(words));
+	}
 	let is_ended = Arc::new(AtomicBool::new(false));
 	let is_away = Arc::new(AtomicBool::new(false));
 	let mut running = Running {

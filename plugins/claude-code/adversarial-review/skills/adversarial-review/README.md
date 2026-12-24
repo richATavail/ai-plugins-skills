@@ -9,12 +9,15 @@ including code you wrote yourself, and it never fixes anything or commits.
 ## Use
 
 ```
-/adversarial-review [--path <path>]... [--exclude <path>]... [--goal "<what must be true>" | --goal-from <tracker id>] [--no-wovenspec] [deep]
+/adversarial-review [--branch [<base>] | --uncommitted | --path <path>... [--exclude <path>]...] [--goal "<what must be true>" | --goal-from <tracker id>] [--no-wovenspec] [deep]
 ```
 
 - **No arguments** asks a few questions: the scope (the whole branch against its
   base, uncommitted changes only, one changed unit, or existing code at a path),
   an optional goal, and the reviewer's model.
+- **`--branch [<base>]`** reviews the whole branch against its base, or against
+  the one you name, and **`--uncommitted`** only what is not committed. Neither
+  asks for the scope.
 - **`--path <path>`** reviews a file or folder as it stands, whether or not it
   changed. See [Reviewing existing code](#reviewing-existing-code).
 - **`--goal "<text>"`** makes it a goal-checked review: the reviewer tests the
@@ -48,8 +51,8 @@ not closed.
 To see past or running reviews, press `r` in the pane (recent runs, by date,
 state and goal) or run `/adversarial-review-resolve --list`. Findings are worked through with
 [`/adversarial-review-resolve`](../adversarial-review-resolve/README.md), and
-shown live by the plugin's pane, `/review-pane` (see the
-[plugin's README](../../README.md)).
+shown live by the plugin's pane, `/review-pane`, and in any terminal by
+`/review-terminal` (see the [plugin's README](../../README.md)).
 
 ## Reviewing existing code
 

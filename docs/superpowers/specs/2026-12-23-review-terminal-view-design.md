@@ -218,6 +218,19 @@ to take one thing at once.
 - Old handoff files left by a program that was killed.
 - On a Mac, on Windows, and in Zed's terminal with a Zed chat beside it.
 
+## Settled while building it
+
+- A review of files in a repository within the project is not handed over: its review
+  would be kept there, and never be seen in this view. The view says to start it there.
+- A review can be handed over once what was picked is counted, which says whether there is
+  anything to review.
+- The view goes to the review it handed over, and not to another that begins meanwhile: one
+  of a change, or of the same files.
+- A number that begins to mean something else, as when a chat opens or closes, does nothing
+  for 0.7 seconds.
+- `.adversarial-review`, a run and its files are not followed where they are links, and a
+  pipe is not read.
+
 ## Calls made while writing this
 
 These were not discussed; each can be changed:

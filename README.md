@@ -10,13 +10,14 @@ Claude Code and an independent code-review workflow.
 Every plugin installs from this repository's GitHub marketplace with one
 command and no clone.
 
-**These are made and used on macOS. `ledger-pane` works on Windows too; the others are
-not made for it, and Linux is untested by hand.**
+**These are made and used on macOS. `ledger-pane` and `adversarial-review` work on
+Windows too; the others are not made for it, and Linux is untested by hand.**
 [Which systems each plugin works on](plugins/claude-code/README.md#systems) says more.
 
 The review workflow is one plugin, `adversarial-review`: a pair of skills
 (`/adversarial-review` and `/adversarial-review-resolve`) and a terminal pane
-that shows a run's findings as they arrive (`/review-pane`). A skill is one
+that shows a run's findings as they arrive (`/review-pane`). The same can be
+seen and settled in any terminal, beside any editor (`/review-terminal`). A skill is one
 thing a host can load, and a plugin is the package that delivers it, so the
 skills ship inside the plugin with the pane that reads what they write.
 

@@ -597,6 +597,8 @@ fn answer(shown: &mut Shown, root: &Path, id: &str) {
 			shown.take();
 		}
 	}
+	// A number means something else than before, and waits for a moment.
+	thread::sleep(Duration::from_millis(800));
 }
 
 /// The person's whole way: they pick a folder, hand it to a chat, and are at
@@ -630,6 +632,15 @@ fn a_review_is_picked_and_handed_to_a_chat() {
 	assert_eq!((&asked["what"], &asked["deep"]), (&what, &json!(true)));
 	shown.see("Zed has it");
 	let begun = Project::new("running");
+	let facts = begun.run().join("run.json");
+	let text = fs::read_to_string(&facts).expect("it reads");
+	let of = r#"{"target": "path", "paths": ["src/deep"], "excluded": [],
+		"reviewers": [{"id": "P1", "files": "parts/P1.txt"}], "#;
+	fs::create_dir(begun.run().join("parts")).expect("it is made");
+	fs::write(&facts, text.replacen('{', of, 1)).expect("it is written");
+	for name in ["scope.txt", "left_out.jsonl", "parts/P1.txt"] {
+		fs::write(begun.run().join(name), "").expect("it is written");
+	}
 	let to = root.join(FOLDER).join("20260104T130000Z-def");
 	fs::rename(begun.run(), &to).expect("it can be moved");
 	shown.see("The review has begun.");
@@ -659,6 +670,7 @@ fn a_review_taken_back_is_not_there_any_more() {
 			shown.see("1 picked");
 		}
 		answer(&mut shown, &root, "one");
+		shown.see("1 file, 60 lines");
 		shown.press("1");
 		shown.see("Handed to Zed");
 		shown.press(how);
@@ -693,6 +705,7 @@ fn claude_code_is_started_and_the_view_comes_back() {
 	shown.press("j ");
 	shown.see("No Claude chat is open in this project");
 	shown.see("--path src");
+	thread::sleep(Duration::from_millis(800));
 	shown.press("1");
 	shown.see("Claude is here");
 	assert!(shown.is_put_back());

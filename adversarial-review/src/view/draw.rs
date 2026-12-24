@@ -2467,10 +2467,10 @@ export async function charge(card: Card, order: Order) {
 			flagged: vec!["src/build".to_owned()],
 		};
 		state.new.size = Some((state.new.picked(), Ok(size)));
-		state.take_chats(vec![
+		state.new.chats = vec![
 			chat("a", "Zed", "Fix refund rounding", false),
 			chat("b", "Claude Code", "Plan the search index", true),
-		]);
+		];
 		state.renew();
 		state
 	}
@@ -2575,24 +2575,5 @@ export async function charge(card: Card, order: Order) {
 				"u all",
 			],
 		);
-	}
-
-	/// Prints the screens, to be looked at.
-	#[test]
-	#[ignore = "it only prints"]
-	fn print_the_screens() {
-		for (wide, high) in [(112, 30), (56, 38), (40, 20)] {
-			let mut states = vec![state(), at_findings(), at_findings()];
-			press(&mut states[1], wide, high, "\n");
-			let keys = if wide > 99 { "1so" } else { "\n1so" };
-			press(&mut states[2], wide, high, keys);
-			states.extend([at_kinds(), at_tree()]);
-			for state in &states {
-				println!("=== {wide}x{high}\n{}", shown(state, wide, high));
-			}
-		}
-		let mut state = at_findings();
-		press(&mut state, 112, 30, "sjjjj");
-		println!("{}", shown(&state, 112, 30));
 	}
 }

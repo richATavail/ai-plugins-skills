@@ -16,6 +16,9 @@ tools to act on it:
   picking files and folders from the project's tree, and follow a run's live
   severity counts, findings and their detail. It opens only when you type the
   command.
+- [`/review-terminal`](#in-a-terminal) puts the same in a terminal of its own, such
+  as one beside your editor. There you also decide on findings, and hand a new
+  review to a Claude chat that is open.
 
 The skills are also named with the plugin's prefix,
 `/adversarial-review:adversarial-review` and
@@ -178,6 +181,90 @@ ignores it, and the report's Coverage section does so afterward.
 The selection stays until its review starts, so you can return to it if you
 choose "Change the selection". It is not saved when the session ends.
 
+## In a terminal
+
+Type `/review-terminal` once in Claude Code. It puts the plugin's program at a path that
+stays, `~/.claude/adversarial-review/bin/`, says how to start it, and suggests a short
+name, `reviews`. The plugin keeps that copy up to date. Then, in any folder of a project:
+
+```bash
+reviews view
+```
+
+It shows the project's reviews, the newest first, and a running one fills in. Enter opens
+one at its findings, the worst first. Each stands beside what goes wrong and how that was
+confirmed, with the code across the bottom.
+
+```
+ Reviews  harbor-app › Dec 23, 10:48 PM                    2 high  1 medium  1 low
+                                      │
+  An order is charged exactly once    │  F1  high, confirmed          edge-cases
+  4 open                              │
+                                      │  A retry charges the card a second time
+  High                             2  │
+   ● F1  A retry charges the card a   │  The bank takes the charge, but its answer is
+         second time                  │  lost on the way. The loop tries again with a
+   ● F4  A refund of 0 is sent        │  new key, so the bank takes the money twice.
+                                      │
+  Medium                           1  │  1  Fixed         the code handles it now
+   ● F2  A lost reply leaves the      │  2  Not a defect  with the reason
+         order unpaid                 │  3  Later         with where it went
+──────────────────────────────────────┴───────────────────────────────────────────
+  src/checkout/charge.ts:42   o opens it
+  41   for (let n = 0; n < TRIES; n++) {
+ ▸42     const paid = await bank.charge(card, newKey())
+  43     if (paid.ok) return paid
+ 1-3 decide   o open in editor   u all reviews   n new review   ? help   q quit
+```
+
+| Key | Does |
+|---|---|
+| Arrows, `j`, `k` | Move |
+| Enter, `u` | Open a review, or go into a finding; go back up |
+| `1` `2` `3` | The finding is fixed, no defect, or for later, with a line of words |
+| `4` | Open a finding again |
+| `o` | Open its place in your editor |
+| `c` | Close a review in which nothing is open, or open it again |
+| `x` | Delete a closed review, or end one whose chat was closed (asks first) |
+| `n` | A new review |
+| `s`, `v` | Show what is done; put the details beside the list or beneath the row |
+| `?`, `q` | List the keys; quit |
+
+The mouse works too: click a row, a number, a key, or the finding's place.
+
+### Handing a review to a chat
+
+Press `n` and choose what to review: this branch, what is not committed, or files and
+folders. In the project's tree Space picks one, then leaves it out, then clears it; Enter
+opens a folder, and `d` makes the review deep. Beside it stand the Claude chats that are
+open in the project, in Zed or in Claude Code, with how each began. Press a chat's number
+and go to it: Claude asks there for the goal and the models, and has you confirm before
+anything runs. A chat that is at work begins once it is done.
+
+- If the chat does not take the review within 30 seconds, or you press `x`, it is taken
+  back, and nothing starts later.
+- With no chat open, `1` starts Claude Code in the same terminal with what you picked, and
+  the view comes back when you leave it. Or copy the command and paste it in a chat.
+- A chat is listed when it has this plugin, 0.9.0 or later, and was started in the same
+  repository. What you picked goes through `~/.claude/adversarial-review/handoff/`, never
+  through the project.
+
+### Its looks
+
+The colors are your terminal's. To change them, start a file from what is in force, and
+edit it with the view open: a change shows at once.
+
+```bash
+reviews view --looks > ~/.claude/adversarial-review/view.toml
+```
+
+`layout` is `auto`, `side` or `stacked`, and `background` is `transparent` or `opaque`.
+Under `[colors]` each part has a tag: `top`, `list`, `detail`, `field`, `keys`, `border`,
+`heading`, `muted`, `selected` and `error` mean the same as in
+[`ledger-pane`](../ledger-pane/README.md), so you can copy those from there. `high`,
+`medium`, `low`, `running`, `done`, `answered`, `place`, `code`, `cited`, `picked` and
+`excluded` are this view's own.
+
 ## Finding a past, resolved or running review
 
 The pane shows one run at a time, the latest by default. Press `r` for the
@@ -206,6 +293,8 @@ That is a command typed at the Claude Code prompt, not a pane key.
 - `skills/adversarial-review/`: the review skill. Its `DESIGN.md` is the plan
   the plugin is built to; `TESTING.md` says what was checked.
 - `skills/adversarial-review-resolve/`: the resolve skill.
+- `hooks/handoff.ts`: what the terminal view hands to a chat; `hooks/terminal.ts`: what
+  `/review-terminal` says.
 - `hooks/summary.ts`: reading a run folder into the view the pane draws;
   `hooks/tree.ts`: the new-review tree and the command it builds. Both are pure,
   with tests beside them. `hooks/register.tsx` is the engine wiring, and

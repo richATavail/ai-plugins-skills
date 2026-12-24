@@ -24,7 +24,7 @@ that outlive the session, and tracks them to resolution.
 ## 2. Invocation
 
 ```
-/adversarial-review [--path <path>]... [--exclude <path>]... [deep] [--no-wovenspec] [--goal "<text>" | --goal-from <id>]
+/adversarial-review [--branch [<base>] | --uncommitted | --path <path>... [--exclude <path>]...] [deep] [--no-wovenspec] [--goal "<text>" | --goal-from <id>]
 /adversarial-review-resolve [<run-dir> | <report.html> | <findings.jsonl>]
 /adversarial-review-resolve --list | --list-resolved | --list-pending
 ```
@@ -32,6 +32,8 @@ that outlive the session, and tracks them to resolution.
 | Argument | Effect |
 |---|---|
 | none | One reviewer agent, one pass. |
+| `--branch [<base>]` | Review all since the branch left its base, or `<base>`, without asking for a scope. |
+| `--uncommitted` | The same for what is not committed. |
 | `--path <path>` | Review a file or folder as it stands, with no diff (§5.6). Repeatable. |
 | `--exclude <path>` | Leave a file or folder out of what `--path` picks. Repeatable. |
 | `deep` | A workflow: parallel reviewers, one per dimension, and an independent verifier per finding. Costs several times more. |

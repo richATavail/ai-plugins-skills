@@ -261,6 +261,11 @@ fn covers(entry: &str, file: &str) -> bool {
 	}
 }
 
+/// Whether git tells what is in a pick, and not the disk.
+pub(crate) fn is_by_git(root: &Path, pick: &str) -> bool {
+	walk::of_git(root, pick).is_ok_and(|listed| !listed.is_empty())
+}
+
 /// Whether a person's settings leave a path out of every review.
 pub(crate) fn is_ignored(settings: &Settings, path: &str) -> bool {
 	settings.ignored.iter().any(|entry| covers(entry, path))

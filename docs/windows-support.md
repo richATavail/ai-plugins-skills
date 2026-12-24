@@ -197,6 +197,21 @@ way, and PowerShell ends them at curly ones too. Where a command must serve both
 characters are kept out of it. *For the others:* give Claude a tool in place of a command
 where that can be done.
 
+### Hand something over by giving a file another name
+
+Of several programs that rename one file to names of their own, one succeeds, on Windows
+as elsewhere. `adversarial-review`'s terminal view leaves a review for a chat as a file,
+and whoever renames it has it, the chat or the view that takes it back. A lock would have
+been a second thing to get right. *For the others:* the same where one thing must be done
+once.
+
+### Start `claude.exe` alone, and give the clipboard UTF-16
+
+From the terminal view Claude Code is started with what was picked. Where Windows has only
+a `claude.cmd`, copying the command is offered instead: a shell would read the names in it.
+`clip.exe` takes text of any language only as UTF-16 with its mark at the start.
+*For the others:* the same.
+
 ### Build and test for Windows from a Mac
 
 `cargo xwin` (with Microsoft's SDK, under its license) builds the program and its tests on a
@@ -236,5 +251,7 @@ oldest that passes, and see that it is not above the one Zed brings.
 
 - Anything live on a Windows machine with an ARM processor. The program and the storage
   tests pass on GitHub's.
+- The terminal view of `adversarial-review` (0.9.0) on Windows by hand: its programs
+  compile there, and its state and drawing are tested, but no person has used it yet.
 - Whether a console window flashes when a plugin runs a program: a trial over SSH shows no
   windows.

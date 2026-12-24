@@ -28,7 +28,7 @@ to be built and copied again.
    brings. Claude Code leaves a plugin off, without a word, where `engines` does not allow
    it, and `--plugin-dir` does not check that.
 3. Tag the commit `adversarial-review-<version>` and push the tag. That makes a draft of a
-   release with the zip, its checksum and the text. Look it over, and publish it **not as
+   release with the zip, a download for each system, their checksums and the text. Look it over, and publish it **not as
    the latest**, which is one release for all of the repository's plugins:
    `gh release edit adversarial-review-<version> --draft=false --latest=false`.
 4. Name the zip and its SHA-256, which `SHA256SUMS.txt` has, in

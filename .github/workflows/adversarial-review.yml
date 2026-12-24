@@ -1,6 +1,7 @@
 # Builds the adversarial-review program for each kind of computer, runs its tests
-# and the plugin's there, and packs the plugin with the builds. A tag makes a
-# draft of a release, which a person looks over and publishes.
+# and the plugin's there, and packs the plugin with the builds, and each build
+# by itself. A tag makes a draft of a release with all of it, which a person
+# looks over and publishes.
 name: adversarial-review
 
 on:
@@ -106,8 +107,8 @@ jobs:
           ./licenses.py ../licenses
       - name: Pack the plugin
         run: plugins/claude-code/adversarial-review/package.sh build licenses adversarial-review.zip | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Make the release's text and the checksum
-        run: adversarial-review/notes.sh adversarial-review.zip notes | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Make the downloads and the release's text
+        run: adversarial-review/downloads.sh build licenses adversarial-review.zip downloads | tee -a "$GITHUB_STEP_SUMMARY"
       - name: See that a tag names the version
         if: github.ref_type == 'tag'
         run: |
@@ -121,8 +122,8 @@ jobs:
           retention-days: 14
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: notes
-          path: notes
+          name: downloads
+          path: downloads
           if-no-files-found: error
           retention-days: 14
 
@@ -140,17 +141,17 @@ jobs:
           name: plugin
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: notes
-          path: notes
+          name: downloads
+          path: downloads
       - name: Draft the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          mv notes/SHA256SUMS.txt .
+          mv downloads/adversarial-review-* downloads/SHA256SUMS.txt .
           sha256sum --check --strict SHA256SUMS.txt
           # Not the latest: that is one release for all of the repository's
           # plugins. Publishing asks again; see the plugin's DEVELOPMENT.md.
           gh release create "$GITHUB_REF_NAME" --draft --latest=false --verify-tag \
-            --title "$GITHUB_REF_NAME" --notes-file notes/notes.md \
-            adversarial-review.zip SHA256SUMS.txt
+            --title "$GITHUB_REF_NAME" --notes-file downloads/notes.md \
+            adversarial-review.zip adversarial-review-* SHA256SUMS.txt

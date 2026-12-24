@@ -143,7 +143,7 @@ mod tests {
 	#[test]
 	fn only_text_inside_the_project_is_shown() {
 		let folder = tempfile::tempdir().expect("a folder can be made");
-		let root = folder.path().canonicalize().expect("there").join("app");
+		let root = crate::path::real(folder.path()).join("app");
 		fs::create_dir(&root).expect("a folder can be made");
 		fs::write(folder.path().join("secret"), "x").expect("it is written");
 		fs::write(root.join("a.rs"), "one\r\n\tt\x1b[31mwo\r\nthree")
@@ -169,7 +169,7 @@ mod tests {
 	#[test]
 	fn a_file_that_changed_is_read_again() {
 		let folder = tempfile::tempdir().expect("a folder can be made");
-		let root = &folder.path().canonicalize().expect("it is there");
+		let root = &crate::path::real(folder.path());
 		let code = Code::read(root, "a.rs", 1);
 		assert!(code.is_of(root, "a.rs", 1));
 		assert!(!code.is_of(root, "a.rs", 2) && !code.is_of(root, "b", 1));

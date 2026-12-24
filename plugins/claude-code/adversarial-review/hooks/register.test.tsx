@@ -34,6 +34,8 @@ type World = {
   busy: boolean
   // Set when the command cannot be run.
   isRefused: boolean
+  // Set when a command waits for the chat's turn to end.
+  isAtWork: boolean
   // How often the review was asked for, refused or not.
   asked: number
   ran: string[]
@@ -68,6 +70,7 @@ const project = (part: Partial<World> = {}): World => ({
   draft: '',
   busy: false,
   isRefused: false,
+  isAtWork: false,
   asked: 0,
   ran: [],
   machine: { sysname: 'Darwin', machine: 'arm64' },
@@ -125,7 +128,7 @@ function stand(on: On, world: World) {
     world.asked += 1
     if (world.isRefused) throw new Error('unknown command')
     world.ran.push(e.args)
-    return {}
+    return world.isAtWork ? new Promise<never>(() => {}) : {}
   })
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.focus', { plugin: '*' }, () => ({}))
@@ -733,6 +736,18 @@ test('a chat answers a terminal view, and starts what it is handed once', async 
   review = PICKED
   await clock.advance(3 * POLL_MS)
   expect(world.ran).toEqual(['--path src --exclude src/gen deep'])
+})
+
+// The chat is at work, and the command waits for it: a second review was once
+// dropped here, while the view said that the chat had it.
+test('a second review is started too, while the first still waits', async ($, on) => {
+  const waiting = [PICKED, { ...PICKED, what: { scope: 'uncommitted' }, deep: false }]
+  const world = project({ isAtWork: true, answer: () => ({ review: waiting.shift() ?? null }) })
+  const clock = stand(on, world)
+  world.files[`${HANDOFF}/call-1.json`] = ''
+  await $.session.start(starting(true))
+  await clock.advance(3 * POLL_MS)
+  expect(world.ran).toEqual(['--path src --exclude src/gen deep', '--uncommitted'])
 })
 
 // It would start in the middle of a script, with nobody to answer its questions.

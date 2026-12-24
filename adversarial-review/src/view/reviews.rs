@@ -165,7 +165,9 @@ impl Reader {
 	/// The reviews in this folder, the newest first, if anything changed since
 	/// they were last asked for.
 	pub(crate) fn look(&mut self, out: &Path) -> Option<Vec<Rc<Review>>> {
-		let entries = fs::read_dir(out).into_iter().flatten().flatten();
+		// One that is a link could be of another project.
+		let entries = fs::read_dir(out).ok().filter(|_| !out.is_symlink());
+		let entries = entries.into_iter().flatten().flatten();
 		let mut known = HashMap::new();
 		let mut is_new = !self.is_read;
 		for entry in entries {

@@ -15,6 +15,7 @@ use ratatui::crossterm::event::{
 
 use super::{
 	code::Code,
+	command,
 	field::Field,
 	new::{self, Hand, Kind, New, Other},
 	reviews::{Review, Standing},
@@ -435,16 +436,22 @@ impl State {
 	/// Goes to the review that was handed over, once it begins, if the person
 	/// still waits for it. What was picked for it has done its work.
 	fn follow(&mut self) {
-		let (Some(before), Some(newest)) =
-			(&self.new.awaited, self.reviews.first())
-		else {
+		let Some(before) = &self.new.awaited else {
 			return;
 		};
-		// Their names begin with when they were made.
-		if newest.id <= *before || newest.standing() != Standing::Running {
+		if matches!(self.new.hand, Hand::Waiting(..)) {
 			return;
 		}
-		let id = newest.id.clone();
+		// Their names begin with when they were made. It may be over already,
+		// when Claude Code had the terminal meanwhile.
+		let mut newer = self.reviews.iter().take_while(|one| one.id > *before);
+		let begun = newer.find(|one| {
+			let written = one.written.as_ref();
+			written.is_ok_and(|written| self.new.is_of(&written.facts))
+		});
+		let Some(id) = begun.map(|one| one.id.clone()) else {
+			return;
+		};
 		self.new = New {
 			changes: None,
 			..New::default()
@@ -474,10 +481,21 @@ impl State {
 	/// number may mean another one.
 	pub(crate) fn take_chats(&mut self, chats: Vec<Chat>) -> bool {
 		let before = self.new.chats.clone();
-		if self.new.take_chats(chats) && !before.is_empty() {
+		if self.new.take_chats(chats) {
 			self.surprised = Some(Instant::now());
 		}
 		self.new.chats != before
+	}
+
+	/// Stops waiting for chats to answer. Without any, the numbers are for other
+	/// ways from now on.
+	pub(crate) fn stop_looking(&mut self) {
+		if self.new.is_looking {
+			self.new.is_looking = false;
+			if self.new.chats.is_empty() {
+				self.surprised = Some(Instant::now());
+			}
+		}
 	}
 
 	/// `n`: goes to what a new review can be of. What was picked before stays,
@@ -528,14 +546,19 @@ impl State {
 			self.new.hand = Hand::Other;
 			return None;
 		}
-		let what = match self.new.what() {
+		let is_deep = self.new.is_deep;
+		// A name that a chat has to refuse is not handed to it.
+		let what = self.new.what().and_then(|what| {
+			command::arguments(&what, is_deep, &self.root, &self.root)
+				.map(|_| what)
+		});
+		let what = match what {
 			Ok(what) => what,
 			Err(why) => {
 				self.say(why, true);
 				return None;
 			}
 		};
-		let is_deep = self.new.is_deep;
 		if self.new.is_other() {
 			let other = *self.new.others().get(number - 1)?;
 			return Some(Act::Command(other, what, is_deep));
@@ -1651,8 +1674,19 @@ mod tests {
 			state.renew();
 		}
 		assert!(state.take_chats(vec![chat("a"), chat("b")]));
+		state.surprised = None;
 		draw(&mut state);
 		state
+	}
+
+	/// Has what is picked counted.
+	fn count(state: &mut State) {
+		let size = new::Size {
+			files: 2,
+			lines: 9,
+			flagged: Vec::new(),
+		};
+		state.new.size = Some((state.new.picked(), Ok(size)));
 	}
 
 	/// The person picks, and the chat they chose gets it, once.
@@ -1667,6 +1701,8 @@ mod tests {
 		press(&mut state, ' ');
 		press(&mut state, '\n');
 		press(&mut state, 'd');
+		assert_eq!(press(&mut state, '2'), None, "it is not counted yet");
+		count(&mut state);
 		let marks = [("src".to_owned(), crate::handoff::Mark::Picked)].into();
 		let act = press(&mut state, '2');
 		let what = What::Code { marks };
@@ -1686,6 +1722,7 @@ mod tests {
 	fn a_number_is_not_taken_for_another_chat() {
 		let mut state = picking();
 		press(&mut state, ' ');
+		count(&mut state);
 		assert!(state.take_chats(vec![chat("b"), chat("c")]));
 		assert_eq!(press(&mut state, '1'), None);
 		assert!(matches!(state.notice, Some((_, true))));
@@ -1694,11 +1731,46 @@ mod tests {
 		assert!(matches!(act, Some(Act::Give(given, ..)) if given.id == "b"));
 	}
 
+	/// It is refused where the person sees it, and not in the chat.
+	#[test]
+	fn a_name_that_could_run_something_is_not_handed_over() {
+		let mut state = picking();
+		let mark = crate::handoff::Mark::Picked;
+		state.new.tree.marks.insert("a`id`".to_owned(), mark);
+		count(&mut state);
+		assert_eq!(press(&mut state, '1'), None);
+		assert!(matches!(&state.notice, Some((words, true))
+			if words.contains("backtick")));
+	}
+
+	/// The first chat answers just as the person presses `1` for another way.
+	#[test]
+	fn a_number_waits_when_it_begins_to_mean_something_else() {
+		let mut state = picking();
+		press(&mut state, ' ');
+		count(&mut state);
+		state.new.can_start = true;
+		for is_first in [true, false] {
+			state.new.chats.clear();
+			state.new.is_looking = true;
+			if is_first {
+				state.take_chats(vec![chat("a")]);
+			} else {
+				state.stop_looking();
+			}
+			assert_eq!(press(&mut state, '1'), None);
+			assert!(matches!(state.notice, Some((_, true))));
+			state.surprised = None;
+			assert!(press(&mut state, '1').is_some());
+		}
+	}
+
 	/// With no chat, and with another way wished for, there is the command.
 	#[test]
 	fn there_is_a_way_without_a_chat() {
 		let mut state = picking();
 		press(&mut state, ' ');
+		count(&mut state);
 		assert_eq!(press(&mut state, '3'), None);
 		assert!(state.new.is_other());
 		let act = press(&mut state, '1');
@@ -1720,16 +1792,22 @@ mod tests {
 		for is_left in [false, true] {
 			let mut state = picking();
 			press(&mut state, ' ');
+			count(&mut state);
 			state.given(chat("a"));
 			state.taken();
 			if is_left {
 				press(&mut state, 'u');
 				assert_eq!(state.place, Place::Reviews);
 			}
+			// Another chat's, of something else, is not taken for it.
+			let other = review("20261224T110000Z-ddd", Vec::new());
+			give(&mut state, vec![other.clone(), review(NEW, findings())]);
+			assert!(state.new.awaited.is_some());
 			let begun = with(review(later, Vec::new()), |facts| {
-				facts.state = "running".to_owned();
+				facts.is_path = true;
+				facts.paths = vec![".".to_owned()];
 			});
-			give(&mut state, vec![begun, review(NEW, findings())]);
+			give(&mut state, vec![begun, other, review(NEW, findings())]);
 			let place = if is_left {
 				Place::Reviews
 			} else {
@@ -1745,6 +1823,7 @@ mod tests {
 	fn a_new_review_is_left_a_step_at_a_time() {
 		let mut state = picking();
 		press(&mut state, ' ');
+		count(&mut state);
 		press(&mut state, 'u');
 		assert_eq!(state.place, Place::Kinds);
 		press(&mut state, 'u');

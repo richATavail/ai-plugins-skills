@@ -246,8 +246,12 @@ async function startAsked($: EngineInterface, asked: Asked): Promise<void> {
     return
   }
   if (asked.what.scope === 'code') await expectRun($)
-  // Not waited for: it runs only once this chat is idle, and the view may ask meanwhile.
-  void runReview($, result.args)
+  // Not waited for: it runs only once this chat is idle, and the view may ask
+  // meanwhile. Each was handed over once, so another that waits is no reason
+  // to pass this one over.
+  void $.command.run({ command: REVIEW, args: result.args }).catch((error: unknown) => {
+    $.ui.toast(`Could not start the review: ${String(error)}`)
+  })
 }
 
 /**

@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::fs;
+use std::{fs, path::Path};
 
 use common::{git, job};
 use serde_json::json;
@@ -13,7 +13,13 @@ use serde_json::json;
 fn a_chat_takes_its_review_by_the_job() {
 	let held = tempfile::tempdir().expect("a folder can be made");
 	let home = held.path().join("home");
-	let root = held.path().canonicalize().expect("it is there").join("app");
+	let whole = held.path().canonicalize().expect("it is there");
+	// As the program writes it, on Windows too.
+	let whole = whole
+		.to_string_lossy()
+		.replace(r"\\?\", "")
+		.replace('\\', "/");
+	let root = Path::new(&whole).join("app");
 	fs::create_dir_all(root.join("src")).expect("it is made");
 	git(&root, &["init", "-q"]);
 	let folder = home.join(".claude/adversarial-review/handoff");
@@ -27,12 +33,13 @@ fn a_chat_takes_its_review_by_the_job() {
 	assert_eq!(meet("one"), Ok(json!({"review": null})));
 	fs::create_dir_all(&folder).expect("it is made");
 	let call = || {
-		let call = json!({"root": root}).to_string();
+		let call = json!({"root": format!("{whole}/app")}).to_string();
 		fs::write(folder.join("call-1.json"), call).expect("it is written");
 	};
 	call();
 	let what = json!({"scope": "branch", "base": "main"});
-	let asked = json!({"root": root, "what": what, "deep": false});
+	let asked =
+		json!({"root": format!("{whole}/app"), "what": what, "deep": false});
 	fs::write(folder.join("give-one-1.json"), asked.to_string())
 		.expect("it is written");
 	assert_eq!(meet("two"), Ok(json!({"review": null})));

@@ -12,6 +12,7 @@ use crate::{
 	git,
 	handoff::{Chat, LAPSE, Mark, What},
 	path::or_dot,
+	run::Facts,
 	start::{self, Touched},
 	target::{Selection, measure},
 };
@@ -131,6 +132,12 @@ impl Size {
 			..Selection::default()
 		};
 		let found = measure(&selection, home)?;
+		// The review would be kept there, and never be seen here.
+		if found.root != root {
+			return Err("it lies in a repository of its own; start the view \
+			            there"
+				.to_owned());
+		}
 		Ok(Self {
 			files: found.files.len(),
 			lines: found.files.iter().map(|file| file.lines).sum(),
@@ -197,8 +204,8 @@ pub(crate) struct New {
 	pub(crate) hand: Hand,
 	/// Whether there is a Claude Code to start.
 	pub(crate) can_start: bool,
-	/// The project's newest review when this one was given away, until a newer
-	/// one begins; empty where there was none.
+	/// The project's newest review when this one was given away, until the one
+	/// it became begins; empty where there was none.
 	pub(crate) awaited: Option<String>,
 }
 
@@ -221,6 +228,21 @@ impl New {
 		self.tree.chosen().into_iter().collect()
 	}
 
+	/// Whether a review can be what this one became: of a change like this one,
+	/// or of the files that were picked. Others may begin in the project too.
+	pub(crate) fn is_of(&self, facts: &Facts) -> bool {
+		let picks = self.tree.marks.iter();
+		let picks = picks.filter(|(_, mark)| **mark == Mark::Picked);
+		let mut picks: Vec<&str> =
+			picks.map(|(path, _)| or_dot(path)).collect();
+		let mut paths: Vec<&str> =
+			facts.paths.iter().map(String::as_str).collect();
+		picks.sort_unstable();
+		paths.sort_unstable();
+		facts.is_path == (self.kind == Kind::Code)
+			&& (!facts.is_path || picks == paths)
+	}
+
 	/// What is to be reviewed.
 	///
 	/// # Errors
@@ -233,12 +255,18 @@ impl New {
 					let words = "Pick at least one file or folder first.";
 					return Err(words.to_owned());
 				}
-				if let Some((picked, Err(why))) = &self.size
-					&& *picked == self.picked()
-				{
-					return Err(format!("This cannot be reviewed: {why}."));
+				match &self.size {
+					Some((picked, size)) if *picked == self.picked() => {
+						if let Err(why) = size {
+							let words = "This cannot be reviewed";
+							return Err(format!("{words}: {why}."));
+						}
+						Ok(What::Code { marks })
+					}
+					_ => Err("What you picked is still being counted. Press \
+					          it again in a moment."
+						.to_owned()),
 				}
-				Ok(What::Code { marks })
 			}
 			kind => {
 				let change = self.change(kind).ok_or("Git is still asked.")?;
@@ -389,7 +417,7 @@ mod tests {
 	#[test]
 	fn git_says_what_changed() {
 		let held = tempfile::tempdir().expect("a folder can be made");
-		let root = &held.path().canonicalize().expect("it is there");
+		let root = &crate::path::real(held.path());
 		assert_eq!(Changes::look(root, None), None);
 		git(root, &["init", "-q", "-b", "main"]);
 		let changes = Changes::look(root, None).expect("it is a repository");
@@ -438,6 +466,24 @@ mod tests {
 		assert_eq!(new.what(), Err("Nothing changed there.".to_owned()));
 	}
 
+	/// Its reviews are kept in it, and this view shows those of the project
+	/// around it.
+	#[test]
+	fn a_repository_within_is_not_reviewed_from_without() {
+		let held = tempfile::tempdir().expect("a folder can be made");
+		let root = &crate::path::real(held.path());
+		fs::create_dir(root.join("within")).expect("it is made");
+		fs::write(root.join("a.rs"), "one\n").expect("it is written");
+		fs::write(root.join("within/b.rs"), "one\n").expect("written");
+		git(root, &["init", "-q"]);
+		git(&root.join("within"), &["init", "-q"]);
+		let within = ("within".to_owned(), Mark::Picked);
+		let why = Size::of(root, &vec![within.clone()], None);
+		assert!(why.expect_err("it is elsewhere").contains("of its own"));
+		let both = vec![("a.rs".to_owned(), Mark::Picked), within];
+		assert!(Size::of(root, &both, None).is_ok());
+	}
+
 	/// What cannot be reviewed is said before it is handed over.
 	#[test]
 	fn what_is_picked_is_measured() {
@@ -460,8 +506,15 @@ mod tests {
 		};
 		assert!(new.what().is_err());
 		new.tree.marks.insert("b.bin".into(), Mark::Picked);
-		assert!(new.what().is_ok());
-		new.size = Some((binary, size));
+		assert!(new.what().is_err(), "it is not counted yet");
+		new.size = Some((binary.clone(), size));
 		assert!(new.what().is_err());
+		let size = Size {
+			files: 1,
+			lines: 1,
+			flagged: Vec::new(),
+		};
+		new.size = Some((binary, Ok(size)));
+		assert!(new.what().is_ok());
 	}
 }

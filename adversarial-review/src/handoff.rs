@@ -37,6 +37,9 @@ pub(crate) const LAPSE: Duration = Duration::from_secs(30);
 /// How old a file is once nobody can be at work on it.
 const LEFT: Duration = Duration::from_secs(60);
 
+/// How old a review is once its view cannot be there any more.
+const FORGOTTEN: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
 /// The largest file that is read here. Nothing these programs write is as big.
 const MOST: u64 = 1024 * 1024;
 
@@ -184,11 +187,19 @@ fn found(
 	entries.map(|entry| entry.path()).filter(is_it).collect()
 }
 
-/// Deletes what somebody left here who was stopped.
+/// Deletes what somebody left here who was stopped. A review is left for the
+/// view that gave it, which would else take it for taken: a computer may have
+/// slept for hours in between.
 fn sweep(folder: &Path, now: SystemTime) {
 	let entries = fs::read_dir(folder).into_iter().flatten().flatten();
 	for path in entries.map(|entry| entry.path()) {
-		if age(&path, now).is_some_and(|age| age > LEFT) {
+		let name = path.file_name().unwrap_or_default().to_string_lossy();
+		let most = if name.starts_with("give-") {
+			FORGOTTEN
+		} else {
+			LEFT
+		};
+		if age(&path, now).is_some_and(|age| age > most) {
 			// Another may be at it too.
 			let _ = fs::remove_file(path);
 		}
@@ -489,8 +500,9 @@ mod tests {
 		drop(given);
 		assert_eq!(held.meet("one", &held.root(), 0), None);
 		let given = caller.give(&chat("one"), what(), false).expect("given");
-		held.meet("one", &held.root(), 61);
-		assert!(given.is_taken(), "what is left lying is swept");
+		held.meet("one", &held.root(), 6 * 60 * 60);
+		assert!(!given.is_taken(), "the computer slept, and nobody has it");
+		assert!(given.take_back());
 	}
 
 	/// A chat elsewhere is not listed, and what is for its ID but of another

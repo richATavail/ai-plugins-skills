@@ -1,13 +1,13 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
-**New in 0.8.0**
+**New in 0.9.0**
 
-- It works on Windows, and needs nothing installed beside Claude Code. Python is no longer needed on any system.
-- Reviewers record findings with a tool of the plugin's, and a mistake in one is caught at once. Before, it stopped the report at the end.
-- An agent that acts on the findings records and closes them with the same tools, with no command to copy.
-- **Changed:** a project's own settings can only choose an editor the plugin knows, by name: Zed, a JetBrains IDE, VS Code, Cursor, VSCodium or Windsurf. Name any other in your own `~/.claude/adversarial-review.toml`.
+- See and settle reviews in any terminal, such as one in Zed: `/review-terminal` in Claude Code shows how. Read a finding beside its code, press `1` when it is fixed, `2` when it is no defect or `3` for later, and close the review.
+- Start a review from there: pick a branch, what is not committed, or files and folders, and hand it to a Claude chat that is open in the project, in Zed or in Claude Code.
+- `/adversarial-review` takes `--branch [<base>]` and `--uncommitted`, so that it need not ask what to review.
+- Fixed: a folder that git ignores is reviewed whole when you pick it by itself, also when git tracks a file in it.
 
-Reviews you made with 0.7.1 are read as before.
+Reviews you made with an earlier version are read as before.
 
 ## Install or update
 
@@ -26,8 +26,23 @@ claude plugin update adversarial-review@plugins-skills
 
 Then run `/reload-plugins` in each chat that is open.
 
-`/adversarial-review` starts a review, and `/review-pane` opens the pane. [More about the plugin](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/adversarial-review/README.md)
+`/adversarial-review` starts a review, `/review-pane` opens the pane, and `/review-terminal` shows how to see your reviews in any terminal. [More about the plugin](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/adversarial-review/README.md)
+
+## The program by itself
+
+`/review-terminal` gives you the terminal view without a download. To have it on a computer without the plugin, to read reviews that were made elsewhere, take the one for that computer:
+
+| Computer | Download |
+|---|---|
+| Mac with Apple silicon (M1 or later) | `adversarial-review-@VERSION@-macos-arm64.tar.gz` |
+| Mac with an Intel processor | `adversarial-review-@VERSION@-macos-x86_64.tar.gz` |
+| Windows, Intel or AMD | `adversarial-review-@VERSION@-windows-x86_64.zip` |
+| Windows, ARM | `adversarial-review-@VERSION@-windows-arm64.zip` |
+| Linux, Intel or AMD | `adversarial-review-@VERSION@-linux-x86_64.tar.gz` |
+| Linux, ARM | `adversarial-review-@VERSION@-linux-arm64.tar.gz` |
+
+Unpack it and run `adversarial-review view` in a project. The programs are not signed: downloaded with a browser, macOS or Windows may refuse to start one, or ask first.
 
 ## Which file is which
 
-`adversarial-review.zip` is the plugin, with its program for macOS, Linux and Windows, each for ARM and for Intel or AMD. Claude Code downloads it by itself. `SHA256SUMS.txt` has its checksum.
+`adversarial-review.zip` is the plugin, with its program for all six kinds of computer. Claude Code downloads it by itself; you don't need it. `SHA256SUMS.txt` has the checksum of every download.
