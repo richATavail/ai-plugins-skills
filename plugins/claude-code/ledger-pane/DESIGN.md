@@ -1781,3 +1781,6 @@ with the live-session check of §11 still to run.
   at a path that stays and says how to start its terminal view; the plugin keeps that
   copy up to date (§7, §8). The program has the plugin's version, no longer one of
   its own. Its view moves items as the pane does (§6.7), by the same shared cases.
+- **2026-12-24, version 3.1.1.** For the program's terminal view: a key pressed as the
+  window changes its size acts at once, and settings that PowerShell wrote are read.
+  The plugin's own code is unchanged.

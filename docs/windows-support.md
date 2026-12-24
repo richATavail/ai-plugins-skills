@@ -221,8 +221,8 @@ nearly nothing, so with those the terminal is asked instead.
 
 `view --looks > view.toml` in Windows' own PowerShell writes UTF-16, and some programs there
 put a mark before UTF-8. The terminal view of `adversarial-review` reads all three; at first
-it refused the file that its README had said how to make. *For the others:* `ledger-pane`'s
-view reads UTF-8 alone, and its README says to make the file the same way.
+it refused the file that its README had said how to make. `ledger-pane`'s does so from 3.1.1.
+*For the others:* the same for any file that a person may make with `>`.
 
 ### Build and test for Windows from a Mac
 

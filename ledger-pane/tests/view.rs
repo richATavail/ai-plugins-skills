@@ -956,13 +956,18 @@ fn it_ends_when_its_terminal_is_closed() {
 	}
 	drop((reader, pair.master));
 	let begun = Instant::now();
-	while child.try_wait().expect("it is a child").is_none() {
+	let status = loop {
+		if let Some(status) = child.try_wait().expect("it is a child") {
+			break status;
+		}
 		if begun.elapsed() > PATIENCE {
 			let _ = child.kill();
 			panic!("it goes on without a terminal");
 		}
 		thread::sleep(Duration::from_millis(50));
-	}
+	};
+	// Not brought down by there being nobody left to tell.
+	assert_eq!(status.signal(), None);
 }
 
 /// A panel is dragged wider while the person writes.
@@ -991,6 +996,43 @@ fn it_can_be_resized_with_a_field_open() {
 	shown.see("As before.");
 	shown.press("\r");
 	shown.see("is resolved.");
+}
+
+/// A key and a change of the window's size often come together, and no other
+/// key may come after them. One in fifty or so was left lying then, so there
+/// are many of them, in several views at once.
+#[test]
+fn a_key_that_comes_with_a_resize_counts() {
+	let held = Held::new();
+	asked(&held, "Which provider?");
+	let press_all = || {
+		let mut shown = Shown::new(&held.path);
+		shown.see("1 ?  0 ●");
+		for at in 0..400 {
+			let is_help = at % 2 == 0;
+			let cols = if is_help { 100 } else { 112 };
+			let size = PtySize {
+				rows: 24,
+				cols,
+				..PtySize::default()
+			};
+			shown.screen.screen_mut().set_size(24, cols);
+			shown.master.resize(size).expect("it can be resized");
+			shown.press("?");
+			// Drawn to its end, and nothing left of what was there before.
+			let last = if is_help { "any key back" } else { "q quit" };
+			shown.until(&format!("as key {at} has it"), |screen| {
+				let all = screen.contents();
+				all.trim_end().ends_with(last)
+					&& all.contains("any key back") == is_help
+			});
+		}
+	};
+	thread::scope(|scope| {
+		for _ in 0..8 {
+			scope.spawn(press_all);
+		}
+	});
 }
 
 /// In a pipe there is no one to press a key.

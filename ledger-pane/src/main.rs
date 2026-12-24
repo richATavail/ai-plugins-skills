@@ -1,6 +1,12 @@
 //! The `ledger-pane` program: see [`ledger_pane`].
 
-use std::{env, ffi::OsString, io, path::PathBuf, process::ExitCode};
+use std::{
+	env,
+	ffi::OsString,
+	io::{self, Write},
+	path::PathBuf,
+	process::ExitCode,
+};
 
 /// How the program is used, as `--help` gives it.
 const USAGE: &str = "\
@@ -146,7 +152,8 @@ fn main() -> ExitCode {
 	match asked.and_then(run) {
 		Ok(()) => ExitCode::SUCCESS,
 		Err(why) => {
-			eprintln!("{lead}{why}");
+			// Its terminal may be closed, which `eprintln` does not bear.
+			let _ = writeln!(io::stderr(), "{lead}{why}");
 			ExitCode::FAILURE
 		}
 	}

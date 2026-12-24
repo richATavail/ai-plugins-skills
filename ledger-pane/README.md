@@ -114,7 +114,8 @@ detail   = { background = "#1e1e2e" }
 muted    = { dim = false, text = "#8f97a5" }
 ```
 
-`ledger-pane view --looks` prints the settings in force, complete, to start from.
+[`view.example.toml`](view.example.toml) has every setting, with what each colors: copy it
+there to start from. `ledger-pane view --looks` prints the settings in force, complete.
 
 | Tag | What it is on |
 |---|---|

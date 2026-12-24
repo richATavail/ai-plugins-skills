@@ -1,11 +1,10 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
-**New in 3.1.0**
+**New in 3.1.1**
 
-- `/ledger-terminal` in Claude Code gives you the terminal view, at a path that stays, and keeps it up to date.
-- The terminal view moves decisions and tickets: `m` takes one up, `m` puts it down where it belongs, `x` lets it go.
-- The program has the plugin's version now. It called itself 0.1.0 before.
-- Fixed on Windows: two sessions that start at the same moment no longer get in each other's way while an old ledger is upgraded.
+- Fixed in the terminal view, on a Mac and Linux: a key pressed just as the window changed its size did nothing until you pressed another.
+- Fixed on Windows: the terminal view takes a `view.toml` that PowerShell wrote, as with `ledger-pane view --looks > view.toml`.
+- An [example of the view's looks](https://github.com/richATavail/ai-plugins-skills/blob/main/ledger-pane/view.example.toml), with every setting explained.
 
 ## Use it in Claude Code
 

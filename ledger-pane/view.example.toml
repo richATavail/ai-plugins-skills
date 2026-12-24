@@ -1,0 +1,55 @@
+# How the terminal view of the ledger looks (`ledger-pane view`).
+#
+# Copy this file to ~/.claude/ledger-pane/view.toml and change what you like. A
+# change shows at once in an open view. What you leave out keeps its built-in
+# look, so a file of one line is enough. A wrong name or color costs only itself.
+# Where the file is no TOML, as when a quote is missing, none of it is used. The
+# view names the line either way.
+#
+# These are the built-in looks: as it stands, this file changes nothing.
+#
+# A color is one of your terminal's own sixteen:
+#
+#   black  red  green  yellow  blue  magenta  cyan  white
+#   and each with bright- before it, as in "bright-blue"
+#
+# or any other, as "#rrggbb". The sixteen follow your terminal's theme.
+#
+# A tag takes text, background, bold, dim, italic, underline and reverse:
+#
+#   decision = { text = "bright-yellow", bold = true, underline = true }
+#   ticket   = "magenta"                 # a color alone is the text's
+#   detail   = { background = "#1e1e2e" }
+#
+# With NO_COLOR set, no color is used.
+
+# "transparent" shows your terminal's own background, "opaque" a black one.
+background = "transparent"
+
+# Where the details are: "side" is beside the list, "stacked" beneath the
+# selected row, and "auto" beside it from a width of 100 columns on. The key v
+# switches until you quit or change this.
+layout = "auto"
+
+[colors]
+
+# The areas. Each colors all that is in it.
+top      = { bold = true }                    # the line at the top
+list     = {}                                 # projects, topics and items
+detail   = {}                                 # the details
+field    = {}                                 # what you type in, or are asked
+keys     = { dim = true }                     # the line of keys at the bottom
+
+# The marks. Each lies over its area and changes only what it sets. Where two
+# meet, the lower one here goes over the other.
+border   = { dim = true }                     # lines between the parts
+heading  = { bold = true }                    # names, and an option's number
+muted    = { dim = true }                     # days, counts and small print
+decision = { text = "yellow", bold = true }   # the mark and ID of an open one
+ticket   = { text = "cyan" }                  # likewise
+done     = { dim = true }                     # what is settled
+answered = { text = "green" }                 # an answer its agent has not seen
+error    = { text = "red", bold = true }      # what went wrong
+
+# The selected row, over all the others. dim = false keeps small print legible.
+selected = { text = "black", background = "cyan", bold = true, dim = false }

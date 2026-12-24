@@ -5,7 +5,7 @@ use std::{
 	collections::VecDeque,
 	env, fs,
 	io::{self, IsTerminal, stdout},
-	panic,
+	mem, panic,
 	path::{Path, PathBuf},
 	process,
 	sync::{
@@ -34,7 +34,7 @@ use ratatui::{
 use super::{
 	ask::Asker,
 	draw::{Places, draw},
-	looks::{Looks, Mistake},
+	looks::{Looks, Mistake, as_text},
 	state::{Act, Done, Held, Key, SURPRISE, State},
 };
 use crate::{
@@ -51,6 +51,10 @@ const WAIT: Duration = Duration::from_millis(250);
 
 /// The longest it waits while a tracker is asked, or is about to be.
 const SOON: Duration = Duration::from_millis(50);
+
+/// How long it waits for what is there already. Without any time at all
+/// nothing is looked for.
+const NOW: Duration = Duration::from_millis(1);
 
 /// How soon the next key of a paste follows the last.
 const PASTE: Duration = Duration::from_millis(15);
@@ -102,11 +106,12 @@ fn read(
 
 /// The settings as written; empty where there are none.
 fn settings(path: &Path) -> io::Result<String> {
-	match fs::read_to_string(path) {
+	match fs::read(path) {
 		Err(error) if error.kind() == io::ErrorKind::NotFound => {
 			Ok(String::new())
 		}
-		read => read,
+		read => as_text(read?)
+			.ok_or_else(|| io::Error::other("it is not saved as UTF-8")),
 	}
 }
 
@@ -250,7 +255,7 @@ fn gather(waiting: &mut VecDeque<Event>, patience: Duration) -> io::Result<()> {
 	let mut patience = patience;
 	while event::poll(patience)? {
 		waiting.push_back(event::read()?);
-		patience = Duration::ZERO;
+		patience = NOW;
 	}
 	Ok(())
 }
@@ -513,7 +518,6 @@ impl Running {
 		}
 		let act = match event {
 			// Windows reports a key's release as well.
-			// Windows reports a key's release as well.
 			Event::Key(key) if key.kind != KeyEventKind::Release => {
 				self.state.key(key)
 			}
@@ -568,7 +572,8 @@ impl Running {
 				is_new = false;
 			}
 			let wait = if self.asker.is_waiting() { SOON } else { WAIT };
-			let until = LOOK.saturating_sub(looked.elapsed()).min(wait);
+			let until =
+				LOOK.saturating_sub(looked.elapsed()).min(wait).max(NOW);
 			if waiting.is_empty() {
 				gather(&mut waiting, until)?;
 			}
@@ -679,9 +684,9 @@ pub fn run(database: PathBuf, settings_at: PathBuf) -> io::Result<()> {
 	running.look_at_settings();
 
 	let ends = Arc::clone(&is_ended);
-	// Being told to stop from outside ends it as `q` does. But when its terminal
-	// was closed waiting for a key never ends, and the ledger may be waited for
-	// just then. Where this cannot be arranged the view still works.
+	// Being told to stop from outside ends it as `q` does. But the ledger may
+	// be waited for just then, or a key that never comes, as its terminal was
+	// closed. Where this cannot be arranged the view still works.
 	let _ = ctrlc::set_handler(move || {
 		ends.store(true, Ordering::Relaxed);
 		thread::sleep(LAST);
@@ -700,5 +705,8 @@ pub fn run(database: PathBuf, settings_at: PathBuf) -> io::Result<()> {
 		.and_then(|()| running.go(&mut terminal, &is_ended));
 	put_back();
 	let restored = ratatui::try_restore();
+	// All it would do now is to show the cursor again. Where the terminal was
+	// closed it cannot, and to say so there would bring the program down.
+	mem::forget(terminal);
 	shown.and(restored)
 }
