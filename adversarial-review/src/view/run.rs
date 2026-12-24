@@ -40,7 +40,7 @@ use super::{
 	code::Code,
 	command,
 	draw::{Places, draw},
-	looks::{Looks, Mistake},
+	looks::{Looks, Mistake, as_text},
 	new::{self, Changes, Kind, Other, Picked, Size},
 	reviews::{QUIET, Reader},
 	state::{About, Act, Done, Key, Over, Place, SURPRISE, State, Verdict},
@@ -92,11 +92,12 @@ fn stamp(path: &Path) -> Stamp {
 
 /// The settings as written; empty where there are none.
 fn settings(path: &Path) -> io::Result<String> {
-	match fs::read_to_string(path) {
+	match fs::read(path) {
 		Err(error) if error.kind() == io::ErrorKind::NotFound => {
 			Ok(String::new())
 		}
-		read => read,
+		read => as_text(read?)
+			.ok_or_else(|| io::Error::other("it is not saved as UTF-8")),
 	}
 }
 

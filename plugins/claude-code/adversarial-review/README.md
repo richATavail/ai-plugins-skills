@@ -6,9 +6,10 @@ tools to act on it:
 - [`/adversarial-review`](skills/adversarial-review/README.md) launches one
   reviewer agent that has not seen your reasoning. It reads the diff, the code
   around it and the governing documents, tries to show where they disagree,
-  and writes findings plus an HTML report to `.adversarial-review/` in the
-  repository. With `--path` it reviews files and folders as they stand, with no
-  change needed, in or out of a git repository.
+  and writes findings plus an HTML report to
+  [`.adversarial-review/`](#where-reviews-are-kept) in the repository. With
+  `--path` it reviews files and folders as they stand, with no change needed, in
+  or out of a git repository.
 - [`/adversarial-review-resolve`](skills/adversarial-review-resolve/README.md)
   works through a run's findings, records each as fixed, invalid or deferred,
   and closes the run.
@@ -87,8 +88,9 @@ it needs them:
 | `review_note` | Adds a reviewer's finding or check to its run |
 | `review_delete` | Deletes a closed run |
 
-They write only to `.adversarial-review/` in the project, and two lines to the
-repository's own `.git/info/exclude`, so that git passes over the runs.
+They write only to [`.adversarial-review/`](#where-reviews-are-kept) in the project,
+and two lines to the repository's own `.git/info/exclude`, so that git passes over the
+runs.
 
 ## Configure
 
@@ -251,8 +253,11 @@ anything runs. A chat that is at work begins once it is done.
 
 ### Its looks
 
-The colors are your terminal's. To change them, start a file from what is in force, and
-edit it with the view open: a change shows at once.
+The colors are your terminal's. To change them, copy the
+[example](https://github.com/richATavail/ai-plugins-skills/blob/main/adversarial-review/view.example.toml)
+to `~/.claude/adversarial-review/view.toml` and edit it with the view open: a change shows
+at once. The example has every setting, with what each colors. Without a download, this
+starts the file from what is in force:
 
 ```bash
 reviews view --looks > ~/.claude/adversarial-review/view.toml
@@ -287,6 +292,43 @@ never closes a run itself.
 To list every run, including older ones, with the same states, use
 `/adversarial-review-resolve --list` (or `--list-pending`, `--list-resolved`).
 That is a command typed at the Claude Code prompt, not a pane key.
+
+## Where reviews are kept
+
+Each review has a folder of its own in the project it is of, and nothing is kept anywhere
+else:
+
+```
+<project>/.adversarial-review/
+  current                      the name of the newest review
+  20261223T224816Z-1a2b3c4/    a review: when it began (UTC), and at which commit
+    run.json                   what was asked, how it stands, and whether it is closed
+    findings.jsonl             the findings, one a line, with what became of each
+    checks.jsonl               what was checked, and what came of it
+    report.html                the report, made from the files above
+```
+
+A review of files and folders also has `scope.txt` and `parts/`, the files it was given to
+read; `coverage.jsonl`, those it did read; and `left_out.jsonl` and `git_ignored.jsonl`,
+those it was not given. An empty `lock` keeps two programs from writing at once.
+
+- **The project** is the git repository, whichever of its folders you are in. Each
+  worktree has reviews of its own, which go when the worktree is removed. Without git it
+  is the folder Claude was started in or, when you picked something outside of that, the
+  folder that holds what you picked.
+- **Git passes over the folder**, by a line in the repository's own `.git/info/exclude`, so
+  reviews are not committed or shared. `git clean -fdx` deletes them, as it does all that
+  git ignores.
+- **To delete a review**, close it first, with `c` in the terminal view or
+  `/adversarial-review-resolve`, and then press `x` in the terminal view or the pane. To
+  delete all of a project's, open and closed, delete `.adversarial-review/`.
+- **To change a finding**, use the terminal view or `/adversarial-review-resolve`, not an
+  editor: they keep the report in step.
+
+What is yours and not a project's is in `~/.claude/adversarial-review/`: `bin/`, the
+program that `/review-terminal` put there; `view.toml`, how the terminal view looks; and
+`handoff/`, files that last seconds while a review is handed to a chat. Your defaults for
+reviews are in `~/.claude/adversarial-review.toml` ([Configure](#configure)).
 
 ## Files
 

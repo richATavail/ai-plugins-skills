@@ -364,6 +364,20 @@ impl Reader<'_> {
 	}
 }
 
+/// The settings' text: UTF-8, or UTF-16 as Windows' own PowerShell writes what
+/// a program prints. `None` where it is neither.
+pub(crate) fn as_text(bytes: Vec<u8>) -> Option<String> {
+	if let Some(wide) = bytes.strip_prefix(b"\xff\xfe") {
+		let units = wide.chunks(2).map(|two| match *two {
+			[low, high] => Some(u16::from_le_bytes([low, high])),
+			_ => None,
+		});
+		return String::from_utf16(&units.collect::<Option<Vec<_>>>()?).ok();
+	}
+	let text = String::from_utf8(bytes).ok()?;
+	Some(text.strip_prefix('\u{feff}').unwrap_or(&text).to_owned())
+}
+
 /// A name from the settings as it may be shown.
 fn plain(name: &str) -> String {
 	crate::text::clip(&crate::text::plain_line(name), 40)
@@ -532,6 +546,38 @@ mod tests {
 	fn every_tag_is_at_its_place() {
 		for (at, tag) in Tag::ALL.into_iter().enumerate() {
 			assert_eq!(tag as usize, at, "{tag:?}");
+		}
+	}
+
+	/// Windows' own PowerShell writes `view --looks > view.toml` in UTF-16,
+	/// and some programs there put a mark before UTF-8.
+	#[test]
+	fn settings_are_read_however_windows_wrote_them() {
+		let text = "layout = \"side\" # é修";
+		let units = "\u{feff}".encode_utf16().chain(text.encode_utf16());
+		let wide: Vec<u8> = units.flat_map(u16::to_le_bytes).collect();
+		let marked = ["\u{feff}", text].concat().into_bytes();
+		for bytes in [text.as_bytes().to_vec(), marked, wide] {
+			assert_eq!(as_text(bytes).as_deref(), Some(text));
+		}
+		let odd = [&b"a = \"\xe9\""[..], b"\xff\xfea", b"\xff\xfe\x00\xd8"];
+		for bytes in odd {
+			assert_eq!(as_text(bytes.to_vec()), None, "{bytes:?}");
+		}
+	}
+
+	/// The example is copied as it stands, and shows all there is to set.
+	#[test]
+	fn the_example_is_the_built_in_look_whole() {
+		let example = include_str!("../../view.example.toml");
+		assert_eq!(sound(example), Looks::default());
+		let table: toml::Table = example.parse().expect("it is TOML");
+		let mut settings: Vec<_> = table.keys().map(String::as_str).collect();
+		settings.sort_unstable();
+		assert_eq!(settings, ["background", "colors", "layout"]);
+		let colors = table["colors"].as_table().expect("it is a table");
+		for tag in Tag::ALL {
+			assert!(colors.contains_key(tag.name()), "{tag:?}");
 		}
 	}
 

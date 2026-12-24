@@ -1,0 +1,61 @@
+# How the terminal view of reviews looks (`adversarial-review view`).
+#
+# Copy this file to ~/.claude/adversarial-review/view.toml and change what you
+# like. A change shows at once in an open view. What you leave out keeps its
+# built-in look, so a file of one line is enough. A mistake costs only itself,
+# and the view names its line.
+#
+# These are the built-in looks: as it stands, this file changes nothing.
+#
+# A color is one of your terminal's own sixteen:
+#
+#   black  red  green  yellow  blue  magenta  cyan  white
+#   and each with bright- before it, as in "bright-blue"
+#
+# or any other, as "#rrggbb". The sixteen follow your terminal's theme.
+#
+# A tag takes text, background, bold, dim, italic, underline and reverse:
+#
+#   high  = { text = "bright-red", bold = true, underline = true }
+#   place = "magenta"                    # a color alone is the text's
+#   list  = { background = "#1e1e2e" }
+#
+# With NO_COLOR set, no color is used.
+
+# "transparent" shows your terminal's own background, "opaque" a black one.
+background = "transparent"
+
+# Where the details are: "side" is beside the list, "stacked" beneath the
+# selected row, and "auto" beside it from a width of 100 columns on. The key v
+# switches until you quit.
+layout = "auto"
+
+[colors]
+
+# The areas. Each colors all that is in it.
+top      = { bold = true }                  # the line at the top
+list     = {}                               # the reviews, findings or files
+detail   = {}                               # the details, and the code
+field    = {}                               # what you type in, or are asked
+keys     = { dim = true }                   # the line of keys at the bottom
+
+# The marks. Each lies over its area and changes only what it sets. Where two
+# meet, the lower one here goes over the other.
+border   = { dim = true }                   # lines between the parts
+heading  = { bold = true }                  # titles, groups, an option's number
+muted    = { dim = true }                   # days, counts and small print
+code     = {}                               # the code around a finding's line
+cited    = { bold = true }                  # that line itself
+place    = { text = "cyan" }                # a file and line you can open
+high     = { text = "red", bold = true }    # findings, by how grave they are
+medium   = { text = "yellow", bold = true }
+low      = { text = "blue", bold = true }
+running  = { text = "green", bold = true }  # a review that is under way
+done     = { dim = true }                   # what is dealt with, or closed
+answered = { text = "green" }               # fixed, or taken by a chat
+picked   = { text = "green", bold = true }  # to be read by a new review
+excluded = { text = "red" }                 # to be left out of it
+error    = { text = "red", bold = true }    # what went wrong
+
+# The selected row, over all the others. dim = false keeps small print legible.
+selected = { text = "black", background = "cyan", bold = true, dim = false }
