@@ -1818,6 +1818,23 @@ mod tests {
 		}
 	}
 
+	/// The view must not say that it has begun while it still lies there, to be
+	/// taken back by going elsewhere.
+	#[test]
+	fn a_review_that_waits_for_its_chat_has_not_begun() {
+		let mut state = picking();
+		press(&mut state, ' ');
+		count(&mut state);
+		state.given(chat("a"));
+		let same = with(review("20261224T110000Z-ddd", vec![]), |facts| {
+			facts.is_path = true;
+			facts.paths = vec![".".to_owned()];
+		});
+		give(&mut state, vec![same, review(NEW, findings())]);
+		assert_eq!(state.place, Place::Picking);
+		assert!(matches!(state.new.hand, Hand::Waiting(..)));
+	}
+
 	/// Going back keeps what was picked.
 	#[test]
 	fn a_new_review_is_left_a_step_at_a_time() {
