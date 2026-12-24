@@ -27,7 +27,7 @@ It does two things:
   Code. It puts the program at `~/.claude/ledger-pane/bin/`, keeps it up to date, and says
   how to start it.
 - **Without it**, download the one for your computer from the
-  [latest release](https://github.com/richATavail/ai-plugins-skills/releases/latest), which
+  [newest of its releases](https://github.com/richATavail/ai-plugins-skills/releases?q=ledger-pane), which
   says how, for each system. It is a single program, with nothing else to install.
 - **Or build it** from this folder. It takes [Rust](https://rustup.rs) 1.90 or later and a C
   compiler, which SQLite needs. `cargo build --release` makes `target/release/ledger-pane`.

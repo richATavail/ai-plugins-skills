@@ -78,7 +78,7 @@ that there is one way to write and test. Where a file must not be replaced, `led
 uses its program instead, since `$.fs.rename` replaces. Having the program do it was the first draft,
 and was dropped once `$.fs` was seen to work on Windows: less of our own to deliver.
 
-*For the others:* the same. It may be all that `adversarial-review` needs besides Python.
+*For the others:* the same. `adversarial-review`'s pane reads that way too.
 
 ### Move in steps, delivery first
 
@@ -215,7 +215,7 @@ While a rule is in two languages, both run the same cases (`contract/ledger-pane
 | Plugin | Uses | First thought |
 |---|---|---|
 | `ledger-pane` | `sqlite3`, `mkdir`, `ls`, `mv`, `rm`, `cmp`, `chmod`, `grep`, `HOME`, paths that begin with `/` | A program for SQLite, `$.fs` for most of the rest |
-| `adversarial-review` | `which`, `rm`, `HOME`, paths that begin with `/`, and `python3` scripts in its skill | `$.fs` for the files. Python is the open question: Windows may have none, and what answers to `python3` may only lead to the Store |
+| `adversarial-review` | Until 0.7.1: `which`, `rm`, `HOME`, paths that begin with `/`, and `python3` scripts and Unix shell steps in its skills | A program and tools for Claude (0.8.0). `$.fs` for what the pane reads |
 | `email-guard` | Only `git`. But it reads the commands of the `Bash` tool alone | Commands Claude runs with the `PowerShell` tool pass it unread, which for a guard is worse than failing |
 
 ### Ask for the oldest Claude Code that works, not the newest

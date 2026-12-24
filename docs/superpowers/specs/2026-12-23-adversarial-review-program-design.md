@@ -153,7 +153,8 @@ choose goes into a design of the view's own, and only then is it built.
 
 ## Releases on GitHub
 
-- Its own workflow, tag (`adversarial-review-<version>`), downloads and text.
+- Its own workflow, tag (`adversarial-review-<version>`) and text. A download for each
+  system comes with 0.9.0; until then the program does nothing for a person by itself.
 - **`releases/latest` then no longer means `ledger-pane`**, whose README links there. Its
   README names its own releases before the first of these is published.
 - `engines` asks for the oldest Claude Code that passes the tests, and not above the one

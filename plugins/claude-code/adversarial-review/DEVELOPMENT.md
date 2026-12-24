@@ -1,11 +1,40 @@
 # Developing this plugin
 
-To work on the plugin, install it from a checkout of this repository (see
-[`../README.md`](../README.md), Developing from a checkout). That marketplace
-is a local folder listing the plugin by a relative path, so Claude Code reads
-the plugin from this folder itself, not from a cached copy: `claude plugin
-list` shows it as `Read from:` this folder, and an edit takes effect at the
-next session start or after `/reload-plugins`.
+The plugin runs the `adversarial-review` program, which it holds for each system in
+`programs/`. A checkout has none, and git ignores that folder. Build the one for
+your computer and put it there, by the name `hooks/program.ts` gives it, for example
+on an ARM Mac:
+
+```bash
+(cd ../../../adversarial-review && cargo build --release)
+mkdir -p programs/macos-arm64
+cp ../../../adversarial-review/target/release/adversarial-review programs/macos-arm64/
+claude --plugin-dir .
+```
+
+That runs this folder's plugin for one session, in place of the one installed. An edit
+takes effect at the next start or after `/reload-plugins`; a change to the program has
+to be built and copied again.
+
+## Releasing a version
+
+1. On a branch, set `version` in `.claude-plugin/plugin.json` and in the program's
+   `Cargo.toml`, run `cargo build` there so that `Cargo.lock` follows, say what is new in
+   `adversarial-review/RELEASE.md`, under the version, and push. Packing fails where the
+   three do not agree. GitHub builds the program for the six systems and tests it there
+   (`.github/workflows/adversarial-review.yml`).
+2. Run the checks below: GitHub has no Claude Code. Run `claude plugin test .` with the
+   oldest Claude Code that `engines` in `plugin.json` allows too, and with the one that Zed
+   brings. Claude Code leaves a plugin off, without a word, where `engines` does not allow
+   it, and `--plugin-dir` does not check that.
+3. Tag the commit `adversarial-review-<version>` and push the tag. That makes a draft of a
+   release with the zip, its checksum and the text. Look it over, and publish it **not as
+   the latest**, which is one release for all of the repository's plugins:
+   `gh release edit adversarial-review-<version> --draft=false --latest=false`.
+4. Name the zip and its SHA-256, which `SHA256SUMS.txt` has, in
+   `.claude-plugin/marketplace.json`, install from that, and only then push `main`, the
+   plugin and the new address in one push. Without the zip's address, `main` gives people
+   the plugin without its program.
 
 ## After every change
 
@@ -36,15 +65,10 @@ own checks too, from its folder: `cargo fmt -- --check`, `cargo clippy --all-tar
   it costs nothing.
 - The three Python scripts in `skills/adversarial-review/scripts/` are what the program
   took the place of. Nothing runs them but `contract/adversarial-review/make.py`.
-- To try the plugin from this folder, put the build for your system where the plugin
-  looks: `programs/macos-arm64/adversarial-review`, and so on (git ignores them).
 - `tsc` needs `.claude-plugin/types/`, which Claude Code writes when it loads
   the plugin. Without it, type-check from a `tsconfig.json` kept outside the
   folder that includes the API's `claude-code.d.ts` with `hooks/` and `types/`
   (the recipe is at the top of that file).
-
-Bump `version` in `.claude-plugin/plugin.json` with every change pushed:
-installs from GitHub see a new version only when it changes.
 
 ## Notes
 
@@ -55,8 +79,8 @@ installs from GitHub see a new version only when it changes.
 - `$` may only be passed to functions declared at the top level of
   `register.tsx` (the validator enforces it).
 - Pane body width is `e.props.bodyColumns`, not the viewport width.
-- Do not also load the plugin from a `dev-mods` folder or `--plugin-dir`; two
-  copies register `/review-pane` twice.
+- Do not also load the plugin from a `dev-mods` folder; two copies register
+  `/review-pane` twice.
 - Behavior that needs no UI (parsing, counting, status text, the order of
   configuration files) lives in `hooks/summary.ts`, paths in `hooks/paths.ts`, and the
   new-review tree's in `hooks/tree.ts`, so that plain tests can cover it. `hooks/register.test.tsx`

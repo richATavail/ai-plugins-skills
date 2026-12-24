@@ -199,6 +199,9 @@ and `args`:
  "verifierBatch": 1}
 ```
 
+If it refuses the path, as it may for a file outside the project, read that file and
+pass the whole of it, unchanged, as `script` in place of `scriptPath`.
+
 It runs in the background and notifies on completion; do not poll. When it
 returns, apply its `verdicts` array as it is:
 `review_run` with `{"action": "verdicts", "run": "<run>", "verdicts": [...]}`.

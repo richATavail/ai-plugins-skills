@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Fails when a build of ledger-pane needs a library that a computer may lack,
-# or a newer macOS than the plugin says it runs on.
+# Fails when a build of a plugin's program needs a library that a computer may
+# lack, or a newer macOS than the plugin says it runs on.
 #
-#   needs-nothing.sh <program> <cargo's target folder>
+#   needs-nothing.sh <program> [<cargo's target folder>]
+#
+# The folder is given for a program that has SQLite in it, which is looked at
+# too.
 set -euo pipefail
 program="$1"
-target="$2"
+target="${2-}"
 test -s "$program"
 
 case "$(uname -s)" in
@@ -17,6 +20,7 @@ Darwin)
 	fi
 	otool -l "$program" | grep -A 4 -E 'LC_BUILD_VERSION|LC_VERSION_MIN' |
 		grep -E '(minos|version) 11\.0'
+	if [ -z "$target" ]; then exit 0; fi
 	# The linker only warns when SQLite was built for a newer macOS.
 	sqlite="$(find "$target" -name libsqlite3.a)"
 	test -n "$sqlite"

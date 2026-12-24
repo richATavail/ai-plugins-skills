@@ -28,6 +28,12 @@ first round of user testing and the report changes that followed.
   faults: Sonnet ran it with a goal, a Haiku reviewer found both and recorded them with
   `review_note`, and the counts and report came out right. Nobody was asked to allow the
   tools.
+- **A `deep` review of existing code with the tools, live** on a Mac: two files, one in a
+  folder with a space and a quote in its name; two reviewers and their verifiers found
+  the planted faults and both files were recorded as read. The Workflow tool refused the
+  script's path in that trial, and took it inline, which `SKILL.md` now says.
+- **The hand-off, live**: told that findings had been dealt with, an agent recorded them with
+  `review_run`, and left open two whose fix it could not find in the code.
 - **The pane's delete guard** (`isRunId`: only a strict run id) and the closed marker, by
   unit tests; the program refuses the rest.
 - **Base review** on a scratch repo with planted bugs (a default changed

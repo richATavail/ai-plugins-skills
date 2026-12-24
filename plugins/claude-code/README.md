@@ -12,7 +12,7 @@ All three are made and used on macOS.
 
 | Plugin | macOS | Linux | Windows |
 |---|---|---|---|
-| `adversarial-review` | Works | Untested | **Not supported**: it runs commands Windows does not have |
+| `adversarial-review` | Works | Its tests pass; not tried by hand | Works: see [its README](adversarial-review/README.md#systems) |
 | `email-guard` | Works | Untested | Untested |
 | `ledger-pane` | Works | Its tests pass; not tried by hand | Works: see [its README](ledger-pane/README.md#systems) |
 
@@ -82,14 +82,15 @@ instead of from GitHub:
 
 ```bash
 claude plugin marketplace add "$(pwd)"
-claude plugin install ledger-pane@plugins-skills
+claude plugin install email-guard@plugins-skills
 ```
 
-That is for `adversarial-review` and `email-guard`. `ledger-pane` is delivered as a zip
-with a program inside, which a checkout does not have: its
-[`DEVELOPMENT.md`](ledger-pane/DEVELOPMENT.md) says how to run it from one.
+That is for `email-guard`. The other two are delivered as zips with a program
+inside, which a checkout does not have: the `DEVELOPMENT.md` of
+[`ledger-pane`](ledger-pane/DEVELOPMENT.md) and of
+[`adversarial-review`](adversarial-review/DEVELOPMENT.md) say how to run them from one.
 
-Because that marketplace is a local folder and the source of these two is a
+Because that marketplace is a local folder and the source of `email-guard` is a
 path relative to it, Claude Code reads the plugin from the checkout
 itself, not from a cached copy: an edit takes effect at the next session
 start or after `/reload-plugins`, with no `claude plugin update`. Each
@@ -107,8 +108,8 @@ change pushed: installs from GitHub see a new version only when that
 string changes. A new plugin is added by listing it in
 `.claude-plugin/marketplace.json`.
 
-For `ledger-pane` that is not enough: a version reaches people when it is released and
-the marketplace names its zip, as its `DEVELOPMENT.md` tells.
+For `adversarial-review` and `ledger-pane` that is not enough: a version reaches people
+when it is released and the marketplace names its zip, as each `DEVELOPMENT.md` tells.
 
 The `.claude-plugin/types/` folder is written by Claude Code when it loads the
 plugin; git ignores it.

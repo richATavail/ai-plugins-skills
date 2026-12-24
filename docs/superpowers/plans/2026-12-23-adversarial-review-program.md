@@ -212,13 +212,15 @@ skill's shell lines (§5, §7) and the reviewers' `cat >>`.
 ### Task 10: builds and packing
 
 **Files:** create `.github/workflows/adversarial-review.yml`, the plugin's `package.sh`,
-`adversarial-review/{licenses.py,downloads.sh,RELEASE.md}`; modify
+`adversarial-review/{licenses.py,notes.sh,RELEASE.md}`; modify
 `ledger-pane/README.md`.
 
 - [ ] As `ledger-pane`'s, each a file of its own, with its own paths and tag.
 - [ ] `ledger-pane`'s README names its own releases, and a release of this one is not marked
   as the latest.
 - [ ] Six systems pass, and packing refuses a missing build or text.
+- No download for each system yet, which the design foresaw: until the terminal app
+  (0.9.0) the program does nothing for a person by itself.
 
 ### Task 11: live, on a Mac and on Windows
 

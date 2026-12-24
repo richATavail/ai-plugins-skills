@@ -32,14 +32,59 @@ claude plugin install adversarial-review --marketplace richATavail/ai-plugins-sk
 
 or, inside Claude Code,
 `/plugin install adversarial-review --marketplace richATavail/ai-plugins-skills`.
-It loads in the next session, or after `/reload-plugins`. The scripts the
-skills run need `python3`. Update it with
-`claude plugin update adversarial-review@plugins-skills`.
+It loads in the next session, or after `/reload-plugins`. It needs Claude Code
+2.1.348 or later and nothing else. To update it:
+
+```bash
+claude plugin marketplace update plugins-skills
+claude plugin update adversarial-review@plugins-skills
+```
 
 The install name is `adversarial-review@plugins-skills`: the marketplace is
 `plugins-skills`, not the repository's name. [`../README.md`](../README.md)
 covers older Claude Code, updating, the `No marketplace by that name` error,
 and working from a checkout.
+
+### Systems
+
+| System | |
+|---|---|
+| macOS 11 or later, Apple silicon or Intel | Works |
+| Windows, Intel or AMD | Works, with or without Git for Windows |
+| Windows, ARM | Its tests pass; not tried by hand |
+| Linux, Intel or AMD, or ARM | Its tests pass; not tried by hand |
+
+The plugin carries a program of its own for each, which keeps the runs. It sends
+nothing anywhere. For a project on a Windows shared folder (`\\server\share`) the pane
+shows no reviews, since Claude Code lets no plugin read one.
+
+### Going back
+
+Version 0.7.1 was the last with Python scripts, and works on macOS and Linux with
+Python 3.12. It and this one read each other's runs. To go back:
+
+```bash
+claude plugin marketplace remove plugins-skills
+git clone https://github.com/richATavail/ai-plugins-skills && cd ai-plugins-skills
+git checkout f462f93
+claude plugin marketplace add "$(pwd)"
+claude plugin install adversarial-review@plugins-skills
+```
+
+## Claude's tools
+
+A review and what follows it use four tools of the plugin's, which Claude loads when
+it needs them:
+
+| Tool | Does |
+|---|---|
+| `review_target` | Says what a review of existing code would cover; changes nothing |
+| `review_run` | Starts and finishes runs, records what became of findings, closes runs |
+| `review_note` | Adds a reviewer's finding or check to its run |
+| `review_delete` | Deletes a closed run |
+
+They write only to `.adversarial-review/` in the project, and two lines to the
+repository's own `.git/info/exclude`, so that git passes over the runs.
 
 ## Configure
 
@@ -76,8 +121,17 @@ writes them. Give it the keyboard with ctrl+x then tab. The keys:
 | `x` | Delete the run on screen, when it is closed (asks first: `y` deletes, `x` cancels) |
 | `0` to `9` | Pick the latest run, or a numbered run from the chooser |
 
-The editor is Zed's command-line tool if installed, else `idea`, else `code`;
-`[pane].editor` in any configuration layer overrides that.
+The editor is Zed if it is installed, else IntelliJ IDEA, else VS Code. Set another in
+your own `~/.claude/adversarial-review.toml`:
+
+```toml
+[pane]
+editor = "C:\\Tools\\my-editor.exe"
+```
+
+A project's files can choose only among Zed, JetBrains' IDEs, VS Code, Cursor, VSCodium
+and Windsurf, by name such as `"idea"`, since they may come from somebody else. On
+Windows an editor's `.exe` is started, never a `.cmd` or `.bat` file.
 
 ### Starting a review from the pane
 
@@ -138,8 +192,7 @@ A row gives when the run started (your local time), where it stands (`running`,
 scope. `◂` marks the one on screen. Press its number to open it, or `0` for the
 latest. The pane header says "Press r to switch" whenever more than one run exists.
 
-A run shows `closed` once `runs.py close` has marked it (see the review skill's
-README). Only a closed run can be deleted from the pane: `x` appears next to the
+A run shows `closed` once it has been closed (see the review skill's README). Only a closed run can be deleted from the pane: `x` appears next to the
 keys then, asks you to confirm, and removes just that run's folder. The pane
 never closes a run itself.
 
@@ -155,5 +208,8 @@ That is a command typed at the Claude Code prompt, not a pane key.
 - `hooks/summary.ts`: reading a run folder into the view the pane draws;
   `hooks/tree.ts`: the new-review tree and the command it builds. Both are pure,
   with tests beside them. `hooks/register.tsx` is the engine wiring, and
-  `hooks/register.test.tsx` presses the new-review screens.
+  `hooks/register.test.tsx` presses the screens. `hooks/tools.ts` describes Claude's
+  tools.
+- [`adversarial-review/`](https://github.com/richATavail/ai-plugins-skills/tree/main/adversarial-review)
+  at the top of the repository: the program's source.
 - `DEVELOPMENT.md`: checking a change.
