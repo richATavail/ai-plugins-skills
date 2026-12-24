@@ -32,18 +32,17 @@ You may run the repository's existing tests, or write a throwaway
 reproduction under `{{RUN_DIR}}`, to confirm a finding.
 
 **Record each finding the moment you confirm it**, not at the end, so
-that your work survives if you are interrupted. Append one JSON object per
-line to `{{RUN_DIR}}/findings.jsonl`, with a quoted heredoc so the shell
-does not touch it:
+that your work survives if you are interrupted. Use the tool
+`mcp__adversarial-review__review_note`; load it first with `ToolSearch`, query
+`select:mcp__adversarial-review__review_note`. If it is not there, stop and say
+so in your reply: nothing you find could be recorded. One finding a call:
 
-```
-cat >> {{RUN_DIR}}/findings.jsonl <<'JSON'
-{"id": "F1", "severity": "high", "dimension": "edge-cases-and-errors", "file": "src/a.py", "line": 42, "summary": "One sentence naming the defect.", "failure_scenario": "One concrete case: the input or state, and the wrong result.", "evidence": "What you ran or read to confirm it, and what you saw.", "also_at": ["src/b.py:17 - same pattern"], "verdict": "confirmed", "status": "open"}
-JSON
+```json
+{"run": "{{RUN_DIR}}", "finding": {"id": "F1", "severity": "high", "dimension": "edge-cases-and-errors", "file": "src/a.py", "line": 42, "summary": "One sentence naming the defect.", "failure_scenario": "One concrete case: the input or state, and the wrong result.", "evidence": "What you ran or read to confirm it, and what you saw.", "also_at": ["src/b.py:17 - same pattern"], "verdict": "confirmed", "status": "open"}}
 ```
 
-The object must be valid JSON on a single line: escape quotes, and write
-newlines inside a string as `\n`. Fields:
+If it refuses, nothing was recorded: mend what it names and send it again. Never
+write to the run's own files yourself. Fields:
 
 - `id`: `F1`, `F2`, ... in the order you record them.
 - `severity`: `high` is a wrong result, data loss, security hole or broken
@@ -83,26 +82,24 @@ Rules that keep the findings worth reading:
 - **Never print your shell environment**, in any form (no `env`, `set`,
   `export -p` or `printenv`). It can hold credentials.
 
-**Record each check you run**, whether or not it found anything, as one
-line in `{{RUN_DIR}}/checks.jsonl`:
+**Record each check you run**, whether or not it found anything, with the same
+tool:
 
-```
-cat >> {{RUN_DIR}}/checks.jsonl <<'JSON'
-{"name": "edge-cases-and-errors", "covered": "src/a.py, src/b.py: all public functions; error paths in load()"}
-JSON
+```json
+{"run": "{{RUN_DIR}}", "check": {"name": "edge-cases-and-errors", "covered": "src/a.py, src/b.py: all public functions; error paths in load()"}}
 ```
 
 `covered` says what you actually examined, in one or two sentences:
 specific enough that a reader can tell a review that looked from one that
 did not (files, functions, commands run). Results belong in the findings,
-not here. A review that finds nothing is only credible if this file shows
+not here. A review that finds nothing is only credible if its checks show
 what it looked at.
 {{COVERAGE_SECTION}}
 ## When you finish
 
 Reply with one line: the number of findings by severity, and
-`{{RUN_DIR}}`. Do not summarize the findings in your reply; they are in
-the file.
+`{{RUN_DIR}}`. Do not summarize the findings in your reply; they are
+recorded.
 
 <!-- ===== END OF BRIEF. Everything below is the coordinator's source text. ===== -->
 
@@ -216,16 +213,14 @@ elsewhere, so open files by absolute path.
 
 # Path: COVERAGE_SECTION
 
-**Record each file you have read in full**, in `{{RUN_DIR}}/coverage.jsonl`,
-under the reviewer name you were given:
+**Record each file you have read in full**, with the same tool, under the
+reviewer name you were given and written as on your list:
 
-```
-cat >> {{RUN_DIR}}/coverage.jsonl <<'JSON'
-{"reviewer": "P1", "read": ["src/a.py", "src/b.py"]}
-JSON
+```json
+{"run": "{{RUN_DIR}}", "read": {"reviewer": "P1", "files": ["src/a.py", "src/b.py"]}}
 ```
 
-Append a line after each file, or after a few small ones, and never before you
+Record after each file, or after a few small ones, and never before you
 have read them. Leave out a file you only skimmed or searched. The report lists
 every file on your list that is missing here as not reviewed, so a gap you
 leave is seen, and a gap you hide is not.

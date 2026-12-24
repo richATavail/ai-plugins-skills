@@ -79,9 +79,10 @@ extra_documents = []
 no_wovenspec = false
 
 [pane]
-# Editor the terminal pane opens a finding in (its `o` key). Unset: Zed's
-# command-line tool if installed, else `idea`, else `code`. Put a personal
-# choice in .claude/adversarial-review.local.toml.
+# Editor the terminal pane opens a finding in (its `o` key). Unset: Zed if it
+# is installed, else IntelliJ IDEA, else VS Code. Any program can be named in
+# ~/.claude/adversarial-review.toml. A project's files choose only among the
+# editors the plugin knows, by name.
 # editor = "idea"
 
 [path]

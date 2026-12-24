@@ -21,7 +21,12 @@ type World = {
   // Folders whose listing fails.
   locked: string[]
   isGit: boolean
+  // Where the session started.
   cwd: string
+  // Links by path, and what each leads to.
+  links: Record<string, string>
+  // What git names as the repository's root.
+  top: string
   draft: string
   // Why the prompt box takes no text, when it does not.
   busy: boolean
@@ -30,6 +35,15 @@ type World = {
   // How often the review was asked for, refused or not.
   asked: number
   ran: string[]
+  machine: { sysname: string; machine: string }
+  env: Record<string, string>
+  // The tools given to Claude.
+  tools: string[]
+  // What the review's program was asked, and how it answers.
+  asks: { path: string; job: string; given: unknown }[]
+  // How long each may take.
+  limits: unknown[]
+  answer: (job: string) => unknown
   filled: string[]
   toasts: string[]
 }
@@ -45,11 +59,19 @@ const project = (part: Partial<World> = {}): World => ({
   locked: [],
   isGit: true,
   cwd: ROOT,
+  links: {},
+  top: `${ROOT}\n`,
   draft: '',
   busy: false,
   isRefused: false,
   asked: 0,
   ran: [],
+  machine: { sysname: 'Darwin', machine: 'arm64' },
+  env: { HOME: '/home/pat' },
+  tools: [],
+  asks: [],
+  limits: [],
+  answer: () => ({}),
   filled: [],
   toasts: [],
   ...part,
@@ -62,13 +84,32 @@ const run = (id: string, state: string, target = 'path'): Record<string, string>
   [`${ROOT}/.adversarial-review/current`]: `${id}\n`,
 })
 
+/**
+ * A path as the world's files have it. The test kit makes one whole by the
+ * system it runs on: on a Mac it takes `C:/work` for a name in its own folder,
+ * and on Windows it gives `/work` a drive and turns the slashes.
+ */
+const asGiven = (path: string, world: World): string => {
+  const plain = path.replace(/^\/.*\/(?=[A-Za-z]:[\\/])/, '').replaceAll('\\', '/')
+  return world.cwd.startsWith('/') ? plain.replace(/^[A-Za-z]:(?=\/)/, '') : plain
+}
+
 /** Stands in the disk, git, the prompt box and the commands. */
 function stand(on: On, world: World) {
   const clock = mock.clock(on)
-  mock.env(on, { HOME: '/home/pat' })
+  mock.env(on, world.env)
+  on('session.machine', () => ({ value: { ...world.machine, release: '1', packageManagers: [], runtimes: [] } }))
+  on('tool.register', (_$, e) => {
+    world.tools.push(`${e.name}${e.isDeferred === true ? ', when needed' : ''}`)
+    return { value: { tool: `mcp__adversarial-review__${e.name}` } }
+  })
+  // Claude Code gives the real path in the system's own form.
+  const realPath = (path: string) => (world.cwd.startsWith('/') ? path.replace('/link/', '/work/') : path.replaceAll('/', '\\'))
   const under = (folder: string) => Object.keys(world.files).filter(path => path.startsWith(`${folder}/`))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: world.cwd }))
+  on('session.root', () => ({ value: world.cwd }))
+  // A shell's `cd` has gone elsewhere since.
+  on('session.cwd', () => ({ value: '/elsewhere' }))
   on('command.register', () => ({ value: { command: 'review-pane' } }))
   on('command.run', { command: REVIEW }, (_$, e) => {
     world.asked += 1
@@ -89,32 +130,46 @@ function stand(on: On, world: World) {
     world.filled.push(e.text)
     return { isFilled: true }
   })
-  on('fs.exists', (_$, e) => ({ value: e.path in world.files || under(e.path).length > 0 }))
-  on('fs.stat', (_$, e) => ({ value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, realPath: e.path.replace('/link/', '/work/') } }))
+  on('fs.exists', (_$, e) => ({ value: asGiven(e.path, world) in world.files || under(asGiven(e.path, world)).length > 0 }))
+  on('fs.stat', (_$, e) => {
+    const path = asGiven(e.path, world)
+    return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, realPath: realPath(world.links[path] ?? path) } }
+  })
   on('fs.read', (_$, e) => {
     // The shipped configuration, wherever the test kit keeps the plugin.
-    if (e.path.endsWith('/skills/adversarial-review/config.toml')) {
+    if (asGiven(e.path, world).endsWith('/skills/adversarial-review/config.toml')) {
       return { value: '[path]\nbuild_folders = ["node_modules"]\n' }
     }
-    const text = world.files[e.path]
+    const text = world.files[asGiven(e.path, world)]
     return text === undefined ? { deny: `ENOENT ${e.path}` } : { value: text }
   })
   on('fs.list', (_$, e) => {
-    const folder = e.path ?? world.cwd
+    const folder = asGiven(e.path ?? world.cwd, world)
     if (world.locked.includes(folder)) return { deny: 'EACCES' }
     const kinds = new Map<string, 'file' | 'dir'>()
     for (const path of under(folder)) {
       const [name = '', ...rest] = path.slice(folder.length + 1).split('/')
       kinds.set(name, rest.length > 0 ? 'dir' : 'file')
     }
-    return { value: [...kinds].map(([name, kind]) => ({ name, kind, size: 0, mtimeMs: 0, isLink: false })) }
+    return { value: [...kinds].map(([name, kind]) => ({ name, kind, size: 0, mtimeMs: 0, isLink: `${folder}/${name}` in world.links })) }
   })
   on('process.run', (_$, e) => {
     const said = (exitCode: number, stdout = '') => ({
       value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
     })
-    if (e.argv[0] !== 'git' || !world.isGit) return said(128)
-    if (e.argv.includes('--show-toplevel')) return said(0, `${ROOT}\n`)
+    const [program = '', ...words] = e.argv
+    if (program.includes('/programs/')) {
+      const job = words.join(' ')
+      world.limits.push(e.init?.timeoutMs)
+      world.asks.push({ path: program.slice(program.indexOf('programs/')), job, given: JSON.parse(e.init?.stdin ?? '') })
+      try {
+        return said(0, JSON.stringify(world.answer(job)))
+      } catch (error) {
+        return { value: { ...said(1).value, stderr: `${(error as Error).message}\n` } }
+      }
+    }
+    if (program !== 'git' || !world.isGit) return said(128)
+    if (e.argv.includes('--show-toplevel')) return said(0, world.top)
     const ignored = (e.init?.stdin ?? '').split('\0').filter(path => path.endsWith('.log'))
     return ignored.length > 0 ? said(0, `${ignored.join('\0')}\0`) : said(1)
   })
@@ -122,8 +177,8 @@ function stand(on: On, world: World) {
 }
 
 /** Starts the session, types /review-pane, and shows the pane. */
-async function open($: Engine) {
-  await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+async function open($: Engine, cwd = ROOT) {
+  await $.session.start({ cwd, surface: 'terminal', isInteractive: true })
   await $.command.run({
     command: 'review-pane',
     args: '',
@@ -448,4 +503,185 @@ test('a finding that cannot be read is announced', async ($, on) => {
   stand(on, project({ files }))
   const ui = await open($)
   expect(await shows(ui, '1 finding could not be read')).toBe(true)
+})
+
+const ID = '20260103T000000Z-ccc'
+const FINDING = { id: 'F1', severity: 'high', status: 'open', summary: 'Bad', failure_scenario: 'f', verdict: 'confirmed', file: 'src/a.ts', line: 1 }
+
+/** A finished run under `root`, closed or not, with one finding. */
+const finished = (root: string, isClosed: boolean): Record<string, string> => ({
+  [`${root}/.adversarial-review/${ID}/run.json`]: JSON.stringify({
+    run_id: ID,
+    state: 'complete',
+    review: 'blind',
+    ...(isClosed ? { closed: { by: 'agent' } } : {}),
+  }),
+  [`${root}/.adversarial-review/${ID}/findings.jsonl`]: `${JSON.stringify(isClosed ? { ...FINDING, status: 'fixed' } : FINDING)}\n`,
+  [`${root}/.adversarial-review/${ID}/checks.jsonl`]: '',
+})
+
+const call = ($: Engine, tool: string, input: Record<string, unknown>) =>
+  $.tool.call({ tool: `mcp__adversarial-review__${tool}`, ...input } as unknown as Parameters<Engine['tool']['call']>[0])
+
+test('Claude’s tools reach the program, and what it refuses comes back in its words', async ($, on) => {
+  const world = project({ cwd: `${ROOT}/src`, answer: job => (job === 'tool note' ? { recorded: true } : { runs: [] }) })
+  stand(on, world)
+  await open($)
+  expect(world.tools).toEqual(['review_target', 'review_run', 'review_note', 'review_delete'].map(name => `${name}, when needed`))
+  const finding = { id: 'F1', summary: "it's \"so\" $(x)" }
+  expect((await call($, 'review_note', { run: '/r', finding })).result).toBe('{"recorded":true}')
+  await call($, 'review_target', { action: 'measure', code: { paths: ['.'] } })
+  await call($, 'review_run', { action: 'list', cwd: '/other' })
+  await call($, 'review_delete', { run: ID })
+  const path = 'programs/macos-arm64/adversarial-review'
+  const cwd = `${ROOT}/src`
+  expect(world.asks).toEqual([
+    { path, job: 'tool note', given: { cwd, run: '/r', finding } },
+    { path, job: 'tool target', given: { cwd, action: 'measure', code: { paths: ['.'] } } },
+    { path, job: 'tool run', given: { cwd: '/other', action: 'list' } },
+    { path, job: 'tool delete', given: { cwd, run: ID } },
+  ])
+  world.answer = () => {
+    throw new Error("field 'line' must be an integer")
+  }
+  // Measuring a large project takes longer than the host allows by itself.
+  expect(world.limits).toEqual([60_000, 60_000, 60_000, 60_000])
+  expect((await call($, 'review_note', { run: '/r', finding })).deny).toBe("field 'line' must be an integer")
+})
+
+test('on a computer without a build the tools say so', async ($, on) => {
+  const world = project({ machine: { sysname: 'FreeBSD', machine: 'x86_64' } })
+  stand(on, world)
+  await open($)
+  expect((await call($, 'review_run', { action: 'list' })).deny).toMatch(/no build of .* for FreeBSD x86_64/)
+  expect(world.asks).toEqual([])
+})
+
+test('a finding’s file is opened by the program, whose reason is shown when it is not', async ($, on) => {
+  const world = project({ files: { ...project().files, ...finished(ROOT, false) } })
+  stand(on, world)
+  const ui = await open($)
+  await ui.press({ key: 'next' })
+  await ui.press({ key: 'open' })
+  expect(world.asks).toEqual([
+    { path: 'programs/macos-arm64/adversarial-review', job: 'plugin open', given: { root: ROOT, file: 'src/a.ts', line: 1 } },
+  ])
+  expect(world.toasts).toEqual([])
+  world.answer = () => {
+    throw new Error('no editor was found')
+  }
+  await ui.press({ key: 'open' })
+  expect(world.toasts).toEqual(['Not opened: no editor was found.'])
+})
+
+test('a closed run is deleted by the program, once the person said yes', async ($, on) => {
+  const world = project({ files: { ...project().files, ...finished(ROOT, true) } })
+  stand(on, world)
+  const ui = await open($)
+  await ui.press({ key: 'delete run' })
+  expect(world.asks).toEqual([])
+  world.answer = () => {
+    throw new Error('only a closed run can be deleted')
+  }
+  await ui.press({ key: 'delete' })
+  expect(world.asks.map(({ job, given }) => [job, given])).toEqual([['tool delete', { cwd: ROOT, run: `${ROOT}/.adversarial-review/${ID}` }]])
+  expect(world.toasts).toEqual(['Could not delete the run: only a closed run can be deleted.'])
+  world.answer = () => ({})
+  await ui.press({ key: 'delete run' })
+  await ui.press({ key: 'delete' })
+  expect(world.toasts.at(-1)).toBe(`Deleted run ${ID}.`)
+})
+
+// The ID is read from a file that agents write.
+test('a run whose ID is no ID is not deleted', async ($, on) => {
+  const files = finished(ROOT, true)
+  const path = `${ROOT}/.adversarial-review/${ID}/run.json`
+  const world = project({ files: { ...files, [path]: (files[path] ?? '').replace(ID, '../../src') } })
+  stand(on, world)
+  const ui = await open($)
+  await ui.press({ key: 'delete run' })
+  await ui.press({ key: 'delete' })
+  expect(world.asks).toEqual([])
+  expect(world.toasts).toEqual(['Refused: that is not a run of this project.'])
+})
+
+test('a finding with an odd line is still opened', async ($, on) => {
+  const files = finished(ROOT, false)
+  const path = `${ROOT}/.adversarial-review/${ID}/findings.jsonl`
+  const lines = [1.5, -1].map((line, n) => JSON.stringify({ ...FINDING, id: `F${n + 1}`, line }))
+  const world = project({ files: { ...files, [path]: `${lines.join('\n')}\n` } })
+  stand(on, world)
+  const ui = await open($)
+  for (const _ of lines) {
+    await ui.press({ key: 'next' })
+    await ui.press({ key: 'open' })
+  }
+  expect(world.asks.map(({ given }) => (given as { line: number }).line)).toEqual([1, 0])
+})
+
+const WIN = 'C:/Work/repo'
+const windows = (part: Partial<World> = {}): World =>
+  project({
+    machine: { sysname: 'Windows_NT', machine: 'x86_64' },
+    env: { USERPROFILE: 'C:\\Users\\pat', HOME: '/c/Users/pat' },
+    cwd: 'c:\\Work\\repo\\src',
+    top: `${WIN}\n`,
+    files: { [`${WIN}/src/a.ts`]: 'one\ntwo\n', [`${WIN}/src/gen/g.ts`]: '', [`${WIN}/lib/b.ts`]: '' },
+    ...part,
+  })
+
+test('on Windows the last review is found from a folder below, and its code shown', async ($, on) => {
+  const world = windows()
+  Object.assign(world.files, finished(WIN, false))
+  stand(on, world)
+  const ui = await open($, world.cwd)
+  expect((await labels(ui)).some(label => label.includes('Bad'))).toBe(true)
+  await ui.press({ key: 'next' })
+  expect((await ui.findAll({ type: 'Code' })).some(found => found.text.includes('one'))).toBe(true)
+  await ui.press({ key: 'open' })
+  expect(world.asks).toEqual([
+    { path: 'programs/windows-x86_64/adversarial-review.exe', job: 'plugin open', given: { root: WIN, file: 'src/a.ts', line: 1 } },
+  ])
+})
+
+test('on Windows files are picked and sent from where the session is', async ($, on) => {
+  const world = windows({
+    files: {
+      [`${WIN}/src/a.ts`]: '',
+      [`${WIN}/lib/b.ts`]: '',
+      [`${WIN}/made/c.ts`]: '',
+      'C:/Users/pat/.claude/adversarial-review.toml': '[path]\nbuild_folders = ["made"]\n',
+    },
+  })
+  stand(on, world)
+  const ui = await open($, world.cwd)
+  await ui.press({ key: EXISTING })
+  expect((await labels(ui)).some(label => label.includes('made/'))).toBe(true)
+  expect(await shows(ui, 'build output or dependencies?')).toBe(true)
+  await ui.press({ key: 'mark:src' })
+  await ui.press({ key: 'mark:lib' })
+  await ui.press({ key: 'start' })
+  expect(world.ran).toEqual(['--path ../lib --path .'])
+})
+
+for (const [system, made] of [['a Mac', project], ['Windows', windows]] as const) {
+  test(`on ${system} a link is labeled by where it leads`, async ($, on) => {
+    const world = made({})
+    const root = world.top.trim()
+    world.cwd = root === ROOT ? ROOT : 'C:\\Work\\repo'
+    world.files = { [`${root}/src/a.ts`]: '', [`${root}/in/x`]: '', [`${root}/out/x`]: '' }
+    world.links = { [`${root}/in`]: `${root}/src`, [`${root}/out`]: `${root}-other/src` }
+    stand(on, world)
+    const ui = await open($, world.cwd)
+    await ui.press({ key: EXISTING })
+    expect(await shows(ui, 'link to a folder')).toBe(true)
+    expect(await shows(ui, 'link outside the project')).toBe(true)
+  })
+}
+
+test('a project on a shared folder is said to be out of reach', async ($, on) => {
+  const world = windows({ cwd: '\\\\server\\share\\app', files: {} })
+  stand(on, world)
+  const ui = await open($, world.cwd)
+  expect(await shows(ui, 'shared folder')).toBe(true)
 })

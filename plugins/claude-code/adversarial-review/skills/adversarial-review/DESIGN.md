@@ -221,9 +221,10 @@ guideline in this setup is "under ten agents" and is not a hard limit; the
 run states its agent count before it starts.
 
 The workflow cannot write files, so it returns the verdicts and the
-coordinator applies them with `runs.py apply-verdicts`; no two agents ever
+coordinator applies them in one call of `review_run`; no two agents ever
 rewrite `findings.jsonl`. Reviewers number findings per dimension (`D2-F1`)
-so their appends to the shared file cannot collide. A dimension whose
+so their notes in the shared file cannot collide, and the program refuses an ID
+that is taken. A dimension whose
 reviewer did not return, and a finding no verifier answered, are named to
 the user as unreviewed or unchecked, never treated as clean.
 
@@ -254,11 +255,11 @@ session's directory is therefore not visible in the pane, and the skill says so.
 Git is not needed: without a repository a run id ends in `nogit` and
 `base_commit` is empty.
 
-**What is in scope** is decided by `scripts/target.py`, not by the coordinator's
+**What is in scope** is decided by the program (§9.1), not by the coordinator's
 own search, so it does not depend on the platform's tools and is the same each
 time. The decision nearest to a file wins, so a file can be picked from an
 excluded folder. In a repository, files git ignores are out unless picked. The
-script names what it could not include: binaries, links that lead outside the
+program names what it could not include: binaries, links that lead outside the
 root, hidden folders where there is no git to judge them, submodules and the
 like. The report lists these too.
 
@@ -269,7 +270,7 @@ section give a count and names. A whole ignored folder is one entry, so
 own, because a long list among the paths that could not be read would bury them.
 A run recorded before that file existed says nothing about ignored files.
 
-**Dependencies and build output** are left out on purpose. The script flags
+**Dependencies and build output** are left out on purpose. The program flags
 folders by name (`[path].build_folders`) and the manifest beside them, but does
 not drop them, because `build` or `target` can hold source. The coordinator
 decides on each, asks when it cannot tell, and records the reason. It cannot
@@ -278,7 +279,7 @@ overrule the person: a folder they picked is reviewed.
 **How many reviewers** is the coordinator's judgment from file and line counts,
 since a folder, unlike a diff, has no natural size. It never opens the code to
 decide, which keeps it independent. Files are divided among parts `P1`, `P2` and
-so on, and the script refuses a division that drops a file or gives it to two
+so on, and the program refuses a division that drops a file or gives it to two
 parts. With `deep`, every part gets a reviewer per dimension.
 
 **Staying on target.** Reviewers read anything under the root, but report only
@@ -288,8 +289,8 @@ reported once.
 
 **Confirmation.** The person sees the picks, the exclusions with their reasons,
 the size and the reviewers, and starts, changes or cancels. Nothing is created
-before that. `ask = false` states the same facts and goes on. The script writes
-the file lists only if the files are the ones that were confirmed.
+before that. `ask = false` states the same facts and goes on. The program begins
+the run only if the files are the ones that were confirmed.
 
 **Coverage** answers for a folder what §5.3 answers for a check: whether it was
 looked at. Reviewers record each file they have read in full. The report
@@ -321,6 +322,8 @@ and neither do those of a reviewer that failed.
                              whole folder skipped because git ignores it
     coverage.jsonl           existing code only: {reviewer, read: [files]}
     report.html              static report
+    lock                     empty; held while something in the run changes, so
+                             that two agents do not undo each other
 ```
 
 `<run-id>` is a UTC timestamp plus the short head commit, or `nocommit` or
@@ -362,7 +365,7 @@ asks when several qualify.
    work gets an offer to create a tracker entry, in repositories that use
    one.
 4. Updates `status` and `resolution`, regenerates `report.html`.
-5. When no finding is `open`, **closes** the run (`runs.py close`), then
+5. When no finding is `open`, **closes** the run (`review_run` `close`), then
    offers to delete it. Deleting needs explicit approval, per the standing
    rule on deleting files.
 
@@ -373,9 +376,9 @@ A run with any `open` finding is never offered for deletion.
 Resolution is not only done in the resolve skill: an agent that fixes the
 code in an ordinary session is the common case, and if recording that were
 left to the resolve skill it would not happen, and runs would stay pending
-for good. So the review's final report ends with the exact commands to
-record each finding and to close the run, and anyone acting on the findings
-runs them.
+for good. So the review's final report ends with the exact tool calls that
+record each finding and close the run, and any agent acting on the findings
+makes them.
 
 A run is **closed** when every finding has been resolved individually: fixed
 (the code now handles it) or invalid (its premise is wrong, with the
@@ -408,9 +411,11 @@ Giving a run to any of these lists its findings instead of its row.
 ### 7.3 Retention
 
 Nothing is deleted unprompted, and only a closed run can be deleted
-(`runs.py delete` refuses any other, and any folder that is not directly
-inside `.adversarial-review/`). A deletion is always the user's choice, made
-in one of three places, which all end in `runs.py delete`:
+(the program refuses any other, and any folder that is not directly inside
+`.adversarial-review/`). Deleting is a tool of its own, `review_delete`, so that a
+person can allow the other tools and still be asked for this one. A deletion is
+always the user's choice, made in one of three places, which all end in the same
+job of the program:
 
 - the resolve skill, after closing;
 - the start of the next `/adversarial-review`, which lists the closed runs
@@ -447,18 +452,19 @@ What it shows while a run is active:
   the file at the line in an editor, `r` lists past runs (`0` is the latest,
   `1`-`8` pin one; each row gives date, standing and goal), and `x` deletes
   the viewed run when it is closed (a confirm names the run; `y` deletes,
-  `x` cancels). The pane re-reads the run before removing it, refuses a run
-  that is not closed or whose id is not a strict run id, removes only
-  `<repo>/.adversarial-review/<run id>`, and clears `current` if it named
-  it. The plugin API has no file-delete call, so it runs `rm -r` by argument
-  vector.
-- The editor is `[pane].editor` from the configuration layers (§4.1),
-  most specific first: local, project, the person's own file, then the
-  shipped defaults found under the plugin's root. Else Zed's CLI at `/Applications/Zed.app/Contents/MacOS/cli`,
-  else `idea`, else `code` on PATH. A bare `zed` on PATH is never used: it
-  may be OpenZFS's daemon. A finding's path is the reviewer's text, so it
-  must resolve inside the repository root or the pane neither reads nor
-  opens it.
+  `x` cancels). The pane refuses an id that is not a strict run id, and the
+  program reads the run once more, refuses one that is not closed, removes only
+  `<repo>/.adversarial-review/<run id>`, and clears `current` if it named it.
+- The program finds the editor and opens the file. The person's own file (§4.1)
+  may name any program as `[pane].editor`. The project's files, which may be
+  another person's, only choose among the editors the program knows, by name:
+  otherwise a cloned repository could have its own code run on a key press. With
+  none set it is Zed, IntelliJ IDEA or VS Code, where each system installs them.
+  A bare `zed` on PATH is used on a Mac or Linux only when it is asked for: it may
+  be OpenZFS's daemon. On Windows no `.cmd` or `.bat` file is started, since its
+  shell could run part of a file's name.
+- A finding's path is the reviewer's text, so it must resolve inside the
+  repository root or it is neither read nor opened.
 - Resolving findings from the pane is not built; it waits for the resolve
   skill to be used.
 
@@ -537,18 +543,20 @@ skills/adversarial-review/
                              change, for existing code and for wovenspec
   report-template.html       §6
   deep-review.workflow.js    the `deep` workflow (§5.5)
-  scripts/render_report.py   run directory -> report.html; `--self-test`
-  scripts/target.py          picked paths -> files, sizes and parts (§5.6);
-                             `--self-test`
   scripts/deep_review_test.mjs  tests the workflow without starting agents
-  scripts/runs.py            list / locate / set / apply-verdicts; `--self-test`
+  scripts/words_test.mjs     holds the skills' text to §9.1
 skills/adversarial-review-resolve/
-  SKILL.md                   reaches runs.py through ${CLAUDE_PLUGIN_ROOT}
+  SKILL.md
+programs/<system>/           the program (§9.1), one build for each system
 hooks/hooks.json
-hooks/register.tsx           engine wiring: command, timer, pane
+hooks/register.tsx           engine wiring: command, timer, pane, tools
+hooks/tools.ts               what Claude reads of the four tools
+hooks/program.ts             which build runs here, and running it; tested
+hooks/paths.ts               paths as Windows and others write them; tested
 hooks/summary.ts             parsing, counting, config file order; tested
 hooks/tree.ts                the new-review tree and its command (§8.1); tested
-hooks/summary.test.ts, tree.test.ts, register.test.tsx
+hooks/*.test.ts, register.test.tsx
+integration/                 whole reviews through the real program
 types/index.d.ts
 ```
 
@@ -561,8 +569,32 @@ Outside the plugin, and so kept across updates:
 <repo>/.adversarial-review/<run id>/           each run (§6)
 ```
 
-The skills run their scripts with `python3 -B`, so nothing is written into
-the plugin's folder.
+### 9.1 The program, and why Claude has tools
+
+What must be the same each time is done by a program the plugin carries, not by
+the coordinator: which files are in scope, the run's files, the report, closing
+and deleting. Its source is `adversarial-review/` at the top of the repository. It
+needs nothing installed: until 0.7.1 it was three Python scripts and some lines of
+shell, and a computer with Windows often has neither.
+
+Claude reaches it by tools that the plugin registers, and not by commands:
+
+| Tool | Does |
+|---|---|
+| `review_target` | Measures what was picked, and checks how it is divided |
+| `review_run` | Starts, finishes, lists, finds, settles, closes and reopens runs |
+| `review_note` | Adds a reviewer's finding, check or files read |
+| `review_delete` | Deletes a closed run |
+
+- **Findings hold code, with every kind of quote.** A shell would read them, and
+  PowerShell reads them otherwise than a Unix shell. A tool's arguments are JSON.
+- **A wrong note is refused at once**, naming the field, while its reviewer can
+  still mend it. A bad line used to stop the report at the end.
+- They wait behind ToolSearch, so that a session without a review does not carry
+  them.
+
+`path-review.md` and the skills therefore hold no command with a path in it. What is
+left is plain `git` and `bd`, which every shell runs alike.
 
 ## 10. Delivery order
 

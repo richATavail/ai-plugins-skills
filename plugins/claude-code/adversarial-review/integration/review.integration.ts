@@ -1,0 +1,182 @@
+/**
+ * Whole reviews through the real program, asked as Claude asks: by a tool's
+ * name, with what its schema allows. Run with
+ * `node --test integration/review.integration.ts`, after `cargo build` in
+ * `adversarial-review/` at the top of the repository; `REVIEW_PROGRAM` names
+ * another build.
+ */
+import assert from 'node:assert/strict'
+import { execFile, execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { devNull, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { programOf } from '../hooks/program.ts'
+import { TOOLS, givenBy, jobOf } from '../hooks/tools.ts'
+import type { CommandResult } from '../types'
+
+const BUILD =
+  process.env.REVIEW_PROGRAM ??
+  fileURLToPath(
+    new URL(`../../../../adversarial-review/target/debug/adversarial-review${process.platform === 'win32' ? '.exe' : ''}`, import.meta.url),
+  )
+if (!existsSync(BUILD)) throw new Error(`There is no ${BUILD}: run \`cargo build\` in adversarial-review/ first.`)
+
+const folders: string[] = []
+after(() => folders.forEach(folder => rmSync(folder, { recursive: true, force: true })))
+
+/** A repository with a committed file, and a change to it that is not. */
+function project(): string {
+  const root = mkdtempSync(join(tmpdir(), 'a review '))
+  folders.push(root)
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'core.autocrlf=false', ...args], {
+      env: { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1' },
+      stdio: ['ignore', 'pipe', 'inherit'],
+    })
+  mkdirSync(join(root, 'src'))
+  writeFileSync(join(root, 'src/a.py'), '1\n')
+  writeFileSync(join(root, 'src/b.py'), '1\n')
+  git('init', '-q', '-b', 'main', '--template=')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'x')
+  writeFileSync(join(root, 'src/a.py'), '1\n2\n')
+
+  return root
+}
+
+type Schema = { type?: string; properties?: Record<string, Schema>; required?: string[]; items?: Schema; enum?: string[] }
+
+/** What a call says that the tool's schema does not allow; the program and the schema must agree on the names. */
+function strays(schema: Schema, value: unknown, at: string): string[] {
+  if (schema.enum !== undefined && !schema.enum.includes(value as string)) return [`${at} is ${String(value)}`]
+  if (schema.type === 'array') return (value as unknown[]).flatMap((one, n) => strays(schema.items ?? {}, one, `${at}[${n}]`))
+  if (schema.type !== 'object') return []
+  const given = value as Record<string, unknown>
+
+  return [
+    ...(schema.required ?? []).filter(key => !(key in given)).map(key => `${at}.${key} is missing`),
+    ...Object.entries(given).flatMap(([key, one]) => {
+      const known = schema.properties?.[key]
+      return known === undefined ? [`${at}.${key} is unknown`] : strays(known, one, `${at}.${key}`)
+    }),
+  ]
+}
+
+const program = programOf(
+  (job, input) =>
+    new Promise<CommandResult>((resolve, reject) => {
+      const child = execFile(BUILD, [...job], (error, stdout, stderr) => {
+        if (error !== null && typeof error.code !== 'number') reject(error)
+        else resolve({ exitCode: error === null ? 0 : Number(error.code), stdout, stderr })
+      })
+      child.stdin?.end(input)
+    }),
+)
+
+/** Calls one of the tools from a session in `cwd`. */
+async function call(cwd: string, name: string, input: Record<string, unknown>): Promise<any> {
+  const tool = TOOLS.find(one => one.name === name)
+  assert.ok(tool)
+  assert.deepEqual(strays(tool.inputSchema as Schema, input, name), [])
+
+  return program(jobOf(tool.name), givenBy({ tool: name, tool_use_id: 't', ...input }, cwd))
+}
+
+const finding = (id: string, severity: string) => ({
+  id,
+  severity,
+  dimension: 'test-gaps',
+  file: 'src/a.py',
+  line: 2,
+  summary: `${id}: it's "so" <b> $(x) é`,
+  failure_scenario: 'one\ntwo',
+  evidence: 'read it',
+  also_at: ['src/b.py:1 - the same'],
+  verdict: 'confirmed',
+  status: 'open',
+})
+const choices = { goal_source: 'none', variant: 'generic', mode: 'base', reviewer_model: 'fable', described: 'uncommitted changes' }
+
+test('a change is reviewed, its findings settled, and the run closed and deleted', async () => {
+  const cwd = join(project(), 'src')
+  const begun = await call(cwd, 'review_run', { action: 'start', change: { scope: 'uncommitted' }, choices })
+  const { run } = begun
+  assert.match(begun.diff_command, /^git diff [0-9a-f]{40} -- /)
+  await call(cwd, 'review_note', { run, finding: finding('F1', 'high') })
+  await call(cwd, 'review_note', { run, finding: finding('F2', 'low') })
+  await call(cwd, 'review_note', { run, check: { name: 'test-gaps', covered: 'all of a.py' } })
+  await assert.rejects(call(cwd, 'review_note', { run, finding: finding('F2', 'low') }), /F2.*taken/)
+  const verdicts = [{ id: 'F2', refuted: true, verdict: 'plausible', reason: 'no' }]
+  await call(cwd, 'review_run', { action: 'verdicts', run, verdicts })
+  const ended = await call(cwd, 'review_run', { action: 'finish', run })
+  assert.deepEqual(ended.counts, { high: 1, medium: 0, low: 0 })
+  assert.deepEqual(ended.high, [{ id: 'F1', summary: finding('F1', 'high').summary }])
+  assert.match(readFileSync(fileURLToPath(ended.report), 'utf8'), /it&#x27;s &quot;so&quot; &lt;b&gt; \$\(x\) é/)
+
+  const [listed] = (await call(cwd, 'review_run', { action: 'list', status: 'pending' })).runs
+  await assert.rejects(call(cwd, 'review_run', { action: 'close', run: listed.id, by: 'agent' }), /F1/)
+  await call(cwd, 'review_run', { action: 'set', run: listed.id, findings: ['F1'], status: 'fixed', resolution: 'done' })
+  await assert.rejects(call(cwd, 'review_delete', { run: listed.id }), /closed/)
+  await call(cwd, 'review_run', { action: 'close', run: listed.id, by: 'agent', note: 'abc' })
+  await call(cwd, 'review_run', { action: 'reopen', run: listed.id })
+  await call(cwd, 'review_run', { action: 'close', run: listed.id, by: 'person' })
+  assert.equal((await call(cwd, 'review_run', { action: 'find', run: ended.report ? run : '' })).status, 'closed')
+  await call(cwd, 'review_delete', { run: listed.id })
+  assert.equal(existsSync(run), false)
+})
+
+test('existing code is measured, divided, and read by two reviewers', async () => {
+  const cwd = project()
+  const code = { paths: ['src'], exclude: [], keep: [], leave_out: [{ path: 'src/b.py', reason: 'made' }] }
+  const measured = await call(cwd, 'review_target', { action: 'measure', code: { paths: ['src'] } })
+  assert.deepEqual(measured.total, { files: 2, lines: 3 })
+  assert.equal((await call(cwd, 'review_target', { action: 'measure', code })).total.files, 1)
+  const parts = [{ id: 'P1', paths: ['src/a.py'] }, { id: 'P2', paths: ['src/b.py'] }]
+  const { scope } = await call(cwd, 'review_target', { action: 'divide', code: { paths: ['src'], parts } })
+  const { run } = await call(cwd, 'review_run', {
+    action: 'start',
+    code: { paths: ['src'], parts, scope },
+    choices: { ...choices, goal: 'it adds up', goal_source: 'argument' },
+  })
+  await Promise.all(
+    [['P1', 'src/a.py'], ['P2', 'src/b.py']].flatMap(([reviewer, file]) => [
+      call(cwd, 'review_note', { run, finding: finding(`${reviewer}-F1`, 'medium') }),
+      call(cwd, 'review_note', { run, read: { reviewer, files: [file] } }),
+    ]),
+  )
+  const ended = await call(cwd, 'review_run', { action: 'finish', run, failed: ['P2'], is_failed: false })
+  assert.deepEqual([ended.counts.medium, ended.coverage], [2, { files_read_in_full: 1, files: 2 }])
+})
+
+/** Every JSON example of a call in the text that Claude acts on. */
+function examples(): { file: string; input: Record<string, unknown> }[] {
+  return ['adversarial-review/SKILL.md', 'adversarial-review/path-review.md', 'adversarial-review/reviewer-brief.md', 'adversarial-review-resolve/SKILL.md'].flatMap(
+    file => {
+      const text = readFileSync(new URL(`../skills/${file}`, import.meta.url), 'utf8').replace(/^\s*> ?/gm, '')
+      const blocks = [...text.matchAll(/^\s*```json\n([\s\S]*?)^\s*```$/gm)].flatMap(([, block = '']) =>
+        /^\{.*\}\n\{/.test(block) ? block.trim().split('\n') : [block],
+      )
+      const inline = [...text.matchAll(/`(\{"(?:action|run)":[^`]*\})`/g)].map(([, call = '']) => call.replace('[...]', '[]'))
+      return [...blocks, ...inline].map(one => ({ file, input: JSON.parse(one) }))
+    },
+  )
+}
+
+// A name that is wrong in the text costs every review a refused call.
+test('what the skills say to send is what the tools take', () => {
+  let count = 0
+  for (const { file, input } of examples()) {
+    // The rest is for the workflow, or a piece of a call.
+    if (!('run' in input) && !('action' in input)) continue
+    const name = 'action' in input ? (['measure', 'divide'].includes(input.action as string) ? 'review_target' : 'review_run') : 'finding' in input || 'check' in input || 'read' in input ? 'review_note' : 'review_delete'
+    const schema = TOOLS.find(one => one.name === name)?.inputSchema as Schema
+    // An example may name the choices there are, as "branch | uncommitted".
+    const wrong = strays(schema, input, name).filter(stray => !/ is .*(?: \| |<)/.test(stray) && !/is missing$/.test(stray))
+    assert.deepEqual(wrong, [], file)
+    count += 1
+  }
+  assert.ok(count >= 10, `only ${count} examples were found`)
+})

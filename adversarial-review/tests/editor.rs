@@ -85,6 +85,7 @@ fn an_editor_is_found_where_it_is_installed() {
 		),
 		(true, "programs/Microsoft VS Code/Code.exe", "code"),
 		(true, "bin/zed.exe", "zed"),
+		(false, "home/.local/bin/zed", "zed"),
 	] {
 		let (held, root, places) = computer(is_windows);
 		assert!(find(&root, &places).is_err(), "nothing is there yet");
@@ -102,6 +103,21 @@ fn an_editor_is_found_where_it_is_installed() {
 		],
 	);
 	assert_eq!(name(&find(&root, &places).expect("one")), "zed");
+}
+
+/// On Linux it may be the daemon of OpenZFS, which is no editor to start.
+#[test]
+fn a_bare_zed_is_used_only_when_it_is_asked_for() {
+	let (held, root, places) = computer(false);
+	touch(held.path(), &["bin/zed"]);
+	assert!(find(&root, &places).is_err());
+	set(&places, "zed");
+	let found = find(&root, &places).expect("it was asked for");
+	assert!(found.ends_with("bin/zed"));
+	// And then the editor itself is taken where there is one.
+	touch(held.path(), &["home/.local/bin/zed"]);
+	let found = find(&root, &places).expect("it was asked for");
+	assert!(found.ends_with(".local/bin/zed"));
 }
 
 /// The person's own choice comes first, and is never quietly passed over.

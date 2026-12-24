@@ -23,8 +23,9 @@ export const meta = {
 //   verifierBatch   findings per verifier; 1 means one verifier per finding
 // Returns { verdicts, unverified, failedDimensions, failedReviewers, reviewers,
 // verifiers }. `failedReviewers` holds ids such as D2, or P1-D2 with parts.
-// The workflow cannot touch files; the coordinator writes `verdicts` to a
-// file and applies them with runs.py, so no two agents rewrite findings.jsonl.
+// The workflow cannot touch files. Reviewers record with the plugin's tool
+// review_note, and the coordinator applies `verdicts` in one call of
+// review_run, so no two agents rewrite findings.jsonl.
 
 const parts = args?.parts ?? []
 const REQUIRED = ['runDir', 'repoRoot', ...(parts.length ? [] : ['brief']), 'dimensions', 'reviewerModel', 'verifierModel', 'verifierBatch']
@@ -101,10 +102,10 @@ function pathReviewerPrompt({ dim, id, prefix, part }) {
     `dimension "${dim.name}": ${dim.focus}`,
     `Ignore the brief's instruction to work through every dimension; the others are covered.`,
     `Your files are listed in ${runDir}/parts/${part}.txt, one per line, relative to ${repoRoot}.`,
-    `Your coverage lines begin {"reviewer": "${id}", "read": [`,
+    `Your reviewer name, for the files you record as read, is "${id}".`,
     `Number your findings ${prefix}-F1, ${prefix}-F2, ... so they cannot collide with the`,
-    `other reviewers' ids in the shared file. Append one check line for your dimension to`,
-    `${runDir}/checks.jsonl. When you finish, also reply with the findings you recorded as`,
+    `other reviewers' ids in the one run. Record one check for your dimension. When`,
+    `you finish, also reply with the findings you recorded as`,
     `structured output (the same objects, status omitted), since the verifiers receive them from you.`,
   ].join('\n')
 }
@@ -115,8 +116,8 @@ function changeReviewerPrompt({ dim, prefix }) {
     `dimension "${dim.name}": ${dim.focus}`,
     `Ignore the instruction below to work through every dimension; the others are covered.`,
     `Number your findings ${prefix}-F1, ${prefix}-F2, ... so they cannot collide with the`,
-    `other reviewers' ids in the shared file. Append one check line for your dimension to`,
-    `${runDir}/checks.jsonl. When you finish, also reply with the findings you recorded as`,
+    `other reviewers' ids in the one run. Record one check for your dimension. When`,
+    `you finish, also reply with the findings you recorded as`,
     `structured output (the same objects, status omitted), since the verifiers receive them from you.`,
     ``,
     brief,
@@ -198,7 +199,8 @@ const results = await pipeline(
       // A verifier that never opened the cited file has not checked anything;
       // counting its "refuted" would discard a finding nobody examined.
       for (const v of out.verdicts) {
-        if (v.located) verdicts.push(v)
+        const { located, ...verdict } = v
+        if (located) verdicts.push(verdict)
         else unverified.push(v.id)
       }
     })

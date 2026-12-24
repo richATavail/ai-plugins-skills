@@ -225,6 +225,13 @@ brings a Claude Code of its own, two versions behind, so the plugin was off ther
 word in the chat. *For the others:* run the plugin's tests with older versions, name the
 oldest that passes, and see that it is not above the one Zed brings.
 
+## Not possible
+
+- **A project on a shared folder** (`\\server\share`). Claude Code lets no plugin read
+  files there, by its API's description. A pane that reads the project's files should say
+  so instead of showing nothing, as `adversarial-review`'s does. Its tools for Claude go
+  through the program, which reads them.
+
 ## Not known yet
 
 - Anything live on a Windows machine with an ARM processor. The program and the storage

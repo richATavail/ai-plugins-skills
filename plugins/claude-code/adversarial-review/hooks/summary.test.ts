@@ -4,15 +4,12 @@ import {
   buildRun,
   choiceLabel,
   clip,
+  configFiles,
   describeRun,
-  editorArgv,
-  editorConfigFiles,
   excerpt,
   filterFindings,
-  parseEditor,
-  resolveInside,
   rule,
-  runDirectory,
+  isRunId,
   runIds,
   runWhen,
   statusText,
@@ -63,7 +60,7 @@ test('a review of existing code outside git reads like any other', () => {
   expect(view.target).toBe('path')
   expect(buildRun(RUN, '').target).toBe('change')
   expect(runIds([id], 8)).toEqual([id])
-  expect(runDirectory('/r', id)).toBe(`/r/.adversarial-review/${id}`)
+  expect(isRunId(view.runId)).toBe(true)
 })
 
 test('findings are ordered most severe first', () => {
@@ -98,53 +95,27 @@ test('stepping stays at the ends and starts sensibly from nothing', () => {
   expect(stepSelection([], null, 1)).toBe(null)
 })
 
-test('a finding path leads only to files inside the repository', () => {
-  // The path is model output: it must not read or open anything outside root.
-  expect(resolveInside('/r/repo', 'src/a.py')).toBe('/r/repo/src/a.py')
-  expect(resolveInside('/r/repo', './src//a.py')).toBe('/r/repo/src/a.py')
-  expect(resolveInside('/r/repo', '/r/repo/src/a.py')).toBe('/r/repo/src/a.py')
-  expect(resolveInside('/r/repo', 'src/../a.py')).toBe('/r/repo/a.py')
-  expect(resolveInside('/r/repo', '../etc/passwd')).toBe(null)
-  expect(resolveInside('/r/repo', 'src/../../etc/passwd')).toBe(null)
-  expect(resolveInside('/r/repo', '/etc/passwd')).toBe(null)
-  expect(resolveInside('/r/repo', '/r/repo-other/x')).toBe(null)
-  expect(resolveInside('/r/repo', '/r/repo')).toBe(null)
-  expect(resolveInside('/r/repo', '')).toBe(null)
-  expect(resolveInside('relative', 'a.py')).toBe(null)
-})
-
-test('each editor gets the form that opens a file at a line', () => {
-  const zed = '/Applications/Zed.app/Contents/MacOS/cli'
-  expect(editorArgv(zed, '/r/a.py', 42)).toEqual([zed, '/r/a.py:42'])
-  expect(editorArgv(zed, '/r/a.py', 0)).toEqual([zed, '/r/a.py'])
-  expect(editorArgv('idea', '/r/a.py', 42)).toEqual(['idea', '--line', '42', '/r/a.py'])
-  expect(editorArgv('code', '/r/a.py', 42)).toEqual(['code', '-g', '/r/a.py:42'])
-  expect(editorArgv('nvim', '/r/a.py', 42)).toEqual(['nvim', '/r/a.py'])
-})
-
-// The pane must pick the editor the review skill's layers would: the most
+// The pane must label the folders that the review skill's layers would: the most
 // specific file wins, the person's own file sits between the repository's
 // and the shipped defaults, and the defaults are found beside the skill in
 // the plugin, never at a path outside it that a plugin install lacks.
-test('the editor is looked for from the most specific config file to the shipped defaults', () => {
-  expect(editorConfigFiles('/r', '/u', '/p')).toEqual([
+test('a setting is looked for from the most specific config file to the shipped defaults', () => {
+  expect(configFiles('/r', '/u', '/p')).toEqual([
     '/r/.claude/adversarial-review.local.toml',
     '/r/.claude/adversarial-review.toml',
     '/u/.claude/adversarial-review.toml',
     '/p/skills/adversarial-review/config.toml',
   ])
-  expect(editorConfigFiles('/r', undefined, '/p')).toEqual([
+  expect(configFiles('/r', undefined, '/p')).toEqual([
     '/r/.claude/adversarial-review.local.toml',
     '/r/.claude/adversarial-review.toml',
     '/p/skills/adversarial-review/config.toml',
   ])
 })
 
-test('the editor setting is read from a config file, and odd values are refused', () => {
-  expect(parseEditor('[pane]\neditor = "idea"\n')).toBe('idea')
-  expect(parseEditor('# editor = "zed"\n')).toBe(null)
-  expect(parseEditor('editor = "x; rm -rf /"\n')).toBe(null)
-  expect(parseEditor('nothing here')).toBe(null)
+// Files on Windows often end their lines so, and the pane would draw it.
+test('an excerpt has no line ends of Windows in it', () => {
+  expect(excerpt('a\r\nb\r\nc\r\n', 2, 1)).toEqual({ before: 'a', cited: 'b', after: 'c', startLine: 1 })
 })
 
 test('an excerpt is centered on the line and clipped to the file', () => {
@@ -231,16 +202,10 @@ test('a closed run is listed as closed whatever its findings say', () => {
   expect(describeRun(id, closed, line('a', 'low', 'deferred')).standing).toBe('closed')
 })
 
-test('only a strict run id under an absolute root names a folder to delete', () => {
-  const id = '20261009T031100Z-c2a99427'
-  expect(runDirectory('/repo', id)).toBe(`/repo/.adversarial-review/${id}`)
-  expect(runDirectory('/repo/', id)).toBe(`/repo/.adversarial-review/${id}`)
-  expect(runDirectory('repo', id)).toBe(null)
-  expect(runDirectory('', id)).toBe(null)
-  expect(runDirectory('/repo/../etc', id)).toBe(null)
-  expect(runDirectory('/repo', '..')).toBe(null)
-  expect(runDirectory('/repo', `../${id}`)).toBe(null)
-  expect(runDirectory('/repo', `${id}/x`)).toBe(null)
-  expect(runDirectory('/repo', 'current')).toBe(null)
-  expect(runDirectory('/repo', '')).toBe(null)
+// It is read from a file that agents write, and names what is deleted.
+test('only a strict run id names a run', () => {
+  expect(isRunId('20261009T031100Z-c2a99427')).toBe(true)
+  for (const id of ['', '..', 'current', '../20261009T031100Z-c2a99427', '20261009T031100Z-c2a99427/x', '/etc']) {
+    expect(isRunId(id)).toBe(false)
+  }
 })

@@ -55,6 +55,8 @@ const tests = {
     assert.ok(reviews[1].prompt.endsWith('\n\nTHE BRIEF'))
     assert.ok(!reviews[1].prompt.includes('coverage'))
     assert.ok(checks[0].prompt.includes('git repository at /r'))
+    // As review_run takes them: whether a verifier found the file is told apart.
+    assert.deepEqual(result.verdicts[0], { id: 'D1-F1', refuted: false, verdict: 'confirmed', reason: 'r' })
     assert.deepEqual(result.verdicts.map(v => v.id), ['D1-F1', 'D2-F1'])
   },
   // Every part needs every dimension, and ids that cannot collide in the
@@ -66,7 +68,7 @@ const tests = {
     const last = reviews[3].prompt
     assert.ok(last.includes('/r/run/brief.md'))
     assert.ok(last.includes('/r/run/parts/P2.txt'))
-    assert.ok(last.includes('"reviewer": "P2-D2"'))
+    assert.ok(last.includes('is "P2-D2"'))
     assert.ok(last.includes('broken contracts'))
     assert.ok(reviews.every(r => r.model === 'big'))
   },
@@ -74,7 +76,7 @@ const tests = {
   'one part keeps plain finding ids': async () => {
     const { result, reviews } = await run({ ...PATH, parts: ['P1'] })
     assert.deepEqual(result.verdicts.map(v => v.id), ['D1-F1', 'D2-F1'])
-    assert.ok(reviews[0].prompt.includes('"reviewer": "P1-D1"'))
+    assert.ok(reviews[0].prompt.includes('is "P1-D1"'))
   },
   // A lost reviewer is named exactly: its dimension may have been covered
   // in the other part.

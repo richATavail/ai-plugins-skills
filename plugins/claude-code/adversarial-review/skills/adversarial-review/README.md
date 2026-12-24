@@ -36,9 +36,10 @@ The review runs in the background. Each run is written to
 `checks.jsonl`, `run.json` and `report.html`); the folder is added to the
 repository's local git exclude. Reports are kept until you delete them.
 
-**Closing a run.** The report ends with the commands to record each finding
-(`fixed`, `invalid` with the reason, or `deferred` with where it went) and to
-close the run. Whoever acts on the findings, you or an agent, runs them; a
+**Closing a run.** The review's last message says how each finding is recorded
+(`fixed`, `invalid` with the reason, or `deferred` with where it went) and the run
+closed: an agent that acts on the findings does it with the plugin's tools, and you
+with `/adversarial-review-resolve`. A
 run is finished only when closed, and `close` refuses while any finding is
 open. Closed runs are what gets cleaned up: the next `/adversarial-review`
 lists them and asks which to delete, and the pane deletes one on a confirm.
@@ -88,7 +89,9 @@ overrides both key by key in `.claude/adversarial-review.toml` (may be
 committed) and `.claude/adversarial-review.local.toml` (personal, never
 committed), and arguments override all of them. It sets the models offered,
 the default scope, the deep dimensions, paths to leave out, extra documents the
-reviewer must read, and the editor the pane opens findings in.
+reviewer must read, and the editor the pane opens findings in. A repository's files
+choose only among the editors the plugin knows (Zed, JetBrains' IDEs, VS Code, Cursor,
+VSCodium and Windsurf), by name such as `"code"`; any other goes in your own file.
 
 ## Files
 
@@ -98,5 +101,5 @@ reviewer must read, and the editor the pane opens findings in.
   and with wovenspec.
 - `DESIGN.md`: why it works this way. Read it before changing behavior.
 - `TESTING.md`: what was checked and what only use can confirm.
-- `deep-review.workflow.js`, `scripts/`, `report-template.html`: the deep
-  workflow, the run and report scripts, and the report's template.
+- `deep-review.workflow.js`: the deep workflow.
+- `scripts/`: its test, and one of these files' own words.

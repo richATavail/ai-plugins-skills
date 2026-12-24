@@ -9,19 +9,17 @@ picks "Existing code at a path". Do these steps in place of its §2 item 1 and
 You are still the coordinator. You see paths and counts, never the code: do not
 open a file under review, for sizing or for anything else.
 
-`TARGET` stands for `python3 -B ${CLAUDE_SKILL_DIR}/scripts/target.py`. Give it
-every path as its own argument in single quotes, with `'\''` for a quote inside
-it, so that no character in a name is read by the shell. Write a path that
-starts with a dash as `./-name`.
-
 ## 1. Measure
 
-```bash
-TARGET measure --cwd '<session directory>' --path '<path>' ... --exclude '<path>' ...
+`review_target`, with every path exactly as it was given. Paths start from the folder
+the session started in, wherever a shell has gone since; give no `cwd` with them.
+
+```json
+{"action": "measure", "code": {"paths": ["src"], "exclude": ["src/gen"]}}
 ```
 
-If it fails, show its message and stop; nothing has been created. Otherwise it
-prints the root, the files with line counts, totals by folder, the folders
+If it refuses, show its message and stop; nothing has been created. Otherwise it
+gives the root, the files with line counts, totals by folder, the folders
 still to be decided (`flagged`), what was left out and why, and what is skipped
 because git ignores it (`git_ignored`, a whole folder being one entry). Lists
 stop at 400 entries: when `files_listed`, `left_out_listed` or
@@ -30,7 +28,7 @@ always complete.
 
 The root is where the run is written and the widest folder reviewers may read.
 Name it to the person. Then do §2 items 2 to 4 and §3 of `SKILL.md` with it,
-passing `--root '<root>'` to `runs.py list` and `runs.py delete`.
+giving the root as `cwd` to `review_run` and `review_delete` there.
 
 ## 2. Leave out dependencies and build output
 
@@ -40,16 +38,16 @@ Look at the other folders in the list too: generated code can have any name.
 
 - Leave out dependencies, build output, caches and generated code. Judge from
   the folder's name, the manifest beside it and the names of the files in it
-  (`ls`, not the contents).
+  (not the contents).
 - If that does not settle it, ask the person. Do not guess.
 - A folder tracked in git can still be a dependency: vendored code often is.
 - What the person picked with `--path` is reviewed, even if it looks generated
   or git ignores it.
 
-Decide on every flagged folder by running `measure` again with, for each,
-`--leave-out '<path>=<reason>'` or `--keep '<path>'`; these paths are relative
-to the root. Repeat until `flagged` is empty. Every later `TARGET` command takes
-the same options. The ones left out are named in the confirmation and the
+Decide on every flagged folder by measuring again with each one in `code`, either
+in `leave_out`, as `{"path": "<path>", "reason": "<why>"}`, or in `keep`; these
+paths are relative to the root. Repeat until `flagged` is empty. Every later step
+takes the same `code`. The ones left out are named in the confirmation and the
 report.
 
 ## 3. Decide on the reviewers
@@ -65,14 +63,15 @@ From the counts and names alone:
   target needs it.
 
 Check the division, even for one part. A part's paths are relative to the root,
-and the nearest one decides, so `P1=src` with `P2=src/big` is a valid split:
+and the nearest one decides, so `src` for `P1` with `src/big` for `P2` is a valid
+split. `review_target` with `action` `divide`, and in `code` also:
 
-```bash
-TARGET divide <the options of step 2> --part 'P1=<path>' --part 'P1=<path>' --part 'P2=<path>'
+```json
+{"parts": [{"id": "P1", "paths": ["src", "lib/a.py"]}, {"id": "P2", "paths": ["src/big"]}]}
 ```
 
 It refuses a division that drops a file or gives it to two parts. Fix the
-division, not the scope, until it passes. Keep the `scope` it prints: step 5
+division, not the scope, until it passes. Keep the `scope` it gives: step 5
 uses it to make sure that what is reviewed is what the person confirmed.
 
 ## 4. Ask and confirm
@@ -103,42 +102,22 @@ When `defaults.ask` is `false`, state the same facts and go on.
 
 ## 5. Create the run
 
-As in `SKILL.md` §5, with these differences, and in this order: make the run
-directory and its empty files, write the file lists, then `run.json`, and only
-then `current`.
+`review_run` with `action` `start`, as in `SKILL.md` §5 but with `code` in place of
+`change`: the same `code` as the check that passed, with its `scope`. With `deep`,
+`code` also has `dimensions`, how many are run.
 
-- `RUN_ID` is the timestamp, a dash and the `run_suffix` that `measure` printed.
-- Create an empty `coverage.jsonl` beside the other two files.
-- Skip the `info/exclude` lines when `is_git` is false.
-- There is no diff command. Instead write the file lists, with the same options
-  as the check that passed:
+It refuses if a file has come or gone since the check. Then nothing was made: show
+the message, and go back to step 1.
 
-  ```bash
-  TARGET divide <the options of step 2> --part ... --scope <scope> --write "$RUN_DIR"
-  ```
-
-  It refuses if a file has come or gone since the check. Then remove the run
-  directory you just made, show the message, and go back to step 1.
-
-`run.json` has the fields of §5 and these. `scope` is one line naming the
-picks, `base_commit` is `head` from `measure` (an empty string without one), and
-`paths` and `excluded` are copied from `measure`:
-
-```json
-{"target": "path", "paths": ["src"],
- "excluded": [{"path": "src/gen", "by": "person", "reason": "..."}],
- "reviewers": [{"id": "P1", "files": "parts/P1.txt"}]}
-```
-
-With `deep`, `reviewers` has one entry for every part and dimension: `P1-D1`,
-`P1-D2` and so on, `D1` being the first dimension run. Each names its part's
-list. `divide` also wrote `scope.txt`, `left_out.jsonl` and
-`git_ignored.jsonl`, which the report reads; leave them as they are.
+`described` is one line naming the picks. It gives `run`, `root` and `is_git`; there
+is no diff command. The lists of files are in the run's directory: `scope.txt`, all of
+them, and `parts/P1.txt` and so on. With `deep` there is a reviewer for every part and
+dimension: `P1-D1`, `P1-D2` and so on, `D1` being the first dimension run.
 
 ## 6. Launch
 
 Fill the brief as `SKILL.md` §6 says, from the `Path:` sections of
-`reviewer-brief.md`, and write it to `$RUN_DIR/brief.md`:
+`reviewer-brief.md`, and write it to `brief.md` in the run's directory:
 
 | Placeholder | Value |
 |---|---|
@@ -174,9 +153,9 @@ inside it, add that the pane cannot show this run, and give the run directory.
 Wait until every reviewer has returned: finishing on the first would report the
 others' files as unread. Then follow `SKILL.md` §7, with these differences:
 
-- A reviewer that failed, or is named in the workflow's `failedReviewers`, gets
-  `"failed": true` in `run.json`. The run is `failed` only if all of them did.
-- `render_report.py` also prints `coverage: N of M files read in full`. Give
-  that line in the closing message. When files were not read, say so plainly,
+- Name every reviewer that failed, or is in the workflow's `failedReviewers`, in
+  `failed` when you finish: `["P2"]`. The run is `failed` only if all of them did.
+- `finish` also gives `coverage`: how many files were read in full, and of how
+  many. Say so in the closing message. When files were not read, say so plainly,
   and name the parts of any reviewer that failed as unreviewed.
 - Say that this was a review of existing code, and name the paths.

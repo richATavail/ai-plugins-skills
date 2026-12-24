@@ -1,3 +1,13 @@
+/** What running one command printed, as a {@link CommandRunner} hands it back. */
+export type CommandResult = {
+  exitCode: number
+  stdout: string
+  stderr: string
+  // Whether the runner kept only the start of a long output; left out by one
+  // that keeps it all.
+  isStdoutTruncated?: boolean
+}
+
 export type Severity = 'high' | 'medium' | 'low'
 
 export type Counts = { high: number; medium: number; low: number }
@@ -19,7 +29,7 @@ export type FindingView = {
 export type RunView = {
   runId: string
   state: string
-  // Whether `runs.py close` has marked the run finished.
+  // Whether closing it has marked the run finished.
   closed: boolean
   review: string
   mode: string

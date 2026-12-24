@@ -131,22 +131,34 @@ impl Places {
 		})
 	}
 
+	/// Finds Zed where it is installed. On `PATH` only by a name that is
+	/// surely its own: `zed` may be the daemon of OpenZFS on Linux.
+	fn zed(&self) -> Option<PathBuf> {
+		if self.is_windows {
+			return self
+				.installed("Zed", "bin/zed.exe")
+				.or_else(|| self.on_path("zed"));
+		}
+		let own = self.home.as_ref().map(|home| home.join(".local/bin/zed"));
+		self.installed("Zed.app", "Contents/MacOS/cli")
+			.or_else(|| own.filter(|path| path.is_file()))
+			.or_else(|| self.on_path("zeditor"))
+	}
+
 	/// The first of the usual editors that there is: Zed, IntelliJ IDEA, then
 	/// VS Code.
 	fn usual(&self) -> Option<PathBuf> {
 		let windows = [
-			("Zed", "bin/zed.exe"),
 			("JetBrains/IntelliJ IDEA", "bin/idea64.exe"),
 			("IntelliJ IDEA", "bin/idea64.exe"),
 			("Microsoft VS Code", "Code.exe"),
 		];
 		let mac = [
-			("Zed.app", "Contents/MacOS/cli"),
 			("", ""),
 			("IntelliJ IDEA", "Contents/MacOS/idea"),
 			("Visual Studio Code", "Contents/Resources/app/bin/code"),
 		];
-		let [zed, idea_within, idea, code] =
+		let [idea_within, idea, code] =
 			if self.is_windows { windows } else { mac };
 		let within = |(folder, program): (&str, &str)| {
 			// JetBrains has a folder of its own for all its programs.
@@ -158,9 +170,7 @@ impl Places {
 			};
 			places.installed(folder, program)
 		};
-		self.installed(zed.0, zed.1)
-			.or_else(|| self.on_path("zed"))
-			.or_else(|| self.on_path("zeditor"))
+		self.zed()
 			.or_else(|| self.on_path("idea"))
 			.or_else(|| within(idea_within))
 			.or_else(|| self.installed(idea.0, idea.1))
@@ -208,6 +218,7 @@ pub fn find(root: &Path, places: &Places) -> Result<PathBuf, String> {
 	let own = set.strip_prefix("~/").zip(places.home.as_ref());
 	let found = match own {
 		Some((rest, home)) => Some(home.join(rest)),
+		None if set == "zed" => places.zed().or_else(|| places.on_path(&set)),
 		None if is_bare => places.on_path(&set),
 		None => Some(PathBuf::from(&set)),
 	};

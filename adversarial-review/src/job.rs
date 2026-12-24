@@ -21,7 +21,7 @@ use crate::{
 	note::{self, Note},
 	path::told,
 	run::{SEVERITIES, STATUSES},
-	runs::{self, Summary},
+	runs::{self, FOLDER, Summary},
 	start::{self, Change, Choices},
 	target::{self, Measurement, Parts, Selection},
 };
@@ -334,8 +334,14 @@ pub fn tool(name: &str, input: impl Read) -> Result<Value, String> {
 		"note" => noted(read(input)?),
 		"delete" => {
 			let ToDelete { cwd, run } = read(input)?;
-			let out = runs::folder_of(&cwd);
+			let mut out = runs::folder_of(&cwd);
 			let run = runs::find(&run, &cwd, &out)?;
+			// A run made before there was a repository lies in a folder of
+			// its own, which the one given by its path says.
+			let own = run.parent().filter(|own| own.ends_with(FOLDER));
+			if let Some(own) = own {
+				own.clone_into(&mut out);
+			}
 			runs::delete(&run, &out)?;
 			Ok(json!({"deleted": told(&run)}))
 		}

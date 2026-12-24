@@ -8,35 +8,33 @@ first round of user testing and the report changes that followed.
 
 | Stage | What | Where |
 |---|---|---|
-| 1 | Base review, blind or goal-checked, report | `SKILL.md`, `reviewer-brief.md`, `config.toml`, `report-template.html`, `scripts/render_report.py` |
+| 1 | Base review, blind or goal-checked, report | `SKILL.md`, `reviewer-brief.md`, `config.toml`, `report-template.html`, the program |
 | 2 | Wovenspec variant | the marked section at the end of `reviewer-brief.md`; detection in `SKILL.md` §2 |
-| 3 | Resolve skill and listing flags | the resolve skill's `SKILL.md`, `scripts/runs.py` |
+| 3 | Resolve skill and listing flags | the resolve skill's `SKILL.md`, the program |
 | 4 | `deep` | `deep-review.workflow.js`, `SKILL.md` §6b |
 | 5 | Fixing findings | **not built**, by decision |
 | 6 | Pane | `hooks/` of the `adversarial-review` plugin, which also holds both skills (installed from the repository's `plugins-skills` marketplace) |
 
 ## Checked
 
-- `render_report.py` and `runs.py`: ruff, strict pyright, and their own
-  `--self-test` (escaping of hostile finding text, half-written last line,
-  damaged middle line refused, missing file refused, pending/resolved/
-  unreadable status, every way of naming a run, verdict application
-  all-or-nothing; and the run lifecycle: `close` refused for an open finding,
-  a running reviewer, an unknown closer or a deferred finding with no
-  resolution, a refused close writing nothing, a batch `set` needing a
-  resolution and applying all-or-nothing, a closed run refusing changes until
-  reopened, closed runs listed last, `delete` refusing an unclosed run or a
-  folder outside the output directory and clearing `current` only when it
-  named that run). The commands were also run by hand in a scratch repository.
-- **The pane's delete guard** (`runDirectory`: only a strict run id under an
-  absolute root without `.` or `..` segments) and the closed marker, by
-  unit tests. A first version of the guard let `/repo/../etc` through; the
-  test caught it.
+- **The program** (since 0.8.0; `adversarial-review/` at the top of the repository) is
+  held to what the Python scripts before it answered: reports to the byte, runs step by
+  step, and which files are reviewed, from `contract/adversarial-review/`. Its own tests
+  cover starting, noting and finishing, twenty reviewers writing at once, and what may
+  be opened in an editor. They pass on a Mac and on Windows.
+- **The tools**: `integration/` runs whole reviews through the real program by what the
+  tools' schemas allow, and holds the skills' examples to those schemas.
+- **A review with the tools, live** on a Mac, on a small repository with two planted
+  faults: Sonnet ran it with a goal, a Haiku reviewer found both and recorded them with
+  `review_note`, and the counts and report came out right. Nobody was asked to allow the
+  tools.
+- **The pane's delete guard** (`isRunId`: only a strict run id) and the closed marker, by
+  unit tests; the program refuses the rest.
 - **Base review** on a scratch repo with planted bugs (a default changed
   against the README, an off-by-one in paging, a loosened guard, a swallowed
   exception, an untested new function): the reviewer found all of them, with
   failure scenarios and a checks list. Rendered, listed, and every finding
-  set to `fixed` through `runs.py`, after which the run listed as resolved.
+  set to `fixed`, after which the run listed as resolved.
 - **`deep`** on the same repo, two dimensions, Sonnet reviewers and Haiku
   verifiers: 9 findings, 8 confirmed, 1 refuted on its merits. Verdicts
   applied; the refuted finding became `invalid`.
@@ -50,10 +48,10 @@ first round of user testing and the report changes that followed.
   Goal block (omitted for a blind review), the base commit shows 12
   characters, and an old `run.json` without `goal` still renders.
 
-- **Existing code** (`--path`): `target.py --self-test` covers picks, exclusions
+- **Existing code** (`--path`): the program's cases cover picks, exclusions
   and their nesting, both kinds of decision on a flagged folder, awkward names,
   links, nested repositories, configuration, and the same folder with and without
-  git; `render_report.py --self-test` covers coverage and exclusions. A review of
+  git, and coverage and exclusions in the report. A review of
   a change was compared with the version before this feature: its filled brief,
   its deep prompts and its report are identical, byte for byte.
 - **One reviewer of existing code**, by hand from `path-review.md` with a Haiku
@@ -82,13 +80,13 @@ first round of user testing and the report changes that followed.
   reported six findings, each reproduced by running the code; the pane moved to
   the run, and the run's files and coverage line were checked afterward.
 - **The tree against the command**: a one-time script fed selections through
-  `reviewArgs` into `target.py measure` and compared every file with its row, for
+  `reviewArgs` into the measuring and compared every file with its row, for
   a git and a plain folder with nested, ignored, hidden, linked and oddly named
   files. It showed that a repository inside a picked folder was left out even
   when picked itself, which is fixed.
-- **Naming what git ignores**: `target.py --self-test` covers whole folders,
+- **Naming what git ignores**: the program's cases cover whole folders,
   picks and exclusions in and around them, and tracked files in an ignored
-  folder; `render_report.py --self-test` covers short and long lists and a run
+  folder, short and long lists in the report, and a run
   recorded before the list existed.
 - **An independent review of the pane** found picks inside a picked folder being
   dropped, and the pane staying on the tree when another review ran. Both have
@@ -121,8 +119,7 @@ brief.
 - **Slash commands.** `/adversarial-review` and `/adversarial-review-resolve`
   are user-only, so I could not invoke them. The argument parsing, the
   `AskUserQuestion` prompts, config layering, and the skill text as a whole
-  have been read but not run. The setup shell snippet was run in a scratch
-  repo. They may not appear in the slash menu until a new session.
+  have been read but not run. They may not appear in the slash menu until a new session.
 - **The wovenspec variant.** Written, not run: no review was done over a
   wovenspec repo.
 - **Existing code, as a user**: the questions and confirmation, a divided
@@ -159,7 +156,7 @@ brief.
    discarded findings believable?
 6. `/adversarial-review-resolve --list`, then resolve one run, close it and
    delete it.
-7. Close a scratch run with `runs.py close`, press `r` and check it reads
+7. Close a scratch run with `/adversarial-review-resolve`, press `r` and check it reads
    `closed`, press `x` and confirm. Is the next run shown? Start another
    review: does it list the closed runs?
 7. `/review-pane` during a run. Does the

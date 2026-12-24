@@ -1,4 +1,5 @@
 import type { Entry, Mark, Marks, Row, RunView } from '../types'
+import { wayFrom } from './paths.ts'
 import { clip } from './summary'
 
 // The new-review tree: what the person picks and excludes, and the command
@@ -92,17 +93,6 @@ export function markCounts(marks: Marks): { picked: number; excluded: number } {
   return { picked, excluded: all.length - picked }
 }
 
-// The command reads its paths from the session's directory, which may be
-// below the root.
-function fromDirectory(root: string, path: string, cwd: string): string {
-  const split = (whole: string) => whole.split('/').filter(part => part !== '')
-  const to = split(`${root}/${path}`)
-  const from = split(cwd)
-  let shared = 0
-  while (shared < to.length && shared < from.length && to[shared] === from[shared]) shared += 1
-  return [...from.slice(shared).map(() => '..'), ...to.slice(shared)].join('/') || '.'
-}
-
 // Everything but plain names is quoted. That includes `@`, which at the start
 // of a word in the prompt box mentions a file.
 function quote(path: string): string {
@@ -140,7 +130,7 @@ export function reviewArgs(
       refusal: `Cannot pass on the name ${JSON.stringify(unsafe)}: it holds a backtick or a control character.`,
     }
   }
-  const flags = (flag: string, list: string[]) => list.map(path => `${flag} ${quote(fromDirectory(root, path, cwd))}`)
+  const flags = (flag: string, list: string[]) => list.map(path => `${flag} ${quote(wayFrom(cwd, `${root}/${path}`))}`)
   return { args: [...flags('--path', picked), ...flags('--exclude', excluded), ...(deep ? ['deep'] : [])].join(' ') }
 }
 

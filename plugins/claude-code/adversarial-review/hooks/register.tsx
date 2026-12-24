@@ -2,19 +2,19 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Builder, Entry, FindingView, RunChoice, RunView, Severity } from '../types'
+import { folderAt, placeIn, resolveInside, rootOf, rootsAbove, windowsPath } from './paths.ts'
+import { buildFor, homeFrom, isWindows, noBuildFor, programOf } from './program.ts'
+import type { Job, Machine } from './program.ts'
 import {
   buildRun,
   choiceLabel,
   clip,
+  configFiles,
   describeRun,
-  editorArgv,
-  editorConfigFiles,
   excerpt,
   filterFindings,
-  parseEditor,
-  resolveInside,
+  isRunId,
   rule,
-  runDirectory,
   runIds,
   statusText,
   stepSelection,
@@ -31,6 +31,8 @@ import {
   treeRows,
 } from './tree'
 import type { Found } from './tree'
+import { TOOLS, givenBy, jobOf } from './tools.ts'
+import type { ToolName } from './tools.ts'
 
 const PANE = 'adversarial-review'
 const OUTPUT = '.adversarial-review'
@@ -68,23 +70,9 @@ const excerptAtom = atom({ plugin: 'adversarial-review', key: 'excerpt' } as con
 const builderAtom = atom({ plugin: 'adversarial-review', key: 'builder' } as const, NO_BUILDER)
 const busyAtom = atom({ plugin: 'adversarial-review', key: 'busy' } as const, false)
 
-// Zed's own command-line tool. A bare `zed` on PATH may be something else
-// entirely (OpenZFS ships a daemon of that name), so it is never trusted.
-const ZED_CLI = '/Applications/Zed.app/Contents/MacOS/cli'
-const EDITOR_FALLBACKS = ['idea', 'code']
-
-// The session may start in a subdirectory, and the output directory sits at
-// the repository root, so look in the working directory and each parent.
-function candidates(cwd: string): string[] {
-  const dirs: string[] = []
-  let dir = cwd
-  while (dir !== '' && dir !== '/') {
-    dirs.push(dir)
-    dir = dir.slice(0, dir.lastIndexOf('/'))
-  }
-  dirs.push('/')
-  return dirs
-}
+// Windows may look a new program over for some seconds before it first starts,
+// and measuring a large project takes some too.
+const PROGRAM_TIMEOUT_MS = 60_000
 
 type Files = {
   root: string
@@ -106,9 +94,10 @@ async function readOptional($: EngineInterface, path: string): Promise<string> {
   }
 }
 
+// The session may start in a subdirectory, and the output directory sits at the
+// repository root, so look in the working directory and each one above it.
 async function readRun($: EngineInterface, cwd: string, pinned: string | null): Promise<Files | null> {
-  for (const dir of candidates(cwd)) {
-    const root = dir === '/' ? '' : dir
+  for (const root of rootsAbove(cwd)) {
     const base = `${root}/${OUTPUT}`
     if (!(await $.fs.exists(base))) continue
     const entries = await $.fs.list(base)
@@ -151,16 +140,63 @@ let lastSeen = ''
 let lastCwd = ''
 let pinnedRun: string | null = null
 let pickerOpen = false
-let editorCache: string | null | undefined
+// The build of the program for this computer, or why there is none.
+let programPath: string | null = null
+let noProgram = 'the plugin has not started'
+let onWindows = false
+let homeFolder: string | undefined
 // The newest run when a selection was sent, '' if there was none, or null when
 // no review of it is expected. The selection is kept until its run appears.
 let newestWhenSent: string | null = null
 // The run last seen going, so that its start is acted on once.
 let lastBusy = ''
 
+/** A folder as the pane has it, however the host or git gave it. */
+const written = (path: string): string => (onWindows ? windowsPath(path) : path)
+
+/** Has the review's program do a job. */
+const ask = ($: EngineInterface, job: Job, input: unknown): Promise<unknown> =>
+  programOf(async (words, text) => {
+    if (programPath === null) throw new Error(noProgram)
+
+    return $.process.run([programPath, ...words], { stdin: text, timeoutMs: PROGRAM_TIMEOUT_MS })
+  })(job, input)
+
+/** What is wrong, without the word `Error` before it. */
+const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+// Which build runs here, and where the person's folder is.
+async function findProgram($: EngineInterface): Promise<void> {
+  let machine: Machine
+  try {
+    machine = await $.session.machine()
+  } catch (error) {
+    noProgram = `Claude Code does not say what it runs on: ${reason(error)}`
+    return
+  }
+  const build = buildFor(machine)
+  onWindows = isWindows(machine)
+  homeFolder = homeFrom(onWindows, { HOME: await $.env.get('HOME'), USERPROFILE: await $.env.get('USERPROFILE') })
+  if (build === null) noProgram = noBuildFor(machine)
+  else programPath = `${$.plugin.root}/${build}`
+}
+
+/** Answers one of Claude's tools with what the program says. */
+async function serve($: EngineInterface, name: ToolName, call: unknown): Promise<{ result: string } | { deny: string }> {
+  try {
+    // Where the session started, as the person sees it: a shell's `cd` does not
+    // move this, and would have a path of theirs lead elsewhere.
+    const given = givenBy(call as Readonly<Record<string, unknown>>, await $.session.root())
+    return { result: JSON.stringify(await ask($, jobOf(name), given)) }
+  } catch (error) {
+    return { deny: reason(error) }
+  }
+}
+
 // Files may be mid-write or absent; a failed tick is retried by the next
 // one, so nothing here is allowed to throw out of the timer.
-async function poll($: EngineInterface, cwd: string): Promise<void> {
+async function poll($: EngineInterface, given: string): Promise<void> {
+  const cwd = written(given)
   lastCwd = cwd
   // Following a run that was waited for changes which one is shown.
   if (await showRun($, cwd)) await showRun($, cwd)
@@ -279,8 +315,8 @@ function pickerLabel(choice: RunChoice | undefined, id: string, current: boolean
   return choice === undefined ? `${id}${current ? ' ◂' : ''}` : choiceLabel(choice, width, current)
 }
 
-// Deleting a run is asked for first and done on y, after the run is read from
-// the disk once more: the pane's copy may be a poll behind a reopened run.
+// Deleting a run is asked for first and done on y. The program looks at the run
+// once more: the pane's copy may be a poll behind a reopened one.
 async function askDelete($: EngineInterface, view: RunView) {
   if (!view.closed || view.state === 'running') {
     $.ui.toast('Only a closed run can be deleted.')
@@ -295,28 +331,16 @@ async function cancelDelete($: EngineInterface) {
 
 async function confirmDelete($: EngineInterface, root: string, runId: string) {
   await update($, deletingAtom, () => null)
-  const dir = runDirectory(root, runId)
-  if (dir === null) {
-    $.ui.toast('Refused: that is not a run folder of this repository.')
+  if (!isRunId(runId)) {
+    $.ui.toast('Refused: that is not a run of this project.')
     return
   }
   try {
-    const fresh = buildRun(await $.fs.read(`${dir}/run.json`), '', '', root)
-    if (fresh.runId !== runId || !fresh.closed || fresh.state === 'running') {
-      $.ui.toast('Refused: the run is no longer closed.')
-      return
-    }
-    const out = `${root}/${OUTPUT}`
-    const current = (await readOptional($, `${out}/current`)).trim()
-    const removed = await $.process.run(['rm', '-r', '--', dir])
-    if (removed.exitCode !== 0) {
-      $.ui.toast(`Could not delete the run: ${removed.stderr.trim()}`)
-      return
-    }
-    if (current === runId) await $.process.run(['rm', '-f', '--', `${out}/current`])
+    // By its folder: a repository made above it since has other runs.
+    await ask($, ['tool', 'delete'], { cwd: folderAt(root), run: `${root}/${OUTPUT}/${runId}` })
     $.ui.toast(`Deleted run ${runId}.`)
-  } catch {
-    $.ui.toast('Could not read the run, so it was not deleted.')
+  } catch (error) {
+    $.ui.toast(`Could not delete the run: ${reason(error)}.`)
     return
   }
   await switchRun($, null)
@@ -349,7 +373,7 @@ async function runGit($: EngineInterface, cwd: string, args: string[], stdin?: s
 }
 
 async function buildFolders($: EngineInterface, root: string): Promise<string[]> {
-  for (const path of editorConfigFiles(root, await $.env.get('HOME'), $.plugin.root)) {
+  for (const path of configFiles(root, homeFolder, $.plugin.root)) {
     const found = parseBuildFolders(await readOptional($, path))
     if (found !== null) return found
   }
@@ -359,7 +383,7 @@ async function buildFolders($: EngineInterface, root: string): Promise<string[]>
 async function linkTarget($: EngineInterface, path: string, root: string): Promise<Found['link']> {
   try {
     const { kind, realPath } = await $.fs.stat(path, { resolve: true })
-    if (realPath === undefined || !realPath.startsWith(`${root}/`)) return 'outside'
+    if (realPath === undefined || !placeIn(root, written(realPath))) return 'outside'
     return kind === 'dir' ? 'folder' : 'file'
   } catch {
     // Leads nowhere, so there is nothing in the project to review.
@@ -383,7 +407,7 @@ async function readFolder($: EngineInterface, folder: string): Promise<void> {
   }
   try {
     const at = folder === '' ? root : `${root}/${folder}`
-    const listed = await $.fs.list(at === '' ? '/' : at)
+    const listed = await $.fs.list(folderAt(at))
     const found = await Promise.all(
       listed.map(async ({ name, kind, isLink }): Promise<Found> => ({
         name,
@@ -394,7 +418,7 @@ async function readFolder($: EngineInterface, folder: string): Promise<void> {
     )
     const names = listed.map(({ name }) => name)
     const paths = names.map(name => (folder === '' ? name : `${folder}/${name}`))
-    const ignored = isGit ? await runGit($, root || '/', ['check-ignore', '-z', '--stdin'], paths.join('\0')) : ''
+    const ignored = isGit ? await runGit($, folderAt(root), ['check-ignore', '-z', '--stdin'], paths.join('\0')) : ''
     const { entries, hidden } = folderEntries(found, folder, await buildFolders($, root), ignored.split('\0'))
     await settle(builder => ({
       listing: { ...builder.listing, [folder]: entries },
@@ -419,10 +443,10 @@ async function attempt($: EngineInterface, work: () => Promise<void>): Promise<v
 // The session's directory may be reached through a link, while git reports the
 // real path, so both are resolved before one is compared with the other.
 async function openTree($: EngineInterface): Promise<void> {
-  const given = await $.session.cwd()
-  const cwd = (await $.fs.stat(given, { resolve: true })).realPath ?? given
-  const top = (await runGit($, cwd, ['rev-parse', '--show-toplevel'])).replace(/\n$/, '')
-  const at = { root: (top || cwd).replace(/^\/$/, ''), cwd, isGit: top !== '' }
+  const given = await $.session.root()
+  const cwd = written((await $.fs.stat(given, { resolve: true })).realPath ?? given)
+  const top = written((await runGit($, cwd, ['rev-parse', '--show-toplevel'])).replace(/\r?\n$/, ''))
+  const at = { root: rootOf(top || cwd), cwd, isGit: top !== '' }
   await update($, builderAtom, current => {
     const builder = current as Builder
     const kept = builder.root === at.root ? builder : { ...NO_BUILDER, deep: builder.deep }
@@ -529,59 +553,13 @@ async function editCommand($: EngineInterface): Promise<void> {
   })
 }
 
-// The review skill's `[pane].editor`, from its configuration layers (see
-// `editorConfigFiles`); null when none sets a usable one.
-async function configuredEditor($: EngineInterface, root: string): Promise<string | null> {
-  const files = editorConfigFiles(root, await $.env.get('HOME'), $.plugin.root)
-  for (const file of files) {
-    const found = parseEditor(await readOptional($, file))
-    if (found !== null) return found
-  }
-  return null
-}
-
-async function onPath($: EngineInterface, name: string): Promise<boolean> {
-  try {
-    return (await $.process.run(['which', name])).exitCode === 0
-  } catch {
-    return false
-  }
-}
-
-// A configured `[pane].editor` wins; otherwise Zed's CLI, then the first of a
-// few common editors found on PATH.
-async function findEditor($: EngineInterface, root: string): Promise<string | null> {
-  if (editorCache !== undefined) return editorCache
-  let found = await configuredEditor($, root)
-  if (found === null && (await $.fs.exists(ZED_CLI))) found = ZED_CLI
-  for (const name of EDITOR_FALLBACKS) {
-    if (found === null && (await onPath($, name))) found = name
-  }
-  editorCache = found
-  return found
-}
-
-function editorName(editor: string | null): string {
-  return editor === null ? 'editor' : editor.includes('Zed.app/') ? 'zed' : editor.slice(editor.lastIndexOf('/') + 1)
-}
-
+// The program finds the editor, and opens only a file inside the project.
 async function openInEditor($: EngineInterface, root: string, f: FindingView | undefined): Promise<void> {
   if (f === undefined) return
-  const path = resolveInside(root, f.file)
-  if (path === null) {
-    $.ui.toast(f.file === '' ? 'This finding has no file.' : `Not opening ${f.file}: it is outside the repository.`)
-    return
-  }
-  const editor = await findEditor($, root)
-  if (editor === null) {
-    $.ui.toast('No editor found: set `editor` under [pane] in adversarial-review.local.toml.')
-    return
-  }
   try {
-    const result = await $.process.run(editorArgv(editor, path, f.line))
-    if (result.exitCode !== 0) $.ui.toast(`${editorName(editor)} exited ${result.exitCode}.`)
-  } catch {
-    $.ui.toast(`Could not start ${editorName(editor)}.`)
+    await ask($, ['plugin', 'open'], { root: folderAt(root), file: f.file, line: Math.max(0, Math.trunc(f.line)) })
+  } catch (error) {
+    $.ui.toast(`Not opened: ${reason(error)}.`)
   }
 }
 
@@ -591,6 +569,11 @@ export const register: Register = on => {
       name: 'review-pane',
       description: 'Show the findings of the latest /adversarial-review run, or start a new one',
     })
+    await findProgram($)
+    for (const { name, description, inputSchema } of TOOLS) {
+      // Behind ToolSearch: a session without a review does not carry them.
+      await $.tool.register({ name, description, inputSchema: { ...inputSchema }, isDeferred: true })
+    }
     $.clock.every(POLL_MS, () => {
       void poll($, e.cwd)
     })
@@ -598,8 +581,15 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // Each spelled out, so that who installs the plugin is told that it answers
+  // these four and not that it may touch every call.
+  on('tool.call', { tool: /^mcp__adversarial-review__review_target$/ }, async ($, e) => serve($, 'review_target', e))
+  on('tool.call', { tool: /^mcp__adversarial-review__review_run$/ }, async ($, e) => serve($, 'review_run', e))
+  on('tool.call', { tool: /^mcp__adversarial-review__review_note$/ }, async ($, e) => serve($, 'review_note', e))
+  on('tool.call', { tool: /^mcp__adversarial-review__review_delete$/ }, async ($, e) => serve($, 'review_delete', e))
+
   on('command.run', { command: 'review-pane' }, async $ => {
-    await poll($, await $.session.cwd())
+    await poll($, await $.session.root())
     // `focus` is a request the surface may refuse; the pane says so below when it does.
     await $.ui.open({ id: PANE, title: 'Adversarial review', focus: true, closeOnEscape: true })
 
@@ -695,7 +685,13 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column">
           <Text bold>New review</Text>
-          {view === null && <Text dimColor>No review has been run here yet.</Text>}
+          {view === null && (
+            <Text dimColor>
+              {lastCwd.startsWith('//')
+                ? 'Claude Code lets no plugin read a shared folder, so reviews of this project are not shown here.'
+                : 'No review has been run here yet.'}
+            </Text>
+          )}
           <Button plain hotkey="b" label="changes: a branch, or uncommitted work" onPress={() => attempt($, () => startChanges($))} />
           <Button plain hotkey="f" label="files and folders, as they stand" onPress={() => attempt($, () => openTree($))} />
           {view !== null && (

@@ -178,32 +178,32 @@ skill's shell lines (§5, §7) and the reviewers' `cat >>`.
 **Files:** create `hooks/program.ts`, `hooks/tools.ts`; modify `hooks/register.tsx`,
 `.claude-plugin/plugin.json` (`engines`, version); tests beside them; `integration/`.
 
-- [ ] `program.ts` as `ledger-pane`'s: which build, the home folder, a failure in words.
-- [ ] The four tools, with descriptions that say when each is used, loaded when needed.
-- [ ] Tests: each action reaches the program with its fields; a refusal comes back as the
+- [x] `program.ts` as `ledger-pane`'s: which build, the home folder, a failure in words.
+- [x] The four tools, with descriptions that say when each is used, loaded when needed.
+- [x] Tests: each action reaches the program with its fields; a refusal comes back as the
   program words it; a computer without a build says so.
-- [ ] An integration test runs one whole review through the real program, with made-up
+- [x] An integration test runs one whole review through the real program, with made-up
   notes.
 
 ### Task 8: the pane on Windows
 
 **Files:** `hooks/register.tsx`, `hooks/summary.ts`, `hooks/tree.ts`, and their tests.
 
-- [ ] Tests with Windows' paths, by the kinds that `ledger-pane` met: strokes, drive
+- [x] Tests with Windows' paths, by the kinds that `ledger-pane` met: strokes, drive
   letters, `USERPROFILE`, another letter case.
-- [ ] Deleting and opening go through the program. `rm`, `which` and the editor's search
+- [x] Deleting and opening go through the program. `rm`, `which` and the editor's search
   leave the pane.
-- [ ] By keys alone (`docs/windows-support.md`): Tab, Enter and typing.
+- [x] By keys alone (`docs/windows-support.md`): Tab, Enter and typing.
 
 ### Task 9: the skills' text
 
 **Files:** both `SKILL.md`, `path-review.md`, `reviewer-brief.md`,
 `deep-review.workflow.js` with its test, the skill's `DESIGN.md` and `TESTING.md`.
 
-- [ ] No `python3`, `jq`, heredoc or `$(…)` is left. A test looks for them.
-- [ ] The brief tells a reviewer to record with `review_note`, as each thing is confirmed.
-- [ ] The words about what to check stay as they are; the diff shows it.
-- [ ] The hand-off at the end names the tools, for whoever acts on the findings.
+- [x] No `python3`, `jq`, heredoc or `$(…)` is left. A test looks for them.
+- [x] The brief tells a reviewer to record with `review_note`, as each thing is confirmed.
+- [x] The words about what to check stay as they are; the diff shows it.
+- [x] The hand-off at the end names the tools, for whoever acts on the findings.
 
 ---
 

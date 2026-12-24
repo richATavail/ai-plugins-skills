@@ -20,6 +20,14 @@ gave it.
 
 The invoking message reads: $ARGUMENTS
 
+Four tools of the plugin keep the run, on every system: `review_target`,
+`review_run`, `review_note` (for reviewers) and `review_delete`. Load them before
+the first step with `ToolSearch`, query
+`select:mcp__adversarial-review__review_target,mcp__adversarial-review__review_run,mcp__adversarial-review__review_delete`.
+If they are not there, or say that there is no build for this computer, tell the
+user so and stop. Never write a run's files yourself in their place. Where a
+tool refuses, it says why: mend that, or show it.
+
 ## 1. Read the arguments
 
 Recognized: `deep`, `--no-wovenspec`, `--goal "<text>"`,
@@ -61,16 +69,15 @@ with `--path`.
 3. **Stack**, for the scope question: the nearest ancestor manifest of each
    changed file (`Cargo.toml`, `build.gradle(.kts)`, `pom.xml`,
    `package.json`, `pyproject.toml`) gives the unit.
-4. **Cleanup.** Run `python3 -B ${CLAUDE_SKILL_DIR}/scripts/runs.py list --closed`
-   (and `--pending` for the information below). If there are closed runs,
-   show them before the questions: id, age, the goal from `run.json` (else
-   its `scope`), and its finding counts. Then ask which to delete, with
-   "none" as an option, and delete each pick with
-   `runs.py delete <run dir>`. Delete nothing unasked, and carry on with the
-   review whatever the answer. Once §3 has read the configuration, pending
-   runs older than `[cleanup].stale_days` are named in one line as
-   information only: they have open findings, so
-   they are not offered for deletion. With nothing to show, say nothing.
+4. **Cleanup.** `review_run` with `{"action": "list"}` gives every run: `id`,
+   `age_days`, `status`, `asked` (its goal, else its scope) and how many
+   `findings` have each status. If there are closed runs, show them before the
+   questions, with all of these. Then ask which to delete, with "none" as an
+   option, and delete each pick with `review_delete`. Delete nothing unasked, and
+   carry on with the review whatever the answer. Once §3 has read the
+   configuration, pending runs older than `[cleanup].stale_days` are named in one
+   line as information only: they have open findings, so they are not offered for
+   deletion. With nothing to show, say nothing.
 
 ## 3. Configuration
 
@@ -113,43 +120,28 @@ answer, and any question whose key has a configured default when
 
 ## 5. Create the run
 
-From the root, with `ROOT` the repository root:
-
-```bash
-RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short HEAD)"
-RUN_DIR="$ROOT/.adversarial-review/$RUN_ID"
-mkdir -p "$RUN_DIR"
-: > "$RUN_DIR/findings.jsonl"
-: > "$RUN_DIR/checks.jsonl"
-printf '%s\n' "$RUN_ID" > "$ROOT/.adversarial-review/current"
-EXCLUDE="$(git rev-parse --git-path info/exclude)"
-mkdir -p "$(dirname "$EXCLUDE")"
-for entry in '.adversarial-review/' '.claude/adversarial-review.local.toml'; do
-	grep -qxF "$entry" "$EXCLUDE" 2>/dev/null || printf '%s\n' "$entry" >> "$EXCLUDE"
-done
-```
-
-The empty `.jsonl` files are deliberate: the renderer treats a missing file
-as an error and an empty one as a review that found nothing.
-
-**Diff command** by scope, with `[ignore].paths` appended as
-`':(exclude)<path>'` pathspecs and a unit's directory as its pathspec:
-
-- Branch: `git diff $(git merge-base <BASE> HEAD) -- <pathspecs>`
-- Uncommitted: `git diff HEAD -- <pathspecs>`
-
-Run it once yourself with `--stat`. If it is empty and `git status --short`
-shows no untracked files in scope, say there is nothing to review and stop
-(remove the run directory you just made). Otherwise write
-`$RUN_DIR/run.json`, with `base_commit` the merge-base for the branch scope
-and `HEAD` otherwise:
+`review_run` with `action` `start`:
 
 ```json
-{"run_id": "...", "variant": "generic", "review": "goal-checked | blind",
- "mode": "base | deep", "scope": "...", "base_commit": "...",
- "reviewer_model": "<config key>", "goal_source": "none | argument | tracker",
- "goal": "<the goal, verbatim; \"\" for a blind review>", "state": "running"}
+{"action": "start",
+ "change": {"scope": "branch | uncommitted", "base": "<BASE, for branch>", "unit": "<a unit's directory, from the root>"},
+ "choices": {"goal": "<the goal, verbatim>", "goal_source": "none | argument | tracker",
+  "variant": "generic", "mode": "base | deep", "reviewer_model": "<config key>",
+  "described": "<the scope in words>"}}
 ```
+
+Leave out `goal` for a blind review, and `unit` for the whole change. A goal the
+user typed in answer to §4 is from `argument`.
+
+It makes the run's directory and files, keeps them out of git, leaves out
+`[ignore].paths`, and gives:
+
+- `run`, the absolute run directory, and `root`, the repository's;
+- `diff_command`, to be passed on as it is;
+- `stat`, the size of the change, and `untracked`, the files in scope that the
+  diff does not show.
+
+With `run` `null` there is nothing to review: say so and stop. Nothing was made.
 
 ## 6. Launch the reviewer
 
@@ -160,10 +152,10 @@ Fill `${CLAUDE_SKILL_DIR}/reviewer-brief.md`:
 | `{{SUBJECT}}` | `change` |
 | `{{UNDER_REVIEW}}`, `{{CHECKS}}` | the sections `# Change: UNDER_REVIEW` and `# Change: CHECKS` |
 | `{{COVERAGE_SECTION}}` | empty |
-| `{{RUN_DIR}}` | the absolute run directory |
-| `{{ROOT}}` | the absolute repository root |
-| `{{SCOPE}}` | one sentence: branch `X` against `<BASE>`, uncommitted changes, or unit `U`; plus the `--stat` output |
-| `{{DIFF_COMMAND}}` | the command from §5 |
+| `{{RUN_DIR}}` | `run` from §5 |
+| `{{ROOT}}` | `root` from §5 |
+| `{{SCOPE}}` | one sentence: branch `X` against `<BASE>`, uncommitted changes, or unit `U`; plus `stat` and the `untracked` files from §5 |
+| `{{DIFF_COMMAND}}` | `diff_command` from §5, unchanged |
 | `{{GOAL_SECTION}}` | with a goal: the instruction to test the code against it, including the edge cases it implies, then the goal verbatim in a fenced block. Blind: "No goal was given. This is a blind review: judge the code on its own merits and against the governing documents." |
 | `{{GOVERNING_SECTION}}` | the paths of what exists, to be read: `CLAUDE.md`, `AGENTS.md`, `README`, any `docs/`, `process/`, `specs/` or design directory, plus `[governing].extra_documents`. If none exist, say so |
 | `{{WOVENSPEC_SECTION}}` | the section `# Change and Path: WOVENSPEC_SECTION` for the wovenspec variant; empty for the generic one |
@@ -182,9 +174,8 @@ In this harness the call returns at once and the agent runs in the
 background; do not wait on it in the same turn. Tell the user the review has
 started and where the run directory is (the pane shows it live), then end
 the turn. Do not poll. The agent's completion arrives as a notification;
-continue at §7 then, with the run directory from `$RUN_DIR`/`run.json`
-(re-read the path from `.adversarial-review/current` if the variables are
-gone).
+continue at §7 then. If you no longer have the run directory,
+`.adversarial-review/current` in the root names the run.
 
 ## 6b. Launch the deep review
 
@@ -209,12 +200,8 @@ and `args`:
 ```
 
 It runs in the background and notifies on completion; do not poll. When it
-returns, write its `verdicts` array to `$RUN_DIR/verdicts.json` and apply it:
-
-```bash
-python3 -B ${CLAUDE_SKILL_DIR}/scripts/runs.py \
-	apply-verdicts "$RUN_DIR" "$RUN_DIR/verdicts.json"
-```
+returns, apply its `verdicts` array as it is:
+`review_run` with `{"action": "verdicts", "run": "<run>", "verdicts": [...]}`.
 
 A refuted finding becomes `invalid` and moves to the report's Discarded
 section. Tell the user, by name, any dimension in `failedDimensions` and any
@@ -223,19 +210,17 @@ continue at §7.
 
 ## 7. Finish
 
-1. If the reviewer failed (or, for `deep`, every dimension failed), or both
-   `.jsonl` files are still empty, set
-   `state` to `failed` in `run.json`, say what happened, and stop. A review
-   that produced no checks did not run.
-2. Otherwise set `state` to `complete` and render:
-   `python3 -I -B ${CLAUDE_SKILL_DIR}/scripts/render_report.py "$RUN_DIR"`.
-   If it reports a bad line, show the error and the file; do not edit the
-   reviewer's output to make it pass.
-3. Tell the user: the report as a `file://` path, the counts by severity
-   (`jq -s 'group_by(.severity) | map({(.[0].severity): length}) | add'
-   findings.jsonl`), and the one-line summary of each `high` finding. Say
-   which review it was: goal-checked or blind.
-
+1. `review_run` with `{"action": "finish", "run": "<run>"}`, and `"is_failed": true`
+   if the reviewer failed (or, for `deep`, every dimension failed).
+2. If its `state` is `failed`, say what happened, and stop. A review that produced
+   no checks and no findings did not run, so that is `failed` too. If the tool
+   refuses because of a damaged line, show the error and the file; do not edit the
+   reviewer's output to make it pass. The run would then go on for good, so ask the
+   user: they mend the line and you finish again, or you finish with `"is_failed": true`,
+   which keeps the files as they are.
+3. Tell the user: the `report`, which is a `file://` address, the `counts` by
+   severity, and the one-line summary of each finding in `high`. Say which review it
+   was: goal-checked or blind.
 4. End the report with this hand-off, filled in, so whoever acts on the
    findings (the user, or an agent of theirs) closes the run when done. It
    is how a run stops being pending:
@@ -245,14 +230,17 @@ continue at §7.
    > finding's premise is wrong, with the reason; `deferred` needs a
    > resolution saying where it went (a tracker id or a written reason).
    >
-   > ```bash
-   > python3 -B ${CLAUDE_SKILL_DIR}/scripts/runs.py set "$RUN_DIR" F1,F2 fixed --resolution "<what changed>"
-   > python3 -B ${CLAUDE_SKILL_DIR}/scripts/runs.py close "$RUN_DIR" --by agent --note "<commit or tracker id>"
+   > An agent does it with the tool `mcp__adversarial-review__review_run`
+   > (`ToolSearch` finds it), a person with `/adversarial-review-resolve <run id>`:
+   >
+   > ```json
+   > {"action": "set", "run": "<run>", "findings": ["F1", "F2"], "status": "fixed", "resolution": "<what changed>"}
+   > {"action": "close", "run": "<run>", "by": "agent", "note": "<commit or tracker id>"}
    > ```
    >
    > `close` refuses while any finding is `open`. Do not delete the run.
 
-   With `--goal-from <id>`, name that id in the suggested `--note`.
+   With `--goal-from <id>`, name that id in the suggested `note`.
 
 Do not fix anything, and do not commit. The findings are the user's to
 read. A run is finished when it is closed. Never delete the directory of a run

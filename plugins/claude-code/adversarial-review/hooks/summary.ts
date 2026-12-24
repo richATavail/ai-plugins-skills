@@ -117,63 +117,20 @@ export function stepSelection(findings: FindingView[], selected: string | null, 
   return findings[next]?.id ?? null
 }
 
-// The segments of `path`, or null when `..` climbs above its start.
-function segments(path: string): string[] | null {
-  const out: string[] = []
-  for (const part of path.split('/')) {
-    if (part === '' || part === '.') continue
-    if (part === '..') {
-      if (out.pop() === undefined) return null
-    } else out.push(part)
-  }
-  return out
-}
-
 /**
- * The absolute path of a finding's file, or null when it is empty or leads
- * outside `root`. A finding is model output, so its path is untrusted: this
- * is the only route from one to a file the pane reads or opens.
- */
-export function resolveInside(root: string, file: string): string | null {
-  if (file === '' || file.includes('\0') || !root.startsWith('/')) return null
-  const base = segments(root)
-  if (base === null) return null
-  const full = segments(file.startsWith('/') ? file : `${root}/${file}`)
-  if (full === null || full.length <= base.length) return null
-  if (base.some((part, i) => full[i] !== part)) return null
-  return `/${full.join('/')}`
-}
-
-/** `editor` with the arguments that open `path` at `line` (no line when 0). */
-export function editorArgv(editor: string, path: string, line: number): string[] {
-  const base = editor.slice(editor.lastIndexOf('/') + 1)
-  const at = line > 0
-  if (editor.includes('Zed.app/') || base === 'zed' || base === 'zeditor') {
-    return [editor, at ? `${path}:${line}` : path]
-  }
-  if (['idea', 'pycharm', 'webstorm', 'clion', 'rustrover', 'goland', 'rubymine', 'phpstorm'].includes(base)) {
-    return at ? [editor, '--line', String(line), path] : [editor, path]
-  }
-  if (['code', 'cursor', 'codium', 'windsurf'].includes(base)) {
-    return at ? [editor, '-g', `${path}:${line}`] : [editor, path]
-  }
-  return [editor, path]
-}
-
-/**
- * The configuration files that may set `[pane].editor`, most specific
+ * The configuration files that may set `[path].build_folders`, most specific
  * first, so the first that sets it wins. They are the review skill's own
  * layers read in reverse: the repository's personal and shared files,
  * the person's `~/.claude/adversarial-review.toml`, then the defaults the
- * plugin ships beside the skill. `home` is undefined where `HOME` is not
- * set, and the person's file is then skipped.
+ * plugin ships beside the skill. `home` is undefined where it is not
+ * known, and the person's file is then skipped.
  *
  * @example
- * editorConfigFiles('/r', '/u', '/p')
+ * configFiles('/r', '/u', '/p')
  * // ['/r/.claude/adversarial-review.local.toml', '/r/.claude/adversarial-review.toml',
  * //  '/u/.claude/adversarial-review.toml', '/p/skills/adversarial-review/config.toml']
  */
-export function editorConfigFiles(root: string, home: string | undefined, pluginRoot: string): string[] {
+export function configFiles(root: string, home: string | undefined, pluginRoot: string): string[] {
   return [
     `${root}/.claude/adversarial-review.local.toml`,
     `${root}/.claude/adversarial-review.toml`,
@@ -182,20 +139,13 @@ export function editorConfigFiles(root: string, home: string | undefined, plugin
   ]
 }
 
-/** The `editor = "..."` setting from a config file's text, if it is plausible. */
-export function parseEditor(toml: string): string | null {
-  const m = /^\s*editor\s*=\s*"([^"\n]+)"/m.exec(toml)
-  const value = m?.[1]
-  return value !== undefined && /^[A-Za-z0-9._/ -]+$/.test(value) && value.trim() !== '' ? value : null
-}
-
 /** The cited `line` (1-based) in `text` with up to `radius` lines each side, or null when out of range. */
 export function excerpt(
   text: string,
   line: number,
   radius = 6,
 ): Pick<Excerpt, 'before' | 'cited' | 'after' | 'startLine'> | null {
-  const lines = text.split('\n')
+  const lines = text.split(/\r?\n/)
   if (!Number.isInteger(line) || line < 1 || line > lines.length) return null
   const start = Math.max(1, line - radius)
   const end = Math.min(lines.length, line + radius)
@@ -264,15 +214,5 @@ export function choiceLabel(run: RunChoice, width: number, current: boolean): st
   return clip(`${head}${text}${mark}`, width)
 }
 
-/**
- * The folder of run `runId` under `root`, or null when either is not what it
- * must be. Deleting is the one thing the pane does to the disk, and a run id
- * is read from a directory listing, so the folder is built from a strict id
- * and an absolute root, never from a path taken as given.
- */
-export function runDirectory(root: string, runId: string): string | null {
-  if (!root.startsWith('/') || root.includes('\0')) return null
-  if (root.split('/').some(part => part === '.' || part === '..')) return null
-  if (!/^\d{8}T\d{6}Z-[A-Za-z0-9]+$/.test(runId)) return null
-  return `${root.replace(/\/+$/, '')}/.adversarial-review/${runId}`
-}
+/** Whether a run's ID is one the review gave, and no path: it is read from a file that agents write. */
+export const isRunId = (id: string): boolean => /^\d{8}T\d{6}Z-[A-Za-z0-9]+$/.test(id)

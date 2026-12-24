@@ -26,7 +26,7 @@ only after you, or a session of yours, have fixed it.
   own, and never one that is not closed.
 
 It reads `run.json` and `findings.jsonl`, never the HTML, and it changes them
-only through `scripts/runs.py` in the review skill's folder.
+only through the plugin's own tools.
 
 It ships with the review skill in the `adversarial-review` plugin: see the
 [plugin's README](../../README.md) to install it.

@@ -799,6 +799,29 @@ fn a_run_is_closed_and_then_deleted() {
 	assert!(!run.exists() && !run.with_file_name("current").exists());
 }
 
+/// The pane shows it, so the pane can delete it.
+#[test]
+fn a_run_from_before_the_repository_is_deleted_by_its_folder() {
+	let project = Project::plain();
+	let run = project.start_on_code();
+	let id = run.file_name().expect("a name").to_string_lossy();
+	for given in [
+		json!({"action": "finish", "run": run, "is_failed": true}),
+		json!({"action": "close", "run": run, "by": "person"}),
+	] {
+		project.tool("run", given).expect("it is done");
+	}
+	git(project.held.path(), &["init", "-q", "--template="]);
+	let delete = |run: Value| project.tool("delete", json!({"run": run}));
+	assert!(delete(json!(id)).expect_err("refused").contains("no run"));
+	// A folder that only lies beside a run is still none.
+	let within = run.join("parts");
+	fs::write(within.join("run.json"), "{\"closed\": {}}").expect("written");
+	assert!(delete(json!(within)).is_err());
+	delete(json!(run)).expect("it is deleted");
+	assert!(!run.exists());
+}
+
 /// An agent reads this and tries again.
 #[test]
 fn what_is_not_understood_is_said() {
