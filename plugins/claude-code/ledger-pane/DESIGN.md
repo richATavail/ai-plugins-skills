@@ -1774,6 +1774,9 @@ with the live-session check of §11 still to run.
   (§9.1). It needs Claude Code 2.1.357. The database's schema is unchanged.
   With the keyboard, Enter after Tab acts on the row it is on, and a field that
   opens takes what is typed (§5.1).
+- **2026-12-23, version 3.0.1.** Works from Claude Code 2.1.348 on. 3.0.0 asked for
+  2.1.357, the version it was made with, and so was off in Zed, whose Claude agent
+  brought 2.1.355.
 - **2026-12-23, version 3.1.0.** `/ledger-terminal` puts the `ledger-pane` program
   at a path that stays and says how to start its terminal view; the plugin keeps that
   copy up to date (§7, §8). The program has the plugin's version, no longer one of

@@ -585,8 +585,10 @@ one that is a `.cmd` or `.bat` file, as many tools installed with `npm` are, may
 
 ## Install
 
-**Update Claude Code to 2.1.357 or later first.** From 2.1.323 an older one leaves this
-plugin off; one older still may load it, or refuse it, and it was never tried there. Beads are
+**It needs Claude Code 2.1.348 or later.** From 2.1.323 an older one leaves this
+plugin off; one older still may load it, or refuse it, and it was never tried there.
+An editor may bring a Claude Code of its own, older than the one in your terminal: Zed
+does. If the ledger is missing there, that one may be too old. Beads are
 tracked only where [`bd`](https://github.com/gastownhall/beads) is installed;
 without it the pane holds decisions and the tickets of other trackers. Install
 from GitHub, no clone needed:
