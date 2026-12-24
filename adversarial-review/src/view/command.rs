@@ -180,8 +180,26 @@ pub(crate) fn copy(text: &str) -> bool {
 	false
 }
 
+/// Text as `clip.exe` takes it in any language: as UTF-16, which it tells by
+/// itself from the Latin letters that every command begins with. A mark at the
+/// start would say so too, but is copied with the rest. `None` for text with a
+/// character that has it take all of this for something else.
+fn for_clip(text: &str) -> Option<Vec<u8>> {
+	let is_odd = |one| matches!(one, '\u{a00}' | '\u{a0d}' | '\u{d0a}');
+	let units = text.encode_utf16().flat_map(u16::to_le_bytes);
+	(!text.contains(is_odd)).then(|| units.collect())
+}
+
 /// Runs a program with text as its input. Gives whether it did well.
 fn give(program: &Path, arguments: &[&str], text: &str) -> io::Result<bool> {
+	let bytes = if cfg!(windows) {
+		for_clip(text)
+	} else {
+		Some(text.as_bytes().to_vec())
+	};
+	let Some(bytes) = bytes else {
+		return Ok(false);
+	};
 	let mut child = Command::new(program)
 		.args(arguments)
 		.env("LC_CTYPE", "UTF-8")
@@ -189,13 +207,6 @@ fn give(program: &Path, arguments: &[&str], text: &str) -> io::Result<bool> {
 		.stdout(Stdio::null())
 		.stderr(Stdio::null())
 		.spawn()?;
-	let bytes = if cfg!(windows) {
-		// What Windows' own takes for text of any language, by this mark.
-		let units = "\u{feff}".encode_utf16().chain(text.encode_utf16());
-		units.flat_map(u16::to_le_bytes).collect()
-	} else {
-		text.as_bytes().to_vec()
-	};
 	let given = child.stdin.take().map(|mut stdin| stdin.write_all(&bytes));
 	Ok(child.wait()?.success() && given.is_some_and(|given| given.is_ok()))
 }
@@ -226,6 +237,19 @@ mod tests {
 	use serde_json::Value;
 
 	use super::*;
+
+	/// A mark at the start would be pasted with it, and the command be none.
+	#[test]
+	fn the_command_is_all_that_windows_copies() {
+		let text = "/a 'ï上'";
+		let bytes = for_clip(text).expect("it can be given");
+		let units = bytes.chunks(2).map(|two| [two[0], two[1]]);
+		let units: Vec<_> = units.map(u16::from_le_bytes).collect();
+		assert_eq!(String::from_utf16_lossy(&units), text);
+		for one in ['\u{a00}', '\u{a0d}', '\u{d0a}'] {
+			assert_eq!(for_clip(&format!("/a '{one}'")), None);
+		}
+	}
 
 	/// The pane of the plugin and this view write one command. The cases are
 	/// run by the plugin's tests too.

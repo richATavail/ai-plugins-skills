@@ -211,7 +211,10 @@ of being the only one.
 
 From the terminal view Claude Code is started with what was picked. Where Windows has only
 a `claude.cmd`, copying the command is offered instead: a shell would read the names in it.
-`clip.exe` takes text of any language only as UTF-16 with its mark at the start.
+`clip.exe` takes text of any language only as UTF-16, and without the mark that UTF-16 may
+begin with: the mark is copied too, unseen, and a command pasted with it no longer begins
+with its slash. Three characters (U+0A00, U+0A0D and the Malayalam letter U+0D0A) have it copy
+nearly nothing, so with those the terminal is asked instead.
 *For the others:* the same.
 
 ### Build and test for Windows from a Mac
@@ -253,7 +256,9 @@ oldest that passes, and see that it is not above the one Zed brings.
 
 - Anything live on a Windows machine with an ARM processor. The program and the storage
   tests pass on GitHub's.
-- The terminal view of `adversarial-review` (0.9.0) on Windows by hand: its programs
-  compile there, and its state and drawing are tested, but no person has used it yet.
+- How the terminal view of `adversarial-review` (0.9.0) looks in Windows Terminal, and
+  whether it opens an editor there. Everything else was tried on Windows 11 over SSH: the
+  keys, also while the window changes its size, the mouse, pasting, deciding, handing over to
+  a chat, copying the command, and starting Claude Code and coming back.
 - Whether a console window flashes when a plugin runs a program: a trial over SSH shows no
   windows.
