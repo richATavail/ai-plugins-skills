@@ -421,18 +421,36 @@ pub fn lines<T>(
 	Ok(all)
 }
 
+/// The largest file of a run's that is read. A review's whole report is far
+/// smaller.
+const MOST: u64 = 64 * 1024 * 1024;
+
+/// Reads a file of a run's. A project may be another person's, and with it
+/// what lies where its reviews are: a link could lead anywhere, and to read a
+/// pipe would wait for good.
+pub(crate) fn bytes(folder: &Path, name: &str) -> Result<Vec<u8>, String> {
+	let path = folder.join(name);
+	let failed = |error| format!("{name} could not be read: {error}");
+	let about = fs::symlink_metadata(&path).map_err(failed)?;
+	if !about.is_file() {
+		return Err(format!("{name} is not a plain file"));
+	}
+	if about.len() > MOST {
+		return Err(format!("{name} is too large to be a review's"));
+	}
+	fs::read(path).map_err(failed)
+}
+
 /// Reads a file of a run's as text.
 pub(crate) fn file(folder: &Path, name: &str) -> Result<String, String> {
-	let bytes = fs::read(folder.join(name))
-		.map_err(|error| format!("{name} could not be read: {error}"))?;
+	let bytes = bytes(folder, name)?;
 	String::from_utf8(bytes).map_err(|_| format!("{name}: not valid UTF-8"))
 }
 
 /// Reads a file of lines that an agent may have been cut off writing: what
 /// follows the last line end is left out when it ends within a character.
 fn written(folder: &Path, name: &str) -> Result<String, String> {
-	let bytes = fs::read(folder.join(name))
-		.map_err(|error| format!("{name} could not be read: {error}"))?;
+	let bytes = bytes(folder, name)?;
 	String::from_utf8(bytes).or_else(|error| {
 		let bytes = error.as_bytes();
 		let whole = bytes.iter().rposition(|&byte| byte == b'\n');

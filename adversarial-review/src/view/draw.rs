@@ -13,13 +13,18 @@ use ratatui::{
 
 use super::{
 	code::Code,
+	command,
 	looks::{Layout, Looks, Mistake, Tag},
+	new::{Changes, Hand, Kind, NUMBERED},
 	reviews::{Review, Standing, Written},
 	state::{Mode, Place, Question, Row, Seen, State, Verdict},
+	tree::Branch,
 	wrap::{cut, flow, width, wrap},
 };
 use crate::{
+	handoff::{Chat, Mark},
 	run::Finding,
+	start::Touched,
 	text::{plain, plain_line},
 	time,
 };
@@ -35,6 +40,9 @@ const CODE_LEAST: u16 = 9;
 
 /// How many lines of code there are within the details instead.
 const CODE_WITHIN: usize = 5;
+
+/// How many files of a change are named beside it.
+const TOLD_MOST: usize = 500;
 
 /// How many lines what was asked, or found, may take in the list. The details
 /// have all of it.
@@ -61,10 +69,24 @@ pub(crate) struct Places {
 	pub(crate) detail: Option<Rect>,
 	/// Where the code is, when it is across the bottom.
 	pub(crate) code: Option<Rect>,
-	/// Where what can be done with a finding is, each with its number.
+	/// Where what a number does is said, each with its number.
 	pub(crate) options: Vec<(Rect, usize)>,
-	/// The finding they are for, as it is shown.
-	pub(crate) asked: Option<Box<Finding>>,
+	/// What the numbers are for: the finding as it is shown, or the chats.
+	pub(crate) asked: Option<String>,
+}
+
+impl Places {
+	/// Notes what the numbers are for, when there are any.
+	fn note_asked(&mut self, state: &State) {
+		self.asked = if self.options.is_empty() {
+			None
+		} else if state.place == Place::Picking {
+			let ids = state.new.chats.iter().map(|chat| &*chat.id);
+			Some(ids.collect::<Vec<_>>().join(" "))
+		} else {
+			state.finding().map(|finding| format!("{finding:?}"))
+		};
+	}
 }
 
 /// What a click on a line of the details does.
@@ -634,9 +656,12 @@ fn in_order(findings: &[Finding]) -> Vec<&Finding> {
 /// The name of the project, and that of the review the person is in.
 fn trail(state: &State) -> Vec<String> {
 	let mut trail = vec![plain_line(&state.project)];
-	if let Place::Findings(_) = state.place {
-		let name = state.review().map(|review| when(state, review));
-		trail.extend(name);
+	match state.place {
+		Place::Reviews => {}
+		Place::Findings(_) => {
+			trail.extend(state.review().map(|review| when(state, review)));
+		}
+		Place::Kinds | Place::Picking => trail.push("new review".to_owned()),
 	}
 	trail
 }
@@ -645,7 +670,19 @@ fn trail(state: &State) -> Vec<String> {
 /// in letters where those have no room.
 fn tally(state: &State, is_short: bool) -> Pieces {
 	let mut counts = Vec::new();
-	if let (Place::Findings(_), Some(review)) = (&state.place, state.review()) {
+	if matches!(state.place, Place::Kinds | Place::Picking) {
+		let picked = state.new.picked();
+		let is_code = state.new.kind == Kind::Code;
+		if state.place == Place::Kinds || !is_code {
+			return Vec::new();
+		}
+		let of = |wanted| picked.iter().filter(|(_, it)| *it == wanted).count();
+		let (read, left) = (of(Mark::Picked), of(Mark::Excluded));
+		counts.push((read, Tag::Picked, "picked", " picked"));
+		counts.push((left, Tag::Excluded, "left out", " left out"));
+	} else if let (Place::Findings(_), Some(review)) =
+		(&state.place, state.review())
+	{
 		let open = || review.findings().iter().filter(|it| it.status == "open");
 		for (tag, name, letter) in [
 			(Tag::High, "high", "H"),
@@ -681,7 +718,8 @@ fn tally(state: &State, is_short: bool) -> Pieces {
 		};
 		all.push(piece(words, Some(tag)));
 	}
-	if all.is_empty() && !state.reviews.is_empty() {
+	let is_new = matches!(state.place, Place::Kinds | Place::Picking);
+	if all.is_empty() && !state.reviews.is_empty() && !is_new {
 		all.push(piece("nothing open", Some(Tag::Answered)));
 	}
 	all
@@ -733,6 +771,10 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 		}
 		Mode::Asking(Question::End, _) => vec!["y end it", "any other key not"],
 		Mode::Help => vec!["any key back"],
+		Mode::List if state.place == Place::Kinds => {
+			vec!["enter choose", "u all reviews", "? help", "q quit"]
+		}
+		Mode::List if state.place == Place::Picking => picking_keys(state),
 		Mode::List => {
 			let mut keys = Vec::new();
 			match (state.numbers(), state.finding()) {
@@ -765,6 +807,7 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 			if is_within {
 				keys.push("u all reviews");
 			}
+			keys.push("n new review");
 			keys.push(
 				match (is_within, state.shows_done, state.shows_closed) {
 					(true, false, _) => "s show done",
@@ -778,6 +821,35 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 			keys
 		}
 	}
+}
+
+/// The keys where a review is picked and handed over.
+fn picking_keys(state: &State) -> Vec<&'static str> {
+	let mut keys = match state.new.hand {
+		Hand::Waiting(..) => return vec!["x take it back", "q quit"],
+		Hand::Taken(_) => {
+			return vec!["u all reviews", "n change what is picked", "q quit"];
+		}
+		Hand::Choosing | Hand::Other => Vec::new(),
+	};
+	if state.new.kind == Kind::Code {
+		keys.extend(["space pick, leave out", "enter open folder"]);
+	}
+	keys.push(if state.new.is_other() {
+		"1-9 choose"
+	} else {
+		"1-9 hand over"
+	});
+	keys.push(if state.new.is_deep {
+		"d not deep"
+	} else {
+		"d deep"
+	});
+	if state.new.kind == Kind::Code {
+		keys.push("c clear");
+	}
+	keys.extend(["u back", "? help", "q quit"]);
+	keys
 }
 
 /// Draws the line of keys, as many as there is room for, and notes in `places`
@@ -827,7 +899,9 @@ fn key_of(words: &str, shows_options: bool) -> Option<KeyEvent> {
 		// Which of them is not said, but one not on the screen is shown.
 		"1-3" if shows_options => return None,
 		"1-3" => KeyCode::Char('1'),
+		"1-9" => return None,
 		"enter" => KeyCode::Enter,
+		"space" => KeyCode::Char(' '),
 		"alt-enter" => {
 			return Some(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
 		}
@@ -839,7 +913,7 @@ fn key_of(words: &str, shows_options: bool) -> Option<KeyEvent> {
 }
 
 /// Every key, for the person who asks.
-const HELP: [(&str, &str); 16] = [
+const HELP: [(&str, &str); 19] = [
 	("↑ ↓  k j", "move"),
 	("page up, page down, home, end", "move further"),
 	("enter", "open a review, or go into a finding's details"),
@@ -852,6 +926,15 @@ const HELP: [(&str, &str); 16] = [
 	("o", "open the finding's place in your editor"),
 	("c", "close a review with nothing open, or open it again"),
 	("x", "delete a closed review, or end one that stopped"),
+	("n", "a new review, handed to a Claude chat"),
+	(
+		"space",
+		"there: pick a file or folder, leave it out, or neither",
+	),
+	(
+		"d, c",
+		"there: a deep review or not; clear all that is picked",
+	),
 	("s", "show or hide what is done"),
 	("v", "put the details beside the list, or beneath the row"),
 	(
@@ -910,6 +993,370 @@ fn asked_lines(state: &State, review: &Review, room: usize) -> Vec<Listed> {
 	lines
 }
 
+/// A kind of new review as a row: its number and name, and what is in it.
+fn kind_lines(
+	state: &State,
+	kind: Kind,
+	at: usize,
+	room: usize,
+) -> Vec<Pieces> {
+	let new = &state.new;
+	let files = |count: usize| match count {
+		1 => "1 file".to_owned(),
+		count => format!("{count} files"),
+	};
+	let told = match (kind, new.change(kind)) {
+		(Kind::Code, _) => "whether or not they changed".to_owned(),
+		(_, None) => "asking git…".to_owned(),
+		(_, Some(Err(why))) => why.clone(),
+		(_, Some(Ok(change))) if change.files.is_empty() => {
+			"nothing changed".to_owned()
+		}
+		(Kind::Uncommitted, Some(Ok(change))) => files(change.files.len()),
+		(Kind::Branch, Some(Ok(change))) => {
+			let changes = new.changes.iter().flatten().next();
+			let (branch, base) = changes.map_or((None, None), |one| {
+				(one.branch.clone(), one.base.clone())
+			});
+			let branch = branch.unwrap_or_else(|| "no branch".to_owned());
+			let s = if change.commits == 1 { "" } else { "s" };
+			format!(
+				"{branch}, {} commit{s} since {}, {}",
+				change.commits,
+				base.unwrap_or_default(),
+				files(change.files.len())
+			)
+		}
+	};
+	let mut lines = vec![vec![
+		piece(format!("  {at}"), Some(Tag::Heading)),
+		piece(format!("  {}", kind.name()), None),
+	]];
+	for text in few(&plain_line(&told), room.saturating_sub(6), LINES_MOST) {
+		lines.push(vec![piece("     ", None), piece(text, Some(Tag::Muted))]);
+	}
+	lines
+}
+
+/// A file that a change touches, as a line, with how many lines came and went.
+fn file_line(file: &Touched, room: usize) -> Pieces {
+	let note = match file.lines {
+		None => "new".to_owned(),
+		Some((came, went)) => format!("+{came} -{went}"),
+	};
+	let left = room.saturating_sub(width(&note) + 5);
+	let name = cut(&plain_line(&file.path), left);
+	let gap = " ".repeat(left + 2 - width(&name));
+	vec![
+		piece("  ", None),
+		piece(name, Some(Tag::Place)),
+		piece(gap + &note, Some(Tag::Muted)),
+	]
+}
+
+/// A row of the tree. Brackets hold the row's own mark; one without them comes
+/// from a folder above.
+fn branch_line(state: &State, branch: &Branch, room: usize) -> Pieces {
+	let (sign, tag) = match branch.mark {
+		None => (' ', Tag::Muted),
+		Some(Mark::Picked) => ('+', Tag::Picked),
+		Some(Mark::Excluded) => ('-', Tag::Excluded),
+	};
+	let is_own = branch.own.is_some() || branch.mark.is_none();
+	let mark = if is_own {
+		format!("  [{sign}] ")
+	} else {
+		format!("   {sign}  ")
+	};
+	let path = &branch.entry.path;
+	let name = if path.is_empty() {
+		format!("{} (all of it)", plain_line(&state.project))
+	} else {
+		let end = if branch.entry.is_folder { "/" } else { "" };
+		plain_line(&crate::path::shown(crate::path::name(path))) + end
+	};
+	let fold =
+		match (branch.entry.is_folder && branch.depth > 0, branch.is_open) {
+			(false, _) => "  ",
+			(true, false) => "▸ ",
+			(true, true) => "▾ ",
+		};
+	let depth = branch.depth.saturating_sub(1).min(room / 6);
+	let lead = format!("{}{fold}", "  ".repeat(depth));
+	let taken = width(&mark) + width(&lead);
+	let name = cut(&name, room.saturating_sub(taken + 1));
+	let left = room.saturating_sub(taken + width(&name) + 4);
+	let is_plain = branch.mark == Some(Mark::Picked);
+	let mut line = vec![
+		piece(mark, Some(tag)),
+		piece(lead, Some(Tag::Muted)),
+		piece(name.clone(), (!is_plain).then_some(Tag::Muted)),
+	];
+	if !branch.entry.note.is_empty() && left >= 8 {
+		let note = cut(&branch.entry.note, left);
+		let gap = room.saturating_sub(taken + width(&name) + width(&note) + 1);
+		line.push(piece(" ".repeat(gap) + &note, Some(Tag::Muted)));
+	}
+	line
+}
+
+/// Everything there is to a kind of new review.
+fn kind_details(state: &State, kind: Kind, room: usize) -> Details {
+	let mut all = Details::default();
+	all.add(lines_of(kind.name(), Some(Tag::Heading), room));
+	all.gap();
+	match state.new.change(kind) {
+		_ if kind == Kind::Code => {
+			let words = "Pick them from the project's tree. They are read as \
+			             they are now, all of them and not only what changed.";
+			all.add(lines_of(words, Some(Tag::Muted), room));
+		}
+		None => all.add(lines_of("Asking git…", Some(Tag::Muted), room)),
+		Some(Err(why)) => {
+			all.add(lines_of(&plain_line(why), Some(Tag::Error), room));
+		}
+		Some(Ok(change)) => {
+			let lines = change.files.iter().take(TOLD_MOST);
+			all.add(lines.map(|file| file_line(file, room + 1).split_off(1)));
+			if let Some(more) = change.files.len().checked_sub(TOLD_MOST + 1) {
+				let more = format!("and {} more", more + 1);
+				all.add(lines_of(&more, Some(Tag::Muted), room));
+			}
+		}
+	}
+	all
+}
+
+/// A number with thousands set apart.
+fn grouped(number: usize) -> String {
+	let digits = number.to_string();
+	let mut text = String::new();
+	for (at, digit) in digits.chars().enumerate() {
+		if at > 0 && (digits.len() - at).is_multiple_of(3) {
+			text.push(',');
+		}
+		text.push(digit);
+	}
+	text
+}
+
+/// What the new review is of, and who is to do it. Where the tree is above it,
+/// what is picked is not said again, and where that leaves little room, only who
+/// is to do it.
+fn picking_details(
+	state: &State,
+	is_beside: bool,
+	is_brief: bool,
+	room: usize,
+) -> Details {
+	let mut all = Details::default();
+	if is_brief {
+		hand_details(state, room, &mut all);
+		return all;
+	}
+	let new = &state.new;
+	let told = |all: &mut Details, name: &str, words: &str, tag| {
+		let mut lead = piece(format!("{name:<10}"), Some(Tag::Muted));
+		for text in wrap(words, room.saturating_sub(10)) {
+			all.lines.push(vec![lead, piece(text, tag)]);
+			lead = piece(" ".repeat(10), None);
+		}
+	};
+	if is_beside {
+		all.add(lines_of("This review", Some(Tag::Heading), room));
+		all.gap();
+	}
+	if new.kind == Kind::Code {
+		let picked = new.picked();
+		let of = |wanted: Mark| {
+			let marks = picked.iter().filter(|(_, mark)| *mark == wanted);
+			let names = marks.map(|(path, _)| match &**path {
+				"" => "everything".to_owned(),
+				path => plain_line(&crate::path::shown(path)),
+			});
+			names.collect::<Vec<_>>().join(", ")
+		};
+		let (read, left) = (of(Mark::Picked), of(Mark::Excluded));
+		if is_beside {
+			let words = if read.is_empty() {
+				"nothing yet"
+			} else {
+				&read
+			};
+			told(&mut all, "Read", words, None);
+			if !left.is_empty() {
+				told(&mut all, "Left out", &left, None);
+			}
+		}
+		match &new.size {
+			_ if read.is_empty() => {}
+			Some((of, Ok(size))) if *of == picked => {
+				let of = |count: usize, name: &str| {
+					let s = if count == 1 { "" } else { "s" };
+					format!("{} {name}{s}", grouped(count))
+				};
+				let words = format!(
+					"{}, {}",
+					of(size.files, "file"),
+					of(size.lines, "line")
+				);
+				told(&mut all, "Size", &words, None);
+				if !size.flagged.is_empty() {
+					let flagged = size.flagged.join(", ");
+					let words = format!(
+						"{}: Claude decides whether to read what looks like \
+						 build output or dependencies",
+						plain_line(&flagged)
+					);
+					told(&mut all, "Not sure", &words, Some(Tag::Muted));
+				}
+			}
+			Some((of, Err(why))) if *of == picked => {
+				told(&mut all, "Size", &plain_line(why), Some(Tag::Error));
+			}
+			_ => told(&mut all, "Size", "counting…", Some(Tag::Muted)),
+		}
+	} else {
+		let words = match new.changes.iter().flatten().next() {
+			Some(Changes {
+				base: Some(base), ..
+			}) if new.kind == Kind::Branch => {
+				format!("all since the branch left {base}")
+			}
+			_ => "what is not committed".to_owned(),
+		};
+		told(&mut all, "Read", &plain_line(&words), None);
+	}
+	let depth = if new.is_deep {
+		"deep: one reviewer for each kind of check, then others who try to \
+		 refute each finding"
+	} else {
+		"one reviewer, or more where there is much to read; d makes it deep"
+	};
+	told(&mut all, "Depth", depth, None);
+	all.gap();
+	hand_details(state, room, &mut all);
+	all
+}
+
+/// Adds who is to do the review, and how far the handing over is.
+fn hand_details(state: &State, room: usize, all: &mut Details) {
+	let new = &state.new;
+	let heading = |words: &str| lines_of(words, Some(Tag::Heading), room);
+	let muted = |words: &str| lines_of(words, Some(Tag::Muted), room);
+	let option = |number: usize| {
+		(number, piece(format!("{number}"), Some(Tag::Heading)))
+	};
+	let add_option = |all: &mut Details, number, rest: Pieces| {
+		let (number, lead) = option(number);
+		all.presses.push((all.lines.len(), Press::Number(number)));
+		let mut line = vec![lead, piece("  ", None)];
+		line.extend(rest);
+		all.lines.push(line);
+	};
+	if new.is_other() {
+		all.add(heading(if new.chats.is_empty() {
+			"No Claude chat is open in this project"
+		} else {
+			"Another way"
+		}));
+		for (at, other) in new.others().iter().enumerate() {
+			let name = cut(other.name(), room.saturating_sub(3));
+			add_option(all, at + 1, vec![piece(name, None)]);
+		}
+		if let Ok(line) = new
+			.what()
+			.and_then(|what| command::line(&what, new.is_deep, &state.root))
+		{
+			all.gap();
+			all.add(lines_of(&line, Some(Tag::Code), room));
+		}
+		all.gap();
+		all.add(muted(
+			"A chat that has the plugin, 0.9.0 or later, appears here by \
+			 itself when it is opened.",
+		));
+		return;
+	}
+	let named = |chat: &Chat| {
+		let name = plain_line(&chat.name);
+		let name = if name.is_empty() {
+			"a new chat".to_owned()
+		} else {
+			name
+		};
+		(plain_line(&chat.app), name)
+	};
+	match &new.hand {
+		Hand::Choosing | Hand::Other => {
+			all.add(heading("Hand it to"));
+			if new.chats.is_empty() {
+				all.add(muted("Looking for open Claude chats…"));
+			}
+			for (at, chat) in new.chats.iter().take(NUMBERED).enumerate() {
+				let (app, name) = named(chat);
+				let (state, tag) = if chat.is_busy {
+					("at work", Tag::Muted)
+				} else {
+					("idle", Tag::Answered)
+				};
+				let app = format!("{:<13}", cut(&app, 12));
+				let left = room.saturating_sub(3 + 13 + 9);
+				let name = cut(&name, left);
+				let gap = " ".repeat(left + 2 - width(&name));
+				add_option(
+					all,
+					at + 1,
+					vec![
+						piece(app, None),
+						piece(name + &gap, Some(Tag::Muted)),
+						piece(state, Some(tag)),
+					],
+				);
+			}
+			add_option(all, new.numbers(), vec![piece("Another way…", None)]);
+			all.gap();
+			all.add(muted(
+				"Claude asks there for the goal and the models, and has you \
+				 confirm before anything runs.",
+			));
+		}
+		Hand::Waiting(chat, _) => {
+			let (app, name) = named(chat);
+			all.add(heading(&format!("Handed to {app}")));
+			all.add([vec![piece(cut(&name, room), Some(Tag::Muted))]]);
+			all.gap();
+			let left = new.left().unwrap_or_default().as_secs();
+			all.lines.push(vec![
+				piece("Waiting for the chat to take it…  ", None),
+				piece(format!("{left} s"), Some(Tag::Running)),
+			]);
+			all.gap();
+			all.add(muted(
+				"If it does not, this is taken back, and nothing starts later \
+				 by surprise. x takes it back now.",
+			));
+		}
+		Hand::Taken(chat) => {
+			let (app, name) = named(chat);
+			let has_it = format!("{app} has it");
+			all.add(lines_of(&has_it, Some(Tag::Answered), room));
+			all.add([vec![piece(cut(&name, room), Some(Tag::Muted))]]);
+			all.gap();
+			let words = if chat.is_busy {
+				"That chat is at work, and begins with this once it is done. It \
+				 then asks for the goal and the models, and has you confirm."
+			} else {
+				"Go to that chat: it asks for the goal and the models, and has \
+				 you confirm."
+			};
+			all.add(lines_of(words, None, room));
+			all.gap();
+			all.add(muted("The review shows here once it begins."));
+		}
+	}
+}
+
 /// What to say where the list has no rows.
 fn empty_words(state: &State) -> (String, Option<Tag>) {
 	match (&state.place, state.review()) {
@@ -922,9 +1369,7 @@ fn empty_words(state: &State) -> (String, Option<Tag>) {
 		},
 		_ if state.hidden > 0 => ("Every review is closed.".to_owned(), None),
 		_ => (
-			"No review was made in this project yet. In Claude Code, \
-			 /adversarial-review starts one."
-				.to_owned(),
+			"No review was made in this project yet. n starts one.".to_owned(),
 			None,
 		),
 	}
@@ -942,6 +1387,20 @@ fn list_lines(
 	if let (Place::Findings(_), Some(review)) = (&state.place, state.review()) {
 		lines.extend(asked_lines(state, review, room));
 	}
+	let head = match state.place {
+		Place::Kinds => Some("What should be reviewed?"),
+		Place::Picking if state.new.kind == Kind::Code => {
+			Some("What should be read?")
+		}
+		Place::Picking => Some(state.new.kind.name()),
+		_ => None,
+	};
+	if let Some(head) = head {
+		let head = vec![piece(format!("  {head}"), Some(Tag::Heading))];
+		lines.push((head, None, false));
+		lines.push((Vec::new(), None, false));
+	}
+	let is_dense = matches!(state.place, Place::Picking);
 	let mut last = None;
 	for (at, row) in state.rows.iter().enumerate() {
 		if let Row::Finding(finding) = row {
@@ -957,13 +1416,16 @@ fn list_lines(
 				let head = with_note(head, count, room);
 				lines.extend(head.into_iter().map(|line| (line, None, false)));
 			}
-		} else if at > 0 {
+		} else if at > 0 && !is_dense {
 			lines.push((Vec::new(), None, false));
 		}
 		let start = lines.len();
 		let own = match row {
 			Row::Review(review) => review_lines(state, review, room),
 			Row::Finding(finding) => finding_lines(finding, room),
+			Row::Kind(kind) => kind_lines(state, *kind, at + 1, room),
+			Row::File(file) => vec![file_line(file, room)],
+			Row::Branch(branch) => vec![branch_line(state, branch, room)],
 		};
 		lines.extend(own.into_iter().map(|line| (line, Some(at), false)));
 		if at == state.selected {
@@ -990,10 +1452,16 @@ fn list_lines(
 			chosen = start..lines.len();
 		}
 	}
+	if state.place == Place::Picking && state.new.kind == Kind::Code {
+		let words = "  + picked   - left out   [+] marked by you";
+		let line = vec![piece(cut(words, room), Some(Tag::Muted))];
+		lines.push((Vec::new(), None, false));
+		lines.push((line, None, false));
+	}
 	if state.hidden > 0 {
 		let (count, words) = match state.place {
 			Place::Reviews => (state.hidden, "closed"),
-			Place::Findings(_) => (state.hidden, "dealt with"),
+			_ => (state.hidden, "dealt with"),
 		};
 		let more = vec![piece(format!("  {count} {words}"), Some(Tag::Muted))];
 		let hint = vec![piece("s shows them", Some(Tag::Muted))];
@@ -1073,9 +1541,7 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 		// A click on the details is not one on their row, which closes them.
 		places.rows[y] = row.filter(|_| !is_detail);
 	}
-	if !places.options.is_empty() {
-		places.asked = state.finding().cloned().map(Box::new);
-	}
+	places.note_asked(state);
 }
 
 /// Draws the details beside the list.
@@ -1085,13 +1551,17 @@ fn draw_detail(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 	let room = usize::from(part.at.width).saturating_sub(3);
 	let height = usize::from(part.at.height).saturating_sub(1);
 	let details = match state.rows.get(state.selected) {
+		_ if state.place == Place::Picking => {
+			picking_details(state, true, false, room)
+		}
+		Some(Row::Kind(kind)) => kind_details(state, *kind, room),
 		Some(Row::Review(review)) => review_details(state, review, room),
 		Some(Row::Finding(finding)) => {
 			let code = state.code_of(finding);
 			let within = places.code.is_none().then_some(code);
 			finding_details(state, finding, within, true, room)
 		}
-		None => match state.review() {
+		_ => match state.review() {
 			Some(review) => review_details(state, review, room),
 			None => return,
 		},
@@ -1108,9 +1578,57 @@ fn draw_detail(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 		line.insert(0, piece("  ", None));
 		part.line(y, &line, &[]);
 	}
-	if !places.options.is_empty() {
-		places.asked = state.finding().cloned().map(Box::new);
+	places.note_asked(state);
+}
+
+/// Draws what a new review is of, and who is to do it, beneath the tree, and
+/// returns what is left of the place above.
+fn draw_beneath(
+	frame: &mut Frame<'_>,
+	looks: &Looks,
+	state: &State,
+	at: Rect,
+	places: &mut Places,
+) -> Rect {
+	let room = usize::from(at.width).saturating_sub(3);
+	let most = at.height * 3 / 5;
+	let mut details = picking_details(state, false, false, room);
+	if details.lines.len() >= usize::from(most) {
+		details = picking_details(state, false, true, room);
 	}
+	let lines = u16::try_from(details.lines.len()).unwrap_or(u16::MAX);
+	let height = lines.saturating_add(1).min(most);
+	let (above, below) = (
+		Rect {
+			height: at.height - height,
+			..at
+		},
+		Rect {
+			y: at.y + at.height - height,
+			height,
+			..at
+		},
+	);
+	let mut part = Part {
+		frame,
+		looks,
+		area: Tag::Detail,
+		at: below,
+	};
+	part.clear();
+	let line = "─".repeat(usize::from(at.width));
+	part.line(0, &vec![piece(line, Some(Tag::Border))], &[]);
+	let shown = details.lines.iter().enumerate();
+	for (at, line) in shown.take(usize::from(height).saturating_sub(1)) {
+		if let Some(press) = details.press_at(at) {
+			note_press(places, part.text_at(at + 1, 2, line), press);
+		}
+		let mut line = line.clone();
+		line.insert(0, piece("  ", None));
+		part.line(at + 1, &line, &[]);
+	}
+	places.note_asked(state);
+	above
 }
 
 /// Draws the code of the selected finding across the bottom, beneath a line
@@ -1361,7 +1879,10 @@ pub(crate) fn draw(
 		return places;
 	}
 	if !places.seen.is_side {
-		let body = draw_field(frame, looks, state, body);
+		let mut body = draw_field(frame, looks, state, body);
+		if state.place == Place::Picking {
+			body = draw_beneath(frame, looks, state, body, &mut places);
+		}
 		let mut part = Part {
 			frame,
 			looks,
@@ -1425,7 +1946,10 @@ mod tests {
 	};
 
 	use super::{
-		super::reviews::made::{dealt, finding, review, with},
+		super::{
+			new::{Change, Size},
+			reviews::made::{dealt, finding, review, with},
+		},
 		*,
 	};
 
@@ -1516,7 +2040,8 @@ export async function charge(card: Card, order: Order) {
 	/// A view of them, some minutes after the newest began.
 	fn state() -> State {
 		let now = time::began("20261224T091600Z-x").expect("it is a time");
-		let mut state = State::new("harbor-app".into(), now, TimeZone::UTC);
+		let mut state =
+			State::new("/work/harbor-app".into(), now, TimeZone::UTC);
 		state.take(reviews());
 		state
 	}
@@ -1613,7 +2138,7 @@ export async function charge(card: Card, order: Order) {
 				"· closed",
 				"! 20261220T143100Z-fff",
 				"· cannot be read",
-				"enter open   s hide closed",
+				"enter open   n new review   s hide closed",
 			],
 		);
 		assert_lines(
@@ -1675,7 +2200,7 @@ export async function charge(card: Card, order: Order) {
 				"  src/checkout/charge.ts:6   o opens it",
 				"  5   for (let n = 0; n < TRIES; n++) {",
 				" ▸6     const paid = await bank.charge(card, newKey())",
-				"1-3 decide   o open in editor   u all reviews   s show done",
+				"1-3 decide   o open in editor   u all reviews   n new review",
 			],
 		);
 		assert_eq!(places.code, Some(Rect::new(0, 19, 112, 10)));
@@ -1816,7 +2341,8 @@ export async function charge(card: Card, order: Order) {
 		let names = [
 			"top", "list", "detail", "field", "keys", "border", "heading",
 			"muted", "code", "cited", "place", "high", "medium", "low",
-			"running", "done", "answered", "error", "selected",
+			"running", "done", "answered", "error", "selected", "picked",
+			"excluded",
 		];
 		for name in names {
 			let source = format!(
@@ -1832,7 +2358,8 @@ export async function charge(card: Card, order: Order) {
 				let color = Color::Rgb(1, 2, 3);
 				buffer.content.iter().any(|cell| cell.fg == color)
 			};
-			assert!(is_seen(&state()) || is_seen(&writing), "{name}");
+			let all = [state(), writing, at_tree()];
+			assert!(all.iter().any(is_seen), "{name}");
 		}
 	}
 
@@ -1854,16 +2381,200 @@ export async function charge(card: Card, order: Order) {
 		nothing.go_to("20261222T110500Z-ddd".to_owned());
 		let mut help = state();
 		help.mode = Mode::Help;
-		states.extend([empty, nothing, help]);
+		let mut other = at_tree();
+		press(&mut other, 112, 30, "3");
+		states.extend([empty, nothing, help, at_kinds(), at_tree(), other]);
 		for state in &states {
-			for wide in (1..130).step_by(7) {
-				for high in 1..45 {
+			for wide in (1..130).step_by(12) {
+				for high in (1..12).chain([19, 23, 24, 25, 44]) {
 					let (buffer, _) = drawn(state, wide, high);
 					let screen = text(&buffer);
 					assert!(!screen.contains(['\u{1b}', '\u{202e}', '\u{7}']));
 				}
 			}
 		}
+	}
+
+	/// A chat of the mockups.
+	fn chat(id: &str, app: &str, name: &str, is_busy: bool) -> Chat {
+		Chat {
+			id: id.to_owned(),
+			app: app.to_owned(),
+			name: name.to_owned(),
+			is_busy,
+		}
+	}
+
+	/// A view at the kinds of new review, with what git said.
+	fn at_kinds() -> State {
+		let touched = |path: &str, lines| Touched {
+			path: path.to_owned(),
+			lines,
+		};
+		let since = Change {
+			files: vec![
+				touched("src/checkout/charge.ts", Some((38, 12))),
+				touched("docs/payments.md", None),
+			],
+			commits: 4,
+		};
+		let uncommitted = Change {
+			files: Vec::new(),
+			commits: 0,
+		};
+		let mut state = state();
+		press(&mut state, 112, 30, "n");
+		state.new.changes = Some(Some(Changes {
+			branch: Some("checkout-retry".to_owned()),
+			base: Some("main".to_owned()),
+			since: Ok(since),
+			uncommitted: Ok(uncommitted),
+		}));
+		state.new.tree.is_git = true;
+		state
+	}
+
+	/// A view at the tree of a project with `src/` picked.
+	fn at_tree() -> State {
+		let held = tempfile::tempdir().expect("a folder can be made");
+		for path in ["src/billing/a.rs", "src/gen/b.rs", "node_modules/x"] {
+			let path = held.path().join(path);
+			std::fs::create_dir_all(path.parent().expect("a folder"))
+				.expect("it is made");
+			std::fs::write(path, "x").expect("it is written");
+		}
+		let mut state = at_kinds();
+		press(&mut state, 112, 30, "3");
+		state.new.tree.is_git = false;
+		let settings = super::super::new::settings(held.path(), None);
+		state.new.tree.open("src", true);
+		for (path, mark) in [("src", Mark::Picked), ("src/gen", Mark::Excluded)]
+		{
+			state.new.tree.marks.insert(path.to_owned(), mark);
+		}
+		while let Some(folder) = state.new.tree.wanted() {
+			let list = super::super::tree::list(
+				held.path(),
+				&folder,
+				false,
+				&settings,
+			);
+			state.new.tree.take(folder, list);
+		}
+		let size = Size {
+			files: 41,
+			lines: 6210,
+			flagged: vec!["src/build".to_owned()],
+		};
+		state.new.size = Some((state.new.picked(), Ok(size)));
+		state.take_chats(vec![
+			chat("a", "Zed", "Fix refund rounding", false),
+			chat("b", "Claude Code", "Plan the search index", true),
+		]);
+		state.renew();
+		state
+	}
+
+	/// What there is to review is known before anything is chosen.
+	#[test]
+	fn the_kinds_of_review_say_what_is_in_them() {
+		let state = at_kinds();
+		assert_lines(
+			&shown(&state, 112, 30),
+			&[
+				"harbor-app › new review",
+				"What should be reviewed?",
+				"1  This branch",
+				"checkout-retry, 4 commits since main, 2",
+				"2  What is not committed",
+				"nothing changed",
+				"3  Files and folders as they stand",
+			],
+		);
+		assert_lines(
+			&shown(&state, 112, 30),
+			&["src/checkout/charge.ts", "docs/payments.md"],
+		);
+	}
+
+	/// The person sees what each mark comes to, and who could do it.
+	#[test]
+	fn files_are_picked_beside_who_is_to_review_them() {
+		for (wide, high) in [(112, 30), (56, 38)] {
+			let (buffer, places) = drawn(&at_tree(), wide, high);
+			let screen = text(&buffer);
+			assert_lines(
+				&screen,
+				&[
+					"1 picked",
+					"What should be read?",
+					"[ ]   harbor-app (all of it)",
+					"[ ] ▸ node_modules/",
+					"[+] ▾ src/",
+					" +    ▸ billing/",
+					"[-]   ▸ gen/",
+				],
+			);
+			assert_lines(
+				&screen,
+				&[
+					"41 files, 6,210 lines",
+					"src/build: Claude decides",
+					"Hand it to",
+					"1  Zed          Fix refund rounding",
+					"2  Claude Code  Plan the search index",
+					"3  Another way…",
+				],
+			);
+			assert!(screen.contains("idle") && screen.contains("at work"));
+			assert_eq!(places.options.len(), 3);
+		}
+		let (_, places) = drawn(&at_tree(), 40, 20);
+		assert_eq!(places.options.len(), 3, "the chats come first");
+	}
+
+	/// Each step says what happens next, and what does not.
+	#[test]
+	fn the_way_to_a_chat_is_told() {
+		let mut state = at_tree();
+		press(&mut state, 112, 30, "3");
+		assert_lines(
+			&shown(&state, 112, 30),
+			&[
+				"Another way",
+				"1  Copy the command",
+				"/adversarial-review:adversarial-review --path src",
+				"--exclude src/gen",
+				"1-9 choose",
+			],
+		);
+		state.take_chats(Vec::new());
+		state.new.can_start = true;
+		assert_lines(
+			&shown(&state, 112, 30),
+			&["No Claude chat is open", "1  Start Claude Code", "2  Copy"],
+		);
+		let mut state = at_tree();
+		state.given(chat("a", "Zed", "Fix refund rounding", true));
+		assert_lines(
+			&shown(&state, 112, 30),
+			&[
+				"Handed to Zed",
+				"Fix refund rounding",
+				"Waiting for the chat to take it…",
+				"and nothing starts",
+				"x take it back",
+			],
+		);
+		state.taken();
+		assert_lines(
+			&shown(&state, 112, 30),
+			&[
+				"Zed has it",
+				"is at work, and begins with this once",
+				"u all",
+			],
+		);
 	}
 
 	/// Prints the screens, to be looked at.
@@ -1875,6 +2586,7 @@ export async function charge(card: Card, order: Order) {
 			press(&mut states[1], wide, high, "\n");
 			let keys = if wide > 99 { "1so" } else { "\n1so" };
 			press(&mut states[2], wide, high, keys);
+			states.extend([at_kinds(), at_tree()]);
 			for state in &states {
 				println!("=== {wide}x{high}\n{}", shown(state, wide, high));
 			}

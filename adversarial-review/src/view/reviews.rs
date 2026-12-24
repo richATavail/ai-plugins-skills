@@ -19,8 +19,14 @@ use crate::{
 /// without a word.
 pub(crate) const QUIET: Duration = Duration::from_secs(10 * 60);
 
-/// The files that make up what is shown of a review.
-const FILES: [&str; 3] = ["run.json", "findings.jsonl", "checks.jsonl"];
+/// The files of a review that are watched.
+const FILES: [&str; 4] = [
+	"run.json",
+	"findings.jsonl",
+	"checks.jsonl",
+	// Not shown, but it tells that somebody is at work.
+	"coverage.jsonl",
+];
 
 /// Where a review stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,9 +144,9 @@ type Stamp = Option<(u64, Option<SystemTime>)>;
 
 /// What a review's files are like now; `None` for a folder that is none, or
 /// not yet: one is made before its files are.
-fn stamps(folder: &Path) -> Option<[Stamp; 3]> {
+fn stamps(folder: &Path) -> Option<[Stamp; 4]> {
 	let stamps = FILES.map(|name| {
-		let found = fs::metadata(folder.join(name)).ok()?;
+		let found = fs::symlink_metadata(folder.join(name)).ok()?;
 		Some((found.len(), found.modified().ok()))
 	});
 	(stamps[0].is_some() || stamps[1].is_some()).then_some(stamps)
@@ -150,7 +156,7 @@ fn stamps(folder: &Path) -> Option<[Stamp; 3]> {
 #[derive(Debug, Default)]
 pub(crate) struct Reader {
 	/// Each by its name, with what its files were like just before it was read.
-	known: HashMap<String, ([Stamp; 3], Rc<Review>)>,
+	known: HashMap<String, ([Stamp; 4], Rc<Review>)>,
 	/// Whether they were ever read.
 	is_read: bool,
 }
@@ -165,6 +171,10 @@ impl Reader {
 		for entry in entries {
 			let (id, folder) = (entry.file_name(), entry.path());
 			let id = id.to_string_lossy().into_owned();
+			// A link could have a review of another project's be changed here.
+			if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+				continue;
+			}
 			let Some(now) = stamps(&folder) else {
 				continue;
 			};
@@ -324,6 +334,44 @@ mod tests {
 
 		fs::remove_dir_all(out.join("20260102T000000Z-bbb")).expect("it goes");
 		assert_eq!(reader.look(&out).expect("one has gone").len(), 1);
+	}
+
+	/// A project may come from anybody, with whatever where its reviews are.
+	#[cfg(unix)]
+	#[test]
+	fn links_and_pipes_are_not_followed() {
+		use std::os::unix::fs::symlink;
+		let folder = tempfile::tempdir().expect("a folder can be made");
+		let out = folder.path().join("out");
+		put(&out, "20260101T000000Z-aaa", "");
+		put(folder.path(), "elsewhere", "");
+		symlink(folder.path().join("elsewhere"), out.join("link"))
+			.expect("it is made");
+		let findings = out.join("20260101T000000Z-aaa/findings.jsonl");
+		fs::remove_file(&findings).expect("it goes");
+		let pipe = folder.path().join("pipe");
+		let ran = std::process::Command::new("mkfifo").arg(&pipe).status();
+		assert!(ran.expect("it runs").success());
+		for to in [&*pipe, Path::new("/dev/zero")] {
+			let _ = fs::remove_file(&findings);
+			symlink(to, &findings).expect("it is made");
+			let all = Reader::default().look(&out).expect("there is one");
+			assert_eq!(all.len(), 1);
+			let why = all[0].written.as_ref().expect_err("it is none");
+			assert_eq!(why, "findings.jsonl is not a plain file");
+		}
+	}
+
+	/// Reviewers of code may read for long and only say what they read.
+	#[test]
+	fn word_of_what_was_read_is_a_change() {
+		let folder = tempfile::tempdir().expect("a folder can be made");
+		put(folder.path(), "20260101T000000Z-aaa", "");
+		let mut reader = Reader::default();
+		reader.look(folder.path()).expect("there is one");
+		let run = folder.path().join("20260101T000000Z-aaa");
+		fs::write(run.join("coverage.jsonl"), "{}\n").expect("written");
+		assert!(reader.look(folder.path()).is_some());
 	}
 
 	/// Only one that nobody can be at work on is offered to be ended.

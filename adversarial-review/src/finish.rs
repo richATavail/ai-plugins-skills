@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::{
 	json::line,
+	note::mend,
 	path::told,
 	report::{order, page, rank},
 	run::{Run, SEVERITIES, facts},
@@ -79,6 +80,9 @@ pub(crate) fn finish_held(
 		coverage: None,
 		high: Vec::new(),
 	};
+	// Nobody writes to it any more, so what somebody was cut off writing would
+	// stand in the way of every decision. One that is not there is told below.
+	let _ = mend(run, "findings.jsonl");
 	let complete = if is_failed || all_failed {
 		None
 	} else {

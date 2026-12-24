@@ -88,9 +88,8 @@ pub(crate) fn age_in_days(run_id: &str, now: SystemTime) -> u64 {
 /// When a run began, as its ID says.
 pub(crate) fn began(run_id: &str) -> Option<SystemTime> {
 	let given = run_id.split('-').next()?;
-	let at: Timestamp = given
-		.get(..16)
-		.filter(|whole| *whole == given)
+	let at: Timestamp = Some(given)
+		.filter(|whole| whole.len() == 16 && whole.is_ascii())
 		.and_then(|whole| {
 			let [day, time] = [&whole[..8], &whole[8..]];
 			let written = format!(
@@ -180,7 +179,13 @@ mod tests {
 			let began = began(id).expect("it says when");
 			assert_eq!(label(began, now, &zone), expected);
 		}
-		for id in ["", "notes", "20261301T000000Z-a", "2026122éT034800Z"] {
+		for id in [
+			"",
+			"notes",
+			"20261301T000000Z-a",
+			"2026122éT034800Z",
+			"2026122éT03480Z",
+		] {
 			assert_eq!(began(id), None, "{id}");
 		}
 	}

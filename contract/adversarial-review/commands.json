@@ -1,0 +1,24 @@
+[
+	{"what": {"scope": "code", "marks": {"src": "picked", "src/gen": "excluded"}}, "deep": true, "root": "/work/app", "cwd": "/work/app", "arguments": "--path src --exclude src/gen deep"},
+	{"what": {"scope": "code", "marks": {"": "picked"}}, "deep": false, "root": "/work/app", "cwd": "/work/app", "arguments": "--path ."},
+	{"what": {"scope": "code", "marks": {"src": "picked", "tools": "picked", "src/gen": "excluded", "src/a.lock": "excluded"}}, "deep": false, "root": "/work/app", "cwd": "/work/app", "arguments": "--path src --path tools --exclude src/a.lock --exclude src/gen"},
+	{"what": {"scope": "code", "marks": {"src/a b.rs": "picked"}}, "deep": false, "root": "/work/app", "cwd": "/work/app", "arguments": "--path 'src/a b.rs'"},
+	{"what": {"scope": "code", "marks": {"it's": "picked"}}, "deep": false, "root": "/work/app", "cwd": "/work/app", "arguments": "--path 'it'\\''s'"},
+	{"what": {"scope": "code", "marks": {"-x": "picked"}}, "deep": false, "root": "/work/app", "cwd": "/work/app", "arguments": "--path ./-x"},
+	{"what": {"scope": "code", "marks": {"@types": "picked"}}, "deep": false, "root": "/work/app", "cwd": "/work/app", "arguments": "--path '@types'"},
+	{"what": {"scope": "code", "marks": {"src/$(id)": "picked"}}, "deep": false, "root": "/work/app", "cwd": "/work/app", "arguments": "--path 'src/$(id)'"},
+	{"what": {"scope": "code", "marks": {"支払い.rs": "picked"}}, "deep": false, "root": "/work/app", "cwd": "/work/app", "arguments": "--path '支払い.rs'"},
+	{"what": {"scope": "code", "marks": {"src": "picked"}}, "deep": false, "root": "/work/app", "cwd": "/work/app/tools/deep", "arguments": "--path ../../src"},
+	{"what": {"scope": "code", "marks": {"src": "picked"}}, "deep": false, "root": "/work/app", "cwd": "/work/app/src", "arguments": "--path ."},
+	{"what": {"scope": "code", "marks": {"a`id`": "picked"}}, "deep": false, "root": "/work/app", "cwd": "/work/app", "arguments": null},
+	{"what": {"scope": "code", "marks": {"a\nb": "picked"}}, "deep": false, "root": "/work/app", "cwd": "/work/app", "arguments": null},
+	{"what": {"scope": "code", "marks": {"a b": "picked"}}, "deep": false, "root": "/work/app", "cwd": "/work/app", "arguments": null},
+	{"what": {"scope": "code", "marks": {}}, "deep": false, "root": "/work/app", "cwd": "/work/app", "arguments": null},
+	{"what": {"scope": "code", "marks": {"src": "excluded"}}, "deep": false, "root": "/work/app", "cwd": "/work/app", "arguments": null},
+	{"what": {"scope": "branch", "base": "main"}, "deep": false, "root": "/work/app", "cwd": "/work/app", "arguments": "--branch main"},
+	{"what": {"scope": "branch", "base": "origin/release-1.2"}, "deep": true, "root": "/work/app", "cwd": "/work/app", "arguments": "--branch origin/release-1.2 deep"},
+	{"what": {"scope": "branch", "base": "feat#1"}, "deep": false, "root": "/work/app", "cwd": "/work/app", "arguments": "--branch 'feat#1'"},
+	{"what": {"scope": "branch", "base": "a`b"}, "deep": false, "root": "/work/app", "cwd": "/work/app", "arguments": null},
+	{"what": {"scope": "uncommitted"}, "deep": false, "root": "/work/app", "cwd": "/work/app", "arguments": "--uncommitted"},
+	{"what": {"scope": "uncommitted"}, "deep": true, "root": "/work/app", "cwd": "/work/app", "arguments": "--uncommitted deep"}
+]

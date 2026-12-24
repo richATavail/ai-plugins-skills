@@ -3,6 +3,7 @@
 //! done with it.
 
 use std::{
+	path::PathBuf,
 	rc::Rc,
 	time::{Duration, Instant, SystemTime},
 };
@@ -15,11 +16,15 @@ use ratatui::crossterm::event::{
 use super::{
 	code::Code,
 	field::Field,
+	new::{self, Hand, Kind, New, Other},
 	reviews::{Review, Standing},
+	tree::Branch,
 };
 use crate::{
+	handoff::{Chat, What},
 	report::order,
 	run::{Finding, SEVERITIES},
+	start::Touched,
 	text::trim,
 };
 
@@ -30,6 +35,10 @@ pub(crate) enum Place {
 	Reviews,
 	/// In one of them, by its ID, at its findings.
 	Findings(String),
+	/// At what a new review can be of.
+	Kinds,
+	/// At what is in it, and who is to do it.
+	Picking,
 }
 
 /// One row of the list.
@@ -39,6 +48,12 @@ pub(crate) enum Row {
 	Review(Rc<Review>),
 	/// A finding.
 	Finding(Box<Finding>),
+	/// A kind of new review.
+	Kind(Kind),
+	/// A file that a change touches.
+	File(Touched),
+	/// A file or folder of the project.
+	Branch(Box<Branch>),
 }
 
 /// What tells one row from every other, whatever changes in it.
@@ -48,6 +63,10 @@ pub(crate) enum Key {
 	Review(String),
 	/// A finding's.
 	Finding(String),
+	/// A kind of new review.
+	Kind(Kind),
+	/// The path of a file or folder.
+	Path(String),
 }
 
 impl Row {
@@ -56,6 +75,9 @@ impl Row {
 		match self {
 			Self::Review(review) => Key::Review(review.id.clone()),
 			Self::Finding(finding) => Key::Finding(finding.id.clone()),
+			Self::Kind(kind) => Key::Kind(*kind),
+			Self::File(file) => Key::Path(file.path.clone()),
+			Self::Branch(branch) => Key::Path(branch.entry.path.clone()),
 		}
 	}
 
@@ -66,6 +88,11 @@ impl Row {
 			(Self::Review(one), Self::Review(other)) => {
 				one.id == other.id && one.standing() == other.standing()
 			}
+			// What is done with these is done here alone.
+			(
+				Self::Kind(_) | Self::File(_) | Self::Branch(_),
+				Self::Kind(_) | Self::File(_) | Self::Branch(_),
+			) => true,
 			_ => self == other,
 		}
 	}
@@ -206,6 +233,12 @@ pub(crate) enum Act {
 	End(String),
 	/// To open a finding's place in an editor.
 	Open(Box<Finding>),
+	/// To hand a new review to a chat.
+	Give(Chat, What, bool),
+	/// To take it back.
+	TakeBack,
+	/// To start Claude Code with it, or to copy its command.
+	Command(Other, What, bool),
 	/// To end the view.
 	Quit,
 }
@@ -248,10 +281,14 @@ pub(crate) struct Seen {
 /// The view, but for how it looks.
 #[derive(Debug)]
 pub(crate) struct State {
-	/// The project's name.
+	/// The project's folder.
+	pub(crate) root: PathBuf,
+	/// Its name: the folder's.
 	pub(crate) project: String,
 	/// Where the person is.
 	pub(crate) place: Place,
+	/// What is picked for a new review.
+	pub(crate) new: New,
 	/// The project's reviews, the newest first.
 	pub(crate) reviews: Vec<Rc<Review>>,
 	/// The rows of the list.
@@ -301,14 +338,13 @@ pub(crate) struct State {
 
 impl State {
 	/// A view of a project's reviews, which are yet to be read.
-	pub(crate) fn new(
-		project: String,
-		now: SystemTime,
-		zone: TimeZone,
-	) -> Self {
+	pub(crate) fn new(root: PathBuf, now: SystemTime, zone: TimeZone) -> Self {
+		let name = root.file_name().unwrap_or(root.as_os_str());
 		Self {
-			project,
+			project: name.to_string_lossy().into_owned(),
+			root,
 			place: Place::Reviews,
+			new: New::default(),
 			reviews: Vec::new(),
 			rows: Vec::new(),
 			hidden: 0,
@@ -345,6 +381,13 @@ impl State {
 		}
 	}
 
+	/// Where the review stands that the person is in.
+	fn standing(&self) -> Option<Standing> {
+		let is_within = matches!(self.place, Place::Findings(_));
+		let review = self.review().filter(|_| is_within);
+		review.map(|review| review.standing())
+	}
+
 	/// The selected finding.
 	pub(crate) fn finding(&self) -> Option<&Finding> {
 		match self.rows.get(self.selected) {
@@ -356,7 +399,7 @@ impl State {
 	/// Takes the reviews as they are now. What is selected and what is typed
 	/// stay as they are.
 	pub(crate) fn take(&mut self, reviews: Vec<Rc<Review>>) {
-		let place = self.place.clone();
+		let (place, stood) = (self.place.clone(), self.standing());
 		self.reviews = reviews;
 		if let Place::Findings(id) = &self.place
 			&& !self.reviews.iter().any(|one| one.id == *id)
@@ -364,6 +407,12 @@ impl State {
 			self.place = Place::Reviews;
 		}
 		let old = self.rows.get(self.selected).cloned();
+		self.follow();
+		if matches!(self.place, Place::Kinds | Place::Picking) {
+			// What comes and goes there does so with the person's own keys.
+			self.is_read = true;
+			return;
+		}
 		self.gather();
 		if let Some(old) = &old {
 			self.select(&old.key());
@@ -375,15 +424,262 @@ impl State {
 			(Some(old), Some(new)) => old.is_like(new),
 			(old, new) => old.is_none() && new.is_none(),
 		};
+		// What `c` does goes by where the review stands, whatever is selected.
+		let is_like = is_like && stood == self.standing();
 		if self.is_read && (self.place != place || !is_like) {
 			self.surprised = Some(Instant::now());
 		}
 		self.is_read = true;
 	}
 
+	/// Goes to the review that was handed over, once it begins, if the person
+	/// still waits for it. What was picked for it has done its work.
+	fn follow(&mut self) {
+		let (Some(before), Some(newest)) =
+			(&self.new.awaited, self.reviews.first())
+		else {
+			return;
+		};
+		// Their names begin with when they were made.
+		if newest.id <= *before || newest.standing() != Standing::Running {
+			return;
+		}
+		let id = newest.id.clone();
+		self.new = New {
+			changes: None,
+			..New::default()
+		};
+		if matches!(self.place, Place::Kinds | Place::Picking) {
+			self.go_to(id);
+			self.say("The review has begun.", false);
+		}
+	}
+
+	/// Shows a new review as it is now, after something in it was looked up.
+	pub(crate) fn renew(&mut self) {
+		if !matches!(self.place, Place::Kinds | Place::Picking) {
+			return;
+		}
+		let old = self.selected_key();
+		self.gather();
+		if let Some(old) = old {
+			self.select(&old);
+		}
+		if !self.new.kinds().contains(&self.new.kind) {
+			self.new.kind = Kind::Code;
+		}
+	}
+
+	/// Takes the chats that are open now. When others are there than before, a
+	/// number may mean another one.
+	pub(crate) fn take_chats(&mut self, chats: Vec<Chat>) -> bool {
+		let before = self.new.chats.clone();
+		if self.new.take_chats(chats) && !before.is_empty() {
+			self.surprised = Some(Instant::now());
+		}
+		self.new.chats != before
+	}
+
+	/// `n`: goes to what a new review can be of. What was picked before stays,
+	/// but what git said of it is asked again.
+	fn begin(&mut self) {
+		self.new.changes = None;
+		self.new.hand = Hand::Choosing;
+		self.new.tree.forget_files();
+		self.place = Place::Kinds;
+		self.gather();
+		self.selected = 0;
+		self.close();
+		self.select(&Key::Kind(self.new.kind));
+	}
+
+	/// Goes on to what is in a kind of review.
+	fn choose_kind(&mut self, kind: Kind) {
+		match self.new.change(kind) {
+			Some(Err(why)) => {
+				let words = format!("This cannot be reviewed: {why}.");
+				self.say(words, true);
+				return;
+			}
+			Some(Ok(change)) if change.files.is_empty() => {
+				self.say("Nothing changed there.", true);
+				return;
+			}
+			None if kind != Kind::Code => {
+				self.say("Git is still asked what changed.", true);
+				return;
+			}
+			_ => {}
+		}
+		self.new.kind = kind;
+		self.new.hand = Hand::Choosing;
+		self.place = Place::Picking;
+		self.gather();
+		self.selected = 0;
+		self.close();
+	}
+
+	/// Does what a number does where a review is handed over.
+	fn hand_over(&mut self, number: usize) -> Option<Act> {
+		if !(1..=self.new.numbers()).contains(&number) {
+			return None;
+		}
+		if !self.new.is_other() && number == self.new.numbers() {
+			self.new.hand = Hand::Other;
+			return None;
+		}
+		let what = match self.new.what() {
+			Ok(what) => what,
+			Err(why) => {
+				self.say(why, true);
+				return None;
+			}
+		};
+		let is_deep = self.new.is_deep;
+		if self.new.is_other() {
+			let other = *self.new.others().get(number - 1)?;
+			return Some(Act::Command(other, what, is_deep));
+		}
+		let chat = self.new.chats.get(number - 1)?.clone();
+		Some(Act::Give(chat, what, is_deep))
+	}
+
+	/// Notes that a review which begins from now on is the one that was asked
+	/// for.
+	fn expect(&mut self) {
+		let newest = self.reviews.first().map(|one| one.id.clone());
+		self.new.awaited = Some(newest.unwrap_or_default());
+	}
+
+	/// Takes word that the review was left for a chat.
+	pub(crate) fn given(&mut self, chat: Chat) {
+		self.expect();
+		self.new.hand = Hand::Waiting(chat, Instant::now());
+	}
+
+	/// Takes word that the chat has it.
+	pub(crate) fn taken(&mut self) {
+		if let Hand::Waiting(chat, _) = &self.new.hand {
+			self.new.hand = Hand::Taken(chat.clone());
+		}
+	}
+
+	/// Takes word that it was taken back, by the person or for having waited
+	/// too long.
+	pub(crate) fn taken_back(&mut self, is_lapsed: bool) {
+		self.new.hand = Hand::Choosing;
+		self.new.awaited = None;
+		if is_lapsed {
+			let words = "The chat did not take it, so it was taken back and \
+			             will not start. Is the chat still open?";
+			self.say(words, true);
+		} else {
+			self.say("Taken back. Nothing starts.", false);
+		}
+	}
+
+	/// Takes word that a command for it is about to be used.
+	pub(crate) fn commanded(&mut self) {
+		self.expect();
+	}
+
+	/// Moves the mark on the selected file or folder on.
+	fn mark(&mut self) {
+		let Some(Row::Branch(branch)) = self.rows.get(self.selected) else {
+			return;
+		};
+		if let Err(why) = self.new.tree.mark(&branch.entry) {
+			self.say(why, true);
+		}
+		self.regather();
+	}
+
+	/// Opens or closes the selected folder; `None` for whichever it is not.
+	fn unfold(&mut self, is_open: Option<bool>) {
+		let Some(Row::Branch(branch)) = self.rows.get(self.selected) else {
+			return;
+		};
+		if branch.entry.is_folder && branch.depth > 0 {
+			let is_open = is_open.unwrap_or(!branch.is_open);
+			self.new.tree.open(&branch.entry.path, is_open);
+			self.regather();
+		}
+	}
+
+	/// Whether the person may change what is picked: not while it waits for a
+	/// chat, or that has it.
+	fn is_picking(&self) -> bool {
+		self.place == Place::Picking
+			&& matches!(self.new.hand, Hand::Choosing | Hand::Other)
+	}
+
+	/// Does what a key does where a review is picked and handed over, if it
+	/// means something else there than elsewhere.
+	fn picking_key(&mut self, code: KeyCode) -> Option<Option<Act>> {
+		let is_picking = self.is_picking();
+		let act = match code {
+			KeyCode::Char('x' | 'u') | KeyCode::Esc | KeyCode::Backspace
+				if matches!(self.new.hand, Hand::Waiting(..)) =>
+			{
+				Some(Act::TakeBack)
+			}
+			KeyCode::Char('u') | KeyCode::Backspace | KeyCode::Esc
+				if self.new.hand == Hand::Other =>
+			{
+				self.new.hand = Hand::Choosing;
+				None
+			}
+			KeyCode::Char('n') if matches!(self.new.hand, Hand::Taken(_)) => {
+				self.new.hand = Hand::Choosing;
+				None
+			}
+			KeyCode::Char(' ') if is_picking => {
+				self.mark();
+				None
+			}
+			KeyCode::Right if is_picking => {
+				self.unfold(Some(true));
+				None
+			}
+			KeyCode::Left if is_picking => {
+				self.unfold(Some(false));
+				None
+			}
+			KeyCode::Char('d') if is_picking => {
+				self.new.is_deep = !self.new.is_deep;
+				None
+			}
+			KeyCode::Char('c') if is_picking => {
+				self.new.tree.marks.clear();
+				self.regather();
+				None
+			}
+			KeyCode::Char(digit @ '1'..='9') => {
+				self.hand_over(digit as usize - '0' as usize)
+			}
+			KeyCode::Char('s' | 'c' | 'x' | 'o' | 'n' | ' ' | 'd') => None,
+			_ => return None,
+		};
+		Some(act)
+	}
+
 	/// Makes the rows anew.
 	fn gather(&mut self) {
 		(self.rows, self.hidden) = (Vec::new(), 0);
+		if self.place == Place::Kinds {
+			let kinds = self.new.kinds().iter();
+			self.rows = kinds.map(|kind| Row::Kind(*kind)).collect();
+			return;
+		}
+		if self.place == Place::Picking {
+			self.rows = if self.new.kind == Kind::Code {
+				let rows = self.new.tree.rows().into_iter();
+				rows.map(|one| Row::Branch(Box::new(one))).collect()
+			} else {
+				new::files(&self.new).into_iter().map(Row::File).collect()
+			};
+			return;
+		}
 		let Place::Findings(id) = &self.place else {
 			let mut shown = self.reviews.clone();
 			if !self.shows_closed {
@@ -507,8 +803,25 @@ impl State {
 		self.close();
 	}
 
-	/// Goes up to the reviews, to the one that was left.
+	/// Goes up to the reviews, to the one that was left; from what is picked
+	/// for a new one, to what that can be of.
 	fn up(&mut self) {
+		if matches!(self.place, Place::Kinds | Place::Picking) {
+			let is_taken = matches!(self.new.hand, Hand::Taken(_));
+			let is_picking = self.place == Place::Picking && !is_taken;
+			self.place = if is_picking {
+				Place::Kinds
+			} else {
+				Place::Reviews
+			};
+			self.gather();
+			self.selected = 0;
+			self.close();
+			if is_picking {
+				self.select(&Key::Kind(self.new.kind));
+			}
+			return;
+		}
 		if let Place::Findings(id) = self.place.clone() {
 			self.place = Place::Reviews;
 			if self
@@ -557,7 +870,12 @@ impl State {
 				self.is_open = !self.is_open;
 				self.scroll = 0;
 			}
-			None => {}
+			Some(Row::Kind(kind)) => {
+				let kind = *kind;
+				self.choose_kind(kind);
+			}
+			Some(Row::Branch(_)) if self.is_picking() => self.unfold(None),
+			Some(Row::Branch(_) | Row::File(_)) | None => {}
 		}
 	}
 
@@ -618,6 +936,9 @@ impl State {
 	/// The numbers that do something to the selected finding: three for one
 	/// that is open, and one that opens it again.
 	pub(crate) fn numbers(&self) -> &'static [usize] {
+		if !matches!(self.place, Place::Findings(_)) {
+			return &[];
+		}
 		let standing = self.review().map(|one| one.standing());
 		match (standing, self.finding()) {
 			(Some(Standing::Running | Standing::Closed) | None, _)
@@ -629,6 +950,12 @@ impl State {
 
 	/// `1` to `4`: decides on the selected finding, or opens it again.
 	fn answer(&mut self, number: usize) -> Option<Act> {
+		if self.place == Place::Kinds {
+			let kind = *self.new.kinds().get(number - 1)?;
+			self.select(&Key::Kind(kind));
+			self.choose_kind(kind);
+			return None;
+		}
 		self.finding()?;
 		if !self.numbers().contains(&number) {
 			match self.review().map(|one| one.standing()) {
@@ -721,6 +1048,11 @@ impl State {
 
 	/// Does what a key pressed in the list does.
 	fn list_key(&mut self, code: KeyCode) -> Option<Act> {
+		if self.place == Place::Picking
+			&& let Some(act) = self.picking_key(code)
+		{
+			return act;
+		}
 		let page = isize::try_from(self.seen.page.max(2) - 1).unwrap_or(1);
 		match code {
 			KeyCode::Up | KeyCode::Char('k') => self.step(false),
@@ -738,10 +1070,12 @@ impl State {
 				match self.place {
 					Place::Reviews => self.shows_closed = !self.shows_closed,
 					Place::Findings(_) => self.shows_done = !self.shows_done,
+					Place::Kinds | Place::Picking => {}
 				}
 				self.regather();
 			}
 			KeyCode::Char('v') => self.switch_layout(),
+			KeyCode::Char('n') => self.begin(),
 			KeyCode::Char('o') => {
 				let finding = self.finding()?.clone();
 				return Some(Act::Open(Box::new(finding)));
@@ -843,7 +1177,7 @@ impl State {
 			Mode::List => {
 				let is_acting = matches!(
 					key.code,
-					KeyCode::Char('1'..='4' | 'c' | 'x' | 'o')
+					KeyCode::Char('1'..='9' | 'c' | 'x' | 'o' | ' ')
 				);
 				if is_acting && !self.is_meant(key.kind) {
 					return None;
@@ -880,7 +1214,11 @@ impl State {
 			return;
 		}
 		self.notice = None;
-		if row == self.selected {
+		if self.is_picking() {
+			// Here it does what is done most, as Space does.
+			self.selected = row;
+			self.mark();
+		} else if row == self.selected {
 			self.enter();
 		} else {
 			self.selected = row;
@@ -891,9 +1229,12 @@ impl State {
 	/// Takes a click on a tier's name in the trail, counted from the project's
 	/// reviews down. On the one the person is at it does nothing.
 	pub(crate) fn click_trail(&mut self, tier: usize) {
-		if self.mode == Mode::List && tier == 0 {
+		let is_waiting = matches!(self.new.hand, Hand::Waiting(..));
+		if self.mode == Mode::List && tier == 0 && !is_waiting {
 			self.notice = None;
-			self.up();
+			while self.place != Place::Reviews {
+				self.up();
+			}
 		}
 	}
 
@@ -903,6 +1244,9 @@ impl State {
 			return None;
 		}
 		self.notice = None;
+		if self.place == Place::Picking {
+			return self.hand_over(number);
+		}
 		self.choose(number)
 	}
 
@@ -988,7 +1332,7 @@ mod tests {
 	/// A view with two reviews, at the findings of the newest.
 	fn at_findings() -> State {
 		let mut state = State::new(
-			"harbor-app".to_owned(),
+			"/work/harbor-app".into(),
 			SystemTime::UNIX_EPOCH,
 			TimeZone::UTC,
 		);
@@ -1002,7 +1346,8 @@ mod tests {
 	/// The names of the rows.
 	fn rows(state: &State) -> Vec<String> {
 		let name = |row: &Row| match row.key() {
-			Key::Review(id) | Key::Finding(id) => id,
+			Key::Review(id) | Key::Finding(id) | Key::Path(id) => id,
+			Key::Kind(kind) => kind.name().to_owned(),
 		};
 		state.rows.iter().map(name).collect()
 	}
@@ -1205,6 +1550,9 @@ mod tests {
 		let act = press(&mut state, 'c');
 		assert_eq!(act, Some(Act::Close(NEW.to_owned())));
 		let closed = with(review(NEW, done), |facts| facts.is_closed = true);
+		// Closed by somebody else, just as the person presses for it.
+		state.take(vec![Rc::new(closed.clone())]);
+		assert_eq!(press(&mut state, 'c'), None);
 		give(&mut state, vec![closed]);
 		let act = press(&mut state, 'c');
 		assert_eq!(act, Some(Act::Reopen(NEW.to_owned())));
@@ -1264,5 +1612,164 @@ mod tests {
 		let selected = state.selected;
 		state.wheel(true, Over::List);
 		assert_eq!(state.selected, selected + 1);
+	}
+
+	/// A chat of the tests.
+	fn chat(id: &str) -> Chat {
+		Chat {
+			id: id.to_owned(),
+			app: "Zed".to_owned(),
+			name: String::new(),
+			is_busy: false,
+		}
+	}
+
+	/// A view at a new review of code, with two chats and a tree.
+	fn picking() -> State {
+		let held = tempfile::tempdir().expect("a folder can be made");
+		for path in ["src/a.rs", "src/b.rs", "tools/c.rs"] {
+			let path = held.path().join(path);
+			std::fs::create_dir_all(path.parent().expect("a folder"))
+				.expect("it is made");
+			std::fs::write(path, "x").expect("it is written");
+		}
+		let mut state = at_findings();
+		press(&mut state, 'n');
+		state.new.changes = Some(None);
+		state.renew();
+		assert_eq!(rows(&state), ["Files and folders as they stand"]);
+		press(&mut state, '\n');
+		let settings = new::settings(held.path(), None);
+		while let Some(folder) = state.new.tree.wanted() {
+			let list = super::super::tree::list(
+				held.path(),
+				&folder,
+				false,
+				&settings,
+			);
+			state.new.tree.take(folder, list);
+			state.renew();
+		}
+		assert!(state.take_chats(vec![chat("a"), chat("b")]));
+		draw(&mut state);
+		state
+	}
+
+	/// The person picks, and the chat they chose gets it, once.
+	#[test]
+	fn what_is_picked_goes_to_the_chat_with_the_number() {
+		let mut state = picking();
+		assert_eq!(rows(&state), ["", "src", "tools"]);
+		assert_eq!(press(&mut state, '1'), None);
+		assert!(matches!(&state.notice, Some((words, true))
+			if words.starts_with("Pick at least one")));
+		press(&mut state, 'j');
+		press(&mut state, ' ');
+		press(&mut state, '\n');
+		press(&mut state, 'd');
+		let marks = [("src".to_owned(), crate::handoff::Mark::Picked)].into();
+		let act = press(&mut state, '2');
+		let what = What::Code { marks };
+		assert_eq!(act, Some(Act::Give(chat("b"), what, true)));
+		state.given(chat("b"));
+		assert_eq!(press(&mut state, '2'), None);
+		press(&mut state, ' ');
+		assert_eq!(state.new.picked().len(), 1);
+		assert_eq!(press(&mut state, 'x'), Some(Act::TakeBack));
+		state.taken_back(false);
+		assert_eq!(state.new.hand, Hand::Choosing);
+		assert_eq!(state.new.picked().len(), 1);
+	}
+
+	/// A chat closes just as its number is pressed, and another one has it.
+	#[test]
+	fn a_number_is_not_taken_for_another_chat() {
+		let mut state = picking();
+		press(&mut state, ' ');
+		assert!(state.take_chats(vec![chat("b"), chat("c")]));
+		assert_eq!(press(&mut state, '1'), None);
+		assert!(matches!(state.notice, Some((_, true))));
+		state.surprised = None;
+		let act = press(&mut state, '1');
+		assert!(matches!(act, Some(Act::Give(given, ..)) if given.id == "b"));
+	}
+
+	/// With no chat, and with another way wished for, there is the command.
+	#[test]
+	fn there_is_a_way_without_a_chat() {
+		let mut state = picking();
+		press(&mut state, ' ');
+		assert_eq!(press(&mut state, '3'), None);
+		assert!(state.new.is_other());
+		let act = press(&mut state, '1');
+		assert!(matches!(act, Some(Act::Command(Other::Copy, ..))));
+		press(&mut state, 'u');
+		assert!(!state.new.is_other());
+		state.take_chats(Vec::new());
+		state.surprised = None;
+		state.new.can_start = true;
+		let act = press(&mut state, '1');
+		assert!(matches!(act, Some(Act::Command(Other::Start, ..))));
+	}
+
+	/// The person watches what they asked for begin, unless they went on to
+	/// something else.
+	#[test]
+	fn the_view_goes_to_the_review_that_was_handed_over() {
+		let later = "20261224T120000Z-ccc";
+		for is_left in [false, true] {
+			let mut state = picking();
+			press(&mut state, ' ');
+			state.given(chat("a"));
+			state.taken();
+			if is_left {
+				press(&mut state, 'u');
+				assert_eq!(state.place, Place::Reviews);
+			}
+			let begun = with(review(later, Vec::new()), |facts| {
+				facts.state = "running".to_owned();
+			});
+			give(&mut state, vec![begun, review(NEW, findings())]);
+			let place = if is_left {
+				Place::Reviews
+			} else {
+				Place::Findings(later.to_owned())
+			};
+			assert_eq!(state.place, place);
+			assert_eq!(state.new, New::default());
+		}
+	}
+
+	/// Going back keeps what was picked.
+	#[test]
+	fn a_new_review_is_left_a_step_at_a_time() {
+		let mut state = picking();
+		press(&mut state, ' ');
+		press(&mut state, 'u');
+		assert_eq!(state.place, Place::Kinds);
+		press(&mut state, 'u');
+		assert_eq!(state.place, Place::Reviews);
+		press(&mut state, 'n');
+		assert_eq!(state.new.picked().len(), 1);
+		let change = new::Change {
+			files: Vec::new(),
+			commits: 0,
+		};
+		state.new.changes = Some(Some(new::Changes {
+			branch: None,
+			base: None,
+			since: Err("there is no branch".to_owned()),
+			uncommitted: Ok(change),
+		}));
+		state.renew();
+		assert_eq!(rows(&state).len(), 3);
+		for (key, words) in [('1', "no branch"), ('2', "Nothing changed")] {
+			press(&mut state, key);
+			assert_eq!(state.place, Place::Kinds);
+			assert!(matches!(&state.notice, Some((said, true))
+				if said.contains(words)));
+		}
+		press(&mut state, '3');
+		assert_eq!(state.place, Place::Picking);
 	}
 }

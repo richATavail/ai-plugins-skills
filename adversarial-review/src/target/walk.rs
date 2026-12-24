@@ -32,8 +32,7 @@ fn entries(listed: &[u8]) -> impl Iterator<Item = &[u8]> {
 /// it is a repository of its own, of which this one says nothing.
 pub(super) fn of_git(root: &Path, pick: &str) -> Result<Found, String> {
 	let at = or_dot(pick);
-	let asked = ["check-ignore", "-q", "--no-index", "--", at];
-	if git::run(root, &asked).is_ok_and(|ran| ran.status.success()) {
+	if git::is_ignored(root, at) {
 		return Ok(Found::new());
 	}
 	let mut found = Found::new();

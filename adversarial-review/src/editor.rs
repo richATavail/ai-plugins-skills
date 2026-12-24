@@ -281,27 +281,42 @@ pub fn arguments(editor: &Path, file: &Path, line: u64) -> Vec<OsString> {
 /// # Errors
 /// That the finding names none, or it is not to be opened.
 pub fn inside(root: &Path, file: &str) -> Result<PathBuf, String> {
+	// A whole path may lead there through the same link as the root does.
+	let given = normal(&plain(Path::new(file)));
+	let rest = given.strip_prefix(normal(&plain(root)));
+	let rest = rest.ok().and_then(Path::to_str);
+	inside_stored(&as_stored(&real(root)), rest.unwrap_or(file))
+}
+
+/// As [`inside`], of a root that is known to be as the disk has it. To see to
+/// that lists every folder above it, which may take long, and is too much for
+/// what is done every second.
+///
+/// # Errors
+/// That the finding names none, or it is not to be opened.
+pub(crate) fn inside_stored(
+	root: &Path,
+	file: &str,
+) -> Result<PathBuf, String> {
 	if file.is_empty() {
 		return Err("this finding has no file".into());
 	}
 	let outside = || format!("{file} is outside of the project");
 	let given = normal(&plain(Path::new(file)));
-	// A whole path may lead there through the same link as the root does.
 	let given = given
 		.strip_prefix(normal(&plain(root)))
 		.map_or_else(|_| plain(Path::new(file)), Path::to_owned);
-	let root = as_stored(&real(root));
 	let path = normal(&root.join(given));
 	// By its words first: Windows would ask another computer for a name such
 	// as `\\server\x`, and tell it who the person is.
-	if file.contains('\0') || !path.starts_with(&root) {
+	if file.contains('\0') || !path.starts_with(root) {
 		return Err(outside());
 	}
 	if !path.is_file() {
 		return Err(format!("{file} is not there"));
 	}
 	let path = real(&path);
-	if !path.starts_with(&root) {
+	if !path.starts_with(root) {
 		return Err(outside());
 	}
 	Ok(path)

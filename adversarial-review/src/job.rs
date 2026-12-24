@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::{
 	editor::{self, Places},
 	finish::{address, finish},
+	handoff::{self, Chat},
 	json::Object,
 	note::{self, Note},
 	path::told,
@@ -283,6 +284,16 @@ struct ToOpen {
 	line: u64,
 }
 
+/// What the plugin gives of its chat, to answer views and take a review.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToMeet {
+	/// The session's folder.
+	cwd: PathBuf,
+	/// The chat.
+	chat: Chat,
+}
+
 /// The person's own folder.
 fn home() -> Option<PathBuf> {
 	env::home_dir().filter(|home| !home.as_os_str().is_empty())
@@ -546,6 +557,15 @@ pub fn plugin(name: &str, input: impl Read) -> Result<Value, String> {
 			let places = Places::here(home());
 			let editor = editor::open(&root, &file, line, &places)?;
 			Ok(json!({"editor": editor}))
+		}
+		"meet" => {
+			let ToMeet { cwd, chat } = read(input)?;
+			let home = home().ok_or("the home folder is not known")?;
+			let root = runs::project_of(&cwd)?;
+			let folder = handoff::folder_in(&home);
+			let asked =
+				handoff::meet(&folder, &root, &chat, SystemTime::now())?;
+			Ok(json!({"review": asked}))
 		}
 		_ => Err(format!("there is no job {name}")),
 	}

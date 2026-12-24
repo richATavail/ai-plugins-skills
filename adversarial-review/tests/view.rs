@@ -562,3 +562,148 @@ fn it_can_be_resized_with_a_field_open() {
 	shown.press("\r");
 	shown.see("F1 is fixed.");
 }
+
+/// Has a chat of the plugin's look once, as its timer does, and gives what it
+/// took.
+fn meet(shown: &Shown, root: &Path, id: &str) -> Value {
+	let mut child = Command::new(env!("CARGO_BIN_EXE_adversarial-review"))
+		.args(["plugin", "meet"])
+		.env("HOME", shown.home.path())
+		.stdin(Stdio::piped())
+		.stdout(Stdio::piped())
+		.spawn()
+		.expect("it starts");
+	let chat = json!({
+		"id": id, "app": "Zed", "name": "Fix rounding", "is_busy": false,
+	});
+	let given = json!({"cwd": root, "chat": chat}).to_string();
+	let mut stdin = child.stdin.take().expect("it reads");
+	stdin.write_all(given.as_bytes()).expect("it reads");
+	drop(stdin);
+	let ended = child.wait_with_output().expect("it ends");
+	assert!(ended.status.success());
+	let said: Value = serde_json::from_slice(&ended.stdout).expect("JSON");
+	said["review"].clone()
+}
+
+/// Has a chat answer until it is listed: a busy computer may take longer than
+/// an answer counts.
+fn answer(shown: &mut Shown, root: &Path, id: &str) {
+	let begun = Instant::now();
+	while !shown.screen.screen().contents().contains("1  Zed") {
+		assert!(begun.elapsed() < PATIENCE, "no chat is listed");
+		assert_eq!(meet(shown, root, id), Value::Null);
+		for _ in 0..10 {
+			shown.take();
+		}
+	}
+}
+
+/// The person's whole way: they pick a folder, hand it to a chat, and are at
+/// the review once it begins there.
+#[test]
+fn a_review_is_picked_and_handed_to_a_chat() {
+	let project = Project::new("complete");
+	let root = project.root();
+	fs::write(root.join("src/deep/b.rs"), "one\ntwo\n").expect("written");
+	let mut shown = Shown::new(&root);
+	shown.see("Nothing breaks");
+	shown.press("n");
+	shown.see("What should be reviewed?");
+	// It is no repository, so there is one kind only.
+	shown.until("only code", |screen| {
+		!screen.contents().contains("This branch")
+	});
+	shown.press("\r");
+	shown.see("▸ src/");
+	shown.see("Looking for open Claude chats");
+	shown.press("j\r");
+	shown.see("▸ deep/");
+	shown.press("j ");
+	shown.see("1 picked");
+	shown.see("1 file, 2 lines");
+	answer(&mut shown, &root, "one");
+	shown.press("d1");
+	shown.see("Handed to Zed");
+	let asked = meet(&shown, &root, "one");
+	let what = json!({"scope": "code", "marks": {"src/deep": "picked"}});
+	assert_eq!((&asked["what"], &asked["deep"]), (&what, &json!(true)));
+	shown.see("Zed has it");
+	let begun = Project::new("running");
+	let to = root.join(FOLDER).join("20260104T130000Z-def");
+	fs::rename(begun.run(), &to).expect("it can be moved");
+	shown.see("The review has begun.");
+	shown.see("F1  It breaks");
+	shown.press("q");
+	assert!(shown.end());
+	let folder = shown.home.path().join(".claude/adversarial-review/handoff");
+	let left = fs::read_dir(folder).expect("it is there").flatten();
+	let left: Vec<_> = left.map(|entry| entry.file_name()).collect();
+	assert!(left.iter().all(|name| name == "chat-one.json"), "{left:?}");
+}
+
+/// What the person took back, or left with, does not start later.
+#[test]
+fn a_review_taken_back_is_not_there_any_more() {
+	let project = Project::new("complete");
+	let root = project.root();
+	let mut shown = Shown::new(&root);
+	for how in ["x", "q"] {
+		if how == "x" {
+			shown.see("Nothing breaks");
+			shown.press("n");
+			shown.see("What should be reviewed?");
+			shown.press("3\r");
+			shown.see("▸ src/");
+			shown.press(" ");
+			shown.see("1 picked");
+		}
+		answer(&mut shown, &root, "one");
+		shown.press("1");
+		shown.see("Handed to Zed");
+		shown.press(how);
+		if how == "x" {
+			shown.see("Taken back. Nothing starts.");
+		} else {
+			assert!(shown.end());
+		}
+		assert_eq!(meet(&shown, &root, "one"), Value::Null, "{how}");
+	}
+}
+
+/// With no chat open Claude Code is started in the same terminal, with what was
+/// picked, and the view is there again after it.
+#[test]
+fn claude_code_is_started_and_the_view_comes_back() {
+	let project = Project::new("complete");
+	let root = project.root();
+	let mut shown = Shown::new(&root);
+	let bin = shown.home.path().join("bin");
+	fs::create_dir_all(&bin).expect("a folder can be made");
+	let script = "#!/bin/sh\necho \"$# $PWD $1\" >\"$HOME/said\"\n\
+	              echo Claude is here\nread line\n";
+	fs::write(bin.join("claude"), script).expect("it is written");
+	fs::set_permissions(bin.join("claude"), fs::Permissions::from_mode(0o755))
+		.expect("it may run");
+	shown.see("Nothing breaks");
+	shown.press("n");
+	shown.see("What should be reviewed?");
+	shown.press("3\r");
+	shown.see("▸ src/");
+	shown.press("j ");
+	shown.see("No Claude chat is open in this project");
+	shown.see("--path src");
+	shown.press("1");
+	shown.see("Claude is here");
+	assert!(shown.is_put_back());
+	shown.press("\r");
+	shown.see("What should be read?");
+	let said = fs::read_to_string(shown.home.path().join("said"));
+	let command = "/adversarial-review:adversarial-review --path src";
+	assert_eq!(
+		said.expect("it was started"),
+		format!("1 {} {command}\n", root.display())
+	);
+	shown.press("q");
+	assert!(shown.end() && shown.is_put_back());
+}

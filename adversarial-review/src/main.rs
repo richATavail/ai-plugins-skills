@@ -50,7 +50,7 @@ fn show() -> Result<(), String> {
 	let (home, settings) = settings()?;
 	let here = env::current_dir()
 		.map_err(|error| format!("this folder cannot be read: {error}"))?;
-	view::run(&here, settings, Some(home)).map_err(|error| error.to_string())
+	view::run(&here, settings, home).map_err(|error| error.to_string())
 }
 
 /// Does what the arguments ask, and gives what is to be printed yet.

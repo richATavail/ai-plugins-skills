@@ -261,6 +261,11 @@ fn covers(entry: &str, file: &str) -> bool {
 	}
 }
 
+/// Whether a person's settings leave a path out of every review.
+pub(crate) fn is_ignored(settings: &Settings, path: &str) -> bool {
+	settings.ignored.iter().any(|entry| covers(entry, path))
+}
+
 /// Every path that may be reviewed, with why it cannot be if that is known,
 /// and what git ignores.
 fn candidates(

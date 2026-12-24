@@ -7,6 +7,7 @@ name = "adversarial-review"
 version = "0.8.0"
 dependencies = [
  "base64",
+ "crossterm",
  "ctrlc",
  "jiff",
  "portable-pty",
@@ -221,6 +222,7 @@ dependencies = [
  "crossterm_winapi",
  "derive_more",
  "document-features",
+ "filedescriptor",
  "mio",
  "parking_lot",
  "rustix",

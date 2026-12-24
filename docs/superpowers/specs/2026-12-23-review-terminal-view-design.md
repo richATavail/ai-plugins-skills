@@ -130,16 +130,15 @@ project's files may come from somebody else, and could then ask for a review by 
 
 1. **The roll call.** While the view is choosing who does it, it keeps a file there that
    names the project. A chat whose plugin sees its own project named answers with a file:
-   the app, the chat's name, whether it is at work. Both are renewed every five seconds and
-   count for ten. With no view open nothing is written, and a chat only looks whether one
-   file exists.
+   the app, the chat's name, whether it is at work. Both are renewed every few seconds and
+   count for ten. With no view open nothing is written, and a chat only lists that folder.
 2. **The handing over.** The view writes what was picked, addressed to one chat.
-3. **The taking.** That chat's plugin takes it: the program deletes the file and gives what
-   it held, in one step under a lock. So it is taken once, and never by a chat it is not
-   for.
+3. **The taking.** That chat's plugin takes it: the program gives the file a name of its own,
+   which only one can do, reads it and deletes it. So it is taken once, and never by a chat
+   it is not for.
 4. **The start.** The plugin builds the command from what was picked, by the rules of the
-   pane, and runs it as the pane does. A chat that is at work begins when its turn ends,
-   and the view says so.
+   pane, and runs it as the pane does. Claude Code keeps it until the chat's turn has
+   ended, and the view says so of a chat that is at work.
 5. **It lapses.** After 30 seconds, or on `x`, the view takes it back by the same step. If
    that finds nothing, the chat has it.
 
@@ -162,15 +161,17 @@ name. With no such program there, only copying is offered.
 `/adversarial-review` gains `--branch [<base>]` and `--uncommitted`, for the two choices
 that had no argument. A scope given so is not asked about again.
 
-### To try before building on it
+### What Claude Code allows
 
-- In Zed's own window: a chat's plugin takes a review and starts it, and the questions can
-  be answered there. With Zed's Claude Code outside of Zed this worked (2026-12-23).
-- Whether a plugin can tell that it runs in Zed, and what a chat is called. If not, the
-  list says "Editor", and the beginning of the chat's first prompt.
-- That Zed's chats count as having a person at them, and scripts do not.
+Looked up and tried on 2026-12-23 and 24, with Claude Code 2.1.355 as Zed runs it:
 
-If the first fails, a chat in Zed is not listed, and the view offers the command to paste.
+- A plugin can start a command by itself, from a timer. It is run once the chat is idle.
+- A Claude chat in Zed is told from a script by `CLAUDE_CODE_ENTRYPOINT`, which is `sdk-ts`,
+  and `CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS`, as `ledger-pane` does it; and Zed from
+  another editor by `ZED_ENVIRONMENT`. None is documented. Without them a chat is not listed.
+- A plugin is not told a chat's name. The list gives the beginning of its first prompt.
+
+Still to be seen in Zed's own window: a review taken there, and its questions answered.
 
 ## Its looks
 

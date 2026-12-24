@@ -20,7 +20,8 @@ use std::{
 
 use jiff::tz::TimeZone;
 use ratatui::{
-	DefaultTerminal,
+	DefaultTerminal, Terminal,
+	backend::CrosstermBackend,
 	crossterm::{
 		cursor,
 		event::{
@@ -30,19 +31,24 @@ use ratatui::{
 			MouseEventKind,
 		},
 		execute,
+		terminal::{Clear, ClearType, EnterAlternateScreen, enable_raw_mode},
 	},
 	layout::{Position, Rect},
 };
 
 use super::{
 	code::Code,
+	command,
 	draw::{Places, draw},
 	looks::{Looks, Mistake},
+	new::{self, Changes, Kind, Other, Picked, Size},
 	reviews::{QUIET, Reader},
-	state::{About, Act, Done, Key, Over, SURPRISE, State, Verdict},
+	state::{About, Act, Done, Key, Over, Place, SURPRISE, State, Verdict},
+	tree,
 };
 use crate::{
-	editor, git, path,
+	editor,
+	handoff::{self, Caller, Chat, Given, What},
 	runs::{self, FOLDER, Settling},
 };
 
@@ -51,6 +57,19 @@ const LOOK: Duration = Duration::from_secs(1);
 
 /// The longest it waits for a key, so that being told to end is noticed.
 const WAIT: Duration = Duration::from_millis(250);
+
+/// How often the chats are asked anew.
+const CALL: Duration = Duration::from_secs(3);
+
+/// How long a chat may take to answer: its plugin looks every two seconds.
+const ANSWER: Duration = Duration::from_secs(4);
+
+/// How long what is picked stays as it is before it is measured.
+const SETTLED: Duration = Duration::from_millis(300);
+
+/// How long it waits for what is there already. Without any time at all
+/// nothing is looked for.
+const NOW: Duration = Duration::from_millis(1);
 
 /// How soon the next key of a paste follows the last.
 const PASTE: Duration = Duration::from_millis(15);
@@ -98,6 +117,9 @@ fn settle(
 	let settling = runs::settle_as_read(run, &about.finding, status, words)?;
 	Ok(match settling {
 		Settling::Done => Done::Yes(format!("{id} {told}.")),
+		Settling::Unreported(why) => Done::Yes(format!(
+			"{id} {told}. The report could not be made anew: {why}."
+		)),
 		Settling::Changed => Done::No(format!(
 			"{id} has changed since you read it, so nothing was saved. Look at \
 			 it again; what you typed is kept."
@@ -111,7 +133,12 @@ fn perform(out: &Path, act: &Act) -> Result<Done, String> {
 	let now = SystemTime::now();
 	let yes = |words: &str| Done::Yes(words.to_owned());
 	Ok(match act {
-		Act::Quit | Act::Open(_) => yes(""),
+		// These are done elsewhere.
+		Act::Quit
+		| Act::Open(_)
+		| Act::Give(..)
+		| Act::TakeBack
+		| Act::Command(..) => yes(""),
 		Act::Settle(about, verdict, words) => {
 			let told = match verdict {
 				Verdict::Fixed => "is fixed",
@@ -126,7 +153,7 @@ fn perform(out: &Path, act: &Act) -> Result<Done, String> {
 			settle(&run, about, "open", None, "is open again")?
 		}
 		Act::Close(id) => {
-			runs::close(&out.join(id), "person", "", now)?;
+			runs::close_by_person(&out.join(id), now)?;
 			yes("The review is closed. c opens it again, and x deletes it.")
 		}
 		Act::Reopen(id) => {
@@ -187,7 +214,7 @@ fn gather(waiting: &mut VecDeque<Event>, patience: Duration) -> io::Result<()> {
 	let mut patience = patience;
 	while event::poll(patience)? {
 		waiting.push_back(event::read()?);
-		patience = Duration::ZERO;
+		patience = NOW;
 	}
 	Ok(())
 }
@@ -210,6 +237,14 @@ const fn breaking(event: &mut Event) {
 	if let Event::Key(key) = event {
 		key.modifiers = KeyModifiers::ALT;
 	}
+}
+
+/// What was looked up while the view went on.
+enum Found {
+	/// What git says changed.
+	Changes(Option<Changes>),
+	/// How much there is to read in what was picked.
+	Size(Picked, Result<Size, String>),
 }
 
 /// A key of the line of keys, with the mouse's button down on it.
@@ -244,6 +279,26 @@ struct Running {
 	mistakes: Vec<Mistake>,
 	/// What the settings were like just before they were last read.
 	settings_seen: Option<Stamp>,
+	/// The person's folder for handing a review over.
+	handoff: PathBuf,
+	/// Asks which chats are open, while the person picks.
+	caller: Option<Caller>,
+	/// Since when it does, and when it last did.
+	called: (Instant, Instant),
+	/// The review that waits for its chat.
+	given: Option<Given>,
+	/// Whether git is being asked what changed.
+	is_asking: bool,
+	/// What was picked when last looked at, and since when it is that.
+	picked: (Picked, Instant),
+	/// Whether what was picked is being measured.
+	is_measuring: bool,
+	/// Where word comes of what was looked up meanwhile.
+	found: (Sender<Found>, Receiver<Found>),
+	/// The command Claude Code is to be started with, in this terminal.
+	leaving: Option<(PathBuf, String)>,
+	/// Whether it has the terminal, so that being told to end waits for it.
+	is_away: Arc<AtomicBool>,
 	/// Where word comes of an editor that was to open.
 	told: (Sender<Done>, Receiver<Done>),
 	/// Where the last drawing put things.
@@ -290,6 +345,227 @@ impl Running {
 		let code = Code::read(&self.root, file, line);
 		self.state.show_code(Some(Rc::new(code)));
 		true
+	}
+
+	/// Looks up what the screens of a new review need, and how far the handing
+	/// over is. Returns whether anything is another than before.
+	fn look_at_new(&mut self) -> bool {
+		let mut is_new = false;
+		while let Ok(found) = self.found.1.try_recv() {
+			match found {
+				Found::Changes(changes) => {
+					self.is_asking = false;
+					self.state.new.tree.is_git = changes.is_some();
+					self.state.new.changes = Some(changes);
+				}
+				Found::Size(picked, size) => {
+					self.is_measuring = false;
+					self.state.new.size = Some((picked, size));
+				}
+			}
+			self.state.renew();
+			is_new = true;
+		}
+		let is_picking = self.state.place == Place::Picking;
+		if !is_picking {
+			// Nobody need answer, and nothing waits, once they went elsewhere.
+			(self.caller, self.given) = (None, None);
+		}
+		if !is_picking && self.state.place != Place::Kinds {
+			return is_new;
+		}
+		if self.state.new.changes.is_none() && !self.is_asking {
+			self.is_asking = true;
+			let (root, home) = (self.root.clone(), self.home.clone());
+			let found = self.found.0.clone();
+			thread::spawn(move || {
+				let changes = Changes::look(&root, home.as_deref());
+				let _ = found.send(Found::Changes(changes));
+			});
+		}
+		if is_picking {
+			is_new |= self.look_at_tree();
+			is_new |= self.look_at_chats();
+			is_new |= self.look_at_given();
+		}
+		is_new
+	}
+
+	/// Reads the folders of the tree that were opened, and has what is picked
+	/// measured once the person left it as it is for a moment.
+	fn look_at_tree(&mut self) -> bool {
+		let new = &mut self.state.new;
+		if new.kind != Kind::Code || new.changes.is_none() {
+			return false;
+		}
+		let home = self.home.as_deref();
+		let mut is_new = false;
+		if new.tree.wanted().is_some() {
+			let settings = new::settings(&self.root, home);
+			while let Some(folder) = new.tree.wanted() {
+				let is_git = new.tree.is_git;
+				let listing =
+					tree::list(&self.root, &folder, is_git, &settings);
+				new.tree.take(folder, listing);
+			}
+			is_new = true;
+		}
+		let picked = new.picked();
+		if picked != self.picked.0 {
+			self.picked = (picked.clone(), Instant::now());
+		}
+		let is_known = new.size.as_ref().is_some_and(|(of, _)| *of == picked);
+		if !is_known
+			&& !self.is_measuring
+			&& self.picked.1.elapsed() >= SETTLED
+			&& !picked.is_empty()
+		{
+			self.is_measuring = true;
+			let (root, home) = (self.root.clone(), self.home.clone());
+			let found = self.found.0.clone();
+			thread::spawn(move || {
+				let size = Size::of(&root, &picked, home.as_deref());
+				let _ = found.send(Found::Size(picked, size));
+			});
+		}
+		if is_new {
+			self.state.renew();
+		}
+		is_new
+	}
+
+	/// Goes on asking which chats are open, and takes their answers.
+	fn look_at_chats(&mut self) -> bool {
+		let Some(caller) = &self.caller else {
+			let caller = Caller::new(self.handoff.clone(), self.root.clone());
+			self.called = (Instant::now(), Instant::now());
+			let places = editor::Places::here(self.home.clone());
+			let claude = command::claude(&places, &self.root);
+			self.state.new.can_start = claude.is_some();
+			self.state.new.is_looking = caller.is_ok();
+			match caller {
+				Ok(caller) => self.caller = Some(caller),
+				Err(why) if self.state.notice.is_none() => {
+					self.state.done(Done::No(format!("{why}.")));
+				}
+				Err(_) => {}
+			}
+			return true;
+		};
+		if self.called.1.elapsed() >= CALL {
+			self.called.1 = Instant::now();
+			// The next one may be written again.
+			let _ = caller.call();
+		}
+		let chats = caller.chats(SystemTime::now());
+		let mut is_new = self.state.take_chats(chats);
+		if self.state.new.is_looking && self.called.0.elapsed() >= ANSWER {
+			self.state.new.is_looking = false;
+			is_new = true;
+		}
+		is_new
+	}
+
+	/// Sees whether the chat took the review, and takes it back once it had
+	/// long enough.
+	fn look_at_given(&mut self) -> bool {
+		let Some(given) = &self.given else {
+			return false;
+		};
+		let left = self.state.new.left().unwrap_or_default();
+		if given.is_taken() {
+			self.state.taken();
+		} else if left.is_zero() {
+			if given.take_back() {
+				self.state.taken_back(true);
+			} else {
+				self.state.taken();
+			}
+		} else {
+			// The seconds that are left are shown.
+			return true;
+		}
+		self.given = None;
+		true
+	}
+
+	/// Hands a review to a chat.
+	fn give(&mut self, chat: &Chat, what: What, is_deep: bool) {
+		let given = self
+			.caller
+			.as_ref()
+			.ok_or_else(|| "no chat was asked yet".to_owned())
+			.and_then(|caller| caller.give(chat, what, is_deep));
+		match given {
+			Ok(given) => {
+				self.given = Some(given);
+				self.state.given(chat.clone());
+			}
+			Err(why) => {
+				self.state
+					.done(Done::No(format!("Not handed over: {why}.")));
+			}
+		}
+	}
+
+	/// Copies the command for a review, or has Claude Code be started with it.
+	fn command(&mut self, other: Other, what: &What, is_deep: bool) {
+		let line = match command::line(what, is_deep, &self.root) {
+			Ok(line) => line,
+			Err(why) => return self.state.done(Done::No(why)),
+		};
+		self.state.commanded();
+		let places = editor::Places::here(self.home.clone());
+		let claude = command::claude(&places, &self.root);
+		let done = match (other, claude) {
+			(Other::Start, Some(claude)) => {
+				self.leaving = Some((claude, line));
+				return;
+			}
+			(Other::Start, None) => {
+				Done::No("Claude Code is not there any more.".to_owned())
+			}
+			(Other::Copy, _) if command::copy(&line) => {
+				Done::Yes("Copied. Paste it in a Claude chat.".to_owned())
+			}
+			(Other::Copy, _) => Done::Yes(
+				"Your terminal was asked to copy it. If it did not, select the \
+				 command here."
+					.to_owned(),
+			),
+		};
+		self.state.done(done);
+	}
+
+	/// Leaves the terminal to Claude Code until the person ends it, and takes
+	/// it again.
+	fn leave_to(
+		&mut self,
+		terminal: &mut DefaultTerminal,
+		claude: &Path,
+		line: &str,
+	) -> io::Result<()> {
+		self.is_away.store(true, Ordering::Relaxed);
+		put_back();
+		ratatui::try_restore()?;
+		let ran = command::start(claude, &self.root, line);
+		enable_raw_mode()?;
+		execute!(
+			stdout(),
+			EnterAlternateScreen,
+			Clear(ClearType::All),
+			EnableMouseCapture,
+			EnableBracketedPaste
+		)?;
+		// Anew, as nothing of what it drew is there. To clear this one would ask
+		// the terminal where the cursor is, which not every one answers.
+		*terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
+		self.is_away.store(false, Ordering::Relaxed);
+		if let Err(error) = ran {
+			let words = format!("Claude Code could not be started: {error}.");
+			self.state.done(Done::No(words));
+		}
+		Ok(())
 	}
 
 	/// Takes note of the time. Returns whether what is shown goes by it.
@@ -351,6 +627,24 @@ impl Running {
 			Act::Quit => return false,
 			Act::Open(finding) => {
 				self.open(finding.file.clone(), finding.line);
+				return true;
+			}
+			Act::Give(chat, what, is_deep) => {
+				self.give(chat, what.clone(), *is_deep);
+				return true;
+			}
+			Act::TakeBack => {
+				if let Some(given) = self.given.take() {
+					if given.take_back() {
+						self.state.taken_back(false);
+					} else {
+						self.state.taken();
+					}
+				}
+				return true;
+			}
+			Act::Command(other, what, is_deep) => {
+				self.command(*other, what, *is_deep);
 				return true;
 			}
 			_ => {}
@@ -525,6 +819,7 @@ impl Running {
 					is_new = true;
 				}
 			}
+			is_new |= self.look_at_new();
 			if is_new {
 				self.look_at_code();
 				let mut places = Places::default();
@@ -547,7 +842,9 @@ impl Running {
 				is_new = self.look_at_code();
 			}
 			let until = LOOK.saturating_sub(looked.elapsed()).min(WAIT);
-			if waiting.is_empty() && !is_new {
+			if waiting.is_empty() {
+				// Even when there is more to draw at once, a key gets its turn.
+				let until = if is_new { NOW } else { until };
 				gather(&mut waiting, until)?;
 			}
 			// All there is by now, before drawing: a held key and the wheel
@@ -574,6 +871,11 @@ impl Running {
 				let told = self.state.notice.clone();
 				if !self.take(event) {
 					return Ok(());
+				}
+				if let Some((claude, line)) = self.leaving.take() {
+					self.leave_to(terminal, &claude, &line)?;
+					waiting.clear();
+					break;
 				}
 				if self.state.notice != told {
 					break;
@@ -615,45 +917,36 @@ pub fn looks_in_force(settings_at: &Path) -> io::Result<(String, Vec<String>)> {
 	Ok((looks.to_toml(), mistakes))
 }
 
-/// The folder of the project that `here` is in: the repository's, or without
-/// one the nearest that has reviews.
-///
-/// # Errors
-/// That git refuses the repository.
-fn project(here: &Path) -> Result<PathBuf, String> {
-	if let Some(root) = git::root(here)? {
-		return Ok(root);
-	}
-	let here = path::as_stored(&path::real(here));
-	let has_any = |folder: &&Path| folder.join(FOLDER).is_dir();
-	Ok(here.ancestors().find(has_any).unwrap_or(&here).to_owned())
-}
-
 /// Shows the reviews of the project that `here` is in, in this terminal, until
 /// the person quits. `home` is the person's own folder.
 ///
 /// # Errors
 /// When this is no terminal, or the terminal fails; it is put back as it was
 /// all the same.
-pub fn run(
-	here: &Path,
-	settings_at: PathBuf,
-	home: Option<PathBuf>,
-) -> io::Result<()> {
+pub fn run(here: &Path, settings_at: PathBuf, home: PathBuf) -> io::Result<()> {
 	if !io::stdin().is_terminal() || !stdout().is_terminal() {
 		return Err(io::Error::other("the view needs a terminal"));
 	}
-	let root = project(here).map_err(io::Error::other)?;
-	let name = root.file_name().unwrap_or(root.as_os_str());
-	let name = name.to_string_lossy().into_owned();
+	let root = runs::project_of(here).map_err(io::Error::other)?;
 	let is_ended = Arc::new(AtomicBool::new(false));
+	let is_away = Arc::new(AtomicBool::new(false));
 	let mut running = Running {
+		handoff: handoff::folder_in(&home),
+		caller: None,
+		called: (Instant::now(), Instant::now()),
+		given: None,
+		is_asking: false,
+		picked: (Vec::new(), Instant::now()),
+		is_measuring: false,
+		found: channel(),
+		leaving: None,
+		is_away: Arc::clone(&is_away),
 		out: root.join(FOLDER),
-		root,
-		home,
+		home: Some(home),
 		reader: Reader::default(),
 		settings: settings_at,
-		state: State::new(name, SystemTime::now(), TimeZone::system()),
+		state: State::new(root.clone(), SystemTime::now(), TimeZone::system()),
+		root,
 		looks: Looks::default(),
 		mistakes: Vec::new(),
 		settings_seen: None,
@@ -674,6 +967,11 @@ pub fn run(
 	// just then. Where this cannot be arranged the view still works.
 	let _ = ctrlc::set_handler(move || {
 		ends.store(true, Ordering::Relaxed);
+		// Claude Code has the terminal, and is told by itself; the view ends
+		// after it.
+		if is_away.load(Ordering::Relaxed) {
+			return;
+		}
 		thread::sleep(LAST);
 		put_back();
 		let _ = ratatui::try_restore();

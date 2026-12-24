@@ -1,9 +1,11 @@
 //! What git says. It is never needed: without it, a project is a folder.
 
 use std::{
-	io,
+	collections::HashSet,
+	io::{self, Write},
 	path::{Path, PathBuf},
 	process::{Command, Output, Stdio},
+	thread,
 };
 
 use crate::path;
@@ -100,4 +102,40 @@ fn path_of(bytes: &[u8]) -> PathBuf {
 #[cfg(not(unix))]
 fn path_of(bytes: &[u8]) -> PathBuf {
 	String::from_utf8_lossy(bytes).into_owned().into()
+}
+
+/// Whether git ignores a path by its rules, though something in it be tracked.
+pub(crate) fn is_ignored(root: &Path, path: &str) -> bool {
+	// This command refuses to be told that paths are names.
+	command(root, &["check-ignore", "-q", "--no-index", "--", path])
+		.env("GIT_LITERAL_PATHSPECS", "0")
+		.output()
+		.is_ok_and(|ran| ran.status.success())
+}
+
+/// Which of these paths, from the root of a repository, git ignores. None
+/// where git does not say.
+pub(crate) fn ignored(root: &Path, paths: &[String]) -> HashSet<String> {
+	let asked = || -> io::Result<Vec<u8>> {
+		let mut command = command(root, &["check-ignore", "-z", "--stdin"]);
+		let mut child = command
+			// As for [`is_ignored`].
+			.env("GIT_LITERAL_PATHSPECS", "0")
+			.stdin(Stdio::piped())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::null())
+			.spawn()?;
+		let given = paths.join("\0");
+		let stdin = child.stdin.take();
+		// It may print before it has read it all.
+		thread::scope(|scope| {
+			scope.spawn(move || {
+				stdin.map(|mut stdin| stdin.write_all(given.as_bytes()))
+			});
+			Ok(child.wait_with_output()?.stdout)
+		})
+	};
+	let said = asked().unwrap_or_default();
+	let names = said.split(|&byte| byte == 0).map(path::text);
+	names.filter(|name| !name.is_empty()).collect()
 }

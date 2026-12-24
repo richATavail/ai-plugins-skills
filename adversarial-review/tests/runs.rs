@@ -253,3 +253,36 @@ fn a_run_that_stopped_can_be_ended() {
 	assert_eq!(finding_of(&run).status, "open");
 	assert!(runs::end_stopped(&run, quiet, later(700)).is_err());
 }
+
+/// What a report cannot be made of is no reason to tell the person that their
+/// decision was not saved.
+#[test]
+fn a_decision_counts_without_a_report() {
+	let folder = tempfile::tempdir().expect("a folder can be made");
+	let run = one_finding(folder.path(), "complete");
+	fs::write(run.join("checks.jsonl"), "{}\n").expect("it is written");
+	let done = runs::settle_as_read(&run, &finding_of(&run), "fixed", None);
+	assert!(matches!(done, Ok(Settling::Unreported(_))), "{done:?}");
+	assert_eq!(finding_of(&run).status, "fixed");
+}
+
+/// A reviewer was killed in the middle of a line. What it had found before can
+/// still be decided on.
+#[test]
+fn a_line_cut_off_does_not_stand_in_the_way_once_a_run_is_over() {
+	for state in ["running", "failed"] {
+		let folder = tempfile::tempdir().expect("a folder can be made");
+		let run = one_finding(folder.path(), state);
+		let path = run.join("findings.jsonl");
+		let whole = fs::read_to_string(&path).expect("it reads");
+		fs::write(&path, format!("{whole}{{\"id\": \"F2")).expect("written");
+		if state == "running" {
+			let later = SystemTime::now() + Duration::from_secs(700);
+			let quiet = Duration::from_secs(600);
+			assert_eq!(runs::end_stopped(&run, quiet, later), Ok(true));
+		}
+		let seen = finding_of(&run);
+		let done = runs::settle_as_read(&run, &seen, "fixed", None);
+		assert_eq!(done, Ok(Settling::Done), "{state}");
+	}
+}

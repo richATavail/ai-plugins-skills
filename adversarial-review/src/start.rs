@@ -146,6 +146,114 @@ fn commit(root: &Path, name: &str) -> Result<String, String> {
 		})
 }
 
+/// A file that a change touches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Touched {
+	/// Its path from the root.
+	pub(crate) path: String,
+	/// How many lines came and went; `None` for a new file that git does not
+	/// know yet, and for one that is no text.
+	pub(crate) lines: Option<(usize, usize)>,
+}
+
+/// The commit a change is measured from: where the branch left `base`, or
+/// without one the last.
+fn beginning(root: &Path, base: Option<&str>) -> Result<String, String> {
+	let head = commit(root, "HEAD").map_err(
+		|_| "nothing is committed here yet; review files or folders instead",
+	)?;
+	let Some(base) = base else {
+		return Ok(head);
+	};
+	let base = commit(root, base)?;
+	let found = git::output(root, &["merge-base", &base, &head])?;
+	Ok(String::from_utf8_lossy(&found).trim().to_owned())
+}
+
+/// The new files among what `git ls-files --others` lists, less those of the
+/// review itself.
+fn others(listed: &[u8]) -> Vec<String> {
+	let names = listed.split(|&byte| byte == 0);
+	names
+		.map(|name| shown(&text(name)))
+		.filter(|name| {
+			!name.is_empty() && !is_within(name, FOLDER) && name != OWN_SETTINGS
+		})
+		.collect()
+}
+
+/// Asks git about the change since a commit, with the configured paths left
+/// out.
+fn about(
+	root: &Path,
+	specs: &[String],
+	first: &[&str],
+) -> Result<Vec<u8>, String> {
+	let mut arguments = first.to_vec();
+	arguments.push("--");
+	arguments.extend(specs.iter().map(String::as_str));
+	git::output_by_patterns(root, &arguments)
+}
+
+/// The files that a review of a change would be about, and how many commits
+/// there are in it.
+///
+/// # Errors
+/// As for [`on_change`].
+pub(crate) fn touched(
+	root: &Path,
+	base: Option<&str>,
+	home: Option<&Path>,
+) -> Result<(Vec<Touched>, usize), String> {
+	let from = beginning(root, base)?;
+	let specs = pathspecs(None, &config::ignored(root, home)?)?;
+	let asked = ["diff", "--numstat", "--no-renames", "-z", &from];
+	let listed = about(root, &specs, &asked)?;
+	let mut all = Vec::new();
+	for entry in listed.split(|&byte| byte == 0) {
+		let mut parts = entry.splitn(3, |&byte| byte == b'\t');
+		let mut number = || -> Option<usize> {
+			std::str::from_utf8(parts.next()?).ok()?.parse().ok()
+		};
+		let (came, went) = (number(), number());
+		if let Some(name) = parts.next() {
+			all.push(Touched {
+				path: shown(&text(name)),
+				lines: came.zip(went),
+			});
+		}
+	}
+	let asked = ["ls-files", "--others", "--exclude-standard", "-z"];
+	let new = others(&about(root, &specs, &asked)?);
+	all.extend(new.into_iter().map(|path| Touched { path, lines: None }));
+	let range = format!("{from}..HEAD");
+	let count = git::output(root, &["rev-list", "--count", &range])?;
+	let count = String::from_utf8_lossy(&count).trim().parse();
+	Ok((all, count.unwrap_or(0)))
+}
+
+/// The branch checked out, and the one it is compared with, as the skill
+/// finds that: the remote's own, else `main`, else `master`.
+pub(crate) fn branches(root: &Path) -> (Option<String>, Option<String>) {
+	let named = |arguments: &[&str]| -> Option<String> {
+		let ran = git::run(root, arguments).ok()?;
+		let name = String::from_utf8(ran.stdout).ok()?.trim().to_owned();
+		(ran.status.success() && !name.is_empty()).then_some(name)
+	};
+	let own = named(&["symbolic-ref", "--short", "-q", "HEAD"]);
+	let remote = "refs/remotes/origin/HEAD";
+	let remote = named(&["symbolic-ref", "--short", "-q", remote]);
+	let short = remote
+		.as_deref()
+		.and_then(|one| one.strip_prefix("origin/"));
+	let short = short.map(str::to_owned);
+	let base = [short, remote, Some("main".into()), Some("master".into())]
+		.into_iter()
+		.flatten()
+		.find(|name| commit(root, name).is_ok());
+	(own, base)
+}
+
 /// Begins a run on a change; `None`, with nothing made, where there is
 /// nothing to review.
 ///
@@ -160,17 +268,7 @@ pub fn on_change(
 ) -> Result<Option<Begun>, String> {
 	let root = git::root(cwd)?
 		.ok_or("this is no git repository, so there is no change to review")?;
-	let head = commit(&root, "HEAD").map_err(
-		|_| "nothing is committed here yet; review files or folders instead",
-	)?;
-	let from = match &change.base {
-		None => head,
-		Some(base) => {
-			let base = commit(&root, base)?;
-			let found = git::output(&root, &["merge-base", &base, &head])?;
-			String::from_utf8_lossy(&found).trim().to_owned()
-		}
-	};
+	let from = beginning(&root, change.base.as_deref())?;
 	let unit = change.unit.as_deref();
 	let unit = unit.map(|unit| relative(&root.join(unit), &root));
 	if let Some(out) = unit
@@ -180,22 +278,11 @@ pub fn on_change(
 		return Err(format!("{out} is outside of the project"));
 	}
 	let specs = pathspecs(unit.as_deref(), &config::ignored(&root, home)?)?;
-	let asked = |first: &[&str]| {
-		let mut arguments = first.to_vec();
-		arguments.push("--");
-		arguments.extend(specs.iter().map(String::as_str));
-		git::output_by_patterns(&root, &arguments)
-	};
+	let asked = |first: &[&str]| about(&root, &specs, first);
 	let stat = asked(&["diff", "--no-color", "--stat", &from])?;
 	let stat = String::from_utf8_lossy(&stat).into_owned();
-	let others = asked(&["ls-files", "--others", "--exclude-standard", "-z"])?;
-	let untracked: Vec<String> = others
-		.split(|&byte| byte == 0)
-		.map(|name| shown(&text(name)))
-		.filter(|name| {
-			!name.is_empty() && !is_within(name, FOLDER) && name != OWN_SETTINGS
-		})
-		.collect();
+	let new = asked(&["ls-files", "--others", "--exclude-standard", "-z"])?;
+	let untracked = others(&new);
 	if stat.trim().is_empty() && untracked.is_empty() {
 		return Ok(None);
 	}

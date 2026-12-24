@@ -12,6 +12,7 @@
 //! - [`start`] begins a run, [`note`] adds to it what a reviewer found, and
 //!   [`finish`] ends it.
 //! - [`editor`] opens a file for the person.
+//! - [`handoff`] passes a review from the view to a Claude chat.
 //! - [`job`] is how the plugin asks for any of this.
 //! - [`target`] works out which files a review is to read.
 //! - [`config`] is what a person set for it.
@@ -26,6 +27,7 @@ pub mod config;
 pub mod editor;
 pub mod finish;
 pub mod git;
+pub mod handoff;
 pub mod job;
 pub mod json;
 pub mod note;

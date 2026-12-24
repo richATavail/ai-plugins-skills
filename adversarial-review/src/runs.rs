@@ -23,6 +23,8 @@ use crate::{
 	finish::finish_held,
 	git,
 	json::{self, Object},
+	note::mend,
+	path::{as_stored, real},
 	report,
 	run::{Finding, Run, STATUSES, VERDICTS, file},
 	time,
@@ -58,6 +60,20 @@ pub struct Summary {
 pub fn folder_of(folder: &Path) -> PathBuf {
 	let root = git::root(folder).ok().flatten();
 	root.unwrap_or_else(|| folder.to_owned()).join(FOLDER)
+}
+
+/// The folder of the project that `here` is in: the repository's, or without
+/// one the nearest that has reviews.
+///
+/// # Errors
+/// That git refuses the repository.
+pub(crate) fn project_of(here: &Path) -> Result<PathBuf, String> {
+	if let Some(root) = git::root(here)? {
+		return Ok(root);
+	}
+	let here = as_stored(&real(here));
+	let has_any = |folder: &&Path| folder.join(FOLDER).is_dir();
+	Ok(here.ancestors().find(has_any).unwrap_or(&here).to_owned())
 }
 
 /// Says where a run stands.
@@ -120,10 +136,16 @@ pub(crate) fn hold(run: &Path) -> Result<File, String> {
 		return Err(format!("{} is not a run", run.display()));
 	}
 	let failed = |error| format!("the run could not be held: {error}");
+	let path = run.join("lock");
+	if path.is_symlink() {
+		return Err(
+			"the run's lock is a link, which could lead anywhere".into()
+		);
+	}
 	let mut options = OpenOptions::new();
 	// Not only to append: Windows locks no file that is opened for just that.
 	options.read(true).write(true).create(true).truncate(false);
-	let file = options.open(run.join("lock"));
+	let file = options.open(path);
 	let file = file.map_err(failed)?;
 	match file.lock() {
 		// A disk that knows no locks: a review there is worth the small risk.
@@ -150,7 +172,7 @@ pub fn find(given: &str, cwd: &Path, out: &Path) -> Result<PathBuf, String> {
 
 /// Gives a file the name of another, which is then gone. Windows refuses while
 /// some program reads the other, so there it is tried for a second.
-fn rename(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
 	let mut tries = if cfg!(windows) { 50 } else { 0 };
 	loop {
 		match fs::rename(from, to) {
@@ -221,11 +243,10 @@ fn only<'a>(
 	found.ok_or_else(|| format!("'{id}' is not there"))
 }
 
-/// Writes the findings back and makes the report anew.
-fn store(run: &Path, records: &[Object]) -> Result<(), String> {
+/// Writes the findings back.
+fn write(run: &Path, records: &[Object]) -> Result<(), String> {
 	let text: String = records.iter().map(json::line).collect();
-	replace(&run.join("findings.jsonl"), &text)?;
-	render(run).map(drop)
+	replace(&run.join("findings.jsonl"), &text)
 }
 
 /// The fields of `run.json`, every one that is there.
@@ -265,14 +286,14 @@ pub fn set(
 	if ids.len() > 1 && resolution.unwrap_or_default().trim().is_empty() {
 		return Err("several findings at once need a resolution".into());
 	}
-	let held = hold(run)?;
-	set_held(run, &held, ids, status, resolution)
+	let _held = hold(run)?;
+	record(run, ids, status, resolution)?;
+	render(run).map(drop)
 }
 
-/// Does what [`set`] does to a run that is held.
-fn set_held(
+/// Writes what became of findings into a run that is held.
+fn record(
 	run: &Path,
-	_held: &File,
 	ids: &[String],
 	status: &str,
 	resolution: Option<&str>,
@@ -288,14 +309,16 @@ fn set_held(
 			record.insert("resolution".into(), resolution.into());
 		}
 	}
-	store(run, &records)
+	write(run, &records)
 }
 
 /// What came of settling a finding as somebody had read it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Settling {
 	/// It is recorded.
 	Done,
+	/// It is recorded, but the report could not be made anew, and this is why.
+	Unreported(String),
 	/// Nothing was: the finding is not what they read any more, or is gone.
 	Changed,
 }
@@ -311,13 +334,19 @@ pub fn settle_as_read(
 	status: &str,
 	resolution: Option<&str>,
 ) -> Result<Settling, String> {
-	let held = hold(run)?;
-	let (_, findings) = Run::standing(run)?;
+	let _held = hold(run)?;
+	let (facts, findings) = Run::standing(run)?;
 	if !findings.contains(seen) {
 		return Ok(Settling::Changed);
 	}
-	set_held(run, &held, slice::from_ref(&seen.id), status, resolution)?;
-	Ok(Settling::Done)
+	if facts.state != "running" {
+		mend(run, "findings.jsonl")?;
+	}
+	record(run, slice::from_ref(&seen.id), status, resolution)?;
+	Ok(match render(run) {
+		Ok(_) => Settling::Done,
+		Err(why) => Settling::Unreported(why),
+	})
 }
 
 /// When something in a run last changed, by its files.
@@ -382,7 +411,22 @@ pub fn apply_verdicts(run: &Path, verdicts: &[Object]) -> Result<(), String> {
 			record.insert("resolution".into(), words.into());
 		}
 	}
-	store(run, &records)
+	write(run, &records)?;
+	render(run).map(drop)
+}
+
+/// Closes a run as [`close`] does, for a person. In one that is over, what
+/// somebody was cut off writing is taken away first.
+pub(crate) fn close_by_person(
+	run: &Path,
+	now: SystemTime,
+) -> Result<(), String> {
+	let held = hold(run)?;
+	if Run::standing(run)?.0.state != "running" {
+		mend(run, "findings.jsonl")?;
+	}
+	drop(held);
+	close(run, "person", "", now)
 }
 
 /// Closes a run: every finding was dealt with.

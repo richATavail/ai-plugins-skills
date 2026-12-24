@@ -172,10 +172,10 @@ fn read(
 
 /// Ends a last line that has no end, or takes away one that was cut off. Every
 /// reader passes that one over, but no longer once another line follows it.
-fn mend(run: &Path, name: &str) -> Result<(), String> {
+pub(crate) fn mend(run: &Path, name: &str) -> Result<(), String> {
 	let path = run.join(name);
 	let failed = |error| format!("{name} could not be written: {error}");
-	let bytes = std::fs::read(&path).map_err(failed)?;
+	let bytes = run::bytes(run, name)?;
 	let end = bytes.iter().rposition(|&byte| byte == b'\n');
 	let last = &bytes[end.map_or(0, |at| at + 1)..];
 	if last.is_empty() {

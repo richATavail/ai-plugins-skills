@@ -232,3 +232,27 @@ fn a_path_on_windows_is_the_same_however_it_is_written() {
 		}
 	}
 }
+
+/// A folder that git ignores and that is picked by itself is read whole, also
+/// when one file in it was added by force.
+#[test]
+fn an_ignored_folder_is_read_whole_when_it_is_picked() {
+	let held = tempfile::tempdir().expect("a folder can be made");
+	let root = held.path();
+	git(root, &["init", "-q"]);
+	std::fs::create_dir(root.join("out")).expect("it is made");
+	for (name, text) in
+		[(".gitignore", "out\n"), ("out/a", "x\n"), ("out/b", "x\n")]
+	{
+		std::fs::write(root.join(name), text).expect("it is written");
+	}
+	git(root, &["add", "-f", "out/a"]);
+	let selection = Selection {
+		cwd: root.to_owned(),
+		paths: vec!["out".to_owned()],
+		..Selection::default()
+	};
+	let found = measure(&selection, None).expect("there is something");
+	let paths: Vec<&str> = found.files.iter().map(|one| &*one.path).collect();
+	assert_eq!(paths, ["out/a", "out/b"]);
+}
