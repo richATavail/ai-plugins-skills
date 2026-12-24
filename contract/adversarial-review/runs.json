@@ -1,0 +1,875 @@
+[
+ {
+  "case": "listing",
+  "start": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"F2\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"status\": \"fixed\"}\n",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}",
+   "20260102T000000Z-bbb/checks.jsonl": "",
+   "20260102T000000Z-bbb/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"status\": \"fixed\"}\n{\"id\": \"F2\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"status\": \"deferred\"}\n",
+   "20260102T000000Z-bbb/run.json": "{\"run_id\": \"20260102T000000Z-bbb\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}",
+   "20260103T000000Z-ccc/checks.jsonl": "",
+   "20260103T000000Z-ccc/findings.jsonl": "",
+   "20260103T000000Z-ccc/run.json": "{\"run_id\": \"20260103T000000Z-ccc\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"running\"}",
+   "20260104T000000Z-ddd/x": ""
+  },
+  "steps": [
+   {
+    "do": [
+     "list"
+    ],
+    "gives": [
+     [
+      "20260101T000000Z-aaa",
+      "pending",
+      "blind",
+      {
+       "fixed": 1,
+       "open": 1
+      }
+     ],
+     [
+      "20260102T000000Z-bbb",
+      "resolved",
+      "blind",
+      {
+       "deferred": 1,
+       "fixed": 1
+      }
+     ],
+     [
+      "20260103T000000Z-ccc",
+      "pending",
+      "blind",
+      {}
+     ],
+     [
+      "20260104T000000Z-ddd",
+      "unreadable",
+      "",
+      {}
+     ]
+    ]
+   },
+   {
+    "do": [
+     "set",
+     "20260101T000000Z-aaa",
+     [
+      "F1"
+     ],
+     "invalid",
+     "not reproducible"
+    ],
+    "gives": null
+   },
+   {
+    "do": [
+     "list"
+    ],
+    "gives": [
+     [
+      "20260101T000000Z-aaa",
+      "resolved",
+      "blind",
+      {
+       "fixed": 1,
+       "invalid": 1
+      }
+     ],
+     [
+      "20260102T000000Z-bbb",
+      "resolved",
+      "blind",
+      {
+       "deferred": 1,
+       "fixed": 1
+      }
+     ],
+     [
+      "20260103T000000Z-ccc",
+      "pending",
+      "blind",
+      {}
+     ],
+     [
+      "20260104T000000Z-ddd",
+      "unreadable",
+      "",
+      {}
+     ]
+    ]
+   },
+   {
+    "do": [
+     "close",
+     "20260102T000000Z-bbb",
+     "agent",
+     ""
+    ],
+    "refused": "deferred findings need a resolution saying where they went: ['F2']"
+   },
+   {
+    "do": [
+     "set",
+     "20260102T000000Z-bbb",
+     [
+      "F2"
+     ],
+     "deferred",
+     "ws-1"
+    ],
+    "gives": null
+   },
+   {
+    "do": [
+     "close",
+     "20260102T000000Z-bbb",
+     "person",
+     "\u00e9"
+    ],
+    "gives": null
+   },
+   {
+    "do": [
+     "list"
+    ],
+    "gives": [
+     [
+      "20260101T000000Z-aaa",
+      "resolved",
+      "blind",
+      {
+       "fixed": 1,
+       "invalid": 1
+      }
+     ],
+     [
+      "20260103T000000Z-ccc",
+      "pending",
+      "blind",
+      {}
+     ],
+     [
+      "20260104T000000Z-ddd",
+      "unreadable",
+      "",
+      {}
+     ],
+     [
+      "20260102T000000Z-bbb",
+      "closed",
+      "blind",
+      {
+       "deferred": 1,
+       "fixed": 1
+      }
+     ]
+    ]
+   }
+  ],
+  "end": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"status\": \"invalid\", \"resolution\": \"not reproducible\"}\n{\"id\": \"F2\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"status\": \"fixed\"}\n",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}",
+   "20260102T000000Z-bbb/checks.jsonl": "",
+   "20260102T000000Z-bbb/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"status\": \"fixed\"}\n{\"id\": \"F2\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"status\": \"deferred\", \"resolution\": \"ws-1\"}\n",
+   "20260102T000000Z-bbb/run.json": "{\"run_id\": \"20260102T000000Z-bbb\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\", \"closed\": {\"at\": \"2026-01-11T00:00:00Z\", \"by\": \"person\", \"note\": \"\u00e9\"}}\n",
+   "20260103T000000Z-ccc/checks.jsonl": "",
+   "20260103T000000Z-ccc/findings.jsonl": "",
+   "20260103T000000Z-ccc/run.json": "{\"run_id\": \"20260103T000000Z-ccc\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"running\"}",
+   "20260104T000000Z-ddd/x": ""
+  }
+ },
+ {
+  "case": "verdicts",
+  "start": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"F2\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}"
+  },
+  "steps": [
+   {
+    "do": [
+     "verdicts",
+     "20260101T000000Z-aaa",
+     [
+      {
+       "id": "F1",
+       "refuted": true,
+       "verdict": "plausible",
+       "reason": "r"
+      },
+      {
+       "id": "F2",
+       "refuted": false,
+       "verdict": "plausible",
+       "reason": "k"
+      }
+     ]
+    ],
+    "gives": null
+   },
+   {
+    "do": [
+     "list"
+    ],
+    "gives": [
+     [
+      "20260101T000000Z-aaa",
+      "pending",
+      "blind",
+      {
+       "invalid": 1,
+       "open": 1
+      }
+     ]
+    ]
+   },
+   {
+    "do": [
+     "verdicts",
+     "20260101T000000Z-aaa",
+     [
+      {
+       "id": "F2",
+       "refuted": true,
+       "verdict": "plausible",
+       "reason": "x"
+      },
+      {
+       "id": "F9",
+       "refuted": true,
+       "verdict": "plausible",
+       "reason": "x"
+      }
+     ]
+    ],
+    "refused": "'F9' appears 0 times, not once"
+   },
+   {
+    "do": [
+     "verdicts",
+     "20260101T000000Z-aaa",
+     [
+      {
+       "id": "F2",
+       "refuted": "yes",
+       "verdict": "plausible",
+       "reason": "r"
+      }
+     ]
+    ],
+    "refused": "malformed verdict: {'id': 'F2', 'refuted': 'yes', 'verdict': 'plausible', 'reason': 'r'}"
+   },
+   {
+    "do": [
+     "verdicts",
+     "20260101T000000Z-aaa",
+     [
+      {
+       "id": "F2",
+       "refuted": true,
+       "verdict": "sure",
+       "reason": "x"
+      }
+     ]
+    ],
+    "refused": "malformed verdict: {'id': 'F2', 'refuted': True, 'verdict': 'sure', 'reason': 'x'}"
+   },
+   {
+    "do": [
+     "verdicts",
+     "20260101T000000Z-aaa",
+     [
+      {
+       "id": "F2",
+       "refuted": true,
+       "verdict": "plausible",
+       "reason": 3
+      }
+     ]
+    ],
+    "refused": "malformed verdict: {'id': 'F2', 'refuted': True, 'verdict': 'plausible', 'reason': 3}"
+   },
+   {
+    "do": [
+     "list"
+    ],
+    "gives": [
+     [
+      "20260101T000000Z-aaa",
+      "pending",
+      "blind",
+      {
+       "invalid": 1,
+       "open": 1
+      }
+     ]
+    ]
+   }
+  ],
+  "end": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"plausible\", \"status\": \"invalid\", \"resolution\": \"Refuted by verifier: r\"}\n{\"id\": \"F2\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"plausible\", \"status\": \"open\"}\n",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}"
+  }
+ },
+ {
+  "case": "closing",
+  "start": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"F2\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"status\": \"fixed\"}\n",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}"
+  },
+  "steps": [
+   {
+    "do": [
+     "close",
+     "20260101T000000Z-aaa",
+     "agent",
+     ""
+    ],
+    "refused": "findings still open: ['F1']"
+   },
+   {
+    "do": [
+     "close",
+     "20260101T000000Z-aaa",
+     "robot",
+     ""
+    ],
+    "refused": "--by must be one of ('agent', 'person')"
+   },
+   {
+    "do": [
+     "delete",
+     "20260101T000000Z-aaa"
+    ],
+    "refused": "only a closed run can be deleted"
+   },
+   {
+    "do": [
+     "set",
+     "20260101T000000Z-aaa",
+     [
+      "F1"
+     ],
+     "deferred",
+     null
+    ],
+    "gives": null
+   },
+   {
+    "do": [
+     "close",
+     "20260101T000000Z-aaa",
+     "agent",
+     ""
+    ],
+    "refused": "deferred findings need a resolution saying where they went: ['F1']"
+   },
+   {
+    "do": [
+     "set",
+     "20260101T000000Z-aaa",
+     [
+      "F1"
+     ],
+     "deferred",
+     "tracked as ws-123"
+    ],
+    "gives": null
+   },
+   {
+    "do": [
+     "close",
+     "20260101T000000Z-aaa",
+     "agent",
+     "done"
+    ],
+    "gives": null
+   },
+   {
+    "do": [
+     "close",
+     "20260101T000000Z-aaa",
+     "agent",
+     ""
+    ],
+    "refused": "the run is already closed"
+   },
+   {
+    "do": [
+     "set",
+     "20260101T000000Z-aaa",
+     [
+      "F1"
+     ],
+     "fixed",
+     "x"
+    ],
+    "refused": "the run is closed; reopen it to change a finding"
+   },
+   {
+    "do": [
+     "list"
+    ],
+    "gives": [
+     [
+      "20260101T000000Z-aaa",
+      "closed",
+      "blind",
+      {
+       "deferred": 1,
+       "fixed": 1
+      }
+     ]
+    ]
+   },
+   {
+    "do": [
+     "reopen",
+     "20260101T000000Z-aaa"
+    ],
+    "gives": null
+   },
+   {
+    "do": [
+     "list"
+    ],
+    "gives": [
+     [
+      "20260101T000000Z-aaa",
+      "resolved",
+      "blind",
+      {
+       "deferred": 1,
+       "fixed": 1
+      }
+     ]
+    ]
+   },
+   {
+    "do": [
+     "reopen",
+     "20260101T000000Z-aaa"
+    ],
+    "refused": "the run is not closed"
+   },
+   {
+    "do": [
+     "close",
+     "20260101T000000Z-aaa",
+     "person",
+     ""
+    ],
+    "gives": null
+   },
+   {
+    "do": [
+     "delete",
+     "20260101T000000Z-aaa"
+    ],
+    "gives": null
+   },
+   {
+    "do": [
+     "list"
+    ],
+    "gives": []
+   }
+  ],
+  "end": {}
+ },
+ {
+  "case": "several at once",
+  "start": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"F2\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}"
+  },
+  "steps": [
+   {
+    "do": [
+     "set",
+     "20260101T000000Z-aaa",
+     [
+      "F1",
+      "F2"
+     ],
+     "fixed",
+     null
+    ],
+    "refused": "several findings need a --resolution"
+   },
+   {
+    "do": [
+     "set",
+     "20260101T000000Z-aaa",
+     [
+      "F1",
+      "F2"
+     ],
+     "fixed",
+     " "
+    ],
+    "refused": "several findings need a --resolution"
+   },
+   {
+    "do": [
+     "set",
+     "20260101T000000Z-aaa",
+     [
+      "F1",
+      "F9"
+     ],
+     "fixed",
+     "r"
+    ],
+    "refused": "'F9' appears 0 times, not once"
+   },
+   {
+    "do": [
+     "set",
+     "20260101T000000Z-aaa",
+     [
+      "F1"
+     ],
+     "gone",
+     "r"
+    ],
+    "refused": "status must be one of ('open', 'fixed', 'deferred', 'invalid')"
+   },
+   {
+    "do": [
+     "list"
+    ],
+    "gives": [
+     [
+      "20260101T000000Z-aaa",
+      "pending",
+      "blind",
+      {
+       "open": 2
+      }
+     ]
+    ]
+   },
+   {
+    "do": [
+     "set",
+     "20260101T000000Z-aaa",
+     [
+      "F1",
+      "F2"
+     ],
+     "fixed",
+     "fixed in one change"
+    ],
+    "gives": null
+   },
+   {
+    "do": [
+     "list"
+    ],
+    "gives": [
+     [
+      "20260101T000000Z-aaa",
+      "resolved",
+      "blind",
+      {
+       "fixed": 2
+      }
+     ]
+    ]
+   }
+  ],
+  "end": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"status\": \"fixed\", \"resolution\": \"fixed in one change\"}\n{\"id\": \"F2\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"status\": \"fixed\", \"resolution\": \"fixed in one change\"}\n",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}"
+  }
+ },
+ {
+  "case": "a reviewer at work",
+  "start": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"running\"}"
+  },
+  "steps": [
+   {
+    "do": [
+     "close",
+     "20260101T000000Z-aaa",
+     "agent",
+     ""
+    ],
+    "refused": "the reviewer is still running"
+   },
+   {
+    "do": [
+     "delete",
+     "20260101T000000Z-aaa"
+    ],
+    "refused": "only a closed run can be deleted"
+   }
+  ],
+  "end": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"running\"}"
+  }
+ },
+ {
+  "case": "odd line ends",
+  "start": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}"
+  },
+  "steps": [
+   {
+    "do": [
+     "set",
+     "20260101T000000Z-aaa",
+     [
+      "F1"
+     ],
+     "fixed",
+     "a\u2028b"
+    ],
+    "gives": null
+   },
+   {
+    "do": [
+     "set",
+     "20260101T000000Z-aaa",
+     [
+      "F1"
+     ],
+     "fixed",
+     "c\u0085d"
+    ],
+    "gives": null
+   },
+   {
+    "do": [
+     "set",
+     "20260101T000000Z-aaa",
+     [
+      "F1"
+     ],
+     "fixed",
+     "g \"q\" \\ \t\u0001 \ud83d\ude00"
+    ],
+    "gives": null
+   },
+   {
+    "do": [
+     "list"
+    ],
+    "gives": [
+     [
+      "20260101T000000Z-aaa",
+      "resolved",
+      "blind",
+      {
+       "fixed": 1
+      }
+     ]
+    ]
+   }
+  ],
+  "end": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"low\", \"dimension\": \"d\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"status\": \"fixed\", \"resolution\": \"g \\\"q\\\" \\\\ \\t\\u0001 \ud83d\ude00\"}\n",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}"
+  }
+ },
+ {
+  "case": "half a pair in a finding",
+  "start": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"a\\ud800b\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"F2\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"a\\ud800b\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}"
+  },
+  "steps": [
+   {
+    "do": [
+     "set",
+     "20260101T000000Z-aaa",
+     [
+      "F2"
+     ],
+     "fixed",
+     "x"
+    ],
+    "gives": null
+   },
+   {
+    "do": [
+     "list"
+    ],
+    "gives": [
+     [
+      "20260101T000000Z-aaa",
+      "pending",
+      "blind",
+      {
+       "fixed": 1,
+       "open": 1
+      }
+     ]
+    ]
+   }
+  ],
+  "end": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"a\\ud800b\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"F2\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"a\\ud800b\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"fixed\", \"resolution\": \"x\"}\n",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}"
+  }
+ },
+ {
+  "case": "a damaged file",
+  "start": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"kept\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"F3\", \"sev\n",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}"
+  },
+  "steps": [
+   {
+    "do": [
+     "set",
+     "20260101T000000Z-aaa",
+     [
+      "F1"
+     ],
+     "fixed",
+     null
+    ],
+    "refused": "findings.jsonl line 2: Unterminated string starting at: line 1 column 14 (char 13)"
+   },
+   {
+    "do": [
+     "list"
+    ],
+    "gives": [
+     [
+      "20260101T000000Z-aaa",
+      "unreadable",
+      "",
+      {}
+     ]
+    ]
+   }
+  ],
+  "end": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"kept\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"F3\", \"sev\n",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}"
+  }
+ },
+ {
+  "case": "an id that is there twice",
+  "start": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"kept\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"kept\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}"
+  },
+  "steps": [
+   {
+    "do": [
+     "set",
+     "20260101T000000Z-aaa",
+     [
+      "F1"
+     ],
+     "fixed",
+     null
+    ],
+    "refused": "'F1' appears 2 times, not once"
+   }
+  ],
+  "end": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"kept\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"kept\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}"
+  }
+ },
+ {
+  "case": "numbers and unknown fields stay",
+  "start": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"kept\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\", \"x\": [1.50, 1e3, null, {\"b\": 1, \"a\": 2}]}\n",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}"
+  },
+  "steps": [
+   {
+    "do": [
+     "set",
+     "20260101T000000Z-aaa",
+     [
+      "F1"
+     ],
+     "fixed",
+     "x"
+    ],
+    "gives": null
+   }
+  ],
+  "end": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"kept\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"fixed\", \"x\": [1.5, 1000.0, null, {\"b\": 1, \"a\": 2}], \"resolution\": \"x\"}\n",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}"
+  }
+ },
+ {
+  "case": "current is cleared",
+  "start": {
+   "20260101T000000Z-aaa/checks.jsonl": "",
+   "20260101T000000Z-aaa/findings.jsonl": "",
+   "20260101T000000Z-aaa/run.json": "{\"run_id\": \"20260101T000000Z-aaa\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}",
+   "20260102T000000Z-bbb/checks.jsonl": "",
+   "20260102T000000Z-bbb/findings.jsonl": "",
+   "20260102T000000Z-bbb/run.json": "{\"run_id\": \"20260102T000000Z-bbb\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"s\", \"base_commit\": \"abc\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"state\": \"complete\"}",
+   "current": "20260101T000000Z-aaa\n"
+  },
+  "steps": [
+   {
+    "do": [
+     "close",
+     "20260101T000000Z-aaa",
+     "agent",
+     ""
+    ],
+    "gives": null
+   },
+   {
+    "do": [
+     "close",
+     "20260102T000000Z-bbb",
+     "agent",
+     ""
+    ],
+    "gives": null
+   },
+   {
+    "do": [
+     "delete",
+     "20260102T000000Z-bbb"
+    ],
+    "gives": null
+   },
+   {
+    "do": [
+     "delete",
+     "20260101T000000Z-aaa"
+    ],
+    "gives": null
+   }
+  ],
+  "end": {}
+ }
+]

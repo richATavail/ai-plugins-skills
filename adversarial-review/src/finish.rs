@@ -1,0 +1,157 @@
+//! Ends a run once its reviewers are done.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::{
+	json::line,
+	path::told,
+	report::{order, page, rank},
+	run::{Run, SEVERITIES, facts},
+	runs::{hold, meta, replace, store_meta},
+};
+
+/// How a run ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+	/// `complete`, or `failed` where nothing shows that anybody looked.
+	pub state: &'static str,
+	/// The report; `None` for a run that failed.
+	pub report: Option<PathBuf>,
+	/// How many findings have each of [`SEVERITIES`], less the refuted ones.
+	pub counts: [usize; 3],
+	/// For existing code, how many files were read in full, and of how many.
+	pub coverage: Option<(usize, usize)>,
+	/// The ID and summary of each finding that is `high`.
+	pub high: Vec<(String, String)>,
+}
+
+/// Ends a run. `failed` names the reviewers of existing code that did not
+/// finish, and `is_failed` says that none did.
+///
+/// # Errors
+/// Why it goes on: it is over already, there is no such reviewer, or a file
+/// of it is damaged.
+pub fn finish(
+	run: &Path,
+	failed: &[String],
+	is_failed: bool,
+) -> Result<Ended, String> {
+	let _held = hold(run)?;
+	let mut meta = meta(run)?;
+	let state = meta.get("state").and_then(Value::as_str);
+	if state != Some("running") {
+		let state = state.unwrap_or("not running");
+		return Err(format!("the review is over already: it is {state}"));
+	}
+	let mut reviewers = meta.get_mut("reviewers").and_then(Value::as_array_mut);
+	for id in failed {
+		let found = reviewers
+			.iter_mut()
+			.flat_map(|all| all.iter_mut())
+			.find(|one| one["id"] == **id);
+		let Some(Value::Object(found)) = found else {
+			return Err(format!("there is no reviewer '{id}'"));
+		};
+		found.insert("failed".into(), true.into());
+	}
+	let all_failed = reviewers.is_some_and(|all| {
+		!all.is_empty() && all.iter().all(|one| one["failed"] == true)
+	});
+	let mut ended = Ended {
+		state: "failed",
+		report: None,
+		counts: [0; 3],
+		coverage: None,
+		high: Vec::new(),
+	};
+	let complete = if is_failed || all_failed {
+		None
+	} else {
+		meta.insert("state".into(), "complete".into());
+		let read = Run::with(run, facts(&line(&meta))?)?;
+		let has_any = !read.findings.is_empty() || !read.checks.is_empty();
+		has_any.then_some(read)
+	};
+	let Some(read) = complete else {
+		meta.insert("state".into(), ended.state.into());
+		store_meta(run, &meta)?;
+		return Ok(ended);
+	};
+	ended.state = "complete";
+	// The run is over only once its report is there, so that this can be tried
+	// again when the report cannot be written.
+	let report = run.join("report.html");
+	replace(&report, &page(&read))?;
+	store_meta(run, &meta)?;
+	ended.report = Some(report);
+	let mut live: Vec<_> = read
+		.findings
+		.iter()
+		.filter(|one| one.status != "invalid")
+		.collect();
+	live.sort_by(|a, b| order(&a.id).cmp(&order(&b.id)));
+	for one in &live {
+		if let Some(count) = ended.counts.get_mut(rank(&one.severity)) {
+			*count += 1;
+		}
+	}
+	ended.high = live
+		.iter()
+		.filter(|one| one.severity == SEVERITIES[0])
+		.map(|one| (one.id.clone(), one.summary.clone()))
+		.collect();
+	ended.coverage = read
+		.scope
+		.map(|scope| (scope.read_count(), scope.files.len()));
+	Ok(ended)
+}
+
+/// A file's address for a browser.
+#[must_use]
+pub fn address(path: &Path) -> String {
+	let mut address = String::from("file://");
+	let path = told(path);
+	// `//server/share` has its host already, and `C:/` no `/` before it.
+	let path = path.strip_prefix("//").unwrap_or_else(|| {
+		if !path.starts_with('/') {
+			address.push('/');
+		}
+		&path
+	});
+	for byte in path.bytes() {
+		match byte {
+			b'A'..=b'Z'
+			| b'a'..=b'z'
+			| b'0'..=b'9'
+			| b'/'
+			| b':'
+			| b'-'
+			| b'.'
+			| b'_'
+			| b'~' => {
+				address.push(byte.into());
+			}
+			byte => address.push_str(&format!("%{byte:02X}")),
+		}
+	}
+	address
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A terminal makes a link of it, which must reach the end.
+	#[test]
+	fn a_report_has_an_address() {
+		for (path, expected) in [
+			("/a b/é#1.html", "file:///a%20b/%C3%A9%231.html"),
+			("C:/a/r.html", "file:///C:/a/r.html"),
+			("//host/share/r", "file://host/share/r"),
+		] {
+			assert_eq!(address(Path::new(path)), expected);
+		}
+	}
+}

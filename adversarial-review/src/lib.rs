@@ -1,0 +1,37 @@
+//! What an adversarial review keeps: which files it is to read, what its
+//! reviewers found, and what became of each finding.
+//!
+//! A review is done by AI agents. This crate does the rest, for the Claude
+//! Code plugin of the same name: everything lies in plain files under
+//! `.adversarial-review/` in the project, one folder for each run.
+//!
+//! - [`json`] reads and writes those files as they have always been.
+//! - [`run`] is what a run's files hold.
+//! - [`report`] makes the page a person reads.
+//! - [`runs`] lists the runs, and records what became of findings.
+//! - [`start`] begins a run, [`note`] adds to it what a reviewer found, and
+//!   [`finish`] ends it.
+//! - [`editor`] opens a file for the person.
+//! - [`job`] is how the plugin asks for any of this.
+//! - [`target`] works out which files a review is to read.
+//! - [`config`] is what a person set for it.
+//! - [`git`] asks git where a project begins.
+//!
+//! The answers must be those of the Python scripts this took the place of.
+//! What they gave is kept as cases in `contract/adversarial-review`, at the
+//! top of the repository.
+
+pub mod config;
+pub mod editor;
+pub mod finish;
+pub mod git;
+pub mod job;
+pub mod json;
+pub mod note;
+mod path;
+pub mod report;
+pub mod run;
+pub mod runs;
+pub mod start;
+pub mod target;
+mod time;

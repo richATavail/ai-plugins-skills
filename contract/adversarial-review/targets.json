@@ -1,0 +1,6446 @@
+[
+ {
+  "case": "a repository",
+  "make": [
+   {
+    "write": {
+     ".gitignore": "ignored/\n",
+     "src/a.py": "1\n2\n",
+     "src/gone.py": "x\n",
+     "src/logo.png": "\u0089PNG\u0000\u0001",
+     "lib/k/one.py": "1",
+     "lib/k/two.py": "1\n",
+     "lib/z.py": "",
+     "target/t.rs": "1\n",
+     "Cargo.toml": ""
+    }
+   },
+   {
+    "git": [
+     "",
+     "init",
+     "-q",
+     "--template="
+    ]
+   },
+   {
+    "git": [
+     "",
+     "add",
+     "-A"
+    ]
+   },
+   {
+    "git": [
+     "",
+     "-c",
+     "user.name=t",
+     "-c",
+     "user.email=t@example.invalid",
+     "commit",
+     "-q",
+     "-m",
+     "x"
+    ]
+   },
+   {
+    "remove": [
+     "src/gone.py"
+    ]
+   },
+   {
+    "write": {
+     "src/new.py": "1\n",
+     "ignored/x.py": "1\n",
+     "target/build/o.rs": "1\n",
+     ".adversarial-review/r/report.html": "x\n"
+    }
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "src/a.py"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": true,
+     "paths": [
+      "src/a.py"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 1,
+      "lines": 2
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 2
+      },
+      {
+       "path": "src",
+       "files": 1,
+       "lines": 2
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "src/a.py",
+       "lines": 2
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "src"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": true,
+     "paths": [
+      "src"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 2,
+      "lines": 3
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 2,
+       "lines": 3
+      },
+      {
+       "path": "src",
+       "files": 2,
+       "lines": 3
+      }
+     ],
+     "files_listed": 2,
+     "files": [
+      {
+       "path": "src/a.py",
+       "lines": 2
+      },
+      {
+       "path": "src/new.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 2,
+     "left_out_listed": 2,
+     "left_out": [
+      {
+       "path": "src/gone.py",
+       "reason": "missing from disk"
+      },
+      {
+       "path": "src/logo.png",
+       "reason": "binary"
+      }
+     ],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "ignored"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": true,
+     "paths": [
+      "ignored"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 1,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "ignored",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "ignored/x.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": true,
+     "paths": [
+      "."
+     ],
+     "excluded": [],
+     "flagged": [
+      {
+       "path": "target",
+       "reason": "named target, beside Cargo.toml"
+      }
+     ],
+     "total": {
+      "files": 7,
+      "lines": 6
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 7,
+       "lines": 6
+      },
+      {
+       "path": "lib",
+       "files": 3,
+       "lines": 2
+      },
+      {
+       "path": "lib/k",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "src",
+       "files": 2,
+       "lines": 3
+      }
+     ],
+     "files_listed": 7,
+     "files": [
+      {
+       "path": ".gitignore",
+       "lines": 1
+      },
+      {
+       "path": "Cargo.toml",
+       "lines": 0
+      },
+      {
+       "path": "lib/k/one.py",
+       "lines": 1
+      },
+      {
+       "path": "lib/k/two.py",
+       "lines": 1
+      },
+      {
+       "path": "lib/z.py",
+       "lines": 0
+      },
+      {
+       "path": "src/a.py",
+       "lines": 2
+      },
+      {
+       "path": "src/new.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 2,
+     "left_out_listed": 2,
+     "left_out": [
+      {
+       "path": "src/gone.py",
+       "reason": "missing from disk"
+      },
+      {
+       "path": "src/logo.png",
+       "reason": "binary"
+      }
+     ],
+     "git_ignored_total": 1,
+     "git_ignored_listed": 1,
+     "git_ignored": [
+      {
+       "path": "ignored/",
+       "reason": "ignored by git"
+      }
+     ]
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "lib",
+      "lib/k/one.py"
+     ],
+     "exclude": [
+      "lib/k"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": true,
+     "paths": [
+      "lib",
+      "lib/k/one.py"
+     ],
+     "excluded": [
+      {
+       "path": "lib/k",
+       "by": "person",
+       "reason": "excluded by the person"
+      }
+     ],
+     "flagged": [],
+     "total": {
+      "files": 2,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 2,
+       "lines": 1
+      },
+      {
+       "path": "lib",
+       "files": 2,
+       "lines": 1
+      },
+      {
+       "path": "lib/k",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 2,
+     "files": [
+      {
+       "path": "lib/k/one.py",
+       "lines": 1
+      },
+      {
+       "path": "lib/z.py",
+       "lines": 0
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "target"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": true,
+     "paths": [
+      "target"
+     ],
+     "excluded": [],
+     "flagged": [
+      {
+       "path": "target/build",
+       "reason": "named build"
+      }
+     ],
+     "total": {
+      "files": 1,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "target",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "target/t.rs",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ],
+     "keep": [
+      "target"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": true,
+     "paths": [
+      "."
+     ],
+     "excluded": [],
+     "flagged": [
+      {
+       "path": "target/build",
+       "reason": "named build"
+      }
+     ],
+     "total": {
+      "files": 8,
+      "lines": 7
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 8,
+       "lines": 7
+      },
+      {
+       "path": "lib",
+       "files": 3,
+       "lines": 2
+      },
+      {
+       "path": "lib/k",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "src",
+       "files": 2,
+       "lines": 3
+      },
+      {
+       "path": "target",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 8,
+     "files": [
+      {
+       "path": ".gitignore",
+       "lines": 1
+      },
+      {
+       "path": "Cargo.toml",
+       "lines": 0
+      },
+      {
+       "path": "lib/k/one.py",
+       "lines": 1
+      },
+      {
+       "path": "lib/k/two.py",
+       "lines": 1
+      },
+      {
+       "path": "lib/z.py",
+       "lines": 0
+      },
+      {
+       "path": "src/a.py",
+       "lines": 2
+      },
+      {
+       "path": "src/new.py",
+       "lines": 1
+      },
+      {
+       "path": "target/t.rs",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 2,
+     "left_out_listed": 2,
+     "left_out": [
+      {
+       "path": "src/gone.py",
+       "reason": "missing from disk"
+      },
+      {
+       "path": "src/logo.png",
+       "reason": "binary"
+      }
+     ],
+     "git_ignored_total": 1,
+     "git_ignored_listed": 1,
+     "git_ignored": [
+      {
+       "path": "ignored/",
+       "reason": "ignored by git"
+      }
+     ]
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ],
+     "leave_out": [
+      {
+       "path": "target",
+       "reason": "build output"
+      }
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": true,
+     "paths": [
+      "."
+     ],
+     "excluded": [
+      {
+       "path": "target",
+       "by": "agent",
+       "reason": "build output"
+      }
+     ],
+     "flagged": [],
+     "total": {
+      "files": 7,
+      "lines": 6
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 7,
+       "lines": 6
+      },
+      {
+       "path": "lib",
+       "files": 3,
+       "lines": 2
+      },
+      {
+       "path": "lib/k",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "src",
+       "files": 2,
+       "lines": 3
+      }
+     ],
+     "files_listed": 7,
+     "files": [
+      {
+       "path": ".gitignore",
+       "lines": 1
+      },
+      {
+       "path": "Cargo.toml",
+       "lines": 0
+      },
+      {
+       "path": "lib/k/one.py",
+       "lines": 1
+      },
+      {
+       "path": "lib/k/two.py",
+       "lines": 1
+      },
+      {
+       "path": "lib/z.py",
+       "lines": 0
+      },
+      {
+       "path": "src/a.py",
+       "lines": 2
+      },
+      {
+       "path": "src/new.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 2,
+     "left_out_listed": 2,
+     "left_out": [
+      {
+       "path": "src/gone.py",
+       "reason": "missing from disk"
+      },
+      {
+       "path": "src/logo.png",
+       "reason": "binary"
+      }
+     ],
+     "git_ignored_total": 1,
+     "git_ignored_listed": 1,
+     "git_ignored": [
+      {
+       "path": "ignored/",
+       "reason": "ignored by git"
+      }
+     ]
+    }
+   },
+   {
+    "ask": {
+     "cwd": "src",
+     "paths": [
+      ".."
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": true,
+     "paths": [
+      "."
+     ],
+     "excluded": [],
+     "flagged": [
+      {
+       "path": "target",
+       "reason": "named target, beside Cargo.toml"
+      }
+     ],
+     "total": {
+      "files": 7,
+      "lines": 6
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 7,
+       "lines": 6
+      },
+      {
+       "path": "lib",
+       "files": 3,
+       "lines": 2
+      },
+      {
+       "path": "lib/k",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "src",
+       "files": 2,
+       "lines": 3
+      }
+     ],
+     "files_listed": 7,
+     "files": [
+      {
+       "path": ".gitignore",
+       "lines": 1
+      },
+      {
+       "path": "Cargo.toml",
+       "lines": 0
+      },
+      {
+       "path": "lib/k/one.py",
+       "lines": 1
+      },
+      {
+       "path": "lib/k/two.py",
+       "lines": 1
+      },
+      {
+       "path": "lib/z.py",
+       "lines": 0
+      },
+      {
+       "path": "src/a.py",
+       "lines": 2
+      },
+      {
+       "path": "src/new.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 2,
+     "left_out_listed": 2,
+     "left_out": [
+      {
+       "path": "src/gone.py",
+       "reason": "missing from disk"
+      },
+      {
+       "path": "src/logo.png",
+       "reason": "binary"
+      }
+     ],
+     "git_ignored_total": 1,
+     "git_ignored_listed": 1,
+     "git_ignored": [
+      {
+       "path": "ignored/",
+       "reason": "ignored by git"
+      }
+     ]
+    }
+   },
+   {
+    "ask": {
+     "cwd": "src",
+     "paths": [
+      ".."
+     ],
+     "leave_out": [
+      {
+       "path": "target",
+       "reason": "output"
+      }
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": true,
+     "paths": [
+      "."
+     ],
+     "excluded": [
+      {
+       "path": "target",
+       "by": "agent",
+       "reason": "output"
+      }
+     ],
+     "flagged": [],
+     "total": {
+      "files": 7,
+      "lines": 6
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 7,
+       "lines": 6
+      },
+      {
+       "path": "lib",
+       "files": 3,
+       "lines": 2
+      },
+      {
+       "path": "lib/k",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "src",
+       "files": 2,
+       "lines": 3
+      }
+     ],
+     "files_listed": 7,
+     "files": [
+      {
+       "path": ".gitignore",
+       "lines": 1
+      },
+      {
+       "path": "Cargo.toml",
+       "lines": 0
+      },
+      {
+       "path": "lib/k/one.py",
+       "lines": 1
+      },
+      {
+       "path": "lib/k/two.py",
+       "lines": 1
+      },
+      {
+       "path": "lib/z.py",
+       "lines": 0
+      },
+      {
+       "path": "src/a.py",
+       "lines": 2
+      },
+      {
+       "path": "src/new.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 2,
+     "left_out_listed": 2,
+     "left_out": [
+      {
+       "path": "src/gone.py",
+       "reason": "missing from disk"
+      },
+      {
+       "path": "src/logo.png",
+       "reason": "binary"
+      }
+     ],
+     "git_ignored_total": 1,
+     "git_ignored_listed": 1,
+     "git_ignored": [
+      {
+       "path": "ignored/",
+       "reason": "ignored by git"
+      }
+     ]
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "target"
+     ],
+     "leave_out": [
+      {
+       "path": "target",
+       "reason": "x"
+      }
+     ]
+    },
+    "refused": "decided twice: target"
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "src"
+     ],
+     "keep": [
+      "target"
+     ]
+    },
+    "refused": "not in what was picked: target"
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "src"
+     ],
+     "leave_out": [
+      {
+       "path": "src/no",
+       "reason": "x"
+      }
+     ]
+    },
+    "refused": "no such file or folder: src/no"
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "src"
+     ],
+     "leave_out": [
+      {
+       "path": "src/a.py",
+       "reason": " "
+      }
+     ]
+    },
+    "refused": "--leave-out needs a reason, as PATH=REASON: src/a.py= "
+   },
+   {
+    "ask": {
+     "cwd": "src",
+     "paths": [
+      "../lib/z.py"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": true,
+     "paths": [
+      "lib/z.py"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 1,
+      "lines": 0
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 0
+      },
+      {
+       "path": "lib",
+       "files": 1,
+       "lines": 0
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "lib/z.py",
+       "lines": 0
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "nope"
+     ]
+    },
+    "refused": "no such file or folder: nope"
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "src"
+     ],
+     "exclude": [
+      "nope"
+     ]
+    },
+    "refused": "no such file or folder: nope"
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "src"
+     ],
+     "exclude": [
+      "src"
+     ]
+    },
+    "refused": "both picked and excluded: src"
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "src/logo.png"
+     ]
+    },
+    "refused": "nothing to review in what was picked; src/logo.png: binary"
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": []
+    },
+    "refused": "at least one --path is needed"
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      ""
+     ]
+    },
+    "refused": "no such file or folder: "
+   }
+  ]
+ },
+ {
+  "case": "no commit yet",
+  "make": [
+   {
+    "write": {
+     "a.py": "1\n"
+    }
+   },
+   {
+    "git": [
+     "",
+     "init",
+     "-q",
+     "--template="
+    ]
+   },
+   {
+    "git": [
+     "",
+     "add",
+     "-A"
+    ]
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "a.py"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      "a.py"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 1,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "a.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   }
+  ]
+ },
+ {
+  "case": "what git ignores",
+  "make": [
+   {
+    "write": {
+     ".gitignore": "node_modules/\n__pycache__/\n*.log\nout/\n",
+     "src/a.py": "1\n",
+     "out/kept.py": "1\n"
+    }
+   },
+   {
+    "git": [
+     "",
+     "init",
+     "-q",
+     "--template="
+    ]
+   },
+   {
+    "git": [
+     "",
+     "add",
+     "-A"
+    ]
+   },
+   {
+    "git": [
+     "",
+     "add",
+     "-f",
+     "out/kept.py"
+    ]
+   },
+   {
+    "write": {
+     "src/x.log": "1\n",
+     "src/deep/__pycache__/m.pyc": "1\n",
+     "logs/1.log": "1\n",
+     "node_modules/m/i.js": "1\n",
+     "node_modules/n/i.js": "1\n",
+     "out/made.py": "1\n",
+     ".adversarial-review/r/x.log": "1\n"
+    }
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      "."
+     ],
+     "excluded": [],
+     "flagged": [
+      {
+       "path": "out",
+       "reason": "named out"
+      }
+     ],
+     "total": {
+      "files": 2,
+      "lines": 5
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 2,
+       "lines": 5
+      },
+      {
+       "path": "src",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 2,
+     "files": [
+      {
+       "path": ".gitignore",
+       "lines": 4
+      },
+      {
+       "path": "src/a.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 5,
+     "git_ignored_listed": 5,
+     "git_ignored": [
+      {
+       "path": "logs/",
+       "reason": "ignored by git"
+      },
+      {
+       "path": "node_modules/",
+       "reason": "ignored by git"
+      },
+      {
+       "path": "src/deep/",
+       "reason": "ignored by git"
+      },
+      {
+       "path": "out/made.py",
+       "reason": "ignored by git"
+      },
+      {
+       "path": "src/x.log",
+       "reason": "ignored by git"
+      }
+     ]
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "src"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      "src"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 1,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "src",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "src/a.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 2,
+     "git_ignored_listed": 2,
+     "git_ignored": [
+      {
+       "path": "src/deep/",
+       "reason": "ignored by git"
+      },
+      {
+       "path": "src/x.log",
+       "reason": "ignored by git"
+      }
+     ]
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "src/a.py"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      "src/a.py"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 1,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "src",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "src/a.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "node_modules"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      "node_modules"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 2,
+      "lines": 2
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "node_modules",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "node_modules/m",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "node_modules/n",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 2,
+     "files": [
+      {
+       "path": "node_modules/m/i.js",
+       "lines": 1
+      },
+      {
+       "path": "node_modules/n/i.js",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      ".",
+      "node_modules",
+      "src/x.log",
+      "logs"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      ".",
+      "node_modules",
+      "src/x.log",
+      "logs"
+     ],
+     "excluded": [],
+     "flagged": [
+      {
+       "path": "out",
+       "reason": "named out"
+      }
+     ],
+     "total": {
+      "files": 6,
+      "lines": 9
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 6,
+       "lines": 9
+      },
+      {
+       "path": "logs",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "node_modules",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "node_modules/m",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "node_modules/n",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "src",
+       "files": 2,
+       "lines": 2
+      }
+     ],
+     "files_listed": 6,
+     "files": [
+      {
+       "path": ".gitignore",
+       "lines": 4
+      },
+      {
+       "path": "logs/1.log",
+       "lines": 1
+      },
+      {
+       "path": "node_modules/m/i.js",
+       "lines": 1
+      },
+      {
+       "path": "node_modules/n/i.js",
+       "lines": 1
+      },
+      {
+       "path": "src/a.py",
+       "lines": 1
+      },
+      {
+       "path": "src/x.log",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 2,
+     "git_ignored_listed": 2,
+     "git_ignored": [
+      {
+       "path": "src/deep/",
+       "reason": "ignored by git"
+      },
+      {
+       "path": "out/made.py",
+       "reason": "ignored by git"
+      }
+     ]
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      ".",
+      "node_modules/m"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      ".",
+      "node_modules/m"
+     ],
+     "excluded": [],
+     "flagged": [
+      {
+       "path": "out",
+       "reason": "named out"
+      }
+     ],
+     "total": {
+      "files": 3,
+      "lines": 6
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 3,
+       "lines": 6
+      },
+      {
+       "path": "node_modules",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "node_modules/m",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "src",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 3,
+     "files": [
+      {
+       "path": ".gitignore",
+       "lines": 4
+      },
+      {
+       "path": "node_modules/m/i.js",
+       "lines": 1
+      },
+      {
+       "path": "src/a.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 5,
+     "git_ignored_listed": 5,
+     "git_ignored": [
+      {
+       "path": "logs/",
+       "reason": "ignored by git"
+      },
+      {
+       "path": "node_modules/",
+       "reason": "ignored by git, except what was picked in it"
+      },
+      {
+       "path": "src/deep/",
+       "reason": "ignored by git"
+      },
+      {
+       "path": "out/made.py",
+       "reason": "ignored by git"
+      },
+      {
+       "path": "src/x.log",
+       "reason": "ignored by git"
+      }
+     ]
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ],
+     "exclude": [
+      "src",
+      "logs"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      "."
+     ],
+     "excluded": [
+      {
+       "path": "src",
+       "by": "person",
+       "reason": "excluded by the person"
+      },
+      {
+       "path": "logs",
+       "by": "person",
+       "reason": "excluded by the person"
+      }
+     ],
+     "flagged": [
+      {
+       "path": "out",
+       "reason": "named out"
+      }
+     ],
+     "total": {
+      "files": 1,
+      "lines": 4
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 4
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": ".gitignore",
+       "lines": 4
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 2,
+     "git_ignored_listed": 2,
+     "git_ignored": [
+      {
+       "path": "node_modules/",
+       "reason": "ignored by git"
+      },
+      {
+       "path": "out/made.py",
+       "reason": "ignored by git"
+      }
+     ]
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ],
+     "leave_out": [
+      {
+       "path": "src",
+       "reason": "x"
+      }
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      "."
+     ],
+     "excluded": [
+      {
+       "path": "src",
+       "by": "agent",
+       "reason": "x"
+      }
+     ],
+     "flagged": [
+      {
+       "path": "out",
+       "reason": "named out"
+      }
+     ],
+     "total": {
+      "files": 1,
+      "lines": 4
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 4
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": ".gitignore",
+       "lines": 4
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 3,
+     "git_ignored_listed": 3,
+     "git_ignored": [
+      {
+       "path": "logs/",
+       "reason": "ignored by git"
+      },
+      {
+       "path": "node_modules/",
+       "reason": "ignored by git"
+      },
+      {
+       "path": "out/made.py",
+       "reason": "ignored by git"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "case": "names",
+  "make": [
+   {
+    "write": {
+     "d/$x.py": "1\n",
+     "d/'q'.py": "1\n",
+     "d/a b.py": "1\n",
+     "d/-dash.py": "1\n",
+     "d/\u00e9.py": "1\n",
+     "d/[a].py": "1\n"
+    }
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "d"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "d"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 6,
+      "lines": 6
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 6,
+       "lines": 6
+      },
+      {
+       "path": "d",
+       "files": 6,
+       "lines": 6
+      }
+     ],
+     "files_listed": 6,
+     "files": [
+      {
+       "path": "d/$x.py",
+       "lines": 1
+      },
+      {
+       "path": "d/'q'.py",
+       "lines": 1
+      },
+      {
+       "path": "d/-dash.py",
+       "lines": 1
+      },
+      {
+       "path": "d/[a].py",
+       "lines": 1
+      },
+      {
+       "path": "d/a b.py",
+       "lines": 1
+      },
+      {
+       "path": "d/\u00e9.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "d/[a].py"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "d/[a].py"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 1,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "d",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "d/[a].py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   }
+  ]
+ },
+ {
+  "case": "names, git",
+  "make": [
+   {
+    "write": {
+     "d/$x.py": "1\n",
+     "d/'q'.py": "1\n",
+     "d/a b.py": "1\n",
+     "d/-dash.py": "1\n",
+     "d/\u00e9.py": "1\n",
+     "d/[a].py": "1\n"
+    }
+   },
+   {
+    "git": [
+     "",
+     "init",
+     "-q",
+     "--template="
+    ]
+   },
+   {
+    "git": [
+     "",
+     "add",
+     "-A"
+    ]
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "d"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      "d"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 6,
+      "lines": 6
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 6,
+       "lines": 6
+      },
+      {
+       "path": "d",
+       "files": 6,
+       "lines": 6
+      }
+     ],
+     "files_listed": 6,
+     "files": [
+      {
+       "path": "d/$x.py",
+       "lines": 1
+      },
+      {
+       "path": "d/'q'.py",
+       "lines": 1
+      },
+      {
+       "path": "d/-dash.py",
+       "lines": 1
+      },
+      {
+       "path": "d/[a].py",
+       "lines": 1
+      },
+      {
+       "path": "d/a b.py",
+       "lines": 1
+      },
+      {
+       "path": "d/\u00e9.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "d/[a].py"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      "d/[a].py"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 1,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "d",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "d/[a].py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   }
+  ]
+ },
+ {
+  "case": "names of Unix",
+  "make": [
+   {
+    "write": {
+     "d/$x.py": "1\n",
+     "d/'q'.py": "1\n",
+     "d/a b.py": "1\n",
+     "d/-dash.py": "1\n",
+     "d/\u00e9.py": "1\n",
+     "d/[a].py": "1\n",
+     "d/*.py": "1\n",
+     "d/:(top)y.py": "1\n",
+     "d/two\nlines.py": "1\n",
+     "d/u\u2028.py": "1\n"
+    }
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "d"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "d"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 8,
+      "lines": 8
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 8,
+       "lines": 8
+      },
+      {
+       "path": "d",
+       "files": 8,
+       "lines": 8
+      }
+     ],
+     "files_listed": 8,
+     "files": [
+      {
+       "path": "d/$x.py",
+       "lines": 1
+      },
+      {
+       "path": "d/'q'.py",
+       "lines": 1
+      },
+      {
+       "path": "d/*.py",
+       "lines": 1
+      },
+      {
+       "path": "d/-dash.py",
+       "lines": 1
+      },
+      {
+       "path": "d/:(top)y.py",
+       "lines": 1
+      },
+      {
+       "path": "d/[a].py",
+       "lines": 1
+      },
+      {
+       "path": "d/a b.py",
+       "lines": 1
+      },
+      {
+       "path": "d/\u00e9.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 2,
+     "left_out_listed": 2,
+     "left_out": [
+      {
+       "path": "d/two\nlines.py",
+       "reason": "unsupported name"
+      },
+      {
+       "path": "d/u\u2028.py",
+       "reason": "unsupported name"
+      }
+     ],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "d/*.py"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "d/*.py"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 1,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "d",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "d/*.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   }
+  ],
+  "unix": true
+ },
+ {
+  "case": "names of Unix, git",
+  "make": [
+   {
+    "write": {
+     "d/$x.py": "1\n",
+     "d/'q'.py": "1\n",
+     "d/a b.py": "1\n",
+     "d/-dash.py": "1\n",
+     "d/\u00e9.py": "1\n",
+     "d/[a].py": "1\n",
+     "d/*.py": "1\n",
+     "d/:(top)y.py": "1\n",
+     "d/two\nlines.py": "1\n",
+     "d/u\u2028.py": "1\n"
+    }
+   },
+   {
+    "git": [
+     "",
+     "init",
+     "-q",
+     "--template="
+    ]
+   },
+   {
+    "git": [
+     "",
+     "add",
+     "-A"
+    ]
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "d"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      "d"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 8,
+      "lines": 8
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 8,
+       "lines": 8
+      },
+      {
+       "path": "d",
+       "files": 8,
+       "lines": 8
+      }
+     ],
+     "files_listed": 8,
+     "files": [
+      {
+       "path": "d/$x.py",
+       "lines": 1
+      },
+      {
+       "path": "d/'q'.py",
+       "lines": 1
+      },
+      {
+       "path": "d/*.py",
+       "lines": 1
+      },
+      {
+       "path": "d/-dash.py",
+       "lines": 1
+      },
+      {
+       "path": "d/:(top)y.py",
+       "lines": 1
+      },
+      {
+       "path": "d/[a].py",
+       "lines": 1
+      },
+      {
+       "path": "d/a b.py",
+       "lines": 1
+      },
+      {
+       "path": "d/\u00e9.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 2,
+     "left_out_listed": 2,
+     "left_out": [
+      {
+       "path": "d/two\nlines.py",
+       "reason": "unsupported name"
+      },
+      {
+       "path": "d/u\u2028.py",
+       "reason": "unsupported name"
+      }
+     ],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "d/*.py"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      "d/*.py"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 1,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "d",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "d/*.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   }
+  ],
+  "unix": true
+ },
+ {
+  "case": "links",
+  "make": [
+   {
+    "write": {
+     "l/d/a.py": "1\n",
+     "l/e.py": "1\n",
+     "secret.py": "x\n"
+    }
+   },
+   {
+    "link": {
+     "l/d/loop": "l/d",
+     "l/d/out.py": "secret.py",
+     "l/d/in.py": "l/e.py",
+     "via": "l"
+    }
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "l",
+     "paths": [
+      "d"
+     ]
+    },
+    "gives": {
+     "root": "l",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "d"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 2,
+      "lines": 2
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "d",
+       "files": 2,
+       "lines": 2
+      }
+     ],
+     "files_listed": 2,
+     "files": [
+      {
+       "path": "d/a.py",
+       "lines": 1
+      },
+      {
+       "path": "d/in.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 2,
+     "left_out_listed": 2,
+     "left_out": [
+      {
+       "path": "d/loop",
+       "reason": "link to a folder"
+      },
+      {
+       "path": "d/out.py",
+       "reason": "link outside the root"
+      }
+     ],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "via",
+     "paths": [
+      "d/a.py"
+     ]
+    },
+    "gives": {
+     "root": "l",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "d/a.py"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 1,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "d",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "d/a.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   }
+  ]
+ },
+ {
+  "case": "links, git",
+  "make": [
+   {
+    "write": {
+     "l/d/a.py": "1\n",
+     "l/e.py": "1\n",
+     "secret.py": "x\n"
+    }
+   },
+   {
+    "link": {
+     "l/d/loop": "l/d",
+     "l/d/out.py": "secret.py",
+     "l/d/in.py": "l/e.py",
+     "via": "l"
+    }
+   },
+   {
+    "git": [
+     "l",
+     "init",
+     "-q",
+     "--template="
+    ]
+   },
+   {
+    "git": [
+     "l",
+     "add",
+     "-A"
+    ]
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "l",
+     "paths": [
+      "d"
+     ]
+    },
+    "gives": {
+     "root": "l",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      "d"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 2,
+      "lines": 2
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "d",
+       "files": 2,
+       "lines": 2
+      }
+     ],
+     "files_listed": 2,
+     "files": [
+      {
+       "path": "d/a.py",
+       "lines": 1
+      },
+      {
+       "path": "d/in.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 2,
+     "left_out_listed": 2,
+     "left_out": [
+      {
+       "path": "d/loop",
+       "reason": "link to a folder"
+      },
+      {
+       "path": "d/out.py",
+       "reason": "link outside the root"
+      }
+     ],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "via",
+     "paths": [
+      "d/a.py"
+     ]
+    },
+    "gives": {
+     "root": "l",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      "d/a.py"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 1,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "d",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "d/a.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "l",
+     "paths": [
+      "d"
+     ],
+     "exclude": [
+      "d/in.py"
+     ]
+    },
+    "gives": {
+     "root": "l",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      "d"
+     ],
+     "excluded": [
+      {
+       "path": "d/in.py",
+       "by": "person",
+       "reason": "excluded by the person"
+      }
+     ],
+     "flagged": [],
+     "total": {
+      "files": 1,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "d",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "d/a.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 2,
+     "left_out_listed": 2,
+     "left_out": [
+      {
+       "path": "d/loop",
+       "reason": "link to a folder"
+      },
+      {
+       "path": "d/out.py",
+       "reason": "link outside the root"
+      }
+     ],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   }
+  ]
+ },
+ {
+  "case": "repositories within",
+  "make": [
+   {
+    "write": {
+     "a.py": "1\n",
+     "sub/b.py": "1\n",
+     "loose/c.py": "1\n"
+    }
+   },
+   {
+    "git": [
+     "sub",
+     "init",
+     "-q",
+     "--template="
+    ]
+   },
+   {
+    "git": [
+     "sub",
+     "add",
+     "-A"
+    ]
+   },
+   {
+    "git": [
+     "sub",
+     "-c",
+     "user.name=t",
+     "-c",
+     "user.email=t@example.invalid",
+     "commit",
+     "-q",
+     "-m",
+     "x"
+    ]
+   },
+   {
+    "git": [
+     "loose",
+     "init",
+     "-q",
+     "--template="
+    ]
+   },
+   {
+    "git": [
+     "loose",
+     "add",
+     "-A"
+    ]
+   },
+   {
+    "git": [
+     "loose",
+     "-c",
+     "user.name=t",
+     "-c",
+     "user.email=t@example.invalid",
+     "commit",
+     "-q",
+     "-m",
+     "x"
+    ]
+   },
+   {
+    "git": [
+     "",
+     "init",
+     "-q",
+     "--template="
+    ]
+   },
+   {
+    "submodule": "sub"
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      "."
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 1,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "a.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 2,
+     "left_out_listed": 2,
+     "left_out": [
+      {
+       "path": "loose",
+       "reason": "nested repository"
+      },
+      {
+       "path": "sub",
+       "reason": "submodule"
+      }
+     ],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      ".",
+      "sub",
+      "loose"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      ".",
+      "sub",
+      "loose"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 3,
+      "lines": 3
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 3,
+       "lines": 3
+      },
+      {
+       "path": "loose",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "sub",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 3,
+     "files": [
+      {
+       "path": "a.py",
+       "lines": 1
+      },
+      {
+       "path": "loose/c.py",
+       "lines": 1
+      },
+      {
+       "path": "sub/b.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   }
+  ]
+ },
+ {
+  "case": "no repository",
+  "make": [
+   {
+    "write": {
+     "one/x.py": "1\n",
+     "one/.cache/c.py": "1\n",
+     "one/.cache/big/b.py": "1\n",
+     "one/node_modules/m/i.js": "1\n",
+     "two/y.py": "1\n",
+     ".adversarial-review/r/report.html": "x\n"
+    }
+   },
+   {
+    "write": {
+     "away/z.py": "1\n"
+    }
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "one"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "one"
+     ],
+     "excluded": [],
+     "flagged": [
+      {
+       "path": "one/node_modules",
+       "reason": "named node_modules"
+      }
+     ],
+     "total": {
+      "files": 1,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "one",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "one/x.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 1,
+     "left_out_listed": 1,
+     "left_out": [
+      {
+       "path": "one/.cache",
+       "reason": "hidden folder"
+      }
+     ],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "one/.cache"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "one/.cache"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 2,
+      "lines": 2
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "one",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "one/.cache",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "one/.cache/big",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 2,
+     "files": [
+      {
+       "path": "one/.cache/big/b.py",
+       "lines": 1
+      },
+      {
+       "path": "one/.cache/c.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "one"
+     ],
+     "exclude": [
+      "one/.cache/big"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "one"
+     ],
+     "excluded": [
+      {
+       "path": "one/.cache/big",
+       "by": "person",
+       "reason": "excluded by the person"
+      }
+     ],
+     "flagged": [
+      {
+       "path": "one/node_modules",
+       "reason": "named node_modules"
+      }
+     ],
+     "total": {
+      "files": 1,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "one",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "one/x.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 1,
+     "left_out_listed": 1,
+     "left_out": [
+      {
+       "path": "one/.cache",
+       "reason": "hidden folder"
+      }
+     ],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "one",
+      "one/.cache/big"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "one",
+      "one/.cache/big"
+     ],
+     "excluded": [],
+     "flagged": [
+      {
+       "path": "one/node_modules",
+       "reason": "named node_modules"
+      }
+     ],
+     "total": {
+      "files": 2,
+      "lines": 2
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "one",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "one/.cache",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "one/.cache/big",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 2,
+     "files": [
+      {
+       "path": "one/.cache/big/b.py",
+       "lines": 1
+      },
+      {
+       "path": "one/x.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 1,
+     "left_out_listed": 1,
+     "left_out": [
+      {
+       "path": "one/.cache",
+       "reason": "hidden folder"
+      }
+     ],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "away",
+     "paths": [
+      "../one/x.py",
+      "../two"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "one/x.py",
+      "two"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 2,
+      "lines": 2
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "one",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "two",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 2,
+     "files": [
+      {
+       "path": "one/x.py",
+       "lines": 1
+      },
+      {
+       "path": "two/y.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "away",
+     "paths": [
+      "../one"
+     ]
+    },
+    "gives": {
+     "root": "one",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "."
+     ],
+     "excluded": [],
+     "flagged": [
+      {
+       "path": "node_modules",
+       "reason": "named node_modules"
+      }
+     ],
+     "total": {
+      "files": 1,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "x.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 1,
+     "left_out_listed": 1,
+     "left_out": [
+      {
+       "path": ".cache",
+       "reason": "hidden folder"
+      }
+     ],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "."
+     ],
+     "excluded": [],
+     "flagged": [
+      {
+       "path": "one/node_modules",
+       "reason": "named node_modules"
+      }
+     ],
+     "total": {
+      "files": 3,
+      "lines": 3
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 3,
+       "lines": 3
+      },
+      {
+       "path": "away",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "one",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "two",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 3,
+     "files": [
+      {
+       "path": "away/z.py",
+       "lines": 1
+      },
+      {
+       "path": "one/x.py",
+       "lines": 1
+      },
+      {
+       "path": "two/y.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 1,
+     "left_out_listed": 1,
+     "left_out": [
+      {
+       "path": "one/.cache",
+       "reason": "hidden folder"
+      }
+     ],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ],
+     "keep": [
+      "one/node_modules"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "."
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 4,
+      "lines": 4
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 4,
+       "lines": 4
+      },
+      {
+       "path": "away",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "one",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "one/node_modules",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "one/node_modules/m",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "two",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 4,
+     "files": [
+      {
+       "path": "away/z.py",
+       "lines": 1
+      },
+      {
+       "path": "one/node_modules/m/i.js",
+       "lines": 1
+      },
+      {
+       "path": "one/x.py",
+       "lines": 1
+      },
+      {
+       "path": "two/y.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 1,
+     "left_out_listed": 1,
+     "left_out": [
+      {
+       "path": "one/.cache",
+       "reason": "hidden folder"
+      }
+     ],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   }
+  ]
+ },
+ {
+  "case": "configured",
+  "make": [
+   {
+    "write": {
+     "gen/a.py": "1\n",
+     "gen/deep/b.py": "1\n",
+     "genuine.py": "1\n",
+     "src/c_pb2.py": "1\n",
+     "src/d.py": "1\n",
+     "made/e.py": "1\n"
+    }
+   },
+   {
+    "write": {
+     ".claude/adversarial-review.toml": "[ignore]\npaths = [\"gen/\", \"*_pb2.py\", \"unused\"]\n[path]\nbuild_folders = [\"made\"]\n"
+    }
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "."
+     ],
+     "excluded": [
+      {
+       "path": "gen",
+       "by": "config",
+       "reason": "ignored by configuration"
+      },
+      {
+       "path": "*_pb2.py",
+       "by": "config",
+       "reason": "ignored by configuration"
+      }
+     ],
+     "flagged": [
+      {
+       "path": "made",
+       "reason": "named made"
+      }
+     ],
+     "total": {
+      "files": 2,
+      "lines": 2
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "src",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 2,
+     "files": [
+      {
+       "path": "genuine.py",
+       "lines": 1
+      },
+      {
+       "path": "src/d.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 1,
+     "left_out_listed": 1,
+     "left_out": [
+      {
+       "path": ".claude",
+       "reason": "hidden folder"
+      }
+     ],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "gen",
+      "src"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "gen",
+      "src"
+     ],
+     "excluded": [
+      {
+       "path": "gen",
+       "by": "config",
+       "reason": "ignored by configuration"
+      },
+      {
+       "path": "*_pb2.py",
+       "by": "config",
+       "reason": "ignored by configuration"
+      }
+     ],
+     "flagged": [],
+     "total": {
+      "files": 1,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "src",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "src/d.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   }
+  ]
+ },
+ {
+  "case": "configured, git",
+  "make": [
+   {
+    "write": {
+     "gen/a.py": "1\n",
+     "gen/deep/b.py": "1\n",
+     "genuine.py": "1\n",
+     "src/c_pb2.py": "1\n",
+     "src/d.py": "1\n",
+     "made/e.py": "1\n"
+    }
+   },
+   {
+    "git": [
+     "",
+     "init",
+     "-q",
+     "--template="
+    ]
+   },
+   {
+    "git": [
+     "",
+     "add",
+     "-A"
+    ]
+   },
+   {
+    "write": {
+     ".claude/adversarial-review.toml": "[ignore]\npaths = [\"gen/\", \"*_pb2.py\", \"unused\"]\n[path]\nbuild_folders = [\"made\"]\n"
+    }
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": true,
+     "head": false,
+     "run_suffix": "nocommit",
+     "paths": [
+      "."
+     ],
+     "excluded": [
+      {
+       "path": "gen",
+       "by": "config",
+       "reason": "ignored by configuration"
+      },
+      {
+       "path": "*_pb2.py",
+       "by": "config",
+       "reason": "ignored by configuration"
+      }
+     ],
+     "flagged": [
+      {
+       "path": "made",
+       "reason": "named made"
+      }
+     ],
+     "total": {
+      "files": 3,
+      "lines": 6
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 3,
+       "lines": 6
+      },
+      {
+       "path": ".claude",
+       "files": 1,
+       "lines": 4
+      },
+      {
+       "path": "src",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 3,
+     "files": [
+      {
+       "path": ".claude/adversarial-review.toml",
+       "lines": 4
+      },
+      {
+       "path": "genuine.py",
+       "lines": 1
+      },
+      {
+       "path": "src/d.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   }
+  ]
+ },
+ {
+  "case": "other folder names",
+  "make": [
+   {
+    "write": {
+     "one/x.py": "1\n",
+     "one/.cache/c.py": "1\n",
+     "one/.cache/big/b.py": "1\n",
+     "one/node_modules/m/i.js": "1\n",
+     "two/y.py": "1\n",
+     ".adversarial-review/r/report.html": "x\n",
+     ".claude/adversarial-review.local.toml": "[path]\nbuild_folders = [\"big\"]\n"
+    }
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "one",
+      "two"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "one",
+      "two"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 3,
+      "lines": 3
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 3,
+       "lines": 3
+      },
+      {
+       "path": "one",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "one/node_modules",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "one/node_modules/m",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "two",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 3,
+     "files": [
+      {
+       "path": "one/node_modules/m/i.js",
+       "lines": 1
+      },
+      {
+       "path": "one/x.py",
+       "lines": 1
+      },
+      {
+       "path": "two/y.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 1,
+     "left_out_listed": 1,
+     "left_out": [
+      {
+       "path": "one/.cache",
+       "reason": "hidden folder"
+      }
+     ],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   }
+  ]
+ },
+ {
+  "case": "a later layer",
+  "make": [
+   {
+    "write": {
+     "gen/a.py": "1\n",
+     "gen/deep/b.py": "1\n",
+     "genuine.py": "1\n",
+     "src/c_pb2.py": "1\n",
+     "src/d.py": "1\n",
+     "made/e.py": "1\n",
+     ".claude/adversarial-review.toml": "[ignore]\npaths = [\"gen/\", \"*_pb2.py\", \"unused\"]\n[path]\nbuild_folders = [\"made\"]\n",
+     ".claude/adversarial-review.local.toml": "[ignore]\npaths = [\"./src\"]\n"
+    }
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "gen",
+      "src"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "gen",
+      "src"
+     ],
+     "excluded": [
+      {
+       "path": "src",
+       "by": "config",
+       "reason": "ignored by configuration"
+      }
+     ],
+     "flagged": [],
+     "total": {
+      "files": 2,
+      "lines": 2
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "gen",
+       "files": 2,
+       "lines": 2
+      },
+      {
+       "path": "gen/deep",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 2,
+     "files": [
+      {
+       "path": "gen/a.py",
+       "lines": 1
+      },
+      {
+       "path": "gen/deep/b.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   }
+  ]
+ },
+ {
+  "case": "a pattern of git's",
+  "make": [
+   {
+    "write": {
+     "gen/a.py": "1\n",
+     "gen/deep/b.py": "1\n",
+     "genuine.py": "1\n",
+     "src/c_pb2.py": "1\n",
+     "src/d.py": "1\n",
+     "made/e.py": "1\n",
+     ".claude/adversarial-review.local.toml": "[ignore]\npaths = [\":(glob)x\"]\n"
+    }
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "src"
+     ]
+    },
+    "refused": "[ignore].paths: ':(glob)x' is not supported when reviewing existing code; use a plain path or a pattern with *"
+   }
+  ]
+ },
+ {
+  "case": "a file that is no TOML",
+  "make": [
+   {
+    "write": {
+     "gen/a.py": "1\n",
+     "gen/deep/b.py": "1\n",
+     "genuine.py": "1\n",
+     "src/c_pb2.py": "1\n",
+     "src/d.py": "1\n",
+     "made/e.py": "1\n",
+     ".claude/adversarial-review.local.toml": "[ignore\n"
+    }
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "src"
+     ]
+    },
+    "refused": "BASE/.claude/adversarial-review.local.toml: Expected ']' at the end of a table declaration (at line 1, column 8)"
+   }
+  ]
+ },
+ {
+  "case": "a list that is none",
+  "make": [
+   {
+    "write": {
+     "gen/a.py": "1\n",
+     "gen/deep/b.py": "1\n",
+     "genuine.py": "1\n",
+     "src/c_pb2.py": "1\n",
+     "src/d.py": "1\n",
+     "made/e.py": "1\n",
+     ".claude/adversarial-review.local.toml": "[ignore]\npaths = 3\n"
+    }
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "src"
+     ]
+    },
+    "refused": "BASE/.claude/adversarial-review.local.toml: ignore.paths must list strings"
+   }
+  ]
+ },
+ {
+  "case": "patterns",
+  "make": [
+   {
+    "write": {
+     "gen/a.py": "1\n",
+     "gen/deep/b.py": "1\n",
+     "genuine.py": "1\n",
+     "src/c_pb2.py": "1\n",
+     "src/d.py": "1\n",
+     "made/e.py": "1\n",
+     ".claude/adversarial-review.local.toml": "[ignore]\npaths = [\"s[!x]c/?.py\", \"gen/*/b.py\", \"[g]enuine.py\", \"made[\"]\n"
+    }
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ],
+     "keep": [
+      "made"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "."
+     ],
+     "excluded": [
+      {
+       "path": "s[!x]c/?.py",
+       "by": "config",
+       "reason": "ignored by configuration"
+      },
+      {
+       "path": "gen/*/b.py",
+       "by": "config",
+       "reason": "ignored by configuration"
+      },
+      {
+       "path": "[g]enuine.py",
+       "by": "config",
+       "reason": "ignored by configuration"
+      }
+     ],
+     "flagged": [],
+     "total": {
+      "files": 3,
+      "lines": 3
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 3,
+       "lines": 3
+      },
+      {
+       "path": "gen",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "made",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "src",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 3,
+     "files": [
+      {
+       "path": "gen/a.py",
+       "lines": 1
+      },
+      {
+       "path": "made/e.py",
+       "lines": 1
+      },
+      {
+       "path": "src/c_pb2.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 1,
+     "left_out_listed": 1,
+     "left_out": [
+      {
+       "path": ".claude",
+       "reason": "hidden folder"
+      }
+     ],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   }
+  ]
+ },
+ {
+  "case": "the person's own",
+  "make": [
+   {
+    "write": {
+     "one/x.py": "1\n",
+     "one/.cache/c.py": "1\n",
+     "one/.cache/big/b.py": "1\n",
+     "one/node_modules/m/i.js": "1\n",
+     "two/y.py": "1\n",
+     ".adversarial-review/r/report.html": "x\n"
+    }
+   },
+   {
+    "home": {
+     ".claude/adversarial-review.toml": "[ignore]\npaths = [\"one\"]\n"
+    }
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "one/x.py",
+      "two"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "one/x.py",
+      "two"
+     ],
+     "excluded": [
+      {
+       "path": "one",
+       "by": "config",
+       "reason": "ignored by configuration"
+      }
+     ],
+     "flagged": [],
+     "total": {
+      "files": 1,
+      "lines": 1
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 1,
+       "lines": 1
+      },
+      {
+       "path": "two",
+       "files": 1,
+       "lines": 1
+      }
+     ],
+     "files_listed": 1,
+     "files": [
+      {
+       "path": "two/y.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   }
+  ]
+ },
+ {
+  "case": "divided",
+  "make": [
+   {
+    "write": {
+     "src/a.py": "1\n",
+     "src/big/b.py": "1\n",
+     "src/big/c.py": "1\n",
+     "lib/c.py": "1\n",
+     "build/d.py": "1\n"
+    }
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ],
+     "keep": [
+      "build"
+     ],
+     "parts": [
+      {
+       "id": "P1",
+       "paths": [
+        "src",
+        "lib/c.py",
+        "build/"
+       ]
+      },
+      {
+       "id": "P2",
+       "paths": [
+        "src/big"
+       ]
+      }
+     ]
+    },
+    "gives": {
+     "scope": "5467250b8304",
+     "parts": {
+      "P1": [
+       "build/d.py",
+       "lib/c.py",
+       "src/a.py"
+      ],
+      "P2": [
+       "src/big/b.py",
+       "src/big/c.py"
+      ]
+     }
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ],
+     "keep": [
+      "build"
+     ],
+     "parts": [
+      {
+       "id": "P1",
+       "paths": [
+        "."
+       ]
+      }
+     ]
+    },
+    "gives": {
+     "scope": "5467250b8304",
+     "parts": {
+      "P1": [
+       "build/d.py",
+       "lib/c.py",
+       "src/a.py",
+       "src/big/b.py",
+       "src/big/c.py"
+      ]
+     }
+    }
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ],
+     "keep": [
+      "build"
+     ],
+     "parts": [
+      {
+       "id": "P1",
+       "paths": [
+        "src",
+        "build"
+       ]
+      }
+     ]
+    },
+    "refused": "not in any part: lib/c.py"
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ],
+     "keep": [
+      "build"
+     ],
+     "parts": [
+      {
+       "id": "P1",
+       "paths": [
+        ".",
+        "src"
+       ]
+      },
+      {
+       "id": "P2",
+       "paths": [
+        "src"
+       ]
+      }
+     ]
+    },
+    "refused": "in more than one part: src"
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ],
+     "keep": [
+      "build"
+     ],
+     "parts": [
+      {
+       "id": "P1",
+       "paths": [
+        "."
+       ]
+      },
+      {
+       "id": "P2",
+       "paths": [
+        "nope"
+       ]
+      }
+     ]
+    },
+    "refused": "matches no file in scope: nope"
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ],
+     "keep": [
+      "build"
+     ],
+     "parts": [
+      {
+       "id": "P1",
+       "paths": [
+        "."
+       ]
+      },
+      {
+       "id": "../x",
+       "paths": [
+        "src"
+       ]
+      }
+     ]
+    },
+    "refused": "a part name must be P1, P2, ...: '../x'"
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ],
+     "keep": [
+      "build"
+     ],
+     "parts": [
+      {
+       "id": "P1",
+       "paths": [
+        "src"
+       ]
+      },
+      {
+       "id": "P2",
+       "paths": [
+        "src/a.py",
+        "src/big"
+       ]
+      }
+     ]
+    },
+    "refused": "other parts take all of: src"
+   },
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "."
+     ],
+     "parts": [
+      {
+       "id": "P1",
+       "paths": [
+        "."
+       ]
+      }
+     ]
+    },
+    "refused": "decide on these first: build"
+   }
+  ]
+ },
+ {
+  "case": "many files",
+  "make": [
+   {
+    "write": {
+     "d/000.py": "1\n",
+     "d/001.py": "1\n",
+     "d/002.py": "1\n",
+     "d/003.py": "1\n",
+     "d/004.py": "1\n",
+     "d/005.py": "1\n",
+     "d/006.py": "1\n",
+     "d/007.py": "1\n",
+     "d/008.py": "1\n",
+     "d/009.py": "1\n",
+     "d/010.py": "1\n",
+     "d/011.py": "1\n",
+     "d/012.py": "1\n",
+     "d/013.py": "1\n",
+     "d/014.py": "1\n",
+     "d/015.py": "1\n",
+     "d/016.py": "1\n",
+     "d/017.py": "1\n",
+     "d/018.py": "1\n",
+     "d/019.py": "1\n",
+     "d/020.py": "1\n",
+     "d/021.py": "1\n",
+     "d/022.py": "1\n",
+     "d/023.py": "1\n",
+     "d/024.py": "1\n",
+     "d/025.py": "1\n",
+     "d/026.py": "1\n",
+     "d/027.py": "1\n",
+     "d/028.py": "1\n",
+     "d/029.py": "1\n",
+     "d/030.py": "1\n",
+     "d/031.py": "1\n",
+     "d/032.py": "1\n",
+     "d/033.py": "1\n",
+     "d/034.py": "1\n",
+     "d/035.py": "1\n",
+     "d/036.py": "1\n",
+     "d/037.py": "1\n",
+     "d/038.py": "1\n",
+     "d/039.py": "1\n",
+     "d/040.py": "1\n",
+     "d/041.py": "1\n",
+     "d/042.py": "1\n",
+     "d/043.py": "1\n",
+     "d/044.py": "1\n",
+     "d/045.py": "1\n",
+     "d/046.py": "1\n",
+     "d/047.py": "1\n",
+     "d/048.py": "1\n",
+     "d/049.py": "1\n",
+     "d/050.py": "1\n",
+     "d/051.py": "1\n",
+     "d/052.py": "1\n",
+     "d/053.py": "1\n",
+     "d/054.py": "1\n",
+     "d/055.py": "1\n",
+     "d/056.py": "1\n",
+     "d/057.py": "1\n",
+     "d/058.py": "1\n",
+     "d/059.py": "1\n",
+     "d/060.py": "1\n",
+     "d/061.py": "1\n",
+     "d/062.py": "1\n",
+     "d/063.py": "1\n",
+     "d/064.py": "1\n",
+     "d/065.py": "1\n",
+     "d/066.py": "1\n",
+     "d/067.py": "1\n",
+     "d/068.py": "1\n",
+     "d/069.py": "1\n",
+     "d/070.py": "1\n",
+     "d/071.py": "1\n",
+     "d/072.py": "1\n",
+     "d/073.py": "1\n",
+     "d/074.py": "1\n",
+     "d/075.py": "1\n",
+     "d/076.py": "1\n",
+     "d/077.py": "1\n",
+     "d/078.py": "1\n",
+     "d/079.py": "1\n",
+     "d/080.py": "1\n",
+     "d/081.py": "1\n",
+     "d/082.py": "1\n",
+     "d/083.py": "1\n",
+     "d/084.py": "1\n",
+     "d/085.py": "1\n",
+     "d/086.py": "1\n",
+     "d/087.py": "1\n",
+     "d/088.py": "1\n",
+     "d/089.py": "1\n",
+     "d/090.py": "1\n",
+     "d/091.py": "1\n",
+     "d/092.py": "1\n",
+     "d/093.py": "1\n",
+     "d/094.py": "1\n",
+     "d/095.py": "1\n",
+     "d/096.py": "1\n",
+     "d/097.py": "1\n",
+     "d/098.py": "1\n",
+     "d/099.py": "1\n",
+     "d/100.py": "1\n",
+     "d/101.py": "1\n",
+     "d/102.py": "1\n",
+     "d/103.py": "1\n",
+     "d/104.py": "1\n",
+     "d/105.py": "1\n",
+     "d/106.py": "1\n",
+     "d/107.py": "1\n",
+     "d/108.py": "1\n",
+     "d/109.py": "1\n",
+     "d/110.py": "1\n",
+     "d/111.py": "1\n",
+     "d/112.py": "1\n",
+     "d/113.py": "1\n",
+     "d/114.py": "1\n",
+     "d/115.py": "1\n",
+     "d/116.py": "1\n",
+     "d/117.py": "1\n",
+     "d/118.py": "1\n",
+     "d/119.py": "1\n",
+     "d/120.py": "1\n",
+     "d/121.py": "1\n",
+     "d/122.py": "1\n",
+     "d/123.py": "1\n",
+     "d/124.py": "1\n",
+     "d/125.py": "1\n",
+     "d/126.py": "1\n",
+     "d/127.py": "1\n",
+     "d/128.py": "1\n",
+     "d/129.py": "1\n",
+     "d/130.py": "1\n",
+     "d/131.py": "1\n",
+     "d/132.py": "1\n",
+     "d/133.py": "1\n",
+     "d/134.py": "1\n",
+     "d/135.py": "1\n",
+     "d/136.py": "1\n",
+     "d/137.py": "1\n",
+     "d/138.py": "1\n",
+     "d/139.py": "1\n",
+     "d/140.py": "1\n",
+     "d/141.py": "1\n",
+     "d/142.py": "1\n",
+     "d/143.py": "1\n",
+     "d/144.py": "1\n",
+     "d/145.py": "1\n",
+     "d/146.py": "1\n",
+     "d/147.py": "1\n",
+     "d/148.py": "1\n",
+     "d/149.py": "1\n",
+     "d/150.py": "1\n",
+     "d/151.py": "1\n",
+     "d/152.py": "1\n",
+     "d/153.py": "1\n",
+     "d/154.py": "1\n",
+     "d/155.py": "1\n",
+     "d/156.py": "1\n",
+     "d/157.py": "1\n",
+     "d/158.py": "1\n",
+     "d/159.py": "1\n",
+     "d/160.py": "1\n",
+     "d/161.py": "1\n",
+     "d/162.py": "1\n",
+     "d/163.py": "1\n",
+     "d/164.py": "1\n",
+     "d/165.py": "1\n",
+     "d/166.py": "1\n",
+     "d/167.py": "1\n",
+     "d/168.py": "1\n",
+     "d/169.py": "1\n",
+     "d/170.py": "1\n",
+     "d/171.py": "1\n",
+     "d/172.py": "1\n",
+     "d/173.py": "1\n",
+     "d/174.py": "1\n",
+     "d/175.py": "1\n",
+     "d/176.py": "1\n",
+     "d/177.py": "1\n",
+     "d/178.py": "1\n",
+     "d/179.py": "1\n",
+     "d/180.py": "1\n",
+     "d/181.py": "1\n",
+     "d/182.py": "1\n",
+     "d/183.py": "1\n",
+     "d/184.py": "1\n",
+     "d/185.py": "1\n",
+     "d/186.py": "1\n",
+     "d/187.py": "1\n",
+     "d/188.py": "1\n",
+     "d/189.py": "1\n",
+     "d/190.py": "1\n",
+     "d/191.py": "1\n",
+     "d/192.py": "1\n",
+     "d/193.py": "1\n",
+     "d/194.py": "1\n",
+     "d/195.py": "1\n",
+     "d/196.py": "1\n",
+     "d/197.py": "1\n",
+     "d/198.py": "1\n",
+     "d/199.py": "1\n",
+     "d/200.py": "1\n",
+     "d/201.py": "1\n",
+     "d/202.py": "1\n",
+     "d/203.py": "1\n",
+     "d/204.py": "1\n",
+     "d/205.py": "1\n",
+     "d/206.py": "1\n",
+     "d/207.py": "1\n",
+     "d/208.py": "1\n",
+     "d/209.py": "1\n",
+     "d/210.py": "1\n",
+     "d/211.py": "1\n",
+     "d/212.py": "1\n",
+     "d/213.py": "1\n",
+     "d/214.py": "1\n",
+     "d/215.py": "1\n",
+     "d/216.py": "1\n",
+     "d/217.py": "1\n",
+     "d/218.py": "1\n",
+     "d/219.py": "1\n",
+     "d/220.py": "1\n",
+     "d/221.py": "1\n",
+     "d/222.py": "1\n",
+     "d/223.py": "1\n",
+     "d/224.py": "1\n",
+     "d/225.py": "1\n",
+     "d/226.py": "1\n",
+     "d/227.py": "1\n",
+     "d/228.py": "1\n",
+     "d/229.py": "1\n",
+     "d/230.py": "1\n",
+     "d/231.py": "1\n",
+     "d/232.py": "1\n",
+     "d/233.py": "1\n",
+     "d/234.py": "1\n",
+     "d/235.py": "1\n",
+     "d/236.py": "1\n",
+     "d/237.py": "1\n",
+     "d/238.py": "1\n",
+     "d/239.py": "1\n",
+     "d/240.py": "1\n",
+     "d/241.py": "1\n",
+     "d/242.py": "1\n",
+     "d/243.py": "1\n",
+     "d/244.py": "1\n",
+     "d/245.py": "1\n",
+     "d/246.py": "1\n",
+     "d/247.py": "1\n",
+     "d/248.py": "1\n",
+     "d/249.py": "1\n",
+     "d/250.py": "1\n",
+     "d/251.py": "1\n",
+     "d/252.py": "1\n",
+     "d/253.py": "1\n",
+     "d/254.py": "1\n",
+     "d/255.py": "1\n",
+     "d/256.py": "1\n",
+     "d/257.py": "1\n",
+     "d/258.py": "1\n",
+     "d/259.py": "1\n",
+     "d/260.py": "1\n",
+     "d/261.py": "1\n",
+     "d/262.py": "1\n",
+     "d/263.py": "1\n",
+     "d/264.py": "1\n",
+     "d/265.py": "1\n",
+     "d/266.py": "1\n",
+     "d/267.py": "1\n",
+     "d/268.py": "1\n",
+     "d/269.py": "1\n",
+     "d/270.py": "1\n",
+     "d/271.py": "1\n",
+     "d/272.py": "1\n",
+     "d/273.py": "1\n",
+     "d/274.py": "1\n",
+     "d/275.py": "1\n",
+     "d/276.py": "1\n",
+     "d/277.py": "1\n",
+     "d/278.py": "1\n",
+     "d/279.py": "1\n",
+     "d/280.py": "1\n",
+     "d/281.py": "1\n",
+     "d/282.py": "1\n",
+     "d/283.py": "1\n",
+     "d/284.py": "1\n",
+     "d/285.py": "1\n",
+     "d/286.py": "1\n",
+     "d/287.py": "1\n",
+     "d/288.py": "1\n",
+     "d/289.py": "1\n",
+     "d/290.py": "1\n",
+     "d/291.py": "1\n",
+     "d/292.py": "1\n",
+     "d/293.py": "1\n",
+     "d/294.py": "1\n",
+     "d/295.py": "1\n",
+     "d/296.py": "1\n",
+     "d/297.py": "1\n",
+     "d/298.py": "1\n",
+     "d/299.py": "1\n",
+     "d/300.py": "1\n",
+     "d/301.py": "1\n",
+     "d/302.py": "1\n",
+     "d/303.py": "1\n",
+     "d/304.py": "1\n",
+     "d/305.py": "1\n",
+     "d/306.py": "1\n",
+     "d/307.py": "1\n",
+     "d/308.py": "1\n",
+     "d/309.py": "1\n",
+     "d/310.py": "1\n",
+     "d/311.py": "1\n",
+     "d/312.py": "1\n",
+     "d/313.py": "1\n",
+     "d/314.py": "1\n",
+     "d/315.py": "1\n",
+     "d/316.py": "1\n",
+     "d/317.py": "1\n",
+     "d/318.py": "1\n",
+     "d/319.py": "1\n",
+     "d/320.py": "1\n",
+     "d/321.py": "1\n",
+     "d/322.py": "1\n",
+     "d/323.py": "1\n",
+     "d/324.py": "1\n",
+     "d/325.py": "1\n",
+     "d/326.py": "1\n",
+     "d/327.py": "1\n",
+     "d/328.py": "1\n",
+     "d/329.py": "1\n",
+     "d/330.py": "1\n",
+     "d/331.py": "1\n",
+     "d/332.py": "1\n",
+     "d/333.py": "1\n",
+     "d/334.py": "1\n",
+     "d/335.py": "1\n",
+     "d/336.py": "1\n",
+     "d/337.py": "1\n",
+     "d/338.py": "1\n",
+     "d/339.py": "1\n",
+     "d/340.py": "1\n",
+     "d/341.py": "1\n",
+     "d/342.py": "1\n",
+     "d/343.py": "1\n",
+     "d/344.py": "1\n",
+     "d/345.py": "1\n",
+     "d/346.py": "1\n",
+     "d/347.py": "1\n",
+     "d/348.py": "1\n",
+     "d/349.py": "1\n",
+     "d/350.py": "1\n",
+     "d/351.py": "1\n",
+     "d/352.py": "1\n",
+     "d/353.py": "1\n",
+     "d/354.py": "1\n",
+     "d/355.py": "1\n",
+     "d/356.py": "1\n",
+     "d/357.py": "1\n",
+     "d/358.py": "1\n",
+     "d/359.py": "1\n",
+     "d/360.py": "1\n",
+     "d/361.py": "1\n",
+     "d/362.py": "1\n",
+     "d/363.py": "1\n",
+     "d/364.py": "1\n",
+     "d/365.py": "1\n",
+     "d/366.py": "1\n",
+     "d/367.py": "1\n",
+     "d/368.py": "1\n",
+     "d/369.py": "1\n",
+     "d/370.py": "1\n",
+     "d/371.py": "1\n",
+     "d/372.py": "1\n",
+     "d/373.py": "1\n",
+     "d/374.py": "1\n",
+     "d/375.py": "1\n",
+     "d/376.py": "1\n",
+     "d/377.py": "1\n",
+     "d/378.py": "1\n",
+     "d/379.py": "1\n",
+     "d/380.py": "1\n",
+     "d/381.py": "1\n",
+     "d/382.py": "1\n",
+     "d/383.py": "1\n",
+     "d/384.py": "1\n",
+     "d/385.py": "1\n",
+     "d/386.py": "1\n",
+     "d/387.py": "1\n",
+     "d/388.py": "1\n",
+     "d/389.py": "1\n",
+     "d/390.py": "1\n",
+     "d/391.py": "1\n",
+     "d/392.py": "1\n",
+     "d/393.py": "1\n",
+     "d/394.py": "1\n",
+     "d/395.py": "1\n",
+     "d/396.py": "1\n",
+     "d/397.py": "1\n",
+     "d/398.py": "1\n",
+     "d/399.py": "1\n",
+     "d/400.py": "1\n",
+     "d/401.py": "1\n"
+    }
+   }
+  ],
+  "answers": [
+   {
+    "ask": {
+     "cwd": "",
+     "paths": [
+      "d"
+     ]
+    },
+    "gives": {
+     "root": ".",
+     "is_git": false,
+     "head": false,
+     "run_suffix": "nogit",
+     "paths": [
+      "d"
+     ],
+     "excluded": [],
+     "flagged": [],
+     "total": {
+      "files": 402,
+      "lines": 402
+     },
+     "directories": [
+      {
+       "path": ".",
+       "files": 402,
+       "lines": 402
+      },
+      {
+       "path": "d",
+       "files": 402,
+       "lines": 402
+      }
+     ],
+     "files_listed": 400,
+     "files": [
+      {
+       "path": "d/000.py",
+       "lines": 1
+      },
+      {
+       "path": "d/001.py",
+       "lines": 1
+      },
+      {
+       "path": "d/002.py",
+       "lines": 1
+      },
+      {
+       "path": "d/003.py",
+       "lines": 1
+      },
+      {
+       "path": "d/004.py",
+       "lines": 1
+      },
+      {
+       "path": "d/005.py",
+       "lines": 1
+      },
+      {
+       "path": "d/006.py",
+       "lines": 1
+      },
+      {
+       "path": "d/007.py",
+       "lines": 1
+      },
+      {
+       "path": "d/008.py",
+       "lines": 1
+      },
+      {
+       "path": "d/009.py",
+       "lines": 1
+      },
+      {
+       "path": "d/010.py",
+       "lines": 1
+      },
+      {
+       "path": "d/011.py",
+       "lines": 1
+      },
+      {
+       "path": "d/012.py",
+       "lines": 1
+      },
+      {
+       "path": "d/013.py",
+       "lines": 1
+      },
+      {
+       "path": "d/014.py",
+       "lines": 1
+      },
+      {
+       "path": "d/015.py",
+       "lines": 1
+      },
+      {
+       "path": "d/016.py",
+       "lines": 1
+      },
+      {
+       "path": "d/017.py",
+       "lines": 1
+      },
+      {
+       "path": "d/018.py",
+       "lines": 1
+      },
+      {
+       "path": "d/019.py",
+       "lines": 1
+      },
+      {
+       "path": "d/020.py",
+       "lines": 1
+      },
+      {
+       "path": "d/021.py",
+       "lines": 1
+      },
+      {
+       "path": "d/022.py",
+       "lines": 1
+      },
+      {
+       "path": "d/023.py",
+       "lines": 1
+      },
+      {
+       "path": "d/024.py",
+       "lines": 1
+      },
+      {
+       "path": "d/025.py",
+       "lines": 1
+      },
+      {
+       "path": "d/026.py",
+       "lines": 1
+      },
+      {
+       "path": "d/027.py",
+       "lines": 1
+      },
+      {
+       "path": "d/028.py",
+       "lines": 1
+      },
+      {
+       "path": "d/029.py",
+       "lines": 1
+      },
+      {
+       "path": "d/030.py",
+       "lines": 1
+      },
+      {
+       "path": "d/031.py",
+       "lines": 1
+      },
+      {
+       "path": "d/032.py",
+       "lines": 1
+      },
+      {
+       "path": "d/033.py",
+       "lines": 1
+      },
+      {
+       "path": "d/034.py",
+       "lines": 1
+      },
+      {
+       "path": "d/035.py",
+       "lines": 1
+      },
+      {
+       "path": "d/036.py",
+       "lines": 1
+      },
+      {
+       "path": "d/037.py",
+       "lines": 1
+      },
+      {
+       "path": "d/038.py",
+       "lines": 1
+      },
+      {
+       "path": "d/039.py",
+       "lines": 1
+      },
+      {
+       "path": "d/040.py",
+       "lines": 1
+      },
+      {
+       "path": "d/041.py",
+       "lines": 1
+      },
+      {
+       "path": "d/042.py",
+       "lines": 1
+      },
+      {
+       "path": "d/043.py",
+       "lines": 1
+      },
+      {
+       "path": "d/044.py",
+       "lines": 1
+      },
+      {
+       "path": "d/045.py",
+       "lines": 1
+      },
+      {
+       "path": "d/046.py",
+       "lines": 1
+      },
+      {
+       "path": "d/047.py",
+       "lines": 1
+      },
+      {
+       "path": "d/048.py",
+       "lines": 1
+      },
+      {
+       "path": "d/049.py",
+       "lines": 1
+      },
+      {
+       "path": "d/050.py",
+       "lines": 1
+      },
+      {
+       "path": "d/051.py",
+       "lines": 1
+      },
+      {
+       "path": "d/052.py",
+       "lines": 1
+      },
+      {
+       "path": "d/053.py",
+       "lines": 1
+      },
+      {
+       "path": "d/054.py",
+       "lines": 1
+      },
+      {
+       "path": "d/055.py",
+       "lines": 1
+      },
+      {
+       "path": "d/056.py",
+       "lines": 1
+      },
+      {
+       "path": "d/057.py",
+       "lines": 1
+      },
+      {
+       "path": "d/058.py",
+       "lines": 1
+      },
+      {
+       "path": "d/059.py",
+       "lines": 1
+      },
+      {
+       "path": "d/060.py",
+       "lines": 1
+      },
+      {
+       "path": "d/061.py",
+       "lines": 1
+      },
+      {
+       "path": "d/062.py",
+       "lines": 1
+      },
+      {
+       "path": "d/063.py",
+       "lines": 1
+      },
+      {
+       "path": "d/064.py",
+       "lines": 1
+      },
+      {
+       "path": "d/065.py",
+       "lines": 1
+      },
+      {
+       "path": "d/066.py",
+       "lines": 1
+      },
+      {
+       "path": "d/067.py",
+       "lines": 1
+      },
+      {
+       "path": "d/068.py",
+       "lines": 1
+      },
+      {
+       "path": "d/069.py",
+       "lines": 1
+      },
+      {
+       "path": "d/070.py",
+       "lines": 1
+      },
+      {
+       "path": "d/071.py",
+       "lines": 1
+      },
+      {
+       "path": "d/072.py",
+       "lines": 1
+      },
+      {
+       "path": "d/073.py",
+       "lines": 1
+      },
+      {
+       "path": "d/074.py",
+       "lines": 1
+      },
+      {
+       "path": "d/075.py",
+       "lines": 1
+      },
+      {
+       "path": "d/076.py",
+       "lines": 1
+      },
+      {
+       "path": "d/077.py",
+       "lines": 1
+      },
+      {
+       "path": "d/078.py",
+       "lines": 1
+      },
+      {
+       "path": "d/079.py",
+       "lines": 1
+      },
+      {
+       "path": "d/080.py",
+       "lines": 1
+      },
+      {
+       "path": "d/081.py",
+       "lines": 1
+      },
+      {
+       "path": "d/082.py",
+       "lines": 1
+      },
+      {
+       "path": "d/083.py",
+       "lines": 1
+      },
+      {
+       "path": "d/084.py",
+       "lines": 1
+      },
+      {
+       "path": "d/085.py",
+       "lines": 1
+      },
+      {
+       "path": "d/086.py",
+       "lines": 1
+      },
+      {
+       "path": "d/087.py",
+       "lines": 1
+      },
+      {
+       "path": "d/088.py",
+       "lines": 1
+      },
+      {
+       "path": "d/089.py",
+       "lines": 1
+      },
+      {
+       "path": "d/090.py",
+       "lines": 1
+      },
+      {
+       "path": "d/091.py",
+       "lines": 1
+      },
+      {
+       "path": "d/092.py",
+       "lines": 1
+      },
+      {
+       "path": "d/093.py",
+       "lines": 1
+      },
+      {
+       "path": "d/094.py",
+       "lines": 1
+      },
+      {
+       "path": "d/095.py",
+       "lines": 1
+      },
+      {
+       "path": "d/096.py",
+       "lines": 1
+      },
+      {
+       "path": "d/097.py",
+       "lines": 1
+      },
+      {
+       "path": "d/098.py",
+       "lines": 1
+      },
+      {
+       "path": "d/099.py",
+       "lines": 1
+      },
+      {
+       "path": "d/100.py",
+       "lines": 1
+      },
+      {
+       "path": "d/101.py",
+       "lines": 1
+      },
+      {
+       "path": "d/102.py",
+       "lines": 1
+      },
+      {
+       "path": "d/103.py",
+       "lines": 1
+      },
+      {
+       "path": "d/104.py",
+       "lines": 1
+      },
+      {
+       "path": "d/105.py",
+       "lines": 1
+      },
+      {
+       "path": "d/106.py",
+       "lines": 1
+      },
+      {
+       "path": "d/107.py",
+       "lines": 1
+      },
+      {
+       "path": "d/108.py",
+       "lines": 1
+      },
+      {
+       "path": "d/109.py",
+       "lines": 1
+      },
+      {
+       "path": "d/110.py",
+       "lines": 1
+      },
+      {
+       "path": "d/111.py",
+       "lines": 1
+      },
+      {
+       "path": "d/112.py",
+       "lines": 1
+      },
+      {
+       "path": "d/113.py",
+       "lines": 1
+      },
+      {
+       "path": "d/114.py",
+       "lines": 1
+      },
+      {
+       "path": "d/115.py",
+       "lines": 1
+      },
+      {
+       "path": "d/116.py",
+       "lines": 1
+      },
+      {
+       "path": "d/117.py",
+       "lines": 1
+      },
+      {
+       "path": "d/118.py",
+       "lines": 1
+      },
+      {
+       "path": "d/119.py",
+       "lines": 1
+      },
+      {
+       "path": "d/120.py",
+       "lines": 1
+      },
+      {
+       "path": "d/121.py",
+       "lines": 1
+      },
+      {
+       "path": "d/122.py",
+       "lines": 1
+      },
+      {
+       "path": "d/123.py",
+       "lines": 1
+      },
+      {
+       "path": "d/124.py",
+       "lines": 1
+      },
+      {
+       "path": "d/125.py",
+       "lines": 1
+      },
+      {
+       "path": "d/126.py",
+       "lines": 1
+      },
+      {
+       "path": "d/127.py",
+       "lines": 1
+      },
+      {
+       "path": "d/128.py",
+       "lines": 1
+      },
+      {
+       "path": "d/129.py",
+       "lines": 1
+      },
+      {
+       "path": "d/130.py",
+       "lines": 1
+      },
+      {
+       "path": "d/131.py",
+       "lines": 1
+      },
+      {
+       "path": "d/132.py",
+       "lines": 1
+      },
+      {
+       "path": "d/133.py",
+       "lines": 1
+      },
+      {
+       "path": "d/134.py",
+       "lines": 1
+      },
+      {
+       "path": "d/135.py",
+       "lines": 1
+      },
+      {
+       "path": "d/136.py",
+       "lines": 1
+      },
+      {
+       "path": "d/137.py",
+       "lines": 1
+      },
+      {
+       "path": "d/138.py",
+       "lines": 1
+      },
+      {
+       "path": "d/139.py",
+       "lines": 1
+      },
+      {
+       "path": "d/140.py",
+       "lines": 1
+      },
+      {
+       "path": "d/141.py",
+       "lines": 1
+      },
+      {
+       "path": "d/142.py",
+       "lines": 1
+      },
+      {
+       "path": "d/143.py",
+       "lines": 1
+      },
+      {
+       "path": "d/144.py",
+       "lines": 1
+      },
+      {
+       "path": "d/145.py",
+       "lines": 1
+      },
+      {
+       "path": "d/146.py",
+       "lines": 1
+      },
+      {
+       "path": "d/147.py",
+       "lines": 1
+      },
+      {
+       "path": "d/148.py",
+       "lines": 1
+      },
+      {
+       "path": "d/149.py",
+       "lines": 1
+      },
+      {
+       "path": "d/150.py",
+       "lines": 1
+      },
+      {
+       "path": "d/151.py",
+       "lines": 1
+      },
+      {
+       "path": "d/152.py",
+       "lines": 1
+      },
+      {
+       "path": "d/153.py",
+       "lines": 1
+      },
+      {
+       "path": "d/154.py",
+       "lines": 1
+      },
+      {
+       "path": "d/155.py",
+       "lines": 1
+      },
+      {
+       "path": "d/156.py",
+       "lines": 1
+      },
+      {
+       "path": "d/157.py",
+       "lines": 1
+      },
+      {
+       "path": "d/158.py",
+       "lines": 1
+      },
+      {
+       "path": "d/159.py",
+       "lines": 1
+      },
+      {
+       "path": "d/160.py",
+       "lines": 1
+      },
+      {
+       "path": "d/161.py",
+       "lines": 1
+      },
+      {
+       "path": "d/162.py",
+       "lines": 1
+      },
+      {
+       "path": "d/163.py",
+       "lines": 1
+      },
+      {
+       "path": "d/164.py",
+       "lines": 1
+      },
+      {
+       "path": "d/165.py",
+       "lines": 1
+      },
+      {
+       "path": "d/166.py",
+       "lines": 1
+      },
+      {
+       "path": "d/167.py",
+       "lines": 1
+      },
+      {
+       "path": "d/168.py",
+       "lines": 1
+      },
+      {
+       "path": "d/169.py",
+       "lines": 1
+      },
+      {
+       "path": "d/170.py",
+       "lines": 1
+      },
+      {
+       "path": "d/171.py",
+       "lines": 1
+      },
+      {
+       "path": "d/172.py",
+       "lines": 1
+      },
+      {
+       "path": "d/173.py",
+       "lines": 1
+      },
+      {
+       "path": "d/174.py",
+       "lines": 1
+      },
+      {
+       "path": "d/175.py",
+       "lines": 1
+      },
+      {
+       "path": "d/176.py",
+       "lines": 1
+      },
+      {
+       "path": "d/177.py",
+       "lines": 1
+      },
+      {
+       "path": "d/178.py",
+       "lines": 1
+      },
+      {
+       "path": "d/179.py",
+       "lines": 1
+      },
+      {
+       "path": "d/180.py",
+       "lines": 1
+      },
+      {
+       "path": "d/181.py",
+       "lines": 1
+      },
+      {
+       "path": "d/182.py",
+       "lines": 1
+      },
+      {
+       "path": "d/183.py",
+       "lines": 1
+      },
+      {
+       "path": "d/184.py",
+       "lines": 1
+      },
+      {
+       "path": "d/185.py",
+       "lines": 1
+      },
+      {
+       "path": "d/186.py",
+       "lines": 1
+      },
+      {
+       "path": "d/187.py",
+       "lines": 1
+      },
+      {
+       "path": "d/188.py",
+       "lines": 1
+      },
+      {
+       "path": "d/189.py",
+       "lines": 1
+      },
+      {
+       "path": "d/190.py",
+       "lines": 1
+      },
+      {
+       "path": "d/191.py",
+       "lines": 1
+      },
+      {
+       "path": "d/192.py",
+       "lines": 1
+      },
+      {
+       "path": "d/193.py",
+       "lines": 1
+      },
+      {
+       "path": "d/194.py",
+       "lines": 1
+      },
+      {
+       "path": "d/195.py",
+       "lines": 1
+      },
+      {
+       "path": "d/196.py",
+       "lines": 1
+      },
+      {
+       "path": "d/197.py",
+       "lines": 1
+      },
+      {
+       "path": "d/198.py",
+       "lines": 1
+      },
+      {
+       "path": "d/199.py",
+       "lines": 1
+      },
+      {
+       "path": "d/200.py",
+       "lines": 1
+      },
+      {
+       "path": "d/201.py",
+       "lines": 1
+      },
+      {
+       "path": "d/202.py",
+       "lines": 1
+      },
+      {
+       "path": "d/203.py",
+       "lines": 1
+      },
+      {
+       "path": "d/204.py",
+       "lines": 1
+      },
+      {
+       "path": "d/205.py",
+       "lines": 1
+      },
+      {
+       "path": "d/206.py",
+       "lines": 1
+      },
+      {
+       "path": "d/207.py",
+       "lines": 1
+      },
+      {
+       "path": "d/208.py",
+       "lines": 1
+      },
+      {
+       "path": "d/209.py",
+       "lines": 1
+      },
+      {
+       "path": "d/210.py",
+       "lines": 1
+      },
+      {
+       "path": "d/211.py",
+       "lines": 1
+      },
+      {
+       "path": "d/212.py",
+       "lines": 1
+      },
+      {
+       "path": "d/213.py",
+       "lines": 1
+      },
+      {
+       "path": "d/214.py",
+       "lines": 1
+      },
+      {
+       "path": "d/215.py",
+       "lines": 1
+      },
+      {
+       "path": "d/216.py",
+       "lines": 1
+      },
+      {
+       "path": "d/217.py",
+       "lines": 1
+      },
+      {
+       "path": "d/218.py",
+       "lines": 1
+      },
+      {
+       "path": "d/219.py",
+       "lines": 1
+      },
+      {
+       "path": "d/220.py",
+       "lines": 1
+      },
+      {
+       "path": "d/221.py",
+       "lines": 1
+      },
+      {
+       "path": "d/222.py",
+       "lines": 1
+      },
+      {
+       "path": "d/223.py",
+       "lines": 1
+      },
+      {
+       "path": "d/224.py",
+       "lines": 1
+      },
+      {
+       "path": "d/225.py",
+       "lines": 1
+      },
+      {
+       "path": "d/226.py",
+       "lines": 1
+      },
+      {
+       "path": "d/227.py",
+       "lines": 1
+      },
+      {
+       "path": "d/228.py",
+       "lines": 1
+      },
+      {
+       "path": "d/229.py",
+       "lines": 1
+      },
+      {
+       "path": "d/230.py",
+       "lines": 1
+      },
+      {
+       "path": "d/231.py",
+       "lines": 1
+      },
+      {
+       "path": "d/232.py",
+       "lines": 1
+      },
+      {
+       "path": "d/233.py",
+       "lines": 1
+      },
+      {
+       "path": "d/234.py",
+       "lines": 1
+      },
+      {
+       "path": "d/235.py",
+       "lines": 1
+      },
+      {
+       "path": "d/236.py",
+       "lines": 1
+      },
+      {
+       "path": "d/237.py",
+       "lines": 1
+      },
+      {
+       "path": "d/238.py",
+       "lines": 1
+      },
+      {
+       "path": "d/239.py",
+       "lines": 1
+      },
+      {
+       "path": "d/240.py",
+       "lines": 1
+      },
+      {
+       "path": "d/241.py",
+       "lines": 1
+      },
+      {
+       "path": "d/242.py",
+       "lines": 1
+      },
+      {
+       "path": "d/243.py",
+       "lines": 1
+      },
+      {
+       "path": "d/244.py",
+       "lines": 1
+      },
+      {
+       "path": "d/245.py",
+       "lines": 1
+      },
+      {
+       "path": "d/246.py",
+       "lines": 1
+      },
+      {
+       "path": "d/247.py",
+       "lines": 1
+      },
+      {
+       "path": "d/248.py",
+       "lines": 1
+      },
+      {
+       "path": "d/249.py",
+       "lines": 1
+      },
+      {
+       "path": "d/250.py",
+       "lines": 1
+      },
+      {
+       "path": "d/251.py",
+       "lines": 1
+      },
+      {
+       "path": "d/252.py",
+       "lines": 1
+      },
+      {
+       "path": "d/253.py",
+       "lines": 1
+      },
+      {
+       "path": "d/254.py",
+       "lines": 1
+      },
+      {
+       "path": "d/255.py",
+       "lines": 1
+      },
+      {
+       "path": "d/256.py",
+       "lines": 1
+      },
+      {
+       "path": "d/257.py",
+       "lines": 1
+      },
+      {
+       "path": "d/258.py",
+       "lines": 1
+      },
+      {
+       "path": "d/259.py",
+       "lines": 1
+      },
+      {
+       "path": "d/260.py",
+       "lines": 1
+      },
+      {
+       "path": "d/261.py",
+       "lines": 1
+      },
+      {
+       "path": "d/262.py",
+       "lines": 1
+      },
+      {
+       "path": "d/263.py",
+       "lines": 1
+      },
+      {
+       "path": "d/264.py",
+       "lines": 1
+      },
+      {
+       "path": "d/265.py",
+       "lines": 1
+      },
+      {
+       "path": "d/266.py",
+       "lines": 1
+      },
+      {
+       "path": "d/267.py",
+       "lines": 1
+      },
+      {
+       "path": "d/268.py",
+       "lines": 1
+      },
+      {
+       "path": "d/269.py",
+       "lines": 1
+      },
+      {
+       "path": "d/270.py",
+       "lines": 1
+      },
+      {
+       "path": "d/271.py",
+       "lines": 1
+      },
+      {
+       "path": "d/272.py",
+       "lines": 1
+      },
+      {
+       "path": "d/273.py",
+       "lines": 1
+      },
+      {
+       "path": "d/274.py",
+       "lines": 1
+      },
+      {
+       "path": "d/275.py",
+       "lines": 1
+      },
+      {
+       "path": "d/276.py",
+       "lines": 1
+      },
+      {
+       "path": "d/277.py",
+       "lines": 1
+      },
+      {
+       "path": "d/278.py",
+       "lines": 1
+      },
+      {
+       "path": "d/279.py",
+       "lines": 1
+      },
+      {
+       "path": "d/280.py",
+       "lines": 1
+      },
+      {
+       "path": "d/281.py",
+       "lines": 1
+      },
+      {
+       "path": "d/282.py",
+       "lines": 1
+      },
+      {
+       "path": "d/283.py",
+       "lines": 1
+      },
+      {
+       "path": "d/284.py",
+       "lines": 1
+      },
+      {
+       "path": "d/285.py",
+       "lines": 1
+      },
+      {
+       "path": "d/286.py",
+       "lines": 1
+      },
+      {
+       "path": "d/287.py",
+       "lines": 1
+      },
+      {
+       "path": "d/288.py",
+       "lines": 1
+      },
+      {
+       "path": "d/289.py",
+       "lines": 1
+      },
+      {
+       "path": "d/290.py",
+       "lines": 1
+      },
+      {
+       "path": "d/291.py",
+       "lines": 1
+      },
+      {
+       "path": "d/292.py",
+       "lines": 1
+      },
+      {
+       "path": "d/293.py",
+       "lines": 1
+      },
+      {
+       "path": "d/294.py",
+       "lines": 1
+      },
+      {
+       "path": "d/295.py",
+       "lines": 1
+      },
+      {
+       "path": "d/296.py",
+       "lines": 1
+      },
+      {
+       "path": "d/297.py",
+       "lines": 1
+      },
+      {
+       "path": "d/298.py",
+       "lines": 1
+      },
+      {
+       "path": "d/299.py",
+       "lines": 1
+      },
+      {
+       "path": "d/300.py",
+       "lines": 1
+      },
+      {
+       "path": "d/301.py",
+       "lines": 1
+      },
+      {
+       "path": "d/302.py",
+       "lines": 1
+      },
+      {
+       "path": "d/303.py",
+       "lines": 1
+      },
+      {
+       "path": "d/304.py",
+       "lines": 1
+      },
+      {
+       "path": "d/305.py",
+       "lines": 1
+      },
+      {
+       "path": "d/306.py",
+       "lines": 1
+      },
+      {
+       "path": "d/307.py",
+       "lines": 1
+      },
+      {
+       "path": "d/308.py",
+       "lines": 1
+      },
+      {
+       "path": "d/309.py",
+       "lines": 1
+      },
+      {
+       "path": "d/310.py",
+       "lines": 1
+      },
+      {
+       "path": "d/311.py",
+       "lines": 1
+      },
+      {
+       "path": "d/312.py",
+       "lines": 1
+      },
+      {
+       "path": "d/313.py",
+       "lines": 1
+      },
+      {
+       "path": "d/314.py",
+       "lines": 1
+      },
+      {
+       "path": "d/315.py",
+       "lines": 1
+      },
+      {
+       "path": "d/316.py",
+       "lines": 1
+      },
+      {
+       "path": "d/317.py",
+       "lines": 1
+      },
+      {
+       "path": "d/318.py",
+       "lines": 1
+      },
+      {
+       "path": "d/319.py",
+       "lines": 1
+      },
+      {
+       "path": "d/320.py",
+       "lines": 1
+      },
+      {
+       "path": "d/321.py",
+       "lines": 1
+      },
+      {
+       "path": "d/322.py",
+       "lines": 1
+      },
+      {
+       "path": "d/323.py",
+       "lines": 1
+      },
+      {
+       "path": "d/324.py",
+       "lines": 1
+      },
+      {
+       "path": "d/325.py",
+       "lines": 1
+      },
+      {
+       "path": "d/326.py",
+       "lines": 1
+      },
+      {
+       "path": "d/327.py",
+       "lines": 1
+      },
+      {
+       "path": "d/328.py",
+       "lines": 1
+      },
+      {
+       "path": "d/329.py",
+       "lines": 1
+      },
+      {
+       "path": "d/330.py",
+       "lines": 1
+      },
+      {
+       "path": "d/331.py",
+       "lines": 1
+      },
+      {
+       "path": "d/332.py",
+       "lines": 1
+      },
+      {
+       "path": "d/333.py",
+       "lines": 1
+      },
+      {
+       "path": "d/334.py",
+       "lines": 1
+      },
+      {
+       "path": "d/335.py",
+       "lines": 1
+      },
+      {
+       "path": "d/336.py",
+       "lines": 1
+      },
+      {
+       "path": "d/337.py",
+       "lines": 1
+      },
+      {
+       "path": "d/338.py",
+       "lines": 1
+      },
+      {
+       "path": "d/339.py",
+       "lines": 1
+      },
+      {
+       "path": "d/340.py",
+       "lines": 1
+      },
+      {
+       "path": "d/341.py",
+       "lines": 1
+      },
+      {
+       "path": "d/342.py",
+       "lines": 1
+      },
+      {
+       "path": "d/343.py",
+       "lines": 1
+      },
+      {
+       "path": "d/344.py",
+       "lines": 1
+      },
+      {
+       "path": "d/345.py",
+       "lines": 1
+      },
+      {
+       "path": "d/346.py",
+       "lines": 1
+      },
+      {
+       "path": "d/347.py",
+       "lines": 1
+      },
+      {
+       "path": "d/348.py",
+       "lines": 1
+      },
+      {
+       "path": "d/349.py",
+       "lines": 1
+      },
+      {
+       "path": "d/350.py",
+       "lines": 1
+      },
+      {
+       "path": "d/351.py",
+       "lines": 1
+      },
+      {
+       "path": "d/352.py",
+       "lines": 1
+      },
+      {
+       "path": "d/353.py",
+       "lines": 1
+      },
+      {
+       "path": "d/354.py",
+       "lines": 1
+      },
+      {
+       "path": "d/355.py",
+       "lines": 1
+      },
+      {
+       "path": "d/356.py",
+       "lines": 1
+      },
+      {
+       "path": "d/357.py",
+       "lines": 1
+      },
+      {
+       "path": "d/358.py",
+       "lines": 1
+      },
+      {
+       "path": "d/359.py",
+       "lines": 1
+      },
+      {
+       "path": "d/360.py",
+       "lines": 1
+      },
+      {
+       "path": "d/361.py",
+       "lines": 1
+      },
+      {
+       "path": "d/362.py",
+       "lines": 1
+      },
+      {
+       "path": "d/363.py",
+       "lines": 1
+      },
+      {
+       "path": "d/364.py",
+       "lines": 1
+      },
+      {
+       "path": "d/365.py",
+       "lines": 1
+      },
+      {
+       "path": "d/366.py",
+       "lines": 1
+      },
+      {
+       "path": "d/367.py",
+       "lines": 1
+      },
+      {
+       "path": "d/368.py",
+       "lines": 1
+      },
+      {
+       "path": "d/369.py",
+       "lines": 1
+      },
+      {
+       "path": "d/370.py",
+       "lines": 1
+      },
+      {
+       "path": "d/371.py",
+       "lines": 1
+      },
+      {
+       "path": "d/372.py",
+       "lines": 1
+      },
+      {
+       "path": "d/373.py",
+       "lines": 1
+      },
+      {
+       "path": "d/374.py",
+       "lines": 1
+      },
+      {
+       "path": "d/375.py",
+       "lines": 1
+      },
+      {
+       "path": "d/376.py",
+       "lines": 1
+      },
+      {
+       "path": "d/377.py",
+       "lines": 1
+      },
+      {
+       "path": "d/378.py",
+       "lines": 1
+      },
+      {
+       "path": "d/379.py",
+       "lines": 1
+      },
+      {
+       "path": "d/380.py",
+       "lines": 1
+      },
+      {
+       "path": "d/381.py",
+       "lines": 1
+      },
+      {
+       "path": "d/382.py",
+       "lines": 1
+      },
+      {
+       "path": "d/383.py",
+       "lines": 1
+      },
+      {
+       "path": "d/384.py",
+       "lines": 1
+      },
+      {
+       "path": "d/385.py",
+       "lines": 1
+      },
+      {
+       "path": "d/386.py",
+       "lines": 1
+      },
+      {
+       "path": "d/387.py",
+       "lines": 1
+      },
+      {
+       "path": "d/388.py",
+       "lines": 1
+      },
+      {
+       "path": "d/389.py",
+       "lines": 1
+      },
+      {
+       "path": "d/390.py",
+       "lines": 1
+      },
+      {
+       "path": "d/391.py",
+       "lines": 1
+      },
+      {
+       "path": "d/392.py",
+       "lines": 1
+      },
+      {
+       "path": "d/393.py",
+       "lines": 1
+      },
+      {
+       "path": "d/394.py",
+       "lines": 1
+      },
+      {
+       "path": "d/395.py",
+       "lines": 1
+      },
+      {
+       "path": "d/396.py",
+       "lines": 1
+      },
+      {
+       "path": "d/397.py",
+       "lines": 1
+      },
+      {
+       "path": "d/398.py",
+       "lines": 1
+      },
+      {
+       "path": "d/399.py",
+       "lines": 1
+      }
+     ],
+     "left_out_total": 0,
+     "left_out_listed": 0,
+     "left_out": [],
+     "git_ignored_total": 0,
+     "git_ignored_listed": 0,
+     "git_ignored": []
+    }
+   }
+  ]
+ }
+]

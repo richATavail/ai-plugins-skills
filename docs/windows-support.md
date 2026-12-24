@@ -169,6 +169,42 @@ A program is made of other people's libraries, most of which ask that their lice
 with each copy. `ledger-pane/licenses.py` lists them for the zip. *For the others:* only
 if a plugin gains a program.
 
+### Lock a file of its own, opened to read and write
+
+On Windows a file opened only to append cannot be locked, and one that is locked cannot be
+read by others. `adversarial-review` locks an empty `lock` in a run's folder and leaves the
+files that hold something alone. This compiled for Windows and passed on a Mac; only a
+test there showed it. *For the others:* the same, where several agents write at once.
+
+### Try again to replace a file that is open
+
+Windows refuses to replace a file while another program has it open without leave to delete
+it, as a virus scanner may for a moment. `adversarial-review` tries for a second, and
+records that a review is over only once its report is there. *For the others:* the same for
+any file that is written beside the old one and takes its place.
+
+### Start no editor through a script, and none a project names freely
+
+A `.cmd` file is read by Windows' shell, which may run part of a file's name. The program
+beside it is started instead. And a project's own settings, which may be a stranger's,
+choose only among known editors. *For the others:* the same for any program started with a
+name that an agent wrote.
+
+### Quote for PowerShell and a Unix shell at once
+
+Both leave text between single quotes alone, but each writes a quote within them its own
+way, and PowerShell ends them at curly ones too. Where a command must serve both, those
+characters are kept out of it. *For the others:* give Claude a tool in place of a command
+where that can be done.
+
+### Build and test for Windows from a Mac
+
+`cargo xwin` (with Microsoft's SDK, under its license) builds the program and its tests on a
+Mac, and they are copied to a Windows computer to run. The tests of `adversarial-review` are
+told by `REVIEW_REPOSITORY` and `REVIEW_PROGRAM` where their files are there. *For the
+others:* a faster way than GitHub to try a change, and no substitute for it before a
+release.
+
 ### Shared cases where two programs follow one rule
 
 While a rule is in two languages, both run the same cases (`contract/ledger-pane`).

@@ -1,0 +1,484 @@
+[
+ {
+  "case": "hostile text is inert",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": "{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"<script>x</script>{{CHECKS}} 'q' \\\"d\\\" &amp;\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}",
+   "checks.jsonl": "{\"name\": \"diff read\", \"covered\": \"all 3 files\"}\n"
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>branch against main</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>1</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<table><tr><th>Dimension</th><th>high</th><th>medium</th><th>low</th><th>total</th></tr><tr><td>edge-cases-and-errors</td><td>1</td><td>0</td><td>0</td><td>1</td></tr></table>\n\n<h2>Findings</h2>\n<details class=\"finding sev-high\"><summary><span class=\"badge\">high</span><span class=\"id\">F1</span>&lt;script&gt;x&lt;/script&gt;{{CHECKS}} &#x27;q&#x27; &quot;d&quot; &amp;amp;<span class=\"tags\">edge-cases-and-errors \u00b7 src/a.py:7 \u00b7 confirmed \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>empty input returns the wrong result</dd></dl></div></details>\n\n\n<h2>Checks run</h2>\n<ul class=\"checks\"><li>diff read <span class=\"covered\">&mdash; all 3 files</span></li></ul>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "an invalid finding is discarded",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": "{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"kept\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"F2\", \"severity\": \"low\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"refuted\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"invalid\"}",
+   "checks.jsonl": "{\"name\": \"diff read\", \"covered\": \"all 3 files\"}\n"
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>branch against main</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>1</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<table><tr><th>Dimension</th><th>high</th><th>medium</th><th>low</th><th>total</th></tr><tr><td>edge-cases-and-errors</td><td>1</td><td>0</td><td>0</td><td>1</td></tr></table>\n\n<h2>Findings</h2>\n<details class=\"finding sev-high\"><summary><span class=\"badge\">high</span><span class=\"id\">F1</span>kept<span class=\"tags\">edge-cases-and-errors \u00b7 src/a.py:7 \u00b7 confirmed \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>empty input returns the wrong result</dd></dl></div></details>\n<h2>Discarded</h2><details><summary>1 refuted or invalid</summary><details class=\"finding sev-low\"><summary><span class=\"badge\">low</span><span class=\"id\">F2</span>refuted<span class=\"tags\">edge-cases-and-errors \u00b7 src/a.py:7 \u00b7 confirmed \u00b7 invalid</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>empty input returns the wrong result</dd></dl></div></details></details>\n\n<h2>Checks run</h2>\n<ul class=\"checks\"><li>diff read <span class=\"covered\">&mdash; all 3 files</span></li></ul>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "no findings",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": "",
+   "checks.jsonl": "{\"name\": \"diff read\", \"covered\": \"all 3 files\"}\n"
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>branch against main</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>0</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<p class=\"empty\">No findings in any dimension.</p>\n\n<h2>Findings</h2>\n<p class=\"empty\">No findings.</p>\n\n\n<h2>Checks run</h2>\n<ul class=\"checks\"><li>diff read <span class=\"covered\">&mdash; all 3 files</span></li></ul>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "no findings and no checks",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": "",
+   "checks.jsonl": ""
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>branch against main</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>0</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<p class=\"empty\">No findings in any dimension.</p>\n\n<h2>Findings</h2>\n<p class=\"empty\">No findings.</p>\n\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "a half-written last line is dropped",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": "{\"id\": \"F1\", \"severity\": \"medium\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"whole\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"F2\", \"seve",
+   "checks.jsonl": ""
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>branch against main</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>0</b>high</div><div class=\"count medium\"><b>1</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<table><tr><th>Dimension</th><th>high</th><th>medium</th><th>low</th><th>total</th></tr><tr><td>edge-cases-and-errors</td><td>0</td><td>1</td><td>0</td><td>1</td></tr></table>\n\n<h2>Findings</h2>\n<details class=\"finding sev-medium\"><summary><span class=\"badge\">medium</span><span class=\"id\">F1</span>whole<span class=\"tags\">edge-cases-and-errors \u00b7 src/a.py:7 \u00b7 confirmed \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>empty input returns the wrong result</dd></dl></div></details>\n\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "a damaged middle line",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": "{\"id\": \"F1\", \"seve\n{\"id\": \"F2\", \"severity\": \"low\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"ok\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}",
+   "checks.jsonl": ""
+  },
+  "refused": "findings.jsonl line 1: not valid JSON"
+ },
+ {
+  "case": "a whole last line that is no JSON",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": "{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"\\d\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n",
+   "checks.jsonl": ""
+  },
+  "refused": "findings.jsonl line 1: not valid JSON"
+ },
+ {
+  "case": "a missing file",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}"
+  },
+  "refused": "a file is missing"
+ },
+ {
+  "case": "long and short checks",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": "{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"kept\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}",
+   "checks.jsonl": "{\"name\": \"long\", \"covered\": \"word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \"}\n{\"name\": \"edge\", \"covered\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}\n{\"name\": \"no space\", \"covered\": \"\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\"}\n{\"name\": \"short\", \"covered\": \"one file\"}\n"
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>branch against main</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>1</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<table><tr><th>Dimension</th><th>high</th><th>medium</th><th>low</th><th>total</th></tr><tr><td>edge-cases-and-errors</td><td>1</td><td>0</td><td>0</td><td>1</td></tr></table>\n\n<h2>Findings</h2>\n<details class=\"finding sev-high\"><summary><span class=\"badge\">high</span><span class=\"id\">F1</span>kept<span class=\"tags\">edge-cases-and-errors \u00b7 src/a.py:7 \u00b7 confirmed \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>empty input returns the wrong result</dd></dl></div></details>\n\n\n<h2>Checks run</h2>\n<ul class=\"checks\"><li><details><summary>long <span class=\"covered\">&mdash; word word word word word word word word word word word word word word word word word word word word word word&hellip;</span></summary><p class=\"covered\">word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word </p></details></li><li>edge <span class=\"covered\">&mdash; aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</span></li><li><details><summary>no space <span class=\"covered\">&mdash; \u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9&hellip;</span></summary><p class=\"covered\">\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9</p></details></li><li>short <span class=\"covered\">&mdash; one file</span></li></ul>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "a goal",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"goal-checked\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"argument\", \"goal\": \"must reject <b>duplicates</b>\", \"state\": \"complete\"}",
+   "findings.jsonl": "{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"kept\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}",
+   "checks.jsonl": ""
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>goal-checked</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>branch against main</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>argument</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n<h2>Goal</h2><blockquote>must reject &lt;b&gt;duplicates&lt;/b&gt;</blockquote>\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>1</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<table><tr><th>Dimension</th><th>high</th><th>medium</th><th>low</th><th>total</th></tr><tr><td>edge-cases-and-errors</td><td>1</td><td>0</td><td>0</td><td>1</td></tr></table>\n\n<h2>Findings</h2>\n<details class=\"finding sev-high\"><summary><span class=\"badge\">high</span><span class=\"id\">F1</span>kept<span class=\"tags\">edge-cases-and-errors \u00b7 src/a.py:7 \u00b7 confirmed \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>empty input returns the wrong result</dd></dl></div></details>\n\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "a long commit",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": "{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"kept\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}",
+   "checks.jsonl": ""
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>branch against main</dd><dt>Base commit</dt><dd>aaaaaaaaaaaa</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>1</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<table><tr><th>Dimension</th><th>high</th><th>medium</th><th>low</th><th>total</th></tr><tr><td>edge-cases-and-errors</td><td>1</td><td>0</td><td>0</td><td>1</td></tr></table>\n\n<h2>Findings</h2>\n<details class=\"finding sev-high\"><summary><span class=\"badge\">high</span><span class=\"id\">F1</span>kept<span class=\"tags\">edge-cases-and-errors \u00b7 src/a.py:7 \u00b7 confirmed \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>empty input returns the wrong result</dd></dl></div></details>\n\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "evidence and places",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": "{\"id\": \"F2\", \"severity\": \"low\", \"dimension\": \"x\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"evidence\": \"ran <b>it</b>\", \"also_at\": [\"a.py:3 - same\", \"b.py:9 - <i>too</i>\"], \"resolution\": \"it's \\\"so\\\" & done\"}",
+   "checks.jsonl": ""
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>branch against main</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>0</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>1</b>low</div></div>\n\n<h2>By dimension</h2>\n<table><tr><th>Dimension</th><th>high</th><th>medium</th><th>low</th><th>total</th></tr><tr><td>x</td><td>0</td><td>0</td><td>1</td><td>1</td></tr></table>\n\n<h2>Findings</h2>\n<details class=\"finding sev-low\"><summary><span class=\"badge\">low</span><span class=\"id\">F2</span>s<span class=\"tags\">x \u00b7 confirmed \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>f</dd><dt>Evidence</dt><dd>ran &lt;b&gt;it&lt;/b&gt;</dd><dt>Also at</dt><dd><ul class=\"also\"><li>a.py:3 - same</li><li>b.py:9 - &lt;i&gt;too&lt;/i&gt;</li></ul></dd><dt>Resolution</dt><dd>it&#x27;s &quot;so&quot; &amp; done</dd></dl></div></details>\n\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "places that are no list",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": "{\"id\": \"F3\", \"severity\": \"low\", \"dimension\": \"x\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"confirmed\", \"also_at\": \"a.py:3\"}",
+   "checks.jsonl": ""
+  },
+  "refused": "findings.jsonl line 1: field 'also_at' must be a list of strings"
+ },
+ {
+  "case": "a finding with no place",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": "{\"id\": \"F4\", \"severity\": \"medium\", \"dimension\": \"x\", \"summary\": \"s\", \"failure_scenario\": \"f\", \"verdict\": \"plausible\", \"file\": \"a.py\"}\n",
+   "checks.jsonl": ""
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>branch against main</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>0</b>high</div><div class=\"count medium\"><b>1</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<table><tr><th>Dimension</th><th>high</th><th>medium</th><th>low</th><th>total</th></tr><tr><td>x</td><td>0</td><td>1</td><td>0</td><td>1</td></tr></table>\n\n<h2>Findings</h2>\n<details class=\"finding sev-medium\"><summary><span class=\"badge\">medium</span><span class=\"id\">F4</span>s<span class=\"tags\">x \u00b7 a.py \u00b7 plausible \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>f</dd></dl></div></details>\n\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "a severity that is none",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": "{\"id\": \"F1\", \"severity\": \"grave\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"kept\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}",
+   "checks.jsonl": ""
+  },
+  "refused": "findings.jsonl line 1: field 'severity' must be one of ('high', 'medium', 'low'), got 'grave'"
+ },
+ {
+  "case": "a line number that is none",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": "{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": true, \"summary\": \"kept\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}",
+   "checks.jsonl": ""
+  },
+  "refused": "findings.jsonl line 1: field 'line' must be an integer"
+ },
+ {
+  "case": "findings in order",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": "{\"id\": \"P1-F10\", \"severity\": \"low\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"s\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"P1-F2\", \"severity\": \"low\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"s\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"P1-F1\", \"severity\": \"low\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"s\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"P1-F11\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"s\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"F007\", \"severity\": \"low\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"s\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"a\", \"severity\": \"low\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"s\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"F7\", \"severity\": \"medium\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"s\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}",
+   "checks.jsonl": ""
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>branch against main</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>1</b>high</div><div class=\"count medium\"><b>1</b>medium</div><div class=\"count low\"><b>5</b>low</div></div>\n\n<h2>By dimension</h2>\n<table><tr><th>Dimension</th><th>high</th><th>medium</th><th>low</th><th>total</th></tr><tr><td>edge-cases-and-errors</td><td>1</td><td>1</td><td>5</td><td>7</td></tr></table>\n\n<h2>Findings</h2>\n<details class=\"finding sev-high\"><summary><span class=\"badge\">high</span><span class=\"id\">P1-F11</span>s<span class=\"tags\">edge-cases-and-errors \u00b7 src/a.py:7 \u00b7 confirmed \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>empty input returns the wrong result</dd></dl></div></details><details class=\"finding sev-medium\"><summary><span class=\"badge\">medium</span><span class=\"id\">F7</span>s<span class=\"tags\">edge-cases-and-errors \u00b7 src/a.py:7 \u00b7 confirmed \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>empty input returns the wrong result</dd></dl></div></details><details class=\"finding sev-low\"><summary><span class=\"badge\">low</span><span class=\"id\">F007</span>s<span class=\"tags\">edge-cases-and-errors \u00b7 src/a.py:7 \u00b7 confirmed \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>empty input returns the wrong result</dd></dl></div></details><details class=\"finding sev-low\"><summary><span class=\"badge\">low</span><span class=\"id\">P1-F1</span>s<span class=\"tags\">edge-cases-and-errors \u00b7 src/a.py:7 \u00b7 confirmed \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>empty input returns the wrong result</dd></dl></div></details><details class=\"finding sev-low\"><summary><span class=\"badge\">low</span><span class=\"id\">P1-F2</span>s<span class=\"tags\">edge-cases-and-errors \u00b7 src/a.py:7 \u00b7 confirmed \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>empty input returns the wrong result</dd></dl></div></details><details class=\"finding sev-low\"><summary><span class=\"badge\">low</span><span class=\"id\">P1-F10</span>s<span class=\"tags\">edge-cases-and-errors \u00b7 src/a.py:7 \u00b7 confirmed \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>empty input returns the wrong result</dd></dl></div></details><details class=\"finding sev-low\"><summary><span class=\"badge\">low</span><span class=\"id\">a</span>s<span class=\"tags\">edge-cases-and-errors \u00b7 src/a.py:7 \u00b7 confirmed \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>empty input returns the wrong result</dd></dl></div></details>\n\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "line ends that are none in JSON",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": "{\"id\": \"F1\", \"severity\": \"low\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"a\u2028b\u2029c\u0085d\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"kept\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n",
+   "checks.jsonl": ""
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>branch against main</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>1</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>1</b>low</div></div>\n\n<h2>By dimension</h2>\n<table><tr><th>Dimension</th><th>high</th><th>medium</th><th>low</th><th>total</th></tr><tr><td>edge-cases-and-errors</td><td>1</td><td>0</td><td>1</td><td>2</td></tr></table>\n\n<h2>Findings</h2>\n<details class=\"finding sev-high\"><summary><span class=\"badge\">high</span><span class=\"id\">F1</span>kept<span class=\"tags\">edge-cases-and-errors \u00b7 src/a.py:7 \u00b7 confirmed \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>empty input returns the wrong result</dd></dl></div></details><details class=\"finding sev-low\"><summary><span class=\"badge\">low</span><span class=\"id\">F1</span>a\u2028b\u2029c\u0085d<span class=\"tags\">edge-cases-and-errors \u00b7 src/a.py:7 \u00b7 confirmed \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>empty input returns the wrong result</dd></dl></div></details>\n\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "a last line cut within a character",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": {
+    "base64": "eyJpZCI6ICJGMSIsICJzZXZlcml0eSI6ICJoaWdoIiwgImRpbWVuc2lvbiI6ICJlZGdlLWNhc2VzLWFuZC1lcnJvcnMiLCAiZmlsZSI6ICJzcmMvYS5weSIsICJsaW5lIjogNywgInN1bW1hcnkiOiAia2VwdCIsICJmYWlsdXJlX3NjZW5hcmlvIjogImVtcHR5IGlucHV0IHJldHVybnMgdGhlIHdyb25nIHJlc3VsdCIsICJ2ZXJkaWN0IjogImNvbmZpcm1lZCIsICJzdGF0dXMiOiAib3BlbiJ9CnsiaWQiOiAi4g=="
+   },
+   "checks.jsonl": ""
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>branch against main</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>1</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<table><tr><th>Dimension</th><th>high</th><th>medium</th><th>low</th><th>total</th></tr><tr><td>edge-cases-and-errors</td><td>1</td><td>0</td><td>0</td><td>1</td></tr></table>\n\n<h2>Findings</h2>\n<details class=\"finding sev-high\"><summary><span class=\"badge\">high</span><span class=\"id\">F1</span>kept<span class=\"tags\">edge-cases-and-errors \u00b7 src/a.py:7 \u00b7 confirmed \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>empty input returns the wrong result</dd></dl></div></details>\n\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "bytes that are no text",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": {
+    "base64": "4gp7ImlkIjogIkYxIiwgInNldmVyaXR5IjogImhpZ2giLCAiZGltZW5zaW9uIjogImVkZ2UtY2FzZXMtYW5kLWVycm9ycyIsICJmaWxlIjogInNyYy9hLnB5IiwgImxpbmUiOiA3LCAic3VtbWFyeSI6ICJrZXB0IiwgImZhaWx1cmVfc2NlbmFyaW8iOiAiZW1wdHkgaW5wdXQgcmV0dXJucyB0aGUgd3JvbmcgcmVzdWx0IiwgInZlcmRpY3QiOiAiY29uZmlybWVkIiwgInN0YXR1cyI6ICJvcGVuIn0K"
+   },
+   "checks.jsonl": ""
+  },
+  "refused": "findings.jsonl: not valid UTF-8"
+ },
+ {
+  "case": "half a surrogate pair",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"branch against main\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\"}",
+   "findings.jsonl": "{\"id\": \"F1\", \"severity\": \"high\", \"dimension\": \"edge-cases-and-errors\", \"file\": \"src/a.py\", \"line\": 7, \"summary\": \"a\\ud800b \\ud83d\\ude00 \\udc00\", \"failure_scenario\": \"empty input returns the wrong result\", \"verdict\": \"confirmed\", \"status\": \"open\"}\n",
+   "checks.jsonl": ""
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>branch against main</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>1</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<table><tr><th>Dimension</th><th>high</th><th>medium</th><th>low</th><th>total</th></tr><tr><td>edge-cases-and-errors</td><td>1</td><td>0</td><td>0</td><td>1</td></tr></table>\n\n<h2>Findings</h2>\n<details class=\"finding sev-high\"><summary><span class=\"badge\">high</span><span class=\"id\">F1</span>a\\ud800b \ud83d\ude00 \\udc00<span class=\"tags\">edge-cases-and-errors \u00b7 src/a.py:7 \u00b7 confirmed \u00b7 open</span></summary><div class=\"body\"><dl><dt>Failure scenario</dt><dd>empty input returns the wrong result</dd></dl></div></details>\n\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "a run that is no JSON",
+  "files": {
+   "run.json": "{",
+   "findings.jsonl": "",
+   "checks.jsonl": ""
+  },
+  "refused": "run.json: not valid JSON"
+ },
+ {
+  "case": "existing code",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": [{\"id\": \"P1\", \"files\": \"parts/P1.txt\"}, {\"id\": \"P2\", \"files\": \"parts/P2.txt\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}",
+   "coverage.jsonl": "{\"reviewer\": \"P1\", \"read\": [\"src/a.py\"]}"
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>Existing code at src, tools/cli.py</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>0</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<p class=\"empty\">No findings in any dimension.</p>\n\n<h2>Findings</h2>\n<p class=\"empty\">No findings.</p>\n<h2>Coverage</h2><p>1 of 3 files read in full. Coverage is each reviewer's own account of what it read in full.</p><details open><summary>P1: 1 of 2 files read; not read:</summary><ul><li>src/&lt;b&gt;.py</li></ul></details><details open><summary>P2: 0 of 1 files read; not read:</summary><ul><li>tools/cli.py</li></ul></details><h3>Excluded</h3><ul><li>src/&lt;gen&gt; &mdash; agent: &lt;i&gt;made&lt;/i&gt;</li></ul><details open><summary>1 could not be reviewed</summary><ul><li>.&lt;h&gt; &mdash; hidden folder</li></ul></details>\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "none ignored",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": [{\"id\": \"P1\", \"files\": \"parts/P1.txt\"}, {\"id\": \"P2\", \"files\": \"parts/P2.txt\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}",
+   "coverage.jsonl": "{\"reviewer\": \"P1\", \"read\": [\"src/a.py\"]}",
+   "git_ignored.jsonl": ""
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>Existing code at src, tools/cli.py</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>0</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<p class=\"empty\">No findings in any dimension.</p>\n\n<h2>Findings</h2>\n<p class=\"empty\">No findings.</p>\n<h2>Coverage</h2><p>1 of 3 files read in full. Coverage is each reviewer's own account of what it read in full.</p><details open><summary>P1: 1 of 2 files read; not read:</summary><ul><li>src/&lt;b&gt;.py</li></ul></details><details open><summary>P2: 0 of 1 files read; not read:</summary><ul><li>tools/cli.py</li></ul></details><h3>Excluded</h3><ul><li>src/&lt;gen&gt; &mdash; agent: &lt;i&gt;made&lt;/i&gt;</li></ul><details open><summary>1 could not be reviewed</summary><ul><li>.&lt;h&gt; &mdash; hidden folder</li></ul></details>\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "some ignored",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": [{\"id\": \"P1\", \"files\": \"parts/P1.txt\"}, {\"id\": \"P2\", \"files\": \"parts/P2.txt\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}",
+   "coverage.jsonl": "{\"reviewer\": \"P1\", \"read\": [\"src/a.py\"]}",
+   "git_ignored.jsonl": "{\"path\": \"<d>/\", \"reason\": \"ignored by git\"}\n{\"path\": \"e/\", \"reason\": \"ignored by git, except what was picked in it\"}\n"
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>Existing code at src, tools/cli.py</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>0</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<p class=\"empty\">No findings in any dimension.</p>\n\n<h2>Findings</h2>\n<p class=\"empty\">No findings.</p>\n<h2>Coverage</h2><p>1 of 3 files read in full. Coverage is each reviewer's own account of what it read in full.</p><details open><summary>P1: 1 of 2 files read; not read:</summary><ul><li>src/&lt;b&gt;.py</li></ul></details><details open><summary>P2: 0 of 1 files read; not read:</summary><ul><li>tools/cli.py</li></ul></details><h3>Excluded</h3><ul><li>src/&lt;gen&gt; &mdash; agent: &lt;i&gt;made&lt;/i&gt;</li></ul><details open><summary>1 could not be reviewed</summary><ul><li>.&lt;h&gt; &mdash; hidden folder</li></ul></details><details open><summary>2 skipped because git ignores them</summary><ul><li>&lt;d&gt;/</li><li>e/ &mdash; ignored by git, except what was picked in it</li></ul></details>\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "one ignored",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": [{\"id\": \"P1\", \"files\": \"parts/P1.txt\"}, {\"id\": \"P2\", \"files\": \"parts/P2.txt\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}",
+   "coverage.jsonl": "{\"reviewer\": \"P1\", \"read\": [\"src/a.py\"]}",
+   "git_ignored.jsonl": "{\"path\": \"e/\", \"reason\": \"ignored by git\"}\n"
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>Existing code at src, tools/cli.py</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>0</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<p class=\"empty\">No findings in any dimension.</p>\n\n<h2>Findings</h2>\n<p class=\"empty\">No findings.</p>\n<h2>Coverage</h2><p>1 of 3 files read in full. Coverage is each reviewer's own account of what it read in full.</p><details open><summary>P1: 1 of 2 files read; not read:</summary><ul><li>src/&lt;b&gt;.py</li></ul></details><details open><summary>P2: 0 of 1 files read; not read:</summary><ul><li>tools/cli.py</li></ul></details><h3>Excluded</h3><ul><li>src/&lt;gen&gt; &mdash; agent: &lt;i&gt;made&lt;/i&gt;</li></ul><details open><summary>1 could not be reviewed</summary><ul><li>.&lt;h&gt; &mdash; hidden folder</li></ul></details><details open><summary>1 skipped because git ignores it</summary><ul><li>e/</li></ul></details>\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "many ignored",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": [{\"id\": \"P1\", \"files\": \"parts/P1.txt\"}, {\"id\": \"P2\", \"files\": \"parts/P2.txt\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}",
+   "coverage.jsonl": "{\"reviewer\": \"P1\", \"read\": [\"src/a.py\"]}",
+   "git_ignored.jsonl": "{\"path\": \"d00/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d01/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d02/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d03/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d04/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d05/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d06/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d07/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d08/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d09/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d10/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d11/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d12/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d13/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d14/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d15/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d16/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d17/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d18/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d19/\", \"reason\": \"ignored by git\"}\n{\"path\": \"d20/\", \"reason\": \"ignored by git\"}\n"
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>Existing code at src, tools/cli.py</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>0</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<p class=\"empty\">No findings in any dimension.</p>\n\n<h2>Findings</h2>\n<p class=\"empty\">No findings.</p>\n<h2>Coverage</h2><p>1 of 3 files read in full. Coverage is each reviewer's own account of what it read in full.</p><details open><summary>P1: 1 of 2 files read; not read:</summary><ul><li>src/&lt;b&gt;.py</li></ul></details><details open><summary>P2: 0 of 1 files read; not read:</summary><ul><li>tools/cli.py</li></ul></details><h3>Excluded</h3><ul><li>src/&lt;gen&gt; &mdash; agent: &lt;i&gt;made&lt;/i&gt;</li></ul><details open><summary>1 could not be reviewed</summary><ul><li>.&lt;h&gt; &mdash; hidden folder</li></ul></details><details><summary>21 skipped because git ignores them: d00/, d01/, d02/ and 18 more</summary><ul><li>d00/</li><li>d01/</li><li>d02/</li><li>d03/</li><li>d04/</li><li>d05/</li><li>d06/</li><li>d07/</li><li>d08/</li><li>d09/</li><li>d10/</li><li>d11/</li><li>d12/</li><li>d13/</li><li>d14/</li><li>d15/</li><li>d16/</li><li>d17/</li><li>d18/</li><li>d19/</li><li>d20/</li></ul></details>\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "many left out",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": [{\"id\": \"P1\", \"files\": \"parts/P1.txt\"}, {\"id\": \"P2\", \"files\": \"parts/P2.txt\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \"p0\", \"reason\": \"binary\"}\n{\"path\": \"p1\", \"reason\": \"binary\"}\n{\"path\": \"p2\", \"reason\": \"binary\"}\n{\"path\": \"p3\", \"reason\": \"binary\"}\n{\"path\": \"p4\", \"reason\": \"binary\"}\n{\"path\": \"p5\", \"reason\": \"binary\"}\n{\"path\": \"p6\", \"reason\": \"binary\"}\n{\"path\": \"p7\", \"reason\": \"binary\"}\n{\"path\": \"p8\", \"reason\": \"binary\"}\n{\"path\": \"p9\", \"reason\": \"binary\"}\n{\"path\": \"p10\", \"reason\": \"binary\"}\n{\"path\": \"p11\", \"reason\": \"binary\"}\n{\"path\": \"p12\", \"reason\": \"binary\"}\n{\"path\": \"p13\", \"reason\": \"binary\"}\n{\"path\": \"p14\", \"reason\": \"binary\"}\n{\"path\": \"p15\", \"reason\": \"binary\"}\n{\"path\": \"p16\", \"reason\": \"binary\"}\n{\"path\": \"p17\", \"reason\": \"binary\"}\n{\"path\": \"p18\", \"reason\": \"binary\"}\n{\"path\": \"p19\", \"reason\": \"binary\"}\n{\"path\": \"p20\", \"reason\": \"binary\"}\n",
+   "coverage.jsonl": "{\"reviewer\": \"P1\", \"read\": [\"src/a.py\"]}"
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>Existing code at src, tools/cli.py</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>0</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<p class=\"empty\">No findings in any dimension.</p>\n\n<h2>Findings</h2>\n<p class=\"empty\">No findings.</p>\n<h2>Coverage</h2><p>1 of 3 files read in full. Coverage is each reviewer's own account of what it read in full.</p><details open><summary>P1: 1 of 2 files read; not read:</summary><ul><li>src/&lt;b&gt;.py</li></ul></details><details open><summary>P2: 0 of 1 files read; not read:</summary><ul><li>tools/cli.py</li></ul></details><h3>Excluded</h3><ul><li>src/&lt;gen&gt; &mdash; agent: &lt;i&gt;made&lt;/i&gt;</li></ul><details><summary>21 could not be reviewed</summary><ul><li>p0 &mdash; binary</li><li>p1 &mdash; binary</li><li>p2 &mdash; binary</li><li>p3 &mdash; binary</li><li>p4 &mdash; binary</li><li>p5 &mdash; binary</li><li>p6 &mdash; binary</li><li>p7 &mdash; binary</li><li>p8 &mdash; binary</li><li>p9 &mdash; binary</li><li>p10 &mdash; binary</li><li>p11 &mdash; binary</li><li>p12 &mdash; binary</li><li>p13 &mdash; binary</li><li>p14 &mdash; binary</li><li>p15 &mdash; binary</li><li>p16 &mdash; binary</li><li>p17 &mdash; binary</li><li>p18 &mdash; binary</li><li>p19 &mdash; binary</li><li>p20 &mdash; binary</li></ul></details>\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "a reviewer missing",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": [{\"id\": \"P1\", \"files\": \"parts/P1.txt\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}",
+   "coverage.jsonl": "{\"reviewer\": \"P1\", \"read\": [\"src/a.py\"]}"
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>Existing code at src, tools/cli.py</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>0</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<p class=\"empty\">No findings in any dimension.</p>\n\n<h2>Findings</h2>\n<p class=\"empty\">No findings.</p>\n<h2>Coverage</h2><p>1 of 3 files read in full. Coverage is each reviewer's own account of what it read in full.</p><details open><summary>P1: 1 of 2 files read; not read:</summary><ul><li>src/&lt;b&gt;.py</li></ul></details><h3>Given to no reviewer</h3><ul><li>tools/cli.py</li></ul><h3>Excluded</h3><ul><li>src/&lt;gen&gt; &mdash; agent: &lt;i&gt;made&lt;/i&gt;</li></ul><details open><summary>1 could not be reviewed</summary><ul><li>.&lt;h&gt; &mdash; hidden folder</li></ul></details>\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "claims beyond the list",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": [{\"id\": \"P1\", \"files\": \"parts/P1.txt\"}, {\"id\": \"P2\", \"files\": \"parts/P2.txt\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}",
+   "coverage.jsonl": "{\"reviewer\": \"P1\", \"read\": [\"src/a.py\"]}\n{\"reviewer\": \"P1\", \"read\": [\"src/a.py\", \"tools/cli.py\", \"x\"]}\n{\"reviewer\": \"P9\", \"read\": [\"src/<b>.py\"]}\n{\"reviewer\": \"P2\", \"read\": [\"tools/c"
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>Existing code at src, tools/cli.py</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>0</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<p class=\"empty\">No findings in any dimension.</p>\n\n<h2>Findings</h2>\n<p class=\"empty\">No findings.</p>\n<h2>Coverage</h2><p>1 of 3 files read in full. Coverage is each reviewer's own account of what it read in full.</p><details open><summary>P1: 1 of 2 files read; not read:</summary><ul><li>src/&lt;b&gt;.py</li></ul></details><details open><summary>P2: 0 of 1 files read; not read:</summary><ul><li>tools/cli.py</li></ul></details><h3>Excluded</h3><ul><li>src/&lt;gen&gt; &mdash; agent: &lt;i&gt;made&lt;/i&gt;</li></ul><details open><summary>1 could not be reviewed</summary><ul><li>.&lt;h&gt; &mdash; hidden folder</li></ul></details>\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "nothing recorded",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": [{\"id\": \"P1\", \"files\": \"parts/P1.txt\"}, {\"id\": \"P2\", \"files\": \"parts/P2.txt\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}"
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>Existing code at src, tools/cli.py</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>0</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<p class=\"empty\">No findings in any dimension.</p>\n\n<h2>Findings</h2>\n<p class=\"empty\">No findings.</p>\n<h2>Coverage</h2><p>0 of 3 files read in full. Coverage is each reviewer's own account of what it read in full.</p><details open><summary>P1: 0 of 2 files read; not read:</summary><ul><li>src/a.py</li><li>src/&lt;b&gt;.py</li></ul></details><details open><summary>P2: 0 of 1 files read; not read:</summary><ul><li>tools/cli.py</li></ul></details><h3>Excluded</h3><ul><li>src/&lt;gen&gt; &mdash; agent: &lt;i&gt;made&lt;/i&gt;</li></ul><details open><summary>1 could not be reviewed</summary><ul><li>.&lt;h&gt; &mdash; hidden folder</li></ul></details>\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "a reviewer failed",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": [{\"id\": \"P1\", \"files\": \"parts/P1.txt\", \"failed\": true}, {\"id\": \"P2\", \"files\": \"parts/P2.txt\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}",
+   "coverage.jsonl": "{\"reviewer\": \"P1\", \"read\": [\"src/a.py\"]}"
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>Existing code at src, tools/cli.py</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>0</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<p class=\"empty\">No findings in any dimension.</p>\n\n<h2>Findings</h2>\n<p class=\"empty\">No findings.</p>\n<h2>Coverage</h2><p>0 of 3 files read in full. Coverage is each reviewer's own account of what it read in full.</p><details open><summary>P1 did not finish: its files are unreviewed; not read:</summary><ul><li>src/a.py</li><li>src/&lt;b&gt;.py</li></ul></details><details open><summary>P2: 0 of 1 files read; not read:</summary><ul><li>tools/cli.py</li></ul></details><h3>Excluded</h3><ul><li>src/&lt;gen&gt; &mdash; agent: &lt;i&gt;made&lt;/i&gt;</li></ul><details open><summary>1 could not be reviewed</summary><ul><li>.&lt;h&gt; &mdash; hidden folder</li></ul></details>\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "two of one list",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": [{\"id\": \"P1-D1\", \"files\": \"parts/P1.txt\"}, {\"id\": \"P1-D2\", \"files\": \"parts/P1.txt\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}",
+   "coverage.jsonl": "{\"reviewer\": \"P1-D2\", \"read\": [\"src/a.py\"]}"
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>Existing code at src, tools/cli.py</dd><dt>Base commit</dt><dd>abc1234</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>0</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<p class=\"empty\">No findings in any dimension.</p>\n\n<h2>Findings</h2>\n<p class=\"empty\">No findings.</p>\n<h2>Coverage</h2><p>1 of 3 files read in full. Coverage is each reviewer's own account of what it read in full.</p><details open><summary>P1-D1: 0 of 2 files read; not read:</summary><ul><li>src/a.py</li><li>src/&lt;b&gt;.py</li></ul></details><details open><summary>P1-D2: 1 of 2 files read; not read:</summary><ul><li>src/&lt;b&gt;.py</li></ul></details><h3>Given to no reviewer</h3><ul><li>tools/cli.py</li></ul><h3>Excluded</h3><ul><li>src/&lt;gen&gt; &mdash; agent: &lt;i&gt;made&lt;/i&gt;</li></ul><details open><summary>1 could not be reviewed</summary><ul><li>.&lt;h&gt; &mdash; hidden folder</li></ul></details>\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "no commit",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": [{\"id\": \"P1\", \"files\": \"parts/P1.txt\"}, {\"id\": \"P2\", \"files\": \"parts/P2.txt\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}"
+  },
+  "gives": "<main>\n<h1>Adversarial review 20260101T000000Z-abc1234</h1>\n<p class=\"state\">State: complete</p>\n<dl class=\"meta\"><dt>Review</dt><dd>blind</dd><dt>Variant</dt><dd>generic</dd><dt>Mode</dt><dd>base</dd><dt>Scope</dt><dd>Existing code at src, tools/cli.py</dd><dt>Reviewer model</dt><dd>fable</dd><dt>Goal source</dt><dd>none</dd><dt>Run</dt><dd>20260101T000000Z-abc1234</dd></dl>\n\n\n<h2>Findings by severity</h2>\n<div class=\"counts\"><div class=\"count high\"><b>0</b>high</div><div class=\"count medium\"><b>0</b>medium</div><div class=\"count low\"><b>0</b>low</div></div>\n\n<h2>By dimension</h2>\n<p class=\"empty\">No findings in any dimension.</p>\n\n<h2>Findings</h2>\n<p class=\"empty\">No findings.</p>\n<h2>Coverage</h2><p>0 of 3 files read in full. Coverage is each reviewer's own account of what it read in full.</p><details open><summary>P1: 0 of 2 files read; not read:</summary><ul><li>src/a.py</li><li>src/&lt;b&gt;.py</li></ul></details><details open><summary>P2: 0 of 1 files read; not read:</summary><ul><li>tools/cli.py</li></ul></details><h3>Excluded</h3><ul><li>src/&lt;gen&gt; &mdash; agent: &lt;i&gt;made&lt;/i&gt;</li></ul><details open><summary>1 could not be reviewed</summary><ul><li>.&lt;h&gt; &mdash; hidden folder</li></ul></details>\n\n<h2>Checks run</h2>\n<p class=\"empty\">No checks were recorded. A review that records none cannot show it looked.</p>\n</main>\n</body>\n</html>\n"
+ },
+ {
+  "case": "a list outside the run",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": [{\"id\": \"P1\", \"files\": \"../run.json\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}",
+   "coverage.jsonl": "{\"reviewer\": \"P1\", \"read\": [\"src/a.py\"]}"
+  },
+  "refused": "field 'files' must be parts/P<n>.txt, not '../run.json'"
+ },
+ {
+  "case": "a list that is no part",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": [{\"id\": \"P1\", \"files\": \"parts/P1.txt/x\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}",
+   "coverage.jsonl": "{\"reviewer\": \"P1\", \"read\": [\"src/a.py\"]}"
+  },
+  "refused": "field 'files' must be parts/P<n>.txt, not 'parts/P1.txt/x'"
+ },
+ {
+  "case": "a target that is none",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"diff\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": [{\"id\": \"P1\", \"files\": \"parts/P1.txt\"}, {\"id\": \"P2\", \"files\": \"parts/P2.txt\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}",
+   "coverage.jsonl": "{\"reviewer\": \"P1\", \"read\": [\"src/a.py\"]}"
+  },
+  "refused": "field 'target' must be one of ('change', 'path'), got 'diff'"
+ },
+ {
+  "case": "no paths",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": [{\"id\": \"P1\", \"files\": \"parts/P1.txt\"}, {\"id\": \"P2\", \"files\": \"parts/P2.txt\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}",
+   "coverage.jsonl": "{\"reviewer\": \"P1\", \"read\": [\"src/a.py\"]}"
+  },
+  "refused": "field 'paths' must name what was reviewed"
+ },
+ {
+  "case": "no reviewers",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": []}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}",
+   "coverage.jsonl": "{\"reviewer\": \"P1\", \"read\": [\"src/a.py\"]}"
+  },
+  "refused": "field 'reviewers' must name who reviewed it"
+ },
+ {
+  "case": "failed that is no truth",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": [{\"id\": \"P1\", \"files\": \"parts/P1.txt\", \"failed\": \"true\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}",
+   "coverage.jsonl": "{\"reviewer\": \"P1\", \"read\": [\"src/a.py\"]}"
+  },
+  "refused": "field 'failed' must be true or false"
+ },
+ {
+  "case": "excluded by none",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"a\", \"by\": \"x\", \"reason\": \"r\"}], \"reviewers\": [{\"id\": \"P1\", \"files\": \"parts/P1.txt\"}, {\"id\": \"P2\", \"files\": \"parts/P2.txt\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}",
+   "coverage.jsonl": "{\"reviewer\": \"P1\", \"read\": [\"src/a.py\"]}"
+  },
+  "refused": "field 'by' must be one of ('person', 'agent', 'config'), got 'x'"
+ },
+ {
+  "case": "a damaged coverage line",
+  "files": {
+   "run.json": "{\"run_id\": \"20260101T000000Z-abc1234\", \"variant\": \"generic\", \"review\": \"blind\", \"mode\": \"base\", \"scope\": \"existing code\", \"base_commit\": \"abc1234\", \"reviewer_model\": \"fable\", \"goal_source\": \"none\", \"goal\": \"\", \"state\": \"complete\", \"target\": \"path\", \"paths\": [\"src\", \"tools/cli.py\"], \"excluded\": [{\"path\": \"src/<gen>\", \"by\": \"agent\", \"reason\": \"<i>made</i>\"}], \"reviewers\": [{\"id\": \"P1\", \"files\": \"parts/P1.txt\"}, {\"id\": \"P2\", \"files\": \"parts/P2.txt\"}]}",
+   "findings.jsonl": "",
+   "checks.jsonl": "",
+   "parts/P1.txt": "src/a.py\nsrc/<b>.py\n",
+   "parts/P2.txt": "tools/cli.py\n",
+   "scope.txt": "src/a.py\nsrc/<b>.py\ntools/cli.py\n",
+   "left_out.jsonl": "{\"path\": \".<h>\", \"reason\": \"hidden folder\"}",
+   "coverage.jsonl": "{\"reviewer\": \"P1\"\n{\"reviewer\": \"P1\", \"read\": [\"src/a.py\"]}"
+  },
+  "refused": "coverage.jsonl line 1: not valid JSON"
+ }
+]

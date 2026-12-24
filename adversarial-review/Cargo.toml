@@ -1,0 +1,31 @@
+[package]
+name = "adversarial-review"
+version = "0.8.0"
+edition = "2024"
+rust-version = "1.90"
+description = "Keeps the runs of an adversarial review: what is to be read, what reviewers found, and what became of it"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/richATavail/ai-plugins-skills"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# With the entries of an object as they are written: a finding keeps its
+# fields' order when what became of it is recorded.
+serde_json = { version = "1", features = ["preserve_order"] }
+# Names the set of files a person confirmed.
+sha2 = "0.10"
+toml = "1"
+
+[dev-dependencies]
+base64 = "0.22"
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

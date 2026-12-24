@@ -36,8 +36,8 @@ Status: approved by the person, 2026-12-23 (D-MHF1, D-E48C, D-WMST).
 3. The program's path in the skill's text. Each system needs another, and each shell
    other quotes. Findings hold code, with every quote there is.
 
-Still to try before building on it: an agent that the `deep` workflow starts calls the
-tool too. If it cannot, that agent returns its findings, and the coordinator records them.
+An agent that a workflow starts, as `deep` does, was seen to load and call such a tool too
+(Claude Code 2.1.357, 2026-12-23).
 
 ## Release 1 (0.8.0): the program
 
@@ -73,6 +73,9 @@ a deferred one has no reason; a damaged file is refused, never dropped.
 `.adversarial-review/<run>/` keeps its files and their format. A run made by 0.7.1 can be
 listed, resolved, closed and rendered by 0.8.0, and the other way around.
 
+One file is new, an empty `lock`. Whoever changes a run holds it for that moment, so that
+two agents who record something at once do not undo each other. Readers never wait for it.
+
 ### The pane
 
 It stays as it is to look at. Beneath it:
@@ -83,6 +86,13 @@ It stays as it is to look at. Beneath it:
 - the program finds the editor: the one configured, else Zed, IntelliJ IDEA or VS Code
   where each system installs them. **It starts none through a `.cmd` or `.bat` file.** The
   file's name comes from a finding, and Windows' shell could run part of it.
+
+A project's files, `.local.toml` too, may be another person's. They choose only among the
+editors the program knows, by name. Any other program is named in the person's own
+`~/.claude/adversarial-review.toml`. Until 0.7.1 the project's files could name any.
+
+In the diff command, a quote in a path becomes `?`, once for each byte of it, which stands
+for any one byte to git. No other way of writing it is read alike by a Unix shell and PowerShell.
 
 ### Moving from Python without changing the review
 
@@ -125,8 +135,9 @@ does in Claude Code's own pane:
 - With no chat open, the view shows the command, to paste, and offers to start `claude`
   with it in this terminal.
 
-Still to try: whether the plugin can start the command by itself in a Zed chat. In a
-terminal it does so today. If it cannot, it sends the request as a message.
+Tried on 2026-12-23 with the Claude Code that Zed brings (2.1.355), started as Zed starts
+it: a plugin's timer ran a skill's command that only a person may call, and its arguments
+came through with their quotes and spaces. Still to be seen in Zed's own window.
 
 It is drawn with **Ratatui**, and looks and behaves as `ledger-pane view` does: the same
 keys where they mean the same, the mouse, side by side or stacked.

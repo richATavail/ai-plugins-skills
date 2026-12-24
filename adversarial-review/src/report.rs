@@ -1,0 +1,428 @@
+//! The page a person reads: a pure function of a run's files, so that it can
+//! be made again whenever what became of a finding is recorded.
+//!
+//! What agents wrote is not to be trusted. It is escaped wherever it stands,
+//! and never searched for placeholders.
+
+use std::collections::BTreeMap;
+
+use crate::{
+	json,
+	run::{
+		Check, Exclusion, Facts, Finding, LeftOut, Reading, Run, SEVERITIES,
+		Scope,
+	},
+};
+
+/// The page the report is poured into. The build is to need no file beside it.
+const TEMPLATE: &str = include_str!("report-template.html");
+
+/// How many characters of a commit's hash are shown.
+const COMMIT_WIDTH: usize = 12;
+
+/// The longest list of paths left out that is shown without being opened: a
+/// folder of pictures would otherwise push all that follows off the page.
+const OPEN_LIST: usize = 20;
+
+/// The reason given for a path skipped as a whole. The heading says it too.
+pub const GIT_IGNORED: &str = "ignored by git";
+
+/// How many paths the heading of a closed list names.
+const NAMED: usize = 3;
+
+/// The longest description of a check that is shown whole.
+const SUMMARY_WIDTH: usize = 110;
+
+/// Escapes text for a page, within an element or a quoted attribute.
+fn esc(text: &str) -> String {
+	let mut escaped = String::with_capacity(text.len());
+	for c in text.chars() {
+		match c {
+			'&' => escaped.push_str("&amp;"),
+			'<' => escaped.push_str("&lt;"),
+			'>' => escaped.push_str("&gt;"),
+			'"' => escaped.push_str("&quot;"),
+			'\'' => escaped.push_str("&#x27;"),
+			c => escaped.push(c),
+		}
+	}
+	escaped
+}
+
+/// Puts something between two others, or gives nothing for nothing.
+fn unless_empty(before: &str, body: &str, after: &str) -> String {
+	if body.is_empty() {
+		return String::new();
+	}
+	[before, body, after].concat()
+}
+
+/// The first characters of a text.
+fn start(text: &str, count: usize) -> &str {
+	let end = text.char_indices().nth(count);
+	&text[..end.map_or(text.len(), |(at, _)| at)]
+}
+
+/// The run's facts, as rows of a list of terms.
+fn facts(facts: &Facts) -> String {
+	let scope = if facts.is_path {
+		format!("Existing code at {}", facts.paths.join(", "))
+	} else {
+		facts.scope.clone()
+	};
+	let commit = start(&facts.base_commit, COMMIT_WIDTH);
+	let rows = [
+		("Review", &*facts.review),
+		("Variant", &facts.variant),
+		("Mode", &facts.mode),
+		("Scope", &scope),
+		("Base commit", commit),
+		("Reviewer model", &facts.reviewer_model),
+		("Goal source", &facts.goal_source),
+		("Run", &facts.run_id),
+	];
+	rows.iter()
+		.filter(|(term, value)| *term != "Base commit" || !value.is_empty())
+		.map(|(term, value)| format!("<dt>{term}</dt><dd>{}</dd>", esc(value)))
+		.collect()
+}
+
+/// How many findings there are of a severity.
+fn count<'a>(
+	findings: impl IntoIterator<Item = &'a &'a Finding>,
+	severity: &str,
+) -> usize {
+	let is_so = |finding: &&&Finding| finding.severity == severity;
+	findings.into_iter().filter(is_so).count()
+}
+
+/// A tile for each severity, also for one that nothing has.
+fn counts(live: &[&Finding]) -> String {
+	SEVERITIES
+		.iter()
+		.map(|one| {
+			let count = count(live, one);
+			format!(r#"<div class="count {one}"><b>{count}</b>{one}</div>"#)
+		})
+		.collect()
+}
+
+/// A table of how many findings each dimension has.
+fn dimensions(live: &[&Finding]) -> String {
+	if live.is_empty() {
+		return r#"<p class="empty">No findings in any dimension.</p>"#.into();
+	}
+	let mut found: BTreeMap<&str, Vec<&Finding>> = BTreeMap::new();
+	for finding in live {
+		found.entry(&finding.dimension).or_default().push(finding);
+	}
+	let head: String = SEVERITIES
+		.iter()
+		.map(|one| format!("<th>{one}</th>"))
+		.collect();
+	let rows: String = found
+		.iter()
+		.map(|(name, found)| {
+			let cells: String = SEVERITIES
+				.iter()
+				.map(|one| format!("<td>{}</td>", count(found, one)))
+				.collect();
+			let (name, total) = (esc(name), found.len());
+			format!("<tr><td>{name}</td>{cells}<td>{total}</td></tr>")
+		})
+		.collect();
+	format!(
+		"<table><tr><th>Dimension</th>{head}<th>total</th></tr>{rows}</table>"
+	)
+}
+
+/// One check. A long description is folded behind its beginning, so that it
+/// does not push the findings off the screen.
+fn check(check: &Check) -> String {
+	let (name, covered) = (esc(&check.name), esc(&check.covered));
+	let first = start(&check.covered, SUMMARY_WIDTH);
+	if first == check.covered {
+		return format!(
+			r#"<li>{name} <span class="covered">&mdash; {covered}</span></li>"#
+		);
+	}
+	let cut = esc(first.rsplit_once(' ').map_or(first, |(cut, _)| cut));
+	format!(
+		"<li><details><summary>{name} \
+		 <span class=\"covered\">&mdash; {cut}&hellip;</span></summary>\
+		 <p class=\"covered\">{covered}</p></details></li>"
+	)
+}
+
+/// The checks. They show that a review with no findings did look.
+fn checks(checks: &[Check]) -> String {
+	if checks.is_empty() {
+		return "<p class=\"empty\">No checks were recorded. A review that \
+		        records none cannot show it looked.</p>"
+			.to_owned();
+	}
+	let items: String = checks.iter().map(check).collect();
+	format!(r#"<ul class="checks">{items}</ul>"#)
+}
+
+/// One finding, folded behind its summary.
+fn finding(finding: &Finding) -> String {
+	let place = if !finding.file.is_empty() && finding.line != 0 {
+		format!("{}:{}", finding.file, finding.line)
+	} else {
+		finding.file.clone()
+	};
+	let tags = [
+		&finding.dimension,
+		&place,
+		&finding.verdict,
+		&finding.status,
+	];
+	let tags: Vec<&str> = tags
+		.into_iter()
+		.map(|tag| &**tag)
+		.filter(|tag| !tag.is_empty())
+		.collect();
+	let evidence =
+		unless_empty("<dt>Evidence</dt><dd>", &esc(&finding.evidence), "</dd>");
+	let also: String = finding
+		.also_at
+		.iter()
+		.map(|place| format!("<li>{}</li>", esc(place)))
+		.collect();
+	let also = unless_empty(
+		r#"<dt>Also at</dt><dd><ul class="also">"#,
+		&also,
+		"</ul></dd>",
+	);
+	let resolution = unless_empty(
+		"<dt>Resolution</dt><dd>",
+		&esc(&finding.resolution),
+		"</dd>",
+	);
+	format!(
+		"<details class=\"finding sev-{severity}\"><summary>\
+		 <span class=\"badge\">{severity}</span>\
+		 <span class=\"id\">{id}</span>{summary}\
+		 <span class=\"tags\">{tags}</span></summary>\
+		 <div class=\"body\"><dl><dt>Failure scenario</dt>\
+		 <dd>{scenario}</dd>{evidence}{also}{resolution}</dl></div></details>",
+		severity = finding.severity,
+		id = esc(&finding.id),
+		summary = esc(&finding.summary),
+		tags = esc(&tags.join(" · ")),
+		scenario = esc(&finding.failure_scenario),
+	)
+}
+
+/// A piece of an ID, by which IDs are put in order: `F2` before `F10`.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Piece<'a> {
+	/// What is no number.
+	Text(&'a str),
+	/// A number, of any length: how many digits it has, then these.
+	Number(usize, &'a str),
+}
+
+/// The pieces of an ID, text and number in turn, beginning with text.
+pub(crate) fn order(id: &str) -> impl Ord + '_ {
+	let mut pieces = Vec::new();
+	let mut rest = id;
+	loop {
+		let is_digit = |c: char| c.is_ascii_digit();
+		let (text, after) =
+			rest.split_at(rest.find(is_digit).unwrap_or(rest.len()));
+		pieces.push(Piece::Text(text));
+		if after.is_empty() {
+			return pieces;
+		}
+		let end = after.find(|c| !is_digit(c)).unwrap_or(after.len());
+		let digits = after[..end].trim_start_matches('0');
+		pieces.push(Piece::Number(digits.len(), digits));
+		rest = &after[end..];
+	}
+}
+
+/// Where a severity stands among them.
+pub(crate) fn rank(severity: &str) -> usize {
+	let at = SEVERITIES.iter().position(|one| *one == severity);
+	at.unwrap_or(SEVERITIES.len())
+}
+
+/// The findings, the most severe first.
+fn findings(live: &[&Finding]) -> String {
+	if live.is_empty() {
+		return r#"<p class="empty">No findings.</p>"#.to_owned();
+	}
+	let mut live = live.to_vec();
+	live.sort_by(|a, b| {
+		(rank(&a.severity), order(&a.id))
+			.cmp(&(rank(&b.severity), order(&b.id)))
+	});
+	live.into_iter().map(finding).collect()
+}
+
+/// The findings that were refuted, folded, so that a reader can see why.
+fn discarded(discarded: &[&Finding]) -> String {
+	let body: String = discarded.iter().map(|one| finding(one)).collect();
+	let count = discarded.len();
+	unless_empty(
+		&format!(
+			"<h2>Discarded</h2><details>\
+			 <summary>{count} refuted or invalid</summary>"
+		),
+		&body,
+		"</details>",
+	)
+}
+
+/// Paths as a list.
+fn paths<'a>(paths: impl IntoIterator<Item = &'a String>) -> String {
+	let items: String = paths
+		.into_iter()
+		.map(|path| format!("<li>{}</li>", esc(path)))
+		.collect();
+	format!("<ul>{items}</ul>")
+}
+
+/// How far one reviewer got, naming every file it did not read.
+fn reading(reading: &Reading) -> String {
+	let name = esc(&reading.reviewer.id);
+	let title = if reading.reviewer.is_failed {
+		format!("{name} did not finish: its files are unreviewed")
+	} else {
+		let read = reading.read.len();
+		let total = read + reading.unread.len();
+		format!("{name}: {read} of {total} files read")
+	};
+	if reading.unread.is_empty() {
+		return format!("<p>{title}</p>");
+	}
+	let unread = paths(&reading.unread);
+	format!(
+		"<details open><summary>{title}; not read:</summary>{unread}</details>"
+	)
+}
+
+/// What git ignores and was skipped for it. The heading of a long list, which
+/// is closed, names the first few.
+fn git_ignored(items: &[LeftOut]) -> String {
+	let count = items.len();
+	let mut title = match count {
+		0 => return String::new(),
+		1 => "1 skipped because git ignores it".to_owned(),
+		_ => format!("{count} skipped because git ignores them"),
+	};
+	if count > OPEN_LIST {
+		let first: Vec<String> =
+			items[..NAMED].iter().map(|one| esc(&one.path)).collect();
+		let (first, more) = (first.join(", "), count - NAMED);
+		title += &format!(": {first} and {more} more");
+	}
+	let entries: String = items
+		.iter()
+		.map(|item| {
+			let path = esc(&item.path);
+			if item.reason == GIT_IGNORED {
+				format!("<li>{path}</li>")
+			} else {
+				format!("<li>{path} &mdash; {}</li>", esc(&item.reason))
+			}
+		})
+		.collect();
+	folded(count, &title, &entries)
+}
+
+/// A list behind its title, open unless it is long.
+fn folded(count: usize, title: &str, entries: &str) -> String {
+	let open = if count <= OPEN_LIST { " open" } else { "" };
+	format!(
+		"<details{open}><summary>{title}</summary><ul>{entries}</ul></details>"
+	)
+}
+
+/// What a review of existing code read, and what it did not.
+fn coverage(scope: &Scope, excluded: &[Exclusion]) -> String {
+	let readings: String = scope.readings.iter().map(reading).collect();
+	let unassigned = scope.unassigned();
+	let unassigned = if unassigned.is_empty() {
+		String::new()
+	} else {
+		format!("<h3>Given to no reviewer</h3>{}", paths(unassigned))
+	};
+	let excluded: String = excluded
+		.iter()
+		.map(|one| {
+			let (path, reason) = (esc(&one.path), esc(&one.reason));
+			format!("<li>{path} &mdash; {}: {reason}</li>", one.by)
+		})
+		.collect();
+	let excluded = unless_empty("<h3>Excluded</h3><ul>", &excluded, "</ul>");
+	let count = scope.left_out.len();
+	let left_out: String = scope
+		.left_out
+		.iter()
+		.map(|one| {
+			let (path, reason) = (esc(&one.path), esc(&one.reason));
+			format!("<li>{path} &mdash; {reason}</li>")
+		})
+		.collect();
+	let left_out = if count == 0 {
+		String::new()
+	} else {
+		folded(count, &format!("{count} could not be reviewed"), &left_out)
+	};
+	format!(
+		"<h2>Coverage</h2><p>{} of {} files read in full. \
+		 Coverage is each reviewer's own account of what it read in full.</p>\
+		 {readings}{unassigned}{excluded}{left_out}{}",
+		scope.read_count(),
+		scope.files.len(),
+		git_ignored(&scope.git_ignored),
+	)
+}
+
+/// Makes the report of a run.
+#[must_use]
+pub fn page(run: &Run) -> String {
+	let (dropped, live): (Vec<&Finding>, Vec<&Finding>) =
+		run.findings.iter().partition(|one| one.status == "invalid");
+	let part = |name: &str| match name {
+		"TITLE" => esc(&format!("Adversarial review {}", run.facts.run_id)),
+		"STATE" => esc(&format!("State: {}", run.facts.state)),
+		"META" => facts(&run.facts),
+		"GOAL" => unless_empty(
+			"<h2>Goal</h2><blockquote>",
+			&esc(&run.facts.goal),
+			"</blockquote>",
+		),
+		"COUNTS" => counts(&live),
+		"DIMENSIONS" => dimensions(&live),
+		"CHECKS" => checks(&run.checks),
+		"FINDINGS" => findings(&live),
+		"DISCARDED" => discarded(&dropped),
+		"COVERAGE" => run
+			.scope
+			.as_ref()
+			.map(|scope| coverage(scope, &run.facts.excluded))
+			.unwrap_or_default(),
+		other => format!("{{{{{other}}}}}"),
+	};
+	// Only the template is looked through, never what is put in it.
+	let mut page = String::new();
+	let mut pieces = TEMPLATE.split("{{");
+	page.push_str(pieces.next().unwrap_or_default());
+	for piece in pieces {
+		match piece.split_once("}}") {
+			Some((name, after)) => {
+				page.push_str(&part(name));
+				page.push_str(after);
+			}
+			None => {
+				page.push_str("{{");
+				page.push_str(piece);
+			}
+		}
+	}
+	json::shown(&page)
+}

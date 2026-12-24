@@ -1,0 +1,546 @@
+//! How the plugin asks for what this program does: one job at a time, with a
+//! JSON object that says what for, and a JSON value as the answer.
+//!
+//! The jobs of [`tool`] are Claude's own tools, so a refusal is worded for
+//! an agent to act on.
+
+use std::{
+	env,
+	io::Read,
+	path::{Path, PathBuf},
+	time::SystemTime,
+};
+
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+
+use crate::{
+	editor::{self, Places},
+	finish::{address, finish},
+	json::Object,
+	note::{self, Note},
+	path::told,
+	run::{SEVERITIES, STATUSES},
+	runs::{self, Summary},
+	start::{self, Change, Choices},
+	target::{self, Measurement, Parts, Selection},
+};
+
+/// A folder the agent leaves out, and why.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LeaveOut {
+	/// The folder, from the root.
+	path: String,
+	/// Why.
+	reason: String,
+}
+
+/// What one reviewer is to read.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Part {
+	/// `P1`, `P2` and so on.
+	id: String,
+	/// Files and folders, from the root.
+	paths: Vec<String>,
+}
+
+/// What is picked for a review of existing code, and how it is divided.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, default)]
+struct Code {
+	/// What the person picked, from the session's folder.
+	paths: Vec<String>,
+	/// What the person excluded, from the same.
+	exclude: Vec<String>,
+	/// Flagged folders that are reviewed, from the root.
+	keep: Vec<String>,
+	/// What the agent leaves out.
+	leave_out: Vec<LeaveOut>,
+	/// The reviewers' parts.
+	parts: Vec<Part>,
+	/// The scope that the person confirmed.
+	scope: String,
+	/// How many dimensions a deep review has.
+	dimensions: usize,
+}
+
+impl Code {
+	/// Works out what was picked.
+	fn measure(&self, cwd: &Path) -> Result<Measurement, String> {
+		let leave_outs = self.leave_out.iter();
+		let selection = Selection {
+			cwd: cwd.to_owned(),
+			paths: self.paths.clone(),
+			excludes: self.exclude.clone(),
+			keeps: self.keep.clone(),
+			leave_outs: leave_outs
+				.map(|one| (one.path.clone(), one.reason.clone()))
+				.collect(),
+		};
+		target::measure(&selection, home().as_deref())
+	}
+
+	/// Divides it among the reviewers.
+	fn divide(&self, target: &Measurement) -> Result<Parts, String> {
+		let parts = self.parts.iter();
+		let given: Parts = parts
+			.map(|part| (part.id.clone(), part.paths.clone()))
+			.collect();
+		target::divide(target, &given)
+	}
+}
+
+/// What `review_target` is given.
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
+enum Target {
+	/// To say what a selection comes to.
+	Measure {
+		/// The session's folder.
+		cwd: PathBuf,
+		/// The selection.
+		code: Code,
+	},
+	/// To check how it is divided.
+	Divide {
+		/// The session's folder.
+		cwd: PathBuf,
+		/// The selection, with its parts.
+		code: Code,
+	},
+}
+
+/// Which change is reviewed.
+#[derive(Deserialize)]
+#[serde(tag = "scope", rename_all = "lowercase", deny_unknown_fields)]
+enum Changed {
+	/// All since the branch left another.
+	Branch {
+		/// The other.
+		base: String,
+		/// The only file or folder that counts.
+		unit: Option<String>,
+	},
+	/// What is not committed.
+	Uncommitted {
+		/// The only file or folder that counts.
+		unit: Option<String>,
+	},
+}
+
+/// What the person decided about a review.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Decided {
+	/// The goal in the person's words; none for a blind review.
+	#[serde(default)]
+	goal: String,
+	/// `none`, `argument` or `tracker`.
+	goal_source: String,
+	/// `generic` or `wovenspec`.
+	variant: String,
+	/// `base` or `deep`.
+	mode: String,
+	/// The model that reviews.
+	reviewer_model: String,
+	/// What is reviewed, in words.
+	described: String,
+}
+
+/// What `review_run` is given.
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
+enum Runs {
+	/// To begin a run.
+	Start {
+		/// The session's folder.
+		cwd: PathBuf,
+		/// The change to review; else there is `code`.
+		change: Option<Changed>,
+		/// The existing code to review.
+		code: Option<Box<Code>>,
+		/// What else was decided.
+		choices: Decided,
+	},
+	/// To end one.
+	Finish {
+		/// The session's folder.
+		cwd: PathBuf,
+		/// The run.
+		run: String,
+		/// The reviewers that did not finish.
+		#[serde(default)]
+		failed: Vec<String>,
+		/// Whether none did.
+		#[serde(default)]
+		is_failed: bool,
+	},
+	/// To say where each stands.
+	List {
+		/// The session's folder.
+		cwd: PathBuf,
+		/// Only those that stand here.
+		status: Option<String>,
+	},
+	/// To say where one stands, and where it is.
+	Find {
+		/// The session's folder.
+		cwd: PathBuf,
+		/// The run.
+		run: String,
+	},
+	/// To record what became of findings.
+	Set {
+		/// The session's folder.
+		cwd: PathBuf,
+		/// The run.
+		run: String,
+		/// The findings' IDs.
+		findings: Vec<String>,
+		/// What they are now.
+		status: String,
+		/// What was done.
+		resolution: Option<String>,
+	},
+	/// To record what verifiers made of findings.
+	Verdicts {
+		/// The session's folder.
+		cwd: PathBuf,
+		/// The run.
+		run: String,
+		/// Each with `id`, `refuted`, `verdict` and `reason`.
+		verdicts: Vec<Object>,
+	},
+	/// To close a run.
+	Close {
+		/// The session's folder.
+		cwd: PathBuf,
+		/// The run.
+		run: String,
+		/// `agent` or `person`.
+		by: String,
+		/// Such as the commit.
+		#[serde(default)]
+		note: String,
+	},
+	/// To open a closed one again.
+	Reopen {
+		/// The session's folder.
+		cwd: PathBuf,
+		/// The run.
+		run: String,
+	},
+}
+
+/// What `review_note` is given.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Noted {
+	/// The session's folder.
+	cwd: PathBuf,
+	/// The run.
+	run: String,
+	/// A defect.
+	finding: Option<Object>,
+	/// Something checked.
+	check: Option<Object>,
+	/// Files read in full.
+	read: Option<ReadFiles>,
+}
+
+/// Which files a reviewer read.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadFiles {
+	/// Its ID.
+	reviewer: String,
+	/// The files.
+	files: Vec<String>,
+}
+
+/// What `review_delete` is given.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToDelete {
+	/// The session's folder.
+	cwd: PathBuf,
+	/// The run.
+	run: String,
+}
+
+/// What the plugin's pane gives to have a file opened.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToOpen {
+	/// The project's root.
+	root: PathBuf,
+	/// The file, as the finding has it.
+	file: String,
+	/// The line; 0 for none.
+	#[serde(default)]
+	line: u64,
+}
+
+/// The person's own folder.
+fn home() -> Option<PathBuf> {
+	env::home_dir().filter(|home| !home.as_os_str().is_empty())
+}
+
+/// Reads what a job is given.
+fn read<T: DeserializeOwned>(input: impl Read) -> Result<T, String> {
+	serde_json::from_reader(input).map_err(|error| {
+		// The place in a text that the agent never saw helps nobody.
+		let why = error.to_string();
+		let why = why.split(" at line ").next().unwrap_or_default();
+		format!("this was not understood: {why}")
+	})
+}
+
+/// A run, by what names it, in the project a folder is in.
+fn find(run: &str, cwd: &Path) -> Result<PathBuf, String> {
+	runs::find(run, cwd, &runs::folder_of(cwd))
+}
+
+/// Where a run stands, as it is told.
+fn standing(run: &Summary) -> Value {
+	let counts: Object = STATUSES
+		.iter()
+		.zip(run.counts)
+		.map(|(status, count)| ((*status).to_owned(), count.into()))
+		.collect();
+	json!({
+		"id": run.id,
+		"age_days": run.age_days,
+		"status": run.status,
+		"review": run.review,
+		"asked": run.asked,
+		"findings": counts,
+	})
+}
+
+/// Does what one of Claude's tools asks for.
+///
+/// # Errors
+/// Why it was not done, in one line.
+pub fn tool(name: &str, input: impl Read) -> Result<Value, String> {
+	match name {
+		"target" => match read(input)? {
+			Target::Measure { cwd, code } => Ok(code.measure(&cwd)?.told()),
+			Target::Divide { cwd, code } => divided(&cwd, &code),
+		},
+		"run" => of_run(read(input)?),
+		"note" => noted(read(input)?),
+		"delete" => {
+			let ToDelete { cwd, run } = read(input)?;
+			let out = runs::folder_of(&cwd);
+			let run = runs::find(&run, &cwd, &out)?;
+			runs::delete(&run, &out)?;
+			Ok(json!({"deleted": told(&run)}))
+		}
+		_ => Err(format!("there is no tool {name}")),
+	}
+}
+
+/// Checks a division, and says what each part comes to.
+fn divided(cwd: &Path, code: &Code) -> Result<Value, String> {
+	let target = code.measure(cwd)?;
+	let parts: Value = code
+		.divide(&target)?
+		.iter()
+		.map(|(id, files)| {
+			let lines = target.lines_of(files);
+			json!({"id": id, "files": files.len(), "lines": lines})
+		})
+		.collect();
+	Ok(json!({"scope": target.scope(), "parts": parts}))
+}
+
+/// Does what is asked of runs.
+fn of_run(asked: Runs) -> Result<Value, String> {
+	let now = SystemTime::now();
+	match asked {
+		Runs::Start {
+			cwd,
+			change,
+			code,
+			choices,
+		} => started(&cwd, change, code, choices, now),
+		Runs::Finish {
+			cwd,
+			run,
+			failed,
+			is_failed,
+		} => {
+			let ended = finish(&find(&run, &cwd)?, &failed, is_failed)?;
+			let counts: Object = SEVERITIES
+				.iter()
+				.zip(ended.counts)
+				.map(|(severity, count)| ((*severity).to_owned(), count.into()))
+				.collect();
+			let coverage = ended.coverage.map(
+				|(read, all)| json!({"files_read_in_full": read, "files": all}),
+			);
+			let high: Value = ended
+				.high
+				.iter()
+				.map(|(id, summary)| json!({"id": id, "summary": summary}))
+				.collect();
+			Ok(json!({
+				"state": ended.state,
+				"report": ended.report.map(|report| address(&report)),
+				"counts": counts,
+				"coverage": coverage,
+				"high": high,
+			}))
+		}
+		Runs::List { cwd, status } => {
+			let known = ["pending", "resolved", "closed", "unreadable"];
+			let status = status.as_deref();
+			if status.is_some_and(|status| !known.contains(&status)) {
+				let known = known.join(", ");
+				return Err(format!("the status must be one of {known}"));
+			}
+			let out = runs::folder_of(&cwd);
+			let listed: Value = runs::list(&out, now)
+				.iter()
+				.filter(|run| status.is_none_or(|status| run.status == status))
+				.map(standing)
+				.collect();
+			Ok(json!({"folder": told(&out), "runs": listed}))
+		}
+		Runs::Find { cwd, run } => {
+			let run = find(&run, &cwd)?;
+			let report = run.join("report.html");
+			let mut told_of = standing(&runs::summary(&run, now));
+			told_of["run"] = told(&run).into();
+			told_of["report"] =
+				report.is_file().then(|| address(&report)).into();
+			Ok(told_of)
+		}
+		Runs::Set {
+			cwd,
+			run,
+			findings,
+			status,
+			resolution,
+		} => {
+			let run = find(&run, &cwd)?;
+			runs::set(&run, &findings, &status, resolution.as_deref())?;
+			Ok(standing(&runs::summary(&run, now)))
+		}
+		Runs::Verdicts { cwd, run, verdicts } => {
+			let run = find(&run, &cwd)?;
+			runs::apply_verdicts(&run, &verdicts)?;
+			Ok(standing(&runs::summary(&run, now)))
+		}
+		Runs::Close { cwd, run, by, note } => {
+			let run = find(&run, &cwd)?;
+			runs::close(&run, &by, &note, now)?;
+			Ok(standing(&runs::summary(&run, now)))
+		}
+		Runs::Reopen { cwd, run } => {
+			let run = find(&run, &cwd)?;
+			runs::reopen(&run)?;
+			Ok(standing(&runs::summary(&run, now)))
+		}
+	}
+}
+
+/// Begins a run on a change or on existing code.
+fn started(
+	cwd: &Path,
+	change: Option<Changed>,
+	code: Option<Box<Code>>,
+	choices: Decided,
+	now: SystemTime,
+) -> Result<Value, String> {
+	let choices = Choices {
+		goal: choices.goal,
+		goal_source: choices.goal_source,
+		variant: choices.variant,
+		mode: choices.mode,
+		reviewer_model: choices.reviewer_model,
+		described: choices.described,
+	};
+	let change = match (change, code) {
+		(Some(Changed::Branch { base, unit }), None) => Change {
+			base: Some(base),
+			unit,
+		},
+		(Some(Changed::Uncommitted { unit }), None) => {
+			Change { base: None, unit }
+		}
+		(None, Some(code)) => {
+			let target = code.measure(cwd)?;
+			let parts = code.divide(&target)?;
+			if parts.is_empty() {
+				return Err("no part is given to a reviewer".into());
+			}
+			if target.scope() != code.scope {
+				return Err("the files have changed since they were \
+				            confirmed; measure and confirm again"
+					.into());
+			}
+			let run = start::on_code(
+				&target,
+				&parts,
+				code.dimensions,
+				&choices,
+				now,
+			)?;
+			return Ok(json!({
+				"run": told(&run),
+				"root": told(&target.root),
+				"is_git": target.is_git,
+			}));
+		}
+		_ => return Err("give either change or code".into()),
+	};
+	let begun =
+		start::on_change(cwd, &change, &choices, home().as_deref(), now)?;
+	Ok(begun.map_or_else(
+		|| json!({"run": null, "why": "there is nothing to review"}),
+		|begun| {
+			json!({
+				"run": told(&begun.run),
+				"root": told(&begun.root),
+				"diff_command": begun.diff_command,
+				"stat": begun.stat,
+				"untracked": begun.untracked,
+			})
+		},
+	))
+}
+
+/// Adds a reviewer's note.
+fn noted(given: Noted) -> Result<Value, String> {
+	let note = match (given.finding, given.check, given.read) {
+		(Some(finding), None, None) => Note::Finding(finding),
+		(None, Some(check), None) => Note::Check(check),
+		(None, None, Some(read)) => Note::Read {
+			reviewer: read.reviewer,
+			files: read.files,
+		},
+		_ => return Err("give one of finding, check or read".into()),
+	};
+	note::add(&find(&given.run, &given.cwd)?, &note)?;
+	Ok(json!({"recorded": true}))
+}
+
+/// Does a job for the plugin itself, which is no part of a review.
+///
+/// # Errors
+/// Why it was not done, in one line.
+pub fn plugin(name: &str, input: impl Read) -> Result<Value, String> {
+	match name {
+		"open" => {
+			let ToOpen { root, file, line } = read(input)?;
+			let places = Places::here(home());
+			let editor = editor::open(&root, &file, line, &places)?;
+			Ok(json!({"editor": editor}))
+		}
+		_ => Err(format!("there is no job {name}")),
+	}
+}

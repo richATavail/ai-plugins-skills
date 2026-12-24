@@ -1,0 +1,540 @@
+//! What a run's files hold.
+//!
+//! Agents write most of them, and one may be stopped in the middle of a line.
+//! That line is passed over. Any other bad line is refused, with where it is,
+//! since to drop it could hide a finding.
+
+use std::{
+	collections::{HashMap, HashSet},
+	fs,
+	path::Path,
+};
+
+use serde_json::Value;
+
+use crate::json::{self, Flaw, Object};
+
+/// How severe a finding may be, the most severe first, as they are shown.
+pub const SEVERITIES: [&str; 3] = ["high", "medium", "low"];
+
+/// Where a finding may stand.
+pub const STATUSES: [&str; 4] = ["open", "fixed", "deferred", "invalid"];
+
+/// How sure a reviewer or a verifier may be of a finding.
+pub const VERDICTS: [&str; 2] = ["confirmed", "plausible"];
+
+/// A path kept out of a review of existing code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exclusion {
+	/// The path, or the configured pattern.
+	pub path: String,
+	/// Who kept it out: `person`, `agent` or `config`.
+	pub by: String,
+	/// Why.
+	pub reason: String,
+}
+
+/// One reviewer of existing code, and what it was given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reviewer {
+	/// Such as `P1`, or `P1-D2` for one dimension of a deep review.
+	pub id: String,
+	/// Its list of files, relative to the run's folder.
+	pub files: String,
+	/// Whether it did not finish.
+	pub is_failed: bool,
+}
+
+/// A path that was not reviewed, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftOut {
+	/// The file, or a whole folder.
+	pub path: String,
+	/// Why.
+	pub reason: String,
+}
+
+/// How much of its list one reviewer read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reading {
+	/// The reviewer.
+	pub reviewer: Reviewer,
+	/// The files on its list that it recorded; none if it failed, since
+	/// nothing says what it would have reported on them.
+	pub read: Vec<String>,
+	/// The rest of its list.
+	pub unread: Vec<String>,
+}
+
+/// What a review of existing code set out to read, and what it read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scope {
+	/// Every file of the target. The total comes from here and not from the
+	/// reviewers' lists, so that a reviewer missing from `run.json` shows as a
+	/// gap and not as a smaller target.
+	pub files: Vec<String>,
+	/// What could not be reviewed.
+	pub left_out: Vec<LeftOut>,
+	/// What git ignores, and was skipped for it.
+	pub git_ignored: Vec<LeftOut>,
+	/// How far each reviewer got.
+	pub readings: Vec<Reading>,
+}
+
+impl Scope {
+	/// How many of the files at least one reviewer read.
+	#[must_use]
+	pub fn read_count(&self) -> usize {
+		let read: HashSet<&String> =
+			self.readings.iter().flat_map(|one| &one.read).collect();
+		let files: HashSet<&String> = self.files.iter().collect();
+		read.intersection(&files).count()
+	}
+
+	/// The files that are on no reviewer's list.
+	#[must_use]
+	pub fn unassigned(&self) -> Vec<&String> {
+		let given: HashSet<&String> = self
+			.readings
+			.iter()
+			.flat_map(|one| one.read.iter().chain(&one.unread))
+			.collect();
+		let mut files: Vec<&String> = self.files.iter().collect();
+		files.retain(|path| !given.contains(path));
+		files
+	}
+}
+
+/// The facts of a run, from `run.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Facts {
+	/// The name of the run's folder.
+	pub run_id: String,
+	/// `generic` or `wovenspec`.
+	pub variant: String,
+	/// `goal-checked` where a goal was given, else `blind`.
+	pub review: String,
+	/// `base` or `deep`.
+	pub mode: String,
+	/// What was reviewed, in words.
+	pub scope: String,
+	/// The commit the scope is measured from.
+	pub base_commit: String,
+	/// The model that reviewed.
+	pub reviewer_model: String,
+	/// `none`, `argument` or `tracker`.
+	pub goal_source: String,
+	/// The goal in the person's own words; empty for a blind review.
+	pub goal: String,
+	/// `running`, `complete` or `failed`.
+	pub state: String,
+	/// Whether existing code was reviewed, and not a change.
+	pub is_path: bool,
+	/// What was picked, for a review of existing code.
+	pub paths: Vec<String>,
+	/// What was kept out of one.
+	pub excluded: Vec<Exclusion>,
+	/// Who read what in one.
+	pub reviewers: Vec<Reviewer>,
+	/// Whether the run is closed: every finding was dealt with.
+	pub is_closed: bool,
+}
+
+/// One defect a reviewer reported, from a line of `findings.jsonl`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+	/// Its ID, of which the run has no other.
+	pub id: String,
+	/// One of [`SEVERITIES`].
+	pub severity: String,
+	/// The check that found it.
+	pub dimension: String,
+	/// The file, relative to the project; empty when it is about none.
+	pub file: String,
+	/// The line, from 1; 0 when it is about none.
+	pub line: i64,
+	/// The defect in a sentence.
+	pub summary: String,
+	/// The input or state, and the wrong result.
+	pub failure_scenario: String,
+	/// One of [`VERDICTS`].
+	pub verdict: String,
+	/// One of [`STATUSES`].
+	pub status: String,
+	/// What became of it.
+	pub resolution: String,
+	/// What the reviewer ran or read to confirm it.
+	pub evidence: String,
+	/// Other places with the same defect.
+	pub also_at: Vec<String>,
+}
+
+/// One check a reviewer made, from a line of `checks.jsonl`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+	/// What was checked.
+	pub name: String,
+	/// What it covered, so that nothing found can be told from nothing
+	/// looked at.
+	pub covered: String,
+}
+
+/// Everything a run's report is made of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Run {
+	/// Its facts.
+	pub facts: Facts,
+	/// What was found, in the order it was written.
+	pub findings: Vec<Finding>,
+	/// What was checked.
+	pub checks: Vec<Check>,
+	/// What was read, for a review of existing code.
+	pub scope: Option<Scope>,
+}
+
+/// Reads a text field; `None` for `or` makes it one that must be there.
+fn text(raw: &Object, key: &str, or: Option<&str>) -> Result<String, String> {
+	match (raw.get(key), or) {
+		(Some(Value::String(text)), _) => Ok(text.clone()),
+		(None, Some(or)) => Ok(or.to_owned()),
+		_ => Err(format!("field '{key}' must be a string")),
+	}
+}
+
+/// Reads a text field that may hold only some words.
+fn choice(
+	raw: &Object,
+	key: &str,
+	allowed: &[&str],
+	or: Option<&str>,
+) -> Result<String, String> {
+	let value = text(raw, key, or)?;
+	if allowed.contains(&&*value) {
+		return Ok(value);
+	}
+	let allowed = allowed.join(", ");
+	Err(format!(
+		"field '{key}' must be one of {allowed}, and is '{value}'"
+	))
+}
+
+/// Reads a list of texts, empty when it is not there.
+fn texts(raw: &Object, key: &str) -> Result<Vec<String>, String> {
+	let words = || format!("field '{key}' must be a list of strings");
+	let Some(value) = raw.get(key) else {
+		return Ok(Vec::new());
+	};
+	let items = value.as_array().ok_or_else(words)?;
+	items
+		.iter()
+		.map(|item| item.as_str().map(str::to_owned).ok_or_else(words))
+		.collect()
+}
+
+/// Reads a list of objects, empty when it is not there.
+fn objects<'a>(raw: &'a Object, key: &str) -> Result<Vec<&'a Object>, String> {
+	let words = || format!("field '{key}' must be a list of objects");
+	let Some(value) = raw.get(key) else {
+		return Ok(Vec::new());
+	};
+	let items = value.as_array().ok_or_else(words)?;
+	items
+		.iter()
+		.map(|item| item.as_object().ok_or_else(words))
+		.collect()
+}
+
+/// Whether a name is that of a reviewer's list, `parts/P1.txt`. `run.json`
+/// names it and the report reads it, so nothing else is taken.
+fn is_part_file(name: &str) -> bool {
+	let id = name
+		.strip_prefix("parts/")
+		.and_then(|rest| rest.strip_suffix(".txt"));
+	id.is_some_and(is_part_id)
+}
+
+/// Whether a name is that of a part: `P1`, `P2` and so on.
+#[must_use]
+pub fn is_part_id(name: &str) -> bool {
+	name.strip_prefix('P').is_some_and(|number| {
+		!number.is_empty()
+			&& !number.starts_with('0')
+			&& number.bytes().all(|byte| byte.is_ascii_digit())
+	})
+}
+
+/// Reads a reviewer from its entry in `run.json`.
+fn reviewer(raw: &Object) -> Result<Reviewer, String> {
+	let files = text(raw, "files", None)?;
+	if !is_part_file(&files) {
+		return Err(format!(
+			"field 'files' must be parts/P<n>.txt, not '{files}'"
+		));
+	}
+	let is_failed = match raw.get("failed") {
+		None => false,
+		Some(Value::Bool(is_failed)) => *is_failed,
+		Some(_) => return Err("field 'failed' must be true or false".into()),
+	};
+	let id = text(raw, "id", None)?;
+	Ok(Reviewer {
+		id,
+		files,
+		is_failed,
+	})
+}
+
+/// Reads an exclusion from its entry in `run.json`.
+fn exclusion(raw: &Object) -> Result<Exclusion, String> {
+	Ok(Exclusion {
+		path: text(raw, "path", None)?,
+		by: choice(raw, "by", &["person", "agent", "config"], None)?,
+		reason: text(raw, "reason", None)?,
+	})
+}
+
+/// Reads the facts of a run from the text of `run.json`.
+///
+/// # Errors
+/// Which field is wrong, or that it is no JSON object.
+pub fn facts(given: &str) -> Result<Facts, String> {
+	let raw = &json::object(given)
+		.map_err(|flaw| format!("run.json: {}", flaw.words()))?;
+	let target = choice(raw, "target", &["change", "path"], Some("change"))?;
+	let is_path = target == "path";
+	let paths = texts(raw, "paths")?;
+	if is_path && paths.is_empty() {
+		return Err("field 'paths' must name what was reviewed".into());
+	}
+	let reviewers: Vec<Reviewer> = objects(raw, "reviewers")?
+		.into_iter()
+		.map(reviewer)
+		.collect::<Result<_, _>>()?;
+	if is_path && reviewers.is_empty() {
+		return Err("field 'reviewers' must name who reviewed it".into());
+	}
+	let one_of = |key: &str, allowed: &[&str]| choice(raw, key, allowed, None);
+	Ok(Facts {
+		run_id: text(raw, "run_id", None)?,
+		variant: one_of("variant", &["generic", "wovenspec"])?,
+		review: one_of("review", &["goal-checked", "blind"])?,
+		mode: one_of("mode", &["base", "deep"])?,
+		scope: text(raw, "scope", None)?,
+		base_commit: text(raw, "base_commit", None)?,
+		reviewer_model: text(raw, "reviewer_model", None)?,
+		goal_source: one_of("goal_source", &["none", "argument", "tracker"])?,
+		goal: text(raw, "goal", Some(""))?,
+		state: one_of("state", &["running", "complete", "failed"])?,
+		is_path,
+		paths,
+		excluded: objects(raw, "excluded")?
+			.into_iter()
+			.map(exclusion)
+			.collect::<Result<_, _>>()?,
+		reviewers,
+		is_closed: raw.get("closed").is_some_and(Value::is_object),
+	})
+}
+
+/// Reads a finding from its fields.
+///
+/// # Errors
+/// Which field is wrong.
+pub fn finding(raw: &Object) -> Result<Finding, String> {
+	let line = match raw.get("line") {
+		None => 0,
+		Some(line) => line.as_i64().ok_or("field 'line' must be an integer")?,
+	};
+	Ok(Finding {
+		id: text(raw, "id", None)?,
+		severity: choice(raw, "severity", &SEVERITIES, None)?,
+		dimension: text(raw, "dimension", None)?,
+		file: text(raw, "file", Some(""))?,
+		line,
+		summary: text(raw, "summary", None)?,
+		failure_scenario: text(raw, "failure_scenario", None)?,
+		verdict: choice(raw, "verdict", &VERDICTS, None)?,
+		status: choice(raw, "status", &STATUSES, Some("open"))?,
+		resolution: text(raw, "resolution", Some(""))?,
+		evidence: text(raw, "evidence", Some(""))?,
+		also_at: texts(raw, "also_at")?,
+	})
+}
+
+/// Reads a check from its fields.
+///
+/// # Errors
+/// Which field is wrong.
+pub fn check(raw: &Object) -> Result<Check, String> {
+	Ok(Check {
+		name: text(raw, "name", None)?,
+		covered: text(raw, "covered", None)?,
+	})
+}
+
+/// Reads which files a reviewer says it read.
+///
+/// # Errors
+/// Which field is wrong.
+pub fn coverage(raw: &Object) -> Result<(String, Vec<String>), String> {
+	Ok((text(raw, "reviewer", None)?, texts(raw, "read")?))
+}
+
+/// Reads a path that was not reviewed.
+fn left_out(raw: &Object) -> Result<LeftOut, String> {
+	Ok(LeftOut {
+		path: text(raw, "path", None)?,
+		reason: text(raw, "reason", None)?,
+	})
+}
+
+/// Reads each line of a file of lines, `name` being the file's. A last line
+/// that is no JSON and has no line end was cut off, and is passed over.
+///
+/// # Errors
+/// Which line is wrong, and how.
+pub fn lines<T>(
+	given: &str,
+	name: &str,
+	read: impl Fn(&Object) -> Result<T, String>,
+) -> Result<Vec<T>, String> {
+	// Only at `\n`: JSON allows other line ends within a text.
+	let lines: Vec<&str> = given
+		.split('\n')
+		.filter(|line| !line.trim().is_empty())
+		.collect();
+	let mut all = Vec::with_capacity(lines.len());
+	for (at, line) in lines.iter().enumerate() {
+		let object = match json::object(line) {
+			Err(Flaw::NotJson)
+				if at + 1 == lines.len() && !given.ends_with('\n') =>
+			{
+				break;
+			}
+			Err(flaw) => Err(flaw.words().to_owned()),
+			Ok(object) => read(&object),
+		};
+		all.push(
+			object.map_err(|why| format!("{name} line {}: {why}", at + 1))?,
+		);
+	}
+	Ok(all)
+}
+
+/// Reads a file of a run's as text.
+pub(crate) fn file(folder: &Path, name: &str) -> Result<String, String> {
+	let bytes = fs::read(folder.join(name))
+		.map_err(|error| format!("{name} could not be read: {error}"))?;
+	String::from_utf8(bytes).map_err(|_| format!("{name}: not valid UTF-8"))
+}
+
+/// Reads a file of lines that an agent may have been cut off writing: what
+/// follows the last line end is left out when it ends within a character.
+fn written(folder: &Path, name: &str) -> Result<String, String> {
+	let bytes = fs::read(folder.join(name))
+		.map_err(|error| format!("{name} could not be read: {error}"))?;
+	String::from_utf8(bytes).or_else(|error| {
+		let bytes = error.as_bytes();
+		let whole = bytes.iter().rposition(|&byte| byte == b'\n');
+		let whole = &bytes[..whole.map_or(0, |at| at + 1)];
+		String::from_utf8(whole.to_vec())
+			.map_err(|_| format!("{name}: not valid UTF-8"))
+	})
+}
+
+/// The paths in a list of files. A path that holds a line end of any kind is
+/// never put in one.
+fn paths(given: &str) -> Vec<String> {
+	given.lines().map(str::to_owned).collect()
+}
+
+/// What each reviewer read of what it was given. A path that is not on its
+/// own list counts for nothing.
+fn readings(
+	facts: &Facts,
+	lists: &HashMap<&str, Vec<String>>,
+	records: &[(String, Vec<String>)],
+) -> Vec<Reading> {
+	let read_by = |reviewer: &Reviewer| {
+		let claimed: HashSet<&String> = records
+			.iter()
+			.filter(|(who, _)| *who == reviewer.id && !reviewer.is_failed)
+			.flat_map(|(_, read)| read)
+			.collect();
+		let files = lists[&*reviewer.files].iter().cloned();
+		let (read, unread) = files.partition(|path| claimed.contains(path));
+		Reading {
+			reviewer: reviewer.clone(),
+			read,
+			unread,
+		}
+	};
+	facts.reviewers.iter().map(read_by).collect()
+}
+
+/// Reads what a review of existing code covered.
+fn scope(folder: &Path, facts: &Facts) -> Result<Scope, String> {
+	let is_there = |name: &str| folder.join(name).is_file();
+	let records = if is_there("coverage.jsonl") {
+		let given = written(folder, "coverage.jsonl")?;
+		lines(&given, "coverage.jsonl", coverage)?
+	} else {
+		Vec::new()
+	};
+	let mut lists = HashMap::new();
+	for reviewer in &facts.reviewers {
+		let name = &*reviewer.files;
+		lists.insert(name, paths(&file(folder, name)?));
+	}
+	let given = file(folder, "left_out.jsonl")?;
+	// Runs from before 0.7.1 have no list of what git ignores.
+	let ignored = if is_there("git_ignored.jsonl") {
+		file(folder, "git_ignored.jsonl")?
+	} else {
+		String::new()
+	};
+	Ok(Scope {
+		files: paths(&file(folder, "scope.txt")?),
+		left_out: lines(&given, "left_out.jsonl", left_out)?,
+		git_ignored: lines(&ignored, "git_ignored.jsonl", left_out)?,
+		readings: readings(facts, &lists, &records),
+	})
+}
+
+impl Run {
+	/// Reads a run from its folder.
+	///
+	/// # Errors
+	/// Which file is not there or is damaged, and where.
+	pub fn read(folder: &Path) -> Result<Self, String> {
+		Self::with(folder, facts(&file(folder, "run.json")?)?)
+	}
+
+	/// Reads a run from its folder but for its facts, which are given.
+	///
+	/// # Errors
+	/// As for [`Run::read`].
+	pub(crate) fn with(folder: &Path, facts: Facts) -> Result<Self, String> {
+		let given = written(folder, "findings.jsonl")?;
+		let findings = lines(&given, "findings.jsonl", finding)?;
+		let given = written(folder, "checks.jsonl")?;
+		let checks = lines(&given, "checks.jsonl", check)?;
+		let scope = facts.is_path.then(|| scope(folder, &facts)).transpose()?;
+		Ok(Self {
+			facts,
+			findings,
+			checks,
+			scope,
+		})
+	}
+
+	/// Reads only a run's facts and findings, which say where it stands.
+	///
+	/// # Errors
+	/// As for [`Run::read`].
+	pub fn standing(folder: &Path) -> Result<(Facts, Vec<Finding>), String> {
+		let facts = facts(&file(folder, "run.json")?)?;
+		let given = written(folder, "findings.jsonl")?;
+		Ok((facts, lines(&given, "findings.jsonl", finding)?))
+	}
+}

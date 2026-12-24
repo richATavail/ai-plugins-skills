@@ -68,17 +68,17 @@ of its own.
 **Produces:** `adversarial-review tool <name>`: a JSON object on standard input, a JSON value
 on standard output; a refusal is one line on standard error, exit 1. `--version`.
 
-- [ ] Try live: an agent started by a small workflow loads and calls a plugin's tool. Write
+- [x] Try live: an agent started by a small workflow loads and calls a plugin's tool. Write
   the outcome into the design. If it cannot, `deep` reviewers go on returning their findings
   to the workflow, and `review_run` gains the action `record`, which takes them at once.
-- [ ] Try live, for release 2: whether the plugin can start `/adversarial-review` by itself
+- [x] Try live, for release 2: whether the plugin can start `/adversarial-review` by itself
   in a Claude chat in Zed, as its pane does in a terminal. The person looks at the chat;
   what is found goes into the design.
-- [ ] `contract/adversarial-review/make.py` runs the Python scripts on made-up runs and
-  folders and keeps what they answer: `reports/<case>/` (a run's files and its
-  `report.html`), `runs/<case>.json`, `targets/<case>.json`. The cases are those of the
+- [x] `contract/adversarial-review/make.py` runs the Python scripts on made-up runs and
+  folders and keeps what they answer: `reports.json` (a run's files and
+  their report), `runs.json`, `targets.json`. The cases are those of the
   scripts' self-tests. What it wrote is committed, so that the tests need no Python.
-- [ ] The crate with its strict lints, and a first test: an unknown tool is refused.
+- [x] The crate with its strict lints, and a first test: an unknown tool is refused.
 
 ### Task 2: a run's files, and the report
 
@@ -87,11 +87,11 @@ on standard output; a refusal is one line on standard error, exit 1. `--version`
 
 **Produces:** `Run::read(dir) -> Result<Run>`, `report::render(&Run) -> String`.
 
-- [ ] Tests: each of `reports/`, to the byte; a half-written last line, one cut inside a
+- [x] Tests: each of `reports/`, to the byte; a half-written last line, one cut inside a
   character, a damaged middle line refused with its number; text that is HTML; `parts` that
   name a file outside the run refused.
-- [ ] Implement. Escape as Python's `html.escape` does, quotes too.
-- [ ] By hand: the reports of the runs in this repository, by both programs, are the same.
+- [x] Implement. Escape as Python's `html.escape` does, quotes too.
+- [x] By hand: the reports of the runs in this repository, by both programs, are the same.
 
 ### Task 3: runs
 
@@ -102,15 +102,15 @@ on standard output; a refusal is one line on standard error, exit 1. `--version`
 
 | Action | Takes | Gives |
 |---|---|---|
-| `list` | `cwd`, `which`: `all`, `pending`, `resolved`, `closed` | Each run: `id`, `status`, `age_days`, `review`, `asked` (goal, else scope), `counts` |
-| `find` | `cwd`, `run`: a path, a report, a findings file or an ID | The run's folder |
-| `set` | `run`, `ids`, `status`, `resolution` | The run as `list` gives it |
+| `list` | `cwd`, `status`: `pending`, `resolved`, `closed`, `unreadable`; all without it | Each run: `id`, `status`, `age_days`, `review`, `asked` (goal, else scope), `findings` (how many stand where) |
+| `find` | `cwd`, `run`: a path, a report, a findings file or an ID | The same, with `run`, its folder, and the `report`'s address |
+| `set` | `run`, `findings` (IDs), `status`, `resolution` | The run as `list` gives it |
 | `verdicts` | `run`, `verdicts` | The same |
 | `close` | `run`, `by`, `note` | The same |
 | `reopen` | `run` | The same |
 
-- [ ] Tests: `runs/`, and each refusal of the self-tests, with nothing written then.
-- [ ] A file is written whole under another name and then takes its place, so that the pane
+- [x] Tests: `runs/`, and each refusal of the self-tests, with nothing written then.
+- [x] A file is written whole under another name and then takes its place, so that the pane
   never reads half of one. Line ends stay `\n` on Windows.
 
 ### Task 4: what to review
@@ -118,14 +118,14 @@ on standard output; a refusal is one line on standard error, exit 1. `--version`
 **Files:** `src/target.rs`, `src/target/{marks,git,walk}.rs`, `src/config.rs`;
 `tests/target.rs`. **Port of** `target.py`.
 
-**Produces:** the tool `review_target`: `{"action": "measure", "cwd", "paths", "exclude",
-"leave_out": [{"path", "reason"}], "keep"}`, and `"divide"` with `"parts": [{"id",
-"paths"}]` too. It gives what the scripts print, as an object.
+**Produces:** the tool `review_target`: `{"action": "measure", "cwd", "code": {"paths",
+"exclude", "leave_out": [{"path", "reason"}], "keep"}}`, and `"divide"` with `"parts":
+[{"id", "paths"}]` in `code` too. It gives what the scripts print, as an object.
 
-- [ ] Tests: `targets/`, with and without git, on all six systems. Paths in answers have `/`.
-- [ ] On Windows besides: `\` in what is given, another letter case, a drive's own root, a
+- [x] Tests: `targets/`, with and without git, on all six systems. Paths in answers have `/`.
+- [x] On Windows besides: `\` in what is given, another letter case, a drive's own root, a
   name that is no valid text, a link where links may be made.
-- [ ] Implement. `fnmatch`'s rules for `*`, `?` and `[…]`, which also match `/`.
+- [x] Implement. `fnmatch`'s rules for `*`, `?` and `[…]`, which also match `/`.
 
 ### Task 5: starting, noting, finishing
 
@@ -134,25 +134,28 @@ skill's shell lines (§5, §7) and the reviewers' `cat >>`.
 
 **Produces:**
 
-- `review_run` `start`: `{"cwd", "review": {"scope": "branch"|"uncommitted", "base",
-  "unit"}}` or, for existing code, the fields of `divide` with the confirmed `scope`; and
-  `goal`, `goal_source`, `variant`, `mode`, `reviewer_model`, `described` (the scope in
-  words). It gives `run`, `root`, `diff_command`, `stat`, `untracked`; or that there is
-  nothing to review, with nothing made.
-- `review_run` `finish`: `{"run", "failed": [reviewer ids]}`. It gives `state`, `report` (as
-  a `file://` address), `counts`, `coverage`, and the `high` findings' summaries.
-- `review_note`: `{"run", "finding": {…}}`, `{"run", "check": {"name", "covered"}}` or
-  `{"run", "reviewer", "read": [files]}`.
+- Every action takes `cwd`, the session's folder; `run` is a folder, a file in it or an ID.
+- `review_run` `start`: `{"change": {"scope": "branch"|"uncommitted", "base", "unit"}}` or
+  `{"code": {…}}` with the fields of `divide`, the confirmed `scope` and, for `deep`, how
+  many `dimensions`; and `"choices"`: `goal`, `goal_source`, `variant`, `mode`,
+  `reviewer_model`, `described` (the scope in words). It gives `run` and `root`; for a
+  change also `diff_command`, `stat`, `untracked`; or `run: null` when there is nothing to
+  review, with nothing made.
+- `review_run` `finish`: `{"run", "failed": [reviewer IDs], "is_failed"}`, the last when
+  none finished. It gives `state`, `report` (as a `file://` address), `counts`, `coverage`,
+  and the `high` findings' summaries.
+- `review_note`: `{"run"}` with one of `"finding": {…}`, `"check": {"name", "covered"}` or
+  `"read": {"reviewer", "files"}`.
 
-- [ ] Tests of `start`: the files are there in the order the pane relies on, `current` last;
+- [x] Tests of `start`: the files are there in the order the pane relies on, `current` last;
   `.git/info/exclude` gets its two lines once, in a worktree too; the diff command names
   commits and holds no `$(`; it gives the same diff in `sh` and in PowerShell.
-- [ ] Tests of `note`: 20 processes write 50 notes each at once, and 1,000 whole lines are
-  there; a wrong field is named; an ID that is taken is refused; a run that is not running is
+- [x] Tests of `note`: 20 writers at once, 400 notes, each by a process of its own, and as many whole
+  lines are there; a wrong field is named; an ID that is taken is refused; a run that is not running is
   refused, and so is a folder that is no run.
-- [ ] Tests of `finish`: no checks and no findings is `failed`; a reviewer that failed is
+- [x] Tests of `finish`: no checks and no findings is `failed`; a reviewer that failed is
   marked; the counts are the report's.
-- [ ] Implement. An append is one write to a file opened for appending, under a lock.
+- [x] Implement. An append is one write to a file opened for appending, under a lock.
 
 ### Task 6: opening a file in an editor
 
@@ -161,10 +164,10 @@ skill's shell lines (§5, §7) and the reviewers' `cat >>`.
 **Produces:** the job `open` (`adversarial-review plugin open`), for the pane alone:
 `{"root", "file", "line"}`. It gives the editor's name.
 
-- [ ] Tests with a made-up editor: the arguments for Zed, the JetBrains IDEs and VS Code's
+- [x] Tests with a made-up editor: the arguments for Zed, the JetBrains IDEs and VS Code's
   family as `editorArgv` has them today; `[pane].editor`; the places each system installs
   them; a `.cmd` or `.bat` refused with what to configure instead.
-- [ ] Tests of what is opened: only a file that is there, inside the root after links.
+- [x] Tests of what is opened: only a file that is there, inside the root after links.
 
 ---
 

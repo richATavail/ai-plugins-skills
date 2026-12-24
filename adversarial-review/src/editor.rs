@@ -1,0 +1,353 @@
+//! Opens a file that a finding names, at its line, in the person's editor.
+//!
+//! The name comes from a finding, which an agent wrote, so it opens nothing
+//! outside of the project. And no editor is started through a `.cmd` or
+//! `.bat` file: Windows' shell reads those, and could run part of the name.
+
+use std::{
+	env,
+	ffi::OsString,
+	fs,
+	path::{Path, PathBuf},
+	process::{Command, Stdio},
+	thread,
+	time::{Duration, Instant},
+};
+
+use crate::{
+	config,
+	path::{as_stored, normal, plain, real, told},
+};
+
+/// How long an editor may take to say that it could not start. One that runs
+/// on is open.
+const PATIENCE: Duration = Duration::from_secs(2);
+
+/// What to do when there is no editor to be found.
+const SET_ONE: &str =
+	"set `editor` under [pane] in ~/.claude/adversarial-review.toml";
+
+/// The editors that take a line as `--line 42 file`.
+const JETBRAINS: [&str; 8] = [
+	"idea",
+	"pycharm",
+	"webstorm",
+	"clion",
+	"rustrover",
+	"goland",
+	"rubymine",
+	"phpstorm",
+];
+
+/// The editors that take a line as `-g file:42`.
+const CODES: [&str; 4] = ["code", "cursor", "codium", "windsurf"];
+
+/// Where editors are looked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Places {
+	/// The folders of `PATH`.
+	pub path: Vec<PathBuf>,
+	/// The person's own folder.
+	pub home: Option<PathBuf>,
+	/// The folders programs are installed in: `Applications` on a Mac, and
+	/// those of `ProgramFiles` and `LOCALAPPDATA` on Windows.
+	pub programs: Vec<PathBuf>,
+	/// Whether this is Windows, where a program's name has an ending.
+	pub is_windows: bool,
+}
+
+impl Places {
+	/// Those of this computer.
+	#[must_use]
+	pub fn here(home: Option<PathBuf>) -> Self {
+		let path = env::var_os("PATH").unwrap_or_default();
+		let programs = if cfg!(windows) {
+			let set = |name: &str| env::var_os(name).map(PathBuf::from);
+			let own = set("LOCALAPPDATA").map(|own| own.join("Programs"));
+			let all = [own, set("ProgramFiles"), set("ProgramFiles(x86)")];
+			all.into_iter().flatten().collect()
+		} else if cfg!(target_os = "macos") {
+			let own = home.as_ref().map(|home| home.join("Applications"));
+			Some("/Applications".into())
+				.into_iter()
+				.chain(own)
+				.collect()
+		} else {
+			Vec::new()
+		};
+		Self {
+			path: env::split_paths(&path).collect(),
+			home,
+			programs,
+			is_windows: cfg!(windows),
+		}
+	}
+
+	/// Finds a program on `PATH` by its name.
+	fn on_path(&self, name: &str) -> Option<PathBuf> {
+		// A folder such as `.` would be the project's, so only whole paths.
+		let folders = self.path.iter().filter(|folder| folder.is_absolute());
+		if !self.is_windows {
+			return folders
+				.map(|folder| folder.join(name))
+				.find(|path| path.is_file());
+		}
+		let bare = name.strip_suffix(".exe").unwrap_or(name);
+		let ending = |ending: &str| format!("{bare}{ending}");
+		folders.into_iter().find_map(|folder| {
+			let program = folder.join(ending(".exe"));
+			if program.is_file() {
+				return Some(program);
+			}
+			// VS Code and its like put only a script here. The program lies
+			// some folders above it.
+			let has_script = [".cmd", ".bat"]
+				.iter()
+				.any(|script| folder.join(ending(script)).is_file());
+			let mut above = folder.ancestors().skip(1).take(4);
+			above
+				.find_map(|folder| {
+					let program = folder.join(ending(".exe"));
+					program.is_file().then_some(program)
+				})
+				.filter(|_| has_script)
+		})
+	}
+
+	/// Finds a program in the folders they are installed in. The last folder
+	/// whose name begins with `folder` is taken, which is the newest version.
+	fn installed(&self, folder: &str, program: &str) -> Option<PathBuf> {
+		self.programs.iter().find_map(|programs| {
+			let entries = fs::read_dir(programs).ok()?.flatten();
+			let mut found: Vec<PathBuf> = entries
+				.filter(|entry| {
+					entry.file_name().to_string_lossy().starts_with(folder)
+				})
+				.map(|entry| entry.path().join(program))
+				.filter(|path| path.is_file())
+				.collect();
+			found.sort();
+			found.pop()
+		})
+	}
+
+	/// The first of the usual editors that there is: Zed, IntelliJ IDEA, then
+	/// VS Code.
+	fn usual(&self) -> Option<PathBuf> {
+		let windows = [
+			("Zed", "bin/zed.exe"),
+			("JetBrains/IntelliJ IDEA", "bin/idea64.exe"),
+			("IntelliJ IDEA", "bin/idea64.exe"),
+			("Microsoft VS Code", "Code.exe"),
+		];
+		let mac = [
+			("Zed.app", "Contents/MacOS/cli"),
+			("", ""),
+			("IntelliJ IDEA", "Contents/MacOS/idea"),
+			("Visual Studio Code", "Contents/Resources/app/bin/code"),
+		];
+		let [zed, idea_within, idea, code] =
+			if self.is_windows { windows } else { mac };
+		let within = |(folder, program): (&str, &str)| {
+			// JetBrains has a folder of its own for all its programs.
+			let (above, folder) = folder.rsplit_once('/')?;
+			let programs = self.programs.iter().map(|one| one.join(above));
+			let places = Self {
+				programs: programs.collect(),
+				..Self::default()
+			};
+			places.installed(folder, program)
+		};
+		self.installed(zed.0, zed.1)
+			.or_else(|| self.on_path("zed"))
+			.or_else(|| self.on_path("zeditor"))
+			.or_else(|| self.on_path("idea"))
+			.or_else(|| within(idea_within))
+			.or_else(|| self.installed(idea.0, idea.1))
+			.or_else(|| self.on_path("code"))
+			.or_else(|| self.installed(code.0, code.1))
+	}
+}
+
+/// Whether an editor's name is one known here, and no path.
+fn is_known(editor: &str) -> bool {
+	["zed", "zeditor"]
+		.iter()
+		.chain(&JETBRAINS)
+		.chain(&CODES)
+		.any(|known| *known == editor)
+}
+
+/// Finds the editor to use for a project: the one that is set, or else a usual
+/// one. The project's files may be another person's, so they only choose among
+/// the editors known here. The person's own file may name any program.
+///
+/// # Errors
+/// Why the one that is set cannot be used, or that there is none.
+pub fn find(root: &Path, places: &Places) -> Result<PathBuf, String> {
+	let set = config::text(root, places.home.as_deref(), "pane", "editor");
+	let of_project = set
+		.by_project
+		.filter(|editor| set.by_person.is_none() || is_known(editor));
+	let set = match (of_project, set.by_person) {
+		(Some(editor), _) if is_known(&editor) => editor,
+		(Some(editor), _) => {
+			return Err(format!(
+				"the project names the editor '{editor}', which only you \
+				 may; {SET_ONE}"
+			));
+		}
+		(None, Some(editor)) => editor,
+		(None, None) => {
+			return places
+				.usual()
+				.ok_or_else(|| format!("no editor was found: {SET_ONE}"));
+		}
+	};
+	let is_bare = !set.contains(['/', '\\']);
+	let own = set.strip_prefix("~/").zip(places.home.as_ref());
+	let found = match own {
+		Some((rest, home)) => Some(home.join(rest)),
+		None if is_bare => places.on_path(&set),
+		None => Some(PathBuf::from(&set)),
+	};
+	let found = found
+		.filter(|path| path.is_absolute() && path.is_file())
+		.ok_or_else(|| format!("the editor '{set}' was not found"))?;
+	let ending = found.extension().unwrap_or_default().to_ascii_lowercase();
+	if ending == "cmd" || ending == "bat" {
+		return Err(format!(
+			"'{set}' is a script, which is not started with a file's name; \
+			 {SET_ONE} to the editor's .exe"
+		));
+	}
+	// Such as by a folder of the project's on `PATH`.
+	if real(&found).starts_with(real(root)) {
+		return Err(format!("the editor '{set}' lies inside the project"));
+	}
+	Ok(found)
+}
+
+/// The name of an editor by the program that starts it.
+#[must_use]
+pub fn name(editor: &Path) -> String {
+	let path = told(editor).replace('\\', "/");
+	if path.contains("Zed.app/") {
+		return "zed".to_owned();
+	}
+	let last = path.rsplit('/').next().unwrap_or_default().to_lowercase();
+	let name = last.strip_suffix(".exe").unwrap_or(&last);
+	match name.strip_suffix("64") {
+		Some(short) if JETBRAINS.contains(&short) => short.to_owned(),
+		_ if name == "zeditor" => "zed".to_owned(),
+		_ => name.to_owned(),
+	}
+}
+
+/// What to give an editor so that it opens a file at a line; 0 for none.
+#[must_use]
+pub fn arguments(editor: &Path, file: &Path, line: u64) -> Vec<OsString> {
+	let name = name(editor);
+	let plain = file.as_os_str().to_owned();
+	let mut at_line = plain.clone();
+	at_line.push(format!(":{line}"));
+	if line == 0 {
+		vec![plain]
+	} else if name == "zed" {
+		vec![at_line]
+	} else if JETBRAINS.contains(&&*name) {
+		vec!["--line".into(), line.to_string().into(), plain]
+	} else if CODES.contains(&&*name) {
+		vec!["-g".into(), at_line]
+	} else {
+		vec![plain]
+	}
+}
+
+/// Finds a file that a finding names. It must be there, and inside the
+/// project once every link in it is followed.
+///
+/// # Errors
+/// That the finding names none, or it is not to be opened.
+pub fn inside(root: &Path, file: &str) -> Result<PathBuf, String> {
+	if file.is_empty() {
+		return Err("this finding has no file".into());
+	}
+	let outside = || format!("{file} is outside of the project");
+	let given = normal(&plain(Path::new(file)));
+	// A whole path may lead there through the same link as the root does.
+	let given = given
+		.strip_prefix(normal(&plain(root)))
+		.map_or_else(|_| plain(Path::new(file)), Path::to_owned);
+	let root = as_stored(&real(root));
+	let path = normal(&root.join(given));
+	// By its words first: Windows would ask another computer for a name such
+	// as `\\server\x`, and tell it who the person is.
+	if file.contains('\0') || !path.starts_with(&root) {
+		return Err(outside());
+	}
+	if !path.is_file() {
+		return Err(format!("{file} is not there"));
+	}
+	let path = real(&path);
+	if !path.starts_with(&root) {
+		return Err(outside());
+	}
+	Ok(path)
+}
+
+/// Opens a file of the project in the person's editor, and gives the editor's
+/// name.
+///
+/// # Errors
+/// Why nothing was opened.
+pub fn open(
+	root: &Path,
+	file: &str,
+	line: u64,
+	places: &Places,
+) -> Result<String, String> {
+	let path = inside(root, file)?;
+	let editor = find(root, places)?;
+	let name = name(&editor);
+	let mut command = Command::new(&editor);
+	command
+		.args(arguments(&editor, &path, line))
+		.current_dir(root)
+		// Set inside VS Code's own programs, it would make another of its
+		// kind run the file instead of showing it.
+		.env_remove("ELECTRON_RUN_AS_NODE")
+		.stdin(Stdio::null())
+		.stdout(Stdio::null())
+		.stderr(Stdio::null());
+	apart(&mut command);
+	let mut child = command
+		.spawn()
+		.map_err(|error| format!("{name} could not be started: {error}"))?;
+	let since = Instant::now();
+	while since.elapsed() < PATIENCE {
+		match child.try_wait() {
+			Ok(Some(status)) if status.success() => return Ok(name),
+			Ok(Some(status)) => return Err(format!("{name} ended: {status}")),
+			Ok(None) => thread::sleep(Duration::from_millis(20)),
+			Err(_) => break,
+		}
+	}
+	Ok(name)
+}
+
+/// Has a program live on when this one's caller ends all it started.
+#[cfg(unix)]
+fn apart(command: &mut Command) {
+	use std::os::unix::process::CommandExt;
+	command.process_group(0);
+}
+
+/// Has a program live on when this one's caller ends all it started.
+#[cfg(windows)]
+fn apart(command: &mut Command) {
+	use std::os::windows::process::CommandExt;
+	/// `CREATE_NEW_PROCESS_GROUP` and `CREATE_NO_WINDOW`.
+	const APART: u32 = 0x0000_0200 | 0x0800_0000;
+	command.creation_flags(APART);
+}
