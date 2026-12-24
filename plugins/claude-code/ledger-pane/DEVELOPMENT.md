@@ -45,6 +45,12 @@ wait
 
 The four are independent, so they run at the same time.
 
+Before a release, run `claude plugin test .` with the oldest Claude Code that `engines` in
+`plugin.json` allows too, and with the one that Zed brings, which its Claude agent updates
+later than the terminal's. Claude Code leaves a plugin off, without a word in the chat,
+where `engines` does not allow it. Loading a folder with `--plugin-dir` does not check it,
+so try the limit with an installed plugin.
+
 - `claude plugin test` runs the `hooks/*.test.ts(x)` files. The ledger's
   program, `bd` and `trk`, a made-up tool for the person's tracker commands, are
   stood in for there, so `register.test.tsx` checks which scripts and commands the hooks send

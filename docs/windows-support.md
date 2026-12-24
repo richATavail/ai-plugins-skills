@@ -169,6 +169,13 @@ While a rule is in two languages, both run the same cases (`contract/ledger-pane
 | `adversarial-review` | `which`, `rm`, `HOME`, paths that begin with `/`, and `python3` scripts in its skill | `$.fs` for the files. Python is the open question: Windows may have none, and what answers to `python3` may only lead to the Store |
 | `email-guard` | Only `git`. But it reads the commands of the `Bash` tool alone | Commands Claude runs with the `PowerShell` tool pass it unread, which for a guard is worse than failing |
 
+### Ask for the oldest Claude Code that works, not the newest
+
+`ledger-pane` 3.0.0 asked in `engines` for the version it was made with. Zed's Claude agent
+brings a Claude Code of its own, two versions behind, so the plugin was off there without a
+word in the chat. *For the others:* run the plugin's tests with older versions, name the
+oldest that passes, and see that it is not above the one Zed brings.
+
 ## Not known yet
 
 - Anything live on a Windows machine with an ARM processor. The program and the storage
