@@ -10,8 +10,8 @@ use std::{
 };
 
 use adversarial_review::{
-	run::STATUSES,
-	runs::{self, FOLDER},
+	run::{Finding, Run, STATUSES},
+	runs::{self, FOLDER, Settling},
 };
 use common::{bytes, cases, must_name, put};
 use serde_json::{Value, json};
@@ -177,4 +177,79 @@ fn only_a_run_of_the_project_is_deleted() {
 		assert!(runs::delete(&link, &out).is_err());
 	}
 	assert!(folder.path().join("elsewhere/run.json").is_file());
+}
+
+/// Makes a run with one finding, and gives its folder.
+fn one_finding(folder: &Path, state: &str) -> PathBuf {
+	let run = folder.join(FOLDER).join("20260101T000000Z-aaa");
+	fs::create_dir_all(&run).expect("the folder can be made");
+	let facts = json!({
+		"run_id": "20260101T000000Z-aaa", "variant": "generic",
+		"review": "blind", "mode": "base", "scope": "the branch",
+		"base_commit": "", "reviewer_model": "m", "goal_source": "none",
+		"goal": "", "state": state,
+	});
+	let finding = json!({
+		"id": "F1", "severity": "high", "dimension": "tests",
+		"file": "a.rs", "line": 1, "summary": "It breaks",
+		"failure_scenario": "x", "verdict": "confirmed", "status": "open",
+	});
+	for (name, text) in [
+		("run.json", format!("{facts}\n")),
+		("findings.jsonl", format!("{finding}\n")),
+		("checks.jsonl", String::new()),
+	] {
+		fs::write(run.join(name), text).expect("it is written");
+	}
+	run
+}
+
+/// The finding of such a run as it is now.
+fn finding_of(run: &Path) -> Finding {
+	let (_, mut findings) = Run::standing(run).expect("it reads");
+	findings.remove(0)
+}
+
+/// Somebody may settle it while the person still writes about it, and what
+/// they were told then is not what they answer.
+#[test]
+fn a_finding_is_settled_only_as_it_was_read() {
+	let folder = tempfile::tempdir().expect("a folder can be made");
+	let run = one_finding(folder.path(), "complete");
+	let seen = finding_of(&run);
+	runs::set(&run, &["F1".into()], "fixed", Some("by an agent"))
+		.expect("it is set");
+	let done = runs::settle_as_read(&run, &seen, "invalid", Some("no"));
+	assert_eq!(done, Ok(Settling::Changed));
+	assert_eq!(finding_of(&run).resolution, "by an agent");
+
+	let seen = finding_of(&run);
+	let done = runs::settle_as_read(&run, &seen, "deferred", Some("#218"));
+	assert_eq!(done, Ok(Settling::Done));
+	let now = finding_of(&run);
+	assert_eq!((&*now.status, &*now.resolution), ("deferred", "#218"));
+	let page = fs::read_to_string(run.join("report.html")).expect("it reads");
+	assert!(page.contains("#218"));
+
+	let mut gone = finding_of(&run);
+	gone.id = "F9".into();
+	let done = runs::settle_as_read(&run, &gone, "fixed", None);
+	assert_eq!(done, Ok(Settling::Changed));
+}
+
+/// Its chat was closed, and nobody else would ever say that it is over. One
+/// that still writes must not be ended under its reviewers.
+#[test]
+fn a_run_that_stopped_can_be_ended() {
+	let folder = tempfile::tempdir().expect("a folder can be made");
+	let run = one_finding(folder.path(), "running");
+	let quiet = Duration::from_secs(600);
+	let later = |seconds| SystemTime::now() + Duration::from_secs(seconds);
+	assert_eq!(runs::end_stopped(&run, quiet, later(500)), Ok(false));
+	let state = || Run::standing(&run).expect("it reads").0.state;
+	assert_eq!(state(), "running");
+	assert_eq!(runs::end_stopped(&run, quiet, later(700)), Ok(true));
+	assert_eq!(state(), "failed");
+	assert_eq!(finding_of(&run).status, "open");
+	assert!(runs::end_stopped(&run, quiet, later(700)).is_err());
 }

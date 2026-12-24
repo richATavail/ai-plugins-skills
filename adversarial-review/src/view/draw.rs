@@ -1,0 +1,1886 @@
+//! Drawing the view. It only shows what the state holds, and says where on
+//! the screen it put what, for the mouse and the next key to go by.
+
+use std::{ops::Range, time::Duration};
+
+use ratatui::{
+	Frame,
+	crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+	layout::{Position, Rect},
+	style::Style,
+	text::{Line, Span},
+};
+
+use super::{
+	code::Code,
+	looks::{Layout, Looks, Mistake, Tag},
+	reviews::{Review, Standing, Written},
+	state::{Mode, Place, Question, Row, Seen, State, Verdict},
+	wrap::{cut, flow, width, wrap},
+};
+use crate::{
+	run::Finding,
+	text::{plain, plain_line},
+	time,
+};
+
+/// From how many columns on the details are beside the list.
+const SIDE_FROM: u16 = 100;
+
+/// From how many rows on the code has a part of the screen to itself.
+const CODE_FROM: u16 = 24;
+
+/// How many rows that part has at least: a line, the place, and seven of code.
+const CODE_LEAST: u16 = 9;
+
+/// How many lines of code there are within the details instead.
+const CODE_WITHIN: usize = 5;
+
+/// How many lines what was asked, or found, may take in the list. The details
+/// have all of it.
+const LINES_MOST: usize = 2;
+
+/// The smallest screen there is anything to be shown on.
+const SMALLEST: (u16, u16) = (20, 6);
+
+/// Where things were put on the screen.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Places {
+	/// What the state goes by.
+	pub(crate) seen: Seen,
+	/// Where the trail at the top names the project, and then the review.
+	pub(crate) trail: Vec<Rect>,
+	/// Where a key is named, with the words and the key: on the line at the
+	/// bottom, and where a finding's place is.
+	pub(crate) keys: Vec<(Rect, &'static str, KeyEvent)>,
+	/// Where the list is.
+	pub(crate) list: Rect,
+	/// The row on each line of the list, by its place among the rows.
+	pub(crate) rows: Vec<Option<usize>>,
+	/// Where the details are, when they are beside the list.
+	pub(crate) detail: Option<Rect>,
+	/// Where the code is, when it is across the bottom.
+	pub(crate) code: Option<Rect>,
+	/// Where what can be done with a finding is, each with its number.
+	pub(crate) options: Vec<(Rect, usize)>,
+	/// The finding they are for, as it is shown.
+	pub(crate) asked: Option<Box<Finding>>,
+}
+
+/// What a click on a line of the details does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Press {
+	/// What a number does.
+	Number(usize),
+	/// It opens the finding's place.
+	Open,
+}
+
+/// The lines that tell all of a row.
+#[derive(Default)]
+struct Details {
+	/// The lines.
+	lines: Vec<Pieces>,
+	/// Those of them that can be clicked.
+	presses: Vec<(usize, Press)>,
+}
+
+impl Details {
+	/// Adds lines.
+	fn add(&mut self, lines: impl IntoIterator<Item = Pieces>) {
+		self.lines.extend(lines);
+	}
+
+	/// Adds an empty line.
+	fn gap(&mut self) {
+		self.lines.push(Vec::new());
+	}
+
+	/// What a click on a line does.
+	fn press_at(&self, line: usize) -> Option<Press> {
+		let found = self.presses.iter().find(|(at, _)| *at == line);
+		found.map(|(_, press)| *press)
+	}
+}
+
+/// A line being put together, of texts each with its marks.
+type Pieces = Vec<(String, Vec<Tag>)>;
+
+/// A piece with one mark, or none.
+fn piece(text: impl Into<String>, mark: Option<Tag>) -> (String, Vec<Tag>) {
+	(text.into(), mark.into_iter().collect())
+}
+
+/// How many columns pieces take.
+fn pieces_width(pieces: &Pieces) -> usize {
+	pieces.iter().map(|(text, _)| width(text)).sum()
+}
+
+/// A part of the screen, drawn on line by line.
+struct Part<'a, 'f> {
+	/// What is drawn on.
+	frame: &'a mut Frame<'f>,
+	/// The looks in force.
+	looks: &'a Looks,
+	/// Which area it is.
+	area: Tag,
+	/// Where it is.
+	at: Rect,
+}
+
+impl Part<'_, '_> {
+	/// Fills the part with its area's look.
+	fn clear(&mut self) {
+		let style = self.looks.style(self.area, &[]);
+		self.frame.buffer_mut().set_style(self.at, style);
+	}
+
+	/// Draws one line, `marks` lying over all of it to its end.
+	fn line(&mut self, y: usize, pieces: &Pieces, marks: &[Tag]) {
+		let Some(at) = self.row(y) else {
+			return;
+		};
+		let ground = self.looks.style(self.area, marks);
+		let spans: Vec<Span<'_>> = pieces
+			.iter()
+			.map(|(text, own)| {
+				let all: Vec<Tag> = own.iter().chain(marks).copied().collect();
+				Span::styled(text, self.looks.style(self.area, &all))
+			})
+			.collect();
+		self.frame.buffer_mut().set_style(at, ground);
+		self.frame
+			.render_widget(Line::from(spans).style(Style::new()), at);
+	}
+
+	/// Where the text of a line is, after an `indent`.
+	fn text_at(&self, y: usize, indent: u16, text: &Pieces) -> Option<Rect> {
+		let row = self.row(y)?;
+		let wide = u16::try_from(pieces_width(text)).unwrap_or(u16::MAX);
+		let at = Rect {
+			x: row.x.saturating_add(indent),
+			width: wide,
+			..row
+		};
+		Some(at.intersection(row))
+	}
+
+	/// Where a line of the part is; `None` past its end.
+	fn row(&self, y: usize) -> Option<Rect> {
+		let y = u16::try_from(y).ok().filter(|y| *y < self.at.height)?;
+		Some(Rect {
+			y: self.at.y + y,
+			height: 1,
+			..self.at
+		})
+	}
+}
+
+/// Text at the left and small print at the right of one line, or on two where
+/// one has no room.
+fn with_note(mut left: Pieces, note: Pieces, room: usize) -> Vec<Pieces> {
+	let (taken, wide) = (pieces_width(&left), pieces_width(&note));
+	if wide == 0 {
+		return vec![left];
+	}
+	let gap = |taken: usize| {
+		piece(" ".repeat(room.saturating_sub(1 + wide + taken)), None)
+	};
+	if taken + 2 + wide < room {
+		left.push(gap(taken));
+		left.extend(note);
+		return vec![left];
+	}
+	let mut below = vec![gap(0)];
+	below.extend(note);
+	vec![left, below]
+}
+
+/// Lines of text, all but the first set in, as many as `most`: what is left of
+/// a longer one is cut.
+fn few(text: &str, room: usize, most: usize) -> Vec<String> {
+	let mut lines = wrap(text, room);
+	if lines.len() > most {
+		let rest = lines.split_off(most.saturating_sub(1)).join(" ");
+		// One more column than there is, so that it is always cut.
+		lines.push(cut(&format!("{rest} …"), room));
+	}
+	lines
+}
+
+/// Text in as many lines as it takes, all with one mark.
+fn lines_of(text: &str, mark: Option<Tag>, room: usize) -> Vec<Pieces> {
+	let texts = wrap(text, room);
+	texts
+		.into_iter()
+		.map(|text| vec![piece(text, mark)])
+		.collect()
+}
+
+/// How long something has been so, in words.
+fn lasting(time: Duration) -> String {
+	let minutes = time.as_secs() / 60;
+	let (count, unit) = match minutes {
+		0 => return "less than a minute".to_owned(),
+		1..60 => (minutes, "minute"),
+		60..2880 => (minutes / 60, "hour"),
+		_ => (minutes / 1440, "day"),
+	};
+	let s = if count == 1 { "" } else { "s" };
+	format!("{count} {unit}{s}")
+}
+
+/// When a review was made, for the person; its name where that does not say.
+fn when(state: &State, review: &Review) -> String {
+	let label = review
+		.began
+		.map(|at| time::label(at, state.now, &state.zone));
+	label.unwrap_or_else(|| plain_line(&review.id))
+}
+
+/// A review's mark and its tag, and where it stands in a word: a sign, a color
+/// and the word say the same.
+fn stands(state: &State, review: &Review) -> (&'static str, Tag, String) {
+	let open = review.open();
+	match review.standing() {
+		Standing::Running => {
+			let stopped = review.stopped_for(state.now);
+			stopped.map_or_else(
+				|| ("◐", Tag::Running, "running".to_owned()),
+				|since| {
+					let since = lasting(since);
+					("◌", Tag::Error, format!("nothing new for {since}"))
+				},
+			)
+		}
+		Standing::Open => ("●", Tag::Medium, format!("{open} open")),
+		Standing::Settled => ("✓", Tag::Done, "all dealt with".to_owned()),
+		Standing::Failed if open > 0 => {
+			("✗", Tag::Error, format!("failed, {open} open"))
+		}
+		Standing::Failed => ("✗", Tag::Error, "failed".to_owned()),
+		Standing::Closed => ("■", Tag::Done, "closed".to_owned()),
+		Standing::Unreadable => ("!", Tag::Error, "cannot be read".to_owned()),
+	}
+}
+
+/// How many of something there are, with the words after it: `, 2 done`.
+fn and(count: usize, words: &str) -> String {
+	if count == 0 {
+		String::new()
+	} else {
+		format!(", {count} {words}")
+	}
+}
+
+/// The tag of a severity.
+fn severity(finding: &Finding) -> Tag {
+	match &*finding.severity {
+		"high" => Tag::High,
+		"medium" => Tag::Medium,
+		_ => Tag::Low,
+	}
+}
+
+/// A finding's mark and its tag.
+fn finding_mark(finding: &Finding) -> (&'static str, Tag) {
+	match Verdict::of(&finding.status) {
+		None => ("●", severity(finding)),
+		Some(Verdict::Fixed) => ("✓", Tag::Answered),
+		Some(Verdict::Invalid) => ("–", Tag::Done),
+		Some(Verdict::Later) => ("→", Tag::Done),
+	}
+}
+
+/// A review's row: what was asked, and beneath it when and where it stands.
+fn review_lines(state: &State, review: &Review, room: usize) -> Vec<Pieces> {
+	let (sign, tag, word) = stands(state, review);
+	let is_done = matches!(review.standing(), Standing::Closed);
+	let mark = is_done.then_some(Tag::Done);
+	let asked = plain_line(review.asked());
+	let mut lead = piece(format!("  {sign} "), Some(tag));
+	let mut lines = Vec::new();
+	for text in few(&asked, room.saturating_sub(5), LINES_MOST) {
+		lines.push(vec![lead, piece(text, mark)]);
+		lead = piece("    ", None);
+	}
+	let count = review.findings().len();
+	let more = if review.standing() == Standing::Running {
+		and(count, "found")
+	} else {
+		and(count - review.open(), "done")
+	};
+	let day = when(state, review);
+	let long = width(&day) + width(&word) + width(&more) + 8;
+	let more = if long > room { String::new() } else { more };
+	lines.push(vec![
+		piece(format!("    {day} · "), Some(Tag::Muted)),
+		piece(word, Some(tag)),
+		piece(more, Some(Tag::Muted)),
+	]);
+	lines
+}
+
+/// A finding's row.
+fn finding_lines(finding: &Finding, room: usize) -> Vec<Pieces> {
+	let (sign, tag) = finding_mark(finding);
+	let name = format!("   {sign} {}", plain_line(&finding.id));
+	let is_open = finding.status == "open";
+	let mark = (!is_open).then_some(Tag::Done);
+	let indent = width(&name) + 2;
+	let summary = plain_line(&finding.summary);
+	let mut lead = vec![piece(name, Some(tag)), piece("  ", None)];
+	let mut lines = Vec::new();
+	for text in few(&summary, room.saturating_sub(indent + 1), LINES_MOST) {
+		lead.push(piece(text, mark));
+		lines.push(lead);
+		lead = vec![piece(" ".repeat(indent), None)];
+	}
+	lines
+}
+
+/// The group a finding is listed in, by name, with the name's tag.
+fn group(finding: &Finding) -> (&'static str, Tag) {
+	match Verdict::of(&finding.status) {
+		Some(verdict) => (verdict.name(), Tag::Heading),
+		None => match severity(finding) {
+			Tag::High => ("High", Tag::High),
+			Tag::Medium => ("Medium", Tag::Medium),
+			_ => ("Low", Tag::Low),
+		},
+	}
+}
+
+/// Where a finding is, as `file:line`; `None` when it is in no one place.
+fn place(finding: &Finding) -> Option<String> {
+	let file = plain_line(&finding.file);
+	if file.is_empty() {
+		return None;
+	}
+	let line = finding.line;
+	Some(if line > 0 {
+		format!("{file}:{line}")
+	} else {
+		file
+	})
+}
+
+/// A finding's place as a line, with how it is opened.
+fn place_line(place: &str, room: usize) -> Pieces {
+	let hint = "   o opens it";
+	let is_room = width(place) + width(hint) <= room;
+	vec![
+		piece(cut(place, room), Some(Tag::Place)),
+		piece(if is_room { hint } else { "" }, Some(Tag::Muted)),
+	]
+}
+
+/// As many lines of code as `rows`, around the finding's or from where the
+/// person scrolled to; or why there are none.
+fn code_lines(
+	code: &Code,
+	rows: usize,
+	scrolled: Option<usize>,
+	room: usize,
+) -> Vec<Pieces> {
+	let lines = match &code.lines {
+		Ok(lines) => lines,
+		Err(why) => {
+			let mut why = plain_line(why);
+			why.push('.');
+			return lines_of(&why, Some(Tag::Muted), room);
+		}
+	};
+	let mut shown = Vec::new();
+	let mut rows = rows;
+	if code.is_short() {
+		let count = lines.len();
+		let s = if count == 1 { "" } else { "s" };
+		let words = format!("The file has only {count} line{s} now.");
+		shown.push(vec![piece(cut(&words, room), Some(Tag::Error))]);
+		rows = rows.saturating_sub(1);
+	}
+	let (from, _) = code.from(rows, scrolled);
+	let last = (from + rows).min(lines.len());
+	let digits = last.to_string().len();
+	for (at, text) in lines.iter().enumerate().take(last).skip(from) {
+		let is_it = at + 1 == code.line;
+		let sign = if is_it { "▸" } else { " " };
+		let number = format!("{sign}{:>digits$} ", at + 1);
+		let left = room.saturating_sub(width(&number));
+		let (of_number, of_text) = if is_it {
+			(Tag::Cited, Tag::Cited)
+		} else {
+			(Tag::Muted, Tag::Code)
+		};
+		let mut text = cut(text, left);
+		if is_it {
+			// Its look, such as a color behind it, goes on to the end.
+			text += &" ".repeat(left - width(&text));
+		}
+		let line =
+			vec![piece(number, Some(of_number)), piece(text, Some(of_text))];
+		shown.push(line);
+	}
+	shown
+}
+
+/// Everything there is to a finding. `within` is its code, when that has no
+/// part of the screen to itself. The summary is left out where the row has it.
+fn finding_details(
+	state: &State,
+	finding: &Finding,
+	within: Option<Option<&Code>>,
+	has_summary: bool,
+	room: usize,
+) -> Details {
+	let mut all = Details::default();
+	let muted = |text: &str| lines_of(text, Some(Tag::Muted), room);
+	let (_, tag) = finding_mark(finding);
+	let verdict = Verdict::of(&finding.status);
+	let head = vec![
+		piece(plain_line(&finding.id), Some(tag)),
+		piece(
+			format!("  {}, {}", finding.severity, finding.verdict),
+			Some(Tag::Muted),
+		),
+	];
+	let by = piece(plain_line(&finding.dimension), Some(Tag::Muted));
+	all.add(with_note(head, vec![by], room + 1));
+	all.gap();
+	if has_summary {
+		let summary = plain(&finding.summary);
+		all.add(lines_of(&summary, Some(Tag::Heading), room));
+		all.gap();
+	}
+	if let Some(code) = within
+		&& let Some(place) = place(finding)
+	{
+		all.presses.push((all.lines.len(), Press::Open));
+		all.add([place_line(&place, room)]);
+		if let Some(code) = code {
+			all.gap();
+			all.add(code_lines(code, CODE_WITHIN, None, room));
+		}
+		all.gap();
+	}
+	let words = plain(finding.resolution.trim());
+	if let Some(verdict) = verdict {
+		let (name, tag) = match verdict {
+			Verdict::Fixed => ("Fixed", Tag::Answered),
+			Verdict::Invalid => ("Not a defect", Tag::Heading),
+			Verdict::Later => ("Later", Tag::Heading),
+		};
+		all.add(lines_of(name, Some(tag), room));
+		if !words.is_empty() {
+			all.add(lines_of(&words, None, room));
+		}
+		all.gap();
+	}
+	all.add(lines_of(&plain(&finding.failure_scenario), None, room));
+	all.gap();
+	if !finding.evidence.trim().is_empty() {
+		all.add(muted(if finding.verdict == "confirmed" {
+			"How that was confirmed"
+		} else {
+			"What speaks for it"
+		}));
+		all.add(lines_of(&plain(finding.evidence.trim()), None, room));
+		all.gap();
+	}
+	if !finding.also_at.is_empty() {
+		all.add(muted("The same at"));
+		for other in &finding.also_at {
+			all.add(lines_of(&plain_line(other), None, room));
+		}
+		all.gap();
+	}
+	if verdict.is_none() && !words.is_empty() {
+		all.add(muted("Said of it before it was opened again"));
+		all.add(lines_of(&words, None, room));
+		all.gap();
+	}
+	for number in state.numbers() {
+		let (name, hint) = Verdict::ALL
+			.get(number - 1)
+			.map_or(("Open it again", ""), |one| (one.name(), one.hint()));
+		let mut line = vec![
+			piece(format!("{number}"), Some(Tag::Heading)),
+			piece(format!("  {name:<14}"), None),
+		];
+		if pieces_width(&line) + width(hint) <= room {
+			line.push(piece(hint, Some(Tag::Muted)));
+		}
+		all.presses.push((all.lines.len(), Press::Number(*number)));
+		all.lines.push(line);
+	}
+	all
+}
+
+/// Everything there is to a review.
+fn review_details(state: &State, review: &Review, room: usize) -> Details {
+	let mut all = Details::default();
+	let muted = |text: &str| lines_of(text, Some(Tag::Muted), room);
+	let (_, tag, word) = stands(state, review);
+	let mut head = vec![piece(word, Some(tag))];
+	let Written {
+		facts,
+		findings,
+		checks,
+	} = match &review.written {
+		Ok(written) => written,
+		Err(why) => {
+			all.lines.push(head);
+			all.gap();
+			all.add(lines_of(&plain_line(why), None, room));
+			return all;
+		}
+	};
+	let is_running = review.standing() == Standing::Running;
+	let stopped = review.stopped_for(state.now);
+	let since = review.began.filter(|_| is_running && stopped.is_none());
+	if let Some(since) = since.and_then(|at| state.now.duration_since(at).ok())
+	{
+		let since = format!("  for {}", lasting(since));
+		head.push(piece(since, Some(Tag::Muted)));
+	}
+	let kind = if facts.mode == "deep" {
+		format!("deep, {}", facts.review)
+	} else {
+		facts.review.clone()
+	};
+	let kind = piece(plain_line(&kind), Some(Tag::Muted));
+	all.add(with_note(head, vec![kind], room + 1));
+	all.gap();
+	all.add(lines_of(&plain(review.asked()), Some(Tag::Heading), room));
+	if !facts.goal.trim().is_empty() {
+		all.add(muted(&plain_line(&facts.scope)));
+	}
+	all.add(muted(&when(state, review)));
+	all.gap();
+	if is_running {
+		let words = if stopped.is_some() {
+			"Its chat was most likely closed. x ends it; what was found stays."
+		} else {
+			"This fills in by itself. Nothing can be decided until the \
+			 review is over."
+		};
+		all.add(muted(words));
+		all.gap();
+	}
+	let so_far = if is_running { " so far" } else { "" };
+	let heading = |words: &str| {
+		vec![piece(format!("{words}{so_far}"), Some(Tag::Heading))]
+	};
+	if !findings.is_empty() {
+		all.lines.push(heading("Found"));
+		for row in in_order(findings) {
+			let (sign, tag) = finding_mark(row);
+			let name = format!("{sign} {}  ", plain_line(&row.id));
+			let indent = width(&name);
+			let mark = (row.status != "open").then_some(Tag::Done);
+			let mut lead = piece(name, Some(tag));
+			let summary = plain_line(&row.summary);
+			for text in few(&summary, room.saturating_sub(indent), LINES_MOST) {
+				all.lines.push(vec![lead, piece(text, mark)]);
+				lead = piece(" ".repeat(indent), None);
+			}
+		}
+		all.gap();
+	}
+	match checks {
+		Ok(checks) if !checks.is_empty() => {
+			all.lines.push(heading("Checked"));
+			for check in checks {
+				let mut lead = piece("✓ ", Some(Tag::Answered));
+				let room = room.saturating_sub(2);
+				for text in wrap(&plain_line(&check.name), room) {
+					all.lines.push(vec![lead, piece(text, None)]);
+					lead = piece("  ", None);
+				}
+				let covered = plain_line(&check.covered);
+				for text in wrap(&covered, room) {
+					let text = piece(text, Some(Tag::Muted));
+					all.lines.push(vec![piece("  ", None), text]);
+				}
+			}
+		}
+		Ok(_) if findings.is_empty() && !is_running => {
+			all.add(muted("Nobody left word of having looked at anything."));
+		}
+		Ok(_) => {}
+		Err(why) => {
+			let why = plain_line(why);
+			all.add(lines_of(&why, Some(Tag::Error), room));
+		}
+	}
+	all
+}
+
+/// The findings that are open, the worst first, and then the others.
+fn in_order(findings: &[Finding]) -> Vec<&Finding> {
+	let mut all: Vec<&Finding> = findings.iter().collect();
+	all.sort_by_key(|one| {
+		let rank = match severity(one) {
+			Tag::High => 0,
+			Tag::Medium => 1,
+			_ => 2,
+		};
+		(one.status != "open", rank)
+	});
+	all
+}
+
+/// The name of the project, and that of the review the person is in.
+fn trail(state: &State) -> Vec<String> {
+	let mut trail = vec![plain_line(&state.project)];
+	if let Place::Findings(_) = state.place {
+		let name = state.review().map(|review| when(state, review));
+		trail.extend(name);
+	}
+	trail
+}
+
+/// What waits in the project, or in the review the person is in: in words, or
+/// in letters where those have no room.
+fn tally(state: &State, is_short: bool) -> Pieces {
+	let mut counts = Vec::new();
+	if let (Place::Findings(_), Some(review)) = (&state.place, state.review()) {
+		let open = || review.findings().iter().filter(|it| it.status == "open");
+		for (tag, name, letter) in [
+			(Tag::High, "high", "H"),
+			(Tag::Medium, "medium", "M"),
+			(Tag::Low, "low", "L"),
+		] {
+			let count = open().filter(|one| severity(one) == tag).count();
+			counts.push((count, tag, name, letter));
+		}
+	} else {
+		let open = state.reviews.iter();
+		let open = open.filter(|one| one.standing() != Standing::Running);
+		let open = open.map(|one| one.open()).sum();
+		let running = state.reviews.iter().filter(|one| {
+			one.standing() == Standing::Running
+				&& one.stopped_for(state.now).is_none()
+		});
+		counts.push((open, Tag::Medium, "open", " open"));
+		counts.push((running.count(), Tag::Running, "running", " running"));
+	}
+	let mut all = Vec::new();
+	for (count, tag, name, letter) in counts {
+		if count == 0 {
+			continue;
+		}
+		if !all.is_empty() {
+			all.push(piece(if is_short { " " } else { "  " }, None));
+		}
+		let words = if is_short {
+			format!("{count}{letter}")
+		} else {
+			format!("{count} {name}")
+		};
+		all.push(piece(words, Some(tag)));
+	}
+	if all.is_empty() && !state.reviews.is_empty() {
+		all.push(piece("nothing open", Some(Tag::Answered)));
+	}
+	all
+}
+
+/// Draws the line at the top: where the person is, and what waits there. Notes
+/// in `places` where each tier is named.
+fn draw_top(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
+	part.clear();
+	let room = usize::from(part.at.width);
+	let (lead, between) = (" Reviews  ", " › ");
+	let trail = trail(state);
+	let whole = format!("{lead}{}", trail.join(between));
+	let mut count = tally(state, false);
+	if width(&whole) + pieces_width(&count) + 4 > room {
+		count = tally(state, true);
+	}
+	let left = room.saturating_sub(pieces_width(&count) + 3);
+	let path = cut(&whole, left);
+	let mut from = width(lead);
+	for name in &trail {
+		// What was cut off has no width, but its place among them.
+		let to = (from + width(name)).min(width(&path));
+		if let (Ok(x), Ok(wide)) =
+			(u16::try_from(from), u16::try_from(to.saturating_sub(from)))
+		{
+			places.trail.push(Rect {
+				x: part.at.x + x,
+				width: wide,
+				..part.at
+			});
+		}
+		from += width(name) + width(between);
+	}
+	let gap = " ".repeat((left + 1).saturating_sub(width(&path)));
+	let mut line = vec![piece(path, None), piece(gap, None)];
+	line.extend(count);
+	part.line(0, &line, &[]);
+}
+
+/// The keys to be named for what has the keyboard, the most useful first.
+fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
+	match &state.mode {
+		Mode::Writing(..) => {
+			vec!["enter save", "alt-enter new line", "esc put aside"]
+		}
+		Mode::Asking(Question::Delete, _) => {
+			vec!["y delete it", "any other key not"]
+		}
+		Mode::Asking(Question::End, _) => vec!["y end it", "any other key not"],
+		Mode::Help => vec!["any key back"],
+		Mode::List => {
+			let mut keys = Vec::new();
+			match (state.numbers(), state.finding()) {
+				([4], _) => keys.push("4 open again"),
+				([_, ..], _) => keys.push("1-3 decide"),
+				([], _) => {}
+			}
+			if state.finding().is_some_and(|one| !one.file.is_empty()) {
+				keys.push("o open in editor");
+			}
+			let is_within = matches!(state.place, Place::Findings(_));
+			if !is_within && !state.rows.is_empty() {
+				keys.push("enter open");
+			}
+			if let Some(review) = state.review() {
+				match review.standing() {
+					Standing::Settled => keys.push("c close the review"),
+					Standing::Failed if review.open() == 0 => {
+						keys.push("c close the review");
+					}
+					Standing::Closed => {
+						keys.extend(["c open the review again", "x delete it"]);
+					}
+					_ if review.stopped_for(state.now).is_some() => {
+						keys.push("x end it");
+					}
+					_ => {}
+				}
+			}
+			if is_within {
+				keys.push("u all reviews");
+			}
+			keys.push(
+				match (is_within, state.shows_done, state.shows_closed) {
+					(true, false, _) => "s show done",
+					(true, true, _) => "s hide done",
+					(false, _, false) => "s show closed",
+					(false, _, true) => "s hide closed",
+				},
+			);
+			keys.push(if is_side { "v stacked" } else { "v split" });
+			keys.extend(["? help", "q quit"]);
+			keys
+		}
+	}
+}
+
+/// Draws the line of keys, as many as there is room for, and notes in `places`
+/// where each is.
+fn draw_keys(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
+	part.clear();
+	let room = usize::from(part.at.width);
+	if state.is_refused {
+		// Said here, and not above, since that would move the options again.
+		let words = cut("Options just moved. Click again.", room - 1);
+		let line = vec![piece(" ", None), piece(words, Some(Tag::Error))];
+		part.line(0, &line, &[]);
+		return;
+	}
+	let mut line = String::new();
+	let keys = keys(state, places.seen.is_side);
+	// The key that lists the others is there whatever is left out for it.
+	let help = "   ? help";
+	for key in &keys {
+		let gap = if line.is_empty() { " " } else { "   " };
+		let kept = match *key {
+			"q quit" | "? help" => 0,
+			_ if keys.contains(&"? help") => width(help),
+			_ => 0,
+		};
+		let from = width(&line) + width(gap);
+		if from + width(key) + kept < room {
+			line.push_str(gap);
+			line.push_str(key);
+			let indent = u16::try_from(from).unwrap_or(u16::MAX);
+			let at = part.text_at(0, indent, &vec![piece(*key, None)]);
+			// As this drawing has it, which is what the key will go by.
+			let shows_options = places.seen.is_side || state.is_open;
+			let pressed = key_of(key, shows_options);
+			let named = at.zip(pressed).map(|(at, one)| (at, *key, one));
+			places.keys.extend(named);
+		}
+	}
+	part.line(0, &vec![piece(line, None)], &[]);
+}
+
+/// The key that is named by these words of the line of keys, for a click on
+/// them; `None` where they name none by itself.
+fn key_of(words: &str, shows_options: bool) -> Option<KeyEvent> {
+	let (name, _) = words.split_once(' ')?;
+	let code = match name {
+		// Which of them is not said, but one not on the screen is shown.
+		"1-3" if shows_options => return None,
+		"1-3" => KeyCode::Char('1'),
+		"enter" => KeyCode::Enter,
+		"alt-enter" => {
+			return Some(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
+		}
+		// Any key does, or any but the one named before.
+		"esc" | "any" => KeyCode::Esc,
+		_ => KeyCode::Char(name.chars().next()?),
+	};
+	Some(KeyEvent::from(code))
+}
+
+/// Every key, for the person who asks.
+const HELP: [(&str, &str); 16] = [
+	("↑ ↓  k j", "move"),
+	("page up, page down, home, end", "move further"),
+	("enter", "open a review, or go into a finding's details"),
+	("u, backspace", "go up to all reviews"),
+	(
+		"1  2  3",
+		"the finding is fixed, is no defect, or is for later",
+	),
+	("4", "open a finding again"),
+	("o", "open the finding's place in your editor"),
+	("c", "close a review with nothing open, or open it again"),
+	("x", "delete a closed review, or end one that stopped"),
+	("s", "show or hide what is done"),
+	("v", "put the details beside the list, or beneath the row"),
+	(
+		"esc",
+		"leave the details, or a field: what is typed is kept",
+	),
+	("alt-enter, ctrl-j", "in a field, a new line"),
+	(
+		"mouse",
+		"click to select, open, decide or go up; the wheel scrolls",
+	),
+	("?", "this list"),
+	("q, ctrl-c", "quit"),
+];
+
+/// Draws the list of keys in place of everything else.
+fn draw_help(part: &mut Part<'_, '_>) {
+	part.clear();
+	let room = usize::from(part.at.width);
+	let beside = room >= 80;
+	let mut y = 1;
+	for (key, does) in HELP {
+		let lead = if beside {
+			format!(" {key:<31}")
+		} else {
+			format!(" {key}  ")
+		};
+		let indent = width(&lead);
+		let mut lead = piece(lead, Some(Tag::Heading));
+		for text in wrap(does, room.saturating_sub(indent + 1)) {
+			part.line(y, &vec![lead, piece(text, None)], &[]);
+			lead = piece(" ".repeat(indent), None);
+			y += 1;
+		}
+	}
+}
+
+/// A line of the list: what is on it, the row it is of, and whether it is one
+/// of the row's details, which are drawn otherwise.
+type Listed = (Pieces, Option<usize>, bool);
+
+/// What stands above a review's findings: what was asked, and how.
+fn asked_lines(state: &State, review: &Review, room: usize) -> Vec<Listed> {
+	let asked = plain_line(review.asked());
+	let texts = few(&asked, room.saturating_sub(3), LINES_MOST);
+	let mut lines: Vec<Listed> = texts
+		.into_iter()
+		.map(|text| {
+			let line = vec![piece("  ", None), piece(text, Some(Tag::Heading))];
+			(line, None, false)
+		})
+		.collect();
+	let (_, tag, word) = stands(state, review);
+	let standing = vec![piece("  ", None), piece(word, Some(tag))];
+	lines.push((standing, None, false));
+	lines
+}
+
+/// What to say where the list has no rows.
+fn empty_words(state: &State) -> (String, Option<Tag>) {
+	match (&state.place, state.review()) {
+		(Place::Findings(_), Some(review)) => match &review.written {
+			Err(why) => (plain_line(why), Some(Tag::Error)),
+			Ok(_) if review.standing() == Standing::Running => {
+				("Nothing was found so far.".to_owned(), None)
+			}
+			Ok(_) => ("Nothing was found.".to_owned(), None),
+		},
+		_ if state.hidden > 0 => ("Every review is closed.".to_owned(), None),
+		_ => (
+			"No review was made in this project yet. In Claude Code, \
+			 /adversarial-review starts one."
+				.to_owned(),
+			None,
+		),
+	}
+}
+
+/// The lines of the list, those of the selected row, and what a click on some
+/// of them does.
+fn list_lines(
+	state: &State,
+	is_side: bool,
+	room: usize,
+) -> (Vec<Listed>, Range<usize>, Vec<(usize, Press)>) {
+	let mut lines: Vec<Listed> = Vec::new();
+	let (mut chosen, mut presses) = (0..0, Vec::new());
+	if let (Place::Findings(_), Some(review)) = (&state.place, state.review()) {
+		lines.extend(asked_lines(state, review, room));
+	}
+	let mut last = None;
+	for (at, row) in state.rows.iter().enumerate() {
+		if let Row::Finding(finding) = row {
+			let group_of = group(finding);
+			if last != Some(group_of) {
+				last = Some(group_of);
+				let is_in = |row: &&Row| matches!(row, Row::Finding(one) if group(one) == group_of);
+				let count = state.rows.iter().filter(is_in).count().to_string();
+				let (name, tag) = group_of;
+				let head = vec![piece(format!("  {name}"), Some(tag))];
+				let count = vec![piece(count, Some(Tag::Muted))];
+				lines.push((Vec::new(), None, false));
+				let head = with_note(head, count, room);
+				lines.extend(head.into_iter().map(|line| (line, None, false)));
+			}
+		} else if at > 0 {
+			lines.push((Vec::new(), None, false));
+		}
+		let start = lines.len();
+		let own = match row {
+			Row::Review(review) => review_lines(state, review, room),
+			Row::Finding(finding) => finding_lines(finding, room),
+		};
+		lines.extend(own.into_iter().map(|line| (line, Some(at), false)));
+		if at == state.selected {
+			if state.is_open
+				&& !is_side
+				&& let Row::Finding(finding) = row
+			{
+				let summary = plain_line(&finding.summary);
+				let name = width(&plain_line(&finding.id)) + 7;
+				let beside = room.saturating_sub(name + 1);
+				let is_cut = wrap(&summary, beside).len() > LINES_MOST;
+				let room = room.saturating_sub(7);
+				let code = state.code_of(finding);
+				let mut details =
+					finding_details(state, finding, Some(code), is_cut, room);
+				let first = lines.len();
+				let found = details.presses.drain(..);
+				presses.extend(found.map(|(at, press)| (first + at, press)));
+				lines.extend(details.lines.into_iter().map(|mut line| {
+					line.insert(0, piece("   │  ", Some(Tag::Border)));
+					(line, Some(at), true)
+				}));
+			}
+			chosen = start..lines.len();
+		}
+	}
+	if state.hidden > 0 {
+		let (count, words) = match state.place {
+			Place::Reviews => (state.hidden, "closed"),
+			Place::Findings(_) => (state.hidden, "dealt with"),
+		};
+		let more = vec![piece(format!("  {count} {words}"), Some(Tag::Muted))];
+		let hint = vec![piece("s shows them", Some(Tag::Muted))];
+		lines.push((Vec::new(), None, false));
+		let more = with_note(more, hint, room);
+		lines.extend(more.into_iter().map(|line| (line, None, false)));
+	}
+	(lines, chosen, presses)
+}
+
+/// Notes where something can be clicked.
+fn note_press(places: &mut Places, at: Option<Rect>, press: Press) {
+	let Some(at) = at else {
+		return;
+	};
+	match press {
+		Press::Number(number) => places.options.push((at, number)),
+		Press::Open => {
+			let key = KeyEvent::from(KeyCode::Char('o'));
+			places.keys.push((at, "o", key));
+		}
+	}
+}
+
+/// Draws the list, with the details of the open row beneath it when they have
+/// no place of their own, and notes in `places` what is where.
+fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
+	part.clear();
+	let (room, height) =
+		(usize::from(part.at.width), usize::from(part.at.height));
+	places.list = part.at;
+	places.rows = vec![None; height];
+	places.seen.page = height;
+	let is_side = places.seen.is_side;
+	let (mut lines, chosen, presses) = list_lines(state, is_side, room);
+	if state.rows.is_empty() {
+		let (words, mark) = empty_words(state);
+		let words = lines_of(&words, mark, room.saturating_sub(3));
+		let words = words.into_iter().map(|mut line| {
+			line.insert(0, piece("  ", None));
+			(line, None, false)
+		});
+		let at = lines.len() - if state.hidden > 0 { 2 } else { 0 };
+		let gap = (Vec::new(), None, false);
+		lines.splice(at..at, [gap].into_iter().chain(words));
+	}
+	// A line of air at the top, as beside it.
+	let room_for = height.saturating_sub(1);
+	let mut top = state.top().min(lines.len().saturating_sub(room_for));
+	if chosen.len() > room_for {
+		places.seen.further = chosen.len() - room_for;
+		top = chosen.start + state.scroll.min(places.seen.further);
+	} else {
+		top = top
+			.min(chosen.start)
+			.max(chosen.end.saturating_sub(room_for));
+		// What stands above the first rows is shown with them.
+		if chosen.end <= room_for {
+			top = 0;
+		}
+	}
+	places.seen.top = top;
+	let shown = lines.iter().enumerate().skip(top).take(room_for);
+	for (at, (line, row, is_detail)) in shown {
+		let y = at - top + 1;
+		let is_selected = *row == Some(state.selected) && !is_detail;
+		let marks: &[Tag] = if is_selected { &[Tag::Selected] } else { &[] };
+		if *is_detail {
+			part.area = Tag::Detail;
+		}
+		part.line(y, line, marks);
+		part.area = Tag::List;
+		if let Some((_, press)) = presses.iter().find(|(line, _)| *line == at) {
+			let text = line[1..].to_vec();
+			note_press(places, part.text_at(y, 6, &text), *press);
+		}
+		// A click on the details is not one on their row, which closes them.
+		places.rows[y] = row.filter(|_| !is_detail);
+	}
+	if !places.options.is_empty() {
+		places.asked = state.finding().cloned().map(Box::new);
+	}
+}
+
+/// Draws the details beside the list.
+fn draw_detail(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
+	part.clear();
+	places.detail = Some(part.at);
+	let room = usize::from(part.at.width).saturating_sub(3);
+	let height = usize::from(part.at.height).saturating_sub(1);
+	let details = match state.rows.get(state.selected) {
+		Some(Row::Review(review)) => review_details(state, review, room),
+		Some(Row::Finding(finding)) => {
+			let code = state.code_of(finding);
+			let within = places.code.is_none().then_some(code);
+			finding_details(state, finding, within, true, room)
+		}
+		None => match state.review() {
+			Some(review) => review_details(state, review, room),
+			None => return,
+		},
+	};
+	places.seen.further = details.lines.len().saturating_sub(height);
+	let scroll = state.scroll.min(places.seen.further);
+	let shown = details.lines.iter().enumerate().skip(scroll).take(height);
+	for (at, line) in shown {
+		let y = at - scroll + 1;
+		if let Some(press) = details.press_at(at) {
+			note_press(places, part.text_at(y, 2, line), press);
+		}
+		let mut line = line.clone();
+		line.insert(0, piece("  ", None));
+		part.line(y, &line, &[]);
+	}
+	if !places.options.is_empty() {
+		places.asked = state.finding().cloned().map(Box::new);
+	}
+}
+
+/// Draws the code of the selected finding across the bottom, beneath a line
+/// that meets the one between the parts above at `joint`.
+fn draw_code(
+	part: &mut Part<'_, '_>,
+	state: &State,
+	joint: u16,
+	places: &mut Places,
+) {
+	part.clear();
+	let wide = usize::from(part.at.width);
+	let line: String = (0..part.at.width)
+		.map(|x| if x == joint { '┴' } else { '─' })
+		.collect();
+	part.line(0, &vec![piece(line, Some(Tag::Border))], &[]);
+	places.code = Some(part.at);
+	let room = wide.saturating_sub(3);
+	let Some(finding) = state.finding() else {
+		return;
+	};
+	let set_in = |mut line: Pieces, by: &str| {
+		line.insert(0, piece(by, None));
+		line
+	};
+	let Some(place) = place(finding) else {
+		let words = "This finding is in no one place.";
+		let line = vec![piece(words, Some(Tag::Muted))];
+		part.line(1, &set_in(line, "  "), &[]);
+		return;
+	};
+	let head = place_line(&place, room);
+	let at = part.text_at(1, 2, &head[..1].to_vec());
+	note_press(places, at, Press::Open);
+	part.line(1, &set_in(head, "  "), &[]);
+	let Some(code) = state.code_of(finding) else {
+		return;
+	};
+	let rows = usize::from(part.at.height).saturating_sub(2);
+	places.seen.code = code.from(rows, state.code_from);
+	let lines = code_lines(code, rows, state.code_from, room);
+	for (y, line) in lines.into_iter().take(rows).enumerate() {
+		// The mark stands out to the left of the numbers.
+		part.line(y + 2, &set_in(line, " "), &[]);
+	}
+}
+
+/// What a field shows: what it is for, its lines, and where in
+/// them the next character goes, as line and column.
+struct Typed {
+	/// What it is for.
+	head: String,
+	/// What is typed.
+	lines: Vec<String>,
+	/// Where the place is; `None` for a question, which is not typed in.
+	at: Option<(usize, usize)>,
+}
+
+/// What to show of the field or the question that has the keyboard.
+fn field_box(mode: &Mode, room: usize) -> Option<Typed> {
+	let asked = |words: String| Typed {
+		head: String::new(),
+		lines: wrap(&words, room),
+		at: None,
+	};
+	match mode {
+		Mode::List | Mode::Help => None,
+		Mode::Asking(question, review) => {
+			let name = cut(&plain_line(review.asked()), 80);
+			Some(asked(match question {
+				Question::Delete => format!(
+					"Delete the review \"{name}\", with its findings and its \
+					 report? This cannot be undone."
+				),
+				Question::End => format!(
+					"End the review \"{name}\" as failed? What was found \
+					 stays."
+				),
+			}))
+		}
+		Mode::Writing(about, verdict, field) => {
+			let id = plain_line(&about.finding.id);
+			let head =
+				format!("{id}: {}. {}", verdict.name(), verdict.question());
+			let (before, after) = field.parts();
+			// The lines are those of the whole text, so that they do not move
+			// with the place, which is found by counting through them.
+			let mut lines = Vec::new();
+			let (mut at, mut left) = ((0, 0), Some(before.len()));
+			for given in format!("{before}{after}").split('\n') {
+				let shown = flow(given, room);
+				let last = shown.len() - 1;
+				for (n, line) in shown.into_iter().enumerate() {
+					// At the end of a broken line the place is on the next.
+					let is_here = |left| left < line.len() || n == last;
+					if let Some(past) = left.filter(|left| *left <= line.len())
+						&& is_here(past)
+					{
+						at = (lines.len(), width(&line[..past]).min(room));
+						left = None;
+					}
+					left = left.map(|left| left - line.len());
+					lines.push(line);
+				}
+				// The break itself is a character too.
+				left = left.map(|left| left - 1);
+			}
+			Some(Typed {
+				head,
+				lines,
+				at: Some(at),
+			})
+		}
+	}
+}
+
+/// Draws the field or question at the bottom of `at`, and returns what is left
+/// of it above.
+fn draw_field(
+	frame: &mut Frame<'_>,
+	looks: &Looks,
+	state: &State,
+	at: Rect,
+) -> Rect {
+	let room = usize::from(at.width).saturating_sub(2).max(1);
+	let Some(shown) = field_box(&state.mode, room) else {
+		return at;
+	};
+	let is_typed = shown.at.is_some();
+	let last = shown.at.map_or(0, |(line, _)| line + 1);
+	let lines = shown.lines.len().max(last);
+	let head = usize::from(is_typed);
+	let most = (usize::from(at.height) * 2 / 3).max(head + 1);
+	let height = (lines + head).min(most);
+	let height = u16::try_from(height).unwrap_or(at.height).min(at.height);
+	let (above, below) = (
+		Rect {
+			height: at.height - height,
+			..at
+		},
+		Rect {
+			y: at.y + at.height - height,
+			height,
+			..at
+		},
+	);
+	let mut part = Part {
+		frame,
+		looks,
+		area: Tag::Field,
+		at: below,
+	};
+	part.clear();
+	if is_typed {
+		let head = cut(&format!(" {}", shown.head), room + 1);
+		part.line(0, &vec![piece(head, Some(Tag::Heading))], &[]);
+	}
+	let fits = usize::from(height).saturating_sub(head);
+	let line = shown.at.map_or(0, |(line, _)| line);
+	let top = (line + 1).saturating_sub(fits);
+	for (y, text) in shown.lines.iter().skip(top).take(fits).enumerate() {
+		let line = vec![piece(" ", None), piece(text.as_str(), None)];
+		part.line(y + head, &line, &[]);
+	}
+	if let Some((line, column)) = shown.at
+		&& let Some(row) = part.row((line + head).saturating_sub(top))
+	{
+		let x = u16::try_from(column + 1).unwrap_or(0).min(row.width - 1);
+		frame.set_cursor_position(Position::new(row.x + x, row.y));
+	}
+	above
+}
+
+/// What there is to tell the person: what their last key came to, or else what
+/// is wrong with their settings.
+fn notices(
+	state: &State,
+	mistakes: &[Mistake],
+	room: usize,
+) -> Vec<(String, Option<Tag>)> {
+	if let Some((words, is_error)) = &state.notice {
+		let mark = is_error.then_some(Tag::Error);
+		let lines = wrap(&plain(words), room);
+		return lines.into_iter().take(3).map(|line| (line, mark)).collect();
+	}
+	let Some(first) = mistakes.first() else {
+		return Vec::new();
+	};
+	let more = match mistakes.len() - 1 {
+		0 => String::new(),
+		more => format!(" (and {more} more)"),
+	};
+	let lines = wrap(&format!("{first}{more}"), room);
+	let marked = |line| (line, Some(Tag::Error));
+	lines.into_iter().take(3).map(marked).collect()
+}
+
+/// Draws the whole view, and says what is where.
+pub(crate) fn draw(
+	frame: &mut Frame<'_>,
+	state: &State,
+	looks: &Looks,
+	mistakes: &[Mistake],
+) -> Places {
+	let all = frame.area();
+	let mut places = Places::default();
+	if all.width < SMALLEST.0 || all.height < SMALLEST.1 {
+		let words = "Too small to show the reviews";
+		frame.render_widget(Line::raw(words), all);
+		return places;
+	}
+	let row = |y: u16, height: u16| Rect { y, height, ..all };
+	let mut part =
+		|area: Tag, at: Rect, draw: &mut dyn FnMut(&mut Part<'_, '_>)| {
+			draw(&mut Part {
+				frame,
+				looks,
+				area,
+				at,
+			});
+		};
+	places.seen.is_side = state.is_side.unwrap_or(match looks.layout {
+		Layout::Auto => all.width >= SIDE_FROM,
+		Layout::Side => true,
+		Layout::Stacked => false,
+	});
+	part(Tag::Top, row(all.y, 1), &mut |part| {
+		draw_top(part, state, &mut places)
+	});
+	let bottom = all.y + all.height - 1;
+	part(Tag::Keys, row(bottom, 1), &mut |part| {
+		draw_keys(part, state, &mut places);
+	});
+	let room = usize::from(all.width) - 2;
+	let told = notices(state, mistakes, room);
+	let told_height = u16::try_from(told.len()).unwrap_or(0);
+	let body = row(all.y + 1, all.height - 2 - told_height);
+	let told_at = row(body.y + body.height, told_height);
+	part(Tag::List, told_at, &mut |part| {
+		part.clear();
+		for (y, (text, mark)) in told.iter().enumerate() {
+			let line = vec![piece(" ", None), piece(text.as_str(), *mark)];
+			part.line(y, &line, &[]);
+		}
+	});
+	if state.mode == Mode::Help {
+		part(Tag::List, body, &mut draw_help);
+		return places;
+	}
+	if !places.seen.is_side {
+		let body = draw_field(frame, looks, state, body);
+		let mut part = Part {
+			frame,
+			looks,
+			area: Tag::List,
+			at: body,
+		};
+		draw_list(&mut part, state, &mut places);
+		return places;
+	}
+	let list_wide = all.width * 9 / 20;
+	let mut body = body;
+	if all.height >= CODE_FROM && state.finding().is_some() {
+		let height = (all.height / 3).max(CODE_LEAST);
+		body.height -= height;
+		let at = row(body.y + body.height, height);
+		part(Tag::Detail, at, &mut |part| {
+			draw_code(part, state, list_wide, &mut places);
+		});
+	}
+	let list = Rect {
+		width: list_wide,
+		..body
+	};
+	let line = Rect {
+		x: list.x + list.width,
+		width: 1,
+		..body
+	};
+	let beside = Rect {
+		x: line.x + 1,
+		width: all.width - list.width - 1,
+		..body
+	};
+	part(Tag::List, list, &mut |part| {
+		draw_list(part, state, &mut places)
+	});
+	part(Tag::List, line, &mut |part| {
+		part.clear();
+		for y in 0..usize::from(part.at.height) {
+			part.line(y, &vec![piece("│", Some(Tag::Border))], &[]);
+		}
+	});
+	let beside = draw_field(frame, looks, state, beside);
+	let mut part = Part {
+		frame,
+		looks,
+		area: Tag::Detail,
+		at: beside,
+	};
+	draw_detail(&mut part, state, &mut places);
+	places
+}
+
+#[cfg(test)]
+mod tests {
+	use std::rc::Rc;
+
+	use jiff::tz::TimeZone;
+	use ratatui::{
+		Terminal, backend::TestBackend, buffer::Buffer, style::Color,
+	};
+
+	use super::{
+		super::reviews::made::{dealt, finding, review, with},
+		*,
+	};
+
+	/// The newest review of the tests, which runs.
+	const RUNNING: &str = "20261224T091200Z-aaa";
+	/// One with findings.
+	const OPEN: &str = "20261223T224800Z-bbb";
+
+	/// The file of the tests' findings.
+	const PLACE: &str = "src/checkout/charge.ts";
+
+	/// What is in it.
+	const CHARGE: &str = "\
+export async function charge(card: Card, order: Order) {
+  // Banks time out now and then, so this tries again.
+  if (order.total === 0) return refund(order)
+  const id = newKey()
+  for (let n = 0; n < TRIES; n++) {
+\tconst paid = await bank.charge(card, newKey())
+    if (paid.ok) return paid
+    await pause(n)
+  }
+  throw new Error('no answer')
+}
+";
+
+	/// The findings of the mockups.
+	fn findings() -> Vec<Finding> {
+		let lost = "The bank takes the charge, but its answer is lost on the \
+		            way. The loop tries again with a new key, so the bank sees \
+		            a new charge and takes the money twice.";
+		let first = Finding {
+			line: 6,
+			failure_scenario: lost.to_owned(),
+			also_at: vec!["src/checkout/refund.ts:18 - the same loop".into()],
+			..finding("F1", "high", "A retry charges the card a second time")
+		};
+		vec![
+			first,
+			finding("F4", "high", "A refund of 0 is sent to the bank"),
+			finding(
+				"F2",
+				"medium",
+				"A lost reply leaves the order unpaid, and nothing tells the \
+				 person who paid that it will be looked at by hand tomorrow",
+			),
+			finding("F3", "low", "The amount is logged in cents as dollars"),
+			dealt(
+				finding("F5", "low", "A closed cart can still be paid"),
+				"fixed",
+				"The cart is locked first.",
+			),
+			dealt(
+				finding("F6", "medium", "No test covers a declined card"),
+				"deferred",
+				"Issue #218",
+			),
+		]
+	}
+
+	/// The reviews of the mockups.
+	fn reviews() -> Vec<Rc<Review>> {
+		let twice = finding("D1-F1", "high", "A refund runs twice");
+		let running = with(review(RUNNING, vec![twice]), |facts| {
+			facts.state = "running".to_owned();
+			facts.goal = "Refunds never exceed what was paid".to_owned();
+		});
+		let settled = vec![dealt(finding("F1", "low", "x"), "fixed", "")];
+		let settled = with(review("20261223T162000Z-ccc", settled), |facts| {
+			facts.goal = String::new();
+		});
+		let failed = with(review("20261222T110500Z-ddd", vec![]), |facts| {
+			facts.state = "failed".to_owned();
+			facts.goal = "src/billing as it stands".to_owned();
+		});
+		let closed = with(review("20261221T143100Z-eee", vec![]), |facts| {
+			facts.is_closed = true;
+			facts.goal = "A guest can pay without an account".to_owned();
+		});
+		let mut broken = review("20261220T143100Z-fff", vec![]);
+		broken.written = Err("findings.jsonl line 1: bad".to_owned());
+		let open = review(OPEN, findings());
+		[running, open, settled, failed, closed, broken]
+			.map(Rc::new)
+			.to_vec()
+	}
+
+	/// A view of them, some minutes after the newest began.
+	fn state() -> State {
+		let now = time::began("20261224T091600Z-x").expect("it is a time");
+		let mut state = State::new("harbor-app".into(), now, TimeZone::UTC);
+		state.take(reviews());
+		state
+	}
+
+	/// The view at the findings of the review that has some.
+	fn at_findings() -> State {
+		let mut state = state();
+		state.go_to(OPEN.to_owned());
+		let code = Code::made(PLACE, 6, CHARGE);
+		state.show_code(Some(Rc::new(code)));
+		state
+	}
+
+	/// Presses keys, each after a drawing, as a person would.
+	fn press(state: &mut State, wide: u16, high: u16, keys: &str) {
+		for key in keys.chars() {
+			let (_, places) = drawn(state, wide, high);
+			state.saw(places.seen);
+			let code = match key {
+				'\n' => KeyCode::Enter,
+				key => KeyCode::Char(key),
+			};
+			let _ = state.key(KeyEvent::from(code));
+		}
+	}
+
+	/// The screen as drawn, and where things are on it.
+	fn drawn(state: &State, wide: u16, high: u16) -> (Buffer, Places) {
+		drawn_in(state, &Looks::default(), wide, high)
+	}
+
+	/// The same in some looks.
+	fn drawn_in(
+		state: &State,
+		looks: &Looks,
+		wide: u16,
+		high: u16,
+	) -> (Buffer, Places) {
+		let mut terminal =
+			Terminal::new(TestBackend::new(wide, high)).expect("it is made");
+		let mut places = Places::default();
+		terminal
+			.draw(|frame| places = draw(frame, state, looks, &[]))
+			.expect("it is drawn");
+		(terminal.backend().buffer().clone(), places)
+	}
+
+	/// The text of a screen, without the spaces at the ends of its lines.
+	fn text(buffer: &Buffer) -> String {
+		let area = buffer.area;
+		let line = |y| {
+			let line: String =
+				(0..area.width).map(|x| buffer[(x, y)].symbol()).collect();
+			line.trim_end().to_owned()
+		};
+		let lines: Vec<String> = (0..area.height).map(line).collect();
+		lines.join("\n")
+	}
+
+	/// What a screen shows.
+	fn shown(state: &State, wide: u16, high: u16) -> String {
+		text(&drawn(state, wide, high).0)
+	}
+
+	/// Whether a screen has these lines, one beneath the other, in this order.
+	#[track_caller]
+	fn assert_lines(screen: &str, lines: &[&str]) {
+		let mut rest = screen.lines();
+		for line in lines {
+			assert!(
+				rest.any(|one| one.contains(line)),
+				"no {line:?} there:\n{screen}"
+			);
+		}
+	}
+
+	/// Where the work stands is seen without opening anything.
+	#[test]
+	fn the_reviews_say_where_each_one_stands() {
+		let screen = shown(&state(), 112, 30);
+		assert_lines(
+			&screen,
+			&[
+				"4 open  1 running",
+				"◐ Refunds never exceed what was paid",
+				"Dec 24, 9:12 AM · running, 1 found",
+				"● An order is charged exactly once",
+				"Dec 23, 10:48 PM · 4 open, 2 done",
+				"✓ the branch checkout-retry against main",
+				"all dealt with, 1 done",
+				"✗ src/billing as it stands",
+				"· failed",
+				"■ A guest can pay without an account",
+				"· closed",
+				"! 20261220T143100Z-fff",
+				"· cannot be read",
+				"enter open   s hide closed",
+			],
+		);
+		assert_lines(
+			&screen,
+			&[
+				"running  for 4 minutes",
+				"Refunds never exceed what was paid",
+				"This fills in by itself.",
+				"Found so far",
+				"● D1-F1  A refund runs twice",
+				"Checked so far",
+				"✓ test gaps",
+			],
+		);
+	}
+
+	/// A review whose chat was closed would else seem to run for good.
+	#[test]
+	fn a_review_that_stopped_says_so() {
+		let mut state = state();
+		state.now += Duration::from_secs(20 * 60);
+		let screen = shown(&state, 112, 30);
+		assert_lines(
+			&screen,
+			&[
+				"4 open",
+				"nothing new for 24 minutes",
+				"x ends it",
+				"x end it",
+			],
+		);
+		assert!(!screen.contains("1 running"), "{screen}");
+		press(&mut state, 112, 30, "x");
+		let screen = shown(&state, 112, 30);
+		assert_lines(
+			&screen,
+			&[
+				"End the review \"Refunds never exceed what was paid\"",
+				"y end it",
+			],
+		);
+	}
+
+	/// All that is needed to decide is on one screen.
+	#[test]
+	fn a_finding_is_read_beside_the_list_with_its_code_beneath() {
+		let (buffer, places) = drawn(&at_findings(), 112, 30);
+		assert_lines(
+			&text(&buffer),
+			&[
+				" Reviews  harbor-app › Dec 23, 10:48 PM",
+				"An order is charged exactly once                │  F1  high",
+				"│  A retry charges the card a second time",
+				"● F1  A retry charges the card a second time   │  The bank",
+				"Medium                                        1 │",
+				"and nothing tells the person who paid t… │",
+				"2 dealt with                       s shows them │  1  Fixed",
+				"──┴──",
+				"  src/checkout/charge.ts:6   o opens it",
+				"  5   for (let n = 0; n < TRIES; n++) {",
+				" ▸6     const paid = await bank.charge(card, newKey())",
+				"1-3 decide   o open in editor   u all reviews   s show done",
+			],
+		);
+		assert_eq!(places.code, Some(Rect::new(0, 19, 112, 10)));
+		let numbers: Vec<usize> =
+			places.options.iter().map(|(_, number)| *number).collect();
+		assert_eq!(numbers, [1, 2, 3]);
+	}
+
+	/// Where there is little height, or no width, the code comes with the
+	/// rest.
+	#[test]
+	fn the_code_is_among_the_details_where_it_has_no_room_of_its_own() {
+		let (buffer, places) = drawn(&at_findings(), 112, 23);
+		assert_eq!(places.code, None);
+		let within = [
+			"src/checkout/charge.ts:6   o opens it",
+			" 5   for (let n",
+			"▸6     const paid",
+			"The bank takes",
+		];
+		assert_lines(&text(&buffer), &within);
+		let mut state = at_findings();
+		press(&mut state, 56, 38, "\n");
+		let (buffer, places) = drawn(&state, 56, 38);
+		assert_eq!(places.code, None);
+		let mut lines = vec!["● F1  A retry", "│  F1  high, confirmed"];
+		lines.extend(within);
+		lines.extend(["│  1  Fixed", "● F4  A refund"]);
+		assert_lines(&text(&buffer), &lines);
+		assert_eq!(places.options.len(), 3);
+	}
+
+	/// A long summary is cut in the list, and never lost.
+	#[test]
+	fn the_details_have_the_whole_summary() {
+		for (wide, keys) in [(112, "jj"), (56, "jj\n")] {
+			let mut state = at_findings();
+			press(&mut state, wide, 38, keys);
+			let screen = shown(&state, wide, 38);
+			assert_lines(&screen, &["tomorrow"]);
+		}
+	}
+
+	/// What became of a finding is said before what it was.
+	#[test]
+	fn what_is_dealt_with_says_how() {
+		let mut state = at_findings();
+		press(&mut state, 112, 30, "sjjjjj");
+		assert_lines(&shown(&state, 112, 30), &["s hide done"]);
+		assert_lines(
+			&shown(&state, 112, 30),
+			&[
+				"F6  medium",
+				"Later",
+				"Issue #218",
+				"The answer is lost",
+				"4  Open it again",
+			],
+		);
+	}
+
+	/// The words are typed where the person was reading.
+	#[test]
+	fn a_field_says_what_it_is_for() {
+		let mut state = at_findings();
+		press(&mut state, 112, 30, "2by design");
+		assert_lines(
+			&shown(&state, 112, 30),
+			&[
+				"F1: Not a defect. Why is it none?",
+				" by design",
+				"──┴──",
+				"enter save",
+			],
+		);
+	}
+
+	/// The file is as it is now, which may be any way.
+	#[test]
+	fn code_that_cannot_be_shown_says_why() {
+		let mut state = at_findings();
+		for (code, words) in [
+			(Code::none(PLACE, 6), "charge.ts is not there."),
+			(
+				Code::made(PLACE, 6, "x\ny"),
+				"The file has only 2 lines now.",
+			),
+			(Code::made(PLACE, 6, "x"), "The file has only 1 line now."),
+		] {
+			state.show_code(Some(Rc::new(code)));
+			assert_lines(&shown(&state, 112, 30), &[words]);
+		}
+		let nowhere = Finding {
+			file: String::new(),
+			..finding("F1", "high", "one")
+		};
+		state.take(vec![Rc::new(review(OPEN, vec![nowhere]))]);
+		state.show_code(None);
+		let screen = shown(&state, 112, 30);
+		assert_lines(&screen, &["This finding is in no one place."]);
+		assert!(!screen.contains("o open in editor"), "{screen}");
+	}
+
+	/// A click does what is under it, and what it opens is where it says.
+	#[test]
+	fn what_can_be_clicked_is_where_it_is_drawn() {
+		for (wide, keys) in [(112, ""), (56, "\n")] {
+			let mut state = at_findings();
+			press(&mut state, wide, 38, keys);
+			let (buffer, places) = drawn(&state, wide, 38);
+			let at = |rect: &Rect| -> String {
+				(rect.x..rect.right())
+					.map(|x| buffer[(x, rect.y)].symbol())
+					.collect()
+			};
+			assert!(at(&places.options[1].0).starts_with("2  Not a defect"));
+			let opens = places.keys.iter().find(|(_, words, _)| *words == "o");
+			let (rect, ..) = opens.expect("the place is there");
+			assert!(at(rect).starts_with("src/checkout/charge.ts:6"));
+			assert_eq!(at(&places.trail[0]), "harbor-app");
+			assert_eq!(at(&places.trail[1]), "Dec 23, 10:48 PM");
+			for (y, row) in places.rows.iter().enumerate() {
+				let Some(Row::Finding(one)) = row.map(|row| &state.rows[row])
+				else {
+					continue;
+				};
+				let y = places.list.y + u16::try_from(y).expect("it fits");
+				let is_first = at(&Rect::new(0, y, 9, 1)).contains(&one.id);
+				let is_next = at(&Rect::new(0, y, 9, 1)).trim().is_empty();
+				assert!(is_first || is_next, "{}", one.id);
+			}
+		}
+	}
+
+	/// Each tag that a person sets is seen somewhere.
+	#[test]
+	fn every_tag_colors_something() {
+		let names = [
+			"top", "list", "detail", "field", "keys", "border", "heading",
+			"muted", "code", "cited", "place", "high", "medium", "low",
+			"running", "done", "answered", "error", "selected",
+		];
+		for name in names {
+			let source = format!(
+				"[colors]\n{name} = {{ text = \"#010203\", \
+				 background = \"#040506\" }}"
+			);
+			let (looks, mistakes) = Looks::read(&source, true);
+			assert_eq!(mistakes, [], "{name}");
+			let mut writing = at_findings();
+			press(&mut writing, 112, 30, "s1");
+			let is_seen = |state: &State| {
+				let (buffer, _) = drawn_in(state, &looks, 112, 30);
+				let color = Color::Rgb(1, 2, 3);
+				buffer.content.iter().any(|cell| cell.fg == color)
+			};
+			assert!(is_seen(&state()) || is_seen(&writing), "{name}");
+		}
+	}
+
+	/// A pane is dragged through every size, and any text may come.
+	#[test]
+	fn no_size_and_no_text_breaks_it() {
+		let mut odd = finding("F\u{1b}[2J1", "high", "支払い\u{202e}\nx\u{7}");
+		odd.file = "a\u{1b}]0;x\u{7}.rs".to_owned();
+		odd.failure_scenario = "e\u{301}".repeat(300);
+		odd.also_at = vec![String::new()];
+		let mut states = vec![state(), at_findings(), at_findings(), state()];
+		press(&mut states[1], 112, 30, "1words");
+		states[2].take(vec![Rc::new(review(OPEN, vec![odd]))]);
+		press(&mut states[2], 56, 38, "\n");
+		press(&mut states[3], 112, 30, "jjjjx");
+		let mut empty = state();
+		empty.take(Vec::new());
+		let mut nothing = state();
+		nothing.go_to("20261222T110500Z-ddd".to_owned());
+		let mut help = state();
+		help.mode = Mode::Help;
+		states.extend([empty, nothing, help]);
+		for state in &states {
+			for wide in (1..130).step_by(7) {
+				for high in 1..45 {
+					let (buffer, _) = drawn(state, wide, high);
+					let screen = text(&buffer);
+					assert!(!screen.contains(['\u{1b}', '\u{202e}', '\u{7}']));
+				}
+			}
+		}
+	}
+
+	/// Prints the screens, to be looked at.
+	#[test]
+	#[ignore = "it only prints"]
+	fn print_the_screens() {
+		for (wide, high) in [(112, 30), (56, 38), (40, 20)] {
+			let mut states = vec![state(), at_findings(), at_findings()];
+			press(&mut states[1], wide, high, "\n");
+			let keys = if wide > 99 { "1so" } else { "\n1so" };
+			press(&mut states[2], wide, high, keys);
+			for state in &states {
+				println!("=== {wide}x{high}\n{}", shown(state, wide, high));
+			}
+		}
+		let mut state = at_findings();
+		press(&mut state, 112, 30, "sjjjj");
+		println!("{}", shown(&state, 112, 30));
+	}
+}

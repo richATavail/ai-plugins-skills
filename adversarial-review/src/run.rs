@@ -501,6 +501,14 @@ fn scope(folder: &Path, facts: &Facts) -> Result<Scope, String> {
 	})
 }
 
+/// Reads only what a run's reviewers checked.
+///
+/// # Errors
+/// As for [`Run::read`].
+pub(crate) fn checks(folder: &Path) -> Result<Vec<Check>, String> {
+	lines(&written(folder, "checks.jsonl")?, "checks.jsonl", check)
+}
+
 impl Run {
 	/// Reads a run from its folder.
 	///
@@ -517,8 +525,7 @@ impl Run {
 	pub(crate) fn with(folder: &Path, facts: Facts) -> Result<Self, String> {
 		let given = written(folder, "findings.jsonl")?;
 		let findings = lines(&given, "findings.jsonl", finding)?;
-		let given = written(folder, "checks.jsonl")?;
-		let checks = lines(&given, "checks.jsonl", check)?;
+		let checks = checks(folder)?;
 		let scope = facts.is_path.then(|| scope(folder, &facts)).transpose()?;
 		Ok(Self {
 			facts,

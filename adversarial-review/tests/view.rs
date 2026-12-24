@@ -1,0 +1,564 @@
+//! The built program's view, in a terminal of the test's own. The person's
+//! home folder is one of the test's too, so that no settings of theirs count.
+
+// Windows' own terminal has to be asked for in other ways, and is tried by
+// hand.
+#![cfg(unix)]
+
+use std::{
+	fs,
+	io::{Read, Write},
+	os::unix::fs::PermissionsExt,
+	path::{Path, PathBuf},
+	process::{Command, Stdio},
+	sync::mpsc::{Receiver, channel},
+	thread,
+	time::{Duration, Instant},
+};
+
+use adversarial_review::{
+	run::{Finding, Run},
+	runs::{self, FOLDER},
+};
+use portable_pty::{
+	Child, CommandBuilder, MasterPty, PtySize, native_pty_system,
+};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+/// The longest anything may take to show.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// The review of the tests.
+const RUN: &str = "20260104T120000Z-abc";
+
+/// The program showing the view, and the terminal it does so in.
+struct Shown {
+	/// The program.
+	child: Box<dyn Child + Send + Sync>,
+	/// What the person types goes in here.
+	keys: Box<dyn Write + Send>,
+	/// The terminal's own side, held for as long as the program runs.
+	master: Box<dyn MasterPty + Send>,
+	/// What the program writes, as it comes.
+	output: Receiver<Vec<u8>>,
+	/// The terminal as all of that has left it.
+	screen: vt100::Parser,
+	/// All of it, as written.
+	written: Vec<u8>,
+	/// The person's home folder.
+	home: TempDir,
+}
+
+impl Shown {
+	/// Starts the view in a folder.
+	fn new(folder: &Path) -> Self {
+		let home = TempDir::new().expect("a folder can be made");
+		let size = PtySize {
+			rows: 24,
+			cols: 112,
+			..PtySize::default()
+		};
+		let pair = native_pty_system().openpty(size).expect("a terminal");
+		let mut command =
+			CommandBuilder::new(env!("CARGO_BIN_EXE_adversarial-review"));
+		command.arg("view");
+		command.cwd(folder);
+		command.env("HOME", home.path());
+		command.env("TZ", "UTC");
+		// An editor of the test's own, and none of the computer's.
+		command.env("PATH", home.path().join("bin"));
+		command.env("TERM", "xterm-256color");
+		command.env_remove("NO_COLOR");
+		let child = pair.slave.spawn_command(command).expect("it starts");
+		drop(pair.slave);
+		let mut reader = pair.master.try_clone_reader().expect("it is read");
+		let (sender, output) = channel();
+		thread::spawn(move || {
+			let mut buffer = [0; 4096];
+			while let Ok(count @ 1..) = reader.read(&mut buffer) {
+				if sender.send(buffer[..count].to_vec()).is_err() {
+					break;
+				}
+			}
+		});
+		Self {
+			child,
+			keys: pair.master.take_writer().expect("it can be typed to"),
+			master: pair.master,
+			output,
+			screen: vt100::Parser::new(24, 112, 0),
+			written: Vec::new(),
+			home,
+		}
+	}
+
+	/// Takes in what the program has written by now, waiting a little for it.
+	fn take(&mut self) {
+		if let Ok(bytes) = self.output.recv_timeout(Duration::from_millis(50)) {
+			self.screen.process(&bytes);
+			self.written.extend(bytes);
+		}
+	}
+
+	/// Waits until the screen is as `is_so` says.
+	fn until(&mut self, what: &str, is_so: impl Fn(&vt100::Screen) -> bool) {
+		let begun = Instant::now();
+		while !is_so(self.screen.screen()) {
+			let shown = self.screen.screen().contents();
+			assert!(begun.elapsed() < PATIENCE, "not {what}:\n{shown}");
+			self.take();
+		}
+	}
+
+	/// Waits until the screen shows some words.
+	fn see(&mut self, words: &str) {
+		self.until(words, |screen| screen.contents().contains(words));
+	}
+
+	/// Types.
+	fn press(&mut self, keys: &str) {
+		self.keys.write_all(keys.as_bytes()).expect("it reads");
+		self.keys.flush().expect("it reads");
+	}
+
+	/// Writes the person's settings.
+	fn set(&self, settings: &str) {
+		let folder = self.home.path().join(".claude/adversarial-review");
+		fs::create_dir_all(&folder).expect("a folder can be made");
+		fs::write(folder.join("view.toml"), settings).expect("it is written");
+	}
+
+	/// The first place that shows some words, by its line and column.
+	fn place_of(&self, words: &str) -> (u16, u16) {
+		let screen = self.screen.screen();
+		let mut lines = screen.rows(0, screen.size().1).zip(0..);
+		let at = lines.find_map(|(line, row)| {
+			let before = &line[..line.find(words)?];
+			Some((row, u16::try_from(before.chars().count()).ok()?))
+		});
+		at.unwrap_or_else(|| panic!("no {words}:\n{}", screen.contents()))
+	}
+
+	/// Clicks on a place.
+	fn click(&mut self, (line, column): (u16, u16)) {
+		let at = format!("{};{}", column + 1, line + 1);
+		self.press(&format!("\x1b[<0;{at}M\x1b[<0;{at}m"));
+	}
+
+	/// Waits for the program to end, and returns whether it did well.
+	fn end(&mut self) -> bool {
+		let begun = Instant::now();
+		loop {
+			self.take();
+			if let Some(status) = self.child.try_wait().expect("it is a child")
+			{
+				// What it wrote last may still be on its way.
+				while let Ok(bytes) =
+					self.output.recv_timeout(Duration::from_millis(200))
+				{
+					self.screen.process(&bytes);
+					self.written.extend(bytes);
+				}
+				return status.success();
+			}
+			assert!(begun.elapsed() < PATIENCE, "it goes on");
+		}
+	}
+
+	/// Whether the terminal is as a program finds it: its own screen shown,
+	/// the cursor on it, and neither the mouse nor pastes taken.
+	fn is_put_back(&self) -> bool {
+		let screen = self.screen.screen();
+		!screen.alternate_screen()
+			&& !screen.hide_cursor()
+			&& !screen.bracketed_paste()
+			&& screen.mouse_protocol_mode() == vt100::MouseProtocolMode::None
+	}
+}
+
+impl Drop for Shown {
+	/// A test that fails leaves no program running.
+	fn drop(&mut self) {
+		let _ = self.child.kill();
+	}
+}
+
+/// A project with a review in it.
+struct Project {
+	/// Its folder, for as long as the test runs.
+	held: TempDir,
+}
+
+impl Project {
+	/// Makes one whose review has two findings.
+	fn new(state: &str) -> Self {
+		let held = TempDir::new().expect("a folder can be made");
+		let project = Self { held };
+		fs::create_dir_all(project.run()).expect("a folder can be made");
+		fs::create_dir_all(project.root().join("src/deep")).expect("made");
+		let code: String = (1..=60).map(|n| format!("line {n};\n")).collect();
+		fs::write(project.root().join("src/a.rs"), code).expect("written");
+		project.state(state);
+		project.write(&[finding("F1", "It breaks"), finding("F2", "It leaks")]);
+		fs::write(project.run().join("checks.jsonl"), "").expect("written");
+		project
+	}
+
+	/// Its folder.
+	fn root(&self) -> PathBuf {
+		self.held.path().canonicalize().expect("it is there")
+	}
+
+	/// The review's folder.
+	fn run(&self) -> PathBuf {
+		self.held.path().join(FOLDER).join(RUN)
+	}
+
+	/// Writes the review's facts.
+	fn state(&self, state: &str) {
+		let facts = json!({
+			"run_id": RUN, "variant": "generic", "review": "goal-checked",
+			"mode": "base", "scope": "the branch", "base_commit": "",
+			"reviewer_model": "m", "goal_source": "argument",
+			"goal": "Nothing breaks", "state": state,
+		});
+		fs::write(self.run().join("run.json"), format!("{facts}\n"))
+			.expect("it is written");
+	}
+
+	/// Writes the review's findings.
+	fn write(&self, findings: &[Value]) {
+		let lines: String =
+			findings.iter().map(|one| format!("{one}\n")).collect();
+		fs::write(self.run().join("findings.jsonl"), lines).expect("written");
+	}
+
+	/// The findings as they are now.
+	fn findings(&self) -> Vec<Finding> {
+		Run::standing(&self.run()).expect("it reads").1
+	}
+
+	/// Shows its review's findings.
+	fn shown(&self) -> Shown {
+		let mut shown = Shown::new(&self.root());
+		shown.see("Nothing breaks");
+		shown.press("\r");
+		shown.see("line 30;");
+		shown
+	}
+}
+
+/// A line of `findings.jsonl`.
+fn finding(id: &str, summary: &str) -> Value {
+	json!({
+		"id": id, "severity": "high", "dimension": "tests",
+		"file": "src/a.rs", "line": 30, "summary": summary,
+		"failure_scenario": "It is run twice.", "verdict": "confirmed",
+		"status": "open",
+	})
+}
+
+/// The person's whole way: they find the review from a folder within the
+/// project, decide on what it found, and close it.
+#[test]
+fn a_review_is_read_decided_on_and_closed() {
+	let project = Project::new("complete");
+	let mut shown = Shown::new(&project.root().join("src/deep"));
+	shown.see("2 open");
+	shown.see("Jan 4");
+	shown.press("\r");
+	shown.see("▸30 line 30;");
+	shown.press("1");
+	shown.see("F1: Fixed. What changed?");
+	shown.press("One key\x1b\rper order\r");
+	shown.see("F1 is fixed.");
+	shown.see("1 high");
+	let first = &project.findings()[0];
+	assert_eq!(
+		(&*first.status, &*first.resolution),
+		("fixed", "One key\nper order")
+	);
+	// What was selected has gone from the list, so a key waits a moment.
+	thread::sleep(Duration::from_millis(800));
+	shown.click(shown.place_of("Not a defect"));
+	shown.see("F2: Not a defect.");
+	shown.press("by design\r");
+	shown.see("all dealt with");
+	assert_eq!(project.findings()[1].status, "invalid");
+	thread::sleep(Duration::from_millis(800));
+	shown.press("4");
+	shown.see("is open again.");
+	thread::sleep(Duration::from_millis(800));
+	shown.press("2");
+	shown.see("Not a defect. Why");
+	shown.press("it is\r");
+	shown.see("all dealt with");
+	thread::sleep(Duration::from_millis(800));
+	shown.press("c");
+	shown.see("The review is closed.");
+	let listed =
+		runs::list(&project.root().join(FOLDER), std::time::SystemTime::now());
+	assert_eq!(listed[0].status, "closed");
+	thread::sleep(Duration::from_millis(800));
+	shown.press("x");
+	shown.see("This cannot be undone");
+	shown.press("y");
+	shown.see("No review was made in this project yet.");
+	assert!(!project.run().exists());
+	shown.press("q");
+	assert!(shown.end() && shown.is_put_back());
+}
+
+/// Reviewers write while the person watches.
+#[test]
+fn a_review_that_runs_fills_in() {
+	let project = Project::new("running");
+	let mut shown = Shown::new(&project.root());
+	shown.see("1 running");
+	shown.see("F2  It leaks");
+	project.write(&[
+		finding("F1", "It breaks"),
+		finding("F2", "It leaks"),
+		finding("F3", "It burns"),
+	]);
+	shown.see("F3  It burns");
+	shown.press("\r");
+	shown.see("line 30;");
+	shown.press("1");
+	shown.see("The review is still running.");
+	project.state("complete");
+	shown.see("1-3 decide");
+	shown.press("u");
+	shown.see("3 open");
+}
+
+/// An agent settles it while the person writes. Both are told apart, and no
+/// word of the person's is lost.
+#[test]
+fn what_an_agent_settled_first_stands() {
+	let project = Project::new("complete");
+	let mut shown = project.shown();
+	shown.press("3Issue 9");
+	shown.see("Issue 9");
+	runs::set(&project.run(), &["F1".into()], "fixed", Some("by an agent"))
+		.expect("it is set");
+	shown.press("\r");
+	shown.see("F1 has changed since you read it");
+	shown.see("Issue 9");
+	assert_eq!(project.findings()[0].resolution, "by an agent");
+}
+
+/// Their editor opens at the line, and the view goes on.
+#[test]
+fn a_place_is_opened_in_the_editor() {
+	let project = Project::new("complete");
+	let mut shown = project.shown();
+	let bin = shown.home.path().join("bin");
+	fs::create_dir(&bin).expect("a folder can be made");
+	let code = bin.join("code");
+	let script = "#!/bin/sh\necho \"$@\" >\"$HOME/opened\"\n";
+	fs::write(&code, script).expect("it is written");
+	fs::set_permissions(&code, fs::Permissions::from_mode(0o755))
+		.expect("it may run");
+	fs::write(
+		shown.home.path().join(".claude/adversarial-review.toml"),
+		"[pane]\neditor = \"code\"\n",
+	)
+	.or_else(|_| {
+		fs::create_dir_all(shown.home.path().join(".claude"))?;
+		fs::write(
+			shown.home.path().join(".claude/adversarial-review.toml"),
+			"[pane]\neditor = \"code\"\n",
+		)
+	})
+	.expect("it is written");
+	shown.press("o");
+	shown.see("Opened in code.");
+	let opened = fs::read_to_string(shown.home.path().join("opened"))
+		.expect("it was started");
+	let place = project.root().join("src/a.rs");
+	assert_eq!(opened, format!("-g {}:30\n", place.display()));
+	fs::remove_file(&place).expect("it goes");
+	shown.see("src/a.rs is not there.");
+	shown.click(shown.place_of("src/a.rs:30"));
+	shown.see("Not opened: src/a.rs is not there.");
+}
+
+/// The person tries out colors with the view open.
+#[test]
+fn settings_count_as_soon_as_they_are_saved() {
+	let project = Project::new("complete");
+	let mut shown = project.shown();
+	shown.set("layout = \"stacked\"\n[colors]\nhigh = \"#010203\"\n");
+	let color = vt100::Color::Rgb(1, 2, 3);
+	shown.until("in the color", |screen| {
+		let (rows, columns) = screen.size();
+		let mut cells =
+			(0..rows).flat_map(|row| (0..columns).map(move |at| (row, at)));
+		cells.any(|(row, at)| {
+			screen
+				.cell(row, at)
+				.is_some_and(|one| one.fgcolor() == color)
+		})
+	});
+	shown.until("stacked", |screen| !screen.contents().contains('│'));
+	shown.press("v");
+	shown.see("│");
+	shown.set("layot = \"side\"\n");
+	shown.see("view.toml, line 1: there is no setting \"layot\"");
+}
+
+/// The wheel over the code goes through the file.
+#[test]
+fn the_code_is_scrolled_with_the_wheel() {
+	let project = Project::new("complete");
+	let mut shown = project.shown();
+	let (line, column) = shown.place_of("line 30;");
+	let up = format!("\x1b[<64;{};{}M", column + 1, line + 1);
+	for _ in 0..12 {
+		shown.press(&up);
+	}
+	shown.see(" 1 line 1;");
+	shown.press("j");
+	shown.see("▸30 line 30;");
+}
+
+/// Whatever ends it, the next command finds its terminal as before.
+#[test]
+fn the_terminal_is_put_back_however_it_ends() {
+	let project = Project::new("complete");
+	for how in ["q", "\x03", "TERM"] {
+		let mut shown = project.shown();
+		if how == "TERM" {
+			let id = shown.child.process_id().expect("it runs").to_string();
+			let ran = Command::new("/bin/kill").args(["-TERM", &id]).status();
+			assert!(ran.expect("it runs").success());
+		} else {
+			shown.press("1");
+			shown.see("What changed?");
+			shown.press(if how == "q" { "\x1b" } else { "" });
+			if how == "q" {
+				shown.see("1-3 decide");
+			}
+			shown.press(how);
+		}
+		shown.end();
+		assert!(shown.is_put_back(), "{how:?}");
+	}
+	assert!(project.findings().iter().all(|one| one.status == "open"));
+}
+
+/// Its panel in an editor is closed.
+#[test]
+fn it_ends_when_its_terminal_is_closed() {
+	let project = Project::new("complete");
+	let pair = native_pty_system()
+		.openpty(PtySize::default())
+		.expect("a terminal");
+	let mut command =
+		CommandBuilder::new(env!("CARGO_BIN_EXE_adversarial-review"));
+	command.arg("view");
+	command.cwd(project.root());
+	command.env("HOME", project.root());
+	let mut child = pair.slave.spawn_command(command).expect("it starts");
+	drop(pair.slave);
+	// Read here and by no thread, which would hold the terminal open.
+	let mut reader = pair.master.try_clone_reader().expect("it is read");
+	let (mut written, mut buffer) = (String::new(), [0; 4096]);
+	while !written.contains("quit") {
+		let count = reader.read(&mut buffer).expect("it is shown");
+		written.push_str(&String::from_utf8_lossy(&buffer[..count]));
+	}
+	drop((reader, pair.master));
+	let begun = Instant::now();
+	while child.try_wait().expect("it is a child").is_none() {
+		if begun.elapsed() > PATIENCE {
+			let _ = child.kill();
+			panic!("it goes on without a terminal");
+		}
+		thread::sleep(Duration::from_millis(50));
+	}
+}
+
+/// A person starts it before there is any review, and watches the first come.
+#[test]
+fn a_project_without_reviews_is_no_mistake() {
+	let folder = TempDir::new().expect("a folder can be made");
+	let mut shown = Shown::new(folder.path());
+	shown.see("No review was made in this project yet.");
+	assert!(!folder.path().join(FOLDER).exists());
+	let made = Project::new("complete");
+	fs::rename(made.held.path().join(FOLDER), folder.path().join(FOLDER))
+		.expect("it can be moved");
+	shown.see("Nothing breaks");
+}
+
+/// Runs the program without a terminal.
+fn plain(home: &Path, arguments: &[&str]) -> (bool, String, String) {
+	let ran = Command::new(env!("CARGO_BIN_EXE_adversarial-review"))
+		.args(arguments)
+		.env("HOME", home)
+		.env_remove("NO_COLOR")
+		.current_dir(home)
+		.stdin(Stdio::null())
+		.output()
+		.expect("it runs");
+	let text = |bytes| String::from_utf8(bytes).expect("it is text");
+	(ran.status.success(), text(ran.stdout), text(ran.stderr))
+}
+
+/// A script that starts it by mistake must not hang.
+#[test]
+fn without_a_terminal_it_says_so_and_ends() {
+	let home = TempDir::new().expect("a folder can be made");
+	let (is_good, printed, why) = plain(home.path(), &["view"]);
+	assert!(!is_good && printed.is_empty());
+	assert_eq!(why, "the view needs a terminal\n");
+}
+
+/// The person starts their settings from what is printed.
+#[test]
+fn the_looks_in_force_are_printed() {
+	let home = TempDir::new().expect("a folder can be made");
+	let folder = home.path().join(".claude/adversarial-review");
+	fs::create_dir_all(&folder).expect("a folder can be made");
+	let settings = folder.join("view.toml");
+	let print = || {
+		let (is_good, printed, wrong) =
+			plain(home.path(), &["view", "--looks"]);
+		assert!(is_good);
+		(printed, wrong)
+	};
+	let (built_in, _) = print();
+	assert!(built_in.contains("high     = { text = \"red\", bold = true }"));
+	fs::write(&settings, "colors.place = \"red\"\nfont = 1\n")
+		.expect("written");
+	let (changed, wrong) = print();
+	assert!(changed.contains("place    = { text = \"red\" }"));
+	assert_eq!(wrong, "view.toml, line 2: there is no setting \"font\"\n");
+	fs::write(&settings, &changed).expect("written");
+	assert_eq!(print(), (changed, String::new()));
+}
+
+/// A panel is dragged wider and narrower while the person writes.
+#[test]
+fn it_can_be_resized_with_a_field_open() {
+	let project = Project::new("complete");
+	let mut shown = project.shown();
+	shown.press("1As before");
+	shown.see("As before");
+	for (rows, cols) in [(6, 20), (5, 19), (40, 60), (24, 112)] {
+		let size = PtySize {
+			rows,
+			cols,
+			..PtySize::default()
+		};
+		shown.master.resize(size).expect("it can be resized");
+		shown.screen.screen_mut().set_size(rows, cols);
+		let words = if cols < 20 { "Too small" } else { "As before" };
+		shown.see(words);
+	}
+	shown.press("\r");
+	shown.see("F1 is fixed.");
+}

@@ -2,6 +2,8 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use jiff::{Timestamp, tz::TimeZone};
+
 /// The seconds of a day.
 const DAY: u64 = 24 * 60 * 60;
 
@@ -83,6 +85,50 @@ pub(crate) fn age_in_days(run_id: &str, now: SystemTime) -> u64 {
 	}
 }
 
+/// When a run began, as its ID says.
+pub(crate) fn began(run_id: &str) -> Option<SystemTime> {
+	let given = run_id.split('-').next()?;
+	let at: Timestamp = given
+		.get(..16)
+		.filter(|whole| *whole == given)
+		.and_then(|whole| {
+			let [day, time] = [&whole[..8], &whole[8..]];
+			let written = format!(
+				"{}-{}-{}{}:{}:{}",
+				&day[..4],
+				&day[4..6],
+				&day[6..],
+				&time[..3],
+				&time[3..5],
+				&time[5..]
+			);
+			written.parse().ok()
+		})?;
+	Some(at.into())
+}
+
+/// A time as the person reads it, in their own zone: `Dec 23, 10:48 PM`, and
+/// with the year when it is not this one.
+pub(crate) fn label(
+	time: SystemTime,
+	now: SystemTime,
+	zone: &TimeZone,
+) -> String {
+	let in_zone = |time| {
+		let time = Timestamp::try_from(time).ok()?;
+		Some(time.to_zoned(zone.clone()))
+	};
+	let (Some(at), Some(now)) = (in_zone(time), in_zone(now)) else {
+		return String::new();
+	};
+	let form = if at.year() == now.year() {
+		"%b %-d, %-I:%M %p"
+	} else {
+		"%b %-d, %Y, %-I:%M %p"
+	};
+	at.strftime(form).to_string()
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -119,6 +165,23 @@ mod tests {
 			("", 0),
 		] {
 			assert_eq!(age_in_days(id, now), age, "{id}");
+		}
+	}
+
+	/// The list tells reviews of one goal apart by when they were made.
+	#[test]
+	fn a_person_reads_when_a_run_began_in_their_own_time() {
+		let zone = TimeZone::get("America/New_York").expect("it is known");
+		let now = UNIX_EPOCH + Duration::from_secs(1_798_100_000);
+		for (id, expected) in [
+			("20261224T034800Z-aaa", "Dec 23, 10:48 PM"),
+			("20250701T040500Z-aaa", "Jul 1, 2025, 12:05 AM"),
+		] {
+			let began = began(id).expect("it says when");
+			assert_eq!(label(began, now, &zone), expected);
+		}
+		for id in ["", "notes", "20261301T000000Z-a", "2026122éT034800Z"] {
+			assert_eq!(began(id), None, "{id}");
 		}
 	}
 }

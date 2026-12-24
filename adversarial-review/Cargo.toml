@@ -9,6 +9,14 @@ repository = "https://github.com/richATavail/ai-plugins-skills"
 publish = false
 
 [dependencies]
+# Has the view end as it should when it is told to stop from outside.
+ctrlc = { version = "3", features = ["termination"] }
+# The person's own time zone, for when a review was made.
+jiff = "0.2"
+# Draws the view, and gives the crossterm it draws with.
+ratatui = "0.30.2"
+# Unicode classes, for the characters a terminal acts on.
+regex = "1"
 serde = { version = "1", features = ["derive"] }
 # With the entries of an object as they are written: a finding keeps its
 # fields' order when what became of it is recorded.
@@ -16,10 +24,16 @@ serde_json = { version = "1", features = ["preserve_order"] }
 # Names the set of files a person confirmed.
 sha2 = "0.10"
 toml = "1"
+# How many columns a character takes, as Ratatui counts it.
+unicode-segmentation = "1"
+unicode-width = "0.2"
 
 [dev-dependencies]
 base64 = "0.22"
+# A terminal for the tests to run the view in, and to read its screen.
+portable-pty = "0.9"
 tempfile = "3"
+vt100 = "0.16"
 
 [lints.rust]
 unsafe_code = "forbid"

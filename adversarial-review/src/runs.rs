@@ -13,17 +13,18 @@ use std::{
 	fs::{self, File, OpenOptions},
 	io,
 	path::{Path, PathBuf},
-	process, thread,
+	process, slice, thread,
 	time::{Duration, SystemTime},
 };
 
 use serde_json::Value;
 
 use crate::{
+	finish::finish_held,
 	git,
 	json::{self, Object},
 	report,
-	run::{Run, STATUSES, VERDICTS, file},
+	run::{Finding, Run, STATUSES, VERDICTS, file},
 	time,
 };
 
@@ -264,7 +265,18 @@ pub fn set(
 	if ids.len() > 1 && resolution.unwrap_or_default().trim().is_empty() {
 		return Err("several findings at once need a resolution".into());
 	}
-	let _held = hold(run)?;
+	let held = hold(run)?;
+	set_held(run, &held, ids, status, resolution)
+}
+
+/// Does what [`set`] does to a run that is held.
+fn set_held(
+	run: &Path,
+	_held: &File,
+	ids: &[String],
+	status: &str,
+	resolution: Option<&str>,
+) -> Result<(), String> {
 	if is_closed(run)? {
 		return Err("the run is closed; reopen it to change a finding".into());
 	}
@@ -277,6 +289,64 @@ pub fn set(
 		}
 	}
 	store(run, &records)
+}
+
+/// What came of settling a finding as somebody had read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Settling {
+	/// It is recorded.
+	Done,
+	/// Nothing was: the finding is not what they read any more, or is gone.
+	Changed,
+}
+
+/// Records what became of one finding, if it still is as `seen`: a person
+/// writes about it for a while, and somebody may settle it meanwhile.
+///
+/// # Errors
+/// Why nothing was changed, as for [`set`].
+pub fn settle_as_read(
+	run: &Path,
+	seen: &Finding,
+	status: &str,
+	resolution: Option<&str>,
+) -> Result<Settling, String> {
+	let held = hold(run)?;
+	let (_, findings) = Run::standing(run)?;
+	if !findings.contains(seen) {
+		return Ok(Settling::Changed);
+	}
+	set_held(run, &held, slice::from_ref(&seen.id), status, resolution)?;
+	Ok(Settling::Done)
+}
+
+/// When something in a run last changed, by its files.
+pub(crate) fn changed_at(run: &Path) -> Option<SystemTime> {
+	let entries = fs::read_dir(run).ok()?.flatten();
+	entries
+		// Whoever looks whether it may change makes this one.
+		.filter(|entry| entry.file_name() != "lock")
+		.filter_map(|entry| entry.metadata().ok()?.modified().ok())
+		.max()
+}
+
+/// Ends a run as failed whose reviewers are gone, which shows only by nothing
+/// in it having changed for as long as `quiet`. Says whether it did: not where
+/// something has. What was found stays.
+///
+/// # Errors
+/// That it is over already, or cannot be written.
+pub fn end_stopped(
+	run: &Path,
+	quiet: Duration,
+	now: SystemTime,
+) -> Result<bool, String> {
+	let held = hold(run)?;
+	let since = changed_at(run).and_then(|at| now.duration_since(at).ok());
+	if since.is_none_or(|since| since < quiet) {
+		return Ok(false);
+	}
+	finish_held(run, &held, &[], true).map(|_| true)
 }
 
 /// Records what verifiers made of findings, all of it or nothing. A refuted

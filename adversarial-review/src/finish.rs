@@ -1,6 +1,9 @@
 //! Ends a run once its reviewers are done.
 
-use std::path::{Path, PathBuf};
+use std::{
+	fs::File,
+	path::{Path, PathBuf},
+};
 
 use serde_json::Value;
 
@@ -38,7 +41,17 @@ pub fn finish(
 	failed: &[String],
 	is_failed: bool,
 ) -> Result<Ended, String> {
-	let _held = hold(run)?;
+	let held = hold(run)?;
+	finish_held(run, &held, failed, is_failed)
+}
+
+/// Does what [`finish`] does to a run that is held.
+pub(crate) fn finish_held(
+	run: &Path,
+	_held: &File,
+	failed: &[String],
+	is_failed: bool,
+) -> Result<Ended, String> {
 	let mut meta = meta(run)?;
 	let state = meta.get("state").and_then(Value::as_str);
 	if state != Some("running") {

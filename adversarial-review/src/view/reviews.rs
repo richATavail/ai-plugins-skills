@@ -1,0 +1,342 @@
+//! The reviews of a project as the view has them, read again only where a file
+//! of one changed: there may be many, and the view looks every second.
+
+use std::{
+	collections::HashMap,
+	fs,
+	path::{Path, PathBuf},
+	rc::Rc,
+	time::{Duration, SystemTime},
+};
+
+use crate::{
+	run::{self, Check, Facts, Finding, Run},
+	runs, time,
+};
+
+/// How long nothing has to change in a running review before it may be ended:
+/// its chat was most likely closed. A reviewer may read for some minutes
+/// without a word.
+pub(crate) const QUIET: Duration = Duration::from_secs(10 * 60);
+
+/// The files that make up what is shown of a review.
+const FILES: [&str; 3] = ["run.json", "findings.jsonl", "checks.jsonl"];
+
+/// Where a review stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Standing {
+	/// Its reviewers are at work.
+	Running,
+	/// Findings wait to be decided on.
+	Open,
+	/// None does.
+	Settled,
+	/// It ended with nobody having looked.
+	Failed,
+	/// Somebody said that it is dealt with.
+	Closed,
+	/// Its files cannot be read.
+	Unreadable,
+}
+
+/// What a review's files hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Written {
+	/// Its facts.
+	pub(crate) facts: Facts,
+	/// What was found.
+	pub(crate) findings: Vec<Finding>,
+	/// What was checked, or why that cannot be read.
+	pub(crate) checks: Result<Vec<Check>, String>,
+}
+
+/// One review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Review {
+	/// The name of its folder.
+	pub(crate) id: String,
+	/// Its folder.
+	pub(crate) folder: PathBuf,
+	/// When it began, if its name says so.
+	pub(crate) began: Option<SystemTime>,
+	/// When something in it last changed.
+	pub(crate) changed: Option<SystemTime>,
+	/// What it holds, or why it cannot be read.
+	pub(crate) written: Result<Written, String>,
+}
+
+impl Review {
+	/// Reads one from its folder.
+	fn read(folder: PathBuf, id: String) -> Self {
+		let written = Run::standing(&folder).map(|(facts, findings)| {
+			let checks = run::checks(&folder);
+			Written {
+				facts,
+				findings,
+				checks,
+			}
+		});
+		Self {
+			began: time::began(&id),
+			changed: runs::changed_at(&folder),
+			id,
+			folder,
+			written,
+		}
+	}
+
+	/// What was found, less nothing; none where it cannot be read.
+	pub(crate) fn findings(&self) -> &[Finding] {
+		self.written.as_ref().map_or(&[], |one| &one.findings)
+	}
+
+	/// How many findings wait.
+	pub(crate) fn open(&self) -> usize {
+		let findings = self.findings().iter();
+		findings.filter(|one| one.status == "open").count()
+	}
+
+	/// Where it stands.
+	pub(crate) fn standing(&self) -> Standing {
+		let Ok(Written { facts, .. }) = &self.written else {
+			return Standing::Unreadable;
+		};
+		if facts.is_closed {
+			Standing::Closed
+		} else if facts.state == "running" {
+			Standing::Running
+		} else if facts.state == "failed" {
+			Standing::Failed
+		} else if self.open() > 0 {
+			Standing::Open
+		} else {
+			Standing::Settled
+		}
+	}
+
+	/// What was asked: the goal, or else the scope.
+	pub(crate) fn asked(&self) -> &str {
+		let Ok(Written { facts, .. }) = &self.written else {
+			return &self.id;
+		};
+		let asked = [&facts.goal, &facts.scope];
+		let asked = asked.into_iter().find(|one| !one.trim().is_empty());
+		asked.map_or(&self.id, |asked| asked)
+	}
+
+	/// For how long it is running with nothing in it changing, once that is so
+	/// long that nobody can be at work on it.
+	pub(crate) fn stopped_for(&self, now: SystemTime) -> Option<Duration> {
+		let since = now.duration_since(self.changed?).ok()?;
+		(self.standing() == Standing::Running && since >= QUIET)
+			.then_some(since)
+	}
+}
+
+/// What a file is like, which every write changes.
+type Stamp = Option<(u64, Option<SystemTime>)>;
+
+/// What a review's files are like now; `None` for a folder that is none, or
+/// not yet: one is made before its files are.
+fn stamps(folder: &Path) -> Option<[Stamp; 3]> {
+	let stamps = FILES.map(|name| {
+		let found = fs::metadata(folder.join(name)).ok()?;
+		Some((found.len(), found.modified().ok()))
+	});
+	(stamps[0].is_some() || stamps[1].is_some()).then_some(stamps)
+}
+
+/// Reads the reviews of a project, and keeps them.
+#[derive(Debug, Default)]
+pub(crate) struct Reader {
+	/// Each by its name, with what its files were like just before it was read.
+	known: HashMap<String, ([Stamp; 3], Rc<Review>)>,
+	/// Whether they were ever read.
+	is_read: bool,
+}
+
+impl Reader {
+	/// The reviews in this folder, the newest first, if anything changed since
+	/// they were last asked for.
+	pub(crate) fn look(&mut self, out: &Path) -> Option<Vec<Rc<Review>>> {
+		let entries = fs::read_dir(out).into_iter().flatten().flatten();
+		let mut known = HashMap::new();
+		let mut is_new = !self.is_read;
+		for entry in entries {
+			let (id, folder) = (entry.file_name(), entry.path());
+			let id = id.to_string_lossy().into_owned();
+			let Some(now) = stamps(&folder) else {
+				continue;
+			};
+			let kept = self.known.remove(&id).filter(|(then, _)| *then == now);
+			let review = kept.map_or_else(
+				|| {
+					is_new = true;
+					Rc::new(Review::read(folder, id.clone()))
+				},
+				|(_, review)| review,
+			);
+			known.insert(id, (now, review));
+		}
+		// What is left there has gone.
+		is_new |= !self.known.is_empty();
+		(self.known, self.is_read) = (known, true);
+		is_new.then(|| {
+			let all = self.known.values().map(|(_, review)| Rc::clone(review));
+			let mut all: Vec<Rc<Review>> = all.collect();
+			// Their names begin with when they were made.
+			all.sort_by(|a, b| b.id.cmp(&a.id));
+			all
+		})
+	}
+}
+
+/// A review for the tests of the view, made without files.
+#[cfg(test)]
+pub(crate) mod made {
+	use super::*;
+
+	/// A finding that is open.
+	pub(crate) fn finding(id: &str, severity: &str, summary: &str) -> Finding {
+		Finding {
+			id: id.to_owned(),
+			severity: severity.to_owned(),
+			dimension: "edge-cases-and-errors".to_owned(),
+			file: "src/checkout/charge.ts".to_owned(),
+			line: 42,
+			summary: summary.to_owned(),
+			failure_scenario: "The answer is lost on the way.".to_owned(),
+			verdict: "confirmed".to_owned(),
+			status: "open".to_owned(),
+			resolution: String::new(),
+			evidence: "A made-up bank: two charges.".to_owned(),
+			also_at: Vec::new(),
+		}
+	}
+
+	/// The same, dealt with.
+	pub(crate) fn dealt(finding: Finding, status: &str, why: &str) -> Finding {
+		Finding {
+			status: status.to_owned(),
+			resolution: why.to_owned(),
+			..finding
+		}
+	}
+
+	/// A review that is over, with these findings.
+	pub(crate) fn review(id: &str, findings: Vec<Finding>) -> Review {
+		let facts = Facts {
+			run_id: id.to_owned(),
+			variant: "generic".to_owned(),
+			review: "goal-checked".to_owned(),
+			mode: "deep".to_owned(),
+			scope: "the branch checkout-retry against main".to_owned(),
+			base_commit: String::new(),
+			reviewer_model: "model".to_owned(),
+			goal_source: "argument".to_owned(),
+			goal: "An order is charged exactly once".to_owned(),
+			state: "complete".to_owned(),
+			is_path: false,
+			paths: Vec::new(),
+			excluded: Vec::new(),
+			reviewers: Vec::new(),
+			is_closed: false,
+		};
+		let check = Check {
+			name: "test gaps".to_owned(),
+			covered: "each branch of refund.ts".to_owned(),
+		};
+		Review {
+			id: id.to_owned(),
+			folder: PathBuf::from("/work/harbor-app/.adversarial-review")
+				.join(id),
+			began: time::began(id),
+			changed: time::began(id),
+			written: Ok(Written {
+				facts,
+				findings,
+				checks: Ok(vec![check]),
+			}),
+		}
+	}
+
+	/// The same review with its facts changed.
+	pub(crate) fn with(
+		mut review: Review,
+		change: impl FnOnce(&mut Facts),
+	) -> Review {
+		if let Ok(written) = &mut review.written {
+			change(&mut written.facts);
+		}
+		review
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// Writes a review's files.
+	fn put(out: &Path, id: &str, findings: &str) {
+		let run = out.join(id);
+		fs::create_dir_all(&run).expect("the folder can be made");
+		let facts = format!(
+			r#"{{"run_id": "{id}", "variant": "generic", "review": "blind",
+			"mode": "base", "scope": "the branch", "base_commit": "",
+			"reviewer_model": "m", "goal_source": "none", "goal": "",
+			"state": "complete"}}"#
+		);
+		for (name, text) in [
+			("run.json", &*facts),
+			("findings.jsonl", findings),
+			("checks.jsonl", ""),
+		] {
+			fs::write(run.join(name), text).expect("it is written");
+		}
+	}
+
+	/// One that changes is seen at the next look, one that did not costs no
+	/// reading, and one cannot be missed for being damaged.
+	#[test]
+	fn only_what_changed_is_read_again() {
+		let folder = tempfile::tempdir().expect("a folder can be made");
+		let out = folder.path().join(".adversarial-review");
+		let mut reader = Reader::default();
+		assert_eq!(reader.look(&out), Some(Vec::new()));
+		assert_eq!(reader.look(&out), None);
+		put(&out, "20260101T000000Z-aaa", "");
+		put(&out, "20260102T000000Z-bbb", "");
+		// It is being made, and has no file yet.
+		fs::create_dir(out.join("20260103T000000Z-ccc")).expect("it is made");
+		fs::write(out.join("current"), "x").expect("it is written");
+		let first = reader.look(&out).expect("there are some");
+		let ids: Vec<&str> = first.iter().map(|one| &*one.id).collect();
+		assert_eq!(ids, ["20260102T000000Z-bbb", "20260101T000000Z-aaa"]);
+		assert_eq!(first[0].asked(), "the branch");
+		assert_eq!(first[0].standing(), Standing::Settled);
+		assert_eq!(reader.look(&out), None);
+
+		put(&out, "20260101T000000Z-aaa", "{\"broken\": 1}\n");
+		let second = reader.look(&out).expect("one changed");
+		assert!(Rc::ptr_eq(&first[0], &second[0]));
+		assert_eq!(second[1].standing(), Standing::Unreadable);
+		assert_eq!(second[1].asked(), "20260101T000000Z-aaa");
+
+		fs::remove_dir_all(out.join("20260102T000000Z-bbb")).expect("it goes");
+		assert_eq!(reader.look(&out).expect("one has gone").len(), 1);
+	}
+
+	/// Only one that nobody can be at work on is offered to be ended.
+	#[test]
+	fn a_review_has_stopped_when_nothing_changes_for_long() {
+		let id = "20260101T000000Z-aaa";
+		let running = made::with(made::review(id, Vec::new()), |facts| {
+			facts.state = "running".to_owned();
+		});
+		let at = running.changed.expect("it says when");
+		assert_eq!(running.stopped_for(at + QUIET / 2), None);
+		assert_eq!(running.stopped_for(at + QUIET), Some(QUIET));
+		let over = made::review(id, Vec::new());
+		assert_eq!(over.stopped_for(at + QUIET * 9), None);
+	}
+}

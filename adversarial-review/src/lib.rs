@@ -15,6 +15,7 @@
 //! - [`job`] is how the plugin asks for any of this.
 //! - [`target`] works out which files a review is to read.
 //! - [`config`] is what a person set for it.
+//! - [`view`] shows the runs of a project in a terminal.
 //! - [`git`] asks git where a project begins.
 //!
 //! The answers must be those of the Python scripts this took the place of.
@@ -34,4 +35,6 @@ pub mod run;
 pub mod runs;
 pub mod start;
 pub mod target;
+mod text;
 mod time;
+pub mod view;

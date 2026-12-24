@@ -1,38 +1,74 @@
 //! The `adversarial-review` program: see [`adversarial_review`].
 
-use std::{env, io, process::ExitCode};
+use std::{env, io, path::PathBuf, process::ExitCode};
 
-use adversarial_review::job;
+use adversarial_review::{job, view};
 
 /// How the program is used, as `--help` gives it.
 const USAGE: &str = "\
 adversarial-review: keeps the runs of an adversarial review
 
-It works for the Claude Code plugin of the same name, which runs it as
-  adversarial-review tool <target | run | note | delete>
-with a JSON object on standard input.
-
 Usage:
+  adversarial-review view          show this project's reviews in this terminal
+  adversarial-review view --looks  print the view's looks, to change them
   adversarial-review --version
   adversarial-review --help
+
+The view's looks are in ~/.claude/adversarial-review/view.toml.
+
+A review is started and done in Claude Code, by the plugin of the same name,
+which runs this program as
+  adversarial-review tool <target | run | note | delete>
+with a JSON object on standard input.
 ";
 
-/// Does what the arguments ask, and gives what is to be printed.
-fn run(arguments: &[String]) -> Result<String, String> {
+/// The person's own folder, and the settings of the view in it.
+fn settings() -> Result<(PathBuf, PathBuf), String> {
+	let home = env::home_dir().filter(|home| !home.as_os_str().is_empty());
+	let home = home.ok_or("your home folder is not known")?;
+	let settings = home.join(".claude/adversarial-review/view.toml");
+	Ok((home, settings))
+}
+
+/// Prints the looks of the view, and says what in the person's settings was not
+/// understood.
+fn looks() -> Result<(), String> {
+	let (_, settings) = settings()?;
+	let (looks, mistakes) =
+		view::looks_in_force(&settings).map_err(|error| {
+			format!("{} could not be read: {error}", settings.display())
+		})?;
+	print!("{looks}");
+	for mistake in mistakes {
+		eprintln!("{mistake}");
+	}
+	Ok(())
+}
+
+/// Shows the view until the person quits.
+fn show() -> Result<(), String> {
+	let (home, settings) = settings()?;
+	let here = env::current_dir()
+		.map_err(|error| format!("this folder cannot be read: {error}"))?;
+	view::run(&here, settings, Some(home)).map_err(|error| error.to_string())
+}
+
+/// Does what the arguments ask, and gives what is to be printed yet.
+fn run(arguments: &[String]) -> Result<Option<String>, String> {
 	let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
 	let answer = match *words {
 		["--version" | "-V"] => {
-			return Ok(format!(
-				"adversarial-review {}",
-				env!("CARGO_PKG_VERSION")
-			));
+			let version = env!("CARGO_PKG_VERSION");
+			return Ok(Some(format!("adversarial-review {version}")));
 		}
-		["--help" | "-h"] => return Ok(USAGE.trim_end().to_owned()),
+		["--help" | "-h"] => return Ok(Some(USAGE.trim_end().to_owned())),
+		["view"] => return show().map(|()| None),
+		["view", "--looks"] => return looks().map(|()| None),
 		["tool", name] => job::tool(name, io::stdin().lock())?,
 		["plugin", name] => job::plugin(name, io::stdin().lock())?,
 		_ => return Err("this was not understood; see --help".into()),
 	};
-	Ok(answer.to_string())
+	Ok(Some(answer.to_string()))
 }
 
 /// Runs the program.
@@ -43,7 +79,9 @@ fn main() -> ExitCode {
 		.collect();
 	match run(&arguments) {
 		Ok(answer) => {
-			println!("{answer}");
+			if let Some(answer) = answer {
+				println!("{answer}");
+			}
 			ExitCode::SUCCESS
 		}
 		Err(why) => {
