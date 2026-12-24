@@ -2,9 +2,12 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Builder, Entry, FindingView, RunChoice, RunView, Severity } from '../types'
+import { HANDOFF_FOLDER, appOf, argsFor, isAdapterChat, isForChat, nameOf } from './handoff.ts'
+import type { Asked, Whereabouts } from './handoff.ts'
 import { folderAt, placeIn, resolveInside, rootOf, rootsAbove, windowsPath } from './paths.ts'
 import { buildFor, homeFrom, isWindows, noBuildFor, programOf } from './program.ts'
 import type { Job, Machine } from './program.ts'
+import { COPY_FOLDER, terminalWords } from './terminal.ts'
 import {
   buildRun,
   choiceLabel,
@@ -73,6 +76,9 @@ const busyAtom = atom({ plugin: 'adversarial-review', key: 'busy' } as const, fa
 // Windows may look a new program over for some seconds before it first starts,
 // and measuring a large project takes some too.
 const PROGRAM_TIMEOUT_MS = 60_000
+
+// Copying itself includes asking an older copy for its version, which may be slow to start.
+const INSTALL_TIMEOUT_MS = 30_000
 
 type Files = {
   root: string
@@ -154,12 +160,20 @@ let lastBusy = ''
 /** A folder as the pane has it, however the host or git gave it. */
 const written = (path: string): string => (onWindows ? windowsPath(path) : path)
 
+// Whether a person is at this chat: a script's session answers no view.
+let isAttended = false
+let isTurnRunning = false
+let isMeeting = false
+// The program this chat is in, and how it began, with the session that is of.
+let app = ''
+let chatName = { session: '', name: '' }
+
 /** Has the review's program do a job. */
-const ask = ($: EngineInterface, job: Job, input: unknown): Promise<unknown> =>
+const ask = ($: EngineInterface, job: Job, input: unknown, timeoutMs = PROGRAM_TIMEOUT_MS): Promise<unknown> =>
   programOf(async (words, text) => {
     if (programPath === null) throw new Error(noProgram)
 
-    return $.process.run([programPath, ...words], { stdin: text, timeoutMs: PROGRAM_TIMEOUT_MS })
+    return $.process.run([programPath, ...words], { stdin: text, timeoutMs })
   })(job, input)
 
 /** What is wrong, without the word `Error` before it. */
@@ -179,6 +193,88 @@ async function findProgram($: EngineInterface): Promise<void> {
   homeFolder = homeFrom(onWindows, { HOME: await $.env.get('HOME'), USERPROFILE: await $.env.get('USERPROFILE') })
   if (build === null) noProgram = noBuildFor(machine)
   else programPath = `${$.plugin.root}/${build}`
+}
+
+async function whereabouts($: EngineInterface): Promise<Whereabouts> {
+  return {
+    CLAUDE_CODE_ENTRYPOINT: await $.env.get('CLAUDE_CODE_ENTRYPOINT'),
+    CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: await $.env.get('CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS'),
+    CLAUDE_CODE_CHILD_SESSION: await $.env.get('CLAUDE_CODE_CHILD_SESSION'),
+    ZED_ENVIRONMENT: await $.env.get('ZED_ENVIRONMENT'),
+    __CFBundleIdentifier: await $.env.get('__CFBundleIdentifier'),
+  }
+}
+
+/** How this chat began. Kept once there is a prompt, as a long chat takes a while to read. */
+async function nameHere($: EngineInterface, session: string): Promise<string> {
+  if (chatName.session !== session || chatName.name === '') chatName = { session, name: nameOf(await $.session.messages()) }
+
+  return chatName.name
+}
+
+/**
+ * Answers a terminal view that asks which chats are open, and starts a review
+ * that was handed to this one. With no view open it only lists a folder.
+ */
+async function meet($: EngineInterface): Promise<void> {
+  if (!isAttended || programPath === null || homeFolder === undefined || isMeeting) return
+  isMeeting = true
+  try {
+    const folder = `${homeFolder}/${HANDOFF_FOLDER}`
+    if (!(await $.fs.exists(folder))) return
+    const id = await $.session.id()
+    const names = (await $.fs.list(folder)).map(({ name }) => name)
+    if (!isForChat(names, id)) return
+    const cwd = await $.session.root()
+    const chat = { id, app, name: await nameHere($, id), is_busy: isTurnRunning }
+    const { review } = (await ask($, ['plugin', 'meet'], { cwd, chat })) as { review: Asked | null }
+    if (review !== null) await startAsked($, review)
+  } catch (error) {
+    // The view says when nobody answers, and takes back what nobody took.
+    $.ui.log(`adversarial-review: answering a terminal view: ${reason(error)}`, { to: 'debug' })
+  } finally {
+    isMeeting = false
+  }
+}
+
+/** Starts a review that a view handed over, once this chat is idle. */
+async function startAsked($: EngineInterface, asked: Asked): Promise<void> {
+  const cwd = written((await $.fs.stat(await $.session.root(), { resolve: true })).realPath ?? (await $.session.root()))
+  const result = argsFor({ ...asked, root: rootOf(written(asked.root)) }, cwd)
+  if ('refusal' in result) {
+    $.ui.toast(result.refusal)
+    return
+  }
+  if (asked.what.scope === 'code') await expectRun($)
+  // Not waited for: it runs only once this chat is idle, and the view may ask meanwhile.
+  void runReview($, result.args)
+}
+
+/**
+ * Has the program copy itself to where the person can start it, and gives the
+ * copy's version. An update replaces only a copy that is there, and gives null
+ * where there is none.
+ */
+async function installCopy($: EngineInterface, isUpdate: boolean): Promise<string | null> {
+  if (homeFolder === undefined) throw new Error('your home folder is not known')
+  const folder = `${homeFolder}/.claude/adversarial-review/${COPY_FOLDER}`
+  // Most people never asked for one, and nothing is run for them.
+  if (isUpdate && !(await $.fs.exists(folder))) return null
+  const copy = await ask($, ['plugin', 'install'], { folder, is_update: isUpdate }, INSTALL_TIMEOUT_MS)
+
+  return (copy as { version: string } | null)?.version ?? null
+}
+
+/** /review-terminal: puts the program where it can be started from any terminal, and says how. */
+async function giveTerminal($: EngineInterface): Promise<string> {
+  try {
+    const version = await installCopy($, false)
+    if (version === null) throw new Error('the program made no copy')
+
+    return terminalWords(onWindows, version)
+  } catch (error) {
+    return `The terminal view could not be put in place: ${reason(error)}`
+  }
 }
 
 /** Answers one of Claude's tools with what the program says. */
@@ -569,17 +665,55 @@ export const register: Register = on => {
       name: 'review-pane',
       description: 'Show the findings of the latest /adversarial-review run, or start a new one',
     })
+    await $.command.register({
+      name: 'review-terminal',
+      description: 'Put the terminal view of reviews on this computer and show how to start it',
+    })
     await findProgram($)
+    const env = await whereabouts($)
+    app = appOf(env)
+    // A desktop app or a phone may have been attached since before the plugin was loaded again.
+    isAttended = e.isInteractive || isAdapterChat(env) || (await $.session.surfaces()).length > 0
+    // Left to run: asking the old copy its version may take seconds. The next
+    // session tries again, and the person did not ask for this one.
+    if (programPath !== null) {
+      void installCopy($, true).catch((error: unknown) => {
+        $.ui.log(`adversarial-review: updating the terminal's copy: ${reason(error)}`, { to: 'debug' })
+      })
+    }
     for (const { name, description, inputSchema } of TOOLS) {
       // Behind ToolSearch: a session without a review does not carry them.
       await $.tool.register({ name, description, inputSchema: { ...inputSchema }, isDeferred: true })
     }
     $.clock.every(POLL_MS, () => {
       void poll($, e.cwd)
+      void meet($)
     })
 
     return next(e)
   })
+
+  // A person comes to a session that was started ahead of them.
+  on('session.attach', async (_$, e, next) => {
+    isAttended = true
+
+    return next(e)
+  })
+
+  on('turn.start', async (_$, e, next) => {
+    isTurnRunning = true
+
+    return next(e)
+  })
+
+  on('turn.complete', async (_$, e, next) => {
+    // A subagent's turn ends within one of the chat's own.
+    if (e.agentId === undefined) isTurnRunning = false
+
+    return next(e)
+  })
+
+  on('command.run', { command: 'review-terminal' }, async $ => ({ text: await giveTerminal($) }))
 
   // Each spelled out, so that who installs the plugin is told that it answers
   // these four and not that it may touch every call.

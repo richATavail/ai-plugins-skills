@@ -1,7 +1,7 @@
 ---
 name: adversarial-review
-description: "Run an independent reviewer over a change, or over existing code at chosen paths: it reads the code, what surrounds it and the governing documents, tries to show where they disagree, and writes findings plus a static HTML report to .adversarial-review/. Works on any code, including code you wrote yourself. Usage: /adversarial-review [--path <file or folder>]... [--exclude <file or folder>]... [--goal \"<what must be true>\" | --goal-from <tracker id>] [--no-wovenspec] [deep]"
-argument-hint: "[--path <path>]... [--exclude <path>]... [--goal \"<text>\" | --goal-from <id>] [--no-wovenspec] [deep]"
+description: "Run an independent reviewer over a change, or over existing code at chosen paths: it reads the code, what surrounds it and the governing documents, tries to show where they disagree, and writes findings plus a static HTML report to .adversarial-review/. Works on any code, including code you wrote yourself. Usage: /adversarial-review [--branch [<base>] | --uncommitted | --path <file or folder>... [--exclude <file or folder>]...] [--goal \"<what must be true>\" | --goal-from <tracker id>] [--no-wovenspec] [deep]"
+argument-hint: "[--branch [<base>] | --uncommitted | --path <path>... [--exclude <path>]...] [--goal \"<text>\" | --goal-from <id>] [--no-wovenspec] [deep]"
 disable-model-invocation: true
 ---
 
@@ -31,13 +31,20 @@ tool refuses, it says why: mend that, or show it.
 ## 1. Read the arguments
 
 Recognized: `deep`, `--no-wovenspec`, `--goal "<text>"`,
-`--goal-from <id>`, and `--path <path>` and `--exclude <path>`, each any
-number of times. Split them as a shell would, quotes included. Anything else,
-or `--exclude` without `--path`: print the usage line from the description and
-stop.
+`--goal-from <id>`, `--branch [<base>]`, `--uncommitted`, and `--path <path>`
+and `--exclude <path>`, each any number of times. Split them as a shell would,
+quotes included. Anything else, `--exclude` without `--path`, or more than one
+of `--branch`, `--uncommitted` and `--path`: print the usage line from the
+description and stop. The word after `--branch` is its base unless it is `deep`
+or begins with `--`.
 
 - **`deep`**: run the workflow in §6b instead of the single reviewer. It
   costs several times a base review.
+- **`--branch`**: review all since the branch left `<base>`, or left the base
+  branch of §2 when none is named: committed, uncommitted and untracked
+  changes. The scope is given with it, so §4 does not ask for one.
+- **`--uncommitted`**: the same for what is not committed. §4 does not ask for
+  a scope.
 - **`--path`**: review those files and folders as they stand, less what
   `--exclude` names, whether or not anything changed. Read
   `${CLAUDE_SKILL_DIR}/path-review.md` now and follow it: it says which steps
@@ -57,7 +64,7 @@ repository there is no change to review: unless `--path` was given, say so, ask
 in chat for the files or folders to review, and go on as if they had been given
 with `--path`.
 
-1. **Base branch**: `git symbolic-ref --short refs/remotes/origin/HEAD`
+1. **Base branch**: the one given with `--branch`; else `git symbolic-ref --short refs/remotes/origin/HEAD`
    without the `origin/` prefix; if that fails, `main`, then `master`.
 2. **Variant.** The wovenspec variant runs only when all three hold:
    `wovenspec.toml` exists at the root, `--no-wovenspec` was not given
@@ -101,7 +108,7 @@ answer, and any question whose key has a configured default when
 `defaults.ask` is `false`. Put the configured default first, marked
 "(Recommended)".
 
-1. **Scope**: "Whole branch against `<base>`" (committed, uncommitted and
+1. **Scope**, unless the arguments gave it: "Whole branch against `<base>`" (committed, uncommitted and
    untracked changes), "Uncommitted changes only", the most-changed unit
    from §2, and "Existing code at a path" (reviewed whether or not it
    changed). A path typed under "Other" is a unit: the changes within it. If

@@ -18,6 +18,7 @@ use crate::{
 	editor::{self, Places},
 	finish::{address, finish},
 	handoff::{self, Chat},
+	install,
 	json::Object,
 	note::{self, Note},
 	path::told,
@@ -294,6 +295,16 @@ struct ToMeet {
 	chat: Chat,
 }
 
+/// What the plugin gives to have a copy of this program made.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToInstall {
+	/// The folder it goes in, made where there is none.
+	folder: PathBuf,
+	/// Whether only a copy that is there already is brought up to date.
+	is_update: bool,
+}
+
 /// The person's own folder.
 fn home() -> Option<PathBuf> {
 	env::home_dir().filter(|home| !home.as_os_str().is_empty())
@@ -566,6 +577,14 @@ pub fn plugin(name: &str, input: impl Read) -> Result<Value, String> {
 			let asked =
 				handoff::meet(&folder, &root, &chat, SystemTime::now())?;
 			Ok(json!({"review": asked}))
+		}
+		"install" => {
+			let ToInstall { folder, is_update } = read(input)?;
+			let copy = install::keep(&folder, is_update)?;
+			Ok(copy.map_or(
+				Value::Null,
+				|copy| json!({"path": told(&copy.path), "version": copy.version}),
+			))
 		}
 		_ => Err(format!("there is no job {name}")),
 	}

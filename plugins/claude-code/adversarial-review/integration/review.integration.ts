@@ -13,6 +13,8 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { argsFor } from '../hooks/handoff.ts'
+import type { Asked } from '../hooks/handoff.ts'
 import { programOf } from '../hooks/program.ts'
 import { TOOLS, givenBy, jobOf } from '../hooks/tools.ts'
 import type { CommandResult } from '../types'
@@ -180,4 +182,20 @@ test('what the skills say to send is what the tools take', () => {
     count += 1
   }
   assert.ok(count >= 10, `only ${count} examples were found`)
+})
+
+test('the plugin and the terminal view write the same command', () => {
+  const cases = JSON.parse(readFileSync(new URL('../../../../contract/adversarial-review/commands.json', import.meta.url), 'utf8')) as {
+    what: Asked['what']
+    deep: boolean
+    root: string
+    cwd: string
+    arguments: string | null
+  }[]
+  assert.ok(cases.length > 9)
+  for (const { what, deep, root, cwd, arguments: expected } of cases) {
+    const given = argsFor({ root, what, deep }, cwd)
+    if (expected === null) assert.ok('refusal' in given, JSON.stringify(what))
+    else assert.deepEqual(given, { args: expected })
+  }
 })

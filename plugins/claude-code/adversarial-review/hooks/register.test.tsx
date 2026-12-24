@@ -2,6 +2,8 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
+import { terminalWords } from './terminal.ts'
+
 /**
  * The new-review screens, drawn and pressed as a person would, over a
  * project held in memory. What the marks mean and how the command is spelled
@@ -46,6 +48,8 @@ type World = {
   answer: (job: string) => unknown
   filled: string[]
   toasts: string[]
+  // The person's prompts so far.
+  said: string[]
 }
 
 const project = (part: Partial<World> = {}): World => ({
@@ -74,6 +78,7 @@ const project = (part: Partial<World> = {}): World => ({
   answer: () => ({}),
   filled: [],
   toasts: [],
+  said: [],
   ...part,
 })
 
@@ -107,6 +112,11 @@ function stand(on: On, world: World) {
   const realPath = (path: string) => (world.cwd.startsWith('/') ? path.replace('/link/', '/work/') : path.replaceAll('/', '\\'))
   const under = (folder: string) => Object.keys(world.files).filter(path => path.startsWith(`${folder}/`))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 'chat-1' }))
+  on('session.surfaces', () => ({ value: [] }))
+  on('session.messages', () => ({ value: world.said.map(text => ({ role: 'user' as const, text, toolUses: [] })) }))
+  on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+  on('ui.log', () => ({ value: undefined }))
   on('session.root', () => ({ value: world.cwd }))
   // A shell's `cd` has gone elsewhere since.
   on('session.cwd', () => ({ value: '/elsewhere' }))
@@ -684,4 +694,124 @@ test('a project on a shared folder is said to be out of reach', async ($, on) =>
   stand(on, world)
   const ui = await open($, world.cwd)
   expect(await shows(ui, 'shared folder')).toBe(true)
+})
+
+const HANDOFF = '/home/pat/.claude/adversarial-review/handoff'
+const PICKED = { root: ROOT, what: { scope: 'code', marks: { src: 'picked', 'src/gen': 'excluded' } }, deep: true }
+const starting = (isInteractive: boolean) => ({ cwd: ROOT, surface: 'terminal' as const, isInteractive })
+const jobs = (world: World) => world.asks
+
+test('with no terminal view open a chat runs nothing', async ($, on) => {
+  const world = project()
+  const clock = stand(on, world)
+  await $.session.start(starting(true))
+  await clock.advance(5 * POLL_MS)
+  world.files[`${HANDOFF}/chat-another.json`] = ''
+  world.files[`${HANDOFF}/give-another-1.json`] = ''
+  await clock.advance(5 * POLL_MS)
+  expect(jobs(world)).toEqual([])
+})
+
+test('a chat answers a terminal view, and starts what it is handed once', async ($, on) => {
+  let review: unknown = null
+  const world = project({
+    said: ['Fix the rounding'],
+    env: { HOME: '/home/pat', CLAUDE_CODE_ENTRYPOINT: 'cli' },
+    answer: () => {
+      const given = review
+      review = null
+      return { review: given }
+    },
+  })
+  const clock = stand(on, world)
+  world.files[`${HANDOFF}/call-1.json`] = ''
+  await $.session.start(starting(true))
+  await clock.advance(POLL_MS)
+  const chat = { id: 'chat-1', app: 'Claude Code', name: 'Fix the rounding', is_busy: false }
+  expect(jobs(world)[0]).toEqual({ path: 'programs/macos-arm64/adversarial-review', job: 'plugin meet', given: { cwd: ROOT, chat } })
+  expect(world.ran).toEqual([])
+  review = PICKED
+  await clock.advance(3 * POLL_MS)
+  expect(world.ran).toEqual(['--path src --exclude src/gen deep'])
+})
+
+// It would start in the middle of a script, with nobody to answer its questions.
+test('a script’s session answers no view', async ($, on) => {
+  const world = project()
+  const clock = stand(on, world)
+  world.files[`${HANDOFF}/call-1.json`] = ''
+  await $.session.start(starting(false))
+  await clock.advance(2 * POLL_MS)
+  expect(jobs(world)).toEqual([])
+})
+
+test('a chat in an editor answers, though it starts as a script does', async ($, on) => {
+  const env = {
+    HOME: '/home/pat',
+    CLAUDE_CODE_ENTRYPOINT: 'sdk-ts',
+    CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1',
+    ZED_ENVIRONMENT: 'worktree-shell',
+  }
+  const world = project({ env, answer: () => ({ review: null }) })
+  const clock = stand(on, world)
+  world.files[`${HANDOFF}/call-1.json`] = ''
+  await $.session.start(starting(false))
+  await clock.advance(POLL_MS)
+  expect(jobs(world)[0]?.given).toMatchObject({ chat: { app: 'Zed', name: '' } })
+})
+
+test('a chat at work says so, until its own turn ends', async ($, on) => {
+  const world = project({ answer: () => ({ review: null }) })
+  const clock = stand(on, world)
+  on('turn.complete', () => ({ text: '' }) as never)
+  world.files[`${HANDOFF}/call-1.json`] = ''
+  await $.session.start(starting(true))
+  const isBusy = async () => {
+    await clock.advance(POLL_MS)
+    return (jobs(world).at(-1)?.given as { chat: { is_busy: boolean } }).chat.is_busy
+  }
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  expect(await isBusy()).toBe(true)
+  const end = { turnId: 't1', stopReason: 'end_turn', answer: '' } as unknown as Parameters<typeof $.turn.complete>[0]
+  await $.turn.complete({ ...end, agentId: 'a1' })
+  expect(await isBusy()).toBe(true)
+  await $.turn.complete(end)
+  expect(await isBusy()).toBe(false)
+})
+
+test('a name that could run something is not started, and the person is told', async ($, on) => {
+  const world = project({ answer: () => ({ review: { ...PICKED, what: { scope: 'branch', base: 'a`id`' } } }) })
+  const clock = stand(on, world)
+  world.files[`${HANDOFF}/give-chat-1-x.json`] = ''
+  await $.session.start(starting(true))
+  await clock.advance(POLL_MS)
+  expect(world.ran).toEqual([])
+  expect(world.toasts[0]).toContain('backtick')
+})
+
+test('a copy that is there is kept up to date, and nothing is run without one', async ($, on) => {
+  const world = project()
+  stand(on, world)
+  await $.session.start(starting(true))
+  expect(world.asks).toEqual([])
+  world.files['/home/pat/.claude/adversarial-review/bin/adversarial-review'] = ''
+  await $.session.start(starting(true))
+  expect(world.asks.map(({ job, given }) => [job, given])).toEqual([
+    ['plugin install', { folder: '/home/pat/.claude/adversarial-review/bin', is_update: true }],
+  ])
+})
+
+test('/review-terminal has the program copy itself and says how to start it', async ($, on) => {
+  const world = project({ answer: job => (job === 'plugin install' ? { path: 'x', version: '0.9.1' } : {}) })
+  stand(on, world)
+  await $.session.start(starting(true))
+  const type = () =>
+    $.command.run({ command: 'review-terminal', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+  expect((await type()).text).toBe(terminalWords(false, '0.9.1'))
+  const folder = '/home/pat/.claude/adversarial-review/bin'
+  expect(world.asks.map(({ given }) => given)).toEqual([{ folder, is_update: false }])
+  world.answer = () => {
+    throw new Error('the program could not be copied: no room')
+  }
+  expect((await type()).text).toBe('The terminal view could not be put in place: the program could not be copied: no room')
 })

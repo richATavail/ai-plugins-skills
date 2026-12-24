@@ -1,6 +1,6 @@
 import type { Entry, Mark, Marks, Row, RunView } from '../types'
 import { wayFrom } from './paths.ts'
-import { clip } from './summary'
+import { clip } from './summary.ts'
 
 // The new-review tree: what the person picks and excludes, and the command
 // that says so. Pure: `register.tsx` reads the folders and draws the rows.
@@ -95,10 +95,21 @@ export function markCounts(marks: Marks): { picked: number; excluded: number } {
 
 // Everything but plain names is quoted. That includes `@`, which at the start
 // of a word in the prompt box mentions a file.
-function quote(path: string): string {
+/** A word of the arguments, quoted where the prompt box or a shell would read more into it. */
+export function quote(path: string): string {
   const safe = path.startsWith('-') ? `./${path}` : path
   return /^[A-Za-z0-9._/+=:,-]+$/.test(safe) ? safe : `'${safe.replaceAll("'", `'\\''`)}'`
 }
+
+/**
+ * Whether a name cannot be passed on. Skill text can run a command written in
+ * backticks, and the arguments become part of that text. A line break would end it.
+ */
+export const isUnsafe = (name: string): boolean => /[`\p{Cc}\u2028\u2029]/u.test(name)
+
+/** What the person is told of such a name. */
+export const unsafeWords = (name: string): string =>
+  `Cannot pass on the name ${JSON.stringify(name)}: it holds a backtick or a control character.`
 
 /**
  * The arguments of `/adversarial-review` for a selection, or why there is
@@ -122,14 +133,8 @@ export function reviewArgs(
   const picked = paths.filter(path => marks[path] === 'picked')
   const excluded = paths.filter(path => marks[path] === 'excluded' && above(path) === 'picked')
   if (picked.length === 0) return { refusal: 'Pick at least one file or folder.' }
-  // Skill text can run a command written in backticks, and the arguments
-  // become part of that text. A line break would end it.
-  const unsafe = [...picked, ...excluded].find(path => /[`\p{Cc}\u2028\u2029]/u.test(path))
-  if (unsafe !== undefined) {
-    return {
-      refusal: `Cannot pass on the name ${JSON.stringify(unsafe)}: it holds a backtick or a control character.`,
-    }
-  }
+  const unsafe = [...picked, ...excluded].find(isUnsafe)
+  if (unsafe !== undefined) return { refusal: unsafeWords(unsafe) }
   const flags = (flag: string, list: string[]) => list.map(path => `${flag} ${quote(wayFrom(cwd, `${root}/${path}`))}`)
   return { args: [...flags('--path', picked), ...flags('--exclude', excluded), ...(deep ? ['deep'] : [])].join(' ') }
 }

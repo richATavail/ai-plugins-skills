@@ -123,7 +123,7 @@ fn is_name(name: &str) -> bool {
 }
 
 /// Text that no other program here comes up with at the same time.
-fn token() -> String {
+pub(crate) fn token() -> String {
 	/// How many this program made.
 	static MADE: AtomicU32 = AtomicU32::new(0);
 	let since = SystemTime::now().duration_since(UNIX_EPOCH);
