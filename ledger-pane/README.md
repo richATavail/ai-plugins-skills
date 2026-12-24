@@ -8,6 +8,8 @@ It is the same ledger the [Claude Code plugin](../plugins/claude-code/ledger-pan
 of this name keeps. What an agent records here is shown in the plugin's pane,
 and an answer you give there reaches the agent.
 
+![Zed View](./readme-assets/zed.jpg)
+
 **Claude Code needs only the plugin**, which carries a build of this program for itself.
 
 **It works on macOS and Windows 11.** Its tests pass on Linux, where it has not been

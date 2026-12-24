@@ -6,6 +6,8 @@ work, kept across sessions and organized as **all projects → project → topic
 through transcripts. A ticket is an issue in any tracker: GitHub, GitLab, Jira
 or whatever you use.
 
+![code ledger](./readme-assets/code-ledger.jpg)
+
 One tracker works with nothing to set up:
 [Beads](https://github.com/gastownhall/beads), an issue tracker made for coding
 agents. Its command is `bd`, and it calls an issue a *bead*. You don't need it
@@ -154,6 +156,8 @@ beside a topic. The plugin acts on your answer; Claude never files a session on
 its own. A conversation that Claude Code carries on under a new session ID
 begins in the topic it was in, without asking. A Claude chat in an IDE such as
 Zed is asked in the same way.
+
+![code ledger](./readme-assets/code-topic.jpg)
 
 Topics belong to a project, so only those of the project you are in are offered.
 The project is the git repository Claude Code was started in, or moved to with
