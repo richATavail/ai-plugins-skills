@@ -449,36 +449,109 @@ fn the_terminal_is_put_back_however_it_ends() {
 	assert!(project.findings().iter().all(|one| one.status == "open"));
 }
 
+/// A view whose terminal can be closed: it is read here and by no thread,
+/// which would hold it open.
+struct Closing {
+	/// The program.
+	child: Box<dyn Child + Send + Sync>,
+	/// What the person types goes in here.
+	keys: Box<dyn Write + Send>,
+	/// What the program writes.
+	reader: Box<dyn Read + Send>,
+	/// The terminal as that has left it.
+	screen: vt100::Parser,
+	/// The terminal's own side.
+	master: Box<dyn MasterPty + Send>,
+}
+
+impl Closing {
+	/// Starts the view in a folder, with this home folder.
+	fn new(folder: &Path, home: &Path) -> Self {
+		let size = PtySize {
+			rows: 24,
+			cols: 112,
+			..PtySize::default()
+		};
+		let pair = native_pty_system().openpty(size).expect("a terminal");
+		let mut command =
+			CommandBuilder::new(env!("CARGO_BIN_EXE_adversarial-review"));
+		command.arg("view");
+		command.cwd(folder);
+		command.env("HOME", home);
+		let child = pair.slave.spawn_command(command).expect("it starts");
+		drop(pair.slave);
+		Self {
+			child,
+			keys: pair.master.take_writer().expect("it can be typed to"),
+			reader: pair.master.try_clone_reader().expect("it is read"),
+			screen: vt100::Parser::new(24, 112, 0),
+			master: pair.master,
+		}
+	}
+
+	/// Waits until the screen shows some words.
+	fn see(&mut self, words: &str) {
+		let mut buffer = [0; 4096];
+		while !self.screen.screen().contents().contains(words) {
+			let count = self.reader.read(&mut buffer).expect("it is shown");
+			self.screen.process(&buffer[..count]);
+		}
+	}
+
+	/// Types.
+	fn press(&mut self, keys: &str) {
+		self.keys.write_all(keys.as_bytes()).expect("it reads");
+	}
+
+	/// Closes the terminal, and waits for the view to end by itself: not
+	/// brought down by there being nobody left to tell.
+	fn close(mut self) {
+		drop((self.reader, self.keys, self.master));
+		let begun = Instant::now();
+		let status = loop {
+			if let Some(status) = self.child.try_wait().expect("a child") {
+				break status;
+			}
+			if begun.elapsed() > PATIENCE {
+				let _ = self.child.kill();
+				panic!("it goes on without a terminal");
+			}
+			thread::sleep(Duration::from_millis(50));
+		};
+		assert_eq!(status.signal(), None);
+	}
+}
+
 /// Its panel in an editor is closed.
 #[test]
 fn it_ends_when_its_terminal_is_closed() {
 	let project = Project::new("complete");
-	let pair = native_pty_system()
-		.openpty(PtySize::default())
-		.expect("a terminal");
-	let mut command =
-		CommandBuilder::new(env!("CARGO_BIN_EXE_adversarial-review"));
-	command.arg("view");
-	command.cwd(project.root());
-	command.env("HOME", project.root());
-	let mut child = pair.slave.spawn_command(command).expect("it starts");
-	drop(pair.slave);
-	// Read here and by no thread, which would hold the terminal open.
-	let mut reader = pair.master.try_clone_reader().expect("it is read");
-	let (mut written, mut buffer) = (String::new(), [0; 4096]);
-	while !written.contains("quit") {
-		let count = reader.read(&mut buffer).expect("it is shown");
-		written.push_str(&String::from_utf8_lossy(&buffer[..count]));
-	}
-	drop((reader, pair.master));
-	let begun = Instant::now();
-	while child.try_wait().expect("it is a child").is_none() {
-		if begun.elapsed() > PATIENCE {
-			let _ = child.kill();
-			panic!("it goes on without a terminal");
-		}
-		thread::sleep(Duration::from_millis(50));
-	}
+	let mut shown = Closing::new(&project.root(), &project.root());
+	shown.see("q quit");
+	shown.close();
+}
+
+/// The same while a review waits for its chat, which must not begin it then.
+#[test]
+fn a_review_does_not_start_after_the_terminal_was_closed() {
+	let project = Project::new("complete");
+	let (root, home) = (project.root(), TempDir::new().expect("a folder"));
+	let mut shown = Closing::new(&root, home.path());
+	shown.see("Nothing breaks");
+	shown.press("n");
+	shown.see("What should be reviewed?");
+	shown.press("3\r");
+	shown.see("▸ src/");
+	shown.press(" ");
+	shown.see("1 file, 60 lines");
+	assert_eq!(meet(home.path(), &root, "one"), Value::Null);
+	shown.see("1  Zed");
+	// A number means something else than before, and waits for a moment.
+	thread::sleep(Duration::from_millis(800));
+	shown.press("1");
+	shown.see("Handed to Zed");
+	shown.close();
+	assert_eq!(meet(home.path(), &root, "one"), Value::Null);
 }
 
 /// A person starts it before there is any review, and watches the first come.
@@ -565,10 +638,10 @@ fn it_can_be_resized_with_a_field_open() {
 
 /// Has a chat of the plugin's look once, as its timer does, and gives what it
 /// took.
-fn meet(shown: &Shown, root: &Path, id: &str) -> Value {
+fn meet(home: &Path, root: &Path, id: &str) -> Value {
 	let mut child = Command::new(env!("CARGO_BIN_EXE_adversarial-review"))
 		.args(["plugin", "meet"])
-		.env("HOME", shown.home.path())
+		.env("HOME", home)
 		.stdin(Stdio::piped())
 		.stdout(Stdio::piped())
 		.spawn()
@@ -592,7 +665,7 @@ fn answer(shown: &mut Shown, root: &Path, id: &str) {
 	let begun = Instant::now();
 	while !shown.screen.screen().contents().contains("1  Zed") {
 		assert!(begun.elapsed() < PATIENCE, "no chat is listed");
-		assert_eq!(meet(shown, root, id), Value::Null);
+		assert_eq!(meet(shown.home.path(), root, id), Value::Null);
 		for _ in 0..10 {
 			shown.take();
 		}
@@ -627,7 +700,7 @@ fn a_review_is_picked_and_handed_to_a_chat() {
 	answer(&mut shown, &root, "one");
 	shown.press("d1");
 	shown.see("Handed to Zed");
-	let asked = meet(&shown, &root, "one");
+	let asked = meet(shown.home.path(), &root, "one");
 	let what = json!({"scope": "code", "marks": {"src/deep": "picked"}});
 	assert_eq!((&asked["what"], &asked["deep"]), (&what, &json!(true)));
 	shown.see("Zed has it");
@@ -679,7 +752,7 @@ fn a_review_taken_back_is_not_there_any_more() {
 		} else {
 			assert!(shown.end());
 		}
-		assert_eq!(meet(&shown, &root, "one"), Value::Null, "{how}");
+		assert_eq!(meet(shown.home.path(), &root, "one"), Value::Null, "{how}");
 	}
 }
 

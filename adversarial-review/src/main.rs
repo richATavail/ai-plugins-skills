@@ -1,6 +1,11 @@
 //! The `adversarial-review` program: see [`adversarial_review`].
 
-use std::{env, io, path::PathBuf, process::ExitCode};
+use std::{
+	env,
+	io::{self, Write},
+	path::PathBuf,
+	process::ExitCode,
+};
 
 use adversarial_review::{job, view};
 
@@ -85,7 +90,8 @@ fn main() -> ExitCode {
 			ExitCode::SUCCESS
 		}
 		Err(why) => {
-			eprintln!("{why}");
+			// Its terminal may be closed, which `eprintln` does not bear.
+			let _ = writeln!(io::stderr(), "{why}");
 			ExitCode::FAILURE
 		}
 	}

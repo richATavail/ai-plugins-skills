@@ -2,8 +2,9 @@
 #
 # Copy this file to ~/.claude/adversarial-review/view.toml and change what you
 # like. A change shows at once in an open view. What you leave out keeps its
-# built-in look, so a file of one line is enough. A mistake costs only itself,
-# and the view names its line.
+# built-in look, so a file of one line is enough. A wrong name or color costs only
+# itself. Where the file is no TOML, as when a quote is missing, none of it is
+# used. The view names the line either way.
 #
 # These are the built-in looks: as it stands, this file changes nothing.
 #
@@ -27,7 +28,7 @@ background = "transparent"
 
 # Where the details are: "side" is beside the list, "stacked" beneath the
 # selected row, and "auto" beside it from a width of 100 columns on. The key v
-# switches until you quit.
+# switches until you quit or change this.
 layout = "auto"
 
 [colors]

@@ -1,5 +1,9 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.9.1**
+
+- Fixed: closing a terminal with the view of reviews open made the program crash, and a review that still waited for its chat could begin after that.
+
 **New in 0.9.0**
 
 - See and settle reviews in any terminal, such as one in Zed: `/review-terminal` in Claude Code shows how. Read a finding beside its code, press `1` when it is fixed, `2` when it is no defect or `3` for later, and close the review.

@@ -5,7 +5,7 @@ use std::{
 	collections::VecDeque,
 	env, fs,
 	io::{self, IsTerminal, stdout},
-	panic,
+	mem, panic,
 	path::{Path, PathBuf},
 	process,
 	rc::Rc,
@@ -561,7 +561,9 @@ impl Running {
 		)?;
 		// Anew, as nothing of what it drew is there. To clear this one would ask
 		// the terminal where the cursor is, which not every one answers.
-		*terminal = Terminal::new(CrosstermBackend::new(stdout()))?;
+		let new = Terminal::new(CrosstermBackend::new(stdout()))?;
+		// The old one is not let go in the ordinary way, as at the view's end.
+		mem::forget(mem::replace(terminal, new));
 		self.is_away.store(false, Ordering::Relaxed);
 		if let Err(why) = ran {
 			self.state.done(Done::No(why));
@@ -968,9 +970,9 @@ pub fn run(here: &Path, settings_at: PathBuf, home: PathBuf) -> io::Result<()> {
 	running.look_at_settings();
 
 	let ends = Arc::clone(&is_ended);
-	// Being told to stop from outside ends it as `q` does. But when its terminal
-	// was closed waiting for a key never ends, and a review may be waited for
-	// just then. Where this cannot be arranged the view still works.
+	// Being told to stop from outside ends it as `q` does. But a review may be
+	// waited for just then, or a key that never comes, as its terminal was
+	// closed. Where this cannot be arranged the view still works.
 	let _ = ctrlc::set_handler(move || {
 		ends.store(true, Ordering::Relaxed);
 		// Claude Code has the terminal, and is told by itself; the view ends
@@ -994,5 +996,9 @@ pub fn run(here: &Path, settings_at: PathBuf, home: PathBuf) -> io::Result<()> {
 		.and_then(|()| running.go(&mut terminal, &is_ended));
 	put_back();
 	let restored = ratatui::try_restore();
+	// All it would do now is to show the cursor again. Where the terminal was
+	// closed it cannot, and to say so there would bring the program down, with
+	// a review that waits for its chat not taken back.
+	mem::forget(terminal);
 	shown.and(restored)
 }
