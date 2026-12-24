@@ -1,7 +1,6 @@
 # adversarial-review on a program of its own
 
-Status: approved by the person, 2026-12-23 (D-MHF1, D-E48C). Still theirs to decide, before
-release 2: whether the terminal app offers to start a review (D-WMST).
+Status: approved by the person, 2026-12-23 (D-MHF1, D-E48C, D-WMST).
 
 ## Goal
 
@@ -106,9 +105,28 @@ it is downloaded from the release.
   its line. `o` opens the place in an editor.
 - **Deciding:** a finding is marked fixed, invalid or deferred, with a reason where the
   rules ask for one; then the run is closed, reopened or deleted.
-- **A new review:** the tree of the project, to pick and exclude files and folders. It then
-  shows the command, to paste into Claude Code, and offers to start `claude` with it in
-  this terminal. The view itself runs no review.
+- **A new review:** of the changes, or of files and folders picked and excluded in the
+  project's tree. It is handed to a Claude chat (below). The view itself runs no review.
+
+**Handing a review to an open chat.** The person may work in Zed, with a Claude chat open
+and the view in a terminal beside it. Starting a review in the view should then feel as it
+does in Claude Code's own pane:
+
+- The view lists the Claude chats that are open in the project and have the plugin, in Zed,
+  in Claude Code or elsewhere. With one, it goes there; with several, the person chooses.
+- The plugin in that chat takes it up within a few seconds and starts the review there, as
+  if the command had been typed. Claude asks for the goal and the models, and has the
+  person confirm, in the chat's own form. Nothing is started that they have not confirmed.
+- The view says that it waits, and then shows the run as it fills.
+- **It lapses.** One that no chat has taken up within 30 seconds is withdrawn, and the view
+  says so. A review never starts later by surprise, nor twice.
+- It holds what was picked, never a command: the plugin builds that, by the pane's rules,
+  so that another program's file cannot have a chat run something else.
+- With no chat open, the view shows the command, to paste, and offers to start `claude`
+  with it in this terminal.
+
+Still to try: whether the plugin can start the command by itself in a Zed chat. In a
+terminal it does so today. If it cannot, it sends the request as a message.
 
 It is drawn with **Ratatui**, and looks and behaves as `ledger-pane view` does: the same
 keys where they mean the same, the mouse, side by side or stacked.
@@ -118,9 +136,9 @@ code's line in question or the selected row, and a person gives it colors and st
 `~/.claude/adversarial-review/view.toml`. A change shows at once in an open view.
 
 **Mockups come first, in Claude Design**, as for the ledger's view: the runs, a run's
-findings beside their detail and stacked, deciding on a finding, and picking files, each
-wide and narrow. The person chooses from them. What they choose goes into a design of the
-view's own, and only then is it built.
+findings beside their detail and stacked, deciding on a finding, picking files, and
+handing a review to a chat, each wide and narrow. The person chooses from them. What they
+choose goes into a design of the view's own, and only then is it built.
 
 ## Releases on GitHub
 
