@@ -49,7 +49,7 @@ load this version.
 
 A decision is settled once. When two sessions, or Claude and you, settle the
 same one, the first answer is kept and the later attempt is told what it is.
-Only you can reopen a decision, with `o` in the pane, so Claude can't change an
+Only you can reopen a decision, with `o` in the pane or the terminal view, so Claude can't change an
 answer it has already recorded. A session still running a version before 2.2.0
 doesn't follow this rule until you run `/reload-plugins` in it or restart it.
 
@@ -431,6 +431,38 @@ the rest of it is right.
   begins with the same fields in the same order: `?project=A` allows
   `?project=A&id=1`, not `?project=AB` or `?id=1&project=A`.
 
+## In any terminal
+
+The ledger can be shown outside Claude Code too, in any terminal: beside your work in
+Zed or VS Code, or in a window of its own. Run this in Claude Code:
+
+```
+/ledger-terminal
+```
+
+It puts the program that shows it at `~/.claude/ledger-pane/bin/`, and answers with the
+line that starts it on your computer, and one that gives it the short name `ledger`.
+Paste them into a terminal. Your answers there reach the chat that asked, as from the
+pane. [What the view does](../../../ledger-pane/README.md#see-it-in-a-terminal)
+
+- **The path stays the same**, so you can use it in your shell's profile or an editor's
+  settings. The plugin brings the program there up to date when a session starts. A view
+  that is open goes on with the old one until you start it again.
+- **Nothing is put there until you run the command**, and the plugin never changes your
+  `PATH` or your shell's profile. It adds only this folder, whose `ledger-pane` program
+  is the plugin's to replace.
+- **On Windows**, to have the short name in every new PowerShell window, open your profile
+  with these two lines, add the line that begins with `Set-Alias`, and save:
+
+  ```powershell
+  if (!(Test-Path $PROFILE)) { New-Item $PROFILE -Force }
+  notepad $PROFILE
+  ```
+
+  If a new window then says that running scripts is disabled, Windows does not let your
+  profile run. `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` allows it, along with
+  every other script of your own.
+
 ## Where it keeps things
 
 One SQLite database, `~/.claude/ledger-pane/ledger.db`, shared by every session
@@ -599,13 +631,33 @@ claude plugin install ledger-pane --marketplace richATavail/ai-plugins-skills
 
 or, inside Claude Code,
 `/plugin install ledger-pane --marketplace richATavail/ai-plugins-skills`.
-It loads in the next session, or after `/reload-plugins`. The install
-may note that `retention_days`, `background` and `trackers_file` are not set;
-they need not be. They default to 30 (see
-[Where it keeps things](#where-it-keeps-things)), `opaque` (see
-[The pane](#the-pane)) and `~/.claude/ledger-pane/trackers.json` (see
-[Asking your trackers](#asking-your-trackers)). Update it with
-`claude plugin update ledger-pane@plugins-skills`.
+It loads in the next session, or after `/reload-plugins`.
+
+The install may say two things that need nothing of you:
+
+- **"3 userConfig options not yet set."** `retention_days`, `background` and
+  `trackers_file` need not be set. They default to 30 (see
+  [Where it keeps things](#where-it-keeps-things)), `opaque` (see
+  [The pane](#the-pane)) and `~/.claude/ledger-pane/trackers.json` (see
+  [Asking your trackers](#asking-your-trackers)).
+- **"A hook may approve or rewrite every tool call before you're asked."** Claude Code
+  says so of any plugin whose code it cannot check. This one does neither. It lets
+  Claude's shell commands and question dialogs run as they are, with the permissions you
+  gave, and reads what came of them, to record beads and your answers. Only its own three
+  tools are answered by it.
+
+Update it with:
+
+```bash
+claude plugin marketplace update plugins-skills
+claude plugin update ledger-pane@plugins-skills
+```
+
+Then run `/reload-plugins` in each chat that is open.
+
+To remove it, `claude plugin uninstall ledger-pane@plugins-skills`. Your ledger stays, and so
+does the program, if you ran `/ledger-terminal`. Delete `~/.claude/ledger-pane/bin` for the
+program alone, or `~/.claude/ledger-pane` for everything the ledger ever held.
 
 The install name is `ledger-pane@plugins-skills`: the marketplace is
 `plugins-skills`, not the repository's name. [`../README.md`](../README.md)

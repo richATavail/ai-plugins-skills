@@ -19,16 +19,18 @@ It does two things:
   browse and answer.
 - [`ledger-pane mcp`](#give-it-to-an-agent) serves it to an agent.
 
-## Build it
+## Get it
 
-It takes [Rust](https://rustup.rs) 1.90 or later and a C compiler, which SQLite
-needs.
+- **With the Claude Code plugin** you have it already: run `/ledger-terminal` in Claude
+  Code. It puts the program at `~/.claude/ledger-pane/bin/`, keeps it up to date, and says
+  how to start it.
+- **Without it**, download the one for your computer from the
+  [latest release](https://github.com/richATavail/ai-plugins-skills/releases/latest), which
+  says how, for each system. It is a single program, with nothing else to install.
+- **Or build it** from this folder. It takes [Rust](https://rustup.rs) 1.90 or later and a C
+  compiler, which SQLite needs. `cargo build --release` makes `target/release/ledger-pane`.
 
-```sh
-cargo build --release
-```
-
-The program is then `target/release/ledger-pane`.
+Below, `ledger-pane` stands for wherever you have it.
 
 ## See it in a terminal
 
@@ -139,6 +141,10 @@ Add it to your agent's MCP servers with this command:
 /path/to/ledger-pane mcp
 ```
 
+Give the whole path. With the plugin, that is `.claude/ledger-pane/bin/ledger-pane` in your
+home folder once you have run `/ledger-terminal`, and it stays the same when the plugin is
+updated.
+
 For Zed, add this to its `settings.json`:
 
 ```json
@@ -198,11 +204,11 @@ To hide the server from Claude, add this to `~/.claude/settings.json`:
   under the repository that folder is in.
 - An agent's first recording begins a **ledger session** for its chat, whose ID
   it gives in later calls.
-- **When you answer in the pane, the agent sees it the next time it uses the
+- **When you answer, in the view or the pane, the agent sees it the next time it uses the
   ledger.** MCP gives a server no way to start a turn, so if the agent is
   waiting for you, send it a message.
-- An agent cannot move or clear anything, or reopen a decision. Only you can, in
-  the pane.
+- An agent cannot move or clear anything, or reopen a decision. Only you can: move and
+  reopen in the view or the pane, and clear in the pane.
 - Whether an agent uses the ledger without being asked is up to its model.
 
 ## What it leaves alone

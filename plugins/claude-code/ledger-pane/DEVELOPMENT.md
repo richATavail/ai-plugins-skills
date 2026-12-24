@@ -18,15 +18,18 @@ to be built and copied again. **It uses your own ledger.**
 
 ## Releasing a version
 
-1. Set `version` in `.claude-plugin/plugin.json`, on a branch, and push it. GitHub
-   builds the program for the six systems and tests it there
+1. On a branch, set `version` in `.claude-plugin/plugin.json` and in the program's
+   `Cargo.toml`, run `cargo build` there so that `Cargo.lock` follows, say what is new in `ledger-pane/RELEASE.md`, under the version, and push.
+   Packing fails where the three do not agree. GitHub builds the program for the six systems and tests it there
    (`.github/workflows/ledger-pane.yml`).
 2. Run the checks below: GitHub has no Claude Code, so it runs only the
    integration tests of the plugin's.
 3. Tag the commit `ledger-pane-<version>` and push the tag. That makes a draft of a
-   release with the zip. Look it over and publish it.
-4. Name the zip and its SHA-256 in `.claude-plugin/marketplace.json`, install from
-   that, and only then push `main`, the plugin and the new address in one push. Without the zip's address, `main` gives people
+   release with the zip, a download for each system, their checksums and the text. Look
+   it over and publish it.
+4. Name the zip and its SHA-256, which `SHA256SUMS.txt` has, in
+   `.claude-plugin/marketplace.json`, install from that, and only then push `main`, the
+   plugin and the new address in one push. Without the zip's address, `main` gives people
    the plugin without its program.
 
 ## After every change

@@ -65,9 +65,10 @@ right, the marketplace has not been added here yet: install with
 Claude Code does not update this marketplace's plugins on its own unless
 you turn that on: in `/plugin`, open the Marketplaces tab, select
 `plugins-skills`, and turn on auto-update. Otherwise update a plugin when
-you choose:
+you choose, then run `/reload-plugins` in each chat that is open:
 
 ```bash
+claude plugin marketplace update plugins-skills
 claude plugin update ledger-pane@plugins-skills
 ```
 
