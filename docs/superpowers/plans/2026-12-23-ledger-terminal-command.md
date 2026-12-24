@@ -52,10 +52,10 @@ two disagree, the design wins.
 **Files:** `ledger-pane/Cargo.toml`, `Cargo.lock`, `tests/plugin.rs`; the plugin's
 `.claude-plugin/plugin.json`.
 
-- [ ] Test `the_program_and_the_plugin_have_one_version`: `CARGO_PKG_VERSION` equals
+- [x] Test `the_program_and_the_plugin_have_one_version`: `CARGO_PKG_VERSION` equals
   `version` in `../plugins/claude-code/ledger-pane/.claude-plugin/plugin.json`. It fails
   with `0.1.0` against `3.0.0`.
-- [ ] Set both to `3.1.0`. It passes, and `ledger-pane --version` prints
+- [x] Set both to `3.1.0`. It passes, and `ledger-pane --version` prints
   `ledger-pane 3.1.0`.
 
 ### Task 2: the program copies itself
@@ -67,7 +67,7 @@ two disagree, the design wins.
 Answers `{"path": "<path of the copy>", "version": "<the copy's version now>"}`, or
 `null` for an update where there is no copy.
 
-- [ ] Tests, each with a folder of its own and first seen failing:
+- [x] Tests, each with a folder of its own and first seen failing:
   - no copy, `is_update: false`: the copy is there, runs, and tells this version; on Unix
     its mode is `755`
   - no copy, `is_update: true`: `null`, and the folder is not made
@@ -79,12 +79,12 @@ Answers `{"path": "<path of the copy>", "version": "<the copy's version now>"}`,
   - Windows alone: the copy is running; it is replaced, the running one goes on, and the
     next run after it ends deletes the `.old.exe`
   - a folder that cannot be written to: a reason in words, and the old copy still there
-- [ ] Implement. Write to `ledger-pane.<token>.part` in the same folder, then rename it
+- [x] Implement. Write to `ledger-pane.<token>.part` in the same folder, then rename it
   over the copy. Where that fails and a copy is there, rename the copy to
   `ledger-pane.<token>.old.exe` and try again; put it back if the second try fails too.
   Compare versions as three numbers. A `.part` older than an hour is deleted.
-- [ ] Document the job in `src/plugin.rs` and in `DESIGN.md` §8.
-- [ ] The program's checks pass.
+- [x] Document the job in `src/plugin.rs` and in `DESIGN.md` §8.
+- [x] The program's checks pass.
 
 ### Task 3: the command and the upkeep
 
@@ -95,19 +95,19 @@ name), create `hooks/terminal.ts` with its test, `hooks/register.tsx`,
 **Produces:** `terminalWords(onWindows: boolean, version: string): string` in
 `hooks/terminal.ts`: the answer, word for word as in the design.
 
-- [ ] Tests of `terminalWords` for both kinds of system: the design's text exactly, no
+- [x] Tests of `terminalWords` for both kinds of system: the design's text exactly, no
   path written out from the home folder, and quotes around what may hold a space.
-- [ ] Tests in `register.test.tsx`: `/ledger-terminal` runs `install` with
+- [x] Tests in `register.test.tsx`: `/ledger-terminal` runs `install` with
   `is_update: false` and shows the words; a refusal is shown with its reason; it works
   when the ledger could not be opened; a session's start runs `install` with
   `is_update: true` once, does not wait for it, and shows nothing when it fails.
-- [ ] Implement, and register the command with the description
+- [x] Implement, and register the command with the description
   `Put the ledger's terminal view on this computer and show how to start it`.
-- [ ] An integration test runs the real job in a temporary folder.
-- [ ] By hand, with a home folder of its own on the Mac, and on Windows: the command; both
+- [x] An integration test runs the real job in a temporary folder.
+- [x] By hand, with a home folder of its own on the Mac, and on Windows: the command; both
   lines it shows, pasted into a new terminal; an update from an older copy with a view
   open.
-- [ ] The plugin's checks pass; findings go into `docs/windows-support.md`.
+- [x] The plugin's checks pass; findings go into `docs/windows-support.md`.
 
 ---
 
@@ -127,10 +127,10 @@ Result<bool>`, where `Target` is `Session(id)` or `New { topic: Option<id>, name
 case step is `{"do": "move", "tracker", "id", "to": {"session"} or {"topic", "name"}}` and
 gives `moved` or `missing`.
 
-- [ ] Write the cases the design lists, with their `end`. The plugin passes them with its
+- [x] Write the cases the design lists, with their `end`. The plugin passes them with its
   `moveItem` and `moveItemToNewSession` as they are; Rust fails for want of the step.
-- [ ] Implement in one transaction, with the event's words exactly as the plugin's.
-- [ ] A test that a session's name is made as the plugin's `namedAfter` makes it, by
+- [x] Implement in one transaction, with the event's words exactly as the plugin's.
+- [x] A test that a session's name is made as the plugin's `namedAfter` makes it, by
   cases shared with it: the day, line breaks, a long title, no words.
 
 ### Task 3b: the keys in the view
@@ -138,12 +138,12 @@ gives `moved` or `missing`.
 **Files:** `ledger-pane/src/view/state.rs`, `draw.rs`, `run.rs`; `tests/view.rs`; the
 program's README.
 
-- [ ] Tests on the state: each row of the design's table; the hold outlasting tiers; what
+- [x] Tests on the state: each row of the design's table; the hold outlasting tiers; what
   `m` says where it cannot go; `x`; letters in a field; an item that goes while held.
-- [ ] Tests on the drawing: the line that names the item, also one too long for the
+- [x] Tests on the drawing: the line that names the item, also one too long for the
   window; the keys shown and clicked.
-- [ ] Implement. A test in a real terminal moves an item to another topic.
-- [ ] By hand on the Mac and on Windows; the README's keys, and what is done only in the
+- [x] Implement. A test in a real terminal moves an item to another topic.
+- [x] By hand on the Mac and on Windows; the README's keys, and what is done only in the
   pane.
 
 ---
@@ -158,35 +158,35 @@ with `@VERSION@`); modify `.github/workflows/ledger-pane.yml`, `DEVELOPMENT.md`.
 **Produces:** `downloads.sh <builds> <licenses> <version> <plugin zip> <out folder>`, which
 fills the folder with the six archives, `SHA256SUMS.txt` and `notes.md`.
 
-- [ ] Write the template from the text now on the 3.0.0 release, with `/ledger-terminal`
+- [x] Write the template from the text now on the 3.0.0 release, with `/ledger-terminal`
   for those who have the plugin, and without the lines true of 3.0.0 only.
-- [ ] Write the script. It fails when a build is missing, when an archive does not unpack
+- [x] Write the script. It fails when a build is missing, when an archive does not unpack
   to a program that can be run, when `notes.md` names a file that is not there, or when
   an `@` mark is left.
-- [ ] Run it on the Mac with the builds of 3.0.0. See it fail with one build taken away.
-- [ ] The `pack` job runs it and keeps the folder; the `release` job adds all of it to the
+- [x] Run it on the Mac with the builds of 3.0.0. See it fail with one build taken away.
+- [x] The `pack` job runs it and keeps the folder; the `release` job adds all of it to the
   draft, and still runs nothing of the repository's.
 
 ### Task 5: what people read
 
 **Files:** both `ledger-pane` READMEs, `plugins/claude-code/README.md`, `DEVELOPMENT.md`.
 
-- [ ] Plugin's README: the terminal view and `/ledger-terminal`; what to delete after
+- [x] Plugin's README: the terminal view and `/ledger-terminal`; what to delete after
   uninstalling; what the two messages at install mean (the options not set, and "a hook
   may approve or rewrite every tool call").
-- [ ] Program's README: get it from the plugin or from the release page first, and build
+- [x] Program's README: get it from the plugin or from the release page first, and build
   it only if you want to; Zed's settings with the path that stays.
-- [ ] Every command in them run as written.
+- [x] Every command in them run as written.
 
 ### Task 6: the release
 
-- [ ] GitHub passes the commit on all six systems.
-- [ ] Ask, then tag `ledger-pane-3.1.0`. Look over the draft: files, sums, text; add what
+- [x] GitHub passes the commit on all six systems.
+- [x] Ask, then tag `ledger-pane-3.1.0`. Look over the draft: files, sums, text; add what
   is new.
-- [ ] Ask, then publish. Name the zip and its SHA-256 in the marketplace on the branch.
-- [ ] Update from 3.0.0 in a trial configuration on the Mac; follow the page's commands on
+- [x] Ask, then publish. Name the zip and its SHA-256 in the marketplace on the branch.
+- [x] Update from 3.0.0 in a trial configuration on the Mac; follow the page's commands on
   the Mac and on Windows.
-- [ ] Ask, then bring `main` to the branch in one push.
+- [x] Ask, then bring `main` to the branch in one push.
 
 ## Not in this plan
 
