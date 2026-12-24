@@ -172,7 +172,7 @@ pub fn find(given: &str, cwd: &Path, out: &Path) -> Result<PathBuf, String> {
 
 /// Gives a file the name of another, which is then gone. Windows refuses while
 /// some program reads the other, so there it is tried for a second.
-pub(crate) fn rename(from: &Path, to: &Path) -> io::Result<()> {
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
 	let mut tries = if cfg!(windows) { 50 } else { 0 };
 	loop {
 		match fs::rename(from, to) {

@@ -197,13 +197,15 @@ way, and PowerShell ends them at curly ones too. Where a command must serve both
 characters are kept out of it. *For the others:* give Claude a tool in place of a command
 where that can be done.
 
-### Hand something over by giving a file another name
+### Hand something over by making a file that must not be there yet
 
-Of several programs that rename one file to names of their own, one succeeds, on Windows
-as elsewhere. `adversarial-review`'s terminal view leaves a review for a chat as a file,
-and whoever renames it has it, the chat or the view that takes it back. A lock would have
-been a second thing to get right. *For the others:* the same where one thing must be done
-once.
+`adversarial-review`'s terminal view leaves a review for a chat as a file, and one alone may
+have it, the chat or the view that takes it back. Whoever makes a second file beside it, with
+`create_new`, has it. The first draft gave the file another name instead, as only one of
+several can do on macOS and Linux. On Windows several can: a rename there is done to the
+opened file, not to its name, so whoever opened it in time renames it again. GitHub's
+Windows computers showed it. *For the others:* never take a rename that succeeded for proof
+of being the only one.
 
 ### Start `claude.exe` alone, and give the clipboard UTF-16
 

@@ -133,8 +133,8 @@ project's files may come from somebody else, and could then ask for a review by 
    the app, the chat's name, whether it is at work. Both are renewed every few seconds and
    count for ten. With no view open nothing is written, and a chat only lists that folder.
 2. **The handing over.** The view writes what was picked, addressed to one chat.
-3. **The taking.** That chat's plugin takes it: the program gives the file a name of its own,
-   which only one can do, reads it and deletes it. So it is taken once, and never by a chat
+3. **The taking.** That chat's plugin takes it: the program makes a second file beside it,
+   which only one can do, reads the review and deletes both. So it is taken once, and never by a chat
    it is not for.
 4. **The start.** The plugin builds the command from what was picked, by the rules of the
    pane, and runs it as the pane does. Claude Code keeps it until the chat's turn has

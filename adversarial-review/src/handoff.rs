@@ -8,9 +8,11 @@
 //! - `chat-<chat>.json`: a chat's answer.
 //! - `give-<chat>-<token>.json`: a review for that chat.
 //!
-//! A review is taken by giving its file another name, which of several only
-//! one can do. The view takes it back in the same way, so that a review never
-//! starts once the person was told that it does not.
+//! A review is taken by making a file beside it, `taken-<its name>`, that must
+//! not be there yet, which of several only one can do. The view takes it back
+//! in the same way, so that a review never starts once the person was told
+//! that it does not. To give its file another name would not do: on Windows
+//! several can, one after the other, once each has opened it.
 
 use std::{
 	collections::BTreeMap,
@@ -23,10 +25,7 @@ use std::{
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use crate::{
-	path::told,
-	runs::{rename, replace},
-};
+use crate::{path::told, runs::replace};
 
 /// How long a call and an answer count. Each side renews its own long before.
 const FRESH: Duration = Duration::from_secs(10);
@@ -189,16 +188,13 @@ fn found(
 
 /// Deletes what somebody left here who was stopped. A review is left for the
 /// view that gave it, which would else take it for taken: a computer may have
-/// slept for hours in between.
+/// slept for hours in between. So is the word that somebody has it.
 fn sweep(folder: &Path, now: SystemTime) {
 	let entries = fs::read_dir(folder).into_iter().flatten().flatten();
 	for path in entries.map(|entry| entry.path()) {
 		let name = path.file_name().unwrap_or_default().to_string_lossy();
-		let most = if name.starts_with("give-") {
-			FORGOTTEN
-		} else {
-			LEFT
-		};
+		let is_kept = name.starts_with("give-") || name.starts_with("taken-");
+		let most = if is_kept { FORGOTTEN } else { LEFT };
 		if age(&path, now).is_some_and(|age| age > most) {
 			// Another may be at it too.
 			let _ = fs::remove_file(path);
@@ -206,13 +202,23 @@ fn sweep(folder: &Path, now: SystemTime) {
 	}
 }
 
+/// The file that says that somebody has a review.
+fn claim_of(path: &Path) -> PathBuf {
+	let name = path.file_name().unwrap_or_default().to_string_lossy();
+	// Of another kind, so that nobody takes it for a review.
+	path.with_file_name(format!("taken-{name}"))
+}
+
 /// Takes a review, if nobody has yet.
 fn take(path: &Path) -> Option<Asked> {
-	// Of another kind, so that nobody looks for it.
-	let own = path.with_file_name(format!("taken-{}", token()));
-	rename(path, &own).ok()?;
-	let asked = read(&own);
-	let _ = fs::remove_file(own);
+	let claim = claim_of(path);
+	fs::File::create_new(&claim).ok()?;
+	let asked = read(path);
+	let _ = fs::remove_file(path);
+	// Where it cannot be deleted, it stays taken.
+	if !path.exists() {
+		let _ = fs::remove_file(claim);
+	}
 	asked
 }
 
@@ -453,7 +459,7 @@ mod tests {
 	fn a_review_is_had_by_one_alone() {
 		let held = Held::new();
 		let caller = held.caller();
-		for _ in 0..10 {
+		for _ in 0..100 {
 			let given = caller
 				.give(&chat("one"), what(), false)
 				.expect("it is given");
@@ -487,6 +493,24 @@ mod tests {
 			});
 			assert_eq!(taken, 1);
 		}
+	}
+
+	/// Whoever has it may not be done with its file yet.
+	#[test]
+	fn a_review_that_somebody_has_is_not_taken_again() {
+		let held = Held::new();
+		let caller = held.caller();
+		let given = caller.give(&chat("one"), what(), false).expect("given");
+		let claim = claim_of(&given.path);
+		fs::write(&claim, "").expect("it is written");
+		assert_eq!(held.meet("one", &held.root(), 0), None);
+		assert!(!given.take_back(), "the chat has it");
+		assert!(given.path.exists() && claim.exists());
+		held.meet("one", &held.root(), 6 * 60 * 60);
+		assert!(
+			!given.take_back(),
+			"the computer slept, and the chat has it"
+		);
 	}
 
 	/// Nothing starts long after the person asked for it, nor once they left.

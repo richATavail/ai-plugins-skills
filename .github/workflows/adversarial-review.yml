@@ -73,7 +73,8 @@ jobs:
         run: .github/needs-nothing.sh build/${{ matrix.build }}/adversarial-review*
       - name: Test the program
         working-directory: adversarial-review
-        run: cargo test --locked --target "$TARGET"
+        # All of them, so that one run tells everything that fails there.
+        run: cargo test --locked --no-fail-fast --target "$TARGET"
       - name: Test the plugin with this build
         if: ${{ !cancelled() }}
         working-directory: plugins/claude-code/adversarial-review

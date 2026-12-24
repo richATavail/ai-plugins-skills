@@ -488,7 +488,7 @@ mod tests {
 	#[test]
 	fn what_is_picked_is_measured() {
 		let held = tempfile::tempdir().expect("a folder can be made");
-		let root = held.path();
+		let root = &crate::path::real(held.path());
 		fs::create_dir_all(root.join("target")).expect("it is made");
 		fs::write(root.join("a.rs"), "one\ntwo").expect("it is written");
 		fs::write(root.join("b.bin"), "\0").expect("it is written");
