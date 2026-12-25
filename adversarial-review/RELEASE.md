@@ -1,5 +1,12 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.10.0**
+
+- Each review ends with a conclusion: ready, ready after the findings it names, or not yet, and why.
+- Each review says what its reviewer did not check: what it left out, could not run, or took on trust.
+- When you settle a finding, the command that showed it can be kept with it, and your own severity beside the reviewer's.
+- Fixed: a deep review of a change now names, in its report, a dimension whose reviewer did not finish and a finding that no verifier checked. Until now only the chat said so.
+
 **New in 0.9.3**
 
 - Fixed: Claude's review tools and the pane failed once the folder a chat was in had been deleted, such as a removed worktree.

@@ -17,6 +17,7 @@ import { argsFor } from '../hooks/handoff.ts'
 import type { Asked } from '../hooks/handoff.ts'
 import { programOf } from '../hooks/program.ts'
 import { TOOLS, givenBy, jobOf } from '../hooks/tools.ts'
+import { buildRun } from '../hooks/summary.ts'
 import type { CommandResult } from '../types'
 
 const BUILD =
@@ -111,17 +112,22 @@ test('a change is reviewed, its findings settled, and the run closed and deleted
   await call(cwd, 'review_note', { run, finding: finding('F1', 'high') })
   await call(cwd, 'review_note', { run, finding: finding('F2', 'low') })
   await call(cwd, 'review_note', { run, check: { name: 'test-gaps', covered: 'all of a.py' } })
+  const gap = { what: 'a reinstall', kind: 'could_not_run', why: 'no Windows' }
+  await call(cwd, 'review_note', { run, not_checked: gap })
+  await assert.rejects(call(cwd, 'review_note', { run, conclusion: { says: 'ready', why: 'fine' } }), /F1.*high/)
+  await call(cwd, 'review_note', { run, conclusion: { says: 'ready_after', after: ['F1'], why: 'It loses data.' } })
   await assert.rejects(call(cwd, 'review_note', { run, finding: finding('F2', 'low') }), /F2.*taken/)
   const verdicts = [{ id: 'F2', refuted: true, verdict: 'plausible', reason: 'no' }]
   await call(cwd, 'review_run', { action: 'verdicts', run, verdicts })
   const ended = await call(cwd, 'review_run', { action: 'finish', run })
   assert.deepEqual(ended.counts, { high: 1, medium: 0, low: 0 })
+  assert.deepEqual([ended.conclusion.words, ended.not_checked], ['ready after F1 (open)', [gap]])
   assert.deepEqual(ended.high, [{ id: 'F1', summary: finding('F1', 'high').summary }])
   assert.match(readFileSync(fileURLToPath(ended.report), 'utf8'), /it&#x27;s &quot;so&quot; &lt;b&gt; \$\(x\) é/)
 
   const [listed] = (await call(cwd, 'review_run', { action: 'list', status: 'pending' })).runs
   await assert.rejects(call(cwd, 'review_run', { action: 'close', run: listed.id, by: 'agent' }), /F1/)
-  await call(cwd, 'review_run', { action: 'set', run: listed.id, findings: ['F1'], status: 'fixed', resolution: 'done' })
+  await call(cwd, 'review_run', { action: 'set', run: listed.id, findings: ['F1'], status: 'fixed', resolution: 'done', severity: 'low', command: 'npm test', showed: 'ok' })
   await assert.rejects(call(cwd, 'review_delete', { run: listed.id }), /closed/)
   await call(cwd, 'review_run', { action: 'close', run: listed.id, by: 'agent', note: 'abc' })
   await call(cwd, 'review_run', { action: 'reopen', run: listed.id })
@@ -154,6 +160,44 @@ test('existing code is measured, divided, and read by two reviewers', async () =
   assert.deepEqual([ended.counts.medium, ended.coverage], [2, { files_read_in_full: 1, files: 2 }])
 })
 
+test('a deep review of a change names its reviewers, and whose work is missing', async () => {
+  const cwd = project()
+  const change = { scope: 'uncommitted', dimensions: ['test-gaps', 'public-interface'] }
+  const { run } = await call(cwd, 'review_run', { action: 'start', change, choices: { ...choices, mode: 'deep' } })
+  await call(cwd, 'review_note', { run, finding: finding('D1-F1', 'medium') })
+  await call(cwd, 'review_note', { run, conclusion: { reviewer: 'D1', says: 'ready', why: 'fine' } })
+  const ended = await call(cwd, 'review_run', { action: 'finish', run, failed: ['D2'] })
+  assert.deepEqual(ended.conclusion.missing, ['D2'])
+  assert.match(readFileSync(fileURLToPath(ended.report), 'utf8'), /confirmed · not verified · open/)
+})
+
+// The pane reads the files itself, and must not say otherwise than the report.
+test('the pane and the program put conclusions together alike', () => {
+  const cases = JSON.parse(readFileSync(new URL('../../../../contract/adversarial-review/conclusions.json', import.meta.url), 'utf8')) as {
+    case: string
+    reviewers: string[]
+    failed: string[]
+    findings: [string, string, string][]
+    given: [string, string, string[]][]
+    title: string
+  }[]
+  const lines = (all: unknown[]) => all.map(one => `${JSON.stringify(one)}\n`).join('')
+  assert.ok(cases.length > 8)
+  for (const { case: name, reviewers, failed, findings, given, title } of cases) {
+    const named = reviewers.filter(id => id !== '').map(id => ({ id, dimension: 'd', files: 'parts/P1.txt', failed: failed.includes(id) }))
+    // Those of existing code are P1 and so on, those of a change D1.
+    const who = named[0]?.id.startsWith('P') ? { reviewers: named } : named.length > 0 ? { mode: 'deep', dimension_reviewers: named } : {}
+    const view = buildRun(
+      JSON.stringify({ run_id: 'r', state: 'complete', ...who }),
+      lines(findings.map(([id, severity, status]) => ({ id, severity, status }))),
+      '',
+      '',
+      { gaps: '', conclusions: lines(given.map(([reviewer, says, after]) => ({ reviewer, says, after, why: 'w' }))) },
+    )
+    assert.equal(view.conclusion, title, name)
+  }
+})
+
 /** Every JSON example of a call in the text that Claude acts on. */
 function examples(): { file: string; input: Record<string, unknown> }[] {
   return ['adversarial-review/SKILL.md', 'adversarial-review/path-review.md', 'adversarial-review/reviewer-brief.md', 'adversarial-review-resolve/SKILL.md'].flatMap(
@@ -174,7 +218,7 @@ test('what the skills say to send is what the tools take', () => {
   for (const { file, input } of examples()) {
     // The rest is for the workflow, or a piece of a call.
     if (!('run' in input) && !('action' in input)) continue
-    const name = 'action' in input ? (['measure', 'divide'].includes(input.action as string) ? 'review_target' : 'review_run') : 'finding' in input || 'check' in input || 'read' in input ? 'review_note' : 'review_delete'
+    const name = 'action' in input ? (['measure', 'divide'].includes(input.action as string) ? 'review_target' : 'review_run') : 'finding' in input || 'check' in input || 'read' in input || 'not_checked' in input || 'conclusion' in input ? 'review_note' : 'review_delete'
     const schema = TOOLS.find(one => one.name === name)?.inputSchema as Schema
     // An example may name the choices there are, as "branch | uncommitted".
     const wrong = strays(schema, input, name).filter(stray => !/ is .*(?: \| |<)/.test(stray) && !/is missing$/.test(stray))

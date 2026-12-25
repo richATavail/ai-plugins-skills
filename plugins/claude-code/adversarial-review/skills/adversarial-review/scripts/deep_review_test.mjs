@@ -23,12 +23,13 @@ const { brief: _, ...PATH } = { ...CHANGE, isGit: true }
 
 // Runs the workflow. Each reviewer reports one finding, numbered by the
 // prefix its prompt gives it, unless `fails` names that prefix.
-async function run(args, fails = []) {
+async function run(args, fails = [], unanswered = []) {
   const calls = []
   const agent = async (prompt, options) => {
     calls.push({ prompt, ...options })
     if (options.phase === 'Verify') {
       const id = /"id": "([^"]+)"/.exec(prompt)[1]
+      if (unanswered.includes(id)) return null
       return { verdicts: [{ id, refuted: false, verdict: 'confirmed', reason: 'r', located: true }] }
     }
     const prefix = /Number your findings (\S+)-F1/.exec(prompt)[1]
@@ -54,6 +55,9 @@ const tests = {
     assert.ok(reviews[1].prompt.includes('D2-F1, D2-F2'))
     assert.ok(reviews[1].prompt.endsWith('\n\nTHE BRIEF'))
     assert.ok(!reviews[1].prompt.includes('coverage'))
+    // It names itself in its conclusion, which is of its own dimension alone.
+    assert.ok(reviews[1].prompt.includes('is "D2"'))
+    assert.ok(reviews[1].prompt.includes('conclusion'))
     assert.ok(checks[0].prompt.includes('git repository at /r'))
     // As review_run takes them: whether a verifier found the file is told apart.
     assert.deepEqual(result.verdicts[0], { id: 'D1-F1', refuted: false, verdict: 'confirmed', reason: 'r' })
@@ -85,6 +89,13 @@ const tests = {
     assert.deepEqual(result.failedReviewers, ['P2-D1'])
     assert.deepEqual(result.failedDimensions, ['test-gaps'])
     assert.equal(result.verdicts.length, 3)
+  },
+  // The report says so: it is given to review_run as it is.
+  'a finding that no verifier answers is named': async () => {
+    const { result } = await run(CHANGE, [], ['D1-F1'])
+    assert.deepEqual([result.unverified, result.verdicts.map(v => v.id)], [['D1-F1'], ['D2-F1']])
+    const failed = await run(CHANGE, ['D2'])
+    assert.deepEqual(failed.result.failedReviewers, ['D2'])
   },
   // Told of a repository that is not there, an agent wastes its time on git.
   'no one is told of git where there is none': async () => {

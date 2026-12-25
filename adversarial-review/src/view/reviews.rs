@@ -10,7 +10,7 @@ use std::{
 };
 
 use crate::{
-	run::{self, Check, Facts, Finding, Run},
+	run::{self, Check, Conclusion, Facts, Finding, Gap, Run},
 	runs, time,
 };
 
@@ -20,10 +20,12 @@ use crate::{
 pub(crate) const QUIET: Duration = Duration::from_secs(10 * 60);
 
 /// The files of a review that are watched.
-const FILES: [&str; 4] = [
+const FILES: [&str; 6] = [
 	"run.json",
 	"findings.jsonl",
 	"checks.jsonl",
+	"not_checked.jsonl",
+	"conclusions.jsonl",
 	// Not shown, but it tells that somebody is at work.
 	"coverage.jsonl",
 ];
@@ -54,6 +56,10 @@ pub(crate) struct Written {
 	pub(crate) findings: Vec<Finding>,
 	/// What was checked, or why that cannot be read.
 	pub(crate) checks: Result<Vec<Check>, String>,
+	/// What was not checked, as in [`Run::gaps`], or why that cannot be read.
+	pub(crate) gaps: Result<Option<Vec<Gap>>, String>,
+	/// What the reviewers concluded, likewise.
+	pub(crate) conclusions: Result<Option<Vec<Conclusion>>, String>,
 }
 
 /// One review.
@@ -80,6 +86,8 @@ impl Review {
 				facts,
 				findings,
 				checks,
+				gaps: run::gaps(&folder),
+				conclusions: run::conclusions(&folder),
 			}
 		});
 		Self {
@@ -144,7 +152,7 @@ type Stamp = Option<(u64, Option<SystemTime>)>;
 
 /// What a review's files are like now; `None` for a folder that is none, or
 /// not yet: one is made before its files are.
-fn stamps(folder: &Path) -> Option<[Stamp; 4]> {
+fn stamps(folder: &Path) -> Option<[Stamp; FILES.len()]> {
 	let stamps = FILES.map(|name| {
 		let found = fs::symlink_metadata(folder.join(name)).ok()?;
 		Some((found.len(), found.modified().ok()))
@@ -156,7 +164,7 @@ fn stamps(folder: &Path) -> Option<[Stamp; 4]> {
 #[derive(Debug, Default)]
 pub(crate) struct Reader {
 	/// Each by its name, with what its files were like just before it was read.
-	known: HashMap<String, ([Stamp; 4], Rc<Review>)>,
+	known: HashMap<String, ([Stamp; FILES.len()], Rc<Review>)>,
 	/// Whether they were ever read.
 	is_read: bool,
 }
@@ -223,6 +231,10 @@ pub(crate) mod made {
 			resolution: String::new(),
 			evidence: "A made-up bank: two charges.".to_owned(),
 			also_at: Vec::new(),
+			own_severity: String::new(),
+			settled_command: String::new(),
+			settled_showed: String::new(),
+			is_verified: false,
 		}
 	}
 
@@ -252,6 +264,8 @@ pub(crate) mod made {
 			paths: Vec::new(),
 			excluded: Vec::new(),
 			reviewers: Vec::new(),
+			dimension_reviewers: Vec::new(),
+			marks_verified: false,
 			is_closed: false,
 		};
 		let check = Check {
@@ -268,8 +282,34 @@ pub(crate) mod made {
 				facts,
 				findings,
 				checks: Ok(vec![check]),
+				gaps: Ok(None),
+				conclusions: Ok(None),
 			}),
 		}
+	}
+
+	/// The same review with what its reviewer left unchecked and concluded.
+	pub(crate) fn saying(
+		mut review: Review,
+		says: &str,
+		after: &[&str],
+	) -> Review {
+		if let Ok(written) = &mut review.written {
+			// One reviewer that has no name.
+			written.facts.mode = "base".to_owned();
+			written.gaps = Ok(Some(vec![Gap {
+				what: "a reinstall while it runs".to_owned(),
+				kind: "could_not_run".to_owned(),
+				why: "there is no Windows here".to_owned(),
+			}]));
+			written.conclusions = Ok(Some(vec![Conclusion {
+				reviewer: String::new(),
+				says: says.to_owned(),
+				after: after.iter().map(|id| (*id).to_owned()).collect(),
+				why: "Money can be taken twice.".to_owned(),
+			}]));
+		}
+		review
 	}
 
 	/// The same review with its facts changed.
@@ -361,6 +401,27 @@ mod tests {
 			assert_eq!(all.len(), 1);
 			let why = all[0].written.as_ref().expect_err("it is none");
 			assert_eq!(why, "findings.jsonl is not a plain file");
+		}
+	}
+
+	/// What a reviewer says last is shown at the next look, and a damaged word
+	/// of it does not hide what was found.
+	#[test]
+	fn word_of_the_whole_is_a_change() {
+		let folder = tempfile::tempdir().expect("a folder can be made");
+		put(folder.path(), "20260101T000000Z-aaa", "");
+		let mut reader = Reader::default();
+		reader.look(folder.path()).expect("there is one");
+		let run = folder.path().join("20260101T000000Z-aaa");
+		for name in ["not_checked.jsonl", "conclusions.jsonl"] {
+			fs::write(run.join(name), "{}\n").expect("written");
+			let all = reader.look(folder.path()).expect("it changed");
+			let written = all[0].written.as_ref().expect("the rest reads");
+			let is_told = match name {
+				"not_checked.jsonl" => written.gaps.is_err(),
+				_ => written.conclusions.is_err(),
+			};
+			assert!(is_told, "{name}");
 		}
 	}
 

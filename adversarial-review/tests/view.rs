@@ -341,8 +341,12 @@ fn what_an_agent_settled_first_stands() {
 	let mut shown = project.shown();
 	shown.press("3Issue 9");
 	shown.see("Issue 9");
-	runs::set(&project.run(), &["F1".into()], "fixed", Some("by an agent"))
-		.expect("it is set");
+	let given = runs::Settlement {
+		status: "fixed",
+		resolution: Some("by an agent"),
+		..runs::Settlement::default()
+	};
+	runs::set(&project.run(), &["F1".into()], given).expect("it is set");
 	shown.press("\r");
 	shown.see("F1 has changed since you read it");
 	shown.see("Issue 9");

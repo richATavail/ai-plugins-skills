@@ -15,6 +15,7 @@
 //! - [`handoff`] passes a review from the view to a Claude chat.
 //! - `install` puts a copy of this program where the person can start it.
 //! - [`job`] is how the plugin asks for any of this.
+//! - [`conclusion`] is what the reviewers say of the whole.
 //! - [`target`] works out which files a review is to read.
 //! - [`config`] is what a person set for it.
 //! - [`view`] shows the runs of a project in a terminal.
@@ -24,6 +25,7 @@
 //! What they gave is kept as cases in `contract/adversarial-review`, at the
 //! top of the repository.
 
+pub mod conclusion;
 pub mod config;
 pub mod editor;
 pub mod finish;

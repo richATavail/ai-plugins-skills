@@ -3,7 +3,11 @@
 //! Several reviewers may do so at once. A note that is wrong is refused with
 //! what is wrong, while its reviewer can still mend it.
 
-use std::{fs::OpenOptions, io::Write, path::Path};
+use std::{
+	fs::{self, OpenOptions},
+	io::Write,
+	path::Path,
+};
 
 use serde_json::{Value, json};
 
@@ -36,6 +40,10 @@ pub enum Note {
 	Finding(Object),
 	/// It checked something.
 	Check(Object),
+	/// It left something unchecked.
+	Gap(Object),
+	/// It says whether what it reviewed can go in.
+	Conclusion(Object),
 	/// It read files in full.
 	Read {
 		/// Its ID.
@@ -58,6 +66,10 @@ pub fn add(run: &Path, note: &Note) -> Result<(), String> {
 	let (name, line) = match note {
 		Note::Finding(given) => ("findings.jsonl", finding(run, given)?),
 		Note::Check(given) => ("checks.jsonl", check(given)?),
+		Note::Gap(given) => ("not_checked.jsonl", gap(given)?),
+		Note::Conclusion(given) => {
+			("conclusions.jsonl", conclusion(run, &facts, given)?)
+		}
 		Note::Read { reviewer, files } => {
 			("coverage.jsonl", read(run, &facts, reviewer, files)?)
 		}
@@ -128,6 +140,91 @@ fn check(given: &Object) -> Result<Object, String> {
 	Ok(given.clone())
 }
 
+/// Checks what a reviewer says it did not check.
+fn gap(given: &Object) -> Result<Object, String> {
+	only(given, &["what", "kind", "why"])?;
+	let read = run::gap(given)?;
+	says("what", &read.what)?;
+	says("why", &read.why)?;
+	Ok(given.clone())
+}
+
+/// Checks a conclusion, and gives it with its reviewer's name.
+fn conclusion(
+	run: &Path,
+	facts: &Facts,
+	given: &Object,
+) -> Result<Object, String> {
+	only(given, &["reviewer", "says", "after", "why"])?;
+	let read = run::conclusion(given)?;
+	says("why", &read.why)?;
+	let speakers = facts.speakers();
+	if speakers.is_empty() {
+		return Err(
+			"this review began before its reviewers were named, so it \
+		            takes no conclusion"
+				.into(),
+		);
+	}
+	let known = || {
+		let ids: Vec<&str> = speakers.iter().map(|(id, _)| *id).collect();
+		ids.join(", ")
+	};
+	let reviewer = match (&*read.reviewer, &*speakers) {
+		("", [(only, _)]) => *only,
+		("", _) => {
+			let known = known();
+			return Err(format!("field 'reviewer' must be one of {known}"));
+		}
+		(name, [("", _)]) => {
+			return Err(format!(
+				"there is no reviewer '{name}'; this review has one, which \
+				 needs no name"
+			));
+		}
+		(name, all) if all.iter().any(|(id, _)| *id == name) => name,
+		(name, _) => {
+			let known = known();
+			return Err(format!(
+				"there is no reviewer '{name}'; there are {known}"
+			));
+		}
+	};
+	let is_after = read.says == "ready_after";
+	if is_after && read.after.is_empty() {
+		return Err(
+			"field 'after' must name the findings to be dealt with first"
+				.into(),
+		);
+	}
+	if !is_after && !read.after.is_empty() {
+		return Err("only ready_after has a field 'after'".into());
+	}
+	let found = whole(run)?;
+	let is = |one: &Object, key: &str, value: &str| {
+		one.get(key).and_then(Value::as_str) == Some(value)
+	};
+	let is_there = |id: &&String| found.iter().any(|one| is(one, "id", id));
+	if let Some(strange) = read.after.iter().find(|id| !is_there(id)) {
+		return Err(format!("there is no finding '{strange}' in this run"));
+	}
+	// With several, one cannot know what the others found.
+	if read.says == "ready" && speakers.len() == 1 {
+		let high = found.iter().find(|one| is(one, "severity", "high"));
+		if let Some(id) = high.and_then(|one| one.get("id")?.as_str()) {
+			return Err(format!(
+				"{id} is high, so this is not ready; say ready_after or \
+				 not_yet"
+			));
+		}
+	}
+	let mut line = given.clone();
+	if !reviewer.is_empty() {
+		line.insert("reviewer".into(), reviewer.into());
+	}
+	Ok(line)
+}
+
 /// Checks which files a reviewer says it read.
 fn read(
 	run: &Path,
@@ -195,9 +292,17 @@ pub(crate) fn mend(run: &Path, name: &str) -> Result<(), String> {
 
 /// Adds a line to a file, in one write.
 fn append(run: &Path, name: &str, line: &str) -> Result<(), String> {
-	mend(run, name)?;
+	let is_new = ["not_checked.jsonl", "conclusions.jsonl"].contains(&name)
+		&& fs::symlink_metadata(run.join(name)).is_err();
+	if !is_new {
+		mend(run, name)?;
+	}
 	let failed = |error| format!("{name} could not be written: {error}");
-	let file = OpenOptions::new().append(true).open(run.join(name));
+	let file = OpenOptions::new()
+		.append(true)
+		// A run may have begun with a program that did not make this one.
+		.create_new(is_new)
+		.open(run.join(name));
 	let mut file = file.map_err(failed)?;
 	file.write_all(line.as_bytes()).map_err(failed)
 }

@@ -15,6 +15,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
+	conclusion::Outcome,
 	editor::{self, Places},
 	finish::{address, finish},
 	handoff::{self, Chat},
@@ -22,8 +23,8 @@ use crate::{
 	json::Object,
 	note::{self, Note},
 	path::told,
-	run::{SEVERITIES, STATUSES},
-	runs::{self, FOLDER, Summary},
+	run::{self, Gap, SEVERITIES, STATUSES},
+	runs::{self, FOLDER, Settlement, Summary},
 	start::{self, Change, Choices},
 	target::{self, Measurement, Parts, Selection},
 };
@@ -124,11 +125,17 @@ enum Changed {
 		base: String,
 		/// The only file or folder that counts.
 		unit: Option<String>,
+		/// Deep: the dimensions, each with a reviewer.
+		#[serde(default)]
+		dimensions: Vec<String>,
 	},
 	/// What is not committed.
 	Uncommitted {
 		/// The only file or folder that counts.
 		unit: Option<String>,
+		/// As for a branch.
+		#[serde(default)]
+		dimensions: Vec<String>,
 	},
 }
 
@@ -205,6 +212,12 @@ enum Runs {
 		status: String,
 		/// What was done.
 		resolution: Option<String>,
+		/// How severe whoever acted on them holds them to be.
+		severity: Option<String>,
+		/// The command that showed it.
+		command: Option<String>,
+		/// What that showed.
+		showed: Option<String>,
 	},
 	/// To record what verifiers made of findings.
 	Verdicts {
@@ -248,6 +261,10 @@ struct Noted {
 	finding: Option<Object>,
 	/// Something checked.
 	check: Option<Object>,
+	/// Something not checked.
+	not_checked: Option<Object>,
+	/// Whether it can go in.
+	conclusion: Option<Object>,
 	/// Files read in full.
 	read: Option<ReadFiles>,
 }
@@ -332,6 +349,10 @@ fn standing(run: &Summary) -> Value {
 		.zip(run.counts)
 		.map(|(status, count)| ((*status).to_owned(), count.into()))
 		.collect();
+	let conclusion = match &run.outcome {
+		Ok(outcome) => outcome.as_ref().map(Outcome::words),
+		Err(why) => Some(format!("not readable: {why}")),
+	};
 	json!({
 		"id": run.id,
 		"age_days": run.age_days,
@@ -339,7 +360,15 @@ fn standing(run: &Summary) -> Value {
 		"review": run.review,
 		"asked": run.asked,
 		"findings": counts,
+		"conclusion": conclusion,
 	})
+}
+
+/// What was not checked, as an agent is told.
+fn gaps(gaps: &[Gap]) -> Value {
+	gaps.iter()
+		.map(|one| json!({"what": one.what, "kind": one.kind, "why": one.why}))
+		.collect()
 }
 
 /// Does what one of Claude's tools asks for.
@@ -421,6 +450,8 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 				"counts": counts,
 				"coverage": coverage,
 				"high": high,
+				"conclusion": ended.outcome.map(|one| one.told()),
+				"not_checked": ended.gaps.as_deref().map(gaps),
 			}))
 		}
 		Runs::List { cwd, status } => {
@@ -441,7 +472,17 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 		Runs::Find { cwd, run } => {
 			let run = find(&run, &cwd)?;
 			let report = run.join("report.html");
-			let mut told_of = standing(&runs::summary(&run, now));
+			let summary = runs::summary(&run, now);
+			let mut told_of = standing(&summary);
+			let unchecked = run::gaps(&run);
+			let trouble =
+				[summary.outcome.as_ref().err(), unchecked.as_ref().err()];
+			told_of["unreadable"] =
+				trouble.into_iter().flatten().cloned().collect();
+			let outcome = summary.outcome.ok().flatten();
+			told_of["conclusion"] = outcome.map(|one| one.told()).into();
+			let unchecked = unchecked.ok().flatten();
+			told_of["not_checked"] = unchecked.as_deref().map(gaps).into();
 			told_of["run"] = told(&run).into();
 			told_of["report"] =
 				report.is_file().then(|| address(&report)).into();
@@ -453,9 +494,25 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 			findings,
 			status,
 			resolution,
+			severity,
+			command,
+			showed,
 		} => {
 			let run = find(&run, &cwd)?;
-			runs::set(&run, &findings, &status, resolution.as_deref())?;
+			let proof = (command.is_some() || showed.is_some()).then(|| {
+				let text = Option::as_deref;
+				(
+					text(&command).unwrap_or_default(),
+					text(&showed).unwrap_or_default(),
+				)
+			});
+			let given = Settlement {
+				status: &status,
+				resolution: resolution.as_deref(),
+				severity: severity.as_deref(),
+				proof,
+			};
+			runs::set(&run, &findings, given)?;
 			Ok(standing(&runs::summary(&run, now)))
 		}
 		Runs::Verdicts { cwd, run, verdicts } => {
@@ -493,13 +550,23 @@ fn started(
 		described: choices.described,
 	};
 	let change = match (change, code) {
-		(Some(Changed::Branch { base, unit }), None) => Change {
+		(
+			Some(Changed::Branch {
+				base,
+				unit,
+				dimensions,
+			}),
+			None,
+		) => Change {
 			base: Some(base),
 			unit,
+			dimensions,
 		},
-		(Some(Changed::Uncommitted { unit }), None) => {
-			Change { base: None, unit }
-		}
+		(Some(Changed::Uncommitted { unit, dimensions }), None) => Change {
+			base: None,
+			unit,
+			dimensions,
+		},
 		(None, Some(code)) => {
 			let target = code.measure(cwd)?;
 			let parts = code.divide(&target)?;
@@ -544,14 +611,22 @@ fn started(
 
 /// Adds a reviewer's note.
 fn noted(given: Noted) -> Result<Value, String> {
-	let note = match (given.finding, given.check, given.read) {
-		(Some(finding), None, None) => Note::Finding(finding),
-		(None, Some(check), None) => Note::Check(check),
-		(None, None, Some(read)) => Note::Read {
-			reviewer: read.reviewer,
-			files: read.files,
-		},
-		_ => return Err("give one of finding, check or read".into()),
+	let read = given.read.map(|read| Note::Read {
+		reviewer: read.reviewer,
+		files: read.files,
+	});
+	let notes = [
+		given.finding.map(Note::Finding),
+		given.check.map(Note::Check),
+		given.not_checked.map(Note::Gap),
+		given.conclusion.map(Note::Conclusion),
+		read,
+	];
+	let mut notes = notes.into_iter().flatten();
+	let (Some(note), None) = (notes.next(), notes.next()) else {
+		return Err("give one of finding, check, not_checked, conclusion or \
+		            read"
+			.into());
 	};
 	note::add(&find(&given.run, &given.cwd)?, &note)?;
 	Ok(json!({"recorded": true}))

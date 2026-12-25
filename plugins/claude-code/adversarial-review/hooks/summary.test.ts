@@ -12,6 +12,7 @@ import {
   isRunId,
   runIds,
   runWhen,
+  severityText,
   statusText,
   stepSelection,
 } from './summary'
@@ -136,6 +137,65 @@ test('run ids are listed newest first and other names are ignored', () => {
 test('checks recorded so far are counted', () => {
   const checks = '{"name":"a","covered":"x"}\n{"name":"b","covered":"y"}\n'
   expect(buildRun(RUN, '', checks).checks).toBe(2)
+})
+
+const SAID = JSON.stringify({ says: 'ready_after', after: ['F1'], why: 'It loses data.' })
+const GAP = JSON.stringify({ what: 'a reinstall', kind: 'could_not_run', why: 'no Windows' })
+const DONE = JSON.stringify({ run_id: 'r1', state: 'complete' })
+
+test('a run says what its reviewer concluded, and not before it is over', () => {
+  // The rule itself is held to the program's by the cases both read.
+  const view = buildRun(DONE, line('F1', 'high', 'fixed'), '', '', { gaps: GAP, conclusions: SAID })
+  expect(view.conclusion).toBe('Ready after F1 (fixed)')
+  expect(view.reasons).toEqual(['It loses data.'])
+  expect(view.gaps).toEqual([{ what: 'a reinstall', why: 'could not be run: no Windows' }])
+  const running = buildRun(RUN, line('F1', 'high'), '', '', { gaps: GAP, conclusions: SAID })
+  expect([running.conclusion, running.reasons, running.gaps.length]).toEqual(['', [], 1])
+})
+
+test('nothing is said of a conclusion for a run from before', () => {
+  // It would read as if its reviewer had been asked and kept silent.
+  expect(buildRun(DONE, '').conclusion).toBe('')
+  expect(buildRun(DONE, '', '', '', { gaps: null, conclusions: null }).conclusion).toBe('')
+  expect(buildRun(DONE, '', '', '', { gaps: '', conclusions: '' }).conclusion).toBe('No conclusion: the reviewer gave none')
+})
+
+test('a conclusion that cannot be read is not passed over', () => {
+  // The one before it may have said the opposite.
+  const view = buildRun(DONE, '', '', '', { gaps: '{"what": 1}\n', conclusions: `${SAID}\n{"says": "fine"}\n` })
+  expect(view.conclusion).toBe('conclusions.jsonl could not be read')
+  expect(view.gaps).toEqual([{ what: 'not_checked.jsonl', why: 'could not be read in part' }])
+})
+
+test('a deep review from before its reviewers were named has no conclusion', () => {
+  const run = JSON.stringify({ run_id: 'r1', state: 'complete', mode: 'deep' })
+  expect(buildRun(run, '', '', '', { gaps: '', conclusions: '' }).conclusion).toBe('')
+})
+
+test('each of several reviewers gives its reason, and one that failed is a gap', () => {
+  const reviewers = [{ id: 'D1', dimension: 'test-gaps' }, { id: 'D2', dimension: 'public-interface', failed: true }]
+  const run = JSON.stringify({ run_id: 'r1', state: 'complete', dimension_reviewers: reviewers })
+  const said = JSON.stringify({ reviewer: 'D1', says: 'not_yet', why: 'No test runs.' })
+  const view = buildRun(run, '', '', '', { gaps: '', conclusions: said })
+  expect(view.conclusion).toBe('No conclusion for the whole: D2 did not finish')
+  expect(view.reasons).toEqual(['D1: not yet. No test runs.'])
+  expect(view.gaps).toEqual([{ what: 'public-interface', why: 'its reviewer (D2) did not finish' }])
+})
+
+test('a finding has both severities, and what settled it', () => {
+  const settled = { ...JSON.parse(line('F1', 'high', 'fixed')), own_severity: 'low', resolution: 'a guard', settled_command: 'npm test', settled_showed: 'ok' }
+  const run = JSON.stringify({ run_id: 'r1', state: 'complete', marks_verified: true })
+  const view = buildRun(run, JSON.stringify(settled))
+  expect(view.findings[0]).toMatchObject({ severity: 'high', ownSeverity: 'low', resolution: 'a guard', settledCommand: 'npm test', settledShowed: 'ok', isUnverified: true })
+  expect(view.counts.high).toBe(1)
+  // Nobody was to verify it, or somebody did, or may yet.
+  const verified = JSON.stringify({ ...settled, verified: true })
+  expect(buildRun(run, verified).findings[0]?.isUnverified).toBe(false)
+  expect(buildRun(DONE, JSON.stringify(settled)).findings[0]?.isUnverified).toBe(false)
+  const running = JSON.stringify({ run_id: 'r1', state: 'running', marks_verified: true })
+  expect(buildRun(running, JSON.stringify(settled)).findings[0]?.isUnverified).toBe(false)
+  expect(severityText(view.findings[0]!)).toBe('high, rated low since')
+  expect(severityText(buildRun(RUN, line('F1', 'low')).findings[0]!)).toBe('low')
 })
 
 test('a divider is at least one cell and as wide as asked', () => {

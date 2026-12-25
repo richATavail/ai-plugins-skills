@@ -24,7 +24,18 @@ export type FindingView = {
   verdict: string
   evidence: string
   alsoAt: string[]
+  // By whoever acted on it; '' where they gave none.
+  ownSeverity: string
+  resolution: string
+  // The command that showed what became of it, and what it showed; '' for none.
+  settledCommand: string
+  settledShowed: string
+  // Whether a verifier was to answer on it, and none did.
+  isUnverified: boolean
 }
+
+/** Something that was not checked, and why. */
+export type GapView = { what: string; why: string }
 
 export type RunView = {
   runId: string
@@ -41,6 +52,12 @@ export type RunView = {
   // Recorded findings that could not be read, so are missing from the rest.
   unreadable: number
   checks: number
+  // What the reviewers concluded together; '' while they are at work, and for
+  // a run from before they were asked.
+  conclusion: string
+  // Why, by each of them.
+  reasons: string[]
+  gaps: GapView[]
   root: string
 }
 
@@ -120,6 +137,8 @@ declare module 'claude-code' {
       selected: string | null
       filter: Severity | null
       picking: boolean
+      // Whether the reasons for the conclusion, and the gaps, are open.
+      explaining: boolean
       pinned: string | null
       runs: string[]
       // The id of the closed run whose deletion awaits a y or x.

@@ -34,9 +34,15 @@ including code you wrote yourself, and it never fixes anything or commits.
   the reviewer also checks the code against the wovenspec graph; if the file is
   there but the tools are not, it says so and runs the generic review.
 
+The reviewer ends with a **conclusion**: `ready`, `ready after` the findings it names,
+or `not yet`, and why. It also says **what it did not check**: what it left out, could not
+run, or took on trust. Of several reviewers the strictest counts, and if one did not
+finish there is no conclusion for the whole. It is an opinion for you to weigh: nothing
+goes in, or is kept out, because of it.
+
 The review runs in the background. Each run is written to
 `.adversarial-review/<run id>/` in the repository (`findings.jsonl`,
-`checks.jsonl`, `run.json` and `report.html`); the folder is added to the
+`checks.jsonl`, `not_checked.jsonl`, `conclusions.jsonl`, `run.json` and `report.html`); the folder is added to the
 repository's local git exclude. Reports are kept until you delete them.
 
 **Closing a run.** The review's last message says how each finding is recorded

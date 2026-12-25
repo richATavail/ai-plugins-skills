@@ -11,7 +11,7 @@ use std::{
 
 use adversarial_review::{
 	run::{Finding, Run, STATUSES},
-	runs::{self, FOLDER, Settling},
+	runs::{self, FOLDER, Settlement, Settling},
 };
 use common::{bytes, cases, must_name, put};
 use serde_json::{Value, json};
@@ -19,6 +19,15 @@ use serde_json::{Value, json};
 /// The time the cases were made at: 2026-01-11, midnight in UTC.
 fn now() -> SystemTime {
 	UNIX_EPOCH + Duration::from_secs(1_768_089_600)
+}
+
+/// What an agent says became of a finding.
+fn by_agent() -> Settlement<'static> {
+	Settlement {
+		status: "fixed",
+		resolution: Some("by an agent"),
+		..Settlement::default()
+	}
 }
 
 /// Does one step of a case, and gives what it gave.
@@ -41,7 +50,12 @@ fn act(out: &Path, step: &[Value]) -> Result<Value, String> {
 		"set" => {
 			let ids: Vec<String> =
 				serde_json::from_value(step[2].clone()).expect("IDs");
-			runs::set(&run, &ids, text(3), step[4].as_str())
+			let given = Settlement {
+				status: text(3),
+				resolution: step[4].as_str(),
+				..Settlement::default()
+			};
+			runs::set(&run, &ids, given)
 		}
 		"verdicts" => {
 			let given = step[2].as_array().expect("a list");
@@ -217,8 +231,7 @@ fn a_finding_is_settled_only_as_it_was_read() {
 	let folder = tempfile::tempdir().expect("a folder can be made");
 	let run = one_finding(folder.path(), "complete");
 	let seen = finding_of(&run);
-	runs::set(&run, &["F1".into()], "fixed", Some("by an agent"))
-		.expect("it is set");
+	runs::set(&run, &["F1".into()], by_agent()).expect("it is set");
 	let done = runs::settle_as_read(&run, &seen, "invalid", Some("no"));
 	assert_eq!(done, Ok(Settling::Changed));
 	assert_eq!(finding_of(&run).resolution, "by an agent");

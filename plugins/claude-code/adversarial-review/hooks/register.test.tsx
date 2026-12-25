@@ -573,6 +573,30 @@ test('the button beside a folder says what it does', async ($, on) => {
   expect(await button()).toBe('▾ close')
 })
 
+test('the pane says what the reviewer concluded and what it left unchecked', async ($, on) => {
+  const at = `${ROOT}/.adversarial-review/${OLD_RUN}`
+  const world = project({ files: { ...project().files, ...run(OLD_RUN, 'complete') } })
+  const gaps = ['a reinstall', 'an old file'].map(what => JSON.stringify({ what, kind: 'could_not_run', why: 'no Windows' }))
+  world.files[`${at}/not_checked.jsonl`] = `${gaps.join('\n')}\n`
+  world.files[`${at}/conclusions.jsonl`] = `${JSON.stringify({ says: 'ready_after', after: ['F1'], why: 'It loses data.' })}\n`
+  world.files[`${at}/findings.jsonl`] = `${JSON.stringify({
+    id: 'F1', severity: 'high', status: 'fixed', summary: 'lost', failure_scenario: 'f', verdict: 'confirmed', dimension: 'd',
+    own_severity: 'low', resolution: 'a guard', settled_command: 'npm test', settled_showed: 'all pass',
+  })}\n`
+  stand(on, world)
+  const ui = await open($)
+  const has = async (...texts: string[]) => (await Promise.all(texts.map(text => shows(ui, text)))).every(Boolean)
+  const reasons = ['It loses data.', 'a reinstall', 'could not be run: no Windows']
+  expect(await has('Ready after F1 (fixed)', '2 not checked')).toBe(true)
+  expect(await shows(ui, reasons[0]!)).toBe(false)
+  await ui.press({ key: 'why' })
+  expect(await has(...reasons)).toBe(true)
+  await ui.press({ key: 'why' })
+  expect(await shows(ui, reasons[0]!)).toBe(false)
+  await ui.press({ key: 'next' })
+  expect(await has('high, rated low since', 'a guard', 'npm test', 'all pass')).toBe(true)
+})
+
 test('a finding that cannot be read is announced', async ($, on) => {
   const files = { ...project().files, ...run(OLD_RUN, 'complete') }
   files[`${ROOT}/.adversarial-review/${OLD_RUN}/findings.jsonl`] = '{"id": "\\d"}\n'

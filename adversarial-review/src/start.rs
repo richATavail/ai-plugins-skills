@@ -27,6 +27,14 @@ use crate::{
 /// A person's own settings for a project, which git should not track.
 const OWN_SETTINGS: &str = ".claude/adversarial-review.local.toml";
 
+/// The files that any reviewer adds to.
+const NOTES: [&str; 4] = [
+	"findings.jsonl",
+	"checks.jsonl",
+	"not_checked.jsonl",
+	"conclusions.jsonl",
+];
+
 /// What the person decided about a review.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Choices {
@@ -52,6 +60,9 @@ pub struct Change {
 	pub base: Option<String>,
 	/// The only file or folder whose changes count, from the root.
 	pub unit: Option<String>,
+	/// The dimensions of a deep review, each with a reviewer of its own; empty
+	/// for a base review.
+	pub dimensions: Vec<String>,
 }
 
 /// A run that was begun on a change.
@@ -266,6 +277,13 @@ pub fn on_change(
 	home: Option<&Path>,
 	now: SystemTime,
 ) -> Result<Option<Begun>, String> {
+	let dimensions = &change.dimensions;
+	if dimensions.is_empty() == (choices.mode == "deep") {
+		return Err("a deep review, and no other, names its dimensions".into());
+	}
+	if dimensions.iter().any(|name| name.trim().is_empty()) {
+		return Err("a dimension has no name".into());
+	}
 	let root = git::root(cwd)?
 		.ok_or("this is no git repository, so there is no change to review")?;
 	let from = beginning(&root, change.base.as_deref())?;
@@ -289,8 +307,8 @@ pub fn on_change(
 	let short = git::output(&root, &["rev-parse", "--short", "HEAD"])?;
 	let suffix = String::from_utf8_lossy(&short).trim().to_owned();
 	let run = begin(&root, &suffix, now, |run| {
-		empty(run, &["findings.jsonl", "checks.jsonl"])?;
-		facts(run, choices, &from)
+		empty(run, &NOTES)?;
+		facts(run, choices, &from, &change.dimensions)
 	})?;
 	let quoted: Vec<String> =
 		specs.iter().map(|spec| format!("'{spec}'")).collect();
@@ -324,7 +342,8 @@ pub fn on_code(
 		);
 	}
 	begin(&target.root, &target.run_suffix, now, |run| {
-		empty(run, &["findings.jsonl", "checks.jsonl", "coverage.jsonl"])?;
+		empty(run, &NOTES)?;
+		empty(run, &["coverage.jsonl"])?;
 		lists(run, target, parts)?;
 		let reviewers = parts.iter().flat_map(|(id, _)| {
 			let files = format!("parts/{id}.txt");
@@ -397,11 +416,25 @@ fn empty(run: &Path, names: &[&str]) -> Result<(), String> {
 }
 
 /// Writes `run.json` for a change.
-fn facts(run: &Path, choices: &Choices, base: &str) -> Result<(), String> {
-	facts_with(run, choices, base, Object::new())
+fn facts(
+	run: &Path,
+	choices: &Choices,
+	base: &str,
+	dimensions: &[String],
+) -> Result<(), String> {
+	let mut more = Object::new();
+	if !dimensions.is_empty() {
+		let named = dimensions.iter().zip(1..);
+		// Not among `reviewers`: each of those has a list of files, and an
+		// older copy of this program refuses one without.
+		let reviewers = named
+			.map(|(name, n)| json!({"id": format!("D{n}"), "dimension": name}));
+		more.insert("dimension_reviewers".into(), reviewers.collect());
+	}
+	facts_with(run, choices, base, more)
 }
 
-/// Writes `run.json`, with more fields for existing code.
+/// Writes `run.json`, with more fields.
 fn facts_with(
 	run: &Path,
 	choices: &Choices,
@@ -427,6 +460,9 @@ fn facts_with(
 	add("goal_source", &choices.goal_source);
 	add("goal", if is_blind { "" } else { &choices.goal });
 	add("state", "running");
+	if choices.mode == "deep" {
+		facts.insert("marks_verified".into(), true.into());
+	}
 	facts.extend(more);
 	let text = lines::line(&facts);
 	// Whoever reads it later refuses the same things.

@@ -20,13 +20,14 @@ use std::{
 use serde_json::Value;
 
 use crate::{
+	conclusion::Outcome,
 	finish::finish_held,
 	git,
 	json::{self, Object},
 	note::mend,
 	path::{as_stored, real},
 	report,
-	run::{Finding, Run, STATUSES, VERDICTS, file},
+	run::{Finding, Run, SEVERITIES, STATUSES, VERDICTS, conclusions, file},
 	time,
 };
 
@@ -52,6 +53,9 @@ pub struct Summary {
 	pub asked: String,
 	/// How many findings have each of [`STATUSES`].
 	pub counts: [usize; 4],
+	/// What its reviewers concluded, `None` as for [`Outcome::of`], or why that
+	/// cannot be read.
+	pub outcome: Result<Option<Outcome>, String>,
 }
 
 /// The folder that holds the runs of the project `folder` is in: the
@@ -87,6 +91,7 @@ pub fn summary(run: &Path, now: SystemTime) -> Summary {
 		review: String::new(),
 		asked: String::new(),
 		counts: [0; 4],
+		outcome: Ok(None),
 	};
 	let Ok((facts, findings)) = Run::standing(run) else {
 		return summary;
@@ -101,6 +106,8 @@ pub fn summary(run: &Path, now: SystemTime) -> Summary {
 	} else {
 		"resolved"
 	};
+	summary.outcome = conclusions(run)
+		.map(|said| Outcome::of(&facts, &findings, said.as_deref()));
 	summary.asked = if facts.goal.is_empty() {
 		facts.scope
 	} else {
@@ -265,6 +272,20 @@ fn is_closed(run: &Path) -> Result<bool, String> {
 	Ok(meta(run)?.get("closed").is_some_and(Value::is_object))
 }
 
+/// What became of findings, as somebody says it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Settlement<'a> {
+	/// One of [`STATUSES`].
+	pub status: &'a str,
+	/// What was done; `None` leaves what is there.
+	pub resolution: Option<&'a str>,
+	/// How severe they hold it to be, one of [`SEVERITIES`]; `None` leaves
+	/// what is there.
+	pub severity: Option<&'a str>,
+	/// The command they ran, and what it showed.
+	pub proof: Option<(&'a str, &'a str)>,
+}
+
 /// Records what became of findings, all of them or none.
 ///
 /// # Errors
@@ -273,30 +294,46 @@ fn is_closed(run: &Path) -> Result<bool, String> {
 pub fn set(
 	run: &Path,
 	ids: &[String],
-	status: &str,
-	resolution: Option<&str>,
+	given: Settlement<'_>,
 ) -> Result<(), String> {
-	if !STATUSES.contains(&status) {
+	if !STATUSES.contains(&given.status) {
 		let known = STATUSES.join(", ");
 		return Err(format!("the status must be one of {known}"));
+	}
+	if given.severity.is_some_and(|one| !SEVERITIES.contains(&one)) {
+		let known = SEVERITIES.join(", ");
+		return Err(format!("the severity must be one of {known}"));
+	}
+	if let Some((command, showed)) = given.proof
+		&& (command.trim().is_empty() || showed.trim().is_empty())
+	{
+		return Err("command and showed go together: what was run, and what \
+		            it showed"
+			.into());
 	}
 	if ids.is_empty() {
 		return Err("no finding is named".into());
 	}
-	if ids.len() > 1 && resolution.unwrap_or_default().trim().is_empty() {
+	if ids.len() > 1 && given.resolution.unwrap_or_default().trim().is_empty() {
 		return Err("several findings at once need a resolution".into());
 	}
 	let _held = hold(run)?;
-	record(run, ids, status, resolution)?;
+	record(run, ids, given)?;
 	render(run).map(drop)
+}
+
+/// Takes away what showed the last decision on a finding, since it does not
+/// speak for another.
+fn unprove(record: &mut Object) {
+	record.shift_remove("settled_command");
+	record.shift_remove("settled_showed");
 }
 
 /// Writes what became of findings into a run that is held.
 fn record(
 	run: &Path,
 	ids: &[String],
-	status: &str,
-	resolution: Option<&str>,
+	given: Settlement<'_>,
 ) -> Result<(), String> {
 	if is_closed(run)? {
 		return Err("the run is closed; reopen it to change a finding".into());
@@ -304,9 +341,19 @@ fn record(
 	let mut records = records(run)?;
 	for id in ids {
 		let record = only(&mut records, id)?;
-		record.insert("status".into(), status.into());
-		if let Some(resolution) = resolution {
+		record.insert("status".into(), given.status.into());
+		if let Some(resolution) = given.resolution {
 			record.insert("resolution".into(), resolution.into());
+		}
+		if given.resolution.is_some() || given.status == "open" {
+			unprove(record);
+		}
+		if let Some(severity) = given.severity {
+			record.insert("own_severity".into(), severity.into());
+		}
+		if let Some((command, showed)) = given.proof {
+			record.insert("settled_command".into(), command.into());
+			record.insert("settled_showed".into(), showed.into());
 		}
 	}
 	write(run, &records)
@@ -342,7 +389,12 @@ pub fn settle_as_read(
 	if facts.state != "running" {
 		mend(run, "findings.jsonl")?;
 	}
-	record(run, slice::from_ref(&seen.id), status, resolution)?;
+	let given = Settlement {
+		status,
+		resolution,
+		..Settlement::default()
+	};
+	record(run, slice::from_ref(&seen.id), given)?;
 	Ok(match render(run) {
 		Ok(_) => Settling::Done,
 		Err(why) => Settling::Unreported(why),
@@ -386,6 +438,7 @@ pub fn end_stopped(
 /// Why nothing was changed.
 pub fn apply_verdicts(run: &Path, verdicts: &[Object]) -> Result<(), String> {
 	let _held = hold(run)?;
+	let marks_verified = meta(run)?.get("marks_verified") == Some(&true.into());
 	let mut records = records(run)?;
 	for given in verdicts {
 		let text = |key: &str| given.get(key).and_then(Value::as_str);
@@ -405,7 +458,11 @@ pub fn apply_verdicts(run: &Path, verdicts: &[Object]) -> Result<(), String> {
 		};
 		let record = only(&mut records, id)?;
 		record.insert("verdict".into(), verdict.into());
+		if marks_verified {
+			record.insert("verified".into(), true.into());
+		}
 		if is_refuted {
+			unprove(record);
 			let words = format!("Refuted by verifier: {reason}");
 			record.insert("status".into(), "invalid".into());
 			record.insert("resolution".into(), words.into());

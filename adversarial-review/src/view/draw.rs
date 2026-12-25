@@ -22,6 +22,7 @@ use super::{
 	wrap::{cut, flow, width, wrap},
 };
 use crate::{
+	conclusion::{Outcome, said as said_by, unchecked},
 	handoff::{Chat, Mark},
 	run::Finding,
 	start::Touched,
@@ -460,10 +461,18 @@ fn finding_details(
 	let muted = |text: &str| lines_of(text, Some(Tag::Muted), room);
 	let (_, tag) = finding_mark(finding);
 	let verdict = Verdict::of(&finding.status);
+	let review = state.review().and_then(|one| one.written.as_ref().ok());
+	let is_unverified =
+		review.is_some_and(|one| one.facts.is_unverified(finding));
 	let head = vec![
 		piece(plain_line(&finding.id), Some(tag)),
 		piece(
-			format!("  {}, {}", finding.severity, finding.verdict),
+			format!(
+				"  {}, {}{}",
+				finding.severity_told(),
+				finding.verdict,
+				if is_unverified { ", not verified" } else { "" }
+			),
 			Some(Tag::Muted),
 		),
 	];
@@ -496,6 +505,14 @@ fn finding_details(
 		all.add(lines_of(name, Some(tag), room));
 		if !words.is_empty() {
 			all.add(lines_of(&words, None, room));
+		}
+		if !finding.settled_command.trim().is_empty() {
+			all.add(muted("Settled by running"));
+			let command = plain(finding.settled_command.trim());
+			all.add(lines_of(&command, Some(Tag::Code), room));
+			all.add(muted("which showed"));
+			let showed = plain(finding.settled_showed.trim());
+			all.add(lines_of(&showed, None, room));
 		}
 		all.gap();
 	}
@@ -539,17 +556,50 @@ fn finding_details(
 	all
 }
 
+/// What the reviewers of a review concluded together, where that can be read.
+fn outcome_of(written: &Written) -> Option<Outcome> {
+	let said = written.conclusions.as_ref().ok()?.as_deref();
+	Outcome::of(&written.facts, &written.findings, said)
+}
+
+/// What a conclusion is marked as.
+fn outcome_tag(outcome: &Outcome) -> Tag {
+	if outcome.says.as_deref() == Some("ready") {
+		Tag::Answered
+	} else {
+		Tag::Heading
+	}
+}
+
+/// What the reviewers of a review concluded, and why.
+fn conclusion_lines(written: &Written, room: usize) -> Vec<Pieces> {
+	if let Err(why) = &written.conclusions {
+		return lines_of(&plain_line(why), Some(Tag::Error), room);
+	}
+	let Some(outcome) = outcome_of(written) else {
+		return Vec::new();
+	};
+	let title = plain_line(&outcome.title());
+	let mut lines = lines_of(&title, Some(outcome_tag(&outcome)), room);
+	let is_only = outcome.given.len() + outcome.missing.len() == 1;
+	for one in &outcome.given {
+		let why = if is_only {
+			one.why.clone()
+		} else {
+			format!("{}: {}. {}", one.reviewer, said_by(one), one.why)
+		};
+		lines.extend(lines_of(&plain_line(&why), None, room));
+	}
+	lines
+}
+
 /// Everything there is to a review.
 fn review_details(state: &State, review: &Review, room: usize) -> Details {
 	let mut all = Details::default();
 	let muted = |text: &str| lines_of(text, Some(Tag::Muted), room);
 	let (_, tag, word) = stands(state, review);
 	let mut head = vec![piece(word, Some(tag))];
-	let Written {
-		facts,
-		findings,
-		checks,
-	} = match &review.written {
+	let written = match &review.written {
 		Ok(written) => written,
 		Err(why) => {
 			all.lines.push(head);
@@ -558,6 +608,13 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 			return all;
 		}
 	};
+	let Written {
+		facts,
+		findings,
+		checks,
+		gaps,
+		..
+	} = written;
 	let is_running = review.standing() == Standing::Running;
 	let stopped = review.stopped_for(state.now);
 	let since = review.began.filter(|_| is_running && stopped.is_none());
@@ -590,6 +647,11 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 		all.add(muted(words));
 		all.gap();
 	}
+	let concluded = conclusion_lines(written, room);
+	if !concluded.is_empty() {
+		all.add(concluded);
+		all.gap();
+	}
 	let so_far = if is_running { " so far" } else { "" };
 	let heading = |words: &str| {
 		vec![piece(format!("{words}{so_far}"), Some(Tag::Heading))]
@@ -606,6 +668,30 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 			for text in few(&summary, room.saturating_sub(indent), LINES_MOST) {
 				all.lines.push(vec![lead, piece(text, mark)]);
 				lead = piece(" ".repeat(indent), None);
+			}
+		}
+		all.gap();
+	}
+	let unchecked = match gaps {
+		Ok(gaps) => unchecked(facts, gaps.as_deref().unwrap_or_default()),
+		Err(why) => {
+			all.add(lines_of(&plain_line(why), Some(Tag::Error), room));
+			all.gap();
+			Vec::new()
+		}
+	};
+	if !unchecked.is_empty() {
+		all.lines.push(heading("Not checked"));
+		for (what, why) in unchecked {
+			let mut lead = piece("– ", Some(Tag::Muted));
+			let room = room.saturating_sub(2);
+			for text in wrap(&plain_line(&what), room) {
+				all.lines.push(vec![lead, piece(text, None)]);
+				lead = piece("  ", None);
+			}
+			for text in wrap(&plain_line(&why), room) {
+				let text = piece(text, Some(Tag::Muted));
+				all.lines.push(vec![piece("  ", None), text]);
 			}
 		}
 		all.gap();
@@ -990,6 +1076,23 @@ fn asked_lines(state: &State, review: &Review, room: usize) -> Vec<Listed> {
 	let (_, tag, word) = stands(state, review);
 	let standing = vec![piece("  ", None), piece(word, Some(tag))];
 	lines.push((standing, None, false));
+	let Ok(written) = &review.written else {
+		return lines;
+	};
+	let mut add = |text: String, tag: Tag| {
+		for text in few(&text, room.saturating_sub(3), LINES_MOST) {
+			let line = vec![piece("  ", None), piece(text, Some(tag))];
+			lines.push((line, None, false));
+		}
+	};
+	if let Some(outcome) = outcome_of(written) {
+		add(plain_line(&outcome.title()), outcome_tag(&outcome));
+	}
+	let gaps = written.gaps.as_ref().ok().and_then(Option::as_deref);
+	let count = unchecked(&written.facts, gaps.unwrap_or_default()).len();
+	if count > 0 {
+		add(format!("{count} not checked"), Tag::Muted);
+	}
 	lines
 }
 
@@ -1945,10 +2048,12 @@ mod tests {
 		Terminal, backend::TestBackend, buffer::Buffer, style::Color,
 	};
 
+	use crate::run::{Conclusion, DimensionReviewer};
+
 	use super::{
 		super::{
 			new::{Change, Size},
-			reviews::made::{dealt, finding, review, with},
+			reviews::made::{dealt, finding, review, saying, with},
 		},
 		*,
 	};
@@ -2258,6 +2363,137 @@ export async function charge(card: Card, order: Order) {
 				"Issue #218",
 				"The answer is lost",
 				"4  Open it again",
+			],
+		);
+	}
+
+	/// Whether it can go in, and what nobody looked at, come before the rest.
+	#[test]
+	fn a_review_says_what_its_reviewer_concluded() {
+		let mut state = state();
+		let review = saying(review(OPEN, findings()), "ready_after", &["F1"]);
+		state.take(vec![Rc::new(review)]);
+		assert_lines(
+			&shown(&state, 112, 44),
+			&[
+				"Ready after F1 (open), F4 (open)",
+				"Money can be taken twice.",
+				"Found",
+				"Not checked",
+				"a reinstall while it runs",
+				"could not be run: there is no Windows",
+			],
+		);
+		// With no room for the details, its head still says it.
+		press(&mut state, 56, 44, "\n");
+		assert_lines(
+			&shown(&state, 56, 44),
+			&["Ready after F1 (open), F4 (open)", "1 not checked", "High"],
+		);
+	}
+
+	/// It is said once the review is over, and nothing of it for a review from
+	/// before that was asked.
+	#[test]
+	fn no_conclusion_is_shown_too_early_or_made_up() {
+		let mut state = state();
+		assert!(!shown(&state, 112, 44).contains("eady"));
+		let running =
+			with(saying(review(RUNNING, vec![]), "ready", &[]), |facts| {
+				facts.state = "running".to_owned()
+			});
+		state.take(vec![Rc::new(running)]);
+		let screen = shown(&state, 112, 44);
+		assert!(!screen.contains("Ready"), "{screen}");
+		assert_lines(&screen, &["Not checked so far"]);
+		let mut lost = saying(review(OPEN, vec![]), "ready", &[]);
+		if let Ok(written) = &mut lost.written {
+			written.conclusions = Err("conclusions.jsonl line 1: bad".into());
+		}
+		state.take(vec![Rc::new(lost)]);
+		assert_lines(&shown(&state, 112, 44), &["conclusions.jsonl line 1"]);
+	}
+
+	/// What was not reviewed is named with what was not checked.
+	#[test]
+	fn a_dimension_that_failed_is_named() {
+		let mut state = state();
+		let review = saying(review(OPEN, vec![]), "ready", &[]);
+		let review = with(review, |facts| {
+			facts.dimension_reviewers = vec![DimensionReviewer {
+				id: "D2".to_owned(),
+				dimension: "test-gaps".to_owned(),
+				is_failed: true,
+			}];
+		});
+		state.take(vec![Rc::new(review)]);
+		assert_lines(
+			&shown(&state, 112, 44),
+			&[
+				"No conclusion for the whole: D2 did not finish",
+				"Not checked",
+				"test-gaps",
+				"its reviewer (D2) did not finish",
+			],
+		);
+	}
+
+	/// Of several reviewers one may see it otherwise, and is named.
+	#[test]
+	fn each_reviewer_says_why() {
+		let mut state = state();
+		let mut review = with(review(OPEN, findings()), |facts| {
+			let named = ["D1", "D2"].map(|id| DimensionReviewer {
+				id: id.to_owned(),
+				dimension: "test-gaps".to_owned(),
+				is_failed: false,
+			});
+			facts.dimension_reviewers = named.to_vec();
+		});
+		if let Ok(written) = &mut review.written {
+			let said = [("D2", "not_yet", ""), ("D1", "ready_after", "F1")];
+			let said = said.map(|(who, says, after)| Conclusion {
+				reviewer: who.to_owned(),
+				says: says.to_owned(),
+				after: after.split_whitespace().map(str::to_owned).collect(),
+				why: "It fails.".to_owned(),
+			});
+			written.conclusions = Ok(Some(said.to_vec()));
+		}
+		state.take(vec![Rc::new(review)]);
+		assert_lines(
+			&shown(&state, 112, 44),
+			&[
+				"Not yet",
+				"D1: ready after F1. It fails.",
+				"D2: not yet. It fails.",
+			],
+		);
+	}
+
+	/// Two people may weigh a finding differently, and one may have shown why.
+	#[test]
+	fn a_finding_says_who_rated_it_and_what_settled_it() {
+		let settled = Finding {
+			own_severity: "low".to_owned(),
+			settled_command: "npm test charge".to_owned(),
+			settled_showed: "one charge".to_owned(),
+			..dealt(finding("F1", "high", "x"), "fixed", "One key.")
+		};
+		let mut state = state();
+		let review = with(review(OPEN, vec![settled]), |facts| {
+			facts.marks_verified = true;
+		});
+		state.take(vec![Rc::new(review)]);
+		state.go_to(OPEN.to_owned());
+		press(&mut state, 112, 44, "s");
+		assert_lines(
+			&shown(&state, 112, 44),
+			&[
+				"F1  high, rated low since, confirmed, not verified",
+				"One key.",
+				"npm test charge",
+				"one charge",
 			],
 		);
 	}

@@ -63,6 +63,8 @@ cargo doc --no-deps
 
 - What the Python scripts before it answered is kept as
   [cases](../contract/adversarial-review), and the tests hold the program to them.
+  `conclusions.json` has how several reviewers' conclusions become one, by which the
+  plugin's pane goes too.
   `commands.json` beside them has the commands that the plugin's pane and this view must
   write alike, and the plugin's tests run it too.
 - The tests that show the view in a terminal run on macOS and Linux only. On Windows it

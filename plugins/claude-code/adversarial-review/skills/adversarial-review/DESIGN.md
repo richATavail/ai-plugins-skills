@@ -1,6 +1,6 @@
 # /adversarial-review — design
 
-Status: draft for review. Nothing in this document is implemented.
+Status: describes the plugin as it is built, except where a section says otherwise.
 
 ## 1. Purpose
 
@@ -187,6 +187,29 @@ it covered even when the findings list is empty. Each check is appended to
 `checks.jsonl` as it is run, for the same reason findings are appended
 as they are confirmed.
 
+**What was not checked** is its counterpart, in `not_checked.jsonl`: one `{what, kind,
+why}` a gap, the kind being `left_out`, `could_not_run` or `taken_on_trust`. It tells a
+person where to look themselves. The brief asks for gaps that could hide a defect, and the
+program demands none, since a reviewer that must name one invents it. Gaps alone do not make
+a run complete: they do not show that anybody looked.
+
+**The conclusion** says whether what was reviewed can go in: `ready`, `ready_after` with the
+findings to be dealt with first, or `not_yet`, and why. It is not called a verdict, which a
+finding has already (§5.4). Each reviewer gives one, last, in `conclusions.jsonl`; a later one takes the place of an
+earlier, since a finding may come after it.
+
+- For the run the strictest counts, with the findings that all of them name. A `high`
+  finding nobody named is added, unless it is `invalid`. Where a reviewer failed or gave
+  none, there is none for the whole: what nobody judged is not ready.
+- A lone reviewer is refused `ready` beside a `high` finding. One of several is not, as it
+  cannot know what the others found; the rule for the run covers that.
+- It is not rewritten once findings are settled. Each finding it names is shown with where
+  it stands: "ready after F1 (fixed), F3 (open)", or `missing` if its line is gone.
+- Nothing acts on it. It is one reader's opinion, for whoever decides.
+
+The program (`conclusion.rs`) and the pane (`summary.ts`) each put it together, and both are
+held to the cases in `contract/adversarial-review/conclusions.json`.
+
 ### 5.4 Finding record
 
 One JSON object per line in `findings.jsonl`, appended as each finding is
@@ -206,6 +229,9 @@ file.
 | `verdict` | `confirmed` or `plausible`. Set by a verifier in `deep`; in base mode the reviewer sets it and states what it checked against the tree. |
 | `status` | `open`, `fixed`, `invalid`, `deferred`. |
 | `resolution` | Free text, filled when status leaves `open`. |
+| `own_severity` | Optional. How severe whoever acted on it holds it to be. The reviewer's stays, and counts, order and filters go by that. |
+| `settled_command`, `settled_showed` | Optional, together. What was run to see what became of it, and what that showed. A new resolution without them, or opening the finding again, takes them away. |
+| `verified` | Set when a verifier's verdict is applied (`deep`). |
 
 ### 5.5 Modes
 
@@ -228,7 +254,12 @@ rewrite `findings.jsonl`. Reviewers number findings per dimension (`D2-F1`)
 so their notes in the shared file cannot collide, and the program refuses an ID
 that is taken. A dimension whose
 reviewer did not return, and a finding no verifier answered, are named to
-the user as unreviewed or unchecked, never treated as clean.
+the user as unreviewed or unchecked, never treated as clean. The run keeps both, and its
+report shows them: who reviewed which dimension of a change is in `dimension_reviewers`,
+a key of its own because each of `reviewers` has a list of files, without which an older
+copy of the program refuses the run. Applying a verdict marks its finding `verified`, and
+one without the mark is shown as not verified. No list is passed at the end: it would miss what a reviewer
+recorded before it failed, and go stale when a verdict comes later.
 
 A verifier reports whether it located the code a finding cites. One that
 did not has checked nothing, so its answer is never applied: the finding
@@ -313,9 +344,16 @@ and neither do those of a reviewer that failed.
                              `closed` {at, by, note} once §7.1 closes it; for
                              existing code also `target` ("path"), `paths`,
                              `excluded` [{path, by, reason}] and `reviewers`
-                             [{id, files, failed}]
+                             [{id, files, failed}]; for a deep review of a
+                             change `dimension_reviewers` [{id, dimension,
+                             failed}], and for any deep one `marks_verified`:
+                             a finding a verifier answered has `verified`
     findings.jsonl           §5.4
     checks.jsonl             one {name, covered} per check run
+    not_checked.jsonl        §5.3: one {what, kind, why} per gap
+    conclusions.jsonl        §5.3: one {reviewer, says, after, why} each time a
+                             reviewer concludes; runs from before 0.10.0 have
+                             neither, and nothing is said of them
     brief.md                 existing code only: the brief all reviewers read
     scope.txt, parts/P1.txt  existing code only: every file, and each part's
     left_out.jsonl           existing code only: {path, reason} for each file or
@@ -335,7 +373,8 @@ Severity counts are computed from `findings.jsonl` when the report is
 rendered, not stored, so a status change can never leave them stale.
 `report.html` is self-contained: inline CSS, no scripts from the network,
 light and dark themes. It shows the variant and whether the review was
-goal-checked or blind, the goal itself when there is one, severity counts, a
+goal-checked or blind, the goal itself when there is one, the conclusion, what
+was not checked, severity counts, a
 per-dimension breakdown, each finding as an expandable block with its anchor,
 failure scenario, verdict and status, and last the checks-run list, where a
 long description collapses behind its first words. Findings come before
@@ -388,7 +427,8 @@ reason). `deferred` counts only when its resolution says where it went (a
 tracker id or a written reason), so it cannot be a silent way to leave
 something. There is no bulk "mark everything fixed": `set` takes several
 ids in one call only with a resolution, and the whole call applies or none
-of it does. `close` refuses while the reviewer is running, while any finding
+of it does. It may add the person's or agent's own severity, also to a finding that stays
+open, and what was run to see it (§5.4). `close` refuses while the reviewer is running, while any finding
 is `open`, and while a deferred finding has no resolution. It writes
 `closed` {at, by (agent or person), note} into `run.json`; `reopen` removes
 it, and a closed run's findings cannot change until it is reopened.
@@ -443,7 +483,8 @@ What it shows while a run is active:
   a toast stating the final counts.
 - A pane, opened by the `/review-pane` command (so it seats at any terminal
   width), drawn from `findings.jsonl` and `run.json`: severity counts, the
-  run's kind and state, and the finding list.
+  run's kind and state, once it is over the conclusion, how much was not checked,
+  and the finding list.
 - Selecting a finding (a button per row) shows its summary, anchor,
   verdict, status, the code around the cited line (read from the working
   tree, line numbers from the file, the cited line marked `▸`) and then the
@@ -451,7 +492,8 @@ What it shows while a run is active:
   of body width the list and detail sit side by side; narrower, stacked.
 - Keys, shown in the pane as `n: next` and so on: `n`/`p` step through the
   findings, `h`/`m`/`l` show only that severity (again to clear), `o` opens
-  the file at the line in an editor, `r` lists past runs (`0` is the latest,
+  the file at the line in an editor, `c` shows why the reviewer concluded what it
+  did and what was not checked, `r` lists past runs (`0` is the latest,
   `1`-`8` pin one; each row gives date, standing and goal), and `x` deletes
   the viewed run when it is closed (a confirm names the run; `y` deletes,
   `x` cancels). The pane refuses an id that is not a strict run id, and the
@@ -584,7 +626,7 @@ Claude reaches it by tools that the plugin registers, and not by commands:
 |---|---|
 | `review_target` | Measures what was picked, and checks how it is divided |
 | `review_run` | Starts, finishes, lists, finds, settles, closes and reopens runs |
-| `review_note` | Adds a reviewer's finding, check or files read |
+| `review_note` | Adds a reviewer's finding, check, gap, files read or conclusion |
 | `review_delete` | Deletes a closed run |
 
 - **Findings hold code, with every kind of quote.** A shell would read them, and

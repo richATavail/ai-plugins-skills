@@ -23,6 +23,14 @@ pub const STATUSES: [&str; 4] = ["open", "fixed", "deferred", "invalid"];
 /// How sure a reviewer or a verifier may be of a finding.
 pub const VERDICTS: [&str; 2] = ["confirmed", "plausible"];
 
+/// Why something was not checked: it was left out, it could not be run, or a
+/// statement of the writer's was believed.
+pub const GAPS: [&str; 3] = ["left_out", "could_not_run", "taken_on_trust"];
+
+/// What a reviewer may conclude: that the code can go in, that it can once
+/// some findings are dealt with, or that it cannot yet.
+pub const SAYS: [&str; 3] = ["ready", "ready_after", "not_yet"];
+
 /// A path kept out of a review of existing code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exclusion {
@@ -41,6 +49,17 @@ pub struct Reviewer {
 	pub id: String,
 	/// Its list of files, relative to the run's folder.
 	pub files: String,
+	/// Whether it did not finish.
+	pub is_failed: bool,
+}
+
+/// The reviewer of one dimension of a change, in a deep review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DimensionReviewer {
+	/// Such as `D1`.
+	pub id: String,
+	/// The dimension's name.
+	pub dimension: String,
 	/// Whether it did not finish.
 	pub is_failed: bool,
 }
@@ -136,8 +155,39 @@ pub struct Facts {
 	pub excluded: Vec<Exclusion>,
 	/// Who read what in one.
 	pub reviewers: Vec<Reviewer>,
+	/// Who reviewed which dimension of a change; empty for a base review, and
+	/// for a deep one from before they were named.
+	pub dimension_reviewers: Vec<DimensionReviewer>,
+	/// Whether a finding that a verifier answered on is marked so: in a deep
+	/// review, but for those from before that was done.
+	pub marks_verified: bool,
 	/// Whether the run is closed: every finding was dealt with.
 	pub is_closed: bool,
+}
+
+impl Facts {
+	/// Who is to give a conclusion, by ID, and whether it did not finish. The
+	/// only reviewer of a change has no ID, and is given as an empty one. There
+	/// is nobody where several reviewed and their names were not kept.
+	#[must_use]
+	pub fn speakers(&self) -> Vec<(&str, bool)> {
+		let on_code = self.reviewers.iter();
+		let on_change = self.dimension_reviewers.iter();
+		let all: Vec<(&str, bool)> = on_code
+			.map(|one| (&*one.id, one.is_failed))
+			.chain(on_change.map(|one| (&*one.id, one.is_failed)))
+			.collect();
+		if all.is_empty() && self.mode != "deep" {
+			return vec![("", false)];
+		}
+		all
+	}
+
+	/// Whether a finding was to be verified and nobody did.
+	#[must_use]
+	pub fn is_unverified(&self, finding: &Finding) -> bool {
+		self.marks_verified && self.state == "complete" && !finding.is_verified
+	}
 }
 
 /// One defect a reviewer reported, from a line of `findings.jsonl`.
@@ -167,6 +217,27 @@ pub struct Finding {
 	pub evidence: String,
 	/// Other places with the same defect.
 	pub also_at: Vec<String>,
+	/// How severe whoever acted on it holds it to be, one of [`SEVERITIES`];
+	/// empty where they did not say.
+	pub own_severity: String,
+	/// The command that showed what became of it.
+	pub settled_command: String,
+	/// What that command showed.
+	pub settled_showed: String,
+	/// Whether a verifier answered on it.
+	pub is_verified: bool,
+}
+
+impl Finding {
+	/// Its severity by its reviewer, and beside it the one by whoever acted on
+	/// it where that is another.
+	#[must_use]
+	pub fn severity_told(&self) -> String {
+		if self.own_severity.is_empty() || self.own_severity == self.severity {
+			return self.severity.clone();
+		}
+		format!("{}, rated {} since", self.severity, self.own_severity)
+	}
 }
 
 /// One check a reviewer made, from a line of `checks.jsonl`.
@@ -177,6 +248,30 @@ pub struct Check {
 	/// What it covered, so that nothing found can be told from nothing
 	/// looked at.
 	pub covered: String,
+}
+
+/// Something a reviewer did not check, from a line of `not_checked.jsonl`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gap {
+	/// What was not checked.
+	pub what: String,
+	/// One of [`GAPS`].
+	pub kind: String,
+	/// Why.
+	pub why: String,
+}
+
+/// What one reviewer concluded, from a line of `conclusions.jsonl`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conclusion {
+	/// Its ID; empty for the only reviewer of a change.
+	pub reviewer: String,
+	/// One of [`SAYS`].
+	pub says: String,
+	/// For `ready_after`, the IDs of the findings to be dealt with first.
+	pub after: Vec<String>,
+	/// Why, in a sentence or two.
+	pub why: String,
 }
 
 /// Everything a run's report is made of.
@@ -190,6 +285,10 @@ pub struct Run {
 	pub checks: Vec<Check>,
 	/// What was read, for a review of existing code.
 	pub scope: Option<Scope>,
+	/// What was not checked; `None` for a run from before that was asked.
+	pub gaps: Option<Vec<Gap>>,
+	/// What the reviewers concluded, in the order they did; `None` as well.
+	pub conclusions: Option<Vec<Conclusion>>,
 }
 
 /// Reads a text field; `None` for `or` makes it one that must be there.
@@ -263,6 +362,24 @@ pub fn is_part_id(name: &str) -> bool {
 	})
 }
 
+/// Whether a reviewer's entry in `run.json` says that it did not finish.
+fn is_failed(raw: &Object) -> Result<bool, String> {
+	match raw.get("failed") {
+		None => Ok(false),
+		Some(Value::Bool(is_failed)) => Ok(*is_failed),
+		Some(_) => Err("field 'failed' must be true or false".into()),
+	}
+}
+
+/// Reads who reviewed a dimension from its entry in `run.json`.
+fn dimension_reviewer(raw: &Object) -> Result<DimensionReviewer, String> {
+	Ok(DimensionReviewer {
+		id: text(raw, "id", None)?,
+		dimension: text(raw, "dimension", None)?,
+		is_failed: is_failed(raw)?,
+	})
+}
+
 /// Reads a reviewer from its entry in `run.json`.
 fn reviewer(raw: &Object) -> Result<Reviewer, String> {
 	let files = text(raw, "files", None)?;
@@ -271,11 +388,7 @@ fn reviewer(raw: &Object) -> Result<Reviewer, String> {
 			"field 'files' must be parts/P<n>.txt, not '{files}'"
 		));
 	}
-	let is_failed = match raw.get("failed") {
-		None => false,
-		Some(Value::Bool(is_failed)) => *is_failed,
-		Some(_) => return Err("field 'failed' must be true or false".into()),
-	};
+	let is_failed = is_failed(raw)?;
 	let id = text(raw, "id", None)?;
 	Ok(Reviewer {
 		id,
@@ -332,6 +445,11 @@ pub fn facts(given: &str) -> Result<Facts, String> {
 			.map(exclusion)
 			.collect::<Result<_, _>>()?,
 		reviewers,
+		dimension_reviewers: objects(raw, "dimension_reviewers")?
+			.into_iter()
+			.map(dimension_reviewer)
+			.collect::<Result<_, _>>()?,
+		marks_verified: raw.get("marks_verified") == Some(&true.into()),
 		is_closed: raw.get("closed").is_some_and(Value::is_object),
 	})
 }
@@ -358,6 +476,13 @@ pub fn finding(raw: &Object) -> Result<Finding, String> {
 		resolution: text(raw, "resolution", Some(""))?,
 		evidence: text(raw, "evidence", Some(""))?,
 		also_at: texts(raw, "also_at")?,
+		own_severity: match raw.get("own_severity") {
+			None => String::new(),
+			Some(_) => choice(raw, "own_severity", &SEVERITIES, None)?,
+		},
+		settled_command: text(raw, "settled_command", Some(""))?,
+		settled_showed: text(raw, "settled_showed", Some(""))?,
+		is_verified: raw.get("verified") == Some(&true.into()),
 	})
 }
 
@@ -369,6 +494,31 @@ pub fn check(raw: &Object) -> Result<Check, String> {
 	Ok(Check {
 		name: text(raw, "name", None)?,
 		covered: text(raw, "covered", None)?,
+	})
+}
+
+/// Reads something that was not checked from its fields.
+///
+/// # Errors
+/// Which field is wrong.
+pub fn gap(raw: &Object) -> Result<Gap, String> {
+	Ok(Gap {
+		what: text(raw, "what", None)?,
+		kind: choice(raw, "kind", &GAPS, None)?,
+		why: text(raw, "why", None)?,
+	})
+}
+
+/// Reads a conclusion from its fields.
+///
+/// # Errors
+/// Which field is wrong.
+pub fn conclusion(raw: &Object) -> Result<Conclusion, String> {
+	Ok(Conclusion {
+		reviewer: text(raw, "reviewer", Some(""))?,
+		says: choice(raw, "says", &SAYS, None)?,
+		after: texts(raw, "after")?,
+		why: text(raw, "why", None)?,
 	})
 }
 
@@ -527,6 +677,37 @@ pub(crate) fn checks(folder: &Path) -> Result<Vec<Check>, String> {
 	lines(&written(folder, "checks.jsonl")?, "checks.jsonl", check)
 }
 
+/// Reads a file of lines that runs from before 0.10.0 do not have; `None` for
+/// one of those.
+fn lines_since<T>(
+	folder: &Path,
+	name: &str,
+	read: impl Fn(&Object) -> Result<T, String>,
+) -> Result<Option<Vec<T>>, String> {
+	if fs::symlink_metadata(folder.join(name)).is_err() {
+		return Ok(None);
+	}
+	lines(&written(folder, name)?, name, read).map(Some)
+}
+
+/// Reads only what a run's reviewers did not check.
+///
+/// # Errors
+/// As for [`Run::read`].
+pub(crate) fn gaps(folder: &Path) -> Result<Option<Vec<Gap>>, String> {
+	lines_since(folder, "not_checked.jsonl", gap)
+}
+
+/// Reads only what a run's reviewers concluded.
+///
+/// # Errors
+/// As for [`Run::read`].
+pub(crate) fn conclusions(
+	folder: &Path,
+) -> Result<Option<Vec<Conclusion>>, String> {
+	lines_since(folder, "conclusions.jsonl", conclusion)
+}
+
 impl Run {
 	/// Reads a run from its folder.
 	///
@@ -550,6 +731,8 @@ impl Run {
 			findings,
 			checks,
 			scope,
+			gaps: gaps(folder)?,
+			conclusions: conclusions(folder)?,
 		})
 	}
 

@@ -8,11 +8,12 @@ use std::{
 use serde_json::Value;
 
 use crate::{
+	conclusion::Outcome,
 	json::line,
 	note::mend,
 	path::told,
 	report::{order, page, rank},
-	run::{Run, SEVERITIES, facts},
+	run::{Gap, Run, SEVERITIES, facts},
 	runs::{hold, meta, replace, store_meta},
 };
 
@@ -29,10 +30,15 @@ pub struct Ended {
 	pub coverage: Option<(usize, usize)>,
 	/// The ID and summary of each finding that is `high`.
 	pub high: Vec<(String, String)>,
+	/// What the reviewers concluded; `None` as for [`Outcome::of`].
+	pub outcome: Option<Outcome>,
+	/// What they did not check; `None` for a run that failed, and for one from
+	/// before that was asked.
+	pub gaps: Option<Vec<Gap>>,
 }
 
-/// Ends a run. `failed` names the reviewers of existing code that did not
-/// finish, and `is_failed` says that none did.
+/// Ends a run. `failed` names the reviewers that did not finish, and
+/// `is_failed` says that none did.
 ///
 /// # Errors
 /// Why it goes on: it is over already, there is no such reviewer, or a file
@@ -59,26 +65,34 @@ pub(crate) fn finish_held(
 		let state = state.unwrap_or("not running");
 		return Err(format!("the review is over already: it is {state}"));
 	}
-	let mut reviewers = meta.get_mut("reviewers").and_then(Value::as_array_mut);
+	let mut reviewers: Vec<&mut Value> = meta
+		.iter_mut()
+		.filter(|(key, _)| {
+			["reviewers", "dimension_reviewers"].contains(&key.as_str())
+		})
+		.filter_map(|(_, all)| all.as_array_mut())
+		.flatten()
+		.collect();
 	for id in failed {
 		let found = reviewers
 			.iter_mut()
-			.flat_map(|all| all.iter_mut())
+			.map(|one| &mut **one)
 			.find(|one| one["id"] == **id);
 		let Some(Value::Object(found)) = found else {
 			return Err(format!("there is no reviewer '{id}'"));
 		};
 		found.insert("failed".into(), true.into());
 	}
-	let all_failed = reviewers.is_some_and(|all| {
-		!all.is_empty() && all.iter().all(|one| one["failed"] == true)
-	});
+	let all_failed = !reviewers.is_empty()
+		&& reviewers.iter().all(|one| one["failed"] == true);
 	let mut ended = Ended {
 		state: "failed",
 		report: None,
 		counts: [0; 3],
 		coverage: None,
 		high: Vec::new(),
+		outcome: None,
+		gaps: None,
 	};
 	// Nobody writes to it any more, so what somebody was cut off writing would
 	// stand in the way of every decision. One that is not there is told below.
@@ -119,6 +133,9 @@ pub(crate) fn finish_held(
 		.filter(|one| one.severity == SEVERITIES[0])
 		.map(|one| (one.id.clone(), one.summary.clone()))
 		.collect();
+	ended.outcome =
+		Outcome::of(&read.facts, &read.findings, read.conclusions.as_deref());
+	ended.gaps = read.gaps;
 	ended.coverage = read
 		.scope
 		.map(|scope| (scope.read_count(), scope.files.len()));

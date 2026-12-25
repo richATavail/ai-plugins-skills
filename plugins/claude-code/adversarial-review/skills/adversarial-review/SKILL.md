@@ -131,13 +131,15 @@ answer, and any question whose key has a configured default when
 
 ```json
 {"action": "start",
- "change": {"scope": "branch | uncommitted", "base": "<BASE, for branch>", "unit": "<a unit's directory, from the root>"},
+ "change": {"scope": "branch | uncommitted", "base": "<BASE, for branch>", "unit": "<a unit's directory, from the root>", "dimensions": ["<deep: each dimension you run>"]},
  "choices": {"goal": "<the goal, verbatim>", "goal_source": "none | argument | tracker",
   "variant": "generic", "mode": "base | deep", "reviewer_model": "<config key>",
   "described": "<the scope in words>"}}
 ```
 
-Leave out `goal` for a blind review, and `unit` for the whole change. A goal the
+Leave out `goal` for a blind review, `unit` for the whole change, and `dimensions`
+except for `deep`: there they are the names of those that §6b runs, in the same order, so
+that the report can say whose work is missing. A goal the
 user typed in answer to §4 is from `argument`.
 
 It makes the run's directory and files, keeps them out of git, leaves out
@@ -216,21 +218,27 @@ returns, apply its `verdicts` array as it is:
 A refuted finding becomes `invalid` and moves to the report's Discarded
 section. Tell the user, by name, any dimension in `failedDimensions` and any
 id in `unverified`: those are unreviewed or unchecked, not clean. Then
-continue at §7.
+continue at §7, where `failedReviewers` goes into the run too. The run itself keeps which findings no
+verdict was applied to, those of a failed reviewer among them.
 
 ## 7. Finish
 
 1. `review_run` with `{"action": "finish", "run": "<run>"}`, and `"is_failed": true`
-   if the reviewer failed (or, for `deep`, every dimension failed).
+   if the reviewer failed (or, for `deep`, every dimension failed). For `deep`, add the
+   workflow's `failedReviewers` as `failed`, unless it is empty.
 2. If its `state` is `failed`, say what happened, and stop. A review that produced
    no checks and no findings did not run, so that is `failed` too. If the tool
    refuses because of a damaged line, show the error and the file; do not edit the
    reviewer's output to make it pass. The run would then go on for good, so ask the
    user: they mend the line and you finish again, or you finish with `"is_failed": true`,
    which keeps the files as they are.
-3. Tell the user: the `report`, which is a `file://` address, the `counts` by
-   severity, and the one-line summary of each finding in `high`. Say which review it
-   was: goal-checked or blind.
+3. Tell the user, in this order: the conclusion, as `conclusion.words` has it, with
+   each `why` in `conclusion.given` as the reviewer wrote it; what was not checked,
+   from `not_checked`; the `counts` by severity, and the one-line summary of each finding
+   in `high`; and the `report`, which is a `file://` address. Say which review it
+   was: goal-checked or blind. The conclusion is the reviewer's: do not soften it, argue
+   with it or add your own. Where `says` in it is `null`, say plainly that there is none and whose
+   is missing.
 4. End the report with this hand-off, filled in, so whoever acts on the
    findings (the user, or an agent of theirs) closes the run when done. It
    is how a run stops being pending:
@@ -244,10 +252,12 @@ continue at §7.
    > (`ToolSearch` finds it), a person with `/adversarial-review-resolve <run id>`:
    >
    > ```json
-   > {"action": "set", "run": "<run>", "findings": ["F1", "F2"], "status": "fixed", "resolution": "<what changed>"}
+   > {"action": "set", "run": "<run>", "findings": ["F1", "F2"], "status": "fixed", "resolution": "<what changed>", "command": "<what was run to see it>", "showed": "<what that showed>"}
    > {"action": "close", "run": "<run>", "by": "agent", "note": "<commit or tracker id>"}
    > ```
    >
+   > `command` and `showed` go together and may be left out. Add `"severity"` where you
+   > hold a finding to be worse or milder than its reviewer did; both are kept.
    > `close` refuses while any finding is `open`. Do not delete the run.
 
    With `--goal-from <id>`, name that id in the suggested `note`.

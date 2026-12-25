@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use crate::{
+	conclusion::{Outcome, said as said_by, unchecked},
 	json,
 	run::{
 		Check, Exclusion, Facts, Finding, LeftOut, Reading, Run, SEVERITIES,
@@ -166,23 +167,29 @@ fn checks(checks: &[Check]) -> String {
 }
 
 /// One finding, folded behind its summary.
-fn finding(finding: &Finding) -> String {
+fn finding(finding: &Finding, facts: &Facts) -> String {
 	let place = if !finding.file.is_empty() && finding.line != 0 {
 		format!("{}:{}", finding.file, finding.line)
 	} else {
 		finding.file.clone()
 	};
+	let severity = finding.severity_told();
+	let is_unverified = facts.is_unverified(finding);
 	let tags = [
+		// The badge has the reviewer's own.
+		if severity == finding.severity {
+			""
+		} else {
+			&severity
+		},
 		&finding.dimension,
 		&place,
 		&finding.verdict,
+		if is_unverified { "not verified" } else { "" },
 		&finding.status,
 	];
-	let tags: Vec<&str> = tags
-		.into_iter()
-		.map(|tag| &**tag)
-		.filter(|tag| !tag.is_empty())
-		.collect();
+	let tags: Vec<&str> =
+		tags.into_iter().filter(|tag| !tag.is_empty()).collect();
 	let evidence =
 		unless_empty("<dt>Evidence</dt><dd>", &esc(&finding.evidence), "</dd>");
 	let also: String = finding
@@ -200,13 +207,23 @@ fn finding(finding: &Finding) -> String {
 		&esc(&finding.resolution),
 		"</dd>",
 	);
+	let command = unless_empty(
+		"<dt>Settled by running</dt><dd><code>",
+		&esc(&finding.settled_command),
+		"</code></dd>",
+	);
+	let showed = unless_empty(
+		"<dt>Which showed</dt><dd>",
+		&esc(&finding.settled_showed),
+		"</dd>",
+	);
 	format!(
 		"<details class=\"finding sev-{severity}\"><summary>\
 		 <span class=\"badge\">{severity}</span>\
 		 <span class=\"id\">{id}</span>{summary}\
 		 <span class=\"tags\">{tags}</span></summary>\
 		 <div class=\"body\"><dl><dt>Failure scenario</dt>\
-		 <dd>{scenario}</dd>{evidence}{also}{resolution}</dl></div></details>",
+		 <dd>{scenario}</dd>{evidence}{also}{resolution}{command}{showed}</dl></div></details>",
 		severity = finding.severity,
 		id = esc(&finding.id),
 		summary = esc(&finding.summary),
@@ -250,7 +267,7 @@ pub(crate) fn rank(severity: &str) -> usize {
 }
 
 /// The findings, the most severe first.
-fn findings(live: &[&Finding]) -> String {
+fn findings(live: &[&Finding], facts: &Facts) -> String {
 	if live.is_empty() {
 		return r#"<p class="empty">No findings.</p>"#.to_owned();
 	}
@@ -259,12 +276,13 @@ fn findings(live: &[&Finding]) -> String {
 		(rank(&a.severity), order(&a.id))
 			.cmp(&(rank(&b.severity), order(&b.id)))
 	});
-	live.into_iter().map(finding).collect()
+	live.into_iter().map(|one| finding(one, facts)).collect()
 }
 
 /// The findings that were refuted, folded, so that a reader can see why.
-fn discarded(discarded: &[&Finding]) -> String {
-	let body: String = discarded.iter().map(|one| finding(one)).collect();
+fn discarded(discarded: &[&Finding], facts: &Facts) -> String {
+	let body: String =
+		discarded.iter().map(|one| finding(one, facts)).collect();
 	let count = discarded.len();
 	unless_empty(
 		&format!(
@@ -274,6 +292,59 @@ fn discarded(discarded: &[&Finding]) -> String {
 		&body,
 		"</details>",
 	)
+}
+
+/// What the reviewers concluded; nothing for a run from before that was asked.
+fn conclusion(run: &Run) -> String {
+	let said = run.conclusions.as_deref();
+	let Some(outcome) = Outcome::of(&run.facts, &run.findings, said) else {
+		return String::new();
+	};
+	let given: String = outcome
+		.given
+		.iter()
+		.map(|one| {
+			let why = esc(&one.why);
+			if outcome.given.len() + outcome.missing.len() == 1 {
+				return format!("<p>{why}</p>");
+			}
+			let dimensions = &mut run.facts.dimension_reviewers.iter();
+			let dimension = dimensions
+				.find(|reviewer| reviewer.id == one.reviewer)
+				.map(|reviewer| format!(", {}", reviewer.dimension))
+				.unwrap_or_default();
+			let who = esc(&format!("{}{dimension}", one.reviewer));
+			format!("<p>{who}: {} &mdash; {why}</p>", esc(&said_by(one)))
+		})
+		.collect();
+	format!(
+		"\n<h2>Conclusion</h2><p><strong>{}</strong></p>{given}",
+		esc(&outcome.title())
+	)
+}
+
+/// What nobody looked at, and who did not finish; nothing for a run from
+/// before that was asked.
+fn not_checked(run: &Run) -> String {
+	let Some(gaps) = &run.gaps else {
+		return String::new();
+	};
+	let items: String = unchecked(&run.facts, gaps)
+		.iter()
+		.map(|(what, why)| {
+			format!("<li>{} &mdash; {}</li>", esc(what), esc(why))
+		})
+		.collect();
+	let body = if !items.is_empty() {
+		format!("<ul>{items}</ul>")
+	} else if run.facts.state == "running" {
+		return String::new();
+	} else {
+		"<p class=\"empty\">The reviewer named nothing it left \
+		 unchecked.</p>"
+			.to_owned()
+	};
+	format!("\n<h2>Not checked</h2>{body}")
 }
 
 /// Paths as a list.
@@ -399,8 +470,10 @@ pub fn page(run: &Run) -> String {
 		"COUNTS" => counts(&live),
 		"DIMENSIONS" => dimensions(&live),
 		"CHECKS" => checks(&run.checks),
-		"FINDINGS" => findings(&live),
-		"DISCARDED" => discarded(&dropped),
+		"FINDINGS" => findings(&live, &run.facts),
+		"DISCARDED" => discarded(&dropped, &run.facts),
+		"CONCLUSION" => conclusion(run),
+		"NOT_CHECKED" => not_checked(run),
 		"COVERAGE" => run
 			.scope
 			.as_ref()

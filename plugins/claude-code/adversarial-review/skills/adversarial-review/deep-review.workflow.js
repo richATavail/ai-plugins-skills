@@ -102,21 +102,24 @@ function pathReviewerPrompt({ dim, id, prefix, part }) {
     `dimension "${dim.name}": ${dim.focus}`,
     `Ignore the brief's instruction to work through every dimension; the others are covered.`,
     `Your files are listed in ${runDir}/parts/${part}.txt, one per line, relative to ${repoRoot}.`,
-    `Your reviewer name, for the files you record as read, is "${id}".`,
+    `Your reviewer name, for the files you record as read and your conclusion, is "${id}".`,
     `Number your findings ${prefix}-F1, ${prefix}-F2, ... so they cannot collide with the`,
-    `other reviewers' ids in the one run. Record one check for your dimension. When`,
+    `other reviewers' ids in the one run. Record one check for your dimension. Give your`,
+    `conclusion for your dimension alone, with "reviewer" set to your name. When`,
     `you finish, also reply with the findings you recorded as`,
     `structured output (the same objects, status omitted), since the verifiers receive them from you.`,
   ].join('\n')
 }
 
-function changeReviewerPrompt({ dim, prefix }) {
+function changeReviewerPrompt({ dim, id, prefix }) {
   return [
     `You are one of ${assignments.length} parallel reviewers. Your assignment is ONLY the`,
     `dimension "${dim.name}": ${dim.focus}`,
     `Ignore the instruction below to work through every dimension; the others are covered.`,
+    `Your reviewer name is "${id}".`,
     `Number your findings ${prefix}-F1, ${prefix}-F2, ... so they cannot collide with the`,
-    `other reviewers' ids in the one run. Record one check for your dimension. When`,
+    `other reviewers' ids in the one run. Record one check for your dimension. Give your`,
+    `conclusion for your dimension alone, with "reviewer" set to your name. When`,
     `you finish, also reply with the findings you recorded as`,
     `structured output (the same objects, status omitted), since the verifiers receive them from you.`,
     ``,

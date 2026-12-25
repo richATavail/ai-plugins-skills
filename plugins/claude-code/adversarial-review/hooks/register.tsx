@@ -19,6 +19,7 @@ import {
   isRunId,
   rule,
   runIds,
+  severityText,
   statusText,
   stepSelection,
 } from './summary'
@@ -34,6 +35,7 @@ import {
   treeRows,
 } from './tree'
 import type { Found } from './tree'
+import type { Said } from './summary'
 import { TOOLS, givenBy, jobOf } from './tools.ts'
 import type { ToolName } from './tools.ts'
 
@@ -64,6 +66,7 @@ const runAtom = atom({ plugin: 'adversarial-review', key: 'run' } as const, null
 const selectedAtom = atom({ plugin: 'adversarial-review', key: 'selected' } as const, null)
 const filterAtom = atom({ plugin: 'adversarial-review', key: 'filter' } as const, null)
 const pickingAtom = atom({ plugin: 'adversarial-review', key: 'picking' } as const, false)
+const explainingAtom = atom({ plugin: 'adversarial-review', key: 'explaining' } as const, false)
 const pinnedAtom = atom({ plugin: 'adversarial-review', key: 'pinned' } as const, null)
 const deletingAtom = atom({ plugin: 'adversarial-review', key: 'deleting' } as const, null)
 const runsAtom = atom({ plugin: 'adversarial-review', key: 'runs' } as const, [])
@@ -85,6 +88,7 @@ type Files = {
   runText: string
   findingsText: string
   checksText: string
+  said: Said
   runs: string[]
   // The newest run's run.json, whichever run is on screen; '' if unreadable.
   newestText: string
@@ -98,6 +102,11 @@ async function readOptional($: EngineInterface, path: string): Promise<string> {
   } catch {
     return ''
   }
+}
+
+// Whether the file is there matters: a run from before 0.10.0 has none.
+async function readIfThere($: EngineInterface, path: string): Promise<string | null> {
+  return (await $.fs.exists(path)) ? await $.fs.read(path) : null
 }
 
 // The session may start in a subdirectory, and the output directory sits at the
@@ -135,6 +144,10 @@ async function readRun($: EngineInterface, cwd: string, pinned: string | null): 
       runText: await $.fs.read(`${base}/${runId}/run.json`),
       findingsText: await $.fs.read(`${base}/${runId}/findings.jsonl`),
       checksText: await readOptional($, `${base}/${runId}/checks.jsonl`),
+      said: {
+        gaps: await readIfThere($, `${base}/${runId}/not_checked.jsonl`),
+        conclusions: await readIfThere($, `${base}/${runId}/conclusions.jsonl`),
+      },
       newestText: await readOptional($, `${base}/${runs[0] ?? runId}/run.json`),
     }
   }
@@ -365,7 +378,7 @@ async function showRun($: EngineInterface, cwd: string): Promise<boolean> {
       return false
     }
     if (await followNewest($, files.newestText)) return true
-    const view = buildRun(files.runText, files.findingsText, files.checksText, files.root)
+    const view = buildRun(files.runText, files.findingsText, files.checksText, files.root, files.said)
     const choices = files.summaries.flatMap(([id, runText, findingsText]): RunChoice[] => {
       try {
         return [describeRun(id, runText, findingsText)]
@@ -779,6 +792,7 @@ export const register: Register = on => {
     const runs = await read($, runsAtom)
     const choices = (await read($, choicesAtom)) as RunChoice[]
     const deleting = await read($, deletingAtom)
+    const explaining = await read($, explainingAtom)
     const shownExcerpt = await read($, excerptAtom)
 
     const builder = (await read($, builderAtom)) as Builder
@@ -893,6 +907,18 @@ export const register: Register = on => {
         <Text>
           {high} high · {medium} medium · {low} low
         </Text>
+        {view.conclusion !== '' && <Text bold>{view.conclusion}</Text>}
+        {view.gaps.length > 0 && <Text dimColor>{`${view.gaps.length} not checked`}</Text>}
+        {explaining && view.reasons.map((why, at) => <Text key={`why:${at}`}>{why}</Text>)}
+        {explaining &&
+          view.gaps.map(({ what, why }, at) => (
+            <Box key={`gap:${at}`} flexDirection="column">
+              <Text>{`– ${what}`}</Text>
+              <Box paddingLeft={2}>
+                <Text dimColor>{why}</Text>
+              </Box>
+            </Box>
+          ))}
         {view.unreadable > 0 && (
           <Text bold>{`${view.unreadable} finding${view.unreadable === 1 ? '' : 's'} could not be read; see findings.jsonl.`}</Text>
         )}
@@ -907,6 +933,15 @@ export const register: Register = on => {
         <Button plain hotkey="m" label={mark('medium', 'medium')} onPress={() => setFilter($, root, view, 'medium')} />
         <Button plain hotkey="l" label={mark('low', 'low')} onPress={() => setFilter($, root, view, 'low')} />
         <Button plain hotkey="o" label="open" onPress={() => openInEditor($, root, detail)} />
+        {view.reasons.length + view.gaps.length > 0 && (
+          <Button
+            plain
+            key="why"
+            hotkey="c"
+            label={explaining ? 'hide why' : 'why'}
+            onPress={() => update($, explainingAtom, current => !current)}
+          />
+        )}
         <Button plain hotkey="r" label="runs" onPress={() => togglePicker($)} />
         {isOffered && (
           <Button plain hotkey="w" label="new review" onPress={() => change($, { step: 'choose', message: '' })} />
@@ -992,9 +1027,19 @@ export const register: Register = on => {
         <Box flexDirection="column" flexGrow={1}>
           <Text bold>{detail.summary}</Text>
           <Text dimColor>
-            {detail.severity} · {detail.dimension} · {detail.verdict} · {detail.status}
+            {severityText(detail)} · {detail.dimension} · {detail.verdict}
+            {detail.isUnverified ? ' · not verified' : ''} · {detail.status}
           </Text>
           <Text dimColor>{where}</Text>
+          {detail.status !== 'open' && detail.resolution !== '' && <Text>{detail.resolution}</Text>}
+          {detail.settledCommand !== '' && (
+            <Box flexDirection="column">
+              <Text dimColor>Settled by running</Text>
+              <Text>{detail.settledCommand}</Text>
+              <Text dimColor>which showed</Text>
+              <Text>{detail.settledShowed}</Text>
+            </Box>
+          )}
           {codeBlock !== null && subDivider}
           {codeBlock}
           {subDivider}

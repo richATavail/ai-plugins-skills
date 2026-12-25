@@ -105,6 +105,10 @@ first round of user testing and the report changes that followed.
   dropped, and the pane staying on the tree when another review ran. Both have
   tests.
 
+- **Conclusions, gaps and settlements** (0.10.0): the program's tests cover each refusal,
+  a run from before, one that began before an update, and a deep review of a change with a
+  failed dimension and an unverified finding. The pane is held to the same cases.
+
 ## Found by your first real run
 
 - Agents launch in the background, so `SKILL.md` §6 no longer says to wait

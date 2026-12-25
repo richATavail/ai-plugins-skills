@@ -85,7 +85,7 @@ it needs them:
 |---|---|
 | `review_target` | Says what a review of existing code would cover; changes nothing |
 | `review_run` | Starts and finishes runs, records what became of findings, closes runs |
-| `review_note` | Adds a reviewer's finding or check to its run |
+| `review_note` | Adds to a run what its reviewer found, checked, did not check and concluded |
 | `review_delete` | Deletes a closed run |
 
 They write only to [`.adversarial-review/`](#where-reviews-are-kept) in the project,
@@ -121,6 +121,7 @@ writes them. Give it the keyboard with ctrl+x then tab. The keys:
 |---|---|
 | `n`, `p` | Next or previous finding |
 | `h`, `m`, `l` | Limit the list to high, medium or low severity (press again to clear) |
+| `c` | Show or hide why the reviewer concluded what it did, and what it did not check |
 | `o` | Open the selected finding's file and line in your editor |
 | `r` | Open the list of recent reviews (press again to close) |
 | `w` | Start a new review, unless one is running (see below) |
@@ -305,6 +306,8 @@ else:
     run.json                   what was asked, how it stands, and whether it is closed
     findings.jsonl             the findings, one a line, with what became of each
     checks.jsonl               what was checked, and what came of it
+    not_checked.jsonl          what was not checked, and why
+    conclusions.jsonl          whether it can go in, by each reviewer
     report.html                the report, made from the files above
 ```
 

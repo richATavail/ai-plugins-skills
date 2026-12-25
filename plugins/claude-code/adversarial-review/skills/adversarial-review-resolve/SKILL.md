@@ -44,6 +44,7 @@ status, `file:line`, summary) from its `findings.jsonl`.
 
 Read `run.json` and `findings.jsonl` from the run directory, never the HTML.
 If `state` is `running`, say the reviewer may still be writing and stop.
+Otherwise begin with what `find` gives as `conclusion` and `not_checked`, in a line or two.
 
 ## 3. Re-verify before deciding
 
@@ -88,6 +89,11 @@ For each decision: `review_run` with
 ```json
 {"action": "set", "run": "<run>", "findings": ["F1"], "status": "fixed", "resolution": "<text>"}
 ```
+
+Where a command showed that a finding is dealt with, yours or the user's, add it as
+`command`, with what it printed, in short, as `showed`. Where the user holds a finding to be worse
+or milder than its reviewer did, add that as `severity`; it stands beside the reviewer's. Do
+not ask for either.
 
 It records the finding and makes `report.html` anew; it refuses a file with a
 damaged line, in which case show the error and stop. It gives the run's new status

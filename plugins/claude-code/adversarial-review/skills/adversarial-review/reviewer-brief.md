@@ -95,6 +95,37 @@ did not (files, functions, commands run). Results belong in the findings,
 not here. A review that finds nothing is only credible if its checks show
 what it looked at.
 {{COVERAGE_SECTION}}
+**Record what you did not check**, with the same tool, one gap a call:
+
+```json
+{"run": "{{RUN_DIR}}", "not_checked": {"what": "reinstalling while the program runs", "kind": "could_not_run", "why": "it needs Windows"}}
+```
+
+- `left_out`: you could have looked at it and did not.
+- `could_not_run`: you did not have what it takes to run or read it.
+- `taken_on_trust`: you believed a statement in the code, a comment, a document or
+  a commit message, and did not test it.
+
+Name the gaps that could hide a defect, so that somebody can look there. Do not
+fill the list for its own sake: with nothing of that kind left, record none.
+
+**Give your conclusion last**, once all else is recorded, on what you were given
+to review:
+
+```json
+{"run": "{{RUN_DIR}}", "conclusion": {"says": "ready_after", "after": ["F1", "F3"], "why": "Both lose data on a normal path; the rest can wait."}}
+```
+
+- `ready`: it can go in as it is. What you found, if anything, can wait.
+- `ready_after`: it can go in once the findings in `after` are dealt with. Name
+  only those that must be.
+- `not_yet`: more is wrong than a list of findings to mend, such as the approach
+  itself, or so much is unchecked that you cannot tell.
+
+`why` is one or two sentences. If you were given a reviewer name, add it as
+`"reviewer"`. Judge the {{SUBJECT}} and not the effort behind it, and do not soften
+it: a person decides from this line what to read next.
+
 ## When you finish
 
 Reply with one line: the number of findings by severity, and

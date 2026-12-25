@@ -20,6 +20,8 @@ only after you, or a session of yours, have fixed it.
   the review saw and its anchor may have moved. It shows each finding's verdict
   (still present, gone, or cannot tell) in one table, and leaves the decision to
   you. You then record each as fixed, invalid or deferred.
+- With a decision it can record the command that showed it and what that printed,
+  and your own severity where you differ from the reviewer. Both severities are kept.
 - When nothing is open, it closes the run. A deferred finding must say where
   it went (a tracker id or a written reason) before the run will close.
 - A closed run can then be deleted, on your yes. It never deletes a run on its

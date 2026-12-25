@@ -157,6 +157,6 @@ others' files as unread. Then follow `SKILL.md` §7, with these differences:
 - Name every reviewer that failed, or is in the workflow's `failedReviewers`, in
   `failed` when you finish: `["P2"]`. The run is `failed` only if all of them did.
 - `finish` also gives `coverage`: how many files were read in full, and of how
-  many. Say so in the closing message. When files were not read, say so plainly,
+  many. Say so in the closing message, after what was not checked. When files were not read, say so plainly,
   and name the parts of any reviewer that failed as unreviewed.
 - Say that this was a review of existing code, and name the paths.

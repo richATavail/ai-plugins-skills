@@ -1,4 +1,4 @@
-import type { Counts, Excerpt, FindingView, RunChoice, RunView, Severity } from '../types'
+import type { Counts, Excerpt, FindingView, GapView, RunChoice, RunView, Severity } from '../types'
 
 const SEVERITIES: Severity[] = ['high', 'medium', 'low']
 
@@ -34,7 +34,11 @@ function str(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback
 }
 
-function toFinding(raw: Record<string, unknown>): FindingView | null {
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((one): one is string => typeof one === 'string') : []
+}
+
+function toFinding(raw: Record<string, unknown>, isVerifying: boolean): FindingView | null {
   const severity = raw.severity
   if (severity !== 'high' && severity !== 'medium' && severity !== 'low') return null
   return {
@@ -48,29 +52,120 @@ function toFinding(raw: Record<string, unknown>): FindingView | null {
     failureScenario: str(raw.failure_scenario),
     verdict: str(raw.verdict),
     evidence: str(raw.evidence),
-    alsoAt: Array.isArray(raw.also_at) ? raw.also_at.filter((p): p is string => typeof p === 'string') : [],
+    alsoAt: strings(raw.also_at),
+    ownSeverity: str(raw.own_severity),
+    resolution: str(raw.resolution),
+    settledCommand: str(raw.settled_command),
+    settledShowed: str(raw.settled_showed),
+    isUnverified: isVerifying && raw.verified !== true,
   }
 }
 
+/** The texts of `not_checked.jsonl` and `conclusions.jsonl`; null for a run from before there were any. */
+export type Said = { gaps: string | null; conclusions: string | null }
+
+/** A reviewer that is to give a conclusion; the only one of a change has no ID, and several from before they were named are none. */
+type Speaker = { id: string; dimension: string; isFailed: boolean }
+
+function speakersOf(meta: Record<string, unknown>): Speaker[] {
+  const all = [meta.reviewers, meta.dimension_reviewers]
+    .flatMap(list => (Array.isArray(list) ? list : []))
+    .filter(isRecord)
+    .map(one => one as Record<string, unknown>)
+    .map(one => ({ id: str(one.id), dimension: str(one.dimension), isFailed: one.failed === true }))
+  return all.length === 0 && meta.mode !== 'deep' ? [{ id: '', dimension: '', isFailed: false }] : all
+}
+
+const WORDS: Readonly<Record<string, string>> = { ready: 'ready', ready_after: 'ready after', not_yet: 'not yet' }
+
+const byId = (a: { id: string }, b: { id: string }): number => a.id.localeCompare(b.id, 'en', { numeric: true })
+
+/**
+ * What the reviewers concluded together, and why. The program has the same rule
+ * in `conclusion.rs`, and both are held to the cases in `conclusions.json`: the
+ * last word of each counts, then the strictest; a high finding nobody named is
+ * added; and where one is missing there is none for the whole.
+ */
+function concluded(speakers: Speaker[], findings: FindingView[], text: string): { conclusion: string; reasons: string[] } {
+  const { records, damaged } = readLines(text)
+  // The one that cannot be read may say otherwise than those that can.
+  if (damaged > 0 || records.some(one => WORDS[str(one.says)] === undefined)) {
+    return { conclusion: 'conclusions.jsonl could not be read', reasons: [] }
+  }
+  const lastOf = (id: string) => records.filter(one => str(one.reviewer) === id).at(-1)
+  const given = speakers.flatMap(({ id, isFailed }) => {
+    const last = isFailed ? undefined : lastOf(id)
+    return last === undefined ? [] : [{ id, says: str(last.says), after: strings(last.after), why: str(last.why) }]
+  })
+  const missing = speakers.filter(({ id }) => !given.some(one => one.id === id))
+  const reasons = given.map(({ id, says, after, why }) =>
+    speakers.length === 1 ? why : `${id}: ${[WORDS[says], after.join(', ')].filter(word => word !== '').join(' ')}. ${why}`,
+  )
+  if (missing.some(({ id }) => id !== '')) {
+    const who = missing.map(({ id, isFailed }) => `${id} ${isFailed ? 'did not finish' : 'gave none'}`)
+    return { conclusion: `No conclusion for the whole: ${who.join(', ')}`, reasons }
+  }
+  if (missing.length > 0) return { conclusion: 'No conclusion: the reviewer gave none', reasons }
+  if (given.some(({ says }) => says === 'not_yet')) return { conclusion: 'Not yet', reasons }
+  const named = given.flatMap(({ after }) => after)
+  const known = findings.filter(f => named.includes(f.id) || (f.severity === 'high' && f.status !== 'invalid'))
+  // One whose line somebody took away; to pass over it would say ready.
+  const gone = [...new Set(named)].filter(id => !known.some(f => f.id === id)).map(id => ({ id, status: 'missing' }))
+  const after = [...known, ...gone].sort(byId)
+  if (after.length === 0) return { conclusion: 'Ready', reasons }
+  return { conclusion: `Ready after ${after.map(f => `${f.id} (${f.status})`).join(', ')}`, reasons }
+}
+
+const KINDS: Readonly<Record<string, string>> = {
+  left_out: 'left out',
+  could_not_run: 'could not be run',
+  taken_on_trust: 'taken on trust',
+}
+
+/** What nobody checked: the dimensions whose reviewer failed, and what the others say of themselves. */
+function unchecked(speakers: Speaker[], text: string): GapView[] {
+  const { records, damaged } = readLines(text)
+  const known = records.filter(one => typeof one.what === 'string' && KINDS[str(one.kind)] !== undefined)
+  return [
+    ...speakers
+      .filter(({ dimension, isFailed }) => dimension !== '' && isFailed)
+      .map(({ id, dimension }) => ({ what: dimension, why: `its reviewer (${id}) did not finish` })),
+    ...known.map(one => ({ what: str(one.what), why: `${KINDS[str(one.kind)]}: ${str(one.why)}` })),
+    ...(damaged > 0 || known.length < records.length ? [{ what: 'not_checked.jsonl', why: 'could not be read in part' }] : []),
+  ]
+}
+
+/** A finding's severity, with that of whoever acted on it where it is another. */
+export const severityText = ({ severity, ownSeverity }: FindingView): string =>
+  ownSeverity === '' || ownSeverity === severity ? severity : `${severity}, rated ${ownSeverity} since`
+
 /**
  * Build the view of a run from the text of `run.json`, `findings.jsonl` and
- * `checks.jsonl`. `root` is the repository root the finding paths are
- * relative to.
+ * `checks.jsonl`, and what its reviewers said of the whole. `root` is the
+ * repository root the finding paths are relative to.
  */
-export function buildRun(runText: string, findingsText: string, checksText = '', root = ''): RunView {
+export function buildRun(
+  runText: string,
+  findingsText: string,
+  checksText = '',
+  root = '',
+  said: Said = { gaps: null, conclusions: null },
+): RunView {
   const meta = JSON.parse(runText) as Record<string, unknown>
   const read = readLines(findingsText)
-  const all = read.records.map(toFinding).filter((f): f is FindingView => f !== null)
+  const all = read.records.map(raw => toFinding(raw, meta.marks_verified === true && meta.state === 'complete')).filter((f): f is FindingView => f !== null)
   // Refuted findings (`invalid`) are not live: they stay out of every count.
   const findings = all
     .filter(f => f.status !== 'invalid')
     .sort(
       (a, b) =>
-        SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) ||
-        a.id.localeCompare(b.id, 'en', { numeric: true }),
+        SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || byId(a, b),
     )
   const counts: Counts = { high: 0, medium: 0, low: 0 }
   for (const f of findings) counts[f.severity] += 1
+  const speakers = speakersOf(meta)
+  const { conclusion, reasons } =
+    said.conclusions === null || meta.state !== 'complete' || speakers.length === 0 ? { conclusion: '', reasons: [] } : concluded(speakers, all, said.conclusions)
   return {
     runId: str(meta.run_id),
     state: str(meta.state, 'unknown'),
@@ -83,6 +178,9 @@ export function buildRun(runText: string, findingsText: string, checksText = '',
     findings,
     unreadable: read.damaged + read.records.length - all.length,
     checks: readLines(checksText).records.length,
+    conclusion,
+    reasons,
+    gaps: unchecked(speakers, said.gaps ?? ''),
     root,
   }
 }
