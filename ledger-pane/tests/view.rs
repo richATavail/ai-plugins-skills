@@ -566,7 +566,7 @@ fn a_key_let_go_after_a_change_does_nothing() {
 	held.ledger()
 		.mark_ticket(ROOT, "jira", chosen, false)
 		.expect("it is written");
-	shown.see("0 ?  1 ●");
+	shown.see("0 open decisions · 1 ticket");
 	thread::sleep(STILL);
 	shown.press(&button(place, false));
 	shown.press("?");

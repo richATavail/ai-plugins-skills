@@ -54,7 +54,7 @@ again. A web page would need a browser and a server.
 started in, or at all projects when the ledger has nothing of that one.
 
 ```
- Ledger  All › harbor-app                                             4 ?  3 ●
+ Ledger  All › harbor-app                         4 open decisions · 3 tickets
                                                 │
  checkout                              3 ?  1 ● │  D-7QX1  open
   S-4KT2  Dec 22                                │
@@ -81,6 +81,10 @@ frames around them.
   topics, each with how much waits in it: one may hold hundreds of items, as the
   person found when they tried it. `i` unfolds them to every outstanding item under
   its topic, and folds them again.
+- **What waits** stands at the right of the top line: the open decisions and tickets of
+  the tier the person is at, in the pane's words (`12 open decisions · 90 tickets`), or
+  in the list's signs (`12 ?  90 ●`) where the words would cut the path short. It counted
+  the whole project within a topic until the person took it for the topic's (D-BABM).
 - **Colors** come from tags the person can set (see "Its looks"). None carries
   meaning alone: a mark or a word always says the same.
 - **Mouse:** a click selects, a click on the selected row opens it, the wheel

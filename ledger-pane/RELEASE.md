@@ -1,5 +1,9 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.1.2**
+
+- Fixed: the line at the top of the terminal view counted the whole project inside a topic or a session. It now counts what is open where you are, and says it in words, as the pane does: `12 open decisions · 90 tickets`.
+
 **New in 3.1.1**
 
 - Fixed in the terminal view, on a Mac and Linux: a key pressed just as the window changed its size did nothing until you pressed another.

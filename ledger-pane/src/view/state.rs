@@ -80,6 +80,17 @@ impl Count {
 		}
 		count
 	}
+
+	/// Counts what is outstanding in a topic; `None` is what is in none.
+	fn in_topic(contents: &Contents, topic: Option<&str>) -> Self {
+		let is_in = |item: &&Item| {
+			contents.sessions.iter().any(|session| {
+				session.id == item.ledger_session
+					&& session.topic.as_deref() == topic
+			})
+		};
+		Self::of(contents.items.iter().filter(is_in))
+	}
 }
 
 /// One row of the list.
@@ -392,17 +403,6 @@ impl Gathering<'_> {
 		}
 	}
 
-	/// What is outstanding in a topic.
-	fn count(&self, topic: Option<&str>) -> Count {
-		let is_in = |item: &&Item| {
-			self.contents.sessions.iter().any(|session| {
-				session.id == item.ledger_session
-					&& session.topic.as_deref() == topic
-			})
-		};
-		Count::of(self.contents.items.iter().filter(is_in))
-	}
-
 	/// Adds a project's topics, and beneath each what it holds unless they
 	/// are folded.
 	fn topics(&mut self, is_folded: bool) {
@@ -414,7 +414,7 @@ impl Gathering<'_> {
 			.collect();
 		topics.push((None, "Unsorted", false));
 		for (id, name, is_archived) in topics {
-			let count = self.count(id);
+			let count = Count::in_topic(self.contents, id);
 			if is_archived && !self.shows_done {
 				self.hidden += 1;
 				continue;
@@ -473,6 +473,30 @@ impl State {
 		match &self.held {
 			Held::Ledger(_, contents) => Some(contents),
 			Held::Nothing | Held::Unusable(_) => None,
+		}
+	}
+
+	/// What is outstanding where the person is.
+	pub(crate) fn waiting(&self) -> Count {
+		let Held::Ledger(projects, contents) = &self.held else {
+			return Count::default();
+		};
+		match &self.place {
+			Place::All => Count {
+				decisions: projects
+					.iter()
+					.map(|one| one.decisions as usize)
+					.sum(),
+				tickets: projects.iter().map(|one| one.tickets as usize).sum(),
+			},
+			Place::Project(_) => Count::of(&contents.items),
+			Place::Topic(_, topic) => {
+				Count::in_topic(contents, topic.as_deref())
+			}
+			Place::Session(_, id) => {
+				let items = contents.items.iter();
+				Count::of(items.filter(|item| item.ledger_session == *id))
+			}
 		}
 	}
 

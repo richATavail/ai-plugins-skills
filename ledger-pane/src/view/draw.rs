@@ -159,9 +159,23 @@ impl Part<'_, '_> {
 	}
 }
 
-/// How much is outstanding, as the pane writes it: `3 ?  1 ●`.
+/// How much is outstanding, in the signs of the list: `3 ?  1 ●`.
 fn counted(count: Count) -> String {
 	format!("{} ?  {} ●", count.decisions, count.tickets)
+}
+
+/// How much is outstanding, as the pane writes it at its top:
+/// `3 open decisions · 1 ticket`.
+fn counted_in_words(count: Count) -> String {
+	let of = |number, name| {
+		let ending = if number == 1 { "" } else { "s" };
+		format!("{number} {name}{ending}")
+	};
+	format!(
+		"{} · {}",
+		of(count.decisions, "open decision"),
+		of(count.tickets, "ticket")
+	)
 }
 
 /// Text at the left and small print at the right of one line, or on two where
@@ -497,19 +511,18 @@ fn trail(state: &State) -> Vec<String> {
 fn draw_top(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 	part.clear();
 	let room = usize::from(part.at.width);
-	let count = match (&state.held, state.contents()) {
-		(Held::Ledger(projects, _), _) if state.place == Place::All => Count {
-			decisions: projects.iter().map(|one| one.decisions as usize).sum(),
-			tickets: projects.iter().map(|one| one.tickets as usize).sum(),
-		},
-		(_, Some(contents)) => Count::of(&contents.items),
-		_ => Count::default(),
-	};
-	let count = counted(count);
-	let left = room.saturating_sub(width(&count) + 3);
 	let (lead, between) = (" Ledger  ", " › ");
 	let trail = trail(state);
-	let path = cut(&format!("{lead}{}", trail.join(between)), left);
+	let path = format!("{lead}{}", trail.join(between));
+	let left_by = |count: &str| room.saturating_sub(width(count) + 3);
+	let waiting = state.waiting();
+	let mut count = counted_in_words(waiting);
+	// Where one is matters more than the words, which the signs stand for.
+	if width(&path) > left_by(&count) {
+		count = counted(waiting);
+	}
+	let left = left_by(&count);
+	let path = cut(&path, left);
 	let mut from = width(lead);
 	for name in &trail {
 		// What was cut off has no width, but its place among them.
@@ -1336,7 +1349,7 @@ mod tests {
 		let (screen, places) = show(&mut state, &Looks::default(), (112, 14));
 		let day = day_label("2026-12-21T12:00:00.000Z");
 		let expected = [
-			" Ledger  All › harbor-app                                                                              3 ?  2 ●",
+			" Ledger  All › harbor-app                                                          3 open decisions · 2 tickets",
 			" checkout                                                 2 ?  1 ● │",
 			"  S-4KT2  Dec 22                                                   │  D-7QX1  open",
 			"   ? D-7QX1  Which payment provider should we integrate first?     │",
@@ -1368,6 +1381,55 @@ mod tests {
 				(2, " 3  Both, behind one interface".to_owned()),
 				(3, " 4  Something else…".to_owned()),
 			]
+		);
+	}
+
+	/// The top line tells what waits where the person is, and no more: in a
+	/// project all of it, in a topic or a session what is in that one.
+	#[test]
+	fn the_top_line_counts_where_the_person_is() {
+		let topic = |id: Option<&str>| {
+			Place::Topic(ROOT.to_owned(), id.map(str::to_owned))
+		};
+		let session = |id: &str| Place::Session(ROOT.to_owned(), id.to_owned());
+		let mut state = view(contents());
+		let expected = [
+			(Place::All, "3 open decisions · 2 tickets"),
+			(
+				Place::Project(ROOT.to_owned()),
+				"3 open decisions · 2 tickets",
+			),
+			(topic(Some("T-1")), "2 open decisions · 1 ticket"),
+			(topic(Some("T-2")), "0 open decisions · 1 ticket"),
+			(topic(None), "1 open decision · 0 tickets"),
+			(session("S-WW61"), "0 open decisions · 1 ticket"),
+		];
+		for (place, words) in expected {
+			state.place = place;
+			let (screen, _) = show(&mut state, &Looks::default(), (112, 14));
+			let top = text(&screen).swap_remove(0);
+			let told = top.rsplit("   ").next().map(str::trim);
+			assert_eq!(told, Some(words), "{top}");
+		}
+	}
+
+	/// The words go before the path is cut short: where they have no room
+	/// beside it, the signs of the list stand for them.
+	#[test]
+	fn the_top_line_counts_in_signs_where_words_have_no_room() {
+		let mut state = view(contents());
+		let mut top = |columns| {
+			let (screen, _) =
+				show(&mut state, &Looks::default(), (columns, 14));
+			text(&screen).swap_remove(0)
+		};
+		assert_eq!(
+			top(56),
+			" Ledger  All › harbor-app  3 open decisions · 2 tickets"
+		);
+		assert_eq!(
+			top(55),
+			" Ledger  All › harbor-app                     3 ?  2 ●"
 		);
 	}
 
