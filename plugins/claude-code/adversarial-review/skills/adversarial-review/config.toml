@@ -17,12 +17,12 @@
 [models.fable]
 agent_model = "fable"
 label = "Fable"
-note = "Top tier: judgement, design, adversarial review"
+note = "Top tier: judgement and design"
 
 [models.opus]
 agent_model = "opus"
 label = "Opus"
-note = "Execution tier: well-specified work, verification against the tree"
+note = "Execution tier: reviews, and verification against the tree"
 
 [models.sonnet]
 agent_model = "sonnet"
@@ -39,9 +39,42 @@ note = "Search tier: mechanical checks only"
 ask = true
 # branch | uncommitted | unit
 scope = "branch"
-reviewer_model = "fable"
+reviewer_model = "opus"
+# How hard the reviewer thinks, by Claude's own names: low | medium | high |
+# xhigh | max
+reviewer_effort = "high"
 # Read only by `deep`.
 verifier_model = "opus"
+# Also only for `deep`, and not asked for: checking a finding is less work than
+# finding it.
+verifier_effort = "medium"
+
+# Choices you make together often, by a name of yours: `--profile <name>`.
+# A profile may set model, effort, checklist (code | plan | one of yours below)
+# and documents to read besides [governing].extra_documents. What it leaves out
+# comes from [defaults].
+[profiles.plan]
+checklist = "plan"
+
+# [profiles.file-format]
+# effort = "max"
+# checklist = "compatibility"
+# documents = ["docs/format.md"]
+
+# A checklist of your own: a line for each thing to check.
+# [checklists.compatibility]
+# old-files = "Whether files of every earlier version still open."
+
+[agents]
+# Whether a Claude session may start a review by itself, with the tool
+# review_start. This table only counts in your own file, never in a project's.
+# may_start = true
+# Or only in these projects, with all their worktrees. With may_start = false it
+# is off everywhere, whatever is named here.
+# projects = ["~/work/harbor-app"]
+# What a session may ask for. Not set: the defaults above and nothing else.
+# models = ["opus", "sonnet"]
+# efforts = ["medium", "high"]
 
 [deep]
 # Read only by `deep`.

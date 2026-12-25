@@ -70,6 +70,8 @@ own checks too, from its folder: `cargo fmt -- --check`, `cargo clippy --all-tar
 
 ## Notes
 
+- `reviewer-brief.md` and `config.toml` of the review skill have a copy in
+  `adversarial-review/src/`, which the program is built with. Change both; its tests compare them.
 - Skills refer to their own files through `${CLAUDE_SKILL_DIR}` and to each
   other's through `${CLAUDE_PLUGIN_ROOT}`, never through `..`: an install is a
   copy of this folder alone.

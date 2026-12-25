@@ -135,6 +135,18 @@ function unchecked(speakers: Speaker[], text: string): GapView[] {
   ]
 }
 
+/** What reviewed, such as `opus at high effort · plan · started by a session`. */
+function reviewerOf(meta: Record<string, unknown>): string {
+  const effort = str(meta.reviewer_effort)
+  return [
+    `${str(meta.reviewer_model)}${effort === '' ? '' : ` at ${effort} effort`}`,
+    str(meta.profile),
+    meta.started_by === 'session' ? 'started by a session' : '',
+  ]
+    .filter(text => text !== '')
+    .join(' · ')
+}
+
 /** A finding's severity, with that of whoever acted on it where it is another. */
 export const severityText = ({ severity, ownSeverity }: FindingView): string =>
   ownSeverity === '' || ownSeverity === severity ? severity : `${severity}, rated ${ownSeverity} since`
@@ -178,6 +190,7 @@ export function buildRun(
     findings,
     unreadable: read.damaged + read.records.length - all.length,
     checks: readLines(checksText).records.length,
+    reviewer: reviewerOf(meta),
     conclusion,
     reasons,
     gaps: unchecked(speakers, said.gaps ?? ''),

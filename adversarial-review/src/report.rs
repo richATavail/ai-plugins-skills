@@ -78,12 +78,20 @@ fn facts(facts: &Facts) -> String {
 		("Mode", &facts.mode),
 		("Scope", &scope),
 		("Base commit", commit),
-		("Reviewer model", &facts.reviewer_model),
+		("Reviewer model", &facts.reviewed_with()),
+		("Profile", &facts.profile),
+		(
+			"Started by",
+			if facts.is_by_session { "a session" } else { "" },
+		),
 		("Goal source", &facts.goal_source),
 		("Run", &facts.run_id),
 	];
 	rows.iter()
-		.filter(|(term, value)| *term != "Base commit" || !value.is_empty())
+		.filter(|(term, value)| {
+			let may_lack = ["Base commit", "Profile", "Started by"];
+			!may_lack.contains(term) || !value.is_empty()
+		})
 		.map(|(term, value)| format!("<dt>{term}</dt><dd>{}</dd>", esc(value)))
 		.collect()
 }

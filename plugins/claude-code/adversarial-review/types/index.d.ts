@@ -52,6 +52,9 @@ export type RunView = {
   // Recorded findings that could not be read, so are missing from the rest.
   unreadable: number
   checks: number
+  // The model, its effort, the profile, and that a session started it; '' where
+  // the run does not say.
+  reviewer: string
   // What the reviewers concluded together; '' while they are at work, and for
   // a run from before they were asked.
   conclusion: string

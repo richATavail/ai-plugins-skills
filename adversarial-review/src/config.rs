@@ -58,15 +58,30 @@ fn texts(
 		.ok_or_else(|| format!("{table}.{key} must list strings"))
 }
 
+/// One file that sets something.
+pub(crate) struct Layer {
+	/// Its path, or that it is the defaults.
+	pub(crate) name: String,
+	/// What it sets.
+	pub(crate) table: Table,
+	/// Whether it lies in the project, and may be another person's.
+	pub(crate) is_project: bool,
+}
+
 /// Reads each file that is there, over the defaults.
-fn layers(
+pub(crate) fn layers(
 	root: &Path,
 	home: Option<&Path>,
-) -> Result<Vec<(String, Table)>, String> {
+) -> Result<Vec<Layer>, String> {
 	let shipped = SHIPPED
 		.parse()
 		.map_err(|error| format!("the defaults: {error}"))?;
-	let mut layers = vec![("the defaults".to_owned(), shipped)];
+	let mut layers = vec![Layer {
+		name: "the defaults".to_owned(),
+		table: shipped,
+		is_project: false,
+	}];
+	let own = home.map(|home| files(root, Some(home))[0].clone());
 	for path in files(root, home) {
 		if !path.is_file() {
 			continue;
@@ -74,8 +89,18 @@ fn layers(
 		let name = path.display().to_string();
 		let text = fs::read_to_string(&path)
 			.map_err(|error| format!("{name}: {error}"))?;
-		let table = text.parse().map_err(|error| format!("{name}: {error}"))?;
-		layers.push((name, table));
+		let table = text.parse().map_err(|error: toml::de::Error| {
+			// All of it, with the place in the file drawn, is many lines.
+			let line = error.span().map_or(1, |at| {
+				text[..at.start.min(text.len())].matches('\n').count() + 1
+			});
+			format!("{name} line {line}: {}", error.message())
+		})?;
+		layers.push(Layer {
+			name,
+			table,
+			is_project: Some(&path) != own.as_ref(),
+		});
 	}
 	Ok(layers)
 }
@@ -89,7 +114,7 @@ pub(crate) fn ignored(
 	home: Option<&Path>,
 ) -> Result<Vec<String>, String> {
 	let mut ignored = Vec::new();
-	for (name, table) in layers(root, home)? {
+	for Layer { name, table, .. } in layers(root, home)? {
 		let found = texts(&table, "ignore", "paths")
 			.map_err(|why| format!("{name}: {why}"))?;
 		ignored = found.unwrap_or(ignored);
@@ -106,7 +131,7 @@ impl Settings {
 	/// out would then be reviewed.
 	pub fn read(root: &Path, home: Option<&Path>) -> Result<Self, String> {
 		let (mut ignored, mut folders) = (Vec::new(), Vec::new());
-		for (name, table) in layers(root, home)? {
+		for Layer { name, table, .. } in layers(root, home)? {
 			let of = |section: &str, key: &str| {
 				texts(&table, section, key)
 					.map_err(|why| format!("{name}: {why}"))

@@ -11,15 +11,17 @@ export const meta = {
 // marked optional:
 //   runDir          absolute run directory (findings.jsonl, checks.jsonl live here)
 //   repoRoot        absolute repository root; agents may not be running in it
-//   brief           the filled reviewer brief, as for a base review; for a
-//                   review of a change
+//   brief           for a review of a change: where the reviewer's brief is, as
+//                   the prompt of a base review says it
 //   parts           ['P1', ...] the parts of a review of existing code, in
 //                   place of `brief`: its brief is runDir/brief.md, and each
 //                   part's files are listed in runDir/parts/<part>.txt
 //   isGit           optional; false when repoRoot is not a git repository
 //   dimensions      [{ name, focus }] one reviewer each, for every part
-//   reviewerModel   Agent model value for reviewers
-//   verifierModel   Agent model value for verifiers
+//   reviewerModel   Agent model value for reviewers, and how hard they think
+//   reviewerEffort
+//   verifierModel   the same for verifiers
+//   verifierEffort
 //   verifierBatch   findings per verifier; 1 means one verifier per finding
 // Returns { verdicts, unverified, failedDimensions, failedReviewers, reviewers,
 // verifiers }. `failedReviewers` holds ids such as D2, or P1-D2 with parts.
@@ -28,13 +30,13 @@ export const meta = {
 // review_run, so no two agents rewrite findings.jsonl.
 
 const parts = args?.parts ?? []
-const REQUIRED = ['runDir', 'repoRoot', ...(parts.length ? [] : ['brief']), 'dimensions', 'reviewerModel', 'verifierModel', 'verifierBatch']
+const REQUIRED = ['runDir', 'repoRoot', ...(parts.length ? [] : ['brief']), 'dimensions', 'reviewerModel', 'reviewerEffort', 'verifierModel', 'verifierEffort', 'verifierBatch']
 for (const key of REQUIRED) {
   if (args === undefined || args === null || args[key] === undefined) {
     throw new Error(`adversarial-review-deep: missing arg ${key}`)
   }
 }
-const { runDir, repoRoot, brief, dimensions, reviewerModel, verifierModel, verifierBatch, isGit = true } = args
+const { runDir, repoRoot, brief, dimensions, reviewerModel, reviewerEffort, verifierModel, verifierEffort, verifierBatch, isGit = true } = args
 
 const FINDING = {
   type: 'object',
@@ -115,7 +117,7 @@ function changeReviewerPrompt({ dim, id, prefix }) {
   return [
     `You are one of ${assignments.length} parallel reviewers. Your assignment is ONLY the`,
     `dimension "${dim.name}": ${dim.focus}`,
-    `Ignore the instruction below to work through every dimension; the others are covered.`,
+    `Ignore the brief's instruction to work through every dimension; the others are covered.`,
     `Your reviewer name is "${id}".`,
     `Number your findings ${prefix}-F1, ${prefix}-F2, ... so they cannot collide with the`,
     `other reviewers' ids in the one run. Record one check for your dimension. Give your`,
@@ -174,6 +176,7 @@ const results = await pipeline(
       label: `review:${label(assignment)}`,
       phase: 'Review',
       model: reviewerModel,
+      effort: reviewerEffort,
       agentType: 'general-purpose',
       schema: REVIEW_SCHEMA,
     }),
@@ -187,6 +190,7 @@ const results = await pipeline(
           label: `verify:${label(assignment)}:${b + 1}`,
           phase: 'Verify',
           model: verifierModel,
+          effort: verifierEffort,
           agentType: 'general-purpose',
           schema: VERDICT_SCHEMA,
         }),

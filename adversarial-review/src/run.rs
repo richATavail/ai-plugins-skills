@@ -141,6 +141,12 @@ pub struct Facts {
 	pub base_commit: String,
 	/// The model that reviewed.
 	pub reviewer_model: String,
+	/// How hard it thought; empty for a run from before that was chosen.
+	pub reviewer_effort: String,
+	/// The profile it was done with; empty for none.
+	pub profile: String,
+	/// Whether a session started it by itself.
+	pub is_by_session: bool,
 	/// `none`, `argument` or `tracker`.
 	pub goal_source: String,
 	/// The goal in the person's own words; empty for a blind review.
@@ -166,6 +172,15 @@ pub struct Facts {
 }
 
 impl Facts {
+	/// What reviewed, such as `opus at high effort`.
+	#[must_use]
+	pub fn reviewed_with(&self) -> String {
+		if self.reviewer_effort.is_empty() {
+			return self.reviewer_model.clone();
+		}
+		format!("{} at {} effort", self.reviewer_model, self.reviewer_effort)
+	}
+
 	/// Who is to give a conclusion, by ID, and whether it did not finish. The
 	/// only reviewer of a change has no ID, and is given as an empty one. There
 	/// is nobody where several reviewed and their names were not kept.
@@ -435,6 +450,9 @@ pub fn facts(given: &str) -> Result<Facts, String> {
 		scope: text(raw, "scope", None)?,
 		base_commit: text(raw, "base_commit", None)?,
 		reviewer_model: text(raw, "reviewer_model", None)?,
+		reviewer_effort: text(raw, "reviewer_effort", Some(""))?,
+		profile: text(raw, "profile", Some(""))?,
+		is_by_session: raw.get("started_by") == Some(&"session".into()),
 		goal_source: one_of("goal_source", &["none", "argument", "tracker"])?,
 		goal: text(raw, "goal", Some(""))?,
 		state: one_of("state", &["running", "complete", "failed"])?,

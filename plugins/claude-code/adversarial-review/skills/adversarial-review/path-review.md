@@ -77,15 +77,16 @@ uses it to make sure that what is reviewed is what the person confirmed.
 
 ## 4. Ask and confirm
 
-One `AskUserQuestion` call, with the goal, reviewer model and verifier model
-questions of `SKILL.md` §4 where they still apply, and last:
+One `AskUserQuestion` call, with the goal, reviewer model and effort questions of
+`SKILL.md` §4 where they still apply, and last the one below. With `deep` the verifier
+model's comes before these, in a call of its own.
 
 **Confirm**: the question text holds the facts, one to a line, since the person
 may see nothing else: what was picked; what is excluded, by whom and why; every whole
 folder in `left_out` (hidden, a link, a submodule or another repository) by name
 and reason, and the files there as a count with reasons; what git ignores, when
 `git_ignored` has entries; the files and lines; how many reviewers, and which
-folders each takes. Give what git ignores a line of its own, with the first few
+folders each takes, with the model and effort where they were not asked for. Give what git ignores a line of its own, with the first few
 entries as listed and a count of the rest from `git_ignored_total`: "Skipped
 because git ignores them: node_modules/, dist/ and 3 more. Pick one with --path
 to review it." Keep an entry's "except what was picked in it" where it has one.
@@ -105,46 +106,20 @@ When `defaults.ask` is `false`, state the same facts and go on.
 
 `review_run` with `action` `start`, as in `SKILL.md` §5 but with `code` in place of
 `change`, and no `cwd`: the same `code` as the check that passed, with its `scope`. With `deep`,
-`code` also has `dimensions`, how many are run.
+`code` also has `dimensions`, the names of those that are run, as in `SKILL.md` §6b.
 
 It refuses if a file has come or gone since the check. Then nothing was made: show
 the message, and go back to step 1.
 
-`described` is one line naming the picks. It gives `run`, `root` and `is_git`; there
-is no diff command. The lists of files are in the run's directory: `scope.txt`, all of
+`described` is one line naming the picks. It gives `run`, `root`, `costs` and `agents`, or
+for `deep` `workflow`. The lists of files are in the run's directory: `scope.txt`, all of
 them, and `parts/P1.txt` and so on. With `deep` there is a reviewer for every part and
 dimension: `P1-D1`, `P1-D2` and so on, `D1` being the first dimension run.
 
 ## 6. Launch
 
-Fill the brief as `SKILL.md` §6 says, from the `Path:` sections of
-`reviewer-brief.md`, and write it to `brief.md` in the run's directory:
-
-| Placeholder | Value |
-|---|---|
-| `{{SUBJECT}}` | `code` |
-| `{{UNDER_REVIEW}}` | `# Path: UNDER_REVIEW` |
-| `{{REPOSITORY_NOTE}}` | `# Path: REPOSITORY_NOTE in a git repository`, or `... elsewhere` when `is_git` is false |
-| `{{SCOPE}}` | one sentence naming the picks and exclusions, and the totals |
-| `{{CHECKS}}` | `# Path: CHECKS` |
-| `{{COVERAGE_SECTION}}` | `# Path: COVERAGE_SECTION`, with a blank line before and after |
-| `{{WOVENSPEC_SECTION}}` | for the wovenspec variant, `# Change and Path: WOVENSPEC_SECTION` and then `# Path: added to WOVENSPEC_SECTION` |
-
-The rest are as in §6. Check that no `{{` is left in the file.
-
-**Base review.** One `Agent` call for each part, all in one message, each as in
-§6 (`general-purpose`, the chosen `agent_model`). The prompt is
-`# Path: REVIEWER_PROMPT`, filled, and nothing else. `{{PART}}` is `P1`, `P2`
-and so on. `{{ID_RULE}}` is empty for one part; for several it is: "Number your
-findings P1-F1, P1-F2, ... so they cannot collide with the other reviewers'."
-
-**`deep`.** The `Workflow` call of §6b, with `parts` in place of `brief`, and
-the dimensions' focus taken from `# Path: CHECKS`:
-
-```json
-{"runDir": "...", "repoRoot": "<root>", "parts": ["P1", "P2"], "isGit": true,
- "dimensions": [{"name": "...", "focus": "..."}], "reviewerModel": "...", "verifierModel": "...", "verifierBatch": 1}
-```
+As `SKILL.md` §6 says, or §6b with `deep`: one agent for each part, or the workflow. The
+brief is the same for all, and each agent's prompt names its own list of files.
 
 Then tell the person as §6 does. If the session's directory is not the root or
 inside it, add that the pane cannot show this run, and give the run directory.

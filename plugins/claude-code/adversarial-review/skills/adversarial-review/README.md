@@ -9,12 +9,12 @@ including code you wrote yourself, and it never fixes anything or commits.
 ## Use
 
 ```
-/adversarial-review [--branch [<base>] | --uncommitted | --path <path>... [--exclude <path>]...] [--goal "<what must be true>" | --goal-from <tracker id>] [--no-wovenspec] [deep]
+/adversarial-review [--branch [<base>] | --uncommitted | --path <path>... [--exclude <path>]...] [--goal "<what must be true>" | --goal-from <tracker id>] [--profile <name>] [--no-wovenspec] [deep]
 ```
 
 - **No arguments** asks a few questions: the scope (the whole branch against its
   base, uncommitted changes only, one changed unit, or existing code at a path),
-  an optional goal, and the reviewer's model.
+  an optional goal, the reviewer's model, and its effort.
 - **`--branch [<base>]`** reviews the whole branch against its base, or against
   the one you name, and **`--uncommitted`** only what is not committed. Neither
   asks for the scope.
@@ -25,6 +25,9 @@ including code you wrote yourself, and it never fixes anything or commits.
   review against the repository's own documents.
 - **`--goal-from <id>`** takes the goal from a
   [Beads](https://github.com/gastownhall/beads) issue (`bd show <id>`).
+- **`--profile <name>`** uses a set of choices from your settings, such as `plan`, which
+  reviews a plan or a design by a checklist of its own. See
+  [Configure](../../README.md#configure).
 - **`deep`** runs several reviewers, one per dimension (spec or plan drift, test
   gaps, edge cases and errors, public interface, concurrency and ordering), then
   verifiers that try to refute each finding. It costs several times a base
@@ -96,8 +99,8 @@ replaces it, so do not edit it. Your own defaults go in
 `~/.claude/adversarial-review.toml`, for every repository. A repository
 overrides both key by key in `.claude/adversarial-review.toml` (may be
 committed) and `.claude/adversarial-review.local.toml` (personal, never
-committed), and arguments override all of them. It sets the models offered,
-the default scope, the deep dimensions, paths to leave out, extra documents the
+committed), and arguments override all of them. It sets the models offered, the default
+model and effort, profiles, the default scope, the deep dimensions, paths to leave out, extra documents the
 reviewer must read, and the editor the pane opens findings in. A repository's files
 choose only among the editors the plugin knows (Zed, JetBrains' IDEs, VS Code, Cursor,
 VSCodium and Windsurf), by name such as `"code"`; any other goes in your own file.
@@ -106,8 +109,8 @@ VSCodium and Windsurf), by name such as `"code"`; any other goes in your own fil
 
 - `SKILL.md`: how the coordinator runs a review; `path-review.md`: the steps that
   differ for existing code.
-- `reviewer-brief.md`: what the reviewer is told, for a change, for existing code
-  and with wovenspec.
+- `reviewer-brief.md`: what the reviewer is told, for a change, for existing code, for a
+  plan and with wovenspec. The program fills it, from a copy it carries.
 - `DESIGN.md`: why it works this way. Read it before changing behavior.
 - `TESTING.md`: what was checked and what only use can confirm.
 - `deep-review.workflow.js`: the deep workflow.

@@ -153,6 +153,15 @@ test('a run says what its reviewer concluded, and not before it is over', () => 
   expect([running.conclusion, running.reasons, running.gaps.length]).toEqual(['', [], 1])
 })
 
+test('a run says what reviewed it and who asked', () => {
+  const of = (more: object) => buildRun(JSON.stringify({ run_id: 'r1', state: 'complete', reviewer_model: 'opus', ...more }), '').reviewer
+  expect(of({ reviewer_effort: 'max', started_by: 'person' })).toBe('opus at max effort')
+  expect(of({ reviewer_effort: 'high', profile: 'plan', started_by: 'session' })).toBe('opus at high effort · plan · started by a session')
+  // One from before an effort was chosen.
+  expect(of({})).toBe('opus')
+  expect(buildRun(RUN, '').reviewer).toBe('')
+})
+
 test('nothing is said of a conclusion for a run from before', () => {
   // It would read as if its reviewer had been asked and kept silent.
   expect(buildRun(DONE, '').conclusion).toBe('')

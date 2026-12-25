@@ -24,7 +24,7 @@ that outlive the session, and tracks them to resolution.
 ## 2. Invocation
 
 ```
-/adversarial-review [--branch [<base>] | --uncommitted | --path <path>... [--exclude <path>]...] [deep] [--no-wovenspec] [--goal "<text>" | --goal-from <id>]
+/adversarial-review [--branch [<base>] | --uncommitted | --path <path>... [--exclude <path>]...] [deep] [--profile <name>] [--no-wovenspec] [--goal "<text>" | --goal-from <id>]
 /adversarial-review-resolve [<run-dir> | <report.html> | <findings.jsonl>]
 /adversarial-review-resolve --list | --list-resolved | --list-pending
 ```
@@ -37,6 +37,7 @@ that outlive the session, and tracks them to resolution.
 | `--path <path>` | Review a file or folder as it stands, with no diff (§5.6). Repeatable. |
 | `--exclude <path>` | Leave a file or folder out of what `--path` picks. Repeatable. |
 | `deep` | A workflow: parallel reviewers, one per dimension, and an independent verifier per finding. Costs several times more. |
+| `--profile <name>` | Use a set of choices from the settings (§4.2), and ask for none that it sets. |
 | `--no-wovenspec` | Skip wovenspec detection and run the generic review. |
 | `--goal "<text>"` | The task statement (§5.1), passed through verbatim. |
 | `--goal-from <id>` | Take the statement from a tracker entry's description, verbatim. Only in a repository that has a tracker. |
@@ -63,7 +64,7 @@ The report header names the variant that ran.
 ## 4. Configuration questions
 
 Asked with `AskUserQuestion`, which allows four questions per call and two
-to four options per question. Deep mode uses all four.
+to four options per question. Deep mode has five, and takes a second call.
 
 1. **Scope.** Options are built from the detected stack: the whole branch
    against the default branch; uncommitted changes only; a unit chosen
@@ -77,12 +78,17 @@ to four options per question. Deep mode uses all four.
    skill text, so a new model is a one-line edit. The Agent tool accepts
    `sonnet`, `opus`, `haiku` and `fable`; `config.toml` maps a label to one
    of those values and marks a default per mode.
-4. **Verifier model** (`deep` only). The verifier checks a finding against
-   the tree, which is cheaper than finding it, so its default is a tier
-   below the reviewer's.
+4. **Effort**, right after the model. An effort is called what Claude calls it, `low`,
+   `medium`, `high`, `xhigh` or `max`, here and everywhere: a second set of names would
+   have to be translated. Until 0.10.0 a reviewer ran at whatever its chat ran at, and
+   nothing said so.
+5. **Verifier model** (`deep` only). The verifier checks a finding against
+   the tree, which is cheaper than finding it. Its effort is not asked for: it is
+   `defaults.verifier_effort`.
 
-Defaults follow the tiering in the working-practice guide: the reviewer on
-the top tier, verifiers on the execution tier.
+The shipped reviewer is Opus at high effort. In a blind comparison on five pieces of one
+Rust repository (2026-12) it found three serious defects and cost less, while Fable at medium found none.
+The two differ in effort as well as in model, so that is a hint and no proof.
 
 The first version only reports. Fixing findings is the resolve skill's job
 (§7); there is no "after the review" question.
@@ -115,11 +121,53 @@ prompt-free.
 
 The files hold values from a fixed schema and nothing executable. An
 unknown key is reported and ignored, not guessed at. Because a project file
-arrives with the repository, it cannot hide cost: the agent count is
-stated before a `deep` run whatever the file says.
+arrives with the repository, it cannot hide cost: the number of agents, their model and
+their effort are stated at each start whatever the file says, and for a start by a
+session such a file sets none of them (§4.3).
+
+The program reads the files, and the skill asks it (`review_run` `settings`): merged by one
+rule, with a wrong value refused by its file and key. What only a profile names and is not there
+is told, and refused when that profile is asked for: another project may have it. A model whose
+name stands for another is told with both, as `opus (fable)`.
 
 The skill adds `adversarial-review.local.toml` to `.git/info/exclude`
 alongside the output directory (§6).
+
+### 4.2 Profiles and checklists
+
+A profile is a name for choices made together often: `model`, `effort`, `checklist` and
+`documents`. What it leaves out comes from `[defaults]`. Its name says what is reviewed, or
+how. None is shipped that would only be another word for an effort.
+
+A checklist is what the reviewer works through: `code` or `plan`, which the brief brings, or
+one of the person's or project's own (`[checklists.<name>]`). **`plan`** is for a text that
+people or agents will follow: what it assumes and does not show, missing cases,
+contradictions, what cannot be undone later, and steps two people would build differently. It is refused for a
+change, which would then be reviewed without the checks for code. With `deep` its lines are the dimensions. A
+mistake found there costs the least. A profile of the same name is shipped, for `--path`.
+
+### 4.3 A session that starts a review by itself
+
+A session that coordinates other agents' work may want a finished piece reviewed. The command
+is for a person and asks questions, so there is a tool, `review_start`, that takes
+every choice in one call. It makes the run and the whole brief, and answers with the agents to
+launch: model, effort and prompt, what that comes to, and what to do afterward. The session launches
+them; the plugin starts no agent, and no hook or timer calls the tool.
+
+- **It needs the person's leave**, off until given, in `[agents]` of their own settings file: for
+  every project, or for some with all their worktrees. `may_start = false` switches it off,
+  whatever is named. A project's files come with a clone, so
+  there the table is ignored, and said to be. Models and efforts beyond the default ones have to be
+  written down there too.
+- For such a start, model and effort come from the shipped file and the person's own alone. The
+  checklist and the documents may come from the project.
+- An agent of the session is refused, so that no review starts another.
+- No `deep`: it costs several times more, and the Workflow tool asks for a person's word.
+- **It is a permission and no lock.** A session can launch an agent of its own without this
+  plugin, and could call `review_run` `start`. That is not tied to a typed command, since a chat
+  that was resumed would then be refused wrongly.
+- Not a skill: its line would stand in everybody's sessions for something most never allow.
+  The person says in the project's instructions when a review is wanted; the README has the words.
 
 ## 5. The review
 
@@ -133,6 +181,7 @@ rest of the code behaves.
 The brief names the command that produces the diff, the governing
 documents, the optional goal, and the output contract; the reviewer runs
 the command itself, so a large diff never passes through the coordinator.
+The program writes the brief from `reviewer-brief.md`, so no agent words it (§9.1).
 It never contains the implementer's reasoning,
 the conversation, or any claim that the change works. A reviewer told
 that the change works confirms it.
@@ -339,7 +388,9 @@ and neither do those of a reviewer that failed.
   current                    pointer to the active run's directory
   <run-id>/
     run.json                 run id, variant, review kind, mode, scope, base
-                             commit, reviewer model, goal source, goal
+                             commit, reviewer model and effort, profile,
+                             `started_by` (person or session), `agents` (how
+                             many), goal source, goal
                              (verbatim, empty when blind), state, and
                              `closed` {at, by, note} once §7.1 closes it; for
                              existing code also `target` ("path"), `paths`,
@@ -354,7 +405,7 @@ and neither do those of a reviewer that failed.
     conclusions.jsonl        §5.3: one {reviewer, says, after, why} each time a
                              reviewer concludes; runs from before 0.10.0 have
                              neither, and nothing is said of them
-    brief.md                 existing code only: the brief all reviewers read
+    brief.md                 the brief all reviewers read
     scope.txt, parts/P1.txt  existing code only: every file, and each part's
     left_out.jsonl           existing code only: {path, reason} for each file or
                              folder that could not be reviewed
@@ -580,8 +631,8 @@ a cached copy of it once installed:
 skills/adversarial-review/
   SKILL.md                   arguments, detection, questions, orchestration
   DESIGN.md                  this document
-  config.toml                shipped defaults (§4.1): model labels and per-mode
-                             defaults; deep: dimension cap, verifier batching
+  config.toml                shipped defaults (§4.1): models, efforts, profiles;
+                             deep: dimension cap, verifier batching
   path-review.md             the steps for existing code (§5.6)
   reviewer-brief.md          the §5.1 brief, and the sections that fill it for a
                              change, for existing code and for wovenspec
@@ -593,7 +644,7 @@ skills/adversarial-review-resolve/
 programs/<system>/           the program (§9.1), one build for each system
 hooks/hooks.json
 hooks/register.tsx           engine wiring: command, timer, pane, tools
-hooks/tools.ts               what Claude reads of the four tools
+hooks/tools.ts               what Claude reads of the five tools
 hooks/program.ts             which build runs here, and running it; tested
 hooks/paths.ts               paths as Windows and others write them; tested
 hooks/summary.ts             parsing, counting, config file order; tested
@@ -615,8 +666,8 @@ Outside the plugin, and so kept across updates:
 ### 9.1 The program, and why Claude has tools
 
 What must be the same each time is done by a program the plugin carries, not by
-the coordinator: which files are in scope, the run's files, the report, closing
-and deleting. Its source is `adversarial-review/` at the top of the repository. It
+the coordinator: which files are in scope, what is set, the reviewer's brief, the run's
+files, the report, closing and deleting. Its source is `adversarial-review/` at the top of the repository. It
 needs nothing installed: until 0.7.1 it was three Python scripts and some lines of
 shell, and a computer with Windows often has neither.
 
@@ -624,6 +675,7 @@ Claude reaches it by tools that the plugin registers, and not by commands:
 
 | Tool | Does |
 |---|---|
+| `review_start` | Starts a review for a session that may (§4.3) |
 | `review_target` | Measures what was picked, and checks how it is divided |
 | `review_run` | Starts, finishes, lists, finds, settles, closes and reopens runs |
 | `review_note` | Adds a reviewer's finding, check, gap, files read or conclusion |
@@ -633,6 +685,10 @@ Claude reaches it by tools that the plugin registers, and not by commands:
   PowerShell reads them otherwise than a Unix shell. A tool's arguments are JSON.
 - **A wrong note is refused at once**, naming the field, while its reviewer can
   still mend it. A bad line used to stop the report at the end.
+- **The brief is put together by the program** (`brief.rs`), which carries copies of
+  `reviewer-brief.md` and `config.toml`; tests hold them equal. An agent filling it in could let
+  slip what it thinks of the code. What comes from outside, such as a goal, is put in as
+  it is and never searched for placeholders.
 - They wait behind ToolSearch, so that a session without a review does not carry
   them.
 

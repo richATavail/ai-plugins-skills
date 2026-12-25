@@ -134,9 +134,39 @@ recorded.
 
 <!-- ===== END OF BRIEF. Everything below is the coordinator's source text. ===== -->
 
-The sections below fill the placeholders above. A review of a change uses the
-`Change:` ones and a review of existing code the `Path:` ones. A section's text
-starts after its `# ` heading line.
+The program that comes with the plugin fills the placeholders above from the
+sections below, and carries a copy of this file (`adversarial-review/src/`). A
+review of a change uses the `Change:` ones and a review of existing code the
+`Path:` ones. A section's text starts after its `# ` heading line.
+
+# Goal: GOAL_SECTION
+
+Test the {{SUBJECT}} against this goal, including the edge cases it implies. It
+says what must be true, not what was done:
+
+{{GOAL}}
+
+# Goal: GOAL_SECTION for a blind review
+
+No goal was given. This is a blind review: judge the {{SUBJECT}} on its own merits
+and against the governing documents.
+
+# Governing: GOVERNING_SECTION
+
+Read what of these bears on the {{SUBJECT}}:
+
+{{DOCUMENTS}}
+
+# Governing: GOVERNING_SECTION without any
+
+No document that governs the {{SUBJECT}} was found. Leave out a check that needs one,
+and say so in its check line.
+
+# Ignored: IGNORE_SECTION
+
+Do not report on these paths, which the settings leave out:
+
+{{IGNORED}}
 
 # Change: UNDER_REVIEW
 
@@ -241,6 +271,31 @@ elsewhere, so open files by absolute path.
   or one unclear enough that a caller already gets it wrong.
 - **concurrency-and-ordering**: shared state, ordering assumptions,
   cancellation and retries. Skip when the code has none.
+
+# Plan: added to UNDER_REVIEW
+
+What you review is a text that people or agents will follow, such as a plan or a
+design, and not code. Where this brief says code, read the text. The code it
+speaks of is there to check it against.
+
+- A failure scenario is what goes wrong for somebody who follows the text as it
+  stands: which step or statement, and what they build, break or cannot take back.
+- `high` is a mistake that would be costly to undo or that makes the plan fail;
+  `medium` one that costs work; `low` one that a careful reader would notice.
+- Do not report wording, or a detail the text rightly leaves to whoever builds it.
+
+# Plan: CHECKS
+
+- **unsupported-assumptions**: what the text takes as given and does not show.
+  Check in the code, or by a small trial, what can be checked.
+- **missing-cases**: situations it does not say what happens in: failures, what is
+  there already, being run twice or stopped halfway, other systems.
+- **contradictions**: with itself, with the documents that govern it, or with the
+  code as it is.
+- **hard-to-undo**: decisions that cannot be taken back later, such as a file
+  format, a public name or data that is deleted, and whether the text says so and
+  gives a reason.
+- **unclear-steps**: what two people would build differently from the same words.
 
 # Path: COVERAGE_SECTION
 

@@ -46,3 +46,14 @@ fn the_built_in_settings_are_the_skills() {
 	// Git may write its line ends otherwise on Windows, but not those here.
 	assert!(skills == include_str!("../src/config.toml"));
 }
+
+/// The same for what a reviewer is told.
+#[test]
+fn the_built_in_brief_is_the_skills() {
+	let skill = repository().join(
+		"plugins/claude-code/adversarial-review/skills/adversarial-review",
+	);
+	let skills = fs::read_to_string(skill.join("reviewer-brief.md"));
+	let skills = skills.expect("the skill has it").replace("\r\n", "\n");
+	assert!(skills == include_str!("../src/reviewer-brief.md"));
+}

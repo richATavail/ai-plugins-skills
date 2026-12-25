@@ -18,14 +18,17 @@ use crate::{
 	conclusion::Outcome,
 	editor::{self, Places},
 	finish::{address, finish},
+	git,
 	handoff::{self, Chat},
 	install,
 	json::Object,
+	launch::{Order, What, launch},
 	note::{self, Note},
 	path::told,
 	run::{self, Gap, SEVERITIES, STATUSES},
 	runs::{self, FOLDER, Settlement, Summary},
-	start::{self, Change, Choices},
+	settings::{Asked, Settings},
+	start::Change,
 	target::{self, Measurement, Parts, Selection},
 };
 
@@ -65,8 +68,8 @@ struct Code {
 	parts: Vec<Part>,
 	/// The scope that the person confirmed.
 	scope: String,
-	/// How many dimensions a deep review has.
-	dimensions: usize,
+	/// The dimensions of a deep review.
+	dimensions: Vec<String>,
 }
 
 impl Code {
@@ -152,8 +155,14 @@ struct Decided {
 	variant: String,
 	/// `base` or `deep`.
 	mode: String,
-	/// The model that reviews.
-	reviewer_model: String,
+	/// The model that reviews; as set where it is not given.
+	reviewer_model: Option<String>,
+	/// How hard it thinks; likewise.
+	reviewer_effort: Option<String>,
+	/// The model that verifies in a deep review; likewise.
+	verifier_model: Option<String>,
+	/// A profile by name.
+	profile: Option<String>,
 	/// What is reviewed, in words.
 	described: String,
 }
@@ -172,6 +181,11 @@ enum Runs {
 		code: Option<Box<Code>>,
 		/// What else was decided.
 		choices: Decided,
+	},
+	/// To say what is set here.
+	Settings {
+		/// The session's folder.
+		cwd: PathBuf,
 	},
 	/// To end one.
 	Finish {
@@ -247,6 +261,33 @@ enum Runs {
 		/// The run.
 		run: String,
 	},
+}
+
+/// What `review_start` is given.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToStart {
+	/// The session's folder.
+	cwd: PathBuf,
+	/// The change to review; else there is `code`.
+	change: Option<Changed>,
+	/// The existing code to review.
+	code: Option<Box<Code>>,
+	/// The model, as set where it is not given.
+	model: Option<String>,
+	/// How hard it thinks; likewise.
+	effort: Option<String>,
+	/// A profile by name.
+	profile: Option<String>,
+	/// The goal; none for a blind review.
+	#[serde(default)]
+	goal: String,
+	/// Where the goal is from.
+	goal_source: Option<String>,
+	/// `generic` or `wovenspec`.
+	variant: Option<String>,
+	/// What is reviewed, in words.
+	described: String,
 }
 
 /// What `review_note` is given.
@@ -382,6 +423,7 @@ pub fn tool(name: &str, input: impl Read) -> Result<Value, String> {
 			Target::Divide { cwd, code } => divided(&cwd, &code),
 		},
 		"run" => of_run(read(input)?),
+		"start" => asked_for(read(input)?, SystemTime::now()),
 		"note" => noted(read(input)?),
 		"delete" => {
 			let ToDelete { cwd, run } = read(input)?;
@@ -424,6 +466,10 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 			code,
 			choices,
 		} => started(&cwd, change, code, choices, now),
+		Runs::Settings { cwd } => {
+			let root = git::root(&cwd)?.unwrap_or(cwd);
+			Ok(Settings::read(&root, home().as_deref())?.told())
+		}
 		Runs::Finish {
 			cwd,
 			run,
@@ -533,23 +579,15 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 	}
 }
 
-/// Begins a run on a change or on existing code.
-fn started(
+/// Works out what is to be reviewed. `has_scope` says that the person
+/// confirmed one, which is then to be the same still.
+fn what(
 	cwd: &Path,
 	change: Option<Changed>,
 	code: Option<Box<Code>>,
-	choices: Decided,
-	now: SystemTime,
-) -> Result<Value, String> {
-	let choices = Choices {
-		goal: choices.goal,
-		goal_source: choices.goal_source,
-		variant: choices.variant,
-		mode: choices.mode,
-		reviewer_model: choices.reviewer_model,
-		described: choices.described,
-	};
-	let change = match (change, code) {
+	has_scope: bool,
+) -> Result<What, String> {
+	let code = match (change, code) {
 		(
 			Some(Changed::Branch {
 				base,
@@ -557,56 +595,111 @@ fn started(
 				dimensions,
 			}),
 			None,
-		) => Change {
-			base: Some(base),
-			unit,
-			dimensions,
-		},
-		(Some(Changed::Uncommitted { unit, dimensions }), None) => Change {
-			base: None,
-			unit,
-			dimensions,
-		},
-		(None, Some(code)) => {
-			let target = code.measure(cwd)?;
-			let parts = code.divide(&target)?;
-			if parts.is_empty() {
-				return Err("no part is given to a reviewer".into());
-			}
-			if target.scope() != code.scope {
-				return Err("the files have changed since they were \
-				            confirmed; measure and confirm again"
-					.into());
-			}
-			let run = start::on_code(
-				&target,
-				&parts,
-				code.dimensions,
-				&choices,
-				now,
-			)?;
-			return Ok(json!({
-				"run": told(&run),
-				"root": told(&target.root),
-				"is_git": target.is_git,
+		) => {
+			return Ok(What::Change(Change {
+				base: Some(base),
+				unit,
+				dimensions,
 			}));
 		}
+		(Some(Changed::Uncommitted { unit, dimensions }), None) => {
+			return Ok(What::Change(Change {
+				base: None,
+				unit,
+				dimensions,
+			}));
+		}
+		(None, Some(code)) => code,
 		_ => return Err("give either change or code".into()),
 	};
-	let begun =
-		start::on_change(cwd, &change, &choices, home().as_deref(), now)?;
-	Ok(begun.map_or_else(
-		|| json!({"run": null, "why": "there is nothing to review"}),
-		|begun| {
-			json!({
-				"run": told(&begun.run),
-				"root": told(&begun.root),
-				"diff_command": begun.diff_command,
-				"stat": begun.stat,
-				"untracked": begun.untracked,
-			})
+	let target = code.measure(cwd)?;
+	if has_scope {
+		if code.parts.is_empty() {
+			return Err("no part is given to a reviewer".into());
+		}
+		code.divide(&target)?;
+		if target.scope() != code.scope {
+			return Err("the files have changed since they were \
+			            confirmed; measure and confirm again"
+				.into());
+		}
+	} else if !target.flagged.is_empty() {
+		let waiting = target.flagged.iter().map(|one| &*one.path);
+		let waiting = waiting.collect::<Vec<_>>().join(", ");
+		return Err(format!(
+			"these look like dependencies or build output: {waiting}. Name \
+			 each in keep, or in leave_out with a reason"
+		));
+	}
+	let parts = code.parts.iter();
+	Ok(What::Code {
+		parts: parts
+			.map(|part| (part.id.clone(), part.paths.clone()))
+			.collect(),
+		dimensions: code.dimensions.clone(),
+		target,
+	})
+}
+
+/// Begins a run that a person asked for.
+fn started(
+	cwd: &Path,
+	change: Option<Changed>,
+	code: Option<Box<Code>>,
+	choices: Decided,
+	now: SystemTime,
+) -> Result<Value, String> {
+	let is_deep = match &*choices.mode {
+		"base" => false,
+		"deep" => true,
+		other => {
+			return Err(format!(
+				"the mode must be base or deep, not '{other}'"
+			));
+		}
+	};
+	let order = Order {
+		what: what(cwd, change, code, true)?,
+		asked: Asked {
+			profile: choices.profile.as_deref(),
+			model: choices.reviewer_model.as_deref(),
+			effort: choices.reviewer_effort.as_deref(),
 		},
-	))
+		verifier_model: choices.verifier_model.as_deref(),
+		goal: choices.goal,
+		goal_source: choices.goal_source,
+		variant: Some(choices.variant),
+		is_deep,
+		described: choices.described,
+		is_by_session: false,
+	};
+	launch(cwd, order, home().as_deref(), now)
+}
+
+/// Begins a run that a session asks for by itself.
+fn asked_for(given: ToStart, now: SystemTime) -> Result<Value, String> {
+	let cwd = given.cwd;
+	let source = if given.goal.trim().is_empty() {
+		"none"
+	} else {
+		"argument"
+	};
+	let order = Order {
+		what: what(&cwd, given.change, given.code, false)?,
+		asked: Asked {
+			profile: given.profile.as_deref(),
+			model: given.model.as_deref(),
+			effort: given.effort.as_deref(),
+		},
+		verifier_model: None,
+		goal: given.goal,
+		goal_source: given.goal_source.unwrap_or_else(|| source.into()),
+		variant: given.variant,
+		is_deep: false,
+		described: given.described,
+		is_by_session: true,
+	};
+	launch(&cwd, order, home().as_deref(), now)
 }
 
 /// Adds a reviewer's note.

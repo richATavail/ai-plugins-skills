@@ -30,6 +30,16 @@ if (!existsSync(BUILD)) throw new Error(`There is no ${BUILD}: run \`cargo build
 const folders: string[] = []
 after(() => folders.forEach(folder => rmSync(folder, { recursive: true, force: true })))
 
+// Not the person's own, whose settings may be any.
+const home = mkdtempSync(join(tmpdir(), 'a home '))
+folders.push(home)
+
+/** Writes what the person set for every project. */
+function set(settings: string): void {
+  mkdirSync(join(home, '.claude'), { recursive: true })
+  writeFileSync(join(home, '.claude/adversarial-review.toml'), settings)
+}
+
 /** A repository with a committed file, and a change to it that is not. */
 function project(): string {
   const root = mkdtempSync(join(tmpdir(), 'a review '))
@@ -72,7 +82,7 @@ function strays(schema: Schema, value: unknown, at: string): string[] {
 const program = programOf(
   (job, input) =>
     new Promise<CommandResult>((resolve, reject) => {
-      const child = execFile(BUILD, [...job], (error, stdout, stderr) => {
+      const child = execFile(BUILD, [...job], { env: { ...process.env, HOME: home, USERPROFILE: home } }, (error, stdout, stderr) => {
         if (error !== null && typeof error.code !== 'number') reject(error)
         else resolve({ exitCode: error === null ? 0 : Number(error.code), stdout, stderr })
       })
@@ -137,6 +147,29 @@ test('a change is reviewed, its findings settled, and the run closed and deleted
   assert.equal(existsSync(run), false)
 })
 
+test('a session that may takes a review from its start to its close, asked nothing', async () => {
+  const cwd = project()
+  const asked = { change: { scope: 'uncommitted' }, goal: 'it adds up', described: 'the change' }
+  await assert.rejects(call(cwd, 'review_start', asked), /ask the person/)
+  set('[agents]\nmay_start = true\nefforts = ["medium"]\n')
+  await assert.rejects(call(cwd, 'review_start', asked), /may not use high/)
+  const begun = await call(cwd, 'review_start', { ...asked, model: 'opus', effort: 'medium' })
+  const [agent] = begun.agents
+  assert.deepEqual([begun.costs, agent.model, agent.effort], ['1 agent: opus at medium effort', 'opus', 'medium'])
+  // What the reviewer is sent leads it to all it needs.
+  const [, brief = ''] = /`([^`]+)`/.exec(agent.prompt) ?? []
+  const text = readFileSync(brief, 'utf8')
+  assert.ok(text.includes('it adds up') && text.includes(begun.run) && !text.includes('{{'))
+  const { run } = begun
+  await call(cwd, 'review_note', { run, finding: finding('F1', 'high') })
+  await call(cwd, 'review_note', { run, conclusion: { says: 'ready_after', after: ['F1'], why: 'It loses data.' } })
+  const ended = await call(cwd, 'review_run', { action: 'finish', run })
+  assert.equal(ended.conclusion.words, 'ready after F1 (open)')
+  await call(cwd, 'review_run', { action: 'set', run, findings: ['F1'], status: 'fixed', resolution: 'a guard' })
+  assert.equal((await call(cwd, 'review_run', { action: 'close', run, by: 'agent', note: 'abc' })).status, 'closed')
+  set('')
+})
+
 test('existing code is measured, divided, and read by two reviewers', async () => {
   const cwd = project()
   const code = { paths: ['src'], exclude: [], keep: [], leave_out: [{ path: 'src/b.py', reason: 'made' }] }
@@ -158,6 +191,12 @@ test('existing code is measured, divided, and read by two reviewers', async () =
   )
   const ended = await call(cwd, 'review_run', { action: 'finish', run, failed: ['P2'], is_failed: false })
   assert.deepEqual([ended.counts.medium, ended.coverage], [2, { files_read_in_full: 1, files: 2 }])
+})
+
+test('what is set is told, for the questions the skill asks', async () => {
+  const { settings, efforts } = await call(project(), 'review_run', { action: 'settings' })
+  assert.deepEqual([settings.defaults.reviewer_model, settings.defaults.reviewer_effort], ['opus', 'high'])
+  assert.ok(efforts.includes(settings.defaults.verifier_effort))
 })
 
 test('a deep review of a change names its reviewers, and whose work is missing', async () => {

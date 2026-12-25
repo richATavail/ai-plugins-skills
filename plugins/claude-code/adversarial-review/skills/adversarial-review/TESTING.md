@@ -114,6 +114,11 @@ first round of user testing and the report changes that followed.
   its own, and concluded `ready_after` with a reason. The person saw it in the pane, whose
   order was changed after. A `deep` review was not tried so.
 
+- **Settings, briefs and starts by a session** (0.11.0): the program's tests cover every layer
+  and refusal, a project's files that try to give leave or raise the cost, worktrees, and each
+  kind of brief against the text filled by hand. `integration/` takes a review by `review_start`
+  to its close.
+
 ## Found by your first real run
 
 - Agents launch in the background, so `SKILL.md` §6 no longer says to wait

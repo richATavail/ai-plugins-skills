@@ -575,8 +575,10 @@ test('the button beside a folder says what it does', async ($, on) => {
 
 test('the pane says what the reviewer concluded and what it left unchecked', async ($, on) => {
   const at = `${ROOT}/.adversarial-review/${OLD_RUN}`
+  const facts = { run_id: OLD_RUN, state: 'complete', reviewer_model: 'opus', reviewer_effort: 'high', started_by: 'session', profile: 'plan' }
   const world = project({ files: { ...project().files, ...run(OLD_RUN, 'complete') } })
   const gaps = ['a reinstall', 'an old file'].map(what => JSON.stringify({ what, kind: 'could_not_run', why: 'no Windows' }))
+  world.files[`${at}/run.json`] = JSON.stringify(facts)
   world.files[`${at}/not_checked.jsonl`] = `${gaps.join('\n')}\n`
   world.files[`${at}/conclusions.jsonl`] = `${JSON.stringify({ says: 'ready_after', after: ['F1'], why: 'It loses data.' })}\n`
   world.files[`${at}/findings.jsonl`] = `${JSON.stringify({
@@ -587,7 +589,7 @@ test('the pane says what the reviewer concluded and what it left unchecked', asy
   const ui = await open($)
   const has = async (...texts: string[]) => (await Promise.all(texts.map(text => shows(ui, text)))).every(Boolean)
   const reasons = ['It loses data.', 'a reinstall', 'could not be run: no Windows']
-  expect(await has('Ready after F1 (fixed)', '2 not checked')).toBe(true)
+  expect(await has('Ready after F1 (fixed)', '2 not checked', 'opus at high effort · plan · started by a session')).toBe(true)
   expect(await shows(ui, reasons[0]!)).toBe(false)
   await ui.press({ key: 'why' })
   expect(await has(...reasons)).toBe(true)
@@ -631,7 +633,7 @@ test('Claude’s tools reach the program, and what it refuses comes back in its 
   const world = project({ cwd: `${ROOT}/src`, answer: job => (job === 'tool note' ? { recorded: true } : { runs: [] }) })
   stand(on, world)
   await open($)
-  expect(world.tools).toEqual(['review_target', 'review_run', 'review_note', 'review_delete'].map(name => `${name}, when needed`))
+  expect(world.tools).toEqual(['review_start', 'review_target', 'review_run', 'review_note', 'review_delete'].map(name => `${name}, when needed`))
   const finding = { id: 'F1', summary: "it's \"so\" $(x)" }
   expect((await call($, 'review_note', { run: '/r', finding })).result).toBe('{"recorded":true}')
   await call($, 'review_target', { action: 'measure', code: { paths: ['.'] } })
@@ -651,6 +653,20 @@ test('Claude’s tools reach the program, and what it refuses comes back in its 
   // Measuring a large project takes longer than the host allows by itself.
   expect(world.limits).toEqual([60_000, 60_000, 60_000, 60_000])
   expect((await call($, 'review_note', { run: '/r', finding })).deny).toBe("field 'line' must be an integer")
+})
+
+// A reviewer that could start one would have reviews start reviews.
+test('only the session itself starts a review, and no agent of it', async ($, on) => {
+  const world = project({ answer: () => ({ run: '/r' }) })
+  stand(on, world)
+  await open($)
+  const asked = { change: { scope: 'uncommitted' }, described: 'it', effort: 'high' }
+  expect((await call($, 'review_start', { ...asked, agentId: 'a1' })).deny).toMatch(/only the session itself/)
+  expect(world.asks).toEqual([])
+  expect((await call($, 'review_start', asked)).result).toBe('{"run":"/r"}')
+  expect(world.asks).toEqual([{ path: 'programs/macos-arm64/adversarial-review', job: 'tool start', given: { cwd: ROOT, ...asked } }])
+  // Its reviewers record what they find all the same.
+  expect((await call($, 'review_note', { run: '/r', agentId: 'a1' })).result).toBe('{"run":"/r"}')
 })
 
 // The shell may be in a worktree that a command just removed.

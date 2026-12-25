@@ -25,7 +25,7 @@ const STRANGE = [
   [/^```(?:bash|sh)$/m, '```bash'],
   [/--(?:note|resolution|by|root|cwd|keep|leave-out|part|scope|write)\b/, 'name that id in the suggested `--note`'],
 ]
-const TOOLS = ['review_target', 'review_run', 'review_note', 'review_delete']
+const TOOLS = ['review_start', 'review_target', 'review_run', 'review_note', 'review_delete']
 
 let failed = false
 const check = (name, test) => {

@@ -76,13 +76,48 @@ claude plugin marketplace add "$(pwd)"
 claude plugin install adversarial-review@plugins-skills
 ```
 
+## Let a session start reviews
+
+By default only you start a review. A Claude session that coordinates other work can do so
+too, once you allow it in your own `~/.claude/adversarial-review.toml`:
+
+```toml
+[agents]
+may_start = true
+# Or only in some projects, with all their worktrees:
+# projects = ["~/work/harbor-app"]
+# What it may ask for beyond the default model and effort:
+# models = ["opus", "sonnet"]
+# efforts = ["medium", "high"]
+```
+
+Then say in the project's `CLAUDE.md` when you want one, for example:
+
+```markdown
+When an agent has finished a piece of work, have it reviewed before it is merged: call
+`mcp__adversarial-review__review_start` (load it with ToolSearch) for its worktree, launch the
+agents it gives, and act on the findings. One review for each piece.
+```
+
+- It names the model, the effort and the number of agents at each start, one agent for a
+  change. The report says that a session started it.
+- **It costs what your own reviews cost**, and nothing limits how many a session starts but what
+  you tell it. `deep` reviews stay yours to start.
+- A setting in a project's own files does not count here, since they may come with a clone.
+- To take the leave back, delete the table or set `may_start = false`. A running review
+  goes on.
+
+It is a permission and no lock: a session that ignores its instructions can launch agents
+without this plugin.
+
 ## Claude's tools
 
-A review and what follows it use four tools of the plugin's, which Claude loads when
+A review and what follows it use five tools of the plugin's, which Claude loads when
 it needs them:
 
 | Tool | Does |
 |---|---|
+| `review_start` | Starts a review by a session itself, [where you allow it](#let-a-session-start-reviews) |
 | `review_target` | Says what a review of existing code would cover; changes nothing |
 | `review_run` | Starts and finishes runs, records what became of findings, closes runs |
 | `review_note` | Adds to a run what its reviewer found, checked, did not check and concluded |
@@ -106,9 +141,38 @@ Settings are read in layers, each overriding the one before it key by key:
    clone, never committed.
 5. The command's arguments.
 
-They set the models offered, the default scope, the `deep` dimensions, paths to
+A wrong value is refused with its file and key, and a key that does nothing is named at the
+start of a review.
+
+They set the models offered, the default model and effort, the default scope, the `deep` dimensions, paths to
 leave out, extra documents the reviewer must read, and the editor the pane
 opens findings in (`[pane].editor`).
+
+**Effort** is how hard the reviewer thinks, by Claude's own names: `low`, `medium`, `high`,
+`xhigh`, `max`. A review asks for it after the model. The default is Opus at `high`:
+
+```toml
+[defaults]
+reviewer_model = "opus"
+reviewer_effort = "high"
+verifier_effort = "medium"   # for deep; not asked for
+```
+
+**A profile** is a name of yours for choices you make together often, for
+`/adversarial-review --profile file-format`. What it leaves out is as in `[defaults]`:
+
+```toml
+[profiles.file-format]
+effort = "max"
+checklist = "compatibility"
+documents = ["docs/format.md"]
+
+[checklists.compatibility]
+old-files = "Whether files of every earlier version still open."
+```
+
+One is shipped, `plan`, which reviews a plan or a design by a checklist made for that:
+`/adversarial-review --path docs/plan.md --profile plan`.
 
 ## The pane
 

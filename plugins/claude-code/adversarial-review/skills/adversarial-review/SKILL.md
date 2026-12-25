@@ -1,7 +1,7 @@
 ---
 name: adversarial-review
-description: "Run an independent reviewer over a change, or over existing code at chosen paths: it reads the code, what surrounds it and the governing documents, tries to show where they disagree, and writes findings plus a static HTML report to .adversarial-review/. Works on any code, including code you wrote yourself. Usage: /adversarial-review [--branch [<base>] | --uncommitted | --path <file or folder>... [--exclude <file or folder>]...] [--goal \"<what must be true>\" | --goal-from <tracker id>] [--no-wovenspec] [deep]"
-argument-hint: "[--branch [<base>] | --uncommitted | --path <path>... [--exclude <path>]...] [--goal \"<text>\" | --goal-from <id>] [--no-wovenspec] [deep]"
+description: "Run an independent reviewer over a change, or over existing code at chosen paths: it reads the code, what surrounds it and the governing documents, tries to show where they disagree, and writes findings plus a static HTML report to .adversarial-review/. Works on any code, including code you wrote yourself. Usage: /adversarial-review [--branch [<base>] | --uncommitted | --path <file or folder>... [--exclude <file or folder>]...] [--goal \"<what must be true>\" | --goal-from <tracker id>] [--profile <name>] [--no-wovenspec] [deep]"
+argument-hint: "[--branch [<base>] | --uncommitted | --path <path>... [--exclude <path>]...] [--goal \"<text>\" | --goal-from <id>] [--profile <name>] [--no-wovenspec] [deep]"
 disable-model-invocation: true
 ---
 
@@ -14,8 +14,8 @@ You are the coordinator. You configure the run, launch the reviewer (one
 agent, unless `deep` or a large `--path` target calls for more), and render its
 report. **You do not review the code yourself, and you do not
 describe the code to the reviewer.** The reviewer's value is that it has
-not seen your reasoning, so everything that reaches it comes from this
-file, `reviewer-brief.md`, the repository, and the goal exactly as the user
+not seen your reasoning, so everything that reaches it comes from the brief,
+which the program writes, the repository, and the goal exactly as the user
 gave it.
 
 The invoking message reads: $ARGUMENTS
@@ -31,7 +31,7 @@ tool refuses, it says why: mend that, or show it.
 ## 1. Read the arguments
 
 Recognized: `deep`, `--no-wovenspec`, `--goal "<text>"`,
-`--goal-from <id>`, `--branch [<base>]`, `--uncommitted`, and `--path <path>`
+`--goal-from <id>`, `--profile <name>`, `--branch [<base>]`, `--uncommitted`, and `--path <path>`
 and `--exclude <path>`, each any number of times. Split them as a shell would,
 quotes included. Anything else, `--exclude` without `--path`, or more than one
 of `--branch`, `--uncommitted` and `--path`: print the usage line from the
@@ -53,6 +53,8 @@ or begins with `--`.
   Run `bd show <id>` and take the issue's description verbatim. If there is
   no tracker or the id does not resolve, say so and stop. Do not guess a
   goal.
+- **`--profile <name>`**: a set of choices from the settings (§3). With a name that
+  is not there, show those that are and stop.
 - **`--goal` and `--goal-from` together**: stop and ask which.
 
 The goal is the user's words. Never paraphrase, shorten or improve it.
@@ -86,27 +88,21 @@ with `--path`.
    line as information only: they have open findings, so they are not offered for
    deletion. With nothing to show, say nothing.
 
-## 3. Configuration
+## 3. Settings
 
-Read these in order; a later file overrides an earlier one key by key, and
-a file that does not exist is skipped:
-
-1. `${CLAUDE_SKILL_DIR}/config.toml`: the defaults the plugin ships. Never
-   edit it: an update replaces it.
-2. `~/.claude/adversarial-review.toml`: the person's own defaults, for every
-   repository.
-3. `<root>/.claude/adversarial-review.toml`
-4. `<root>/.claude/adversarial-review.local.toml`
-
-Report any key you do not recognize and ignore it. Arguments override all
-four.
+`review_run` with `{"action": "settings"}` gives them as they count here: `settings`, the
+names of the `efforts`, what is on each of the `checklists`, and in `unknown` each key that does
+nothing or names what is not there, with its file. Report
+those in one line. If it refuses, a file is wrong: show the message and stop. Read none of
+the files yourself. Arguments override what is set.
 
 ## 4. Questions
 
-One `AskUserQuestion` call. Leave out a question the arguments already
-answer, and any question whose key has a configured default when
+One `AskUserQuestion` call, in this order. Leave out a question the arguments or the
+chosen profile already answer, and any question whose key has a configured default when
 `defaults.ask` is `false`. Put the configured default first, marked
-"(Recommended)".
+"(Recommended)". A call holds four questions: where there are five, ask the
+fifth in a second call.
 
 1. **Scope**, unless the arguments gave it: "Whole branch against `<base>`" (committed, uncommitted and
    untracked changes), "Uncommitted changes only", the most-changed unit
@@ -121,9 +117,13 @@ answer, and any question whose key has a configured default when
    second option without typing anything, ask once in chat.
 3. **Reviewer model**: one option per entry in `[models]`, labeled with its
    `label` and described by its `note`.
-4. **Verifier model** (`deep` only): the same options. The verifier checks a
-   finding against the tree, which is cheaper than finding it, so the
-   configured default is a tier below the reviewer's.
+4. **Effort**: how hard the reviewer thinks, by Claude's own names and no other:
+   `defaults.reviewer_effort` first, then those of `medium`, `high`, `xhigh` and `max` that are
+   left, up to four. `low` can be typed under Other. More effort finds more, and
+   costs more and takes longer; say no more than that.
+5. **Verifier model** (`deep` only): the same options. The verifier checks a
+   finding against the tree, which is less work than finding it; its effort is
+   `defaults.verifier_effort`, which you name with the question.
 
 ## 5. Create the run
 
@@ -133,20 +133,23 @@ answer, and any question whose key has a configured default when
 {"action": "start",
  "change": {"scope": "branch | uncommitted", "base": "<BASE, for branch>", "unit": "<a unit's directory, from the root>", "dimensions": ["<deep: each dimension you run>"]},
  "choices": {"goal": "<the goal, verbatim>", "goal_source": "none | argument | tracker",
-  "variant": "generic", "mode": "base | deep", "reviewer_model": "<config key>",
-  "described": "<the scope in words>"}}
+  "variant": "generic", "mode": "base | deep", "profile": "<a profile's name>",
+  "reviewer_model": "<a key of settings.models>", "reviewer_effort": "low | medium | high | xhigh | max",
+  "verifier_model": "<deep: a key of settings.models>", "described": "<the scope in words>"}}
 ```
 
 Leave out `goal` for a blind review, `unit` for the whole change, and `dimensions`
 except for `deep`: there they are the names of those that §6b runs, in the same order, so
-that the report can say whose work is missing. A goal the
+that the report can say whose work is missing. Leave out `profile` without one, and each model
+and effort that nobody chose: they are then as set. A goal the
 user typed in answer to §4 is from `argument`.
 
 It makes the run's directory and files, keeps them out of git, leaves out
-`[ignore].paths`, and gives:
+`[ignore].paths`, writes the reviewer's brief to `brief.md` there, and gives:
 
 - `run`, the absolute run directory, and `root`, the repository's;
-- `diff_command`, to be passed on as it is;
+- `costs`: how many agents, with which model at which effort;
+- `agents`, whom to launch, or for `deep` `workflow`, what the workflow is given;
 - `stat`, the size of the change, and `untracked`, the files in scope that the
   diff does not show.
 
@@ -154,59 +157,28 @@ With `run` `null` there is nothing to review: say so and stop. Nothing was made.
 
 ## 6. Launch the reviewer
 
-Fill `${CLAUDE_SKILL_DIR}/reviewer-brief.md`:
-
-| Placeholder | Value |
-|---|---|
-| `{{SUBJECT}}` | `change` |
-| `{{UNDER_REVIEW}}`, `{{CHECKS}}` | the sections `# Change: UNDER_REVIEW` and `# Change: CHECKS` |
-| `{{COVERAGE_SECTION}}` | empty |
-| `{{RUN_DIR}}` | `run` from §5 |
-| `{{ROOT}}` | `root` from §5 |
-| `{{SCOPE}}` | one sentence: branch `X` against `<BASE>`, uncommitted changes, or unit `U`; plus `stat` and the `untracked` files from §5 |
-| `{{DIFF_COMMAND}}` | `diff_command` from §5, unchanged |
-| `{{GOAL_SECTION}}` | with a goal: the instruction to test the code against it, including the edge cases it implies, then the goal verbatim in a fenced block. Blind: "No goal was given. This is a blind review: judge the code on its own merits and against the governing documents." |
-| `{{GOVERNING_SECTION}}` | the paths of what exists, to be read: `CLAUDE.md`, `AGENTS.md`, `README`, any `docs/`, `process/`, `specs/` or design directory, plus `[governing].extra_documents`. If none exist, say so |
-| `{{WOVENSPEC_SECTION}}` | the section `# Change and Path: WOVENSPEC_SECTION` for the wovenspec variant; empty for the generic one |
-| `{{IGNORE_SECTION}}` | the `[ignore].paths`, as paths the reviewer must not report on; empty if none |
-
-The brief is the text above the marker line in that file. The sections below
-the marker fill its placeholders, and hold placeholders of their own: fill those
-too. Send only the filled brief, never the marker, a `# ` heading line from
-below it, or a section you did not use.
-
-Launch **one** `Agent` call: `subagent_type: general-purpose`, `model` the
-`agent_model` of the chosen entry, the filled brief as the prompt,
-description "Adversarial review". Add nothing else to the prompt.
+One `Agent` call for each entry of `agents`, all in one message, with its `description`,
+`subagent_type`, `model`, `effort` and `prompt` as they are. Add nothing to a prompt: the brief
+it names holds all that the reviewer is to know.
 
 In this harness the call returns at once and the agent runs in the
 background; do not wait on it in the same turn. Tell the user the review has
-started and where the run directory is (the pane shows it live), then end
+started, with `costs`, and where the run directory is (the pane shows it live), then end
 the turn. Do not poll. The agent's completion arrives as a notification;
 continue at §7 then. If you no longer have the run directory,
 `.adversarial-review/current` in the root names the run.
 
 ## 6b. Launch the deep review
 
-Instead of §6. Dimensions come from `[deep].dimensions`, capped at
-`[deep].max_dimensions`; if the cap drops any, say which. Each dimension's
-focus text is the matching bullet in `reviewer-brief.md`'s `# Change: CHECKS`,
-or `[deep.focus].<name>` when the project defines its own; a dimension with
-neither is skipped and named.
+Instead of §6. The dimensions, which §5 is given, come from `[deep].dimensions`, or with a
+profile that has another checklist than `code`, from that one in `checklists` of §3. They are capped at
+`[deep].max_dimensions`; if the cap drops any, say which. §5 refuses one that nothing
+says what to look for in: leave it out, and name it.
 
-State the cost before starting, in one line, and proceed (invoking `deep` is
-the opt-in): `<N> reviewers, then <ceil(findings / verifier_batch)>
-verifiers once findings exist`.
+State `costs` from §5 in one line, and proceed (invoking `deep` is the opt-in).
 
 Call `Workflow` with `scriptPath: ${CLAUDE_SKILL_DIR}/deep-review.workflow.js`
-and `args`:
-
-```json
-{"runDir": "<abs run dir>", "repoRoot": "<abs repository root>", "brief": "<the filled brief, as in §6>",
- "dimensions": [{"name": "...", "focus": "..."}],
- "reviewerModel": "<agent_model>", "verifierModel": "<agent_model>",
- "verifierBatch": 1}
-```
+and, as `args`, the `workflow` that §5 gave, as it is.
 
 If it refuses the path, as it may for a file outside the project, read that file and
 pass the whole of it, unchanged, as `script` in place of `scriptPath`.

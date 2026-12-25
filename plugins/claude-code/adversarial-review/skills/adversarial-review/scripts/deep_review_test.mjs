@@ -17,7 +17,7 @@ const DIMENSIONS = [
 ]
 const CHANGE = {
   runDir: '/r/run', repoRoot: '/r', brief: 'THE BRIEF', dimensions: DIMENSIONS,
-  reviewerModel: 'big', verifierModel: 'small', verifierBatch: 1,
+  reviewerModel: 'big', reviewerEffort: 'high', verifierModel: 'small', verifierEffort: 'medium', verifierBatch: 1,
 }
 const { brief: _, ...PATH } = { ...CHANGE, isGit: true }
 
@@ -66,7 +66,7 @@ const tests = {
   // Every part needs every dimension, and ids that cannot collide in the
   // one findings file.
   'parts are crossed with dimensions': async () => {
-    const { result, reviews } = await run({ ...PATH, parts: ['P1', 'P2'] })
+    const { result, reviews, checks } = await run({ ...PATH, parts: ['P1', 'P2'] })
     assert.deepEqual(result.verdicts.map(v => v.id), ['P1-D1-F1', 'P1-D2-F1', 'P2-D1-F1', 'P2-D2-F1'])
     assert.equal(result.reviewers, 4)
     const last = reviews[3].prompt
@@ -74,7 +74,8 @@ const tests = {
     assert.ok(last.includes('/r/run/parts/P2.txt'))
     assert.ok(last.includes('is "P2-D2"'))
     assert.ok(last.includes('broken contracts'))
-    assert.ok(reviews.every(r => r.model === 'big'))
+    assert.ok(reviews.every(r => r.model === 'big' && r.effort === 'high'))
+    assert.ok(checks.every(c => c.model === 'small' && c.effort === 'medium'))
   },
   // An undivided target keeps the ids people know; coverage still names it.
   'one part keeps plain finding ids': async () => {
@@ -111,6 +112,8 @@ const tests = {
   'a brief or parts are required': async () => {
     await assert.rejects(run(PATH), /missing arg brief/)
     await assert.rejects(run({ ...PATH, parts: [] }), /missing arg brief/)
+    const { reviewerEffort: _, ...without } = CHANGE
+    await assert.rejects(run(without), /missing arg reviewerEffort/)
   },
 }
 

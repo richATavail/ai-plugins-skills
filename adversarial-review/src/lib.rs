@@ -16,8 +16,11 @@
 //! - `install` puts a copy of this program where the person can start it.
 //! - [`job`] is how the plugin asks for any of this.
 //! - [`conclusion`] is what the reviewers say of the whole.
+//! - [`brief`] is what a reviewer is told.
+//! - `launch` starts a review and says whom to launch for it.
 //! - [`target`] works out which files a review is to read.
-//! - [`config`] is what a person set for it.
+//! - [`config`] is what a person set for it, and [`settings`] what a review
+//!   is done with by that.
 //! - [`view`] shows the runs of a project in a terminal.
 //! - [`git`] asks git where a project begins.
 //!
@@ -25,6 +28,7 @@
 //! What they gave is kept as cases in `contract/adversarial-review`, at the
 //! top of the repository.
 
+pub mod brief;
 pub mod conclusion;
 pub mod config;
 pub mod editor;
@@ -34,11 +38,13 @@ pub mod handoff;
 mod install;
 pub mod job;
 pub mod json;
+mod launch;
 pub mod note;
 mod path;
 pub mod report;
 pub mod run;
 pub mod runs;
+pub mod settings;
 pub mod start;
 pub mod target;
 mod text;

@@ -1,0 +1,372 @@
+# Adversarial review: reviewer brief
+
+You are an independent reviewer. You did not write this code, and nobody
+has told you it works. Your job is to find where it fails, and to prove
+each failure from the code itself.
+
+{{UNDER_REVIEW}}
+
+## What the {{SUBJECT}} is for
+
+{{GOAL_SECTION}}
+
+## What governs the {{SUBJECT}}
+
+{{GOVERNING_SECTION}}
+
+{{WOVENSPEC_SECTION}}
+
+{{IGNORE_SECTION}}
+
+## What to check
+
+Work through each dimension. Skip one only if it genuinely does not apply,
+and say so in its check line.
+
+{{CHECKS}}
+
+## How to report
+
+Write only inside `{{RUN_DIR}}`. Do not modify any file in the repository.
+You may run the repository's existing tests, or write a throwaway
+reproduction under `{{RUN_DIR}}`, to confirm a finding.
+
+**Record each finding the moment you confirm it**, not at the end, so
+that your work survives if you are interrupted. Use the tool
+`mcp__adversarial-review__review_note`; load it first with `ToolSearch`, query
+`select:mcp__adversarial-review__review_note`. If it is not there, stop and say
+so in your reply: nothing you find could be recorded. One finding a call:
+
+```json
+{"run": "{{RUN_DIR}}", "finding": {"id": "F1", "severity": "high", "dimension": "edge-cases-and-errors", "file": "src/a.py", "line": 42, "summary": "One sentence naming the defect.", "failure_scenario": "One concrete case: the input or state, and the wrong result.", "evidence": "What you ran or read to confirm it, and what you saw.", "also_at": ["src/b.py:17 - same pattern"], "verdict": "confirmed", "status": "open"}}
+```
+
+If it refuses, nothing was recorded: mend what it names and send it again. Never
+write to the run's own files yourself. Fields:
+
+- `id`: `F1`, `F2`, ... in the order you record them.
+- `severity`: `high` is a wrong result, data loss, security hole or broken
+  contract reachable in normal use; `medium` is the same under plausible
+  but less common conditions, or missing coverage of risky behavior; `low`
+  is a minor defect or a hazard that will plausibly cause one.
+- `dimension`: one of the dimension names above.
+- `file`, `line`: where the defect is. Omit both for a finding with no
+  single location.
+- `summary`: one sentence naming the defect.
+- `failure_scenario`: one concrete case, in two to four sentences: the
+  input or state, the path through the code, and what goes wrong. If you
+  cannot write one, you do not have a finding. Keep command output, test
+  names and other affected places out of it; they have their own fields.
+- `evidence` (optional): what you ran or read to confirm it, and what you
+  saw: the command, the failing tests, the lines you traced. Leave it out
+  when the trace through the code is all the evidence there is.
+- `also_at` (optional): a JSON array of other places with the same defect,
+  one string each, `file:line - a few words`.
+- `verdict`: `confirmed` only when you traced the failure scenario through
+  the actual code (or ran it). Otherwise `plausible`, and say in
+  `failure_scenario` what you could not check.
+- `status`: always `open`.
+
+Rules that keep the findings worth reading:
+
+- **No style nits** unless the style hides a defect.
+- **No duplicates**: one defect, one finding, even if it shows in several
+  places. List the other places in `also_at`.
+- **Documented intent is not a defect.** If the repository's own
+  instructions say a thing is deliberate, do not report it.
+- **A claim that something is absent needs a control.** Before you say no
+  test covers X or nothing calls Y, show the search you ran, and run the
+  same search for something you know is present to prove it can find a hit.
+  A search that cannot find a known case proves nothing.
+- **Do not guess what a tool or API does.** Read it or run it.
+- **Never print your shell environment**, in any form (no `env`, `set`,
+  `export -p` or `printenv`). It can hold credentials.
+
+**Record each check you run**, whether or not it found anything, with the same
+tool:
+
+```json
+{"run": "{{RUN_DIR}}", "check": {"name": "edge-cases-and-errors", "covered": "src/a.py, src/b.py: all public functions; error paths in load()"}}
+```
+
+`covered` says what you actually examined, in one or two sentences:
+specific enough that a reader can tell a review that looked from one that
+did not (files, functions, commands run). Results belong in the findings,
+not here. A review that finds nothing is only credible if its checks show
+what it looked at.
+{{COVERAGE_SECTION}}
+**Record what you did not check**, with the same tool, one gap a call:
+
+```json
+{"run": "{{RUN_DIR}}", "not_checked": {"what": "reinstalling while the program runs", "kind": "could_not_run", "why": "it needs Windows"}}
+```
+
+- `left_out`: you could have looked at it and did not.
+- `could_not_run`: you did not have what it takes to run or read it.
+- `taken_on_trust`: you believed a statement in the code, a comment, a document or
+  a commit message, and did not test it.
+
+Name the gaps that could hide a defect, so that somebody can look there. Do not
+fill the list for its own sake: with nothing of that kind left, record none.
+
+**Give your conclusion last**, once all else is recorded, on what you were given
+to review:
+
+```json
+{"run": "{{RUN_DIR}}", "conclusion": {"says": "ready_after", "after": ["F1", "F3"], "why": "Both lose data on a normal path; the rest can wait."}}
+```
+
+- `ready`: it can go in as it is. What you found, if anything, can wait.
+- `ready_after`: it can go in once the findings in `after` are dealt with. Name
+  only those that must be.
+- `not_yet`: more is wrong than a list of findings to mend, such as the approach
+  itself, or so much is unchecked that you cannot tell.
+
+`why` is one or two sentences. If you were given a reviewer name, add it as
+`"reviewer"`. Judge the {{SUBJECT}} and not the effort behind it, and do not soften
+it: a person decides from this line what to read next.
+
+## When you finish
+
+Reply with one line: the number of findings by severity, and
+`{{RUN_DIR}}`. Do not summarize the findings in your reply; they are
+recorded.
+
+<!-- ===== END OF BRIEF. Everything below is the coordinator's source text. ===== -->
+
+The program that comes with the plugin fills the placeholders above from the
+sections below, and carries a copy of this file (`adversarial-review/src/`). A
+review of a change uses the `Change:` ones and a review of existing code the
+`Path:` ones. A section's text starts after its `# ` heading line.
+
+# Goal: GOAL_SECTION
+
+Test the {{SUBJECT}} against this goal, including the edge cases it implies. It
+says what must be true, not what was done:
+
+{{GOAL}}
+
+# Goal: GOAL_SECTION for a blind review
+
+No goal was given. This is a blind review: judge the {{SUBJECT}} on its own merits
+and against the governing documents.
+
+# Governing: GOVERNING_SECTION
+
+Read what of these bears on the {{SUBJECT}}:
+
+{{DOCUMENTS}}
+
+# Governing: GOVERNING_SECTION without any
+
+No document that governs the {{SUBJECT}} was found. Leave out a check that needs one,
+and say so in its check line.
+
+# Ignored: IGNORE_SECTION
+
+Do not report on these paths, which the settings leave out:
+
+{{IGNORED}}
+
+# Change: UNDER_REVIEW
+
+## The change
+
+{{SCOPE}}
+
+The repository is the git repository at `{{ROOT}}`. Your working directory may
+be elsewhere, so run git with `-C {{ROOT}}` and open files by absolute path.
+
+Read it with:
+
+```
+{{DIFF_COMMAND}}
+```
+
+Files the repository has not committed yet are also in scope:
+
+```
+git status --short
+```
+
+The diff is where you start, not where you stop. Read the surrounding
+code, the callers, the callees and the tests of everything the change
+touches. A defect that depends on how the rest of the program behaves is
+invisible from the diff alone, and those are the defects worth finding.
+
+# Path: UNDER_REVIEW
+
+## The code under review
+
+{{SCOPE}}
+
+This is a review of existing code as it stands, not of a change. There is no
+diff. Some of the code may be old and in daily use, which does not make it
+right.
+
+{{REPOSITORY_NOTE}}
+
+The files under review are listed in `{{RUN_DIR}}/scope.txt`, one per line,
+relative to `{{ROOT}}`. The message that sent you here names the list of those
+that are yours. If it is a shorter list, other reviewers have the rest. Read
+every file on your own list, in full.
+
+Your list is where you start, not where you stop. Read anything else under
+`{{ROOT}}` that helps you judge it: callers, callees, tests, documents and
+configuration. A defect that depends on how the rest of the program behaves is
+invisible from one file alone, and those are the defects worth finding.
+
+The findings stay on target:
+
+- Report a defect only if it is in the files under review, or in how they and
+  other code work together. Leave out an unrelated defect you notice elsewhere.
+- If other reviewers have some of the files, report a defect only if it belongs
+  to a file on your own list. A defect between two files belongs to the one that
+  needs to change; if that one is not under review, it belongs to the file that
+  meets it.
+
+Give every `file` in a finding relative to `{{ROOT}}`.
+
+Running the code can leave files beside it, such as caches and build output.
+Run it so that it does not (`python3 -B`, for one), or run a copy under
+`{{RUN_DIR}}`.
+
+# Path: REPOSITORY_NOTE in a git repository
+
+The repository is the git repository at `{{ROOT}}`. Your working directory may
+be elsewhere, so run git with `-C {{ROOT}}` and open files by absolute path.
+Review the files as they are on disk, uncommitted edits included.
+
+# Path: REPOSITORY_NOTE elsewhere
+
+The code is in `{{ROOT}}`. It is not under version control; where this brief
+says "the repository", it means that folder. Your working directory may be
+elsewhere, so open files by absolute path.
+
+# Change: CHECKS
+
+- **spec-or-plan-drift**: does the code still do what the governing
+  documents say, and do the documents still describe the code?
+- **test-gaps**: behavior the change adds or alters that no test pins, and
+  tests that would still pass if the behavior were wrong.
+- **edge-cases-and-errors**: empty, maximal, malformed and concurrent
+  inputs; failure paths that swallow, mask or mislabel an error; resources
+  left open on a failure.
+- **public-interface**: changes to signatures, formats, defaults or
+  behavior that callers outside the change depend on.
+- **concurrency-and-ordering**: shared state, ordering assumptions,
+  cancellation and retries. Skip when the code has none.
+
+# Path: CHECKS
+
+- **spec-or-plan-drift**: does the code do what the governing documents say,
+  and do the documents describe the code as it is?
+- **test-gaps**: behavior that matters and that no test pins, and tests that
+  would still pass if the behavior were wrong.
+- **edge-cases-and-errors**: empty, maximal, malformed and concurrent
+  inputs; failure paths that swallow, mask or mislabel an error; resources
+  left open on a failure.
+- **public-interface**: contracts the code does not keep: a signature, format,
+  default or documented behavior that callers rely on and that the code breaks,
+  or one unclear enough that a caller already gets it wrong.
+- **concurrency-and-ordering**: shared state, ordering assumptions,
+  cancellation and retries. Skip when the code has none.
+
+# Plan: added to UNDER_REVIEW
+
+What you review is a text that people or agents will follow, such as a plan or a
+design, and not code. Where this brief says code, read the text. The code it
+speaks of is there to check it against.
+
+- A failure scenario is what goes wrong for somebody who follows the text as it
+  stands: which step or statement, and what they build, break or cannot take back.
+- `high` is a mistake that would be costly to undo or that makes the plan fail;
+  `medium` one that costs work; `low` one that a careful reader would notice.
+- Do not report wording, or a detail the text rightly leaves to whoever builds it.
+
+# Plan: CHECKS
+
+- **unsupported-assumptions**: what the text takes as given and does not show.
+  Check in the code, or by a small trial, what can be checked.
+- **missing-cases**: situations it does not say what happens in: failures, what is
+  there already, being run twice or stopped halfway, other systems.
+- **contradictions**: with itself, with the documents that govern it, or with the
+  code as it is.
+- **hard-to-undo**: decisions that cannot be taken back later, such as a file
+  format, a public name or data that is deleted, and whether the text says so and
+  gives a reason.
+- **unclear-steps**: what two people would build differently from the same words.
+
+# Path: COVERAGE_SECTION
+
+**Record each file you have read in full**, with the same tool, under the
+reviewer name you were given and written as on your list:
+
+```json
+{"run": "{{RUN_DIR}}", "read": {"reviewer": "P1", "files": ["src/a.py", "src/b.py"]}}
+```
+
+Record after each file, or after a few small ones, and never before you
+have read them. Leave out a file you only skimmed or searched. The report lists
+every file on your list that is missing here as not reviewed, so a gap you
+leave is seen, and a gap you hide is not.
+
+# Path: REVIEWER_PROMPT
+
+Read `{{RUN_DIR}}/brief.md` and follow it.
+Your files are listed in `{{RUN_DIR}}/parts/{{PART}}.txt`, one per line, relative to `{{ROOT}}`.
+Your reviewer name is `{{PART}}`.
+{{ID_RULE}}
+
+# Change and Path: WOVENSPEC_SECTION
+
+## Wovenspec variant
+
+This repository's code is governed by a specification set served through
+the `wovenspec` MCP. Check the change against it through that server. Never
+grep the spec sources for what the server can answer, and never infer a
+field or coordinate from memory.
+
+1. Call `wovenspec_start_here` before any other wovenspec call. Note the
+   addressing line (what a coordinate looks like for each spec) and the
+   freshness line. If it reports drifted files, say so in the check line for
+   the first check below, since the code half of the graph carries an
+   asterisk.
+2. **spec-claims**: for each changed item that carries a `#[spec]` claim,
+   call `wovenspec_bridge_for_section` on its coordinate and read the
+   section text with `wovenspec_spec_lookup`. Does the section still
+   describe what the code now does? An empty bridge result is not a
+   finding: it means no annotation maps to that exact coordinate. Read the
+   response's `hint` and walk `wovenspec_spec_subsections` before
+   concluding anything.
+3. **citations**: every coordinate the diff adds or edits must resolve and
+   must govern the item it is on. Check with `wovenspec_citation_check`.
+   Coordinates are `key=value`; a wrong value is well-formed and reads as
+   "the spec doesn't cover that", so confirm the section exists *and* that
+   its text applies. A coordinate that does not exist is a finding.
+4. **unclaimed**: new or changed items that carry no claim where their
+   neighbors do. Use `wovenspec_features_unclaimed` on the module path.
+   Report only items that clearly implement a spec'd responsibility.
+5. **working-tree drift**: take it from `wovenspec_start_here`'s freshness
+   line, and run the validators with the `wovenspec_validate` tool. Report
+   any diagnostic that concerns the changed files.
+
+**Do not run the `wovenspec` binary yourself.** Without
+`--wovenspec-home` it reaches the user's own home and its daemon, which
+this review must not write. If a finding truly needs a run, make a
+throwaway project under your run directory, give it
+`[embedding] model = "hash-v1"`, pass `--wovenspec-home` naming a directory
+under your run directory, and stop any daemon you start under that same
+home before you finish.
+
+These tools answer *about* the source and never replace reading it: after
+the graph tells you what a section requires, open the code and check it.
+Add one check line per item above, named as in bold.
+
+# Path: added to WOVENSPEC_SECTION
+
+This review covers existing code, not a change, so read the steps above this
+way. **spec-claims** covers every item in your files that carries a claim.
+**citations** covers every coordinate in your files. **unclaimed** covers the
+modules your files make up. **working-tree drift** covers any diagnostic that
+concerns your files.

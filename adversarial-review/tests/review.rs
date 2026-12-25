@@ -166,7 +166,9 @@ fn a_run_begins_with_all_that_it_needs() {
 		json!({
 			"run_id": id, "variant": "generic", "review": "blind",
 			"mode": "base", "scope": "the change", "base_commit": base.trim(),
-			"reviewer_model": "fable", "goal_source": "none", "goal": "",
+			"reviewer_model": "fable",
+			"reviewer_effort": "high", "started_by": "person", "agents": 1,
+			"goal_source": "none", "goal": "",
 			"state": "running",
 		})
 	);
@@ -461,7 +463,7 @@ fn a_file_that_came_since_stops_the_start() {
 	let refused = project.tool("run", given.clone()).expect_err("refused");
 	assert!(refused.contains("dimensions"), "{refused}");
 	assert_eq!(project.runs(), Vec::<String>::new());
-	given["code"]["dimensions"] = json!(2);
+	given["code"]["dimensions"] = json!(["test-gaps", "public-interface"]);
 	let run = run_of(&project.tool("run", given).expect("it begins"));
 	let reviewers = &facts(&run)["reviewers"];
 	assert_eq!(

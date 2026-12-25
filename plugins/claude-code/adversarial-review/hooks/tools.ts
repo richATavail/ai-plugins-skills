@@ -7,7 +7,7 @@
 import type { Job } from './program.ts'
 
 /** The tools' names; Claude calls one as `mcp__adversarial-review__<name>`. */
-export type ToolName = 'review_target' | 'review_run' | 'review_note' | 'review_delete'
+export type ToolName = 'review_start' | 'review_target' | 'review_run' | 'review_note' | 'review_delete'
 
 /** One of the tools. */
 export type Tool = {
@@ -31,9 +31,10 @@ const list = (items: unknown, description: string) => ({ type: 'array', items, d
 const CWD = text("a folder of the project, when that is not the one this session started in; leave it out with code, whose paths start from there")
 const RUN = text("the run: its folder, a file in it such as report.html, or its ID")
 
-const CODE = {
-  paths: texts("what the person picked: files and folders, from the folder the session started in"),
-  exclude: texts('what the person excluded, from the same'),
+/** The parts of a selection, whose paths start from `start`. */
+const selection = (start: string) => ({
+  paths: texts(`what is picked: files and folders, from ${start}`),
+  exclude: texts(`what is excluded, from ${start}`),
   keep: texts('flagged folders that are to be reviewed, from the root'),
   leave_out: list(
     object({ path: text('the folder, from the root'), reason: text('why, for the report') }, ['path', 'reason']),
@@ -43,7 +44,8 @@ const CODE = {
     object({ id: text('P1, P2 and so on'), paths: texts('files and folders, from the root; the nearest one decides') }, ['id', 'paths']),
     'what each reviewer reads',
   ),
-}
+})
+const CODE = selection('the folder the session started in')
 
 const FINDING = object(
   {
@@ -90,8 +92,43 @@ const CONCLUSION = object(
   'your conclusion, once you have recorded all else; a later one takes its place',
 )
 
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+
 /** The tools, as Claude reads of them. */
 export const TOOLS: readonly Tool[] = [
+  {
+    name: 'review_start',
+    description:
+      'Starts an independent review by yourself, without a question to the person: for a session that coordinates other work. Only when the ' +
+      'person asked for reviews, or their instructions for this project say when; it costs money, and works only where they allowed it in ' +
+      'their settings. Makes the run and the reviewer’s whole brief, and gives the agents to launch, with their model and effort, what that ' +
+      'comes to, and what to do afterward. A person who wants a review now types /adversarial-review instead.',
+    inputSchema: object(
+      {
+        cwd: text('the project or worktree to review, when that is not the folder this session started in; the paths of code start there'),
+        change: object(
+          {
+            scope: oneOf(['branch', 'uncommitted'], 'all since the branch left base, or only what is not committed'),
+            base: text('branch: the branch to compare with'),
+            unit: text('the only file or folder whose changes count, from the root'),
+          },
+          ['scope'],
+          'the change to review; or give code',
+        ),
+        code: object(selection('cwd'), ['paths'], 'existing code or a text to review as it stands, in place of change; without parts one reviewer reads it all'),
+        model: text('a model by its name in the settings; left out, the profile’s or the default'),
+        effort: oneOf(EFFORTS, 'how hard the reviewer thinks; left out, the profile’s or the default'),
+        profile: text('a set of choices by its name in the settings, such as plan for a plan or a design'),
+        goal: text(
+          'what must be true, in the words of the person or the task; never what was done, or that it works. Leave out for a blind review',
+        ),
+        goal_source: oneOf(['argument', 'tracker'], 'where the goal is from, when it is from a tracker'),
+        variant: oneOf(['generic', 'wovenspec'], 'only where the project has a wovenspec.toml: wovenspec if its tools are connected here'),
+        described: text('what is reviewed, in one line, for the report'),
+      },
+      ['described'],
+    ),
+  },
   {
     name: 'review_target',
     description:
@@ -106,12 +143,13 @@ export const TOOLS: readonly Tool[] = [
   {
     name: 'review_run',
     description:
-      'The runs of /adversarial-review. start begins one and gives its folder, and for a change the diff command; finish ends one and gives ' +
+      'The runs of /adversarial-review. settings gives what is set here; start begins one that a person asked for, writes the reviewer’s ' +
+      'brief, and gives the agents or the workflow to launch; finish ends one and gives ' +
       'the report, the conclusion, what was not checked, counts and high findings; list and find say where runs stand, and what in one cannot be read; set records what became of findings; verdicts records what ' +
       'verifiers made of them; close marks a run whose findings are all dealt with; reopen undoes that. Never edit a run’s files yourself.',
     inputSchema: object(
       {
-        action: oneOf(['start', 'finish', 'list', 'find', 'set', 'verdicts', 'close', 'reopen'], 'what to do'),
+        action: oneOf(['settings', 'start', 'finish', 'list', 'find', 'set', 'verdicts', 'close', 'reopen'], 'what to do'),
         cwd: CWD,
         run: text('finish, find, set, verdicts, close, reopen: the run’s folder, a file in it such as report.html, or its ID'),
         change: object(
@@ -128,7 +166,7 @@ export const TOOLS: readonly Tool[] = [
           {
             ...CODE,
             scope: text('the scope that divide gave for what the person confirmed'),
-            dimensions: { type: 'integer', description: 'deep only: how many dimensions, each with a reviewer for every part' },
+            dimensions: texts('deep only: the names of the dimensions that are run, each with a reviewer for every part'),
           },
           ['paths', 'parts', 'scope'],
           'start: the existing code to review, in place of change',
@@ -139,10 +177,13 @@ export const TOOLS: readonly Tool[] = [
             goal_source: oneOf(['none', 'argument', 'tracker'], 'where the goal is from'),
             variant: oneOf(['generic', 'wovenspec'], 'which review'),
             mode: oneOf(['base', 'deep'], 'one reviewer for each part, or one for each dimension'),
-            reviewer_model: text('the model’s name in the configuration'),
+            profile: text('a profile by its name in the settings'),
+            reviewer_model: text('the model’s name in the settings; left out, the profile’s or the default'),
+            reviewer_effort: oneOf(EFFORTS, 'how hard the reviewer thinks; left out, the profile’s or the default'),
+            verifier_model: text('deep only: the verifiers’ model by its name in the settings; left out, the default'),
             described: text('what is reviewed, in one line, for the report'),
           },
-          ['goal_source', 'variant', 'mode', 'reviewer_model', 'described'],
+          ['goal_source', 'variant', 'mode', 'described'],
           'start: what was decided',
         ),
         failed: texts('finish: the reviewers that did not finish, such as P2, or D2 of a deep review'),
@@ -207,6 +248,7 @@ export const TOOLS: readonly Tool[] = [
 ]
 
 const JOBS: Readonly<Record<ToolName, Job>> = {
+  review_start: ['tool', 'start'],
   review_target: ['tool', 'target'],
   review_run: ['tool', 'run'],
   review_note: ['tool', 'note'],

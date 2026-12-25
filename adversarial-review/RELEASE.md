@@ -1,5 +1,13 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.11.0**
+
+- A review asks for the reviewer's effort after its model, by Claude's own names from `low` to `max`, and the report says both. Until now a reviewer ran at whatever effort its chat did.
+- **The default reviewer is now Opus at high effort**, where it was Fable. Name another in `~/.claude/adversarial-review.toml`, under `[defaults]`: `reviewer_model` and `reviewer_effort`. If you named only a model there, it now runs at high.
+- A Claude session can start a review by itself, once you allow it in your settings. The plugin's README says how, and what it may spend.
+- Profiles: `--profile <name>` for choices you make together often. One is included, `plan`, which reviews a plan or a design by a checklist of its own.
+- A wrong or misspelled setting is told with its file and name.
+
 **New in 0.10.0**
 
 - Each review ends with a conclusion: ready, ready after the findings it names, or not yet, and why.

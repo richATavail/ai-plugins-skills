@@ -764,7 +764,13 @@ export const register: Register = on => {
   on('command.run', { command: 'review-terminal' }, async $ => ({ text: await giveTerminal($) }))
 
   // Each spelled out, so that who installs the plugin is told that it answers
-  // these four and not that it may touch every call.
+  // these five and not that it may touch every call.
+  on('tool.call', { tool: /^mcp__adversarial-review__review_start$/ }, async ($, e) => {
+    if ((e as { agentId?: string }).agentId !== undefined) {
+      return { deny: 'only the session itself starts a review, and no agent of it: say in your answer that one is wanted' }
+    }
+    return serve($, 'review_start', e)
+  })
   on('tool.call', { tool: /^mcp__adversarial-review__review_target$/ }, async ($, e) => serve($, 'review_target', e))
   on('tool.call', { tool: /^mcp__adversarial-review__review_run$/ }, async ($, e) => serve($, 'review_run', e))
   on('tool.call', { tool: /^mcp__adversarial-review__review_note$/ }, async ($, e) => serve($, 'review_note', e))
@@ -904,6 +910,7 @@ export const register: Register = on => {
         <Text dimColor>
           {view.review} · {view.variant} · {view.mode} · {view.closed ? 'closed' : view.state} · {view.checks} checks
         </Text>
+        {view.reviewer !== '' && <Text dimColor>{view.reviewer}</Text>}
         <Text>
           {high} high · {medium} medium · {low} low
         </Text>

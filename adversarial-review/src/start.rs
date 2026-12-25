@@ -15,11 +15,13 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::{
+	brief::{Brief, Target},
 	config, git,
 	json::{self as lines, Object},
 	path::{is_within, relative, shown, text},
 	run::{self, LeftOut},
 	runs::{FOLDER, replace},
+	settings::Chosen,
 	target::{Measurement, Parts},
 	time::compact,
 };
@@ -36,7 +38,7 @@ const NOTES: [&str; 4] = [
 ];
 
 /// What the person decided about a review.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Choices {
 	/// The goal in their own words; empty for a blind review.
 	pub goal: String,
@@ -46,8 +48,10 @@ pub struct Choices {
 	pub variant: String,
 	/// `base` or `deep`.
 	pub mode: String,
-	/// The model that reviews.
-	pub reviewer_model: String,
+	/// What it is done with.
+	pub chosen: Chosen,
+	/// Whether a session started it by itself, and not a person.
+	pub is_by_session: bool,
 	/// What is reviewed, in words.
 	pub described: String,
 }
@@ -265,6 +269,73 @@ pub(crate) fn branches(root: &Path) -> (Option<String>, Option<String>) {
 	(own, base)
 }
 
+/// Paths as a list, each a line.
+fn listed(paths: &[String]) -> String {
+	let lines = paths.iter().map(|path| format!("- `{path}`"));
+	lines.collect::<Vec<_>>().join("\n")
+}
+
+/// Which change is reviewed and how large it is, as its reviewer is told.
+fn change_in_words(
+	root: &Path,
+	base: Option<&str>,
+	unit: Option<&str>,
+	stat: &str,
+	untracked: &[String],
+) -> String {
+	let mut words = match base {
+		None => "What is not committed yet".to_owned(),
+		Some(base) => {
+			let own = branches(root).0;
+			let own = own.map_or_else(String::new, |own| format!(" (`{own}`)"));
+			format!(
+				"All that changed since this branch{own} left `{base}`, \
+				 committed or not"
+			)
+		}
+	};
+	if let Some(unit) = unit.filter(|unit| !unit.is_empty()) {
+		words.push_str(&format!(", within `{unit}`"));
+	}
+	words.push('.');
+	if !stat.trim().is_empty() {
+		words.push_str(&format!("\n\n```\n{}\n```", stat.trim_end()));
+	}
+	if !untracked.is_empty() {
+		words.push_str(&format!(
+			"\n\nNew files that git does not track yet. The command below does \
+			 not show them, so read them whole:\n\n{}",
+			listed(untracked)
+		));
+	}
+	words
+}
+
+/// Which code is reviewed and how much, as its reviewers are told.
+fn code_in_words(target: &Measurement) -> String {
+	let count = |count: usize, one: &str| {
+		let ending = if count == 1 { "" } else { "s" };
+		format!("{count} {one}{ending}")
+	};
+	let lines = target.files.iter().map(|file| file.lines).sum();
+	let mut words = format!(
+		"{}, {}, picked as:\n\n{}",
+		count(target.files.len(), "file"),
+		count(lines, "line"),
+		listed(&target.paths)
+	);
+	if !target.excluded.is_empty() {
+		let out = target.excluded.iter();
+		let out = out.map(|one| format!("- `{}`: {}", one.path, one.reason));
+		let out: Vec<String> = out.collect();
+		words.push_str(&format!(
+			"\n\nLeft out on purpose:\n\n{}",
+			out.join("\n")
+		));
+	}
+	words
+}
+
 /// Begins a run on a change; `None`, with nothing made, where there is
 /// nothing to review.
 ///
@@ -277,13 +348,7 @@ pub fn on_change(
 	home: Option<&Path>,
 	now: SystemTime,
 ) -> Result<Option<Begun>, String> {
-	let dimensions = &change.dimensions;
-	if dimensions.is_empty() == (choices.mode == "deep") {
-		return Err("a deep review, and no other, names its dimensions".into());
-	}
-	if dimensions.iter().any(|name| name.trim().is_empty()) {
-		return Err("a dimension has no name".into());
-	}
+	check_dimensions(&change.dimensions, choices)?;
 	let root = git::root(cwd)?
 		.ok_or("this is no git repository, so there is no change to review")?;
 	let from = beginning(&root, change.base.as_deref())?;
@@ -295,7 +360,8 @@ pub fn on_change(
 	{
 		return Err(format!("{out} is outside of the project"));
 	}
-	let specs = pathspecs(unit.as_deref(), &config::ignored(&root, home)?)?;
+	let ignored = config::ignored(&root, home)?;
+	let specs = pathspecs(unit.as_deref(), &ignored)?;
 	let asked = |first: &[&str]| about(&root, &specs, first);
 	let stat = asked(&["diff", "--no-color", "--stat", &from])?;
 	let stat = String::from_utf8_lossy(&stat).into_owned();
@@ -306,24 +372,54 @@ pub fn on_change(
 	}
 	let short = git::output(&root, &["rev-parse", "--short", "HEAD"])?;
 	let suffix = String::from_utf8_lossy(&short).trim().to_owned();
-	let run = begin(&root, &suffix, now, |run| {
-		empty(run, &NOTES)?;
-		facts(run, choices, &from, &change.dimensions)
-	})?;
 	let quoted: Vec<String> =
 		specs.iter().map(|spec| format!("'{spec}'")).collect();
+	let diff_command = format!("git diff {from} -- {}", quoted.join(" "));
+	let scope = change_in_words(
+		&root,
+		change.base.as_deref(),
+		unit.as_deref(),
+		&stat,
+		&untracked,
+	);
+	let run = begin(&root, &suffix, now, |run| {
+		empty(run, &NOTES)?;
+		let brief = Brief {
+			run,
+			root: &root,
+			target: Target::Change(&diff_command),
+			scope: &scope,
+			goal: &choices.goal,
+			is_wovenspec: choices.variant == "wovenspec",
+			chosen: &choices.chosen,
+			ignored: &ignored,
+		};
+		replace(&run.join("brief.md"), &brief.text())?;
+		facts(run, choices, &from, &change.dimensions)
+	})?;
 	Ok(Some(Begun {
 		run,
-		diff_command: format!("git diff {from} -- {}", quoted.join(" ")),
+		diff_command,
 		root,
 		stat,
 		untracked,
 	}))
 }
 
+/// Refuses dimensions where there are to be none, and the other way around.
+fn check_dimensions(names: &[String], choices: &Choices) -> Result<(), String> {
+	if names.is_empty() == (choices.mode == "deep") {
+		return Err("a deep review, and no other, names its dimensions".into());
+	}
+	if names.iter().any(|name| name.trim().is_empty()) {
+		return Err("a dimension has no name".into());
+	}
+	Ok(())
+}
+
 /// Begins a run on existing code. `parts` is what [`divide`] made of `target`,
-/// and `dimensions` how many a deep review has, each of which is a reviewer's
-/// for every part.
+/// and `dimensions` names those of a deep review, each of which is a
+/// reviewer's for every part. `ignored` is what the settings leave out.
 ///
 /// [`divide`]: crate::target::divide
 ///
@@ -332,25 +428,38 @@ pub fn on_change(
 pub fn on_code(
 	target: &Measurement,
 	parts: &Parts,
-	dimensions: usize,
+	dimensions: &[String],
 	choices: &Choices,
+	ignored: &[String],
 	now: SystemTime,
 ) -> Result<PathBuf, String> {
-	if (choices.mode == "deep") != (dimensions > 0) {
-		return Err(
-			"a deep review, and no other, has a number of dimensions".into()
-		);
-	}
+	check_dimensions(dimensions, choices)?;
+	let scope = code_in_words(target);
 	begin(&target.root, &target.run_suffix, now, |run| {
 		empty(run, &NOTES)?;
 		empty(run, &["coverage.jsonl"])?;
 		lists(run, target, parts)?;
+		let brief = Brief {
+			run,
+			root: &target.root,
+			target: Target::Path {
+				is_git: target.is_git,
+			},
+			scope: &scope,
+			goal: &choices.goal,
+			is_wovenspec: choices.variant == "wovenspec",
+			chosen: &choices.chosen,
+			ignored,
+		};
+		replace(&run.join("brief.md"), &brief.text())?;
 		let reviewers = parts.iter().flat_map(|(id, _)| {
 			let files = format!("parts/{id}.txt");
-			let names = if dimensions == 0 {
+			let names = if dimensions.is_empty() {
 				vec![id.clone()]
 			} else {
-				(1..=dimensions).map(|n| format!("{id}-D{n}")).collect()
+				(1..=dimensions.len())
+					.map(|n| format!("{id}-D{n}"))
+					.collect()
 			};
 			names
 				.into_iter()
@@ -367,7 +476,9 @@ pub fn on_code(
 		more.insert("target".into(), "path".into());
 		more.insert("paths".into(), json!(target.paths));
 		more.insert("excluded".into(), excluded);
-		more.insert("reviewers".into(), reviewers.collect());
+		let reviewers: Vec<Value> = reviewers.collect();
+		more.insert("agents".into(), reviewers.len().into());
+		more.insert("reviewers".into(), reviewers.into());
 		facts_with(run, choices, &target.head, more)
 	})
 }
@@ -423,6 +534,7 @@ fn facts(
 	dimensions: &[String],
 ) -> Result<(), String> {
 	let mut more = Object::new();
+	more.insert("agents".into(), dimensions.len().max(1).into());
 	if !dimensions.is_empty() {
 		let named = dimensions.iter().zip(1..);
 		// Not among `reviewers`: each of those has a list of files, and an
@@ -456,7 +568,17 @@ fn facts_with(
 	add("mode", &choices.mode);
 	add("scope", &choices.described);
 	add("base_commit", base);
-	add("reviewer_model", &choices.reviewer_model);
+	add("reviewer_model", &choices.chosen.model);
+	add("reviewer_effort", &choices.chosen.effort);
+	if !choices.chosen.profile.is_empty() {
+		add("profile", &choices.chosen.profile);
+	}
+	let by = if choices.is_by_session {
+		"session"
+	} else {
+		"person"
+	};
+	add("started_by", by);
 	add("goal_source", &choices.goal_source);
 	add("goal", if is_blind { "" } else { &choices.goal });
 	add("state", "running");

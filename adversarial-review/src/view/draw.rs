@@ -636,6 +636,13 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 		all.add(muted(&plain_line(&facts.scope)));
 	}
 	all.add(muted(&when(state, review)));
+	let by = if facts.is_by_session {
+		", started by a session"
+	} else {
+		""
+	};
+	let with = format!("{}{by}", facts.reviewed_with());
+	all.add(muted(&plain_line(&with)));
 	all.gap();
 	if is_running {
 		let words = if stopped.is_some() {
@@ -2389,6 +2396,22 @@ export async function charge(card: Card, order: Order) {
 		assert_lines(
 			&shown(&state, 56, 44),
 			&["Ready after F1 (open), F4 (open)", "1 not checked", "High"],
+		);
+	}
+
+	/// How hard its reviewer thought tells how far to trust it.
+	#[test]
+	fn a_review_says_what_it_was_done_with() {
+		let mut state = state();
+		let review = with(review(OPEN, vec![]), |facts| {
+			facts.reviewer_model = "opus".to_owned();
+			facts.reviewer_effort = "high".to_owned();
+			facts.is_by_session = true;
+		});
+		state.take(vec![Rc::new(review)]);
+		assert_lines(
+			&shown(&state, 112, 44),
+			&["opus at high effort, started by a session"],
 		);
 	}
 
