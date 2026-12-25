@@ -99,6 +99,14 @@ key are guarded.
 type it. It lifts `email-guard`'s refusal only. If Claude Code's own privacy
 plugin refuses the request too, run the command yourself, with `!` before it.
 
+## Systems
+
+| System | |
+|---|---|
+| macOS | Works. It is made and used there |
+| Windows 11 | Works. Its tests pass, and it was tried by hand with `PowerShell` requests |
+| Linux | Its tests pass. It has not been tried by hand |
+
 ## Install
 
 Install from GitHub, no clone needed:

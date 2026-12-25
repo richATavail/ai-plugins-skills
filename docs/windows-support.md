@@ -130,6 +130,10 @@ Some of what this turned up was wrong on a Mac too: `/usr/bin/curl` was not seen
 `wget -U` was taken for curl's `-u`, a sign-in. *For the others:* wherever a command's text
 is matched, try it as PowerShell writes it.
 
+Tried by hand on Windows 11 with Claude Code 2.1.358 and a made-up address: a `PowerShell`
+request carrying it was refused, `/allow-email-once` let one through and the next was
+refused again, and a request without an address was not stopped.
+
 ### Look first at what Claude Code does itself
 
 Claude Code gained a privacy plugin of its own (2.1.317) after `email-guard` was written.

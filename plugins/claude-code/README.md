@@ -13,7 +13,7 @@ All three are made and used on macOS.
 | Plugin | macOS | Linux | Windows |
 |---|---|---|---|
 | `adversarial-review` | Works | Its tests pass; not tried by hand | Works: see [its README](adversarial-review/README.md#systems) |
-| `email-guard` | Works | Untested | Untested |
+| `email-guard` | Works | Its tests pass; not tried by hand | Works: see [its README](email-guard/README.md#systems) |
 | `ledger-pane` | Works | Its tests pass; not tried by hand | Works: see [its README](ledger-pane/README.md#systems) |
 
 WSL counts as Linux: untested.
