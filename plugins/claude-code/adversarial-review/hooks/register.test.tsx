@@ -591,6 +591,10 @@ test('the pane says what the reviewer concluded and what it left unchecked', asy
   expect(await shows(ui, reasons[0]!)).toBe(false)
   await ui.press({ key: 'why' })
   expect(await has(...reasons)).toBe(true)
+  // The count stands over its own list, and not over the reason.
+  const texts = (await ui.findAll({ type: 'Text' })).map(found => found.text)
+  const place = (text: string) => texts.findIndex(one => one.includes(text))
+  expect(place('It loses data.') < place('2 not checked') && place('2 not checked') < place('a reinstall')).toBe(true)
   await ui.press({ key: 'why' })
   expect(await shows(ui, reasons[0]!)).toBe(false)
   await ui.press({ key: 'next' })

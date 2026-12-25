@@ -108,6 +108,11 @@ first round of user testing and the report changes that followed.
 - **Conclusions, gaps and settlements** (0.10.0): the program's tests cover each refusal,
   a run from before, one that began before an update, and a deep review of a change with a
   failed dimension and an unverified finding. The pane is held to the same cases.
+- **Conclusions and gaps, live** on a Mac, started by a person on a small change with three
+  planted faults, a part for Windows and a comment that claims a measurement: an Opus
+  reviewer found the three, named the part and the comment as not checked and a third gap of
+  its own, and concluded `ready_after` with a reason. The person saw it in the pane, whose
+  order was changed after. A `deep` review was not tried so.
 
 ## Found by your first real run
 

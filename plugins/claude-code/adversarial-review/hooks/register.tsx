@@ -908,13 +908,20 @@ export const register: Register = on => {
           {high} high · {medium} medium · {low} low
         </Text>
         {view.conclusion !== '' && <Text bold>{view.conclusion}</Text>}
-        {view.gaps.length > 0 && <Text dimColor>{`${view.gaps.length} not checked`}</Text>}
         {explaining && view.reasons.map((why, at) => <Text key={`why:${at}`}>{why}</Text>)}
+        {view.gaps.length > 0 && (
+          <Text bold={explaining} dimColor={!explaining}>
+            {`${view.gaps.length} not checked`}
+          </Text>
+        )}
         {explaining &&
           view.gaps.map(({ what, why }, at) => (
-            <Box key={`gap:${at}`} flexDirection="column">
-              <Text>{`– ${what}`}</Text>
-              <Box paddingLeft={2}>
+            <Box key={`gap:${at}`}>
+              <Box flexShrink={0}>
+                <Text>{'– '}</Text>
+              </Box>
+              <Box flexDirection="column">
+                <Text>{what}</Text>
                 <Text dimColor>{why}</Text>
               </Box>
             </Box>
