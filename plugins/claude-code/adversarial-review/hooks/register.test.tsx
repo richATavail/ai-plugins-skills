@@ -412,6 +412,64 @@ test('an older run on screen does not hide the one just started', async ($, on) 
   expect((await labels(ui)).includes('new review')).toBe(false)
 })
 
+// Claude desktop starts a chat in a spare folder and then moves it into the project.
+test('the pane shows the reviews of the folder the session was moved to', async ($, on) => {
+  const world = project({ files: { ...project().files, ...finished(ROOT, false) } })
+  const clock = stand(on, world)
+  const ui = await open($, '/home/pat/.claude/spares/spare-1')
+  expect(await shows(ui, `Run ${ID}`)).toBe(true)
+  await clock.advance(POLL_MS)
+  expect(await shows(ui, `Run ${ID}`)).toBe(true)
+})
+
+test('a move leaves behind the older run that was picked, and announces no end', async ($, on) => {
+  const other = '/work/other'
+  const world = project({
+    files: { ...project().files, ...run(OLD_RUN, 'running'), ...run(NEW_RUN, 'complete'), ...finished(other, false) },
+  })
+  const clock = stand(on, world)
+  const ui = await open($)
+  await ui.press({ key: 'runs' })
+  await ui.press({ key: OLD_RUN })
+  expect(await shows(ui, `Run ${OLD_RUN}`)).toBe(true)
+
+  world.cwd = other
+  world.top = `${other}\n`
+  await clock.advance(POLL_MS)
+  await clock.advance(POLL_MS)
+  expect(await shows(ui, `Run ${ID}`)).toBe(true)
+  expect(world.toasts).toEqual([])
+
+  // Back again, the newest is on screen and not the one that was picked then.
+  world.cwd = ROOT
+  await clock.advance(POLL_MS)
+  await clock.advance(POLL_MS)
+  expect(await shows(ui, `Run ${NEW_RUN}`)).toBe(true)
+})
+
+test('a selection that was sent outlasts a move to a folder with reviews of its own', async ($, on) => {
+  const there = Object.entries(run(NEW_RUN, 'complete')).map(([path, text]) => [path.replace(ROOT, '/work/other'), text])
+  const world = project({ files: { ...project().files, ...Object.fromEntries(there) } })
+  const clock = stand(on, world)
+  const ui = await open($)
+  await choose(ui)
+  await ui.press({ key: 'start' })
+  world.cwd = '/work/other'
+  await clock.advance(POLL_MS)
+  await clock.advance(POLL_MS)
+  expect((await labels(ui)).some(label => label.startsWith('[+]') && label.includes('src/'))).toBe(true)
+})
+
+test('a move to a folder without a review shows none', async ($, on) => {
+  const world = project({ files: { ...project().files, ...finished(ROOT, false) } })
+  const clock = stand(on, world)
+  const ui = await open($)
+  expect(await shows(ui, `Run ${ID}`)).toBe(true)
+  world.cwd = '/work/other'
+  await clock.advance(POLL_MS)
+  expect(await shows(ui, 'No review has been run here yet.')).toBe(true)
+})
+
 test('a refused review of changes is reported over an old run too', async ($, on) => {
   const world = project({ isRefused: true, files: { ...project().files, ...run(OLD_RUN, 'complete') } })
   stand(on, world)
@@ -603,6 +661,19 @@ test('a closed run is deleted by the program, once the person said yes', async (
   await ui.press({ key: 'delete run' })
   await ui.press({ key: 'delete' })
   expect(world.toasts.at(-1)).toBe(`Deleted run ${ID}.`)
+})
+
+test('the pane shows no review once the only one is deleted', async ($, on) => {
+  const world = project({ files: { ...project().files, ...finished(ROOT, true) } })
+  stand(on, world)
+  const ui = await open($)
+  world.answer = () => {
+    world.files = project().files
+    return {}
+  }
+  await ui.press({ key: 'delete run' })
+  await ui.press({ key: 'delete' })
+  expect(await shows(ui, 'No review has been run here yet.')).toBe(true)
 })
 
 // The ID is read from a file that agents write.

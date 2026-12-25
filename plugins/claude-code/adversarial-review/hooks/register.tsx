@@ -297,9 +297,29 @@ async function serve($: EngineInterface, name: ToolName, call: unknown): Promise
 // one, so nothing here is allowed to throw out of the timer.
 async function poll($: EngineInterface, given: string): Promise<void> {
   const cwd = written(given)
+  const isMoved = lastCwd !== '' && lastCwd !== cwd
   lastCwd = cwd
+  if (isMoved) await leaveRun($)
   // Following a run that was waited for changes which one is shown.
   if (await showRun($, cwd)) await showRun($, cwd)
+}
+
+// The session went to another folder, as when a desktop app takes one it had
+// started ahead into a project. What is known of the last folder's runs is not
+// true of this one's. A selection the person is making stays.
+async function leaveRun($: EngineInterface): Promise<void> {
+  wasRunning = false
+  newestWhenSent = null
+  await putOnScreen($, null)
+}
+
+// Look where the session is now, which need not be where it started.
+async function follow($: EngineInterface): Promise<void> {
+  try {
+    await poll($, await $.session.root())
+  } catch {
+    // Retried on the next tick.
+  }
 }
 
 // Act on the newest run, whichever is on screen. A review in progress takes the
@@ -331,7 +351,7 @@ async function showRun($: EngineInterface, cwd: string): Promise<boolean> {
     const files = await readRun($, cwd, pinnedRun)
     if (files === null) {
       $.ui.status(undefined)
-      if (lastSeen !== '') {
+      if ((await read($, runAtom)) !== null) {
         lastSeen = ''
         await update($, runAtom, () => null)
         await update($, runsAtom, () => [])
@@ -447,6 +467,13 @@ async function confirmDelete($: EngineInterface, root: string, runId: string) {
 }
 
 async function switchRun($: EngineInterface, id: string | null) {
+  await putOnScreen($, id)
+  await poll($, lastCwd)
+}
+
+// Take a run as the one to show, or with null the newest, and drop what was
+// picked in the one before. The next look at the disk shows it.
+async function putOnScreen($: EngineInterface, id: string | null) {
   pinnedRun = id
   pickerOpen = false
   await update($, deletingAtom, () => null)
@@ -456,7 +483,6 @@ async function switchRun($: EngineInterface, id: string | null) {
   await update($, selectedAtom, () => null)
   await update($, excerptAtom, () => null)
   await update($, filterAtom, () => null)
-  await poll($, lastCwd)
 }
 
 async function change($: EngineInterface, part: Partial<Builder>): Promise<void> {
@@ -690,7 +716,7 @@ export const register: Register = on => {
       await $.tool.register({ name, description, inputSchema: { ...inputSchema }, isDeferred: true })
     }
     $.clock.every(POLL_MS, () => {
-      void poll($, e.cwd)
+      void follow($)
       void meet($)
     })
 
