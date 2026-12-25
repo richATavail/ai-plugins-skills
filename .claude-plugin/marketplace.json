@@ -9,8 +9,8 @@
       "name": "adversarial-review",
       "source": {
         "source": "archive",
-        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/adversarial-review-0.9.3/adversarial-review.zip",
-        "sha256": "863c647ab244148dd9fe588becdd6cddbc4ee49f596e154d4057faafa861ce48"
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/adversarial-review-0.10.0/adversarial-review.zip",
+        "sha256": "ab6bb315a0b21a593f555a0ec99324af37c4c111da32077a6056381ca0fda7e7"
       }
     },
     {
