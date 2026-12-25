@@ -186,12 +186,16 @@ export const jobOf = (name: ToolName): Job => JOBS[name]
 /** What the host puts beside a tool's own arguments. */
 const HOSTS = new Set(['tool', 'tool_use_id', 'agentId', 'consent'])
 
+/** A folder Claude names, from `root` when it is relative; what is no text is left for the program to refuse. */
+const placed = (folder: unknown, root: string): unknown =>
+  typeof folder !== 'string' || /^(?:[\\/]|[A-Za-z]:[\\/])/.test(folder) ? folder : `${root.replace(/[\\/]$/, '')}/${folder}`
+
 /**
  * What the program is given for a call: all of the tool's own arguments, so that
  * one it does not know is refused and not lost, and the session's folder where
  * the call names none.
  */
 export const givenBy = (call: Readonly<Record<string, unknown>>, cwd: string): Record<string, unknown> => ({
-  cwd,
   ...Object.fromEntries(Object.entries(call).filter(([key]) => !HOSTS.has(key))),
+  cwd: placed(call.cwd ?? cwd, cwd),
 })

@@ -89,6 +89,9 @@ type Machine = {
   // What the program answers when it is to copy itself: the copy, null for none
   // to update, or why it could not; without this, null.
   install?: (input: Readonly<Record<string, unknown>>) => Promise<{ path: string; version: string } | string | null>
+  // Set when the folder the shell is in was deleted, as a removed worktree is:
+  // nothing starts there, and that is where the host starts what names none.
+  isFolderGone?: boolean
   // Whether the ledger's program starts; without this, it does.
   isStarting?: boolean
   // Environment variables besides HOME.
@@ -183,6 +186,7 @@ function world(
     const ok = (stdout: string) => ({
       value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
     })
+    if (machine.isFolderGone === true && e.init?.cwd === undefined) return { deny: `ENOENT: no such file or directory, posix_spawn '${e.argv[0]}'` }
     if (/[\\/]programs\/[\w-]+\/ledger-pane(?:\.exe)?$/.test(e.argv[0] ?? '')) {
       if (machine.isStarting === false) return { deny: 'it is blocked' }
       calls.programs.add(e.argv[0] ?? '')
@@ -916,6 +920,25 @@ describe('where a session is', () => {
     expect(registered(calls, ROOT)).toBe(true)
     expect(calls.sql.some(sql => sql.includes('spares'))).toBe(false)
     expect(context.some(text => text.includes('Which ledger topic should this session belong to?'))).toBe(true)
+  })
+
+  // The shell may be in a worktree that a command just removed.
+  test('the ledger is kept when the folder the shell is in was deleted', async ($, on) => {
+    const asked: string[] = []
+    const calls = world(on, unasked, () => '', undefined, undefined, {
+      files: {},
+      cwd: () => '/work/gone',
+      git: folder => {
+        asked.push(folder)
+        return `${folder}\n${folder}/.git\n`
+      },
+      isFolderGone: true,
+    })
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    await start($)
+    await $.prompt.submit({ text: 'First', wait: false, origin: { kind: 'composer' } })
+    expect(registered(calls, ROOT)).toBe(true)
+    expect(asked).toContain(ROOT)
   })
 
   // A `/cd` moves the session's root: what it records from then on is the

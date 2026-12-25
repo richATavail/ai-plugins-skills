@@ -185,6 +185,15 @@ program that people start.
 A command's answer is drawn as markdown, which takes the backslash out of `\.claude`. As
 code it stays. *For the others:* look at each path an answer shows, on Windows.
 
+### Start a program in a folder that is sure to be there
+
+A command a plugin runs starts in the shell's folder unless it names another. On any
+system that may be a worktree someone just removed, and then nothing starts: the error is
+`ENOENT` with the program's name, though it is the folder that is missing. `ledger-pane`
+recorded nothing there and `email-guard` could not ask `git` for the address, so it let it
+through. The plugins start their programs in `$.plugin.root` now, and give every path whole
+(D-VAN8). *For the others:* the same, and a relative path from Claude is made whole first.
+
 ### Say what a build holds
 
 A program is made of other people's libraries, most of which ask that their license goes

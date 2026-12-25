@@ -1786,3 +1786,5 @@ with the live-session check of §11 still to run.
   The plugin's own code is unchanged.
 - **2026-12-25, version 3.1.2.** For the program's terminal view: its top line counts what
   is open where the person is, in the pane's words. The plugin itself is unchanged.
+- **2026-12-25, version 3.1.3.** The ledger's program and the `git` lookups start in the
+  plugin's folder and no longer in the shell's, which may have been deleted.

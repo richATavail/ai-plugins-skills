@@ -295,6 +295,21 @@ export const extraFrom = (layers: readonly unknown[]): string[] =>
  */
 let known: { cwd: string; emails: string[] } | undefined
 
+/** What git last gave for the shell's folder, `''` for none. */
+let lastHere = ''
+
+/**
+ * What git answers in `cwd`, or without one in the shell's folder: `''` when it
+ * has nothing to say, and undefined when it did not run or was stopped.
+ */
+async function gitSays($: EngineInterface, args: readonly string[], cwd?: string): Promise<string | undefined> {
+  const where = cwd === undefined ? {} : { cwd }
+  const ran = await $.process.run(['git', ...args], { ...where, timeoutMs: 5_000 }).catch(() => undefined)
+  if (ran === undefined) return undefined
+
+  return ran.exitCode === 0 ? ran.stdout.trim().toLowerCase() : ''
+}
+
 /**
  * The addresses to guard: git's `user.email` as the working directory
  * resolves it (repository, then global), the global one too, the
@@ -306,14 +321,12 @@ async function guarded($: EngineInterface, extra: readonly string[]): Promise<st
   if (known?.cwd === cwd) return known.emails
   const layers = await Promise.all(SOURCES.map(source => $.settings.read({ source }).catch(() => ({}))))
   const found = new Set([...extra, ...extraFrom(layers)].map(one => one.toLowerCase()))
-  for (const argv of [
-    ['git', 'config', '--get', 'user.email'],
-    ['git', 'config', '--global', '--get', 'user.email'],
-  ]) {
-    const ran = await $.process.run(argv, { timeoutMs: 5_000 }).catch(() => undefined)
-    const email = ran?.exitCode === 0 ? ran.stdout.trim().toLowerCase() : ''
-    if (email.includes('@')) found.add(email)
-  }
+  // Git does not start in a folder that was deleted, as a removed worktree is.
+  // The address it gave last is guarded on then.
+  lastHere = (await gitSays($, ['config', '--get', 'user.email'])) ?? lastHere
+  // This one is the same from anywhere, so it is asked where a folder is sure to be.
+  const everywhere = await gitSays($, ['config', '--global', '--get', 'user.email'], $.plugin.root)
+  for (const email of [lastHere, everywhere]) if (email?.includes('@')) found.add(email)
   known = { cwd, emails: [...found] }
 
   return known.emails

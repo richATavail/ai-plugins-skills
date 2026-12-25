@@ -1,5 +1,9 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.9.3**
+
+- Fixed: Claude's review tools and the pane failed once the folder a chat was in had been deleted, such as a removed worktree.
+
 **New in 0.9.2**
 
 - Fixed: the pane shows the reviews of the project a chat was moved to. Claude desktop can start a chat in another folder first, and the pane went on looking there.

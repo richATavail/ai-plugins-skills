@@ -262,12 +262,17 @@ const prefixes = new Map<string, string | null>()
 
 const now = (): string => new Date().toISOString()
 
-/** The ledger's own program, as {@link Program} says, stopped after `timeoutMs`. */
+/**
+ * The ledger's own program, as {@link Program} says, stopped after `timeoutMs`.
+ * It starts in the plugin's folder, where it lies itself: the shell's may have
+ * been deleted, as a removed worktree is, and nothing starts there. The paths
+ * it is given are whole.
+ */
 const programIn = ($: EngineInterface, timeoutMs = PROGRAM_TIMEOUT_MS): Program =>
   programOf(async (job, input) => {
     if (programPath === null) throw new Error('it is not known which build to run')
 
-    return $.process.run([programPath, 'plugin', job], { stdin: input, timeoutMs })
+    return $.process.run([programPath, 'plugin', job], { cwd: $.plugin.root, stdin: input, timeoutMs })
   })
 
 /** Runs scripts on the ledger, wherever it is when each is run. */
@@ -387,8 +392,9 @@ async function reload($: EngineInterface): Promise<boolean> {
   }
 }
 
-/** Runs a command that looks up where a session belongs, for `whereabouts.ts`. */
-const lookups = ($: EngineInterface): CommandRunner => async argv => $.process.run([...argv], { timeoutMs: LOOKUP_TIMEOUT_MS })
+/** Runs a command that looks up where a session belongs, for `whereabouts.ts`. It names the folder it asks about, and starts in one that is there. */
+const lookups = ($: EngineInterface): CommandRunner => async argv =>
+  $.process.run([...argv], { cwd: $.plugin.root, timeoutMs: LOOKUP_TIMEOUT_MS })
 
 /**
  * The project a session's root is in: its repository, else the root itself.

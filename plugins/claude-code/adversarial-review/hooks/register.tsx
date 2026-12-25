@@ -168,12 +168,16 @@ let isMeeting = false
 let app = ''
 let chatName = { session: '', name: '' }
 
-/** Has the review's program do a job. */
+/**
+ * Has the review's program do a job. It starts in the plugin's folder, where it
+ * lies itself: the shell's may have been deleted, as a removed worktree is, and
+ * nothing starts there. The job says which folder it is about.
+ */
 const ask = ($: EngineInterface, job: Job, input: unknown, timeoutMs = PROGRAM_TIMEOUT_MS): Promise<unknown> =>
   programOf(async (words, text) => {
     if (programPath === null) throw new Error(noProgram)
 
-    return $.process.run([programPath, ...words], { stdin: text, timeoutMs })
+    return $.process.run([programPath, ...words], { cwd: $.plugin.root, stdin: text, timeoutMs })
   })(job, input)
 
 /** What is wrong, without the word `Error` before it. */
@@ -491,7 +495,8 @@ async function change($: EngineInterface, part: Partial<Builder>): Promise<void>
 
 async function runGit($: EngineInterface, cwd: string, args: string[], stdin?: string): Promise<string> {
   try {
-    const result = await $.process.run(['git', '-C', cwd, ...args], stdin === undefined ? {} : { stdin })
+    // `-C` says where; it starts where a folder is sure to be.
+    const result = await $.process.run(['git', '-C', cwd, ...args], { cwd: $.plugin.root, ...(stdin === undefined ? {} : { stdin }) })
     return result.exitCode === 0 ? result.stdout : ''
   } catch {
     return ''

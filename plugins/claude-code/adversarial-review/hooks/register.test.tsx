@@ -25,6 +25,9 @@ type World = {
   isGit: boolean
   // Where the session started.
   cwd: string
+  // Set when the folder the shell is in was deleted, as a removed worktree is:
+  // nothing starts there, and that is where the host starts what names none.
+  isFolderGone: boolean
   // Links by path, and what each leads to.
   links: Record<string, string>
   // What git names as the repository's root.
@@ -65,6 +68,7 @@ const project = (part: Partial<World> = {}): World => ({
   locked: [],
   isGit: true,
   cwd: ROOT,
+  isFolderGone: false,
   links: {},
   top: `${ROOT}\n`,
   draft: '',
@@ -171,6 +175,7 @@ function stand(on: On, world: World) {
       value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
     })
     const [program = '', ...words] = e.argv
+    if (world.isFolderGone && e.init?.cwd === undefined) return { deny: `ENOENT: no such file or directory, posix_spawn '${program}'` }
     if (program.includes('/programs/')) {
       const job = words.join(' ')
       world.limits.push(e.init?.timeoutMs)
@@ -618,6 +623,17 @@ test('Claude’s tools reach the program, and what it refuses comes back in its 
   // Measuring a large project takes longer than the host allows by itself.
   expect(world.limits).toEqual([60_000, 60_000, 60_000, 60_000])
   expect((await call($, 'review_note', { run: '/r', finding })).deny).toBe("field 'line' must be an integer")
+})
+
+// The shell may be in a worktree that a command just removed.
+test('the tools and the tree work when the folder the shell is in was deleted', async ($, on) => {
+  const world = project({ isFolderGone: true, answer: () => ({ runs: [] }) })
+  stand(on, world)
+  const ui = await open($)
+  expect((await call($, 'review_run', { action: 'list' })).result).toBe('{"runs":[]}')
+  await choose(ui)
+  // Only git says so.
+  expect(await shows(ui, '(git-ignored)')).toBe(true)
 })
 
 test('on a computer without a build the tools say so', async ($, on) => {
