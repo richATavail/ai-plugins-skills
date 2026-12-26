@@ -55,6 +55,9 @@ export type RunView = {
   // The model, its effort, the profile, and that a session started it; '' where
   // the run does not say.
   reviewer: string
+  // How the worktree differs by now from the exact state reviewed; '' where it
+  // does not, and for a review of the live files.
+  movedOn: string
   // What the reviewers concluded together; '' while they are at work, and for
   // a run from before they were asked.
   conclusion: string

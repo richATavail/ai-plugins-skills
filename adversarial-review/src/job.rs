@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::{
 	conclusion::Outcome,
 	editor::{self, Places},
+	exact::{self, Named, Wanted},
 	finish::{address, finish},
 	git,
 	handoff::{self, Chat},
@@ -140,6 +141,107 @@ enum Changed {
 		#[serde(default)]
 		dimensions: Vec<String>,
 	},
+	/// What is staged.
+	Staged {
+		/// The commit or tree to compare with; `HEAD` when not given.
+		base: Option<String>,
+		/// The only file or folder that counts.
+		unit: Option<String>,
+		/// As for a branch.
+		#[serde(default)]
+		dimensions: Vec<String>,
+	},
+	/// A commit.
+	Commit {
+		/// Its name.
+		commit: String,
+		/// As for what is staged; its parent when not given.
+		base: Option<String>,
+		/// The only file or folder that counts.
+		unit: Option<String>,
+		/// As for a branch.
+		#[serde(default)]
+		dimensions: Vec<String>,
+	},
+	/// A tree.
+	Tree {
+		/// Its name.
+		tree: String,
+		/// As for what is staged, but needed.
+		base: Option<String>,
+		/// The only file or folder that counts.
+		unit: Option<String>,
+		/// As for a branch.
+		#[serde(default)]
+		dimensions: Vec<String>,
+	},
+	/// A base with a patch applied.
+	Patch {
+		/// The patch's file, from the session's folder.
+		patch: PathBuf,
+		/// As for what is staged.
+		base: Option<String>,
+		/// The only file or folder that counts.
+		unit: Option<String>,
+		/// As for a branch.
+		#[serde(default)]
+		dimensions: Vec<String>,
+	},
+}
+
+impl Changed {
+	/// What of is to be reviewed, for a session in `cwd`.
+	fn what(self, cwd: &Path) -> What {
+		let (named, base, unit, dimensions) = match self {
+			Self::Branch {
+				base,
+				unit,
+				dimensions,
+			} => {
+				return What::Change(Change {
+					base: Some(base),
+					unit,
+					dimensions,
+				});
+			}
+			Self::Uncommitted { unit, dimensions } => {
+				return What::Change(Change {
+					base: None,
+					unit,
+					dimensions,
+				});
+			}
+			Self::Staged {
+				base,
+				unit,
+				dimensions,
+			} => (Named::Staged, base, unit, dimensions),
+			Self::Commit {
+				commit,
+				base,
+				unit,
+				dimensions,
+			} => (Named::Commit(commit), base, unit, dimensions),
+			Self::Tree {
+				tree,
+				base,
+				unit,
+				dimensions,
+			} => (Named::Tree(tree), base, unit, dimensions),
+			Self::Patch {
+				patch,
+				base,
+				unit,
+				dimensions,
+			} => (Named::Patch(cwd.join(patch)), base, unit, dimensions),
+		};
+		What::Exact(Wanted {
+			named,
+			base,
+			unit,
+			dimensions,
+		})
+	}
 }
 
 /// What the person decided about a review.
@@ -368,6 +470,13 @@ fn home() -> Option<PathBuf> {
 	env::home_dir().filter(|home| !home.as_os_str().is_empty())
 }
 
+/// Removes the copy that a run's reviewer read, if it had one.
+fn let_go(run: &Path) {
+	if let Some(home) = home() {
+		exact::let_go(run, &home);
+	}
+}
+
 /// Reads what a job is given.
 fn read<T: DeserializeOwned>(input: impl Read) -> Result<T, String> {
 	serde_json::from_reader(input).map_err(|error| {
@@ -436,6 +545,7 @@ pub fn tool(name: &str, input: impl Read) -> Result<Value, String> {
 				own.clone_into(&mut out);
 			}
 			runs::delete(&run, &out)?;
+			let_go(&run);
 			Ok(json!({"deleted": told(&run)}))
 		}
 		_ => Err(format!("there is no tool {name}")),
@@ -498,6 +608,7 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 				"high": high,
 				"conclusion": ended.outcome.map(|one| one.told()),
 				"not_checked": ended.gaps.as_deref().map(gaps),
+				"moved_on": ended.moved_on.map(|one| one.told()),
 			}))
 		}
 		Runs::List { cwd, status } => {
@@ -569,6 +680,7 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 		Runs::Close { cwd, run, by, note } => {
 			let run = find(&run, &cwd)?;
 			runs::close(&run, &by, &note, now)?;
+			let_go(&run);
 			Ok(standing(&runs::summary(&run, now)))
 		}
 		Runs::Reopen { cwd, run } => {
@@ -588,27 +700,7 @@ fn what(
 	has_scope: bool,
 ) -> Result<What, String> {
 	let code = match (change, code) {
-		(
-			Some(Changed::Branch {
-				base,
-				unit,
-				dimensions,
-			}),
-			None,
-		) => {
-			return Ok(What::Change(Change {
-				base: Some(base),
-				unit,
-				dimensions,
-			}));
-		}
-		(Some(Changed::Uncommitted { unit, dimensions }), None) => {
-			return Ok(What::Change(Change {
-				base: None,
-				unit,
-				dimensions,
-			}));
-		}
+		(Some(change), None) => return Ok(change.what(cwd)),
 		(None, Some(code)) => code,
 		_ => return Err("give either change or code".into()),
 	};

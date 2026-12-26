@@ -30,6 +30,13 @@ const FOLDERS: [&str; 4] = ["docs", "process", "specs", "design"];
 pub enum Target<'a> {
 	/// A change, which this command shows.
 	Change(&'a str),
+	/// A change between two states, which is read in a copy of the later one.
+	Exact {
+		/// The command that shows it.
+		command: &'a str,
+		/// The repository, which is not to be read otherwise.
+		repository: &'a Path,
+	},
 	/// Code or a text as it stands, in a repository or not.
 	Path {
 		/// Whether git keeps it.
@@ -42,7 +49,7 @@ pub enum Target<'a> {
 pub struct Brief<'a> {
 	/// The run's folder.
 	pub run: &'a Path,
-	/// The project's root.
+	/// The project's root, or the copy's.
 	pub root: &'a Path,
 	/// What is reviewed.
 	pub target: Target<'a>,
@@ -168,7 +175,7 @@ impl Brief<'_> {
 		match name {
 			"SUBJECT" => Piece::Given(
 				match self.target {
-					Target::Change(_) => "change",
+					Target::Change(_) | Target::Exact { .. } => "change",
 					Target::Path { .. } if self.is_plan() => "text",
 					Target::Path { .. } => "code",
 				}
@@ -178,8 +185,14 @@ impl Brief<'_> {
 			"ROOT" => Piece::Given(told(self.root)),
 			"SCOPE" => Piece::Given(self.scope.to_owned()),
 			"DIFF_COMMAND" => Piece::Given(match self.target {
-				Target::Change(command) => command.to_owned(),
+				Target::Change(command) | Target::Exact { command, .. } => {
+					command.to_owned()
+				}
 				Target::Path { .. } => String::new(),
+			}),
+			"REPOSITORY" => Piece::Given(match self.target {
+				Target::Exact { repository, .. } => told(repository),
+				_ => told(self.root),
 			}),
 			"UNDER_REVIEW" if self.is_plan() => Piece::Ours(
 				[
@@ -189,6 +202,9 @@ impl Brief<'_> {
 				.join("\n\n"),
 			),
 			"UNDER_REVIEW" if is_path => ours("Path: UNDER_REVIEW"),
+			"UNDER_REVIEW" if matches!(self.target, Target::Exact { .. }) => {
+				ours("Exact: UNDER_REVIEW")
+			}
 			"UNDER_REVIEW" => ours("Change: UNDER_REVIEW"),
 			"REPOSITORY_NOTE" => ours(match self.target {
 				Target::Path { is_git: false } => {

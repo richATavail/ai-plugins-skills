@@ -191,6 +191,8 @@ export function buildRun(
     unreadable: read.damaged + read.records.length - all.length,
     checks: readLines(checksText).records.length,
     reviewer: reviewerOf(meta),
+    // The program compares and words it, when the run ends.
+    movedOn: isRecord(meta.exact) ? str((meta.exact as Record<string, unknown>).moved_on) : '',
     conclusion,
     reasons,
     gaps: unchecked(speakers, said.gaps ?? ''),

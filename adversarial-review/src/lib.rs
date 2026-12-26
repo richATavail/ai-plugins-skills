@@ -17,6 +17,7 @@
 //! - [`job`] is how the plugin asks for any of this.
 //! - [`conclusion`] is what the reviewers say of the whole.
 //! - [`brief`] is what a reviewer is told.
+//! - [`exact`] finds a state that is to be reviewed, and copies it out.
 //! - `launch` starts a review and says whom to launch for it.
 //! - [`target`] works out which files a review is to read.
 //! - [`config`] is what a person set for it, and [`settings`] what a review
@@ -32,6 +33,7 @@ pub mod brief;
 pub mod conclusion;
 pub mod config;
 pub mod editor;
+pub mod exact;
 pub mod finish;
 pub mod git;
 pub mod handoff;

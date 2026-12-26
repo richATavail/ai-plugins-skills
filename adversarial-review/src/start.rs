@@ -16,9 +16,11 @@ use serde_json::{Value, json};
 
 use crate::{
 	brief::{Brief, Target},
-	config, git,
+	config,
+	exact::{State, Wanted},
+	git,
 	json::{self as lines, Object},
-	path::{is_within, relative, shown, text},
+	path::{is_within, relative, shown, text, told},
 	run::{self, LeftOut},
 	runs::{FOLDER, replace},
 	settings::Chosen,
@@ -187,7 +189,7 @@ fn beginning(root: &Path, base: Option<&str>) -> Result<String, String> {
 
 /// The new files among what `git ls-files --others` lists, less those of the
 /// review itself.
-fn others(listed: &[u8]) -> Vec<String> {
+pub(crate) fn others(listed: &[u8]) -> Vec<String> {
 	let names = listed.split(|&byte| byte == 0);
 	names
 		.map(|name| shown(&text(name)))
@@ -336,6 +338,144 @@ fn code_in_words(target: &Measurement) -> String {
 	words
 }
 
+/// The unit of a change as git has it, from the root.
+fn unit_of(root: &Path, unit: Option<&str>) -> Result<Option<String>, String> {
+	let unit = unit.map(|unit| relative(&root.join(unit), root));
+	let out = unit
+		.as_ref()
+		.filter(|unit| *unit == ".." || unit.starts_with("../"));
+	match out {
+		Some(out) => Err(format!("{out} is outside of the project")),
+		None => Ok(unit),
+	}
+}
+
+/// The options that show git which paths count, for a shell.
+fn quoted(specs: &[String]) -> String {
+	let quoted: Vec<String> =
+		specs.iter().map(|spec| format!("'{spec}'")).collect();
+	quoted.join(" ")
+}
+
+/// A folder for a shell. A quote in its name ends the text in a Unix shell; on
+/// Windows, where a name holds no double quote, both shells take those.
+fn folder_quoted(folder: &Path) -> String {
+	let folder = told(folder);
+	if !folder.contains('\'') {
+		format!("'{folder}'")
+	} else if cfg!(windows) {
+		format!("\"{folder}\"")
+	} else {
+		format!("'{}'", folder.replace('\'', r"'\''"))
+	}
+}
+
+/// A run that was begun on an exact state.
+pub(crate) struct Copied {
+	/// Its folder.
+	pub(crate) run: PathBuf,
+	/// The copy that its reviewer reads.
+	pub(crate) copy: PathBuf,
+	/// The command that shows the change, wherever it is run.
+	pub(crate) diff_command: String,
+	/// What git says of the change's size.
+	pub(crate) stat: String,
+	/// What the disk could not hold; empty for nothing.
+	pub(crate) lacks: String,
+}
+
+/// Begins a run on an exact state; `None`, with nothing made, where that is no
+/// other than its base.
+///
+/// # Errors
+/// Why it cannot be begun, with nothing left behind.
+pub(crate) fn on_exact(
+	state: State,
+	wanted: &Wanted,
+	choices: &Choices,
+	home: Option<&Path>,
+	now: SystemTime,
+) -> Result<Option<Copied>, String> {
+	check_dimensions(&wanted.dimensions, choices)?;
+	let root = state.root.clone();
+	let unit = unit_of(&root, wanted.unit.as_deref())?;
+	let ignored = config::ignored(&root, home)?;
+	let specs = pathspecs(unit.as_deref(), &ignored)?;
+	let (base, tree) = (state.base.clone(), state.tree.clone());
+	let asked = [
+		"diff",
+		"--no-color",
+		"--no-ext-diff",
+		"--stat",
+		&base,
+		&tree,
+	];
+	let stat = about(&root, &specs, &asked)?;
+	let stat = String::from_utf8_lossy(&stat).into_owned();
+	if stat.trim().is_empty() {
+		return Ok(None);
+	}
+	let diff_command = format!(
+		"git -C {} diff {base} {tree} -- {}",
+		folder_quoted(&root),
+		quoted(&specs)
+	);
+	let mut scope = state.words();
+	if let Some(unit) = unit.filter(|unit| !unit.is_empty()) {
+		scope.push_str(&format!(", within `{unit}`"));
+	}
+	scope.push_str(&format!(".\n\n```\n{}\n```", stat.trim_end()));
+	let (copy, clashes) = state.copy()?;
+	let lacks = if clashes.is_empty() {
+		String::new()
+	} else {
+		format!(
+			"The copy has only one file for names that are the same to this \
+			 disk: {}.",
+			clashes.join("; ")
+		)
+	};
+	if !lacks.is_empty() {
+		scope.push_str(&format!("\n\n{lacks} Ask git for the others."));
+	}
+	let kept = state.kept(&copy, &specs);
+	let patch = state.patch(&specs)?;
+	let suffix = tree.get(..7).unwrap_or(&tree);
+	let run = begin(&root, suffix, now, |run| {
+		empty(run, &NOTES)?;
+		let brief = Brief {
+			run,
+			root: &copy,
+			target: Target::Exact {
+				command: &diff_command,
+				repository: &root,
+			},
+			scope: &scope,
+			goal: &choices.goal,
+			is_wovenspec: choices.variant == "wovenspec",
+			chosen: &choices.chosen,
+			ignored: &ignored,
+		};
+		replace(&run.join("brief.md"), &brief.text())?;
+		let path = run.join("change.patch");
+		fs::write(&path, &patch).map_err(|error| failed(&path, &error))?;
+		let mut more = Object::new();
+		more.insert("exact".into(), kept.clone().into());
+		facts(run, choices, &base, &wanted.dimensions, more)
+	})?;
+	state.keep(&run).inspect_err(|_| {
+		// It was made here a moment ago, and nobody was told of it.
+		let _ = fs::remove_dir_all(&run);
+	})?;
+	Ok(Some(Copied {
+		run,
+		copy,
+		diff_command,
+		stat,
+		lacks,
+	}))
+}
+
 /// Begins a run on a change; `None`, with nothing made, where there is
 /// nothing to review.
 ///
@@ -352,14 +492,7 @@ pub fn on_change(
 	let root = git::root(cwd)?
 		.ok_or("this is no git repository, so there is no change to review")?;
 	let from = beginning(&root, change.base.as_deref())?;
-	let unit = change.unit.as_deref();
-	let unit = unit.map(|unit| relative(&root.join(unit), &root));
-	if let Some(out) = unit
-		.as_ref()
-		.filter(|unit| *unit == ".." || unit.starts_with("../"))
-	{
-		return Err(format!("{out} is outside of the project"));
-	}
+	let unit = unit_of(&root, change.unit.as_deref())?;
 	let ignored = config::ignored(&root, home)?;
 	let specs = pathspecs(unit.as_deref(), &ignored)?;
 	let asked = |first: &[&str]| about(&root, &specs, first);
@@ -372,9 +505,7 @@ pub fn on_change(
 	}
 	let short = git::output(&root, &["rev-parse", "--short", "HEAD"])?;
 	let suffix = String::from_utf8_lossy(&short).trim().to_owned();
-	let quoted: Vec<String> =
-		specs.iter().map(|spec| format!("'{spec}'")).collect();
-	let diff_command = format!("git diff {from} -- {}", quoted.join(" "));
+	let diff_command = format!("git diff {from} -- {}", quoted(&specs));
 	let scope = change_in_words(
 		&root,
 		change.base.as_deref(),
@@ -395,7 +526,7 @@ pub fn on_change(
 			ignored: &ignored,
 		};
 		replace(&run.join("brief.md"), &brief.text())?;
-		facts(run, choices, &from, &change.dimensions)
+		facts(run, choices, &from, &change.dimensions, Object::new())
 	})?;
 	Ok(Some(Begun {
 		run,
@@ -526,14 +657,14 @@ fn empty(run: &Path, names: &[&str]) -> Result<(), String> {
 		.try_for_each(|name| replace(&run.join(name), ""))
 }
 
-/// Writes `run.json` for a change.
+/// Writes `run.json` for a change, with more fields.
 fn facts(
 	run: &Path,
 	choices: &Choices,
 	base: &str,
 	dimensions: &[String],
+	mut more: Object,
 ) -> Result<(), String> {
-	let mut more = Object::new();
 	more.insert("agents".into(), dimensions.len().max(1).into());
 	if !dimensions.is_empty() {
 		let named = dimensions.iter().zip(1..);

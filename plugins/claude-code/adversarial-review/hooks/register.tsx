@@ -914,6 +914,7 @@ export const register: Register = on => {
         <Text>
           {high} high · {medium} medium · {low} low
         </Text>
+        {view.movedOn !== '' && <Text bold>{view.movedOn}</Text>}
         {view.conclusion !== '' && <Text bold>{view.conclusion}</Text>}
         {explaining && view.reasons.map((why, at) => <Text key={`why:${at}`}>{why}</Text>)}
         {view.gaps.length > 0 && (

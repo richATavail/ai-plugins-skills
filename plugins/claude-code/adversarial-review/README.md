@@ -99,6 +99,11 @@ When an agent has finished a piece of work, have it reviewed before it is merged
 agents it gives, and act on the findings. One review for each piece.
 ```
 
+So that the writer can go on meanwhile, have it ask for what is staged (`"scope": "staged"`), a
+commit, a tree or a patch. The reviewer then reads
+[a copy](skills/adversarial-review/README.md#reviewing-an-exact-state), which you allow once, and a
+stack of patches gets a review for each.
+
 - It names the model, the effort and the number of agents at each start, one agent for a
   change. The report says that a session started it.
 - **It costs what your own reviews cost**, and nothing limits how many a session starts but what
@@ -125,7 +130,9 @@ it needs them:
 
 They write only to [`.adversarial-review/`](#where-reviews-are-kept) in the project,
 and two lines to the repository's own `.git/info/exclude`, so that git passes over the
-runs.
+runs. A review of an [exact state](skills/adversarial-review/README.md#reviewing-an-exact-state) also
+writes a copy of the tracked files to `~/.cache/adversarial-review/`, and may add objects to the
+repository's store, as `git stash` does; git clears those away in time.
 
 ## Configure
 
@@ -360,8 +367,8 @@ That is a command typed at the Claude Code prompt, not a pane key.
 
 ## Where reviews are kept
 
-Each review has a folder of its own in the project it is of, and nothing is kept anywhere
-else:
+Each review has a folder of its own in the project it is of. Nothing is kept anywhere else, but
+for the copy that the reviewer of an exact state reads, until that review is closed:
 
 ```
 <project>/.adversarial-review/
@@ -373,6 +380,7 @@ else:
     not_checked.jsonl          what was not checked, and why
     conclusions.jsonl          whether it can go in, by each reviewer
     report.html                the report, made from the files above
+    change.patch               for an exact state: the change that was reviewed
 ```
 
 A review of files and folders also has `scope.txt` and `parts/`, the files it was given to
@@ -391,6 +399,9 @@ those it was not given. An empty `lock` keeps two programs from writing at once.
   delete all of a project's, open and closed, delete `.adversarial-review/`.
 - **To change a finding**, use the terminal view or `/adversarial-review-resolve`, not an
   editor: they keep the report in step.
+
+Those copies are in `~/.cache/adversarial-review/`. One whose review is gone, as with a removed
+worktree, is deleted at the next review of an exact state.
 
 What is yours and not a project's is in `~/.claude/adversarial-review/`: `bin/`, the
 program that `/review-terminal` put there; `view.toml`, how the terminal view looks; and

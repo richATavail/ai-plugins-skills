@@ -310,6 +310,41 @@ fn a_review_is_read_decided_on_and_closed() {
 	assert!(shown.end() && shown.is_put_back());
 }
 
+/// The lines beside a finding are those its reviewer read, not what the
+/// writer made of the file since; the copy goes once the review is closed.
+#[test]
+fn the_code_is_that_of_the_state_reviewed() {
+	let project = Project::new("complete");
+	let path = project.run().join("run.json");
+	let text = fs::read_to_string(&path).expect("it is there");
+	let mut facts: Value = serde_json::from_str(&text).expect("it is JSON");
+	facts["exact"] = json!({"kind": "staged", "tree": "ab", "base": "cd"});
+	fs::write(&path, facts.to_string()).expect("it is written");
+	let mut shown = Shown::new(&project.root());
+	shown.see("2 open");
+	let place = shown.home.path().join(".cache/adversarial-review/1");
+	let copy = place.join("project/src");
+	fs::create_dir_all(&copy).expect("a folder can be made");
+	let lines: String = (1..=40).map(|n| format!("as read {n};\n")).collect();
+	fs::write(copy.join("a.rs"), lines).expect("it is written");
+	let run = project.run().canonicalize().expect("it is there");
+	fs::write(place.join("run.txt"), run.to_str().expect("a text"))
+		.expect("it is written");
+	shown.press("\r");
+	shown.see("▸30 as read 30;");
+	for (id, says) in [("F1", "F1 is fixed."), ("F2", "all dealt with")] {
+		thread::sleep(Duration::from_millis(800));
+		shown.press("1");
+		shown.see(&format!("{id}: Fixed. What changed?"));
+		shown.press("done\r");
+		shown.see(says);
+	}
+	thread::sleep(Duration::from_millis(800));
+	shown.press("c");
+	shown.see("The review is closed.");
+	assert!(!place.exists());
+}
+
 /// Reviewers write while the person watches.
 #[test]
 fn a_review_that_runs_fills_in() {

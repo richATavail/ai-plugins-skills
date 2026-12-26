@@ -10,8 +10,8 @@ use crate::{
 	conclusion::{Outcome, said as said_by, unchecked},
 	json,
 	run::{
-		Check, Exclusion, Facts, Finding, LeftOut, Reading, Run, SEVERITIES,
-		Scope,
+		Check, Exact, Exclusion, Facts, Finding, LeftOut, Reading, Run,
+		SEVERITIES, Scope,
 	},
 };
 
@@ -64,6 +64,23 @@ fn start(text: &str, count: usize) -> &str {
 	&text[..end.map_or(text.len(), |(at, _)| at)]
 }
 
+/// Which exact state was reviewed.
+fn state(exact: &Exact) -> String {
+	let tree = start(&exact.tree, COMMIT_WIDTH);
+	if exact.commit.is_empty() {
+		return format!("{}, tree {tree}", exact.kind);
+	}
+	let commit = start(&exact.commit, COMMIT_WIDTH);
+	format!("commit {commit}, tree {tree}")
+}
+
+/// That the worktree has something else by now; nothing where it does not.
+fn moved_on(facts: &Facts) -> String {
+	let exact = facts.exact.as_ref();
+	let words = exact.map_or("", |exact| &exact.moved_on);
+	unless_empty("\n<p><strong>", &esc(words), "</strong></p>")
+}
+
 /// The run's facts, as rows of a list of terms.
 fn facts(facts: &Facts) -> String {
 	let scope = if facts.is_path {
@@ -72,12 +89,14 @@ fn facts(facts: &Facts) -> String {
 		facts.scope.clone()
 	};
 	let commit = start(&facts.base_commit, COMMIT_WIDTH);
+	let state = facts.exact.as_ref().map(state).unwrap_or_default();
 	let rows = [
 		("Review", &*facts.review),
 		("Variant", &facts.variant),
 		("Mode", &facts.mode),
 		("Scope", &scope),
 		("Base commit", commit),
+		("Reviewed state", &state),
 		("Reviewer model", &facts.reviewed_with()),
 		("Profile", &facts.profile),
 		(
@@ -89,7 +108,8 @@ fn facts(facts: &Facts) -> String {
 	];
 	rows.iter()
 		.filter(|(term, value)| {
-			let may_lack = ["Base commit", "Profile", "Started by"];
+			let may_lack =
+				["Base commit", "Reviewed state", "Profile", "Started by"];
 			!may_lack.contains(term) || !value.is_empty()
 		})
 		.map(|(term, value)| format!("<dt>{term}</dt><dd>{}</dd>", esc(value)))
@@ -480,7 +500,7 @@ pub fn page(run: &Run) -> String {
 		"CHECKS" => checks(&run.checks),
 		"FINDINGS" => findings(&live, &run.facts),
 		"DISCARDED" => discarded(&dropped, &run.facts),
-		"CONCLUSION" => conclusion(run),
+		"CONCLUSION" => moved_on(&run.facts) + &conclusion(run),
 		"NOT_CHECKED" => not_checked(run),
 		"COVERAGE" => run
 			.scope

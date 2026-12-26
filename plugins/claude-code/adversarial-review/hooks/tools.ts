@@ -47,6 +47,25 @@ const selection = (start: string) => ({
 })
 const CODE = selection('the folder the session started in')
 
+const SCOPES = oneOf(
+  ['branch', 'uncommitted', 'staged', 'commit', 'tree', 'patch'],
+  'branch: all since the branch left base. uncommitted: what is not committed. These two are read from the live files. The others are an ' +
+    'exact state, which the reviewer reads from a copy while work goes on: what is staged, a commit, a tree, or base with a patch applied',
+)
+
+/** What the kinds of a change need besides; `start` is where a patch's path starts. */
+const change = (start: string) => ({
+  scope: SCOPES,
+  base: text(
+    'branch: the branch to compare with. staged and patch: a commit or tree, HEAD when left out. commit: likewise, its parent when left out. ' +
+      'tree: needed. For the next patch of a stack, the tree that the start before it gave',
+  ),
+  commit: text('commit: which one'),
+  tree: text('tree: which one'),
+  patch: text(`patch: the file, from ${start}`),
+  unit: text('the only file or folder whose changes count, from the root'),
+})
+
 const FINDING = object(
   {
     id: text('F1, F2 and so on, in the order you record them, or as you were told'),
@@ -105,13 +124,9 @@ export const TOOLS: readonly Tool[] = [
       'comes to, and what to do afterward. A person who wants a review now types /adversarial-review instead.',
     inputSchema: object(
       {
-        cwd: text('the project or worktree to review, when that is not the folder this session started in; the paths of code start there'),
+        cwd: text('the project or worktree to review, when that is not the folder this session started in; the paths of code and of a patch start there'),
         change: object(
-          {
-            scope: oneOf(['branch', 'uncommitted'], 'all since the branch left base, or only what is not committed'),
-            base: text('branch: the branch to compare with'),
-            unit: text('the only file or folder whose changes count, from the root'),
-          },
+          change('cwd'),
           ['scope'],
           'the change to review; or give code',
         ),
@@ -145,7 +160,7 @@ export const TOOLS: readonly Tool[] = [
     description:
       'The runs of /adversarial-review. settings gives what is set here; start begins one that a person asked for, writes the reviewer’s ' +
       'brief, and gives the agents or the workflow to launch; finish ends one and gives ' +
-      'the report, the conclusion, what was not checked, counts and high findings; list and find say where runs stand, and what in one cannot be read; set records what became of findings; verdicts records what ' +
+      'the report, the conclusion, what was not checked, counts and high findings, and for an exact state in moved_on how the worktree differs from it by now; list and find say where runs stand, and what in one cannot be read; set records what became of findings; verdicts records what ' +
       'verifiers made of them; close marks a run whose findings are all dealt with; reopen undoes that. Never edit a run’s files yourself.',
     inputSchema: object(
       {
@@ -154,9 +169,7 @@ export const TOOLS: readonly Tool[] = [
         run: text('finish, find, set, verdicts, close, reopen: the run’s folder, a file in it such as report.html, or its ID'),
         change: object(
           {
-            scope: oneOf(['branch', 'uncommitted'], 'all since the branch left base, or only what is not committed'),
-            base: text('branch: the branch to compare with'),
-            unit: text('the only file or folder whose changes count, from the root'),
+            ...change('the folder the session started in'),
             dimensions: texts('deep only: the names of the dimensions that are run, in order; their reviewers are D1, D2 and so on'),
           },
           ['scope'],

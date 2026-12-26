@@ -24,7 +24,7 @@ that outlive the session, and tracks them to resolution.
 ## 2. Invocation
 
 ```
-/adversarial-review [--branch [<base>] | --uncommitted | --path <path>... [--exclude <path>]...] [deep] [--profile <name>] [--no-wovenspec] [--goal "<text>" | --goal-from <id>]
+/adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [deep] [--profile <name>] [--no-wovenspec] [--goal "<text>" | --goal-from <id>]
 /adversarial-review-resolve [<run-dir> | <report.html> | <findings.jsonl>]
 /adversarial-review-resolve --list | --list-resolved | --list-pending
 ```
@@ -34,6 +34,7 @@ that outlive the session, and tracks them to resolution.
 | none | One reviewer agent, one pass. |
 | `--branch [<base>]` | Review all since the branch left its base, or `<base>`, without asking for a scope. |
 | `--uncommitted` | The same for what is not committed. |
+| `--staged`, `--commit <commit>`, `--tree <tree>`, `--patch <file>` | Review an exact state from a copy, against `--base <base>` or what is usual for it (§5.7). |
 | `--path <path>` | Review a file or folder as it stands, with no diff (§5.6). Repeatable. |
 | `--exclude <path>` | Leave a file or folder out of what `--path` picks. Repeatable. |
 | `deep` | A workflow: parallel reviewers, one per dimension, and an independent verifier per finding. Costs several times more. |
@@ -381,6 +382,35 @@ dies, or skims, or was never started, shows as a gap. It rests on the reviewer's
 report says so. Records for files outside the reviewer's list count for nothing,
 and neither do those of a reviewer that failed.
 
+### 5.7 Reviewing an exact state
+
+`--branch` and `--uncommitted` read the live files, which can change under the reviewer. A state that
+is named is read from a copy instead: what is staged, a commit, a tree, or a patch on its base.
+
+- **The base is taken as it stands.** Only a commit that does not descend from its base commit is
+  measured from where the two parted: work done on the base since would else show as undone.
+- **A stack of patches is a run for each.** A start answers with the `tree` it reviews, which is the
+  `base` of the next one.
+- **The copy** is made with git's own index commands on an index of its own, so that the person's
+  index, files and hooks are left alone. It has all that git tracks in that state, and
+  is no repository. The reviewer may build and test in it. Its files are written by the
+  `.gitattributes` of that state. Where the disk takes two names for one, the start and the brief say so.
+- **Where:** `~/.cache/adversarial-review/<time>-<number>/`, for the person's eyes alone. Inside
+  the project, build tools find the project's own files above it, and Cargo refuses. Under
+  `.claude`, Claude Code refuses to write. The person allows the folder once
+  in Claude Code's settings (`permissions.additionalDirectories`); the plugin does not allow it itself.
+- **When it goes:** when its run is closed or deleted, when the start fails, and at the next such start
+  if its run is gone. Beside each copy lies the program's mark, a file that names the run. A copy is found
+  by its mark alone and never by what `run.json` says, since that file may come from
+  anybody, and only what has a mark is ever removed.
+- **What the run keeps:** `exact` in `run.json` (the kind and the name given, full ids of base and tree,
+  whether the worktree's index held the tree) and `change.patch`, since git clears away
+  trees that nothing refers to.
+- **Moved on:** where the index held the tree at the start, it is compared at the end, and a
+  difference is said above the conclusion. Committing what was staged is none.
+- **The wovenspec variant** only where the worktree holds the state with no tracked file changed
+  since: its tools speak of the live files.
+
 ## 6. Output
 
 ```
@@ -398,7 +428,11 @@ and neither do those of a reviewer that failed.
                              [{id, files, failed}]; for a deep review of a
                              change `dimension_reviewers` [{id, dimension,
                              failed}], and for any deep one `marks_verified`:
-                             a finding a verifier answered has `verified`
+                             a finding a verifier answered has `verified`;
+                             for an exact state `exact` (§5.7): {kind, name,
+                             base, commit, tree, copy, is_held, paths, and
+                             `moved_on`, in words, once it did}
+    change.patch             exact state only: the change that was reviewed
     findings.jsonl           §5.4
     checks.jsonl             one {name, covered} per check run
     not_checked.jsonl        §5.3: one {what, kind, why} per gap
@@ -418,7 +452,7 @@ and neither do those of a reviewer that failed.
 ```
 
 `<run-id>` is a UTC timestamp plus the short head commit, or `nocommit` or
-`nogit` without one.
+`nogit` without one; for an exact state the beginning of its tree's id.
 
 Severity counts are computed from `findings.jsonl` when the report is
 rendered, not stored, so a status change can never leave them stale.

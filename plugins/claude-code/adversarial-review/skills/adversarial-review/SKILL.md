@@ -1,7 +1,7 @@
 ---
 name: adversarial-review
-description: "Run an independent reviewer over a change, or over existing code at chosen paths: it reads the code, what surrounds it and the governing documents, tries to show where they disagree, and writes findings plus a static HTML report to .adversarial-review/. Works on any code, including code you wrote yourself. Usage: /adversarial-review [--branch [<base>] | --uncommitted | --path <file or folder>... [--exclude <file or folder>]...] [--goal \"<what must be true>\" | --goal-from <tracker id>] [--profile <name>] [--no-wovenspec] [deep]"
-argument-hint: "[--branch [<base>] | --uncommitted | --path <path>... [--exclude <path>]...] [--goal \"<text>\" | --goal-from <id>] [--profile <name>] [--no-wovenspec] [deep]"
+description: "Run an independent reviewer over a change, or over existing code at chosen paths: it reads the code, what surrounds it and the governing documents, tries to show where they disagree, and writes findings plus a static HTML report to .adversarial-review/. Works on any code, including code you wrote yourself. Usage: /adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <file or folder>... [--exclude <file or folder>]...] [--goal \"<what must be true>\" | --goal-from <tracker id>] [--profile <name>] [--no-wovenspec] [deep]"
+argument-hint: "[--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [--goal \"<text>\" | --goal-from <id>] [--profile <name>] [--no-wovenspec] [deep]"
 disable-model-invocation: true
 ---
 
@@ -31,10 +31,12 @@ tool refuses, it says why: mend that, or show it.
 ## 1. Read the arguments
 
 Recognized: `deep`, `--no-wovenspec`, `--goal "<text>"`,
-`--goal-from <id>`, `--profile <name>`, `--branch [<base>]`, `--uncommitted`, and `--path <path>`
-and `--exclude <path>`, each any number of times. Split them as a shell would,
-quotes included. Anything else, `--exclude` without `--path`, or more than one
-of `--branch`, `--uncommitted` and `--path`: print the usage line from the
+`--goal-from <id>`, `--profile <name>`, `--branch [<base>]`, `--uncommitted`, `--staged`,
+`--commit <commit>`, `--tree <tree>`, `--patch <file>`, `--base <base>`, and `--path <path>`
+and `--exclude <path>`, each of the last two any number of times. Split them as a shell would,
+quotes included. Anything else, `--exclude` without `--path`, `--base`
+without one of `--staged`, `--commit`, `--tree` and `--patch`, `--tree` without `--base`, or more than one
+of `--branch`, `--uncommitted`, `--path` and those four: print the usage line from the
 description and stop. The word after `--branch` is its base unless it is `deep`
 or begins with `--`.
 
@@ -45,6 +47,10 @@ or begins with `--`.
   changes. The scope is given with it, so §4 does not ask for one.
 - **`--uncommitted`**: the same for what is not committed. §4 does not ask for
   a scope.
+- **`--staged`, `--commit`, `--tree`, `--patch`**: review an exact state against `--base`: what is
+  staged, that commit, that tree, or the base with that patch applied. `scope` in §5 has the same
+  names. Without `--base` it is `HEAD`, and for a commit its parent. The reviewer reads a copy
+  outside of the project, so that work can go on. §4 does not ask for a scope.
 - **`--path`**: review those files and folders as they stand, less what
   `--exclude` names, whether or not anything changed. Read
   `${CLAUDE_SKILL_DIR}/path-review.md` now and follow it: it says which steps
@@ -131,14 +137,14 @@ fifth in a second call.
 
 ```json
 {"action": "start",
- "change": {"scope": "branch | uncommitted", "base": "<BASE, for branch>", "unit": "<a unit's directory, from the root>", "dimensions": ["<deep: each dimension you run>"]},
+ "change": {"scope": "branch | uncommitted | staged | commit | tree | patch", "base": "<BASE, for branch; else what --base gives>", "commit": "<for commit>", "tree": "<for tree>", "patch": "<for patch: the file>", "unit": "<a unit's directory, from the root>", "dimensions": ["<deep: each dimension you run>"]},
  "choices": {"goal": "<the goal, verbatim>", "goal_source": "none | argument | tracker",
   "variant": "generic", "mode": "base | deep", "profile": "<a profile's name>",
   "reviewer_model": "<a key of settings.models>", "reviewer_effort": "low | medium | high | xhigh | max",
   "verifier_model": "<deep: a key of settings.models>", "described": "<the scope in words>"}}
 ```
 
-Leave out `goal` for a blind review, `unit` for the whole change, and `dimensions`
+Leave out `goal` for a blind review, `commit`, `tree` and `patch` but for the scope of that name, `unit` for the whole change, and `dimensions`
 except for `deep`: there they are the names of those that §6b runs, in the same order, so
 that the report can say whose work is missing. Leave out `profile` without one, and each model
 and effort that nobody chose: they are then as set. A goal the
@@ -151,7 +157,13 @@ It makes the run's directory and files, keeps them out of git, leaves out
 - `costs`: how many agents, with which model at which effort;
 - `agents`, whom to launch, or for `deep` `workflow`, what the workflow is given;
 - `stat`, the size of the change, and `untracked`, the files in scope that the
-  diff does not show.
+  diff does not show;
+- for an exact state, `copy`, which the reviewer reads, `tree`, which is the `base` for the next patch of
+  a stack, and `notes`, what is not reviewed. Tell the user each of the `notes`, and that
+  Claude Code may ask before the reviewer reads `copy`; `access` says how to allow it once for all.
+
+An exact state refuses `variant` `wovenspec` where the live files are not in that state: tell the user, and
+start it again with `generic`.
 
 With `run` `null` there is nothing to review: say so and stop. Nothing was made.
 
@@ -206,7 +218,7 @@ verdict was applied to, those of a failed reviewer among them.
    which keeps the files as they are.
 3. Tell the user, in this order: the conclusion, as `conclusion.words` has it, with
    each `why` in `conclusion.given` as the reviewer wrote it; what was not checked,
-   from `not_checked`; the `counts` by severity, and the one-line summary of each finding
+   from `not_checked`; for an exact state the `words` of `moved_on`, unless it is `null`; the `counts` by severity, and the one-line summary of each finding
    in `high`; and the `report`, which is a `file://` address. Say which review it
    was: goal-checked or blind. The conclusion is the reviewer's: do not soften it, argue
    with it or add your own. Where `says` in it is `null`, say plainly that there is none and whose

@@ -25,5 +25,5 @@ test('review_start says that paths start from the folder it is given', () => {
   // names a worktree would otherwise have its paths looked for in the wrong one.
   const start = JSON.stringify(TOOLS.find(({ name }) => name === 'review_start'))
   expect(start).not.toContain('from the folder the session started in')
-  expect(start.match(/from cwd/g)?.length).toBe(2)
+  expect(start.match(/from cwd/g)?.length).toBe(3)
 })

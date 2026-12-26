@@ -170,6 +170,41 @@ test('a session that may takes a review from its start to its close, asked nothi
   set('')
 })
 
+test('what another worktree has staged is reviewed from a copy, whatever the writer does meanwhile', async () => {
+  const root = project()
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { env: { ...process.env, GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }, encoding: 'utf8' })
+  const holder = mkdtempSync(join(tmpdir(), 'a worktree '))
+  folders.push(holder)
+  const cwd = join(holder, 'w')
+  git('-C', root, 'worktree', 'add', '-q', '-b', 'w', cwd)
+  writeFileSync(join(cwd, 'src/a.py'), 'staged\n')
+  git('-C', cwd, 'add', '-A')
+  writeFileSync(join(cwd, 'src/a.py'), 'live\n')
+  set('[agents]\nmay_start = true\n')
+  const begun = await call(root, 'review_start', { cwd, change: { scope: 'staged' }, described: 'the piece' })
+  const { run, copy, tree } = begun
+  assert.equal(readFileSync(join(copy, 'src/a.py'), 'utf8').trim(), 'staged')
+  assert.ok(readFileSync(join(run, 'brief.md'), 'utf8').includes(copy))
+  assert.ok(readFileSync(join(run, 'change.patch'), 'utf8').includes('+staged'))
+  assert.match(begun.access, /additionalDirectories/)
+
+  writeFileSync(join(cwd, 'fix.patch'), '--- a/src/b.py\n+++ b/src/b.py\n@@ -1 +1 @@\n-1\n+2\n')
+  const next = await call(root, 'review_start', { cwd, change: { scope: 'patch', patch: 'fix.patch', base: tree }, described: 'the next' })
+  assert.equal(readFileSync(join(next.copy, 'src/a.py'), 'utf8').trim(), 'staged')
+  assert.ok(!readFileSync(join(next.run, 'change.patch'), 'utf8').includes('staged'))
+
+  git('-C', cwd, 'add', 'src/a.py')
+  await call(root, 'review_note', { run, check: { name: 'test-gaps', covered: 'all' } })
+  const ended = await call(root, 'review_run', { action: 'finish', run })
+  assert.deepEqual([ended.moved_on.files, ended.moved_on.in_change], [['src/a.py'], 1])
+  assert.equal(buildRun(readFileSync(join(run, 'run.json'), 'utf8'), '').movedOn, ended.moved_on.words)
+  await call(root, 'review_run', { action: 'close', run, by: 'agent' })
+  assert.equal(existsSync(copy), false)
+  assert.equal(existsSync(next.copy), true)
+  set('')
+})
+
 test('existing code is measured, divided, and read by two reviewers', async () => {
   const cwd = project()
   const code = { paths: ['src'], exclude: [], keep: [], leave_out: [{ path: 'src/b.py', reason: 'made' }] }

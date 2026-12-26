@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 
 use crate::{
 	brief::{focus, prompt},
-	config, git,
+	config,
+	exact::{State, Wanted},
+	git,
 	json::Object,
 	path::told,
 	settings::{Asked, Checklist, Chosen, Settings},
@@ -28,10 +30,20 @@ const THEN: &str = "Launch each of agents with the Agent tool as it stands: \
 	has been acted on, record it with action set, and when none is open, end \
 	with action close, by agent. Do not delete the run.";
 
+/// What to do so that a reviewer can read a copy.
+const ACCESS: &str = "The reviewer reads copy, which is outside of the \
+	project, so Claude Code may ask the person or refuse. They can allow it once \
+	for all, in permissions.additionalDirectories of their own settings.json: \
+	~/.cache/adversarial-review. Do not write that yourself. A reviewer that \
+	may not read it stops: finish then with is_failed, and tell the person. For \
+	the next patch of a stack, give tree as its base.";
+
 /// What is to be reviewed.
 pub(crate) enum What {
 	/// A change.
 	Change(Change),
+	/// A state and its base, by their names.
+	Exact(Wanted),
 	/// Existing code.
 	Code {
 		/// What was picked.
@@ -133,7 +145,7 @@ pub(crate) fn launch(
 	now: SystemTime,
 ) -> Result<Value, String> {
 	let root = match &order.what {
-		What::Change(_) => git::root(cwd)?.ok_or(
+		What::Change(_) | What::Exact(_) => git::root(cwd)?.ok_or(
 			"this is no git repository, so there is no change to review",
 		)?,
 		What::Code { target, .. } => target.root.clone(),
@@ -143,7 +155,7 @@ pub(crate) fn launch(
 	if order.is_by_session {
 		settings.allow(&chosen, &root, home)?;
 	}
-	if matches!(order.what, What::Change(_))
+	if !matches!(order.what, What::Code { .. })
 		&& chosen.checklist == Checklist::Plan
 	{
 		return Err("the checklist for plans is for a text as it stands, and \
@@ -154,7 +166,20 @@ pub(crate) fn launch(
 	// Before anything is made, since it may be refused.
 	let verifier = settings.verifier(order.verifier_model)?;
 	let is_off = order.is_by_session && settings.is_without_wovenspec();
+	let state = match &order.what {
+		What::Exact(wanted) => Some(State::find(&root, wanted, home, now)?),
+		_ => None,
+	};
+	// Its tools answer on the live files, whatever the reviewer reads.
+	let is_apart = state.as_ref().is_some_and(|state| !state.is_live);
+	let has_wovenspec = root.join("wovenspec.toml").is_file();
 	let variant = match order.variant {
+		Some(variant) if is_apart && variant == "wovenspec" => {
+			return Err("the wovenspec tools answer on the live files, which \
+			            are not in the state to be reviewed: give generic as \
+			            the variant"
+				.into());
+		}
 		Some(variant) if is_off && variant == "wovenspec" => {
 			return Err("the wovenspec review is switched off here, by \
 			            no_wovenspec in the settings: leave out variant"
@@ -162,7 +187,7 @@ pub(crate) fn launch(
 		}
 		Some(variant) => variant,
 		None if is_off => "generic".into(),
-		None if root.join("wovenspec.toml").is_file() => {
+		None if has_wovenspec && !is_apart => {
 			return Err("this project has a wovenspec.toml: give variant, \
 			            wovenspec if the wovenspec_* tools are connected in \
 			            this session, else generic"
@@ -180,7 +205,9 @@ pub(crate) fn launch(
 		described: order.described,
 	};
 	let ignored = config::ignored(&root, home)?;
-	let (mut told_of, names, parts, is_git, run) = match order.what {
+	// How to see what a copy no longer has, for whoever verifies.
+	let mut was = String::new();
+	let (mut told_of, names, parts, is_git, run, read) = match order.what {
 		What::Change(change) => {
 			let names =
 				dimensions(&settings, &chosen, false, &change.dimensions)?;
@@ -197,7 +224,53 @@ pub(crate) fn launch(
 				"stat": begun.stat,
 				"untracked": begun.untracked,
 			});
-			(told_of, names, Parts::new(), true, begun.run)
+			(told_of, names, Parts::new(), true, begun.run, root.clone())
+		}
+		What::Exact(wanted) => {
+			let names =
+				dimensions(&settings, &chosen, false, &wanted.dimensions)?;
+			let state = state.ok_or("there is no state to review")?;
+			let mut notes = state.notes()?;
+			if is_apart && has_wovenspec {
+				notes.push(
+					"The wovenspec review is left out: its tools answer on the \
+					 live files, which are not in that state."
+						.into(),
+				);
+			}
+			let (kind, base) = (state.kind, state.base.clone());
+			let tree = state.tree.clone();
+			let begun = start::on_exact(state, &wanted, &choices, home, now)?;
+			let Some(begun) = begun else {
+				return Ok(json!({
+					"run": null, "why": "there is nothing to review",
+					"notes": notes,
+				}));
+			};
+			if !begun.lacks.is_empty() {
+				notes.push(begun.lacks);
+			}
+			was = format!(
+				"The change as a patch is in {}/change.patch, and {} shows it. \
+				 What was there before is only in the repository: ask git for \
+				 it by the first of the two ids, and open no file there.",
+				told(&begun.run),
+				begun.diff_command
+			);
+			let told_of = json!({
+				"run": told(&begun.run),
+				"root": told(&root),
+				"kind": kind,
+				"base": base,
+				"tree": tree,
+				"copy": told(&begun.copy),
+				"diff_command": begun.diff_command,
+				"stat": begun.stat,
+				"notes": notes,
+				"access": ACCESS,
+			});
+			// The copy is no repository, and its paths are what is cited.
+			(told_of, names, Parts::new(), false, begun.run, begun.copy)
 		}
 		What::Code {
 			target,
@@ -219,7 +292,7 @@ pub(crate) fn launch(
 				"root": told(&root),
 				"is_git": target.is_git,
 			});
-			(told_of, names, parts, target.is_git, run)
+			(told_of, names, parts, target.is_git, run, root.clone())
 		}
 	};
 	if !order.is_deep {
@@ -250,8 +323,11 @@ pub(crate) fn launch(
 		args.insert(key.to_owned(), value);
 	};
 	add("runDir", told(&run).into());
-	add("repoRoot", told(&root).into());
+	add("repoRoot", told(&read).into());
 	add("isGit", is_git.into());
+	if !was.is_empty() {
+		add("change", was.into());
+	}
 	if parts.is_empty() {
 		add("brief", prompt(&run, &root, None, true).into());
 	} else {

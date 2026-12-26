@@ -270,6 +270,7 @@ pub(crate) mod made {
 			dimension_reviewers: Vec::new(),
 			marks_verified: false,
 			is_closed: false,
+			exact: None,
 		};
 		let check = Check {
 			name: "test gaps".to_owned(),

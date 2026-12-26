@@ -17,6 +17,8 @@ export const meta = {
 //                   place of `brief`: its brief is runDir/brief.md, and each
 //                   part's files are listed in runDir/parts/<part>.txt
 //   isGit           optional; false when repoRoot is not a git repository
+//   change          optional; for a copy of an exact state, how to see the
+//                   change and what was there before it
 //   dimensions      [{ name, focus }] one reviewer each, for every part
 //   reviewerModel   Agent model value for reviewers, and how hard they think
 //   reviewerEffort
@@ -36,7 +38,7 @@ for (const key of REQUIRED) {
     throw new Error(`adversarial-review-deep: missing arg ${key}`)
   }
 }
-const { runDir, repoRoot, brief, dimensions, reviewerModel, reviewerEffort, verifierModel, verifierEffort, verifierBatch, isGit = true } = args
+const { runDir, repoRoot, brief, dimensions, reviewerModel, reviewerEffort, verifierModel, verifierEffort, verifierBatch, isGit = true, change } = args
 
 const FINDING = {
   type: 'object',
@@ -144,6 +146,7 @@ function verifierPrompt(batch) {
     ...where,
     `reviewer's reasoning and must not trust it: read the cited code and its callers and`,
     `trace the failure scenario through it, or run it, before deciding.`,
+    ...(change === undefined ? [] : [`That code is a copy of the state that was reviewed. ${change}`]),
     ``,
     `For each finding, return refuted=true if the scenario does not follow from the code,`,
     `the code is documented as intentional, or you cannot reproduce or trace it. Default to`,

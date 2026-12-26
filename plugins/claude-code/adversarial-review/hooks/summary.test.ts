@@ -162,6 +162,14 @@ test('a run says what reviewed it and who asked', () => {
   expect(buildRun(RUN, '').reviewer).toBe('')
 })
 
+test('a worktree that moved on is told in the words of the run', () => {
+  const run = (exact: unknown) => JSON.stringify({ ...JSON.parse(DONE), exact })
+  expect(buildRun(run({ moved_on: 'The worktree has moved on since: a.' }), '').movedOn).toBe('The worktree has moved on since: a.')
+  expect(buildRun(run({ kind: 'staged' }), '').movedOn).toBe('')
+  expect(buildRun(run('x'), '').movedOn).toBe('')
+  expect(buildRun(DONE, '').movedOn).toBe('')
+})
+
 test('nothing is said of a conclusion for a run from before', () => {
   // It would read as if its reviewer had been asked and kept silent.
   expect(buildRun(DONE, '').conclusion).toBe('')

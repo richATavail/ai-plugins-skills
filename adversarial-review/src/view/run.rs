@@ -47,7 +47,7 @@ use super::{
 	tree,
 };
 use crate::{
-	editor,
+	editor, exact,
 	handoff::{self, Caller, Chat, Given, What},
 	runs::{self, FOLDER, Settling},
 };
@@ -328,6 +328,13 @@ impl Running {
 		is_new
 	}
 
+	/// The copy that was read for the review shown, if it was of one.
+	fn copy_shown(&self) -> Option<PathBuf> {
+		let review = self.state.review()?;
+		review.written.as_ref().ok()?.facts.exact.as_ref()?;
+		exact::copy_of(&review.folder, self.home.as_deref()?)
+	}
+
 	/// Sees to it that the code is that of the finding shown, as its file is
 	/// now. Returns whether it is another than before.
 	fn look_at_code(&mut self) -> bool {
@@ -339,11 +346,14 @@ impl Running {
 			return had_any;
 		};
 		let (file, line) = (&finding.file, finding.line);
-		let is_of = |code: &Rc<Code>| code.is_of(&self.root, file, line);
+		// The lines are those of the state that was reviewed, while it is here.
+		let copy = self.copy_shown();
+		let root = copy.as_ref().unwrap_or(&self.root);
+		let is_of = |code: &Rc<Code>| code.is_of(root, file, line);
 		if self.state.code.as_ref().is_some_and(is_of) {
 			return false;
 		}
-		let code = Code::read(&self.root, file, line);
+		let code = Code::read(root, file, line);
 		self.state.show_code(Some(Rc::new(code)));
 		true
 	}
@@ -657,6 +667,11 @@ impl Running {
 			why.push('.');
 			Done::No(why)
 		});
+		if let (Done::Yes(_), Act::Close(id) | Act::Delete(id), Some(home)) =
+			(&done, act, &self.home)
+		{
+			exact::let_go(&self.out.join(id), home);
+		}
 		self.look_at_reviews();
 		self.state.done(done);
 		self.leave_out(begun);

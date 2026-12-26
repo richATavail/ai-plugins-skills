@@ -654,6 +654,12 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 		all.add(muted(words));
 		all.gap();
 	}
+	let exact = facts.exact.as_ref();
+	let moved_on = exact.map_or("", |exact| &exact.moved_on);
+	if !moved_on.is_empty() {
+		all.add(lines_of(&plain_line(moved_on), Some(Tag::Error), room));
+		all.gap();
+	}
 	let concluded = conclusion_lines(written, room);
 	if !concluded.is_empty() {
 		all.add(concluded);
@@ -2055,7 +2061,7 @@ mod tests {
 		Terminal, backend::TestBackend, buffer::Buffer, style::Color,
 	};
 
-	use crate::run::{Conclusion, DimensionReviewer};
+	use crate::run::{Conclusion, DimensionReviewer, Exact};
 
 	use super::{
 		super::{
@@ -2413,6 +2419,29 @@ export async function charge(card: Card, order: Order) {
 			&shown(&state, 112, 44),
 			&["opus at high effort, started by a session"],
 		);
+	}
+
+	/// Whoever acts on the findings is to know that the code is another now.
+	#[test]
+	fn a_worktree_that_moved_on_is_told_before_the_conclusion() {
+		let mut state = state();
+		let words = "The worktree has moved on since: 1 file differs.";
+		let said = saying(review(OPEN, vec![]), "ready", &[]);
+		let review = with(said, |facts| {
+			facts.exact = Some(Exact {
+				kind: "staged".to_owned(),
+				commit: String::new(),
+				tree: "ab".to_owned(),
+				base: "cd".to_owned(),
+				paths: Vec::new(),
+				is_held: true,
+				moved_on: words.to_owned(),
+			});
+		});
+		state.take(vec![Rc::new(review)]);
+		let screen = shown(&state, 112, 44);
+		let at = |words: &str| screen.find(words).expect("it is shown");
+		assert!(at("The worktree has moved on") < at("Ready"), "{screen}");
 	}
 
 	/// It is said once the review is over, and nothing of it for a review from

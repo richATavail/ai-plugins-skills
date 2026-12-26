@@ -126,6 +126,19 @@ first round of user testing and the report changes that followed.
   given too. Both found the three planted faults. Not tried so: a profile, a goal, a `deep`
   review, and an agent of the session calling `review_start`.
 
+- **Exact states** (0.12.0): the program's tests cover each kind and its base, that index, files,
+  branches and worktrees stay as they were, each refusal, links, modes, a sparse checkout, a
+  shallow clone, settings of git that change how a patch looks, a stack of three patches, each way a
+  worktree moves on, and which copies are removed. `integration/` takes the staged work of another worktree
+  to its close. By hand, with Claude Code's own permissions: a folder outside of the project is
+  refused to an agent until it is allowed, `~` works in that setting, and under `.claude` writing is
+  refused even then.
+- **An exact state, live** on a Mac: this change reviewed itself, as `--staged`, started by a
+  person. An Opus reviewer at high read the copy alone, built and tested in it, and asked git in the
+  repository only by the two ids. It found ten defects, none of them high, which were then mended with a
+  test for each. Not tried so: a `deep` review, a start by a session, a patch, and
+  a worktree that moves on while the reviewer is at work.
+
 ## Found by your first real run
 
 - Agents launch in the background, so `SKILL.md` §6 no longer says to wait

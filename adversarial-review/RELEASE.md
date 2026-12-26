@@ -1,5 +1,12 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.12.0**
+
+- Review an exact state while work on it goes on: what is staged (`--staged`), a commit (`--commit`), a tree (`--tree`) or a patch (`--patch`), against `--base` or what is usual. The reviewer reads a copy, and your files, index and branches are left alone.
+- A Claude session can do the same for another worktree, and for each patch of a stack.
+- The report says if the worktree has moved on since, and in which files.
+- Allow the copies once: add `~/.cache/adversarial-review` to `permissions.additionalDirectories` in your `~/.claude/settings.json`. Otherwise Claude Code asks, or refuses, before the reviewer reads them.
+
 **New in 0.11.0**
 
 - A review asks for the reviewer's effort after its model, by Claude's own names from `low` to `max`, and the report says both. Until now a reviewer ran at whatever effort its chat did.

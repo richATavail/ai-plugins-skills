@@ -9,7 +9,7 @@ including code you wrote yourself, and it never fixes anything or commits.
 ## Use
 
 ```
-/adversarial-review [--branch [<base>] | --uncommitted | --path <path>... [--exclude <path>]...] [--goal "<what must be true>" | --goal-from <tracker id>] [--profile <name>] [--no-wovenspec] [deep]
+/adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [--goal "<what must be true>" | --goal-from <tracker id>] [--profile <name>] [--no-wovenspec] [deep]
 ```
 
 - **No arguments** asks a few questions: the scope (the whole branch against its
@@ -18,6 +18,8 @@ including code you wrote yourself, and it never fixes anything or commits.
 - **`--branch [<base>]`** reviews the whole branch against its base, or against
   the one you name, and **`--uncommitted`** only what is not committed. Neither
   asks for the scope.
+- **`--staged`**, **`--commit <commit>`**, **`--tree <tree>`** and **`--patch <file>`** review an
+  exact state from a copy, while work goes on. See [Reviewing an exact state](#reviewing-an-exact-state).
 - **`--path <path>`** reviews a file or folder as it stands, whether or not it
   changed. See [Reviewing existing code](#reviewing-existing-code).
 - **`--goal "<text>"`** makes it a goal-checked review: the reviewer tests the
@@ -62,6 +64,36 @@ state and goal) or run `/adversarial-review-resolve --list`. Findings are worked
 [`/adversarial-review-resolve`](../adversarial-review-resolve/README.md), and
 shown live by the plugin's pane, `/review-pane`, and in any terminal by
 `/review-terminal` (see the [plugin's README](../../README.md)).
+
+## Reviewing an exact state
+
+`--branch` and `--uncommitted` read the files as they lie there, so keep them as they are until the
+review is over. These read a copy, and you or an agent can go on working:
+
+| | Reviewed | Against, without `--base` |
+|---|---|---|
+| `--staged` | what is staged | `HEAD` |
+| `--commit <commit>` | that commit | its parent |
+| `--tree <tree>` | that tree of git's | `--base` is needed |
+| `--patch <file>` | the base with that patch applied | `HEAD` |
+
+- **Allow the copies once.** They are outside of the project, in `~/.cache/adversarial-review/`, and Claude
+  Code asks, or refuses, before an agent reads there. In your own `~/.claude/settings.json`:
+
+  ```json
+  {"permissions": {"additionalDirectories": ["~/.cache/adversarial-review"]}}
+  ```
+
+  Without it, a reviewer that is refused stops and says so; it does not read the live files instead.
+- **A copy has what git tracks**, so neither installed dependencies nor build output. The
+  reviewer may build in it. It is removed when you close the review.
+- **Your files, index, branches and hooks are left alone.**
+- At the end you are told if the worktree **has moved on** since, with the files that differ.
+  Committing what was staged does not count.
+- **For a stack of patches**, start a review for each: every start names the `tree` it reviews, which is
+  the `--base` of the next.
+- `--base` is taken as it stands. Only for a commit that does not descend from it, it is where the
+  two parted.
 
 ## Reviewing existing code
 

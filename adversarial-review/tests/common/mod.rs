@@ -122,3 +122,10 @@ pub fn job(
 	assert_eq!(why.trim_end().lines().count(), 1, "{why}");
 	Err(why.trim_end().to_owned())
 }
+
+/// A path with every link in it followed, as the program tells paths.
+pub fn real(path: &Path) -> PathBuf {
+	let real = path.canonicalize().expect("it is there");
+	let text = real.to_str().expect("a text");
+	text.strip_prefix(r"\\?\").unwrap_or(text).into()
+}

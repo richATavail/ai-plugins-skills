@@ -104,6 +104,13 @@ const tests = {
     for (const call of [...reviews, ...checks]) assert.ok(!/\bgit\b/.test(call.prompt), call.prompt)
     assert.ok(checks[0].prompt.includes('/r'))
   },
+  // A copy has only the later state, and what cannot be traced is refuted.
+  'a verifier is told how to see what a change took away': async () => {
+    const { checks } = await run({ ...CHANGE, isGit: false, change: 'SEE THE PATCH' })
+    assert.ok(checks.length > 0 && checks.every(c => c.prompt.includes('SEE THE PATCH')))
+    const plain = await run(CHANGE)
+    assert.ok(plain.checks.every(c => !c.prompt.includes('undefined') && !c.prompt.includes('is a copy')))
+  },
   // No dimensions would start no one and look like a clean review.
   'dimensions are required': async () => {
     await assert.rejects(run({ ...PATH, parts: ['P1'], dimensions: [] }), /no dimensions/)

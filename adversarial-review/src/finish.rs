@@ -9,7 +9,8 @@ use serde_json::Value;
 
 use crate::{
 	conclusion::Outcome,
-	json::line,
+	exact::MovedOn,
+	json::{Object, line},
 	note::mend,
 	path::told,
 	report::{order, page, rank},
@@ -35,6 +36,9 @@ pub struct Ended {
 	/// What they did not check; `None` for a run that failed, and for one from
 	/// before that was asked.
 	pub gaps: Option<Vec<Gap>>,
+	/// How the worktree differs by now from the exact state that was reviewed
+	/// in it; `None` where it does not, and for a run on anything else.
+	pub moved_on: Option<MovedOn>,
 }
 
 /// Ends a run. `failed` names the reviewers that did not finish, and
@@ -93,6 +97,7 @@ pub(crate) fn finish_held(
 		high: Vec::new(),
 		outcome: None,
 		gaps: None,
+		moved_on: None,
 	};
 	// Nobody writes to it any more, so what somebody was cut off writing would
 	// stand in the way of every decision. One that is not there is told below.
@@ -101,6 +106,7 @@ pub(crate) fn finish_held(
 		None
 	} else {
 		meta.insert("state".into(), "complete".into());
+		ended.moved_on = moved_on(run, &mut meta)?;
 		let read = Run::with(run, facts(&line(&meta))?)?;
 		let has_any = !read.findings.is_empty() || !read.checks.is_empty();
 		has_any.then_some(read)
@@ -140,6 +146,23 @@ pub(crate) fn finish_held(
 		.scope
 		.map(|scope| (scope.read_count(), scope.files.len()));
 	Ok(ended)
+}
+
+/// Compares the worktree with the exact state that a run reviewed, and writes
+/// into the run's facts how it differs.
+fn moved_on(run: &Path, meta: &mut Object) -> Result<Option<MovedOn>, String> {
+	let Some(exact) = facts(&line(meta))?.exact else {
+		return Ok(None);
+	};
+	// `.adversarial-review/<run>` lies at the root.
+	let root = run.ancestors().nth(2).unwrap_or(run);
+	let found = MovedOn::of(root, &exact);
+	if let (Some(found), Some(Value::Object(kept))) =
+		(&found, meta.get_mut("exact"))
+	{
+		kept.insert("moved_on".into(), found.words().into());
+	}
+	Ok(found)
 }
 
 /// A file's address for a browser.

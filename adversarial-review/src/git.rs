@@ -29,6 +29,24 @@ pub(crate) fn output_by_patterns(
 	printed(arguments, command.output())
 }
 
+/// What git prints when it is given this index in place of the folder's own. It
+/// must succeed.
+pub(crate) fn output_with_index(
+	folder: &Path,
+	index: &Path,
+	arguments: &[&str],
+) -> Result<Vec<u8>, String> {
+	let mut command = command(folder, arguments);
+	command.env("GIT_INDEX_FILE", index);
+	let what = arguments.iter().find(|word| !is_setting(word));
+	printed(what.map_or(&[], std::slice::from_ref), command.output())
+}
+
+/// Whether a word gives git a setting, and is not what it is to do.
+fn is_setting(word: &str) -> bool {
+	word == "-c" || word.contains('=')
+}
+
 /// The command that runs git in a folder.
 fn command(folder: &Path, arguments: &[&str]) -> Command {
 	let mut command = Command::new("git");
@@ -39,6 +57,9 @@ fn command(folder: &Path, arguments: &[&str]) -> Command {
 		// Its words are looked at, so they must be the ones known here.
 		.env("LC_ALL", "C")
 		.env("GIT_LITERAL_PATHSPECS", "1")
+		// Only to look is not to write: git would else bring the person's
+		// index up to date on the way.
+		.env("GIT_OPTIONAL_LOCKS", "0")
 		.stdin(Stdio::null());
 	command
 }
@@ -62,8 +83,10 @@ fn printed(
 	if ran.status.success() {
 		return Ok(ran.stdout);
 	}
+	// A refusal is told in one line.
 	let why = String::from_utf8_lossy(&ran.stderr);
-	Err(format!("git {what}: {}", why.trim()))
+	let why: Vec<&str> = why.trim().lines().map(str::trim).collect();
+	Err(format!("git {what}: {}", why.join("; ")))
 }
 
 /// The root of the repository a folder is in, as git writes it; `None` where

@@ -137,7 +137,7 @@ recorded.
 The program that comes with the plugin fills the placeholders above from the
 sections below, and carries a copy of this file (`adversarial-review/src/`). A
 review of a change uses the `Change:` ones and a review of existing code the
-`Path:` ones. A section's text starts after its `# ` heading line.
+`Path:` ones; a change between two exact states has an `Exact:` one of its own. A section's text starts after its `# ` heading line.
 
 # Goal: GOAL_SECTION
 
@@ -190,6 +190,41 @@ git status --short
 ```
 
 The diff is where you start, not where you stop. Read the surrounding
+code, the callers, the callees and the tests of everything the change
+touches. A defect that depends on how the rest of the program behaves is
+invisible from the diff alone, and those are the defects worth finding.
+
+# Exact: UNDER_REVIEW
+
+## The change
+
+{{SCOPE}}
+
+All files as they are with the change are in a copy made for this review:
+
+```
+{{ROOT}}
+```
+
+Read them there, by absolute path. If you may not read that folder, stop and say so
+in your reply; do not read the files anywhere else in its place. The repository at
+`{{REPOSITORY}}` goes on changing and may hold other work: do not open
+its files, and do not write to it. Ask git there only for what is named by an id, such
+as an older version of a file.
+
+The change itself is in `{{RUN_DIR}}/change.patch`, and git shows it with:
+
+```
+{{DIFF_COMMAND}}
+```
+
+The copy is no git repository. It lacks what git does not track, such as installed
+dependencies and build output, and the content of submodules. You may build and test
+in it, besides the run's folder named below: that leaves nothing in the repository. Do
+not change the files under review there. Give every `file` in a finding relative
+to the copy.
+
+The change is where you start, not where you stop. Read the surrounding
 code, the callers, the callees and the tests of everything the change
 touches. A defect that depends on how the rest of the program behaves is
 invisible from the diff alone, and those are the defects worth finding.

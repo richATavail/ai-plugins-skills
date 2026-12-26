@@ -124,6 +124,51 @@ impl Scope {
 	}
 }
 
+/// The exact state that a run reviewed, for one that was given one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exact {
+	/// `staged`, `commit`, `tree` or `patch`.
+	pub kind: String,
+	/// The commit; empty for what is none.
+	pub commit: String,
+	/// Its tree.
+	pub tree: String,
+	/// The commit or the tree it was compared with.
+	pub base: String,
+	/// The paths that counted, as git takes them.
+	pub paths: Vec<String>,
+	/// Whether the worktree's index held it at the start.
+	pub is_held: bool,
+	/// How the worktree differed at the end, in words; empty where it did not.
+	pub moved_on: String,
+}
+
+/// Reads an exact state from its entry in `run.json`.
+fn exact(raw: &Object) -> Result<Exact, String> {
+	let id = |key: &str, or: Option<&str>| {
+		let id = text(raw, key, or)?;
+		// It is given to git, which would take another word for an option.
+		if id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+			return Ok(id);
+		}
+		Err(format!("field '{key}' must be an id of git's"))
+	};
+	Ok(Exact {
+		kind: choice(
+			raw,
+			"kind",
+			&["staged", "commit", "tree", "patch"],
+			None,
+		)?,
+		commit: id("commit", Some(""))?,
+		tree: id("tree", None)?,
+		base: id("base", None)?,
+		paths: texts(raw, "paths")?,
+		is_held: raw.get("is_held") == Some(&true.into()),
+		moved_on: text(raw, "moved_on", Some(""))?,
+	})
+}
+
 /// The facts of a run, from `run.json`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Facts {
@@ -169,6 +214,8 @@ pub struct Facts {
 	pub marks_verified: bool,
 	/// Whether the run is closed: every finding was dealt with.
 	pub is_closed: bool,
+	/// The exact state that was reviewed; `None` for the live files.
+	pub exact: Option<Exact>,
 }
 
 impl Facts {
@@ -469,6 +516,11 @@ pub fn facts(given: &str) -> Result<Facts, String> {
 			.collect::<Result<_, _>>()?,
 		marks_verified: raw.get("marks_verified") == Some(&true.into()),
 		is_closed: raw.get("closed").is_some_and(Value::is_object),
+		exact: match raw.get("exact") {
+			None => None,
+			Some(Value::Object(raw)) => Some(exact(raw)?),
+			Some(_) => return Err("field 'exact' must be an object".into()),
+		},
 	})
 }
 
