@@ -17,7 +17,11 @@ Windows too; the others are not made for it, and Linux is untested by hand.**
 The review workflow is one plugin, `adversarial-review`: a pair of skills
 (`/adversarial-review` and `/adversarial-review-resolve`) and a terminal pane
 that shows a run's findings as they arrive (`/review-pane`). The same can be
-seen and settled in any terminal, beside any editor (`/review-terminal`). A skill is one
+seen and settled in any terminal, beside any editor (`/review-terminal`). Once you allow
+it, a Claude session that coordinates other work can start reviews too. A review can be
+followed by a second look at what changed since, or be done by two reviewers who don't know
+of each other, and each says what it cost.
+[Its README](plugins/claude-code/adversarial-review/README.md) tells how. A skill is one
 thing a host can load, and a plugin is the package that delivers it, so the
 skills ship inside the plugin with the pane that reads what they write.
 

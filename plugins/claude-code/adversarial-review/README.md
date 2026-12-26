@@ -21,6 +21,16 @@ tools to act on it:
   as one beside your editor. There you also decide on findings, and hand a new
   review to a Claude chat that is open.
 
+A review can also do more than read a change once:
+
+- [Let a Claude session start reviews](#let-a-session-start-reviews) by itself, once you
+  allow it, such as one that coordinates several agents.
+- [Take a second look](#take-a-second-look) at only what changed since a review.
+- [Have two reviewers](#two-reviewers-blind-to-each-other) look at the same, blind to each
+  other, and compare what they found.
+- [Let the reviewer run the program](#let-the-reviewer-run-the-program), and not only read it.
+- [See what reviews cost](#what-reviews-cost), beside what they found.
+
 The skills are also named with the plugin's prefix,
 `/adversarial-review:adversarial-review` and
 `/adversarial-review:adversarial-review-resolve`, which reach them if another
@@ -175,7 +185,7 @@ taken back, have both look at the same state:
 - **Both are asked the same,** by the first one's checklist and documents. Only the model and the effort are of the second's profile.
 - **You get two whole reviews and a comparison:** found by both, only by one, only by the other, with what became of each and
   what each review cost. It is in both reports and in the terminal view.
-- **Which findings are the same** says the session that read both. The program only points out those at about one place.
+- **The session that read both decides which findings are the same.** The program only points out those at about one place.
 - **Neither is told of the other.** Nothing can keep an agent from reading another folder, so the comparison says whether one
   came across the other's name.
 - Each review is settled by itself. It costs a second review, and works for an exact state, not with `deep`.
@@ -237,6 +247,9 @@ side, by model and by profile:
 
 - **Real** is a finding that was fixed or put off, **false** one that is invalid. An open one counts
   for neither, so record what became of them.
+- **"quick, asked as data"** under "By profile" is the second of [two reviewers](#two-reviewers-blind-to-each-other):
+  it had the model and effort of `quick`, but the checklist and documents of `data`, the first one's profile. It has
+  a row of its own, so that what those found is not put down to `quick`.
 - **It is a price by Anthropic's list**, not your bill: a subscription, a discount or fast mode is not known here.
 - **Only the reviewers are in it**, not the session that starts them and acts on what they found.
 - **What is missing is said.** Reviews from before 0.14.0 are "not recorded", and one whose chat was
