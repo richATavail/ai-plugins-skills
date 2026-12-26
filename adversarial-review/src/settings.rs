@@ -198,10 +198,11 @@ fn wrong(kind: Kind, value: &Value) -> Option<String> {
 			};
 			match kind {
 				Kind::Efforts => all.into_iter().find_map(no_effort),
-				Kind::Folders => all
-					.into_iter()
-					.find(|one| !is_whole(one))
-					.map(|one| format!("'{one}' must begin with / or ~/")),
+				Kind::Folders => {
+					all.into_iter().find(|one| !is_whole(one)).map(|one| {
+						format!("'{one}' must be a whole path or begin with ~/")
+					})
+				}
 				_ => None,
 			}
 		}
@@ -431,8 +432,8 @@ impl Settings {
 			for one in set {
 				if !is_whole(&one.project) {
 					return Err(format!(
-						"{name}: programs: the project '{}' must begin with / \
-						 or ~/",
+						"{name}: programs: the project '{}' must be a whole \
+						 path or begin with ~/",
 						one.project
 					));
 				}

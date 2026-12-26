@@ -237,7 +237,9 @@ fn a_person_s_settings_name_a_program() {
 	project
 		.ask_of("uncommitted", Value::Null)
 		.expect("it is not refused");
-	project.write(own, &settings("/some/other"));
+	// A whole path has a drive in it on Windows.
+	let other = project.held.path().join("other");
+	project.write(own, &settings(other.to_str().expect("a text")));
 	let (_, brief) = project.begin(Value::Null);
 	assert!(!brief.contains("Running the program"), "{brief}");
 	for wrong in [
@@ -251,6 +253,9 @@ fn a_person_s_settings_name_a_program() {
 			why.contains("adversarial-review.toml") && why.contains("programs");
 		assert!(is_told, "{why}");
 	}
+	project.write(own, &settings("rel/ative"));
+	let why = project.ask(Value::Null).expect_err("it is refused");
+	assert!(why.contains("a whole path or begin with ~/"), "{why}");
 }
 
 /// All folders of a repository are one project here, so a second program would

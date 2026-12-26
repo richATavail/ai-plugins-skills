@@ -283,6 +283,13 @@ brings a Claude Code of its own, two versions behind, so the plugin was off ther
 word in the chat. *For the others:* run the plugin's tests with older versions, name the
 oldest that passes, and see that it is not above the one Zed brings.
 
+### A path that begins with `/` is not a whole one
+
+`/some/folder` has no drive on Windows, so Rust's `Path::is_absolute` says no. `adversarial-review`
+(0.17.0) refused it rightly in its settings, but said that a path "must begin with /", which it did.
+*For the others:* say "a whole path", and have tests make one from a temporary folder rather than
+write it out. The cross-check from a Mac does not see this, since it runs nothing.
+
 ## Not possible
 
 - **A project on a shared folder** (`\\server\share`). Claude Code lets no plugin read
