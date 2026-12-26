@@ -463,7 +463,7 @@ it, and that is all that keeps it apart.
 
 `second`, with a profile, a model or an effort, has one start make two runs of the same exact state. Each has a folder, a
 copy, a report and a conclusion of its own, and `pair` in `run.json` with the other's name. The briefs are the same, by the first
-one's checklist and documents, and say nothing of it: of a profile the second takes the model and the effort alone. It is for the few changes that can lose data or cannot be taken back: it costs a second review.
+one's checklist and documents, and say nothing of it: of a profile the second takes the model and the effort alone. Where its own checklist or documents would have been others, `asked_as` in `run.json` names the first one's profile (empty for none), and the report, the pane and the table by profile say "quick, asked as data". It is for the few changes that can lose data or cannot be taken back: it costs a second review.
 
 - **One state:** both must be of one tree, else both are taken away and the start is refused. So it is for exact states
   only, and not for `deep`. The person's leave is asked for both before anything is made.
@@ -472,7 +472,8 @@ one's checklist and documents, and say nothing of it: of a profile the second ta
   says whether one came across the other, or that nobody looked. What an agent is asked after its review does not count. Watching each tool call was not chosen: the plugin
   answers for its own five tools and touches no other.
 - **`compare`** gives what both found, and in `maybe` those that stand within ten lines of each other. Which are one
-  defect says whoever read both, with `same`, which is kept in both runs; the program does not guess.
+  defect says whoever read both, with `same`, which is kept in both runs; the program does not guess. It gives `also_at` of each
+  finding, since one review may say there what the other has as a finding of its own.
 - The report and the terminal view show the comparison in either run, with what became of each finding and what each cost. Each run is
   settled by itself.
 

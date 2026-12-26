@@ -151,12 +151,11 @@ impl Sums {
 			};
 			sums.reviews += 1;
 			add(&mut sums.models, &facts.reviewed_with(), review);
-			let profile = if facts.profile.is_empty() {
-				"none"
-			} else {
-				&facts.profile
-			};
-			add(&mut sums.profiles, profile, review);
+			let mut profile = facts.profile_words();
+			if profile.is_empty() {
+				"none".clone_into(&mut profile);
+			}
+			add(&mut sums.profiles, &profile, review);
 		}
 		if sums.profiles.iter().all(|sum| sum.name == "none") {
 			sums.profiles.clear();
@@ -263,6 +262,20 @@ mod tests {
 			.map(|sum| (&*sum.name, sum.reviews))
 			.collect();
 		assert_eq!(profiles, [("none", 4), ("plan", 1)]);
+	}
+
+	/// What another profile's checklist found is not put down to its own.
+	#[test]
+	fn who_was_asked_as_another_stands_apart() {
+		let with = ("sonnet", "medium", "quick");
+		let own = done("20260101T000000Z-a", with, None, Vec::new());
+		let mut other = (*own).clone();
+		let written = other.written.as_mut().expect("it is read");
+		written.facts.asked_as = Some("data".into());
+		let sums = Sums::of(&[own, Rc::new(other)]);
+		let names: Vec<&str> =
+			sums.profiles.iter().map(|sum| &*sum.name).collect();
+		assert_eq!(names, ["quick", "quick, asked as data"]);
 	}
 
 	/// What is not over has no sum, and where nobody has a profile there is

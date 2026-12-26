@@ -310,6 +310,10 @@ pub(crate) fn launch(
 	let settings = Settings::read(&root, home)?;
 	let mut chosen = settings.choose(order.asked, order.is_by_session)?;
 	if let Some(first) = &order.like {
+		let own = (&chosen.checklist, &chosen.documents);
+		if own != (&first.checklist, &first.documents) {
+			chosen.asked_as = Some(first.profile.clone());
+		}
 		chosen.checklist = first.checklist.clone();
 		chosen.documents.clone_from(&first.documents);
 	}

@@ -1,7 +1,6 @@
 # Two reviewers, blind to each other, and their comparison
 
-Status: written and built in the night of 2026-12-26 on the person's word to work through steps 6 to 8 alone;
-waiting for their review. Last of eight steps (order: D-Q9YX).
+Status: built, and approved by the person for release, 2026-12-26 (D-Y0TK). Last of eight steps (order: D-Q9YX).
 
 ## Intent
 
@@ -35,7 +34,8 @@ everything, and right for the few changes that can lose data or fix a file forma
 - Only for an exact state, and not for `deep`. Both are checked against the person's leave before anything is made.
 - Both runs must be of one tree: if what is staged changes in between, both are taken away and the start is refused.
 - The answer is that of a start, with both agents in `agents`, both costs in `costs`, and the second run in `second`.
-- The checklist and the documents of both are the first one's, so that what differs is who reviewed.
+- The checklist and the documents of both are the first one's, so that what differs is who reviewed. Where the second's own would
+  have been others, `asked_as` says whose they were, so that nobody puts what they found down to its profile.
 - `run.json` of each has `pair` with the other's ID. The briefs say nothing of it.
 
 ## Afterwards
@@ -45,7 +45,8 @@ everything, and right for the few changes that can lose data or fix a file forma
   that name alone and not by the transcript's form. It would miss a reviewer that read the other's files
   without their folder ever being named, and what an agent is asked after its review does not count, so the words are "did not come across", and where it was not looked at that is said.
 - **`review_run` with `compare`** and one of the runs, once both are complete: gives the findings of both, and in `maybe`
-  the pairs that are in one file within ten lines of each other. With `same`, a list of pairs of IDs, it keeps which are the same
+  the pairs that are in one file within ten lines of each other. Each finding comes with its `also_at`: a real pair was counted as "only
+  by one" where the other had the same defect in such a line. With `same`, a list of pairs of IDs, it keeps which are the same
   defect; an empty list says that none is. A finding may be in several pairs, where one review says as two what is one in the other;
   that counts as one defect. Said again, it takes the earlier one's place.
 - The comparison is kept in both runs. The report and the terminal view's details show it for both: what was found by both, by only one, with severity

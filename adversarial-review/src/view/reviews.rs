@@ -290,6 +290,7 @@ pub(crate) mod made {
 			reviewer_model: "model".to_owned(),
 			reviewer_effort: String::new(),
 			profile: String::new(),
+			asked_as: None,
 			is_by_session: false,
 			goal_source: "argument".to_owned(),
 			goal: "An order is charged exactly once".to_owned(),

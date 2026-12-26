@@ -199,6 +199,9 @@ pub struct Facts {
 	pub reviewer_effort: String,
 	/// The profile it was done with; empty for none.
 	pub profile: String,
+	/// For the second of two reviews, the profile whose checklist and
+	/// documents it went by, empty for none; `None` where those were its own.
+	pub asked_as: Option<String>,
 	/// Whether a session started it by itself.
 	pub is_by_session: bool,
 	/// `none`, `argument` or `tracker`.
@@ -260,6 +263,24 @@ impl Facts {
 		} else {
 			QUIET
 		}
+	}
+
+	/// The profile in words: empty for none, and where it was asked by the
+	/// checklist and documents of another, such as `quick, asked as data`.
+	#[must_use]
+	pub fn profile_words(&self) -> String {
+		let or_none =
+			|name: &str| if name.is_empty() { "none" } else { name }.to_owned();
+		self.asked_as.as_deref().map_or_else(
+			|| self.profile.clone(),
+			|first| {
+				format!(
+					"{}, asked as {}",
+					or_none(&self.profile),
+					or_none(first)
+				)
+			},
+		)
 	}
 
 	/// What reviewed, such as `opus at high effort`.
@@ -550,6 +571,10 @@ pub fn facts(given: &str) -> Result<Facts, String> {
 		reviewer_model: text(raw, "reviewer_model", None)?,
 		reviewer_effort: text(raw, "reviewer_effort", Some(""))?,
 		profile: text(raw, "profile", Some(""))?,
+		asked_as: raw
+			.get("asked_as")
+			.and_then(Value::as_str)
+			.map(str::to_owned),
 		is_by_session: raw.get("started_by") == Some(&"session".into()),
 		goal_source: one_of("goal_source", &["none", "argument", "tracker"])?,
 		goal: text(raw, "goal", Some(""))?,

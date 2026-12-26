@@ -257,14 +257,16 @@ fn finding(one: &Finding) -> Value {
 	json!({
 		"id": one.id, "severity": one.severity, "status": one.status,
 		"file": one.file, "line": one.line, "summary": one.summary,
-		"failure_scenario": one.failure_scenario,
+		"failure_scenario": one.failure_scenario, "also_at": one.also_at,
 	})
 }
 
 /// What to do with a comparison that nobody made yet.
 const HOW: &str = "Say which findings are the same defect: read the summaries \
 	and scenarios of both, since a place alone does not show it (maybe has \
-	those that stand at one). Then call this again with same, a list of pairs \
+	those that stand at one). Read also_at too before you hold one to be found \
+	by only one: a review may say there, in a line of another finding, what \
+	the other has as a finding of its own, and that is a pair as well. Then call this again with same, a list of pairs \
 	of IDs, this run's first; an empty list where none is.";
 
 /// Makes the reports of both of a pair anew.

@@ -411,6 +411,7 @@ mod tests {
 	fn chosen(checklist: Checklist) -> Chosen {
 		Chosen {
 			profile: String::new(),
+			asked_as: None,
 			model: "opus".into(),
 			agent_model: "opus".into(),
 			key: "opus".into(),

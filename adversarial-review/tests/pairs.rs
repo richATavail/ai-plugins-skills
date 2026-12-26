@@ -5,8 +5,10 @@ mod common;
 use std::{
 	fs,
 	path::{Path, PathBuf},
+	time::{Duration, Instant},
 };
 
+use adversarial_review::{run::Run, runs};
 use common::git;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -120,7 +122,7 @@ impl Project {
 		let finding = json!({
 			"id": id, "severity": "high", "dimension": "d", "file": "a.py",
 			"line": line, "summary": what, "failure_scenario": "it fails",
-			"verdict": "confirmed",
+			"verdict": "confirmed", "also_at": [format!("b.py:{line} - too")],
 		});
 		self.note(run, "finding", finding).expect("it is noted");
 	}
@@ -283,15 +285,43 @@ fn both_have_the_first_one_s_checklist() {
 	                effort = \"medium\"\n\
 	                [checklists.db]\nmigrations = \"what is lost\"\n";
 	let project = Project::new(&format!("{LEAVE}{settings}"));
-	for (first, second) in [("data", "quick"), ("quick", "data")] {
-		let given = json!({"profile": first, "second": {"profile": second}});
+	project.write("p/why.md", "why\n");
+	let quick = json!({"profile": "quick"});
+	for (first, second, words) in [
+		(
+			json!({"profile": "data"}),
+			quick.clone(),
+			"quick, asked as data",
+		),
+		(json!({"profile": "data"}), other(), "none, asked as data"),
+		(
+			quick.clone(),
+			json!({"profile": "data"}),
+			"data, asked as quick",
+		),
+		(json!({}), json!({"profile": "data"}), "data, asked as none"),
+		// These two ask the same, so there is nothing to say.
+		(json!({}), quick, "quick"),
+	] {
+		let mut given = first.clone();
+		given["second"] = second;
 		let begun = project.ask(given).expect("it begins");
-		let brief = |of: &Value| {
-			let run = Path::new(of["run"].as_str().expect("there is one"));
-			text(run, "brief.md").contains("**migrations**")
+		let run = |of: &Value| {
+			PathBuf::from(of["run"].as_str().expect("there is one"))
 		};
-		let has = (brief(&begun), brief(&begun["second"]));
-		assert_eq!(has, (first == "data", first == "data"), "{first}");
+		let runs = [run(&begun), run(&begun["second"])];
+		for run in &runs {
+			let brief = text(run, "brief.md");
+			let is_data = first["profile"] == "data";
+			assert_eq!(brief.contains("**migrations**"), is_data, "{words}");
+			assert_eq!(brief.contains("why.md"), is_data, "{words}");
+			project.finish(run);
+		}
+		// Whose questions they were is said where they are not its own.
+		let page = text(&runs[1], "report.html");
+		let row = format!("<dt>Profile</dt><dd>{words}</dd>");
+		assert!(page.contains(&row), "{row}: {page}");
+		assert!(!text(&runs[0], "report.html").contains("asked as"));
 	}
 }
 
@@ -314,6 +344,10 @@ fn what_both_found_is_told_apart() {
 	assert_eq!(told["only_this"][0]["summary"], "it loses data");
 	assert_eq!(told["only_this"][0]["failure_scenario"], "it fails");
 	assert_eq!(told["only_other"][1]["summary"], "data goes missing");
+	// One review may say in a line of a finding what the other has as its own.
+	assert_eq!(told["only_other"][1]["also_at"], json!(["b.py:14 - too"]));
+	let how = told["how"].as_str().expect("a text");
+	assert!(how.contains("also_at"), "{how}");
 	for (same, words) in [
 		(json!([["F9", "F2"]]), "F9"),
 		(json!([["F1", "F9"]]), "F9"),
@@ -395,6 +429,64 @@ fn both_reports_are_right_when_both_are_settled_at_once() {
 			}
 		}
 	}
+}
+
+/// The other's report is made anew only while nobody else holds that run, or
+/// an older one could take the place of a newer.
+#[test]
+fn the_other_s_report_waits_for_who_holds_it() {
+	let project = Project::new(LEAVE);
+	let (one, two) = project.compared();
+	let held = fs::File::options()
+		.write(true)
+		.open(two.join("lock"))
+		.expect("it is there");
+	held.lock().expect("it can be held");
+	let set = json!({
+		"action": "set", "run": one, "findings": ["F1"],
+		"status": "deferred", "resolution": "x",
+	});
+	let words = "F1 (high, deferred)";
+	std::thread::scope(|both| {
+		let settled = both.spawn(|| project.tool("run", set));
+		// Its own comes first, and right after it the other's.
+		let start = Instant::now();
+		while !text(&one, "report.html").contains(words) {
+			assert!(start.elapsed() < Duration::from_secs(60), "it hangs");
+			std::thread::sleep(Duration::from_millis(5));
+		}
+		std::thread::sleep(Duration::from_millis(400));
+		assert!(!text(&two, "report.html").contains(words));
+		assert!(!settled.is_finished());
+		drop(held);
+		settled.join().expect("no panic").expect("it is recorded");
+	});
+	assert!(text(&two, "report.html").contains(words));
+}
+
+/// Whatever changes in one shows in the report of the other.
+#[test]
+fn the_other_s_report_keeps_up() {
+	let project = Project::new(LEAVE);
+	let (one, two) = project.compared();
+	let (_, findings) = Run::standing(&two).expect("it is read");
+	// As a person does it in the terminal view.
+	runs::settle_as_read(&two, &findings[0], "invalid", Some("no"))
+		.expect("it is recorded");
+	let page = text(&one, "report.html");
+	assert!(page.contains("F1 (high, invalid)"), "{page}");
+	// The last turn of an agent may end after the review.
+	let used = json!({
+		"run": two, "agent": "b", "role": "reviewer",
+		"model": "claude-opus-5-6", "input": 38, "cache_write": 207_051,
+		"cache_read": 2_465_439, "output": 30_883, "ms": 359_000,
+	});
+	let words = "sonnet at medium effort: $2.15 at list prices";
+	assert!(!page.contains(words), "{page}");
+	let home = project.held.path().join("home");
+	common::job(&home, ["plugin", "used"], &used).expect("it is kept");
+	let page = text(&one, "report.html");
+	assert!(page.contains(words), "{page}");
 }
 
 /// There is nothing to compare before both are over, or with only one.

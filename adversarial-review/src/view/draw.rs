@@ -2735,6 +2735,16 @@ export async function charge(card: Card, order: Order) {
 		] {
 			assert!(screen.contains(words), "{words}: {screen}");
 		}
+		// Until somebody compared them nobody knows that it is only there.
+		let mut early = (*state.reviews[0]).clone();
+		let written = early.written.as_mut().expect("it is read");
+		let pair = written.facts.pair.as_mut().expect("it is one of two");
+		pair.same = None;
+		state.reviews[0] = Rc::new(early);
+		state.regather();
+		let screen = shown(&state, 130, 44);
+		assert!(screen.contains("F1, there  it is slow"), "{screen}");
+		assert!(!screen.contains("only there"), "{screen}");
 	}
 
 	/// What an earlier review found stands before what this one did.

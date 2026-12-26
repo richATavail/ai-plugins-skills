@@ -112,7 +112,7 @@ fn facts(facts: &Facts, cost: Option<&Cost>) -> String {
 		("Reviewed state", &state),
 		("Program", &program),
 		("Reviewer model", &facts.reviewed_with()),
-		("Profile", &facts.profile),
+		("Profile", &facts.profile_words()),
 		(
 			"Started by",
 			if facts.is_by_session { "a session" } else { "" },

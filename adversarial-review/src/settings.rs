@@ -55,6 +55,9 @@ pub struct Asked<'a> {
 pub struct Chosen {
 	/// The profile; empty for none.
 	pub profile: String,
+	/// For the second of two reviews, the profile whose checklist and
+	/// documents it goes by, empty for none; `None` where those are its own.
+	pub asked_as: Option<String>,
 	/// The model by its name in the settings, and beside it the one it stands
 	/// for where that has another name, such as `quick (haiku)`.
 	pub model: String,
@@ -549,6 +552,7 @@ impl Settings {
 		let documents = documents.into_iter().flatten().filter_map(texts);
 		Ok(Chosen {
 			profile: profile.to_owned(),
+			asked_as: None,
 			model: named(model, agent_model),
 			key: model.to_owned(),
 			agent_model: agent_model.to_owned(),

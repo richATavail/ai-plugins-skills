@@ -4,14 +4,8 @@ adversarial-review has an independent agent review a change, or existing code, i
 
 - Two reviewers, blind to each other: `--second <profile>` has another model or effort review the same exact state. The comparison says what both found, what only one did, what became of each, and what each review cost.
 - It also says whether one reviewer came across the other's review.
-
-**New in 0.16.0**
-
 - A second look: `--since <run>` reviews what changed since an earlier review of an exact state. A fresh reviewer checks off what was found there, without being told what became of it.
 - A session may pass on the writer's own checks, once you allow it. The reviewer sees which commands were run and what failed, and never that one passed.
-
-**New in 0.15.0**
-
 - A reviewer of an exact state can run the program: `--build` names the command, or your settings do for a project. It is built in the reviewer's own copy, so it is of the state under review.
 - The brief tells it to read `--help` first, to keep every trial in the review's folder, and what a debug build does not show.
 - What reviewers leave of their trials is counted, and shown in the report and the terminal view.

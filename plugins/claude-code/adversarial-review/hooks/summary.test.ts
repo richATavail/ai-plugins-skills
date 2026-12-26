@@ -157,6 +157,10 @@ test('a run says what reviewed it and who asked', () => {
   const of = (more: object) => buildRun(JSON.stringify({ run_id: 'r1', state: 'complete', reviewer_model: 'opus', ...more }), '').reviewer
   expect(of({ reviewer_effort: 'max', started_by: 'person' })).toBe('opus at max effort')
   expect(of({ reviewer_effort: 'high', profile: 'plan', started_by: 'session' })).toBe('opus at high effort · plan · started by a session')
+  // The second of two is asked what the first is, by whatever profile.
+  expect(of({ profile: 'quick', asked_as: 'data' })).toBe('opus · quick, asked as data')
+  expect(of({ asked_as: 'data' })).toBe('opus · none, asked as data')
+  expect(of({ profile: 'data', asked_as: '' })).toBe('opus · data, asked as none')
   // One from before an effort was chosen.
   expect(of({})).toBe('opus')
   expect(buildRun(RUN, '').reviewer).toBe('')

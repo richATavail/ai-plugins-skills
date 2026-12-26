@@ -1,7 +1,6 @@
 # A second look, and the writer's own checks
 
-Status: written and built in the night of 2026-12-26 on the person's word to work through steps 6 to 8 alone;
-waiting for their review. Seventh of eight steps (order: D-Q9YX; the writer's checks: D-Z2CB).
+Status: built, and approved by the person for release, 2026-12-26 (D-Y0TK). Seventh of eight steps (order: D-Q9YX; the writer's checks: D-Z2CB).
 
 ## Intent
 
@@ -65,4 +64,4 @@ new review. And once a check of the writer's failed that both reviewers could no
   output is cut at its start, and says so.
 - Briefs and runs without either are the same as before.
 
-Version 0.16.0.
+Released in 0.17.0, with the steps after it.

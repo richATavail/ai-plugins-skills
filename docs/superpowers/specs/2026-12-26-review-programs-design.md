@@ -1,7 +1,6 @@
 # A program the reviewer can run
 
-Status: written and built in the night of 2026-12-26 on the person's word to work through steps 6 to 8 alone;
-waiting for their review. Sixth of eight steps (order: D-Q9YX).
+Status: built, and approved by the person for release, 2026-12-26 (D-Y0TK). Sixth of eight steps (order: D-Q9YX).
 
 ## Intent
 
@@ -96,7 +95,7 @@ A section of the brief, only where there is a program:
 - A brief without a program is the same to the byte as before.
 - What is left is counted, without the run's own files and without following links; a replaced program is told.
 
-Version 0.15.0.
+Released in 0.17.0, with the steps after it.
 
 ## Calls made while writing this
 

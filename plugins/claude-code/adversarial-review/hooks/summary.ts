@@ -140,7 +140,7 @@ function reviewerOf(meta: Record<string, unknown>): string {
   const effort = str(meta.reviewer_effort)
   return [
     `${str(meta.reviewer_model)}${effort === '' ? '' : ` at ${effort} effort`}`,
-    str(meta.profile),
+    typeof meta.asked_as === 'string' ? `${str(meta.profile) || 'none'}, asked as ${meta.asked_as || 'none'}` : str(meta.profile),
     meta.started_by === 'session' ? 'started by a session' : '',
   ]
     .filter(text => text !== '')

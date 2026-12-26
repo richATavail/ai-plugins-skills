@@ -165,19 +165,22 @@ first round of user testing and the report changes that followed.
   two reviewers and three verifiers likewise: each of the five was noted as it began and as it ended, with the
   tokens of its transcript. Not tried with real agents: a helper, and a turn that is cut off.
 
-- **A program to run** (0.15.0): the program's tests hold what the brief says for each kind, every refusal, the person's
+- **A program to run** (0.17.0): the program's tests hold what the brief says for each kind, every refusal, the person's
   settings and a project's, a program that is replaced, and the count of what is left. A real reviewer (Sonnet at
   medium) built a small program, read its `--help`, and tried it in seven folders, each with a home of its own; it found
   both planted defects, and wrote nothing elsewhere.
 
-- **A second look, and the writer's checks** (0.16.0): the program's tests hold what the brief has and what it must not
-  have, every refusal, that the last word on a finding counts, and that a missing one is told.
+- **A second look, and the writer's checks** (0.17.0): the program's tests hold what the brief has and what it must not
+  have, every refusal, that the last word on a finding counts, and that a missing one is told. A real reviewer (Opus at high) took a
+  second look at the mends of the two reviewers' own review: it answered for all six earlier findings, tried four of them with the mend taken
+  out, and found two new small ones. Not tried with a real session: the writer's checks.
 
 - **Two reviewers** (0.17.0): the program's tests hold that the briefs are the same and name nobody, each refusal with nothing left
   behind, the comparison from both sides, and whether one saw the other. The plugin's hold whose transcript is looked at. Two real reviewers (Sonnet at high and
   at medium) found the same planted defect in a small program, one as one finding and the other as two; neither came
-  across the other by its transcript, which was handed to the program by hand. Not tried: that Claude Code hands it over
-  by itself, and a real second look.
+  across the other by its transcript, which was handed to the program by hand. A second real pair was compared by the session itself, and Claude Code
+  handed over both transcripts. It counted one defect as found by one alone that the other had in `also_at`, which the comparison
+  gives since. Not tried with real agents: `--patch`.
 
 ## Found by your first real run
 

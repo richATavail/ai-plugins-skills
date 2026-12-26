@@ -266,7 +266,8 @@ verdict was applied to, those of a failed reviewer among them.
 For two reviews, do 1 to 3 for each run, once both reviewers are done, and then `review_run` with
 `{"action": "compare", "run": "<run>"}`. It gives what each found. Read both, say which findings are the same defect, and
 send that as `same`: `{"action": "compare", "run": "<run>", "same": [["F1", "F3"]]}`, the first run's ID first, `[]` where none
-is. A place alone does not show it. Then tell the user its `words`, each finding in `both`, `only_this` and `only_other` by its
+is. A place alone does not show it. Before you say that only one found something, read `also_at` of the other's findings: what is
+said there is a pair too, and one finding may be in several. Then tell the user its `words`, each finding in `both`, `only_this` and `only_other` by its
 summary, `seen`, and what each cost. The hand-off of 4 goes with each run: a defect that both found is recorded in both.
 
 Do not fix anything, and do not commit. The findings are the user's to

@@ -738,6 +738,9 @@ fn facts_with(
 	if !choices.chosen.profile.is_empty() {
 		add("profile", &choices.chosen.profile);
 	}
+	if let Some(first) = &choices.chosen.asked_as {
+		add("asked_as", first);
+	}
 	let by = if choices.is_by_session {
 		"session"
 	} else {
