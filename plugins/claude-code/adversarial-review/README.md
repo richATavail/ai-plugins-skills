@@ -231,7 +231,8 @@ kind = "release"                 # or "debug", whose times say nothing
   there is. Deleting the review deletes them.
 - **Only your own settings name commands,** never a project's, which may come with a clone.
 - All folders and worktrees of a repository are one project here: of two entries for it the first counts, and you are told.
-- What is built lies in the copy until the review is closed, which may be a lot for a large project.
+- What is built goes when the review ends: all that git ignores in the copy is removed then. See
+  [what a review holds on disk](#what-a-review-holds-on-disk).
 
 ## What reviews cost
 
@@ -570,6 +571,21 @@ What is yours and not a project's is in `~/.claude/adversarial-review/`: `bin/`,
 program that `/review-terminal` put there; `view.toml`, how the terminal view looks; and
 `handoff/`, files that last seconds while a review is handed to a chat. Your defaults for
 reviews are in `~/.claude/adversarial-review.toml` ([Configure](#configure)).
+
+### What a review holds on disk
+
+The copy that the reviewer of an exact state reads stays until its review is closed, since the code beside the
+findings is shown from it. So that this does not fill your disk:
+
+- **When a review ends, what git ignores in its copy is removed**: build output, mostly. What git tracks stays, and
+  so does any other file that the reviewer wrote there. Your own folders are not touched, nor are the
+  reviewer's trials in the review's folder.
+- **The end says how much is held**, in the review's folder and in the copy, and what was removed. The report and the
+  terminal view show it as well. A session that lists the reviews learns what each holds now.
+- **What was missed goes at the next review of an exact state**, as after a review that you ended yourself, or
+  one from before 0.18.0. A review that is still running keeps all of it, but
+  one that you ended yourself counts as over, even if its reviewer is still at work.
+- **Closing a review** removes its copy whole.
 
 ## Files
 

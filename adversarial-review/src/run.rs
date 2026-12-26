@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use crate::{
 	cost::{self, Cost},
+	disk::Holds,
 	json::{self, Flaw, Object},
 	left::Left,
 	pair::{self, Other, Pair},
@@ -242,6 +243,9 @@ pub struct Facts {
 	pub program: Option<Program>,
 	/// What the reviewers left in the folder, as counted at the end.
 	pub left: Option<Left>,
+	/// What it held on disk when it ended; `None` for one from before that
+	/// was looked at.
+	pub holds: Option<Holds>,
 	/// How many reviewers it was started with.
 	pub agents: usize,
 }
@@ -610,6 +614,11 @@ pub fn facts(given: &str) -> Result<Facts, String> {
 			.and_then(Value::as_object)
 			.map(Left::read)
 			.transpose()?,
+		holds: raw
+			.get("holds")
+			.and_then(Value::as_object)
+			// It is only told, and no review is to be lost over it.
+			.and_then(|raw| Holds::read(raw).ok()),
 		agents: raw
 			.get("agents")
 			.and_then(Value::as_u64)

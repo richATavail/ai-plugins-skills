@@ -10,19 +10,24 @@
 //! run's files may come from anybody, and only what has a mark is removed.
 
 use std::{
-	collections::BTreeMap,
+	collections::{BTreeMap, HashSet},
 	fs, io,
-	path::{Path, PathBuf},
+	path::{Component, Path, PathBuf},
+	process,
+	sync::atomic::{AtomicU64, Ordering},
 	time::{Duration, SystemTime},
 };
 
 use serde_json::Value;
 
 use crate::{
+	disk::{Removed, Sum, sum_of},
 	git,
 	json::{self, Object},
 	path::{real, shown, text, told},
-	run::Exact,
+	place::reviewed,
+	run::{Exact, facts},
+	runs::hold_if_free,
 	time::compact,
 };
 
@@ -199,6 +204,170 @@ pub fn let_go(run: &Path, home: &Path) {
 	}
 }
 
+/// Whether a path in a copy can be reached without following a link, which
+/// could lead to what is the person's.
+fn is_in(copy: &Path, path: &Path) -> bool {
+	let is_plain = |part: Component<'_>| matches!(part, Component::Normal(_));
+	let is_folder = |above: &Path| {
+		fs::symlink_metadata(copy.join(above)).is_ok_and(|it| it.is_dir())
+	};
+	path.components().next().is_some()
+		&& path.components().all(is_plain)
+		&& path.ancestors().skip(1).all(is_folder)
+}
+
+/// Removes from a run's copy what git ignores there: build output, which
+/// nobody reads once the review is over. What git tracks stays, and so does all
+/// else that a reviewer wrote. `None` where there is no copy.
+pub(crate) fn clear(
+	run: &Path,
+	home: &Path,
+	root: &Path,
+	tree: &str,
+) -> Option<Removed> {
+	let copy = copy_of(run, home)?;
+	let mut removed = Removed::default();
+	let paths = match ignored_in(&copy, root, tree) {
+		Ok(paths) => paths,
+		Err(why) => {
+			removed.trouble = why;
+			return Some(removed);
+		}
+	};
+	let mut failed = Vec::new();
+	for path in paths.iter().filter(|path| is_in(&copy, path)) {
+		let whole = copy.join(path);
+		let sum = sum_of(&whole);
+		// A folder's name ends with a slash, by which a link would be followed.
+		let whole: PathBuf = whole.components().collect();
+		let is_folder =
+			fs::symlink_metadata(&whole).is_ok_and(|it| it.is_dir());
+		let gone = if is_folder {
+			fs::remove_dir_all(&whole)
+		} else {
+			fs::remove_file(&whole)
+		};
+		let name = shown(&path.to_string_lossy());
+		if let Err(error) = gone
+			&& error.kind() != io::ErrorKind::NotFound
+		{
+			failed.push(format!("{name}: {error}"));
+			// Much of a folder may be gone before one file in it refuses.
+			let rest = sum_of(&whole);
+			if rest.files < sum.files {
+				let files = sum.files - rest.files;
+				let bytes = sum.bytes.saturating_sub(rest.bytes);
+				removed.add(name, Sum { files, bytes });
+			}
+			continue;
+		}
+		removed.add(name, sum);
+	}
+	if let Some(first) = failed.first() {
+		removed.trouble.clone_from(first);
+		if failed.len() > 1 {
+			let more = format!(", and {} more", failed.len() - 1);
+			removed.trouble.push_str(&more);
+		}
+	}
+	Some(removed)
+}
+
+/// How often this program asked what is ignored, for a name that nobody else
+/// has.
+static ASKED: AtomicU64 = AtomicU64::new(0);
+
+/// What git ignores in a copy of a tree, from its top. A whole folder is one
+/// entry, unless something in it is tracked.
+fn ignored_in(
+	copy: &Path,
+	root: &Path,
+	tree: &str,
+) -> Result<Vec<PathBuf>, String> {
+	let beside = copy.parent().ok_or("the copy lies nowhere")?;
+	let kept = line(root, &["rev-parse", "--absolute-git-dir"])?;
+	let hooks = format!("core.hooksPath={}", told(&beside.join("none")));
+	let (kept, files) = (
+		format!("--git-dir={kept}"),
+		format!("--work-tree={}", told(copy)),
+	);
+	// Of its own for each time: without an index git takes nothing for tracked,
+	// and says so without an error, so nobody else may remove this one.
+	let number = ASKED.fetch_add(1, Ordering::Relaxed);
+	let index = beside.join(format!("{INDEX}-{}-{number}.tmp", process::id()));
+	let asked = |form: &str, what: &[&str]| {
+		let mut all = vec![
+			"-c",
+			&*hooks,
+			// Else a program of the person's settings would watch the copy.
+			"-c",
+			"core.fsmonitor=false",
+			"-c",
+			"core.longpaths=true",
+			"-c",
+			form,
+			&kept,
+			&files,
+		];
+		all.extend(what);
+		git::output_with_index(copy, &index, &all)
+	};
+	let listed = |form: &str| {
+		let listed = asked(
+			form,
+			&[
+				"ls-files",
+				"--others",
+				"--ignored",
+				"--exclude-standard",
+				"--directory",
+				"-z",
+			],
+		)?;
+		let names = listed.split(|&byte| byte == 0);
+		let names = names.filter(|name| !name.is_empty());
+		Ok::<_, String>(names.map(git::path_of).collect::<Vec<_>>())
+	};
+	// A Mac's disk may spell a name otherwise than it is tracked, and a disk
+	// that minds no letter case may have two tracked folders as one. Git then
+	// takes a tracked file for another, unless it is set for that disk. Only
+	// what is ignored whichever way it is set counts.
+	let as_written = "core.precomposeunicode=false";
+	let mut others = vec!["core.ignorecase=true"];
+	if cfg!(target_os = "macos") {
+		others.push("core.precomposeunicode=true");
+	}
+	let found = asked(as_written, &["read-tree", tree]).and_then(|_| {
+		let mut found = listed(as_written)?;
+		for form in others {
+			let also: HashSet<PathBuf> = listed(form)?.into_iter().collect();
+			found.retain(|path| also.contains(path));
+		}
+		Ok(found)
+	});
+	let _ = fs::remove_file(index);
+	found
+}
+
+/// Clears the copy of a run that is over, where its end did not. The run is
+/// held meanwhile, and one that somebody else holds is left for another time:
+/// a start is not to wait for the reviews of every project.
+fn clear_later(run: &Path, home: &Path) {
+	let Some(_held) = hold_if_free(run) else {
+		return;
+	};
+	let Ok(text) = fs::read_to_string(run.join("run.json")) else {
+		return;
+	};
+	let Ok(facts) = facts(&text) else { return };
+	if facts.state == "running" {
+		return;
+	}
+	if let Some(exact) = &facts.exact {
+		clear(run, home, &reviewed(run, &facts).root, &exact.tree);
+	}
+}
+
 /// Whether the run of a copy will not need it again.
 fn is_over(run: &Path) -> bool {
 	let Ok(text) = fs::read_to_string(run.join("run.json")) else {
@@ -208,7 +377,8 @@ fn is_over(run: &Path) -> bool {
 	json::object(&text).is_ok_and(|meta| meta.contains_key("closed"))
 }
 
-/// Removes the copies that nobody needs any more.
+/// Removes the copies that nobody needs any more, and build output from those
+/// that somebody still may read.
 fn sweep(home: &Path, now: SystemTime) {
 	for (folder, run) in marked(home) {
 		let is_stale = || {
@@ -224,6 +394,8 @@ fn sweep(home: &Path, now: SystemTime) {
 		};
 		if is_done {
 			let _ = fs::remove_dir_all(folder);
+		} else if !run.is_empty() {
+			clear_later(Path::new(&run), home);
 		}
 	}
 }
@@ -745,5 +917,27 @@ impl MovedOn {
 			"in_change": self.in_change,
 			"files": files,
 		})
+	}
+}
+
+// Only Unix lets anybody make a link, and so there alone is there a test.
+#[cfg(all(test, unix))]
+mod tests {
+	use super::*;
+
+	/// Git names nothing beyond a link, but a program that a reviewer left at
+	/// work may put one there after git was asked.
+	#[test]
+	fn nothing_beyond_a_link_is_in_the_copy() {
+		let held = tempfile::tempdir().expect("a folder can be made");
+		let (copy, mine) = (held.path().join("copy"), held.path().join("mine"));
+		fs::create_dir_all(copy.join("out/deep")).expect("made");
+		fs::create_dir_all(mine.join("deep")).expect("made");
+		std::os::unix::fs::symlink(&mine, copy.join("led")).expect("linked");
+		let is_in = |path: &str| is_in(&copy, Path::new(path));
+		assert!(is_in("out/deep/") && is_in("out") && is_in("led"));
+		for path in ["led/deep/", "led/deep/x", "../mine", "", "/", "none/x"] {
+			assert!(!is_in(path), "{path}");
+		}
 	}
 }

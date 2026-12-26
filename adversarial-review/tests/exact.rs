@@ -5,7 +5,7 @@ mod common;
 
 use std::{
 	fs,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	time::{Duration, SystemTime},
 };
 
@@ -887,4 +887,332 @@ fn a_deep_review_reads_the_copy() {
 	let change = begun.0["workflow"]["change"].as_str().expect("a text");
 	assert!(change.contains("change.patch"), "{change}");
 	assert!(change.contains(begun.0["diff_command"].as_str().expect("text")));
+}
+
+/// Writes what a build and a reviewer leave in a copy: output that git
+/// ignores, 3000 bytes of it, and a test of the reviewer's own.
+fn build(copy: &Path) {
+	fs::create_dir_all(copy.join("out/deep")).expect("made");
+	fs::write(copy.join("out/deep/x"), [0; 2000]).expect("written");
+	fs::write(copy.join("out/y"), [0; 1000]).expect("written");
+	fs::write(copy.join("own_test.py"), "1").expect("written");
+}
+
+/// A project whose git ignores `out`, but for one file that it tracks there.
+fn building() -> Project {
+	let project = Project::new();
+	project.write("a project/.gitignore", "out/\n*.log\n");
+	project.write("a project/out/kept", "1");
+	git(&project.root(), &["add", "-f", "out/kept", ".gitignore"]);
+	project
+}
+
+/// Build output is most of what a copy holds, and nobody reads it afterward.
+#[test]
+fn a_finish_removes_what_was_built() {
+	let project = building();
+	let begun = project.begin(json!({"scope": "staged"}));
+	let (run, copy) = (begun.run(), begun.copy());
+	build(&copy);
+	fs::write(run.join("trial.log"), [0; 500]).expect("written");
+	let before = project.untouched();
+	let ended = project.finish(&begun);
+
+	assert!(!copy.join("out/deep").exists() && !copy.join("out/y").exists());
+	for name in ["out/kept", "own_test.py", "src/a.py", ".gitignore"] {
+		assert!(copy.join(name).is_file(), "{name}");
+	}
+	assert!(run.join("trial.log").is_file(), "trials stay");
+	assert_eq!(project.untouched(), before);
+
+	let holds = &ended["holds"];
+	let removed = &holds["removed"];
+	assert_eq!(removed["names"], json!(["out/deep/", "out/y"]));
+	assert_eq!(removed["bytes"], 3000);
+	let words = holds["words"].as_str().expect("words");
+	assert!(words.contains("3.0 KB that git ignores"), "{words}");
+	assert!(words.contains("(out/deep/, out/y)"), "{words}");
+	assert!(holds["copy"]["files"].as_u64() >= Some(6), "{holds}");
+	assert!(holds["run"]["bytes"].as_u64() >= Some(500), "{holds}");
+	let page = begun.kept("report.html");
+	assert!(page.contains("that git ignores"), "{page}");
+}
+
+/// What a session is told of all its runs is what they hold by then.
+#[test]
+fn a_list_says_what_each_run_holds() {
+	let project = building();
+	let begun = project.begin(json!({"scope": "staged"}));
+	project.finish(&begun);
+	fs::write(begun.run().join("later"), vec![0; 3_000_000]).expect("written");
+	let listed = project.tool("run", json!({"action": "list"}));
+	let listed = listed.expect("it is listed");
+	let holds = &listed["runs"][0]["holds"];
+	assert!(holds["run"]["bytes"].as_u64() >= Some(3_000_000), "{holds}");
+	assert!(holds["copy"]["files"].as_u64() >= Some(5), "{holds}");
+	assert!(listed["holds"].as_str() == Some("3.0 MB"), "{listed}");
+	let find = json!({"action": "find", "run": begun.0["run"]});
+	let found = project.tool("run", find).expect("it is found");
+	assert_eq!(found["holds"]["run"], holds["run"]);
+
+	let run = &begun.0["run"];
+	let close = json!({"action": "close", "run": run, "by": "agent"});
+	project.tool("run", close).expect("it closes");
+	let listed = project.tool("run", json!({"action": "list"}));
+	let holds = listed.expect("it is listed")["runs"][0]["holds"].clone();
+	assert_eq!(holds["copy"], Value::Null);
+}
+
+/// A review that failed has a copy too, and its output is of no more use.
+#[test]
+fn a_failed_review_keeps_no_output() {
+	let project = building();
+	let begun = project.begin(json!({"scope": "staged"}));
+	build(&begun.copy());
+	let run = &begun.0["run"];
+	let wrong = json!({"action": "finish", "run": run, "failed": ["P9"]});
+	project
+		.tool("run", wrong)
+		.expect_err("there is no such reviewer");
+	assert!(begun.copy().join("out/y").exists(), "it was refused");
+	let failed = json!({"action": "finish", "run": run, "is_failed": true});
+	let ended = project.tool("run", failed).expect("it ends");
+	assert_eq!(ended["state"], "failed");
+	assert_eq!(ended["holds"]["removed"]["bytes"], 3000);
+	assert!(!begun.copy().join("out/y").exists());
+	assert!(begun.kept("run.json").contains("\"removed\""));
+}
+
+/// What git cannot say anything about is left as it is, which is told.
+#[test]
+fn without_the_tree_nothing_is_removed() {
+	let project = building();
+	let begun = project.begin(json!({"scope": "staged"}));
+	build(&begun.copy());
+	let path = begun.run().join("run.json");
+	let mut facts: Value =
+		serde_json::from_str(&begun.kept("run.json")).expect("JSON");
+	facts["exact"]["tree"] = json!("0123456789012345678901234567890123456789");
+	facts["exact"]["is_held"] = json!(false);
+	fs::write(&path, facts.to_string()).expect("it is written");
+	let ended = project.finish(&begun);
+	assert!(begun.copy().join("out/y").exists());
+	assert_eq!(ended["state"], "complete");
+	let words = ended["holds"]["words"].as_str().expect("words");
+	assert!(words.contains("nothing was removed"), "{words}");
+}
+
+/// What a finish of an older version, or a person's, left goes later, but
+/// never under a reviewer that is at work.
+#[test]
+fn the_next_start_removes_what_was_missed() {
+	let project = building();
+	let staged = json!({"scope": "staged"});
+	let over = project.begin(staged.clone());
+	project.finish(&over);
+	let running = project.begin(staged.clone());
+	build(&over.copy());
+	build(&running.copy());
+	project.begin(staged);
+	assert!(!over.copy().join("out/y").exists());
+	assert!(over.copy().join("own_test.py").exists());
+	assert!(running.copy().join("out/y").exists());
+}
+
+/// A link that lies in a copy may lead to what is the person's.
+#[cfg(unix)]
+#[test]
+fn a_link_in_a_copy_is_not_followed() {
+	let project = building();
+	project.write("mine/out/deep/x", "keep");
+	project.write("mine/y.log", "keep");
+	let begun = project.begin(json!({"scope": "staged"}));
+	let mine = project.held.path().join("mine");
+	let link = std::os::unix::fs::symlink::<PathBuf, PathBuf>;
+	link(mine.clone(), begun.copy().join("led.log")).expect("linked");
+	link(mine.clone(), begun.copy().join("led")).expect("linked");
+	fs::remove_dir_all(begun.copy().join("src")).expect("removed");
+	link(mine.clone(), begun.copy().join("src")).expect("linked");
+	project.finish(&begun);
+	assert!(!begun.copy().join("led.log").is_symlink());
+	assert!(mine.join("out/deep/x").is_file() && mine.join("y.log").is_file());
+}
+
+/// Settings of the person's that make git faster would leave a program at work
+/// on the copy, and a hook would act on an index that is not theirs.
+#[cfg(unix)]
+#[test]
+fn removing_runs_nothing_of_the_person_s() {
+	use std::os::unix::fs::PermissionsExt;
+	let project = building();
+	let begun = project.begin(json!({"scope": "staged"}));
+	build(&begun.copy());
+	let ran = project.held.path().join("ran");
+	let hook = format!("#!/bin/sh\npwd >> '{}'\n", ran.display());
+	project.write("hook", &hook);
+	let hook = project.held.path().join("hook");
+	let all = fs::Permissions::from_mode(0o755);
+	fs::set_permissions(&hook, all).expect("it may run");
+	let hooks = project.root().join(".git/hooks");
+	fs::create_dir_all(&hooks).expect("made");
+	fs::copy(&hook, hooks.join("post-index-change")).expect("copied");
+	let hook = hook.to_str().expect("a text");
+	git(&project.root(), &["config", "core.fsmonitor", hook]);
+	let _ = fs::remove_file(&ran);
+	project.finish(&begun);
+	assert!(!begun.copy().join("out/y").exists());
+	// In their own worktree it is theirs to say what runs.
+	let ran = fs::read_to_string(ran).unwrap_or_default();
+	assert!(!ran.contains(COPIES), "{ran}");
+}
+
+/// Several sessions start reviews at once, and each looks at every copy.
+#[test]
+fn starts_at_once_take_no_tracked_file() {
+	let project = building();
+	let staged = json!({"scope": "staged"});
+	let over: Vec<Begun> = (0..4)
+		.map(|_| {
+			let begun = project.begin(staged.clone());
+			project.finish(&begun);
+			begun
+		})
+		.collect();
+	for _ in 0..3 {
+		std::thread::scope(|scope| {
+			for _ in 0..4 {
+				scope.spawn(|| project.begin(staged.clone()));
+			}
+		});
+	}
+	for begun in over {
+		assert!(begun.copy().join("out/kept").is_file());
+	}
+}
+
+/// What git was stopped at once does not stand in the way for good.
+#[test]
+fn a_lock_left_behind_does_not_matter() {
+	let project = building();
+	let begun = project.begin(json!({"scope": "staged"}));
+	build(&begun.copy());
+	let beside = begun.copy().with_file_name("index.lock");
+	fs::write(beside, "").expect("written");
+	project.finish(&begun);
+	assert!(!begun.copy().join("out/y").exists());
+}
+
+/// Where one file cannot go, the others in its folder may be gone, and nobody
+/// is told that nothing was removed.
+#[cfg(unix)]
+#[test]
+fn what_went_in_part_is_told() {
+	use std::os::unix::fs::PermissionsExt;
+	let project = building();
+	let begun = project.begin(json!({"scope": "staged"}));
+	let deep = begun.copy().join("out/deep");
+	fs::create_dir_all(deep.join("fixed")).expect("made");
+	fs::write(deep.join("fixed/x"), [0; 10]).expect("written");
+	let mode = |mode| {
+		let mode = fs::Permissions::from_mode(mode);
+		fs::set_permissions(deep.join("fixed"), mode).expect("it is set");
+	};
+	mode(0o555);
+	// Whichever of them the system names first, one goes before or after it.
+	for name in ["a", "z"] {
+		fs::write(deep.join(name), [0; 2500]).expect("written");
+	}
+	let ended = project.finish(&begun);
+	let is_there = |name: &str| u64::from(deep.join(name).exists());
+	let gone = 5000 - 2500 * (is_there("a") + is_there("z"));
+	mode(0o755);
+	let removed = &ended["holds"]["removed"];
+	assert_eq!(removed["bytes"], gone, "{removed}");
+	let words = ended["holds"]["words"].as_str().expect("words");
+	assert!(words.contains("out/deep/: "), "{words}");
+	assert_eq!(words.contains("nothing was removed"), gone == 0, "{words}");
+}
+
+/// Git may read a name from a Mac's disk otherwise than it is tracked.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_name_in_either_form_of_unicode_stays() {
+	let project = building();
+	let root = project.root();
+	git(&root, &["config", "core.precomposeunicode", "false"]);
+	for name in ["cafe\u{301}", "th\u{e9}"] {
+		project.write(&format!("a project/{name}/k.log"), "1");
+		git(&root, &["add", "-f", &format!("{name}/k.log")]);
+	}
+	for is_composed in ["true", "false"] {
+		git(&root, &["config", "core.precomposeunicode", is_composed]);
+		let begun = project.begin(json!({"scope": "staged"}));
+		build(&begun.copy());
+		project.finish(&begun);
+		assert!(!begun.copy().join("out/y").exists());
+		for name in ["cafe\u{301}", "th\u{e9}"] {
+			let kept = begun.copy().join(name).join("k.log");
+			assert!(kept.is_file(), "{name}, {is_composed}");
+		}
+	}
+}
+
+/// It is only told, so a review is not lost over it.
+#[test]
+fn a_run_with_an_odd_size_is_still_read() {
+	let project = building();
+	let begun = project.begin(json!({"scope": "staged"}));
+	let mut kept: Value =
+		serde_json::from_str(&begun.kept("run.json")).expect("JSON");
+	kept["holds"] = json!({"words": "x"});
+	let read = facts(&kept.to_string()).expect("it is read");
+	assert_eq!(read.holds, None);
+}
+
+/// A start looks at the copies of every project, and waits for none of them.
+#[test]
+fn a_start_waits_for_no_other_review() {
+	let project = building();
+	let staged = json!({"scope": "staged"});
+	let over = project.begin(staged.clone());
+	project.finish(&over);
+	build(&over.copy());
+	let lock = fs::File::options()
+		.write(true)
+		.open(over.run().join("lock"))
+		.expect("there is one");
+	lock.lock().expect("it is held");
+	let (tell, told) = std::sync::mpsc::channel();
+	std::thread::scope(|scope| {
+		scope.spawn(|| {
+			project.begin(staged.clone());
+			tell.send(()).expect("somebody waits");
+		});
+		let begun = told.recv_timeout(Duration::from_secs(20));
+		// Else a start that waits would have the test wait for good.
+		lock.unlock().expect("it is let go");
+		begun.expect("it began while the other was held");
+	});
+	assert!(over.copy().join("out/y").exists(), "somebody was at it");
+	project.begin(staged);
+	assert!(!over.copy().join("out/y").exists());
+}
+
+/// On a disk that minds no case, two tracked folders may be one, and git finds
+/// that out only where it is set to.
+#[test]
+fn folders_that_differ_by_case_keep_what_is_tracked() {
+	let project = building();
+	let root = project.root();
+	git(&root, &["config", "core.ignorecase", "false"]);
+	let object = project.id("HEAD:src/a.py");
+	for name in ["Lib/A2.txt", "lib/k.log"] {
+		let entry = format!("100644,{object},{name}");
+		git(&root, &["update-index", "--add", "--cacheinfo", &entry]);
+	}
+	let begun = project.begin(json!({"scope": "staged"}));
+	build(&begun.copy());
+	project.finish(&begun);
+	assert!(begun.copy().join("lib/k.log").is_file());
+	assert!(!begun.copy().join("out/y").exists());
 }

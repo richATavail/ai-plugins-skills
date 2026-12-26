@@ -236,7 +236,7 @@ verdict was applied to, those of a failed reviewer among them.
 3. Tell the user, in this order: the conclusion, as `conclusion.words` has it, with
    each `why` in `conclusion.given` as the reviewer wrote it; what was not checked,
    from `not_checked`; for an exact state the `words` of `moved_on`, unless it is `null`, for a second look the `words` of `earlier`, and each in it that is not `gone`, unless it is `null`; where `program_replaced` is `true`, that the program was replaced while the reviewer ran it; the `counts` by severity, and the one-line summary of each finding
-   in `high`; the `words` and `took` of `cost`, unless it is `null`; the `words` and `names` of `left`, unless it is `null`, as the reviewer's trials in the run's directory; and the `report`, which is a `file://` address. Say which review it
+   in `high`; the `words` and `took` of `cost`, unless it is `null`; the `words` and `names` of `left`, unless it is `null`, as the reviewer's trials in the run's directory; the `words` of `holds`, unless it is `null`, as what the review holds on disk until it is closed; and the `report`, which is a `file://` address. Say which review it
    was: goal-checked or blind. The conclusion is the reviewer's: do not soften it, argue
    with it or add your own. Where `says` in it is `null`, say plainly that there is none and whose
    is missing.

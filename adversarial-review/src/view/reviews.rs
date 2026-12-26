@@ -310,6 +310,7 @@ pub(crate) mod made {
 			pair: None,
 			program: None,
 			left: None,
+			holds: None,
 		};
 		let check = Check {
 			name: "test gaps".to_owned(),

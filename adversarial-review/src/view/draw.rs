@@ -677,6 +677,10 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 		);
 		all.add(muted(&plain_line(&words)));
 	}
+	if let Some(holds) = &facts.holds {
+		let words = format!("On disk at its end: {}", holds.words());
+		all.add(muted(&plain_line(&words)));
+	}
 	if state.names_worktrees {
 		let of = review.worktree(&state.worktrees);
 		all.add(muted(&plain_line(&format!("Worktree: {of}"))));

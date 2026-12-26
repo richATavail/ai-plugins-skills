@@ -10,7 +10,8 @@ use serde_json::Value;
 use crate::{
 	conclusion::Outcome,
 	cost::{self, Cost},
-	exact::MovedOn,
+	disk::Holds,
+	exact::{self, MovedOn},
 	json::{Object, line},
 	left::Left,
 	note::mend,
@@ -48,6 +49,9 @@ pub struct Ended {
 	pub is_replaced: bool,
 	/// What the reviewers left in the folder.
 	pub left: Option<Left>,
+	/// What it holds on disk, and what was removed of that; `None` where
+	/// nobody looked.
+	pub holds: Option<Holds>,
 	/// What became of what an earlier review found.
 	pub earlier: Option<Vec<Earlier>>,
 	/// What it cost, as far as that is known by then.
@@ -55,7 +59,8 @@ pub struct Ended {
 }
 
 /// Ends a run. `failed` names the reviewers that did not finish, and
-/// `is_failed` says that none did.
+/// `is_failed` says that none did. `home` is the person's own folder, where the
+/// copy of an exact state lies; what was built there is removed.
 ///
 /// # Errors
 /// Why it goes on: it is over already, there is no such reviewer, or a file
@@ -64,20 +69,23 @@ pub fn finish(
 	run: &Path,
 	failed: &[String],
 	is_failed: bool,
+	home: Option<&Path>,
 ) -> Result<Ended, String> {
 	let held = hold(run)?;
-	let ended = finish_held(run, &held, failed, is_failed)?;
+	let ended = finish_held(run, &held, failed, is_failed, home)?;
 	drop(held);
 	runs::refresh_other(run);
 	Ok(ended)
 }
 
-/// Does what [`finish`] does to a run that is held.
+/// Does what [`finish`] does to a run that is held. Without `home` nobody looks
+/// at what it holds, and the next start of an exact state clears its copy.
 pub(crate) fn finish_held(
 	run: &Path,
 	_held: &File,
 	failed: &[String],
 	is_failed: bool,
+	home: Option<&Path>,
 ) -> Result<Ended, String> {
 	let mut meta = meta(run)?;
 	let state = meta.get("state").and_then(Value::as_str);
@@ -118,6 +126,7 @@ pub(crate) fn finish_held(
 		earlier: None,
 		is_replaced: false,
 		left: Left::of(run),
+		holds: None,
 	};
 	// Nobody writes to it any more, so what somebody was cut off writing would
 	// stand in the way of every decision. One that is not there is told below.
@@ -140,7 +149,14 @@ pub(crate) fn finish_held(
 		let has_any = !read.findings.is_empty() || !read.checks.is_empty();
 		has_any.then_some(read)
 	};
-	let Some(read) = complete else {
+	// After all that is wrong with the call or the run's files is refused. If
+	// the report cannot be written, or this is cut off, the same call can be
+	// made again, and then tells only what it removed itself.
+	ended.holds = home.map(|home| cleared(run, &meta, home));
+	if let Some(holds) = &ended.holds {
+		meta.insert("holds".into(), holds.kept());
+	}
+	let Some(mut read) = complete else {
 		meta.insert("state".into(), ended.state.into());
 		store_meta(run, &meta)?;
 		// It was spent all the same.
@@ -149,6 +165,7 @@ pub(crate) fn finish_held(
 		return Ok(ended);
 	};
 	ended.state = "complete";
+	read.facts.holds.clone_from(&ended.holds);
 	// The run is over only once its report is there, so that this can be tried
 	// again when the report cannot be written.
 	let report = run.join("report.html");
@@ -180,6 +197,18 @@ pub(crate) fn finish_held(
 		.scope
 		.map(|scope| (scope.read_count(), scope.files.len()));
 	Ok(ended)
+}
+
+/// Removes what was built in a run's copy, and says what the run holds then.
+fn cleared(run: &Path, meta: &Object, home: &Path) -> Holds {
+	let removed = facts(&line(meta)).ok().and_then(|facts| {
+		let root = reviewed(run, &facts).root;
+		exact::clear(run, home, &root, &facts.exact?.tree)
+	});
+	Holds {
+		removed,
+		..Holds::now(run, Some(home))
+	}
 }
 
 /// Compares the worktree with the exact state that a run reviewed, and writes

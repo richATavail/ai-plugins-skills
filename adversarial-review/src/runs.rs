@@ -133,16 +133,12 @@ pub fn list(out: &Path, now: SystemTime) -> Vec<Summary> {
 	runs
 }
 
-/// Holds a run while something in it changes, until the file given is dropped.
-/// Its own file is locked, since on Windows nobody could read one that is.
-///
-/// # Errors
-/// That this is no run, or it cannot be held.
-pub(crate) fn hold(run: &Path) -> Result<File, String> {
+/// Opens the file that a run is held by. It is one of its own, since on Windows
+/// nobody could read one that is locked.
+fn lock_of(run: &Path) -> Result<File, String> {
 	if !run.join("run.json").is_file() {
 		return Err(format!("{} is not a run", run.display()));
 	}
-	let failed = |error| format!("the run could not be held: {error}");
 	let path = run.join("lock");
 	if path.is_symlink() {
 		return Err(
@@ -152,13 +148,33 @@ pub(crate) fn hold(run: &Path) -> Result<File, String> {
 	let mut options = OpenOptions::new();
 	// Not only to append: Windows locks no file that is opened for just that.
 	options.read(true).write(true).create(true).truncate(false);
-	let file = options.open(path);
-	let file = file.map_err(failed)?;
+	options.open(path).map_err(|error| unheld(&error))
+}
+
+/// Says that a run could not be held.
+fn unheld(error: &io::Error) -> String {
+	format!("the run could not be held: {error}")
+}
+
+/// Holds a run while something in it changes, until the file given is dropped.
+///
+/// # Errors
+/// That this is no run, or it cannot be held.
+pub(crate) fn hold(run: &Path) -> Result<File, String> {
+	let file = lock_of(run)?;
 	match file.lock() {
 		// A disk that knows no locks: a review there is worth the small risk.
 		Err(error) if error.kind() == io::ErrorKind::Unsupported => Ok(file),
-		locked => locked.map(|()| file).map_err(failed),
+		locked => locked.map(|()| file).map_err(|error| unheld(&error)),
 	}
+}
+
+/// Holds a run as [`hold`] does, if nobody else does: for what can as well be
+/// done another time.
+pub(crate) fn hold_if_free(run: &Path) -> Option<File> {
+	let file = lock_of(run).ok()?;
+	let is_held = file.try_lock().is_ok();
+	is_held.then_some(file)
 }
 
 /// Finds a run by its folder, a file in it, or its ID. A path starts from
@@ -450,7 +466,7 @@ pub fn end_stopped(run: &Path, now: SystemTime) -> Result<bool, String> {
 	if since.is_none_or(|since| since < quiet) {
 		return Ok(false);
 	}
-	finish_held(run, &held, &[], true).map(|_| true)
+	finish_held(run, &held, &[], true, None).map(|_| true)
 }
 
 /// Records what verifiers made of findings, all of it or nothing. A refuted

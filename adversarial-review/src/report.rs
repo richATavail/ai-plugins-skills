@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use crate::{
 	conclusion::{Outcome, said as said_by, unchecked},
 	cost::Cost,
+	disk::Holds,
 	json,
 	pair::Compared,
 	program::Program,
@@ -103,6 +104,7 @@ fn facts(facts: &Facts, cost: Option<&Cost>) -> String {
 			left.names.join(", ")
 		)
 	});
+	let holds = facts.holds.as_ref().map(Holds::words).unwrap_or_default();
 	let rows = [
 		("Review", &*facts.review),
 		("Variant", &facts.variant),
@@ -122,6 +124,7 @@ fn facts(facts: &Facts, cost: Option<&Cost>) -> String {
 		("Time", &cost.map(Cost::time).unwrap_or_default()),
 		("Tokens", &cost.map(Cost::tokens).unwrap_or_default()),
 		("Left by the reviewers", &left),
+		("On disk at its end", &holds),
 		("Run", &facts.run_id),
 	];
 	rows.iter()
@@ -131,6 +134,7 @@ fn facts(facts: &Facts, cost: Option<&Cost>) -> String {
 				"Reviewed state",
 				"Program",
 				"Left by the reviewers",
+				"On disk at its end",
 				"Profile",
 				"Started by",
 				"Cost",

@@ -116,14 +116,14 @@ pub fn root(folder: &Path) -> Result<Option<PathBuf>, String> {
 
 /// A path as git printed it, whose bytes on Unix need not be text.
 #[cfg(unix)]
-fn path_of(bytes: &[u8]) -> PathBuf {
+pub(crate) fn path_of(bytes: &[u8]) -> PathBuf {
 	use std::os::unix::ffi::OsStrExt;
 	std::ffi::OsStr::from_bytes(bytes).into()
 }
 
 /// A path as git printed it. On Windows that is always text.
 #[cfg(not(unix))]
-fn path_of(bytes: &[u8]) -> PathBuf {
+pub(crate) fn path_of(bytes: &[u8]) -> PathBuf {
 	String::from_utf8_lossy(bytes).into_owned().into()
 }
 

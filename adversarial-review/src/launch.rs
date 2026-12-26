@@ -36,7 +36,8 @@ const THEN: &str = "Launch each of agents with the Agent tool as it stands: \
 	what you think of the code or that it works. Wait until all have returned. \
 	Then call review_run with action finish and this run, naming in failed \
 	those that did not finish, or with is_failed where none did. It gives the \
-	conclusion, what was not checked, the counts and the report. Once a finding \
+	conclusion, what was not checked, the counts, the report, and in holds what \
+	the review holds on disk until it is closed, which the person should hear. Once a finding \
 	has been acted on, record it with action set, and when none is open, end \
 	with action close, by agent. Do not delete the run.";
 

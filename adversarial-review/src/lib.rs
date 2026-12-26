@@ -23,6 +23,7 @@
 //!   [`writer`] what the writer of a change checked.
 //! - [`pair`] is two reviews of one state, and their comparison.
 //! - [`program`] is what a reviewer may run, and [`left`] what it left of that.
+//! - [`disk`] is what a review holds on disk.
 //! - [`exact`] finds a state that is to be reviewed, and copies it out.
 //! - `launch` starts a review and says whom to launch for it.
 //! - [`target`] works out which files a review is to read.
@@ -39,6 +40,7 @@ pub mod brief;
 pub mod conclusion;
 pub mod config;
 pub mod cost;
+pub mod disk;
 pub mod editor;
 pub mod exact;
 pub mod finish;

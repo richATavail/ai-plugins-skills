@@ -175,6 +175,12 @@ first round of user testing and the report changes that followed.
   second look at the mends of the two reviewers' own review: it answered for all six earlier findings, tried four of them with the mend taken
   out, and found two new small ones. Not tried with a real session: the writer's checks.
 
+- **What a review holds on disk** (0.18.0): the program's tests hold that what git ignores goes at the end, also of a failed review
+  and at the next start; that tracked files, a reviewer's own, trials and a running review's copy stay; that no link is
+  followed, no hook or watcher of the person's runs, and a finish that is refused removes nothing. By hand on a Mac: a finish that removed 12,000 files, 10 GB, took a second.
+  An independent reader found that two starts at once took tracked files from a copy, since they shared an index; that is mended, with a
+  test for it and for each of its other findings. Not tried with a real reviewer, by hand on Windows, or on a Mac's older kind of disk (HFS+).
+
 - **Two reviewers** (0.17.0): the program's tests hold that the briefs are the same and name nobody, each refusal with nothing left
   behind, the comparison from both sides, and whether one saw the other. The plugin's hold whose transcript is looked at. Two real reviewers (Sonnet at high and
   at medium) found the same planted defect in a small program, one as one finding and the other as two; neither came

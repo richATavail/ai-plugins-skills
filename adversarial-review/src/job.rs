@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::{
 	conclusion::Outcome,
 	cost,
+	disk::{Holds, size},
 	editor::{self, Places},
 	exact::{self, Named, Wanted},
 	finish::{address, finish},
@@ -726,7 +727,8 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 			failed,
 			is_failed,
 		} => {
-			let ended = finish(&find(&run, &cwd)?, &failed, is_failed)?;
+			let run = find(&run, &cwd)?;
+			let ended = finish(&run, &failed, is_failed, home().as_deref())?;
 			let counts: Object = SEVERITIES
 				.iter()
 				.zip(ended.counts)
@@ -752,6 +754,7 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 				"program_replaced": ended.is_replaced,
 				"earlier": ended.earlier.as_deref().map(second::told),
 				"left": ended.left.map(|one| one.told()),
+				"holds": ended.holds.map(|one| one.told()),
 				"cost": ended.cost.map(|one| one.told()),
 			}))
 		}
@@ -773,16 +776,24 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 				let key = |run: &Summary| run.status == "closed";
 				key(a).cmp(&key(b)).then_with(|| a.id.cmp(&b.id))
 			});
+			let home = home();
+			let mut bytes = 0;
 			let listed: Value = listed
 				.iter()
 				.filter(|(_, run)| status.is_none_or(|one| run.status == one))
 				.map(|(out, run)| {
 					let mut told_of = standing(run);
-					locate(&mut told_of, &out.join(&run.id), place.is_shared());
+					let run = out.join(&run.id);
+					locate(&mut told_of, &run, place.is_shared());
+					let holds = Holds::now(&run, home.as_deref());
+					bytes += holds.bytes();
+					told_of["holds"] = holds.told();
 					told_of
 				})
 				.collect();
-			Ok(json!({"folder": told(&place.out), "runs": listed}))
+			Ok(json!({
+				"folder": told(&place.out), "runs": listed, "holds": size(bytes),
+			}))
 		}
 		Runs::Find { cwd, run } => {
 			let run = find(&run, &cwd)?;
@@ -809,7 +820,9 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 			if let Some(left) = left {
 				told_of["left"] = left.told();
 			}
-			let place = Place::of(&cwd, home().as_deref())?;
+			let home = home();
+			told_of["holds"] = Holds::now(&run, home.as_deref()).told();
+			let place = Place::of(&cwd, home.as_deref())?;
 			locate(&mut told_of, &run, place.is_shared());
 			told_of["report"] =
 				report.is_file().then(|| address(&report)).into();

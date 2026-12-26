@@ -402,6 +402,15 @@ is named is read from a copy instead: what is staged, a commit, a tree, or a pat
   the project, build tools find the project's own files above it, and Cargo refuses. Under
   `.claude`, Claude Code refuses to write. The person allows the folder once
   in Claude Code's settings (`permissions.additionalDirectories`); the plugin does not allow it itself.
+- **Build output goes first:** at the finish the program removes from the copy what git ignores there, by the
+  `.gitignore` files in it and the person's excludes, asked with an index of its own for each time: two starts at once shared one at first,
+  and without an index git takes nothing for tracked. Two copies held 10 GB each for hours, until their findings
+  were mended. A tracked file stays, also in an ignored folder; so does what a reviewer wrote and git does not ignore. Folders are
+  not known by name, since `build` can hold source. No path is followed through a link. It is done after
+  the call and the run's files were checked and before the report is written; cut off, it goes on with the same call, which then tells only what it
+  removed itself. A repository that a reviewer made in the copy is not looked into, and its size counts for the copy. A next start does the same for runs that are over and
+  not closed, but for one that somebody holds just then, and never for a running one. As git may take a tracked file for another where it is set for
+  a disk of another kind (letter case, forms of Unicode), only what it ignores under each such setting goes. Where git cannot say, as without the tree, nothing is removed, and that is told.
 - **When it goes:** when its run is closed or deleted, when the start fails, and at the next such start
   if its run is gone. Beside each copy lies the program's mark, a file that names the run. A copy is found
   by its mark alone and never by what `run.json` says, since that file may come from
@@ -432,7 +441,7 @@ can give `program`, and the brief then has a section on it.
   project's file sets none, as it may come with a clone (§4.1).
 - **Live files have no program:** they change while they are read.
 - Trials go in `trials/` in the run's folder, and stay. At the end every file there that is not the run's own is counted,
-  and `run.json` keeps `left`.
+  and `run.json` keeps `left`. Until 0.18.0 it was counted up to 10,000 files, so an older run may say "more than".
 
 ### 5.9 A second look
 
@@ -497,7 +506,9 @@ one's checklist and documents, and say nothing of it: of a profile the second ta
                              a finding a verifier answered has `verified`;
                              for an exact state `exact` (§5.7): {kind, name,
                              base, commit, tree, copy, is_held, paths, and
-                             `moved_on`, in words, once it did}
+                             `moved_on`, in words, once it did}; `holds`, what
+                             it held on disk at its end: {run, copy, removed},
+                             each with files and bytes
     change.patch             exact state only: the change that was reviewed
     earlier.jsonl            §5.9: what an earlier review found
     rechecks.jsonl           §5.9: one {finding, says, why} per answer
