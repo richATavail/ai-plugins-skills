@@ -674,6 +674,9 @@ person's other changes after it.
   twice; it names its decision, so Claude can settle it from there.
 - **One at a time.** The next is taken only when the turn the last one began has
   ended, however it ended: Claude has passed one over when two came in one turn.
+- **Only the chat's own turns count.** A subagent in the background starts turns too,
+  also while the chat is idle, as when a task of its own ends and wakes it. Neither
+  the start nor the end of one says anything of the chat (§13).
 - **To the chat that asked.** A chat that Claude Code carries on under a new ID also
   takes those of the chat it was, when the old transcript ends by saying that it
   went on as this one (§13), through several such chats too. A person's fork takes none: the chat it was forked from
@@ -1566,6 +1569,12 @@ was written.
   'ledger-pane', asUser: true }`, and a reply the person sent from the
   prompt box as `composer`. §5.6 follows from this. That a prompt submitted during a running turn
   waits for idle is the API's documented behavior, not tried here.
+- **A subagent's turns.** Since 2.1.299 Claude Code raises `turn.start` for a
+  subagent's turn as well, with its `agentId`, as it raises `turn.complete`. The
+  plugin took such a start for the chat's, but not such an end, so the chat counted
+  as busy until its own next turn had ended: in one chat, all eleven answers given in
+  the program's view after a subagent had been woken in an idle chat were held back,
+  and ten never came. §5.6 follows from this.
 - **What a write leaves on the files.** Tried with `sqlite3` 3.54.0 on macOS,
   a process for each script as the plugin runs them: every write changed the
   size or modified time of the database or its `-wal` file, whether or not
@@ -1788,3 +1797,6 @@ with the live-session check of §11 still to run.
   is open where the person is, in the pane's words. The plugin itself is unchanged.
 - **2026-12-25, version 3.1.3.** The ledger's program and the `git` lookups start in the
   plugin's folder and no longer in the shell's, which may have been deleted.
+- **2026-12-26, version 3.1.4.** A subagent that works in the background no longer
+  holds back the answers given in the program's view: only the chat's own turns count
+  (§5.6, §13).

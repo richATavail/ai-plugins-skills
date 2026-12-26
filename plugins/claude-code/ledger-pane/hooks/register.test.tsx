@@ -2684,7 +2684,8 @@ describe('answering a decision from the pane', () => {
   }
 
   /** A turn of the chat, or of a subagent, beginning and ending. */
-  const begin = ($: Engine) => $.turn.start({ turnId: 't1' } as Parameters<Engine['turn']['start']>[0])
+  const begin = ($: Engine, agentId?: string) =>
+    $.turn.start({ turnId: 't1', text: '', ...(agentId === undefined ? {} : { agentId }) } as Parameters<Engine['turn']['start']>[0])
   const end = ($: Engine, agentId?: string) =>
     $.turn.complete({ turnId: 't1', answer: '', durationMs: 1, isAborted: false, reason: 'answer', ...(agentId === undefined ? {} : { agentId }) } as Parameters<
       Engine['turn']['complete']
@@ -2734,6 +2735,35 @@ describe('answering a decision from the pane', () => {
     await end($)
     await clock.advance(LOOK_MS)
     expect(said(seen)).toEqual(['one', 'two', 'three'])
+  })
+
+  // A task a subagent left running ends, and wakes it while the chat is idle.
+  test('an answer is sent to an idle chat while a subagent works', async ($, on) => {
+    const ledger = waiting()
+    const { clock } = lookingAt(on, ledger)
+    const seen = promptBox(on)
+    await start($)
+    await begin($)
+    await end($)
+    await begin($, 'a-subagent')
+    ledger.write('one')
+    await clock.advance(LOOK_MS)
+    expect(said(seen)).toEqual(['one'])
+  })
+
+  test('a subagent that starts and ends does not end the turn the chat is in', async ($, on) => {
+    const ledger = waiting('one')
+    const { clock } = lookingAt(on, ledger)
+    const seen = promptBox(on)
+    await start($)
+    await begin($)
+    await begin($, 'a-subagent')
+    await end($, 'a-subagent')
+    await clock.advance(3 * LOOK_MS)
+    expect(said(seen)).toEqual([])
+    await end($)
+    await clock.advance(LOOK_MS)
+    expect(said(seen)).toEqual(['one'])
   })
 
   // Another plugin may refuse every prompt, and a try each look would never end.

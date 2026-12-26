@@ -2380,13 +2380,14 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'ledger-terminal' }, async $ => ({ text: await giveTerminal($) }))
 
   on('turn.start', async ($, e, next) => {
-    isTurnRunning = true
+    // A subagent in the background starts turns while the chat is idle too.
+    if (e.agentId === undefined) isTurnRunning = true
 
     return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
-    // A subagent's turn ends within one of the chat's own.
+    // The end of a subagent's turn says nothing of the chat's own.
     if (e.agentId === undefined) {
       isTurnRunning = false
       isTurnAwaited = false

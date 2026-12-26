@@ -1,5 +1,9 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.1.4**
+
+- Fixed: an answer given in the terminal view did not reach a waiting Claude Code chat once a subagent had started to work in the background, until the chat's next turn had ended.
+
 **New in 3.1.3**
 
 - Fixed: the plugin recorded nothing, and said that its program was not there, once the folder a chat was in had been deleted, such as a removed worktree.
