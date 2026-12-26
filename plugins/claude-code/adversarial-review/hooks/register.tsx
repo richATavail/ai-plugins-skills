@@ -914,13 +914,14 @@ export const register: Register = on => {
   })
 
   on('turn.start', async (_$, e, next) => {
-    isTurnRunning = true
+    // An agent in the background starts turns while the chat is idle too.
+    if (e.agentId === undefined) isTurnRunning = true
 
     return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
-    // A subagent's turn ends within one of the chat's own.
+    // The end of an agent's turn says nothing of the chat's own.
     if (e.agentId === undefined) isTurnRunning = false
     // Before the session learns of the end, so that the cost is there when it
     // ends the review.

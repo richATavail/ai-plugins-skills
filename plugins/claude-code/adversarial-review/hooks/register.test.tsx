@@ -1168,6 +1168,12 @@ test('a chat at work says so, until its own turn ends', async ($, on) => {
   expect(await isBusy()).toBe(true)
   await $.turn.complete(end)
   expect(await isBusy()).toBe(false)
+  // An agent in the background wakes while nobody asked the chat for anything.
+  await $.turn.start({ text: '', turnId: 't2', agentId: 'a1' })
+  expect(await isBusy()).toBe(false)
+  await $.turn.start({ text: 'go', turnId: 't3' })
+  await $.turn.start({ text: '', turnId: 't4', agentId: 'a1' })
+  expect(await isBusy()).toBe(true)
 })
 
 const USAGE = { input_tokens: 38, cache_creation_input_tokens: 207051, cache_read_input_tokens: 2465439, output_tokens: 30883, model: 'claude-opus-5-6' }
