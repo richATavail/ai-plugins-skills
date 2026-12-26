@@ -639,7 +639,7 @@ From the ledger pane: answering 2 decisions, all still open. Settle each one, or
 
 **The reminder.** Claude has passed over one of two answers that came together. So once
 the turn that several answers began has ended, and one of those decisions is still open,
-worded as it was, and not named in Claude's last words of that turn or a later one, the session is sent one line that
+worded as it was, with no other answer held to it, and not named in Claude's last words of that turn or a later one, the session is sent one line that
 names those, not as the person's words. It goes once the chat is in no turn, after any answers that wait by then,
 once for each prompt; never after a turn that was interrupted or failed, nor in another chat than theirs.
 
@@ -684,9 +684,13 @@ or not, once when it starts and then whenever the ledger's files have changed
 - **Once.** They are marked delivered in the transaction that takes them, so of several
   processes with one chat, as when an editor reopens it, one sends them. Answers
   that a hook or Claude Code drops, or that fail, are marked as waiting again, and nothing more is
-  sent until a turn has ended or the person answers in the pane, or it would be tried without end. The
+  sent until a turn has ended or the person answers or settles something in the pane, or it would be tried without end. The
   toast says that they wait, and until when. Claude Code drops every prompt of a plugin's
-  after the person has stopped it, until they do something in the chat (§13). So are
+  after the person has stopped it, until they do something in the chat (§13). A press in the pane is
+  such an act: the prompt it sends is submitted before the press's handler returns, with
+  `consent`, and goes in. So an answer pressed or typed in the pane, or sent from it with `b`,
+  goes at once then too, with all that waits; no look sends anything while a press is handled. One
+  given in the view is no act in the chat, and waits. So are
   those marked that have not gone in when the session ends. A process that is killed in that moment loses
   it: the pane still shows it on its decision.
 - **Taken last.** A prompt goes in only once the chat is idle, and until then the
@@ -1672,7 +1676,15 @@ was written.
   nobody has sent input since`, for an answer from the view given before or after it, three
   times of three, and once for an option pressed in the pane. `consent` marks a prompt as
   the answer to a press on the plugin's own element; given with the prompt after the press's handler had
-  returned it changed nothing, once. §5.6 follows from this.
+  returned it changed nothing, twice. Submitted while the handler was waited for, `onPress`
+  returning its promise, the prompt went in 40 ms later, and Claude answered it.
+  So it did with 2.1.348 too, the oldest version supported. §5.6 follows from this.
+- **Answers in a batch, live.** Tried on 2026-12-26 with Claude Code 2.1.358, a home and ledger for each
+  chat. Three answers, given in the view or half there and half in the pane, came in one prompt, also while a
+  subagent was at work. Three given while Claude was in a turn that raised a fourth question
+  stayed held, and all four came once that was answered. `b` in the pane sent two of three. After a `/clear` the
+  answer given in the pane went to the new chat, and the view's stayed for the old one. A 3.1.4 pane on the same ledger
+  opened it, did not show what was held, and its own answer to such a decision put the held one aside.
 - **What a write leaves on the files.** Tried with `sqlite3` 3.54.0 on macOS,
   a process for each script as the plugin runs them: every write changed the
   size or modified time of the database or its `-wal` file, whether or not
@@ -1898,3 +1910,8 @@ with the live-session check of §11 still to run.
 - **2026-12-26, version 3.1.4.** A subagent that works in the background no longer
   holds back the answers given in the program's view: only the chat's own turns count
   (§5.6, §13).
+- **2026-12-26, version 3.2.0.** The person can answer in a batch, in the pane and the
+  program's view (§5.7), which the ledger's schema 5 holds; versions from schema 4 on go
+  on opening it. All answers that wait for a chat go in one prompt, and Claude is reminded once of what it
+  leaves open of several (§5.6). One pressed in the pane is written before it is sent, and goes in even
+  after the person stopped Claude, as the answer to their press (§5.6, §13).

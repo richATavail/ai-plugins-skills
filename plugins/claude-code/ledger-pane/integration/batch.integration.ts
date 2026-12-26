@@ -144,6 +144,22 @@ test('an answer returned does not come back beside the one held since', async ()
   assert.deepEqual(await wordsFor(run, 's1'), ['new'])
 })
 
+// A version that knows no batch leaves the held one there. Refused, the newer
+// one must not make way for what the person had replaced.
+test('an answer returned stays, where the one held is the older', async () => {
+  const run = await ready()
+  const [key] = [await asked(run), await asked(run)]
+  await beginBatch(run)
+  await reply(run, key, 'old')
+  const words = "'person', 'replied', 'new', 0, '2099-01-01T00:00:00.000Z'"
+  await run(`INSERT INTO events (project, tracker, item_id, title, session_id, actor, action, detail, delivered, at)
+SELECT project, tracker, id, title, 's1', ${words} FROM items WHERE id = '${key.id}';`)
+  const taken = await takeAnswers(run, ['s1'])
+  await returnAnswers(run, taken.map(({ mark }) => mark))
+  await leaveBatch(run, LATER)
+  assert.deepEqual(await wordsFor(run, 's1'), ['new'])
+})
+
 // The terminal, an editor and the desktop may each run a process of the chat.
 test('of many processes sending and taking a set, one gets it all', async () => {
   const run = await ready()

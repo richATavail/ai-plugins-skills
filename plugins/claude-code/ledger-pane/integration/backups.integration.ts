@@ -78,13 +78,30 @@ test('a new ledger and one up to date are not copied', async () => {
   assert.deepEqual(besideLedger(folder), [])
 })
 
-// The person restarts several sessions at once after an update.
-test('sessions starting at once leave one copy between them', async () => {
+// The person restarts several sessions at once after an update. The upgrade
+// takes a step for each schema, and a session that finds the ledger between two
+// copies it as it then is: it may be an older plugin's, which stops there.
+test('sessions starting at once leave one copy of each schema between them', async () => {
   const { folder, run, start } = await older(THIRD_SCHEMA)
   await Promise.all([start(), start(), start(), start()])
   assert.equal(await schemaVersion(run), SCHEMA_VERSION)
-  assert.deepEqual(besideLedger(folder), ['ledger-v3-2026-12-21.db'])
-  assert.equal(await schemaVersion(runnerOf(join(folder, 'ledger-v3-2026-12-21.db'))), 3)
+  const [first, ...others] = besideLedger(folder)
+  assert.equal(first, 'ledger-v3-2026-12-21.db')
+  assert.deepEqual(others.filter(name => name !== 'ledger-v4-2026-12-21.db'), [])
+  for (const [at, name] of [first, ...others].entries()) {
+    const copy = runnerOf(join(folder, name))
+    assert.deepEqual([await schemaVersion(copy), await ledgerFile(copy).isSound()], [3 + at, true])
+  }
+})
+
+// What the sessions above meet only now and then.
+test('a ledger found between two steps is copied as it is', async () => {
+  const { folder, run, start } = await older(THIRD_SCHEMA)
+  await open(run)
+  await run('DROP TABLE held_answers; DROP TABLE batch; DROP INDEX events_of; ALTER TABLE events DROP COLUMN is_from_pane; PRAGMA user_version = 4;')
+  await start()
+  assert.equal(await schemaVersion(run), SCHEMA_VERSION)
+  assert.deepEqual(besideLedger(folder), ['ledger-v4-2026-12-21.db'])
 })
 
 // Someone who went back and upgrades again the same day has two different

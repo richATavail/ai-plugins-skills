@@ -66,6 +66,7 @@ import {
   heldText,
   isBead,
   isCarriedOver,
+  isHeld,
   isOutstanding,
   isRaisedElsewhere,
   isSameItem,
@@ -138,6 +139,8 @@ const CHECKS_AT_ONCE = 4
 const DAY_MS = 86_400_000
 /** How long a session goes between two looks for what other sessions and tools wrote. */
 const LOOK_MS = 2_000
+/** How long a press waits for a look that is sending something, which may itself wait for a turn to end. */
+const SENT_WITHIN_MS = 2_000
 // A Button draws two brackets and their padding around its label.
 const BUTTON_CHROME = 6
 // The topic pickers number their choices with the digit hotkeys.
@@ -254,15 +257,19 @@ let isLooking = false
 // The chat's ID and the ledger's files as answers were last sought; null to
 // seek them whatever these are.
 let sought: { id: string; files: string } | null = null
+// The chat whose answers were last seen to.
+let seenTo: string | null = null
 // Whether an answer may be sent: not while a turn of the person's chat runs,
 // nor from when one was sent until the turn it begins has ended, nor, once
 // Claude Code would not take one, until a turn has.
 let isTurnRunning = false
 let isTurnAwaited = false
 let isHeldBack = false
-// Whether waiting answers are being seen to, and those taken from the ledger
+// The seeing to of waiting answers that is under way, how many acts of the
+// person's in the pane are being handled that may send some, and those taken from the ledger
 // that Claude does not have yet: to be sent, or to be left waiting again.
-let isSending = false
+let sending: Promise<void> | null = null
+let presses = 0
 let inHand: { marks: readonly store.EventMark[]; isLeft: boolean } | null = null
 // The decisions Claude was given several answers to and has not named as it
 // ended a turn since, and whether the turn they began is over: of those left
@@ -1551,17 +1558,37 @@ async function saveAnswer($: EngineInterface, decision: AsRead, answer: store.Se
   if (given === 'saved' && isOthers) $.ui.toast('Saved. The agent sees it the next time it uses the ledger; send it a message if it is waiting.')
   if (given === 'saved' && !isOthers && isTurnRunning) $.ui.toast(`Saved. Claude gets ${key.id}'s answer once this turn has ended.`)
   await reload($)
-  if (given === 'saved' && !isOthers) await sendAtOnce($)
 
   return given === 'refused' ? 'refused' : 'done'
 }
 
-/** Has what waits for this chat sent now, when it may be: the person has acted, so what could not be sent before is tried again. */
+/**
+ * Has what waits for this chat sent now, when it may be: the person has acted
+ * in the pane, so what could not be sent before is tried again, as an answer
+ * to that act. Claude Code takes it as one only until the handler of the press
+ * returns, so that has to wait for this; a set that the answer just held
+ * completes goes here too.
+ */
 async function sendAtOnce($: EngineInterface): Promise<void> {
   isInteractive = true
+  // A look may have begun before the press, and is soon over unless it waits for a turn to end.
+  if (sending !== null) await Promise.race([sending, $.clock.sleep(SENT_WITHIN_MS)])
   isHeldBack = false
   sought = null
-  if (dbPath !== null) seeToWaiting($, await ledgerFiles($, dbPath).catch(() => ''))
+  if (dbPath === null) return
+  const files = await ledgerFiles($, dbPath).catch(() => '')
+  // Another press may have come first, and sends this answer too.
+  if (sending === null) await beginSending($, files, 'Answered in the ledger pane')
+}
+
+/** Handles an act of the person's in the pane that may send an answer: no look sends anything meanwhile, since the act alone may be what lets it in. */
+async function inPress(act: () => Promise<void>): Promise<void> {
+  presses += 1
+  try {
+    await act()
+  } finally {
+    presses -= 1
+  }
 }
 
 /** A decision as the pane shows it now, to hold an answer or a settlement to what the person read. */
@@ -1600,6 +1627,14 @@ async function submitReply($: EngineInterface, decision: AsRead, text: string): 
     return isEmpty ? null : { ...now, isSaving: true }
   })
   if (!isTaken || isEmpty) return
+  await inPress(async () => {
+    await saveReply($, decision, text)
+    if (!decision.raiser.startsWith(store.OTHER_AGENT)) await sendAtOnce($)
+  })
+}
+
+/** Saves the reply `text`, and closes its field, or gives it back when it was not saved. */
+async function saveReply($: EngineInterface, decision: AsRead, text: string): Promise<void> {
   const written = await saveAnswer($, decision, { kind: 'reply', text: text.trim() })
   const item = (await read($, itemsAtom)).find(one => isSameItem(one, decision))
   const isTold = written === 'refused' && item?.kind === 'decision' && item.status === 'open'
@@ -1615,7 +1650,11 @@ async function submitReply($: EngineInterface, decision: AsRead, text: string): 
 /** An option row was pressed: the option is the person's answer. */
 async function answerWith($: EngineInterface, key: ItemKey, option: string): Promise<void> {
   const item = await openDecision($, key)
-  if (item !== undefined) await saveAnswer($, asRead(item), { kind: 'option', option })
+  if (item === undefined) return
+  await inPress(async () => {
+    const written = await saveAnswer($, asRead(item), { kind: 'option', option })
+    if (written === 'done' && !isRaisedElsewhere(item)) await sendAtOnce($)
+  })
 }
 
 /**
@@ -1624,6 +1663,11 @@ async function answerWith($: EngineInterface, key: ItemKey, option: string): Pro
  * may have been first, and then nothing is done twice.
  */
 async function switchBatch($: EngineInterface, wasOn: boolean): Promise<void> {
+  await inPress(() => turnBatch($, wasOn))
+}
+
+/** Turns the batch on, or off when it `wasOn`, and says so. */
+async function turnBatch($: EngineInterface, wasOn: boolean): Promise<void> {
   try {
     if (wasOn) {
       const sent = await store.leaveBatch(runner($), now())
@@ -1686,11 +1730,11 @@ async function changesToTell($: EngineInterface, told: string): Promise<Untold> 
  * is waited for before they are submitted, and `enters` is called as soon as
  * they have gone in.
  */
-async function submitAnswers($: EngineInterface, answers: readonly PlacedAnswer[], untold: Untold, enters: () => void): Promise<boolean> {
+async function submitAnswers($: EngineInterface, answers: readonly PlacedAnswer[], untold: Untold, enters: () => void, consent?: string): Promise<boolean> {
   const changes = noteText(untold.notes, true)
   const text = [answersText(answers), ...(changes === null ? [] : [plainText(changes)])].join('\n\n')
   try {
-    const sent = await $.prompt.submit({ text, asUser: true })
+    const sent = await $.prompt.submit({ text, asUser: true, ...(consent === undefined ? {} : { consent }) })
     if (sent.drop !== undefined) {
       const waits = answers.length === 1 ? `${answers[0]?.item.id}'s answer waits, and goes` : `The ${answers.length} answers wait, and go`
       $.ui.toast(`Not sent: ${sent.drop.replace(/[\s.]+$/, '')}. ${waits} once Claude's next turn has ended.`)
@@ -1731,16 +1775,18 @@ async function leaveWaiting($: EngineInterface): Promise<void> {
  * ledger's files are like: answers are sought once for each change of them, and
  * after each turn. All that takes time is done before the answers are taken,
  * since what is taken may no longer stand, or be this chat's, by the time a
- * prompt that had to wait goes in.
+ * prompt that had to wait goes in. `consent` names the act of the person's
+ * that is being handled, if one is.
  */
-async function sendWaiting($: EngineInterface, files: string): Promise<void> {
+async function sendWaiting($: EngineInterface, files: string, consent?: string): Promise<void> {
   if (inHand?.isLeft === true) await leaveWaiting($)
   if (!isInteractive) return
   const id = await $.session.id()
   await followPane($, id)
   if (isTurnRunning) return
   // A `/clear` leaves behind the turn that was waited for.
-  if (sought !== null && sought.id !== id) isTurnAwaited = isHeldBack = false
+  if (seenTo !== null && seenTo !== id) isTurnAwaited = isHeldBack = false
+  seenTo = id
   if (isTurnAwaited || isHeldBack || (sought?.id === id && sought.files === files)) return
   const run = runner($)
   const complete = await store.completeFor(run)
@@ -1769,7 +1815,7 @@ async function sendWaiting($: EngineInterface, files: string): Promise<void> {
       const enters = () => {
         inHand = null
       }
-      if (!(await submitAnswers($, answers, untold, enters))) {
+      if (!(await submitAnswers($, answers, untold, enters, consent))) {
         isHeldBack = true
         await leaveWaiting($)
       }
@@ -1790,7 +1836,8 @@ async function followPane($: EngineInterface, id: string): Promise<void> {
 /**
  * Names to Claude, once, the decisions it was given several answers to and
  * left open without a word of them in the turn that has ended. One reworded
- * since asks something else. The prompt is the plugin's, not the person's.
+ * since asks something else, and one the person holds another answer to waits
+ * for that. The prompt is the plugin's, not the person's.
  * Should a turn have begun meanwhile, it may settle them: its end has them
  * looked at again.
  */
@@ -1801,7 +1848,7 @@ async function remind($: EngineInterface, isStillIdle: () => Promise<boolean>): 
   const { items } = newestRead.ledger
   const left = decisions.flatMap(one => {
     const item = items.find(other => isSameItem(other, one))
-    return item?.kind === 'decision' && item.status === 'open' && item.editedAt === one.editedAt ? [item] : []
+    return item?.kind === 'decision' && item.status === 'open' && item.editedAt === one.editedAt && !isHeld(item) ? [item] : []
   })
   if (left.length === 0) return
   const sent = await $.prompt.submit({ text: reminderText(left, await read($, projectAtom)) })
@@ -1810,13 +1857,18 @@ async function remind($: EngineInterface, isStillIdle: () => Promise<boolean>): 
 
 /** Has what waits for this chat seen to, unless that is under way. Not waited for: a prompt goes in when a running turn ends. */
 function seeToWaiting($: EngineInterface, files: string): void {
-  if (isSending) return
-  isSending = true
-  void sendWaiting($, files)
+  if (sending === null && presses === 0) void beginSending($, files)
+}
+
+/** Sends what waits, with nothing else being sent until it is done. It never rejects. */
+function beginSending($: EngineInterface, files: string, consent?: string): Promise<void> {
+  sending = sendWaiting($, files, consent)
     .catch((error: unknown) => $.ui.log(`ledger-pane: sending what waits: ${String(error)}`, { to: 'debug' }))
     .finally(() => {
-      isSending = false
+      sending = null
     })
+
+  return sending
 }
 
 /**
@@ -1930,6 +1982,15 @@ async function askResolution($: EngineInterface): Promise<void> {
  * present wording, as a refused reply does ({@link submitReply}).
  */
 async function submitResolution($: EngineInterface, decision: AsRead, text: string): Promise<void> {
+  await inPress(async () => {
+    await saveResolution($, decision, text)
+    // It may have been the last of a set that was left (§5.7).
+    await sendAtOnce($)
+  })
+}
+
+/** Settles the decision with the words typed, and closes the field, or gives them back when it was not settled. */
+async function saveResolution($: EngineInterface, decision: AsRead, text: string): Promise<void> {
   // Checked and marked in one step, or a second Enter would pass the check too.
   let isTaken = false
   await update($, resolvingAtom, now => {
@@ -1960,7 +2021,11 @@ async function dropSelected($: EngineInterface): Promise<void> {
       $.ui.toast('Only an open decision can be dropped; o reopens this one.')
       return
     }
-    await settle($, item, { status: 'dropped', resolution: null }, item.editedAt)
+    // It may have been the last of a set that was left (§5.7).
+    await inPress(async () => {
+      await settle($, item, { status: 'dropped', resolution: null }, item.editedAt)
+      await sendAtOnce($)
+    })
     return
   }
   try {
@@ -3071,7 +3136,7 @@ export const register: Register = (on, options) => {
                     key={`option ${decision.project} ${decision.id} ${at}`}
                     hotkey={!isPrompting && at < PICKABLE ? String(at + 1) : undefined}
                     label={!isPrompting && at < PICKABLE ? option : `${at + 1}. ${option}`}
-                    onPress={() => void answerWith($, decision, option)}
+                    onPress={() => answerWith($, decision, option)}
                   />
                 ))}
                 {(Input !== undefined || (!isRaisedElsewhere(decision) && !batch.isOn)) && (

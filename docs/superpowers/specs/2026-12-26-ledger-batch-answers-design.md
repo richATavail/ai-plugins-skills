@@ -106,7 +106,7 @@ The person's other changes follow, as today. The section of the system prompt th
 forms.
 
 **The reminder.** Claude has passed over one of two answers that came together. So when the turn begun by a message with
-several answers has ended, and a decision in it is still open, not reworded, and its ID is not in Claude's last words,
+several answers has ended, and a decision in it is still open, not reworded, with no newer answer held, and its ID is not in Claude's last words,
 the plugin sends one line naming those. Once for each message, never after a turn that was interrupted, and not as the
 person's words. A single answer gets no reminder.
 
@@ -119,7 +119,8 @@ that: `Not sent: <Claude Code's reason>. Your answer waits, and goes once Claude
 Tried live on 2026-12-26 with Claude Code 2.1.358: after Esc it refuses the plugin's prompts until the person does
 something in that chat. Its `consent` marks a prompt as the answer to a press on the plugin's own pane. It did
 not help while the press handler returned before the prompt was sent. To be tried once more with the prompt sent inside
-the handler; used if it works, left out if not. It is never used for an answer from the view, which is no such press.
+the handler; used if it works, left out if not. It does work, with the handler waiting for the prompt, on 2.1.348 as on
+2.1.358, so a press in the pane sends what waits even after Esc. It is never used for an answer from the view, which is no such press.
 
 ## Storage
 

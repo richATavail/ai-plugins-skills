@@ -524,15 +524,15 @@ export const heldText = (item: DecisionItem): string | null => {
 
 /**
  * What to say of the answers held in `before` that would have been sent and
- * whose decisions are open no more in `after`, a sentence for each: with the
- * decision went the answer.
+ * whose decisions are open no more in `after`, a sentence for each. It is true
+ * too of one that was sent between the two, as while the computer slept.
  */
 export const heldGone = (before: readonly Item[], after: readonly Item[]): string[] =>
   before.filter(isHeld).flatMap(item => {
     const now = after.find(one => isSameItem(one, item))
-    if (now === undefined) return [`${item.id} is no longer in the ledger, and the answer you held to it went with it.`]
+    if (now === undefined) return [`${item.id} is no longer in the ledger, so your answer to it is held no more.`]
 
-    return isOutstanding(now) ? [] : [`${item.id} is ${now.status}, and the answer you held to it went with it.`]
+    return isOutstanding(now) ? [] : [`${item.id} is ${now.status}, so your answer to it is held no more.`]
   })
 
 /** What a chat that begins says while answers are held; null when none are to be. */

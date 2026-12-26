@@ -80,6 +80,8 @@ type Machine = {
   // `ledger.db-wal`; null for one not there. Without this, a database that
   // never changes.
   stat?: (name: string) => { size: number; mtimeMs: number } | null
+  // Waited on before that is answered for the database.
+  stating?: () => Promise<void>
   // What the host says it runs on; without this, a Mac.
   machine?: { sysname: string; machine: string }
   // What the ledger's program says of a folder's project, which is asked on Windows.
@@ -160,9 +162,12 @@ function world(
   on('command.register', () => ({ value: { command: 'ledger' } }))
   on('tool.register', () => ({ value: { tool: TOOL } }))
   on('fs.exists', (_$, e) => ({ value: e.path in machine.files }))
-  on('fs.stat', (_$, e) => {
+  on('fs.stat', async (_$, e) => {
     const name = e.path.slice(e.path.lastIndexOf('/') + 1)
-    if (name === 'ledger.db') calls.looked += 1
+    if (name === 'ledger.db') {
+      calls.looked += 1
+      await machine.stating?.()
+    }
     const found = machine.stat === undefined ? { size: 4096, mtimeMs: 1 } : machine.stat(name)
     return found === null ? { deny: `ENOENT: ${e.path}` } : { value: { kind: 'file', isLink: false, ...found } }
   })
@@ -2789,6 +2794,158 @@ describe('answering a decision from the pane', () => {
     await ui.unmount()
   })
 
+  // After Esc, Claude Code takes from a plugin only what answers an act of the
+  // person's, and that only until the act's handler returns. That such a prompt
+  // carries `consent` no hook is shown, and no test here sees; it was tried live.
+  test('a press that sends something is not over before that has gone in', async ($, on) => {
+    const ledger = waiting()
+    const { clock } = lookingAt(on, ledger)
+    let goesIn = () => {}
+    let sent = 0
+    on('prompt.submit', async (_$, e) => {
+      sent += 1
+      await new Promise<void>(resolve => {
+        goesIn = resolve
+      })
+      return { text: e.text }
+    })
+    await start($)
+    const ui = await expandedPane($)
+    const isOver = async (key: string) => {
+      const before = sent
+      let over = false
+      const pressed = ui.press({ key }).then(() => {
+        over = true
+      })
+      while (sent === before && !over) await clock.advance(1)
+      const early = over
+      goesIn()
+      await pressed
+      return early
+    }
+    expect(await isOver(OPTION_B)).toBe(false)
+    await begin($)
+    await end($)
+    ledger.isOn = true
+    ledger.kept = ['(a) Up']
+    await callQuery($, { kind: 'decision' })
+    expect(await isOver('send')).toBe(false)
+    expect(sent).toBe(2)
+    await ui.unmount()
+  })
+
+  // The last answer of a batch lets the set go, and is a press like any other.
+  test('the press that completes a batch sends it, and waits for no look', async ($, on) => {
+    const ledger = waiting()
+    lookingAt(on, ledger)
+    const seen = promptBox(on)
+    ledger.isOn = true
+    ledger.outcome = 'held'
+    await start($)
+    const ui = await expandedPane($)
+    ledger.held = ['(a) Up', '(b) Down']
+    await ui.press({ key: OPTION_B })
+    expect(said(seen)).toEqual(['(a) Up+(b) Down'])
+    await ui.unmount()
+  })
+
+  // Sent by a look first, it would be refused after Esc, though the person had
+  // just pressed.
+  test('a look that comes while a press is handled leaves the sending to it', async ($, on) => {
+    const ledger = waiting()
+    const sent: string[] = []
+    let stats = 0
+    let byLook: number | null = null
+    // The press looks at the file as it reads the ledger again, its answer
+    // written, and once more as it begins to send, where a look overtakes it.
+    const stating = async () => {
+      if (ledger.given.length === 0 || byLook !== null) return
+      stats += 1
+      if (stats !== 2) return
+      byLook = 0
+      await clock.advance(LOOK_MS)
+      for (let n = 0; n < 50; n += 1) await clock.advance(1)
+      byLook = sent.length
+    }
+    const { clock } = lookingAt(on, ledger, { stating })
+    on('prompt.submit', (_$, e) => {
+      sent.push(e.text)
+      return { text: e.text }
+    })
+    await start($)
+    const ui = await expandedPane($)
+    await ui.press({ key: OPTION_B })
+    expect(byLook).toBe(0)
+    expect(sent).toHaveLength(1)
+    await ui.unmount()
+  })
+
+  test('a press that comes while a look is sending waits for that, and then sends what is left', async ($, on) => {
+    const ledger = waiting('one')
+    const { clock } = lookingAt(on, ledger)
+    const sent: { text: string }[] = []
+    let refuse = () => {}
+    on('prompt.submit', async (_$, e) => {
+      sent.push({ text: e.text })
+      if (sent.length > 1) return { text: e.text }
+      await new Promise<void>(resolve => {
+        refuse = resolve
+      })
+      return { drop: 'not now' }
+    })
+    await start($)
+    const ui = await expandedPane($)
+    await clock.advance(LOOK_MS)
+    expect(sent).toHaveLength(1)
+    const pressed = ui.press({ key: OPTION_B })
+    while (ledger.given.length === 0) await clock.advance(1)
+    refuse()
+    await pressed
+    expect(said({ submitted: sent })[1]).toContain('(b) Down')
+    expect(ledger.given).toEqual([])
+    await ui.unmount()
+  })
+
+  // The last question of a set need not be answered for the others to go.
+  for (const how of ['dropping', 'resolving'] as const) {
+    test(`${how} the last question left sends what is held`, async ($, on) => {
+      const ledger = waiting()
+      lookingAt(on, ledger)
+      const seen = promptBox(on)
+      ledger.isOn = true
+      await start($)
+      const ui = await openPane($)
+      await ui.press({ key: ITEM })
+      ledger.held = ['(a) Up', '(b) Down']
+      if (how === 'dropping') await ui.press({ key: 'drop' })
+      else {
+        await ui.press({ key: 'resolve' })
+        await $.ui.input({ plugin: 'ledger-pane', key: 'resolution', text: 'Up' })
+      }
+      expect(said(seen)).toEqual(['(a) Up+(b) Down'])
+      await ui.unmount()
+    })
+  }
+
+  // The turn a prompt was to begin belongs to the chat that is gone.
+  test('after a press and a `/clear`, the new chat gets its answers', async ($, on) => {
+    const ledger = waiting()
+    let id = 's1'
+    const { clock } = lookingAt(on, ledger, { id: () => id })
+    const seen = promptBox(on)
+    await start($)
+    const ui = await expandedPane($)
+    await ui.press({ key: OPTION_B })
+    await ui.press({ key: OPTION_B })
+    expect(seen.submitted).toHaveLength(1)
+    await $.session.end({ reason: 'clear', sessionId: 's1' } as Parameters<Engine['session']['end']>[0])
+    ledger.asker = 's2'
+    id = 's2'
+    await clock.advance(2 * LOOK_MS)
+    expect(seen.submitted).toHaveLength(2)
+    await ui.unmount()
+  })
+
   // The person does something, which may be what Claude Code waited for.
   test('another option pressed has what was refused tried again', async ($, on) => {
     const ledger = waiting('one')
@@ -2984,8 +3141,8 @@ describe('answering a decision from the pane', () => {
     ledger.write()
     await clock.advance(LOOK_MS)
     expect(told.toSorted()).toEqual([
-      'D-A9Z6 is dropped, and the answer you held to it went with it.',
-      'D-B2C3 is no longer in the ledger, and the answer you held to it went with it.',
+      'D-A9Z6 is dropped, so your answer to it is held no more.',
+      'D-B2C3 is no longer in the ledger, so your answer to it is held no more.',
     ])
     ledger.write()
     await clock.advance(LOOK_MS)
@@ -3022,7 +3179,7 @@ describe('answering a decision from the pane', () => {
     ledger.rows = () => []
     ledger.write()
     await callQuery($, { kind: 'decision' })
-    expect(told).toEqual(['D-A9Z6 is no longer in the ledger, and the answer you held to it went with it.'])
+    expect(told).toEqual(['D-A9Z6 is no longer in the ledger, so your answer to it is held no more.'])
     await ui.unmount()
   })
 
@@ -3218,6 +3375,13 @@ describe('answering a decision from the pane', () => {
     ['the turn failed', ['one', 'two'], {}, '', 'error'],
     ['all are settled', ['one', 'two'], { status: 'resolved' }, '', 'answer'],
     ['they were reworded', ['one', 'two'], { edited_at: '2026-12-21T13:00:00.000Z' }, '', 'answer'],
+    [
+      'another answer is held to each',
+      ['one', 'two'],
+      { held: JSON.stringify({ action: 'answered', detail: '(b) Down', at: ANSWERED_AT, stands: 1 }) },
+      '',
+      'answer',
+    ],
     ['Claude named them all', ['one', 'two'], {}, 'D-A9Z6 and D-B2C3 wait for the build.', 'answer'],
   ] as const) {
     test(`Claude is not reminded when ${when}`, async ($, on) => {
@@ -3543,7 +3707,10 @@ describe('answering a decision from the pane', () => {
     const ui = await openPane($)
     await ui.press({ key: ITEM })
     await ui.press({ key: ITEM })
-    await ui.press({ key: OPTION_B })
+    // It waits for the one under way, but not for long.
+    const pressed = ui.press({ key: OPTION_B })
+    await clock.advance(LOOK_MS)
+    await pressed
     await $.session.end({ reason: 'prompt_input_exit', sessionId: 's1' } as Parameters<Engine['session']['end']>[0])
     expect(ledger.given).toEqual(['one', '(b) Down'])
     await ui.unmount()

@@ -249,8 +249,9 @@ its pane open or not, or when you next open that chat. An editor may show only C
 reply: Zed does not show the answer above it.
 
 All answers that wait go to Claude in one message. If it leaves one of several open without a word about
-it, it is reminded once. Claude Code takes nothing from a plugin after you stop Claude with
-Esc, until you do something in the chat: an answer given then waits, and goes once Claude's next turn has ended.
+it, it is reminded once. After you stop Claude with Esc, an answer you give in the pane still goes at once. One given in
+the terminal waits: Claude Code takes nothing from a plugin then until you do something in the chat, and the answer
+goes with the next you give in the pane, or once Claude's next turn has ended.
 
 ### Answering several questions in a batch
 

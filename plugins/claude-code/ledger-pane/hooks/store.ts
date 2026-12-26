@@ -1912,13 +1912,16 @@ COMMIT;`)
  * Leaves the answers that {@link takeAnswers} gave, and that did not reach
  * Claude, waiting as they were; but for one to a decision that the person has
  * since held another to, which is withdrawn as {@link giveAnswer} would have.
+ * One held before it was given, which a version without the batch leaves there,
+ * is the older of the two and does not count.
  */
 export async function returnAnswers(run: Runner, marks: readonly EventMark[]): Promise<void> {
   const isMarked = `(seq, item_id, action, at) IN (
   SELECT json_extract(value, '$.seq'), json_extract(value, '$.itemId'), json_extract(value, '$.action'), json_extract(value, '$.at')
   FROM json_each(${literal(marks)}))`
   await run(`BEGIN IMMEDIATE;
-DELETE FROM events WHERE ${isMarked} AND (project, tracker, item_id) IN (SELECT project, tracker, item_id FROM held_answers);
+DELETE FROM events WHERE ${isMarked} AND EXISTS (SELECT 1 FROM held_answers AS h
+  WHERE h.project = events.project AND h.tracker = events.tracker AND h.item_id = events.item_id AND h.after_seq >= events.seq);
 UPDATE events SET delivered = 0 WHERE ${isMarked};
 COMMIT;`)
 }

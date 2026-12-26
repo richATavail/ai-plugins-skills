@@ -697,12 +697,13 @@ impl State {
 	}
 
 	/// Tells of the decisions, by ID and with how each was settled if it was,
-	/// that went with an answer held to them.
+	/// that had an answer held to them. It is true too of one that was sent
+	/// since the last read, as while the computer slept.
 	pub(crate) fn tell_gone(&mut self, gone: &[(String, Option<Outcome>)]) {
 		let answer = match gone.len() {
 			0 => return,
-			1 => "the answer you held to it",
-			_ => "the answers you held to them",
+			1 => "your answer to it is",
+			_ => "your answers to them are",
 		};
 		let each: Vec<String> = gone
 			.iter()
@@ -711,7 +712,10 @@ impl State {
 				None => format!("{id} is no longer in the ledger"),
 			})
 			.collect();
-		self.say(format!("{}, and {answer} went too.", each.join(", ")), true);
+		self.say(
+			format!("{}, so {answer} held no more.", each.join(", ")),
+			true,
+		);
 	}
 
 	/// Takes what an act came to.

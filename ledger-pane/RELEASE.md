@@ -1,5 +1,12 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.2.0**
+
+- **Answer several questions in a batch.** Press `b`, in the terminal view or the pane, and what you answer is held: no agent acts on your first answer while you are still at the third. `b` again sends it all, and the last question answered sends it by itself. `w` takes an answer back.
+- Several answers to one Claude Code chat now go in one message, no longer one after the other. If Claude leaves one of them open without a word about it, it is reminded once.
+- Fixed: an answer given in the pane after you had stopped Claude with Esc was lost. It goes at once now. One given in the terminal view waits until you answer something in the pane, or until Claude's next turn has ended.
+- Once you have it, run `/reload-plugins` in each open chat, and close and reopen each open terminal view. Your ledger stays as it is, with a copy made first; 3.1 goes on working beside it, but shows nothing of what is held.
+
 **New in 3.1.4**
 
 - Fixed: an answer given in the terminal view did not reach a waiting Claude Code chat once a subagent had started to work in the background, until the chat's next turn had ended.

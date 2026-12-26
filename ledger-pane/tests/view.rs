@@ -1240,12 +1240,12 @@ fn a_held_answer_that_goes_is_told_and_no_other() {
 		shown.take();
 	}
 	let screen = shown.screen.screen().contents();
-	assert!(!screen.contains("went too"), "{screen}");
+	assert!(!screen.contains("held no more"), "{screen}");
 	// Taken back in another window, it went as they meant.
 	ledger.take_back(ROOT, &[&first]).expect("it is written");
 	shown.until("without it", |screen| !screen.contents().contains("1 held"));
 	let screen = shown.screen.screen().contents();
-	assert!(!screen.contains("went too"), "{screen}");
+	assert!(!screen.contains("held no more"), "{screen}");
 	ledger
 		.answer(ROOT, &first, &said, None)
 		.expect("it is written");
@@ -1257,5 +1257,5 @@ fn a_held_answer_that_goes_is_told_and_no_other() {
 	ledger
 		.settle_decision(ROOT, &first, &settled, By::Agent(&raiser))
 		.expect("it is written");
-	shown.see("is resolved, and the answer you held to it went too.");
+	shown.see("is resolved, so your answer to it is held no more.");
 }
