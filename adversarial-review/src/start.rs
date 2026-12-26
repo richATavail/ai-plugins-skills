@@ -15,6 +15,7 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::{
+	between,
 	brief::{Brief, Target},
 	config,
 	exact::{State, Wanted},
@@ -213,7 +214,7 @@ pub(crate) fn others(listed: &[u8]) -> Vec<String> {
 
 /// Asks git about the change since a commit, with the configured paths left
 /// out.
-fn about(
+pub(crate) fn about(
 	root: &Path,
 	specs: &[String],
 	first: &[&str],
@@ -382,6 +383,15 @@ fn folder_quoted(folder: &Path) -> String {
 	}
 }
 
+/// What came of beginning a run on an exact state.
+pub(crate) enum Exactly {
+	/// A run.
+	Begun(Copied),
+	/// Nothing was made, since the state is no other than its base. For a second
+	/// look what is to be known of that, as in [`Copied::notes`].
+	Nothing(Vec<String>),
+}
+
 /// A run that was begun on an exact state.
 pub(crate) struct Copied {
 	/// Its folder.
@@ -394,10 +404,12 @@ pub(crate) struct Copied {
 	pub(crate) stat: String,
 	/// What the disk could not hold; empty for nothing.
 	pub(crate) lacks: String,
+	/// For a second look, what came since that nobody looks at, or that others
+	/// did.
+	pub(crate) notes: Vec<String>,
 }
 
-/// Begins a run on an exact state; `None`, with nothing made, where that is no
-/// other than its base.
+/// Begins a run on an exact state, unless that is no other than its base.
 ///
 /// # Errors
 /// Why it cannot be begun, with nothing left behind.
@@ -407,7 +419,7 @@ pub(crate) fn on_exact(
 	choices: &Choices,
 	home: Option<&Path>,
 	now: SystemTime,
-) -> Result<Option<Copied>, String> {
+) -> Result<Exactly, String> {
 	check_dimensions(&wanted.dimensions, choices)?;
 	let root = state.root.clone();
 	let unit = unit_of(&root, wanted.unit.as_deref())?;
@@ -424,8 +436,21 @@ pub(crate) fn on_exact(
 	];
 	let stat = about(&root, &specs, &asked)?;
 	let stat = String::from_utf8_lossy(&stat).into_owned();
+	let (mut notes, mut gap) = (Vec::new(), String::new());
+	let mut since = choices.since.clone();
+	if let Some(since) = &mut since {
+		if wanted.since.is_some() {
+			notes = between::merges(since, &state, &specs);
+		} else {
+			// A base was given.
+			gap = between::gap(since, &state, &specs);
+			notes.extend((!gap.is_empty()).then(|| gap.clone()));
+			since.is_apart = state.tree_of(&base)? != since.tree;
+		}
+		notes.extend(between::merging(&state, &specs));
+	}
 	if stat.trim().is_empty() {
-		return Ok(None);
+		return Ok(Exactly::Nothing(notes));
 	}
 	let diff_command = format!(
 		"git -C {} diff {base} {tree} -- {}",
@@ -467,7 +492,7 @@ pub(crate) fn on_exact(
 			is_wovenspec: choices.variant == "wovenspec",
 			chosen: &choices.chosen,
 			program: choices.program.as_ref(),
-			since: choices.since.as_ref(),
+			since: since.as_ref(),
 			checks: &choices.checks,
 			ignored: &ignored,
 		};
@@ -478,6 +503,12 @@ pub(crate) fn on_exact(
 		more.insert("exact".into(), kept.clone().into());
 		if let Some(since) = &choices.since {
 			more.insert("since".into(), since.run_id.clone().into());
+			if !since.other.is_empty() {
+				more.insert("since_other".into(), since.other.clone().into());
+			}
+			if !gap.is_empty() {
+				more.insert("since_gap".into(), gap.clone().into());
+			}
 			for (name, text) in since.files() {
 				replace(&run.join(name), &text)?;
 			}
@@ -491,12 +522,13 @@ pub(crate) fn on_exact(
 		// It was made here a moment ago, and nobody was told of it.
 		let _ = fs::remove_dir_all(&run);
 	})?;
-	Ok(Some(Copied {
+	Ok(Exactly::Begun(Copied {
 		run,
 		copy,
 		diff_command,
 		stat,
 		lacks,
+		notes,
 	}))
 }
 

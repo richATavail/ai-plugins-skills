@@ -4,14 +4,15 @@
 //! It is given the defects and not what became of them. How somebody says that
 //! one was mended is a claim that it works, and those never reach a reviewer.
 
-use std::{fs, path::Path};
+use std::{collections::HashSet, fs, path::Path};
 
 use serde_json::{Value, json};
 
 use crate::{
 	brief::fenced,
 	json::{self, Object},
-	run::{self, Finding, Run, SEVERITIES},
+	pair::Pair,
+	run::{self, Facts, Finding, Run, SEVERITIES},
 };
 
 /// The file with the earlier findings.
@@ -31,6 +32,30 @@ const SAYS: [(&str, &str); 3] = [
 /// review, whose own may have the same.
 const LEFT_OVER: &str = "E-";
 
+/// What stands before the ID of a finding of the other review, where the
+/// earlier one was one of two.
+const OTHER: &str = "B-";
+
+/// Whether an ID is one that only a finding of an earlier review has.
+pub(crate) fn is_reserved(id: &str) -> bool {
+	id.starts_with(LEFT_OVER) || id.starts_with(OTHER)
+}
+
+/// Gives each finding an ID of its own. In a run of an older version a
+/// reviewer may have taken one that was on its list, and one answer would then
+/// count for two.
+fn apart(findings: &mut [Listed]) {
+	let mut taken = HashSet::new();
+	for one in findings {
+		let id = one.id.clone();
+		let mut number = 2;
+		while !taken.insert(one.id.clone()) {
+			one.id = format!("{id}-{number}");
+			number += 1;
+		}
+	}
+}
+
 /// A finding of an earlier review, without what became of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listed {
@@ -48,6 +73,8 @@ pub struct Listed {
 	failure_scenario: String,
 	/// Other places with the same defect.
 	also_at: Vec<String>,
+	/// The findings beside it that somebody held to be the same defect.
+	same_as: Vec<String>,
 }
 
 impl Listed {
@@ -61,6 +88,7 @@ impl Listed {
 			summary: one.summary,
 			failure_scenario: one.failure_scenario,
 			also_at: one.also_at,
+			same_as: Vec::new(),
 		}
 	}
 
@@ -76,51 +104,64 @@ impl Listed {
 			summary: text(raw, "summary"),
 			failure_scenario: text(raw, "failure_scenario"),
 			also_at: also.map(str::to_owned).collect(),
+			same_as: Vec::new(),
 		}
 	}
 }
 
 /// The earlier review, as a new one goes by it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Since {
 	/// The name of its run.
 	pub(crate) run_id: String,
+	/// Where it was one of two, the other, whose findings are among these too;
+	/// empty for none.
+	pub(crate) other: String,
 	/// The tree it reviewed.
 	pub(crate) tree: String,
+	/// What it compared that with.
+	pub(crate) base: String,
+	/// The commit it was made on; empty where nothing says so.
+	pub(crate) head: String,
 	/// What it found, but for what is invalid, and before that what it was
-	/// itself to look at again and did not find gone.
+	/// itself to look at again and did not find gone; then the same of the
+	/// other.
 	pub(crate) findings: Vec<Listed>,
-	/// How many of its findings are invalid.
-	pub(crate) invalid: usize,
+	/// What whoever starts a review is to know of these.
+	notes: Vec<String>,
+	/// Whether the change to be reviewed starts from another state than that.
+	pub(crate) is_apart: bool,
 }
 
-impl Since {
-	/// Reads it from its run's folder.
-	///
-	/// # Errors
-	/// Why no second look can go by it.
-	pub(crate) fn read(run: &Path) -> Result<Self, String> {
+/// What one run has to hand over.
+struct Open {
+	/// Its facts.
+	facts: Facts,
+	/// What was left from before it.
+	before: Vec<Listed>,
+	/// What it found.
+	own: Vec<Listed>,
+	/// How many of its findings are invalid.
+	invalid: usize,
+}
+
+impl Open {
+	/// Reads it from a run's folder.
+	fn of(run: &Path) -> Result<Self, String> {
 		let (facts, findings) = Run::standing(run)?;
-		let id = facts.run_id;
 		if facts.state != "complete" {
 			return Err(format!(
-				"the review {id} is not complete, so there is nothing yet to \
-				 look at again"
+				"the review {} is not complete, so there is nothing yet to \
+				 look at again",
+				facts.run_id
 			));
 		}
-		let Some(exact) = facts.exact else {
-			return Err(format!(
-				"the review {id} was not of an exact state, so nothing says \
-				 what it saw: review the change as a whole"
-			));
-		};
 		let all = findings.len();
 		let own: Vec<Listed> = findings
 			.into_iter()
 			.filter(|one| one.status != "invalid")
 			.map(Listed::of)
 			.collect();
-		let invalid = all - own.len();
 		let answers = earlier(run)?.unwrap_or_default();
 		let is_open = |one: &Listed| {
 			answers
@@ -133,22 +174,139 @@ impl Since {
 			let read = |raw: &Object| Ok(Listed::read(raw));
 			run::lines(&run::file(run, LIST)?, LIST, read)?
 		};
-		let left = before.into_iter().filter(is_open).map(|one| Listed {
+		let before = before.into_iter().filter(is_open).map(|one| Listed {
 			id: format!("{LEFT_OVER}{}", one.id),
 			..one
 		});
 		Ok(Self {
+			facts,
+			before: before.collect(),
+			invalid: all - own.len(),
+			own,
+		})
+	}
+
+	/// That some are left out, if any are.
+	fn invalid(&self) -> Option<String> {
+		let (count, s, are) = match self.invalid {
+			0 => return None,
+			1 => (1, "", "is"),
+			count => (count, "s", "are"),
+		};
+		Some(format!(
+			"{count} finding{s} of {} {are} left out, as invalid.",
+			self.facts.run_id
+		))
+	}
+}
+
+impl Since {
+	/// Reads it from its run's folder.
+	///
+	/// # Errors
+	/// Why no second look can go by it.
+	pub(crate) fn read(run: &Path) -> Result<Self, String> {
+		let open = Open::of(run)?;
+		let id = open.facts.run_id.clone();
+		let Some(exact) = open.facts.exact.clone() else {
+			return Err(format!(
+				"the review {id} was not of an exact state, so nothing says \
+				 what it saw: review the change as a whole"
+			));
+		};
+		let mut since = Self {
+			// Before that was kept, a commit alone said it.
+			head: if exact.head.is_empty() {
+				exact.commit
+			} else {
+				exact.head
+			},
 			run_id: id,
 			tree: exact.tree,
-			invalid,
-			findings: left.chain(own).collect(),
-		})
+			base: exact.base,
+			notes: open.invalid().into_iter().collect(),
+			..Self::default()
+		};
+		if let Some(pair) = &open.facts.pair {
+			let folder = run.with_file_name(&pair.other);
+			match since.other_of(&folder, pair, &open) {
+				Ok(other) => {
+					since.other.clone_from(&pair.other);
+					since.notes.push(format!(
+						"The findings of {}, the other review of that state, \
+						 are handed over too, as {OTHER}F1 and so on.",
+						pair.other
+					));
+					since.findings = other;
+				}
+				Err(why) => since.notes.push(format!(
+					"What the other review of that state, {}, found is not \
+					 handed over: {why}.",
+					pair.other
+				)),
+			}
+		}
+		let others = std::mem::take(&mut since.findings);
+		since.findings = open.before;
+		since.findings.extend(open.own);
+		since.findings.extend(others);
+		apart(&mut since.findings);
+		Ok(since)
+	}
+
+	/// What the other review of a pair has to hand over beside this one's.
+	fn other_of(
+		&mut self,
+		folder: &Path,
+		pair: &Pair,
+		open: &Open,
+	) -> Result<Vec<Listed>, String> {
+		if !folder.join("run.json").is_file() {
+			return Err("it is not there any more".into());
+		}
+		let other = Open::of(folder)?;
+		let tree = other.facts.exact.as_ref().map(|exact| &exact.tree);
+		if tree != Some(&self.tree) {
+			return Err("it saw another state".into());
+		}
+		self.notes.extend(other.invalid());
+		// Both may have gone by one list.
+		let is_one = other.facts.since == open.facts.since;
+		let is_new = |one: &Listed| {
+			!is_one || !open.before.iter().any(|own| own.id == one.id)
+		};
+		let same = pair.same.as_deref().unwrap_or_default();
+		let same_as = |id: &str| {
+			let of_it = same.iter().filter(|(_, theirs)| theirs == id);
+			let own = of_it.map(|(own, _)| own);
+			own.filter(|own| open.own.iter().any(|one| one.id == **own))
+				.cloned()
+				.collect()
+		};
+		let before = other.before.into_iter().filter(is_new);
+		let own = other.own.into_iter().map(|one| Listed {
+			same_as: same_as(&one.id),
+			..one
+		});
+		let all = before.chain(own).map(|one| Listed {
+			id: format!("{OTHER}{}", one.id),
+			..one
+		});
+		Ok(all.collect())
+	}
+
+	/// What whoever starts a review is to know of what is handed over.
+	pub(crate) fn notes(&self) -> impl Iterator<Item = String> {
+		self.notes.iter().cloned()
 	}
 
 	/// Those from before the earlier review, by ID.
 	pub(crate) fn left_over(&self) -> impl Iterator<Item = &str> {
 		let ids = self.findings.iter().map(|one| &*one.id);
-		ids.filter(|id| id.starts_with(LEFT_OVER))
+		ids.filter(|id| {
+			let id = id.strip_prefix(OTHER).unwrap_or(id);
+			id.starts_with(LEFT_OVER)
+		})
 	}
 
 	/// What the run's folder keeps of it: the list without what became of
@@ -191,7 +349,15 @@ impl Since {
 				"{}\n\n{}{also}",
 				one.summary, one.failure_scenario
 			));
-			format!("### {} ({}{place})\n\n{what}", one.id, one.severity)
+			let same = if one.same_as.is_empty() {
+				String::new()
+			} else {
+				format!(
+					"\n\nHeld to be the same defect as {}. Answer for each.",
+					one.same_as.join(" and ")
+				)
+			};
+			format!("### {} ({}{place})\n\n{what}{same}", one.id, one.severity)
 		};
 		let all: Vec<String> = self.findings.iter().map(one).collect();
 		all.join("\n\n")

@@ -500,6 +500,10 @@ pub(crate) struct State {
 	commit: String,
 	/// Its tree.
 	pub(crate) tree: String,
+	/// The commit that it was made on: its own, for a patch the base, and else
+	/// what is checked out where the worktree holds it; empty where nothing
+	/// says so.
+	pub(crate) head: String,
 	/// Whether the worktree's index is that tree.
 	pub(crate) is_held: bool,
 	/// Whether the tracked files are as the index has them too.
@@ -577,6 +581,10 @@ impl State {
 				(base.clone(), patched(root, &place, &base, path)?)
 			}
 		};
+		let on_patched = match &wanted.named {
+			Named::Patch(_) => id(root, &base, "commit"),
+			_ => None,
+		};
 		// A patch goes on its base, whatever it is compared with.
 		let (base, given) = match &wanted.since {
 			Some(since) => (since.clone(), None),
@@ -584,6 +592,15 @@ impl State {
 		};
 		let is_held = apart(root, &tree)?.is_empty();
 		let is_live = is_held && unstaged(root)?.is_empty();
+		let checked_out = || {
+			let head = is_held.then(|| id(root, "HEAD", "commit"));
+			head.flatten().unwrap_or_default()
+		};
+		let head = if commit.is_empty() {
+			on_patched.unwrap_or_else(checked_out)
+		} else {
+			commit.clone()
+		};
 		Ok(Self {
 			root: root.to_owned(),
 			kind,
@@ -592,6 +609,7 @@ impl State {
 			base_name: given.unwrap_or_default().to_owned(),
 			commit,
 			tree,
+			head,
 			is_held,
 			is_live,
 			place,
@@ -723,6 +741,9 @@ impl State {
 			add("commit", self.commit.clone().into());
 		}
 		add("tree", self.tree.clone().into());
+		if !self.head.is_empty() {
+			add("head", self.head.clone().into());
+		}
 		add("copy", told(copy).into());
 		add("is_held", self.is_held.into());
 		add("paths", specs.into());

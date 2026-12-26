@@ -181,6 +181,12 @@ first round of user testing and the report changes that followed.
   An independent reader found that two starts at once took tracked files from a copy, since they shared an index; that is mended, with a
   test for it and for each of its other findings. Not tried with a real reviewer, by hand on Windows, or on a Mac's older kind of disk (HFS+).
 
+- **A second look at a mend alone** (0.18.0): the program's tests hold a mend after a merge for each scope, with every earlier finding in the
+  brief and the rest told as not looked at; merges that are committed, staged, of several branches and into another branch; a rebase; a base on another line or older;
+  what is not known; and the
+  findings of two blind reviews, with the same defect named and what both took over once. An independent reader found histories in which the first two versions told a wrong
+  size or nothing; each has a test. Not tried with a real reviewer.
+
 - **Two reviewers** (0.17.0): the program's tests hold that the briefs are the same and name nobody, each refusal with nothing left
   behind, the comparison from both sides, and whether one saw the other. The plugin's hold whose transcript is looked at. Two real reviewers (Sonnet at high and
   at medium) found the same planted defect in a small program, one as one finding and the other as two; neither came

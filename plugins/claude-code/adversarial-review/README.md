@@ -168,6 +168,10 @@ and what was found there as a list to check off: each is gone, still there, or c
 
 - **It isn't told what became of a finding,** only what the defect was. Those marked invalid are left out.
 - What is still there is also a finding of the new review, so you need only settle that one.
+- **After a merge, give `--base` as well** to have only the mend looked at: `--staged --since <run> --base HEAD`, where `HEAD` is the merge.
+  The earlier findings are checked off all the same. The review says how much came in between and is not looked at. Without `--base` you are
+  told which merges are in the change, how much they brought, and which base leaves them out.
+- **After [two blind reviews](#two-reviewers-blind-to-each-other)** name either: the findings of both are checked off, the other's marked `B-`.
 - It works for reviews of an exact state (`--staged`, `--commit`, `--tree`, `--patch`), and for some weeks: git removes
   a state that nothing refers to any more.
 

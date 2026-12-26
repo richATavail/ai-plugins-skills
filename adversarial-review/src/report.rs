@@ -408,9 +408,11 @@ fn not_checked(run: &Run) -> String {
 
 /// What became of what an earlier review found; nothing for a first look.
 fn earlier(run: &Run) -> String {
-	let Some(all) = run.earlier.as_deref().filter(|all| !all.is_empty()) else {
+	let all = run.earlier.as_deref().unwrap_or_default();
+	let gap = unless_empty("<p>", &esc(&run.facts.since_gap), "</p>");
+	if all.is_empty() && gap.is_empty() {
 		return String::new();
-	};
+	}
 	let items: String = all
 		.iter()
 		.map(|one| {
@@ -428,11 +430,18 @@ fn earlier(run: &Run) -> String {
 			)
 		})
 		.collect();
-	format!(
-		"\n<h2>What review {} found</h2><p>{}</p><ul>{items}</ul>",
-		esc(&run.facts.since),
-		esc(&second::words(all))
-	)
+	let mut whose = format!("review {}", run.facts.since);
+	if !run.facts.since_other.is_empty() {
+		let other = &run.facts.since_other;
+		whose = format!("reviews {} and {other} (B-)", run.facts.since);
+	}
+	let list = if all.is_empty() {
+		"<p>Nothing.</p>".to_owned()
+	} else {
+		let words = esc(&second::words(all));
+		format!("<p>{words}</p><ul>{items}</ul>")
+	};
+	format!("\n<h2>What {} found</h2>{list}{gap}", esc(&whose))
 }
 
 /// What this review and the other of its pair found, side by side; nothing for a

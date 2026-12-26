@@ -445,14 +445,28 @@ can give `program`, and the brief then has a section on it.
 
 ### 5.9 A second look
 
-`since` names the run of an earlier review of an exact state. The base is then the tree which that one reviewed, and all of
+`since` names the run of an earlier review of an exact state. The base is then the tree which that one reviewed, unless `base` is given, and all of
 §5.7 holds. The reviewer is a fresh one.
 
 - **It gets the earlier findings, and not what became of them.** That one was mended is a claim that the change works
   (§5.1). Those marked invalid are left out, and the start says how many.
 - What the earlier review was itself to look at again, and did not find gone, is taken over, its ID with `E-` before it. So nothing is
   lost along a row of looks.
-- A patch is applied to its base as ever, and what comes of it compared with the earlier tree. The other scopes take no `base`.
+- **`base` has only the mend looked at**, and the earlier findings checked off all the same: a merge in between was once twelve times the size of the
+  mend. The brief then says that they were found in another state and may lie outside the change. How much lies between and is not
+  looked at, such as how a conflict was resolved, is told at the start, at the end and in the report (`since_gap`). A `base` that is older than the earlier
+  state leaves nothing out.
+  It is worked out from the states, file by file: a base on another line lacks the reviewed work, which is then looked at once more and is no gap;
+  reviewed work that a merge or a revert dropped is one.
+  It is said as well where nothing is left to review.
+- **Without it a start names every merge** since, with how much it brought, and what to give instead: the last merge as `base`, or
+  where nothing came after it the commit before. Nothing tells a merge of the mend's own branch from one of others' work, so both are named. They are looked for on the way back to the commit that holds the earlier state: `exact` keeps
+  `head`, the commit a state was made on, and what was staged then may have been committed since. If no commit holds it, as after a rebase, that is said, and so is what cannot be
+  known. A merge that is staged and not committed is named whatever the base. Others' work that came as a plain commit, a squashed merge or a cherry-pick looks like any other and is not told apart; the size of the whole change is told for that.
+  Merged files are not left out by themselves: a mend may touch them too.
+- **After two blind reviews** (§5.11) the findings of both are handed over, the other's with `B-` before the ID, each with an answer of its own. One
+  that somebody held to be the same defect says so. What both had taken over is there once. A reviewer's own finding cannot have an ID that begins with `E-` or `B-`. `since_other` in `run.json` names the other.
+- A patch is applied to its base as ever, and what comes of it compared with the earlier tree.
 - For each it records `rechecked`: `gone`, `still_there` or `cannot_tell`, with why, in `rechecks.jsonl`; the last word
   counts. What is still there it also records as a finding of its own, so that the run is settled by itself.
   `ready` is refused while a high one is not gone, and that one is not, after `ready`.

@@ -255,6 +255,13 @@ impl Brief<'_> {
 				),
 				_ => Piece::Given(String::new()),
 			},
+			"SINCE_FROM" => {
+				ours(if self.since.is_some_and(|since| since.is_apart) {
+					"Exact: SINCE_FROM elsewhere"
+				} else {
+					"Exact: SINCE_FROM"
+				})
+			}
 			"EARLIER" => {
 				Piece::Given(self.since.map_or_else(String::new, Since::listed))
 			}

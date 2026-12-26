@@ -25,7 +25,7 @@ use crate::{
 	runs::replace,
 	second::Since,
 	settings::{Asked, Checklist, Chosen, Settings},
-	start::{self, Change, Choices},
+	start::{self, Change, Choices, Exactly},
 	target::{self, Measurement, Parts},
 	writer::{self, Checked},
 };
@@ -163,7 +163,8 @@ fn dimensions(
 	names.iter().map(one).collect()
 }
 
-/// Has a review begin at the state that an earlier one saw.
+/// Has a review begin at the state that an earlier one saw, unless it was given
+/// a base.
 fn start_from(
 	root: &Path,
 	since: &Since,
@@ -181,10 +182,8 @@ fn start_from(
 	};
 	let is_patch = matches!(wanted.named, Named::Patch(_));
 	if wanted.base.is_some() && !is_patch {
-		return Err("a second look starts from the state that the earlier \
-		            review saw, so leave out base, which only a patch needs \
-		            to be applied to"
-			.into());
+		// The change is measured from there, as without an earlier review.
+		return Ok(());
 	}
 	let name = format!("{}^{{tree}}", since.tree);
 	let asked = ["rev-parse", "--verify", "-q", "--end-of-options", &name];
@@ -426,16 +425,7 @@ pub(crate) fn launch(
 				dimensions(&settings, &chosen, false, &wanted.dimensions)?;
 			let state = state.ok_or("there is no state to review")?;
 			let mut notes = state.notes()?;
-			if let Some(since) = since.as_ref().filter(|one| one.invalid > 0) {
-				let (count, s, are) = match since.invalid {
-					1 => (1, "", "is"),
-					count => (count, "s", "are"),
-				};
-				notes.push(format!(
-					"{count} finding{s} of {} {are} left out, as invalid.",
-					since.run_id
-				));
-			}
+			notes.extend(since.iter().flat_map(Since::notes));
 			let left = since.iter().flat_map(|one| one.left_over());
 			let left: Vec<&str> = left.collect();
 			if !left.is_empty() {
@@ -454,12 +444,17 @@ pub(crate) fn launch(
 			let (kind, base) = (state.kind, state.base.clone());
 			let tree = state.tree.clone();
 			let begun = start::on_exact(state, &wanted, &choices, home, now)?;
-			let Some(begun) = begun else {
-				return Ok(json!({
-					"run": null, "why": "there is nothing to review",
-					"notes": notes,
-				}));
+			let begun = match begun {
+				Exactly::Begun(begun) => begun,
+				Exactly::Nothing(more) => {
+					notes.extend(more);
+					return Ok(json!({
+						"run": null, "why": "there is nothing to review",
+						"notes": notes,
+					}));
+				}
 			};
+			notes.extend(begun.notes);
 			if !begun.lacks.is_empty() {
 				notes.push(begun.lacks);
 			}

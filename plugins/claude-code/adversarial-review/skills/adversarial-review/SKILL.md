@@ -52,8 +52,10 @@ or begins with `--`.
   staged, that commit, that tree, or the base with that patch applied. `scope` in §5 has the same
   names. Without `--base` it is `HEAD`, and for a commit its parent. The reviewer reads a copy
   outside of the project, so that work can go on. §4 does not ask for a scope.
-- **`--since <run>`**: a second look, only with one of those four, without `deep`, and without `--base` but for `--patch`, which is applied to that: `since` in §5. The change is
-  what came since the state that run reviewed, and the reviewer checks off what was found there.
+- **`--since <run>`**: a second look, only with one of those four, without `deep`: `since` in §5. The change is
+  what came since the state that run reviewed, or, with `--base`, since that; for `--patch` it is what the patch is applied to. The
+  reviewer checks off what was found there either way. Tell the user each of `notes`: a merge in the change, or what nobody looks at. Where one
+  names a merge, ask before you launch anybody whether to go on or to start again with the `base` it gives.
 - **`--second <profile>`**: only with one of those four, and without `deep`. Two reviewers, blind to each other: `second` in §5,
   with that `profile`. The first is chosen as ever. If the user names a model or an effort for the second in so many words, give
   those in its place. It costs a second review.
@@ -235,7 +237,7 @@ verdict was applied to, those of a failed reviewer among them.
    which keeps the files as they are.
 3. Tell the user, in this order: the conclusion, as `conclusion.words` has it, with
    each `why` in `conclusion.given` as the reviewer wrote it; what was not checked,
-   from `not_checked`; for an exact state the `words` of `moved_on`, unless it is `null`, for a second look the `words` of `earlier`, and each in it that is not `gone`, unless it is `null`; where `program_replaced` is `true`, that the program was replaced while the reviewer ran it; the `counts` by severity, and the one-line summary of each finding
+   from `not_checked`; for an exact state the `words` of `moved_on`, unless it is `null`, for a second look the `words` of `earlier`, and each in it that is not `gone`, unless it is `null`, and `since_gap`, unless that is `null`; where `program_replaced` is `true`, that the program was replaced while the reviewer ran it; the `counts` by severity, and the one-line summary of each finding
    in `high`; the `words` and `took` of `cost`, unless it is `null`; the `words` and `names` of `left`, unless it is `null`, as the reviewer's trials in the run's directory; the `words` of `holds`, unless it is `null`, as what the review holds on disk until it is closed; and the `report`, which is a `file://` address. Say which review it
    was: goal-checked or blind. The conclusion is the reviewer's: do not soften it, argue
    with it or add your own. Where `says` in it is `null`, say plainly that there is none and whose

@@ -143,6 +143,8 @@ pub struct Exact {
 	pub commit: String,
 	/// Its tree.
 	pub tree: String,
+	/// The commit it was made on; empty where nothing says so.
+	pub head: String,
 	/// The commit or the tree it was compared with.
 	pub base: String,
 	/// The paths that counted, as git takes them.
@@ -172,6 +174,7 @@ fn exact(raw: &Object) -> Result<Exact, String> {
 		)?,
 		commit: id("commit", Some(""))?,
 		tree: id("tree", None)?,
+		head: id("head", Some(""))?,
 		base: id("base", None)?,
 		paths: texts(raw, "paths")?,
 		is_held: raw.get("is_held") == Some(&true.into()),
@@ -239,6 +242,12 @@ pub struct Facts {
 	pub pair: Option<Pair>,
 	/// The run whose state this one starts from; empty for a first look.
 	pub since: String,
+	/// Where that was one of two, the other, whose findings were handed over
+	/// too; empty for none.
+	pub since_other: String,
+	/// What came between the two and nobody looked at, in words; empty for
+	/// nothing.
+	pub since_gap: String,
 	/// What there was to run; `None` for nothing.
 	pub program: Option<Program>,
 	/// What the reviewers left in the folder, as counted at the end.
@@ -599,6 +608,8 @@ pub fn facts(given: &str) -> Result<Facts, String> {
 		worktree: text(raw, "worktree", Some(""))?,
 		branch: text(raw, "branch", Some(""))?,
 		since: text(raw, "since", Some(""))?,
+		since_other: text(raw, "since_other", Some(""))?,
+		since_gap: text(raw, "since_gap", Some(""))?,
 		pair: raw
 			.get("pair")
 			.and_then(Value::as_object)

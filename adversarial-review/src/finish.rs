@@ -54,6 +54,9 @@ pub struct Ended {
 	pub holds: Option<Holds>,
 	/// What became of what an earlier review found.
 	pub earlier: Option<Vec<Earlier>>,
+	/// What came since that review and nobody looked at, in words; empty for
+	/// nothing.
+	pub since_gap: String,
 	/// What it cost, as far as that is known by then.
 	pub cost: Option<Cost>,
 }
@@ -124,6 +127,7 @@ pub(crate) fn finish_held(
 		moved_on: None,
 		cost: None,
 		earlier: None,
+		since_gap: String::new(),
 		is_replaced: false,
 		left: Left::of(run),
 		holds: None,
@@ -193,6 +197,7 @@ pub(crate) fn finish_held(
 	ended.gaps = read.gaps;
 	ended.cost = read.cost;
 	ended.earlier = read.earlier;
+	ended.since_gap = read.facts.since_gap;
 	ended.coverage = read
 		.scope
 		.map(|scope| (scope.read_count(), scope.files.len()));

@@ -746,8 +746,13 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 		all.gap();
 	}
 	let earlier = written.earlier.as_deref().unwrap_or_default();
-	if !earlier.is_empty() {
-		let title = "Found by an earlier review";
+	let gap = &facts.since_gap;
+	if !earlier.is_empty() || !gap.is_empty() {
+		let title = if facts.since_other.is_empty() {
+			"Found by an earlier review"
+		} else {
+			"Found by two earlier reviews"
+		};
 		all.lines.push(vec![piece(title, Some(Tag::Heading))]);
 		for one in earlier {
 			let mark = match one.words() {
@@ -763,6 +768,9 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 				all.lines.push(vec![lead, piece(text, None)]);
 				lead = piece(" ".repeat(indent), None);
 			}
+		}
+		if !gap.is_empty() {
+			all.add(muted(&plain_line(gap)));
 		}
 		all.gap();
 	}
@@ -2825,6 +2833,7 @@ export async function charge(card: Card, order: Order) {
 			facts.exact = Some(Exact {
 				kind: "staged".to_owned(),
 				commit: String::new(),
+				head: String::new(),
 				tree: "ab".to_owned(),
 				base: "cd".to_owned(),
 				paths: Vec::new(),

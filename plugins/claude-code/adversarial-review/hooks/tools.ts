@@ -58,7 +58,7 @@ const change = (start: string) => ({
   scope: SCOPES,
   base: text(
     'branch: the branch to compare with. staged and patch: a commit or tree, HEAD when left out. commit: likewise, its parent when left out. ' +
-      'tree: needed. For the next patch of a stack, the tree that the start before it gave',
+      'tree: needed, but for a second look. For the next patch of a stack, the tree that the start before it gave',
   ),
   commit: text('commit: which one'),
   tree: text('tree: which one'),
@@ -79,7 +79,7 @@ const PROGRAM = object(
 )
 
 const SINCE = text(
-  'for a second look: the run of an earlier review of an exact state. The change is then what came since that state, and the reviewer checks off what was found there. Goes with staged, commit, tree or patch, and takes the place of base, which only a patch still needs: what it is applied to',
+  'for a second look: the run of an earlier review of an exact state. The change is then what came since that state, and the reviewer checks off what was found there. Goes with staged, commit, tree or patch. To have only a mend looked at, as after a merge, give base too: the change is then what came after that, and the earlier findings are checked off all the same; the start says what is not looked at. For a patch, base stays what it is applied to. Of two blind reviews name either: the findings of both are handed over',
 )
 
 const SECOND = object(
@@ -212,7 +212,7 @@ export const TOOLS: readonly Tool[] = [
     description:
       'The runs of /adversarial-review. settings gives what is set here; start begins one that a person asked for, writes the reviewer’s ' +
       'brief, and gives the agents or the workflow to launch; finish ends one and gives ' +
-      'the report, the conclusion, what was not checked, counts and high findings, what it cost at list prices, and for an exact state in moved_on how the worktree differs from it by now, what became of an earlier review’s findings in earlier, whether a program that was there was replaced meanwhile, what the reviewers left of their trials, and in holds what the review holds on disk, once what git ignores in the reviewer’s copy, such as build output, was removed; list and find say where runs stand, what they hold on disk now, what in one cannot be read, and, where the worktrees of a repository share one place for them, the root that its files are in; set records what became of findings; compare puts the two reviews of a start with second side by side, and keeps which of their findings are one defect; verdicts records what ' +
+      'the report, the conclusion, what was not checked, counts and high findings, what it cost at list prices, and for an exact state in moved_on how the worktree differs from it by now, what became of an earlier review’s findings in earlier and in since_gap what came after it and was not looked at, whether a program that was there was replaced meanwhile, what the reviewers left of their trials, and in holds what the review holds on disk, once what git ignores in the reviewer’s copy, such as build output, was removed; list and find say where runs stand, what they hold on disk now, what in one cannot be read, and, where the worktrees of a repository share one place for them, the root that its files are in; set records what became of findings; compare puts the two reviews of a start with second side by side, and keeps which of their findings are one defect; verdicts records what ' +
       'verifiers made of them; close marks a run whose findings are all dealt with; reopen undoes that. Never edit a run’s files yourself.',
     inputSchema: object(
       {

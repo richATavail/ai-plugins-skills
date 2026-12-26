@@ -307,6 +307,8 @@ pub(crate) mod made {
 			branch: String::new(),
 			agents: 1,
 			since: String::new(),
+			since_other: String::new(),
+			since_gap: String::new(),
 			pair: None,
 			program: None,
 			left: None,

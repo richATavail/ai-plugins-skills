@@ -121,6 +121,13 @@ fn finding(run: &Path, given: &Object) -> Result<Object, String> {
 	if read.status != "open" || !read.resolution.is_empty() {
 		return Err("a new finding is open, and has no resolution".into());
 	}
+	if second::is_reserved(&read.id) {
+		let id = read.id;
+		return Err(format!(
+			"the ID '{id}' begins as those of earlier reviews do; name yours \
+			 F1, F2 and so on, or as you were told"
+		));
+	}
 	let id = Some(read.id.as_str());
 	let is_it = |one: &Object| one.get("id").and_then(Value::as_str) == id;
 	if whole(run)?.iter().any(is_it) {

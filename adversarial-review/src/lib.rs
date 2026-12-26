@@ -19,7 +19,8 @@
 //! - [`conclusion`] is what the reviewers say of the whole.
 //! - [`brief`] is what a reviewer is told.
 //! - [`cost`] is what a review cost.
-//! - [`second`] is what an earlier review found, for a second look, and
+//! - [`second`] is what an earlier review found, for a second look, `between` what
+//!   lies between the two, and
 //!   [`writer`] what the writer of a change checked.
 //! - [`pair`] is two reviews of one state, and their comparison.
 //! - [`program`] is what a reviewer may run, and [`left`] what it left of that.
@@ -36,6 +37,7 @@
 //! What they gave is kept as cases in `contract/adversarial-review`, at the
 //! top of the repository.
 
+mod between;
 pub mod brief;
 pub mod conclusion;
 pub mod config;

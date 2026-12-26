@@ -753,6 +753,8 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 				"moved_on": ended.moved_on.map(|one| one.told()),
 				"program_replaced": ended.is_replaced,
 				"earlier": ended.earlier.as_deref().map(second::told),
+				"since_gap": (!ended.since_gap.is_empty())
+					.then_some(ended.since_gap),
 				"left": ended.left.map(|one| one.told()),
 				"holds": ended.holds.map(|one| one.told()),
 				"cost": ended.cost.map(|one| one.told()),

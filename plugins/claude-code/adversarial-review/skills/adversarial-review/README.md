@@ -20,7 +20,7 @@ including code you wrote yourself, and it never fixes anything or commits.
   asks for the scope.
 - **`--staged`**, **`--commit <commit>`**, **`--tree <tree>`** and **`--patch <file>`** review an
   exact state from a copy, while work goes on. See [Reviewing an exact state](#reviewing-an-exact-state).
-- **`--since <run>`** is a second look: it reviews what changed since the state that run saw, and checks off what was
+- **`--since <run>`** is a second look: it reviews what changed since the state that run saw, or since `--base`, and checks off what was
   found there. See [Take a second look](../../README.md#take-a-second-look).
 - **`--second <profile>`** has a second reviewer look at the same exact state, blind to the first, and compares what they
   found. See [Two reviewers](../../README.md#two-reviewers-blind-to-each-other).

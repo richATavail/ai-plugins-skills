@@ -238,10 +238,9 @@ by it. If you meet a serious one, name it in the `why` of your conclusion, and t
 
 ## What an earlier review found
 
-An earlier review saw the state that this change starts from, and reported the defects
-below there. You are not told what became of them. Check each in the code as it is now, by
-its failure scenario, and at every place that is named with it. One whose ID begins with `E-` is from a
-review before that one, which left it open.
+{{SINCE_FROM}} You are not told what became of them. Check each in the code as it is now, by
+its failure scenario, and at every place that is named with it. One whose ID begins with `E-`, or with `B-E-`, is from a
+review before that one, which left it open. One that begins with `B-` is from another review of the same state.
 
 {{EARLIER}}
 
@@ -262,6 +261,16 @@ Do so before you give your conclusion: `ready` is refused while one that is `hig
 Then review the change like any other. What mends one defect often brings in the next, so
 look hardest at what was changed for these. The rule to leave out older defects does not
 hold for those listed here.
+
+# Exact: SINCE_FROM
+
+An earlier review saw the state that this change starts from, and reported the defects
+below there.
+
+# Exact: SINCE_FROM elsewhere
+
+An earlier review saw another state than the one that this change starts from, and reported the defects
+below there. So one of them, and what was done about it, may lie outside of the change: look for it in all of the code.
 
 # Any: WRITER_SECTION
 
