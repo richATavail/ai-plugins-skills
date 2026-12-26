@@ -1,0 +1,144 @@
+{
+  "why": "An answer held to an older wording is not sent, and its decision is unanswered again. What was said stays to be seen until the person answers anew.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "s2"
+      }
+    ],
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "S-0001",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "mcp:S-0001"
+      },
+      {
+        "id": "D-0002",
+        "ledger_session": "S-0001",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "mcp:S-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "batch",
+      "gives": {
+        "kind": "on"
+      }
+    },
+    {
+      "do": "answer",
+      "id": "D-0001",
+      "kind": "option",
+      "text": "JSON",
+      "is_read": true,
+      "gives": {
+        "kind": "held"
+      }
+    },
+    {
+      "do": "edit",
+      "id": "D-0001",
+      "title": "Which one?",
+      "options": null,
+      "gives": {
+        "kind": "edited"
+      }
+    },
+    {
+      "do": "answer",
+      "id": "D-0002",
+      "kind": "option",
+      "text": "SQLite",
+      "is_read": true,
+      "gives": {
+        "kind": "held"
+      }
+    },
+    {
+      "do": "leave",
+      "gives": {
+        "kind": "sent",
+        "count": 1
+      }
+    },
+    {
+      "do": "answers",
+      "gives": [
+        {
+          "id": "D-0002",
+          "kind": "option",
+          "text": "SQLite"
+        }
+      ]
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "",
+        "id": "D-0001",
+        "status": "open",
+        "title": "Which one?"
+      },
+      {
+        "tracker": "",
+        "id": "D-0002",
+        "status": "open",
+        "title": "Which store?"
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which one?",
+        "actor": "agent",
+        "action": "edited",
+        "detail": "{\"title\":\"Which store?\",\"options\":[\"SQLite\",\"JSON\"]}",
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0002",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "answered",
+        "detail": "SQLite",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      }
+    ],
+    "held": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "receiver": "mcp:S-0001",
+        "action": "answered",
+        "detail": "JSON",
+        "stands": false
+      }
+    ],
+    "is_on": false
+  }
+}

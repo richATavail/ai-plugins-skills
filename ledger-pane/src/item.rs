@@ -100,6 +100,26 @@ pub struct Answer {
 	pub at: String,
 }
 
+/// An answer the person gave while answers are held. No agent learns of it
+/// until it is sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldAnswer {
+	/// The option they chose, or the reply they wrote.
+	pub said: Said,
+	/// Whether it would be sent as things are. One given to an older wording
+	/// is not: it is kept for the person alone to see.
+	pub stands: bool,
+}
+
+/// Whether answers are held, and how many are, in the whole ledger.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Batch {
+	/// Whether an answer given now is held.
+	pub is_on: bool,
+	/// How many are held and would be sent.
+	pub held: u32,
+}
+
 /// The two ways of answering.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Said {
@@ -149,6 +169,8 @@ pub enum ItemKind {
 		settlement: Option<Settlement>,
 		/// What the person last said of it, if that still stands.
 		answer: Option<Answer>,
+		/// What they said that is held in a batch, and has not been sent.
+		held: Option<HeldAnswer>,
 		/// When it was last reworded.
 		edited_at: Option<String>,
 		/// The bead the person promoted it to.
@@ -246,6 +268,8 @@ pub struct Contents {
 	pub topics: Vec<Topic>,
 	/// Every ledger session, newest first.
 	pub sessions: Vec<Session>,
+	/// The batch, which is the whole ledger's and not the project's alone.
+	pub batch: Batch,
 }
 
 /// An answer that waits for the chat that raised the decision.

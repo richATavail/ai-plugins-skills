@@ -24,17 +24,18 @@ use serde_json::Value;
 
 use crate::{
 	item::{
-		Answer, BEADS, By, Change, Contents, Item, ItemKind, Outcome,
-		ProjectSummary, Raiser, Said, Session, Settlement, Topic, Waiting,
-		WaitingAnswer,
+		Answer, BEADS, Batch, By, Change, Contents, HeldAnswer, Item, ItemKind,
+		Outcome, ProjectSummary, Raiser, Said, Session, Settlement, Topic,
+		Waiting, WaitingAnswer,
 	},
+	plugin::copy,
 	project::Project,
-	text::{day_label, now, short_id, storable},
+	text::{day_label, now, short_id, storable, today},
 };
 
 /// The schema this program reads and writes, which the file keeps as its
 /// `user_version`.
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 /// How long to wait for another program's transaction.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -44,6 +45,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// person's grouping, and `session_links` ties a chat to the ledger session it
 /// writes to. `items` holds both kinds. `events` holds every change, and
 /// `compatibility` the oldest schema whose programs can use this one.
+/// [`BATCH_TABLES`] follow it.
 const SCHEMA: &str = "
 CREATE TABLE projects (
   root TEXT PRIMARY KEY,
@@ -119,7 +121,31 @@ CREATE TABLE events (
 CREATE INDEX events_waiting ON events (session_id, delivered);
 CREATE TABLE compatibility (oldest_reader INTEGER NOT NULL);
 INSERT INTO compatibility (oldest_reader) VALUES (4);
-PRAGMA user_version = 4;
+";
+
+/// What the fifth schema added to the fourth. `held_answers` has the answers
+/// of a batch, apart from the events so that nothing an agent reads, and no
+/// older program, comes upon them; `batch` has the one switch. By the index
+/// what was done to one item is found without reading the whole log.
+const BATCH_TABLES: &str = "
+CREATE TABLE held_answers (
+  project TEXT NOT NULL,
+  tracker TEXT NOT NULL DEFAULT '',
+  item_id TEXT NOT NULL,
+  receiver TEXT NOT NULL,
+  action TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  is_from_pane INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  options TEXT NOT NULL,
+  after_seq INTEGER NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (project, tracker, item_id)
+);
+CREATE TABLE batch (is_on INTEGER NOT NULL);
+INSERT INTO batch (is_on) VALUES (0);
+CREATE INDEX events_of ON events (project, tracker, item_id);
+PRAGMA user_version = 5;
 ";
 
 /// The `seq` of the answer that stands for the row of `items` in the query
@@ -133,6 +159,30 @@ WHERE items.kind = 'decision' AND items.status = 'open'
   AND e.seq > COALESCE((SELECT MAX(x.seq) FROM events AS x
     WHERE x.project = items.project AND x.tracker = items.tracker
       AND x.item_id = items.id AND x.action IN ('edited', 'reopened')), 0)";
+
+/// Whether the row of `held_answers` is of the row of `items` around it.
+const HELD_FOR: &str = "held_answers.project = items.project
+  AND held_answers.tracker = items.tracker
+  AND held_answers.item_id = items.id";
+
+/// Whether such an answer would still be sent: its decision is open, and
+/// nothing was done to that since it was given. Both the place in the log and
+/// the time are looked at, as the number of a deleted last event is given
+/// anew. The wording is compared too, since events are pruned in time. A
+/// later answer comes of a program too old to know the batch.
+const STANDS: &str = "items.kind = 'decision' AND items.status = 'open'
+  AND items.title = held_answers.title AND items.options = held_answers.options
+  AND NOT EXISTS (SELECT 1 FROM events AS x
+    WHERE x.project = items.project AND x.tracker = items.tracker
+      AND x.item_id = items.id AND x.action IN ('edited', 'reopened',
+        'resolved', 'dropped', 'answered', 'replied')
+      AND (x.seq > held_answers.after_seq OR x.at > held_answers.at))";
+
+/// The set a row of `items` is in: all that one chat raised. A Claude chat's
+/// ID is its own in every project, any other's only in one.
+const SET: &str = "CASE WHEN items.session_id LIKE 'mcp:%'
+  THEN items.project || char(10) || items.session_id
+  ELSE items.session_id END";
 
 /// The person's changes a chat has not been told of, as a condition on
 /// `events`. A ledger session's ID is unique only in its project, and so is a
@@ -148,6 +198,9 @@ const NAMED: &str = "project = :project AND tracker = :tracker AND id = :id";
 /// Why the ledger could not be used.
 #[derive(Debug)]
 pub enum LedgerError {
+	/// The ledger is one version older, and could not be copied before being
+	/// taken on.
+	Uncopied(String),
 	/// It has this older schema, which only the plugin upgrades.
 	Older(i64),
 	/// It has this newer schema, which this program cannot use.
@@ -182,6 +235,11 @@ impl fmt::Display for LedgerError {
 				f,
 				"The ledger has schema {version}, which this program is too \
 				 old to use. Install a newer ledger-pane."
+			),
+			Self::Uncopied(why) => write!(
+				f,
+				"The ledger was not upgraded, since it could not be copied \
+				 first: {why}."
 			),
 			Self::Folder(error) => {
 				write!(f, "The ledger's folder could not be made: {error}.")
@@ -249,6 +307,8 @@ pub enum SettleOutcome {
 /// What keeping the person's answer came to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnswerOutcome {
+	/// It is held with the others of the batch.
+	Held,
 	/// It is kept for the chat that asked.
 	Saved,
 	/// The project has no such decision that is open.
@@ -360,12 +420,37 @@ fn make(connection: &mut Connection) -> rusqlite::Result<()> {
 			Ok(transaction) => {
 				if version_of(&transaction)? == 0 {
 					transaction.execute_batch(SCHEMA)?;
+					transaction.execute_batch(BATCH_TABLES)?;
 				}
 				transaction.commit()?;
 			}
 		}
 	}
 	connection.busy_timeout(PATIENCE)
+}
+
+/// Takes a ledger of the fourth schema to the fifth, once it has been
+/// copied. That step only adds, so programs of the fourth go on using the
+/// ledger. Several may do it at once: one that comes to it later finds it
+/// done, whether as it copies or as it gets its turn to write.
+fn take_on(path: &Path, connection: &mut Connection) -> Result<()> {
+	if version_of(connection)? != SCHEMA_VERSION - 1 {
+		return Ok(());
+	}
+	if let Err(why) = copy::keep(path, SCHEMA_VERSION - 1, &today()) {
+		return if version_of(connection)? == SCHEMA_VERSION - 1 {
+			Err(LedgerError::Uncopied(why))
+		} else {
+			Ok(())
+		};
+	}
+	let transaction =
+		connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+	if version_of(&transaction)? == SCHEMA_VERSION - 1 {
+		transaction.execute_batch(BATCH_TABLES)?;
+	}
+	transaction.commit()?;
+	Ok(())
 }
 
 /// Refuses a ledger of a schema this program cannot use. A newer one says
@@ -627,6 +712,13 @@ fn item(row: &Row<'_>) -> rusqlite::Result<Item> {
 				at: row.get("answer_at")?,
 			}),
 		};
+		let held = match row.get::<_, Option<String>>("held_action")? {
+			None => None,
+			Some(action) => Some(HeldAnswer {
+				said: said(&action, row.get("held_detail")?),
+				stands: row.get("held_stands")?,
+			}),
+		};
 		ItemKind::Decision {
 			options: serde_json::from_str::<Vec<Value>>(&options)
 				.map_err(unread)?
@@ -641,6 +733,7 @@ fn item(row: &Row<'_>) -> rusqlite::Result<Item> {
 			settlement: settlement(&status, row.get("resolution")?)
 				.filter(|_| settled_at.is_some()),
 			answer,
+			held,
 			edited_at: row.get("edited_at")?,
 			promoted_to: row.get("promoted_to")?,
 		}
@@ -654,6 +747,119 @@ fn item(row: &Row<'_>) -> rusqlite::Result<Item> {
 		settled_at,
 		kind,
 	})
+}
+
+/// Whether answers are held, and how many would be sent.
+fn batch(connection: &Connection) -> rusqlite::Result<Batch> {
+	connection.query_row(
+		&format!(
+			"SELECT EXISTS (SELECT 1 FROM batch WHERE is_on = 1),
+			   (SELECT COUNT(*) FROM held_answers JOIN items ON {HELD_FOR}
+			     WHERE {STANDS})"
+		),
+		[],
+		|row| {
+			Ok(Batch {
+				is_on: row.get(0)?,
+				held: row.get(1)?,
+			})
+		},
+	)
+}
+
+/// Lets go of the answer held to a decision, and returns how many there were:
+/// one or none.
+fn forget_held(
+	transaction: &Transaction<'_>,
+	project: &str,
+	id: &str,
+) -> rusqlite::Result<usize> {
+	transaction.execute(
+		"DELETE FROM held_answers
+		 WHERE project = ?1 AND tracker = '' AND item_id = ?2",
+		[project, id],
+	)
+}
+
+/// Whether an answer is held to a decision.
+fn is_held(
+	transaction: &Transaction<'_>,
+	project: &str,
+	id: &str,
+) -> rusqlite::Result<bool> {
+	transaction.query_row(
+		"SELECT EXISTS (SELECT 1 FROM held_answers
+		   WHERE project = ?1 AND tracker = '' AND item_id = ?2)",
+		[project, id],
+		|row| row.get(0),
+	)
+}
+
+/// Which of the answers held are to be sent.
+#[derive(Clone, Copy)]
+enum Sending<'a> {
+	/// Every one, whichever project it is in.
+	All,
+	/// The one to this decision, by project and ID.
+	One(&'a str, &'a str),
+	/// Those of each set of an agent's other than Claude in which nothing is
+	/// unanswered. A Claude chat may be about to ask more, which only the
+	/// plugin in it can tell.
+	OthersComplete,
+}
+
+/// Sends answers that are held and stand, in the order they were given: each
+/// becomes the event an answer is, waiting for a Claude chat, which the
+/// plugin tells, and told to any other, which asks. Returns how many went.
+fn send(
+	transaction: &Transaction<'_>,
+	which: Sending<'_>,
+) -> rusqlite::Result<usize> {
+	let (project, id) = match which {
+		Sending::All | Sending::OthersComplete => ("", ""),
+		Sending::One(project, id) => (project, id),
+	};
+	let chosen = match which {
+		Sending::All => "?1 = ?2".to_owned(),
+		Sending::One(..) => "items.project = ?1 AND items.id = ?2".to_owned(),
+		Sending::OthersComplete => format!(
+			"?1 = ?2 AND items.session_id LIKE 'mcp:%'
+			 AND {SET} NOT IN (SELECT {SET} FROM items
+			   WHERE items.kind = 'decision' AND items.status = 'open'
+			     AND ({STANDING_ANSWER}) IS NULL
+			     AND NOT EXISTS (SELECT 1 FROM held_answers
+			       WHERE {HELD_FOR} AND {STANDS}))"
+		),
+	};
+	let going: Vec<(i64, bool)> = transaction
+		.prepare(&format!(
+			"SELECT held_answers.rowid, held_answers.receiver
+			 FROM held_answers JOIN items ON {HELD_FOR}
+			 WHERE {STANDS} AND {chosen} ORDER BY held_answers.rowid"
+		))?
+		.query_map([project, id], |row| {
+			let receiver: String = row.get(1)?;
+			Ok((row.get(0)?, !Raiser::claude(&receiver).is_claude()))
+		})?
+		.collect::<rusqlite::Result<_>>()?;
+	let at = now();
+	for (row, is_told) in &going {
+		transaction.execute(
+			&format!(
+				"INSERT INTO events (project, tracker, item_id, title,
+				   session_id, at, actor, action, detail, delivered)
+				 SELECT items.project, items.tracker, items.id, items.title,
+				   held_answers.receiver, ?2, 'person', held_answers.action,
+				   held_answers.detail, ?3
+				 FROM held_answers JOIN items ON {HELD_FOR}
+				 WHERE held_answers.rowid = ?1"
+			),
+			(row, &at, is_told),
+		)?;
+		transaction
+			.execute("DELETE FROM held_answers WHERE rowid = ?1", [row])?;
+	}
+	Ok(going.len())
 }
 
 impl Ledger {
@@ -682,6 +888,7 @@ impl Ledger {
 			keep_ahead(&connection)?;
 			make(&mut connection)?;
 		}
+		take_on(path, &mut connection)?;
 		assert_usable(&connection)?;
 		// A copy put back in the ledger's place is not kept so.
 		keep_ahead(&connection)?;
@@ -701,7 +908,7 @@ impl Ledger {
 			}
 			Err(error) => return Err(LedgerError::Unreachable(error)),
 		}
-		let connection = Connection::open_with_flags(
+		let mut connection = Connection::open_with_flags(
 			path,
 			OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
 		)?;
@@ -720,6 +927,7 @@ impl Ledger {
 				Err(LedgerError::Foreign)
 			};
 		}
+		take_on(path, &mut connection)?;
 		assert_usable(&connection)?;
 		Ok(Some(Self { connection }))
 	}
@@ -992,6 +1200,8 @@ impl Ledger {
 				":words": words,
 			},
 		)?;
+		forget_held(&transaction, project, id)?;
+		send(&transaction, Sending::OthersComplete)?;
 		transaction.commit()?;
 		Ok(SettleOutcome::Settled)
 	}
@@ -1173,29 +1383,33 @@ impl Ledger {
 			Said::Reply(_) => "replied",
 		};
 		let transaction = self.write()?;
-		let raiser: Option<String> = transaction
-			.query_row(
-				&format!(
-					"SELECT session_id FROM items
-					 WHERE {NAMED} AND kind = 'decision' AND status = 'open'"
-				),
-				named_params! {":project": project, ":tracker": "", ":id": id},
-				|row| row.get(0),
-			)
-			.optional()?;
-		let Some(raiser) = raiser else {
+		let is_open: bool = transaction.query_row(
+			&format!(
+				"SELECT EXISTS (SELECT 1 FROM items
+				   WHERE {NAMED} AND kind = 'decision' AND status = 'open')"
+			),
+			named_params! {":project": project, ":tracker": "", ":id": id},
+			|row| row.get(0),
+		)?;
+		if !is_open {
 			return Ok(AnswerOutcome::NotOpen);
-		};
+		}
 		if edited_at(&transaction, project, id)?.as_deref() > seen {
 			return Ok(AnswerOutcome::Reworded);
 		}
-		let raiser = Raiser::claude(&raiser);
+		// It is written as one of a batch even when none is on, and then sent.
+		// Its time is no earlier than what it answers, though a clock may have
+		// been set back since, or it would not stand.
 		transaction.execute(
 			&format!(
-				"INSERT INTO events (project, tracker, item_id, title,
-				   session_id, at, actor, action, detail, delivered)
-				 SELECT project, tracker, id, title, session_id, :at, 'person',
-				   :action, :detail, :is_told
+				"INSERT OR REPLACE INTO held_answers (project, tracker,
+				   item_id, receiver, action, detail, is_from_pane, title,
+				   options, after_seq, at)
+				 SELECT project, tracker, id, session_id, :action, :detail, 0,
+				   title, options,
+				   (SELECT COALESCE(MAX(seq), 0) FROM events),
+				   MAX(:at, COALESCE((SELECT MAX(at) FROM events
+				     WHERE project = :project AND item_id = :id), ''))
 				 FROM items WHERE {NAMED}"
 			),
 			named_params! {
@@ -1205,11 +1419,66 @@ impl Ledger {
 				":at": now(),
 				":action": action,
 				":detail": storable(said.text()),
-				":is_told": !raiser.is_claude(),
 			},
 		)?;
+		if batch(&transaction)?.is_on {
+			// One that Claude has not been sent is not what they say now.
+			transaction.execute(
+				"DELETE FROM events WHERE project = ?1 AND tracker = ''
+				   AND item_id = ?2 AND actor = 'person' AND delivered = 0
+				   AND action IN ('answered', 'replied')",
+				[project, id],
+			)?;
+			send(&transaction, Sending::OthersComplete)?;
+		} else {
+			send(&transaction, Sending::One(project, id))?;
+		}
+		let is_held = is_held(&transaction, project, id)?;
 		transaction.commit()?;
-		Ok(AnswerOutcome::Saved)
+		Ok(if is_held {
+			AnswerOutcome::Held
+		} else {
+			AnswerOutcome::Saved
+		})
+	}
+
+	/// Has the person's answers held from now on.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn begin_batch(&mut self) -> Result<()> {
+		let transaction = self.write()?;
+		transaction.execute("UPDATE batch SET is_on = 1", [])?;
+		transaction.commit()?;
+		Ok(())
+	}
+
+	/// Sends every answer that is held, in all projects, and holds no more.
+	/// Returns how many went. One that no longer stands stays, unsent.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn leave_batch(&mut self) -> Result<usize> {
+		let transaction = self.write()?;
+		transaction.execute("UPDATE batch SET is_on = 0", [])?;
+		let sent = send(&transaction, Sending::All)?;
+		transaction.commit()?;
+		Ok(sent)
+	}
+
+	/// Takes back the answers held to the decisions named, and returns how
+	/// many there were.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn take_back(&mut self, project: &str, ids: &[&str]) -> Result<usize> {
+		let transaction = self.write()?;
+		let mut taken = 0;
+		for id in ids {
+			taken += forget_held(&transaction, project, id)?;
+		}
+		transaction.commit()?;
+		Ok(taken)
 	}
 
 	/// Makes a settled decision open again for the person, who alone may,
@@ -1412,8 +1681,10 @@ impl Ledger {
 				   (SELECT MAX(e.at) FROM events AS e
 				     WHERE e.project = items.project
 				       AND e.tracker = items.tracker AND e.item_id = items.id
-				       AND e.action = 'edited') AS edited_at
-				 FROM items
+				       AND e.action = 'edited') AS edited_at,
+				   held_answers.action AS held_action,
+				   held_answers.detail AS held_detail, {STANDS} AS held_stands
+				 FROM items LEFT JOIN held_answers ON {HELD_FOR}
 				 LEFT JOIN events AS a ON a.seq = ({STANDING_ANSWER})
 				 WHERE items.project = ?1
 				   AND items.kind IN ('decision', 'ticket')
@@ -1451,6 +1722,7 @@ impl Ledger {
 			items,
 			topics,
 			sessions,
+			batch: batch(&transaction)?,
 		})
 	}
 

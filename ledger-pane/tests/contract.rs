@@ -275,8 +275,28 @@ fn act(
 			let outcome = ledger
 				.answer(ROOT, &id, &said, seen)
 				.expect("it is written");
-			let is_saved = outcome == AnswerOutcome::Saved;
-			json!({"kind": if is_saved { "saved" } else { "refused" }})
+			let kind = match outcome {
+				AnswerOutcome::Saved => "saved",
+				AnswerOutcome::Held => "held",
+				AnswerOutcome::NotOpen | AnswerOutcome::Reworded => "refused",
+			};
+			json!({"kind": kind})
+		}
+		"batch" => {
+			ledger.begin_batch().expect("it is written");
+			json!({"kind": "on"})
+		}
+		"leave" => {
+			let count = ledger.leave_batch().expect("it is written");
+			json!({"kind": "sent", "count": count})
+		}
+		"take_back" => {
+			let ids: Vec<&str> = list(step, "ids")
+				.iter()
+				.map(|id| id.as_str().expect("an ID is text"))
+				.collect();
+			let count = ledger.take_back(ROOT, &ids).expect("it is written");
+			json!({"kind": "taken", "count": count})
 		}
 		"reopen" => {
 			let is_done =
@@ -431,6 +451,26 @@ fn hold(name: &str, case: &Value) {
 	let events = rows(&raw, "SELECT * FROM events ORDER BY seq");
 	let expected = list(&case["end"], "events");
 	compare(name, &events, expected, &ids);
+	if case["end"]["held"].is_array() {
+		let contents = ledger.contents(ROOT).expect("it reads");
+		let mut answers =
+			rows(&raw, "SELECT * FROM held_answers ORDER BY rowid");
+		for answer in &mut answers {
+			let item = contents
+				.items
+				.iter()
+				.find(|item| answer["item_id"] == item.id.as_str());
+			let stands = item.and_then(|item| match &item.kind {
+				ItemKind::Decision { held, .. } => held.as_ref(),
+				ItemKind::Ticket { .. } => None,
+			});
+			answer["stands"] = json!(stands.map(|held| held.stands));
+		}
+		compare(name, &answers, list(&case["end"], "held"), &ids);
+		let standing = answers.iter().filter(|one| one["stands"] == true);
+		assert_eq!(contents.batch.held as usize, standing.count(), "{name}");
+		assert_eq!(contents.batch.is_on, case["end"]["is_on"], "{name}");
+	}
 	if case["end"]["sessions"].is_array() {
 		let sessions = rows(
 			&raw,

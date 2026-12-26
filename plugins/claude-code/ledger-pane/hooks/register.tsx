@@ -145,6 +145,7 @@ type ShownKey = { key?: string; hotkey: string; label: string; about: string; on
 const itemsAtom = atom({ plugin: 'ledger-pane', key: 'items' } as const, [])
 const topicsAtom = atom({ plugin: 'ledger-pane', key: 'topics' } as const, [])
 const sessionsAtom = atom({ plugin: 'ledger-pane', key: 'sessions' } as const, [])
+const batchAtom = atom({ plugin: 'ledger-pane', key: 'batch' } as const, { isOn: false, held: 0 })
 const projectAtom = atom({ plugin: 'ledger-pane', key: 'project' } as const, null)
 const currentAtom = atom({ plugin: 'ledger-pane', key: 'current' } as const, null)
 const errorAtom = atom({ plugin: 'ledger-pane', key: 'error' } as const, null)
@@ -227,7 +228,7 @@ const configuredRefreshes = new Map<string, Promise<void>>()
 let readsBegun = 0
 let newestRead: { turn: number; ledger: Ledger; files: string | null } = {
   turn: 0,
-  ledger: { items: [], topics: [], sessions: [] },
+  ledger: { items: [], topics: [], sessions: [], batch: { isOn: false, held: 0 } },
   files: null,
 }
 let shownFiles: string | null = null
@@ -326,7 +327,7 @@ const plainItem = (item: Item): Item =>
 
 /** The ledger as last read, from the state the pane draws from. */
 async function ledgerOf($: EngineInterface): Promise<Ledger> {
-  return { items: await read($, itemsAtom), topics: await read($, topicsAtom), sessions: await read($, sessionsAtom) }
+  return { items: await read($, itemsAtom), topics: await read($, topicsAtom), sessions: await read($, sessionsAtom), batch: await read($, batchAtom) }
 }
 
 /**
@@ -342,6 +343,7 @@ async function applyRead($: EngineInterface, turn: number, found: Ledger, files:
   await update($, itemsAtom, () => ledger.items.map(plainItem))
   await update($, topicsAtom, () => ledger.topics)
   await update($, sessionsAtom, () => ledger.sessions)
+  await update($, batchAtom, () => ledger.batch)
   await update($, pathAtom, path => (path !== null && !isLive(ledger, path) ? null : path))
   shownFiles = readFiles
 }
@@ -2478,7 +2480,7 @@ export const register: Register = (on, options) => {
     // Mobile has no text field: a resolution is then recorded without
     // words, a topic is picked from those there are, and naming is off.
     const Input = 'Input' in elements ? elements.Input : undefined
-    const ledger: Ledger = { items: await read($, itemsAtom), topics: await read($, topicsAtom), sessions: await read($, sessionsAtom) }
+    const ledger: Ledger = { items: await read($, itemsAtom), topics: await read($, topicsAtom), sessions: await read($, sessionsAtom), batch: await read($, batchAtom) }
     const current = await read($, currentAtom)
     const error = await read($, errorAtom)
     const readError = await read($, readErrorAtom)

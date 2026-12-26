@@ -1305,7 +1305,7 @@ pub(crate) fn reply_number(options: &[String]) -> usize {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::item::{BEADS, Raiser, Session, Topic};
+	use crate::item::{BEADS, Batch, Raiser, Session, Topic};
 
 	/// The project of the tests.
 	const ROOT: &str = "/work/app";
@@ -1320,6 +1320,7 @@ mod tests {
 			created_at: "2026-12-22T12:00:00.000Z".to_owned(),
 			settled_at: None,
 			kind: ItemKind::Decision {
+				held: None,
 				options: ["One", "Two", "Three"].map(str::to_owned).to_vec(),
 				settlement: None,
 				answer: None,
@@ -1365,6 +1366,7 @@ mod tests {
 			topic: topic.map(str::to_owned),
 		};
 		Contents {
+			batch: Batch::default(),
 			items: vec![
 				ticket("jira", "P-1", "S-A"),
 				decision("D-1", "S-A"),

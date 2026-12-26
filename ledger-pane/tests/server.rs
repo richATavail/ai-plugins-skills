@@ -12,6 +12,7 @@ use std::{
 };
 
 use common::Held;
+use ledger_pane::{item::Said, store::AnswerOutcome};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -353,7 +354,7 @@ fn a_ledger_changed_since_is_noticed_at_the_next_call() {
 	set(3);
 	let (is_refused, why) = client.try_call("query_ledger", json!({}));
 	assert!(is_refused && why.contains("Open Claude Code"), "{why}");
-	set(4);
+	set(5);
 	client.call("query_ledger", json!({}));
 }
 
@@ -427,6 +428,44 @@ fn an_answer_is_told_while_the_ledger_is_busy() {
 	drop(other);
 	let after = client.call("query_ledger", json!({"session": session}));
 	assert!(after.contains("the person moved"), "{after}");
+}
+
+/// The person holds their answers so that the agent does not act on the first
+/// while they are at the next. Nothing it can call may tell it of one.
+#[test]
+fn a_held_answer_is_not_told_until_it_is_sent() {
+	let held = Held::new();
+	let mut client = Client::new(&held.path, PRESENT);
+	let asked = json!({"action": "open", "title": "Which store?"});
+	let opened = client.call("record_decision", asked);
+	let first = word_after(&opened, "Opened");
+	let session = word_after(&opened, "ledger session is");
+	let ask = json!({"action": "open", "title": "And where?",
+		"session": session});
+	let second = word_after(&client.call("record_decision", ask), "Opened");
+	let mut ledger = held.ledger();
+	let root = ledger.projects().expect("it reads")[0].root.clone();
+	let mut answer = |id: &str, words: &str| {
+		let said = Said::Reply(words.to_owned());
+		ledger
+			.answer(&root, id, &said, None)
+			.expect("it is written")
+	};
+	let without = |session: &str| {
+		[json!({"session": session}), json!({"id": first}), json!({})]
+	};
+	let before: Vec<String> = without(&session)
+		.map(|input| client.call("query_ledger", input))
+		.to_vec();
+	held.ledger().begin_batch().expect("it is written");
+	assert_eq!(answer(&first, "zinnia"), AnswerOutcome::Held);
+	let after: Vec<String> = without(&session)
+		.map(|input| client.call("query_ledger", input))
+		.to_vec();
+	assert_eq!(after, before);
+	assert_eq!(answer(&second, "aster"), AnswerOutcome::Saved);
+	let told = client.call("query_ledger", json!({"session": session}));
+	assert!(told.contains("zinnia") && told.contains("aster"), "{told}");
 }
 
 /// A client gives up on a call that takes long, and never shows its answer.

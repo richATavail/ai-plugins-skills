@@ -495,6 +495,8 @@ fn whole(item: &Item, contents: &Contents, asker: &Asker) -> Reply {
 			options,
 			settlement,
 			answer,
+			// Not the agent's to know of until it is sent.
+			held: _,
 			edited_at,
 			promoted_to,
 		} => {
@@ -747,7 +749,7 @@ pub(crate) fn with_waiting(reply: String, waiting: &Waiting) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::item::{Outcome, Said, Session, WaitingAnswer};
+	use crate::item::{Batch, Outcome, Said, Session, WaitingAnswer};
 
 	/// Noon on December 21, so that the day is the same in nearly every time
 	/// zone.
@@ -763,6 +765,7 @@ mod tests {
 			created_at: AT.to_owned(),
 			settled_at: None,
 			kind: ItemKind::Decision {
+				held: None,
 				options: Vec::new(),
 				settlement: None,
 				answer: None,
@@ -813,6 +816,7 @@ mod tests {
 			topic: topic.map(str::to_owned),
 		};
 		Contents {
+			batch: Batch::default(),
 			items,
 			topics: vec![
 				Topic {

@@ -1,0 +1,118 @@
+{
+  "why": "Settling the last decision without an answer sends what is held to the others, as answering it would: nothing else is to come.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "s2"
+      }
+    ],
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "S-0001",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "mcp:S-0001"
+      },
+      {
+        "id": "D-0002",
+        "ledger_session": "S-0001",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "mcp:S-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "batch",
+      "gives": {
+        "kind": "on"
+      }
+    },
+    {
+      "do": "answer",
+      "id": "D-0001",
+      "kind": "option",
+      "text": "JSON",
+      "is_read": true,
+      "gives": {
+        "kind": "held"
+      }
+    },
+    {
+      "do": "settle",
+      "id": "D-0002",
+      "status": "dropped",
+      "resolution": null,
+      "gives": {
+        "kind": "settled"
+      }
+    },
+    {
+      "do": "answers",
+      "gives": [
+        {
+          "id": "D-0001",
+          "kind": "option",
+          "text": "JSON"
+        }
+      ]
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "",
+        "id": "D-0001",
+        "status": "open",
+        "title": "Which store?"
+      },
+      {
+        "tracker": "",
+        "id": "D-0002",
+        "status": "dropped",
+        "title": "Which store?"
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0002",
+        "title": "Which store?",
+        "actor": "agent",
+        "action": "dropped",
+        "detail": null,
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "answered",
+        "detail": "JSON",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      }
+    ],
+    "held": [],
+    "is_on": true
+  }
+}

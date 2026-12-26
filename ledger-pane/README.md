@@ -218,8 +218,10 @@ To hide the server from Claude, add this to `~/.claude/settings.json`:
 
 - **Your trackers.** It never asks or changes them. A ticket shows the status it
   was last reported with, and the day.
-- **An older ledger.** It asks you to open Claude Code with the plugin, which
-  makes a copy and upgrades it.
+- **A ledger from before version 2.0 of the plugin.** It asks you to open Claude Code
+  with the plugin, which makes a copy and upgrades it. A later one it upgrades itself,
+  after a copy beside it, `ledger-v4-<day>.db`. The plugin deletes that copy after a while; without
+  the plugin it stays, and you can delete it.
 
 ## Working on it
 

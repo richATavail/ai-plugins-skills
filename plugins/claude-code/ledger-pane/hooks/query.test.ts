@@ -49,6 +49,7 @@ const decision = (id: string, overrides: Partial<DecisionItem> = {}): DecisionIt
   resolution: null,
   promotedTo: null,
   answer: null,
+  held: null,
   editedAt: null,
   source: 'tool',
   sessionId: 's1',
@@ -85,6 +86,7 @@ const bead = (id: string, overrides: Partial<TicketItem> = {}): TicketItem => ({
  * and holds them first, so one taken without regard to project is wrong.
  */
 const LEDGER: Ledger = {
+  batch: { isOn: false, held: 0 },
   topics: [topic('T-2', 'Old', { archivedAt: AT }), topic('T-9', 'Parser', { project: THERE }), topic('T-1', 'Parser')],
   sessions: [
     session('S-0001', { topic: 'T-9', project: THERE, name: 'Elsewhere' }),
@@ -279,10 +281,20 @@ describe('answering a query', () => {
     expect(() => lines({ topic: 'T-9' })).toThrow('No topic "T-9" in this project.')
   })
 
+  // The person holds answers so that Claude does not act on one too soon.
+  test('a held answer is not told, nor that there is one', () => {
+    const held = { kind: 'reply', text: 'zinnia', at: AT, stands: true } as const
+    const of = (item: DecisionItem): Ledger => ({ topics: [], sessions: [session('S-0001')], items: [item], batch: { isOn: true, held: 1 } })
+    const [holding, without] = [of(decision('D-AAAA', { held })), of(decision('D-AAAA'))]
+    expect(lines({}, CURRENT, holding)).toEqual(lines({}, CURRENT, without))
+    expect(lookupAnswer(holding, CURRENT, 'D-AAAA', NONE)).toEqual(lookupAnswer(without, CURRENT, 'D-AAAA', NONE))
+  })
+
   // Every text a person or agent wrote can hold a line break, and a second
   // line would read as another item.
   test('an item is one line whatever its texts hold', () => {
     const broken: Ledger = {
+      batch: { isOn: false, held: 0 },
       topics: [],
       sessions: [session('S-0001')],
       items: [decision('D-AAAA', { title: 'Which\nstore?', answer: { kind: 'reply', text: 'a\r\nb', at: AT } })],
@@ -318,7 +330,7 @@ describe('answering a query', () => {
       'This session (in no topic): 1 open',
       'ws-d  bead  open  Bead ws-d',
     ])
-    expect(lines({}, CURRENT, { items: [], topics: [], sessions: [session('S-0001')] })).toEqual([
+    expect(lines({}, CURRENT, { items: [], topics: [], sessions: [session('S-0001')], batch: { isOn: false, held: 0 } })).toEqual([
       'This session (in no topic): 0 open',
     ])
   })

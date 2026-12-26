@@ -11,16 +11,19 @@ import { test } from 'node:test'
 
 import { dayLabel, namedAfter, toolRequest } from '../hooks/model.ts'
 import {
+  beginBatch,
   editDecision,
+  giveAnswer,
+  leaveBatch,
   literal,
   load,
-  logAnswer,
   moveItem,
   moveItemToNewSession,
   open,
   openDecision,
   reopenDecision,
   settleDecision,
+  takeBack,
   takeNotes,
   trackTicket,
   untrack,
@@ -37,7 +40,7 @@ type Fields = Record<string, unknown>
 type Case = {
   start: { topics?: { id: string; name: string }[]; sessions?: { id: string; raiser: string; topic?: string }[]; items?: Fields[]; events?: Fields[] }
   steps: (Fields & { do: string; by?: string; gives: unknown })[]
-  end: { items: Fields[]; events: Fields[]; sessions?: Fields[] }
+  end: { items: Fields[]; events: Fields[]; sessions?: Fields[]; held?: Fields[]; is_on?: boolean }
 }
 
 const CASES = new URL('../../../../contract/ledger-pane/', import.meta.url)
@@ -139,8 +142,15 @@ async function act(run: Runner, step: Case['steps'][number], session: string, ra
       const item = (await load(run)).items.find(one => one.id === id)
       const answer = step.kind === 'option' ? ({ kind: 'option', option: text('text') } as const) : ({ kind: 'reply', text: text('text') } as const)
       const editedAt = step.is_read === true && item?.kind === 'decision' ? item.editedAt : null
-      return { kind: (await logAnswer(run, decision, answer, raiser, LATER, { editedAt })) ? 'saved' : 'refused' }
+      return { kind: await giveAnswer(run, decision, answer, { receiver: raiser, isFromPane: false, now: LATER }, { editedAt }) }
     }
+    case 'batch':
+      await beginBatch(run)
+      return { kind: 'on' }
+    case 'leave':
+      return { kind: 'sent', count: await leaveBatch(run, LATER) }
+    case 'take_back':
+      return { kind: 'taken', count: await takeBack(run, (step.ids as string[]).map(one => ({ project: ROOT, tracker: '', id: one }))) }
     case 'reopen':
       return { kind: (await reopenDecision(run, decision, raiser, LATER)) ? 'reopened' : 'missing' }
     case 'mark':
@@ -210,6 +220,16 @@ for (const name of names('written/')) {
     const events = end.events.map(named)
     const heldEvents = (await run('SELECT * FROM events ORDER BY seq;')).map(row => ({ ...row, delivered: row.delivered === 1 }))
     assert.deepEqual(matching(heldEvents, events), events)
+    if (end.held !== undefined) {
+      const ledger = await load(run)
+      const held = (await run('SELECT * FROM held_answers ORDER BY rowid;')).map(row => {
+        const item = ledger.items.find(one => one.id === row.item_id)
+        return { ...row, stands: item?.kind === 'decision' ? item.held?.stands : undefined }
+      })
+      assert.equal(held.length, end.held.length)
+      assert.deepEqual(matching(held, end.held), end.held)
+      assert.deepEqual(ledger.batch, { isOn: end.is_on, held: held.filter(row => row.stands === true).length })
+    }
     if (end.sessions === undefined) return
     const sessions = end.sessions.map(named)
     const heldSessions = (await run('SELECT * FROM sessions ORDER BY rowid;')).map(row => ({ ...row, is_asked: row.topic_asked_at !== null }))

@@ -168,6 +168,9 @@ fn perform(database: &Path, act: &Act) -> Result<Done, LedgerError> {
 		Act::Answer(root, item, said, seen) => {
 			match ledger.answer(root, &item.id, said, seen.as_deref())? {
 				AnswerOutcome::Saved => Done::Yes(saved(item)),
+				AnswerOutcome::Held => {
+					Done::Yes(format!("The answer to {} is held.", item.id))
+				}
 				AnswerOutcome::NotOpen => {
 					Done::No(format!("{} is not open any more.", item.id))
 				}

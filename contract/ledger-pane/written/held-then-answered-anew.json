@@ -1,0 +1,127 @@
+{
+  "why": "An answer to the new wording takes the place of the one held to the old, and is refused from someone who has read only the old.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "s2"
+      }
+    ],
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "S-0001",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "mcp:S-0001"
+      },
+      {
+        "id": "D-0002",
+        "ledger_session": "S-0001",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "mcp:S-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "batch",
+      "gives": {
+        "kind": "on"
+      }
+    },
+    {
+      "do": "answer",
+      "id": "D-0001",
+      "kind": "option",
+      "text": "SQLite",
+      "is_read": true,
+      "gives": {
+        "kind": "held"
+      }
+    },
+    {
+      "do": "edit",
+      "id": "D-0001",
+      "title": "Which one?",
+      "options": null,
+      "gives": {
+        "kind": "edited"
+      }
+    },
+    {
+      "do": "answer",
+      "id": "D-0001",
+      "kind": "option",
+      "text": "JSON",
+      "is_read": false,
+      "gives": {
+        "kind": "refused"
+      }
+    },
+    {
+      "do": "answer",
+      "id": "D-0001",
+      "kind": "option",
+      "text": "JSON",
+      "is_read": true,
+      "gives": {
+        "kind": "held"
+      }
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "",
+        "id": "D-0001",
+        "status": "open",
+        "title": "Which one?"
+      },
+      {
+        "tracker": "",
+        "id": "D-0002",
+        "status": "open",
+        "title": "Which store?"
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which one?",
+        "actor": "agent",
+        "action": "edited",
+        "detail": "{\"title\":\"Which store?\",\"options\":[\"SQLite\",\"JSON\"]}",
+        "session_id": "mcp:S-0001",
+        "delivered": false
+      }
+    ],
+    "held": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "receiver": "mcp:S-0001",
+        "action": "answered",
+        "detail": "JSON",
+        "stands": true
+      }
+    ],
+    "is_on": true
+  }
+}

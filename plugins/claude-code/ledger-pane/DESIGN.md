@@ -710,6 +710,36 @@ opening line naming an open decision; a draft never sent leaves
 nothing. On a surface with no prompt box
 (`isFilled: false`), the pane says so.
 
+### 5.7 Answering in a batch
+
+The person may turn on a batch: their answers are then held, and no agent learns
+of them until they are sent together. The mode is one switch for the whole ledger, off
+until it is turned on, and the pane and the `ledger-pane` program's view share it.
+
+- **Held apart.** A held answer is a row of `held_answers` and no event. What Claude or
+  another agent reads (§4.4, §5.6) never shows it or hints at it, and no older version
+  finds it. Whether an answer is held or sent is decided in the transaction that writes
+  it, so it is never both.
+- **It stands** while its decision is open and nothing was done to that since: no edit,
+  no settling, no reopening, and no later answer given by a version that does not know
+  the mode. Since events are pruned (§6.6), the wording it was given to is kept with it
+  too, and has to be the decision's still. One that does not stand is never sent. Its row stays, for the person to
+  see what they had said, until they answer anew or take it back, or the decision is settled or cleared.
+- **Sending** writes it as the event an answer has (§5.6), waiting for a Claude chat and
+  delivered for any other agent, in the order the answers were given, and deletes its row,
+  all in one transaction.
+- **Leaving the mode** sends every one that stands, in every project.
+- **An answer still waiting** for its Claude chat (§5.6) when the person holds another to the
+  same decision is withdrawn, as they have changed their mind before Claude heard. Taking
+  the held one back leaves the decision unanswered. What was told stays told.
+- **The last answer.** The open decisions one chat raised are a *set*: over all
+  projects for a Claude chat, whose ID is unique, and in one project for another agent's. Once
+  each decision of a set has an answer that stands, held or sent, those held are sent. For
+  another agent whatever completes the set does it: the last answer, or the last unanswered
+  decision being settled or cleared. For Claude it is done by the plugin in a
+  chat that is to receive one of them, once that chat is in no turn: it may be about
+  to ask more.
+
 ## 6. Sessions and topics
 
 ### 6.1 A session's ledger session
@@ -1018,7 +1048,7 @@ it does not know, rather than taking it for a decision, and `kind` and
 `ledger-pane/`, opens the same file for agents other than Claude, as an MCP
 server, and shows it in a terminal. There it follows the rules by itself, where
 the plugin sends its own SQL. It creates a ledger of this schema where there
-is none, and leaves upgrading and pruning to the plugin. What both write
+is none, takes the step from schema 4 to 5 (§8.2), and leaves other upgrades and pruning to the plugin. What both write
 follows the cases in `contract/ledger-pane`. Its items are marked by a
 `session_id` beginning `mcp:` (§5.5, §5.6).
 
@@ -1031,7 +1061,7 @@ project would be two. The rule is a shared case (`contract/ledger-pane/paths`).
 The home folder is `HOME`, but on Windows `USERPROFILE` before it, as for the
 program run by itself: a Unix shell there may set `HOME` to a folder of its own.
 
-**Schema (v4).**
+**Schema (v5).**
 
 ```sql
 CREATE TABLE compatibility (      -- one row
@@ -1109,6 +1139,22 @@ CREATE TABLE events (
   delivered      INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX events_waiting ON events (session_id, delivered);
+CREATE TABLE held_answers (        -- answers of a batch not sent yet (§5.7), one for a decision
+  project      TEXT NOT NULL,
+  tracker      TEXT NOT NULL DEFAULT '',
+  item_id      TEXT NOT NULL,
+  receiver     TEXT NOT NULL,      -- the session it is to be told to, as session_links names it
+  action       TEXT NOT NULL,      -- answered | replied, as its event will have it
+  detail       TEXT NOT NULL,
+  is_from_pane INTEGER NOT NULL,   -- given in the pane, whose chat it then follows through a /clear
+  title        TEXT NOT NULL,      -- the decision's wording when it was given
+  options      TEXT NOT NULL,
+  after_seq    INTEGER NOT NULL,   -- the last event there was when it was given
+  at           TEXT NOT NULL,
+  PRIMARY KEY (project, tracker, item_id)
+);
+CREATE TABLE batch (is_on INTEGER NOT NULL);  -- one row: whether answers are held
+CREATE INDEX events_of ON events (project, tracker, item_id);
 ```
 
 `action` is one of `opened`, `edited`, `answered`, `replied`, `resolved`, `dropped`, `reopened`,
@@ -1170,6 +1216,13 @@ neither the project's root nor a `D-`, `T-` or `S-` ID. `settled_at` is
 made to agree with the status, since it alone now says whether an item is
 outstanding: a settled item without one takes the time it was last
 updated.
+
+From v4 to v5, in one transaction: `held_answers` and `batch` are added, the mode
+off, and the index `events_of`, without which each open decision has the whole log read
+for what was done to it. Nothing else changes, and version 4 can go on using the database. The
+`ledger-pane` program takes this step by itself, after a copy made and named as
+above: someone who uses it without Claude Code has nothing else that would. An older
+schema it still leaves to the plugin.
 
 Version 4 is not usable by 1.0.0, which checks the version only when a
 session starts. A session already running 1.0.0 when the database is

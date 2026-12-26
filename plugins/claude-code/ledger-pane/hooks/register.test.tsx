@@ -2073,6 +2073,7 @@ describe('an item another agent raised', () => {
     settled_at: isOpen ? null : '2026-12-21T13:00:00.000Z',
     session_id: raiser,
     answer: null,
+    held: null,
     edited_at: null,
   })
   const ticketed = (isOpen: boolean, raiser: string) =>
@@ -3829,7 +3830,7 @@ describe('the copy made before an upgrade', () => {
   const sound = (version: number = SCHEMA_VERSION) => {
     let held = version
     return (sql: string): string => {
-      if (sql.includes(`PRAGMA user_version = ${SCHEMA_VERSION};`)) held = SCHEMA_VERSION
+      held = Number(/PRAGMA user_version = (\d+);/.exec(sql)?.[1] ?? held)
       if (sql.includes('PRAGMA integrity_check;')) return '[{"integrity_check":"ok"}]'
       if (sql.includes('AS oldest')) return '[{"oldest":"2020-01-01T00:00:00.000Z"}]'
       return sql.includes('PRAGMA user_version;') ? `[{"user_version":${held}}]` : ''

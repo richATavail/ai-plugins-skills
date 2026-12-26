@@ -8,11 +8,11 @@ use std::thread;
 
 use common::{Held, ROOT, project};
 use ledger_pane::{
-	item::{By, ItemKind, Outcome, Raiser, Settlement},
+	item::{By, ItemKind, Outcome, Raiser, Said, Settlement},
 	project::Project,
 	store::{
-		EditOutcome, LedgerError, NewTicket, SettleOutcome, Target,
-		TicketOutcome,
+		AnswerOutcome, EditOutcome, Ledger, LedgerError, NewTicket,
+		SettleOutcome, Target, TicketOutcome,
 	},
 };
 
@@ -257,12 +257,12 @@ fn nothing_is_written_to_a_ledger_upgraded_meanwhile() {
 	let mut ledger = held.ledger();
 	held.raw()
 		.execute_batch(
-			"UPDATE compatibility SET oldest_reader = 5;
-			 PRAGMA user_version = 5;",
+			"UPDATE compatibility SET oldest_reader = 6;
+			 PRAGMA user_version = 6;",
 		)
 		.expect("the version can be set");
 	let refused = ledger.open_decision(&project(), None, "Which?", &[]);
-	assert!(matches!(refused, Err(LedgerError::Newer(5))));
+	assert!(matches!(refused, Err(LedgerError::Newer(6))));
 	assert_eq!(count(&held, "items"), 0);
 }
 
@@ -437,4 +437,136 @@ fn an_item_goes_nowhere_that_is_gone_or_another_projects() {
 		assert_eq!(moved.expect("the ledger answers"), None);
 	}
 	assert_eq!((count(&held, "sessions"), count(&held, "events")), (2, 2));
+}
+
+/// Opens as many decisions of one chat's as are asked for, and gives their
+/// IDs. While one of them is unanswered, answers to the others are held.
+fn asked(ledger: &mut Ledger, many: usize) -> Vec<String> {
+	let mut chat = None;
+	(0..many)
+		.map(|_| {
+			let opened = ledger
+				.open_decision(&project(), chat.as_ref(), "Which?", &[])
+				.expect("it is written");
+			if let Some(session) = opened.begun {
+				chat = Some(Raiser::chat(&session));
+			}
+			opened.id
+		})
+		.collect()
+}
+
+/// The person may answer in one window while they leave the batch in another.
+/// Whichever is first, every answer is sent once and none is left held.
+#[test]
+fn an_answer_given_as_the_batch_is_left_is_sent_once() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	// The last is never answered.
+	let ids = asked(&mut ledger, 41);
+	for pair in ids.as_chunks::<2>().0 {
+		ledger.begin_batch().expect("it is written");
+		let answer = |id: &str| {
+			let said = Said::Reply(id.to_owned());
+			let given = held.ledger().answer(ROOT, id, &said, None);
+			given.expect("it is written");
+		};
+		answer(&pair[0]);
+		assert_eq!(count(&held, "held_answers"), 1);
+		thread::scope(|scope| {
+			scope.spawn(|| answer(&pair[1]));
+			scope.spawn(|| held.ledger().leave_batch().expect("it is sent"));
+		});
+		assert_eq!(count(&held, "held_answers"), 0);
+	}
+	assert_eq!(count(&held, "events WHERE action = 'replied'"), 40);
+}
+
+/// A computer's clock may be set back between a question and its answer.
+#[test]
+fn an_answer_stands_though_the_clock_was_set_back() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	let asked = ledger
+		.open_decision(&project(), None, "Which?", &[])
+		.expect("it is written");
+	let nobody = Raiser::unnamed();
+	ledger
+		.edit_decision(ROOT, &asked.id, Some("Which one?"), None, &nobody)
+		.expect("it is written");
+	held.raw()
+		.execute_batch("UPDATE events SET at = '2999-01-01T00:00:00.000Z'")
+		.expect("the events can be changed");
+	let said = Said::Reply("this".to_owned());
+	let seen = Some("2999-01-01T00:00:00.000Z");
+	let given = ledger.answer(ROOT, &asked.id, &said, seen);
+	assert_eq!(given.expect("it is written"), AnswerOutcome::Saved);
+}
+
+/// What an older program does to a decision settled and opened again: it
+/// knows of no held answer to let go of.
+fn reopened_by_an_older_one(held: &Held, id: &str) {
+	held.raw()
+		.execute(
+			"INSERT INTO events (project, item_id, title, session_id, at,
+			   actor, action)
+			 VALUES (?1, ?2, 'Which?', 's', strftime('%Y-%m-%dT%H:%M:%fZ'),
+			   'person', 'reopened')",
+			(ROOT, id),
+		)
+		.expect("the event can be written");
+}
+
+/// Holds an answer to the first of two decisions, and gives their IDs.
+fn holding(held: &Held) -> Vec<String> {
+	let mut ledger = held.ledger();
+	let ids = asked(&mut ledger, 2);
+	ledger.begin_batch().expect("it is written");
+	let said = Said::Reply("this".to_owned());
+	let given = ledger.answer(ROOT, &ids[0], &said, None);
+	assert_eq!(given.expect("it is written"), AnswerOutcome::Held);
+	ids
+}
+
+/// `SQLite` gives the number of a deleted last event to the next one, and
+/// clearing deletes events: the number alone would miss what was done.
+#[test]
+fn a_reopening_is_noticed_though_events_were_deleted() {
+	let held = Held::new();
+	let ids = holding(&held);
+	held.raw()
+		.execute_batch("DELETE FROM events")
+		.expect("events can go");
+	thread::sleep(std::time::Duration::from_millis(5));
+	reopened_by_an_older_one(&held, &ids[0]);
+	assert_eq!(held.ledger().leave_batch().expect("it is written"), 0);
+}
+
+/// Two programs may write within one tick of the clock, or it may be set
+/// back after an answer: the time alone would miss what was done.
+#[test]
+fn a_reopening_is_noticed_whatever_the_clock_says() {
+	let held = Held::new();
+	let ids = holding(&held);
+	held.raw()
+		.execute_batch("UPDATE held_answers SET at = '2999-01-01'")
+		.expect("the row can be changed");
+	reopened_by_an_older_one(&held, &ids[0]);
+	assert_eq!(held.ledger().leave_batch().expect("it is written"), 0);
+}
+
+/// The plugin prunes old events, those of open decisions too, and a held
+/// answer may wait longer. It must not then be sent to other words.
+#[test]
+fn a_rewording_is_noticed_though_its_event_was_pruned() {
+	let held = Held::new();
+	let ids = holding(&held);
+	let nobody = Raiser::unnamed();
+	held.ledger()
+		.edit_decision(ROOT, &ids[0], Some("Delete it?"), None, &nobody)
+		.expect("it is written");
+	held.raw()
+		.execute_batch("DELETE FROM events")
+		.expect("events can go");
+	assert_eq!(held.ledger().leave_batch().expect("it is written"), 0);
 }

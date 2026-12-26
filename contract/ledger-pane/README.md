@@ -16,7 +16,7 @@ and the steps are done one after another on a new database.
 | `start` | What is there first: `topics`, `sessions` with who raises items in each and its `topic`, then `items` and `events`. `session_id` is who raised an item, or whom an event is told to; `is_settled`, `is_reported` and `is_checked` stand for whether that time is set, `is_reported_anew` for whether a report came since the start, and `is_updated` and
 `is_created_anew` for whether those times are others than at the start |
 | `steps` | What is done, and what each `gives` |
-| `end` | Every item, by tracker and ID, and every event, in order; where `sessions` is given, every ledger session too, in the order they were made, with `is_asked` for whether it was asked about a topic |
+| `end` | Every item, by tracker and ID, and every event, in order; `held`, where it is given, every held answer in the order given, with `stands` for whether it would still be sent, and `is_on` for whether answers are held; where `sessions` is given, every ledger session too, in the order they were made, with `is_asked` for whether it was asked about a topic |
 
 | `do` | Does | `gives` |
 |---|---|---|
@@ -25,7 +25,10 @@ and the steps are done one after another on a new database.
 | `settle` | Resolves or drops an open decision | `settled`, `missing`, or `already` and how |
 | `track` | Records a ticket | `tracked`, `already` |
 | `update` | Changes a tracked ticket by the fields given | `updated`, `missing` |
-| `answer` | Answers an open decision of another agent's with an option or a reply (`kind`); `is_read` says that the person has read its last wording | `saved`, `refused` |
+| `answer` | Answers an open decision with an option or a reply (`kind`); `is_read` says that the person has read its last wording | `saved`, `held`, `refused` |
+| `batch` | Has answers held from now on | `on` |
+| `leave` | Sends every answer that is held, and holds no more | `sent`, and how many |
+| `take_back` | Takes back the held answers to the decisions `ids` | `taken`, and how many |
 | `reopen` | Makes a settled decision open again | `reopened`, `missing` |
 | `mark` | Marks a ticket done or open, by `is_open` | `updated`, `missing` |
 | `untrack` | Stops tracking a ticket | `untracked`, `missing` |
@@ -35,8 +38,8 @@ and the steps are done one after another on a new database.
 
 `by` is the ledger session whose chat acts, `S-0001` when left out. A step with
 `person` is done by the person, and `by` is then the one whose chat raised the item.
-An answer to Claude's own is no case here: the plugin sends one itself, and another
-program leaves it waiting for the plugin to send. A name such as
+An answer to Claude's own waits for the plugin to send it. When a Claude chat's set
+is complete (DESIGN.md §5.7) only the plugin can tell, so that is no case here. A name such as
 `$d` stands for an ID a step made. No time is compared, only whether one is set.
 `options` is compared as the text stored: compact JSON.
 

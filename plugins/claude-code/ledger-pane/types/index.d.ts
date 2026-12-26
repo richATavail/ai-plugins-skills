@@ -52,6 +52,16 @@ export type Answer =
   // A reply the person wrote after `Answer: ` and sent: its text, whole.
   | { kind: 'reply'; text: string; at: string }
 
+/**
+ * An answer the person gave while answers are held (§5.7), which no agent
+ * learns of until it is sent. One that no longer stands, its decision having
+ * been reworded, is not sent, and is kept for the person alone to see.
+ */
+export type HeldAnswer = Answer & { stands: boolean }
+
+/** Whether answers are held, and how many are that would be sent, in the whole ledger. */
+export type Batch = { isOn: boolean; held: number }
+
 /** A decision: the ledger is where its truth lives. */
 export type DecisionItem = ItemCommon & {
   kind: 'decision'
@@ -67,6 +77,9 @@ export type DecisionItem = ItemCommon & {
   // when none was, and always null once it is settled. An answer sent
   // before the latest edit or reopening is put aside by it and not shown.
   answer: Answer | null
+  // What they said that is held and not sent; null when nothing is. Never
+  // for an agent to read.
+  held: HeldAnswer | null
   // When Claude last changed its title or options with `edit`; null when
   // it never has.
   editedAt: string | null
@@ -310,6 +323,8 @@ declare module 'claude-code' {
       items: Item[]
       topics: Topic[]
       sessions: LedgerSession[]
+      // The batch, which is one for the whole ledger.
+      batch: Batch
       // This session's project root, as of its last link; null until its
       // first use links it.
       project: string | null

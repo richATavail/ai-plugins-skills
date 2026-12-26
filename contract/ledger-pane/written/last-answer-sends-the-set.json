@@ -1,0 +1,199 @@
+{
+  "why": "Once no open decision of a chat's is without an answer, its held answers are sent. A ticket does not count, nor what is settled, nor another chat's.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "s2"
+      }
+    ],
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "S-0001",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "mcp:S-0001"
+      },
+      {
+        "id": "D-0002",
+        "ledger_session": "S-0001",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "mcp:S-0001"
+      },
+      {
+        "id": "D-0003",
+        "ledger_session": "S-0002",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "s2"
+      },
+      {
+        "id": "D-0004",
+        "ledger_session": "S-0001",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "dropped",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "mcp:S-0001",
+        "is_settled": true
+      },
+      {
+        "tracker": "jira",
+        "id": "PROJ-1",
+        "ledger_session": "S-0001",
+        "kind": "ticket",
+        "title": "Fix login",
+        "status": "To Do",
+        "session_id": "mcp:S-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "batch",
+      "gives": {
+        "kind": "on"
+      }
+    },
+    {
+      "do": "answer",
+      "by": "S-0002",
+      "id": "D-0003",
+      "kind": "option",
+      "text": "JSON",
+      "is_read": true,
+      "gives": {
+        "kind": "held"
+      }
+    },
+    {
+      "do": "answer",
+      "id": "D-0001",
+      "kind": "option",
+      "text": "JSON",
+      "is_read": true,
+      "gives": {
+        "kind": "held"
+      }
+    },
+    {
+      "do": "answers",
+      "gives": []
+    },
+    {
+      "do": "answer",
+      "id": "D-0002",
+      "kind": "option",
+      "text": "SQLite",
+      "is_read": true,
+      "gives": {
+        "kind": "saved"
+      }
+    },
+    {
+      "do": "answers",
+      "gives": [
+        {
+          "id": "D-0001",
+          "kind": "option",
+          "text": "JSON"
+        },
+        {
+          "id": "D-0002",
+          "kind": "option",
+          "text": "SQLite"
+        }
+      ]
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "",
+        "id": "D-0001",
+        "status": "open",
+        "title": "Which store?"
+      },
+      {
+        "tracker": "",
+        "id": "D-0002",
+        "status": "open",
+        "title": "Which store?"
+      },
+      {
+        "tracker": "",
+        "id": "D-0003",
+        "status": "open",
+        "title": "Which store?"
+      },
+      {
+        "tracker": "",
+        "id": "D-0004",
+        "status": "dropped",
+        "title": "Which store?"
+      },
+      {
+        "tracker": "jira",
+        "id": "PROJ-1",
+        "status": "To Do"
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "answered",
+        "detail": "JSON",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0002",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "answered",
+        "detail": "SQLite",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      }
+    ],
+    "held": [
+      {
+        "tracker": "",
+        "item_id": "D-0003",
+        "receiver": "s2",
+        "action": "answered",
+        "detail": "JSON",
+        "stands": true
+      }
+    ],
+    "is_on": true
+  }
+}

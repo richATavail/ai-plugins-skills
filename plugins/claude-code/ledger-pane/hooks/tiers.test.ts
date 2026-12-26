@@ -22,6 +22,7 @@ const decision = (id: string, session: string, overrides: Partial<DecisionItem> 
   resolution: null,
   promotedTo: null,
   answer: null,
+  held: null,
   editedAt: null,
   source: 'tool',
   sessionId: 'c1',
@@ -82,6 +83,7 @@ const topic = (id: string, name: string, overrides: Partial<Topic> = {}): Topic 
  * Unsorted session (S-4); and a second project with nothing outstanding.
  */
 const LEDGER: Ledger = {
+  batch: { isOn: false, held: 0 },
   // By name, as the store loads them.
   topics: [topic('T-3', 'Lexer'), topic('T-2', 'Old', { archivedAt: AT }), topic('T-1', 'Parser', { updatedAt: '2026-10-23T00:00:00Z' })],
   sessions: [

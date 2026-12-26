@@ -1,0 +1,191 @@
+{
+  "why": "Leaving the batch sends every held answer in the order they were given, whatever is left unanswered; after it an answer is sent at once.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "s2"
+      }
+    ],
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "S-0001",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "mcp:S-0001"
+      },
+      {
+        "id": "D-0002",
+        "ledger_session": "S-0001",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "mcp:S-0001"
+      },
+      {
+        "id": "D-0003",
+        "ledger_session": "S-0002",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "s2"
+      },
+      {
+        "id": "D-0004",
+        "ledger_session": "S-0002",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "s2"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "batch",
+      "gives": {
+        "kind": "on"
+      }
+    },
+    {
+      "do": "answer",
+      "by": "S-0002",
+      "id": "D-0003",
+      "kind": "option",
+      "text": "JSON",
+      "is_read": true,
+      "gives": {
+        "kind": "held"
+      }
+    },
+    {
+      "do": "answer",
+      "id": "D-0001",
+      "kind": "reply",
+      "text": "neither",
+      "is_read": true,
+      "gives": {
+        "kind": "held"
+      }
+    },
+    {
+      "do": "leave",
+      "gives": {
+        "kind": "sent",
+        "count": 2
+      }
+    },
+    {
+      "do": "answers",
+      "gives": [
+        {
+          "id": "D-0001",
+          "kind": "reply",
+          "text": "neither"
+        }
+      ]
+    },
+    {
+      "do": "answer",
+      "by": "S-0002",
+      "id": "D-0004",
+      "kind": "option",
+      "text": "SQLite",
+      "is_read": true,
+      "gives": {
+        "kind": "saved"
+      }
+    },
+    {
+      "do": "leave",
+      "gives": {
+        "kind": "sent",
+        "count": 0
+      }
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "",
+        "id": "D-0001",
+        "status": "open",
+        "title": "Which store?"
+      },
+      {
+        "tracker": "",
+        "id": "D-0002",
+        "status": "open",
+        "title": "Which store?"
+      },
+      {
+        "tracker": "",
+        "id": "D-0003",
+        "status": "open",
+        "title": "Which store?"
+      },
+      {
+        "tracker": "",
+        "id": "D-0004",
+        "status": "open",
+        "title": "Which store?"
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0003",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "answered",
+        "detail": "JSON",
+        "session_id": "s2",
+        "delivered": false
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0001",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "replied",
+        "detail": "neither",
+        "session_id": "mcp:S-0001",
+        "delivered": true
+      },
+      {
+        "tracker": "",
+        "item_id": "D-0004",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "answered",
+        "detail": "SQLite",
+        "session_id": "s2",
+        "delivered": false
+      }
+    ],
+    "held": [],
+    "is_on": false
+  }
+}

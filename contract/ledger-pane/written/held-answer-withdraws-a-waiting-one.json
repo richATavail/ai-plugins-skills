@@ -1,0 +1,165 @@
+{
+  "why": "An answer that still waits for Claude when another is held to the same decision is withdrawn, since the person thought better of it before Claude heard. One that was told stays.",
+  "start": {
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "mcp:S-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "s2"
+      }
+    ],
+    "items": [
+      {
+        "id": "D-0001",
+        "ledger_session": "S-0002",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "s2"
+      },
+      {
+        "id": "D-0002",
+        "ledger_session": "S-0002",
+        "kind": "decision",
+        "title": "Which store?",
+        "status": "open",
+        "options": [
+          "SQLite",
+          "JSON"
+        ],
+        "session_id": "s2"
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0002",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "answered",
+        "detail": "JSON",
+        "session_id": "s2",
+        "delivered": true
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "answer",
+      "by": "S-0002",
+      "id": "D-0001",
+      "kind": "option",
+      "text": "JSON",
+      "is_read": true,
+      "gives": {
+        "kind": "saved"
+      }
+    },
+    {
+      "do": "batch",
+      "gives": {
+        "kind": "on"
+      }
+    },
+    {
+      "do": "answer",
+      "by": "S-0002",
+      "id": "D-0001",
+      "kind": "option",
+      "text": "SQLite",
+      "is_read": true,
+      "gives": {
+        "kind": "held"
+      }
+    },
+    {
+      "do": "answer",
+      "by": "S-0002",
+      "id": "D-0002",
+      "kind": "option",
+      "text": "SQLite",
+      "is_read": true,
+      "gives": {
+        "kind": "held"
+      }
+    },
+    {
+      "do": "answers",
+      "by": "S-0002",
+      "gives": [
+        {
+          "id": "D-0002",
+          "kind": "option",
+          "text": "JSON"
+        }
+      ]
+    },
+    {
+      "do": "take_back",
+      "ids": [
+        "D-0001"
+      ],
+      "gives": {
+        "kind": "taken",
+        "count": 1
+      }
+    },
+    {
+      "do": "answers",
+      "by": "S-0002",
+      "gives": [
+        {
+          "id": "D-0002",
+          "kind": "option",
+          "text": "JSON"
+        }
+      ]
+    }
+  ],
+  "end": {
+    "items": [
+      {
+        "tracker": "",
+        "id": "D-0001",
+        "status": "open",
+        "title": "Which store?"
+      },
+      {
+        "tracker": "",
+        "id": "D-0002",
+        "status": "open",
+        "title": "Which store?"
+      }
+    ],
+    "events": [
+      {
+        "tracker": "",
+        "item_id": "D-0002",
+        "title": "Which store?",
+        "actor": "person",
+        "action": "answered",
+        "detail": "JSON",
+        "session_id": "s2",
+        "delivered": true
+      }
+    ],
+    "held": [
+      {
+        "tracker": "",
+        "item_id": "D-0002",
+        "receiver": "s2",
+        "action": "answered",
+        "detail": "SQLite",
+        "stands": true
+      }
+    ],
+    "is_on": true
+  }
+}

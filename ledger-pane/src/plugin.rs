@@ -10,7 +10,7 @@
 //! change whenever its use there does.
 
 mod chats;
-mod copy;
+pub(crate) mod copy;
 mod install;
 
 use std::{

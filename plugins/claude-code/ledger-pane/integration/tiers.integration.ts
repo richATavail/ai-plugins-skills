@@ -296,7 +296,7 @@ test('clearing a session, a topic and a project', async () => {
 
   await clearTier(run, { tier: 'project', project: ROOT }, 'project', 's1', LATER)
   ledger = await load(run)
-  assert.deepEqual(ledger, { items: [], topics: [], sessions: [] })
+  assert.deepEqual(ledger, { items: [], topics: [], sessions: [], batch: { isOn: false, held: 0 } })
   assert.deepEqual(await run('SELECT root FROM projects;'), [])
 })
 

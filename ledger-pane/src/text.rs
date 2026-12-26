@@ -134,6 +134,14 @@ pub(crate) fn day_label(time: &str) -> String {
 	)
 }
 
+/// Today where the person is, `2026-12-22`, as a copy's name has it.
+pub(crate) fn today() -> String {
+	Timestamp::now()
+		.to_zoned(TimeZone::system())
+		.strftime("%Y-%m-%d")
+		.to_string()
+}
+
 /// How many characters of a title a session's name keeps, as JavaScript counts
 /// them, which the plugin is written in.
 const NAME_MOST: usize = 120;

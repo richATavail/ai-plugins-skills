@@ -55,7 +55,7 @@ impl Drop for Part {
 /// itself, and gives the copy's name. A copy already there is not replaced;
 /// one that is the same to the byte, as when sessions start together, is
 /// taken for this one.
-pub(super) fn keep(
+pub(crate) fn keep(
 	database: &Path,
 	version: i64,
 	day: &str,

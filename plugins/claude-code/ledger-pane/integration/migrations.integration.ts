@@ -134,6 +134,27 @@ test('opens racing over the third schema all succeed', async () => {
   assert.equal((await run('SELECT seq FROM events;')).length, 6)
 })
 
+// The step to the fifth schema only adds, and an older version goes on using
+// the ledger: nothing that was there may change, in any row.
+test('the fourth schema migrates, every row as it was', async () => {
+  const run = fresh()
+  await run(THIRD_SCHEMA)
+  await open(run)
+  await run('DROP TABLE held_answers; DROP TABLE batch; DROP INDEX events_of; PRAGMA user_version = 4;')
+  const all = async () => {
+    const rows: Record<string, unknown> = {}
+    for (const table of ['projects', 'topics', 'sessions', 'session_links', 'items', 'events', 'compatibility']) rows[table] = await run(`SELECT * FROM ${table};`)
+    return rows
+  }
+  const before = await all()
+  const copied: number[] = []
+  await Promise.all(Array.from({ length: 6 }, () => open(run, async version => void copied.push(version))))
+  assert.equal(await versionOf(run), 5)
+  assert.ok(copied.length > 0 && copied.every(version => version === 4))
+  assert.deepEqual(await all(), before)
+  assert.deepEqual((await load(run)).batch, { isOn: false, held: 0 })
+})
+
 // A step that fails with no other session having made it is a real failure:
 // it must be reported, and leave the older database whole.
 test('a migration that fails is reported and changes nothing', async () => {
@@ -160,7 +181,7 @@ test('a newer database is opened only if it says this version can', async () => 
   await open(run)
   assert.equal(await versionOf(run), SCHEMA_VERSION + 1)
   await run(`UPDATE compatibility SET oldest_reader = ${SCHEMA_VERSION + 1};`)
-  await assert.rejects(open(run), /the database has schema 5; this plugin reads 4/)
+  await assert.rejects(open(run), /the database has schema 6; this plugin reads 5/)
 })
 
 // A newer tool may record a kind this version does not know; shown as a

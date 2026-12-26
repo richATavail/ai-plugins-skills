@@ -406,6 +406,7 @@ fn detail_lines(
 			options,
 			settlement,
 			answer,
+			held: _,
 			edited_at,
 			promoted_to,
 		} => {
@@ -1142,7 +1143,7 @@ mod tests {
 
 	use super::*;
 	use crate::item::{
-		Answer, BEADS, Outcome, ProjectSummary, Raiser, Said, Session,
+		Answer, BEADS, Batch, Outcome, ProjectSummary, Raiser, Said, Session,
 		Settlement, Topic,
 	};
 
@@ -1164,6 +1165,7 @@ mod tests {
 			created_at: "2026-12-22T12:00:00.000Z".to_owned(),
 			settled_at: None,
 			kind: ItemKind::Decision {
+				held: None,
 				options: options.iter().copied().map(str::to_owned).collect(),
 				settlement: None,
 				answer: None,
@@ -1223,6 +1225,7 @@ mod tests {
 		let keep = decision("D-M3FA", "S-4KT2", "Keep guest checkout?", &[]);
 		let engine = decision("D-1ZN4", "S-WW61", "Which search engine?", &[]);
 		Contents {
+			batch: Batch::default(),
 			items: vec![
 				decision(
 					"D-7QX1",

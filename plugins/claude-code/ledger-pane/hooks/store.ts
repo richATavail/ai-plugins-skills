@@ -24,6 +24,7 @@
  */
 import type {
   Answer,
+  Batch,
   ClearTarget,
   DecisionItem,
   DecisionStatus,
@@ -66,7 +67,7 @@ export const runnerOn =
   }
 
 /** The schema this module reads and writes, kept as the database's `user_version`. */
-export const SCHEMA_VERSION = 4
+export const SCHEMA_VERSION = 5
 
 /**
  * The oldest schema whose tools can use a database of {@link SCHEMA_VERSION},
@@ -204,6 +205,32 @@ INSERT INTO compatibility (oldest_reader) VALUES (${OLDEST_READER});
 `
 
 /**
+ * What the fifth schema added: the answers of a batch, apart from the events so
+ * that nothing an agent reads, and no older tool, comes upon them, and the
+ * one switch. By the index what was done to one item is found without reading
+ * the whole log. The ledger's program makes the same tables, by the same text.
+ */
+const BATCH_TABLES = `
+CREATE TABLE held_answers (
+  project TEXT NOT NULL,
+  tracker TEXT NOT NULL DEFAULT '',
+  item_id TEXT NOT NULL,
+  receiver TEXT NOT NULL,
+  action TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  is_from_pane INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  options TEXT NOT NULL,
+  after_seq INTEGER NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (project, tracker, item_id)
+);
+CREATE TABLE batch (is_on INTEGER NOT NULL);
+INSERT INTO batch (is_on) VALUES (0);
+CREATE INDEX events_of ON events (project, tracker, item_id);
+`
+
+/**
  * Every table, for a database new to this module. `projects` names each
  * project once; `items` holds both kinds, a ticket's row caching what its
  * tracker last said of it; `events` records every change with who made it, and
@@ -221,6 +248,7 @@ ${itemsTable('items')}
 ${eventsTable('events')}
 ${EVENTS_INDEX}
 ${COMPATIBILITY}
+${BATCH_TABLES}
 `
 
 /**
@@ -286,8 +314,8 @@ export type Note = {
  */
 export type TicketState = { id: string; title: string | null; status: string; isOpen: boolean }
 
-/** Everything the pane draws from: every project's items, topics and ledger sessions. */
-export type Ledger = { items: Item[]; topics: Topic[]; sessions: LedgerSession[] }
+/** Everything the pane draws from: every project's items, topics and ledger sessions, and the batch, which is one for all. */
+export type Ledger = { items: Item[]; topics: Topic[]; sessions: LedgerSession[]; batch: Batch }
 
 /** The database cannot be used: the program did not run, or a script failed. */
 export class LedgerDbError extends Error {
@@ -428,6 +456,9 @@ COMMIT;`)
     case 3:
       await migrateFromThird(run)
       return
+    case 4:
+      await run(`BEGIN IMMEDIATE;${BATCH_TABLES}PRAGMA user_version = 5;COMMIT;`)
+      return
     default:
       throw new LedgerDbError(`the database has schema ${version}, which no version of this plugin wrote`)
   }
@@ -479,8 +510,8 @@ COMMIT;`)
 const SHORT_ID_GLOB = '[DTS]-[0-9A-Z][0-9A-Z][0-9A-Z][0-9A-Z]'
 
 /**
- * Moves a database of the third schema, whose one tracker was `bd`, to this
- * one, copying every row: a bead becomes a ticket of `bd`'s, its status
+ * Moves a database of the third schema, whose one tracker was `bd`, to the
+ * fourth, copying every row: a bead becomes a ticket of `bd`'s, its status
  * reported when its row last changed. `settled_at` is brought into line
  * with the status, which until now was what said whether an item was
  * outstanding.
@@ -543,8 +574,65 @@ const STANDING_ANSWER = `SELECT MAX(e.seq) FROM events AS e
         WHERE x.project = items.project AND x.tracker = items.tracker AND x.item_id = items.id
           AND x.action IN ('edited', 'reopened')), 0)`
 
+/** Whether the row of `held_answers` is of the row of `items` around it. */
+const HELD_FOR = `held_answers.project = items.project AND held_answers.tracker = items.tracker AND held_answers.item_id = items.id`
+
 /**
- * Every project's items, topics and ledger sessions: three scripts, since
+ * Whether such an answer would still be sent: its decision is open, and
+ * nothing was done to that since it was given. Both the place in the log and
+ * the time are looked at, since the number of a deleted last event is given
+ * anew. The wording is compared too, since {@link prune} deletes events in
+ * time. A later answer comes of a tool too old to know the batch.
+ */
+const HOLDS = `items.kind = 'decision' AND items.status = 'open'
+    AND items.title = held_answers.title AND items.options = held_answers.options AND NOT EXISTS (SELECT 1 FROM events AS x
+    WHERE x.project = items.project AND x.tracker = items.tracker AND x.item_id = items.id
+      AND x.action IN ('edited', 'reopened', 'resolved', 'dropped', 'answered', 'replied')
+      AND (x.seq > held_answers.after_seq OR x.at > held_answers.at))`
+
+/** Whether answers are held. */
+const IS_ON = `EXISTS (SELECT 1 FROM batch WHERE is_on = 1)`
+
+/**
+ * The set a row of `items` is in: all that one chat raised. A Claude Code
+ * session's ID is its own in every project, another agent's only in one.
+ */
+const SET = `CASE WHEN items.session_id LIKE '${OTHER_AGENT}%' THEN items.project || char(10) || items.session_id ELSE items.session_id END`
+
+/** The sets with an open decision that has no answer, held or sent, that stands. */
+const INCOMPLETE = `SELECT ${SET} FROM items
+    WHERE items.kind = 'decision' AND items.status = 'open' AND (${STANDING_ANSWER}) IS NULL
+      AND NOT EXISTS (SELECT 1 FROM held_answers WHERE ${HELD_FOR} AND ${HOLDS})`
+
+/**
+ * Statements that send the answers held that stand and that `chosen` picks,
+ * in the order they were given: each becomes the event an answer is, waiting
+ * for a Claude Code session and delivered for another agent, which asks for
+ * its own. `now` is SQL. The table `going`, one row for each, goes with the
+ * connection when the script ends.
+ */
+const sending = (chosen: string, now: string): string => `CREATE TEMP TABLE going AS
+SELECT held_answers.rowid AS held FROM held_answers JOIN items ON ${HELD_FOR} WHERE ${HOLDS} AND (${chosen});
+INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail, delivered)
+SELECT items.project, items.tracker, items.id, items.title, held_answers.receiver, ${now}, 'person', held_answers.action,
+  held_answers.detail, held_answers.receiver LIKE '${OTHER_AGENT}%'
+FROM going JOIN held_answers ON held_answers.rowid = going.held JOIN items ON ${HELD_FOR}
+ORDER BY going.held;
+DELETE FROM held_answers WHERE rowid IN (SELECT held FROM going);`
+
+/**
+ * Picks for {@link sending} each set of an agent's other than Claude in which
+ * nothing is unanswered. A Claude Code session may be about to ask more, which
+ * only the plugin in it can tell ({@link sendComplete}).
+ */
+const OTHERS_COMPLETE = `items.session_id LIKE '${OTHER_AGENT}%' AND ${SET} NOT IN (${INCOMPLETE})`
+
+/** Lets go of the answers held to what is no open decision any more, or is not in the ledger. */
+const FORGET_SETTLED = `DELETE FROM held_answers WHERE NOT EXISTS (
+  SELECT 1 FROM items WHERE ${HELD_FOR} AND items.kind = 'decision' AND items.status = 'open');`
+
+/**
+ * Every project's items, topics and ledger sessions, and the batch: a script for each, since
  * each prints the rows of one statement. Items come newest first, topics
  * by name, ledger sessions newest first. An item of a kind a newer tool
  * added is left out, since read as either kind here it would be acted on
@@ -555,6 +643,8 @@ export async function load(run: Runner): Promise<Ledger> {
   session_id, created_at, updated_at, settled_at, reported_at, checked_at,
   (SELECT json_object('action', a.action, 'detail', a.detail, 'at', a.at) FROM events AS a
     WHERE a.seq = (${STANDING_ANSWER})) AS answer,
+  (SELECT json_object('action', held_answers.action, 'detail', held_answers.detail, 'at', held_answers.at, 'stands', ${HOLDS})
+    FROM held_answers WHERE ${HELD_FOR}) AS held,
   CASE WHEN kind = 'decision' THEN (
     SELECT MAX(e.at) FROM events AS e
     WHERE e.project = items.project AND e.tracker = items.tracker AND e.item_id = items.id AND e.action = 'edited'
@@ -566,8 +656,9 @@ ORDER BY created_at DESC, id;`)).map(toItem)
 ORDER BY name COLLATE NOCASE, id;`)).map(toTopic)
   const sessions = (await run(`SELECT project, id, topic, name, name_source, topic_asked_at, first_prompt, created_at, updated_at FROM sessions
 ORDER BY created_at DESC, id;`)).map(toSession)
+  const [batch] = await run(`SELECT ${IS_ON} AS is_on, (SELECT COUNT(*) FROM held_answers JOIN items ON ${HELD_FOR} WHERE ${HOLDS}) AS held;`)
 
-  return { items, topics, sessions }
+  return { items, topics, sessions, batch: { isOn: Number(batch?.is_on ?? 0) === 1, held: Number(batch?.held ?? 0) } }
 }
 
 /**
@@ -620,6 +711,10 @@ function toItem(row: Record<string, unknown>): Item {
     resolution: textOrNull(row.resolution),
     promotedTo: textOrNull(row.promoted_to),
     answer: row.answer === null || row.answer === undefined ? null : toAnswer(String(row.answer)),
+    held:
+      row.held === null || row.held === undefined
+        ? null
+        : { ...toAnswer(String(row.held)), stands: (JSON.parse(String(row.held)) as { stands: number }).stands === 1 },
     editedAt: textOrNull(row.edited_at),
   } satisfies DecisionItem
 }
@@ -1048,6 +1143,8 @@ DELETE FROM items WHERE project = ${project} AND ledger_session IN (${doomed});
 DELETE FROM session_links WHERE project = ${project} AND ledger_session IN (${doomed});
 DELETE FROM sessions WHERE project = ${project} AND id IN (${doomed});
 ${tail}
+${FORGET_SETTLED}
+${sending(OTHERS_COMPLETE, `json_extract(${v}, '$.now')`)}
 ${eventSql({ project: target.project, tracker: '', id }, title, sessionId, now, 'person', 'cleared', target.tier)}
 ${word.tell}
 COMMIT;`)
@@ -1170,6 +1267,120 @@ RETURNING item_id;`)
   return found.length > 0
 }
 
+/** What became of an answer: held with the batch, saved to be told, or refused, since the decision is not open or was reworded. */
+export type GivenAnswer = 'held' | 'saved' | 'refused'
+
+/**
+ * Takes the person's answer to an open decision: held while they answer in a
+ * batch (§5.7), and else saved, waiting for the Claude Code session `receiver`
+ * or, for another agent, there for it to ask. Which, is decided as it is
+ * written. The answer that completes another agent's set sends the set. One
+ * held withdraws an answer that Claude has not been sent yet.
+ *
+ * `seen` is when the decision had last been edited as the person read it.
+ * An answer given in the pane goes with the pane's chat when that is cleared.
+ */
+export async function giveAnswer(
+  run: Runner,
+  key: ItemKey,
+  answer: SentAnswer,
+  given: { receiver: string; isFromPane: boolean; now: string },
+  seen: { editedAt: string | null },
+): Promise<GivenAnswer> {
+  const v = literal({
+    ...key,
+    editedAt: seen.editedAt,
+    action: answer.kind === 'option' ? 'answered' : 'replied',
+    detail: answer.kind === 'option' ? answer.option : answer.text,
+    ...given,
+  })
+  const now = `json_extract(${v}, '$.now')`
+  // No earlier than what it answers, though a clock may have been set back
+  // since, or it would not stand.
+  const at = `MAX(${now}, COALESCE((SELECT MAX(at) FROM events WHERE project = items.project AND item_id = items.id), ''))`
+  // Written as one of a batch even when none is on, and then sent.
+  const [found] = await run(`BEGIN IMMEDIATE;
+INSERT OR REPLACE INTO held_answers (project, tracker, item_id, receiver, action, detail, is_from_pane, title, options, after_seq, at)
+SELECT project, tracker, id, json_extract(${v}, '$.receiver'), json_extract(${v}, '$.action'), json_extract(${v}, '$.detail'),
+  json_extract(${v}, '$.isFromPane'), title, options, (SELECT COALESCE(MAX(seq), 0) FROM events), ${at}
+FROM items
+WHERE ${isItem(v)} AND kind = 'decision' AND status = 'open'${isAsRead(v)};
+CREATE TEMP TABLE given AS SELECT changes() AS answers;
+DELETE FROM events WHERE (SELECT answers FROM given) = 1 AND ${IS_ON} AND actor = 'person' AND delivered = 0
+  AND action IN ('answered', 'replied') AND project = json_extract(${v}, '$.project')
+  AND tracker = json_extract(${v}, '$.tracker') AND item_id = json_extract(${v}, '$.id');
+${sending(`(SELECT answers FROM given) = 1 AND CASE WHEN ${IS_ON} THEN ${OTHERS_COMPLETE} ELSE ${isItem(v)} END`, now)}
+SELECT CASE WHEN (SELECT answers FROM given) = 0 THEN 'refused'
+  WHEN EXISTS (SELECT 1 FROM held_answers JOIN items ON ${HELD_FOR} WHERE ${isItem(v)}) THEN 'held' ELSE 'saved' END AS outcome;
+COMMIT;`)
+
+  return String(found?.outcome) as GivenAnswer
+}
+
+/** Has the person's answers held from now on. */
+export async function beginBatch(run: Runner): Promise<void> {
+  await run('UPDATE batch SET is_on = 1;')
+}
+
+/** Sends every answer held that stands, in all projects, and holds no more; returns how many went. */
+export async function leaveBatch(run: Runner, now: string): Promise<number> {
+  const [found] = await run(`BEGIN IMMEDIATE;
+UPDATE batch SET is_on = 0;
+${sending('1', `json_extract(${literal({ now })}, '$.now')`)}
+SELECT COUNT(*) AS sent FROM going;
+COMMIT;`)
+
+  return Number(found?.sent ?? 0)
+}
+
+/** Takes back the answers held to `keys`; returns how many there were. */
+export async function takeBack(run: Runner, keys: readonly ItemKey[]): Promise<number> {
+  const taken = await run(`DELETE FROM held_answers WHERE (project, tracker, item_id) IN (
+  SELECT json_extract(value, '$.project'), json_extract(value, '$.tracker'), json_extract(value, '$.id') FROM json_each(${literal(keys)}))
+RETURNING item_id;`)
+
+  return taken.length
+}
+
+/** The sessions that are to receive an answer of a set with none left unanswered. It only reads, as {@link awaitedChats} does. */
+export async function completeFor(run: Runner): Promise<string[]> {
+  return (
+    await run(`SELECT DISTINCT held_answers.receiver FROM held_answers JOIN items ON ${HELD_FOR}
+WHERE ${HOLDS} AND ${SET} NOT IN (${INCOMPLETE}) ORDER BY held_answers.receiver;`)
+  ).map(row => String(row.receiver))
+}
+
+/**
+ * Sends each set that has no decision left unanswered and an answer for one of
+ * the sessions `chats`, whole, whoever else is to receive some of it. For
+ * the plugin in such a session, once that is in no turn. Returns how many answers went.
+ */
+export async function sendComplete(run: Runner, chats: readonly string[], now: string): Promise<number> {
+  const theirs = `SELECT ${SET} FROM held_answers JOIN items ON ${HELD_FOR}
+    WHERE ${HOLDS} AND held_answers.receiver IN (SELECT value FROM json_each(${literal(chats)}))`
+  const [found] = await run(`BEGIN IMMEDIATE;
+${sending(`${SET} IN (${theirs}) AND ${SET} NOT IN (${INCOMPLETE})`, `json_extract(${literal({ now })}, '$.now')`)}
+SELECT COUNT(*) AS sent FROM going;
+COMMIT;`)
+
+  return Number(found?.sent ?? 0)
+}
+
+/**
+ * Gives the answers from a pane whose chat went on as another, as after
+ * `/clear`, to that one: those held that were given in a pane, and those that
+ * wait to the decisions `keys`, which the pane knows it gave.
+ */
+export async function readdress(run: Runner, from: string, to: string, keys: readonly ItemKey[]): Promise<void> {
+  const v = literal({ from, to, keys })
+  await run(`BEGIN IMMEDIATE;
+UPDATE held_answers SET receiver = json_extract(${v}, '$.to') WHERE receiver = json_extract(${v}, '$.from') AND is_from_pane = 1;
+UPDATE events AS w SET session_id = json_extract(${v}, '$.to')
+WHERE ${WAITS} AND w.session_id = json_extract(${v}, '$.from') AND (w.project, w.tracker, w.item_id) IN (
+  SELECT json_extract(value, '$.project'), json_extract(value, '$.tracker'), json_extract(value, '$.id') FROM json_each(${v}, '$.keys'));
+COMMIT;`)
+}
+
 /** How a decision is settled: `resolution` is its outcome, or why it was dropped, null when no words were given. */
 export type Settlement = {
   status: Exclude<DecisionStatus, 'open'>
@@ -1218,7 +1429,10 @@ UPDATE items SET
   updated_at = json_extract(${v}, '$.now'),
   settled_at = json_extract(${v}, '$.now')
 WHERE ${isOpen};
-SELECT changes() AS settled, status, resolution FROM items
+CREATE TEMP TABLE given AS SELECT changes() AS settled;
+${FORGET_SETTLED}
+${sending(OTHERS_COMPLETE, `json_extract(${v}, '$.now')`)}
+SELECT (SELECT settled FROM given) AS settled, status, resolution FROM items
 WHERE ${isItem(v)} AND kind = 'decision';
 COMMIT;`)
   if (found === undefined) return { kind: 'missing' }
@@ -1693,6 +1907,39 @@ COMMIT;`)
     said: action === 'answered' ? { kind: 'option', option: detail } : { kind: 'reply', text: detail },
     mark: { seq: Number(row.seq), itemId, action, at: String(row.at) },
   }
+}
+
+/**
+ * Takes every answer that waits for one of the Claude chats `chats` and still
+ * stands, oldest first, marking them delivered in the same transaction: of
+ * several processes of one chat, one gets them all. Those that no longer
+ * stand are marked too, and never given.
+ */
+export async function takeAnswers(run: Runner, chats: readonly string[]): Promise<TakenAnswer[]> {
+  const waits = `${WAITS} AND w.session_id IN (SELECT value FROM json_each(${literal(chats)}))`
+  const rows = await run(`BEGIN IMMEDIATE;
+SELECT w.seq, w.project, w.tracker, w.item_id, w.at, w.action, w.detail FROM events AS w
+WHERE ${waits} AND EXISTS (SELECT 1 FROM items
+    WHERE items.project = w.project AND items.tracker = w.tracker AND items.id = w.item_id AND w.seq = (${STANDING_ANSWER}))
+ORDER BY w.seq;
+UPDATE events AS w SET delivered = 1 WHERE ${waits};
+COMMIT;`)
+
+  return rows.map(row => {
+    const [itemId, action, detail] = [String(row.item_id), String(row.action), String(row.detail)]
+    return {
+      key: { project: String(row.project), tracker: String(row.tracker), id: itemId },
+      said: action === 'answered' ? { kind: 'option', option: detail } : { kind: 'reply', text: detail },
+      mark: { seq: Number(row.seq), itemId, action, at: String(row.at) },
+    }
+  })
+}
+
+/** Leaves the answers that {@link takeAnswers} gave, and that did not reach Claude, waiting as they were. */
+export async function returnAnswers(run: Runner, marks: readonly EventMark[]): Promise<void> {
+  await run(`UPDATE events SET delivered = 0 WHERE (seq, item_id, action, at) IN (
+  SELECT json_extract(value, '$.seq'), json_extract(value, '$.itemId'), json_extract(value, '$.action'), json_extract(value, '$.at')
+  FROM json_each(${literal(marks)}));`)
 }
 
 /** Leaves an answer that {@link takeAnswer} gave, and that did not reach Claude, waiting as it was. */

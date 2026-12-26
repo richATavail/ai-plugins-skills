@@ -37,12 +37,12 @@ fn a_ledger_is_made_where_there_is_none() {
 		.expect("the ledger answers")
 	};
 	assert_eq!(one("PRAGMA journal_mode"), "wal");
-	assert_eq!(one("PRAGMA user_version"), "4");
+	assert_eq!(one("PRAGMA user_version"), "5");
 	assert_eq!(one("SELECT oldest_reader FROM compatibility"), "4");
 }
 
-/// Only the plugin upgrades, having copied the ledger first, so nothing of an
-/// older one may change here.
+/// Only the plugin upgrades one older than the fourth, having copied it
+/// first, so nothing of such a one may change here.
 #[test]
 fn an_older_ledger_is_refused_and_untouched() {
 	let held = Held::new();
@@ -60,27 +60,146 @@ fn an_older_ledger_is_refused_and_untouched() {
 #[test]
 fn a_newer_ledger_is_used_only_when_it_allows() {
 	let held = Held::new();
-	pretend(&held, 5, 4);
+	pretend(&held, 6, 4);
 	assert!(Ledger::open(&held.path).is_ok());
 	pretend_newer_only(&held);
 	assert!(matches!(
 		Ledger::open(&held.path),
-		Err(LedgerError::Newer(5))
+		Err(LedgerError::Newer(6))
 	));
 	held.raw()
 		.execute_batch("DROP TABLE compatibility")
 		.expect("the table can go");
 	assert!(matches!(
 		Ledger::open(&held.path),
-		Err(LedgerError::Newer(5))
+		Err(LedgerError::Newer(6))
 	));
 }
 
-/// Raises the oldest version that may use a ledger already at the fifth.
+/// Raises the oldest version that may use a ledger already at the sixth.
 fn pretend_newer_only(held: &Held) {
 	held.raw()
-		.execute_batch("UPDATE compatibility SET oldest_reader = 5")
+		.execute_batch("UPDATE compatibility SET oldest_reader = 6")
 		.expect("the version can be set");
+}
+
+/// Makes a ledger as the fourth schema had it, with a decision in it.
+fn fourth(held: &Held) {
+	let mut ledger = held.ledger();
+	ledger
+		.open_decision(&common::project(), None, "Which?", &[])
+		.expect("it is written");
+	drop(ledger);
+	held.raw()
+		.execute_batch(
+			"DROP TABLE held_answers; DROP TABLE batch;
+			 DROP INDEX events_of;
+			 PRAGMA user_version = 4;",
+		)
+		.expect("the step can be undone");
+}
+
+/// The copies beside a ledger, and one's schema and number of items.
+fn copies(held: &Held) -> Vec<(i64, i64)> {
+	let folder = held.path.parent().expect("it is in a folder");
+	let found = fs::read_dir(folder).expect("the folder lists");
+	found
+		.map(|entry| entry.expect("the folder lists"))
+		.filter(|entry| {
+			entry
+				.file_name()
+				.to_string_lossy()
+				.starts_with("ledger-v4-")
+		})
+		.map(|entry| {
+			rusqlite::Connection::open(entry.path())
+				.and_then(|copy| {
+					copy.query_row(
+						"SELECT user_version, (SELECT count(*) FROM items)
+						 FROM pragma_user_version",
+						[],
+						|row| Ok((row.get(0)?, row.get(1)?)),
+					)
+				})
+				.expect("the copy reads")
+		})
+		.collect()
+}
+
+/// Someone may use this program with no Claude Code, and nothing else would
+/// take their ledger on. Every way of opening it does so, after a copy, and
+/// what was there stays; version 4 may go on using it.
+#[test]
+fn a_ledger_of_the_fourth_schema_is_taken_on_after_a_copy() {
+	for is_shown_only in [false, true] {
+		let held = Held::new();
+		fourth(&held);
+		let mut ledger = if is_shown_only {
+			let found = Ledger::open_existing(&held.path).expect("it opens");
+			found.expect("it is there")
+		} else {
+			held.ledger()
+		};
+		let contents = ledger.contents(common::ROOT).expect("it reads");
+		assert_eq!(contents.items.len(), 1);
+		assert!(!contents.batch.is_on);
+		assert_eq!(copies(&held), [(4, 1)]);
+		let kept: (i64, i64) = held
+			.raw()
+			.query_row(
+				"SELECT user_version, (SELECT oldest_reader FROM compatibility)
+				 FROM pragma_user_version",
+				[],
+				|row| Ok((row.get(0)?, row.get(1)?)),
+			)
+			.expect("the ledger answers");
+		assert_eq!(kept, (5, 4));
+	}
+}
+
+/// The view, an agent's server and the plugin may all start on it together.
+#[test]
+fn many_taking_one_on_at_once_do_it_once() {
+	let held = Held::new();
+	fourth(&held);
+	thread::scope(|scope| {
+		for _ in 0..12 {
+			scope.spawn(|| held.ledger());
+		}
+	});
+	let switches: i64 = held
+		.raw()
+		.query_row("SELECT count(*) FROM batch", [], |row| row.get(0))
+		.expect("the ledger answers");
+	assert_eq!(switches, 1);
+	assert!(!copies(&held).is_empty());
+}
+
+/// Without a copy there is no way back, so nothing may change.
+#[cfg(unix)]
+#[test]
+fn a_ledger_that_cannot_be_copied_is_not_taken_on() {
+	use std::os::unix::fs::PermissionsExt;
+
+	let held = Held::new();
+	fourth(&held);
+	// Kept open, so that the files beside the ledger are there already.
+	let open = held.raw();
+	open.execute_batch("SELECT count(*) FROM items; BEGIN; COMMIT;")
+		.expect("the ledger answers");
+	let folder = held.path.parent().expect("it is in a folder");
+	let allow = |mode| {
+		fs::set_permissions(folder, fs::Permissions::from_mode(mode))
+			.expect("they can be set");
+	};
+	allow(0o500);
+	let refused = Ledger::open(&held.path);
+	allow(0o700);
+	assert!(matches!(refused, Err(LedgerError::Uncopied(_))));
+	let version: i64 = open
+		.query_row("PRAGMA user_version", [], |row| row.get(0))
+		.expect("the ledger answers");
+	assert_eq!(version, 4);
 }
 
 /// Some other file in the ledger's place must not be written over.

@@ -66,6 +66,7 @@ const decision = (id: string, overrides: Partial<DecisionItem> = {}): DecisionIt
   resolution: null,
   promotedTo: null,
   answer: null,
+  held: null,
   editedAt: null,
   source: 'tool',
   sessionId: 's1',
