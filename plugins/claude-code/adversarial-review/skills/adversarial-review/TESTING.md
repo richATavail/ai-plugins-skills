@@ -140,15 +140,20 @@ first round of user testing and the report changes that followed.
 - **An exact state, started by a session, live** on a Mac: what a second worktree had staged, whose
   live files held another fault. The Opus reviewer found the staged fault and not the live one,
   and finishing named the file that was staged meanwhile. It also reported two defects from
-  before the change, which the brief now has it leave out. Not tried so: that
-  brief, a `deep` review and a patch.
+  before the change, which the brief now has it leave out. That brief was tried with 0.13.0:
+  two Sonnet reviewers left the older defects out of their findings, and named the serious one in their
+  conclusion's reason. Not tried so: a `deep` review and a patch.
 
 - **One place for a repository** (0.13.0): the program's tests cover both words and each file that may
   have them, the main checkout from a worktree, a submodule, a bare repository and a git folder
   apart, a review that outlives its worktree, a `run.json` that names a folder which is no worktree, two runs
   of one name, and six starts at once. The pane's cover several at work, the end of one that
   is not shown, and one picked while another starts; the terminal view's a worktree that is removed.
-  Not tried: real reviewers at once, with the pane open.
+- **Two worktrees at once, live** on a Mac: a session in the main checkout had what each had staged
+  reviewed, by two Sonnet reviewers at medium that were at work at the same time. Both runs went to the main
+  checkout, each with its branch. One worktree was then removed: the pane marked its review so,
+  and said that code is shown as it was reviewed. What the pane showed while both were at work was not
+  recorded.
 - **This change reviewed itself**, as `--staged`, as the one before: an Opus reviewer at high found seven
   defects, four of them medium, which were mended with a test for each.
 
