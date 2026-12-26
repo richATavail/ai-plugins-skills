@@ -28,6 +28,7 @@ use crate::{
 	note::{self, Note},
 	path::told,
 	place::{Place, reviewed},
+	program::Said,
 	run::{self, Gap, Run, SEVERITIES, STATUSES},
 	runs::{self, FOLDER, Settlement, Summary},
 	settings::{Asked, Settings},
@@ -285,6 +286,8 @@ enum Runs {
 		code: Option<Box<Code>>,
 		/// What else was decided.
 		choices: Decided,
+		/// What there is to run; as set where it is not given.
+		program: Option<Box<Said>>,
 	},
 	/// To say what is set here.
 	Settings {
@@ -392,6 +395,8 @@ struct ToStart {
 	variant: Option<String>,
 	/// What is reviewed, in words.
 	described: String,
+	/// What there is to run; as set where it is not given.
+	program: Option<Said>,
 }
 
 /// What `review_note` is given.
@@ -634,7 +639,11 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 			change,
 			code,
 			choices,
-		} => started(&cwd, change, code, choices, now),
+			program,
+		} => {
+			let program = program.map(|one| *one);
+			started(&cwd, change, code, choices, program, now)
+		}
 		Runs::Settings { cwd } => {
 			let root = git::root(&cwd)?.unwrap_or(cwd);
 			Ok(Settings::read(&root, home().as_deref())?.told())
@@ -668,6 +677,8 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 				"conclusion": ended.outcome.map(|one| one.told()),
 				"not_checked": ended.gaps.as_deref().map(gaps),
 				"moved_on": ended.moved_on.map(|one| one.told()),
+				"program_replaced": ended.is_replaced,
+				"left": ended.left.map(|one| one.told()),
 				"cost": ended.cost.map(|one| one.told()),
 			}))
 		}
@@ -720,6 +731,10 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 				.and_then(|(it, _)| cost::of_run(&run, &it))
 			{
 				told_of["cost"] = cost.told();
+			}
+			let left = Run::standing(&run).ok().and_then(|(it, _)| it.left);
+			if let Some(left) = left {
+				told_of["left"] = left.told();
 			}
 			let place = Place::of(&cwd, home().as_deref())?;
 			locate(&mut told_of, &run, place.is_shared());
@@ -821,6 +836,7 @@ fn started(
 	change: Option<Changed>,
 	code: Option<Box<Code>>,
 	choices: Decided,
+	program: Option<Said>,
 	now: SystemTime,
 ) -> Result<Value, String> {
 	let is_deep = match &*choices.mode {
@@ -845,6 +861,7 @@ fn started(
 		variant: Some(choices.variant),
 		is_deep,
 		described: choices.described,
+		program,
 		is_by_session: false,
 	};
 	launch(cwd, order, home().as_deref(), now)
@@ -871,6 +888,7 @@ fn asked_for(given: ToStart, now: SystemTime) -> Result<Value, String> {
 		variant: given.variant,
 		is_deep: false,
 		described: given.described,
+		program: given.program,
 		is_by_session: true,
 	};
 	launch(&cwd, order, home().as_deref(), now)

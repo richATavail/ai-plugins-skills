@@ -22,6 +22,7 @@ use crate::{
 	json::{self as lines, Object},
 	path::{is_within, relative, shown, text, told},
 	place::Place,
+	program::Program,
 	run::{self, LeftOut},
 	runs::{FOLDER, replace},
 	settings::Chosen,
@@ -59,6 +60,8 @@ pub struct Choices {
 	pub described: String,
 	/// Where the run is kept.
 	pub place: Place,
+	/// What there is to run, for an exact state.
+	pub program: Option<Program>,
 }
 
 /// Which change is reviewed.
@@ -457,6 +460,7 @@ pub(crate) fn on_exact(
 			goal: &choices.goal,
 			is_wovenspec: choices.variant == "wovenspec",
 			chosen: &choices.chosen,
+			program: choices.program.as_ref(),
 			ignored: &ignored,
 		};
 		replace(&run.join("brief.md"), &brief.text())?;
@@ -464,6 +468,9 @@ pub(crate) fn on_exact(
 		fs::write(&path, &patch).map_err(|error| failed(&path, &error))?;
 		let mut more = Object::new();
 		more.insert("exact".into(), kept.clone().into());
+		if let Some(program) = &choices.program {
+			more.insert("program".into(), program.kept());
+		}
 		facts(run, choices, &base, &wanted.dimensions, more)
 	})?;
 	state.keep(&run).inspect_err(|_| {
@@ -526,6 +533,7 @@ pub fn on_change(
 			goal: &choices.goal,
 			is_wovenspec: choices.variant == "wovenspec",
 			chosen: &choices.chosen,
+			program: choices.program.as_ref(),
 			ignored: &ignored,
 		};
 		replace(&run.join("brief.md"), &brief.text())?;
@@ -583,6 +591,7 @@ pub fn on_code(
 			goal: &choices.goal,
 			is_wovenspec: choices.variant == "wovenspec",
 			chosen: &choices.chosen,
+			program: choices.program.as_ref(),
 			ignored,
 		};
 		replace(&run.join("brief.md"), &brief.text())?;

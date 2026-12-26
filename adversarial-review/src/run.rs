@@ -8,6 +8,7 @@ use std::{
 	collections::{HashMap, HashSet},
 	fs,
 	path::Path,
+	time::Duration,
 };
 
 use serde_json::Value;
@@ -15,6 +16,8 @@ use serde_json::Value;
 use crate::{
 	cost::{self, Cost},
 	json::{self, Flaw, Object},
+	left::Left,
+	program::Program,
 };
 
 /// How severe a finding may be, the most severe first, as they are shown.
@@ -225,11 +228,33 @@ pub struct Facts {
 	pub worktree: String,
 	/// What was checked out there; empty where that was not kept.
 	pub branch: String,
+	/// What there was to run; `None` for nothing.
+	pub program: Option<Program>,
+	/// What the reviewers left in the folder, as counted at the end.
+	pub left: Option<Left>,
 	/// How many reviewers it was started with.
 	pub agents: usize,
 }
 
+/// How long nothing in a run may change before nobody can be at work on it.
+const QUIET: Duration = Duration::from_secs(10 * 60);
+
+/// The same where the reviewer has a program to build and to try, of which
+/// nothing shows in the run's folder.
+const QUIET_BUILDING: Duration = Duration::from_secs(45 * 60);
+
 impl Facts {
+	/// How long nothing in the run may change before it is taken for one whose
+	/// reviewer is gone. The plugin's pane has the same rule.
+	#[must_use]
+	pub const fn quiet(&self) -> Duration {
+		if self.program.is_some() {
+			QUIET_BUILDING
+		} else {
+			QUIET
+		}
+	}
+
 	/// What reviewed, such as `opus at high effort`.
 	#[must_use]
 	pub fn reviewed_with(&self) -> String {
@@ -531,6 +556,16 @@ pub fn facts(given: &str) -> Result<Facts, String> {
 		is_closed: raw.get("closed").is_some_and(Value::is_object),
 		worktree: text(raw, "worktree", Some(""))?,
 		branch: text(raw, "branch", Some(""))?,
+		program: raw
+			.get("program")
+			.and_then(Value::as_object)
+			.map(Program::read)
+			.transpose()?,
+		left: raw
+			.get("left")
+			.and_then(Value::as_object)
+			.map(Left::read)
+			.transpose()?,
 		agents: raw
 			.get("agents")
 			.and_then(Value::as_u64)

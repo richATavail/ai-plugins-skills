@@ -16,6 +16,7 @@ use crate::{
 	json::Object,
 	path::told,
 	place::Place,
+	program::{Program, Said},
 	settings::{Asked, Checklist, Chosen, Settings},
 	start::{self, Change, Choices},
 	target::{self, Measurement, Parts},
@@ -74,6 +75,8 @@ pub(crate) struct Order<'a> {
 	pub(crate) is_deep: bool,
 	/// What is reviewed, in words.
 	pub(crate) described: String,
+	/// What there is to run; as set where nobody said.
+	pub(crate) program: Option<Said>,
 	/// Whether a session asks by itself, and not a person.
 	pub(crate) is_by_session: bool,
 }
@@ -177,6 +180,17 @@ pub(crate) fn launch(
 		What::Exact(wanted) => Some(State::find(&root, wanted, home, now)?),
 		_ => None,
 	};
+	let program = match &state {
+		Some(state) => Program::of(order.program, settings.program(), state)?,
+		None if order.program.is_some_and(|said| !said.none) => {
+			return Err("a program goes with an exact state only: the live \
+			            files change while they are reviewed, so nothing could \
+			            say what it was built from. Give the scope staged, \
+			            commit, tree or patch"
+				.into());
+		}
+		None => None,
+	};
 	// Its tools answer on the live files, whatever the reviewer reads.
 	let is_apart = state.as_ref().is_some_and(|state| !state.is_live);
 	let has_wovenspec = root.join("wovenspec.toml").is_file();
@@ -211,6 +225,7 @@ pub(crate) fn launch(
 		is_by_session: order.is_by_session,
 		described: order.described,
 		place,
+		program,
 	};
 	let ignored = config::ignored(&root, home)?;
 	// How to see what a copy no longer has, for whoever verifies.

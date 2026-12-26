@@ -412,17 +412,14 @@ pub(crate) fn changed_at(run: &Path) -> Option<SystemTime> {
 }
 
 /// Ends a run as failed whose reviewers are gone, which shows only by nothing
-/// in it having changed for as long as `quiet`. Says whether it did: not where
+/// in it having changed for as long as [`Facts::quiet`](run::Facts::quiet) says. Says whether it did: not where
 /// something has. What was found stays.
 ///
 /// # Errors
 /// That it is over already, or cannot be written.
-pub fn end_stopped(
-	run: &Path,
-	quiet: Duration,
-	now: SystemTime,
-) -> Result<bool, String> {
+pub fn end_stopped(run: &Path, now: SystemTime) -> Result<bool, String> {
 	let held = hold(run)?;
+	let quiet = Run::standing(run)?.0.quiet();
 	let since = changed_at(run).and_then(|at| now.duration_since(at).ok());
 	if since.is_none_or(|since| since < quiet) {
 		return Ok(false);

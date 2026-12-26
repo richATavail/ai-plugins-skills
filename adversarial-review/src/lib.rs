@@ -19,6 +19,7 @@
 //! - [`conclusion`] is what the reviewers say of the whole.
 //! - [`brief`] is what a reviewer is told.
 //! - [`cost`] is what a review cost.
+//! - [`program`] is what a reviewer may run, and [`left`] what it left of that.
 //! - [`exact`] finds a state that is to be reviewed, and copies it out.
 //! - `launch` starts a review and says whom to launch for it.
 //! - [`target`] works out which files a review is to read.
@@ -44,9 +45,11 @@ mod install;
 pub mod job;
 pub mod json;
 mod launch;
+pub mod left;
 pub mod note;
 mod path;
 pub mod place;
+pub mod program;
 pub mod report;
 pub mod run;
 pub mod runs;

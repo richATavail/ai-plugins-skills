@@ -143,6 +143,36 @@ place = "main"       # or "worktree", as shipped
 - A repository without a main checkout, such as a bare one, keeps to one place for each worktree, and
   says so when a review starts.
 
+## Let the reviewer run the program
+
+A reviewer finds more when it can run what it reviews on small projects of its own. For an exact state, say
+how it is built:
+
+```
+/adversarial-review --staged --build "cargo build --release" --program target/release/harbor
+```
+
+A session gives the same as `program` to `review_start`. What a project always needs goes into your own
+`~/.claude/adversarial-review.toml`, and `--no-program` leaves it out once:
+
+```toml
+[[programs]]
+project = "~/work/harbor-app"    # with all its worktrees
+build = "cargo build --release"  # run in the top folder of the reviewer's copy
+path = "target/release/harbor"   # where the program is then
+kind = "release"                 # or "debug", whose times say nothing
+```
+
+- **It is built in the reviewer's copy,** so a program that somebody left behind is not taken for it. The plugin runs
+  nothing itself: the reviewer does, and Claude Code asks you as for any command.
+- **A program that is there already** goes with `--program <whole path> --built-from <commit or tree>`, which is
+  refused unless that is the state under review. You are told if it was replaced meanwhile.
+- **Trials stay with the review,** in `trials/` in its folder, so that a mend can be tried on them. The report says how much
+  there is. Deleting the review deletes them.
+- **Only your own settings name commands,** never a project's, which may come with a clone.
+- All folders and worktrees of a repository are one project here: of two entries for it the first counts, and you are told.
+- What is built lies in the copy until the review is closed, which may be a lot for a large project.
+
 ## What reviews cost
 
 Each review keeps the tokens that its reviewers used, and says what they cost and how long it took: in
@@ -446,6 +476,7 @@ for the copy that the reviewer of an exact state reads, until that review is clo
     report.html                the report, made from the files above
     change.patch               for an exact state: the change that was reviewed
     costs.jsonl                the tokens its reviewers used
+    trials/                    small projects its reviewers tried things on
 ```
 
 A review of files and folders also has `scope.txt` and `parts/`, the files it was given to

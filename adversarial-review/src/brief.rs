@@ -13,6 +13,7 @@ use std::{
 
 use crate::{
 	path::told,
+	program::Program,
 	settings::{Checklist, Chosen},
 };
 
@@ -63,6 +64,8 @@ pub struct Brief<'a> {
 	pub chosen: &'a Chosen,
 	/// The paths that the settings leave out.
 	pub ignored: &'a [String],
+	/// What there is to run.
+	pub program: Option<&'a Program>,
 }
 
 /// Something that goes in the place of a name.
@@ -237,6 +240,34 @@ impl Brief<'_> {
 					Piece::Ours(shipped_checks(checklist, is_path).into())
 				}
 			},
+			"PROGRAM_SECTION" if self.program.is_some() => Piece::Ours(
+				format!("\n\n{}", section("Exact: PROGRAM_SECTION")),
+			),
+			"PROGRAM_WHERE" => ours(match self.program {
+				Some(one) if one.build.is_empty() => "Program: ready",
+				Some(one) if one.path.is_empty() => "Program: built somewhere",
+				_ => "Program: built",
+			}),
+			"PROGRAM_KIND" => {
+				ours(match self.program.map_or("", |one| &*one.kind) {
+					"debug" => "Program: a debug build",
+					"release" => "Program: a release build",
+					_ => "Program: a build of no known kind",
+				})
+			}
+			"BUILD" => Piece::Given(
+				self.program
+					.map_or_else(String::new, |one| fenced(&one.build)),
+			),
+			"PROGRAM" => {
+				Piece::Given(self.program.map_or_else(String::new, |one| {
+					if one.build.is_empty() {
+						one.path.clone()
+					} else {
+						told(&self.root.join(&one.path))
+					}
+				}))
+			}
 			"COVERAGE_SECTION" if is_path => {
 				let text = section("Path: COVERAGE_SECTION");
 				Piece::Ours(format!("\n{text}\n"))
@@ -409,6 +440,7 @@ mod tests {
 				is_wovenspec,
 				chosen: &chosen,
 				ignored: if is_path { &[] } else { &["gen".to_owned()] },
+				program: None,
 			};
 			let of = |name: &str| section(name).to_owned();
 			let kind = if is_path { "Path" } else { "Change" };
@@ -445,6 +477,7 @@ mod tests {
 						(true, true) => format!("{woven}\n\n{more}"),
 					},
 				),
+				("PROGRAM_SECTION", String::new()),
 				(
 					"IGNORE_SECTION",
 					if is_path {
@@ -508,6 +541,7 @@ mod tests {
 			goal,
 			is_wovenspec: false,
 			chosen: &chosen,
+			program: None,
 			ignored: &[],
 		};
 		let text = brief.text();

@@ -256,15 +256,14 @@ fn a_finding_is_settled_only_as_it_was_read() {
 fn a_run_that_stopped_can_be_ended() {
 	let folder = tempfile::tempdir().expect("a folder can be made");
 	let run = one_finding(folder.path(), "running");
-	let quiet = Duration::from_secs(600);
 	let later = |seconds| SystemTime::now() + Duration::from_secs(seconds);
-	assert_eq!(runs::end_stopped(&run, quiet, later(500)), Ok(false));
+	assert_eq!(runs::end_stopped(&run, later(500)), Ok(false));
 	let state = || Run::standing(&run).expect("it reads").0.state;
 	assert_eq!(state(), "running");
-	assert_eq!(runs::end_stopped(&run, quiet, later(700)), Ok(true));
+	assert_eq!(runs::end_stopped(&run, later(700)), Ok(true));
 	assert_eq!(state(), "failed");
 	assert_eq!(finding_of(&run).status, "open");
-	assert!(runs::end_stopped(&run, quiet, later(700)).is_err());
+	assert!(runs::end_stopped(&run, later(700)).is_err());
 }
 
 /// What a report cannot be made of is no reason to tell the person that their
@@ -291,8 +290,7 @@ fn a_line_cut_off_does_not_stand_in_the_way_once_a_run_is_over() {
 		fs::write(&path, format!("{whole}{{\"id\": \"F2")).expect("written");
 		if state == "running" {
 			let later = SystemTime::now() + Duration::from_secs(700);
-			let quiet = Duration::from_secs(600);
-			assert_eq!(runs::end_stopped(&run, quiet, later), Ok(true));
+			assert_eq!(runs::end_stopped(&run, later), Ok(true));
 		}
 		let seen = finding_of(&run);
 		let done = runs::settle_as_read(&run, &seen, "fixed", None);

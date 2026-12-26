@@ -12,9 +12,11 @@ use crate::{
 	cost::{self, Cost},
 	exact::MovedOn,
 	json::{Object, line},
+	left::Left,
 	note::mend,
 	path::told,
 	place::reviewed,
+	program::Program,
 	report::{order, page, rank},
 	run::{Gap, Run, SEVERITIES, facts},
 	runs::{hold, meta, replace, store_meta},
@@ -41,6 +43,10 @@ pub struct Ended {
 	/// How the worktree differs by now from the exact state that was reviewed
 	/// in it; `None` where it does not, and for a run on anything else.
 	pub moved_on: Option<MovedOn>,
+	/// Whether the program that there was to run is another by now.
+	pub is_replaced: bool,
+	/// What the reviewers left in the folder.
+	pub left: Option<Left>,
 	/// What it cost, as far as that is known by then.
 	pub cost: Option<Cost>,
 }
@@ -103,10 +109,21 @@ pub(crate) fn finish_held(
 		gaps: None,
 		moved_on: None,
 		cost: None,
+		is_replaced: false,
+		left: Left::of(run),
 	};
 	// Nobody writes to it any more, so what somebody was cut off writing would
 	// stand in the way of every decision. One that is not there is told below.
 	let _ = mend(run, "findings.jsonl");
+	if let Some(left) = &ended.left {
+		meta.insert("left".into(), left.kept());
+	}
+	if let Some(Value::Object(kept)) = meta.get_mut("program")
+		&& Program::read(kept)?.has_changed()
+	{
+		kept.insert("is_replaced".into(), true.into());
+		ended.is_replaced = true;
+	}
 	let complete = if is_failed || all_failed {
 		None
 	} else {

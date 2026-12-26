@@ -1,5 +1,11 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.15.0**
+
+- A reviewer of an exact state can run the program: `--build` names the command, or your settings do for a project. It is built in the reviewer's own copy, so it is of the state under review.
+- The brief tells it to read `--help` first, to keep every trial in the review's folder, and what a debug build does not show.
+- What reviewers leave of their trials is counted, and shown in the report and the terminal view.
+
 **New in 0.14.0**
 
 - Each review says what it cost, at Anthropic's list prices, and how long it took: in the report, the pane and the terminal view. Reviews from before say nothing of it.

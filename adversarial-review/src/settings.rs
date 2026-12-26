@@ -19,6 +19,7 @@ use crate::{
 	json::Object,
 	path::{as_stored, real},
 	place::{self, WORDS},
+	program::{Said, set_in},
 };
 
 /// How hard a model may think, by the names Claude Code has for it.
@@ -91,6 +92,8 @@ pub struct Settings {
 	own: Table,
 	/// Each key that does nothing, with its file.
 	unknown: Vec<String>,
+	/// What the person set to be run in a review of this project.
+	program: Option<Said>,
 }
 
 /// What a setting holds.
@@ -366,6 +369,15 @@ fn identity(folder: &Path) -> PathBuf {
 	as_stored(&real(&shared.unwrap_or_else(|| folder.to_owned())))
 }
 
+/// Whether a folder in the person's settings is of the project at `root`.
+fn is_of(folder: &str, root: &Path, home: Option<&Path>) -> bool {
+	let folder = match (folder.strip_prefix('~'), home) {
+		(Some(rest), Some(home)) => home.join(rest.trim_start_matches('/')),
+		_ => folder.into(),
+	};
+	folder.is_dir() && identity(&folder) == identity(root)
+}
+
 impl Settings {
 	/// Reads what counts for the project at `root`. `home` is the person's own
 	/// folder.
@@ -375,6 +387,7 @@ impl Settings {
 	pub fn read(root: &Path, home: Option<&Path>) -> Result<Self, String> {
 		let (mut all, mut own) = (Table::new(), Table::new());
 		let (mut unknown, mut files) = (Vec::new(), Vec::new());
+		let mut program = None;
 		// Every worktree goes by the main checkout's files here.
 		let main = place::main_of(root);
 		let is_main = main
@@ -400,6 +413,39 @@ impl Settings {
 					"{name}: prices, which only count in your own settings file"
 				));
 			}
+			let set = if is_project {
+				Vec::new()
+			} else {
+				set_in(&table)
+					.map_err(|why| format!("{name}: programs: {why}"))?
+			};
+			if table.remove("programs").is_some() && is_project {
+				unknown.push(format!(
+					"{name}: programs, which only count in your own settings \
+					 file"
+				));
+			}
+			for one in set {
+				if !is_whole(&one.project) {
+					return Err(format!(
+						"{name}: programs: the project '{}' must begin with / \
+						 or ~/",
+						one.project
+					));
+				}
+				if !is_of(&one.project, root, home) {
+					continue;
+				}
+				if program.is_none() {
+					program = Some(one.said);
+				} else {
+					unknown.push(format!(
+						"{name}: programs: '{}' for {}, which is of the same \
+						 repository as one before it",
+						one.said.build, one.project
+					));
+				}
+			}
 			look(&table, &[], &name, &mut unknown)?;
 			if is_project && !is_main {
 				let own = table.remove("runs");
@@ -421,7 +467,18 @@ impl Settings {
 			runs.insert("place".into(), kept.into());
 		}
 		check_names(&all, &files, &mut unknown)?;
-		Ok(Self { all, own, unknown })
+		Ok(Self {
+			all,
+			own,
+			unknown,
+			program,
+		})
+	}
+
+	/// What the person set to be run in a review of this project.
+	#[must_use]
+	pub const fn program(&self) -> Option<&Said> {
+		self.program.as_ref()
 	}
 
 	/// All of them, as the skill is told.
@@ -438,6 +495,9 @@ impl Settings {
 			"settings": self.all,
 			"efforts": EFFORTS,
 			"checklists": lists,
+			"program": self.program.as_ref().map(|one| json!({
+				"build": one.build, "path": one.path, "kind": one.kind,
+			})),
 			"unknown": self.unknown,
 		})
 	}
@@ -583,18 +643,6 @@ impl Settings {
 	fn is_named(&self, root: &Path, home: Option<&Path>) -> bool {
 		let named = at(&self.own, &["agents", "projects"]).and_then(texts);
 		let named = named.unwrap_or_default();
-		if named.is_empty() {
-			return false;
-		}
-		let here = identity(root);
-		named.into_iter().any(|folder| {
-			let folder = match (folder.strip_prefix('~'), home) {
-				(Some(rest), Some(home)) => {
-					home.join(rest.trim_start_matches('/'))
-				}
-				_ => folder.into(),
-			};
-			folder.is_dir() && identity(&folder) == here
-		})
+		named.into_iter().any(|folder| is_of(folder, root, home))
 	}
 }

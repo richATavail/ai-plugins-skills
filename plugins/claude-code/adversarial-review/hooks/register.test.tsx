@@ -199,7 +199,7 @@ function stand(on: On, world: World) {
         return said(0, JSON.stringify(world.answer(job)))
       }
       world.limits.push(e.init?.timeoutMs)
-      world.asks.push({ path: program.slice(program.indexOf('programs/')), job, given: JSON.parse(e.init?.stdin ?? '') })
+      world.asks.push({ path: program.slice(program.lastIndexOf('programs/')), job, given: JSON.parse(e.init?.stdin ?? '') })
       try {
         return said(0, JSON.stringify(world.answer(job)))
       } catch (error) {
@@ -1255,6 +1255,23 @@ test('the pane says what a review cost, in the program’s words', async ($, on)
   })
   stand(on, world)
   expect(await shows(await open($), '$2.15 at list prices · 6 min')).toBe(true)
+})
+
+test('a reviewer that builds a program may be silent for longer', async ($, on) => {
+  const files = run(OLD_RUN, 'running')
+  const file = Object.keys(files).find(name => name.endsWith('/run.json')) ?? ''
+  files[file] = JSON.stringify({ ...JSON.parse(files[file] ?? '{}'), program: { build: 'make', is_set: false } })
+  const world = project({ files: { ...project().files, ...files, ...run(NEW_RUN, 'complete') } })
+  const clock = stand(on, world)
+  await clock.advance(60 * 60_000)
+  let silentFor = 44
+  world.changed = path => clock.now() - (path.includes(OLD_RUN) ? silentFor * 60_000 : 0)
+  await open($)
+  expect(world.status).not.toBe(undefined)
+  silentFor = 46
+  await clock.advance(POLL_MS)
+  await clock.advance(POLL_MS)
+  expect(world.status).toBe(undefined)
 })
 
 test('a cost is found where the session came by a link', async ($, on) => {

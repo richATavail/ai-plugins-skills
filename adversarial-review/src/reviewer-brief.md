@@ -23,7 +23,7 @@ each failure from the code itself.
 Work through each dimension. Skip one only if it genuinely does not apply,
 and say so in its check line.
 
-{{CHECKS}}
+{{CHECKS}}{{PROGRAM_SECTION}}
 
 ## How to report
 
@@ -233,6 +233,69 @@ Report a defect if the change brings it in, makes it worse or fails to mend what
 out to, or if it is in how the change and other code work together. Leave out a defect that was there before
 and has nothing to do with the change: whoever reads the review decides on the change
 by it. If you meet a serious one, name it in the `why` of your conclusion, and that it is older.
+
+# Exact: PROGRAM_SECTION
+
+## Running the program
+
+{{PROGRAM_WHERE}}
+
+{{PROGRAM_KIND}}
+
+Run it where reading leaves a doubt: on small projects of your own, with the input that
+you think it fails on. That finds what reading does not.
+
+- **Read `--help` before you use an option**, that of the program and that of each of its
+  commands, and use none that it does not name. A wrong one may act on real files.
+- Make a folder for each trial beneath `{{RUN_DIR}}/trials/`, named for what it tries, and leave
+  it there: whoever mends a defect tries the mend against it.
+- **Make each trial a project of its own before you run the program in it**, with `git init` and
+  whatever else the program looks for. That folder lies within the person's project, and a program that
+  finds its project in the folders above would act on theirs.
+- **Nothing may be written outside of `{{RUN_DIR}}` and the copy.** If the program keeps something
+  in the home folder, run it with `HOME` (on Windows `USERPROFILE`) set to a folder beneath
+  `trials/`; not the build, which may need the real one.
+- Give in `evidence` the command that you ran and what it showed.
+- If it cannot be built or run, record that as not checked, `could_not_run`, with what it
+  said, and go on by reading.
+
+# Program: built
+
+Build it in the copy, by running this in `{{ROOT}}`:
+
+{{BUILD}}
+
+The program is then `{{PROGRAM}}`. Run the command yourself before you use it, also when a file is there already:
+that may be an old one that the repository keeps, or one that another reviewer is just
+building. What the command makes there is of the state under review; use no other program of
+that name.
+
+# Program: built somewhere
+
+Build it in the copy, by running this in `{{ROOT}}`:
+
+{{BUILD}}
+
+What it prints says where the program is then. What it makes there is of the state under
+review; use no other program of that name.
+
+# Program: ready
+
+The program is `{{PROGRAM}}`. Whoever started this review states that it was built
+from the state under review. Use no other of that name, and do not change this one.
+
+# Program: a debug build
+
+It is a debug build, as stated: slower than what people get, and perhaps with more
+checks. Conclude nothing from its times.
+
+# Program: a release build
+
+It is a release build, as stated.
+
+# Program: a build of no known kind
+
+Nobody said whether it is a debug or a release build. Conclude nothing from its times.
 
 # Path: UNDER_REVIEW
 

@@ -416,6 +416,16 @@ impl State {
 		})
 	}
 
+	/// The tree of a commit or a tree that somebody names.
+	///
+	/// # Errors
+	/// That there is none.
+	pub(crate) fn tree_of(&self, name: &str) -> Result<String, String> {
+		let found = base_id(&self.root, name)?;
+		id(&self.root, &found, "tree")
+			.ok_or_else(|| format!("there is no commit or tree {name}"))
+	}
+
 	/// The state and its base in words, for the reviewer. What a patch's file
 	/// is called is left out, since it may say what somebody thinks of it.
 	pub(crate) fn words(&self) -> String {

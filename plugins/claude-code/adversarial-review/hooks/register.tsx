@@ -51,6 +51,8 @@ const LIST_WIDTH = 36
 const GUTTER = 2
 const RUN_CHOICES = 8
 const QUIET_MS = 10 * 60_000
+// The same where the reviewer has a program to build and try, which shows nothing there.
+const QUIET_BUILDING_MS = 45 * 60_000
 // How many of the newest runs are looked at for being at work.
 const LOOKED_AT = 24
 // After how many looks at the disk it is asked again where the reviews are: 30
@@ -158,9 +160,9 @@ async function viewOf($: EngineInterface, spot: Spot): Promise<RunView> {
 }
 
 /** Whether nothing in a run has changed for longer than a reviewer is silent; the terminal view has the same rule. */
-async function isAbandoned($: EngineInterface, folder: string): Promise<boolean> {
+async function isAbandoned($: EngineInterface, folder: string, hasProgram: boolean): Promise<boolean> {
   const changed = Math.max(0, ...(await $.fs.list(folder)).map(entry => entry.mtimeMs))
-  return changed > 0 && (await $.clock.now()) - changed >= QUIET_MS
+  return changed > 0 && (await $.clock.now()) - changed >= (hasProgram ? QUIET_BUILDING_MS : QUIET_MS)
 }
 
 /** The runs at work among the newest, by their `run.json`. One that is over stays so, and is not read again. */
@@ -173,7 +175,7 @@ async function findRunning($: EngineInterface, runs: Spot[]): Promise<{ spot: Sp
     try {
       if (buildRun(runText, '').state !== 'running') overRuns.add(folder)
       // Of one whose chat was closed that is said for ever.
-      else if (!(await isAbandoned($, folder))) running.push({ spot, runText })
+      else if (!(await isAbandoned($, folder, 'program' in (JSON.parse(runText) as object)))) running.push({ spot, runText })
     } catch {
       // It is being written; the next look reads it.
     }

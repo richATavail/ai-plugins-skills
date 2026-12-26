@@ -66,6 +66,18 @@ const change = (start: string) => ({
   unit: text('the only file or folder whose changes count, from the root'),
 })
 
+const PROGRAM = object(
+  {
+    build: text('the command that builds it, run in the top folder of the copy; the best choice, since what is built there can only be of the reviewed state'),
+    path: text('with build: where the program is then, from that folder. Without: the whole path of a program that is there already'),
+    built_from: text('without build: the commit or tree it was built from, which has to be the reviewed one. Never guess it'),
+    kind: oneOf(['debug', 'release'], 'which build it is; leave out where you do not know'),
+    none: { type: 'boolean', description: 'true for no program, also where the settings name one' },
+  },
+  [],
+  'for an exact state: a program that the reviewer may run on small projects of its own. Left out, it is as the person’s settings have it',
+)
+
 const FINDING = object(
   {
     id: text('F1, F2 and so on, in the order you record them, or as you were told'),
@@ -140,6 +152,7 @@ export const TOOLS: readonly Tool[] = [
         goal_source: oneOf(['argument', 'tracker'], 'where the goal is from, when it is from a tracker'),
         variant: oneOf(['generic', 'wovenspec'], 'only where the project has a wovenspec.toml: wovenspec if its tools are connected here'),
         described: text('what is reviewed, in one line, for the report'),
+        program: PROGRAM,
       },
       ['described'],
     ),
@@ -160,7 +173,7 @@ export const TOOLS: readonly Tool[] = [
     description:
       'The runs of /adversarial-review. settings gives what is set here; start begins one that a person asked for, writes the reviewer’s ' +
       'brief, and gives the agents or the workflow to launch; finish ends one and gives ' +
-      'the report, the conclusion, what was not checked, counts and high findings, what it cost at list prices, and for an exact state in moved_on how the worktree differs from it by now; list and find say where runs stand, what in one cannot be read, and, where the worktrees of a repository share one place for them, the root that its files are in; set records what became of findings; verdicts records what ' +
+      'the report, the conclusion, what was not checked, counts and high findings, what it cost at list prices, and for an exact state in moved_on how the worktree differs from it by now, whether a program that was there was replaced meanwhile, and what the reviewers left of their trials; list and find say where runs stand, what in one cannot be read, and, where the worktrees of a repository share one place for them, the root that its files are in; set records what became of findings; verdicts records what ' +
       'verifiers made of them; close marks a run whose findings are all dealt with; reopen undoes that. Never edit a run’s files yourself.',
     inputSchema: object(
       {
@@ -199,6 +212,7 @@ export const TOOLS: readonly Tool[] = [
           ['goal_source', 'variant', 'mode', 'described'],
           'start: what was decided',
         ),
+        program: PROGRAM,
         failed: texts('finish: the reviewers that did not finish, such as P2, or D2 of a deep review'),
         is_failed: { type: 'boolean', description: 'finish: true when no reviewer finished' },
         status: text(

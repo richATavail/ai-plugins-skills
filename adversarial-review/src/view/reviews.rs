@@ -14,12 +14,6 @@ use crate::{
 	run::{self, Check, Conclusion, Facts, Finding, Gap, Run},
 	runs, time,
 };
-
-/// How long nothing has to change in a running review before it may be ended:
-/// its chat was most likely closed. A reviewer may read for some minutes
-/// without a word.
-pub(crate) const QUIET: Duration = Duration::from_secs(10 * 60);
-
 /// The files of a review that are watched.
 const FILES: [&str; 7] = [
 	"run.json",
@@ -167,7 +161,8 @@ impl Review {
 	/// long that nobody can be at work on it.
 	pub(crate) fn stopped_for(&self, now: SystemTime) -> Option<Duration> {
 		let since = now.duration_since(self.changed?).ok()?;
-		(self.standing() == Standing::Running && since >= QUIET)
+		let quiet = self.written.as_ref().ok()?.facts.quiet();
+		(self.standing() == Standing::Running && since >= quiet)
 			.then_some(since)
 	}
 }
@@ -304,6 +299,8 @@ pub(crate) mod made {
 			worktree: String::new(),
 			branch: String::new(),
 			agents: 1,
+			program: None,
+			left: None,
 		};
 		let check = Check {
 			name: "test gaps".to_owned(),
@@ -366,7 +363,13 @@ pub(crate) mod made {
 mod tests {
 	use std::slice::from_ref;
 
+	use serde_json::json;
+
 	use super::*;
+	use crate::program::Program;
+
+	/// How long most reviews may be silent.
+	const QUIET: Duration = Duration::from_secs(10 * 60);
 
 	/// Writes a review's files.
 	fn put(out: &Path, id: &str, findings: &str) {
@@ -497,5 +500,13 @@ mod tests {
 		assert_eq!(running.stopped_for(at + QUIET), Some(QUIET));
 		let over = made::review(id, Vec::new());
 		assert_eq!(over.stopped_for(at + QUIET * 9), None);
+		// Of a build and of trials nothing shows in the run's folder.
+		let building = made::with(running, |facts| {
+			let program = json!({"build": "make"});
+			let program = program.as_object().map(Program::read);
+			facts.program = program.and_then(Result::ok);
+		});
+		assert_eq!(building.stopped_for(at + QUIET * 4), None);
+		assert!(building.stopped_for(at + QUIET * 5).is_some());
 	}
 }

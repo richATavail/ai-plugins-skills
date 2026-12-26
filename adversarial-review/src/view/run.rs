@@ -42,7 +42,7 @@ use super::{
 	draw::{Places, draw},
 	looks::{Looks, Mistake, as_text},
 	new::{self, Changes, Kind, Other, Picked, Size},
-	reviews::{QUIET, Reader},
+	reviews::Reader,
 	state::{About, Act, Done, Key, Over, Place, SURPRISE, State, Verdict},
 	tree,
 };
@@ -183,7 +183,7 @@ fn perform(run: &Path, act: &Act) -> Result<Done, String> {
 			yes("The review is deleted.")
 		}
 		Act::End(_) => {
-			if runs::end_stopped(run, QUIET, now)? {
+			if runs::end_stopped(run, now)? {
 				yes("The review is ended. What was found stays.")
 			} else {
 				Done::No("Something in it just changed, so it goes on.".into())

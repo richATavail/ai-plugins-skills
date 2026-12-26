@@ -660,6 +660,22 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 		}
 		all.add(muted(&plain_line(&words)));
 	}
+	if let Some(program) = &facts.program {
+		let words = format!("Program: {}", program.words());
+		all.add(if program.is_replaced {
+			lines_of(&plain_line(&words), Some(Tag::Error), room)
+		} else {
+			muted(&plain_line(&words))
+		});
+	}
+	if let Some(left) = &facts.left {
+		let words = format!(
+			"Left by the reviewers in the run's folder: {} ({})",
+			left.names.join(", "),
+			left.words()
+		);
+		all.add(muted(&plain_line(&words)));
+	}
 	if state.names_worktrees {
 		let of = review.worktree(&state.worktrees);
 		all.add(muted(&plain_line(&format!("Worktree: {of}"))));

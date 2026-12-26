@@ -10,6 +10,7 @@ use crate::{
 	conclusion::{Outcome, said as said_by, unchecked},
 	cost::Cost,
 	json,
+	program::Program,
 	run::{
 		Check, Exact, Exclusion, Facts, Finding, LeftOut, Reading, Run,
 		SEVERITIES, Scope,
@@ -91,6 +92,15 @@ fn facts(facts: &Facts, cost: Option<&Cost>) -> String {
 	};
 	let commit = start(&facts.base_commit, COMMIT_WIDTH);
 	let state = facts.exact.as_ref().map(state).unwrap_or_default();
+	let program = facts.program.as_ref().map(Program::words);
+	let program = program.unwrap_or_default();
+	let left = facts.left.as_ref().map_or_else(String::new, |left| {
+		format!(
+			"{}, in the run's folder: {}",
+			left.words(),
+			left.names.join(", ")
+		)
+	});
 	let rows = [
 		("Review", &*facts.review),
 		("Variant", &facts.variant),
@@ -98,6 +108,7 @@ fn facts(facts: &Facts, cost: Option<&Cost>) -> String {
 		("Scope", &scope),
 		("Base commit", commit),
 		("Reviewed state", &state),
+		("Program", &program),
 		("Reviewer model", &facts.reviewed_with()),
 		("Profile", &facts.profile),
 		(
@@ -108,6 +119,7 @@ fn facts(facts: &Facts, cost: Option<&Cost>) -> String {
 		("Cost", &cost.map(Cost::words).unwrap_or_default()),
 		("Time", &cost.map(Cost::time).unwrap_or_default()),
 		("Tokens", &cost.map(Cost::tokens).unwrap_or_default()),
+		("Left by the reviewers", &left),
 		("Run", &facts.run_id),
 	];
 	rows.iter()
@@ -115,6 +127,8 @@ fn facts(facts: &Facts, cost: Option<&Cost>) -> String {
 			let may_lack = [
 				"Base commit",
 				"Reviewed state",
+				"Program",
+				"Left by the reviewers",
 				"Profile",
 				"Started by",
 				"Cost",

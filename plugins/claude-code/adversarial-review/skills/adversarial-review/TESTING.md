@@ -165,6 +165,11 @@ first round of user testing and the report changes that followed.
   two reviewers and three verifiers likewise: each of the five was noted as it began and as it ended, with the
   tokens of its transcript. Not tried with real agents: a helper, and a turn that is cut off.
 
+- **A program to run** (0.15.0): the program's tests hold what the brief says for each kind, every refusal, the person's
+  settings and a project's, a program that is replaced, and the count of what is left. A real reviewer (Sonnet at
+  medium) built a small program, read its `--help`, and tried it in seven folders, each with a home of its own; it found
+  both planted defects, and wrote nothing elsewhere.
+
 ## Found by your first real run
 
 - Agents launch in the background, so `SKILL.md` §6 no longer says to wait

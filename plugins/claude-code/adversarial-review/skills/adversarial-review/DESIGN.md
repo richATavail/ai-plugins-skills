@@ -24,7 +24,7 @@ that outlive the session, and tracks them to resolution.
 ## 2. Invocation
 
 ```
-/adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [deep] [--profile <name>] [--no-wovenspec] [--goal "<text>" | --goal-from <id>]
+/adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [deep] [--profile <name>] [--build <command> [--program <path>] | --program <path> --built-from <commit> | --no-program] [--no-wovenspec] [--goal "<text>" | --goal-from <id>]
 /adversarial-review-resolve [<run-dir> | <report.html> | <findings.jsonl>]
 /adversarial-review-resolve --list | --list-resolved | --list-pending
 ```
@@ -34,6 +34,7 @@ that outlive the session, and tracks them to resolution.
 | none | One reviewer agent, one pass. |
 | `--branch [<base>]` | Review all since the branch left its base, or `<base>`, without asking for a scope. |
 | `--uncommitted` | The same for what is not committed. |
+| `--build <command>`, `--program <path>`, `--built-from <commit>`, `--no-program` | A program the reviewer may run, for an exact state (§5.8). |
 | `--staged`, `--commit <commit>`, `--tree <tree>`, `--patch <file>` | Review an exact state from a copy, against `--base <base>` or what is usual for it (§5.7). |
 | `--path <path>` | Review a file or folder as it stands, with no diff (§5.6). Repeatable. |
 | `--exclude <path>` | Leave a file or folder out of what `--path` picks. Repeatable. |
@@ -413,6 +414,23 @@ is named is read from a copy instead: what is staged, a commit, a tree, or a pat
   difference is said above the conclusion. Committing what was staged is none.
 - **The wovenspec variant** only where the worktree holds the state with no tracked file changed
   since: its tools speak of the live files.
+
+### 5.8 A program to run
+
+The best findings came from reviewers who ran the program on small projects of their own. For an exact state a start
+can give `program`, and the brief then has a section on it.
+
+- **`build`**, a command for the copy's top folder, is what is meant to be used: what is built there can only come from
+  the reviewed state. The reviewer runs it, under Claude Code's permissions; the plugin runs nothing.
+- **`path`** alone is a program that is there already. It needs `built_from`, whose tree must be the reviewed one.
+  This is a statement that nothing can prove, and it is passed on as one. Dates are not compared: they do not
+  show what a file was built from. By its size and time it is seen whether it was replaced by the end.
+- **`kind`** is `debug` or `release` as stated; without it the reviewer is told that nobody said.
+- **Where commands come from:** the call, or `[[programs]]` in the person's own file, by project. A
+  project's file sets none, as it may come with a clone (§4.1).
+- **Live files have no program:** they change while they are read.
+- Trials go in `trials/` in the run's folder, and stay. At the end every file there that is not the run's own is counted,
+  and `run.json` keeps `left`.
 
 ## 6. Output
 

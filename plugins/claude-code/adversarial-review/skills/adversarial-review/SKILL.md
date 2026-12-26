@@ -1,7 +1,7 @@
 ---
 name: adversarial-review
-description: "Run an independent reviewer over a change, or over existing code at chosen paths: it reads the code, what surrounds it and the governing documents, tries to show where they disagree, and writes findings plus a static HTML report to .adversarial-review/. Works on any code, including code you wrote yourself. Usage: /adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <file or folder>... [--exclude <file or folder>]...] [--goal \"<what must be true>\" | --goal-from <tracker id>] [--profile <name>] [--no-wovenspec] [deep]"
-argument-hint: "[--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [--goal \"<text>\" | --goal-from <id>] [--profile <name>] [--no-wovenspec] [deep]"
+description: "Run an independent reviewer over a change, or over existing code at chosen paths: it reads the code, what surrounds it and the governing documents, tries to show where they disagree, and writes findings plus a static HTML report to .adversarial-review/. Works on any code, including code you wrote yourself. Usage: /adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <file or folder>... [--exclude <file or folder>]...] [--goal \"<what must be true>\" | --goal-from <tracker id>] [--profile <name>] [--build <command> [--program <path>] | --program <path> --built-from <commit> | --no-program] [--no-wovenspec] [deep]"
+argument-hint: "[--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [--goal \"<text>\" | --goal-from <id>] [--profile <name>] [--build <command> [--program <path>] | --program <path> --built-from <commit> | --no-program] [--no-wovenspec] [deep]"
 disable-model-invocation: true
 ---
 
@@ -32,7 +32,8 @@ tool refuses, it says why: mend that, or show it.
 
 Recognized: `deep`, `--no-wovenspec`, `--goal "<text>"`,
 `--goal-from <id>`, `--profile <name>`, `--branch [<base>]`, `--uncommitted`, `--staged`,
-`--commit <commit>`, `--tree <tree>`, `--patch <file>`, `--base <base>`, and `--path <path>`
+`--commit <commit>`, `--tree <tree>`, `--patch <file>`, `--base <base>`, `--build <command>`,
+`--program <path>`, `--built-from <commit>`, `--no-program`, and `--path <path>`
 and `--exclude <path>`, each of the last two any number of times. Split them as a shell would,
 quotes included. Anything else, `--exclude` without `--path`, `--base`
 without one of `--staged`, `--commit`, `--tree` and `--patch`, `--tree` without `--base`, or more than one
@@ -51,6 +52,10 @@ or begins with `--`.
   staged, that commit, that tree, or the base with that patch applied. `scope` in §5 has the same
   names. Without `--base` it is `HEAD`, and for a commit its parent. The reviewer reads a copy
   outside of the project, so that work can go on. §4 does not ask for a scope.
+- **`--build`, `--program`, `--built-from`, `--no-program`**: only with one of those four. A program
+  that the reviewer may run: `program` in §5, with `--build` as `build`, `--program` as `path`, `--built-from` as
+  `built_from`, and `--no-program` as `none` `true`. If the user says in so many words that it is a debug or a release build, add
+  `kind`; do not work that out. Without these flags leave `program` out: it is then as their settings have it.
 - **`--path`**: review those files and folders as they stand, less what
   `--exclude` names, whether or not anything changed. Read
   `${CLAUDE_SKILL_DIR}/path-review.md` now and follow it: it says which steps
@@ -141,7 +146,8 @@ fifth in a second call.
  "choices": {"goal": "<the goal, verbatim>", "goal_source": "none | argument | tracker",
   "variant": "generic", "mode": "base | deep", "profile": "<a profile's name>",
   "reviewer_model": "<a key of settings.models>", "reviewer_effort": "low | medium | high | xhigh | max",
-  "verifier_model": "<deep: a key of settings.models>", "described": "<the scope in words>"}}
+  "verifier_model": "<deep: a key of settings.models>", "described": "<the scope in words>"},
+ "program": {"build": "<command>", "path": "<path>"}}
 ```
 
 Leave out `goal` for a blind review, `commit`, `tree` and `patch` but for the scope of that name, `unit` for the whole change, and `dimensions`
@@ -219,8 +225,8 @@ verdict was applied to, those of a failed reviewer among them.
    which keeps the files as they are.
 3. Tell the user, in this order: the conclusion, as `conclusion.words` has it, with
    each `why` in `conclusion.given` as the reviewer wrote it; what was not checked,
-   from `not_checked`; for an exact state the `words` of `moved_on`, unless it is `null`; the `counts` by severity, and the one-line summary of each finding
-   in `high`; the `words` and `took` of `cost`, unless it is `null`; and the `report`, which is a `file://` address. Say which review it
+   from `not_checked`; for an exact state the `words` of `moved_on`, unless it is `null`, and where `program_replaced` is `true`, that the program was replaced while the reviewer ran it; the `counts` by severity, and the one-line summary of each finding
+   in `high`; the `words` and `took` of `cost`, unless it is `null`; the `words` and `names` of `left`, unless it is `null`, as the reviewer's trials in the run's directory; and the `report`, which is a `file://` address. Say which review it
    was: goal-checked or blind. The conclusion is the reviewer's: do not soften it, argue
    with it or add your own. Where `says` in it is `null`, say plainly that there is none and whose
    is missing.
