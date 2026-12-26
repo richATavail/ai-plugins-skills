@@ -1,5 +1,18 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.18.0**
+
+- Reviews no longer fill your disk: when one ends, build output (whatever git ignores) is removed from the reviewer's copy. Your own files and the reviewer's trials stay. The next review of an exact state clears what older reviews left, too.
+- Each review says how much it holds on disk, however many files that is, and what was removed. A session that lists the reviews sees it for each.
+- A second look at a mend alone: give `--base` with `--since`, as after a merge. The earlier findings are checked off all the same, and you are told how much came in between and is not looked at.
+- Without `--base` a second look names the merges in the change, how much they brought, and which base leaves them out.
+- After two blind reviews a second look checks off the findings of both.
+- Say how reviewers build in a project: `[[building]]` in your settings holds lines for every brief, such as the number of jobs or a compiler cache.
+- `--no-build` has a reviewer build and run nothing, for when your computer is needed for something else.
+- A program in your settings can wait until a review asks for it, with `use = "asked"`.
+- A reviewer with a copy to build in may be silent for 45 minutes before it counts as gone, and not only where a program was named.
+- An idle chat no longer shows as at work in the terminal view because an agent in the background is.
+
 **New in 0.17.0**
 
 - Two reviewers, blind to each other: `--second <profile>` has another model or effort review the same exact state. The comparison says what both found, what only one did, what became of each, and what each review cost.

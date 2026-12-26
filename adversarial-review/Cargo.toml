@@ -1,6 +1,6 @@
 [package]
 name = "adversarial-review"
-version = "0.17.0"
+version = "0.18.0"
 edition = "2024"
 rust-version = "1.90"
 description = "Keeps the runs of an adversarial review: what is to be read, what reviewers found, and what became of it"

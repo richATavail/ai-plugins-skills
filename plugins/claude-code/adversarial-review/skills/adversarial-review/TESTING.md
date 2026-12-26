@@ -179,17 +179,19 @@ first round of user testing and the report changes that followed.
   and at the next start; that tracked files, a reviewer's own, trials and a running review's copy stay; that no link is
   followed, no hook or watcher of the person's runs, and a finish that is refused removes nothing. By hand on a Mac: a finish that removed 12,000 files, 10 GB, took a second.
   An independent reader found that two starts at once took tracked files from a copy, since they shared an index; that is mended, with a
-  test for it and for each of its other findings. Not tried with a real reviewer, by hand on Windows, or on a Mac's older kind of disk (HFS+).
+  test for it and for each of its other findings. Two real reviewers built in their copies, and all of that was gone at the end. Not tried by hand on Windows, or on a Mac's older kind of disk (HFS+).
 
 - **A second look at a mend alone** (0.18.0): the program's tests hold a mend after a merge for each scope, with every earlier finding in the
   brief and the rest told as not looked at; merges that are committed, staged, of several branches and into another branch; a rebase; a base on another line or older;
   what is not known; and the
   findings of two blind reviews, with the same defect named and what both took over once. An independent reader found histories in which the first two versions told a wrong
-  size or nothing; each has a test. Not tried with a real reviewer.
+  size or nothing; each has a test. A real reviewer (Opus at high) looked at a mend after a merge: it answered for all five earlier
+  findings, two gone and three still there as planned, and the 303 lines of the merge were told as not looked at. Not tried so: the findings of two blind reviews.
 
 - **Building on the person's terms** (0.18.0): the program's tests hold the lines and folders in each kind of brief, that with `none` no
-  brief allows a run, what verifiers are given, a set program that waits, each refusal, and one rule for silence on both sides. Not
-  tried with a real reviewer.
+  brief allows a run, what verifiers are given, a set program that waits, each refusal, and one rule for silence on both sides. Of two real
+  reviewers (Opus at high) of a small program with planted faults, the one with `none` ran nothing and said so under not checked, and the other built with
+  the jobs and the variable that the lines name. Both found every planted fault. Not tried so: a `deep` review with `none`, and a cache folder.
 
 - **Two reviewers** (0.17.0): the program's tests hold that the briefs are the same and name nobody, each refusal with nothing left
   behind, the comparison from both sides, and whether one saw the other. The plugin's hold whose transcript is looked at. Two real reviewers (Sonnet at high and
