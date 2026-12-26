@@ -85,6 +85,11 @@ pub(crate) fn age_in_days(run_id: &str, now: SystemTime) -> u64 {
 	}
 }
 
+/// Reads a time as `run.json` has it.
+pub(crate) fn read(written: &str) -> Option<SystemTime> {
+	written.parse::<Timestamp>().ok().map(Into::into)
+}
+
 /// When a run began, as its ID says.
 pub(crate) fn began(run_id: &str) -> Option<SystemTime> {
 	let given = run_id.split('-').next()?;

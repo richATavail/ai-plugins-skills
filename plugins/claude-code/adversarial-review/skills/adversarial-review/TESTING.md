@@ -157,6 +157,12 @@ first round of user testing and the report changes that followed.
 - **This change reviewed itself**, as `--staged`, as the one before: an Opus reviewer at high found seven
   defects, four of them medium, which were mended with a test for each.
 
+- **Costs** (0.14.0): the program's tests hold the sum of a real review against figures worked out by
+  hand, and cover several models and turns, prices by day, by whole name and of a project, and each way
+  that something is missing. The plugin's cover which agents are a review's. The terminal view's table is
+  held to a set of reviews added up by hand. The version reviewed itself before its release: a real reviewer's
+  recorded tokens were those of its transcript, all four counts over two turns. Not tried: a real `deep` review.
+
 ## Found by your first real run
 
 - Agents launch in the background, so `SKILL.md` §6 no longer says to wait

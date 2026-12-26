@@ -18,6 +18,7 @@ use super::{
 	new::{Changes, Hand, Kind, NUMBERED},
 	reviews::{Review, Standing, Written},
 	state::{Mode, Place, Question, Row, Seen, State, Verdict},
+	sums::{Sum, Sums},
 	tree::Branch,
 	wrap::{cut, flow, width, wrap},
 };
@@ -651,6 +652,14 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 	};
 	let with = format!("{}{by}", facts.reviewed_with());
 	all.add(muted(&plain_line(&with)));
+	if let Some(cost) = &written.cost {
+		let mut words = cost.words();
+		let time = cost.time();
+		if !time.is_empty() && !is_running {
+			words.push_str(&format!(" · {time}"));
+		}
+		all.add(muted(&plain_line(&words)));
+	}
 	if state.names_worktrees {
 		let of = review.worktree(&state.worktrees);
 		all.add(muted(&plain_line(&format!("Worktree: {of}"))));
@@ -882,6 +891,7 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 		}
 		Mode::Asking(Question::End, _) => vec!["y end it", "any other key not"],
 		Mode::Help => vec!["any key back"],
+		Mode::Sums => vec!["↑ ↓ scroll", "any other key back"],
 		Mode::List if state.place == Place::Kinds => {
 			vec!["enter choose", "u all reviews", "? help", "q quit"]
 		}
@@ -919,6 +929,9 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 				keys.push("u all reviews");
 			}
 			keys.push("n new review");
+			if !is_within && !state.rows.is_empty() {
+				keys.push("$ costs");
+			}
 			keys.push(
 				match (is_within, state.shows_done, state.shows_closed) {
 					(true, false, _) => "s show done",
@@ -1024,7 +1037,7 @@ fn key_of(words: &str, shows_options: bool) -> Option<KeyEvent> {
 }
 
 /// Every key, for the person who asks.
-const HELP: [(&str, &str); 19] = [
+const HELP: [(&str, &str); 20] = [
 	("↑ ↓  k j", "move"),
 	("page up, page down, home, end", "move further"),
 	("enter", "open a review, or go into a finding's details"),
@@ -1057,9 +1070,129 @@ const HELP: [(&str, &str); 19] = [
 		"mouse",
 		"click to select, open, decide or go up; the wheel scrolls",
 	),
+	("$", "what the reviews cost, beside what they found"),
 	("?", "this list"),
 	("q, ctrl-c", "quit"),
 ];
+
+/// The columns of the table of costs, the first to give way in a narrow
+/// terminal last: its title, and what it has for a sum.
+type Column = (&'static str, fn(&Sum) -> String);
+
+/// Those columns, in the order they are shown, each with how early it gives
+/// way; 0 for never.
+const COLUMNS: [(u8, Column); 10] = [
+	(0, ("reviews", |sum| sum.reviews.to_string())),
+	(
+		0,
+		("real", |sum| sum.real.iter().sum::<usize>().to_string()),
+	),
+	(3, ("high", |sum| sum.real[0].to_string())),
+	(3, ("medium", |sum| sum.real[1].to_string())),
+	(3, ("low", |sum| sum.real[2].to_string())),
+	(0, ("false", |sum| sum.wrong.to_string())),
+	(2, ("open", |sum| sum.open.to_string())),
+	(0, ("cost", Sum::cost)),
+	(1, ("each", Sum::cost_each)),
+	(1, ("time each", Sum::time_each)),
+];
+
+/// The lines of the table of costs.
+fn sums_lines(state: &State, room: usize) -> Vec<Pieces> {
+	let sums = Sums::of(&state.reviews);
+	let s = if sums.reviews == 1 { "" } else { "s" };
+	let head = format!("What {} review{s} cost, at list prices", sums.reviews);
+	let mut lines = vec![vec![piece(head, Some(Tag::Heading))], Vec::new()];
+	let parts = [("By model", &sums.models), ("By profile", &sums.profiles)];
+	let rows = || parts.iter().flat_map(|(_, all)| all.iter());
+	let titles = parts.iter().map(|(title, _)| width(title));
+	let names = rows().map(|sum| width(&plain_line(&sum.name)));
+	let lead = titles.chain(names).max().unwrap_or(0).min(room / 2);
+	let wide = |(title, cell): &Column| {
+		let cells = rows().map(|sum| width(&cell(sum)));
+		cells.max().unwrap_or(0).max(width(title)) + 2
+	};
+	let mut given_way = u8::MAX;
+	let columns: Vec<Column> = loop {
+		let kept = COLUMNS.iter().filter(|(early, _)| *early < given_way);
+		let kept: Vec<Column> = kept.map(|(_, column)| *column).collect();
+		let all = lead + kept.iter().map(wide).sum::<usize>();
+		if all <= room || given_way == 1 {
+			break kept;
+		}
+		given_way = given_way.min(4) - 1;
+	};
+	for (title, all) in parts.iter().filter(|(_, all)| !all.is_empty()) {
+		let mut line = format!("{title:<lead$}");
+		for column in &columns {
+			line.push_str(&format!("{:>1$}", column.0, wide(column)));
+		}
+		lines.push(vec![piece(cut(&line, room), Some(Tag::Muted))]);
+		for sum in *all {
+			let name = cut(&plain_line(&sum.name), lead);
+			let gap = " ".repeat(lead - width(&name));
+			let mut line = format!("{name}{gap}");
+			for column in &columns {
+				let cell = (column.1)(sum);
+				let gap = wide(column).saturating_sub(width(&cell));
+				line.push_str(&format!("{}{cell}", " ".repeat(gap)));
+			}
+			lines.push(vec![piece(cut(&line, room), None)]);
+		}
+		lines.push(Vec::new());
+	}
+	let mut notes = Vec::new();
+	if sums.others > 0 {
+		let is = if sums.others == 1 { "is" } else { "are" };
+		notes.push(format!(
+			"{} more {is} at work or cannot be read, and not in it.",
+			sums.others
+		));
+	}
+	notes.push(
+		"Real is what was fixed or put off, false what is invalid; open counts \
+		 for neither."
+			.to_owned(),
+	);
+	notes.push(
+		"By the price list, and only what the reviewers used: a subscription or \
+		 a discount is not in it."
+			.to_owned(),
+	);
+	for note in notes {
+		lines.extend(lines_of(&note, Some(Tag::Muted), room));
+	}
+	lines
+}
+
+/// Draws what the reviews cost in place of everything else, and gives how far
+/// that can be scrolled.
+fn draw_sums(part: &mut Part<'_, '_>, state: &State) -> usize {
+	part.clear();
+	let room = usize::from(part.at.width).saturating_sub(2);
+	let rows = usize::from(part.at.height).saturating_sub(1);
+	let lines = sums_lines(state, room);
+	// What does not fit gives one row to say so.
+	let shown = if lines.len() > rows {
+		rows.saturating_sub(1).max(1)
+	} else {
+		rows
+	};
+	let further = lines.len().saturating_sub(shown);
+	let from = state.sums_from.min(further);
+	for (y, line) in lines.iter().skip(from).take(shown).enumerate() {
+		let mut line = line.clone();
+		line.insert(0, piece(" ", None));
+		part.line(y + 1, &line, &[]);
+	}
+	let left = further - from;
+	if left > 0 {
+		let s = if left == 1 { "" } else { "s" };
+		let words = format!(" ↓ {left} more line{s}");
+		part.line(shown + 1, &vec![piece(words, Some(Tag::Muted))], &[]);
+	}
+	further
+}
 
 /// Draws the list of keys in place of everything else.
 fn draw_help(part: &mut Part<'_, '_>) {
@@ -1823,7 +1956,7 @@ fn field_box(mode: &Mode, room: usize) -> Option<Typed> {
 		at: None,
 	};
 	match mode {
-		Mode::List | Mode::Help => None,
+		Mode::List | Mode::Help | Mode::Sums => None,
 		Mode::Asking(question, review) => {
 			let name = cut(&plain_line(review.asked()), 80);
 			Some(asked(match question {
@@ -2004,6 +2137,12 @@ pub(crate) fn draw(
 	});
 	if state.mode == Mode::Help {
 		part(Tag::List, body, &mut draw_help);
+		return places;
+	}
+	if state.mode == Mode::Sums {
+		part(Tag::List, body, &mut |part| {
+			places.seen.sums = draw_sums(part, state);
+		});
 		return places;
 	}
 	if !places.seen.is_side {
@@ -2268,7 +2407,7 @@ export async function charge(card: Card, order: Order) {
 				"· closed",
 				"! 20261220T143100Z-fff",
 				"· cannot be read",
-				"enter open   n new review   s hide closed",
+				"enter open   n new review   $ costs   s hide closed",
 			],
 		);
 		assert_lines(
@@ -2458,6 +2597,39 @@ export async function charge(card: Card, order: Order) {
 		for words in ["feature-w", "trunk", "gone (removed)"] {
 			assert!(screen.contains(words), "{words}: {screen}");
 		}
+	}
+
+	/// The table is there in a narrow terminal too, with less in it.
+	#[test]
+	fn what_reviews_cost_is_a_table() {
+		let mut state = state();
+		press(&mut state, 112, 44, "$");
+		let screen = shown(&state, 112, 44);
+		for words in ["at list prices", "By model", "time each", "not recorded"]
+		{
+			assert!(screen.contains(words), "{words}: {screen}");
+		}
+		let narrow = shown(&state, 60, 24);
+		assert!(narrow.contains("By model"), "{narrow}");
+		assert!(!narrow.contains("time each"), "{narrow}");
+		// Where it does not fit it says so, and scrolls to its end and back.
+		let last = "discount is not in it";
+		let short = shown(&state, 60, 10);
+		assert!(
+			short.contains("more line") && !short.contains(last),
+			"{short}"
+		);
+		press(&mut state, 60, 10, "jjjjjjjjjjjjjjjjjjjj");
+		let short = shown(&state, 60, 10);
+		assert!(short.contains(last), "{short}");
+		assert!(!short.contains("more line"), "{short}");
+		// It went no further than its end, so one step back shows at once.
+		press(&mut state, 60, 10, "k");
+		assert!(shown(&state, 60, 10).contains("more line"));
+		press(&mut state, 60, 10, "kkkkkkkkkkkkkkkkkkkk");
+		assert!(shown(&state, 60, 10).contains("at list prices"));
+		press(&mut state, 112, 44, "x");
+		assert_eq!(state.mode, Mode::List);
 	}
 
 	/// Whoever acts on the findings is to know that the code is another now.

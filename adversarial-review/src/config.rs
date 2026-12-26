@@ -105,6 +105,16 @@ pub(crate) fn layers(
 	Ok(layers)
 }
 
+/// The defaults, and over them what the person's own file sets; that is left out
+/// where it cannot be read.
+pub(crate) fn own_tables(home: Option<&Path>) -> Vec<Table> {
+	let own = home.and_then(|home| {
+		let path = files(Path::new(""), Some(home)).swap_remove(0);
+		fs::read_to_string(path).ok()?.parse().ok()
+	});
+	SHIPPED.parse().ok().into_iter().chain(own).collect()
+}
+
 /// The entries of `[ignore].paths` as they were written, for git to read.
 ///
 /// # Errors

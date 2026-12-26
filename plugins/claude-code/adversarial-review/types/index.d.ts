@@ -77,6 +77,9 @@ export type RunView = {
   // else ''.
   worktree: string
   isWorktreeGone: boolean
+  // What it cost and how long it took, in the program's words; '' where that
+  // is not known.
+  cost: string
   // How many other reviews are at work.
   othersRunning: number
 }

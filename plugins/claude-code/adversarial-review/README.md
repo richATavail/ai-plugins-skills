@@ -143,6 +143,37 @@ place = "main"       # or "worktree", as shipped
 - A repository without a main checkout, such as a bare one, keeps to one place for each worktree, and
   says so when a review starts.
 
+## What reviews cost
+
+Each review keeps the tokens that its reviewers used, and says what they cost and how long it took: in
+its report, in the pane and in the terminal view. There `$` shows all reviews of the project side by
+side, by model and by profile:
+
+```
+ By model                  reviews  real  high  medium  low  false  open   cost   each  time each
+ opus at high effort             6    31     4      14   13      1     2  $6.86  $1.14      4 min
+ sonnet at medium effort         5    11     3       5    3      0     0  $0.87  $0.17      1 min
+```
+
+- **Real** is a finding that was fixed or put off, **false** one that is invalid. An open one counts
+  for neither, so record what became of them.
+- **It is a price by Anthropic's list**, not your bill: a subscription, a discount or fast mode is not known here.
+- **Only the reviewers are in it**, not the session that starts them and acts on what they found.
+- **What is missing is said.** Reviews from before 0.14.0 are "not recorded", and one whose chat was
+  closed is known in part.
+- **Prices are settings with a day.** A review has the price of its day. To add one, such as for a new
+  model or another provider, put it in your own `~/.claude/adversarial-review.toml`; a project's do not count:
+
+  ```toml
+  [[prices]]
+  model = "claude-opus-5-6"   # its whole name
+  since = 2027-03-01          # counts from this day
+  input = 4.0                 # dollars for a million tokens
+  cache_write = 5.0
+  cache_read = 0.2
+  output = 20.0
+  ```
+
 ## Claude's tools
 
 A review and what follows it use five tools of the plugin's, which Claude loads when
@@ -333,6 +364,7 @@ confirmed, with the code across the bottom.
 | `c` | Close a review in which nothing is open, or open it again |
 | `x` | Delete a closed review, or end one whose chat was closed (asks first) |
 | `n` | A new review |
+| `$` | What the reviews [cost](#what-reviews-cost), beside what they found |
 | `s`, `v` | Show what is done; put the details beside the list or beneath the row |
 | `?`, `q` | List the keys; quit |
 
@@ -413,6 +445,7 @@ for the copy that the reviewer of an exact state reads, until that review is clo
     conclusions.jsonl          whether it can go in, by each reviewer
     report.html                the report, made from the files above
     change.patch               for an exact state: the change that was reviewed
+    costs.jsonl                the tokens its reviewers used
 ```
 
 A review of files and folders also has `scope.txt` and `parts/`, the files it was given to

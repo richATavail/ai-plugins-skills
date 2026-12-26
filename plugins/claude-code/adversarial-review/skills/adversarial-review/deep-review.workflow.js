@@ -142,6 +142,8 @@ function verifierPrompt(batch) {
         `absolute path). Try to REFUTE each one. You have not seen the`,
       ]
   return [
+    // The plugin counts what this agent uses with the review by this line.
+    `The findings are of the review in \`${runDir}\`.`,
     `You are an independent verifier. A reviewer reported the findings below about the`,
     ...where,
     `reviewer's reasoning and must not trust it: read the cited code and its callers and`,

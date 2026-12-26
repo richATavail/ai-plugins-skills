@@ -1,5 +1,11 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.14.0**
+
+- Each review says what it cost, at Anthropic's list prices, and how long it took: in the report, the pane and the terminal view. Reviews from before say nothing of it.
+- `$` in the terminal view sets the cost of all reviews beside what they found, real and false, by model and by profile.
+- Prices are settings with a day, and you can add your own. Tokens are kept, never a price, so one that is mended counts for old reviews too.
+
 **New in 0.13.0**
 
 - Keep the reviews of all worktrees of a repository together, in its main checkout, where they outlive a worktree: `place = "main"` under `[runs]` in `~/.claude/adversarial-review.toml`. Without it nothing moves.

@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { partOf } from '../hooks/costs.ts'
 import { argsFor } from '../hooks/handoff.ts'
 import type { Asked } from '../hooks/handoff.ts'
 import { programOf } from '../hooks/program.ts'
@@ -232,6 +233,21 @@ test('the reviews of two worktrees are kept together, and outlive one of them', 
   const told = await call(main, 'review_run', { action: 'find', run: other.run })
   assert.deepEqual([told.is_worktree_gone, told.root, told.branch], [true, own.root, 'feature'])
   set('')
+})
+
+test('what the reviewer used is priced, for the session and the pane alike', async () => {
+  const cwd = project()
+  const begun = await call(cwd, 'review_run', { action: 'start', change: { scope: 'uncommitted' }, choices })
+  const { run } = begun
+  // What the plugin goes by is what the program tells the session to launch.
+  const part = partOf(begun.agents[0].prompt)
+  assert.deepEqual(part, { run, role: 'reviewer' })
+  await program(['plugin', 'used'], { ...part, agent: 'a1', model: 'claude-opus-5-6', input: 38, cache_write: 207051, cache_read: 2465439, output: 30883, ms: 359000 })
+  await call(cwd, 'review_note', { run, check: { name: 'test-gaps', covered: 'all' } })
+  const { cost } = await call(cwd, 'review_run', { action: 'finish', run })
+  assert.deepEqual([cost.words, cost.is_whole], ['$2.15 at list prices', true])
+  const { costs } = (await program(['plugin', 'where'], { cwd })) as { costs: Record<string, string> }
+  assert.ok(costs[run]?.startsWith('$2.15 at list prices · '), JSON.stringify(costs))
 })
 
 test('existing code is measured, divided, and read by two reviewers', async () => {

@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use crate::{
 	conclusion::{Outcome, said as said_by, unchecked},
+	cost::Cost,
 	json,
 	run::{
 		Check, Exact, Exclusion, Facts, Finding, LeftOut, Reading, Run,
@@ -82,7 +83,7 @@ fn moved_on(facts: &Facts) -> String {
 }
 
 /// The run's facts, as rows of a list of terms.
-fn facts(facts: &Facts) -> String {
+fn facts(facts: &Facts, cost: Option<&Cost>) -> String {
 	let scope = if facts.is_path {
 		format!("Existing code at {}", facts.paths.join(", "))
 	} else {
@@ -104,12 +105,22 @@ fn facts(facts: &Facts) -> String {
 			if facts.is_by_session { "a session" } else { "" },
 		),
 		("Goal source", &facts.goal_source),
+		("Cost", &cost.map(Cost::words).unwrap_or_default()),
+		("Time", &cost.map(Cost::time).unwrap_or_default()),
+		("Tokens", &cost.map(Cost::tokens).unwrap_or_default()),
 		("Run", &facts.run_id),
 	];
 	rows.iter()
 		.filter(|(term, value)| {
-			let may_lack =
-				["Base commit", "Reviewed state", "Profile", "Started by"];
+			let may_lack = [
+				"Base commit",
+				"Reviewed state",
+				"Profile",
+				"Started by",
+				"Cost",
+				"Time",
+				"Tokens",
+			];
 			!may_lack.contains(term) || !value.is_empty()
 		})
 		.map(|(term, value)| format!("<dt>{term}</dt><dd>{}</dd>", esc(value)))
@@ -489,7 +500,7 @@ pub fn page(run: &Run) -> String {
 	let part = |name: &str| match name {
 		"TITLE" => esc(&format!("Adversarial review {}", run.facts.run_id)),
 		"STATE" => esc(&format!("State: {}", run.facts.state)),
-		"META" => facts(&run.facts),
+		"META" => facts(&run.facts, run.cost.as_ref()),
 		"GOAL" => unless_empty(
 			"<h2>Goal</h2><blockquote>",
 			&esc(&run.facts.goal),

@@ -59,6 +59,8 @@ const tests = {
     assert.ok(reviews[1].prompt.includes('is "D2"'))
     assert.ok(reviews[1].prompt.includes('conclusion'))
     assert.ok(checks[0].prompt.includes('git repository at /r'))
+    // By this the plugin knows whose cost a verifier is.
+    assert.ok(checks.every(c => c.prompt.includes('The findings are of the review in `/r/run`.\n')))
     // As review_run takes them: whether a verifier found the file is told apart.
     assert.deepEqual(result.verdicts[0], { id: 'D1-F1', refuted: false, verdict: 'confirmed', reason: 'r' })
     assert.deepEqual(result.verdicts.map(v => v.id), ['D1-F1', 'D2-F1'])

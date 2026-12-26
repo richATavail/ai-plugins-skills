@@ -436,6 +436,9 @@ is named is read from a copy instead: what is staged, a commit, a tree, or a pat
                              base, commit, tree, copy, is_held, paths, and
                              `moved_on`, in words, once it did}
     change.patch             exact state only: the change that was reviewed
+    costs.jsonl              §6.1: one {agent, role, what: began} per agent, and
+                             {agent, role, model, input, cache_write, cache_read,
+                             output, ms, at} per turn of it
     findings.jsonl           §5.4
     checks.jsonl             one {name, covered} per check run
     not_checked.jsonl        §5.3: one {what, kind, why} per gap
@@ -485,6 +488,23 @@ published.
 
 The skill adds `.adversarial-review/` to `.git/info/exclude`, which is
 local to the clone and leaves no tracked change to review.
+
+### 6.1 What a review costs
+
+When an agent's turn ends Claude Code tells the plugin the tokens, the model and the time
+(`turn.complete`). The plugin knows whose agent it is by its prompt, which names the run, or by a note
+it made for the run, and has the program add a line to `costs.jsonl`. Agents' transcripts are not read:
+their form is Claude Code's own affair.
+
+- **Tokens are kept, never a price.** Prices are settings with a date (`[[prices]]`), shipped from
+  Anthropic's list; the person's own go beside them, and a project's do not count. A review has the price
+  of its day. A model that has none is told so and never given that of a similar one.
+- **What is not known is said**: "not recorded" for a review without the file, "so far as known" where an agent began
+  and did not end, was cut off or is missing, or the review failed, "at least" for a model whose price depends on what a sum does not tell.
+- It is a price by the list. What anybody is billed, and what the coordinating session used, is not known here.
+- **The table** in the terminal view (`$`) has a row for each model with its effort, and for each profile. A
+  finding is *real* once it was fixed or put off and *false* when it is invalid; an open one is
+  neither.
 
 ## 7. Resolution and cleanup
 

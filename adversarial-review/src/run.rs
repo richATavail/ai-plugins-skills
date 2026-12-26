@@ -12,7 +12,10 @@ use std::{
 
 use serde_json::Value;
 
-use crate::json::{self, Flaw, Object};
+use crate::{
+	cost::{self, Cost},
+	json::{self, Flaw, Object},
+};
 
 /// How severe a finding may be, the most severe first, as they are shown.
 pub const SEVERITIES: [&str; 3] = ["high", "medium", "low"];
@@ -222,6 +225,8 @@ pub struct Facts {
 	pub worktree: String,
 	/// What was checked out there; empty where that was not kept.
 	pub branch: String,
+	/// How many reviewers it was started with.
+	pub agents: usize,
 }
 
 impl Facts {
@@ -343,7 +348,7 @@ pub struct Conclusion {
 }
 
 /// Everything a run's report is made of.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Run {
 	/// Its facts.
 	pub facts: Facts,
@@ -357,6 +362,8 @@ pub struct Run {
 	pub gaps: Option<Vec<Gap>>,
 	/// What the reviewers concluded, in the order they did; `None` as well.
 	pub conclusions: Option<Vec<Conclusion>>,
+	/// What it cost; `None` where that was not recorded.
+	pub cost: Option<Cost>,
 }
 
 /// Reads a text field; `None` for `or` makes it one that must be there.
@@ -524,6 +531,10 @@ pub fn facts(given: &str) -> Result<Facts, String> {
 		is_closed: raw.get("closed").is_some_and(Value::is_object),
 		worktree: text(raw, "worktree", Some(""))?,
 		branch: text(raw, "branch", Some(""))?,
+		agents: raw
+			.get("agents")
+			.and_then(Value::as_u64)
+			.map_or(1, |count| usize::try_from(count).unwrap_or(1)),
 		exact: match raw.get("exact") {
 			None => None,
 			Some(Value::Object(raw)) => Some(exact(raw)?),
@@ -805,6 +816,7 @@ impl Run {
 		let checks = checks(folder)?;
 		let scope = facts.is_path.then(|| scope(folder, &facts)).transpose()?;
 		Ok(Self {
+			cost: cost::of_run(folder, &facts),
 			facts,
 			findings,
 			checks,

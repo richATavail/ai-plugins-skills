@@ -201,6 +201,7 @@ export function buildRun(
     folder: '',
     worktree: '',
     isWorktreeGone: false,
+    cost: '',
     othersRunning: 0,
   }
 }

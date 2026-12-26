@@ -14,6 +14,7 @@ use toml::{Table, Value};
 use crate::{
 	brief,
 	config::{Layer, layers},
+	cost::prices_in,
 	git,
 	json::Object,
 	path::{as_stored, real},
@@ -389,6 +390,14 @@ impl Settings {
 			if is_project && table.remove("agents").is_some() {
 				unknown.push(format!(
 					"{name}: agents, which only counts in your own settings file"
+				));
+			}
+			prices_in(&table).map_err(|why| format!("{name}: {why}"))?;
+			// They are a list, which goes beside another and not over it, and
+			// nothing here goes by them.
+			if table.remove("prices").is_some() && is_project {
+				unknown.push(format!(
+					"{name}: prices, which only count in your own settings file"
 				));
 			}
 			look(&table, &[], &name, &mut unknown)?;

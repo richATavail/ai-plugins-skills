@@ -10,6 +10,7 @@ use std::{
 };
 
 use crate::{
+	cost::{self, Cost},
 	run::{self, Check, Conclusion, Facts, Finding, Gap, Run},
 	runs, time,
 };
@@ -20,12 +21,13 @@ use crate::{
 pub(crate) const QUIET: Duration = Duration::from_secs(10 * 60);
 
 /// The files of a review that are watched.
-const FILES: [&str; 6] = [
+const FILES: [&str; 7] = [
 	"run.json",
 	"findings.jsonl",
 	"checks.jsonl",
 	"not_checked.jsonl",
 	"conclusions.jsonl",
+	cost::FILE,
 	// Not shown, but it tells that somebody is at work.
 	"coverage.jsonl",
 ];
@@ -48,7 +50,7 @@ pub(crate) enum Standing {
 }
 
 /// What a review's files hold.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Written {
 	/// Its facts.
 	pub(crate) facts: Facts,
@@ -60,10 +62,12 @@ pub(crate) struct Written {
 	pub(crate) gaps: Result<Option<Vec<Gap>>, String>,
 	/// What the reviewers concluded, likewise.
 	pub(crate) conclusions: Result<Option<Vec<Conclusion>>, String>,
+	/// What it cost; `None` where that is not known.
+	pub(crate) cost: Option<Cost>,
 }
 
 /// One review.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Review {
 	/// The name of its folder.
 	pub(crate) id: String,
@@ -83,6 +87,7 @@ impl Review {
 		let written = Run::standing(&folder).map(|(facts, findings)| {
 			let checks = run::checks(&folder);
 			Written {
+				cost: cost::of_run(&folder, &facts),
 				facts,
 				findings,
 				checks,
@@ -298,6 +303,7 @@ pub(crate) mod made {
 			exact: None,
 			worktree: String::new(),
 			branch: String::new(),
+			agents: 1,
 		};
 		let check = Check {
 			name: "test gaps".to_owned(),
@@ -315,6 +321,7 @@ pub(crate) mod made {
 				checks: Ok(vec![check]),
 				gaps: Ok(None),
 				conclusions: Ok(None),
+				cost: None,
 			}),
 		}
 	}

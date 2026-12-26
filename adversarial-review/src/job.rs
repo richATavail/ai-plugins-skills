@@ -5,7 +5,7 @@
 //! an agent to act on.
 
 use std::{
-	env,
+	env, fs,
 	io::Read,
 	path::{Path, PathBuf},
 	time::SystemTime,
@@ -16,13 +16,14 @@ use serde_json::{Value, json};
 
 use crate::{
 	conclusion::Outcome,
+	cost,
 	editor::{self, Places},
 	exact::{self, Named, Wanted},
 	finish::{address, finish},
 	git,
 	handoff::{self, Chat},
 	install,
-	json::Object,
+	json::{self, Object},
 	launch::{Order, What, launch},
 	note::{self, Note},
 	path::told,
@@ -446,6 +447,16 @@ struct ToOpen {
 	line: u64,
 }
 
+/// What the plugin gives of an agent of a review whose turn ended.
+#[derive(Deserialize)]
+struct ToCost {
+	/// The run's folder.
+	run: PathBuf,
+	/// What is to be kept, as a line of the file has it but for the time.
+	#[serde(flatten)]
+	used: Object,
+}
+
 /// What the plugin gives to learn where the reviews are.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -657,6 +668,7 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 				"conclusion": ended.outcome.map(|one| one.told()),
 				"not_checked": ended.gaps.as_deref().map(gaps),
 				"moved_on": ended.moved_on.map(|one| one.told()),
+				"cost": ended.cost.map(|one| one.told()),
 			}))
 		}
 		Runs::List { cwd, status } => {
@@ -703,6 +715,12 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 			let unchecked = unchecked.ok().flatten();
 			told_of["not_checked"] = unchecked.as_deref().map(gaps).into();
 			told_of["run"] = told(&run).into();
+			if let Some(cost) = Run::standing(&run)
+				.ok()
+				.and_then(|(it, _)| cost::of_run(&run, &it))
+			{
+				told_of["cost"] = cost.told();
+			}
 			let place = Place::of(&cwd, home().as_deref())?;
 			locate(&mut told_of, &run, place.is_shared());
 			told_of["report"] =
@@ -881,6 +899,23 @@ fn noted(given: Noted) -> Result<Value, String> {
 	Ok(json!({"recorded": true}))
 }
 
+/// Keeps that an agent of a review began, was cut off, or what it used. The report is made again where it was
+/// there already: the last agent's turn may end after the review.
+fn cost_of_agent(run: &Path, used: Object) -> Result<(), String> {
+	if !run.parent().is_some_and(|out| out.ends_with(FOLDER)) {
+		return Err(format!("{} is not a run", run.display()));
+	}
+	let held = runs::hold(run)?;
+	let state = Run::standing(run)?.0.state;
+	let line = cost::line_of(used, SystemTime::now(), state != "running")?;
+	note::append(run, cost::FILE, &json::line(&line))?;
+	if state == "complete" {
+		runs::render(run)?;
+	}
+	drop(held);
+	Ok(())
+}
+
 /// Does a job for the plugin itself, which is no part of a review.
 ///
 /// # Errors
@@ -892,6 +927,11 @@ pub fn plugin(name: &str, input: impl Read) -> Result<Value, String> {
 			let places = Places::here(home());
 			let editor = editor::open(&root, &file, line, &places)?;
 			Ok(json!({"editor": editor}))
+		}
+		"used" => {
+			let ToCost { run, used } = read(input)?;
+			cost_of_agent(&run, used)?;
+			Ok(json!({"recorded": true}))
 		}
 		"where" => {
 			let ToLocate { cwd } = read(input)?;
@@ -913,7 +953,29 @@ pub fn plugin(name: &str, input: impl Read) -> Result<Value, String> {
 				.iter()
 				.map(|(run, copy)| (told(run), told(copy).into()))
 				.collect();
+			let costs: Object = place
+				.folders
+				.iter()
+				.filter_map(|out| fs::read_dir(out).ok())
+				.flatten()
+				.flatten()
+				.filter_map(|entry| {
+					let run = entry.path();
+					if !run.join(cost::FILE).is_file() {
+						return None;
+					}
+					let (facts, _) = Run::standing(&run).ok()?;
+					let cost = cost::of_run(&run, &facts)?;
+					let mut words = cost.words();
+					let time = cost.time();
+					if !time.is_empty() && !cost.is_running {
+						words.push_str(&format!(" · {time}"));
+					}
+					Some((told(&run), words.into()))
+				})
+				.collect();
 			Ok(json!({
+				"costs": costs,
 				"folders": all(folders),
 				"worktrees": all(&place.known()),
 				"copies": copies,

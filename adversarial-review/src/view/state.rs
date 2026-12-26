@@ -45,7 +45,7 @@ pub(crate) enum Place {
 }
 
 /// One row of the list.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Row {
 	/// A review.
 	Review(Rc<Review>),
@@ -207,12 +207,14 @@ pub(crate) enum Question {
 }
 
 /// What has the keyboard besides the list.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Mode {
 	/// Nothing has.
 	List,
 	/// The list of keys is shown until any key.
 	Help,
+	/// What the reviews cost is, likewise.
+	Sums,
 	/// A field is typed in, about the finding.
 	Writing(Box<About>, Verdict, Field),
 	/// Something is asked about the review.
@@ -279,6 +281,8 @@ pub(crate) struct Seen {
 	pub(crate) further: usize,
 	/// The first line of the code that is shown, and the last that can be.
 	pub(crate) code: (usize, usize),
+	/// How far the table of costs can be scrolled.
+	pub(crate) sums: usize,
 }
 
 /// The view, but for how it looks.
@@ -333,6 +337,8 @@ pub(crate) struct State {
 	pub(crate) is_side: Option<bool>,
 	/// What the last drawing showed.
 	seen: Seen,
+	/// The first line of the table of costs that is shown.
+	pub(crate) sums_from: usize,
 	/// What was typed and put aside.
 	drafts: Vec<Draft>,
 	/// The time, for how long something has been so.
@@ -372,6 +378,7 @@ impl State {
 			drawn: None,
 			is_side: None,
 			seen: Seen::default(),
+			sums_from: 0,
 			drafts: Vec::new(),
 			now,
 			zone,
@@ -788,6 +795,7 @@ impl State {
 			.then(|| self.selected_key())
 			.flatten();
 		self.scroll = self.scroll.min(seen.further);
+		self.sums_from = self.sums_from.min(seen.sums);
 	}
 
 	/// The first line of the list that was shown last.
@@ -1109,6 +1117,10 @@ impl State {
 			KeyCode::Backspace | KeyCode::Char('u') => self.up(),
 			KeyCode::Char('q') => return Some(Act::Quit),
 			KeyCode::Char('?') => self.mode = Mode::Help,
+			KeyCode::Char('$') => {
+				self.sums_from = 0;
+				self.mode = Mode::Sums;
+			}
 			KeyCode::Char('s') => {
 				match self.place {
 					Place::Reviews => self.shows_closed = !self.shows_closed,
@@ -1231,6 +1243,10 @@ impl State {
 				self.mode = Mode::List;
 				None
 			}
+			Mode::Sums => {
+				self.sums_key(key.code);
+				None
+			}
 			Mode::Writing(..) => self.field_key(key),
 			Mode::Asking(question, review) => {
 				let id = review.id.clone();
@@ -1293,8 +1309,30 @@ impl State {
 		self.choose(number)
 	}
 
+	/// Scrolls the table of costs; the next drawing says how far that can go.
+	fn scroll_sums(&mut self, by: isize) {
+		self.sums_from = self.sums_from.saturating_add_signed(by);
+	}
+
+	/// Does what a key says while the table of costs is shown: any that does
+	/// not scroll closes it.
+	fn sums_key(&mut self, code: KeyCode) {
+		match code {
+			KeyCode::Down | KeyCode::Char('j') => self.scroll_sums(1),
+			KeyCode::Up | KeyCode::Char('k') => self.scroll_sums(-1),
+			KeyCode::PageDown => self.scroll_sums(10),
+			KeyCode::PageUp => self.scroll_sums(-10),
+			KeyCode::Home => self.sums_from = 0,
+			KeyCode::End => self.sums_from = self.seen.sums,
+			_ => self.mode = Mode::List,
+		}
+	}
+
 	/// Takes a turn of the wheel.
 	pub(crate) fn wheel(&mut self, is_down: bool, over: Over) {
+		if self.mode == Mode::Sums {
+			self.scroll_sums(if is_down { 1 } else { -1 });
+		}
 		if self.mode != Mode::List {
 			return;
 		}

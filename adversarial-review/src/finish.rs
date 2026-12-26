@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::{
 	conclusion::Outcome,
+	cost::{self, Cost},
 	exact::MovedOn,
 	json::{Object, line},
 	note::mend,
@@ -20,7 +21,7 @@ use crate::{
 };
 
 /// How a run ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Ended {
 	/// `complete`, or `failed` where nothing shows that anybody looked.
 	pub state: &'static str,
@@ -40,6 +41,8 @@ pub struct Ended {
 	/// How the worktree differs by now from the exact state that was reviewed
 	/// in it; `None` where it does not, and for a run on anything else.
 	pub moved_on: Option<MovedOn>,
+	/// What it cost, as far as that is known by then.
+	pub cost: Option<Cost>,
 }
 
 /// Ends a run. `failed` names the reviewers that did not finish, and
@@ -99,6 +102,7 @@ pub(crate) fn finish_held(
 		outcome: None,
 		gaps: None,
 		moved_on: None,
+		cost: None,
 	};
 	// Nobody writes to it any more, so what somebody was cut off writing would
 	// stand in the way of every decision. One that is not there is told below.
@@ -115,6 +119,9 @@ pub(crate) fn finish_held(
 	let Some(read) = complete else {
 		meta.insert("state".into(), ended.state.into());
 		store_meta(run, &meta)?;
+		// It was spent all the same.
+		let of_it = facts(&line(&meta)).ok();
+		ended.cost = of_it.and_then(|facts| cost::of_run(run, &facts));
 		return Ok(ended);
 	};
 	ended.state = "complete";
@@ -143,6 +150,7 @@ pub(crate) fn finish_held(
 	ended.outcome =
 		Outcome::of(&read.facts, &read.findings, read.conclusions.as_deref());
 	ended.gaps = read.gaps;
+	ended.cost = read.cost;
 	ended.coverage = read
 		.scope
 		.map(|scope| (scope.read_count(), scope.files.len()));

@@ -57,6 +57,8 @@ type World = {
   toasts: string[]
   // The person's prompts so far.
   said: string[]
+  // The ID that the next agent to be started gets.
+  nextAgent: string
   // What the status line reads; undefined for nothing.
   status: string | undefined
   // When a file last changed; 0 where the disk does not say.
@@ -93,6 +95,7 @@ const project = (part: Partial<World> = {}): World => ({
   filled: [],
   toasts: [],
   said: [],
+  nextAgent: 'a0',
   status: undefined,
   changed: () => 0,
   ...part,
@@ -133,6 +136,7 @@ function stand(on: On, world: World) {
   on('session.messages', () => ({ value: world.said.map(text => ({ role: 'user' as const, text, toolUses: [] })) }))
   on('turn.start', (_$, e) => ({ turnId: e.turnId }))
   on('ui.log', () => ({ value: undefined }))
+  on('agent.spawn', () => ({ model: 'claude-opus-5-6', agentId: world.nextAgent }))
   on('session.root', () => ({ value: world.cwd }))
   // A shell's `cd` has gone elsewhere since.
   on('session.cwd', () => ({ value: '/elsewhere' }))
@@ -1164,6 +1168,102 @@ test('a chat at work says so, until its own turn ends', async ($, on) => {
   expect(await isBusy()).toBe(true)
   await $.turn.complete(end)
   expect(await isBusy()).toBe(false)
+})
+
+const USAGE = { input_tokens: 38, cache_creation_input_tokens: 207051, cache_read_input_tokens: 2465439, output_tokens: 30883, model: 'claude-opus-5-6' }
+/** Ends a turn of an agent, or of the chat itself. */
+const endTurn = ($: Engine, agentId: string | undefined, usage: unknown = USAGE) =>
+  $.turn.complete({ turnId: 't', stopReason: 'end_turn', answer: '', durationMs: 359000, isAborted: false, agentId, usage } as unknown as Parameters<typeof $.turn.complete>[0])
+/** Has the session start an agent, which gets this ID. */
+const spawn = async ($: Engine, world: World, agentId: string, prompt: string, parentAgentId?: string) => {
+  world.nextAgent = agentId
+  await $.agent.spawn({ prompt, description: 'd', parentAgentId } as Parameters<Engine['agent']['spawn']>[0])
+}
+const costs = (world: World) => jobs(world).filter(({ job }) => job === 'plugin used').map(({ given }) => given)
+
+test('what a reviewer used is passed on when its turn ends', async ($, on) => {
+  const world = project({ answer: () => ({ recorded: true }) })
+  stand(on, world)
+  on('turn.complete', () => ({ text: '' }) as never)
+  await $.session.start(starting(true))
+  const folder = `${ROOT}/.adversarial-review/${OLD_RUN}`
+  await spawn($, world, 'a1', `Read \`${folder}/brief.md\` and follow it.`)
+  await endTurn($, 'a1')
+  const used = { run: folder, agent: 'a1', role: 'reviewer', model: 'claude-opus-5-6', input: 38, cache_write: 207051, cache_read: 2465439, output: 30883, ms: 359000 }
+  expect(costs(world)).toEqual([{ run: folder, agent: 'a1', role: 'reviewer', what: 'began' }, used])
+  // One that waited for something goes on in another turn.
+  await endTurn($, 'a1')
+  // Neither the chat, nor an agent of something else, nor a turn that used nothing.
+  await endTurn($, undefined)
+  await endTurn($, 'a2')
+  await endTurn($, 'a1', null)
+  expect(costs(world).slice(2)).toEqual([used, { run: folder, agent: 'a1', role: 'reviewer', what: 'cut_off' }])
+})
+
+test('what an agent of a review starts itself is the review’s too', async ($, on) => {
+  const world = project({ answer: () => ({ recorded: true }) })
+  stand(on, world)
+  on('turn.complete', () => ({ text: '' }) as never)
+  await $.session.start(starting(true))
+  const folder = `${ROOT}/.adversarial-review/${OLD_RUN}`
+  await spawn($, world, 'a1', `Read \`${folder}/brief.md\` and follow it.`)
+  await spawn($, world, 'a2', 'Find the callers.', 'a1')
+  await spawn($, world, 'a3', 'Find theirs.', 'a2')
+  await spawn($, world, 'b1', 'Find the callers.', 'b0')
+  for (const agent of ['a3', 'a2', 'b1']) await endTurn($, agent)
+  const ended = costs(world).filter(one => 'model' in (one as object))
+  expect(ended).toMatchObject([{ run: folder, agent: 'a3', role: 'helper' }, { run: folder, agent: 'a2', role: 'helper' }])
+})
+
+test('an agent that was started before the plugin was loaded again is known by its note', async ($, on) => {
+  const world = project({ answer: () => ({ recorded: true }) })
+  stand(on, world)
+  on('turn.complete', () => ({ text: '' }) as never)
+  await $.session.start(starting(true))
+  const folder = `${ROOT}/.adversarial-review/${OLD_RUN}`
+  const note = { run: folder, check: { name: 'x', covered: 'y' } }
+  await call($, 'review_note', { ...note, agentId: 'a7' })
+  await call($, 'review_note', note)
+  await endTurn($, 'a7')
+  await endTurn($, undefined)
+  expect(costs(world)).toMatchObject([{ run: folder, agent: 'a7', role: 'reviewer' }])
+})
+
+test('a cost that cannot be kept stops no turn', async ($, on) => {
+  const world = project({
+    answer: () => {
+      throw new Error('the run is gone')
+    },
+  })
+  stand(on, world)
+  let ended = 0
+  on('turn.complete', () => {
+    ended += 1
+    return { text: '' } as never
+  })
+  await $.session.start(starting(true))
+  await spawn($, world, 'a1', `Read \`${ROOT}/.adversarial-review/${OLD_RUN}/brief.md\` and follow it.`)
+  await endTurn($, 'a1')
+  expect([ended, world.toasts]).toEqual([1, []])
+})
+
+test('the pane says what a review cost, in the program’s words', async ($, on) => {
+  const folder = `${ROOT}/.adversarial-review/${OLD_RUN}`
+  const world = project({
+    files: { ...project().files, ...run(OLD_RUN, 'complete') },
+    answer: () => ({ folders: [], worktrees: [], copies: {}, costs: { [folder]: '$2.15 at list prices · 6 min' } }),
+  })
+  stand(on, world)
+  expect(await shows(await open($), '$2.15 at list prices · 6 min')).toBe(true)
+})
+
+test('a cost is found where the session came by a link', async ($, on) => {
+  const world = project({
+    files: { ...project().files, ...run(OLD_RUN, 'complete') },
+    answer: () => ({ costs: { [`/real/place/.adversarial-review/${OLD_RUN}`]: '$1.00 at list prices' } }),
+  })
+  stand(on, world)
+  expect(await shows(await open($), '$1.00 at list prices')).toBe(true)
 })
 
 test('a name that could run something is not started, and the person is told', async ($, on) => {

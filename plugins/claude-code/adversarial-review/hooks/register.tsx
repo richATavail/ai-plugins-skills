@@ -1,7 +1,9 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, TurnUsage } from 'claude-code'
 
 import type { Builder, Entry, FindingView, RunChoice, RunView, Severity } from '../types'
+import { isRunFolder, partOf } from './costs.ts'
+import type { Part } from './costs.ts'
 import { HANDOFF_FOLDER, appOf, argsFor, isAdapterChat, isForChat, nameOf } from './handoff.ts'
 import type { Asked, Whereabouts } from './handoff.ts'
 import { folderAt, placeIn, resolveInside, rootOf, rootsAbove, windowsPath } from './paths.ts'
@@ -92,6 +94,9 @@ const PROGRAM_TIMEOUT_MS = 60_000
 // Copying itself includes asking an older copy for its version, which may be slow to start.
 const INSTALL_TIMEOUT_MS = 30_000
 
+// The end of an agent's turn waits for this.
+const COST_TIMEOUT_MS = 5_000
+
 async function readOptional($: EngineInterface, path: string): Promise<string> {
   try {
     return await $.fs.read(path)
@@ -108,10 +113,10 @@ async function readIfThere($: EngineInterface, path: string): Promise<string | n
 /**
  * Where the reviews are when the worktrees of a repository share one place:
  * their folders; the worktrees that the runs may be of; and by its folder the
- * copy that a run's reviewer read, while there is one.
+ * copy that a run's reviewer read, while there is one, and what the run cost.
  */
-type Places = { folders: string[]; worktrees: string[]; copies: Record<string, string> }
-const NO_PLACES: Places = { folders: [], worktrees: [], copies: {} }
+type Places = { folders: string[]; worktrees: string[]; copies: Record<string, string>; costs: Record<string, string> }
+const NO_PLACES: Places = { folders: [], worktrees: [], copies: {}, costs: {} }
 
 /** A run on the disk: its ID, and the folder of a project that its `.adversarial-review/` lies in. */
 type Spot = { id: string; above: string }
@@ -146,9 +151,10 @@ async function viewOf($: EngineInterface, spot: Spot): Promise<RunView> {
     gaps: await readIfThere($, `${folder}/not_checked.jsonl`),
     conclusions: await readIfThere($, `${folder}/conclusions.jsonl`),
   })
-  if (places.folders.length === 0 && !namesWorktree(runText)) return { ...view, folder }
+  const cost = costOf(folder)
+  if (places.folders.length === 0 && !namesWorktree(runText)) return { ...view, folder, cost }
   const of = reviewedIn(runText, spot.above, places.worktrees)
-  return { ...view, folder, ...of, codeRoot: (of.isWorktreeGone ? places.copies[folder] : undefined) ?? of.root }
+  return { ...view, folder, cost, ...of, codeRoot: (of.isWorktreeGone ? places.copies[folder] : undefined) ?? of.root }
 }
 
 /** Whether nothing in a run has changed for longer than a reviewer is silent; the terminal view has the same rule. */
@@ -183,6 +189,8 @@ let isDue = true
 let isLocating = false
 // The session's folder without links, once that is known.
 let realCwd: string | null = null
+// The agents of reviews that this session started, by their ID.
+const agents = new Map<string, Part>()
 // The folders of runs seen to be over.
 const overRuns = new Set<string>()
 // Those seen at work, by their folder, so that the end of each is told.
@@ -330,6 +338,32 @@ async function giveTerminal($: EngineInterface): Promise<string> {
     return terminalWords(onWindows, version)
   } catch (error) {
     return `The terminal view could not be put in place: ${reason(error)}`
+  }
+}
+
+/** What a run cost, in words. The program follows links, so its name decides where its path is another. */
+const costOf = (folder: string): string =>
+  places.costs[folder] ?? Object.entries(places.costs).find(([run]) => run.split('/').at(-1) === folder.split('/').at(-1))?.[1] ?? ''
+
+/** Has the program keep what an agent of a review used in the turn that ended, and whether that is all. */
+async function keepCost($: EngineInterface, agent: string, ms: number, usage: TurnUsage | undefined, isAborted: boolean): Promise<void> {
+  const part = agents.get(agent)
+  if (part === undefined) return
+  if (usage) {
+    const { model, input_tokens: input, cache_creation_input_tokens: cache_write, cache_read_input_tokens: cache_read, output_tokens: output } = usage
+    await keep($, { ...part, agent, model, input, cache_write, cache_read, output, ms: Math.round(ms) })
+  }
+  if (!usage || isAborted) await keep($, { ...part, agent, what: 'cut_off' })
+}
+
+/** Has the program add a line about an agent to what its review cost. */
+async function keep($: EngineInterface, line: Record<string, unknown>): Promise<void> {
+  try {
+    await ask($, ['plugin', 'used'], line, COST_TIMEOUT_MS)
+    isDue = true
+  } catch (error) {
+    // The review goes on without it, and says that it is not known.
+    $.ui.log(`adversarial-review: what an agent used: ${reason(error)}`, { to: 'debug' })
   }
 }
 
@@ -883,11 +917,27 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('turn.complete', async (_$, e, next) => {
+  on('turn.complete', async ($, e, next) => {
     // A subagent's turn ends within one of the chat's own.
     if (e.agentId === undefined) isTurnRunning = false
+    // Before the session learns of the end, so that the cost is there when it
+    // ends the review.
+    else await keepCost($, e.agentId, e.durationMs, e.usage, e.isAborted)
 
     return next(e)
+  })
+
+  on('agent.spawn', async ($, e, next) => {
+    const parent = e.parentAgentId === undefined ? undefined : agents.get(e.parentAgentId)
+    const part = partOf(e.prompt) ?? (parent === undefined ? null : { run: parent.run, role: 'helper' as const })
+    const started = await next(e)
+    if (part !== null && 'agentId' in started && started.agentId !== undefined) {
+      agents.set(started.agentId, part)
+      // Should its end never come, the review says that something is missing.
+      await keep($, { ...part, agent: started.agentId, what: 'began' })
+    }
+
+    return started
   })
 
   on('command.run', { command: 'review-terminal' }, async $ => ({ text: await giveTerminal($) }))
@@ -902,7 +952,14 @@ export const register: Register = on => {
   })
   on('tool.call', { tool: /^mcp__adversarial-review__review_target$/ }, async ($, e) => serve($, 'review_target', e))
   on('tool.call', { tool: /^mcp__adversarial-review__review_run$/ }, async ($, e) => serve($, 'review_run', e))
-  on('tool.call', { tool: /^mcp__adversarial-review__review_note$/ }, async ($, e) => serve($, 'review_note', e))
+  on('tool.call', { tool: /^mcp__adversarial-review__review_note$/ }, async ($, e) => {
+    const { agentId, run } = e as { agentId?: string; run?: unknown }
+    const answer = await serve($, 'review_note', e)
+    // One that was started before the plugin was loaded again.
+    if (agentId !== undefined && 'result' in answer && !agents.has(agentId) && isRunFolder(run)) agents.set(agentId, { run, role: 'reviewer' })
+
+    return answer
+  })
   on('tool.call', { tool: /^mcp__adversarial-review__review_delete$/ }, async ($, e) => serve($, 'review_delete', e))
 
   on('command.run', { command: 'review-pane' }, async $ => {
@@ -1048,6 +1105,7 @@ export const register: Register = on => {
         )}
         {view.othersRunning > 0 && <Text bold>{`${view.othersRunning} more running; r lists them.`}</Text>}
         {view.reviewer !== '' && <Text dimColor>{view.reviewer}</Text>}
+        {view.cost !== '' && <Text dimColor>{view.cost}</Text>}
         <Text>
           {high} high · {medium} medium · {low} low
         </Text>

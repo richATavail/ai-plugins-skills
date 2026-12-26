@@ -12,6 +12,7 @@ mod new;
 mod reviews;
 mod run;
 mod state;
+mod sums;
 mod tree;
 mod wrap;
 

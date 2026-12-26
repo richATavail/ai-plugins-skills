@@ -12,6 +12,7 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::{
+	cost,
 	json::{self, Object},
 	run::{self, Facts, file},
 	runs::{hold, records},
@@ -291,8 +292,9 @@ pub(crate) fn mend(run: &Path, name: &str) -> Result<(), String> {
 }
 
 /// Adds a line to a file, in one write.
-fn append(run: &Path, name: &str, line: &str) -> Result<(), String> {
-	let is_new = ["not_checked.jsonl", "conclusions.jsonl"].contains(&name)
+pub(crate) fn append(run: &Path, name: &str, line: &str) -> Result<(), String> {
+	let is_new = ["not_checked.jsonl", "conclusions.jsonl", cost::FILE]
+		.contains(&name)
 		&& fs::symlink_metadata(run.join(name)).is_err();
 	if !is_new {
 		mend(run, name)?;
