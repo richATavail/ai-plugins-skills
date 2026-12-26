@@ -187,6 +187,10 @@ first round of user testing and the report changes that followed.
   findings of two blind reviews, with the same defect named and what both took over once. An independent reader found histories in which the first two versions told a wrong
   size or nothing; each has a test. Not tried with a real reviewer.
 
+- **Building on the person's terms** (0.18.0): the program's tests hold the lines and folders in each kind of brief, that with `none` no
+  brief allows a run, what verifiers are given, a set program that waits, each refusal, and one rule for silence on both sides. Not
+  tried with a real reviewer.
+
 - **Two reviewers** (0.17.0): the program's tests hold that the briefs are the same and name nobody, each refusal with nothing left
   behind, the comparison from both sides, and whether one saw the other. The plugin's hold whose transcript is looked at. Two real reviewers (Sonnet at high and
   at medium) found the same planted defect in a small program, one as one finding and the other as two; neither came

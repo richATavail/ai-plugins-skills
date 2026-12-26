@@ -331,3 +331,300 @@ fn what_reviewers_left_is_counted() {
 	let found = project.tool("run", find).expect("it is found");
 	assert_eq!(found["left"]["words"], "2 files, 1.5 KB");
 }
+
+/// The person's own settings, with more in them.
+const OWN: &str = "home/.claude/adversarial-review.toml";
+
+impl Project {
+	/// Starts a review with more given than what is staged, and gives what was
+	/// answered and the brief.
+	fn start(&self, more: Value) -> (Value, String) {
+		let begun = self.try_start(more).expect("it begins");
+		let run = Path::new(begun["run"].as_str().expect("there is one"));
+		let brief = fs::read_to_string(run.join("brief.md")).expect("a brief");
+		assert!(!brief.contains("{{"), "{brief}");
+		(begun, brief)
+	}
+
+	/// The same, which may be refused.
+	fn try_start(&self, more: Value) -> Result<Value, String> {
+		let mut given =
+			json!({"change": {"scope": "staged"}, "described": "it"});
+		for (key, value) in more.as_object().expect("an object") {
+			given[key] = value.clone();
+		}
+		if given["change"].is_null() {
+			given.as_object_mut().expect("an object").remove("change");
+		}
+		self.tool("start", given)
+	}
+
+	/// Settings for this project besides the leave to start.
+	fn set(&self, table: &str, more: &str) {
+		let root = self.root();
+		let root = root.to_str().expect("a text");
+		let text = format!(
+			"[agents]\nmay_start = true\nmay_give_checks = true\n\
+			 efforts = [\"high\", \"medium\"]\n[[{table}]]\n\
+			 project = '{root}'\n{more}\n"
+		);
+		self.write(OWN, &text);
+	}
+
+	/// What is set here, as it is told.
+	fn settings(&self) -> Value {
+		let told = self.tool("run", json!({"action": "settings"}));
+		told.expect("they are told")
+	}
+}
+
+/// Each kind of review that has a brief of its own.
+fn kinds() -> [Value; 4] {
+	[
+		json!({}),
+		json!({"change": {"scope": "uncommitted"}}),
+		json!({"change": null, "code": {"paths": ["a.py"]}}),
+		json!({"change": null, "code": {"paths": ["a.py"]}, "profile": "plan"}),
+	]
+}
+
+/// With `more` as well.
+fn and(kind: &Value, more: Value) -> Value {
+	let mut kind = kind.clone();
+	for (key, value) in more.as_object().expect("an object") {
+		kind[key] = value.clone();
+	}
+	kind
+}
+
+/// How something is built here the person knows, whatever is reviewed.
+#[test]
+fn a_person_s_lines_on_building_are_in_every_brief() {
+	let project = Project::new("");
+	let more =
+		"how = \"Use 4 jobs.\\n# {{GOAL}} stays\"\nfolders = [\"~/cache\"]";
+	for kind in kinds() {
+		project.set("building", more);
+		let (begun, brief) = {
+			// What looks like a name in them is theirs.
+			let begun = project.try_start(kind.clone()).expect("it begins");
+			let run = Path::new(begun["run"].as_str().expect("one"));
+			let brief = fs::read_to_string(run.join("brief.md"));
+			(begun.clone(), brief.expect("a brief"))
+		};
+		assert!(brief.contains("## Building\n"), "{brief}");
+		let lines = "```\nUse 4 jobs.\n# {{GOAL}} stays\n```";
+		assert!(brief.contains(lines), "{brief}");
+		let home = project.held.path().join("home/cache");
+		let folder = format!("- {}", home.to_str().expect("a text"));
+		assert!(brief.contains(&folder.replace('\\', "/")), "{brief}");
+		assert!(
+			brief.contains("(for a build, also in the folders named above)")
+		);
+		assert_eq!(begun["building"], "as set");
+	}
+	let told = &project.settings()["building"];
+	assert_eq!(told["folders"], json!(["~/cache"]));
+	project.set("building", "how = \"Use 4 jobs.\"");
+	let (_, brief) = project.start(json!({}));
+	assert!(!brief.contains("folders named above"), "{brief}");
+	assert!(!brief.contains("may write to these"), "{brief}");
+}
+
+/// Without a word on it all is as it was.
+#[test]
+fn a_brief_without_lines_on_building_says_nothing_of_them() {
+	let project = Project::new("");
+	for kind in kinds() {
+		let (begun, brief) = project.start(kind);
+		assert!(!brief.contains("## Building"), "{brief}");
+		assert!(!brief.contains("BUILD"), "{brief}");
+		assert_eq!(begun["building"], Value::Null);
+	}
+	assert_eq!(project.settings()["building"], Value::Null);
+}
+
+/// What is wrong with an entry is told, and a project has no say.
+#[test]
+fn lines_on_building_are_the_person_s_and_whole() {
+	let project = Project::new("");
+	for (more, words) in [
+		("", "how"),
+		("how = \" \"", "how"),
+		("how = 4", "how must be a text"),
+		("how = \"x\"\nfolders = [\"rel\"]", "'rel'"),
+		("how = \"x\"\nfolders = \"~/a\"", "folders"),
+		("how = \"x\"\njobs = 4", "jobs"),
+	] {
+		project.set("building", more);
+		let why = project.try_start(json!({})).expect_err("it is refused");
+		assert!(why.contains("building") && why.contains(words), "{why}");
+		assert!(why.contains("adversarial-review.toml"), "{why}");
+	}
+	project.set("building", "how = \"first\"");
+	let own = fs::read_to_string(project.held.path().join(OWN));
+	let own = own.expect("it is there");
+	let (_, table) = own.split_once("[[").expect("a table");
+	let second = format!("[[{}", table.replace("first", "second"));
+	project.write(OWN, &format!("{own}{second}"));
+	let (_, brief) = project.start(json!({}));
+	assert!(brief.contains("first") && !brief.contains("second"));
+	let unknown = project.settings()["unknown"].to_string();
+	assert!(unknown.contains("building"), "{unknown}");
+
+	let gone = own.replace("/p'", "/gone'").replace("\\p'", "\\gone'");
+	project.write(OWN, &gone);
+	let unknown = project.settings()["unknown"].to_string();
+	assert!(unknown.contains("gone") && unknown.contains("not there"));
+	project.write(OWN, "[agents]\nmay_start = true\n");
+	project.write("p/.claude/adversarial-review.toml", &second);
+	let (_, brief) = project.start(json!({}));
+	assert!(!brief.contains("## Building"), "{brief}");
+	let unknown = project.settings()["unknown"].to_string();
+	assert!(unknown.contains("building"), "{unknown}");
+}
+
+/// While nothing may build no brief says that something may.
+#[test]
+fn a_start_may_have_nothing_built() {
+	let project = Project::new("");
+	project.set("building", "how = \"Use 4 jobs.\"");
+	let none = json!({
+		"building": "none",
+		"checks": [{"command": "make test", "passed": true}],
+	});
+	for kind in kinds() {
+		let (begun, brief) = project.start(and(&kind, none.clone()));
+		assert_eq!(begun["building"], "none");
+		assert!(brief.contains("## Nothing is built or run"), "{brief}");
+		for words in [
+			"You may build",
+			"You may run",
+			"run yourself",
+			"Running the code",
+			"Use 4 jobs",
+			"throwaway",
+			"small trial, what",
+			"Read it or run it",
+		] {
+			assert!(!brief.contains(words), "{words}: {brief}");
+		}
+		let run = Path::new(begun["run"].as_str().expect("there is one"));
+		project.finish(run);
+		let page = fs::read_to_string(run.join("report.html"));
+		let page = page.expect("a report");
+		assert!(page.contains("Nothing was to be built or run"), "{page}");
+	}
+	let given = json!({"building": "some"});
+	let why = project.try_start(given).expect_err("it is refused");
+	assert!(why.contains("none"), "{why}");
+}
+
+/// The wovenspec part speaks of a run as well.
+#[test]
+fn the_wovenspec_part_runs_nothing_then() {
+	let project = Project::new("");
+	project.write("p/wovenspec.toml", "");
+	git(&project.root(), &["add", "-A"]);
+	let given = json!({"variant": "wovenspec"});
+	let (_, brief) = project.start(given.clone());
+	assert!(brief.contains("truly needs a run"), "{brief}");
+	let (_, brief) = project.start(and(&given, json!({"building": "none"})));
+	assert!(!brief.contains("truly needs a run"), "{brief}");
+}
+
+/// Both of two reviews go by it, and a set program waits.
+#[test]
+fn nothing_built_holds_for_programs_and_pairs() {
+	let project = Project::new("");
+	project.set("programs", "build = \"make\"");
+	let none = json!({"building": "none", "second": {"effort": "medium"}});
+	let begun = project.try_start(none).expect("they begin");
+	for of in [&begun, &begun["second"]] {
+		let run = Path::new(of["run"].as_str().expect("there is one"));
+		let brief = fs::read_to_string(run.join("brief.md")).expect("a brief");
+		assert!(brief.contains("## Nothing is built or run"), "{brief}");
+		assert!(!brief.contains("Running the program"), "{brief}");
+		assert_eq!(kept(run), Value::Null);
+	}
+	for program in [json!({"build": "make"}), json!({"set": true})] {
+		let given = json!({"building": "none", "program": program});
+		let why = project.try_start(given).expect_err("it is refused");
+		assert!(why.contains("building"), "{why}");
+	}
+	let given = json!({"building": "none", "program": {"none": true}});
+	project.try_start(given).expect("both say the same");
+}
+
+/// Verifiers read no brief, and get what holds for them.
+#[test]
+fn verifiers_are_told_of_building() {
+	let project = Project::new("");
+	let start = |more: Value| {
+		let given = json!({
+			"action": "start",
+			"change": {"scope": "staged", "dimensions": ["test-gaps"]},
+			"choices": {
+				"goal_source": "none", "variant": "generic", "mode": "deep",
+				"described": "it",
+			},
+		});
+		let begun = project.tool("run", and(&given, more));
+		begun.expect("it begins")["workflow"]["building"].clone()
+	};
+	assert_eq!(start(json!({})), Value::Null);
+	let none = start(json!({"building": "none"}));
+	assert!(none.to_string().contains("Run no build"), "{none}");
+	// They have a verdict to give and nothing to record.
+	assert!(none.to_string().contains("leave it out of your verdicts"));
+	assert!(!none.to_string().contains("could_not_run"), "{none}");
+	project.set("building", "how = \"Use 4 jobs.\"\nfolders = [\"~/c\"]");
+	let lines = start(json!({})).to_string();
+	assert!(lines.contains("Use 4 jobs.") && lines.contains("home/c"));
+	assert!(!lines.contains("##") && !lines.contains("{{"), "{lines}");
+}
+
+/// What is only sometimes wanted does not have to be refused each time.
+#[test]
+fn a_set_program_may_wait_until_it_is_asked_for() {
+	let project = Project::new("");
+	let asked = json!({"set": true});
+	let why = project.ask(asked.clone()).expect_err("none is set");
+	assert!(why.contains("programs"), "{why}");
+	project.set("programs", "build = \"make\"\nuse = \"asked\"");
+	assert_eq!(project.settings()["program"]["use"], "asked");
+	let (_, brief) = project.begin(Value::Null);
+	assert!(!brief.contains("Running the program"), "{brief}");
+	let (run, brief) = project.begin(asked.clone());
+	assert!(brief.contains("```\nmake\n```"), "{brief}");
+	assert_eq!(kept(&run)["is_set"], true);
+	let why = project.ask_of("uncommitted", asked.clone());
+	assert!(why.expect_err("it is refused").contains("exact state"));
+	for more in [json!({"build": "x"}), json!({"none": true})] {
+		let why = project.ask(and(&asked, more)).expect_err("it is refused");
+		assert!(why.contains("set"), "{why}");
+	}
+	project.set("programs", "build = \"make\"\nuse = \"always\"");
+	let (_, brief) = project.begin(Value::Null);
+	assert!(brief.contains("Running the program"), "{brief}");
+	project.begin(asked);
+	project.set("programs", "build = \"make\"\nuse = \"never\"");
+	let why = project.ask(Value::Null).expect_err("it is refused");
+	assert!(why.contains("always or asked"), "{why}");
+}
+
+/// How long a reviewer may be silent is one rule here and in the pane.
+#[test]
+fn a_silent_build_is_no_sign_of_one_that_is_gone() {
+	for case in common::cases("quiet.json") {
+		let mut run = json!({
+			"run_id": "r", "variant": "generic", "review": "blind",
+			"mode": "base", "scope": "s", "base_commit": "", "state": "running",
+			"reviewer_model": "opus", "goal_source": "none",
+		});
+		run = and(&run, case["run"].clone());
+		let facts = adversarial_review::run::facts(&run.to_string());
+		let quiet = facts.expect("it is read").quiet();
+		assert_eq!(json!(quiet.as_secs() / 60), case["minutes"], "{case}");
+	}
+}

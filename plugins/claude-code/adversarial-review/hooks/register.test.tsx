@@ -1277,10 +1277,10 @@ test('the pane says what a review cost, in the program’s words', async ($, on)
   expect(await shows(await open($), '$2.15 at list prices · 6 min')).toBe(true)
 })
 
-test('a reviewer that builds a program may be silent for longer', async ($, on) => {
+test('a reviewer with a copy to build in may be silent for longer', async ($, on) => {
   const files = run(OLD_RUN, 'running')
   const file = Object.keys(files).find(name => name.endsWith('/run.json')) ?? ''
-  files[file] = JSON.stringify({ ...JSON.parse(files[file] ?? '{}'), program: { build: 'make', is_set: false } })
+  files[file] = JSON.stringify({ ...JSON.parse(files[file] ?? '{}'), exact: { kind: 'staged', base: 'a', tree: 'b' } })
   const world = project({ files: { ...project().files, ...files, ...run(NEW_RUN, 'complete') } })
   const clock = stand(on, world)
   await clock.advance(60 * 60_000)

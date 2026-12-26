@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use crate::{
 	between,
 	brief::{Brief, Target},
+	building::Building,
 	config,
 	exact::{State, Wanted},
 	git,
@@ -65,6 +66,10 @@ pub struct Choices {
 	pub place: Place,
 	/// What there is to run, for an exact state.
 	pub program: Option<Program>,
+	/// What holds for building.
+	pub building: Building,
+	/// The folders that a build may write to besides, each as a whole path.
+	pub folders: Vec<String>,
 	/// The earlier review, for a second look.
 	pub since: Option<Since>,
 	/// What the writer states of their own checks.
@@ -492,6 +497,8 @@ pub(crate) fn on_exact(
 			is_wovenspec: choices.variant == "wovenspec",
 			chosen: &choices.chosen,
 			program: choices.program.as_ref(),
+			building: &choices.building,
+			folders: &choices.folders,
 			since: since.as_ref(),
 			checks: &choices.checks,
 			ignored: &ignored,
@@ -580,6 +587,8 @@ pub fn on_change(
 			is_wovenspec: choices.variant == "wovenspec",
 			chosen: &choices.chosen,
 			program: choices.program.as_ref(),
+			building: &choices.building,
+			folders: &choices.folders,
 			since: choices.since.as_ref(),
 			checks: &choices.checks,
 			ignored: &ignored,
@@ -640,6 +649,8 @@ pub fn on_code(
 			is_wovenspec: choices.variant == "wovenspec",
 			chosen: &choices.chosen,
 			program: choices.program.as_ref(),
+			building: &choices.building,
+			folders: &choices.folders,
 			since: choices.since.as_ref(),
 			checks: &choices.checks,
 			ignored,
@@ -792,6 +803,9 @@ fn facts_with(
 	}
 	if choices.mode == "deep" {
 		facts.insert("marks_verified".into(), true.into());
+	}
+	if let Some(kept) = choices.building.kept() {
+		facts.insert("building".into(), kept);
 	}
 	facts.extend(more);
 	let text = lines::line(&facts);

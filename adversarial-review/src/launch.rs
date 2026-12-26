@@ -13,7 +13,8 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::{
-	brief::{focus, prompt},
+	brief::{focus, on_building, prompt},
+	building::Building,
 	config,
 	exact::{Named, State, Wanted},
 	git,
@@ -95,6 +96,8 @@ pub(crate) struct Order<'a> {
 	pub(crate) checks: Vec<Checked>,
 	/// What there is to run; as set where nobody said.
 	pub(crate) program: Option<Said>,
+	/// What is said of building: `none`, or as set where nobody said.
+	pub(crate) building: Option<String>,
 	/// Whether a session asks by itself, and not a person.
 	pub(crate) is_by_session: bool,
 }
@@ -349,7 +352,18 @@ pub(crate) fn launch(
 		What::Exact(wanted) => Some(State::find(&root, wanted, home, now)?),
 		_ => None,
 	};
+	let building =
+		Building::of(order.building.as_deref(), settings.building())?;
+	let is_none = building == Building::None;
+	if is_none && order.program.as_ref().is_some_and(|said| !said.none) {
+		return Err(
+			"with building none nothing is built or run, so no program \
+		            goes with it: leave out the one or the other"
+				.into(),
+		);
+	}
 	let program = match &state {
+		Some(_) if is_none => None,
 		Some(state) => Program::of(order.program, settings.program(), state)?,
 		None if order.program.is_some_and(|said| !said.none) => {
 			return Err("a program goes with an exact state only: the live \
@@ -395,6 +409,8 @@ pub(crate) fn launch(
 		described: order.described,
 		place,
 		program,
+		folders: building.folders(home),
+		building,
 		since: since.clone(),
 		checks: order.checks,
 	};
@@ -508,6 +524,7 @@ pub(crate) fn launch(
 		let kept = Value::from(kept);
 		told_of["notes"] = notes.into_iter().chain([kept]).collect();
 	}
+	told_of["building"] = choices.building.told();
 	if !order.is_deep {
 		let agents = agents(&run, &root, &parts, &chosen);
 		let count = agents.as_array().map_or(0, Vec::len);
@@ -545,6 +562,10 @@ pub(crate) fn launch(
 		add("brief", prompt(&run, &root, None, true).into());
 	} else {
 		add("parts", parts.iter().map(|(id, _)| id.clone()).collect());
+	}
+	if let Some(words) = on_building(&choices.building, &choices.folders, true)
+	{
+		add("building", words.into());
 	}
 	add("dimensions", names);
 	add("reviewerModel", chosen.agent_model.into());

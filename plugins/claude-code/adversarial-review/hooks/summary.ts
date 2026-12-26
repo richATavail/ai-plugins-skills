@@ -369,3 +369,14 @@ export function choiceLabel(run: RunChoice, width: number, current: boolean): st
 
 /** Whether a run's ID is one the review gave, and no path: it is read from a file that agents write. */
 export const isRunId = (id: string): boolean => /^\d{8}T\d{6}Z-[A-Za-z0-9]+$/.test(id)
+
+// How long nothing in a run may change before nobody can be at work on it, and
+// the same where its reviewer has a copy to build in, which shows nothing there.
+const QUIET_MINUTES = 10
+const QUIET_BUILDING_MINUTES = 45
+
+/** How many minutes a run's reviewer may be silent, by its `run.json`; the program has the same rule. */
+export function quietMinutes(runText: string): number {
+  const run = JSON.parse(runText) as { exact?: unknown; building?: unknown }
+  return typeof run.exact === 'object' && run.exact !== null && run.building !== 'none' ? QUIET_BUILDING_MINUTES : QUIET_MINUTES
+}

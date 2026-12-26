@@ -439,9 +439,28 @@ can give `program`, and the brief then has a section on it.
 - **`kind`** is `debug` or `release` as stated; without it the reviewer is told that nobody said.
 - **Where commands come from:** the call, or `[[programs]]` in the person's own file, by project. A
   project's file sets none, as it may come with a clone (§4.1).
+- **One that is set may wait:** with `use = "asked"` it goes into a review only where a start gives `program` with `set`. Else each start that wanted
+  none had to say so.
 - **Live files have no program:** they change while they are read.
 - Trials go in `trials/` in the run's folder, and stay. At the end every file there that is not the run's own is counted,
   and `run.json` keeps `left`. Until 0.18.0 it was counted up to 10,000 files, so an older run may say "more than".
+
+### 5.8.1 Building
+
+A build from nothing in a fresh copy takes so long that reviewers left it out; and at times nothing may build, as while another
+session's timing tests run.
+
+- **`[[building]]`** in the person's own file holds `how`, their lines for a project, and `folders` that a build may write to besides. The brief has both, in
+  every kind of review. They are passed on as they are: fields for jobs, variables and caches would need one for each tool. A
+  project's file sets none, as with programs.
+- **`building: "none"`** at a start: the brief says that nothing is built or run, and leaves out each passage that would allow it, so that it does not say
+  both. Everything of that kind is a section `Building:` of `reviewer-brief.md`, in two forms. A program goes not with it.
+- **A deep review's verifiers** read no brief, so the workflow passes on what holds for building. With `none` they leave a finding that only a run could settle
+  out of their verdicts, so that it counts as not verified and not as refuted.
+- **It is said and not enforced**, as all of the brief is. `run.json` keeps `building`, and the report says where nothing was to be run, since that explains
+  a thin list of checks.
+- **Silence:** nothing shows of a build, so a reviewer with a copy may be silent for 45 minutes before it counts as gone, and any other, or one that builds
+  nothing, for 10. The program (`Facts::quiet`) and the pane (`quietMinutes`) are held to `contract/adversarial-review/quiet.json`.
 
 ### 5.9 A second look
 
@@ -563,7 +582,7 @@ one, and the main checkout stands in for the rest, which is said. This goes by t
 which only says where new runs go. A
 repository without a main checkout, such as a bare one, keeps to each worktree's own, which is said too.
 Several runs may be at work at once: the pane's status line adds them up, each end is told, one that has been
-silent for 10 minutes no longer counts, as in the terminal view, and a new one takes the pane only from one that is over.
+silent for as long as §5.8.1 says no longer counts, as in the terminal view, and a new one takes the pane only from one that is over.
 
 Severity counts are computed from `findings.jsonl` when the report is
 rendered, not stored, so a status change can never leave them stale.

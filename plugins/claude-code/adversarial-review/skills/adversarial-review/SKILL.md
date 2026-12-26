@@ -1,7 +1,7 @@
 ---
 name: adversarial-review
-description: "Run an independent reviewer over a change, or over existing code at chosen paths: it reads the code, what surrounds it and the governing documents, tries to show where they disagree, and writes findings plus a static HTML report to .adversarial-review/. Works on any code, including code you wrote yourself. Usage: /adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <file or folder>... [--exclude <file or folder>]...] [--goal \"<what must be true>\" | --goal-from <tracker id>] [--profile <name>] [--since <run>] [--second <profile>] [--build <command> [--program <path>] | --program <path> --built-from <commit> | --no-program] [--no-wovenspec] [deep]"
-argument-hint: "[--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [--goal \"<text>\" | --goal-from <id>] [--profile <name>] [--since <run>] [--second <profile>] [--build <command> [--program <path>] | --program <path> --built-from <commit> | --no-program] [--no-wovenspec] [deep]"
+description: "Run an independent reviewer over a change, or over existing code at chosen paths: it reads the code, what surrounds it and the governing documents, tries to show where they disagree, and writes findings plus a static HTML report to .adversarial-review/. Works on any code, including code you wrote yourself. Usage: /adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <file or folder>... [--exclude <file or folder>]...] [--goal \"<what must be true>\" | --goal-from <tracker id>] [--profile <name>] [--since <run>] [--second <profile>] [--build <command> [--program <path>] | --program [<path> --built-from <commit>] | --no-program] [--no-build] [--no-wovenspec] [deep]"
+argument-hint: "[--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [--goal \"<text>\" | --goal-from <id>] [--profile <name>] [--since <run>] [--second <profile>] [--build <command> [--program <path>] | --program [<path> --built-from <commit>] | --no-program] [--no-build] [--no-wovenspec] [deep]"
 disable-model-invocation: true
 ---
 
@@ -33,12 +33,12 @@ tool refuses, it says why: mend that, or show it.
 Recognized: `deep`, `--no-wovenspec`, `--goal "<text>"`,
 `--goal-from <id>`, `--profile <name>`, `--branch [<base>]`, `--uncommitted`, `--staged`,
 `--commit <commit>`, `--tree <tree>`, `--patch <file>`, `--base <base>`, `--build <command>`,
-`--since <run>`, `--second <profile>`, `--program <path>`, `--built-from <commit>`, `--no-program`, and `--path <path>`
+`--since <run>`, `--second <profile>`, `--program [<path>]`, `--built-from <commit>`, `--no-program`, `--no-build`, and `--path <path>`
 and `--exclude <path>`, each of the last two any number of times. Split them as a shell would,
 quotes included. Anything else, `--exclude` without `--path`, `--base`
 without one of `--staged`, `--commit`, `--tree` and `--patch`, `--tree` without `--base` or `--since`, or more than one
 of `--branch`, `--uncommitted`, `--path` and those four: print the usage line from the
-description and stop. The word after `--branch` is its base unless it is `deep`
+description and stop. The word after `--branch` is its base, and the one after `--program` its path, unless it is `deep`
 or begins with `--`.
 
 - **`deep`**: run the workflow in §6b instead of the single reviewer. It
@@ -62,7 +62,8 @@ or begins with `--`.
 - **`--build`, `--program`, `--built-from`, `--no-program`**: only with one of those four. A program
   that the reviewer may run: `program` in §5, with `--build` as `build`, `--program` as `path`, `--built-from` as
   `built_from`, and `--no-program` as `none` `true`. If the user says in so many words that it is a debug or a release build, add
-  `kind`; do not work that out. Without these flags leave `program` out: it is then as their settings have it.
+  `kind`; do not work that out. `--program` without a path asks for the one in their settings: `set` `true`. Without these flags leave `program` out: it is then as their settings have it.
+- **`--no-build`**: with any scope: `building` `none` in §5. The reviewer then builds and runs nothing. Not with `--build` or `--program`.
 - **`--path`**: review those files and folders as they stand, less what
   `--exclude` names, whether or not anything changed. Read
   `${CLAUDE_SKILL_DIR}/path-review.md` now and follow it: it says which steps
@@ -155,11 +156,12 @@ fifth in a second call.
   "reviewer_model": "<a key of settings.models>", "reviewer_effort": "low | medium | high | xhigh | max",
   "verifier_model": "<deep: a key of settings.models>", "described": "<the scope in words>"},
  "program": {"build": "<command>", "path": "<path>"},
+ "building": "none",
  "since": "<run>",
  "second": {"profile": "<a profile's name>"}}
 ```
 
-Leave out `goal` for a blind review, `commit`, `tree` and `patch` but for the scope of that name, `unit` for the whole change, and `dimensions`
+Leave out `building` without `--no-build`, `goal` for a blind review, `commit`, `tree` and `patch` but for the scope of that name, `unit` for the whole change, and `dimensions`
 except for `deep`: there they are the names of those that §6b runs, in the same order, so
 that the report can say whose work is missing. Leave out `profile` without one, and each model
 and effort that nobody chose: they are then as set. A goal the
@@ -174,6 +176,7 @@ It makes the run's directory and files, keeps them out of git, leaves out
 - `stat`, the size of the change, and `untracked`, the files in scope that the
   diff does not show;
 - `notes`, if there are any: tell the user each;
+- `building`, unless it is `null`: tell the user that nothing will be built or run (`none`), or that the reviewer goes by their own lines on building (`as set`);
 - for an exact state, `copy`, which the reviewer reads, `tree`, which is the `base` for the next patch of
   a stack, and among the `notes` what is not reviewed. Tell the user that
   Claude Code may ask before the reviewer reads `copy`; `access` says how to allow it once for all.

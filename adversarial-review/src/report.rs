@@ -113,6 +113,7 @@ fn facts(facts: &Facts, cost: Option<&Cost>) -> String {
 		("Base commit", commit),
 		("Reviewed state", &state),
 		("Program", &program),
+		("Building", facts.building.words()),
 		("Reviewer model", &facts.reviewed_with()),
 		("Profile", &facts.profile_words()),
 		(
@@ -133,6 +134,7 @@ fn facts(facts: &Facts, cost: Option<&Cost>) -> String {
 				"Base commit",
 				"Reviewed state",
 				"Program",
+				"Building",
 				"Left by the reviewers",
 				"On disk at its end",
 				"Profile",

@@ -313,6 +313,7 @@ pub(crate) mod made {
 			program: None,
 			left: None,
 			holds: None,
+			building: crate::building::Building::Free,
 		};
 		let check = Check {
 			name: "test gaps".to_owned(),
@@ -379,7 +380,6 @@ mod tests {
 	use serde_json::json;
 
 	use super::*;
-	use crate::program::Program;
 
 	/// How long most reviews may be silent.
 	const QUIET: Duration = Duration::from_secs(10 * 60);
@@ -516,11 +516,17 @@ mod tests {
 		assert_eq!(running.stopped_for(at + QUIET), Some(QUIET));
 		let over = made::review(id, Vec::new());
 		assert_eq!(over.stopped_for(at + QUIET * 9), None);
-		// Of a build and of trials nothing shows in the run's folder.
+		// Of a build in a copy and of trials nothing shows in the run's folder.
 		let building = made::with(running, |facts| {
-			let program = json!({"build": "make"});
-			let program = program.as_object().map(Program::read);
-			facts.program = program.and_then(Result::ok);
+			let exact = json!({
+				"run_id": "r", "variant": "generic", "review": "blind",
+				"mode": "base", "scope": "s", "base_commit": "",
+				"reviewer_model": "opus", "goal_source": "none",
+				"state": "running",
+				"exact": {"kind": "staged", "base": "a", "tree": "b"},
+			});
+			let read = crate::run::facts(&exact.to_string());
+			facts.exact = read.expect("it is read").exact;
 		});
 		assert_eq!(building.stopped_for(at + QUIET * 4), None);
 		assert!(building.stopped_for(at + QUIET * 5).is_some());

@@ -12,6 +12,7 @@ use std::{
 };
 
 use crate::{
+	building::Building,
 	path::told,
 	program::Program,
 	second::Since,
@@ -68,6 +69,10 @@ pub struct Brief<'a> {
 	pub ignored: &'a [String],
 	/// What there is to run.
 	pub program: Option<&'a Program>,
+	/// What holds for building.
+	pub building: &'a Building,
+	/// The folders that a build may write to besides, each as a whole path.
+	pub folders: &'a [String],
 	/// The earlier review, for a second look.
 	pub since: Option<&'a Since>,
 	/// What the writer states of their own checks.
@@ -246,6 +251,30 @@ impl Brief<'_> {
 					Piece::Ours(shipped_checks(checklist, is_path).into())
 				}
 			},
+			"BUILDING_SECTION" => {
+				let name = match self.building {
+					Building::Free => return Piece::Given(String::new()),
+					Building::By(_) => "Building: as set",
+					Building::None => "Building: none",
+				};
+				Piece::Ours(format!("\n\n{}", section(name)))
+			}
+			"BUILDING_WORDS" => {
+				let words = on_building(self.building, self.folders, false);
+				Piece::Given(words.unwrap_or_default())
+			}
+			"BESIDES" if !self.folders.is_empty() => {
+				Piece::Given(format!(" {}", section("Building: BESIDES")))
+			}
+			"MAY_RUN" | "MAY_BUILD" | "MAY_LEAVE" | "RELY"
+			| "WOVENSPEC_RUN" => {
+				let may = if *self.building == Building::None {
+					"nothing"
+				} else {
+					"as ever"
+				};
+				ours(&format!("Building: {name}, {may}"))
+			}
 			"PROGRAM_SECTION" if self.program.is_some() => Piece::Ours(
 				format!("\n\n{}", section("Exact: PROGRAM_SECTION")),
 			),
@@ -335,6 +364,39 @@ impl Brief<'_> {
 	fn documents(&self) -> Vec<String> {
 		documents(self.root, &self.chosen.documents)
 	}
+}
+
+/// What a reviewer, or a verifier who reads no brief, is told of building;
+/// `None` where nobody said anything. `folders` are those of the settings, each
+/// as a whole path. A verifier has a verdict to give and nothing to record.
+pub(crate) fn on_building(
+	building: &Building,
+	folders: &[String],
+	is_verifier: bool,
+) -> Option<String> {
+	let lines = match building {
+		Building::Free => return None,
+		Building::None => {
+			let unsettled = section(if is_verifier {
+				"Building: UNSETTLED, for a verifier"
+			} else {
+				"Building: UNSETTLED"
+			});
+			let words = section("Building: none, in words");
+			return Some(words.replace("{{UNSETTLED}}", unsettled));
+		}
+		Building::By(lines) => lines,
+	};
+	let how = fenced(&lines.how);
+	let mut words = format!("{}\n\n{how}", section("Building: how"));
+	if !folders.is_empty() {
+		let all = listed(folders.to_vec());
+		words.push_str(&format!(
+			"\n\n{}\n\n{all}",
+			section("Building: folders")
+		));
+	}
+	Some(words)
 }
 
 /// The checks that the brief brings for a checklist of its own.
@@ -488,6 +550,8 @@ mod tests {
 				chosen: &chosen,
 				ignored: if is_path { &[] } else { &["gen".to_owned()] },
 				program: None,
+				building: &Building::Free,
+				folders: &[],
 				since: None,
 				checks: &[],
 			};
@@ -527,6 +591,11 @@ mod tests {
 					},
 				),
 				("PROGRAM_SECTION", String::new()),
+				("BUILDING_SECTION", String::new()),
+				("BESIDES", String::new()),
+				("MAY_RUN", of("Building: MAY_RUN, as ever")),
+				("MAY_LEAVE", of("Building: MAY_LEAVE, as ever")),
+				("WOVENSPEC_RUN", of("Building: WOVENSPEC_RUN, as ever")),
 				("SINCE_SECTION", String::new()),
 				("WRITER_SECTION", String::new()),
 				(
@@ -593,6 +662,8 @@ mod tests {
 			is_wovenspec: false,
 			chosen: &chosen,
 			program: None,
+			building: &Building::Free,
+			folders: &[],
 			since: None,
 			checks: &[],
 			ignored: &[],
@@ -607,19 +678,36 @@ mod tests {
 	#[test]
 	fn every_section_that_is_asked_for_is_there() {
 		let source = include_str!("brief.rs");
-		let kinds = ["Goal", "Governing", "Ignored", "Path", "Plan", "Change"];
+		let kinds = [
+			"Goal",
+			"Governing",
+			"Ignored",
+			"Path",
+			"Plan",
+			"Change",
+			"Building",
+		];
 		let mut count = 0;
 		for text in source.split('"').skip(1).step_by(2) {
-			let is_name = kinds.iter().any(|kind| {
-				text.starts_with(&format!("{kind}: "))
-					|| text.starts_with("Change and Path: ")
-			});
+			let is_name = !text.contains('{')
+				&& kinds.iter().any(|kind| {
+					text.starts_with(&format!("{kind}: "))
+						|| text.starts_with("Change and Path: ")
+				});
 			if is_name {
 				assert!(!section(text).is_empty(), "{text}");
 				count += 1;
 			}
 		}
 		assert!(count > 15, "{count}");
+		for name in
+			["MAY_RUN", "MAY_BUILD", "MAY_LEAVE", "RELY", "WOVENSPEC_RUN"]
+		{
+			for may in ["as ever", "nothing"] {
+				let name = format!("Building: {name}, {may}");
+				assert!(!section(&name).is_empty(), "{name}");
+			}
+		}
 	}
 
 	/// Each dimension that is shipped as a default has its focus.

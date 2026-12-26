@@ -9,7 +9,7 @@ including code you wrote yourself, and it never fixes anything or commits.
 ## Use
 
 ```
-/adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [--goal "<what must be true>" | --goal-from <tracker id>] [--profile <name>] [--since <run>] [--second <profile>] [--build <command> [--program <path>] | --program <path> --built-from <commit> | --no-program] [--no-wovenspec] [deep]
+/adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [--goal "<what must be true>" | --goal-from <tracker id>] [--profile <name>] [--since <run>] [--second <profile>] [--build <command> [--program <path>] | --program [<path> --built-from <commit>] | --no-program] [--no-build] [--no-wovenspec] [deep]
 ```
 
 - **No arguments** asks a few questions: the scope (the whole branch against its
@@ -26,8 +26,10 @@ including code you wrote yourself, and it never fixes anything or commits.
   found. See [Two reviewers](../../README.md#two-reviewers-blind-to-each-other).
 - **`--build <command>`** with `--program <path>` lets the reviewer of an exact state build the program in its
   copy and run it; **`--built-from <commit>`** goes with a program that is there already, and
-  **`--no-program`** leaves out the one in your settings. See
+  **`--no-program`** leaves out the one in your settings, and `--program` alone asks for it where it waits for that. See
   [Let the reviewer run the program](../../README.md#let-the-reviewer-run-the-program).
+- **`--no-build`** has the reviewer build and run nothing, as while another build needs the computer. See
+  [Say how to build, or not to](../../README.md#say-how-to-build-or-not-to).
 - **`--path <path>`** reviews a file or folder as it stands, whether or not it
   changed. See [Reviewing existing code](#reviewing-existing-code).
 - **`--goal "<text>"`** makes it a goal-checked review: the reviewer tests the

@@ -14,6 +14,7 @@ use std::{
 use serde_json::Value;
 
 use crate::{
+	building::Building,
 	cost::{self, Cost},
 	disk::Holds,
 	json::{self, Flaw, Object},
@@ -248,6 +249,8 @@ pub struct Facts {
 	/// What came between the two and nobody looked at, in words; empty for
 	/// nothing.
 	pub since_gap: String,
+	/// What held for building.
+	pub building: Building,
 	/// What there was to run; `None` for nothing.
 	pub program: Option<Program>,
 	/// What the reviewers left in the folder, as counted at the end.
@@ -262,8 +265,8 @@ pub struct Facts {
 /// How long nothing in a run may change before nobody can be at work on it.
 const QUIET: Duration = Duration::from_secs(10 * 60);
 
-/// The same where the reviewer has a program to build and to try, of which
-/// nothing shows in the run's folder.
+/// The same where the reviewer has a copy, in which it may build and try things
+/// of which nothing shows in the run's folder.
 const QUIET_BUILDING: Duration = Duration::from_secs(45 * 60);
 
 impl Facts {
@@ -271,7 +274,7 @@ impl Facts {
 	/// reviewer is gone. The plugin's pane has the same rule.
 	#[must_use]
 	pub const fn quiet(&self) -> Duration {
-		if self.program.is_some() {
+		if self.exact.is_some() && !matches!(self.building, Building::None) {
 			QUIET_BUILDING
 		} else {
 			QUIET
@@ -615,6 +618,7 @@ pub fn facts(given: &str) -> Result<Facts, String> {
 			.and_then(Value::as_object)
 			.map(Pair::read)
 			.transpose()?,
+		building: Building::read(raw),
 		program: raw
 			.get("program")
 			.and_then(Value::as_object)

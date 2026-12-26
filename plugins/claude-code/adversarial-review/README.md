@@ -29,6 +29,7 @@ A review can also do more than read a change once:
 - [Have two reviewers](#two-reviewers-blind-to-each-other) look at the same, blind to each
   other, and compare what they found.
 - [Let the reviewer run the program](#let-the-reviewer-run-the-program), and not only read it.
+- [Say how to build, or not to](#say-how-to-build-or-not-to), while your computer is needed for something else.
 - [See what reviews cost](#what-reviews-cost), beside what they found.
 
 The skills are also named with the plugin's prefix,
@@ -225,8 +226,10 @@ project = "~/work/harbor-app"    # with all its worktrees
 build = "cargo build --release"  # run in the top folder of the reviewer's copy
 path = "target/release/harbor"   # where the program is then
 kind = "release"                 # or "debug", whose times say nothing
+use = "asked"                     # only when a review asks for it; "always" as shipped
 ```
 
+- **With `use = "asked"`** it waits until you give `--program` without a path, or a session `program` with `set: true`.
 - **It is built in the reviewer's copy,** so a program that somebody left behind is not taken for it. The plugin runs
   nothing itself: the reviewer does, and Claude Code asks you as for any command.
 - **A program that is there already** goes with `--program <whole path> --built-from <commit or tree>`, which is
@@ -237,6 +240,31 @@ kind = "release"                 # or "debug", whose times say nothing
 - All folders and worktrees of a repository are one project here: of two entries for it the first counts, and you are told.
 - What is built goes when the review ends: all that git ignores in the copy is removed then. See
   [what a review holds on disk](#what-a-review-holds-on-disk).
+
+## Say how to build, or not to
+
+A reviewer of an exact state may build and test in its copy, where a build starts from nothing. What makes that quicker or
+gentler on your computer goes into your own `~/.claude/adversarial-review.toml`:
+
+```toml
+[[building]]
+project = "~/work/harbor-app"    # with all its worktrees
+how = """
+Use at most 4 jobs: cargo build -j 4.
+Set RUSTC_WRAPPER=sccache.
+"""
+folders = ["~/.cache/sccache"]   # what a build may write to besides the copy
+```
+
+The lines go into the brief of every review of that project as you wrote them.
+
+- **`--no-build`** has a reviewer build and run nothing, for when your computer is needed for something else. A session gives
+  `building: "none"`. It works for every kind of review. What the reviewer could not run stands under what was not checked.
+- **It is said to the reviewer, not enforced.** Claude Code asks you as for any command, and you have to allow such a folder there too, in
+  `permissions.additionalDirectories`.
+- **Don't have reviewers share a `CARGO_TARGET_DIR`:** one would overwrite the program that the other tries. A compiler cache such as
+  `sccache` is safe to share.
+- Only your own settings hold such lines, never a project's. Of two entries for a repository the first counts, and you are told.
 
 ## What reviews cost
 
@@ -346,7 +374,7 @@ polls the run folder every two seconds, so findings appear as the reviewer
 writes them. Several reviews can be at work at once: the status line adds them up, the pane
 says how many more there are, and you are told when each ends. One that starts takes the pane
 only once the one you see is over, and never from one you picked. One in which nothing has
-changed for 10 minutes no longer counts as at work: its chat was most likely closed. End it in the
+changed for 10 minutes, or 45 where the reviewer has a copy to build in, no longer counts as at work: its chat was most likely closed. End it in the
 terminal view. Give it the keyboard with ctrl+x then tab. The keys:
 
 | Key | Does |

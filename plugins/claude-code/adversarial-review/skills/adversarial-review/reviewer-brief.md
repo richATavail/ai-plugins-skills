@@ -23,13 +23,12 @@ each failure from the code itself.
 Work through each dimension. Skip one only if it genuinely does not apply,
 and say so in its check line.
 
-{{CHECKS}}{{SINCE_SECTION}}{{WRITER_SECTION}}{{PROGRAM_SECTION}}
+{{CHECKS}}{{SINCE_SECTION}}{{WRITER_SECTION}}{{BUILDING_SECTION}}{{PROGRAM_SECTION}}
 
 ## How to report
 
-Write only inside `{{RUN_DIR}}`. Do not modify any file in the repository.
-You may run the repository's existing tests, or write a throwaway
-reproduction under `{{RUN_DIR}}`, to confirm a finding.
+Write only inside `{{RUN_DIR}}`{{BESIDES}}. Do not modify any file in the repository.
+{{MAY_RUN}}
 
 **Record each finding the moment you confirm it**, not at the end, so
 that your work survives if you are interrupted. Use the tool
@@ -78,7 +77,7 @@ Rules that keep the findings worth reading:
   test covers X or nothing calls Y, show the search you ran, and run the
   same search for something you know is present to prove it can find a hit.
   A search that cannot find a known case proves nothing.
-- **Do not guess what a tool or API does.** Read it or run it.
+- **Do not guess what a tool or API does.** Read it, or run it where you may.
 - **Never print your shell environment**, in any form (no `env`, `set`,
   `export -p` or `printenv`). It can hold credentials.
 
@@ -219,8 +218,7 @@ The change itself is in `{{RUN_DIR}}/change.patch`, and git shows it with:
 ```
 
 The copy is no git repository. It lacks what git does not track, such as installed
-dependencies and build output, and the content of submodules. You may build and test
-in it, besides the run's folder named below: that leaves nothing in the repository. Do
+dependencies and build output, and the content of submodules. {{MAY_BUILD}} Do
 not change the files under review there. Give every `file` in a finding relative
 to the copy.
 
@@ -283,8 +281,97 @@ Whoever wrote this states that they ran these commands on it:
 {{WRITER_FAILED}}
 
 This is a statement and no evidence. Of the commands that are not marked as failed you are told
-nothing more, on purpose: run yourself what you rely on. Why one failed is for you to find
+nothing more, on purpose: {{RELY}} Why one failed is for you to find
 out, in the change or elsewhere.
+
+# Building: as set
+
+## Building
+
+{{BUILDING_WORDS}}
+
+# Building: none
+
+## Nothing is built or run
+
+{{BUILDING_WORDS}}
+
+# Building: how
+
+The person whose computer this is wrote down how to build here. Go by it for each build
+and each run of the tests:
+
+# Building: folders
+
+Besides the places that you are told of elsewhere, a build may write to these folders, and nothing else may:
+
+# Building: none, in words
+
+Run no build, no test and no program of the project, neither in the repository nor in a copy: the
+computer is needed for something else just now, which a build would disturb. This goes before all else you are told
+of running something. Reading, searching and asking git are fine. A finding that you traced through the code is
+`confirmed` without a run. {{UNSETTLED}}
+
+# Building: UNSETTLED
+
+What only a run could show, record as not checked, `could_not_run`.
+
+# Building: UNSETTLED, for a verifier
+
+Where only a run could settle a finding, leave it out of your verdicts, whatever else you are told of doubt: it then counts as not
+verified, and not as refuted.
+
+# Building: BESIDES
+
+(for a build, also in the folders named above)
+
+# Building: MAY_RUN, as ever
+
+You may run the repository's existing tests, or write a throwaway
+reproduction under `{{RUN_DIR}}`, to confirm a finding.
+
+# Building: MAY_RUN, nothing
+
+To confirm a finding, trace it through the code.
+
+# Building: MAY_BUILD, as ever
+
+You may build and test
+in it, besides the run's folder named below: that leaves nothing in the repository.
+
+# Building: MAY_BUILD, nothing
+
+Build and run nothing in it.
+
+# Building: MAY_LEAVE, as ever
+
+Running the code can leave files beside it, such as caches and build output.
+Run it so that it does not (`python3 -B`, for one), or run a copy under
+`{{RUN_DIR}}`.
+
+# Building: MAY_LEAVE, nothing
+
+Do not run the code.
+
+# Building: RELY, as ever
+
+run yourself what you rely on.
+
+# Building: RELY, nothing
+
+rely on none of it.
+
+# Building: WOVENSPEC_RUN, as ever
+
+If a finding truly needs a run, make a
+throwaway project under your run directory, give it
+`[embedding] model = "hash-v1"`, pass `--wovenspec-home` naming a directory
+under your run directory, and stop any daemon you start under that same
+home before you finish.
+
+# Building: WOVENSPEC_RUN, nothing
+
+Ask its tools instead.
 
 # Exact: PROGRAM_SECTION
 
@@ -304,7 +391,7 @@ you think it fails on. That finds what reading does not.
 - **Make each trial a project of its own before you run the program in it**, with `git init` and
   whatever else the program looks for. That folder lies within the person's project, and a program that
   finds its project in the folders above would act on theirs.
-- **Nothing may be written outside of `{{RUN_DIR}}` and the copy.** If the program keeps something
+- **Nothing may be written outside of `{{RUN_DIR}}` and the copy{{BESIDES}}.** If the program keeps something
   in the home folder, run it with `HOME` (on Windows `USERPROFILE`) set to a folder beneath
   `trials/`; not the build, which may need the real one.
 - Give in `evidence` the command that you ran and what it showed.
@@ -382,9 +469,7 @@ The findings stay on target:
 
 Give every `file` in a finding relative to `{{ROOT}}`.
 
-Running the code can leave files beside it, such as caches and build output.
-Run it so that it does not (`python3 -B`, for one), or run a copy under
-`{{RUN_DIR}}`.
+{{MAY_LEAVE}}
 
 # Path: REPOSITORY_NOTE in a git repository
 
@@ -442,7 +527,7 @@ speaks of is there to check it against.
 # Plan: CHECKS
 
 - **unsupported-assumptions**: what the text takes as given and does not show.
-  Check in the code, or by a small trial, what can be checked.
+  Check in the code, or by a small trial where you may run one, what can be checked.
 - **missing-cases**: situations it does not say what happens in: failures, what is
   there already, being run twice or stopped halfway, other systems.
 - **contradictions**: with itself, with the documents that govern it, or with the
@@ -508,11 +593,7 @@ field or coordinate from memory.
 
 **Do not run the `wovenspec` binary yourself.** Without
 `--wovenspec-home` it reaches the user's own home and its daemon, which
-this review must not write. If a finding truly needs a run, make a
-throwaway project under your run directory, give it
-`[embedding] model = "hash-v1"`, pass `--wovenspec-home` naming a directory
-under your run directory, and stop any daemon you start under that same
-home before you finish.
+this review must not write. {{WOVENSPEC_RUN}}
 
 These tools answer *about* the source and never replace reading it: after
 the graph tells you what a section requires, open the code and check it.

@@ -1080,8 +1080,12 @@ impl State {
 		} else if review.stopped_for(self.now).is_some() {
 			self.mode = Mode::Asking(Question::End, review);
 		} else if review.standing() == Standing::Running {
-			let words = "The review is still running. One in which nothing \
-			             changes for ten minutes can be ended.";
+			let quiet = review.written.as_ref().map(|it| it.facts.quiet());
+			let minutes = quiet.unwrap_or_default().as_secs() / 60;
+			let words = format!(
+				"The review is still running. It can be ended once nothing in \
+				 it has changed for {minutes} minutes."
+			);
 			self.say(words, true);
 		} else {
 			self.say("Only a closed review can be deleted.", true);
@@ -1431,6 +1435,34 @@ mod tests {
 			Key::Kind(kind) => kind.name().to_owned(),
 		};
 		state.rows.iter().map(name).collect()
+	}
+
+	/// Whoever may not end a review yet is told how long that takes for it.
+	#[test]
+	fn it_is_told_when_a_running_review_can_be_ended() {
+		for (has_copy, words) in [(false, "10 minutes"), (true, "45 minutes")] {
+			let mut state = at_findings();
+			let running = with(review(NEW, findings()), |facts| {
+				facts.state = "running".into();
+				if has_copy {
+					facts.exact = Some(crate::run::Exact {
+						kind: "staged".into(),
+						commit: String::new(),
+						tree: "a".into(),
+						head: String::new(),
+						base: "b".into(),
+						paths: Vec::new(),
+						is_held: false,
+						moved_on: String::new(),
+					});
+				}
+			});
+			state.now = running.changed.expect("it says when");
+			give(&mut state, vec![running]);
+			press(&mut state, 'x');
+			let (said, _) = state.notice.clone().expect("it is told");
+			assert!(said.contains(words), "{said}");
+		}
 	}
 
 	/// What is worst comes first, and what is done waits to be asked for.

@@ -661,6 +661,9 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 		}
 		all.add(muted(&plain_line(&words)));
 	}
+	if !facts.building.words().is_empty() {
+		all.add(muted(&plain_line(&format!("{}.", facts.building.words()))));
+	}
 	if let Some(program) = &facts.program {
 		let words = format!("Program: {}", program.words());
 		all.add(if program.is_replaced {

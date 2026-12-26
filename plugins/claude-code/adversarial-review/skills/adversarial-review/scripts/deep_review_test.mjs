@@ -107,6 +107,13 @@ const tests = {
     assert.ok(checks[0].prompt.includes('/r'))
   },
   // A copy has only the later state, and what cannot be traced is refuted.
+  'a verifier, who reads no brief, is told what holds for building': async () => {
+    const { checks } = await run({ ...CHANGE, building: 'RUN NO BUILD' })
+    assert.ok(checks.length > 0)
+    for (const check of checks) assert.ok((check.prompt ?? check).includes('RUN NO BUILD'))
+    const { checks: others } = await run(CHANGE)
+    for (const check of others) assert.ok(!(check.prompt ?? check).includes('undefined'))
+  },
   'a verifier is told how to see what a change took away': async () => {
     const { checks } = await run({ ...CHANGE, isGit: false, change: 'SEE THE PATCH' })
     assert.ok(checks.length > 0 && checks.every(c => c.prompt.includes('SEE THE PATCH')))

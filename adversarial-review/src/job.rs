@@ -290,9 +290,11 @@ enum Runs {
 		/// The existing code to review.
 		code: Option<Box<Code>>,
 		/// What else was decided.
-		choices: Decided,
+		choices: Box<Decided>,
 		/// What there is to run; as set where it is not given.
 		program: Option<Box<Said>>,
+		/// What is said of building; as set where it is not given.
+		building: Option<String>,
 		/// The run of an earlier review, for what changed since.
 		since: Option<String>,
 		/// What another review of the same is done with.
@@ -416,6 +418,8 @@ struct ToStart {
 	described: String,
 	/// What there is to run; as set where it is not given.
 	program: Option<Said>,
+	/// What is said of building; as set where it is not given.
+	building: Option<String>,
 	/// The run of an earlier review, for what changed since.
 	since: Option<String>,
 	/// What the writer states of their own checks.
@@ -709,13 +713,15 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 			code,
 			choices,
 			program,
+			building,
 			since,
 			second,
 		} => {
 			let second = second.map(|one| *one);
 			let since = since.map(|run| find(&run, &cwd)).transpose()?;
 			let program = program.map(|one| *one);
-			started(&cwd, change, code, choices, (program, since, second), now)
+			let more = (program, building, since, second);
+			started(&cwd, change, code, *choices, more, now)
 		}
 		Runs::Settings { cwd } => {
 			let root = git::root(&cwd)?.unwrap_or(cwd);
@@ -927,7 +933,12 @@ fn started(
 	change: Option<Changed>,
 	code: Option<Box<Code>>,
 	choices: Decided,
-	(program, since, second): (Option<Said>, Option<PathBuf>, Option<Second>),
+	(program, building, since, second): (
+		Option<Said>,
+		Option<String>,
+		Option<PathBuf>,
+		Option<Second>,
+	),
 	now: SystemTime,
 ) -> Result<Value, String> {
 	let is_deep = match &*choices.mode {
@@ -954,6 +965,7 @@ fn started(
 		is_deep,
 		described: choices.described,
 		program,
+		building,
 		since,
 		checks: Vec::new(),
 		is_by_session: false,
@@ -985,6 +997,7 @@ fn asked_for(given: ToStart, now: SystemTime) -> Result<Value, String> {
 		is_deep: false,
 		described: given.described,
 		program: given.program,
+		building: given.building,
 		since,
 		checks: given.checks,
 		is_by_session: true,

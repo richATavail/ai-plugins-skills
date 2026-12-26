@@ -73,9 +73,15 @@ const PROGRAM = object(
     built_from: text('without build: the commit or tree it was built from, which has to be the reviewed one. Never guess it'),
     kind: oneOf(['debug', 'release'], 'which build it is; leave out where you do not know'),
     none: { type: 'boolean', description: 'true for no program, also where the settings name one' },
+    set: { type: 'boolean', description: 'true, and nothing else, for the one that the person’s settings have ready for when it is asked for' },
   },
   [],
   'for an exact state: a program that the reviewer may run on small projects of its own. Left out, it is as the person’s settings have it',
+)
+
+const BUILDING = oneOf(
+  ['none'],
+  'none where nothing may be built or run just now, as while a timing test is on: the reviewer only reads. Left out, it may build, by the lines that the person’s settings have for the project. Not with a program',
 )
 
 const SINCE = text(
@@ -189,6 +195,7 @@ export const TOOLS: readonly Tool[] = [
         variant: oneOf(['generic', 'wovenspec'], 'only where the project has a wovenspec.toml: wovenspec if its tools are connected here'),
         described: text('what is reviewed, in one line, for the report'),
         program: PROGRAM,
+        building: BUILDING,
         since: SINCE,
         checks: CHECKS,
         second: SECOND,
@@ -252,6 +259,7 @@ export const TOOLS: readonly Tool[] = [
           'start: what was decided',
         ),
         program: PROGRAM,
+        building: BUILDING,
         since: SINCE,
         second: SECOND,
         same: list({ type: 'array', items: { type: 'string' } }, 'compare: the findings that are one defect, each pair as the ID in this run and the ID in the other; empty where none is. Left out, compare only tells'),

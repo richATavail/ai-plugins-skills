@@ -1,0 +1,8 @@
+[
+	{"case": "live files", "run": {}, "minutes": 10},
+	{"case": "existing code", "run": {"target": "path", "paths": ["a"], "reviewers": [{"id": "P1", "files": "parts/P1.txt"}]}, "minutes": 10},
+	{"case": "an exact state, whose reviewer may build", "run": {"exact": {"kind": "staged", "base": "ab", "tree": "cd", "copy": "/c", "is_held": true, "paths": []}}, "minutes": 45},
+	{"case": "the same with a program", "run": {"exact": {"kind": "staged", "base": "ab", "tree": "cd", "copy": "/c", "is_held": true, "paths": []}, "program": {"build": "make"}}, "minutes": 45},
+	{"case": "the same with lines on building", "run": {"exact": {"kind": "staged", "base": "ab", "tree": "cd", "copy": "/c", "is_held": true, "paths": []}, "building": {"how": "4 jobs", "folders": []}}, "minutes": 45},
+	{"case": "an exact state with nothing to be built", "run": {"exact": {"kind": "staged", "base": "ab", "tree": "cd", "copy": "/c", "is_held": true, "paths": []}, "building": "none"}, "minutes": 10}
+]

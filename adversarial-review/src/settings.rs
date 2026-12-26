@@ -13,13 +13,14 @@ use toml::{Table, Value};
 
 use crate::{
 	brief,
+	building::{self, Lines},
 	config::{Layer, layers},
 	cost::prices_in,
 	git,
 	json::Object,
 	path::{as_stored, real},
 	place::{self, WORDS},
-	program::{Said, set_in},
+	program::{self, set_in},
 };
 
 /// How hard a model may think, by the names Claude Code has for it.
@@ -96,7 +97,9 @@ pub struct Settings {
 	/// Each key that does nothing, with its file.
 	unknown: Vec<String>,
 	/// What the person set to be run in a review of this project.
-	program: Option<Said>,
+	program: Option<program::Set>,
+	/// What they wrote on building in it.
+	building: Option<Lines>,
 }
 
 /// What a setting holds.
@@ -373,12 +376,30 @@ fn identity(folder: &Path) -> PathBuf {
 	as_stored(&real(&shared.unwrap_or_else(|| folder.to_owned())))
 }
 
-/// Whether a folder in the person's settings is of the project at `root`.
-fn is_of(folder: &str, root: &Path, home: Option<&Path>) -> bool {
-	let folder = match (folder.strip_prefix('~'), home) {
+/// A folder in the person's settings as a path.
+fn path_of(folder: &str, home: Option<&Path>) -> PathBuf {
+	match (folder.strip_prefix('~'), home) {
 		(Some(rest), Some(home)) => home.join(rest.trim_start_matches('/')),
 		_ => folder.into(),
-	};
+	}
+}
+
+/// That an entry of the person's settings is for a project that is not there,
+/// which is most likely misspelled.
+fn missing(
+	file: &str,
+	table: &str,
+	project: &str,
+	home: Option<&Path>,
+) -> Option<String> {
+	(!path_of(project, home).is_dir()).then(|| {
+		format!("{file}: {table}: the project '{project}', which is not there")
+	})
+}
+
+/// Whether a folder in the person's settings is of the project at `root`.
+fn is_of(folder: &str, root: &Path, home: Option<&Path>) -> bool {
+	let folder = path_of(folder, home);
 	folder.is_dir() && identity(&folder) == identity(root)
 }
 
@@ -391,7 +412,7 @@ impl Settings {
 	pub fn read(root: &Path, home: Option<&Path>) -> Result<Self, String> {
 		let (mut all, mut own) = (Table::new(), Table::new());
 		let (mut unknown, mut files) = (Vec::new(), Vec::new());
-		let mut program = None;
+		let (mut program, mut building) = (None, None);
 		// Every worktree goes by the main checkout's files here.
 		let main = place::main_of(root);
 		let is_main = main
@@ -438,15 +459,60 @@ impl Settings {
 					));
 				}
 				if !is_of(&one.project, root, home) {
+					unknown.extend(missing(
+						&name,
+						"programs",
+						&one.project,
+						home,
+					));
 					continue;
 				}
 				if program.is_none() {
-					program = Some(one.said);
+					program = Some(one);
 				} else {
 					unknown.push(format!(
 						"{name}: programs: '{}' for {}, which is of the same \
 						 repository as one before it",
 						one.said.build, one.project
+					));
+				}
+			}
+			let set = if is_project {
+				Vec::new()
+			} else {
+				building::set_in(&table, is_whole)
+					.map_err(|why| format!("{name}: building: {why}"))?
+			};
+			if table.remove("building").is_some() && is_project {
+				unknown.push(format!(
+					"{name}: building, which only counts in your own settings \
+					 file"
+				));
+			}
+			for one in set {
+				if !is_whole(&one.project) {
+					return Err(format!(
+						"{name}: building: the project '{}' must be a whole \
+						 path or begin with ~/",
+						one.project
+					));
+				}
+				if !is_of(&one.project, root, home) {
+					unknown.extend(missing(
+						&name,
+						"building",
+						&one.project,
+						home,
+					));
+					continue;
+				}
+				if building.is_none() {
+					building = Some(one.lines);
+				} else {
+					unknown.push(format!(
+						"{name}: building: a second one for {}, which is of \
+						 the same repository as one before it",
+						one.project
 					));
 				}
 			}
@@ -476,13 +542,18 @@ impl Settings {
 			own,
 			unknown,
 			program,
+			building,
 		})
 	}
 
 	/// What the person set to be run in a review of this project.
-	#[must_use]
-	pub const fn program(&self) -> Option<&Said> {
+	pub(crate) const fn program(&self) -> Option<&program::Set> {
 		self.program.as_ref()
+	}
+
+	/// What they wrote on building in it.
+	pub(crate) const fn building(&self) -> Option<&Lines> {
+		self.building.as_ref()
 	}
 
 	/// All of them, as the skill is told.
@@ -499,9 +570,8 @@ impl Settings {
 			"settings": self.all,
 			"efforts": EFFORTS,
 			"checklists": lists,
-			"program": self.program.as_ref().map(|one| json!({
-				"build": one.build, "path": one.path, "kind": one.kind,
-			})),
+			"program": self.program.as_ref().map(program::Set::told),
+			"building": self.building.as_ref().map(Lines::told),
 			"unknown": self.unknown,
 		})
 	}

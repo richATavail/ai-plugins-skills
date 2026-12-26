@@ -24,6 +24,7 @@
 //!   [`writer`] what the writer of a change checked.
 //! - [`pair`] is two reviews of one state, and their comparison.
 //! - [`program`] is what a reviewer may run, and [`left`] what it left of that.
+//! - [`building`] is what it may build, and how.
 //! - [`disk`] is what a review holds on disk.
 //! - [`exact`] finds a state that is to be reviewed, and copies it out.
 //! - `launch` starts a review and says whom to launch for it.
@@ -39,6 +40,7 @@
 
 mod between;
 pub mod brief;
+pub mod building;
 pub mod conclusion;
 pub mod config;
 pub mod cost;

@@ -36,6 +36,8 @@ pub struct Said {
 	pub kind: String,
 	/// That there is to be none, whatever is set.
 	pub none: bool,
+	/// That the one is meant which the person set.
+	pub set: bool,
 }
 
 impl Said {
@@ -85,6 +87,22 @@ pub(crate) struct Set {
 	pub(crate) project: String,
 	/// The program.
 	pub(crate) said: Said,
+	/// Whether it waits until a start asks for it.
+	pub(crate) is_asked: bool,
+}
+
+/// When a program that is set is built: with each review it can go with, or
+/// once a start asks for it.
+const USES: [&str; 2] = ["always", "asked"];
+
+impl Set {
+	/// As the skill is told of it.
+	pub(crate) fn told(&self) -> Value {
+		json!({
+			"build": self.said.build, "path": self.said.path,
+			"kind": self.said.kind, "use": USES[usize::from(self.is_asked)],
+		})
+	}
 }
 
 /// Reads the programs that a person's own file sets.
@@ -103,13 +121,16 @@ pub(crate) fn set_in(table: &Table) -> Result<Vec<Set>, String> {
 		let mut set = Set {
 			project: String::new(),
 			said: Said::default(),
+			is_asked: false,
 		};
+		let mut used = USES[0].to_owned();
 		for (key, value) in one {
 			let place = match &**key {
 				"project" => &mut set.project,
 				"build" => &mut set.said.build,
 				"path" => &mut set.said.path,
 				"kind" => &mut set.said.kind,
+				"use" => &mut used,
 				_ => {
 					return Err(wrong(format!(
 						"{key} is no part of a program"
@@ -121,6 +142,11 @@ pub(crate) fn set_in(table: &Table) -> Result<Vec<Set>, String> {
 				value.ok_or_else(|| wrong(format!("{key} must be a text")))?;
 			value.clone_into(place);
 		}
+		if !USES.contains(&&*used) {
+			let known = USES.join(" or ");
+			return Err(wrong(format!("use must be {known}, not '{used}'")));
+		}
+		set.is_asked = used == USES[1];
 		if set.said.build.is_empty() {
 			return Err(wrong(
 				"it needs build, since a program that is there already is of \
@@ -173,12 +199,33 @@ impl Program {
 	/// Why it cannot be run for it.
 	pub(crate) fn of(
 		said: Option<Said>,
-		set: Option<&Said>,
+		set: Option<&Set>,
 		state: &State,
 	) -> Result<Option<Self>, String> {
-		let is_set = said.is_none();
-		let Some(said) = said.or_else(|| set.cloned()) else {
-			return Ok(None);
+		let is_set = said.as_ref().is_none_or(|said| said.set);
+		let said = match said {
+			Some(said) if said.set => {
+				let alone = Said {
+					set: true,
+					..Said::default()
+				};
+				if said != alone {
+					return Err("set is for the program that the person set, \
+					            and goes with nothing else of a program"
+						.into());
+				}
+				let set = set.ok_or(
+					"no program is set for this project: the person can, \
+					 under [[programs]] in their own settings file. Give build \
+					 here, or leave program out",
+				)?;
+				set.said.clone()
+			}
+			Some(said) => said,
+			None => match set.filter(|set| !set.is_asked) {
+				Some(set) => set.said.clone(),
+				None => return Ok(None),
+			},
 		};
 		if said.none {
 			return Ok(None);

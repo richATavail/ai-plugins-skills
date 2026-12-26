@@ -18,7 +18,7 @@ import { argsFor } from '../hooks/handoff.ts'
 import type { Asked } from '../hooks/handoff.ts'
 import { programOf } from '../hooks/program.ts'
 import { TOOLS, givenBy, jobOf } from '../hooks/tools.ts'
-import { buildRun, reviewedIn } from '../hooks/summary.ts'
+import { buildRun, quietMinutes, reviewedIn } from '../hooks/summary.ts'
 import type { CommandResult } from '../types'
 
 const BUILD =
@@ -315,6 +315,18 @@ test('the pane and the program put conclusions together alike', () => {
     )
     assert.equal(view.conclusion, title, name)
   }
+})
+
+test('the pane and the program wait alike for a silent reviewer', () => {
+  const cases = JSON.parse(readFileSync(new URL('../../../../contract/adversarial-review/quiet.json', import.meta.url), 'utf8')) as {
+    case: string
+    run: object
+    minutes: number
+  }[]
+  assert.ok(cases.length > 5)
+  for (const { case: name, run, minutes } of cases) assert.equal(quietMinutes(JSON.stringify(run)), minutes, name)
+  // The program refuses this one, and the pane shows what it can.
+  assert.equal(quietMinutes('{"exact": null}'), 10)
 })
 
 /** Every JSON example of a call in the text that Claude acts on. */
