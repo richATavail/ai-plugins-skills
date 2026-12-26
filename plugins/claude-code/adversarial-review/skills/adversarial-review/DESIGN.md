@@ -24,7 +24,7 @@ that outlive the session, and tracks them to resolution.
 ## 2. Invocation
 
 ```
-/adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [deep] [--profile <name>] [--since <run>] [--build <command> [--program <path>] | --program <path> --built-from <commit> | --no-program] [--no-wovenspec] [--goal "<text>" | --goal-from <id>]
+/adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [deep] [--profile <name>] [--since <run>] [--second <profile>] [--build <command> [--program <path>] | --program <path> --built-from <commit> | --no-program] [--no-wovenspec] [--goal "<text>" | --goal-from <id>]
 /adversarial-review-resolve [<run-dir> | <report.html> | <findings.jsonl>]
 /adversarial-review-resolve --list | --list-resolved | --list-pending
 ```
@@ -35,6 +35,7 @@ that outlive the session, and tracks them to resolution.
 | `--branch [<base>]` | Review all since the branch left its base, or `<base>`, without asking for a scope. |
 | `--uncommitted` | The same for what is not committed. |
 | `--since <run>` | A second look at what changed since a run of an exact state (§5.9). |
+| `--second <profile>` | A second reviewer of the same exact state, blind to the first (§5.11). |
 | `--build <command>`, `--program <path>`, `--built-from <commit>`, `--no-program` | A program the reviewer may run, for an exact state (§5.8). |
 | `--staged`, `--commit <commit>`, `--tree <tree>`, `--patch <file>` | Review an exact state from a copy, against `--base <base>` or what is usual for it (§5.7). |
 | `--path <path>` | Review a file or folder as it stands, with no diff (§5.6). Repeatable. |
@@ -457,6 +458,23 @@ person's own file has `may_give_checks = true` under `[agents]`. The brief has e
 of what they showed, marked as a statement. That one passed is never said there; the report has all of it.
 `writer_checks.jsonl` lies in the run's folder, where a reviewer that goes looking could read it: the brief does not name
 it, and that is all that keeps it apart.
+
+### 5.11 Two reviewers, blind to each other
+
+`second`, with a profile, a model or an effort, has one start make two runs of the same exact state. Each has a folder, a
+copy, a report and a conclusion of its own, and `pair` in `run.json` with the other's name. The briefs are the same, by the first
+one's checklist and documents, and say nothing of it: of a profile the second takes the model and the effort alone. It is for the few changes that can lose data or cannot be taken back: it costs a second review.
+
+- **One state:** both must be of one tree, else both are taken away and the start is refused. So it is for exact states
+  only, and not for `deep`. The person's leave is asked for both before anything is made.
+- **Nothing holds an agent back** from reading what its user can. When one stops, Claude Code tells the plugin where its transcript
+  is (`SubagentStop`), and the program looks there for the other run's name. Its form is not gone by, only that text. The comparison
+  says whether one came across the other, or that nobody looked. What an agent is asked after its review does not count. Watching each tool call was not chosen: the plugin
+  answers for its own five tools and touches no other.
+- **`compare`** gives what both found, and in `maybe` those that stand within ten lines of each other. Which are one
+  defect says whoever read both, with `same`, which is kept in both runs; the program does not guess.
+- The report and the terminal view show the comparison in either run, with what became of each finding and what each cost. Each run is
+  settled by itself.
 
 ## 6. Output
 

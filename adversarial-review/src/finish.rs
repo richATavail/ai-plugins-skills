@@ -19,7 +19,7 @@ use crate::{
 	program::Program,
 	report::{order, page, rank},
 	run::{Gap, Run, SEVERITIES, facts},
-	runs::{hold, meta, replace, store_meta},
+	runs::{self, hold, meta, replace, store_meta},
 	second::Earlier,
 };
 
@@ -66,7 +66,10 @@ pub fn finish(
 	is_failed: bool,
 ) -> Result<Ended, String> {
 	let held = hold(run)?;
-	finish_held(run, &held, failed, is_failed)
+	let ended = finish_held(run, &held, failed, is_failed)?;
+	drop(held);
+	runs::refresh_other(run);
+	Ok(ended)
 }
 
 /// Does what [`finish`] does to a run that is held.

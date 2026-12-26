@@ -25,7 +25,8 @@ use super::{
 use crate::{
 	conclusion::{Outcome, said as said_by, unchecked},
 	handoff::{Chat, Mark},
-	run::Finding,
+	pair::Compared,
+	run::{Facts, Finding},
 	start::Touched,
 	text::{plain, plain_line},
 	time,
@@ -706,6 +707,40 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 	let heading = |words: &str| {
 		vec![piece(format!("{words}{so_far}"), Some(Tag::Heading))]
 	};
+	if let Some(found) = compared(state, review) {
+		all.lines
+			.push(vec![piece("Two reviews", Some(Tag::Heading))]);
+		all.add(lines_of(&plain_line(&found.words()), None, room));
+		for (pair, other) in found
+			.both
+			.iter()
+			.map(|(this, other)| (Some(this), other))
+			.chain(found.only_other.iter().map(|other| (None, other)))
+		{
+			let (sign, tag) = finding_mark(other);
+			let own = pair.map_or_else(
+				|| {
+					if found.is_compared {
+						"only there"
+					} else {
+						"there"
+					}
+					.to_owned()
+				},
+				|this| format!("{} here", plain_line(&this.id)),
+			);
+			let lead = format!("{sign} {}, {own}  ", plain_line(&other.id));
+			let indent = width(&lead).min(room / 2);
+			let mut lead = piece(lead, Some(tag));
+			let summary = plain_line(&other.summary);
+			for text in few(&summary, room.saturating_sub(indent), LINES_MOST) {
+				all.lines.push(vec![lead, piece(text, None)]);
+				lead = piece(" ".repeat(indent), None);
+			}
+		}
+		all.add(muted(&plain_line(&found.seen())));
+		all.gap();
+	}
 	let earlier = written.earlier.as_deref().unwrap_or_default();
 	if !earlier.is_empty() {
 		let title = "Found by an earlier review";
@@ -794,6 +829,21 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 		}
 	}
 	all
+}
+
+/// What a review and the other of its pair found, once both are over and among
+/// those that are read.
+fn compared<'a>(state: &'a State, review: &'a Review) -> Option<Compared<'a>> {
+	let own = review.written.as_ref().ok()?;
+	let name = &own.facts.pair.as_ref()?.other;
+	let folder = review.folder.with_file_name(name);
+	let other = state.reviews.iter().find(|one| one.folder == folder)?;
+	let other = other.written.as_ref().ok()?;
+	let is_over = |facts: &Facts| facts.state == "complete";
+	if !is_over(&own.facts) || !is_over(&other.facts) {
+		return None;
+	}
+	Compared::of(&own.facts, &own.findings, &other.facts, &other.findings)
 }
 
 /// The findings that are open, the worst first, and then the others.
@@ -2250,6 +2300,7 @@ mod tests {
 	};
 
 	use crate::{
+		pair::Pair,
 		run::{Conclusion, DimensionReviewer, Exact},
 		second::Earlier,
 	};
@@ -2635,6 +2686,53 @@ export async function charge(card: Card, order: Order) {
 		]);
 		let screen = shown(&state, 112, 44);
 		for words in ["feature-w", "trunk", "gone (removed)"] {
+			assert!(screen.contains(words), "{words}: {screen}");
+		}
+	}
+
+	/// Two reviews of the same stand side by side in either.
+	#[test]
+	fn two_reviews_are_shown_side_by_side() {
+		let mut state = state();
+		let pair = |other: &str, same: (&str, &str)| Pair {
+			other: other.to_owned(),
+			same: Some(vec![(same.0.into(), same.1.into())]),
+			seen: Some(false),
+		};
+		let made = |id: &str, model: &str, pair: Pair, all: Vec<Finding>| {
+			let mut review = review(id, all);
+			let written = review.written.as_mut().expect("it is read");
+			model.clone_into(&mut written.facts.reviewer_model);
+			written.facts.pair = Some(pair);
+			Rc::new(review)
+		};
+		let (one, two) = ("20260102T000000Z-b", "20260102T000001Z-b");
+		state.reviews = vec![
+			made(
+				one,
+				"opus",
+				pair(two, ("F1", "F2")),
+				vec![finding("F1", "high", "it loses data")],
+			),
+			made(
+				two,
+				"sonnet",
+				pair(one, ("F2", "F1")),
+				vec![
+					finding("F1", "low", "it is slow"),
+					finding("F2", "high", "data goes missing"),
+				],
+			),
+		];
+		state.regather();
+		let screen = shown(&state, 130, 44);
+		for words in [
+			"Two reviews",
+			"1 found by both, 0 only by opus, 1 only by sonnet",
+			"F2, F1 here  data goes missing",
+			"F1, only there  it is slow",
+			"Neither came across",
+		] {
 			assert!(screen.contains(words), "{words}: {screen}");
 		}
 	}

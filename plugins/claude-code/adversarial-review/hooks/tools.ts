@@ -82,6 +82,16 @@ const SINCE = text(
   'for a second look: the run of an earlier review of an exact state. The change is then what came since that state, and the reviewer checks off what was found there. Goes with staged, commit, tree or patch, and takes the place of base, which only a patch still needs: what it is applied to',
 )
 
+const SECOND = object(
+  {
+    profile: text('a profile by its name in the settings, for its model and effort; the checklist and documents are the first one’s'),
+    model: text('a model by its name in the settings; left out, the profile’s or the default'),
+    effort: oneOf(['low', 'medium', 'high', 'xhigh', 'max'], 'how hard it thinks; left out, the profile’s or the default'),
+  },
+  [],
+  'for an exact state: has a second reviewer look at the same, blind to the first, with at least one of these. It costs a second review, so it is for changes that can lose data or cannot be taken back',
+)
+
 const CHECKS = list(
   object(
     {
@@ -181,6 +191,7 @@ export const TOOLS: readonly Tool[] = [
         program: PROGRAM,
         since: SINCE,
         checks: CHECKS,
+        second: SECOND,
       },
       ['described'],
     ),
@@ -201,13 +212,13 @@ export const TOOLS: readonly Tool[] = [
     description:
       'The runs of /adversarial-review. settings gives what is set here; start begins one that a person asked for, writes the reviewer’s ' +
       'brief, and gives the agents or the workflow to launch; finish ends one and gives ' +
-      'the report, the conclusion, what was not checked, counts and high findings, what it cost at list prices, and for an exact state in moved_on how the worktree differs from it by now, what became of an earlier review’s findings in earlier, whether a program that was there was replaced meanwhile, and what the reviewers left of their trials; list and find say where runs stand, what in one cannot be read, and, where the worktrees of a repository share one place for them, the root that its files are in; set records what became of findings; verdicts records what ' +
+      'the report, the conclusion, what was not checked, counts and high findings, what it cost at list prices, and for an exact state in moved_on how the worktree differs from it by now, what became of an earlier review’s findings in earlier, whether a program that was there was replaced meanwhile, and what the reviewers left of their trials; list and find say where runs stand, what in one cannot be read, and, where the worktrees of a repository share one place for them, the root that its files are in; set records what became of findings; compare puts the two reviews of a start with second side by side, and keeps which of their findings are one defect; verdicts records what ' +
       'verifiers made of them; close marks a run whose findings are all dealt with; reopen undoes that. Never edit a run’s files yourself.',
     inputSchema: object(
       {
-        action: oneOf(['settings', 'start', 'finish', 'list', 'find', 'set', 'verdicts', 'close', 'reopen'], 'what to do'),
+        action: oneOf(['settings', 'start', 'finish', 'list', 'find', 'set', 'compare', 'verdicts', 'close', 'reopen'], 'what to do'),
         cwd: CWD,
-        run: text('finish, find, set, verdicts, close, reopen: the run’s folder, a file in it such as report.html, or its ID'),
+        run: text('finish, find, set, compare, verdicts, close, reopen: the run’s folder, a file in it such as report.html, or its ID'),
         change: object(
           {
             ...change('the folder the session started in'),
@@ -242,6 +253,8 @@ export const TOOLS: readonly Tool[] = [
         ),
         program: PROGRAM,
         since: SINCE,
+        second: SECOND,
+        same: list({ type: 'array', items: { type: 'string' } }, 'compare: the findings that are one defect, each pair as the ID in this run and the ID in the other; empty where none is. Left out, compare only tells'),
         failed: texts('finish: the reviewers that did not finish, such as P2, or D2 of a deep review'),
         is_failed: { type: 'boolean', description: 'finish: true when no reviewer finished' },
         status: text(

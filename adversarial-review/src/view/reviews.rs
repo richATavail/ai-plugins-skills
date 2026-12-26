@@ -306,6 +306,7 @@ pub(crate) mod made {
 			branch: String::new(),
 			agents: 1,
 			since: String::new(),
+			pair: None,
 			program: None,
 			left: None,
 		};

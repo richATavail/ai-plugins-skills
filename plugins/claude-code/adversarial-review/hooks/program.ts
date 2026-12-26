@@ -9,7 +9,7 @@ import type { CommandResult } from '../types'
 import { windowsPath } from './paths.ts'
 
 /** A job: one of Claude's tools, or one the plugin asks for itself. */
-export type Job = readonly ['tool', 'start' | 'target' | 'run' | 'note' | 'delete'] | readonly ['plugin', 'open' | 'meet' | 'install' | 'where' | 'used']
+export type Job = readonly ['tool', 'start' | 'target' | 'run' | 'note' | 'delete'] | readonly ['plugin', 'open' | 'meet' | 'install' | 'where' | 'used' | 'saw']
 
 /** Does a job and gives its answer. Rejects with the program's own reason, or why there is none. */
 export type Program = (job: Job, input: unknown) => Promise<unknown>

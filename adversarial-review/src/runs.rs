@@ -209,6 +209,26 @@ pub(crate) fn replace(path: &Path, text: &str) -> Result<(), String> {
 		})
 }
 
+/// Makes the report of the other of a pair anew, which shows what became of
+/// this run's findings too. Only for one that nobody holds here: the other is
+/// held meanwhile, and whoever settles that may wait for this one. Where it
+/// cannot be made the one from before stays.
+pub(crate) fn refresh_other(run: &Path) {
+	let Ok((facts, _)) = Run::standing(run) else {
+		return;
+	};
+	let Some(pair) = facts.pair else {
+		return;
+	};
+	let other = run.with_file_name(&pair.other);
+	let Ok(_held) = hold(&other) else {
+		return;
+	};
+	if Run::standing(&other).is_ok_and(|(it, _)| it.state == "complete") {
+		let _ = render(&other);
+	}
+}
+
 /// Makes a run's report anew, and gives its path.
 ///
 /// # Errors
@@ -317,9 +337,12 @@ pub fn set(
 	if ids.len() > 1 && given.resolution.unwrap_or_default().trim().is_empty() {
 		return Err("several findings at once need a resolution".into());
 	}
-	let _held = hold(run)?;
+	let held = hold(run)?;
 	record(run, ids, given)?;
-	render(run).map(drop)
+	let made = render(run).map(drop);
+	drop(held);
+	refresh_other(run);
+	made
 }
 
 /// Takes away what showed the last decision on a finding, since it does not
@@ -381,7 +404,7 @@ pub fn settle_as_read(
 	status: &str,
 	resolution: Option<&str>,
 ) -> Result<Settling, String> {
-	let _held = hold(run)?;
+	let held = hold(run)?;
 	let (facts, findings) = Run::standing(run)?;
 	if !findings.contains(seen) {
 		return Ok(Settling::Changed);
@@ -395,7 +418,10 @@ pub fn settle_as_read(
 		..Settlement::default()
 	};
 	record(run, slice::from_ref(&seen.id), given)?;
-	Ok(match render(run) {
+	let made = render(run);
+	drop(held);
+	refresh_other(run);
+	Ok(match made {
 		Ok(_) => Settling::Done,
 		Err(why) => Settling::Unreported(why),
 	})
@@ -412,8 +438,8 @@ pub(crate) fn changed_at(run: &Path) -> Option<SystemTime> {
 }
 
 /// Ends a run as failed whose reviewers are gone, which shows only by nothing
-/// in it having changed for as long as [`Facts::quiet`](run::Facts::quiet) says. Says whether it did: not where
-/// something has. What was found stays.
+/// in it having changed for as long as [`Facts::quiet`](crate::run::Facts::quiet)
+/// says. Says whether it did: not where something has. What was found stays.
 ///
 /// # Errors
 /// That it is over already, or cannot be written.
@@ -434,7 +460,7 @@ pub fn end_stopped(run: &Path, now: SystemTime) -> Result<bool, String> {
 /// # Errors
 /// Why nothing was changed.
 pub fn apply_verdicts(run: &Path, verdicts: &[Object]) -> Result<(), String> {
-	let _held = hold(run)?;
+	let held = hold(run)?;
 	let marks_verified = meta(run)?.get("marks_verified") == Some(&true.into());
 	let mut records = records(run)?;
 	for given in verdicts {
@@ -466,7 +492,10 @@ pub fn apply_verdicts(run: &Path, verdicts: &[Object]) -> Result<(), String> {
 		}
 	}
 	write(run, &records)?;
-	render(run).map(drop)
+	let made = render(run).map(drop);
+	drop(held);
+	refresh_other(run);
+	made
 }
 
 /// Closes a run as [`close`] does, for a person. In one that is over, what

@@ -1,7 +1,7 @@
 ---
 name: adversarial-review
-description: "Run an independent reviewer over a change, or over existing code at chosen paths: it reads the code, what surrounds it and the governing documents, tries to show where they disagree, and writes findings plus a static HTML report to .adversarial-review/. Works on any code, including code you wrote yourself. Usage: /adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <file or folder>... [--exclude <file or folder>]...] [--goal \"<what must be true>\" | --goal-from <tracker id>] [--profile <name>] [--since <run>] [--build <command> [--program <path>] | --program <path> --built-from <commit> | --no-program] [--no-wovenspec] [deep]"
-argument-hint: "[--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [--goal \"<text>\" | --goal-from <id>] [--profile <name>] [--since <run>] [--build <command> [--program <path>] | --program <path> --built-from <commit> | --no-program] [--no-wovenspec] [deep]"
+description: "Run an independent reviewer over a change, or over existing code at chosen paths: it reads the code, what surrounds it and the governing documents, tries to show where they disagree, and writes findings plus a static HTML report to .adversarial-review/. Works on any code, including code you wrote yourself. Usage: /adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <file or folder>... [--exclude <file or folder>]...] [--goal \"<what must be true>\" | --goal-from <tracker id>] [--profile <name>] [--since <run>] [--second <profile>] [--build <command> [--program <path>] | --program <path> --built-from <commit> | --no-program] [--no-wovenspec] [deep]"
+argument-hint: "[--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [--goal \"<text>\" | --goal-from <id>] [--profile <name>] [--since <run>] [--second <profile>] [--build <command> [--program <path>] | --program <path> --built-from <commit> | --no-program] [--no-wovenspec] [deep]"
 disable-model-invocation: true
 ---
 
@@ -33,7 +33,7 @@ tool refuses, it says why: mend that, or show it.
 Recognized: `deep`, `--no-wovenspec`, `--goal "<text>"`,
 `--goal-from <id>`, `--profile <name>`, `--branch [<base>]`, `--uncommitted`, `--staged`,
 `--commit <commit>`, `--tree <tree>`, `--patch <file>`, `--base <base>`, `--build <command>`,
-`--since <run>`, `--program <path>`, `--built-from <commit>`, `--no-program`, and `--path <path>`
+`--since <run>`, `--second <profile>`, `--program <path>`, `--built-from <commit>`, `--no-program`, and `--path <path>`
 and `--exclude <path>`, each of the last two any number of times. Split them as a shell would,
 quotes included. Anything else, `--exclude` without `--path`, `--base`
 without one of `--staged`, `--commit`, `--tree` and `--patch`, `--tree` without `--base` or `--since`, or more than one
@@ -54,6 +54,9 @@ or begins with `--`.
   outside of the project, so that work can go on. §4 does not ask for a scope.
 - **`--since <run>`**: a second look, only with one of those four, without `deep`, and without `--base` but for `--patch`, which is applied to that: `since` in §5. The change is
   what came since the state that run reviewed, and the reviewer checks off what was found there.
+- **`--second <profile>`**: only with one of those four, and without `deep`. Two reviewers, blind to each other: `second` in §5,
+  with that `profile`. The first is chosen as ever. If the user names a model or an effort for the second in so many words, give
+  those in its place. It costs a second review.
 - **`--build`, `--program`, `--built-from`, `--no-program`**: only with one of those four. A program
   that the reviewer may run: `program` in §5, with `--build` as `build`, `--program` as `path`, `--built-from` as
   `built_from`, and `--no-program` as `none` `true`. If the user says in so many words that it is a debug or a release build, add
@@ -150,7 +153,8 @@ fifth in a second call.
   "reviewer_model": "<a key of settings.models>", "reviewer_effort": "low | medium | high | xhigh | max",
   "verifier_model": "<deep: a key of settings.models>", "described": "<the scope in words>"},
  "program": {"build": "<command>", "path": "<path>"},
- "since": "<run>"}
+ "since": "<run>",
+ "second": {"profile": "<a profile's name>"}}
 ```
 
 Leave out `goal` for a blind review, `commit`, `tree` and `patch` but for the scope of that name, `unit` for the whole change, and `dimensions`
@@ -174,6 +178,9 @@ It makes the run's directory and files, keeps them out of git, leaves out
 
 An exact state refuses `variant` `wovenspec` where the live files are not in that state: tell the user, and
 start it again with `generic`.
+
+With `second` there are two runs: that of the answer, and the one in its `second`. `agents` has the reviewers of both, and each run is
+finished by itself in §7.
 
 With `run` `null` there is nothing to review: say so and stop. Nothing was made.
 
@@ -255,6 +262,12 @@ verdict was applied to, those of a failed reviewer among them.
    > `close` refuses while any finding is `open`. Do not delete the run.
 
    With `--goal-from <id>`, name that id in the suggested `note`.
+
+For two reviews, do 1 to 3 for each run, once both reviewers are done, and then `review_run` with
+`{"action": "compare", "run": "<run>"}`. It gives what each found. Read both, say which findings are the same defect, and
+send that as `same`: `{"action": "compare", "run": "<run>", "same": [["F1", "F3"]]}`, the first run's ID first, `[]` where none
+is. A place alone does not show it. Then tell the user its `words`, each finding in `both`, `only_this` and `only_other` by its
+summary, `seen`, and what each cost. The hand-off of 4 goes with each run: a defect that both found is recorded in both.
 
 Do not fix anything, and do not commit. The findings are the user's to
 read. A run is finished when it is closed. Never delete the directory of a run

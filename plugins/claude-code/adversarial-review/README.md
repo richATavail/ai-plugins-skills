@@ -161,6 +161,25 @@ and what was found there as a list to check off: each is gone, still there, or c
 - It works for reviews of an exact state (`--staged`, `--commit`, `--tree`, `--patch`), and for some weeks: git removes
   a state that nothing refers to any more.
 
+### Two reviewers, blind to each other
+
+Two reviewers find more than one: each tends to see something real that the other doesn't. For a change that can lose data or can't be
+taken back, have both look at the same state:
+
+```
+/adversarial-review --staged --second careful
+```
+
+`careful` is a [profile](#configure) of yours, with another model or effort. A session gives `second` to `review_start`.
+
+- **Both are asked the same,** by the first one's checklist and documents. Only the model and the effort are of the second's profile.
+- **You get two whole reviews and a comparison:** found by both, only by one, only by the other, with what became of each and
+  what each review cost. It is in both reports and in the terminal view.
+- **Which findings are the same** says the session that read both. The program only points out those at about one place.
+- **Neither is told of the other.** Nothing can keep an agent from reading another folder, so the comparison says whether one
+  came across the other's name.
+- Each review is settled by itself. It costs a second review, and works for an exact state, not with `deep`.
+
 ### Pass on the writer's own checks
 
 A reviewer that only reads can't see that a test fails. A session may pass on which checks the writer ran, as `checks`, once

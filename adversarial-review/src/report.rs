@@ -10,6 +10,7 @@ use crate::{
 	conclusion::{Outcome, said as said_by, unchecked},
 	cost::Cost,
 	json,
+	pair::Compared,
 	program::Program,
 	run::{
 		Check, Exact, Exclusion, Facts, Finding, LeftOut, Reading, Run,
@@ -430,6 +431,57 @@ fn earlier(run: &Run) -> String {
 	)
 }
 
+/// What this review and the other of its pair found, side by side; nothing for a
+/// single one.
+fn compared(run: &Run) -> String {
+	let Some(other) = &run.other else {
+		return match &run.facts.pair {
+			Some(pair) => format!(
+				"\n<h2>Compared with another review</h2><p>The other, {}, is \
+				 not there any more, or cannot be read.</p>",
+				esc(&pair.other)
+			),
+			None => String::new(),
+		};
+	};
+	let found =
+		Compared::of(&run.facts, &run.findings, &other.facts, &other.findings);
+	let Some(found) = found.filter(|_| other.facts.state == "complete") else {
+		return String::new();
+	};
+	let one = |one: &Finding| {
+		let (id, severity) = (esc(&one.id), esc(&one.severity_told()));
+		let summary = esc(&one.summary);
+		format!("{id} ({severity}, {}): {summary}", esc(&one.status))
+	};
+	let list = |title: &str, all: Vec<String>| {
+		let items: String =
+			all.iter().map(|one| format!("<li>{one}</li>")).collect();
+		unless_empty(&format!("<h3>{title}</h3><ul>"), &items, "</ul>")
+	};
+	let both = found.both.iter().map(|(this, that)| {
+		format!("{} &mdash; and there {}", one(this), one(that))
+	});
+	let only = |all: &[&Finding]| all.iter().map(|it| one(it)).collect();
+	let cost = |cost: Option<&Cost>| {
+		cost.map_or_else(|| "cost not recorded".to_owned(), Cost::words)
+	};
+	let [this, that] = found.with.each_ref().map(|with| esc(with));
+	// Which only one has is not known before somebody compared them.
+	let by = if found.is_compared { "Only by" } else { "By" };
+	format!(
+		"\n<h2>Compared with another review</h2><p><strong>{}</strong></p>\
+		 <p>{this}: {}. {that}: {}. {}</p>{}{}{}",
+		esc(&found.words()),
+		esc(&cost(run.cost.as_ref())),
+		esc(&cost(other.cost.as_ref())),
+		esc(&found.seen()),
+		list("Found by both", both.collect()),
+		list(&format!("{by} {this}"), only(&found.only_this)),
+		list(&format!("{by} {that}"), only(&found.only_other)),
+	)
+}
+
 /// What the writer states of their own checks; nothing where they did not.
 fn writer(run: &Run) -> String {
 	let items: String = run
@@ -583,7 +635,12 @@ pub fn page(run: &Run) -> String {
 		"CHECKS" => checks(&run.checks),
 		"FINDINGS" => findings(&live, &run.facts),
 		"DISCARDED" => discarded(&dropped, &run.facts),
-		"CONCLUSION" => moved_on(&run.facts) + &conclusion(run) + &earlier(run),
+		"CONCLUSION" => {
+			moved_on(&run.facts)
+				+ &conclusion(run)
+				+ &earlier(run)
+				+ &compared(run)
+		}
 		"NOT_CHECKED" => not_checked(run) + &writer(run),
 		"COVERAGE" => run
 			.scope

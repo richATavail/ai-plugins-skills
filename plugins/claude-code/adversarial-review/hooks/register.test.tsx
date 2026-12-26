@@ -1229,6 +1229,20 @@ test('an agent that was started before the plugin was loaded again is known by i
   expect(costs(world)).toMatchObject([{ run: folder, agent: 'a7', role: 'reviewer' }])
 })
 
+test('a reviewer’s transcript is looked at when it stops, and no other agent’s', async ($, on) => {
+  const world = project({ answer: () => ({ looked: true }) })
+  stand(on, world)
+  on('classic.SubagentStop', () => ({}) as never)
+  await $.session.start(starting(true))
+  const folder = `${ROOT}/.adversarial-review/${OLD_RUN}`
+  await spawn($, world, 'a1', `Read \`${folder}/brief.md\` and follow it.`)
+  const stop = (agent: string) =>
+    $.classic.SubagentStop({ agent_id: agent, agent_transcript_path: `/home/t/${agent}.jsonl`, agent_type: 'general-purpose' } as unknown as Parameters<typeof $.classic.SubagentStop>[0])
+  await stop('a1')
+  await stop('a2')
+  expect(jobs(world).filter(({ job }) => job === 'plugin saw')).toMatchObject([{ given: { run: folder, transcript: '/home/t/a1.jsonl' } }])
+})
+
 test('a cost that cannot be kept stops no turn', async ($, on) => {
   const world = project({
     answer: () => {

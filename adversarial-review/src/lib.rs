@@ -21,6 +21,7 @@
 //! - [`cost`] is what a review cost.
 //! - [`second`] is what an earlier review found, for a second look, and
 //!   [`writer`] what the writer of a change checked.
+//! - [`pair`] is two reviews of one state, and their comparison.
 //! - [`program`] is what a reviewer may run, and [`left`] what it left of that.
 //! - [`exact`] finds a state that is to be reviewed, and copies it out.
 //! - `launch` starts a review and says whom to launch for it.
@@ -49,6 +50,7 @@ pub mod json;
 mod launch;
 pub mod left;
 pub mod note;
+pub mod pair;
 mod path;
 pub mod place;
 pub mod program;

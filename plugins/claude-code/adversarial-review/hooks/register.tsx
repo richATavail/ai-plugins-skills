@@ -942,6 +942,22 @@ export const register: Register = on => {
     return started
   })
 
+  // Of two reviews of one state neither is to see the other. The program looks
+  // in the agent's transcript for the other's name, and at nothing else.
+  on('classic.SubagentStop', async ($, e, next) => {
+    const part = agents.get(e.agent_id)
+    if (part !== undefined && e.agent_transcript_path !== '') {
+      try {
+        await ask($, ['plugin', 'saw'], { run: part.run, transcript: written(e.agent_transcript_path) }, COST_TIMEOUT_MS)
+      } catch (error) {
+        // The comparison says that nobody looked.
+        $.ui.log(`adversarial-review: what an agent saw: ${reason(error)}`, { to: 'debug' })
+      }
+    }
+
+    return next(e)
+  })
+
   on('command.run', { command: 'review-terminal' }, async $ => ({ text: await giveTerminal($) }))
 
   // Each spelled out, so that who installs the plugin is told that it answers

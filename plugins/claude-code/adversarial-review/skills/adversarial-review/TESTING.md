@@ -173,6 +173,12 @@ first round of user testing and the report changes that followed.
 - **A second look, and the writer's checks** (0.16.0): the program's tests hold what the brief has and what it must not
   have, every refusal, that the last word on a finding counts, and that a missing one is told.
 
+- **Two reviewers** (0.17.0): the program's tests hold that the briefs are the same and name nobody, each refusal with nothing left
+  behind, the comparison from both sides, and whether one saw the other. The plugin's hold whose transcript is looked at. Two real reviewers (Sonnet at high and
+  at medium) found the same planted defect in a small program, one as one finding and the other as two; neither came
+  across the other by its transcript, which was handed to the program by hand. Not tried: that Claude Code hands it over
+  by itself, and a real second look.
+
 ## Found by your first real run
 
 - Agents launch in the background, so `SKILL.md` §6 no longer says to wait

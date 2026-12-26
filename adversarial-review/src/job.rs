@@ -24,8 +24,9 @@ use crate::{
 	handoff::{self, Chat},
 	install,
 	json::{self, Object},
-	launch::{Order, What, launch},
+	launch::{Order, What, launch, launch_two},
 	note::{self, Note},
+	pair,
 	path::told,
 	place::{Place, reviewed},
 	program::Said,
@@ -293,6 +294,8 @@ enum Runs {
 		program: Option<Box<Said>>,
 		/// The run of an earlier review, for what changed since.
 		since: Option<String>,
+		/// What another review of the same is done with.
+		second: Option<Box<Second>>,
 	},
 	/// To say what is set here.
 	Settings {
@@ -344,6 +347,16 @@ enum Runs {
 		command: Option<String>,
 		/// What that showed.
 		showed: Option<String>,
+	},
+	/// To put two reviews of the same side by side.
+	Compare {
+		/// The session's folder.
+		cwd: PathBuf,
+		/// Either run.
+		run: String,
+		/// The findings that are one defect, this run's first; only told where
+		/// it is not given.
+		same: Option<Vec<Vec<String>>>,
 	},
 	/// To record what verifiers made of findings.
 	Verdicts {
@@ -407,6 +420,39 @@ struct ToStart {
 	/// What the writer states of their own checks.
 	#[serde(default)]
 	checks: Vec<Checked>,
+	/// What another review of the same is done with.
+	second: Option<Second>,
+}
+
+/// What the second of two reviews is done with.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Second {
+	/// A profile by name.
+	profile: Option<String>,
+	/// A model by its name in the settings.
+	model: Option<String>,
+	/// How hard it thinks.
+	effort: Option<String>,
+}
+
+/// Starts a review, or two where a second is wanted.
+fn begun(
+	cwd: &Path,
+	order: Order<'_>,
+	second: Option<&Second>,
+	now: SystemTime,
+) -> Result<Value, String> {
+	let home = home();
+	let Some(second) = second else {
+		return launch(cwd, order, home.as_deref(), now);
+	};
+	let second = Asked {
+		profile: second.profile.as_deref(),
+		model: second.model.as_deref(),
+		effort: second.effort.as_deref(),
+	};
+	launch_two(cwd, order, second, home.as_deref(), now)
 }
 
 /// What `review_note` is given.
@@ -472,6 +518,16 @@ struct ToCost {
 	/// What is to be kept, as a line of the file has it but for the time.
 	#[serde(flatten)]
 	used: Object,
+}
+
+/// What the plugin gives of an agent of a review that stopped.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToLook {
+	/// The run's folder.
+	run: PathBuf,
+	/// The file with all that the agent was told and did.
+	transcript: PathBuf,
 }
 
 /// What the plugin gives to learn where the reviews are.
@@ -653,10 +709,12 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 			choices,
 			program,
 			since,
+			second,
 		} => {
+			let second = second.map(|one| *one);
 			let since = since.map(|run| find(&run, &cwd)).transpose()?;
 			let program = program.map(|one| *one);
-			started(&cwd, change, code, choices, (program, since), now)
+			started(&cwd, change, code, choices, (program, since, second), now)
 		}
 		Runs::Settings { cwd } => {
 			let root = git::root(&cwd)?.unwrap_or(cwd);
@@ -784,6 +842,9 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 			runs::set(&run, &findings, given)?;
 			Ok(standing(&runs::summary(&run, now)))
 		}
+		Runs::Compare { cwd, run, same } => {
+			pair::compare(&find(&run, &cwd)?, same.as_deref())
+		}
 		Runs::Verdicts { cwd, run, verdicts } => {
 			let run = find(&run, &cwd)?;
 			runs::apply_verdicts(&run, &verdicts)?;
@@ -851,7 +912,7 @@ fn started(
 	change: Option<Changed>,
 	code: Option<Box<Code>>,
 	choices: Decided,
-	(program, since): (Option<Said>, Option<PathBuf>),
+	(program, since, second): (Option<Said>, Option<PathBuf>, Option<Second>),
 	now: SystemTime,
 ) -> Result<Value, String> {
 	let is_deep = match &*choices.mode {
@@ -870,6 +931,7 @@ fn started(
 			model: choices.reviewer_model.as_deref(),
 			effort: choices.reviewer_effort.as_deref(),
 		},
+		like: None,
 		verifier_model: choices.verifier_model.as_deref(),
 		goal: choices.goal,
 		goal_source: choices.goal_source,
@@ -881,7 +943,7 @@ fn started(
 		checks: Vec::new(),
 		is_by_session: false,
 	};
-	launch(cwd, order, home().as_deref(), now)
+	begun(cwd, order, second.as_ref(), now)
 }
 
 /// Begins a run that a session asks for by itself.
@@ -900,6 +962,7 @@ fn asked_for(given: ToStart, now: SystemTime) -> Result<Value, String> {
 			model: given.model.as_deref(),
 			effort: given.effort.as_deref(),
 		},
+		like: None,
 		verifier_model: None,
 		goal: given.goal,
 		goal_source: given.goal_source.unwrap_or_else(|| source.into()),
@@ -911,7 +974,7 @@ fn asked_for(given: ToStart, now: SystemTime) -> Result<Value, String> {
 		checks: given.checks,
 		is_by_session: true,
 	};
-	launch(&cwd, order, home().as_deref(), now)
+	begun(&cwd, order, given.second.as_ref(), now)
 }
 
 /// Adds a reviewer's note.
@@ -938,8 +1001,9 @@ fn noted(given: Noted) -> Result<Value, String> {
 	Ok(json!({"recorded": true}))
 }
 
-/// Keeps that an agent of a review began, was cut off, or what it used. The report is made again where it was
-/// there already: the last agent's turn may end after the review.
+/// Keeps that an agent of a review began, was cut off, or what it used. The
+/// report is made again where it was there already: the last agent's turn may
+/// end after the review.
 fn cost_of_agent(run: &Path, used: Object) -> Result<(), String> {
 	if !run.parent().is_some_and(|out| out.ends_with(FOLDER)) {
 		return Err(format!("{} is not a run", run.display()));
@@ -952,6 +1016,7 @@ fn cost_of_agent(run: &Path, used: Object) -> Result<(), String> {
 		runs::render(run)?;
 	}
 	drop(held);
+	runs::refresh_other(run);
 	Ok(())
 }
 
@@ -971,6 +1036,11 @@ pub fn plugin(name: &str, input: impl Read) -> Result<Value, String> {
 			let ToCost { run, used } = read(input)?;
 			cost_of_agent(&run, used)?;
 			Ok(json!({"recorded": true}))
+		}
+		"saw" => {
+			let ToLook { run, transcript } = read(input)?;
+			pair::saw(&run, &transcript)?;
+			Ok(json!({"looked": true}))
 		}
 		"where" => {
 			let ToLocate { cwd } = read(input)?;

@@ -5,6 +5,7 @@
 //! an effort, which a plugin's does not.
 
 use std::{
+	fs,
 	path::{Path, PathBuf},
 	time::SystemTime,
 };
@@ -17,9 +18,11 @@ use crate::{
 	exact::{Named, State, Wanted},
 	git,
 	json::Object,
+	pair,
 	path::told,
 	place::Place,
 	program::{Program, Said},
+	runs::replace,
 	second::Since,
 	settings::{Asked, Checklist, Chosen, Settings},
 	start::{self, Change, Choices},
@@ -46,6 +49,7 @@ const ACCESS: &str = "The reviewer reads copy, which is outside of the \
 	the next patch of a stack, give tree as its base.";
 
 /// What is to be reviewed.
+#[derive(Clone)]
 pub(crate) enum What {
 	/// A change.
 	Change(Change),
@@ -63,11 +67,15 @@ pub(crate) enum What {
 }
 
 /// A review that somebody wants.
+#[derive(Clone)]
 pub(crate) struct Order<'a> {
 	/// What of.
 	pub(crate) what: What,
 	/// What with.
 	pub(crate) asked: Asked<'a>,
+	/// For the second of two, what the first is done with: both go by its
+	/// checklist and its documents.
+	pub(crate) like: Option<Chosen>,
 	/// For a deep review, the model that verifies; as set where it is `None`.
 	pub(crate) verifier_model: Option<&'a str>,
 	/// The goal; empty for a blind review.
@@ -89,6 +97,13 @@ pub(crate) struct Order<'a> {
 	/// Whether a session asks by itself, and not a person.
 	pub(crate) is_by_session: bool,
 }
+
+/// What a session does besides where there are two reviews.
+const COMPARE: &str = " There are two reviews of the same state here, this run \
+	and the one in second, with an agent each. Tell neither agent of the \
+	other. Finish each run as above, then call review_run with action compare \
+	and this run, and do what it says. Each run is settled and closed by \
+	itself, a defect that both found in both.";
 
 /// How many agents there are of what, such as `2 agents: opus at high effort`.
 fn costs(count: usize, chosen: &Chosen) -> String {
@@ -184,6 +199,98 @@ fn start_from(
 	Ok(())
 }
 
+/// Starts two reviews of the same, the second done with something else, and says
+/// how they go on.
+///
+/// # Errors
+/// Why they are not, with nothing made.
+pub(crate) fn launch_two(
+	cwd: &Path,
+	order: Order<'_>,
+	second: Asked<'_>,
+	home: Option<&Path>,
+	now: SystemTime,
+) -> Result<Value, String> {
+	if second.profile.or(second.model).or(second.effort).is_none() {
+		return Err("second needs a profile, model or effort: what the other \
+		            review is done with"
+			.into());
+	}
+	if order.is_deep {
+		return Err(
+			"a deep review has several reviewers already, so there is \
+		            no second to it"
+				.into(),
+		);
+	}
+	if !matches!(order.what, What::Exact(_)) {
+		return Err("two reviews have to see the same, which only an exact \
+		            state is: give the scope staged, commit, tree or patch"
+			.into());
+	}
+	let root = git::root(cwd)?.unwrap_or_else(|| cwd.to_owned());
+	let settings = Settings::read(&root, home)?;
+	let chosen = settings.choose(second, order.is_by_session)?;
+	if order.is_by_session {
+		settings.allow(&chosen, &root, home)?;
+	}
+	let other = Order {
+		asked: second,
+		like: Some(settings.choose(order.asked, order.is_by_session)?),
+		..order.clone()
+	};
+	let is_by_session = order.is_by_session;
+	let current = Place::of(&root, home)?.out.join("current");
+	let shown = fs::read_to_string(&current);
+	let mut first = launch(cwd, order, home, now)?;
+	let run_of = |told_of: &Value| told_of["run"].as_str().map(PathBuf::from);
+	let Some(run) = run_of(&first) else {
+		return Ok(first);
+	};
+	let made = launch(cwd, other, home, now).and_then(|mut second| {
+		let other = run_of(&second).ok_or("there is nothing to review")?;
+		let joined =
+			if first["tree"] == second["tree"] {
+				pair::join(&run, &other)
+			} else {
+				Err("what is staged changed while the reviews began; start them \
+			     again"
+				.into())
+			};
+		joined.inspect_err(|_| pair::undo(&other, home))?;
+		// They are said once.
+		for key in ["then", "access", "stat"] {
+			second.as_object_mut().and_then(|told| told.remove(key));
+		}
+		Ok(second)
+	});
+	let mut second = made.inspect_err(|_| {
+		pair::undo(&run, home);
+		// The pane shows the review that it did.
+		let _ = match &shown {
+			Ok(shown) => replace(&current, shown),
+			Err(_) => fs::remove_file(&current).map_err(|e| e.to_string()),
+		};
+	})?;
+	let agents = second["agents"].take();
+	if let (Some(all), Value::Array(agents)) =
+		(first["agents"].as_array_mut(), agents)
+	{
+		all.extend(agents);
+	}
+	second
+		.as_object_mut()
+		.and_then(|told| told.remove("agents"));
+	let costs = |of: &Value| of["costs"].as_str().unwrap_or("").to_owned();
+	first["costs"] =
+		format!("{}, and {}", costs(&first), costs(&second)).into();
+	if is_by_session {
+		first["then"] = format!("{THEN}{COMPARE}").into();
+	}
+	first["second"] = second;
+	Ok(first)
+}
+
 /// Starts it, and says how it goes on.
 ///
 /// # Errors
@@ -201,7 +308,11 @@ pub(crate) fn launch(
 		What::Code { target, .. } => target.root.clone(),
 	};
 	let settings = Settings::read(&root, home)?;
-	let chosen = settings.choose(order.asked, order.is_by_session)?;
+	let mut chosen = settings.choose(order.asked, order.is_by_session)?;
+	if let Some(first) = &order.like {
+		chosen.checklist = first.checklist.clone();
+		chosen.documents.clone_from(&first.documents);
+	}
 	if order.is_by_session {
 		settings.allow(&chosen, &root, home)?;
 	}

@@ -1,5 +1,10 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.17.0**
+
+- Two reviewers, blind to each other: `--second <profile>` has another model or effort review the same exact state. The comparison says what both found, what only one did, what became of each, and what each review cost.
+- It also says whether one reviewer came across the other's review.
+
 **New in 0.16.0**
 
 - A second look: `--since <run>` reviews what changed since an earlier review of an exact state. A fresh reviewer checks off what was found there, without being told what became of it.

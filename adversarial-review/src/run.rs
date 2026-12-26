@@ -17,6 +17,7 @@ use crate::{
 	cost::{self, Cost},
 	json::{self, Flaw, Object},
 	left::Left,
+	pair::{self, Other, Pair},
 	program::Program,
 	second::{self, Earlier},
 	writer::{self, Checked},
@@ -230,6 +231,8 @@ pub struct Facts {
 	pub worktree: String,
 	/// What was checked out there; empty where that was not kept.
 	pub branch: String,
+	/// The other review of the same state; `None` for a single one.
+	pub pair: Option<Pair>,
 	/// The run whose state this one starts from; empty for a first look.
 	pub since: String,
 	/// What there was to run; `None` for nothing.
@@ -397,6 +400,8 @@ pub struct Run {
 	pub earlier: Option<Vec<Earlier>>,
 	/// What the writer states of their own checks.
 	pub writer: Vec<Checked>,
+	/// The other review of a pair, where it can be read.
+	pub other: Option<Other>,
 }
 
 /// Reads a text field; `None` for `or` makes it one that must be there.
@@ -565,6 +570,11 @@ pub fn facts(given: &str) -> Result<Facts, String> {
 		worktree: text(raw, "worktree", Some(""))?,
 		branch: text(raw, "branch", Some(""))?,
 		since: text(raw, "since", Some(""))?,
+		pair: raw
+			.get("pair")
+			.and_then(Value::as_object)
+			.map(Pair::read)
+			.transpose()?,
 		program: raw
 			.get("program")
 			.and_then(Value::as_object)
@@ -863,6 +873,7 @@ impl Run {
 			cost: cost::of_run(folder, &facts),
 			earlier: second::earlier(folder)?,
 			writer: writer::of_run(folder)?,
+			other: pair::other(folder, &facts),
 			facts,
 			findings,
 			checks,
