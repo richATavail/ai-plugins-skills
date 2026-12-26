@@ -4,22 +4,27 @@
 //! It launches none. That is for the chat that asked, whose tool for it takes
 //! an effort, which a plugin's does not.
 
-use std::{path::Path, time::SystemTime};
+use std::{
+	path::{Path, PathBuf},
+	time::SystemTime,
+};
 
 use serde_json::{Value, json};
 
 use crate::{
 	brief::{focus, prompt},
 	config,
-	exact::{State, Wanted},
+	exact::{Named, State, Wanted},
 	git,
 	json::Object,
 	path::told,
 	place::Place,
 	program::{Program, Said},
+	second::Since,
 	settings::{Asked, Checklist, Chosen, Settings},
 	start::{self, Change, Choices},
 	target::{self, Measurement, Parts},
+	writer::{self, Checked},
 };
 
 /// What a session does once the reviewers are done.
@@ -75,6 +80,10 @@ pub(crate) struct Order<'a> {
 	pub(crate) is_deep: bool,
 	/// What is reviewed, in words.
 	pub(crate) described: String,
+	/// The run of an earlier review, for what changed since.
+	pub(crate) since: Option<PathBuf>,
+	/// What the writer states of their own checks.
+	pub(crate) checks: Vec<Checked>,
 	/// What there is to run; as set where nobody said.
 	pub(crate) program: Option<Said>,
 	/// Whether a session asks by itself, and not a person.
@@ -138,13 +147,50 @@ fn dimensions(
 	names.iter().map(one).collect()
 }
 
+/// Has a review begin at the state that an earlier one saw.
+fn start_from(
+	root: &Path,
+	since: &Since,
+	order: &mut Order<'_>,
+) -> Result<(), String> {
+	if order.is_deep {
+		return Err("a second look is by one reviewer, who answers for the \
+		            whole list, so it is not deep"
+			.into());
+	}
+	let What::Exact(wanted) = &mut order.what else {
+		return Err("a second look is at an exact state: give the scope \
+		            staged, commit, tree or patch"
+			.into());
+	};
+	let is_patch = matches!(wanted.named, Named::Patch(_));
+	if wanted.base.is_some() && !is_patch {
+		return Err("a second look starts from the state that the earlier \
+		            review saw, so leave out base, which only a patch needs \
+		            to be applied to"
+			.into());
+	}
+	let name = format!("{}^{{tree}}", since.tree);
+	let asked = ["rev-parse", "--verify", "-q", "--end-of-options", &name];
+	if !git::run(root, &asked).is_ok_and(|ran| ran.status.success()) {
+		return Err(format!(
+			"what the review {} saw is no longer in the repository: git \
+			 removes after some weeks what nothing refers to. Review the change \
+			 as a whole",
+			since.run_id
+		));
+	}
+	wanted.since = Some(since.tree.clone());
+	Ok(())
+}
+
 /// Starts it, and says how it goes on.
 ///
 /// # Errors
 /// Why it is not, with nothing made.
 pub(crate) fn launch(
 	cwd: &Path,
-	order: Order<'_>,
+	mut order: Order<'_>,
 	home: Option<&Path>,
 	now: SystemTime,
 ) -> Result<Value, String> {
@@ -158,6 +204,14 @@ pub(crate) fn launch(
 	let chosen = settings.choose(order.asked, order.is_by_session)?;
 	if order.is_by_session {
 		settings.allow(&chosen, &root, home)?;
+	}
+	if !order.checks.is_empty() {
+		settings.allow_checks()?;
+		writer::check(&order.checks)?;
+	}
+	let since = order.since.as_deref().map(Since::read).transpose()?;
+	if let Some(since) = &since {
+		start_from(&root, since, &mut order)?;
 	}
 	if !matches!(order.what, What::Code { .. })
 		&& chosen.checklist == Checklist::Plan
@@ -226,6 +280,8 @@ pub(crate) fn launch(
 		described: order.described,
 		place,
 		program,
+		since: since.clone(),
+		checks: order.checks,
 	};
 	let ignored = config::ignored(&root, home)?;
 	// How to see what a copy no longer has, for whoever verifies.
@@ -254,6 +310,24 @@ pub(crate) fn launch(
 				dimensions(&settings, &chosen, false, &wanted.dimensions)?;
 			let state = state.ok_or("there is no state to review")?;
 			let mut notes = state.notes()?;
+			if let Some(since) = since.as_ref().filter(|one| one.invalid > 0) {
+				let (count, s, are) = match since.invalid {
+					1 => (1, "", "is"),
+					count => (count, "s", "are"),
+				};
+				notes.push(format!(
+					"{count} finding{s} of {} {are} left out, as invalid.",
+					since.run_id
+				));
+			}
+			let left = since.iter().flat_map(|one| one.left_over());
+			let left: Vec<&str> = left.collect();
+			if !left.is_empty() {
+				notes.push(format!(
+					"Taken over, since the last look did not find them gone: {}.",
+					left.join(", ")
+				));
+			}
 			if is_apart && has_wovenspec {
 				notes.push(
 					"The wovenspec review is left out: its tools answer on the \

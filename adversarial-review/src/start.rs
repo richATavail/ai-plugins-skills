@@ -25,9 +25,11 @@ use crate::{
 	program::Program,
 	run::{self, LeftOut},
 	runs::{FOLDER, replace},
+	second::Since,
 	settings::Chosen,
 	target::{Measurement, Parts},
 	time::compact,
+	writer::{self, Checked},
 };
 
 /// A person's own settings for a project, which git should not track.
@@ -62,6 +64,10 @@ pub struct Choices {
 	pub place: Place,
 	/// What there is to run, for an exact state.
 	pub program: Option<Program>,
+	/// The earlier review, for a second look.
+	pub since: Option<Since>,
+	/// What the writer states of their own checks.
+	pub checks: Vec<Checked>,
 }
 
 /// Which change is reviewed.
@@ -461,6 +467,8 @@ pub(crate) fn on_exact(
 			is_wovenspec: choices.variant == "wovenspec",
 			chosen: &choices.chosen,
 			program: choices.program.as_ref(),
+			since: choices.since.as_ref(),
+			checks: &choices.checks,
 			ignored: &ignored,
 		};
 		replace(&run.join("brief.md"), &brief.text())?;
@@ -468,6 +476,12 @@ pub(crate) fn on_exact(
 		fs::write(&path, &patch).map_err(|error| failed(&path, &error))?;
 		let mut more = Object::new();
 		more.insert("exact".into(), kept.clone().into());
+		if let Some(since) = &choices.since {
+			more.insert("since".into(), since.run_id.clone().into());
+			for (name, text) in since.files() {
+				replace(&run.join(name), &text)?;
+			}
+		}
 		if let Some(program) = &choices.program {
 			more.insert("program".into(), program.kept());
 		}
@@ -534,6 +548,8 @@ pub fn on_change(
 			is_wovenspec: choices.variant == "wovenspec",
 			chosen: &choices.chosen,
 			program: choices.program.as_ref(),
+			since: choices.since.as_ref(),
+			checks: &choices.checks,
 			ignored: &ignored,
 		};
 		replace(&run.join("brief.md"), &brief.text())?;
@@ -592,6 +608,8 @@ pub fn on_code(
 			is_wovenspec: choices.variant == "wovenspec",
 			chosen: &choices.chosen,
 			program: choices.program.as_ref(),
+			since: choices.since.as_ref(),
+			checks: &choices.checks,
 			ignored,
 		};
 		replace(&run.join("brief.md"), &brief.text())?;
@@ -696,6 +714,10 @@ fn facts_with(
 	base: &str,
 	more: Object,
 ) -> Result<(), String> {
+	if !choices.checks.is_empty() {
+		let checks = writer::lines(&choices.checks);
+		replace(&run.join(writer::FILE), &checks)?;
+	}
 	let is_blind = choices.goal.trim().is_empty();
 	if is_blind != (choices.goal_source == "none") {
 		return Err("a goal needs a source, and no goal the source none".into());

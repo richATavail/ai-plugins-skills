@@ -24,7 +24,7 @@ that outlive the session, and tracks them to resolution.
 ## 2. Invocation
 
 ```
-/adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [deep] [--profile <name>] [--build <command> [--program <path>] | --program <path> --built-from <commit> | --no-program] [--no-wovenspec] [--goal "<text>" | --goal-from <id>]
+/adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [deep] [--profile <name>] [--since <run>] [--build <command> [--program <path>] | --program <path> --built-from <commit> | --no-program] [--no-wovenspec] [--goal "<text>" | --goal-from <id>]
 /adversarial-review-resolve [<run-dir> | <report.html> | <findings.jsonl>]
 /adversarial-review-resolve --list | --list-resolved | --list-pending
 ```
@@ -34,6 +34,7 @@ that outlive the session, and tracks them to resolution.
 | none | One reviewer agent, one pass. |
 | `--branch [<base>]` | Review all since the branch left its base, or `<base>`, without asking for a scope. |
 | `--uncommitted` | The same for what is not committed. |
+| `--since <run>` | A second look at what changed since a run of an exact state (§5.9). |
 | `--build <command>`, `--program <path>`, `--built-from <commit>`, `--no-program` | A program the reviewer may run, for an exact state (§5.8). |
 | `--staged`, `--commit <commit>`, `--tree <tree>`, `--patch <file>` | Review an exact state from a copy, against `--base <base>` or what is usual for it (§5.7). |
 | `--path <path>` | Review a file or folder as it stands, with no diff (§5.6). Repeatable. |
@@ -432,6 +433,31 @@ can give `program`, and the brief then has a section on it.
 - Trials go in `trials/` in the run's folder, and stay. At the end every file there that is not the run's own is counted,
   and `run.json` keeps `left`.
 
+### 5.9 A second look
+
+`since` names the run of an earlier review of an exact state. The base is then the tree which that one reviewed, and all of
+§5.7 holds. The reviewer is a fresh one.
+
+- **It gets the earlier findings, and not what became of them.** That one was mended is a claim that the change works
+  (§5.1). Those marked invalid are left out, and the start says how many.
+- What the earlier review was itself to look at again, and did not find gone, is taken over, its ID with `E-` before it. So nothing is
+  lost along a row of looks.
+- A patch is applied to its base as ever, and what comes of it compared with the earlier tree. The other scopes take no `base`.
+- For each it records `rechecked`: `gone`, `still_there` or `cannot_tell`, with why, in `rechecks.jsonl`; the last word
+  counts. What is still there it also records as a finding of its own, so that the run is settled by itself.
+  `ready` is refused while a high one is not gone, and that one is not, after `ready`.
+- One without an answer is told as unanswered. The earlier run is not changed.
+- It is refused for a run that is not complete or not of an exact state, whose tree git has removed, and for `deep`:
+  one reviewer answers for the list.
+
+### 5.10 The writer's own checks
+
+A session may pass on what the writer ran, as `checks`: the command, whether it passed, what it showed. It is off until the
+person's own file has `may_give_checks = true` under `[agents]`. The brief has every command, and of those that failed the end
+of what they showed, marked as a statement. That one passed is never said there; the report has all of it.
+`writer_checks.jsonl` lies in the run's folder, where a reviewer that goes looking could read it: the brief does not name
+it, and that is all that keeps it apart.
+
 ## 6. Output
 
 ```
@@ -454,6 +480,9 @@ can give `program`, and the brief then has a section on it.
                              base, commit, tree, copy, is_held, paths, and
                              `moved_on`, in words, once it did}
     change.patch             exact state only: the change that was reviewed
+    earlier.jsonl            §5.9: what an earlier review found
+    rechecks.jsonl           §5.9: one {finding, says, why} per answer
+    writer_checks.jsonl      §5.10: one {command, passed, output} per check
     costs.jsonl              §6.1: one {agent, role, what: began} per agent, and
                              {agent, role, model, input, cache_write, cache_read,
                              output, ms, at} per turn of it

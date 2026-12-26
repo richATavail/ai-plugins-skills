@@ -89,6 +89,8 @@ may_start = true
 # What it may ask for beyond the default model and effort:
 # models = ["opus", "sonnet"]
 # efforts = ["medium", "high"]
+# Whether it may pass on what the writer's own checks said:
+# may_give_checks = true
 ```
 
 Then say in the project's `CLAUDE.md` when you want one, for example:
@@ -142,6 +144,35 @@ place = "main"       # or "worktree", as shipped
   being of their worktree, but are then found only from the main checkout.
 - A repository without a main checkout, such as a bare one, keeps to one place for each worktree, and
   says so when a review starts.
+
+## Take a second look
+
+After a serious mend, have what changed since a review looked at, rather than everything again:
+
+```
+/adversarial-review --staged --since 20261226T054936Z-9773fe2
+```
+
+A session gives the run as `since` to `review_start`. A fresh reviewer gets the change since the state that review saw,
+and what was found there as a list to check off: each is gone, still there, or cannot be told, with the reason.
+
+- **It isn't told what became of a finding,** only what the defect was. Those marked invalid are left out.
+- What is still there is also a finding of the new review, so you need only settle that one.
+- It works for reviews of an exact state (`--staged`, `--commit`, `--tree`, `--patch`), and for some weeks: git removes
+  a state that nothing refers to any more.
+
+### Pass on the writer's own checks
+
+A reviewer that only reads can't see that a test fails. A session may pass on which checks the writer ran, as `checks`, once
+you allow it in your own `~/.claude/adversarial-review.toml`:
+
+```toml
+[agents]
+may_give_checks = true
+```
+
+The reviewer then sees the commands and what the failed ones showed. That the others passed stands only in the
+report, since it is what a writer hopes to hear confirmed.
 
 ## Let the reviewer run the program
 
@@ -475,6 +506,9 @@ for the copy that the reviewer of an exact state reads, until that review is clo
     conclusions.jsonl          whether it can go in, by each reviewer
     report.html                the report, made from the files above
     change.patch               for an exact state: the change that was reviewed
+    earlier.jsonl              for a second look: what was found before
+    rechecks.jsonl             the same: what became of each
+    writer_checks.jsonl        what the writer states of their own checks
     costs.jsonl                the tokens its reviewers used
     trials/                    small projects its reviewers tried things on
 ```

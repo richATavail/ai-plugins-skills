@@ -20,6 +20,7 @@ use crate::{
 	report::{order, page, rank},
 	run::{Gap, Run, SEVERITIES, facts},
 	runs::{hold, meta, replace, store_meta},
+	second::Earlier,
 };
 
 /// How a run ended.
@@ -47,6 +48,8 @@ pub struct Ended {
 	pub is_replaced: bool,
 	/// What the reviewers left in the folder.
 	pub left: Option<Left>,
+	/// What became of what an earlier review found.
+	pub earlier: Option<Vec<Earlier>>,
 	/// What it cost, as far as that is known by then.
 	pub cost: Option<Cost>,
 }
@@ -109,6 +112,7 @@ pub(crate) fn finish_held(
 		gaps: None,
 		moved_on: None,
 		cost: None,
+		earlier: None,
 		is_replaced: false,
 		left: Left::of(run),
 	};
@@ -168,6 +172,7 @@ pub(crate) fn finish_held(
 		Outcome::of(&read.facts, &read.findings, read.conclusions.as_deref());
 	ended.gaps = read.gaps;
 	ended.cost = read.cost;
+	ended.earlier = read.earlier;
 	ended.coverage = read
 		.scope
 		.map(|scope| (scope.read_count(), scope.files.len()));

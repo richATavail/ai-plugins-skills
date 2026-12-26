@@ -1089,7 +1089,7 @@ impl State {
 	}
 
 	/// Shows other rows than before, keeping to the selected one.
-	fn regather(&mut self) {
+	pub(crate) fn regather(&mut self) {
 		let old = self.selected_key();
 		self.gather();
 		if let Some(old) = old {

@@ -1,7 +1,7 @@
 ---
 name: adversarial-review
-description: "Run an independent reviewer over a change, or over existing code at chosen paths: it reads the code, what surrounds it and the governing documents, tries to show where they disagree, and writes findings plus a static HTML report to .adversarial-review/. Works on any code, including code you wrote yourself. Usage: /adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <file or folder>... [--exclude <file or folder>]...] [--goal \"<what must be true>\" | --goal-from <tracker id>] [--profile <name>] [--build <command> [--program <path>] | --program <path> --built-from <commit> | --no-program] [--no-wovenspec] [deep]"
-argument-hint: "[--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [--goal \"<text>\" | --goal-from <id>] [--profile <name>] [--build <command> [--program <path>] | --program <path> --built-from <commit> | --no-program] [--no-wovenspec] [deep]"
+description: "Run an independent reviewer over a change, or over existing code at chosen paths: it reads the code, what surrounds it and the governing documents, tries to show where they disagree, and writes findings plus a static HTML report to .adversarial-review/. Works on any code, including code you wrote yourself. Usage: /adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <file or folder>... [--exclude <file or folder>]...] [--goal \"<what must be true>\" | --goal-from <tracker id>] [--profile <name>] [--since <run>] [--build <command> [--program <path>] | --program <path> --built-from <commit> | --no-program] [--no-wovenspec] [deep]"
+argument-hint: "[--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [--goal \"<text>\" | --goal-from <id>] [--profile <name>] [--since <run>] [--build <command> [--program <path>] | --program <path> --built-from <commit> | --no-program] [--no-wovenspec] [deep]"
 disable-model-invocation: true
 ---
 
@@ -33,10 +33,10 @@ tool refuses, it says why: mend that, or show it.
 Recognized: `deep`, `--no-wovenspec`, `--goal "<text>"`,
 `--goal-from <id>`, `--profile <name>`, `--branch [<base>]`, `--uncommitted`, `--staged`,
 `--commit <commit>`, `--tree <tree>`, `--patch <file>`, `--base <base>`, `--build <command>`,
-`--program <path>`, `--built-from <commit>`, `--no-program`, and `--path <path>`
+`--since <run>`, `--program <path>`, `--built-from <commit>`, `--no-program`, and `--path <path>`
 and `--exclude <path>`, each of the last two any number of times. Split them as a shell would,
 quotes included. Anything else, `--exclude` without `--path`, `--base`
-without one of `--staged`, `--commit`, `--tree` and `--patch`, `--tree` without `--base`, or more than one
+without one of `--staged`, `--commit`, `--tree` and `--patch`, `--tree` without `--base` or `--since`, or more than one
 of `--branch`, `--uncommitted`, `--path` and those four: print the usage line from the
 description and stop. The word after `--branch` is its base unless it is `deep`
 or begins with `--`.
@@ -52,6 +52,8 @@ or begins with `--`.
   staged, that commit, that tree, or the base with that patch applied. `scope` in §5 has the same
   names. Without `--base` it is `HEAD`, and for a commit its parent. The reviewer reads a copy
   outside of the project, so that work can go on. §4 does not ask for a scope.
+- **`--since <run>`**: a second look, only with one of those four, without `deep`, and without `--base` but for `--patch`, which is applied to that: `since` in §5. The change is
+  what came since the state that run reviewed, and the reviewer checks off what was found there.
 - **`--build`, `--program`, `--built-from`, `--no-program`**: only with one of those four. A program
   that the reviewer may run: `program` in §5, with `--build` as `build`, `--program` as `path`, `--built-from` as
   `built_from`, and `--no-program` as `none` `true`. If the user says in so many words that it is a debug or a release build, add
@@ -147,7 +149,8 @@ fifth in a second call.
   "variant": "generic", "mode": "base | deep", "profile": "<a profile's name>",
   "reviewer_model": "<a key of settings.models>", "reviewer_effort": "low | medium | high | xhigh | max",
   "verifier_model": "<deep: a key of settings.models>", "described": "<the scope in words>"},
- "program": {"build": "<command>", "path": "<path>"}}
+ "program": {"build": "<command>", "path": "<path>"},
+ "since": "<run>"}
 ```
 
 Leave out `goal` for a blind review, `commit`, `tree` and `patch` but for the scope of that name, `unit` for the whole change, and `dimensions`
@@ -225,7 +228,7 @@ verdict was applied to, those of a failed reviewer among them.
    which keeps the files as they are.
 3. Tell the user, in this order: the conclusion, as `conclusion.words` has it, with
    each `why` in `conclusion.given` as the reviewer wrote it; what was not checked,
-   from `not_checked`; for an exact state the `words` of `moved_on`, unless it is `null`, and where `program_replaced` is `true`, that the program was replaced while the reviewer ran it; the `counts` by severity, and the one-line summary of each finding
+   from `not_checked`; for an exact state the `words` of `moved_on`, unless it is `null`, for a second look the `words` of `earlier`, and each in it that is not `gone`, unless it is `null`; where `program_replaced` is `true`, that the program was replaced while the reviewer ran it; the `counts` by severity, and the one-line summary of each finding
    in `high`; the `words` and `took` of `cost`, unless it is `null`; the `words` and `names` of `left`, unless it is `null`, as the reviewer's trials in the run's directory; and the `report`, which is a `file://` address. Say which review it
    was: goal-checked or blind. The conclusion is the reviewer's: do not soften it, argue
    with it or add your own. Where `says` in it is `null`, say plainly that there is none and whose

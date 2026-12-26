@@ -12,16 +12,19 @@ use std::{
 use crate::{
 	cost::{self, Cost},
 	run::{self, Check, Conclusion, Facts, Finding, Gap, Run},
-	runs, time,
+	runs,
+	second::{self, Earlier},
+	time,
 };
 /// The files of a review that are watched.
-const FILES: [&str; 7] = [
+const FILES: [&str; 8] = [
 	"run.json",
 	"findings.jsonl",
 	"checks.jsonl",
 	"not_checked.jsonl",
 	"conclusions.jsonl",
 	cost::FILE,
+	second::ANSWERS,
 	// Not shown, but it tells that somebody is at work.
 	"coverage.jsonl",
 ];
@@ -56,6 +59,8 @@ pub(crate) struct Written {
 	pub(crate) gaps: Result<Option<Vec<Gap>>, String>,
 	/// What the reviewers concluded, likewise.
 	pub(crate) conclusions: Result<Option<Vec<Conclusion>>, String>,
+	/// What an earlier review found, as in [`Run::earlier`].
+	pub(crate) earlier: Option<Vec<Earlier>>,
 	/// What it cost; `None` where that is not known.
 	pub(crate) cost: Option<Cost>,
 }
@@ -82,6 +87,7 @@ impl Review {
 			let checks = run::checks(&folder);
 			Written {
 				cost: cost::of_run(&folder, &facts),
+				earlier: second::earlier(&folder).ok().flatten(),
 				facts,
 				findings,
 				checks,
@@ -299,6 +305,7 @@ pub(crate) mod made {
 			worktree: String::new(),
 			branch: String::new(),
 			agents: 1,
+			since: String::new(),
 			program: None,
 			left: None,
 		};
@@ -319,6 +326,7 @@ pub(crate) mod made {
 				gaps: Ok(None),
 				conclusions: Ok(None),
 				cost: None,
+				earlier: None,
 			}),
 		}
 	}
@@ -484,6 +492,9 @@ mod tests {
 			.look(&[folder.path().to_owned()])
 			.expect("there is one");
 		let run = folder.path().join("20260101T000000Z-aaa");
+		// So does what is said of an earlier finding.
+		fs::write(run.join("rechecks.jsonl"), "{}\n").expect("written");
+		assert!(reader.look(&[folder.path().to_owned()]).is_some());
 		fs::write(run.join("coverage.jsonl"), "{}\n").expect("written");
 		assert!(reader.look(&[folder.path().to_owned()]).is_some());
 	}

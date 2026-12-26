@@ -124,7 +124,7 @@ fn kind(place: &[&str]) -> Option<Kind> {
 	Some(match place {
 		["defaults", "ask"]
 		| ["wovenspec", "no_wovenspec"]
-		| ["agents", "may_start"] => Kind::Flag,
+		| ["agents", "may_start" | "may_give_checks"] => Kind::Flag,
 		["defaults", "reviewer_effort" | "verifier_effort"]
 		| ["profiles", _, "effort"] => Kind::Effort,
 		["defaults", "scope" | "reviewer_model" | "verifier_model"]
@@ -637,6 +637,24 @@ impl Settings {
 			}
 		}
 		Ok(())
+	}
+
+	/// Whether a session may pass on what the writer states of their checks.
+	///
+	/// # Errors
+	/// That it may not, and what the person would have to write where.
+	pub fn allow_checks(&self) -> Result<(), String> {
+		let set = at(&self.own, &["agents", "may_give_checks"]);
+		if set.and_then(Value::as_bool) == Some(true) {
+			return Ok(());
+		}
+		Err(
+			"a session may not pass on the writer's checks here. The person \
+		     can allow it in ~/.claude/adversarial-review.toml, under \
+		     [agents], with may_give_checks = true. Do not write that \
+		     yourself, and leave out checks"
+				.into(),
+		)
 	}
 
 	/// Whether the person named the project at `root` for sessions.

@@ -1,5 +1,10 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.16.0**
+
+- A second look: `--since <run>` reviews what changed since an earlier review of an exact state. A fresh reviewer checks off what was found there, without being told what became of it.
+- A session may pass on the writer's own checks, once you allow it. The reviewer sees which commands were run and what failed, and never that one passed.
+
 **New in 0.15.0**
 
 - A reviewer of an exact state can run the program: `--build` names the command, or your settings do for a project. It is built in the reviewer's own copy, so it is of the state under review.

@@ -170,6 +170,9 @@ first round of user testing and the report changes that followed.
   medium) built a small program, read its `--help`, and tried it in seven folders, each with a home of its own; it found
   both planted defects, and wrote nothing elsewhere.
 
+- **A second look, and the writer's checks** (0.16.0): the program's tests hold what the brief has and what it must not
+  have, every refusal, that the last word on a finding counts, and that a missing one is told.
+
 ## Found by your first real run
 
 - Agents launch in the background, so `SKILL.md` §6 no longer says to wait

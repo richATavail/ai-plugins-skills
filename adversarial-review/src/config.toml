@@ -81,6 +81,8 @@ place = "worktree"
 # What a session may ask for. Not set: the defaults above and nothing else.
 # models = ["opus", "sonnet"]
 # efforts = ["medium", "high"]
+# Whether it may pass on what the writer of a change states of their own checks.
+# may_give_checks = true
 
 [deep]
 # Read only by `deep`.

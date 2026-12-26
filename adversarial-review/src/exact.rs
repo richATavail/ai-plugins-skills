@@ -78,6 +78,8 @@ pub struct Wanted {
 	pub unit: Option<String>,
 	/// The dimensions of a deep review; empty for a base review.
 	pub dimensions: Vec<String>,
+	/// The tree to compare with whatever the base is, for a second look.
+	pub since: Option<String>,
 }
 
 /// The id of what a name stands for, taken as a `kind`; `None` where it
@@ -384,13 +386,16 @@ impl State {
 				commit = id(root, name, "commit")
 					.ok_or_else(|| format!("there is no commit {name}"))?;
 				let base = match given {
+					None if wanted.since.is_some() => String::new(),
 					None => parent(root, &commit)?,
 					Some(name) => left(root, &base_id(root, name)?, &commit)?,
 				};
 				(base, id(root, &commit, "tree").unwrap_or_default())
 			}
 			Named::Tree(name) => {
-				let given = given.ok_or("a tree needs a base to compare")?;
+				let given = given
+					.or(wanted.since.as_deref())
+					.ok_or("a tree needs a base to compare")?;
 				let tree = id(root, name, "tree")
 					.ok_or_else(|| format!("there is no tree {name}"))?;
 				(base_id(root, given)?, tree)
@@ -399,6 +404,11 @@ impl State {
 				let base = or_head()?;
 				(base.clone(), patched(root, &place, &base, path)?)
 			}
+		};
+		// A patch goes on its base, whatever it is compared with.
+		let (base, given) = match &wanted.since {
+			Some(since) => (since.clone(), None),
+			None => (base, given),
 		};
 		let is_held = apart(root, &tree)?.is_empty();
 		let is_live = is_held && unstaged(root)?.is_empty();

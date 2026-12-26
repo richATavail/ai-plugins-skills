@@ -14,8 +14,9 @@ use serde_json::{Value, json};
 use crate::{
 	cost,
 	json::{self, Object},
-	run::{self, Facts, file},
+	run::{self, Facts, SEVERITIES, file},
 	runs::{hold, records},
+	second,
 };
 
 /// The fields a finding may have. One by any other name would be lost.
@@ -43,6 +44,8 @@ pub enum Note {
 	Check(Object),
 	/// It left something unchecked.
 	Gap(Object),
+	/// It says what became of something an earlier review found.
+	Rechecked(Object),
 	/// It says whether what it reviewed can go in.
 	Conclusion(Object),
 	/// It read files in full.
@@ -68,6 +71,9 @@ pub fn add(run: &Path, note: &Note) -> Result<(), String> {
 		Note::Finding(given) => ("findings.jsonl", finding(run, given)?),
 		Note::Check(given) => ("checks.jsonl", check(given)?),
 		Note::Gap(given) => ("not_checked.jsonl", gap(given)?),
+		Note::Rechecked(given) => {
+			(second::ANSWERS, second::answer(run, given)?)
+		}
 		Note::Conclusion(given) => {
 			("conclusions.jsonl", conclusion(run, &facts, given)?)
 		}
@@ -216,6 +222,22 @@ fn conclusion(
 			return Err(format!(
 				"{id} is high, so this is not ready; say ready_after or \
 				 not_yet"
+			));
+		}
+	}
+	if read.says == "ready" {
+		let all = second::earlier(run)?.unwrap_or_default();
+		let open = all
+			.iter()
+			.find(|one| one.says != "gone" && one.severity == SEVERITIES[0]);
+		if let Some(one) = open {
+			return Err(format!(
+				"the earlier finding {} is high and {}, so this is not \
+				 ready: record with rechecked what became of it. If it is \
+				 still there it is a finding of this review too; say \
+				 ready_after, or not_yet",
+				one.id,
+				one.words()
 			));
 		}
 	}

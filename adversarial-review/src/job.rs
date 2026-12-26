@@ -31,9 +31,11 @@ use crate::{
 	program::Said,
 	run::{self, Gap, Run, SEVERITIES, STATUSES},
 	runs::{self, FOLDER, Settlement, Summary},
+	second,
 	settings::{Asked, Settings},
 	start::Change,
 	target::{self, Measurement, Parts, Selection},
+	writer::Checked,
 };
 
 /// A folder the agent leaves out, and why.
@@ -243,6 +245,7 @@ impl Changed {
 			base,
 			unit,
 			dimensions,
+			since: None,
 		})
 	}
 }
@@ -288,6 +291,8 @@ enum Runs {
 		choices: Decided,
 		/// What there is to run; as set where it is not given.
 		program: Option<Box<Said>>,
+		/// The run of an earlier review, for what changed since.
+		since: Option<String>,
 	},
 	/// To say what is set here.
 	Settings {
@@ -397,6 +402,11 @@ struct ToStart {
 	described: String,
 	/// What there is to run; as set where it is not given.
 	program: Option<Said>,
+	/// The run of an earlier review, for what changed since.
+	since: Option<String>,
+	/// What the writer states of their own checks.
+	#[serde(default)]
+	checks: Vec<Checked>,
 }
 
 /// What `review_note` is given.
@@ -413,6 +423,8 @@ struct Noted {
 	check: Option<Object>,
 	/// Something not checked.
 	not_checked: Option<Object>,
+	/// What became of something an earlier review found.
+	rechecked: Option<Object>,
 	/// Whether it can go in.
 	conclusion: Option<Object>,
 	/// Files read in full.
@@ -640,9 +652,11 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 			code,
 			choices,
 			program,
+			since,
 		} => {
+			let since = since.map(|run| find(&run, &cwd)).transpose()?;
 			let program = program.map(|one| *one);
-			started(&cwd, change, code, choices, program, now)
+			started(&cwd, change, code, choices, (program, since), now)
 		}
 		Runs::Settings { cwd } => {
 			let root = git::root(&cwd)?.unwrap_or(cwd);
@@ -678,6 +692,7 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 				"not_checked": ended.gaps.as_deref().map(gaps),
 				"moved_on": ended.moved_on.map(|one| one.told()),
 				"program_replaced": ended.is_replaced,
+				"earlier": ended.earlier.as_deref().map(second::told),
 				"left": ended.left.map(|one| one.told()),
 				"cost": ended.cost.map(|one| one.told()),
 			}))
@@ -836,7 +851,7 @@ fn started(
 	change: Option<Changed>,
 	code: Option<Box<Code>>,
 	choices: Decided,
-	program: Option<Said>,
+	(program, since): (Option<Said>, Option<PathBuf>),
 	now: SystemTime,
 ) -> Result<Value, String> {
 	let is_deep = match &*choices.mode {
@@ -862,6 +877,8 @@ fn started(
 		is_deep,
 		described: choices.described,
 		program,
+		since,
+		checks: Vec::new(),
 		is_by_session: false,
 	};
 	launch(cwd, order, home().as_deref(), now)
@@ -870,6 +887,7 @@ fn started(
 /// Begins a run that a session asks for by itself.
 fn asked_for(given: ToStart, now: SystemTime) -> Result<Value, String> {
 	let cwd = given.cwd;
+	let since = given.since.map(|run| find(&run, &cwd)).transpose()?;
 	let source = if given.goal.trim().is_empty() {
 		"none"
 	} else {
@@ -889,6 +907,8 @@ fn asked_for(given: ToStart, now: SystemTime) -> Result<Value, String> {
 		is_deep: false,
 		described: given.described,
 		program: given.program,
+		since,
+		checks: given.checks,
 		is_by_session: true,
 	};
 	launch(&cwd, order, home().as_deref(), now)
@@ -904,13 +924,14 @@ fn noted(given: Noted) -> Result<Value, String> {
 		given.finding.map(Note::Finding),
 		given.check.map(Note::Check),
 		given.not_checked.map(Note::Gap),
+		given.rechecked.map(Note::Rechecked),
 		given.conclusion.map(Note::Conclusion),
 		read,
 	];
 	let mut notes = notes.into_iter().flatten();
 	let (Some(note), None) = (notes.next(), notes.next()) else {
-		return Err("give one of finding, check, not_checked, conclusion or \
-		            read"
+		return Err("give one of finding, check, not_checked, rechecked, \
+		            conclusion or read"
 			.into());
 	};
 	note::add(&find(&given.run, &given.cwd)?, &note)?;

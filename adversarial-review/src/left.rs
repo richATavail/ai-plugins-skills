@@ -10,7 +10,7 @@ use crate::json::Object;
 
 /// What is the run's own. A file that is being written has a name that begins
 /// with one of these.
-const OWN: [&str; 15] = [
+const OWN: [&str; 18] = [
 	"run.json",
 	"brief.md",
 	"findings.jsonl",
@@ -20,6 +20,9 @@ const OWN: [&str; 15] = [
 	"coverage.jsonl",
 	"costs.jsonl",
 	"left_out.jsonl",
+	"earlier.jsonl",
+	"rechecks.jsonl",
+	"writer_checks.jsonl",
 	"git_ignored.jsonl",
 	"scope.txt",
 	"parts",

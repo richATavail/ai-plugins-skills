@@ -19,6 +19,8 @@
 //! - [`conclusion`] is what the reviewers say of the whole.
 //! - [`brief`] is what a reviewer is told.
 //! - [`cost`] is what a review cost.
+//! - [`second`] is what an earlier review found, for a second look, and
+//!   [`writer`] what the writer of a change checked.
 //! - [`program`] is what a reviewer may run, and [`left`] what it left of that.
 //! - [`exact`] finds a state that is to be reviewed, and copies it out.
 //! - `launch` starts a review and says whom to launch for it.
@@ -53,9 +55,11 @@ pub mod program;
 pub mod report;
 pub mod run;
 pub mod runs;
+pub mod second;
 pub mod settings;
 pub mod start;
 pub mod target;
 mod text;
 mod time;
 pub mod view;
+pub mod writer;

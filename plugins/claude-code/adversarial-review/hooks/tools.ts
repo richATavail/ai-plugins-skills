@@ -78,6 +78,32 @@ const PROGRAM = object(
   'for an exact state: a program that the reviewer may run on small projects of its own. Left out, it is as the person’s settings have it',
 )
 
+const SINCE = text(
+  'for a second look: the run of an earlier review of an exact state. The change is then what came since that state, and the reviewer checks off what was found there. Goes with staged, commit, tree or patch, and takes the place of base, which only a patch still needs: what it is applied to',
+)
+
+const CHECKS = list(
+  object(
+    {
+      command: text('the command, as it was run'),
+      passed: { type: 'boolean', description: 'whether it passed' },
+      output: text('what it showed; for a failed one the reviewer is given the end of it'),
+    },
+    ['command', 'passed'],
+  ),
+  'tests and linters that the writer ran on just this, as they said. The reviewer is told the commands and what failed, never that one passed. Only where the person allowed it',
+)
+
+const RECHECKED = object(
+  {
+    finding: text('the earlier finding, by its ID in your brief'),
+    says: oneOf(['gone', 'still_there', 'cannot_tell'], 'whether its failure scenario still happens; still_there is also recorded as a finding of your own'),
+    why: text('what you traced or ran, and what you saw'),
+  },
+  ['finding', 'says', 'why'],
+  'for a second look: what became of something the earlier review found; a later one takes its place',
+)
+
 const FINDING = object(
   {
     id: text('F1, F2 and so on, in the order you record them, or as you were told'),
@@ -153,6 +179,8 @@ export const TOOLS: readonly Tool[] = [
         variant: oneOf(['generic', 'wovenspec'], 'only where the project has a wovenspec.toml: wovenspec if its tools are connected here'),
         described: text('what is reviewed, in one line, for the report'),
         program: PROGRAM,
+        since: SINCE,
+        checks: CHECKS,
       },
       ['described'],
     ),
@@ -173,7 +201,7 @@ export const TOOLS: readonly Tool[] = [
     description:
       'The runs of /adversarial-review. settings gives what is set here; start begins one that a person asked for, writes the reviewer’s ' +
       'brief, and gives the agents or the workflow to launch; finish ends one and gives ' +
-      'the report, the conclusion, what was not checked, counts and high findings, what it cost at list prices, and for an exact state in moved_on how the worktree differs from it by now, whether a program that was there was replaced meanwhile, and what the reviewers left of their trials; list and find say where runs stand, what in one cannot be read, and, where the worktrees of a repository share one place for them, the root that its files are in; set records what became of findings; verdicts records what ' +
+      'the report, the conclusion, what was not checked, counts and high findings, what it cost at list prices, and for an exact state in moved_on how the worktree differs from it by now, what became of an earlier review’s findings in earlier, whether a program that was there was replaced meanwhile, and what the reviewers left of their trials; list and find say where runs stand, what in one cannot be read, and, where the worktrees of a repository share one place for them, the root that its files are in; set records what became of findings; verdicts records what ' +
       'verifiers made of them; close marks a run whose findings are all dealt with; reopen undoes that. Never edit a run’s files yourself.',
     inputSchema: object(
       {
@@ -213,6 +241,7 @@ export const TOOLS: readonly Tool[] = [
           'start: what was decided',
         ),
         program: PROGRAM,
+        since: SINCE,
         failed: texts('finish: the reviewers that did not finish, such as P2, or D2 of a deep review'),
         is_failed: { type: 'boolean', description: 'finish: true when no reviewer finished' },
         status: text(
@@ -245,7 +274,7 @@ export const TOOLS: readonly Tool[] = [
     name: 'review_note',
     description:
       'For a reviewer of /adversarial-review: records one thing in the run it was given, at the moment it is confirmed: a finding, a check ' +
-      'it made, something it did not check, files it read in full, or last its conclusion. A note that is refused was not recorded; mend what is named and send it again.',
+      'it made, something it did not check, what became of an earlier finding, files it read in full, or last its conclusion. A note that is refused was not recorded; mend what is named and send it again.',
     inputSchema: object(
       {
         cwd: CWD,
@@ -257,6 +286,7 @@ export const TOOLS: readonly Tool[] = [
           'a check you made, whether or not it found anything',
         ),
         not_checked: GAP,
+        rechecked: RECHECKED,
         conclusion: CONCLUSION,
         read: object(
           { reviewer: text('your reviewer name, such as P1'), files: texts('the files, written as on your list') },

@@ -23,7 +23,7 @@ each failure from the code itself.
 Work through each dimension. Skip one only if it genuinely does not apply,
 and say so in its check line.
 
-{{CHECKS}}{{PROGRAM_SECTION}}
+{{CHECKS}}{{SINCE_SECTION}}{{WRITER_SECTION}}{{PROGRAM_SECTION}}
 
 ## How to report
 
@@ -233,6 +233,49 @@ Report a defect if the change brings it in, makes it worse or fails to mend what
 out to, or if it is in how the change and other code work together. Leave out a defect that was there before
 and has nothing to do with the change: whoever reads the review decides on the change
 by it. If you meet a serious one, name it in the `why` of your conclusion, and that it is older.
+
+# Exact: SINCE_SECTION
+
+## What an earlier review found
+
+An earlier review saw the state that this change starts from, and reported the defects
+below there. You are not told what became of them. Check each in the code as it is now, by
+its failure scenario, and at every place that is named with it. One whose ID begins with `E-` is from a
+review before that one, which left it open.
+
+{{EARLIER}}
+
+**Record what you find for each**, with the same tool as all else, one a call:
+
+```json
+{"run": "{{RUN_DIR}}", "rechecked": {"finding": "F1", "says": "gone", "why": "The input is refused now, in load(); I ran it with an empty file."}}
+```
+
+- `gone`: you traced or ran the failure scenario, and it does not happen any more, at none of
+  its places. That the code there is another now is not enough.
+- `still_there`: it happens, or happens in another way. Record it as a finding of this
+  review too, under an ID of your own: whoever acts on this review does not read the earlier one.
+- `cannot_tell`: say in `why` what you lack.
+
+Do so before you give your conclusion: `ready` is refused while one that is `high` is not gone.
+
+Then review the change like any other. What mends one defect often brings in the next, so
+look hardest at what was changed for these. The rule to leave out older defects does not
+hold for those listed here.
+
+# Any: WRITER_SECTION
+
+## What the writer ran
+
+Whoever wrote this states that they ran these commands on it:
+
+{{WRITER_COMMANDS}}
+
+{{WRITER_FAILED}}
+
+This is a statement and no evidence. Of the commands that are not marked as failed you are told
+nothing more, on purpose: run yourself what you rely on. Why one failed is for you to find
+out, in the change or elsewhere.
 
 # Exact: PROGRAM_SECTION
 

@@ -706,6 +706,27 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 	let heading = |words: &str| {
 		vec![piece(format!("{words}{so_far}"), Some(Tag::Heading))]
 	};
+	let earlier = written.earlier.as_deref().unwrap_or_default();
+	if !earlier.is_empty() {
+		let title = "Found by an earlier review";
+		all.lines.push(vec![piece(title, Some(Tag::Heading))]);
+		for one in earlier {
+			let mark = match one.words() {
+				"gone" => Tag::Done,
+				"still there" => Tag::Error,
+				_ => Tag::Muted,
+			};
+			let lead = format!("{}: ", one.words());
+			let indent = width(&lead);
+			let mut lead = piece(lead, Some(mark));
+			let words = plain_line(&format!("{} {}", one.id, one.summary));
+			for text in few(&words, room.saturating_sub(indent), LINES_MOST) {
+				all.lines.push(vec![lead, piece(text, None)]);
+				lead = piece(" ".repeat(indent), None);
+			}
+		}
+		all.gap();
+	}
 	if !findings.is_empty() {
 		all.lines.push(heading("Found"));
 		for row in in_order(findings) {
@@ -2228,7 +2249,10 @@ mod tests {
 		Terminal, backend::TestBackend, buffer::Buffer, style::Color,
 	};
 
-	use crate::run::{Conclusion, DimensionReviewer, Exact};
+	use crate::{
+		run::{Conclusion, DimensionReviewer, Exact},
+		second::Earlier,
+	};
 
 	use super::{
 		super::{
@@ -2611,6 +2635,37 @@ export async function charge(card: Card, order: Order) {
 		]);
 		let screen = shown(&state, 112, 44);
 		for words in ["feature-w", "trunk", "gone (removed)"] {
+			assert!(screen.contains(words), "{words}: {screen}");
+		}
+	}
+
+	/// What an earlier review found stands before what this one did.
+	#[test]
+	fn earlier_findings_are_told_with_what_became_of_them() {
+		let mut state = state();
+		let mut review = (*state.reviews[0]).clone();
+		let written = review.written.as_mut().expect("it is read");
+		let one = |id: &str, says: &str| Earlier {
+			id: id.into(),
+			severity: "high".into(),
+			summary: "loses data".into(),
+			says: says.into(),
+			why: String::new(),
+		};
+		written.earlier = Some(vec![
+			one("F1", "gone"),
+			one("F2", "still_there"),
+			one("F3", ""),
+		]);
+		state.reviews[0] = Rc::new(review);
+		state.regather();
+		let screen = shown(&state, 120, 40);
+		for words in [
+			"Found by an earlier review",
+			"gone: F1 loses data",
+			"still there: F2 loses data",
+			"unanswered: F3 loses data",
+		] {
 			assert!(screen.contains(words), "{words}: {screen}");
 		}
 	}

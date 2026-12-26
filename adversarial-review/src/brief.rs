@@ -14,7 +14,9 @@ use std::{
 use crate::{
 	path::told,
 	program::Program,
+	second::Since,
 	settings::{Checklist, Chosen},
+	writer::{self, Checked},
 };
 
 /// The brief, and beneath a line that ends it the sections that fill it.
@@ -66,6 +68,10 @@ pub struct Brief<'a> {
 	pub ignored: &'a [String],
 	/// What there is to run.
 	pub program: Option<&'a Program>,
+	/// The earlier review, for a second look.
+	pub since: Option<&'a Since>,
+	/// What the writer states of their own checks.
+	pub checks: &'a [Checked],
 }
 
 /// Something that goes in the place of a name.
@@ -105,7 +111,7 @@ fn fill(text: &str, piece: &dyn Fn(&str) -> Piece) -> String {
 }
 
 /// Puts a text between lines that nothing in it can end.
-fn fenced(text: &str) -> String {
+pub(crate) fn fenced(text: &str) -> String {
 	let mut longest = 0;
 	let mut now = 0;
 	for c in text.chars() {
@@ -243,6 +249,39 @@ impl Brief<'_> {
 			"PROGRAM_SECTION" if self.program.is_some() => Piece::Ours(
 				format!("\n\n{}", section("Exact: PROGRAM_SECTION")),
 			),
+			"SINCE_SECTION" => match self.since {
+				Some(since) if !since.findings.is_empty() => Piece::Ours(
+					format!("\n\n{}", section("Exact: SINCE_SECTION")),
+				),
+				_ => Piece::Given(String::new()),
+			},
+			"EARLIER" => {
+				Piece::Given(self.since.map_or_else(String::new, Since::listed))
+			}
+			"WRITER_SECTION" if !self.checks.is_empty() => {
+				Piece::Ours(format!("\n\n{}", section("Any: WRITER_SECTION")))
+			}
+			"WRITER_COMMANDS" => {
+				let all = self.checks.iter().map(|one| fenced(&one.command));
+				Piece::Given(all.collect::<Vec<_>>().join("\n\n"))
+			}
+			"WRITER_FAILED" => {
+				let failed = self.checks.iter().filter(|one| !one.passed);
+				let all: Vec<String> = failed
+					.map(|one| {
+						let showed = if one.output.trim().is_empty() {
+							"Nobody said what it showed.".to_owned()
+						} else {
+							fenced(&writer::end_of(&one.output))
+						};
+						format!(
+							"This one failed:\n\n{}\n\n{showed}",
+							fenced(&one.command)
+						)
+					})
+					.collect();
+				Piece::Given(all.join("\n\n"))
+			}
 			"PROGRAM_WHERE" => ours(match self.program {
 				Some(one) if one.build.is_empty() => "Program: ready",
 				Some(one) if one.path.is_empty() => "Program: built somewhere",
@@ -441,6 +480,8 @@ mod tests {
 				chosen: &chosen,
 				ignored: if is_path { &[] } else { &["gen".to_owned()] },
 				program: None,
+				since: None,
+				checks: &[],
 			};
 			let of = |name: &str| section(name).to_owned();
 			let kind = if is_path { "Path" } else { "Change" };
@@ -478,6 +519,8 @@ mod tests {
 					},
 				),
 				("PROGRAM_SECTION", String::new()),
+				("SINCE_SECTION", String::new()),
+				("WRITER_SECTION", String::new()),
 				(
 					"IGNORE_SECTION",
 					if is_path {
@@ -542,6 +585,8 @@ mod tests {
 			is_wovenspec: false,
 			chosen: &chosen,
 			program: None,
+			since: None,
+			checks: &[],
 			ignored: &[],
 		};
 		let text = brief.text();

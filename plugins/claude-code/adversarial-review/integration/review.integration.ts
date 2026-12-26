@@ -337,7 +337,7 @@ test('what the skills say to send is what the tools take', () => {
   for (const { file, input } of examples()) {
     // The rest is for the workflow, or a piece of a call.
     if (!('run' in input) && !('action' in input)) continue
-    const name = 'action' in input ? (['measure', 'divide'].includes(input.action as string) ? 'review_target' : 'review_run') : 'finding' in input || 'check' in input || 'read' in input || 'not_checked' in input || 'conclusion' in input ? 'review_note' : 'review_delete'
+    const name = 'action' in input ? (['measure', 'divide'].includes(input.action as string) ? 'review_target' : 'review_run') : 'finding' in input || 'check' in input || 'read' in input || 'not_checked' in input || 'rechecked' in input || 'conclusion' in input ? 'review_note' : 'review_delete'
     const schema = TOOLS.find(one => one.name === name)?.inputSchema as Schema
     // An example may name the choices there are, as "branch | uncommitted".
     const wrong = strays(schema, input, name).filter(stray => !/ is .*(?: \| |<)/.test(stray) && !/is missing$/.test(stray))

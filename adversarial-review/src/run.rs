@@ -18,6 +18,8 @@ use crate::{
 	json::{self, Flaw, Object},
 	left::Left,
 	program::Program,
+	second::{self, Earlier},
+	writer::{self, Checked},
 };
 
 /// How severe a finding may be, the most severe first, as they are shown.
@@ -228,6 +230,8 @@ pub struct Facts {
 	pub worktree: String,
 	/// What was checked out there; empty where that was not kept.
 	pub branch: String,
+	/// The run whose state this one starts from; empty for a first look.
+	pub since: String,
 	/// What there was to run; `None` for nothing.
 	pub program: Option<Program>,
 	/// What the reviewers left in the folder, as counted at the end.
@@ -389,6 +393,10 @@ pub struct Run {
 	pub conclusions: Option<Vec<Conclusion>>,
 	/// What it cost; `None` where that was not recorded.
 	pub cost: Option<Cost>,
+	/// What an earlier review found; `None` for one that is no second look.
+	pub earlier: Option<Vec<Earlier>>,
+	/// What the writer states of their own checks.
+	pub writer: Vec<Checked>,
 }
 
 /// Reads a text field; `None` for `or` makes it one that must be there.
@@ -556,6 +564,7 @@ pub fn facts(given: &str) -> Result<Facts, String> {
 		is_closed: raw.get("closed").is_some_and(Value::is_object),
 		worktree: text(raw, "worktree", Some(""))?,
 		branch: text(raw, "branch", Some(""))?,
+		since: text(raw, "since", Some(""))?,
 		program: raw
 			.get("program")
 			.and_then(Value::as_object)
@@ -723,7 +732,7 @@ pub(crate) fn file(folder: &Path, name: &str) -> Result<String, String> {
 
 /// Reads a file of lines that an agent may have been cut off writing: what
 /// follows the last line end is left out when it ends within a character.
-fn written(folder: &Path, name: &str) -> Result<String, String> {
+pub(crate) fn written(folder: &Path, name: &str) -> Result<String, String> {
 	let bytes = bytes(folder, name)?;
 	String::from_utf8(bytes).or_else(|error| {
 		let bytes = error.as_bytes();
@@ -852,6 +861,8 @@ impl Run {
 		let scope = facts.is_path.then(|| scope(folder, &facts)).transpose()?;
 		Ok(Self {
 			cost: cost::of_run(folder, &facts),
+			earlier: second::earlier(folder)?,
+			writer: writer::of_run(folder)?,
 			facts,
 			findings,
 			checks,

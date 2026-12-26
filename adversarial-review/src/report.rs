@@ -15,6 +15,7 @@ use crate::{
 		Check, Exact, Exclusion, Facts, Finding, LeftOut, Reading, Run,
 		SEVERITIES, Scope,
 	},
+	second,
 };
 
 /// The page the report is poured into. The build is to need no file beside it.
@@ -400,6 +401,63 @@ fn not_checked(run: &Run) -> String {
 	format!("\n<h2>Not checked</h2>{body}")
 }
 
+/// What became of what an earlier review found; nothing for a first look.
+fn earlier(run: &Run) -> String {
+	let Some(all) = run.earlier.as_deref().filter(|all| !all.is_empty()) else {
+		return String::new();
+	};
+	let items: String = all
+		.iter()
+		.map(|one| {
+			format!(
+				"<li><strong>{} ({}): {}</strong> &mdash; {}{}</li>",
+				esc(&one.id),
+				esc(&one.severity),
+				one.words(),
+				esc(&one.summary),
+				unless_empty(
+					" <span class=\"covered\">",
+					&esc(&one.why),
+					"</span>"
+				)
+			)
+		})
+		.collect();
+	format!(
+		"\n<h2>What review {} found</h2><p>{}</p><ul>{items}</ul>",
+		esc(&run.facts.since),
+		esc(&second::words(all))
+	)
+}
+
+/// What the writer states of their own checks; nothing where they did not.
+fn writer(run: &Run) -> String {
+	let items: String = run
+		.writer
+		.iter()
+		.map(|one| {
+			let says = if one.passed { "passed" } else { "failed" };
+			let command = esc(&one.command);
+			let title = format!("<code>{command}</code> {says}");
+			if one.output.trim().is_empty() {
+				return format!("<li>{title}</li>");
+			}
+			format!(
+				"<li><details><summary>{title}</summary><pre>{}</pre>\
+				 </details></li>",
+				esc(&one.output)
+			)
+		})
+		.collect();
+	unless_empty(
+		"\n<h2>The writer&#x27;s own checks</h2><p>As the writer states. The \
+		 reviewer was told the commands, and what the failed ones showed.</p>\
+		 <ul>",
+		&items,
+		"</ul>",
+	)
+}
+
 /// Paths as a list.
 fn paths<'a>(paths: impl IntoIterator<Item = &'a String>) -> String {
 	let items: String = paths
@@ -525,8 +583,8 @@ pub fn page(run: &Run) -> String {
 		"CHECKS" => checks(&run.checks),
 		"FINDINGS" => findings(&live, &run.facts),
 		"DISCARDED" => discarded(&dropped, &run.facts),
-		"CONCLUSION" => moved_on(&run.facts) + &conclusion(run),
-		"NOT_CHECKED" => not_checked(run),
+		"CONCLUSION" => moved_on(&run.facts) + &conclusion(run) + &earlier(run),
+		"NOT_CHECKED" => not_checked(run) + &writer(run),
 		"COVERAGE" => run
 			.scope
 			.as_ref()
