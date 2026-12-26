@@ -229,6 +229,11 @@ code, the callers, the callees and the tests of everything the change
 touches. A defect that depends on how the rest of the program behaves is
 invisible from the diff alone, and those are the defects worth finding.
 
+Report a defect if the change brings it in, makes it worse or fails to mend what it set
+out to, or if it is in how the change and other code work together. Leave out a defect that was there before
+and has nothing to do with the change: whoever reads the review decides on the change
+by it. If you meet a serious one, name it in the `why` of your conclusion, and that it is older.
+
 # Path: UNDER_REVIEW
 
 ## The code under review

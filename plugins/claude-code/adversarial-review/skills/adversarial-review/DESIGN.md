@@ -406,6 +406,9 @@ is named is read from a copy instead: what is staged, a commit, a tree, or a pat
 - **What the run keeps:** `exact` in `run.json` (the kind and the name given, full ids of base and tree,
   whether the worktree's index held the tree) and `change.patch`, since git clears away
   trees that nothing refers to.
+- **What is reported** is what the change brings in, makes worse or fails to mend. An older defect is
+  left out, since an open high finding would hold the change up; a serious one is named in the
+  conclusion's reason.
 - **Moved on:** where the index held the tree at the start, it is compared at the end, and a
   difference is said above the conclusion. Committing what was staged is none.
 - **The wovenspec variant** only where the worktree holds the state with no tracked file changed

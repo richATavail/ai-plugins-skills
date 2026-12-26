@@ -246,6 +246,7 @@ fn the_brief_leads_to_the_copy() {
 		"src/a.py",
 		"stop and say so",
 		"besides the run's folder",
+		"Leave out a defect that was there before",
 		&format!("- {copy}/README.md"),
 	] {
 		assert!(brief.contains(words), "{words}: {brief}");
@@ -459,6 +460,21 @@ fn it_is_told_when_the_worktree_moved_on() {
 	assert_eq!(more["in_change"], 1);
 	let words = more["words"].as_str().expect("a text");
 	assert!(words.contains("2 files differ"), "{words}");
+
+	let words = |act: &dyn Fn(&Project)| {
+		let told = after(act)["words"].clone();
+		told.as_str().expect("a text").to_owned()
+	};
+	assert_eq!(
+		words(&|project| project.stage("docs/c.md", "2\n")),
+		"The worktree has moved on since: 1 file differs from what was \
+		 reviewed, and it is not in the change (docs/c.md)."
+	);
+	assert_eq!(
+		words(&|project| project.stage("src/a.py", "3\n")),
+		"The worktree has moved on since: 1 file differs from what was \
+		 reviewed, and it is in the change (src/a.py)."
+	);
 
 	let less = after(&|project| {
 		git(&project.root(), &["reset", "-q"]);

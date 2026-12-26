@@ -684,10 +684,15 @@ impl MovedOn {
 		} else {
 			String::new()
 		};
+		let within = match (count, self.in_change) {
+			(1, 1) => "and it is in the change".to_owned(),
+			(1, _) => "and it is not in the change".to_owned(),
+			(_, 0) => "none of them in the change".to_owned(),
+			(_, some) => format!("{some} of them in the change"),
+		};
 		format!(
 			"The worktree has moved on since: {count} {files} {differ} from \
-			 what was reviewed, {} of them in the change ({}{more}).",
-			self.in_change,
+			 what was reviewed, {within} ({}{more}).",
 			named.join(", ")
 		)
 	}

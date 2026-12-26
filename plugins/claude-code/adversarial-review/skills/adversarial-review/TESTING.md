@@ -136,8 +136,12 @@ first round of user testing and the report changes that followed.
 - **An exact state, live** on a Mac: this change reviewed itself, as `--staged`, started by a
   person. An Opus reviewer at high read the copy alone, built and tested in it, and asked git in the
   repository only by the two ids. It found ten defects, none of them high, which were then mended with a
-  test for each. Not tried so: a `deep` review, a start by a session, a patch, and
-  a worktree that moves on while the reviewer is at work.
+  test for each.
+- **An exact state, started by a session, live** on a Mac: what a second worktree had staged, whose
+  live files held another fault. The Opus reviewer found the staged fault and not the live one,
+  and finishing named the file that was staged meanwhile. It also reported two defects from
+  before the change, which the brief now has it leave out. Not tried so: that
+  brief, a `deep` review and a patch.
 
 ## Found by your first real run
 
