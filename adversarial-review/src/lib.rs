@@ -9,6 +9,7 @@
 //! - [`run`] is what a run's files hold.
 //! - [`report`] makes the page a person reads.
 //! - [`runs`] lists the runs, and records what became of findings.
+//! - [`place`] is where a repository's runs are kept.
 //! - [`start`] begins a run, [`note`] adds to it what a reviewer found, and
 //!   [`finish`] ends it.
 //! - [`editor`] opens a file for the person.
@@ -43,6 +44,7 @@ pub mod json;
 mod launch;
 pub mod note;
 mod path;
+pub mod place;
 pub mod report;
 pub mod run;
 pub mod runs;

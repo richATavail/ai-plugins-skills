@@ -174,6 +174,20 @@ pub fn copy_of(run: &Path, home: &Path) -> Option<PathBuf> {
 	entries.next().map(|entry| real(&entry.path()))
 }
 
+/// The copy of each run in these folders that has one.
+pub(crate) fn copies_in(
+	folders: &[PathBuf],
+	home: &Path,
+) -> Vec<(PathBuf, PathBuf)> {
+	let runs = marked(home).map(|(_, run)| PathBuf::from(run));
+	runs.filter(|run| {
+		run.parent()
+			.is_some_and(|out| folders.iter().any(|one| told(one) == told(out)))
+	})
+	.filter_map(|run| copy_of(&run, home).map(|copy| (run, copy)))
+	.collect()
+}
+
 /// Removes the copy of a run that is done. One that cannot be removed now, as
 /// when a program is at work in it, goes at the next start.
 pub fn let_go(run: &Path, home: &Path) {
@@ -624,6 +638,15 @@ pub struct MovedOn {
 }
 
 impl MovedOn {
+	/// That this cannot be known, and why.
+	pub(crate) fn unknown(trouble: impl Into<String>) -> Self {
+		Self {
+			files: Vec::new(),
+			in_change: 0,
+			trouble: trouble.into(),
+		}
+	}
+
 	/// Compares a worktree with what was reviewed; `None` where it still has
 	/// that, and where it never had.
 	pub(crate) fn of(root: &Path, exact: &Exact) -> Option<Self> {
@@ -642,11 +665,7 @@ impl MovedOn {
 			Ok((files, change))
 		});
 		match found {
-			Err(trouble) => Some(Self {
-				files: Vec::new(),
-				in_change: 0,
-				trouble,
-			}),
+			Err(trouble) => Some(Self::unknown(trouble)),
 			Ok((files, _)) if files.is_empty() => None,
 			Ok((files, change)) => {
 				let (mut first, rest): (Vec<_>, Vec<_>) =

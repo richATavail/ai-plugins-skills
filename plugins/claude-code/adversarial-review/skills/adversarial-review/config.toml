@@ -65,6 +65,12 @@ checklist = "plan"
 # [checklists.compatibility]
 # old-files = "Whether files of every earlier version still open."
 
+[runs]
+# Where reviews are kept: worktree, each with the files it is of, or main, those
+# of all worktrees together in the repository's main checkout, where they outlive
+# a worktree. Read from your own file and from the main checkout's.
+place = "worktree"
+
 [agents]
 # Whether a Claude session may start a review by itself, with the tool
 # review_start. This table only counts in your own file, never in a project's.

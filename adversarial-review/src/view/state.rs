@@ -3,6 +3,7 @@
 //! done with it.
 
 use std::{
+	collections::HashSet,
 	path::PathBuf,
 	rc::Rc,
 	time::{Duration, Instant, SystemTime},
@@ -23,6 +24,7 @@ use super::{
 };
 use crate::{
 	handoff::{Chat, What},
+	path::told,
 	report::order,
 	run::{Finding, SEVERITIES},
 	start::Touched,
@@ -292,6 +294,10 @@ pub(crate) struct State {
 	pub(crate) new: New,
 	/// The project's reviews, the newest first.
 	pub(crate) reviews: Vec<Rc<Review>>,
+	/// The worktrees there are, where they share one place for their reviews.
+	pub(crate) worktrees: Vec<String>,
+	/// Whether the reviews are of several, so that each is to say of which.
+	pub(crate) names_worktrees: bool,
 	/// The rows of the list.
 	pub(crate) rows: Vec<Row>,
 	/// How much is left out of the list for being done.
@@ -347,6 +353,8 @@ impl State {
 			place: Place::Reviews,
 			new: New::default(),
 			reviews: Vec::new(),
+			worktrees: Vec::new(),
+			names_worktrees: false,
 			rows: Vec::new(),
 			hidden: 0,
 			selected: 0,
@@ -402,6 +410,9 @@ impl State {
 	pub(crate) fn take(&mut self, reviews: Vec<Rc<Review>>) {
 		let (place, stood) = (self.place.clone(), self.standing());
 		self.reviews = reviews;
+		let of = self.reviews.iter().map(|one| one.worktree(&self.worktrees));
+		self.names_worktrees =
+			!self.worktrees.is_empty() && of.collect::<HashSet<_>>().len() > 1;
 		if let Place::Findings(id) = &self.place
 			&& !self.reviews.iter().any(|one| one.id == *id)
 		{
@@ -447,7 +458,16 @@ impl State {
 		let mut newer = self.reviews.iter().take_while(|one| one.id > *before);
 		let begun = newer.find(|one| {
 			let written = one.written.as_ref();
-			written.is_ok_and(|written| self.new.is_of(&written.facts))
+			written.is_ok_and(|written| {
+				// One of another worktree may be about the same.
+				let of = &written.facts.worktree;
+				let is_here = if of.is_empty() {
+					one.folder.starts_with(&self.root)
+				} else {
+					*of == told(&self.root)
+				};
+				is_here && self.new.is_of(&written.facts)
+			})
 		});
 		let Some(id) = begun.map(|one| one.id.clone()) else {
 			return;

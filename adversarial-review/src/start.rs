@@ -21,6 +21,7 @@ use crate::{
 	git,
 	json::{self as lines, Object},
 	path::{is_within, relative, shown, text, told},
+	place::Place,
 	run::{self, LeftOut},
 	runs::{FOLDER, replace},
 	settings::Chosen,
@@ -56,6 +57,8 @@ pub struct Choices {
 	pub is_by_session: bool,
 	/// What is reviewed, in words.
 	pub described: String,
+	/// Where the run is kept.
+	pub place: Place,
 }
 
 /// Which change is reviewed.
@@ -441,7 +444,7 @@ pub(crate) fn on_exact(
 	let kept = state.kept(&copy, &specs);
 	let patch = state.patch(&specs)?;
 	let suffix = tree.get(..7).unwrap_or(&tree);
-	let run = begin(&root, suffix, now, |run| {
+	let run = begin(&choices.place, suffix, now, |run| {
 		empty(run, &NOTES)?;
 		let brief = Brief {
 			run,
@@ -513,7 +516,7 @@ pub fn on_change(
 		&stat,
 		&untracked,
 	);
-	let run = begin(&root, &suffix, now, |run| {
+	let run = begin(&choices.place, &suffix, now, |run| {
 		empty(run, &NOTES)?;
 		let brief = Brief {
 			run,
@@ -566,7 +569,7 @@ pub fn on_code(
 ) -> Result<PathBuf, String> {
 	check_dimensions(dimensions, choices)?;
 	let scope = code_in_words(target);
-	begin(&target.root, &target.run_suffix, now, |run| {
+	begin(&choices.place, &target.run_suffix, now, |run| {
 		empty(run, &NOTES)?;
 		empty(run, &["coverage.jsonl"])?;
 		lists(run, target, parts)?;
@@ -713,6 +716,14 @@ fn facts_with(
 	add("goal_source", &choices.goal_source);
 	add("goal", if is_blind { "" } else { &choices.goal });
 	add("state", "running");
+	if choices.place.is_shared() {
+		if let Some(worktree) = choices.place.elsewhere() {
+			add("worktree", &worktree);
+		}
+		if let Some(branch) = branches(&choices.place.root).0 {
+			add("branch", &branch);
+		}
+	}
 	if choices.mode == "deep" {
 		facts.insert("marks_verified".into(), true.into());
 	}
@@ -725,17 +736,24 @@ fn facts_with(
 
 /// Makes a run's folder and has it filled, then names it as the current one.
 fn begin(
-	root: &Path,
+	place: &Place,
 	suffix: &str,
 	now: SystemTime,
 	fill: impl Fn(&Path) -> Result<(), String>,
 ) -> Result<PathBuf, String> {
-	let out = root.join(FOLDER);
-	fs::create_dir_all(&out).map_err(|error| failed(&out, &error))?;
-	hide(root)?;
+	let out = &place.out;
+	fs::create_dir_all(out).map_err(|error| failed(out, &error))?;
+	hide(out.parent().unwrap_or(out))?;
 	let mut at = now;
 	let run = loop {
-		let run = out.join(format!("{}-{suffix}", compact(at)));
+		let name = format!("{}-{suffix}", compact(at));
+		// Nor is its name to be that of one in another worktree.
+		let mut others = place.folders.iter().filter(|other| *other != out);
+		if others.any(|other| other.join(&name).exists()) {
+			at += Duration::from_secs(1);
+			continue;
+		}
+		let run = out.join(name);
 		match fs::create_dir(&run) {
 			Ok(()) => break run,
 			// Another was begun within this second.

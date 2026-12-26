@@ -1,5 +1,12 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.13.0**
+
+- Keep the reviews of all worktrees of a repository together, in its main checkout, where they outlive a worktree: `place = "main"` under `[runs]` in `~/.claude/adversarial-review.toml`. Without it nothing moves.
+- The pane and the terminal view then show the reviews of every worktree, each with its branch, and any worktree will do to settle or close one.
+- Several reviews can be at work at once in the pane: it says how many, adds them up in the status line, tells you when each ends, and lets you start another meanwhile.
+- A review that starts no longer takes the pane from one that is still at work.
+
 **New in 0.12.0**
 
 - Review an exact state while work on it goes on: what is staged (`--staged`), a commit (`--commit`), a tree (`--tree`) or a patch (`--patch`), against `--base` or what is usual. The reviewer reads a copy, and your files, index and branches are left alone.

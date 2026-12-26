@@ -13,6 +13,7 @@ use crate::{
 	json::{Object, line},
 	note::mend,
 	path::told,
+	place::reviewed,
 	report::{order, page, rank},
 	run::{Gap, Run, SEVERITIES, facts},
 	runs::{hold, meta, replace, store_meta},
@@ -151,12 +152,16 @@ pub(crate) fn finish_held(
 /// Compares the worktree with the exact state that a run reviewed, and writes
 /// into the run's facts how it differs.
 fn moved_on(run: &Path, meta: &mut Object) -> Result<Option<MovedOn>, String> {
-	let Some(exact) = facts(&line(meta))?.exact else {
+	let mut facts = facts(&line(meta))?;
+	let Some(exact) = facts.exact.take() else {
 		return Ok(None);
 	};
-	// `.adversarial-review/<run>` lies at the root.
-	let root = run.ancestors().nth(2).unwrap_or(run);
-	let found = MovedOn::of(root, &exact);
+	let reviewed = reviewed(run, &facts);
+	let found = if reviewed.is_gone && exact.is_held {
+		Some(MovedOn::unknown("the worktree is gone"))
+	} else {
+		MovedOn::of(&reviewed.root, &exact)
+	};
 	if let (Some(found), Some(Value::Object(kept))) =
 		(&found, meta.get_mut("exact"))
 	{

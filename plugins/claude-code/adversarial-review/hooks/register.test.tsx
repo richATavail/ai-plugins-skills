@@ -50,11 +50,17 @@ type World = {
   asks: { path: string; job: string; given: unknown }[]
   // How long each may take.
   limits: unknown[]
+  // How often it was asked where the reviews are, which is not among those.
+  located: number
   answer: (job: string) => unknown
   filled: string[]
   toasts: string[]
   // The person's prompts so far.
   said: string[]
+  // What the status line reads; undefined for nothing.
+  status: string | undefined
+  // When a file last changed; 0 where the disk does not say.
+  changed: (path: string) => number
 }
 
 const project = (part: Partial<World> = {}): World => ({
@@ -82,10 +88,13 @@ const project = (part: Partial<World> = {}): World => ({
   tools: [],
   asks: [],
   limits: [],
+  located: 0,
   answer: () => ({}),
   filled: [],
   toasts: [],
   said: [],
+  status: undefined,
+  changed: () => 0,
   ...part,
 })
 
@@ -136,7 +145,10 @@ function stand(on: On, world: World) {
   })
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.focus', { plugin: '*' }, () => ({}))
-  on('ui.status', () => ({ value: undefined }))
+  on('ui.status', (_$, e) => {
+    world.status = e.text
+    return { value: undefined }
+  })
   on('ui.toast', (_$, e) => {
     world.toasts.push(e.text)
     return { value: undefined }
@@ -168,7 +180,7 @@ function stand(on: On, world: World) {
       const [name = '', ...rest] = path.slice(folder.length + 1).split('/')
       kinds.set(name, rest.length > 0 ? 'dir' : 'file')
     }
-    return { value: [...kinds].map(([name, kind]) => ({ name, kind, size: 0, mtimeMs: 0, isLink: `${folder}/${name}` in world.links })) }
+    return { value: [...kinds].map(([name, kind]) => ({ name, kind, size: 0, mtimeMs: world.changed(`${folder}/${name}`), isLink: `${folder}/${name}` in world.links })) }
   })
   on('process.run', (_$, e) => {
     const said = (exitCode: number, stdout = '') => ({
@@ -178,6 +190,10 @@ function stand(on: On, world: World) {
     if (world.isFolderGone && e.init?.cwd === undefined) return { deny: `ENOENT: no such file or directory, posix_spawn '${program}'` }
     if (program.includes('/programs/')) {
       const job = words.join(' ')
+      if (job === 'plugin where') {
+        world.located += 1
+        return said(0, JSON.stringify(world.answer(job)))
+      }
       world.limits.push(e.init?.timeoutMs)
       world.asks.push({ path: program.slice(program.indexOf('programs/')), job, given: JSON.parse(e.init?.stdin ?? '') })
       try {
@@ -302,8 +318,8 @@ test('the selection stays until its own run appears', async ($, on) => {
   Object.assign(world.files, run(NEW_RUN, 'running'))
   await clock.advance(POLL_MS)
   expect(await shows(ui, `Run ${NEW_RUN}`)).toBe(true)
-  // One review at a time: nothing here may start another over it.
-  expect((await labels(ui)).includes('new review')).toBe(false)
+  // Another may be at work beside it.
+  expect((await labels(ui)).includes('new review')).toBe(true)
 
   Object.assign(world.files, run(NEW_RUN, 'complete'))
   await clock.advance(POLL_MS)
@@ -410,11 +426,11 @@ test('an older run on screen does not hide the one just started', async ($, on) 
   await clock.advance(POLL_MS)
   expect(await shows(ui, `Run ${NEW_RUN}`)).toBe(true)
 
-  // Looking back at an older run is no way to start a second review.
+  // Another can be started while that one is at work.
   await ui.press({ key: 'runs' })
   await ui.press({ key: older })
   expect(await shows(ui, `Run ${older}`)).toBe(true)
-  expect((await labels(ui)).includes('new review')).toBe(false)
+  expect((await labels(ui)).includes('new review')).toBe(true)
 })
 
 // Claude desktop starts a chat in a spare folder and then moves it into the project.
@@ -602,6 +618,230 @@ test('the pane says what the reviewer concluded and what it left unchecked', asy
   expect(await shows(ui, reasons[0]!)).toBe(false)
   await ui.press({ key: 'next' })
   expect(await has('high, rated low since', 'a guard', 'npm test', 'all pass')).toBe(true)
+})
+
+const OTHER = '/work/w'
+/** A project whose worktrees share one place, with what the program says of it. */
+const shared = (files: Record<string, string>, worktrees = [ROOT, OTHER]): World =>
+  project({
+    files: { ...project().files, ...files },
+    answer: job =>
+      job === 'plugin where' ? { folders: [`${ROOT}/.adversarial-review`, `${OTHER}/.adversarial-review`], worktrees } : {},
+  })
+/** A run of a worktree, kept in the main checkout, or in `at`. */
+const kept = (id: string, state: string, part: Record<string, unknown> = {}, at = ROOT): Record<string, string> => {
+  const [folder, finding] = [`${at}/.adversarial-review/${id}`, { ...FINDING, file: 'src/a.ts' }]
+  return {
+    [`${folder}/run.json`]: JSON.stringify({ run_id: id, state, target: 'change', review: 'blind', scope: 'it', ...part }),
+    [`${folder}/findings.jsonl`]: `${JSON.stringify(finding)}\n`,
+    [`${folder}/checks.jsonl`]: '',
+  }
+}
+const IN_W = { worktree: OTHER, branch: 'feature' }
+
+test('the reviews of all worktrees are listed, those at work first, each with its worktree', async ($, on) => {
+  const newest = '20260104T000000Z-ddd'
+  const world = shared({
+    ...kept(OLD_RUN, 'running', IN_W),
+    ...kept(newest, 'complete', { branch: 'main' }),
+    ...kept(NEW_RUN, 'complete', {}, OTHER),
+    ...kept('20251231T000000Z-000', 'complete', { worktree: '/work/gone' }),
+  })
+  stand(on, world)
+  const ui = await open($)
+  await ui.press({ key: 'runs' })
+  const rows = (await ui.findAll({ type: 'Button' })).filter(found => /^\d{8}T/.test(found.key ?? '')).map(found => found.text)
+  expect(rows.map(row => ['feature', 'main', ' w ', 'gone (removed)'].find(name => row.includes(name)))).toEqual(['feature', 'main', ' w ', 'gone (removed)'])
+  expect(rows[0]).toContain('running')
+})
+
+test('a finding’s file is that of the worktree reviewed, or of the main checkout once that is gone', async ($, on) => {
+  const lines = (word: string) => Array.from({ length: 5 }, () => `${word}\n`).join('')
+  const files = { ...kept(OLD_RUN, 'complete', IN_W), [`${ROOT}/src/a.ts`]: lines('main'), [`${OTHER}/src/a.ts`]: lines('other') }
+  const world = shared(files)
+  const clock = stand(on, world)
+  const ui = await open($)
+  await ui.press({ key: 'F1' })
+  await ui.press({ key: 'open' })
+  expect(jobs(world).find(({ job }) => job === 'plugin open')?.given).toMatchObject({ root: OTHER })
+  const code = async () => (await ui.findAll({ type: 'Code' })).map(found => found.text).join('')
+  expect(await code()).toContain('other')
+  expect(await shows(ui, 'feature')).toBe(true)
+
+  world.answer = job => (job === 'plugin where' ? { folders: [`${ROOT}/.adversarial-review`], worktrees: [ROOT] } : {})
+  await clock.advance(20 * POLL_MS)
+  await ui.press({ key: 'F1' })
+  expect(await code()).toContain('main')
+  expect(await shows(ui, 'Its worktree is gone')).toBe(true)
+})
+
+test('several reviews at once are added up, and the end of each is told', async ($, on) => {
+  const [first, second] = [OLD_RUN, NEW_RUN]
+  const world = shared({ ...kept(first, 'running', IN_W), ...kept(second, 'running', { branch: 'main' }) })
+  const clock = stand(on, world)
+  const ui = await open($)
+  expect(world.status).toBe('2 reviews: 2H 0M 0L · running')
+  expect(await shows(ui, `Run ${second}`)).toBe(true)
+  expect(await shows(ui, '1 more running')).toBe(true)
+
+  // The one that is not shown ends.
+  Object.assign(world.files, kept(first, 'complete', IN_W))
+  await clock.advance(POLL_MS)
+  expect(world.status).toBe('review: 1H 0M 0L · running')
+  expect(world.toasts).toEqual(['Adversarial review complete: review: 1H 0M 0L · complete (feature)'])
+  expect(await shows(ui, `Run ${second}`)).toBe(true)
+  await clock.advance(POLL_MS)
+  Object.assign(world.files, kept(second, 'complete', { branch: 'main' }))
+  await clock.advance(POLL_MS)
+  expect([world.status, world.toasts.length]).toEqual([undefined, 2])
+})
+
+test('a review that starts takes the pane only from one that is over', async ($, on) => {
+  const third = '20260104T000000Z-ddd'
+  const world = shared(kept(OLD_RUN, 'running', IN_W))
+  const clock = stand(on, world)
+  const ui = await open($)
+  Object.assign(world.files, kept(NEW_RUN, 'running', { branch: 'main' }))
+  await clock.advance(POLL_MS)
+  expect(await shows(ui, `Run ${OLD_RUN}`)).toBe(true)
+  // Its end is still there to be read, though another is at work.
+  Object.assign(world.files, kept(OLD_RUN, 'complete', IN_W))
+  await clock.advance(2 * POLL_MS)
+  expect(await shows(ui, `Run ${OLD_RUN}`)).toBe(true)
+  Object.assign(world.files, kept(third, 'running', { branch: 'main' }))
+  await clock.advance(POLL_MS)
+  expect(await shows(ui, `Run ${third}`)).toBe(true)
+
+  // One that the person picked stays, whatever starts.
+  await ui.press({ key: 'runs' })
+  await ui.press({ key: OLD_RUN })
+  Object.assign(world.files, kept('20260105T000000Z-eee', 'running', { branch: 'main' }))
+  await clock.advance(2 * POLL_MS)
+  expect(await shows(ui, `Run ${OLD_RUN}`)).toBe(true)
+})
+
+test('a review of another worktree leaves what the person is choosing', async ($, on) => {
+  const world = shared(kept(OLD_RUN, 'complete', { branch: 'main' }))
+  const clock = stand(on, world)
+  const ui = await open($)
+  await ui.press({ key: 'new review' })
+  await choose(ui)
+  await ui.press({ key: 'edit command' })
+  Object.assign(world.files, kept(NEW_RUN, 'running', { ...IN_W, target: 'path' }))
+  await clock.advance(2 * POLL_MS)
+  expect((await labels(ui)).some(label => label.startsWith('[+]') && label.includes('src/'))).toBe(true)
+  Object.assign(world.files, kept('20260104T000000Z-ddd', 'running', { branch: 'main', target: 'path' }))
+  await clock.advance(2 * POLL_MS)
+  expect(await shows(ui, 'Run 20260104T000000Z-ddd')).toBe(true)
+})
+
+test('a worktree within the main checkout is another one still', async ($, on) => {
+  const inner = `${ROOT}/.claude/worktrees/x`
+  const world = { ...shared(kept(OLD_RUN, 'complete', { worktree: inner, branch: 'x' }), [ROOT, inner]), cwd: inner, top: `${inner}\n` }
+  world.files[`${inner}/src/a.ts`] = ''
+  const clock = stand(on, world)
+  const ui = await open($, inner)
+  await ui.press({ key: 'new review' })
+  await ui.press({ key: EXISTING })
+  Object.assign(world.files, kept(NEW_RUN, 'running', { branch: 'main' }))
+  await clock.advance(2 * POLL_MS)
+  expect(await shows(ui, '0 picked')).toBe(true)
+})
+
+test('a review whose chat was closed is not at work for ever', async ($, on) => {
+  // Nothing in it has changed for longer than any reviewer is silent.
+  const world = project({ files: { ...project().files, ...run(OLD_RUN, 'running'), ...run(NEW_RUN, 'complete') } })
+  const clock = stand(on, world)
+  await clock.advance(20 * 60_000)
+  const now = clock.now()
+  world.changed = path => (path.includes(OLD_RUN) ? now - 11 * 60_000 : now)
+  const ui = await open($)
+  expect(world.status).toBe(undefined)
+  expect(await shows(ui, 'more running')).toBe(false)
+  for (const path of Object.keys(world.files)) if (path.includes(`/${NEW_RUN}/`)) delete world.files[path]
+  await clock.advance(POLL_MS)
+  expect(await shows(ui, `Run ${OLD_RUN}`)).toBe(true)
+  // One that starts is shown, though that one says that it is running.
+  Object.assign(world.files, run('20260104T000000Z-ddd', 'running'))
+  await clock.advance(POLL_MS)
+  expect(await shows(ui, 'Run 20260104T000000Z-ddd')).toBe(true)
+  expect(world.toasts).toEqual([])
+})
+
+test('no end is told of a review that goes on out of sight', async ($, on) => {
+  const world = project({ files: { ...project().files, ...run(OLD_RUN, 'running') } })
+  const clock = stand(on, world)
+  await open($)
+  const later = Array.from({ length: 24 }, (_, at) => `202602${String(at + 1).padStart(2, '0')}T000000Z-aaa`)
+  for (const id of later) Object.assign(world.files, run(id, 'complete'))
+  await clock.advance(2 * POLL_MS)
+  expect(world.toasts).toEqual([])
+  Object.assign(world.files, run(OLD_RUN, 'complete'))
+  await clock.advance(POLL_MS)
+  expect(world.toasts.length).toBe(1)
+})
+
+test('a run names its worktree also where each keeps its own now', async ($, on) => {
+  const world = shared({ ...kept(OLD_RUN, 'complete', IN_W), [`${OTHER}/src/a.ts`]: 'other\n' })
+  world.answer = job => (job === 'plugin where' ? { folders: [], worktrees: [ROOT, OTHER], copies: {} } : {})
+  stand(on, world)
+  const ui = await open($)
+  await ui.press({ key: 'F1' })
+  await ui.press({ key: 'open' })
+  expect(jobs(world).find(({ job }) => job === 'plugin open')?.given).toMatchObject({ root: OTHER })
+  expect(await shows(ui, 'feature')).toBe(true)
+})
+
+test('a session reached through a link knows its own review', async ($, on) => {
+  const world = { ...shared(kept(OLD_RUN, 'complete', { branch: 'main' })), cwd: '/link/repo' }
+  const clock = stand(on, world)
+  const ui = await open($, '/link/repo')
+  await ui.press({ key: 'new review' })
+  await choose(ui)
+  await ui.press({ key: 'start' })
+  Object.assign(world.files, kept(NEW_RUN, 'running', { branch: 'main', target: 'path' }))
+  await clock.advance(2 * POLL_MS)
+  expect(await shows(ui, `Run ${NEW_RUN}`)).toBe(true)
+})
+
+test('once a worktree is gone its code is that of the copy, while there is one', async ($, on) => {
+  const copy = '/home/pat/.cache/adversarial-review/1/w'
+  const world = shared({ ...kept(OLD_RUN, 'complete', IN_W), [`${copy}/src/a.ts`]: 'reviewed\n', [`${ROOT}/src/a.ts`]: 'main\n' })
+  world.answer = job =>
+    job === 'plugin where'
+      ? { folders: [`${ROOT}/.adversarial-review`], worktrees: [ROOT], copies: { [`${ROOT}/.adversarial-review/${OLD_RUN}`]: copy } }
+      : {}
+  stand(on, world)
+  const ui = await open($)
+  await ui.press({ key: 'F1' })
+  expect((await ui.findAll({ type: 'Code' })).map(found => found.text).join('')).toContain('reviewed')
+  expect(await shows(ui, 'as it was reviewed')).toBe(true)
+  await ui.press({ key: 'open' })
+  expect(jobs(world).find(({ job }) => job === 'plugin open')?.given).toMatchObject({ root: ROOT })
+})
+
+test('a closed run is deleted from the folder it lies in', async ($, on) => {
+  const world = shared(kept(OLD_RUN, 'complete', { closed: { by: 'agent' } }, OTHER))
+  stand(on, world)
+  const ui = await open($)
+  await ui.press({ key: 'delete run' })
+  await ui.press({ key: 'delete' })
+  expect(jobs(world).find(({ job }) => job === 'tool delete')?.given).toEqual({ cwd: OTHER, run: `${OTHER}/.adversarial-review/${OLD_RUN}` })
+})
+
+test('where the reviews are is asked seldom, and at once after a tool was used', async ($, on) => {
+  const world = project()
+  const clock = stand(on, world)
+  await open($)
+  const count = () => world.located
+  const before = count()
+  await clock.advance(30 * POLL_MS)
+  expect(count()).toBe(before)
+  await clock.advance(150 * POLL_MS)
+  expect(count()).toBe(before + 1)
+  await call($, 'review_run', { action: 'list' })
+  await clock.advance(POLL_MS)
+  expect(count()).toBe(before + 2)
 })
 
 test('a finding that cannot be read is announced', async ($, on) => {
@@ -874,7 +1114,7 @@ test('a chat answers a terminal view, and starts what it is handed once', async 
 // dropped here, while the view said that the chat had it.
 test('a second review is started too, while the first still waits', async ($, on) => {
   const waiting = [PICKED, { ...PICKED, what: { scope: 'uncommitted' }, deep: false }]
-  const world = project({ isAtWork: true, answer: () => ({ review: waiting.shift() ?? null }) })
+  const world = project({ isAtWork: true, answer: job => (job === 'plugin meet' ? { review: waiting.shift() ?? null } : {}) })
   const clock = stand(on, world)
   world.files[`${HANDOFF}/call-1.json`] = ''
   await $.session.start(starting(true))

@@ -25,6 +25,8 @@ pub(crate) struct Code {
 	pub(crate) line: usize,
 	/// Its lines, or why there are none.
 	pub(crate) lines: Result<Vec<String>, String>,
+	/// What the person has to know of where it is from; mostly nothing.
+	pub(crate) note: &'static str,
 	/// What the file was like just before it was read.
 	stamp: Option<(u64, Option<SystemTime>)>,
 }
@@ -72,6 +74,7 @@ impl Code {
 			lines: lines(root, file),
 			file: file.to_owned(),
 			line: usize::try_from(line).unwrap_or(0),
+			note: "",
 		}
 	}
 
@@ -108,6 +111,7 @@ impl Code {
 			file: file.to_owned(),
 			line,
 			lines: Err(format!("{file} is not there")),
+			note: "",
 			stamp: None,
 		}
 	}

@@ -17,6 +17,7 @@ use crate::{
 	git,
 	json::Object,
 	path::{as_stored, real},
+	place::{self, WORDS},
 };
 
 /// How hard a model may think, by the names Claude Code has for it.
@@ -102,6 +103,8 @@ enum Kind {
 	Number,
 	/// Some texts.
 	Texts,
+	/// One of [`WORDS`](place::WORDS).
+	Place,
 	/// One of [`EFFORTS`].
 	Effort,
 	/// Some of them.
@@ -135,10 +138,11 @@ fn kind(place: &[&str]) -> Option<Kind> {
 		| ["agents", "models"] => Kind::Texts,
 		["agents", "efforts"] => Kind::Efforts,
 		["agents", "projects"] => Kind::Folders,
+		["runs", "place"] => Kind::Place,
 		[
 			"models" | "defaults" | "deep" | "cleanup" | "ignore" | "governing"
 			| "wovenspec" | "pane" | "path" | "profiles" | "checklists"
-			| "agents",
+			| "agents" | "runs",
 		]
 		| ["models" | "profiles" | "checklists", _]
 		| ["deep", "focus"] => Kind::More,
@@ -176,6 +180,11 @@ fn wrong(kind: Kind, value: &Value) -> Option<String> {
 			|| Some(format!("must be one of {}", efforts())),
 			no_effort,
 		),
+		Kind::Place => {
+			let known = value.as_str().is_some_and(|one| WORDS.contains(&one));
+			(!known)
+				.then(|| format!("must be {}, not {value}", WORDS.join(" or ")))
+		}
 		Kind::Texts | Kind::Efforts | Kind::Folders => {
 			let Some(all) = texts(value) else {
 				return Some("must list texts".into());
@@ -365,6 +374,12 @@ impl Settings {
 	pub fn read(root: &Path, home: Option<&Path>) -> Result<Self, String> {
 		let (mut all, mut own) = (Table::new(), Table::new());
 		let (mut unknown, mut files) = (Vec::new(), Vec::new());
+		// Every worktree goes by the main checkout's files here.
+		let main = place::main_of(root);
+		let is_main = main
+			.as_ref()
+			.is_none_or(|main| *main == as_stored(&real(root)));
+		let kept = place::word(main.as_deref().unwrap_or(root), home)?;
 		for Layer {
 			name,
 			mut table,
@@ -377,11 +392,24 @@ impl Settings {
 				));
 			}
 			look(&table, &[], &name, &mut unknown)?;
+			if is_project && !is_main {
+				let own = table.remove("runs");
+				let own = own.as_ref().and_then(|own| own.get("place"));
+				if own.is_some_and(|own| own.as_str() != Some(kept)) {
+					unknown.push(format!(
+						"{name}: runs.place, which only counts in the main \
+						 checkout's files and is {kept}"
+					));
+				}
+			}
 			put_over(&mut all, &table);
 			if !is_project {
 				put_over(&mut own, &table);
 			}
 			files.push((name, table));
+		}
+		if let Some(Value::Table(runs)) = all.get_mut("runs") {
+			runs.insert("place".into(), kept.into());
 		}
 		check_names(&all, &files, &mut unknown)?;
 		Ok(Self { all, own, unknown })

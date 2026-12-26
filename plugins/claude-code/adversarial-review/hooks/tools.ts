@@ -160,7 +160,7 @@ export const TOOLS: readonly Tool[] = [
     description:
       'The runs of /adversarial-review. settings gives what is set here; start begins one that a person asked for, writes the reviewer’s ' +
       'brief, and gives the agents or the workflow to launch; finish ends one and gives ' +
-      'the report, the conclusion, what was not checked, counts and high findings, and for an exact state in moved_on how the worktree differs from it by now; list and find say where runs stand, and what in one cannot be read; set records what became of findings; verdicts records what ' +
+      'the report, the conclusion, what was not checked, counts and high findings, and for an exact state in moved_on how the worktree differs from it by now; list and find say where runs stand, what in one cannot be read, and, where the worktrees of a repository share one place for them, the root that its files are in; set records what became of findings; verdicts records what ' +
       'verifiers made of them; close marks a run whose findings are all dealt with; reopen undoes that. Never edit a run’s files yourself.',
     inputSchema: object(
       {

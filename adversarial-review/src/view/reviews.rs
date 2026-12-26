@@ -99,6 +99,26 @@ impl Review {
 		}
 	}
 
+	/// The worktree it is of, by what was checked out there or else its folder's
+	/// name, where `known` are those there are.
+	pub(crate) fn worktree(&self, known: &[String]) -> String {
+		let facts = self.written.as_ref().ok().map(|one| &one.facts);
+		let of = facts.map_or("", |facts| &facts.worktree);
+		let branch = facts.map_or("", |facts| &facts.branch);
+		let above = self.folder.ancestors().nth(2).unwrap_or(&self.folder);
+		let folder = if of.is_empty() { above } else { Path::new(of) };
+		let name = folder.file_name().unwrap_or(folder.as_os_str());
+		let mut name = if branch.is_empty() {
+			name.to_string_lossy().into_owned()
+		} else {
+			branch.to_owned()
+		};
+		if !of.is_empty() && !known.iter().any(|one| one == of) {
+			name.push_str(" (removed)");
+		}
+		name
+	}
+
 	/// What was found, less nothing; none where it cannot be read.
 	pub(crate) fn findings(&self) -> &[Finding] {
 		self.written.as_ref().map_or(&[], |one| &one.findings)
@@ -170,25 +190,30 @@ pub(crate) struct Reader {
 }
 
 impl Reader {
-	/// The reviews in this folder, the newest first, if anything changed since
-	/// they were last asked for.
-	pub(crate) fn look(&mut self, out: &Path) -> Option<Vec<Rc<Review>>> {
+	/// The reviews in these folders, the newest first, if anything changed since
+	/// they were last asked for. Of two with one name it is that in the first.
+	pub(crate) fn look(&mut self, outs: &[PathBuf]) -> Option<Vec<Rc<Review>>> {
 		// One that is a link could be of another project.
-		let entries = fs::read_dir(out).ok().filter(|_| !out.is_symlink());
-		let entries = entries.into_iter().flatten().flatten();
-		let mut known = HashMap::new();
+		let outs = outs.iter().filter(|out| !out.is_symlink());
+		let entries = outs.filter_map(|out| fs::read_dir(out).ok());
+		let entries = entries.flatten().flatten();
+		let mut known: HashMap<String, _> = HashMap::new();
 		let mut is_new = !self.is_read;
 		for entry in entries {
 			let (id, folder) = (entry.file_name(), entry.path());
 			let id = id.to_string_lossy().into_owned();
 			// A link could have a review of another project's be changed here.
-			if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+			if !entry.file_type().is_ok_and(|kind| kind.is_dir())
+				|| known.contains_key(&id)
+			{
 				continue;
 			}
 			let Some(now) = stamps(&folder) else {
 				continue;
 			};
-			let kept = self.known.remove(&id).filter(|(then, _)| *then == now);
+			let kept = self.known.remove(&id).filter(|(then, review)| {
+				*then == now && review.folder == folder
+			});
 			let review = kept.map_or_else(
 				|| {
 					is_new = true;
@@ -271,6 +296,8 @@ pub(crate) mod made {
 			marks_verified: false,
 			is_closed: false,
 			exact: None,
+			worktree: String::new(),
+			branch: String::new(),
 		};
 		let check = Check {
 			name: "test gaps".to_owned(),
@@ -330,6 +357,8 @@ pub(crate) mod made {
 
 #[cfg(test)]
 mod tests {
+	use std::slice::from_ref;
+
 	use super::*;
 
 	/// Writes a review's files.
@@ -358,28 +387,28 @@ mod tests {
 		let folder = tempfile::tempdir().expect("a folder can be made");
 		let out = folder.path().join(".adversarial-review");
 		let mut reader = Reader::default();
-		assert_eq!(reader.look(&out), Some(Vec::new()));
-		assert_eq!(reader.look(&out), None);
+		assert_eq!(reader.look(from_ref(&out)), Some(Vec::new()));
+		assert_eq!(reader.look(from_ref(&out)), None);
 		put(&out, "20260101T000000Z-aaa", "");
 		put(&out, "20260102T000000Z-bbb", "");
 		// It is being made, and has no file yet.
 		fs::create_dir(out.join("20260103T000000Z-ccc")).expect("it is made");
 		fs::write(out.join("current"), "x").expect("it is written");
-		let first = reader.look(&out).expect("there are some");
+		let first = reader.look(from_ref(&out)).expect("there are some");
 		let ids: Vec<&str> = first.iter().map(|one| &*one.id).collect();
 		assert_eq!(ids, ["20260102T000000Z-bbb", "20260101T000000Z-aaa"]);
 		assert_eq!(first[0].asked(), "the branch");
 		assert_eq!(first[0].standing(), Standing::Settled);
-		assert_eq!(reader.look(&out), None);
+		assert_eq!(reader.look(from_ref(&out)), None);
 
 		put(&out, "20260101T000000Z-aaa", "{\"broken\": 1}\n");
-		let second = reader.look(&out).expect("one changed");
+		let second = reader.look(from_ref(&out)).expect("one changed");
 		assert!(Rc::ptr_eq(&first[0], &second[0]));
 		assert_eq!(second[1].standing(), Standing::Unreadable);
 		assert_eq!(second[1].asked(), "20260101T000000Z-aaa");
 
 		fs::remove_dir_all(out.join("20260102T000000Z-bbb")).expect("it goes");
-		assert_eq!(reader.look(&out).expect("one has gone").len(), 1);
+		assert_eq!(reader.look(from_ref(&out)).expect("one has gone").len(), 1);
 	}
 
 	/// A project may come from anybody, with whatever where its reviews are.
@@ -401,7 +430,9 @@ mod tests {
 		for to in [&*pipe, Path::new("/dev/zero")] {
 			let _ = fs::remove_file(&findings);
 			symlink(to, &findings).expect("it is made");
-			let all = Reader::default().look(&out).expect("there is one");
+			let all = Reader::default()
+				.look(from_ref(&out))
+				.expect("there is one");
 			assert_eq!(all.len(), 1);
 			let why = all[0].written.as_ref().expect_err("it is none");
 			assert_eq!(why, "findings.jsonl is not a plain file");
@@ -415,11 +446,15 @@ mod tests {
 		let folder = tempfile::tempdir().expect("a folder can be made");
 		put(folder.path(), "20260101T000000Z-aaa", "");
 		let mut reader = Reader::default();
-		reader.look(folder.path()).expect("there is one");
+		reader
+			.look(&[folder.path().to_owned()])
+			.expect("there is one");
 		let run = folder.path().join("20260101T000000Z-aaa");
 		for name in ["not_checked.jsonl", "conclusions.jsonl"] {
 			fs::write(run.join(name), "{}\n").expect("written");
-			let all = reader.look(folder.path()).expect("it changed");
+			let all = reader
+				.look(&[folder.path().to_owned()])
+				.expect("it changed");
 			let written = all[0].written.as_ref().expect("the rest reads");
 			let is_told = match name {
 				"not_checked.jsonl" => written.gaps.is_err(),
@@ -435,10 +470,12 @@ mod tests {
 		let folder = tempfile::tempdir().expect("a folder can be made");
 		put(folder.path(), "20260101T000000Z-aaa", "");
 		let mut reader = Reader::default();
-		reader.look(folder.path()).expect("there is one");
+		reader
+			.look(&[folder.path().to_owned()])
+			.expect("there is one");
 		let run = folder.path().join("20260101T000000Z-aaa");
 		fs::write(run.join("coverage.jsonl"), "{}\n").expect("written");
-		assert!(reader.look(folder.path()).is_some());
+		assert!(reader.look(&[folder.path().to_owned()]).is_some());
 	}
 
 	/// Only one that nobody can be at work on is offered to be ended.

@@ -5,7 +5,11 @@
 // hand.
 #![cfg(unix)]
 
+mod common;
+
 use std::{
+	env,
+	ffi::OsStr,
 	fs,
 	io::{Read, Write},
 	os::unix::fs::PermissionsExt,
@@ -53,6 +57,11 @@ struct Shown {
 impl Shown {
 	/// Starts the view in a folder.
 	fn new(folder: &Path) -> Self {
+		Self::with_programs(folder, None)
+	}
+
+	/// The same, where the computer's own programs are found as well.
+	fn with_programs(folder: &Path, programs: Option<&OsStr>) -> Self {
 		let home = TempDir::new().expect("a folder can be made");
 		let size = PtySize {
 			rows: 24,
@@ -67,7 +76,12 @@ impl Shown {
 		command.env("HOME", home.path());
 		command.env("TZ", "UTC");
 		// An editor of the test's own, and none of the computer's.
-		command.env("PATH", home.path().join("bin"));
+		let mut path = home.path().join("bin").into_os_string();
+		if let Some(programs) = programs {
+			path.push(":");
+			path.push(programs);
+		}
+		command.env("PATH", path);
 		command.env("TERM", "xterm-256color");
 		command.env_remove("NO_COLOR");
 		let child = pair.slave.spawn_command(command).expect("it starts");
@@ -343,6 +357,89 @@ fn the_code_is_that_of_the_state_reviewed() {
 	shown.press("c");
 	shown.see("The review is closed.");
 	assert!(!place.exists());
+}
+
+/// With one place for a repository the reviews of every worktree are there. A
+/// file is that of the worktree reviewed, and of the main checkout once that
+/// is gone.
+#[test]
+fn the_reviews_of_other_worktrees_are_there_too() {
+	// To ask git.
+	let path = env::var_os("PATH");
+	let held = TempDir::new().expect("a folder can be made");
+	let main = held.path().join("main");
+	let write = |name: &str, text: &str| {
+		let path = held.path().join(name);
+		fs::create_dir_all(path.parent().expect("a folder")).expect("made");
+		fs::write(path, text).expect("it is written");
+	};
+	let lines = |word: &str| -> String {
+		(1..=40).map(|n| format!("{word} {n};\n")).collect()
+	};
+	write("main/src/a.rs", &lines("in main"));
+	write(
+		"main/.claude/adversarial-review.toml",
+		"[runs]\nplace = \"main\"\n",
+	);
+	let git = |arguments: &[&str]| common::git(&main, arguments);
+	git(&["init", "-q", "-b", "main", "--template="]);
+	git(&["config", "user.name", "t"]);
+	git(&["config", "user.email", "t@example.invalid"]);
+	git(&["add", "-A"]);
+	git(&["commit", "-q", "-m", "x"]);
+	git(&["worktree", "add", "-q", "-b", "feature", "../w"]);
+	write("w/src/a.rs", &lines("in w"));
+	let facts = |id: &str, goal: &str| {
+		json!({
+			"run_id": id, "variant": "generic", "review": "goal-checked",
+			"mode": "base", "scope": "it", "base_commit": "",
+			"reviewer_model": "m", "goal_source": "argument", "goal": goal,
+			"state": "complete",
+		})
+	};
+	let run = |folder: &str, id: &str, facts: &Value| {
+		let at = format!("{folder}/{FOLDER}/{id}");
+		write(&format!("{at}/run.json"), &facts.to_string());
+		write(
+			&format!("{at}/findings.jsonl"),
+			&format!("{}\n", finding("F1", "It breaks")),
+		);
+		write(&format!("{at}/checks.jsonl"), "");
+	};
+	let mut kept = facts(RUN, "Kept in main");
+	let w = common::real(&held.path().join("w"));
+	kept["worktree"] = json!(w);
+	kept["branch"] = json!("feature");
+	run("main", RUN, &kept);
+	run(
+		"w",
+		"20260101T120000Z-abc",
+		&facts("20260101T120000Z-abc", "From before"),
+	);
+
+	let mut shown = Shown::with_programs(&main, path.as_deref());
+	shown.see("Kept in main");
+	shown.see("From before");
+	shown.see("feature");
+	shown.press("\r");
+	shown.see("▸30 in w 30;");
+	shown.press("q");
+	assert!(shown.end());
+
+	git(&["worktree", "remove", "--force", "../w"]);
+	let mut shown = Shown::with_programs(&main, path.as_deref());
+	shown.see("Kept in main");
+	shown.press("\r");
+	shown.see("▸30 in main 30;");
+	shown.see("Its worktree is gone");
+	shown.press("1");
+	shown.see("F1: Fixed. What changed?");
+	shown.press("done\r");
+	shown.see("all dealt with");
+	thread::sleep(Duration::from_millis(800));
+	shown.press("c");
+	shown.see("The review is closed.");
+	assert!(!held.path().join("w").exists());
 }
 
 /// Reviewers write while the person watches.

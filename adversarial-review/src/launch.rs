@@ -15,6 +15,7 @@ use crate::{
 	git,
 	json::Object,
 	path::told,
+	place::Place,
 	settings::{Asked, Checklist, Chosen, Settings},
 	start::{self, Change, Choices},
 	target::{self, Measurement, Parts},
@@ -163,6 +164,12 @@ pub(crate) fn launch(
 		            a person"
 			.into());
 	}
+	let place = if git::root(&root)?.is_some() {
+		Place::of(&root, home)?
+	} else {
+		Place::own(root.clone())
+	};
+	let kept = place.note;
 	// Before anything is made, since it may be refused.
 	let verifier = settings.verifier(order.verifier_model)?;
 	let is_off = order.is_by_session && settings.is_without_wovenspec();
@@ -203,6 +210,7 @@ pub(crate) fn launch(
 		chosen: chosen.clone(),
 		is_by_session: order.is_by_session,
 		described: order.described,
+		place,
 	};
 	let ignored = config::ignored(&root, home)?;
 	// How to see what a copy no longer has, for whoever verifies.
@@ -295,6 +303,11 @@ pub(crate) fn launch(
 			(told_of, names, parts, target.is_git, run, root.clone())
 		}
 	};
+	if !kept.is_empty() {
+		let notes = told_of["notes"].as_array().cloned().unwrap_or_default();
+		let kept = Value::from(kept);
+		told_of["notes"] = notes.into_iter().chain([kept]).collect();
+	}
 	if !order.is_deep {
 		let agents = agents(&run, &root, &parts, &chosen);
 		let count = agents.as_array().map_or(0, Vec::len);

@@ -24,7 +24,8 @@ They go by the session's directory; for another project give its folder as `cwd`
 `--list`, `--list-pending`, `--list-resolved` or `--list-closed` (alone):
 `review_run` with `{"action": "list"}`, and with the last three also `"status":
 "pending"`, `"resolved"` or `"closed"`. Show the runs as a table: id, age in days,
-status, review, and how many findings have each status. A run is **pending** while its
+status, review, and how many findings have each status; and `branch`, with "(removed)" where
+`is_worktree_gone`, if the runs have one: they are then those of all the repository's worktrees. A run is **pending** while its
 reviewer is running or any finding is `open`, **resolved** when none is,
 and **closed** once `close` has marked it; a resolved or closed run may
 still hold `deferred` findings, shown in its counts. A run marked `unreadable` has damaged or missing
@@ -51,7 +52,9 @@ Otherwise begin with what `find` gives as `conclusion` and `not_checked`, in a l
 A finding was true of the tree the review saw (`base_commit` and the code
 then). An empty `base_commit` means there was no commit, often because the code
 is not in a git repository: there is nothing to compare with, so go by the
-files. Anchors rot. For each `open` finding, read the code now:
+files. Where `find` gave a `root`, the files are there and not in this session's folder: with
+`is_worktree_gone` that is the main checkout, where the change may have been merged or not, so say
+which you find. Anchors rot. For each `open` finding, read the code now:
 
 - Open `file` near `line`. If the code moved, find it by the symbol or text
   the finding names.

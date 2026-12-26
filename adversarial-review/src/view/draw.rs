@@ -333,7 +333,11 @@ fn review_lines(state: &State, review: &Review, room: usize) -> Vec<Pieces> {
 	} else {
 		and(count - review.open(), "done")
 	};
-	let day = when(state, review);
+	let mut day = when(state, review);
+	if state.names_worktrees {
+		let of = plain_line(&review.worktree(&state.worktrees));
+		day = format!("{day} · {}", cut(&of, room.saturating_sub(30).max(8)));
+	}
 	let long = width(&day) + width(&word) + width(&more) + 8;
 	let more = if long > room { String::new() } else { more };
 	lines.push(vec![
@@ -416,6 +420,10 @@ fn code_lines(
 	};
 	let mut shown = Vec::new();
 	let mut rows = rows;
+	if !code.note.is_empty() {
+		shown.push(vec![piece(cut(code.note, room), Some(Tag::Error))]);
+		rows = rows.saturating_sub(1);
+	}
 	if code.is_short() {
 		let count = lines.len();
 		let s = if count == 1 { "" } else { "s" };
@@ -643,6 +651,10 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 	};
 	let with = format!("{}{by}", facts.reviewed_with());
 	all.add(muted(&plain_line(&with)));
+	if state.names_worktrees {
+		let of = review.worktree(&state.worktrees);
+		all.add(muted(&plain_line(&format!("Worktree: {of}"))));
+	}
 	all.gap();
 	if is_running {
 		let words = if stopped.is_some() {
@@ -2419,6 +2431,33 @@ export async function charge(card: Card, order: Order) {
 			&shown(&state, 112, 44),
 			&["opus at high effort, started by a session"],
 		);
+	}
+
+	/// Reviews of several worktrees are told apart by what is checked out
+	/// there; of one alone it need not be said.
+	#[test]
+	fn a_review_says_which_worktree_it_is_of() {
+		let of = |id: &str, branch: &str, worktree: &str| {
+			let review = with(review(id, vec![]), |facts| {
+				facts.branch = branch.to_owned();
+				facts.worktree = worktree.to_owned();
+			});
+			Rc::new(review)
+		};
+		let mut state = state();
+		state.worktrees = vec!["/work/harbor-app".into(), "/work/w".into()];
+		let main = of(OPEN, "trunk", "");
+		state.take(vec![Rc::clone(&main)]);
+		assert!(!shown(&state, 112, 44).contains("trunk"));
+		state.take(vec![
+			of(RUNNING, "feature-w", "/work/w"),
+			main,
+			of("20260101T000000Z-old", "", "/work/gone"),
+		]);
+		let screen = shown(&state, 112, 44);
+		for words in ["feature-w", "trunk", "gone (removed)"] {
+			assert!(screen.contains(words), "{words}: {screen}");
+		}
 	}
 
 	/// Whoever acts on the findings is to know that the code is another now.

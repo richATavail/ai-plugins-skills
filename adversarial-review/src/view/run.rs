@@ -2,7 +2,7 @@
 //! what the keys ask, and leaving the terminal as it was.
 
 use std::{
-	collections::VecDeque,
+	collections::{HashMap, VecDeque},
 	env, fs,
 	io::{self, IsTerminal, stdout},
 	mem, panic,
@@ -49,6 +49,8 @@ use super::{
 use crate::{
 	editor, exact,
 	handoff::{self, Caller, Chat, Given, What},
+	path::told,
+	place::{self, Place as Kept, Reviewed},
 	runs::{self, FOLDER, Settling},
 };
 
@@ -57,6 +59,13 @@ const LOOK: Duration = Duration::from_secs(1);
 
 /// The longest it waits for a key, so that being told to end is noticed.
 const WAIT: Duration = Duration::from_millis(250);
+
+/// How often it is asked anew where the reviews are.
+const PLACE: Duration = Duration::from_secs(30);
+
+/// What is said beside code when the worktree it was reviewed in is no more.
+const GONE: &str =
+	"Its worktree is gone. This is the main checkout's file, which may differ.";
 
 /// How often the chats are asked anew.
 const CALL: Duration = Duration::from_secs(3);
@@ -128,9 +137,19 @@ fn settle(
 	})
 }
 
-/// Does what the person asked to a review of those in `out`, and says what
-/// came of it.
-fn perform(out: &Path, act: &Act) -> Result<Done, String> {
+/// Finds out where the reviews of a project are, and of which worktrees they can
+/// be.
+fn look_for(
+	root: &Path,
+	home: Option<&Path>,
+) -> Result<(Kept, Vec<String>), String> {
+	let place = Kept::of(root, home)?;
+	let worktrees = place.known().iter().map(|one| told(one)).collect();
+	Ok((place, worktrees))
+}
+
+/// Does what the person asked to the review in `run`, and says what came of it.
+fn perform(run: &Path, act: &Act) -> Result<Done, String> {
 	let now = SystemTime::now();
 	let yes = |words: &str| Done::Yes(words.to_owned());
 	Ok(match act {
@@ -146,27 +165,25 @@ fn perform(out: &Path, act: &Act) -> Result<Done, String> {
 				Verdict::Invalid => "is no defect",
 				Verdict::Later => "is for later",
 			};
-			let run = out.join(&about.review);
-			settle(&run, about, verdict.status(), Some(words), told)?
+			settle(run, about, verdict.status(), Some(words), told)?
 		}
 		Act::Unsettle(about) => {
-			let run = out.join(&about.review);
-			settle(&run, about, "open", None, "is open again")?
+			settle(run, about, "open", None, "is open again")?
 		}
-		Act::Close(id) => {
-			runs::close_by_person(&out.join(id), now)?;
+		Act::Close(_) => {
+			runs::close_by_person(run, now)?;
 			yes("The review is closed. c opens it again, and x deletes it.")
 		}
-		Act::Reopen(id) => {
-			runs::reopen(&out.join(id))?;
+		Act::Reopen(_) => {
+			runs::reopen(run)?;
 			yes("The review is open again.")
 		}
-		Act::Delete(id) => {
-			runs::delete(&out.join(id), out)?;
+		Act::Delete(_) => {
+			runs::delete(run, run.parent().unwrap_or(run))?;
 			yes("The review is deleted.")
 		}
-		Act::End(id) => {
-			if runs::end_stopped(&out.join(id), QUIET, now)? {
+		Act::End(_) => {
+			if runs::end_stopped(run, QUIET, now)? {
 				yes("The review is ended. What was found stays.")
 			} else {
 				Done::No("Something in it just changed, so it goes on.".into())
@@ -242,6 +259,8 @@ const fn breaking(event: &mut Event) {
 
 /// What was looked up while the view went on.
 enum Found {
+	/// Where the reviews are.
+	Where(Result<(Kept, Vec<String>), String>),
 	/// What git says changed.
 	Changes(Option<Changes>),
 	/// How much there is to read in what was picked.
@@ -265,7 +284,11 @@ struct Running {
 	/// The project's folder.
 	root: PathBuf,
 	/// Where its reviews are.
-	out: PathBuf,
+	place: Kept,
+	/// When that was last asked for, and whether it is being.
+	placed: (Instant, bool),
+	/// What each review is of, by its folder.
+	reviewed: HashMap<PathBuf, Reviewed>,
 	/// The person's own folder, where their editor is set.
 	home: Option<PathBuf>,
 	/// Reads the reviews.
@@ -320,12 +343,60 @@ struct Running {
 impl Running {
 	/// Reads the reviews again that changed. Returns whether any did.
 	fn look_at_reviews(&mut self) -> bool {
-		let found = self.reader.look(&self.out);
+		self.look_for_place();
+		let found = self.reader.look(&self.place.folders);
 		let is_new = found.is_some();
 		if let Some(reviews) = found {
 			self.state.take(reviews);
 		}
 		is_new
+	}
+
+	/// Has it found out now and then where the reviews are, since worktrees come
+	/// and go. That asks git, so the view goes on meanwhile.
+	fn look_for_place(&mut self) {
+		let (asked, is_asking) = self.placed;
+		// Where the folder is gone there is no better answer than the last.
+		if is_asking || asked.elapsed() < PLACE || !self.root.is_dir() {
+			return;
+		}
+		self.placed = (Instant::now(), true);
+		let (root, home) = (self.root.clone(), self.home.clone());
+		let found = self.found.0.clone();
+		thread::spawn(move || {
+			// The view may have ended meanwhile.
+			let _ = found.send(Found::Where(look_for(&root, home.as_deref())));
+		});
+	}
+
+	/// Takes where the reviews are.
+	fn take_place(&mut self, (place, worktrees): (Kept, Vec<String>)) {
+		self.state.worktrees = worktrees;
+		self.place = place;
+		self.reviewed.clear();
+	}
+
+	/// The folder of a review.
+	fn folder_of(&self, id: &str) -> PathBuf {
+		let found = self.state.reviews.iter().find(|one| one.id == id);
+		found.map_or_else(|| self.place.out.join(id), |one| one.folder.clone())
+	}
+
+	/// What the review shown is of: the folder its findings' files are in.
+	fn reviewed_shown(&mut self) -> Reviewed {
+		let shown = self.state.review().and_then(|review| {
+			Some((review.folder.clone(), review.written.as_ref().ok()?))
+		});
+		let Some((folder, written)) = shown else {
+			return Reviewed {
+				root: self.root.clone(),
+				is_gone: false,
+			};
+		};
+		let found = self.reviewed.entry(folder);
+		let found = found
+			.or_insert_with_key(|run| place::reviewed(run, &written.facts));
+		found.clone()
 	}
 
 	/// The copy that was read for the review shown, if it was of one.
@@ -340,7 +411,7 @@ impl Running {
 	fn look_at_code(&mut self) -> bool {
 		let finding = self.state.finding_shown();
 		let finding = finding.filter(|one| !one.file.is_empty());
-		let Some(finding) = finding else {
+		let Some(finding) = finding.cloned() else {
 			let had_any = self.state.code.is_some();
 			self.state.show_code(None);
 			return had_any;
@@ -348,12 +419,20 @@ impl Running {
 		let (file, line) = (&finding.file, finding.line);
 		// The lines are those of the state that was reviewed, while it is here.
 		let copy = self.copy_shown();
-		let root = copy.as_ref().unwrap_or(&self.root);
-		let is_of = |code: &Rc<Code>| code.is_of(root, file, line);
+		let of = self.reviewed_shown();
+		let note = if of.is_gone && copy.is_none() {
+			GONE
+		} else {
+			""
+		};
+		let root = copy.as_ref().unwrap_or(&of.root);
+		let is_of =
+			|code: &Rc<Code>| code.is_of(root, file, line) && code.note == note;
 		if self.state.code.as_ref().is_some_and(is_of) {
 			return false;
 		}
-		let code = Code::read(root, file, line);
+		let mut code = Code::read(root, file, line);
+		code.note = note;
 		self.state.show_code(Some(Rc::new(code)));
 		true
 	}
@@ -364,6 +443,12 @@ impl Running {
 		let mut is_new = false;
 		while let Ok(found) = self.found.1.try_recv() {
 			match found {
+				Found::Where(place) => {
+					self.placed.1 = false;
+					if let Ok(place) = place {
+						self.take_place(place);
+					}
+				}
 				Found::Changes(changes) => {
 					self.is_asking = false;
 					self.state.new.tree.is_git = changes.is_some();
@@ -619,7 +704,7 @@ impl Running {
 	/// Opens a finding's place in the person's editor. That may take a moment,
 	/// in which the view goes on.
 	fn open(&mut self, file: String, line: i64) {
-		let (root, home) = (self.root.clone(), self.home.clone());
+		let (root, home) = (self.reviewed_shown().root, self.home.clone());
 		let told = self.told.0.clone();
 		self.state.done(Done::Yes("Opening it…".to_owned()));
 		thread::spawn(move || {
@@ -663,14 +748,23 @@ impl Running {
 			_ => {}
 		}
 		let begun = Instant::now();
-		let done = perform(&self.out, act).unwrap_or_else(|mut why| {
+		let of = match act {
+			Act::Settle(about, ..) | Act::Unsettle(about) => &about.review,
+			Act::Close(id)
+			| Act::Reopen(id)
+			| Act::Delete(id)
+			| Act::End(id) => id,
+			_ => "",
+		};
+		let run = self.folder_of(of);
+		let done = perform(&run, act).unwrap_or_else(|mut why| {
 			why.push('.');
 			Done::No(why)
 		});
-		if let (Done::Yes(_), Act::Close(id) | Act::Delete(id), Some(home)) =
+		if let (Done::Yes(_), Act::Close(_) | Act::Delete(_), Some(home)) =
 			(&done, act, &self.home)
 		{
-			exact::let_go(&self.out.join(id), home);
+			exact::let_go(&run, home);
 		}
 		self.look_at_reviews();
 		self.state.done(done);
@@ -964,7 +1058,10 @@ pub fn run(here: &Path, settings_at: PathBuf, home: PathBuf) -> io::Result<()> {
 		found: channel(),
 		leaving: None,
 		is_away: Arc::clone(&is_away),
-		out: root.join(FOLDER),
+		// What is wrong in a setting is told where a review is started.
+		place: Kept::own(root.clone()),
+		placed: (Instant::now(), false),
+		reviewed: HashMap::new(),
 		home: Some(home),
 		reader: Reader::default(),
 		settings: settings_at,
@@ -981,6 +1078,9 @@ pub fn run(here: &Path, settings_at: PathBuf, home: PathBuf) -> io::Result<()> {
 		keys_still: Instant::now(),
 		chosen: None,
 	};
+	if let Ok(place) = look_for(&running.root, running.home.as_deref()) {
+		running.take_place(place);
+	}
 	running.look_at_reviews();
 	running.look_at_settings();
 

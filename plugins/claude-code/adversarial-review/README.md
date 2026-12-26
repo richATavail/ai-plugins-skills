@@ -115,6 +115,34 @@ stack of patches gets a review for each.
 It is a permission and no lock: a session that ignores its instructions can launch agents
 without this plugin.
 
+## Keep the reviews of all worktrees together
+
+Each worktree has reviews of its own, which go when it is removed. To have those of a repository in one
+place, its main checkout, set this in your own `~/.claude/adversarial-review.toml`, or in the main
+checkout's `.claude/adversarial-review.toml`:
+
+```toml
+[runs]
+place = "main"       # or "worktree", as shipped
+```
+
+- **A review outlives its worktree.** Its files are then shown from the main checkout, which is said, since
+  they may differ there; for an [exact state](skills/adversarial-review/README.md#reviewing-an-exact-state)
+  the code is that of the copy, while there is one.
+- **The pane and the terminal view show all of them**, each with what its worktree has checked out.
+  Those from before are shown where they lie; nothing is moved.
+- **Any worktree will do** to settle a finding or close a review.
+- **Every worktree goes by the same setting**, so one in a worktree's own copy of the project's file does
+  not count. You are told if there is one that says otherwise.
+- **`git clean -fdx` in the main checkout** deletes the reviews of all worktrees.
+- **A session that was started in another worktree** has the reviews outside of its folder, and Claude
+  Code asks before a reviewer reads its brief there. One started in the main checkout does not. To
+  allow it once, name the main checkout's `.adversarial-review` in `permissions.additionalDirectories`.
+- **Taking the setting back** moves nothing either. Reviews that lie in the main checkout go on
+  being of their worktree, but are then found only from the main checkout.
+- A repository without a main checkout, such as a bare one, keeps to one place for each worktree, and
+  says so when a review starts.
+
 ## Claude's tools
 
 A review and what follows it use five tools of the plugin's, which Claude loads when
@@ -186,7 +214,11 @@ One is shipped, `plan`, which reviews a plan or a design by a checklist made for
 Type `/review-pane`. With no review in the project it offers a new one;
 otherwise it shows the latest run. The pane
 polls the run folder every two seconds, so findings appear as the reviewer
-writes them. Give it the keyboard with ctrl+x then tab. The keys:
+writes them. Several reviews can be at work at once: the status line adds them up, the pane
+says how many more there are, and you are told when each ends. One that starts takes the pane
+only once the one you see is over, and never from one you picked. One in which nothing has
+changed for 10 minutes no longer counts as at work: its chat was most likely closed. End it in the
+terminal view. Give it the keyboard with ctrl+x then tab. The keys:
 
 | Key | Does |
 |---|---|
@@ -195,7 +227,7 @@ writes them. Give it the keyboard with ctrl+x then tab. The keys:
 | `c` | Show or hide why the reviewer concluded what it did, and what it did not check |
 | `o` | Open the selected finding's file and line in your editor |
 | `r` | Open the list of recent reviews (press again to close) |
-| `w` | Start a new review, unless one is running (see below) |
+| `w` | Start a new review (see below) |
 | `x` | Delete the run on screen, when it is closed (asks first: `y` deletes, `x` cancels) |
 | `0` to `9` | Pick the latest run, or a numbered run from the chooser |
 
@@ -388,7 +420,8 @@ read; `coverage.jsonl`, those it did read; and `left_out.jsonl` and `git_ignored
 those it was not given. An empty `lock` keeps two programs from writing at once.
 
 - **The project** is the git repository, whichever of its folders you are in. Each
-  worktree has reviews of its own, which go when the worktree is removed. Without git it
+  worktree has reviews of its own, which go when the worktree is removed, unless you
+  [keep them together](#keep-the-reviews-of-all-worktrees-together). Without git it
   is the folder Claude was started in or, when you picked something outside of that, the
   folder that holds what you picked.
 - **Git passes over the folder**, by a line in the repository's own `.git/info/exclude`, so

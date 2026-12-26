@@ -158,8 +158,9 @@ It makes the run's directory and files, keeps them out of git, leaves out
 - `agents`, whom to launch, or for `deep` `workflow`, what the workflow is given;
 - `stat`, the size of the change, and `untracked`, the files in scope that the
   diff does not show;
+- `notes`, if there are any: tell the user each;
 - for an exact state, `copy`, which the reviewer reads, `tree`, which is the `base` for the next patch of
-  a stack, and `notes`, what is not reviewed. Tell the user each of the `notes`, and that
+  a stack, and among the `notes` what is not reviewed. Tell the user that
   Claude Code may ask before the reviewer reads `copy`; `access` says how to allow it once for all.
 
 An exact state refuses `variant` `wovenspec` where the live files are not in that state: tell the user, and
@@ -178,7 +179,7 @@ background; do not wait on it in the same turn. Tell the user the review has
 started, with `costs`, and where the run directory is (the pane shows it live), then end
 the turn. Do not poll. The agent's completion arrives as a notification;
 continue at §7 then. If you no longer have the run directory,
-`.adversarial-review/current` in the root names the run.
+`review_run` with `{"action": "list", "status": "pending"}` lists it, by what was asked.
 
 ## 6b. Launch the deep review
 

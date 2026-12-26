@@ -64,7 +64,21 @@ export type RunView = {
   // Why, by each of them.
   reasons: string[]
   gaps: GapView[]
+  // Where the paths of its findings start: the worktree that was reviewed, or
+  // the main checkout once that is gone.
   root: string
+  // Where the code beside a finding is read: there, or, once the worktree is
+  // gone, in the copy that was reviewed, while there is one.
+  codeRoot: string
+  // The run's own folder.
+  folder: string
+  // The worktree it is of, by what was checked out there, where the worktrees
+  // of a repository share one place for their reviews, or did when it began;
+  // else ''.
+  worktree: string
+  isWorktreeGone: boolean
+  // How many other reviews are at work.
+  othersRunning: number
 }
 
 /** What the person decided about a path in the new-review tree. */
@@ -122,6 +136,8 @@ export type RunChoice = {
   when: string
   standing: string
   text: string
+  // As for a run; '' where it need not be said.
+  worktree: string
 }
 
 export type Excerpt = {
@@ -152,8 +168,6 @@ declare module 'claude-code' {
       choices: RunChoice[]
       excerpt: Excerpt | null
       builder: Builder
-      // Whether the newest run is still going, whichever run is on screen.
-      busy: boolean
     }
   }
 }

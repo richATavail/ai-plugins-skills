@@ -258,12 +258,13 @@ test('where a run stands comes from its state and its findings', () => {
 })
 
 test('a chooser row fits its width, giving up the goal before the date and state', () => {
-  const run = { id: 'x', when: 'Oct 9, 3:11 AM', standing: '1 open', text: 'A long goal that goes on and on' }
+  const run = { id: 'x', when: 'Oct 9, 3:11 AM', standing: '1 open', text: 'A long goal that goes on and on', worktree: '' }
   for (const width of [12, 20, 30, 50, 90]) {
     expect(choiceLabel(run, width, true).length <= width).toBe(true)
   }
   expect(choiceLabel(run, 90, false)).toBe('Oct 9, 3:11 AM · 1 open · A long goal that goes on and on')
   expect(choiceLabel(run, 24, false)).toBe('Oct 9, 3:11 AM · 1 open')
+  expect(choiceLabel({ ...run, worktree: 'feature' }, 90, false)).toBe('Oct 9, 3:11 AM · feature · 1 open · A long goal that goes on and on')
 })
 
 test('a run is closed only when its run.json carries the marker', () => {

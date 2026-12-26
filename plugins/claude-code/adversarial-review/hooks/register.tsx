@@ -17,8 +17,11 @@ import {
   excerpt,
   filterFindings,
   isRunId,
+  namesWorktree,
   rule,
+  reviewedIn,
   runIds,
+  runningText,
   severityText,
   statusText,
   stepSelection,
@@ -35,7 +38,6 @@ import {
   treeRows,
 } from './tree'
 import type { Found } from './tree'
-import type { Said } from './summary'
 import { TOOLS, givenBy, jobOf } from './tools.ts'
 import type { ToolName } from './tools.ts'
 
@@ -46,6 +48,14 @@ const WIDE = 90
 const LIST_WIDTH = 36
 const GUTTER = 2
 const RUN_CHOICES = 8
+const QUIET_MS = 10 * 60_000
+// How many of the newest runs are looked at for being at work.
+const LOOKED_AT = 24
+// After how many looks at the disk it is asked again where the reviews are: 30
+// seconds where the worktrees share one place, since worktrees come and go, and
+// else 5 minutes, since every session does so.
+const LOCATE_SHARED = 15
+const LOCATE_OWN = 150
 // The skill's full name, the only one Claude Code lists it under.
 const REVIEW = 'adversarial-review:adversarial-review'
 
@@ -74,7 +84,6 @@ const choicesAtom = atom({ plugin: 'adversarial-review', key: 'choices' } as con
 const excerptAtom = atom({ plugin: 'adversarial-review', key: 'excerpt' } as const, null)
 
 const builderAtom = atom({ plugin: 'adversarial-review', key: 'builder' } as const, NO_BUILDER)
-const busyAtom = atom({ plugin: 'adversarial-review', key: 'busy' } as const, false)
 
 // Windows may look a new program over for some seconds before it first starts,
 // and measuring a large project takes some too.
@@ -82,19 +91,6 @@ const PROGRAM_TIMEOUT_MS = 60_000
 
 // Copying itself includes asking an older copy for its version, which may be slow to start.
 const INSTALL_TIMEOUT_MS = 30_000
-
-type Files = {
-  root: string
-  runText: string
-  findingsText: string
-  checksText: string
-  said: Said
-  runs: string[]
-  // The newest run's run.json, whichever run is on screen; '' if unreadable.
-  newestText: string
-  // Each listed run's run.json and findings.jsonl; read only while the chooser is open.
-  summaries: [string, string, string][]
-}
 
 async function readOptional($: EngineInterface, path: string): Promise<string> {
   try {
@@ -109,52 +105,91 @@ async function readIfThere($: EngineInterface, path: string): Promise<string | n
   return (await $.fs.exists(path)) ? await $.fs.read(path) : null
 }
 
-// The session may start in a subdirectory, and the output directory sits at the
-// repository root, so look in the working directory and each one above it.
-async function readRun($: EngineInterface, cwd: string, pinned: string | null): Promise<Files | null> {
-  for (const root of rootsAbove(cwd)) {
-    const base = `${root}/${OUTPUT}`
+/**
+ * Where the reviews are when the worktrees of a repository share one place:
+ * their folders; the worktrees that the runs may be of; and by its folder the
+ * copy that a run's reviewer read, while there is one.
+ */
+type Places = { folders: string[]; worktrees: string[]; copies: Record<string, string> }
+const NO_PLACES: Places = { folders: [], worktrees: [], copies: {} }
+
+/** A run on the disk: its ID, and the folder of a project that its `.adversarial-review/` lies in. */
+type Spot = { id: string; above: string }
+
+const folderOf = ({ id, above }: Spot): string => `${above}/${OUTPUT}/${id}`
+
+/**
+ * Every run there is, the newest first. The session may start in a
+ * subdirectory, and the output directory sits at the repository root, so it is
+ * looked for in the working directory and each one above it; unless the
+ * worktrees share one place, which the program names.
+ */
+async function findRuns($: EngineInterface, cwd: string): Promise<Spot[]> {
+  const bases = places.folders.length > 0 ? places.folders : rootsAbove(cwd).map(root => `${root}/${OUTPUT}`)
+  const found = new Map<string, Spot>()
+  for (const base of bases) {
     if (!(await $.fs.exists(base))) continue
-    const entries = await $.fs.list(base)
-    const runs = runIds(
-      entries.filter(entry => entry.kind === 'dir').map(entry => entry.name),
-      RUN_CHOICES,
-    )
-    // A pinned or current run that is gone (deleted here or elsewhere) gives
-    // way to the newest one left.
-    const wanted = [pinned ?? '', (await readOptional($, `${base}/current`)).trim(), runs[0] ?? '']
-    let runId = ''
-    for (const id of wanted) {
-      if (id !== '' && (await $.fs.exists(`${base}/${id}/run.json`))) {
-        runId = id
-        break
-      }
-    }
-    if (runId === '') return null
-    const summaries: [string, string, string][] = []
-    if (pickerOpen) {
-      for (const id of runs) {
-        summaries.push([id, await readOptional($, `${base}/${id}/run.json`), await readOptional($, `${base}/${id}/findings.jsonl`)])
-      }
-    }
-    return {
-      root,
-      runs,
-      summaries,
-      runText: await $.fs.read(`${base}/${runId}/run.json`),
-      findingsText: await $.fs.read(`${base}/${runId}/findings.jsonl`),
-      checksText: await readOptional($, `${base}/${runId}/checks.jsonl`),
-      said: {
-        gaps: await readIfThere($, `${base}/${runId}/not_checked.jsonl`),
-        conclusions: await readIfThere($, `${base}/${runId}/conclusions.jsonl`),
-      },
-      newestText: await readOptional($, `${base}/${runs[0] ?? runId}/run.json`),
-    }
+    const above = base.slice(0, -OUTPUT.length - 1)
+    const names = (await $.fs.list(base)).filter(entry => entry.kind === 'dir').map(entry => entry.name)
+    // Of two with one name, that in the first folder.
+    for (const id of runIds(names, Infinity)) if (!found.has(id)) found.set(id, { id, above })
+    if (places.folders.length === 0) break
   }
-  return null
+  return [...found.values()].sort((a, b) => (a.id < b.id ? 1 : -1))
 }
 
-let wasRunning = false
+/** A run as the pane has it, with what it is of. */
+async function viewOf($: EngineInterface, spot: Spot): Promise<RunView> {
+  const folder = folderOf(spot)
+  const runText = await $.fs.read(`${folder}/run.json`)
+  const view = buildRun(runText, await $.fs.read(`${folder}/findings.jsonl`), await readOptional($, `${folder}/checks.jsonl`), spot.above, {
+    gaps: await readIfThere($, `${folder}/not_checked.jsonl`),
+    conclusions: await readIfThere($, `${folder}/conclusions.jsonl`),
+  })
+  if (places.folders.length === 0 && !namesWorktree(runText)) return { ...view, folder }
+  const of = reviewedIn(runText, spot.above, places.worktrees)
+  return { ...view, folder, ...of, codeRoot: (of.isWorktreeGone ? places.copies[folder] : undefined) ?? of.root }
+}
+
+/** Whether nothing in a run has changed for longer than a reviewer is silent; the terminal view has the same rule. */
+async function isAbandoned($: EngineInterface, folder: string): Promise<boolean> {
+  const changed = Math.max(0, ...(await $.fs.list(folder)).map(entry => entry.mtimeMs))
+  return changed > 0 && (await $.clock.now()) - changed >= QUIET_MS
+}
+
+/** The runs at work among the newest, by their `run.json`. One that is over stays so, and is not read again. */
+async function findRunning($: EngineInterface, runs: Spot[]): Promise<{ spot: Spot; runText: string }[]> {
+  const running: { spot: Spot; runText: string }[] = []
+  for (const spot of runs.slice(0, LOOKED_AT)) {
+    const folder = folderOf(spot)
+    if (overRuns.has(folder)) continue
+    const runText = await readOptional($, `${folder}/run.json`)
+    try {
+      if (buildRun(runText, '').state !== 'running') overRuns.add(folder)
+      // Of one whose chat was closed that is said for ever.
+      else if (!(await isAbandoned($, folder))) running.push({ spot, runText })
+    } catch {
+      // It is being written; the next look reads it.
+    }
+  }
+  return running
+}
+
+// None where each worktree keeps its own reviews, or the program cannot say.
+let places = NO_PLACES
+// How many looks at the disk since that was asked, and whether it is to be now.
+let looksSince = 0
+let isDue = true
+let isLocating = false
+// The session's folder without links, once that is known.
+let realCwd: string | null = null
+// The folders of runs seen to be over.
+const overRuns = new Set<string>()
+// Those seen at work, by their folder, so that the end of each is told.
+let atWork = new Map<string, Spot>()
+// The run on screen where the person picked none, and the newest there was.
+let shownRun = ''
+let newestRun = ''
 let lastSeen = ''
 let lastCwd = ''
 let pinnedRun: string | null = null
@@ -262,7 +297,7 @@ async function startAsked($: EngineInterface, asked: Asked): Promise<void> {
     $.ui.toast(result.refusal)
     return
   }
-  if (asked.what.scope === 'code') await expectRun($)
+  if (asked.what.scope === 'code') expectRun()
   // Not waited for: it runs only once this chat is idle, and the view may ask
   // meanwhile. Each was handed over once, so another that waits is no reason
   // to pass this one over.
@@ -307,6 +342,9 @@ async function serve($: EngineInterface, name: ToolName, call: unknown): Promise
     return { result: JSON.stringify(await ask($, jobOf(name), given)) }
   } catch (error) {
     return { deny: reason(error) }
+  } finally {
+    // It may be the first run here, or the setting was just changed.
+    isDue = true
   }
 }
 
@@ -317,15 +355,21 @@ async function poll($: EngineInterface, given: string): Promise<void> {
   const isMoved = lastCwd !== '' && lastCwd !== cwd
   lastCwd = cwd
   if (isMoved) await leaveRun($)
-  // Following a run that was waited for changes which one is shown.
-  if (await showRun($, cwd)) await showRun($, cwd)
+  looksSince += 1
+  if (isDue) await locate($, cwd)
+  else if (looksSince >= (places.folders.length > 0 ? LOCATE_SHARED : LOCATE_OWN)) void locate($, cwd)
+  await showRuns($, cwd)
 }
 
 // The session went to another folder, as when a desktop app takes one it had
 // started ahead into a project. What is known of the last folder's runs is not
 // true of this one's. A selection the person is making stays.
 async function leaveRun($: EngineInterface): Promise<void> {
-  wasRunning = false
+  atWork = new Map()
+  newestRun = ''
+  places = NO_PLACES
+  realCwd = null
+  isDue = true
   newestWhenSent = null
   await putOnScreen($, null)
 }
@@ -339,75 +383,159 @@ async function follow($: EngineInterface): Promise<void> {
   }
 }
 
-// Act on the newest run, whichever is on screen. A review in progress takes the
-// pane from the new-review screens, and one that was sent from them ends the
-// selection. True when the run on screen has to change.
-async function followNewest($: EngineInterface, newestText: string): Promise<boolean> {
-  if (newestText === '') return false
-  const newest = buildRun(newestText, '')
-  const isBusy = newest.state === 'running'
-  if ((await read($, busyAtom)) !== isBusy) await update($, busyAtom, () => isBusy)
-  if (isAwaitedRun(newestWhenSent, newest)) {
-    newestWhenSent = null
-    lastBusy = newest.runId
-    await update($, builderAtom, () => NO_BUILDER)
-    if (pinnedRun === null || pinnedRun === newest.runId) return false
-    pinnedRun = null
-    await update($, pinnedAtom, () => null)
-    return true
+/** Asks the program where the reviews are. Without an answer they are looked for as if each worktree had its own. */
+async function locate($: EngineInterface, cwd: string): Promise<void> {
+  if (isLocating || programPath === null) return
+  isLocating = true
+  isDue = false
+  looksSince = 0
+  try {
+    const told = (await ask($, ['plugin', 'where'], { cwd: folderAt(cwd) })) as Partial<Places>
+    if (cwd !== lastCwd) return
+    places = { ...NO_PLACES, ...told }
+    // The program follows links, and the session may have come by one.
+    realCwd = written((await $.fs.stat(folderAt(cwd), { resolve: true })).realPath ?? cwd)
+  } catch (error) {
+    // What was known last holds: the folder the session is in may be gone.
+    $.ui.log(`adversarial-review: where the reviews are: ${reason(error)}`, { to: 'debug' })
+  } finally {
+    isLocating = false
   }
-  if (isBusy && lastBusy !== newest.runId) {
-    lastBusy = newest.runId
-    await change($, { step: 'closed', message: '' })
-  }
-  return false
 }
 
-async function showRun($: EngineInterface, cwd: string): Promise<boolean> {
+/** Whether a run is of the project the session is in, and not of another worktree. */
+function isHere(runText: string, above: string, cwd: string): boolean {
+  if (places.folders.length === 0) return true
+  // The innermost: a worktree may lie within the main checkout.
+  const around = places.worktrees.filter(root => placeIn(root, realCwd ?? cwd) !== null).sort((a, b) => b.length - a.length)
+  return reviewedIn(runText, above, places.worktrees).root === around[0]
+}
+
+/**
+ * The run to show: the one the person picked, else the one on screen. One that
+ * starts takes its place only once that is over, and not when it ends, which
+ * the person may still be about to read.
+ */
+function pick(runs: Spot[], running: Set<string>): Spot | undefined {
+  const picked = runs.find(({ id }) => id === pinnedRun)
+  const shown = runs.find(({ id }) => id === shownRun)
+  const [newest] = runs
+  const hasStarted = newest !== undefined && newest.id > newestRun
+  newestRun = newest?.id ?? ''
+  if (picked !== undefined) return picked
+  const next = shown === undefined || (hasStarted && !running.has(shown.id)) ? newest : shown
+  shownRun = next?.id ?? ''
+  return next
+}
+
+// Act on the runs at work that are of this project. One that starts takes the
+// pane from the new-review screens, and one that was sent from them ends the
+// selection. A review of another worktree does neither.
+async function followStarts($: EngineInterface, runs: Spot[], running: { spot: Spot; runText: string }[], cwd: string): Promise<void> {
+  const awaited = await findAwaited($, runs, cwd)
+  if (awaited !== undefined) {
+    newestWhenSent = null
+    lastBusy = awaited.id
+    await update($, builderAtom, () => NO_BUILDER)
+    if (pinnedRun !== null && pinnedRun !== awaited.id) {
+      pinnedRun = null
+      await update($, pinnedAtom, () => null)
+    }
+    shownRun = awaited.id
+    return
+  }
+  const started = running.find(({ spot, runText }) => isHere(runText, spot.above, cwd))
+  if (started !== undefined && started.spot.id > lastBusy) {
+    lastBusy = started.spot.id
+    await change($, { step: 'closed', message: '' })
+  }
+}
+
+/** The run that a selection was sent for, once it is there. It may be over already. */
+async function findAwaited($: EngineInterface, runs: Spot[], cwd: string): Promise<Spot | undefined> {
+  if (newestWhenSent === null) return undefined
+  for (const spot of runs) {
+    if (spot.id <= newestWhenSent) return undefined
+    const runText = await readOptional($, `${folderOf(spot)}/run.json`)
+    if (runText !== '' && isAwaitedRun(newestWhenSent, buildRun(runText, '')) && isHere(runText, spot.above, cwd)) return spot
+  }
+  return undefined
+}
+
+// Say that a review that was at work is over, whether or not it is on screen.
+async function tellEnds($: EngineInterface, running: { spot: Spot }[]): Promise<void> {
+  const now = new Map(running.map(({ spot }) => [folderOf(spot), spot]))
+  for (const [folder, spot] of atWork) {
+    // One that was deleted ended without a word.
+    if (now.has(folder) || !(await $.fs.exists(`${folder}/run.json`))) continue
+    const view = await viewOf($, spot)
+    if (view.state === 'running') {
+      // Out of sight among many newer ones, or silent: its end is still to come.
+      now.set(folder, spot)
+      continue
+    }
+    $.ui.toast(`Adversarial review ${view.state}: ${statusText(view)}${view.worktree === '' ? '' : ` (${view.worktree})`}`)
+  }
+  atWork = now
+}
+
+async function showRuns($: EngineInterface, cwd: string): Promise<void> {
   try {
-    const files = await readRun($, cwd, pinnedRun)
-    if (files === null) {
+    const all = await findRuns($, cwd)
+    const runs: Spot[] = []
+    // One is made before its files are.
+    for (const spot of all) {
+      if (runs.length >= LOOKED_AT && spot.id !== pinnedRun && spot.id !== shownRun) continue
+      if (overRuns.has(folderOf(spot)) || (await $.fs.exists(`${folderOf(spot)}/run.json`))) runs.push(spot)
+    }
+    const running = await findRunning($, runs)
+    await followStarts($, runs, running, cwd)
+    const shown = pick(runs, new Set(running.map(({ spot }) => spot.id)))
+    if (shown === undefined) {
+      atWork = new Map()
       $.ui.status(undefined)
       if ((await read($, runAtom)) !== null) {
         lastSeen = ''
         await update($, runAtom, () => null)
         await update($, runsAtom, () => [])
         await update($, choicesAtom, () => [])
-        await update($, busyAtom, () => false)
       }
-      return false
+      return
     }
-    if (await followNewest($, files.newestText)) return true
-    const view = buildRun(files.runText, files.findingsText, files.checksText, files.root, files.said)
-    const choices = files.summaries.flatMap(([id, runText, findingsText]): RunChoice[] => {
-      try {
-        return [describeRun(id, runText, findingsText)]
-      } catch {
-        // A run still being written is listed by its id alone.
-        return [{ id, when: id, standing: '', text: '' }]
-      }
-    })
-    const snapshot = JSON.stringify([view, files.runs, choices])
+    // Those at work first, so that none is out of reach among many.
+    const order = [...running.map(({ spot }) => spot), ...runs.filter(spot => !running.some(one => one.spot === spot))]
+    const listed = order.slice(0, RUN_CHOICES)
+    const views = new Map<Spot, RunView>()
+    for (const { spot } of running) views.set(spot, await viewOf($, spot))
+    const others = running.filter(({ spot }) => spot !== shown).length
+    const view = { ...(views.get(shown) ?? (await viewOf($, shown))), othersRunning: others }
+    const choices = pickerOpen ? await Promise.all(listed.map(spot => choiceOf($, spot))) : []
+    const ids = listed.map(({ id }) => id)
+    const snapshot = JSON.stringify([view, ids, choices])
     if (snapshot !== lastSeen) {
       lastSeen = snapshot
       await update($, runAtom, () => view)
-      await update($, runsAtom, () => files.runs)
+      await update($, runsAtom, () => ids)
       await update($, choicesAtom, () => choices)
     }
-    if (view.state === 'running') {
-      wasRunning = true
-      $.ui.status(statusText(view))
-    } else {
-      $.ui.status(undefined)
-      if (wasRunning) {
-        wasRunning = false
-        $.ui.toast(`Adversarial review ${view.state}: ${statusText(view)}`)
-      }
-    }
+    $.ui.status(runningText([...views.values()]))
+    await tellEnds($, running)
   } catch {
     // Retried on the next tick.
   }
-  return false
+}
+
+async function choiceOf($: EngineInterface, spot: Spot): Promise<RunChoice> {
+  const folder = folderOf(spot)
+  const runText = await readOptional($, `${folder}/run.json`)
+  try {
+    const isNamed = places.folders.length > 0 || namesWorktree(runText)
+    const of = isNamed ? reviewedIn(runText, spot.above, places.worktrees).worktree : ''
+    return describeRun(spot.id, runText, await readOptional($, `${folder}/findings.jsonl`), of)
+  } catch {
+    // A run still being written is listed by its id alone.
+    return { id: spot.id, when: spot.id, standing: '', text: '', worktree: '' }
+  }
 }
 
 // Make `f` the selected finding and read the code around it. The path is the
@@ -466,7 +594,7 @@ async function cancelDelete($: EngineInterface) {
   await update($, deletingAtom, () => null)
 }
 
-async function confirmDelete($: EngineInterface, root: string, runId: string) {
+async function confirmDelete($: EngineInterface, { folder, runId }: RunView) {
   await update($, deletingAtom, () => null)
   if (!isRunId(runId)) {
     $.ui.toast('Refused: that is not a run of this project.')
@@ -474,7 +602,7 @@ async function confirmDelete($: EngineInterface, root: string, runId: string) {
   }
   try {
     // By its folder: a repository made above it since has other runs.
-    await ask($, ['tool', 'delete'], { cwd: folderAt(root), run: `${root}/${OUTPUT}/${runId}` })
+    await ask($, ['tool', 'delete'], { cwd: folderAt(folder.slice(0, folder.lastIndexOf(`/${OUTPUT}/`))), run: folder })
     $.ui.toast(`Deleted run ${runId}.`)
   } catch (error) {
     $.ui.toast(`Could not delete the run: ${reason(error)}.`)
@@ -492,6 +620,7 @@ async function switchRun($: EngineInterface, id: string | null) {
 // picked in the one before. The next look at the disk shows it.
 async function putOnScreen($: EngineInterface, id: string | null) {
   pinnedRun = id
+  shownRun = ''
   pickerOpen = false
   await update($, deletingAtom, () => null)
   lastSeen = ''
@@ -671,14 +800,14 @@ async function selectionArgs($: EngineInterface): Promise<string | null> {
   return null
 }
 
-async function expectRun($: EngineInterface): Promise<void> {
-  newestWhenSent = ((await read($, runsAtom)) as string[])[0] ?? ''
+function expectRun(): void {
+  newestWhenSent = newestRun
 }
 
 async function startSelection($: EngineInterface): Promise<void> {
   const args = await selectionArgs($)
   if (args === null || isSending) return
-  await expectRun($)
+  expectRun()
   await change($, { message: 'Sent: answer in the conversation. Your selection stays until the review starts.' })
   await runReview($, args)
 }
@@ -691,7 +820,7 @@ async function editCommand($: EngineInterface): Promise<void> {
     return
   }
   const { isFilled } = await $.prompt.fill({ text: `/${REVIEW} ${args}` })
-  if (isFilled) await expectRun($)
+  if (isFilled) expectRun()
   await change($, {
     message: isFilled ? 'The command is in your prompt, to edit and send.' : 'The prompt box is busy; try again.',
   })
@@ -802,12 +931,11 @@ export const register: Register = on => {
     const shownExcerpt = await read($, excerptAtom)
 
     const builder = (await read($, builderAtom)) as Builder
-    const isOffered = !(await read($, busyAtom))
     const focusHint = !e.props.isFocused && (
       <Text dimColor>Keys are off: press ctrl+x then tab to use them (esc returns).</Text>
     )
 
-    if (isOffered && builder.step === 'tree') {
+    if (builder.step === 'tree') {
       const counts = markCounts(builder.marks)
       return (
         <Box flexDirection="column">
@@ -870,7 +998,7 @@ export const register: Register = on => {
       )
     }
 
-    if (view === null || (isOffered && builder.step === 'choose')) {
+    if (view === null || builder.step === 'choose') {
       return (
         <Box flexDirection="column">
           <Text bold>New review</Text>
@@ -910,6 +1038,15 @@ export const register: Register = on => {
         <Text dimColor>
           {view.review} · {view.variant} · {view.mode} · {view.closed ? 'closed' : view.state} · {view.checks} checks
         </Text>
+        {view.worktree !== '' && <Text dimColor>Worktree {view.worktree}</Text>}
+        {view.isWorktreeGone && (
+          <Text bold>
+            {view.codeRoot === view.root
+              ? 'Its worktree is gone. Files are shown from the main checkout, and may differ.'
+              : 'Its worktree is gone. Code is shown as it was reviewed; o opens the main checkout’s file, which may differ.'}
+          </Text>
+        )}
+        {view.othersRunning > 0 && <Text bold>{`${view.othersRunning} more running; r lists them.`}</Text>}
         {view.reviewer !== '' && <Text dimColor>{view.reviewer}</Text>}
         <Text>
           {high} high · {medium} medium · {low} low
@@ -942,11 +1079,11 @@ export const register: Register = on => {
 
     const keys = (
       <Box flexWrap="wrap" columnGap={2}>
-        <Button plain hotkey="n" label="next" onPress={() => step($, root, list, selected, 1)} />
-        <Button plain hotkey="p" label="prev" onPress={() => step($, root, list, selected, -1)} />
-        <Button plain hotkey="h" label={mark('high', 'high')} onPress={() => setFilter($, root, view, 'high')} />
-        <Button plain hotkey="m" label={mark('medium', 'medium')} onPress={() => setFilter($, root, view, 'medium')} />
-        <Button plain hotkey="l" label={mark('low', 'low')} onPress={() => setFilter($, root, view, 'low')} />
+        <Button plain hotkey="n" label="next" onPress={() => step($, view.codeRoot, list, selected, 1)} />
+        <Button plain hotkey="p" label="prev" onPress={() => step($, view.codeRoot, list, selected, -1)} />
+        <Button plain hotkey="h" label={mark('high', 'high')} onPress={() => setFilter($, view.codeRoot, view, 'high')} />
+        <Button plain hotkey="m" label={mark('medium', 'medium')} onPress={() => setFilter($, view.codeRoot, view, 'medium')} />
+        <Button plain hotkey="l" label={mark('low', 'low')} onPress={() => setFilter($, view.codeRoot, view, 'low')} />
         <Button plain hotkey="o" label="open" onPress={() => openInEditor($, root, detail)} />
         {view.reasons.length + view.gaps.length > 0 && (
           <Button
@@ -958,9 +1095,7 @@ export const register: Register = on => {
           />
         )}
         <Button plain hotkey="r" label="runs" onPress={() => togglePicker($)} />
-        {isOffered && (
-          <Button plain hotkey="w" label="new review" onPress={() => change($, { step: 'choose', message: '' })} />
-        )}
+        <Button plain hotkey="w" label="new review" onPress={() => change($, { step: 'choose', message: '' })} />
         {view.closed && view.state !== 'running' && deleting === null && (
           <Button plain hotkey="x" label="delete run" onPress={() => askDelete($, view)} />
         )}
@@ -1002,7 +1137,7 @@ export const register: Register = on => {
               `${f.id === selected ? '▸' : ' '} ${f.severity.charAt(0).toUpperCase()} ${f.id} ${f.summary}`,
               labelWidth,
             )}
-            onPress={() => select($, root, f)}
+            onPress={() => select($, view.codeRoot, f)}
           />
         ))}
         {list.length > shown.length && (
@@ -1090,7 +1225,7 @@ export const register: Register = on => {
             <Text bold>Delete closed run {deleting}?</Text>
             <Text dimColor>This removes its folder, findings and report. It cannot be undone.</Text>
             <Box columnGap={2}>
-              <Button plain hotkey="y" label="delete" onPress={() => confirmDelete($, root, deleting)} />
+              <Button plain hotkey="y" label="delete" onPress={() => confirmDelete($, view)} />
               <Button plain hotkey="x" label="cancel" onPress={() => cancelDelete($)} />
             </Box>
           </Box>

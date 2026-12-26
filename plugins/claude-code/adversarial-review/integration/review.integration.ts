@@ -17,7 +17,7 @@ import { argsFor } from '../hooks/handoff.ts'
 import type { Asked } from '../hooks/handoff.ts'
 import { programOf } from '../hooks/program.ts'
 import { TOOLS, givenBy, jobOf } from '../hooks/tools.ts'
-import { buildRun } from '../hooks/summary.ts'
+import { buildRun, reviewedIn } from '../hooks/summary.ts'
 import type { CommandResult } from '../types'
 
 const BUILD =
@@ -202,6 +202,35 @@ test('what another worktree has staged is reviewed from a copy, whatever the wri
   await call(root, 'review_run', { action: 'close', run, by: 'agent' })
   assert.equal(existsSync(copy), false)
   assert.equal(existsSync(next.copy), true)
+  set('')
+})
+
+test('the reviews of two worktrees are kept together, and outlive one of them', async () => {
+  const main = project()
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', main, ...args], { env: { ...process.env, GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } })
+  const holder = mkdtempSync(join(tmpdir(), 'a worktree '))
+  folders.push(holder)
+  const w = join(holder, 'w')
+  git('worktree', 'add', '-q', '-b', 'feature', w)
+  writeFileSync(join(w, 'src/b.py'), '2\n')
+  set('[agents]\nmay_start = true\n[runs]\nplace = "main"\n')
+  const runs = await Promise.all([main, w].map(cwd => call(main, 'review_start', { cwd, change: { scope: 'uncommitted' }, described: 'it' })))
+  const [own, other] = runs
+  const where = (await program(['plugin', 'where'], { cwd: main })) as { folders: string[]; worktrees: string[] }
+  // The pane has the same rule for whose a run is as the program.
+  for (const [begun, name] of [[own, 'main'], [other, 'feature']] as const) {
+    const above = begun.run.slice(0, begun.run.indexOf('/.adversarial-review/'))
+    assert.equal(`${above}/.adversarial-review`, where.folders[0])
+    const of = reviewedIn(readFileSync(join(begun.run, 'run.json'), 'utf8'), above, where.worktrees)
+    assert.deepEqual([of.root, of.worktree], [begun.root, name])
+    assert.equal((await call(w, 'review_run', { action: 'find', run: begun.run })).root, of.root)
+  }
+  git('worktree', 'remove', '--force', w)
+  await call(main, 'review_note', { run: other.run, finding: finding('F1', 'low') })
+  await call(main, 'review_run', { action: 'finish', run: other.run })
+  const told = await call(main, 'review_run', { action: 'find', run: other.run })
+  assert.deepEqual([told.is_worktree_gone, told.root, told.branch], [true, own.root, 'feature'])
   set('')
 })
 

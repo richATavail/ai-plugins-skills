@@ -26,7 +26,8 @@ use crate::{
 	launch::{Order, What, launch},
 	note::{self, Note},
 	path::told,
-	run::{self, Gap, SEVERITIES, STATUSES},
+	place::{Place, reviewed},
+	run::{self, Gap, Run, SEVERITIES, STATUSES},
 	runs::{self, FOLDER, Settlement, Summary},
 	settings::{Asked, Settings},
 	start::Change,
@@ -445,6 +446,14 @@ struct ToOpen {
 	line: u64,
 }
 
+/// What the plugin gives to learn where the reviews are.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToLocate {
+	/// The session's folder.
+	cwd: PathBuf,
+}
+
 /// What the plugin gives of its chat, to answer views and take a review.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -489,7 +498,28 @@ fn read<T: DeserializeOwned>(input: impl Read) -> Result<T, String> {
 
 /// A run, by what names it, in the project a folder is in.
 fn find(run: &str, cwd: &Path) -> Result<PathBuf, String> {
-	runs::find(run, cwd, &runs::folder_of(cwd))
+	let place = Place::of(cwd, home().as_deref())?;
+	let looked = place.folders.iter().map(|out| runs::find(run, cwd, out));
+	let mut found: Vec<PathBuf> = Vec::new();
+	let mut why = String::new();
+	for one in looked {
+		match one {
+			Ok(one) if !found.contains(&one) => found.push(one),
+			Ok(_) => {}
+			Err(error) => why = error,
+		}
+	}
+	let Some(one) = found.first() else {
+		return Err(why);
+	};
+	if found.len() > 1 {
+		let all: Vec<String> = found.iter().map(|one| told(one)).collect();
+		return Err(format!(
+			"there are several runs '{run}'; name one by its folder: {}",
+			all.join(", ")
+		));
+	}
+	Ok(one.clone())
 }
 
 /// Where a run stands, as it is told.
@@ -514,6 +544,24 @@ fn standing(run: &Summary) -> Value {
 	})
 }
 
+/// Adds where a run lies and what it is of, for a repository whose worktrees
+/// share one place, and for a run from when they did.
+fn locate(told_of: &mut Value, run: &Path, is_shared: bool) {
+	let Ok((facts, _)) = Run::standing(run) else {
+		return;
+	};
+	if !is_shared && facts.worktree.is_empty() {
+		return;
+	}
+	let of = reviewed(run, &facts);
+	told_of["run"] = told(run).into();
+	told_of["root"] = told(&of.root).into();
+	told_of["is_worktree_gone"] = of.is_gone.into();
+	if !facts.branch.is_empty() {
+		told_of["branch"] = facts.branch.into();
+	}
+}
+
 /// What was not checked, as an agent is told.
 fn gaps(gaps: &[Gap]) -> Value {
 	gaps.iter()
@@ -536,14 +584,14 @@ pub fn tool(name: &str, input: impl Read) -> Result<Value, String> {
 		"note" => noted(read(input)?),
 		"delete" => {
 			let ToDelete { cwd, run } = read(input)?;
-			let mut out = runs::folder_of(&cwd);
-			let run = runs::find(&run, &cwd, &out)?;
-			// A run made before there was a repository lies in a folder of
-			// its own, which the one given by its path says.
+			let run = find(&run, &cwd)?;
+			// The folder it lies in: another worktree's, or, for a run made
+			// before there was a repository, one of its own.
 			let own = run.parent().filter(|own| own.ends_with(FOLDER));
-			if let Some(own) = own {
-				own.clone_into(&mut out);
-			}
+			let out = match own {
+				Some(own) => own.to_owned(),
+				None => Place::of(&cwd, home().as_deref())?.out,
+			};
 			runs::delete(&run, &out)?;
 			let_go(&run);
 			Ok(json!({"deleted": told(&run)}))
@@ -618,13 +666,27 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 				let known = known.join(", ");
 				return Err(format!("the status must be one of {known}"));
 			}
-			let out = runs::folder_of(&cwd);
-			let listed: Value = runs::list(&out, now)
+			let place = Place::of(&cwd, home().as_deref())?;
+			let mut listed: Vec<(&PathBuf, Summary)> = Vec::new();
+			for out in &place.folders {
+				let runs = runs::list(out, now).into_iter();
+				listed.extend(runs.map(|run| (out, run)));
+			}
+			// As one folder's are: the oldest first, and the closed ones last.
+			listed.sort_by(|(_, a), (_, b)| {
+				let key = |run: &Summary| run.status == "closed";
+				key(a).cmp(&key(b)).then_with(|| a.id.cmp(&b.id))
+			});
+			let listed: Value = listed
 				.iter()
-				.filter(|run| status.is_none_or(|status| run.status == status))
-				.map(standing)
+				.filter(|(_, run)| status.is_none_or(|one| run.status == one))
+				.map(|(out, run)| {
+					let mut told_of = standing(run);
+					locate(&mut told_of, &out.join(&run.id), place.is_shared());
+					told_of
+				})
 				.collect();
-			Ok(json!({"folder": told(&out), "runs": listed}))
+			Ok(json!({"folder": told(&place.out), "runs": listed}))
 		}
 		Runs::Find { cwd, run } => {
 			let run = find(&run, &cwd)?;
@@ -641,6 +703,8 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 			let unchecked = unchecked.ok().flatten();
 			told_of["not_checked"] = unchecked.as_deref().map(gaps).into();
 			told_of["run"] = told(&run).into();
+			let place = Place::of(&cwd, home().as_deref())?;
+			locate(&mut told_of, &run, place.is_shared());
 			told_of["report"] =
 				report.is_file().then(|| address(&report)).into();
 			Ok(told_of)
@@ -828,6 +892,32 @@ pub fn plugin(name: &str, input: impl Read) -> Result<Value, String> {
 			let places = Places::here(home());
 			let editor = editor::open(&root, &file, line, &places)?;
 			Ok(json!({"editor": editor}))
+		}
+		"where" => {
+			let ToLocate { cwd } = read(input)?;
+			let place = Place::of(&cwd, home().as_deref())?;
+			let all = |all: &[PathBuf]| -> Value {
+				all.iter().map(|one| told(one)).collect()
+			};
+			// Where each keeps its own, the plugin finds them itself.
+			let folders = if place.is_shared() {
+				&*place.folders
+			} else {
+				&[]
+			};
+			let home = home();
+			let copies = home.as_ref().map_or_else(Vec::new, |home| {
+				exact::copies_in(&place.folders, home)
+			});
+			let copies: Object = copies
+				.iter()
+				.map(|(run, copy)| (told(run), told(copy).into()))
+				.collect();
+			Ok(json!({
+				"folders": all(folders),
+				"worktrees": all(&place.known()),
+				"copies": copies,
+			}))
 		}
 		"meet" => {
 			let ToMeet { cwd, chat } = read(input)?;

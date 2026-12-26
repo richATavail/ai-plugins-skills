@@ -457,6 +457,20 @@ is named is read from a copy instead: what is staged, a commit, a tree, or a pat
 `<run-id>` is a UTC timestamp plus the short head commit, or `nocommit` or
 `nogit` without one; for an exact state the beginning of its tree's id.
 
+**One place for a repository.** Each worktree keeps its own runs, unless `[runs] place = "main"`:
+then every new run goes to the main checkout's `.adversarial-review/`, and outlives its worktree. The key is
+read from the person's file and the main checkout's own, so that all worktrees agree. Tools and views
+then look in the main checkout and in each worktree, so that what was there before is
+found; nothing is moved. `run.json` has `branch`, and `worktree` where the run lies elsewhere.
+Files are opened there only if git lists that folder among the repository's worktrees, or, for one that was
+moved by hand, its own `.git` file leads to this repository, since `run.json` may come
+from anybody. Else the worktree counts as gone: code is that of the copy that was reviewed, while there is
+one, and the main checkout stands in for the rest, which is said. This goes by the run and not by the setting,
+which only says where new runs go. A
+repository without a main checkout, such as a bare one, keeps to each worktree's own, which is said too.
+Several runs may be at work at once: the pane's status line adds them up, each end is told, one that has been
+silent for 10 minutes no longer counts, as in the terminal view, and a new one takes the pane only from one that is over.
+
 Severity counts are computed from `findings.jsonl` when the report is
 rendered, not stored, so a status change can never leave them stale.
 `report.html` is self-contained: inline CSS, no scripts from the network,

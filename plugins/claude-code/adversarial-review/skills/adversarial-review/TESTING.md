@@ -143,6 +143,15 @@ first round of user testing and the report changes that followed.
   before the change, which the brief now has it leave out. Not tried so: that
   brief, a `deep` review and a patch.
 
+- **One place for a repository** (0.13.0): the program's tests cover both words and each file that may
+  have them, the main checkout from a worktree, a submodule, a bare repository and a git folder
+  apart, a review that outlives its worktree, a `run.json` that names a folder which is no worktree, two runs
+  of one name, and six starts at once. The pane's cover several at work, the end of one that
+  is not shown, and one picked while another starts; the terminal view's a worktree that is removed.
+  Not tried: real reviewers at once, with the pane open.
+- **This change reviewed itself**, as `--staged`, as the one before: an Opus reviewer at high found seven
+  defects, four of them medium, which were mended with a test for each.
+
 ## Found by your first real run
 
 - Agents launch in the background, so `SKILL.md` §6 no longer says to wait

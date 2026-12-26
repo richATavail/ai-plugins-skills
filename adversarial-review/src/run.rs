@@ -216,6 +216,12 @@ pub struct Facts {
 	pub is_closed: bool,
 	/// The exact state that was reviewed; `None` for the live files.
 	pub exact: Option<Exact>,
+	/// The worktree that was reviewed, for a run that is kept elsewhere; empty
+	/// for one that lies in it. To be believed only as
+	/// [`reviewed`](crate::place::reviewed) does.
+	pub worktree: String,
+	/// What was checked out there; empty where that was not kept.
+	pub branch: String,
 }
 
 impl Facts {
@@ -516,6 +522,8 @@ pub fn facts(given: &str) -> Result<Facts, String> {
 			.collect::<Result<_, _>>()?,
 		marks_verified: raw.get("marks_verified") == Some(&true.into()),
 		is_closed: raw.get("closed").is_some_and(Value::is_object),
+		worktree: text(raw, "worktree", Some(""))?,
+		branch: text(raw, "branch", Some(""))?,
 		exact: match raw.get("exact") {
 			None => None,
 			Some(Value::Object(raw)) => Some(exact(raw)?),

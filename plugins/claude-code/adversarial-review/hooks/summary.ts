@@ -197,6 +197,11 @@ export function buildRun(
     reasons,
     gaps: unchecked(speakers, said.gaps ?? ''),
     root,
+    codeRoot: root,
+    folder: '',
+    worktree: '',
+    isWorktreeGone: false,
+    othersRunning: 0,
   }
 }
 
@@ -204,6 +209,39 @@ export function buildRun(
 export function statusText(run: RunView): string {
   const { high, medium, low } = run.counts
   return `review: ${high}H ${medium}M ${low}L · ${run.state}`
+}
+
+/** The status line's text for the runs at work: that of one, or all of them added up. */
+export function runningText(runs: RunView[]): string | undefined {
+  const [first] = runs
+  if (first === undefined) return undefined
+  if (runs.length === 1) return statusText(first)
+  const sum = (severity: Severity) => runs.reduce((all, { counts }) => all + counts[severity], 0)
+  return `${runs.length} reviews: ${sum('high')}H ${sum('medium')}M ${sum('low')}L · running`
+}
+
+/** Whether a run says of which worktree it is, as one does that is kept elsewhere. */
+export const namesWorktree = (runText: string): boolean => str((JSON.parse(runText) as Record<string, unknown>).worktree) !== ''
+
+/** What a run is of, for a repository whose worktrees share one place for their reviews. */
+export type Of = { root: string; worktree: string; isWorktreeGone: boolean }
+
+/**
+ * What the run in `above` is of. Its `run.json` may come from anybody, so the
+ * worktree it names counts only as one of `worktrees`, which git gave. The
+ * program has the same rule, in `place.rs`.
+ */
+export function reviewedIn(runText: string, above: string, worktrees: string[]): Of {
+  const meta = JSON.parse(runText) as Record<string, unknown>
+  const named = str(meta.worktree)
+  const isWorktreeGone = named !== '' && !worktrees.includes(named)
+  const folder = (named === '' ? above : named).split('/').filter(part => part !== '').pop() ?? above
+  const name = (str(meta.branch) || folder).replace(/\s+/g, ' ')
+  return {
+    root: named === '' || isWorktreeGone ? above : named,
+    worktree: isWorktreeGone ? `${name} (removed)` : name,
+    isWorktreeGone,
+  }
 }
 
 /** Cut `text` to at most `width` cells, ending in an ellipsis when it was cut. */
@@ -303,7 +341,7 @@ export function runWhen(id: string): string {
  * One line a person can tell a run by: when it started, where it stands, and
  * what it was asked (its goal, else its scope, else the kind of review).
  */
-export function describeRun(id: string, runText: string, findingsText: string): RunChoice {
+export function describeRun(id: string, runText: string, findingsText: string, worktree = ''): RunChoice {
   const meta = JSON.parse(runText) as Record<string, unknown>
   const live = readLines(findingsText).records.filter(f => f.status !== 'invalid')
   const open = live.filter(f => f.status === undefined || f.status === 'open').length
@@ -315,13 +353,14 @@ export function describeRun(id: string, runText: string, findingsText: string): 
       ? 'running'
       : open > 0 ? `${open} open` : deferred > 0 ? 'deferred' : 'resolved'
   const asked = [str(meta.goal), str(meta.scope), str(meta.review)].map(s => s.replace(/\s+/g, ' ').trim()).find(s => s !== '')
-  return { id, when: runWhen(id), standing, text: asked ?? '' }
+  return { id, when: runWhen(id), standing, text: asked ?? '', worktree }
 }
 
 /** A chooser row for `run`, cut to `width` cells with the goal or scope giving way first. */
 export function choiceLabel(run: RunChoice, width: number, current: boolean): string {
   const mark = current ? ' ◂' : ''
-  const head = `${run.when} · ${run.standing}`
+  const of = run.worktree === '' ? '' : ` · ${clip(run.worktree, 24)}`
+  const head = `${run.when}${of} · ${run.standing}`
   const room = width - head.length - mark.length - 3
   const text = run.text === '' || room < 4 ? '' : ` · ${clip(run.text, room)}`
   return clip(`${head}${text}${mark}`, width)
