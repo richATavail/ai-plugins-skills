@@ -118,6 +118,13 @@ first round of user testing and the report changes that followed.
   and refusal, a project's files that try to give leave or raise the cost, worktrees, and each
   kind of brief against the text filled by hand. `integration/` takes a review by `review_start`
   to its close.
+- **Starts by a session, live** on a Mac, on the same small change: without leave `review_start`
+  was refused, no run was made, and the session told the person how to give leave and tried
+  nothing else. With leave it reviewed with no question about the review: an Opus reviewer at
+  high, by its transcript, in a session at medium. Then a person chose Sonnet and medium in
+  `/adversarial-review`; that reviewer ran at medium, which the session's own effort would have
+  given too. Both found the three planted faults. Not tried so: a profile, a goal, a `deep`
+  review, and an agent of the session calling `review_start`.
 
 ## Found by your first real run
 
