@@ -161,7 +161,9 @@ first round of user testing and the report changes that followed.
   hand, and cover several models and turns, prices by day, by whole name and of a project, and each way
   that something is missing. The plugin's cover which agents are a review's. The terminal view's table is
   held to a set of reviews added up by hand. The version reviewed itself before its release: a real reviewer's
-  recorded tokens were those of its transcript, all four counts over two turns. Not tried: a real `deep` review.
+  recorded tokens were those of its transcript, all four counts over two turns. A real `deep` review by
+  two reviewers and three verifiers likewise: each of the five was noted as it began and as it ended, with the
+  tokens of its transcript. Not tried with real agents: a helper, and a turn that is cut off.
 
 ## Found by your first real run
 
