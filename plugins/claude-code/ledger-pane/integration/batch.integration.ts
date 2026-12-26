@@ -101,15 +101,19 @@ test('a set goes over projects for Claude alone', async () => {
 test('answers given in a pane follow it to its next chat', async () => {
   const run = await ready()
   const keys = [await asked(run), await asked(run), await asked(run), await asked(run), await asked(run)]
-  const [pane, view, sentInPane, sentInView] = keys as [ItemKey, ItemKey, ItemKey, ItemKey]
+  const [pane, view, sentInPane, sentInView, letGo] = keys as [ItemKey, ItemKey, ItemKey, ItemKey, ItemKey]
   await reply(run, sentInPane, 'sent in the pane', 's1', true)
   await reply(run, sentInView, 'sent in the view')
   await beginBatch(run)
+  // Held in the pane and sent since, it is the pane's still.
+  await reply(run, letGo, 'let go', 's1', true)
+  await leaveBatch(run, LATER)
+  await beginBatch(run)
   await reply(run, pane, 'pane', 's1', true)
   await reply(run, view, 'view')
-  await readdress(run, 's1', 's9', [sentInPane])
+  await readdress(run, 's1', 's9')
   assert.equal(await leaveBatch(run, LATER), 2)
-  assert.deepEqual(await wordsFor(run, 's9'), ['sent in the pane', 'pane'])
+  assert.deepEqual(await wordsFor(run, 's9'), ['sent in the pane', 'let go', 'pane'])
   assert.deepEqual(await wordsFor(run, 's1'), ['sent in the view', 'view'])
 })
 
@@ -123,6 +127,21 @@ test('answers taken together are returned together', async () => {
   assert.deepEqual(await wordsFor(run, 's1'), [])
   await returnAnswers(run, taken.map(({ mark }) => mark))
   assert.deepEqual(await wordsFor(run, 's1'), ['answer 0', 'answer 1', 'answer 2'])
+})
+
+// The person thought better of it while it was on its way, and it was refused.
+test('an answer returned does not come back beside the one held since', async () => {
+  const run = await ready()
+  const [key, other] = [await asked(run), await asked(run)]
+  await reply(run, key, 'old')
+  await reply(run, other, 'another')
+  const taken = await takeAnswers(run, ['s1'])
+  await beginBatch(run)
+  await reply(run, key, 'new')
+  await returnAnswers(run, taken.map(({ mark }) => mark))
+  assert.deepEqual(await wordsFor(run, 's1'), ['another'])
+  await leaveBatch(run, LATER)
+  assert.deepEqual(await wordsFor(run, 's1'), ['new'])
 })
 
 // The terminal, an editor and the desktop may each run a process of the chat.

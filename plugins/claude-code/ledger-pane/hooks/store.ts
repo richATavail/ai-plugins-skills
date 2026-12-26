@@ -208,7 +208,8 @@ INSERT INTO compatibility (oldest_reader) VALUES (${OLDEST_READER});
  * What the fifth schema added: the answers of a batch, apart from the events so
  * that nothing an agent reads, and no older tool, comes upon them, and the
  * one switch. By the index what was done to one item is found without reading
- * the whole log. The ledger's program makes the same tables, by the same text.
+ * the whole log. An answer given in the pane is marked so, since it goes with
+ * the pane's chat ({@link readdress}). The ledger's program makes the same tables, by the same text.
  */
 const BATCH_TABLES = `
 CREATE TABLE held_answers (
@@ -227,6 +228,7 @@ CREATE TABLE held_answers (
 );
 CREATE TABLE batch (is_on INTEGER NOT NULL);
 INSERT INTO batch (is_on) VALUES (0);
+ALTER TABLE events ADD COLUMN is_from_pane INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX events_of ON events (project, tracker, item_id);
 `
 
@@ -613,9 +615,9 @@ const INCOMPLETE = `SELECT ${SET} FROM items
  */
 const sending = (chosen: string, now: string): string => `CREATE TEMP TABLE going AS
 SELECT held_answers.rowid AS held FROM held_answers JOIN items ON ${HELD_FOR} WHERE ${HOLDS} AND (${chosen});
-INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail, delivered)
+INSERT INTO events (project, tracker, item_id, title, session_id, at, actor, action, detail, delivered, is_from_pane)
 SELECT items.project, items.tracker, items.id, items.title, held_answers.receiver, ${now}, 'person', held_answers.action,
-  held_answers.detail, held_answers.receiver LIKE '${OTHER_AGENT}%'
+  held_answers.detail, held_answers.receiver LIKE '${OTHER_AGENT}%', held_answers.is_from_pane
 FROM going JOIN held_answers ON held_answers.rowid = going.held JOIN items ON ${HELD_FOR}
 ORDER BY going.held;
 DELETE FROM held_answers WHERE rowid IN (SELECT held FROM going);`
@@ -1368,16 +1370,14 @@ COMMIT;`)
 
 /**
  * Gives the answers from a pane whose chat went on as another, as after
- * `/clear`, to that one: those held that were given in a pane, and those that
- * wait to the decisions `keys`, which the pane knows it gave.
+ * `/clear`, to that one, held or waiting. Those from elsewhere stay as they are.
  */
-export async function readdress(run: Runner, from: string, to: string, keys: readonly ItemKey[]): Promise<void> {
-  const v = literal({ from, to, keys })
+export async function readdress(run: Runner, from: string, to: string): Promise<void> {
+  const v = literal({ from, to })
   await run(`BEGIN IMMEDIATE;
 UPDATE held_answers SET receiver = json_extract(${v}, '$.to') WHERE receiver = json_extract(${v}, '$.from') AND is_from_pane = 1;
 UPDATE events AS w SET session_id = json_extract(${v}, '$.to')
-WHERE ${WAITS} AND w.session_id = json_extract(${v}, '$.from') AND (w.project, w.tracker, w.item_id) IN (
-  SELECT json_extract(value, '$.project'), json_extract(value, '$.tracker'), json_extract(value, '$.id') FROM json_each(${v}, '$.keys'));
+WHERE ${WAITS} AND w.session_id = json_extract(${v}, '$.from') AND w.is_from_pane = 1;
 COMMIT;`)
 }
 
@@ -1811,7 +1811,7 @@ COMMIT;`)
 /**
  * The person's changes that a session (`v`, a literal holding `sessionId`) has
  * not been told of, as a condition on `events`. An answer that waits is none of
- * them: it is sent whole, by {@link takeAnswer}.
+ * them: it is sent whole, by {@link takeAnswers}.
  */
 const isUntold = (v: string): string =>
   `session_id = json_extract(${v}, '$.sessionId') AND actor = 'person' AND delivered = 0 AND action NOT IN ('answered', 'replied')`
@@ -1871,7 +1871,7 @@ export async function markTold(run: Runner, sessionId: string, read: readonly Ev
   FROM json_each(${v}, '$.read'));`)
 }
 
-/** An answer taken to be sent to Claude, and what {@link returnAnswer} finds it by. */
+/** An answer taken to be sent to Claude, and what {@link returnAnswers} finds it by. */
 export type TakenAnswer = { key: ItemKey; said: SentAnswer; mark: EventMark }
 
 /** An answer that waits for a Claude chat, standing or not, as a condition on `events` as `w`. */
@@ -1880,33 +1880,6 @@ const WAITS = `w.actor = 'person' AND w.delivered = 0 AND w.action IN ('answered
 /** The Claude chats that an answer waits for, standing or not. It only reads: every session looks at each write. */
 export async function awaitedChats(run: Runner): Promise<string[]> {
   return (await run(`SELECT DISTINCT w.session_id FROM events AS w WHERE ${WAITS} ORDER BY w.session_id;`)).map(row => String(row.session_id))
-}
-
-/**
- * Takes the oldest answer that waits for one of the Claude chats `chats` and
- * still stands ({@link STANDING_ANSWER}), marking it delivered in the same
- * transaction, so that of several processes of one chat one gets it. Those
- * that no longer stand are marked too, and never given.
- */
-export async function takeAnswer(run: Runner, chats: readonly string[]): Promise<TakenAnswer | null> {
-  const waits = `${WAITS} AND w.session_id IN (SELECT value FROM json_each(${literal(chats)}))`
-  const stands = `EXISTS (SELECT 1 FROM items
-    WHERE items.project = w.project AND items.tracker = w.tracker AND items.id = w.item_id AND w.seq = (${STANDING_ANSWER}))`
-  const [row] = await run(`BEGIN IMMEDIATE;
-SELECT w.seq, w.project, w.tracker, w.item_id, w.at, w.action, w.detail FROM events AS w
-WHERE ${waits} AND ${stands}
-ORDER BY w.seq LIMIT 1;
-UPDATE events AS w SET delivered = 1
-WHERE ${waits} AND (NOT ${stands} OR w.seq = (SELECT MIN(w.seq) FROM events AS w WHERE ${waits} AND ${stands}));
-COMMIT;`)
-  if (row === undefined) return null
-  const [itemId, action, detail] = [String(row.item_id), String(row.action), String(row.detail)]
-
-  return {
-    key: { project: String(row.project), tracker: String(row.tracker), id: itemId },
-    said: action === 'answered' ? { kind: 'option', option: detail } : { kind: 'reply', text: detail },
-    mark: { seq: Number(row.seq), itemId, action, at: String(row.at) },
-  }
 }
 
 /**
@@ -1935,19 +1908,19 @@ COMMIT;`)
   })
 }
 
-/** Leaves the answers that {@link takeAnswers} gave, and that did not reach Claude, waiting as they were. */
+/**
+ * Leaves the answers that {@link takeAnswers} gave, and that did not reach
+ * Claude, waiting as they were; but for one to a decision that the person has
+ * since held another to, which is withdrawn as {@link giveAnswer} would have.
+ */
 export async function returnAnswers(run: Runner, marks: readonly EventMark[]): Promise<void> {
-  await run(`UPDATE events SET delivered = 0 WHERE (seq, item_id, action, at) IN (
+  const isMarked = `(seq, item_id, action, at) IN (
   SELECT json_extract(value, '$.seq'), json_extract(value, '$.itemId'), json_extract(value, '$.action'), json_extract(value, '$.at')
-  FROM json_each(${literal(marks)}));`)
-}
-
-/** Leaves an answer that {@link takeAnswer} gave, and that did not reach Claude, waiting as it was. */
-export async function returnAnswer(run: Runner, mark: EventMark): Promise<void> {
-  const v = literal(mark)
-  await run(`UPDATE events SET delivered = 0
-WHERE seq = json_extract(${v}, '$.seq') AND item_id = json_extract(${v}, '$.itemId')
-  AND action = json_extract(${v}, '$.action') AND at = json_extract(${v}, '$.at');`)
+  FROM json_each(${literal(marks)}))`
+  await run(`BEGIN IMMEDIATE;
+DELETE FROM events WHERE ${isMarked} AND (project, tracker, item_id) IN (SELECT project, tracker, item_id FROM held_answers);
+UPDATE events SET delivered = 0 WHERE ${isMarked};
+COMMIT;`)
 }
 
 /**

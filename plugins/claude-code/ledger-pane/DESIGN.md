@@ -601,14 +601,14 @@ as choosing one in the question dialog is, so it reaches Claude at once
 rather than waiting for the person's next prompt. An answer is not a
 resolution: the agent reads it and decides whether it settles the
 decision, and resolves it with `record_decision` when it does (§4.3).
-The pane changes nothing in the ledger when an option is pressed.
+The pane settles nothing when an option is pressed.
 
-Pressing an option (§5.3) submits the answer with
-`$.prompt.submit({ text, asUser: true })`: a turn of the session the
-pane is open in, whichever Claude Code session raised the decision. It
-waits for the session to be idle, never entering a running turn;
-answers given while one waits arrive together in one turn, in the order
-given (§13).
+Pressing an option (§5.3) saves the answer in the ledger, waiting for the
+session the pane is open in, whichever Claude Code session raised the
+decision. That session sends what waits for it with
+`$.prompt.submit({ text, asUser: true })`, a turn of its own: at once when it is
+idle, and else when its turn has ended. All that waits goes in one prompt, in the
+order given. Saved first, an answer that Claude Code refuses is not lost (below).
 
 The text names the decision by its place in the ledger, project
 included, so the agent can settle it with `record_decision` (§4.3)
@@ -620,13 +620,32 @@ Question: SR-M-U12-1: how a suffix match's resolved path reaches the caller (blo
 Answer: (b) Reword 3.12: the caller derives the path; path_candidates returns complete paths to count
 ```
 
+Several answers in one prompt are numbered, each with all of its lines indented
+beneath its own number, so that nothing a person or a title says can pass for another
+of them:
+
+```
+From the ledger pane: answering 2 decisions, all still open. Settle each one, or say what keeps it open.
+
+1. D-A9Z6 in wovenspec › code-spec-changes › S-6VMD "Nov 21"
+   Question: SR-M-U12-1: how a suffix match's resolved path reaches the caller
+   Answer: (b) Reword 3.12
+2. D-7PQF in …
+```
+
+**The reminder.** Claude has passed over one of two answers that came together. So once
+the turn that several answers began has ended, and one of those decisions is still open,
+worded as it was, and not named in Claude's last words of that turn or a later one, the session is sent one line that
+names those, not as the person's words. It goes once the chat is in no turn, after any answers that wait by then,
+once for each prompt; never after a turn that was interrupted or failed, nor in another chat than theirs.
+
 The place is the breadcrumb's (§5.1) from the project down, with the
 ledger session; a session in no topic reads `Unsorted`. An agent whose
 work the decision is not part of says so, and leaves it open.
 
-Each answer sent is logged as an `answered` event, its detail the
-option's text, actor `person`, and marked delivered, since the answer
-itself told Claude; the decision's detail reads the latest (§5.3).
+Each answer is logged as an `answered` event, its detail the option's text, actor
+`person`, and marked delivered as it is taken to be sent, since the prompt itself tells
+Claude; the decision's detail reads the latest (§5.3).
 
 An answer **stands** while its decision is open and neither its wording has
 been edited nor it has been reopened since: the edit changed the question, and
@@ -648,22 +667,23 @@ answer or prompt that enters may tell them too.
 And an answer is never kept as a ledger session's opening prompt
 (§6.1), with nothing for the hook to leave out.
 
-**An answer given outside Claude Code**, as in the `ledger-pane` program's view,
-cannot be sent to Claude as it is given. It waits in the ledger: an `answered` or
-`replied` event told to the chat that raised the decision and not yet delivered.
-Every interactive session looks for those of its own chat, whether its pane is open
+**An answer waits in the ledger** until it is sent: an `answered` or
+`replied` event not yet delivered. One from the pane is told to the pane's own chat; one given outside
+Claude Code, as in the `ledger-pane` program's view, to the chat that raised the
+decision. Every interactive session looks for those of its own chat, whether its pane is open
 or not, once when it starts and then whenever the ledger's files have changed
-(§8.4). It sends one as the pane sends an answer, in the same words and with the
-person's other changes after it.
+(§8.4), and a press in its pane has it look at once.
 
-- **Only what stands is sent.** The oldest answer that stands is taken; those put
+- **Only what stands is sent.** Every answer that waits and stands is taken; those put
   aside by a later answer, an edit, a reopening or a settling are marked delivered
   and never sent.
-- **Once.** It is marked delivered in the transaction that takes it, so of several
-  processes with one chat, as when an editor reopens it, one sends it. An answer
-  that a hook drops, or that fails, is marked as waiting again, and nothing more is
-  sent until a turn has ended, or it would be tried without end. So is one that has
-  not gone in when the session ends. A process that is killed in that moment loses
+- **Once.** They are marked delivered in the transaction that takes them, so of several
+  processes with one chat, as when an editor reopens it, one sends them. Answers
+  that a hook or Claude Code drops, or that fail, are marked as waiting again, and nothing more is
+  sent until a turn has ended or the person answers in the pane, or it would be tried without end. The
+  toast says that they wait, and until when. Claude Code drops every prompt of a plugin's
+  after the person has stopped it, until they do something in the chat (§13). So are
+  those marked that have not gone in when the session ends. A process that is killed in that moment loses
   it: the pane still shows it on its decision.
 - **Taken last.** A prompt goes in only once the chat is idle, and until then the
   decision may change or a `/clear` make the chat another. So all else is done
@@ -672,8 +692,12 @@ person's other changes after it.
   of no turn until the next. An answer caught by a `/clear` goes in all the same,
   to the new chat, since a submitted prompt cannot be withdrawn and it is not sent
   twice; it names its decision, so Claude can settle it from there.
-- **One at a time.** The next is taken only when the turn the last one began has
-  ended, however it ended: Claude has passed one over when two came in one turn.
+- **One prompt at a time.** More is taken only when the turn the last prompt began has
+  ended, however it ended.
+- **A set that is complete** (§5.7) is sent first, when one of the chat's own is to
+  receive an answer of it, and so goes in the same prompt.
+- **After a `/clear`** the pane is beside a new chat, and what was given in it, held or
+  waiting, goes there; the ledger says which answers are the pane's. An answer from the view stays the older chat's.
 - **Only the chat's own turns count.** A subagent in the background starts turns too,
   also while the chat is idle, as when a task of its own ends and wakes it. Neither
   the start nor the end of one says anything of the chat (§13).
@@ -1136,7 +1160,8 @@ CREATE TABLE events (
   actor          TEXT NOT NULL,   -- agent | person | tracker
   action         TEXT NOT NULL,
   detail         TEXT,
-  delivered      INTEGER NOT NULL DEFAULT 0
+  delivered      INTEGER NOT NULL DEFAULT 0,
+  is_from_pane   INTEGER NOT NULL DEFAULT 0  -- an answer given in the pane, whose chat it follows through a /clear
 );
 CREATE INDEX events_waiting ON events (session_id, delivered);
 CREATE TABLE held_answers (        -- answers of a batch not sent yet (§5.7), one for a decision
@@ -1146,7 +1171,7 @@ CREATE TABLE held_answers (        -- answers of a batch not sent yet (§5.7), o
   receiver     TEXT NOT NULL,      -- the session it is to be told to, as session_links names it
   action       TEXT NOT NULL,      -- answered | replied, as its event will have it
   detail       TEXT NOT NULL,
-  is_from_pane INTEGER NOT NULL,   -- given in the pane, whose chat it then follows through a /clear
+  is_from_pane INTEGER NOT NULL,   -- as its event will have it
   title        TEXT NOT NULL,      -- the decision's wording when it was given
   options      TEXT NOT NULL,
   after_seq    INTEGER NOT NULL,   -- the last event there was when it was given
@@ -1218,7 +1243,7 @@ outstanding: a settled item without one takes the time it was last
 updated.
 
 From v4 to v5, in one transaction: `held_answers` and `batch` are added, the mode
-off, and the index `events_of`, without which each open decision has the whole log read
+off, and to `events` the column `is_from_pane` and the index `events_of`, without which each open decision has the whole log read
 for what was done to it. Nothing else changes, and version 4 can go on using the database. The
 `ledger-pane` program takes this step by itself, after a copy made and named as
 above: someone who uses it without Claude Code has nothing else that would. An older
@@ -1628,6 +1653,12 @@ was written.
   as busy until its own next turn had ended: in one chat, all eleven answers given in
   the program's view after a subagent had been woken in an idle chat were held back,
   and ten never came. §5.6 follows from this.
+- **After the person stops Claude.** Tried on 2026-12-26 with Claude Code 2.1.358 in
+  chats of their own: after Esc, `$.prompt.submit` is dropped, `the session was stopped and
+  nobody has sent input since`, for an answer from the view given before or after it, three
+  times of three, and once for an option pressed in the pane. `consent` marks a prompt as
+  the answer to a press on the plugin's own element; given with the prompt after the press's handler had
+  returned it changed nothing, once. §5.6 follows from this.
 - **What a write leaves on the files.** Tried with `sqlite3` 3.54.0 on macOS,
   a process for each script as the plugin runs them: every write changed the
   size or modified time of the database or its `-wal` file, whether or not

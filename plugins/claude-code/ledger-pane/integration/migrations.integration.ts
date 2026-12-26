@@ -140,7 +140,7 @@ test('the fourth schema migrates, every row as it was', async () => {
   const run = fresh()
   await run(THIRD_SCHEMA)
   await open(run)
-  await run('DROP TABLE held_answers; DROP TABLE batch; DROP INDEX events_of; PRAGMA user_version = 4;')
+  await run('DROP TABLE held_answers; DROP TABLE batch; DROP INDEX events_of; ALTER TABLE events DROP COLUMN is_from_pane; PRAGMA user_version = 4;')
   const all = async () => {
     const rows: Record<string, unknown> = {}
     for (const table of ['projects', 'topics', 'sessions', 'session_links', 'items', 'events', 'compatibility']) rows[table] = await run(`SELECT * FROM ${table};`)
@@ -151,7 +151,8 @@ test('the fourth schema migrates, every row as it was', async () => {
   await Promise.all(Array.from({ length: 6 }, () => open(run, async version => void copied.push(version))))
   assert.equal(await versionOf(run), 5)
   assert.ok(copied.length > 0 && copied.every(version => version === 4))
-  assert.deepEqual(await all(), before)
+  const events = (before.events as object[]).map(row => ({ ...row, is_from_pane: 0 }))
+  assert.deepEqual(await all(), { ...before, events })
   assert.deepEqual((await load(run)).batch, { isOn: false, held: 0 })
 })
 

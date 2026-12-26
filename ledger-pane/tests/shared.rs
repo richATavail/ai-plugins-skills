@@ -193,13 +193,13 @@ fn an_answer_to_claude_is_the_plugins_to_send() {
 	let taken = plugin(
 		&held.path,
 		"const chats = await store.awaitedChats(run)
-		const first = await store.takeAnswer(run, chats)
+		const [first] = await store.takeAnswers(run, chats)
 		console.log(JSON.stringify([chats, first.key.id, first.said,
-		  await store.takeAnswer(run, chats)]))",
+		  await store.takeAnswers(run, chats)]))",
 		"",
 	);
 	let said = json!({"kind": "reply", "text": words});
-	assert_eq!(taken, json!([["chat-1"], id, said, null]));
+	assert_eq!(taken, json!([["chat-1"], id, said, []]));
 }
 
 /// What the plugin leaves an agent when the person clears its work must be

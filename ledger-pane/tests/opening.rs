@@ -94,6 +94,7 @@ fn fourth(held: &Held) {
 		.execute_batch(
 			"DROP TABLE held_answers; DROP TABLE batch;
 			 DROP INDEX events_of;
+			 ALTER TABLE events DROP COLUMN is_from_pane;
 			 PRAGMA user_version = 4;",
 		)
 		.expect("the step can be undone");

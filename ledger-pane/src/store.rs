@@ -126,7 +126,8 @@ INSERT INTO compatibility (oldest_reader) VALUES (4);
 /// What the fifth schema added to the fourth. `held_answers` has the answers
 /// of a batch, apart from the events so that nothing an agent reads, and no
 /// older program, comes upon them; `batch` has the one switch. By the index
-/// what was done to one item is found without reading the whole log.
+/// what was done to one item is found without reading the whole log. An answer
+/// given in the plugin's pane is marked so, since it goes with the pane's chat.
 const BATCH_TABLES: &str = "
 CREATE TABLE held_answers (
   project TEXT NOT NULL,
@@ -144,6 +145,7 @@ CREATE TABLE held_answers (
 );
 CREATE TABLE batch (is_on INTEGER NOT NULL);
 INSERT INTO batch (is_on) VALUES (0);
+ALTER TABLE events ADD COLUMN is_from_pane INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX events_of ON events (project, tracker, item_id);
 PRAGMA user_version = 5;
 ";
@@ -847,10 +849,11 @@ fn send(
 		transaction.execute(
 			&format!(
 				"INSERT INTO events (project, tracker, item_id, title,
-				   session_id, at, actor, action, detail, delivered)
+				   session_id, at, actor, action, detail, delivered,
+				   is_from_pane)
 				 SELECT items.project, items.tracker, items.id, items.title,
 				   held_answers.receiver, ?2, 'person', held_answers.action,
-				   held_answers.detail, ?3
+				   held_answers.detail, ?3, held_answers.is_from_pane
 				 FROM held_answers JOIN items ON {HELD_FOR}
 				 WHERE held_answers.rowid = ?1"
 			),

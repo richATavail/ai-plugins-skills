@@ -29,9 +29,9 @@ import {
   renameSession,
   readNotes,
   reopenDecision,
-  returnAnswer,
+  returnAnswers,
   settleDecision,
-  takeAnswer,
+  takeAnswers,
   takeNotes,
   trackTicket,
   trackedTickets,
@@ -234,14 +234,12 @@ const givenOutside = (run: Runner, id: string, detail: string, raiser = 's1', at
   run(`INSERT INTO events (project, item_id, title, session_id, at, actor, action, detail)
 VALUES ('${ROOT}', '${id}', 'Which store?', '${raiser}', '${at}', 'person', '${action}', '${detail}');`)
 
-/** What is taken for a chat that was carried on from none, as an ID and words. */
-const taken = async (run: Runner, chat = 's1') => {
-  const found = await takeAnswer(run, [chat])
-  return found === null ? null : [found.key.id, found.said.kind === 'option' ? found.said.option : found.said.text]
-}
+/** What is taken for a chat that was carried on from none, each as an ID and words. */
+const taken = async (run: Runner, chat = 's1') =>
+  (await takeAnswers(run, [chat])).map(({ key, said }) => [key.id, said.kind === 'option' ? said.option : said.text])
 
 // The person may answer again before Claude has been sent the first, and that
-// one is no longer what they say. Each decision's answer is a prompt of its own.
+// one is no longer what they say.
 test('of the answers that wait, the last to each decision is taken, once', async () => {
   const run = await ready()
   const session = await link(run)
@@ -249,7 +247,7 @@ test('of the answers that wait, the last to each decision is taken, once', async
   await givenOutside(run, first, 'SQLite')
   await givenOutside(run, second, 'neither', 's1', NOW, 'replied')
   await givenOutside(run, first, 'JSON')
-  assert.deepEqual([await taken(run), await taken(run), await taken(run)], [[second, 'neither'], [first, 'JSON'], null])
+  assert.deepEqual([await taken(run), await taken(run)], [[[second, 'neither'], [first, 'JSON']], []])
   assert.deepEqual(await run('SELECT 1 FROM events WHERE delivered = 0 AND actor = \'person\';'), [])
 })
 
@@ -269,7 +267,7 @@ test('an answer that does not stand is not taken', async () => {
   const sent = await make()
   await givenOutside(run, sent.id, 'JSON')
   await logAnswer(run, sent, { kind: 'option', option: 'SQLite' }, 's1', NOW)
-  assert.equal(await taken(run), null)
+  assert.deepEqual(await taken(run), [])
   // The person's other changes are left for what tells of them.
   assert.deepEqual((await takeNotes(run, 's1')).map(note => note.action), ['resolved', 'reopened'])
 })
@@ -279,8 +277,8 @@ test('an answer is taken for the chats asked for, and no other', async () => {
   const run = await ready()
   const id = await openDecision(run, decision(await link(run)), 'agent', NOW)
   await givenOutside(run, id, 'JSON')
-  assert.deepEqual([await awaitedChats(run), await takeAnswer(run, ['s2'])], [['s1'], null])
-  assert.equal((await takeAnswer(run, ['s2', 's1']))?.key.id, id)
+  assert.deepEqual([await awaitedChats(run), await takeAnswers(run, ['s2'])], [['s1'], []])
+  assert.equal((await takeAnswers(run, ['s2', 's1']))[0]?.key.id, id)
   assert.deepEqual(await awaitedChats(run), [])
 })
 
@@ -289,10 +287,9 @@ test('an answer returned is taken again', async () => {
   const run = await ready()
   const id = await openDecision(run, decision(await link(run)), 'agent', NOW)
   await givenOutside(run, id, 'JSON')
-  const found = await takeAnswer(run, ['s1'])
-  assert.ok(found !== null)
-  await returnAnswer(run, found.mark)
-  assert.deepEqual(await taken(run), [id, 'JSON'])
+  const found = await takeAnswers(run, ['s1'])
+  await returnAnswers(run, found.map(({ mark }) => mark))
+  assert.deepEqual(await taken(run), [[id, 'JSON']])
 })
 
 // An editor may reopen a chat that also runs in a terminal. Each process looks
@@ -302,7 +299,7 @@ test('of many processes taking one answer, one gets it', async () => {
   const id = await openDecision(run, decision(await link(run)), 'agent', NOW)
   await givenOutside(run, id, 'JSON')
   const found = await Promise.all(Array.from({ length: 8 }, () => taken(run)))
-  assert.deepEqual(found.filter(one => one !== null), [[id, 'JSON']])
+  assert.deepEqual(found.filter(one => one.length > 0), [[[id, 'JSON']]])
 })
 
 // Every session looks at every change, and a write would be one more change

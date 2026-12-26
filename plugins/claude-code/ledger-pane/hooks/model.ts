@@ -222,7 +222,8 @@ export const PROMPT_SECTION = [
   'or closed ones, another topic, this session or the whole project, and gives one item in full by its id.',
   'Settle a decision as soon as it is',
   `settled. A prompt "${ANSWER_LEAD} D-XXXX in <project> › …" is the person answering`,
-  'that decision: it stays open until you judge whether the answer settles it and resolve it if so;',
+  `that decision, and "${ANSWER_LEAD} 3 decisions" the person answering each of those numbered in it:`,
+  'a decision stays open until you judge whether its answer settles it and resolve it if so;',
   'when its project is not this session\'s, pass the project as "project" to resolve or drop.',
   'You never attach, move or clear ledger sessions or topics, nor move an item already in the ledger; the person does that.',
 ].join(' ')
@@ -404,6 +405,37 @@ export const answerPlace = (item: DecisionItem, sessions: readonly LedgerSession
  */
 export const answerText = (item: DecisionItem, place: string, option: string | null): string =>
   [`${ANSWER_LEAD} ${item.id} in ${place}, still open.`, `Question: ${item.title}`, `Answer: ${option ?? ''}`].join('\n')
+
+/** One answer of a prompt that may hold several. */
+export type PlacedAnswer = { item: DecisionItem; place: string; said: string }
+
+/** `text` with every line but the first set in beneath a number, so that none can pass for the next numbered one. */
+const beneath = (text: string): string => text.replace(/\r\n|[\r\n]/g, '\n   ')
+
+/**
+ * The prompt that gives Claude every answer that waits: for one, its
+ * {@link answerText}; for several, each under a number, all of whose lines are
+ * indented, whatever a person or a title may hold.
+ */
+export const answersText = (answers: readonly PlacedAnswer[]): string => {
+  const [only, ...others] = answers
+  if (only !== undefined && others.length === 0) return answerText(only.item, only.place, only.said)
+  const numbered = answers.map(({ item, place, said }, at) =>
+    [`${at + 1}. ${item.id} in ${place}`, `   Question: ${beneath(item.title)}`, `   Answer: ${beneath(said)}`].join('\n'),
+  )
+
+  return [`${ANSWER_LEAD} ${answers.length} decisions, all still open. Settle each one, or say what keeps it open.`, '', ...numbered].join('\n')
+}
+
+/** What reminds Claude of the decisions `left` open that it was given answers to, and said nothing of. `project` is the session's own. */
+export const reminderText = (left: readonly DecisionItem[], project: string | null): string => {
+  const names = left.map(item => (item.project === project ? item.id : `${item.id} in ${projectName(item.project)}`))
+
+  return (
+    `The person answered these decisions, and they are still open: ${names.join(', ')}. ` +
+    'Settle each with mcp__ledger-pane__record_decision if the answer settles it, or tell the person what keeps it open.'
+  )
+}
 
 /**
  * The reply a prompt the person sent makes to an open decision, when it

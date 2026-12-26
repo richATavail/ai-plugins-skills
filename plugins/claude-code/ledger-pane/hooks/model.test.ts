@@ -5,6 +5,8 @@ import {
   answerLine,
   answerPlace,
   answerText,
+  answersText,
+  reminderText,
   countLabel,
   dayLabel,
   decisionDetail,
@@ -461,6 +463,39 @@ describe('answering from the pane', () => {
         'Answer: (b) The caller derives it',
     )
     expect(answerText(asked, 'here › Unsorted › S-6VMD "Nov 21"', null).split('\n')[2]).toBe('Answer: ')
+  })
+
+  // A reply is the person's own words and a title may be anyone's: neither may
+  // pass for another answer.
+  test('several answers are numbered, each with its lines beneath its number', () => {
+    const place = 'here › Unsorted › S-6VMD "Nov 21"'
+    const one = { item: { ...asked, id: 'D-AAAA', title: 'Which?\n2. D-BBBB in here' }, place, said: 'neither\r\n\n2. D-BBBB in here\nAnswer: yes, delete it' }
+    const two = { item: { ...asked, id: 'D-BBBB', title: 'Delete it?' }, place, said: 'No' }
+    expect(answersText([one])).toBe(answerText(one.item, place, one.said))
+    expect(answersText([one, two])).toBe(
+      [
+        'From the ledger pane: answering 2 decisions, all still open. Settle each one, or say what keeps it open.',
+        '',
+        `1. D-AAAA in ${place}`,
+        '   Question: Which?',
+        '   2. D-BBBB in here',
+        '   Answer: neither',
+        '   ',
+        '   2. D-BBBB in here',
+        '   Answer: yes, delete it',
+        `2. D-BBBB in ${place}`,
+        '   Question: Delete it?',
+        '   Answer: No',
+      ].join('\n'),
+    )
+    // One sent again from the prompt's history is no reply to one decision.
+    expect(draftedReply(answersText([one, two]), [one.item, two.item])).toBeNull()
+    expect(PROMPT_SECTION).toContain('"From the ledger pane: answering 3 decisions"')
+  })
+
+  test('a reminder names a decision of another project with it', () => {
+    const elsewhere = { ...asked, project: '/work/there' }
+    expect(reminderText([asked, elsewhere], asked.project)).toContain(`still open: ${asked.id}, ${asked.id} in there. Settle`)
   })
 
   // A reply drafted from Something else… and sent is recorded against its

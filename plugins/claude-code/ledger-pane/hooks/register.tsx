@@ -51,6 +51,8 @@ import {
   answerLine,
   answerPlace,
   answerText,
+  answersText,
+  reminderText,
   replyText,
   clip,
   dayLabel,
@@ -74,6 +76,7 @@ import {
   topicInstruction,
   toolRequest,
 } from './model.ts'
+import type { PlacedAnswer } from './model.ts'
 import { isWholePath, windowsPath } from './paths.ts'
 import { buildFor, homeFrom, isWindows, noBuildFor, programOf } from './program.ts'
 import type { Program } from './program.ts'
@@ -250,10 +253,17 @@ let sought: { id: string; files: string } | null = null
 let isTurnRunning = false
 let isTurnAwaited = false
 let isHeldBack = false
-// Whether a waiting answer is being seen to, and the one taken from the ledger
+// Whether waiting answers are being seen to, and those taken from the ledger
 // that Claude does not have yet: to be sent, or to be left waiting again.
 let isSending = false
-let inHand: { mark: store.EventMark; isLeft: boolean } | null = null
+let inHand: { marks: readonly store.EventMark[]; isLeft: boolean } | null = null
+// The decisions Claude was given several answers to and has not named as it
+// ended a turn since, and whether the turn they began is over: of those left
+// open it is then reminded, once.
+let toSettle: { decisions: readonly AsRead[]; isTurnOver: boolean } | null = null
+// The chats this pane was beside until a `/clear`: what was given in it and
+// waits goes to the one it is beside now.
+let clearedChats: readonly string[] = []
 // The chats that ended by going on as the one of this ID, once any is found;
 // and the ID and awaited chats that none was found for since a turn last ended.
 let carried: { id: string; from: readonly string[] } | null = null
@@ -439,17 +449,18 @@ const claudeFolder = async ($: EngineInterface): Promise<string> => (await $.env
 
 /**
  * Which of the chats `awaited`, that answers wait for, are this one: itself, or
- * one that ended by going on under its ID, by way of others or not. Those are
+ * those that ended by going on under its ID, by way of others or not. Those are
  * looked for only when an answer waits for some other chat, since that reads
  * transcripts, and again after a turn when none is found, since one may not
  * have been written yet.
  */
 async function ownAmong($: EngineInterface, id: string, awaited: readonly string[]): Promise<readonly string[]> {
-  if (awaited.length === 0) return []
-  if (awaited.includes(id)) return [id]
+  const own = awaited.filter(chat => chat === id)
+  const others = awaited.filter(chat => chat !== id)
+  if (others.length === 0) return own
   if (carried?.id !== id) {
-    const asked = [id, ...awaited].join(' ')
-    if (foundNone === asked) return []
+    const asked = [id, ...others].join(' ')
+    if (foundNone === asked) return own
     const [program, folder] = [programIn($, LOOKUP_TIMEOUT_MS), await claudeFolder($)]
     const from: string[] = []
     for (const one of chain(id, from)) {
@@ -458,13 +469,13 @@ async function ownAmong($: EngineInterface, id: string, awaited: readonly string
     }
     if (from.length === 0) {
       foundNone = asked
-      return []
+      return own
     }
     carried = { id, from }
   }
   const { from } = carried
 
-  return awaited.filter(chat => from.includes(chat))
+  return [...own, ...others.filter(chat => from.includes(chat))]
 }
 
 /** `first`, then each of `more`, those added on the way too. */
@@ -1483,6 +1494,12 @@ async function openDecision($: EngineInterface, key: ItemKey): Promise<DecisionI
  */
 type Written = 'done' | 'refused' | 'failed'
 
+/** What the person is told of an answer that was held. */
+const heldWords = ({ id }: ItemKey): string => `The answer to ${id} is held with the others.`
+
+/** What they are told of one refused. */
+const refusedWords = ({ id }: ItemKey): string => `${id} was settled or reworded since, so the answer was not saved. Look at it again.`
+
 /**
  * Saves the person's answer to a decision another agent raised, for that
  * agent to be given with its next call. It is no prompt, since the work is
@@ -1491,12 +1508,20 @@ type Written = 'done' | 'refused' | 'failed'
 async function saveAnswer($: EngineInterface, decision: AsRead, answer: store.SentAnswer): Promise<Written> {
   let written: Written = 'failed'
   try {
-    const isSaved = await store.logAnswer(runner($), decision, answer, decision.raiser, now(), { editedAt: decision.editedAt })
-    written = isSaved ? 'done' : 'refused'
+    const given = await store.giveAnswer(
+      runner($),
+      decision,
+      answer,
+      { receiver: decision.raiser, isFromPane: true, now: now() },
+      { editedAt: decision.editedAt },
+    )
+    written = given === 'refused' ? 'refused' : 'done'
     $.ui.toast(
-      isSaved
+      given === 'saved'
         ? 'Saved. The agent sees it the next time it uses the ledger; send it a message if it is waiting.'
-        : `${decision.id} was settled or reworded since, so the answer was not saved. Look at it again.`,
+        : given === 'held'
+          ? heldWords(decision)
+          : refusedWords(decision),
     )
   } catch (error) {
     await fail($, 'recording the answer', error)
@@ -1555,37 +1580,37 @@ async function submitReply($: EngineInterface, decision: AsRead, text: string): 
 }
 
 /**
- * An option row was pressed: the option goes to Claude as the person's
- * answer, a prompt of its own once the session is idle, and the decision
- * stays open for Claude to settle. The prompt reads as the person's own
- * words (`asUser`), since they chose it. This plugin's own `prompt.submit`
- * hook does not hear what it submits, so the text itself ends with the
- * person's changes Claude has not been told of, such as the reopening of this
- * very decision. They are marked told only once the prompt has entered, so
- * that one dropped loses none.
- *
- * The submission resolves only as the prompt enters, which waits out a
- * running turn, so the press does not wait on it (the row's `onPress`
- * drops the promise) and a toast says the answer is on its way. The answer
- * is recorded once the prompt has entered, never for one a hook dropped.
+ * An option row was pressed: the option is the person's answer. One to Claude
+ * is saved, waiting for this chat, and sent with all else that waits, at once
+ * when the chat is in no turn and else after it. Saved first, it is there
+ * still when Claude Code will not take it, as after the person stopped Claude.
+ * The decision stays open for Claude to settle.
  */
-async function answerWith($: EngineInterface, key: ItemKey, option: string): Promise<void> {
-  const item = await openDecision($, key)
+async function answerWith($: EngineInterface, pressed: ItemKey, option: string): Promise<void> {
+  const item = await openDecision($, pressed)
   if (item === undefined) return
+  const key: ItemKey = { project: item.project, tracker: item.tracker, id: item.id }
+  const answer = { kind: 'option', option } as const
   if (isRaisedElsewhere(item)) {
-    await saveAnswer($, asRead(item), { kind: 'option', option })
+    await saveAnswer($, asRead(item), answer)
     return
   }
-  const place = answerPlace(item, await read($, sessionsAtom), await read($, topicsAtom))
-  $.ui.toast(`Sending ${item.id}'s answer to Claude.`)
-  const untold = await changesToTell($, sessionId)
-  if (!(await submitAnswer($, item, place, option, untold, () => undefined))) return
   try {
-    await store.logAnswer(runner($), key, { kind: 'option', option }, sessionId, now())
+    const receiver = await $.session.id()
+    const given = await store.giveAnswer(runner($), key, answer, { receiver, isFromPane: true, now: now() }, { editedAt: item.editedAt })
+    if (given === 'held') $.ui.toast(heldWords(key))
+    if (given === 'refused') $.ui.toast(refusedWords(key))
+    if (given === 'saved' && isTurnRunning) $.ui.toast(`Saved. Claude gets ${item.id}'s answer once this turn has ended.`)
   } catch (error) {
     await fail($, 'recording the answer', error)
+    return
   }
   await reload($)
+  // The person acts, so what could not be sent before is tried again.
+  isInteractive = true
+  isHeldBack = false
+  sought = null
+  if (dbPath !== null) seeToWaiting($, await ledgerFiles($, dbPath).catch(() => ''))
 }
 
 /** Changes the session `told` has not heard of, for an answer to end with. */
@@ -1602,27 +1627,32 @@ async function changesToTell($: EngineInterface, told: string): Promise<Untold> 
 }
 
 /**
- * Sends Claude the person's answer to `item`, `said` in their words, with the
- * changes `untold` after it, which are then marked told. Returns whether it
- * reached Claude; when not, the person is told why. Nothing is waited for
- * before it is submitted, and `enters` is called as soon as it has gone in.
+ * Sends Claude the person's `answers`, in their words, with the changes
+ * `untold` after them, which are then marked told. Returns whether they
+ * reached Claude; when not, the person is told why, and that they wait. Nothing
+ * is waited for before they are submitted, and `enters` is called as soon as
+ * they have gone in.
  */
-async function submitAnswer($: EngineInterface, item: DecisionItem, place: string, said: string, untold: Untold, enters: () => void): Promise<boolean> {
+async function submitAnswers($: EngineInterface, answers: readonly PlacedAnswer[], untold: Untold, enters: () => void): Promise<boolean> {
   const changes = noteText(untold.notes, true)
-  const answer = answerText(item, place, said)
-  const text = changes === null ? answer : `${answer}\n\n${plainText(changes)}`
+  const text = [answersText(answers), ...(changes === null ? [] : [plainText(changes)])].join('\n\n')
   try {
     const sent = await $.prompt.submit({ text, asUser: true })
     if (sent.drop !== undefined) {
-      $.ui.toast(`${item.id}'s answer was not sent: ${sent.drop}`)
+      const waits = answers.length === 1 ? `${answers[0]?.item.id}'s answer waits, and goes` : `The ${answers.length} answers wait, and go`
+      $.ui.toast(`Not sent: ${sent.drop.replace(/[\s.]+$/, '')}. ${waits} once Claude's next turn has ended.`)
       return false
     }
   } catch (error) {
-    await fail($, 'sending the answer to Claude', error)
+    await fail($, 'sending what was answered to Claude', error)
     return false
   }
   // Before anything else is waited for: a turn may be a short one.
   isTurnAwaited = true
+  const isAmong = (one: AsRead): boolean => answers.some(({ item }) => isSameItem(item, one))
+  const left = toSettle?.isTurnOver === true ? toSettle.decisions.filter(one => !isAmong(one)) : []
+  const decisions = [...left, ...(answers.length > 1 ? answers.map(({ item }) => asRead(item)) : [])]
+  toSettle = decisions.length > 0 ? { decisions, isTurnOver: false } : null
   enters()
   try {
     if (untold.read.length > 0) await store.markTold(runner($), untold.told, untold.read)
@@ -1633,57 +1663,107 @@ async function submitAnswer($: EngineInterface, item: DecisionItem, place: strin
   return true
 }
 
-/** Leaves the answer in hand waiting in the ledger again. One that cannot be left so is kept in hand, for the next look. */
+/** Leaves the answers in hand waiting in the ledger again. Those that cannot be left so are kept in hand, for the next look. */
 async function leaveWaiting($: EngineInterface): Promise<void> {
   if (inHand === null) return
   inHand.isLeft = true
-  await store.returnAnswer(runner($), inHand.mark)
+  await store.returnAnswers(runner($), inHand.marks)
   inHand = null
 }
 
 /**
- * Sends Claude the oldest answer that waits for this chat, given where no
- * prompt could carry it, unless one may not be sent now. `files` is what the
+ * Sends Claude every answer that waits for this chat, in one prompt, unless
+ * one may not be sent now: first those held for which this chat's turn was
+ * waited for (§5.7) are let go to wait. `files` is what the
  * ledger's files are like: answers are sought once for each change of them, and
- * after each turn. All that takes time is done before the answer is taken,
+ * after each turn. All that takes time is done before the answers are taken,
  * since what is taken may no longer stand, or be this chat's, by the time a
  * prompt that had to wait goes in.
  */
 async function sendWaiting($: EngineInterface, files: string): Promise<void> {
   if (inHand?.isLeft === true) await leaveWaiting($)
-  if (!isInteractive || isTurnRunning) return
+  if (!isInteractive) return
   const id = await $.session.id()
+  await followPane($, id)
+  if (isTurnRunning) return
   // A `/clear` leaves behind the turn that was waited for.
   if (sought !== null && sought.id !== id) isTurnAwaited = isHeldBack = false
   if (isTurnAwaited || isHeldBack || (sought?.id === id && sought.files === files)) return
-  const chats = await ownAmong($, id, await store.awaitedChats(runner($)))
+  const run = runner($)
+  const complete = await store.completeFor(run)
+  const chats = await ownAmong($, id, [...new Set([...complete, ...(await store.awaitedChats(run))])])
+  const isStillIdle = async (): Promise<boolean> => !isTurnRunning && (await $.session.id()) === id
   if (chats.length > 0) {
+    if (complete.some(chat => chats.includes(chat)) && (await isStillIdle())) await store.sendComplete(run, chats, now())
     if (!(await reload($))) return
     const untold = await changesToTell($, id)
-    if (isTurnRunning || (await $.session.id()) !== id) return
-    const taken = await store.takeAnswer(runner($), chats)
-    if (taken !== null) {
-      inHand = { mark: taken.mark, isLeft: false }
+    if (!(await isStillIdle())) return
+    const taken = await store.takeAnswers(run, chats)
+    if (taken.length > 0) {
+      inHand = { marks: taken.map(({ mark }) => mark), isLeft: false }
       const { items, sessions, topics } = newestRead.ledger
-      const item = items.map(plainItem).find(one => isSameItem(one, taken.key))
-      const isCleared = (await $.session.id()) !== id
+      const answers = taken.flatMap(({ key, said }): PlacedAnswer[] => {
+        const item = items.map(plainItem).find(one => isSameItem(one, key))
+        if (item?.kind !== 'decision') return []
+        return [{ item, place: answerPlace(item, sessions, topics), said: plainText(said.kind === 'option' ? said.option : said.text) }]
+      })
       // Asked and answered since the read, or no longer the chat's to be told: the next look is in time.
-      if (item?.kind !== 'decision' || isCleared || isTurnRunning) {
+      if (answers.length < taken.length || !(await isStillIdle())) {
         await leaveWaiting($)
         return
       }
-      const said = plainText(taken.said.kind === 'option' ? taken.said.option : taken.said.text)
-      $.ui.toast(`Sending ${item.id}'s answer to Claude.`)
+      $.ui.toast(answers.length === 1 ? `Sending ${answers[0]?.item.id}'s answer to Claude.` : `Sending ${answers.length} answers to Claude.`)
       const enters = () => {
         inHand = null
       }
-      if (!(await submitAnswer($, item, answerPlace(item, sessions, topics), said, untold, enters))) {
+      if (!(await submitAnswers($, answers, untold, enters))) {
         isHeldBack = true
         await leaveWaiting($)
       }
+      sought = { id, files }
+      return
     }
   }
+  await remind($, isStillIdle)
   sought = { id, files }
+}
+
+/** Gives the chat `id`, that the pane is beside, what was given in the pane beside an earlier one and has not been sent. */
+async function followPane($: EngineInterface, id: string): Promise<void> {
+  for (const chat of clearedChats.filter(one => one !== id)) await store.readdress(runner($), chat, id)
+  clearedChats = clearedChats.filter(one => one === id)
+}
+
+/**
+ * Names to Claude, once, the decisions it was given several answers to and
+ * left open without a word of them in the turn that has ended. One reworded
+ * since asks something else. The prompt is the plugin's, not the person's.
+ * Should a turn have begun meanwhile, it may settle them: its end has them
+ * looked at again.
+ */
+async function remind($: EngineInterface, isStillIdle: () => Promise<boolean>): Promise<void> {
+  if (toSettle?.isTurnOver !== true || toSettle.decisions.length === 0 || !(await reload($)) || !(await isStillIdle())) return
+  const { decisions } = toSettle
+  toSettle = null
+  const { items } = newestRead.ledger
+  const left = decisions.flatMap(one => {
+    const item = items.find(other => isSameItem(other, one))
+    return item?.kind === 'decision' && item.status === 'open' && item.editedAt === one.editedAt ? [item] : []
+  })
+  if (left.length === 0) return
+  const sent = await $.prompt.submit({ text: reminderText(left, await read($, projectAtom)) })
+  if (sent.drop === undefined) isTurnAwaited = true
+}
+
+/** Has what waits for this chat seen to, unless that is under way. Not waited for: a prompt goes in when a running turn ends. */
+function seeToWaiting($: EngineInterface, files: string): void {
+  if (isSending) return
+  isSending = true
+  void sendWaiting($, files)
+    .catch((error: unknown) => $.ui.log(`ledger-pane: sending what waits: ${String(error)}`, { to: 'debug' }))
+    .finally(() => {
+      isSending = false
+    })
 }
 
 /**
@@ -2216,15 +2296,8 @@ async function look($: EngineInterface, timer: Timer): Promise<void> {
     if (dbPath === null) return
     const files = await ledgerFiles($, dbPath)
     if (isShown && files !== shownFiles) await reload($)
-    // Not waited for: a prompt goes in when a running turn ends, and an open pane is kept current meanwhile.
-    if (!isSending) {
-      isSending = true
-      void sendWaiting($, files)
-        .catch((error: unknown) => $.ui.log(`ledger-pane: sending an answer that waits: ${String(error)}`, { to: 'debug' }))
-        .finally(() => {
-          isSending = false
-        })
-    }
+    // An open pane is kept current meanwhile.
+    seeToWaiting($, files)
   } catch (error) {
     $.ui.log(`ledger-pane: looking for changes to the ledger: ${String(error)}`, { to: 'debug' })
   } finally {
@@ -2367,7 +2440,11 @@ export const register: Register = (on, options) => {
   // a `/clear` or a resume that goes on, and what was submitted goes in.
   on('session.end', async ($, e, next) => {
     try {
+      // What it was given is not for the next chat to be reminded of.
+      toSettle = null
       if (e.reason !== 'clear' && e.reason !== 'resume') await leaveWaiting($)
+      if (e.reason === 'clear') clearedChats = [...clearedChats, e.sessionId]
+      else await followPane($, e.sessionId)
     } catch (error) {
       $.ui.log(`ledger-pane: leaving an answer waiting: ${String(error)}`, { to: 'debug' })
     }
@@ -2396,6 +2473,10 @@ export const register: Register = (on, options) => {
       isHeldBack = false
       sought = null
       foundNone = null
+      const { answer } = e
+      if (toSettle !== null && e.reason === 'answer') toSettle = { decisions: toSettle.decisions.filter(({ id }) => !answer.includes(id)), isTurnOver: true }
+      // Of one stopped, or that failed, Claude may not have come to the rest.
+      else if (toSettle?.isTurnOver === false) toSettle = null
     }
     // Picks up what parallel sessions in this project recorded meanwhile.
     await reload($)
