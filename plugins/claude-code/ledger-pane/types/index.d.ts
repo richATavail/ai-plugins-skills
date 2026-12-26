@@ -380,6 +380,9 @@ declare module 'claude-code' {
       clearing: ClearTarget | null
       // The settled item awaiting a y or x before it is cleared.
       clearingItem: ItemKey | null
+      // The decisions whose held answers await a y or x before they are taken
+      // back; null when none do.
+      takingBack: ItemKey[] | null
       // The item whose detail is shown beneath its row.
       detail: Detail | null
       // Whether the shown session's opening prompt is unfolded in full.

@@ -15,7 +15,8 @@ use ratatui::crossterm::event::{
 use super::{ask::Told, field::Field};
 use crate::{
 	item::{
-		Contents, Item, ItemKind, Outcome, ProjectSummary, Said, Settlement,
+		Batch, Contents, Item, ItemKind, Outcome, ProjectSummary, Said,
+		Settlement,
 	},
 	store::Target,
 	text::{named_after, now, trim},
@@ -59,6 +60,12 @@ impl Place {
 	}
 }
 
+/// Whether an answer to a decision is held that would be sent.
+pub(crate) fn is_held(item: &Item) -> bool {
+	matches!(&item.kind, ItemKind::Decision { held: Some(held), .. }
+		if held.stands)
+}
+
 /// How much is outstanding.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Count {
@@ -66,6 +73,10 @@ pub(crate) struct Count {
 	pub(crate) decisions: usize,
 	/// Open tickets.
 	pub(crate) tickets: usize,
+	/// Of the decisions, how many have an answer held in the batch.
+	pub(crate) held: usize,
+	/// Of the decisions, how many have no answer that stands, held or sent.
+	pub(crate) left: usize,
 }
 
 impl Count {
@@ -73,8 +84,15 @@ impl Count {
 	pub(crate) fn of<'a>(items: impl IntoIterator<Item = &'a Item>) -> Self {
 		let mut count = Self::default();
 		for item in items.into_iter().filter(|item| item.is_outstanding()) {
-			match item.kind {
-				ItemKind::Decision { .. } => count.decisions += 1,
+			match &item.kind {
+				ItemKind::Decision { answer, .. } => {
+					count.decisions += 1;
+					if is_held(item) {
+						count.held += 1;
+					} else if answer.is_none() {
+						count.left += 1;
+					}
+				}
 				ItemKind::Ticket { .. } => count.tickets += 1,
 			}
 		}
@@ -115,6 +133,8 @@ pub(crate) enum Row {
 		id: String,
 		/// Its name.
 		name: String,
+		/// What is outstanding in it.
+		count: Count,
 	},
 	/// A decision or a ticket.
 	Item(Box<Item>),
@@ -219,6 +239,11 @@ pub(crate) enum Mode {
 	Writing(Box<About>, Writing, Field),
 	/// It is asked whether to stop tracking the ticket.
 	Untracking(Box<About>),
+	/// It is asked whether to take back the answers held to these decisions of
+	/// the project's.
+	TakingBack(String, Vec<String>),
+	/// It is asked what to do with the answers held, before the view ends.
+	Leaving,
 }
 
 /// Something to be done to the ledger, or with the view.
@@ -238,6 +263,13 @@ pub(crate) enum Act {
 	/// To move an item of the project's, by tracker and ID; then come its name,
 	/// and what to say once it is there.
 	Move(String, (String, String), Target, (String, String)),
+	/// To hold the person's answers from now on, or to send those held and
+	/// hold no more.
+	Batch(bool),
+	/// To take back the answers held to these decisions of the project's.
+	TakeBack(String, Vec<String>),
+	/// To send the answers held, and then end the view.
+	SendAndQuit,
 	/// To end the view.
 	Quit,
 }
@@ -318,6 +350,11 @@ pub(crate) struct State {
 	moved: Option<Instant>,
 	/// Whether the place's contents are yet to be read for the first time.
 	is_awaited: bool,
+	/// What the person has just turned the batch to, until that is read.
+	switched: Option<bool>,
+	/// The decisions with a held answer that would be sent, each by its
+	/// project's folder and its ID: in every project.
+	pub(crate) standing: Vec<(String, String)>,
 }
 
 /// The tracker and ID that name a ticket.
@@ -394,9 +431,11 @@ impl Gathering<'_> {
 			let at = self.rows.len();
 			self.items(&session.id);
 			if self.rows.len() > at {
+				let own = in_session(self.contents, &session.id);
 				let row = Row::Session {
 					id: session.id.clone(),
 					name: session.name.clone(),
+					count: Count::of(own),
 				};
 				self.rows.insert(at, row);
 			}
@@ -460,6 +499,8 @@ impl State {
 			moving: None,
 			moved: None,
 			is_awaited: true,
+			switched: None,
+			standing: Vec::new(),
 		}
 	}
 
@@ -476,6 +517,11 @@ impl State {
 		}
 	}
 
+	/// Whether answers are held, and how many are, in every project.
+	pub(crate) fn batch(&self) -> Batch {
+		self.contents().map(|all| all.batch).unwrap_or_default()
+	}
+
 	/// What is outstanding where the person is.
 	pub(crate) fn waiting(&self) -> Count {
 		let Held::Ledger(projects, contents) = &self.held else {
@@ -488,6 +534,7 @@ impl State {
 					.map(|one| one.decisions as usize)
 					.sum(),
 				tickets: projects.iter().map(|one| one.tickets as usize).sum(),
+				..Count::default()
 			},
 			Place::Project(_) => Count::of(&contents.items),
 			Place::Topic(_, topic) => {
@@ -515,6 +562,7 @@ impl State {
 		let was_known =
 			!self.is_awaited && matches!(self.held, Held::Ledger(..));
 		let (place, was_empty) = (self.place.clone(), self.rows.is_empty());
+		let was_on = self.batch().is_on;
 		self.held = held;
 		if let Held::Ledger(projects, contents) = &self.held {
 			let is_gone = match &self.place {
@@ -560,7 +608,10 @@ impl State {
 			// A key does something in an empty place too.
 			let is_other =
 				self.place != place || self.rows.is_empty() != was_empty;
-			if was_known && is_other {
+			// Turned by another window, the key for it does the opposite now.
+			let is_on = self.batch().is_on;
+			let is_turned = is_on != was_on && self.switched != Some(is_on);
+			if was_known && (is_other || is_turned) {
 				self.surprised = Some(Instant::now());
 			}
 		}
@@ -645,8 +696,27 @@ impl State {
 		self.noticed = Some(Instant::now());
 	}
 
+	/// Tells of the decisions, by ID and with how each was settled if it was,
+	/// that went with an answer held to them.
+	pub(crate) fn tell_gone(&mut self, gone: &[(String, Option<Outcome>)]) {
+		let answer = match gone.len() {
+			0 => return,
+			1 => "the answer you held to it",
+			_ => "the answers you held to them",
+		};
+		let each: Vec<String> = gone
+			.iter()
+			.map(|(id, outcome)| match outcome {
+				Some(outcome) => format!("{id} is {}", outcome.as_str()),
+				None => format!("{id} is no longer in the ledger"),
+			})
+			.collect();
+		self.say(format!("{}, and {answer} went too.", each.join(", ")), true);
+	}
+
 	/// Takes what an act came to.
 	pub(crate) fn done(&mut self, done: Done) {
+		self.switched = None;
 		match done {
 			Done::Yes(words) => {
 				if let Mode::Writing(about, writing, _) = &self.mode {
@@ -737,7 +807,10 @@ impl State {
 				// Its contents are yet to be read, and are not this one's.
 				self.rows = Vec::new();
 				if let Held::Ledger(_, contents) = &mut self.held {
-					*contents = Contents::default();
+					*contents = Contents {
+						batch: contents.batch,
+						..Contents::default()
+					};
 				}
 			}
 			return;
@@ -1024,6 +1097,53 @@ impl State {
 		}
 	}
 
+	/// `w`: takes back the answer held to the selected decision, whether or not
+	/// it would still be sent, or asks whether to take back all that would be
+	/// in the project, topic or session selected.
+	fn take_back(&mut self) -> Option<Act> {
+		let contents = self.contents()?;
+		let held_in = |is_in: &dyn Fn(&str) -> bool| -> Vec<String> {
+			let items = contents.items.iter();
+			items
+				.filter(|item| is_held(item) && is_in(&item.ledger_session))
+				.map(|item| item.id.clone())
+				.collect()
+		};
+		let (root, ids) = match self.rows.get(self.selected)? {
+			Row::Project(one) => {
+				let own =
+					self.standing.iter().filter(|(at, _)| *at == one.root);
+				(one.root.clone(), own.map(|(_, id)| id.clone()).collect())
+			}
+			Row::Item(item) => {
+				let has_one = matches!(
+					&item.kind,
+					ItemKind::Decision { held: Some(_), .. }
+				);
+				let root = self.project()?.to_owned();
+				return has_one
+					.then(|| Act::TakeBack(root, vec![item.id.clone()]));
+			}
+			Row::Session { id, .. } => (
+				self.project()?.to_owned(),
+				held_in(&|session| session == id),
+			),
+			Row::Topic { id, .. } => {
+				let is_in = |session: &str| {
+					contents
+						.sessions
+						.iter()
+						.any(|one| one.id == session && one.topic == *id)
+				};
+				(self.project()?.to_owned(), held_in(&is_in))
+			}
+		};
+		if !ids.is_empty() {
+			self.mode = Mode::TakingBack(root, ids);
+		}
+		None
+	}
+
 	/// Keeps to the held item as it is by now, whose title names a session made
 	/// for it, and lets it go when its project does not have it any more.
 	fn follow_hold(&mut self) {
@@ -1067,7 +1187,18 @@ impl State {
 			KeyCode::Enter => self.enter(),
 			KeyCode::Esc => self.close(),
 			KeyCode::Backspace | KeyCode::Char('u') => self.up(),
+			KeyCode::Char('q') if self.batch().held > 0 => {
+				self.mode = Mode::Leaving;
+			}
 			KeyCode::Char('q') => return Some(Act::Quit),
+			// By what is shown: another window may have pressed it already,
+			// and then nothing is done twice.
+			KeyCode::Char('b') if self.contents().is_some() => {
+				let is_on = !self.batch().is_on;
+				self.switched = Some(is_on);
+				return Some(Act::Batch(is_on));
+			}
+			KeyCode::Char('w') => return self.take_back(),
 			KeyCode::Char('?') => self.mode = Mode::Help,
 			KeyCode::Char('s') => {
 				self.shows_done = !self.shows_done;
@@ -1210,7 +1341,9 @@ impl State {
 			Mode::List => {
 				let is_done_to_item = matches!(
 					key.code,
-					KeyCode::Char('1'..='9' | 'r' | 'd' | 'o' | 'm')
+					KeyCode::Char(
+						'1'..='9' | 'r' | 'd' | 'o' | 'm' | 'w' | 'b'
+					)
 				);
 				if is_done_to_item && !self.is_meant(key.kind) {
 					return None;
@@ -1228,6 +1361,20 @@ impl State {
 					.map(|key| Act::Untrack(about.root.clone(), key));
 				self.mode = Mode::List;
 				act
+			}
+			Mode::TakingBack(root, ids) => {
+				let act = (key.code == KeyCode::Char('y'))
+					.then(|| Act::TakeBack(root.clone(), ids.clone()));
+				self.mode = Mode::List;
+				act
+			}
+			Mode::Leaving => {
+				self.mode = Mode::List;
+				match key.code {
+					KeyCode::Char('b') => Some(Act::SendAndQuit),
+					KeyCode::Char('q') => Some(Act::Quit),
+					_ => None,
+				}
 			}
 		}
 	}
@@ -1305,7 +1452,7 @@ pub(crate) fn reply_number(options: &[String]) -> usize {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::item::{BEADS, Batch, Raiser, Session, Topic};
+	use crate::item::{BEADS, HeldAnswer, Raiser, Session, Topic};
 
 	/// The project of the tests.
 	const ROOT: &str = "/work/app";
@@ -1395,6 +1542,8 @@ mod tests {
 			root: root.to_owned(),
 			decisions,
 			tickets,
+			held: 0,
+			left: 0,
 		};
 		let projects = vec![
 			summary(ROOT, 3, 2),
@@ -2306,5 +2455,168 @@ mod tests {
 	fn a_project_is_named_by_its_folder() {
 		let names = ["/work/app", "C:/work/app", "C:/", "/"].map(project_name);
 		assert_eq!(names, ["app", "app", "C:", "/"]);
+	}
+
+	/// The contents with an answer held to each of these decisions.
+	fn holding(ids: &[&str], stands: bool) -> Contents {
+		let mut contents = contents();
+		for item in &mut contents.items {
+			if let ItemKind::Decision { held, .. } = &mut item.kind
+				&& ids.contains(&&*item.id)
+			{
+				let said = Said::Reply("yes".to_owned());
+				*held = Some(HeldAnswer { said, stands });
+			}
+		}
+		let held = if stands { ids.len() } else { 0 };
+		contents.batch = Batch {
+			is_on: true,
+			held: u32::try_from(held).expect("there are few"),
+		};
+		contents
+	}
+
+	/// The key goes by what is on the screen, so that two windows pressing it
+	/// at once do not undo each other.
+	#[test]
+	fn b_begins_a_batch_and_sends_it() {
+		let mut state = view();
+		assert_eq!(tap(&mut state, 'b'), Some(Act::Batch(true)));
+		assert_eq!(tap(&mut state, 'b'), Some(Act::Batch(true)));
+		state.take(held(holding(&[], true)));
+		state.done(Done::Yes(String::new()));
+		assert_eq!(tap(&mut state, 'b'), Some(Act::Batch(false)));
+		let mut key = KeyEvent::from(KeyCode::Char('b'));
+		key.kind = KeyEventKind::Repeat;
+		assert_eq!(state.key(key), None);
+	}
+
+	/// Turned by another window just then, it would do the opposite of what
+	/// was meant.
+	#[test]
+	fn b_waits_when_the_batch_was_turned_elsewhere() {
+		let mut state = view();
+		state.take(held(holding(&[], true)));
+		assert_eq!(tap(&mut state, 'b'), None);
+		assert!(state.notice.is_some());
+	}
+
+	/// On a decision it takes back that answer, sent or not to be; on what
+	/// holds several it asks first.
+	#[test]
+	fn w_takes_back_what_is_held() {
+		let ids: Vec<String> = contents()
+			.items
+			.iter()
+			.filter(|one| {
+				one.is_outstanding()
+					&& matches!(one.kind, ItemKind::Decision { .. })
+			})
+			.map(|one| one.id.clone())
+			.collect();
+		let id = &*ids[0];
+		for stands in [true, false] {
+			let mut state = view();
+			tap(&mut state, 'w');
+			state.take(held(holding(&[id], stands)));
+			state.surprised = None;
+			pick(&mut state, id);
+			let act = Act::TakeBack(ROOT.to_owned(), vec![id.to_owned()]);
+			assert_eq!(tap(&mut state, 'w'), Some(act.clone()));
+			let is_above = |row: &Row| match row {
+				Row::Session { count, .. } | Row::Topic { count, .. } => {
+					count.held > 0
+				}
+				_ => false,
+			};
+			let above: Vec<usize> = (0..state.rows.len())
+				.filter(|at| is_above(&state.rows[*at]))
+				.collect();
+			assert_eq!(above.len(), if stands { 2 } else { 0 });
+			for at in above {
+				state.selected = at;
+				assert_eq!(tap(&mut state, 'w'), None);
+				assert_eq!(tap(&mut state, 'n'), None);
+				assert_eq!(state.mode, Mode::List);
+				tap(&mut state, 'w');
+				assert_eq!(tap(&mut state, 'y'), Some(act.clone()));
+			}
+		}
+	}
+
+	/// Pressed for the row that was there before, it would take back another
+	/// answer.
+	#[test]
+	fn w_waits_when_the_list_has_just_changed() {
+		let mut state = view();
+		state.take(held(holding(&["D-1"], true)));
+		pick(&mut state, "D-1");
+		assert_eq!(tap(&mut state, 'w'), None);
+		assert_eq!(state.mode, Mode::List);
+		assert!(state.notice.is_some());
+	}
+
+	/// Every project has them counted, whose decisions are not read there.
+	#[test]
+	fn w_on_a_project_asks_for_all_in_it() {
+		let mut state = State::new(None);
+		let project = |root: &str, held| ProjectSummary {
+			root: root.to_owned(),
+			decisions: 2,
+			tickets: 0,
+			held,
+			left: 0,
+		};
+		let projects = vec![project("/a", 0), project("/b", 2)];
+		state.take(Held::Ledger(projects, Contents::default()));
+		state.standing = [("/b", "D-1"), ("/c", "D-9"), ("/b", "D-2")]
+			.map(|(root, id)| (root.to_owned(), id.to_owned()))
+			.to_vec();
+		assert_eq!(tap(&mut state, 'w'), None);
+		assert_eq!(state.mode, Mode::List);
+		press(&mut state, KeyCode::Down);
+		tap(&mut state, 'w');
+		let ids = vec!["D-1".to_owned(), "D-2".to_owned()];
+		let act = Act::TakeBack("/b".to_owned(), ids);
+		assert_eq!(tap(&mut state, 'y'), Some(act));
+	}
+
+	/// They might otherwise be forgotten, with the agents waiting for them.
+	#[test]
+	fn leaving_with_answers_held_asks_what_to_do() {
+		let mut state = view();
+		state.take(held(holding(&["D-1"], true)));
+		assert_eq!(tap(&mut state, 'q'), None);
+		assert_eq!(press(&mut state, KeyCode::Esc), None);
+		assert_eq!(state.mode, Mode::List);
+		tap(&mut state, 'q');
+		assert_eq!(tap(&mut state, 'q'), Some(Act::Quit));
+		tap(&mut state, 'q');
+		assert_eq!(tap(&mut state, 'b'), Some(Act::SendAndQuit));
+		tap(&mut state, 'q');
+		let mut key = KeyEvent::from(KeyCode::Char('c'));
+		key.modifiers = KeyModifiers::CONTROL;
+		assert_eq!(state.key(key), Some(Act::Quit));
+		state.take(held(holding(&[], true)));
+		assert_eq!(tap(&mut state, 'q'), Some(Act::Quit));
+	}
+
+	/// What is counted is the batch's whole, wherever the person is.
+	#[test]
+	fn b_and_w_are_typed_in_a_field_and_the_batch_is_kept_on_the_way() {
+		let mut state = view();
+		state.take(held(holding(&["D-1"], true)));
+		state.surprised = None;
+		pick(&mut state, "D-1");
+		tap(&mut state, 'r');
+		assert_eq!([tap(&mut state, 'b'), tap(&mut state, 'w')], [None, None]);
+		assert!(matches!(&state.mode, Mode::Writing(_, _, field)
+			if field.text() == "bw"));
+		press(&mut state, KeyCode::Esc);
+		while state.place != Place::All {
+			tap(&mut state, 'u');
+		}
+		press(&mut state, KeyCode::Enter);
+		assert_eq!(state.batch().held, 1);
 	}
 }

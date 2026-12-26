@@ -245,13 +245,39 @@ by ID.
 
 An answer can also be given outside Claude Code, by a program that shares the
 ledger. The Claude chat that asked sends itself the answer within a few seconds,
-its pane open or not, or when you next open that chat. Several are sent one at a
-time, each after Claude has replied to the last. An editor may show only Claude's
+its pane open or not, or when you next open that chat. An editor may show only Claude's
 reply: Zed does not show the answer above it.
+
+All answers that wait go to Claude in one message. If it leaves one of several open without a word about
+it, it is reminded once. Claude Code takes nothing from a plugin after you stop Claude with
+Esc, until you do something in the chat: an answer given then waits, and goes once Claude's next turn has ended.
+
+### Answering several questions in a batch
+
+Claude acts on your first answer while you are still at the third. Press `b` to hold what you
+answer: Claude and other agents see none of it, and you can answer again or take an answer back with
+`w`.
+
+```
+Batch on: 3 answers held · b sends them
+
+  S-S83G Dec 8 ◂ this session  3 held, 2 left · 5 ?
+    ✎ D-7PQF init with a dead link → Yes, these words
+    ? D-GWW0 post the issue to SurrealDB
+```
+
+Each agent gets its answers together: when you press `b` again, which sends all that is held in every
+project, or by itself once none of its own questions is left and it is not in the middle of a turn.
+The batch stays on until you turn it off. It is one for the whole ledger, shared with the
+[terminal view](../../../ledger-pane/README.md), and is kept when you close either. If a question is reworded while its answer is
+held, that answer is not sent, and the row says so. While the batch is on, `Something else…` opens a field
+in the pane instead of filling the prompt box.
 
 | Key | On | Does |
 |---|---|---|
 | `1`–`9` | open decision, expanded | Answer it with that option, sent to Claude, or saved for the other agent that raised it (see above) |
+| `b` | anywhere | Hold your answers in a batch; again, send them all and end it |
+| `w` | a decision with a held answer, or a project, topic or session with some in it | Take it back, or all in there after a `y` |
 | `r` | open decision | Resolve, typing the resolution (optional) |
 | `r` | open ticket the ledger cannot ask its tracker about | Mark it done in the ledger; its last status word stays |
 | `d` | open decision / ticket | Drop it / stop tracking it (the ticket itself is untouched) |

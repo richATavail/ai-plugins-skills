@@ -4,7 +4,7 @@
  * model, and the checking of the tool's input. Pure, so `model.test.ts`
  * covers it without a session. Which rows a tier shows is `tiers.ts`'s.
  */
-import type { DecisionItem, Item, ItemKey, LedgerSession, TicketItem, Topic } from '../types'
+import type { Batch, DecisionItem, Item, ItemKey, LedgerSession, TicketItem, Topic } from '../types'
 import { BEADS } from './beads.ts'
 import { CHOOSE_LATER, NO_TOPIC, TOPIC_HEADER, TOPIC_QUESTION } from './capture.ts'
 import { OTHER_AGENT } from './store.ts'
@@ -124,13 +124,28 @@ export const rowLabel = (item: Item, isCarried: boolean, liveTrackers: ReadonlyS
   const isPlain = item.kind === 'decision' || (isBead(item) && item.status === 'open')
   const status = isPlain ? '' : statusText(item, liveTrackers.has(item.tracker))
   const carried = isCarried ? ' ↩' : ''
+  const held = item.kind === 'decision' ? heldLabel(item) : ''
 
-  return `${mark} ${itemName(item)} ${item.title}${status === '' ? '' : ` [${status}]`}${carried}`
+  return `${mark} ${itemName(item)} ${item.title}${status === '' ? '' : ` [${status}]`}${carried}${held}`
 }
 
-/** `?` waiting on the person, `✓` resolved, `✗` dropped. */
+/** What a decision's row ends with while an answer to it is held: the answer, or that it will not be sent. */
+const heldLabel = ({ held }: DecisionItem): string => {
+  if (held === null) return ''
+  const words = clip((held.kind === 'option' ? held.option : held.text).replace(/\s+/g, ' ').trim(), HELD_WIDTH)
+
+  return held.stands ? ` → ${words}` : ` [not sent: ${words}]`
+}
+
+/** How much of a held answer a row shows; its detail has it whole. */
+const HELD_WIDTH = 40
+
+/** Whether an answer to a decision is held that would be sent. */
+export const isHeld = (item: Item): boolean => item.kind === 'decision' && item.held?.stands === true
+
+/** `?` waiting on the person, `✎` with their answer held, `✓` resolved, `✗` dropped. */
 const decisionMark = (item: DecisionItem): string =>
-  item.status === 'open' ? '?' : item.status === 'resolved' ? '✓' : '✗'
+  isHeld(item) ? '✎' : item.status === 'open' ? '?' : item.status === 'resolved' ? '✓' : '✗'
 
 /** Whether an item was first recorded in another Claude Code session than this one. */
 export const isCarriedOver = (item: Item, sessionId: string): boolean => item.sessionId !== sessionId
@@ -138,10 +153,11 @@ export const isCarriedOver = (item: Item, sessionId: string): boolean => item.se
 /**
  * The outstanding counts a tier row carries: `2 ? · 3 ●` for two open
  * decisions and three outstanding tickets; empty when nothing is
- * outstanding.
+ * outstanding. Before them, while answers are held there, how many are and
+ * how many decisions are left without one: `3 held, 2 left`.
  */
-export const countLabel = (counts: { decisions: number; tickets: number }): string =>
-  [counts.decisions > 0 ? `${counts.decisions} ?` : '', counts.tickets > 0 ? `${counts.tickets} ●` : '']
+export const countLabel = (counts: { decisions: number; tickets: number; held: number; left: number }): string =>
+  [counts.held > 0 ? `${counts.held} held, ${counts.left} left` : '', counts.decisions > 0 ? `${counts.decisions} ?` : '', counts.tickets > 0 ? `${counts.tickets} ●` : '']
     .filter(Boolean)
     .join(' · ')
 
@@ -481,11 +497,58 @@ export const answerLine = (item: DecisionItem): string | null => {
   if (item.status !== 'open' || item.answer === null) return null
   const answer = item.answer
   if (answer.kind === 'reply') return `Answered with a reply, ${dayLabel(answer.at)} · awaiting ${awaited(item)}`
-  const label = /^(\([^()\s]+\))\s/.exec(answer.option)?.[1]
-  const place = item.options.indexOf(answer.option)
-  const name = label ?? (place === -1 ? 'an option' : `option ${place + 1}`)
 
-  return `Answered ${name}, ${dayLabel(answer.at)} · awaiting ${awaited(item)}`
+  return `Answered ${optionName(item, answer.option)}, ${dayLabel(answer.at)} · awaiting ${awaited(item)}`
+}
+
+/** How an option is named in a line: by the label it opens with in parentheses, else by its place in the list. */
+const optionName = (item: DecisionItem, option: string): string => {
+  const place = item.options.indexOf(option)
+
+  return /^(\([^()\s]+\))\s/.exec(option)?.[1] ?? (place === -1 ? 'an option' : `option ${place + 1}`)
+}
+
+/**
+ * What the detail of a decision says of the answer held to it, with a reply
+ * whole; null when none is. One that is not going to be sent is not named by
+ * a place in the options, which may be others by now.
+ */
+export const heldText = (item: DecisionItem): string | null => {
+  const { held } = item
+  if (held === null) return null
+  const words = held.kind === 'option' ? held.option : held.text
+  if (!held.stands) return `Not sent, as the question was changed or answered since. You had answered: ${words}`
+
+  return held.kind === 'option' ? `Answered ${optionName(item, held.option)} · held, not sent yet` : `Answered with a reply · held, not sent yet:\n${words}`
+}
+
+/**
+ * What to say of the answers held in `before` that would have been sent and
+ * whose decisions are open no more in `after`, a sentence for each: with the
+ * decision went the answer.
+ */
+export const heldGone = (before: readonly Item[], after: readonly Item[]): string[] =>
+  before.filter(isHeld).flatMap(item => {
+    const now = after.find(one => isSameItem(one, item))
+    if (now === undefined) return [`${item.id} is no longer in the ledger, and the answer you held to it went with it.`]
+
+    return isOutstanding(now) ? [] : [`${item.id} is ${now.status}, and the answer you held to it went with it.`]
+  })
+
+/** What a chat that begins says while answers are held; null when none are to be. */
+export const batchNote = ({ isOn, held }: Batch): string | null => {
+  if (!isOn) return null
+  if (held === 0) return 'The ledger holds what you answer, in a batch. Press b in /ledger to end it.'
+
+  return `The ledger holds ${held === 1 ? 'an answer' : `${held} answers`} of yours, in a batch. Press b in /ledger to send ${held === 1 ? 'it' : 'them'}.`
+}
+
+/** The line that says that answers are held, at every tier while they are; null when they are not. */
+export const batchLine = ({ isOn, held }: Batch): string | null => {
+  if (!isOn) return null
+  if (held === 0) return 'Batch on: what you answer is held until you press b'
+
+  return held === 1 ? 'Batch on: 1 answer held · b sends it' : `Batch on: ${held} answers held · b sends them`
 }
 
 /**

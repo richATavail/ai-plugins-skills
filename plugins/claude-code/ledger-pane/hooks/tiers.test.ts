@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import type { DecisionItem, LedgerSession, TicketItem, TierPath, Topic } from '../types'
+import type { DecisionItem, LedgerSession, RowKey, TicketItem, TierPath, Topic } from '../types'
 import type { Ledger } from './store.ts'
-import { breadcrumb, clearQuestion, clearSummary, homePath, isLive, isSameRow, moveTarget, parentPath, pathOf, recentTopics, tierView } from './tiers.ts'
+import { breadcrumb, clearQuestion, clearSummary, countsOf, heldBeneath, homePath, isLive, isSameRow, moveTarget, parentPath, pathOf, recentTopics, tierView } from './tiers.ts'
 import type { ViewLine, ViewOptions } from './tiers.ts'
 
 const HERE = '/work/here'
@@ -119,6 +119,32 @@ const shape = (lines: readonly ViewLine[]): string[] =>
         return `- ${line.item.id}`
     }
   })
+
+describe('answers held in a batch', () => {
+  const held = { kind: 'option', option: 'Yes', at: AT, stands: true } as const
+  const items = [
+    decision('D-1', 'S-1', { held }),
+    decision('D-2', 'S-1', { held: { ...held, stands: false } }),
+    decision('D-3', 'S-1', { answer: { kind: 'option', option: 'Yes', at: AT } }),
+    decision('D-4', 'S-4', { held }),
+    decision('D-9', 'S-9', { project: THERE, held }),
+  ]
+  const ledger: Ledger = { ...LEDGER, items }
+
+  // Left is what still waits on the person: not what they have answered.
+  test('a row counts what is held beneath it, and what is left', () => {
+    expect(countsOf(items.slice(0, 3))).toEqual({ decisions: 3, tickets: 0, held: 1, left: 1 })
+  })
+
+  test('what is held beneath a row is of that place and project alone', () => {
+    const ids = (key: RowKey) => heldBeneath(ledger, key).map(({ id }) => id)
+    expect(ids({ row: 'project', project: HERE })).toEqual(['D-1', 'D-4'])
+    expect(ids({ row: 'topic', project: HERE, topic: 'T-1' })).toEqual(['D-1'])
+    expect(ids({ row: 'topic', project: HERE, topic: null })).toEqual(['D-4'])
+    expect(ids({ row: 'session', project: HERE, session: 'S-1' })).toEqual(['D-1'])
+    expect(ids({ row: 'item', project: HERE, tracker: '', id: 'D-1' })).toEqual([])
+  })
+})
 
 describe('what each tier shows', () => {
   // The top tier is a list of projects with counts; a project with nothing

@@ -15,13 +15,13 @@ use super::{
 	ask::Told,
 	looks::{Layout, Looks, Mistake, Tag},
 	state::{
-		Count, Held, Mode, NUMBERED, Place, Row, Seen, State, Writing,
+		Count, Held, Mode, NUMBERED, Place, Row, Seen, State, Writing, is_held,
 		project_name, reply_number,
 	},
 	wrap::{cut, flow, width, wrap},
 };
 use crate::{
-	item::{Contents, GONE, Item, ItemKind},
+	item::{Batch, Contents, GONE, Item, ItemKind},
 	text::{day_label, plain, plain_line},
 };
 
@@ -178,6 +178,24 @@ fn counted_in_words(count: Count) -> String {
 	)
 }
 
+/// How many answers are held in a row's place, and how many decisions are left
+/// there: `3 held, 2 left`. Empty when none is held.
+fn held_in(held: usize, left: usize) -> String {
+	match held {
+		0 => String::new(),
+		_ => format!("{held} held, {left} left"),
+	}
+}
+
+/// The line that says that answers are held, at every tier while they are.
+fn batch_line(batch: Batch) -> Option<String> {
+	batch.is_on.then(|| match batch.held {
+		0 => "Batch on: what you answer is held until you press b".to_owned(),
+		1 => "Batch on: 1 answer held · b sends it".to_owned(),
+		held => format!("Batch on: {held} answers held · b sends them"),
+	})
+}
+
 /// Text at the left and small print at the right of one line, or on two where
 /// one has no room.
 fn with_note(mut left: Pieces, note: Pieces, room: usize) -> Vec<Pieces> {
@@ -210,6 +228,16 @@ fn item_note(item: &Item, room: usize) -> Pieces {
 			let words = words.filter(|words| !words.is_empty());
 			let word = settled.outcome.as_str().to_owned();
 			(words.unwrap_or(word), Tag::Done)
+		}
+		ItemKind::Decision {
+			held: Some(held), ..
+		} => {
+			let words = plain_line(held.said.text());
+			if held.stands {
+				(format!("→ {words}"), Tag::Answered)
+			} else {
+				(format!("not sent: {words}"), Tag::Error)
+			}
 		}
 		ItemKind::Decision {
 			answer: Some(answer),
@@ -248,6 +276,9 @@ fn ticket_status(item: &Item) -> String {
 fn item_mark(item: &Item) -> (&'static str, Tag) {
 	match (&item.kind, item.is_outstanding()) {
 		(_, false) => ("✓", Tag::Done),
+		(ItemKind::Decision { .. }, true) if is_held(item) => {
+			("✎", Tag::Answered)
+		}
 		(ItemKind::Decision { .. }, true) => ("?", Tag::Decision),
 		(ItemKind::Ticket { .. }, true) => ("●", Tag::Ticket),
 	}
@@ -285,7 +316,7 @@ fn row_lines(row: &Row, is_shared: bool, room: usize) -> Vec<Pieces> {
 		let line = |text| vec![piece(&*indent, None), piece(text, Some(mark))];
 		texts.into_iter().map(line).collect()
 	};
-	let (mut lines, note) = match row {
+	let (mut lines, note, held) = match row {
 		Row::Item(item) => return item_lines(item, room),
 		Row::Project(one) => {
 			let name = if is_shared {
@@ -296,8 +327,14 @@ fn row_lines(row: &Row, is_shared: bool, room: usize) -> Vec<Pieces> {
 			let count = Count {
 				decisions: one.decisions as usize,
 				tickets: one.tickets as usize,
+				..Count::default()
 			};
-			(named(plain_line(name), Tag::Heading, 1), counted(count))
+			let held = held_in(one.held as usize, one.left as usize);
+			(
+				named(plain_line(name), Tag::Heading, 1),
+				counted(count),
+				held,
+			)
 		}
 		Row::Topic {
 			name,
@@ -307,15 +344,25 @@ fn row_lines(row: &Row, is_shared: bool, room: usize) -> Vec<Pieces> {
 		} => {
 			let away = if *is_archived { " (archived)" } else { "" };
 			let name = format!("{}{away}", plain_line(name));
-			(named(name, Tag::Heading, 1), counted(*count))
+			let held = held_in(count.held, count.left);
+			(named(name, Tag::Heading, 1), counted(*count), held)
 		}
-		Row::Session { id, name } => {
+		Row::Session { id, name, count } => {
 			let name = format!("{id}  {}", plain_line(name));
-			return named(name, Tag::Muted, 2);
+			let held = held_in(count.held, count.left);
+			(named(name, Tag::Muted, 2), String::new(), held)
 		}
 	};
 	let last = lines.pop().unwrap_or_default();
-	let note = vec![piece(note, Some(Tag::Muted))];
+	let gap = if note.is_empty() || held.is_empty() {
+		""
+	} else {
+		"   "
+	};
+	let note = vec![
+		piece(held + gap, Some(Tag::Answered)),
+		piece(note, Some(Tag::Muted)),
+	];
 	lines.extend(with_note(last, note, room));
 	lines
 }
@@ -406,7 +453,7 @@ fn detail_lines(
 			options,
 			settlement,
 			answer,
-			held: _,
+			held,
 			edited_at,
 			promoted_to,
 		} => {
@@ -421,6 +468,20 @@ fn detail_lines(
 					lines.push(line);
 					chosen.push(at);
 				}
+				lines.push(Vec::new());
+			}
+			if let Some(held) = held {
+				let (head, mark) = if held.stands {
+					("Your answer, held and not sent yet:", Tag::Answered)
+				} else {
+					(
+						"Not sent, as the question was changed or answered \
+						 since. You had answered:",
+						Tag::Error,
+					)
+				};
+				lines.extend(lines_of(head, Some(mark), room));
+				lines.extend(lines_of(&plain(held.said.text()), None, room));
 				lines.push(Vec::new());
 			}
 			if let Some(answer) = answer {
@@ -551,6 +612,10 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 			vec!["enter send", "alt-enter new line", "esc put aside"]
 		}
 		Mode::Untracking(_) => vec!["y stop tracking it", "any other key not"],
+		Mode::TakingBack(..) => vec!["y take back", "any other key not"],
+		Mode::Leaving => {
+			vec!["b send", "q keep", "esc stay"]
+		}
 		Mode::Help => vec!["any key back"],
 		Mode::List => {
 			let mut keys = Vec::new();
@@ -574,11 +639,19 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 					(true, _) => &["d untrack"][..],
 				};
 				keys.extend(act);
-				if state.moving.is_none() {
-					keys.push("m move");
-				}
 			} else {
 				keys.push("enter open");
+			}
+			if has_held(state) {
+				keys.push("w take back");
+			}
+			keys.push(if state.batch().is_on {
+				"b send"
+			} else {
+				"b batch"
+			});
+			if state.item().is_some() && state.moving.is_none() {
+				keys.push("m move");
 			}
 			if state.place != Place::All {
 				keys.push("u up");
@@ -604,6 +677,21 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 			keys.extend(["? help", "q quit"]);
 			keys
 		}
+	}
+}
+
+/// Whether an answer is held to the selected decision, or in the project, topic
+/// or session selected.
+fn has_held(state: &State) -> bool {
+	match state.rows.get(state.selected) {
+		Some(Row::Project(one)) => one.held > 0,
+		Some(Row::Topic { count, .. } | Row::Session { count, .. }) => {
+			count.held > 0
+		}
+		Some(Row::Item(item)) => {
+			matches!(&item.kind, ItemKind::Decision { held: Some(_), .. })
+		}
+		None => false,
 	}
 }
 
@@ -666,28 +754,24 @@ fn key_of(words: &str, shows_options: bool) -> Option<KeyEvent> {
 }
 
 /// Every key, for the person who asks.
-const HELP: [(&str, &str); 16] = [
+const HELP: [(&str, &str); 18] = [
 	("↑ ↓  k j", "move"),
 	("page up, page down, home, end", "move further"),
-	("enter", "open what is selected, or go into its details"),
+	("enter", "open what is selected, or its details"),
 	("u, backspace", "go up"),
 	("1 to 9", "answer the decision with that option"),
 	("r", "resolve the decision, or mark the ticket done"),
 	("d", "drop the decision, or stop tracking the ticket"),
 	("o", "open again what is done"),
-	("m", "take up an item, then put it where you are; x lets go"),
+	("m", "take up an item, or put it here; x lets go"),
+	("b", "hold your answers in a batch, or send them all"),
+	("w", "take back an answer held, or all in that place"),
 	("s", "show or hide what is done"),
-	("i", "show a project's topics only, or what is in them too"),
-	("v", "put the details beside the list, or beneath the row"),
-	(
-		"esc",
-		"leave the details, or a field: what is typed is kept",
-	),
+	("i", "a project's topics only, or what is in them too"),
+	("v", "details beside the list, or beneath the row"),
+	("esc", "leave details or a field; what is typed is kept"),
 	("alt-enter, ctrl-j", "in a field, a new line"),
-	(
-		"mouse",
-		"click to select, open, answer or go up; the wheel scrolls",
-	),
+	("mouse", "a click opens or answers; the wheel scrolls"),
 	("q, ctrl-c", "quit"),
 ];
 
@@ -878,6 +962,30 @@ struct Typed {
 fn field_box(mode: &Mode, room: usize) -> Option<Typed> {
 	match mode {
 		Mode::List | Mode::Help => None,
+		Mode::TakingBack(_, ids) => {
+			let count = ids.len();
+			let words = if count == 1 {
+				"Take back the answer held here? It is not sent.".to_owned()
+			} else {
+				format!(
+					"Take back the {count} answers held here? They are not sent."
+				)
+			};
+			Some(Typed {
+				head: String::new(),
+				lines: wrap(&words, room),
+				at: None,
+			})
+		}
+		Mode::Leaving => {
+			let words =
+				"Answers are held. b sends them, q keeps them for later.";
+			Some(Typed {
+				head: String::new(),
+				lines: wrap(words, room),
+				at: None,
+			})
+		}
 		Mode::Untracking(about) => {
 			let name = plain_line(&about.item.name());
 			let words = format!("Stop tracking {name}? The tracker keeps it.");
@@ -1077,7 +1185,17 @@ pub(crate) fn draw(
 	let mut told = notices(state, mistakes, room);
 	told.extend(held_line(state, room).map(|line| (line, None)));
 	let told_height = u16::try_from(told.len()).unwrap_or(0);
-	let body = row(all.y + 1, all.height - 2 - told_height);
+	let left = all.height - 2 - told_height;
+	let held = batch_line(state.batch()).filter(|_| left > 1);
+	let held_height = u16::from(held.is_some());
+	if let Some(words) = held {
+		part(Tag::List, row(all.y + 1, 1), &mut |part| {
+			part.clear();
+			let words = piece(cut(&words, room), Some(Tag::Answered));
+			part.line(0, &vec![piece(" ", None), words], &[]);
+		});
+	}
+	let body = row(all.y + 1 + held_height, left - held_height);
 	let told_at = row(body.y + body.height, told_height);
 	part(Tag::List, told_at, &mut |part| {
 		part.clear();
@@ -1143,8 +1261,8 @@ mod tests {
 
 	use super::*;
 	use crate::item::{
-		Answer, BEADS, Batch, Outcome, ProjectSummary, Raiser, Said, Session,
-		Settlement, Topic,
+		Answer, BEADS, HeldAnswer, Outcome, ProjectSummary, Raiser, Said,
+		Session, Settlement, Topic,
 	};
 
 	/// The project of the tests.
@@ -1255,6 +1373,8 @@ mod tests {
 			root: ROOT.to_owned(),
 			decisions: 3,
 			tickets: 2,
+			held: 0,
+			left: 0,
 		};
 		state.take(Held::Ledger(vec![project], contents));
 		press(&mut state, KeyCode::Char('i'));
@@ -1369,7 +1489,7 @@ mod tests {
 			"                                                                   │   4  Something else…",
 			" Unsorted                                                 1 ?  0 ● │",
 			"  S-0RPC  Dec 22                                                   │  Raised by Claude in S-4KT2 \"Dec 22\", Dec",
-			" 1-9 answer   r resolve   d drop   m move   u up   s show done   i fold   v stacked   ? help   q quit",
+			" 1-9 answer   r resolve   d drop   b batch   m move   u up   s show done   i fold   v stacked   ? help   q quit",
 		];
 		assert_eq!(text(&screen), expected);
 		assert!(places.seen.is_side);
@@ -1492,6 +1612,7 @@ mod tests {
 		let expected = [
 			is("r resolve", KeyCode::Char('r')),
 			is("d drop", KeyCode::Char('d')),
+			is("b batch", KeyCode::Char('b')),
 			is("m move", KeyCode::Char('m')),
 			is("u up", KeyCode::Char('u')),
 			is("s show done", KeyCode::Char('s')),
@@ -1515,7 +1636,7 @@ mod tests {
 		assert_eq!(places.keys[0].1, "1-9 answer");
 		let narrow = named(&mut state, 40);
 		assert_eq!(narrow[0], is("1-9 answer", KeyCode::Char('1')));
-		assert_eq!(narrow.last(), Some(&expected[7]));
+		assert_eq!(narrow.last(), Some(&expected[8]));
 		press(&mut state, KeyCode::Char('i'));
 		let unfold = is("i unfold", KeyCode::Char('i'));
 		assert!(named(&mut state, 112).contains(&unfold));
@@ -1891,6 +2012,8 @@ mod tests {
 			root: ROOT.to_owned(),
 			decisions: 0,
 			tickets: 0,
+			held: 0,
+			left: 0,
 		};
 		state.take(Held::Ledger(vec![idle], Contents::default()));
 		let said = words(&mut state);
@@ -1905,6 +2028,8 @@ mod tests {
 			root: root.to_owned(),
 			decisions: 1,
 			tickets: 0,
+			held: 0,
+			left: 0,
 		};
 		let all = ["/a/app", "/b/app", "/b/other"].map(project).to_vec();
 		let mut state = State::new(None);
@@ -1936,5 +2061,118 @@ mod tests {
 			line,
 			" view.toml, line 2: there is no tag \"bordr\" (and 1 more)"
 		);
+	}
+
+	/// The project with a batch on, two answers held in it, one of which no
+	/// longer stands.
+	fn in_a_batch() -> Contents {
+		let mut contents = contents();
+		contents.batch = Batch {
+			is_on: true,
+			held: 1,
+		};
+		let mut hold = |id: &str, stands: bool| {
+			let item = contents.items.iter_mut().find(|one| one.id == id);
+			if let Some(ItemKind::Decision { held, .. }) =
+				item.map(|one| &mut one.kind)
+			{
+				let said = Said::Option("Adyen\nfirst".to_owned());
+				*held = Some(HeldAnswer { said, stands });
+			}
+		};
+		hold("D-7QX1", true);
+		hold("D-K85J", false);
+		contents
+	}
+
+	/// An answer that is held must not pass for one that was sent, nor one
+	/// that will not be for one that will.
+	#[test]
+	fn a_batch_is_seen_for_what_it_is() {
+		for size in [(120, 30), (70, 40)] {
+			let mut state = view(in_a_batch());
+			let (screen, _) = show(&mut state, &Looks::default(), size);
+			let lines = text(&screen);
+			assert_eq!(lines[1], " Batch on: 1 answer held · b sends it");
+			let all = lines.join("\n");
+			for words in [
+				"✎ D-7QX1",
+				"→ Adyen first",
+				"? D-K85J",
+				"not sent: Adyen first",
+				"1 held, 0 left",
+				"w take back",
+				"b send",
+			] {
+				assert!(all.contains(words), "{words} in\n{all}");
+			}
+			press(&mut state, KeyCode::Enter);
+			let (screen, _) = show(&mut state, &Looks::default(), size);
+			let all = text(&screen).join("\n");
+			assert!(all.contains("Your answer, held and not sent"), "{all}");
+		}
+	}
+
+	/// The first line stays wherever the person goes, so that the mode is not
+	/// forgotten, and there is none when it is off.
+	#[test]
+	fn the_batch_is_named_at_every_tier() {
+		let mut state = view(in_a_batch());
+		loop {
+			let (screen, _) = show(&mut state, &Looks::default(), (90, 20));
+			assert!(text(&screen)[1].starts_with(" Batch on: 1 answer held"));
+			if state.place == Place::All {
+				break;
+			}
+			press(&mut state, KeyCode::Char('u'));
+		}
+		let mut state = view(contents());
+		let (screen, _) = show(&mut state, &Looks::default(), (90, 20));
+		let all = text(&screen).join("\n");
+		assert!(
+			!all.contains("Batch on") && all.contains("b batch"),
+			"{all}"
+		);
+	}
+
+	/// It cannot be scrolled, and says how to quit at its end.
+	#[test]
+	fn every_key_has_room_on_a_common_screen() {
+		let mut state = view(in_a_batch());
+		press(&mut state, KeyCode::Char('?'));
+		let (screen, _) = show(&mut state, &Looks::default(), (80, 24));
+		let all = text(&screen).join("\n");
+		for (key, does) in HELP {
+			assert!(all.contains(key) && all.contains(does), "{key} in\n{all}");
+		}
+	}
+
+	/// What is not named there is not known to be there to choose.
+	#[test]
+	fn leaving_names_every_choice_in_a_small_terminal() {
+		let mut state = view(in_a_batch());
+		press(&mut state, KeyCode::Char('q'));
+		let (screen, _) = show(&mut state, &Looks::default(), (30, 10));
+		let all = text(&screen).join("\n");
+		for words in ["b send", "q keep", "esc stay", "later."] {
+			assert!(all.contains(words), "{words} in\n{all}");
+		}
+	}
+
+	/// A click goes by where things are drawn, and the line moves them down.
+	#[test]
+	fn rows_are_found_beneath_the_line_of_the_batch() {
+		let mut state = view(in_a_batch());
+		let (screen, places) = show(&mut state, &Looks::default(), (120, 30));
+		let lines = text(&screen);
+		for (y, row) in places.rows.iter().enumerate() {
+			let Some(Row::Item(item)) = row.map(|at| &state.rows[at]) else {
+				continue;
+			};
+			let line = &lines[usize::from(places.list.y) + y];
+			if line.contains(" D-") {
+				assert!(line.contains(&item.id), "{line}");
+			}
+		}
 	}
 }

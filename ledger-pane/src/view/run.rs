@@ -38,9 +38,9 @@ use super::{
 	state::{Act, Done, Held, Key, SURPRISE, State},
 };
 use crate::{
-	item::{Contents, Item, Settlement, name},
+	item::{Contents, Item, Outcome, Settlement, name},
 	project::project_of,
-	store::{AnswerOutcome, Ledger, LedgerError, SettleOutcome},
+	store::{AnswerOutcome, Ledger, LedgerError, SettleOutcome, Standing},
 };
 
 /// How long the view goes between two looks at the files.
@@ -88,20 +88,56 @@ fn stamps(database: &Path) -> [Stamp; 2] {
 	[stamp(database), ahead]
 }
 
-/// Reads what the view shows: every project, and all of the one it is in.
+/// What a look at the ledger found.
+struct Found {
+	/// What the view shows: every project, and all of the one it is in.
+	held: Held,
+	/// The decisions with a held answer that would be sent, in every project.
+	standing: Vec<(String, String)>,
+	/// Those that had one before and are open no more: each by its ID, with
+	/// how it was settled, or `None` when it is not in the ledger.
+	gone: Vec<(String, Option<Outcome>)>,
+}
+
+/// Reads what the view shows, in the light of the decisions that had an answer
+/// held to them `before`.
 fn read(
 	database: &Path,
 	project: Option<&str>,
-) -> std::result::Result<Held, LedgerError> {
+	before: &[(String, String)],
+) -> std::result::Result<Found, LedgerError> {
 	let Some(mut ledger) = Ledger::open_existing(database)? else {
-		return Ok(Held::Nothing);
+		return Ok(Found {
+			held: Held::Nothing,
+			standing: Vec::new(),
+			gone: Vec::new(),
+		});
 	};
 	let projects = ledger.projects()?;
 	let contents = match project {
 		Some(root) => ledger.contents(root)?,
-		None => Contents::default(),
+		// The batch is no project's alone.
+		None => Contents {
+			batch: ledger.batch()?,
+			..Contents::default()
+		},
 	};
-	Ok(Held::Ledger(projects, contents))
+	let standing = ledger.held_decisions()?;
+	let mut gone = Vec::new();
+	for (root, id) in before.iter().filter(|one| !standing.contains(one)) {
+		match ledger.standing(root, id)? {
+			Standing::Open => {}
+			Standing::Settled(outcome) => {
+				gone.push((id.clone(), Some(outcome)))
+			}
+			Standing::Gone => gone.push((id.clone(), None)),
+		}
+	}
+	Ok(Found {
+		held: Held::Ledger(projects, contents),
+		standing,
+		gone,
+	})
 }
 
 /// The settings as written; empty where there are none.
@@ -165,11 +201,34 @@ fn perform(database: &Path, act: &Act) -> Result<Done, LedgerError> {
 	let gone = |name: &str| Done::No(format!("{name} has changed meanwhile."));
 	Ok(match act {
 		Act::Quit => Done::Yes(String::new()),
+		Act::Batch(true) => {
+			ledger.begin_batch()?;
+			Done::Yes(
+				"Your answers are held from now on. b sends them.".to_owned(),
+			)
+		}
+		Act::Batch(false) | Act::SendAndQuit => {
+			let sent = ledger.leave_batch()?;
+			Done::Yes(match sent {
+				0 => "The batch is off. Nothing was held.".to_owned(),
+				1 => "Sent the answer. The batch is off.".to_owned(),
+				_ => format!("Sent {sent} answers. The batch is off."),
+			})
+		}
+		Act::TakeBack(root, ids) => {
+			let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+			let taken = ledger.take_back(root, &ids)?;
+			match taken {
+				0 => Done::No("Nothing is held there any more.".to_owned()),
+				1 => Done::Yes("Took the answer back.".to_owned()),
+				_ => Done::Yes(format!("Took {taken} answers back.")),
+			}
+		}
 		Act::Answer(root, item, said, seen) => {
 			match ledger.answer(root, &item.id, said, seen.as_deref())? {
 				AnswerOutcome::Saved => Done::Yes(saved(item)),
 				AnswerOutcome::Held => {
-					Done::Yes(format!("The answer to {} is held.", item.id))
+					Done::Yes("Held. It goes when you press b, or when nothing is left to answer.".to_owned())
 				}
 				AnswerOutcome::NotOpen => {
 					Done::No(format!("{} is not open any more.", item.id))
@@ -339,9 +398,12 @@ impl Running {
 		if self.ledger_seen.as_ref() == Some(&now) {
 			return false;
 		}
-		match read(&self.database, self.state.project()) {
-			Ok(held) => {
-				self.state.take(held);
+		let (project, before) = (self.state.project(), &self.state.standing);
+		match read(&self.database, project, before) {
+			Ok(found) => {
+				self.state.take(found.held);
+				self.state.standing = found.standing;
+				self.state.tell_gone(&found.gone);
 				self.state.trouble = None;
 				self.ledger_seen = Some(now);
 			}
@@ -392,6 +454,10 @@ impl Running {
 		let begun = Instant::now();
 		let done = perform(&self.database, act)
 			.unwrap_or_else(|error| Done::No(error.to_string()));
+		// Not when it failed: they would find out only at the next start.
+		if *act == Act::SendAndQuit && matches!(done, Done::Yes(_)) {
+			return false;
+		}
 		self.ledger_seen = None;
 		self.look_at_ledger();
 		self.state.done(done);
@@ -658,7 +724,8 @@ pub fn run(database: PathBuf, settings_at: PathBuf) -> io::Result<()> {
 	let here = here.as_deref().and_then(Path::to_str);
 	let here = here.and_then(|folder| project_of(folder).ok());
 	let is_known = |root: &String| {
-		matches!(read(&database, None), Ok(Held::Ledger(projects, _))
+		matches!(read(&database, None, &[]).map(|found| found.held),
+			Ok(Held::Ledger(projects, _))
 			if projects.iter().any(|one| one.root == *root))
 	};
 	let project = here.map(|project| project.root).filter(is_known);

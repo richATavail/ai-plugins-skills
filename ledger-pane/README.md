@@ -56,6 +56,8 @@ your editor's own terminal: Zed, VS Code and the JetBrains IDEs each have one.
 | `o` | Opens again what is done |
 | `m` | Takes up the selected decision or ticket, to be moved. Go to where it belongs, and `m` puts it there: into the session you are on, or the session of the item you are on; on a topic or Unsorted, into a new session made for it. It stays in its project |
 | `x` | Lets go of what `m` took up, which then stays where it was |
+| `b` | Begins a batch: what you answer is held, and no agent sees it. Pressed again, it sends all of it, in every project |
+| `w` | Takes back the answer held to the selected decision, or, on a project, topic or session, all those in it, after a `y` |
 | `u`, Backspace | Goes up |
 | `s` | Shows or hides what is done |
 | `i` | Shows a project's topics only, or what is in them too |
@@ -70,6 +72,13 @@ bead.
 In a field, Enter sends, and Alt-Enter or Ctrl-J begins a new line. Esc puts what you
 typed aside, and it is there again when you come back to that field. While a field
 is open, only the keys in the line at the bottom take clicks.
+
+**Answer several questions in a batch.** An agent acts on your first answer while you are
+still at the third. Press `b`, and answer as usual: the line at the top counts what is
+held, `✎` marks each such decision, and answering one again replaces what you said. Each agent
+gets its answers together: when you press `b` again, or by itself once none of its
+own questions is left. The batch stays on until you turn it off. It is the same one in Claude Code's pane, and is kept
+when you quit, which asks what to do with answers still held.
 
 **An answer goes to the agent that asked.** Claude Code needs the plugin, version 2.5.0
 or later: the chat that asked gets the answer at once if it is running, and otherwise

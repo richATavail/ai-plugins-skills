@@ -28,6 +28,7 @@ import type {
   CommandRunner,
   DecisionItem,
   Detail,
+  HeldAnswer,
   IssueState,
   Item,
   ItemKey,
@@ -52,6 +53,8 @@ import {
   answerPlace,
   answerText,
   answersText,
+  batchLine,
+  batchNote,
   reminderText,
   replyText,
   clip,
@@ -59,6 +62,8 @@ import {
   decisionDetail,
   detailLines,
   draftedReply,
+  heldGone,
+  heldText,
   isBead,
   isCarriedOver,
   isOutstanding,
@@ -88,6 +93,7 @@ import {
   clearQuestion,
   clearSummary,
   countsOf,
+  heldBeneath,
   homePath,
   isLive,
   isSameRow,
@@ -170,6 +176,7 @@ const pickingAtom = atom({ plugin: 'ledger-pane', key: 'picking' } as const, nul
 const mergingAtom = atom({ plugin: 'ledger-pane', key: 'merging' } as const, null)
 const clearingAtom = atom({ plugin: 'ledger-pane', key: 'clearing' } as const, null)
 const clearingItemAtom = atom({ plugin: 'ledger-pane', key: 'clearingItem' } as const, null)
+const takingBackAtom = atom({ plugin: 'ledger-pane', key: 'takingBack' } as const, null)
 const detailAtom = atom({ plugin: 'ledger-pane', key: 'detail' } as const, null)
 const movingAtom = atom({ plugin: 'ledger-pane', key: 'moving' } as const, null)
 const promptOpenAtom = atom({ plugin: 'ledger-pane', key: 'isPromptOpen' } as const, false)
@@ -333,11 +340,24 @@ async function fail($: EngineInterface, where: string, error: unknown): Promise<
 const plainItem = (item: Item): Item =>
   item.kind === 'ticket'
     ? { ...item, title: plainLine(item.title), status: plainLine(item.status) }
-    : { ...item, title: plainText(item.title) }
+    : { ...item, title: plainText(item.title), held: plainHeld(item.held) }
+
+/** A held answer as it may be shown: it was typed or pasted, or is an option some agent wrote. */
+const plainHeld = (held: HeldAnswer | null): HeldAnswer | null =>
+  held === null ? null : held.kind === 'option' ? { ...held, option: plainText(held.option) } : { ...held, text: plainText(held.text) }
 
 /** The ledger as last read, from the state the pane draws from. */
 async function ledgerOf($: EngineInterface): Promise<Ledger> {
   return { items: await read($, itemsAtom), topics: await read($, topicsAtom), sessions: await read($, sessionsAtom), batch: await read($, batchAtom) }
+}
+
+/**
+ * Tells the person who comes to a chat that their answers are held, as last
+ * read: they may have turned it on yesterday, and wonder that nobody answers.
+ */
+function noteBatch($: EngineInterface): void {
+  const note = batchNote(newestRead.ledger.batch)
+  if (note !== null) $.ui.toast(note)
 }
 
 /**
@@ -348,8 +368,12 @@ async function ledgerOf($: EngineInterface): Promise<Ledger> {
  * shown that no longer exists (cleared, merged, pruned) sends the pane home.
  */
 async function applyRead($: EngineInterface, turn: number, found: Ledger, files: string | null): Promise<void> {
+  const before = newestRead.ledger.items
   if (turn > newestRead.turn) newestRead = { turn, ledger: found, files }
   const { ledger, files: readFiles } = newestRead
+  // Read just before it is opened and again at every change, an open pane
+  // misses no answer that was sent before its decision was settled.
+  if (await isPaneOpen($)) for (const words of heldGone(before, ledger.items)) $.ui.toast(words)
   await update($, itemsAtom, () => ledger.items.map(plainItem))
   await update($, topicsAtom, () => ledger.topics)
   await update($, sessionsAtom, () => ledger.sessions)
@@ -1335,6 +1359,7 @@ async function closePrompts($: EngineInterface): Promise<void> {
   await update($, mergingAtom, () => null)
   await update($, clearingAtom, () => null)
   await update($, clearingItemAtom, () => null)
+  await update($, takingBackAtom, () => null)
 }
 
 /** Shows another tier, with nothing selected. */
@@ -1495,40 +1520,48 @@ async function openDecision($: EngineInterface, key: ItemKey): Promise<DecisionI
 type Written = 'done' | 'refused' | 'failed'
 
 /** What the person is told of an answer that was held. */
-const heldWords = ({ id }: ItemKey): string => `The answer to ${id} is held with the others.`
+const heldWords = ({ id }: ItemKey): string => `The answer to ${id} is held. It goes when you press b, or when nothing is left to answer.`
 
 /** What they are told of one refused. */
 const refusedWords = ({ id }: ItemKey): string => `${id} was settled or reworded since, so the answer was not saved. Look at it again.`
 
 /**
- * Saves the person's answer to a decision another agent raised, for that
- * agent to be given with its next call. It is no prompt, since the work is
- * not Claude's. Returns what came of it, which the person is told.
+ * Takes the person's answer to a decision: held while they answer in a batch
+ * (§5.7), and else saved, for another agent to be given with its next call, or
+ * waiting for this chat and sent with all else that waits, at once when the
+ * chat is in no turn and else after it. Saved first, it is there still when
+ * Claude Code will not take it, as after the person stopped Claude. The
+ * decision stays open for whoever raised it to settle. Returns what came of
+ * it, which the person is told.
  */
 async function saveAnswer($: EngineInterface, decision: AsRead, answer: store.SentAnswer): Promise<Written> {
-  let written: Written = 'failed'
+  const key: ItemKey = { project: decision.project, tracker: decision.tracker, id: decision.id }
+  const isOthers = decision.raiser.startsWith(store.OTHER_AGENT)
+  let given: store.GivenAnswer
   try {
-    const given = await store.giveAnswer(
-      runner($),
-      decision,
-      answer,
-      { receiver: decision.raiser, isFromPane: true, now: now() },
-      { editedAt: decision.editedAt },
-    )
-    written = given === 'refused' ? 'refused' : 'done'
-    $.ui.toast(
-      given === 'saved'
-        ? 'Saved. The agent sees it the next time it uses the ledger; send it a message if it is waiting.'
-        : given === 'held'
-          ? heldWords(decision)
-          : refusedWords(decision),
-    )
+    const receiver = isOthers ? decision.raiser : await $.session.id()
+    given = await store.giveAnswer(runner($), key, answer, { receiver, isFromPane: true, now: now() }, { editedAt: decision.editedAt })
   } catch (error) {
     await fail($, 'recording the answer', error)
+    await reload($)
+    return 'failed'
   }
+  if (given === 'held') $.ui.toast(heldWords(key))
+  if (given === 'refused') $.ui.toast(refusedWords(key))
+  if (given === 'saved' && isOthers) $.ui.toast('Saved. The agent sees it the next time it uses the ledger; send it a message if it is waiting.')
+  if (given === 'saved' && !isOthers && isTurnRunning) $.ui.toast(`Saved. Claude gets ${key.id}'s answer once this turn has ended.`)
   await reload($)
+  if (given === 'saved' && !isOthers) await sendAtOnce($)
 
-  return written
+  return given === 'refused' ? 'refused' : 'done'
+}
+
+/** Has what waits for this chat sent now, when it may be: the person has acted, so what could not be sent before is tried again. */
+async function sendAtOnce($: EngineInterface): Promise<void> {
+  isInteractive = true
+  isHeldBack = false
+  sought = null
+  if (dbPath !== null) seeToWaiting($, await ledgerFiles($, dbPath).catch(() => ''))
 }
 
 /** A decision as the pane shows it now, to hold an answer or a settlement to what the person read. */
@@ -1579,38 +1612,58 @@ async function submitReply($: EngineInterface, decision: AsRead, text: string): 
   })
 }
 
+/** An option row was pressed: the option is the person's answer. */
+async function answerWith($: EngineInterface, key: ItemKey, option: string): Promise<void> {
+  const item = await openDecision($, key)
+  if (item !== undefined) await saveAnswer($, asRead(item), { kind: 'option', option })
+}
+
 /**
- * An option row was pressed: the option is the person's answer. One to Claude
- * is saved, waiting for this chat, and sent with all else that waits, at once
- * when the chat is in no turn and else after it. Saved first, it is there
- * still when Claude Code will not take it, as after the person stopped Claude.
- * The decision stays open for Claude to settle.
+ * b: has the person's answers held from now on, or sends all that are held and
+ * holds no more. By what the pane showed when it was pressed: another window
+ * may have been first, and then nothing is done twice.
  */
-async function answerWith($: EngineInterface, pressed: ItemKey, option: string): Promise<void> {
-  const item = await openDecision($, pressed)
-  if (item === undefined) return
-  const key: ItemKey = { project: item.project, tracker: item.tracker, id: item.id }
-  const answer = { kind: 'option', option } as const
-  if (isRaisedElsewhere(item)) {
-    await saveAnswer($, asRead(item), answer)
-    return
-  }
+async function switchBatch($: EngineInterface, wasOn: boolean): Promise<void> {
   try {
-    const receiver = await $.session.id()
-    const given = await store.giveAnswer(runner($), key, answer, { receiver, isFromPane: true, now: now() }, { editedAt: item.editedAt })
-    if (given === 'held') $.ui.toast(heldWords(key))
-    if (given === 'refused') $.ui.toast(refusedWords(key))
-    if (given === 'saved' && isTurnRunning) $.ui.toast(`Saved. Claude gets ${item.id}'s answer once this turn has ended.`)
+    if (wasOn) {
+      const sent = await store.leaveBatch(runner($), now())
+      $.ui.toast(sent === 0 ? 'The batch is off. Nothing was held.' : `The batch is off. ${sent === 1 ? 'One answer goes' : `${sent} answers go`} out.`)
+    } else {
+      await store.beginBatch(runner($))
+      $.ui.toast('Your answers are held from now on. b sends them.')
+    }
   } catch (error) {
-    await fail($, 'recording the answer', error)
+    await fail($, wasOn ? 'sending the answers held' : 'beginning a batch', error)
     return
   }
   await reload($)
-  // The person acts, so what could not be sent before is tried again.
-  isInteractive = true
-  isHeldBack = false
-  sought = null
-  if (dbPath !== null) seeToWaiting($, await ledgerFiles($, dbPath).catch(() => ''))
+  if (wasOn) await sendAtOnce($)
+}
+
+/** w: takes back the answer held to the selected decision, or asks whether to take back all beneath the selected row. */
+async function askTakeBack($: EngineInterface): Promise<void> {
+  const selected = await read($, selectedAtom)
+  if (selected === null) return
+  if (selected.row === 'item') {
+    await takeBack($, [{ project: selected.project, tracker: selected.tracker, id: selected.id }])
+    return
+  }
+  const held = heldBeneath(await ledgerOf($), selected)
+  if (held.length === 0) return
+  await closePrompts($)
+  await update($, takingBackAtom, () => held)
+}
+
+/** Takes back the answers held to `keys`, which are then never sent. */
+async function takeBack($: EngineInterface, keys: readonly ItemKey[]): Promise<void> {
+  await update($, takingBackAtom, () => null)
+  try {
+    const taken = await store.takeBack(runner($), keys)
+    $.ui.toast(taken === 0 ? 'Nothing is held there any more.' : taken === 1 ? 'Took the answer back.' : `Took ${taken} answers back.`)
+  } catch (error) {
+    await fail($, 'taking answers back', error)
+  }
+  await reload($)
 }
 
 /** Changes the session `told` has not heard of, for an answer to end with. */
@@ -1777,7 +1830,8 @@ function seeToWaiting($: EngineInterface, files: string): void {
 async function draftReply($: EngineInterface, key: ItemKey): Promise<void> {
   const item = await openDecision($, key)
   if (item === undefined) return
-  if (isRaisedElsewhere(item)) {
+  // What is sent from the prompt box cannot be held.
+  if (isRaisedElsewhere(item) || (await read($, batchAtom)).isOn) {
     await closePrompts($)
     await update($, replyingAtom, () => ({ ...asRead(item), draft: '', isSaving: false }))
     focusField($, 'reply')
@@ -2421,6 +2475,7 @@ export const register: Register = (on, options) => {
     // A change to the options loads the plugin again under an open pane.
     await repaintPane($)
     if (isInteractive || (await isPaneOpen($))) keepLooking($)
+    if (isInteractive) noteBatch($)
 
     return next(e)
   })
@@ -2430,6 +2485,8 @@ export const register: Register = (on, options) => {
   // already the project they opened it in. The link follows the root at the
   // session's next use, and the topic question is put on the next prompt.
   on('session.attach', async ($, e, next) => {
+    // A spare may have read the ledger long ago.
+    if (!isInteractive) void reload($).then(() => noteBatch($)).catch(() => undefined)
     isInteractive = true
     keepLooking($)
 
@@ -2586,6 +2643,9 @@ export const register: Register = (on, options) => {
     const merging = await read($, mergingAtom)
     const clearing = await read($, clearingAtom)
     const clearingItem = await read($, clearingItemAtom)
+    const takingBack = await read($, takingBackAtom)
+    const batch = ledger.batch
+    const batchWords = batchLine(batch)
     const detail = await read($, detailAtom)
     const moving = await read($, movingAtom)
     const isPromptOpen = await read($, promptOpenAtom)
@@ -2637,6 +2697,11 @@ export const register: Register = (on, options) => {
           {counts.decisions} open decision{counts.decisions === 1 ? '' : 's'} · {counts.tickets} ticket
           {counts.tickets === 1 ? '' : 's'}
         </Text>
+        {batchWords !== null && (
+          <Text key="batch-line" color="green">
+            {batchWords}
+          </Text>
+        )}
         {opening !== null && (
           <Button
             plain
@@ -2667,12 +2732,31 @@ export const register: Register = (on, options) => {
     const chosenTopic = topicRow ? ledger.topics.find(topic => topic.project === selected.project && topic.id === selected.topic) : undefined
     const isSettledChosen = chosenItem !== undefined && !isOutstanding(chosenItem)
     const clearedTier = selected?.row === 'project' ? 'project' : topicRow ? 'topic' : sessionRow ? 'session' : null
+    const hasHeld = chosenItem?.kind === 'decision' ? chosenItem.held !== null : selected !== null && heldBeneath(ledger, selected).length > 0
     // Each key the selection and tier allow, with what it does: the bar
     // shows the label, hovering a key shows its line, and h lists them all.
     const shownKeys: ShownKey[] = [
       ...(chosenItem?.kind === 'decision' && chosenItem.status === 'open'
         ? [{ hotkey: 'r', label: 'resolve', about: 'settles this decision with the answer you type, or none', onPress: () => askResolution($) }]
         : []),
+      ...(hasHeld
+        ? [
+            {
+              hotkey: 'w',
+              label: 'take back',
+              about: `takes back ${chosenItem === undefined ? 'every answer held in there, after a y' : 'the answer held to this decision'}; it is not sent`,
+              onPress: () => askTakeBack($),
+            },
+          ]
+        : []),
+      batch.isOn
+        ? { hotkey: 'b', label: 'send', about: 'sends every answer that is held, in all projects, and holds no more', onPress: () => switchBatch($, true) }
+        : {
+            hotkey: 'b',
+            label: 'batch',
+            about: 'holds what you answer until you press b again, or a chat has no question left; then each gets its answers together',
+            onPress: () => switchBatch($, false),
+          },
       ...(chosenItem !== undefined && isSettledByHand(chosenItem, live)
         ? [
             isOutstanding(chosenItem)
@@ -2788,6 +2872,7 @@ export const register: Register = (on, options) => {
     const pickable = (project: string, except: string | null) =>
       ledger.topics.filter(topic => topic.project === project && topic.archivedAt === null && topic.id !== except).slice(0, PICKABLE)
 
+    const isReplyToClaude = replying !== null && !replying.raiser.startsWith(store.OTHER_AGENT)
     const isPrompting =
       resolving !== null ||
       replying !== null ||
@@ -2796,7 +2881,8 @@ export const register: Register = (on, options) => {
       picking !== null ||
       merging !== null ||
       clearing !== null ||
-      clearingItem !== null
+      clearingItem !== null ||
+      takingBack !== null
     const prompts = (
       <Box flexDirection="column">
         {heldItem !== undefined && (
@@ -2838,7 +2924,7 @@ export const register: Register = (on, options) => {
             <Input
               key="reply"
               label="Reply"
-              placeholder="what to tell the agent that raised it"
+              placeholder={isReplyToClaude ? 'your answer' : 'what to tell the agent that raised it'}
               value={replying.draft === '' ? undefined : typedReply}
               onInput={(value: string) => {
                 typedReply = value
@@ -2902,6 +2988,17 @@ export const register: Register = (on, options) => {
             </Box>
           </Box>
         )}
+        {takingBack !== null && (
+          <Box flexDirection="column">
+            <Text bold>
+              {takingBack.length === 1 ? 'Take back the answer held in there? It is not sent.' : `Take back the ${takingBack.length} answers held in there? They are not sent.`}
+            </Text>
+            <Box columnGap={2}>
+              <Button plain key="confirm-take-back" hotkey="y" label="take back" onPress={() => takeBack($, takingBack)} />
+              <Button plain key="cancel-take-back" hotkey="x" label="cancel" onPress={() => update($, takingBackAtom, () => null)} />
+            </Box>
+          </Box>
+        )}
         {clearing !== null && (
           <Box flexDirection="column">
             <Text bold>{clearQuestion(clearing.tier, clearSummary(ledger, clearing))}</Text>
@@ -2946,6 +3043,7 @@ export const register: Register = (on, options) => {
           const decision = line.item.kind === 'decision' ? line.item : undefined
           const awaiting = decision === undefined ? null : answerLine(decision)
           const reply = decision === undefined ? null : replyText(decision)
+          const held = decision === undefined ? null : heldText(decision)
           // An open decision always has the row for a reply, options or not.
           // A prompt open in the pane numbers its own choices with the
           // digits; the options give theirs up meanwhile, so a digit presses
@@ -2953,6 +3051,12 @@ export const register: Register = (on, options) => {
           const optionRows =
             decision?.status !== 'open' ? null : (
               <Box key={`${JSON.stringify(key)}+options`} flexDirection="column" paddingLeft={pad.length}>
+                {held !== null &&
+                  detailLines(held, width - pad.length - 2, false).map((part, at) => (
+                    <Text key={`w${at}`} color={decision.held?.stands === true ? 'green' : 'yellow'}>
+                      {part}
+                    </Text>
+                  ))}
                 {awaiting !== null && <Text dimColor>{awaiting}</Text>}
                 {reply !== null &&
                   detailLines(reply, width - pad.length - 2, false).map((part, at) => (
@@ -2970,7 +3074,7 @@ export const register: Register = (on, options) => {
                     onPress={() => void answerWith($, decision, option)}
                   />
                 ))}
-                {(Input !== undefined || !isRaisedElsewhere(decision)) && (
+                {(Input !== undefined || (!isRaisedElsewhere(decision) && !batch.isOn)) && (
                   <Button plain key={`option ${decision.project} ${decision.id} else`} label="Something else…" onPress={() => draftReply($, decision)} />
                 )}
               </Box>

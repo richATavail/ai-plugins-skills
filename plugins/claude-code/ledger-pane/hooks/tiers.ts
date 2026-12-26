@@ -11,7 +11,7 @@
  * its items.
  */
 import type { ClearTarget, Item, ItemKey, LedgerSession, RowKey, SessionKey, TierPath, Topic } from '../types'
-import { countLabel, isOutstanding, isSameItem, projectName } from './model.ts'
+import { countLabel, isHeld, isOutstanding, isSameItem, projectName } from './model.ts'
 import type { Ledger } from './store.ts'
 
 /** What the pane is asked to show, beside the tier. */
@@ -39,13 +39,18 @@ export type ViewLine =
   | { line: 'item'; item: Item }
   | { line: 'fold'; text: string }
 
-/** Outstanding counts: open decisions and outstanding tickets. */
-export type Counts = { decisions: number; tickets: number }
+/**
+ * Outstanding counts: open decisions and outstanding tickets, and of the
+ * decisions how many have an answer held, and how many none that stands.
+ */
+export type Counts = { decisions: number; tickets: number; held: number; left: number }
 
 /** Counts the outstanding items among `items`. */
 export const countsOf = (items: readonly Item[]): Counts => ({
   decisions: items.filter(item => item.kind === 'decision' && isOutstanding(item)).length,
   tickets: items.filter(item => item.kind === 'ticket' && isOutstanding(item)).length,
+  held: items.filter(isHeld).length,
+  left: items.filter(item => item.kind === 'decision' && isOutstanding(item) && !isHeld(item) && item.answer === null).length,
 })
 
 /** Whether two ledger session keys name the same session. */
@@ -71,6 +76,20 @@ export const sessionsIn = (ledger: Ledger, project: string, topic: string | null
 /** A ledger session's items, newest first. */
 export const itemsOf = (ledger: Ledger, project: string, session: string): Item[] =>
   ledger.items.filter(item => item.project === project && item.ledgerSession === session)
+
+/** The held answers beneath the row `key`, by the decisions they are to. */
+export const heldBeneath = (ledger: Ledger, key: RowKey): ItemKey[] => {
+  const items =
+    key.row === 'project'
+      ? ledger.items.filter(item => item.project === key.project)
+      : key.row === 'topic'
+        ? itemsInTopic(ledger, key.project, key.topic)
+        : key.row === 'session'
+          ? itemsOf(ledger, key.project, key.session)
+          : []
+
+  return items.filter(isHeld).map(({ project, tracker, id }) => ({ project, tracker, id }))
+}
 
 /** Every item beneath a topic, or beneath Unsorted when `topic` is null. */
 const itemsInTopic = (ledger: Ledger, project: string, topic: string | null): Item[] => {

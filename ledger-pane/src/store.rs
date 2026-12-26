@@ -865,6 +865,17 @@ fn send(
 	Ok(going.len())
 }
 
+/// How a decision stands by now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+	/// It waits on the person.
+	Open,
+	/// It was settled so.
+	Settled(Outcome),
+	/// The ledger does not hold it.
+	Gone,
+}
+
 impl Ledger {
 	/// Opens the ledger, making one of the present schema where there is
 	/// none. One of another schema is left untouched.
@@ -1469,6 +1480,51 @@ impl Ledger {
 		Ok(sent)
 	}
 
+	/// Whether answers are held, and how many are, in the whole ledger.
+	///
+	/// # Errors
+	/// When the file cannot be read.
+	pub fn batch(&self) -> Result<Batch> {
+		Ok(batch(&self.connection)?)
+	}
+
+	/// The decisions, each by its project's folder and its ID, to which an
+	/// answer is held that would be sent: in the whole ledger.
+	///
+	/// # Errors
+	/// When the file cannot be read.
+	pub fn held_decisions(&self) -> Result<Vec<(String, String)>> {
+		self.connection
+			.prepare(&format!(
+				"SELECT items.project, items.id FROM held_answers
+				 JOIN items ON {HELD_FOR} WHERE {STANDS}
+				 ORDER BY held_answers.rowid"
+			))?
+			.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+			.collect::<rusqlite::Result<_>>()
+			.map_err(LedgerError::from)
+	}
+
+	/// How a decision stands: open, settled in a way, or not in the ledger.
+	///
+	/// # Errors
+	/// When the file cannot be read.
+	pub fn standing(&self, project: &str, id: &str) -> Result<Standing> {
+		let status: Option<String> = self
+			.connection
+			.query_row(
+				"SELECT status FROM items
+				 WHERE project = ?1 AND id = ?2 AND kind = 'decision'",
+				[project, id],
+				|row| row.get(0),
+			)
+			.optional()?;
+		Ok(status.map_or(Standing::Gone, |status| {
+			settlement(&status, None)
+				.map_or(Standing::Open, |one| Standing::Settled(one.outcome))
+		}))
+	}
+
 	/// Takes back the answers held to the decisions named, and returns how
 	/// many there were.
 	///
@@ -1651,19 +1707,29 @@ impl Ledger {
 	/// When the file cannot be read.
 	pub fn projects(&self) -> Result<Vec<ProjectSummary>> {
 		self.connection
-			.prepare(
+			.prepare(&format!(
 				"SELECT root,
 				   (SELECT COUNT(*) FROM items WHERE project = root
 				     AND kind = 'decision' AND settled_at IS NULL),
 				   (SELECT COUNT(*) FROM items WHERE project = root
-				     AND kind = 'ticket' AND settled_at IS NULL)
-				 FROM projects ORDER BY root",
-			)?
+				     AND kind = 'ticket' AND settled_at IS NULL),
+				   (SELECT COUNT(*) FROM held_answers
+				     JOIN items ON {HELD_FOR}
+				     WHERE items.project = root AND {STANDS}),
+				   (SELECT COUNT(*) FROM items WHERE project = root
+				     AND kind = 'decision' AND status = 'open'
+				     AND ({STANDING_ANSWER}) IS NULL
+				     AND NOT EXISTS (SELECT 1 FROM held_answers
+				       WHERE {HELD_FOR} AND {STANDS}))
+				 FROM projects ORDER BY root"
+			))?
 			.query_map([], |row| {
 				Ok(ProjectSummary {
 					root: row.get(0)?,
 					decisions: row.get(1)?,
 					tickets: row.get(2)?,
+					held: row.get(3)?,
+					left: row.get(4)?,
 				})
 			})?
 			.collect::<rusqlite::Result<_>>()

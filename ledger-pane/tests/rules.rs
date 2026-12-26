@@ -12,7 +12,7 @@ use ledger_pane::{
 	project::Project,
 	store::{
 		AnswerOutcome, EditOutcome, Ledger, LedgerError, NewTicket,
-		SettleOutcome, Target, TicketOutcome,
+		SettleOutcome, Standing, Target, TicketOutcome,
 	},
 };
 
@@ -569,4 +569,73 @@ fn a_rewording_is_noticed_though_its_event_was_pruned() {
 		.execute_batch("DELETE FROM events")
 		.expect("events can go");
 	assert_eq!(held.ledger().leave_batch().expect("it is written"), 0);
+}
+
+/// What a project's row counts and what is taken back from it is its own, and
+/// an answer that would not be sent is not counted.
+#[test]
+fn a_projects_held_answers_are_its_own() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	let elsewhere = Project {
+		root: "/work/elsewhere".to_owned(),
+		remote: None,
+	};
+	let ids = asked(&mut ledger, 4);
+	let first = ledger
+		.open_decision(&elsewhere, None, "One?", &[])
+		.expect("it is written");
+	let chat = first.begun.map(|session| Raiser::chat(&session));
+	ledger
+		.open_decision(&elsewhere, chat.as_ref(), "Two?", &[])
+		.expect("it is written");
+	// Sent, it is neither held nor left.
+	let sent = Said::Reply("that".to_owned());
+	let outcome = ledger.answer(ROOT, &ids[2], &sent, None);
+	assert_eq!(outcome.expect("it is written"), AnswerOutcome::Saved);
+	ledger.begin_batch().expect("it is written");
+	let said = Said::Reply("this".to_owned());
+	let given = [
+		(ROOT, &ids[0]),
+		(ROOT, &ids[1]),
+		(&*elsewhere.root, &first.id),
+	];
+	for (root, id) in given {
+		let outcome = ledger.answer(root, id, &said, None);
+		assert_eq!(outcome.expect("it is written"), AnswerOutcome::Held);
+	}
+	ledger
+		.edit_decision(ROOT, &ids[1], Some("Whom?"), None, &Raiser::unnamed())
+		.expect("it is written");
+	let counts = |ledger: &mut Ledger| {
+		let projects = ledger.projects().expect("it reads");
+		let of = |root: &str| {
+			projects
+				.iter()
+				.find(|one| one.root == root)
+				.map(|one| (one.held, one.left))
+		};
+		[of(ROOT), of(&elsewhere.root)]
+	};
+	assert_eq!(counts(&mut ledger), [Some((1, 2)), Some((1, 1))]);
+	assert_eq!(ledger.batch().expect("it reads").held, 2);
+	let standing = ledger.held_decisions().expect("it reads");
+	let own = |root: &str, id: &str| (root.to_owned(), id.to_owned());
+	assert_eq!(
+		standing,
+		[own(ROOT, &ids[0]), own(&elsewhere.root, &first.id)]
+	);
+	let of = |ledger: &Ledger, id: &str| {
+		ledger.standing(ROOT, id).expect("it reads")
+	};
+	assert_eq!(of(&ledger, &ids[0]), Standing::Open);
+	assert_eq!(of(&ledger, &first.id), Standing::Gone);
+	let dropped = Settlement {
+		outcome: Outcome::Dropped,
+		words: None,
+	};
+	ledger
+		.settle_decision(ROOT, &ids[0], &dropped, By::Person)
+		.expect("it is written");
+	assert_eq!(of(&ledger, &ids[0]), Standing::Settled(Outcome::Dropped));
 }

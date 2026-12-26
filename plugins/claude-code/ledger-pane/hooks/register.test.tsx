@@ -2359,8 +2359,9 @@ describe('answering another agent’s decision', () => {
   })
 
   // Not tested: `Something else…` left out where a surface has no text field,
-  // which Claude Code's mobile app had not in older versions. Every surface the
-  // kit draws has one.
+  // which Claude Code's mobile app had not in older versions, be it for another
+  // agent's decision or, while answers are held, for Claude's. Every surface
+  // the kit draws has one.
 
   // The person reads whom the answer waits for, and does not wait on Claude.
   test('the detail says which agent the answer awaits', async ($, on) => {
@@ -2612,7 +2613,8 @@ describe('answering a decision from the pane', () => {
    * person outside Claude Code. `write` adds some, as another program does;
    * `asker` is the chat they are for, `chats` gathers whose were taken, `left` counts how often those taken were
    * left waiting again, and `fails` makes the scripts holding it fail. An option pressed is
-   * dealt with as `outcome` says. `held` are answers of a set that is complete, for this chat, until they are sent.
+   * dealt with as `outcome` says. `held` are answers of a set that is complete, for this chat, until they are sent,
+   * and `kept` those held to the decisions in their order that wait for the batch to be left; `isOn` is its switch.
    */
   const waiting = (...given: string[]) => {
     let wrote = 1
@@ -2622,10 +2624,17 @@ describe('answering a decision from the pane', () => {
       chats: [] as string[][],
       given,
       held: [] as string[],
+      kept: [] as string[],
+      isOn: false,
       left: 0,
       outcome: 'saved' as 'saved' | 'held' | 'refused',
       fails: null as string | null,
-      rows: () => ASKED.map(id => decisionRow('open', null, id)),
+      rows: () =>
+        ASKED.map((id, at) => {
+          const said = ledger.kept[at]
+          const held = said === undefined ? null : JSON.stringify({ action: 'answered', detail: said, at: ANSWERED_AT, stands: 1 })
+          return JSON.stringify({ ...JSON.parse(decisionRow('open', null, id)), held })
+        }),
       write: (...answers: string[]) => {
         given.push(...answers)
         wrote += 1
@@ -2640,10 +2649,23 @@ describe('answering a decision from the pane', () => {
           if (ledger.outcome === 'saved') given.push(/"detail":"(.*?)"/.exec(sql)?.[1] ?? '')
           return JSON.stringify([{ outcome: ledger.outcome }])
         }
+        if (sql.includes('AS is_on')) return JSON.stringify([{ is_on: ledger.isOn ? 1 : 0, held: ledger.kept.length }])
+        if (sql.includes('UPDATE batch SET is_on = 1')) {
+          ledger.isOn = true
+          return ''
+        }
+        if (sql.includes('DELETE FROM held_answers WHERE (project')) {
+          const named = ASKED.slice(0, ledger.kept.length).filter(id => sql.includes(`"${id}"`))
+          ledger.kept = ledger.kept.filter((_, at) => !named.includes(ASKED[at] ?? ''))
+          return JSON.stringify(named.map(id => ({ item_id: id })))
+        }
         if (sql.includes(LETTING_GO)) {
           wrote += 1
-          given.push(...ledger.held.splice(0))
-          return '[{"sent":1}]'
+          const isLeft = sql.includes('UPDATE batch SET is_on = 0')
+          const going = [...ledger.held.splice(0), ...(isLeft ? ledger.kept.splice(0) : [])]
+          if (isLeft) ledger.isOn = false
+          given.push(...going)
+          return JSON.stringify([{ sent: going.length }])
         }
         if (sql.includes(TAKING)) {
           wrote += 1
@@ -2818,7 +2840,7 @@ describe('answering a decision from the pane', () => {
     await clock.advance(2 * LOOK_MS)
     expect(seen.submitted).toEqual([])
     expect(told).toEqual([
-      'The answer to D-A9Z6 is held with the others.',
+      'The answer to D-A9Z6 is held. It goes when you press b, or when nothing is left to answer.',
       'D-A9Z6 was settled or reworded since, so the answer was not saved. Look at it again.',
     ])
     await ui.unmount()
@@ -2869,6 +2891,253 @@ describe('answering a decision from the pane', () => {
     await end($)
     await clock.advance(LOOK_MS)
     expect(said(seen)).toEqual(['one+two', 'three'])
+  })
+
+  // The person answers in peace, and Claude gets it all when they say so.
+  test('b holds what is answered, and sends it all in one prompt', async ($, on) => {
+    const ledger = waiting()
+    const { clock } = lookingAt(on, ledger)
+    const told = toasts(on)
+    const seen = promptBox(on)
+    await start($)
+    const ui = await openPane($)
+    expect(await ui.find({ type: 'Text', text: /^Batch on/ })).toBeUndefined()
+    await ui.press({ key: 'batch' })
+    expect((await ui.find({ type: 'Text', text: /^Batch on/ }))?.text).toBe('Batch on: what you answer is held until you press b')
+    ledger.kept = ['(a) Up', '(b) Down']
+    ledger.write()
+    await clock.advance(LOOK_MS)
+    expect((await ui.find({ type: 'Text', text: /^Batch on/ }))?.text).toBe('Batch on: 2 answers held · b sends them')
+    expect((await ui.find({ key: ITEM }))?.text).toContain('✎ D-A9Z6 Which way? → (a) Up')
+    expect(await ui.find({ type: 'Button', text: /2 held, 1 left · 3 \?/ })).toBeDefined()
+    expect(seen.submitted).toEqual([])
+    await ui.press({ key: 'send' })
+    expect(said(seen)).toEqual(['(a) Up+(b) Down'])
+    expect(await ui.find({ type: 'Text', text: /^Batch on/ })).toBeUndefined()
+    expect(told).toEqual(['Your answers are held from now on. b sends them.', 'The batch is off. 2 answers go out.', 'Sending 2 answers to Claude.'])
+    await ui.unmount()
+  })
+
+  // Taken back by itself, an answer is one the person is looking at; those
+  // of a whole session are not all on the screen.
+  test('w takes back one answer at once, and those of a row after a y', async ($, on) => {
+    const ledger = waiting()
+    lookingAt(on, ledger)
+    const told = toasts(on)
+    ledger.isOn = true
+    ledger.kept = ['(a) Up', '(b) Down']
+    await start($)
+    const ui = await openPane($)
+    expect(await ui.find({ key: 'take back' })).toBeUndefined()
+    await ui.press({ key: JSON.stringify({ row: 'session', project: ROOT, session: 'S-0001' }) })
+    await ui.press({ key: 'take back' })
+    expect(ledger.kept).toHaveLength(2)
+    expect(await ui.find({ type: 'Text', text: /Take back the 2 answers held in there\?/ })).toBeDefined()
+    await ui.press({ key: 'cancel-take-back' })
+    expect(ledger.kept).toHaveLength(2)
+    await ui.press({ key: 'take back' })
+    await ui.press({ key: 'confirm-take-back' })
+    expect([ledger.kept, told.at(-1)]).toEqual([[], 'Took 2 answers back.'])
+    ledger.kept = ['(a) Up', '(b) Down']
+    await callQuery($, { kind: 'decision' })
+    await ui.press({ key: ITEM })
+    await ui.press({ key: 'take back' })
+    // Only the first one's, which is D-A9Z6's.
+    expect([ledger.kept, told.at(-1)]).toEqual([['(b) Down'], 'Took the answer back.'])
+    await ui.unmount()
+  })
+
+  // A held answer must not pass for a sent one, nor one that will not be sent
+  // for one that will.
+  test('the detail says what is held, and what will not be sent', async ($, on) => {
+    const ledger = waiting()
+    lookingAt(on, ledger)
+    ledger.isOn = true
+    const rowWith = (held: unknown) => JSON.stringify({ ...JSON.parse(decisionRow('open')), held: JSON.stringify(held) })
+    ledger.rows = () => [rowWith({ action: 'answered', detail: '(b) Down', at: ANSWERED_AT, stands: 1 })]
+    await start($)
+    const ui = await expandedPane($)
+    expect(await ui.find({ type: 'Text', text: /^Answered \(b\) · held, not sent yet$/ })).toBeDefined()
+    ledger.rows = () => [rowWith({ action: 'replied', detail: 'neither', at: ANSWERED_AT, stands: 0 })]
+    await callQuery($, { kind: 'decision' })
+    expect(await ui.find({ type: 'Text', text: /^Not sent, as the question was changed or answered since. You had/ })).toBeDefined()
+    expect((await ui.find({ key: ITEM }))?.text).toContain('? D-A9Z6 Which way? [not sent: neither]')
+    // It can be let go of though it would not be sent.
+    expect(await ui.find({ key: 'take back' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  // Settled in another chat, the question takes the answer with it, and the
+  // person would look for it in vain.
+  test('an open pane says when a held answer went with its decision', async ($, on) => {
+    const ledger = waiting()
+    const { clock } = lookingAt(on, ledger)
+    const told = toasts(on)
+    ledger.isOn = true
+    ledger.kept = ['(a) Up', '(b) Down']
+    await start($)
+    const ui = await openPane($)
+    told.splice(0)
+    const last = ledger.rows()[2] ?? ''
+    ledger.kept = []
+    ledger.rows = () => [decisionRow('dropped').replace('"settled_at":null', `"settled_at":"${ANSWERED_AT}"`), last]
+    ledger.write()
+    await clock.advance(LOOK_MS)
+    expect(told.toSorted()).toEqual([
+      'D-A9Z6 is dropped, and the answer you held to it went with it.',
+      'D-B2C3 is no longer in the ledger, and the answer you held to it went with it.',
+    ])
+    ledger.write()
+    await clock.advance(LOOK_MS)
+    expect(told).toHaveLength(2)
+    await ui.unmount()
+  })
+
+  // A desktop spare starts with no one at it, and is taken up later.
+  test('a chat that a person comes to later says so then, as it is by then', async ($, on) => {
+    const ledger = waiting()
+    const { clock } = lookingAt(on, ledger)
+    const told = toasts(on)
+    await $.session.start({ cwd: ROOT, surface: null, isInteractive: false })
+    ledger.isOn = true
+    ledger.kept = ['(a) Up', '(b) Down']
+    ledger.write()
+    expect(told).toEqual([])
+    await $.session.attach({ surface: 'desktop', clientId: 'desktop-2' })
+    await clock.advance(1)
+    expect(told).toEqual(['The ledger holds 2 answers of yours, in a batch. Press b in /ledger to send them.'])
+  })
+
+  // Claude settling it in the chat beside the pane reads the ledger anew by itself.
+  test('an open pane says so too when this chat reads of it first', async ($, on) => {
+    const ledger = waiting()
+    lookingAt(on, ledger)
+    const told = toasts(on)
+    ledger.isOn = true
+    ledger.kept = ['(a) Up']
+    await start($)
+    const ui = await openPane($)
+    told.splice(0)
+    ledger.kept = []
+    ledger.rows = () => []
+    ledger.write()
+    await callQuery($, { kind: 'decision' })
+    expect(told).toEqual(['D-A9Z6 is no longer in the ledger, and the answer you held to it went with it.'])
+    await ui.unmount()
+  })
+
+  // Read long ago, it may have been sent and settled since.
+  test('a pane that is opened says nothing of what went before', async ($, on) => {
+    const ledger = waiting()
+    lookingAt(on, ledger)
+    const told = toasts(on)
+    ledger.isOn = true
+    ledger.kept = ['(a) Up']
+    await start($)
+    told.splice(0)
+    ledger.kept = []
+    ledger.rows = () => []
+    ledger.write()
+    const ui = await openPane($)
+    expect(told).toEqual([])
+    await ui.unmount()
+  })
+
+  // Taken back in the terminal, or sent, the answer went as the person meant.
+  test('an open pane says nothing of an answer whose decision is still open', async ($, on) => {
+    const ledger = waiting()
+    const { clock } = lookingAt(on, ledger)
+    const told = toasts(on)
+    ledger.isOn = true
+    ledger.kept = ['(a) Up']
+    await start($)
+    const ui = await openPane($)
+    told.splice(0)
+    ledger.kept = []
+    ledger.write()
+    await clock.advance(LOOK_MS)
+    expect(told).toEqual([])
+    await ui.unmount()
+  })
+
+  // Asked of one row, the question must not wait for the next; and with an
+  // item held to be moved, `x` must not mean two things.
+  test('the question whether to take back has x to itself, and goes when the person goes on', async ($, on) => {
+    const ledger = waiting()
+    lookingAt(on, ledger)
+    ledger.isOn = true
+    ledger.kept = ['(a) Up']
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: ITEM })
+    await ui.press({ key: 'move' })
+    expect(await ui.find({ key: 'cancel-move' })).toBeDefined()
+    await ui.press({ key: JSON.stringify({ row: 'session', project: ROOT, session: 'S-0001' }) })
+    await ui.press({ key: 'take back' })
+    expect(await ui.find({ key: 'confirm-take-back' })).toBeDefined()
+    expect(await ui.find({ key: 'cancel-move' })).toBeUndefined()
+    await ui.press({ key: ITEM })
+    expect(await ui.find({ key: 'confirm-take-back' })).toBeUndefined()
+    expect(ledger.kept).toHaveLength(1)
+    await ui.unmount()
+  })
+
+  // It was pasted, or is an option an agent wrote.
+  test('a held answer is shown as plain text', async ($, on) => {
+    const ledger = waiting()
+    lookingAt(on, ledger)
+    ledger.kept = ['Up\u001b[31m\u202e now']
+    await start($)
+    const ui = await expandedPane($)
+    const shown = (await ui.find({ key: ITEM }))?.text ?? ''
+    expect(shown).toContain('→ Up')
+    expect(shown).not.toMatch(/[\u001b\u202e]/)
+    await ui.unmount()
+  })
+
+  // What goes through the prompt box reaches Claude at once.
+  test('Something else… is answered in the pane while answers are held', async ($, on) => {
+    const ledger = waiting()
+    const { calls } = lookingAt(on, ledger)
+    const seen = promptBox(on)
+    ledger.isOn = true
+    ledger.outcome = 'held'
+    await start($)
+    const ui = await expandedPane($)
+    await ui.press({ key: ELSE })
+    expect(seen.filled).toEqual([])
+    expect((await ui.find({ key: 'reply' }))?.props.placeholder).toBe('your answer')
+    await $.ui.input({ plugin: 'ledger-pane', key: 'reply', text: 'neither' })
+    expect(calls.sql.find(sql => sql.includes(GIVING))).toContain('"action":"replied","detail":"neither","receiver":"s1","isFromPane":true')
+    expect(await ui.find({ key: 'reply' })).toBeUndefined()
+    expect(seen.submitted).toEqual([])
+    await ui.unmount()
+  })
+
+  // The batch may have been ended in the terminal while the reply was typed.
+  test('a reply typed for a batch that has ended is sent to Claude', async ($, on) => {
+    const ledger = waiting()
+    lookingAt(on, ledger)
+    const seen = promptBox(on)
+    ledger.isOn = true
+    await start($)
+    const ui = await expandedPane($)
+    await ui.press({ key: ELSE })
+    ledger.isOn = false
+    await $.ui.input({ plugin: 'ledger-pane', key: 'reply', text: 'neither' })
+    expect(said(seen)).toEqual(['neither'])
+    await ui.unmount()
+  })
+
+  // Turned on yesterday and forgotten, it would have every agent wait.
+  test('a session that starts while answers are held says so', async ($, on) => {
+    const ledger = waiting()
+    lookingAt(on, ledger)
+    ledger.isOn = true
+    ledger.kept = ['(a) Up']
+    const told = toasts(on)
+    await start($)
+    expect(told).toEqual(['The ledger holds an answer of yours, in a batch. Press b in /ledger to send it.'])
   })
 
   // Claude may be about to ask more, and only this session knows that it is not.

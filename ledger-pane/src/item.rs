@@ -245,6 +245,10 @@ pub struct ProjectSummary {
 	pub decisions: u32,
 	/// How many of its tickets are.
 	pub tickets: u32,
+	/// How many answers to its decisions are held in the batch.
+	pub held: u32,
+	/// How many of its open decisions have no answer that stands, held or sent.
+	pub left: u32,
 }
 
 /// Where items are filed: one for each chat, until the person rearranges

@@ -1106,3 +1106,156 @@ fn what_an_agent_settled_first_stands() {
 	shown.press("\r");
 	shown.see(&format!("{id} is already resolved."));
 }
+
+/// The person's whole way through a batch: nothing they answer is seen until
+/// they send it, and then all of it is there at once.
+#[test]
+fn answers_of_a_batch_go_together() {
+	let held = Held::new();
+	let first = asked(&held, "Which provider?");
+	let raiser = held.ledger().contents(ROOT).expect("it reads").items[0]
+		.raiser
+		.clone();
+	for title in ["Which bank?", "Which country?"] {
+		held.ledger()
+			.open_decision(&project(), Some(&raiser), title, &["A".to_owned()])
+			.expect("it is written");
+	}
+	let mut shown = Shown::new(&held.path);
+	shown.see("3 ?  0 ●");
+	shown.press("b");
+	shown.see("Batch on: what you answer is held");
+	shown.press(INTO);
+	shown.see("Which provider?");
+	shown.press("1");
+	shown.see("Batch on: 1 answer held");
+	shown.see("1 held, 2 left");
+	shown.press("\x1b[B");
+	thread::sleep(Duration::from_millis(100));
+	shown.press("1");
+	shown.see("Batch on: 2 answers held");
+	assert!(answers(&held).is_empty());
+	shown.press("w");
+	shown.see("Took the answer back.");
+	shown.see("Batch on: 1 answer held");
+	shown.press("1");
+	shown.see("Batch on: 2 answers held");
+	shown.press("b");
+	shown.see("Sent 2 answers. The batch is off.");
+	shown.until("without the batch", |screen| {
+		!screen.contents().contains("Batch on")
+	});
+	assert_eq!(answers(&held).len(), 2);
+	assert!(!first.is_empty());
+	shown.press("q");
+	assert!(shown.end() && shown.is_put_back());
+}
+
+/// Quitting asks, and what is chosen is done before the view ends.
+#[test]
+fn a_batch_can_be_sent_on_the_way_out() {
+	for (key, sent) in [("q", 0), ("b", 1)] {
+		let held = Held::new();
+		asked(&held, "Which provider?");
+		let raiser = held.ledger().contents(ROOT).expect("it reads").items[0]
+			.raiser
+			.clone();
+		held.ledger()
+			.open_decision(&project(), Some(&raiser), "And?", &["A".to_owned()])
+			.expect("it is written");
+		held.ledger().begin_batch().expect("it is written");
+		let mut shown = Shown::new(&held.path);
+		shown.see("2 ?  0 ●");
+		shown.press(INTO);
+		shown.see("Which provider?");
+		shown.press("1");
+		shown.see("1 answer held");
+		shown.press("q");
+		shown.see("q keeps");
+		shown.press(key);
+		assert!(shown.end() && shown.is_put_back());
+		assert_eq!(answers(&held).len(), sent);
+		let batch = held.ledger().batch().expect("it reads");
+		assert_eq!(batch.is_on, sent == 0);
+	}
+}
+
+/// They would think their answers sent, and find out only at the next start.
+#[test]
+fn a_view_that_cannot_send_does_not_end() {
+	let held = Held::new();
+	asked(&held, "Which provider?");
+	let raiser = held.ledger().contents(ROOT).expect("it reads").items[0]
+		.raiser
+		.clone();
+	held.ledger()
+		.open_decision(&project(), Some(&raiser), "And?", &["A".to_owned()])
+		.expect("it is written");
+	held.ledger().begin_batch().expect("it is written");
+	let mut shown = Shown::new(&held.path);
+	shown.see("2 ?  0 ●");
+	shown.press(INTO);
+	shown.see("Which provider?");
+	shown.press("1");
+	shown.see("1 answer held");
+	shown.press("q");
+	shown.see("q keeps");
+	let busy = held.raw();
+	busy.execute_batch("BEGIN IMMEDIATE")
+		.expect("it can be held");
+	shown.press("b");
+	shown.see("locked");
+	busy.execute_batch("ROLLBACK").expect("it is let go");
+	assert_eq!(held.ledger().batch().expect("it reads").held, 1);
+	shown.press("\x03");
+	assert!(shown.end() && shown.is_put_back());
+}
+
+/// Told only of what is so, wherever they are: going up is no change of the
+/// ledger's, and a decision may go in a project they are not looking at.
+#[test]
+fn a_held_answer_that_goes_is_told_and_no_other() {
+	let held = Held::new();
+	let first = asked(&held, "Which provider?");
+	let raiser = held.ledger().contents(ROOT).expect("it reads").items[0]
+		.raiser
+		.clone();
+	let mut ledger = held.ledger();
+	ledger
+		.open_decision(&project(), Some(&raiser), "And?", &["A".to_owned()])
+		.expect("it is written");
+	ledger.begin_batch().expect("it is written");
+	let said = Said::Reply("this".to_owned());
+	ledger
+		.answer(ROOT, &first, &said, None)
+		.expect("it is written");
+	let mut shown = Shown::new(&held.path);
+	shown.see("1 held, 1 left");
+	shown.press(INTO);
+	shown.see("Which provider?");
+	shown.press("uu");
+	shown.until("at them all", |screen| !screen.contents().contains('›'));
+	let begun = Instant::now();
+	while begun.elapsed() < Duration::from_millis(1500) {
+		shown.take();
+	}
+	let screen = shown.screen.screen().contents();
+	assert!(!screen.contains("went too"), "{screen}");
+	// Taken back in another window, it went as they meant.
+	ledger.take_back(ROOT, &[&first]).expect("it is written");
+	shown.until("without it", |screen| !screen.contents().contains("1 held"));
+	let screen = shown.screen.screen().contents();
+	assert!(!screen.contains("went too"), "{screen}");
+	ledger
+		.answer(ROOT, &first, &said, None)
+		.expect("it is written");
+	shown.see("1 held, 1 left");
+	let settled = Settlement {
+		outcome: Outcome::Resolved,
+		words: None,
+	};
+	ledger
+		.settle_decision(ROOT, &first, &settled, By::Agent(&raiser))
+		.expect("it is written");
+	shown.see("is resolved, and the answer you held to it went too.");
+}

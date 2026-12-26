@@ -7,6 +7,7 @@ import {
   answerText,
   answersText,
   reminderText,
+  batchNote,
   countLabel,
   dayLabel,
   decisionDetail,
@@ -179,9 +180,10 @@ describe('row labels', () => {
   // A tier row's counts read at a glance, and say nothing when nothing is
   // outstanding rather than a row of zeros.
   test('counts name only what is outstanding', () => {
-    expect(countLabel({ decisions: 2, tickets: 3 })).toBe('2 ? · 3 ●')
-    expect(countLabel({ decisions: 0, tickets: 1 })).toBe('1 ●')
-    expect(countLabel({ decisions: 0, tickets: 0 })).toBe('')
+    expect(countLabel({ decisions: 2, tickets: 3, held: 0, left: 2 })).toBe('2 ? · 3 ●')
+    expect(countLabel({ decisions: 3, tickets: 0, held: 2, left: 1 })).toBe('2 held, 1 left · 3 ?')
+    expect(countLabel({ decisions: 0, tickets: 1, held: 0, left: 0 })).toBe('1 ●')
+    expect(countLabel({ decisions: 0, tickets: 0, held: 0, left: 0 })).toBe('')
   })
 })
 
@@ -594,4 +596,11 @@ describe('detail', () => {
     expect(wide.join('').length).toBeLessThan(51_000)
     expect(wide.at(-1)).toBe('… cut here: there is more')
   })
+})
+
+// It must not tell a person to send answers there are none of.
+test('a chat that begins says how many answers are held', () => {
+  expect(batchNote({ isOn: false, held: 0 })).toBeNull()
+  expect(batchNote({ isOn: true, held: 0 })).toBe('The ledger holds what you answer, in a batch. Press b in /ledger to end it.')
+  expect(batchNote({ isOn: true, held: 2 })).toBe('The ledger holds 2 answers of yours, in a batch. Press b in /ledger to send them.')
 })

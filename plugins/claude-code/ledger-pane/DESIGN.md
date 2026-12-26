@@ -526,6 +526,8 @@ again, or selecting another row, collapses it.
   said. Either shows until the decision is settled, or put aside by an edit or
   a reopening (§5.6). For a decision another agent raised, it ends `awaiting the
   agent that raised it`.
+- While an answer to it is held (§5.7), that comes first: `Answered (b) · held, not sent
+  yet`, or, for one that no longer stands, that it was not sent, and what it was.
 
 ### 5.4 Actions
 
@@ -553,6 +555,8 @@ again, or selecting another row, collapses it.
 | `k` | settled item | Clear it alone (§6.5), after a confirmation |
 | `s` | any | `show done` / `hide done`: settled items, finished sessions, archived topics, quiet projects |
 | `i` | project or all projects | Flatten to items, or back to tiers |
+| `b` | any | `batch`: hold the answers from now on (§5.7); while they are, `send`: send all that is held, in every project, and hold no more |
+| `w` | a decision with a held answer; a project, topic or ledger session row with some beneath it | `take back`: let the held answer go; for a row, all beneath it, after a `y` |
 | `u` | any but the top | Up one tier |
 | `h` | any | `help` / `hide help`: list every key shown, each with a line on what it does |
 
@@ -763,6 +767,16 @@ until it is turned on, and the pane and the `ledger-pane` program's view share i
   decision being settled or cleared. For Claude it is done by the plugin in a
   chat that is to receive one of them, once that chat is in no turn: it may be about
   to ask more.
+- **What is seen of it.** While the mode is on, a line at the top of every tier says so, and how many
+  answers are held in the whole ledger; a session that starts then, or that a person
+  comes to, says so too. A decision with one that
+  stands is marked `✎` and shows it in its row, and its detail says that it is `held, not sent yet`. A row above
+  adds `3 held, 2 left`: *left* are the open decisions with no answer that stands. One that no longer
+  stands is said to be `not sent`. The terminal view asks, when it is quit, what to do with those held. Where a
+  decision is settled or cleared, the answer held to it goes, and an open pane or view says so.
+- **Something else…** opens a field in the pane for Claude's decisions too while the mode is
+  on, since what is sent from the prompt box cannot be held. A surface without a text field does not
+  draw the row then.
 
 ## 6. Sessions and topics
 
