@@ -20,7 +20,7 @@ use crate::trouble::{Result, Trouble};
 
 /// The schema this program reads and writes, kept as the file's
 /// `user_version`.
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 /// How long to wait for another program's transaction.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -35,6 +35,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// - `pieces` and `waves` are the work, and `piece_refs` what belongs to a
 ///   piece in any number: tickets, sections, files to read, decisions that
 ///   hold it up, and steps left out.
+/// - `agents` are those a session started; the size of an agent's context is
+///   the last that was told, also once it ended.
 /// - `jobs` are the runner's commands, each its own result once it ended;
 ///   `holds` says why an older result still counts.
 /// - `told` has what a session was told once of what it took over.
@@ -249,6 +251,14 @@ CREATE TABLE looks (
 PRAGMA user_version = 1;
 ";
 
+/// What each version after the first adds to the tables, in turn. A record that
+/// is just made goes through them too, so that all are the same.
+const UPGRADES: [&str; 1] = ["
+ALTER TABLE agents ADD COLUMN tokens INTEGER;
+ALTER TABLE agents ADD COLUMN window INTEGER;
+PRAGMA user_version = 2;
+"];
+
 /// The record, open.
 #[derive(Debug)]
 pub struct Store {
@@ -322,6 +332,16 @@ impl Store {
 				made.execute_batch(SCHEMA)?;
 			}
 			made.commit()?;
+		}
+		if in_turn(|| version_of(&connection))? < SCHEMA_VERSION {
+			let write = connection
+				.transaction_with_behavior(TransactionBehavior::Immediate)?;
+			// Again, now that no other program can be at it.
+			let done = usize::try_from(version_of(&write)?).unwrap_or(1);
+			for upgrade in UPGRADES.iter().skip(done.saturating_sub(1)) {
+				write.execute_batch(upgrade)?;
+			}
+			write.commit()?;
 		}
 		let version = version_of(&connection)?;
 		if version > SCHEMA_VERSION {

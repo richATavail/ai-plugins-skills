@@ -6,7 +6,7 @@ use super::{
 	control::{Control, Over, Screen},
 	found::{Found, Working},
 	looks::Tag,
-	paint::{Band, Key, Panel, Part, Row, Sheet, part},
+	paint::{Band, Key, Panel, Part, Row, Sheet, Tab, Tabs, part},
 	wrap::{width, wrap},
 };
 use crate::{
@@ -16,9 +16,13 @@ use crate::{
 	happened::Event,
 	job::{Job, JobKind},
 	kind::Step,
-	link::{ledger::Decision, reviews::Review},
+	link::{
+		ledger::{Decision, Open, Ticket},
+		reviews::Review,
+	},
 	outcome::{StepLine, StepState},
 	piece::{Piece, PieceId, Subject},
+	session::Context,
 	settings::GB,
 	stage::{Stage, Unseen},
 	state::{PieceLook, State, WaveLook},
@@ -87,6 +91,8 @@ fn panel(
 		hint: muted(hint),
 		rows,
 		grows: false,
+		tabs: None,
+		most: None,
 	}
 }
 
@@ -120,6 +126,12 @@ fn worker(agent: &Agent, now: Moment) -> String {
 	};
 	let who = model(agent.model.as_deref());
 	format!("{who}, {}{waits}", since(agent.began_at, now))
+}
+
+/// How full an agent's context is, in a few words for a card.
+fn fullness(agent: &Agent) -> String {
+	let percent = agent.context.map(Context::percent);
+	percent.map_or_else(String::new, |it| format!(", {it}% full"))
 }
 
 /// The mark of a step, and what it is.
@@ -290,6 +302,9 @@ fn card(look: &PieceLook, found: &Found, is_low: bool) -> Vec<Row> {
 		_ => {
 			if let Some(agent) = look.agents.first() {
 				second.push(part(worker(agent, state.now), &[Tag::Running]));
+				let is_full = agent.is_full(state.settings.full_percent);
+				let tag = if is_full { Tag::Older } else { Tag::Muted };
+				second.push(part(fullness(agent), &[tag]));
 				if look.agents.len() > 1 {
 					let more = look.agents.len() - 1;
 					second.push(muted(format!(" and {more} more")));
@@ -401,7 +416,9 @@ fn holds(found: &Found, holds: &[PieceId]) -> String {
 fn waiting(found: &Found, room: Room) -> Vec<Row> {
 	let mut rows = Vec::new();
 	let now = found.state.now;
-	for question in &found.state.questions {
+	let mut questions: Vec<_> = found.state.questions.iter().collect();
+	questions.sort_by_key(|it| !it.decision.waits());
+	for question in questions {
 		let decision = &question.decision;
 		let key = Key::Question(decision.id.clone());
 		let left = vec![part("? ", &[Tag::Waiting]), bare(&decision.title)];
@@ -431,6 +448,64 @@ fn waiting(found: &Found, room: Room) -> Vec<Row> {
 		rows.push(Row::of(&Key::Flag(flag.piece), left, right));
 	}
 	rows
+}
+
+/// How many rows the ledger's box has at most, so that many tickets leave the
+/// board its room.
+const IN_LEDGER: usize = 6;
+
+/// The ledger's box, with what is open there on the tab that is picked. What
+/// waits on the person comes first, and their flags stand with it.
+fn ledger_box(
+	found: &Found,
+	open: Open,
+	picked: Tab,
+	waits: Vec<Row>,
+) -> Panel {
+	let (mut rows, mut flags) = (Vec::new(), Vec::new());
+	for row in waits {
+		match row.key {
+			Some(Key::Flag(_)) => flags.push(row),
+			_ => rows.push(row),
+		}
+	}
+	if picked == Tab::All {
+		rows.append(&mut flags);
+	}
+	if matches!(picked, Tab::Beads | Tab::Tickets) {
+		rows.clear();
+	}
+	let is_on = |ticket: &&Ticket| match picked {
+		Tab::All => true,
+		Tab::Decisions => false,
+		Tab::Beads => ticket.is_bead,
+		Tab::Tickets => !ticket.is_bead,
+	};
+	let tickets = found.state.tickets.iter();
+	rows.extend(tickets.filter(is_on).map(|ticket| {
+		let status = ticket.status.as_deref().unwrap_or_default();
+		let about = match (ticket.is_bead, status) {
+			(true, "") => format!("bd {}", ticket.name),
+			(true, status) => format!("bd {} · {status}", ticket.name),
+			(false, "") => ticket.name.clone(),
+			(false, status) => format!("{} · {status}", ticket.name),
+		};
+		let left = vec![part("● ", &[Tag::Muted]), bare(&ticket.title)];
+		Row::of(&Key::Ticket(ticket.name.clone()), left, vec![muted(about)])
+	}));
+	if rows.is_empty() {
+		rows.push(Row::plain(vec![muted("Nothing of this is open.")]));
+	}
+	let tickets = open.beads + open.tickets;
+	let all = open.decisions + tickets;
+	Panel {
+		tabs: Some(Tabs {
+			picked,
+			counts: [all, open.decisions, open.beads, open.tickets],
+		}),
+		most: Some(IN_LEDGER),
+		..panel("Ledger", Tag::Waiting, "l next tab · Enter opens", rows)
+	}
 }
 
 /// A job's row: what it is, how far, and what it takes.
@@ -538,10 +613,10 @@ fn orchestrator(found: &Found, room: Room) -> Row {
 	if !state.due.is_empty() {
 		parts.push(muted(format!(" · {} due, s shows them", state.due.len())));
 	}
-	let right = if state.jobs.is_empty() || !room.is_low() {
-		Vec::new()
-	} else {
+	let right = if !state.jobs.is_empty() && room.is_low() {
 		vec![muted(in_use(found))]
+	} else {
+		Vec::new()
 	};
 	Row {
 		left: parts,
@@ -600,7 +675,7 @@ fn top(control: &Control, found: &Found, place: &str) -> Row {
 }
 
 /// The board.
-fn board(found: &Found, room: Room) -> Vec<Band> {
+fn board(found: &Found, room: Room, tab: Tab) -> Vec<Band> {
 	let state = &found.state;
 	let is_low = room.is_low();
 	let mut bands = Vec::new();
@@ -612,6 +687,14 @@ fn board(found: &Found, room: Room) -> Vec<Band> {
 			let words = format!("  and {more} more, in a higher window");
 			bands.push(Band::Bare(Row::plain(vec![muted(words)])));
 		}
+	} else if let Some(open) = state.counts {
+		let is_empty = open == Open::default() && waits.is_empty();
+		bands.push(if is_empty {
+			let words = "Ledger: nothing is open";
+			Band::Bare(Row::plain(vec![muted(words)]))
+		} else {
+			Band::Boxes(vec![ledger_box(found, open, tab, waits)])
+		});
 	} else if !waits.is_empty() {
 		let hint = "Enter answers in the ledger";
 		let title = "Waiting on you";
@@ -816,8 +899,14 @@ fn now_panel(look: &PieceLook, found: &Found) -> Panel {
 	for agent in &look.agents {
 		let who = format!("▸ {}", worker(agent, now));
 		let seen = since(agent.seen_at, now);
+		let size = agent.context.map_or_else(String::new, |it| {
+			format!(" · {} of {}", tokens(it.tokens), tokens(it.window))
+		});
+		let is_full = agent.is_full(found.state.settings.full_percent);
+		let tag = if is_full { Tag::Older } else { Tag::Muted };
 		add(vec![
 			part(who, &[Tag::Running]),
+			part(size, &[tag]),
 			muted(format!(" · {} · seen {seen} ago", agent.title)),
 		]);
 	}
@@ -1398,7 +1487,7 @@ fn projects(found: &Found) -> Vec<Band> {
 
 /// Every key and what it does.
 fn help() -> Vec<Band> {
-	let keys: [(&str, &str); 19] = [
+	let keys: [(&str, &str); 20] = [
 		("← → ↑ ↓", "move; Tab goes to the next box"),
 		("Enter", "opens a piece, a log, a review or a question"),
 		("Esc, Backspace", "goes back"),
@@ -1428,6 +1517,7 @@ fn help() -> Vec<Band> {
 			"shows what happened, and your standing approvals; e ends one",
 		),
 		("d", "calls off a follow-up"),
+		("l, L", "the ledger's next tab, or the one before"),
 		("v", "boxes side by side, or one above the other"),
 		("q", "quits"),
 		("", ""),
@@ -1664,7 +1754,11 @@ pub(crate) fn sheet(
 				|| !found.retired.is_empty()
 				|| !state.questions.is_empty()
 				|| !state.jobs.is_empty();
-			if has_any { board(found, room) } else { empty() }
+			if has_any {
+				board(found, room, control.tab)
+			} else {
+				empty()
+			}
 		}
 		(Screen::Piece(id), Some(found)) => {
 			sheet.area = Tag::Detail;

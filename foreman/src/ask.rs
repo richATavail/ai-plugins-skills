@@ -245,6 +245,17 @@ struct StateCall {
 	from: Option<usize>,
 }
 
+/// How full an agent's context is.
+#[derive(Debug, Deserialize)]
+struct Size {
+	/// The agent's ID.
+	id: String,
+	/// The tokens in use.
+	tokens: u64,
+	/// The tokens there is room for.
+	window: u64,
+}
+
 /// What Claude Code tells of an agent.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "what", rename_all = "snake_case")]
@@ -275,6 +286,11 @@ enum Told {
 	Seen {
 		/// Their IDs.
 		ids: Vec<String>,
+	},
+	/// How full the contexts of these are.
+	Sizes {
+		/// Each of them.
+		sizes: Vec<Size>,
 	},
 	/// It waits for its own background work.
 	Waits {
@@ -804,7 +820,7 @@ impl Asking {
 		let named = [id.trim().to_owned()];
 		let read = ledger::read(&self.home, &self.project, self.now, &named);
 		let decisions = match &read {
-			Link::Read(decisions) => decisions,
+			Link::Read(found) => &found.decisions,
 			Link::Off => {
 				return refused("the person turned the link to the ledger off");
 			}
@@ -874,6 +890,12 @@ impl Asking {
 					agent::began(&write, whose, &began, self.now)?;
 				}
 				Told::Seen { ids } => agent::seen(&write, &ids, self.now)?,
+				Told::Sizes { sizes } => {
+					for Size { id, tokens, window } in sizes {
+						let size = Context { tokens, window };
+						agent::has_size(&write, &id, size)?;
+					}
+				}
 				Told::Woke { id } => agent::woke(&write, &id, self.now)?,
 				Told::Waits { id } => agent::waits(&write, &id, self.now)?,
 				Told::Transcript { id, path } => {
@@ -1057,7 +1079,7 @@ impl Asking {
 		let mut told: Vec<(String, String)> = Vec::new();
 		if is_time && settings.reads_ledger {
 			let read = ledger::read(&self.home, &self.project, self.now, &[]);
-			for it in read.read().into_iter().flatten() {
+			for it in read.read().into_iter().flat_map(|it| &it.decisions) {
 				if let Some(answer) = &it.answer
 					&& formers.contains(&it.raised_by_session)
 				{

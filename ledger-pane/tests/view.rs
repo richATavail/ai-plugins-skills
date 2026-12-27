@@ -600,7 +600,7 @@ fn a_key_let_go_after_a_change_does_nothing() {
 	held.ledger()
 		.mark_ticket(ROOT, "jira", chosen, false)
 		.expect("it is written");
-	shown.see("0 open decisions · 1 ticket");
+	shown.see("Decisions 0   Beads 0   Tickets 1");
 	thread::sleep(STILL);
 	shown.press(&button(place, false));
 	shown.press("?");
@@ -757,14 +757,20 @@ fn an_opened_ticket_says_why_it_has_no_text() {
 fn the_layout_is_switched_while_it_is_open() {
 	let held = Held::new();
 	let mut shown = beside(&held);
+	// Beneath the row, a decision is not named again in its details.
+	let beneath = "   │   2  Adyen";
+	let is_beneath = |screen: &vt100::Screen| {
+		let text = screen.contents();
+		text.contains(beneath) && !text.contains("│  D-")
+	};
 	shown.press("v");
-	shown.see("v side by side");
-	shown.see("   │   2  Adyen");
+	shown.until("beneath the row", is_beneath);
 	shown.set("[colors]\nheading = \"red\"\n");
 	thread::sleep(Duration::from_millis(1500));
-	shown.see("v side by side");
+	shown.take();
+	shown.until("beneath the row still", is_beneath);
 	shown.set("layout = \"side\"\n");
-	shown.see("v stacked");
+	shown.see("│  D-");
 }
 
 /// Every answer given, the first one first.

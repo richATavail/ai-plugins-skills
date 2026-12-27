@@ -118,6 +118,8 @@ impl Project {
 					"task": "W-04", "model": "claude-opus-5-6"},
 				{"what": "began", "id": "a2", "title": "Write it", "task": "W-05",
 					"model": "opus"},
+				{"what": "sizes", "sizes": [
+					{"id": "a1", "tokens": 144_000, "window": 200_000}]},
 			]}),
 		);
 		project.ledger();
@@ -131,7 +133,24 @@ impl Project {
 		fs::create_dir_all(&folder).expect("it is made");
 		let ago = foreman::text::Moment::now().0 - 2 * 3_600_000;
 		let ago = jiff::Timestamp::from_millisecond(ago).expect("a time");
-		let answer = json!({"format": 1, "decisions": [{
+		let answer = json!({"format": 1,
+			"open": {"decisions": 4, "beads": 12, "tickets": 1},
+ "tickets": [
+				{"name": "ps-a41", "title": "Close the old endpoint",
+					"status": "in_progress", "is_bead": true},
+				{"name": "ps-b01", "title": "Say it in the help",
+					"status": "open", "is_bead": true},
+				{"name": "ps-b02", "title": "Bead 2", "status": "open",
+					"is_bead": true},
+				{"name": "ps-b03", "title": "Bead 3", "status": "open",
+					"is_bead": true},
+				{"name": "ps-b04", "title": "Bead 4", "status": "open",
+					"is_bead": true},
+				{"name": "ps-b05", "title": "Bead 5", "status": "open",
+					"is_bead": true},
+				{"name": "github o/r#212", "title": "Off by a cent",
+					"status": "open", "is_bead": false}],
+			"decisions": [{
 			"id": "D-7KQ2", "title": "May a refund go past 90 days?",
 			"options": ["Never", "With a reason", "Up to a year"],
 			"raised_at": format!("{ago:.3}"), "raised_by_session": "one",
@@ -142,7 +161,7 @@ impl Project {
 		fs::write(
 			&script,
 			"#!/bin/sh\nif [ \"$1\" = view ]; then\n\
-			 echo \"LEDGER OPEN AT $3\"; read key; exit 0\nfi\n\
+			 echo \"LEDGER OPEN AT $3 ON $5\"; read key; exit 0\nfi\n\
 			 cat \"$(dirname \"$0\")/answer.json\"\n",
 		)
 		.expect("it is written");
@@ -251,6 +270,20 @@ impl Shown {
 		self.until(&format!("without {words}"), |text| !text.contains(words))
 	}
 
+	/// Clicks on some words that are shown.
+	fn click(&mut self, words: &str) {
+		let screen = self.screen.screen();
+		let mut lines = screen.rows(0, screen.size().1).zip(1..);
+		let at = lines.find_map(|(line, row): (String, usize)| {
+			let before = &line[..line.find(words)?];
+			Some((row, before.chars().count() + 1))
+		});
+		drop(lines);
+		let (row, column) = at.expect("they are shown");
+		let at = format!("{column};{row}");
+		self.press(&format!("\x1b[<0;{at}M\x1b[<0;{at}m"));
+	}
+
 	/// Presses keys.
 	fn press(&mut self, keys: &str) {
 		self.keys.write_all(keys.as_bytes()).expect("it is typed");
@@ -335,11 +368,13 @@ fn the_board_has_each_piece_in_its_lane() {
 		assert_eq!(column(name), lane, "{name}:\n{text}");
 	}
 	assert!(line("May a refund").contains("holds Refund window"));
-	assert!(text.contains("Opus, 0 s"), "{text}");
+	assert!(text.contains("Opus, 0 s, 72% full"), "{text}");
 	assert!(
 		text.contains("orchestrator 358k of 1M · 2 agents"),
 		"{text}"
 	);
+	let tabs = "Ledger [All 17]  Decisions 4   Beads 12   Tickets 1";
+	assert!(line("Ledger").contains(tabs), "{text}");
 	assert!(text.contains("2 to acknowledge"), "{text}");
 	shown.quit();
 }
@@ -370,7 +405,8 @@ fn it_fits_a_narrow_window_and_a_low_one() {
 	};
 	shown.master.resize(size).expect("it is resized");
 	shown.screen.screen_mut().set_size(44, 90);
-	shown.see("Waiting on you");
+	shown.see("Decisions 4");
+	shown.see("May a refund");
 	shown.quit();
 }
 
@@ -683,6 +719,71 @@ fn a_wave_goes_to_the_history_with_its_pieces_and_comes_back() {
 	shown.see("12 is back on the board");
 	shown.press("h");
 	shown.see("2 to acknowledge");
+	shown.quit();
+}
+
+/// What waits on the person is never hidden by a long list, and each tab has its
+/// own items, by the key and by the mouse.
+#[test]
+fn the_ledgers_box_has_a_tab_for_each_kind() {
+	let project = Project::at_work();
+	let mut shown = Shown::new(&project, (128, 44));
+	shown.see("[All 17]");
+	shown.see("May a refund");
+	shown.see("Close the old endpoint");
+	// Six rows at most, and the rest is said to be there.
+	shown.see("▾ 2");
+	shown.press("l");
+	shown.see("[Decisions 4]");
+	shown.lose("Close the old endpoint");
+	shown.press("l");
+	shown.see("[Beads 12]");
+	shown.lose("May a refund");
+	shown.see("bd ps-a41 · in_progress");
+	shown.press(ENTER);
+	shown.see("LEDGER OPEN AT ps-a41 ON beads");
+	shown.press(ENTER);
+	shown.see("[Beads 12]");
+	shown.press("l");
+	shown.see("github o/r#212 · open");
+	shown.press("L");
+	shown.see("[Beads 12]");
+	shown.click("Decisions 4");
+	shown.see("[Decisions 4]");
+	shown.see("May a refund");
+	shown.quit();
+}
+
+/// In the view at any size; on the page once there is something to do about it;
+/// and with its end, to look back on.
+#[test]
+fn how_full_an_agent_is_is_shown_where_it_helps() {
+	let project = Project::at_work();
+	let size = |tokens: u64| {
+		let sizes =
+			json!([{"id": "a2", "tokens": tokens, "window": 1_000_000}]);
+		let told = json!({"told": [{"what": "sizes", "sizes": sizes}]});
+		project.ask("one", "agents", &told);
+		project.ask("one", "tool", &json!({"tool": "state", "input": {}}))
+			["text"]
+			.to_string()
+	};
+	let page = size(690_000);
+	assert!(page.contains("context 144k of 200k (72%)"), "{page}");
+	assert!(!page.contains("690k"), "{page}");
+	assert!(size(700_000).contains("context 700k of 1M (70%)"));
+	let mut shown = Shown::new(&project, (90, 40));
+	shown.see("Search index");
+	shown.press(DOWN);
+	shown.press(ENTER);
+	shown.see("700k of 1M");
+	shown.quit();
+	let ended = json!({"told": [{"what": "ended", "id": "a2",
+		"how": "completed", "has_reported": true}]});
+	project.ask("one", "agents", &ended);
+	let mut shown = Shown::new(&project, (128, 40));
+	shown.press("s");
+	shown.see("Write it: completed, 700k of 1M");
 	shown.quit();
 }
 

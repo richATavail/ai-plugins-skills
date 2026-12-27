@@ -1,5 +1,11 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.4.0**
+
+- **Tabs in the terminal view:** All, Decisions, Beads and Tickets, each with how many are open where you are. `l` and `L` go from one to the next, or click them. On a tab a project shows its items at once, without the topics that have none.
+- `ledger-pane view --item <name>` opens the view at a ticket, as `--decision` does at a decision, and `--tab <name>` on a tab.
+- `ledger-pane read` also gives the open tickets of a project, and how many decisions, beads and tickets are open.
+
 **New in 3.3.0**
 
 - Other programs can read the ledger: `ledger-pane read --project <folder>` prints a project's decisions as JSON, with who answered each one: you, Claude from the chat, or nobody. The new plugin foreman shows them beside the work they hold up.

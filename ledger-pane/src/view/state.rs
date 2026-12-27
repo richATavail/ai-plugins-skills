@@ -71,8 +71,10 @@ pub(crate) fn is_held(item: &Item) -> bool {
 pub(crate) struct Count {
 	/// Open decisions.
 	pub(crate) decisions: usize,
-	/// Open tickets.
+	/// Open tickets, beads among them.
 	pub(crate) tickets: usize,
+	/// Of the tickets, how many are beads.
+	pub(crate) beads: usize,
 	/// Of the decisions, how many have an answer held in the batch.
 	pub(crate) held: usize,
 	/// Of the decisions, how many have no answer that stands, held or sent.
@@ -93,7 +95,10 @@ impl Count {
 						count.left += 1;
 					}
 				}
-				ItemKind::Ticket { .. } => count.tickets += 1,
+				ItemKind::Ticket { .. } => {
+					count.tickets += 1;
+					count.beads += usize::from(item.is_bead());
+				}
 			}
 		}
 		count
@@ -108,6 +113,77 @@ impl Count {
 			})
 		};
 		Self::of(contents.items.iter().filter(is_in))
+	}
+}
+
+/// Which items are shown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Tab {
+	/// All of them.
+	#[default]
+	All,
+	/// Decisions.
+	Decisions,
+	/// The tickets of `bd`.
+	Beads,
+	/// Those of every other tracker.
+	Tickets,
+}
+
+impl Tab {
+	/// Each, as they stand beside each other.
+	pub const ALL: [Self; 4] =
+		[Self::All, Self::Decisions, Self::Beads, Self::Tickets];
+
+	/// What it is called.
+	#[must_use]
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::All => "All",
+			Self::Decisions => "Decisions",
+			Self::Beads => "Beads",
+			Self::Tickets => "Tickets",
+		}
+	}
+
+	/// The one after it, or before it.
+	fn next(self, is_back: bool) -> Self {
+		let at = Self::ALL.iter().position(|one| *one == self);
+		let by = if is_back { Self::ALL.len() - 1 } else { 1 };
+		Self::ALL[(at.unwrap_or(0) + by) % Self::ALL.len()]
+	}
+
+	/// Whether an item is shown on it.
+	fn has(self, item: &Item) -> bool {
+		match self {
+			Self::All => true,
+			Self::Decisions => matches!(item.kind, ItemKind::Decision { .. }),
+			Self::Beads => item.is_bead(),
+			Self::Tickets => {
+				matches!(item.kind, ItemKind::Ticket { .. }) && !item.is_bead()
+			}
+		}
+	}
+
+	/// How many of these are its own.
+	pub(crate) const fn of(self, count: Count) -> usize {
+		match self {
+			Self::All => count.decisions + count.tickets,
+			Self::Decisions => count.decisions,
+			Self::Beads => count.beads,
+			Self::Tickets => count.tickets - count.beads,
+		}
+	}
+}
+
+/// What is outstanding in a project, by its summary.
+pub(crate) const fn count_of(one: &ProjectSummary) -> Count {
+	Count {
+		decisions: one.decisions as usize,
+		tickets: one.tickets as usize,
+		beads: one.beads as usize,
+		held: 0,
+		left: 0,
 	}
 }
 
@@ -307,6 +383,8 @@ pub(crate) struct State {
 	pub(crate) place: Place,
 	/// What the ledger holds.
 	pub(crate) held: Held,
+	/// Which items are shown.
+	pub(crate) tab: Tab,
 	/// The rows of the list.
 	pub(crate) rows: Vec<Row>,
 	/// How much is left out of the list for being done.
@@ -403,6 +481,10 @@ fn in_session<'a>(contents: &'a Contents, session: &str) -> Vec<&'a Item> {
 struct Gathering<'a> {
 	/// The project's items.
 	contents: &'a Contents,
+	/// Which of them are wanted.
+	tab: Tab,
+	/// Whether an item is to be put into a topic, for which all are shown.
+	is_moving: bool,
 	/// Whether what is done is wanted.
 	shows_done: bool,
 	/// The rows.
@@ -414,7 +496,8 @@ struct Gathering<'a> {
 impl Gathering<'_> {
 	/// Adds what a ledger session holds.
 	fn items(&mut self, session: &str) {
-		for item in in_session(self.contents, session) {
+		let all = in_session(self.contents, session);
+		for item in all.into_iter().filter(|item| self.tab.has(item)) {
 			if self.shows_done || item.is_outstanding() {
 				self.rows.push(Row::Item(Box::new(item.clone())));
 			} else {
@@ -460,6 +543,12 @@ impl Gathering<'_> {
 				self.hidden += 1;
 				continue;
 			}
+			// Beneath a tab only what has something for it is worth a row.
+			let at = self.rows.len();
+			let is_all = self.tab == Tab::All || self.is_moving;
+			if !is_all && !self.shows_done && self.tab.of(count) == 0 {
+				continue;
+			}
 			self.rows.push(Row::Topic {
 				id: id.map(str::to_owned),
 				name: name.to_owned(),
@@ -468,6 +557,9 @@ impl Gathering<'_> {
 			});
 			if !is_folded {
 				self.sessions(id);
+				if !is_all && self.rows.len() == at + 1 {
+					self.rows.pop();
+				}
 			}
 		}
 	}
@@ -480,6 +572,7 @@ impl State {
 			is_from_foreman: false,
 			place: project.map_or(Place::All, Place::Project),
 			held: Held::Nothing,
+			tab: Tab::All,
 			rows: Vec::new(),
 			hidden: 0,
 			selected: 0,
@@ -531,14 +624,15 @@ impl State {
 			return Count::default();
 		};
 		match &self.place {
-			Place::All => Count {
-				decisions: projects
-					.iter()
-					.map(|one| one.decisions as usize)
-					.sum(),
-				tickets: projects.iter().map(|one| one.tickets as usize).sum(),
-				..Count::default()
-			},
+			Place::All => {
+				let mut all = Count::default();
+				for one in projects.iter().map(count_of) {
+					all.decisions += one.decisions;
+					all.tickets += one.tickets;
+					all.beads += one.beads;
+				}
+				all
+			}
 			Place::Project(_) => Count::of(&contents.items),
 			Place::Topic(_, topic) => {
 				Count::in_topic(contents, topic.as_deref())
@@ -629,7 +723,7 @@ impl State {
 		if self.place == Place::All {
 			let mut shown: Vec<&ProjectSummary> = projects.iter().collect();
 			if !self.shows_done {
-				shown.retain(|one| one.decisions > 0 || one.tickets > 0);
+				shown.retain(|one| self.tab.of(count_of(one)) > 0);
 			}
 			self.hidden = projects.len() - shown.len();
 			shown.sort_by_cached_key(|one| {
@@ -640,13 +734,15 @@ impl State {
 		}
 		let mut found = Gathering {
 			contents,
+			tab: self.tab,
+			is_moving: self.moving.is_some(),
 			shows_done: self.shows_done,
 			rows: Vec::new(),
 			hidden: 0,
 		};
 		match &self.place {
 			Place::All => {}
-			Place::Project(_) => found.topics(self.is_folded),
+			Place::Project(_) => found.topics(self.folds()),
 			Place::Topic(_, topic) => found.sessions(topic.as_deref()),
 			Place::Session(_, id) => found.items(id),
 		}
@@ -671,6 +767,29 @@ impl State {
 		let is_item = |row: &Row| matches!(row, Row::Item(_));
 		self.selected = self.rows.iter().position(is_item).unwrap_or(0);
 		self.close();
+	}
+
+	/// Whether a project shows its topics only: not on a tab, which is picked
+	/// for what is in them.
+	pub(crate) fn folds(&self) -> bool {
+		self.is_folded && self.tab == Tab::All
+	}
+
+	/// Shows the items of a tab. While one is being moved all stay, so that
+	/// each place it can go to is there.
+	pub(crate) fn pick(&mut self, tab: Tab) {
+		if self.mode != Mode::List || self.moving.is_some() || tab == self.tab {
+			return;
+		}
+		self.notice = None;
+		self.tab = tab;
+		let old = self.rows.get(self.selected).map(Row::key);
+		self.gather();
+		if self.rows.iter().any(|row| Some(row.key()) == old) {
+			self.select(old.as_ref());
+		} else {
+			self.select_first();
+		}
 	}
 
 	/// Leaves the details.
@@ -765,22 +884,28 @@ impl State {
 		self.select_first();
 	}
 
-	/// Goes to a decision of the project that is shown and opens its details,
-	/// or says that there is none.
+	/// Goes to an item of the project that is shown, by its name in the ledger,
+	/// and opens its details, or says that there is none.
 	pub(crate) fn show(&mut self, id: &str) {
 		let found = self.contents().and_then(|contents| {
-			contents.items.iter().find(|item| {
-				item.id == id && matches!(item.kind, ItemKind::Decision { .. })
-			})
+			contents.items.iter().find(|item| item.name() == id)
 		});
 		let Some((item, root)) = found.cloned().zip(self.project()) else {
-			self.say(format!("This project has no decision {id}."), true);
+			self.say(format!("This project's ledger has no {id}."), true);
 			return;
 		};
 		let root = root.to_owned();
 		self.shows_done |= !item.is_outstanding();
+		if !self.tab.has(&item) {
+			self.tab = Tab::All;
+		}
 		let key = Key::Item(item.name());
-		self.go(Place::Session(root, item.ledger_session));
+		// On a tab the whole project's are one list, as foreman shows them.
+		self.go(if self.tab == Tab::All {
+			Place::Session(root, item.ledger_session)
+		} else {
+			Place::Project(root)
+		});
 		self.select(Some(&key));
 		self.is_open = true;
 	}
@@ -1247,7 +1372,12 @@ impl State {
 				self.shows_done = !self.shows_done;
 				self.regather();
 			}
-			KeyCode::Char('i') if matches!(self.place, Place::Project(_)) => {
+			KeyCode::Char('l') => self.pick(self.tab.next(false)),
+			KeyCode::Char('L') => self.pick(self.tab.next(true)),
+			KeyCode::Char('i')
+				if matches!(self.place, Place::Project(_))
+					&& self.tab == Tab::All =>
+			{
 				self.is_folded = !self.is_folded;
 				self.regather();
 			}
@@ -1255,7 +1385,14 @@ impl State {
 			KeyCode::Char('r') => return self.resolve(),
 			KeyCode::Char('d') => self.drop_it(),
 			KeyCode::Char('o') => return self.reopen(),
-			KeyCode::Char('m') => return self.hold_or_move(),
+			KeyCode::Char('m') => {
+				let act = self.hold_or_move();
+				if self.moving.is_some() && self.tab != Tab::All {
+					self.tab = Tab::All;
+					self.regather();
+				}
+				return act;
+			}
 			KeyCode::Char('x') => self.let_go(),
 			KeyCode::Char(digit @ '1'..='9') => {
 				return self.answer(digit as usize - '0' as usize);
@@ -1585,6 +1722,7 @@ mod tests {
 			root: root.to_owned(),
 			decisions,
 			tickets,
+			beads: tickets / 2,
 			held: 0,
 			left: 0,
 		};
@@ -1651,6 +1789,23 @@ mod tests {
 	/// The name of the selected row.
 	fn picked(state: &State) -> String {
 		rows(state)[state.selected].clone()
+	}
+
+	/// Foreman opens the view at an item and on a tab of its own.
+	#[test]
+	fn an_item_is_gone_to_by_its_name_whatever_tab_is_picked() {
+		let mut state = view();
+		state.pick(Tab::Tickets);
+		assert_eq!(rows(&state), ["checkout 1?1", "S-A", "jira P-1"]);
+		state.show("jira P-1");
+		assert_eq!(picked(&state), "jira P-1");
+		assert!(state.is_open && state.tab == Tab::Tickets);
+		assert_eq!(state.place, Place::Project(ROOT.to_owned()));
+		state.show("ab-1");
+		assert_eq!((&*picked(&state), state.tab), ("ab-1", Tab::All));
+		state.show("D-9");
+		let said = state.notice.expect("it is said");
+		assert_eq!(said.0, "This project's ledger has no D-9.");
 	}
 
 	/// A person comes for what waits on them, wherever in the project it is.
@@ -2626,6 +2781,7 @@ mod tests {
 			root: root.to_owned(),
 			decisions: 2,
 			tickets: 0,
+			beads: 0,
 			held,
 			left: 0,
 		};

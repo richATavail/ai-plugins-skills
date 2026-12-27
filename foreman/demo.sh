@@ -119,6 +119,14 @@ asked="$({
 	printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"demo","version":"1"}}}' \
 		'{"jsonrpc":"2.0","method":"notifications/initialized"}'
 	printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"record_decision","arguments":{"action":"open","folder":"%s","title":"May a refund go past 90 days?","options":["Never","With a reason","Up to a year"]}}}\n' "$app"
+	at=3
+	while IFS='|' read -r tracker id title status; do
+		printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":"record_ticket","arguments":{"folder":"%s","tracker":"%s","id":"%s","title":"%s","status":"%s"}}}\n' \
+			"$((at++))" "$app" "$tracker" "$id" "$title" "$status"
+	done <<'T'
+github|harbor/app#212|Refund rounding is off by a cent|open
+jira|HA-41|Tell customers why a refund is refused|In Review
+T
 	sleep 1
 } | "$ledger" mcp)"
 question="$(grep -oE 'D-[A-Z0-9]{4}' <<<"$asked" | head -1 || true)"
@@ -127,7 +135,7 @@ if [ -n "$question" ]; then
 fi
 tool follow_up '{"action":"add","piece":"W-04","what":"close ha-212","when":{"lands":"W-04"}}'
 tool follow_up '{"action":"note","piece":"W-04","what":"The lock is per order, not per customer."}'
-ask agents '"told":[{"what":"began","id":"a1","title":"Fix 3 findings","task":"W-04","model":"opus"},{"what":"began","id":"a2","title":"Write the index","task":"W-05","model":"sonnet"}]'
+ask agents '"told":[{"what":"began","id":"a1","title":"Fix 3 findings","task":"W-04","model":"opus"},{"what":"began","id":"a2","title":"Write the index","task":"W-05","model":"sonnet"},{"what":"sizes","sizes":[{"id":"a1","tokens":144000,"window":200000},{"id":"a2","tokens":61000,"window":1000000}]}]'
 
 # Two jobs, of which one waits, and a session that is still there.
 (cd "$demo/search" && exec "$foreman" run --piece W-05 --as build --alone --minutes 30 -- sleep 1500 >/dev/null) &

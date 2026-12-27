@@ -143,6 +143,10 @@ pub struct State {
 	pub notes: Vec<Note>,
 	/// What is in force.
 	pub settings: Settings,
+	/// How much is open in the ledger, where that tells.
+	pub counts: Option<ledger::Open>,
+	/// The ledger's open tickets.
+	pub tickets: Vec<ledger::Ticket>,
 	/// Why a part is missing, a line for each.
 	pub troubles: Vec<String>,
 }
@@ -201,7 +205,7 @@ fn code_of(root: &Path, standing: &Standing) -> Option<Code> {
 /// What was read from the other tools.
 struct Links {
 	/// The ledger's decisions.
-	ledger: Link<Vec<Decision>>,
+	ledger: Link<ledger::Found>,
 	/// The reviews.
 	reviews: Link<Vec<Review>>,
 }
@@ -847,7 +851,11 @@ pub fn look(
 			|| whole == Whole::One(piece.id)
 	});
 	let finished = judge.finished(pieces, &grounds, &waves, whole, memory)?;
-	let decisions = links.ledger.read().cloned().unwrap_or_default();
+	let ledger::Found {
+		decisions,
+		tickets,
+		open: counts,
+	} = links.ledger.read().cloned().unwrap_or_default();
 	let (due, later) = follow_ups(store.read(), project, &decisions)?;
 	let holds = |id: &str| -> Vec<PieceId> {
 		open.iter()
@@ -892,6 +900,8 @@ pub fn look(
 		flags,
 		notes: follow::notes(store.read(), project)?,
 		settings,
+		counts,
+		tickets,
 		troubles,
 	})
 }

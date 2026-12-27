@@ -160,6 +160,68 @@ fn a_dialogs_answer_is_the_persons_unless_it_closed_by_itself() {
 	assert_eq!(read(&held, &since).expect("it reads").len(), 2);
 }
 
+/// How much is open, by what it is. What another project has is not counted.
+#[test]
+fn what_is_open_is_counted_by_its_kind() {
+	let held = Held::new();
+	let done = raise(&held, "Done?");
+	settle(&held, &done, "Yes");
+	raise(&held, "First?");
+	answer(
+		&held,
+		&raise(&held, "Answered, and not settled yet?"),
+		"Yes",
+	);
+	let project = project();
+	let elsewhere = ledger_pane::project::Project {
+		root: "/work/another".into(),
+		..project.clone()
+	};
+	for (project, tracker, id, status) in [
+		(&project, "bd", "ps-1", "open"),
+		(&project, "bd", "ps-2", "open"),
+		(&project, "bd", "ps-3", "open"),
+		(&project, "github", "o/r#1", "open"),
+		(&project, "jira", "PROJ-4", "open"),
+		(&elsewhere, "jira", "PROJ-5", "open"),
+	] {
+		let ticket = ledger_pane::store::NewTicket {
+			tracker: tracker.into(),
+			id: id.into(),
+			title: "Something".into(),
+			status: status.into(),
+			is_open: true,
+			url: None,
+		};
+		held.ledger()
+			.track_ticket(project, None, &ticket)
+			.expect("it is recorded");
+	}
+	held.raw()
+		.execute("UPDATE items SET settled_at = 'x' WHERE id = 'ps-3'", [])
+		.expect("it is closed");
+	let output = Command::new(env!("CARGO_BIN_EXE_ledger-pane"))
+		.args(["read", "--project", ROOT, "--database"])
+		.arg(&held.path)
+		.output()
+		.expect("it runs");
+	let found: Value =
+		serde_json::from_slice(&output.stdout).expect("it is JSON");
+	let open = json!({"decisions": 2, "beads": 2, "tickets": 2});
+	assert_eq!(found["open"], open);
+	let tickets = found["tickets"].as_array().expect("a list");
+	let names: Vec<&str> = tickets
+		.iter()
+		.filter_map(|it| it["name"].as_str())
+		.collect();
+	for name in ["ps-1", "ps-2", "github o/r#1", "jira PROJ-4"] {
+		assert!(names.contains(&name), "{names:?}");
+	}
+	assert_eq!(names.len(), 4);
+	let bead = tickets.iter().find(|it| it["name"] == "ps-1");
+	assert_eq!(bead.expect("it is there")["is_bead"], true);
+}
+
 #[test]
 fn a_folder_is_found_by_a_path_from_here_too() {
 	let held = Held::new();

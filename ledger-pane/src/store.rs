@@ -30,7 +30,7 @@ use crate::{
 	},
 	plugin::copy,
 	project::Project,
-	read::{DECISIONS, Wanted, decision},
+	read::{DECISIONS, OPEN, TICKETS, Wanted, decision, open, ticket},
 	text::{day_label, now, short_id, storable, today},
 };
 
@@ -1714,6 +1714,9 @@ impl Ledger {
 				     AND kind = 'decision' AND settled_at IS NULL),
 				   (SELECT COUNT(*) FROM items WHERE project = root
 				     AND kind = 'ticket' AND settled_at IS NULL),
+				   (SELECT COUNT(*) FROM items WHERE project = root
+				     AND kind = 'ticket' AND tracker = '{BEADS}'
+				     AND settled_at IS NULL),
 				   (SELECT COUNT(*) FROM held_answers
 				     JOIN items ON {HELD_FOR}
 				     WHERE items.project = root AND {STANDS}),
@@ -1729,8 +1732,9 @@ impl Ledger {
 					root: row.get(0)?,
 					decisions: row.get(1)?,
 					tickets: row.get(2)?,
-					held: row.get(3)?,
-					left: row.get(4)?,
+					beads: row.get(3)?,
+					held: row.get(4)?,
+					left: row.get(5)?,
 				})
 			})?
 			.collect::<rusqlite::Result<_>>()
@@ -1794,6 +1798,28 @@ impl Ledger {
 			sessions,
 			batch: batch(&transaction)?,
 		})
+	}
+
+	/// The open tickets of a project for another program, the newest first.
+	///
+	/// # Errors
+	/// When the file cannot be read.
+	pub(crate) fn open_tickets(&self, project: &str) -> Result<Vec<Value>> {
+		self.connection
+			.prepare(TICKETS)?
+			.query_map([project], ticket)?
+			.collect::<rusqlite::Result<_>>()
+			.map_err(LedgerError::from)
+	}
+
+	/// How much of a project is open, for another program.
+	///
+	/// # Errors
+	/// When the file cannot be read.
+	pub(crate) fn open_counts(&self, project: &str) -> Result<Value> {
+		self.connection
+			.query_row(OPEN, [project], open)
+			.map_err(LedgerError::from)
 	}
 
 	/// The decisions that another program asks for, as it is given them.

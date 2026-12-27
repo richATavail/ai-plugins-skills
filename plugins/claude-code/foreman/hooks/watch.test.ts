@@ -5,6 +5,8 @@ import type { Listed } from './watch.ts'
 
 const WAIT = 'This agent has not reported yet: it is waiting on its own background work and will deliver its report through SubagentHandback when that finishes.\n'
 
+const sized = (id: string, tokenCount: number, taskStatus = 'running'): Listed => ({ ...listed(id, tokenCount, taskStatus), contextWindowSize: 1000 })
+
 const listed = (id: string, tokenCount: number, taskStatus = 'running'): Listed => ({ id, description: '', cwd: '/w', tokenCount, taskStatus })
 
 test('only the fixed notice is an empty wait', () => {
@@ -49,6 +51,22 @@ test('an agent that ended wakes only by working anew', () => {
   expect(watch.look([listed('a', 50)], 3 * SEEN_EVERY_MS)).toEqual([])
   expect(watch.look([listed('a', 60)], 4 * SEEN_EVERY_MS)).toEqual([{ what: 'woke', id: 'a' }])
   expect(watch.look([listed('a', 70)], 5 * SEEN_EVERY_MS)).toEqual([{ what: 'seen', ids: ['a'] }])
+})
+
+test('the size of a context is told as it changes by a part of the window, and at the end', () => {
+  const watch = new Watch()
+  watch.began('a', 0)
+  const told = (tokens: number) => [{ what: 'sizes', sizes: [{ id: 'a', tokens, window: 1000 }] }]
+  expect(watch.look([sized('a', 100)], 1)).toEqual(told(100))
+  expect(watch.look([sized('a', 119)], 2)).toEqual([])
+  expect(watch.look([sized('a', 120)], 3)).toEqual(told(120))
+  // It compacted itself.
+  expect(watch.look([sized('a', 30)], 4)).toEqual(told(30))
+  expect(watch.size(sized('a', 31))).toEqual(told(31))
+  expect(watch.size(sized('a', 31))).toEqual([])
+  // Where Claude Code does not say how large the window is, nothing is told.
+  expect(watch.look([listed('a', 500)], 5)).toEqual([])
+  expect(watch.look([sized('a', 501, 'killed')], 6)).toEqual([...told(501), { what: 'ended', id: 'a', how: 'stopped', has_reported: false }])
 })
 
 test('an agent of before the plugin was loaded is not guessed at', () => {

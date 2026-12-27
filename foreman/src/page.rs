@@ -110,22 +110,28 @@ const fn unseen_words(unseen: Unseen) -> &'static str {
 	}
 }
 
-/// An agent at work: `opus 22 min (a1b2c3)`.
-fn agent_words(agent: &Agent, now: Moment) -> String {
+/// An agent at work: `opus 22 min (a1b2c3)`; with how full its context is, once
+/// that is something to act on.
+fn agent_words(agent: &Agent, state: &State) -> String {
 	let model = agent.model.as_deref().unwrap_or("agent");
-	let time = lasting(now.seconds_since(agent.began_at));
+	let time = lasting(state.now.seconds_since(agent.began_at));
+	let full = agent
+		.context
+		.filter(|_| agent.is_full(state.settings.full_percent))
+		.map(|it| format!(", context {}", it.words()))
+		.unwrap_or_default();
 	let waits = if agent.waits_since.is_some() {
 		", waiting"
 	} else {
 		""
 	};
-	format!("{} {time}{waits} ({})", said(model), agent.id)
+	format!("{} {time}{waits}{full} ({})", said(model), agent.id)
 }
 
 /// The line of a piece.
 fn piece_line(look: &PieceLook, state: &State) -> String {
 	let mut parts = vec![stage_words(&look.standing.stage)];
-	parts.extend(look.agents.iter().map(|it| agent_words(it, state.now)));
+	parts.extend(look.agents.iter().map(|it| agent_words(it, state)));
 	let left = state
 		.unfinished
 		.iter()
@@ -301,7 +307,7 @@ pub fn text(state: &State) -> String {
 		homeless.map(|agent| {
 			format!(
 				"{}: {}, on no piece",
-				agent_words(agent, state.now),
+				agent_words(agent, state),
 				said(&agent.title)
 			)
 		}),

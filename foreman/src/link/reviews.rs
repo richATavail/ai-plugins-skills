@@ -88,10 +88,13 @@ impl Review {
 /// Reads the reviews of all worktrees of a project, the newest first.
 #[must_use]
 pub fn read(home: &Path, project: &str) -> Link<Vec<Review>> {
-	ask(
-		home,
-		"adversarial-review",
-		&["read", "--project", project],
-		"reviews",
-	)
+	/// The answer.
+	#[derive(Deserialize)]
+	struct Found {
+		/// The reviews.
+		reviews: Vec<Review>,
+	}
+	let arguments = ["read", "--project", project];
+	ask::<Found>(home, "adversarial-review", &arguments)
+		.map(|found| found.reviews)
 }

@@ -52,6 +52,18 @@ impl<T> Link<T> {
 		}
 	}
 
+	/// The same with something else made of what was read.
+	fn map<U>(self, make: impl FnOnce(T) -> U) -> Link<U> {
+		match self {
+			Self::Read(it) => Link::Read(make(it)),
+			Self::Off => Link::Off,
+			Self::Absent => Link::Absent,
+			Self::Missing => Link::Missing,
+			Self::NeedsUpdate => Link::NeedsUpdate,
+			Self::Failed(why) => Link::Failed(why),
+		}
+	}
+
 	/// One line that says why a part is missing; `None` where it was read or
 	/// turned off, or the person has no such tool. `tool` is its name with
 	/// its verb, as in `the ledger is`, and `command` what puts its program where
@@ -137,13 +149,12 @@ pub(crate) fn said(
 	Err(why.trim_end_matches('.').to_owned())
 }
 
-/// Asks a sibling's program, and reads the list under `field` of its answer.
+/// Asks a sibling's program, and reads its answer.
 fn ask<T: DeserializeOwned>(
 	home: &Path,
 	name: &str,
 	arguments: &[&str],
-	field: &str,
-) -> Link<Vec<T>> {
+) -> Link<T> {
 	let program = program(home, name);
 	if !program.is_file() {
 		return if has_plugin(home, name) {
@@ -162,12 +173,11 @@ fn ask<T: DeserializeOwned>(
 		}
 		Err(why) => return Link::Failed(why),
 	};
-	let Ok(mut answer) = serde_json::from_slice::<Value>(&said) else {
+	let Ok(answer) = serde_json::from_slice::<Value>(&said) else {
 		return Link::NeedsUpdate;
 	};
 	if answer.get("format").and_then(Value::as_u64) != Some(FORMAT) {
 		return Link::NeedsUpdate;
 	}
-	let list = answer.get_mut(field).map(Value::take).unwrap_or_default();
-	serde_json::from_value(list).map_or(Link::NeedsUpdate, Link::Read)
+	serde_json::from_value(answer).map_or(Link::NeedsUpdate, Link::Read)
 }

@@ -51,6 +51,9 @@ pub struct Settings {
 	pub silent_minutes: u64,
 	/// The same for one that said it waits.
 	pub waiting_minutes: u64,
+	/// From which part of its context window on, in percent, the orchestrator
+	/// is shown how full an agent is.
+	pub full_percent: u64,
 	/// Whether the ledger is read.
 	pub reads_ledger: bool,
 	/// Whether the reviews are read.
@@ -78,6 +81,7 @@ impl Default for Settings {
 			tell_at: vec![40, 50],
 			silent_minutes: 20,
 			waiting_minutes: 45,
+			full_percent: 70,
 			reads_ledger: true,
 			reads_reviews: true,
 			after_landing: Vec::new(),
@@ -273,6 +277,15 @@ impl Reading<'_> {
 					self.into.waiting_minutes = number;
 				}
 			}
+			("agents", "full_percent") if self.may(&name) => {
+				match self.number(&name, value) {
+					Some(it @ 1..=100) => self.into.full_percent = it,
+					Some(_) => self.wrong(&format!(
+						"{name} has to be a number from 1 to 100"
+					)),
+					None => {}
+				}
+			}
 			("links", "ledger" | "reviews") if self.may(&name) => {
 				match value.as_bool() {
 					Some(is_on) if key == "ledger" => {
@@ -296,7 +309,8 @@ impl Reading<'_> {
 			(
 				"machine" | "context" | "agents" | "links" | "after_landing",
 				"share_gb" | "tell_at_percent" | "silent_minutes"
-				| "waiting_minutes" | "ledger" | "reviews" | "do",
+				| "waiting_minutes" | "full_percent" | "ledger" | "reviews"
+				| "do",
 			) if self.is_tracked => {}
 			_ => self.wrong(&format!("there is no {name}")),
 		}
@@ -415,6 +429,7 @@ impl Settings {
 			"\n[agents]".into(),
 			format!("silent_minutes = {}", self.silent_minutes),
 			format!("waiting_minutes = {}", self.waiting_minutes),
+			format!("full_percent = {}", self.full_percent),
 			"\n[links]".into(),
 			format!("ledger = {}", self.reads_ledger),
 			format!("reviews = {}", self.reads_reviews),
@@ -465,7 +480,7 @@ mod tests {
 			[limits.break]\ngb = 3\n[full]\nparts = [\"a \\\"b\\\"\"]\n\
 			[kinds]\nchore = [\"quick\"]\n[handoff]\nread = [\"r.md\"]\n\
 			[context]\ntell_at_percent = [30]\n[agents]\nsilent_minutes = 5\n\
-			[links]\nledger = false\n[after_landing]\ndo = [\"Say so\"]\n";
+			full_percent = 60\n[links]\nledger = false\n[after_landing]\ndo = [\"Say so\"]\n";
 		let settings = from(set, "", "");
 		let again = from(&settings.to_toml(), "", "");
 		assert_eq!(again.to_toml(), settings.to_toml());

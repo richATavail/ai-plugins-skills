@@ -5,19 +5,26 @@
  */
 
 /** An agent as the host lists it, as far as it is used here. */
-export type Listed = { id: string; description: string; model?: string; parentId?: string; cwd: string; tokenCount: number; taskStatus: string }
+export type Listed = { id: string; description: string; model?: string; parentId?: string; cwd: string; tokenCount: number; contextWindowSize?: number; taskStatus: string }
+
+/** How full an agent's context is. */
+export type Size = { id: string; tokens: number; window: number }
 
 /** What the program is told of an agent. */
 export type Told =
   | { what: 'began'; id: string; title: string; task: string; model?: string; parent?: string; folder?: string }
   | { what: 'seen'; ids: string[] }
+  | { what: 'sizes'; sizes: Size[] }
   | { what: 'woke'; id: string }
   | { what: 'waits'; id: string }
   | { what: 'ended'; id: string; how: string; has_reported: boolean }
   | { what: 'transcript'; id: string; path: string }
 
 /** What is remembered of an agent between two looks. */
-type Known = { tokens: number; toldAt: number; isOver: boolean; isSettled: boolean }
+type Known = { tokens: number; toldTokens: number; toldAt: number; isOver: boolean; isSettled: boolean }
+
+/** By which part of its window an agent's context has to change before that is passed on. */
+const SIZE_STEP = 0.02
 
 /** How often a sign of life is passed on at most. */
 export const SEEN_EVERY_MS = 60_000
@@ -33,7 +40,7 @@ export class Watch {
 
   /** An agent began, or was woken again. */
   began(id: string, now: number): void {
-    this.#known.set(id, { tokens: this.#known.get(id)?.tokens ?? 0, toldAt: now, isOver: false, isSettled: false })
+    this.#known.set(id, { tokens: this.#known.get(id)?.tokens ?? 0, toldTokens: this.#known.get(id)?.toldTokens ?? 0, toldAt: now, isOver: false, isSettled: false })
   }
 
   /** An agent ended, as the program was told already. */
@@ -42,15 +49,31 @@ export class Watch {
     if (known !== undefined) Object.assign(known, { isOver: true, isSettled: false })
   }
 
+  /** An agent's size as it stands now, to be told at its end. */
+  size({ id, tokenCount, contextWindowSize }: Listed): Told[] {
+    const known = this.#known.get(id)
+    if (known === undefined || contextWindowSize === undefined || tokenCount === known.toldTokens) return []
+    known.toldTokens = tokenCount
+
+    return [{ what: 'sizes', sizes: [{ id, tokens: tokenCount, window: contextWindowSize }] }]
+  }
+
   /** What is new since the last look. An agent acts when it uses tokens. */
   look(listed: readonly Listed[], now: number): Told[] {
     const seen: string[] = []
     const told: Told[] = []
-    for (const { id, tokenCount, taskStatus } of listed) {
+    const sizes: Size[] = []
+    for (const { id, tokenCount, contextWindowSize: window, taskStatus } of listed) {
       const known = this.#known.get(id)
       if (known === undefined) continue
       const isActive = tokenCount !== known.tokens
       known.tokens = tokenCount
+      const isOver = taskStatus === 'killed' || taskStatus === 'failed'
+      const step = Math.abs(tokenCount - known.toldTokens)
+      if (window !== undefined && step > 0 && (isOver || step >= SIZE_STEP * window)) {
+        known.toldTokens = tokenCount
+        sizes.push({ id, tokens: tokenCount, window })
+      }
       if (known.isOver) {
         // What it used up to its end may be told only after that. More since then is new work.
         if (isActive && known.isSettled && taskStatus === 'running') {
@@ -67,12 +90,16 @@ export class Watch {
         }
       }
       // One that was stopped hands in nothing.
-      if (taskStatus === 'killed' || taskStatus === 'failed') {
+      if (isOver) {
         known.isOver = true
         told.push({ what: 'ended', id, how: taskStatus === 'killed' ? 'stopped' : 'failed', has_reported: false })
       }
     }
 
-    return seen.length > 0 ? [{ what: 'seen', ids: seen }, ...told] : told
+    if (seen.length > 0) told.unshift({ what: 'seen', ids: seen })
+    // First, so that an end is told with the size it had.
+    if (sizes.length > 0) told.unshift({ what: 'sizes', sizes })
+
+    return told
   }
 }

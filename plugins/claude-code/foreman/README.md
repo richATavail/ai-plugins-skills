@@ -81,8 +81,11 @@ how many files. foreman shows what is missing; it does not stop anybody from lan
 
 ```
  Foreman   harbor-app   since you last looked, 4 h 10 min                    1 waiting   1 flagged   2 to acknowledge
-╭─ Waiting on you ─────────────────────────────────────────────────────────────────── Enter answers in the ledger ─╮
+╭─ Ledger [All 4]  Decisions 1   Beads 2   Tickets 1 ──────────────────────────────────── l next tab · Enter opens ─╮
 │ ? May a refund go past 90 days?                                                D-7KQ2 · holds Refund window   2 h │
+│ ● Close the old endpoint                                                                   bd ha-41 · in_progress │
+│ ● Say it in the help                                                                              bd ha-44 · open │
+│ ● Refund rounding is off by a cent                                                   github harbor/app#212 · open │
 ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ In development ─────────────── 2 ─╮ ╭─ Committed ──────────────────── 1 ─╮ ╭─ Landed ──────────────────── 2 new ─╮
 │ Refund window                 W-12 │ │ Order totals                  W-11 │ │ Login limits                   W-08 │
@@ -102,6 +105,11 @@ how many files. foreman shows what is missing; it does not stop anybody from lan
   ever deleted.**
 - **`f`** flags finished work with a line of yours. The session gets it when it is free, and answers there and in the chat.
 - **`k`** stops a job with all it started, after you say yes.
+- **Each agent's line says how full its context is,**
+  and from 70% on in another color.
+- **The ledger's box** has a tab each for all that is open, decisions, beads and other tickets, with how many there are. `l` goes to
+  the next, and Enter opens the item in the ledger. It takes ledger-pane 3.4.0 or later, and shows the beads that are recorded there,
+  not all that `bd` has.
 - `s` shows what happened and your standing approvals, `p` the sessions, `P` other projects, `?` every key.
 
 It fits a window of 40 by 8 and up; `v` puts the boxes side by side or one above the other.
@@ -194,6 +202,7 @@ tell_at_percent = [40, 50]      # when the session is told how full its context 
 [agents]                        # after how long without a sign of life the session is told
 silent_minutes = 20
 waiting_minutes = 45
+full_percent = 70               # from here on the session is shown how full an agent's context is
 
 [links]
 ledger = true
@@ -234,7 +243,7 @@ Then go through the settings that matter here, one at a time, the most useful fi
 For each say in plain words what it changes for me, what it costs or risks, and what you recommend and why.
 Say so where the default is right. Consider at least: the memory for all jobs, the limits for tests that break
 something on purpose, the parts of the full checks, the results that each kind of work needs, the files on the
-state page, the marks at which the session is told its context's size, and the follow-ups after a landing.
+state page, the marks at which the session is told its context's size and that of an agent, and the follow-ups after a landing.
 
 At the end show me the exact lines for each file, and why they go there: ~/.claude/foreman.toml for me in every
 project, .claude/foreman.toml for everybody in this project (it can only ask for more care), or
@@ -263,6 +272,9 @@ the chat, or nobody, when the question closed by itself.
 **Fewer empty wake-ups.** When an agent stops only to wait for its own build, Claude Code wakes the session with a fixed notice.
 foreman holds back that notice and nothing else: whatever an agent says in its own words gets through. If an agent then
 stays silent too long, the session is told.
+
+**Agents that run out of room.** Once an agent's context is 70% full, the state page says so, and the session can have it wrap up
+or give the rest to a fresh one. It is not woken for that. How full each agent was at its end stays in what happened (`s`).
 
 ## What is kept, and where
 

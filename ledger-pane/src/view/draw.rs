@@ -15,8 +15,8 @@ use super::{
 	ask::Told,
 	looks::{Layout, Looks, Mistake, Tag},
 	state::{
-		Count, Held, Mode, NUMBERED, Place, Row, Seen, State, Writing, is_held,
-		project_name, reply_number,
+		Count, Held, Mode, NUMBERED, Place, Row, Seen, State, Tab, Writing,
+		count_of, is_held, project_name, reply_number,
 	},
 	wrap::{cut, flow, width, wrap},
 };
@@ -41,6 +41,8 @@ pub(crate) struct Places {
 	pub(crate) seen: Seen,
 	/// Where the trail at the top names each tier, from every project down.
 	pub(crate) trail: Vec<Rect>,
+	/// Where it names each tab.
+	pub(crate) tabs: Vec<(Rect, Tab)>,
 	/// Where the line at the bottom names each key, with the words and the key.
 	pub(crate) keys: Vec<(Rect, &'static str, KeyEvent)>,
 	/// Where the list is.
@@ -164,18 +166,39 @@ fn counted(count: Count) -> String {
 	format!("{} ?  {} ●", count.decisions, count.tickets)
 }
 
-/// How much is outstanding, as the pane writes it at its top:
-/// `3 open decisions · 1 ticket`.
-fn counted_in_words(count: Count) -> String {
-	let of = |number, name| {
-		let ending = if number == 1 { "" } else { "s" };
-		format!("{number} {name}{ending}")
+/// The tabs with how much is open on each, for as much room as there is beside
+/// the path: in words, by their first letters, or only the one that is picked.
+/// Each takes as much room picked or not, so that none moves under the mouse.
+fn tabs(state: &State, path: usize, room: usize) -> Vec<(Tab, String)> {
+	let count = state.waiting();
+	let all = |letters: usize| -> Vec<(Tab, String)> {
+		let one = |tab: Tab| {
+			let name = tab.name().get(..letters).unwrap_or(tab.name());
+			let text = format!("{name} {}", tab.of(count));
+			let is_picked = tab == state.tab;
+			let (from, to) = if is_picked { ("[", "]") } else { (" ", " ") };
+			(tab, format!("{from}{text}{to}"))
+		};
+		let mut tabs = Tab::ALL.map(one).to_vec();
+		if letters > 1 {
+			for (_, text) in tabs.iter_mut().skip(1) {
+				text.insert(0, ' ');
+			}
+		}
+		tabs
 	};
-	format!(
-		"{} · {}",
-		of(count.decisions, "open decision"),
-		of(count.tickets, "ticket")
-	)
+	let wide = |tabs: &[(Tab, String)]| -> usize {
+		tabs.iter().map(|(_, text)| width(text)).sum()
+	};
+	let words = all(usize::MAX);
+	if path + wide(&words) + 3 <= room {
+		return words;
+	}
+	let mut letters = all(1);
+	if wide(&letters) + 12 > room {
+		letters.retain(|(tab, _)| *tab == state.tab);
+	}
+	letters
 }
 
 /// How many answers are held in a row's place, and how many decisions are left
@@ -324,11 +347,7 @@ fn row_lines(row: &Row, is_shared: bool, room: usize) -> Vec<Pieces> {
 			} else {
 				project_name(&one.root)
 			};
-			let count = Count {
-				decisions: one.decisions as usize,
-				tickets: one.tickets as usize,
-				..Count::default()
-			};
+			let count = count_of(one);
 			let held = held_in(one.held as usize, one.left as usize);
 			(
 				named(plain_line(name), Tag::Heading, 1),
@@ -568,22 +587,17 @@ fn trail(state: &State) -> Vec<String> {
 	trail
 }
 
-/// Draws the line at the top: where the person is, and what waits there. Notes
-/// in `places` where each tier is named.
+/// Draws the line at the top: where the person is, and the tabs with what waits
+/// there. Notes in `places` where each tier and each tab is named.
 fn draw_top(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 	part.clear();
 	let room = usize::from(part.at.width);
 	let (lead, between) = (" Ledger  ", " › ");
 	let trail = trail(state);
 	let path = format!("{lead}{}", trail.join(between));
-	let left_by = |count: &str| room.saturating_sub(width(count) + 3);
-	let waiting = state.waiting();
-	let mut count = counted_in_words(waiting);
-	// Where one is matters more than the words, which the signs stand for.
-	if width(&path) > left_by(&count) {
-		count = counted(waiting);
-	}
-	let left = left_by(&count);
+	let tabs = tabs(state, width(&path), room);
+	let wide: usize = tabs.iter().map(|(_, text)| width(text)).sum();
+	let left = room.saturating_sub(wide + 2);
 	let path = cut(&path, left);
 	let mut from = width(lead);
 	for name in &trail {
@@ -600,8 +614,16 @@ fn draw_top(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 		}
 		from += width(name) + width(between);
 	}
-	let gap = " ".repeat((left + 2).saturating_sub(width(&path)));
-	let line = vec![piece(path, None), piece(gap + &count, None)];
+	let gap = " ".repeat((left + 1).saturating_sub(width(&path)));
+	let mut line = vec![piece(path, None), piece(gap, None)];
+	for (tab, text) in tabs {
+		let from = u16::try_from(pieces_width(&line)).unwrap_or(u16::MAX);
+		let mark = (tab == state.tab).then_some(Tag::Heading);
+		let text = piece(text, mark);
+		let at = part.text_at(0, from, &vec![text.clone()]);
+		places.tabs.extend(at.map(|at| (at, tab)));
+		line.push(text);
+	}
 	part.line(0, &line, &[]);
 }
 
@@ -656,13 +678,17 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 			if state.place != Place::All {
 				keys.push("u up");
 			}
+			if state.moving.is_none() {
+				keys.push("l tab");
+			}
 			let done = if state.shows_done {
 				"s hide done"
 			} else {
 				"s show done"
 			};
 			keys.push(done);
-			if matches!(state.place, Place::Project(_)) {
+			if matches!(state.place, Place::Project(_)) && state.tab == Tab::All
+			{
 				keys.push(if state.is_folded {
 					"i unfold"
 				} else {
@@ -718,11 +744,15 @@ fn draw_keys(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 	}
 	// The key that lists the others is there whatever is left out for it.
 	let help = "   ? help";
+	// And so is the way out.
+	let leave = keys.iter().find(|key| key.starts_with("q "));
+	let leave = leave.map_or(0, |key| width(key) + 3);
 	for key in &keys {
 		let gap = if line.is_empty() { " " } else { "   " };
 		let kept = match *key {
-			"q quit" | "? help" => 0,
-			_ if keys.contains(&"? help") => width(help),
+			_ if key.starts_with("q ") => 0,
+			"? help" => leave,
+			_ if keys.contains(&"? help") => width(help) + leave,
 			_ => 0,
 		};
 		let from = width(&line) + width(gap);
@@ -761,7 +791,7 @@ fn key_of(words: &str, shows_options: bool) -> Option<KeyEvent> {
 }
 
 /// Every key, for the person who asks.
-const HELP: [(&str, &str); 18] = [
+const HELP: [(&str, &str); 19] = [
 	("↑ ↓  k j", "move"),
 	("page up, page down, home, end", "move further"),
 	("enter", "open what is selected, or its details"),
@@ -773,6 +803,7 @@ const HELP: [(&str, &str); 18] = [
 	("m", "take up an item, or put it here; x lets go"),
 	("b", "hold your answers in a batch, or send them all"),
 	("w", "take back an answer held, or all in that place"),
+	("l, L", "the next tab, or the one before"),
 	("s", "show or hide what is done"),
 	("i", "a project's topics only, or what is in them too"),
 	("v", "details beside the list, or beneath the row"),
@@ -1380,6 +1411,7 @@ mod tests {
 			root: ROOT.to_owned(),
 			decisions: 3,
 			tickets: 2,
+			beads: 1,
 			held: 0,
 			left: 0,
 		};
@@ -1479,7 +1511,7 @@ mod tests {
 		let (screen, places) = show(&mut state, &Looks::default(), (112, 14));
 		let day = day_label("2026-12-21T12:00:00.000Z");
 		let expected = [
-			" Ledger  All › harbor-app                                                          3 open decisions · 2 tickets",
+			" Ledger  All › harbor-app                                           [All 5]  Decisions 3   Beads 1   Tickets 1",
 			" checkout                                                 2 ?  1 ● │",
 			"  S-4KT2  Dec 22                                                   │  D-7QX1  open",
 			"   ? D-7QX1  Which payment provider should we integrate first?     │",
@@ -1496,7 +1528,7 @@ mod tests {
 			"                                                                   │   4  Something else…",
 			" Unsorted                                                 1 ?  0 ● │",
 			"  S-0RPC  Dec 22                                                   │  Raised by Claude in S-4KT2 \"Dec 22\", Dec",
-			" 1-9 answer   r resolve   d drop   b batch   m move   u up   s show done   i fold   v stacked   ? help   q quit",
+			" 1-9 answer   r resolve   d drop   b batch   m move   u up   l tab   s show done   i fold   ? help   q quit",
 		];
 		assert_eq!(text(&screen), expected);
 		assert!(places.seen.is_side);
@@ -1524,43 +1556,83 @@ mod tests {
 		let session = |id: &str| Place::Session(ROOT.to_owned(), id.to_owned());
 		let mut state = view(contents());
 		let expected = [
-			(Place::All, "3 open decisions · 2 tickets"),
-			(
-				Place::Project(ROOT.to_owned()),
-				"3 open decisions · 2 tickets",
-			),
-			(topic(Some("T-1")), "2 open decisions · 1 ticket"),
-			(topic(Some("T-2")), "0 open decisions · 1 ticket"),
-			(topic(None), "1 open decision · 0 tickets"),
-			(session("S-WW61"), "0 open decisions · 1 ticket"),
+			(Place::All, [5, 3, 1, 1]),
+			(Place::Project(ROOT.to_owned()), [5, 3, 1, 1]),
+			(topic(Some("T-1")), [3, 2, 0, 1]),
+			(topic(Some("T-2")), [1, 0, 1, 0]),
+			(topic(None), [1, 1, 0, 0]),
+			(session("S-WW61"), [1, 0, 1, 0]),
 		];
-		for (place, words) in expected {
+		for (place, [all, decisions, beads, tickets]) in expected {
 			state.place = place;
 			let (screen, _) = show(&mut state, &Looks::default(), (112, 14));
 			let top = text(&screen).swap_remove(0);
-			let told = top.rsplit("   ").next().map(str::trim);
-			assert_eq!(told, Some(words), "{top}");
+			let words = format!(
+				"[All {all}]  Decisions {decisions}   Beads {beads}   \
+				 Tickets {tickets}"
+			);
+			assert!(top.trim_end().ends_with(&words), "{top}");
 		}
 	}
 
 	/// The words go before the path is cut short: where they have no room
-	/// beside it, the signs of the list stand for them.
+	/// beside it, their first letters stand for them, and at last only the one
+	/// that is picked is named.
 	#[test]
-	fn the_top_line_counts_in_signs_where_words_have_no_room() {
+	fn the_tabs_take_the_room_there_is() {
 		let mut state = view(contents());
 		let mut top = |columns| {
 			let (screen, _) =
 				show(&mut state, &Looks::default(), (columns, 14));
-			text(&screen).swap_remove(0)
+			text(&screen).swap_remove(0).trim_end().to_owned()
 		};
-		assert_eq!(
-			top(56),
-			" Ledger  All › harbor-app  3 open decisions · 2 tickets"
-		);
-		assert_eq!(
-			top(55),
-			" Ledger  All › harbor-app                     3 ?  2 ●"
-		);
+		let words = "[All 5]  Decisions 3   Beads 1   Tickets 1";
+		assert!(top(72).ends_with(words), "{}", top(72));
+		assert!(top(60).ends_with("[A 5] D 3  B 1  T 1"), "{}", top(60));
+		assert!(top(60).contains("All › harbor-app"));
+		assert!(top(24).ends_with("[A 5]"), "{}", top(24));
+	}
+
+	/// Each tab is where a click finds it, and none moves as another is picked.
+	#[test]
+	fn a_tab_shows_its_own_items_wherever_one_is() {
+		let mut state = view(contents());
+		let items = |state: &State| -> Vec<String> {
+			let item = |row: &Row| match row {
+				Row::Item(item) => Some(item.name()),
+				_ => None,
+			};
+			state.rows.iter().filter_map(item).collect()
+		};
+		let (_, places) = show(&mut state, &Looks::default(), (112, 14));
+		let first: Vec<Rect> = places.tabs.iter().map(|(at, _)| *at).collect();
+		press(&mut state, KeyCode::Char('i'));
+		assert_eq!(items(&state), [""; 0]);
+		for (tab, shown) in [
+			(Tab::Decisions, vec!["D-7QX1", "D-M3FA", "D-0RPC"]),
+			(Tab::Beads, vec!["hb-3fa"]),
+			(Tab::Tickets, vec!["jira SHOP-118"]),
+		] {
+			press(&mut state, KeyCode::Char('l'));
+			assert_eq!(state.tab, tab);
+			// Folded or not, and without the topics that have none.
+			assert_eq!(items(&state).len(), shown.len(), "{:?}", items(&state));
+			assert!(items(&state).contains(&shown[0].to_owned()));
+			let (screen, places) =
+				show(&mut state, &Looks::default(), (112, 14));
+			let now: Vec<Rect> =
+				places.tabs.iter().map(|(at, _)| *at).collect();
+			assert_eq!(now, first);
+			let picked = format!("[{} {}]", tab.name(), shown.len());
+			assert!(text(&screen)[0].contains(&picked), "{:?}", text(&screen));
+		}
+		press(&mut state, KeyCode::Char('L'));
+		assert_eq!(state.tab, Tab::Beads);
+		// To move one, every place it can go to is shown.
+		press(&mut state, KeyCode::Char('m'));
+		assert_eq!(state.tab, Tab::All);
+		press(&mut state, KeyCode::Char('l'));
+		assert_eq!(state.tab, Tab::All);
 	}
 
 	/// A long option is one wherever it is clicked, scrolled or not, and one
@@ -1622,13 +1694,14 @@ mod tests {
 			is("b batch", KeyCode::Char('b')),
 			is("m move", KeyCode::Char('m')),
 			is("u up", KeyCode::Char('u')),
+			is("l tab", KeyCode::Char('l')),
 			is("s show done", KeyCode::Char('s')),
 			is("i fold", KeyCode::Char('i')),
 			is("v stacked", KeyCode::Char('v')),
 			is("? help", KeyCode::Char('?')),
 			is("q quit", KeyCode::Char('q')),
 		];
-		assert_eq!(named(&mut state, 112), expected);
+		assert_eq!(named(&mut state, 130), expected);
 		// The options are not shown there yet, and a digit shows them. The
 		// first drawing in another layout must know that already: then the
 		// digit would answer, or do nothing.
@@ -1643,7 +1716,8 @@ mod tests {
 		assert_eq!(places.keys[0].1, "1-9 answer");
 		let narrow = named(&mut state, 40);
 		assert_eq!(narrow[0], is("1-9 answer", KeyCode::Char('1')));
-		assert_eq!(narrow.last(), Some(&expected[8]));
+		// Named however little room there is: the list of keys, and the way out.
+		assert_eq!(narrow[narrow.len() - 2..], expected[9..]);
 		press(&mut state, KeyCode::Char('i'));
 		let unfold = is("i unfold", KeyCode::Char('i'));
 		assert!(named(&mut state, 112).contains(&unfold));
@@ -1717,7 +1791,7 @@ mod tests {
 		};
 		let all = ["All", "harbor-app", "checkout", "S-4KT2 Dec 22"];
 		assert_eq!(trail(&mut state, 112), all);
-		assert_eq!(trail(&mut state, 40), ["All", "harbor-app", "…", ""]);
+		assert_eq!(trail(&mut state, 40), ["All", "ha…", "", ""]);
 		state.place = Place::Session(ROOT.to_owned(), "S-0RPC".to_owned());
 		assert_eq!(trail(&mut state, 112)[2], "Unsorted");
 		state.place = Place::All;
@@ -1758,7 +1832,7 @@ mod tests {
 		assert_eq!(
 			text(&screen)[..13],
 			[
-				" Ledger  All › harbor-app      3 ?  2 ●",
+				" Ledger  All › ha… [A 5] D 3  B 1  T 1",
 				" checkout                      2 ?  1 ●",
 				"  S-4KT2  Dec 22",
 				"   ? D-7QX1  Which payment provider",
@@ -1773,7 +1847,7 @@ mod tests {
 				"   ? D-M3FA  Keep guest checkout?",
 			]
 		);
-		assert!(text(&screen)[19].ends_with("? help"));
+		assert!(text(&screen)[19].ends_with("? help   q quit"));
 	}
 
 	/// What the person was reading stays on the screen, whatever the settings
@@ -1788,9 +1862,9 @@ mod tests {
 			(places.seen.is_side, text.contains("v side by side"))
 		};
 		let mut state = view(contents());
-		assert_eq!(shown(&mut state, "", 112), (true, false));
+		assert_eq!(shown(&mut state, "", 130), (true, false));
 		press(&mut state, KeyCode::Char('v'));
-		assert_eq!(shown(&mut state, "layout = \"side\"", 112), (false, true));
+		assert_eq!(shown(&mut state, "layout = \"side\"", 130), (false, true));
 		press(&mut state, KeyCode::Char('v'));
 		assert_eq!(shown(&mut state, "", 80), (true, false));
 	}
@@ -2019,6 +2093,7 @@ mod tests {
 			root: ROOT.to_owned(),
 			decisions: 0,
 			tickets: 0,
+			beads: 0,
 			held: 0,
 			left: 0,
 		};
@@ -2035,6 +2110,7 @@ mod tests {
 			root: root.to_owned(),
 			decisions: 1,
 			tickets: 0,
+			beads: 0,
 			held: 0,
 			left: 0,
 		};

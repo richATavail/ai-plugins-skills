@@ -86,7 +86,7 @@ test('all that the plugin tells of agents is understood', async () => {
   const watch = new Watch()
   watch.began('a', 0)
   const listed = (tokenCount: number, taskStatus: string) => [{ id: 'a', description: '', cwd: '/', tokenCount, taskStatus }]
-  const all: Told[] = [{ what: 'began', id: 'a', title: 'Do it', task: 'W-01', model: 'opus', folder: '/none' }, ...watch.look(listed(5, 'running'), 60_000), { what: 'waits', id: 'a' }, { what: 'transcript', id: 'a', path: '/t' }]
+  const all: Told[] = [{ what: 'began', id: 'a', title: 'Do it', task: 'W-01', model: 'opus', folder: '/none' }, ...watch.look(listed(5, 'running'), 60_000), { what: 'waits', id: 'a' }, { what: 'sizes', sizes: [{ id: 'a', tokens: 5, window: 10 }] }, { what: 'transcript', id: 'a', path: '/t' }]
   assert.deepEqual(await ask('agents', { told: all }), { orchestrates: true })
   assert.match(await call('state', {}), /1 agent at work/)
   watch.ended('a')

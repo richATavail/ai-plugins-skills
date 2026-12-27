@@ -131,6 +131,42 @@ impl Decision {
 	}
 }
 
+/// How much is open in the ledger.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub struct Open {
+	/// Decisions.
+	pub decisions: usize,
+	/// Tickets of `bd`.
+	pub beads: usize,
+	/// Tickets of any other tracker.
+	pub tickets: usize,
+}
+
+/// A ticket that is open.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Ticket {
+	/// What the ledger calls it: `jira PROJ-41`, and a bead by its ID alone.
+	pub name: String,
+	/// Its title.
+	pub title: String,
+	/// Its tracker's own word for where it stands.
+	pub status: Option<String>,
+	/// Whether it is one of `bd`.
+	pub is_bead: bool,
+}
+
+/// What the ledger has of a project.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Found {
+	/// The decisions that were asked for.
+	pub decisions: Vec<Decision>,
+	/// Its open tickets, the newest first.
+	#[serde(default)]
+	pub tickets: Vec<Ticket>,
+	/// How much is open; `None` from a ledger that does not tell yet.
+	pub open: Option<Open>,
+}
+
 /// Reads a project's open decisions, those settled since a moment, and those
 /// named.
 #[must_use]
@@ -139,7 +175,7 @@ pub fn read(
 	project: &str,
 	since: Moment,
 	named: &[String],
-) -> Link<Vec<Decision>> {
+) -> Link<Found> {
 	let since = Timestamp::from_millisecond(since.0)
 		.map(|at| format!("{at:.3}"))
 		.unwrap_or_default();
@@ -147,5 +183,5 @@ pub fn read(
 	for id in named {
 		arguments.extend(["--id", id]);
 	}
-	ask(home, "ledger-pane", &arguments, "decisions")
+	ask(home, "ledger-pane", &arguments)
 }

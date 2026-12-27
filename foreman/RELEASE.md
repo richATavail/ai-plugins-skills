@@ -2,6 +2,12 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.1.1**
+
+- The view shows how full each agent's context is. The coordinating session sees it on its page once an agent is 70% full (`full_percent` under `[agents]`), and what each had at its end is kept.
+- What is open in the ledger is a box on the board now, with a tab each for all, decisions, beads and tickets, and how many there are. `l` goes to the next tab, and Enter opens the item in the ledger. It takes ledger-pane 3.4.0 or later.
+- Once you have it, run `/reload-plugins` in each open chat, and close and reopen each open view: the record gets two new columns, and 0.1.0 can't read it after that. Nothing in it is lost.
+
 **New in 0.1.0**
 
 - A terminal view of all work: in development, committed and landed, what waits on you, and the jobs that run. Colors by tag, and a background of any color.

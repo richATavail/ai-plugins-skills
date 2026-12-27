@@ -22,7 +22,7 @@ It does three things:
 - [`ledger-pane mcp`](#give-it-to-an-agent) serves it to an agent.
 - `ledger-pane read --project <folder>` prints a project's decisions as JSON, for other
   programs: those that are open, with `--since <time>` those settled since, and with
-  `--id <id>` any that you name. It changes nothing.
+  `--id <id>` any that you name, the open tickets, and how many decisions, beads and tickets are open. It changes nothing.
 
 ## Get it
 
@@ -62,6 +62,7 @@ your editor's own terminal: Zed, VS Code and the JetBrains IDEs each have one.
 | `b` | Begins a batch: what you answer is held, and no agent sees it. Pressed again, it sends all of it, in every project |
 | `w` | Takes back the answer held to the selected decision, or, on a project, topic or session, all those in it, after a `y` |
 | `u`, Backspace | Goes up |
+| `l`, `L` | Goes to the next tab, or the one before: all, decisions, beads, or other tickets |
 | `s` | Shows or hides what is done |
 | `i` | Shows a project's topics only, or what is in them too |
 | `v` | Puts the details beside the list, or beneath the row, until you quit or change `layout` in `view.toml` |

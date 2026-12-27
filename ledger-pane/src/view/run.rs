@@ -35,7 +35,7 @@ use super::{
 	ask::Asker,
 	draw::{Places, draw},
 	looks::{Looks, Mistake, as_text},
-	state::{Act, Done, Held, Key, SURPRISE, State},
+	state::{Act, Done, Held, Key, SURPRISE, State, Tab},
 };
 use crate::{
 	item::{Contents, Item, Outcome, Settlement, name},
@@ -524,6 +524,7 @@ impl Running {
 			selected: self.state.selected_key(),
 		});
 		let mut trail = self.places.trail.iter();
+		let mut tabs = self.places.tabs.iter();
 		if let Some(option) = self.option_at(at) {
 			// What moved the option here may be the first click of a double
 			// one, a turn of the wheel or an agent: the person aimed at what
@@ -534,6 +535,8 @@ impl Running {
 			} else if !self.is_chosen_just_now(option) {
 				self.pressed = Some((Instant::now(), at, option));
 			}
+		} else if let Some((_, tab)) = tabs.find(|(one, _)| one.contains(at)) {
+			self.state.pick(*tab);
 		} else if let Some(tier) = trail.position(|one| one.contains(at)) {
 			self.state.click_trail(tier);
 		} else if self.places.list.contains(at) {
@@ -719,7 +722,7 @@ pub fn looks_in_force(settings_at: &Path) -> io::Result<(String, Vec<String>)> {
 pub fn run(
 	database: PathBuf,
 	settings_at: PathBuf,
-	decision: Option<String>,
+	(item, tab): (Option<String>, Tab),
 	is_from_foreman: bool,
 ) -> io::Result<()> {
 	if !io::stdin().is_terminal() || !stdout().is_terminal() {
@@ -758,7 +761,8 @@ pub fn run(
 	running.state.is_from_foreman = is_from_foreman;
 	running.look_at_ledger();
 	running.look_at_settings();
-	if let Some(id) = decision {
+	running.state.pick(tab);
+	if let Some(id) = item {
 		running.state.show(&id);
 	}
 

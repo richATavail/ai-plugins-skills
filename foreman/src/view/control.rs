@@ -17,7 +17,7 @@ use ratatui::crossterm::event::{
 use super::{
 	field::Field,
 	found::Found,
-	paint::{Drawn, Key},
+	paint::{Drawn, Key, Tab},
 	screens::{job_of, targets, to_acknowledge},
 };
 use crate::{
@@ -115,7 +115,7 @@ pub(crate) enum Act {
 		/// To whom.
 		to: String,
 	},
-	/// To open the ledger at a decision.
+	/// To open the ledger at an item, by its name there.
 	Answer(String),
 	/// To open the reviews of a folder.
 	Reviews(PathBuf),
@@ -139,6 +139,10 @@ pub(crate) struct Control {
 	back: Vec<(Screen, Option<Key>)>,
 	/// What is selected.
 	pub(crate) selected: Option<Key>,
+	/// Which of the ledger's items the board shows.
+	pub(crate) tab: Tab,
+	/// Whether that was just picked, and its first item is to be selected.
+	has_picked: bool,
 	/// What lies over the screen.
 	pub(crate) over: Option<Over>,
 	/// What was said last, and whether it is bad.
@@ -168,6 +172,8 @@ impl Control {
 			screen: Screen::Board,
 			back: Vec::new(),
 			selected: None,
+			tab: Tab::All,
+			has_picked: false,
 			over: None,
 			notice: None,
 			search: String::new(),
@@ -253,6 +259,16 @@ impl Control {
 	pub(crate) fn saw(&mut self, drawn: Drawn) -> bool {
 		let before = self.place();
 		self.drawn = drawn;
+		if std::mem::take(&mut self.has_picked) {
+			let mut keys = self.drawn.grid.iter().flatten().flatten();
+			let first = keys.find(|key| {
+				matches!(key, Key::Question(_) | Key::Ticket(_) | Key::Flag(_))
+			});
+			if first.is_some() {
+				self.selected = first.cloned();
+				return true;
+			}
+		}
 		if self.place().is_some() {
 			return false;
 		}
@@ -445,7 +461,9 @@ impl Control {
 	fn open(&mut self, found: &Found) -> Option<Act> {
 		let selected = self.selected.clone()?;
 		match selected {
-			Key::Question(id) => return Some(Act::Answer(id)),
+			Key::Question(name) | Key::Ticket(name) => {
+				return Some(Act::Answer(name));
+			}
 			Key::Piece(id) | Key::Flag(id) => self.go(Screen::Piece(id)),
 			Key::Job(id) => {
 				let jobs = &found.state.jobs;
@@ -499,6 +517,7 @@ impl Control {
 				}
 			}
 			Key::Wave(_)
+			| Key::Tab(_)
 			| Key::Line(_)
 			| Key::FollowUp(_)
 			| Key::Approval(_)
@@ -676,6 +695,8 @@ impl Control {
 			KeyCode::Char('s') => self.toggle(Screen::Happened),
 			KeyCode::Char('p') => self.toggle(Screen::Sessions),
 			KeyCode::Char('P') => self.toggle(Screen::Projects),
+			KeyCode::Char('l') => self.pick(self.tab.next(false), found),
+			KeyCode::Char('L') => self.pick(self.tab.next(true), found),
 			KeyCode::Char('v') => {
 				self.is_stacked = Some(!self.stands_stacked);
 			}
@@ -785,6 +806,15 @@ impl Control {
 		None
 	}
 
+	/// Shows a tab of the ledger's box, where the board has one.
+	fn pick(&mut self, tab: Tab, found: Option<&Found>) {
+		let has_tabs = found.is_some_and(|it| it.state.counts.is_some());
+		if self.screen != Screen::Board || !has_tabs || tab == self.tab {
+			return;
+		}
+		(self.tab, self.has_picked) = (tab, true);
+	}
+
 	/// Selects what was clicked on; a second click opens it.
 	pub(crate) fn click(
 		&mut self,
@@ -798,6 +828,10 @@ impl Control {
 		let hit = self.drawn.places.iter().find(|(it, _)| it.contains(at));
 		let key = hit.map(|(_, key)| key.clone())?;
 		self.notice = None;
+		if let Key::Tab(tab) = key {
+			self.pick(tab, found);
+			return None;
+		}
 		if self.selected.as_ref() == Some(&key) {
 			return found.and_then(|found| self.open(found));
 		}

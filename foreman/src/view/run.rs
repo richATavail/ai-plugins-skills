@@ -362,8 +362,16 @@ impl Running {
 			Act::Answer(id) => {
 				let program = link::program(&self.home, "ledger-pane");
 				let mut command = Command::new(program);
+				let found = self.found.as_ref();
+				if found.is_some_and(|it| it.state.counts.is_some()) {
+					let tab = self.control.tab.name().to_lowercase();
+					command.args(["view", "--item", &id, "--tab", &tab]);
+				} else {
+					// One from before it had tabs.
+					command.args(["view", "--decision", &id]);
+				}
 				command
-					.args(["view", "--decision", &id, "--from-foreman"])
+					.arg("--from-foreman")
 					.current_dir(&self.wanted.project);
 				self.lend(terminal, command, "The ledger")?;
 				return Ok(true);

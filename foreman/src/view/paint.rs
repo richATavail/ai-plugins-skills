@@ -46,6 +46,72 @@ pub(crate) enum Key {
 	Event(i64),
 	/// A line of a log, by its place.
 	Line(usize),
+	/// A ticket, by its name in the ledger.
+	Ticket(String),
+	/// A tab, which is clicked and never selected.
+	Tab(Tab),
+}
+
+/// Which items of the ledger the board shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub(crate) enum Tab {
+	/// All, and the flags too.
+	#[default]
+	All,
+	/// Decisions.
+	Decisions,
+	/// The tickets of `bd`.
+	Beads,
+	/// Those of every other tracker.
+	Tickets,
+}
+
+impl Tab {
+	/// Each, as they stand beside each other.
+	pub(crate) const ALL: [Self; 4] =
+		[Self::All, Self::Decisions, Self::Beads, Self::Tickets];
+
+	/// What it is called.
+	pub(crate) const fn name(self) -> &'static str {
+		match self {
+			Self::All => "All",
+			Self::Decisions => "Decisions",
+			Self::Beads => "Beads",
+			Self::Tickets => "Tickets",
+		}
+	}
+
+	/// The one after it, or before it.
+	pub(crate) fn next(self, is_back: bool) -> Self {
+		let at = Self::ALL.iter().position(|one| *one == self);
+		let by = if is_back { Self::ALL.len() - 1 } else { 1 };
+		Self::ALL[(at.unwrap_or(0) + by) % Self::ALL.len()]
+	}
+}
+
+/// The tabs in a box's upper line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Tabs {
+	/// Which is picked.
+	pub(crate) picked: Tab,
+	/// How much is on each.
+	pub(crate) counts: [usize; 4],
+}
+
+impl Tabs {
+	/// Each as it is written, in words or by its first letter. One takes as
+	/// much room picked or not, so that none moves under the mouse.
+	fn texts(self, is_short: bool) -> [(Tab, String); 4] {
+		let mut all = Tab::ALL.into_iter().zip(self.counts);
+		std::array::from_fn(|_| {
+			let (tab, count) = all.next().unwrap_or_default();
+			let name = tab.name();
+			let name = if is_short { &name[..1] } else { name };
+			let is_picked = tab == self.picked;
+			let (from, to) = if is_picked { ("[", "]") } else { (" ", " ") };
+			(tab, format!("{from}{name} {count}{to}"))
+		})
+	}
 }
 
 /// Some text of one look.
@@ -108,6 +174,10 @@ pub(crate) struct Panel {
 	pub(crate) rows: Vec<Row>,
 	/// Whether it takes the room that is left.
 	pub(crate) grows: bool,
+	/// The tabs after its title.
+	pub(crate) tabs: Option<Tabs>,
+	/// How many rows it shows at most; the others are scrolled to.
+	pub(crate) most: Option<usize>,
 }
 
 /// A part of a sheet, over its full width.
@@ -164,7 +234,8 @@ fn rows(count: usize) -> u16 {
 impl Panel {
 	/// How many rows it takes to show all of it.
 	fn height(&self) -> u16 {
-		rows(self.rows.len()).saturating_add(2)
+		let most = self.most.unwrap_or(usize::MAX);
+		rows(self.rows.len().min(most)).saturating_add(2)
 	}
 }
 
@@ -331,6 +402,13 @@ impl Painter<'_> {
 			&[title],
 			style,
 		);
+		let taken = taken
+			+ self.tabs(
+				(at.x + 2 + rows(taken), at.y),
+				panel,
+				{ inner.saturating_sub(taken + 2) },
+				area,
+			);
 		let hint = format!(" {} ", panel.hint.text);
 		if !panel.hint.text.is_empty() && taken + width(&hint) + 3 < inner {
 			let x = right - 1 - rows(width(&hint));
@@ -356,6 +434,44 @@ impl Painter<'_> {
 			let muted = self.looks.style(area, &[Tag::Muted]);
 			self.buffer.set_string(x.max(at.x + 1), bottom, more, muted);
 		}
+	}
+
+	/// Draws a box's tabs from a column on, where there are any, and gives how
+	/// many columns they took.
+	fn tabs(
+		&mut self,
+		(x, y): (u16, u16),
+		panel: &Panel,
+		room: usize,
+		area: Tag,
+	) -> usize {
+		let Some(tabs) = panel.tabs else {
+			return 0;
+		};
+		let wide = |all: &[(Tab, String); 4]| -> usize {
+			all.iter().map(|(_, text)| width(text) + 1).sum()
+		};
+		let mut all = tabs.texts(false);
+		if wide(&all) > room {
+			all = tabs.texts(true);
+		}
+		let mut taken = 0;
+		for (tab, text) in all {
+			let columns = width(&text);
+			if taken + columns + 1 > room {
+				break;
+			}
+			let is_picked = tab == tabs.picked;
+			let tag = if is_picked { Tag::Heading } else { Tag::Muted };
+			let style = self.looks.style(area, &[tag]);
+			let x = x + rows(taken);
+			// With the gap after it, through which the border would show.
+			self.buffer.set_string(x, y, format!("{text} "), style);
+			let place = Rect::new(x, y, rows(columns), 1);
+			self.places.push((place, Key::Tab(tab)));
+			taken += columns + 1;
+		}
+		taken
 	}
 
 	/// The first row of a box that is shown, so that the selected ones are.
@@ -529,6 +645,8 @@ mod tests {
 			hint: part(format!("{count}"), &[]),
 			rows: (0..count).map(row).collect(),
 			grows,
+			tabs: None,
+			most: None,
 		}
 	}
 

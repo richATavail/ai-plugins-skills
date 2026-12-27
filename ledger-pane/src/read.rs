@@ -10,7 +10,10 @@ use std::path::Path;
 use rusqlite::Row;
 use serde_json::{Value, json};
 
-use crate::store::{Ledger, LedgerError};
+use crate::{
+	item::BEADS,
+	store::{Ledger, LedgerError},
+};
 
 /// The form of the answer.
 const FORMAT: u32 = 1;
@@ -73,6 +76,48 @@ LEFT JOIN topics ON topics.project = sessions.project
   AND topics.id = sessions.topic
 ORDER BY said.created_at, said.id";
 
+/// How much of a project is open: its decisions, the tickets of `bd`, which are
+/// called beads, and those of all other trackers.
+pub(crate) const OPEN: &str = "
+SELECT COALESCE(SUM(kind = 'decision'), 0) AS decisions,
+  COALESCE(SUM(kind <> 'decision' AND tracker = 'bd'), 0) AS beads,
+  COALESCE(SUM(kind <> 'decision' AND tracker <> 'bd'), 0) AS tickets
+FROM items WHERE project = :project AND settled_at IS NULL";
+
+/// The open tickets of a project.
+pub(crate) const TICKETS: &str = "
+SELECT tracker, id, title, status, url, created_at FROM items
+WHERE project = :project AND kind <> 'decision' AND settled_at IS NULL
+ORDER BY created_at DESC, tracker, id";
+
+/// Reads a row of [`TICKETS`]. `name` is what the ledger calls it, by which
+/// `view --item` finds it.
+pub(crate) fn ticket(row: &Row<'_>) -> rusqlite::Result<Value> {
+	let text = |name: &str| row.get::<_, Option<String>>(name);
+	let tracker = text("tracker")?.unwrap_or_default();
+	let id = text("id")?.unwrap_or_default();
+	Ok(json!({
+		"name": crate::item::name(&tracker, &id),
+		"tracker": tracker,
+		"id": id,
+		"title": text("title")?,
+		"status": text("status")?,
+		"url": text("url")?,
+		"is_bead": tracker == BEADS,
+		"tracked_at": text("created_at")?,
+	}))
+}
+
+/// Reads the row of [`OPEN`].
+pub(crate) fn open(row: &Row<'_>) -> rusqlite::Result<Value> {
+	let count = |name: &str| row.get::<_, i64>(name);
+	Ok(json!({
+		"decisions": count("decisions")?,
+		"beads": count("beads")?,
+		"tickets": count("tickets")?,
+	}))
+}
+
 /// Reads a row of [`DECISIONS`].
 pub(crate) fn decision(row: &Row<'_>) -> rusqlite::Result<Value> {
 	let text = |name: &str| row.get::<_, Option<String>>(name);
@@ -101,8 +146,8 @@ pub(crate) fn decision(row: &Row<'_>) -> rusqlite::Result<Value> {
 	}))
 }
 
-/// Gives the decisions of a ledger that are asked for, the oldest first. There
-/// are none where there is no ledger yet.
+/// Gives the decisions of a ledger that are asked for, the oldest first; its
+/// open tickets; and how much of the project is open. There is none where there is no ledger yet.
 ///
 /// # Errors
 /// That the ledger cannot be read.
@@ -110,9 +155,22 @@ pub fn decisions(
 	database: &Path,
 	wanted: &Wanted,
 ) -> Result<Value, LedgerError> {
-	let decisions = match Ledger::open_existing(database)? {
-		Some(ledger) => ledger.decisions(wanted)?,
-		None => Vec::new(),
+	let (decisions, tickets, open) = match Ledger::open_existing(database)? {
+		Some(ledger) => (
+			ledger.decisions(wanted)?,
+			ledger.open_tickets(&wanted.project)?,
+			ledger.open_counts(&wanted.project)?,
+		),
+		None => (
+			Vec::new(),
+			Vec::new(),
+			json!({"decisions": 0, "beads": 0, "tickets": 0}),
+		),
 	};
-	Ok(json!({"format": FORMAT, "decisions": decisions}))
+	Ok(json!({
+		"format": FORMAT,
+		"decisions": decisions,
+		"tickets": tickets,
+		"open": open,
+	}))
 }

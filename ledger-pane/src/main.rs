@@ -8,7 +8,7 @@ use std::{
 	process::ExitCode,
 };
 
-use ledger_pane::{project::project_of, read::Wanted};
+use ledger_pane::{project::project_of, read::Wanted, view::Tab};
 
 /// How the program is used, as `--help` gives it.
 const USAGE: &str = "\
@@ -17,6 +17,9 @@ ledger-pane: a ledger of the decisions and tickets waiting on you
 Usage:
   ledger-pane view [--database <path>]  show the ledger in this terminal
   ledger-pane view --decision <id>      show it at one decision of this project
+  ledger-pane view --item <name>        the same with a ticket, as the ledger
+                                        names it, such as 'jira SHOP-118'
+  ledger-pane view --tab <tab>          show decisions, beads or tickets only
   ledger-pane view --looks              print the view's looks, to change them
   ledger-pane read --project <folder> [--since <time>] [--id <id>]...
                                         print its decisions as JSON: those that
@@ -33,10 +36,11 @@ The view's looks are in view.toml beside it.
 enum Asked {
 	/// To serve the ledger in this file, or in the usual one.
 	Serve(Option<PathBuf>),
-	/// To show the ledger in this file, or in the usual one, at a decision; and
+	/// To show the ledger in this file, or in the usual one, at an item and on
+	/// a tab; and
 	/// whether foreman's view opens it, which says so by an option that is no
 	/// part of how people use the program.
-	View(Option<PathBuf>, Option<String>, bool),
+	View(Option<PathBuf>, (Option<String>, Tab), bool),
 	/// To print decisions of the ledger in this file, or in the usual one.
 	Read(Option<PathBuf>, Wanted),
 	/// The view's looks.
@@ -68,7 +72,7 @@ fn asked(
 		Some("view") => true,
 		_ => return Err("Say what to do, such as: ledger-pane view".to_owned()),
 	};
-	let (mut database, mut decision) = (None, None);
+	let (mut database, mut item, mut tab) = (None, None, Tab::All);
 	let mut is_from_foreman = false;
 	while let Some(argument) = arguments.next() {
 		if is_view && argument == "--looks" {
@@ -78,10 +82,18 @@ fn asked(
 			is_from_foreman = true;
 			continue;
 		}
-		if is_view && argument == "--decision" {
+		if is_view && (argument == "--decision" || argument == "--item") {
 			let id = arguments.next().filter(|id| !id.is_empty());
 			let id = id.ok_or("--decision needs an ID, such as D-7KQ2.")?;
-			decision = Some(id.to_string_lossy().into_owned());
+			item = Some(id.to_string_lossy().into_owned());
+			continue;
+		}
+		if is_view && argument == "--tab" {
+			let name = arguments.next().unwrap_or_default();
+			tab = Tab::ALL
+				.into_iter()
+				.find(|tab| name.eq_ignore_ascii_case(tab.name()))
+				.ok_or("--tab is all, decisions, beads or tickets.")?;
 			continue;
 		}
 		if argument != "--database" {
@@ -92,7 +104,7 @@ fn asked(
 		database = Some(path.ok_or("--database needs a path.")?.into());
 	}
 	Ok(if is_view {
-		Asked::View(database, decision, is_from_foreman)
+		Asked::View(database, (item, tab), is_from_foreman)
 	} else {
 		Asked::Serve(database)
 	})
@@ -165,15 +177,13 @@ fn run(asked: Asked) -> Result<(), String> {
 			ledger_pane::server::run(database_at(database)?)
 				.map_err(|error| error.to_string())
 		}
-		Asked::View(database, decision, is_from_foreman) => {
-			ledger_pane::view::run(
-				database_at(database)?,
-				settings_at()?,
-				decision,
-				is_from_foreman,
-			)
-			.map_err(|error| format!("{error}."))
-		}
+		Asked::View(database, at, is_from_foreman) => ledger_pane::view::run(
+			database_at(database)?,
+			settings_at()?,
+			at,
+			is_from_foreman,
+		)
+		.map_err(|error| format!("{error}.")),
 		Asked::Read(database, mut wanted) => {
 			// As the ledger names it, from whichever folder of it was given.
 			// One that is not there is looked up as it was given.

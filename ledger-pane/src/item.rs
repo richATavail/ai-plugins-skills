@@ -243,8 +243,10 @@ pub struct ProjectSummary {
 	pub root: String,
 	/// How many of its decisions are open.
 	pub decisions: u32,
-	/// How many of its tickets are.
+	/// How many of its tickets are, beads among them.
 	pub tickets: u32,
+	/// How many of those are beads.
+	pub beads: u32,
 	/// How many answers to its decisions are held in the batch.
 	pub held: u32,
 	/// How many of its open decisions have no answer that stands, held or sent.

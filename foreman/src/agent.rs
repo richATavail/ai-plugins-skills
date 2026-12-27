@@ -7,8 +7,9 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use crate::{
 	happened,
 	piece::{self, PieceId, Which},
+	session::Context,
 	settings::Settings,
-	text::{Moment, line},
+	text::{Moment, line, tokens},
 	trouble::Result,
 };
 
@@ -41,11 +42,14 @@ pub struct Agent {
 	pub is_unfinished: bool,
 	/// The file with all it said and did.
 	pub transcript: Option<String>,
+	/// How full its context is, or was at its end; `None` until it is told.
+	pub context: Option<Context>,
 }
 
 /// The columns that [`agent_of`] reads.
 const AGENT: &str = "id, session, piece, title, task, model, began_at, seen_at,
-	waits_since, ended_at, reported_at, is_unfinished, transcript";
+	waits_since, ended_at, reported_at, is_unfinished, transcript, tokens,
+	window";
 
 /// An agent from a row of [`AGENT`].
 fn agent_of(row: &Row<'_>) -> rusqlite::Result<Agent> {
@@ -66,7 +70,37 @@ fn agent_of(row: &Row<'_>) -> rusqlite::Result<Agent> {
 		reported_at: moment(10)?,
 		is_unfinished: row.get(11)?,
 		transcript: row.get(12)?,
+		context: row
+			.get::<_, Option<i64>>(13)?
+			.zip(row.get::<_, Option<i64>>(14)?)
+			.map(|(tokens, window)| Context {
+				tokens: tokens.unsigned_abs(),
+				window: window.unsigned_abs(),
+			}),
 	})
+}
+
+impl Agent {
+	/// Whether its context is as full as this many percent.
+	#[must_use]
+	pub fn is_full(&self, percent: u64) -> bool {
+		self.context
+			.map(Context::percent)
+			.is_some_and(|it| it >= percent)
+	}
+}
+
+/// Notes how full an agent's context is.
+///
+/// # Errors
+/// That it could not be written.
+pub fn has_size(write: &Connection, id: &str, size: Context) -> Result<()> {
+	let signed = |number: u64| i64::try_from(number).unwrap_or(i64::MAX);
+	write.execute(
+		"UPDATE agents SET tokens = ?2, window = ?3 WHERE id = ?1",
+		params![id, signed(size.tokens), signed(size.window)],
+	)?;
+	Ok(())
 }
 
 /// What an agent was started with.
@@ -265,13 +299,16 @@ pub fn ended(
 		params![id, now.0, how, has_reported, has_left_work],
 	)?;
 	let left = if has_left_work { ", unfinished" } else { "" };
+	let size = agent.context.map_or_else(String::new, |it| {
+		format!(", {} of {}", tokens(it.tokens), tokens(it.window))
+	});
 	happened::note(
 		write,
 		project,
 		(agent.piece, None),
 		now,
 		"agent ended",
-		&format!("{}: {how}{left}", agent.title),
+		&format!("{}: {how}{left}{size}", agent.title),
 	)
 }
 
