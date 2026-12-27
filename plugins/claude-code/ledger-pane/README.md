@@ -684,7 +684,9 @@ claude plugin marketplace update plugins-skills
 claude plugin update ledger-pane@plugins-skills
 ```
 
-Then run `/reload-plugins` in each chat that is open.
+Then run `/reload-plugins` in each chat that is open. In a chat where Claude used the plugin's tools before the
+update, type `/compact` after that: Claude Code keeps a tool's description until then, so Claude would not know of
+new options. A new chat has them at once.
 
 To remove it, `claude plugin uninstall ledger-pane@plugins-skills`. Your ledger stays, and so
 does the program, if you ran `/ledger-terminal`. Delete `~/.claude/ledger-pane/bin` for the

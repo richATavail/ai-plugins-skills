@@ -55,6 +55,10 @@ claude plugin marketplace update plugins-skills
 claude plugin update adversarial-review@plugins-skills
 ```
 
+Then run `/reload-plugins` in each chat that is open. In a chat where Claude used the plugin's tools before the
+update, type `/compact` after that: Claude Code keeps a tool's description until then, so Claude would not know of
+new options. A new chat has them at once.
+
 The install name is `adversarial-review@plugins-skills`: the marketplace is
 `plugins-skills`, not the repository's name. [`../README.md`](../README.md)
 covers older Claude Code, updating, the `No marketplace by that name` error,
