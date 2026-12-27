@@ -1,6 +1,6 @@
 # A second look at the mend alone
 
-Status: built, 2026-12-26; not released. Second of six steps from the first day's use (plan: D-1T3W, releases: D-FVP2). It goes on
+Status: built, 2026-12-26; released in 0.18.0. Second of six steps from the first day's use (plan: D-1T3W, releases: D-FVP2). It goes on
 from `2026-12-26-review-second-look-design.md`.
 
 ## Intent

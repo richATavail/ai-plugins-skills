@@ -1,6 +1,6 @@
 # What a reviewer records
 
-Status: built, 2026-12-26; not released. Fifth of six steps from the first day's use (plan: D-1T3W, releases: D-FVP2, places to look at: D-4MC9).
+Status: built, 2026-12-26; released in 0.19.0. Fifth of six steps from the first day's use (plan: D-1T3W, releases: D-FVP2, places to look at: D-4MC9).
 It goes on from `2026-12-25-review-what-a-run-says-design.md`.
 
 ## Intent

@@ -1,5 +1,18 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.19.0**
+
+- Two reviewers with a goal each: `--second-goal "<text>"` has a second reviewer judge the same state by another goal, as for a large change. The comparison shows what each was asked.
+- Any two finished reviews of one state can be compared, and not only two that were started together.
+- While a reviewer is at work, nothing in its review's folder names the other one.
+- Ask about places: `--look-at "<place or question>"` reaches a reviewer only once it has concluded by itself. It may then conclude again, and the report has both conclusions and what was found by asking.
+- Serious defects that were there before the change are listed apart. They count neither for the numbers nor for the conclusion, and are settled like the others before the review is closed.
+- What was not checked has IDs, such as `N1`. You can record what became of each, and closing a review names those nobody followed up.
+- A reviewer can correct its own finding, and the report keeps what it said before. Its last line has the counts from the tool, and none of its own.
+- Your personal project settings, `.claude/adversarial-review.local.toml`, count in every linked worktree now, below the worktree's own. Until now they were missing there without a word.
+- Ask Claude for the review settings to learn which file set what.
+- A start says whether the folder of the reviewers' copies was found in Claude Code's settings files, and points out an `additionalDirectories` that stands where it does nothing.
+
 **New in 0.18.0**
 
 - Reviews no longer fill your disk: when one ends, build output (whatever git ignores) is removed from the reviewer's copy. Your own files and the reviewer's trials stay. The next review of an exact state clears what older reviews left, too.

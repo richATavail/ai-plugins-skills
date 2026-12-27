@@ -1,6 +1,6 @@
 # Settings in every worktree
 
-Status: built, 2026-12-27; not released. Last of six steps from the first day's use (plan: D-1T3W, releases: D-FVP2). It goes on from
+Status: built, 2026-12-27; released in 0.19.0. Last of six steps from the first day's use (plan: D-1T3W, releases: D-FVP2). It goes on from
 `2026-12-23-review-choices-design.md` and `2026-12-25-review-place-design.md`.
 
 ## Intent

@@ -193,14 +193,20 @@ first round of user testing and the report changes that followed.
   reviewers (Opus at high) of a small program with planted faults, the one with `none` ran nothing and said so under not checked, and the other built with
   the jobs and the variable that the lines name. Both found every planted fault. Not tried so: a `deep` review with `none`, and a cache folder.
 
+- **Trial with real reviewers** (0.19.0), on a small program in a linked worktree, five reviewers on Opus, $2.68 with the sessions that started them. Two blind ones with a goal each: neither saw
+  the other, all 8 findings of the first were among the 9 of the second, which held a bad message to be high that the first, asked something else, held to be low. Both set the same older defect apart. Asked about places, both found one more, older
+  as well, and concluded again as before. Two reviewers sharing a run of existing code had their own counts and names, and one changed its conclusion after it was asked. The other had the same defect already: each of several is asked about
+  all places. A second look answered on 13 findings of both, was not given the older ones, and recorded one of those again.
+
 - **Settings in every worktree** (0.19.0): the program's tests hold the order of the files, that the main checkout's gives no leave, the file behind each value, and each place where Claude Code may have
   the permission for the copies. Files that are managed for a whole computer were not tried. That a session's own process hands `CLAUDE_CONFIG_DIR` on to the program was not tried either.
 
 - **What a reviewer records** (0.19.0): the program's tests hold corrections and what they keep, the counts, where an older defect counts and where not, gaps and what became of them, and
-  that no file of a run has the places before its reviewer concluded. The pane and the program share the cases on older defects. Not tried with a real reviewer.
+  that no file of a run has the places before its reviewer concluded. The pane and the program share the cases on older defects. With real reviewers see the trial below; none of them corrected
+  a finding or left a gap, so those two were not seen in use.
 
 - **Two goals, and any two compared** (0.19.0): the program's tests hold that each brief has its own goal alone, that no file in the folder of a run at work names the
-  other, what ends or takes away a run, each refusal by what differs, one partner a run, and pairs of older versions. Not tried with a real reviewer.
+  other, what ends or takes away a run, each refusal by what differs, one partner a run, and pairs of older versions.
 
 - **Two reviewers** (0.17.0): the program's tests hold that the briefs are the same and name nobody, each refusal with nothing left
   behind, the comparison from both sides, and whether one saw the other. The plugin's hold whose transcript is looked at. Two real reviewers (Sonnet at high and

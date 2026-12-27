@@ -1,6 +1,6 @@
 # Building on the person's terms
 
-Status: built, 2026-12-26; not released. Third of six steps from the first day's use (plan: D-1T3W, releases: D-FVP2). It goes on
+Status: built, 2026-12-26; released in 0.18.0. Third of six steps from the first day's use (plan: D-1T3W, releases: D-FVP2). It goes on
 from `2026-12-26-review-programs-design.md`.
 
 ## Intent

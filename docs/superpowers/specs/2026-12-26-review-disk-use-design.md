@@ -1,6 +1,6 @@
 # What a review holds on disk, and a chat that is not busy
 
-Status: built, 2026-12-26; not released. First of six steps from the first day's use (plan approved: D-1T3W; build output: D-WHW6; releases: D-FVP2).
+Status: built, 2026-12-26; released in 0.18.0. First of six steps from the first day's use (plan approved: D-1T3W; build output: D-WHW6; releases: D-FVP2).
 
 ## Intent
 
