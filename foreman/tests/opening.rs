@@ -51,9 +51,13 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		 ALTER TABLE agents DROP COLUMN window;
 		 ALTER TABLE agents DROP COLUMN compactions;
 		 ALTER TABLE agents DROP COLUMN full_told_at;";
-	for (version, without) in
-		[(1, format!("{second}{first}")), (2, second.to_owned())]
-	{
+	let third = "ALTER TABLE jobs DROP COLUMN cores;
+		 ALTER TABLE jobs DROP COLUMN cpu_ms;";
+	for (version, without) in [
+		(1, format!("{third}{second}{first}")),
+		(2, format!("{third}{second}")),
+		(3, third.to_owned()),
+	] {
 		let ground = Ground::new();
 		drop(ground.store());
 		let raw = Connection::open(ground.record()).expect("it opens");

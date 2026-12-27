@@ -2,18 +2,17 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
-**New in 0.1.4**
+**New in 0.1.5**
 
-Mended after the first hour of a real wave:
+- **Jobs share cores as well as memory.** A job says with `--cores` how many it takes, and waits until they are free. Without that, foreman goes by what the same command used the last time. It holds jobs back, and does not stop one from using more than it said. `cores` under `[machine]` leaves some for you.
+
+After the update, type `/reload-plugins` in every open chat and open foreman's views anew: older versions cannot read the record any more.
+
+Mended after a first user's report and the first hour of a real wave (0.1.3 and 0.1.4 were not released):
 
 - Answers that you gave no longer fill the state page. They are there in full where they are needed: on the page after a compaction or a handover, where they stand for good, and where an open piece waits for one. Else only the questions are named.
 - The message that an agent's context fills up says what its piece has by now, and advises by that: a fresh agent is of use only where something is done already.
 - A piece that is to wait for a question is answered with that question's title, and a number that the ledger does not have is refused.
-
-**New in 0.1.3**
-
-Mended after a first user's report:
-
 - The size of the session's context, and of its agents', goes by the window you set for compaction, and not by the model's. With 800k of 1M, what was called 70% was 88%.
 - What foreman has to tell comes with the next prompt, whoever sends it, and no longer a whole turn late in one of its own.
 - With its first piece, or `/foreman on`, a session's agents that are already at work are followed too, also after `/reload-plugins`. Before that the state page says that they are not followed, in place of "no agents at work".

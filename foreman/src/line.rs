@@ -28,6 +28,9 @@ pub struct Claim {
 	pub host: String,
 	/// How much memory it takes: what it expects, or holds where that is more.
 	pub needs: u64,
+	/// How many cores it takes; 0 where nobody knows, and then none is kept
+	/// free for it.
+	pub cores: u64,
 	/// Whether it wants the computer to itself.
 	pub is_alone: bool,
 	/// The longest it may run, in seconds.
@@ -37,13 +40,42 @@ pub struct Claim {
 	pub ends_in: Option<u64>,
 }
 
+/// What the jobs of this computer share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Room {
+	/// Memory, in bytes.
+	pub memory: u64,
+	/// Cores.
+	pub cores: u64,
+}
+
+impl Room {
+	/// Whether there is room for one more beside what these take.
+	fn has(self, taken: (u64, u64), claim: &Claim) -> bool {
+		taken.0.saturating_add(claim.needs) <= self.memory
+			// One that nobody knows the cores of is not held up for them.
+			&& (claim.cores == 0
+				|| taken.1.saturating_add(claim.cores) <= self.cores)
+	}
+}
+
+/// How much of the memory and of the cores some jobs take.
+fn taken_by<'a>(jobs: impl Iterator<Item = &'a Claim>) -> (u64, u64) {
+	jobs.fold((0, 0), |(memory, cores), it| {
+		(
+			memory.saturating_add(it.needs),
+			cores.saturating_add(it.cores),
+		)
+	})
+}
+
 /// Which of the waiting jobs may start now. `waiting` is in the order they came.
 ///
 /// They start in that order. One may go ahead of another that waits, if its own
 /// time limit ends before that one could start anyway, which is known only while
 /// it is known when each running job ends.
 #[must_use]
-pub fn next(waiting: &[Claim], running: &[Claim], share: u64) -> Vec<i64> {
+pub fn next(waiting: &[Claim], running: &[Claim], room: Room) -> Vec<i64> {
 	let mut running: Vec<Claim> = running.to_vec();
 	let mut may = Vec::new();
 	// For each computer, in how many seconds the first that waits could start.
@@ -52,15 +84,14 @@ pub fn next(waiting: &[Claim], running: &[Claim], share: u64) -> Vec<i64> {
 		let there: Vec<&Claim> =
 			running.iter().filter(|it| it.host == claim.host).collect();
 		let is_free = there.is_empty();
-		let taken: u64 =
-			there.iter().map(|it| it.needs).fold(0, u64::saturating_add);
+		let taken = taken_by(there.iter().copied());
 		// Another computer is one job's at a time. More than there is to share
 		// is as good as alone.
 		let fits = is_free
 			|| (claim.host.is_empty()
 				&& !claim.is_alone
 				&& !there.iter().any(|it| it.is_alone)
-				&& taken.saturating_add(claim.needs) <= share);
+				&& room.has(taken, claim));
 		let ahead: Vec<Option<u64>> = held_up
 			.iter()
 			.filter(|(host, _)| *host == claim.host)
@@ -73,7 +104,7 @@ pub fn next(waiting: &[Claim], running: &[Claim], share: u64) -> Vec<i64> {
 			may.push(claim.id);
 			running.push(claim.clone());
 		} else {
-			let starts_in = starts_in(claim, &there, share);
+			let starts_in = starts_in(claim, &there, room);
 			held_up.push((claim.host.as_str(), starts_in));
 		}
 	}
@@ -82,28 +113,40 @@ pub fn next(waiting: &[Claim], running: &[Claim], share: u64) -> Vec<i64> {
 
 /// In how many seconds a job could start, as the running ones end one after
 /// another; `None` where one that it waits for may take any time.
-fn starts_in(claim: &Claim, running: &[&Claim], share: u64) -> Option<u64> {
-	let mut ends: Vec<(u64, u64)> = running
+fn starts_in(claim: &Claim, running: &[&Claim], room: Room) -> Option<u64> {
+	let mut ends: Vec<(u64, &Claim)> = running
 		.iter()
-		.map(|it| Some((it.ends_in?, it.needs)))
+		.map(|it| Some((it.ends_in?, *it)))
 		.collect::<Option<_>>()?;
-	ends.sort_unstable();
+	ends.sort_unstable_by_key(|(at, _)| *at);
 	let wants_all = claim.is_alone || !claim.host.is_empty();
-	let mut taken: u64 = ends
-		.iter()
-		.map(|(_, needs)| *needs)
-		.fold(0, u64::saturating_add);
-	for (at, needs) in &ends {
-		taken = taken.saturating_sub(*needs);
-		if !wants_all && taken.saturating_add(claim.needs) <= share {
+	for (over, (at, _)) in ends.iter().enumerate() {
+		let left = ends[over + 1..].iter().map(|(_, it)| *it);
+		if !wants_all && room.has(taken_by(left), claim) {
 			return Some(*at);
 		}
 	}
 	Some(ends.last().map_or(0, |(at, _)| *at))
 }
 
-/// How long the last job took that did the same and passed, in seconds, and the
-/// most memory it held.
+/// What the last job took that did the same and passed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Usual {
+	/// How long it ran, in seconds.
+	pub seconds: u64,
+	/// The most memory it held, in bytes.
+	pub peak: u64,
+	/// How many cores it had on average.
+	pub cores: u64,
+}
+
+/// How many cores a job had on average, of so much time on all of them.
+#[must_use]
+pub fn cores_of(cpu_ms: u64, ran_ms: u64) -> u64 {
+	(cpu_ms + ran_ms / 2).checked_div(ran_ms).unwrap_or(0)
+}
+
+/// What the last job took that did the same and passed.
 ///
 /// # Errors
 /// That it could not be read.
@@ -112,33 +155,38 @@ pub fn usual(
 	project: &str,
 	command: &str,
 	host: &str,
-) -> Result<Option<(u64, u64)>> {
+) -> Result<Option<Usual>> {
 	let mut asked = read.prepare_cached(
-		"SELECT ran_ms, peak FROM jobs WHERE project = ?1 AND command = ?2
-			AND host = ?3 AND ended_at IS NOT NULL AND exit = 0
-			AND ended_by IS NULL
+		"SELECT ran_ms, peak, cpu_ms FROM jobs WHERE project = ?1
+			AND command = ?2 AND host = ?3 AND ended_at IS NOT NULL
+			AND exit = 0 AND ended_by IS NULL
 		 ORDER BY ended_at DESC, id DESC LIMIT 1",
 	)?;
 	let mut rows = asked.query_map([project, command, host], |row| {
-		Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+		let count = |at| {
+			Ok::<_, rusqlite::Error>(row.get::<_, i64>(at)?.unsigned_abs())
+		};
+		let (ran, cpu) = (count(0)?, count(2)?);
+		Ok(Usual {
+			seconds: ran / 1000,
+			peak: count(1)?,
+			cores: cores_of(cpu, ran),
+		})
 	})?;
-	let unsigned = |number: i64| u64::try_from(number).unwrap_or(0);
-	Ok(rows
-		.next()
-		.transpose()?
-		.map(|(ran, peak)| (unsigned(ran) / 1000, unsigned(peak))))
+	Ok(rows.next().transpose()?)
 }
 
 /// What the rule sees of a job.
-fn claim_of(read: &Connection, job: &Job, share: u64) -> Result<Claim> {
+fn claim_of(read: &Connection, job: &Job, room: Room) -> Result<Claim> {
 	let usual = usual(read, &job.project, &job.command, &job.host)?;
 	Ok(Claim {
 		id: job.id,
 		host: job.host.clone(),
-		needs: job.expects.min(share).max(job.held),
+		needs: job.expects.min(room.memory).max(job.held),
+		cores: job.cores.min(room.cores),
 		is_alone: job.is_alone,
 		most_seconds: job.most_seconds,
-		ends_in: usual.map(|(took, _)| took.saturating_sub(job.ran_ms / 1000)),
+		ends_in: usual.map(|it| it.seconds.saturating_sub(job.ran_ms / 1000)),
 	})
 }
 
@@ -149,7 +197,7 @@ fn claim_of(read: &Connection, job: &Job, share: u64) -> Result<Claim> {
 pub fn take_turn(
 	store: &mut Store,
 	id: i64,
-	share: u64,
+	room: Room,
 	now: Moment,
 ) -> Result<bool> {
 	let write = store.write()?;
@@ -164,17 +212,17 @@ pub fn take_turn(
 	let alive = processes::alive(&runners);
 	let mut claims = [Vec::new(), Vec::new()];
 	for job in &running {
-		claims[0].push(claim_of(&write, job, share)?);
+		claims[0].push(claim_of(&write, job, room)?);
 	}
 	for job in &waiting {
 		// At a kept place nobody waits, who could start or hold others up.
 		let is_there = job.id == id
 			|| job.runner.as_ref().is_some_and(|it| alive.contains(it));
 		if is_there {
-			claims[1].push(claim_of(&write, job, share)?);
+			claims[1].push(claim_of(&write, job, room)?);
 		}
 	}
-	let is_mine = next(&claims[1], &claims[0], share).contains(&id);
+	let is_mine = next(&claims[1], &claims[0], room).contains(&id);
 	if is_mine {
 		write.execute(
 			"UPDATE jobs SET began_at = ?2 WHERE id = ?1",
@@ -247,12 +295,19 @@ fn close(store: &mut Store, job: &Job, by: EndedBy, now: Moment) -> Result<()> {
 mod tests {
 	use super::*;
 
+	/// What there is to share in these tests.
+	const ROOM: Room = Room {
+		memory: 100,
+		cores: 8,
+	};
+
 	/// A job on this computer that needs so much of 100.
 	fn claim(id: i64, needs: u64) -> Claim {
 		Claim {
 			id,
 			host: String::new(),
 			needs,
+			cores: 0,
 			is_alone: false,
 			most_seconds: 100,
 			ends_in: None,
@@ -278,38 +333,65 @@ mod tests {
 	#[test]
 	fn they_start_in_the_order_they_came_as_far_as_there_is_room() {
 		let waiting = [claim(1, 40), claim(2, 40), claim(3, 40), claim(4, 5)];
-		assert_eq!(next(&waiting, &[], 100), [1, 2]);
-		assert_eq!(next(&waiting[2..], &[claim(1, 40)], 100), [3, 4]);
-		assert_eq!(next(&[], &[], 100), [0_i64; 0]);
+		assert_eq!(next(&waiting, &[], ROOM), [1, 2]);
+		assert_eq!(next(&waiting[2..], &[claim(1, 40)], ROOM), [3, 4]);
+		assert_eq!(next(&[], &[], ROOM), [0_i64; 0]);
+	}
+
+	#[test]
+	fn cores_are_shared_as_memory_is() {
+		let cores = |id, cores| Claim {
+			cores,
+			..claim(id, 10)
+		};
+		let waiting = [cores(1, 4), cores(2, 3), cores(3, 2)];
+		assert_eq!(next(&waiting, &[], ROOM), [1, 2]);
+		assert_eq!(next(&waiting[2..], &[cores(1, 7)], ROOM), [0_i64; 0]);
+		// One that nobody knows the cores of is held up by none.
+		assert_eq!(next(&[claim(4, 10)], &[cores(1, 8)], ROOM), [4]);
+		// It could start once the one with the most is over, and what is over
+		// before that goes ahead.
+		let running = [
+			Claim {
+				cores: 7,
+				..ending(8, 10, 100)
+			},
+			Claim {
+				cores: 1,
+				..ending(9, 10, 5)
+			},
+		];
+		let waiting = [cores(1, 4), claim(2, 10)];
+		assert_eq!(next(&waiting, &running, ROOM), [2]);
 	}
 
 	#[test]
 	fn one_that_needs_more_than_there_is_runs_by_itself() {
-		assert_eq!(next(&[claim(1, 900), claim(2, 1)], &[], 100), [1]);
+		assert_eq!(next(&[claim(1, 900), claim(2, 1)], &[], ROOM), [1]);
 		let running = [claim(9, 1)];
-		assert_eq!(next(&[claim(1, 900)], &running, 100), [0_i64; 0]);
+		assert_eq!(next(&[claim(1, 900)], &running, ROOM), [0_i64; 0]);
 	}
 
 	#[test]
 	fn alone_waits_for_all_and_holds_back_what_comes_after() {
 		let waiting = [alone(1), claim(2, 10)];
-		assert_eq!(next(&waiting, &[claim(9, 10)], 100), [0_i64; 0]);
-		assert_eq!(next(&waiting, &[], 100), [1]);
-		assert_eq!(next(&waiting[1..], &[alone(1)], 100), [0_i64; 0]);
+		assert_eq!(next(&waiting, &[claim(9, 10)], ROOM), [0_i64; 0]);
+		assert_eq!(next(&waiting, &[], ROOM), [1]);
+		assert_eq!(next(&waiting[1..], &[alone(1)], ROOM), [0_i64; 0]);
 	}
 
 	#[test]
 	fn one_goes_ahead_only_if_it_is_over_before_the_other_could_start() {
 		let waiting = [alone(1), claim(2, 10)];
 		// Its own limit is 100 seconds.
-		assert_eq!(next(&waiting, &[ending(9, 10, 100)], 100), [2]);
-		assert_eq!(next(&waiting, &[ending(9, 10, 99)], 100), [0_i64; 0]);
+		assert_eq!(next(&waiting, &[ending(9, 10, 100)], ROOM), [2]);
+		assert_eq!(next(&waiting, &[ending(9, 10, 99)], ROOM), [0_i64; 0]);
 		// Nobody knows when the running one ends.
-		assert_eq!(next(&waiting, &[claim(9, 10)], 100), [0_i64; 0]);
+		assert_eq!(next(&waiting, &[claim(9, 10)], ROOM), [0_i64; 0]);
 		// The first could start once the shorter of the two is over.
 		let running = [ending(8, 50, 60), ending(9, 40, 500)];
 		let waiting = [claim(1, 50), claim(2, 10)];
-		assert_eq!(next(&waiting, &running, 100), [0_i64; 0]);
+		assert_eq!(next(&waiting, &running, ROOM), [0_i64; 0]);
 	}
 
 	#[test]
@@ -318,7 +400,7 @@ mod tests {
 			host: "winbox".into(),
 			..claim(id, 1)
 		};
-		assert_eq!(next(&[on(1), on(2)], &[alone(9)], 100), [1]);
-		assert_eq!(next(&[on(2), claim(3, 1)], &[on(1)], 100), [3]);
+		assert_eq!(next(&[on(1), on(2)], &[alone(9)], ROOM), [1]);
+		assert_eq!(next(&[on(2), claim(3, 1)], &[on(1)], ROOM), [3]);
 	}
 }

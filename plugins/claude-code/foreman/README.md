@@ -142,6 +142,9 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
 
 - **All projects share one line.** A job waits until there is memory for it. It says how much with `--gb`; without that, foreman takes
   what the same command used the last time, or 8 GB. `--alone` waits for the computer to itself.
+- **Cores are shared too.** A job says with `--cores` how many it takes, and waits until they are free. Without that, foreman takes what
+  the same command used on average the last time; the first time it holds nothing back for cores. It does not stop a job from using more
+  than it said, so give your build tool the same number, such as `cargo build -j 4`.
 - **All jobs together may hold three quarters of your memory.** Beyond that, the one furthest over what it expected is stopped.
 - **`break` is for tests that break something on purpose.** They are stopped at 6 GB and 10 minutes, and need `--why`, which
   you see while they run.
@@ -190,6 +193,7 @@ be tried on a branch. What only you may set is ignored in the project's file, wi
 ```toml
 [machine]                       # only in ~/.claude/foreman.toml
 share_gb = 72                   # for all jobs together; without it, three quarters
+cores = 12                      # for all jobs together; without it, all there are
 leaves_running = ["sccache"]    # may go on in the background after a job
 
 [limits]

@@ -40,6 +40,8 @@ fn passed(kind: JobKind, part: Option<&str>, code: &Code) -> Job {
 		held: 0,
 		peak: 0,
 		ran_ms: 1,
+		cpu_ms: 0,
+		cores: 0,
 		stop_asked_at: None,
 		exit: Some(0),
 		ended_by: None,

@@ -84,6 +84,8 @@ pub struct Order {
 	pub part: Option<String>,
 	/// How much memory it expects to hold, in GB.
 	pub gb: Option<u64>,
+	/// How many cores it takes.
+	pub cores: Option<u64>,
 	/// Whether it wants the computer to itself.
 	pub is_alone: bool,
 	/// The longest it may take, in minutes.
@@ -164,6 +166,10 @@ struct Running {
 	share: u64,
 	/// The most it held.
 	peak: u64,
+	/// How long the processes of its commands that are over had a core.
+	cpu_before: u64,
+	/// The same of all of them, in milliseconds.
+	cpu_ms: u64,
 	/// How long it ran.
 	ran: Duration,
 	/// Those that may go on in the background, by what they are called.
@@ -416,9 +422,13 @@ pub fn run(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 		processes::memory().map_or(16 * GB, |total| total / 4 * 3)
 	});
 	let host = order.host.clone().unwrap_or_default();
-	let last = line::usual(store.read(), &plan.project, &plan.command, &host)?
-		.map(|(_, peak)| peak)
-		.filter(|&peak| peak > 0);
+	let room = line::Room {
+		memory: share,
+		cores: plan.settings.cores.unwrap_or_else(processes::cores),
+	};
+	let usual = line::usual(store.read(), &plan.project, &plan.command, &host)?;
+	let last = usual.map(|it| it.peak).filter(|&peak| peak > 0);
+	let cores = order.cores.or(usual.map(|it| it.cores)).unwrap_or(0);
 	let most_bytes = (plan.kind == JobKind::Break).then(|| {
 		order
 			.gb
@@ -438,9 +448,10 @@ pub fn run(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 			signed(expects),
 			most_bytes.map_or(-1, signed),
 			signed(plan.seconds.saturating_mul(count)),
+			signed(cores),
 		],
 	)?;
-	if let Some(code) = wait(&mut store, id, share)? {
+	if let Some(code) = wait(&mut store, id, room)? {
 		return Ok(code);
 	}
 	let logs = home.join(".claude/foreman/logs");
@@ -461,6 +472,8 @@ pub fn run(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 		most: Duration::from_secs(plan.seconds),
 		share,
 		peak: 0,
+		cpu_before: 0,
+		cpu_ms: 0,
 		ran: Duration::ZERO,
 		spared: plan.settings.leaves_running.clone(),
 		left: Vec::new(),
@@ -498,7 +511,7 @@ fn join(
 	plan: &Plan,
 	order: &Order,
 	host: &str,
-	[expects, most_bytes, most_seconds]: [i64; 3],
+	[expects, most_bytes, most_seconds, cores]: [i64; 4],
 ) -> Result<i64> {
 	let Some(runner) = processes::own() else {
 		return refused("this system does not tell of its processes");
@@ -541,7 +554,7 @@ fn join(
 		write.execute(
 			"UPDATE jobs SET runner = ?2, folder = ?3, expects = ?4,
 				is_alone = ?5, most_bytes = NULLIF(?6, -1), most_seconds = ?7,
-				why = ?8, waits_seen_at = ?9 WHERE id = ?1",
+				why = ?8, waits_seen_at = ?9, cores = ?10 WHERE id = ?1",
 			params![
 				id,
 				runner,
@@ -551,7 +564,8 @@ fn join(
 				most_bytes,
 				most_seconds,
 				order.why.as_deref().map(crate::text::line),
-				now.0
+				now.0,
+				cores
 			],
 		)?;
 		id
@@ -559,9 +573,9 @@ fn join(
 		write.execute(
 			"INSERT INTO jobs (project, piece, wave, kind, part, why, command,
 				folder, host, expects, is_alone, most_bytes, most_seconds,
-				asked_at, waits_seen_at, runner)
+				asked_at, waits_seen_at, runner, cores)
 			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
-				NULLIF(?12, -1), ?13, ?14, ?14, ?15)",
+				NULLIF(?12, -1), ?13, ?14, ?14, ?15, ?16)",
 			params![
 				plan.project,
 				piece,
@@ -577,7 +591,8 @@ fn join(
 				most_bytes,
 				most_seconds,
 				now.0,
-				runner
+				runner,
+				cores
 			],
 		)?;
 		write.last_insert_rowid()
@@ -587,7 +602,7 @@ fn join(
 }
 
 /// Waits until it is the job's turn. Gives an exit code where that never comes.
-fn wait(store: &mut Store, id: i64, share: u64) -> Result<Option<i32>> {
+fn wait(store: &mut Store, id: i64, room: line::Room) -> Result<Option<i32>> {
 	let mut told = Instant::now();
 	loop {
 		let now = Moment::now();
@@ -614,7 +629,7 @@ fn wait(store: &mut Store, id: i64, share: u64) -> Result<Option<i32>> {
 			println!("stopped by the person while it waited");
 			return Ok(Some(143));
 		}
-		if line::take_turn(store, id, share, now)? {
+		if line::take_turn(store, id, room, now)? {
 			return Ok(None);
 		}
 		if told.elapsed() > Duration::from_secs(30) {
@@ -945,6 +960,7 @@ impl Running {
 			let _ = gate.write_all(b"1");
 		}
 		let ended = self.watch(&mut family, child.as_mut(), log);
+		self.cpu_before = self.cpu_ms;
 		self.tell_guard("over");
 		// What had to be ended is not waited for by anyone else.
 		let _ = child.inner_mut().try_wait();
@@ -994,6 +1010,7 @@ impl Running {
 			took += passed;
 			self.ran += passed;
 			self.peak = self.peak.max(held);
+			self.cpu_ms = self.cpu_before.saturating_add(family.cpu_ms());
 			if let Some(exit) = exit {
 				self.end_rest(family);
 				self.progress(0);
@@ -1207,7 +1224,8 @@ impl Running {
 		write.execute(
 			"UPDATE jobs SET ended_at = ?2, exit = ?3, ended_by = ?4, tree = ?5,
 				commit_id = ?6, untracked = ?7, code = ?8, failed = ?9,
-				log = ?10, held = 0, peak = ?11, ran_ms = ?12
+				log = ?10, held = 0, peak = ?11, ran_ms = ?12,
+				cpu_ms = ?13
 			 WHERE id = ?1 AND ended_at IS NULL",
 			params![
 				self.id,
@@ -1223,7 +1241,8 @@ impl Running {
 				serde_json::to_string(failed).unwrap_or_default(),
 				project::written(log),
 				signed(self.peak),
-				i64::try_from(self.ran.as_millis()).unwrap_or(i64::MAX)
+				i64::try_from(self.ran.as_millis()).unwrap_or(i64::MAX),
+				signed(self.cpu_ms)
 			],
 		)?;
 		let job = crate::job::find(&write, self.id)?;
@@ -1278,9 +1297,14 @@ impl Running {
 				self.left.join(", ")
 			)
 		};
+		let ran = u64::try_from(self.ran.as_millis()).unwrap_or(u64::MAX);
+		let cores = match line::cores_of(self.cpu_ms, ran) {
+			0 | 1 => String::new(),
+			cores => format!(" · {cores} cores"),
+		};
 		let _ = writeln!(
 			out,
-			"foreman: {} of {} {how} · {} · at most {} · log {}{left}",
+			"foreman: {} of {} {how} · {} · at most {}{cores} · log {}{left}",
 			plan.kind.title(),
 			plan.subject,
 			lasting(self.ran.as_secs()),

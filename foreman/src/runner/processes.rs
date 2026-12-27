@@ -188,6 +188,13 @@ pub fn alive(names: &[&str]) -> HashSet<String> {
 		.collect()
 }
 
+/// How many cores this computer has.
+#[must_use]
+pub fn cores() -> u64 {
+	let count = std::thread::available_parallelism();
+	count.map_or(1, |it| u64::try_from(it.get()).unwrap_or(1))
+}
+
 /// The memory that this computer has, in bytes.
 #[must_use]
 pub fn memory() -> Option<u64> {
@@ -224,6 +231,9 @@ pub struct Family {
 	others: BTreeSet<(u32, u64)>,
 	/// Whether the computer has almost no memory left.
 	pub is_low: bool,
+	/// How long each of its processes had a core as last seen, in
+	/// milliseconds, also of those that are over; by number and start.
+	had_core: BTreeMap<(u32, u64), u64>,
 }
 
 impl Family {
@@ -250,6 +260,7 @@ impl Family {
 			mark: format!("{MARK}={mark}"),
 			others: BTreeSet::new(),
 			is_low: false,
+			had_core: BTreeMap::new(),
 		})
 	}
 
@@ -259,7 +270,10 @@ impl Family {
 		self.system.refresh_processes_specifics(
 			ProcessesToUpdate::All,
 			true,
-			ProcessRefreshKind::nothing().with_memory().without_tasks(),
+			ProcessRefreshKind::nothing()
+				.with_memory()
+				.with_cpu()
+				.without_tasks(),
 		);
 		self.system.refresh_memory();
 		// The least part of the memory that is left before all of it suffers.
@@ -311,8 +325,25 @@ impl Family {
 			.filter_map(|pid| all.get(&Pid::from_u32(*pid)))
 			.map(held_by)
 			.fold(0, u64::saturating_add);
+		for (pid, member) in &members {
+			if let Some(process) = all.get(&Pid::from_u32(*pid)) {
+				let time = process.accumulated_cpu_time();
+				let had =
+					self.had_core.entry((*pid, member.start)).or_default();
+				*had = time.max(*had);
+			}
+		}
 		self.members = members;
 		held
+	}
+
+	/// How long its processes had a core so far, all together, in
+	/// milliseconds. One that comes and goes between two looks is not in it.
+	#[must_use]
+	pub fn cpu_ms(&self) -> u64 {
+		self.had_core
+			.values()
+			.fold(0, |all, it| all.saturating_add(*it))
 	}
 
 	/// Looks once into the surroundings of each new process that nobody known

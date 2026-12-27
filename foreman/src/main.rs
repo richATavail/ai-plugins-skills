@@ -34,6 +34,7 @@ its exit code; 124 at its time limit, and 137 at its memory limit. Without
   --as build|quick|full|system|break
   --part <name>     which part of the full checks it is
   --gb <n>          how much memory it takes; for break the most it may take
+  --cores <n>       how many cores it takes; it waits until they are free
   --alone           it wants the computer to itself
   --minutes <n>     the longest it may take
   --why <text>      with break: what is broken, and to see what
@@ -96,6 +97,7 @@ fn order(words: &[&str]) -> Result<Order, String> {
 			"--as" => order.kind = value()?,
 			"--part" => order.part = Some(value()?),
 			"--gb" => order.gb = Some(number()?),
+			"--cores" => order.cores = Some(number()?),
 			"--minutes" => order.minutes = Some(number()?),
 			"--why" => order.why = Some(value()?),
 			"--on" => order.host = Some(value()?),

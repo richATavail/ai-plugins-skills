@@ -183,8 +183,8 @@ fn look(
 	let mut usual = HashMap::new();
 	for job in &state.jobs {
 		let last = line::usual(read, &job.project, &job.command, &job.host)?;
-		if let Some((seconds, _)) = last {
-			usual.insert(job.id, seconds);
+		if let Some(last) = last {
+			usual.insert(job.id, last.seconds);
 		}
 	}
 	let left_at = read

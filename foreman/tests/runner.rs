@@ -50,6 +50,19 @@ fn naughty() {
 			}
 			assert!(held.iter().all(|it| it[0] == 7));
 		}
+		// Keeps so many cores busy for three seconds.
+		"burn" => {
+			let over = Instant::now() + Duration::from_secs(3);
+			thread::scope(|scope| {
+				for _ in 0..number {
+					scope.spawn(|| {
+						while Instant::now() < over {
+							std::hint::spin_loop();
+						}
+					});
+				}
+			});
+		}
 		// Starts another that does the same with one less, and waits.
 		"nest" => {
 			let act = if number > 0 {
@@ -474,6 +487,62 @@ fn a_server_is_ended_with_its_job_unless_the_person_lets_it() {
 	// But never one of a job that breaks something.
 	let (_, text) = run(&words("break", &["--why", "a server"]));
 	assert!(!text.contains("still runs"), "{text}");
+}
+
+/// Two that fit in memory still wait for each other's cores.
+#[test]
+fn a_job_waits_until_the_cores_it_takes_are_free() {
+	let yard = Yard::new();
+	fs::create_dir_all(yard.home().join(".claude")).expect("it is made");
+	let text = "[machine]\ncores = 4\n";
+	fs::write(yard.home().join(".claude/foreman.toml"), text)
+		.expect("it is written");
+	let mut one = yard
+		.act(
+			"stay cores",
+			&["--as", "build", "--gb", "1", "--cores", "3"],
+		)
+		.spawn()
+		.expect("it starts");
+	yard.until("runs", |jobs| {
+		jobs.first().is_some_and(|job| job.process.is_some())
+	});
+	let quick = |cores: &str| {
+		let words = [
+			"--piece", "W-1", "--as", "quick", "--gb", "1", "--cores", cores,
+			"--", "git", "status",
+		];
+		yard.runner(&yard.tree, "", &words)
+			.spawn()
+			.expect("it starts")
+	};
+	let mut fits = quick("1");
+	assert_eq!(fits.wait().expect("it ends").code(), Some(0));
+	let mut waits = quick("2");
+	yard.until("waits", |jobs| jobs.len() == 3);
+	thread::sleep(Duration::from_millis(2500));
+	assert_eq!(yard.jobs()[2].began_at, None);
+	yard.sql("UPDATE jobs SET stop_asked_at = 1 WHERE id = 1");
+	one.wait().expect("it ends");
+	assert_eq!(waits.wait().expect("it ends").code(), Some(0));
+}
+
+/// What a job used is what the same command is taken to need the next time.
+#[test]
+fn the_cores_that_a_job_had_are_measured() {
+	let yard = Yard::new();
+	let run = || {
+		let ran = yard.act("burn 2", &["--as", "build"]).output();
+		assert_eq!(ran.expect("it runs").status.code(), Some(0));
+	};
+	run();
+	run();
+	let jobs = yard.jobs();
+	let (cpu, ran) = (jobs[0].cpu_ms, jobs[0].ran_ms);
+	// A busy computer may give it less than it could use, and never more.
+	assert!(cpu > 500 && cpu <= ran * 5 / 2, "{cpu} ms in {ran} ms");
+	assert_eq!(jobs[0].cores, 0);
+	assert_eq!(jobs[1].cores, foreman::line::cores_of(cpu, ran));
 }
 
 /// Writes the person's share of memory.

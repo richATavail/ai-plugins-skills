@@ -170,6 +170,9 @@ pub struct Job {
 	pub host: String,
 	/// How much memory it expects to hold, in bytes.
 	pub expects: u64,
+	/// How many cores it takes, by its own word or by what it used the last
+	/// time; 0 where nobody knows.
+	pub cores: u64,
 	/// Whether it wants the computer to itself.
 	pub is_alone: bool,
 	/// The most it may hold, where it is held to that.
@@ -194,6 +197,8 @@ pub struct Job {
 	pub peak: u64,
 	/// How long it ran while the computer was awake, in milliseconds.
 	pub ran_ms: u64,
+	/// How long its processes had a core, all together, in milliseconds.
+	pub cpu_ms: u64,
 	/// When the person asked to stop it.
 	pub stop_asked_at: Option<Moment>,
 	/// What it ended with.
@@ -232,10 +237,12 @@ impl Job {
 }
 
 /// The columns that [`job_of`] reads.
-pub(crate) const JOB: &str = "id, project, piece, wave, kind, part, why, command,
+pub(crate) const JOB: &str =
+	"id, project, piece, wave, kind, part, why, command,
 	folder, host, expects, is_alone, most_bytes, most_seconds, asked_at,
 	waits_seen_at, began_at, ended_at, runner, process, held, peak, ran_ms,
-	stop_asked_at, exit, ended_by, tree, commit_id, untracked, code, failed, log";
+	stop_asked_at, exit, ended_by, tree, commit_id, untracked, code, failed, log,
+	cores, cpu_ms";
 
 /// A count that the record holds as a signed number.
 fn count(row: &Row<'_>, at: usize) -> rusqlite::Result<u64> {
@@ -304,6 +311,8 @@ pub(crate) fn job_of(row: &Row<'_>) -> rusqlite::Result<Job> {
 			.and_then(|text| serde_json::from_str(&text).ok())
 			.unwrap_or_default(),
 		log: row.get(31)?,
+		cores: count(row, 32)?,
+		cpu_ms: count(row, 33)?,
 	})
 }
 

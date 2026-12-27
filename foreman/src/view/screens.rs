@@ -568,7 +568,14 @@ fn job_row(job: &Job, found: &Found, room: Room) -> Row {
 	} else {
 		gigabytes(job.expects)
 	};
-	let right = muted(format!("{memory} {takes}").trim());
+	let cores = match job.cores {
+		0 => String::new(),
+		cores => format!(
+			" · {}",
+			counted(usize::try_from(cores).unwrap_or(0), "core")
+		),
+	};
+	let right = muted(format!("{memory}{cores} {takes}").trim());
 	Row::of(&Key::Job(job.id), left, vec![right])
 }
 

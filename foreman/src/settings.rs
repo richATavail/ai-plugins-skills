@@ -32,6 +32,8 @@ pub struct Settings {
 	/// How much memory all jobs together may hold, in bytes; `None` for three
 	/// quarters of the computer's.
 	pub share: Option<u64>,
+	/// How many cores all jobs together may take; `None` for all there are.
+	pub cores: Option<u64>,
 	/// The most a `break` job may hold, in bytes.
 	pub break_bytes: u64,
 	/// The longest a `break` job may run, in minutes.
@@ -73,6 +75,7 @@ impl Default for Settings {
 	fn default() -> Self {
 		Self {
 			share: None,
+			cores: None,
 			break_bytes: 6 * GB,
 			break_minutes: 10,
 			other_minutes: 180,
@@ -196,6 +199,9 @@ impl Reading<'_> {
 				if let Some(names) = self.texts(&name, value) {
 					self.into.leaves_running = names;
 				}
+			}
+			("machine", "cores") if !self.is_tracked => {
+				self.into.cores = self.number(&name, value).or(self.into.cores);
 			}
 			("machine", "share_gb") if !self.is_tracked => {
 				if let Some(number) = self.number(&name, value) {
@@ -334,7 +340,7 @@ impl Reading<'_> {
 			},
 			(
 				"machine" | "context" | "agents" | "links" | "after_landing",
-				"share_gb" | "tell_at_percent" | "silent_minutes"
+				"share_gb" | "cores" | "tell_at_percent" | "silent_minutes"
 				| "waiting_minutes" | "full_percent" | "workers" | "ledger"
 				| "reviews" | "do",
 			) if self.is_tracked => {}
@@ -428,6 +434,10 @@ impl Settings {
 			|| "# share_gb: three quarters of this computer's memory".into(),
 			|share| format!("share_gb = {}", share / GB),
 		));
+		lines.push(self.cores.map_or_else(
+			|| "# cores: all that this computer has".into(),
+			|cores| format!("cores = {cores}"),
+		));
 		lines.extend([
 			format!("leaves_running = {}", list(&self.leaves_running)),
 			"\n[limits]".into(),
@@ -503,7 +513,7 @@ mod tests {
 
 	#[test]
 	fn what_is_in_force_reads_back_as_it_was() {
-		let set = "[machine]\nshare_gb = 40\n[limits]\nminutes = 90\n\
+		let set = "[machine]\nshare_gb = 40\ncores = 6\n[limits]\nminutes = 90\n\
 			[limits.break]\ngb = 3\n[full]\nparts = [\"a \\\"b\\\"\"]\n\
 			[kinds]\nchore = [\"quick\"]\n[handoff]\nread = [\"r.md\"]\n\
 			[context]\ntell_at_percent = [30]\n[agents]\nsilent_minutes = 5\n\
