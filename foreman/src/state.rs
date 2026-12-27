@@ -132,6 +132,8 @@ pub struct State {
 	pub settled: Vec<Decision>,
 	/// The standing approvals.
 	pub approvals: Vec<Approval>,
+	/// The decisions whose standing approval the person ended.
+	pub ended: Vec<String>,
 	/// The open flags.
 	pub flags: Vec<Flag>,
 	/// The notes.
@@ -305,16 +307,21 @@ fn record_landings(
 				wave.session.as_str(),
 				true,
 				landing,
-				None,
+				standing.tip.as_deref(),
 				Vec::new(),
 			));
 		}
 	}
-	if landings.is_empty() {
+	let seen = own_commits(pieces, waves);
+	if landings.is_empty() && seen.is_empty() {
 		return Ok(false);
 	}
+	let is_new = !landings.is_empty();
 	let project = &asker.project;
 	let write = store.write()?;
+	for (subject, commit) in seen {
+		piece::saw(&write, project, &subject, commit)?;
+	}
 	for (subject, session, has_follow_ups, landing, tip, its) in landings {
 		if !piece::land(&write, project, &subject, landing, tip)? {
 			continue;
@@ -326,10 +333,69 @@ fn record_landings(
 		}
 		if let Subject::Piece(id) = subject {
 			keep_reviews(&write, project, id, &its)?;
+			let left = pieces.iter().find(|(piece, ..)| piece.id == id);
+			if let Some((_, standing, _)) = left
+				&& standing.changes > 0
+				&& let Some(folder) = &standing.worktree
+			{
+				let what = format!(
+					"{id} landed, and {} in {} not committed: see whether \
+					 anything of it is still wanted",
+					match standing.changes {
+						1 => "1 file is".to_owned(),
+						count => format!("{count} files are"),
+					},
+					folder.display()
+				);
+				follow::add(
+					&write,
+					(project, session),
+					Some(id),
+					&what,
+					&Due::Now,
+					asker.now,
+				)?;
+			}
 		}
 	}
 	write.commit()?;
-	Ok(true)
+	Ok(is_new)
+}
+
+/// The last commits of open work that the record has not seen. One that
+/// several pieces are at is the work of none in particular: a piece may only
+/// have been brought up to another that it goes on from.
+fn own_commits<'a>(
+	pieces: &'a [Stood<Piece>],
+	waves: &'a [Stood<Wave>],
+) -> Vec<(Subject, &'a str)> {
+	let mut seen = Vec::new();
+	for (piece, standing, _) in pieces {
+		let is_shared = |tip: &String| {
+			pieces.iter().any(|(other, stands, _)| {
+				other.id != piece.id
+					&& !other.is_finished()
+					&& stands.tip.as_ref() == Some(tip)
+			})
+		};
+		if let Some(tip) = &standing.own_tip
+			&& !piece.is_finished()
+			&& piece.last_commit.as_ref() != Some(tip)
+			&& !is_shared(tip)
+		{
+			seen.push((Subject::Piece(piece.id), tip.as_str()));
+		}
+	}
+	for (wave, standing, _) in waves {
+		if let Some(tip) = &standing.own_tip
+			&& wave.landed.is_none()
+			&& wave.dropped.is_none()
+			&& wave.last_commit.as_ref() != Some(tip)
+		{
+			seen.push((Subject::Wave(wave.name.clone()), tip.as_str()));
+		}
+	}
+	seen
 }
 
 /// Adds what the person has set to be done after every landing.
@@ -650,6 +716,7 @@ pub fn look(store: &mut Store, asker: &Asker) -> Result<State> {
 		later,
 		settled,
 		approvals: approval::standing(store.read(), project)?,
+		ended: approval::ended(store.read(), project)?,
 		flags,
 		notes: follow::notes(store.read(), project)?,
 		settings,
@@ -690,11 +757,8 @@ fn follow_ups(
 			.iter()
 			.any(|wave| wave.name == *name && wave.landed.is_some()),
 	};
-	let is_settled = |id: &str| {
-		decisions
-			.iter()
-			.any(|it| it.id == id && it.settled.is_some())
-	};
+	let is_settled =
+		|id: &str| decisions.iter().any(|it| it.id == id && it.is_decided());
 	let all = follow::open(read, project)?;
 	Ok(all
 		.into_iter()

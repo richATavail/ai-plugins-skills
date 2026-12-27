@@ -1036,3 +1036,50 @@ fn a_run_is_not_its_own_partner() {
 		answer.expect("it hangs").expect_err("it is refused");
 	}
 }
+
+/// Another program reads what was reviewed, by whom, and what came of it.
+#[test]
+fn others_read_a_review_with_its_tree_and_its_findings() {
+	let project = Project::new(LEAVE);
+	let tree = git(&project.root(), &["write-tree"]).trim().to_owned();
+	let read =
+		|| common::read(&project.held.path().join("home"), &project.root());
+	assert_eq!(read(), Vec::<Value>::new());
+	let (one, two) = project.two();
+	let id = |run: &Path| json!(run.file_name().expect("it").to_str());
+	let of = |run: &Path| {
+		let all = read();
+		assert_eq!(all.len(), 2);
+		all.into_iter()
+			.find(|it| it["id"] == id(run))
+			.expect("it is there")
+	};
+	let first = of(&one);
+	assert_eq!(first["state"], "running");
+	assert_eq!(first["tree"], json!(tree));
+	assert_eq!(first["worktree"], json!(common::real(&project.root())));
+	assert_eq!(first["pair"], id(&two));
+	assert_eq!([&first["conclusion"], &first["since"]], [&Value::Null; 2]);
+	assert!(first["began_at"].as_u64().is_some_and(|at| at > 0));
+	assert_eq!(of(&two)["model"], "sonnet");
+	project.found(&one, "F1", 1, "wrong");
+	project.finish(&one);
+	let first = of(&one);
+	assert_eq!(first["state"], "complete");
+	assert_eq!(
+		first["findings"],
+		json!({
+			"open": 1, "fixed": 0, "deferred": 0, "invalid": 0,
+		})
+	);
+	assert!(first["conclusion"].is_string(), "{first}");
+	// One that nobody is at work on any more does not run for ever.
+	let long_ago =
+		std::time::SystemTime::now() - Duration::from_secs(24 * 60 * 60);
+	for entry in fs::read_dir(&two).expect("it reads").flatten() {
+		let file = fs::File::options().write(true).open(entry.path());
+		let set = file.expect("it opens").set_modified(long_ago);
+		set.expect("it is set");
+	}
+	assert_eq!(of(&two)["state"], "failed");
+}

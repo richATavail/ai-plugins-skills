@@ -1023,7 +1023,8 @@ async function captureQuestions(
         ledgerSession: current.session,
         title: asked.title,
         options: asked.options,
-        source: 'question',
+        // Closed by itself while they were away, it was answered by nobody.
+        source: isIdleTimeout ? 'timeout' : 'question',
         sessionId,
         status: asked.answer === null ? 'open' : 'resolved',
         resolution: asked.answer,

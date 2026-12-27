@@ -1,0 +1,118 @@
+//! What other programs read of the ledger: `ledger-pane read`.
+//!
+//! It gives the decisions of a project as JSON, and never what is private to
+//! the person: an answer held in a batch is not told of until it is sent. The
+//! answer names its form in `format`, which changes only when an older reader
+//! would misread it; a new field is no such change.
+
+use std::path::Path;
+
+use rusqlite::Row;
+use serde_json::{Value, json};
+
+use crate::store::{Ledger, LedgerError};
+
+/// The form of the answer.
+const FORMAT: u32 = 1;
+
+/// Which decisions are asked for: those of one project that are open, those
+/// settled since a time, and those named.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Wanted {
+	/// The project, by its folder.
+	pub project: String,
+	/// A time as the ledger writes it; `None` for none that are settled.
+	pub since: Option<String>,
+	/// IDs of decisions that are given however long ago they were settled.
+	pub ids: Vec<String>,
+}
+
+/// A decision's row with what the person said of it, as `answer_words`,
+/// `answer_at` and `answer_by`.
+///
+/// Who answered is told apart so: an answer that was sent from the ledger is
+/// an event by the person, and so is a decision they settled there. One from
+/// a chat's question dialog is in the row alone, which was made settled. The
+/// dialog's own closing is written as another source. Anything else is what an
+/// agent settled the decision with. An answer to an older wording, or from
+/// before it was reopened, counts for nothing.
+pub(crate) const DECISIONS: &str = "
+WITH asked AS (
+  SELECT items.*, COALESCE((SELECT MAX(x.seq) FROM events AS x
+      WHERE x.project = items.project AND x.tracker = items.tracker
+        AND x.item_id = items.id AND x.action IN ('edited', 'reopened')), 0)
+    AS turned
+  FROM items
+  WHERE items.project = :project AND items.kind = 'decision'
+    AND (items.settled_at IS NULL OR items.settled_at >= :since
+      OR items.id IN (SELECT value FROM json_each(:ids)))
+), said AS (
+  SELECT asked.*, (SELECT MAX(e.seq) FROM events AS e
+      WHERE e.project = asked.project AND e.tracker = asked.tracker
+        AND e.item_id = asked.id AND e.actor = 'person'
+        AND e.seq > asked.turned
+        AND (e.action IN ('answered', 'replied')
+          OR (e.action = 'resolved' AND e.detail IS NOT NULL)))
+    AS answered
+  FROM asked
+)
+SELECT said.id, said.title, said.options, said.status, said.resolution,
+  said.created_at, said.settled_at, said.session_id, topics.name AS topic,
+  CASE WHEN e.seq IS NOT NULL THEN e.detail
+    WHEN said.source IN ('question', 'timeout')
+      AND said.settled_at = said.created_at THEN said.resolution
+    END AS answer_words,
+  COALESCE(e.at, said.settled_at) AS answer_at,
+  CASE WHEN e.seq IS NOT NULL THEN 'ledger'
+    WHEN said.source = 'timeout' THEN 'nobody' ELSE 'dialog'
+    END AS answer_by
+FROM said LEFT JOIN events AS e ON e.seq = said.answered
+LEFT JOIN sessions ON sessions.project = said.project
+  AND sessions.id = said.ledger_session
+LEFT JOIN topics ON topics.project = sessions.project
+  AND topics.id = sessions.topic
+ORDER BY said.created_at, said.id";
+
+/// Reads a row of [`DECISIONS`].
+pub(crate) fn decision(row: &Row<'_>) -> rusqlite::Result<Value> {
+	let text = |name: &str| row.get::<_, Option<String>>(name);
+	let options = text("options")?.unwrap_or_default();
+	let answer = text("answer_words")?;
+	let settled = text("settled_at")?;
+	let status = text("status")?.unwrap_or_default();
+	Ok(json!({
+		"id": text("id")?,
+		"title": text("title")?,
+		"options": serde_json::from_str::<Value>(&options)
+			.unwrap_or_else(|_| json!([])),
+		"topic": text("topic")?,
+		"raised_at": text("created_at")?,
+		"raised_by_session": text("session_id")?,
+		"answer": answer.map(|words| Ok::<_, rusqlite::Error>(json!({
+			"words": words,
+			"at": text("answer_at")?,
+			"by": text("answer_by")?,
+		}))).transpose()?,
+		"settled": settled.map(|at| Ok::<_, rusqlite::Error>(json!({
+			"outcome": if status == "dropped" { "dropped" } else { "resolved" },
+			"words": text("resolution")?,
+			"at": at,
+		}))).transpose()?,
+	}))
+}
+
+/// Gives the decisions of a ledger that are asked for, the oldest first. There
+/// are none where there is no ledger yet.
+///
+/// # Errors
+/// That the ledger cannot be read.
+pub fn decisions(
+	database: &Path,
+	wanted: &Wanted,
+) -> Result<Value, LedgerError> {
+	let decisions = match Ledger::open_existing(database)? {
+		Some(ledger) => ledger.decisions(wanted)?,
+		None => Vec::new(),
+	};
+	Ok(json!({"format": FORMAT, "decisions": decisions}))
+}

@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use crate::{
-	agent::Agent,
+	agent::{self, Agent},
 	happened,
 	job::Job,
 	link::ledger::Decision,
@@ -30,14 +30,21 @@ fn said(text: &str) -> String {
 	clip(&line(text), MOST)
 }
 
+/// Text of others in quotation marks, whole, which it cannot end itself.
+fn quoted(text: &str) -> String {
+	format!("\"{}\"", line(text).replace(['"', '“', '”'], "'"))
+}
+
 /// The page while it is made: lines under labels.
 #[derive(Default)]
 struct Page(Vec<String>);
 
 impl Page {
 	/// Adds lines under a label, which stands before the first.
+	/// Whatever a line has in it, it stays one.
 	fn add(&mut self, label: &str, lines: impl IntoIterator<Item = String>) {
 		for (at, line) in lines.into_iter().enumerate() {
+			let line = line.replace(char::is_control, " ");
 			let label = if at == 0 { label } else { "" };
 			self.0
 				.push(format!("{label:<9}{line}").trim_end().to_owned());
@@ -48,11 +55,11 @@ impl Page {
 /// A step in a few words, where it is worth saying.
 fn step_words(line: &StepLine) -> Option<String> {
 	let title = line.step.title();
-	let lacking: Vec<&str> = line
+	let lacking: Vec<String> = line
 		.parts
 		.iter()
 		.filter(|(_, state)| !matches!(state, StepState::Passed))
-		.map(|(part, _)| part.as_str())
+		.map(|(part, _)| said(part))
 		.collect();
 	let of = if lacking.is_empty() {
 		String::new()
@@ -96,8 +103,8 @@ fn stage_words(stage: &Stage) -> String {
 const fn unseen_words(unseen: Unseen) -> &'static str {
 	match unseen {
 		Unseen::BranchGone => {
-			"its branch is gone or renamed: say its branch with change, or \
-			 drop it"
+			"its branch is gone or renamed: say its branch with change, or the \
+			 commit it landed as with landed, or drop it"
 		}
 		Unseen::WorktreeGone => "its worktree is gone",
 	}
@@ -130,6 +137,13 @@ fn piece_line(look: &PieceLook, state: &State) -> String {
 	}
 	if let Some(unseen) = look.standing.unseen {
 		parts.push(unseen_words(unseen).into());
+	}
+	if look.standing.is_merged {
+		parts.push("what is committed is in the main branch".into());
+	}
+	if look.standing.changes > 0 {
+		let count = counted(look.standing.changes, "file");
+		parts.push(format!("{count} not committed"));
 	}
 	let lacking: Vec<_> = look.steps.iter().filter_map(step_words).collect();
 	if lacking.is_empty() && !look.steps.is_empty() {
@@ -218,14 +232,15 @@ fn approval_line(decision: &Decision, now: Moment) -> Option<String> {
 		.map(|it| it.at)
 		.or_else(|| decision.settled.as_ref().map(|it| it.at))?;
 	// The question and the answer are given in full: cut, an approval could
-	// lose what it is for.
+	// lose what it is for. Who answered stands before the answer, whose words
+	// could else say it.
 	Some(format!(
-		"{} \"{}\" {}, {}, {}",
+		"{} {} {}, {}: {}",
 		said(&decision.id),
-		line(&decision.title),
-		line(answer),
+		quoted(&decision.title),
 		source.words(),
-		at.label(now)
+		at.label(now),
+		quoted(answer)
 	))
 }
 
@@ -324,10 +339,10 @@ pub fn text(state: &State) -> String {
 			let last = flag.lines.last()?;
 			let by = if last.is_persons { "the person" } else { "you" };
 			Some(format!(
-				"{} {}, by {by}: \"{}\"",
+				"{} {}, by {by}: {}",
 				flag.piece,
 				clip(&line(&look.piece.name), 40),
-				said(&last.text)
+				quoted(&last.text)
 			))
 		}),
 	);
@@ -361,12 +376,12 @@ fn add_decisions(page: &mut Page, state: &State) {
 				format!("holds {}", holds.join(", "))
 			};
 			let answered = question.decision.answer.as_ref().map(|answer| {
-				format!(", answered, not settled: \"{}\"", line(&answer.words))
+				format!(", answered, not settled: {}", quoted(&answer.words))
 			});
 			format!(
-				"{} \"{}\" {holds}{}",
+				"{} {} {holds}{}",
 				said(&question.decision.id),
-				said(&question.decision.title),
+				quoted(&question.decision.title),
 				answered.unwrap_or_default()
 			)
 		})
@@ -385,18 +400,20 @@ fn add_decisions(page: &mut Page, state: &State) {
 	}
 	let standing = state.approvals.iter().map(|it| {
 		format!(
-			"standing: {} \"{}\" {}, by the person, {}",
+			"standing: {} {} by the person, {}: {}",
 			it.decision,
-			it.question,
-			it.answer,
-			it.given_at.label(state.now)
+			quoted(&it.question),
+			it.given_at.label(state.now),
+			quoted(&it.answer)
 		)
 	});
 	let settled = state
 		.settled
 		.iter()
 		.filter(|it| {
-			!state.approvals.iter().any(|kept| kept.decision == it.id)
+			it.is_decided()
+				&& !state.ended.contains(&it.id)
+				&& !state.approvals.iter().any(|kept| kept.decision == it.id)
 				&& (is_mine(&it.raised_by_session)
 					|| state
 						.open
@@ -686,10 +703,10 @@ pub fn for_successor(
 			)],
 		);
 	}
-	let agents = state.agents.iter().filter(|it| it.session == *former);
+	let agents = agent::left_by(read, former)?;
 	page.add(
 		"agents",
-		agents.map(|agent| {
+		agents.iter().map(|agent| {
 			format!(
 				"{}{} · last seen {} · told: {} · transcript: {}",
 				agent.piece.map(|id| format!("{id} ")).unwrap_or_default(),

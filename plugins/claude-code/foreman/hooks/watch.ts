@@ -11,12 +11,13 @@ export type Listed = { id: string; description: string; model?: string; parentId
 export type Told =
   | { what: 'began'; id: string; title: string; task: string; model?: string; parent?: string; folder?: string }
   | { what: 'seen'; ids: string[] }
+  | { what: 'woke'; id: string }
   | { what: 'waits'; id: string }
   | { what: 'ended'; id: string; how: string; has_reported: boolean }
   | { what: 'transcript'; id: string; path: string }
 
 /** What is remembered of an agent between two looks. */
-type Known = { tokens: number; toldAt: number; isOver: boolean }
+type Known = { tokens: number; toldAt: number; isOver: boolean; isSettled: boolean }
 
 /** How often a sign of life is passed on at most. */
 export const SEEN_EVERY_MS = 60_000
@@ -32,13 +33,13 @@ export class Watch {
 
   /** An agent began, or was woken again. */
   began(id: string, now: number): void {
-    this.#known.set(id, { tokens: this.#known.get(id)?.tokens ?? 0, toldAt: now, isOver: false })
+    this.#known.set(id, { tokens: this.#known.get(id)?.tokens ?? 0, toldAt: now, isOver: false, isSettled: false })
   }
 
   /** An agent ended, as the program was told already. */
   ended(id: string): void {
     const known = this.#known.get(id)
-    if (known !== undefined) known.isOver = true
+    if (known !== undefined) Object.assign(known, { isOver: true, isSettled: false })
   }
 
   /** What is new since the last look. An agent acts when it uses tokens. */
@@ -50,15 +51,23 @@ export class Watch {
       if (known === undefined) continue
       const isActive = tokenCount !== known.tokens
       known.tokens = tokenCount
+      if (known.isOver) {
+        // What it used up to its end may be told only after that. More since then is new work.
+        if (isActive && known.isSettled && taskStatus === 'running') {
+          Object.assign(known, { isOver: false, toldAt: now })
+          told.push({ what: 'woke', id })
+        }
+        known.isSettled = true
+        continue
+      }
       if (isActive && taskStatus === 'running') {
-        known.isOver = false
         if (now - known.toldAt >= SEEN_EVERY_MS) {
           known.toldAt = now
           seen.push(id)
         }
       }
       // One that was stopped hands in nothing.
-      if (!known.isOver && (taskStatus === 'killed' || taskStatus === 'failed')) {
+      if (taskStatus === 'killed' || taskStatus === 'failed') {
         known.isOver = true
         told.push({ what: 'ended', id, how: taskStatus === 'killed' ? 'stopped' : 'failed', has_reported: false })
       }

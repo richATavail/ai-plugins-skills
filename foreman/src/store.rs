@@ -69,6 +69,7 @@ CREATE TABLE waves (
   created_at INTEGER NOT NULL,
   dropped_at INTEGER,
   dropped_why TEXT,
+  last_commit TEXT,
   landed_at INTEGER,
   landed_commit TEXT,
   is_told INTEGER NOT NULL DEFAULT 0,

@@ -3,11 +3,12 @@
 use std::{
 	env,
 	io::{self, Write},
-	path::PathBuf,
+	path::{Path, PathBuf},
 	process::ExitCode,
+	time::SystemTime,
 };
 
-use adversarial_review::{job, view};
+use adversarial_review::{job, read, view};
 
 /// How the program is used, as `--help` gives it.
 const USAGE: &str = "\
@@ -16,6 +17,8 @@ adversarial-review: keeps the runs of an adversarial review
 Usage:
   adversarial-review view          show this project's reviews in this terminal
   adversarial-review view --looks  print the view's looks, to change them
+  adversarial-review read --project <folder>
+                                   print the project's reviews as JSON
   adversarial-review --version
   adversarial-review --help
 
@@ -69,6 +72,10 @@ fn run(arguments: &[String]) -> Result<Option<String>, String> {
 		["--help" | "-h"] => return Ok(Some(USAGE.trim_end().to_owned())),
 		["view"] => return show().map(|()| None),
 		["view", "--looks"] => return looks().map(|()| None),
+		["read", "--project", project] => {
+			let (home, _) = settings()?;
+			read::reviews(Path::new(project), Some(&home), SystemTime::now())?
+		}
 		["tool", name] => job::tool(name, io::stdin().lock())?,
 		["plugin", name] => job::plugin(name, io::stdin().lock())?,
 		_ => return Err("this was not understood; see --help".into()),

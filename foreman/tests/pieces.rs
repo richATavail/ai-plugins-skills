@@ -73,7 +73,7 @@ fn a_piece_goes_from_a_bare_branch_to_landed() {
 	};
 	assert_eq!(stage(&ground, &store, id), Stage::Landed(landed));
 	// More work on it, and it is under way again until that is in as well.
-	fs::write(tree.join("b.txt"), "more").expect("it is written");
+	fs::write(tree.join("a.txt"), "more").expect("it is written");
 	assert_eq!(stage(&ground, &store, id), Stage::InDevelopment);
 }
 
@@ -182,7 +182,8 @@ fn what_a_piece_is_started_with_is_kept_and_can_be_changed() {
 	assert_eq!(before.wave.as_deref(), Some("12"));
 	let left_out = [(Step::SecondReview, "no data yet".to_owned())];
 	assert_eq!(before.left_out, left_out);
-	piece::change(&write, &project, one, &change).expect("it changes");
+	piece::change(&write, &project, one, &change, foreman::text::Moment::now())
+		.expect("it changes");
 	let after = piece::find(&write, &project, one).expect("it is there");
 	assert!(after.waits_for.is_empty() && after.wave.is_none());
 	assert_eq!(after.tickets, ["ha-1", "ha-2"]);

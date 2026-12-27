@@ -65,7 +65,6 @@ fn review(id: &str, tree: Option<&str>) -> Review {
 		model: None,
 		cost_usd: None,
 		began_at: 0,
-		ended_at: Some(1),
 	}
 }
 

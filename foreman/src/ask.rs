@@ -22,7 +22,7 @@ use crate::{
 	git, happened, install,
 	job::JobKind,
 	kind::{Step, any_of},
-	link::{Link, ledger},
+	link::{Link, ledger, reviews::Review},
 	outcome, page,
 	piece::{self, Given, Landing, PieceId, Subject, Which},
 	project,
@@ -96,8 +96,13 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 		));
 	}
 	let whose: Whose = read(given)?;
+	let path = record(home);
+	// Most sessions coordinate nothing, and leave no record behind.
+	if what == "tick" && !path.exists() {
+		return Ok(json!({"orchestrates": false, "news": []}));
+	}
 	let mut asking = Asking {
-		store: Store::open(&record(home))?,
+		store: Store::open(&path)?,
 		home: home.to_owned(),
 		project: project::of(&whose.folder)?,
 		session: whose.session,
@@ -111,7 +116,8 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 		.map(|(tokens, window)| Context { tokens, window });
 	let is_known =
 		session::find(asking.store.read(), &asking.session)?.is_some();
-	if is_known || matches!(what, "tool" | "turn" | "take") {
+	if (is_known && what != "ended") || matches!(what, "tool" | "turn" | "take")
+	{
 		let write = asking.store.write()?;
 		session::seen(
 			&write,
@@ -125,7 +131,16 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 	match what {
 		"tool" => asking.tool(given),
 		"agents" => asking.agents(given),
-		"tick" => asking.tick(context),
+		"tick" => {
+			#[derive(Deserialize)]
+			struct Tick {
+				/// Whether Claude Code was just started with this session.
+				#[serde(default)]
+				is_start: bool,
+			}
+			let Tick { is_start } = read(given)?;
+			asking.tick(context, is_start)
+		}
 		"compacting" => asking.compacting(given),
 		"compacted" => asking.compacted(given),
 		"turn" => asking.turn(given),
@@ -244,6 +259,11 @@ enum Told {
 		/// The folder it works in.
 		folder: Option<String>,
 	},
+	/// It had ended, and works again.
+	Woke {
+		/// Its ID.
+		id: String,
+	},
 	/// These gave a sign of life.
 	Seen {
 		/// Their IDs.
@@ -334,15 +354,27 @@ impl Asking {
 		Ok(text)
 	}
 
-	/// Refuses a session whose work was given to another.
-	fn assert_has_work(&self) -> Result<()> {
-		let me = session::find(self.store.read(), &self.session)?;
-		if me.is_some_and(|me| me.given_to.is_some()) {
-			return refused(
+	/// Refuses a session that would change work it gave to another.
+	fn assert_not_given(&self, subject: &Subject) -> Result<()> {
+		let read = self.store.read();
+		let me = session::find(read, &self.session)?;
+		if me.is_none_or(|me| me.given_to.is_none()) {
+			return Ok(());
+		}
+		let whose = match subject {
+			Subject::Piece(id) => {
+				piece::find(read, &self.project, *id)?.session
+			}
+			Subject::Wave(name) => {
+				piece::find_wave(read, &self.project, name)?.session
+			}
+		};
+		if whose != self.session {
+			return refused(format!(
 				"the person gave this session's work to another session, which \
-				 coordinates it now. Change nothing of it, and tell the person \
-				 if they should know something about it",
-			);
+				 coordinates {subject} now. Change nothing of it, and tell the \
+				 person if they should know something about it"
+			));
 		}
 		Ok(())
 	}
@@ -359,16 +391,13 @@ impl Asking {
 			agent: Option<String>,
 		}
 		let Call { tool, input, agent } = read(given)?;
-		if tool != "state" {
-			if agent.is_some() {
-				return refused(
-					"only the session that coordinates the work changes the \
+		if tool != "state" && agent.is_some() {
+			return refused(
+				"only the session that coordinates the work changes the \
 					 record, and no agent of it. Say in your report what should \
 					 be recorded. You can call state, and run your builds and \
 					 checks with foreman run",
-				);
-			}
-			self.assert_has_work()?;
+			);
 		}
 		let text = match tool.as_str() {
 			"state" => self.state(&input)?,
@@ -455,6 +484,11 @@ impl Asking {
 			(None, Some(name)) => Some(Subject::Wave(line(name))),
 			(None, None) => None,
 		};
+		if let Some(subject) = &subject
+			&& !matches!(call.action.as_str(), "start" | "start_wave")
+		{
+			self.assert_not_given(subject)?;
+		}
 		let wanted_subject = || {
 			subject.clone().map_or_else(
 				|| refused("give the piece, such as W-12, or the wave"),
@@ -491,7 +525,7 @@ impl Asking {
 			"change" => {
 				let id = id_of(&wanted(call.piece, "the piece")?)?;
 				let write = self.store.write()?;
-				piece::change(&write, &project, id, &given)?;
+				piece::change(&write, &project, id, &given, now)?;
 				write.commit()?;
 				format!("{id} is changed")
 			}
@@ -555,14 +589,18 @@ impl Asking {
 			is_told: true,
 		};
 		let write = self.store.write()?;
+		let tip_of = |branch: &str, seen: Option<&String>| {
+			git::tip(&root, branch).or_else(|| seen.cloned())
+		};
 		let (tip, has_follow_ups) = match subject {
 			Subject::Piece(id) => {
 				let piece = piece::find(&write, &self.project, *id)?;
-				(git::tip(&root, &piece.branch), piece.wave.is_none())
+				let tip = tip_of(&piece.branch, piece.last_commit.as_ref());
+				(tip, piece.wave.is_none())
 			}
 			Subject::Wave(name) => {
-				piece::find_wave(&write, &self.project, name)?;
-				(None, true)
+				let wave = piece::find_wave(&write, &self.project, name)?;
+				(tip_of(&wave.branch, wave.last_commit.as_ref()), true)
 			}
 		};
 		let is_new = piece::land(
@@ -585,24 +623,42 @@ impl Asking {
 				self.now,
 			)?;
 		}
-		// The pieces of a wave landed with it, unless git shows them itself.
+		// The pieces landed with it whose commits are all in its branch.
+		let mut left = Vec::new();
 		if let Subject::Wave(name) = subject {
 			for piece in piece::all(&write, &self.project, Which::Open)? {
-				if piece.wave.as_ref() == Some(name) {
-					let tip = git::tip(&root, &piece.branch);
-					let id = Subject::Piece(piece.id);
-					piece::land(
-						&write,
-						&self.project,
-						&id,
-						&landing,
-						tip.as_deref(),
-					)?;
+				if piece.wave.as_ref() != Some(name) {
+					continue;
 				}
+				let own = tip_of(&piece.branch, piece.last_commit.as_ref());
+				let is_with_it = own.as_ref().zip(tip.as_ref()).is_some_and(
+					|(own, wave)| {
+						*own != piece.base && git::is_in(&root, own, wave)
+					},
+				);
+				if !is_with_it {
+					left.push(piece.id.to_string());
+					continue;
+				}
+				let id = Subject::Piece(piece.id);
+				piece::land(
+					&write,
+					&self.project,
+					&id,
+					&landing,
+					own.as_deref(),
+				)?;
 			}
 		}
 		write.commit()?;
-		Ok(format!("{subject} has landed"))
+		if left.is_empty() {
+			return Ok(format!("{subject} has landed"));
+		}
+		Ok(format!(
+			"{subject} has landed. Still open, since not all their commits are \
+			 in its branch: {}. Say landed of each that did",
+			left.join(", ")
+		))
 	}
 
 	/// Records that an older result still holds.
@@ -668,6 +724,23 @@ impl Asking {
 		let (project, session) = (self.project.clone(), self.session.clone());
 		let whose = (&*project, &*session);
 		let piece = call.piece.as_deref().map(id_of).transpose()?;
+		if let Some(id) = piece {
+			self.assert_not_given(&Subject::Piece(id))?;
+		}
+		if let Some(id) = call.id {
+			let all = follow::open(self.store.read(), &project)?;
+			let me = session::find(self.store.read(), &session)?;
+			let is_others =
+				|it: &follow::FollowUp| it.id == id && it.session != session;
+			if me.is_some_and(|me| me.given_to.is_some())
+				&& all.iter().any(is_others)
+			{
+				return refused(
+					"the person gave this session's work to another session, \
+					 and this follow-up with it",
+				);
+			}
+		}
 		match call.action.as_str() {
 			"add" => {
 				let what = wanted(call.what, "what is to be done, as what")?;
@@ -790,6 +863,7 @@ impl Asking {
 					agent::began(&write, whose, &began, self.now)?;
 				}
 				Told::Seen { ids } => agent::seen(&write, &ids, self.now)?,
+				Told::Woke { id } => agent::woke(&write, &id, self.now)?,
 				Told::Waits { id } => agent::waits(&write, &id, self.now)?,
 				Told::Transcript { id, path } => {
 					agent::has_transcript(&write, &id, &path)?;
@@ -813,7 +887,19 @@ impl Asking {
 	}
 
 	/// What the session is to be told now: asked every few seconds.
-	fn tick(&mut self, context: Option<Context>) -> Result<Value> {
+	fn tick(
+		&mut self,
+		context: Option<Context>,
+		is_start: bool,
+	) -> Result<Value> {
+		let me = session::find(self.store.read(), &self.session)?;
+		if me.is_none() {
+			return Ok(json!({"orchestrates": false, "news": []}));
+		}
+		// Whatever was at work when Claude Code ended is no more.
+		if is_start {
+			self.end_agents()?;
+		}
 		let whose = (&*self.project, &*self.session);
 		let mut news: Vec<String> = Vec::new();
 		// Told once that its work went to another.
@@ -934,6 +1020,7 @@ impl Asking {
 			);
 		}
 		let root = PathBuf::from(&self.project);
+		let state = self.look()?;
 		let whose = (&*self.project, &*self.session);
 		let read = self.store.read();
 		let committed_at = |id: PieceId| {
@@ -947,7 +1034,13 @@ impl Asking {
 			let said = git::text(&root, &asked).ok()?;
 			said.parse::<i64>().ok().map(|it| Moment(it * 1000))
 		};
-		let half = agent::half_done(read, whose, committed_at)?;
+		let half = agent::half_done(read, whose, |id| {
+			let reviewed =
+				state.open.iter().find(|look| look.piece.id == id).and_then(
+					|look| look.reviews.iter().map(Review::began).max(),
+				);
+			committed_at(id).max(reviewed)
+		})?;
 		if !half.is_empty() && !anyway {
 			let named: Vec<String> = half
 				.iter()
@@ -1120,8 +1213,31 @@ impl Asking {
 		}))
 	}
 
+	/// Ends the agents that were at work for the session.
+	fn end_agents(&mut self) -> Result<()> {
+		for agent in agent::left_by(self.store.read(), &self.session)? {
+			if agent.ended_at.is_some() {
+				continue;
+			}
+			let has_left =
+				has_left_work(&self.store, &self.project, &agent.id)?;
+			let write = self.store.write()?;
+			agent::ended(
+				&write,
+				&self.project,
+				&agent.id,
+				(agent::WITH_SESSION, false),
+				has_left,
+				self.now,
+			)?;
+			write.commit()?;
+		}
+		Ok(())
+	}
+
 	/// The session ended.
 	fn ended(&mut self) -> Result<Value> {
+		self.end_agents()?;
 		let write = self.store.write()?;
 		session::ended(&write, &self.session, self.now)?;
 		happened::note(

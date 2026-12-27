@@ -60,8 +60,6 @@ pub struct Review {
 	pub cost_usd: Option<f64>,
 	/// When it began, in milliseconds since 1970.
 	pub began_at: i64,
-	/// When it ended.
-	pub ended_at: Option<i64>,
 }
 
 impl Review {

@@ -156,8 +156,12 @@ whose worktree it works; else to none, and is shown so.
 
 It is worked out each time, and nobody sets it:
 
-- **Landed:** it has commits since the one it started from, which is recorded, and all of them
-  are in the main branch, by ancestry. After a squash or a rebase git does not show that, so the
+- **Landed:** it has commits of its own since the one it started from, which is recorded, and all
+  of them are in the main branch, by ancestry. A branch that was only brought up to date, or that
+  goes on from another piece's, has none of its own yet. With changes to files that git knows, or
+  an agent at work, there is more to come, and it has not landed; files that git does not know
+  become a follow-up instead. The last commit seen is kept, so that a branch deleted after its
+  merge has landed all the same. After a squash or a rebase git does not show it, so the
   orchestrator names the commit it landed as, and the view says that it was told.
 - **Committed:** the branch has commits that are not landed, its worktree has no changes, and no
   agent works on it.

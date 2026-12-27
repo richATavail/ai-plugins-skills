@@ -26,6 +26,8 @@ type World = {
   compacted: (string | undefined)[]
   compact: () => { skip: string } | { messages: (typeof SUMMARY)[] }
   agents: { id: string; tokenCount: number; taskStatus: string }[]
+  // The session that the process is at.
+  session: string
   tokens: number
   tools: string[]
 }
@@ -39,6 +41,7 @@ const world = (part: Partial<World> = {}): World => ({
   compacted: [],
   compact: () => ({ messages: [SUMMARY] }),
   agents: [],
+  session: 'chat-1',
   tokens: 410_000,
   tools: [],
   ...part,
@@ -51,7 +54,7 @@ function stand(on: On, it: World) {
   on('session.machine', () => ({ value: { ...it.machine, release: '1', packageManagers: [], runtimes: [] } }))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
-  on('session.id', () => ({ value: 'chat-1' }))
+  on('session.id', () => ({ value: it.session }))
   on('session.root', () => ({ value: ROOT }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: it.tokens, window: 1_000_000 }, rateLimits: [] } }))
   on('tool.register', (_$, e) => {
@@ -241,6 +244,58 @@ test('the size of before a compaction is not passed on after it', async ($, on) 
   it.tokens = 30_000
   await clock.advance(TICK_MS)
   expect(last()).toBe(30_000)
+})
+
+test('a compaction that worked is not called failed when there is no page', async ($, on) => {
+  const it = world({
+    answer: what => {
+      if (what === 'compacted') throw new Error('database is locked')
+      return { orchestrates: true, news: [], text: 'done' }
+    },
+  })
+  const clock = stand(on, it)
+  await start($)
+  const end = await turn($)
+  await $.tool.call({ tool: 'mcp__foreman__compact', keep: 'my rules' } as never)
+  await end()
+  await clock.advance(1000)
+  expect(it.prompts.length).toBe(1)
+  expect(it.prompts[0]).toContain('it is done')
+  expect(it.prompts[0]).toContain('Call foreman')
+})
+
+test('a session resumed in the same process is known again', async ($, on) => {
+  const it = world({ answer: (_what, given) => ({ orchestrates: given['session'] === 'chat-2', news: [] }) })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(3 * TICK_MS)
+  const asked = it.asks.length
+  it.session = 'chat-2'
+  await clock.advance(TICK_MS)
+  expect(it.asks[asked]?.given['is_start']).toBe(true)
+  // And from then on it is asked for.
+  await clock.advance(3 * TICK_MS)
+  expect(it.asks.length).toBeGreaterThan(asked + 2)
+})
+
+test('nothing of one session goes to the next', async ($, on) => {
+  const it = world({
+    drop: 'a Stop stands',
+    answer: (what, given) =>
+      what === 'tick' && given['session'] === 'chat-1' ? { orchestrates: true, news: ['for chat-1'], size: 'big' } : { orchestrates: false, news: [], text: 'x' },
+  })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  await turn($)
+  await $.tool.call({ tool: 'mcp__foreman__compact', keep: 'rules of chat-1' } as never)
+  it.session = 'chat-2'
+  it.drop = null
+  await $.prompt.submit({ text: 'hello', wait: false, origin: { kind: 'composer' } })
+  await (await turn($))()
+  await clock.advance(5 * TICK_MS)
+  expect(it.prompts).toEqual(['hello'])
+  expect(it.compacted).toEqual([])
 })
 
 test('a compaction that is refused or skipped is told, and not tried again', async ($, on) => {

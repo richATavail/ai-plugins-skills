@@ -146,3 +146,21 @@ pub fn real(path: &Path) -> PathBuf {
 	let text = real.to_str().expect("a text");
 	text.strip_prefix(r"\\?\").unwrap_or(text).into()
 }
+
+/// What `adversarial-review read` prints for the project of a folder.
+pub fn read(home: &Path, project: &Path) -> Vec<Value> {
+	let output = Command::new(program())
+		.args(["read", "--project"])
+		.arg(project)
+		.env_remove("CLAUDE_CONFIG_DIR")
+		.env("HOME", home)
+		.env("USERPROFILE", home)
+		.output()
+		.expect("it runs");
+	let why = String::from_utf8_lossy(&output.stderr).into_owned();
+	assert!(output.status.success(), "{why}");
+	let found: Value =
+		serde_json::from_slice(&output.stdout).expect("it is JSON");
+	assert_eq!(found["format"], 1);
+	found["reviews"].as_array().expect("a list").clone()
+}

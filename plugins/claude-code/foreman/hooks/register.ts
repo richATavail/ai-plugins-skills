@@ -42,11 +42,34 @@ let staleTokens: number | undefined
 let untold: string[] = []
 let isTicking = false
 let watch = new Watch()
+// The session that all of this is of.
+let mine = ''
 
 /** What is wrong, without the word `Error` before it. */
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
 const written = (path: string): string => (onWindows ? windowsPath(path) : path)
+
+/**
+ * After a /clear or a resume the process goes on as another session, and no
+ * event tells of that one's start. Nothing of the last one's is its own then.
+ *
+ * @returns Whether that is so.
+ */
+async function isAnother($: EngineInterface): Promise<boolean> {
+  const id = await $.session.id()
+  if (id === mine) return false
+  mine = id
+  isOn = false
+  isTurnRunning = false
+  toKeep = null
+  size = null
+  staleTokens = undefined
+  untold = []
+  watch = new Watch()
+
+  return true
+}
 
 /** Asks the program something, as this session in its project. */
 async function ask($: EngineInterface, what: Ask, more: Record<string, unknown>): Promise<unknown> {
@@ -103,9 +126,11 @@ async function tell($: EngineInterface, told: Told[]): Promise<void> {
 
 /** Has the session told what waits for it, one prompt each. What does not go in waits for the next look. */
 async function deliver($: EngineInterface): Promise<void> {
-  const waiting = untold
+  const [waiting, whose] = [untold, mine]
   untold = []
   for (const text of waiting) {
+    if (await isAnother($)) void tick($, true)
+    if (mine !== whose) return
     try {
       const sent = await $.prompt.submit({ text })
       if (sent.drop !== undefined) untold.push(text)
@@ -117,12 +142,14 @@ async function deliver($: EngineInterface): Promise<void> {
 }
 
 /** Asks what is new, for a session that coordinates work. */
-async function tick($: EngineInterface): Promise<void> {
+async function tick($: EngineInterface, isStart = false): Promise<void> {
   if (isTicking) return
   isTicking = true
+  const whose = mine
   try {
     if (isOn) await tell($, watch.look(await $.agent.list(), await $.clock.now()))
-    const { orchestrates, news, size: words } = (await ask($, 'tick', {})) as { orchestrates: boolean; news: string[]; size?: string | null }
+    const { orchestrates, news, size: words } = (await ask($, 'tick', { is_start: isStart })) as { orchestrates: boolean; news: string[]; size?: string | null }
+    if (whose !== mine) return
     isOn = orchestrates
     if (typeof words === 'string') size = words
     untold.push(...news)
@@ -156,6 +183,17 @@ async function serve($: EngineInterface, tool: ToolName, call: unknown): Promise
   }
 }
 
+/** The state page for a session that was compacted; empty where it coordinates nothing. */
+async function pageAfter($: EngineInterface, trigger: string): Promise<string> {
+  try {
+    return ((await ask($, 'compacted', { trigger })) as { text: string } | null)?.text ?? ''
+  } catch (error) {
+    note($, 'the state page after a compaction', error)
+
+    return "Foreman's state page could not be made after the compaction. Call foreman's tool state."
+  }
+}
+
 /** Compacts the session as it asked, and has it go on. A turn that began meanwhile is let end first. */
 async function compactNow($: EngineInterface): Promise<void> {
   if (toKeep === null || isTurnRunning || isCompacting) return
@@ -165,14 +203,14 @@ async function compactNow($: EngineInterface): Promise<void> {
     const { tokens } = (await $.session.usage()).context
     const { skip } = await $.session.compact({ instructions })
     toKeep = null
+    if (await isAnother($)) return
     if (skip !== undefined) {
       untold.push(`You were not compacted: ${skip}. Your context is as it was.`)
     } else {
       staleTokens = tokens
       size = null
       // The plugin's own hook does not hear a compaction that it asked for.
-      const page = (await ask($, 'compacted', { trigger: 'plugin' })) as { text: string } | null
-      untold.push(`You asked to be compacted, and it is done. ${page?.text ?? ''}\n\nGo on with what you said comes next.`)
+      untold.push(`You asked to be compacted, and it is done. ${await pageAfter($, 'plugin')}\n\nGo on with what you said comes next.`)
     }
   } catch (error) {
     // Refused while a turn runs: the end of that one tries again.
@@ -211,7 +249,7 @@ async function command($: EngineInterface, args: string): Promise<string> {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
-    watch = new Watch()
+    await isAnother($)
     await $.command.register({ name: 'foreman', description: 'Have this session coordinate work (on, off), or take over the work of another (take)' })
     await $.command.register({ name: 'foreman-terminal', description: 'Put the terminal view of all work on this computer and show how to start it' })
     await findProgram($)
@@ -222,10 +260,11 @@ export const register: Register = on => {
       // Left to run: neither is waited for by the person.
       void installCopy($, true).catch((error: unknown) => note($, "updating the terminal's copy", error))
       // A session that is resumed may have open work.
-      void tick($)
+      void tick($, true)
     }
-    $.clock.every(TICK_MS, () => {
-      if (isOn || untold.length > 0) void tick($)
+    $.clock.every(TICK_MS, async () => {
+      if (await isAnother($)) await tick($, true)
+      else if (isOn || untold.length > 0) void tick($)
     })
 
     return next(e)
@@ -245,7 +284,8 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('turn.start', async (_$, e, next) => {
+  on('turn.start', async ($, e, next) => {
+    if (await isAnother($)) void tick($, true)
     // An agent in the background starts turns while the session is idle too.
     if (e.agentId === undefined) isTurnRunning = true
 
@@ -262,7 +302,8 @@ export const register: Register = on => {
     return done
   })
 
-  on('prompt.submit', async (_$, e, next) => {
+  on('prompt.submit', async ($, e, next) => {
+    if (await isAnother($)) void tick($, true)
     if (size === null || e.command !== undefined) return next(e)
     const words = size
     size = null
@@ -318,17 +359,9 @@ export const register: Register = on => {
     if (!isOn || done.skip !== undefined || e.trigger === 'precompute' || e.agentId !== undefined) return done
     staleTokens = tokens
     size = null
-    try {
-      const page = (await ask($, 'compacted', { trigger: e.trigger })) as { text: string } | null
-      if (page === null) return done
+    const text = await pageAfter($, e.trigger)
 
-      return { ...done, messages: [...done.messages, { role: 'user', text: page.text, toolUses: [] }] }
-    } catch (error) {
-      note($, 'the state page after a compaction', error)
-      untold.push("Foreman's state page could not be made after the compaction. Call foreman's tool state.")
-
-      return done
-    }
+    return text === '' ? done : { ...done, messages: [...done.messages, { role: 'user', text, toolUses: [] }] }
   })
 
   on('command.run', { command: 'foreman' }, async ($, e) => {

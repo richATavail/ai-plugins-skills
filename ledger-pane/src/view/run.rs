@@ -716,7 +716,11 @@ pub fn looks_in_force(settings_at: &Path) -> io::Result<(String, Vec<String>)> {
 /// # Errors
 /// When this is no terminal, or the terminal fails; it is put back as it was
 /// all the same.
-pub fn run(database: PathBuf, settings_at: PathBuf) -> io::Result<()> {
+pub fn run(
+	database: PathBuf,
+	settings_at: PathBuf,
+	decision: Option<String>,
+) -> io::Result<()> {
 	if !io::stdin().is_terminal() || !stdout().is_terminal() {
 		return Err(io::Error::other("the view needs a terminal"));
 	}
@@ -752,6 +756,9 @@ pub fn run(database: PathBuf, settings_at: PathBuf) -> io::Result<()> {
 	};
 	running.look_at_ledger();
 	running.look_at_settings();
+	if let Some(id) = decision {
+		running.state.show(&id);
+	}
 
 	let ends = Arc::clone(&is_ended);
 	// Being told to stop from outside ends it as `q` does. But the ledger may

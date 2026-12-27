@@ -474,6 +474,8 @@ fn only_the_persons_own_answers_are_theirs() {
 			decision("D-DIAL", by("dialog"), settled.clone()),
 			decision("D-NONE", by("nobody"), settled.clone()),
 			decision("D-CHAT", Value::Null, settled),
+		decision("D-GONE", by("ledger"),
+			json!({"outcome": "dropped", "words": "no more", "at": at})),
 		]}),
 	);
 	let page = desk.page();
@@ -487,16 +489,19 @@ fn only_the_persons_own_answers_are_theirs() {
 		let line = approved.iter().find(|line| line.starts_with(id));
 		line.copied().unwrap_or_default().to_owned()
 	};
-	assert!(line("D-MINE").contains("Yes, ledger, by the person"));
+	assert!(line("D-MINE").contains("by the person"));
+	assert!(line("D-MINE").ends_with(": \"Yes, ledger\""));
 	assert!(line("D-DIAL").contains("by the person"));
-	assert!(line("D-NONE").contains("nobody answered"));
-	assert!(line("D-CHAT").contains("in Claude's words, recorded by Claude"));
+	// Closed by itself, it approves nothing; nor does a dropped one.
+	assert!(line("D-NONE").is_empty() && line("D-GONE").is_empty());
+	assert!(line("D-CHAT").contains("recorded by Claude"));
+	assert!(line("D-CHAT").ends_with(": \"in Claude's words\""));
 	assert!(line("D-SAID").is_empty() && line("D-OPEN").is_empty());
 	// Only what the person answered themselves can stand.
 	let approve = |id: &str| {
 		desk.tool("follow_up", &json!({"action": "approve", "decision": id}))
 	};
-	for id in ["D-OPEN", "D-SAID", "D-NONE", "D-CHAT", "D-ELSE"] {
+	for id in ["D-OPEN", "D-SAID", "D-NONE", "D-CHAT", "D-GONE", "D-ELSE"] {
 		assert!(approve(id).is_err(), "{id}");
 	}
 	approve("D-MINE").expect("it stands");
@@ -505,8 +510,26 @@ fn only_the_persons_own_answers_are_theirs() {
 	stand_in(&desk.home(), "ledger-pane", &nothing);
 	let approved = under(&desk.page(), "approved").join("\n");
 	assert!(
-		approved.starts_with("standing: D-MINE \"May I, D-MINE?\" Yes, ledger")
+		approved
+			.starts_with("standing: D-MINE \"May I, D-MINE?\" by the person")
 	);
+	// Ended by the person, it is neither shown nor taken again.
+	let mut store = desk.ground.store();
+	let write = store.write().expect("it writes");
+	let project = desk.ground.project();
+	let now = foreman::text::Moment::now();
+	foreman::approval::end(&write, &project, "D-MINE", now).expect("it ends");
+	write.commit().expect("it is kept");
+	let settled = json!({"outcome": "resolved", "words": null, "at": at});
+	stand_in(
+		&desk.home(),
+		"ledger-pane",
+		&json!({"format": 1, "decisions": [
+			decision("D-MINE", by("ledger"), settled),
+		]}),
+	);
+	assert!(under(&desk.page(), "approved").is_empty());
+	assert!(approve("D-MINE").expect_err("refused").contains("ended"));
 }
 
 #[cfg(unix)]

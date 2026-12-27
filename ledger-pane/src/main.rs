@@ -8,13 +8,19 @@ use std::{
 	process::ExitCode,
 };
 
+use ledger_pane::{project::project_of, read::Wanted};
+
 /// How the program is used, as `--help` gives it.
 const USAGE: &str = "\
 ledger-pane: a ledger of the decisions and tickets waiting on you
 
 Usage:
   ledger-pane view [--database <path>]  show the ledger in this terminal
+  ledger-pane view --decision <id>      show it at one decision of this project
   ledger-pane view --looks              print the view's looks, to change them
+  ledger-pane read --project <folder> [--since <time>] [--id <id>]...
+                                        print its decisions as JSON: those that
+                                        are open, settled since, or named
   ledger-pane mcp [--database <path>]   serve the ledger to an agent over MCP
   ledger-pane --version
   ledger-pane --help
@@ -27,8 +33,10 @@ The view's looks are in view.toml beside it.
 enum Asked {
 	/// To serve the ledger in this file, or in the usual one.
 	Serve(Option<PathBuf>),
-	/// To show the ledger in this file, or in the usual one.
-	View(Option<PathBuf>),
+	/// To show the ledger in this file, or in the usual one, at a decision.
+	View(Option<PathBuf>, Option<String>),
+	/// To print decisions of the ledger in this file, or in the usual one.
+	Read(Option<PathBuf>, Wanted),
 	/// The view's looks.
 	Looks,
 	/// To do this job for the Claude Code plugin. It is no part of how people
@@ -53,14 +61,21 @@ fn asked(
 			let job = arguments.next().unwrap_or_default();
 			return Ok(Asked::Plugin(job.to_string_lossy().into_owned()));
 		}
+		Some("read") => return reading(arguments),
 		Some("mcp") => false,
 		Some("view") => true,
 		_ => return Err("Say what to do, such as: ledger-pane view".to_owned()),
 	};
-	let mut database = None;
+	let (mut database, mut decision) = (None, None);
 	while let Some(argument) = arguments.next() {
 		if is_view && argument == "--looks" {
 			return Ok(Asked::Looks);
+		}
+		if is_view && argument == "--decision" {
+			let id = arguments.next().filter(|id| !id.is_empty());
+			let id = id.ok_or("--decision needs an ID, such as D-7KQ2.")?;
+			decision = Some(id.to_string_lossy().into_owned());
+			continue;
 		}
 		if argument != "--database" {
 			let argument = argument.to_string_lossy();
@@ -70,10 +85,39 @@ fn asked(
 		database = Some(path.ok_or("--database needs a path.")?.into());
 	}
 	Ok(if is_view {
-		Asked::View(database)
+		Asked::View(database, decision)
 	} else {
 		Asked::Serve(database)
 	})
+}
+
+/// Reads the rest of a command line that asks for decisions.
+fn reading(
+	mut arguments: impl Iterator<Item = OsString>,
+) -> Result<Asked, String> {
+	let (mut database, mut wanted) = (None, Wanted::default());
+	while let Some(name) = arguments.next() {
+		let name = name.to_string_lossy().into_owned();
+		if !["--database", "--project", "--since", "--id"].contains(&&*name) {
+			return Err(format!("There is no option {name}."));
+		}
+		let given = arguments.next().filter(|given| !given.is_empty());
+		let given = given.ok_or_else(|| format!("{name} needs a value."))?;
+		if name == "--database" {
+			database = Some(given.into());
+			continue;
+		}
+		let text = given.to_string_lossy().into_owned();
+		match &*name {
+			"--project" => wanted.project = text,
+			"--since" => wanted.since = Some(text),
+			_ => wanted.ids.push(text),
+		}
+	}
+	if wanted.project.is_empty() {
+		return Err("read needs --project, a folder.".to_owned());
+	}
+	Ok(Asked::Read(database, wanted))
 }
 
 /// What to say when the person's home folder is not known.
@@ -114,9 +158,22 @@ fn run(asked: Asked) -> Result<(), String> {
 			ledger_pane::server::run(database_at(database)?)
 				.map_err(|error| error.to_string())
 		}
-		Asked::View(database) => {
-			ledger_pane::view::run(database_at(database)?, settings_at()?)
-				.map_err(|error| format!("{error}."))
+		Asked::View(database, decision) => ledger_pane::view::run(
+			database_at(database)?,
+			settings_at()?,
+			decision,
+		)
+		.map_err(|error| format!("{error}.")),
+		Asked::Read(database, mut wanted) => {
+			// As the ledger names it, from whichever folder of it was given.
+			if let Ok(project) = project_of(&wanted.project) {
+				wanted.project = project.root;
+			}
+			let found =
+				ledger_pane::read::decisions(&database_at(database)?, &wanted)
+					.map_err(|error| error.to_string())?;
+			println!("{found}");
+			Ok(())
 		}
 		Asked::Plugin(job) => ledger_pane::plugin::run(
 			&job,

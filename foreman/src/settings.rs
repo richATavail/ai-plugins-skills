@@ -11,7 +11,11 @@ use std::{collections::BTreeMap, fs, io, path::Path};
 
 use toml::{Table, Value};
 
-use crate::kind::{Kind, Step};
+use crate::{
+	git,
+	kind::{Kind, Step},
+	text::line,
+};
 
 /// A gigabyte, as memory is counted here.
 pub const GB: u64 = 1 << 30;
@@ -122,7 +126,8 @@ impl Reading<'_> {
 	fn texts(&mut self, name: &str, value: &Value) -> Option<Vec<String>> {
 		let texts = value.as_array().and_then(|list| {
 			list.iter()
-				.map(|one| one.as_str().map(str::to_owned))
+				// Each is shown on a line of the page, and must stay on it.
+				.map(|one| one.as_str().map(line))
 				.collect::<Option<Vec<_>>>()
 		});
 		if texts.is_none() {
@@ -338,7 +343,16 @@ impl Settings {
 		if root.join(TRACKED) != own {
 			settings.take(&root.join(TRACKED), TRACKED, true);
 		}
-		settings.take(&root.join(LOCAL), LOCAL, false);
+		let local = root.join(LOCAL);
+		// It is the person's only as long as no repository brings it.
+		let is_tracked = local.exists() && git::is_tracked(&local);
+		if is_tracked {
+			settings.mistakes.push(format!(
+				"{LOCAL} is in git, and counts as a tracked file: take it out \
+				 of git to have it count as your own"
+			));
+		}
+		settings.take(&local, LOCAL, is_tracked);
 		settings
 	}
 

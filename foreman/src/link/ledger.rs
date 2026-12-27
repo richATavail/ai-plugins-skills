@@ -103,6 +103,16 @@ impl Decision {
 		self.settled.is_none() && self.answer.is_none()
 	}
 
+	/// Whether something was decided: it was settled and not dropped, and not
+	/// by the dialog closing by itself.
+	#[must_use]
+	pub fn is_decided(&self) -> bool {
+		self.settled
+			.as_ref()
+			.is_some_and(|it| it.outcome == "resolved")
+			&& self.answer.as_ref().is_none_or(|it| it.by != By::Nobody)
+	}
+
 	/// The answer in the person's own words where there are any, else in
 	/// those it was settled with; `None` while it is not settled.
 	#[must_use]

@@ -30,6 +30,7 @@ use crate::{
 	},
 	plugin::copy,
 	project::Project,
+	read::{DECISIONS, Wanted, decision},
 	text::{day_label, now, short_id, storable, today},
 };
 
@@ -1793,6 +1794,25 @@ impl Ledger {
 			sessions,
 			batch: batch(&transaction)?,
 		})
+	}
+
+	/// The decisions that another program asks for, as it is given them.
+	///
+	/// # Errors
+	/// When the file cannot be read.
+	pub(crate) fn decisions(&self, wanted: &Wanted) -> Result<Vec<Value>> {
+		self.connection
+			.prepare(DECISIONS)?
+			.query_map(
+				named_params! {
+					":project": wanted.project,
+					":since": wanted.since,
+					":ids": Value::from(wanted.ids.clone()).to_string(),
+				},
+				decision,
+			)?
+			.collect::<rusqlite::Result<_>>()
+			.map_err(LedgerError::from)
 	}
 
 	/// The person's answers to a chat's open decisions, each until the chat

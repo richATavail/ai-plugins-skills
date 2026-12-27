@@ -469,3 +469,27 @@ fn the_plugin_is_told_where_to_look() {
 	assert_eq!(paths("folders"), [main.join(RUNS), w.join(RUNS)]);
 	assert_eq!(paths("worktrees"), [main, w]);
 }
+
+/// Another program reads those of every worktree, wherever they are kept.
+#[test]
+fn others_read_the_reviews_of_every_worktree() {
+	for place in [None, Some("main")] {
+		let project = Project::new(place);
+		let runs = ["main", "w"].map(|cwd| run_of(&project.start(cwd)));
+		// Asked from either folder, the same is given.
+		for asked in ["main", "w"] {
+			let all = common::read(&project.at("home"), &project.at(asked));
+			assert_eq!(all.len(), 2, "{place:?} {asked}");
+			for (run, cwd) in runs.iter().zip(["main", "w"]) {
+				// Two begun in one second may have one ID where each worktree
+				// keeps its own.
+				let tree = json!(real(&project.at(cwd)));
+				let one = all.iter().find(|one| one["worktree"] == tree);
+				let one = one.expect("it is there");
+				assert_eq!(one["id"], id(run));
+				// What was not committed has no exact state.
+				assert_eq!(one["tree"], Value::Null);
+			}
+		}
+	}
+}

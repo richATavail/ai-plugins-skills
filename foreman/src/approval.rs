@@ -5,7 +5,7 @@
 //! after some days and the work may go on for longer. Nothing that an agent
 //! says gets into them.
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{
 	happened,
@@ -55,11 +55,28 @@ pub fn mark(
 	{
 		return refused(format!("{id} was dropped, and approves nothing"));
 	}
+	let was_ended: Option<bool> = write
+		.query_row(
+			"SELECT ended_at IS NOT NULL FROM approvals
+			 WHERE project = ?1 AND decision = ?2",
+			[project, &id],
+			|row| row.get(0),
+		)
+		.optional()?;
+	match was_ended {
+		Some(true) => {
+			return refused(format!(
+				"the person ended the standing approval {id}: put the question \
+				 to them anew"
+			));
+		}
+		Some(false) => return Ok(()),
+		None => {}
+	}
 	let given_at = decision.answer.as_ref().map_or(now, |answer| answer.at);
 	write.execute(
 		"INSERT INTO approvals (project, decision, session, question, answer,
-			given_at, marked_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-		 ON CONFLICT (project, decision) DO NOTHING",
+			given_at, marked_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
 		params![
 			project,
 			id,
@@ -90,6 +107,19 @@ pub fn standing(read: &Connection, project: &str) -> Result<Vec<Approval>> {
 			given_at: Moment(row.get(3)?),
 		})
 	})?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The decisions whose standing approval the person ended.
+///
+/// # Errors
+/// That they could not be read.
+pub fn ended(read: &Connection, project: &str) -> Result<Vec<String>> {
+	let mut asked = read.prepare_cached(
+		"SELECT decision FROM approvals
+		 WHERE project = ?1 AND ended_at IS NOT NULL",
+	)?;
+	let rows = asked.query_map([project], |row| row.get(0))?;
 	Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

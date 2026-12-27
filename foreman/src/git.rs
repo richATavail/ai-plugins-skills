@@ -30,6 +30,8 @@ pub(crate) fn command(folder: &Path, arguments: &[&str]) -> Command {
 		.env("GIT_LITERAL_PATHSPECS", "1")
 		// Only to look is not to write.
 		.env("GIT_OPTIONAL_LOCKS", "0")
+		// A clone made without its files would fetch what is asked about.
+		.env("GIT_NO_LAZY_FETCH", "1")
 		.stdin(Stdio::null());
 	command
 }
@@ -159,18 +161,94 @@ pub fn brought_by(folder: &Path, commit: &str, tip: &str) -> Option<String> {
 	Some(if is_on_line { commit } else { first }.to_owned())
 }
 
-/// How many files a worktree has that differ from its commit, those that git
-/// does not know among them.
+/// Whether work was done on a branch itself since `base`, by what git noted of
+/// its moves: a commit was made on it, or, for a wave's, another branch than the
+/// main one was merged into it. One that was only moved on to commits of others
+/// has none. Nor has one of which git noted nothing.
+#[must_use]
+pub fn has_own_work(
+	root: &Path,
+	(branch, tip): (&str, &str),
+	base: &str,
+	is_wave: bool,
+) -> bool {
+	let name = format!("refs/heads/{branch}");
+	let asked = ["log", "-g", "--format=%H %gs", &name, "--"];
+	let Ok(moves) = text(root, &asked) else {
+		return false;
+	};
+	let range = format!("{base}..{tip}");
+	let Ok(since) = text(root, &["rev-list", &range]) else {
+		return false;
+	};
+	let since: HashSet<&str> = since.lines().collect();
+	let main = main_branch(root);
+	moves.lines().any(|line| {
+		let Some((commit, how)) = line.split_once(' ') else {
+			return false;
+		};
+		let is_made = ["commit", "cherry-pick", "am", "revert"]
+			.iter()
+			.any(|made| how.starts_with(made));
+		let merged = how
+			.strip_prefix("merge ")
+			.and_then(|rest| rest.split(':').next())
+			.is_some_and(|it| it != main && !it.ends_with(&format!("/{main}")));
+		since.contains(commit) && (is_made || (is_wave && merged))
+	})
+}
+
+/// Whether git knows a file as one of the repository it lies in, however its
+/// name is written: a disk may take one letter case for the other. Links are
+/// followed, as whoever reads the file does.
+#[must_use]
+pub fn is_tracked(file: &Path) -> bool {
+	let knows = |file: &Path| {
+		let (Some(folder), Some(name)) = (file.parent(), file.file_name())
+		else {
+			return false;
+		};
+		let name = format!(":(icase){}", name.to_string_lossy());
+		let ran = command(folder, &["ls-files", "-z", "--", &name])
+			.env("GIT_LITERAL_PATHSPECS", "0")
+			.output();
+		ran.is_ok_and(|ran| ran.status.success() && !ran.stdout.is_empty())
+	};
+	knows(file) || std::fs::canonicalize(file).is_ok_and(|real| knows(&real))
+}
+
+/// The files of a worktree that differ from its commit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Changes {
+	/// Those that git keeps.
+	pub known: usize,
+	/// Those it does not know.
+	pub unknown: usize,
+}
+
+impl Changes {
+	/// How many there are.
+	#[must_use]
+	pub const fn all(self) -> usize {
+		self.known + self.unknown
+	}
+}
+
+/// How many files a worktree has that differ from its commit.
 ///
 /// # Errors
 /// That git could not look, as where the folder is gone.
-pub fn changes(worktree: &Path) -> Result<usize> {
+pub fn changes(worktree: &Path) -> Result<Changes> {
 	let asked = ["status", "--porcelain", "-z", "--untracked-files=all"];
 	let said = printed("status", command(worktree, &asked).output())?;
-	let mut count = 0;
+	let mut count = Changes::default();
 	let mut entries = said.split(|&byte| byte == 0);
 	while let Some(entry) = entries.next().filter(|one| !one.is_empty()) {
-		count += 1;
+		if entry.starts_with(b"??") {
+			count.unknown += 1;
+		} else {
+			count.known += 1;
+		}
 		// A renamed file's earlier name follows as an entry of its own.
 		if matches!(entry.first(), Some(b'R' | b'C')) {
 			entries.next();

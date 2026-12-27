@@ -39,6 +39,18 @@ test('an agent that is stopped or fails is told of once', () => {
   expect(watch.look(both, 2)).toEqual([])
 })
 
+test('an agent that ended wakes only by working anew', () => {
+  const watch = new Watch()
+  watch.began('a', 0)
+  watch.look([listed('a', 10)], 1)
+  watch.ended('a')
+  // The last it used, told late.
+  expect(watch.look([listed('a', 50)], 2 * SEEN_EVERY_MS)).toEqual([])
+  expect(watch.look([listed('a', 50)], 3 * SEEN_EVERY_MS)).toEqual([])
+  expect(watch.look([listed('a', 60)], 4 * SEEN_EVERY_MS)).toEqual([{ what: 'woke', id: 'a' }])
+  expect(watch.look([listed('a', 70)], 5 * SEEN_EVERY_MS)).toEqual([{ what: 'seen', ids: ['a'] }])
+})
+
 test('an agent of before the plugin was loaded is not guessed at', () => {
   expect(new Watch().look([listed('a', 10, 'killed')], 1)).toEqual([])
 })

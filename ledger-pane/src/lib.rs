@@ -23,6 +23,7 @@ pub mod input;
 pub mod item;
 pub mod plugin;
 pub mod project;
+pub mod read;
 pub mod reply;
 pub mod server;
 pub mod store;

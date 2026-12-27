@@ -1,0 +1,169 @@
+//! What other programs read of the ledger, run as they run it.
+
+mod common;
+
+use std::process::Command;
+
+use common::{Held, ROOT, project};
+use ledger_pane::item::{By, Outcome, Raiser, Said, Settlement};
+use serde_json::{Value, json};
+
+/// What `ledger-pane read` prints for the tests' project, or why it fails.
+fn read(held: &Held, more: &[&str]) -> Result<Vec<Value>, String> {
+	let output = Command::new(env!("CARGO_BIN_EXE_ledger-pane"))
+		.args(["read", "--project", ROOT, "--database"])
+		.arg(&held.path)
+		.args(more)
+		.output()
+		.expect("it runs");
+	if !output.status.success() {
+		return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+	}
+	let found: Value =
+		serde_json::from_slice(&output.stdout).expect("it is JSON");
+	assert_eq!(found["format"], 1);
+	Ok(found["decisions"].as_array().expect("a list").clone())
+}
+
+/// Raises a decision as a Claude session, and gives its ID.
+fn raise(held: &Held, title: &str) -> String {
+	let chat = Raiser::claude("chat");
+	let options = ["Yes".to_owned(), "No".to_owned()];
+	let raised =
+		held.ledger()
+			.open_decision(&project(), Some(&chat), title, &options);
+	let id = raised.expect("it is raised").id;
+	// The program raises only for other agents; the plugin does for Claude.
+	held.raw()
+		.execute("UPDATE items SET session_id = 'chat' WHERE id = ?1", [&id])
+		.expect("it is Claude's");
+	id
+}
+
+/// Has an agent settle a decision.
+fn settle(held: &Held, id: &str, words: &str) {
+	let settled = Settlement {
+		outcome: Outcome::Resolved,
+		words: Some(words.to_owned()),
+	};
+	let by = Raiser::claude("chat");
+	held.ledger()
+		.settle_decision(ROOT, id, &settled, By::Agent(&by))
+		.expect("it is settled");
+}
+
+/// The person answers in the ledger.
+fn answer(held: &Held, id: &str, words: &str) {
+	held.ledger()
+		.answer(ROOT, id, &Said::Reply(words.to_owned()), None)
+		.expect("it is answered");
+}
+
+/// Who answered a decision and with which words, once it is settled or not.
+fn answered(held: &Held, id: &str) -> Value {
+	let found = read(held, &["--id", id]).expect("it reads");
+	let one = found.iter().find(|one| one["id"] == *id).expect("found");
+	json!([one["answer"]["by"], one["answer"]["words"]])
+}
+
+#[test]
+fn there_is_nothing_where_there_is_no_ledger_and_none_is_made() {
+	let held = Held::new();
+	assert_eq!(read(&held, &[]), Ok(Vec::new()));
+	assert!(!held.path.exists());
+}
+
+#[test]
+fn the_persons_own_words_are_told_from_an_agents() {
+	let held = Held::new();
+	let id = raise(&held, "May I?");
+	let open = read(&held, &[]).expect("it reads");
+	assert_eq!(open[0]["title"], "May I?");
+	assert_eq!(open[0]["options"], json!(["Yes", "No"]));
+	assert_eq!(open[0]["raised_by_session"], "chat");
+	assert_eq!([&open[0]["answer"], &open[0]["settled"]], [&Value::Null; 2]);
+	answer(&held, &id, "only on Tuesdays");
+	assert_eq!(answered(&held, &id), json!(["ledger", "only on Tuesdays"]));
+	// Settled in other words, it keeps the person's.
+	settle(&held, &id, "yes, always");
+	assert_eq!(answered(&held, &id), json!(["ledger", "only on Tuesdays"]));
+	// Without an answer of theirs there is none, whatever the agent says.
+	let other = raise(&held, "And this?");
+	settle(&held, &other, "They said yes");
+	assert_eq!(answered(&held, &other), json!([null, null]));
+}
+
+#[test]
+fn an_answer_to_another_wording_counts_for_nothing() {
+	let held = Held::new();
+	let id = raise(&held, "Delete the copies?");
+	answer(&held, &id, "Yes");
+	let chat = Raiser::claude("chat");
+	held.ledger()
+		.edit_decision(ROOT, &id, Some("Delete it all?"), None, &chat)
+		.expect("it is reworded");
+	assert_eq!(answered(&held, &id), json!([null, null]));
+	settle(&held, &id, "Yes");
+	assert_eq!(answered(&held, &id), json!([null, null]));
+	// Nor one from before the person opened it again.
+	let id = raise(&held, "Install it?");
+	answer(&held, &id, "Yes");
+	settle(&held, &id, "Yes");
+	held.ledger()
+		.reopen_decision(ROOT, &id)
+		.expect("it is open again");
+	settle(&held, &id, "Yes");
+	assert_eq!(answered(&held, &id), json!([null, null]));
+}
+
+#[test]
+fn an_answer_in_a_batch_is_the_persons_until_it_is_sent() {
+	let held = Held::new();
+	let id = raise(&held, "May I?");
+	held.ledger().begin_batch().expect("it begins");
+	answer(&held, &id, "not yet decided");
+	let shown = format!("{:?}", read(&held, &[]).expect("it reads"));
+	assert!(!shown.contains("not yet decided"), "{shown}");
+	held.ledger().leave_batch().expect("it is sent");
+	assert_eq!(answered(&held, &id), json!(["ledger", "not yet decided"]));
+}
+
+#[test]
+fn a_dialogs_answer_is_the_persons_unless_it_closed_by_itself() {
+	let held = Held::new();
+	// So that there is a project and a session to put them in.
+	raise(&held, "Another?");
+	let put = |id: &str, source: &str, settled: &str| {
+		held.raw()
+			.execute(
+				"INSERT INTO items (project, id, ledger_session, kind, title,
+				   status, options, resolution, source, session_id, created_at,
+				   updated_at, settled_at)
+				 SELECT project, ?1, ledger_session, 'decision', 'Which?',
+				   'resolved', '[]', 'This one', ?2, 'chat', ?3, ?4, ?4
+				 FROM items LIMIT 1",
+				[id, source, "2026-12-26T10:00:00.000Z", settled],
+			)
+			.expect("it is put in");
+	};
+	let at = "2026-12-26T10:00:00.000Z";
+	put("D-DIAL", "question", at);
+	put("D-AWAY", "timeout", at);
+	// Left unanswered in the dialog, and settled by an agent later.
+	put("D-LATE", "question", "2026-12-26T11:00:00.000Z");
+	assert_eq!(answered(&held, "D-DIAL"), json!(["dialog", "This one"]));
+	assert_eq!(answered(&held, "D-AWAY"), json!(["nobody", "This one"]));
+	assert_eq!(answered(&held, "D-LATE"), json!([null, null]));
+	// Settled ones come by their time or by their name.
+	assert_eq!(read(&held, &[]).expect("it reads").len(), 1);
+	let since = ["--since", "2026-12-26T10:30:00.000Z"];
+	assert_eq!(read(&held, &since).expect("it reads").len(), 2);
+}
+
+#[test]
+fn what_is_asked_wrongly_is_refused() {
+	let held = Held::new();
+	for wrong in [&["--idd", "x"][..], &["--id"], &["--project", ""]] {
+		assert!(read(&held, wrong).is_err(), "{wrong:?}");
+	}
+}

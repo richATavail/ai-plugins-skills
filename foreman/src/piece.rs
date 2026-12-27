@@ -37,11 +37,12 @@ impl PieceId {
 		number.parse().ok().filter(|_| is_plain).map(Self)
 	}
 
-	/// The first ID named anywhere in a text, standing by itself.
-	#[must_use]
-	pub fn first_in(text: &str) -> Option<Self> {
+	/// The IDs named anywhere in a text, each standing by itself.
+	pub fn all_in(text: &str) -> impl Iterator<Item = Self> {
 		text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-			.find_map(|word| Self::read(word).filter(|_| word.starts_with('W')))
+			.filter_map(|word| {
+				Self::read(word).filter(|_| word.starts_with('W'))
+			})
 	}
 }
 
@@ -90,7 +91,7 @@ pub struct Piece {
 	pub created_at: Moment,
 	/// That it was given up.
 	pub dropped: Option<Dropped>,
-	/// The last commit of its branch that was seen, once it is finished.
+	/// The last commit of its branch that was seen, once it had any of its own.
 	pub last_commit: Option<String>,
 	/// That it landed.
 	pub landed: Option<Landing>,
@@ -129,6 +130,8 @@ pub struct Wave {
 	pub worktree: Option<String>,
 	/// The commit it began at.
 	pub base: String,
+	/// The last commit of its branch that was seen, once it had any of its own.
+	pub last_commit: Option<String>,
 	/// That it was given up.
 	pub dropped: Option<Dropped>,
 	/// That it landed.
@@ -311,7 +314,7 @@ pub fn find(read: &Connection, project: &str, id: PieceId) -> Result<Piece> {
 
 /// The columns that [`wave_of`] reads.
 const WAVE: &str = "name, session, branch, worktree, base, dropped_at,
-	dropped_why, landed_at, landed_commit, is_told, retired_at";
+	dropped_why, landed_at, landed_commit, is_told, retired_at, last_commit";
 
 /// A wave from a row of [`WAVE`].
 fn wave_of(row: &Row<'_>) -> rusqlite::Result<Wave> {
@@ -324,6 +327,7 @@ fn wave_of(row: &Row<'_>) -> rusqlite::Result<Wave> {
 		dropped: dropped_of(row, 5)?,
 		landed: landing_of(row, 7)?,
 		retired_at: row.get::<_, Option<i64>>(10)?.map(Moment),
+		last_commit: row.get(11)?,
 	})
 }
 
@@ -362,9 +366,21 @@ pub fn find_wave(read: &Connection, project: &str, name: &str) -> Result<Wave> {
 	}
 }
 
-/// Where work on a branch began: where it left the main branch. A branch that
-/// is all in the main one began at its tip.
-fn base_of(root: &Path, branch: &str) -> Result<String> {
+/// Where work on a branch began: where it left the main branch, or that of a
+/// piece that it goes on from. One that is all in either began at its tip.
+fn base_of(
+	write: &Connection,
+	project: &str,
+	branch: &str,
+	own: Option<PieceId>,
+) -> Result<String> {
+	let root = Path::new(project);
+	if branch == git::main_branch(root) {
+		return refused(format!(
+			"{branch} is the main branch: a piece needs a branch of its own, \
+			 which can then land"
+		));
+	}
 	let Some(tip) = git::tip(root, branch) else {
 		return refused(format!(
 			"there is no branch {}: make it first, with its worktree, and then \
@@ -372,9 +388,25 @@ fn base_of(root: &Path, branch: &str) -> Result<String> {
 			line(branch)
 		));
 	};
-	let best = git::main_tips(root)
-		.iter()
-		.filter_map(|main| git::parting(root, &tip, main))
+	let left_main = git::main_tips(root)
+		.into_iter()
+		.filter_map(|main| git::parting(root, &tip, &main));
+	// A wave, or a piece that others go on from, has theirs after its own.
+	let goes_on_from = all(write, project, Which::Open)?
+		.into_iter()
+		.filter(|piece| own.is_some_and(|own| own != piece.id))
+		.filter(|piece| piece.branch != branch)
+		.map(|piece| piece.branch)
+		.chain(
+			waves(write, project)?
+				.into_iter()
+				.filter(|wave| own.is_some() && wave.landed.is_none())
+				.map(|wave| wave.branch),
+		)
+		.filter_map(|branch| git::tip(root, &branch))
+		.filter(|other| git::is_in(root, other, &tip));
+	let best = left_main
+		.chain(goes_on_from)
 		.min_by_key(|base| git::ahead(root, base, &tip));
 	Ok(best.unwrap_or(tip))
 }
@@ -482,6 +514,25 @@ fn put_before(
 	Ok(())
 }
 
+/// Refuses a branch that another open piece is on.
+fn assert_free(write: &Connection, project: &str, branch: &str) -> Result<()> {
+	let other = write
+		.query_row(
+			"SELECT number FROM pieces WHERE project = ?1 AND branch = ?2
+			 AND landed_at IS NULL AND dropped_at IS NULL",
+			[project, branch],
+			|row| row.get(0).map(PieceId),
+		)
+		.optional()?;
+	match other {
+		Some(other) => refused(format!(
+			"{other} is on the branch {branch} already: change that one, or \
+			 drop it first"
+		)),
+		None => Ok(()),
+	}
+}
+
 /// Starts a piece.
 ///
 /// # Errors
@@ -518,27 +569,8 @@ pub fn start(
 		}
 		(None, None) => return refused("give the piece's branch or worktree"),
 	};
-	let base = base_of(root, &branch)?;
-	if branch == git::main_branch(root) {
-		return refused(format!(
-			"{branch} is the main branch: a piece needs a branch of its own, \
-			 which can then land"
-		));
-	}
-	let other = write
-		.query_row(
-			"SELECT number FROM pieces WHERE project = ?1 AND branch = ?2
-			 AND landed_at IS NULL AND dropped_at IS NULL",
-			[project, &branch],
-			|row| row.get(0).map(PieceId),
-		)
-		.optional()?;
-	if let Some(other) = other {
-		return refused(format!(
-			"{other} is on the branch {branch} already: change that one, or \
-			 drop it first"
-		));
-	}
+	assert_free(write, project, &branch)?;
+	let base = base_of(write, project, &branch, Some(PieceId(0)))?;
 	let wave = given.wave.as_deref().filter(|wave| !wave.is_empty());
 	if let Some(wave) = wave {
 		find_wave(write, project, wave)?;
@@ -579,6 +611,7 @@ pub fn change(
 	project: &str,
 	id: PieceId,
 	given: &Given,
+	now: Moment,
 ) -> Result<()> {
 	let piece = find(write, project, id)?;
 	let name = given.name.as_deref().map(line);
@@ -589,7 +622,9 @@ pub fn change(
 	let worktree = given.worktree.as_deref().map(folder_of).transpose()?;
 	let base = match &given.branch {
 		Some(branch) if *branch != piece.branch => {
-			Some(base_of(Path::new(project), branch)?)
+			assert_free(write, project, branch)?;
+			// What was seen of a branch that was renamed is seen anew.
+			Some(base_of(write, project, branch, Some(id))?)
 		}
 		_ => None,
 	};
@@ -600,6 +635,7 @@ pub fn change(
 		"UPDATE pieces SET name = COALESCE(?3, name), kind = COALESCE(?4, kind),
 			branch = COALESCE(?5, branch), worktree = COALESCE(?6, worktree),
 			base = COALESCE(?7, base),
+			last_commit = CASE WHEN ?7 IS NULL THEN last_commit END,
 			wave = CASE WHEN ?8 IS NULL THEN wave ELSE NULLIF(?8, '') END
 		 WHERE project = ?1 AND number = ?2",
 		params![
@@ -617,7 +653,7 @@ pub fn change(
 	if let Some(other) = given.before.filter(|&other| other != id) {
 		put_before(write, project, id, other)?;
 	}
-	Ok(())
+	happened::note(write, project, (Some(id), None), now, "changed", "")
 }
 
 /// Starts a wave.
@@ -638,7 +674,7 @@ pub fn start_wave(
 	if find_wave(write, project, &name).is_ok() {
 		return refused(format!("there is a wave {name} already"));
 	}
-	let base = base_of(Path::new(project), branch)?;
+	let base = base_of(write, project, branch, None)?;
 	let worktree = worktree.map(folder_of).transpose()?;
 	write.execute(
 		"INSERT INTO waves (project, name, session, branch, worktree, base,
@@ -729,6 +765,30 @@ pub fn drop(
 	happened::note(write, project, subject.parts(), now, "dropped", &why)
 }
 
+/// Keeps the last commit that was seen of a branch with work of its own.
+///
+/// # Errors
+/// That it could not be written.
+pub fn saw(
+	write: &Connection,
+	project: &str,
+	subject: &Subject,
+	commit: &str,
+) -> Result<()> {
+	match subject {
+		Subject::Piece(id) => write.execute(
+			"UPDATE pieces SET last_commit = ?3
+			 WHERE project = ?1 AND number = ?2",
+			params![project, id.0, commit],
+		)?,
+		Subject::Wave(name) => write.execute(
+			"UPDATE waves SET last_commit = ?3 WHERE project = ?1 AND name = ?2",
+			params![project, name, commit],
+		)?,
+	};
+	Ok(())
+}
+
 /// Records that something landed.
 ///
 /// # Errors
@@ -755,10 +815,11 @@ pub fn land(
 			params![project, id.0, at.0, commit, is_told, last_commit],
 		)?,
 		Subject::Wave(name) => write.execute(
-			"UPDATE waves SET landed_at = ?3, landed_commit = ?4, is_told = ?5
+			"UPDATE waves SET landed_at = ?3, landed_commit = ?4, is_told = ?5,
+				last_commit = COALESCE(?6, last_commit)
 			 WHERE project = ?1 AND name = ?2 AND landed_at IS NULL
 				AND dropped_at IS NULL",
-			params![project, name, at.0, commit, is_told],
+			params![project, name, at.0, commit, is_told, last_commit],
 		)?,
 	};
 	if count > 0 {
@@ -797,8 +858,9 @@ mod tests {
 
 	#[test]
 	fn an_id_is_found_in_a_text_where_it_stands_by_itself() {
-		let found = PieceId::first_in("You work on W-12 (after W-3).");
-		assert_eq!(found, Some(PieceId(12)));
-		assert_eq!(PieceId::first_in("SAW-12, RW-1, W-x, 'w-3'"), None);
+		let found = |text| PieceId::all_in(text).collect::<Vec<_>>();
+		let two = [PieceId(12), PieceId(3)];
+		assert_eq!(found("You work on W-12 (after W-3)."), two);
+		assert_eq!(found("SAW-12, RW-1, W-x, 'w-3'"), []);
 	}
 }

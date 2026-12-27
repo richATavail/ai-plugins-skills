@@ -753,6 +753,26 @@ impl State {
 		self.select_first();
 	}
 
+	/// Goes to a decision of the project that is shown and opens its details,
+	/// or says that there is none.
+	pub(crate) fn show(&mut self, id: &str) {
+		let found = self.contents().and_then(|contents| {
+			contents.items.iter().find(|item| {
+				item.id == id && matches!(item.kind, ItemKind::Decision { .. })
+			})
+		});
+		let Some((item, root)) = found.cloned().zip(self.project()) else {
+			self.say(format!("This project has no decision {id}."), true);
+			return;
+		};
+		let root = root.to_owned();
+		self.shows_done |= !item.is_outstanding();
+		let key = Key::Item(item.name());
+		self.go(Place::Session(root, item.ledger_session));
+		self.select(Some(&key));
+		self.is_open = true;
+	}
+
 	/// Goes up a tier, to the row of what was left.
 	fn up(&mut self) {
 		let (place, left) = match self.place.clone() {
@@ -1660,6 +1680,25 @@ mod tests {
 	}
 
 	/// Going up must lead back to where one came from.
+	#[test]
+	fn it_opens_at_a_decision_wherever_that_is() {
+		for id in ["D-1", "D-2", "D-3", "D-4"] {
+			let mut state = State::new(Some(ROOT.to_owned()));
+			state.take(held(contents()));
+			state.show(id);
+			assert_eq!(picked(&state), id);
+			assert!(state.is_open, "{id}");
+		}
+		// A ticket is none, and nothing of the view changes.
+		for id in ["P-1", "D-9"] {
+			let mut state = view();
+			let before = rows(&state);
+			state.show(id);
+			assert_eq!(rows(&state), before);
+			assert!(state.notice.as_ref().is_some_and(|(_, is_bad)| *is_bad));
+		}
+	}
+
 	#[test]
 	fn the_tiers_are_gone_through_and_back() {
 		let mut state = view();

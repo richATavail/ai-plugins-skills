@@ -86,6 +86,22 @@ pub struct Began {
 	pub folder: Option<String>,
 }
 
+/// Whether a text names a folder or something in it, and not one whose name
+/// only begins the same.
+fn names(text: &str, folder: &str) -> bool {
+	text.match_indices(folder).any(|(at, _)| {
+		let next = text[at + folder.len()..].chars().next();
+		next.is_none_or(|next| {
+			!(next.is_alphanumeric() || matches!(next, '-' | '_' | '.'))
+				|| (next == '.'
+					&& text[at + folder.len() + 1..]
+						.chars()
+						.next()
+						.is_none_or(char::is_whitespace))
+		})
+	})
+}
+
 /// The piece that an agent works on: the one named in its task, else the one
 /// whose folder is named there, else its parent's.
 fn piece_for(
@@ -94,20 +110,30 @@ fn piece_for(
 	began: &Began,
 ) -> Result<Option<PieceId>> {
 	let open = piece::all(read, project, Which::Open)?;
-	let named = PieceId::first_in(&began.title)
-		.or_else(|| PieceId::first_in(&began.task));
-	if let Some(id) = named.filter(|id| open.iter().any(|it| it.id == *id)) {
-		return Ok(Some(id));
+	// A finished one may be named too, as what the work comes after.
+	let named = PieceId::all_in(&began.title)
+		.chain(PieceId::all_in(&began.task))
+		.find(|id| open.iter().any(|it| it.id == *id));
+	if named.is_some() {
+		return Ok(named);
 	}
 	let works_in = began
 		.folder
 		.as_ref()
 		.and_then(|folder| crate::project::real(Path::new(folder)).ok());
-	let in_folder = open.iter().find(|piece| {
-		piece.worktree.as_ref().is_some_and(|folder| {
-			works_in.as_ref() == Some(folder)
-				|| began.task.contains(folder.as_str())
-		})
+	let is_in = |piece: &&piece::Piece| {
+		piece.worktree.is_some() && piece.worktree == works_in
+	};
+	// Of two folders, one in the other, the inner says more.
+	let in_folder = open.iter().find(is_in).or_else(|| {
+		open.iter()
+			.filter(|piece| {
+				piece
+					.worktree
+					.as_ref()
+					.is_some_and(|folder| names(&began.task, folder))
+			})
+			.max_by_key(|piece| piece.worktree.as_ref().map(String::len))
 	});
 	if let Some(piece) = in_folder {
 		return Ok(Some(piece.id));
@@ -163,6 +189,19 @@ pub fn began(
 	)
 }
 
+/// Records that an agent that had ended works again.
+///
+/// # Errors
+/// That it could not be written.
+pub fn woke(write: &Connection, id: &str, now: Moment) -> Result<()> {
+	write.execute(
+		"UPDATE agents SET seen_at = ?2, waits_since = NULL, ended_at = NULL,
+			silence_told_at = NULL, is_unfinished = 0 WHERE id = ?1",
+		params![id, now.0],
+	)?;
+	Ok(())
+}
+
 /// Records signs of life. An agent that acts no longer waits.
 ///
 /// # Errors
@@ -171,8 +210,8 @@ pub fn seen(write: &Connection, ids: &[String], now: Moment) -> Result<()> {
 	for id in ids {
 		write.execute(
 			"UPDATE agents SET seen_at = ?2, waits_since = NULL,
-				silence_told_at = NULL, ended_at = NULL
-			 WHERE id = ?1",
+				silence_told_at = NULL
+			 WHERE id = ?1 AND ended_at IS NULL",
 			params![id, now.0],
 		)?;
 	}
@@ -265,6 +304,24 @@ pub fn open(read: &Connection, project: &str) -> Result<Vec<Agent>> {
 	Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// How an agent ended that went with its session.
+pub const WITH_SESSION: &str = "with its session";
+
+/// A session's agents that went with it, or were at work when it was last heard
+/// of, the oldest first.
+///
+/// # Errors
+/// That they could not be read.
+pub fn left_by(read: &Connection, session: &str) -> Result<Vec<Agent>> {
+	let mut asked = read.prepare_cached(&format!(
+		"SELECT {AGENT} FROM agents WHERE session = ?1
+			AND (ended_at IS NULL OR ended_how = ?2)
+		 ORDER BY began_at, id"
+	))?;
+	let rows = asked.query_map([session, WITH_SESSION], agent_of)?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// The agents of a project's open pieces that ended with work left lying, and
 /// after which no other was started on the same piece.
 ///
@@ -332,15 +389,15 @@ pub fn silent(
 }
 
 /// The agents of a session whose report nothing was recorded after: no job, no
-/// commit, no note or follow-up on its piece. `committed_at` gives when the last
-/// commit of a piece was made.
+/// commit, no review, note or follow-up on its piece. `recorded_at` gives when
+/// the last commit of a piece was made, or a review of it begun.
 ///
 /// # Errors
 /// That they could not be read.
 pub fn half_done(
 	read: &Connection,
 	(project, session): (&str, &str),
-	committed_at: impl Fn(PieceId) -> Option<Moment>,
+	recorded_at: impl Fn(PieceId) -> Option<Moment>,
 ) -> Result<Vec<Agent>> {
 	let mut asked = read.prepare(&format!(
 		"SELECT {AGENT} FROM agents AS it WHERE project = ?1 AND session = ?2
@@ -359,13 +416,13 @@ pub fn half_done(
 			AND NOT EXISTS (SELECT 1 FROM happened AS h
 				WHERE h.project = it.project AND h.piece = it.piece
 				AND at >= it.reported_at
-				AND what IN ('note', 'holds', 'reviewed', 'changed'))
+				AND what IN ('note', 'holds', 'changed'))
 		 ORDER BY reported_at"
 	))?;
 	let rows = asked.query_map([project, session], agent_of)?;
 	let mut half = rows.collect::<rusqlite::Result<Vec<_>>>()?;
 	half.retain(|agent| {
-		let committed = agent.piece.and_then(&committed_at);
+		let committed = agent.piece.and_then(&recorded_at);
 		// Git gives the second alone.
 		let after = |at: Moment| {
 			agent.reported_at.is_some_and(|told| at.0 + 999 >= told.0)

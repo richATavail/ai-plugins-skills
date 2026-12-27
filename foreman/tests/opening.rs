@@ -118,9 +118,9 @@ fn a_worktrees_changes_are_counted_with_new_and_renamed_files() {
 	let ground = Ground::new();
 	let root = &ground.root;
 	commit(root, "old name.txt", "some words that stay the same\n");
-	assert_eq!(asked::changes(root).expect("git looks"), 0);
+	assert_eq!(asked::changes(root).expect("git looks").all(), 0);
 	git(root, &["mv", "old name.txt", "new name.txt"]);
 	std::fs::write(root.join("unknown.txt"), "x").expect("it is written");
-	assert_eq!(asked::changes(root).expect("git looks"), 2);
+	assert_eq!(asked::changes(root).expect("git looks").all(), 2);
 	assert!(asked::changes(&ground.folder.join("gone")).is_err());
 }

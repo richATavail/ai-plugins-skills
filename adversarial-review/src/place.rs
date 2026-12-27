@@ -296,6 +296,15 @@ impl Place {
 		all
 	}
 
+	/// Every worktree of the repository, also where each keeps its own.
+	pub(crate) fn every(&self) -> Vec<PathBuf> {
+		if self.worktrees.is_empty() {
+			worktrees(&self.root)
+		} else {
+			self.worktrees.clone()
+		}
+	}
+
 	/// Whether the worktrees share one.
 	#[must_use]
 	pub fn is_shared(&self) -> bool {

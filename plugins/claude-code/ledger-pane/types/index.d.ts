@@ -4,6 +4,8 @@ export type Source =
   | 'shell'
   // A question put to the person through the AskUserQuestion dialog.
   | 'question'
+  // A question dialog that closed by itself while the person was away.
+  | 'timeout'
   // Claude, through the `record_decision` tool.
   | 'tool'
   // The person, from the pane.
