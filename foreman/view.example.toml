@@ -1,0 +1,25 @@
+background = "transparent"
+layout = "auto"
+
+[colors]
+top        = { bold = true }
+board      = {}
+detail     = {}
+field      = {}
+keys       = { dim = true }
+border     = { dim = true }
+heading    = { bold = true }
+muted      = { dim = true }
+told       = { dim = true }
+developing = { text = "yellow", bold = true }
+committed  = { text = "blue", bold = true }
+landed     = { text = "green", bold = true }
+passed     = { text = "green" }
+older      = { text = "yellow" }
+missing    = { dim = true }
+running    = { text = "green" }
+breaking   = { text = "yellow", bold = true }
+waiting    = { text = "yellow", bold = true }
+flagged    = { text = "magenta", bold = true }
+failed     = { text = "red", bold = true }
+selected   = { text = "black", background = "cyan", bold = true, dim = false }

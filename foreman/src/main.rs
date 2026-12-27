@@ -10,6 +10,7 @@ use std::{
 use foreman::{
 	ask,
 	runner::{self, Order},
+	view,
 };
 use serde_json::Value;
 
@@ -19,6 +20,8 @@ foreman: where the work of a coordinating AI session stands
 
 Usage:
   foreman run (--piece <W-12> | --wave <name>) --as <kind> [options] -- <command>
+  foreman view           show the work of this project in this terminal
+  foreman view --looks   print the view's looks, to change them
   foreman --version
   foreman --help
 
@@ -110,6 +113,25 @@ fn run_job(words: &[&str]) -> Result<i32, String> {
 	runner::run(&home()?, &here, &order(words)?).map_err(|why| why.to_string())
 }
 
+/// Shows the view until the person quits.
+fn show() -> Result<String, String> {
+	let here = env::current_dir()
+		.map_err(|error| format!("this folder cannot be read: {error}"))?;
+	view::run(&home()?, &here)
+		.map(|()| String::new())
+		.map_err(|error| error.to_string())
+}
+
+/// The looks of the view that are in force.
+fn looks() -> Result<String, String> {
+	let (looks, mistakes) = view::looks_in_force(&home()?)
+		.map_err(|error| format!("view.toml could not be read: {error}"))?;
+	for mistake in mistakes {
+		eprintln!("{mistake}");
+	}
+	Ok(looks.trim_end().to_owned())
+}
+
 /// Does what the arguments ask, and gives what is to be printed.
 fn run(arguments: &[String]) -> Result<String, String> {
 	let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
@@ -119,6 +141,8 @@ fn run(arguments: &[String]) -> Result<String, String> {
 		}
 		["--help" | "-h"] => Ok(USAGE.trim_end().to_owned()),
 		["plugin", what] => plugin(what),
+		["view"] => show(),
+		["view", "--looks"] => looks(),
 		_ => Err("this was not understood; see --help".into()),
 	}
 }
@@ -144,7 +168,9 @@ fn main() -> ExitCode {
 	match run(&arguments) {
 		Ok(answer) => {
 			// Whoever reads it may be gone.
-			let _ = writeln!(io::stdout(), "{answer}");
+			if !answer.is_empty() {
+				let _ = writeln!(io::stdout(), "{answer}");
+			}
 			ExitCode::SUCCESS
 		}
 		Err(why) => {

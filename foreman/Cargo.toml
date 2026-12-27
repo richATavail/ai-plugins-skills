@@ -23,6 +23,8 @@ toml = "1"
 unicode-segmentation = "1"
 unicode-width = "0.2"
 
+# The terminal view.
+ratatui = "0.30.2"
 # What a job started, and how much memory that holds. Of all it can tell only
 # processes and memory are asked.
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
@@ -33,6 +35,9 @@ ctrlc = { version = "3", features = ["termination"] }
 process-wrap = { version = "11", default-features = false, features = ["std", "process-session", "job-object", "creation-flags", "kill-on-drop"] }
 
 [dev-dependencies]
+# A terminal for the tests, and what is on its screen.
+portable-pty = "0.9"
+vt100 = "0.16"
 tempfile = "3"
 
 [lints.rust]

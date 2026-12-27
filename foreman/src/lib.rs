@@ -21,6 +21,7 @@
 //!   orchestrator.
 //! - [`ask`] is how the plugin asks for any of this, and `install` puts a copy
 //!   of this program where the person and their agents can start it.
+//! - [`mod@view`] shows it all to the person in a terminal.
 //! - [`runner`] runs a command for a piece, in the turn that [`mod@line`] gives
 //!   it.
 //! - [`link`] reads the ledger, the reviews and the tracker.
@@ -50,3 +51,4 @@ pub mod state;
 pub mod store;
 pub mod text;
 pub mod trouble;
+pub mod view;

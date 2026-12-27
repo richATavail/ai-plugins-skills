@@ -1,0 +1,1617 @@
+//! What each screen shows, told as rows and boxes.
+
+use std::path::Path;
+
+use super::{
+	control::{Control, Over, Screen},
+	found::{Found, Working},
+	looks::Tag,
+	paint::{Band, Key, Panel, Part, Row, Sheet, part},
+	wrap::{width, wrap},
+};
+use crate::{
+	agent::Agent,
+	flag::Flag,
+	follow::Due,
+	happened::Event,
+	job::{Job, JobKind},
+	kind::Step,
+	link::{ledger::Decision, reviews::Review},
+	outcome::{StepLine, StepState},
+	piece::{Piece, PieceId, Subject},
+	settings::GB,
+	stage::{Stage, Unseen},
+	state::{PieceLook, State, WaveLook},
+	text::{Moment, counted, lasting, tokens},
+};
+
+/// The columns from which on boxes stand side by side by themselves.
+const WIDE: u16 = 100;
+
+/// The rows from which on the board shows all it has.
+const HIGH: u16 = 24;
+
+/// The smallest window that anything is shown in.
+pub(crate) const SMALLEST: (u16, u16) = (40, 8);
+
+/// A window's room, and how a sheet uses it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Room {
+	/// Its columns.
+	pub(crate) wide: u16,
+	/// Its rows.
+	pub(crate) high: u16,
+	/// Whether boxes stand one above the other.
+	pub(crate) is_stacked: bool,
+}
+
+impl Room {
+	/// The room of a window, where the person did not say how to use it.
+	pub(crate) const fn of(wide: u16, high: u16, said: Option<bool>) -> Self {
+		let is_stacked = match said {
+			Some(is_stacked) => is_stacked,
+			None => wide < WIDE,
+		};
+		Self {
+			wide,
+			high,
+			is_stacked,
+		}
+	}
+
+	/// Whether there are too few rows for all of a board.
+	const fn is_low(self) -> bool {
+		self.high < HIGH && !self.is_stacked
+	}
+}
+
+/// Small print.
+fn muted(text: impl AsRef<str>) -> Part {
+	part(text, &[Tag::Muted])
+}
+
+/// Text of the area's own look.
+fn bare(text: impl AsRef<str>) -> Part {
+	part(text, &[])
+}
+
+/// A box.
+fn panel(
+	title: &str,
+	tag: Tag,
+	hint: impl AsRef<str>,
+	rows: Vec<Row>,
+) -> Panel {
+	Panel {
+		title: part(title, &[tag]),
+		hint: muted(hint),
+		rows,
+		grows: false,
+	}
+}
+
+/// How much memory, `31 GB`.
+fn gigabytes(bytes: u64) -> String {
+	format!("{} GB", (bytes + GB / 2) / GB)
+}
+
+/// How long ago something was.
+fn since(at: Moment, now: Moment) -> String {
+	lasting(now.seconds_since(at))
+}
+
+/// A model as a person calls it: `Opus` for `claude-opus-5-6`.
+fn model(name: Option<&str>) -> String {
+	let name = name.unwrap_or("agent");
+	let name = name.strip_prefix("claude-").unwrap_or(name);
+	let first = name.split(['-', '[']).next().unwrap_or(name);
+	let mut letters = first.chars();
+	letters.next().map_or_else(String::new, |letter| {
+		letter.to_uppercase().chain(letters).collect()
+	})
+}
+
+/// Who works on a piece and for how long.
+fn worker(agent: &Agent, now: Moment) -> String {
+	let waits = if agent.waits_since.is_some() {
+		", waits"
+	} else {
+		""
+	};
+	let who = model(agent.model.as_deref());
+	format!("{who}, {}{waits}", since(agent.began_at, now))
+}
+
+/// The mark of a step, and what it is.
+const fn mark(state: &StepState) -> (&'static str, Tag) {
+	match state {
+		StepState::Passed => ("✓", Tag::Passed),
+		StepState::Older { .. } | StepState::Unknown(_) => ("◑", Tag::Older),
+		StepState::Running(_) => ("▸", Tag::Running),
+		StepState::Failed(_) => ("✗", Tag::Failed),
+		StepState::Missing => ("·", Tag::Missing),
+		StepState::LeftOut(_) => ("–", Tag::Missing),
+	}
+}
+
+/// A step's name on a card.
+const fn short(step: Step) -> &'static str {
+	match step {
+		Step::Quick => "quick",
+		Step::Review => "review",
+		Step::SecondReview => "2nd",
+		Step::System => "system",
+		Step::Full => "full",
+	}
+}
+
+/// The steps of a card in one line.
+fn steps(lines: &[StepLine]) -> Vec<Part> {
+	let mut parts = Vec::new();
+	for line in lines {
+		let (sign, tag) = mark(&line.state);
+		parts.push(muted(format!("{} ", short(line.step))));
+		parts.push(part(format!("{sign}  "), &[tag]));
+	}
+	parts
+}
+
+/// The findings of all reviews of a piece, as a landed card says them.
+fn found_words(reviews: &[Review]) -> Option<String> {
+	let sum = |of: fn(&Review) -> usize| reviews.iter().map(of).sum::<usize>();
+	if reviews.is_empty() {
+		return None;
+	}
+	let all = sum(|it| it.findings.all());
+	if all == 0 {
+		return Some("reviewed, nothing found".into());
+	}
+	let mut words = vec![format!("{all} found")];
+	for (count, word) in [
+		(sum(|it| it.findings.fixed), "fixed"),
+		(sum(|it| it.findings.deferred), "put off"),
+		(sum(|it| it.findings.invalid), "invalid"),
+		(sum(|it| it.findings.open), "open"),
+	] {
+		if count > 0 {
+			words.push(format!("{count} {word}"));
+		}
+	}
+	Some(words.join(", "))
+}
+
+/// The one thing most worth knowing of a piece.
+fn worth_knowing(look: &PieceLook, state: &State) -> Vec<Part> {
+	let failed = |text: String| vec![part(text, &[Tag::Failed])];
+	match look.standing.unseen {
+		Some(Unseen::BranchGone) => {
+			return failed("its branch is gone or renamed".into());
+		}
+		Some(Unseen::WorktreeGone) => {
+			return failed("its worktree is gone".into());
+		}
+		None => {}
+	}
+	if let Stage::Dropped(dropped) = &look.standing.stage {
+		return vec![muted(format!("dropped: {}", dropped.why))];
+	}
+	if matches!(look.standing.stage, Stage::Landed(_)) {
+		return found_words(&look.reviews).map(muted).into_iter().collect();
+	}
+	let left = state
+		.unfinished
+		.iter()
+		.find(|it| it.piece == Some(look.piece.id));
+	if look.agents.is_empty()
+		&& let Some(agent) = left
+	{
+		return failed(format!("ended, unfinished: {}", agent.title));
+	}
+	let broken = look.steps.iter().find_map(|line| match &line.state {
+		StepState::Failed(why) => Some(format!("{}: {why}", line.step.title())),
+		_ => None,
+	});
+	if let Some(broken) = broken {
+		return failed(broken);
+	}
+	let question = state
+		.questions
+		.iter()
+		.find(|it| it.holds.contains(&look.piece.id));
+	if let Some(question) = question {
+		let words = format!("waits for {}", question.decision.id);
+		return vec![part(words, &[Tag::Waiting])];
+	}
+	let mut parts = Vec::new();
+	if look.open_findings() > 0 {
+		let words = counted(look.open_findings(), "open finding");
+		parts.push(part(words, &[Tag::Failed]));
+	}
+	let older = look.steps.iter().find_map(|line| match &line.state {
+		StepState::Older { files, holds: None } => Some(format!(
+			"{} older by {}",
+			short(line.step),
+			counted(files.len(), "file")
+		)),
+		_ => None,
+	});
+	if let Some(older) = older {
+		if !parts.is_empty() {
+			parts.push(muted(", "));
+		}
+		parts.push(part(older, &[Tag::Older]));
+	}
+	if !parts.is_empty() {
+		return parts;
+	}
+	if look.may_hold_a_fault {
+		let words = "may still hold a fault that was tried";
+		return vec![part(words, &[Tag::Breaking])];
+	}
+	let running = look.steps.iter().find_map(|line| match &line.state {
+		StepState::Running(at) => Some(format!(
+			"{} running, {}",
+			short(line.step),
+			since(*at, state.now)
+		)),
+		_ => None,
+	});
+	if let Some(running) = running {
+		return vec![part(running, &[Tag::Running])];
+	}
+	if look.not_in_wave > 0 {
+		let count = counted(look.not_in_wave, "commit");
+		return vec![part(format!("{count} not in the wave"), &[Tag::Older])];
+	}
+	if look.standing.changes > 0 {
+		let count = counted(look.standing.changes, "file");
+		return vec![muted(format!("{count} not committed"))];
+	}
+	Vec::new()
+}
+
+/// A piece on the board: its rows.
+fn card(look: &PieceLook, found: &Found, is_low: bool) -> Vec<Row> {
+	let (state, piece) = (&found.state, &look.piece);
+	let key = Key::Piece(piece.id);
+	let row = |left, right| Row::of(&key, left, right);
+	let name = vec![part(&piece.name, &[Tag::Heading])];
+	let mut rows = vec![row(name, vec![muted(piece.id.to_string())])];
+	let commits = counted(look.standing.commits, "commit");
+	let mut second = Vec::new();
+	match &look.standing.stage {
+		Stage::Landed(landing) => {
+			let commit = landing.commit.get(..7).unwrap_or(&landing.commit);
+			second.push(muted(format!("{commit} · {commits}")));
+			if landing.is_told {
+				second.push(part(" told", &[Tag::Told]));
+			}
+		}
+		_ => {
+			if let Some(agent) = look.agents.first() {
+				second.push(part(worker(agent, state.now), &[Tag::Running]));
+				if look.agents.len() > 1 {
+					let more = look.agents.len() - 1;
+					second.push(muted(format!(" and {more} more")));
+				}
+				second.push(muted(" · "));
+			}
+			second.push(muted(commits));
+			if let Some(wave) = &piece.wave {
+				second.push(muted(format!(" · in wave {wave}")));
+			}
+		}
+	}
+	rows.push(row(second, Vec::new()));
+	if !look.steps.is_empty() {
+		rows.push(row(steps(&look.steps), Vec::new()));
+	}
+	let last = worth_knowing(look, state);
+	if !is_low && !last.is_empty() {
+		rows.push(row(last, Vec::new()));
+	}
+	rows
+}
+
+/// The line of a wave above its pieces.
+fn wave_row(look: &WaveLook) -> Row {
+	let (sign, tag) = mark(&look.full.state);
+	let mut left = vec![
+		part(format!("Wave {}  ", look.wave.name), &[Tag::Heading]),
+		muted("full "),
+		part(sign, &[tag]),
+	];
+	if let StepState::Failed(why) = &look.full.state {
+		left.push(part(format!("  {why}"), &[Tag::Failed]));
+	}
+	let right = match &look.standing.stage {
+		Stage::Landed(landing) => {
+			landing.commit.get(..7).unwrap_or_default().to_owned()
+		}
+		_ => String::new(),
+	};
+	Row::of(&Key::Wave(look.wave.name.clone()), left, vec![muted(right)])
+}
+
+/// The cards of a lane, each wave's together under its line.
+fn lane<'a>(
+	looks: impl Iterator<Item = &'a PieceLook>,
+	waves: &[&WaveLook],
+	found: &Found,
+	is_low: bool,
+) -> Vec<Row> {
+	let looks: Vec<&PieceLook> = looks.collect();
+	let mut rows: Vec<Row> = Vec::new();
+	let mut add = |more: Vec<Row>| {
+		if !rows.is_empty() {
+			rows.push(Row::default());
+		}
+		rows.extend(more);
+	};
+	for wave in waves {
+		add(vec![wave_row(wave)]);
+		for look in &looks {
+			if look.piece.wave.as_ref() == Some(&wave.wave.name) {
+				add(card(look, found, is_low));
+			}
+		}
+	}
+	for look in &looks {
+		let wave = look.piece.wave.as_ref();
+		if !waves.iter().any(|it| Some(&it.wave.name) == wave) {
+			add(card(look, found, is_low));
+		}
+	}
+	rows
+}
+
+/// What a flag says last, and who did.
+fn flag_words(flag: &Flag) -> (String, &'static str) {
+	let last = flag.lines.last();
+	let of_person = flag.lines.iter().rfind(|it| it.is_persons);
+	let said = of_person.map(|it| it.text.clone()).unwrap_or_default();
+	let answer = if last.is_some_and(|it| !it.is_persons) {
+		"answered"
+	} else {
+		"no answer yet"
+	};
+	(said, answer)
+}
+
+/// The name of a piece that is not among those looked at.
+fn name_of(found: &Found, id: PieceId) -> String {
+	let looks = found.state.open.iter().chain(&found.state.finished);
+	let mut pieces = looks.map(|look| &look.piece).chain(&found.retired);
+	pieces
+		.find(|piece| piece.id == id)
+		.map_or_else(|| id.to_string(), |piece| piece.name.clone())
+}
+
+/// The pieces that a question holds up, by name.
+fn holds(found: &Found, holds: &[PieceId]) -> String {
+	if holds.is_empty() {
+		return "holds nothing that was said".into();
+	}
+	let names: Vec<String> =
+		holds.iter().map(|id| name_of(found, *id)).collect();
+	format!("holds {}", names.join(", "))
+}
+
+/// What waits on the person, and what is flagged.
+fn waiting(found: &Found, room: Room) -> Vec<Row> {
+	let mut rows = Vec::new();
+	let now = found.state.now;
+	for question in &found.state.questions {
+		let decision = &question.decision;
+		let key = Key::Question(decision.id.clone());
+		let left = vec![part("? ", &[Tag::Waiting]), bare(&decision.title)];
+		let about = if decision.answer.is_some() {
+			"you answered; not settled yet".to_owned()
+		} else {
+			holds(found, &question.holds)
+		};
+		let time = muted(since(decision.raised_at, now));
+		if room.is_stacked {
+			rows.push(Row::of(&key, left, vec![time]));
+			let about = format!("  {} · {about}", decision.id);
+			rows.push(Row::of(&key, vec![muted(about)], Vec::new()));
+		} else {
+			let about = format!("{} · {about}   ", decision.id);
+			rows.push(Row::of(&key, left, vec![muted(about), time]));
+		}
+	}
+	for flag in &found.state.flags {
+		let (said, answer) = flag_words(flag);
+		let left = vec![
+			part("⚑ ", &[Tag::Flagged]),
+			bare(name_of(found, flag.piece)),
+			muted(format!(" · you: {said}")),
+		];
+		let right = vec![part(answer, &[Tag::Flagged])];
+		rows.push(Row::of(&Key::Flag(flag.piece), left, right));
+	}
+	rows
+}
+
+/// A job's row: what it is, how far, and what it takes.
+fn job_row(job: &Job, found: &Found, room: Room) -> Row {
+	let state = &found.state;
+	let is_break = job.kind == JobKind::Break;
+	let (sign, tag) = match job.began_at {
+		_ if is_break => ("⚠ ", Tag::Breaking),
+		Some(_) => ("▶ ", Tag::Running),
+		None => ("⧗ ", Tag::Muted),
+	};
+	let name = match (&job.why, &job.subject) {
+		(Some(why), _) if is_break => format!("breaking: {why}"),
+		_ => job.title(),
+	};
+	let mut left = vec![part(sign, &[tag]), bare(format!("{name}  "))];
+	if job.project != state.project {
+		let project = project_name(&job.project);
+		left.push(muted(format!("of {project}  ")));
+	}
+	if !job.host.is_empty() {
+		left.push(muted(format!("on {}  ", job.host)));
+	}
+	let limits = job.most_bytes.map(|most| {
+		format!(
+			" · at most {} and {}",
+			gigabytes(most),
+			lasting(job.most_seconds)
+		)
+	});
+	let limits = limits.unwrap_or_default();
+	if job.began_at.is_some() {
+		let ran = job.ran_ms / 1000;
+		if let Some(&usual) = found.usual.get(&job.id)
+			&& usual > 0
+			&& !room.is_stacked
+		{
+			let full =
+				usize::try_from(ran.min(usual) * 16 / usual).unwrap_or(0);
+			left.push(part("━".repeat(full), &[Tag::Running]));
+			left.push(muted("━".repeat(16 - full)));
+			left.push(muted(format!(
+				"  {} of about {}{limits}",
+				lasting(ran),
+				lasting(usual)
+			)));
+		} else {
+			left.push(muted(format!("{}{limits}", lasting(ran))));
+		}
+	} else if job.runner.is_some() {
+		left.push(muted(format!("waits{limits}")));
+	}
+	let takes = if job.is_alone {
+		"alone".to_owned()
+	} else {
+		String::new()
+	};
+	let memory = if job.began_at.is_some() {
+		gigabytes(job.held)
+	} else {
+		gigabytes(job.expects)
+	};
+	let right = muted(format!("{memory} {takes}").trim());
+	Row::of(&Key::Job(job.id), left, vec![right])
+}
+
+/// The last folder of a project's path.
+pub(crate) fn project_name(root: &str) -> String {
+	let name = Path::new(root).file_name();
+	name.map_or_else(|| root.to_owned(), |it| it.to_string_lossy().into_owned())
+}
+
+/// The memory that all jobs hold, of what there is to share.
+fn in_use(found: &Found) -> String {
+	let held: u64 = found.state.jobs.iter().map(|job| job.held).sum();
+	format!("{} of {} in use", held.div_ceil(GB), gigabytes(found.share))
+}
+
+/// The line of whoever coordinates the work.
+fn orchestrator(found: &Found, room: Room) -> Row {
+	let state = &found.state;
+	let with_work = || found.sessions.iter().filter(|it| it.has_work);
+	let there = with_work().find(|it| !it.session.is_gone(state.now));
+	let mut parts = Vec::new();
+	match (there, with_work().next()) {
+		(Some(working), _) => {
+			let size = working.session.context.map_or_else(
+				|| "size not known yet".to_owned(),
+				|it| format!("{} of {}", tokens(it.tokens), tokens(it.window)),
+			);
+			parts.push(muted(format!("orchestrator {size}")));
+			let is_there = |agent: &&Agent| !state.is_gone(&agent.session);
+			let agents = state.agents.iter().filter(is_there).count();
+			parts.push(muted(format!(" · {}", counted(agents, "agent"))));
+		}
+		(None, Some(gone)) => {
+			let words = format!(
+				"orchestrator gone since {} · p gives its work to another",
+				gone.session.seen_at.label(state.now)
+			);
+			parts.push(part(words, &[Tag::Failed]));
+		}
+		(None, None) => parts.push(muted("no orchestrator")),
+	}
+	if !state.due.is_empty() {
+		parts.push(muted(format!(" · {} due", state.due.len())));
+	}
+	let right = if state.jobs.is_empty() || !room.is_low() {
+		Vec::new()
+	} else {
+		vec![muted(in_use(found))]
+	};
+	Row {
+		left: parts,
+		right,
+		key: None,
+	}
+}
+
+/// The finished pieces and waves that the person has not acknowledged.
+pub(crate) fn to_acknowledge(found: &Found) -> Vec<Subject> {
+	let pieces = found.state.finished.iter().map(|look| &look.piece);
+	let pieces = pieces
+		.filter(|piece| piece.retired_at.is_none())
+		.map(|piece| Subject::Piece(piece.id));
+	let waves = found.state.waves.iter().map(|look| &look.wave);
+	let waves = waves
+		.filter(|wave| wave.retired_at.is_none())
+		.filter(|wave| wave.landed.is_some() || wave.dropped.is_some())
+		.map(|wave| Subject::Wave(wave.name.clone()));
+	pieces.chain(waves).collect()
+}
+
+/// The line at the top.
+fn top(control: &Control, found: &Found, place: &str) -> Row {
+	let state = &found.state;
+	let mut left = vec![bare("Foreman   "), bare(project_name(&state.project))];
+	if !place.is_empty() {
+		left.push(bare(format!(" › {place}")));
+	} else if let Some(at) = found.left_at.filter(|_| control.is_first) {
+		let words =
+			format!("   since you last looked, {}", since(at, state.now));
+		left.push(muted(words));
+	}
+	let mut right = Vec::new();
+	let mut add = |count: usize, words: &str, tag: Tag| {
+		if count > 0 {
+			right.push(part(format!("   {count} {words}"), &[tag]));
+		}
+	};
+	let waits = state
+		.questions
+		.iter()
+		.filter(|it| it.decision.waits())
+		.count();
+	add(waits, "waiting", Tag::Waiting);
+	add(state.flags.len(), "flagged", Tag::Flagged);
+	add(to_acknowledge(found).len(), "to acknowledge", Tag::Landed);
+	if right.is_empty() && place.is_empty() {
+		right.push(muted("nothing waits on you"));
+	}
+	Row {
+		left,
+		right,
+		key: None,
+	}
+}
+
+/// The board.
+fn board(found: &Found, room: Room) -> Vec<Band> {
+	let state = &found.state;
+	let is_low = room.is_low();
+	let mut bands = Vec::new();
+	let waits = waiting(found, room);
+	if is_low {
+		let more = waits.len().saturating_sub(3);
+		bands.extend(waits.into_iter().take(3).map(Band::Bare));
+		if more > 0 {
+			let words = format!("  and {more} more, in a higher window");
+			bands.push(Band::Bare(Row::plain(vec![muted(words)])));
+		}
+	} else if !waits.is_empty() {
+		let hint = "Enter answers in the ledger";
+		let title = "Waiting on you";
+		let one = panel(title, Tag::Waiting, hint, waits);
+		bands.push(Band::Boxes(vec![one]));
+	}
+	let is_stage =
+		|look: &&PieceLook, is: fn(&Stage) -> bool| is(&look.standing.stage);
+	let waves = |is: fn(&Stage) -> bool| -> Vec<&WaveLook> {
+		let all = state.waves.iter();
+		all.filter(|look| is(&look.standing.stage))
+			.filter(|look| look.wave.retired_at.is_none())
+			.collect()
+	};
+	let developing: fn(&Stage) -> bool = |it| *it == Stage::InDevelopment;
+	let committed: fn(&Stage) -> bool = |it| *it == Stage::Committed;
+	let finished: fn(&Stage) -> bool =
+		|it| matches!(it, Stage::Landed(_) | Stage::Dropped(_));
+	let lanes = [
+		(
+			"In development",
+			Tag::Developing,
+			developing,
+			"Nothing is under way.",
+		),
+		(
+			"Committed",
+			Tag::Committed,
+			committed,
+			"Nothing waits to land.",
+		),
+	];
+	let mut boxes = Vec::new();
+	for (title, tag, is, nothing) in lanes {
+		let its = || state.open.iter().filter(move |it| is_stage(it, is));
+		let mut rows = lane(its(), &waves(is), found, is_low);
+		if rows.is_empty() {
+			rows.push(Row::plain(vec![muted(nothing)]));
+		}
+		boxes.push(Panel {
+			grows: true,
+			..panel(title, tag, its().count().to_string(), rows)
+		});
+	}
+	let shown = || {
+		state
+			.finished
+			.iter()
+			.filter(|look| look.piece.retired_at.is_none())
+	};
+	let is_new = |look: &&PieceLook| {
+		let at = look.piece.landed.as_ref().map(|it| it.at);
+		at > found.left_at && at.is_some()
+	};
+	let mut rows = lane(shown(), &waves(finished), found, is_low);
+	if rows.is_empty() {
+		let words = if found.retired.is_empty() {
+			["Nothing has landed yet.", ""]
+		} else {
+			["You have seen all that landed.", "h shows the history."]
+		};
+		rows.extend(words.map(|it| Row::plain(vec![muted(it)])));
+	}
+	let hint = format!("{} new", shown().filter(is_new).count());
+	boxes.push(Panel {
+		grows: true,
+		..panel("Landed", Tag::Landed, hint, rows)
+	});
+	bands.push(Band::Boxes(boxes));
+	let jobs: Vec<Row> = state
+		.jobs
+		.iter()
+		.map(|job| job_row(job, found, room))
+		.collect();
+	if is_low {
+		let more = jobs.len().saturating_sub(1);
+		if let Some(mut first) = jobs.into_iter().next() {
+			if more > 0 {
+				first.left.push(muted(format!("   and {more} more")));
+			}
+			bands.push(Band::Bare(first));
+		}
+	} else if !jobs.is_empty() {
+		let one = panel("Jobs", Tag::Heading, in_use(found), jobs);
+		bands.push(Band::Boxes(vec![one]));
+	}
+	bands
+}
+
+/// What is told where there is no work.
+fn empty() -> Vec<Band> {
+	let lines = [
+		"",
+		"The board fills when a Claude session in this project starts a piece \
+		 of work.",
+		"",
+		"In Claude Code, say for example:  Coordinate this with foreman.",
+		"",
+	];
+	let rows = lines.map(|line| Row::plain(vec![bare(line)])).to_vec();
+	vec![Band::Boxes(vec![Panel {
+		grows: true,
+		..panel("No work yet", Tag::Heading, "", rows)
+	}])]
+}
+
+/// The last job for a step, the newest first being given.
+pub(crate) fn job_of(ended: &[Job], step: Step) -> Option<&Job> {
+	let kind = match step {
+		Step::Quick => JobKind::Quick,
+		Step::Full => JobKind::Full,
+		Step::System => JobKind::System,
+		Step::Review | Step::SecondReview => return None,
+	};
+	ended.iter().find(|job| job.kind == kind)
+}
+
+/// How a step stands, in words.
+fn step_words(line: &StepLine, found: &Found) -> String {
+	let now = found.state.now;
+	let job = job_of(&found.ended, line.step);
+	let of_job = job.and_then(|job| {
+		Some(format!(
+			", {} ago · {}",
+			since(job.ended_at?, now),
+			lasting(job.ran_ms / 1000)
+		))
+	});
+	let of_job = of_job.unwrap_or_default();
+	match &line.state {
+		StepState::Passed => format!("passed{of_job}"),
+		StepState::Missing => "no result yet".into(),
+		StepState::LeftOut(why) => format!("left out: {why}"),
+		StepState::Running(at) => format!("since {}", since(*at, now)),
+		StepState::Older { files, holds } => {
+			let holds = holds.as_ref().map(|why| format!(", holds: {why}"));
+			format!(
+				"older by {}{}",
+				counted(files.len(), "file"),
+				holds.unwrap_or_default()
+			)
+		}
+		StepState::Unknown(why) => (*why).to_owned(),
+		StepState::Failed(why) => format!("{why}{of_job}"),
+	}
+}
+
+/// The box with a piece's steps.
+fn steps_panel(look: &PieceLook, found: &Found) -> Panel {
+	let mut rows = Vec::new();
+	for (at, line) in look.steps.iter().enumerate() {
+		let key = Key::Step(at);
+		let (sign, tag) = mark(&line.state);
+		let words = step_words(line, found);
+		rows.push(Row::of(
+			&key,
+			vec![
+				part(format!("{sign} "), &[tag]),
+				bare(format!("{:<15}", line.step.title())),
+				muted(words),
+			],
+			Vec::new(),
+		));
+		for (name, state) in &line.parts {
+			let (sign, tag) = mark(state);
+			rows.push(Row::of(
+				&key,
+				vec![part(format!("    {sign} "), &[tag]), muted(name)],
+				Vec::new(),
+			));
+		}
+	}
+	panel("Steps", Tag::Heading, "Enter shows a log", rows)
+}
+
+/// The box with what goes on in a piece now.
+fn now_panel(look: &PieceLook, found: &Found) -> Panel {
+	let now = found.state.now;
+	let mut rows = Vec::new();
+	let mut add = |parts: Vec<Part>| rows.push(Row::plain(parts));
+	for agent in &look.agents {
+		let who = format!("▸ {}", worker(agent, now));
+		let seen = since(agent.seen_at, now);
+		add(vec![
+			part(who, &[Tag::Running]),
+			muted(format!(" · {} · seen {seen} ago", agent.title)),
+		]);
+	}
+	let known = worth_knowing(look, &found.state);
+	if !known.is_empty() {
+		add(known);
+	}
+	let folder = look.standing.worktree.as_ref();
+	let folder = folder.map_or_else(
+		|| "no worktree".to_owned(),
+		|folder| crate::project::written(folder),
+	);
+	add(vec![muted(folder)]);
+	add(vec![muted(format!(
+		"{} · {} · {} not committed · {} behind",
+		look.piece.branch,
+		counted(look.standing.commits, "commit"),
+		counted(look.standing.changes, "file"),
+		look.standing.behind
+	))]);
+	if let Stage::Landed(landing) = &look.standing.stage {
+		let commit = landing.commit.get(..12).unwrap_or(&landing.commit);
+		let mut parts = vec![muted(format!("git show {commit}"))];
+		if landing.is_told {
+			parts.push(part(" told by the orchestrator", &[Tag::Told]));
+		}
+		add(parts);
+	}
+	for id in &look.piece.tickets {
+		let title = found.tickets.iter().find(|it| it.id == *id);
+		let title = title.map(|it| format!("  {} ({})", it.title, it.status));
+		let title = title.unwrap_or_default();
+		add(vec![bare(id), muted(title)]);
+	}
+	for (label, values) in [
+		("sections", &look.piece.sections),
+		("read", &look.piece.read),
+	] {
+		if !values.is_empty() {
+			add(vec![muted(format!("{label}: {}", values.join(", ")))]);
+		}
+	}
+	panel("Now", Tag::Heading, "", rows)
+}
+
+/// A decision with all it says, over as many rows as it takes.
+fn decision_rows(decision: &Decision, now: Moment, room: usize) -> Vec<Row> {
+	let key = Key::Question(decision.id.clone());
+	let mut rows = Vec::new();
+	let lines = wrap(&crate::text::line(&decision.title), room.max(20));
+	for (at, line) in lines.iter().enumerate() {
+		let right = if at == 0 {
+			let time = since(decision.raised_at, now);
+			vec![muted(format!("{} · {time}", decision.id))]
+		} else {
+			Vec::new()
+		};
+		rows.push(Row::of(&key, vec![bare(line)], right));
+	}
+	let options: Vec<String> = decision
+		.options
+		.iter()
+		.enumerate()
+		.map(|(at, option)| format!("{} {option}", at + 1))
+		.collect();
+	if !options.is_empty() {
+		let options = muted(options.join("   "));
+		rows.push(Row::of(&key, vec![options], Vec::new()));
+	}
+	rows
+}
+
+/// The box with a piece's reviews.
+fn reviews_panel(reviews: &[Review], now: Moment) -> Panel {
+	let row = |review: &Review| {
+		let tag = match review.state.as_str() {
+			"running" => Tag::Running,
+			"failed" => Tag::Failed,
+			_ if review.findings.open > 0 => Tag::Failed,
+			_ => Tag::Passed,
+		};
+		let findings = match review.findings.all() {
+			0 if review.is_running() => String::new(),
+			0 => "  nothing found".into(),
+			_ => {
+				let words = found_words(std::slice::from_ref(review));
+				format!("  {}", words.unwrap_or_default())
+			}
+		};
+		let said = review
+			.conclusion
+			.as_ref()
+			.map_or_else(|| review.state.clone(), Clone::clone);
+		let mut about = vec![model(review.model.as_deref())];
+		about.extend(review.cost_usd.map(|cost| format!("${cost:.2}")));
+		about.push(review.began().label(now));
+		Row::of(
+			&Key::Review(review.id.clone()),
+			vec![part(said, &[tag]), bare(findings)],
+			vec![muted(about.join(" · "))],
+		)
+	};
+	let rows = reviews.iter().map(row).collect();
+	panel("Reviews", Tag::Heading, "Enter opens them", rows)
+}
+
+/// A row of what happened; the selected one is shown whole.
+fn event_rows(
+	(at, event): (usize, &Event),
+	control: &Control,
+	now: Moment,
+	(room, names): (usize, bool),
+) -> Vec<Row> {
+	let key = Key::Line(at);
+	let tag = match event.what.as_str() {
+		"landed" => Tag::Landed,
+		"flagged" | "flag answered" => Tag::Flagged,
+		"broke" => Tag::Breaking,
+		"job ended" | "agent silent" => Tag::Failed,
+		_ => Tag::Heading,
+	};
+	let subject = event
+		.piece
+		.map(|id| id.to_string())
+		.or_else(|| event.wave.as_ref().map(|name| format!("wave {name}")));
+	let subject = subject.filter(|_| names);
+	let subject = subject.map(|it| format!("{it}  ")).unwrap_or_default();
+	let time = format!("{:<7}", event.at.label(now));
+	let left = vec![
+		muted(time),
+		bare(subject),
+		part(format!("{}  ", event.what), &[tag]),
+		muted(&event.detail),
+	];
+	let taken: usize = left.iter().map(|it| width(&it.text)).sum();
+	let mut rows = vec![Row::of(&key, left, Vec::new())];
+	if control.selected.as_ref() == Some(&key) && taken > room {
+		let lines = wrap(&crate::text::line(&event.detail), room.max(20) - 7);
+		rows[0].left.pop();
+		rows.extend(lines.iter().map(|line| {
+			Row::of(&key, vec![muted(format!("       {line}"))], Vec::new())
+		}));
+	}
+	rows
+}
+
+/// When a follow-up is due, in words.
+fn due_words(due: &Due) -> String {
+	match due {
+		Due::Now => "due".into(),
+		Due::Landed(subject) => format!("when {subject} lands"),
+		Due::Settled(id) => format!("when {id} is settled"),
+	}
+}
+
+/// The box with a piece's follow-ups and notes.
+fn next_panel(look: &PieceLook, found: &Found) -> Panel {
+	let (state, id) = (&found.state, look.piece.id);
+	let is_its = |subject: &Subject| {
+		*subject == Subject::Piece(id)
+			|| matches!(subject, Subject::Wave(name)
+				if Some(name) == look.piece.wave.as_ref())
+	};
+	let mut rows = Vec::new();
+	for it in state.due.iter().chain(&state.later) {
+		let is_for = matches!(&it.due, Due::Landed(subject) if is_its(subject));
+		if it.piece == Some(id) || is_for {
+			let when = format!("{}  ", due_words(&it.due));
+			rows.push(Row::of(
+				&Key::FollowUp(it.id),
+				vec![muted(when), bare(&it.what)],
+				Vec::new(),
+			));
+		}
+	}
+	let notes = state.notes.iter().filter(|note| note.piece == Some(id));
+	for note in notes {
+		let left = vec![part("told  ", &[Tag::Told]), bare(&note.text)];
+		let right = vec![muted(note.at.label(state.now))];
+		rows.push(Row {
+			left,
+			right,
+			key: None,
+		});
+	}
+	if rows.is_empty() {
+		rows.push(Row::plain(vec![muted("Nothing is noted for later.")]));
+	}
+	panel("Next", Tag::Heading, "d calls one off", rows)
+}
+
+/// The box with the talk on a flag.
+fn flag_panel(flag: &Flag, now: Moment, room: usize) -> Panel {
+	let key = Key::Flag(flag.piece);
+	let mut rows = Vec::new();
+	for line in &flag.lines {
+		let who = if line.is_persons {
+			"you"
+		} else {
+			"orchestrator"
+		};
+		let text = format!("{who}: {}", line.text);
+		for (at, text) in wrap(&text, room.max(30) - 8).iter().enumerate() {
+			let time = if at == 0 {
+				line.at.label(now)
+			} else {
+				String::new()
+			};
+			let tag = if line.is_persons {
+				Tag::Flagged
+			} else {
+				Tag::Told
+			};
+			let left = vec![part(text, &[tag])];
+			rows.push(Row::of(&key, left, vec![muted(time)]));
+		}
+	}
+	panel("Flag", Tag::Flagged, "f says more, c closes it", rows)
+}
+
+/// A piece with all there is on it.
+fn whole(
+	id: PieceId,
+	control: &Control,
+	found: &Found,
+	room: Room,
+) -> (String, Vec<Band>) {
+	let state = &found.state;
+	let look = state.open.iter().chain(&state.finished);
+	let mut look = look.filter(|look| look.piece.id == id);
+	let half = usize::from(if room.is_stacked {
+		room.wide
+	} else {
+		room.wide / 2
+	});
+	let half = half.saturating_sub(6);
+	let full = usize::from(room.wide).saturating_sub(24);
+	let events = found.events.iter().enumerate();
+	let events = events.filter(|(_, event)| event.piece == Some(id));
+	let mut happened: Vec<Row> = events
+		.flat_map(|it| event_rows(it, control, state.now, (half, false)))
+		.collect();
+	if happened.is_empty() {
+		let words = "Nothing lately.";
+		happened.push(Row::plain(vec![muted(words)]));
+	}
+	let happened = Panel {
+		grows: true,
+		..panel("What happened", Tag::Heading, "", happened)
+	};
+	let Some(look) = look.next() else {
+		// It was retired, and is looked back on.
+		let mut bands = Vec::new();
+		if let Some(piece) = found.retired.iter().find(|it| it.id == id) {
+			let row = retired_row(piece, state.now);
+			let one = panel("Retired by you", Tag::Heading, "", vec![row]);
+			bands.push(Band::Boxes(vec![one]));
+		}
+		bands.push(Band::Boxes(vec![happened]));
+		return (name_of(found, id), bands);
+	};
+	let mut bands = vec![Band::Boxes(vec![
+		steps_panel(look, found),
+		now_panel(look, found),
+	])];
+	let questions = state.questions.iter().filter(|it| it.holds.contains(&id));
+	let questions: Vec<Row> = questions
+		.flat_map(|it| decision_rows(&it.decision, state.now, full))
+		.collect();
+	if !questions.is_empty() {
+		let hint = "Enter answers in the ledger";
+		let one = panel("Waiting on you", Tag::Waiting, hint, questions);
+		bands.push(Band::Boxes(vec![one]));
+	}
+	if let Some(flag) = state.flags.iter().find(|flag| flag.piece == id) {
+		bands.push(Band::Boxes(vec![flag_panel(flag, state.now, full)]));
+	}
+	if !look.reviews.is_empty() {
+		let one = reviews_panel(&look.reviews, state.now);
+		bands.push(Band::Boxes(vec![one]));
+	}
+	bands.push(Band::Boxes(vec![happened, next_panel(look, found)]));
+	let stage = match &look.standing.stage {
+		Stage::InDevelopment => "in development",
+		Stage::Committed => "committed",
+		Stage::Landed(_) => "landed",
+		Stage::Dropped(_) => "dropped",
+	};
+	let name = format!(
+		"{}   {id} · {} · {stage}",
+		look.piece.name,
+		look.piece.kind.name()
+	);
+	(name, bands)
+}
+
+/// A retired piece in one row.
+fn retired_row(piece: &Piece, now: Moment) -> Row {
+	let (sign, tag, how, at) = match (&piece.landed, &piece.dropped) {
+		(Some(landing), _) => (
+			"✓ ",
+			Tag::Passed,
+			landing.commit.get(..7).unwrap_or_default().to_owned(),
+			landing.at,
+		),
+		(_, Some(dropped)) => (
+			"✗ ",
+			Tag::Missing,
+			format!("not in main · dropped: {}", dropped.why),
+			dropped.at,
+		),
+		_ => ("· ", Tag::Missing, String::new(), now),
+	};
+	Row::of(
+		&Key::Piece(piece.id),
+		vec![
+			part(sign, &[tag]),
+			bare(format!("{:<30}  ", piece.name)),
+			muted(format!("{:<6} {how}", piece.id.to_string())),
+		],
+		vec![muted(at.label(now))],
+	)
+}
+
+/// What the person retired.
+fn history(control: &Control, found: &Found) -> Vec<Band> {
+	let sought = control.search.to_lowercase();
+	let is_sought = |piece: &&Piece| {
+		let about = [
+			vec![piece.name.clone(), piece.id.to_string()],
+			piece.tickets.clone(),
+			piece.sections.clone(),
+			vec![piece.branch.clone(), piece.wave.clone().unwrap_or_default()],
+		];
+		let about = about.concat().join(" ").to_lowercase();
+		sought.split_whitespace().all(|word| about.contains(word))
+	};
+	let mut rows: Vec<Row> = found
+		.retired
+		.iter()
+		.filter(is_sought)
+		.map(|piece| {
+			let mut row = retired_row(piece, found.state.now);
+			if found.state.flags.iter().any(|flag| flag.piece == piece.id) {
+				row.right.insert(0, part("⚑ open   ", &[Tag::Flagged]));
+			}
+			row
+		})
+		.collect();
+	if rows.is_empty() {
+		let words = if found.retired.is_empty() {
+			"Nothing yet. a on the board acknowledges what landed, and it goes \
+			 here."
+		} else {
+			"Nothing here has those words."
+		};
+		rows.push(Row::plain(vec![muted(words)]));
+	}
+	let (record, logs) = found.sizes;
+	let size = |bytes: u64| format!("{} MB", bytes.div_ceil(1 << 20));
+	let hint = format!(
+		"{} · record {}, logs {}",
+		counted(found.retired.len(), "piece"),
+		size(record),
+		size(logs)
+	);
+	vec![Band::Boxes(vec![Panel {
+		grows: true,
+		..panel("Retired by you, newest first", Tag::Heading, hint, rows)
+	}])]
+}
+
+/// What a session has, in two rows.
+fn session_rows(working: &Working, found: &Found) -> Vec<Row> {
+	let (session, state) = (&working.session, &found.state);
+	let key = Key::Session(session.id.clone());
+	let is_gone = session.is_gone(state.now);
+	let seen = since(session.seen_at, state.now);
+	let size = session
+		.context
+		.map(|it| format!(" · {} of {}", tokens(it.tokens), tokens(it.window)));
+	let right = if is_gone {
+		format!("last seen {seen} ago")
+	} else {
+		format!("here{}", size.unwrap_or_default())
+	};
+	let of = |session_of: &str| session_of == session.id;
+	let mut has = vec![counted(working.open, "open piece")];
+	let due = state.due.iter().chain(&state.later);
+	for (count, noun) in [
+		(due.filter(|it| of(&it.session)).count(), "follow-up"),
+		(
+			state.agents.iter().filter(|it| of(&it.session)).count(),
+			"agent",
+		),
+	] {
+		if count > 0 {
+			has.push(counted(count, noun));
+		}
+	}
+	let given = session
+		.given_to
+		.as_ref()
+		.map(|_| "its work went to another");
+	let has = match given {
+		Some(words) if !working.has_work => words.to_owned(),
+		_ if !working.has_work => "no work".to_owned(),
+		_ => has.join(" · "),
+	};
+	let tag = if is_gone && working.has_work {
+		Tag::Failed
+	} else {
+		Tag::Heading
+	};
+	vec![
+		Row::of(
+			&key,
+			vec![part(format!("Session of {}", session.label()), &[tag])],
+			vec![muted(right)],
+		),
+		Row::of(&key, vec![muted(format!("  {has}"))], Vec::new()),
+	]
+}
+
+/// The sessions, gone ones with open work first.
+fn sessions(found: &Found) -> Vec<Band> {
+	let now = found.state.now;
+	let is_lost = |it: &&Working| it.has_work && it.session.is_gone(now);
+	let mut lost = Vec::new();
+	let mut others = Vec::new();
+	for working in &found.sessions {
+		let to = if is_lost(&working) {
+			&mut lost
+		} else {
+			&mut others
+		};
+		to.extend(session_rows(working, found));
+	}
+	let mut bands = Vec::new();
+	if !lost.is_empty() {
+		let hint = "t gives its work to another";
+		let one = panel("Gone, with open work", Tag::Failed, hint, lost);
+		bands.push(Band::Boxes(vec![one]));
+	}
+	if others.is_empty() {
+		let words = "No other session of this project is known.";
+		others.push(Row::plain(vec![muted(words)]));
+	}
+	bands.push(Band::Boxes(vec![Panel {
+		grows: true,
+		..panel("Sessions", Tag::Heading, "", others)
+	}]));
+	bands
+}
+
+/// What happened in the project, under what the person approved for good.
+fn happened(control: &Control, found: &Found, room: Room) -> Vec<Band> {
+	let state = &found.state;
+	let wide = usize::from(room.wide).saturating_sub(6);
+	let mut bands = Vec::new();
+	let approvals: Vec<Row> = state
+		.approvals
+		.iter()
+		.flat_map(|it| {
+			let key = Key::Approval(it.decision.clone());
+			let time = it.given_at.label(state.now);
+			vec![
+				Row::of(
+					&key,
+					vec![
+						muted(format!("{}  ", it.decision)),
+						bare(&it.question),
+					],
+					vec![muted(time)],
+				),
+				Row::of(
+					&key,
+					vec![
+						muted("        you: "),
+						part(&it.answer, &[Tag::Passed]),
+					],
+					Vec::new(),
+				),
+			]
+		})
+		.collect();
+	if !approvals.is_empty() {
+		let title = "Your standing approvals";
+		let one = panel(title, Tag::Heading, "e ends one", approvals);
+		bands.push(Band::Boxes(vec![one]));
+	}
+	let mut rows: Vec<Row> = found
+		.events
+		.iter()
+		.enumerate()
+		.flat_map(|it| event_rows(it, control, state.now, (wide, true)))
+		.collect();
+	if rows.is_empty() {
+		rows.push(Row::plain(vec![muted("Nothing yet.")]));
+	}
+	bands.push(Band::Boxes(vec![Panel {
+		grows: true,
+		..panel("What happened, newest first", Tag::Heading, "", rows)
+	}]));
+	bands
+}
+
+/// The projects with a record.
+fn projects(found: &Found) -> Vec<Band> {
+	let mut rows: Vec<Row> = found
+		.projects
+		.iter()
+		.map(|project| {
+			let counts = format!(
+				"{} open · {} to acknowledge",
+				project.open, project.finished
+			);
+			Row::of(
+				&Key::Project(project.root.clone()),
+				vec![
+					part(
+						format!("{:<24}  ", project_name(&project.root)),
+						&[Tag::Heading],
+					),
+					muted(&project.root),
+				],
+				vec![muted(counts)],
+			)
+		})
+		.collect();
+	if rows.is_empty() {
+		rows.push(Row::plain(vec![muted("No project has a record yet.")]));
+	}
+	vec![Band::Boxes(vec![Panel {
+		grows: true,
+		..panel("Projects", Tag::Heading, "Enter opens one", rows)
+	}])]
+}
+
+/// Every key and what it does.
+fn help() -> Vec<Band> {
+	let keys: [(&str, &str); 19] = [
+		("← → ↑ ↓", "move; Tab goes to the next box"),
+		("Enter", "opens a piece, a log, a review or a question"),
+		("Esc, Backspace", "goes back"),
+		(
+			"a",
+			"acknowledges a finished piece or wave: it leaves the board",
+		),
+		("A", "the same of all that is finished"),
+		(
+			"f",
+			"flags a finished piece with a line to the orchestrator, or says \
+		       more on a flag",
+		),
+		("c", "closes a flag"),
+		("k", "stops a job with all it started"),
+		(
+			"h",
+			"shows what you retired; there u brings one back, / searches",
+		),
+		(
+			"p",
+			"shows the sessions; there t gives the work of one to another",
+		),
+		("P", "shows the projects"),
+		(
+			"s",
+			"shows what happened, and your standing approvals; e ends one",
+		),
+		("d", "calls off a follow-up"),
+		("v", "boxes side by side, or one above the other"),
+		("q", "quits"),
+		("", ""),
+		("✓ ◑ ▸", "a step is done, done on older code, under way"),
+		("✗ · –", "it failed, has no result, is left out"),
+		(
+			"colors",
+			"are set in ~/.claude/foreman/view.toml; foreman view \
+		            --looks prints them all",
+		),
+	];
+	let rows = keys.iter().map(|(key, does)| {
+		Row::plain(vec![
+			part(format!("{key:<16}"), &[Tag::Heading]),
+			bare(*does),
+		])
+	});
+	vec![Band::Boxes(vec![Panel {
+		grows: true,
+		..panel("Keys", Tag::Heading, "", rows.collect())
+	}])]
+}
+
+/// The keys that do something on a screen, in the order they matter.
+const fn keys(screen: &Screen) -> &'static str {
+	match screen {
+		Screen::Board => {
+			"Enter open   f flag   a acknowledge   k stop a job   h history   s \
+			 what happened   p sessions   ? help   q quit"
+		}
+		Screen::Piece(_) => {
+			"Esc back   Tab next box   Enter open   f flag   a acknowledge   c \
+			 close a flag   ? help   q quit"
+		}
+		Screen::History => {
+			"h back   Enter open   u bring back   f flag   / search   ? help   q \
+			 quit"
+		}
+		Screen::Sessions => {
+			"p back   t give its work to another   ? help   q quit"
+		}
+		Screen::Happened => {
+			"s back   Enter open   e end an approval   ? help   q quit"
+		}
+		Screen::Projects => "P back   Enter open   ? help   q quit",
+		Screen::Log { .. } | Screen::Help => {
+			"Esc back   ↑ ↓ PgUp PgDn   q quit"
+		}
+	}
+}
+
+/// Lines with their areas, and where the cursor is among them, as a row and a
+/// column.
+type Foot = (Vec<(Tag, Row)>, Option<(usize, usize)>);
+
+/// The lines at the foot: what is asked or typed, else what was said last, and
+/// the keys. With them comes where the cursor is.
+fn foot(
+	control: &Control,
+	found: Option<&Found>,
+	room: Room,
+	mistakes: &[String],
+) -> Foot {
+	let mut lines = Vec::new();
+	let wide = usize::from(room.wide).saturating_sub(4);
+	match &control.over {
+		Some(Over::Ask { question, .. }) => {
+			for line in wrap(question, wide) {
+				lines.push((Tag::Field, Row::plain(vec![bare(line)])));
+			}
+			let keys = "y yes   any other key: no";
+			lines.push((Tag::Keys, Row::plain(vec![bare(keys)])));
+			return (lines, None);
+		}
+		Some(Over::Give { from }) => {
+			let title = "Give the work of the session to which other?";
+			lines.push((
+				Tag::Field,
+				Row::plain(vec![part(title, &[Tag::Heading])]),
+			));
+			let targets = found.map(|it| targets(it, from)).unwrap_or_default();
+			for (at, working) in targets.iter().take(9).enumerate() {
+				let words = format!(
+					"{}  the session of {}, {}",
+					at + 1,
+					working.session.label(),
+					if working.open == 0 {
+						"without open pieces".to_owned()
+					} else {
+						counted(working.open, "open piece")
+					}
+				);
+				lines.push((Tag::Field, Row::plain(vec![bare(words)])));
+			}
+			let words = "Or type /foreman take in the session that is to have \
+			             it. Everything goes over: pieces, follow-ups, notes, \
+			             flags and approvals.";
+			for line in wrap(words, wide) {
+				lines.push((Tag::Field, Row::plain(vec![muted(line)])));
+			}
+			let keys = "1-9 give   Esc leave it";
+			lines.push((Tag::Keys, Row::plain(vec![bare(keys)])));
+			return (lines, None);
+		}
+		Some(Over::Write { piece, field }) => {
+			let name = found.map(|it| name_of(it, *piece)).unwrap_or_default();
+			let title = format!(
+				"Flag {name}: the orchestrator gets this once it is free, and \
+				 answers here and in the chat"
+			);
+			for line in wrap(&title, wide) {
+				lines.push((
+					Tag::Field,
+					Row::plain(vec![part(line, &[Tag::Flagged])]),
+				));
+			}
+			let (before, _) = field.parts();
+			let above = super::wrap::flow(before, wide);
+			let row = lines.len() + above.len() - 1;
+			let column = above.last().map_or(0, |line| width(line)) + 1;
+			for line in super::wrap::flow(field.text(), wide) {
+				lines.push((
+					Tag::Field,
+					Row::plain(vec![Part {
+						text: format!(" {line}"),
+						marks: Vec::new(),
+					}]),
+				));
+			}
+			let keys = "Enter send   Alt-Enter new line   Esc put aside";
+			lines.push((Tag::Keys, Row::plain(vec![bare(keys)])));
+			return (lines, Some((row, column)));
+		}
+		Some(Over::Search) => {
+			let text = format!("Search: {}", control.search);
+			let column = width(&text);
+			lines.push((Tag::Field, Row::plain(vec![bare(text)])));
+			let keys = "Enter keep   Esc show all";
+			lines.push((Tag::Keys, Row::plain(vec![bare(keys)])));
+			return (lines, Some((0, column)));
+		}
+		None => {}
+	}
+	if let Some(found) = found
+		&& matches!(control.screen, Screen::Board)
+	{
+		lines.push((Tag::Keys, orchestrator(found, room)));
+	}
+	let troubles = found.map(|it| it.state.troubles.as_slice());
+	let all: Vec<&String> = mistakes
+		.iter()
+		.chain(troubles.unwrap_or_default())
+		.collect();
+	if let Some((words, is_bad)) = &control.notice {
+		let tag = if *is_bad { Tag::Failed } else { Tag::Passed };
+		for line in wrap(words, wide).into_iter().take(3) {
+			lines.push((Tag::Keys, Row::plain(vec![part(line, &[tag])])));
+		}
+	} else if let Some(first) = all.first() {
+		let more = match all.len() {
+			1 => String::new(),
+			count => format!(" (and {} more)", count - 1),
+		};
+		let words = part(format!("{first}{more}"), &[Tag::Failed]);
+		lines.push((Tag::Keys, Row::plain(vec![words])));
+	}
+	let keys = bare(keys(&control.screen));
+	lines.push((Tag::Keys, Row::plain(vec![keys])));
+	(lines, None)
+}
+
+/// The sessions that could be given the work of another: those that are there.
+pub(crate) fn targets<'a>(found: &'a Found, from: &str) -> Vec<&'a Working> {
+	let is_there = |it: &&Working| {
+		it.session.id != from && !it.session.is_gone(found.state.now)
+	};
+	found.sessions.iter().filter(is_there).collect()
+}
+
+/// All that a screen shows in a window.
+pub(crate) fn sheet(
+	control: &Control,
+	found: Option<&Found>,
+	room: Room,
+	mistakes: &[String],
+) -> Sheet {
+	let (foot, cursor) = foot(control, found, room, mistakes);
+	let mut sheet = Sheet {
+		area: Tag::Board,
+		top: Row::plain(vec![bare("Foreman")]),
+		bands: Vec::new(),
+		foot,
+		cursor,
+		is_stacked: room.is_stacked,
+	};
+	let place = match &control.screen {
+		Screen::Board => "",
+		Screen::Piece(_) => "piece",
+		Screen::History => "History",
+		Screen::Sessions => "Sessions",
+		Screen::Happened => "What happened",
+		Screen::Projects => "Projects",
+		Screen::Log { title, .. } => title,
+		Screen::Help => "Help",
+	};
+	let mut place = place.to_owned();
+	sheet.bands = match (&control.screen, found) {
+		(Screen::Help, _) => help(),
+		(Screen::Log { lines, .. }, _) => {
+			let rows = lines.iter().enumerate().map(|(at, line)| {
+				Row::of(&Key::Line(at), vec![bare(line)], Vec::new())
+			});
+			vec![Band::Boxes(vec![Panel {
+				grows: true,
+				..panel("Log", Tag::Heading, "its last lines", rows.collect())
+			}])]
+		}
+		(_, None) => {
+			let words = vec![muted("Looking …")];
+			vec![Band::Bare(Row::plain(words))]
+		}
+		(Screen::Board, Some(found)) => {
+			let state = &found.state;
+			let has_any = !state.open.is_empty()
+				|| !state.finished.is_empty()
+				|| !state.waves.is_empty()
+				|| !found.retired.is_empty()
+				|| !state.questions.is_empty()
+				|| !state.jobs.is_empty();
+			if has_any { board(found, room) } else { empty() }
+		}
+		(Screen::Piece(id), Some(found)) => {
+			sheet.area = Tag::Detail;
+			let (name, bands) = whole(*id, control, found, room);
+			place = name;
+			bands
+		}
+		(Screen::History, Some(found)) => history(control, found),
+		(Screen::Sessions, Some(found)) => sessions(found),
+		(Screen::Happened, Some(found)) => happened(control, found, room),
+		(Screen::Projects, Some(found)) => projects(found),
+	};
+	if let Some(found) = found {
+		sheet.top = top(control, found, &place);
+	}
+	sheet
+}

@@ -32,6 +32,12 @@ pub fn line(text: &str) -> String {
 	plain.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Text with nothing in it that a terminal acts on but breaks and tabs.
+#[must_use]
+pub fn plain(text: &str) -> String {
+	ACTED_ON.replace_all(text, "").into_owned()
+}
+
 /// How many columns a text takes.
 #[must_use]
 pub fn width(text: &str) -> usize {

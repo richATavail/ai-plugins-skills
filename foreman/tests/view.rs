@@ -1,0 +1,602 @@
+//! The built program's view, in a terminal of the test's own. The person's
+//! home folder is one of the test's too, so that no settings of theirs count.
+
+// Windows' own terminal has to be asked for in other ways, and is tried by
+// hand.
+#![cfg(unix)]
+
+mod common;
+
+use std::{
+	env, fs,
+	io::{Read, Write},
+	os::unix::fs::PermissionsExt,
+	path::PathBuf,
+	sync::mpsc::{Receiver, channel},
+	thread,
+	time::{Duration, Instant},
+};
+
+use common::{Ground, commit, git};
+use foreman::ask;
+use portable_pty::{
+	Child, CommandBuilder, MasterPty, PtySize, native_pty_system,
+};
+use serde_json::{Value, json};
+
+/// The longest anything may take to show.
+const PATIENCE: Duration = Duration::from_secs(15);
+
+/// A project with work in every lane, as an orchestrating session has it.
+struct Project {
+	/// The project, and the home beside it.
+	ground: Ground,
+}
+
+impl Project {
+	/// One without any work.
+	fn new() -> Self {
+		let project = Self {
+			ground: Ground::new(),
+		};
+		fs::create_dir_all(project.home().join(".claude")).expect("made");
+		project
+	}
+
+	/// The person's folder.
+	fn home(&self) -> PathBuf {
+		self.ground.folder.join("home")
+	}
+
+	/// Asks something as a session.
+	fn ask(&self, session: &str, what: &str, more: &Value) -> Value {
+		let mut given = json!({"session": session, "folder": self.ground.root,
+			"tokens": 358_000, "window": 1_000_000});
+		for (key, value) in more.as_object().expect("an object") {
+			given[key] = value.clone();
+		}
+		ask::answer(&self.home(), what, &given).expect("it is done")
+	}
+
+	/// Calls one of Claude's tools.
+	fn tool(&self, tool: &str, input: Value) -> String {
+		let call = json!({"tool": tool, "input": input});
+		let said = self.ask("one", "tool", &call);
+		said["text"].as_str().expect("it is text").to_owned()
+	}
+
+	/// Starts a piece on a worktree of its own with some commits.
+	fn piece(&self, name: &str, branch: &str, commits: usize) -> PathBuf {
+		let tree = self.ground.worktree(branch);
+		self.tool(
+			"piece",
+			json!({"action": "start", "name": name,
+			"worktree": tree}),
+		);
+		for at in 0..commits {
+			commit(&tree, &format!("{branch}{at}.txt"), "x");
+		}
+		tree
+	}
+
+	/// Brings a branch into the main one.
+	fn merge(&self, branch: &str) {
+		let asked = ["merge", "-q", "--no-ff", "-m", "bring", branch];
+		git(&self.ground.root, &asked);
+	}
+
+	/// One with work: two pieces under way, one committed, two landed, and a
+	/// question.
+	fn at_work() -> Self {
+		let project = Self::new();
+		project.piece("Login limits", "login", 3);
+		project.piece("Guest checkout", "guest", 5);
+		project.merge("login");
+		project.merge("guest");
+		project.tool("state", json!({}));
+		project.piece("Order totals", "totals", 4);
+		let refund = project.piece("Refund window", "refund", 3);
+		project.piece("Search index", "search", 1);
+		fs::write(refund.join("half.txt"), "half").expect("it is written");
+		project.tool(
+			"piece",
+			json!({"action": "change", "piece": "W-04",
+			"waits_for": ["D-7KQ2"], "tickets": ["ha-212"],
+			"read": ["docs/refunds-brief.md"],
+			"leave_out": {"review": "only words"}}),
+		);
+		project.tool(
+			"follow_up",
+			json!({"action": "add", "piece": "W-04",
+			"what": "close ha-212", "when": {"lands": "W-04"}}),
+		);
+		project.ask(
+			"one",
+			"agents",
+			&json!({"told": [
+				{"what": "began", "id": "a1", "title": "Fix 3 findings",
+					"task": "W-04", "model": "claude-opus-5-6"},
+				{"what": "began", "id": "a2", "title": "Write it", "task": "W-05",
+					"model": "opus"},
+			]}),
+		);
+		project.ledger();
+		project
+	}
+
+	/// Puts a stand-in for the ledger's program there: it prints a question,
+	/// and for a view a line that it was opened.
+	fn ledger(&self) {
+		let folder = self.home().join(".claude/ledger-pane/bin");
+		fs::create_dir_all(&folder).expect("it is made");
+		let ago = foreman::text::Moment::now().0 - 2 * 3_600_000;
+		let ago = jiff::Timestamp::from_millisecond(ago).expect("a time");
+		let answer = json!({"format": 1, "decisions": [{
+			"id": "D-7KQ2", "title": "May a refund go past 90 days?",
+			"options": ["Never", "With a reason", "Up to a year"],
+			"raised_at": format!("{ago:.3}"), "raised_by_session": "one",
+			"answer": null, "settled": null}]});
+		fs::write(folder.join("answer.json"), answer.to_string())
+			.expect("it is written");
+		let script = folder.join("ledger-pane");
+		fs::write(
+			&script,
+			"#!/bin/sh\nif [ \"$1\" = view ]; then\n\
+			 echo \"LEDGER OPEN AT $3\"; read key; exit 0\nfi\n\
+			 cat \"$(dirname \"$0\")/answer.json\"\n",
+		)
+		.expect("it is written");
+		fs::set_permissions(&script, fs::Permissions::from_mode(0o755))
+			.expect("it may run");
+	}
+}
+
+/// The program showing the view, and the terminal it does so in.
+struct Shown {
+	/// The program.
+	child: Box<dyn Child + Send + Sync>,
+	/// What the person types goes in here.
+	keys: Box<dyn Write + Send>,
+	/// The terminal's own side.
+	master: Box<dyn MasterPty + Send>,
+	/// What the program writes, as it comes.
+	output: Receiver<Vec<u8>>,
+	/// The terminal as all of that has left it.
+	screen: vt100::Parser,
+}
+
+impl Shown {
+	/// Starts the view of a project in a window of this size.
+	fn new(project: &Project, (cols, rows): (u16, u16)) -> Self {
+		let size = PtySize {
+			rows,
+			cols,
+			..PtySize::default()
+		};
+		let pair = native_pty_system().openpty(size).expect("a terminal");
+		let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_foreman"));
+		command.arg("view");
+		command.cwd(&project.ground.root);
+		command.env("HOME", project.home());
+		command.env("TZ", "UTC");
+		command.env("TERM", "xterm-256color");
+		command.env_remove("NO_COLOR");
+		let child = pair.slave.spawn_command(command).expect("it starts");
+		drop(pair.slave);
+		let mut reader = pair.master.try_clone_reader().expect("it is read");
+		let (sender, output) = channel();
+		thread::spawn(move || {
+			let mut buffer = [0; 4096];
+			while let Ok(count @ 1..) = reader.read(&mut buffer) {
+				if sender.send(buffer[..count].to_vec()).is_err() {
+					break;
+				}
+			}
+		});
+		Self {
+			child,
+			keys: pair.master.take_writer().expect("it can be typed to"),
+			master: pair.master,
+			output,
+			screen: vt100::Parser::new(rows, cols, 0),
+		}
+	}
+
+	/// Takes in what the program has written by now, waiting a little for it.
+	fn take(&mut self) {
+		if let Ok(bytes) = self.output.recv_timeout(Duration::from_millis(40)) {
+			self.screen.process(&bytes);
+		}
+	}
+
+	/// Takes in all that comes until nothing does for a moment.
+	fn settle(&mut self) {
+		while let Ok(bytes) =
+			self.output.recv_timeout(Duration::from_millis(60))
+		{
+			self.screen.process(&bytes);
+		}
+	}
+
+	/// What is on the screen.
+	fn text(&self) -> String {
+		self.screen.screen().contents()
+	}
+
+	/// Waits until the screen is as `is_so` says.
+	fn until(&mut self, what: &str, is_so: impl Fn(&str) -> bool) -> String {
+		let begun = Instant::now();
+		loop {
+			let mut text = self.text();
+			if is_so(&text) {
+				// The rest of a drawing may still be on its way.
+				self.settle();
+				text = self.text();
+				if is_so(&text) {
+					return text;
+				}
+			}
+			assert!(begun.elapsed() < PATIENCE, "never {what}:\n{text}");
+			self.take();
+		}
+	}
+
+	/// Waits until this is shown, and gives the screen.
+	fn see(&mut self, words: &str) -> String {
+		self.until(words, |text| text.contains(words))
+	}
+
+	/// Waits until this is not shown any more.
+	fn lose(&mut self, words: &str) -> String {
+		self.until(&format!("without {words}"), |text| !text.contains(words))
+	}
+
+	/// Presses keys.
+	fn press(&mut self, keys: &str) {
+		self.keys.write_all(keys.as_bytes()).expect("it is typed");
+		self.keys.flush().expect("it is typed");
+	}
+
+	/// Keeps the screen as text, where somebody wants to look at it.
+	fn keep(&self, name: &str) {
+		if let Ok(folder) = env::var("FOREMAN_TEST_SCREENS") {
+			let path = PathBuf::from(folder).join(format!("{name}.txt"));
+			fs::write(path, self.text()).expect("it is kept");
+		}
+	}
+
+	/// Quits, and says whether the program ended well and gave the terminal
+	/// back.
+	fn quit(&mut self) {
+		self.press("q");
+		let begun = Instant::now();
+		while begun.elapsed() < PATIENCE {
+			self.take();
+			if let Some(status) = self.child.try_wait().expect("it is asked") {
+				assert!(status.success(), "{status:?}");
+				for _ in 0..5 {
+					self.take();
+				}
+				assert!(!self.screen.screen().alternate_screen());
+				return;
+			}
+		}
+		panic!("it did not end");
+	}
+}
+
+impl Drop for Shown {
+	fn drop(&mut self) {
+		let _ = self.child.kill();
+		let _ = self.child.wait();
+	}
+}
+
+/// Down, right, up, Enter and Escape, as a terminal sends them.
+const DOWN: &str = "\x1b[B";
+const RIGHT: &str = "\x1b[C";
+const UP: &str = "\x1b[A";
+const ENTER: &str = "\r";
+
+#[test]
+fn a_project_without_work_says_how_it_begins() {
+	let project = Project::new();
+	let mut shown = Shown::new(&project, (110, 30));
+	let text = shown.see("No work yet");
+	shown.keep("empty");
+	assert!(text.contains("Coordinate this with foreman"), "{text}");
+	shown.quit();
+	assert!(!project.ground.record().exists() || cfg!(unix));
+}
+
+#[test]
+fn the_board_has_each_piece_in_its_lane() {
+	let project = Project::at_work();
+	let mut shown = Shown::new(&project, (128, 40));
+	let text = shown.see("Order totals");
+	shown.keep("board");
+	let line = |name: &str| {
+		let found = text.lines().find(|line| line.contains(name));
+		found
+			.unwrap_or_else(|| panic!("no {name}:\n{text}"))
+			.to_owned()
+	};
+	let column = |name: &str| {
+		let line = line(name);
+		line[..line.find(name).unwrap_or(0)].chars().count() / 43
+	};
+	for (name, lane) in [
+		("Refund window         ", 0),
+		("Search index", 0),
+		("Order totals", 1),
+		("Login limits", 2),
+		("Guest checkout", 2),
+	] {
+		assert_eq!(column(name), lane, "{name}:\n{text}");
+	}
+	assert!(line("May a refund").contains("holds Refund window"));
+	assert!(text.contains("Opus, 0 s"), "{text}");
+	assert!(
+		text.contains("orchestrator 358k of 1M · 2 agents"),
+		"{text}"
+	);
+	assert!(text.contains("2 to acknowledge"), "{text}");
+	shown.quit();
+}
+
+#[test]
+fn it_fits_a_narrow_window_and_a_low_one() {
+	let project = Project::at_work();
+	let mut shown = Shown::new(&project, (60, 40));
+	let text = shown.see("Refund window");
+	shown.keep("narrow");
+	assert!(text.lines().all(|line| line.chars().count() <= 60));
+	// Whatever is far below comes with the selection.
+	for _ in 0..12 {
+		shown.press(DOWN);
+	}
+	shown.see("Guest checkout");
+	shown.quit();
+	let mut shown = Shown::new(&project, (128, 20));
+	let text = shown.see("Order totals");
+	shown.keep("low");
+	assert!(text.contains("May a refund"), "{text}");
+	assert!(text.contains("q quit"), "{text}");
+	// The size changes, and nothing is lost.
+	let size = PtySize {
+		rows: 44,
+		cols: 90,
+		..PtySize::default()
+	};
+	shown.master.resize(size).expect("it is resized");
+	shown.screen.screen_mut().set_size(44, 90);
+	shown.see("Waiting on you");
+	shown.quit();
+}
+
+#[test]
+fn a_piece_opens_and_what_it_waits_for_is_answered_in_the_ledger() {
+	let project = Project::at_work();
+	let mut shown = Shown::new(&project, (128, 44));
+	shown.see("Refund window");
+	shown.press(ENTER);
+	let text = shown.see("What happened");
+	shown.keep("piece");
+	for words in [
+		"Refund window   W-04 · code · in development",
+		"left out: only words",
+		"2 With a reason",
+		"3 commits · 1 file not committed",
+		"when W-04 lands  close ha-212",
+		"docs/refunds-brief.md",
+		"Opus",
+	] {
+		assert!(text.contains(words), "{words}:\n{text}");
+	}
+	shown.press("\t");
+	shown.press(ENTER);
+	shown.see("LEDGER OPEN AT D-7KQ2");
+	shown.press("\n");
+	shown.see("What happened");
+	shown.press("\x1b");
+	shown.see("Order totals");
+	shown.quit();
+}
+
+#[test]
+fn landed_work_is_acknowledged_brought_back_and_flagged() {
+	let project = Project::at_work();
+	let mut shown = Shown::new(&project, (128, 40));
+	shown.see("Login limits");
+	shown.press(RIGHT);
+	shown.press(RIGHT);
+	shown.press("a");
+	shown.see("is acknowledged");
+	shown.see("1 to acknowledge");
+	shown.press("h");
+	let text = shown.see("Retired by you");
+	shown.keep("history");
+	assert!(text.contains("1 piece · record"), "{text}");
+	shown.press("u");
+	shown.see("is back on the board");
+	shown.press("h");
+	shown.see("2 to acknowledge");
+	shown.press("f");
+	shown.see("Enter send");
+	shown.press("Does this also work with gift cards?");
+	let text = shown.see("gift cards?");
+	shown.keep("flag");
+	assert!(text.contains("the orchestrator gets this"), "{text}");
+	shown.press(ENTER);
+	shown.see("1 flagged");
+	// The orchestrator is told, answers, and the person sees that.
+	let news = project.ask("one", "tick", &json!({}));
+	assert!(
+		news["news"][0]
+			.as_str()
+			.expect("text")
+			.contains("gift cards?")
+	);
+	let id = &news["news"][0].as_str().expect("text")[19..23];
+	project.tool(
+		"piece",
+		json!({"action": "answer_flag", "piece": id,
+		"text": "Not yet: W-06 will."}),
+	);
+	shown.see("answered");
+	shown.press("A");
+	let text = shown.see("Acknowledge all that is finished");
+	assert!(text.contains("2 pieces and waves"), "{text}");
+	shown.press("n");
+	shown.see("Left as it is.");
+	shown.press("A");
+	shown.see("y yes");
+	shown.press("y");
+	shown.lose("to acknowledge");
+	// A flagged one stays before both.
+	shown.see("⚑");
+	shown.quit();
+}
+
+#[test]
+fn a_draft_is_put_aside_and_keys_typed_into_it_do_nothing_else() {
+	let project = Project::at_work();
+	let mut shown = Shown::new(&project, (128, 40));
+	shown.see("Login limits");
+	shown.press(RIGHT);
+	shown.press(RIGHT);
+	shown.press("f");
+	shown.see("Enter send");
+	shown.press("quit? A half thought");
+	shown.see("half thought");
+	shown.press("\x1b");
+	shown.see("Put aside");
+	shown.press("f");
+	shown.see("quit? A half thought");
+	shown.quit_after("\x1b");
+}
+
+impl Shown {
+	/// Presses something, and quits.
+	fn quit_after(&mut self, keys: &str) {
+		self.press(keys);
+		self.see("Put aside");
+		self.quit();
+	}
+}
+
+#[test]
+fn a_job_is_stopped_after_a_yes() {
+	let project = Project::at_work();
+	let mut run = std::process::Command::new(env!("CARGO_BIN_EXE_foreman"))
+		.args([
+			"run",
+			"--piece",
+			"W-05",
+			"--as",
+			"break",
+			"--why",
+			"the index without its lock",
+			"--minutes",
+			"1",
+			"--",
+			"sleep",
+			"20",
+		])
+		.current_dir(&project.ground.root)
+		.env("HOME", project.home())
+		.stdout(std::process::Stdio::null())
+		.spawn()
+		.expect("it starts");
+	let mut shown = Shown::new(&project, (128, 40));
+	let text = shown.see("breaking: the index without its lock");
+	shown.keep("jobs");
+	assert!(text.contains("at most 6 GB and 1 min"), "{text}");
+	for _ in 0..3 {
+		shown.press(DOWN);
+	}
+	shown.press("k");
+	shown.see("with all it started?");
+	shown.press("y");
+	shown.see("It is being stopped");
+	assert_eq!(run.wait().expect("it ends").code(), Some(143));
+	shown.lose("breaking: the index");
+	shown.press("s");
+	let text = shown.see("stopped by the person");
+	shown.keep("happened");
+	assert!(text.contains("job ended"), "{text}");
+	shown.quit();
+}
+
+#[test]
+fn the_work_of_a_lost_session_is_given_to_another() {
+	let project = Project::at_work();
+	project.ask("two", "turn", &json!({"is_on": true}));
+	project.ask("one", "ended", &json!({}));
+	let mut shown = Shown::new(&project, (128, 40));
+	shown.see("orchestrator");
+	shown.press("p");
+	let text = shown.see("Gone, with open work");
+	shown.keep("sessions");
+	assert!(text.contains("3 open pieces"), "{text}");
+	shown.press("t");
+	shown.see("Give the work of the session to which other?");
+	shown.keep("give");
+	shown.press("1");
+	shown.see("Its work is the other session's now");
+	shown.lose("Gone, with open work");
+	shown.quit();
+	let page = project.ask(
+		"two",
+		"tool",
+		&json!({"tool": "state",
+		"input": {}}),
+	);
+	let page = page["text"].as_str().expect("text");
+	assert!(page.contains("W-04 Refund window"), "{page}");
+}
+
+#[test]
+fn colors_change_in_an_open_view_and_a_mistake_is_named() {
+	let project = Project::at_work();
+	let mut shown = Shown::new(&project, (128, 40));
+	shown.see("Refund window");
+	let at = |shown: &Shown| {
+		let cell = shown.screen.screen().cell(39, 100).expect("a cell");
+		cell.bgcolor()
+	};
+	assert_eq!(at(&shown), vt100::Color::Default);
+	let path = project.home().join(".claude/foreman/view.toml");
+	let text = "background = \"#16181d\"\n[colors]\nlandd = \"red\"\n";
+	fs::write(path, text).expect("it is written");
+	shown.see("view.toml, line 3: there is no tag \"landd\"");
+	assert_eq!(at(&shown), vt100::Color::Rgb(0x16, 0x18, 0x1d));
+	shown.quit();
+}
+
+#[test]
+fn every_screen_opens_and_goes_back() {
+	let project = Project::at_work();
+	let mut shown = Shown::new(&project, (128, 40));
+	shown.see("Refund window");
+	for (key, words) in [
+		("?", "acknowledges a finished piece"),
+		("P", "Enter opens one"),
+		("s", "newest first"),
+		("p", "Session of"),
+		("h", "Nothing yet. a on the board"),
+	] {
+		shown.press(key);
+		shown.see(words);
+		shown.press(key);
+		shown.see("Committed");
+	}
+	shown.press(UP);
+	shown.press("v");
+	shown.until("stacked", |text| {
+		!text.lines().any(|line| {
+			line.contains("In development") && line.contains("Committed")
+		})
+	});
+	shown.quit();
+}

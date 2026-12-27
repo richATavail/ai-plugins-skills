@@ -1,0 +1,779 @@
+//! Where the person is in the view, and what each key does.
+//!
+//! A key never changes anything itself. It gives an [`Act`], which names what
+//! it is about, so that nothing else can have taken its place by the time it is
+//! done.
+
+use std::{
+	collections::HashMap,
+	path::PathBuf,
+	time::{Duration, Instant},
+};
+
+use ratatui::crossterm::event::{
+	KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
+};
+
+use super::{
+	field::Field,
+	found::Found,
+	paint::{Drawn, Key},
+	screens::{job_of, targets, to_acknowledge},
+};
+use crate::{
+	piece::{PieceId, Subject},
+	stage::Stage,
+	text::counted,
+};
+
+/// How long a key that changes something is not taken after the list changed
+/// beneath the person.
+const SURPRISE: Duration = Duration::from_millis(600);
+
+/// How far a page goes.
+const PAGE: usize = 12;
+
+/// A screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Screen {
+	/// The board.
+	Board,
+	/// A piece.
+	Piece(PieceId),
+	/// What was retired.
+	History,
+	/// The sessions.
+	Sessions,
+	/// What happened.
+	Happened,
+	/// The projects.
+	Projects,
+	/// The end of a job's log.
+	Log {
+		/// What it is of.
+		title: String,
+		/// Its lines.
+		lines: Vec<String>,
+	},
+	/// The keys.
+	Help,
+}
+
+/// What lies over a screen until it is done with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Over {
+	/// A question before something is done.
+	Ask {
+		/// The question.
+		question: String,
+		/// What is done after a yes.
+		act: Act,
+	},
+	/// A line for a flag being typed.
+	Write {
+		/// On which piece.
+		piece: PieceId,
+		/// What is typed.
+		field: Field,
+	},
+	/// To whom the work of a session is to go.
+	Give {
+		/// Whose.
+		from: String,
+	},
+	/// Words to look for being typed.
+	Search,
+}
+
+/// Something that a key has done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Act {
+	/// To end the view.
+	Quit,
+	/// To retire these.
+	Retire(Vec<Subject>),
+	/// To bring one back.
+	BringBack(Subject),
+	/// To say something on a flag, and to open it where there is none.
+	Say(PieceId, String),
+	/// To close a flag.
+	Close(PieceId),
+	/// To stop a job.
+	Stop(i64),
+	/// To end a standing approval.
+	End(String),
+	/// To call off a follow-up.
+	CallOff(i64),
+	/// To give the work of one session to another.
+	Give {
+		/// Whose.
+		from: String,
+		/// To whom.
+		to: String,
+	},
+	/// To open the ledger at a decision.
+	Answer(String),
+	/// To open the reviews of a folder.
+	Reviews(PathBuf),
+	/// To show a log.
+	Log {
+		/// What it is of.
+		title: String,
+		/// Its file.
+		path: PathBuf,
+	},
+	/// To show another project.
+	Go(String),
+}
+
+/// Where the person is.
+#[derive(Debug, Clone)]
+pub(crate) struct Control {
+	/// The screen.
+	pub(crate) screen: Screen,
+	/// Those it was come to from, each with what was selected there.
+	back: Vec<(Screen, Option<Key>)>,
+	/// What is selected.
+	pub(crate) selected: Option<Key>,
+	/// What lies over the screen.
+	pub(crate) over: Option<Over>,
+	/// What was said last, and whether it is bad.
+	pub(crate) notice: Option<(String, bool)>,
+	/// The words that the history is searched for.
+	pub(crate) search: String,
+	/// How the person wants the boxes, where they said.
+	pub(crate) is_stacked: Option<bool>,
+	/// How the boxes stand now.
+	pub(crate) stands_stacked: bool,
+	/// Whether it still shows the project that it was started with.
+	pub(crate) is_first: bool,
+	/// What was drawn.
+	pub(crate) drawn: Drawn,
+	/// What was put aside while it was typed, by piece.
+	drafts: HashMap<PieceId, String>,
+	/// When the selection was last moved by other than the person.
+	surprised: Option<Instant>,
+}
+
+impl Control {
+	/// At the board.
+	pub(crate) fn new() -> Self {
+		Self {
+			screen: Screen::Board,
+			back: Vec::new(),
+			selected: None,
+			over: None,
+			notice: None,
+			search: String::new(),
+			is_stacked: None,
+			stands_stacked: false,
+			is_first: true,
+			drawn: Drawn::default(),
+			drafts: HashMap::new(),
+			surprised: None,
+		}
+	}
+
+	/// The piece that is shown whole.
+	pub(crate) const fn piece(&self) -> Option<PieceId> {
+		match self.screen {
+			Screen::Piece(id) => Some(id),
+			_ => None,
+		}
+	}
+
+	/// Says something to the person.
+	pub(crate) fn say(&mut self, words: impl Into<String>, is_bad: bool) {
+		self.notice = Some((words.into(), is_bad));
+	}
+
+	/// Goes to a screen, from which one can come back.
+	pub(crate) fn go(&mut self, screen: Screen) {
+		if self.screen == screen {
+			return;
+		}
+		let from = std::mem::replace(&mut self.screen, screen);
+		self.back.push((from, self.selected.take()));
+		self.surprised = None;
+		self.drawn.scroll = 0;
+	}
+
+	/// Goes back to where this screen was come to from.
+	fn go_back(&mut self) {
+		if let Some((screen, selected)) = self.back.pop() {
+			self.screen = screen;
+			self.selected = selected;
+			self.search.clear();
+			self.drawn.scroll = 0;
+		}
+	}
+
+	/// Goes to a screen, or back from it.
+	fn toggle(&mut self, screen: Screen) {
+		if self.screen == screen {
+			self.go_back();
+		} else {
+			self.go(screen);
+		}
+	}
+
+	/// Starts anew in another project.
+	pub(crate) fn at_project(&mut self) {
+		*self = Self {
+			is_first: false,
+			is_stacked: self.is_stacked,
+			..Self::new()
+		};
+	}
+
+	/// Where in the grid the selection is: band, box, row.
+	fn place(&self) -> Option<(usize, usize, usize)> {
+		let selected = self.selected.as_ref()?;
+		let grid = self.drawn.grid.iter().enumerate();
+		grid.flat_map(|(band, boxes)| {
+			let boxes = boxes.iter().enumerate();
+			boxes.map(move |(at, keys)| (band, at, keys))
+		})
+		.find_map(|(band, at, keys)| {
+			let row = keys.iter().position(|key| key == selected)?;
+			Some((band, at, row))
+		})
+	}
+
+	/// Takes note of what was drawn. Where the selected row is gone, another
+	/// near it is selected.
+	pub(crate) fn saw(&mut self, drawn: Drawn) -> bool {
+		let before = self.place();
+		self.drawn = drawn;
+		if self.place().is_some() {
+			return false;
+		}
+		let grid = &self.drawn.grid;
+		let near = before.and_then(|(band, at, row)| {
+			let keys = grid.get(band)?.get(at)?;
+			keys.get(row).or_else(|| keys.last())
+		});
+		// A piece is what one comes for, whatever stands above it.
+		let mut all = grid.iter().flatten().flatten();
+		let piece = all.clone().find(|key| matches!(key, Key::Piece(_)));
+		let is_board = self.screen == Screen::Board;
+		let first = piece.filter(|_| is_board).or_else(|| all.next());
+		let new = near.or(first).cloned();
+		if before.is_some() || self.selected.is_some() {
+			self.surprised = Some(Instant::now());
+		}
+		let has_changed = self.selected != new;
+		self.selected = new;
+		has_changed
+	}
+
+	/// Selects the row that is `by` rows further down in its box, or in the
+	/// boxes after it.
+	fn step(&mut self, by: isize) {
+		let Some((band, at, row)) = self.place() else {
+			return;
+		};
+		let grid = &self.drawn.grid;
+		let keys = &grid[band][at];
+		let to = row.saturating_add_signed(by);
+		let is_out = by < 0 && row == 0 || to >= keys.len();
+		if !is_out {
+			self.selected = keys.get(to).cloned();
+			return;
+		}
+		if by.unsigned_abs() > 1 {
+			let end = if by < 0 { keys.first() } else { keys.last() };
+			self.selected = end.cloned();
+			return;
+		}
+		// Into the next band: the box beneath, else its first with a row.
+		let next = if by < 0 {
+			band.checked_sub(1)
+		} else {
+			Some(band + 1)
+		};
+		let Some(boxes) = next.and_then(|next| grid.get(next)) else {
+			return;
+		};
+		let into = boxes
+			.get(at)
+			.filter(|keys| !keys.is_empty())
+			.or_else(|| boxes.iter().find(|keys| !keys.is_empty()));
+		let key = into
+			.and_then(|keys| if by < 0 { keys.last() } else { keys.first() });
+		self.selected = key.or(self.selected.as_ref()).cloned();
+	}
+
+	/// Selects a row in the next box at one side.
+	fn aside(&mut self, is_right: bool) {
+		let Some((band, at, row)) = self.place() else {
+			return;
+		};
+		let boxes = &self.drawn.grid[band];
+		let has_any = |at: &usize| !boxes[*at].is_empty();
+		let next = if is_right {
+			(at + 1..boxes.len()).find(has_any)
+		} else {
+			(0..at).rev().find(has_any)
+		};
+		if let Some(next) = next {
+			let keys = &boxes[next];
+			self.selected = keys.get(row).or_else(|| keys.last()).cloned();
+		}
+	}
+
+	/// Selects the first row of the next box, or of the one before.
+	fn next_box(&mut self, is_back: bool) {
+		let firsts: Vec<&Key> = self
+			.drawn
+			.grid
+			.iter()
+			.flatten()
+			.filter_map(|keys| keys.first())
+			.collect();
+		if firsts.is_empty() {
+			return;
+		}
+		let (band, at) =
+			self.place().map_or((0, 0), |(band, at, _)| (band, at));
+		let grid = &self.drawn.grid;
+		let own = grid.get(band).and_then(|it| it.get(at)?.first());
+		let here = firsts.iter().position(|key| Some(*key) == own).unwrap_or(0);
+		let count = firsts.len();
+		let to = if is_back { here + count - 1 } else { here + 1 } % count;
+		self.selected = Some(firsts[to].clone());
+	}
+
+	/// Selects the first or the last row of the box.
+	fn end(&mut self, is_last: bool) {
+		if let Some((band, at, _)) = self.place() {
+			let keys = &self.drawn.grid[band][at];
+			let key = if is_last { keys.last() } else { keys.first() };
+			self.selected = key.cloned();
+		}
+	}
+
+	/// The piece that a key is about: the selected one, or the one shown.
+	fn about(&self) -> Option<PieceId> {
+		match &self.selected {
+			Some(Key::Piece(id) | Key::Flag(id)) => Some(*id),
+			_ => self.piece(),
+		}
+	}
+
+	/// Asks before something is done.
+	fn ask(&mut self, question: impl Into<String>, act: Act) {
+		self.over = Some(Over::Ask {
+			question: question.into(),
+			act,
+		});
+	}
+
+	/// Whether the selection moved just now by itself. Says so.
+	fn is_surprised(&mut self) -> bool {
+		let is = self.surprised.is_some_and(|at| at.elapsed() < SURPRISE);
+		if is {
+			self.say("The list changed just now; press it again.", true);
+		}
+		is
+	}
+
+	/// Acknowledges what is selected.
+	fn acknowledge(&mut self, found: &Found) -> Option<Act> {
+		let subject = match &self.selected {
+			Some(Key::Wave(name)) => Some(Subject::Wave(name.clone())),
+			_ => self.about().map(Subject::Piece),
+		};
+		let Some(subject) = subject else {
+			self.say("Select a piece or a wave that has landed.", true);
+			return None;
+		};
+		if to_acknowledge(found).contains(&subject) {
+			return Some(Act::Retire(vec![subject]));
+		}
+		self.say(
+			format!("{subject} is not finished, or retired already."),
+			true,
+		);
+		None
+	}
+
+	/// Begins to write on a piece's flag.
+	fn flag(&mut self, found: &Found) {
+		let Some(id) = self.about() else {
+			self.say("Select a finished piece to flag it.", true);
+			return;
+		};
+		if found.state.open.iter().any(|look| look.piece.id == id) {
+			let words = format!(
+				"{id} is under way. A flag is for finished work: tell the \
+				 orchestrator in the chat"
+			);
+			self.say(words, true);
+			return;
+		}
+		let text = self.drafts.get(&id).cloned().unwrap_or_default();
+		self.over = Some(Over::Write {
+			piece: id,
+			field: Field::new(text),
+		});
+	}
+
+	/// Opens what is selected.
+	fn open(&mut self, found: &Found) -> Option<Act> {
+		let selected = self.selected.clone()?;
+		match selected {
+			Key::Question(id) => return Some(Act::Answer(id)),
+			Key::Piece(id) | Key::Flag(id) => self.go(Screen::Piece(id)),
+			Key::Job(id) => {
+				let jobs = &found.state.jobs;
+				let job = jobs.iter().find(|job| job.id == id)?;
+				if job.began_at.is_none() {
+					self.say("It waits, and has printed nothing yet.", false);
+					return None;
+				}
+				let log = format!("logs/{id}.log");
+				return Some(Act::Log {
+					title: job.title(),
+					path: log.into(),
+				});
+			}
+			Key::Step(at) => {
+				let id = self.piece()?;
+				let looks =
+					found.state.open.iter().chain(&found.state.finished);
+				let mut looks = looks.filter(|look| look.piece.id == id);
+				let look = looks.next()?;
+				let step = look.steps.get(at)?.step;
+				if let Some(job) = job_of(&found.ended, step)
+					&& let Some(log) = &job.log
+				{
+					return Some(Act::Log {
+						title: job.title(),
+						path: log.into(),
+					});
+				}
+				let has_review = !look.reviews.is_empty();
+				let is_review = job_of(&found.ended, step).is_none();
+				if has_review && is_review {
+					return self.reviews(found);
+				}
+				self.say("There is no result to show yet.", false);
+			}
+			Key::Review(_) => return self.reviews(found),
+			Key::Project(root) => return Some(Act::Go(root)),
+			Key::Line(at) => {
+				let id = found.events.get(at).and_then(|event| event.piece);
+				if let Some(id) = id
+					&& matches!(self.screen, Screen::Happened)
+				{
+					self.go(Screen::Piece(id));
+				}
+			}
+			Key::Wave(_)
+			| Key::FollowUp(_)
+			| Key::Approval(_)
+			| Key::Session(_) => {}
+		}
+		None
+	}
+
+	/// Opens the reviews of the piece that is shown.
+	fn reviews(&mut self, found: &Found) -> Option<Act> {
+		let id = self.piece()?;
+		let looks = found.state.open.iter().chain(&found.state.finished);
+		let look = looks.into_iter().find(|look| look.piece.id == id)?;
+		let folder = look.standing.worktree.clone();
+		if folder.is_none() {
+			self.say(
+				"Its worktree is gone, and the reviews with it; what is shown \
+				 here was kept",
+				false,
+			);
+		}
+		folder.map(Act::Reviews)
+	}
+
+	/// Does what a key does while something lies over the screen.
+	fn over_key(
+		&mut self,
+		over: Over,
+		key: KeyEvent,
+		found: Option<&Found>,
+	) -> Option<Act> {
+		match over {
+			Over::Ask { act, .. } => {
+				if key.code == KeyCode::Char('y') {
+					return Some(act);
+				}
+				self.say("Left as it is.", false);
+			}
+			Over::Give { from } => {
+				if let (KeyCode::Char(digit @ '1'..='9'), Some(found)) =
+					(key.code, found)
+				{
+					let at = digit.to_digit(10).map_or(0, |it| it - 1);
+					let targets = targets(found, &from);
+					let to =
+						usize::try_from(at).ok().and_then(|at| targets.get(at));
+					if let Some(to) = to {
+						let act = Act::Give {
+							from: from.clone(),
+							to: to.session.id.clone(),
+						};
+						let is_gone = found.state.is_gone(&from);
+						if is_gone {
+							return Some(act);
+						}
+						self.ask(
+							"That session is still here. It would be told that \
+							 its work is another's now. Give it all the same?",
+							act,
+						);
+						return None;
+					}
+				}
+				if key.code != KeyCode::Esc {
+					self.over = Some(Over::Give { from });
+				}
+			}
+			Over::Search => match key.code {
+				KeyCode::Esc => self.search.clear(),
+				KeyCode::Enter => {}
+				code => {
+					match code {
+						KeyCode::Char(letter) => self.search.push(letter),
+						KeyCode::Backspace => {
+							self.search.pop();
+						}
+						_ => {}
+					}
+					self.over = Some(Over::Search);
+				}
+			},
+			Over::Write { piece, mut field } => {
+				let is_break = key
+					.modifiers
+					.intersects(KeyModifiers::ALT | KeyModifiers::SHIFT);
+				match key.code {
+					KeyCode::Esc => {
+						let text = field.text().to_owned();
+						if !text.trim().is_empty() {
+							self.say(
+								"Put aside; f on the piece goes on with it.",
+								false,
+							);
+							self.drafts.insert(piece, text);
+						}
+						return None;
+					}
+					KeyCode::Enter if !is_break => {
+						let text = field.text().trim().to_owned();
+						if !text.is_empty() {
+							self.drafts.remove(&piece);
+							return Some(Act::Say(piece, text));
+						}
+					}
+					KeyCode::Enter => field.insert("\n"),
+					KeyCode::Char('j')
+						if key.modifiers.contains(KeyModifiers::CONTROL) =>
+					{
+						field.insert("\n");
+					}
+					KeyCode::Char(letter)
+						if !key.modifiers.contains(KeyModifiers::CONTROL) =>
+					{
+						field.insert(letter.encode_utf8(&mut [0; 4]));
+					}
+					KeyCode::Backspace => field.backspace(),
+					KeyCode::Delete => field.delete(),
+					KeyCode::Left => field.left(),
+					KeyCode::Right => field.right(),
+					KeyCode::Up => field.up(),
+					KeyCode::Down => field.down(),
+					KeyCode::Home => field.home(),
+					KeyCode::End => field.end(),
+					_ => {}
+				}
+				self.over = Some(Over::Write { piece, field });
+			}
+		}
+		None
+	}
+
+	/// Puts pasted text into what is being typed.
+	pub(crate) fn paste(&mut self, text: &str) {
+		match &mut self.over {
+			Some(Over::Write { field, .. }) => field.insert(text),
+			Some(Over::Search) => {
+				self.search.push_str(&crate::text::line(text))
+			}
+			_ => {}
+		}
+	}
+
+	/// Does what a key does, and gives what is to be done for it.
+	pub(crate) fn key(
+		&mut self,
+		key: KeyEvent,
+		found: Option<&Found>,
+	) -> Option<Act> {
+		if key.kind == KeyEventKind::Release {
+			return None;
+		}
+		let is_control = key.modifiers.contains(KeyModifiers::CONTROL);
+		if is_control && key.code == KeyCode::Char('c') {
+			return Some(Act::Quit);
+		}
+		if let Some(over) = self.over.take() {
+			return self.over_key(over, key, found);
+		}
+		self.notice = None;
+		match key.code {
+			KeyCode::Char('q') => return Some(Act::Quit),
+			KeyCode::Up => self.step(-1),
+			KeyCode::Down => self.step(1),
+			KeyCode::PageUp => self.step(-PAGE.cast_signed()),
+			KeyCode::PageDown => self.step(PAGE.cast_signed()),
+			KeyCode::Left => self.aside(false),
+			KeyCode::Right => self.aside(true),
+			KeyCode::Home => self.end(false),
+			KeyCode::End => self.end(true),
+			KeyCode::Tab => self.next_box(false),
+			KeyCode::BackTab => self.next_box(true),
+			KeyCode::Esc | KeyCode::Backspace => self.go_back(),
+			KeyCode::Char('?') => self.toggle(Screen::Help),
+			KeyCode::Char('h') => self.toggle(Screen::History),
+			KeyCode::Char('s') => self.toggle(Screen::Happened),
+			KeyCode::Char('p') => self.toggle(Screen::Sessions),
+			KeyCode::Char('P') => self.toggle(Screen::Projects),
+			KeyCode::Char('v') => {
+				self.is_stacked = Some(!self.stands_stacked);
+			}
+			KeyCode::Char('/') if self.screen == Screen::History => {
+				self.over = Some(Over::Search);
+			}
+			code => return found.and_then(|found| self.act_key(code, found)),
+		}
+		None
+	}
+
+	/// Does what a key does that opens or changes something.
+	fn act_key(&mut self, code: KeyCode, found: &Found) -> Option<Act> {
+		// Enter comes too easily twice, and what it opens is not lost.
+		if !matches!(
+			code,
+			KeyCode::Enter
+				| KeyCode::Char(
+					'a' | 'A' | 'f' | 'c' | 'k' | 'u' | 't' | 'e' | 'd'
+				)
+		) || self.is_surprised()
+		{
+			return None;
+		}
+		match (code, self.selected.clone()) {
+			(KeyCode::Enter, _) => return self.open(found),
+			(KeyCode::Char('a'), _) => return self.acknowledge(found),
+			(KeyCode::Char('A'), _) => {
+				let all = to_acknowledge(found);
+				if all.is_empty() {
+					self.say("Nothing finished is left to acknowledge.", false);
+					return None;
+				}
+				let is_dropped = |look: &&crate::state::PieceLook| {
+					matches!(look.standing.stage, Stage::Dropped(_))
+				};
+				let dropped =
+					found.state.finished.iter().filter(is_dropped).count();
+				let dropped = if dropped > 0 {
+					format!(", {dropped} of them dropped")
+				} else {
+					String::new()
+				};
+				let question = format!(
+					"Acknowledge all that is finished: {}{dropped}? They stay \
+					 in the history.",
+					counted(all.len(), "piece or wave")
+						.replace("piece or waves", "pieces and waves")
+				);
+				self.ask(question, Act::Retire(all));
+			}
+			(KeyCode::Char('f'), _) => self.flag(found),
+			(KeyCode::Char('c'), _) => {
+				let id = self.about()?;
+				if found.state.flags.iter().any(|flag| flag.piece == id) {
+					return Some(Act::Close(id));
+				}
+				self.say(format!("There is no open flag on {id}."), true);
+			}
+			(KeyCode::Char('k'), Some(Key::Job(id))) => {
+				let job = found.state.jobs.iter().find(|job| job.id == id)?;
+				let question = format!(
+					"Stop \"{}\" with all it started? The orchestrator is told \
+					 that you did.",
+					job.title()
+				);
+				self.ask(question, Act::Stop(id));
+			}
+			(KeyCode::Char('k'), _) => {
+				self.say("Select a job to stop it.", true);
+			}
+			(KeyCode::Char('u'), Some(Key::Piece(id)))
+				if self.screen == Screen::History =>
+			{
+				return Some(Act::BringBack(Subject::Piece(id)));
+			}
+			(KeyCode::Char('u'), _) if self.piece().is_some() => self.go_back(),
+			(KeyCode::Char('t'), Some(Key::Session(from))) => {
+				let has_work = found
+					.sessions
+					.iter()
+					.any(|it| it.session.id == from && it.has_work);
+				if has_work {
+					self.over = Some(Over::Give { from });
+				} else {
+					self.say("That session has no work to give.", true);
+				}
+			}
+			(KeyCode::Char('e'), Some(Key::Approval(id))) => {
+				let question = format!(
+					"End your standing approval {id}? From then on it counts \
+					 for nothing, and the orchestrator has to ask again."
+				);
+				self.ask(question, Act::End(id));
+			}
+			(KeyCode::Char('d'), Some(Key::FollowUp(id))) => {
+				self.ask("Call this follow-up off?", Act::CallOff(id));
+			}
+			_ => {}
+		}
+		None
+	}
+
+	/// Selects what was clicked on; a second click opens it.
+	pub(crate) fn click(
+		&mut self,
+		(x, y): (u16, u16),
+		found: Option<&Found>,
+	) -> Option<Act> {
+		if self.over.is_some() {
+			return None;
+		}
+		let at = ratatui::layout::Position::new(x, y);
+		let hit = self.drawn.places.iter().find(|(it, _)| it.contains(at));
+		let key = hit.map(|(_, key)| key.clone())?;
+		self.notice = None;
+		if self.selected.as_ref() == Some(&key) {
+			return found.and_then(|found| self.open(found));
+		}
+		self.selected = Some(key);
+		None
+	}
+
+	/// Moves as the wheel does.
+	pub(crate) fn wheel(&mut self, is_down: bool) {
+		if self.over.is_none() {
+			self.step(if is_down { 1 } else { -1 });
+		}
+	}
+}

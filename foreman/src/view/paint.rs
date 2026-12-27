@@ -1,0 +1,623 @@
+//! Drawing: boxes of rows, side by side or one above the other, in whatever
+//! room there is.
+//!
+//! What a screen holds is told as a [`Sheet`], in which nothing knows where it
+//! goes. Here it is given its place, scrolled so that the selected row shows,
+//! and drawn; and it is noted where each row went, for the mouse.
+
+use ratatui::{
+	buffer::Buffer,
+	layout::{Position, Rect},
+	style::Style,
+};
+
+use super::{
+	looks::{Looks, Tag},
+	wrap::{cut, width},
+};
+use crate::piece::PieceId;
+
+/// What a row is of, by which it is selected.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Key {
+	/// A question, by its decision's ID.
+	Question(String),
+	/// A flag on a piece.
+	Flag(PieceId),
+	/// A piece.
+	Piece(PieceId),
+	/// A wave.
+	Wave(String),
+	/// A job that runs or waits.
+	Job(i64),
+	/// A step of the piece that is shown, by its place.
+	Step(usize),
+	/// A review, by its ID.
+	Review(String),
+	/// A follow-up.
+	FollowUp(i64),
+	/// A standing approval, by its decision's ID.
+	Approval(String),
+	/// A session.
+	Session(String),
+	/// A project, by its folder.
+	Project(String),
+	/// Any other row, by its place: an event, or a line of a log.
+	Line(usize),
+}
+
+/// Some text of one look.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Part {
+	/// The text, which holds nothing that a terminal acts on.
+	pub(crate) text: String,
+	/// What it is.
+	pub(crate) marks: Vec<Tag>,
+}
+
+/// Text with these marks. It may be anybody's.
+pub(crate) fn part(text: impl AsRef<str>, marks: &[Tag]) -> Part {
+	let text = crate::text::plain(text.as_ref());
+	let text = text.replace(char::is_whitespace, " ");
+	Part {
+		text,
+		marks: marks.to_vec(),
+	}
+}
+
+/// One row: what stands at its left, and at its right.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Row {
+	/// At the left, cut where there is no room.
+	pub(crate) left: Vec<Part>,
+	/// At the right, which goes first where there is little room.
+	pub(crate) right: Vec<Part>,
+	/// What it is of; `None` for one that cannot be selected.
+	pub(crate) key: Option<Key>,
+}
+
+impl Row {
+	/// One that cannot be selected.
+	pub(crate) fn plain(left: Vec<Part>) -> Self {
+		Self {
+			left,
+			..Self::default()
+		}
+	}
+
+	/// One of something.
+	pub(crate) fn of(key: &Key, left: Vec<Part>, right: Vec<Part>) -> Self {
+		Self {
+			left,
+			right,
+			key: Some(key.clone()),
+		}
+	}
+}
+
+/// A box with a title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Panel {
+	/// Its title, in its upper line.
+	pub(crate) title: Part,
+	/// A count or a hint, at the right of that.
+	pub(crate) hint: Part,
+	/// What is in it.
+	pub(crate) rows: Vec<Row>,
+	/// Whether it takes the room that is left.
+	pub(crate) grows: bool,
+}
+
+/// A part of a sheet, over its full width.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Band {
+	/// Boxes, side by side.
+	Boxes(Vec<Panel>),
+	/// A row in no box.
+	Bare(Row),
+}
+
+/// All that a screen shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Sheet {
+	/// Which area its bands are.
+	pub(crate) area: Tag,
+	/// The line at the top.
+	pub(crate) top: Row,
+	/// The bands, from above.
+	pub(crate) bands: Vec<Band>,
+	/// The lines at the foot, each in its area.
+	pub(crate) foot: Vec<(Tag, Row)>,
+	/// Where in the foot the cursor is, as a row of it and a column.
+	pub(crate) cursor: Option<(usize, usize)>,
+	/// Whether boxes stand one above the other.
+	pub(crate) is_stacked: bool,
+}
+
+/// The rows' keys as they stand to each other: bands from above, in each its
+/// boxes from the left, in each its keys.
+pub(crate) type Grid = Vec<Vec<Vec<Key>>>;
+
+/// What was drawn where.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Drawn {
+	/// Each row that can be selected.
+	pub(crate) places: Vec<(Rect, Key)>,
+	/// How the keys stand to each other.
+	pub(crate) grid: Grid,
+	/// How far the whole is scrolled.
+	pub(crate) scroll: u16,
+	/// Where the cursor is.
+	pub(crate) cursor: Option<Position>,
+}
+
+/// The fewest rows that a box keeps where there is little room.
+const FEWEST: u16 = 5;
+
+/// A count as a number of rows.
+fn rows(count: usize) -> u16 {
+	u16::try_from(count).unwrap_or(u16::MAX)
+}
+
+impl Panel {
+	/// How many rows it takes to show all of it.
+	fn height(&self) -> u16 {
+		rows(self.rows.len()).saturating_add(2)
+	}
+}
+
+impl Band {
+	/// How many rows it takes to show all of it.
+	fn height(&self) -> u16 {
+		match self {
+			Self::Boxes(all) => {
+				all.iter().map(Panel::height).max().unwrap_or(0)
+			}
+			Self::Bare(_) => 1,
+		}
+	}
+
+	/// Whether it takes the room that is left.
+	fn grows(&self) -> bool {
+		matches!(self, Self::Boxes(all) if all.iter().any(|it| it.grows))
+	}
+}
+
+/// Gives each band its height in `room` rows, and says whether all fit.
+fn heights(bands: &[Band], room: u16, is_stacked: bool) -> (Vec<u16>, bool) {
+	let mut all: Vec<u16> = bands.iter().map(Band::height).collect();
+	let sum = |all: &[u16]| all.iter().fold(0_u16, |a, b| a.saturating_add(*b));
+	if sum(&all) <= room {
+		if let Some(at) = bands.iter().position(Band::grows) {
+			all[at] += room - sum(&all);
+		}
+		return (all, true);
+	}
+	if is_stacked {
+		return (all, false);
+	}
+	// Those that grow give way first, and then the tallest.
+	for only_growing in [true, false] {
+		while sum(&all) > room {
+			let tallest = (0..bands.len())
+				.filter(|&at| !only_growing || bands[at].grows())
+				.filter(|&at| all[at] > FEWEST)
+				.max_by_key(|&at| all[at]);
+			let Some(at) = tallest else {
+				break;
+			};
+			all[at] -= 1;
+		}
+	}
+	let fits = sum(&all) <= room;
+	(all, fits)
+}
+
+/// Draws with some looks onto a buffer.
+struct Painter<'a> {
+	/// The looks.
+	looks: &'a Looks,
+	/// Where to.
+	buffer: &'a mut Buffer,
+	/// The selected row's key.
+	selected: Option<&'a Key>,
+	/// Where the rows went.
+	places: Vec<(Rect, Key)>,
+}
+
+impl Painter<'_> {
+	/// Draws parts from a column on, in at most `room` columns; gives how many
+	/// they took.
+	fn parts(
+		&mut self,
+		(x, y): (u16, u16),
+		room: usize,
+		all: &[Part],
+		style: impl Fn(&[Tag]) -> Style,
+	) -> usize {
+		let mut taken = 0;
+		for (at, one) in all.iter().enumerate() {
+			let left = room.saturating_sub(taken);
+			if left == 0 {
+				break;
+			}
+			// What does not fit is seen to be cut, also between two parts.
+			let after: usize = all[at + 1..]
+				.iter()
+				.map(|it| width(it.text.trim_end()))
+				.sum();
+			let is_whole = width(&one.text) + after.min(1) <= left;
+			let text = if is_whole {
+				one.text.clone()
+			} else {
+				cut(&format!("{} ", one.text), left)
+			};
+			self.buffer.set_stringn(
+				x + rows(taken),
+				y,
+				&text,
+				left,
+				style(&one.marks),
+			);
+			taken += width(&text);
+			if !is_whole {
+				break;
+			}
+		}
+		taken.min(room)
+	}
+
+	/// Draws a row over some columns.
+	fn row(&mut self, at: Rect, area: Tag, row: &Row) {
+		let is_selected =
+			row.key.is_some() && row.key.as_ref() == self.selected;
+		let looks = self.looks;
+		let style = |marks: &[Tag]| {
+			let mut marks = marks.to_vec();
+			if is_selected {
+				marks.push(Tag::Selected);
+			}
+			looks.style(area, &marks)
+		};
+		self.buffer.set_style(at, style(&[]));
+		let room = usize::from(at.width);
+		let right: usize = row.right.iter().map(|it| width(&it.text)).sum();
+		// The name is worth more than what stands at the right.
+		let right = if right + 12 <= room { right } else { 0 };
+		let gap = usize::from(right > 0);
+		self.parts((at.x, at.y), room - right - gap, &row.left, style);
+		if right > 0 {
+			let x = at.x + at.width - rows(right);
+			self.parts((x, at.y), right, &row.right, style);
+		}
+		if let Some(key) = &row.key {
+			self.places.push((at, key.clone()));
+		}
+	}
+
+	/// Draws a box.
+	fn panel(&mut self, at: Rect, area: Tag, panel: &Panel) {
+		let border = self.looks.style(area, &[Tag::Border]);
+		self.buffer.set_style(at, self.looks.style(area, &[]));
+		if at.width < 4 || at.height < 2 {
+			return;
+		}
+		let inner = usize::from(at.width) - 2;
+		let (right, bottom) = (at.x + at.width - 1, at.y + at.height - 1);
+		let line = "─".repeat(inner);
+		self.buffer
+			.set_string(at.x, at.y, format!("╭{line}╮"), border);
+		self.buffer
+			.set_string(at.x, bottom, format!("╰{line}╯"), border);
+		for y in at.y + 1..bottom {
+			self.buffer.set_string(at.x, y, "│", border);
+			self.buffer.set_string(right, y, "│", border);
+		}
+		let looks = self.looks;
+		let style = |marks: &[Tag]| looks.style(area, marks);
+		let title = part(format!(" {} ", panel.title.text), &panel.title.marks);
+		let taken = self.parts(
+			(at.x + 2, at.y),
+			inner.saturating_sub(2),
+			&[title],
+			style,
+		);
+		let hint = format!(" {} ", panel.hint.text);
+		if !panel.hint.text.is_empty() && taken + width(&hint) + 3 < inner {
+			let x = right - 1 - rows(width(&hint));
+			let hint = part(hint, &panel.hint.marks);
+			self.parts((x, at.y), inner, &[hint], style);
+		}
+		let room = usize::from(at.height) - 2;
+		let from = self.first_row(panel, room);
+		let shown = panel.rows.iter().skip(from).take(room);
+		for (y, row) in (at.y + 1..bottom).zip(shown) {
+			let place = Rect::new(at.x + 2, y, at.width - 4, 1);
+			self.row(place, area, row);
+		}
+		let below = panel.rows.len().saturating_sub(from + room);
+		let more: Vec<String> = [("▴", from), ("▾", below)]
+			.into_iter()
+			.filter(|(_, count)| *count > 0)
+			.map(|(mark, count)| format!("{mark} {count}"))
+			.collect();
+		if !more.is_empty() {
+			let more = format!(" {} ", more.join("  "));
+			let x = right.saturating_sub(1 + rows(width(&more)));
+			let muted = self.looks.style(area, &[Tag::Muted]);
+			self.buffer.set_string(x.max(at.x + 1), bottom, more, muted);
+		}
+	}
+
+	/// The first row of a box that is shown, so that the selected ones are.
+	fn first_row(&self, panel: &Panel, room: usize) -> usize {
+		let is_it =
+			|row: &Row| row.key.is_some() && row.key.as_ref() == self.selected;
+		let Some(first) = panel.rows.iter().position(is_it) else {
+			return 0;
+		};
+		let last = panel.rows.iter().rposition(is_it).unwrap_or(first);
+		// With one more row below, so that it is seen to go on.
+		let most = panel.rows.len().saturating_sub(room);
+		(last + 2).saturating_sub(room).min(most).min(first)
+	}
+}
+
+/// Draws a sheet over the whole of a buffer. `scroll` is how far it was
+/// scrolled before.
+pub(crate) fn draw(
+	sheet: &Sheet,
+	looks: &Looks,
+	selected: Option<&Key>,
+	scroll: u16,
+	buffer: &mut Buffer,
+) -> Drawn {
+	let all = buffer.area;
+	buffer.set_style(all, looks.style(sheet.area, &[]));
+	let foot = rows(sheet.foot.len()).min(all.height.saturating_sub(2));
+	let room = all.height - 1 - foot;
+	let bands: Vec<Band> = if sheet.is_stacked {
+		let apart = |band: &Band| match band {
+			Band::Boxes(all) => {
+				all.iter().map(|it| Band::Boxes(vec![it.clone()])).collect()
+			}
+			Band::Bare(_) => vec![band.clone()],
+		};
+		sheet.bands.iter().flat_map(apart).collect()
+	} else {
+		sheet.bands.clone()
+	};
+	let (heights, fits) = heights(&bands, room, sheet.is_stacked);
+	let whole = heights.iter().fold(0_u16, |a, b| a.saturating_add(*b));
+	// All of it is drawn, and then as much of that shown as there is room.
+	let mut page =
+		Buffer::empty(Rect::new(0, 0, all.width, whole.max(room).min(2000)));
+	page.set_style(page.area, looks.style(sheet.area, &[]));
+	let mut painter = Painter {
+		looks,
+		buffer: &mut page,
+		selected,
+		places: Vec::new(),
+	};
+	let mut y = 0;
+	for (band, height) in bands.iter().zip(&heights) {
+		if y + height > painter.buffer.area.height {
+			break;
+		}
+		match band {
+			Band::Bare(row) => {
+				let place = Rect::new(1, y, all.width.saturating_sub(2), 1);
+				painter.row(place, sheet.area, row);
+			}
+			Band::Boxes(boxes) => {
+				let count = rows(boxes.len()).max(1);
+				let each = (all.width - (count - 1)) / count;
+				let mut x = 0;
+				for (at, one) in boxes.iter().enumerate() {
+					let is_last = at + 1 == boxes.len();
+					let wide = if is_last { all.width - x } else { each };
+					painter.panel(
+						Rect::new(x, y, wide, *height),
+						sheet.area,
+						one,
+					);
+					x += wide + 1;
+				}
+			}
+		}
+		y += height;
+	}
+	let mut places = painter.places;
+	let of_selected = places
+		.iter()
+		.filter(|(_, key)| Some(key) == selected)
+		.map(|(at, _)| at.y);
+	let ends = of_selected.clone().min().zip(of_selected.max());
+	let most = if fits { 0 } else { whole.saturating_sub(room) };
+	let scroll = ends.map_or(scroll, |(first, last)| {
+		// With a row more on either side, where a box may have its title.
+		let lowest = (last + 2).saturating_sub(room);
+		scroll.clamp(lowest.min(first), first.saturating_sub(1).max(lowest))
+	});
+	let scroll = scroll.min(most);
+	for y in 0..room {
+		for x in 0..all.width {
+			if let (Some(from), Some(to)) = (
+				page.cell(Position::new(x, y + scroll)),
+				buffer.cell_mut(Position::new(x, y + 1)),
+			) {
+				*to = from.clone();
+			}
+		}
+	}
+	places.retain(|(at, _)| (scroll..scroll + room).contains(&at.y));
+	for (at, _) in &mut places {
+		at.y = at.y - scroll + 1;
+	}
+	let mut painter = Painter {
+		looks,
+		buffer,
+		selected: None,
+		places: Vec::new(),
+	};
+	let line = |y| Rect::new(all.x, y, all.width, 1);
+	let within = |y| Rect::new(1, y, all.width.saturating_sub(2), 1);
+	painter
+		.buffer
+		.set_style(line(0), looks.style(Tag::Top, &[]));
+	painter.row(within(0), Tag::Top, &sheet.top);
+	let begins = all.height - foot;
+	for (at, (area, row)) in sheet.foot.iter().take(foot.into()).enumerate() {
+		let y = begins + rows(at);
+		painter.buffer.set_style(line(y), looks.style(*area, &[]));
+		painter.row(within(y), *area, row);
+	}
+	let cursor = sheet.cursor.map(|(row, column)| {
+		let x = (rows(column) + 1).min(all.width.saturating_sub(1));
+		Position::new(x, (begins + rows(row)).min(all.height - 1))
+	});
+	Drawn {
+		places,
+		grid: grid(&bands),
+		scroll,
+		cursor,
+	}
+}
+
+/// How the keys of some bands stand to each other.
+fn grid(bands: &[Band]) -> Grid {
+	let keys = |rows: &[Row]| {
+		let mut keys: Vec<Key> =
+			rows.iter().filter_map(|row| row.key.clone()).collect();
+		keys.dedup();
+		keys
+	};
+	bands
+		.iter()
+		.map(|band| match band {
+			Band::Boxes(all) => all.iter().map(|it| keys(&it.rows)).collect(),
+			Band::Bare(row) => vec![row.key.iter().cloned().collect()],
+		})
+		.filter(|band: &Vec<Vec<Key>>| band.iter().any(|it| !it.is_empty()))
+		.collect()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A box with so many rows, each of its own.
+	fn panel(name: &str, count: usize, grows: bool) -> Panel {
+		let row = |at: usize| {
+			let key = Key::Review(format!("{name}{at}"));
+			Row::of(
+				&key,
+				vec![part(format!("{name} row {at}"), &[])],
+				vec![part("end", &[])],
+			)
+		};
+		Panel {
+			title: part(name, &[Tag::Heading]),
+			hint: part(format!("{count}"), &[]),
+			rows: (0..count).map(row).collect(),
+			grows,
+		}
+	}
+
+	/// A sheet with three boxes side by side and one beneath.
+	fn sheet(is_stacked: bool) -> Sheet {
+		Sheet {
+			area: Tag::Board,
+			top: Row::plain(vec![part("Top", &[])]),
+			bands: vec![
+				Band::Boxes(vec![
+					panel("a", 30, true),
+					panel("b", 2, true),
+					panel("c", 0, true),
+				]),
+				Band::Boxes(vec![panel("d", 3, false)]),
+			],
+			foot: vec![(Tag::Keys, Row::plain(vec![part("keys", &[])]))],
+			cursor: None,
+			is_stacked,
+		}
+	}
+
+	/// What a sheet looks like in a window of this size, and what was drawn.
+	fn shown(
+		sheet: &Sheet,
+		(wide, high): (u16, u16),
+		selected: Option<&Key>,
+	) -> (Vec<String>, Drawn) {
+		let mut buffer = Buffer::empty(Rect::new(0, 0, wide, high));
+		let drawn = draw(sheet, &Looks::default(), selected, 0, &mut buffer);
+		let line = |y| {
+			(0..wide)
+				.filter_map(|x| buffer.cell(Position::new(x, y)))
+				.map(ratatui::buffer::Cell::symbol)
+				.collect::<String>()
+		};
+		((0..high).map(line).collect(), drawn)
+	}
+
+	#[test]
+	fn every_window_shows_the_selected_row_and_its_keys() {
+		for is_stacked in [false, true] {
+			let sheet = sheet(is_stacked);
+			for size in [(120, 40), (100, 24), (60, 30), (40, 8)] {
+				for name in ["a0", "a17", "a29", "b1", "d2"] {
+					let key = Key::Review(name.into());
+					let (lines, drawn) = shown(&sheet, size, Some(&key));
+					let place = drawn.places.iter().find(|(_, it)| *it == key);
+					let place = place.unwrap_or_else(|| {
+						panic!("{name} {size:?} {}", lines.join("\n"))
+					});
+					let line = &lines[usize::from(place.0.y)];
+					let row = format!("{} row", &name[..1]);
+					assert!(
+						line.contains(&row) || size.0 < 40,
+						"{name} {size:?}:\n{}",
+						lines.join("\n")
+					);
+					assert!(lines[lines.len() - 1].contains("keys"));
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn boxes_stand_side_by_side_or_one_above_the_other() {
+		let (lines, drawn) = shown(&sheet(false), (90, 24), None);
+		assert!(lines[1].contains("─ a ") && lines[1].contains("─ c "));
+		assert_eq!(drawn.grid.len(), 2);
+		assert_eq!(drawn.grid[0].len(), 3);
+		// More than fits is said to be there.
+		assert!(lines.iter().any(|line| line.contains("▾ ")), "{lines:#?}");
+		let (_, drawn) = shown(&sheet(true), (50, 24), None);
+		assert_eq!(drawn.grid.len(), 3);
+	}
+
+	#[test]
+	fn text_that_does_not_fit_is_seen_to_be_cut() {
+		let long = "支払い provider that takes very long to name";
+		let row = Row {
+			left: vec![part(long, &[]), part(" · more", &[])],
+			right: vec![part("W-12", &[])],
+			key: None,
+		};
+		let sheet = Sheet {
+			bands: vec![Band::Bare(row)],
+			..sheet(false)
+		};
+		let (lines, _) = shown(&sheet, (30, 6), None);
+		let line = lines[1].trim_end();
+		assert!(line.contains('…') && line.ends_with("W-12"), "{line}");
+	}
+
+	#[test]
+	fn a_part_keeps_the_spaces_around_it_and_nothing_a_terminal_acts_on() {
+		assert_eq!(part("  a\n\x1b[31mb  c ", &[]).text, "  a b  c ");
+		assert_eq!(part("   ", &[]).text, "   ");
+		assert_eq!(part("", &[]).text, "");
+	}
+}

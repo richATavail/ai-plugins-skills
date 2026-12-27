@@ -1,0 +1,285 @@
+//! What the view shows, looked up away from the person's keys: asking git of
+//! every piece takes a while, and a key must never wait for it.
+
+use std::{
+	collections::HashMap,
+	fs,
+	path::{Path, PathBuf},
+	sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+	thread,
+	time::{Duration, Instant},
+};
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::{
+	happened::{self, Event},
+	job::{self, Job},
+	line,
+	link::{
+		Link,
+		tickets::{self, Ticket},
+	},
+	piece::{self, Piece, PieceId, Subject, Which},
+	runner::processes,
+	session::{self, Session},
+	settings::GB,
+	state::{self, Asker, State},
+	store::Store,
+	text::Moment,
+	trouble::Result,
+};
+
+/// How often it is looked by itself.
+const EVERY: Duration = Duration::from_secs(2);
+
+/// For how long the titles of tickets are taken as they were.
+const TICKETS_FOR: Duration = Duration::from_secs(60);
+
+/// How many events are shown.
+const EVENTS: usize = 300;
+
+/// A session with how much of its work is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Working {
+	/// The session.
+	pub(crate) session: Session,
+	/// How many pieces and waves of its are open.
+	pub(crate) open: usize,
+	/// Whether it coordinates work.
+	pub(crate) has_work: bool,
+}
+
+/// Another project with a record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Project {
+	/// Its folder.
+	pub(crate) root: String,
+	/// How many of its pieces are open.
+	pub(crate) open: usize,
+	/// How many finished ones the person has not acknowledged.
+	pub(crate) finished: usize,
+}
+
+/// All that the view shows.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Found {
+	/// The state of the project's work.
+	pub(crate) state: State,
+	/// What the person retired, the newest first.
+	pub(crate) retired: Vec<Piece>,
+	/// What happened, the newest first.
+	pub(crate) events: Vec<Event>,
+	/// The sessions, those heard of last first.
+	pub(crate) sessions: Vec<Working>,
+	/// Every project there is a record of.
+	pub(crate) projects: Vec<Project>,
+	/// How long running jobs took the last time, in seconds.
+	pub(crate) usual: HashMap<i64, u64>,
+	/// When the person last left the view of this project.
+	pub(crate) left_at: Option<Moment>,
+	/// The jobs that ended of the piece that is shown, and of its wave, the
+	/// newest first.
+	pub(crate) ended: Vec<Job>,
+	/// Titles of the tickets of the piece that is shown.
+	pub(crate) tickets: Vec<Ticket>,
+	/// How much memory the jobs may share, in bytes.
+	pub(crate) share: u64,
+	/// How large the record is, and all logs, in bytes.
+	pub(crate) sizes: (u64, u64),
+}
+
+/// What the view wants to see.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Wanted {
+	/// The project.
+	pub(crate) project: String,
+	/// The piece that is shown whole.
+	pub(crate) piece: Option<PieceId>,
+}
+
+/// What looking came to: of what was wanted, or why there is nothing.
+pub(crate) type Told = (Wanted, std::result::Result<Found, String>);
+
+/// The projects of the record.
+pub(crate) fn projects(read: &Connection) -> Result<Vec<Project>> {
+	let mut asked = read.prepare(
+		"SELECT project, SUM(landed_at IS NULL AND dropped_at IS NULL),
+			SUM((landed_at IS NOT NULL OR dropped_at IS NOT NULL)
+				AND retired_at IS NULL)
+		 FROM pieces GROUP BY project ORDER BY MAX(created_at) DESC",
+	)?;
+	let rows = asked.query_map([], |row| {
+		let count = |at| {
+			Ok::<_, rusqlite::Error>(
+				usize::try_from(row.get::<_, i64>(at)?).unwrap_or(0),
+			)
+		};
+		Ok(Project {
+			root: row.get(0)?,
+			open: count(1)?,
+			finished: count(2)?,
+		})
+	})?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The size of a folder's files, in bytes.
+fn size_of(folder: &Path) -> u64 {
+	let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+	let sizes = entries
+		.filter_map(|it| it.metadata().ok())
+		.map(|it| it.len());
+	sizes.sum()
+}
+
+/// Notes when the person left the view of a project.
+///
+/// # Errors
+/// That it could not be written.
+pub(crate) fn leave(store: &mut Store, project: &str) -> Result<()> {
+	let write = store.write()?;
+	write.execute(
+		"INSERT OR REPLACE INTO looks (project, left_at) VALUES (?1, ?2)",
+		params![project, Moment::now().0],
+	)?;
+	write.commit()?;
+	Ok(())
+}
+
+/// Looks once.
+fn look(
+	home: &Path,
+	record: &Path,
+	wanted: &Wanted,
+	tickets: Vec<Ticket>,
+	memory: u64,
+) -> Result<Found> {
+	let mut store = Store::open(record)?;
+	let now = Moment::now();
+	line::tidy(&mut store, now)?;
+	let project = &wanted.project;
+	let asker = Asker {
+		home: home.to_owned(),
+		project: project.clone(),
+		session: None,
+		now,
+	};
+	let state = state::look(&mut store, &asker)?;
+	let read = store.read();
+	let mut retired = piece::all(read, project, Which::Finished)?;
+	retired.retain(|piece| piece.retired_at.is_some());
+	let mut sessions = Vec::new();
+	for session in session::all(read, project)? {
+		sessions.push(Working {
+			open: session::open_work(read, &session.id)?,
+			has_work: session::orchestrates(read, &session.id)?,
+			session,
+		});
+	}
+	let mut usual = HashMap::new();
+	for job in &state.jobs {
+		let last = line::usual(read, &job.project, &job.command, &job.host)?;
+		if let Some((seconds, _)) = last {
+			usual.insert(job.id, seconds);
+		}
+	}
+	let left_at = read
+		.query_row(
+			"SELECT left_at FROM looks WHERE project = ?1",
+			[project],
+			|row| row.get(0).map(Moment),
+		)
+		.optional()?;
+	let mut ended = Vec::new();
+	if let Some(id) = wanted.piece {
+		ended = job::ended(read, project, &Subject::Piece(id))?;
+		if let Some(wave) = piece::find(read, project, id)?.wave {
+			ended.extend(job::ended(read, project, &Subject::Wave(wave))?);
+		}
+	}
+	let logs = record.with_file_name("logs");
+	Ok(Found {
+		retired,
+		events: happened::last(read, project, None, EVENTS)?,
+		sessions,
+		projects: projects(read)?,
+		usual,
+		left_at,
+		ended,
+		tickets,
+		share: state.settings.share.unwrap_or(memory),
+		sizes: (
+			fs::metadata(record).map_or(0, |it| it.len()),
+			size_of(&logs),
+		),
+		state,
+	})
+}
+
+/// The titles of a piece's tickets, asked for anew now and then.
+#[derive(Default)]
+struct Tickets {
+	/// Of which piece, and when.
+	of: Option<(Wanted, Instant)>,
+	/// They.
+	all: Vec<Ticket>,
+}
+
+impl Tickets {
+	/// Those of the piece that is wanted.
+	fn of(&mut self, record: &Path, wanted: &Wanted) -> Vec<Ticket> {
+		let Some(id) = wanted.piece else {
+			return Vec::new();
+		};
+		let is_known = self
+			.of
+			.as_ref()
+			.is_some_and(|(of, at)| of == wanted && at.elapsed() < TICKETS_FOR);
+		if !is_known {
+			let ids = Store::open(record)
+				.and_then(|store| {
+					piece::find(store.read(), &wanted.project, id)
+				})
+				.map(|piece| piece.tickets)
+				.unwrap_or_default();
+			let root = Path::new(&wanted.project);
+			self.all = match tickets::read(root, &ids) {
+				Link::Read(all) => all,
+				_ => Vec::new(),
+			};
+			self.of = Some((wanted.clone(), Instant::now()));
+		}
+		self.all.clone()
+	}
+}
+
+/// Looks again and again until nobody listens. What is sent to it is what to
+/// look at from then on, and has it look at once.
+pub(crate) fn follow(
+	home: PathBuf,
+	record: PathBuf,
+	first: Wanted,
+) -> (Sender<Wanted>, Receiver<Told>) {
+	let (ask, asked) = channel::<Wanted>();
+	let (tell, told) = channel();
+	thread::spawn(move || {
+		let memory = processes::memory().map_or(16 * GB, |total| total / 4 * 3);
+		let mut wanted = first;
+		let mut tickets = Tickets::default();
+		loop {
+			let titles = tickets.of(&record, &wanted);
+			let found = look(&home, &record, &wanted, titles, memory)
+				.map_err(|why| why.to_string());
+			if tell.send((wanted.clone(), found)).is_err() {
+				return;
+			}
+			match asked.recv_timeout(EVERY) {
+				Ok(next) => wanted = asked.try_iter().last().unwrap_or(next),
+				Err(RecvTimeoutError::Timeout) => {}
+				Err(RecvTimeoutError::Disconnected) => return,
+			}
+		}
+	});
+	(ask, told)
+}

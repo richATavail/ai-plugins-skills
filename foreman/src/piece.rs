@@ -765,6 +765,53 @@ pub fn drop(
 	happened::note(write, project, subject.parts(), now, "dropped", &why)
 }
 
+/// Retires finished work, or with `None` brings it back. A wave goes with all
+/// its pieces. Only the person does this, in the view.
+///
+/// # Errors
+/// That it is not finished.
+pub fn retire(
+	write: &Connection,
+	project: &str,
+	subject: &Subject,
+	at: Option<Moment>,
+) -> Result<()> {
+	let is_finished = match subject {
+		Subject::Piece(id) => find(write, project, *id)?.is_finished(),
+		Subject::Wave(name) => {
+			let wave = find_wave(write, project, name)?;
+			wave.landed.is_some() || wave.dropped.is_some()
+		}
+	};
+	if !is_finished {
+		return refused(format!("{subject} is not finished yet"));
+	}
+	let at = at.map(|at| at.0);
+	match subject {
+		Subject::Piece(id) => {
+			write.execute(
+				"UPDATE pieces SET retired_at = ?3
+				 WHERE project = ?1 AND number = ?2",
+				params![project, id.0, at],
+			)?;
+		}
+		Subject::Wave(name) => {
+			write.execute(
+				"UPDATE waves SET retired_at = ?3
+				 WHERE project = ?1 AND name = ?2",
+				params![project, name, at],
+			)?;
+			write.execute(
+				"UPDATE pieces SET retired_at = ?3
+				 WHERE project = ?1 AND wave = ?2
+					AND (landed_at IS NOT NULL OR dropped_at IS NOT NULL)",
+				params![project, name, at],
+			)?;
+		}
+	}
+	Ok(())
+}
+
 /// Keeps the last commit that was seen of a branch with work of its own.
 ///
 /// # Errors
