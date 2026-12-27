@@ -68,8 +68,28 @@ fn held_by(process: &Process) -> u64 {
 	process.memory() + swapped.unwrap_or(0) * 1024
 }
 
+/// How much memory a process holds: on a Mac with what was compressed or
+/// written out to disk, as the Activity Monitor counts it. Of a process that
+/// the system does not tell this of, what it has in RAM.
+#[cfg(target_os = "macos")]
+fn held_by(process: &Process) -> u64 {
+	use libproc::pid_rusage::{RUsageInfoV2, pidrusage};
+
+	i32::try_from(process.pid().as_u32())
+		.ok()
+		.and_then(|pid| pidrusage::<RUsageInfoV2>(pid).ok())
+		.map_or_else(|| process.memory(), |used| used.ri_phys_footprint)
+}
+
+/// How much memory a process holds: on Windows all that it claimed for itself,
+/// in RAM or not, which is what sysinfo calls virtual there.
+#[cfg(windows)]
+fn held_by(process: &Process) -> u64 {
+	process.memory().max(process.virtual_memory())
+}
+
 /// How much memory a process holds.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn held_by(process: &Process) -> u64 {
 	process.memory()
 }

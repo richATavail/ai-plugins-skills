@@ -142,8 +142,8 @@ To have reviewers build in turn as well, name the runner in your `[[building]]` 
 - A job does not go on under a `foreman run` that was paused, as with Ctrl-Z: nobody would measure it, so it is stopped after
   some seconds.
 - What is started without `foreman run` is neither in line nor limited.
-- On a Mac it counts the memory a job has in RAM. macOS compresses memory when it runs short, and that part is
-  not counted; so when less than a twelfth of all memory is left, foreman stops a job.
+- It looks several times a second, so a job can pass its limit for a moment before it is stopped. When less than a twelfth of
+  all memory is left, foreman stops a job whatever its limit.
 - A program that makes itself a service of the system gets away.
 - `--on <computer>` only takes turns for that computer. What runs there is not measured.
 

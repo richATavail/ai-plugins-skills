@@ -34,6 +34,10 @@ ctrlc = { version = "3", features = ["termination"] }
 # whole, and none of it can reach the terminal.
 process-wrap = { version = "11", default-features = false, features = ["std", "process-session", "job-object", "creation-flags", "kill-on-drop"] }
 
+# What a process holds with what macOS compressed, which sysinfo leaves out.
+[target.'cfg(target_os = "macos")'.dependencies]
+libproc = "0.15"
+
 [dev-dependencies]
 # A terminal for the tests, and what is on its screen.
 portable-pty = "0.9"
