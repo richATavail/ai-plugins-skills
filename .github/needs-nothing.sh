@@ -47,7 +47,7 @@ Linux)
 	names="$(grep -aoiE '[a-z0-9_.-]+\.dll' "$program" | tr '[:upper:]' '[:lower:]' | sort -u)"
 	echo "$names"
 	# Those every Windows has. Microsoft's C library is not one.
-	system='^(api-ms-win-core-[a-z0-9-]+|bcryptprimitives|dbghelp|kernel32|ntdll|oleaut32|user32|userenv)\.dll$'
+	system='^(advapi32|api-ms-win-core-[a-z0-9-]+|bcryptprimitives|dbghelp|kernel32|ntdll|oleaut32|pdh|powrprof|psapi|shell32|user32|userenv)\.dll$'
 	grep -q '^kernel32\.dll$' <<<"$names"
 	if grep -vE "$system" <<<"$names"; then
 		echo "It needs a library that a computer may lack." >&2

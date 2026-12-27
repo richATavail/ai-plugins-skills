@@ -632,7 +632,7 @@ fn what_the_record_has_from_before_a_restart_ends_nothing() {
 		yard.sql(&format!(
 			"INSERT INTO jobs (project, piece, kind, command, folder, expects,
 				is_alone, most_seconds, asked_at, began_at, runner, process)
-			 VALUES ('{}', 1, 'build', 'x', '/', 1, 0, 60, 1, 1, '1:1 {boot}',
+			 VALUES ('{}', 1, 'build', 'x', '/', 1, 0, 60, 1, 1, '999999999:1 {boot}',
 				'{boot} mark {} {name}')",
 			yard.ground.project(),
 			pid
@@ -644,6 +644,8 @@ fn what_the_record_has_from_before_a_restart_ends_nothing() {
 	assert_eq!(other.try_wait().expect("it is asked"), None);
 	// Of this start of the computer it is the job's own.
 	put(&processes::boot());
+	let job = yard.jobs().remove(1);
+	assert_eq!(job.ended_by, Some(EndedBy::CutOff), "{job:#?}");
 	let until = Instant::now() + Duration::from_secs(8);
 	while other.try_wait().expect("it is asked").is_none() {
 		assert!(Instant::now() < until, "it goes on");
@@ -658,7 +660,7 @@ fn what_a_dead_job_held_ends_no_other() {
 	yard.sql(&format!(
 		"INSERT INTO jobs (project, piece, kind, command, folder, expects,
 			is_alone, most_seconds, asked_at, began_at, runner, held)
-		 VALUES ('{}', 1, 'build', 'x', '/', 1, 0, 60, 1, 1, '1:1 x', 1)",
+		 VALUES ('{}', 1, 'build', 'x', '/', 1, 0, 60, 1, 1, '999999999:1 x', 1)",
 		yard.ground.project()
 	));
 	let act = "grow 400";
