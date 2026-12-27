@@ -356,7 +356,7 @@ Settings are read in layers, each overriding the one before it key by key:
 To learn why a value is as it is, ask Claude for the review settings: they name the file behind each one that you or the project changed.
 
 A wrong value is refused with its file and key, and a key that does nothing is named at the
-start of a review.
+start of a review. If you do not know where to begin, [let Claude help you decide](#let-claude-help-you-decide).
 
 They set the models offered, the default model and effort, the default scope, the `deep` dimensions, paths to
 leave out, extra documents the reviewer must read, and the editor the pane
@@ -387,6 +387,46 @@ old-files = "Whether files of every earlier version still open."
 
 One is shipped, `plan`, which reviews a plan or a design by a checklist made for that:
 `/adversarial-review --path docs/plan.md --profile plan`.
+
+### Let Claude help you decide
+
+You need no settings to begin. When you want to know which are worth it for you, paste this into a Claude session in your project:
+
+```text
+Help me decide how to configure the adversarial-review plugin for this project and for me.
+Change nothing until I say yes to the exact text.
+
+First find out, without asking me:
+- Read the plugin's README.md and skills/adversarial-review/config.toml, the shipped defaults. They are in
+  the newest version's folder under ~/.claude/plugins/cache/plugins-skills/adversarial-review/. Suggest
+  only options that are named there.
+- Load mcp__adversarial-review__review_run with ToolSearch and call it with {"action": "settings"}, and with
+  {"action": "list"}. They say what is set, in which file, and which reviews there were.
+- Look at this project: its size and languages, how it is built and tested and how long that may take, which
+  documents say how the code has to be, what is generated or copied in, and whether it has worktrees.
+
+Then tell me in a few lines what you found, and ask me only what you cannot know, such as:
+- what a mistake here would cost, and what I want to spend on reviews;
+- whether you or other sessions may start reviews by themselves, or only I;
+- whether anything keeps this computer from running builds beside my work.
+
+Then go through the options that matter here, the most useful first, and leave out the rest. For each one say
+in plain words what it changes for me, what it costs or risks, and what you recommend and why. Say so where
+the default is right. Consider at least: model and effort, documents the reviewer must read, paths to leave
+out, how reviewers build or run the program, where reviews are kept, sessions that start reviews, and whether
+reviewers may read their copies.
+
+At the end show me the exact lines for each file, and why they go there: ~/.claude/adversarial-review.toml for
+me in every project, .claude/adversarial-review.toml for everybody in this project, or
+.claude/adversarial-review.local.toml for me in this project only.
+- Lines under [agents], and permissions in Claude Code's settings.json, are for me to add by hand.
+- Write the others only after my yes. Keep what is in the files already.
+- When all is in place, call settings again, and tell me of each key in "unknown" and whether each value now
+  comes from the file we meant.
+Do not start a review.
+```
+
+It reads your project and asks a few questions. It costs what any such chat costs, and starts no review.
 
 ## The pane
 
