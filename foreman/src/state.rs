@@ -106,6 +106,8 @@ pub struct State {
 	pub session: Option<Session>,
 	/// The project's sessions.
 	pub sessions: Vec<Session>,
+	/// How much of the limits of the subscription is used.
+	pub limits: Vec<crate::limits::Limit>,
 	/// Whether the agents of the one that asked are followed: they are while it
 	/// coordinates work.
 	pub is_followed: bool,
@@ -984,6 +986,7 @@ pub fn look(
 	Ok(State {
 		now,
 		project: project.clone(),
+		limits: crate::limits::known(&asker.home, now),
 		is_followed: match &me {
 			Some(me) => session::orchestrates(store.read(), &me.id)?,
 			None => true,

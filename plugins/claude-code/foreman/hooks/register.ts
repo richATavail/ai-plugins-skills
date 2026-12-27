@@ -94,9 +94,9 @@ async function isAnother($: EngineInterface): Promise<boolean> {
 /** Asks the program something, as this session in its project. */
 async function ask($: EngineInterface, what: Ask, more: Record<string, unknown>): Promise<unknown> {
   // Where the session started: a shell's `cd` does not move this.
-  const [session, folder, { context }] = [await $.session.id(), written(await $.session.root()), await $.session.usage()]
+  const [session, folder, { context, rateLimits }] = [await $.session.id(), written(await $.session.root()), await $.session.usage()]
   if (context.tokens !== staleTokens) staleTokens = undefined
-  const given = { session, folder, tokens: staleTokens === undefined ? context.tokens : undefined, window: Math.min(context.window, ownWindow?.tokens ?? context.window), ...more }
+  const given = { session, folder, tokens: staleTokens === undefined ? context.tokens : undefined, window: Math.min(context.window, ownWindow?.tokens ?? context.window), ...(rateLimits.length === 0 ? {} : { limits: rateLimits }), ...more }
 
   return programOf(async (words, input) => {
     if (programPath === null) throw new Error(noProgram)

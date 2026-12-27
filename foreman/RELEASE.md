@@ -2,6 +2,10 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.1.8**
+
+- **How much of your subscription is used:** the 5-hour and the weekly limit, with when each resets, in the view and on the state page. A session that coordinates work is told once when one is nearly used up, so that it starts nothing large just before all stops. `tell_at_percent` under `[subscription]` says when; 85 is usual. They are your account's, and as new as the last answer any session got.
+
 **New in 0.1.7**
 
 - **The ledger of the work at hand.** The board, its counts and the state page show the questions and tickets of the topic that the coordinating session is in, and what a piece waits for. Until now they showed those of the whole project, where the questions of a chat long gone were easily taken for current ones. One line names what is left out, by topic, and `T` shows all.

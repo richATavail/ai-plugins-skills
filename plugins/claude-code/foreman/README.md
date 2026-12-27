@@ -223,6 +223,9 @@ waiting_minutes = 45
 workers = [120, 250]            # thousands of tokens at which the workers compact, each 67 or more; [] for none
 full_percent = 70               # how full an agent's context may get before the session is told
 
+[subscription]
+tell_at_percent = 85            # how much of a limit of yours may be used before a session is told
+
 [links]
 ledger = true
 reviews = true

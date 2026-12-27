@@ -789,12 +789,36 @@ fn top(control: &Control, found: &Found, place: &str) -> Row {
 	}
 }
 
+/// How much of the limits of the subscription is used, in one line.
+fn limits(state: &State) -> Option<Row> {
+	if state.limits.is_empty() {
+		return None;
+	}
+	let mut parts = vec![muted("  Subscription used: ")];
+	for (at, limit) in state.limits.iter().enumerate() {
+		if at > 0 {
+			parts.push(muted(" · "));
+		}
+		let words = limit.words(state.now);
+		let is_near = limit.percent() >= state.settings.limits_percent;
+		parts.push(if is_near {
+			part(words, &[Tag::Waiting])
+		} else {
+			muted(words)
+		});
+	}
+	Some(Row::plain(parts))
+}
+
 /// The board.
 fn board(found: &Found, room: Room, (tab, has_all): (Tab, bool)) -> Vec<Band> {
 	let state = &found.state;
 	let is_low = room.is_low();
 	let mut bands = Vec::new();
 	let waits = waiting(found, room, has_all);
+	if !is_low {
+		bands.extend(limits(state).map(Band::Bare));
+	}
 	if is_low {
 		let more = waits.len().saturating_sub(3);
 		bands.extend(waits.into_iter().take(3).map(Band::Bare));

@@ -24,6 +24,7 @@
 //! - [`mod@view`] shows it all to the person in a terminal.
 //! - [`runner`] runs a command for a piece, in the turn that [`mod@line`] gives
 //!   it.
+//! - [`limits`] keeps how much of the subscription is used.
 //! - [`link`] reads the ledger, the reviews and the tracker.
 
 pub mod agent;
@@ -37,6 +38,7 @@ pub mod happened;
 mod install;
 pub mod job;
 pub mod kind;
+pub mod limits;
 pub mod line;
 pub mod link;
 pub mod outcome;

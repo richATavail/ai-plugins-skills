@@ -251,6 +251,16 @@ fn approval_line(decision: &Decision, now: Moment) -> Option<String> {
 	))
 }
 
+/// How much of the limits of the subscription is used, in one line; none where
+/// nobody told of them.
+fn limits(state: &State) -> Option<String> {
+	let all: Vec<String> =
+		state.limits.iter().map(|it| it.words(state.now)).collect();
+	(!all.is_empty()).then(|| {
+		format!("of the person's subscription used: {}", all.join(" · "))
+	})
+}
+
 /// The page with the state of the work, for the session that asked. One that
 /// still knows the answers it was given gets only their names: the full words
 /// of all of them would be longer than the rest of the page.
@@ -271,6 +281,7 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 		count => format!("{} at work", counted(count, "agent")),
 	});
 	page.add("context", [first.join(" · ")]);
+	page.add("limits", limits(state));
 	page.add("jobs", state.jobs.iter().map(|job| job_line(job, state)));
 	page.add(
 		"read",

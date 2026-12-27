@@ -22,7 +22,7 @@ use crate::{
 	git, happened, install,
 	job::JobKind,
 	kind::{Step, any_of},
-	line as turns,
+	limits, line as turns,
 	link::{Link, ledger, reviews::Review},
 	outcome, page,
 	piece::{self, Given, Landing, PieceId, Subject, Which},
@@ -62,6 +62,9 @@ struct Whose {
 	tokens: Option<u64>,
 	/// The tokens there is room for.
 	window: Option<u64>,
+	/// What it knows of the limits of the subscription.
+	#[serde(default)]
+	limits: Vec<limits::Limit>,
 }
 
 /// An ask, ready to be done.
@@ -133,6 +136,9 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 		now: Moment::now(),
 	};
 	turns::tidy(&mut asking.store, asking.now)?;
+	if !whose.limits.is_empty() {
+		limits::take(home, &whose.limits, asking.now);
+	}
 	// A session is recorded once it has work, or asks for some. One that never
 	// coordinates leaves no trace.
 	let context = whose
@@ -1054,6 +1060,18 @@ impl Asking {
 				 answer_flag). A decision that comes of it goes to the ledger, \
 				 and work that comes of it is a new piece.",
 				line(&it.name)
+			));
+		}
+		let percent = settings.limits_percent;
+		for limit in
+			limits::untold(&self.home, &self.session, percent, self.now)
+		{
+			news.push(format!(
+				"A limit of the person's subscription is nearly used up: {}. \
+				 It is for all their sessions. Once it is reached, everything \
+				 stops until it resets: start nothing large before that, and \
+				 have the agents at work commit or write down what they have.",
+				limit.words(self.now)
 			));
 		}
 		for agent in agent::silent(&write, whose, &settings, self.now)? {

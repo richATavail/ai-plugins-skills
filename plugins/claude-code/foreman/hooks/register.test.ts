@@ -31,6 +31,7 @@ type World = {
   tokens: number
   // The window that it is compacted by.
   window: number
+  limits: { kind: string; percentUsed: number; resetsAt?: string }[]
   tools: string[]
   // The types of agent that are offered, with their windows.
   workers: { name: string; at?: number }[]
@@ -48,6 +49,7 @@ const world = (part: Partial<World> = {}): World => ({
   session: 'chat-1',
   tokens: 410_000,
   window: 1_000_000,
+  limits: [],
   tools: [],
   workers: [],
   ...part,
@@ -62,7 +64,7 @@ function stand(on: On, it: World) {
   on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
   on('session.id', () => ({ value: it.session }))
   on('session.root', () => ({ value: ROOT }))
-  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: it.tokens, window: 1_000_000, breakdown: { isAutoCompactEnabled: true, autoCompactThreshold: it.window - 33_000, rawMaxTokens: it.window, autocompactSource: it.window === 1_000_000 ? 'model-default' : 'settings' } as never }, rateLimits: [] } }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: it.tokens, window: 1_000_000, breakdown: { isAutoCompactEnabled: true, autoCompactThreshold: it.window - 33_000, rawMaxTokens: it.window, autocompactSource: it.window === 1_000_000 ? 'model-default' : 'settings' } as never }, rateLimits: it.limits } }))
   on('agent.register', (_$, e) => {
     it.workers.push({ name: e.name, at: e.autoCompactWindow })
     return { value: { agent: `foreman:${e.name}` } } as never
@@ -212,6 +214,15 @@ test('what waits to be told goes with whatever prompt comes first, and in no tur
   await end()
   await clock.advance(TICK_MS)
   expect(it.prompts.length).toBe(1)
+})
+
+test('what is known of the limits of the subscription is told', async ($, on) => {
+  const limits = [{ kind: 'five_hour', percentUsed: 62.5, resetsAt: '2026-12-27T18:40:00Z' }]
+  const it = world({ limits })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  expect(it.asks.at(-1)?.given['limits']).toEqual(limits)
 })
 
 test('the size is told against the window that the person set', async ($, on) => {

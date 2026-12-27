@@ -1031,6 +1031,28 @@ fn questions_of_other_sessions_say_whose_they_are() {
 	assert!(page.contains(words) && page.contains("parser"), "{page}");
 }
 
+/// The limits are the account's: told by one session, known to all.
+#[test]
+fn the_subscriptions_limits_are_shown_and_told_of_once() {
+	let project = Project::at_work();
+	let later =
+		foreman::text::Moment(foreman::text::Moment::now().0 + 40 * 60 * 1000);
+	let at = jiff::Timestamp::from_millisecond(later.0).expect("a time");
+	let tell = |percent: f64| {
+		let limits = json!([{"kind": "five_hour", "percentUsed": percent,
+			"resetsAt": at.to_string()}, {"kind": "seven_day",
+			"percentUsed": 31}]);
+		project.ask("one", "tick", &json!({"limits": limits}))["news"]
+			.to_string()
+	};
+	assert!(!tell(62.0).contains("subscription"));
+	let page = project.tool("state", json!({})).to_string();
+	assert!(page.contains("used: 5 h 62%, resets "), "{page}");
+	assert!(page.contains(" · week 31%"), "{page}");
+	assert!(tell(91.0).contains("nearly used up: 5 h 91%"));
+	assert!(!tell(93.0).contains("nearly"));
+}
+
 /// A worker says by its name when it compacts, an agent of the person's in its
 /// file, and any other is seen to.
 #[test]
