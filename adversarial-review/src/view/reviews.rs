@@ -11,17 +11,19 @@ use std::{
 
 use crate::{
 	cost::{self, Cost},
-	run::{self, Check, Conclusion, Facts, Finding, Gap, Run},
+	gaps,
+	run::{self, Check, Conclusion, Facts, Finding, FollowUp, Gap, Run},
 	runs,
 	second::{self, Earlier},
 	time,
 };
 /// The files of a review that are watched.
-const FILES: [&str; 8] = [
+const FILES: [&str; 9] = [
 	"run.json",
 	"findings.jsonl",
 	"checks.jsonl",
 	"not_checked.jsonl",
+	gaps::FILE,
 	"conclusions.jsonl",
 	cost::FILE,
 	second::ANSWERS,
@@ -57,6 +59,8 @@ pub(crate) struct Written {
 	pub(crate) checks: Result<Vec<Check>, String>,
 	/// What was not checked, as in [`Run::gaps`], or why that cannot be read.
 	pub(crate) gaps: Result<Option<Vec<Gap>>, String>,
+	/// What became of those, as far as it can be read.
+	pub(crate) followed: Vec<FollowUp>,
 	/// What the reviewers concluded, likewise.
 	pub(crate) conclusions: Result<Option<Vec<Conclusion>>, String>,
 	/// What an earlier review found, as in [`Run::earlier`].
@@ -92,6 +96,7 @@ impl Review {
 				findings,
 				checks,
 				gaps: run::gaps(&folder),
+				followed: run::followed(&folder).unwrap_or_default(),
 				conclusions: run::conclusions(&folder),
 			}
 		});
@@ -266,6 +271,8 @@ pub(crate) mod made {
 			settled_command: String::new(),
 			settled_showed: String::new(),
 			is_verified: false,
+			is_older: false,
+			was: Vec::new(),
 		}
 	}
 
@@ -310,6 +317,7 @@ pub(crate) mod made {
 			since_other: String::new(),
 			since_gap: String::new(),
 			pair: None,
+			look_at: None,
 			program: None,
 			left: None,
 			holds: None,
@@ -328,6 +336,7 @@ pub(crate) mod made {
 			written: Ok(Written {
 				facts,
 				findings,
+				followed: Vec::new(),
 				checks: Ok(vec![check]),
 				gaps: Ok(None),
 				conclusions: Ok(None),

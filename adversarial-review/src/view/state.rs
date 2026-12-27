@@ -752,9 +752,14 @@ impl State {
 				after.map_or_else(
 					|| {
 						let of = |known: &&str| *known == one.severity;
-						SEVERITIES.iter().position(of).unwrap_or(0)
+						let at = SEVERITIES.iter().position(of);
+						if one.is_older {
+							SEVERITIES.len()
+						} else {
+							at.unwrap_or(0)
+						}
 					},
-					|at| SEVERITIES.len() + at,
+					|at| SEVERITIES.len() + 1 + at,
 				)
 			};
 			(group(a), order(&a.id)).cmp(&(group(b), order(&b.id)))

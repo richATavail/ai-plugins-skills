@@ -6,16 +6,19 @@ const SEVERITIES: Severity[] = ['high', 'medium', 'low']
 // newline that ends a whole one; that is dropped, as the report renderer does.
 // Any other line that cannot be read is counted: the renderer refuses the file,
 // while the pane shows the rest and says how many are missing.
-function readLines(text: string): { records: Record<string, unknown>[]; damaged: number } {
+function readLines(text: string): { records: Record<string, unknown>[]; places: number[]; damaged: number } {
   const lines = text.split('\n').filter(line => line.trim() !== '')
   const isCut = !text.endsWith('\n')
   const out: Record<string, unknown>[] = []
+  // Which line each is, from 1.
+  const places: number[] = []
   let damaged = 0
   lines.forEach((line, index) => {
     try {
       const value: unknown = JSON.parse(line)
       if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
         out.push(value as Record<string, unknown>)
+        places.push(index + 1)
       } else {
         damaged += 1
       }
@@ -23,7 +26,7 @@ function readLines(text: string): { records: Record<string, unknown>[]; damaged:
       if (!isCut || index !== lines.length - 1) damaged += 1
     }
   })
-  return { records: out, damaged }
+  return { records: out, places, damaged }
 }
 
 function isRecord(value: unknown): boolean {
@@ -58,11 +61,12 @@ function toFinding(raw: Record<string, unknown>, isVerifying: boolean): FindingV
     settledCommand: str(raw.settled_command),
     settledShowed: str(raw.settled_showed),
     isUnverified: isVerifying && raw.verified !== true,
+    isOlder: raw.older === true,
   }
 }
 
-/** The texts of `not_checked.jsonl` and `conclusions.jsonl`; null for a run from before there were any. */
-export type Said = { gaps: string | null; conclusions: string | null }
+/** The texts of `not_checked.jsonl` and `conclusions.jsonl`, null for a run from before there were any, and of `followed_up.jsonl`, where somebody wrote one. */
+export type Said = { gaps: string | null; conclusions: string | null; followed?: string | null }
 
 /** A reviewer that is to give a conclusion; the only one of a change has no ID, and several from before they were named are none. */
 type Speaker = { id: string; dimension: string; isFailed: boolean }
@@ -107,8 +111,9 @@ function concluded(speakers: Speaker[], findings: FindingView[], text: string): 
   }
   if (missing.length > 0) return { conclusion: 'No conclusion: the reviewer gave none', reasons }
   if (given.some(({ says }) => says === 'not_yet')) return { conclusion: 'Not yet', reasons }
+  // One that turns out to be older stays, until whoever named it concludes again.
   const named = given.flatMap(({ after }) => after)
-  const known = findings.filter(f => named.includes(f.id) || (f.severity === 'high' && f.status !== 'invalid'))
+  const known = findings.filter(f => named.includes(f.id) || (f.severity === 'high' && f.status !== 'invalid' && !f.isOlder))
   // One whose line somebody took away; to pass over it would say ready.
   const gone = [...new Set(named)].filter(id => !known.some(f => f.id === id)).map(id => ({ id, status: 'missing' }))
   const after = [...known, ...gone].sort(byId)
@@ -123,14 +128,22 @@ const KINDS: Readonly<Record<string, string>> = {
 }
 
 /** What nobody checked: the dimensions whose reviewer failed, and what the others say of themselves. */
-function unchecked(speakers: Speaker[], text: string): GapView[] {
-  const { records, damaged } = readLines(text)
-  const known = records.filter(one => typeof one.what === 'string' && KINDS[str(one.kind)] !== undefined)
+function unchecked(speakers: Speaker[], text: string, followed: string): GapView[] {
+  // The last word on each counts.
+  const done = new Map(readLines(followed).records.map(one => [str(one.gap), str(one.resolution)]))
+  const { records, places, damaged } = readLines(text)
+  // A gap is known by its place, as in the program.
+  const named = records.map((one, at) => ({ ...one, id: `N${places[at]}` }) as Record<string, unknown>)
+  const known = named.filter(one => typeof one.what === 'string' && KINDS[str(one.kind)] !== undefined)
   return [
     ...speakers
       .filter(({ dimension, isFailed }) => dimension !== '' && isFailed)
       .map(({ id, dimension }) => ({ what: dimension, why: `its reviewer (${id}) did not finish` })),
-    ...known.map(one => ({ what: str(one.what), why: `${KINDS[str(one.kind)]}: ${str(one.why)}` })),
+    ...known.map(one => ({
+      what: `${str(one.id)} ${str(one.what)}`,
+      why: `${KINDS[str(one.kind)]}: ${str(one.why)}`,
+      ...(done.has(str(one.id)) ? { followedUp: done.get(str(one.id)) } : {}),
+    })),
     ...(damaged > 0 || known.length < records.length ? [{ what: 'not_checked.jsonl', why: 'could not be read in part' }] : []),
   ]
 }
@@ -171,10 +184,10 @@ export function buildRun(
     .filter(f => f.status !== 'invalid')
     .sort(
       (a, b) =>
-        SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || byId(a, b),
+        Number(a.isOlder) - Number(b.isOlder) || SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) || byId(a, b),
     )
   const counts: Counts = { high: 0, medium: 0, low: 0 }
-  for (const f of findings) counts[f.severity] += 1
+  for (const f of findings) if (!f.isOlder) counts[f.severity] += 1
   const speakers = speakersOf(meta)
   const { conclusion, reasons } =
     said.conclusions === null || meta.state !== 'complete' || speakers.length === 0 ? { conclusion: '', reasons: [] } : concluded(speakers, all, said.conclusions)
@@ -187,6 +200,7 @@ export function buildRun(
     variant: str(meta.variant),
     target: str(meta.target, 'change'),
     counts,
+    older: findings.filter(f => f.isOlder).length,
     findings,
     unreadable: read.damaged + read.records.length - all.length,
     checks: readLines(checksText).records.length,
@@ -195,7 +209,7 @@ export function buildRun(
     movedOn: isRecord(meta.exact) ? str((meta.exact as Record<string, unknown>).moved_on) : '',
     conclusion,
     reasons,
-    gaps: unchecked(speakers, said.gaps ?? ''),
+    gaps: unchecked(speakers, said.gaps ?? '', said.followed ?? ''),
     root,
     codeRoot: root,
     folder: '',
@@ -251,9 +265,9 @@ export function clip(text: string, width: number): string {
   return text.length <= width ? text : `${text.slice(0, width - 1)}…`
 }
 
-/** The findings to list: all of them, or only those of one severity. */
+/** The findings to list: all of them, or only those of one severity, as they are counted: less the older ones. */
 export function filterFindings(findings: FindingView[], filter: Severity | null): FindingView[] {
-  return filter === null ? findings : findings.filter(f => f.severity === filter)
+  return filter === null ? findings : findings.filter(f => f.severity === filter && !f.isOlder)
 }
 
 /**

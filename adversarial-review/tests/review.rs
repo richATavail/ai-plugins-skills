@@ -519,11 +519,11 @@ fn a_note_that_is_wrong_is_refused_with_what_is_wrong() {
 		project.tool("note", given)
 	};
 	let with = |key: &str, value: Value| {
-		let mut finding = finding("F1", "high");
+		let mut finding = finding("P1-F1", "high");
 		finding[key] = value;
 		json!({"finding": finding})
 	};
-	let mut missing = finding("F1", "high");
+	let mut missing = finding("P1-F1", "high");
 	missing
 		.as_object_mut()
 		.expect("an object")
@@ -544,7 +544,7 @@ fn a_note_that_is_wrong_is_refused_with_what_is_wrong() {
 		(read("P1", json!([])), "no file"),
 		(json!({}), "one of"),
 		(
-			json!({"finding": finding("F1", "low"), "check": {}}),
+			json!({"finding": finding("P1-F1", "low"), "check": {}}),
 			"one of",
 		),
 	] {
@@ -554,17 +554,17 @@ fn a_note_that_is_wrong_is_refused_with_what_is_wrong() {
 	for name in ["findings.jsonl", "checks.jsonl", "coverage.jsonl"] {
 		assert_eq!(fs::read(run.join(name)).expect("it is there"), b"");
 	}
-	note(json!({"finding": finding("F1", "high")})).expect("it is recorded");
-	let refused = note(json!({"finding": finding("F1", "low")}));
+	note(json!({"finding": finding("P1-F1", "high")})).expect("it is recorded");
+	let refused = note(json!({"finding": finding("P1-F1", "low")}));
 	assert!(refused.expect_err("it is refused").contains("taken"));
 	note(read("P1", json!(["src/a.py"]))).expect("it is recorded");
 	// What another program was cut off writing does not spoil what follows.
-	for cut in [&b"{\"id\": \"F2\", \"se"[..], b"{\"id\": \"\xe2"] {
+	for cut in [&b"{\"id\": \"P1-F2\", \"se"[..], b"{\"id\": \"\xe2"] {
 		let path = run.join("findings.jsonl");
 		let mut bytes = fs::read(&path).expect("it is there");
 		bytes.extend(cut);
 		fs::write(&path, bytes).expect("it is written");
-		let id = format!("F{}", cut.len());
+		let id = format!("P1-F{}", cut.len());
 		note(json!({"finding": finding(&id, "low")})).expect("recorded");
 		let text = fs::read_to_string(&path).expect("it is text");
 		let is_whole = |line: &str| serde_json::from_str::<Value>(line).is_ok();
@@ -605,17 +605,17 @@ fn a_run_ends_with_its_report_and_counts() {
 		project.tool("note", given).expect("it is recorded");
 	};
 	for (id, severity) in [
-		("F10", "high"),
-		("F2", "high"),
-		("F3", "low"),
-		("F4", "high"),
+		("P1-F10", "high"),
+		("P1-F2", "high"),
+		("P1-F3", "low"),
+		("P1-F4", "high"),
 	] {
 		note(json!({"finding": finding(id, severity)}));
 	}
 	note(json!({"read": {"reviewer": "P1", "files": ["src/a.py"]}}));
 	note(json!({"read": {"reviewer": "P2", "files": ["src/b.py"]}}));
 	let refuted = json!([{
-		"id": "F4", "refuted": true, "verdict": "plausible", "reason": "no"
+		"id": "P1-F4", "refuted": true, "verdict": "plausible", "reason": "no"
 	}]);
 	let given = json!({"action": "verdicts", "run": run, "verdicts": refuted});
 	project.tool("run", given).expect("they are recorded");
@@ -638,8 +638,8 @@ fn a_run_ends_with_its_report_and_counts() {
 	assert_eq!(
 		ended["high"],
 		json!([
-			{"id": "F2", "summary": "F2 it's \"so\" é"},
-			{"id": "F10", "summary": "F10 it's \"so\" é"},
+			{"id": "P1-F2", "summary": "P1-F2 it's \"so\" é"},
+			{"id": "P1-F10", "summary": "P1-F10 it's \"so\" é"},
 		])
 	);
 	let address = ended["report"].as_str().expect("a text");
@@ -663,7 +663,7 @@ fn a_review_that_shows_no_work_has_failed() {
 	] {
 		let run = project.start_on_code();
 		if given != json!({}) {
-			let finding = finding("F1", "high");
+			let finding = finding("P1-F1", "high");
 			let note = json!({"run": run, "finding": finding});
 			project.tool("note", note).expect("it is recorded");
 		}

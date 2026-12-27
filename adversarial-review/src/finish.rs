@@ -14,13 +14,14 @@ use crate::{
 	exact::{self, MovedOn},
 	json::{Object, line},
 	left::Left,
+	look,
 	note::mend,
 	pair,
 	path::told,
 	place::reviewed,
 	program::Program,
 	report::{order, page, rank},
-	run::{Gap, Run, SEVERITIES, facts},
+	run::{FollowUp, Gap, Run, SEVERITIES, conclusions, facts},
 	runs::{self, hold, meta, replace, store_meta},
 	second::Earlier,
 };
@@ -38,11 +39,19 @@ pub struct Ended {
 	pub coverage: Option<(usize, usize)>,
 	/// The ID and summary of each finding that is `high`.
 	pub high: Vec<(String, String)>,
+	/// Those that are older than the change, which are in neither of the
+	/// above: the ID, severity and summary of each.
+	pub older: Vec<(String, String, String)>,
 	/// What the reviewers concluded; `None` as for [`Outcome::of`].
 	pub outcome: Option<Outcome>,
 	/// What they did not check; `None` for a run that failed, and for one from
 	/// before that was asked.
 	pub gaps: Option<Vec<Gap>>,
+	/// What became of those already.
+	pub followed: Vec<FollowUp>,
+	/// The places that were asked about, and what came of it, as an agent is
+	/// told; `None` without any.
+	pub look_at: Option<Value>,
 	/// How the worktree differs by now from the exact state that was reviewed
 	/// in it; `None` where it does not, and for a run on anything else.
 	pub moved_on: Option<MovedOn>,
@@ -125,6 +134,9 @@ pub(crate) fn finish_held(
 		counts: [0; 3],
 		coverage: None,
 		high: Vec::new(),
+		older: Vec::new(),
+		followed: Vec::new(),
+		look_at: None,
 		outcome: None,
 		gaps: None,
 		moved_on: None,
@@ -169,7 +181,18 @@ pub(crate) fn finish_held(
 		pair::clear_aside(run);
 		// It was spent all the same.
 		let of_it = facts(&line(&meta)).ok();
-		ended.cost = of_it.and_then(|facts| cost::of_run(run, &facts));
+		ended.cost = of_it.as_ref().and_then(|facts| cost::of_run(run, facts));
+		ended.look_at = of_it.and_then(|facts| {
+			let look = facts.look_at.as_ref()?;
+			let given = conclusions(run);
+			let read = given.as_ref().ok().and_then(Option::as_deref);
+			let mut told_of = look.told(&facts, read.unwrap_or_default());
+			if let Err(why) = &given {
+				told_of["reviewers"] = Value::Null;
+				told_of["unreadable"] = why.clone().into();
+			}
+			Some(told_of)
+		});
 		return Ok(ended);
 	};
 	ended.state = "complete";
@@ -187,6 +210,13 @@ pub(crate) fn finish_held(
 		.filter(|one| one.status != "invalid")
 		.collect();
 	live.sort_by(|a, b| order(&a.id).cmp(&order(&b.id)));
+	let (older, live): (Vec<_>, Vec<_>) =
+		live.into_iter().partition(|one| one.is_older);
+	ended.older = older
+		.into_iter()
+		.map(|one| (one.id.clone(), one.severity.clone(), one.summary.clone()))
+		.collect();
+	ended.look_at = look::told_of(&read);
 	for one in &live {
 		if let Some(count) = ended.counts.get_mut(rank(&one.severity)) {
 			*count += 1;
@@ -200,6 +230,7 @@ pub(crate) fn finish_held(
 	ended.outcome =
 		Outcome::of(&read.facts, &read.findings, read.conclusions.as_deref());
 	ended.gaps = read.gaps;
+	ended.followed = read.followed;
 	ended.cost = read.cost;
 	ended.earlier = read.earlier;
 	ended.since_gap = read.facts.since_gap;

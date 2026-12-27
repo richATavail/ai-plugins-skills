@@ -174,7 +174,7 @@ impl Project {
 		let entries = fs::read_dir(out).expect("it is there").flatten();
 		let names = entries.map(|entry| entry.file_name());
 		names
-			.filter(|name| name.to_string_lossy().starts_with("pair-"))
+			.filter(|name| name.to_string_lossy().starts_with("aside-"))
 			.count()
 	}
 
@@ -777,7 +777,7 @@ fn nothing_is_left_beside_the_runs() {
 	assert_eq!(project.asides(), 1);
 	assert!(text(&one, "run.json").contains(&name(&two)));
 	// As where the finish was cut off before it took the file away.
-	let aside = two.with_file_name(format!("pair-{}.json", name(&two)));
+	let aside = two.with_file_name(format!("aside-{}.json", name(&two)));
 	let kept = fs::read_to_string(&aside).expect("it is there");
 	project.finish(&two);
 	fs::write(&aside, kept).expect("written");
@@ -799,7 +799,7 @@ fn a_pair_of_an_older_version_is_read() {
 			serde_json::from_str(&text(run, "run.json")).expect("JSON");
 		kept["pair"] = json!({"run": name(other)});
 		fs::write(run.join("run.json"), kept.to_string()).expect("written");
-		let aside = run.with_file_name(format!("pair-{}.json", name(run)));
+		let aside = run.with_file_name(format!("aside-{}.json", name(run)));
 		fs::remove_file(aside).expect("it is there");
 	}
 	project.write("transcript.jsonl", "{}\n");
@@ -906,7 +906,7 @@ fn a_pair_of_one_side_is_made_whole() {
 	fs::remove_dir(&lock).expect("it is removed");
 
 	let (one, two) = project.two();
-	let aside = two.with_file_name(format!("pair-{}.json", name(&two)));
+	let aside = two.with_file_name(format!("aside-{}.json", name(&two)));
 	let before = fs::read_to_string(&aside).expect("it is there");
 	project.finish(&one);
 	project.finish(&two);

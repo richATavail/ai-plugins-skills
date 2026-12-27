@@ -372,6 +372,7 @@ fn finding_lines(finding: &Finding, room: usize) -> Vec<Pieces> {
 fn group(finding: &Finding) -> (&'static str, Tag) {
 	match Verdict::of(&finding.status) {
 		Some(verdict) => (verdict.name(), Tag::Heading),
+		None if finding.is_older => ("Older than the change", Tag::Heading),
 		None => match severity(finding) {
 			Tag::High => ("High", Tag::High),
 			Tag::Medium => ("Medium", Tag::Medium),
@@ -478,10 +479,15 @@ fn finding_details(
 		piece(plain_line(&finding.id), Some(tag)),
 		piece(
 			format!(
-				"  {}, {}{}",
+				"  {}, {}{}{}",
 				finding.severity_told(),
 				finding.verdict,
-				if is_unverified { ", not verified" } else { "" }
+				if is_unverified { ", not verified" } else { "" },
+				if finding.is_older {
+					", older than the change"
+				} else {
+					""
+				}
 			),
 			Some(Tag::Muted),
 		),
@@ -542,6 +548,18 @@ fn finding_details(
 		for other in &finding.also_at {
 			all.add(lines_of(&plain_line(other), None, room));
 		}
+		all.gap();
+	}
+	if let Some(first) = finding.was.first() {
+		all.add(muted("Corrected by its reviewer. At first it said"));
+		let place = place(first).map(|at| format!(", {at}"));
+		let head = format!(
+			"{}{}: {}",
+			first.severity,
+			place.unwrap_or_default(),
+			first.summary
+		);
+		all.add(lines_of(&plain_line(&head), None, room));
 		all.gap();
 	}
 	if verdict.is_none() && !words.is_empty() {
@@ -623,6 +641,7 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 		findings,
 		checks,
 		gaps,
+		followed,
 		..
 	} = written;
 	let is_running = review.standing() == Standing::Running;
@@ -739,7 +758,8 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 			let lead = format!("{sign} {}, {own}  ", plain_line(&other.id));
 			let indent = width(&lead).min(room / 2);
 			let mut lead = piece(lead, Some(tag));
-			let summary = plain_line(&other.summary);
+			let older = if other.is_older { "(older) " } else { "" };
+			let summary = format!("{older}{}", plain_line(&other.summary));
 			for text in few(&summary, room.saturating_sub(indent), LINES_MOST) {
 				all.lines.push(vec![lead, piece(text, None)]);
 				lead = piece(" ".repeat(indent), None);
@@ -801,7 +821,9 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 		all.gap();
 	}
 	let unchecked = match gaps {
-		Ok(gaps) => unchecked(facts, gaps.as_deref().unwrap_or_default()),
+		Ok(gaps) => {
+			unchecked(facts, gaps.as_deref().unwrap_or_default(), followed)
+		}
 		Err(why) => {
 			all.add(lines_of(&plain_line(why), Some(Tag::Error), room));
 			all.gap();
@@ -810,16 +832,26 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 	};
 	if !unchecked.is_empty() {
 		all.lines.push(heading("Not checked"));
-		for (what, why) in unchecked {
-			let mut lead = piece("– ", Some(Tag::Muted));
+		for one in unchecked {
+			let (mark, tag) = match one.followed {
+				Some(_) => ("✓ ", Tag::Answered),
+				None => ("– ", Tag::Muted),
+			};
+			let mut lead = piece(mark, Some(tag));
 			let room = room.saturating_sub(2);
-			for text in wrap(&plain_line(&what), room) {
+			let what = format!("{} {}", one.id, one.what);
+			for text in wrap(plain_line(&what).trim_start(), room) {
 				all.lines.push(vec![lead, piece(text, None)]);
 				lead = piece("  ", None);
 			}
-			for text in wrap(&plain_line(&why), room) {
-				let text = piece(text, Some(Tag::Muted));
-				all.lines.push(vec![piece("  ", None), text]);
+			let done = one
+				.followed
+				.map(|it| format!("Followed up: {}", it.resolution));
+			for words in [Some(one.why), done].into_iter().flatten() {
+				for text in wrap(&plain_line(&words), room) {
+					let text = piece(text, Some(Tag::Muted));
+					all.lines.push(vec![piece("  ", None), text]);
+				}
 			}
 		}
 		all.gap();
@@ -877,7 +909,7 @@ fn in_order(findings: &[Finding]) -> Vec<&Finding> {
 			Tag::Medium => 1,
 			_ => 2,
 		};
-		(one.status != "open", rank)
+		(one.status != "open", one.is_older, rank)
 	});
 	all
 }
@@ -918,9 +950,12 @@ fn tally(state: &State, is_short: bool) -> Pieces {
 			(Tag::Medium, "medium", "M"),
 			(Tag::Low, "low", "L"),
 		] {
-			let count = open().filter(|one| severity(one) == tag).count();
+			let own = open().filter(|one| !one.is_older);
+			let count = own.filter(|one| severity(one) == tag).count();
 			counts.push((count, tag, name, letter));
 		}
+		let older = open().filter(|one| one.is_older).count();
+		counts.push((older, Tag::Muted, "older", " older"));
 	} else {
 		let open = state.reviews.iter();
 		let open = open.filter(|one| one.standing() != Standing::Running);
@@ -1356,7 +1391,11 @@ fn asked_lines(state: &State, review: &Review, room: usize) -> Vec<Listed> {
 		add(plain_line(&outcome.title()), outcome_tag(&outcome));
 	}
 	let gaps = written.gaps.as_ref().ok().and_then(Option::as_deref);
-	let count = unchecked(&written.facts, gaps.unwrap_or_default()).len();
+	let gaps = gaps.unwrap_or_default();
+	let count = unchecked(&written.facts, gaps, &written.followed)
+		.iter()
+		.filter(|one| one.followed.is_none())
+		.count();
 	if count > 0 {
 		add(format!("{count} not checked"), Tag::Muted);
 	}
@@ -2323,6 +2362,7 @@ mod tests {
 
 	use crate::{
 		pair::Pair,
+		run::FollowUp,
 		run::{Conclusion, DimensionReviewer, Exact},
 		second::Earlier,
 	};
@@ -2708,6 +2748,45 @@ export async function charge(card: Card, order: Order) {
 		]);
 		let screen = shown(&state, 112, 44);
 		for words in ["feature-w", "trunk", "gone (removed)"] {
+			assert!(screen.contains(words), "{words}: {screen}");
+		}
+	}
+
+	/// What was there before the change is named as that, and what somebody did
+	/// about a gap stands beside it.
+	#[test]
+	fn older_defects_and_gaps_stand_apart() {
+		let mut state = state();
+		let first = finding("F1", "low", "it is slow");
+		let mut older = finding("F2", "high", "it loses data");
+		older.is_older = true;
+		older.was = vec![finding("F2", "low", "it may lose data")];
+		let all = vec![first, older];
+		let mut review = saying(review(OPEN, all), "ready", &[]);
+		let written = review.written.as_mut().expect("it is read");
+		written.followed = vec![FollowUp {
+			gap: "N1".into(),
+			resolution: "tried by hand".into(),
+			command: String::new(),
+			showed: String::new(),
+		}];
+		state.take(vec![Rc::new(review)]);
+		let screen = shown(&state, 112, 44);
+		assert_lines(
+			&screen,
+			&["Ready", "it is slow", "it loses data", "N1 a reinstall"],
+		);
+		assert!(screen.contains("Followed up: tried by hand"), "{screen}");
+		assert!(!screen.contains("1 not checked"), "{screen}");
+		press(&mut state, 112, 44, "\nj");
+		let screen = shown(&state, 112, 44);
+		for words in [
+			"1 low  1 older",
+			"Older than the change",
+			"high, confirmed, older than the change",
+			"At first it said",
+			"it may lose data",
+		] {
 			assert!(screen.contains(words), "{words}: {screen}");
 		}
 	}

@@ -148,7 +148,7 @@ test('a run says what its reviewer concluded, and not before it is over', () => 
   const view = buildRun(DONE, line('F1', 'high', 'fixed'), '', '', { gaps: GAP, conclusions: SAID })
   expect(view.conclusion).toBe('Ready after F1 (fixed)')
   expect(view.reasons).toEqual(['It loses data.'])
-  expect(view.gaps).toEqual([{ what: 'a reinstall', why: 'could not be run: no Windows' }])
+  expect(view.gaps).toEqual([{ what: 'N1 a reinstall', why: 'could not be run: no Windows' }])
   const running = buildRun(RUN, line('F1', 'high'), '', '', { gaps: GAP, conclusions: SAID })
   expect([running.conclusion, running.reasons, running.gaps.length]).toEqual(['', [], 1])
 })
@@ -201,6 +201,29 @@ test('each of several reviewers gives its reason, and one that failed is a gap',
   expect(view.conclusion).toBe('No conclusion for the whole: D2 did not finish')
   expect(view.reasons).toEqual(['D1: not yet. No test runs.'])
   expect(view.gaps).toEqual([{ what: 'public-interface', why: 'its reviewer (D2) did not finish' }])
+})
+
+test('a gap has an ID, and what somebody did about it', () => {
+  const gaps = ['a', 'b'].map(what => JSON.stringify({ what, kind: 'left_out', why: 'w' })).join('\n')
+  const followed = ['first', 'last'].map(resolution => JSON.stringify({ gap: 'N2', resolution })).join('\n')
+  const view = buildRun(DONE, '', '', '', { gaps: `${gaps}\n`, conclusions: '', followed: `${followed}\n` })
+  expect(view.gaps).toEqual([
+    { what: 'N1 a', why: 'left out: w' },
+    { what: 'N2 b', why: 'left out: w', followedUp: 'last' },
+  ])
+  // A line that cannot be read keeps its place.
+  const odd = buildRun(DONE, '', '', '', { gaps: `odd\n${gaps}\n`, conclusions: '' })
+  expect(odd.gaps.map(gap => gap.what)).toEqual(['N2 a', 'N3 b', 'not_checked.jsonl'])
+})
+
+test('a defect older than the change is listed last and counted apart', () => {
+  const older = JSON.stringify({ ...JSON.parse(line('F1', 'high', 'open')), older: true })
+  const view = buildRun(DONE, `${older}\n${line('F2', 'low', 'open')}\n`)
+  expect(view.counts).toEqual({ high: 0, medium: 0, low: 1 })
+  expect(view.older).toBe(1)
+  expect(view.findings.map(f => f.id)).toEqual(['F2', 'F1'])
+  expect(filterFindings(view.findings, 'high')).toEqual([])
+  expect(filterFindings(view.findings, null).length).toBe(2)
 })
 
 test('a finding has both severities, and what settled it', () => {

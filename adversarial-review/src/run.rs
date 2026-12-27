@@ -19,6 +19,7 @@ use crate::{
 	disk::Holds,
 	json::{self, Flaw, Object},
 	left::Left,
+	look::LookAt,
 	pair::{self, Other, Pair},
 	program::Program,
 	second::{self, Earlier},
@@ -241,6 +242,8 @@ pub struct Facts {
 	pub branch: String,
 	/// The other review of the same state; `None` for a single one.
 	pub pair: Option<Pair>,
+	/// The places its reviewers are asked about once they have concluded.
+	pub look_at: Option<LookAt>,
 	/// The run whose state this one starts from; empty for a first look.
 	pub since: String,
 	/// Where that was one of two, the other, whose findings were handed over
@@ -325,6 +328,33 @@ impl Facts {
 		all
 	}
 
+	/// What the IDs of a reviewer's findings begin with, where there are
+	/// several: its name, less that of the part where all have the same one.
+	pub(crate) fn mark_of<'a>(&self, reviewer: &'a str) -> &'a str {
+		let part = |id: &str| Some(id.split_once('-')?.0.to_owned());
+		let own = part(reviewer);
+		let is_same = |(id, _): &(&str, bool)| part(id) == own;
+		match reviewer.split_once('-') {
+			Some((_, rest)) if self.speakers().iter().all(is_same) => rest,
+			_ => reviewer,
+		}
+	}
+
+	/// Whether a finding is by a reviewer: with several, by its ID.
+	pub(crate) fn is_by(&self, finding: &str, reviewer: &str) -> bool {
+		let rest = finding.strip_prefix(self.mark_of(reviewer));
+		self.speakers().len() == 1
+			|| rest.is_some_and(|rest| rest.starts_with('-'))
+	}
+
+	/// Whether a finding was recorded or corrected after its reviewer was asked
+	/// about places.
+	#[must_use]
+	pub fn is_asked_for(&self, finding: &Finding) -> bool {
+		let look = self.look_at.as_ref();
+		look.is_some_and(|look| look.found.contains(&finding.id))
+	}
+
 	/// Whether a finding was to be verified and nobody did.
 	#[must_use]
 	pub fn is_unverified(&self, finding: &Finding) -> bool {
@@ -368,6 +398,11 @@ pub struct Finding {
 	pub settled_showed: String,
 	/// Whether a verifier answered on it.
 	pub is_verified: bool,
+	/// Whether it was there before the change that was reviewed, and has
+	/// nothing to do with that.
+	pub is_older: bool,
+	/// What it was before its reviewer corrected it, the oldest first.
+	pub was: Vec<Finding>,
 }
 
 impl Finding {
@@ -403,6 +438,20 @@ pub struct Gap {
 	pub why: String,
 }
 
+/// What became of something nobody checked, from a line of
+/// `followed_up.jsonl`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowUp {
+	/// The gap, by its ID.
+	pub gap: String,
+	/// What was done.
+	pub resolution: String,
+	/// The command that showed it; empty for none.
+	pub command: String,
+	/// What that showed.
+	pub showed: String,
+}
+
 /// What one reviewer concluded, from a line of `conclusions.jsonl`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conclusion {
@@ -429,6 +478,8 @@ pub struct Run {
 	pub scope: Option<Scope>,
 	/// What was not checked; `None` for a run from before that was asked.
 	pub gaps: Option<Vec<Gap>>,
+	/// What became of those, in the order it was said.
+	pub followed: Vec<FollowUp>,
 	/// What the reviewers concluded, in the order they did; `None` as well.
 	pub conclusions: Option<Vec<Conclusion>>,
 	/// What it cost; `None` where that was not recorded.
@@ -613,6 +664,7 @@ pub fn facts(given: &str) -> Result<Facts, String> {
 		since: text(raw, "since", Some(""))?,
 		since_other: text(raw, "since_other", Some(""))?,
 		since_gap: text(raw, "since_gap", Some(""))?,
+		look_at: LookAt::read(raw),
 		pair: raw
 			.get("pair")
 			.and_then(Value::as_object)
@@ -675,6 +727,19 @@ pub fn finding(raw: &Object) -> Result<Finding, String> {
 		settled_command: text(raw, "settled_command", Some(""))?,
 		settled_showed: text(raw, "settled_showed", Some(""))?,
 		is_verified: raw.get("verified") == Some(&true.into()),
+		is_older: raw.get("older") == Some(&true.into()),
+		was: match raw.get("was") {
+			None => Vec::new(),
+			Some(was) => was
+				.as_array()
+				.ok_or("field 'was' must be a list")?
+				.iter()
+				.map(|one| {
+					let one = one.as_object();
+					finding(one.ok_or("field 'was' must hold findings")?)
+				})
+				.collect::<Result<_, _>>()?,
+		},
 	})
 }
 
@@ -890,6 +955,23 @@ pub(crate) fn gaps(folder: &Path) -> Result<Option<Vec<Gap>>, String> {
 	lines_since(folder, "not_checked.jsonl", gap)
 }
 
+/// Reads only what became of what a run's reviewers did not check.
+///
+/// # Errors
+/// As for [`Run::read`].
+pub(crate) fn followed(folder: &Path) -> Result<Vec<FollowUp>, String> {
+	let read = |raw: &Object| {
+		Ok(FollowUp {
+			gap: text(raw, "gap", None)?,
+			resolution: text(raw, "resolution", None)?,
+			command: text(raw, "command", Some(""))?,
+			showed: text(raw, "showed", Some(""))?,
+		})
+	};
+	let all = lines_since(folder, crate::gaps::FILE, read)?;
+	Ok(all.unwrap_or_default())
+}
+
 /// Reads only what a run's reviewers concluded.
 ///
 /// # Errors
@@ -910,6 +992,7 @@ impl Run {
 		if facts.state == "running" {
 			// Its reviewer may read the report, and is not to hear of another.
 			(facts.pair, facts.asked_as) = (None, None);
+			facts.look_at = None;
 		}
 		Self::with(folder, facts)
 	}
@@ -933,6 +1016,7 @@ impl Run {
 			checks,
 			scope,
 			gaps: gaps(folder)?,
+			followed: followed(folder)?,
 			conclusions: conclusions(folder)?,
 		})
 	}

@@ -102,11 +102,18 @@ It records the finding and makes `report.html` anew; it refuses a file with a
 damaged line, in which case show the error and stop. It gives the run's new status
 and counts: show them once all are recorded.
 
+Where the user, or you at their word, looked at something that was not checked, record that too: `{"action":
+"set", "run": "<run>", "gaps": ["N1"], "resolution": "<what was done, or where it went>"}`, with `command` and `showed` as
+above. The IDs are in `not_checked`. Do not ask for each.
+
+A finding with `older` was there before the change. Settle it like the others, mostly as `deferred` with a tracker entry.
+
 When no finding is `open` (check the counts it gave, not your memory), close the
 run: `{"action": "close", "run": "<run>", "by": "person", "note": "<what was done>"}`. It
 refuses while a finding is `open` and while a `deferred` finding has no
 resolution saying where it went; if it refuses, say which findings and go
-back to §4 for them. A run is finished only when it is closed.
+back to §4 for them. Tell the user
+what it gives in `not_followed_up`, unless that is `null`, and in `unreadable`, if it is there. A run is finished only when it is closed.
 
 ## 6. Delete
 

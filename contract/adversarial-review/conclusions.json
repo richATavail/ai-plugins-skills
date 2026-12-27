@@ -33,5 +33,11 @@
    "title": "No conclusion: the reviewer gave none"},
   {"case": "a named finding that is gone is still named", "reviewers": [""], "failed": [], "findings": [["F2", "low", "open"]],
    "given": [["", "ready_after", ["F1"]]], "whole": "ready_after", "after": [["F1", "missing"]], "missing": [],
-   "title": "Ready after F1 (missing)"}
+   "title": "Ready after F1 (missing)"},
+  {"case": "a high finding that is older does not hold the change up", "reviewers": [""], "failed": [], "findings": [["F1", "high", "open", "older"], ["F2", "low", "open"]],
+   "given": [["", "ready", []]], "whole": "ready", "after": [], "missing": [],
+   "title": "Ready"},
+  {"case": "one that was named stays until its reviewer concludes again, also where it turned out to be older", "reviewers": [""], "failed": [], "findings": [["F1", "high", "open", "older"], ["F2", "low", "fixed"]],
+   "given": [["", "ready_after", ["F1", "F2"]]], "whole": "ready_after", "after": [["F1", "open"], ["F2", "fixed"]], "missing": [],
+   "title": "Ready after F1 (open), F2 (fixed)"}
 ]

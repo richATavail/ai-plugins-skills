@@ -23,6 +23,7 @@ use crate::{
 	cost::{self, Cost},
 	git,
 	json::{self, Object},
+	look,
 	path::{as_stored, real, told},
 	place::reviewed,
 	run::{self, Facts, Finding, Run},
@@ -87,21 +88,27 @@ impl Pair {
 	}
 }
 
-/// The fields of `run.json` that speak of the other of two.
-const FIELDS: [&str; 2] = ["pair", "asked_as"];
+/// The fields of `run.json` that no reviewer is to know of while it is at work:
+/// of the other of two, and of the places it is asked about.
+const FIELDS: [&str; 3] = ["pair", "asked_as", look::FIELD];
 
 /// The file beside the runs that has those while a reviewer is at work.
 fn aside(run: &Path) -> PathBuf {
 	let id = run.file_name().unwrap_or_default().to_string_lossy();
-	run.with_file_name(format!("pair-{id}.json"))
+	run.with_file_name(format!("aside-{id}.json"))
 }
 
 /// What that file has; `None` where there is none that can be read.
-fn read_aside(run: &Path) -> Option<Object> {
+pub(crate) fn read_aside(run: &Path) -> Option<Object> {
 	let path = aside(run);
 	// One that is a link could lead anywhere.
 	let is_file = fs::symlink_metadata(&path).is_ok_and(|it| it.is_file());
 	json::object(&fs::read_to_string(path).ok().filter(|_| is_file)?).ok()
+}
+
+/// Writes that file.
+pub(crate) fn write_aside(run: &Path, kept: &Object) -> Result<(), String> {
+	runs::replace(&aside(run), &json::line(kept))
 }
 
 /// Takes what is kept beside a run into the fields of its `run.json`, where
@@ -129,10 +136,9 @@ pub(crate) fn clear_aside(run: &Path) {
 /// As for [`run::facts`].
 pub(crate) fn facts_of(run: &Path) -> Result<Facts, String> {
 	let text = run::file(run, "run.json")?;
-	let facts = run::facts(&text)?;
-	// An older program ends a run without it.
-	if facts.pair.is_some() || !aside(run).exists() {
-		return Ok(facts);
+	// An older program ends a run without a look at it.
+	if !aside(run).exists() {
+		return run::facts(&text);
 	}
 	let mut meta = json::object(&text)
 		.map_err(|flaw| format!("run.json: {}", flaw.words()))?;
@@ -346,6 +352,7 @@ fn finding(one: &Finding) -> Value {
 		"id": one.id, "severity": one.severity, "status": one.status,
 		"file": one.file, "line": one.line, "summary": one.summary,
 		"failure_scenario": one.failure_scenario, "also_at": one.also_at,
+		"older": one.is_older,
 	})
 }
 
@@ -377,7 +384,7 @@ fn change(run: &Path, with: impl Fn(&mut Object)) -> Result<(), String> {
 	let mut kept = read_aside(run).unwrap_or_default();
 	if let Some(Value::Object(pair)) = kept.get_mut("pair") {
 		with(pair);
-		runs::replace(&aside(run), &json::line(&kept))?;
+		write_aside(run, &kept)?;
 	}
 	Ok(())
 }
@@ -399,10 +406,10 @@ pub(crate) fn join(
 	asked_as: Option<Value>,
 ) -> Result<(), String> {
 	for (run, other, asked_as) in [(one, other, None), (other, one, asked_as)] {
-		let mut kept = Object::new();
+		let mut kept = read_aside(run).unwrap_or_default();
 		kept.insert("pair".into(), json!({"run": name(other)}));
 		kept.extend(asked_as.map(|asked_as| ("asked_as".into(), asked_as)));
-		runs::replace(&aside(run), &json::line(&kept))?;
+		write_aside(run, &kept)?;
 	}
 	Ok(())
 }

@@ -19,7 +19,7 @@ use crate::{
 	exact::{Named, State, Wanted},
 	git,
 	json::Object,
-	pair,
+	look, pair,
 	path::told,
 	place::Place,
 	program::{Program, Said},
@@ -94,6 +94,8 @@ pub(crate) struct Order<'a> {
 	pub(crate) since: Option<PathBuf>,
 	/// What the writer states of their own checks.
 	pub(crate) checks: Vec<Checked>,
+	/// Places that the reviewer is asked about once it has concluded.
+	pub(crate) look_at: Vec<String>,
 	/// What there is to run; as set where nobody said.
 	pub(crate) program: Option<Said>,
 	/// What is said of building: `none`, or as set where nobody said.
@@ -108,6 +110,11 @@ const COMPARE: &str = " There are two reviews of the same state here, this run \
 	other. Finish each run as above, then call review_run with action compare \
 	and this run, and do what it says. Each run is settled and closed by \
 	itself, a defect that both found in both.";
+
+/// What a session does besides where the reviewer is asked about places.
+const ASKS: &str = " The places in look_at reach the reviewer with the answer \
+	to its first conclusion, so that they do not steer it: tell it nothing of \
+	them, nor that something is to come.";
 
 /// How many agents there are of what, such as `2 agents: opus at high effort`.
 fn costs(count: usize, chosen: &Chosen) -> String {
@@ -275,7 +282,7 @@ pub(crate) fn launch_two(
 			};
 		joined.inspect_err(|_| pair::undo(&other, home))?;
 		// They are said once.
-		for key in ["then", "access", "stat"] {
+		for key in ["then", "access", "stat", look::FIELD] {
 			second.as_object_mut().and_then(|told| told.remove(key));
 		}
 		Ok(second)
@@ -301,7 +308,8 @@ pub(crate) fn launch_two(
 	first["costs"] =
 		format!("{}, and {}", costs(&first), costs(&second)).into();
 	if is_by_session {
-		first["then"] = format!("{THEN}{COMPARE}").into();
+		let then = first["then"].as_str().unwrap_or(THEN);
+		first["then"] = format!("{then}{COMPARE}").into();
 	}
 	first["second"] = second;
 	Ok(first)
@@ -336,6 +344,7 @@ pub(crate) fn launch(
 	if order.is_by_session {
 		settings.allow(&chosen, &root, home)?;
 	}
+	look::check(&order.look_at)?;
 	if !order.checks.is_empty() {
 		settings.allow_checks()?;
 		writer::check(&order.checks)?;
@@ -537,6 +546,11 @@ pub(crate) fn launch(
 		let kept = Value::from(kept);
 		told_of["notes"] = notes.into_iter().chain([kept]).collect();
 	}
+	if !order.look_at.is_empty() {
+		look::keep(&run, &order.look_at)
+			.inspect_err(|_| pair::undo(&run, home))?;
+		told_of[look::FIELD] = order.look_at.len().into();
+	}
 	told_of["building"] = choices.building.told();
 	if let Some(first) = &chosen.asked_as {
 		// For who joins the two: it says that there is a first.
@@ -548,7 +562,8 @@ pub(crate) fn launch(
 		told_of["costs"] = costs(count, &chosen).into();
 		told_of["agents"] = agents;
 		if order.is_by_session {
-			told_of["then"] = THEN.into();
+			let asks = if order.look_at.is_empty() { "" } else { ASKS };
+			told_of["then"] = format!("{THEN}{asks}").into();
 		}
 		return Ok(told_of);
 	}

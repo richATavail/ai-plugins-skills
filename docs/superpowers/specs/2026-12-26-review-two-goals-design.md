@@ -24,7 +24,7 @@ of its own folder.
 
 ## Approaches to the partner's name
 
-1. **A file beside the runs until a review is over** (chosen): `.adversarial-review/pair-<run id>.json`. At its finish a run takes its own into
+1. **A file beside the runs until a review is over** (chosen): `.adversarial-review/aside-<run id>.json`. At its finish a run takes its own into
    `run.json`, where it is read as before.
 2. The name in the first run alone, as was asked. The first reviewer can then still see it.
 3. Beside the copy, with the program's mark. That goes with closing, and a run without a home folder would lose it.

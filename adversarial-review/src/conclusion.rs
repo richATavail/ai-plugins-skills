@@ -8,8 +8,9 @@
 use serde_json::{Value, json};
 
 use crate::{
+	gaps,
 	report::order,
-	run::{Conclusion, Facts, Finding, Gap, SEVERITIES},
+	run::{Conclusion, Facts, Finding, FollowUp, Gap, SEVERITIES},
 };
 
 /// What the reviewers of a run say of it together.
@@ -59,11 +60,15 @@ impl Outcome {
 			}
 		}
 		let has = |says: &str| given.iter().any(|one| one.says == says);
+		// One that turns out to be older stays, until whoever named it
+		// concludes again.
 		let named: Vec<&String> =
 			given.iter().flat_map(|one| &one.after).collect();
 		// One that was found late, or by somebody else.
 		let is_unnamed_high = |one: &Finding| {
-			one.severity == SEVERITIES[0] && one.status != "invalid"
+			one.severity == SEVERITIES[0]
+				&& one.status != "invalid"
+				&& !one.is_older
 		};
 		let mut after: Vec<(String, String)> = findings
 			.iter()
@@ -166,25 +171,53 @@ impl Outcome {
 	}
 }
 
+/// Something that nobody checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unchecked {
+	/// The gap's ID; empty for a dimension whose reviewer did not finish.
+	pub id: String,
+	/// What was not checked.
+	pub what: String,
+	/// Why, in words.
+	pub why: String,
+	/// What became of it; `None` where nobody followed it up.
+	pub followed: Option<FollowUp>,
+}
+
 /// What nobody checked, each with why: the dimensions whose reviewer did not
 /// finish, and what the others say of themselves.
 #[must_use]
-pub fn unchecked(facts: &Facts, gaps: &[Gap]) -> Vec<(String, String)> {
+pub fn unchecked(
+	facts: &Facts,
+	given: &[Gap],
+	followed: &[FollowUp],
+) -> Vec<Unchecked> {
 	let reviewers = facts.dimension_reviewers.iter();
 	let failed = reviewers.filter(|one| one.is_failed).map(|one| {
 		let why = format!("its reviewer ({}) did not finish", one.id);
-		(one.dimension.clone(), why)
+		Unchecked {
+			id: String::new(),
+			what: one.dimension.clone(),
+			why,
+			followed: None,
+		}
 	});
-	let gaps = gaps.iter().map(|one| {
+	let given = given.iter().enumerate().map(|(at, one)| {
 		let kind = match &*one.kind {
 			"left_out" => "left out",
 			"could_not_run" => "could not be run",
 			"taken_on_trust" => "taken on trust",
 			other => other,
 		};
-		(one.what.clone(), format!("{kind}: {}", one.why))
+		let id = gaps::id_at(at);
+		Unchecked {
+			what: one.what.clone(),
+			why: format!("{kind}: {}", one.why),
+			followed: gaps::of(followed, &id).cloned(),
+			id,
+		}
 	});
-	failed.chain(gaps).collect()
+	failed.chain(given).collect()
 }
 
 /// What one reviewer said, in words.

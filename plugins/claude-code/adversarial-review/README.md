@@ -199,6 +199,17 @@ taken back, have both look at the same state:
   came across the other's name. While they are at work neither one's folder names the other.
 - Each review is settled by itself. It costs a second review, and works for an exact state, not with `deep`.
 
+### Ask about places
+
+You may know where a change is delicate. In the brief that would steer the reviewer, so it is told only once it has concluded by itself:
+
+```
+/adversarial-review --staged --look-at "totals(): what of a sum past the largest number?" --look-at "the lock in save()"
+```
+
+It then looks there and concludes again. The report has both conclusions, and marks the findings that came of asking. Ask, and do not say that something is right or
+done. A session gives them as `look_at`.
+
 ### Pass on the writer's own checks
 
 A reviewer that only reads can't see that a test fails. A session may pass on which checks the writer ran, as `checks`, once
@@ -384,7 +395,7 @@ terminal view. Give it the keyboard with ctrl+x then tab. The keys:
 | Key | Does |
 |---|---|
 | `n`, `p` | Next or previous finding |
-| `h`, `m`, `l` | Limit the list to high, medium or low severity (press again to clear) |
+| `h`, `m`, `l` | Limit the list to high, medium or low severity, without what is older than the change (press again to clear) |
 | `c` | Show or hide why the reviewer concluded what it did, and what it did not check |
 | `o` | Open the selected finding's file and line in your editor |
 | `r` | Open the list of recent reviews (press again to close) |
@@ -572,6 +583,7 @@ for the copy that the reviewer of an exact state reads, until that review is clo
     findings.jsonl             the findings, one a line, with what became of each
     checks.jsonl               what was checked, and what came of it
     not_checked.jsonl          what was not checked, and why
+    followed_up.jsonl          what somebody did about that
     conclusions.jsonl          whether it can go in, by each reviewer
     report.html                the report, made from the files above
     change.patch               for an exact state: the change that was reviewed
@@ -584,7 +596,8 @@ for the copy that the reviewer of an exact state reads, until that review is clo
 
 A review of files and folders also has `scope.txt` and `parts/`, the files it was given to
 read; `coverage.jsonl`, those it did read; and `left_out.jsonl` and `git_ignored.jsonl`,
-those it was not given. An empty `lock` keeps two programs from writing at once.
+those it was not given. An empty `lock` keeps two programs from writing at once. While a
+review is at work, `aside-<review>.json` beside its folder may hold what its reviewer is not to know yet.
 
 - **The project** is the git repository, whichever of its folders you are in. Each
   worktree has reviews of its own, which go when the worktree is removed, unless you

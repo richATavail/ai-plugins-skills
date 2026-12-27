@@ -32,10 +32,13 @@ export type FindingView = {
   settledShowed: string
   // Whether a verifier was to answer on it, and none did.
   isUnverified: boolean
+  // Whether it was there before the change that was reviewed, which does not
+  // wait for it.
+  isOlder: boolean
 }
 
-/** Something that was not checked, and why. */
-export type GapView = { what: string; why: string }
+/** Something that was not checked, with its ID, why, and what somebody did about it since. */
+export type GapView = { what: string; why: string; followedUp?: string }
 
 export type RunView = {
   runId: string
@@ -47,7 +50,9 @@ export type RunView = {
   variant: string
   // 'change' for a diff, 'path' for existing code.
   target: string
+  // Less the older ones, which are counted by themselves.
   counts: Counts
+  older: number
   findings: FindingView[]
   // Recorded findings that could not be read, so are missing from the rest.
   unreadable: number

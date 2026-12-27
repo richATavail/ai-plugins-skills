@@ -288,7 +288,7 @@ fn only<'a>(
 }
 
 /// Writes the findings back.
-fn write(run: &Path, records: &[Object]) -> Result<(), String> {
+pub(crate) fn write(run: &Path, records: &[Object]) -> Result<(), String> {
 	let text: String = records.iter().map(json::line).collect();
 	replace(&run.join("findings.jsonl"), &text)
 }
@@ -305,7 +305,7 @@ pub(crate) fn store_meta(run: &Path, meta: &Object) -> Result<(), String> {
 }
 
 /// Whether somebody closed the run.
-fn is_closed(run: &Path) -> Result<bool, String> {
+pub(crate) fn is_closed(run: &Path) -> Result<bool, String> {
 	Ok(meta(run)?.get("closed").is_some_and(Value::is_object))
 }
 
@@ -321,6 +321,18 @@ pub struct Settlement<'a> {
 	pub severity: Option<&'a str>,
 	/// The command they ran, and what it showed.
 	pub proof: Option<(&'a str, &'a str)>,
+}
+
+/// Refuses a command without what it showed, and the other way round.
+pub(crate) fn check_proof(proof: Option<(&str, &str)>) -> Result<(), String> {
+	if let Some((command, showed)) = proof
+		&& (command.trim().is_empty() || showed.trim().is_empty())
+	{
+		return Err("command and showed go together: what was run, and what \
+		            it showed"
+			.into());
+	}
+	Ok(())
 }
 
 /// Records what became of findings, all of them or none.
@@ -341,13 +353,7 @@ pub fn set(
 		let known = SEVERITIES.join(", ");
 		return Err(format!("the severity must be one of {known}"));
 	}
-	if let Some((command, showed)) = given.proof
-		&& (command.trim().is_empty() || showed.trim().is_empty())
-	{
-		return Err("command and showed go together: what was run, and what \
-		            it showed"
-			.into());
-	}
+	check_proof(given.proof)?;
 	if ids.is_empty() {
 		return Err("no finding is named".into());
 	}

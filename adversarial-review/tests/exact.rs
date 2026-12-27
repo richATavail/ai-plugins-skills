@@ -246,7 +246,7 @@ fn the_brief_leads_to_the_copy() {
 		"src/a.py",
 		"stop and say so",
 		"besides the run's folder",
-		"Leave out a defect that was there before",
+		"Do not look for defects that were there",
 		&format!("- {copy}/README.md"),
 	] {
 		assert!(brief.contains(words), "{words}: {brief}");

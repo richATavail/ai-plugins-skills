@@ -176,7 +176,9 @@ fn a_run_tells_its_gaps_and_its_conclusion() {
 	let found = project.act(&run, "find", json!({})).expect("it is found");
 	assert_eq!(found["conclusion"], Value::Null, "it is still running");
 	let ended = project.act(&run, "finish", json!({})).expect("it ends");
-	assert_eq!(ended["not_checked"], json!([gap]));
+	let mut named = gap.clone();
+	named["id"] = json!("N1");
+	assert_eq!(ended["not_checked"], json!([named]));
 	let said = json!({
 		"says": "ready_after",
 		"words": "ready after F1 (open)",
@@ -190,7 +192,7 @@ fn a_run_tells_its_gaps_and_its_conclusion() {
 	assert_eq!(ended["conclusion"], said);
 	let found = project.act(&run, "find", json!({})).expect("it is found");
 	assert_eq!(found["conclusion"], said);
-	assert_eq!(found["not_checked"], json!([gap]));
+	assert_eq!(found["not_checked"], json!([named]));
 	let given = json!({"action": "list"});
 	let listed = project.tool("run", given).expect("they are listed");
 	assert_eq!(listed["runs"][0]["conclusion"], "ready after F1 (open)");
@@ -319,6 +321,7 @@ fn the_whole_goes_by_the_strictest() {
 			let mut line = finding(one[0].as_str().expect("an ID"), "low");
 			line["severity"] = one[1].clone();
 			line["status"] = one[2].clone();
+			line["older"] = json!(one[3] == "older");
 			line
 		});
 		let given = lines(

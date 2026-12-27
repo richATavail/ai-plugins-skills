@@ -198,6 +198,11 @@ The goal is the line between the two:
 - A **claim** states what the implementer did or believes: "duplicate
   handling now uses a set check and works." It is excluded.
 
+**Places to look at** (`look_at`) are a third thing. Whoever wrote a change knows where it is delicate, but "the writer finds these four functions weakest" is
+the writer's reasoning, and in a brief it steers. So a reviewer gets them with the answer to its first conclusion, looks, and may conclude again. The run
+keeps both conclusions and which findings came after, so that it shows whether asking was worth it. Until the review is over they are
+kept outside of the run's folder, where the reviewer reads (§6), and neither brief nor prompt says that something is to come. Each of several reviewers gets them once.
+
 The goal is passed through verbatim. The skill never paraphrases or
 summarizes it, because a paraphrase carries the paraphraser's reasoning.
 
@@ -246,6 +251,10 @@ person where to look themselves. The brief asks for gaps that could hide a defec
 program demands none, since a reviewer that must name one invents it. Gaps alone do not make
 a run complete: they do not show that anybody looked.
 
+Each gap is known by its place, `N1` and so on: lines are only ever added, so older runs have IDs too. `set` with `gaps` records what somebody did about one, in
+`followed_up.jsonl`, the last word counting. It has no status, since a gap is followed up or is not. `close` names those that are not, and does not refuse: a gap is a hint
+and not a debt. What a reviewer that failed was to look at has no ID; that is to be reviewed.
+
 **The conclusion** says whether what was reviewed can go in: `ready`, `ready_after` with the
 findings to be dealt with first, or `not_yet`, and why. It is not called a verdict, which a
 finding has already (§5.4). Each reviewer gives one, last, in `conclusions.jsonl`; a later one takes the place of an
@@ -259,6 +268,8 @@ earlier, since a finding may come after it.
 - It is not rewritten once findings are settled. Each finding it names is shown with where
   it stands: "ready after F1 (fixed), F3 (open)", or `missing` if its line is gone.
 - Nothing acts on it. It is one reader's opinion, for whoever decides.
+- What is older than the change (§5.4) counts for none of this. A finding that a reviewer named and then corrects to be older stays named until it concludes again, which the answer to the correction says.
+- **The counts come from the tool**, with the answer to a conclusion: one reviewer had counted by hand, and wrong.
 
 The program (`conclusion.rs`) and the pane (`summary.ts`) each put it together, and both are
 held to the cases in `contract/adversarial-review/conclusions.json`.
@@ -284,7 +295,17 @@ file.
 | `resolution` | Free text, filled when status leaves `open`. |
 | `own_severity` | Optional. How severe whoever acted on it holds it to be. The reviewer's stays, and counts, order and filters go by that. |
 | `settled_command`, `settled_showed` | Optional, together. What was run to see what became of it, and what that showed. A new resolution without them, or opening the finding again, takes them away. |
+| `older` | Optional. True for a `high` or `medium` defect that was there before the change and has nothing to do with it. |
+| `was` | What the finding was before its reviewer corrected it, the oldest first. |
 | `verified` | Set when a verifier's verdict is applied (`deep`). |
+
+**Corrections.** `review_note` takes `replaces` with a finding: it takes the place of the one with its ID, which is kept in `was`. Without it a taken ID is refused, as a slip would
+wipe out another finding. It is allowed until the review is over, since places to look at come after a first conclusion, and refused once somebody settled the finding. What
+a verifier said of the old wording is not kept as said of the new. With several reviewers an ID that does not begin with a reviewer's name is refused, so that a slip does not hit another's finding; which of them sends a note nobody can tell.
+
+**Older defects** are recorded for every review of a change, and for none of existing code. They are listed apart, count for neither numbers nor conclusion, and may not be named in `after`: whoever reads the
+review decides on the change by it. The reviewer is not to look for them, and leaves out a lesser one. They have to be settled before closing, or they would be lost. A second look does not hand them
+over. Programs before 0.19.0 count them as the change's, which is stricter than need be.
 
 ### 5.5 Modes
 
@@ -468,7 +489,7 @@ session's timing tests run.
 §5.7 holds. The reviewer is a fresh one.
 
 - **It gets the earlier findings, and not what became of them.** That one was mended is a claim that the change works
-  (§5.1). Those marked invalid are left out, and the start says how many.
+  (§5.1). Those marked invalid are left out, and those older than that review's change, and the start says how many.
 - What the earlier review was itself to look at again, and did not find gone, is taken over, its ID with `E-` before it. So nothing is
   lost along a row of looks.
 - **`base` has only the mend looked at**, and the earlier findings checked off all the same: a merge in between was once twelve times the size of the
@@ -511,7 +532,7 @@ one's checklist and documents, and say nothing of it: of a profile the second ta
   only, and not for `deep`. The person's leave is asked for both before anything is made.
 - **A goal of its own** for the second: of 17 findings on one large change, reviewed by one model for two goals, only one was the same. With a goal alone the model and
   the effort are the first one's. Where the goals differ the comparison shows both, since what only one found may lie outside of what the other was asked.
-- **While a reviewer is at work its run's folder does not name the other.** One read it there. `pair` and `asked_as` lie in `pair-<run id>.json` beside the
+- **While a reviewer is at work its run's folder does not name the other.** One read it there. `pair` and `asked_as` lie in `aside-<run id>.json` beside the
   runs, and the finish takes them into `run.json`. To name it in the first run alone would leave the first reviewer to see it.
 - **Nothing holds an agent back** from reading what its user can. When one stops, Claude Code tells the plugin where its transcript
   is (`SubagentStop`), and the program looks there for the other run's name. Its form is not gone by, only that text. The comparison
@@ -530,7 +551,9 @@ one's checklist and documents, and say nothing of it: of a profile the second ta
 ```
 .adversarial-review/
   current                    pointer to the active run's directory
-  pair-<run-id>.json         §5.11: the other of two, while this one is at work
+  aside-<run-id>.json        while the run is at work, what its reviewer is not to
+                             know: §5.11 the other of two, §5.1 `look_at`; the
+                             finish takes both into run.json
   <run-id>/
     run.json                 run id, variant, review kind, mode, scope, base
                              commit, reviewer model and effort, profile,
@@ -559,6 +582,8 @@ one's checklist and documents, and say nothing of it: of a profile the second ta
     findings.jsonl           §5.4
     checks.jsonl             one {name, covered} per check run
     not_checked.jsonl        §5.3: one {what, kind, why} per gap
+    followed_up.jsonl        §5.3: one {gap, resolution, command, showed} per word
+                             on one; not there before the first
     conclusions.jsonl        §5.3: one {reviewer, says, after, why} each time a
                              reviewer concludes; runs from before 0.10.0 have
                              neither, and nothing is said of them

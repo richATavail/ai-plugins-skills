@@ -143,6 +143,8 @@ struct Open {
 	own: Vec<Listed>,
 	/// How many of its findings are invalid.
 	invalid: usize,
+	/// How many others are older than the change it was of.
+	older: usize,
 }
 
 impl Open {
@@ -157,9 +159,15 @@ impl Open {
 			));
 		}
 		let all = findings.len();
-		let own: Vec<Listed> = findings
+		let live: Vec<Finding> = findings
 			.into_iter()
 			.filter(|one| one.status != "invalid")
+			.collect();
+		let invalid = all - live.len();
+		let older = live.iter().filter(|one| one.is_older).count();
+		let own: Vec<Listed> = live
+			.into_iter()
+			.filter(|one| !one.is_older)
 			.map(Listed::of)
 			.collect();
 		let answers = earlier(run)?.unwrap_or_default();
@@ -181,22 +189,32 @@ impl Open {
 		Ok(Self {
 			facts,
 			before: before.collect(),
-			invalid: all - own.len(),
+			invalid,
+			older,
 			own,
 		})
 	}
 
-	/// That some are left out, if any are.
-	fn invalid(&self) -> Option<String> {
-		let (count, s, are) = match self.invalid {
-			0 => return None,
-			1 => (1, "", "is"),
-			count => (count, "s", "are"),
+	/// That some are left out, if any are, and why.
+	fn left_out(&self) -> Vec<String> {
+		let one = |(count, why): (usize, &str)| {
+			let (s, are) = match count {
+				0 => return None,
+				1 => ("", "is"),
+				_ => ("s", "are"),
+			};
+			Some(format!(
+				"{count} finding{s} of {} {are} left out, as {why}.",
+				self.facts.run_id
+			))
 		};
-		Some(format!(
-			"{count} finding{s} of {} {are} left out, as invalid.",
-			self.facts.run_id
-		))
+		[
+			(self.invalid, "invalid"),
+			(self.older, "older than the change"),
+		]
+		.into_iter()
+		.filter_map(one)
+		.collect()
 	}
 }
 
@@ -224,7 +242,7 @@ impl Since {
 			run_id: id,
 			tree: exact.tree,
 			base: exact.base,
-			notes: open.invalid().into_iter().collect(),
+			notes: open.left_out(),
 			..Self::default()
 		};
 		if let Some(pair) = &open.facts.pair {
@@ -269,7 +287,7 @@ impl Since {
 		if tree != Some(&self.tree) {
 			return Err("it saw another state".into());
 		}
-		self.notes.extend(other.invalid());
+		self.notes.extend(other.left_out());
 		// Both may have gone by one list.
 		let is_one = other.facts.since == open.facts.since;
 		let is_new = |one: &Listed| {

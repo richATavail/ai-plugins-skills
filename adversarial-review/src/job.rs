@@ -21,7 +21,7 @@ use crate::{
 	editor::{self, Places},
 	exact::{self, Named, Wanted},
 	finish::{address, finish},
-	git,
+	gaps, git,
 	handoff::{self, Chat},
 	install,
 	json::{self, Object},
@@ -31,7 +31,7 @@ use crate::{
 	path::told,
 	place::{Place, reviewed},
 	program::Said,
-	run::{self, Gap, Run, SEVERITIES, STATUSES},
+	run::{self, Run, SEVERITIES, STATUSES},
 	runs::{self, FOLDER, Settlement, Summary},
 	second,
 	settings::{Asked, Settings},
@@ -299,6 +299,9 @@ enum Runs {
 		since: Option<String>,
 		/// What another review of the same is done with.
 		second: Option<Box<Second>>,
+		/// Places the reviewers are asked about once they have concluded.
+		#[serde(default)]
+		look_at: Vec<String>,
 	},
 	/// To say what is set here.
 	Settings {
@@ -339,9 +342,11 @@ enum Runs {
 		/// The run.
 		run: String,
 		/// The findings' IDs.
-		findings: Vec<String>,
-		/// What they are now.
-		status: String,
+		findings: Option<Vec<String>>,
+		/// In their place, the IDs of what was not checked.
+		gaps: Option<Vec<String>>,
+		/// What the findings are now.
+		status: Option<String>,
 		/// What was done.
 		resolution: Option<String>,
 		/// How severe whoever acted on them holds them to be.
@@ -430,6 +435,9 @@ struct ToStart {
 	checks: Vec<Checked>,
 	/// What another review of the same is done with.
 	second: Option<Second>,
+	/// Places the reviewer is asked about once it has concluded.
+	#[serde(default)]
+	look_at: Vec<String>,
 }
 
 /// What the second of two reviews is done with.
@@ -657,13 +665,6 @@ fn locate(told_of: &mut Value, run: &Path, is_shared: bool) {
 	}
 }
 
-/// What was not checked, as an agent is told.
-fn gaps(gaps: &[Gap]) -> Value {
-	gaps.iter()
-		.map(|one| json!({"what": one.what, "kind": one.kind, "why": one.why}))
-		.collect()
-}
-
 /// Does what one of Claude's tools asks for.
 ///
 /// # Errors
@@ -722,11 +723,18 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 			building,
 			since,
 			second,
+			look_at,
 		} => {
 			let second = second.map(|one| *one);
 			let since = since.map(|run| find(&run, &cwd)).transpose()?;
 			let program = program.map(|one| *one);
-			let more = (program, building, since, second);
+			let more = More {
+				program,
+				building,
+				since,
+				second,
+				look_at,
+			};
 			started(&cwd, change, code, *choices, more, now)
 		}
 		Runs::Settings { cwd } => {
@@ -754,14 +762,27 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 				.iter()
 				.map(|(id, summary)| json!({"id": id, "summary": summary}))
 				.collect();
+			let older: Value = ended
+				.older
+				.iter()
+				.map(|(id, severity, summary)| {
+					json!({"id": id, "severity": severity, "summary": summary})
+				})
+				.collect();
+			let followed = &ended.followed;
 			Ok(json!({
 				"state": ended.state,
 				"report": ended.report.map(|report| address(&report)),
 				"counts": counts,
 				"coverage": coverage,
 				"high": high,
+				"older": older,
+				"look_at": ended.look_at,
 				"conclusion": ended.outcome.map(|one| one.told()),
-				"not_checked": ended.gaps.as_deref().map(gaps),
+				"not_checked": ended
+					.gaps
+					.as_deref()
+					.map(|gaps| gaps::told(gaps, followed)),
 				"moved_on": ended.moved_on.map(|one| one.told()),
 				"program_replaced": ended.is_replaced,
 				"earlier": ended.earlier.as_deref().map(second::told),
@@ -815,14 +836,22 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 			let summary = runs::summary(&run, now);
 			let mut told_of = standing(&summary);
 			let unchecked = run::gaps(&run);
-			let trouble =
-				[summary.outcome.as_ref().err(), unchecked.as_ref().err()];
+			let followed = run::followed(&run);
+			let trouble = [
+				summary.outcome.as_ref().err(),
+				unchecked.as_ref().err(),
+				followed.as_ref().err(),
+			];
 			told_of["unreadable"] =
 				trouble.into_iter().flatten().cloned().collect();
 			let outcome = summary.outcome.ok().flatten();
 			told_of["conclusion"] = outcome.map(|one| one.told()).into();
 			let unchecked = unchecked.ok().flatten();
-			told_of["not_checked"] = unchecked.as_deref().map(gaps).into();
+			let followed = followed.unwrap_or_default();
+			told_of["not_checked"] = unchecked
+				.as_deref()
+				.map(|gaps| gaps::told(gaps, &followed))
+				.into();
 			told_of["run"] = told(&run).into();
 			if let Some(cost) = Run::standing(&run)
 				.ok()
@@ -846,6 +875,7 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 			cwd,
 			run,
 			findings,
+			gaps,
 			status,
 			resolution,
 			severity,
@@ -860,6 +890,25 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 					text(&showed).unwrap_or_default(),
 				)
 			});
+			let findings = match (findings, gaps) {
+				(Some(findings), None) => findings,
+				(None, Some(gaps)) => {
+					if status.is_some() || severity.is_some() {
+						return Err(
+							"a gap has no status and no severity: give \
+						            resolution, what was done about it"
+								.into(),
+						);
+					}
+					let resolution = resolution.as_deref();
+					gaps::follow_up(&run, &gaps, resolution, proof)?;
+					return Ok(standing(&runs::summary(&run, now)));
+				}
+				_ => return Err("give either gaps or findings".into()),
+			};
+			let known = STATUSES.join(", ");
+			let status = status
+				.ok_or_else(|| format!("findings need a status: {known}"))?;
 			let given = Settlement {
 				status: &status,
 				resolution: resolution.as_deref(),
@@ -888,7 +937,12 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 			let run = find(&run, &cwd)?;
 			runs::close(&run, &by, &note, now)?;
 			let_go(&run);
-			Ok(standing(&runs::summary(&run, now)))
+			let mut told_of = standing(&runs::summary(&run, now));
+			match gaps::left(&run) {
+				Ok(left) => told_of["not_followed_up"] = left.into(),
+				Err(why) => told_of["unreadable"] = json!([why]),
+			}
+			Ok(told_of)
 		}
 		Runs::Reopen { cwd, run } => {
 			let run = find(&run, &cwd)?;
@@ -940,18 +994,27 @@ fn what(
 	})
 }
 
+/// What may go with a review that a person asks for.
+struct More {
+	/// What there is to run.
+	program: Option<Said>,
+	/// What is said of building.
+	building: Option<String>,
+	/// The run of an earlier review.
+	since: Option<PathBuf>,
+	/// What another review of the same is done with.
+	second: Option<Second>,
+	/// Places the reviewers are asked about once they have concluded.
+	look_at: Vec<String>,
+}
+
 /// Begins a run that a person asked for.
 fn started(
 	cwd: &Path,
 	change: Option<Changed>,
 	code: Option<Box<Code>>,
 	choices: Decided,
-	(program, building, since, second): (
-		Option<Said>,
-		Option<String>,
-		Option<PathBuf>,
-		Option<Second>,
-	),
+	more: More,
 	now: SystemTime,
 ) -> Result<Value, String> {
 	let is_deep = match &*choices.mode {
@@ -977,13 +1040,14 @@ fn started(
 		variant: Some(choices.variant),
 		is_deep,
 		described: choices.described,
-		program,
-		building,
-		since,
+		program: more.program,
+		building: more.building,
+		since: more.since,
 		checks: Vec::new(),
+		look_at: more.look_at,
 		is_by_session: false,
 	};
-	begun(cwd, order, second.as_ref(), now)
+	begun(cwd, order, more.second.as_ref(), now)
 }
 
 /// Begins a run that a session asks for by itself.
@@ -1013,6 +1077,7 @@ fn asked_for(given: ToStart, now: SystemTime) -> Result<Value, String> {
 		building: given.building,
 		since,
 		checks: given.checks,
+		look_at: given.look_at,
 		is_by_session: true,
 	};
 	begun(&cwd, order, given.second.as_ref(), now)
@@ -1038,8 +1103,12 @@ fn noted(given: Noted) -> Result<Value, String> {
 		            conclusion or read"
 			.into());
 	};
-	note::add(&find(&given.run, &given.cwd)?, &note)?;
-	Ok(json!({"recorded": true}))
+	let answer = note::add(&find(&given.run, &given.cwd)?, &note)?;
+	let mut told_of = json!({"recorded": true});
+	for (key, value) in answer {
+		told_of[key] = value;
+	}
+	Ok(told_of)
 }
 
 /// Keeps that an agent of a review began, was cut off, or what it used. The

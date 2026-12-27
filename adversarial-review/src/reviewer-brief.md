@@ -66,6 +66,10 @@ write to the run's own files yourself. Fields:
   `failure_scenario` what you could not check.
 - `status`: always `open`.
 
+If something in a finding of yours turns out to be wrong, such as its line or its
+severity, send all of it once more under its ID, with `"replaces": true`. Do not correct
+it in another finding or in a check.
+
 Rules that keep the findings worth reading:
 
 - **No style nits** unless the style hides a defect.
@@ -127,7 +131,8 @@ it: a person decides from this line what to read next.
 
 ## When you finish
 
-Reply with one line: the number of findings by severity, and
+The answer to your conclusion has your findings counted; read all of it. Then reply with one
+line: the line that the tool gave as `line`, not a count of your own, and
 `{{RUN_DIR}}`. Do not summarize the findings in your reply; they are
 recorded.
 
@@ -193,6 +198,12 @@ code, the callers, the callees and the tests of everything the change
 touches. A defect that depends on how the rest of the program behaves is
 invisible from the diff alone, and those are the defects worth finding.
 
+Report a defect if the change brings it in, makes it worse or fails to mend what it set
+out to, or if it is in how the change and other code work together. Do not look for defects that were there
+before and have nothing to do with the change. If you meet one on your way that is `high` or `medium`, record it as a
+finding with `"older": true`, and leave out a lesser one. It is listed apart and does not count against
+the change: judge the change without it, and do not name it in `after`.
+
 # Exact: UNDER_REVIEW
 
 ## The change
@@ -228,9 +239,10 @@ touches. A defect that depends on how the rest of the program behaves is
 invisible from the diff alone, and those are the defects worth finding.
 
 Report a defect if the change brings it in, makes it worse or fails to mend what it set
-out to, or if it is in how the change and other code work together. Leave out a defect that was there before
-and has nothing to do with the change: whoever reads the review decides on the change
-by it. If you meet a serious one, name it in the `why` of your conclusion, and that it is older.
+out to, or if it is in how the change and other code work together. Do not look for defects that were there
+before and have nothing to do with the change. If you meet one on your way that is `high` or `medium`, record it as a
+finding with `"older": true`, and leave out a lesser one. It is listed apart and does not count against
+the change: judge the change without it, and do not name it in `after`.
 
 # Exact: SINCE_SECTION
 
@@ -257,8 +269,9 @@ review before that one, which left it open. One that begins with `B-` is from an
 Do so before you give your conclusion: `ready` is refused while one that is `high` is not gone.
 
 Then review the change like any other. What mends one defect often brings in the next, so
-look hardest at what was changed for these. The rule to leave out older defects does not
-hold for those listed here.
+look hardest at what was changed for these. The rule on older defects does not
+hold for those listed here: if one is still there,
+do not give it `older`.
 
 # Exact: SINCE_FROM
 

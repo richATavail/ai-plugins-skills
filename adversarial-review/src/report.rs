@@ -247,6 +247,11 @@ fn finding(finding: &Finding, facts: &Facts) -> String {
 		&place,
 		&finding.verdict,
 		if is_unverified { "not verified" } else { "" },
+		if facts.is_asked_for(finding) {
+			"found or corrected after it was asked"
+		} else {
+			""
+		},
 		&finding.status,
 	];
 	let tags: Vec<&str> =
@@ -278,13 +283,35 @@ fn finding(finding: &Finding, facts: &Facts) -> String {
 		&esc(&finding.settled_showed),
 		"</dd>",
 	);
+	let was: String = finding
+		.was
+		.iter()
+		.map(|one| {
+			let place = match (&*one.file, one.line) {
+				("", _) => String::new(),
+				(file, 0) => format!(", {file}"),
+				(file, line) => format!(", {file}:{line}"),
+			};
+			let older = if one.is_older { ", older" } else { "" };
+			let head =
+				format!("{}{older}{place}: {}", one.severity, one.summary);
+			let scenario = esc(&one.failure_scenario);
+			format!("<li>{}<br>{scenario}</li>", esc(&head))
+		})
+		.collect();
+	let was = unless_empty(
+		"<dt>Corrected by its reviewer</dt><dd><details><summary>What it \
+		 said before</summary><ul class=\"also\">",
+		&was,
+		"</ul></details></dd>",
+	);
 	format!(
 		"<details class=\"finding sev-{severity}\"><summary>\
 		 <span class=\"badge\">{severity}</span>\
 		 <span class=\"id\">{id}</span>{summary}\
 		 <span class=\"tags\">{tags}</span></summary>\
 		 <div class=\"body\"><dl><dt>Failure scenario</dt>\
-		 <dd>{scenario}</dd>{evidence}{also}{resolution}{command}{showed}</dl></div></details>",
+		 <dd>{scenario}</dd>{evidence}{also}{resolution}{command}{showed}{was}</dl></div></details>",
 		severity = finding.severity,
 		id = esc(&finding.id),
 		summary = esc(&finding.summary),
@@ -340,6 +367,56 @@ fn findings(live: &[&Finding], facts: &Facts) -> String {
 	live.into_iter().map(|one| finding(one, facts)).collect()
 }
 
+/// The findings that are older than the change, which it does not wait for.
+fn older(older: &[&Finding], facts: &Facts) -> String {
+	if older.is_empty() {
+		return String::new();
+	}
+	format!(
+		"<h2>Older than the change</h2><p>These were there before, and count \
+		 neither for the numbers above nor for the conclusion. They are \
+		 settled like the others before the review is closed.</p>{}",
+		findings(older, facts)
+	)
+}
+
+/// What the reviewers were asked about once they had concluded, and what came
+/// of it.
+fn looked_at(run: &Run) -> String {
+	let Some(look) = &run.facts.look_at else {
+		return String::new();
+	};
+	let places: String = look
+		.places
+		.iter()
+		.map(|place| format!("<li>{}</li>", esc(place)))
+		.collect();
+	let given = run.conclusions.as_deref().unwrap_or_default();
+	let outcomes: String = look
+		.outcomes(&run.facts, given)
+		.into_iter()
+		.map(|(id, before, after)| {
+			let who = if id.is_empty() { "The reviewer" } else { id };
+			let words = match (before, after) {
+				(None, _) => "was not asked, since it never concluded".into(),
+				(Some(before), None) => {
+					format!("concluded {before}, and did not conclude again")
+				}
+				(Some(before), Some(after)) => {
+					format!(
+						"concluded {before}, and after it was asked {after}"
+					)
+				}
+			};
+			format!("<p>{}</p>", esc(&format!("{who} {words}.")))
+		})
+		.collect();
+	format!(
+		"\n<h2>Asked about after the first conclusion</h2><ul>{places}</ul>\
+		 {outcomes}"
+	)
+}
+
 /// The findings that were refuted, folded, so that a reader can see why.
 fn discarded(discarded: &[&Finding], facts: &Facts) -> String {
 	let body: String =
@@ -390,10 +467,23 @@ fn not_checked(run: &Run) -> String {
 	let Some(gaps) = &run.gaps else {
 		return String::new();
 	};
-	let items: String = unchecked(&run.facts, gaps)
+	let items: String = unchecked(&run.facts, gaps, &run.followed)
 		.iter()
-		.map(|(what, why)| {
-			format!("<li>{} &mdash; {}</li>", esc(what), esc(why))
+		.map(|one| {
+			let id =
+				unless_empty("<span class=\"id\">", &esc(&one.id), "</span> ");
+			let followed =
+				one.followed.as_ref().map_or_else(String::new, |followed| {
+					let ran = unless_empty(
+						" <code>",
+						&esc(&followed.command),
+						&format!("</code> showed: {}", esc(&followed.showed)),
+					);
+					let done = esc(&followed.resolution);
+					format!("<br>Followed up: {done}{ran}")
+				});
+			let (what, why) = (esc(&one.what), esc(&one.why));
+			format!("<li>{id}{what} &mdash; {why}{followed}</li>")
 		})
 		.collect();
 	let body = if !items.is_empty() {
@@ -467,7 +557,12 @@ fn compared(run: &Run) -> String {
 	let one = |one: &Finding| {
 		let (id, severity) = (esc(&one.id), esc(&one.severity_told()));
 		let summary = esc(&one.summary);
-		format!("{id} ({severity}, {}): {summary}", esc(&one.status))
+		let older = if one.is_older {
+			", older than the change"
+		} else {
+			""
+		};
+		format!("{id} ({severity}{older}, {}): {summary}", esc(&one.status))
 	};
 	let list = |title: &str, all: Vec<String>| {
 		let items: String =
@@ -646,6 +741,8 @@ fn coverage(scope: &Scope, excluded: &[Exclusion]) -> String {
 pub fn page(run: &Run) -> String {
 	let (dropped, live): (Vec<&Finding>, Vec<&Finding>) =
 		run.findings.iter().partition(|one| one.status == "invalid");
+	let (old, live): (Vec<&Finding>, Vec<&Finding>) =
+		live.into_iter().partition(|one| one.is_older);
 	let part = |name: &str| match name {
 		"TITLE" => esc(&format!("Adversarial review {}", run.facts.run_id)),
 		"STATE" => esc(&format!("State: {}", run.facts.state)),
@@ -658,11 +755,12 @@ pub fn page(run: &Run) -> String {
 		"COUNTS" => counts(&live),
 		"DIMENSIONS" => dimensions(&live),
 		"CHECKS" => checks(&run.checks),
-		"FINDINGS" => findings(&live, &run.facts),
+		"FINDINGS" => findings(&live, &run.facts) + &older(&old, &run.facts),
 		"DISCARDED" => discarded(&dropped, &run.facts),
 		"CONCLUSION" => {
 			moved_on(&run.facts)
 				+ &conclusion(run)
+				+ &looked_at(run)
 				+ &earlier(run)
 				+ &compared(run)
 		}

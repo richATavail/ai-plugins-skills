@@ -123,6 +123,10 @@ const RECHECKED = object(
   'for a second look: what became of something the earlier review found; a later one takes its place',
 )
 
+const LOOK_AT = texts(
+  'places and questions about them, up to ten, that the reviewer is given only with the answer to its first conclusion, which it may then revise. They ask and never state: not that something is right, wrong or done',
+)
+
 const FINDING = object(
   {
     id: text('F1, F2 and so on, in the order you record them, or as you were told'),
@@ -136,6 +140,8 @@ const FINDING = object(
     also_at: texts('other places with the same defect: file:line - a few words'),
     verdict: oneOf(['confirmed', 'plausible'], 'confirmed only when you traced or ran the scenario'),
     status: oneOf(['open'], 'always open'),
+    older: { type: 'boolean', description: 'for a change: true for a high or medium defect that was there before and has nothing to do with it; it does not count against the change' },
+    replaces: { type: 'boolean', description: 'true to correct the finding of yours that has this ID, by giving all of it once more; what it said before is kept' },
   },
   ['id', 'severity', 'dimension', 'summary', 'failure_scenario', 'verdict'],
   'a defect you confirmed',
@@ -202,6 +208,7 @@ export const TOOLS: readonly Tool[] = [
         since: SINCE,
         checks: CHECKS,
         second: SECOND,
+        look_at: LOOK_AT,
       },
       ['described'],
     ),
@@ -222,8 +229,8 @@ export const TOOLS: readonly Tool[] = [
     description:
       'The runs of /adversarial-review. settings gives what is set here; start begins one that a person asked for, writes the reviewer’s ' +
       'brief, and gives the agents or the workflow to launch; finish ends one and gives ' +
-      'the report, the conclusion, what was not checked, counts and high findings, what it cost at list prices, and for an exact state in moved_on how the worktree differs from it by now, what became of an earlier review’s findings in earlier and in since_gap what came after it and was not looked at, whether a program that was there was replaced meanwhile, what the reviewers left of their trials, and in holds what the review holds on disk, once what git ignores in the reviewer’s copy, such as build output, was removed; list and find say where runs stand, what they hold on disk now, what in one cannot be read, and, where the worktrees of a repository share one place for them, the root that its files are in; set records what became of findings; compare puts the two reviews of a start with second, or any two of one state, side by side, and keeps which of their findings are one defect; verdicts records what ' +
-      'verifiers made of them; close marks a run whose findings are all dealt with; reopen undoes that. Never edit a run’s files yourself.',
+      'the report, the conclusion, what was not checked, counts and high findings, in older those that were there before the change, in look_at what came of the places that were asked about, what it cost at list prices, and for an exact state in moved_on how the worktree differs from it by now, what became of an earlier review’s findings in earlier and in since_gap what came after it and was not looked at, whether a program that was there was replaced meanwhile, what the reviewers left of their trials, and in holds what the review holds on disk, once what git ignores in the reviewer’s copy, such as build output, was removed; list and find say where runs stand, what they hold on disk now, what in one cannot be read, and, where the worktrees of a repository share one place for them, the root that its files are in; set records what became of findings, or of what was not checked; compare puts the two reviews of a start with second, or any two of one state, side by side, and keeps which of their findings are one defect; verdicts records what ' +
+      'verifiers made of them; close marks a run whose findings are all dealt with, and names in not_followed_up what nobody checked since; reopen undoes that. Never edit a run’s files yourself.',
     inputSchema: object(
       {
         action: oneOf(['settings', 'start', 'finish', 'list', 'find', 'set', 'compare', 'verdicts', 'close', 'reopen'], 'what to do'),
@@ -265,6 +272,7 @@ export const TOOLS: readonly Tool[] = [
         building: BUILDING,
         since: SINCE,
         second: SECOND,
+        look_at: LOOK_AT,
         with: text('compare: another finished run of the same state, base and paths, which need not have been started together with this one; left out, the other of its pair'),
         same: list({ type: 'array', items: { type: 'string' } }, 'compare: the findings that are one defect, each pair as the ID in this run and the ID in the other; empty where none is. It is kept in both, if they lie in one folder, and a run keeps one partner. Left out, compare only tells'),
         failed: texts('finish: the reviewers that did not finish, such as P2, or D2 of a deep review'),
@@ -273,7 +281,8 @@ export const TOOLS: readonly Tool[] = [
           'list: only pending, resolved, closed or unreadable runs. set: what the findings are now: fixed, invalid (its premise is wrong), deferred or open',
         ),
         findings: texts('set: the findings’ IDs, all changed or none'),
-        resolution: text('set: what changed, why it is invalid, or where a deferred one went; needed for several at once'),
+        gaps: texts('set, in place of findings: the IDs of what was not checked, such as N1, with resolution for what was done about it or where it went; without status and severity'),
+        resolution: text('set: what changed, why it is invalid, or where a deferred one went; needed for several at once, and for gaps'),
         severity: oneOf(['high', 'medium', 'low'], 'set: how bad whoever acts on the findings holds them to be, where they say so; the reviewer’s stays beside it'),
         command: text('set: the command that showed what became of the findings; goes with showed'),
         showed: text('set: what that command showed'),

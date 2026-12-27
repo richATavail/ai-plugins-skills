@@ -132,7 +132,7 @@ test('a change is reviewed, its findings settled, and the run closed and deleted
   await call(cwd, 'review_run', { action: 'verdicts', run, verdicts })
   const ended = await call(cwd, 'review_run', { action: 'finish', run })
   assert.deepEqual(ended.counts, { high: 1, medium: 0, low: 0 })
-  assert.deepEqual([ended.conclusion.words, ended.not_checked], ['ready after F1 (open)', [gap]])
+  assert.deepEqual([ended.conclusion.words, ended.not_checked], ['ready after F1 (open)', [{ id: 'N1', ...gap }]])
   assert.deepEqual(ended.high, [{ id: 'F1', summary: finding('F1', 'high').summary }])
   assert.match(readFileSync(fileURLToPath(ended.report), 'utf8'), /it&#x27;s &quot;so&quot; &lt;b&gt; \$\(x\) é/)
 
@@ -296,7 +296,7 @@ test('the pane and the program put conclusions together alike', () => {
     case: string
     reviewers: string[]
     failed: string[]
-    findings: [string, string, string][]
+    findings: [string, string, string, string?][]
     given: [string, string, string[]][]
     title: string
   }[]
@@ -308,7 +308,7 @@ test('the pane and the program put conclusions together alike', () => {
     const who = named[0]?.id.startsWith('P') ? { reviewers: named } : named.length > 0 ? { mode: 'deep', dimension_reviewers: named } : {}
     const view = buildRun(
       JSON.stringify({ run_id: 'r', state: 'complete', ...who }),
-      lines(findings.map(([id, severity, status]) => ({ id, severity, status }))),
+      lines(findings.map(([id, severity, status, older]) => ({ id, severity, status, older: older === 'older' }))),
       '',
       '',
       { gaps: '', conclusions: lines(given.map(([reviewer, says, after]) => ({ reviewer, says, after, why: 'w' }))) },

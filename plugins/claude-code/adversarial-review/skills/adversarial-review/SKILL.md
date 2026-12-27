@@ -1,7 +1,7 @@
 ---
 name: adversarial-review
-description: "Run an independent reviewer over a change, or over existing code at chosen paths: it reads the code, what surrounds it and the governing documents, tries to show where they disagree, and writes findings plus a static HTML report to .adversarial-review/. Works on any code, including code you wrote yourself. Usage: /adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <file or folder>... [--exclude <file or folder>]...] [--goal \"<what must be true>\" | --goal-from <tracker id>] [--profile <name>] [--since <run>] [--second <profile>] [--second-goal \"<what must be true>\"] [--build <command> [--program <path>] | --program [<path> --built-from <commit>] | --no-program] [--no-build] [--no-wovenspec] [deep]"
-argument-hint: "[--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [--goal \"<text>\" | --goal-from <id>] [--profile <name>] [--since <run>] [--second <profile>] [--second-goal \"<what must be true>\"] [--build <command> [--program <path>] | --program [<path> --built-from <commit>] | --no-program] [--no-build] [--no-wovenspec] [deep]"
+description: "Run an independent reviewer over a change, or over existing code at chosen paths: it reads the code, what surrounds it and the governing documents, tries to show where they disagree, and writes findings plus a static HTML report to .adversarial-review/. Works on any code, including code you wrote yourself. Usage: /adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <file or folder>... [--exclude <file or folder>]...] [--goal \"<what must be true>\" | --goal-from <tracker id>] [--profile <name>] [--since <run>] [--second <profile>] [--second-goal \"<what must be true>\"] [--look-at \"<place or question>\"]... [--build <command> [--program <path>] | --program [<path> --built-from <commit>] | --no-program] [--no-build] [--no-wovenspec] [deep]"
+argument-hint: "[--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [--goal \"<text>\" | --goal-from <id>] [--profile <name>] [--since <run>] [--second <profile>] [--second-goal \"<what must be true>\"] [--look-at \"<place or question>\"]... [--build <command> [--program <path>] | --program [<path> --built-from <commit>] | --no-program] [--no-build] [--no-wovenspec] [deep]"
 disable-model-invocation: true
 ---
 
@@ -33,8 +33,8 @@ tool refuses, it says why: mend that, or show it.
 Recognized: `deep`, `--no-wovenspec`, `--goal "<text>"`,
 `--goal-from <id>`, `--profile <name>`, `--branch [<base>]`, `--uncommitted`, `--staged`,
 `--commit <commit>`, `--tree <tree>`, `--patch <file>`, `--base <base>`, `--build <command>`,
-`--since <run>`, `--second <profile>`, `--second-goal "<text>"`, `--program [<path>]`, `--built-from <commit>`, `--no-program`, `--no-build`, and `--path <path>`
-and `--exclude <path>`, each of the last two any number of times. Split them as a shell would,
+`--since <run>`, `--second <profile>`, `--second-goal "<text>"`, `--look-at "<text>"`, `--program [<path>]`, `--built-from <commit>`, `--no-program`, `--no-build`, and `--path <path>`
+and `--exclude <path>`, each of the last two and `--look-at` any number of times. Split them as a shell would,
 quotes included. Anything else, `--exclude` without `--path`, `--base`
 without one of `--staged`, `--commit`, `--tree` and `--patch`, `--tree` without `--base` or `--since`, or more than one
 of `--branch`, `--uncommitted`, `--path` and those four: print the usage line from the
@@ -61,6 +61,9 @@ or begins with `--`.
   those in its place. It costs a second review.
 - **`--second-goal "<text>"`**: the same, with or without `--second`: `goal` in `second`, verbatim, for the second reviewer alone. Without `--second` it
   is done as the first is.
+- **`--look-at "<text>"`**: with any scope, up to ten: `look_at` in §5, each verbatim. A place, or a question about one. The reviewer is
+  given them only once it has concluded, and may then revise that. Never tell it of them yourself, nor that something is to come. If one
+  states that something works or was done, ask the user to put it as a question.
 - **`--build`, `--program`, `--built-from`, `--no-program`**: only with one of those four. A program
   that the reviewer may run: `program` in §5, with `--build` as `build`, `--program` as `path`, `--built-from` as
   `built_from`, and `--no-program` as `none` `true`. If the user says in so many words that it is a debug or a release build, add
@@ -160,10 +163,11 @@ fifth in a second call.
  "program": {"build": "<command>", "path": "<path>"},
  "building": "none",
  "since": "<run>",
- "second": {"profile": "<a profile's name>", "goal": "<the second one's goal, verbatim>"}}
+ "second": {"profile": "<a profile's name>", "goal": "<the second one's goal, verbatim>"},
+ "look_at": ["<each --look-at, verbatim>"]}
 ```
 
-Leave out `building` without `--no-build`, `goal` for a blind review, `commit`, `tree` and `patch` but for the scope of that name, `unit` for the whole change, and `dimensions`
+Leave out `building` without `--no-build`, `look_at` without `--look-at`, `goal` for a blind review, `commit`, `tree` and `patch` but for the scope of that name, `unit` for the whole change, and `dimensions`
 except for `deep`: there they are the names of those that §6b runs, in the same order, so
 that the report can say whose work is missing. Leave out `profile` without one, and each model
 and effort that nobody chose: they are then as set. A goal the
@@ -234,7 +238,7 @@ verdict was applied to, those of a failed reviewer among them.
 1. `review_run` with `{"action": "finish", "run": "<run>"}`, and `"is_failed": true`
    if the reviewer failed (or, for `deep`, every dimension failed). For `deep`, add the
    workflow's `failedReviewers` as `failed`, unless it is empty.
-2. If its `state` is `failed`, say what happened, and stop. A review that produced
+2. If its `state` is `failed`, say what happened, with `look_at` if there is one, and stop. A review that produced
    no checks and no findings did not run, so that is `failed` too. If the tool
    refuses because of a damaged line, show the error and the file; do not edit the
    reviewer's output to make it pass. The run would then go on for good, so ask the
@@ -242,8 +246,8 @@ verdict was applied to, those of a failed reviewer among them.
    which keeps the files as they are.
 3. Tell the user, in this order: the conclusion, as `conclusion.words` has it, with
    each `why` in `conclusion.given` as the reviewer wrote it; what was not checked,
-   from `not_checked`; for an exact state the `words` of `moved_on`, unless it is `null`, for a second look the `words` of `earlier`, and each in it that is not `gone`, unless it is `null`, and `since_gap`, unless that is `null`; where `program_replaced` is `true`, that the program was replaced while the reviewer ran it; the `counts` by severity, and the one-line summary of each finding
-   in `high`; the `words` and `took` of `cost`, unless it is `null`; the `words` and `names` of `left`, unless it is `null`, as the reviewer's trials in the run's directory; the `words` of `holds`, unless it is `null`, as what the review holds on disk until it is closed; and the `report`, which is a `file://` address. Say which review it
+   from `not_checked`, each with its `id`; unless `look_at` is `null`, what each reviewer in it concluded `before` it was asked about the places and `after`, or that it did not conclude again, and in `found` which findings came of it; for an exact state the `words` of `moved_on`, unless it is `null`, for a second look the `words` of `earlier`, and each in it that is not `gone`, unless it is `null`, and `since_gap`, unless that is `null`; where `program_replaced` is `true`, that the program was replaced while the reviewer ran it; the `counts` by severity, and the one-line summary of each finding
+   in `high`; each finding in `older` with its severity, as one that was there before the change and does not count against it; the `words` and `took` of `cost`, unless it is `null`; the `words` and `names` of `left`, unless it is `null`, as the reviewer's trials in the run's directory; the `words` of `holds`, unless it is `null`, as what the review holds on disk until it is closed; and the `report`, which is a `file://` address. Say which review it
    was: goal-checked or blind. The conclusion is the reviewer's: do not soften it, argue
    with it or add your own. Where `says` in it is `null`, say plainly that there is none and whose
    is missing.
@@ -266,7 +270,9 @@ verdict was applied to, those of a failed reviewer among them.
    >
    > `command` and `showed` go together and may be left out. Add `"severity"` where you
    > hold a finding to be worse or milder than its reviewer did; both are kept.
-   > `close` refuses while any finding is `open`. Do not delete the run.
+   > `close` refuses while any finding is `open`, also one that is older than the change: that is
+   > mostly `deferred`, with its ticket. Where somebody checks what was not checked, record it with
+   > `"gaps": ["N1"]` in place of `findings`, and `resolution` without `status`. Do not delete the run.
 
    With `--goal-from <id>`, name that id in the suggested `note`.
 

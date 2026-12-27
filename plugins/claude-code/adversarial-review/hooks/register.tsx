@@ -150,6 +150,7 @@ async function viewOf($: EngineInterface, spot: Spot): Promise<RunView> {
   const view = buildRun(runText, await $.fs.read(`${folder}/findings.jsonl`), await readOptional($, `${folder}/checks.jsonl`), spot.above, {
     gaps: await readIfThere($, `${folder}/not_checked.jsonl`),
     conclusions: await readIfThere($, `${folder}/conclusions.jsonl`),
+    followed: await readIfThere($, `${folder}/followed_up.jsonl`),
   })
   const cost = costOf(folder)
   if (places.folders.length === 0 && !namesWorktree(runText)) return { ...view, folder, cost }
@@ -1124,18 +1125,18 @@ export const register: Register = on => {
         {view.reviewer !== '' && <Text dimColor>{view.reviewer}</Text>}
         {view.cost !== '' && <Text dimColor>{view.cost}</Text>}
         <Text>
-          {high} high · {medium} medium · {low} low
+          {high} high · {medium} medium · {low} low{view.older > 0 ? ` · ${view.older} older than the change` : ''}
         </Text>
         {view.movedOn !== '' && <Text bold>{view.movedOn}</Text>}
         {view.conclusion !== '' && <Text bold>{view.conclusion}</Text>}
         {explaining && view.reasons.map((why, at) => <Text key={`why:${at}`}>{why}</Text>)}
-        {view.gaps.length > 0 && (
+        {view.gaps.some(gap => gap.followedUp === undefined) && (
           <Text bold={explaining} dimColor={!explaining}>
-            {`${view.gaps.length} not checked`}
+            {`${view.gaps.filter(gap => gap.followedUp === undefined).length} not checked`}
           </Text>
         )}
         {explaining &&
-          view.gaps.map(({ what, why }, at) => (
+          view.gaps.map(({ what, why, followedUp }, at) => (
             <Box key={`gap:${at}`}>
               <Box flexShrink={0}>
                 <Text>{'– '}</Text>
@@ -1143,6 +1144,7 @@ export const register: Register = on => {
               <Box flexDirection="column">
                 <Text>{what}</Text>
                 <Text dimColor>{why}</Text>
+                {followedUp !== undefined && <Text dimColor>{`Followed up: ${followedUp}`}</Text>}
               </Box>
             </Box>
           ))}
@@ -1209,7 +1211,7 @@ export const register: Register = on => {
           <Button
             key={f.id}
             label={clip(
-              `${f.id === selected ? '▸' : ' '} ${f.severity.charAt(0).toUpperCase()} ${f.id} ${f.summary}`,
+              `${f.id === selected ? '▸' : ' '} ${f.severity.charAt(0).toUpperCase()} ${f.id} ${f.isOlder ? '(older) ' : ''}${f.summary}`,
               labelWidth,
             )}
             onPress={() => select($, view.codeRoot, f)}
@@ -1253,6 +1255,7 @@ export const register: Register = on => {
           <Text bold>{detail.summary}</Text>
           <Text dimColor>
             {severityText(detail)} · {detail.dimension} · {detail.verdict}
+            {detail.isOlder ? ' · older than the change' : ''}
             {detail.isUnverified ? ' · not verified' : ''} · {detail.status}
           </Text>
           <Text dimColor>{where}</Text>
