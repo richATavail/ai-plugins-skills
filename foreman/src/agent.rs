@@ -1,0 +1,368 @@
+//! The agents that a session started, as Claude Code tells of them.
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use crate::{
+	happened,
+	piece::{self, PieceId, Which},
+	settings::Settings,
+	text::{Moment, line},
+	trouble::Result,
+};
+
+/// An agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Agent {
+	/// Claude's ID of it, by which it is sent messages.
+	pub id: String,
+	/// The session that started it.
+	pub session: String,
+	/// The piece it works on.
+	pub piece: Option<PieceId>,
+	/// What it was called when it was started.
+	pub title: String,
+	/// What it was told to do.
+	pub task: String,
+	/// Its model.
+	pub model: Option<String>,
+	/// When it began.
+	pub began_at: Moment,
+	/// When it last gave a sign of life.
+	pub seen_at: Moment,
+	/// Since when it waits for its own background work.
+	pub waits_since: Option<Moment>,
+	/// When it ended.
+	pub ended_at: Option<Moment>,
+	/// When it handed in a report.
+	pub reported_at: Option<Moment>,
+	/// Whether it ended with work left lying.
+	pub is_unfinished: bool,
+	/// The file with all it said and did.
+	pub transcript: Option<String>,
+}
+
+/// The columns that [`agent_of`] reads.
+const AGENT: &str = "id, session, piece, title, task, model, began_at, seen_at,
+	waits_since, ended_at, reported_at, is_unfinished, transcript";
+
+/// An agent from a row of [`AGENT`].
+fn agent_of(row: &Row<'_>) -> rusqlite::Result<Agent> {
+	let moment = |at| {
+		Ok::<_, rusqlite::Error>(row.get::<_, Option<i64>>(at)?.map(Moment))
+	};
+	Ok(Agent {
+		id: row.get(0)?,
+		session: row.get(1)?,
+		piece: row.get::<_, Option<u32>>(2)?.map(PieceId),
+		title: row.get(3)?,
+		task: row.get(4)?,
+		model: row.get(5)?,
+		began_at: Moment(row.get(6)?),
+		seen_at: Moment(row.get(7)?),
+		waits_since: moment(8)?,
+		ended_at: moment(9)?,
+		reported_at: moment(10)?,
+		is_unfinished: row.get(11)?,
+		transcript: row.get(12)?,
+	})
+}
+
+/// What an agent was started with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Began {
+	/// Claude's ID of it.
+	pub id: String,
+	/// What it is called.
+	pub title: String,
+	/// What it is told to do.
+	pub task: String,
+	/// Its model.
+	pub model: Option<String>,
+	/// The agent that started it, where that was no session itself.
+	pub parent: Option<String>,
+}
+
+/// The piece that an agent works on: the one named in its task, else the one
+/// whose folder is named there, else its parent's.
+fn piece_for(
+	read: &Connection,
+	project: &str,
+	began: &Began,
+) -> Result<Option<PieceId>> {
+	let open = piece::all(read, project, Which::Open)?;
+	let named = PieceId::first_in(&began.title)
+		.or_else(|| PieceId::first_in(&began.task));
+	if let Some(id) = named.filter(|id| open.iter().any(|it| it.id == *id)) {
+		return Ok(Some(id));
+	}
+	let in_folder = open.iter().find(|piece| {
+		piece
+			.worktree
+			.as_ref()
+			.is_some_and(|folder| began.task.contains(folder.as_str()))
+	});
+	if let Some(piece) = in_folder {
+		return Ok(Some(piece.id));
+	}
+	let Some(parent) = &began.parent else {
+		return Ok(None);
+	};
+	let parents: Option<Option<u32>> = read
+		.query_row("SELECT piece FROM agents WHERE id = ?1", [parent], |row| {
+			row.get(0)
+		})
+		.optional()?;
+	Ok(parents.flatten().map(PieceId))
+}
+
+/// Records that an agent began.
+///
+/// # Errors
+/// That it could not be written.
+pub fn began(
+	write: &Connection,
+	(project, session): (&str, &str),
+	began: &Began,
+	now: Moment,
+) -> Result<()> {
+	let piece = piece_for(write, project, began)?;
+	let title = line(&began.title);
+	// One that is woken again after its end begins anew.
+	write.execute(
+		"INSERT INTO agents (id, project, session, piece, title, task, model,
+			began_at, seen_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
+		 ON CONFLICT (id) DO UPDATE SET seen_at = ?8, waits_since = NULL,
+			ended_at = NULL, silence_told_at = NULL, is_unfinished = 0",
+		params![
+			began.id,
+			project,
+			session,
+			piece.map(|it| it.0),
+			title,
+			began.task,
+			began.model,
+			now.0
+		],
+	)?;
+	let model = began.model.as_deref().unwrap_or("an agent");
+	happened::note(
+		write,
+		project,
+		(piece, None),
+		now,
+		"agent began",
+		&format!("{model}: {title}"),
+	)
+}
+
+/// Records signs of life. An agent that acts no longer waits.
+///
+/// # Errors
+/// That it could not be written.
+pub fn seen(write: &Connection, ids: &[String], now: Moment) -> Result<()> {
+	for id in ids {
+		write.execute(
+			"UPDATE agents SET seen_at = ?2, waits_since = NULL,
+				silence_told_at = NULL, ended_at = NULL
+			 WHERE id = ?1",
+			params![id, now.0],
+		)?;
+	}
+	Ok(())
+}
+
+/// Records that an agent waits for its own background work.
+///
+/// # Errors
+/// That it could not be written.
+pub fn waits(write: &Connection, id: &str, now: Moment) -> Result<()> {
+	write.execute(
+		"UPDATE agents SET seen_at = ?2, silence_told_at = NULL,
+			waits_since = COALESCE(waits_since, ?2) WHERE id = ?1",
+		params![id, now.0],
+	)?;
+	Ok(())
+}
+
+/// Records that an agent ended. `has_left_work` says that its piece has
+/// changes nobody committed, or a job of its was cut off.
+///
+/// # Errors
+/// That it could not be written.
+pub fn ended(
+	write: &Connection,
+	project: &str,
+	id: &str,
+	(how, has_reported): (&str, bool),
+	has_left_work: bool,
+	now: Moment,
+) -> Result<()> {
+	let Some(agent) = find(write, id)? else {
+		return Ok(());
+	};
+	write.execute(
+		"UPDATE agents SET seen_at = ?2, ended_at = ?2, ended_how = ?3,
+			waits_since = NULL, is_unfinished = ?5,
+			reported_at = CASE WHEN ?4 THEN ?2 ELSE reported_at END
+		 WHERE id = ?1",
+		params![id, now.0, how, has_reported, has_left_work],
+	)?;
+	let left = if has_left_work { ", unfinished" } else { "" };
+	happened::note(
+		write,
+		project,
+		(agent.piece, None),
+		now,
+		"agent ended",
+		&format!("{}: {how}{left}", agent.title),
+	)
+}
+
+/// Records where the file lies with all that an agent said and did.
+///
+/// # Errors
+/// That it could not be written.
+pub fn has_transcript(write: &Connection, id: &str, path: &str) -> Result<()> {
+	write.execute(
+		"UPDATE agents SET transcript = ?2 WHERE id = ?1",
+		[id, path],
+	)?;
+	Ok(())
+}
+
+/// One agent, where the record knows it.
+///
+/// # Errors
+/// That it could not be read.
+pub fn find(read: &Connection, id: &str) -> Result<Option<Agent>> {
+	Ok(read
+		.query_row(
+			&format!("SELECT {AGENT} FROM agents WHERE id = ?1"),
+			[id],
+			agent_of,
+		)
+		.optional()?)
+}
+
+/// A project's agents that have not ended, the oldest first.
+///
+/// # Errors
+/// That they could not be read.
+pub fn open(read: &Connection, project: &str) -> Result<Vec<Agent>> {
+	let mut asked = read.prepare_cached(&format!(
+		"SELECT {AGENT} FROM agents WHERE project = ?1 AND ended_at IS NULL
+		 ORDER BY began_at, id"
+	))?;
+	let rows = asked.query_map([project], agent_of)?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The agents of a project's open pieces that ended with work left lying, and
+/// after which no other was started on the same piece.
+///
+/// # Errors
+/// That they could not be read.
+pub fn unfinished(read: &Connection, project: &str) -> Result<Vec<Agent>> {
+	let mut asked = read.prepare_cached(&format!(
+		"SELECT {AGENT} FROM agents AS it WHERE project = ?1
+			AND ended_at IS NOT NULL AND is_unfinished
+			AND NOT EXISTS (SELECT 1 FROM agents AS later
+				WHERE later.project = it.project AND later.piece = it.piece
+				AND later.began_at > it.began_at)
+		 ORDER BY ended_at"
+	))?;
+	let rows = asked.query_map([project], agent_of)?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The agents of a session that have given no sign of life for too long, and
+/// of which it was not told yet. They count as told by this. One with a job
+/// at work or in line on its piece is not silent.
+///
+/// # Errors
+/// That they could not be read or written.
+pub fn silent(
+	write: &Connection,
+	(project, session): (&str, &str),
+	settings: &Settings,
+	now: Moment,
+) -> Result<Vec<Agent>> {
+	let mut asked = write.prepare(&format!(
+		"SELECT {AGENT} FROM agents AS it WHERE project = ?1 AND session = ?2
+			AND ended_at IS NULL AND silence_told_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.project = it.project
+				AND jobs.piece = it.piece AND jobs.ended_at IS NULL)"
+	))?;
+	let rows = asked.query_map([project, session], agent_of)?;
+	let all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+	let silent: Vec<Agent> = all
+		.into_iter()
+		.filter(|agent| {
+			let most = if agent.waits_since.is_some() {
+				settings.waiting_minutes
+			} else {
+				settings.silent_minutes
+			};
+			now.seconds_since(agent.seen_at) >= most * 60
+		})
+		.collect();
+	for agent in &silent {
+		write.execute(
+			"UPDATE agents SET silence_told_at = ?2 WHERE id = ?1",
+			params![agent.id, now.0],
+		)?;
+		happened::note(
+			write,
+			project,
+			(agent.piece, None),
+			now,
+			"agent silent",
+			&agent.title,
+		)?;
+	}
+	Ok(silent)
+}
+
+/// The agents of a session whose report nothing was recorded after: no job, no
+/// commit, no note or follow-up on its piece. `committed_at` gives when the last
+/// commit of a piece was made.
+///
+/// # Errors
+/// That they could not be read.
+pub fn half_done(
+	read: &Connection,
+	(project, session): (&str, &str),
+	committed_at: impl Fn(PieceId) -> Option<Moment>,
+) -> Result<Vec<Agent>> {
+	let mut asked = read.prepare(&format!(
+		"SELECT {AGENT} FROM agents AS it WHERE project = ?1 AND session = ?2
+			AND reported_at IS NOT NULL AND piece IS NOT NULL
+			AND EXISTS (SELECT 1 FROM pieces WHERE pieces.project = it.project
+				AND number = it.piece AND landed_at IS NULL
+				AND dropped_at IS NULL)
+			AND NOT EXISTS (SELECT 1 FROM agents AS later
+				WHERE later.project = it.project AND later.piece = it.piece
+				AND later.id <> it.id AND later.began_at >= it.reported_at)
+			AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.project = it.project
+				AND jobs.piece = it.piece AND asked_at >= it.reported_at)
+			AND NOT EXISTS (SELECT 1 FROM follow_ups AS f
+				WHERE f.project = it.project AND f.piece = it.piece
+				AND created_at >= it.reported_at)
+			AND NOT EXISTS (SELECT 1 FROM happened AS h
+				WHERE h.project = it.project AND h.piece = it.piece
+				AND at >= it.reported_at
+				AND what IN ('note', 'holds', 'reviewed', 'changed'))
+		 ORDER BY reported_at"
+	))?;
+	let rows = asked.query_map([project, session], agent_of)?;
+	let mut half = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+	half.retain(|agent| {
+		let committed = agent.piece.and_then(&committed_at);
+		// Git gives the second alone.
+		let after = |at: Moment| {
+			agent.reported_at.is_some_and(|told| at.0 + 999 >= told.0)
+		};
+		!committed.is_some_and(after)
+	});
+	Ok(half)
+}

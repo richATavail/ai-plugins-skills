@@ -195,6 +195,7 @@ CREATE TABLE jobs (
   peak INTEGER NOT NULL DEFAULT 0,
   ran_ms INTEGER NOT NULL DEFAULT 0,
   stop_asked_at INTEGER,
+  stop_told_at INTEGER,
   exit INTEGER,
   ended_by TEXT,
   tree TEXT,

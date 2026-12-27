@@ -1,0 +1,1137 @@
+//! What the Claude Code plugin asks for: one JSON object in, one JSON value
+//! out.
+//!
+//! The plugin holds no rules of its own. It passes on what Claude calls its
+//! tools with, and what Claude Code tells of the session and its agents, and
+//! does what it is answered. The two are delivered together, so an ask may
+//! change whenever its use there does. The cases in `contract/foreman` hold
+//! both to it.
+
+use std::{
+	collections::BTreeMap,
+	path::{Path, PathBuf},
+};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+	agent::{self, Began},
+	approval, code, flag,
+	follow::{self, Due, End},
+	git, happened, install,
+	job::JobKind,
+	kind::{Step, any_of},
+	link::{Link, ledger},
+	outcome, page,
+	piece::{self, Given, Landing, PieceId, Subject, Which},
+	project,
+	session::{self, Context},
+	settings::Settings,
+	stage::Grounds,
+	state::{self, Asker, State},
+	store::Store,
+	text::{Moment, line},
+	trouble::{Result, Trouble, refused},
+};
+
+/// What every ask says of who asks.
+#[derive(Debug, Deserialize)]
+struct Whose {
+	/// The Claude session.
+	session: String,
+	/// The folder it is in.
+	folder: PathBuf,
+	/// The tokens of its context in use.
+	tokens: Option<u64>,
+	/// The tokens there is room for.
+	window: Option<u64>,
+}
+
+/// An ask, ready to be done.
+struct Asking {
+	/// The person's own folder.
+	home: PathBuf,
+	/// The record.
+	store: Store,
+	/// The project.
+	project: String,
+	/// The session.
+	session: String,
+	/// When it was asked.
+	now: Moment,
+}
+
+/// Where the record lies in the person's folder.
+#[must_use]
+pub fn record(home: &Path) -> PathBuf {
+	home.join(".claude/foreman/foreman.db")
+}
+
+/// Reads what was given, or says what is wrong with it.
+fn read<T: for<'a> Deserialize<'a>>(given: &Value) -> Result<T> {
+	T::deserialize(given).map_err(|error| {
+		Trouble::Refused(format!("that was not understood: {error}"))
+	})
+}
+
+/// Does what the plugin asks.
+///
+/// # Errors
+/// Why it was not done, in words for whoever asked.
+pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
+	if what == "install" {
+		#[derive(Deserialize)]
+		struct Install {
+			/// Whether only a copy that is there is brought up to date.
+			is_update: bool,
+		}
+		let Install { is_update } = read(given)?;
+		let folder = home.join(".claude/foreman/bin");
+		let copy =
+			install::keep(&folder, is_update).map_err(Trouble::Refused)?;
+		return Ok(copy.map_or(
+			Value::Null,
+			|copy| json!({"path": copy.path, "version": copy.version}),
+		));
+	}
+	let whose: Whose = read(given)?;
+	let mut asking = Asking {
+		store: Store::open(&record(home))?,
+		home: home.to_owned(),
+		project: project::of(&whose.folder)?,
+		session: whose.session,
+		now: Moment::now(),
+	};
+	// A session is recorded once it has work, or asks for some. One that never
+	// coordinates leaves no trace.
+	let context = whose
+		.tokens
+		.zip(whose.window)
+		.map(|(tokens, window)| Context { tokens, window });
+	let is_known =
+		session::find(asking.store.read(), &asking.session)?.is_some();
+	if is_known || matches!(what, "tool" | "turn" | "take") {
+		let write = asking.store.write()?;
+		session::seen(
+			&write,
+			&asking.project,
+			&asking.session,
+			context,
+			asking.now,
+		)?;
+		write.commit()?;
+	}
+	match what {
+		"tool" => asking.tool(given),
+		"agents" => asking.agents(given),
+		"tick" => asking.tick(context),
+		"compacting" => asking.compacting(given),
+		"compacted" => asking.compacted(given),
+		"turn" => asking.turn(given),
+		"take" => asking.take(given),
+		"ended" => asking.ended(),
+		_ => refused(format!("there is no ask {what}")),
+	}
+}
+
+/// What the tool `piece` is called with.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct PieceCall {
+	/// What to do.
+	action: String,
+	/// Which piece.
+	piece: Option<String>,
+	/// Which wave, or the one a piece is in.
+	wave: Option<String>,
+	/// See [`Given::name`].
+	name: Option<String>,
+	/// See [`Given::kind`].
+	kind: Option<String>,
+	/// The branch.
+	branch: Option<String>,
+	/// The folder.
+	worktree: Option<String>,
+	/// The piece it is to come before.
+	before: Option<String>,
+	/// See [`Given::tickets`].
+	tickets: Option<Vec<String>>,
+	/// See [`Given::sections`].
+	sections: Option<Vec<String>>,
+	/// See [`Given::read`].
+	read: Option<Vec<String>>,
+	/// See [`Given::waits_for`].
+	waits_for: Option<Vec<String>>,
+	/// The steps left out, each with why.
+	leave_out: Option<BTreeMap<String, String>>,
+	/// Why something is dropped, or an older result holds.
+	why: Option<String>,
+	/// The step whose result holds.
+	step: Option<String>,
+	/// Its part.
+	part: Option<String>,
+	/// The commit that something landed as.
+	commit: Option<String>,
+	/// What to answer on a flag.
+	text: Option<String>,
+}
+
+/// When a follow-up is due, as the tool `follow_up` is told.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct When {
+	/// Once this piece or wave has landed.
+	lands: Option<String>,
+	/// Once this decision is settled.
+	settled: Option<String>,
+}
+
+/// What the tool `follow_up` is called with.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct FollowCall {
+	/// What to do.
+	action: String,
+	/// What is to be done, or the note.
+	what: Option<String>,
+	/// The piece it is about.
+	piece: Option<String>,
+	/// When it is due; at once where it is left out.
+	when: Option<When>,
+	/// Which follow-up.
+	id: Option<i64>,
+	/// The decision that approves something for good.
+	decision: Option<String>,
+}
+
+/// What the tool `state` is called with.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct StateCall {
+	/// The one piece to tell of.
+	piece: Option<String>,
+	/// `context` or `done`.
+	only: Option<String>,
+	/// Words to look for among what is done.
+	words: Option<String>,
+	/// Its wave.
+	wave: Option<String>,
+	/// Its day.
+	day: Option<String>,
+	/// How many to pass over.
+	from: Option<usize>,
+}
+
+/// What Claude Code tells of an agent.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "what", rename_all = "snake_case")]
+enum Told {
+	/// It began.
+	Began {
+		/// Its ID.
+		id: String,
+		/// What it is called.
+		#[serde(default)]
+		title: String,
+		/// What it is told to do.
+		#[serde(default)]
+		task: String,
+		/// Its model.
+		model: Option<String>,
+		/// The agent that started it.
+		parent: Option<String>,
+	},
+	/// These gave a sign of life.
+	Seen {
+		/// Their IDs.
+		ids: Vec<String>,
+	},
+	/// It waits for its own background work.
+	Waits {
+		/// Its ID.
+		id: String,
+	},
+	/// It ended.
+	Ended {
+		/// Its ID.
+		id: String,
+		/// `completed`, `failed` or `stopped`.
+		how: String,
+		/// Whether it handed in a report.
+		has_reported: bool,
+	},
+	/// Its transcript is this file.
+	Transcript {
+		/// Its ID.
+		id: String,
+		/// The file.
+		path: String,
+	},
+}
+
+/// A piece's ID as an agent gave it.
+fn id_of(text: &str) -> Result<PieceId> {
+	PieceId::read(text).map_or_else(
+		|| {
+			refused(format!(
+				"{} is no piece: its ID is written W-12",
+				line(text)
+			))
+		},
+		Ok,
+	)
+}
+
+/// Something that must have been given.
+fn wanted(given: Option<String>, what: &str) -> Result<String> {
+	given
+		.filter(|it| !it.trim().is_empty())
+		.map_or_else(|| refused(format!("give {what}")), Ok)
+}
+
+/// A piece or a wave by what an agent called it.
+fn subject_of(text: &str) -> Subject {
+	PieceId::read(text)
+		.map_or_else(|| Subject::Wave(line(text)), Subject::Piece)
+}
+
+impl Asking {
+	/// Who looks at the state.
+	fn asker(&self) -> Asker {
+		Asker {
+			home: self.home.clone(),
+			project: self.project.clone(),
+			session: Some(self.session.clone()),
+			now: self.now,
+		}
+	}
+
+	/// The state of the work.
+	fn look(&mut self) -> Result<State> {
+		let asker = self.asker();
+		state::look(&mut self.store, &asker)
+	}
+
+	/// The page of the state; at its first after a takeover, with what only a
+	/// successor needs.
+	fn page(&mut self) -> Result<String> {
+		let state = self.look()?;
+		let mut text = page::text(&state);
+		let write = self.store.write()?;
+		let is_new = write.execute(
+			"UPDATE sessions SET taken_shown_at = ?2 WHERE id = ?1
+				AND taken_from IS NOT NULL AND taken_shown_at IS NULL",
+			rusqlite::params![self.session, self.now.0],
+		)?;
+		if is_new > 0 {
+			let more = page::for_successor(&write, &state)?;
+			text = format!("{more}\n\n{text}");
+		}
+		write.commit()?;
+		Ok(text)
+	}
+
+	/// Refuses a session whose work was given to another.
+	fn assert_has_work(&self) -> Result<()> {
+		let me = session::find(self.store.read(), &self.session)?;
+		if me.is_some_and(|me| me.given_to.is_some()) {
+			return refused(
+				"the person gave this session's work to another session, which \
+				 coordinates it now. Change nothing of it, and tell the person \
+				 if they should know something about it",
+			);
+		}
+		Ok(())
+	}
+
+	/// A call of one of Claude's tools.
+	fn tool(&mut self, given: &Value) -> Result<Value> {
+		#[derive(Deserialize)]
+		struct Call {
+			/// The tool.
+			tool: String,
+			/// What it is called with.
+			input: Value,
+			/// The agent that calls it; `None` for the session itself.
+			agent: Option<String>,
+		}
+		let Call { tool, input, agent } = read(given)?;
+		if tool != "state" {
+			if agent.is_some() {
+				return refused(
+					"only the session that coordinates the work changes the \
+					 record, and no agent of it. Say in your report what should \
+					 be recorded. You can call state, and run your builds and \
+					 checks with foreman run",
+				);
+			}
+			self.assert_has_work()?;
+		}
+		let text = match tool.as_str() {
+			"state" => self.state(&input)?,
+			"piece" => self.piece(read(&input)?)?,
+			"follow_up" => self.follow_up(read(&input)?)?,
+			_ => return refused(format!("there is no tool {tool}")),
+		};
+		Ok(json!({"text": text}))
+	}
+
+	/// The tool `state`.
+	fn state(&mut self, input: &Value) -> Result<String> {
+		let call: StateCall = read(input)?;
+		if let Some(id) = &call.piece {
+			let id = id_of(id)?;
+			let state = self.look()?;
+			let look = state
+				.open
+				.iter()
+				.chain(&state.finished)
+				.find(|look| look.piece.id == id);
+			if let Some(look) = look {
+				return page::piece(self.store.read(), &state, look);
+			}
+			// One that the person retired is not among those looked at.
+			let piece = piece::find(self.store.read(), &self.project, id)?;
+			let search = page::Search {
+				words: piece.id.to_string(),
+				..page::Search::default()
+			};
+			return page::done(
+				self.store.read(),
+				&self.project,
+				&search,
+				self.now,
+			);
+		}
+		match call.only.as_deref() {
+			Some("context") => {
+				let me = session::find(self.store.read(), &self.session)?;
+				Ok(me.and_then(|me| me.context).map_or_else(
+					|| "the size is not known before the first answer".into(),
+					Context::words,
+				))
+			}
+			Some("done") => page::done(
+				self.store.read(),
+				&self.project,
+				&page::Search {
+					words: call.words.unwrap_or_default(),
+					wave: call.wave,
+					day: call.day,
+					from: call.from.unwrap_or(0),
+				},
+				self.now,
+			),
+			Some(other) => {
+				refused(format!("only is context or done, not {}", line(other)))
+			}
+			None => self.page(),
+		}
+	}
+
+	/// The tool `piece`.
+	fn piece(&mut self, call: PieceCall) -> Result<String> {
+		let now = self.now;
+		let (project, session) = (self.project.clone(), self.session.clone());
+		let whose = (&*project, &*session);
+		let given = Given {
+			name: call.name.clone(),
+			kind: call.kind,
+			branch: call.branch.clone(),
+			worktree: call.worktree.clone(),
+			wave: call.wave.clone(),
+			before: call.before.as_deref().map(id_of).transpose()?,
+			tickets: call.tickets,
+			sections: call.sections,
+			read: call.read,
+			waits_for: call.waits_for,
+			left_out: call.leave_out.map(|it| it.into_iter().collect()),
+		};
+		let subject = match (&call.piece, &call.wave) {
+			(Some(id), _) => Some(Subject::Piece(id_of(id)?)),
+			(None, Some(name)) => Some(Subject::Wave(line(name))),
+			(None, None) => None,
+		};
+		let wanted_subject = || {
+			subject.clone().map_or_else(
+				|| refused("give the piece, such as W-12, or the wave"),
+				Ok,
+			)
+		};
+		let answer = match call.action.as_str() {
+			"start" => {
+				let write = self.store.write()?;
+				let id = piece::start(&write, whose, &given, now)?;
+				write.commit()?;
+				format!(
+					"{id} is started. Name {id} in the task of each agent that \
+					 works on it"
+				)
+			}
+			"start_wave" => {
+				let name = wanted(call.name.or(call.wave), "the wave's name")?;
+				let branch = wanted(call.branch, "the wave's branch")?;
+				let write = self.store.write()?;
+				piece::start_wave(
+					&write,
+					whose,
+					(&name, &branch),
+					call.worktree.as_deref(),
+					now,
+				)?;
+				write.commit()?;
+				format!(
+					"wave {} is started. Put a piece into it with change and wave",
+					line(&name)
+				)
+			}
+			"change" => {
+				let id = id_of(&wanted(call.piece, "the piece")?)?;
+				let write = self.store.write()?;
+				piece::change(&write, &project, id, &given)?;
+				write.commit()?;
+				format!("{id} is changed")
+			}
+			"drop" => {
+				let subject = wanted_subject()?;
+				let write = self.store.write()?;
+				let why = call.why.unwrap_or_default();
+				piece::drop(&write, &project, &subject, &why, now)?;
+				write.commit()?;
+				format!("{subject} is dropped")
+			}
+			"landed" => self.landed_as(
+				&wanted_subject()?,
+				&wanted(call.commit, "the commit it landed as")?,
+			)?,
+			"holds" => self.holds(
+				&wanted_subject()?,
+				&wanted(call.step, "the step")?,
+				call.part.as_deref().unwrap_or_default(),
+				call.why.as_deref().unwrap_or_default(),
+			)?,
+			"answer_flag" => {
+				let id = id_of(&wanted(call.piece, "the piece")?)?;
+				let text = wanted(call.text, "what to answer, as text")?;
+				let write = self.store.write()?;
+				flag::say(&write, &project, id, false, &text, now)?;
+				write.commit()?;
+				format!("the person sees your answer on {id}")
+			}
+			other => {
+				return refused(format!(
+					"action is start, start_wave, change, drop, landed, holds or \
+					 answer_flag, not {}",
+					line(other)
+				));
+			}
+		};
+		Ok(answer)
+	}
+
+	/// Records what something landed as, where git does not show it.
+	fn landed_as(&mut self, subject: &Subject, commit: &str) -> Result<String> {
+		let root = PathBuf::from(&self.project);
+		let Some(full) = git::commit(&root, commit) else {
+			return refused(format!("git knows no commit {}", line(commit)));
+		};
+		let is_in = git::main_tips(&root)
+			.iter()
+			.any(|main| git::is_in(&root, &full, main));
+		if !is_in {
+			return refused(format!(
+				"{} is not in the main branch here: pull first, or give the \
+				 commit that is",
+				line(commit)
+			));
+		}
+		let settings = Settings::of(&self.home, &root);
+		let landing = Landing {
+			at: self.now,
+			commit: full,
+			is_told: true,
+		};
+		let write = self.store.write()?;
+		let (tip, has_follow_ups) = match subject {
+			Subject::Piece(id) => {
+				let piece = piece::find(&write, &self.project, *id)?;
+				(git::tip(&root, &piece.branch), piece.wave.is_none())
+			}
+			Subject::Wave(name) => {
+				piece::find_wave(&write, &self.project, name)?;
+				(None, true)
+			}
+		};
+		let is_new = piece::land(
+			&write,
+			&self.project,
+			subject,
+			&landing,
+			tip.as_deref(),
+		)?;
+		if !is_new {
+			return refused(format!("{subject} is finished already"));
+		}
+		if has_follow_ups {
+			state::after_landing(
+				&write,
+				&self.project,
+				&self.session,
+				subject,
+				&settings,
+				self.now,
+			)?;
+		}
+		// The pieces of a wave landed with it, unless git shows them itself.
+		if let Subject::Wave(name) = subject {
+			for piece in piece::all(&write, &self.project, Which::Open)? {
+				if piece.wave.as_ref() == Some(name) {
+					let tip = git::tip(&root, &piece.branch);
+					let id = Subject::Piece(piece.id);
+					piece::land(
+						&write,
+						&self.project,
+						&id,
+						&landing,
+						tip.as_deref(),
+					)?;
+				}
+			}
+		}
+		write.commit()?;
+		Ok(format!("{subject} has landed"))
+	}
+
+	/// Records that an older result still holds.
+	fn holds(
+		&mut self,
+		subject: &Subject,
+		step: &str,
+		part: &str,
+		why: &str,
+	) -> Result<String> {
+		let Some(step) = Step::named(step) else {
+			return refused(format!(
+				"there is no step {}: give {}",
+				line(step),
+				any_of(Step::ALL.iter().map(|step| step.name()))
+			));
+		};
+		let grounds = Grounds::of(&self.project);
+		let standing = match subject {
+			Subject::Piece(id) => {
+				let read = self.store.read();
+				let piece = piece::find(read, &self.project, *id)?;
+				if step == Step::Full && piece.wave.is_some() {
+					return refused(
+						"the full checks are the wave's: say it of the wave",
+					);
+				}
+				grounds.piece(&piece, false, self.now)
+			}
+			Subject::Wave(name) => {
+				let read = self.store.read();
+				let wave = piece::find_wave(read, &self.project, name)?;
+				grounds.wave(&wave, self.now)
+			}
+		};
+		let code = match (&standing.worktree, &standing.tip) {
+			(Some(folder), _) if standing.changes > 0 => {
+				Some(code::tree(folder)?)
+			}
+			(_, Some(tip)) => code::of_commit(&grounds.root, tip),
+			_ => None,
+		};
+		let write = self.store.write()?;
+		outcome::hold(
+			&write,
+			&self.project,
+			subject,
+			(step, part),
+			code.as_ref(),
+			why,
+			self.now,
+		)?;
+		write.commit()?;
+		Ok(format!(
+			"{} of {subject} holds for the code as it is now",
+			step.title()
+		))
+	}
+
+	/// The tool `follow_up`.
+	fn follow_up(&mut self, call: FollowCall) -> Result<String> {
+		let now = self.now;
+		let (project, session) = (self.project.clone(), self.session.clone());
+		let whose = (&*project, &*session);
+		let piece = call.piece.as_deref().map(id_of).transpose()?;
+		match call.action.as_str() {
+			"add" => {
+				let what = wanted(call.what, "what is to be done, as what")?;
+				let when = call.when.unwrap_or_default();
+				let due = match (when.lands, when.settled) {
+					(Some(subject), None) => Due::Landed(subject_of(&subject)),
+					(None, Some(decision)) => Due::Settled(decision),
+					(None, None) => Due::Now,
+					_ => return refused("when is lands or settled, not both"),
+				};
+				let write = self.store.write()?;
+				let id = follow::add(&write, whose, piece, &what, &due, now)?;
+				write.commit()?;
+				Ok(format!("follow-up {id} is kept"))
+			}
+			"done" | "drop" => {
+				let Some(id) = call.id else {
+					return refused("give the follow-up's id, its number");
+				};
+				let how = if call.action == "done" {
+					End::Done
+				} else {
+					End::Dropped
+				};
+				let write = self.store.write()?;
+				follow::end(&write, &project, id, how, now)?;
+				write.commit()?;
+				Ok(format!("follow-up {id} is off the page"))
+			}
+			"note" => {
+				let text = wanted(call.what, "the note, as what")?;
+				let write = self.store.write()?;
+				follow::note(&write, whose, piece, &text, now)?;
+				write.commit()?;
+				Ok("the person sees the note".into())
+			}
+			"approve" => {
+				let id = wanted(call.decision, "the decision, such as D-7KQ2")?;
+				self.approve(&id)
+			}
+			other => refused(format!(
+				"action is add, done, drop, note or approve, not {}",
+				line(other)
+			)),
+		}
+	}
+
+	/// Keeps a decision as a standing approval, as the ledger has it.
+	fn approve(&mut self, id: &str) -> Result<String> {
+		let named = [id.trim().to_owned()];
+		let read = ledger::read(&self.home, &self.project, self.now, &named);
+		let decisions = match &read {
+			Link::Read(decisions) => decisions,
+			Link::Off => {
+				return refused("the person turned the link to the ledger off");
+			}
+			other => {
+				return refused(
+					other
+						.trouble("the ledger", "/ledger-terminal")
+						.unwrap_or_default(),
+				);
+			}
+		};
+		let Some(decision) = decisions.iter().find(|it| it.id == named[0])
+		else {
+			return refused(format!("the ledger has no decision {}", line(id)));
+		};
+		let write = self.store.write()?;
+		approval::mark(
+			&write,
+			(&self.project, &self.session),
+			decision,
+			self.now,
+		)?;
+		write.commit()?;
+		Ok(format!(
+			"{} stands until the person ends it",
+			line(&decision.id)
+		))
+	}
+
+	/// What Claude Code tells of the session's agents.
+	fn agents(&mut self, given: &Value) -> Result<Value> {
+		#[derive(Deserialize)]
+		struct Agents {
+			/// It, in the order it happened.
+			told: Vec<Told>,
+		}
+		let Agents { told } = read(given)?;
+		if !session::orchestrates(self.store.read(), &self.session)? {
+			return Ok(json!({"orchestrates": false}));
+		}
+		let whose = (&*self.project, &*self.session);
+		for told in told {
+			let has_left_work = match &told {
+				Told::Ended { id, .. } => {
+					has_left_work(&self.store, whose.0, id)?
+				}
+				_ => false,
+			};
+			let write = self.store.write()?;
+			match told {
+				Told::Began {
+					id,
+					title,
+					task,
+					model,
+					parent,
+				} => {
+					let began = Began {
+						id,
+						title,
+						task,
+						model,
+						parent,
+					};
+					agent::began(&write, whose, &began, self.now)?;
+				}
+				Told::Seen { ids } => agent::seen(&write, &ids, self.now)?,
+				Told::Waits { id } => agent::waits(&write, &id, self.now)?,
+				Told::Transcript { id, path } => {
+					agent::has_transcript(&write, &id, &path)?;
+				}
+				Told::Ended {
+					id,
+					how,
+					has_reported,
+				} => agent::ended(
+					&write,
+					whose.0,
+					&id,
+					(&how, has_reported),
+					has_left_work,
+					self.now,
+				)?,
+			}
+			write.commit()?;
+		}
+		Ok(json!({"orchestrates": true}))
+	}
+
+	/// What the session is to be told now: asked every few seconds.
+	fn tick(&mut self, context: Option<Context>) -> Result<Value> {
+		let whose = (&*self.project, &*self.session);
+		let mut news: Vec<String> = Vec::new();
+		// Told once that its work went to another.
+		let write = self.store.write()?;
+		let was_given: Option<String> = {
+			let mut asked = write.prepare(
+				"UPDATE sessions SET given_told_at = ?2 WHERE id = ?1
+					AND given_to IS NOT NULL AND given_told_at IS NULL
+				 RETURNING given_to",
+			)?;
+			let mut rows =
+				asked.query(rusqlite::params![self.session, self.now.0])?;
+			rows.next()?.map(|row| row.get(0)).transpose()?
+		};
+		if let Some(to) = was_given {
+			let label = session::find(&write, &to)?
+				.map_or_else(|| "?".into(), |it| it.label());
+			news.push(format!(
+				"The person gave the work you coordinated to another session, \
+				 that of {label}. Stop coordinating it: start nothing and change \
+				 nothing of it."
+			));
+			write.commit()?;
+			return Ok(json!({"orchestrates": false, "news": news}));
+		}
+		if !session::orchestrates(&write, &self.session)? {
+			return Ok(json!({"orchestrates": false, "news": news}));
+		}
+		let settings = Settings::of(&self.home, Path::new(&self.project));
+		for (piece, text) in flag::untold(&write, whose, self.now)? {
+			let it = piece::find(&write, &self.project, piece)?;
+			let commit = it.landed.as_ref().map_or_else(
+				|| "which did not land".to_owned(),
+				|landing| format!("landed as {}", landing.commit),
+			);
+			news.push(format!(
+				"The person flagged {piece} ({}), {commit}: \"{text}\". Answer \
+				 them here, and with one line on the flag (piece, action \
+				 answer_flag). A decision that comes of it goes to the ledger, \
+				 and work that comes of it is a new piece.",
+				line(&it.name)
+			));
+		}
+		for agent in agent::silent(&write, whose, &settings, self.now)? {
+			let minutes = self.now.seconds_since(agent.seen_at) / 60;
+			let piece = agent
+				.piece
+				.map(|id| format!(" on {id}"))
+				.unwrap_or_default();
+			news.push(format!(
+				"The agent \"{}\"{piece} ({}) has given no sign of life for \
+				 {minutes} minutes. See whether it still works.",
+				agent.title, agent.id
+			));
+		}
+		let mut asked = write.prepare(
+			"SELECT id, kind, piece, wave FROM jobs WHERE project = ?1
+				AND ended_by = 'person' AND stop_told_at IS NULL AND EXISTS
+				(SELECT 1 FROM pieces WHERE pieces.project = jobs.project
+					AND number = piece AND session = ?2)",
+		)?;
+		let stopped: Vec<(i64, String)> = asked
+			.query_map([whose.0, whose.1], |row| {
+				let kind: String = row.get(1)?;
+				let piece: Option<u32> = row.get(2)?;
+				let kind = JobKind::named(&kind).map_or("job", JobKind::title);
+				let piece = piece.map(|id| format!(" of {}", PieceId(id)));
+				Ok((
+					row.get(0)?,
+					format!("{kind}{}", piece.unwrap_or_default()),
+				))
+			})?
+			.collect::<rusqlite::Result<_>>()?;
+		std::mem::drop(asked);
+		for (id, title) in stopped {
+			write.execute(
+				"UPDATE jobs SET stop_told_at = ?2 WHERE id = ?1",
+				rusqlite::params![id, self.now.0],
+			)?;
+			news.push(format!("The person stopped a job: {title}."));
+		}
+		let size = context.and_then(|context| {
+			session::passed_mark(
+				&write,
+				&self.session,
+				context,
+				&settings.tell_at,
+			)
+			.transpose()
+			.map(|mark| mark.map(|_| context))
+		});
+		let size = size.transpose()?.map(|context| {
+			format!(
+				"Your context holds {}. Choose a moment with nothing half done, \
+				 and compact yourself with foreman's tool compact.",
+				context.words()
+			)
+		});
+		write.commit()?;
+		Ok(json!({"orchestrates": true, "news": news, "size": size}))
+	}
+
+	/// The session asks to be compacted.
+	fn compacting(&mut self, given: &Value) -> Result<Value> {
+		#[derive(Deserialize)]
+		struct Compacting {
+			/// What its summary is to keep.
+			keep: String,
+			/// Whether it knows of what is half done.
+			#[serde(default)]
+			anyway: bool,
+		}
+		let Compacting { keep, anyway } = read(given)?;
+		if keep.trim().is_empty() {
+			return refused(
+				"say in keep what the summary is to keep: your rules, what you \
+				 were about to do, and what is in no file",
+			);
+		}
+		let root = PathBuf::from(&self.project);
+		let whose = (&*self.project, &*self.session);
+		let read = self.store.read();
+		let committed_at = |id: PieceId| {
+			let piece = piece::find(read, &self.project, id).ok()?;
+			let asked = ["log", "-1", "--format=%ct", &piece.branch, "--"];
+			let said = git::text(&root, &asked).ok()?;
+			said.parse::<i64>().ok().map(|it| Moment(it * 1000))
+		};
+		let half = agent::half_done(read, whose, committed_at)?;
+		if !half.is_empty() && !anyway {
+			let named: Vec<String> = half
+				.iter()
+				.map(|agent| {
+					format!(
+						"\"{}\" on {}",
+						agent.title,
+						agent
+							.piece
+							.map(|it| it.to_string())
+							.unwrap_or_default()
+					)
+				})
+				.collect();
+			return refused(format!(
+				"these agents handed in, and nothing was recorded on their \
+				 pieces since: {}. Deal with that first, or call compact again \
+				 with anyway: true",
+				named.join(", ")
+			));
+		}
+		let write = self.store.write()?;
+		session::keep(&write, &self.session, &keep, self.now)?;
+		write.commit()?;
+		Ok(
+			json!({"text": "you are compacted once this turn is over: end it now"}),
+		)
+	}
+
+	/// The session was compacted, whoever caused it: gives the page to put
+	/// before it, or nothing where it coordinates no work.
+	fn compacted(&mut self, given: &Value) -> Result<Value> {
+		#[derive(Deserialize)]
+		struct Compacted {
+			/// Who caused it, in Claude Code's word.
+			trigger: String,
+		}
+		let Compacted { trigger } = read(given)?;
+		if !session::orchestrates(self.store.read(), &self.session)? {
+			return Ok(Value::Null);
+		}
+		// What was settled since the compaction before this one belongs on the
+		// page, so it is made first.
+		let text = self.page()?;
+		let write = self.store.write()?;
+		let how = match trigger.as_str() {
+			"auto" => "by itself",
+			"manual" => "by the person",
+			_ => "by its own wish",
+		};
+		session::compacted(
+			&write,
+			&self.project,
+			&self.session,
+			how,
+			self.now,
+		)?;
+		write.commit()?;
+		Ok(json!({"text": format!(
+			"This is foreman's state page, made just now, after the \
+			 compaction. It is the record of the work you coordinate: go by it, \
+			 and not by what the summary says of where things stand. Call \
+			 foreman's tool state for a newer one.\n\n{text}"
+		)}))
+	}
+
+	/// The person turns coordinating on or off.
+	fn turn(&mut self, given: &Value) -> Result<Value> {
+		#[derive(Deserialize)]
+		struct Turn {
+			/// Whether it is to be on.
+			is_on: bool,
+		}
+		let Turn { is_on } = read(given)?;
+		let open = session::open_work(self.store.read(), &self.session)?;
+		let write = self.store.write()?;
+		session::turn(&write, &self.session, is_on)?;
+		write.commit()?;
+		let text = match (is_on, open) {
+			(true, _) => {
+				"This session coordinates work now: it is told its context's \
+				 size, gets the state page after each compaction, and is not \
+				 woken without news."
+			}
+			(false, 0) => "This session no longer coordinates work.",
+			(false, _) => {
+				"This session has open pieces, and coordinates them until they \
+				 are finished or given to another."
+			}
+		};
+		Ok(json!({"text": text}))
+	}
+
+	/// The person takes the work of another session into this one. Without
+	/// saying which, they are told what there is.
+	fn take(&mut self, given: &Value) -> Result<Value> {
+		#[derive(Deserialize)]
+		struct Take {
+			/// The number of the session in the list, and `yes` where it is
+			/// alive.
+			#[serde(default)]
+			which: String,
+		}
+		let Take { which } = read(given)?;
+		let sessions = session::all(self.store.read(), &self.project)?;
+		let mut with_work = Vec::new();
+		for session in sessions {
+			if session.id != self.session
+				&& session::orchestrates(self.store.read(), &session.id)?
+			{
+				with_work.push(session);
+			}
+		}
+		if with_work.is_empty() {
+			return Ok(json!({"text":
+				"No other session of this project has open work."}));
+		}
+		let mut words = which.split_whitespace();
+		let number: Option<usize> =
+			words.next().and_then(|word| word.parse().ok());
+		let is_sure = words.next() == Some("yes");
+		let chosen = number.and_then(|it| with_work.get(it.checked_sub(1)?));
+		let Some(chosen) = chosen else {
+			let mut lines =
+				vec!["Sessions of this project with open work:".to_owned()];
+			for (at, session) in with_work.iter().enumerate() {
+				let count = session::open_work(self.store.read(), &session.id)?;
+				let state = if session.is_gone(self.now) {
+					"gone"
+				} else {
+					"still there"
+				};
+				lines.push(format!(
+					"  {}. {} · {state}, last seen {} · {}",
+					at + 1,
+					session.label(),
+					session.seen_at.full(),
+					crate::text::counted(count, "open piece")
+				));
+			}
+			lines.push("Type /foreman take 1 to take over the first.".into());
+			return Ok(json!({"text": lines.join("\n")}));
+		};
+		if !chosen.is_gone(self.now) && !is_sure {
+			return Ok(json!({"text": format!(
+				"That session is still there. It would be told that its work is \
+				 yours now. To take it all the same, type /foreman take {} yes",
+				number.unwrap_or(1)
+			)}));
+		}
+		let from = chosen.id.clone();
+		let label = chosen.label();
+		let write = self.store.write()?;
+		session::give(&write, &self.project, (&from, &self.session), self.now)?;
+		write.commit()?;
+		let page = self.page()?;
+		Ok(json!({
+			"text": format!("This session has the work of the session of {label} now."),
+			"prompt": format!(
+				"You coordinate the work of another session from now on. This \
+				 is foreman's state page. Read the files it names under read, \
+				 then say briefly where things stand and go on.\n\n{page}"
+			),
+		}))
+	}
+
+	/// The session ended.
+	fn ended(&mut self) -> Result<Value> {
+		let write = self.store.write()?;
+		session::ended(&write, &self.session, self.now)?;
+		happened::note(
+			&write,
+			&self.project,
+			(None, None),
+			self.now,
+			"session ended",
+			"",
+		)?;
+		write.commit()?;
+		Ok(Value::Null)
+	}
+}
+
+/// Whether an agent that ends leaves its piece with changes that nobody
+/// committed.
+fn has_left_work(store: &Store, project: &str, id: &str) -> Result<bool> {
+	let agent = agent::find(store.read(), id)?;
+	let Some(piece) = agent.and_then(|agent| agent.piece) else {
+		return Ok(false);
+	};
+	let Ok(piece) = piece::find(store.read(), project, piece) else {
+		return Ok(false);
+	};
+	let standing = Grounds::of(project).piece(&piece, false, Moment::now());
+	Ok(!piece.is_finished() && standing.changes > 0)
+}

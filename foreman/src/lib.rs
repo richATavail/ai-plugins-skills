@@ -12,15 +12,37 @@
 //!   of them should have, and [`stage`] works out where one stands.
 //! - [`follow`] is what is to be done later, and [`happened`] what was.
 //! - [`settings`] is what a person set.
+//! - [`code`] names the exact code in a folder, [`job`] is what the runner ran on
+//!   it, and [`outcome`] says which steps are done by that.
+//! - [`session`] has the sessions that coordinate, and [`agent`] theirs.
+//! - [`approval`] is what the person approved for good, and [`flag`] what they want
+//!   to talk about again.
+//! - [`state`] brings all of it together, and [`page`] writes it for the
+//!   orchestrator.
+//! - [`ask`] is how the plugin asks for any of this, and `install` puts a copy
+//!   of this program where the person and their agents can start it.
+//! - [`link`] reads the ledger, the reviews and the tracker.
 
+pub mod agent;
+pub mod approval;
+pub mod ask;
+pub mod code;
+pub mod flag;
 pub mod follow;
 pub mod git;
 pub mod happened;
+mod install;
+pub mod job;
 pub mod kind;
+pub mod link;
+pub mod outcome;
+pub mod page;
 pub mod piece;
 pub mod project;
+pub mod session;
 pub mod settings;
 pub mod stage;
+pub mod state;
 pub mod store;
 pub mod text;
 pub mod trouble;

@@ -1,0 +1,720 @@
+//! The state page: what the orchestrator reads in place of remembering.
+//!
+//! One line for one thing, and nothing on it that is done. Text of others is
+//! on its line and nowhere else, so that a name cannot pass for an approval.
+
+use std::path::Path;
+
+use crate::{
+	agent::Agent,
+	happened,
+	job::Job,
+	link::ledger::Decision,
+	outcome::{StepLine, StepState},
+	piece::{Piece, PieceId, Which},
+	session,
+	stage::{Stage, Unseen},
+	state::{PieceLook, State, WaveLook},
+	text::{Moment, clip, counted, lasting, line},
+	trouble::Result,
+};
+
+/// The most columns that a text of others takes on the page.
+const MOST: usize = 120;
+
+/// How many finished pieces a search gives at once.
+const AT_ONCE: usize = 10;
+
+/// Text of others, on one line and cut.
+fn said(text: &str) -> String {
+	clip(&line(text), MOST)
+}
+
+/// The page while it is made: lines under labels.
+#[derive(Default)]
+struct Page(Vec<String>);
+
+impl Page {
+	/// Adds lines under a label, which stands before the first.
+	fn add(&mut self, label: &str, lines: impl IntoIterator<Item = String>) {
+		for (at, line) in lines.into_iter().enumerate() {
+			let label = if at == 0 { label } else { "" };
+			self.0
+				.push(format!("{label:<9}{line}").trim_end().to_owned());
+		}
+	}
+}
+
+/// A step in a few words, where it is worth saying.
+fn step_words(line: &StepLine) -> Option<String> {
+	let title = line.step.title();
+	let lacking: Vec<&str> = line
+		.parts
+		.iter()
+		.filter(|(_, state)| !matches!(state, StepState::Passed))
+		.map(|(part, _)| part.as_str())
+		.collect();
+	let of = if lacking.is_empty() {
+		String::new()
+	} else {
+		format!(" ({})", lacking.join(", "))
+	};
+	Some(match &line.state {
+		StepState::Passed | StepState::LeftOut(_) => return None,
+		StepState::Missing => format!("no {title}{of} yet"),
+		StepState::Running(_) => format!("{title}{of} running"),
+		StepState::Older { files, holds } => {
+			let holds = holds
+				.as_ref()
+				.map(|why| format!(", said to hold: {}", said(why)));
+			format!(
+				"{title}{of} older by {}{}",
+				counted(files.len(), "file"),
+				holds.unwrap_or_default()
+			)
+		}
+		StepState::Unknown(why) => format!("{title}{of}: {why}"),
+		StepState::Failed(why) => format!("{title}{of} failed: {}", said(why)),
+	})
+}
+
+/// Where a piece stands, in a word or two.
+fn stage_words(stage: &Stage) -> String {
+	match stage {
+		Stage::InDevelopment => "in development".into(),
+		Stage::Committed => "committed".into(),
+		Stage::Landed(landing) => {
+			let commit = landing.commit.get(..7).unwrap_or(&landing.commit);
+			let told = if landing.is_told { " (told)" } else { "" };
+			format!("landed as {commit}{told}")
+		}
+		Stage::Dropped(dropped) => format!("dropped: {}", said(&dropped.why)),
+	}
+}
+
+/// What could not be seen of a piece.
+const fn unseen_words(unseen: Unseen) -> &'static str {
+	match unseen {
+		Unseen::BranchGone => {
+			"its branch is gone or renamed: say its branch with change, or \
+			 drop it"
+		}
+		Unseen::WorktreeGone => "its worktree is gone",
+	}
+}
+
+/// An agent at work: `opus 22 min (a1b2c3)`.
+fn agent_words(agent: &Agent, now: Moment) -> String {
+	let model = agent.model.as_deref().unwrap_or("agent");
+	let time = lasting(now.seconds_since(agent.began_at));
+	let waits = if agent.waits_since.is_some() {
+		", waiting"
+	} else {
+		""
+	};
+	format!("{} {time}{waits} ({})", said(model), agent.id)
+}
+
+/// The line of a piece.
+fn piece_line(look: &PieceLook, state: &State) -> String {
+	let mut parts = vec![stage_words(&look.standing.stage)];
+	parts.extend(look.agents.iter().map(|it| agent_words(it, state.now)));
+	let left = state
+		.unfinished
+		.iter()
+		.find(|agent| agent.piece == Some(look.piece.id));
+	if look.agents.is_empty()
+		&& let Some(agent) = left
+	{
+		parts.push(format!("ended, unfinished: {}", said(&agent.title)));
+	}
+	if let Some(unseen) = look.standing.unseen {
+		parts.push(unseen_words(unseen).into());
+	}
+	let lacking: Vec<_> = look.steps.iter().filter_map(step_words).collect();
+	if lacking.is_empty() && !look.steps.is_empty() {
+		parts.push("all current".into());
+	}
+	parts.extend(lacking);
+	if look.open_findings() > 0 {
+		parts.push(counted(look.open_findings(), "open finding"));
+	}
+	if look.not_in_wave > 0 {
+		parts.push(format!(
+			"{} not in the wave",
+			counted(look.not_in_wave, "commit")
+		));
+	}
+	if look.may_hold_a_fault {
+		parts.push("its folder may still hold a fault from a break job".into());
+	}
+	for job in state.jobs.iter().filter(|job| {
+		!job.host.is_empty()
+			&& job.began_at.is_some()
+			&& job.project == state.project
+			&& job.subject == Some(crate::piece::Subject::Piece(look.piece.id))
+	}) {
+		parts.push(format!("has {}", said(&job.host)));
+	}
+	format!(
+		"{} {}  {}",
+		look.piece.id,
+		clip(&line(&look.piece.name), 40),
+		parts.join(" · ")
+	)
+}
+
+/// The line of a wave.
+fn wave_line(look: &WaveLook, state: &State) -> String {
+	let its: Vec<String> = state
+		.open
+		.iter()
+		.chain(&state.finished)
+		.filter(|piece| piece.piece.wave.as_ref() == Some(&look.wave.name))
+		.map(|piece| piece.piece.id.to_string())
+		.collect();
+	let mut parts = vec![stage_words(&look.standing.stage)];
+	if !its.is_empty() {
+		parts.push(its.join(", "));
+	}
+	if let Some(unseen) = look.standing.unseen {
+		parts.push(unseen_words(unseen).into());
+	}
+	parts.push(
+		step_words(&look.full).unwrap_or_else(|| "full checks current".into()),
+	);
+	format!("{}  {}", said(&look.wave.name), parts.join(" · "))
+}
+
+/// The line of a job that runs or waits.
+fn job_line(job: &Job, state: &State) -> String {
+	let elsewhere = if job.project == state.project {
+		String::new()
+	} else {
+		let name = Path::new(&job.project).file_name();
+		format!(" of {}", said(&name.unwrap_or_default().to_string_lossy()))
+	};
+	let host = if job.host.is_empty() {
+		String::new()
+	} else {
+		format!(" on {}", said(&job.host))
+	};
+	let how = match job.began_at {
+		Some(at) => {
+			let alone = if job.is_alone { ", alone" } else { "" };
+			format!("running {}{alone}", lasting(state.now.seconds_since(at)))
+		}
+		None => "waits".into(),
+	};
+	format!("{}{elsewhere}{host}: {how}", said(&job.title()))
+}
+
+/// What was approved: question, answer and who gave it.
+fn approval_line(decision: &Decision, now: Moment) -> Option<String> {
+	let (answer, source) = decision.outcome()?;
+	let at = decision
+		.answer
+		.as_ref()
+		.map(|it| it.at)
+		.or_else(|| decision.settled.as_ref().map(|it| it.at))?;
+	// The question and the answer are given in full: cut, an approval could
+	// lose what it is for.
+	Some(format!(
+		"{} \"{}\" {}, {}, {}",
+		said(&decision.id),
+		line(&decision.title),
+		line(answer),
+		source.words(),
+		at.label(now)
+	))
+}
+
+/// The page with the state of the work, for the session that asked.
+#[must_use]
+pub fn text(state: &State) -> String {
+	let me = state.session.as_ref();
+	let mine = |session: &str| me.is_none_or(|me| me.id == session);
+	let mut page = Page::default();
+	let agents: Vec<&Agent> =
+		state.agents.iter().filter(|it| mine(&it.session)).collect();
+	let mut first = Vec::new();
+	first.extend(me.and_then(|me| me.context).map(|it| it.words()));
+	first.push(match agents.len() {
+		0 => "no agents at work".into(),
+		count => format!("{} at work", counted(count, "agent")),
+	});
+	page.add("context", [first.join(" · ")]);
+	page.add("jobs", state.jobs.iter().map(|job| job_line(job, state)));
+	page.add(
+		"read",
+		(!state.settings.read.is_empty())
+			.then(|| state.settings.read.join(" · ")),
+	);
+	let waves = state.waves.iter().filter(|look| {
+		look.wave.landed.is_none()
+			&& look.wave.dropped.is_none()
+			&& mine(&look.wave.session)
+	});
+	page.add("waves", waves.map(|look| wave_line(look, state)));
+	let own = state.open.iter().filter(|look| mine(&look.piece.session));
+	page.add("pieces", own.map(|look| piece_line(look, state)));
+	let others: Vec<_> = state
+		.open
+		.iter()
+		.filter(|look| !mine(&look.piece.session))
+		.collect();
+	if !others.is_empty() {
+		let is_gone =
+			others.iter().any(|look| state.is_gone(&look.piece.session));
+		let gone = if is_gone {
+			"; the person can give the work of a session that is gone to this \
+			 one, with /foreman take"
+		} else {
+			""
+		};
+		page.add(
+			"others",
+			[format!(
+				"{} of other sessions{gone}",
+				counted(others.len(), "open piece")
+			)],
+		);
+	}
+	let homeless = agents.iter().filter(|agent| agent.piece.is_none());
+	page.add(
+		"agents",
+		homeless.map(|agent| {
+			format!(
+				"{}: {}, on no piece",
+				agent_words(agent, state.now),
+				said(&agent.title)
+			)
+		}),
+	);
+	let due = state.due.iter().filter(|it| mine(&it.session));
+	page.add(
+		"due",
+		due.map(|it| format!("{}. {}", it.id, said(&it.what))),
+	);
+	let later = state.later.iter().filter(|it| mine(&it.session));
+	page.add(
+		"later",
+		later.map(|it| {
+			let when = match &it.due {
+				crate::follow::Due::Landed(subject) => {
+					format!("when {} lands", said(&subject.to_string()))
+				}
+				crate::follow::Due::Settled(id) => {
+					format!("when {} is settled", said(id))
+				}
+				crate::follow::Due::Now => "now".into(),
+			};
+			format!("{}. {when}: {}", it.id, said(&it.what))
+		}),
+	);
+	add_decisions(&mut page, state);
+	page.add(
+		"flagged",
+		state.flags.iter().filter_map(|flag| {
+			let look =
+				state.finished.iter().find(|it| it.piece.id == flag.piece)?;
+			if !mine(&look.piece.session) {
+				return None;
+			}
+			let last = flag.lines.last()?;
+			let by = if last.is_persons { "the person" } else { "you" };
+			Some(format!(
+				"{} {}, by {by}: \"{}\"",
+				flag.piece,
+				clip(&line(&look.piece.name), 40),
+				said(&last.text)
+			))
+		}),
+	);
+	page.add("trouble", state.troubles.iter().map(|it| said(it)));
+	if state.done > 0 {
+		page.add("done", [format!("not shown: {}", state.done)]);
+	}
+	page.0.join("\n")
+}
+
+/// Adds the questions that wait, and what was approved.
+fn add_decisions(page: &mut Page, state: &State) {
+	let me = state.session.as_ref();
+	let former = me.and_then(|me| me.taken_from.as_deref());
+	let is_mine = |raiser: &str| {
+		me.is_none_or(|me| me.id == raiser) || former == Some(raiser)
+	};
+	let (mine, others): (Vec<_>, Vec<_>) =
+		state.questions.iter().partition(|question| {
+			!question.holds.is_empty()
+				|| is_mine(&question.decision.raised_by_session)
+		});
+	let mut lines: Vec<String> = mine
+		.iter()
+		.map(|question| {
+			let holds: Vec<String> =
+				question.holds.iter().map(PieceId::to_string).collect();
+			let holds = if holds.is_empty() {
+				"holds: not said".into()
+			} else {
+				format!("holds {}", holds.join(", "))
+			};
+			let answered = question.decision.answer.as_ref().map(|answer| {
+				format!(", answered, not settled: \"{}\"", line(&answer.words))
+			});
+			format!(
+				"{} \"{}\" {holds}{}",
+				said(&question.decision.id),
+				said(&question.decision.title),
+				answered.unwrap_or_default()
+			)
+		})
+		.collect();
+	if !others.is_empty() {
+		let count = counted(others.len(), "question");
+		lines.push(format!("{count} of other sessions"));
+	}
+	page.add("waits", lines);
+	if !state.settings.reads_ledger {
+		page.add(
+			"approved",
+			["not shown, since the link to the ledger is off".to_owned()],
+		);
+		return;
+	}
+	let standing = state.approvals.iter().map(|it| {
+		format!(
+			"standing: {} \"{}\" {}, by the person, {}",
+			it.decision,
+			it.question,
+			it.answer,
+			it.given_at.label(state.now)
+		)
+	});
+	let settled = state
+		.settled
+		.iter()
+		.filter(|it| {
+			!state.approvals.iter().any(|kept| kept.decision == it.id)
+				&& (is_mine(&it.raised_by_session)
+					|| state
+						.open
+						.iter()
+						.any(|look| look.piece.waits_for.contains(&it.id)))
+		})
+		.filter_map(|it| approval_line(it, state.now));
+	page.add("approved", standing.chain(settled));
+}
+
+/// Everything there is on one piece.
+///
+/// # Errors
+/// That the record could not be read.
+pub fn piece(
+	read: &rusqlite::Connection,
+	state: &State,
+	look: &PieceLook,
+) -> Result<String> {
+	let piece = &look.piece;
+	let mut page = Page::default();
+	page.add(
+		"piece",
+		[format!(
+			"{} {} · {} · {}",
+			piece.id,
+			said(&piece.name),
+			piece.kind.name(),
+			stage_words(&look.standing.stage)
+		)],
+	);
+	let folder = look.standing.worktree.as_deref().map_or_else(
+		|| "no worktree".to_owned(),
+		|folder| folder.display().to_string(),
+	);
+	page.add(
+		"code",
+		[format!(
+			"{} · {folder} · {}, {} not committed, {} behind the main branch",
+			piece.branch,
+			counted(look.standing.commits, "commit"),
+			counted(look.standing.changes, "file"),
+			look.standing.behind
+		)],
+	);
+	let list = |values: &[String]| {
+		(!values.is_empty()).then(|| {
+			values
+				.iter()
+				.map(|it| said(it))
+				.collect::<Vec<_>>()
+				.join(" · ")
+		})
+	};
+	page.add("wave", piece.wave.as_ref().map(|it| said(it)));
+	page.add("tickets", list(&piece.tickets));
+	page.add("sections", list(&piece.sections));
+	page.add("read", list(&piece.read));
+	page.add("waits", list(&piece.waits_for));
+	let steps = look.steps.iter().map(|step| match &step.state {
+		StepState::Passed => format!("{}: passed", step.step.title()),
+		StepState::LeftOut(why) => {
+			format!("{}: left out: {}", step.step.title(), said(why))
+		}
+		StepState::Older { files, .. } => format!(
+			"{}: {}",
+			step_words(step).unwrap_or_default(),
+			said(&files.join(", "))
+		),
+		_ => step_words(step).unwrap_or_default(),
+	});
+	page.add("steps", steps);
+	page.add(
+		"reviews",
+		look.reviews.iter().map(|review| {
+			let found = review.findings;
+			let cost = review.cost_usd.map(|it| format!(" · ${it:.2}"));
+			format!(
+				"{} {}{} · {} found, {} open, {} fixed, {} put off, {} invalid{}",
+				said(&review.id),
+				said(&review.state),
+				review
+					.conclusion
+					.as_ref()
+					.map(|it| format!(", {}", said(it)))
+					.unwrap_or_default(),
+				found.all(),
+				found.open,
+				found.fixed,
+				found.deferred,
+				found.invalid,
+				cost.unwrap_or_default()
+			)
+		}),
+	);
+	let jobs = crate::job::ended(
+		read,
+		&state.project,
+		&crate::piece::Subject::Piece(piece.id),
+	)?;
+	page.add(
+		"jobs",
+		jobs.iter().take(8).map(|job| {
+			let how = if job.has_passed() {
+				"passed".to_owned()
+			} else {
+				job.ended_by.map_or_else(
+					|| format!("exit {}", job.exit.unwrap_or(-1)),
+					|by| by.words().to_owned(),
+				)
+			};
+			format!(
+				"{} {how}, {}, {} · {}",
+				job.kind.title(),
+				lasting(job.ran_ms / 1000),
+				job.ended_at
+					.map(|at| at.label(state.now))
+					.unwrap_or_default(),
+				job.log.as_deref().unwrap_or("no log")
+			)
+		}),
+	);
+	let flag = state.flags.iter().find(|flag| flag.piece == piece.id);
+	page.add(
+		"flag",
+		flag.into_iter().flat_map(|flag| &flag.lines).map(|it| {
+			let by = if it.is_persons { "the person" } else { "you" };
+			format!("{by}, {}: {}", it.at.label(state.now), line(&it.text))
+		}),
+	);
+	let events = happened::last(read, &state.project, Some(piece.id), 12)?;
+	page.add(
+		"happened",
+		events.iter().map(|event| {
+			format!(
+				"{} {} {}",
+				event.at.label(state.now),
+				event.what,
+				said(&event.detail)
+			)
+		}),
+	);
+	Ok(page.0.join("\n"))
+}
+
+/// What to look for among the finished pieces.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Search {
+	/// Words that are all in the name, the tickets, the sections or the
+	/// branch.
+	pub words: String,
+	/// Its wave.
+	pub wave: Option<String>,
+	/// The day it was finished, `2026-12-26`.
+	pub day: Option<String>,
+	/// How many to pass over.
+	pub from: usize,
+}
+
+/// Whether a finished piece is what is looked for.
+fn is_sought(piece: &Piece, search: &Search) -> bool {
+	let hay = [
+		vec![
+			piece.id.to_string(),
+			piece.name.clone(),
+			piece.branch.clone(),
+		],
+		piece.tickets.clone(),
+		piece.sections.clone(),
+	]
+	.concat()
+	.join(" ")
+	.to_lowercase();
+	let has_words = search
+		.words
+		.to_lowercase()
+		.split_whitespace()
+		.all(|word| hay.contains(word));
+	let at = piece
+		.landed
+		.as_ref()
+		.map(|it| it.at)
+		.or_else(|| piece.dropped.as_ref().map(|it| it.at));
+	let is_day = search
+		.day
+		.as_ref()
+		.is_none_or(|day| at.is_some_and(|at| at.day() == *day));
+	let is_wave = search.wave.is_none() || search.wave == piece.wave;
+	has_words && is_day && is_wave
+}
+
+/// The finished pieces that are looked for, a line for each.
+///
+/// # Errors
+/// That they could not be read.
+pub fn done(
+	read: &rusqlite::Connection,
+	project: &str,
+	search: &Search,
+	now: Moment,
+) -> Result<String> {
+	let all = crate::piece::all(read, project, Which::Finished)?;
+	let found: Vec<&Piece> = all
+		.iter()
+		.filter(|piece| is_sought(piece, search))
+		.collect();
+	if found.is_empty() {
+		return Ok("nothing finished matches that".into());
+	}
+	let mut lines: Vec<String> = found
+		.iter()
+		.skip(search.from)
+		.take(AT_ONCE)
+		.map(|piece| {
+			let (stage, at) = match (&piece.landed, &piece.dropped) {
+				(Some(landing), _) => {
+					(stage_words(&Stage::Landed(landing.clone())), landing.at)
+				}
+				(_, Some(dropped)) => (
+					format!(
+						"{}, last commit {}, not in the main branch",
+						stage_words(&Stage::Dropped(dropped.clone())),
+						piece
+							.last_commit
+							.as_deref()
+							.and_then(|it| it.get(..7))
+							.unwrap_or("none")
+					),
+					dropped.at,
+				),
+				_ => (String::new(), now),
+			};
+			let retired = piece.retired_at.map(|at| {
+				format!(" · retired by the person, {}", at.label(now))
+			});
+			format!(
+				"{} {} · {stage}, {}{}",
+				piece.id,
+				said(&piece.name),
+				at.label(now),
+				retired.unwrap_or_default()
+			)
+		})
+		.collect();
+	let left = found.len().saturating_sub(search.from + AT_ONCE);
+	if left > 0 {
+		lines.push(format!(
+			"{left} more: ask again with from: {}",
+			search.from + AT_ONCE
+		));
+	}
+	Ok(lines.join("\n"))
+}
+
+/// What only the successor of another session needs, once.
+///
+/// # Errors
+/// That the record could not be read.
+pub fn for_successor(
+	read: &rusqlite::Connection,
+	state: &State,
+) -> Result<String> {
+	let Some(former) =
+		state.session.as_ref().and_then(|me| me.taken_from.as_ref())
+	else {
+		return Ok(String::new());
+	};
+	let mut page = Page::default();
+	let label = session::find(read, former)?
+		.map_or_else(|| "?".into(), |it| it.label());
+	page.add(
+		"from",
+		[format!(
+			"you go on with the work of the session of {label}. Its agents ended \
+			 with it, unless it still runs"
+		)],
+	);
+	if let Some(former) = session::find(read, former)?
+		&& let Some((kept, at)) = former.kept
+	{
+		page.add(
+			"kept",
+			[format!(
+				"at its last compaction, {}: {}",
+				at.full(),
+				line(&kept)
+			)],
+		);
+	}
+	let agents = state.agents.iter().filter(|it| it.session == *former);
+	page.add(
+		"agents",
+		agents.map(|agent| {
+			format!(
+				"{}{} · last seen {} · told: {} · transcript: {}",
+				agent.piece.map(|id| format!("{id} ")).unwrap_or_default(),
+				said(&agent.title),
+				agent.seen_at.full(),
+				clip(&line(&agent.task), 400),
+				agent.transcript.as_deref().unwrap_or("not known")
+			)
+		}),
+	);
+	let left = state.open.iter().filter(|look| look.standing.changes > 0);
+	page.add(
+		"changes",
+		left.map(|look| {
+			format!(
+				"{} has {} not committed in {}",
+				look.piece.id,
+				counted(look.standing.changes, "file"),
+				look.standing
+					.worktree
+					.as_deref()
+					.map(|it| it.display().to_string())
+					.unwrap_or_default()
+			)
+		}),
+	);
+	Ok(page.0.join("\n"))
+}

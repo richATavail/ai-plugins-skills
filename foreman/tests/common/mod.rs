@@ -85,7 +85,7 @@ impl Ground {
 
 	/// The record's file.
 	pub fn record(&self) -> PathBuf {
-		self.folder.join("home/foreman.db")
+		foreman::ask::record(&self.folder.join("home"))
 	}
 
 	/// The record, open.

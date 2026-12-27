@@ -1,0 +1,406 @@
+//! Which of a piece's steps are done, by the results there are.
+//!
+//! Nobody says that a step is done. It is, when there is a result for the
+//! code as it is now; when the code has changed since, the result is older by
+//! the files that differ, and what that means is for the orchestrator to say.
+
+use std::path::Path;
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::{
+	code::{self, Code, Compared},
+	job::{Job, JobKind, RanOn},
+	kind::Step,
+	link::reviews::Review,
+	piece::{Piece, Subject},
+	text::{Moment, line},
+	trouble::{Result, refused},
+};
+
+/// How a step stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepState {
+	/// Nothing was run or reviewed.
+	Missing,
+	/// The piece does without it, for this reason.
+	LeftOut(String),
+	/// It is under way since then.
+	Running(Moment),
+	/// It passed, on the code as it is now.
+	Passed,
+	/// It passed on earlier code.
+	Older {
+		/// The files that differ.
+		files: Vec<String>,
+		/// Why it still holds, as the orchestrator said.
+		holds: Option<String>,
+	},
+	/// It passed, on code that cannot be compared any more, or was never
+	/// told, for this reason.
+	Unknown(&'static str),
+	/// It failed, or was ended.
+	Failed(String),
+}
+
+impl StepState {
+	/// How much is still wanting, by which the worst of several parts is
+	/// taken.
+	const fn lack(&self) -> u8 {
+		match self {
+			Self::Passed | Self::LeftOut(_) => 0,
+			Self::Older { holds: Some(_), .. } => 1,
+			Self::Older { .. } => 2,
+			Self::Unknown(_) => 3,
+			Self::Missing => 4,
+			Self::Running(_) => 5,
+			Self::Failed(_) => 6,
+		}
+	}
+}
+
+/// A step of a piece, with its parts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepLine {
+	/// Which step.
+	pub step: Step,
+	/// How it stands; with parts, how the one stands that wants most.
+	pub state: StepState,
+	/// Its parts by name, where it has any.
+	pub parts: Vec<(String, StepState)>,
+}
+
+/// What the results of a piece or a wave are judged by.
+#[derive(Debug, Clone, Copy)]
+pub struct Evidence<'a> {
+	/// The main checkout.
+	pub root: &'a Path,
+	/// Its code now; `None` where git cannot tell.
+	pub code: Option<&'a Code>,
+	/// Its jobs that ended, the newest first.
+	pub ended: &'a [Job],
+	/// All jobs that run or wait.
+	pub open: &'a [Job],
+	/// Its reviews, the newest first.
+	pub reviews: &'a [Review],
+	/// What was said to hold.
+	pub holds: &'a [Hold],
+}
+
+/// That an older result still counts, as the orchestrator said.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hold {
+	/// The step.
+	pub step: Step,
+	/// Its part; empty for the whole.
+	pub part: String,
+	/// The tree for which it was said: with other code it is over.
+	pub tree: String,
+	/// Why.
+	pub why: String,
+}
+
+/// What was said to hold of a piece or a wave.
+///
+/// # Errors
+/// That it could not be read.
+pub fn holds(
+	read: &Connection,
+	project: &str,
+	subject: &Subject,
+) -> Result<Vec<Hold>> {
+	let mut asked = read.prepare_cached(
+		"SELECT step, part, tree, why FROM holds
+		 WHERE project = ?1 AND subject = ?2",
+	)?;
+	let rows =
+		asked.query_map(params![project, subject.to_string()], |row| {
+			let step: String = row.get(0)?;
+			Ok(Step::named(&step)
+				.map(|step| (step, row.get(1), row.get(2), row.get(3))))
+		})?;
+	let mut holds = Vec::new();
+	for row in rows {
+		if let Some((step, part, tree, why)) = row? {
+			holds.push(Hold {
+				step,
+				part: part?,
+				tree: tree?,
+				why: why?,
+			});
+		}
+	}
+	Ok(holds)
+}
+
+/// Records why an older result still holds for the code as it is now.
+///
+/// # Errors
+/// That no reason was given, or that git cannot tell the code.
+pub fn hold(
+	write: &Connection,
+	project: &str,
+	subject: &Subject,
+	(step, part): (Step, &str),
+	code: Option<&Code>,
+	why: &str,
+	now: Moment,
+) -> Result<()> {
+	let why = line(why);
+	if why.is_empty() {
+		return refused("say why the older result still holds");
+	}
+	let Some(code) = code else {
+		return refused("git cannot tell the code there is now");
+	};
+	write.execute(
+		"INSERT OR REPLACE INTO holds
+			(project, subject, step, part, tree, why, at)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+		params![
+			project,
+			subject.to_string(),
+			step.name(),
+			part,
+			code.tree,
+			why,
+			now.0
+		],
+	)?;
+	crate::happened::note(
+		write,
+		project,
+		subject.parts(),
+		now,
+		"holds",
+		&format!("{}: {why}", step.title()),
+	)
+}
+
+impl Evidence<'_> {
+	/// How something stands that passed on `then`.
+	fn passed_on(&self, then: &Code, step: Step, part: &str) -> StepState {
+		let Some(now) = self.code else {
+			return StepState::Unknown("git cannot tell the code there is now");
+		};
+		match code::compare(self.root, then, now) {
+			Compared::Same => StepState::Passed,
+			Compared::Older(files) => StepState::Older {
+				files,
+				holds: self
+					.holds
+					.iter()
+					.find(|it| {
+						it.step == step
+							&& it.part == part
+							&& it.tree == now.tree
+					})
+					.map(|it| it.why.clone()),
+			},
+			Compared::Unknown => {
+				StepState::Unknown("git no longer has the code it ran on")
+			}
+		}
+	}
+
+	/// How a step stands by the jobs run for it.
+	fn by_jobs(
+		&self,
+		step: Step,
+		kind: JobKind,
+		part: Option<&str>,
+	) -> StepState {
+		let is_it =
+			|job: &&Job| job.kind == kind && job.part.as_deref() == part;
+		if let Some(job) = self.open.iter().find(is_it) {
+			return StepState::Running(job.began_at.unwrap_or(job.asked_at));
+		}
+		let Some(job) = self.ended.iter().find(is_it) else {
+			return StepState::Missing;
+		};
+		if !job.has_passed() {
+			let why = job.ended_by.map_or_else(
+				|| match job.failed.len() {
+					0 => format!("exit code {}", job.exit.unwrap_or(-1)),
+					count => format!("{count} of its commands failed"),
+				},
+				|by| by.words().to_owned(),
+			);
+			return StepState::Failed(why);
+		}
+		match &job.code {
+			RanOn::Known(code) => {
+				self.passed_on(code, step, part.unwrap_or_default())
+			}
+			RanOn::Changed => StepState::Unknown("files changed while it ran"),
+			RanOn::Unconfirmed => StepState::Unknown("code not confirmed"),
+			RanOn::None => StepState::Unknown("it ran in no repository"),
+		}
+	}
+
+	/// The code that a review vouches for: its own, where it looked at the
+	/// whole change, or carries on one that did.
+	fn vouched(&self, review: &Review) -> Option<Code> {
+		let mut at = review;
+		// A chain has no circle, as each was made after the one it names.
+		for _ in 0..self.reviews.len() {
+			if !at.paths.is_empty() {
+				return None;
+			}
+			let Some(earlier) = &at.since else {
+				break;
+			};
+			at = self.reviews.iter().find(|it| it.id == *earlier)?;
+		}
+		review.tree.clone().map(|tree| Code {
+			tree,
+			..Code::default()
+		})
+	}
+
+	/// How the review stands, and how the second one does.
+	fn by_reviews(&self, step: Step) -> StepState {
+		let is_second = step == Step::SecondReview;
+		// Of a pair, the later is the second.
+		let is_it = |review: &&Review| {
+			!is_second
+				|| review.pair.as_ref().is_some_and(|other| *other < review.id)
+		};
+		if let Some(review) =
+			self.reviews.iter().filter(is_it).find(|it| it.is_running())
+		{
+			return StepState::Running(review.began());
+		}
+		let mut other = StepState::Missing;
+		for review in self.reviews.iter().filter(is_it) {
+			if !review.is_complete() {
+				if matches!(other, StepState::Missing) {
+					other = StepState::Failed("the review failed".into());
+				}
+				continue;
+			}
+			if review.tree.is_none() {
+				other = StepState::Unknown("of code not recorded");
+				continue;
+			}
+			if let Some(code) = self.vouched(review) {
+				return self.passed_on(&code, step, "");
+			}
+			other = StepState::Unknown("of some paths only");
+		}
+		other
+	}
+
+	/// How one step stands. `parts` are those of the full checks.
+	#[must_use]
+	pub fn step(&self, step: Step, parts: &[String]) -> StepLine {
+		let whole = |state| StepLine {
+			step,
+			state,
+			parts: Vec::new(),
+		};
+		match step {
+			Step::Quick => whole(self.by_jobs(step, JobKind::Quick, None)),
+			Step::System => whole(self.by_jobs(step, JobKind::System, None)),
+			Step::Review | Step::SecondReview => whole(self.by_reviews(step)),
+			Step::Full => {
+				let full = self.by_jobs(step, JobKind::Full, None);
+				// One run of everything does for all the parts.
+				if parts.is_empty() || full.lack() <= 1 {
+					return whole(full);
+				}
+				let parts: Vec<_> = parts
+					.iter()
+					.map(|part| {
+						let own = self.by_jobs(step, JobKind::Full, Some(part));
+						// The run of everything may still be the better one.
+						let state = if full.lack() < own.lack() {
+							full.clone()
+						} else {
+							own
+						};
+						(part.clone(), state)
+					})
+					.collect();
+				let worst = parts
+					.iter()
+					.map(|(_, state)| state)
+					.max_by_key(|state| state.lack())
+					.cloned()
+					.unwrap_or(StepState::Missing);
+				StepLine {
+					step,
+					state: worst,
+					parts,
+				}
+			}
+		}
+	}
+
+	/// How the steps of a piece stand that it should have. Its full checks are
+	/// those of its wave, where it has one.
+	#[must_use]
+	pub fn steps(
+		&self,
+		piece: &Piece,
+		steps: &[Step],
+		parts: &[String],
+		wave: Option<&Evidence<'_>>,
+	) -> Vec<StepLine> {
+		steps
+			.iter()
+			.map(|&step| {
+				let left_out =
+					piece.left_out.iter().find(|(left, _)| *left == step);
+				if let Some((_, why)) = left_out {
+					return StepLine {
+						step,
+						state: StepState::LeftOut(why.clone()),
+						parts: Vec::new(),
+					};
+				}
+				match (step, wave) {
+					(Step::Full, Some(wave)) => wave.step(step, parts),
+					_ => self.step(step, parts),
+				}
+			})
+			.collect()
+	}
+}
+
+/// Whether the worktree of a piece may still hold a fault that a `break` job
+/// was run with: it was the last to run there, and the files are not as they are
+/// committed.
+///
+/// # Errors
+/// That the jobs could not be read.
+pub fn may_hold_a_fault(
+	read: &Connection,
+	folder: &str,
+	code: Option<&Code>,
+) -> Result<bool> {
+	let last = read
+		.query_row(
+			&format!(
+				"SELECT {} FROM jobs WHERE folder = ?1 AND began_at IS NOT NULL
+				 ORDER BY began_at DESC, id DESC LIMIT 1",
+				crate::job::JOB
+			),
+			[folder],
+			crate::job::job_of,
+		)
+		.optional()?;
+	if last.is_none_or(|job| job.kind != JobKind::Break) {
+		return Ok(false);
+	}
+	// The files as they are committed hold no fault that was put in to try.
+	let Some(code) = code else {
+		return Ok(true);
+	};
+	let committed = code
+		.commit
+		.as_deref()
+		.and_then(|commit| code::of_commit(Path::new(folder), commit));
+	let is_clean = committed.is_some_and(|it| it.tree == code.tree);
+	Ok(!is_clean)
+}

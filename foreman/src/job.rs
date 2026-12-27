@@ -1,0 +1,346 @@
+//! What the runner was asked to run, and what came of it.
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use crate::{
+	code::Code,
+	piece::{PieceId, Subject},
+	text::Moment,
+	trouble::{Result, refused},
+};
+
+/// What a job is run for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobKind {
+	/// To build something.
+	Build,
+	/// The tests and checks of what a piece touches.
+	Quick,
+	/// All checks, or a part of them.
+	Full,
+	/// A run on another system.
+	System,
+	/// A test that breaks something on purpose.
+	Break,
+}
+
+impl JobKind {
+	/// Every kind.
+	pub const ALL: [Self; 5] = [
+		Self::Build,
+		Self::Quick,
+		Self::Full,
+		Self::System,
+		Self::Break,
+	];
+
+	/// Its name, as it is given and stored.
+	#[must_use]
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Build => "build",
+			Self::Quick => "quick",
+			Self::Full => "full",
+			Self::System => "system",
+			Self::Break => "break",
+		}
+	}
+
+	/// What a person reads for it.
+	#[must_use]
+	pub const fn title(self) -> &'static str {
+		match self {
+			Self::Build => "build",
+			Self::Quick => "quick checks",
+			Self::Full => "full checks",
+			Self::System => "other system",
+			Self::Break => "breaking",
+		}
+	}
+
+	/// The kind with this name.
+	#[must_use]
+	pub fn named(name: &str) -> Option<Self> {
+		Self::ALL.into_iter().find(|kind| kind.name() == name)
+	}
+}
+
+/// Why a job ended otherwise than by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndedBy {
+	/// It held more memory than it may.
+	Memory,
+	/// It ran for longer than it may.
+	Time,
+	/// All jobs together held too much, and it was furthest over what it
+	/// expected.
+	Share,
+	/// The person stopped it.
+	Person,
+	/// Its runner is gone, as after the computer was restarted.
+	CutOff,
+	/// It was given up while it waited.
+	GivenUp,
+}
+
+impl EndedBy {
+	/// Every way.
+	const ALL: [Self; 6] = [
+		Self::Memory,
+		Self::Time,
+		Self::Share,
+		Self::Person,
+		Self::CutOff,
+		Self::GivenUp,
+	];
+
+	/// Its name, as it is stored.
+	#[must_use]
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Memory => "memory",
+			Self::Time => "time",
+			Self::Share => "share",
+			Self::Person => "person",
+			Self::CutOff => "cut off",
+			Self::GivenUp => "given up",
+		}
+	}
+
+	/// What a person or an agent reads for it.
+	#[must_use]
+	pub const fn words(self) -> &'static str {
+		match self {
+			Self::Memory => "ended at its memory limit",
+			Self::Time => "ended at its time limit",
+			Self::Share => {
+				"ended, since all jobs together held more memory than there \
+				 is to share, and it was furthest over what it expected"
+			}
+			Self::Person => "stopped by the person",
+			Self::CutOff => "cut off: its runner was ended",
+			Self::GivenUp => "given up while it waited",
+		}
+	}
+}
+
+/// Whether the code that a job ran on is known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RanOn {
+	/// This code.
+	Known(Code),
+	/// Files changed while it ran, so it counts for no code.
+	Changed,
+	/// It ran on another computer, which did not say what code it has.
+	Unconfirmed,
+	/// It ran in no repository.
+	None,
+}
+
+/// Something the runner was asked to run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Job {
+	/// Its number.
+	pub id: i64,
+	/// The project it is for.
+	pub project: String,
+	/// What it is for.
+	pub subject: Option<Subject>,
+	/// What it is run for.
+	pub kind: JobKind,
+	/// Which part of the full checks it is.
+	pub part: Option<String>,
+	/// What it breaks, and to see what.
+	pub why: Option<String>,
+	/// The command, as one text.
+	pub command: String,
+	/// The folder it runs in.
+	pub folder: String,
+	/// The other computer it is on; empty for this one.
+	pub host: String,
+	/// How much memory it expects to hold, in bytes.
+	pub expects: u64,
+	/// Whether it wants the computer to itself.
+	pub is_alone: bool,
+	/// The most it may hold, where it is held to that.
+	pub most_bytes: Option<u64>,
+	/// The longest it may run.
+	pub most_seconds: u64,
+	/// When it was asked for, which is its place in line.
+	pub asked_at: Moment,
+	/// When its runner last said that it waits.
+	pub waits_seen_at: Option<Moment>,
+	/// When it began to run.
+	pub began_at: Option<Moment>,
+	/// When it ended.
+	pub ended_at: Option<Moment>,
+	/// The runner's process, as [`crate::runner`] writes one.
+	pub runner: Option<String>,
+	/// The process it started.
+	pub process: Option<String>,
+	/// How much memory it holds now.
+	pub held: u64,
+	/// The most it held.
+	pub peak: u64,
+	/// How long it ran while the computer was awake, in milliseconds.
+	pub ran_ms: u64,
+	/// When the person asked to stop it.
+	pub stop_asked_at: Option<Moment>,
+	/// What it ended with.
+	pub exit: Option<i32>,
+	/// Why it ended, where not by itself.
+	pub ended_by: Option<EndedBy>,
+	/// The code it ran on.
+	pub code: RanOn,
+	/// Which of its commands failed, where it had several.
+	pub failed: Vec<String>,
+	/// The file with what it printed.
+	pub log: Option<String>,
+}
+
+impl Job {
+	/// Whether it ended by itself, and well.
+	#[must_use]
+	pub fn has_passed(&self) -> bool {
+		self.ended_at.is_some()
+			&& self.exit == Some(0)
+			&& self.ended_by.is_none()
+	}
+
+	/// How it is called in a line: `full checks (docs), 1226-4`.
+	#[must_use]
+	pub fn title(&self) -> String {
+		let part = self.part.as_ref().map(|part| format!(" ({part})"));
+		let subject = self.subject.as_ref().map(|it| format!(", {it}"));
+		format!(
+			"{}{}{}",
+			self.kind.title(),
+			part.unwrap_or_default(),
+			subject.unwrap_or_default()
+		)
+	}
+}
+
+/// The columns that [`job_of`] reads.
+pub(crate) const JOB: &str = "id, project, piece, wave, kind, part, why, command,
+	folder, host, expects, is_alone, most_bytes, most_seconds, asked_at,
+	waits_seen_at, began_at, ended_at, runner, process, held, peak, ran_ms,
+	stop_asked_at, exit, ended_by, tree, commit_id, untracked, code, failed, log";
+
+/// A count that the record holds as a signed number.
+fn count(row: &Row<'_>, at: usize) -> rusqlite::Result<u64> {
+	Ok(u64::try_from(row.get::<_, i64>(at)?).unwrap_or(0))
+}
+
+/// A job from a row of [`JOB`].
+pub(crate) fn job_of(row: &Row<'_>) -> rusqlite::Result<Job> {
+	let moment = |at| {
+		Ok::<_, rusqlite::Error>(row.get::<_, Option<i64>>(at)?.map(Moment))
+	};
+	let piece: Option<u32> = row.get(2)?;
+	let wave: Option<String> = row.get(3)?;
+	let kind: String = row.get(4)?;
+	let ended_by: Option<String> = row.get(25)?;
+	let tree: Option<String> = row.get(26)?;
+	let untracked: Option<String> = row.get(28)?;
+	let code: Option<String> = row.get(29)?;
+	let failed: Option<String> = row.get(30)?;
+	let code = match (code.as_deref(), tree) {
+		(Some("changed"), _) => RanOn::Changed,
+		(Some("unconfirmed"), _) => RanOn::Unconfirmed,
+		(_, Some(tree)) => RanOn::Known(Code {
+			tree,
+			commit: row.get(27)?,
+			untracked: untracked
+				.and_then(|text| serde_json::from_str(&text).ok())
+				.unwrap_or_default(),
+		}),
+		_ => RanOn::None,
+	};
+	Ok(Job {
+		id: row.get(0)?,
+		project: row.get(1)?,
+		subject: piece
+			.map(|id| Subject::Piece(PieceId(id)))
+			.or_else(|| wave.map(Subject::Wave)),
+		kind: JobKind::named(&kind).unwrap_or(JobKind::Build),
+		part: row.get(5)?,
+		why: row.get(6)?,
+		command: row.get(7)?,
+		folder: row.get(8)?,
+		host: row.get(9)?,
+		expects: count(row, 10)?,
+		is_alone: row.get(11)?,
+		most_bytes: row
+			.get::<_, Option<i64>>(12)?
+			.and_then(|it| u64::try_from(it).ok()),
+		most_seconds: count(row, 13)?,
+		asked_at: Moment(row.get(14)?),
+		waits_seen_at: moment(15)?,
+		began_at: moment(16)?,
+		ended_at: moment(17)?,
+		runner: row.get(18)?,
+		process: row.get(19)?,
+		held: count(row, 20)?,
+		peak: count(row, 21)?,
+		ran_ms: count(row, 22)?,
+		stop_asked_at: moment(23)?,
+		exit: row.get(24)?,
+		ended_by: ended_by.and_then(|name| {
+			EndedBy::ALL.into_iter().find(|it| it.name() == name)
+		}),
+		code,
+		failed: failed
+			.and_then(|text| serde_json::from_str(&text).ok())
+			.unwrap_or_default(),
+		log: row.get(31)?,
+	})
+}
+
+/// One job.
+///
+/// # Errors
+/// That there is none of this number.
+pub fn find(read: &Connection, id: i64) -> Result<Job> {
+	let found = read
+		.query_row(
+			&format!("SELECT {JOB} FROM jobs WHERE id = ?1"),
+			[id],
+			job_of,
+		)
+		.optional()?;
+	found.map_or_else(|| refused(format!("there is no job {id}")), Ok)
+}
+
+/// The jobs that run or wait, of every project, in the order they came.
+///
+/// # Errors
+/// That they could not be read.
+pub fn open(read: &Connection) -> Result<Vec<Job>> {
+	let mut asked = read.prepare_cached(&format!(
+		"SELECT {JOB} FROM jobs WHERE ended_at IS NULL ORDER BY asked_at, id"
+	))?;
+	let rows = asked.query_map([], job_of)?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The jobs of a piece or a wave that ran, the newest first.
+///
+/// # Errors
+/// That they could not be read.
+pub fn ended(
+	read: &Connection,
+	project: &str,
+	subject: &Subject,
+) -> Result<Vec<Job>> {
+	let (piece, wave) = subject.parts();
+	let mut asked = read.prepare_cached(&format!(
+		"SELECT {JOB} FROM jobs WHERE project = ?1 AND ended_at IS NOT NULL
+			AND began_at IS NOT NULL
+			AND (piece = ?2 OR (?2 IS NULL AND wave = ?3))
+		 ORDER BY ended_at DESC, id DESC"
+	))?;
+	let rows = asked
+		.query_map(params![project, piece.map(|it| it.0), wave], job_of)?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
+}

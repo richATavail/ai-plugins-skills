@@ -1,0 +1,95 @@
+//! Reviews, from adversarial-review.
+
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use super::{Link, ask, program};
+use crate::text::Moment;
+
+/// How many findings of a review stand where.
+#[derive(
+	Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+pub struct Findings {
+	/// Not dealt with yet.
+	pub open: usize,
+	/// Mended.
+	pub fixed: usize,
+	/// Put off.
+	pub deferred: usize,
+	/// No defect after all.
+	pub invalid: usize,
+}
+
+impl Findings {
+	/// How many there were in all.
+	#[must_use]
+	pub const fn all(self) -> usize {
+		self.open + self.fixed + self.deferred + self.invalid
+	}
+}
+
+/// An independent review.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Review {
+	/// Its run's ID.
+	pub id: String,
+	/// The worktree it is of.
+	pub worktree: String,
+	/// The branch that was checked out there.
+	pub branch: Option<String>,
+	/// The tree that was reviewed; `None` for the live files.
+	pub tree: Option<String>,
+	/// The only paths it looked at; none where it looked at the whole change.
+	#[serde(default)]
+	pub paths: Vec<String>,
+	/// The review it follows on, whose findings it checked off.
+	pub since: Option<String>,
+	/// The review that looked at the same, neither knowing of the other.
+	pub pair: Option<String>,
+	/// `running`, `complete` or `failed`.
+	pub state: String,
+	/// What the reviewer concluded, `ready` or `not ready` in its words.
+	pub conclusion: Option<String>,
+	/// Its findings.
+	pub findings: Findings,
+	/// The reviewer's model.
+	pub model: Option<String>,
+	/// What it cost, in dollars, where that is known.
+	pub cost_usd: Option<f64>,
+	/// When it began, in milliseconds since 1970.
+	pub began_at: i64,
+	/// When it ended.
+	pub ended_at: Option<i64>,
+}
+
+impl Review {
+	/// Whether it is at work.
+	#[must_use]
+	pub fn is_running(&self) -> bool {
+		self.state == "running"
+	}
+
+	/// Whether it ended as it should.
+	#[must_use]
+	pub fn is_complete(&self) -> bool {
+		self.state == "complete"
+	}
+
+	/// When it began.
+	#[must_use]
+	pub const fn began(&self) -> Moment {
+		Moment(self.began_at)
+	}
+}
+
+/// Reads the reviews of all worktrees of a project, the newest first.
+#[must_use]
+pub fn read(home: &Path, project: &str) -> Link<Vec<Review>> {
+	ask(
+		&program(home, "adversarial-review"),
+		&["read", "--project", project],
+		"reviews",
+	)
+}

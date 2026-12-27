@@ -1,0 +1,701 @@
+//! The state of a project's work, as plain data: what the orchestrator's page
+//! and the person's view are both made from.
+//!
+//! To look is also to notice: a piece that git shows as landed is recorded so,
+//! and what is to be done after a landing becomes due.
+
+use std::{
+	collections::HashMap,
+	path::{Path, PathBuf},
+	thread,
+};
+
+use rusqlite::Connection;
+
+use crate::{
+	agent::{self, Agent},
+	approval::{self, Approval},
+	code::{self, Code},
+	flag::{self, Flag},
+	follow::{self, Due, FollowUp, Note},
+	git,
+	job::{self, Job},
+	link::{
+		Link,
+		ledger::{self, Decision},
+		reviews::{self, Review},
+	},
+	outcome::{self, Evidence, StepLine},
+	piece::{self, Piece, PieceId, Subject, Wave, Which},
+	session::{self, Session},
+	settings::Settings,
+	stage::{Grounds, Stage, Standing},
+	store::Store,
+	text::Moment,
+	trouble::Result,
+};
+
+/// Who looks, and at what.
+#[derive(Debug, Clone)]
+pub struct Asker {
+	/// The person's own folder.
+	pub home: PathBuf,
+	/// The project.
+	pub project: String,
+	/// The session that asks; `None` for the person's view.
+	pub session: Option<String>,
+	/// When.
+	pub now: Moment,
+}
+
+/// A piece with all that is known of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PieceLook {
+	/// The piece.
+	pub piece: Piece,
+	/// Where it stands.
+	pub standing: Standing,
+	/// The agents at work on it.
+	pub agents: Vec<Agent>,
+	/// How its steps stand.
+	pub steps: Vec<StepLine>,
+	/// Its reviews, the newest first.
+	pub reviews: Vec<Review>,
+	/// How many of its commits are not in its wave.
+	pub not_in_wave: usize,
+	/// Whether its folder may still hold a fault put in to try something.
+	pub may_hold_a_fault: bool,
+}
+
+impl PieceLook {
+	/// How many findings of its reviews are not dealt with.
+	#[must_use]
+	pub fn open_findings(&self) -> usize {
+		self.reviews.iter().map(|review| review.findings.open).sum()
+	}
+}
+
+/// A wave with all that is known of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaveLook {
+	/// The wave.
+	pub wave: Wave,
+	/// Where it stands.
+	pub standing: Standing,
+	/// How its full checks stand.
+	pub full: StepLine,
+}
+
+/// A question that waits for the person, or for Claude to settle it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+	/// The decision.
+	pub decision: Decision,
+	/// The pieces it holds up.
+	pub holds: Vec<PieceId>,
+}
+
+/// The state of a project's work.
+#[derive(Debug, Clone, PartialEq)]
+pub struct State {
+	/// When it was looked at.
+	pub now: Moment,
+	/// The project.
+	pub project: String,
+	/// The session that asked.
+	pub session: Option<Session>,
+	/// The project's sessions.
+	pub sessions: Vec<Session>,
+	/// The pieces that are not finished, in the order of work.
+	pub open: Vec<PieceLook>,
+	/// Those that are, the newest first, unless the person retired them and
+	/// has no flag on them.
+	pub finished: Vec<PieceLook>,
+	/// How many are finished in all.
+	pub done: usize,
+	/// The waves that are not finished, or have finished pieces to show.
+	pub waves: Vec<WaveLook>,
+	/// All jobs of this computer that run or wait.
+	pub jobs: Vec<Job>,
+	/// All agents that have not ended.
+	pub agents: Vec<Agent>,
+	/// Those that ended with work left lying.
+	pub unfinished: Vec<Agent>,
+	/// What is to be done now.
+	pub due: Vec<FollowUp>,
+	/// What is to be done later.
+	pub later: Vec<FollowUp>,
+	/// The questions that are not settled.
+	pub questions: Vec<Question>,
+	/// Settled decisions that something still refers to, or that were settled
+	/// since the last compaction.
+	pub settled: Vec<Decision>,
+	/// The standing approvals.
+	pub approvals: Vec<Approval>,
+	/// The open flags.
+	pub flags: Vec<Flag>,
+	/// The notes.
+	pub notes: Vec<Note>,
+	/// What is in force.
+	pub settings: Settings,
+	/// Why a part is missing, a line for each.
+	pub troubles: Vec<String>,
+}
+
+impl State {
+	/// The commit on the main branch, or the last of its own, of a finished
+	/// piece.
+	#[must_use]
+	pub fn wave(&self, name: &str) -> Option<&WaveLook> {
+		self.waves.iter().find(|look| look.wave.name == name)
+	}
+
+	/// Whether a session is gone, or not known.
+	#[must_use]
+	pub fn is_gone(&self, id: &str) -> bool {
+		self.sessions
+			.iter()
+			.find(|session| session.id == id)
+			.is_none_or(|session| session.is_gone(self.now))
+	}
+}
+
+/// The reviews that are of this branch, folder or code.
+fn reviews_of(
+	all: &[Review],
+	branch: &str,
+	standing: &Standing,
+	code: Option<&Code>,
+) -> Vec<Review> {
+	let folder = standing.worktree.as_deref().map(crate::project::written);
+	let is_its = |review: &&Review| {
+		let is_same_code = review.tree.is_some()
+			&& review.tree.as_deref() == code.map(|code| code.tree.as_str());
+		// Where the branch is known, it says more than the folder, in which
+		// another may have been checked out since.
+		match &review.branch {
+			Some(of) => of == branch || is_same_code,
+			None => folder.as_ref() == Some(&review.worktree) || is_same_code,
+		}
+	};
+	let mut its: Vec<Review> = all.iter().filter(is_its).cloned().collect();
+	its.sort_by(|one, other| other.id.cmp(&one.id));
+	its
+}
+
+/// The code of a piece or a wave now: what is in its folder where that has
+/// changes, else what its last commit has.
+fn code_of(root: &Path, standing: &Standing) -> Option<Code> {
+	match (&standing.worktree, &standing.tip) {
+		(Some(folder), _) if standing.changes > 0 => code::tree(folder).ok(),
+		(_, Some(tip)) => code::of_commit(root, tip),
+		_ => None,
+	}
+}
+
+/// What was read from the other tools.
+struct Links {
+	/// The ledger's decisions.
+	ledger: Link<Vec<Decision>>,
+	/// The reviews.
+	reviews: Link<Vec<Review>>,
+}
+
+/// Reads the other tools, at the same time.
+fn links(
+	asker: &Asker,
+	settings: &Settings,
+	since: Moment,
+	named: &[String],
+) -> Links {
+	thread::scope(|scope| {
+		let ledger = scope.spawn(|| {
+			if settings.reads_ledger {
+				ledger::read(&asker.home, &asker.project, since, named)
+			} else {
+				Link::Off
+			}
+		});
+		let reviews = if settings.reads_reviews {
+			reviews::read(&asker.home, &asker.project)
+		} else {
+			Link::Off
+		};
+		let gave_up = || Link::Failed("it could not be read".into());
+		Links {
+			ledger: ledger.join().unwrap_or_else(|_| gave_up()),
+			reviews,
+		}
+	})
+}
+
+/// Something with its standing and its code.
+type Stood<T> = (T, Standing, Option<Code>);
+
+/// Works out where many things stand at the same time, as git is asked of each
+/// several times.
+fn stood<T: Send + Sync>(
+	root: &Path,
+	all: Vec<T>,
+	stand: impl Fn(&T) -> Standing + Sync,
+) -> Vec<Stood<T>> {
+	/// How many are asked about at once.
+	const AT_ONCE: usize = 8;
+	let mut done = Vec::with_capacity(all.len());
+	let mut all = all.into_iter().peekable();
+	while all.peek().is_some() {
+		let some: Vec<T> = all.by_ref().take(AT_ONCE).collect();
+		let told: Vec<_> = thread::scope(|scope| {
+			let asked: Vec<_> = some
+				.iter()
+				.map(|one| {
+					let stand = &stand;
+					scope.spawn(move || {
+						let standing = stand(one);
+						let code = code_of(root, &standing);
+						(standing, code)
+					})
+				})
+				.collect();
+			asked
+				.into_iter()
+				.map(|one| one.join().expect("looking does not panic"))
+				.collect()
+		});
+		done.extend(
+			some.into_iter()
+				.zip(told)
+				.map(|(one, (standing, code))| (one, standing, code)),
+		);
+	}
+	done
+}
+
+/// Records what git shows as landed and the record does not know yet, with
+/// what is to be done after it and a line on its reviews.
+fn record_landings(
+	store: &mut Store,
+	asker: &Asker,
+	settings: &Settings,
+	pieces: &[Stood<Piece>],
+	waves: &[Stood<Wave>],
+	reviews: &[Review],
+) -> Result<bool> {
+	let mut landings = Vec::new();
+	for (piece, standing, code) in pieces {
+		if let (Stage::Landed(landing), None) = (&standing.stage, &piece.landed)
+		{
+			let its =
+				reviews_of(reviews, &piece.branch, standing, code.as_ref());
+			landings.push((
+				Subject::Piece(piece.id),
+				piece.session.as_str(),
+				piece.wave.is_none(),
+				landing,
+				standing.tip.as_deref(),
+				its,
+			));
+		}
+	}
+	for (wave, standing, _) in waves {
+		if let (Stage::Landed(landing), None) = (&standing.stage, &wave.landed)
+		{
+			landings.push((
+				Subject::Wave(wave.name.clone()),
+				wave.session.as_str(),
+				true,
+				landing,
+				None,
+				Vec::new(),
+			));
+		}
+	}
+	if landings.is_empty() {
+		return Ok(false);
+	}
+	let project = &asker.project;
+	let write = store.write()?;
+	for (subject, session, has_follow_ups, landing, tip, its) in landings {
+		if !piece::land(&write, project, &subject, landing, tip)? {
+			continue;
+		}
+		if has_follow_ups {
+			after_landing(
+				&write, project, session, &subject, settings, asker.now,
+			)?;
+		}
+		if let Subject::Piece(id) = subject {
+			keep_reviews(&write, project, id, &its)?;
+		}
+	}
+	write.commit()?;
+	Ok(true)
+}
+
+/// Adds what the person has set to be done after every landing.
+pub(crate) fn after_landing(
+	write: &Connection,
+	project: &str,
+	session: &str,
+	subject: &Subject,
+	settings: &Settings,
+	now: Moment,
+) -> Result<()> {
+	let piece = subject.parts().0;
+	for what in &settings.after_landing {
+		let what = format!("{subject} landed: {what}");
+		follow::add(write, (project, session), piece, &what, &Due::Now, now)?;
+	}
+	Ok(())
+}
+
+/// Keeps a line on each review of a piece that landed: by default a review goes
+/// with its worktree.
+fn keep_reviews(
+	write: &Connection,
+	project: &str,
+	piece: PieceId,
+	reviews: &[Review],
+) -> Result<()> {
+	for review in reviews {
+		let facts = serde_json::to_string(review).unwrap_or_default();
+		write.execute(
+			"INSERT OR REPLACE INTO reviews_kept (project, piece, review, facts)
+			 VALUES (?1, ?2, ?3, ?4)",
+			rusqlite::params![project, piece.0, review.id, facts],
+		)?;
+	}
+	Ok(())
+}
+
+/// The reviews that were kept with a piece, the newest first.
+fn kept_reviews(
+	read: &Connection,
+	project: &str,
+	piece: PieceId,
+) -> Result<Vec<Review>> {
+	let mut asked = read.prepare_cached(
+		"SELECT facts FROM reviews_kept WHERE project = ?1 AND piece = ?2
+		 ORDER BY review DESC",
+	)?;
+	let rows = asked.query_map(rusqlite::params![project, piece.0], |row| {
+		row.get::<_, String>(0)
+	})?;
+	let mut reviews = Vec::new();
+	for row in rows {
+		reviews.extend(serde_json::from_str::<Review>(&row?).ok());
+	}
+	Ok(reviews)
+}
+
+/// The tables and links that the pieces are judged by.
+struct Judge<'a> {
+	/// The record.
+	read: &'a Connection,
+	/// The project.
+	project: &'a str,
+	/// The main checkout.
+	root: &'a Path,
+	/// What is in force.
+	settings: &'a Settings,
+	/// All reviews there are.
+	reviews: &'a [Review],
+	/// All jobs that run or wait.
+	open: &'a [Job],
+}
+
+impl Judge<'_> {
+	/// The jobs of a piece or wave that are open.
+	fn open_of(&self, subject: &Subject) -> Vec<Job> {
+		self.open
+			.iter()
+			.filter(|job| {
+				job.project == self.project
+					&& job.subject.as_ref() == Some(subject)
+			})
+			.cloned()
+			.collect()
+	}
+
+	/// A wave with how its full checks stand.
+	fn wave(&self, (wave, standing, code): Stood<Wave>) -> Result<WaveLook> {
+		let subject = Subject::Wave(wave.name.clone());
+		let evidence = Evidence {
+			root: self.root,
+			code: code.as_ref(),
+			ended: &job::ended(self.read, self.project, &subject)?,
+			open: &self.open_of(&subject),
+			reviews: &[],
+			holds: &outcome::holds(self.read, self.project, &subject)?,
+		};
+		let full =
+			evidence.step(crate::kind::Step::Full, &self.settings.full_parts);
+		Ok(WaveLook {
+			wave,
+			standing,
+			full,
+		})
+	}
+
+	/// A piece with how its steps stand.
+	fn piece(
+		&self,
+		(piece, standing, code): Stood<Piece>,
+		agents: Vec<Agent>,
+		waves: &[WaveLook],
+	) -> Result<PieceLook> {
+		let subject = Subject::Piece(piece.id);
+		let mut its =
+			reviews_of(self.reviews, &piece.branch, &standing, code.as_ref());
+		for kept in kept_reviews(self.read, self.project, piece.id)? {
+			if !its.iter().any(|review| review.id == kept.id) {
+				its.push(kept);
+			}
+		}
+		let evidence = Evidence {
+			root: self.root,
+			code: code.as_ref(),
+			ended: &job::ended(self.read, self.project, &subject)?,
+			open: &self.open_of(&subject),
+			reviews: &its,
+			holds: &outcome::holds(self.read, self.project, &subject)?,
+		};
+		let mut steps = evidence.steps(
+			&piece,
+			self.settings.steps_of(piece.kind),
+			&self.settings.full_parts,
+			None,
+		);
+		let wave = piece
+			.wave
+			.as_ref()
+			.and_then(|name| waves.iter().find(|look| look.wave.name == *name));
+		if let Some(wave) = wave {
+			for line in &mut steps {
+				let is_left_out =
+					matches!(line.state, outcome::StepState::LeftOut(_));
+				if line.step == crate::kind::Step::Full && !is_left_out {
+					*line = wave.full.clone();
+				}
+			}
+		}
+		let not_in_wave = match (wave, &standing.tip) {
+			(Some(wave), Some(tip)) if !piece.is_finished() => wave
+				.standing
+				.tip
+				.as_ref()
+				.map_or(0, |wave| git::ahead(self.root, wave, tip)),
+			_ => 0,
+		};
+		let may_hold_a_fault = match &standing.worktree {
+			Some(folder) if !piece.is_finished() => {
+				let folder = crate::project::written(folder);
+				let on_disk = (standing.changes > 0).then_some(code.as_ref());
+				outcome::may_hold_a_fault(
+					self.read,
+					&folder,
+					on_disk.unwrap_or(code.as_ref()),
+				)?
+			}
+			_ => false,
+		};
+		Ok(PieceLook {
+			piece,
+			standing,
+			agents,
+			steps,
+			reviews: its,
+			not_in_wave,
+			may_hold_a_fault,
+		})
+	}
+}
+
+/// Looks at a project's work.
+///
+/// # Errors
+/// That the record could not be read or written.
+pub fn look(store: &mut Store, asker: &Asker) -> Result<State> {
+	let (project, now) = (&asker.project, asker.now);
+	let root = Path::new(project);
+	let settings = Settings::of(&asker.home, root);
+	let me = match &asker.session {
+		Some(id) => session::find(store.read(), id)?,
+		None => None,
+	};
+	let since = me
+		.as_ref()
+		.and_then(|me| me.compacted_at)
+		.or_else(|| me.as_ref().map(|me| me.began_at))
+		.unwrap_or(now);
+	let named = referred(store.read(), project)?;
+	let grounds = Grounds::of(project);
+	let sessions = session::all(store.read(), project)?;
+	let agents = agent::open(store.read(), project)?;
+	let is_there = |agent: &&Agent| {
+		sessions
+			.iter()
+			.any(|it| it.id == agent.session && !it.is_gone(now))
+	};
+	let at_work: Vec<PieceId> = agents
+		.iter()
+		.filter(is_there)
+		.filter_map(|agent| agent.piece)
+		.collect();
+	let flags = flag::open(store.read(), project)?;
+	let read_pieces = |store: &Store| -> Result<(Vec<Piece>, usize)> {
+		let mut all = piece::all(store.read(), project, Which::Finished)?;
+		let done = all.len();
+		all.retain(|piece| {
+			piece.retired_at.is_none()
+				|| flags.iter().any(|flag| flag.piece == piece.id)
+		});
+		all.extend(piece::all(store.read(), project, Which::Open)?);
+		Ok((all, done))
+	};
+	let stand_all = |pieces: Vec<Piece>, waves: Vec<Wave>| {
+		let pieces = stood(root, pieces, |piece: &Piece| {
+			grounds.piece(piece, at_work.contains(&piece.id), now)
+		});
+		(
+			pieces,
+			stood(root, waves, |wave: &Wave| grounds.wave(wave, now)),
+		)
+	};
+	let (pieces, mut done) = read_pieces(store)?;
+	let waves = piece::waves(store.read(), project)?;
+	let (links, (mut stood_pieces, mut stood_waves)) = thread::scope(|scope| {
+		let links = scope.spawn(|| links(asker, &settings, since, &named));
+		let stood = stand_all(pieces, waves);
+		(links.join().expect("reading does not panic"), stood)
+	});
+	let reviews = links.reviews.read().cloned().unwrap_or_default();
+	if record_landings(
+		store,
+		asker,
+		&settings,
+		&stood_pieces,
+		&stood_waves,
+		&reviews,
+	)? {
+		let (pieces, count) = read_pieces(store)?;
+		done = count;
+		let waves = piece::waves(store.read(), project)?;
+		(stood_pieces, stood_waves) = stand_all(pieces, waves);
+	}
+	let jobs = job::open(store.read())?;
+	let judge = Judge {
+		read: store.read(),
+		project,
+		root,
+		settings: &settings,
+		reviews: &reviews,
+		open: &jobs,
+	};
+	let waves = stood_waves
+		.into_iter()
+		.map(|wave| judge.wave(wave))
+		.collect::<Result<Vec<_>>>()?;
+	let (mut open, mut finished) = (Vec::new(), Vec::new());
+	for stood in stood_pieces {
+		let is_finished = stood.0.is_finished();
+		let its = agents
+			.iter()
+			.filter(is_there)
+			.filter(|agent| agent.piece == Some(stood.0.id))
+			.cloned()
+			.collect();
+		let look = judge.piece(stood, its, &waves)?;
+		if is_finished {
+			&mut finished
+		} else {
+			&mut open
+		}
+		.push(look);
+	}
+	let decisions = links.ledger.read().cloned().unwrap_or_default();
+	let (due, later) = follow_ups(store.read(), project, &decisions)?;
+	let holds = |id: &str| -> Vec<PieceId> {
+		open.iter()
+			.filter(|look| look.piece.waits_for.iter().any(|it| it == id))
+			.map(|look| look.piece.id)
+			.collect()
+	};
+	let (settled, unsettled): (Vec<_>, Vec<_>) =
+		decisions.into_iter().partition(|it| it.settled.is_some());
+	let mut troubles = settings.mistakes.clone();
+	troubles.extend(links.ledger.trouble("The ledger", "/ledger-terminal"));
+	troubles.extend(links.reviews.trouble("Reviews", "/review-terminal"));
+	Ok(State {
+		now,
+		project: project.clone(),
+		session: me,
+		sessions,
+		questions: unsettled
+			.into_iter()
+			.map(|decision| Question {
+				holds: holds(&decision.id),
+				decision,
+			})
+			.collect(),
+		open,
+		finished,
+		done,
+		waves,
+		jobs,
+		agents,
+		unfinished: agent::unfinished(store.read(), project)?,
+		due,
+		later,
+		settled,
+		approvals: approval::standing(store.read(), project)?,
+		flags,
+		notes: follow::notes(store.read(), project)?,
+		settings,
+		troubles,
+	})
+}
+
+/// The decisions that open work refers to, by their IDs.
+fn referred(read: &Connection, project: &str) -> Result<Vec<String>> {
+	let mut ids: Vec<String> = piece::all(read, project, Which::Open)?
+		.into_iter()
+		.flat_map(|piece| piece.waits_for)
+		.collect();
+	for follow_up in follow::open(read, project)? {
+		if let Due::Settled(id) = follow_up.due {
+			ids.push(id);
+		}
+	}
+	ids.sort();
+	ids.dedup();
+	Ok(ids)
+}
+
+/// What is to be done now, and what later.
+fn follow_ups(
+	read: &Connection,
+	project: &str,
+	decisions: &[Decision],
+) -> Result<(Vec<FollowUp>, Vec<FollowUp>)> {
+	let mut landed: HashMap<String, bool> = HashMap::new();
+	for piece in piece::all(read, project, Which::Finished)? {
+		landed.insert(piece.id.to_string(), piece.landed.is_some());
+	}
+	let waves = piece::waves(read, project)?;
+	let has_landed = |subject: &Subject| match subject {
+		Subject::Piece(id) => landed.get(&id.to_string()) == Some(&true),
+		Subject::Wave(name) => waves
+			.iter()
+			.any(|wave| wave.name == *name && wave.landed.is_some()),
+	};
+	let is_settled = |id: &str| {
+		decisions
+			.iter()
+			.any(|it| it.id == id && it.settled.is_some())
+	};
+	let all = follow::open(read, project)?;
+	Ok(all
+		.into_iter()
+		.partition(|it| follow::is_due(&it.due, has_landed, is_settled)))
+}

@@ -1,0 +1,141 @@
+//! Decisions, from the ledger.
+
+use std::path::Path;
+
+use jiff::Timestamp;
+use serde::{Deserialize, Deserializer, de::Error as _};
+
+use super::{Link, ask, program};
+use crate::text::Moment;
+
+/// Reads a time as the ledger writes it, `2026-12-22T15:00:00.000Z`.
+fn moment<'de, D: Deserializer<'de>>(from: D) -> Result<Moment, D::Error> {
+	let text = String::deserialize(from)?;
+	let at: Timestamp = text.parse().map_err(D::Error::custom)?;
+	Ok(Moment(at.as_millisecond()))
+}
+
+/// Who gave an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum By {
+	/// The person, in the ledger's pane or view.
+	Ledger,
+	/// The person, in the question dialog of their chat.
+	Dialog,
+	/// Nobody: the dialog closed by itself while they were away.
+	Nobody,
+}
+
+/// An answer to a decision.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Answer {
+	/// The words that were chosen or written.
+	pub words: String,
+	/// When.
+	#[serde(deserialize_with = "moment")]
+	pub at: Moment,
+	/// By whom.
+	pub by: By,
+}
+
+/// How a decision was settled.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Settled {
+	/// `resolved` or `dropped`.
+	pub outcome: String,
+	/// The words it was settled with.
+	pub words: Option<String>,
+	/// When.
+	#[serde(deserialize_with = "moment")]
+	pub at: Moment,
+}
+
+/// A decision that was put to the person.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Decision {
+	/// Its ID, `D-7KQ2`.
+	pub id: String,
+	/// The question.
+	pub title: String,
+	/// The choices that were offered.
+	#[serde(default)]
+	pub options: Vec<String>,
+	/// When it was raised.
+	#[serde(deserialize_with = "moment")]
+	pub raised_at: Moment,
+	/// The Claude session that raised it.
+	pub raised_by_session: String,
+	/// The person's own answer; `None` where they gave none here, also where
+	/// Claude settled it from what was said in the chat.
+	pub answer: Option<Answer>,
+	/// How it was settled.
+	pub settled: Option<Settled>,
+}
+
+/// Where an answer came from, as it is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+	/// The person gave it themselves.
+	Person,
+	/// Claude recorded it from the chat.
+	Claude,
+	/// Nobody answered.
+	Nobody,
+}
+
+impl Source {
+	/// What is shown for it.
+	#[must_use]
+	pub const fn words(self) -> &'static str {
+		match self {
+			Self::Person => "by the person",
+			Self::Claude => "recorded by Claude",
+			Self::Nobody => "nobody answered",
+		}
+	}
+}
+
+impl Decision {
+	/// Whether it still waits for the person.
+	#[must_use]
+	pub const fn waits(&self) -> bool {
+		self.settled.is_none() && self.answer.is_none()
+	}
+
+	/// The answer in the person's own words where there are any, else in
+	/// those it was settled with; `None` while it is not settled.
+	#[must_use]
+	pub fn outcome(&self) -> Option<(&str, Source)> {
+		let settled = self.settled.as_ref()?;
+		Some(match &self.answer {
+			Some(answer) if answer.by == By::Nobody => {
+				(&answer.words, Source::Nobody)
+			}
+			Some(answer) => (&answer.words, Source::Person),
+			None => (
+				settled.words.as_deref().unwrap_or(&settled.outcome),
+				Source::Claude,
+			),
+		})
+	}
+}
+
+/// Reads a project's open decisions, those settled since a moment, and those
+/// named.
+#[must_use]
+pub fn read(
+	home: &Path,
+	project: &str,
+	since: Moment,
+	named: &[String],
+) -> Link<Vec<Decision>> {
+	let since = Timestamp::from_millisecond(since.0)
+		.map(|at| format!("{at:.3}"))
+		.unwrap_or_default();
+	let mut arguments = vec!["read", "--project", project, "--since", &since];
+	for id in named {
+		arguments.extend(["--id", id]);
+	}
+	ask(&program(home, "ledger-pane"), &arguments, "decisions")
+}

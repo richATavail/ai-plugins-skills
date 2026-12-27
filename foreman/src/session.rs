@@ -1,0 +1,354 @@
+//! The Claude sessions that coordinate work.
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use crate::{
+	happened,
+	text::{Moment, tokens},
+	trouble::{Result, refused},
+};
+
+/// After how many seconds without a sign of life a session counts as gone.
+/// The plugin gives one at least every minute.
+pub const GONE_AFTER: u64 = 10 * 60;
+
+/// How much of its context a session has used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Context {
+	/// The tokens in use.
+	pub tokens: u64,
+	/// The tokens there is room for.
+	pub window: u64,
+}
+
+impl Context {
+	/// The part in use, in whole percent.
+	#[must_use]
+	pub const fn percent(self) -> u64 {
+		match (self.tokens * 100).checked_div(self.window) {
+			Some(percent) => percent,
+			None => 0,
+		}
+	}
+
+	/// It in words: `358k of 1M (35%)`.
+	#[must_use]
+	pub fn words(self) -> String {
+		format!(
+			"{} of {} ({}%)",
+			tokens(self.tokens),
+			tokens(self.window),
+			self.percent()
+		)
+	}
+}
+
+/// A Claude session that the record knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+	/// Claude's own ID of it.
+	pub id: String,
+	/// When it was first heard of.
+	pub began_at: Moment,
+	/// When it last gave a sign of life.
+	pub seen_at: Moment,
+	/// When it ended.
+	pub ended_at: Option<Moment>,
+	/// Whether the person turned orchestrating on by hand.
+	pub is_on: bool,
+	/// How full its context was when last heard.
+	pub context: Option<Context>,
+	/// When it was last compacted.
+	pub compacted_at: Option<Moment>,
+	/// What it last asked its compaction to keep, and when.
+	pub kept: Option<(String, Moment)>,
+	/// The session that has its work now.
+	pub given_to: Option<String>,
+	/// The session whose work it took over.
+	pub taken_from: Option<String>,
+}
+
+impl Session {
+	/// What a person knows it by: when it began.
+	#[must_use]
+	pub fn label(&self) -> String {
+		self.began_at.full()
+	}
+
+	/// Whether nobody is there any more.
+	#[must_use]
+	pub fn is_gone(&self, now: Moment) -> bool {
+		self.ended_at.is_some() || now.seconds_since(self.seen_at) > GONE_AFTER
+	}
+}
+
+/// The columns that [`session_of`] reads.
+const SESSION: &str = "id, began_at, seen_at, ended_at, is_on, tokens, window,
+	compacted_at, kept, kept_at, given_to, taken_from";
+
+/// A session from a row of [`SESSION`].
+fn session_of(row: &Row<'_>) -> rusqlite::Result<Session> {
+	let number = |at| {
+		Ok::<_, rusqlite::Error>(
+			row.get::<_, Option<i64>>(at)?
+				.and_then(|it| u64::try_from(it).ok()),
+		)
+	};
+	let kept: Option<String> = row.get(8)?;
+	let kept_at: Option<i64> = row.get(9)?;
+	Ok(Session {
+		id: row.get(0)?,
+		began_at: Moment(row.get(1)?),
+		seen_at: Moment(row.get(2)?),
+		ended_at: row.get::<_, Option<i64>>(3)?.map(Moment),
+		is_on: row.get(4)?,
+		context: number(5)?
+			.zip(number(6)?)
+			.map(|(tokens, window)| Context { tokens, window }),
+		compacted_at: row.get::<_, Option<i64>>(7)?.map(Moment),
+		kept: kept.zip(kept_at.map(Moment)),
+		given_to: row.get(10)?,
+		taken_from: row.get(11)?,
+	})
+}
+
+/// Records a sign of life, and the session itself at its first.
+///
+/// # Errors
+/// That it could not be written.
+pub fn seen(
+	write: &Connection,
+	project: &str,
+	id: &str,
+	context: Option<Context>,
+	now: Moment,
+) -> Result<()> {
+	let signed = |number: u64| i64::try_from(number).unwrap_or(i64::MAX);
+	write.execute(
+		"INSERT INTO sessions (id, project, began_at, seen_at, tokens, window)
+		 VALUES (?1, ?2, ?3, ?3, ?4, ?5)
+		 ON CONFLICT (id) DO UPDATE SET project = ?2, seen_at = ?3,
+			ended_at = NULL, tokens = COALESCE(?4, tokens),
+			window = COALESCE(?5, window)",
+		params![
+			id,
+			project,
+			now.0,
+			context.map(|it| signed(it.tokens)),
+			context.map(|it| signed(it.window))
+		],
+	)?;
+	Ok(())
+}
+
+/// One session, where the record knows it.
+///
+/// # Errors
+/// That it could not be read.
+pub fn find(read: &Connection, id: &str) -> Result<Option<Session>> {
+	Ok(read
+		.query_row(
+			&format!("SELECT {SESSION} FROM sessions WHERE id = ?1"),
+			[id],
+			session_of,
+		)
+		.optional()?)
+}
+
+/// A project's sessions, those heard of last first.
+///
+/// # Errors
+/// That they could not be read.
+pub fn all(read: &Connection, project: &str) -> Result<Vec<Session>> {
+	let mut asked = read.prepare_cached(&format!(
+		"SELECT {SESSION} FROM sessions WHERE project = ?1
+		 ORDER BY seen_at DESC, id"
+	))?;
+	let rows = asked.query_map([project], session_of)?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// How many open pieces and waves a session has.
+///
+/// # Errors
+/// That they could not be counted.
+pub fn open_work(read: &Connection, id: &str) -> Result<usize> {
+	let count: i64 = read.query_row(
+		"SELECT (SELECT COUNT(*) FROM pieces WHERE session = ?1
+				AND landed_at IS NULL AND dropped_at IS NULL)
+			+ (SELECT COUNT(*) FROM waves WHERE session = ?1
+				AND landed_at IS NULL AND dropped_at IS NULL)",
+		[id],
+		|row| row.get(0),
+	)?;
+	Ok(usize::try_from(count).unwrap_or(0))
+}
+
+/// Whether a session coordinates work: it has open work, or an open flag or
+/// follow-up of work that is finished, or the person turned it on.
+///
+/// # Errors
+/// That it could not be read.
+pub fn orchestrates(read: &Connection, id: &str) -> Result<bool> {
+	Ok(read.query_row(
+		"SELECT EXISTS (SELECT 1 FROM sessions WHERE id = ?1 AND is_on)
+			OR EXISTS (SELECT 1 FROM pieces WHERE session = ?1
+				AND landed_at IS NULL AND dropped_at IS NULL)
+			OR EXISTS (SELECT 1 FROM waves WHERE session = ?1
+				AND landed_at IS NULL AND dropped_at IS NULL)
+			OR EXISTS (SELECT 1 FROM follow_ups WHERE session = ?1
+				AND done_at IS NULL AND dropped_at IS NULL)
+			OR EXISTS (SELECT 1 FROM flags JOIN pieces
+				ON pieces.project = flags.project AND number = piece
+				WHERE session = ?1 AND closed_at IS NULL)",
+		[id],
+		|row| row.get(0),
+	)?)
+}
+
+/// Turns orchestrating on or off by hand.
+///
+/// # Errors
+/// That it could not be written.
+pub fn turn(write: &Connection, id: &str, is_on: bool) -> Result<()> {
+	write.execute(
+		"UPDATE sessions SET is_on = ?2 WHERE id = ?1",
+		params![id, is_on],
+	)?;
+	Ok(())
+}
+
+/// The mark of the context's size that a session has passed since it was last
+/// told, which counts as told by this.
+///
+/// # Errors
+/// That it could not be read or written.
+pub fn passed_mark(
+	write: &Connection,
+	id: &str,
+	context: Context,
+	marks: &[u64],
+) -> Result<Option<u64>> {
+	let told: Option<i64> = write
+		.query_row(
+			"SELECT told_percent FROM sessions WHERE id = ?1",
+			[id],
+			|row| row.get(0),
+		)
+		.optional()?;
+	let told = told.and_then(|it| u64::try_from(it).ok()).unwrap_or(0);
+	let percent = context.percent();
+	let passed = marks.iter().copied().filter(|&it| it <= percent).max();
+	let passed = passed.filter(|&mark| mark > told);
+	if let Some(mark) = passed {
+		write.execute(
+			"UPDATE sessions SET told_percent = ?2 WHERE id = ?1",
+			params![id, i64::try_from(mark).unwrap_or(0)],
+		)?;
+	}
+	Ok(passed)
+}
+
+/// Keeps what a session asks its compaction to keep.
+///
+/// # Errors
+/// That it could not be written.
+pub fn keep(
+	write: &Connection,
+	id: &str,
+	kept: &str,
+	now: Moment,
+) -> Result<()> {
+	write.execute(
+		"UPDATE sessions SET kept = ?2, kept_at = ?3 WHERE id = ?1",
+		params![id, kept, now.0],
+	)?;
+	Ok(())
+}
+
+/// Records that a session was compacted, and is to be told of its size anew.
+///
+/// # Errors
+/// That it could not be written.
+pub fn compacted(
+	write: &Connection,
+	project: &str,
+	id: &str,
+	how: &str,
+	now: Moment,
+) -> Result<()> {
+	write.execute(
+		"UPDATE sessions SET compacted_at = ?2, told_percent = 0 WHERE id = ?1",
+		params![id, now.0],
+	)?;
+	happened::note(write, project, (None, None), now, "compacted", how)
+}
+
+/// Records that a session ended.
+///
+/// # Errors
+/// That it could not be written.
+pub fn ended(write: &Connection, id: &str, now: Moment) -> Result<()> {
+	write.execute(
+		"UPDATE sessions SET ended_at = ?2 WHERE id = ?1",
+		params![id, now.0],
+	)?;
+	Ok(())
+}
+
+/// Gives all the open work of one session to another, in one step.
+///
+/// # Errors
+/// That one of them is not of this project, or that there is nothing to give.
+pub fn give(
+	write: &Connection,
+	project: &str,
+	(from, to): (&str, &str),
+	now: Moment,
+) -> Result<()> {
+	if from == to {
+		return refused("that session has the work already");
+	}
+	let known = all(write, project)?;
+	let find = |id: &str| known.iter().find(|session| session.id == id);
+	let (Some(giver), Some(_)) = (find(from), find(to)) else {
+		return refused("this project has no such session");
+	};
+	if !orchestrates(write, from)? {
+		return refused("that session has no open work to take over");
+	}
+	for table in ["pieces", "waves"] {
+		write.execute(
+			&format!(
+				"UPDATE {table} SET session = ?2 WHERE session = ?1
+					AND project = ?3"
+			),
+			params![from, to, project],
+		)?;
+	}
+	for table in ["follow_ups", "notes", "approvals"] {
+		write.execute(
+			&format!("UPDATE {table} SET session = ?2 WHERE session = ?1"),
+			[from, to],
+		)?;
+	}
+	write.execute(
+		"UPDATE sessions SET given_to = ?2, given_at = ?3, given_told_at = NULL,
+			is_on = 0 WHERE id = ?1",
+		params![from, to, now.0],
+	)?;
+	// Whoever took it may have given its own away before.
+	write.execute(
+		"UPDATE sessions SET taken_from = ?2, taken_shown_at = NULL, is_on = 1,
+			given_to = NULL WHERE id = ?1",
+		[to, from],
+	)?;
+	happened::note(
+		write,
+		project,
+		(None, None),
+		now,
+		"handed over",
+		&format!("the work of the session of {}", giver.label()),
+	)
+}
