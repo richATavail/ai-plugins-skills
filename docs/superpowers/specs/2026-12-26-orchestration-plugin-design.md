@@ -83,7 +83,16 @@ In test sessions of Claude Code 2.1.358 on macOS, with a throwaway plugin (2026-
 - A plugin's `agent.report` hook that answers `consumed` kept the notice of a waiting agent
   from its parent, three times of three. The agent's real report came each time.
 
-Not tried: a compaction of a large session, one that comes by itself, and anything on Windows.
+- **No final report is lost** while the empty notice is held back: an agent that ends as usual, one that waits
+  once or twice, one whose background command is killed, and one that reports while a command of its still runs. One
+  that is stopped with `TaskStop` hands in nothing; who stopped it has the answer of that call.
+- **The page reaches the model within the same turn after a compaction that comes by itself,** in six sessions of six, by
+  each of three ways: as a message added to what `session.compact` gives, with the next tool result, and as a
+  prompt sent into the running turn. The first is used, since nothing has to be remembered in between. A message
+  without `toolUses` is dropped, without a word.
+
+Not tried: a compaction of a large session, one that uses a summary made ahead of time (`precompute`, which was not
+seen), and anything on Windows.
 
 ## Words
 
