@@ -1033,6 +1033,48 @@ fn questions_of_other_sessions_say_whose_they_are() {
 	assert!(page.contains(words) && page.contains("parser"), "{page}");
 }
 
+/// The worktree of a piece, by its number.
+fn worktree(project: &Project, number: u32) -> std::path::PathBuf {
+	let store = project.ground.store();
+	let asked = "SELECT worktree FROM pieces WHERE number = ?1";
+	let found: String = store
+		.read()
+		.query_row(asked, [number], |row| row.get(0))
+		.expect("it has a worktree");
+	found.into()
+}
+
+/// What an agent left is told by what is there now, and by whether it handed in.
+#[test]
+fn an_agent_that_handed_in_is_not_called_unfinished() {
+	let project = Project::at_work();
+	let agents = |told: &serde_json::Value| {
+		project.ask("one", "agents", &json!({"told": told}));
+	};
+	let tree = worktree(&project, 5);
+	let tree = tree.as_path();
+	fs::write(tree.join("left.txt"), "1").expect("it is written");
+	let end = |id: &str, has_reported: bool| {
+		agents(&json!([
+			{"what": "began", "id": id, "title": "W-05 the mend", "task": "W-05"},
+			{"what": "ended", "id": id, "how": "completed",
+				"has_reported": has_reported}]));
+	};
+	let page = || project.tool("state", json!({})).to_string();
+	agents(&json!([{"what": "ended", "id": "a2", "how": "completed",
+		"has_reported": true}]));
+	end("c1", true);
+	assert!(
+		page().contains("handed in, not committed: the mend"),
+		"{}",
+		page()
+	);
+	common::git(tree, &["add", "-A"]);
+	common::git(tree, &["commit", "-qm", "It"]);
+	assert!(!page().contains("handed in"), "{}", page());
+	assert!(!page().contains("unfinished"), "{}", page());
+}
+
 /// The limits are the account's: told by one session, known to all.
 #[test]
 fn the_subscriptions_limits_are_shown_and_told_of_once() {
@@ -1087,11 +1129,16 @@ fn an_agent_is_as_full_as_its_own_limit_says() {
 	assert!(page().contains("context 90k, compacts at 120k (75%) (b1)"));
 	assert!(page().contains("context 75k, compacts at 150k (50%) (b2)"));
 	assert!(page().contains("context 75k of 1M (7%) (b3)"));
+	let tree = worktree(&project, 5);
+	fs::write(tree.join("own.txt"), "1").expect("it is written");
+	common::git(&tree, &["add", "-A"]);
+	common::git(&tree, &["commit", "-qm", "Its own"]);
+	fs::write(tree.join("next.txt"), "1").expect("it is written");
 	let news = project.ask("one", "tick", &json!({}))["news"].to_string();
 	assert!(news.contains("90k, compacts at 120k (75%)"), "{news}");
-	// W-05 has a commit; what is W-04's has more, and an agent on no piece
-	// has nothing.
-	assert!(news.contains("There is 1 commit."), "{news}");
+	// What was there before it began is not its own.
+	assert!(news.contains("Since it began there are "), "{news}");
+	assert!(news.contains(" and 1 file not committed. If"), "{news}");
 	agents(
 		json!([{"what": "began", "id": "b9", "title": "Look", "task": "",
 		"kind": "foreman:worker-120k", "reserve": 33_000},
@@ -1099,7 +1146,7 @@ fn an_agent_is_as_full_as_its_own_limit_says() {
 			{"id": "b9", "tokens": 90_000, "window": 1_000_000}]}]),
 	);
 	let news = project.ask("one", "tick", &json!({}))["news"].to_string();
-	assert!(news.contains("Nothing is changed there yet"), "{news}");
+	assert!(news.contains("It has changed nothing yet"), "{news}");
 	assert!(!news.contains("(b2)"), "{news}");
 	// What the person set for all counts for each, unless its own is less.
 	let mut all = began("b4", "general-purpose");

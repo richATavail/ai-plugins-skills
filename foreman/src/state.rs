@@ -159,6 +159,16 @@ pub struct State {
 }
 
 impl State {
+	/// The piece that a reviewer looks at: the task it was given names its
+	/// review.
+	#[must_use]
+	pub fn reviewed_by(&self, agent: &Agent) -> Option<PieceId> {
+		let is_its = |look: &&PieceLook| {
+			look.reviews.iter().any(|it| agent.task.contains(&it.id))
+		};
+		self.open.iter().find(is_its).map(|look| look.piece.id)
+	}
+
 	/// The commit on the main branch, or the last of its own, of a finished
 	/// piece.
 	#[must_use]

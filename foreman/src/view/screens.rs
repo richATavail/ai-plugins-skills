@@ -215,9 +215,10 @@ fn worth_knowing(look: &PieceLook, state: &State) -> Vec<Part> {
 		.iter()
 		.find(|it| it.piece == Some(look.piece.id));
 	if look.agents.is_empty()
+		&& look.standing.changes > 0
 		&& let Some(agent) = left
 	{
-		return failed(format!("ended, unfinished: {}", agent.title));
+		return failed(format!("{}: {}", agent.left_words(), agent.title));
 	}
 	let broken = look.steps.iter().find_map(|line| match &line.state {
 		StepState::Failed(why) => Some(format!("{}: {why}", line.step.title())),
@@ -665,7 +666,9 @@ fn job_row(job: &Job, found: &Found, room: Room) -> Row {
 			left.push(muted(format!("{}{limits}", lasting(ran))));
 		}
 	} else if job.runner.is_some() {
-		left.push(muted(format!("waits{limits}")));
+		let what = crate::line::waits_for(job, &state.jobs, &state.settings);
+		let since = lasting(state.now.seconds_since(job.asked_at));
+		left.push(muted(format!("waits {since}, {what}{limits}")));
 	}
 	let takes = if job.is_alone {
 		"alone".to_owned()

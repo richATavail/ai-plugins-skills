@@ -301,6 +301,29 @@ fn a_review_does_the_step_by_what_it_looked_at() {
 	};
 	let partial = look(std::slice::from_ref(&some), Step::Review);
 	assert_eq!(partial, StepState::Unknown("of some paths only"));
+	// What the settings leave out counts only where the change has any of it.
+	let without = |out: &str| Review {
+		paths: vec![":(top)".into(), format!(":(top,exclude){out}")],
+		base: Some(then.tree.clone()),
+		..first.clone()
+	};
+	let changed = foreman::git::text(
+		&ground.root,
+		&["diff", "--name-only", "-z", &then.tree, &now.tree],
+	)
+	.expect("they differ");
+	let changed = changed.split('\0').next().expect("a file");
+	let left_out = look(&[without(changed)], Step::Review);
+	assert_eq!(
+		left_out,
+		StepState::Unknown("of all but some files that it left out")
+	);
+	let of_nothing = look(&[without(".beads/*.jsonl")], Step::Review);
+	assert_ne!(
+		of_nothing,
+		StepState::Unknown("of all but some files that it left out")
+	);
+	assert_ne!(of_nothing, StepState::Unknown("of some paths only"));
 	// One of the last commit alone leaves out what the branch had before.
 	let tree = ground.worktree("side");
 	let earlier = commit(&tree, "of-its-own.txt", "x");
@@ -392,4 +415,44 @@ fn a_piece_in_a_wave_has_the_waves_full_checks() {
 	let states: Vec<_> = lines.into_iter().map(|line| line.state).collect();
 	let left_out = StepState::LeftOut("too small".into());
 	assert_eq!(states, [StepState::Passed, left_out, StepState::Passed]);
+}
+
+/// Whoever waits is told for what.
+#[test]
+fn a_waiting_job_says_for_what() {
+	let code = Code::default();
+	let settings = foreman::settings::Settings {
+		share: Some(10 << 30),
+		cores: Some(4),
+		..foreman::settings::Settings::default()
+	};
+	let job = |began: bool, gb: u64, cores: u64, is_alone: bool| Job {
+		began_at: began.then_some(Moment(1)),
+		ended_at: None,
+		expects: gb << 30,
+		cores,
+		is_alone,
+		..passed(JobKind::Build, None, &code)
+	};
+	let words = |waits: &Job, runs: &[Job]| {
+		foreman::line::waits_for(waits, runs, &settings)
+	};
+	let small = job(false, 2, 2, false);
+	assert_eq!(
+		words(&small, &[job(true, 9, 3, false)]),
+		"for 2 GB, 1 free and 2 cores, 1 free"
+	);
+	assert_eq!(
+		words(&small, &[job(true, 1, 3, false)]),
+		"for 2 cores, 1 free"
+	);
+	assert_eq!(
+		words(&small, &[job(true, 1, 1, true)]),
+		"for build, which runs alone"
+	);
+	assert_eq!(
+		words(&job(false, 1, 1, true), &[job(true, 1, 1, false)]),
+		"to be alone, for 1 job to end"
+	);
+	assert!(words(&small, &[job(true, 1, 1, false)]).contains("behind"));
 }

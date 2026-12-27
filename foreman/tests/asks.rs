@@ -82,10 +82,12 @@ fn under<'a>(page: &'a str, label: &str) -> Vec<&'a str> {
 fn a_project_without_work_has_a_page_that_says_so() {
 	let desk = Desk::new();
 	// A person without the siblings is not told that they are missing.
-	assert_eq!(
-		desk.page(),
-		"context  agents not followed yet: they are from this session's \
-		 first piece on"
+	let page = desk.page();
+	let start = "context  agents not followed yet: they are from this \
+		session's first piece on · as of ";
+	assert!(
+		page.starts_with(start) && page.lines().count() == 1,
+		"{page}"
 	);
 	for name in ["ledger-pane", "adversarial-review"] {
 		let cache = ".claude/plugins/cache/plugins-skills";
@@ -125,7 +127,10 @@ fn work_is_followed_from_its_start_until_it_landed() {
 		"{page}"
 	);
 	let line = under(&page, "pieces")[0];
-	assert!(line.contains("in development · opus 0 s (a1)"), "{line}");
+	assert!(
+		line.contains("committed, with an agent at work on it · opus 0 s (a1)"),
+		"{line}"
+	);
 	let told = json!({"told": [{"what": "ended", "id": "a1",
 		"how": "completed", "has_reported": true}]});
 	desk.ask("agents", &told).expect("it is told");
@@ -494,7 +499,9 @@ fn only_the_persons_own_answers_are_theirs() {
 	let after = after.expect("it is made");
 	let page = after["text"].as_str().expect("it is text").to_owned();
 	let waits = under(&page, "waits").join("\n");
-	assert!(waits.contains("D-OPEN") && waits.contains("holds: not said"));
+	assert!(
+		waits.contains("D-OPEN") && waits.contains("no piece is said to wait")
+	);
 	assert!(
 		waits.contains("D-SAID") && waits.contains("answered, not settled")
 	);

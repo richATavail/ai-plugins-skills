@@ -101,6 +101,30 @@ fn stage_words(stage: &Stage) -> String {
 	}
 }
 
+/// The stage of a piece in words. One that is all committed counts as in
+/// development while an agent is on it, who may only be testing it.
+fn standing_words(look: &PieceLook) -> String {
+	let it = &look.standing;
+	if it.stage == Stage::InDevelopment
+		&& it.commits > 0
+		&& it.changes == 0
+		&& !look.agents.is_empty()
+	{
+		return "committed, with an agent at work on it".into();
+	}
+	stage_words(&it.stage)
+}
+
+/// An agent's title without the piece that it begins with, where that is said
+/// already.
+fn title_on(agent: &Agent, id: PieceId) -> String {
+	let title = line(&agent.title);
+	let own = title
+		.strip_prefix(&id.to_string())
+		.map(|it| it.trim_start_matches([' ', ':', ',', '-']).to_owned());
+	said(&own.filter(|it| !it.is_empty()).unwrap_or(title))
+}
+
 /// What could not be seen of a piece.
 const fn unseen_words(unseen: Unseen) -> &'static str {
 	match unseen {
@@ -131,16 +155,22 @@ fn agent_words(agent: &Agent, state: &State) -> String {
 
 /// The line of a piece.
 fn piece_line(look: &PieceLook, state: &State) -> String {
-	let mut parts = vec![stage_words(&look.standing.stage)];
+	let mut parts = vec![standing_words(look)];
 	parts.extend(look.agents.iter().map(|it| agent_words(it, state)));
 	let left = state
 		.unfinished
 		.iter()
 		.find(|agent| agent.piece == Some(look.piece.id));
+	// Who coordinates may have committed it since.
 	if look.agents.is_empty()
+		&& look.standing.changes > 0
 		&& let Some(agent) = left
 	{
-		parts.push(format!("ended, unfinished: {}", said(&agent.title)));
+		parts.push(format!(
+			"{}: {}",
+			agent.left_words(),
+			title_on(agent, look.piece.id)
+		));
 	}
 	if let Some(unseen) = look.standing.unseen {
 		parts.push(unseen_words(unseen).into());
@@ -175,12 +205,12 @@ fn piece_line(look: &PieceLook, state: &State) -> String {
 			&& job.project == state.project
 			&& job.subject == Some(crate::piece::Subject::Piece(look.piece.id))
 	}) {
-		parts.push(format!("has {}", said(&job.host)));
+		parts.push(format!("uses the machine {}", said(&job.host)));
 	}
 	format!(
 		"{} {}  {}",
 		look.piece.id,
-		clip(&line(&look.piece.name), 40),
+		clip(&line(&look.piece.name), 100),
 		parts.join(" · ")
 	)
 }
@@ -225,7 +255,11 @@ fn job_line(job: &Job, state: &State) -> String {
 			let alone = if job.is_alone { ", alone" } else { "" };
 			format!("running {}{alone}", lasting(state.now.seconds_since(at)))
 		}
-		None => "waits".into(),
+		None => format!(
+			"waits {}, {}",
+			lasting(state.now.seconds_since(job.asked_at)),
+			crate::line::waits_for(job, &state.jobs, &state.settings)
+		),
 	};
 	format!("{}{elsewhere}{host}: {how}", said(&job.title()))
 }
@@ -280,6 +314,8 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 		0 => "no agents at work".into(),
 		count => format!("{} at work", counted(count, "agent")),
 	});
+	// Several of these may be in one context.
+	first.push(format!("as of {}", state.now.full()));
 	page.add("context", [first.join(" · ")]);
 	page.add("limits", limits(state));
 	page.add("jobs", state.jobs.iter().map(|job| job_line(job, state)));
@@ -322,8 +358,12 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 	page.add(
 		"agents",
 		homeless.map(|agent| {
+			let on = state.reviewed_by(agent).map_or_else(
+				|| "on no piece".to_owned(),
+				|id| format!("reviews {id}"),
+			);
 			format!(
-				"{}: {}, on no piece",
+				"{}: {}, {on}",
 				agent_words(agent, state),
 				said(&agent.title)
 			)
@@ -364,7 +404,7 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 			Some(format!(
 				"{} {}, by {by}: {}",
 				flag.piece,
-				clip(&line(&look.piece.name), 40),
+				clip(&line(&look.piece.name), 100),
 				quoted(&last.text)
 			))
 		}),
@@ -394,7 +434,7 @@ fn add_decisions(page: &mut Page, state: &State, knows_answers: bool) {
 			let holds: Vec<String> =
 				question.holds.iter().map(PieceId::to_string).collect();
 			let holds = if holds.is_empty() {
-				"holds: not said".into()
+				"no piece is said to wait for it".into()
 			} else {
 				format!("holds {}", holds.join(", "))
 			};
@@ -495,7 +535,7 @@ pub fn piece(
 			piece.id,
 			said(&piece.name),
 			piece.kind.name(),
-			stage_words(&look.standing.stage)
+			standing_words(look)
 		)],
 	);
 	let folder = look.standing.worktree.as_deref().map_or_else(
@@ -567,20 +607,23 @@ pub fn piece(
 		&state.project,
 		&crate::piece::Subject::Piece(piece.id),
 	)?;
+	let subject = crate::piece::Subject::Piece(piece.id);
+	let now = state.jobs.iter().filter(|job| {
+		job.project == state.project && job.subject.as_ref() == Some(&subject)
+	});
+	page.add("at work", now.map(|job| job_line(job, state)));
 	page.add(
 		"jobs",
 		jobs.iter().take(8).map(|job| {
-			let how = if job.has_passed() {
-				"passed".to_owned()
+			let host = if job.host.is_empty() {
+				String::new()
 			} else {
-				job.ended_by.map_or_else(
-					|| format!("exit {}", job.exit.unwrap_or(-1)),
-					|by| by.words().to_owned(),
-				)
+				format!(" on {}", said(&job.host))
 			};
 			format!(
-				"{} {how}, {}, {} · {}",
+				"{}{host}: {}, {}, {} · {}",
 				job.kind.title(),
+				job.how(),
 				lasting(job.ran_ms / 1000),
 				job.ended_at
 					.map(|at| at.label(state.now))

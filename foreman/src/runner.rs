@@ -474,14 +474,9 @@ pub fn run(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	let plan = plan(home, &store, here, order)?;
 	// Without it, being told to end ends the runner, and the guard the job.
 	let _ = ctrlc::set_handler(|| IS_TOLD.store(true, Ordering::Relaxed));
-	let share = plan.settings.share.unwrap_or_else(|| {
-		processes::memory().map_or(16 * GB, |total| total / 4 * 3)
-	});
+	let room = line::room(&plan.settings);
+	let share = room.memory;
 	let host = order.host.clone().unwrap_or_default();
-	let room = line::Room {
-		memory: share,
-		cores: plan.settings.cores.unwrap_or_else(processes::cores),
-	};
 	let usual = line::usual(store.read(), &plan.project, &plan.command, &host)?;
 	let last = usual.map(|it| it.peak).filter(|&peak| peak > 0);
 	let cores = order.cores.or(usual.map(|it| it.cores)).unwrap_or(0);
@@ -1338,9 +1333,17 @@ impl Running {
 			(Some(by), _) => by.words().to_owned(),
 			// Whether what it broke was noticed, only its own words say.
 			(None, true) if plan.kind == JobKind::Break => {
-				"ended with exit code 0; whether the fault was caught, its log \
-				 says"
+				"ended, and nothing failed: the fault was not caught, unless \
+				 its log says so"
 					.into()
+			}
+			(None, false)
+				if plan.kind == JobKind::Break && plan.steps.len() == 1 =>
+			{
+				format!(
+					"ended with exit code {}: something failed, as it was to?",
+					ended.exit
+				)
 			}
 			(None, true) => "passed".into(),
 			(None, false) if plan.steps.len() > 1 => {

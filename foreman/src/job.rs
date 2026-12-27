@@ -126,7 +126,7 @@ impl EndedBy {
 				 is to share, and it was furthest over what it expected"
 			}
 			Self::Person => "stopped by the person",
-			Self::CutOff => "cut off: its runner was ended",
+			Self::CutOff => "cut off: its runner was ended, by no limit",
 			Self::GivenUp => "given up while it waited",
 			Self::Low => "ended, since the computer had almost no memory left",
 			Self::Log => "ended, since it printed more than 2 GB",
@@ -220,6 +220,24 @@ impl Job {
 		self.ended_at.is_some()
 			&& self.exit == Some(0)
 			&& self.ended_by.is_none()
+	}
+
+	/// How it ended, in words. One that breaks something is meant to have a
+	/// check fail, so an exit code says the opposite there.
+	#[must_use]
+	pub fn how(&self) -> String {
+		if let Some(by) = self.ended_by {
+			return by.words().to_owned();
+		}
+		let exit = self.exit.unwrap_or(-1);
+		match (self.kind, exit) {
+			(JobKind::Break, 0) => "nothing failed (exit 0)".into(),
+			(JobKind::Break, _) => {
+				format!("something failed, as it was to? (exit {exit})")
+			}
+			(_, 0) => "passed".into(),
+			_ => format!("exit {exit}"),
+		}
 	}
 
 	/// How it is called in a line: `full checks (docs), 1226-4`.

@@ -243,6 +243,42 @@ impl Evidence<'_> {
 		}
 	}
 
+	/// Whether a review looked at every file that its change has. One of an
+	/// exact state names its paths as git takes them, and with them what the
+	/// settings have it leave out: that counts only where the change has any of
+	/// it, and what the tracker writes is no code.
+	fn has_whole_change(
+		&self,
+		review: &Review,
+	) -> std::result::Result<(), &'static str> {
+		let left_out = |path: &&String| path.starts_with(":(top,exclude)");
+		let (out, seen): (Vec<_>, Vec<_>) =
+			review.paths.iter().partition(left_out);
+		if !seen.iter().all(|path| *path == ":(top)")
+			|| seen.is_empty() && !out.is_empty()
+		{
+			return Err("of some paths only");
+		}
+		let Some((base, tree)) = review.base.as_ref().zip(review.tree.as_ref())
+		else {
+			return Ok(());
+		};
+		if out.is_empty() {
+			return Ok(());
+		}
+		let out: Vec<String> = out
+			.iter()
+			.map(|path| path.replacen(":(top,exclude)", ":(top)", 1))
+			.collect();
+		let changed = git::differing(self.root, (base, tree), &out)
+			.map_err(|_| "of a change that git does not have any more")?;
+		if changed.iter().all(|file| file.starts_with(".beads/")) {
+			Ok(())
+		} else {
+			Err("of all but some files that it left out")
+		}
+	}
+
 	/// The code that a review vouches for: its own, where it looked at the
 	/// whole change, or carries on one that did.
 	fn vouched(
@@ -252,9 +288,7 @@ impl Evidence<'_> {
 		let mut at = review;
 		// A chain has no circle, as each was made after the one it names.
 		for _ in 0..self.reviews.len() {
-			if !at.paths.is_empty() {
-				return Err("of some paths only");
-			}
+			self.has_whole_change(at)?;
 			let Some(earlier) = &at.since else {
 				break;
 			};

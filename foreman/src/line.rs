@@ -11,8 +11,9 @@ use crate::{
 	happened,
 	job::{self, EndedBy, Job},
 	runner::processes,
+	settings::Settings,
 	store::Store,
-	text::Moment,
+	text::{Moment, line},
 	trouble::Result,
 };
 
@@ -188,6 +189,72 @@ fn claim_of(read: &Connection, job: &Job, room: Room) -> Result<Claim> {
 		most_seconds: job.most_seconds,
 		ends_in: usual.map(|it| it.seconds.saturating_sub(job.ran_ms / 1000)),
 	})
+}
+
+/// What there is to share on this computer, by the person's settings.
+#[must_use]
+pub fn room(settings: &Settings) -> Room {
+	Room {
+		memory: settings.share.unwrap_or_else(|| {
+			processes::memory().map_or(16 << 30, |total| total / 4 * 3)
+		}),
+		cores: settings.cores.unwrap_or_else(processes::cores),
+	}
+}
+
+/// What a waiting job waits for, in words: `for 3 cores, 1 is free`.
+#[must_use]
+pub fn waits_for(job: &Job, all: &[Job], settings: &Settings) -> String {
+	let room = room(settings);
+	let there: Vec<&Job> = all
+		.iter()
+		.filter(|it| it.began_at.is_some() && it.host == job.host)
+		.collect();
+	if there.is_empty() {
+		return "for its turn".into();
+	}
+	if !job.host.is_empty() {
+		return "for the job that is there".into();
+	}
+	if let Some(alone) = there.iter().find(|it| it.is_alone) {
+		return format!("for {}, which runs alone", line(&alone.title()));
+	}
+	if job.is_alone {
+		let count = crate::text::counted(there.len(), "job");
+		return format!("to be alone, for {count} to end");
+	}
+	let held: u64 = there
+		.iter()
+		.map(|it| it.expects.min(room.memory).max(it.held))
+		.fold(0, u64::saturating_add);
+	let cores: u64 = there
+		.iter()
+		.map(|it| it.cores.min(room.cores))
+		.fold(0, u64::saturating_add);
+	let (needs, wants) =
+		(job.expects.min(room.memory), job.cores.min(room.cores));
+	let mut short = Vec::new();
+	if held.saturating_add(needs) > room.memory {
+		short.push(format!(
+			"{} GB, {} free",
+			needs.div_ceil(1 << 30),
+			room.memory.saturating_sub(held) >> 30
+		));
+	}
+	if wants > 0 && cores.saturating_add(wants) > room.cores {
+		let count = usize::try_from(wants).unwrap_or(0);
+		short.push(format!(
+			"{}, {} free",
+			crate::text::counted(count, "core"),
+			room.cores.saturating_sub(cores)
+		));
+	}
+	if short.is_empty() {
+		// There is room, but another came before it.
+		"for its turn, behind a job that waits".into()
+	} else {
+		format!("for {}", short.join(" and "))
+	}
 }
 
 /// Starts a job, if it is its turn, and says whether it was.

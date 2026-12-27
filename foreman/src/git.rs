@@ -276,6 +276,54 @@ pub fn changes(worktree: &Path) -> Result<Changes> {
 	Ok(count)
 }
 
+/// The files that differ between two states, a commit or a tree each, among
+/// those that some patterns name. Everywhere else a path is taken as written.
+///
+/// # Errors
+/// That git could not tell, as where it does not have one of them any more.
+pub fn differing(
+	folder: &Path,
+	(from, to): (&str, &str),
+	patterns: &[String],
+) -> Result<Vec<String>> {
+	let mut asked =
+		vec!["diff", "--name-only", "--no-renames", "-z", from, to, "--"];
+	asked.extend(patterns.iter().map(String::as_str));
+	let said = command(folder, &asked)
+		.env("GIT_LITERAL_PATHSPECS", "0")
+		.output();
+	let said = printed("diff", said)?;
+	let names = said.split(|&byte| byte == 0).filter(|it| !it.is_empty());
+	Ok(names
+		.map(|it| String::from_utf8_lossy(it).into_owned())
+		.collect())
+}
+
+/// How many files that are not committed were changed in a worktree since a
+/// moment; one that was deleted counts, as nobody can tell when.
+#[must_use]
+pub fn changed_since(worktree: &Path, since: crate::text::Moment) -> usize {
+	let asked = ["status", "--porcelain", "-z", "--untracked-files=all"];
+	let Ok(said) = printed("status", command(worktree, &asked).output()) else {
+		return 0;
+	};
+	let mut entries = said.split(|&byte| byte == 0);
+	let mut count = 0;
+	while let Some(entry) = entries.next().filter(|one| one.len() > 3) {
+		if matches!(entry.first(), Some(b'R' | b'C')) {
+			entries.next();
+		}
+		let name = String::from_utf8_lossy(&entry[3..]);
+		let at = std::fs::metadata(worktree.join(&*name))
+			.and_then(|it| it.modified())
+			.ok()
+			.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+			.and_then(|at| i64::try_from(at.as_millis()).ok());
+		count += usize::from(at.is_none_or(|at| at >= since.0));
+	}
+	count
+}
+
 /// A worktree of the project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Worktree {

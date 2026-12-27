@@ -1098,21 +1098,23 @@ impl Asking {
 				.map(|it| format!(", {it} already"))
 				.unwrap_or_default();
 			let begun = match agent.piece {
-				Some(id) => what_is_begun(&write, &self.project, id)?,
+				Some(id) => {
+					what_is_begun(&write, &self.project, id, agent.began_at)?
+				}
 				None => None,
 			};
 			let advice = begun.map_or_else(
 				|| {
-					"Nothing is changed there yet, so a fresh agent would \
-					 have to read it all again: have this one write down \
-					 what it found, and go on"
+					"It has changed nothing yet, so what fills it is what it \
+					 read, and a fresh agent would have to read that again: \
+					 let it go on, and have it write down what it found"
 						.to_owned()
 				},
 				|begun| {
 					format!(
-						"There is {begun}. If what is left stands by itself, \
-						 have it finish at a good point and give that to a \
-						 fresh agent; else let it go on"
+						"Since it began there {begun}. If what is left stands \
+						 by itself, have it finish at a good point and give \
+						 that to a fresh agent; else let it go on"
 					)
 				},
 			);
@@ -1642,23 +1644,47 @@ impl Asking {
 	}
 }
 
-/// What a piece has by now, `2 commits and 1 file not committed`; `None` where
-/// nothing is changed yet.
+/// What came to a piece since an agent began on it, `are 2 commits and 1 file
+/// not committed`; `None` where nothing did.
 fn what_is_begun(
 	read: &rusqlite::Connection,
 	project: &str,
 	id: PieceId,
+	since: Moment,
 ) -> Result<Option<String>> {
 	let piece = piece::find(read, project, id)?;
-	let standing = Grounds::of(project).piece(&piece, false, Moment::now());
-	let (commits, files) = (standing.commits, standing.changes);
-	let commits =
-		(commits > 0).then(|| crate::text::counted(commits, "commit"));
-	let files = (files > 0).then(|| {
-		format!("{} not committed", crate::text::counted(files, "file"))
+	let root = Path::new(project);
+	// Git counts in whole seconds, and takes in the one it is given.
+	let after = format!("--since=@{}", since.0.div_euclid(1000));
+	let branch = format!("refs/heads/{}", piece.branch);
+	let asked = [
+		"rev-list",
+		"--count",
+		&after,
+		&branch,
+		"--not",
+		&piece.base,
+		"--",
+	];
+	let commits: usize = crate::git::text(root, &asked)
+		.ok()
+		.and_then(|count| count.parse().ok())
+		.unwrap_or(0);
+	let files = piece.worktree.as_ref().map_or(0, |folder| {
+		crate::git::changed_since(Path::new(folder), since)
 	});
-	let all: Vec<String> = commits.into_iter().chain(files).collect();
-	Ok((!all.is_empty()).then(|| all.join(" and ")))
+	let words = |count, what: &str| {
+		(count > 0).then(|| crate::text::counted(count, what))
+	};
+	let all: Vec<String> = [
+		words(commits, "commit"),
+		words(files, "file").map(|it| format!("{it} not committed")),
+	]
+	.into_iter()
+	.flatten()
+	.collect();
+	let is = if commits + files == 1 { "is" } else { "are" };
+	Ok((!all.is_empty()).then(|| format!("{is} {}", all.join(" and "))))
 }
 
 /// Whether an agent that ends leaves its piece with changes that nobody

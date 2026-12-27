@@ -2,6 +2,17 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.1.9**
+
+Mended after a second report from a real wave:
+
+- An agent that handed its work in is no longer called "ended, unfinished": while its files are not committed it says "handed in, not committed", and nothing once they are.
+- A review that left out only what the settings ignore, such as the tracker's files, counts as one of the whole change.
+- A reviewer is shown with the piece that it reviews.
+- The message that an agent fills up goes by what changed since that agent began, and not by what was there before.
+- The state page says when it is from; gives a piece's whole name, its running jobs and the computer that a job was on; calls a woken agent woken; says of a run that breaks something whether anything failed; and is clearer in several other words.
+- A waiting job says for how long it waits, and for what: memory, cores, or a job that runs alone.
+
 **New in 0.1.8**
 
 - **How much of your subscription is used:** the 5-hour and the weekly limit, with when each resets, in the view and on the state page. A session that coordinates work is told once when one is nearly used up, so that it starts nothing large just before all stops. `tell_at_percent` under `[subscription]` says when; 85 is usual. They are your account's, and as new as the last answer any session got.

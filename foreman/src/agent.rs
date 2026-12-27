@@ -94,6 +94,17 @@ fn agent_of(row: &Row<'_>) -> rusqlite::Result<Agent> {
 }
 
 impl Agent {
+	/// What became of one that ended with files not committed: it handed its
+	/// work in, or was cut off.
+	#[must_use]
+	pub const fn left_words(&self) -> &'static str {
+		if self.reported_at.is_some() {
+			"handed in, not committed"
+		} else {
+			"ended, unfinished"
+		}
+	}
+
 	/// How often it was compacted, `compacted 3×`; `None` where it never was.
 	#[must_use]
 	pub fn compacted(&self) -> Option<String> {
@@ -376,6 +387,7 @@ pub fn began(
 ) -> Result<()> {
 	let piece = piece_for(write, project, began)?;
 	let title = line(&began.title);
+	let is_known = find(write, &began.id)?.is_some();
 	// One that is woken again after its end begins anew.
 	write.execute(
 		"INSERT INTO agents (id, project, session, piece, title, task, model,
@@ -401,7 +413,11 @@ pub fn began(
 		project,
 		(piece, None),
 		now,
-		"agent began",
+		if is_known {
+			"agent woke"
+		} else {
+			"agent began"
+		},
 		&format!("{model}: {title}"),
 	)
 }
@@ -471,7 +487,11 @@ pub fn ended(
 		 WHERE id = ?1",
 		params![id, now.0, how, has_reported, has_left_work],
 	)?;
-	let left = if has_left_work { ", unfinished" } else { "" };
+	let left = match (has_left_work, how == "completed" && has_reported) {
+		(false, _) => "",
+		(true, true) => ", with files not committed",
+		(true, false) => ", unfinished",
+	};
 	let compacted = agent.compacted();
 	let compacted = compacted.map_or_else(String::new, |it| format!(", {it}"));
 	let size = agent
