@@ -30,8 +30,8 @@ pub(crate) enum Key {
 	Wave(String),
 	/// A job that runs or waits.
 	Job(i64),
-	/// A step of the piece that is shown, by its place.
-	Step(usize),
+	/// A step of the piece that is shown, by its place, or a part of it.
+	Step(usize, Option<String>),
 	/// A review, by its ID.
 	Review(String),
 	/// A follow-up.
@@ -42,7 +42,9 @@ pub(crate) enum Key {
 	Session(String),
 	/// A project, by its folder.
 	Project(String),
-	/// Any other row, by its place: an event, or a line of a log.
+	/// Something that happened, by its number.
+	Event(i64),
+	/// A line of a log, by its place.
 	Line(usize),
 }
 
@@ -194,6 +196,13 @@ fn heights(bands: &[Band], room: u16, is_stacked: bool) -> (Vec<u16>, bool) {
 		return (all, true);
 	}
 	if is_stacked {
+		// The whole scrolls. A box taller than the window scrolls in itself, so
+		// that a long log or lane does not make the page without end.
+		for (height, band) in all.iter_mut().zip(bands) {
+			if matches!(band, Band::Boxes(_)) {
+				*height = (*height).min(room.saturating_sub(1).max(FEWEST));
+			}
+		}
 		return (all, false);
 	}
 	// Those that grow give way first, and then the tallest.
@@ -390,8 +399,7 @@ pub(crate) fn draw(
 	let (heights, fits) = heights(&bands, room, sheet.is_stacked);
 	let whole = heights.iter().fold(0_u16, |a, b| a.saturating_add(*b));
 	// All of it is drawn, and then as much of that shown as there is room.
-	let mut page =
-		Buffer::empty(Rect::new(0, 0, all.width, whole.max(room).min(2000)));
+	let mut page = Buffer::empty(Rect::new(0, 0, all.width, whole.max(room)));
 	page.set_style(page.area, looks.style(sheet.area, &[]));
 	let mut painter = Painter {
 		looks,
@@ -595,6 +603,21 @@ mod tests {
 		assert!(lines.iter().any(|line| line.contains("▾ ")), "{lines:#?}");
 		let (_, drawn) = shown(&sheet(true), (50, 24), None);
 		assert_eq!(drawn.grid.len(), 3);
+	}
+
+	#[test]
+	fn a_box_without_end_shows_what_fits_of_it() {
+		let sheet = Sheet {
+			bands: vec![Band::Boxes(vec![panel("a", 60_000, true)])],
+			..sheet(true)
+		};
+		for name in ["a0", "a31000", "a59999"] {
+			let key = Key::Review(name.into());
+			let (lines, drawn) = shown(&sheet, (90, 30), Some(&key));
+			let row = format!("a row {}", &name[1..]);
+			assert!(lines.iter().any(|line| line.contains(&row)), "{name}");
+			assert!(drawn.places.len() > 20);
+		}
 	}
 
 	#[test]

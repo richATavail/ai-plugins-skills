@@ -106,6 +106,9 @@ pub struct State {
 	pub session: Option<Session>,
 	/// The project's sessions.
 	pub sessions: Vec<Session>,
+	/// The sessions whose work the one that asked has by now, also by way of
+	/// others.
+	pub formers: Vec<String>,
 	/// The pieces that are not finished, in the order of work.
 	pub open: Vec<PieceLook>,
 	/// Those that are, the newest first, unless the person retired them and
@@ -583,11 +586,160 @@ impl Judge<'_> {
 	}
 }
 
+/// Of which finished work all is looked up, which takes asking git. Of the rest
+/// only what the record has is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Whole {
+	/// Of none.
+	None,
+	/// Of this piece.
+	One(PieceId),
+	/// Of all that the person has not retired.
+	All,
+}
+
+/// What was looked up of finished work, for whoever looks again and again: it
+/// changes only with what the record or the reviews have of it.
+#[derive(Debug, Default)]
+pub struct Memory {
+	/// The pieces, each with all that it was made from.
+	pieces: HashMap<PieceId, (String, PieceLook)>,
+	/// The waves.
+	waves: HashMap<String, (String, WaveLook)>,
+}
+
+impl Judge<'_> {
+	/// What the results of something are made from, as one text to compare.
+	fn grounds_of(&self, subject: &Subject) -> Result<String> {
+		let ended = job::ended(self.read, self.project, subject)?;
+		let ended: Vec<i64> = ended.iter().map(|job| job.id).collect();
+		let holds = outcome::holds(self.read, self.project, subject)?;
+		let set = (&self.settings.steps, &self.settings.full_parts);
+		Ok(format!("{ended:?} {holds:?} {set:?}"))
+	}
+
+	/// A wave that is finished. It is looked up whole too where an open piece
+	/// is still in it, which goes by the wave's results.
+	fn finished_wave(
+		&self,
+		wave: Wave,
+		grounds: &Grounds,
+		(whole, is_used): (Whole, bool),
+		memory: &mut Memory,
+	) -> Result<WaveLook> {
+		let is_shown = whole == Whole::All && wave.retired_at.is_none();
+		if !is_shown && !is_used {
+			let known = (&wave.landed, &wave.dropped, &wave.last_commit);
+			return Ok(WaveLook {
+				standing: Standing::finished(known),
+				full: StepLine {
+					step: crate::kind::Step::Full,
+					state: outcome::StepState::Missing,
+					parts: Vec::new(),
+				},
+				wave,
+			});
+		}
+		let subject = Subject::Wave(wave.name.clone());
+		let made_from = format!("{wave:?} {}", self.grounds_of(&subject)?);
+		if let Some((before, look)) = memory.waves.get(&wave.name)
+			&& *before == made_from
+		{
+			return Ok(look.clone());
+		}
+		let standing = grounds.wave(&wave, Moment::now());
+		let code = code_of(self.root, &standing);
+		let look = self.wave((wave, standing, code))?;
+		memory
+			.waves
+			.insert(look.wave.name.clone(), (made_from, look.clone()));
+		Ok(look)
+	}
+
+	/// The pieces that are finished, in the order they are given.
+	fn finished(
+		&self,
+		pieces: Vec<Piece>,
+		grounds: &Grounds,
+		waves: &[WaveLook],
+		whole: Whole,
+		memory: &mut Memory,
+	) -> Result<Vec<PieceLook>> {
+		let ids: Vec<PieceId> = pieces.iter().map(|piece| piece.id).collect();
+		let mut looks: HashMap<PieceId, PieceLook> = HashMap::new();
+		let mut anew = Vec::new();
+		let mut made_from: HashMap<PieceId, String> = HashMap::new();
+		for piece in pieces {
+			if whole != Whole::All && whole != Whole::One(piece.id) {
+				let known = (&piece.landed, &piece.dropped, &piece.last_commit);
+				looks.insert(
+					piece.id,
+					PieceLook {
+						standing: Standing::finished(known),
+						reviews: kept_reviews(
+							self.read,
+							self.project,
+							piece.id,
+						)?,
+						piece,
+						agents: Vec::new(),
+						steps: Vec::new(),
+						not_in_wave: 0,
+						may_hold_a_fault: false,
+					},
+				);
+				continue;
+			}
+			let before = memory.pieces.get(&piece.id);
+			let is_its = |review: &&Review| {
+				review.branch.as_ref() == Some(&piece.branch)
+					|| piece.worktree.as_ref() == Some(&review.worktree)
+					|| before.is_some_and(|(_, look)| {
+						look.reviews.iter().any(|it| it.id == review.id)
+					})
+			};
+			let reviews: Vec<&Review> =
+				self.reviews.iter().filter(is_its).collect();
+			let full = piece.wave.as_ref().and_then(|name| {
+				waves.iter().find(|look| look.wave.name == *name)
+			});
+			let now = format!(
+				"{piece:?} {reviews:?} {:?} {}",
+				full.map(|look| &look.full),
+				self.grounds_of(&Subject::Piece(piece.id))?
+			);
+			match before {
+				Some((before, look)) if *before == now => {
+					looks.insert(piece.id, look.clone());
+				}
+				_ => {
+					made_from.insert(piece.id, now);
+					anew.push(piece);
+				}
+			}
+		}
+		let stands = |piece: &Piece| grounds.piece(piece, false, Moment::now());
+		for stood in stood(self.root, anew, stands) {
+			let id = stood.0.id;
+			let look = self.piece(stood, Vec::new(), waves)?;
+			let from = made_from.remove(&id).unwrap_or_default();
+			memory.pieces.insert(id, (from, look.clone()));
+			looks.insert(id, look);
+		}
+		Ok(ids.iter().filter_map(|id| looks.remove(id)).collect())
+	}
+}
+
 /// Looks at a project's work.
 ///
 /// # Errors
 /// That the record could not be read or written.
-pub fn look(store: &mut Store, asker: &Asker) -> Result<State> {
+pub fn look(
+	store: &mut Store,
+	asker: &Asker,
+	whole: Whole,
+	memory: &mut Memory,
+) -> Result<State> {
 	let (project, now) = (&asker.project, asker.now);
 	let root = Path::new(project);
 	let settings = Settings::of(&asker.home, root);
@@ -615,15 +767,10 @@ pub fn look(store: &mut Store, asker: &Asker) -> Result<State> {
 		.filter_map(|agent| agent.piece)
 		.collect();
 	let flags = flag::open(store.read(), project)?;
-	let read_pieces = |store: &Store| -> Result<(Vec<Piece>, usize)> {
-		let mut all = piece::all(store.read(), project, Which::Finished)?;
-		let done = all.len();
-		all.retain(|piece| {
-			piece.retired_at.is_none()
-				|| flags.iter().any(|flag| flag.piece == piece.id)
-		});
-		all.extend(piece::all(store.read(), project, Which::Open)?);
-		Ok((all, done))
+	let open_waves = |store: &Store| -> Result<Vec<Wave>> {
+		let mut all = piece::waves(store.read(), project)?;
+		all.retain(|wave| wave.landed.is_none() && wave.dropped.is_none());
+		Ok(all)
 	};
 	let stand_all = |pieces: Vec<Piece>, waves: Vec<Wave>| {
 		let pieces = stood(root, pieces, |piece: &Piece| {
@@ -634,8 +781,8 @@ pub fn look(store: &mut Store, asker: &Asker) -> Result<State> {
 			stood(root, waves, |wave: &Wave| grounds.wave(wave, now)),
 		)
 	};
-	let (pieces, mut done) = read_pieces(store)?;
-	let waves = piece::waves(store.read(), project)?;
+	let pieces = piece::all(store.read(), project, Which::Open)?;
+	let waves = open_waves(store)?;
 	let (links, (mut stood_pieces, mut stood_waves)) = thread::scope(|scope| {
 		let links = scope.spawn(|| links(asker, &settings, since, &named));
 		let stood = stand_all(pieces, waves);
@@ -650,9 +797,8 @@ pub fn look(store: &mut Store, asker: &Asker) -> Result<State> {
 		&stood_waves,
 		&reviews,
 	)? {
-		let (pieces, count) = read_pieces(store)?;
-		done = count;
-		let waves = piece::waves(store.read(), project)?;
+		let pieces = piece::all(store.read(), project, Which::Open)?;
+		let waves = open_waves(store)?;
 		(stood_pieces, stood_waves) = stand_all(pieces, waves);
 	}
 	let jobs = job::open(store.read())?;
@@ -665,27 +811,42 @@ pub fn look(store: &mut Store, asker: &Asker) -> Result<State> {
 		reviews: &reviews,
 		open: &jobs,
 	};
-	let waves = stood_waves
+	let mut waves = stood_waves
 		.into_iter()
 		.map(|wave| judge.wave(wave))
 		.collect::<Result<Vec<_>>>()?;
-	let (mut open, mut finished) = (Vec::new(), Vec::new());
+	// Before the pieces, of which some may still be open in a wave that landed.
+	for wave in piece::waves(store.read(), project)? {
+		if wave.landed.is_some() || wave.dropped.is_some() {
+			let is_used = stood_pieces
+				.iter()
+				.any(|(piece, ..)| piece.wave.as_ref() == Some(&wave.name));
+			waves.push(judge.finished_wave(
+				wave,
+				&grounds,
+				(whole, is_used),
+				memory,
+			)?);
+		}
+	}
+	let mut open = Vec::new();
 	for stood in stood_pieces {
-		let is_finished = stood.0.is_finished();
 		let its = agents
 			.iter()
 			.filter(is_there)
 			.filter(|agent| agent.piece == Some(stood.0.id))
 			.cloned()
 			.collect();
-		let look = judge.piece(stood, its, &waves)?;
-		if is_finished {
-			&mut finished
-		} else {
-			&mut open
-		}
-		.push(look);
+		open.push(judge.piece(stood, its, &waves)?);
 	}
+	let mut pieces = piece::all(store.read(), project, Which::Finished)?;
+	let done = pieces.len();
+	pieces.retain(|piece| {
+		piece.retired_at.is_none()
+			|| flags.iter().any(|flag| flag.piece == piece.id)
+			|| whole == Whole::One(piece.id)
+	});
+	let finished = judge.finished(pieces, &grounds, &waves, whole, memory)?;
 	let decisions = links.ledger.read().cloned().unwrap_or_default();
 	let (due, later) = follow_ups(store.read(), project, &decisions)?;
 	let holds = |id: &str| -> Vec<PieceId> {
@@ -703,6 +864,10 @@ pub fn look(store: &mut Store, asker: &Asker) -> Result<State> {
 	Ok(State {
 		now,
 		project: project.clone(),
+		formers: match &me {
+			Some(me) => session::formers(store.read(), &me.id)?,
+			None => Vec::new(),
+		},
 		session: me,
 		sessions,
 		questions: unsettled

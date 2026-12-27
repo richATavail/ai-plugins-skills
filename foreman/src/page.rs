@@ -356,9 +356,9 @@ pub fn text(state: &State) -> String {
 /// Adds the questions that wait, and what was approved.
 fn add_decisions(page: &mut Page, state: &State) {
 	let me = state.session.as_ref();
-	let former = me.and_then(|me| me.taken_from.as_deref());
 	let is_mine = |raiser: &str| {
-		me.is_none_or(|me| me.id == raiser) || former == Some(raiser)
+		me.is_none_or(|me| me.id == raiser)
+			|| state.formers.iter().any(|it| it == raiser)
 	};
 	let (mine, others): (Vec<_>, Vec<_>) =
 		state.questions.iter().partition(|question| {

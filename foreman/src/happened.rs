@@ -7,6 +7,8 @@ use crate::{piece::PieceId, text::Moment, trouble::Result};
 /// Something that happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Event {
+	/// Its number, which stays as others come.
+	pub id: i64,
 	/// The piece it was about.
 	pub piece: Option<PieceId>,
 	/// The wave it was about.
@@ -50,7 +52,7 @@ pub fn last(
 	most: usize,
 ) -> Result<Vec<Event>> {
 	let mut asked = read.prepare_cached(
-		"SELECT piece, wave, at, what, detail FROM happened
+		"SELECT piece, wave, at, what, detail, id FROM happened
 		 WHERE project = ?1 AND (?2 IS NULL OR piece = ?2)
 		 ORDER BY at DESC, id DESC LIMIT ?3",
 	)?;
@@ -64,6 +66,7 @@ pub fn last(
 				at: Moment(row.get(2)?),
 				what: row.get(3)?,
 				detail: row.get(4)?,
+				id: row.get(5)?,
 			})
 		},
 	)?;

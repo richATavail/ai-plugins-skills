@@ -81,6 +81,31 @@ struct Work<'a> {
 	is_wave: bool,
 }
 
+impl Standing {
+	/// Where something stands that is finished, by the record alone.
+	#[must_use]
+	pub fn finished(
+		(landed, dropped, last_commit): (
+			&Option<Landing>,
+			&Option<Dropped>,
+			&Option<String>,
+		),
+	) -> Self {
+		let standing = Self {
+			stage: Stage::Committed,
+			unseen: None,
+			worktree: None,
+			tip: last_commit.clone(),
+			own_tip: None,
+			is_merged: landed.is_some(),
+			commits: 0,
+			changes: 0,
+			behind: 0,
+		};
+		known_as(standing, (landed, dropped))
+	}
+}
+
 impl Grounds {
 	/// Asks git about a project.
 	#[must_use]

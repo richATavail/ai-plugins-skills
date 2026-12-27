@@ -111,8 +111,8 @@ test('a session is told its size, compacted, and its work taken over', async () 
   for (const trigger of ['auto', 'manual', 'plugin']) {
     assert.match(((await ask('compacted', { trigger })) as { text: string }).text, /W-01 Side/)
   }
-  assert.match(((await ask('take', { which: '' }, 'two')) as { text: string }).text, /1\. /)
-  const taken = (await ask('take', { which: '1 yes' }, 'two')) as { prompt: string }
+  assert.match(((await ask('take', { which: '' }, 'two')) as { text: string }).text, /  one · /)
+  const taken = (await ask('take', { which: 'one yes' }, 'two')) as { prompt: string }
   assert.match(taken.prompt, /my rules/)
   assert.match(((await ask('tick')) as { news: string[] }).news[0] ?? '', /another session/)
   assert.equal(((await ask('turn', { is_on: false }, 'two')) as { text: string }).text.includes('open pieces'), true)

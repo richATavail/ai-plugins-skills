@@ -553,6 +553,73 @@ fn a_job_is_ended_by_the_record_where_its_guard_is_gone_as_well() {
 	assert!(is_gone(act));
 }
 
+/// Stopped and not ended, it measures nothing, and nobody sees it gone.
+#[cfg(unix)]
+#[test]
+fn a_job_does_not_go_on_under_a_runner_that_was_stopped() {
+	let yard = Yard::new();
+	let act = "stay stopped";
+	let mut run = yard
+		.act(act, &["--as", "build"])
+		.spawn()
+		.expect("it starts");
+	yard.until("runs", |jobs| jobs.first().is_some_and(|job| job.held > 0));
+	let signal = |name: &str| {
+		let id = run.id().to_string();
+		let sent = Command::new("kill").args([name, &id]).status();
+		assert!(sent.expect("it runs").success());
+	};
+	signal("-STOP");
+	let until = Instant::now() + Duration::from_secs(20);
+	while still_there(act) > 0 {
+		assert!(Instant::now() < until, "it goes on");
+		thread::sleep(Duration::from_millis(200));
+	}
+	signal("-CONT");
+	assert_ne!(run.wait().expect("it ends").code(), Some(0));
+}
+
+#[test]
+fn a_locked_record_holds_a_job_back_and_costs_no_result() {
+	let yard = Yard::new();
+	let words = ["--piece", "W-1", "--as", "quick", "--", "git", "status"];
+	let mut store = yard.ground.store();
+	let mut run = yard
+		.runner(&yard.tree, "", &words)
+		.spawn()
+		.expect("it starts");
+	yard.until("begins", |jobs| {
+		jobs.first().is_some_and(|job| job.began_at.is_some())
+	});
+	// Longer than anything waits for a turn to write.
+	let held = store.write().expect("it is held");
+	thread::sleep(Duration::from_secs(7));
+	drop(held);
+	assert_eq!(run.wait().expect("it ends").code(), Some(0));
+	let job = yard.jobs().remove(0);
+	assert!(job.has_passed() && job.process.is_some(), "{job:#?}");
+}
+
+#[test]
+fn the_session_is_told_too_when_the_person_stops_a_waves_job() {
+	let yard = Yard::new();
+	yard.tool(
+		"piece",
+		json!({"action": "start_wave", "name": "12",
+		"branch": "side"}),
+	);
+	yard.sql(&format!(
+		"INSERT INTO jobs (project, wave, kind, command, folder, expects,
+			is_alone, most_seconds, asked_at, began_at, ended_at, ended_by)
+		 VALUES ('{}', '12', 'full', 'x', '/', 1, 0, 60, 1, 1, 2, 'person')",
+		yard.ground.project()
+	));
+	let tick = json!({"session": "one", "folder": yard.ground.root});
+	let told = ask::answer(&yard.home(), "tick", &tick).expect("it asks");
+	let news = told["news"].to_string();
+	assert!(news.contains("full checks of wave 12"), "{news}");
+}
+
 /// After a restart a number is another's, who has nothing to do with the job.
 #[test]
 fn what_the_record_has_from_before_a_restart_ends_nothing() {

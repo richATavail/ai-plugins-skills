@@ -14,7 +14,10 @@ use std::{
 	io::{self, BufRead, Read, Seek, SeekFrom, Write},
 	path::{Path, PathBuf},
 	process::{Child, ChildStdin, Command, Stdio},
-	sync::atomic::{AtomicBool, Ordering},
+	sync::{
+		atomic::{AtomicBool, Ordering},
+		mpsc::RecvTimeoutError,
+	},
 	thread,
 	time::{Duration, Instant},
 };
@@ -40,6 +43,20 @@ const USUAL_BYTES: u64 = 8 * GB;
 
 /// How often a job's processes are looked at.
 const LOOK: Duration = Duration::from_millis(250);
+
+/// How long the guard waits for a sign of the runner, which gives one with
+/// each look; and how often in a row it does so in vain before it ends the job.
+const BEAT: Duration = Duration::from_secs(2);
+
+/// See [`BEAT`].
+const MISSED: u32 = 4;
+
+/// How long it is tried to make a job known, and to write what came of it,
+/// while the record is out of reach.
+const KNOWN_WITHIN: Duration = Duration::from_secs(60);
+
+/// See [`KNOWN_WITHIN`].
+const KEPT_WITHIN: Duration = Duration::from_secs(15 * 60);
 
 /// The most that a job may print, in bytes.
 const MOST_PRINTED: u64 = 2 * GB;
@@ -362,6 +379,8 @@ pub fn run(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	let logs = home.join(".claude/foreman/logs");
 	let log = logs.join(format!("{id}.log"));
 	let mark = format!("{id}-{:x}", Moment::now().0);
+	let guard = guard();
+	let has_guard = guard.is_some();
 	let mut running = Running {
 		store,
 		id,
@@ -376,9 +395,12 @@ pub fn run(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 		ran: Duration::ZERO,
 		spared: plan.settings.leaves_running.clone(),
 		left: Vec::new(),
-		guard: guard(),
+		guard,
 	};
-	let done = fs::create_dir_all(&logs)
+	let done = has_guard
+		.then_some(())
+		.ok_or_else(|| io::Error::other("its guard could not be started"))
+		.and_then(|()| fs::create_dir_all(&logs))
 		.and_then(|()| File::create(&log))
 		.map_err(|error| {
 			Trouble::File(format!("{} cannot be written", log.display()), error)
@@ -647,10 +669,34 @@ pub fn begin(words: &[std::ffi::OsString]) -> i32 {
 
 /// Guards a job: reads which processes it has, and ends them when the runner is
 /// gone without having said that the job is over.
-pub fn stand_guard(told: impl Read) {
+pub fn stand_guard(told: impl Read + Send + 'static) {
 	let (mut mark, mut root) = (String::new(), 0);
 	let mut known = Vec::new();
-	for line in io::BufReader::new(told).lines().map_while(io::Result::ok) {
+	let (tell, heard) = std::sync::mpsc::channel();
+	thread::spawn(move || {
+		let lines = io::BufReader::new(told).lines();
+		for line in lines.map_while(io::Result::ok) {
+			if tell.send(line).is_err() {
+				return;
+			}
+		}
+	});
+	let mut silent = 0;
+	loop {
+		let line = match heard.recv_timeout(BEAT) {
+			Ok(line) => line,
+			Err(RecvTimeoutError::Disconnected) => break,
+			// A runner that was stopped, and not ended, measures nothing. One
+			// miss is no sign: the computer may just have slept.
+			Err(RecvTimeoutError::Timeout) => {
+				silent += 1;
+				if root != 0 && silent >= MISSED {
+					break;
+				}
+				continue;
+			}
+		};
+		silent = 0;
 		let mut words = line.split(' ');
 		match words.next() {
 			Some("over") => {
@@ -811,7 +857,21 @@ impl Running {
 		};
 		// Before it does anything it is known to all who might have to end it.
 		family.look();
-		self.name(&family);
+		let begun = Instant::now();
+		while !self.name(&family) {
+			let is_told = IS_TOLD.load(Ordering::Relaxed);
+			if is_told || begun.elapsed() > KNOWN_WITHIN {
+				family.end(false, &[]);
+				let _ = child.start_kill();
+				let _ = child.inner_mut().try_wait();
+				self.tell_guard("over");
+				return refused(
+					"the record is out of reach, and no job runs that nobody \
+					 could end",
+				);
+			}
+			thread::sleep(LOOK);
+		}
 		if let Some(mut gate) = child.stdin().take() {
 			let _ = gate.write_all(b"1");
 		}
@@ -822,8 +882,9 @@ impl Running {
 		ended
 	}
 
-	/// Tells the guard and the record which processes there are.
-	fn name(&mut self, family: &Family) {
+	/// Tells the guard and the record which processes there are. Says whether
+	/// the record has it.
+	fn name(&mut self, family: &Family) -> bool {
 		let names = family.names();
 		self.tell_guard(&format!("has {names}"));
 		let process = format!(
@@ -833,17 +894,13 @@ impl Running {
 			family.root.unwrap_or_default()
 		);
 		let _ = self.store.wait(false);
-		if let Ok(write) = self.store.write()
-			&& write
-				.execute(
-					"UPDATE jobs SET process = ?2 WHERE id = ?1",
-					params![self.id, process],
-				)
-				.is_ok()
-		{
-			let _ = write.commit();
-		}
+		let is_kept = self.store.write().is_ok_and(|write| {
+			let set = "UPDATE jobs SET process = ?2 WHERE id = ?1";
+			write.execute(set, params![self.id, process]).is_ok()
+				&& write.commit().is_ok()
+		});
 		let _ = self.store.wait(true);
+		is_kept
 	}
 
 	/// Follows a command until it is over, or has to be ended.
@@ -874,8 +931,9 @@ impl Running {
 				return Ok(Ended { exit, by: None });
 			}
 			let now = family.names();
-			if now != names {
-				self.name(family);
+			if now == names {
+				self.tell_guard("beat");
+			} else if self.name(family) {
 				names = now;
 			}
 			let mut by = None;
@@ -1039,8 +1097,30 @@ impl Running {
 		(together > share && furthest == id).then_some(EndedBy::Share)
 	}
 
-	/// Records that the job is over.
+	/// Records that the job is over, however long the record is out of reach: it
+	/// may have run for hours.
 	fn close(
+		&mut self,
+		ended: Ended,
+		ran_on: &RanOn,
+		failed: &[String],
+		log: &Path,
+	) -> Result<()> {
+		let begun = Instant::now();
+		loop {
+			let kept = self.keep(ended, ran_on, failed, log);
+			if kept.is_ok()
+				|| begun.elapsed() > KEPT_WITHIN
+				|| IS_TOLD.load(Ordering::Relaxed)
+			{
+				return kept;
+			}
+			thread::sleep(TELL);
+		}
+	}
+
+	/// Writes what [`Self::close`] keeps.
+	fn keep(
 		&mut self,
 		ended: Ended,
 		ran_on: &RanOn,

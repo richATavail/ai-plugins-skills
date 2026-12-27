@@ -37,6 +37,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 ///   hold it up, and steps left out.
 /// - `jobs` are the runner's commands, each its own result once it ended;
 ///   `holds` says why an older result still counts.
+/// - `told` has what a session was told once of what it took over.
 /// - `happened` has what the person can look back on.
 const SCHEMA: &str = "
 CREATE TABLE sessions (
@@ -56,7 +57,13 @@ CREATE TABLE sessions (
   given_at INTEGER,
   given_told_at INTEGER,
   taken_from TEXT,
-  taken_shown_at INTEGER
+  taken_shown_at INTEGER,
+  asked_ledger_at INTEGER
+);
+CREATE TABLE told (
+  session TEXT NOT NULL,
+  what TEXT NOT NULL,
+  PRIMARY KEY (session, what)
 );
 CREATE INDEX sessions_of ON sessions (project);
 CREATE TABLE waves (

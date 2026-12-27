@@ -38,7 +38,7 @@ use super::{
 };
 use crate::{
 	approval, ask, flag, follow, link,
-	piece::{self, Subject},
+	piece::{self, Subject, Which},
 	project, session,
 	store::Store,
 	text::{Moment, counted},
@@ -288,6 +288,7 @@ impl Running {
 		act: Act,
 		terminal: &mut DefaultTerminal,
 	) -> io::Result<bool> {
+		let mut said = None;
 		let done = match act {
 			Act::Quit => return Ok(false),
 			Act::Retire(all) => self.change(|write, project, now| {
@@ -295,10 +296,20 @@ impl Running {
 				for subject in &all {
 					piece::retire(write, project, subject, Some(now))?;
 				}
+				// Those of a wave are those of its pieces too.
+				let pieces = piece::all(write, project, Which::All)?;
+				let is_its = |id| {
+					let wave = pieces.iter().find(|it| it.id == id);
+					let wave = wave.and_then(|it| it.wave.clone());
+					all.contains(&Subject::Piece(id))
+						|| wave
+							.is_some_and(|it| all.contains(&Subject::Wave(it)))
+				};
 				for it in follow::open(write, project)? {
-					let its = it.piece.map(Subject::Piece);
+					let of_wave = matches!(&it.due,
+						follow::Due::Landed(of) if all.contains(of));
 					open +=
-						usize::from(its.is_some_and(|it| all.contains(&it)));
+						usize::from(it.piece.is_some_and(is_its) || of_wave);
 				}
 				let what = match &*all {
 					[one] => format!("{one} is acknowledged"),
@@ -316,10 +327,12 @@ impl Running {
 				piece::retire(write, project, &subject, None)?;
 				Ok(format!("{subject} is back on the board"))
 			}),
-			Act::Say(id, text) => self.change(|write, project, now| {
-				flag::say(write, project, id, true, &text, now)?;
-				Ok(format!("The orchestrator gets your line on {id}"))
-			}),
+			Act::Say(id, text) => self
+				.change(|write, project, now| {
+					flag::say(write, project, id, true, &text, now)?;
+					Ok(format!("The orchestrator gets your line on {id}"))
+				})
+				.inspect(|_| said = Some(id)),
 			Act::Close(id) => self.change(|write, project, now| {
 				flag::close(write, project, id, now)?;
 				Ok(format!("The flag on {id} is closed"))
@@ -342,8 +355,8 @@ impl Running {
 			}),
 			Act::Give { from, to } => self.change(|write, project, now| {
 				session::give(write, project, (&from, &to), now)?;
-				Ok("Its work is the other session's now, which is told at \
-				    once"
+				Ok("Its work is the other session's now, which is told within \
+				    a minute"
 					.into())
 			}),
 			Act::Answer(id) => {
@@ -378,11 +391,14 @@ impl Running {
 					piece: None,
 				};
 				self.found = None;
-				self.control.at_project();
+				self.control.at_project(&self.wanted.project);
 				self.want();
 				return Ok(true);
 			}
 		};
+		if let Some(id) = said {
+			self.control.has_said(id);
+		}
 		match done {
 			Ok(said) => self.control.say(said, false),
 			Err(why) => self.control.say(why.to_string(), true),
@@ -521,7 +537,7 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 	}
 	let own = project::of(here).map_err(io::Error::other)?;
 	let record = ask::record(home);
-	let mut control = Control::new();
+	let mut control = Control::new(&own);
 	if record.exists() {
 		let store = Store::open(&record).map_err(io::Error::other)?;
 		let known = found::projects(store.read()).unwrap_or_default();

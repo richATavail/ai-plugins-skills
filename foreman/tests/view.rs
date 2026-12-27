@@ -542,7 +542,15 @@ fn the_work_of_a_lost_session_is_given_to_another() {
 	shown.press("t");
 	shown.see("Give the work of the session to which other?");
 	shown.keep("give");
+	// A digit stays whose it was, whatever signs of life come meanwhile.
+	for session in ["three", "two", "three"] {
+		project.ask(session, "turn", &json!({"is_on": true}));
+	}
+	shown.see("Give the work");
+	thread::sleep(Duration::from_millis(2500));
 	shown.press("1");
+	shown.see("(two), without open pieces?");
+	shown.press("y");
 	shown.see("Its work is the other session's now");
 	shown.lose("Gone, with open work");
 	shown.quit();
@@ -554,6 +562,157 @@ fn the_work_of_a_lost_session_is_given_to_another() {
 	);
 	let page = page["text"].as_str().expect("text");
 	assert!(page.contains("W-04 Refund window"), "{page}");
+}
+
+#[test]
+fn a_session_that_is_given_work_in_the_view_is_told_of_it() {
+	let project = Project::at_work();
+	project.ask("two", "turn", &json!({"is_on": true}));
+	project.ask("one", "ended", &json!({}));
+	let mut store = project.ground.store();
+	let write = store.write().expect("it writes");
+	let now = foreman::text::Moment::now();
+	let root = project.ground.project();
+	foreman::session::give(&write, &root, ("one", "two"), now)
+		.expect("it is given");
+	write.commit().expect("it is kept");
+	// An agent that looks does not take the first page from its session.
+	let agents = json!({"tool": "state", "input": {}, "agent": "a9"});
+	let page = project.ask("two", "tool", &agents);
+	assert!(!page.to_string().contains("you go on with the work"));
+	let news = project.ask("two", "tick", &json!({}))["news"].clone();
+	let first = news[0].as_str().expect("it is told");
+	assert!(first.contains("you go on with the work"), "{first}");
+	assert!(first.contains("W-04 Refund window"), "{first}");
+	let again = project.ask("two", "tick", &json!({}))["news"].clone();
+	assert_eq!(again, json!([]));
+	// The person answers what the one before had asked.
+	let path = project.home().join(".claude/ledger-pane/bin/answer.json");
+	let text = fs::read_to_string(&path).expect("it reads");
+	let at = "2026-12-26T11:00:00.000Z";
+	let answer =
+		format!(r#""answer":{{"words":"Never","at":"{at}","by":"ledger"}}"#);
+	let text = text.replace(r#""answer":null"#, &answer);
+	fs::write(&path, text).expect("it is written");
+	let mut store = project.ground.store();
+	let write = store.write().expect("it writes");
+	write
+		.execute("UPDATE sessions SET asked_ledger_at = 0", [])
+		.expect("it is due");
+	write.commit().expect("it is kept");
+	let news = project.ask("two", "tick", &json!({}))["news"].to_string();
+	assert!(news.contains("answered D-7KQ2"), "{news}");
+}
+
+#[test]
+fn what_is_to_be_done_for_no_piece_is_shown_and_called_off() {
+	let project = Project::at_work();
+	project.tool(
+		"follow_up",
+		json!({"action": "add",
+		"what": "Tell the support team"}),
+	);
+	let mut shown = Shown::new(&project, (128, 40));
+	shown.see("1 due, s shows them");
+	shown.press("s");
+	shown.see("Tell the support team");
+	shown.press("d");
+	shown.see("Call this follow-up off?");
+	shown.press("y");
+	shown.lose("To be done, for no piece");
+	shown.quit();
+}
+
+#[test]
+fn a_flags_text_outlives_a_record_that_is_out_of_reach() {
+	let project = Project::at_work();
+	let mut shown = Shown::new(&project, (128, 40));
+	shown.see("Login limits");
+	shown.press(RIGHT);
+	shown.press(RIGHT);
+	shown.press("f");
+	shown.see("Enter send");
+	shown.press("A long thought");
+	shown.see("A long thought");
+	let mut store = project.ground.store();
+	let held = store.write().expect("it is held");
+	shown.press(ENTER);
+	shown.see("locked");
+	drop(held);
+	shown.press("f");
+	shown.see("A long thought");
+	shown.press(ENTER);
+	shown.see("1 flagged");
+	shown.quit();
+}
+
+#[test]
+fn a_wave_goes_to_the_history_with_its_pieces_and_comes_back() {
+	let project = Project::new();
+	git(&project.ground.root, &["branch", "wave"]);
+	project.tool(
+		"piece",
+		json!({"action": "start_wave", "name": "12",
+		"branch": "wave"}),
+	);
+	project.piece("Order totals", "totals", 1);
+	project.tool(
+		"piece",
+		json!({"action": "change", "piece": "W-01",
+		"wave": "12"}),
+	);
+	git(&project.ground.root, &["branch", "-f", "wave", "totals"]);
+	project.tool("state", json!({}));
+	project.merge("wave");
+	project.tool("state", json!({}));
+	let mut shown = Shown::new(&project, (128, 40));
+	shown.see("2 to acknowledge");
+	shown.press(UP);
+	shown.press("a");
+	shown.see("12 is acknowledged");
+	shown.lose("to acknowledge");
+	shown.press("h");
+	shown.see("Wave 12");
+	shown.press(DOWN);
+	shown.press("u");
+	shown.see("12 is back on the board");
+	shown.press("h");
+	shown.see("2 to acknowledge");
+	shown.quit();
+}
+
+#[test]
+fn a_failed_part_opens_its_own_log() {
+	let project = Project::at_work();
+	fs::write(
+		project.home().join(".claude/foreman.toml"),
+		"[full]\nparts = [\"docs\", \"tests\"]\n",
+	)
+	.expect("it is written");
+	for (part, says, code) in [("docs", "a dead link", 1), ("tests", "fine", 0)]
+	{
+		let line = format!("echo {says}; exit {code}");
+		let ran = std::process::Command::new(env!("CARGO_BIN_EXE_foreman"))
+			.args(["run", "--piece", "W-05", "--as", "full", "--part", part])
+			.args(["--", "sh", "-c", &line])
+			.current_dir(project.ground.folder.join("tree search"))
+			.env("HOME", project.home())
+			.stdout(std::process::Stdio::null())
+			.status()
+			.expect("it runs");
+		assert_eq!(ran.code(), Some(code));
+	}
+	let mut shown = Shown::new(&project, (128, 44));
+	shown.see("Search index");
+	shown.press(DOWN);
+	shown.press(ENTER);
+	// With its time, the job is known too.
+	shown.see("exit code 1, ");
+	shown.press(DOWN);
+	shown.press(DOWN);
+	shown.press(ENTER);
+	shown.see("a dead link");
+	shown.quit();
 }
 
 #[test]

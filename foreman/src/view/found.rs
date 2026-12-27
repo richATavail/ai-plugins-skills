@@ -24,7 +24,7 @@ use crate::{
 	runner::processes,
 	session::{self, Session},
 	settings::GB,
-	state::{self, Asker, State},
+	state::{self, Asker, Memory, State, Whole},
 	store::Store,
 	text::Moment,
 	trouble::Result,
@@ -81,6 +81,8 @@ pub(crate) struct Found {
 	/// The jobs that ended of the piece that is shown, and of its wave, the
 	/// newest first.
 	pub(crate) ended: Vec<Job>,
+	/// The piece of which these are.
+	pub(crate) shows: Option<PieceId>,
 	/// Titles of the tickets of the piece that is shown.
 	pub(crate) tickets: Vec<Ticket>,
 	/// How much memory the jobs may share, in bytes.
@@ -154,6 +156,7 @@ fn look(
 	wanted: &Wanted,
 	tickets: Vec<Ticket>,
 	memory: u64,
+	known: &mut Memory,
 ) -> Result<Found> {
 	let mut store = Store::open(record)?;
 	let now = Moment::now();
@@ -165,7 +168,7 @@ fn look(
 		session: None,
 		now,
 	};
-	let state = state::look(&mut store, &asker)?;
+	let state = state::look(&mut store, &asker, Whole::All, known)?;
 	let read = store.read();
 	let mut retired = piece::all(read, project, Which::Finished)?;
 	retired.retain(|piece| piece.retired_at.is_some());
@@ -207,6 +210,7 @@ fn look(
 		usual,
 		left_at,
 		ended,
+		shows: wanted.piece,
 		tickets,
 		share: state.settings.share.unwrap_or(memory),
 		sizes: (
@@ -267,15 +271,26 @@ pub(crate) fn follow(
 		let memory = processes::memory().map_or(16 * GB, |total| total / 4 * 3);
 		let mut wanted = first;
 		let mut tickets = Tickets::default();
+		let mut known = Memory::default();
 		loop {
+			let begun = Instant::now();
 			let titles = tickets.of(&record, &wanted);
-			let found = look(&home, &record, &wanted, titles, memory)
-				.map_err(|why| why.to_string());
+			let found =
+				look(&home, &record, &wanted, titles, memory, &mut known)
+					.map_err(|why| why.to_string());
 			if tell.send((wanted.clone(), found)).is_err() {
 				return;
 			}
-			match asked.recv_timeout(EVERY) {
-				Ok(next) => wanted = asked.try_iter().last().unwrap_or(next),
+			// Where looking takes long, it is done less often.
+			let pause = EVERY.max(begun.elapsed() * 5);
+			match asked.recv_timeout(pause) {
+				Ok(next) => {
+					let next = asked.try_iter().last().unwrap_or(next);
+					if next.project != wanted.project {
+						known = Memory::default();
+					}
+					wanted = next;
+				}
 				Err(RecvTimeoutError::Timeout) => {}
 				Err(RecvTimeoutError::Disconnected) => return,
 			}

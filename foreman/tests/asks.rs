@@ -352,11 +352,16 @@ fn the_work_of_a_lost_session_goes_to_another_whole() {
 	let list = desk.ask("take", &json!({})).expect("it is listed");
 	let list = list["text"].as_str().expect("text");
 	assert!(list.contains("still there") && list.contains("1 open piece"));
-	let asks = desk.ask("take", &json!({"which": "1"})).expect("it asks");
-	assert!(asks["text"].as_str().expect("text").contains("take 1 yes"));
+	let asks = desk.ask("take", &json!({"which": "one"})).expect("it asks");
+	assert!(
+		asks["text"]
+			.as_str()
+			.expect("text")
+			.contains("take one yes")
+	);
 	assert_eq!(asks.get("prompt"), None);
 	let taken = desk
-		.ask("take", &json!({"which": "1 yes"}))
+		.ask("take", &json!({"which": "one yes"}))
 		.expect("it is taken");
 	let prompt = taken["prompt"].as_str().expect("it is prompted");
 	for part in [

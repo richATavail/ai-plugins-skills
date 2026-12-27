@@ -30,11 +30,16 @@ use crate::{
 	session::{self, Context},
 	settings::Settings,
 	stage::Grounds,
-	state::{self, Asker, State},
+	state::{self, Asker, Memory, State, Whole},
 	store::Store,
 	text::{Moment, line},
 	trouble::{Result, Trouble, refused},
 };
+
+/// What a session is told that takes over the work of another.
+const TAKEN: &str = "You coordinate the work of another session from now on. \
+	This is foreman's state page. Read the files it names under read, then say \
+	briefly where things stand and go on.";
 
 /// What every ask says of who asks.
 #[derive(Debug, Deserialize)]
@@ -332,16 +337,19 @@ impl Asking {
 	}
 
 	/// The state of the work.
-	fn look(&mut self) -> Result<State> {
+	fn look(&mut self, whole: Whole) -> Result<State> {
 		let asker = self.asker();
-		state::look(&mut self.store, &asker)
+		state::look(&mut self.store, &asker, whole, &mut Memory::default())
 	}
 
 	/// The page of the state; at its first after a takeover, with what only a
 	/// successor needs.
-	fn page(&mut self) -> Result<String> {
-		let state = self.look()?;
+	fn page(&mut self, is_agent: bool) -> Result<String> {
+		let state = self.look(Whole::None)?;
 		let mut text = page::text(&state);
+		if is_agent {
+			return Ok(text);
+		}
 		let write = self.store.write()?;
 		let is_new = write.execute(
 			"UPDATE sessions SET taken_shown_at = ?2 WHERE id = ?1
@@ -393,7 +401,8 @@ impl Asking {
 			agent: Option<String>,
 		}
 		let Call { tool, input, agent } = read(given)?;
-		if tool != "state" && agent.is_some() {
+		let is_agent = agent.is_some();
+		if tool != "state" && is_agent {
 			return refused(
 				"only the session that coordinates the work changes the \
 					 record, and no agent of it. Say in your report what should \
@@ -402,7 +411,7 @@ impl Asking {
 			);
 		}
 		let text = match tool.as_str() {
-			"state" => self.state(&input)?,
+			"state" => self.state(&input, is_agent)?,
 			"piece" => self.piece(read(&input)?)?,
 			"follow_up" => self.follow_up(read(&input)?)?,
 			_ => return refused(format!("there is no tool {tool}")),
@@ -411,11 +420,11 @@ impl Asking {
 	}
 
 	/// The tool `state`.
-	fn state(&mut self, input: &Value) -> Result<String> {
+	fn state(&mut self, input: &Value, is_agent: bool) -> Result<String> {
 		let call: StateCall = read(input)?;
 		if let Some(id) = &call.piece {
 			let id = id_of(id)?;
-			let state = self.look()?;
+			let state = self.look(Whole::One(id))?;
 			let look = state
 				.open
 				.iter()
@@ -459,7 +468,7 @@ impl Asking {
 			Some(other) => {
 				refused(format!("only is context or done, not {}", line(other)))
 			}
-			None => self.page(),
+			None => self.page(is_agent),
 		}
 	}
 
@@ -925,10 +934,14 @@ impl Asking {
 				 nothing of it."
 			));
 			write.commit()?;
-			return Ok(json!({"orchestrates": false, "news": news}));
+			return Ok(json!({
+				"orchestrates": false, "is_known": true, "news": news,
+			}));
 		}
 		if !session::orchestrates(&write, &self.session)? {
-			return Ok(json!({"orchestrates": false, "news": news}));
+			return Ok(json!({
+				"orchestrates": false, "is_known": true, "news": news,
+			}));
 		}
 		let settings = Settings::of(&self.home, Path::new(&self.project));
 		for (piece, text) in flag::untold(&write, whose, self.now)? {
@@ -959,16 +972,23 @@ impl Asking {
 		}
 		let mut asked = write.prepare(
 			"SELECT id, kind, piece, wave FROM jobs WHERE project = ?1
-				AND ended_by = 'person' AND stop_told_at IS NULL AND EXISTS
-				(SELECT 1 FROM pieces WHERE pieces.project = jobs.project
-					AND number = piece AND session = ?2)",
+				AND ended_by = 'person' AND stop_told_at IS NULL
+				AND (EXISTS (SELECT 1 FROM pieces
+						WHERE pieces.project = jobs.project
+						AND number = piece AND session = ?2)
+					OR EXISTS (SELECT 1 FROM waves
+						WHERE waves.project = jobs.project
+						AND name = wave AND session = ?2))",
 		)?;
 		let stopped: Vec<(i64, String)> = asked
 			.query_map([whose.0, whose.1], |row| {
 				let kind: String = row.get(1)?;
 				let piece: Option<u32> = row.get(2)?;
 				let kind = JobKind::named(&kind).map_or("job", JobKind::title);
-				let piece = piece.map(|id| format!(" of {}", PieceId(id)));
+				let wave: Option<String> = row.get(3)?;
+				let piece = piece
+					.map(|id| format!(" of {}", PieceId(id)))
+					.or_else(|| wave.map(|it| format!(" of wave {it}")));
 				Ok((
 					row.get(0)?,
 					format!("{kind}{}", piece.unwrap_or_default()),
@@ -1001,7 +1021,99 @@ impl Asking {
 			)
 		});
 		write.commit()?;
-		Ok(json!({"orchestrates": true, "news": news, "size": size}))
+		news.extend(self.news_of_taken()?);
+		Ok(json!({
+			"orchestrates": true, "is_known": true, "news": news, "size": size,
+		}))
+	}
+
+	/// What a session is told of work that it took over: the page at first, if
+	/// the person gave it in the view; and then what the one before waited for.
+	fn news_of_taken(&mut self) -> Result<Vec<String>> {
+		let mut news = Vec::new();
+		let is_new: bool = self.store.read().query_row(
+			"SELECT taken_from IS NOT NULL AND taken_shown_at IS NULL
+			 FROM sessions WHERE id = ?1",
+			[&self.session],
+			|row| row.get(0),
+		)?;
+		if is_new {
+			let page = self.page(false)?;
+			news.push(format!("{TAKEN}\n\n{page}"));
+		}
+		let formers = session::formers(self.store.read(), &self.session)?;
+		if formers.is_empty() {
+			return Ok(news);
+		}
+		let settings = Settings::of(&self.home, Path::new(&self.project));
+		let write = self.store.write()?;
+		// Another program is asked for these, and not at every look.
+		let is_time = write.execute(
+			"UPDATE sessions SET asked_ledger_at = ?2 WHERE id = ?1
+				AND COALESCE(asked_ledger_at, 0) < ?2 - 20000",
+			rusqlite::params![self.session, self.now.0],
+		)? > 0;
+		write.commit()?;
+		let mut told: Vec<(String, String)> = Vec::new();
+		if is_time && settings.reads_ledger {
+			let read = ledger::read(&self.home, &self.project, self.now, &[]);
+			for it in read.read().into_iter().flatten() {
+				if let Some(answer) = &it.answer
+					&& formers.contains(&it.raised_by_session)
+				{
+					told.push((
+						format!("{} {}", it.id, answer.at.0),
+						format!(
+							"The person answered {} (\"{}\"), which the \
+							 session before you asked: \"{}\". Settle it in the \
+							 ledger if that answers it.",
+							line(&it.id),
+							line(&it.title),
+							line(&answer.words)
+						),
+					));
+				}
+			}
+		}
+		let jobs: Vec<(i64, String)> = {
+			let mut asked = self.store.read().prepare(
+				"SELECT jobs.id, jobs.kind || ' of ' || COALESCE(jobs.wave,
+						printf('W-%02d', jobs.piece)) || ': '
+						|| CASE WHEN jobs.exit = 0 AND jobs.ended_by IS NULL
+							THEN 'passed' ELSE 'did not pass' END
+				 FROM jobs JOIN sessions AS me ON me.id = ?2
+				 JOIN sessions AS former ON former.given_to = me.id
+				 LEFT JOIN pieces ON pieces.project = jobs.project
+					AND number = jobs.piece
+				 LEFT JOIN waves ON waves.project = jobs.project
+					AND waves.name = jobs.wave
+				 WHERE jobs.project = ?1 AND jobs.began_at IS NOT NULL
+					AND jobs.asked_at < former.given_at
+					AND jobs.ended_at >= former.given_at
+					AND COALESCE(pieces.session, waves.session) = ?2",
+			)?;
+			let rows = asked
+				.query_map([&self.project, &self.session], |row| {
+					Ok((row.get(0)?, row.get(1)?))
+				})?;
+			rows.collect::<rusqlite::Result<_>>()?
+		};
+		told.extend(jobs.into_iter().map(|(id, what)| {
+			let words = "A job is over that the session before you started";
+			(format!("job {id}"), format!("{words}: {what}."))
+		}));
+		let write = self.store.write()?;
+		for (what, text) in told {
+			let is_first = write.execute(
+				"INSERT OR IGNORE INTO told (session, what) VALUES (?1, ?2)",
+				[&self.session, &what],
+			)?;
+			if is_first > 0 {
+				news.push(text);
+			}
+		}
+		write.commit()?;
+		Ok(news)
 	}
 
 	/// The session asks to be compacted.
@@ -1022,7 +1134,7 @@ impl Asking {
 			);
 		}
 		let root = PathBuf::from(&self.project);
-		let state = self.look()?;
+		let state = self.look(Whole::None)?;
 		let whose = (&*self.project, &*self.session);
 		let read = self.store.read();
 		let committed_at = |id: PieceId| {
@@ -1103,7 +1215,7 @@ impl Asking {
 		)?;
 		session::set_compacted_at(&write, &self.session, before)?;
 		write.commit()?;
-		let text = self.page()?;
+		let text = self.page(false)?;
 		let write = self.store.write()?;
 		session::set_compacted_at(&write, &self.session, Some(self.now))?;
 		write.commit()?;
@@ -1147,7 +1259,7 @@ impl Asking {
 	fn take(&mut self, given: &Value) -> Result<Value> {
 		#[derive(Deserialize)]
 		struct Take {
-			/// The number of the session in the list, and `yes` where it is
+			/// The beginning of the session's ID, and `yes` where it is
 			/// alive.
 			#[serde(default)]
 			which: String,
@@ -1167,14 +1279,17 @@ impl Asking {
 				"No other session of this project has open work."}));
 		}
 		let mut words = which.split_whitespace();
-		let number: Option<usize> =
-			words.next().and_then(|word| word.parse().ok());
+		// By the beginning of its ID, which stays the same whatever comes and
+		// goes; and only where that is one session's.
+		let named = words.next().unwrap_or_default();
+		let mut fitting = with_work
+			.iter()
+			.filter(|it| !named.is_empty() && it.id.starts_with(named));
 		let is_sure = words.next() == Some("yes");
-		let chosen = number.and_then(|it| with_work.get(it.checked_sub(1)?));
-		let Some(chosen) = chosen else {
+		let (Some(chosen), None) = (fitting.next(), fitting.next()) else {
 			let mut lines =
 				vec!["Sessions of this project with open work:".to_owned()];
-			for (at, session) in with_work.iter().enumerate() {
+			for session in &with_work {
 				let count = session::open_work(self.store.read(), &session.id)?;
 				let state = if session.is_gone(self.now) {
 					"gone"
@@ -1182,21 +1297,25 @@ impl Asking {
 					"still there"
 				};
 				lines.push(format!(
-					"  {}. {} · {state}, last seen {} · {}",
-					at + 1,
+					"  {} · {} · {state}, last seen {} · {}",
+					session.short(),
 					session.label(),
 					session.seen_at.full(),
 					crate::text::counted(count, "open piece")
 				));
 			}
-			lines.push("Type /foreman take 1 to take over the first.".into());
+			lines.push(format!(
+				"Type /foreman take and the first word of its line, such as \
+				 /foreman take {}",
+				with_work[0].short()
+			));
 			return Ok(json!({"text": lines.join("\n")}));
 		};
 		if !chosen.is_gone(self.now) && !is_sure {
 			return Ok(json!({"text": format!(
 				"That session is still there. It would be told that its work is \
 				 yours now. To take it all the same, type /foreman take {} yes",
-				number.unwrap_or(1)
+				chosen.short()
 			)}));
 		}
 		let from = chosen.id.clone();
@@ -1204,14 +1323,10 @@ impl Asking {
 		let write = self.store.write()?;
 		session::give(&write, &self.project, (&from, &self.session), self.now)?;
 		write.commit()?;
-		let page = self.page()?;
+		let page = self.page(false)?;
 		Ok(json!({
 			"text": format!("This session has the work of the session of {label} now."),
-			"prompt": format!(
-				"You coordinate the work of another session from now on. This \
-				 is foreman's state page. Read the files it names under read, \
-				 then say briefly where things stand and go on.\n\n{page}"
-			),
+			"prompt": format!("{TAKEN}\n\n{page}"),
 		}))
 	}
 

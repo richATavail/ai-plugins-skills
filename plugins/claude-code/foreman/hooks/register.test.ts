@@ -144,6 +144,21 @@ test('a session that coordinates nothing has nothing held back, added or asked',
   expect(told(it)).toEqual([])
 })
 
+test('a session whose work is all finished is still asked now and then', async ($, on) => {
+  // The person flags what has landed, and may give it the work of another.
+  let news: string[] = []
+  const it = world({ answer: () => ({ orchestrates: false, is_known: true, news }) })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  const before = it.asks.length
+  news = ['The person flagged W-04']
+  await clock.advance(11 * TICK_MS)
+  expect(it.asks.length - before).toBeLessThan(3)
+  await clock.advance(3 * TICK_MS)
+  expect(it.prompts[0]).toBe('The person flagged W-04')
+})
+
 test('an empty wait is held back, and every other word of an agent gets through', async ($, on) => {
   const it = world()
   const clock = stand(on, it)

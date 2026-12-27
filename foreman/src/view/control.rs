@@ -21,6 +21,7 @@ use super::{
 	screens::{job_of, targets, to_acknowledge},
 };
 use crate::{
+	kind::Step,
 	piece::{PieceId, Subject},
 	stage::Stage,
 	text::counted,
@@ -80,6 +81,9 @@ pub(crate) enum Over {
 	Give {
 		/// Whose.
 		from: String,
+		/// Those there were when it was asked, by ID and by what they are
+		/// called: a digit must not come to mean another.
+		targets: Vec<(String, String)>,
 	},
 	/// Words to look for being typed.
 	Search,
@@ -149,15 +153,17 @@ pub(crate) struct Control {
 	pub(crate) is_first: bool,
 	/// What was drawn.
 	pub(crate) drawn: Drawn,
-	/// What was put aside while it was typed, by piece.
-	drafts: HashMap<PieceId, String>,
+	/// What was put aside while it was typed, by project and piece.
+	drafts: HashMap<(String, PieceId), String>,
+	/// The project that is shown.
+	project: String,
 	/// When the selection was last moved by other than the person.
 	surprised: Option<Instant>,
 }
 
 impl Control {
 	/// At the board.
-	pub(crate) fn new() -> Self {
+	pub(crate) fn new(project: &str) -> Self {
 		Self {
 			screen: Screen::Board,
 			back: Vec::new(),
@@ -170,6 +176,7 @@ impl Control {
 			is_first: true,
 			drawn: Drawn::default(),
 			drafts: HashMap::new(),
+			project: project.to_owned(),
 			surprised: None,
 		}
 	}
@@ -218,11 +225,12 @@ impl Control {
 	}
 
 	/// Starts anew in another project.
-	pub(crate) fn at_project(&mut self) {
+	pub(crate) fn at_project(&mut self, project: &str) {
 		*self = Self {
+			drafts: std::mem::take(&mut self.drafts),
 			is_first: false,
 			is_stacked: self.is_stacked,
-			..Self::new()
+			..Self::new(project)
 		};
 	}
 
@@ -412,11 +420,25 @@ impl Control {
 			self.say(words, true);
 			return;
 		}
-		let text = self.drafts.get(&id).cloned().unwrap_or_default();
+		let text = self
+			.drafts
+			.get(&(self.project.clone(), id))
+			.cloned()
+			.unwrap_or_default();
 		self.over = Some(Over::Write {
 			piece: id,
 			field: Field::new(text),
 		});
+	}
+
+	/// Keeps what was typed on a piece's flag.
+	fn put_aside(&mut self, piece: PieceId, text: String) {
+		self.drafts.insert((self.project.clone(), piece), text);
+	}
+
+	/// Lets go of what was typed, once it is written.
+	pub(crate) fn has_said(&mut self, piece: PieceId) {
+		self.drafts.remove(&(self.project.clone(), piece));
 	}
 
 	/// Opens what is selected.
@@ -438,14 +460,18 @@ impl Control {
 					path: log.into(),
 				});
 			}
-			Key::Step(at) => {
+			Key::Step(at, part) => {
 				let id = self.piece()?;
+				if found.shows != Some(id) {
+					self.say("Looking … press it again in a moment.", false);
+					return None;
+				}
 				let looks =
 					found.state.open.iter().chain(&found.state.finished);
 				let mut looks = looks.filter(|look| look.piece.id == id);
 				let look = looks.next()?;
-				let step = look.steps.get(at)?.step;
-				if let Some(job) = job_of(&found.ended, step)
+				let line = look.steps.get(at)?;
+				if let Some(job) = job_of(&found.ended, line, part.as_deref())
 					&& let Some(log) = &job.log
 				{
 					return Some(Act::Log {
@@ -453,17 +479,19 @@ impl Control {
 						path: log.into(),
 					});
 				}
-				let has_review = !look.reviews.is_empty();
-				let is_review = job_of(&found.ended, step).is_none();
-				if has_review && is_review {
+				let is_review =
+					matches!(line.step, Step::Review | Step::SecondReview);
+				if is_review && !look.reviews.is_empty() {
 					return self.reviews(found);
 				}
 				self.say("There is no result to show yet.", false);
 			}
 			Key::Review(_) => return self.reviews(found),
 			Key::Project(root) => return Some(Act::Go(root)),
-			Key::Line(at) => {
-				let id = found.events.get(at).and_then(|event| event.piece);
+			Key::Event(id) => {
+				let mut events = found.events.iter();
+				let event = events.find(|event| event.id == id);
+				let id = event.and_then(|event| event.piece);
 				if let Some(id) = id
 					&& matches!(self.screen, Screen::Happened)
 				{
@@ -471,6 +499,7 @@ impl Control {
 				}
 			}
 			Key::Wave(_)
+			| Key::Line(_)
 			| Key::FollowUp(_)
 			| Key::Approval(_)
 			| Key::Session(_) => {}
@@ -508,33 +537,32 @@ impl Control {
 				}
 				self.say("Left as it is.", false);
 			}
-			Over::Give { from } => {
-				if let (KeyCode::Char(digit @ '1'..='9'), Some(found)) =
-					(key.code, found)
-				{
-					let at = digit.to_digit(10).map_or(0, |it| it - 1);
-					let targets = targets(found, &from);
-					let to =
-						usize::try_from(at).ok().and_then(|at| targets.get(at));
-					if let Some(to) = to {
-						let act = Act::Give {
-							from: from.clone(),
-							to: to.session.id.clone(),
-						};
-						let is_gone = found.state.is_gone(&from);
-						if is_gone {
-							return Some(act);
-						}
-						self.ask(
-							"That session is still here. It would be told that \
-							 its work is another's now. Give it all the same?",
-							act,
-						);
-						return None;
-					}
-				}
-				if key.code != KeyCode::Esc {
-					self.over = Some(Over::Give { from });
+			Over::Give { from, targets } => {
+				let digit = match key.code {
+					KeyCode::Char(digit) => digit.to_digit(10),
+					_ => None,
+				};
+				let at = digit.and_then(|it| it.checked_sub(1));
+				let to =
+					at.and_then(|at| targets.get(usize::try_from(at).ok()?));
+				if let Some((to, name)) = to {
+					let is_gone =
+						found.is_some_and(|found| found.state.is_gone(&from));
+					let warning = if is_gone {
+						""
+					} else {
+						" The one that has it is still here, and would be told \
+						 that its work is another's now."
+					};
+					let question =
+						format!("Give all of it to {name}?{warning}");
+					let act = Act::Give {
+						from: from.clone(),
+						to: to.clone(),
+					};
+					self.ask(question, act);
+				} else if key.code != KeyCode::Esc {
+					self.over = Some(Over::Give { from, targets });
 				}
 			}
 			Over::Search => match key.code {
@@ -563,14 +591,15 @@ impl Control {
 								"Put aside; f on the piece goes on with it.",
 								false,
 							);
-							self.drafts.insert(piece, text);
+							self.put_aside(piece, text);
 						}
 						return None;
 					}
 					KeyCode::Enter if !is_break => {
 						let text = field.text().trim().to_owned();
 						if !text.is_empty() {
-							self.drafts.remove(&piece);
+							// Until it is written, it is kept.
+							self.put_aside(piece, text.clone());
 							return Some(Act::Say(piece, text));
 						}
 					}
@@ -723,6 +752,11 @@ impl Control {
 			{
 				return Some(Act::BringBack(Subject::Piece(id)));
 			}
+			(KeyCode::Char('u'), Some(Key::Wave(name)))
+				if self.screen == Screen::History =>
+			{
+				return Some(Act::BringBack(Subject::Wave(name)));
+			}
 			(KeyCode::Char('u'), _) if self.piece().is_some() => self.go_back(),
 			(KeyCode::Char('t'), Some(Key::Session(from))) => {
 				let has_work = found
@@ -730,7 +764,8 @@ impl Control {
 					.iter()
 					.any(|it| it.session.id == from && it.has_work);
 				if has_work {
-					self.over = Some(Over::Give { from });
+					let targets = targets(found, &from);
+					self.over = Some(Over::Give { from, targets });
 				} else {
 					self.say("That session has no work to give.", true);
 				}

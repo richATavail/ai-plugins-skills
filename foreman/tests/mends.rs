@@ -358,7 +358,7 @@ fn a_session_that_gave_its_work_away_may_start_anew() {
 	}
 	let start = |branch: &str| json!({"action": "start", "name": branch, "branch": branch});
 	piece(&ground, &start("one"));
-	asks(&ground, "other", "take", &json!({"which": "1 yes"}))
+	asks(&ground, "other", "take", &json!({"which": "one yes"}))
 		.expect("it is taken");
 	let drop = json!({"action": "drop", "piece": "W-01", "why": "no"});
 	let why = tool(&ground, "piece", &drop).expect_err("it is another's");

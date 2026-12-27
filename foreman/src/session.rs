@@ -69,6 +69,12 @@ pub struct Session {
 }
 
 impl Session {
+	/// What a person names it by when they type: the beginning of its ID.
+	#[must_use]
+	pub fn short(&self) -> &str {
+		self.id.get(..8).unwrap_or(&self.id)
+	}
+
 	/// What a person knows it by: when it began.
 	#[must_use]
 	pub fn label(&self) -> String {
@@ -204,6 +210,23 @@ pub fn orchestrates(read: &Connection, id: &str) -> Result<bool> {
 		[id],
 		|row| row.get(0),
 	)?)
+}
+
+/// The sessions whose work a session has by now: those that gave it theirs, and
+/// those that had given theirs to these before.
+///
+/// # Errors
+/// That they could not be read.
+pub fn formers(read: &Connection, id: &str) -> Result<Vec<String>> {
+	let mut asked = read.prepare_cached(
+		"WITH RECURSIVE formers(id) AS (
+			SELECT id FROM sessions WHERE given_to = ?1
+			UNION SELECT s.id FROM sessions AS s
+				JOIN formers ON s.given_to = formers.id)
+		 SELECT id FROM formers WHERE id <> ?1",
+	)?;
+	let rows = asked.query_map([id], |row| row.get(0))?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Turns orchestrating on or off by hand.

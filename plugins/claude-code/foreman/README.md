@@ -131,13 +131,16 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
 
 `foreman --help` has the other options, such as many commands from a file, or a job on another computer.
 
-**Do not allow `foreman run *` in Claude Code's permissions.** That would allow any command after it. Allow whole commands, such
-as `Bash(~/.claude/foreman/bin/foreman run --piece * --as quick -- cargo nextest run *)`.
+**Do not allow `foreman run` with a `*` before the command in Claude Code's permissions.** The `*` could hold a `--` and any
+command of its own. A rule is as narrow as it looks only when all before the command is written out, such as
+`Bash(~/.claude/foreman/bin/foreman run --piece W-12 --as quick -- cargo nextest run *)`, and then it is for that piece alone.
 
 To have reviewers build in turn as well, name the runner in your `[[building]]` lines of adversarial-review.
 
 ### What it cannot do
 
+- A job does not go on under a `foreman run` that was paused, as with Ctrl-Z: nobody would measure it, so it is stopped after
+  some seconds.
 - What is started without `foreman run` is neither in line nor limited.
 - On a Mac it counts the memory a job has in RAM. macOS compresses memory when it runs short, and that part is
   not counted; so when less than a twelfth of all memory is left, foreman stops a job.
@@ -229,8 +232,8 @@ project, .claude/foreman.toml for everybody in this project (it can only ask for
 - Write them only after my yes. Keep what is in the files already.
 - Propose the lines for CLAUDE.md that tell a coordinating session to use foreman here, with this project's own
   build and test commands behind `foreman run`. They too are written only after my yes.
-- Permissions in Claude Code's settings.json are for me to add by hand. Never propose to allow
-  `foreman run *` as a whole: that would allow any command after it.
+- Permissions in Claude Code's settings.json are for me to add by hand. Never propose a rule for `foreman run`
+  with a * before the command: that would allow any command.
 - When all is in place, run `foreman settings` again, and tell me of every NOTE and whether each value is the
   one we meant.
 Start no job and no piece of work.

@@ -445,7 +445,8 @@ A session can be lost: it crashed, cannot be resumed, or the person wants a fres
 gives its work to another,** in one of two ways:
 
 - `/foreman take` in the new session. It lists the sessions of the project that have open work, by
-  name, last sign of life and what is open, and the person picks one.
+  name, last sign of life and what is open, and the person picks one by the beginning of its ID,
+  which stays the same while sessions come and go.
 - `t` in the view, on a session under `p` (sessions): the person picks who gets the work among the
   sessions that are open in the project.
 

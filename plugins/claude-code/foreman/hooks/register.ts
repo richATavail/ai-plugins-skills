@@ -12,6 +12,9 @@ import type { Told } from './watch.ts'
 /** How often a session that coordinates work asks what is new. */
 const TICK_MS = 5000
 
+/** Every how many of these a session asks that is known and coordinates nothing now. */
+const SLOWLY = 12
+
 /** How long the program may take: git is asked several times for each piece, and Windows looks a new program over. */
 const PROGRAM_TIMEOUT_MS = 60_000
 
@@ -29,6 +32,10 @@ let onWindows = false
 let homeFolder: string | undefined
 // Whether this session coordinates work, as the program last said.
 let isOn = false
+// Whether the record has this session: it coordinated work once, or is to take some over. The person may flag that work,
+// or give it other work, long after.
+let isKnown = false
+let ticks = 0
 // Whether a turn of the session's own runs.
 let isTurnRunning = false
 // What the session's next compaction is to keep, once it asked for one.
@@ -61,6 +68,7 @@ async function isAnother($: EngineInterface): Promise<boolean> {
   if (id === mine) return false
   mine = id
   isOn = false
+  isKnown = false
   isTurnRunning = false
   toKeep = null
   size = null
@@ -148,9 +156,10 @@ async function tick($: EngineInterface, isStart = false): Promise<void> {
   const whose = mine
   try {
     if (isOn) await tell($, watch.look(await $.agent.list(), await $.clock.now()))
-    const { orchestrates, news, size: words } = (await ask($, 'tick', { is_start: isStart })) as { orchestrates: boolean; news: string[]; size?: string | null }
+    const { orchestrates, is_known, news, size: words } = (await ask($, 'tick', { is_start: isStart })) as { orchestrates: boolean; is_known?: boolean; news: string[]; size?: string | null }
     if (whose !== mine) return
     isOn = orchestrates
+    isKnown = is_known === true
     if (typeof words === 'string') size = words
     untold.push(...news)
   } catch (error) {
@@ -264,7 +273,7 @@ export const register: Register = on => {
     }
     $.clock.every(TICK_MS, async () => {
       if (await isAnother($)) await tick($, true)
-      else if (isOn || untold.length > 0) void tick($)
+      else if (isOn || untold.length > 0 || (isKnown && ++ticks % SLOWLY === 0)) void tick($)
     })
 
     return next(e)
