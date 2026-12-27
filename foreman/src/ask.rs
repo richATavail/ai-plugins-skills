@@ -1008,7 +1008,7 @@ impl Asking {
 			let size = agent.context.map(Context::words).unwrap_or_default();
 			let compacted = agent
 				.compacted()
-				.map(|it| format!(", and it was {it} before"))
+				.map(|it| format!(", {it} already"))
 				.unwrap_or_default();
 			news.push(format!(
 				"The context of the agent \"{}\"{piece} ({}) is filling up: \

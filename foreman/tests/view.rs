@@ -786,22 +786,22 @@ fn how_full_an_agent_is_is_shown_where_it_helps() {
 	let compacted = json!({"told": [{"what": "compacted", "id": "a2"}]});
 	project.ask("one", "agents", &compacted);
 	let page = size(40_000);
-	assert!(page.contains("40k of 1M (4%), compacted once"), "{page}");
+	assert!(page.contains("40k of 1M (4%), compacted 1×"), "{page}");
 	assert_eq!(tick(), "[]");
 	size(700_000);
-	assert!(tick().contains("it was compacted once before"));
+	assert!(tick().contains("(70%), compacted 1× already"));
 	let mut shown = Shown::new(&project, (90, 40));
 	shown.see("Search index");
 	shown.press(DOWN);
 	shown.press(ENTER);
-	shown.see("700k of 1M · compacted once");
+	shown.see("700k of 1M · compacted 1×");
 	shown.quit();
 	let ended = json!({"told": [{"what": "ended", "id": "a2",
 		"how": "completed", "has_reported": true}]});
 	project.ask("one", "agents", &ended);
 	let mut shown = Shown::new(&project, (128, 40));
 	shown.press("s");
-	shown.see("Write it: completed, 700k of 1M, compacted once");
+	shown.see("Write it: completed, 700k of 1M, compacted 1×");
 	shown.quit();
 }
 

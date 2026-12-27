@@ -84,15 +84,11 @@ fn agent_of(row: &Row<'_>) -> rusqlite::Result<Agent> {
 }
 
 impl Agent {
-	/// How often it was compacted, in words; `None` where it never was.
+	/// How often it was compacted, `compacted 3×`; `None` where it never was.
 	#[must_use]
 	pub fn compacted(&self) -> Option<String> {
-		match self.compactions {
-			0 => None,
-			1 => Some("compacted once".into()),
-			2 => Some("compacted twice".into()),
-			count => Some(format!("compacted {count} times")),
-		}
+		let count = self.compactions;
+		(count > 0).then(|| format!("compacted {count}×"))
 	}
 
 	/// Whether its context is as full as this many percent.
