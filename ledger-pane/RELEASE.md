@@ -1,5 +1,12 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.5.0**
+
+- **An answer to a chat that is closed is no longer lost sight of.** An answer goes to the chat that asked, and waited there unseen when that was closed. The terminal view now says so at the question and when you answer, and `g` gives the question, or all of that chat's, to a chat that is open in the same project, with the answers that wait. Nothing moves by itself.
+- `ledger-pane view --topic <name>` shows one topic. `ledger-pane read` tells in which topic each Claude chat and each ticket is, by which foreman 0.1.7 shows only what is of the work at hand.
+
+After the update, type `/reload-plugins` in every open chat: one with an older version does not say that it is open, and the view takes it for closed.
+
 **New in 3.4.0**
 
 - **Tabs in the terminal view:** All, Decisions, Beads and Tickets, each with how many are open where you are. `l` and `L` go from one to the next, or click them. On a tab a project shows its items at once, without the topics that have none.

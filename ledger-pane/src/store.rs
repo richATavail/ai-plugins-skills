@@ -1541,6 +1541,48 @@ impl Ledger {
 		Ok(taken)
 	}
 
+	/// Gives open decisions of a Claude chat's to another, as the person asked
+	/// for: with the answers to them that no chat was sent, held or not. The
+	/// chat that asked is then told of them no more. Returns how many went.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn give(
+		&mut self,
+		project: &str,
+		ids: &[&str],
+		from: &str,
+		to: &str,
+	) -> Result<usize> {
+		let transaction = self.write()?;
+		let mut given = 0;
+		for id in ids {
+			let changed = transaction.execute(
+				"UPDATE items SET session_id = ?4 WHERE project = ?1
+				   AND tracker = '' AND id = ?2 AND session_id = ?3
+				   AND kind = 'decision' AND status = 'open'",
+				[project, id, from, to],
+			)?;
+			if changed == 0 {
+				continue;
+			}
+			given += 1;
+			transaction.execute(
+				"UPDATE held_answers SET receiver = ?4 WHERE project = ?1
+				   AND tracker = '' AND item_id = ?2 AND receiver = ?3",
+				[project, id, from, to],
+			)?;
+			transaction.execute(
+				"UPDATE events SET session_id = ?4 WHERE project = ?1
+				   AND tracker = '' AND item_id = ?2 AND session_id = ?3
+				   AND actor = 'person' AND delivered = 0",
+				[project, id, from, to],
+			)?;
+		}
+		transaction.commit()?;
+		Ok(given)
+	}
+
 	/// Makes a settled decision open again for the person, who alone may,
 	/// without the outcome it had. Returns whether it was settled.
 	///
@@ -1798,6 +1840,24 @@ impl Ledger {
 			sessions,
 			batch: batch(&transaction)?,
 		})
+	}
+
+	/// The Claude chats of a project, each with the topic it is in, if any.
+	///
+	/// # Errors
+	/// When the file cannot be read.
+	pub(crate) fn chats(&self, project: &str) -> Result<Vec<Value>> {
+		self.connection
+			.prepare(crate::read::CHATS)?
+			.query_map([project], |row| {
+				Ok(serde_json::json!({
+					"id": row.get::<_, String>(0)?,
+					"topic": row.get::<_, Option<String>>(1)?,
+					"ledger_session": row.get::<_, String>(2)?,
+				}))
+			})?
+			.collect::<rusqlite::Result<_>>()
+			.map_err(LedgerError::from)
 	}
 
 	/// The open tickets of a project for another program, the newest first.

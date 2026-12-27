@@ -20,6 +20,7 @@ use std::{
 use common::{Held, ROOT, project};
 use ledger_pane::{
 	item::{By, ItemKind, Outcome, Raiser, Said, Settlement},
+	project::Project,
 	store::{Ledger, NewTicket},
 };
 use portable_pty::{
@@ -59,6 +60,15 @@ impl Shown {
 
 	/// The same with more options.
 	fn opened(database: &Path, options: &[&str]) -> Self {
+		Self::within(database, options, None)
+	}
+
+	/// The same, started in a folder; else in the person's home.
+	fn within(
+		database: &Path,
+		options: &[&str],
+		folder: Option<&Path>,
+	) -> Self {
 		let home = TempDir::new().expect("a folder can be made");
 		let size = PtySize {
 			rows: 24,
@@ -71,7 +81,7 @@ impl Shown {
 		command.args(["view", "--database"]);
 		command.arg(database);
 		command.args(options);
-		command.cwd(home.path());
+		command.cwd(folder.unwrap_or(home.path()));
 		command.env("HOME", home.path());
 		command.env("TERM", "xterm-256color");
 		command.env_remove("NO_COLOR");
@@ -1298,4 +1308,124 @@ fn a_held_answer_that_goes_is_told_and_no_other() {
 		.settle_decision(ROOT, &first, &settled, By::Agent(&raiser))
 		.expect("it is written");
 	shown.see("is resolved, so your answer to it is held no more.");
+}
+
+/// A chat's sign of being open, as its plugin leaves it beside the ledger.
+fn sign(held: &Held, chat: &str) {
+	let chats = held.path.with_file_name("chats");
+	fs::create_dir_all(&chats).expect("it is made");
+	let now = std::time::SystemTime::now()
+		.duration_since(std::time::UNIX_EPOCH)
+		.expect("a clock")
+		.as_millis();
+	let text = format!(r#"{{"project":"{ROOT}","at":{now}}}"#);
+	fs::write(chats.join(format!("{chat}.json")), text).expect("written");
+}
+
+/// An answer to a chat that is closed would wait unseen: the person is told,
+/// and can give the question to a chat that is open.
+#[test]
+fn a_closed_chats_questions_can_be_given_to_an_open_one() {
+	let held = Held::new();
+	let first = asked(&held, "Which provider?");
+	let second = asked(&held, "Which currency?");
+	let raw = held.raw();
+	raw.execute("UPDATE items SET session_id = 'gone'", [])
+		.expect("it is written");
+	let session: String = raw
+		.query_row("SELECT id FROM sessions LIMIT 1", [], |row| row.get(0))
+		.expect("there is one");
+	let mut shown = Shown::opened(&held.path, &[]);
+	shown.see("2 ?  0 ●");
+	shown.press(INTO);
+	shown.see("Which provider?");
+	shown.see("The Claude chat that asked is not open");
+	thread::sleep(Duration::from_secs(1));
+	shown.press("1");
+	shown.see("Saved, but the Claude chat that asked is not open");
+	// None is open yet to give it to.
+	shown.press("g");
+	shown.see("No Claude chat is open in this project");
+	raw.execute(
+		"INSERT INTO session_links (claude_session, project, ledger_session,
+		   linked_at) VALUES ('alive', ?1, ?2, '2026-12-27')",
+		[ROOT, &session],
+	)
+	.expect("it is written");
+	sign(&held, "alive");
+	shown.see("g give to an open chat");
+	thread::sleep(Duration::from_secs(1));
+	shown.press("g");
+	shown.see("to which open chat?");
+	shown.see(&format!("1 {session}"));
+	shown.press("a");
+	shown.see("Give all 2 open questions of that chat");
+	shown.press("1");
+	shown.see("Gave 2 to");
+	let owner = |id: &str| -> String {
+		raw.query_row(
+			"SELECT session_id FROM items WHERE id = ?1",
+			[id],
+			|row| row.get(0),
+		)
+		.expect("it is there")
+	};
+	assert_eq!([owner(&first), owner(&second)], ["alive", "alive"]);
+	let waits: String = raw
+		.query_row(
+			"SELECT session_id FROM events WHERE action = 'answered'
+				AND delivered = 0",
+			[],
+			|row| row.get(0),
+		)
+		.expect("one waits");
+	assert_eq!(waits, "alive");
+	shown.until("asked by an open one", |screen| {
+		!screen.contents().contains("is not open")
+	});
+	shown.press("q");
+	assert!(shown.end());
+}
+
+/// As foreman opens it: at an item, in the list of its topic only.
+#[test]
+fn it_opens_in_a_topic() {
+	let held = Held::new();
+	let own = TempDir::new().expect("a folder can be made");
+	let folder = fs::canonicalize(own.path()).expect("it is there");
+	let there = Project {
+		root: folder.to_str().expect("it is text").to_owned(),
+		remote: None,
+	};
+	let ask = |title: &str| {
+		let opened = held.ledger().open_decision(&there, None, title, &[]);
+		opened.expect("it is written").id
+	};
+	let id = ask("Which provider?");
+	ask("Which currency?");
+	let raw = held.raw();
+	raw.execute_batch(
+		"INSERT INTO topics (project, id, name, created_at, updated_at)
+		   SELECT root, 'T-1', 'payments', first_seen, first_seen FROM projects;
+		 UPDATE sessions SET topic = 'T-1' WHERE id = (SELECT ledger_session
+		   FROM items WHERE title = 'Which provider?');",
+	)
+	.expect("it is written");
+	let options = ["--topic", "payments", "--item", &id, "--tab", "decisions"];
+	let mut shown = Shown::within(&held.path, &options, Some(&folder));
+	shown.see("payments");
+	shown.see("Which provider?");
+	assert!(!shown.screen.screen().contents().contains("Which currency?"));
+	shown.press("q");
+	assert!(shown.end());
+	let options = ["--topic", "payments"];
+	let mut shown = Shown::within(&held.path, &options, Some(&folder));
+	shown.see("› payments");
+	shown.press("q");
+	assert!(shown.end());
+	let options = ["--topic", "nowhere"];
+	let mut shown = Shown::within(&held.path, &options, Some(&folder));
+	shown.see("has no topic nowhere");
+	shown.press("q");
+	assert!(shown.end());
 }

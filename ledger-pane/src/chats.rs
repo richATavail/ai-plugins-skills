@@ -1,0 +1,114 @@
+//! Which Claude chats are open, as far as their ledger plugins say.
+//!
+//! An answer reaches the chat that asked only while the plugin runs there. Each
+//! open chat's plugin writes a small file beside the ledger again and again; a
+//! chat whose file is old, or not there, is taken for closed. It may be one
+//! with an older plugin, so nothing is done by it without the person.
+
+use std::{
+	fs,
+	path::Path,
+	time::{SystemTime, UNIX_EPOCH},
+};
+
+use serde::Deserialize;
+
+/// The folder of the files, beside the ledger.
+const FOLDER: &str = "chats";
+
+/// For how long after its last sign a chat counts as open, in milliseconds. The
+/// plugin gives one every 30 seconds.
+const OPEN_MS: u64 = 100_000;
+
+/// A Claude chat that is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chat {
+	/// Its ID, by which it raises what it asks.
+	pub id: String,
+	/// The ledger session that what it records goes in, which names it for the
+	/// person; `None` before it recorded anything.
+	pub session: Option<String>,
+	/// The chats that went on as this one, whose answers it gets too.
+	pub carries: Vec<String>,
+}
+
+impl Chat {
+	/// Whether an answer to what this chat asked reaches it.
+	#[must_use]
+	pub fn gets_for(&self, raiser: &str) -> bool {
+		self.id == raiser || self.carries.iter().any(|it| it == raiser)
+	}
+}
+
+/// What a chat's file says.
+#[derive(Deserialize)]
+struct Sign {
+	/// The project it is in.
+	project: String,
+	/// See [`Chat::carries`].
+	#[serde(default)]
+	carries: Vec<String>,
+	/// When it was written, in milliseconds since 1970.
+	at: u64,
+}
+
+/// The chats that are open in a project, by the ledger they use, without their
+/// ledger sessions. One whose file cannot be read is left out.
+#[must_use]
+pub fn open_in(database: &Path, project: &str) -> Vec<Chat> {
+	let now = SystemTime::now().duration_since(UNIX_EPOCH);
+	let now =
+		now.map_or(0, |it| u64::try_from(it.as_millis()).unwrap_or(u64::MAX));
+	let Some(folder) = database.parent().map(|it| it.join(FOLDER)) else {
+		return Vec::new();
+	};
+	let files = fs::read_dir(folder).into_iter().flatten().flatten();
+	let mut chats: Vec<Chat> = files
+		.filter_map(|file| {
+			let path = file.path();
+			if path.extension()? != "json" {
+				return None;
+			}
+			let id = path.file_stem()?.to_str()?.to_owned();
+			let text = fs::read_to_string(&path).ok()?;
+			let sign: Sign = serde_json::from_str(&text).ok()?;
+			// The clock may have been set back since.
+			let is_open = now.abs_diff(sign.at) < OPEN_MS;
+			(is_open && sign.project == project).then_some(Chat {
+				id,
+				session: None,
+				carries: sign.carries,
+			})
+		})
+		.collect();
+	chats.sort_by(|one, other| one.id.cmp(&other.id));
+	chats
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_chat_is_open_in_its_project_while_its_sign_is_new() {
+		let folder = tempfile::TempDir::new().expect("a folder");
+		let database = folder.path().join("ledger.db");
+		assert!(open_in(&database, "/work/app").is_empty());
+		let chats = folder.path().join(FOLDER);
+		fs::create_dir(&chats).expect("it is made");
+		let now = SystemTime::now().duration_since(UNIX_EPOCH);
+		let now = now.expect("a clock").as_millis();
+		let sign = |name: &str, project: &str, at: u128| {
+			let text = format!(r#"{{"project":"{project}","at":{at}}}"#);
+			fs::write(chats.join(name), text).expect("it is written");
+		};
+		sign("one.json", "/work/app", now - 60_000);
+		sign("else.json", "/work/other", now);
+		sign("old.json", "/work/app", now - 200_000);
+		sign("half.json.tmp", "/work/app", now);
+		fs::write(chats.join("torn.json"), "{").expect("it is written");
+		let open = open_in(&database, "/work/app");
+		assert_eq!(open.len(), 1);
+		assert!(open[0].gets_for("one") && !open[0].gets_for("old"));
+	}
+}

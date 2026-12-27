@@ -14,12 +14,13 @@ use ratatui::crossterm::event::{
 
 use super::{ask::Told, field::Field};
 use crate::{
+	chats::Chat,
 	item::{
 		Batch, Contents, Item, ItemKind, Outcome, ProjectSummary, Said,
 		Settlement,
 	},
 	store::Target,
-	text::{named_after, now, trim},
+	text::{named_after, now, plain_line, trim},
 	tracker::Ticket,
 };
 
@@ -318,8 +319,27 @@ pub(crate) enum Mode {
 	/// It is asked whether to take back the answers held to these decisions of
 	/// the project's.
 	TakingBack(String, Vec<String>),
+	/// It is asked which open chat gets decisions of one that is closed.
+	Giving(Box<Giving>),
 	/// It is asked what to do with the answers held, before the view ends.
 	Leaving,
+}
+
+/// Decisions of a closed chat's, and who may get them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Giving {
+	/// The project's folder.
+	pub(crate) root: String,
+	/// The chat that asked.
+	pub(crate) from: String,
+	/// The decision that is selected.
+	pub(crate) id: String,
+	/// All that are open of that chat's, the selected one among them.
+	pub(crate) all: Vec<String>,
+	/// Whether all go, and not only the selected one.
+	pub(crate) is_all: bool,
+	/// The chats that are open, by the digits that choose them.
+	pub(crate) chats: Vec<Chat>,
 }
 
 /// Something to be done to the ledger, or with the view.
@@ -344,6 +364,9 @@ pub(crate) enum Act {
 	Batch(bool),
 	/// To take back the answers held to these decisions of the project's.
 	TakeBack(String, Vec<String>),
+	/// To give these decisions of the project's from one chat to another; then
+	/// comes that one's name for the person.
+	Give(String, Vec<String>, String, Chat, String),
 	/// To send the answers held, and then end the view.
 	SendAndQuit,
 	/// To end the view.
@@ -435,6 +458,8 @@ pub(crate) struct State {
 	/// The decisions with a held answer that would be sent, each by its
 	/// project's folder and its ID: in every project.
 	pub(crate) standing: Vec<(String, String)>,
+	/// The Claude chats that are open in the project.
+	pub(crate) chats: Vec<Chat>,
 }
 
 /// The tracker and ID that name a ticket.
@@ -597,6 +622,7 @@ impl State {
 			is_awaited: true,
 			switched: None,
 			standing: Vec::new(),
+			chats: Vec::new(),
 		}
 	}
 
@@ -886,7 +912,9 @@ impl State {
 
 	/// Goes to an item of the project that is shown, by its name in the ledger,
 	/// and opens its details, or says that there is none.
-	pub(crate) fn show(&mut self, id: &str) {
+	///
+	/// With the name of a topic that the item is in, the list is that topic's.
+	pub(crate) fn show(&mut self, id: &str, topic: Option<&str>) {
 		let found = self.contents().and_then(|contents| {
 			contents.items.iter().find(|item| item.name() == id)
 		});
@@ -901,13 +929,47 @@ impl State {
 		}
 		let key = Key::Item(item.name());
 		// On a tab the whole project's are one list, as foreman shows them.
-		self.go(if self.tab == Tab::All {
+		let topic = self
+			.topic_of(&item)
+			.filter(|it| topic == self.topic_name(it) && self.tab != Tab::All);
+		self.go(if let Some(topic) = topic {
+			Place::Topic(root, Some(topic))
+		} else if self.tab == Tab::All {
 			Place::Session(root, item.ledger_session)
 		} else {
 			Place::Project(root)
 		});
 		self.select(Some(&key));
 		self.is_open = true;
+	}
+
+	/// The ID of the topic an item is in.
+	fn topic_of(&self, item: &Item) -> Option<String> {
+		let mut sessions = self.contents()?.sessions.iter();
+		sessions
+			.find(|it| it.id == item.ledger_session)
+			.and_then(|it| it.topic.clone())
+	}
+
+	/// The name of the topic with this ID.
+	fn topic_name(&self, id: &str) -> Option<&str> {
+		let mut topics = self.contents()?.topics.iter();
+		topics.find(|it| it.id == id).map(|it| it.name.as_str())
+	}
+
+	/// Goes to the topic of this name in the project that is shown, where there
+	/// is one.
+	pub(crate) fn show_topic(&mut self, name: &str) {
+		let found = self.contents().and_then(|contents| {
+			contents.topics.iter().find(|it| it.name == name)
+		});
+		let id = found.map(|it| it.id.clone());
+		if let Some((id, root)) = id.zip(self.project().map(str::to_owned)) {
+			self.go(Place::Topic(root, Some(id)));
+		} else {
+			let words = format!("This project's ledger has no topic {name}.");
+			self.say(words, true);
+		}
 	}
 
 	/// Goes up a tier, to the row of what was left.
@@ -1305,6 +1367,76 @@ impl State {
 		None
 	}
 
+	/// Whether this is an open decision that a Claude chat asked which gives no
+	/// sign of being open: an answer then reaches nobody for now.
+	pub(crate) fn is_left(&self, item: &Item) -> bool {
+		matches!(item.kind, ItemKind::Decision { .. })
+			&& item.is_outstanding()
+			&& item.raiser.is_claude()
+			&& !self
+				.chats
+				.iter()
+				.any(|it| it.gets_for(item.raiser.as_str()))
+	}
+
+	/// How a chat is named for the person: its ledger session, and the topic
+	/// that is in.
+	pub(crate) fn chat_name(&self, session: Option<&str>) -> String {
+		let Some(session) = session else {
+			return "a chat that has recorded nothing yet".to_owned();
+		};
+		let contents = self.contents();
+		let found = contents
+			.and_then(|all| all.sessions.iter().find(|it| it.id == session));
+		let Some(found) = found else {
+			return session.to_owned();
+		};
+		let topics = contents.map(|all| &all.topics);
+		let topic = topics.and_then(|all| {
+			all.iter().find(|it| Some(&it.id) == found.topic.as_ref())
+		});
+		let topic = topic.map_or_else(String::new, |it| {
+			format!(" in {}", plain_line(&it.name))
+		});
+		format!("{session} \"{}\"{topic}", plain_line(&found.name))
+	}
+
+	/// `g`: asks which open chat gets the selected decision, whose own is
+	/// closed.
+	fn give(&mut self) {
+		let Some(item) = self.item().cloned() else {
+			return;
+		};
+		if !self.is_left(&item) {
+			return;
+		}
+		if self.chats.is_empty() {
+			self.say(
+				"No Claude chat is open in this project to give it to.",
+				true,
+			);
+			return;
+		}
+		let Some(root) = self.project().map(str::to_owned) else {
+			return;
+		};
+		let items = self.contents().map(|all| &all.items);
+		let all = items
+			.into_iter()
+			.flatten()
+			.filter(|it| it.raiser == item.raiser && self.is_left(it))
+			.map(|it| it.id.clone())
+			.collect();
+		self.mode = Mode::Giving(Box::new(Giving {
+			root,
+			from: item.raiser.as_str().to_owned(),
+			id: item.id,
+			all,
+			is_all: false,
+			chats: self.chats.iter().take(9).cloned().collect(),
+		}));
+	}
+
 	/// Keeps to the held item as it is by now, whose title names a session made
 	/// for it, and lets it go when its project does not have it any more.
 	fn follow_hold(&mut self) {
@@ -1367,6 +1499,7 @@ impl State {
 				return Some(Act::Batch(is_on));
 			}
 			KeyCode::Char('w') => return self.take_back(),
+			KeyCode::Char('g') => self.give(),
 			KeyCode::Char('?') => self.mode = Mode::Help,
 			KeyCode::Char('s') => {
 				self.shows_done = !self.shows_done;
@@ -1522,7 +1655,7 @@ impl State {
 				let is_done_to_item = matches!(
 					key.code,
 					KeyCode::Char(
-						'1'..='9' | 'r' | 'd' | 'o' | 'm' | 'w' | 'b'
+						'1'..='9' | 'r' | 'd' | 'o' | 'm' | 'w' | 'b' | 'g'
 					)
 				);
 				if is_done_to_item && !self.is_meant(key.kind) {
@@ -1547,6 +1680,27 @@ impl State {
 					.then(|| Act::TakeBack(root.clone(), ids.clone()));
 				self.mode = Mode::List;
 				act
+			}
+			Mode::Giving(giving) => {
+				let mut giving = giving.clone();
+				if key.code == KeyCode::Char('a') && giving.all.len() > 1 {
+					giving.is_all = !giving.is_all;
+					self.mode = Mode::Giving(giving);
+					return None;
+				}
+				self.mode = Mode::List;
+				let KeyCode::Char(digit @ '1'..='9') = key.code else {
+					return None;
+				};
+				let at = digit as usize - '1' as usize;
+				let chat = giving.chats.get(at)?.clone();
+				let name = self.chat_name(chat.session.as_deref());
+				let ids = if giving.is_all {
+					giving.all
+				} else {
+					vec![giving.id]
+				};
+				Some(Act::Give(giving.root, ids, giving.from, chat, name))
 			}
 			Mode::Leaving => {
 				self.mode = Mode::List;
@@ -1797,13 +1951,13 @@ mod tests {
 		let mut state = view();
 		state.pick(Tab::Tickets);
 		assert_eq!(rows(&state), ["checkout 1?1", "S-A", "jira P-1"]);
-		state.show("jira P-1");
+		state.show("jira P-1", None);
 		assert_eq!(picked(&state), "jira P-1");
 		assert!(state.is_open && state.tab == Tab::Tickets);
 		assert_eq!(state.place, Place::Project(ROOT.to_owned()));
-		state.show("ab-1");
+		state.show("ab-1", None);
 		assert_eq!((&*picked(&state), state.tab), ("ab-1", Tab::All));
-		state.show("D-9");
+		state.show("D-9", None);
 		let said = state.notice.expect("it is said");
 		assert_eq!(said.0, "This project's ledger has no D-9.");
 	}
@@ -1859,7 +2013,7 @@ mod tests {
 		for id in ["D-1", "D-2", "D-3", "D-4"] {
 			let mut state = State::new(Some(ROOT.to_owned()));
 			state.take(held(contents()));
-			state.show(id);
+			state.show(id, None);
 			assert_eq!(picked(&state), id);
 			assert!(state.is_open, "{id}");
 		}
@@ -1867,7 +2021,7 @@ mod tests {
 		for id in ["P-1", "D-9"] {
 			let mut state = view();
 			let before = rows(&state);
-			state.show(id);
+			state.show(id, None);
 			assert_eq!(rows(&state), before);
 			assert!(state.notice.as_ref().is_some_and(|(_, is_bad)| *is_bad));
 		}

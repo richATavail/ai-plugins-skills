@@ -86,9 +86,24 @@ FROM items WHERE project = :project AND settled_at IS NULL";
 
 /// The open tickets of a project.
 pub(crate) const TICKETS: &str = "
-SELECT tracker, id, title, status, url, created_at FROM items
-WHERE project = :project AND kind <> 'decision' AND settled_at IS NULL
-ORDER BY created_at DESC, tracker, id";
+SELECT items.tracker, items.id, items.title, items.status, items.url,
+  items.created_at, items.session_id, topics.name AS topic
+FROM items LEFT JOIN sessions ON sessions.project = items.project
+  AND sessions.id = items.ledger_session
+LEFT JOIN topics ON topics.project = sessions.project
+  AND topics.id = sessions.topic
+WHERE items.project = :project AND items.kind <> 'decision'
+  AND items.settled_at IS NULL
+ORDER BY items.created_at DESC, items.tracker, items.id";
+
+/// The Claude chats that have a ledger session in a project, with its topic.
+pub(crate) const CHATS: &str = "
+SELECT links.claude_session, topics.name AS topic, sessions.id
+FROM session_links AS links JOIN sessions
+  ON sessions.project = links.project AND sessions.id = links.ledger_session
+LEFT JOIN topics ON topics.project = sessions.project
+  AND topics.id = sessions.topic
+WHERE links.project = :project ORDER BY links.linked_at, links.claude_session";
 
 /// Reads a row of [`TICKETS`]. `name` is what the ledger calls it, by which
 /// `view --item` finds it.
@@ -105,6 +120,8 @@ pub(crate) fn ticket(row: &Row<'_>) -> rusqlite::Result<Value> {
 		"url": text("url")?,
 		"is_bead": tracker == BEADS,
 		"tracked_at": text("created_at")?,
+		"topic": text("topic")?,
+		"raised_by_session": text("session_id")?,
 	}))
 }
 
@@ -147,7 +164,8 @@ pub(crate) fn decision(row: &Row<'_>) -> rusqlite::Result<Value> {
 }
 
 /// Gives the decisions of a ledger that are asked for, the oldest first; its
-/// open tickets; and how much of the project is open. There is none where there is no ledger yet.
+/// open tickets; how much of the project is open; and in which topic each Claude
+/// chat is. There is none where there is no ledger yet.
 ///
 /// # Errors
 /// That the ledger cannot be read.
@@ -155,22 +173,26 @@ pub fn decisions(
 	database: &Path,
 	wanted: &Wanted,
 ) -> Result<Value, LedgerError> {
-	let (decisions, tickets, open) = match Ledger::open_existing(database)? {
-		Some(ledger) => (
-			ledger.decisions(wanted)?,
-			ledger.open_tickets(&wanted.project)?,
-			ledger.open_counts(&wanted.project)?,
-		),
-		None => (
-			Vec::new(),
-			Vec::new(),
-			json!({"decisions": 0, "beads": 0, "tickets": 0}),
-		),
-	};
+	let (decisions, tickets, open, chats) =
+		match Ledger::open_existing(database)? {
+			Some(ledger) => (
+				ledger.decisions(wanted)?,
+				ledger.open_tickets(&wanted.project)?,
+				ledger.open_counts(&wanted.project)?,
+				ledger.chats(&wanted.project)?,
+			),
+			None => (
+				Vec::new(),
+				Vec::new(),
+				json!({"decisions": 0, "beads": 0, "tickets": 0}),
+				Vec::new(),
+			),
+		};
 	Ok(json!({
 		"format": FORMAT,
 		"decisions": decisions,
 		"tickets": tickets,
 		"open": open,
+		"chats": chats,
 	}))
 }

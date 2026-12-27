@@ -713,6 +713,16 @@ or not, once when it starts and then whenever the ledger's files have changed
   takes those of the chat it was, when the old transcript ends by saying that it
   went on as this one (§13), through several such chats too. A person's fork takes none: the chat it was forked from
   may be running, or be opened again.
+- **Or to another, by the person's hand.** An answer to a chat that is closed waits, and
+  the person would not know. So each chat that would be sent its answers says that it is
+  open: every 30 seconds it writes `chats/<its ID>.json` beside the ledger, with its
+  project, the time and the chats it was carried on from, and takes it away as it ends. The
+  program's view counts a chat without a sign of the last 100 seconds as closed, says so at
+  its open decisions and to who answers one, and with `g` gives one of them, or all, to an
+  open chat of the project. That sets who raised them, and for whom their unsent answers
+  are, in one step, so none reaches both. It is a file and no table, since a write to the
+  ledger makes every pane read it anew. A chat with a plugin from before 3.5.0 gives no
+  sign: the view says "as far as the ledger can tell", and moves nothing by itself.
 
 It is not among the changes a prompt's context tells of (§5.5), which would use it
 up without its words.
@@ -1915,3 +1925,6 @@ with the live-session check of §11 still to run.
   on opening it. All answers that wait for a chat go in one prompt, and Claude is reminded once of what it
   leaves open of several (§5.6). One pressed in the pane is written before it is sent, and goes in even
   after the person stopped Claude, as the answer to their press (§5.6, §13).
+- **2026-12-27, version 3.5.0.** The program's view tells when the chat that asked is closed,
+  and gives its decisions to an open one (§5.6). It opens at a topic, and `read` gives the
+  topics of chats and tickets. The database's schema is unchanged.

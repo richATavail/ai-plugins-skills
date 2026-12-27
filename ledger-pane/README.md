@@ -61,6 +61,7 @@ your editor's own terminal: Zed, VS Code and the JetBrains IDEs each have one.
 | `x` | Lets go of what `m` took up, which then stays where it was |
 | `b` | Begins a batch: what you answer is held, and no agent sees it. Pressed again, it sends all of it, in every project |
 | `w` | Takes back the answer held to the selected decision, or, on a project, topic or session, all those in it, after a `y` |
+| `g` | Gives the selected decision, or all of its chat's, to an open chat of the project, with the answers that wait. It is there when the Claude chat that asked is closed |
 | `u`, Backspace | Goes up |
 | `l`, `L` | Goes to the next tab, or the one before: all, decisions, beads, or other tickets |
 | `s` | Shows or hides what is done |

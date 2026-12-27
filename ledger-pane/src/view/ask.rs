@@ -290,8 +290,12 @@ mod tests {
 		asker.look(None);
 		assert_eq!(text(&mut asker, &one, true), "old");
 		assert_eq!(asker.asking.len(), 1);
-		thread::sleep(Duration::from_millis(600));
-		assert_eq!(text(&mut asker, &one, true), "new");
+		// However busy the computer is.
+		let begun = Instant::now();
+		while text(&mut asker, &one, true) != "new" {
+			assert!(begun.elapsed() < Duration::from_secs(20), "it stays");
+			thread::sleep(Duration::from_millis(50));
+		}
 	}
 
 	/// Nobody would read what they print, or stop them.

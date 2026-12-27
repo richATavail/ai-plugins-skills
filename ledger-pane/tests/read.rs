@@ -209,6 +209,33 @@ fn what_is_open_is_counted_by_its_kind() {
 		serde_json::from_slice(&output.stdout).expect("it is JSON");
 	let open = json!({"decisions": 2, "beads": 2, "tickets": 2});
 	assert_eq!(found["open"], open);
+	// Which topic a chat is in, for who shows only the work at hand.
+	held.raw()
+		.execute_batch(
+			"INSERT INTO topics (project, id, name, created_at, updated_at)
+			   SELECT root, 'T-1', 'payments', first_seen, first_seen
+			   FROM projects;
+			 UPDATE sessions SET topic = 'T-1';
+			 INSERT INTO session_links (claude_session, project,
+			   ledger_session, linked_at)
+			   SELECT 'chat', project, id, '2026-12-27' FROM sessions
+			   WHERE project = '/work/project'
+			   ORDER BY id LIMIT 1;",
+		)
+		.expect("it is written");
+	let wanted = ledger_pane::read::Wanted {
+		project: ROOT.to_owned(),
+		..ledger_pane::read::Wanted::default()
+	};
+	let now =
+		ledger_pane::read::decisions(&held.path, &wanted).expect("it reads");
+	assert!(now["tickets"][0]["topic"] == "payments");
+	assert!(now["tickets"][0]["raised_by_session"].is_string());
+	let chats = now["chats"].as_array().expect("a list");
+	let own = chats.iter().find(|it| it["id"] == "chat");
+	let own = own.expect("the chat is there");
+	assert_eq!(own["topic"], "payments");
+	assert!(own["ledger_session"].is_string());
 	let tickets = found["tickets"].as_array().expect("a list");
 	let names: Vec<&str> = tickets
 		.iter()

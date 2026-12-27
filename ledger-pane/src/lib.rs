@@ -10,6 +10,7 @@
 //! - [`project`] finds the project a folder belongs to.
 //! - [`store`] reads and writes the file; it alone speaks SQL.
 //! - [`item`] is what the store gives back.
+//! - [`chats`] tells which Claude chats are open.
 //! - [`reply`] words the answer an agent reads.
 //! - [`server`] is the thin MCP layer over all of these.
 //! - [`plugin`] does for the plugin what it cannot do by itself.
@@ -19,6 +20,7 @@
 //! `contract/ledger-pane` at the top of the repository, which both programs'
 //! tests run.
 
+pub mod chats;
 pub mod input;
 pub mod item;
 pub mod plugin;

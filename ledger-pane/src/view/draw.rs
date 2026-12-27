@@ -442,7 +442,7 @@ fn told_lines(tracker: &str, told: &Told, room: usize) -> Vec<Pieces> {
 fn detail_lines(
 	item: &Item,
 	contents: &Contents,
-	told: Option<&Told>,
+	(told, is_left): (Option<&Told>, bool),
 	room: usize,
 ) -> Details {
 	let (_, tag) = item_mark(item);
@@ -510,6 +510,12 @@ fn detail_lines(
 				);
 				lines.extend(lines_of(&head, Some(Tag::Answered), room));
 				lines.extend(lines_of(&plain(answer.said.text()), None, room));
+				lines.push(Vec::new());
+			}
+			if is_left {
+				let words = "The Claude chat that asked is not open, as far as \
+				             the ledger can tell. An answer waits until it is.";
+				lines.extend(lines_of(words, Some(Tag::Error), room));
 				lines.push(Vec::new());
 			}
 			if let Some(at) = edited_at {
@@ -635,6 +641,18 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 		}
 		Mode::Untracking(_) => vec!["y stop tracking it", "any other key not"],
 		Mode::TakingBack(..) => vec!["y take back", "any other key not"],
+		Mode::Giving(giving) => {
+			let mut keys = vec!["1-9 give"];
+			if giving.all.len() > 1 {
+				keys.push(if giving.is_all {
+					"a only this one"
+				} else {
+					"a all of that chat"
+				});
+			}
+			keys.push("esc not");
+			keys
+		}
 		Mode::Leaving => {
 			vec!["b send", "q keep", "esc stay"]
 		}
@@ -666,6 +684,11 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 			}
 			if has_held(state) {
 				keys.push("w take back");
+			}
+			if state.item().is_some_and(|item| state.is_left(item))
+				&& !state.chats.is_empty()
+			{
+				keys.push("g give to an open chat");
 			}
 			keys.push(if state.batch().is_on {
 				"b send"
@@ -791,7 +814,7 @@ fn key_of(words: &str, shows_options: bool) -> Option<KeyEvent> {
 }
 
 /// Every key, for the person who asks.
-const HELP: [(&str, &str); 19] = [
+const HELP: [(&str, &str); 20] = [
 	("↑ ↓  k j", "move"),
 	("page up, page down, home, end", "move further"),
 	("enter", "open what is selected, or its details"),
@@ -803,6 +826,7 @@ const HELP: [(&str, &str); 19] = [
 	("m", "take up an item, or put it here; x lets go"),
 	("b", "hold your answers in a batch, or send them all"),
 	("w", "take back an answer held, or all in that place"),
+	("g", "give a closed chat's decision to an open chat"),
 	("l, L", "the next tab, or the one before"),
 	("s", "show or hide what is done"),
 	("i", "a project's topics only, or what is in them too"),
@@ -898,7 +922,12 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 			{
 				let room = room.saturating_sub(7);
 				let told = state.told.as_deref();
-				details = detail_lines(item, contents, told, room);
+				details = detail_lines(
+					item,
+					contents,
+					(told, state.is_left(item)),
+					room,
+				);
 				// The row gives its name already, and its title when that has
 				// no lines of its own.
 				let title = plain(&item.title);
@@ -969,7 +998,8 @@ fn draw_detail(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 	let room = usize::from(part.at.width).saturating_sub(3);
 	let height = usize::from(part.at.height).saturating_sub(1);
 	let told = state.told.as_deref();
-	let mut details = detail_lines(item, contents, told, room);
+	let mut details =
+		detail_lines(item, contents, (told, state.is_left(item)), room);
 	let lines = mem::take(&mut details.lines);
 	places.seen.further = lines.len().saturating_sub(height);
 	let scroll = state.scroll.min(places.seen.further);
@@ -997,7 +1027,7 @@ struct Typed {
 }
 
 /// What to show of the field or the question that has the keyboard.
-fn field_box(mode: &Mode, room: usize) -> Option<Typed> {
+fn field_box(mode: &Mode, names: &[String], room: usize) -> Option<Typed> {
 	match mode {
 		Mode::List | Mode::Help => None,
 		Mode::TakingBack(_, ids) => {
@@ -1012,6 +1042,25 @@ fn field_box(mode: &Mode, room: usize) -> Option<Typed> {
 			Some(Typed {
 				head: String::new(),
 				lines: wrap(&words, room),
+				at: None,
+			})
+		}
+		Mode::Giving(giving) => {
+			let what = if giving.is_all {
+				format!("all {} open questions of that chat", giving.all.len())
+			} else {
+				plain_line(&giving.id)
+			};
+			let head = format!(
+				"Give {what} to which open chat? Answers that wait go too."
+			);
+			let mut lines = wrap(&head, room);
+			for (at, name) in names.iter().enumerate() {
+				lines.push(cut(&format!("{} {name}", at + 1), room));
+			}
+			Some(Typed {
+				head: String::new(),
+				lines,
 				at: None,
 			})
 		}
@@ -1085,7 +1134,16 @@ fn draw_field(
 	at: Rect,
 ) -> Rect {
 	let room = usize::from(at.width).saturating_sub(2).max(1);
-	let Some(shown) = field_box(&state.mode, room) else {
+	let names: Vec<String> = match &state.mode {
+		Mode::Giving(giving) => {
+			let chats = giving.chats.iter();
+			chats
+				.map(|it| state.chat_name(it.session.as_deref()))
+				.collect()
+		}
+		_ => Vec::new(),
+	};
+	let Some(shown) = field_box(&state.mode, &names, room) else {
 		return at;
 	};
 	let is_typed = shown.at.is_some();
@@ -1418,6 +1476,11 @@ mod tests {
 		state.take(Held::Ledger(vec![project], contents));
 		press(&mut state, KeyCode::Char('i'));
 		pick(&mut state);
+		state.chats = vec![crate::chats::Chat {
+			id: "chat".to_owned(),
+			session: None,
+			carries: Vec::new(),
+		}];
 		state
 	}
 

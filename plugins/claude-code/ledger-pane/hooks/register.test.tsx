@@ -82,6 +82,8 @@ type Machine = {
   stat?: (name: string) => { size: number; mtimeMs: number } | null
   // Waited on before that is answered for the database.
   stating?: () => Promise<void>
+  // What this chat wrote of being open, by path, in the order it did.
+  signs?: [path: string, text: string][]
   // What the host says it runs on; without this, a Mac.
   machine?: { sysname: string; machine: string }
   // What the ledger's program says of a folder's project, which is asked on Windows.
@@ -176,6 +178,11 @@ function world(
       path.startsWith(`${e.path}/`) ? [{ name: path.slice(e.path.length + 1), kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false }] : [],
     ),
   }))
+  on('fs.write', (_$, e) => {
+    machine.signs?.push([e.path, String(e.text)])
+    files.add(e.path)
+    return { value: undefined }
+  })
   on('fs.remove', (_$, e) => {
     if (!files.delete(e.path)) return { deny: `ENOENT: ${e.path}` }
     calls.deleted.push(e.path)
@@ -2015,6 +2022,36 @@ describe('an open pane and what others write', () => {
     await clock.advance(LOOK_MS)
     expect((await ui.find({ key: TICKET }))?.text).toMatch(/After/)
     await ui.unmount()
+  })
+
+  // By it the terminal view knows whether an answer would reach the chat.
+  test('a chat says that it is open while it is, now and then', async ($, on) => {
+    const clock = mock.clock(on)
+    const ledger = shared()
+    let id = 's1'
+    const signs: [string, string][] = []
+    const at = (chat: string): string => `/home/pat/.claude/ledger-pane/chats/${chat}.json`
+    // Every file here was written at the time 1, and the ledger's copies are none of its.
+    await clock.advance(2 * 86_400_000)
+    const calls = world(on, ledger.sqlite, undefined, undefined, { isUp: false, painted: [] }, { files: { [at('left')]: '{}' }, stat: ledger.stat, id: () => id, signs })
+    await start($)
+    await clock.advance(LOOK_MS)
+    expect(signs.map(([path]) => path)).toEqual([at('s1')])
+    expect(JSON.parse(signs[0]?.[1] ?? '')).toMatchObject({ project: ROOT, carries: [] })
+    // One left long ago is cleared away.
+    expect(calls.deleted).toContain(at('left'))
+    await clock.advance(20_000)
+    expect(signs.length).toBe(1)
+    await clock.advance(12_000)
+    expect(signs.length).toBe(2)
+    // After a /clear it is another chat.
+    await $.session.end({ reason: 'clear', sessionId: 's1' } as never)
+    expect(calls.deleted.at(-1)).toBe(at('s1'))
+    id = 's2'
+    await clock.advance(LOOK_MS)
+    expect(signs.at(-1)?.[0]).toBe(at('s2'))
+    await $.session.end({ reason: 'other', sessionId: 's2' } as never)
+    expect(calls.deleted.at(-1)).toBe(at('s2'))
   })
 
   // The look is a convenience: when it fails, the pane goes on as it was,

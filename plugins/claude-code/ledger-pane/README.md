@@ -474,7 +474,7 @@ Zed or VS Code, or in a window of its own. Run this in Claude Code:
 It puts the program that shows it at `~/.claude/ledger-pane/bin/`, and answers with the
 line that starts it on your computer, and one that gives it the short name `ledger`.
 Paste them into a terminal. Your answers there reach the chat that asked, as from the
-pane. [What the view does](../../../ledger-pane/README.md#see-it-in-a-terminal)
+pane. When that chat is closed the view says so, and `g` gives the question to one that is open. [What the view does](../../../ledger-pane/README.md#see-it-in-a-terminal)
 
 - **The path stays the same**, so you can use it in your shell's profile or an editor's
   settings. The plugin brings the program there up to date when a session starts. A view

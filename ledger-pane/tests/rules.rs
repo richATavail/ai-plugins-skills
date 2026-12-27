@@ -639,3 +639,63 @@ fn a_projects_held_answers_are_its_own() {
 		.expect("it is written");
 	assert_eq!(of(&ledger, &ids[0]), Standing::Settled(Outcome::Dropped));
 }
+
+/// Decisions of a chat that is closed go to another as the person says, with
+/// the answers that no chat was sent; what was settled, and what others asked,
+/// stays.
+#[test]
+fn decisions_are_given_to_another_chat_with_their_answers() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	let ids: Vec<String> = ["Sent", "Held", "Bare", "Settled", "Other's"]
+		.iter()
+		.map(|title| {
+			let opened = ledger
+				.open_decision(&project(), None, title, &["Yes".to_owned()])
+				.expect("it is written");
+			opened.id
+		})
+		.collect();
+	let raw = held.raw();
+	raw.execute("UPDATE items SET session_id = 'old'", [])
+		.expect("it is written");
+	raw.execute(
+		"UPDATE items SET session_id = 'third' WHERE id = ?1",
+		[&ids[4]],
+	)
+	.expect("it is written");
+	let yes = Said::Option("Yes".to_owned());
+	ledger.answer(ROOT, &ids[0], &yes, None).expect("written");
+	ledger.begin_batch().expect("written");
+	ledger.answer(ROOT, &ids[1], &yes, None).expect("written");
+	ledger
+		.settle_as_read(ROOT, &ids[3], &resolved("done"), None)
+		.expect("written");
+	let all: Vec<&str> = ids.iter().map(String::as_str).collect();
+	assert_eq!(ledger.give(ROOT, &all, "old", "new").expect("written"), 3);
+	let of = |query: &str| -> Vec<(String, String)> {
+		raw.prepare(query)
+			.expect("it is SQL")
+			.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+			.expect("it reads")
+			.map(|row| row.expect("a row"))
+			.collect()
+	};
+	let owners = of("SELECT id, session_id FROM items");
+	for (id, owner) in ids.iter().zip(["new", "new", "new", "old", "third"]) {
+		assert!(
+			owners.contains(&(id.clone(), owner.to_owned())),
+			"{owners:?}"
+		);
+	}
+	let to = |id: &str| (id.to_owned(), "new".to_owned());
+	let waits = "SELECT item_id, session_id FROM events
+		WHERE action = 'answered' AND delivered = 0";
+	assert_eq!(of(waits), [to(&ids[0])]);
+	let kept = "SELECT item_id, receiver FROM held_answers";
+	assert_eq!(of(kept), [to(&ids[1])]);
+	// What is sent later goes to the new one as well, and it is done once.
+	ledger.leave_batch().expect("written");
+	assert_eq!(of(waits).len(), 2);
+	assert_eq!(ledger.give(ROOT, &all, "old", "new").expect("written"), 0);
+}

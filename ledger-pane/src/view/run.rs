@@ -38,6 +38,7 @@ use super::{
 	state::{Act, Done, Held, Key, SURPRISE, State, Tab},
 };
 use crate::{
+	chats::Chat,
 	item::{Contents, Item, Outcome, Settlement, name},
 	project::project_of,
 	store::{AnswerOutcome, Ledger, LedgerError, SettleOutcome, Standing},
@@ -156,9 +157,13 @@ fn has_color() -> bool {
 	env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
 }
 
-/// Who gets an answer, and when.
-fn saved(item: &Item) -> String {
-	if item.raiser.is_claude() {
+/// Who gets an answer, and when. `is_left` is whether the chat that asked is
+/// closed.
+fn saved(item: &Item, is_left: bool) -> String {
+	if is_left {
+		"Saved, but the Claude chat that asked is not open: it gets this when \
+		 you next open it. g gives the question to an open chat."
+	} else if item.raiser.is_claude() {
 		"Saved. The Claude chat that asked gets it now, or when you next open \
 		 it."
 	} else {
@@ -194,7 +199,11 @@ fn settled(id: &str, asked: &Settlement, outcome: SettleOutcome) -> Done {
 }
 
 /// Does what the person asked to the ledger, and says what came of it.
-fn perform(database: &Path, act: &Act) -> Result<Done, LedgerError> {
+fn perform(
+	database: &Path,
+	act: &Act,
+	chats: &[Chat],
+) -> Result<Done, LedgerError> {
 	let Some(mut ledger) = Ledger::open_existing(database)? else {
 		return Ok(Done::No(NO_LEDGER.to_owned()));
 	};
@@ -226,7 +235,12 @@ fn perform(database: &Path, act: &Act) -> Result<Done, LedgerError> {
 		}
 		Act::Answer(root, item, said, seen) => {
 			match ledger.answer(root, &item.id, said, seen.as_deref())? {
-				AnswerOutcome::Saved => Done::Yes(saved(item)),
+				AnswerOutcome::Saved => {
+					let raiser = item.raiser.as_str();
+					let is_left = item.raiser.is_claude()
+						&& !chats.iter().any(|it| it.gets_for(raiser));
+					Done::Yes(saved(item, is_left))
+				}
 				AnswerOutcome::Held => {
 					Done::Yes("Held. It goes when you press b, or when nothing is left to answer.".to_owned())
 				}
@@ -234,6 +248,18 @@ fn perform(database: &Path, act: &Act) -> Result<Done, LedgerError> {
 					Done::No(format!("{} is not open any more.", item.id))
 				}
 				AnswerOutcome::Reworded => reworded(&item.id),
+			}
+		}
+		Act::Give(root, ids, from, chat, name) => {
+			let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+			match ledger.give(root, &ids, from, &chat.id)? {
+				0 => Done::No("Nothing of that chat is open any more.".into()),
+				1 => Done::Yes(format!(
+					"Given to {name}, with your answer if there is one."
+				)),
+				given => Done::Yes(format!(
+					"Gave {given} to {name}, with the answers there are."
+				)),
 			}
 		}
 		Act::Settle(root, id, asked, seen) => {
@@ -423,6 +449,36 @@ impl Running {
 		true
 	}
 
+	/// Sees anew which chats are open. Returns whether others are.
+	fn look_at_chats(&mut self) -> bool {
+		let project = self.state.project();
+		let mut chats = project.map_or_else(Vec::new, |project| {
+			crate::chats::open_in(&self.database, project)
+		});
+		let known = &self.state.chats;
+		let is_same = known.len() == chats.len()
+			&& known.iter().zip(&chats).all(|(one, now)| {
+				one.id == now.id && one.carries == now.carries
+			});
+		// One may record its first item later.
+		if is_same && known.iter().all(|it| it.session.is_some()) {
+			return false;
+		}
+		if let Some(project) = project
+			&& let Ok(Some(ledger)) = Ledger::open_existing(&self.database)
+			&& let Ok(sessions) = ledger.chats(project)
+		{
+			for chat in &mut chats {
+				let own = sessions.iter().find(|it| it["id"] == *chat.id);
+				let own = own.and_then(|it| it["ledger_session"].as_str());
+				chat.session = own.map(str::to_owned);
+			}
+		}
+		let is_other = chats != self.state.chats;
+		self.state.chats = chats;
+		is_other
+	}
+
 	/// Reads the settings again if they changed. Returns whether they did.
 	fn look_at_settings(&mut self) -> bool {
 		let now = stamp(&self.settings);
@@ -452,7 +508,7 @@ impl Running {
 			return false;
 		}
 		let begun = Instant::now();
-		let done = perform(&self.database, act)
+		let done = perform(&self.database, act, &self.state.chats)
 			.unwrap_or_else(|error| Done::No(error.to_string()));
 		// Not when it failed: they would find out only at the next start.
 		if *act == Act::SendAndQuit && matches!(done, Done::Yes(_)) {
@@ -460,6 +516,7 @@ impl Running {
 		}
 		self.ledger_seen = None;
 		self.look_at_ledger();
+		self.look_at_chats();
 		self.state.done(done);
 		self.leave_out(begun);
 		true
@@ -682,6 +739,7 @@ impl Running {
 				looked = Instant::now();
 				is_new |= self.look_at_ledger();
 				is_new |= self.look_at_settings();
+				is_new |= self.look_at_chats();
 				self.leave_out(looked);
 			}
 		}
@@ -712,6 +770,17 @@ pub fn looks_in_force(settings_at: &Path) -> io::Result<(String, Vec<String>)> {
 	Ok((looks.to_toml(), mistakes))
 }
 
+/// What the view opens at.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Opening {
+	/// An item, by its name in the ledger.
+	pub item: Option<String>,
+	/// The tab.
+	pub tab: Tab,
+	/// The name of a topic of the project.
+	pub topic: Option<String>,
+}
+
 /// Shows the ledger in this terminal until the person quits. It opens at the
 /// project of the folder it is started in when the ledger has that one, and
 /// else at them all. It never makes a ledger.
@@ -722,7 +791,7 @@ pub fn looks_in_force(settings_at: &Path) -> io::Result<(String, Vec<String>)> {
 pub fn run(
 	database: PathBuf,
 	settings_at: PathBuf,
-	(item, tab): (Option<String>, Tab),
+	Opening { item, tab, topic }: Opening,
 	is_from_foreman: bool,
 ) -> io::Result<()> {
 	if !io::stdin().is_terminal() || !stdout().is_terminal() {
@@ -761,9 +830,12 @@ pub fn run(
 	running.state.is_from_foreman = is_from_foreman;
 	running.look_at_ledger();
 	running.look_at_settings();
+	running.look_at_chats();
 	running.state.pick(tab);
-	if let Some(id) = item {
-		running.state.show(&id);
+	match (item, topic) {
+		(Some(id), topic) => running.state.show(&id, topic.as_deref()),
+		(None, Some(topic)) => running.state.show_topic(&topic),
+		(None, None) => {}
 	}
 
 	let ends = Arc::clone(&is_ended);

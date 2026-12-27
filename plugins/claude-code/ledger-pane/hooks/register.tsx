@@ -139,6 +139,9 @@ const CHECKS_AT_ONCE = 4
 const DAY_MS = 86_400_000
 /** How long a session goes between two looks for what other sessions and tools wrote. */
 const LOOK_MS = 2_000
+
+/** How often a chat says that it is open; the program counts one as closed after 100 seconds. */
+const SIGN_MS = 30_000
 /** How long a press waits for a look that is sending something, which may itself wait for a turn to end. */
 const SENT_WITHIN_MS = 2_000
 // A Button draws two brackets and their padding around its label.
@@ -254,6 +257,8 @@ let awaitedRow: { key: RowKey; tell: () => void } | null = null
 // How many times the ring has moved, but for being put where it already was.
 let ringMoves = 0
 let isLooking = false
+// The last sign this chat gave of being open, and the project of its root.
+let signed: { id: string; root: string; project: string; at: number } | null = null
 // The chat's ID and the ledger's files as answers were last sought; null to
 // seek them whatever these are.
 let sought: { id: string; files: string } | null = null
@@ -2397,6 +2402,40 @@ async function isPaneOpen($: EngineInterface): Promise<boolean> {
   return (await $.ui.panes()).some(pane => pane.id === PANE)
 }
 
+/** The folder of the signs that chats give, beside the ledger; the program's `chats.rs` reads it. */
+const signs = (path: string): string => `${path.slice(0, path.lastIndexOf('/'))}/chats`
+
+/**
+ * Says now and then that this chat is open, so that the terminal view can tell
+ * the person when an answer would wait for one that is closed. Only a chat that
+ * would be sent the answer says so.
+ */
+async function giveSign($: EngineInterface): Promise<void> {
+  if (dbPath === null || !isInteractive) return
+  const at = await $.clock.now()
+  const id = await $.session.id()
+  const isNew = signed?.id !== id
+  if (!isNew && at - (signed?.at ?? 0) < SIGN_MS) return
+  const root = await rootOf($)
+  const project = signed !== null && signed.root === root ? signed.project : (await projectAt($, root)).root
+  signed = { id, root, project, at }
+  const carries = carried?.id === id ? carried.from : []
+  await $.fs.write(`${signs(dbPath)}/${id}.json`, JSON.stringify({ project, at, carries }))
+  if (!isNew) return
+  // Those of chats that ended without a word, as when the computer went off.
+  for (const file of await $.fs.list(signs(dbPath))) {
+    if (file.name.endsWith('.json') && file.kind === 'file' && at - file.mtimeMs > DAY_MS) await $.fs.remove(`${signs(dbPath)}/${file.name}`)
+  }
+}
+
+/** Takes the sign away as the chat ends; one left there is soon too old to count. */
+async function takeSign($: EngineInterface): Promise<void> {
+  if (dbPath === null || signed === null) return
+  const { id } = signed
+  signed = null
+  await $.fs.remove(`${signs(dbPath)}/${id}.json`)
+}
+
 /**
  * One look for what other sessions and tools wrote: reads the ledger again
  * for an open pane when its files are not as they were before the read shown,
@@ -2418,6 +2457,7 @@ async function look($: EngineInterface, timer: Timer): Promise<void> {
     if (isShown && files !== shownFiles) await reload($)
     // An open pane is kept current meanwhile.
     seeToWaiting($, files)
+    await giveSign($)
   } catch (error) {
     $.ui.log(`ledger-pane: looking for changes to the ledger: ${String(error)}`, { to: 'debug' })
   } finally {
@@ -2571,6 +2611,7 @@ export const register: Register = (on, options) => {
     } catch (error) {
       $.ui.log(`ledger-pane: leaving an answer waiting: ${String(error)}`, { to: 'debug' })
     }
+    await takeSign($).catch((error: unknown) => $.ui.log(`ledger-pane: taking the chat's sign away: ${String(error)}`, { to: 'debug' }))
 
     return next(e)
   })

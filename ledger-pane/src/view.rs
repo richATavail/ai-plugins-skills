@@ -11,5 +11,5 @@ mod run;
 mod state;
 mod wrap;
 
-pub use run::{looks_in_force, run};
+pub use run::{Opening, looks_in_force, run};
 pub use state::Tab;
