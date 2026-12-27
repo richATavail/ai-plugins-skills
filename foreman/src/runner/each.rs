@@ -3,7 +3,7 @@
 
 use std::{
 	fs::{self, File},
-	io::{BufRead, BufReader},
+	io::{BufRead, BufReader, Read},
 	path::Path,
 	process::Command,
 };
@@ -65,8 +65,26 @@ pub(super) fn quoted(word: &str) -> String {
 /// The commit or tree that a command on another computer said it ran on, in a
 /// line `foreman-code: <id>`.
 pub(super) fn code_named(log: &Path) -> Option<String> {
-	let lines = BufReader::new(File::open(log).ok()?).split(b'\n');
-	let ids = lines.map_while(std::io::Result::ok).filter_map(|line| {
+	/// The most that is read of a line. One that says it is shorter.
+	const MOST: u64 = 256;
+	let mut log = BufReader::new(File::open(log).ok()?);
+	let mut is_begun = false;
+	let lines = std::iter::from_fn(move || {
+		loop {
+			let mut line = Vec::new();
+			let read = log.by_ref().take(MOST).read_until(b'\n', &mut line);
+			if read.ok()? == 0 {
+				return None;
+			}
+			// What follows on a long line is no line of its own.
+			let is_whole = !is_begun;
+			is_begun = line.last() != Some(&b'\n');
+			if is_whole {
+				return Some(line);
+			}
+		}
+	});
+	let ids = lines.filter_map(|line| {
 		let line = String::from_utf8_lossy(&line).into_owned();
 		let id = line.trim().strip_prefix("foreman-code:")?.trim().to_owned();
 		let is_id = (40..=64).contains(&id.len())
@@ -89,6 +107,22 @@ pub(super) fn size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn the_code_is_read_from_a_line_of_its_own() {
+		let folder = tempfile::tempdir().expect("a folder is made");
+		let log = folder.path().join("log");
+		let id = "a".repeat(40);
+		let long = "x".repeat(255);
+		for (text, found) in [
+			(format!("one\nforeman-code: {id}\r\ntwo\n"), true),
+			(format!("{long}xforeman-code: {id}\n"), false),
+			(format!("foreman-code: {}\n", "z".repeat(40)), false),
+		] {
+			fs::write(&log, text).expect("it is written");
+			assert_eq!(code_named(&log), found.then(|| id.clone()));
+		}
+	}
 
 	#[test]
 	fn a_word_is_written_so_that_a_shell_takes_it_for_one() {

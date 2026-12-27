@@ -326,6 +326,19 @@ impl Store {
 		Ok(Self { connection })
 	}
 
+	/// Sets whether a write waits its turn, or gives up at once.
+	///
+	/// # Errors
+	/// That it could not be set.
+	pub fn wait(&self, is_patient: bool) -> Result<()> {
+		let patience = if is_patient {
+			PATIENCE
+		} else {
+			Duration::from_millis(100)
+		};
+		Ok(self.connection.busy_timeout(patience)?)
+	}
+
 	/// Begins a write, holding the write lock from the start.
 	///
 	/// # Errors

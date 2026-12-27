@@ -291,6 +291,16 @@ impl Evidence<'_> {
 		other
 	}
 
+	/// When the full checks, or a part of them, were last run.
+	fn last_full(&self, part: Option<&str>) -> Option<Moment> {
+		let is_it = |job: &&Job| {
+			job.kind == JobKind::Full && job.part.as_deref() == part
+		};
+		let open = self.open.iter().filter(is_it).map(|job| job.asked_at);
+		let ended = self.ended.iter().filter(is_it);
+		open.chain(ended.filter_map(|job| job.ended_at)).max()
+	}
+
 	/// How one step stands. `parts` are those of the full checks.
 	#[must_use]
 	pub fn step(&self, step: Step, parts: &[String]) -> StepLine {
@@ -305,20 +315,26 @@ impl Evidence<'_> {
 			Step::Review | Step::SecondReview => whole(self.by_reviews(step)),
 			Step::Full => {
 				let full = self.by_jobs(step, JobKind::Full, None);
-				// One run of everything does for all the parts.
-				if parts.is_empty() || full.lack() <= 1 {
+				let last = self.last_full(None);
+				let is_newer =
+					|part: &String| self.last_full(Some(part)) > last;
+				// One run of everything does for all parts, unless one was run
+				// by itself since.
+				if parts.is_empty()
+					|| (full.lack() <= 1 && !parts.iter().any(is_newer))
+				{
 					return whole(full);
 				}
 				let parts: Vec<_> = parts
 					.iter()
 					.map(|part| {
 						let own = self.by_jobs(step, JobKind::Full, Some(part));
-						// The run of everything may still be the better one.
-						let state = if full.lack() < own.lack() {
-							full.clone()
-						} else {
-							own
-						};
+						let state =
+							if !is_newer(part) && full.lack() < own.lack() {
+								full.clone()
+							} else {
+								own
+							};
 						(part.clone(), state)
 					})
 					.collect();

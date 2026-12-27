@@ -81,17 +81,23 @@ pub enum EndedBy {
 	CutOff,
 	/// It was given up while it waited.
 	GivenUp,
+	/// The computer had almost no memory left.
+	Low,
+	/// It printed more than a log may hold.
+	Log,
 }
 
 impl EndedBy {
 	/// Every way.
-	const ALL: [Self; 6] = [
+	const ALL: [Self; 8] = [
 		Self::Memory,
 		Self::Time,
 		Self::Share,
 		Self::Person,
 		Self::CutOff,
 		Self::GivenUp,
+		Self::Low,
+		Self::Log,
 	];
 
 	/// Its name, as it is stored.
@@ -104,6 +110,8 @@ impl EndedBy {
 			Self::Person => "person",
 			Self::CutOff => "cut off",
 			Self::GivenUp => "given up",
+			Self::Low => "low",
+			Self::Log => "log",
 		}
 	}
 
@@ -120,6 +128,8 @@ impl EndedBy {
 			Self::Person => "stopped by the person",
 			Self::CutOff => "cut off: its runner was ended",
 			Self::GivenUp => "given up while it waited",
+			Self::Low => "ended, since the computer had almost no memory left",
+			Self::Log => "ended, since it printed more than 2 GB",
 		}
 	}
 }
@@ -176,7 +186,7 @@ pub struct Job {
 	pub ended_at: Option<Moment>,
 	/// The runner's process: its number and when it started.
 	pub runner: Option<String>,
-	/// The process it started, written the same way.
+	/// By what its processes are found, should the runner be gone.
 	pub process: Option<String>,
 	/// How much memory it holds now.
 	pub held: u64,

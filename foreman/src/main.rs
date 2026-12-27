@@ -2,6 +2,7 @@
 
 use std::{
 	env,
+	ffi::OsString,
 	io::{self, Read, Write},
 	path::PathBuf,
 	process::ExitCode,
@@ -149,10 +150,21 @@ fn run(arguments: &[String]) -> Result<String, String> {
 
 /// Runs the program.
 fn main() -> ExitCode {
-	let arguments: Vec<String> = env::args_os()
-		.skip(1)
-		.map(|one| one.to_string_lossy().into_owned())
-		.collect();
+	let given: Vec<OsString> = env::args_os().skip(1).collect();
+	#[cfg(unix)]
+	if given.first().is_some_and(|it| it == "begin") {
+		let code = runner::begin(&given[1..]);
+		return u8::try_from(code).map_or(ExitCode::FAILURE, ExitCode::from);
+	}
+	let mut arguments = Vec::new();
+	for one in given {
+		// Another command would run than was asked for.
+		let Ok(one) = one.into_string() else {
+			let _ = writeln!(io::stderr(), "foreman: an argument is no text");
+			return ExitCode::from(2);
+		};
+		arguments.push(one);
+	}
 	let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
 	if let ["run", rest @ ..] = &*words {
 		let code = run_job(rest).unwrap_or_else(|why| {

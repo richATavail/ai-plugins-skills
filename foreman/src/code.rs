@@ -101,6 +101,14 @@ pub fn tree(folder: &Path) -> Result<Code> {
 		fs::copy(&own, &index.0).map_err(|error| {
 			Trouble::File("git's index could not be copied".into(), error)
 		})?;
+		// By this time git tells which files it has to look into: one that was
+		// changed in the same second would else be taken for unchanged.
+		let at = fs::metadata(&own).and_then(|it| it.modified());
+		if let (Ok(at), Ok(copy)) =
+			(at, fs::File::options().write(true).open(&index.0))
+		{
+			let _ = copy.set_modified(at);
+		}
 	}
 	let with_index = |arguments: &[&str]| {
 		let ran = git::command(&top, arguments)
@@ -121,6 +129,11 @@ pub fn tree(folder: &Path) -> Result<Code> {
 		.map(|path| String::from_utf8_lossy(path).into_owned())
 		// A repository within this one is listed as a folder.
 		.filter(|path| !path.ends_with('/'))
+		// Nor has a link a content of its own; one that leads nowhere would
+		// cost all the others theirs.
+		.filter(|path| {
+			fs::symlink_metadata(top.join(path)).is_ok_and(|it| it.is_file())
+		})
 		.collect();
 	Ok(Code {
 		tree,

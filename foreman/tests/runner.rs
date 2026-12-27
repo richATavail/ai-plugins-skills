@@ -429,33 +429,194 @@ fn git_kill(pid: u32) {
 	assert!(sent.expect("it runs").success());
 }
 
-/// One that puts itself in the background leaves its session and its parent.
+/// What puts itself in the background would hold memory that nobody measures.
 #[cfg(unix)]
 #[test]
-fn a_server_that_a_job_started_is_named_and_one_of_a_break_job_ended() {
+fn a_server_is_ended_with_its_job_unless_the_person_lets_it() {
 	let yard = Yard::new();
-	let has_perl = Command::new("perl").arg("-v").output().is_ok();
-	if !has_perl {
+	if Command::new("perl").arg("-v").output().is_err() {
 		return;
 	}
-	let script = "use POSIX; if (!fork) { setsid; if (!fork) { \
-	              sleep 12; } exit } sleep 1;";
+	// Its parent is still there when it is first looked at.
+	let script = "use POSIX; if (!fork) { setsid; sleep 12; exit } sleep 1;";
 	let words = |kind, more: &[&'static str]| {
 		let mut words = vec!["--piece", "W-1", "--as", kind];
 		words.extend(more);
 		words.extend(["--", "perl", "-e", script]);
 		words
 	};
-	let (code, text) =
-		done(&mut yard.runner(&yard.tree, "", &words("build", &[])));
+	let run = |words: &[&str]| done(&mut yard.runner(&yard.tree, "", words));
+	let (code, text) = run(&words("build", &[]));
 	assert_eq!(code, 0, "{text}");
-	// Where the system shows no surroundings there is nothing to tell it by.
-	let is_told = text.contains("1 process it started still runs: perl");
-	assert!(is_told || cfg!(target_os = "macos"), "{text}");
-	let why = ["--why", "a server"];
-	let (_, text) =
-		done(&mut yard.runner(&yard.tree, "", &words("break", &why)));
 	assert!(!text.contains("still runs"), "{text}");
+	fs::write(
+		yard.home().join(".claude/foreman.toml"),
+		"[machine]\nleaves_running = [\"perl\", \"perl5.34\"]\n",
+	)
+	.expect("it is written");
+	let (_, text) = run(&words("build", &[]));
+	assert!(
+		text.contains("1 process it started still runs: perl"),
+		"{text}"
+	);
+	// But never one of a job that breaks something.
+	let (_, text) = run(&words("break", &["--why", "a server"]));
+	assert!(!text.contains("still runs"), "{text}");
+}
+
+/// Writes the person's share of memory.
+fn share(yard: &Yard, gb: u32) {
+	fs::create_dir_all(yard.home().join(".claude")).expect("it is made");
+	let text = format!("[machine]\nshare_gb = {gb}\n");
+	fs::write(yard.home().join(".claude/foreman.toml"), text)
+		.expect("it is written");
+}
+
+#[test]
+fn a_job_is_held_to_the_share_though_the_record_is_out_of_reach() {
+	let yard = Yard::new();
+	share(&yard, 1);
+	let act = "grow 1501";
+	let mut run = yard
+		.act(act, &["--as", "build", "--gb", "1"])
+		.spawn()
+		.expect("it starts");
+	yard.until("runs", |jobs| {
+		jobs.first().is_some_and(|job| job.process.is_some())
+	});
+	let mut store = yard.ground.store();
+	let held = store.write().expect("it is held");
+	// Ended while nobody can write; what came of it is written after.
+	let begun = Instant::now();
+	assert!(is_gone(act));
+	assert!(begun.elapsed() < Duration::from_secs(8));
+	drop(held);
+	assert_eq!(run.wait().expect("it ends").code(), Some(137));
+	assert_eq!(yard.jobs()[0].ended_by, Some(EndedBy::Share));
+}
+
+#[test]
+fn nothing_runs_on_however_early_its_runner_is_killed() {
+	let yard = Yard::new();
+	let act = "stay early";
+	for wait in [0, 5, 10, 20, 40, 80, 120, 200] {
+		let mut run = yard
+			.act(act, &["--as", "build"])
+			.spawn()
+			.expect("it starts");
+		thread::sleep(Duration::from_millis(wait));
+		kill(&mut run);
+		assert!(is_gone(act), "killed after {wait} ms");
+		// The place in line that is kept would be taken by the next.
+		yard.sql("UPDATE jobs SET ended_at = 1 WHERE ended_at IS NULL");
+	}
+}
+
+/// The guard is ended too, and the next use of the program finds the job by
+/// what the record has.
+#[cfg(unix)]
+#[test]
+fn a_job_is_ended_by_the_record_where_its_guard_is_gone_as_well() {
+	let yard = Yard::new();
+	let act = "stay unguarded";
+	fs::write(
+		yard.tree.join("each.txt"),
+		format!("true\n{}\n", naughty_words().join(" ")),
+	)
+	.expect("it is written");
+	let words = ["--piece", "W-1", "--as", "build", "--each", "each.txt"];
+	let mut run = yard
+		.runner(&yard.tree, act, &words)
+		.spawn()
+		.expect("it starts");
+	let until = Instant::now() + Duration::from_secs(10);
+	while still_there(act) == 0 && Instant::now() < until {
+		thread::sleep(Duration::from_millis(50));
+	}
+	yard.until("is named", |jobs| {
+		jobs[0]
+			.process
+			.as_ref()
+			.is_some_and(|it| it.split(' ').count() > 3)
+	});
+	let parent = run.id().to_string();
+	let found = Command::new("pgrep")
+		.args(["-P", &parent, "-f", "foreman guard"])
+		.output()
+		.expect("it runs");
+	let guard = String::from_utf8_lossy(&found.stdout).trim().to_owned();
+	let sent = Command::new("kill").args(["-KILL", &guard]).status();
+	assert!(sent.expect("it runs").success(), "the guard {guard:?}");
+	kill(&mut run);
+	assert!(still_there(act) > 0);
+	yard.tool("state", json!({}));
+	assert!(is_gone(act));
+}
+
+#[test]
+fn what_a_dead_job_held_ends_no_other() {
+	let yard = Yard::new();
+	share(&yard, 2);
+	yard.sql(&format!(
+		"INSERT INTO jobs (project, piece, kind, command, folder, expects,
+			is_alone, most_seconds, asked_at, began_at, runner, held)
+		 VALUES ('{}', 1, 'build', 'x', '/', 1, 0, 60, 1, 1, '1:1 x', 1)",
+		yard.ground.project()
+	));
+	let act = "grow 400";
+	let mut run = yard
+		.act(act, &["--as", "build", "--gb", "1"])
+		.spawn()
+		.expect("it starts");
+	let jobs =
+		yard.until("holds", |jobs| jobs.iter().any(|job| job.held > 300 << 20));
+	let id = jobs.last().expect("it is there").id;
+	// As it is when a runner was killed and nobody looked since.
+	yard.sql(&format!(
+		"UPDATE jobs SET ended_at = NULL, held = {} WHERE id <> {id}",
+		2_u64 << 30
+	));
+	thread::sleep(Duration::from_secs(3));
+	assert!(
+		yard.jobs()
+			.iter()
+			.any(|job| job.id == id && job.ended_at.is_none())
+	);
+	yard.sql("UPDATE jobs SET stop_asked_at = 1");
+	assert_eq!(run.wait().expect("it ends").code(), Some(143));
+}
+
+#[test]
+fn a_part_that_failed_since_is_not_hidden_by_a_run_of_everything() {
+	let yard = Yard::new();
+	let run = |more: &[&str]| {
+		let words = [&["--piece", "W-1", "--as", "full"][..], more].concat();
+		done(&mut yard.runner(&yard.tree, "", &words))
+	};
+	assert_eq!(run(&["--", "git", "status"]).0, 0);
+	fs::write(
+		yard.home().join(".claude/foreman.toml"),
+		"[full]\nparts = [\"docs\", \"unit\"]\n",
+	)
+	.expect("it is written");
+	let page = || yard.tool("state", json!({}));
+	assert!(!page().contains("full checks"), "{}", page());
+	assert_ne!(run(&["--part", "docs", "--", "git", "no-such"]).0, 0);
+	assert!(page().contains("full checks (docs) failed"), "{}", page());
+	assert_eq!(run(&["--part", "docs", "--", "git", "status"]).0, 0);
+	assert!(!page().contains("full checks"), "{}", page());
+}
+
+#[test]
+fn a_link_that_leads_nowhere_costs_other_files_nothing() {
+	let yard = Yard::new();
+	fs::write(yard.tree.join("new.txt"), "new").expect("it is written");
+	#[cfg(unix)]
+	std::os::unix::fs::symlink("nowhere", yard.tree.join("link"))
+		.expect("it is made");
+	let code = foreman::code::tree(&yard.tree).expect("git tells");
+	let names: Vec<_> = code.untracked.keys().collect();
+	assert_eq!(names, ["new.txt"]);
 }
 
 #[test]

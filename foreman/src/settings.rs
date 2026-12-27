@@ -38,6 +38,8 @@ pub struct Settings {
 	pub break_minutes: u64,
 	/// The longest any other may.
 	pub other_minutes: u64,
+	/// What may go on in the background after its job, by what it is called.
+	pub leaves_running: Vec<String>,
 	/// The parts of the full checks; none where they are one.
 	pub full_parts: Vec<String>,
 	/// Files that hold what the record does not, for the state page.
@@ -68,6 +70,9 @@ impl Default for Settings {
 			break_bytes: 6 * GB,
 			break_minutes: 10,
 			other_minutes: 180,
+			leaves_running: ["sccache", "ccache", "watchman"]
+				.map(str::to_owned)
+				.to_vec(),
 			full_parts: Vec::new(),
 			read: Vec::new(),
 			tell_at: vec![40, 50],
@@ -172,7 +177,19 @@ impl Reading<'_> {
 	fn set(&mut self, table: &str, key: &str, value: &Value) {
 		let name = format!("{table}.{key}");
 		match (table, key) {
-			("machine", "share_gb") if self.may(&name) => {
+			("machine", _) if self.may(&name) && self.file == LOCAL => {
+				// Two projects must not go by two.
+				self.wrong(&format!(
+					"{name} is for the whole computer: set it in \
+					 ~/.claude/foreman.toml"
+				));
+			}
+			("machine", "leaves_running") if !self.is_tracked => {
+				if let Some(names) = self.texts(&name, value) {
+					self.into.leaves_running = names;
+				}
+			}
+			("machine", "share_gb") if !self.is_tracked => {
 				if let Some(number) = self.number(&name, value) {
 					self.into.share = Some(number * GB);
 				}
@@ -402,10 +419,12 @@ mod tests {
 			"",
 			"[machine]\nshare_gb = 72\n[links]\nreviews = false\n",
 		);
-		assert_eq!(settings.share, Some(72 * GB));
+		// All projects share one computer, so its share is set once for all.
+		assert_eq!(settings.share, Some(40 * GB));
+		assert!(settings.mistakes[0].contains("whole computer"));
 		assert_eq!(settings.other_minutes, 90);
 		assert!(!settings.reads_reviews && settings.reads_ledger);
-		assert_eq!(settings.mistakes, Vec::<String>::new());
+		assert_eq!(settings.mistakes.len(), 1);
 	}
 
 	#[test]

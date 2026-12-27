@@ -20,7 +20,7 @@ use std::{
 };
 
 use process_wrap::std::{ChildWrapper, CommandWrap};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 use crate::{
 	ask, code, git, happened,
@@ -40,6 +40,9 @@ const USUAL_BYTES: u64 = 8 * GB;
 
 /// How often a job's processes are looked at.
 const LOOK: Duration = Duration::from_millis(250);
+
+/// The most that a job may print, in bytes.
+const MOST_PRINTED: u64 = 2 * GB;
 
 /// How often the record is told of it, and asked whether it is to stop.
 const TELL: Duration = Duration::from_secs(1);
@@ -146,6 +149,8 @@ struct Running {
 	peak: u64,
 	/// How long it ran.
 	ran: Duration,
+	/// Those that may go on in the background, by what they are called.
+	spared: Vec<String>,
 	/// Which of its processes it left running, by what they are called.
 	left: Vec<String>,
 	/// The process that ends the job if this one is ended.
@@ -369,6 +374,7 @@ pub fn run(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 		share,
 		peak: 0,
 		ran: Duration::ZERO,
+		spared: plan.settings.leaves_running.clone(),
 		left: Vec::new(),
 		guard: guard(),
 	};
@@ -540,6 +546,27 @@ fn touch(store: &mut Store, id: i64, now: Moment) -> Result<()> {
 	Ok(())
 }
 
+/// Has a command wait until it is let go on; see [`begin`]. On Windows the job
+/// object ends it with the runner from the start.
+#[cfg(unix)]
+fn gated(command: Command) -> Command {
+	let Ok(own) = env::current_exe() else {
+		return command;
+	};
+	let mut gated = Command::new(own);
+	gated
+		.arg("begin")
+		.arg(command.get_program())
+		.args(command.get_args());
+	gated
+}
+
+/// On Windows a command needs no gate.
+#[cfg(windows)]
+fn gated(command: Command) -> Command {
+	command
+}
+
 /// Starts a process away from this one's session, so that a signal to this one's
 /// group does not reach it.
 #[cfg(unix)]
@@ -597,6 +624,27 @@ fn guard() -> Option<(Child, ChildStdin)> {
 	Some((child, stdin))
 }
 
+/// Begins a job on behalf of its runner: waits until the runner says that the
+/// job is known to the guard and the record, and then becomes the command. So
+/// nothing of a job ever runs that nobody would end.
+#[cfg(unix)]
+pub fn begin(words: &[std::ffi::OsString]) -> i32 {
+	use std::os::unix::process::CommandExt;
+	let mut told = [0; 1];
+	if io::stdin().lock().read_exact(&mut told).is_err() {
+		return 143;
+	}
+	let Some((program, rest)) = words.split_first() else {
+		return 126;
+	};
+	let error = Command::new(program).args(rest).stdin(Stdio::null()).exec();
+	eprintln!("{} did not start: {error}", program.to_string_lossy());
+	match error.kind() {
+		io::ErrorKind::NotFound => 127,
+		_ => 126,
+	}
+}
+
 /// Guards a job: reads which processes it has, and ends them when the runner is
 /// gone without having said that the job is over.
 pub fn stand_guard(told: impl Read) {
@@ -626,7 +674,7 @@ pub fn stand_guard(told: impl Read) {
 	if root != 0
 		&& let Some(mut family) = Family::of(root, &mark, &known)
 	{
-		family.end(false, false);
+		family.end(false, &[]);
 	}
 }
 
@@ -660,7 +708,13 @@ impl Running {
 			// A limit of its own ends one command, and these end the job.
 			let is_over = matches!(
 				ended.by,
-				Some(EndedBy::Share | EndedBy::Person | EndedBy::CutOff)
+				Some(
+					EndedBy::Share
+						| EndedBy::Person
+						| EndedBy::CutOff
+						| EndedBy::Low
+						| EndedBy::Log
+				)
 			);
 			if is_one || is_over {
 				all.by = ended.by;
@@ -724,11 +778,15 @@ impl Running {
 				.map(Stdio::from)
 				.map_err(failed)
 		};
-		let mut command = step.command();
+		let mut command = gated(step.command());
 		command
 			.current_dir(here)
 			.env(MARK, &self.mark)
-			.stdin(Stdio::null())
+			.stdin(if cfg!(unix) {
+				Stdio::piped()
+			} else {
+				Stdio::null()
+			})
 			.stdout(output()?)
 			.stderr(output()?);
 		let mut child = match start(command) {
@@ -751,11 +809,41 @@ impl Running {
 			let _ = child.start_kill();
 			return refused("this system does not tell of its processes");
 		};
-		let ended = self.watch(&mut family, child.as_mut());
+		// Before it does anything it is known to all who might have to end it.
+		family.look();
+		self.name(&family);
+		if let Some(mut gate) = child.stdin().take() {
+			let _ = gate.write_all(b"1");
+		}
+		let ended = self.watch(&mut family, child.as_mut(), log);
 		self.tell_guard("over");
 		// What had to be ended is not waited for by anyone else.
 		let _ = child.inner_mut().try_wait();
 		ended
+	}
+
+	/// Tells the guard and the record which processes there are.
+	fn name(&mut self, family: &Family) {
+		let names = family.names();
+		self.tell_guard(&format!("has {names}"));
+		let process = format!(
+			"{} {} {} {names}",
+			processes::boot(),
+			self.mark,
+			family.root.unwrap_or_default()
+		);
+		let _ = self.store.wait(false);
+		if let Ok(write) = self.store.write()
+			&& write
+				.execute(
+					"UPDATE jobs SET process = ?2 WHERE id = ?1",
+					params![self.id, process],
+				)
+				.is_ok()
+		{
+			let _ = write.commit();
+		}
+		let _ = self.store.wait(true);
 	}
 
 	/// Follows a command until it is over, or has to be ended.
@@ -763,6 +851,7 @@ impl Running {
 		&mut self,
 		family: &mut Family,
 		child: &mut dyn ChildWrapper,
+		log: &Path,
 	) -> Result<Ended> {
 		let mut looked = Instant::now();
 		let mut told: Option<Instant> = None;
@@ -781,23 +870,29 @@ impl Running {
 			self.peak = self.peak.max(held);
 			if let Some(exit) = exit {
 				self.end_rest(family);
-				self.progress(0, None);
+				self.progress(0);
 				return Ok(Ended { exit, by: None });
 			}
-			let now: Vec<String> = family
-				.names()
-				.map(|(pid, start)| format!("{pid}:{start}"))
-				.collect();
-			let now = now.join(" ");
+			let now = family.names();
 			if now != names {
-				self.tell_guard(&format!("has {now}"));
+				self.name(family);
 				names = now;
 			}
 			let mut by = None;
 			if told.is_none_or(|at| at.elapsed() >= TELL) {
 				told = Some(Instant::now());
-				let root = family.root_name();
-				by = self.progress(held, root.as_deref());
+				by = self.progress(held);
+				let printed = fs::metadata(log).map_or(0, |it| it.len());
+				if printed > MOST_PRINTED {
+					by = by.or(Some(EndedBy::Log));
+				}
+			}
+			// These need no record, which may be out of reach.
+			if held > self.share {
+				by = by.or(Some(EndedBy::Share));
+			}
+			if family.is_low && self.gives_way(held) {
+				by = by.or(Some(EndedBy::Low));
 			}
 			if self.most_bytes.is_some_and(|most| held > most) {
 				by = Some(EndedBy::Memory);
@@ -809,18 +904,24 @@ impl Running {
 			}
 			if let Some(by) = by {
 				// What grows is not given time to grow on.
-				let is_polite = !matches!(by, EndedBy::Memory | EndedBy::Share);
-				let is_over = family.end(is_polite, false);
+				let is_polite = matches!(
+					by,
+					EndedBy::Time | EndedBy::Person | EndedBy::CutOff
+				);
 				if cfg!(windows) {
 					let _ = child.start_kill();
 				}
+				let is_over = family.end(is_polite, &[]);
 				if !is_over {
 					let names = family.members.values();
 					self.left.extend(names.map(|it| it.name.clone()));
 				}
 				let exit = match by {
 					EndedBy::Time => 124,
-					EndedBy::Memory | EndedBy::Share => 137,
+					EndedBy::Memory
+					| EndedBy::Share
+					| EndedBy::Low
+					| EndedBy::Log => 137,
 					_ => 143,
 				};
 				return Ok(Ended { exit, by: Some(by) });
@@ -832,14 +933,19 @@ impl Running {
 	}
 
 	/// Ends what a command that is over left running. Only what put itself in
-	/// the background, such as a compiler's cache, goes on, and is named; but
-	/// nothing of a job that breaks something.
+	/// the background and is one of those that the person lets, such as a
+	/// compiler's cache, goes on, and is named; but nothing of a job that breaks
+	/// something. All else would hold memory that nobody measures.
 	fn end_rest(&mut self, family: &mut Family) {
 		if family.members.is_empty() {
 			return;
 		}
-		let spares = self.kind != JobKind::Break;
-		family.end(true, spares);
+		let spared = if self.kind == JobKind::Break {
+			Vec::new()
+		} else {
+			self.spared.clone()
+		};
+		family.end(true, &spared);
 		for member in family.members.values() {
 			if !self.left.contains(&member.name) {
 				self.left.push(member.name.clone());
@@ -847,62 +953,90 @@ impl Running {
 		}
 	}
 
-	/// Writes how far the job is, and gives why it has to end, if it has. A
-	/// record that cannot be written ends no job.
-	fn progress(
-		&mut self,
-		held: u64,
-		process: Option<&str>,
-	) -> Option<EndedBy> {
-		let (id, share, expects) = (self.id, self.share, self.expects);
+	/// Whether this job is the one to end when the computer has almost no
+	/// memory left: one that breaks something always, and else the one that is
+	/// furthest over what it expected. Where the record does not tell which
+	/// that is, every one that is over.
+	fn gives_way(&mut self, held: u64) -> bool {
+		if self.kind == JobKind::Break {
+			return true;
+		}
+		match self.furthest() {
+			Some((id, _)) => id == self.id,
+			None => held > self.expects,
+		}
+	}
+
+	/// Which job of those at work is furthest over what it expected, and how
+	/// much all of them hold. One whose runner is gone holds nothing any more.
+	fn furthest(&self) -> Option<(i64, u64)> {
+		let jobs = crate::job::open(self.store.read()).ok()?;
+		let running: Vec<_> =
+			jobs.iter().filter(|job| job.began_at.is_some()).collect();
+		let runners: Vec<&str> = running
+			.iter()
+			.filter_map(|job| job.runner.as_deref())
+			.collect();
+		let alive = processes::alive(&runners);
+		let there = || {
+			running.iter().filter(|job| {
+				job.id == self.id
+					|| job.runner.as_ref().is_some_and(|it| alive.contains(it))
+			})
+		};
+		let together = there().map(|job| job.held).sum();
+		// Of two alike the one that came last.
+		let over = |job: &crate::job::Job| {
+			i128::from(job.held) - i128::from(job.expects)
+		};
+		let furthest = there()
+			.filter(|job| job.held > 0)
+			.max_by_key(|job| (over(job), job.id))?;
+		Some((furthest.id, together))
+	}
+
+	/// Writes how far the job is, and gives why it has to end, if it has.
+	fn progress(&mut self, held: u64) -> Option<EndedBy> {
+		// Whatever has the record, the job is looked at in time.
+		let _ = self.store.wait(false);
+		let by = self.report(held);
+		let _ = self.store.wait(true);
+		by
+	}
+
+	/// What [`Self::progress`] does; `None` too where the record is out of
+	/// reach.
+	fn report(&mut self, held: u64) -> Option<EndedBy> {
+		let (id, share) = (self.id, self.share);
 		let peak = signed(self.peak);
 		let ran = i64::try_from(self.ran.as_millis()).unwrap_or(i64::MAX);
-		// By these what is left of it is found, should the runner be gone.
-		let process = process.map(|it| format!("{it} {}", self.mark));
 		let write = self.store.write().ok()?;
 		write
 			.execute(
-				"UPDATE jobs SET held = ?2, peak = ?3, ran_ms = ?4,
-					process = COALESCE(process, ?5) WHERE id = ?1",
-				params![id, signed(held), peak, ran, process],
+				"UPDATE jobs SET held = ?2, peak = ?3, ran_ms = ?4
+				 WHERE id = ?1",
+				params![id, signed(held), peak, ran],
 			)
 			.ok()?;
-		let is_stopped: bool = write
+		let (is_stopped, together): (bool, i64) = write
 			.query_row(
-				"SELECT stop_asked_at IS NOT NULL FROM jobs WHERE id = ?1",
+				"SELECT stop_asked_at IS NOT NULL, (SELECT
+					COALESCE(SUM(held), 0) FROM jobs
+					WHERE began_at IS NOT NULL AND ended_at IS NULL)
+				 FROM jobs WHERE id = ?1",
 				[id],
-				|row| row.get(0),
+				|row| Ok((row.get(0)?, row.get(1)?)),
 			)
-			.ok()?;
-		let together: i64 = write
-			.query_row(
-				"SELECT COALESCE(SUM(held), 0) FROM jobs
-				 WHERE began_at IS NOT NULL AND ended_at IS NULL",
-				[],
-				|row| row.get(0),
-			)
-			.ok()?;
-		// Whichever is furthest over what it expected; of two alike the one
-		// that came last.
-		let furthest: Option<i64> = write
-			.query_row(
-				"SELECT id FROM jobs
-				 WHERE began_at IS NOT NULL AND ended_at IS NULL AND held > 0
-				 ORDER BY held - expects DESC, id DESC LIMIT 1",
-				[],
-				|row| row.get(0),
-			)
-			.optional()
 			.ok()?;
 		write.commit().ok()?;
 		if is_stopped {
 			return Some(EndedBy::Person);
 		}
-		let is_over = u64::try_from(together).unwrap_or(0) > share;
-		(is_over
-			&& furthest == Some(id)
-			&& (held > expects || held > share / 2))
-			.then_some(EndedBy::Share)
+		if u64::try_from(together).unwrap_or(0) <= share {
+			return None;
+		}
+		let (furthest, together) = self.furthest()?;
+		(together > share && furthest == id).then_some(EndedBy::Share)
 	}
 
 	/// Records that the job is over.
@@ -959,8 +1093,7 @@ impl Running {
 			)?;
 		}
 		if let Some(why) = &job.why {
-			let what = format!("{}: {why}", job.title());
-			happened::note(&write, &job.project, parts, now, "broke", &what)?;
+			happened::note(&write, &job.project, parts, now, "broke", why)?;
 		}
 		write.commit()?;
 		Ok(())

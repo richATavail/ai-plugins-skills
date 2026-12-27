@@ -262,7 +262,8 @@ also prints the log's last 40 lines.
 
 - A job says how much memory it expects (`--gb`), or that it wants the computer `--alone`. Without
   either, it is what the same command took the last time, or 8 GB. It starts when that is free.
-- What there is to share is three quarters of the computer's memory, or what the settings say.
+- What there is to share is three quarters of the computer's memory, or what the person's own
+  settings say: one number for all projects.
 - Jobs start in the order they came, with one exception: **one may go ahead of a job that waits,
   when its own time limit ends before that one could start,** as reckoned from how long the running
   ones took the last time.
@@ -290,10 +291,20 @@ also prints the log's last 40 lines.
   breaks something on purpose, and needs `--why`, which the person sees while it runs.
 - **At a limit, everything the job started is ended,** its whole process group and what descends
   from it, never the first process alone. The result says which limit it was.
+- **When a job is over, what it left running is ended too.** It would hold memory that nobody
+  measures. Only build servers that the person names go on (`leaves_running`: `sccache`, `ccache` and
+  `watchman` to begin with), and none of a `break` job.
+- **The limits need no record.** While the record cannot be written, each job is still held to its
+  own limit and to the whole share. When less than a twelfth of the computer's memory is left, a
+  `break` job is ended at once, and else the one furthest over what it expected. A job that has
+  printed 2 GB is ended.
+- **A job starts only once it is known** to the record and to a guard, a small process that ends it if
+  the runner is killed.
 - **Where a `break` job was the last to run,** its worktree may still hold the fault. The piece says
   so until a job of another kind has run there or the files are as they were before.
-- If the runner itself is killed, the next use of the program ends what it left running. It
-  makes sure that it is the same process, by its start time as well as its number.
+- If the guard is gone as well, the next use of the program ends what is left. It makes sure that
+  they are the same processes: by their start as well as their numbers, and by the start of the
+  computer.
 - A program that makes itself a service of the system escapes all this. The documentation says
   so.
 

@@ -6,11 +6,12 @@
 //! surroundings, where the system shows them. On Windows a job object holds
 //! them all.
 //!
-//! A process is known by its number and the second it started in, since a
-//! number is given anew.
+//! A process is known by its number and when it started, since a number is
+//! given anew.
 
 use std::{
 	collections::{BTreeMap, BTreeSet, HashSet},
+	process::{Command, Stdio},
 	thread,
 	time::{Duration, Instant},
 };
@@ -29,14 +30,74 @@ const GRACE: Duration = Duration::from_secs(3);
 /// How long ending the rest is tried.
 const PERSISTENCE: Duration = Duration::from_secs(10);
 
+/// The most of a job's processes that are named in the record.
+const NAMED: usize = 200;
+
 /// The computer's processes; none can be told where the system does not say.
 fn system() -> Option<System> {
 	System::new().ok()
 }
 
+/// When a process started. Linux counts from the start of the computer; the
+/// time of day made of that shifts as the clock is set right.
+#[cfg(target_os = "linux")]
+fn start_of(process: &Process) -> u64 {
+	let path = format!("/proc/{}/stat", process.pid().as_u32());
+	let told = std::fs::read_to_string(path).unwrap_or_default();
+	// The name before may have spaces and parentheses in it.
+	let after = told.rsplit_once(')').map_or("", |(_, after)| after);
+	let ticks = after.split_whitespace().nth(19);
+	ticks.and_then(|it| it.parse().ok()).unwrap_or(0)
+}
+
+/// When a process started, in seconds since 1970.
+#[cfg(not(target_os = "linux"))]
+fn start_of(process: &Process) -> u64 {
+	process.start_time()
+}
+
+/// How much memory a process holds: on Linux with what was written out to disk.
+#[cfg(target_os = "linux")]
+fn held_by(process: &Process) -> u64 {
+	let path = format!("/proc/{}/status", process.pid().as_u32());
+	let told = std::fs::read_to_string(path).unwrap_or_default();
+	let swapped = told.lines().find_map(|line| {
+		let kilobytes = line.strip_prefix("VmSwap:")?.split_whitespace();
+		kilobytes.into_iter().next()?.parse::<u64>().ok()
+	});
+	process.memory() + swapped.unwrap_or(0) * 1024
+}
+
+/// How much memory a process holds.
+#[cfg(not(target_os = "linux"))]
+fn held_by(process: &Process) -> u64 {
+	process.memory()
+}
+
+/// What tells this start of the computer from every other.
+#[must_use]
+pub fn boot() -> String {
+	#[cfg(target_os = "linux")]
+	if let Ok(id) = std::fs::read_to_string("/proc/sys/kernel/random/boot_id") {
+		return id.trim().to_owned();
+	}
+	System::boot_time().map_or_else(|_| "?".into(), |at| at.to_string())
+}
+
+/// Whether it is still the same start of the computer. Where it is told by the
+/// clock, that may have been set right a little since.
+fn is_same_boot(name: &str) -> bool {
+	let now = boot();
+	let near = || {
+		let (one, other) = (name.parse::<u64>(), now.parse::<u64>());
+		matches!((one, other), (Ok(one), Ok(other)) if one.abs_diff(other) < 60)
+	};
+	name == now || near()
+}
+
 /// A process as the record names it: `4711:1798000000`.
 fn name_of(process: &Process) -> String {
-	format!("{}:{}", process.pid().as_u32(), process.start_time())
+	format!("{}:{}", process.pid().as_u32(), start_of(process))
 }
 
 /// Whether a process still does anything. One that ended may still be listed
@@ -48,10 +109,10 @@ fn is_live(process: &Process) -> bool {
 	)
 }
 
-/// The name of this very process.
+/// The name of a process that is there.
 #[must_use]
-pub fn own() -> Option<String> {
-	let pid = Pid::from_u32(std::process::id());
+pub fn name(pid: u32) -> Option<String> {
+	let pid = Pid::from_u32(pid);
 	let mut system = system()?;
 	system.refresh_processes_specifics(
 		ProcessesToUpdate::Some(&[pid]),
@@ -61,13 +122,26 @@ pub fn own() -> Option<String> {
 	system.process(pid).map(name_of)
 }
 
-/// Which of these processes are still there.
+/// The name of this very process, with the start of the computer it is of.
+#[must_use]
+pub fn own() -> Option<String> {
+	Some(format!("{} {}", name(std::process::id())?, boot()))
+}
+
+/// Which of these runners are still there, each as [`own`] named itself.
 #[must_use]
 pub fn alive(names: &[&str]) -> HashSet<String> {
-	let pids: Vec<Pid> = names
+	let of_now: Vec<(&str, &str)> = names
 		.iter()
-		.filter_map(|name| name.split(':').next()?.parse().ok())
-		.map(Pid::from_u32)
+		.filter_map(|&whole| {
+			let (name, boot) = whole.split_once(' ')?;
+			is_same_boot(boot).then_some((whole, name))
+		})
+		.collect();
+	let pids: Vec<Pid> = of_now
+		.iter()
+		.filter_map(|(_, name)| read_name(name))
+		.map(|(pid, _)| Pid::from_u32(pid))
 		.collect();
 	if pids.is_empty() {
 		return HashSet::new();
@@ -81,12 +155,16 @@ pub fn alive(names: &[&str]) -> HashSet<String> {
 		true,
 		ProcessRefreshKind::nothing().without_tasks(),
 	);
-	system
+	let there: HashSet<String> = system
 		.processes()
 		.values()
 		.filter(|process| is_live(process))
 		.map(name_of)
-		.filter(|name| names.contains(&name.as_str()))
+		.collect();
+	of_now
+		.into_iter()
+		.filter(|(_, name)| there.contains(*name))
+		.map(|(whole, _)| whole.to_owned())
 		.collect()
 }
 
@@ -101,7 +179,7 @@ pub fn memory() -> Option<u64> {
 /// One of a job's processes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
-	/// The second it started in.
+	/// When it started.
 	start: u64,
 	/// Whether it is in a session of its own, away from the job's.
 	pub is_apart: bool,
@@ -114,9 +192,9 @@ pub struct Member {
 pub struct Family {
 	/// The computer's processes, as last looked at.
 	system: System,
-	/// The process that the job is.
-	root: u32,
-	/// The second from which on its processes may have started.
+	/// The process that the job is; `None` once its number may be another's.
+	pub root: Option<u32>,
+	/// The start from which on its processes may have started.
 	since: u64,
 	/// The mark of this job.
 	mark: String,
@@ -124,17 +202,17 @@ pub struct Family {
 	pub members: BTreeMap<u32, Member>,
 	/// Those of others, by number and start, whose surroundings were looked at.
 	others: BTreeSet<(u32, u64)>,
+	/// Whether the computer has almost no memory left.
+	pub is_low: bool,
 }
 
 impl Family {
-	/// Those that come of a process just started, or, where only the names of
-	/// some are known, of these.
+	/// Those that come of a process that is there. `known` are the names of
+	/// more that belong to them.
 	#[must_use]
 	pub fn of(root: u32, mark: &str, known: &[(u32, u64)]) -> Option<Self> {
-		let now = std::time::SystemTime::now()
-			.duration_since(std::time::UNIX_EPOCH)
-			.map_or(0, |since| since.as_secs());
-		let earliest = known.iter().map(|(_, start)| *start).min();
+		let own = name(root).and_then(|name| read_name(&name));
+		let earliest = known.iter().chain(&own).map(|(_, start)| *start).min();
 		let members = known.iter().map(|&(pid, start)| {
 			let member = Member {
 				start,
@@ -146,10 +224,12 @@ impl Family {
 		Some(Self {
 			members: members.collect(),
 			system: system()?,
-			root,
-			since: earliest.unwrap_or_else(|| now.saturating_sub(2)),
+			root: Some(root),
+			// Of none that is known, nothing is.
+			since: earliest.unwrap_or(u64::MAX),
 			mark: format!("{MARK}={mark}"),
 			others: BTreeSet::new(),
+			is_low: false,
 		})
 	}
 
@@ -161,26 +241,30 @@ impl Family {
 			true,
 			ProcessRefreshKind::nothing().with_memory().without_tasks(),
 		);
+		self.system.refresh_memory();
+		// The least part of the memory that is left before all of it suffers.
+		self.is_low =
+			self.system.available_memory() < self.system.total_memory() / 12;
 		self.ask_strays();
 		let all = self.system.processes();
 		let mut members: BTreeMap<u32, Member> = BTreeMap::new();
 		let is_job_s = |process: &Process, members: &BTreeMap<u32, Member>| {
-			let (pid, start) = (process.pid().as_u32(), process.start_time());
-			let was_known = self
-				.members
-				.get(&pid)
-				.is_some_and(|member| member.start == start);
+			let pid = process.pid().as_u32();
+			if let Some(member) = self.members.get(&pid)
+				&& member.start == start_of(process)
+			{
+				return true;
+			}
 			let session = process.session_id().map(Pid::as_u32);
 			let parent = process.parent().map(Pid::as_u32);
-			was_known
-				|| (start >= self.since
-					&& (pid == self.root
-						|| (cfg!(unix) && session == Some(self.root))
-						|| parent.is_some_and(|it| members.contains_key(&it))
-						|| process
-							.environ()
-							.iter()
-							.any(|it| it.to_str() == Some(&self.mark))))
+			let is_related = self.root == Some(pid)
+				|| (cfg!(unix) && self.root.is_some() && session == self.root)
+				|| parent.is_some_and(|it| members.contains_key(&it))
+				|| process
+					.environ()
+					.iter()
+					.any(|it| it.to_str() == Some(&self.mark));
+			is_related && start_of(process) >= self.since
 		};
 		// A child may be listed before its parent.
 		loop {
@@ -192,8 +276,8 @@ impl Family {
 				}
 				let session = process.session_id().map(Pid::as_u32);
 				let member = Member {
-					start: process.start_time(),
-					is_apart: session.is_some_and(|it| it != self.root),
+					start: start_of(process),
+					is_apart: session.is_some() && session != self.root,
 					name: process.name().to_string_lossy().into_owned(),
 				};
 				members.insert(pid, member);
@@ -205,7 +289,7 @@ impl Family {
 		let held = members
 			.keys()
 			.filter_map(|pid| all.get(&Pid::from_u32(*pid)))
-			.map(Process::memory)
+			.map(held_by)
 			.fold(0, u64::saturating_add);
 		self.members = members;
 		held
@@ -218,8 +302,12 @@ impl Family {
 			.system
 			.processes()
 			.values()
-			.filter(|it| it.start_time() >= self.since)
-			.filter(|it| it.parent().is_none_or(|it| it.as_u32() <= 1))
+			// On Linux an orphan may go to another than the first process.
+			.filter(|it| {
+				cfg!(target_os = "linux")
+					|| it.parent().is_none_or(|it| it.as_u32() <= 1)
+			})
+			.filter(|it| !self.members.contains_key(&it.pid().as_u32()))
 			.map(|it| (it.pid(), it.start_time()))
 			.filter(|(pid, start)| {
 				!self.others.contains(&(pid.as_u32(), *start))
@@ -240,29 +328,52 @@ impl Family {
 			.extend(new.into_iter().map(|(pid, start)| (pid.as_u32(), start)));
 	}
 
-	/// The name of the job's own process, while that is there.
+	/// All that is needed to find them again, for the record and the guard.
 	#[must_use]
-	pub fn root_name(&self) -> Option<String> {
-		let member = self.members.get(&self.root)?;
-		Some(format!("{}:{}", self.root, member.start))
+	pub fn names(&self) -> String {
+		let names = self.members.iter().take(NAMED);
+		let names: Vec<String> = names
+			.map(|(pid, member)| format!("{pid}:{}", member.start))
+			.collect();
+		names.join(" ")
 	}
 
-	/// The names of those that are there, for the record.
-	pub fn names(&self) -> impl Iterator<Item = (u32, u64)> {
-		self.members
-			.iter()
-			.map(|(pid, member)| (*pid, member.start))
+	/// Whether the session of the job is still its own: its number is not given
+	/// anew as long as one of its processes is there.
+	fn has_session(&self) -> bool {
+		self.root.is_some_and(|root| {
+			self.members.iter().any(|(pid, member)| {
+				let process = self.system.process(Pid::from_u32(*pid));
+				process.is_some_and(|it| {
+					start_of(it) == member.start
+						&& it.session_id().map(Pid::as_u32) == Some(root)
+				})
+			})
+		})
 	}
 
-	/// Sends all of them a signal, or those of the job's own session alone.
-	fn signal(&self, signal: Signal, spares_apart: bool) {
+	/// Sends all of them a signal, but those in a session of their own that are
+	/// named in `spared`.
+	fn signal(&self, signal: Signal, spared: &[String]) {
+		// The whole group at once, before one of it can start another.
+		if cfg!(unix)
+			&& signal == Signal::Kill
+			&& let Some(root) = self.root.filter(|_| self.has_session())
+		{
+			let _ = Command::new("kill")
+				.args(["-KILL", "--", &format!("-{root}")])
+				.stdin(Stdio::null())
+				.stdout(Stdio::null())
+				.stderr(Stdio::null())
+				.status();
+		}
 		for (pid, member) in &self.members {
-			if spares_apart && member.is_apart {
+			if is_spared(member, spared) {
 				continue;
 			}
 			let process = self.system.process(Pid::from_u32(*pid));
 			let Some(process) =
-				process.filter(|it| it.start_time() == member.start)
+				process.filter(|it| start_of(it) == member.start)
 			else {
 				continue;
 			};
@@ -274,18 +385,15 @@ impl Family {
 	}
 
 	/// Ends all of them: with `is_polite` they are asked first, and have some
-	/// seconds. Those in a session of their own are left with `spares_apart`.
-	/// Says whether none is left.
-	pub fn end(&mut self, is_polite: bool, spares_apart: bool) -> bool {
+	/// seconds. Those in a session of their own that are named in `spared` are
+	/// left. Says whether no other is.
+	pub fn end(&mut self, is_polite: bool, spared: &[String]) -> bool {
 		let is_over = |family: &Self| {
-			family
-				.members
-				.values()
-				.all(|member| spares_apart && member.is_apart)
+			family.members.values().all(|it| is_spared(it, spared))
 		};
 		if is_polite {
 			self.look();
-			self.signal(Signal::Term, spares_apart);
+			self.signal(Signal::Term, spared);
 			let until = Instant::now() + GRACE;
 			while Instant::now() < until {
 				self.look();
@@ -306,49 +414,54 @@ impl Family {
 			if Instant::now() >= until {
 				return false;
 			}
-			self.signal(Signal::Kill, spares_apart);
+			self.signal(Signal::Kill, spared);
 			thread::sleep(Duration::from_millis(20));
 		}
 	}
 }
 
-/// Reads a process's name.
+/// Whether a process may go on after its job: one that put itself in the
+/// background, and is of those that the person lets.
+fn is_spared(member: &Member, spared: &[String]) -> bool {
+	member.is_apart && spared.contains(&member.name)
+}
+
+/// Reads a process's number and start.
 #[must_use]
 pub fn read_name(name: &str) -> Option<(u32, u64)> {
 	let (pid, start) = name.split_once(':')?;
 	Some((pid.parse().ok()?, start.parse().ok()?))
 }
 
-/// Ends what is left of a job whose runner is gone, by its process and mark:
-/// `4711:1798000000 <mark>`.
-pub fn end_left(process: &str) {
-	let mut words = process.split(' ');
-	let name = words.next().and_then(read_name);
-	let mark = words.next().unwrap_or_default();
-	let Some((root, start)) = name else {
+/// Ends what is left of a job whose runner is gone, by what the record has of
+/// it: `<start of the computer> <mark> <root> <name> <name> …`.
+pub fn end_left(told: &str) {
+	let mut words = told.split(' ');
+	let (Some(boot), Some(mark), Some(root)) =
+		(words.next(), words.next(), words.next())
+	else {
 		return;
 	};
-	if let Some(mut family) = Family::of(root, mark, &[(root, start)]) {
-		// As long as a session has processes its number is not given anew. So
-		// where it now is another's, none is left in the job's.
-		if family.is_anothers(start) {
-			family.root = 0;
-			family.members.clear();
-		}
-		family.end(false, false);
+	let Ok(root) = root.parse::<u32>() else {
+		return;
+	};
+	// Nothing outlives a restart, and its numbers are others' since.
+	if !is_same_boot(boot) {
+		return;
 	}
-}
-
-impl Family {
-	/// Whether the number of the job's own process is another's by now.
-	fn is_anothers(&mut self, start: u64) -> bool {
-		let root = Pid::from_u32(self.root);
-		self.system.refresh_processes_specifics(
-			ProcessesToUpdate::Some(&[root]),
-			true,
-			ProcessRefreshKind::nothing().without_tasks(),
-		);
-		let there = self.system.process(root);
-		there.is_some_and(|process| process.start_time() != start)
+	let known: Vec<(u32, u64)> = words.filter_map(read_name).collect();
+	let Some(mut family) = Family::of(root, mark, &known) else {
+		return;
+	};
+	// Those that are known are looked for first. Only while one of them is in
+	// the job's session are the others in it the job's as well.
+	let earliest = known.iter().map(|(_, start)| *start).min();
+	family.since = earliest.unwrap_or(u64::MAX);
+	family.root = None;
+	family.look();
+	family.root = Some(root);
+	if !family.has_session() {
+		family.root = None;
 	}
+	family.end(false, &[]);
 }
