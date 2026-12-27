@@ -605,21 +605,26 @@ fn a_session_that_is_given_work_in_the_view_is_told_of_it() {
 }
 
 #[test]
-fn what_is_to_be_done_for_no_piece_is_shown_and_called_off() {
+fn what_is_to_be_done_is_shown_and_called_off() {
 	let project = Project::at_work();
 	project.tool(
 		"follow_up",
 		json!({"action": "add",
 		"what": "Tell the support team"}),
 	);
+	let of_piece = json!({"action": "add", "piece": "W-05",
+		"what": "Measure it again"});
+	project.tool("follow_up", of_piece);
 	let mut shown = Shown::new(&project, (128, 40));
-	shown.see("1 due, s shows them");
+	shown.see("2 due, s shows them");
 	shown.press("s");
-	shown.see("Tell the support team");
+	shown.see("W-05  Measure it again");
+	shown.see("due  Tell the support team");
 	shown.press("d");
 	shown.see("Call this follow-up off?");
 	shown.press("y");
-	shown.lose("To be done, for no piece");
+	shown.lose("due  Tell the support team");
+	shown.see("W-05  Measure it again");
 	shown.quit();
 }
 

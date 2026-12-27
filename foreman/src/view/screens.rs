@@ -12,7 +12,7 @@ use super::{
 use crate::{
 	agent::Agent,
 	flag::Flag,
-	follow::Due,
+	follow::{Due, FollowUp},
 	happened::Event,
 	job::{Job, JobKind},
 	kind::Step,
@@ -1287,28 +1287,23 @@ fn sessions(found: &Found) -> Vec<Band> {
 	bands
 }
 
-/// The follow-ups that are of no piece, and so shown with none.
-fn loose(found: &Found) -> Vec<Row> {
+/// All follow-ups that are due, and those for later that no piece shows.
+fn to_do(found: &Found) -> Vec<Row> {
 	let state = &found.state;
-	let all = state.due.iter().chain(&state.later);
-	all.filter(|it| {
+	let row = |it: &FollowUp, when: Part| {
+		let whose = it.piece.map(|id| format!("{id}  ")).unwrap_or_default();
+		let left = vec![when, muted(whose), bare(&it.what)];
+		Row::of(&Key::FollowUp(it.id), left, Vec::new())
+	};
+	let due = state.due.iter();
+	let due = due.map(|it| row(it, part("due  ", &[Tag::Waiting])));
+	let later = state.later.iter().filter(|it| {
 		let is_for_piece = matches!(&it.due, Due::Landed(Subject::Piece(_)));
 		it.piece.is_none() && !is_for_piece
-	})
-	.map(|it| {
-		let is_due = state.due.iter().any(|due| due.id == it.id);
-		let when = if is_due {
-			part("due  ", &[Tag::Waiting])
-		} else {
-			muted(format!("{}  ", due_words(&it.due)))
-		};
-		Row::of(
-			&Key::FollowUp(it.id),
-			vec![when, bare(&it.what)],
-			Vec::new(),
-		)
-	})
-	.collect()
+	});
+	let later =
+		later.map(|it| row(it, muted(format!("{}  ", due_words(&it.due)))));
+	due.chain(later).collect()
 }
 
 /// What happened in the project, under what the person approved for good.
@@ -1347,9 +1342,9 @@ fn happened(control: &Control, found: &Found, room: Room) -> Vec<Band> {
 		let one = panel(title, Tag::Heading, "e ends one", approvals);
 		bands.push(Band::Boxes(vec![one]));
 	}
-	let follow_ups = loose(found);
+	let follow_ups = to_do(found);
 	if !follow_ups.is_empty() {
-		let title = "To be done, for no piece";
+		let title = "To be done";
 		let hint = "d calls one off";
 		let one = panel(title, Tag::Heading, hint, follow_ups);
 		bands.push(Band::Boxes(vec![one]));
