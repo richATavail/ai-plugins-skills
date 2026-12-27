@@ -553,6 +553,36 @@ fn a_job_is_ended_by_the_record_where_its_guard_is_gone_as_well() {
 	assert!(is_gone(act));
 }
 
+/// After a restart a number is another's, who has nothing to do with the job.
+#[test]
+fn what_the_record_has_from_before_a_restart_ends_nothing() {
+	let yard = Yard::new();
+	let act = "stay restarted";
+	let mut other = myself(act).spawn().expect("it starts");
+	let name = processes::name(other.id()).expect("it is there");
+	let put = |boot: &str| {
+		yard.sql(&format!(
+			"INSERT INTO jobs (project, piece, kind, command, folder, expects,
+				is_alone, most_seconds, asked_at, began_at, runner, process)
+			 VALUES ('{}', 1, 'build', 'x', '/', 1, 0, 60, 1, 1, '1:1 {boot}',
+				'{boot} mark {} {name}')",
+			yard.ground.project(),
+			other.id()
+		));
+		yard.tool("state", json!({}));
+	};
+	put("1000000000");
+	assert_eq!(yard.jobs()[0].ended_by, Some(EndedBy::CutOff));
+	assert_eq!(other.try_wait().expect("it is asked"), None);
+	// Of this start of the computer it is the job's own.
+	put(&processes::boot());
+	let until = Instant::now() + Duration::from_secs(8);
+	while other.try_wait().expect("it is asked").is_none() {
+		assert!(Instant::now() < until, "it goes on");
+		thread::sleep(Duration::from_millis(50));
+	}
+}
+
 #[test]
 fn what_a_dead_job_held_ends_no_other() {
 	let yard = Yard::new();
