@@ -345,8 +345,11 @@ Settings are read in layers, each overriding the one before it key by key:
 3. `<repo>/.claude/adversarial-review.toml`: a project's defaults, which may be
    committed.
 4. `<repo>/.claude/adversarial-review.local.toml`: personal overrides for one
-   clone, never committed.
+   checkout, never committed. In a linked worktree the main checkout's counts too, below the
+   worktree's own, so you need not copy it.
 5. The command's arguments.
+
+To learn why a value is as it is, ask Claude for the review settings: they name the file behind each one that you or the project changed.
 
 A wrong value is refused with its file and key, and a key that does nothing is named at the
 start of a review.

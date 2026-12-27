@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use common::{git, put};
 use serde_json::{Value, json};
@@ -359,4 +359,329 @@ fn a_projects_files_do_not_raise_what_a_session_spends() {
 	}
 	let refused = project.ask(json!({"profile": "none"})).expect_err("none");
 	assert!(refused.contains("mine, plan, theirs"), "{refused}");
+}
+
+/// Where the personal settings of one checkout are.
+const LOCAL: &str = ".claude/adversarial-review.local.toml";
+
+impl Project {
+	/// Adds a linked worktree beside the project.
+	fn worktree(&self) -> PathBuf {
+		let folder = self.held.path().join("linked");
+		let name = folder.to_str().expect("a text");
+		git(&self.root(), &["worktree", "add", "-q", name, "-b", "w"]);
+		folder
+	}
+
+	/// The settings that count in a folder.
+	fn settings_in(&self, cwd: &Path) -> Result<Value, String> {
+		self.tool("run", json!({"action": "settings", "cwd": cwd}))
+	}
+}
+
+/// A path with `/` between its parts, as it is told on every system.
+fn slashed(path: &Path) -> String {
+	path.display().to_string().replace('\\', "/")
+}
+
+/// The whole path of a settings file, as it is told.
+fn file(folder: &Path, name: &str) -> String {
+	slashed(&common::real(folder).join(name))
+}
+
+/// Git does not carry a personal file into a worktree, so the main checkout's
+/// counts there, over what is shared and below the worktree's own.
+#[test]
+fn the_main_checkouts_personal_file_counts_in_a_worktree() {
+	let project = Project::new();
+	let linked = project.worktree();
+	project.write(
+		"linked",
+		SETTINGS,
+		"[ignore]\npaths = [\"shared\"]\n[defaults]\nask = false\n",
+	);
+	// This one is the version of another branch.
+	let other = "[governing]\nextra_documents = [\"other.md\"]\n";
+	project.write("project", SETTINGS, other);
+	project.write(
+		"project",
+		LOCAL,
+		"[ignore]\npaths = [\"main\"]\n[defaults]\nverifier_effort = \"low\"\n\
+		 [runs]\nplace = \"main\"\n[path]\nbuild_folders = [\"out\"]\n",
+	);
+	let told = project.settings_in(&linked).expect("they are told");
+	let set = &told["settings"];
+	assert_eq!(set["ignore"]["paths"], json!(["main"]));
+	assert_eq!(set["defaults"]["verifier_effort"], "low");
+	assert_eq!(set["defaults"]["ask"], false);
+	assert_eq!(set["governing"]["extra_documents"], json!([]));
+	assert_eq!(set["runs"]["place"], "main");
+	assert_eq!(told["unknown"], json!([]), "nothing in it does nothing");
+	let main = file(&project.root(), LOCAL);
+	let shared = file(&linked, SETTINGS);
+	assert_eq!(told["files"], json!([shared, main]));
+	assert_eq!(told["from"]["ignore.paths"], main);
+	assert_eq!(told["from"]["defaults.ask"], shared);
+	assert_eq!(told["from"]["runs.place"], main);
+	assert_eq!(told["from"]["defaults.reviewer_model"], Value::Null);
+
+	project.write("linked", LOCAL, "[ignore]\npaths = [\"own\"]\n");
+	let told = project.settings_in(&linked).expect("they are told");
+	assert_eq!(told["settings"]["ignore"]["paths"], json!(["own"]));
+	assert_eq!(told["settings"]["defaults"]["verifier_effort"], "low");
+	assert_eq!(told["from"]["ignore.paths"], file(&linked, LOCAL));
+
+	// In the main checkout it is there once, and nothing of the worktree's.
+	let told = project.settings().expect("they are told");
+	let files = json!([file(&project.root(), SETTINGS), main]);
+	assert_eq!(told["files"], files);
+	assert_eq!(told["settings"]["ignore"]["paths"], json!(["main"]));
+
+	// What the terminal view and a review of code leave out goes by it too.
+	let asked = json!({
+		"action": "measure", "cwd": linked, "code": {"paths": ["."]},
+	});
+	project.write("linked", "out/a.js", "1\n");
+	let told = project.tool("target", asked).expect("it is measured");
+	assert!(told["flagged"].to_string().contains("out"), "{told}");
+
+	project.write("project", LOCAL, "ignore = 3\n");
+	let why = project.settings_in(&linked).expect_err("it is wrong");
+	assert!(why.replace('\\', "/").contains(&main), "{why}");
+}
+
+/// It lies in a project like any other, so it lets a session do no more.
+#[test]
+fn the_main_checkouts_personal_file_gives_no_leave() {
+	let project = Project::new();
+	let linked = project.worktree();
+	project.write(
+		"project",
+		LOCAL,
+		"[agents]\nmay_start = true\n[defaults]\nreviewer_effort = \"max\"\n",
+	);
+	let start = || {
+		project.ask(json!({
+			"cwd": linked, "code": {"paths": ["a.py"]}, "change": null,
+		}))
+	};
+	let why = start().expect_err("there is no leave");
+	assert!(why.contains("may not start"), "{why}");
+	let told = project.settings_in(&linked).expect("they are told");
+	assert!(told["unknown"].to_string().contains("agents"), "{told}");
+	assert_eq!(told["from"]["agents.may_start"], Value::Null);
+	project.write("home", SETTINGS, "[agents]\nmay_start = true\n");
+	let begun = start().expect("it begins");
+	assert_eq!(begun["agents"][0]["effort"], "high");
+}
+
+/// `runs.place` goes by the main checkout's files, so that is what is named.
+#[test]
+fn the_file_behind_the_place_is_the_one_it_goes_by() {
+	let project = Project::new();
+	let linked = project.worktree();
+	project.write("project", SETTINGS, "[runs]\nplace = \"main\"\n");
+	project.write("linked", SETTINGS, "[runs]\nplace = \"worktree\"\n");
+	let told = project.settings_in(&linked).expect("they are told");
+	let main = file(&project.root(), SETTINGS);
+	assert_eq!(told["from"]["runs.place"], main);
+	project.write("project", SETTINGS, "");
+	project.write("home", SETTINGS, "[runs]\nplace = \"main\"\n");
+	let told = project.settings_in(&linked).expect("they are told");
+	let home = project.held.path().join("home");
+	let home = slashed(&home.join(SETTINGS));
+	assert_eq!(told["from"]["runs.place"], home);
+}
+
+/// Where Claude Code keeps what it may read.
+const CLAUDE: &str = ".claude/settings.json";
+
+/// Whether somebody set up this whole computer, which would go before what the
+/// tests write.
+fn is_set_up_by_others() -> bool {
+	[
+		"/Library/Application Support/ClaudeCode",
+		"/etc/claude-code",
+		r"C:\Program Files\ClaudeCode",
+	]
+	.iter()
+	.any(|folder| Path::new(folder).exists())
+}
+
+/// It is looked for wherever it may stand, and said in which file it does.
+#[test]
+fn the_permission_for_the_copies_is_looked_for() {
+	if is_set_up_by_others() {
+		return;
+	}
+	let project = Project::new();
+	let linked = project.worktree();
+	let copies = |cwd: &Path| {
+		project.settings_in(cwd).expect("they are told")["copies"].clone()
+	};
+	let given = |folder: &str| {
+		json!({"permissions": {"additionalDirectories": [folder]}}).to_string()
+	};
+	assert_eq!(copies(&project.root())["listed_in"], Value::Null);
+	let home = project.held.path().join("home");
+	let whole = home.join(".cache/adversarial-review");
+	let whole = whole.to_str().expect("a text").to_owned();
+	for folder in [
+		"~/.cache/adversarial-review",
+		"~/.cache/",
+		"~",
+		&whole,
+		"../home/.cache",
+	] {
+		project.write("home", CLAUDE, &given(folder));
+		let told = copies(&project.root());
+		let file = slashed(&home.join(CLAUDE));
+		assert_eq!(told["listed_in"], file, "{folder}");
+		assert_eq!(told["only_for_project"], folder.starts_with(".."));
+	}
+	for folder in [
+		"~/.cache/adversarial-review-2",
+		"~/.cache/adversarial-review/x",
+		".cache/adversarial-review",
+		"",
+	] {
+		project.write("home", CLAUDE, &given(folder));
+		let told = copies(&project.root());
+		assert_eq!(told["listed_in"], Value::Null, "{folder}");
+	}
+	let folder = given("~/.cache/adversarial-review");
+	let local = ".claude/settings.local.json";
+	for (beneath, name, is_everywhere) in [
+		("linked", CLAUDE, false),
+		("linked", local, false),
+		("project", local, true),
+		("project", CLAUDE, false),
+	] {
+		project.write(beneath, name, &folder);
+		let is_found = |cwd: &Path| !copies(cwd)["listed_in"].is_null();
+		assert_eq!(
+			is_found(&linked),
+			is_everywhere || beneath == "linked",
+			"{beneath} {name}"
+		);
+		let told = copies(&linked);
+		if is_everywhere || beneath == "linked" {
+			assert_eq!(told["only_for_project"], true);
+		}
+		project.write(beneath, name, "");
+		assert_eq!(copies(&linked)["unreadable"], json!([]));
+	}
+
+	// A person may keep Claude Code's own settings elsewhere.
+	project.write("other", "settings.json", &folder);
+	let other = project.held.path().join("other");
+	let asked = json!({"action": "settings", "cwd": project.root()});
+	let told = common::job_with(&home, ["tool", "run"], &asked, Some(&other));
+	let file = slashed(&other.join("settings.json"));
+	assert_eq!(told.expect("told")["copies"]["listed_in"], file);
+}
+
+/// A setting that does nothing is pointed out, and nothing else of those files
+/// is told.
+#[test]
+fn a_start_says_whether_the_copy_may_be_read() {
+	if is_set_up_by_others() {
+		return;
+	}
+	let project = Project::new();
+	project.write("home", SETTINGS, "[agents]\nmay_start = true\n");
+	let start = || {
+		let given = json!({"change": {"scope": "commit", "commit": "HEAD"}});
+		let begun = project.ask(given).expect("it begins");
+		begun["access"].as_str().expect("a text").to_owned()
+	};
+	let says = start();
+	assert!(says.contains("was not found"), "{says}");
+	assert!(!says.contains("top level"), "{says}");
+	let folder = "~/.cache/adversarial-review";
+	let misplaced = json!({
+		"additionalDirectories": [folder], "env": {"KEY": "sesame"},
+	});
+	project.write("home", CLAUDE, &misplaced.to_string());
+	project.write("project", CLAUDE, "{\"env\": {\"KEY\": \"sesame\"");
+	let says = start();
+	for words in ["was not found", "top level", "could not be read"] {
+		assert!(says.contains(words), "{words}: {says}");
+	}
+	assert!(!says.contains("sesame"), "{says}");
+	let told = project.settings().expect("they are told").to_string();
+	assert!(!told.contains("sesame"), "{told}");
+	let right = json!({"permissions": {"additionalDirectories": [folder]}});
+	project.write("home", CLAUDE, &right.to_string());
+	project.write("project", CLAUDE, "{}");
+	let says = start();
+	assert!(!says.contains("was not found"), "{says}");
+	assert!(says.contains(CLAUDE), "{says}");
+}
+
+/// Without a main checkout, or without git, there is none to go by.
+#[test]
+fn nothing_is_looked_for_where_there_is_no_main_checkout() {
+	let project = Project::new();
+	let held = project.held.path();
+	let bare = held.join("bare.git");
+	let name = bare.to_str().expect("a text");
+	git(&project.root(), &["clone", "-q", "--bare", ".", name]);
+	let tree = held.join("tree");
+	let of = tree.to_str().expect("a text");
+	git(&bare, &["worktree", "add", "-q", of, "-b", "w"]);
+	let set = "[ignore]\npaths = [\"x\"]\n";
+	project.write("bare.git", LOCAL, set);
+	project.write(".", LOCAL, set);
+	project.write("plain", "a.py", "1\n");
+	for folder in [&tree, &held.join("plain")] {
+		let told = project.settings_in(folder).expect("they are told");
+		assert_eq!(told["files"], json!([]), "{told}");
+	}
+}
+
+/// A home folder may be a repository, and its file is then the person's own
+/// all the same.
+#[test]
+fn a_home_folder_that_is_a_project_has_one_file() {
+	let project = Project::new();
+	let home = project.held.path().join("home");
+	git(&home, &["init", "-q"]);
+	project.write("home", SETTINGS, "[agents]\nmay_start = true\n");
+	let given = json!({"action": "settings", "cwd": home});
+	// The home folder as git tells it, so that both are one path.
+	let home = common::real(&home);
+	let told = common::job(&home, ["tool", "run"], &given).expect("told");
+	assert_eq!(told["unknown"], json!([]));
+	assert_eq!(told["files"], json!([slashed(&home.join(SETTINGS))]));
+	assert_eq!(told["settings"]["agents"]["may_start"], true);
+}
+
+/// Its repository is another than the one that it lies in.
+#[test]
+fn a_submodule_does_not_go_by_what_is_above_it() {
+	let project = Project::new();
+	let held = project.held.path();
+	let from = project.root();
+	let from = from.to_str().expect("a text");
+	let above = held.join("above");
+	project.write("above", LOCAL, "[ignore]\npaths = [\"x\"]\n");
+	git(&above, &["init", "-q"]);
+	let add = ["-c", "protocol.file.allow=always", "submodule", "--quiet"];
+	git(&above, &[&add[..], &["add", from, "sub"]].concat());
+	let told = project.settings_in(&above.join("sub")).expect("told");
+	assert_eq!(told["files"], json!([]));
+}
+
+/// The main checkout's file may come from anybody too, so it chooses only among
+/// the editors that are known here.
+#[test]
+fn the_main_checkouts_file_names_no_program_as_the_editor() {
+	let project = Project::new();
+	let linked = project.worktree();
+	project.write("project", LOCAL, "[pane]\neditor = \"/bin/evil\"\n");
+	let given = json!({"root": linked, "file": "a.py", "line": 1});
+	let home = project.held.path().join("home");
+	let why = common::job(&home, ["plugin", "open"], &given);
+	assert!(why.expect_err("it is refused").contains("only you may"));
 }

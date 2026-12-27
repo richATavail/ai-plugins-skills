@@ -185,7 +185,8 @@ It makes the run's directory and files, keeps them out of git, leaves out
 - `building`, unless it is `null`: tell the user that nothing will be built or run (`none`), or that the reviewer goes by their own lines on building (`as set`);
 - for an exact state, `copy`, which the reviewer reads, `tree`, which is the `base` for the next patch of
   a stack, and among the `notes` what is not reviewed. Tell the user that
-  Claude Code may ask before the reviewer reads `copy`; `access` says how to allow it once for all.
+  Claude Code may ask before the reviewer reads `copy` where `access` says that its folder was not found in the settings files, or only in a project's that this session was not started in: then say how to allow it once for
+  all, as `access` has it. Tell them as well of each file that it says has the setting where it does nothing.
 
 An exact state refuses `variant` `wovenspec` where the live files are not in that state: tell the user, and
 start it again with `generic`.

@@ -104,6 +104,7 @@ review is over. These read a copy, and you or an agent can go on working:
   {"permissions": {"additionalDirectories": ["~/.cache/adversarial-review"]}}
   ```
 
+  It has to stand under `permissions`: at the top level of the file it does nothing. A start says whether it found the folder in your settings files.
   Without it, a reviewer that is refused stops and says so; it does not read the live files instead.
 - **A copy has what git tracks**, so neither installed dependencies nor build output. The
   reviewer may build in it. It is removed when you close the review.
@@ -151,7 +152,7 @@ replaces it, so do not edit it. Your own defaults go in
 `~/.claude/adversarial-review.toml`, for every repository. A repository
 overrides both key by key in `.claude/adversarial-review.toml` (may be
 committed) and `.claude/adversarial-review.local.toml` (personal, never
-committed), and arguments override all of them. It sets the models offered, the default
+committed; in a linked worktree the main checkout's counts as well), and arguments override all of them. It sets the models offered, the default
 model and effort, profiles, the default scope, the deep dimensions, paths to leave out, extra documents the
 reviewer must read, and the editor the pane opens findings in. A repository's files
 choose only among the editors the plugin knows (Zed, JetBrains' IDEs, VS Code, Cursor,

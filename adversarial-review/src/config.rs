@@ -8,6 +8,11 @@ use std::{
 
 use toml::{Table, Value};
 
+use crate::{
+	path::{as_stored, real},
+	place::main_of,
+};
+
 /// The defaults, which every other file goes over.
 const SHIPPED: &str = include_str!("config.toml");
 
@@ -20,17 +25,27 @@ pub struct Settings {
 	pub build_folders: HashSet<String>,
 }
 
-/// The files that may set something, the first of least weight: the person's
-/// own for every project, the project's, and the person's for this one.
-fn files(root: &Path, home: Option<&Path>) -> Vec<PathBuf> {
-	let name = |folder: &Path, ending: &str| {
-		folder
-			.join(".claude")
-			.join(format!("adversarial-review{ending}"))
-	};
-	let mut files: Vec<PathBuf> =
-		home.map(|home| name(home, ".toml")).into_iter().collect();
-	files.extend([name(root, ".toml"), name(root, ".local.toml")]);
+/// A settings file in a folder; `ending` is what its name has at the end.
+fn file_in(folder: &Path, ending: &str) -> PathBuf {
+	folder
+		.join(".claude")
+		.join(format!("adversarial-review{ending}"))
+}
+
+/// The person's own file for every project.
+fn own_file(home: &Path) -> PathBuf {
+	file_in(home, ".toml")
+}
+
+/// The project's files that may set something, the first of least weight: the
+/// shared one, and the person's for this one. Git does not carry the latter into
+/// a linked worktree, so there the main checkout's counts too, below the
+/// worktree's own.
+fn project_files(root: &Path) -> Vec<PathBuf> {
+	let main = main_of(root).filter(|main| *main != as_stored(&real(root)));
+	let mut files = vec![file_in(root, ".toml")];
+	files.extend(main.map(|main| file_in(&main, ".local.toml")));
+	files.push(file_in(root, ".local.toml"));
 	files
 }
 
@@ -81,8 +96,14 @@ pub(crate) fn layers(
 		table: shipped,
 		is_project: false,
 	}];
-	let own = home.map(|home| files(root, Some(home))[0].clone());
-	for path in files(root, home) {
+	let own = home.map(own_file);
+	let whole = own.as_deref().map(real);
+	let is_own = |path: &PathBuf| whole.as_ref() == Some(&real(path));
+	// Of a person whose home folder is a repository it is one file.
+	let project = project_files(root).into_iter().filter(|path| !is_own(path));
+	let all = own.clone().into_iter().chain(project);
+	for path in all {
+		let is_project = !is_own(&path);
 		if !path.is_file() {
 			continue;
 		}
@@ -99,7 +120,7 @@ pub(crate) fn layers(
 		layers.push(Layer {
 			name,
 			table,
-			is_project: Some(&path) != own.as_ref(),
+			is_project,
 		});
 	}
 	Ok(layers)
@@ -108,10 +129,8 @@ pub(crate) fn layers(
 /// The defaults, and over them what the person's own file sets; that is left out
 /// where it cannot be read.
 pub(crate) fn own_tables(home: Option<&Path>) -> Vec<Table> {
-	let own = home.and_then(|home| {
-		let path = files(Path::new(""), Some(home)).swap_remove(0);
-		fs::read_to_string(path).ok()?.parse().ok()
-	});
+	let own = home
+		.and_then(|home| fs::read_to_string(own_file(home)).ok()?.parse().ok());
 	SHIPPED.parse().ok().into_iter().chain(own).collect()
 }
 
@@ -177,6 +196,8 @@ pub(crate) struct Set {
 	pub(crate) by_project: Option<String>,
 	/// What the person's own file for every project says.
 	pub(crate) by_person: Option<String>,
+	/// The file that has the last word, a project's before the person's own.
+	pub(crate) file: Option<PathBuf>,
 }
 
 /// Reads a text that a table may set. A file that cannot be read sets nothing
@@ -193,10 +214,14 @@ pub(crate) fn text(
 		let text = value.as_str()?;
 		(!text.trim().is_empty()).then(|| text.to_owned())
 	};
-	let files = files(root, home);
-	let (own, project) = files.split_at(usize::from(home.is_some()));
+	let mut project = project_files(root).into_iter().rev();
+	let by_project = project.find_map(|path| Some((read(&path)?, path)));
+	let own = home.map(own_file);
+	let by_person = own.and_then(|path| Some((read(&path)?, path)));
+	let last = by_project.as_ref().or(by_person.as_ref());
 	Set {
-		by_project: project.iter().rev().find_map(read),
-		by_person: own.iter().find_map(read),
+		file: last.map(|(_, path)| path.clone()),
+		by_project: by_project.map(|(text, _)| text),
+		by_person: by_person.map(|(text, _)| text),
 	}
 }

@@ -284,21 +284,35 @@ export function stepSelection(findings: FindingView[], selected: string | null, 
 }
 
 /**
+ * The main checkout of the linked worktree that `git rev-parse --git-dir
+ * --git-common-dir` was run in; '' in the main checkout itself, and where there
+ * is none. A bare repository can be kept in a folder named `.git` too, so
+ * whoever asks has git say that it is a checkout. The program has the same
+ * rule, in `place.rs`.
+ */
+export function mainCheckout(printed: string): string {
+  const [own = '', common = ''] = printed.split(/\r?\n/).map(line => line.replace(/\\/g, '/'))
+  return own !== common && /^(?:\/|[A-Za-z]:\/).*\/\.git$/.test(common) ? common.slice(0, -'/.git'.length) : ''
+}
+
+/**
  * The configuration files that may set `[path].build_folders`, most specific
  * first, so the first that sets it wins. They are the review skill's own
- * layers read in reverse: the repository's personal and shared files,
- * the person's `~/.claude/adversarial-review.toml`, then the defaults the
+ * layers read in reverse: the repository's personal file, in a linked worktree
+ * that of the main checkout `main` as well, its shared file, the person's `~/.claude/adversarial-review.toml`, then the defaults the
  * plugin ships beside the skill. `home` is undefined where it is not
- * known, and the person's file is then skipped.
+ * known, and the person's file is then skipped; `main` is '' where there is
+ * no other checkout to go by.
  *
  * @example
  * configFiles('/r', '/u', '/p')
  * // ['/r/.claude/adversarial-review.local.toml', '/r/.claude/adversarial-review.toml',
  * //  '/u/.claude/adversarial-review.toml', '/p/skills/adversarial-review/config.toml']
  */
-export function configFiles(root: string, home: string | undefined, pluginRoot: string): string[] {
+export function configFiles(root: string, home: string | undefined, pluginRoot: string, main = ''): string[] {
   return [
     `${root}/.claude/adversarial-review.local.toml`,
+    ...(main === '' ? [] : [`${main}/.claude/adversarial-review.local.toml`]),
     `${root}/.claude/adversarial-review.toml`,
     ...(home === undefined ? [] : [`${home}/.claude/adversarial-review.toml`]),
     `${pluginRoot}/skills/adversarial-review/config.toml`,

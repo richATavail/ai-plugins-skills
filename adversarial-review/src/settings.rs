@@ -18,7 +18,7 @@ use crate::{
 	cost::prices_in,
 	git,
 	json::Object,
-	path::{as_stored, real},
+	path::{as_stored, real, told},
 	place::{self, WORDS},
 	program::{self, set_in},
 };
@@ -96,6 +96,10 @@ pub struct Settings {
 	own: Table,
 	/// Each key that does nothing, with its file.
 	unknown: Vec<String>,
+	/// The files that were read, the first of least weight.
+	files: Vec<String>,
+	/// For each value that is no default, the file with the last word on it.
+	from: Object,
 	/// What the person set to be run in a review of this project.
 	program: Option<program::Set>,
 	/// What they wrote on building in it.
@@ -268,6 +272,26 @@ fn put_over(under: &mut Table, over: &Table) {
 	}
 }
 
+/// Notes for each value in a table that it is from this file.
+fn note_from<'a>(
+	table: &'a Table,
+	place: &mut Vec<&'a str>,
+	file: &str,
+	from: &mut Object,
+) {
+	for (key, value) in table {
+		place.push(key);
+		match value {
+			Value::Table(more) => note_from(more, place, file, from),
+			_ if kind(place).is_some() => {
+				from.insert(place.join("."), told(Path::new(file)).into());
+			}
+			_ => {}
+		}
+		place.pop();
+	}
+}
+
 /// What stands at a place.
 fn at<'a>(table: &'a Table, place: &[&str]) -> Option<&'a Value> {
 	let (last, before) = place.split_last()?;
@@ -418,7 +442,9 @@ impl Settings {
 		let is_main = main
 			.as_ref()
 			.is_none_or(|main| *main == as_stored(&real(root)));
-		let kept = place::word(main.as_deref().unwrap_or(root), home)?;
+		let (kept, kept_in) =
+			place::word(main.as_deref().unwrap_or(root), home)?;
+		let mut from = Object::new();
 		for Layer {
 			name,
 			mut table,
@@ -527,11 +553,18 @@ impl Settings {
 					));
 				}
 			}
+			if !files.is_empty() {
+				note_from(&table, &mut Vec::new(), &name, &mut from);
+			}
 			put_over(&mut all, &table);
 			if !is_project {
 				put_over(&mut own, &table);
 			}
 			files.push((name, table));
+		}
+		// It goes by the main checkout's files, whichever were read here.
+		if let Some(file) = kept_in {
+			from.insert("runs.place".into(), told(&file).into());
 		}
 		if let Some(Value::Table(runs)) = all.get_mut("runs") {
 			runs.insert("place".into(), kept.into());
@@ -541,6 +574,12 @@ impl Settings {
 			all,
 			own,
 			unknown,
+			files: files
+				.iter()
+				.skip(1)
+				.map(|(name, _)| told(Path::new(name)))
+				.collect(),
+			from,
 			program,
 			building,
 		})
@@ -573,6 +612,8 @@ impl Settings {
 			"program": self.program.as_ref().map(program::Set::told),
 			"building": self.building.as_ref().map(Lines::told),
 			"unknown": self.unknown,
+			"files": self.files,
+			"from": self.from,
 		})
 	}
 

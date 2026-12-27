@@ -193,6 +193,9 @@ first round of user testing and the report changes that followed.
   reviewers (Opus at high) of a small program with planted faults, the one with `none` ran nothing and said so under not checked, and the other built with
   the jobs and the variable that the lines name. Both found every planted fault. Not tried so: a `deep` review with `none`, and a cache folder.
 
+- **Settings in every worktree** (0.19.0): the program's tests hold the order of the files, that the main checkout's gives no leave, the file behind each value, and each place where Claude Code may have
+  the permission for the copies. Files that are managed for a whole computer were not tried. That a session's own process hands `CLAUDE_CONFIG_DIR` on to the program was not tried either.
+
 - **What a reviewer records** (0.19.0): the program's tests hold corrections and what they keep, the counts, where an older defect counts and where not, gaps and what became of them, and
   that no file of a run has the places before its reviewer concluded. The pane and the program share the cases on older defects. Not tried with a real reviewer.
 

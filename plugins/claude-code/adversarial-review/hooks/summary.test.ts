@@ -8,6 +8,7 @@ import {
   describeRun,
   excerpt,
   filterFindings,
+  mainCheckout,
   rule,
   isRunId,
   runIds,
@@ -111,6 +112,18 @@ test('a setting is looked for from the most specific config file to the shipped 
     '/r/.claude/adversarial-review.local.toml',
     '/r/.claude/adversarial-review.toml',
     '/p/skills/adversarial-review/config.toml',
+  ])
+})
+
+test('in a linked worktree the main checkout’s personal file counts below its own', () => {
+  expect(mainCheckout('/r/.git/worktrees/w\n/r/.git\n')).toBe('/r')
+  expect(mainCheckout('C:/r/.git/worktrees/w\r\nC:/r/.git\r\n')).toBe('C:/r')
+  // The main checkout itself, a bare repository, and none.
+  for (const printed of ['.git\n.git\n', '/r.git/worktrees/w\n/r.git\n', '']) expect(mainCheckout(printed)).toBe('')
+  expect(configFiles('/w', undefined, '/p', '/r').slice(0, 3)).toEqual([
+    '/w/.claude/adversarial-review.local.toml',
+    '/r/.claude/adversarial-review.local.toml',
+    '/w/.claude/adversarial-review.toml',
   ])
 })
 

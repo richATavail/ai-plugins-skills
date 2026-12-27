@@ -15,6 +15,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
+	access::Access,
 	conclusion::Outcome,
 	cost,
 	disk::{Holds, size},
@@ -739,7 +740,11 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 		}
 		Runs::Settings { cwd } => {
 			let root = git::root(&cwd)?.unwrap_or(cwd);
-			Ok(Settings::read(&root, home().as_deref())?.told())
+			let home = home();
+			let mut told_of = Settings::read(&root, home.as_deref())?.told();
+			let copies = home.map(|home| Access::find(&root, &home).told());
+			told_of["copies"] = copies.into();
+			Ok(told_of)
 		}
 		Runs::Finish {
 			cwd,

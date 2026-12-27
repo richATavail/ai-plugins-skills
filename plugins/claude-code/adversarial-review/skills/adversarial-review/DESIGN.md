@@ -99,7 +99,7 @@ The first version only reports. Fixing findings is the resolve skill's job
 
 ### 4.1 Configuration layers
 
-Settings come from five layers, each overriding the one before it
+Settings come from these layers, each overriding the one before it
 key by key (a layer that omits a key leaves the earlier value in place):
 
 1. `config.toml` beside `SKILL.md`: the defaults the plugin ships. It is
@@ -109,9 +109,16 @@ key by key (a layer that omits a key leaves the earlier value in place):
    every repository. It lives outside the plugin so it survives updates.
 3. `<repo>/.claude/adversarial-review.toml`: project defaults, which may be
    committed so a team shares them.
-4. `<repo>/.claude/adversarial-review.local.toml`: personal overrides for
-   one clone, never committed.
-5. Command-line arguments.
+4. In a linked worktree, `.claude/adversarial-review.local.toml` of the main
+   checkout: git does not carry that file along, and it was missing there without a word.
+5. `<repo>/.claude/adversarial-review.local.toml`: personal overrides for
+   one checkout, never committed.
+6. Command-line arguments.
+
+Personal goes over shared, and near over far. The main checkout's shared file does not count in a worktree, which has that in the
+version it is at. Its personal one gives no more leave than any file in a project (§4.3), and paths in it start from the worktree. `settings` names the files that
+were read (`files`) and, for each value that is no shipped default, the one with the last word (`from`).
+A review that a session starts takes model and effort from the person's own file alone, whatever `from` names (§4.3).
 
 The project layers may set: the default scope; the default reviewer and
 verifier models; the `deep` dimension list, cap and verifier batching; the
@@ -423,6 +430,9 @@ is named is read from a copy instead: what is staged, a commit, a tree, or a pat
   the project, build tools find the project's own files above it, and Cargo refuses. Under
   `.claude`, Claude Code refuses to write. The person allows the folder once
   in Claude Code's settings (`permissions.additionalDirectories`); the plugin does not allow it itself.
+- **Whether that is there is looked for** in the settings files that Claude Code reads: those managed for the computer, the person's (by `CLAUDE_CONFIG_DIR` where that is set), the project's
+  two, and the main checkout's local one. `access` of a start and `copies` of `settings` name the file that has it, and whether that counts only for sessions started in that project, or say that it was not found, and point out the setting at the top level of a file, where it does
+  nothing. It is never called allowed or not: `--add-dir`, a rule or the session's mode may allow it, and a rule may deny it. So it is only told, and nothing is refused for it. Nothing else in those files is told, and none is written.
 - **Build output goes first:** at the finish the program removes from the copy what git ignores there, by the
   `.gitignore` files in it and the person's excludes, asked with an index of its own for each time: two starts at once shared one at first,
   and without an index git takes nothing for tracked. Two copies held 10 GB each for hours, until their findings

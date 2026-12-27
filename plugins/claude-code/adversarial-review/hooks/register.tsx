@@ -18,6 +18,7 @@ import {
   describeRun,
   excerpt,
   filterFindings,
+  mainCheckout,
   isRunId,
   namesWorktree,
   quietMinutes,
@@ -681,7 +682,10 @@ async function runGit($: EngineInterface, cwd: string, args: string[], stdin?: s
 }
 
 async function buildFolders($: EngineInterface, root: string): Promise<string[]> {
-  for (const path of configFiles(root, homeFolder, $.plugin.root)) {
+  const likely = mainCheckout(await runGit($, root, ['rev-parse', '--git-dir', '--git-common-dir']))
+  const isCheckout = likely !== '' && (await runGit($, likely, ['rev-parse', '--show-toplevel'])).trim() === likely
+  const main = isCheckout ? likely : ''
+  for (const path of configFiles(root, homeFolder, $.plugin.root, main)) {
     const found = parseBuildFolders(await readOptional($, path))
     if (found !== null) return found
   }

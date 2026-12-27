@@ -140,7 +140,7 @@ fn names(printed: &[u8]) -> Vec<String> {
 }
 
 /// The folder that holds the copies.
-fn copies(home: &Path) -> PathBuf {
+pub(crate) fn copies(home: &Path) -> PathBuf {
 	home.join(COPIES[0]).join(COPIES[1])
 }
 

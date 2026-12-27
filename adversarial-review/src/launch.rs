@@ -13,6 +13,7 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::{
+	access::Access,
 	brief::{focus, on_building, prompt},
 	building::Building,
 	config,
@@ -41,14 +42,6 @@ const THEN: &str = "Launch each of agents with the Agent tool as it stands: \
 	the review holds on disk until it is closed, which the person should hear. Once a finding \
 	has been acted on, record it with action set, and when none is open, end \
 	with action close, by agent. Do not delete the run.";
-
-/// What to do so that a reviewer can read a copy.
-const ACCESS: &str = "The reviewer reads copy, which is outside of the \
-	project, so Claude Code may ask the person or refuse. They can allow it once \
-	for all, in permissions.additionalDirectories of their own settings.json: \
-	~/.cache/adversarial-review. Do not write that yourself. A reviewer that \
-	may not read it stops: finish then with is_failed, and tell the person. For \
-	the next patch of a stack, give tree as its base.";
 
 /// What is to be reviewed.
 #[derive(Clone)]
@@ -513,7 +506,7 @@ pub(crate) fn launch(
 				"diff_command": begun.diff_command,
 				"stat": begun.stat,
 				"notes": notes,
-				"access": ACCESS,
+				"access": home.map(|home| Access::find(&root, home).words()),
 			});
 			// The copy is no repository, and its paths are what is cited.
 			(told_of, names, Parts::new(), false, begun.run, begun.copy)

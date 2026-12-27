@@ -102,7 +102,24 @@ pub fn job(
 	words: [&str; 2],
 	given: &Value,
 ) -> Result<Value, String> {
-	let mut child = Command::new(program())
+	job_with(home, words, given, None)
+}
+
+/// The same with the folder that Claude Code keeps its own settings in, where a
+/// person moved that.
+pub fn job_with(
+	home: &Path,
+	words: [&str; 2],
+	given: &Value,
+	config: Option<&Path>,
+) -> Result<Value, String> {
+	let mut command = Command::new(program());
+	// The tests may run in a session of a person who did.
+	command.env_remove("CLAUDE_CONFIG_DIR");
+	if let Some(config) = config {
+		command.env("CLAUDE_CONFIG_DIR", config);
+	}
+	let mut child = command
 		.args(words)
 		.env("HOME", home)
 		.env("USERPROFILE", home)

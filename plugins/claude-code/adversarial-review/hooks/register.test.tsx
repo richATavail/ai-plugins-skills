@@ -44,6 +44,10 @@ type World = {
   ran: string[]
   machine: { sysname: string; machine: string }
   env: Record<string, string>
+  // The main checkout, where the session is in a linked worktree, and whether
+  // that is a bare repository after all.
+  main?: string
+  isBare?: boolean
   // The tools given to Claude.
   tools: string[]
   // What the review's program was asked, and how it answers.
@@ -207,6 +211,9 @@ function stand(on: On, world: World) {
       }
     }
     if (program !== 'git' || !world.isGit) return said(128)
+    const main = world.main
+    if (main !== undefined && e.argv.includes('--git-common-dir')) return said(0, `${main}/.git/worktrees/w\n${main}/.git\n`)
+    if (main !== undefined && e.argv.includes('--show-toplevel') && e.argv.includes(main)) return said(0, `${world.isBare === true ? '/elsewhere' : main}\n`)
     if (e.argv.includes('--show-toplevel')) return said(0, world.top)
     const ignored = (e.init?.stdin ?? '').split('\0').filter(path => path.endsWith('.log'))
     return ignored.length > 0 ? said(0, `${ignored.join('\0')}\0`) : said(1)
@@ -1052,6 +1059,23 @@ test('on Windows files are picked and sent from where the session is', async ($,
   await ui.press({ key: 'start' })
   expect(world.ran).toEqual(['--path ../lib --path .'])
 })
+
+for (const isBare of [false, true]) {
+  test(`in a linked worktree the picker goes by the ${isBare ? 'shipped settings, with a bare repository' : 'main checkout’s personal file'}`, async ($, on) => {
+    const world = project({})
+    world.main = '/main'
+    world.isBare = isBare
+    world.files = {
+      [`${ROOT}/made/c.ts`]: '',
+      '/main/.claude/adversarial-review.local.toml': '[path]\nbuild_folders = ["made"]\n',
+    }
+    stand(on, world)
+    const ui = await open($, world.cwd)
+    await ui.press({ key: EXISTING })
+    expect((await labels(ui)).some(label => label.includes('made/'))).toBe(true)
+    expect(await shows(ui, 'build output or dependencies?')).toBe(!isBare)
+  })
+}
 
 for (const [system, made] of [['a Mac', project], ['Windows', windows]] as const) {
   test(`on ${system} a link is labeled by where it leads`, async ($, on) => {

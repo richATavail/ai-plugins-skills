@@ -7,9 +7,10 @@
 //! worktree has checked out.
 
 use std::{
-	collections::HashSet,
+	collections::{BTreeMap, HashSet},
 	fs,
 	path::{Path, PathBuf},
+	sync::{Mutex, PoisonError},
 };
 
 use crate::{
@@ -107,10 +108,45 @@ fn is_of(folder: &Path, common: &Path) -> bool {
 	})
 }
 
+/// The main checkouts that were found, by the root they are of, each with what
+/// that root's `.git` file said then.
+type Known = Mutex<BTreeMap<PathBuf, (String, PathBuf)>>;
+
+/// Looks for the main checkout of a linked worktree unless that was found
+/// already: several parts of one call ask. The terminal view runs for hours, and
+/// meanwhile either may be moved. Git then writes the worktree's `.git` file
+/// anew, so what was found counts only as long as that says the same.
+fn once(
+	known: &Known,
+	root: &Path,
+	find: impl Fn(&Path) -> Option<PathBuf>,
+) -> Option<PathBuf> {
+	// In any other checkout that is a folder, and there is little to look for.
+	let Ok(says) = fs::read_to_string(root.join(".git")) else {
+		return find(root);
+	};
+	let lock = || known.lock().unwrap_or_else(PoisonError::into_inner);
+	if let Some((said, main)) = lock().get(root)
+		&& *said == says
+		&& main.join(".git").exists()
+	{
+		return Some(main.clone());
+	}
+	let main = find(root)?;
+	lock().insert(root.to_owned(), (says, main.clone()));
+	Some(main)
+}
+
 /// What is most likely the main checkout of the repository that has a worktree
 /// at `root`. Every call of the program asks, and to start git takes a while on
 /// some systems, so that it is one is not looked into.
 fn likely_main(root: &Path) -> Option<PathBuf> {
+	static KNOWN: Known = Mutex::new(BTreeMap::new());
+	once(&KNOWN, root, find_likely_main)
+}
+
+/// Does what [`likely_main`] does, each time.
+fn find_likely_main(root: &Path) -> Option<PathBuf> {
 	if root.join(".git").is_dir() {
 		return Some(stored(root));
 	}
@@ -130,6 +166,12 @@ fn likely_main(root: &Path) -> Option<PathBuf> {
 /// The main checkout of the repository that has a worktree at `root`; `None`
 /// where there is none, and outside of any repository.
 pub(crate) fn main_of(root: &Path) -> Option<PathBuf> {
+	static KNOWN: Known = Mutex::new(BTreeMap::new());
+	once(&KNOWN, root, find_main)
+}
+
+/// Does what [`main_of`] does, each time.
+fn find_main(root: &Path) -> Option<PathBuf> {
 	let likely = likely_main(root)?;
 	// A bare repository may be kept in a folder named `.git` too.
 	let is_it = likely == stored(root)
@@ -137,21 +179,23 @@ pub(crate) fn main_of(root: &Path) -> Option<PathBuf> {
 	is_it.then_some(likely)
 }
 
-/// What is set for the repository with this main checkout.
+/// What is set for the repository with this main checkout, and the file that
+/// says so; `None` for the default.
 ///
 /// # Errors
 /// That it is none of [`WORDS`].
 pub(crate) fn word(
 	main: &Path,
 	home: Option<&Path>,
-) -> Result<&'static str, String> {
+) -> Result<(&'static str, Option<PathBuf>), String> {
 	let set = config::text(main, home, "runs", "place");
+	let file = set.file;
 	let set = set.by_project.or(set.by_person);
 	let Some(set) = set else {
-		return Ok(WORDS[0]);
+		return Ok((WORDS[0], None));
 	};
 	let known = WORDS.into_iter().find(|word| **word == *set);
-	known.ok_or_else(|| {
+	known.map(|word| (word, file)).ok_or_else(|| {
 		format!("runs.place must be {}, not '{set}'", WORDS.join(" or "))
 	})
 }
@@ -180,11 +224,11 @@ impl Place {
 			return Ok(Self::own(folder.to_owned()));
 		};
 		let likely = likely_main(&root);
-		let set = word(likely.as_deref().unwrap_or(&root), home)?;
+		let set = word(likely.as_deref().unwrap_or(&root), home)?.0;
 		// Where the worktree's own files say otherwise they count only if there
 		// is no main checkout, and else it need not be looked into.
 		let is_as_shipped = set == WORDS[0];
-		if is_as_shipped && word(&root, home).is_ok_and(|own| own == set) {
+		if is_as_shipped && word(&root, home).is_ok_and(|own| own.0 == set) {
 			return Ok(Self::own(root));
 		}
 		let main = main_of(&root);
@@ -285,5 +329,34 @@ pub fn reviewed(run: &Path, facts: &Facts) -> Reviewed {
 	Reviewed {
 		is_gone: found.is_none(),
 		root: found.unwrap_or(above),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// The terminal view runs on while a person moves the main checkout.
+	#[test]
+	fn a_main_checkout_that_moved_is_found_again() {
+		let held = tempfile::tempdir().expect("a folder can be made");
+		let held = stored(held.path());
+		let git = |folder: &Path, asked: &[&str]| {
+			let who =
+				["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
+			let ran = git::run(folder, &[&who, asked].concat());
+			assert!(ran.expect("git runs").status.success(), "{asked:?}");
+		};
+		let (main, linked) = (held.join("m"), held.join("w"));
+		fs::create_dir(&main).expect("it is made");
+		git(&main, &["init", "-q", "--template="]);
+		git(&main, &["commit", "-q", "--allow-empty", "-m", "x"]);
+		let name = linked.to_str().expect("a text");
+		git(&main, &["worktree", "add", "-q", name, "-b", "w"]);
+		assert_eq!(main_of(&linked), Some(main.clone()));
+		let moved = held.join("m2");
+		fs::rename(&main, &moved).expect("it moves");
+		git(&moved, &["worktree", "repair", name]);
+		assert_eq!(main_of(&linked), Some(moved));
 	}
 }

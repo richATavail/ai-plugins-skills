@@ -6,8 +6,10 @@
 #   1. this file
 #   2. ~/.claude/adversarial-review.toml             (yours, every repository)
 #   3. <repo>/.claude/adversarial-review.toml        (project, may be committed)
-#   4. <repo>/.claude/adversarial-review.local.toml  (personal, never committed)
-#   5. command-line arguments
+#   4. in a linked worktree, the main checkout's personal file
+#      <main checkout>/.claude/adversarial-review.local.toml
+#   5. <repo>/.claude/adversarial-review.local.toml  (personal, never committed)
+#   6. command-line arguments
 # A key a layer omits keeps the earlier value. Unknown keys are reported
 # and ignored.
 
