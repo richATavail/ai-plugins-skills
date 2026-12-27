@@ -251,9 +251,11 @@ fn approval_line(decision: &Decision, now: Moment) -> Option<String> {
 	))
 }
 
-/// The page with the state of the work, for the session that asked.
+/// The page with the state of the work, for the session that asked. One that
+/// still knows the answers it was given gets only their names: the full words
+/// of all of them would be longer than the rest of the page.
 #[must_use]
-pub fn text(state: &State) -> String {
+pub fn text(state: &State, knows_answers: bool) -> String {
 	let me = state.session.as_ref();
 	let mine = |session: &str| me.is_none_or(|me| me.id == session);
 	let mut page = Page::default();
@@ -337,7 +339,7 @@ pub fn text(state: &State) -> String {
 			format!("{}. {when}: {}", it.id, said(&it.what))
 		}),
 	);
-	add_decisions(&mut page, state);
+	add_decisions(&mut page, state, knows_answers);
 	page.add(
 		"flagged",
 		state.flags.iter().filter_map(|flag| {
@@ -364,7 +366,7 @@ pub fn text(state: &State) -> String {
 }
 
 /// Adds the questions that wait, and what was approved.
-fn add_decisions(page: &mut Page, state: &State) {
+fn add_decisions(page: &mut Page, state: &State, knows_answers: bool) {
 	let me = state.session.as_ref();
 	let is_mine = |raiser: &str| {
 		me.is_none_or(|me| me.id == raiser)
@@ -432,21 +434,36 @@ fn add_decisions(page: &mut Page, state: &State) {
 			quoted(&it.answer)
 		)
 	});
-	let settled = state
-		.settled
-		.iter()
-		.filter(|it| {
-			it.is_decided()
-				&& !state.ended.contains(&it.id)
-				&& !state.approvals.iter().any(|kept| kept.decision == it.id)
-				&& (is_mine(&it.raised_by_session)
-					|| state
-						.open
-						.iter()
-						.any(|look| look.piece.waits_for.contains(&it.id)))
-		})
+	let holds_up = |it: &Decision| {
+		let mut open = state.open.iter();
+		open.any(|look| look.piece.waits_for.contains(&it.id))
+	};
+	let settled = state.settled.iter().filter(|it| {
+		it.is_decided()
+			&& !state.ended.contains(&it.id)
+			&& !state.approvals.iter().any(|kept| kept.decision == it.id)
+			&& (is_mine(&it.raised_by_session) || holds_up(it))
+	});
+	let (whole, named): (Vec<_>, Vec<_>) =
+		settled.partition(|it| !knows_answers || holds_up(it));
+	let settled = whole
+		.into_iter()
 		.filter_map(|it| approval_line(it, state.now));
-	page.add("approved", standing.chain(settled));
+	// Without the answer, so that none is taken for one that it is not.
+	let names: Vec<String> = named
+		.iter()
+		.map(|it| {
+			format!("{} {}", said(&it.id), quoted(&clip(&line(&it.title), 60)))
+		})
+		.collect();
+	let named = (!names.is_empty()).then(|| {
+		format!(
+			"settled since your last compaction, the answers by \
+			 query_ledger with the id: {}",
+			names.join(", ")
+		)
+	});
+	page.add("approved", standing.chain(settled).chain(named));
 }
 
 /// Everything there is on one piece.

@@ -819,6 +819,58 @@ fn a_session_without_a_piece_is_told_no_untruth() {
 	assert!(itself.is_null());
 }
 
+/// A wrong number is seen by its title, or refused.
+#[test]
+fn a_question_that_holds_a_piece_up_is_named() {
+	let project = Project::at_work();
+	let hold = |id: &str| {
+		let input = json!({"action": "change", "piece": "W-05",
+			"waits_for": [id]});
+		let given = json!({"session": "one", "folder": project.ground.root,
+			"tool": "piece", "input": input});
+		foreman::ask::answer(&project.home(), "tool", &given)
+	};
+	let said = hold("D-7KQ2").expect("it is there")["text"].to_string();
+	assert!(said.contains("May a refund go past 90 days?"), "{said}");
+	let refused = hold("D-0000").expect_err("it is not");
+	assert!(refused.to_string().contains("no decision D-0000"));
+}
+
+/// The answers it was given a session knows, until it is compacted. They are
+/// named then, but for those that something waits for.
+#[test]
+fn answers_are_given_in_full_where_they_are_needed() {
+	let project = Project::at_work();
+	let path = project.home().join(".claude/ledger-pane/bin/answer.json");
+	let text = fs::read_to_string(&path).expect("it reads");
+	let mut answer: serde_json::Value =
+		serde_json::from_str(&text).expect("it is JSON");
+	let mut other = answer["decisions"][0].clone();
+	let at = other["raised_at"].clone();
+	other["id"] = json!("D-OLD1");
+	other["title"] = json!("Which rounding?");
+	other["answer"] = json!({"words": "Half to even, in all of it",
+		"at": at, "by": "ledger"});
+	other["settled"] = json!({"outcome": "resolved",
+		"words": "Half to even, in all of it", "at": at});
+	answer["decisions"]
+		.as_array_mut()
+		.expect("a list")
+		.push(other);
+	fs::write(&path, answer.to_string()).expect("it is written");
+	let page = || project.tool("state", json!({})).to_string();
+	assert!(page().contains("D-OLD1") && page().contains("Which rounding?"));
+	assert!(!page().contains("Half to even"), "{}", page());
+	let after = project.ask("one", "compacted", &json!({"trigger": "auto"}));
+	assert!(after.to_string().contains("Half to even"), "{after}");
+	project.tool(
+		"piece",
+		json!({"action": "change", "piece": "W-05",
+		"waits_for": ["D-OLD1"]}),
+	);
+	assert!(page().contains("Half to even"), "{}", page());
+}
+
 /// Those that wait for others are named by where they were asked.
 #[test]
 fn questions_of_other_sessions_say_whose_they_are() {
@@ -881,6 +933,17 @@ fn an_agent_is_as_full_as_its_own_limit_says() {
 	assert!(page().contains("context 75k of 1M (7%) (b3)"));
 	let news = project.ask("one", "tick", &json!({}))["news"].to_string();
 	assert!(news.contains("90k, compacts at 120k (75%)"), "{news}");
+	// W-05 has a commit; what is W-04's has more, and an agent on no piece
+	// has nothing.
+	assert!(news.contains("There is 1 commit."), "{news}");
+	agents(
+		json!([{"what": "began", "id": "b9", "title": "Look", "task": "",
+		"kind": "foreman:worker-120k", "reserve": 33_000},
+		{"what": "sizes", "sizes": [
+			{"id": "b9", "tokens": 90_000, "window": 1_000_000}]}]),
+	);
+	let news = project.ask("one", "tick", &json!({}))["news"].to_string();
+	assert!(news.contains("Nothing is changed there yet"), "{news}");
 	assert!(!news.contains("(b2)"), "{news}");
 	// What the person set for all counts for each, unless its own is less.
 	let mut all = began("b4", "general-purpose");

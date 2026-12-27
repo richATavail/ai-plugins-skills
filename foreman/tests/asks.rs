@@ -489,7 +489,10 @@ fn only_the_persons_own_answers_are_theirs() {
 			json!({"outcome": "dropped", "words": "no more", "at": at})),
 		]}),
 	);
-	let page = desk.page();
+	// The page after a compaction has the answers in full.
+	let after = desk.ask("compacted", &json!({"trigger": "auto"}));
+	let after = after.expect("it is made");
+	let page = after["text"].as_str().expect("it is text").to_owned();
 	let waits = under(&page, "waits").join("\n");
 	assert!(waits.contains("D-OPEN") && waits.contains("holds: not said"));
 	assert!(

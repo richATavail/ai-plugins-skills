@@ -396,9 +396,9 @@ impl Asking {
 
 	/// The page of the state; at its first after a takeover, with what only a
 	/// successor needs.
-	fn page(&mut self, is_agent: bool) -> Result<String> {
+	fn page(&mut self, is_agent: bool, is_first: bool) -> Result<String> {
 		let state = self.look(Whole::None)?;
-		let mut text = page::text(&state);
+		let mut text = page::text(&state, !is_first && !is_agent);
 		if is_agent {
 			return Ok(text);
 		}
@@ -520,7 +520,7 @@ impl Asking {
 			Some(other) => {
 				refused(format!("only is context or done, not {}", line(other)))
 			}
-			None => self.page(is_agent),
+			None => self.page(is_agent, false),
 		}
 	}
 
@@ -558,6 +558,8 @@ impl Asking {
 				Ok,
 			)
 		};
+		let asked = given.waits_for.clone().unwrap_or_default();
+		let holding = self.questions_in_words(&asked)?;
 		let answer = match call.action.as_str() {
 			"start" => {
 				let write = self.store.write()?;
@@ -575,7 +577,7 @@ impl Asking {
 				};
 				format!(
 					"{id} is started. Name {id} in the task of each agent that \
-					 works on it{workers}"
+					 works on it{workers}{holding}"
 				)
 			}
 			"start_wave" => {
@@ -600,7 +602,7 @@ impl Asking {
 				let write = self.store.write()?;
 				piece::change(&write, &project, id, &given, now)?;
 				write.commit()?;
-				format!("{id} is changed")
+				format!("{id} is changed{holding}")
 			}
 			"drop" => {
 				let subject = wanted_subject()?;
@@ -1077,10 +1079,29 @@ impl Asking {
 				.compacted()
 				.map(|it| format!(", {it} already"))
 				.unwrap_or_default();
+			let begun = match agent.piece {
+				Some(id) => what_is_begun(&write, &self.project, id)?,
+				None => None,
+			};
+			let advice = begun.map_or_else(
+				|| {
+					"Nothing is changed there yet, so a fresh agent would \
+					 have to read it all again: have this one write down \
+					 what it found, and go on"
+						.to_owned()
+				},
+				|begun| {
+					format!(
+						"There is {begun}. If what is left stands by itself, \
+						 have it finish at a good point and give that to a \
+						 fresh agent; else let it go on"
+					)
+				},
+			);
 			news.push(format!(
 				"The context of the agent \"{}\"{piece} ({}) is filling up: \
-				 {size} ({percent}%){compacted}. Unless it is nearly done, have it finish at \
-				 a good point, and give what is left to a fresh one.",
+				 {size} ({percent}%){compacted}. {advice}. It is compacted by \
+				 itself, and goes on after it.",
 				agent.title, agent.id
 			));
 		}
@@ -1153,7 +1174,7 @@ impl Asking {
 			|row| row.get(0),
 		)?;
 		if is_new {
-			let page = self.page(false)?;
+			let page = self.page(false, true)?;
 			news.push(format!("{TAKEN}\n\n{page}"));
 		}
 		let formers = session::formers(self.store.read(), &self.session)?;
@@ -1229,6 +1250,37 @@ impl Asking {
 		}
 		write.commit()?;
 		Ok(news)
+	}
+
+	/// The questions that a piece is to wait for, by their titles, so that a
+	/// wrong number is seen. One that the ledger does not have is refused: it
+	/// would hold the piece up for good.
+	fn questions_in_words(&self, ids: &[String]) -> Result<String> {
+		let settings = Settings::of(&self.home, Path::new(&self.project));
+		if ids.is_empty() || !settings.reads_ledger {
+			return Ok(String::new());
+		}
+		let read = ledger::read(&self.home, &self.project, self.now, ids);
+		let Some(found) = read.read() else {
+			return Ok(String::new());
+		};
+		let mut names = Vec::new();
+		for id in ids {
+			let it = found.decisions.iter().find(|it| it.id == id.trim());
+			let Some(it) = it else {
+				return refused(format!(
+					"this project's ledger has no decision {}",
+					line(id)
+				));
+			};
+			let settled = if it.settled.is_some() {
+				", which is settled"
+			} else {
+				""
+			};
+			names.push(format!("{} \"{}\"{settled}", it.id, line(&it.title)));
+		}
+		Ok(format!(". It waits for {}", names.join(" and ")))
 	}
 
 	/// The types of agent that compact at a size of their own, for a session
@@ -1417,7 +1469,7 @@ impl Asking {
 		)?;
 		session::set_compacted_at(&write, &self.session, before)?;
 		write.commit()?;
-		let text = self.page(false)?;
+		let text = self.page(false, true)?;
 		let write = self.store.write()?;
 		session::set_compacted_at(&write, &self.session, Some(self.now))?;
 		write.commit()?;
@@ -1525,7 +1577,7 @@ impl Asking {
 		let write = self.store.write()?;
 		session::give(&write, &self.project, (&from, &self.session), self.now)?;
 		write.commit()?;
-		let page = self.page(false)?;
+		let page = self.page(false, true)?;
 		Ok(json!({
 			"text": format!("This session has the work of the session of {label} now."),
 			"prompt": format!("{TAKEN}\n\n{page}"),
@@ -1570,6 +1622,25 @@ impl Asking {
 		write.commit()?;
 		Ok(Value::Null)
 	}
+}
+
+/// What a piece has by now, `2 commits and 1 file not committed`; `None` where
+/// nothing is changed yet.
+fn what_is_begun(
+	read: &rusqlite::Connection,
+	project: &str,
+	id: PieceId,
+) -> Result<Option<String>> {
+	let piece = piece::find(read, project, id)?;
+	let standing = Grounds::of(project).piece(&piece, false, Moment::now());
+	let (commits, files) = (standing.commits, standing.changes);
+	let commits =
+		(commits > 0).then(|| crate::text::counted(commits, "commit"));
+	let files = (files > 0).then(|| {
+		format!("{} not committed", crate::text::counted(files, "file"))
+	});
+	let all: Vec<String> = commits.into_iter().chain(files).collect();
+	Ok((!all.is_empty()).then(|| all.join(" and ")))
 }
 
 /// Whether an agent that ends leaves its piece with changes that nobody

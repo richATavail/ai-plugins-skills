@@ -2,6 +2,14 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.1.4**
+
+Mended after the first hour of a real wave:
+
+- Answers that you gave no longer fill the state page. They are there in full where they are needed: on the page after a compaction or a handover, where they stand for good, and where an open piece waits for one. Else only the questions are named.
+- The message that an agent's context fills up says what its piece has by now, and advises by that: a fresh agent is of use only where something is done already.
+- A piece that is to wait for a question is answered with that question's title, and a number that the ledger does not have is refused.
+
 **New in 0.1.3**
 
 Mended after a first user's report:

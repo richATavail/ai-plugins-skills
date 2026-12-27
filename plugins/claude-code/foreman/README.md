@@ -279,6 +279,9 @@ Four tools: `state` (the page, one piece, or a search in what is done), `piece` 
 to do later, and approvals that stand) and `compact`. An agent can only read the state. No tool can retire work, answer
 a question for you, end an approval or take over a session's work.
 
+Your answers are on the page in full after each compaction, and always where they stand for good or a piece waits for them. In
+between only their questions are named, since the session knows them.
+
 **What counts as your approval** comes only from the ledger, word for word, and says who answered: you, Claude recording it from
 the chat, or nobody, when the question closed by itself.
 
