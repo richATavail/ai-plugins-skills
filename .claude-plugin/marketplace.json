@@ -21,16 +21,16 @@
       "name": "foreman",
       "source": {
         "source": "archive",
-        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/foreman-0.1.0/foreman.zip",
-        "sha256": "acb2944172c81a01ab0868fab1fbc70be903fadf742d626a6ca5e6b1c2941359"
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/foreman-0.1.1/foreman.zip",
+        "sha256": "0e6ac6b9b17c684924e5ee4512fd6e8a86e253ca0ec98c8ae774eb7d4071dda7"
       }
     },
     {
       "name": "ledger-pane",
       "source": {
         "source": "archive",
-        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/ledger-pane-3.3.0/ledger-pane.zip",
-        "sha256": "f67fe503cfed792388350184fd552a18bb685f92505248699976c8e052232f81"
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/ledger-pane-3.4.0/ledger-pane.zip",
+        "sha256": "a21131c1acb398be2e5f7dc6542ca0c77345b34da7b4b9fd091f652ec94b9dc1"
       }
     }
   ]
