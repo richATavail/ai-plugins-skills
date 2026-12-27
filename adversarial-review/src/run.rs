@@ -906,7 +906,12 @@ impl Run {
 	/// # Errors
 	/// Which file is not there or is damaged, and where.
 	pub fn read(folder: &Path) -> Result<Self, String> {
-		Self::with(folder, facts(&file(folder, "run.json")?)?)
+		let mut facts = pair::facts_of(folder)?;
+		if facts.state == "running" {
+			// Its reviewer may read the report, and is not to hear of another.
+			(facts.pair, facts.asked_as) = (None, None);
+		}
+		Self::with(folder, facts)
 	}
 
 	/// Reads a run from its folder but for its facts, which are given.
@@ -937,7 +942,7 @@ impl Run {
 	/// # Errors
 	/// As for [`Run::read`].
 	pub fn standing(folder: &Path) -> Result<(Facts, Vec<Finding>), String> {
-		let facts = facts(&file(folder, "run.json")?)?;
+		let facts = pair::facts_of(folder)?;
 		let given = written(folder, "findings.jsonl")?;
 		Ok((facts, lines(&given, "findings.jsonl", finding)?))
 	}

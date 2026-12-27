@@ -15,6 +15,7 @@ use crate::{
 	json::{Object, line},
 	left::Left,
 	note::mend,
+	pair,
 	path::told,
 	place::reviewed,
 	program::Program,
@@ -91,6 +92,8 @@ pub(crate) fn finish_held(
 	home: Option<&Path>,
 ) -> Result<Ended, String> {
 	let mut meta = meta(run)?;
+	// Its reviewer is done, so it may name the other of two by now.
+	pair::take_in(run, &mut meta);
 	let state = meta.get("state").and_then(Value::as_str);
 	if state != Some("running") {
 		let state = state.unwrap_or("not running");
@@ -163,6 +166,7 @@ pub(crate) fn finish_held(
 	let Some(mut read) = complete else {
 		meta.insert("state".into(), ended.state.into());
 		store_meta(run, &meta)?;
+		pair::clear_aside(run);
 		// It was spent all the same.
 		let of_it = facts(&line(&meta)).ok();
 		ended.cost = of_it.and_then(|facts| cost::of_run(run, &facts));
@@ -175,6 +179,7 @@ pub(crate) fn finish_held(
 	let report = run.join("report.html");
 	replace(&report, &page(&read))?;
 	store_meta(run, &meta)?;
+	pair::clear_aside(run);
 	ended.report = Some(report);
 	let mut live: Vec<_> = read
 		.findings

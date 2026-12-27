@@ -9,7 +9,7 @@ including code you wrote yourself, and it never fixes anything or commits.
 ## Use
 
 ```
-/adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [--goal "<what must be true>" | --goal-from <tracker id>] [--profile <name>] [--since <run>] [--second <profile>] [--build <command> [--program <path>] | --program [<path> --built-from <commit>] | --no-program] [--no-build] [--no-wovenspec] [deep]
+/adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [--goal "<what must be true>" | --goal-from <tracker id>] [--profile <name>] [--since <run>] [--second <profile>] [--second-goal "<what must be true>"] [--build <command> [--program <path>] | --program [<path> --built-from <commit>] | --no-program] [--no-build] [--no-wovenspec] [deep]
 ```
 
 - **No arguments** asks a few questions: the scope (the whole branch against its
@@ -23,7 +23,8 @@ including code you wrote yourself, and it never fixes anything or commits.
 - **`--since <run>`** is a second look: it reviews what changed since the state that run saw, or since `--base`, and checks off what was
   found there. See [Take a second look](../../README.md#take-a-second-look).
 - **`--second <profile>`** has a second reviewer look at the same exact state, blind to the first, and compares what they
-  found. See [Two reviewers](../../README.md#two-reviewers-blind-to-each-other).
+  found. **`--second-goal "<text>"`** gives the second one a goal of its own. See
+  [Two reviewers](../../README.md#two-reviewers-blind-to-each-other).
 - **`--build <command>`** with `--program <path>` lets the reviewer of an exact state build the program in its
   copy and run it; **`--built-from <commit>`** goes with a program that is there already, and
   **`--no-program`** leaves out the one in your settings, and `--program` alone asks for it where it waits for that. See

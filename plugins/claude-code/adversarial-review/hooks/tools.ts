@@ -93,9 +93,12 @@ const SECOND = object(
     profile: text('a profile by its name in the settings, for its model and effort; the checklist and documents are the first one’s'),
     model: text('a model by its name in the settings; left out, the profile’s or the default'),
     effort: oneOf(['low', 'medium', 'high', 'xhigh', 'max'], 'how hard it thinks; left out, the profile’s or the default'),
+    goal: text(
+      'what must be true, for the second alone, as in goal; an empty text for a blind one. Left out, it is the first one’s. With goal alone the model and effort are the first one’s',
+    ),
   },
   [],
-  'for an exact state: has a second reviewer look at the same, blind to the first, with at least one of these. It costs a second review, so it is for changes that can lose data or cannot be taken back',
+  'for an exact state: has a second reviewer look at the same, blind to the first, with at least one of these. Another model shows what the first overlooks; another goal suits a large change, such as whether its rule is right, and what a person meets. It costs a second review, so it is for changes that can lose data or cannot be taken back',
 )
 
 const CHECKS = list(
@@ -219,7 +222,7 @@ export const TOOLS: readonly Tool[] = [
     description:
       'The runs of /adversarial-review. settings gives what is set here; start begins one that a person asked for, writes the reviewer’s ' +
       'brief, and gives the agents or the workflow to launch; finish ends one and gives ' +
-      'the report, the conclusion, what was not checked, counts and high findings, what it cost at list prices, and for an exact state in moved_on how the worktree differs from it by now, what became of an earlier review’s findings in earlier and in since_gap what came after it and was not looked at, whether a program that was there was replaced meanwhile, what the reviewers left of their trials, and in holds what the review holds on disk, once what git ignores in the reviewer’s copy, such as build output, was removed; list and find say where runs stand, what they hold on disk now, what in one cannot be read, and, where the worktrees of a repository share one place for them, the root that its files are in; set records what became of findings; compare puts the two reviews of a start with second side by side, and keeps which of their findings are one defect; verdicts records what ' +
+      'the report, the conclusion, what was not checked, counts and high findings, what it cost at list prices, and for an exact state in moved_on how the worktree differs from it by now, what became of an earlier review’s findings in earlier and in since_gap what came after it and was not looked at, whether a program that was there was replaced meanwhile, what the reviewers left of their trials, and in holds what the review holds on disk, once what git ignores in the reviewer’s copy, such as build output, was removed; list and find say where runs stand, what they hold on disk now, what in one cannot be read, and, where the worktrees of a repository share one place for them, the root that its files are in; set records what became of findings; compare puts the two reviews of a start with second, or any two of one state, side by side, and keeps which of their findings are one defect; verdicts records what ' +
       'verifiers made of them; close marks a run whose findings are all dealt with; reopen undoes that. Never edit a run’s files yourself.',
     inputSchema: object(
       {
@@ -262,7 +265,8 @@ export const TOOLS: readonly Tool[] = [
         building: BUILDING,
         since: SINCE,
         second: SECOND,
-        same: list({ type: 'array', items: { type: 'string' } }, 'compare: the findings that are one defect, each pair as the ID in this run and the ID in the other; empty where none is. Left out, compare only tells'),
+        with: text('compare: another finished run of the same state, base and paths, which need not have been started together with this one; left out, the other of its pair'),
+        same: list({ type: 'array', items: { type: 'string' } }, 'compare: the findings that are one defect, each pair as the ID in this run and the ID in the other; empty where none is. It is kept in both, if they lie in one folder, and a run keeps one partner. Left out, compare only tells'),
         failed: texts('finish: the reviewers that did not finish, such as P2, or D2 of a deep review'),
         is_failed: { type: 'boolean', description: 'finish: true when no reviewer finished' },
         status: text(

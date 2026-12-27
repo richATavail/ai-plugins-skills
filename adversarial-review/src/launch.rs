@@ -202,8 +202,8 @@ fn start_from(
 	Ok(())
 }
 
-/// Starts two reviews of the same, the second done with something else, and says
-/// how they go on.
+/// Starts two reviews of the same, the second done with something else or, with
+/// `goal`, for something else, and says how they go on.
 ///
 /// # Errors
 /// Why they are not, with nothing made.
@@ -211,14 +211,18 @@ pub(crate) fn launch_two(
 	cwd: &Path,
 	order: Order<'_>,
 	second: Asked<'_>,
+	goal: Option<String>,
 	home: Option<&Path>,
 	now: SystemTime,
 ) -> Result<Value, String> {
-	if second.profile.or(second.model).or(second.effort).is_none() {
-		return Err("second needs a profile, model or effort: what the other \
-		            review is done with"
+	let is_other = second.profile.or(second.model).or(second.effort).is_some();
+	if !is_other && goal.is_none() {
+		return Err("second needs a profile, model, effort or goal: what the \
+		            other review is done with, or what for"
 			.into());
 	}
+	// With another goal alone it is done as the first is.
+	let second = if is_other { second } else { order.asked };
 	if order.is_deep {
 		return Err(
 			"a deep review has several reviewers already, so there is \
@@ -237,8 +241,15 @@ pub(crate) fn launch_two(
 	if order.is_by_session {
 		settings.allow(&chosen, &root, home)?;
 	}
+	let (goal, goal_source) = match goal {
+		None => (order.goal.clone(), order.goal_source.clone()),
+		Some(goal) if goal.trim().is_empty() => (goal, "none".into()),
+		Some(goal) => (goal, "argument".into()),
+	};
 	let other = Order {
 		asked: second,
+		goal,
+		goal_source,
 		like: Some(settings.choose(order.asked, order.is_by_session)?),
 		..order.clone()
 	};
@@ -252,9 +263,11 @@ pub(crate) fn launch_two(
 	};
 	let made = launch(cwd, other, home, now).and_then(|mut second| {
 		let other = run_of(&second).ok_or("there is nothing to review")?;
+		let told = second.as_object_mut();
+		let asked_as = told.and_then(|told| told.remove("asked_as"));
 		let joined =
 			if first["tree"] == second["tree"] {
-				pair::join(&run, &other)
+				pair::join(&run, &other, asked_as)
 			} else {
 				Err("what is staged changed while the reviews began; start them \
 			     again"
@@ -525,6 +538,10 @@ pub(crate) fn launch(
 		told_of["notes"] = notes.into_iter().chain([kept]).collect();
 	}
 	told_of["building"] = choices.building.told();
+	if let Some(first) = &chosen.asked_as {
+		// For who joins the two: it says that there is a first.
+		told_of["asked_as"] = first.clone().into();
+	}
 	if !order.is_deep {
 		let agents = agents(&run, &root, &parts, &chosen);
 		let count = agents.as_array().map_or(0, Vec::len);

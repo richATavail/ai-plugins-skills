@@ -503,12 +503,16 @@ it, and that is all that keeps it apart.
 
 ### 5.11 Two reviewers, blind to each other
 
-`second`, with a profile, a model or an effort, has one start make two runs of the same exact state. Each has a folder, a
-copy, a report and a conclusion of its own, and `pair` in `run.json` with the other's name. The briefs are the same, by the first
+`second`, with a profile, a model, an effort or a goal, has one start make two runs of the same exact state. Each has a folder, a
+copy, a report and a conclusion of its own, and once it is over `pair` in `run.json` with the other's name. The briefs are the same but for a goal of the second's own, by the first
 one's checklist and documents, and say nothing of it: of a profile the second takes the model and the effort alone. Where its own checklist or documents would have been others, `asked_as` in `run.json` names the first one's profile (empty for none), and the report, the pane and the table by profile say "quick, asked as data". It is for the few changes that can lose data or cannot be taken back: it costs a second review.
 
 - **One state:** both must be of one tree, else both are taken away and the start is refused. So it is for exact states
   only, and not for `deep`. The person's leave is asked for both before anything is made.
+- **A goal of its own** for the second: of 17 findings on one large change, reviewed by one model for two goals, only one was the same. With a goal alone the model and
+  the effort are the first one's. Where the goals differ the comparison shows both, since what only one found may lie outside of what the other was asked.
+- **While a reviewer is at work its run's folder does not name the other.** One read it there. `pair` and `asked_as` lie in `pair-<run id>.json` beside the
+  runs, and the finish takes them into `run.json`. To name it in the first run alone would leave the first reviewer to see it.
 - **Nothing holds an agent back** from reading what its user can. When one stops, Claude Code tells the plugin where its transcript
   is (`SubagentStop`), and the program looks there for the other run's name. Its form is not gone by, only that text. The comparison
   says whether one came across the other, or that nobody looked. What an agent is asked after its review does not count. Watching each tool call was not chosen: the plugin
@@ -516,6 +520,8 @@ one's checklist and documents, and say nothing of it: of a profile the second ta
 - **`compare`** gives what both found, and in `maybe` those that stand within ten lines of each other. Which are one
   defect says whoever read both, with `same`, which is kept in both runs; the program does not guess. It gives `also_at` of each
   finding, since one review may say there what the other has as a finding of its own.
+- **Any two of one state** can be compared, with `with`: the same tree, the same tree to compare with, and the same paths, whatever the model, effort or goal. With `same` they become partners (`joined`),
+  and it is said that nobody looked whether one saw the other. A run keeps one partner, so that nothing kept is overwritten; a third one is only told of. Both are held while it is written. A second look is not compared with the review whose findings it was given.
 - The report and the terminal view show the comparison in either run, with what became of each finding and what each cost. Each run is
   settled by itself.
 
@@ -524,6 +530,7 @@ one's checklist and documents, and say nothing of it: of a profile the second ta
 ```
 .adversarial-review/
   current                    pointer to the active run's directory
+  pair-<run-id>.json         §5.11: the other of two, while this one is at work
   <run-id>/
     run.json                 run id, variant, review kind, mode, scope, base
                              commit, reviewer model and effort, profile,

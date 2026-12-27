@@ -167,6 +167,47 @@ impl Project {
 	}
 }
 
+impl Project {
+	/// How many files beside the runs keep what no reviewer is to see yet.
+	fn asides(&self) -> usize {
+		let out = self.root().join(".adversarial-review");
+		let entries = fs::read_dir(out).expect("it is there").flatten();
+		let names = entries.map(|entry| entry.file_name());
+		names
+			.filter(|name| name.to_string_lossy().starts_with("pair-"))
+			.count()
+	}
+
+	/// A finished review of what is staged, with a finding; `more` as for
+	/// [`Project::ask`].
+	fn single(&self, more: Value) -> PathBuf {
+		let run = self.begin(more);
+		self.found(&run, "F1", 10, "it loses data");
+		self.finish(&run);
+		run
+	}
+
+	/// Compares two that need not have been started together.
+	fn compare_with(
+		&self,
+		run: &Path,
+		with: &Path,
+		same: Value,
+	) -> Result<Value, String> {
+		let mut given = json!({"action": "compare", "run": run, "with": with});
+		if !same.is_null() {
+			given["same"] = same;
+		}
+		self.tool("run", given)
+	}
+}
+
+/// The name of a run.
+fn name(run: &Path) -> String {
+	let name = run.file_name().expect("a name");
+	name.to_str().expect("a text").to_owned()
+}
+
 /// Each has its own model and folder, and neither hears of the other.
 #[test]
 fn one_start_gives_two_reviews() {
@@ -198,11 +239,25 @@ fn one_start_gives_two_reviews() {
 		paths[0].rsplit('/').next().expect("a name").to_owned()
 	};
 	assert!(!text(Path::new(&one[0]), "brief.md").contains(&id(&two)));
+	// Nor does anything in its own folder tell a reviewer at work of it.
+	let names = |own: &[String; 2], other: &[String; 2]| {
+		let files = fs::read_dir(&own[0]).expect("it is there").flatten();
+		let mut files = files.filter(|file| file.path().is_file());
+		files.any(|file| {
+			let text = fs::read_to_string(file.path()).expect("it is text");
+			text.contains(&id(other)) || text.contains("asked_as")
+		})
+	};
+	assert!(!names(&one, &two) && !names(&two, &one));
+	project.finish(Path::new(&one[0]));
+	assert!(names(&one, &two) && !names(&two, &one));
+	project.finish(Path::new(&two[0]));
 	for (own, other) in [(&one, &two), (&two, &one)] {
 		let facts = text(Path::new(&own[0]), "run.json");
 		let facts: Value = serde_json::from_str(&facts).expect("JSON");
 		assert_eq!(facts["pair"]["run"], id(other));
 	}
+	assert_eq!(project.asides(), 0);
 }
 
 /// A refused start leaves nothing behind.
@@ -215,7 +270,7 @@ fn two_reviews_need_leave_and_one_state() {
 	};
 	refused(json!({"second": {"model": "fable"}}), "may not use fable");
 	refused(json!({"second": {"model": "none"}}), "no model 'none'");
-	refused(json!({"second": {}}), "profile, model or effort");
+	refused(json!({"second": {}}), "profile, model, effort or goal");
 	let live = json!({"scope": "uncommitted"});
 	refused(json!({"second": other(), "change": live}), "exact state");
 	let runs = project.root().join(".adversarial-review");
@@ -556,4 +611,428 @@ fn it_is_told_whether_one_saw_the_other() {
 	let single = project.begin(json!({}));
 	saw(&single, "{}\n");
 	assert!(!text(&single, "run.json").contains("pair"));
+}
+
+/// What is asked may differ in place of who is asked, and each hears only its
+/// own.
+#[test]
+fn the_second_may_have_a_goal_of_its_own() {
+	let project = Project::new(LEAVE);
+	let first = json!({
+		"goal": "The rule holds.", "model": "sonnet", "effort": "medium",
+	});
+	let begin = |second: Value| {
+		let mut given = first.clone();
+		given["second"] = second;
+		let begun = project.ask(given).expect("it begins");
+		let run = |of: &Value| {
+			PathBuf::from(of["run"].as_str().expect("there is one"))
+		};
+		(run(&begun), run(&begun["second"]), begun)
+	};
+	let goal = json!({"goal": "People understand it."});
+	let (one, two, begun) = begin(goal.clone());
+	// Alone it leaves the rest as it is for the first.
+	assert_eq!(begun["agents"][1]["model"], "sonnet");
+	assert_eq!(begun["agents"][1]["effort"], "medium");
+	let briefs = [text(&one, "brief.md"), text(&two, "brief.md")];
+	let has = |at: usize, words: &str| briefs[at].contains(words);
+	assert!(has(0, "The rule holds.") && !has(0, "People understand"));
+	assert!(has(1, "People understand") && !has(1, "The rule holds."));
+	project.finish(&one);
+	project.finish(&two);
+	let told = project.compare(&one, Value::Null).expect("it is told");
+	assert_eq!(told["this"]["goal"], "The rule holds.");
+	assert_eq!(told["other"]["goal"], "People understand it.");
+	for run in [&one, &two] {
+		let page = text(run, "report.html");
+		let compared = page.split("Compared with another").nth(1);
+		let compared = compared.expect("it is compared");
+		assert!(compared.contains("The rule holds."), "{page}");
+		assert!(compared.contains("People understand it."), "{page}");
+	}
+
+	let both = json!({"goal": "", "model": "opus", "effort": "high"});
+	let (_, two, begun) = begin(both);
+	assert_eq!(begun["agents"][1]["model"], "opus");
+	let facts = Run::standing(&two).expect("it is read").0;
+	assert_eq!((&*facts.review, &*facts.goal_source), ("blind", "none"));
+
+	// With one goal for both nothing is said of it.
+	let (one, two, _) = begin(json!({"model": "opus"}));
+	assert!(text(&two, "brief.md").contains("The rule holds."));
+	project.finish(&one);
+	project.finish(&two);
+	let told = project.compare(&one, Value::Null).expect("it is told");
+	assert_eq!(told["this"]["goal"], Value::Null);
+	assert!(!text(&one, "report.html").contains("was asked"));
+}
+
+/// A person gives the same by a command.
+#[test]
+fn a_person_s_second_has_a_goal_too() {
+	let project = Project::new("");
+	let given = json!({
+		"action": "start", "change": {"scope": "staged"},
+		"choices": {
+			"goal": "One.", "goal_source": "argument", "variant": "generic",
+			"mode": "base", "described": "it",
+		},
+		"second": {"goal": "Two."},
+	});
+	let begun = project.tool("run", given).expect("it begins");
+	let run = begun["second"]["run"].as_str().expect("there is one");
+	assert!(text(Path::new(run), "brief.md").contains("Two."));
+}
+
+/// Two that somebody started by hand are compared like two of one start.
+#[test]
+fn any_two_reviews_of_one_state_are_compared() {
+	let project = Project::new(LEAVE);
+	let one = project.single(json!({"goal": "The rule holds."}));
+	// The same commit, by its tree.
+	let base = git(&project.root(), &["rev-parse", "HEAD^{tree}"]);
+	let two = project.single(json!({
+		"change": {"scope": "staged", "base": base.trim()},
+	}));
+	let before = text(&one, "run.json");
+	let told = project
+		.compare_with(&one, &two, Value::Null)
+		.expect("it is told");
+	assert_eq!(told["is_compared"], false);
+	assert_eq!(told["maybe"], json!([["F1", "F1"]]));
+	let seen = told["seen"].as_str().expect("a text");
+	assert!(seen.contains("not started together"), "{seen}");
+	assert_eq!(text(&one, "run.json"), before, "nothing is kept yet");
+
+	let same = json!([["F1", "F1"]]);
+	project
+		.compare_with(&one, &two, same.clone())
+		.expect("it is kept");
+	for (run, other) in [(&one, &two), (&two, &one)] {
+		let told = project.compare(run, Value::Null).expect("it is told");
+		assert_eq!(told["is_compared"], true);
+		let page = text(run, "report.html");
+		assert!(page.contains("not started together"), "{page}");
+		let kept: Value =
+			serde_json::from_str(&text(run, "run.json")).expect("JSON");
+		assert_eq!(kept["pair"]["run"], name(other));
+	}
+	// A second look goes by both then.
+	project.stage("3\n");
+	let next = project.begin(json!({"since": one}));
+	assert!(text(&next, "brief.md").contains("### B-F1"));
+	project.stage("2\n");
+
+	// Each keeps the partner it has, and is told beside a third all the same.
+	let three = project.single(json!({}));
+	let told = project.compare_with(&three, &one, Value::Null);
+	assert_eq!(told.expect("it is told")["maybe"], json!([["F1", "F1"]]));
+	let why = project
+		.compare_with(&three, &one, same.clone())
+		.expect_err("it is not kept");
+	assert!(why.contains(&name(&two)), "{why}");
+	assert!(!text(&three, "run.json").contains("pair"));
+	let told = project.compare(&two, Value::Null).expect("it is told");
+	assert_eq!(told["is_compared"], true);
+	// Their own partner may be named as well, and what was said be changed.
+	let told = project.compare_with(&two, &one, json!([]));
+	assert_eq!(told.expect("it is kept")["both"], json!([]));
+}
+
+/// What differs besides who looked, and for what, is no comparison.
+#[test]
+fn reviews_of_other_states_are_not_compared() {
+	let project = Project::new(LEAVE);
+	let one = project.single(json!({}));
+	let refused = |with: &Path, words: &str| {
+		let why = project.compare_with(&one, with, Value::Null);
+		let why = why.expect_err("it is refused");
+		assert!(why.contains(words), "{words}: {why}");
+	};
+	refused(&one, "itself");
+	let unit = json!({"change": {"scope": "staged", "unit": "a.py"}});
+	refused(&project.single(unit), "paths");
+	let empty = git(
+		&project.root(),
+		&["hash-object", "-t", "tree", "-w", "--stdin"],
+	);
+	let base = json!({"scope": "staged", "base": empty.trim()});
+	refused(&project.single(json!({"change": base})), "compared with");
+	let live = json!({"change": {"scope": "uncommitted"}});
+	refused(&project.single(live), "exact state");
+	refused(&project.begin(json!({})), "not complete");
+	project.stage("3\n");
+	refused(&project.single(json!({})), "another state");
+}
+
+/// Whatever ends or takes away a run takes what is kept beside it along.
+#[test]
+fn nothing_is_left_beside_the_runs() {
+	let project = Project::new(LEAVE);
+	let (one, two) = project.two();
+	assert_eq!(project.asides(), 2);
+	let failed = json!({"action": "finish", "run": one, "is_failed": true});
+	project.tool("run", failed).expect("it ends");
+	assert_eq!(project.asides(), 1);
+	assert!(text(&one, "run.json").contains(&name(&two)));
+	// As where the finish was cut off before it took the file away.
+	let aside = two.with_file_name(format!("pair-{}.json", name(&two)));
+	let kept = fs::read_to_string(&aside).expect("it is there");
+	project.finish(&two);
+	fs::write(&aside, kept).expect("written");
+	let close = json!({"action": "close", "run": two, "by": "agent"});
+	project.tool("run", close).expect("it closes");
+	project
+		.tool("delete", json!({"run": two}))
+		.expect("it is deleted");
+	assert_eq!(project.asides(), 0);
+}
+
+/// Pairs of 0.17.0 and 0.18.0 have each other's name from the start.
+#[test]
+fn a_pair_of_an_older_version_is_read() {
+	let project = Project::new(LEAVE);
+	let (one, two) = project.two();
+	for (run, other) in [(&one, &two), (&two, &one)] {
+		let mut kept: Value =
+			serde_json::from_str(&text(run, "run.json")).expect("JSON");
+		kept["pair"] = json!({"run": name(other)});
+		fs::write(run.join("run.json"), kept.to_string()).expect("written");
+		let aside = run.with_file_name(format!("pair-{}.json", name(run)));
+		fs::remove_file(aside).expect("it is there");
+	}
+	project.write("transcript.jsonl", "{}\n");
+	let transcript = project.held.path().join("transcript.jsonl");
+	let home = project.held.path().join("home");
+	for run in [&one, &two] {
+		let given = json!({"run": run, "transcript": transcript});
+		common::job(&home, ["plugin", "saw"], &given).expect("looked at");
+		project.finish(run);
+	}
+	let told = project.compare(&one, Value::Null).expect("it is told");
+	let seen = told["seen"].as_str().expect("a text");
+	assert!(seen.starts_with("Neither"), "{seen}");
+}
+
+/// The pair that a run keeps.
+fn pair_of(run: &Path) -> Value {
+	let kept: Value =
+		serde_json::from_str(&text(run, "run.json")).expect("JSON");
+	kept["pair"].clone()
+}
+
+/// Two may want the same one at the same moment, and only one can have it.
+#[test]
+fn a_partner_is_taken_once() {
+	let project = Project::new(LEAVE);
+	let same = json!([["F1", "F1"]]);
+	for _ in 0..4 {
+		let [a, b, c] = [(); 3].map(|()| project.single(json!({})));
+		let kept: Vec<bool> = std::thread::scope(|both| {
+			let asked = [&b, &c].map(|run| {
+				both.spawn(|| project.compare_with(run, &a, same.clone()))
+			});
+			asked
+				.map(|one| one.join().expect("no panic").is_ok())
+				.into()
+		});
+		assert_ne!(kept[0], kept[1], "one has it, and one is refused");
+		let (won, lost) = if kept[0] { (&b, &c) } else { (&c, &b) };
+		assert_eq!(pair_of(&a)["run"], name(won));
+		assert_eq!(pair_of(won)["run"], name(&a));
+		assert_eq!(pair_of(lost), Value::Null);
+	}
+}
+
+/// Somebody may settle a finding early, and that makes a report which the
+/// reviewer at work could read.
+#[test]
+fn an_early_report_does_not_name_the_other() {
+	let project = Project::new(LEAVE);
+	let given = json!({"goal": "One.", "second": {"goal": "Two."}});
+	let begun = project.ask(given).expect("it begins");
+	let run = |of: &Value| PathBuf::from(of["run"].as_str().expect("one"));
+	let (one, two) = (run(&begun), run(&begun["second"]));
+	project.found(&one, "F1", 10, "it loses data");
+	project.finish(&one);
+	project.found(&two, "F1", 10, "it is slow");
+	let set = json!({
+		"action": "set", "run": two, "findings": ["F1"],
+		"status": "fixed", "resolution": "x",
+	});
+	project.tool("run", set).expect("it is recorded");
+	let page = text(&two, "report.html");
+	for words in [&*name(&one), "One.", "it loses data"] {
+		assert!(!page.contains(words), "{words}: {page}");
+	}
+	project.finish(&two);
+	assert!(text(&two, "report.html").contains("it loses data"));
+}
+
+/// Whoever was given what the other found cannot be blind to it.
+#[test]
+fn a_second_look_is_not_compared_with_the_first() {
+	let project = Project::new(LEAVE);
+	let one = project.single(json!({}));
+	let change = json!({"scope": "staged", "base": "HEAD"});
+	let two = project.single(json!({"since": one, "change": change}));
+	for (run, with) in [(&one, &two), (&two, &one)] {
+		let why = project.compare_with(run, with, Value::Null);
+		let why = why.expect_err("it is refused");
+		assert!(why.contains("was given"), "{why}");
+	}
+	// Nor with one that a look between them went by.
+	let change = json!({"scope": "staged", "base": "HEAD"});
+	let three = project.single(json!({"since": two, "change": change}));
+	let why = project.compare_with(&one, &three, json!([]));
+	assert!(why.expect_err("it is refused").contains("was given"));
+}
+
+/// What is kept on one side alone, as by a program that was stopped or an
+/// older one, is made whole by the next comparison.
+#[test]
+fn a_pair_of_one_side_is_made_whole() {
+	let project = Project::new(LEAVE);
+	let one = project.single(json!({}));
+	let two = project.single(json!({}));
+	let lock = two.join("lock");
+	fs::remove_file(&lock).expect("it is there");
+	fs::create_dir(&lock).expect("it is made");
+	project
+		.compare_with(&one, &two, json!([["F1", "F1"]]))
+		.expect_err("the other cannot be held");
+	assert_eq!(pair_of(&one), Value::Null, "neither has it");
+	fs::remove_dir(&lock).expect("it is removed");
+
+	let (one, two) = project.two();
+	let aside = two.with_file_name(format!("pair-{}.json", name(&two)));
+	let before = fs::read_to_string(&aside).expect("it is there");
+	project.finish(&one);
+	project.finish(&two);
+	// An older program ends a run without a look at what lies beside it.
+	let mut kept: Value =
+		serde_json::from_str(&text(&two, "run.json")).expect("JSON");
+	kept.as_object_mut().expect("an object").remove("pair");
+	fs::write(two.join("run.json"), kept.to_string()).expect("written");
+	fs::write(&aside, before).expect("written");
+	let told = project.compare(&two, Value::Null).expect("it is told");
+	assert_eq!(told["is_compared"], false);
+	project.compare(&two, json!([])).expect("it is kept");
+	assert_eq!(pair_of(&two)["run"], name(&one));
+	assert_eq!(pair_of(&two)["joined"], Value::Null);
+	assert_eq!(project.asides(), 0);
+}
+
+/// One that failed was never compared, so another may take its place.
+#[test]
+fn a_partner_that_failed_can_be_replaced() {
+	let project = Project::new(LEAVE);
+	let (one, two) = project.two();
+	project.finish(&one);
+	let failed = json!({"action": "finish", "run": two, "is_failed": true});
+	project.tool("run", failed).expect("it ends");
+	let three = project.single(json!({}));
+	project
+		.compare_with(&one, &three, json!([]))
+		.expect("it is kept");
+	assert_eq!(pair_of(&one)["run"], name(&three));
+	assert_eq!(pair_of(&one)["joined"], true);
+	// Nor does it stay with one that has another by now.
+	let four = project.single(json!({}));
+	let mut kept: Value =
+		serde_json::from_str(&text(&three, "run.json")).expect("JSON");
+	kept["pair"] = json!({"run": name(&two), "same": []});
+	fs::write(three.join("run.json"), kept.to_string()).expect("written");
+	project
+		.compare_with(&one, &four, json!([]))
+		.expect("it is kept");
+	assert_eq!(pair_of(&one)["run"], name(&four));
+	// One that cannot be read may be right again tomorrow.
+	let file = four.join("findings.jsonl");
+	let findings = fs::read_to_string(&file).expect("it is there");
+	fs::write(&file, format!("odd\n{findings}")).expect("written");
+	project
+		.compare_with(&one, &two, json!([]))
+		.expect_err("it is not complete");
+	let five = project.single(json!({}));
+	project
+		.compare_with(&one, &five, json!([]))
+		.expect_err("it is not kept");
+	assert_eq!(pair_of(&one)["run"], name(&four));
+	// One that is over and was not compared yet still has its partner.
+	let (one, two) = project.two();
+	project.finish(&one);
+	project.finish(&two);
+	let why = project.compare_with(&one, &three, json!([]));
+	let why = why.expect_err("it is not kept");
+	assert!(
+		why.contains(&name(&two)) && why.contains("partner"),
+		"{why}"
+	);
+}
+
+/// However a run is spelled it is the same one.
+#[test]
+fn a_run_is_known_by_any_path() {
+	let project = Project::new(LEAVE);
+	let (one, two) = project.compared();
+	let odd = |run: &Path| {
+		let out = run.parent().expect("a folder");
+		out.join("..").join(".adversarial-review").join(name(run))
+	};
+	let told = project.compare_with(&one, &odd(&two), json!([]));
+	let told = told.expect("it is its partner");
+	let seen = told["seen"].as_str().expect("a text");
+	assert!(!seen.contains("not started together"), "{seen}");
+	let why = project.compare_with(&one, &odd(&one), Value::Null);
+	assert!(why.expect_err("it is refused").contains("itself"));
+}
+
+/// A finish that was cut off before its end is made again, and one that is
+/// closed is compared like any other.
+#[test]
+fn a_finish_made_again_keeps_the_partner() {
+	let project = Project::new(LEAVE);
+	let (one, two) = project.two();
+	// The report cannot be written, which is after the rest was read.
+	let report = one.join("report.html");
+	fs::create_dir_all(report.join("x")).expect("it is made");
+	let check = json!({"name": "x", "covered": "all"});
+	project.note(&one, "check", check).expect("it is noted");
+	let finish = json!({"action": "finish", "run": one});
+	project.tool("run", finish).expect_err("it is cut off");
+	assert_eq!(project.asides(), 2);
+	assert!(!text(&one, "run.json").contains(&name(&two)));
+	fs::remove_dir_all(report).expect("it is removed");
+	for run in [&one, &two] {
+		project.finish(run);
+		let close = json!({"action": "close", "run": run, "by": "agent"});
+		project.tool("run", close).expect("it closes");
+	}
+	let told = project.compare(&one, json!([])).expect("it is kept");
+	assert_eq!(told["is_compared"], true);
+}
+
+/// A run that somebody has name itself is not waited for by itself.
+#[test]
+fn a_run_is_not_its_own_partner() {
+	let project = Project::new(LEAVE);
+	let one = project.single(json!({}));
+	let mut kept: Value =
+		serde_json::from_str(&text(&one, "run.json")).expect("JSON");
+	// Many disks take that for the same name.
+	for own in [name(&one), name(&one).to_lowercase()] {
+		kept["pair"] = json!({"run": own});
+		fs::write(one.join("run.json"), kept.to_string()).expect("written");
+		let (tell, told) = std::sync::mpsc::channel();
+		let mut given = json!({"action": "compare", "run": one, "same": []});
+		given["cwd"] = json!(project.root());
+		let home = project.held.path().join("home");
+		std::thread::spawn(move || {
+			let _ = tell.send(common::job(&home, ["tool", "run"], &given));
+		});
+		let answer = told.recv_timeout(Duration::from_secs(20));
+		answer.expect("it hangs").expect_err("it is refused");
+	}
 }

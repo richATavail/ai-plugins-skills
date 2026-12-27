@@ -25,6 +25,7 @@ use crate::{
 	git,
 	json::{self, Object},
 	note::mend,
+	pair,
 	path::{as_stored, real},
 	report,
 	run::{Finding, Run, SEVERITIES, STATUSES, VERDICTS, conclusions, file},
@@ -625,5 +626,7 @@ pub fn delete(run: &Path, out: &Path) -> Result<(), String> {
 	if whole.file_name() == Some(named.trim().as_ref()) {
 		fs::remove_file(&current).map_err(failed)?;
 	}
-	fs::remove_dir_all(run).map_err(failed)
+	fs::remove_dir_all(run).map_err(failed)?;
+	pair::clear_aside(run);
+	Ok(())
 }

@@ -357,6 +357,9 @@ enum Runs {
 		cwd: PathBuf,
 		/// Either run.
 		run: String,
+		/// Another run of the same state; the other of its pair where it is
+		/// not given.
+		with: Option<String>,
 		/// The findings that are one defect, this run's first; only told where
 		/// it is not given.
 		same: Option<Vec<Vec<String>>>,
@@ -439,6 +442,8 @@ struct Second {
 	model: Option<String>,
 	/// How hard it thinks.
 	effort: Option<String>,
+	/// What it is held to; that of the first where it is not given.
+	goal: Option<String>,
 }
 
 /// Starts a review, or two where a second is wanted.
@@ -452,12 +457,13 @@ fn begun(
 	let Some(second) = second else {
 		return launch(cwd, order, home.as_deref(), now);
 	};
+	let goal = second.goal.clone();
 	let second = Asked {
 		profile: second.profile.as_deref(),
 		model: second.model.as_deref(),
 		effort: second.effort.as_deref(),
 	};
-	launch_two(cwd, order, second, home.as_deref(), now)
+	launch_two(cwd, order, second, goal, home.as_deref(), now)
 }
 
 /// What `review_note` is given.
@@ -863,8 +869,15 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 			runs::set(&run, &findings, given)?;
 			Ok(standing(&runs::summary(&run, now)))
 		}
-		Runs::Compare { cwd, run, same } => {
-			pair::compare(&find(&run, &cwd)?, same.as_deref())
+		Runs::Compare {
+			cwd,
+			run,
+			with,
+			same,
+		} => {
+			let run = find(&run, &cwd)?;
+			let with = with.map(|with| find(&with, &cwd)).transpose()?;
+			pair::compare(&run, with.as_deref(), same.as_deref())
 		}
 		Runs::Verdicts { cwd, run, verdicts } => {
 			let run = find(&run, &cwd)?;

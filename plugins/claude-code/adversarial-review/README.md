@@ -188,11 +188,15 @@ taken back, have both look at the same state:
 `careful` is a [profile](#configure) of yours, with another model or effort. A session gives `second` to `review_start`.
 
 - **Both are asked the same,** by the first one's checklist and documents. Only the model and the effort are of the second's profile.
+- **Or give the second a goal of its own,** which suits a large change: `--goal "The rule holds in every case." --second-goal "A person understands
+  every message."` Without `--second` it has the first one's model and effort. The comparison then shows what each was asked.
+- **Two reviews that you started apart** can be compared as well, if they are of the same state, base and paths: ask Claude to compare them. Each keeps
+  one partner. With three, Claude still tells you how any two compare.
 - **You get two whole reviews and a comparison:** found by both, only by one, only by the other, with what became of each and
   what each review cost. It is in both reports and in the terminal view.
 - **The session that read both decides which findings are the same.** The program only points out those at about one place.
 - **Neither is told of the other.** Nothing can keep an agent from reading another folder, so the comparison says whether one
-  came across the other's name.
+  came across the other's name. While they are at work neither one's folder names the other.
 - Each review is settled by itself. It costs a second review, and works for an exact state, not with `deep`.
 
 ### Pass on the writer's own checks

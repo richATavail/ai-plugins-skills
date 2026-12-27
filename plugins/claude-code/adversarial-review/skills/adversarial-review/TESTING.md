@@ -193,6 +193,9 @@ first round of user testing and the report changes that followed.
   reviewers (Opus at high) of a small program with planted faults, the one with `none` ran nothing and said so under not checked, and the other built with
   the jobs and the variable that the lines name. Both found every planted fault. Not tried so: a `deep` review with `none`, and a cache folder.
 
+- **Two goals, and any two compared** (0.19.0): the program's tests hold that each brief has its own goal alone, that no file in the folder of a run at work names the
+  other, what ends or takes away a run, each refusal by what differs, one partner a run, and pairs of older versions. Not tried with a real reviewer.
+
 - **Two reviewers** (0.17.0): the program's tests hold that the briefs are the same and name nobody, each refusal with nothing left
   behind, the comparison from both sides, and whether one saw the other. The plugin's hold whose transcript is looked at. Two real reviewers (Sonnet at high and
   at medium) found the same planted defect in a small program, one as one finding and the other as two; neither came

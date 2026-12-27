@@ -25,7 +25,7 @@ use super::{
 use crate::{
 	conclusion::{Outcome, said as said_by, unchecked},
 	handoff::{Chat, Mark},
-	pair::Compared,
+	pair::{Compared, asked},
 	run::{Facts, Finding},
 	start::Touched,
 	text::{plain, plain_line},
@@ -743,6 +743,13 @@ fn review_details(state: &State, review: &Review, room: usize) -> Details {
 			for text in few(&summary, room.saturating_sub(indent), LINES_MOST) {
 				all.lines.push(vec![lead, piece(text, None)]);
 				lead = piece(" ".repeat(indent), None);
+			}
+		}
+		for (with, goal) in found.with.iter().zip(found.goals.iter().flatten())
+		{
+			let words = plain_line(&format!("{with} {}", asked(goal)));
+			for text in few(&words, room, LINES_MOST) {
+				all.lines.push(vec![piece(text, Some(Tag::Muted))]);
 			}
 		}
 		all.add(muted(&plain_line(&found.seen())));
@@ -2713,6 +2720,7 @@ export async function charge(card: Card, order: Order) {
 			other: other.to_owned(),
 			same: Some(vec![(same.0.into(), same.1.into())]),
 			seen: Some(false),
+			is_joined: false,
 		};
 		let made = |id: &str, model: &str, pair: Pair, all: Vec<Finding>| {
 			let mut review = review(id, all);
@@ -2750,6 +2758,20 @@ export async function charge(card: Card, order: Order) {
 		] {
 			assert!(screen.contains(words), "{words}: {screen}");
 		}
+		assert!(!screen.contains("was asked"), "{screen}");
+		let mut other = (*state.reviews[1]).clone();
+		let written = other.written.as_mut().expect("it is read");
+		written.facts.goal = "Nothing is lost.".into();
+		let old = std::mem::replace(&mut state.reviews[1], Rc::new(other));
+		state.regather();
+		let screen = shown(&state, 130, 44);
+		for words in [
+			"opus was asked: An order is charged exactly once",
+			"sonnet was asked: Nothing is lost.",
+		] {
+			assert!(screen.contains(words), "{words}: {screen}");
+		}
+		state.reviews[1] = old;
 		// Until somebody compared them nobody knows that it is only there.
 		let mut early = (*state.reviews[0]).clone();
 		let written = early.written.as_mut().expect("it is read");

@@ -11,7 +11,7 @@ use crate::{
 	cost::Cost,
 	disk::Holds,
 	json,
-	pair::Compared,
+	pair::{Compared, asked},
 	program::Program,
 	run::{
 		Check, Exact, Exclusion, Facts, Finding, LeftOut, Reading, Run,
@@ -482,11 +482,21 @@ fn compared(run: &Run) -> String {
 		cost.map_or_else(|| "cost not recorded".to_owned(), Cost::words)
 	};
 	let [this, that] = found.with.each_ref().map(|with| esc(with));
+	let goals = found.goals.as_ref().map_or_else(String::new, |goals| {
+		let one = |with: &str, goal: &str| {
+			format!("<li>{with} {}</li>", esc(&asked(goal)))
+		};
+		format!(
+			"<ul>{}{}</ul>",
+			one(&this, &goals[0]),
+			one(&that, &goals[1])
+		)
+	});
 	// Which only one has is not known before somebody compared them.
 	let by = if found.is_compared { "Only by" } else { "By" };
 	format!(
 		"\n<h2>Compared with another review</h2><p><strong>{}</strong></p>\
-		 <p>{this}: {}. {that}: {}. {}</p>{}{}{}",
+		 <p>{this}: {}. {that}: {}. {}</p>{goals}{}{}{}",
 		esc(&found.words()),
 		esc(&cost(run.cost.as_ref())),
 		esc(&cost(other.cost.as_ref())),

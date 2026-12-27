@@ -1,7 +1,7 @@
 ---
 name: adversarial-review
-description: "Run an independent reviewer over a change, or over existing code at chosen paths: it reads the code, what surrounds it and the governing documents, tries to show where they disagree, and writes findings plus a static HTML report to .adversarial-review/. Works on any code, including code you wrote yourself. Usage: /adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <file or folder>... [--exclude <file or folder>]...] [--goal \"<what must be true>\" | --goal-from <tracker id>] [--profile <name>] [--since <run>] [--second <profile>] [--build <command> [--program <path>] | --program [<path> --built-from <commit>] | --no-program] [--no-build] [--no-wovenspec] [deep]"
-argument-hint: "[--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [--goal \"<text>\" | --goal-from <id>] [--profile <name>] [--since <run>] [--second <profile>] [--build <command> [--program <path>] | --program [<path> --built-from <commit>] | --no-program] [--no-build] [--no-wovenspec] [deep]"
+description: "Run an independent reviewer over a change, or over existing code at chosen paths: it reads the code, what surrounds it and the governing documents, tries to show where they disagree, and writes findings plus a static HTML report to .adversarial-review/. Works on any code, including code you wrote yourself. Usage: /adversarial-review [--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <file or folder>... [--exclude <file or folder>]...] [--goal \"<what must be true>\" | --goal-from <tracker id>] [--profile <name>] [--since <run>] [--second <profile>] [--second-goal \"<what must be true>\"] [--build <command> [--program <path>] | --program [<path> --built-from <commit>] | --no-program] [--no-build] [--no-wovenspec] [deep]"
+argument-hint: "[--branch [<base>] | --uncommitted | (--staged | --commit <commit> | --tree <tree> | --patch <file>) [--base <base>] | --path <path>... [--exclude <path>]...] [--goal \"<text>\" | --goal-from <id>] [--profile <name>] [--since <run>] [--second <profile>] [--second-goal \"<what must be true>\"] [--build <command> [--program <path>] | --program [<path> --built-from <commit>] | --no-program] [--no-build] [--no-wovenspec] [deep]"
 disable-model-invocation: true
 ---
 
@@ -33,7 +33,7 @@ tool refuses, it says why: mend that, or show it.
 Recognized: `deep`, `--no-wovenspec`, `--goal "<text>"`,
 `--goal-from <id>`, `--profile <name>`, `--branch [<base>]`, `--uncommitted`, `--staged`,
 `--commit <commit>`, `--tree <tree>`, `--patch <file>`, `--base <base>`, `--build <command>`,
-`--since <run>`, `--second <profile>`, `--program [<path>]`, `--built-from <commit>`, `--no-program`, `--no-build`, and `--path <path>`
+`--since <run>`, `--second <profile>`, `--second-goal "<text>"`, `--program [<path>]`, `--built-from <commit>`, `--no-program`, `--no-build`, and `--path <path>`
 and `--exclude <path>`, each of the last two any number of times. Split them as a shell would,
 quotes included. Anything else, `--exclude` without `--path`, `--base`
 without one of `--staged`, `--commit`, `--tree` and `--patch`, `--tree` without `--base` or `--since`, or more than one
@@ -59,6 +59,8 @@ or begins with `--`.
 - **`--second <profile>`**: only with one of those four, and without `deep`. Two reviewers, blind to each other: `second` in §5,
   with that `profile`. The first is chosen as ever. If the user names a model or an effort for the second in so many words, give
   those in its place. It costs a second review.
+- **`--second-goal "<text>"`**: the same, with or without `--second`: `goal` in `second`, verbatim, for the second reviewer alone. Without `--second` it
+  is done as the first is.
 - **`--build`, `--program`, `--built-from`, `--no-program`**: only with one of those four. A program
   that the reviewer may run: `program` in §5, with `--build` as `build`, `--program` as `path`, `--built-from` as
   `built_from`, and `--no-program` as `none` `true`. If the user says in so many words that it is a debug or a release build, add
@@ -158,7 +160,7 @@ fifth in a second call.
  "program": {"build": "<command>", "path": "<path>"},
  "building": "none",
  "since": "<run>",
- "second": {"profile": "<a profile's name>"}}
+ "second": {"profile": "<a profile's name>", "goal": "<the second one's goal, verbatim>"}}
 ```
 
 Leave out `building` without `--no-build`, `goal` for a blind review, `commit`, `tree` and `patch` but for the scope of that name, `unit` for the whole change, and `dimensions`

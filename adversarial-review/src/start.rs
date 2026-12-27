@@ -22,6 +22,7 @@ use crate::{
 	exact::{State, Wanted},
 	git,
 	json::{self as lines, Object},
+	pair,
 	path::{is_within, relative, shown, text, told},
 	place::Place,
 	program::Program,
@@ -781,9 +782,6 @@ fn facts_with(
 	if !choices.chosen.profile.is_empty() {
 		add("profile", &choices.chosen.profile);
 	}
-	if let Some(first) = &choices.chosen.asked_as {
-		add("asked_as", first);
-	}
 	let by = if choices.is_by_session {
 		"session"
 	} else {
@@ -843,6 +841,8 @@ fn begin(
 			Err(error) => return Err(failed(&run, &error)),
 		}
 	};
+	// One of this name that was deleted by hand may have left it.
+	pair::clear_aside(&run);
 	let id = run.file_name().unwrap_or_default().to_string_lossy();
 	fill(&run)
 		.and_then(|()| replace(&out.join("current"), &format!("{id}\n")))
