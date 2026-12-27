@@ -1,5 +1,11 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.3.0**
+
+- Other programs can read the ledger: `ledger-pane read --project <folder>` prints a project's decisions as JSON, with who answered each one: you, Claude from the chat, or nobody. The new plugin foreman shows them beside the work they hold up.
+- `ledger-pane view --decision <id>` opens the terminal view at one decision.
+- A question dialog in Claude Code that closed by itself, unanswered, is now recorded as that, and no longer as your answer.
+
 **New in 3.2.0**
 
 - **Answer several questions in a batch.** Press `b`, in the terminal view or the pane, and what you answer is held: no agent acts on your first answer while you are still at the third. `b` again sends it all, and the last question answered sends it by itself. `w` takes an answer back.

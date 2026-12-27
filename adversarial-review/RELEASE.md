@@ -1,5 +1,9 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.20.0**
+
+- Other programs can read a project's reviews: `adversarial-review read --project <folder>` prints them as JSON, those of its other worktrees too, with the exact state each one looked at. The new plugin foreman shows them beside each piece of work.
+
 **New in 0.19.0**
 
 - Two reviewers with a goal each: `--second-goal "<text>"` has a second reviewer judge the same state by another goal, as for a large change. The comparison shows what each was asked.

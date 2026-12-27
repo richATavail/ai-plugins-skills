@@ -1,5 +1,7 @@
 foreman is for a Claude Code session that coordinates agents, and for you: it shows where each piece of work stands, and has builds and tests take turns within your computer's memory.
 
+**In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
+
 **New in 0.1.0**
 
 - A terminal view of all work: in development, committed and landed, what waits on you, and the jobs that run. Colors by tag, and a background of any color.
@@ -67,4 +69,4 @@ The programs are not signed. Downloaded with a browser instead, macOS or Windows
 
 `foreman.zip` is the Claude Code plugin with the program for all six kinds of computer. Claude Code downloads it by itself; you don't need it.
 
-It works on macOS. It is made for Linux and Windows too, and has not been tried there by hand.
+It works on macOS. On Linux and Windows its tests pass, but it has not been tried by hand.

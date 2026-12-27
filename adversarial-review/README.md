@@ -39,6 +39,11 @@ To change its colors and layout, copy [`view.example.toml`](view.example.toml) t
 `~/.claude/adversarial-review/view.toml`. `adversarial-review view --looks` prints the
 settings in force.
 
+## For other programs
+
+`adversarial-review read --project <folder>` prints a project's reviews as JSON, with those of
+its other worktrees, and changes nothing.
+
 ## Where reviews are kept
 
 In the project, in `.adversarial-review/`, with a folder for each review.

@@ -15,11 +15,14 @@ and an answer you give there reaches the agent.
 **It works on macOS and Windows 11.** Its tests pass on Linux, where it has not been
 tried by hand.
 
-It does two things:
+It does three things:
 
 - [`ledger-pane view`](#see-it-in-a-terminal) shows the ledger in any terminal, to
   browse and answer.
 - [`ledger-pane mcp`](#give-it-to-an-agent) serves it to an agent.
+- `ledger-pane read --project <folder>` prints a project's decisions as JSON, for other
+  programs: those that are open, with `--since <time>` those settled since, and with
+  `--id <id>` any that you name. It changes nothing.
 
 ## Get it
 

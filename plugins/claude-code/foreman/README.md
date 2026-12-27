@@ -14,26 +14,36 @@ For a Claude Code session that coordinates agents, and for you, whose work it is
 It works by itself. With [ledger-pane](../ledger-pane/README.md) it also shows what you were asked and approved, and with
 [adversarial-review](../adversarial-review/README.md) the reviews of each piece.
 
-> **Status: 0.1.0, not released.** Built and tested on macOS. It is made for Linux and Windows too, and has not run there yet.
+> **In development.** 0.1.0 is the first version. It is made on macOS. On Linux and Windows its automated tests pass, but nobody
+> has tried it by hand there. Expect changes from version to version, and please
+> [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong or gets in your way.
+>
+> **It stops programs.** A build or test started with `foreman run` is stopped at its limits, with all it started; and what it leaves
+> running is stopped when it is over. See [Running builds and tests](#running-builds-and-tests).
 
 ## Install
 
-It is not in the marketplace yet. From a checkout, for one session:
+In a terminal, and then `/reload-plugins` in Claude Code:
 
 ```bash
-(cd foreman && cargo build --release)
-mkdir -p plugins/claude-code/foreman/programs/macos-arm64
-cp foreman/target/release/foreman plugins/claude-code/foreman/programs/macos-arm64/
-claude --plugin-dir plugins/claude-code/foreman
+claude plugin install foreman --marketplace richATavail/ai-plugins-skills
 ```
 
-Then type `/foreman-terminal` once in that session. It puts the program at `~/.claude/foreman/bin/`, where the view and
+Then type `/foreman-terminal` once in Claude Code. It puts the program at `~/.claude/foreman/bin/`, where the view and
 your agents start it, and says how to give it a short name.
 
-It needs Claude Code 2.1.348 or later, and git.
+It needs Claude Code 2.1.348 or later, and git. To see your decisions and reviews in it, you need ledger-pane 3.3.0 or
+later and adversarial-review 0.20.0 or later, and to have typed `/ledger-terminal` and `/review-terminal` once. It works without them.
 
-To look at the view first, with made-up work and without touching anything of yours, run `foreman/demo.sh` in the checkout;
-`foreman/demo.sh --colors` shows it in other colors.
+A new version comes with:
+
+```bash
+claude plugin marketplace update plugins-skills
+claude plugin update foreman@plugins-skills
+```
+
+To look at the view first, with made-up work and without touching anything of yours, run `foreman/demo.sh` in a checkout of the
+repository; it takes Rust. `foreman/demo.sh --colors` shows it in other colors.
 
 ## Begin
 

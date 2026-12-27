@@ -10,8 +10,8 @@ Claude Code and an independent code-review workflow.
 Every plugin installs from this repository's GitHub marketplace with one
 command and no clone.
 
-**These are made and used on macOS. `ledger-pane` and `adversarial-review` work on
-Windows too; the others are not made for it, and Linux is untested by hand.**
+**These are made on macOS. `ledger-pane` and `adversarial-review` work on Windows too, and
+Linux is untested by hand. `foreman` is new and in development.**
 [Which systems each plugin works on](plugins/claude-code/README.md#systems) says more.
 
 The review workflow is one plugin, `adversarial-review`: a pair of skills

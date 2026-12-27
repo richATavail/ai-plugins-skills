@@ -4,16 +4,18 @@
 |---|---|
 | [`adversarial-review`](adversarial-review/README.md) | An independent reviewer for a change or for existing code, a skill to work through its findings, and a pane and a terminal view that show them live |
 | [`email-guard`](email-guard/README.md) | Refuses agent requests that would send your email address to an unauthenticated URL |
+| [`foreman`](foreman/README.md) | **In development.** Shows where the work of a session that coordinates agents stands, in a terminal view, and has builds and tests take turns within your computer's memory |
 | [`ledger-pane`](ledger-pane/README.md) | A pane of outstanding decisions and tickets from any tracker, kept across sessions and organized by project, topic and session |
 
 ## Systems
 
-All three are made and used on macOS.
+All are made on macOS.
 
 | Plugin | macOS | Linux | Windows |
 |---|---|---|---|
 | `adversarial-review` | Works | Its tests pass; not tried by hand | Works: see [its README](adversarial-review/README.md#systems) |
 | `email-guard` | Works | Its tests pass; not tried by hand | Works: see [its README](email-guard/README.md#systems) |
+| `foreman` | Works; in development | Its tests pass; not tried by hand | Its tests pass; not tried by hand |
 | `ledger-pane` | Works | Its tests pass; not tried by hand | Works: see [its README](ledger-pane/README.md#systems) |
 
 WSL counts as Linux: untested.
@@ -29,6 +31,7 @@ which adds the marketplace the first time:
 claude plugin install ledger-pane --marketplace richATavail/ai-plugins-skills
 claude plugin install email-guard --marketplace richATavail/ai-plugins-skills
 claude plugin install adversarial-review --marketplace richATavail/ai-plugins-skills
+claude plugin install foreman --marketplace richATavail/ai-plugins-skills
 ```
 
 Inside a Claude Code session the same command is
