@@ -19,6 +19,9 @@ const SLOWLY = 12
 /** How long the program may take: git is asked several times for each piece, and Windows looks a new program over. */
 const PROGRAM_TIMEOUT_MS = 60_000
 
+/** How often it is asked anew how large a context may get. */
+const WINDOW_EVERY_MS = 300_000
+
 /** After a turn, how long until the compaction it asked for. The turn has to be over for Claude Code too. */
 const SETTLE_MS = 300
 
@@ -55,6 +58,9 @@ let workersNow = new Map<number, () => Promise<void>>()
 let isMakingWorkers = false
 // How many tokens before its limit Claude Code compacts; null where it does not by itself, undefined until asked.
 let reserve: number | null | undefined
+// The window that this session is compacted by, where it is known: less than the model's, if the person set one.
+let ownWindow: { tokens: number; isSet: boolean } | undefined
+let windowAskedAt = 0
 // The session that all of this is of.
 let mine = ''
 
@@ -90,7 +96,7 @@ async function ask($: EngineInterface, what: Ask, more: Record<string, unknown>)
   // Where the session started: a shell's `cd` does not move this.
   const [session, folder, { context }] = [await $.session.id(), written(await $.session.root()), await $.session.usage()]
   if (context.tokens !== staleTokens) staleTokens = undefined
-  const given = { session, folder, tokens: staleTokens === undefined ? context.tokens : undefined, window: context.window, ...more }
+  const given = { session, folder, tokens: staleTokens === undefined ? context.tokens : undefined, window: Math.min(context.window, ownWindow?.tokens ?? context.window), ...more }
 
   return programOf(async (words, input) => {
     if (programPath === null) throw new Error(noProgram)
@@ -128,21 +134,27 @@ async function installCopy($: EngineInterface, isUpdate: boolean): Promise<strin
   return (copy as { version: string } | null)?.version ?? null
 }
 
-/** How many tokens before a limit Claude Code compacts, by its own word for this session; null where it does not. */
-async function reserveOf($: EngineInterface): Promise<number | null> {
-  if (reserve !== undefined) return reserve
+/** Asks Claude Code when it compacts this session, now and then: the person may change it, or the model. */
+async function learnWindow($: EngineInterface): Promise<void> {
+  const now = await $.clock.now()
+  if (windowAskedAt !== 0 && now - windowAskedAt < WINDOW_EVERY_MS) return
+  windowAskedAt = now
   try {
     const { breakdown } = (await $.session.usage({ breakdown: 'summary' })).context
-    if (breakdown === undefined) return USUAL_RESERVE
-    const { isAutoCompactEnabled, autoCompactThreshold, rawMaxTokens } = breakdown
+    if (breakdown === undefined) return
+    const { isAutoCompactEnabled, autoCompactThreshold, autocompactSource, rawMaxTokens } = breakdown
     reserve = !isAutoCompactEnabled ? null : autoCompactThreshold === undefined ? USUAL_RESERVE : Math.max(rawMaxTokens - autoCompactThreshold, 0)
-
-    return reserve
+    ownWindow = { tokens: rawMaxTokens, isSet: autocompactSource === 'env' || autocompactSource === 'settings' }
   } catch (error) {
     note($, 'asking when Claude Code compacts', error)
-
-    return USUAL_RESERVE
   }
+}
+
+/** How many tokens before a limit Claude Code compacts; null where it does not by itself. */
+async function reserveOf($: EngineInterface): Promise<number | null> {
+  await learnWindow($)
+
+  return reserve === undefined ? USUAL_RESERVE : reserve
 }
 
 /** Has workers that compact at these sizes, and no others. Claude Code knows a new type from the next turn on, so they are there from the start. */
@@ -179,6 +191,8 @@ async function tell($: EngineInterface, told: Told[]): Promise<void> {
 
 /** Has the session told what waits for it, one prompt each. What does not go in waits for the next look. */
 async function deliver($: EngineInterface): Promise<void> {
+  // It would come a whole turn late. It goes with the next prompt, or in when this turn is over.
+  if (isTurnRunning) return
   const [waiting, whose] = [untold, mine]
   untold = []
   for (const text of waiting) {
@@ -194,13 +208,37 @@ async function deliver($: EngineInterface): Promise<void> {
   }
 }
 
+/** Has the program know the agents that were at work before anybody followed them: before the first piece, or a reload. */
+async function followThose($: EngineInterface): Promise<void> {
+  const told: Told[] = []
+  for (const agent of await $.agent.list()) {
+    if (watch.knows(agent.id) || !(agent.status === 'running' || agent.status === 'waiting')) continue
+    const kept = await reserveOf($)
+    watch.began(agent.id, await $.clock.now())
+    told.push({ what: 'began', id: agent.id, title: agent.description, task: '', folder: written(agent.cwd), kind: agent.type, is_there: true, ...limits(kept) })
+    if (agent.model !== undefined) Object.assign(told.at(-1) as object, { model: agent.model })
+    if (agent.status === 'waiting') told.push({ what: 'waits', id: agent.id })
+  }
+  await tell($, told)
+}
+
+/** What limits an agent's context besides its type. */
+const limits = (kept: number | null): { reserve?: number; window?: number } => ({
+  ...(kept === null ? {} : { reserve: kept }),
+  ...(ownWindow?.isSet === true ? { window: ownWindow.tokens } : {}),
+})
+
 /** Asks what is new, for a session that coordinates work. */
 async function tick($: EngineInterface, isStart = false): Promise<void> {
   if (isTicking) return
   isTicking = true
   const whose = mine
   try {
-    if (isOn) await tell($, watch.look(await $.agent.list(), await $.clock.now()))
+    await learnWindow($)
+    if (isOn) {
+      await followThose($)
+      await tell($, watch.look(await $.agent.list(), await $.clock.now()))
+    }
     const { orchestrates, is_known, news, size: words, workers } = (await ask($, 'tick', { is_start: isStart })) as { orchestrates: boolean; is_known?: boolean; news: string[]; size?: string | null; workers?: number[] | null }
     if (whose !== mine) return
     isOn = orchestrates
@@ -364,6 +402,7 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       isTurnRunning = false
       if (toKeep !== null) $.clock.after(SETTLE_MS, () => void compactNow($))
+      else if (untold.length > 0) $.clock.after(SETTLE_MS, () => void deliver($))
     }
 
     return done
@@ -371,15 +410,16 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     if (await isAnother($)) void tick($, true)
-    if (size === null || e.command !== undefined) return next(e)
-    const words = size
+    if (e.command !== undefined) return next(e)
+    const words = [...untold, ...(size === null ? [] : [size])]
+    untold = []
     size = null
 
-    return next({ ...e, context: [...(e.context ?? []), words] })
+    return words.length === 0 ? next(e) : next({ ...e, context: [...(e.context ?? []), ...words] })
   })
 
   // Only a session that coordinates work sees the workers, since each costs it a line.
-  on('agent.offer', async (_$, e, next) => (e.provider.plugin === 'foreman' && e.agentId === undefined && !isOn ? { isOffered: false } : next(e)))
+  on('agent.offer', async (_$, e, next) => (e.agent.startsWith('foreman:worker-') && e.agentId === undefined && !isOn ? { isOffered: false } : next(e)))
 
   on('agent.spawn', async ($, e, next) => {
     const started = await next(e)
@@ -399,7 +439,7 @@ export const register: Register = on => {
           ...(e.parentAgentId === undefined ? {} : { parent: e.parentAgentId }),
           ...(folder === undefined ? {} : { folder: written(folder) }),
           kind: itself?.type ?? e.subagentType,
-          ...(kept === null ? {} : { reserve: kept }),
+          ...limits(kept),
         },
       ])
     }

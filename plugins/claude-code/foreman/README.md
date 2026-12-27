@@ -54,6 +54,9 @@ Tell a session what it is to coordinate, for example:
 
 That is all. A session that starts no piece notices nothing of foreman, and pays nothing for it.
 
+**With its first piece a session begins to coordinate.** From then on its agents are followed, also those already at work, empty
+wake-ups are held back, and it gets the state page after each compaction. To have that before the first piece, type `/foreman on`.
+
 | You type | |
 |---|---|
 | `/foreman-terminal` | Puts the program in place for the terminal, and says how to start the view |
@@ -153,7 +156,12 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
 command of its own. A rule is as narrow as it looks only when all before the command is written out, such as
 `Bash(~/.claude/foreman/bin/foreman run --piece W-12 --as quick -- cargo nextest run *)`, and then it is for that piece alone.
 
-To have reviewers build in turn as well, name the runner in your `[[building]]` lines of adversarial-review.
+**Reviewers** build in a copy and don't know the piece. Without `--piece` and `--wave`, a job is for the open piece whose code is in the
+folder, so one line does for all in the `[[building]]` settings of adversarial-review:
+
+```toml
+how = "Run every build and test as: ~/.claude/foreman/bin/foreman run --as build -- <command>"
+```
 
 ### What it cannot do
 
@@ -174,6 +182,10 @@ You need none to begin. There are three files; `foreman settings` prints what is
 | `~/.claude/foreman.toml` | You, in every project |
 | `.claude/foreman.toml` | Everybody in this project, in git. **It can only ask for more care**, since it may come with a clone: lower a limit, add a step or a part, name files to read |
 | `.claude/foreman.local.toml` | You, in this project. Keep it out of git, or it counts like the one above |
+
+In a linked worktree the files of the main checkout count, so a change to the project's file takes effect once it is there, and can't
+be tried on a branch. What only you may set is ignored in the project's file, with a note: `[machine]`, `[context]`, `[agents]`,
+`[links]` and `[after_landing]`, whose words would come before Claude as things to do.
 
 ```toml
 [machine]                       # only in ~/.claude/foreman.toml

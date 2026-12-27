@@ -300,6 +300,11 @@ enum Told {
 		/// How many tokens before its limit Claude Code compacts it; `None`
 		/// where it does not by itself.
 		reserve: Option<u64>,
+		/// The window that the person set for all, which counts for it too.
+		window: Option<u64>,
+		/// Whether it was at work before anybody followed it.
+		#[serde(default)]
+		is_there: bool,
 	},
 	/// It had ended, and works again.
 	Woke {
@@ -921,12 +926,23 @@ impl Asking {
 					folder,
 					kind,
 					reserve,
+					window,
+					is_there,
 				} => {
+					let known = agent::find(&write, &id)?;
+					if is_there && known.is_some() {
+						agent::woke(&write, &id, self.now)?;
+						write.commit()?;
+						continue;
+					}
 					let folders = [Path::new(&self.project), &self.home]
 						.map(|it| it.join(".claude/agents"));
-					let compacts_at = kind.and_then(|kind| {
+					let own = kind.and_then(|kind| {
 						agent::limit_of(&kind, &folders, reserve)
 					});
+					let all = window.zip(reserve);
+					let all = all.map(|(it, kept)| it.saturating_sub(kept));
+					let compacts_at = own.into_iter().chain(all).min();
 					let began = Began {
 						id,
 						title,
@@ -1375,7 +1391,11 @@ impl Asking {
 			trigger: String,
 		}
 		let Compacted { trigger } = read(given)?;
-		if !session::orchestrates(self.store.read(), &self.session)? {
+		// One that asked for it by foreman's own tool gets the page in any case.
+		let has_asked = trigger == "plugin";
+		if !has_asked
+			&& !session::orchestrates(self.store.read(), &self.session)?
+		{
 			return Ok(Value::Null);
 		}
 		let write = self.store.write()?;

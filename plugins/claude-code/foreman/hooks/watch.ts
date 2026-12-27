@@ -12,7 +12,7 @@ export type Size = { id: string; tokens: number; window: number }
 
 /** What the program is told of an agent. */
 export type Told =
-  | { what: 'began'; id: string; title: string; task: string; model?: string; parent?: string; folder?: string; kind?: string; reserve?: number }
+  | { what: 'began'; id: string; title: string; task: string; model?: string; parent?: string; folder?: string; kind?: string; reserve?: number; window?: number; is_there?: boolean }
   | { what: 'seen'; ids: string[] }
   | { what: 'sizes'; sizes: Size[] }
   | { what: 'compacted'; id: string; before?: number }
@@ -38,6 +38,11 @@ export const isEmptyWait = (status: string, text: string): boolean => status ===
 /** Follows a session's agents from look to look. */
 export class Watch {
   #known = new Map<string, Known>()
+
+  /** Whether an agent is followed. */
+  knows(id: string): boolean {
+    return this.#known.has(id)
+  }
 
   /** An agent began, or was woken again. */
   began(id: string, now: number): void {

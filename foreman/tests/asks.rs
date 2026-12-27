@@ -82,7 +82,11 @@ fn under<'a>(page: &'a str, label: &str) -> Vec<&'a str> {
 fn a_project_without_work_has_a_page_that_says_so() {
 	let desk = Desk::new();
 	// A person without the siblings is not told that they are missing.
-	assert_eq!(desk.page(), "context  no agents at work");
+	assert_eq!(
+		desk.page(),
+		"context  agents not followed yet: they are from this session's \
+		 first piece on"
+	);
 	for name in ["ledger-pane", "adversarial-review"] {
 		let cache = ".claude/plugins/cache/plugins-skills";
 		fs::create_dir_all(desk.home().join(cache).join(name)).expect("made");

@@ -21,7 +21,7 @@ const USAGE: &str = "\
 foreman: where the work of a coordinating AI session stands
 
 Usage:
-  foreman run (--piece <W-12> | --wave <name>) --as <kind> [options] -- <command>
+  foreman run [--piece <W-12> | --wave <name>] --as <kind> [options] -- <command>
   foreman view           show the work of this project in this terminal
   foreman view --looks   print the view's looks, to change them
   foreman settings       print the settings in force in this project
@@ -29,7 +29,8 @@ Usage:
   foreman --help
 
 foreman run runs a command for a piece of work once it is its turn, and gives
-its exit code; 124 at its time limit, and 137 at its memory limit.
+its exit code; 124 at its time limit, and 137 at its memory limit. Without
+--piece and --wave it is for the open piece whose code is in this folder.
   --as build|quick|full|system|break
   --part <name>     which part of the full checks it is
   --gb <n>          how much memory it takes; for break the most it may take
@@ -111,6 +112,11 @@ fn order(words: &[&str]) -> Result<Order, String> {
 
 /// Runs a command for a piece of work, and gives its exit code.
 fn run_job(words: &[&str]) -> Result<i32, String> {
+	let mut own = words.iter().take_while(|word| **word != "--");
+	if words.is_empty() || own.any(|word| matches!(*word, "--help" | "-h")) {
+		print!("{USAGE}");
+		return Ok(0);
+	}
 	let here = env::current_dir()
 		.map_err(|error| format!("this folder cannot be read: {error}"))?;
 	runner::run(&home()?, &here, &order(words)?).map_err(|why| why.to_string())

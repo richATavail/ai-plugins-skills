@@ -66,6 +66,9 @@ pub struct Decision {
 	pub raised_at: Moment,
 	/// The Claude session that raised it.
 	pub raised_by_session: String,
+	/// The topic of that session in the ledger, where it has one.
+	#[serde(default)]
+	pub topic: Option<String>,
 	/// The person's own answer; `None` where they gave none here, also where
 	/// Claude settled it from what was said in the chat.
 	pub answer: Option<Answer>,

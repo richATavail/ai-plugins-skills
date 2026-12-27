@@ -224,6 +224,15 @@ fn still_there(act: &str) -> usize {
 		.count()
 }
 
+/// Waits until the job itself runs: it is in the record before it may begin.
+fn begins(act: &str) {
+	let until = Instant::now() + Duration::from_secs(15);
+	while still_there(act) == 0 {
+		assert!(Instant::now() < until, "it does not begin");
+		thread::sleep(Duration::from_millis(50));
+	}
+}
+
 /// Waits until none of these is left.
 fn is_gone(act: &str) -> bool {
 	let until = Instant::now() + Duration::from_secs(8);
@@ -293,7 +302,10 @@ fn what_is_asked_wrongly_is_refused_and_runs_nothing() {
 			&["--piece", "W-9", "--as", "build", "--", "x"],
 			"no piece W-09",
 		),
-		(&["--as", "build", "--", "x"], "--piece or --wave"),
+		(
+			&["--piece", "W-1", "--wave", "w", "--as", "build", "--", "x"],
+			"not both",
+		),
 		(
 			&["--piece", "W-1", "--as", "dance", "--", "x"],
 			"--as build",
@@ -396,7 +408,7 @@ fn a_job_does_not_outlive_a_runner_that_was_killed() {
 	yard.until("runs", |jobs| {
 		jobs.first().is_some_and(|job| job.process.is_some())
 	});
-	assert_eq!(still_there(act), 1);
+	begins(act);
 	kill(&mut run);
 	// The guard does so at once, and the next use of the program says it.
 	assert!(is_gone(act));
@@ -623,6 +635,46 @@ fn the_session_is_told_too_when_the_person_stops_a_waves_job() {
 	let told = ask::answer(&yard.home(), "tick", &tick).expect("it asks");
 	let news = told["news"].to_string();
 	assert!(news.contains("full checks of wave 12"), "{news}");
+}
+
+/// A reviewer builds in a copy, and does not know for which piece.
+#[test]
+fn a_job_that_names_no_piece_is_for_the_one_whose_code_it_has() {
+	let yard = Yard::new();
+	let run = |folder: &Path| {
+		let words = ["--as", "build", "--", "git", "status"];
+		let ran = yard.runner(folder, "", &words).output().expect("it runs");
+		let said = String::from_utf8_lossy(&ran.stderr).into_owned()
+			+ &String::from_utf8_lossy(&ran.stdout);
+		(ran.status.code(), said)
+	};
+	common::commit(&yard.tree, "own.txt", "1");
+	assert_eq!(run(&yard.tree).0, Some(0));
+	// A clone at its commit, as adversarial-review makes one.
+	let copy = yard.ground.folder.join("a copy");
+	let copy_words = copy.to_str().expect("it is text");
+	let root = yard.ground.project();
+	common::git(&yard.ground.folder, &["clone", "-q", &root, copy_words]);
+	common::git(&copy, &["checkout", "-q", "origin/side"]);
+	assert_eq!(run(&copy).0, Some(0), "{}", run(&copy).1);
+	assert!(yard.jobs().iter().all(|job| {
+		job.subject.as_ref().map(ToString::to_string).as_deref() == Some("W-01")
+	}));
+	// The main branch's code is no piece's.
+	let (code, said) = run(&yard.ground.root);
+	assert_eq!(code, Some(2), "{said}");
+	assert!(said.contains("no open piece has the code"), "{said}");
+}
+
+#[test]
+fn how_it_is_used_is_told_after_run_too() {
+	let yard = Yard::new();
+	for words in [&["--help"][..], &["--as", "quick", "-h"], &[]] {
+		let ran = yard.runner(&yard.tree, "", words).output();
+		let ran = ran.expect("it runs");
+		assert_eq!(ran.status.code(), Some(0));
+		assert!(String::from_utf8_lossy(&ran.stdout).contains("--as build"));
+	}
 }
 
 /// After a restart a number is another's, who has nothing to do with the job.

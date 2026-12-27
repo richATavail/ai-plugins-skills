@@ -29,6 +29,8 @@ type World = {
   // The session that the process is at.
   session: string
   tokens: number
+  // The window that it is compacted by.
+  window: number
   tools: string[]
   // The types of agent that are offered, with their windows.
   workers: { name: string; at?: number }[]
@@ -45,6 +47,7 @@ const world = (part: Partial<World> = {}): World => ({
   agents: [],
   session: 'chat-1',
   tokens: 410_000,
+  window: 1_000_000,
   tools: [],
   workers: [],
   ...part,
@@ -59,7 +62,7 @@ function stand(on: On, it: World) {
   on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
   on('session.id', () => ({ value: it.session }))
   on('session.root', () => ({ value: ROOT }))
-  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: it.tokens, window: 1_000_000, breakdown: { isAutoCompactEnabled: true, autoCompactThreshold: 967_000, rawMaxTokens: 1_000_000 } as never }, rateLimits: [] } }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: it.tokens, window: 1_000_000, breakdown: { isAutoCompactEnabled: true, autoCompactThreshold: it.window - 33_000, rawMaxTokens: it.window, autocompactSource: it.window === 1_000_000 ? 'model-default' : 'settings' } as never }, rateLimits: [] } }))
   on('agent.register', (_$, e) => {
     it.workers.push({ name: e.name, at: e.autoCompactWindow })
     return { value: { agent: `foreman:${e.name}` } } as never
@@ -130,7 +133,7 @@ test('a call goes to the program with who asks, and its refusal comes back as it
   await start($)
   const state = await $.tool.call({ tool: 'mcp__foreman__state', piece: 'W-1', agentId: 'a7' } as never)
   expect(state.result as unknown).toBe('the page')
-  const { given } = it.asks.at(-1) ?? { given: {} }
+  const { given } = it.asks.find(({ what }) => what === 'tool') ?? { given: {} }
   expect(given).toEqual({ session: 'chat-1', folder: ROOT, tokens: 410_000, window: 1_000_000, tool: 'state', input: { piece: 'W-1' }, agent: 'a7' })
   const refused = await $.tool.call({ tool: 'mcp__foreman__piece', action: 'start' } as never)
   expect(refused.deny).toBe('give the piece a name')
@@ -188,7 +191,37 @@ test('an agent that says something and still waits is not over', async ($, on) =
   await clock.advance(TICK_MS)
   const got = await report($, 'completed', 'The tests run; I report once they are done.')
   expect(got.text).toBe('The tests run; I report once they are done.')
-  expect(told(it).map(({ what }) => what)).toEqual(['waits'])
+  expect(told(it).map(({ what }) => what)).toEqual(['began', 'waits', 'waits'])
+  // It was there before anybody followed it, and is not told of as new.
+  expect(told(it)[0]).toMatchObject({ id: 'a1', is_there: true, kind: 'general-purpose' })
+})
+
+test('what waits to be told goes with whatever prompt comes first, and in no turn of its own then', async ($, on) => {
+  let news: string[] = []
+  const it = world({ answer: () => ({ orchestrates: true, news }) })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  const end = await turn($)
+  news = ['You were compacted.']
+  await clock.advance(TICK_MS)
+  news = []
+  expect(it.prompts).toEqual([])
+  await $.prompt.submit({ text: 'an answer', wait: false, origin: { kind: 'composer' } })
+  expect(it.prompts).toEqual(['an answer + You were compacted.'])
+  await end()
+  await clock.advance(TICK_MS)
+  expect(it.prompts.length).toBe(1)
+})
+
+test('the size is told against the window that the person set', async ($, on) => {
+  const it = world({ window: 800_000 })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  expect(it.asks.at(-1)?.given['window']).toBe(800_000)
+  await $.agent.spawn({ prompt: 'x', description: 'x' } as never)
+  expect(told(it).at(-1)).toMatchObject({ window: 800_000, reserve: 33_000 })
 })
 
 test('a report gets through though the program fails', async ($, on) => {
@@ -225,7 +258,7 @@ test('workers are there from the start, by where they compact, and seen once the
   await clock.advance(TICK_MS)
   expect(it.workers).toEqual([{ name: 'worker-67k', at: 100_000 }, { name: 'worker-120k', at: 153_000 }])
   const isSeen = async (plugin: string) =>
-    (await $.agent.offer({ agent: `${plugin}:worker-67k`, description: 'x', source: 'plugin', provider: { plugin, tier: 'user' } } as never)).isOffered
+    (await $.agent.offer({ agent: `${plugin}:worker-67k`, description: 'x', source: 'plugin', provider: { plugin: `${plugin}@plugins-skills`, tier: 'user' } } as never)).isOffered
   expect([await isSeen('foreman'), await isSeen('other')]).toEqual([false, true])
   // With its first piece, in the same turn.
   orchestrates = true

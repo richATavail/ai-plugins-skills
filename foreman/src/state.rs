@@ -106,6 +106,9 @@ pub struct State {
 	pub session: Option<Session>,
 	/// The project's sessions.
 	pub sessions: Vec<Session>,
+	/// Whether the agents of the one that asked are followed: they are while it
+	/// coordinates work.
+	pub is_followed: bool,
 	/// The sessions whose work the one that asked has by now, also by way of
 	/// others.
 	pub formers: Vec<String>,
@@ -872,6 +875,10 @@ pub fn look(
 	Ok(State {
 		now,
 		project: project.clone(),
+		is_followed: match &me {
+			Some(me) => session::orchestrates(store.read(), &me.id)?,
+			None => true,
+		},
 		formers: match &me {
 			Some(me) => session::formers(store.read(), &me.id)?,
 			None => Vec::new(),

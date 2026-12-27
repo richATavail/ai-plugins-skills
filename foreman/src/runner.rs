@@ -197,9 +197,73 @@ struct Plan {
 	seconds: u64,
 }
 
+/// The piece whose code is in a folder, for a job that names none, such as that
+/// of a reviewer, who builds in a copy and does not know the piece: the one
+/// whose worktree it is, or the only one that has this code or was reviewed
+/// with it.
+fn by_code(
+	home: &Path,
+	store: &Store,
+	project: &str,
+	here: &Path,
+) -> Result<Subject> {
+	let open = piece::all(store.read(), project, piece::Which::Open)?;
+	let top = git::text(here, &["rev-parse", "--show-toplevel"])
+		.and_then(|top| project::real(Path::new(&top)));
+	if let Ok(top) = top
+		&& let Some(it) =
+			open.iter().find(|it| it.worktree.as_ref() == Some(&top))
+	{
+		return Ok(Subject::Piece(it.id));
+	}
+	let head = git::text(here, &["rev-parse", "HEAD^{tree}"]).ok();
+	let now = code::tree(here).ok().map(|code| code.tree);
+	let is_here = |tree: &str| {
+		head.as_deref() == Some(tree) || now.as_deref() == Some(tree)
+	};
+	let root = Path::new(project);
+	let settings = Settings::of(home, root);
+	let read = settings
+		.reads_reviews
+		.then(|| crate::link::reviews::read(home, project));
+	let reviews = read.as_ref().and_then(|it| it.read());
+	let has_code = |it: &&piece::Piece| {
+		let tip = format!("refs/heads/{}^{{tree}}", it.branch);
+		let folder = it.worktree.as_ref().map(Path::new);
+		git::text(root, &["rev-parse", "--verify", "--quiet", &tip])
+			.is_ok_and(|tree| is_here(&tree))
+			|| folder
+				.and_then(|folder| code::tree(folder).ok())
+				.is_some_and(|code| is_here(&code.tree))
+			|| reviews.is_some_and(|all| {
+				all.iter().any(|review| {
+					review.branch.as_ref() == Some(&it.branch)
+						&& review.tree.as_deref().is_some_and(is_here)
+				})
+			})
+	};
+	let found: Vec<_> = open.iter().filter(has_code).collect();
+	match found.as_slice() {
+		[it] => Ok(Subject::Piece(it.id)),
+		[] => refused(
+			"no open piece has the code of this folder: give --piece, such as \
+			 W-12, or --wave",
+		),
+		several => {
+			let names: Vec<String> =
+				several.iter().map(|it| it.id.to_string()).collect();
+			refused(format!(
+				"{} have the code of this folder: say which with --piece",
+				names.join(" and ")
+			))
+		}
+	}
+}
+
 /// The project that has the piece or wave: that of the folder, or, in a clone,
 /// that of the folder it was cloned from.
 fn find_subject(
+	home: &Path,
 	store: &Store,
 	here: &Path,
 	order: &Order,
@@ -227,7 +291,10 @@ fn find_subject(
 				piece::find_wave(store.read(), &project, name)
 					.map(|it| (Subject::Wave(it.name), None))
 			}
-			_ => refused("give --piece or --wave, one of them"),
+			(None, None) => {
+				by_code(home, store, &project, here).map(|it| (it, None))
+			}
+			_ => refused("give --piece or --wave, not both"),
 		};
 		match found {
 			Ok((_, Some(wave))) if order.kind == "full" => {
@@ -259,7 +326,7 @@ fn plan(
 	let Some(kind) = JobKind::named(&order.kind) else {
 		return refused("give --as build, quick, full, system or break");
 	};
-	let (project, subject) = find_subject(store, here, order)?;
+	let (project, subject) = find_subject(home, store, here, order)?;
 	let settings = Settings::of(home, Path::new(&project));
 	match (&order.part, kind) {
 		(Some(_), kind) if kind != JobKind::Full => {

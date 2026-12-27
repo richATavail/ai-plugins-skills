@@ -5,7 +5,7 @@ turn, and shows it all in a terminal. The [plugin of the same name](../plugins/c
 each system, and tells how it is used.
 
 ```
-foreman run (--piece <W-12> | --wave <name>) --as <kind> [options] -- <command>
+foreman run [--piece <W-12> | --wave <name>] --as <kind> [options] -- <command>
 foreman view           show the work of this project in this terminal
 foreman view --looks   print the view's looks, to change them
 foreman settings       print the settings in force in this project

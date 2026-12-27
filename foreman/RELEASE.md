@@ -2,6 +2,18 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.1.3**
+
+Mended after a first user's report:
+
+- The size of the session's context, and of its agents', goes by the window you set for compaction, and not by the model's. With 800k of 1M, what was called 70% was 88%.
+- What foreman has to tell comes with the next prompt, whoever sends it, and no longer a whole turn late in one of its own.
+- With its first piece, or `/foreman on`, a session's agents that are already at work are followed too, also after `/reload-plugins`. Before that the state page says that they are not followed, in place of "no agents at work".
+- A session that asked to be compacted gets the state page also without a piece.
+- `foreman run` without `--piece` and `--wave` finds the piece by the code in the folder. So reviewers' builds count for the right one.
+- Questions of other sessions are named by topic, and `foreman run --help` works.
+- The worker types were seen in sessions that coordinate nothing, and are hidden there now.
+
 **New in 0.1.2**
 
 - **Agents that compact at a size of your choice:** a session that coordinates work can start `foreman:worker-120k` and `foreman:worker-250k`, or the sizes you set with `workers` under `[agents]`.

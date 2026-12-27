@@ -805,6 +805,48 @@ fn how_full_an_agent_is_is_shown_where_it_helps() {
 	shown.quit();
 }
 
+/// Before its first piece a session's agents are not followed, and it is not
+/// told that there are none. The page comes to one that asked to be compacted.
+#[test]
+fn a_session_without_a_piece_is_told_no_untruth() {
+	let project = Project::new();
+	let given = json!({"tool": "state", "input": {}});
+	let page = project.ask("new", "tool", &given)["text"].to_string();
+	assert!(page.contains("agents not followed yet"), "{page}");
+	let asked = project.ask("new", "compacted", &json!({"trigger": "plugin"}));
+	assert!(asked["text"].to_string().contains("foreman's state page"));
+	let itself = project.ask("new", "compacted", &json!({"trigger": "auto"}));
+	assert!(itself.is_null());
+}
+
+/// Those that wait for others are named by where they were asked.
+#[test]
+fn questions_of_other_sessions_say_whose_they_are() {
+	let project = Project::at_work();
+	let path = project.home().join(".claude/ledger-pane/bin/answer.json");
+	let text = fs::read_to_string(&path).expect("it reads");
+	let mut answer: serde_json::Value =
+		serde_json::from_str(&text).expect("it is JSON");
+	let asked = answer["decisions"][0].clone();
+	let all = answer["decisions"].as_array_mut().expect("a list");
+	for (id, topic) in [("D-1", "parser"), ("D-2", "parser"), ("D-3", "")] {
+		let mut other = asked.clone();
+		other["id"] = json!(id);
+		other["raised_by_session"] = json!("two");
+		other["topic"] = if topic.is_empty() {
+			json!(null)
+		} else {
+			json!(topic)
+		};
+		all.push(other);
+	}
+	fs::write(&path, answer.to_string()).expect("it is written");
+	let page = project.tool("state", json!({})).to_string();
+	let words = "3 questions of other sessions of this project: 1 in no \
+		topic, 2 in ";
+	assert!(page.contains(words) && page.contains("parser"), "{page}");
+}
+
 /// A worker says by its name when it compacts, an agent of the person's in its
 /// file, and any other is seen to.
 #[test]
@@ -840,6 +882,16 @@ fn an_agent_is_as_full_as_its_own_limit_says() {
 	let news = project.ask("one", "tick", &json!({}))["news"].to_string();
 	assert!(news.contains("90k, compacts at 120k (75%)"), "{news}");
 	assert!(!news.contains("(b2)"), "{news}");
+	// What the person set for all counts for each, unless its own is less.
+	let mut all = began("b4", "general-purpose");
+	all["window"] = json!(200_000);
+	agents(json!([all, {"what": "sizes", "sizes": [
+		{"id": "b4", "tokens": 50_000, "window": 1_000_000}]}]));
+	assert!(
+		page().contains("50k, compacts at 167k (29%) (b4)"),
+		"{}",
+		page()
+	);
 	// A limit that nothing told of is known once it was met. One that is met
 	// where it was expected stays.
 	agents(json!([

@@ -5,6 +5,8 @@
 
 use std::path::Path;
 
+use std::collections::BTreeMap;
+
 use crate::{
 	agent::{self, Agent},
 	happened,
@@ -260,6 +262,9 @@ pub fn text(state: &State) -> String {
 	let mut first = Vec::new();
 	first.extend(me.and_then(|me| me.context).map(|it| it.words()));
 	first.push(match agents.len() {
+		0 if !state.is_followed => "agents not followed yet: they are from \
+		                            this session's first piece on"
+			.into(),
 		0 => "no agents at work".into(),
 		count => format!("{} at work", counted(count, "agent")),
 	});
@@ -393,7 +398,22 @@ fn add_decisions(page: &mut Page, state: &State) {
 		.collect();
 	if !others.is_empty() {
 		let count = counted(others.len(), "question");
-		lines.push(format!("{count} of other sessions"));
+		let mut topics: BTreeMap<&str, usize> = BTreeMap::new();
+		for question in &others {
+			let topic = question.decision.topic.as_deref();
+			*topics.entry(topic.unwrap_or_default()).or_default() += 1;
+		}
+		let topics: Vec<String> = topics
+			.iter()
+			.map(|(topic, count)| match *topic {
+				"" => format!("{count} in no topic"),
+				topic => format!("{count} in {}", quoted(topic)),
+			})
+			.collect();
+		lines.push(format!(
+			"{count} of other sessions of this project: {}",
+			topics.join(", ")
+		));
 	}
 	page.add("waits", lines);
 	if !state.settings.reads_ledger {
