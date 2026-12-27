@@ -138,6 +138,25 @@ pub fn ahead(folder: &Path, earlier: &str, later: &str) -> usize {
 		.unwrap_or(0)
 }
 
+/// Whether a change that starts from `from`, a commit or a tree, holds all that
+/// a branch has of its own since `base`: no commit of the branch's is in what it
+/// starts from. What the main branch has is nobody's own.
+#[must_use]
+pub fn is_whole_since(
+	folder: &Path,
+	from: &str,
+	base: &str,
+	main: &[String],
+) -> bool {
+	let Some(from) = commit(folder, from) else {
+		let tree = text(folder, &["rev-parse", &format!("{base}^{{tree}}")]);
+		return tree.is_ok_and(|tree| tree == from);
+	};
+	let mut asked = vec!["rev-list", "--count", &from, "--not", base];
+	asked.extend(main.iter().map(String::as_str));
+	text(folder, &asked).is_ok_and(|count| count == "0")
+}
+
 /// The commit that brought `commit` into the branch whose tip is `tip`: the
 /// oldest on that branch's own line that has it. That is the merge, or the
 /// commit itself where the branch was moved on to it.

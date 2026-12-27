@@ -572,7 +572,7 @@ fn a_link_that_cannot_be_read_hides_only_its_part() {
 		"adversarial-review",
 		&json!({"format": 1,
 		"reviews": [{"id": "r1", "worktree": tree, "branch": "side",
-			"tree": code, "paths": [], "since": null, "pair": null,
+			"tree": code, "base": "main", "paths": [], "since": null, "pair": null,
 			"state": "complete", "conclusion": "ready",
 			"findings": {"open": 1, "fixed": 2, "deferred": 0, "invalid": 0},
 			"model": "opus", "effort": "high", "cost_usd": 1.14,

@@ -464,6 +464,8 @@ struct Judge<'a> {
 	root: &'a Path,
 	/// What is in force.
 	settings: &'a Settings,
+	/// The tips of the main branch.
+	main: &'a [String],
 	/// All reviews there are.
 	reviews: &'a [Review],
 	/// All jobs that run or wait.
@@ -489,6 +491,8 @@ impl Judge<'_> {
 		let evidence = Evidence {
 			root: self.root,
 			code: code.as_ref(),
+			base: &wave.base,
+			main: self.main,
 			ended: &job::ended(self.read, self.project, &subject)?,
 			open: &self.open_of(&subject),
 			reviews: &[],
@@ -521,6 +525,8 @@ impl Judge<'_> {
 		let evidence = Evidence {
 			root: self.root,
 			code: code.as_ref(),
+			base: &piece.base,
+			main: self.main,
 			ended: &job::ended(self.read, self.project, &subject)?,
 			open: &self.open_of(&subject),
 			reviews: &its,
@@ -655,6 +661,7 @@ pub fn look(store: &mut Store, asker: &Asker) -> Result<State> {
 		project,
 		root,
 		settings: &settings,
+		main: &grounds.main,
 		reviews: &reviews,
 		open: &jobs,
 	};

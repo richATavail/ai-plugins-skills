@@ -32,6 +32,9 @@ your agents start it, and says how to give it a short name.
 
 It needs Claude Code 2.1.348 or later, and git.
 
+To look at the view first, with made-up work and without touching anything of yours, run `foreman/demo.sh` in the checkout;
+`foreman/demo.sh --colors` shows it in other colors.
+
 ## Begin
 
 Tell a session what it is to coordinate, for example:

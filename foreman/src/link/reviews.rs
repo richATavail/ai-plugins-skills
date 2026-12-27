@@ -41,6 +41,9 @@ pub struct Review {
 	pub branch: Option<String>,
 	/// The tree that was reviewed; `None` for the live files.
 	pub tree: Option<String>,
+	/// What it compared that with, a commit or a tree.
+	#[serde(default)]
+	pub base: Option<String>,
 	/// The only paths it looked at; none where it looked at the whole change.
 	#[serde(default)]
 	pub paths: Vec<String>,

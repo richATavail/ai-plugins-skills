@@ -56,6 +56,7 @@ fn review(id: &str, tree: Option<&str>) -> Review {
 		worktree: String::new(),
 		branch: None,
 		tree: tree.map(str::to_owned),
+		base: Some("main".into()),
 		paths: Vec::new(),
 		since: None,
 		pair: None,
@@ -168,6 +169,8 @@ fn a_result_of_earlier_code_is_older_until_it_is_said_to_hold() {
 		Evidence {
 			root: &ground.root,
 			code: Some(code),
+			base: "main",
+			main: &[],
 			ended: &ended,
 			open: &[],
 			reviews: &[],
@@ -197,6 +200,8 @@ fn a_job_does_a_step_only_when_it_passed_on_known_code() {
 		Evidence {
 			root: &ground.root,
 			code: Some(&now),
+			base: "main",
+			main: &[],
 			ended: &[job],
 			open: &[],
 			reviews: &[],
@@ -238,6 +243,8 @@ fn full_checks_may_be_done_part_by_part() {
 		Evidence {
 			root: &ground.root,
 			code: Some(&now),
+			base: "main",
+			main: &[],
 			ended,
 			open: &[],
 			reviews: &[],
@@ -269,6 +276,8 @@ fn a_review_does_the_step_by_what_it_looked_at() {
 		Evidence {
 			root: &ground.root,
 			code: Some(&now),
+			base: "main",
+			main: &[],
 			ended: &[],
 			open: &[],
 			reviews,
@@ -290,6 +299,15 @@ fn a_review_does_the_step_by_what_it_looked_at() {
 	};
 	let partial = look(std::slice::from_ref(&some), Step::Review);
 	assert_eq!(partial, StepState::Unknown("of some paths only"));
+	// One of the last commit alone leaves out what the branch had before.
+	let tree = ground.worktree("side");
+	let earlier = commit(&tree, "of-its-own.txt", "x");
+	let last = Review {
+		base: Some(earlier),
+		..first.clone()
+	};
+	let partial = look(std::slice::from_ref(&last), Step::Review);
+	assert_eq!(partial, StepState::Unknown("of a part of the change only"));
 	// A look at the mend carries on a whole one, and not one of some paths.
 	let mend = Review {
 		since: Some("1".into()),
@@ -335,6 +353,8 @@ fn a_piece_in_a_wave_has_the_waves_full_checks() {
 	let evidence = |code, ended| Evidence {
 		root: &ground.root,
 		code: Some(code),
+		base: "main",
+		main: &[],
 		ended,
 		open: &[],
 		reviews: &[],

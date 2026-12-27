@@ -166,6 +166,9 @@ fn run(asked: Asked) -> Result<(), String> {
 		.map_err(|error| format!("{error}.")),
 		Asked::Read(database, mut wanted) => {
 			// As the ledger names it, from whichever folder of it was given.
+			if let Ok(whole) = std::path::absolute(&wanted.project) {
+				wanted.project = whole.to_string_lossy().into_owned();
+			}
 			if let Ok(project) = project_of(&wanted.project) {
 				wanted.project = project.root;
 			}

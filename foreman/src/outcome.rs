@@ -10,6 +10,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{
 	code::{self, Code, Compared},
+	git,
 	job::{Job, JobKind, RanOn},
 	kind::Step,
 	link::reviews::Review,
@@ -77,6 +78,10 @@ pub struct Evidence<'a> {
 	pub root: &'a Path,
 	/// Its code now; `None` where git cannot tell.
 	pub code: Option<&'a Code>,
+	/// The commit it began at.
+	pub base: &'a str,
+	/// The tips of the main branch.
+	pub main: &'a [String],
 	/// Its jobs that ended, the newest first.
 	pub ended: &'a [Job],
 	/// All jobs that run or wait.
@@ -240,19 +245,30 @@ impl Evidence<'_> {
 
 	/// The code that a review vouches for: its own, where it looked at the
 	/// whole change, or carries on one that did.
-	fn vouched(&self, review: &Review) -> Option<Code> {
+	fn vouched(
+		&self,
+		review: &Review,
+	) -> std::result::Result<Code, &'static str> {
 		let mut at = review;
 		// A chain has no circle, as each was made after the one it names.
 		for _ in 0..self.reviews.len() {
 			if !at.paths.is_empty() {
-				return None;
+				return Err("of some paths only");
 			}
 			let Some(earlier) = &at.since else {
 				break;
 			};
-			at = self.reviews.iter().find(|it| it.id == *earlier)?;
+			let found = self.reviews.iter().find(|it| it.id == *earlier);
+			at = found.ok_or("after a review that is not there any more")?;
 		}
-		review.tree.clone().map(|tree| Code {
+		let is_whole = at.base.as_ref().is_some_and(|from| {
+			git::is_whole_since(self.root, from, self.base, self.main)
+		});
+		if !is_whole {
+			return Err("of a part of the change only");
+		}
+		let tree = review.tree.clone().ok_or("of code not recorded")?;
+		Ok(Code {
 			tree,
 			..Code::default()
 		})
@@ -283,10 +299,10 @@ impl Evidence<'_> {
 				other = StepState::Unknown("of code not recorded");
 				continue;
 			}
-			if let Some(code) = self.vouched(review) {
-				return self.passed_on(&code, step, "");
+			match self.vouched(review) {
+				Ok(code) => return self.passed_on(&code, step, ""),
+				Err(why) => other = StepState::Unknown(why),
 			}
-			other = StepState::Unknown("of some paths only");
 		}
 		other
 	}

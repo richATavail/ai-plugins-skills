@@ -161,6 +161,26 @@ fn a_dialogs_answer_is_the_persons_unless_it_closed_by_itself() {
 }
 
 #[test]
+fn a_folder_is_found_by_a_path_from_here_too() {
+	let held = Held::new();
+	let folder = tempfile::tempdir().expect("a folder can be made");
+	let root = folder.path().canonicalize().expect("it is there");
+	let project =
+		ledger_pane::project::project_of(root.to_str().expect("it is text"));
+	let project = project.expect("it is a project");
+	held.ledger()
+		.open_decision(&project, None, "Here?", &[])
+		.expect("it is raised");
+	let output = Command::new(env!("CARGO_BIN_EXE_ledger-pane"))
+		.args(["read", "--project", ".", "--database"])
+		.arg(&held.path)
+		.current_dir(&root)
+		.output()
+		.expect("it runs");
+	assert!(String::from_utf8_lossy(&output.stdout).contains("Here?"));
+}
+
+#[test]
 fn what_is_asked_wrongly_is_refused() {
 	let held = Held::new();
 	for wrong in [&["--idd", "x"][..], &["--id"], &["--project", ""]] {

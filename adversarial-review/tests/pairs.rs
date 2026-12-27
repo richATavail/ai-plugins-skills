@@ -1057,6 +1057,10 @@ fn others_read_a_review_with_its_tree_and_its_findings() {
 	let first = of(&one);
 	assert_eq!(first["state"], "running");
 	assert_eq!(first["tree"], json!(tree));
+	// The whole change was looked at, since the last commit.
+	assert_eq!(first["paths"], json!([]));
+	let head = git(&project.root(), &["rev-parse", "HEAD"]);
+	assert_eq!(first["base"], json!(head.trim()));
 	assert_eq!(first["worktree"], json!(common::real(&project.root())));
 	assert_eq!(first["pair"], id(&two));
 	assert_eq!([&first["conclusion"], &first["since"]], [&Value::Null; 2]);

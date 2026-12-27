@@ -55,13 +55,18 @@ fn review(run: &Path, now: SystemTime) -> Option<Value> {
 	let outcome = conclusions(run)
 		.ok()
 		.and_then(|said| Outcome::of(&facts, &findings, said.as_deref()));
+	// A review of an exact state names its paths as git takes them, and the
+	// whole as one of them.
 	let paths = facts.exact.as_ref().map_or(&facts.paths, |it| &it.paths);
+	let is_whole = paths.len() == 1 && paths[0] == ":(top)";
+	let paths = if is_whole { &[][..] } else { paths };
 	let id = run.file_name()?.to_str()?;
 	Some(json!({
 		"id": id,
 		"worktree": reviewed(run, &facts).root,
 		"branch": some(&facts.branch),
 		"tree": facts.exact.as_ref().map(|it| &it.tree),
+		"base": facts.exact.as_ref().map(|it| &it.base),
 		"paths": paths,
 		"since": some(&facts.since),
 		"pair": facts.pair.as_ref().map(|it| &it.other),
