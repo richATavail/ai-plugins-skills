@@ -560,6 +560,7 @@ fn what_the_record_has_from_before_a_restart_ends_nothing() {
 	let act = "stay restarted";
 	let mut other = myself(act).spawn().expect("it starts");
 	let name = processes::name(other.id()).expect("it is there");
+	let pid = other.id();
 	let put = |boot: &str| {
 		yard.sql(&format!(
 			"INSERT INTO jobs (project, piece, kind, command, folder, expects,
@@ -567,7 +568,7 @@ fn what_the_record_has_from_before_a_restart_ends_nothing() {
 			 VALUES ('{}', 1, 'build', 'x', '/', 1, 0, 60, 1, 1, '1:1 {boot}',
 				'{boot} mark {} {name}')",
 			yard.ground.project(),
-			other.id()
+			pid
 		));
 		yard.tool("state", json!({}));
 	};
