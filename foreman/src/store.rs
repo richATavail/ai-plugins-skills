@@ -20,7 +20,7 @@ use crate::trouble::{Result, Trouble};
 
 /// The schema this program reads and writes, kept as the file's
 /// `user_version`.
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 /// How long to wait for another program's transaction.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -37,7 +37,9 @@ const PATIENCE: Duration = Duration::from_secs(5);
 ///   hold it up, and steps left out.
 /// - `agents` are those a session started; the size of an agent's context is
 ///   the last that was told, also once it ended. `full_told_at` is when its
-///   session was told that it is nearly full.
+///   session was told that it is nearly full, `compacts_at` the size at which
+///   it compacts where that is less than its model's window, and `keep` what
+///   its session wants kept then.
 /// - `jobs` are the runner's commands, each its own result once it ended;
 ///   `holds` says why an older result still counts.
 /// - `told` has what a session was told once of what it took over.
@@ -254,13 +256,20 @@ PRAGMA user_version = 1;
 
 /// What each version after the first adds to the tables, in turn. A record that
 /// is just made goes through them too, so that all are the same.
-const UPGRADES: [&str; 1] = ["
+const UPGRADES: [&str; 2] = [
+	"
 ALTER TABLE agents ADD COLUMN tokens INTEGER;
 ALTER TABLE agents ADD COLUMN window INTEGER;
 ALTER TABLE agents ADD COLUMN compactions INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE agents ADD COLUMN full_told_at INTEGER;
 PRAGMA user_version = 2;
-"];
+",
+	"
+ALTER TABLE agents ADD COLUMN compacts_at INTEGER;
+ALTER TABLE agents ADD COLUMN keep TEXT;
+PRAGMA user_version = 3;
+",
+];
 
 /// The record, open.
 #[derive(Debug)]

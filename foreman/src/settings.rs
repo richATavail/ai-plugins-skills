@@ -54,6 +54,9 @@ pub struct Settings {
 	/// From which part of its context window on, in percent, an agent is nearly
 	/// full, and the orchestrator told so.
 	pub full_percent: u64,
+	/// The sizes in thousands of tokens at which the workers compact that a
+	/// session is offered; none for no workers.
+	pub workers: Vec<u64>,
 	/// Whether the ledger is read.
 	pub reads_ledger: bool,
 	/// Whether the reviews are read.
@@ -82,6 +85,7 @@ impl Default for Settings {
 			silent_minutes: 20,
 			waiting_minutes: 45,
 			full_percent: 70,
+			workers: vec![120, 250],
 			reads_ledger: true,
 			reads_reviews: true,
 			after_landing: Vec::new(),
@@ -286,6 +290,28 @@ impl Reading<'_> {
 					None => {}
 				}
 			}
+			("agents", "workers") if self.may(&name) => {
+				let sizes = value.as_array().and_then(|all| {
+					all.iter()
+						.map(|it| u64::try_from(it.as_integer()?).ok())
+						.collect::<Option<Vec<u64>>>()
+				});
+				// Claude Code takes no limit below 100000, and compacts 33000
+				// before it.
+				match sizes {
+					Some(mut sizes)
+						if sizes.iter().all(|it| (67..=5000).contains(it)) =>
+					{
+						sizes.sort_unstable();
+						sizes.dedup();
+						self.into.workers = sizes;
+					}
+					_ => self.wrong(&format!(
+						"{name} has to be a list of sizes in thousands of \
+						 tokens, each 67 or more"
+					)),
+				}
+			}
 			("links", "ledger" | "reviews") if self.may(&name) => {
 				match value.as_bool() {
 					Some(is_on) if key == "ledger" => {
@@ -309,8 +335,8 @@ impl Reading<'_> {
 			(
 				"machine" | "context" | "agents" | "links" | "after_landing",
 				"share_gb" | "tell_at_percent" | "silent_minutes"
-				| "waiting_minutes" | "full_percent" | "ledger" | "reviews"
-				| "do",
+				| "waiting_minutes" | "full_percent" | "workers" | "ledger"
+				| "reviews" | "do",
 			) if self.is_tracked => {}
 			_ => self.wrong(&format!("there is no {name}")),
 		}
@@ -430,6 +456,7 @@ impl Settings {
 			format!("silent_minutes = {}", self.silent_minutes),
 			format!("waiting_minutes = {}", self.waiting_minutes),
 			format!("full_percent = {}", self.full_percent),
+			format!("workers = {:?}", self.workers),
 			"\n[links]".into(),
 			format!("ledger = {}", self.reads_ledger),
 			format!("reviews = {}", self.reads_reviews),
@@ -480,7 +507,7 @@ mod tests {
 			[limits.break]\ngb = 3\n[full]\nparts = [\"a \\\"b\\\"\"]\n\
 			[kinds]\nchore = [\"quick\"]\n[handoff]\nread = [\"r.md\"]\n\
 			[context]\ntell_at_percent = [30]\n[agents]\nsilent_minutes = 5\n\
-			full_percent = 60\n[links]\nledger = false\n[after_landing]\ndo = [\"Say so\"]\n";
+			full_percent = 60\nworkers = [90]\n[links]\nledger = false\n[after_landing]\ndo = [\"Say so\"]\n";
 		let settings = from(set, "", "");
 		let again = from(&settings.to_toml(), "", "");
 		assert_eq!(again.to_toml(), settings.to_toml());
@@ -539,6 +566,19 @@ mod tests {
 			"handoff.read",
 		] {
 			assert!(told.contains(name), "{name} is not in {told}");
+		}
+	}
+
+	#[test]
+	fn workers_are_sizes_that_claude_code_can_hold_to() {
+		let workers = |set: &str| {
+			let settings = from(&format!("[agents]\nworkers = {set}"), "", "");
+			(settings.workers, settings.mistakes.len())
+		};
+		assert_eq!(workers("[300, 67, 300]"), (vec![67, 300], 0));
+		assert_eq!(workers("[]"), (vec![], 0));
+		for wrong in ["[50]", "[120000]", "120", "[\"120k\"]"] {
+			assert_eq!(workers(wrong), (vec![120, 250], 1), "{wrong}");
 		}
 	}
 

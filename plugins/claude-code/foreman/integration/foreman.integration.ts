@@ -86,9 +86,11 @@ test('all that the plugin tells of agents is understood', async () => {
   const watch = new Watch()
   watch.began('a', 0)
   const listed = (tokenCount: number, taskStatus: string) => [{ id: 'a', description: '', cwd: '/', tokenCount, taskStatus }]
-  const all: Told[] = [{ what: 'began', id: 'a', title: 'Do it', task: 'W-01', model: 'opus', folder: '/none' }, ...watch.look(listed(5, 'running'), 60_000), { what: 'waits', id: 'a' }, { what: 'compacted', id: 'a' }, { what: 'sizes', sizes: [{ id: 'a', tokens: 5, window: 10 }] }, { what: 'transcript', id: 'a', path: '/t' }]
+  const all: Told[] = [{ what: 'began', id: 'a', title: 'Do it', task: 'W-01', model: 'opus', folder: '/none', kind: 'foreman:worker-120k', reserve: 33_000 }, ...watch.look(listed(5, 'running'), 60_000), { what: 'waits', id: 'a' }, { what: 'compacted', id: 'a', before: 118_000 }, { what: 'sizes', sizes: [{ id: 'a', tokens: 5, window: 10 }] }, { what: 'transcript', id: 'a', path: '/t' }]
   assert.deepEqual(await ask('agents', { told: all }), { orchestrates: true })
   assert.match(await call('state', {}), /1 agent at work/)
+  assert.match(((await ask('agent_compacting', { id: 'a' })) as { text: string }).text, /piece W-01, Side/)
+  assert.match(((await ask('compacting', { agent: 'a', keep: 'the rule' })) as { text: string }).text, /kept for "Do it"/)
   watch.ended('a')
   await ask('agents', { told: [{ what: 'ended', id: 'a', how: 'completed', has_reported: true }] })
   assert.match(await call('state', {}), /no agents at work/)

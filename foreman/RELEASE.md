@@ -2,6 +2,14 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.1.2**
+
+- **Agents that compact at a size of your choice:** a session that coordinates work can start `foreman:worker-120k` and `foreman:worker-250k`, or the sizes you set with `workers` under `[agents]`.
+- **An agent's own limit counts.** The page and the view say at which size an agent compacts, and how full it is and the message at 70% go by that. Until now they went by its model's whole window, so an agent with a limit of its own never seemed full. `autoCompactWindow` in your agent files is read too.
+- **What an agent's summary keeps when it compacts:** its task word for word, its piece, the files it changed, what did not work and what is left. The session can add words of its own for one agent, with the tool `compact`.
+- How often an agent was compacted is written the same way for any number, such as `compacted 3×`.
+- Once you have it, run `/reload-plugins` in each open chat, and close and reopen each open view, since the record gets new columns again.
+
 **New in 0.1.1**
 
 - How full each agent's context is, against its own model's window, and how often it was compacted: in the view, and on the session's page. The session gets one message when an agent passes 70% (`full_percent` under `[agents]`), and what each had at its end is kept.

@@ -44,32 +44,40 @@ fn many_programs_open_and_write_a_new_record_at_once() {
 /// By many programs at once, as after the plugin was updated: each finds it
 /// whole, and nothing in it is lost.
 #[test]
-fn a_record_of_the_first_version_is_brought_up_to_date() {
-	let ground = Ground::new();
-	drop(ground.store());
-	let raw = Connection::open(ground.record()).expect("it opens");
-	raw.execute_batch(
-		"ALTER TABLE agents DROP COLUMN tokens;
+fn a_record_of_an_earlier_version_is_brought_up_to_date() {
+	let second = "ALTER TABLE agents DROP COLUMN compacts_at;
+		 ALTER TABLE agents DROP COLUMN keep;";
+	let first = "ALTER TABLE agents DROP COLUMN tokens;
 		 ALTER TABLE agents DROP COLUMN window;
 		 ALTER TABLE agents DROP COLUMN compactions;
-		 ALTER TABLE agents DROP COLUMN full_told_at;
-		 INSERT INTO agents (id, project, session, title, task, began_at,
-			seen_at) VALUES ('a', 'p', 's', 'Do it', 'It', 1, 1);
-		 PRAGMA user_version = 1;",
-	)
-	.expect("it is as the first version made it");
-	drop(raw);
-	let path = ground.record();
-	thread::scope(|scope| {
-		for _ in 0..8 {
-			scope.spawn(|| {
-				let store = Store::open(&path).expect("it opens");
-				let found = foreman::agent::find(store.read(), "a");
-				let agent = found.expect("it reads").expect("it is there");
-				assert_eq!((&*agent.title, agent.context), ("Do it", None));
-			});
-		}
-	});
+		 ALTER TABLE agents DROP COLUMN full_told_at;";
+	for (version, without) in
+		[(1, format!("{second}{first}")), (2, second.to_owned())]
+	{
+		let ground = Ground::new();
+		drop(ground.store());
+		let raw = Connection::open(ground.record()).expect("it opens");
+		raw.execute_batch(&format!(
+			"{without}
+			 INSERT INTO agents (id, project, session, title, task, began_at,
+				seen_at) VALUES ('a', 'p', 's', 'Do it', 'It', 1, 1);
+			 PRAGMA user_version = {version};"
+		))
+		.expect("it is as that version made it");
+		drop(raw);
+		let path = ground.record();
+		thread::scope(|scope| {
+			for _ in 0..8 {
+				scope.spawn(|| {
+					let store = Store::open(&path).expect("it opens");
+					let found = foreman::agent::find(store.read(), "a");
+					let agent = found.expect("it reads").expect("it is there");
+					assert_eq!((&*agent.title, agent.context), ("Do it", None));
+					assert_eq!((agent.compactions, agent.keep), (0, None));
+				});
+			}
+		});
+	}
 }
 
 #[test]

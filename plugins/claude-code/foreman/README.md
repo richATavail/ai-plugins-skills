@@ -202,6 +202,7 @@ tell_at_percent = [40, 50]      # when the session is told how full its context 
 [agents]                        # after how long without a sign of life the session is told
 silent_minutes = 20
 waiting_minutes = 45
+workers = [120, 250]            # thousands of tokens at which the workers compact, each 67 or more; [] for none
 full_percent = 70               # how full an agent's context may get before the session is told
 
 [links]
@@ -273,10 +274,18 @@ the chat, or nobody, when the question closed by itself.
 foreman holds back that notice and nothing else: whatever an agent says in its own words gets through. If an agent then
 stays silent too long, the session is told.
 
-**Agents that run out of room.** Each agent's line on the state page says how full its context is, measured against its own model's
-window, and how often it was compacted. The session gets one message when an agent passes 70%, so that it can have it finish at
-a good point and give the rest to a fresh one; and no other until that agent was compacted and fills up again. What each had at
-its end stays in what happened (`s`).
+**Agents that run out of room.** Each agent's line on the state page says how full its context is and at which size it
+compacts, where that is less than its model's window, and how often it did: `context 88k, compacts at 117k (75%), compacted 2×`. The
+session gets one message when an agent passes 70% of that, and no other until it was compacted and fills up again. What each
+had at its end stays in what happened (`s`).
+
+- **Workers that compact at a size of your choice.** A session that coordinates work can start agents of the types
+  `foreman:worker-120k` and `foreman:worker-250k`, or of the sizes you set. The Agent tool itself takes no such size.
+- **Your own agent files** count too: foreman reads `autoCompactWindow` in `.claude/agents` and `~/.claude/agents`. Claude Code
+  compacts about 33,000 tokens *before* that number, and takes none below 100,000. For an agent that compacts at 150k, write `183000`.
+- **What an agent's summary keeps.** foreman has it keep the task word for word, the piece, the changed files and why, what did not
+  work, and what is left. With the tool `compact` and an agent's ID, the session adds words of its own for that agent.
+- Nobody can have an agent compact at once: Claude Code has no way to.
 
 ## What is kept, and where
 

@@ -107,10 +107,12 @@ export const TOOLS: readonly Tool[] = [
     isDeferred: true,
     description:
       'Compacts this session once your turn is over, with your own words on what to keep; you are then prompted with the state page and go on. Choose a moment when no agent has just handed in. ' +
-      "Say in keep the person's rules and constraints word for word, what you were about to do, and what stands in no file. Leave out where the work stands: the page has that.",
+      "Say in keep the person's rules and constraints word for word, what you were about to do, and what stands in no file. Leave out where the work stands: the page has that. " +
+      'With agent it compacts nobody: it says what the summary of that agent is to keep when Claude Code compacts it at its own limit. Its task, its files and what is left are kept anyway.',
     inputSchema: object(
       {
         keep: text('what the summary keeps'),
+        agent: text('the ID of an agent of yours at work, to say this for its next compaction in place of your own'),
         anyway: { type: 'boolean', description: 'compact though foreman named something half done' },
       },
       ['keep'],

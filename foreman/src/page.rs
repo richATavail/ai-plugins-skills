@@ -115,7 +115,8 @@ const fn unseen_words(unseen: Unseen) -> &'static str {
 fn agent_words(agent: &Agent, state: &State) -> String {
 	let model = agent.model.as_deref().unwrap_or("agent");
 	let time = lasting(state.now.seconds_since(agent.began_at));
-	let size = agent.context.map(|it| format!(", context {}", it.words()));
+	let size = agent.size().zip(agent.percent());
+	let size = size.map(|(it, part)| format!(", context {it} ({part}%)"));
 	let compacted = agent.compacted().map(|it| format!(", {it}"));
 	let full = size.unwrap_or_default() + &compacted.unwrap_or_default();
 	let waits = if agent.waits_since.is_some() {

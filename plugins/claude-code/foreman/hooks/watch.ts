@@ -12,10 +12,10 @@ export type Size = { id: string; tokens: number; window: number }
 
 /** What the program is told of an agent. */
 export type Told =
-  | { what: 'began'; id: string; title: string; task: string; model?: string; parent?: string; folder?: string }
+  | { what: 'began'; id: string; title: string; task: string; model?: string; parent?: string; folder?: string; kind?: string; reserve?: number }
   | { what: 'seen'; ids: string[] }
   | { what: 'sizes'; sizes: Size[] }
-  | { what: 'compacted'; id: string }
+  | { what: 'compacted'; id: string; before?: number }
   | { what: 'woke'; id: string }
   | { what: 'waits'; id: string }
   | { what: 'ended'; id: string; how: string; has_reported: boolean }

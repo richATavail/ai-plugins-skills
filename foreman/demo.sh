@@ -135,7 +135,7 @@ if [ -n "$question" ]; then
 fi
 tool follow_up '{"action":"add","piece":"W-04","what":"close ha-212","when":{"lands":"W-04"}}'
 tool follow_up '{"action":"note","piece":"W-04","what":"The lock is per order, not per customer."}'
-ask agents '"told":[{"what":"began","id":"a1","title":"Fix 3 findings","task":"W-04","model":"opus"},{"what":"began","id":"a2","title":"Write the index","task":"W-05","model":"sonnet"},{"what":"sizes","sizes":[{"id":"a1","tokens":144000,"window":200000},{"id":"a2","tokens":61000,"window":1000000}]}]'
+ask agents '"told":[{"what":"began","id":"a1","title":"Fix 3 findings","task":"W-04","model":"opus"},{"what":"began","id":"a2","title":"Write the index","task":"W-05","model":"sonnet","kind":"foreman:worker-120k","reserve":33000},{"what":"sizes","sizes":[{"id":"a1","tokens":144000,"window":200000},{"id":"a2","tokens":61000,"window":1000000}]}]'
 
 # Two jobs, of which one waits, and a session that is still there.
 (cd "$demo/search" && exec "$foreman" run --piece W-05 --as build --alone --minutes 30 -- sleep 1500 >/dev/null) &

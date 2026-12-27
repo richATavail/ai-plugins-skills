@@ -805,6 +805,88 @@ fn how_full_an_agent_is_is_shown_where_it_helps() {
 	shown.quit();
 }
 
+/// A worker says by its name when it compacts, an agent of the person's in its
+/// file, and any other is seen to.
+#[test]
+fn an_agent_is_as_full_as_its_own_limit_says() {
+	let project = Project::at_work();
+	let folder = project.home().join(".claude/agents/mine");
+	fs::create_dir_all(&folder).expect("it is made");
+	fs::write(
+		folder.join("careful.md"),
+		"---\nname: careful\nautoCompactWindow: 183000 # to 150k\n---\nDo.\n",
+	)
+	.expect("it is written");
+	let agents = |told: serde_json::Value| {
+		project.ask("one", "agents", &json!({"told": told}));
+	};
+	let began = |id: &str, kind: &str| {
+		json!({"what": "began", "id": id, "title": id, "task": "W-05",
+			"kind": kind, "reserve": 33_000})
+	};
+	agents(json!([
+		began("b1", "foreman:worker-120k"),
+		began("b2", "careful"),
+		began("b3", "general-purpose"),
+		{"what": "sizes", "sizes": [
+			{"id": "b1", "tokens": 90_000, "window": 1_000_000},
+			{"id": "b2", "tokens": 75_000, "window": 1_000_000},
+			{"id": "b3", "tokens": 75_000, "window": 1_000_000}]},
+	]));
+	let page = || project.tool("state", json!({})).to_string();
+	assert!(page().contains("context 90k, compacts at 120k (75%) (b1)"));
+	assert!(page().contains("context 75k, compacts at 150k (50%) (b2)"));
+	assert!(page().contains("context 75k of 1M (7%) (b3)"));
+	let news = project.ask("one", "tick", &json!({}))["news"].to_string();
+	assert!(news.contains("90k, compacts at 120k (75%)"), "{news}");
+	assert!(!news.contains("(b2)"), "{news}");
+	// A limit that nothing told of is known once it was met. One that is met
+	// where it was expected stays.
+	agents(json!([
+		{"what": "compacted", "id": "b3", "before": 167_000},
+		{"what": "compacted", "id": "b1", "before": 118_000},
+		{"what": "sizes", "sizes": [
+			{"id": "b1", "tokens": 30_000, "window": 1_000_000},
+			{"id": "b3", "tokens": 30_000, "window": 1_000_000}]},
+	]));
+	let now = page();
+	assert!(
+		now.contains("30k, compacts at 167k (17%), compacted 1×"),
+		"{now}"
+	);
+	assert!(
+		now.contains("30k, compacts at 120k (25%), compacted 1×"),
+		"{now}"
+	);
+}
+
+/// What every agent keeps, and what its session wants kept besides.
+#[test]
+fn an_agents_summary_is_told_what_to_keep() {
+	let project = Project::at_work();
+	let keeps = || {
+		let said = project.ask("one", "agent_compacting", &json!({"id": "a1"}));
+		said["text"].as_str().expect("it says").to_owned()
+	};
+	assert!(keeps().contains("the task it was given"));
+	assert!(keeps().contains("piece W-04, Refund window: branch refund"));
+	assert!(!keeps().contains("above all"));
+	let words = json!({"agent": "a1", "keep": "The lock-order rule."});
+	let said = project.ask("one", "compacting", &words);
+	assert_eq!(said["is_for_agent"], true);
+	assert!(keeps().contains("above all:\nThe lock-order rule."));
+	// Only for an agent of its own that is there; and nothing is said of one
+	// that nobody knows.
+	let given = |session: &str, id: &str| {
+		let given = json!({"session": session, "folder": project.ground.root,
+			"agent": id, "keep": "x"});
+		foreman::ask::answer(&project.home(), "compacting", &given)
+	};
+	assert!(given("one", "zz").is_err() && given("two", "a1").is_err());
+	let unknown = project.ask("one", "agent_compacting", &json!({"id": "zz"}));
+	assert!(unknown.is_null());
+}
+
 #[test]
 fn a_failed_part_opens_its_own_log() {
 	let project = Project::at_work();

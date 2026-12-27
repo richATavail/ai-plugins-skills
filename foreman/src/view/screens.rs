@@ -22,7 +22,6 @@ use crate::{
 	},
 	outcome::{StepLine, StepState},
 	piece::{Piece, PieceId, Subject},
-	session::Context,
 	settings::GB,
 	stage::{Stage, Unseen},
 	state::{PieceLook, State, WaveLook},
@@ -130,8 +129,9 @@ fn worker(agent: &Agent, now: Moment) -> String {
 
 /// How full an agent's context is, in a few words for a card.
 fn fullness(agent: &Agent) -> String {
-	let percent = agent.context.map(Context::percent);
-	percent.map_or_else(String::new, |it| format!(", {it}% full"))
+	agent
+		.percent()
+		.map_or_else(String::new, |it| format!(", {it}% full"))
 }
 
 /// The mark of a step, and what it is.
@@ -899,9 +899,9 @@ fn now_panel(look: &PieceLook, found: &Found) -> Panel {
 	for agent in &look.agents {
 		let who = format!("▸ {}", worker(agent, now));
 		let seen = since(agent.seen_at, now);
-		let size = agent.context.map_or_else(String::new, |it| {
-			format!(" · {} of {}", tokens(it.tokens), tokens(it.window))
-		});
+		let size = agent
+			.size()
+			.map_or_else(String::new, |it| format!(" · {it}"));
 		let compacted = agent.compacted().map(|it| format!(" · {it}"));
 		let size = size + &compacted.unwrap_or_default();
 		let is_full = agent.is_full(found.state.settings.full_percent);

@@ -1,6 +1,9 @@
 //! The agents that a session started, as Claude Code tells of them.
 
-use std::path::Path;
+use std::{
+	fs,
+	path::{Path, PathBuf},
+};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -46,12 +49,17 @@ pub struct Agent {
 	pub context: Option<Context>,
 	/// How often it was compacted.
 	pub compactions: u32,
+	/// The size at which it compacts by itself, where that is known to be less
+	/// than its model's window.
+	pub compacts_at: Option<u64>,
+	/// What its session wants kept when it does.
+	pub keep: Option<String>,
 }
 
 /// The columns that [`agent_of`] reads.
 const AGENT: &str = "id, session, piece, title, task, model, began_at, seen_at,
 	waits_since, ended_at, reported_at, is_unfinished, transcript, tokens,
-	window, compactions";
+	window, compactions, compacts_at, keep";
 
 /// An agent from a row of [`AGENT`].
 fn agent_of(row: &Row<'_>) -> rusqlite::Result<Agent> {
@@ -80,6 +88,8 @@ fn agent_of(row: &Row<'_>) -> rusqlite::Result<Agent> {
 				window: window.unsigned_abs(),
 			}),
 		compactions: row.get(15)?,
+		compacts_at: row.get::<_, Option<i64>>(16)?.map(i64::unsigned_abs),
+		keep: row.get(17)?,
 	})
 }
 
@@ -91,33 +101,65 @@ impl Agent {
 		(count > 0).then(|| format!("compacted {count}×"))
 	}
 
-	/// Whether its context is as full as this many percent.
+	/// How much its context may hold before it compacts, where that is known to
+	/// be less than its model's window.
+	fn room(&self) -> Option<u64> {
+		let window = self.context?.window;
+		self.compacts_at.filter(|&at| at > 0 && at < window)
+	}
+
+	/// How full it is in percent: of what it holds before it compacts, or of
+	/// its model's window where nothing less is known.
+	#[must_use]
+	pub fn percent(&self) -> Option<u64> {
+		let Context { tokens, window } = self.context?;
+		let window = self.room().unwrap_or(window);
+		Some(Context { tokens, window }.percent())
+	}
+
+	/// How full it is, in words: `88k, compacts at 117k`, or `144k of 200k`.
+	#[must_use]
+	pub fn size(&self) -> Option<String> {
+		let Context {
+			tokens: held,
+			window,
+		} = self.context?;
+		Some(match self.room() {
+			Some(at) => format!("{}, compacts at {}", tokens(held), tokens(at)),
+			None => format!("{} of {}", tokens(held), tokens(window)),
+		})
+	}
+
+	/// Whether it is as full as this many percent.
 	#[must_use]
 	pub fn is_full(&self, percent: u64) -> bool {
-		self.context
-			.map(Context::percent)
-			.is_some_and(|it| it >= percent)
+		self.percent().is_some_and(|it| it >= percent)
 	}
 }
 
-/// Notes that an agent was compacted. Once it fills up again, that is news
-/// again.
+/// Notes that an agent was compacted, and at which size. Once it fills up
+/// again, that is news again. Where it was much smaller than expected, there is
+/// a limit that nothing told of, and from then on that size counts.
 ///
 /// # Errors
 /// That it could not be written.
 pub fn compacted(
 	write: &Connection,
 	project: &str,
-	id: &str,
+	(id, before): (&str, Option<u64>),
 	now: Moment,
 ) -> Result<()> {
 	let Some(agent) = find(write, id)? else {
 		return Ok(());
 	};
+	let window = agent.context.map(|it| it.window);
+	let expected = agent.compacts_at.or(window).unwrap_or(0);
+	let seen = before.filter(|&it| it > 0 && it * 5 < expected * 4);
 	write.execute(
 		"UPDATE agents SET compactions = compactions + 1, full_told_at = NULL,
-			tokens = NULL, seen_at = ?2, silence_told_at = NULL WHERE id = ?1",
-		params![id, now.0],
+			tokens = NULL, seen_at = ?2, silence_told_at = NULL,
+			compacts_at = COALESCE(?3, compacts_at) WHERE id = ?1",
+		params![id, now.0, seen.map(signed)],
 	)?;
 	let piece = (agent.piece, None);
 	happened::note(write, project, piece, now, "agent compacted", &agent.title)
@@ -155,12 +197,79 @@ pub fn filled(
 /// # Errors
 /// That it could not be written.
 pub fn has_size(write: &Connection, id: &str, size: Context) -> Result<()> {
-	let signed = |number: u64| i64::try_from(number).unwrap_or(i64::MAX);
 	write.execute(
 		"UPDATE agents SET tokens = ?2, window = ?3 WHERE id = ?1",
 		params![id, signed(size.tokens), signed(size.window)],
 	)?;
 	Ok(())
+}
+
+/// A size as the record holds it.
+fn signed(number: u64) -> i64 {
+	i64::try_from(number).unwrap_or(i64::MAX)
+}
+
+/// Keeps what an agent's session wants kept when it compacts.
+///
+/// # Errors
+/// That it could not be written.
+pub fn keep(write: &Connection, id: &str, words: &str) -> Result<()> {
+	write.execute("UPDATE agents SET keep = ?2 WHERE id = ?1", [id, words])?;
+	Ok(())
+}
+
+/// The size at which an agent of this type compacts, where the type says so:
+/// one of this plugin's workers by its name, `foreman:worker-120k`, and one of
+/// the person's own by `autoCompactWindow` in its file. Claude Code compacts
+/// `reserve` tokens before that.
+#[must_use]
+pub fn limit_of(
+	kind: &str,
+	folders: &[PathBuf],
+	reserve: Option<u64>,
+) -> Option<u64> {
+	if let Some(size) = kind.strip_prefix("foreman:worker-") {
+		return Some(size.strip_suffix('k')?.parse::<u64>().ok()? * 1000);
+	}
+	let files = folders.iter().flat_map(|folder| files_in(folder, 3));
+	let window = files.into_iter().find_map(|file| {
+		let text = fs::read_to_string(&file).ok()?;
+		let head = text.trim_start().strip_prefix("---")?;
+		let (head, _) = head.split_once("\n---")?;
+		let field = |name: &str| {
+			let mut lines = head.lines();
+			let value = lines.find_map(|line| {
+				line.strip_prefix(name)?.trim_start().strip_prefix(':')
+			})?;
+			let value = value.split(" #").next().unwrap_or(value);
+			Some(value.trim().trim_matches(['"', '\'']).to_owned())
+		};
+		let is_it = field("name").as_deref() == Some(kind);
+		is_it.then(|| field("autoCompactWindow")?.parse::<u64>().ok())
+	})??;
+	// Claude Code takes nothing less.
+	let reserve = reserve.filter(|_| window >= 100_000)?;
+	Some(window.saturating_sub(reserve))
+}
+
+/// The agent files in a folder and those in it, so many deep.
+fn files_in(folder: &Path, depth: usize) -> Vec<PathBuf> {
+	let mut all = Vec::new();
+	let mut entries: Vec<PathBuf> = fs::read_dir(folder)
+		.into_iter()
+		.flatten()
+		.flatten()
+		.map(|it| it.path())
+		.collect();
+	entries.sort();
+	for path in entries {
+		if path.is_dir() && depth > 0 {
+			all.extend(files_in(&path, depth - 1));
+		} else if path.extension().is_some_and(|it| it == "md") {
+			all.push(path);
+		}
+	}
+	all
 }
 
 /// What an agent was started with.
@@ -178,6 +287,8 @@ pub struct Began {
 	pub parent: Option<String>,
 	/// The folder it works in.
 	pub folder: Option<String>,
+	/// The size at which one of its type compacts, where its type says.
+	pub compacts_at: Option<u64>,
 }
 
 /// A text as paths in it are compared: on Windows either stroke parts the names
@@ -268,7 +379,8 @@ pub fn began(
 	// One that is woken again after its end begins anew.
 	write.execute(
 		"INSERT INTO agents (id, project, session, piece, title, task, model,
-			began_at, seen_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
+			began_at, seen_at, compacts_at)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9)
 		 ON CONFLICT (id) DO UPDATE SET seen_at = ?8, waits_since = NULL,
 			ended_at = NULL, silence_told_at = NULL, is_unfinished = 0",
 		params![
@@ -279,7 +391,8 @@ pub fn began(
 			title,
 			began.task,
 			began.model,
-			now.0
+			now.0,
+			began.compacts_at.map(signed)
 		],
 	)?;
 	let model = began.model.as_deref().unwrap_or("an agent");
@@ -361,9 +474,9 @@ pub fn ended(
 	let left = if has_left_work { ", unfinished" } else { "" };
 	let compacted = agent.compacted();
 	let compacted = compacted.map_or_else(String::new, |it| format!(", {it}"));
-	let size = agent.context.map_or_else(String::new, |it| {
-		format!(", {} of {}", tokens(it.tokens), tokens(it.window))
-	});
+	let size = agent
+		.size()
+		.map_or_else(String::new, |it| format!(", {it}"));
 	happened::note(
 		write,
 		project,

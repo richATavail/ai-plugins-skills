@@ -30,6 +30,8 @@ type World = {
   session: string
   tokens: number
   tools: string[]
+  // The types of agent that are offered, with their windows.
+  workers: { name: string; at?: number }[]
 }
 
 const world = (part: Partial<World> = {}): World => ({
@@ -44,6 +46,7 @@ const world = (part: Partial<World> = {}): World => ({
   session: 'chat-1',
   tokens: 410_000,
   tools: [],
+  workers: [],
   ...part,
 })
 
@@ -56,7 +59,11 @@ function stand(on: On, it: World) {
   on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
   on('session.id', () => ({ value: it.session }))
   on('session.root', () => ({ value: ROOT }))
-  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: it.tokens, window: 1_000_000 }, rateLimits: [] } }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: it.tokens, window: 1_000_000, breakdown: { isAutoCompactEnabled: true, autoCompactThreshold: 967_000, rawMaxTokens: 1_000_000 } as never }, rateLimits: [] } }))
+  on('agent.register', (_$, e) => {
+    it.workers.push({ name: e.name, at: e.autoCompactWindow })
+    return { value: { agent: `foreman:${e.name}` } } as never
+  })
   on('tool.register', (_$, e) => {
     it.tools.push(`${e.name}${e.isDeferred === true ? ', when needed' : ''}`)
     return { value: { tool: `mcp__foreman__${e.name}` } }
@@ -203,10 +210,61 @@ test('an agent is told of with its folder, and when it is stopped', async ($, on
   await start($)
   await clock.advance(TICK_MS)
   await $.agent.spawn({ prompt: 'You work on W-01', description: 'Write it', model: 'opus' } as never)
-  expect(told(it)).toEqual([{ what: 'began', id: 'a1', title: 'Write it', task: 'You work on W-01', model: 'opus', folder: `${ROOT}-side` }])
+  expect(told(it)).toEqual([{ what: 'began', id: 'a1', title: 'Write it', task: 'You work on W-01', model: 'opus', folder: `${ROOT}-side`, kind: 'general-purpose', reserve: 33_000 }])
   it.agents = [{ id: 'a1', tokenCount: 0, taskStatus: 'killed' }]
   await clock.advance(TICK_MS)
   expect(told(it).at(-1)).toEqual({ what: 'ended', id: 'a1', how: 'stopped', has_reported: false })
+})
+
+test('workers are there from the start, by where they compact, and seen once the session coordinates work', async ($, on) => {
+  let orchestrates = false
+  const it = world({ answer: (what, given) => (what === 'tick' ? { orchestrates, news: [], workers: given['is_start'] === true || orchestrates ? [67, 120] : null } : { text: 'W-01 is started' }) })
+  const clock = stand(on, it)
+  on('agent.offer', () => ({ isOffered: true }))
+  await start($)
+  await clock.advance(TICK_MS)
+  expect(it.workers).toEqual([{ name: 'worker-67k', at: 100_000 }, { name: 'worker-120k', at: 153_000 }])
+  const isSeen = async (plugin: string) =>
+    (await $.agent.offer({ agent: `${plugin}:worker-67k`, description: 'x', source: 'plugin', provider: { plugin, tier: 'user' } } as never)).isOffered
+  expect([await isSeen('foreman'), await isSeen('other')]).toEqual([false, true])
+  // With its first piece, in the same turn.
+  orchestrates = true
+  await $.tool.call({ tool: 'mcp__foreman__piece', action: 'start', name: 'x' } as never)
+  expect(await isSeen('foreman')).toBe(true)
+  await clock.advance(TICK_MS)
+  expect(it.workers.length).toBe(2)
+})
+
+test('an agent is compacted with words on what to keep, and at any rate', async ($, on) => {
+  let isBroken = false
+  const it = world({
+    answer: what => {
+      if (what === 'agent_compacting' && isBroken) throw new Error('the record is locked')
+      return what === 'tick' || what === 'agents' ? { orchestrates: true, news: [] } : { text: 'Keep the task.' }
+    },
+  })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  const compact = (more: Record<string, unknown> = {}) => $.session.compact({ trigger: 'auto', agentId: 'a1', messages: [SUMMARY], ...more } as never)
+  await compact()
+  await compact({ instructions: 'Be short.' })
+  isBroken = true
+  await compact()
+  expect(it.compacted).toEqual(['Keep the task.', 'Be short.\n\nKeep the task.', undefined])
+})
+
+test('words for an agent compact nobody', async ($, on) => {
+  const it = world({ answer: what => (what === 'tick' ? { orchestrates: true, news: [] } : { text: 'kept', is_for_agent: true }) })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  const end = await turn($)
+  const said = await $.tool.call({ tool: 'mcp__foreman__compact', keep: 'the rule', agent: 'a1' } as never)
+  expect(said.result as unknown).toBe('kept')
+  await end()
+  await clock.advance(TICK_MS)
+  expect(it.compacted).toEqual([])
 })
 
 test('the size goes with the next prompt that is no command, once', async ($, on) => {

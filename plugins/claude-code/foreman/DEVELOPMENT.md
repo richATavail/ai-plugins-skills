@@ -35,6 +35,7 @@ After a change to the program, `./check.sh` in `foreman/`.
 |---|---|
 | `hooks/register.ts` | What happens at each event, and keeping what belongs to one session from the next |
 | `hooks/tools.ts` | What Claude reads of the tools |
+| `hooks/workers.ts` | The types of agent that compact at a size of their own, and what they are told |
 | `hooks/watch.ts` | Signs of life of agents, and the one notice that is held back |
 | `hooks/program.ts`, `paths.ts`, `terminal.ts` | Starting the program, folders on Windows, and how to start the view |
 
@@ -45,6 +46,13 @@ After a change to the program, `./check.sh` in `foreman/`.
 - After a compaction, Claude Code gives the old size until the next answer comes.
 - After `/clear`, or a resume within the process, no `session.start` comes. `isAnother` sees it by the session's ID.
 - `agent.report` comes when an agent stops, also when it only waits. Its text is the fixed notice or its own words.
+
+- An agent compacts about 33,000 tokens before its `autoCompactWindow`: with 100,000 at about 67k, with 120,000 at about 87k, tried
+  with real agents. For the session, `$.session.usage({ breakdown: 'summary' })` gives the threshold itself, and `reserveOf` takes the
+  difference from there.
+- A type of agent that is registered during a turn can be started only from the next one on. So the workers are registered at the
+  start, and `agent.offer` hides them until the session coordinates work.
+- An agent's `tokenCount` is the true size of its context: compared with each request in its transcript, it was the same.
 
 ## Releasing a version
 

@@ -8,6 +8,7 @@ import { TOOLS } from './tools.ts'
 import type { ToolName } from './tools.ts'
 import { Watch, isEmptyWait } from './watch.ts'
 import type { Told } from './watch.ts'
+import { USUAL_RESERVE, workerOf } from './workers.ts'
 
 /** How often a session that coordinates work asks what is new. */
 const TICK_MS = 5000
@@ -49,6 +50,11 @@ let staleTokens: number | undefined
 let untold: string[] = []
 let isTicking = false
 let watch = new Watch()
+// The workers there are, by size, each with what takes it back.
+let workersNow = new Map<number, () => Promise<void>>()
+let isMakingWorkers = false
+// How many tokens before its limit Claude Code compacts; null where it does not by itself, undefined until asked.
+let reserve: number | null | undefined
 // The session that all of this is of.
 let mine = ''
 
@@ -122,6 +128,45 @@ async function installCopy($: EngineInterface, isUpdate: boolean): Promise<strin
   return (copy as { version: string } | null)?.version ?? null
 }
 
+/** How many tokens before a limit Claude Code compacts, by its own word for this session; null where it does not. */
+async function reserveOf($: EngineInterface): Promise<number | null> {
+  if (reserve !== undefined) return reserve
+  try {
+    const { breakdown } = (await $.session.usage({ breakdown: 'summary' })).context
+    if (breakdown === undefined) return USUAL_RESERVE
+    const { isAutoCompactEnabled, autoCompactThreshold, rawMaxTokens } = breakdown
+    reserve = !isAutoCompactEnabled ? null : autoCompactThreshold === undefined ? USUAL_RESERVE : Math.max(rawMaxTokens - autoCompactThreshold, 0)
+
+    return reserve
+  } catch (error) {
+    note($, 'asking when Claude Code compacts', error)
+
+    return USUAL_RESERVE
+  }
+}
+
+/** Has workers that compact at these sizes, and no others. Claude Code knows a new type from the next turn on, so they are there from the start. */
+async function haveWorkers($: EngineInterface, sizes: readonly number[]): Promise<void> {
+  if (isMakingWorkers) return
+  isMakingWorkers = true
+  try {
+    for (const [size, takeBack] of [...workersNow]) {
+      if (sizes.includes(size)) continue
+      workersNow.delete(size)
+      await takeBack()
+    }
+    const wanted = sizes.filter(size => !workersNow.has(size))
+    if (wanted.length === 0) return
+    const kept = await reserveOf($)
+    if (kept === null) return
+    for (const size of wanted) workersNow.set(size, (await $.agent.register(workerOf(size, kept))).dispose)
+  } catch (error) {
+    note($, 'making workers', error)
+  } finally {
+    isMakingWorkers = false
+  }
+}
+
 /** Tells the program of agents. */
 async function tell($: EngineInterface, told: Told[]): Promise<void> {
   if (!isOn || told.length === 0) return
@@ -156,10 +201,11 @@ async function tick($: EngineInterface, isStart = false): Promise<void> {
   const whose = mine
   try {
     if (isOn) await tell($, watch.look(await $.agent.list(), await $.clock.now()))
-    const { orchestrates, is_known, news, size: words } = (await ask($, 'tick', { is_start: isStart })) as { orchestrates: boolean; is_known?: boolean; news: string[]; size?: string | null }
+    const { orchestrates, is_known, news, size: words, workers } = (await ask($, 'tick', { is_start: isStart })) as { orchestrates: boolean; is_known?: boolean; news: string[]; size?: string | null; workers?: number[] | null }
     if (whose !== mine) return
     isOn = orchestrates
     isKnown = is_known === true
+    if (Array.isArray(workers)) void haveWorkers($, workers)
     if (typeof words === 'string') size = words
     untold.push(...news)
   } catch (error) {
@@ -177,7 +223,8 @@ async function serve($: EngineInterface, tool: ToolName, call: unknown): Promise
   try {
     if (tool === 'compact') {
       if (agentId !== undefined) return { deny: 'only the session itself is compacted by this' }
-      const { text } = (await ask($, 'compacting', input)) as { text: string }
+      const { text, is_for_agent } = (await ask($, 'compacting', input)) as { text: string; is_for_agent?: boolean }
+      if (is_for_agent === true) return { result: text }
       toKeep = String(input['keep'])
 
       return { result: text }
@@ -189,6 +236,17 @@ async function serve($: EngineInterface, tool: ToolName, call: unknown): Promise
     return { result: text }
   } catch (error) {
     return { deny: reason(error) }
+  }
+}
+
+/** What the summary of an agent is to keep; empty where nothing can be said, since it is compacted all the same. */
+async function agentKeeps($: EngineInterface, id: string): Promise<string> {
+  try {
+    return ((await ask($, 'agent_compacting', { id })) as { text: string } | null)?.text ?? ''
+  } catch (error) {
+    note($, 'what an agent is to keep', error)
+
+    return ''
   }
 }
 
@@ -320,12 +378,17 @@ export const register: Register = on => {
     return next({ ...e, context: [...(e.context ?? []), words] })
   })
 
+  // Only a session that coordinates work sees the workers, since each costs it a line.
+  on('agent.offer', async (_$, e, next) => (e.provider.plugin === 'foreman' && e.agentId === undefined && !isOn ? { isOffered: false } : next(e)))
+
   on('agent.spawn', async ($, e, next) => {
     const started = await next(e)
     if (isOn && 'agentId' in started && started.agentId !== undefined) {
       const id = started.agentId
       watch.began(id, await $.clock.now())
-      const folder = (await $.agent.list()).find(agent => agent.id === id)?.cwd
+      const itself = (await $.agent.list()).find(agent => agent.id === id)
+      const folder = itself?.cwd
+      const kept = await reserveOf($)
       await tell($, [
         {
           what: 'began',
@@ -335,6 +398,8 @@ export const register: Register = on => {
           ...(e.model === undefined ? {} : { model: e.model }),
           ...(e.parentAgentId === undefined ? {} : { parent: e.parentAgentId }),
           ...(folder === undefined ? {} : { folder: written(folder) }),
+          kind: itself?.type ?? e.subagentType,
+          ...(kept === null ? {} : { reserve: kept }),
         },
       ])
     }
@@ -371,14 +436,20 @@ export const register: Register = on => {
   })
 
   on('session.compact', async ($, e, next) => {
-    const { tokens } = (await $.session.usage()).context
-    const done = await next(e)
-    if (!isOn || done.skip !== undefined || e.trigger === 'precompute') return done
     if (e.agentId !== undefined) {
-      await tell($, [{ what: 'compacted', id: e.agentId }])
+      const id = e.agentId
+      const words = isOn ? await agentKeeps($, id) : ''
+      const done = await next(words === '' ? e : { ...e, instructions: [e.instructions, words].filter(Boolean).join('\n\n') })
+      // One that is made ahead is put in place by a later one.
+      if (done.skip === undefined && e.trigger !== 'precompute') {
+        await tell($, [{ what: 'compacted', id, ...(done.tokensBefore === undefined ? {} : { before: done.tokensBefore }) }])
+      }
 
       return done
     }
+    const { tokens } = (await $.session.usage()).context
+    const done = await next(e)
+    if (!isOn || done.skip !== undefined || e.trigger === 'precompute') return done
     staleTokens = tokens
     size = null
     const text = await pageAfter($, e.trigger)

@@ -41,6 +41,16 @@ const TAKEN: &str = "You coordinate the work of another session from now on. \
 	This is foreman's state page. Read the files it names under read, then say \
 	briefly where things stand and go on.";
 
+/// What the summary of any agent is to keep.
+const AGENT_KEEPS: &str = "This is an agent that does one task for another \
+	session, and goes on with it after this summary. Keep word for word: the \
+	task it was given, with every rule and limit in it, and what it was told \
+	since. Keep too: which files it changed and why; what it tried that did not \
+	work, and why; what each check or test said, with the path of its log; \
+	commands that still run in the background; what it decided; and what is left \
+	to do, the next step first. Leave out the contents of files, which it can \
+	read again.";
+
 /// What every ask says of who asks.
 #[derive(Debug, Deserialize)]
 struct Whose {
@@ -105,7 +115,15 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 	let path = record(home);
 	// Most sessions coordinate nothing, and leave no record behind.
 	if what == "tick" && !path.exists() {
-		return Ok(json!({"orchestrates": false, "news": []}));
+		// But for the workers, which are to be there with its first piece.
+		let is_start = given.get("is_start") == Some(&Value::Bool(true));
+		let workers = is_start.then(|| {
+			let project = project::of(&whose.folder).unwrap_or_default();
+			Settings::of(home, Path::new(&project)).workers
+		});
+		return Ok(json!({
+			"orchestrates": false, "news": [], "workers": workers,
+		}));
 	}
 	let mut asking = Asking {
 		store: Store::open(&path)?,
@@ -150,6 +168,7 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 		}
 		"compacting" => asking.compacting(given),
 		"compacted" => asking.compacted(given),
+		"agent_compacting" => asking.agent_compacting(given),
 		"turn" => asking.turn(given),
 		"take" => asking.take(given),
 		"ended" => asking.ended(),
@@ -276,6 +295,11 @@ enum Told {
 		parent: Option<String>,
 		/// The folder it works in.
 		folder: Option<String>,
+		/// Its type, `general-purpose`.
+		kind: Option<String>,
+		/// How many tokens before its limit Claude Code compacts it; `None`
+		/// where it does not by itself.
+		reserve: Option<u64>,
 	},
 	/// It had ended, and works again.
 	Woke {
@@ -296,6 +320,8 @@ enum Told {
 	Compacted {
 		/// Its ID.
 		id: String,
+		/// How many tokens it held before.
+		before: Option<u64>,
 	},
 	/// It waits for its own background work.
 	Waits {
@@ -531,10 +557,20 @@ impl Asking {
 			"start" => {
 				let write = self.store.write()?;
 				let id = piece::start(&write, whose, &given, now)?;
+				let is_first: bool = write.query_row(
+					"SELECT COUNT(*) = 1 FROM pieces WHERE session = ?1",
+					[&self.session],
+					|row| row.get(0),
+				)?;
 				write.commit()?;
+				let workers = if is_first {
+					self.workers_in_words()
+				} else {
+					String::new()
+				};
 				format!(
 					"{id} is started. Name {id} in the task of each agent that \
-					 works on it"
+					 works on it{workers}"
 				)
 			}
 			"start_wave" => {
@@ -883,7 +919,14 @@ impl Asking {
 					model,
 					parent,
 					folder,
+					kind,
+					reserve,
 				} => {
+					let folders = [Path::new(&self.project), &self.home]
+						.map(|it| it.join(".claude/agents"));
+					let compacts_at = kind.and_then(|kind| {
+						agent::limit_of(&kind, &folders, reserve)
+					});
 					let began = Began {
 						id,
 						title,
@@ -891,6 +934,7 @@ impl Asking {
 						model,
 						parent,
 						folder,
+						compacts_at,
 					};
 					agent::began(&write, whose, &began, self.now)?;
 				}
@@ -901,8 +945,9 @@ impl Asking {
 						agent::has_size(&write, &id, size)?;
 					}
 				}
-				Told::Compacted { id } => {
-					agent::compacted(&write, whose.0, &id, self.now)?;
+				Told::Compacted { id, before } => {
+					let it = (&*id, before);
+					agent::compacted(&write, whose.0, it, self.now)?;
 				}
 				Told::Woke { id } => agent::woke(&write, &id, self.now)?,
 				Told::Waits { id } => agent::waits(&write, &id, self.now)?,
@@ -934,8 +979,12 @@ impl Asking {
 		is_start: bool,
 	) -> Result<Value> {
 		let me = session::find(self.store.read(), &self.session)?;
+		let settings = Settings::of(&self.home, Path::new(&self.project));
+		let workers = is_start.then(|| settings.workers.clone());
 		if me.is_none() {
-			return Ok(json!({"orchestrates": false, "news": []}));
+			return Ok(json!({
+				"orchestrates": false, "news": [], "workers": workers,
+			}));
 		}
 		// Whatever was at work when Claude Code ended is no more.
 		if is_start {
@@ -966,14 +1015,15 @@ impl Asking {
 			write.commit()?;
 			return Ok(json!({
 				"orchestrates": false, "is_known": true, "news": news,
+				"workers": workers,
 			}));
 		}
 		if !session::orchestrates(&write, &self.session)? {
 			return Ok(json!({
 				"orchestrates": false, "is_known": true, "news": news,
+				"workers": workers,
 			}));
 		}
-		let settings = Settings::of(&self.home, Path::new(&self.project));
 		for (piece, text) in flag::untold(&write, whose, self.now)? {
 			let it = piece::find(&write, &self.project, piece)?;
 			let commit = it.landed.as_ref().map_or_else(
@@ -1005,14 +1055,15 @@ impl Asking {
 				.piece
 				.map(|id| format!(" on {id}"))
 				.unwrap_or_default();
-			let size = agent.context.map(Context::words).unwrap_or_default();
+			let size = agent.size().unwrap_or_default();
+			let percent = agent.percent().unwrap_or_default();
 			let compacted = agent
 				.compacted()
 				.map(|it| format!(", {it} already"))
 				.unwrap_or_default();
 			news.push(format!(
 				"The context of the agent \"{}\"{piece} ({}) is filling up: \
-				 {size}{compacted}. Unless it is nearly done, have it finish at \
+				 {size} ({percent}%){compacted}. Unless it is nearly done, have it finish at \
 				 a good point, and give what is left to a fresh one.",
 				agent.title, agent.id
 			));
@@ -1071,6 +1122,7 @@ impl Asking {
 		news.extend(self.news_of_taken()?);
 		Ok(json!({
 			"orchestrates": true, "is_known": true, "news": news, "size": size,
+			"workers": settings.workers,
 		}))
 	}
 
@@ -1163,6 +1215,80 @@ impl Asking {
 		Ok(news)
 	}
 
+	/// The types of agent that compact at a size of their own, for a session
+	/// that has just begun to coordinate and was not offered them yet.
+	fn workers_in_words(&self) -> String {
+		let settings = Settings::of(&self.home, Path::new(&self.project));
+		let names: Vec<String> = settings
+			.workers
+			.iter()
+			.map(|size| format!("foreman:worker-{size}k"))
+			.collect();
+		if names.is_empty() {
+			return String::new();
+		}
+		format!(
+			". For an agent that is to compact at a size of your choice there \
+			 are the types {}",
+			names.join(", ")
+		)
+	}
+
+	/// Keeps what the session wants kept when one of its agents compacts.
+	fn keep_for(&mut self, id: &str, keep: &str) -> Result<Value> {
+		let write = self.store.write()?;
+		let agent = agent::find(&write, id.trim())?
+			.filter(|it| it.session == self.session && it.ended_at.is_none());
+		let Some(agent) = agent else {
+			return refused(format!(
+				"you have no agent {} at work; the state page names them",
+				line(id)
+			));
+		};
+		agent::keep(&write, &agent.id, keep.trim())?;
+		write.commit()?;
+		let at = agent
+			.size()
+			.map_or_else(String::new, |it| format!(" ({it})"));
+		Ok(json!({"is_for_agent": true, "text": format!(
+			"kept for \"{}\"{at}: its summary will hold to this when it \
+			 compacts by itself. Nobody can have it compact now. To have it \
+			 stop earlier, tell it to finish at a good point, and give the \
+			 rest to a fresh agent",
+			line(&agent.title)
+		)}))
+	}
+
+	/// An agent compacts: what its summary is to keep.
+	fn agent_compacting(&self, given: &Value) -> Result<Value> {
+		#[derive(Deserialize)]
+		struct Which {
+			/// Its ID.
+			id: String,
+		}
+		let Which { id } = read(given)?;
+		let Some(agent) = agent::find(self.store.read(), &id)? else {
+			return Ok(Value::Null);
+		};
+		let mut text = AGENT_KEEPS.to_owned();
+		if let Some(id) = agent.piece {
+			let piece = piece::find(self.store.read(), &self.project, id)?;
+			let folder = piece.worktree.as_deref().unwrap_or("none of its own");
+			text += &format!(
+				"\nIt works on foreman's piece {id}, {}: branch {}, worktree \
+				 {folder}.",
+				line(&piece.name),
+				piece.branch
+			);
+		}
+		if let Some(keep) = &agent.keep {
+			text += "\nThe session that gave it the task wants this kept above \
+				all:\n";
+			text += keep;
+		}
+		Ok(json!({"text": text}))
+	}
+
 	/// The session asks to be compacted.
 	fn compacting(&mut self, given: &Value) -> Result<Value> {
 		#[derive(Deserialize)]
@@ -1172,13 +1298,22 @@ impl Asking {
 			/// Whether it knows of what is half done.
 			#[serde(default)]
 			anyway: bool,
+			/// The agent that it is for, in place of the session.
+			agent: Option<String>,
 		}
-		let Compacting { keep, anyway } = read(given)?;
+		let Compacting {
+			keep,
+			anyway,
+			agent,
+		} = read(given)?;
 		if keep.trim().is_empty() {
 			return refused(
 				"say in keep what the summary is to keep: your rules, what you \
 				 were about to do, and what is in no file",
 			);
+		}
+		if let Some(id) = agent {
+			return self.keep_for(&id, &keep);
 		}
 		let root = PathBuf::from(&self.project);
 		let state = self.look(Whole::None)?;
