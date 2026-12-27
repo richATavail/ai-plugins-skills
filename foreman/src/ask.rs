@@ -727,7 +727,7 @@ impl Asking {
 			other => {
 				return refused(
 					other
-						.trouble("the ledger", "/ledger-terminal")
+						.trouble("the ledger is", "/ledger-terminal")
 						.unwrap_or_default(),
 				);
 			}
@@ -989,15 +989,16 @@ impl Asking {
 		if !session::orchestrates(self.store.read(), &self.session)? {
 			return Ok(Value::Null);
 		}
-		// What was settled since the compaction before this one belongs on the
-		// page, so it is made first.
-		let text = self.page()?;
 		let write = self.store.write()?;
 		let how = match trigger.as_str() {
 			"auto" => "by itself",
 			"manual" => "by the person",
 			_ => "by its own wish",
 		};
+		// What was settled since the compaction before this one belongs on the
+		// page, so that the time of this one is set once the page is made.
+		let before = session::find(&write, &self.session)?
+			.and_then(|me| me.compacted_at);
 		session::compacted(
 			&write,
 			&self.project,
@@ -1005,6 +1006,11 @@ impl Asking {
 			how,
 			self.now,
 		)?;
+		session::set_compacted_at(&write, &self.session, before)?;
+		write.commit()?;
+		let text = self.page()?;
+		let write = self.store.write()?;
+		session::set_compacted_at(&write, &self.session, Some(self.now))?;
 		write.commit()?;
 		Ok(json!({"text": format!(
 			"This is foreman's state page, made just now, after the \

@@ -26,6 +26,7 @@ type World = {
   compacted: (string | undefined)[]
   compact: () => { skip: string } | { messages: (typeof SUMMARY)[] }
   agents: { id: string; tokenCount: number; taskStatus: string }[]
+  tokens: number
   tools: string[]
 }
 
@@ -38,6 +39,7 @@ const world = (part: Partial<World> = {}): World => ({
   compacted: [],
   compact: () => ({ messages: [SUMMARY] }),
   agents: [],
+  tokens: 410_000,
   tools: [],
   ...part,
 })
@@ -48,10 +50,10 @@ function stand(on: On, it: World) {
   mock.env(on, { HOME: '/home/pat' })
   on('session.machine', () => ({ value: { ...it.machine, release: '1', packageManagers: [], runtimes: [] } }))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
-  on('session.end', (_$, e) => ({ reason: e.reason }))
+  on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
   on('session.id', () => ({ value: 'chat-1' }))
   on('session.root', () => ({ value: ROOT }))
-  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 410_000, window: 1_000_000, percent: 41 }, rateLimits: [] } }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: it.tokens, window: 1_000_000 }, rateLimits: [] } }))
   on('tool.register', (_$, e) => {
     it.tools.push(`${e.name}${e.isDeferred === true ? ', when needed' : ''}`)
     return { value: { tool: `mcp__foreman__${e.name}` } }
@@ -186,7 +188,7 @@ test('the size goes with the next prompt that is no command, once', async ($, on
   await start($)
   await clock.advance(TICK_MS)
   size = null
-  const say = (text: string) => $.prompt.submit({ text })
+  const say = (text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
   await say('one')
   await say('two')
   expect(it.prompts).toEqual(['one + Your context holds 410k.', 'two'])
@@ -223,6 +225,22 @@ test('the session is compacted after its own turn, with its words, and goes on w
   expect(it.prompts[0]).toContain('THE PAGE')
   await clock.advance(10 * TICK_MS)
   expect(it.compacted.length).toBe(1)
+})
+
+test('the size of before a compaction is not passed on after it', async ($, on) => {
+  const it = world()
+  const clock = stand(on, it)
+  await start($)
+  const last = () => it.asks.at(-1)?.given['tokens']
+  await clock.advance(TICK_MS)
+  expect(last()).toBe(410_000)
+  await $.session.compact({ trigger: 'auto', messages: [SUMMARY] } as never)
+  expect(it.asks.at(-1)?.what).toBe('compacted')
+  await clock.advance(TICK_MS)
+  expect(last()).toBeUndefined()
+  it.tokens = 30_000
+  await clock.advance(TICK_MS)
+  expect(last()).toBe(30_000)
 })
 
 test('a compaction that is refused or skipped is told, and not tried again', async ($, on) => {

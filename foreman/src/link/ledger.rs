@@ -5,7 +5,7 @@ use std::path::Path;
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, de::Error as _};
 
-use super::{Link, ask, program};
+use super::{Link, ask};
 use crate::text::Moment;
 
 /// Reads a time as the ledger writes it, `2026-12-22T15:00:00.000Z`.
@@ -137,5 +137,5 @@ pub fn read(
 	for id in named {
 		arguments.extend(["--id", id]);
 	}
-	ask(&program(home, "ledger-pane"), &arguments, "decisions")
+	ask(home, "ledger-pane", &arguments, "decisions")
 }

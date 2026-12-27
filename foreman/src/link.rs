@@ -33,7 +33,9 @@ pub enum Link<T> {
 	Read(T),
 	/// The person turned it off.
 	Off,
-	/// It is not where it is looked for.
+	/// Its plugin is not installed.
+	Absent,
+	/// Its plugin is there, and its program not where it is looked for.
 	Missing,
 	/// It is there, and too old to be read or too new to be understood.
 	NeedsUpdate,
@@ -51,19 +53,20 @@ impl<T> Link<T> {
 	}
 
 	/// One line that says why a part is missing; `None` where it was read or
-	/// turned off. `tool` is its name, and `command` what puts its program
-	/// where it is looked for.
+	/// turned off, or the person has no such tool. `tool` is its name with
+	/// its verb, as in `the ledger is`, and `command` what puts its program where
+	/// it is looked for.
 	#[must_use]
 	pub fn trouble(&self, tool: &str, command: &str) -> Option<String> {
 		match self {
-			Self::Read(_) | Self::Off => None,
+			Self::Read(_) | Self::Off | Self::Absent => None,
 			Self::Missing => Some(format!(
-				"{tool} is not read: run {command} once in Claude Code"
+				"{tool} not read: run {command} once in Claude Code"
 			)),
-			Self::NeedsUpdate => Some(format!(
-				"{tool} is not read: update its plugin or foreman's"
-			)),
-			Self::Failed(why) => Some(format!("{tool} is not read: {why}")),
+			Self::NeedsUpdate => {
+				Some(format!("{tool} not read: update its plugin or foreman's"))
+			}
+			Self::Failed(why) => Some(format!("{tool} not read: {why}")),
 		}
 	}
 }
@@ -72,6 +75,15 @@ impl<T> Link<T> {
 #[must_use]
 pub fn program(home: &Path, name: &str) -> PathBuf {
 	home.join(format!(".claude/{name}/bin/{name}{EXE_SUFFIX}"))
+}
+
+/// Whether the person has a sibling's plugin, by the folders that it or its
+/// installing leaves.
+fn has_plugin(home: &Path, name: &str) -> bool {
+	home.join(format!(".claude/{name}")).is_dir()
+		|| home
+			.join(format!(".claude/plugins/cache/plugins-skills/{name}"))
+			.is_dir()
 }
 
 /// What a command prints, given `patience` to do it.
@@ -127,12 +139,18 @@ pub(crate) fn said(
 
 /// Asks a sibling's program, and reads the list under `field` of its answer.
 fn ask<T: DeserializeOwned>(
-	program: &Path,
+	home: &Path,
+	name: &str,
 	arguments: &[&str],
 	field: &str,
 ) -> Link<Vec<T>> {
+	let program = program(home, name);
 	if !program.is_file() {
-		return Link::Missing;
+		return if has_plugin(home, name) {
+			Link::Missing
+		} else {
+			Link::Absent
+		};
 	}
 	let mut command = Command::new(program);
 	command.args(arguments);

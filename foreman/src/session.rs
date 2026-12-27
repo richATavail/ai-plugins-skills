@@ -266,7 +266,8 @@ pub fn keep(
 	Ok(())
 }
 
-/// Records that a session was compacted, and is to be told of its size anew.
+/// Records that a session was compacted. Its size is not known until its next
+/// answer, and is to be told anew.
 ///
 /// # Errors
 /// That it could not be written.
@@ -278,10 +279,28 @@ pub fn compacted(
 	now: Moment,
 ) -> Result<()> {
 	write.execute(
-		"UPDATE sessions SET compacted_at = ?2, told_percent = 0 WHERE id = ?1",
+		"UPDATE sessions SET compacted_at = ?2, told_percent = 0, tokens = NULL
+		 WHERE id = ?1",
 		params![id, now.0],
 	)?;
 	happened::note(write, project, (None, None), now, "compacted", how)
+}
+
+/// Sets when a session was last compacted: what was settled since is on its
+/// page.
+///
+/// # Errors
+/// That it could not be written.
+pub fn set_compacted_at(
+	write: &Connection,
+	id: &str,
+	at: Option<Moment>,
+) -> Result<()> {
+	write.execute(
+		"UPDATE sessions SET compacted_at = ?2 WHERE id = ?1",
+		params![id, at.map(|at| at.0)],
+	)?;
+	Ok(())
 }
 
 /// Records that a session ended.

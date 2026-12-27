@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::{Link, ask, program};
+use super::{Link, ask};
 use crate::text::Moment;
 
 /// How many findings of a review stand where.
@@ -88,7 +88,8 @@ impl Review {
 #[must_use]
 pub fn read(home: &Path, project: &str) -> Link<Vec<Review>> {
 	ask(
-		&program(home, "adversarial-review"),
+		home,
+		"adversarial-review",
 		&["read", "--project", project],
 		"reviews",
 	)

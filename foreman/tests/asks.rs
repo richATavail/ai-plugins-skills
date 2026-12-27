@@ -79,9 +79,13 @@ fn under<'a>(page: &'a str, label: &str) -> Vec<&'a str> {
 #[test]
 fn a_project_without_work_has_a_page_that_says_so() {
 	let desk = Desk::new();
+	// A person without the siblings is not told that they are missing.
+	assert_eq!(desk.page(), "context  no agents at work");
+	for name in ["ledger-pane", "adversarial-review"] {
+		let cache = ".claude/plugins/cache/plugins-skills";
+		fs::create_dir_all(desk.home().join(cache).join(name)).expect("made");
+	}
 	let page = desk.page();
-	assert_eq!(under(&page, "context"), ["no agents at work"]);
-	assert!(under(&page, "pieces").is_empty(), "{page}");
 	let trouble = under(&page, "trouble").join("\n");
 	assert!(trouble.contains("/ledger-terminal"), "{trouble}");
 	assert!(trouble.contains("/review-terminal"), "{trouble}");
@@ -244,6 +248,8 @@ fn the_size_is_told_once_for_each_mark_and_anew_after_a_compaction() {
 		.expect("it is answered");
 	let page = after["text"].as_str().expect("it has the page");
 	assert!(page.contains("W-01 side"), "{page}");
+	// The size of before it says nothing any more.
+	assert!(!page.contains("700k"), "{page}");
 	// A jump past both marks is told once.
 	assert!(tick(600_000).is_some());
 	assert_eq!(tick(610_000), None);
@@ -550,10 +556,10 @@ fn a_link_that_cannot_be_read_hides_only_its_part() {
 	let page = desk.page();
 	let trouble = under(&page, "trouble").join("\n");
 	assert!(
-		trouble.contains("The ledger is not read: update"),
+		trouble.contains("the ledger is not read: update"),
 		"{trouble}"
 	);
-	assert!(!trouble.contains("Reviews"));
+	assert!(!trouble.contains("reviews"));
 	let line = under(&page, "pieces")[0];
 	assert!(!line.contains("no review yet"), "{line}");
 	assert!(line.contains("1 open finding"), "{line}");

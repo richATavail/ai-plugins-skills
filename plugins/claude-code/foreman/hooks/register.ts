@@ -36,6 +36,8 @@ let toKeep: string | null = null
 let isCompacting = false
 // The words on the context's size that go with the next prompt.
 let size: string | null = null
+// The size of before the last compaction. Claude Code gives it until the next answer comes.
+let staleTokens: number | undefined
 // What the session is to be told and could not be yet.
 let untold: string[] = []
 let isTicking = false
@@ -50,7 +52,8 @@ const written = (path: string): string => (onWindows ? windowsPath(path) : path)
 async function ask($: EngineInterface, what: Ask, more: Record<string, unknown>): Promise<unknown> {
   // Where the session started: a shell's `cd` does not move this.
   const [session, folder, { context }] = [await $.session.id(), written(await $.session.root()), await $.session.usage()]
-  const given = { session, folder, tokens: context.tokens, window: context.window, ...more }
+  if (context.tokens !== staleTokens) staleTokens = undefined
+  const given = { session, folder, tokens: staleTokens === undefined ? context.tokens : undefined, window: context.window, ...more }
 
   return programOf(async (words, input) => {
     if (programPath === null) throw new Error(noProgram)
@@ -159,11 +162,14 @@ async function compactNow($: EngineInterface): Promise<void> {
   const instructions = toKeep
   isCompacting = true
   try {
+    const { tokens } = (await $.session.usage()).context
     const { skip } = await $.session.compact({ instructions })
     toKeep = null
     if (skip !== undefined) {
       untold.push(`You were not compacted: ${skip}. Your context is as it was.`)
     } else {
+      staleTokens = tokens
+      size = null
       // The plugin's own hook does not hear a compaction that it asked for.
       const page = (await ask($, 'compacted', { trigger: 'plugin' })) as { text: string } | null
       untold.push(`You asked to be compacted, and it is done. ${page?.text ?? ''}\n\nGo on with what you said comes next.`)
@@ -307,8 +313,11 @@ export const register: Register = on => {
   })
 
   on('session.compact', async ($, e, next) => {
+    const { tokens } = (await $.session.usage()).context
     const done = await next(e)
     if (!isOn || done.skip !== undefined || e.trigger === 'precompute' || e.agentId !== undefined) return done
+    staleTokens = tokens
+    size = null
     try {
       const page = (await ask($, 'compacted', { trigger: e.trigger })) as { text: string } | null
       if (page === null) return done

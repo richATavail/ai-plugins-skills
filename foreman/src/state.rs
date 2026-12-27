@@ -624,8 +624,9 @@ pub fn look(store: &mut Store, asker: &Asker) -> Result<State> {
 	let (settled, unsettled): (Vec<_>, Vec<_>) =
 		decisions.into_iter().partition(|it| it.settled.is_some());
 	let mut troubles = settings.mistakes.clone();
-	troubles.extend(links.ledger.trouble("The ledger", "/ledger-terminal"));
-	troubles.extend(links.reviews.trouble("Reviews", "/review-terminal"));
+	troubles.extend(links.ledger.trouble("the ledger is", "/ledger-terminal"));
+	troubles
+		.extend(links.reviews.trouble("the reviews are", "/review-terminal"));
 	Ok(State {
 		now,
 		project: project.clone(),
