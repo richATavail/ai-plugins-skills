@@ -1,0 +1,342 @@
+//! The record's file.
+//!
+//! One `SQLite` database holds the work of every project. Many programs open it
+//! at once: one for each thing the plugin asks, each job that runs, each view.
+//! So nothing is kept in memory between two calls, and every write is one
+//! transaction that takes the write lock at its start: what it goes by is
+//! still so when it writes. Every value is bound to its statement, never put
+//! into the SQL.
+
+use std::{
+	fs,
+	path::Path,
+	thread,
+	time::{Duration, Instant},
+};
+
+use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
+
+use crate::trouble::{Result, Trouble};
+
+/// The schema this program reads and writes, kept as the file's
+/// `user_version`.
+const SCHEMA_VERSION: i64 = 1;
+
+/// How long to wait for another program's transaction.
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// Every table. Times are in milliseconds since 1970, and a time that is null
+/// says that the thing has not happened.
+///
+/// - `sessions` are Claude's, by its own IDs. `is_on` is set where the person
+///   turned orchestrating on by hand, `told_percent` is the last mark of the
+///   context's size that it was told of, and `kept` what it last asked its
+///   compaction to keep.
+/// - `pieces` and `waves` are the work, and `piece_refs` what belongs to a
+///   piece in any number: tickets, sections, files to read, decisions that
+///   hold it up, and steps left out.
+/// - `jobs` are the runner's commands, each its own result once it ended;
+///   `holds` says why an older result still counts.
+/// - `happened` has what the person can look back on.
+const SCHEMA: &str = "
+CREATE TABLE sessions (
+  id TEXT PRIMARY KEY,
+  project TEXT NOT NULL,
+  began_at INTEGER NOT NULL,
+  seen_at INTEGER NOT NULL,
+  ended_at INTEGER,
+  is_on INTEGER NOT NULL DEFAULT 0,
+  tokens INTEGER,
+  window INTEGER,
+  told_percent INTEGER NOT NULL DEFAULT 0,
+  compacted_at INTEGER,
+  kept TEXT,
+  kept_at INTEGER,
+  given_to TEXT,
+  given_at INTEGER,
+  given_told_at INTEGER,
+  taken_from TEXT,
+  taken_shown_at INTEGER
+);
+CREATE INDEX sessions_of ON sessions (project);
+CREATE TABLE waves (
+  project TEXT NOT NULL,
+  name TEXT NOT NULL,
+  session TEXT NOT NULL,
+  branch TEXT NOT NULL,
+  worktree TEXT,
+  base TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  dropped_at INTEGER,
+  dropped_why TEXT,
+  landed_at INTEGER,
+  landed_commit TEXT,
+  is_told INTEGER NOT NULL DEFAULT 0,
+  retired_at INTEGER,
+  PRIMARY KEY (project, name)
+);
+CREATE TABLE pieces (
+  project TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  session TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  branch TEXT NOT NULL,
+  worktree TEXT,
+  base TEXT NOT NULL,
+  wave TEXT,
+  rank INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  dropped_at INTEGER,
+  dropped_why TEXT,
+  last_commit TEXT,
+  landed_at INTEGER,
+  landed_commit TEXT,
+  is_told INTEGER NOT NULL DEFAULT 0,
+  retired_at INTEGER,
+  PRIMARY KEY (project, number)
+);
+CREATE TABLE piece_refs (
+  project TEXT NOT NULL,
+  piece INTEGER NOT NULL,
+  what TEXT NOT NULL,
+  value TEXT NOT NULL,
+  note TEXT,
+  PRIMARY KEY (project, piece, what, value)
+);
+CREATE TABLE follow_ups (
+  id INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  session TEXT NOT NULL,
+  piece INTEGER,
+  what TEXT NOT NULL,
+  due TEXT NOT NULL,
+  due_on TEXT,
+  created_at INTEGER NOT NULL,
+  done_at INTEGER,
+  dropped_at INTEGER
+);
+CREATE TABLE approvals (
+  project TEXT NOT NULL,
+  decision TEXT NOT NULL,
+  session TEXT NOT NULL,
+  question TEXT NOT NULL,
+  answer TEXT NOT NULL,
+  given_at INTEGER NOT NULL,
+  marked_at INTEGER NOT NULL,
+  ended_at INTEGER,
+  PRIMARY KEY (project, decision)
+);
+CREATE TABLE notes (
+  id INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  session TEXT NOT NULL,
+  piece INTEGER,
+  text TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  retired_at INTEGER
+);
+CREATE TABLE flags (
+  id INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  piece INTEGER NOT NULL,
+  opened_at INTEGER NOT NULL,
+  closed_at INTEGER
+);
+CREATE TABLE flag_lines (
+  id INTEGER PRIMARY KEY,
+  flag INTEGER NOT NULL REFERENCES flags(id),
+  is_persons INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  told_at INTEGER
+);
+CREATE TABLE agents (
+  id TEXT PRIMARY KEY,
+  project TEXT NOT NULL,
+  session TEXT NOT NULL,
+  piece INTEGER,
+  title TEXT NOT NULL,
+  task TEXT NOT NULL,
+  model TEXT,
+  began_at INTEGER NOT NULL,
+  seen_at INTEGER NOT NULL,
+  waits_since INTEGER,
+  silence_told_at INTEGER,
+  ended_at INTEGER,
+  ended_how TEXT,
+  reported_at INTEGER,
+  is_unfinished INTEGER NOT NULL DEFAULT 0,
+  transcript TEXT
+);
+CREATE INDEX agents_of ON agents (project, session, ended_at);
+CREATE TABLE jobs (
+  id INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  piece INTEGER,
+  wave TEXT,
+  kind TEXT NOT NULL,
+  part TEXT,
+  why TEXT,
+  command TEXT NOT NULL,
+  folder TEXT NOT NULL,
+  host TEXT NOT NULL DEFAULT '',
+  expects INTEGER NOT NULL,
+  is_alone INTEGER NOT NULL,
+  most_bytes INTEGER,
+  most_seconds INTEGER NOT NULL,
+  asked_at INTEGER NOT NULL,
+  waits_seen_at INTEGER,
+  began_at INTEGER,
+  ended_at INTEGER,
+  runner TEXT,
+  process TEXT,
+  held INTEGER NOT NULL DEFAULT 0,
+  peak INTEGER NOT NULL DEFAULT 0,
+  ran_ms INTEGER NOT NULL DEFAULT 0,
+  stop_asked_at INTEGER,
+  exit INTEGER,
+  ended_by TEXT,
+  tree TEXT,
+  commit_id TEXT,
+  untracked TEXT,
+  code TEXT,
+  failed TEXT,
+  log TEXT
+);
+CREATE INDEX jobs_open ON jobs (ended_at, host);
+CREATE INDEX jobs_of ON jobs (project, piece, wave, kind);
+CREATE TABLE holds (
+  project TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  step TEXT NOT NULL,
+  part TEXT NOT NULL DEFAULT '',
+  tree TEXT NOT NULL,
+  why TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (project, subject, step, part)
+);
+CREATE TABLE reviews_kept (
+  project TEXT NOT NULL,
+  piece INTEGER NOT NULL,
+  review TEXT NOT NULL,
+  facts TEXT NOT NULL,
+  PRIMARY KEY (project, piece, review)
+);
+CREATE TABLE happened (
+  id INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  piece INTEGER,
+  wave TEXT,
+  at INTEGER NOT NULL,
+  what TEXT NOT NULL,
+  detail TEXT NOT NULL
+);
+CREATE INDEX happened_of ON happened (project, at);
+CREATE TABLE looks (
+  project TEXT PRIMARY KEY,
+  left_at INTEGER NOT NULL
+);
+PRAGMA user_version = 1;
+";
+
+/// The record, open.
+#[derive(Debug)]
+pub struct Store {
+	/// The connection, set to wait for other programs.
+	connection: Connection,
+}
+
+/// Whether an error is another program's having the file.
+fn is_busy(error: &rusqlite::Error) -> bool {
+	matches!(
+		error.sqlite_error_code(),
+		Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked)
+	)
+}
+
+/// The file's schema version; 0 for one just made.
+fn version_of(connection: &Connection) -> rusqlite::Result<i64> {
+	connection.query_row("PRAGMA user_version", [], |row| row.get(0))
+}
+
+/// Tries something again for as long as another program has the file. `SQLite`
+/// does not wait its turn for everything that making a file takes.
+fn in_turn<T>(
+	mut act: impl FnMut() -> rusqlite::Result<T>,
+) -> rusqlite::Result<T> {
+	let until = Instant::now() + PATIENCE;
+	loop {
+		match act() {
+			Err(error) if is_busy(&error) && Instant::now() < until => {
+				thread::sleep(Duration::from_millis(20));
+			}
+			done => return done,
+		}
+	}
+}
+
+impl Store {
+	/// Opens the record, and makes it where there is none.
+	///
+	/// # Errors
+	/// That it cannot be opened or made, is a newer program's, or is something
+	/// else.
+	pub fn open(path: &Path) -> Result<Self> {
+		if let Some(folder) = path.parent() {
+			fs::create_dir_all(folder).map_err(|error| {
+				let folder = folder.display();
+				Trouble::File(format!("{folder} could not be made"), error)
+			})?;
+		}
+		let mut connection = Connection::open(path)?;
+		connection.busy_timeout(PATIENCE)?;
+		if in_turn(|| version_of(&connection))? == 0 {
+			// Reading never waits for a writer in this mode.
+			in_turn(|| {
+				connection.query_row("PRAGMA journal_mode = WAL", [], |row| {
+					row.get::<_, String>(0)
+				})
+			})?;
+			let made = connection
+				.transaction_with_behavior(TransactionBehavior::Immediate)?;
+			// Another program may have made it while this one waited.
+			if version_of(&made)? == 0 {
+				let is_empty: bool = made.query_row(
+					"SELECT NOT EXISTS (SELECT 1 FROM sqlite_master)",
+					[],
+					|row| row.get(0),
+				)?;
+				if !is_empty {
+					return Err(Trouble::Foreign);
+				}
+				made.execute_batch(SCHEMA)?;
+			}
+			made.commit()?;
+		}
+		let version = version_of(&connection)?;
+		if version > SCHEMA_VERSION {
+			return Err(Trouble::Newer(version));
+		}
+		connection.pragma_update(None, "foreign_keys", true)?;
+		// What is lost with the power is the last moment at most.
+		connection.pragma_update(None, "synchronous", "NORMAL")?;
+		Ok(Self { connection })
+	}
+
+	/// Begins a write, holding the write lock from the start.
+	///
+	/// # Errors
+	/// That another program held the lock for too long.
+	pub fn write(&mut self) -> Result<Transaction<'_>> {
+		Ok(self
+			.connection
+			.transaction_with_behavior(TransactionBehavior::Immediate)?)
+	}
+
+	/// The record, to read from.
+	#[must_use]
+	pub const fn read(&self) -> &Connection {
+		&self.connection
+	}
+}

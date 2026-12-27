@@ -1,0 +1,36 @@
+[package]
+name = "foreman"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+description = "Keeps the record of the work that a coordinating AI session has under way, runs its builds and checks in turn, and shows it all in a terminal"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/richATavail/ai-plugins-skills"
+publish = false
+
+[dependencies]
+# The person's own time zone, for when something happened.
+jiff = "0.2"
+# Unicode classes, for the characters a terminal acts on.
+regex = "1"
+# With its own SQLite: a machine's may lack the fix for two programs
+# writing at once.
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1"
+# How many columns a character takes, as Ratatui counts it.
+unicode-segmentation = "1"
+unicode-width = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

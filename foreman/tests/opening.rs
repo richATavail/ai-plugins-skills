@@ -1,0 +1,126 @@
+//! The record's file, and what a project is.
+
+mod common;
+
+use std::thread;
+
+use common::{Ground, commit, git};
+use foreman::{git as asked, project, store::Store, trouble::Trouble};
+use rusqlite::Connection;
+
+#[test]
+fn many_programs_open_and_write_a_new_record_at_once() {
+	let ground = Ground::new();
+	let path = ground.record();
+	thread::scope(|scope| {
+		for each in 0..20 {
+			let path = &path;
+			scope.spawn(move || {
+				for turn in 0..10 {
+					let mut store = Store::open(path).expect("it opens");
+					let write = store.write().expect("it gets its turn");
+					write
+						.execute(
+							"INSERT INTO notes (project, session, text, at)
+							 VALUES ('p', 's', ?1, 0)",
+							[format!("{each}-{turn}")],
+						)
+						.expect("it writes");
+					write.commit().expect("it is kept");
+				}
+			});
+		}
+	});
+	let count: i64 = ground
+		.store()
+		.read()
+		.query_row("SELECT COUNT(DISTINCT text) FROM notes", [], |row| {
+			row.get(0)
+		})
+		.expect("it counts");
+	assert_eq!(count, 200);
+}
+
+#[test]
+fn a_record_of_a_newer_program_is_refused_and_left() {
+	let ground = Ground::new();
+	drop(ground.store());
+	let raw = Connection::open(ground.record()).expect("it opens");
+	raw.pragma_update(None, "user_version", 99)
+		.expect("it is set");
+	drop(raw);
+	let refusal = Store::open(&ground.record()).expect_err("it is newer");
+	assert!(matches!(refusal, Trouble::Newer(99)));
+	assert!(refusal.to_string().contains("update the foreman plugin"));
+}
+
+#[test]
+fn a_file_with_other_tables_is_refused_and_left() {
+	let ground = Ground::new();
+	let path = ground.folder.join("other.db");
+	let raw = Connection::open(&path).expect("it opens");
+	raw.execute_batch("CREATE TABLE mine (a)")
+		.expect("it is made");
+	drop(raw);
+	assert!(matches!(Store::open(&path), Err(Trouble::Foreign)));
+	let raw = Connection::open(&path).expect("it opens");
+	let tables: i64 = raw
+		.query_row("SELECT COUNT(*) FROM sqlite_master", [], |row| row.get(0))
+		.expect("it counts");
+	assert_eq!(tables, 1);
+}
+
+#[test]
+fn a_worktree_and_a_subfolder_are_of_the_main_checkouts_project() {
+	let ground = Ground::new();
+	let tree = ground.worktree("side");
+	std::fs::create_dir(tree.join("deep")).expect("it is made");
+	let expected = project::written(&ground.root);
+	for folder in [&ground.root, &tree, &tree.join("deep")] {
+		assert_eq!(project::of(folder).expect("it is known"), expected);
+	}
+	let outside = ground.folder.join("plain");
+	std::fs::create_dir(&outside).expect("it is made");
+	assert_eq!(
+		project::of(&outside).expect("it is known"),
+		project::written(&outside)
+	);
+}
+
+#[test]
+fn the_commit_that_brought_another_is_found() {
+	let ground = Ground::new();
+	let root = &ground.root;
+	let tree = ground.worktree("side");
+	commit(&tree, "a.txt", "a");
+	let last = commit(&tree, "b.txt", "b");
+	commit(root, "c.txt", "c");
+	assert_eq!(asked::brought_by(root, &last, "main"), None);
+	git(
+		root,
+		&["merge", "-q", "--no-ff", "-m", "bring side", "side"],
+	);
+	let merge = git(root, &["rev-parse", "HEAD"]);
+	commit(root, "d.txt", "d");
+	assert_eq!(asked::brought_by(root, &last, "main"), Some(merge));
+	// A branch that main is simply moved on to brings itself.
+	let ahead = ground.worktree("ahead");
+	commit(&ahead, "e.txt", "e");
+	let last = commit(&ahead, "f.txt", "f");
+	git(root, &["merge", "-q", "--ff-only", "ahead"]);
+	assert_eq!(asked::brought_by(root, &last, "main"), Some(last.clone()));
+	commit(root, "g.txt", "g");
+	assert_eq!(asked::brought_by(root, &last, "main"), Some(last));
+}
+
+#[test]
+fn a_worktrees_changes_are_counted_with_new_and_renamed_files() {
+	let ground = Ground::new();
+	let root = &ground.root;
+	commit(root, "old name.txt", "some words that stay the same\n");
+	assert_eq!(asked::changes(root).expect("git looks"), 0);
+	git(root, &["mv", "old name.txt", "new name.txt"]);
+	std::fs::write(root.join("unknown.txt"), "x").expect("it is written");
+	assert_eq!(asked::changes(root).expect("git looks"), 2);
+	assert!(asked::changes(&ground.folder.join("gone")).is_err());
+}
