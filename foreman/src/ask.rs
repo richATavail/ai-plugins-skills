@@ -934,6 +934,11 @@ impl Asking {
 		let read = self.store.read();
 		let committed_at = |id: PieceId| {
 			let piece = piece::find(read, &self.project, id).ok()?;
+			// Without commits of its own, the last one is of before.
+			let tip = git::tip(&root, &piece.branch)?;
+			if git::ahead(&root, &piece.base, &tip) == 0 {
+				return None;
+			}
 			let asked = ["log", "-1", "--format=%ct", &piece.branch, "--"];
 			let said = git::text(&root, &asked).ok()?;
 			said.parse::<i64>().ok().map(|it| Moment(it * 1000))

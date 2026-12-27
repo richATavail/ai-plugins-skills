@@ -174,9 +174,9 @@ pub struct Job {
 	pub began_at: Option<Moment>,
 	/// When it ended.
 	pub ended_at: Option<Moment>,
-	/// The runner's process, as [`crate::runner`] writes one.
+	/// The runner's process: its number and when it started.
 	pub runner: Option<String>,
-	/// The process it started.
+	/// The process it started, written the same way.
 	pub process: Option<String>,
 	/// How much memory it holds now.
 	pub held: u64,
