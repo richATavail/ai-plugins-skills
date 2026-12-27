@@ -488,9 +488,14 @@ fn a_job_is_held_to_the_share_though_the_record_is_out_of_reach() {
 	let held = store.write().expect("it is held");
 	// Ended while nobody can write; what came of it is written after.
 	let begun = Instant::now();
-	assert!(is_gone(act));
-	assert!(begun.elapsed() < Duration::from_secs(8));
+	while still_there(act) > 0 {
+		// Before it would end by itself, however slow the computer is.
+		assert!(begun.elapsed() < LONGEST - Duration::from_secs(3));
+		thread::sleep(Duration::from_millis(100));
+	}
+	println!("ended after {:?}", begun.elapsed());
 	drop(held);
+	// That it was the runner that ended it, and for what.
 	assert_eq!(run.wait().expect("it ends").code(), Some(137));
 	assert_eq!(yard.jobs()[0].ended_by, Some(EndedBy::Share));
 }

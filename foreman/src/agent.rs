@@ -86,6 +86,16 @@ pub struct Began {
 	pub folder: Option<String>,
 }
 
+/// A text as paths in it are compared: on Windows either stroke parts the names
+/// in a path, and the case of a letter makes no other folder.
+fn as_compared(text: &str, is_windows: bool) -> String {
+	if is_windows {
+		text.replace('\\', "/").to_lowercase()
+	} else {
+		text.to_owned()
+	}
+}
+
 /// Whether a text names a folder or something in it, and not one whose name
 /// only begins the same.
 fn names(text: &str, folder: &str) -> bool {
@@ -124,14 +134,14 @@ fn piece_for(
 	let is_in = |piece: &&piece::Piece| {
 		piece.worktree.is_some() && piece.worktree == works_in
 	};
+	let task = as_compared(&began.task, cfg!(windows));
 	// Of two folders, one in the other, the inner says more.
 	let in_folder = open.iter().find(is_in).or_else(|| {
 		open.iter()
 			.filter(|piece| {
-				piece
-					.worktree
-					.as_ref()
-					.is_some_and(|folder| names(&began.task, folder))
+				piece.worktree.as_ref().is_some_and(|folder| {
+					names(&task, &as_compared(folder, cfg!(windows)))
+				})
 			})
 			.max_by_key(|piece| piece.worktree.as_ref().map(String::len))
 	});
@@ -430,4 +440,21 @@ pub fn half_done(
 		!committed.is_some_and(after)
 	});
 	Ok(half)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_folder_is_known_however_windows_writes_it() {
+		let folder = as_compared("C:/Work/tree abc", true);
+		let is_named = |text| names(&as_compared(text, true), &folder);
+		assert!(is_named(r"Work in C:\Work\tree abc."));
+		assert!(is_named(r"See c:\work\Tree ABC\src\lib.rs"));
+		assert!(!is_named(r"Work in C:\Work\tree abcd."));
+		// Elsewhere a stroke or a letter makes another folder.
+		let text = as_compared("Work in /Work/a", false);
+		assert!(!names(&text, &as_compared("/work/a", false)));
+	}
 }
