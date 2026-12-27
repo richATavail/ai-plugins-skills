@@ -378,7 +378,9 @@ pub fn run(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	}
 	let logs = home.join(".claude/foreman/logs");
 	let log = logs.join(format!("{id}.log"));
-	let mark = format!("{id}-{:x}", Moment::now().0);
+	// With the number of this process: two records may each start their job 1 in
+	// one moment, and a job is ended by its mark.
+	let mark = format!("{id}-{:x}-{:x}", Moment::now().0, std::process::id());
 	let guard = guard();
 	let has_guard = guard.is_some();
 	let mut running = Running {
