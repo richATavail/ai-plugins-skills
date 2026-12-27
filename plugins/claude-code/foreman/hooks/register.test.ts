@@ -362,6 +362,7 @@ test('the page follows every other compaction at once, but none ahead of time or
   expect(await texts({ trigger: 'manual' })).toEqual(['THE PAGE'])
   expect(await texts({ trigger: 'precompute' })).toEqual([])
   expect(await texts({ trigger: 'auto', agentId: 'a1' })).toEqual([])
+  expect(told(it).at(-1)).toEqual({ what: 'compacted', id: 'a1' })
   it.compact = () => ({ skip: 'no' })
   expect(await texts({ trigger: 'auto' })).toEqual([])
 })

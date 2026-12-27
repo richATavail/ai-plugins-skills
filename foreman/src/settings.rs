@@ -51,8 +51,8 @@ pub struct Settings {
 	pub silent_minutes: u64,
 	/// The same for one that said it waits.
 	pub waiting_minutes: u64,
-	/// From which part of its context window on, in percent, the orchestrator
-	/// is shown how full an agent is.
+	/// From which part of its context window on, in percent, an agent is nearly
+	/// full, and the orchestrator told so.
 	pub full_percent: u64,
 	/// Whether the ledger is read.
 	pub reads_ledger: bool,

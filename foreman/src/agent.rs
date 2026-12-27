@@ -44,12 +44,14 @@ pub struct Agent {
 	pub transcript: Option<String>,
 	/// How full its context is, or was at its end; `None` until it is told.
 	pub context: Option<Context>,
+	/// How often it was compacted.
+	pub compactions: u32,
 }
 
 /// The columns that [`agent_of`] reads.
 const AGENT: &str = "id, session, piece, title, task, model, began_at, seen_at,
 	waits_since, ended_at, reported_at, is_unfinished, transcript, tokens,
-	window";
+	window, compactions";
 
 /// An agent from a row of [`AGENT`].
 fn agent_of(row: &Row<'_>) -> rusqlite::Result<Agent> {
@@ -77,10 +79,22 @@ fn agent_of(row: &Row<'_>) -> rusqlite::Result<Agent> {
 				tokens: tokens.unsigned_abs(),
 				window: window.unsigned_abs(),
 			}),
+		compactions: row.get(15)?,
 	})
 }
 
 impl Agent {
+	/// How often it was compacted, in words; `None` where it never was.
+	#[must_use]
+	pub fn compacted(&self) -> Option<String> {
+		match self.compactions {
+			0 => None,
+			1 => Some("compacted once".into()),
+			2 => Some("compacted twice".into()),
+			count => Some(format!("compacted {count} times")),
+		}
+	}
+
 	/// Whether its context is as full as this many percent.
 	#[must_use]
 	pub fn is_full(&self, percent: u64) -> bool {
@@ -88,6 +102,56 @@ impl Agent {
 			.map(Context::percent)
 			.is_some_and(|it| it >= percent)
 	}
+}
+
+/// Notes that an agent was compacted. Once it fills up again, that is news
+/// again.
+///
+/// # Errors
+/// That it could not be written.
+pub fn compacted(
+	write: &Connection,
+	project: &str,
+	id: &str,
+	now: Moment,
+) -> Result<()> {
+	let Some(agent) = find(write, id)? else {
+		return Ok(());
+	};
+	write.execute(
+		"UPDATE agents SET compactions = compactions + 1, full_told_at = NULL,
+			tokens = NULL, seen_at = ?2, silence_told_at = NULL WHERE id = ?1",
+		params![id, now.0],
+	)?;
+	let piece = (agent.piece, None);
+	happened::note(write, project, piece, now, "agent compacted", &agent.title)
+}
+
+/// The agents at work whose contexts have become as full as the settings say,
+/// each once until it is compacted.
+///
+/// # Errors
+/// That the record could not be read or written.
+pub fn filled(
+	write: &Connection,
+	(project, session): (&str, &str),
+	settings: &Settings,
+	now: Moment,
+) -> Result<Vec<Agent>> {
+	let mut asked = write.prepare(&format!(
+		"SELECT {AGENT} FROM agents WHERE project = ?1 AND session = ?2
+			AND ended_at IS NULL AND full_told_at IS NULL"
+	))?;
+	let rows = asked.query_map([project, session], agent_of)?;
+	let mut all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+	all.retain(|agent| agent.is_full(settings.full_percent));
+	for agent in &all {
+		write.execute(
+			"UPDATE agents SET full_told_at = ?2 WHERE id = ?1",
+			params![agent.id, now.0],
+		)?;
+	}
+	Ok(all)
 }
 
 /// Notes how full an agent's context is.
@@ -299,6 +363,8 @@ pub fn ended(
 		params![id, now.0, how, has_reported, has_left_work],
 	)?;
 	let left = if has_left_work { ", unfinished" } else { "" };
+	let compacted = agent.compacted();
+	let compacted = compacted.map_or_else(String::new, |it| format!(", {it}"));
 	let size = agent.context.map_or_else(String::new, |it| {
 		format!(", {} of {}", tokens(it.tokens), tokens(it.window))
 	});
@@ -308,7 +374,7 @@ pub fn ended(
 		(agent.piece, None),
 		now,
 		"agent ended",
-		&format!("{}: {how}{left}{size}", agent.title),
+		&format!("{}: {how}{left}{size}{compacted}", agent.title),
 	)
 }
 

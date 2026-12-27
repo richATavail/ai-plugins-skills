@@ -51,6 +51,8 @@ fn a_record_of_the_first_version_is_brought_up_to_date() {
 	raw.execute_batch(
 		"ALTER TABLE agents DROP COLUMN tokens;
 		 ALTER TABLE agents DROP COLUMN window;
+		 ALTER TABLE agents DROP COLUMN compactions;
+		 ALTER TABLE agents DROP COLUMN full_told_at;
 		 INSERT INTO agents (id, project, session, title, task, began_at,
 			seen_at) VALUES ('a', 'p', 's', 'Do it', 'It', 1, 1);
 		 PRAGMA user_version = 1;",

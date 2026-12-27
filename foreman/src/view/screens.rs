@@ -902,6 +902,8 @@ fn now_panel(look: &PieceLook, found: &Found) -> Panel {
 		let size = agent.context.map_or_else(String::new, |it| {
 			format!(" · {} of {}", tokens(it.tokens), tokens(it.window))
 		});
+		let compacted = agent.compacted().map(|it| format!(" · {it}"));
+		let size = size + &compacted.unwrap_or_default();
 		let is_full = agent.is_full(found.state.settings.full_percent);
 		let tag = if is_full { Tag::Older } else { Tag::Muted };
 		add(vec![

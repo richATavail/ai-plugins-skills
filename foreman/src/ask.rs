@@ -292,6 +292,11 @@ enum Told {
 		/// Each of them.
 		sizes: Vec<Size>,
 	},
+	/// It was compacted.
+	Compacted {
+		/// Its ID.
+		id: String,
+	},
 	/// It waits for its own background work.
 	Waits {
 		/// Its ID.
@@ -896,6 +901,9 @@ impl Asking {
 						agent::has_size(&write, &id, size)?;
 					}
 				}
+				Told::Compacted { id } => {
+					agent::compacted(&write, whose.0, &id, self.now)?;
+				}
 				Told::Woke { id } => agent::woke(&write, &id, self.now)?,
 				Told::Waits { id } => agent::waits(&write, &id, self.now)?,
 				Told::Transcript { id, path } => {
@@ -989,6 +997,23 @@ impl Asking {
 			news.push(format!(
 				"The agent \"{}\"{piece} ({}) has given no sign of life for \
 				 {minutes} minutes. See whether it still works.",
+				agent.title, agent.id
+			));
+		}
+		for agent in agent::filled(&write, whose, &settings, self.now)? {
+			let piece = agent
+				.piece
+				.map(|id| format!(" on {id}"))
+				.unwrap_or_default();
+			let size = agent.context.map(Context::words).unwrap_or_default();
+			let compacted = agent
+				.compacted()
+				.map(|it| format!(", and it was {it} before"))
+				.unwrap_or_default();
+			news.push(format!(
+				"The context of the agent \"{}\"{piece} ({}) is filling up: \
+				 {size}{compacted}. Unless it is nearly done, have it finish at \
+				 a good point, and give what is left to a fresh one.",
 				agent.title, agent.id
 			));
 		}

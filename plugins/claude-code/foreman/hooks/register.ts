@@ -373,7 +373,12 @@ export const register: Register = on => {
   on('session.compact', async ($, e, next) => {
     const { tokens } = (await $.session.usage()).context
     const done = await next(e)
-    if (!isOn || done.skip !== undefined || e.trigger === 'precompute' || e.agentId !== undefined) return done
+    if (!isOn || done.skip !== undefined || e.trigger === 'precompute') return done
+    if (e.agentId !== undefined) {
+      await tell($, [{ what: 'compacted', id: e.agentId }])
+
+      return done
+    }
     staleTokens = tokens
     size = null
     const text = await pageAfter($, e.trigger)

@@ -36,7 +36,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 ///   piece in any number: tickets, sections, files to read, decisions that
 ///   hold it up, and steps left out.
 /// - `agents` are those a session started; the size of an agent's context is
-///   the last that was told, also once it ended.
+///   the last that was told, also once it ended. `full_told_at` is when its
+///   session was told that it is nearly full.
 /// - `jobs` are the runner's commands, each its own result once it ended;
 ///   `holds` says why an older result still counts.
 /// - `told` has what a session was told once of what it took over.
@@ -256,6 +257,8 @@ PRAGMA user_version = 1;
 const UPGRADES: [&str; 1] = ["
 ALTER TABLE agents ADD COLUMN tokens INTEGER;
 ALTER TABLE agents ADD COLUMN window INTEGER;
+ALTER TABLE agents ADD COLUMN compactions INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agents ADD COLUMN full_told_at INTEGER;
 PRAGMA user_version = 2;
 "];
 
