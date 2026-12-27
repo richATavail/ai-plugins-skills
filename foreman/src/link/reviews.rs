@@ -5,7 +5,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::{Link, ask};
-use crate::text::Moment;
+use crate::{project, text::Moment};
 
 /// How many findings of a review stand where.
 #[derive(
@@ -83,6 +83,31 @@ impl Review {
 	pub const fn began(&self) -> Moment {
 		Moment(self.began_at)
 	}
+}
+
+/// Of which project and which review the copy is that a folder is in; `None`
+/// where it is in none.
+///
+/// A reviewer reads and builds in a copy of the code outside the project, which
+/// is in no repository. Beside it, `run.txt` names the folder of its run.
+#[must_use]
+pub fn copy_of(home: &Path, folder: &Path) -> Option<(String, String)> {
+	let copies = home.join(".cache").join("adversarial-review");
+	let copies = project::real(&copies).ok()?;
+	let folder = project::real(folder).ok()?;
+	let folder = Path::new(&folder);
+	let own = folder
+		.ancestors()
+		.find(|it| it.parent() == Some(Path::new(&copies)))?;
+	if own == folder {
+		return None;
+	}
+	let run = std::fs::read_to_string(own.join("run.txt")).ok()?;
+	let run = Path::new(run.trim());
+	let id = run.file_name()?.to_str()?.to_owned();
+	// The run may be gone, but not what it lies in.
+	let of = project::of(run.parent()?).ok()?;
+	Some((of, id))
 }
 
 /// Reads the reviews of all worktrees of a project, the newest first.

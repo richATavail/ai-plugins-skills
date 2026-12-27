@@ -735,6 +735,67 @@ fn a_job_that_names_no_piece_is_for_the_one_whose_code_it_has() {
 	assert!(said.contains("no open piece has the code"), "{said}");
 }
 
+/// adversarial-review's copies are plain folders in no repository, with the
+/// folder of their run named beside them.
+#[cfg(unix)]
+#[test]
+fn a_job_in_a_reviewers_copy_is_for_what_is_reviewed() {
+	use std::os::unix::fs::PermissionsExt;
+	let yard = Yard::new();
+	let root = yard.ground.project();
+	let copy = |run: &str| {
+		let out = Path::new(&root).join(".adversarial-review");
+		fs::create_dir_all(&out).expect("it is made");
+		let beside = yard.home().join(".cache/adversarial-review").join(run);
+		let copy = beside.join("a copy/src");
+		fs::create_dir_all(&copy).expect("it is made");
+		let run = out.join(run);
+		fs::write(beside.join("run.txt"), run.to_str().expect("text"))
+			.expect("it is written");
+		copy
+	};
+	let review = |id: &str, branch: &str| {
+		json!({"id": id, "worktree": yard.tree, "branch": branch,
+			"tree": "f00", "since": null, "pair": null, "state": "running",
+			"conclusion": null, "model": null, "cost_usd": null,
+			"began_at": 1, "findings":
+				{"open": 0, "fixed": 0, "deferred": 0, "invalid": 0}})
+	};
+	let answer = json!({"format": 1, "reviews":
+		[review("r-side", "side"), review("r-else", "else")]});
+	let bin = yard.home().join(".claude/adversarial-review/bin");
+	fs::create_dir_all(&bin).expect("it is made");
+	let program = bin.join("adversarial-review");
+	fs::write(&program, format!("#!/bin/sh\ncat <<'END'\n{answer}\nEND\n"))
+		.expect("it is written");
+	fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
+		.expect("it may run");
+	let run = |folder: &Path, more: &[&str]| {
+		let words = ["--as", "build", "--", "git", "--version"];
+		let words = [more, &words].concat();
+		let ran = yard.runner(folder, "", &words).output().expect("it runs");
+		let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+		(ran.status.code(), said)
+	};
+	let its = copy("r-side");
+	assert_eq!(run(&its, &[]), (Some(0), String::new()));
+	assert_eq!(run(&its, &["--piece", "W-1"]), (Some(0), String::new()));
+	let jobs = yard.jobs();
+	assert_eq!(jobs.len(), 2);
+	assert!(jobs.iter().all(|job| {
+		job.project == root
+			&& job.subject.as_ref().map(ToString::to_string).as_deref()
+				== Some("W-01")
+	}));
+	// One of something else is for no piece, and it says of which review.
+	let (code, said) = run(&copy("r-else"), &[]);
+	assert_eq!(code, Some(2));
+	assert!(
+		said.contains("r-else") && said.contains("--piece"),
+		"{said}"
+	);
+}
+
 #[test]
 fn how_it_is_used_is_told_after_run_too() {
 	let yard = Yard::new();

@@ -4,6 +4,8 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **New in 0.1.6**
 
+- **Reviewers can build through foreman.** It refused every build in a copy that adversarial-review makes, since such a copy is in no repository. Now it goes by the review that the copy is of, and `--piece` and `--wave` work there too.
+- A job's result says that the cores are those it used on average, and a job that breaks something is no longer called "passed" where its command ended with exit code 0: whether the fault was caught, only its log says.
 - After a compaction that the session asked for, the state page comes first. If other news waited, it comes in the same message, where the page could come a turn late.
 
 **New in 0.1.5**

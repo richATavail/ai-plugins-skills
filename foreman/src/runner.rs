@@ -203,6 +203,56 @@ struct Plan {
 	seconds: u64,
 }
 
+/// The piece or the wave that a review is of, for a job in its reviewer's copy.
+fn by_review(
+	home: &Path,
+	store: &Store,
+	project: &str,
+	run: &str,
+) -> Result<Subject> {
+	let unknown = |why: &str| {
+		refused(format!(
+			"this is the copy of the review {}, and {why}: give --piece, such \
+			 as W-12, or --wave",
+			crate::text::line(run)
+		))
+	};
+	if !Settings::of(home, Path::new(project)).reads_reviews {
+		return unknown("the link to the reviews is off");
+	}
+	let read = crate::link::reviews::read(home, project);
+	let Some(review) = read
+		.read()
+		.and_then(|all| all.iter().find(|review| review.id == run))
+	else {
+		return unknown("adversarial-review does not tell of it");
+	};
+	let open = piece::all(store.read(), project, piece::Which::Open)?;
+	let folder = |it: &&piece::Piece| {
+		let own = it.worktree.as_deref().map(Path::new);
+		own.map(project::written)
+			== Some(project::written(Path::new(&review.worktree)))
+	};
+	// The branch says more than the folder, as on the state page.
+	let found = match &review.branch {
+		Some(branch) => open.iter().find(|it| it.branch == *branch),
+		None => open.iter().find(folder),
+	};
+	if let Some(it) = found {
+		return Ok(Subject::Piece(it.id));
+	}
+	let waves = piece::waves(store.read(), project)?;
+	let wave = waves.into_iter().find(|it| {
+		it.landed.is_none()
+			&& it.dropped.is_none()
+			&& Some(&it.branch) == review.branch.as_ref()
+	});
+	match wave {
+		Some(it) => Ok(Subject::Wave(it.name)),
+		None => unknown("no open piece or wave has its branch"),
+	}
+}
+
 /// The piece whose code is in a folder, for a job that names none, such as that
 /// of a reviewer, who builds in a copy and does not know the piece: the one
 /// whose worktree it is, or the only one that has this code or was reviewed
@@ -274,8 +324,12 @@ fn find_subject(
 	here: &Path,
 	order: &Order,
 ) -> Result<(String, Subject)> {
-	let own = project::of(here)?;
-	let mut projects = vec![own.clone()];
+	let copy = crate::link::reviews::copy_of(home, here);
+	let own = match &copy {
+		Some((of, _)) => of.clone(),
+		None => project::of(here)?,
+	};
+	let mut projects = vec![own];
 	let asked = ["config", "--get", "remote.origin.url"];
 	if let Ok(from) = git::text(here, &asked)
 		&& let Ok(from) = project::of(Path::new(&from))
@@ -297,9 +351,11 @@ fn find_subject(
 				piece::find_wave(store.read(), &project, name)
 					.map(|it| (Subject::Wave(it.name), None))
 			}
-			(None, None) => {
-				by_code(home, store, &project, here).map(|it| (it, None))
+			(None, None) => match &copy {
+				Some((_, run)) => by_review(home, store, &project, run),
+				None => by_code(home, store, &project, here),
 			}
+			.map(|it| (it, None)),
 			_ => refused("give --piece or --wave, not both"),
 		};
 		match found {
@@ -1280,6 +1336,12 @@ impl Running {
 		}
 		let how = match (ended.by, has_passed) {
 			(Some(by), _) => by.words().to_owned(),
+			// Whether what it broke was noticed, only its own words say.
+			(None, true) if plan.kind == JobKind::Break => {
+				"ended with exit code 0; whether the fault was caught, its log \
+				 says"
+					.into()
+			}
 			(None, true) => "passed".into(),
 			(None, false) if plan.steps.len() > 1 => {
 				let all = plan.steps.len();
@@ -1300,7 +1362,7 @@ impl Running {
 		let ran = u64::try_from(self.ran.as_millis()).unwrap_or(u64::MAX);
 		let cores = match line::cores_of(self.cpu_ms, ran) {
 			0 | 1 => String::new(),
-			cores => format!(" · {cores} cores"),
+			cores => format!(" · used {cores} cores on average"),
 		};
 		let _ = writeln!(
 			out,

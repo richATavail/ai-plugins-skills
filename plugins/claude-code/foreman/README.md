@@ -159,8 +159,8 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
 command of its own. A rule is as narrow as it looks only when all before the command is written out, such as
 `Bash(~/.claude/foreman/bin/foreman run --piece W-12 --as quick -- cargo nextest run *)`, and then it is for that piece alone.
 
-**Reviewers** build in a copy and don't know the piece. Without `--piece` and `--wave`, a job is for the open piece whose code is in the
-folder, so one line does for all in the `[[building]]` settings of adversarial-review:
+**Reviewers** build in a copy and don't know the piece. Without `--piece` and `--wave`, a job there is for what the
+review is of, and elsewhere for the open piece whose code is in the folder, so one line does for all in the `[[building]]` settings of adversarial-review:
 
 ```toml
 how = "Run every build and test as: ~/.claude/foreman/bin/foreman run --as build -- <command>"
