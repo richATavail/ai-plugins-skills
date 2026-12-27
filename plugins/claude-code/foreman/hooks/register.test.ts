@@ -1,0 +1,300 @@
+import { expect, mock, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
+import type { On } from 'claude-code'
+
+import { terminalWords } from './terminal.ts'
+
+/** The hooks, over a session held in memory and a stand-in for the program. */
+
+const ROOT = '/work/app'
+const TICK_MS = 5000
+const WAIT = 'This agent has not reported yet: it is waiting on its own background work and will deliver its report through SubagentHandback when that finishes.\n'
+
+/** What a compaction leaves: at least one message. */
+const SUMMARY = { role: 'user' as const, text: 'the summary', toolUses: [] }
+
+/** The session, and what the plugin did to it. */
+type World = {
+  machine: { sysname: string; machine: string }
+  // What the program was asked, and how it answers; a thrown error is its refusal.
+  asks: { what: string; given: Record<string, unknown> }[]
+  answer: (what: string, given: Record<string, unknown>) => unknown
+  // The prompts that went in, and why none does, when none does.
+  prompts: string[]
+  drop: string | null
+  // What each compaction was to keep, and how one ends.
+  compacted: (string | undefined)[]
+  compact: () => { skip: string } | { messages: (typeof SUMMARY)[] }
+  agents: { id: string; tokenCount: number; taskStatus: string }[]
+  tools: string[]
+}
+
+const world = (part: Partial<World> = {}): World => ({
+  machine: { sysname: 'Darwin', machine: 'arm64' },
+  asks: [],
+  answer: what => ({ tick: { orchestrates: true, news: [] }, agents: { orchestrates: true }, compacted: { text: 'THE PAGE' } })[what] ?? { text: `${what} done` },
+  prompts: [],
+  drop: null,
+  compacted: [],
+  compact: () => ({ messages: [SUMMARY] }),
+  agents: [],
+  tools: [],
+  ...part,
+})
+
+/** Stands in the session and the program. */
+function stand(on: On, it: World) {
+  const clock = mock.clock(on)
+  mock.env(on, { HOME: '/home/pat' })
+  on('session.machine', () => ({ value: { ...it.machine, release: '1', packageManagers: [], runtimes: [] } }))
+  on('session.start', (_$, e) => ({ cwd: e.cwd }))
+  on('session.end', (_$, e) => ({ reason: e.reason }))
+  on('session.id', () => ({ value: 'chat-1' }))
+  on('session.root', () => ({ value: ROOT }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: 410_000, window: 1_000_000, percent: 41 }, rateLimits: [] } }))
+  on('tool.register', (_$, e) => {
+    it.tools.push(`${e.name}${e.isDeferred === true ? ', when needed' : ''}`)
+    return { value: { tool: `mcp__foreman__${e.name}` } }
+  })
+  on('command.register', (_$, e) => ({ value: { command: e.name } }))
+  on('ui.log', () => ({ value: undefined }))
+  on('fs.exists', () => ({ value: false }))
+  on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+  on('turn.complete', (_$, e) => ({ text: e.answer }))
+  on('agent.spawn', () => ({ model: 'claude-opus-5-6', agentId: 'a1' }))
+  on('agent.report', (_$, e) => ({ text: e.text }))
+  on('agent.list', () => ({ value: it.agents.map(agent => ({ ...agent, description: 'x', cwd: `${ROOT}-side`, type: 'general-purpose' })) as never }))
+  on('session.compact', (_$, e) => {
+    it.compacted.push(e.instructions)
+    return it.compact()
+  })
+  on('prompt.submit', (_$, e) => {
+    if (it.drop !== null) return { drop: it.drop }
+    it.prompts.push([e.text, ...(e.context ?? [])].join(' + '))
+    return { text: e.text }
+  })
+  on('process.run', (_$, e) => {
+    const [, , what = ''] = e.argv
+    const given = JSON.parse(e.init?.stdin ?? '{}') as Record<string, unknown>
+    it.asks.push({ what, given })
+    const said = (exitCode: number, stdout: string, stderr = '') => ({ value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } })
+    try {
+      return said(0, JSON.stringify(it.answer(what, given)))
+    } catch (error) {
+      return said(1, '', `foreman: ${(error as Error).message}\n`)
+    }
+  })
+  return clock
+}
+
+const start = ($: Engine) => $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+const typed = ($: Engine, command: string, args = '') =>
+  $.command.run({ command, args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+const report = ($: Engine, status: 'completed' | 'failed' | 'stopped', text: string, parentAgentId?: string) =>
+  $.agent.report({ agentId: 'a1', subagentType: 'general-purpose', provider: { plugin: 'engine', tier: 'core' }, status, text, ...(parentAgentId === undefined ? {} : { parentAgentId }) })
+const turn = async ($: Engine, agentId?: string) => {
+  const whose = agentId === undefined ? {} : { agentId }
+  await $.turn.start({ turnId: 't', ...whose } as never)
+  return () => $.turn.complete({ turnId: 't', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer', ...whose } as never)
+}
+/** What the program was told of agents. */
+const told = (it: World) => it.asks.filter(({ what }) => what === 'agents').flatMap(({ given }) => given['told'] as { what: string }[])
+
+test('Claude gets four tools, of which only the state is always there', async ($, on) => {
+  const it = world()
+  stand(on, it)
+  await start($)
+  expect(it.tools).toEqual(['state', 'piece, when needed', 'follow_up, when needed', 'compact, when needed'])
+})
+
+test('a call goes to the program with who asks, and its refusal comes back as it is', async ($, on) => {
+  const it = world({
+    answer: (what, given) => {
+      if (what === 'tool' && given['tool'] === 'piece') throw new Error('give the piece a name')
+      return what === 'tick' ? { orchestrates: false, news: [] } : { text: 'the page' }
+    },
+  })
+  stand(on, it)
+  await start($)
+  const state = await $.tool.call({ tool: 'mcp__foreman__state', piece: 'W-1', agentId: 'a7' } as never)
+  expect(state.result as unknown).toBe('the page')
+  const { given } = it.asks.at(-1) ?? { given: {} }
+  expect(given).toEqual({ session: 'chat-1', folder: ROOT, tokens: 410_000, window: 1_000_000, tool: 'state', input: { piece: 'W-1' }, agent: 'a7' })
+  const refused = await $.tool.call({ tool: 'mcp__foreman__piece', action: 'start' } as never)
+  expect(refused.deny).toBe('give the piece a name')
+})
+
+test('a session that coordinates nothing has nothing held back, added or asked', async ($, on) => {
+  const it = world({ answer: () => ({ orchestrates: false, news: [] }) })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  const before = it.asks.length
+  await clock.advance(20 * TICK_MS)
+  expect(it.asks.length).toBe(before)
+  expect((await report($, 'completed', WAIT)).text).toBe(WAIT)
+  await $.agent.spawn({ prompt: 'x', description: 'x' } as never)
+  const compacted = await $.session.compact({ trigger: 'auto', messages: [SUMMARY] } as never)
+  expect(compacted.messages?.length).toBe(1)
+  expect(told(it)).toEqual([])
+})
+
+test('an empty wait is held back, and every other word of an agent gets through', async ($, on) => {
+  const it = world()
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  expect((await report($, 'completed', WAIT)).consumed).toBeDefined()
+  for (const [status, text] of [['completed', 'REPORT'], ['failed', WAIT], ['stopped', ''], ['completed', `${WAIT}but look at this`]] as const) {
+    const got = await report($, status, text)
+    expect([got.consumed, got.text]).toEqual([undefined, text])
+  }
+  // One that waits for an agent of its own has its own way with it.
+  expect((await report($, 'completed', WAIT, 'parent')).consumed).toBeUndefined()
+  expect(told(it).map(({ what }) => what)).toEqual(['waits', 'ended', 'ended', 'ended', 'ended', 'waits'])
+})
+
+test('a report gets through though the program fails', async ($, on) => {
+  const it = world({
+    answer: what => {
+      if (what === 'agents') throw new Error('no')
+      return { orchestrates: true, news: [] }
+    },
+  })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  expect((await report($, 'completed', 'REPORT')).text).toBe('REPORT')
+})
+
+test('an agent is told of with its folder, and when it is stopped', async ($, on) => {
+  const it = world({ agents: [{ id: 'a1', tokenCount: 0, taskStatus: 'running' }] })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  await $.agent.spawn({ prompt: 'You work on W-01', description: 'Write it', model: 'opus' } as never)
+  expect(told(it)).toEqual([{ what: 'began', id: 'a1', title: 'Write it', task: 'You work on W-01', model: 'opus', folder: `${ROOT}-side` }])
+  it.agents = [{ id: 'a1', tokenCount: 0, taskStatus: 'killed' }]
+  await clock.advance(TICK_MS)
+  expect(told(it).at(-1)).toEqual({ what: 'ended', id: 'a1', how: 'stopped', has_reported: false })
+})
+
+test('the size goes with the next prompt that is no command, once', async ($, on) => {
+  let size: string | null = 'Your context holds 410k.'
+  const it = world({ answer: () => ({ orchestrates: true, news: [], size }) })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  size = null
+  const say = (text: string) => $.prompt.submit({ text })
+  await say('one')
+  await say('two')
+  expect(it.prompts).toEqual(['one + Your context holds 410k.', 'two'])
+})
+
+test('news that does not go in is told later, and only once', async ($, on) => {
+  let news = ['The person flagged W-04']
+  const it = world({ drop: 'a Stop stands', answer: () => ({ orchestrates: true, news }) })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(1)
+  news = []
+  await clock.advance(TICK_MS)
+  expect(it.prompts).toEqual([])
+  it.drop = null
+  await clock.advance(3 * TICK_MS)
+  expect(it.prompts).toEqual(['The person flagged W-04'])
+})
+
+test('the session is compacted after its own turn, with its words, and goes on with the page', async ($, on) => {
+  const it = world()
+  const clock = stand(on, it)
+  await start($)
+  const end = await turn($)
+  await $.tool.call({ tool: 'mcp__foreman__compact', keep: 'my rules' } as never)
+  // An agent's turn that ends is not the session's.
+  await (await turn($, 'a1'))()
+  await clock.advance(1000)
+  expect(it.compacted).toEqual([])
+  await end()
+  await clock.advance(1000)
+  expect(it.compacted).toEqual(['my rules'])
+  expect(it.prompts.length).toBe(1)
+  expect(it.prompts[0]).toContain('THE PAGE')
+  await clock.advance(10 * TICK_MS)
+  expect(it.compacted.length).toBe(1)
+})
+
+test('a compaction that is refused or skipped is told, and not tried again', async ($, on) => {
+  const it = world({ compact: () => ({ skip: 'another plugin said no' }) })
+  const clock = stand(on, it)
+  await start($)
+  const end = await turn($)
+  await $.tool.call({ tool: 'mcp__foreman__compact', keep: 'my rules' } as never)
+  await end()
+  await clock.advance(10 * TICK_MS)
+  expect(it.compacted.length).toBe(1)
+  expect(it.prompts).toEqual(['You were not compacted: another plugin said no. Your context is as it was.'])
+})
+
+test('no compaction follows when the program names what is half done', async ($, on) => {
+  const it = world({
+    answer: what => {
+      if (what === 'compacting') throw new Error('these agents handed in')
+      return { orchestrates: true, news: [] }
+    },
+  })
+  const clock = stand(on, it)
+  await start($)
+  const end = await turn($)
+  const answer = await $.tool.call({ tool: 'mcp__foreman__compact', keep: 'my rules' } as never)
+  expect(answer.deny).toContain('these agents handed in')
+  await end()
+  await clock.advance(1000)
+  expect(it.compacted).toEqual([])
+})
+
+test('the page follows every other compaction at once, but none ahead of time or of an agent', async ($, on) => {
+  const it = world()
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  const texts = async (part: Record<string, unknown>) => ((await $.session.compact({ messages: [SUMMARY], ...part } as never)).messages ?? []).map(({ text }) => text).slice(1)
+  expect(await texts({ trigger: 'auto' })).toEqual(['THE PAGE'])
+  expect(await texts({ trigger: 'manual' })).toEqual(['THE PAGE'])
+  expect(await texts({ trigger: 'precompute' })).toEqual([])
+  expect(await texts({ trigger: 'auto', agentId: 'a1' })).toEqual([])
+  it.compact = () => ({ skip: 'no' })
+  expect(await texts({ trigger: 'auto' })).toEqual([])
+})
+
+test('the person takes over work, and the session goes on with it', async ($, on) => {
+  const it = world({
+    answer: (what, given) => {
+      if (what !== 'take') return { orchestrates: what !== 'tick', news: [] }
+      return given['which'] === '1 yes' ? { text: 'It is yours.', prompt: 'You coordinate now' } : { text: 'Sessions: 1.' }
+    },
+  })
+  const clock = stand(on, it)
+  await start($)
+  expect(await typed($, 'foreman', 'take')).toEqual({ text: 'Sessions: 1.' })
+  expect(it.prompts).toEqual([])
+  expect(await typed($, 'foreman', 'take  1 yes ')).toEqual({ text: 'It is yours.' })
+  await clock.advance(TICK_MS)
+  expect(it.prompts).toEqual(['You coordinate now'])
+  expect(((await typed($, 'foreman')) as { text: string }).text).toContain('/foreman take')
+})
+
+test('a computer without a build says so', async ($, on) => {
+  const it = world({ machine: { sysname: 'Plan9', machine: 'mips' } })
+  stand(on, it)
+  await start($)
+  const answer = await $.tool.call({ tool: 'mcp__foreman__state' } as never)
+  expect(answer.deny).toContain('no program for Plan9 mips')
+  expect(it.asks).toEqual([])
+})
+
+test('the terminal words fit the system', () => {
+  expect(terminalWords(false, '0.1.0')).toContain('    ~/.claude/foreman/bin/foreman view')
+  expect(terminalWords(true, '0.1.0')).toContain('    & "$env:USERPROFILE\\.claude\\foreman\\bin\\foreman.exe" view')
+})

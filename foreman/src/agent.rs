@@ -1,5 +1,7 @@
 //! The agents that a session started, as Claude Code tells of them.
 
+use std::path::Path;
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{
@@ -80,6 +82,8 @@ pub struct Began {
 	pub model: Option<String>,
 	/// The agent that started it, where that was no session itself.
 	pub parent: Option<String>,
+	/// The folder it works in.
+	pub folder: Option<String>,
 }
 
 /// The piece that an agent works on: the one named in its task, else the one
@@ -95,11 +99,15 @@ fn piece_for(
 	if let Some(id) = named.filter(|id| open.iter().any(|it| it.id == *id)) {
 		return Ok(Some(id));
 	}
+	let works_in = began
+		.folder
+		.as_ref()
+		.and_then(|folder| crate::project::real(Path::new(folder)).ok());
 	let in_folder = open.iter().find(|piece| {
-		piece
-			.worktree
-			.as_ref()
-			.is_some_and(|folder| began.task.contains(folder.as_str()))
+		piece.worktree.as_ref().is_some_and(|folder| {
+			works_in.as_ref() == Some(folder)
+				|| began.task.contains(folder.as_str())
+		})
 	});
 	if let Some(piece) = in_folder {
 		return Ok(Some(piece.id));

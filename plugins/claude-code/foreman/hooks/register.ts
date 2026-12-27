@@ -1,0 +1,350 @@
+import type { EngineInterface, Register } from 'claude-code'
+
+import { windowsPath } from './paths.ts'
+import { buildFor, homeFrom, isWindows, noBuildFor, programOf } from './program.ts'
+import type { Ask, Machine } from './program.ts'
+import { COPY_FOLDER, terminalWords } from './terminal.ts'
+import { TOOLS } from './tools.ts'
+import type { ToolName } from './tools.ts'
+import { Watch, isEmptyWait } from './watch.ts'
+import type { Told } from './watch.ts'
+
+/** How often a session that coordinates work asks what is new. */
+const TICK_MS = 5000
+
+/** How long the program may take: git is asked several times for each piece, and Windows looks a new program over. */
+const PROGRAM_TIMEOUT_MS = 60_000
+
+/** After a turn, how long until the compaction it asked for. The turn has to be over for Claude Code too. */
+const SETTLE_MS = 300
+
+const HELP =
+  '/foreman on: this session coordinates work, before its first piece too. /foreman off: it no longer does. ' +
+  '/foreman take: takes over the work of another session of this project. /foreman-terminal: the terminal view.'
+
+// The build of the program for this computer, or why there is none.
+let programPath: string | null = null
+let noProgram = 'foreman has not started'
+let onWindows = false
+let homeFolder: string | undefined
+// Whether this session coordinates work, as the program last said.
+let isOn = false
+// Whether a turn of the session's own runs.
+let isTurnRunning = false
+// What the session's next compaction is to keep, once it asked for one.
+let toKeep: string | null = null
+let isCompacting = false
+// The words on the context's size that go with the next prompt.
+let size: string | null = null
+// What the session is to be told and could not be yet.
+let untold: string[] = []
+let isTicking = false
+let watch = new Watch()
+
+/** What is wrong, without the word `Error` before it. */
+const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error))
+
+const written = (path: string): string => (onWindows ? windowsPath(path) : path)
+
+/** Asks the program something, as this session in its project. */
+async function ask($: EngineInterface, what: Ask, more: Record<string, unknown>): Promise<unknown> {
+  // Where the session started: a shell's `cd` does not move this.
+  const [session, folder, { context }] = [await $.session.id(), written(await $.session.root()), await $.session.usage()]
+  const given = { session, folder, tokens: context.tokens, window: context.window, ...more }
+
+  return programOf(async (words, input) => {
+    if (programPath === null) throw new Error(noProgram)
+
+    return $.process.run([programPath, ...words], { cwd: $.plugin.root, stdin: input, timeoutMs: PROGRAM_TIMEOUT_MS })
+  })(what, given)
+}
+
+/** Notes for whoever looks into it that something was not done. Nothing here may stop the session. */
+function note($: EngineInterface, what: string, error: unknown): void {
+  $.ui.log(`foreman: ${what}: ${reason(error)}`, { to: 'debug' })
+}
+
+async function findProgram($: EngineInterface): Promise<void> {
+  let machine: Machine
+  try {
+    machine = await $.session.machine()
+  } catch (error) {
+    noProgram = `Claude Code does not say what it runs on: ${reason(error)}`
+    return
+  }
+  const build = buildFor(machine)
+  onWindows = isWindows(machine)
+  homeFolder = homeFrom(onWindows, { HOME: await $.env.get('HOME'), USERPROFILE: await $.env.get('USERPROFILE') })
+  if (build === null) noProgram = noBuildFor(machine)
+  else programPath = `${$.plugin.root}/${build}`
+}
+
+/** Puts the program where a terminal and the agents can start it; with `isUpdate` only where the person has it. */
+async function installCopy($: EngineInterface, isUpdate: boolean): Promise<string | null> {
+  if (homeFolder === undefined) throw new Error('your home folder is not known')
+  if (isUpdate && !(await $.fs.exists(`${homeFolder}/.claude/foreman/${COPY_FOLDER}`))) return null
+  const copy = await ask($, 'install', { is_update: isUpdate })
+
+  return (copy as { version: string } | null)?.version ?? null
+}
+
+/** Tells the program of agents. */
+async function tell($: EngineInterface, told: Told[]): Promise<void> {
+  if (!isOn || told.length === 0) return
+  try {
+    isOn = ((await ask($, 'agents', { told })) as { orchestrates: boolean }).orchestrates
+  } catch (error) {
+    note($, 'telling of an agent', error)
+  }
+}
+
+/** Has the session told what waits for it, one prompt each. What does not go in waits for the next look. */
+async function deliver($: EngineInterface): Promise<void> {
+  const waiting = untold
+  untold = []
+  for (const text of waiting) {
+    try {
+      const sent = await $.prompt.submit({ text })
+      if (sent.drop !== undefined) untold.push(text)
+    } catch (error) {
+      untold.push(text)
+      note($, 'telling the session something', error)
+    }
+  }
+}
+
+/** Asks what is new, for a session that coordinates work. */
+async function tick($: EngineInterface): Promise<void> {
+  if (isTicking) return
+  isTicking = true
+  try {
+    if (isOn) await tell($, watch.look(await $.agent.list(), await $.clock.now()))
+    const { orchestrates, news, size: words } = (await ask($, 'tick', {})) as { orchestrates: boolean; news: string[]; size?: string | null }
+    isOn = orchestrates
+    if (typeof words === 'string') size = words
+    untold.push(...news)
+  } catch (error) {
+    note($, 'looking for what is new', error)
+  } finally {
+    isTicking = false
+  }
+  // Not waited for: a prompt goes in when a running turn ends.
+  if (untold.length > 0) void deliver($)
+}
+
+/** Passes a call of one of Claude's tools on. */
+async function serve($: EngineInterface, tool: ToolName, call: unknown): Promise<{ result: string } | { deny: string }> {
+  const { tool: _tool, tool_use_id: _id, agentId, consent: _consent, requestMeta: _meta, ...input } = call as Record<string, unknown>
+  try {
+    if (tool === 'compact') {
+      if (agentId !== undefined) return { deny: 'only the session itself is compacted by this' }
+      const { text } = (await ask($, 'compacting', input)) as { text: string }
+      toKeep = String(input['keep'])
+
+      return { result: text }
+    }
+    const { text } = (await ask($, 'tool', { tool, input, ...(agentId === undefined ? {} : { agent: agentId }) })) as { text: string }
+    // It may be this session's first piece.
+    if (agentId === undefined && tool !== 'state' && !isOn) isOn = true
+
+    return { result: text }
+  } catch (error) {
+    return { deny: reason(error) }
+  }
+}
+
+/** Compacts the session as it asked, and has it go on. A turn that began meanwhile is let end first. */
+async function compactNow($: EngineInterface): Promise<void> {
+  if (toKeep === null || isTurnRunning || isCompacting) return
+  const instructions = toKeep
+  isCompacting = true
+  try {
+    const { skip } = await $.session.compact({ instructions })
+    toKeep = null
+    if (skip !== undefined) {
+      untold.push(`You were not compacted: ${skip}. Your context is as it was.`)
+    } else {
+      // The plugin's own hook does not hear a compaction that it asked for.
+      const page = (await ask($, 'compacted', { trigger: 'plugin' })) as { text: string } | null
+      untold.push(`You asked to be compacted, and it is done. ${page?.text ?? ''}\n\nGo on with what you said comes next.`)
+    }
+  } catch (error) {
+    // Refused while a turn runs: the end of that one tries again.
+    if (!isTurnRunning) {
+      toKeep = null
+      untold.push(`You could not be compacted: ${reason(error)}. Your context is as it was.`)
+    }
+  } finally {
+    isCompacting = false
+  }
+  void deliver($)
+}
+
+/** The person's `/foreman`. */
+async function command($: EngineInterface, args: string): Promise<string> {
+  const [what = '', ...rest] = args.trim().split(/\s+/)
+  if (what === 'on' || what === 'off') {
+    const { text } = (await ask($, 'turn', { is_on: what === 'on' })) as { text: string }
+    await tick($)
+
+    return text
+  }
+  if (what === 'take') {
+    const { text, prompt } = (await ask($, 'take', { which: rest.join(' ') })) as { text: string; prompt?: string }
+    if (prompt !== undefined) {
+      isOn = true
+      untold.push(prompt)
+      void deliver($)
+    }
+
+    return text
+  }
+
+  return HELP
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    watch = new Watch()
+    await $.command.register({ name: 'foreman', description: 'Have this session coordinate work (on, off), or take over the work of another (take)' })
+    await $.command.register({ name: 'foreman-terminal', description: 'Put the terminal view of all work on this computer and show how to start it' })
+    await findProgram($)
+    for (const { name, description, inputSchema, isDeferred } of TOOLS) {
+      await $.tool.register({ name, description, inputSchema: { ...inputSchema }, isDeferred })
+    }
+    if (programPath !== null) {
+      // Left to run: neither is waited for by the person.
+      void installCopy($, true).catch((error: unknown) => note($, "updating the terminal's copy", error))
+      // A session that is resumed may have open work.
+      void tick($)
+    }
+    $.clock.every(TICK_MS, () => {
+      if (isOn || untold.length > 0) void tick($)
+    })
+
+    return next(e)
+  })
+
+  on('session.end', async ($, e, next) => {
+    if (isOn && e.reason !== 'unload') {
+      try {
+        await ask($, 'ended', { session: e.sessionId })
+      } catch (error) {
+        note($, 'the end of the session', error)
+      }
+      // After a /clear the process goes on as another session.
+      isOn = false
+    }
+
+    return next(e)
+  })
+
+  on('turn.start', async (_$, e, next) => {
+    // An agent in the background starts turns while the session is idle too.
+    if (e.agentId === undefined) isTurnRunning = true
+
+    return next(e)
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const done = await next(e)
+    if (e.agentId === undefined) {
+      isTurnRunning = false
+      if (toKeep !== null) $.clock.after(SETTLE_MS, () => void compactNow($))
+    }
+
+    return done
+  })
+
+  on('prompt.submit', async (_$, e, next) => {
+    if (size === null || e.command !== undefined) return next(e)
+    const words = size
+    size = null
+
+    return next({ ...e, context: [...(e.context ?? []), words] })
+  })
+
+  on('agent.spawn', async ($, e, next) => {
+    const started = await next(e)
+    if (isOn && 'agentId' in started && started.agentId !== undefined) {
+      const id = started.agentId
+      watch.began(id, await $.clock.now())
+      const folder = (await $.agent.list()).find(agent => agent.id === id)?.cwd
+      await tell($, [
+        {
+          what: 'began',
+          id,
+          title: e.description,
+          task: e.prompt,
+          ...(e.model === undefined ? {} : { model: e.model }),
+          ...(e.parentAgentId === undefined ? {} : { parent: e.parentAgentId }),
+          ...(folder === undefined ? {} : { folder: written(folder) }),
+        },
+      ])
+    }
+
+    return started
+  })
+
+  on('agent.report', async ($, e, next) => {
+    if (!isOn) return next(e)
+    if (isEmptyWait(e.status, e.text)) {
+      await tell($, [{ what: 'waits', id: e.agentId }])
+
+      // An agent that waits for its own agent is left as it is.
+      return e.parentAgentId === undefined ? { consumed: 'the agent only waits for its own background work' } : next(e)
+    }
+    watch.ended(e.agentId)
+    await tell($, [{ what: 'ended', id: e.agentId, how: e.status, has_reported: e.text.trim() !== '' }])
+
+    return next(e)
+  }).catch((_$, e, next) => next(e)) // Whatever goes wrong here, no report may be lost.
+
+  on('classic.SubagentStop', async ($, e, next) => {
+    if (isOn && e.agent_transcript_path !== '') await tell($, [{ what: 'transcript', id: e.agent_id, path: written(e.agent_transcript_path) }])
+
+    return next(e)
+  })
+
+  on('session.compact', async ($, e, next) => {
+    const done = await next(e)
+    if (!isOn || done.skip !== undefined || e.trigger === 'precompute' || e.agentId !== undefined) return done
+    try {
+      const page = (await ask($, 'compacted', { trigger: e.trigger })) as { text: string } | null
+      if (page === null) return done
+
+      return { ...done, messages: [...done.messages, { role: 'user', text: page.text, toolUses: [] }] }
+    } catch (error) {
+      note($, 'the state page after a compaction', error)
+      untold.push("Foreman's state page could not be made after the compaction. Call foreman's tool state.")
+
+      return done
+    }
+  })
+
+  on('command.run', { command: 'foreman' }, async ($, e) => {
+    try {
+      return { text: await command($, e.args) }
+    } catch (error) {
+      return { text: `Not done: ${reason(error)}` }
+    }
+  })
+
+  on('command.run', { command: 'foreman-terminal' }, async $ => {
+    try {
+      const version = await installCopy($, false)
+      if (version === null) throw new Error('the program made no copy')
+
+      return { text: terminalWords(onWindows, version) }
+    } catch (error) {
+      return { text: `The terminal view could not be put in place: ${reason(error)}` }
+    }
+  })
+
+  // Each spelled out, so that who installs the plugin is told that it answers
+  // these four and not that it may touch every call.
+  on('tool.call', { tool: /^mcp__foreman__state$/ }, async ($, e) => serve($, 'state', e))
+  on('tool.call', { tool: /^mcp__foreman__piece$/ }, async ($, e) => serve($, 'piece', e))
+  on('tool.call', { tool: /^mcp__foreman__follow_up$/ }, async ($, e) => serve($, 'follow_up', e))
+  on('tool.call', { tool: /^mcp__foreman__compact$/ }, async ($, e) => serve($, 'compact', e))
+}

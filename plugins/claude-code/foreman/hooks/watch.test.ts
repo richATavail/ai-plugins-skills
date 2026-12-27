@@ -1,0 +1,44 @@
+import { expect, test } from 'claude-code/testing'
+
+import { SEEN_EVERY_MS, Watch, isEmptyWait } from './watch.ts'
+import type { Listed } from './watch.ts'
+
+const WAIT = 'This agent has not reported yet: it is waiting on its own background work and will deliver its report through SubagentHandback when that finishes.\n'
+
+const listed = (id: string, tokenCount: number, taskStatus = 'running'): Listed => ({ id, description: '', cwd: '/w', tokenCount, taskStatus })
+
+test('only the fixed notice is an empty wait', () => {
+  expect(isEmptyWait('completed', WAIT)).toBe(true)
+  // The agent's own words, other wording, and an agent that failed all count as news.
+  for (const text of [`${WAIT}I found a bug.`, 'I am waiting on my own background work.', `Note: ${WAIT}`, '', 'This agent has not reported yet.']) {
+    expect(isEmptyWait('completed', text)).toBe(false)
+  }
+  expect(isEmptyWait('failed', WAIT)).toBe(false)
+  expect(isEmptyWait('stopped', WAIT)).toBe(false)
+})
+
+test('an agent that uses tokens gives a sign of life, passed on once a minute', () => {
+  const watch = new Watch()
+  watch.began('a', 0)
+  expect(watch.look([listed('a', 10)], 5000)).toEqual([])
+  expect(watch.look([listed('a', 20)], SEEN_EVERY_MS)).toEqual([{ what: 'seen', ids: ['a'] }])
+  expect(watch.look([listed('a', 30)], SEEN_EVERY_MS + 5000)).toEqual([])
+  // Without new tokens it is silent, however long it runs.
+  expect(watch.look([listed('a', 30)], 10 * SEEN_EVERY_MS)).toEqual([])
+})
+
+test('an agent that is stopped or fails is told of once', () => {
+  const watch = new Watch()
+  watch.began('a', 0)
+  watch.began('b', 0)
+  const both = [listed('a', 0, 'killed'), listed('b', 0, 'failed')]
+  expect(watch.look(both, 1)).toEqual([
+    { what: 'ended', id: 'a', how: 'stopped', has_reported: false },
+    { what: 'ended', id: 'b', how: 'failed', has_reported: false },
+  ])
+  expect(watch.look(both, 2)).toEqual([])
+})
+
+test('an agent of before the plugin was loaded is not guessed at', () => {
+  expect(new Watch().look([listed('a', 10, 'killed')], 1)).toEqual([])
+})

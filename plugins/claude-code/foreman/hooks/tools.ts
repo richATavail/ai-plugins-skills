@@ -1,0 +1,119 @@
+/**
+ * The tools the plugin gives Claude. The program checks what they are called
+ * with and words the refusals, so these only say what there is to ask for.
+ */
+
+/** The tools' names; Claude calls one as `mcp__foreman__<name>`. */
+export type ToolName = 'state' | 'piece' | 'follow_up' | 'compact'
+
+/** One of the tools. */
+export type Tool = {
+  name: ToolName
+  description: string
+  inputSchema: Readonly<Record<string, unknown>>
+  /** Whether its description waits until Claude asks for it. */
+  isDeferred: boolean
+}
+
+const text = (description: string) => ({ type: 'string', description }) as const
+const texts = (description: string) => ({ type: 'array', items: { type: 'string' }, description }) as const
+const oneOf = (values: readonly string[], description: string) => ({ type: 'string', enum: values, description }) as const
+const object = (properties: Readonly<Record<string, unknown>>, required: readonly string[], description?: string) => ({
+  type: 'object',
+  properties,
+  required,
+  additionalProperties: false,
+  ...(description === undefined ? {} : { description }),
+})
+
+const STEPS = ['quick', 'review', 'second_review', 'system', 'full'] as const
+
+export const TOOLS: readonly Tool[] = [
+  {
+    name: 'state',
+    isDeferred: false,
+    description:
+      'For a session that coordinates agents: where all work of this project stands, read from git, the reviews, the ledger and the jobs that ran. One page: ' +
+      'context size, jobs, pieces and what each still lacks, what is due, questions that wait, what the person approved and in what scope. Go by it instead of memory, ' +
+      'and call it after a compaction, before you plan, and before you say where something stands. It shows nothing that is done.',
+    inputSchema: object(
+      {
+        piece: text('one piece, such as W-12: everything on it, with its files, results, logs and reviews'),
+        only: oneOf(['context', 'done'], 'context: only the size of your context. done: search the finished pieces, with the fields below'),
+        words: text('done: words in the name, tickets, sections or branch'),
+        wave: text('done: its wave'),
+        day: text('done: the day it was finished, 2026-12-26'),
+        from: { type: 'integer', description: 'done: how many to pass over' },
+      },
+      [],
+    ),
+  },
+  {
+    name: 'piece',
+    isDeferred: true,
+    description:
+      'Records a piece of work (its own branch, usually its own worktree) or a wave (several pieces checked and landed together) in foreman. Say only what git cannot show: ' +
+      'stages and steps are worked out, never ticked. start: once its branch exists. Then name its ID, W-12, in the task of each agent on it. ' +
+      'start_wave: name and branch. change: any field; wave "" takes it out of one. drop: with why. landed: only where git cannot show it, as after a squash, with commit. ' +
+      'holds: why the result of step still counts though the code changed since. answer_flag: text for the person, who flagged a finished piece.',
+    inputSchema: object(
+      {
+        action: oneOf(['start', 'start_wave', 'change', 'drop', 'landed', 'holds', 'answer_flag'], 'what to do'),
+        piece: text('which piece, W-12; for all but start and start_wave'),
+        wave: text('the wave it lands with; or, without piece, the wave that is meant'),
+        name: text('a few words that the person will recognize'),
+        kind: oneOf(
+          ['code', 'data', 'platform', 'spec', 'chore'],
+          'which results it needs. data: stored data and file formats, with a second blind review. platform: with a run on another system. spec: a specification alone. chore: small and fully specified',
+        ),
+        branch: text('its branch; can be left out with worktree'),
+        worktree: text('its folder, whole path'),
+        before: text('the piece it comes before in the order of work'),
+        tickets: texts('ticket IDs'),
+        sections: texts('sections of the specification it implements'),
+        read: texts('files to read about it, such as its brief, plan and rulings'),
+        waits_for: texts('decisions in the ledger that hold it up, D-7KQ2; an empty list once none does'),
+        leave_out: { type: 'object', additionalProperties: { type: 'string' }, description: `steps it does without, each with the reason, which the person sees: ${STEPS.join(', ')}` },
+        why: text('drop and holds: the reason, in one line'),
+        step: oneOf(STEPS, 'holds: which step'),
+        part: text('holds: which part of the full checks'),
+        commit: text('landed: the commit on the main branch'),
+        text: text('answer_flag: your answer, one line'),
+      },
+      ['action'],
+    ),
+  },
+  {
+    name: 'follow_up',
+    isDeferred: true,
+    description:
+      'Keeps what would be lost at a compaction. add: something to do later, shown when it is due: at once, when a piece or wave lands, or when a decision is settled. ' +
+      'done and drop: takes one off, by its number. note: a line for the person; never needed. approve: keeps a decision that the person answered themselves in the ledger as ' +
+      'standing approval, for as long as the work goes on. An approval that the person gives in the chat is lost at a compaction unless you put it into the ledger, settled with their words quoted.',
+    inputSchema: object(
+      {
+        action: oneOf(['add', 'done', 'drop', 'note', 'approve'], 'what to do'),
+        what: text('add: what is to be done. note: what to say'),
+        piece: text('the piece it is about, W-12'),
+        when: object({ lands: text('a piece or wave'), settled: text('a decision, D-7KQ2') }, [], 'add: when it is due, one of these; at once where it is left out'),
+        id: { type: 'integer', description: 'done and drop: its number' },
+        decision: text('approve: the decision, D-7KQ2'),
+      },
+      ['action'],
+    ),
+  },
+  {
+    name: 'compact',
+    isDeferred: true,
+    description:
+      'Compacts this session once your turn is over, with your own words on what to keep; you are then prompted with the state page and go on. Choose a moment when no agent has just handed in. ' +
+      "Say in keep the person's rules and constraints word for word, what you were about to do, and what stands in no file. Leave out where the work stands: the page has that.",
+    inputSchema: object(
+      {
+        keep: text('what the summary keeps'),
+        anyway: { type: 'boolean', description: 'compact though foreman named something half done' },
+      },
+      ['keep'],
+    ),
+  },
+]

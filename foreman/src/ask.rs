@@ -241,6 +241,8 @@ enum Told {
 		model: Option<String>,
 		/// The agent that started it.
 		parent: Option<String>,
+		/// The folder it works in.
+		folder: Option<String>,
 	},
 	/// These gave a sign of life.
 	Seen {
@@ -775,6 +777,7 @@ impl Asking {
 					task,
 					model,
 					parent,
+					folder,
 				} => {
 					let began = Began {
 						id,
@@ -782,6 +785,7 @@ impl Asking {
 						task,
 						model,
 						parent,
+						folder,
 					};
 					agent::began(&write, whose, &began, self.now)?;
 				}
