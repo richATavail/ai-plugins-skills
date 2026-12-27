@@ -3,7 +3,9 @@
 
 mod common;
 
-use std::{fs, path::Path};
+use std::fs;
+#[cfg(unix)]
+use std::path::Path;
 
 use common::{Ground, commit, git};
 use foreman::ask;

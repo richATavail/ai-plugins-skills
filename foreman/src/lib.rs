@@ -21,6 +21,8 @@
 //!   orchestrator.
 //! - [`ask`] is how the plugin asks for any of this, and `install` puts a copy
 //!   of this program where the person and their agents can start it.
+//! - [`runner`] runs a command for a piece, in the turn that [`mod@line`] gives
+//!   it.
 //! - [`link`] reads the ledger, the reviews and the tracker.
 
 pub mod agent;
@@ -34,11 +36,13 @@ pub mod happened;
 mod install;
 pub mod job;
 pub mod kind;
+pub mod line;
 pub mod link;
 pub mod outcome;
 pub mod page;
 pub mod piece;
 pub mod project;
+pub mod runner;
 pub mod session;
 pub mod settings;
 pub mod stage;

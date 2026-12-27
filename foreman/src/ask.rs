@@ -22,6 +22,7 @@ use crate::{
 	git, happened, install,
 	job::JobKind,
 	kind::{Step, any_of},
+	line as turns,
 	link::{Link, ledger, reviews::Review},
 	outcome, page,
 	piece::{self, Given, Landing, PieceId, Subject, Which},
@@ -108,6 +109,7 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 		session: whose.session,
 		now: Moment::now(),
 	};
+	turns::tidy(&mut asking.store, asking.now)?;
 	// A session is recorded once it has work, or asks for some. One that never
 	// coordinates leaves no trace.
 	let context = whose

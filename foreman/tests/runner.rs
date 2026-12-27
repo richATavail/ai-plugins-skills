@@ -1,0 +1,611 @@
+//! The runner with real processes, some of which misbehave on purpose. Each of
+//! those has a limit of its own besides, by which it ends itself.
+
+mod common;
+
+use std::{
+	env, fs,
+	path::{Path, PathBuf},
+	process::{Child, Command, Output, Stdio},
+	thread,
+	time::{Duration, Instant},
+};
+
+use common::{Ground, commit, git};
+use foreman::{
+	ask,
+	job::{EndedBy, Job, RanOn},
+	runner::processes,
+};
+use serde_json::{Value, json};
+
+/// What [`naughty`] is to do.
+const ACT: &str = "FOREMAN_TEST_ACT";
+
+/// The longest that anything here goes on by itself.
+const LONGEST: Duration = Duration::from_secs(25);
+
+/// No test, but the program that the others run: this very file, started with
+/// what it is to do.
+#[test]
+#[ignore = "the other tests run it"]
+fn naughty() {
+	let Ok(act) = env::var(ACT) else {
+		return;
+	};
+	let mut words = act.split(' ');
+	let what = words.next().unwrap_or_default();
+	let number = words.next().and_then(|it| it.parse().ok()).unwrap_or(0);
+	let until = Instant::now() + LONGEST;
+	match what {
+		// Holds more and more, up to so many MB.
+		"grow" => {
+			let mut held: Vec<Vec<u8>> = Vec::new();
+			while held.len() * 32 < number && Instant::now() < until {
+				held.push(vec![7; 32 * 1024 * 1024]);
+				thread::sleep(Duration::from_millis(30));
+			}
+			while Instant::now() < until {
+				thread::sleep(Duration::from_millis(100));
+			}
+			assert!(held.iter().all(|it| it[0] == 7));
+		}
+		// Starts another that does the same with one less, and waits.
+		"nest" => {
+			let act = if number > 0 {
+				format!("nest {}", number - 1)
+			} else {
+				"stay".into()
+			};
+			let mut child = myself(&act).spawn().expect("it starts");
+			child.wait().expect("it ends");
+		}
+		// Prints its arguments' count, and fails with a code.
+		"fail" => {
+			for line in 0..60 {
+				println!("line {line}");
+			}
+			std::process::exit(i32::try_from(number).unwrap_or(1));
+		}
+		_ => {
+			while Instant::now() < until {
+				thread::sleep(Duration::from_millis(50));
+			}
+		}
+	}
+}
+
+/// The words that start [`naughty`].
+fn naughty_words() -> Vec<String> {
+	let own = env::current_exe().expect("this is a program");
+	let own = own.to_str().expect("it is text").to_owned();
+	let rest = ["--exact", "naughty", "--ignored", "--nocapture"];
+	[vec![own], rest.map(str::to_owned).to_vec()].concat()
+}
+
+/// [`naughty`], about to do something.
+fn myself(act: &str) -> Command {
+	let words = naughty_words();
+	let mut command = Command::new(&words[0]);
+	command.args(&words[1..]).env(ACT, act);
+	command
+}
+
+/// A project with a piece in a worktree, and a home.
+struct Yard {
+	/// The project.
+	ground: Ground,
+	/// The piece's worktree.
+	tree: PathBuf,
+}
+
+impl Yard {
+	/// One with a commit on its piece.
+	fn new() -> Self {
+		let ground = Ground::new();
+		let tree = ground.worktree("side");
+		commit(&tree, "a.txt", "a");
+		let yard = Self { ground, tree };
+		yard.tool(
+			"piece",
+			json!({"action": "start", "name": "Side",
+			"worktree": yard.tree}),
+		);
+		yard
+	}
+
+	/// The person's folder.
+	fn home(&self) -> PathBuf {
+		self.ground.folder.join("home")
+	}
+
+	/// Calls one of Claude's tools.
+	fn tool(&self, tool: &str, input: Value) -> String {
+		let given = json!({"session": "one", "folder": self.ground.root,
+			"tool": tool, "input": input});
+		let said = ask::answer(&self.home(), "tool", &given);
+		let said = said.expect("it is done");
+		said["text"].as_str().expect("it is text").to_owned()
+	}
+
+	/// The runner, about to run something in a folder.
+	fn runner(&self, folder: &Path, act: &str, words: &[&str]) -> Command {
+		let mut command = Command::new(env!("CARGO_BIN_EXE_foreman"));
+		command
+			.arg("run")
+			.args(words)
+			.current_dir(folder)
+			.env("HOME", self.home())
+			.env("USERPROFILE", self.home())
+			.env(ACT, act)
+			.stdin(Stdio::null())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped());
+		command
+	}
+
+	/// Has [`naughty`] do something for the piece, with these options.
+	fn act(&self, act: &str, options: &[&str]) -> Command {
+		let naughty = naughty_words();
+		let mut words = vec!["--piece", "W-01"];
+		words.extend(options);
+		words.push("--");
+		words.extend(naughty.iter().map(String::as_str));
+		self.runner(&self.tree, act, &words)
+	}
+
+	/// The jobs there are, the first that came first.
+	fn jobs(&self) -> Vec<Job> {
+		let store = self.ground.store();
+		let count: i64 = store
+			.read()
+			.query_row("SELECT COUNT(*) FROM jobs", [], |row| row.get(0))
+			.expect("it counts");
+		(1..=count)
+			.map(|id| foreman::job::find(store.read(), id).expect("a job"))
+			.collect()
+	}
+
+	/// Waits until the jobs are as they should be.
+	fn until(&self, what: &str, is_so: impl Fn(&[Job]) -> bool) -> Vec<Job> {
+		let until = Instant::now() + Duration::from_secs(20);
+		loop {
+			let jobs = self.jobs();
+			if is_so(&jobs) {
+				return jobs;
+			}
+			assert!(Instant::now() < until, "never {what}: {jobs:#?}");
+			thread::sleep(Duration::from_millis(50));
+		}
+	}
+
+	/// Changes the record past the program.
+	fn sql(&self, script: &str) {
+		let mut store = self.ground.store();
+		let write = store.write().expect("it writes");
+		write.execute_batch(script).expect("it is done");
+		write.commit().expect("it is kept");
+	}
+}
+
+/// What a run printed.
+fn said(output: &Output) -> String {
+	let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+	text(&output.stdout) + &text(&output.stderr)
+}
+
+/// Starts a run and waits for its end.
+fn done(command: &mut Command) -> (i32, String) {
+	let output = command.output().expect("it runs");
+	(output.status.code().unwrap_or(-1), said(&output))
+}
+
+/// How many processes of these tests' program do what this one test had one do.
+fn still_there(act: &str) -> usize {
+	use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+	let mut system = System::new().expect("it tells of processes");
+	system.refresh_processes_specifics(
+		ProcessesToUpdate::All,
+		true,
+		ProcessRefreshKind::nothing()
+			.with_environ(UpdateKind::Always)
+			.with_cmd(UpdateKind::Always)
+			.without_tasks(),
+	);
+	let wanted = format!("{ACT}={act}");
+	system
+		.processes()
+		.values()
+		// The runner has the same words, after its own.
+		.filter(|it| it.cmd().get(2).is_some_and(|word| word == "naughty"))
+		.filter(|it| {
+			it.environ().iter().any(|one| one.to_str() == Some(&wanted))
+		})
+		.count()
+}
+
+/// Waits until none of these is left.
+fn is_gone(act: &str) -> bool {
+	let until = Instant::now() + Duration::from_secs(8);
+	while Instant::now() < until {
+		if still_there(act) == 0 {
+			return true;
+		}
+		thread::sleep(Duration::from_millis(100));
+	}
+	false
+}
+
+#[test]
+fn a_command_gets_its_words_as_they_are_and_gives_its_code_back() {
+	let yard = Yard::new();
+	let words = ["--piece", "W-1", "--as", "quick", "--", "git", "log"];
+	let format = "--format=tformat:two words 'and' \"more\" $HOME ; *";
+	let words = [&words[..], &["-1", format]].concat();
+	let (code, text) = done(&mut yard.runner(&yard.tree, "", &words));
+	assert_eq!(code, 0, "{text}");
+	assert_eq!(text.lines().count(), 1, "{text}");
+	assert!(text.starts_with("foreman: quick checks of W-01 passed"));
+	let job = yard.jobs().remove(0);
+	assert!(job.has_passed());
+	let log = fs::read_to_string(job.log.as_ref().expect("a log"));
+	assert_eq!(
+		log.expect("it reads").trim(),
+		"two words 'and' \"more\" $HOME ; *"
+	);
+	let RanOn::Known(code) = job.code else {
+		panic!("its code is known: {:?}", job.code);
+	};
+	assert_eq!(code.tree, git(&yard.tree, &["rev-parse", "HEAD^{tree}"]));
+	// And so the step is done, until the code changes.
+	let page = yard.tool("state", json!({}));
+	assert!(!page.contains("quick checks"), "{page}");
+	commit(&yard.tree, "b.txt", "b");
+	let page = yard.tool("state", json!({}));
+	assert!(page.contains("quick checks older by 1 file"), "{page}");
+}
+
+#[test]
+fn a_failure_shows_the_end_of_what_was_printed() {
+	let yard = Yard::new();
+	let (code, text) = done(&mut yard.act("fail 7", &["--as", "quick"]));
+	assert_eq!(code, 7, "{text}");
+	assert!(
+		text.contains("line 59") && !text.contains("line 15\n"),
+		"{text}"
+	);
+	assert!(text.contains("failed with exit code 7"), "{text}");
+	assert!(
+		yard.tool("state", json!({}))
+			.contains("quick checks failed")
+	);
+	let words = ["--piece", "W-1", "--as", "build", "--", "no-such-program"];
+	let (code, text) = done(&mut yard.runner(&yard.tree, "", &words));
+	assert_eq!(code, 127, "{text}");
+}
+
+#[test]
+fn what_is_asked_wrongly_is_refused_and_runs_nothing() {
+	let yard = Yard::new();
+	for (words, why) in [
+		(&["--piece", "W-1", "--as", "break", "--", "x"][..], "--why"),
+		(
+			&["--piece", "W-9", "--as", "build", "--", "x"],
+			"no piece W-09",
+		),
+		(&["--as", "build", "--", "x"], "--piece or --wave"),
+		(
+			&["--piece", "W-1", "--as", "dance", "--", "x"],
+			"--as build",
+		),
+		(&["--piece", "W-1", "--as", "build"], "after --"),
+		(&["--piece", "W-1", "--as", "build", "x"], "no option x"),
+		(
+			&["--piece", "W-1", "--as", "build", "--gb", "0", "--", "x"],
+			"--gb",
+		),
+		(
+			&[
+				"--piece", "W-1", "--as", "full", "--part", "docs", "--", "x",
+			],
+			"no part docs",
+		),
+	] {
+		let (code, text) = done(&mut yard.runner(&yard.tree, "", words));
+		assert_eq!(code, 2, "{words:?}: {text}");
+		assert!(text.contains(why), "{words:?}: {text}");
+	}
+	let words = ["--piece", "W-1", "--as", "build", "--", "x"];
+	let mut within = yard.runner(&yard.tree, "", &words);
+	let (code, text) = done(within.env(processes::MARK, "1-a"));
+	assert!(code == 2 && text.contains("within a job"), "{text}");
+	assert!(yard.jobs().is_empty());
+}
+
+#[test]
+fn a_job_that_grows_is_ended_at_its_limit() {
+	let yard = Yard::new();
+	let act = "grow 1600";
+	fs::write(yard.tree.join("a.txt"), "the fault").expect("it is written");
+	let options = ["--as", "break", "--why", "no bound", "--gb", "1"];
+	let (code, text) = done(&mut yard.act(act, &options));
+	assert_eq!(code, 137, "{text}");
+	assert!(text.contains("ended at its memory limit"), "{text}");
+	assert!(is_gone(act));
+	let job = yard.jobs().remove(0);
+	let gb = 1 << 30;
+	assert!(job.peak > gb && job.peak < gb + gb / 2, "{}", job.peak);
+	assert_eq!(job.ended_by, Some(EndedBy::Memory));
+	// Its folder may hold the fault until something else ran there.
+	let page = yard.tool("state", json!({}));
+	assert!(page.contains("may still hold a fault"), "{page}");
+	let words = ["--piece", "W-1", "--as", "build", "--", "git", "status"];
+	done(&mut yard.runner(&yard.tree, "", &words));
+	let page = yard.tool("state", json!({}));
+	assert!(!page.contains("may still hold a fault"), "{page}");
+}
+
+#[test]
+fn at_its_time_limit_all_that_a_job_started_is_ended() {
+	let yard = Yard::new();
+	yard.sql("SELECT 1");
+	let act = "nest 2";
+	let mut run = yard
+		.act(act, &["--as", "build", "--minutes", "1"])
+		.spawn()
+		.expect("it starts");
+	let jobs = yard.until("runs", |jobs| {
+		jobs.first().is_some_and(|job| job.process.is_some())
+	});
+	assert!(jobs[0].began_at.is_some());
+	let until = Instant::now() + Duration::from_secs(10);
+	while still_there("stay") == 0 && Instant::now() < until {
+		thread::sleep(Duration::from_millis(50));
+	}
+	// The person's stop takes the same way as a limit does.
+	yard.sql("UPDATE jobs SET stop_asked_at = 1");
+	assert_eq!(run.wait().expect("it ends").code(), Some(143));
+	for act in ["nest 2", "nest 1", "nest 0"] {
+		assert!(is_gone(act), "{act}");
+	}
+	assert_eq!(yard.jobs()[0].ended_by, Some(EndedBy::Person));
+	// The session is told of it once.
+	let tick = json!({"session": "one", "folder": yard.ground.root});
+	let news = || {
+		ask::answer(&yard.home(), "tick", &tick).expect("it asks")["news"]
+			.to_string()
+	};
+	assert!(news().contains("The person stopped a job: build of W-01"));
+	assert_eq!(news(), "[]");
+}
+
+/// Ends a process with no chance to do anything.
+fn kill(child: &mut Child) {
+	child.kill().expect("it is ended");
+	child.wait().expect("it is gone");
+}
+
+#[test]
+fn a_job_does_not_outlive_a_runner_that_was_killed() {
+	let yard = Yard::new();
+	let act = "stay killed";
+	let mut run = yard
+		.act(act, &["--as", "build"])
+		.spawn()
+		.expect("it starts");
+	yard.until("runs", |jobs| {
+		jobs.first().is_some_and(|job| job.process.is_some())
+	});
+	assert_eq!(still_there(act), 1);
+	kill(&mut run);
+	// The guard does so at once, and the next use of the program says it.
+	assert!(is_gone(act));
+	yard.tool("state", json!({}));
+	assert_eq!(yard.jobs()[0].ended_by, Some(EndedBy::CutOff));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_runner_that_is_told_to_end_ends_its_job() {
+	let yard = Yard::new();
+	let act = "stay told";
+	let mut run = yard
+		.act(act, &["--as", "build"])
+		.spawn()
+		.expect("it starts");
+	yard.until("runs", |jobs| {
+		jobs.first().is_some_and(|job| job.process.is_some())
+	});
+	git_kill(run.id());
+	assert_eq!(run.wait().expect("it ends").code(), Some(143));
+	assert!(is_gone(act));
+	assert_eq!(yard.jobs()[0].ended_by, Some(EndedBy::CutOff));
+}
+
+/// Asks a process to end.
+#[cfg(unix)]
+fn git_kill(pid: u32) {
+	let sent = Command::new("kill").arg(pid.to_string()).status();
+	assert!(sent.expect("it runs").success());
+}
+
+/// One that puts itself in the background leaves its session and its parent.
+#[cfg(unix)]
+#[test]
+fn a_server_that_a_job_started_is_named_and_one_of_a_break_job_ended() {
+	let yard = Yard::new();
+	let has_perl = Command::new("perl").arg("-v").output().is_ok();
+	if !has_perl {
+		return;
+	}
+	let script = "use POSIX; if (!fork) { setsid; if (!fork) { \
+	              sleep 12; } exit } sleep 1;";
+	let words = |kind, more: &[&'static str]| {
+		let mut words = vec!["--piece", "W-1", "--as", kind];
+		words.extend(more);
+		words.extend(["--", "perl", "-e", script]);
+		words
+	};
+	let (code, text) =
+		done(&mut yard.runner(&yard.tree, "", &words("build", &[])));
+	assert_eq!(code, 0, "{text}");
+	// Where the system shows no surroundings there is nothing to tell it by.
+	let is_told = text.contains("1 process it started still runs: perl");
+	assert!(is_told || cfg!(target_os = "macos"), "{text}");
+	let why = ["--why", "a server"];
+	let (_, text) =
+		done(&mut yard.runner(&yard.tree, "", &words("break", &why)));
+	assert!(!text.contains("still runs"), "{text}");
+}
+
+#[test]
+fn many_commands_are_one_job_that_names_those_that_failed() {
+	let yard = Yard::new();
+	let mut lines = vec!["# each bound left out".to_owned(), String::new()];
+	for at in 0..60 {
+		lines.push(match at {
+			7 => "exit 3".into(),
+			41 => "git no-such-command".into(),
+			_ => format!("echo number {at}"),
+		});
+	}
+	fs::write(yard.ground.folder.join("faults.txt"), lines.join("\n"))
+		.expect("it is written");
+	let words = [
+		"--piece",
+		"W-1",
+		"--as",
+		"break",
+		"--why",
+		"bounds",
+		"--each",
+		"../faults.txt",
+	];
+	let (code, text) = done(&mut yard.runner(&yard.tree, "", &words));
+	assert_eq!(code, 1, "{text}");
+	assert!(text.contains("58 of 60 passed"), "{text}");
+	assert!(text.contains("failed: exit 3 (exit 3)"), "{text}");
+	assert!(
+		text.contains("failed: git no-such-command (exit 1)"),
+		"{text}"
+	);
+	let jobs = yard.jobs();
+	assert_eq!((jobs.len(), jobs[0].failed.len()), (1, 2));
+}
+
+#[test]
+fn a_result_counts_for_no_code_if_files_changed_meanwhile() {
+	let yard = Yard::new();
+	let words = [
+		"--piece", "W-1", "--as", "quick", "--", "git", "mv", "a.txt", "b.txt",
+	];
+	let (code, text) = done(&mut yard.runner(&yard.tree, "", &words));
+	assert_eq!(code, 0, "{text}");
+	assert_eq!(yard.jobs()[0].code, RanOn::Changed);
+	let page = yard.tool("state", json!({}));
+	assert!(page.contains("files changed while it ran"), "{page}");
+}
+
+#[test]
+fn a_run_on_another_computer_counts_once_it_says_which_code_it_had() {
+	let yard = Yard::new();
+	let on = ["--piece", "W-1", "--as", "system", "--on", "winbox", "--"];
+	let words = [&on[..], &["git", "status"]].concat();
+	done(&mut yard.runner(&yard.tree, "", &words));
+	assert_eq!(yard.jobs()[0].code, RanOn::Unconfirmed);
+	let format = "--format=tformat:foreman-code: %H";
+	let words = [&on[..], &["git", "log", "-1", format]].concat();
+	done(&mut yard.runner(&yard.tree, "", &words));
+	assert!(matches!(yard.jobs()[1].code, RanOn::Known(_)));
+}
+
+#[test]
+fn a_clone_elsewhere_runs_for_a_piece_of_where_it_came_from() {
+	let yard = Yard::new();
+	let clone = yard.ground.folder.join("clone");
+	let from = yard.ground.root.to_str().expect("text").to_owned();
+	let to = clone.to_str().expect("text").to_owned();
+	git(
+		&yard.ground.folder,
+		&["clone", "-q", "-b", "side", &from, &to],
+	);
+	let words = ["--piece", "W-1", "--as", "quick", "--", "git", "status"];
+	let (code, text) = done(&mut yard.runner(&clone, "", &words));
+	assert_eq!(code, 0, "{text}");
+	let page = yard.tool("state", json!({}));
+	assert!(!page.contains("quick checks"), "{page}");
+}
+
+#[test]
+fn jobs_take_turns_and_a_place_is_kept_for_who_comes_back() {
+	let yard = Yard::new();
+	let first = "stay first";
+	let mut one = yard
+		.act(first, &["--as", "build", "--alone"])
+		.spawn()
+		.expect("it starts");
+	yard.until("runs", |jobs| {
+		jobs.first().is_some_and(|job| job.process.is_some())
+	});
+	let words = ["--piece", "W-1", "--as", "quick", "--", "git", "status"];
+	let wait = || yard.runner(&yard.tree, "", &words).spawn().expect("starts");
+	let mut two = wait();
+	let jobs = yard.until("waits", |jobs| jobs.len() == 2);
+	assert_eq!(jobs[1].began_at, None);
+	kill(&mut two);
+	// Another session's job comes after it, whoever is there now.
+	let other = ["--piece", "W-1", "--as", "build", "--", "git", "status"];
+	let mut three = yard
+		.runner(&yard.tree, "", &other)
+		.spawn()
+		.expect("it starts");
+	yard.until("waits too", |jobs| jobs.len() == 3);
+	let mut again = wait();
+	yard.until("is back", |jobs| {
+		jobs.len() == 3
+			&& jobs[1].runner.is_some()
+			&& jobs[1].ended_at.is_none()
+	});
+	thread::sleep(Duration::from_secs(2));
+	assert_eq!(yard.jobs().len(), 3, "it took its place again");
+	yard.sql("UPDATE jobs SET stop_asked_at = 1 WHERE id = 1");
+	one.wait().expect("it ends");
+	assert_eq!(again.wait().expect("it ends").code(), Some(0));
+	assert_eq!(three.wait().expect("it ends").code(), Some(0));
+	let jobs = yard.jobs();
+	assert!(jobs[1].has_passed() && jobs[2].has_passed(), "{jobs:#?}");
+}
+
+#[test]
+fn a_kept_place_is_given_up_after_a_while() {
+	let yard = Yard::new();
+	yard.sql(&format!(
+		"INSERT INTO jobs (project, piece, kind, command, folder, expects,
+			is_alone, most_seconds, asked_at, waits_seen_at, runner)
+		 VALUES ('{}', 1, 'build', 'x', '/', 1, 1, 60, 1, 1, '1:1')",
+		yard.ground.project()
+	));
+	yard.tool("state", json!({}));
+	assert_eq!(yard.jobs()[0].ended_by, Some(EndedBy::GivenUp));
+}
+
+#[test]
+fn together_over_the_share_the_one_furthest_over_is_ended() {
+	let yard = Yard::new();
+	fs::create_dir_all(yard.home().join(".claude")).expect("it is made");
+	fs::write(
+		yard.home().join(".claude/foreman.toml"),
+		"[machine]\nshare_gb = 1\n",
+	)
+	.expect("it is written");
+	// Said to hold little, and to be over soon enough to go first.
+	let act = "grow 1500";
+	let (code, text) =
+		done(&mut yard.act(act, &["--as", "build", "--gb", "1"]));
+	assert_eq!(code, 137, "{text}");
+	assert!(
+		text.contains("more memory than there is to share"),
+		"{text}"
+	);
+	assert!(is_gone(act));
+}

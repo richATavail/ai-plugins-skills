@@ -7,7 +7,10 @@ use std::{
 	process::ExitCode,
 };
 
-use foreman::ask;
+use foreman::{
+	ask,
+	runner::{self, Order},
+};
 use serde_json::Value;
 
 /// How the program is used, as `--help` gives it.
@@ -15,8 +18,20 @@ const USAGE: &str = "\
 foreman: where the work of a coordinating AI session stands
 
 Usage:
+  foreman run (--piece <W-12> | --wave <name>) --as <kind> [options] -- <command>
   foreman --version
   foreman --help
+
+foreman run runs a command for a piece of work once it is its turn, and gives
+its exit code; 124 at its time limit, and 137 at its memory limit.
+  --as build|quick|full|system|break
+  --part <name>     which part of the full checks it is
+  --gb <n>          how much memory it takes; for break the most it may take
+  --alone           it wants the computer to itself
+  --minutes <n>     the longest it may take
+  --why <text>      with break: what is broken, and to see what
+  --on <name>       it uses another computer, by that name
+  --each <file>     in place of a command: one on each line of a file
 
 The work is recorded in Claude Code, by the plugin of the same name.
 ";
@@ -42,6 +57,59 @@ fn plugin(what: &str) -> Result<String, String> {
 		.map_err(|why| why.to_string())
 }
 
+/// Reads what is to be run.
+fn order(words: &[&str]) -> Result<Order, String> {
+	let mut order = Order::default();
+	let mut words = words.iter();
+	while let Some(&word) = words.next() {
+		if word == "--" {
+			order.command = words.map(|&word| word.to_owned()).collect();
+			break;
+		}
+		if word == "--alone" {
+			order.is_alone = true;
+			continue;
+		}
+		let value = words.next().filter(|value| **value != "--");
+		let value = || {
+			value
+				.map(|&value| value.to_owned())
+				.ok_or_else(|| format!("{word} needs a value"))
+		};
+		let number = || {
+			value()?
+				.parse()
+				.ok()
+				.filter(|&number: &u64| number > 0)
+				.ok_or_else(|| format!("{word} needs a whole number above 0"))
+		};
+		match word {
+			"--piece" => order.piece = Some(value()?),
+			"--wave" => order.wave = Some(value()?),
+			"--as" => order.kind = value()?,
+			"--part" => order.part = Some(value()?),
+			"--gb" => order.gb = Some(number()?),
+			"--minutes" => order.minutes = Some(number()?),
+			"--why" => order.why = Some(value()?),
+			"--on" => order.host = Some(value()?),
+			"--each" => order.each = Some(value()?.into()),
+			_ => {
+				return Err(format!(
+					"there is no option {word}; the command goes after --"
+				));
+			}
+		}
+	}
+	Ok(order)
+}
+
+/// Runs a command for a piece of work, and gives its exit code.
+fn run_job(words: &[&str]) -> Result<i32, String> {
+	let here = env::current_dir()
+		.map_err(|error| format!("this folder cannot be read: {error}"))?;
+	runner::run(&home()?, &here, &order(words)?).map_err(|why| why.to_string())
+}
+
 /// Does what the arguments ask, and gives what is to be printed.
 fn run(arguments: &[String]) -> Result<String, String> {
 	let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
@@ -61,6 +129,18 @@ fn main() -> ExitCode {
 		.skip(1)
 		.map(|one| one.to_string_lossy().into_owned())
 		.collect();
+	let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
+	if let ["run", rest @ ..] = &*words {
+		let code = run_job(rest).unwrap_or_else(|why| {
+			let _ = writeln!(io::stderr(), "foreman: {why}");
+			2
+		});
+		return u8::try_from(code).map_or(ExitCode::FAILURE, ExitCode::from);
+	}
+	if *words == ["guard"] {
+		runner::stand_guard(io::stdin().lock());
+		return ExitCode::SUCCESS;
+	}
 	match run(&arguments) {
 		Ok(answer) => {
 			// Whoever reads it may be gone.
