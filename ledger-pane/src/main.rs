@@ -33,8 +33,10 @@ The view's looks are in view.toml beside it.
 enum Asked {
 	/// To serve the ledger in this file, or in the usual one.
 	Serve(Option<PathBuf>),
-	/// To show the ledger in this file, or in the usual one, at a decision.
-	View(Option<PathBuf>, Option<String>),
+	/// To show the ledger in this file, or in the usual one, at a decision; and
+	/// whether foreman's view opens it, which says so by an option that is no
+	/// part of how people use the program.
+	View(Option<PathBuf>, Option<String>, bool),
 	/// To print decisions of the ledger in this file, or in the usual one.
 	Read(Option<PathBuf>, Wanted),
 	/// The view's looks.
@@ -67,9 +69,14 @@ fn asked(
 		_ => return Err("Say what to do, such as: ledger-pane view".to_owned()),
 	};
 	let (mut database, mut decision) = (None, None);
+	let mut is_from_foreman = false;
 	while let Some(argument) = arguments.next() {
 		if is_view && argument == "--looks" {
 			return Ok(Asked::Looks);
+		}
+		if is_view && argument == "--from-foreman" {
+			is_from_foreman = true;
+			continue;
 		}
 		if is_view && argument == "--decision" {
 			let id = arguments.next().filter(|id| !id.is_empty());
@@ -85,7 +92,7 @@ fn asked(
 		database = Some(path.ok_or("--database needs a path.")?.into());
 	}
 	Ok(if is_view {
-		Asked::View(database, decision)
+		Asked::View(database, decision, is_from_foreman)
 	} else {
 		Asked::Serve(database)
 	})
@@ -158,12 +165,15 @@ fn run(asked: Asked) -> Result<(), String> {
 			ledger_pane::server::run(database_at(database)?)
 				.map_err(|error| error.to_string())
 		}
-		Asked::View(database, decision) => ledger_pane::view::run(
-			database_at(database)?,
-			settings_at()?,
-			decision,
-		)
-		.map_err(|error| format!("{error}.")),
+		Asked::View(database, decision, is_from_foreman) => {
+			ledger_pane::view::run(
+				database_at(database)?,
+				settings_at()?,
+				decision,
+				is_from_foreman,
+			)
+			.map_err(|error| format!("{error}."))
+		}
 		Asked::Read(database, mut wanted) => {
 			// As the ledger names it, from whichever folder of it was given.
 			if let Ok(whole) = std::path::absolute(&wanted.project) {

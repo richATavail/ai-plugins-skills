@@ -363,7 +363,7 @@ impl Running {
 				let program = link::program(&self.home, "ledger-pane");
 				let mut command = Command::new(program);
 				command
-					.args(["view", "--decision", &id])
+					.args(["view", "--decision", &id, "--from-foreman"])
 					.current_dir(&self.wanted.project);
 				self.lend(terminal, command, "The ledger")?;
 				return Ok(true);
@@ -371,7 +371,7 @@ impl Running {
 			Act::Reviews(folder) => {
 				let program = link::program(&self.home, "adversarial-review");
 				let mut command = Command::new(program);
-				command.arg("view").current_dir(folder);
+				command.args(["view", "--from-foreman"]).current_dir(folder);
 				self.lend(terminal, command, "The reviews")?;
 				return Ok(true);
 			}

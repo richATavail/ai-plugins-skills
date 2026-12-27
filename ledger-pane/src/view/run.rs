@@ -720,6 +720,7 @@ pub fn run(
 	database: PathBuf,
 	settings_at: PathBuf,
 	decision: Option<String>,
+	is_from_foreman: bool,
 ) -> io::Result<()> {
 	if !io::stdin().is_terminal() || !stdout().is_terminal() {
 		return Err(io::Error::other("the view needs a terminal"));
@@ -754,6 +755,7 @@ pub fn run(
 		keys_still: Instant::now(),
 		chosen: None,
 	};
+	running.state.is_from_foreman = is_from_foreman;
 	running.look_at_ledger();
 	running.look_at_settings();
 	if let Some(id) = decision {

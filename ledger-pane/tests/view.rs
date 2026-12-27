@@ -54,6 +54,11 @@ struct Shown {
 impl Shown {
 	/// Starts the view on a ledger.
 	fn new(database: &Path) -> Self {
+		Self::opened(database, &[])
+	}
+
+	/// The same with more options.
+	fn opened(database: &Path, options: &[&str]) -> Self {
 		let home = TempDir::new().expect("a folder can be made");
 		let size = PtySize {
 			rows: 24,
@@ -65,6 +70,7 @@ impl Shown {
 			CommandBuilder::new(env!("CARGO_BIN_EXE_ledger-pane"));
 		command.args(["view", "--database"]);
 		command.arg(database);
+		command.args(options);
 		command.cwd(home.path());
 		command.env("HOME", home.path());
 		command.env("TERM", "xterm-256color");
@@ -190,6 +196,34 @@ fn asked(held: &Held, title: &str) -> String {
 		.open_decision(&project(), None, title, &options)
 		.expect("it is written")
 		.id
+}
+
+/// Opened by foreman's view, it says how to come back there, and does so in
+/// each of the ways that one has.
+#[test]
+fn the_way_back_to_foreman_is_named_and_works() {
+	let held = Held::new();
+	let id = asked(&held, "Which provider?");
+	let options = ["--from-foreman", "--decision", &id];
+	for way in ["q", "\x1b", "click"] {
+		let mut shown = Shown::opened(&held.path, &options);
+		shown.see("q back to foreman");
+		assert!(!shown.screen.screen().contents().contains("q quit"));
+		if way == "click" {
+			thread::sleep(STILL);
+			shown.click(shown.place_of("q back to foreman"));
+		} else {
+			shown.press(way);
+		}
+		assert!(shown.end(), "{way}");
+		assert!(shown.is_put_back(), "{way}");
+	}
+	// By itself it leads nowhere else, and Esc does not end it.
+	let mut shown = Shown::new(&held.path);
+	shown.see("q quit");
+	shown.press("\x1b");
+	shown.press("?");
+	shown.see("any key back");
 }
 
 /// The person's whole way: they find the question, answer it, and the agent

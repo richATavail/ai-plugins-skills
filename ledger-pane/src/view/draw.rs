@@ -708,7 +708,14 @@ fn draw_keys(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 		return;
 	}
 	let mut line = String::new();
-	let keys = keys(state, places.seen.is_side);
+	let mut keys = keys(state, places.seen.is_side);
+	if let Some(at) = keys.iter().position(|key| *key == "q quit") {
+		keys[at] = state.leaving();
+		if state.is_from_foreman {
+			// First, since the last ones are left out in a narrow window.
+			keys[..=at].rotate_right(1);
+		}
+	}
 	// The key that lists the others is there whatever is left out for it.
 	let help = "   ? help";
 	for key in &keys {

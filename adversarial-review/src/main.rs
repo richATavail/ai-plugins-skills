@@ -53,12 +53,14 @@ fn looks() -> Result<(), String> {
 	Ok(())
 }
 
-/// Shows the view until the person quits.
-fn show() -> Result<(), String> {
+/// Shows the view until the person quits. foreman's view says when it opens
+/// this one, by an option that is no part of how people use the program.
+fn show(is_from_foreman: bool) -> Result<(), String> {
 	let (home, settings) = settings()?;
 	let here = env::current_dir()
 		.map_err(|error| format!("this folder cannot be read: {error}"))?;
-	view::run(&here, settings, home).map_err(|error| error.to_string())
+	view::run(&here, settings, home, is_from_foreman)
+		.map_err(|error| error.to_string())
 }
 
 /// Does what the arguments ask, and gives what is to be printed yet.
@@ -70,7 +72,8 @@ fn run(arguments: &[String]) -> Result<Option<String>, String> {
 			return Ok(Some(format!("adversarial-review {version}")));
 		}
 		["--help" | "-h"] => return Ok(Some(USAGE.trim_end().to_owned())),
-		["view"] => return show().map(|()| None),
+		["view"] => return show(false).map(|()| None),
+		["view", "--from-foreman"] => return show(true).map(|()| None),
 		["view", "--looks"] => return looks().map(|()| None),
 		["read", "--project", project] => {
 			let (home, _) = settings()?;

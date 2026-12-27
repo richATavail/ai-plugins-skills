@@ -288,6 +288,8 @@ pub(crate) struct Seen {
 /// The view, but for how it looks.
 #[derive(Debug)]
 pub(crate) struct State {
+	/// Whether foreman's view opened this one, and is waited for to come back.
+	pub(crate) is_from_foreman: bool,
 	/// The project's folder.
 	pub(crate) root: PathBuf,
 	/// Its name: the folder's.
@@ -354,6 +356,7 @@ impl State {
 	pub(crate) fn new(root: PathBuf, now: SystemTime, zone: TimeZone) -> Self {
 		let name = root.file_name().unwrap_or(root.as_os_str());
 		Self {
+			is_from_foreman: false,
 			project: name.to_string_lossy().into_owned(),
 			root,
 			place: Place::Reviews,
@@ -793,6 +796,15 @@ impl State {
 		self.code_from = None;
 	}
 
+	/// How the key that leaves is named: by where it leads to.
+	pub(crate) const fn leaving(&self) -> &'static str {
+		if self.is_from_foreman {
+			"q back to foreman"
+		} else {
+			"q quit"
+		}
+	}
+
 	/// Takes note of what a drawing showed.
 	pub(crate) fn saw(&mut self, seen: Seen) {
 		self.seen = seen;
@@ -1122,6 +1134,16 @@ impl State {
 			KeyCode::Home => self.move_by(isize::MIN),
 			KeyCode::End => self.move_by(isize::MAX),
 			KeyCode::Enter => self.enter(),
+			// As in foreman's own view, where it goes back.
+			KeyCode::Esc
+				if self.is_from_foreman
+					&& (self.seen.is_side || !self.is_open) =>
+			{
+				if self.place == Place::Reviews {
+					return Some(Act::Quit);
+				}
+				self.up();
+			}
 			KeyCode::Esc => self.close(),
 			KeyCode::Backspace | KeyCode::Char('u') => self.up(),
 			KeyCode::Char('q') => return Some(Act::Quit),

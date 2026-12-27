@@ -301,6 +301,8 @@ pub(crate) struct Seen {
 /// The view, but for how it looks.
 #[derive(Debug)]
 pub(crate) struct State {
+	/// Whether foreman's view opened this one, and is waited for to come back.
+	pub(crate) is_from_foreman: bool,
 	/// Where the person is.
 	pub(crate) place: Place,
 	/// What the ledger holds.
@@ -475,6 +477,7 @@ impl State {
 	/// A view that opens at a project, or at every one.
 	pub(crate) fn new(project: Option<String>) -> Self {
 		Self {
+			is_from_foreman: false,
 			place: project.map_or(Place::All, Place::Project),
 			held: Held::Nothing,
 			rows: Vec::new(),
@@ -674,6 +677,15 @@ impl State {
 	const fn close(&mut self) {
 		self.is_open = false;
 		self.scroll = 0;
+	}
+
+	/// How the key that leaves is named: by where it leads to.
+	pub(crate) const fn leaving(&self) -> &'static str {
+		if self.is_from_foreman {
+			"q back to foreman"
+		} else {
+			"q quit"
+		}
 	}
 
 	/// Takes note of what a drawing showed.
@@ -1209,6 +1221,13 @@ impl State {
 			KeyCode::Home => self.move_by(isize::MIN),
 			KeyCode::End => self.move_by(isize::MAX),
 			KeyCode::Enter => self.enter(),
+			// As in foreman's own view, where it goes back.
+			KeyCode::Esc
+				if self.is_from_foreman
+					&& (self.seen.is_side || !self.is_open) =>
+			{
+				return self.list_key(KeyCode::Char('q'));
+			}
 			KeyCode::Esc => self.close(),
 			KeyCode::Backspace | KeyCode::Char('u') => self.up(),
 			KeyCode::Char('q') if self.batch().held > 0 => {

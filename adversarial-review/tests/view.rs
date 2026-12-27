@@ -57,11 +57,20 @@ struct Shown {
 impl Shown {
 	/// Starts the view in a folder.
 	fn new(folder: &Path) -> Self {
-		Self::with_programs(folder, None)
+		Self::opened(folder, None, &[])
 	}
 
 	/// The same, where the computer's own programs are found as well.
 	fn with_programs(folder: &Path, programs: Option<&OsStr>) -> Self {
+		Self::opened(folder, programs, &[])
+	}
+
+	/// The same with more options.
+	fn opened(
+		folder: &Path,
+		programs: Option<&OsStr>,
+		options: &[&str],
+	) -> Self {
 		let home = TempDir::new().expect("a folder can be made");
 		let size = PtySize {
 			rows: 24,
@@ -72,6 +81,7 @@ impl Shown {
 		let mut command =
 			CommandBuilder::new(env!("CARGO_BIN_EXE_adversarial-review"));
 		command.arg("view");
+		command.args(options);
 		command.cwd(folder);
 		command.env("HOME", home.path());
 		command.env("TZ", "UTC");
@@ -275,6 +285,28 @@ fn finding(id: &str, summary: &str) -> Value {
 
 /// The person's whole way: they find the review from a folder within the
 /// project, decide on what it found, and close it.
+/// Opened by foreman's view, it says how to come back there. Esc leaves what is
+/// open first, as it does in that one.
+#[test]
+fn the_way_back_to_foreman_is_named_and_works() {
+	let project = Project::new("complete");
+	for way in ["q", "\x1b"] {
+		let mut shown =
+			Shown::opened(&project.root(), None, &["--from-foreman"]);
+		shown.see("2 open");
+		shown.see("q back to foreman");
+		shown.press("\r");
+		shown.see("u all reviews");
+		shown.see("q back to foreman");
+		if way == "\x1b" {
+			shown.press(way);
+			shown.see("enter open");
+		}
+		shown.press(way);
+		assert!(shown.end(), "{way}");
+	}
+}
+
 #[test]
 fn a_review_is_read_decided_on_and_closed() {
 	let project = Project::new("complete");

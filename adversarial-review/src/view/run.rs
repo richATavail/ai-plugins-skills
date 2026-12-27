@@ -1035,7 +1035,12 @@ pub fn looks_in_force(settings_at: &Path) -> io::Result<(String, Vec<String>)> {
 /// # Errors
 /// When this is no terminal, or the terminal fails; it is put back as it was
 /// all the same.
-pub fn run(here: &Path, settings_at: PathBuf, home: PathBuf) -> io::Result<()> {
+pub fn run(
+	here: &Path,
+	settings_at: PathBuf,
+	home: PathBuf,
+	is_from_foreman: bool,
+) -> io::Result<()> {
 	if !io::stdin().is_terminal() || !stdout().is_terminal() {
 		return Err(io::Error::other("the view needs a terminal"));
 	}
@@ -1078,6 +1083,7 @@ pub fn run(here: &Path, settings_at: PathBuf, home: PathBuf) -> io::Result<()> {
 		keys_still: Instant::now(),
 		chosen: None,
 	};
+	running.state.is_from_foreman = is_from_foreman;
 	if let Ok(place) = look_for(&running.root, running.home.as_deref()) {
 		running.take_place(place);
 	}
