@@ -4,7 +4,7 @@ use std::{
 	env,
 	ffi::OsString,
 	io::{self, Write},
-	path::PathBuf,
+	path::{Path, PathBuf},
 	process::ExitCode,
 };
 
@@ -176,7 +176,10 @@ fn run(asked: Asked) -> Result<(), String> {
 		}
 		Asked::Read(database, mut wanted) => {
 			// As the ledger names it, from whichever folder of it was given.
-			if let Ok(whole) = std::path::absolute(&wanted.project) {
+			// One that is not there is looked up as it was given.
+			let is_there = Path::new(&wanted.project).is_dir();
+			if is_there && let Ok(whole) = std::path::absolute(&wanted.project)
+			{
 				wanted.project = whole.to_string_lossy().into_owned();
 			}
 			if let Ok(project) = project_of(&wanted.project) {
