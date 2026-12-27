@@ -373,6 +373,58 @@ impl Settings {
 		settings
 	}
 
+	/// What is in force, as settings are written, for a person to read.
+	#[must_use]
+	pub fn to_toml(&self) -> String {
+		let list = |values: &[String]| {
+			let values: Vec<String> =
+				values.iter().map(|it| format!("{it:?}")).collect();
+			format!("[{}]", values.join(", "))
+		};
+		let marks: Vec<String> =
+			self.tell_at.iter().map(ToString::to_string).collect();
+		let mut lines = vec!["[machine]".to_owned()];
+		lines.push(self.share.map_or_else(
+			|| "# share_gb: three quarters of this computer's memory".into(),
+			|share| format!("share_gb = {}", share / GB),
+		));
+		lines.extend([
+			format!("leaves_running = {}", list(&self.leaves_running)),
+			"\n[limits]".into(),
+			format!("minutes = {}", self.other_minutes),
+			"\n[limits.break]".into(),
+			format!("gb = {}", self.break_bytes / GB),
+			format!("minutes = {}", self.break_minutes),
+			"\n[kinds]".into(),
+		]);
+		for kind in Kind::ALL {
+			let steps: Vec<String> = self
+				.steps_of(kind)
+				.iter()
+				.map(|step| step.name().to_owned())
+				.collect();
+			lines.push(format!("{} = {}", kind.name(), list(&steps)));
+		}
+		lines.extend([
+			"\n[full]".into(),
+			format!("parts = {}", list(&self.full_parts)),
+			"\n[handoff]".into(),
+			format!("read = {}", list(&self.read)),
+			"\n[context]".into(),
+			format!("tell_at_percent = [{}]", marks.join(", ")),
+			"\n[agents]".into(),
+			format!("silent_minutes = {}", self.silent_minutes),
+			format!("waiting_minutes = {}", self.waiting_minutes),
+			"\n[links]".into(),
+			format!("ledger = {}", self.reads_ledger),
+			format!("reviews = {}", self.reads_reviews),
+			"\n[after_landing]".into(),
+			format!("do = {}", list(&self.after_landing)),
+		]);
+		lines.extend(self.mistakes.iter().map(|it| format!("\n# NOTE {it}")));
+		lines.join("\n")
+	}
+
 	/// The steps that a piece of this kind should have.
 	#[must_use]
 	pub fn steps_of(&self, kind: Kind) -> &[Step] {
@@ -405,6 +457,20 @@ mod tests {
 			}
 		}
 		Settings::of(&home, &root)
+	}
+
+	#[test]
+	fn what_is_in_force_reads_back_as_it_was() {
+		let set = "[machine]\nshare_gb = 40\n[limits]\nminutes = 90\n\
+			[limits.break]\ngb = 3\n[full]\nparts = [\"a \\\"b\\\"\"]\n\
+			[kinds]\nchore = [\"quick\"]\n[handoff]\nread = [\"r.md\"]\n\
+			[context]\ntell_at_percent = [30]\n[agents]\nsilent_minutes = 5\n\
+			[links]\nledger = false\n[after_landing]\ndo = [\"Say so\"]\n";
+		let settings = from(set, "", "");
+		let again = from(&settings.to_toml(), "", "");
+		assert_eq!(again.to_toml(), settings.to_toml());
+		assert_eq!(again.mistakes, Vec::<String>::new());
+		assert_eq!((again.share, again.break_bytes), (Some(40 * GB), 3 * GB));
 	}
 
 	#[test]

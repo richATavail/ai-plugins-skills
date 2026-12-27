@@ -1,0 +1,22 @@
+# foreman, the program
+
+It keeps the record of the work that a coordinating Claude Code session has under way, runs its builds and checks in
+turn, and shows it all in a terminal. The [plugin of the same name](../plugins/claude-code/foreman/README.md) carries it for
+each system, and tells how it is used.
+
+```
+foreman run (--piece <W-12> | --wave <name>) --as <kind> [options] -- <command>
+foreman view           show the work of this project in this terminal
+foreman view --looks   print the view's looks, to change them
+foreman settings       print the settings in force in this project
+```
+
+[`view.example.toml`](view.example.toml) has every look there is to set.
+
+## Building it
+
+It takes [Rust](https://rustup.rs) 1.90 or later and a C compiler, which SQLite needs. `cargo build --release` makes
+`target/release/foreman`. `./check.sh` runs every check; the crate's documentation (`src/lib.rs`) says what is where.
+
+Some tests have a process grow, hang or start others on purpose. Each of them ends itself after 25 seconds and at 1.6 GB at
+the most, whatever foreman does.

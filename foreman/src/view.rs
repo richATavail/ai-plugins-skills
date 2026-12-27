@@ -1,8 +1,8 @@
 //! The work in a terminal: `foreman view`.
 //!
 //! What is shown is told apart from how it is drawn, and both from the
-//! terminal: [`found`] looks, [`screens`] tells what a screen holds, [`paint`]
-//! draws it, [`control`] knows what each key does, and [`run`] has the
+//! terminal: `found` looks, `screens` tells what a screen holds, `paint`
+//! draws it, `control` knows what each key does, and `run` has the
 //! terminal.
 
 mod control;

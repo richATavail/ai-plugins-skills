@@ -4,8 +4,8 @@
 //! The plugin holds no rules of its own. It passes on what Claude calls its
 //! tools with, and what Claude Code tells of the session and its agents, and
 //! does what it is answered. The two are delivered together, so an ask may
-//! change whenever its use there does. The cases in `contract/foreman` hold
-//! both to it.
+//! change whenever its use there does. The plugin's integration tests run the
+//! two together.
 
 use std::{
 	collections::BTreeMap,

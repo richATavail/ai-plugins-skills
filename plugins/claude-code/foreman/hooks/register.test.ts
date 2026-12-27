@@ -25,7 +25,7 @@ type World = {
   // What each compaction was to keep, and how one ends.
   compacted: (string | undefined)[]
   compact: () => { skip: string } | { messages: (typeof SUMMARY)[] }
-  agents: { id: string; tokenCount: number; taskStatus: string }[]
+  agents: { id: string; tokenCount: number; taskStatus: string; status?: string }[]
   // The session that the process is at.
   session: string
   tokens: number
@@ -157,6 +157,16 @@ test('an empty wait is held back, and every other word of an agent gets through'
   // One that waits for an agent of its own has its own way with it.
   expect((await report($, 'completed', WAIT, 'parent')).consumed).toBeUndefined()
   expect(told(it).map(({ what }) => what)).toEqual(['waits', 'ended', 'ended', 'ended', 'ended', 'waits'])
+})
+
+test('an agent that says something and still waits is not over', async ($, on) => {
+  const it = world({ agents: [{ id: 'a1', tokenCount: 0, taskStatus: 'completed', status: 'waiting' }] })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  const got = await report($, 'completed', 'The tests run; I report once they are done.')
+  expect(got.text).toBe('The tests run; I report once they are done.')
+  expect(told(it).map(({ what }) => what)).toEqual(['waits'])
 })
 
 test('a report gets through though the program fails', async ($, on) => {

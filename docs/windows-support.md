@@ -274,6 +274,7 @@ While a rule is in two languages, both run the same cases (`contract/ledger-pane
 |---|---|---|
 | `ledger-pane` | `sqlite3`, `mkdir`, `ls`, `mv`, `rm`, `cmp`, `chmod`, `grep`, `HOME`, paths that begin with `/` | A program for SQLite, `$.fs` for most of the rest |
 | `adversarial-review` | Until 0.7.1: `which`, `rm`, `HOME`, paths that begin with `/`, and `python3` scripts and Unix shell steps in its skills | A program and tools for Claude (0.8.0). `$.fs` for what the pane reads |
+| `foreman` | Nothing that is known: a program from the start | Its view and a live session are still to be tried on the Windows PC |
 | `email-guard` | Only `git`. But until 0.2.0 it read the commands of the `Bash` tool alone | Commands Claude ran with the `PowerShell` tool passed it unread, which for a guard is worse than failing |
 
 ### Ask for the oldest Claude Code that works, not the newest
@@ -282,6 +283,17 @@ While a rule is in two languages, both run the same cases (`contract/ledger-pane
 brings a Claude Code of its own, two versions behind, so the plugin was off there without a
 word in the chat. *For the others:* run the plugin's tests with older versions, name the
 oldest that passes, and see that it is not above the one Zed brings.
+
+### Ending all that a program started
+
+`foreman` ends a build with everything it started. On macOS and Linux it follows sessions, parents and a mark in the
+surroundings. On Windows a job object does all of that: it is made to end what is in it once nobody holds it, so a build goes
+even when the program that started it is killed. That is why only macOS and Linux have the gate and need the guard.
+Nothing can be asked politely to end there, so a build is ended at once. *For the others:* use a job object with that
+flag for whatever may outlive its starter. So it is written, and checked by the compiler for Windows; it has not run there yet.
+
+A line of `--each` is run by `cmd` there and by `sh` elsewhere, and is passed on as it is, since `cmd` does not read
+quotation marks as other programs do.
 
 ### A path that begins with `/` is not a whole one
 

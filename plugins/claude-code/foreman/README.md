@@ -1,0 +1,258 @@
+# foreman
+
+For a Claude Code session that coordinates agents, and for you, whose work it is.
+
+- **You see where everything stands** in a [terminal view](#the-terminal-view): what is in development, committed
+  and landed, what waits on you, and which builds and tests run. It asks the session nothing.
+- **The session stops remembering, and looks.** One page tells it where each piece of work stands, worked out from
+  git, your reviews and your ledger. It gets that page again right after each compaction.
+- **It knows how full its context is,** and can compact itself at a good moment, with its own words on what to keep.
+- **Builds and tests take turns.** A job that grows without end is stopped before it takes your
+  computer's memory, with all it started.
+- **When a session is lost,** another one takes over its work with one command.
+
+It works by itself. With [ledger-pane](../ledger-pane/README.md) it also shows what you were asked and approved, and with
+[adversarial-review](../adversarial-review/README.md) the reviews of each piece.
+
+> **Status: 0.1.0, not released.** Built and tested on macOS. It is made for Linux and Windows too, and has not run there yet.
+
+## Install
+
+It is not in the marketplace yet. From a checkout, for one session:
+
+```bash
+(cd foreman && cargo build --release)
+mkdir -p plugins/claude-code/foreman/programs/macos-arm64
+cp foreman/target/release/foreman plugins/claude-code/foreman/programs/macos-arm64/
+claude --plugin-dir plugins/claude-code/foreman
+```
+
+Then type `/foreman-terminal` once in that session. It puts the program at `~/.claude/foreman/bin/`, where the view and
+your agents start it, and says how to give it a short name.
+
+It needs Claude Code 2.1.348 or later, and git.
+
+## Begin
+
+Tell a session what it is to coordinate, for example:
+
+> Coordinate this work with foreman: start a piece for each part, name its ID in every agent's task, and run builds and
+> tests with `~/.claude/foreman/bin/foreman run`.
+
+That is all. A session that starts no piece notices nothing of foreman, and pays nothing for it.
+
+| You type | |
+|---|---|
+| `/foreman-terminal` | Puts the program in place for the terminal, and says how to start the view |
+| `/foreman take` | This session takes over the work of another one, lost or not |
+| `/foreman on`, `/foreman off` | Has a session count as coordinating before its first piece, or no longer |
+
+## Where a piece stands
+
+Nobody ticks anything off. foreman works it out each time:
+
+| | |
+|---|---|
+| In development | An agent is at work on it, or it has changes that are not committed |
+| Committed | Its commits wait to land |
+| Landed | All its commits are in the main branch, by git. After a squash the session says which commit it became, and it is marked `told` |
+| Dropped | The session gave it up, and said why |
+
+What a piece needs before it lands goes by its kind: quick checks, a review, perhaps a second, blind one, a run on another
+system, and the full checks. **Each result belongs to the exact code it was about.** Once files change, it shows as older, with
+how many files. foreman shows what is missing; it does not stop anybody from landing.
+
+## The terminal view
+
+`foreman view`, in any terminal, in the project's folder:
+
+```
+ Foreman   harbor-app   since you last looked, 4 h 10 min                    1 waiting   1 flagged   2 to acknowledge
+╭─ Waiting on you ─────────────────────────────────────────────────────────────────── Enter answers in the ledger ─╮
+│ ? May a refund go past 90 days?                                                D-7KQ2 · holds Refund window   2 h │
+╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ In development ─────────────── 2 ─╮ ╭─ Committed ──────────────────── 1 ─╮ ╭─ Landed ──────────────────── 2 new ─╮
+│ Refund window                 W-12 │ │ Order totals                  W-11 │ │ Login limits                   W-08 │
+│ Opus, 22 min · 3 commits           │ │ 4 commits · in wave 12             │ │ a91c3e0 · 3 commits                 │
+│ quick ✓  review ◑  full ·          │ │ quick ✓  review ▸  full ▸          │ │ quick ✓  review ✓  full ✓           │
+│ 1 open finding, review older by 3… │ │ review running, 6 min              │ │ 2 found, 2 fixed                    │
+╰────────────────────────────────────╯ ╰────────────────────────────────────╯ ╰─────────────────────────────────────╯
+```
+
+| Mark | |
+|---|---|
+| `✓` `◑` `▸` | Done, done on older code, under way |
+| `✗` `·` `–` | Failed, no result, left out with a reason |
+
+- **Enter** opens a piece, a log, its reviews, or a question in the ledger's own view. Esc goes back.
+- **`a`** acknowledges finished work: it leaves the board and stays in the history (`h`). `A` does so with all of it. **Nothing is
+  ever deleted.**
+- **`f`** flags finished work with a line of yours. The session gets it when it is free, and answers there and in the chat.
+- **`k`** stops a job with all it started, after you say yes.
+- `s` shows what happened and your standing approvals, `p` the sessions, `P` other projects, `?` every key.
+
+It fits a window of 40 by 8 and up; `v` puts the boxes side by side or one above the other.
+
+### Colors
+
+Set them in `~/.claude/foreman/view.toml`, by the same words as for the ledger and the reviews. A change shows at once.
+`foreman view --looks` prints all there is, to start a file from:
+
+```toml
+background = "transparent"      # or "opaque", or any color: "blue", "#16181d"
+layout = "auto"                 # or "side", "stacked"
+
+[colors]
+landed   = "bright-green"
+selected = { text = "black", background = "magenta", bold = true }
+border   = { text = "#44475a" }
+```
+
+## Running builds and tests
+
+```bash
+foreman run --piece W-12 --as quick -- cargo nextest run -p core
+foreman run --wave 12 --as full --alone -- ./gates.sh
+foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
+```
+
+- **All projects share one line.** A job waits until there is memory for it. It says how much with `--gb`; without that, foreman takes
+  what the same command used the last time, or 8 GB. `--alone` waits for the computer to itself.
+- **All jobs together may hold three quarters of your memory.** Beyond that, the one furthest over what it expected is stopped.
+- **`break` is for tests that break something on purpose.** They are stopped at 6 GB and 10 minutes, and need `--why`, which
+  you see while they run.
+- Any other job has 3 hours, or `--minutes`.
+- At a limit, everything the job started is stopped. When a job is over, what it left running is stopped too, except
+  build servers you name.
+- It prints one line, and the end of the log where a job failed. The logs are in `~/.claude/foreman/logs/`.
+
+`foreman --help` has the other options, such as many commands from a file, or a job on another computer.
+
+**Do not allow `foreman run *` in Claude Code's permissions.** That would allow any command after it. Allow whole commands, such
+as `Bash(~/.claude/foreman/bin/foreman run --piece * --as quick -- cargo nextest run *)`.
+
+To have reviewers build in turn as well, name the runner in your `[[building]]` lines of adversarial-review.
+
+### What it cannot do
+
+- What is started without `foreman run` is neither in line nor limited.
+- On a Mac it counts the memory a job has in RAM. macOS compresses memory when it runs short, and that part is
+  not counted; so when less than a twelfth of all memory is left, foreman stops a job.
+- A program that makes itself a service of the system gets away.
+- `--on <computer>` only takes turns for that computer. What runs there is not measured.
+
+## Settings
+
+You need none to begin. There are three files; `foreman settings` prints what is in force and what was not understood.
+
+| File | For |
+|---|---|
+| `~/.claude/foreman.toml` | You, in every project |
+| `.claude/foreman.toml` | Everybody in this project, in git. **It can only ask for more care**, since it may come with a clone: lower a limit, add a step or a part, name files to read |
+| `.claude/foreman.local.toml` | You, in this project. Keep it out of git, or it counts like the one above |
+
+```toml
+[machine]                       # only in ~/.claude/foreman.toml
+share_gb = 72                   # for all jobs together; without it, three quarters
+leaves_running = ["sccache"]    # may go on in the background after a job
+
+[limits]
+minutes = 180                   # the longest a job may take
+[limits.break]
+gb = 6
+minutes = 10
+
+[kinds]                         # which results a kind of work needs
+code = ["quick", "review", "full"]
+data = ["quick", "review", "second_review", "full"]
+
+[full]
+parts = ["docs", "tests"]       # full checks that run in parts: --part docs
+
+[handoff]
+read = ["process/rules.md"]     # named on the page, for a session after a compaction
+
+[context]
+tell_at_percent = [40, 50]      # when the session is told how full its context is
+
+[agents]                        # after how long without a sign of life the session is told
+silent_minutes = 20
+waiting_minutes = 45
+
+[links]
+ledger = true
+reviews = true
+
+[after_landing]                 # what the session is reminded of after every landing
+do = ["Close its tickets"]
+```
+
+### Let Claude help you decide
+
+When you want to know which settings are worth it for you, paste this into a Claude session in your project:
+
+```text
+Help me decide how to configure the foreman plugin for this project and for me. Change nothing until I say
+yes to the exact text.
+
+First find out, without asking me:
+- Read the plugin's README.md: it is in the folder this plugin was started from, or in the newest version's
+  folder under ~/.claude/plugins/cache/plugins-skills/foreman/. Suggest only settings that are named there.
+- Run `~/.claude/foreman/bin/foreman settings` in this project. It prints what is in force, and a NOTE for
+  each setting that was not understood or not allowed. If the program is not there, ask me to type
+  /foreman-terminal first.
+- Look at this computer: how much memory it has, and what usually runs beside Claude.
+- Look at this project: how it is built and tested, which checks run before something lands and whether they
+  have parts that run by themselves, how long they take and how much memory; which tests break something on
+  purpose or could run away; whether a compiler cache or another build server is used; which documents a
+  coordinating session has to know, such as its rules; and how work lands: merges, squashes, waves.
+- See whether the ledger-pane and adversarial-review plugins are installed.
+
+Then tell me in a few lines what you found, and ask me only what you cannot know, such as:
+- what else I need this computer for while agents work, and so how much memory jobs may take;
+- what I always want done after something has landed;
+- how long an agent may be silent before I want it looked at;
+- whether I work with others here, who would get the project's file too.
+
+Then go through the settings that matter here, one at a time, the most useful first, and leave out the rest.
+For each say in plain words what it changes for me, what it costs or risks, and what you recommend and why.
+Say so where the default is right. Consider at least: the memory for all jobs, the limits for tests that break
+something on purpose, the parts of the full checks, the results that each kind of work needs, the files on the
+state page, the marks at which the session is told its context's size, and the follow-ups after a landing.
+
+At the end show me the exact lines for each file, and why they go there: ~/.claude/foreman.toml for me in every
+project, .claude/foreman.toml for everybody in this project (it can only ask for more care), or
+.claude/foreman.local.toml for me in this project only, which has to stay out of git.
+- Write them only after my yes. Keep what is in the files already.
+- Propose the lines for CLAUDE.md that tell a coordinating session to use foreman here, with this project's own
+  build and test commands behind `foreman run`. They too are written only after my yes.
+- Permissions in Claude Code's settings.json are for me to add by hand. Never propose to allow
+  `foreman run *` as a whole: that would allow any command after it.
+- When all is in place, run `foreman settings` again, and tell me of every NOTE and whether each value is the
+  one we meant.
+Start no job and no piece of work.
+```
+
+It reads your project and asks a few questions. It costs what any such chat costs.
+
+## What Claude gets
+
+Four tools: `state` (the page, one piece, or a search in what is done), `piece` (start, change, drop), `follow_up` (what
+to do later, and approvals that stand) and `compact`. An agent can only read the state. No tool can retire work, answer
+a question for you, end an approval or take over a session's work.
+
+**What counts as your approval** comes only from the ledger, word for word, and says who answered: you, Claude recording it from
+the chat, or nobody, when the question closed by itself.
+
+**Fewer empty wake-ups.** When an agent stops only to wait for its own build, Claude Code wakes the session with a fixed notice.
+foreman holds back that notice and nothing else: whatever an agent says in its own words gets through. If an agent then
+stays silent too long, the session is told.
+
+## What is kept, and where
+
+All on your computer, in `~/.claude/foreman/`: the record (`foreman.db`), logs, the program and the view's colors. Nothing is
+sent anywhere. foreman never fetches, commits, or touches your files, index or branches.
+
+To remove it: `claude plugin uninstall foreman`, and delete that folder if you do not want its history.
+
+[DEVELOPMENT.md](DEVELOPMENT.md) is for working on the plugin itself.

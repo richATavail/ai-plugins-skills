@@ -341,6 +341,13 @@ export const register: Register = on => {
       // An agent that waits for its own agent is left as it is.
       return e.parentAgentId === undefined ? { consumed: 'the agent only waits for its own background work' } : next(e)
     }
+    // With words of its own it may still wait: they get through, and it goes on.
+    const isWaiting = e.status === 'completed' && (await $.agent.list()).some(agent => agent.id === e.agentId && agent.status === 'waiting')
+    if (isWaiting) {
+      await tell($, [{ what: 'waits', id: e.agentId }])
+
+      return next(e)
+    }
     watch.ended(e.agentId)
     await tell($, [{ what: 'ended', id: e.agentId, how: e.status, has_reported: e.text.trim() !== '' }])
 

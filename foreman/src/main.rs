@@ -4,13 +4,14 @@ use std::{
 	env,
 	ffi::OsString,
 	io::{self, Read, Write},
-	path::PathBuf,
+	path::{Path, PathBuf},
 	process::ExitCode,
 };
 
 use foreman::{
-	ask,
+	ask, project,
 	runner::{self, Order},
+	settings::Settings,
 	view,
 };
 use serde_json::Value;
@@ -23,6 +24,7 @@ Usage:
   foreman run (--piece <W-12> | --wave <name>) --as <kind> [options] -- <command>
   foreman view           show the work of this project in this terminal
   foreman view --looks   print the view's looks, to change them
+  foreman settings       print the settings in force in this project
   foreman --version
   foreman --help
 
@@ -123,6 +125,14 @@ fn show() -> Result<String, String> {
 		.map_err(|error| error.to_string())
 }
 
+/// The settings that are in force here, with what in them was not understood.
+fn settings() -> Result<String, String> {
+	let here = env::current_dir()
+		.map_err(|error| format!("this folder cannot be read: {error}"))?;
+	let project = project::of(&here).map_err(|why| why.to_string())?;
+	Ok(Settings::of(&home()?, Path::new(&project)).to_toml())
+}
+
 /// The looks of the view that are in force.
 fn looks() -> Result<String, String> {
 	let (looks, mistakes) = view::looks_in_force(&home()?)
@@ -144,6 +154,7 @@ fn run(arguments: &[String]) -> Result<String, String> {
 		["plugin", what] => plugin(what),
 		["view"] => show(),
 		["view", "--looks"] => looks(),
+		["settings"] => settings(),
 		_ => Err("this was not understood; see --help".into()),
 	}
 }
