@@ -113,6 +113,8 @@ how many files. foreman shows what is missing; it does not stop anybody from lan
 - **The ledger's box** has a tab each for all that is open, decisions, beads and other tickets, with how many there are. `l` goes to
   the next, and Enter opens the item in the ledger. It takes ledger-pane 3.4.0 or later, and shows the beads that are recorded there,
   not all that `bd` has.
+- **It shows the topic of the work at hand**: the one that the coordinating session is in, and what a piece waits for. A line says how
+  much is left out, by topic, and `T` shows all.
 - `s` shows what happened and your standing approvals, `p` the sessions, `P` other projects, `?` every key.
 
 It fits a window of 40 by 8 and up; `v` puts the boxes side by side or one above the other.

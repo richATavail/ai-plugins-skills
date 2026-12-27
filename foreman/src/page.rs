@@ -374,7 +374,7 @@ fn add_decisions(page: &mut Page, state: &State, knows_answers: bool) {
 	};
 	let (mine, others): (Vec<_>, Vec<_>) =
 		state.questions.iter().partition(|question| {
-			!question.holds.is_empty()
+			state.scope.has_question(question)
 				|| is_mine(&question.decision.raised_by_session)
 		});
 	let mut lines: Vec<String> = mine

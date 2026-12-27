@@ -1,6 +1,6 @@
 //! What each screen shows, told as rows and boxes.
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use super::{
 	control::{Control, Over, Screen},
@@ -24,8 +24,8 @@ use crate::{
 	piece::{Piece, PieceId, Subject},
 	settings::GB,
 	stage::{Stage, Unseen},
-	state::{PieceLook, State, WaveLook},
-	text::{Moment, counted, lasting, tokens},
+	state::{PieceLook, Question, State, WaveLook},
+	text::{Moment, counted, lasting, line, tokens},
 };
 
 /// The columns from which on boxes stand side by side by themselves.
@@ -412,11 +412,102 @@ fn holds(found: &Found, holds: &[PieceId]) -> String {
 	format!("holds {}", names.join(", "))
 }
 
+/// The questions to show: of the work at hand, or `has_all`.
+fn questions(state: &State, has_all: bool) -> Vec<&Question> {
+	let is_all = has_all || !state.scope.is_known();
+	let all = state.questions.iter();
+	all.filter(|it| is_all || state.scope.has_question(it))
+		.collect()
+}
+
+/// The open tickets to show, likewise.
+fn tickets(state: &State, has_all: bool) -> Vec<&Ticket> {
+	let is_all = has_all || !state.scope.is_known();
+	// What a piece is for is of the work, whichever topic it is in.
+	let is_of_piece = |ticket: &Ticket| {
+		state.open.iter().any(|look| {
+			look.piece.tickets.iter().any(|id| {
+				*id == ticket.name
+					|| ticket.name.rsplit(' ').next() == Some(id.as_str())
+			})
+		})
+	};
+	let all = state.tickets.iter();
+	all.filter(|it| is_all || state.scope.has_ticket(it) || is_of_piece(it))
+		.collect()
+}
+
+/// How many there are of each topic.
+fn in_topics<'a>(
+	all: impl IntoIterator<Item = Option<&'a String>>,
+) -> BTreeMap<Option<&'a String>, usize> {
+	let mut counts = BTreeMap::new();
+	for topic in all {
+		*counts.entry(topic).or_default() += 1;
+	}
+	counts
+}
+
+/// What of the ledger the board leaves out, by topic, in one line; or that it
+/// leaves out nothing, and why.
+fn left_out(state: &State, has_all: bool) -> Option<Row> {
+	let words = if !state.scope.is_known() {
+		let topics = state.questions.iter();
+		let topics = topics.map(|it| it.decision.topic.as_ref());
+		// With one topic there is nothing to mistake.
+		if state.scope.sessions.is_empty() || in_topics(topics).len() < 2 {
+			return None;
+		}
+		"  The ledger does not tell the topic of the work here: shown is \
+		 every topic's"
+			.to_owned()
+	} else {
+		let shown = questions(state, false);
+		let mut rest: Vec<_> = state
+			.questions
+			.iter()
+			.filter(|it| {
+				!shown.iter().any(|one| one.decision.id == it.decision.id)
+			})
+			.map(|it| it.decision.topic.as_ref())
+			.collect();
+		let shown = tickets(state, false);
+		rest.extend(
+			state
+				.tickets
+				.iter()
+				.filter(|it| !shown.iter().any(|one| one.name == it.name))
+				.map(|it| it.topic.as_ref()),
+		);
+		if rest.is_empty() {
+			return None;
+		}
+		let left = rest.len();
+		if has_all {
+			"  Shown is every topic's · T only those of the work here"
+				.to_owned()
+		} else {
+			let named: Vec<String> = in_topics(rest)
+				.into_iter()
+				.map(|(topic, count)| match topic {
+					Some(topic) => format!("{count} in {}", line(topic)),
+					None => format!("{count} in no topic"),
+				})
+				.collect();
+			format!(
+				"  T shows {left} more, of other topics: {}",
+				named.join(", ")
+			)
+		}
+	};
+	Some(Row::plain(vec![muted(words)]))
+}
+
 /// What waits on the person, and what is flagged.
-fn waiting(found: &Found, room: Room) -> Vec<Row> {
+fn waiting(found: &Found, room: Room, has_all: bool) -> Vec<Row> {
 	let mut rows = Vec::new();
 	let now = found.state.now;
-	let mut questions: Vec<_> = found.state.questions.iter().collect();
+	let mut questions = questions(&found.state, has_all);
 	questions.sort_by_key(|it| !it.decision.waits());
 	for question in questions {
 		let decision = &question.decision;
@@ -454,6 +545,23 @@ fn waiting(found: &Found, room: Room) -> Vec<Row> {
 /// board its room.
 const IN_LEDGER: usize = 6;
 
+/// How much is open of what is shown: the ledger's own count without what is
+/// left out.
+fn counts(state: &State, all: Open, has_all: bool) -> Open {
+	if has_all || !state.scope.is_known() {
+		return all;
+	}
+	let left = tickets(state, true).len() - tickets(state, false).len();
+	let beads = |all: Vec<&Ticket>| all.iter().filter(|it| it.is_bead).count();
+	let beads = beads(tickets(state, true)) - beads(tickets(state, false));
+	let asked = state.questions.len() - questions(state, false).len();
+	Open {
+		decisions: all.decisions.saturating_sub(asked),
+		beads: all.beads.saturating_sub(beads),
+		tickets: all.tickets.saturating_sub(left - beads),
+	}
+}
+
 /// The ledger's box, with what is open there on the tab that is picked. What
 /// waits on the person comes first, and their flags stand with it.
 fn ledger_box(
@@ -461,6 +569,7 @@ fn ledger_box(
 	open: Open,
 	picked: Tab,
 	waits: Vec<Row>,
+	has_all: bool,
 ) -> Panel {
 	let (mut rows, mut flags) = (Vec::new(), Vec::new());
 	for row in waits {
@@ -481,7 +590,7 @@ fn ledger_box(
 		Tab::Beads => ticket.is_bead,
 		Tab::Tickets => !ticket.is_bead,
 	};
-	let tickets = found.state.tickets.iter();
+	let tickets = tickets(&found.state, has_all).into_iter();
 	rows.extend(tickets.filter(is_on).map(|ticket| {
 		let status = ticket.status.as_deref().unwrap_or_default();
 		let about = match (ticket.is_bead, status) {
@@ -663,9 +772,8 @@ fn top(control: &Control, found: &Found, place: &str) -> Row {
 			right.push(part(format!("   {count} {words}"), &[tag]));
 		}
 	};
-	let waits = state
-		.questions
-		.iter()
+	let waits = questions(state, control.has_all_topics)
+		.into_iter()
 		.filter(|it| it.decision.waits())
 		.count();
 	add(waits, "waiting", Tag::Waiting);
@@ -682,11 +790,11 @@ fn top(control: &Control, found: &Found, place: &str) -> Row {
 }
 
 /// The board.
-fn board(found: &Found, room: Room, tab: Tab) -> Vec<Band> {
+fn board(found: &Found, room: Room, (tab, has_all): (Tab, bool)) -> Vec<Band> {
 	let state = &found.state;
 	let is_low = room.is_low();
 	let mut bands = Vec::new();
-	let waits = waiting(found, room);
+	let waits = waiting(found, room, has_all);
 	if is_low {
 		let more = waits.len().saturating_sub(3);
 		bands.extend(waits.into_iter().take(3).map(Band::Bare));
@@ -694,13 +802,14 @@ fn board(found: &Found, room: Room, tab: Tab) -> Vec<Band> {
 			let words = format!("  and {more} more, in a higher window");
 			bands.push(Band::Bare(Row::plain(vec![muted(words)])));
 		}
-	} else if let Some(open) = state.counts {
+	} else if let Some(all) = state.counts {
+		let open = counts(state, all, has_all);
 		let is_empty = open == Open::default() && waits.is_empty();
 		bands.push(if is_empty {
 			let words = "Ledger: nothing is open";
 			Band::Bare(Row::plain(vec![muted(words)]))
 		} else {
-			Band::Boxes(vec![ledger_box(found, open, tab, waits)])
+			Band::Boxes(vec![ledger_box(found, open, tab, waits, has_all)])
 		});
 	} else if !waits.is_empty() {
 		let hint = "Enter answers in the ledger";
@@ -708,6 +817,7 @@ fn board(found: &Found, room: Room, tab: Tab) -> Vec<Band> {
 		let one = panel(title, Tag::Waiting, hint, waits);
 		bands.push(Band::Boxes(vec![one]));
 	}
+	bands.extend(left_out(state, has_all).map(Band::Bare));
 	let is_stage =
 		|look: &&PieceLook, is: fn(&Stage) -> bool| is(&look.standing.stage);
 	let waves = |is: fn(&Stage) -> bool| -> Vec<&WaveLook> {
@@ -1496,7 +1606,7 @@ fn projects(found: &Found) -> Vec<Band> {
 
 /// Every key and what it does.
 fn help() -> Vec<Band> {
-	let keys: [(&str, &str); 20] = [
+	let keys: [(&str, &str); 21] = [
 		("← → ↑ ↓", "move; Tab goes to the next box"),
 		("Enter", "opens a piece, a log, a review or a question"),
 		("Esc, Backspace", "goes back"),
@@ -1527,6 +1637,7 @@ fn help() -> Vec<Band> {
 		),
 		("d", "calls off a follow-up"),
 		("l, L", "the ledger's next tab, or the one before"),
+		("T", "the ledger of every topic, or only of the work here"),
 		("v", "boxes side by side, or one above the other"),
 		("q", "quits"),
 		("", ""),
@@ -1764,7 +1875,7 @@ pub(crate) fn sheet(
 				|| !state.questions.is_empty()
 				|| !state.jobs.is_empty();
 			if has_any {
-				board(found, room, control.tab)
+				board(found, room, (control.tab, control.has_all_topics))
 			} else {
 				empty()
 			}

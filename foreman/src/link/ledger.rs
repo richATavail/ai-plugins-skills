@@ -156,6 +156,21 @@ pub struct Ticket {
 	pub status: Option<String>,
 	/// Whether it is one of `bd`.
 	pub is_bead: bool,
+	/// The topic it is in, where it is in one.
+	#[serde(default)]
+	pub topic: Option<String>,
+	/// The session that tracked it.
+	#[serde(default)]
+	pub raised_by_session: Option<String>,
+}
+
+/// A Claude session as the ledger has it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Chat {
+	/// Claude's own ID of it.
+	pub id: String,
+	/// The topic it is in, where it is in one.
+	pub topic: Option<String>,
 }
 
 /// What the ledger has of a project.
@@ -168,6 +183,9 @@ pub struct Found {
 	pub tickets: Vec<Ticket>,
 	/// How much is open; `None` from a ledger that does not tell yet.
 	pub open: Option<Open>,
+	/// The sessions it knows in the project, with their topics; `None` from a
+	/// ledger that does not tell yet, nor of a ticket's topic.
+	pub chats: Option<Vec<Chat>>,
 }
 
 /// Reads a project's open decisions, those settled since a moment, and those

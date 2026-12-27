@@ -141,6 +141,8 @@ pub(crate) struct Control {
 	pub(crate) selected: Option<Key>,
 	/// Which of the ledger's items the board shows.
 	pub(crate) tab: Tab,
+	/// Whether the board shows what the ledger has in every topic.
+	pub(crate) has_all_topics: bool,
 	/// Whether that was just picked, and its first item is to be selected.
 	has_picked: bool,
 	/// What lies over the screen.
@@ -169,6 +171,7 @@ impl Control {
 	/// At the board.
 	pub(crate) fn new(project: &str) -> Self {
 		Self {
+			has_all_topics: false,
 			screen: Screen::Board,
 			back: Vec::new(),
 			selected: None,
@@ -697,6 +700,9 @@ impl Control {
 			KeyCode::Char('P') => self.toggle(Screen::Projects),
 			KeyCode::Char('l') => self.pick(self.tab.next(false), found),
 			KeyCode::Char('L') => self.pick(self.tab.next(true), found),
+			KeyCode::Char('T') if self.screen == Screen::Board => {
+				self.has_all_topics = !self.has_all_topics;
+			}
 			KeyCode::Char('v') => {
 				self.is_stacked = Some(!self.stands_stacked);
 			}

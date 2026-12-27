@@ -150,6 +150,8 @@ pub struct State {
 	pub counts: Option<ledger::Open>,
 	/// The ledger's open tickets.
 	pub tickets: Vec<ledger::Ticket>,
+	/// Which of the questions and tickets are of the work here.
+	pub scope: Scope,
 	/// Why a part is missing, a line for each.
 	pub troubles: Vec<String>,
 }
@@ -202,6 +204,96 @@ fn code_of(root: &Path, standing: &Standing) -> Option<Code> {
 		(Some(folder), _) if standing.changes > 0 => code::tree(folder).ok(),
 		(_, Some(tip)) => code::of_commit(root, tip),
 		_ => None,
+	}
+}
+
+/// Whose questions and tickets are of the work at hand: a project's ledger
+/// holds those of every session there ever was, and old ones are easily taken
+/// for the ones that matter now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Scope {
+	/// The sessions that coordinate, and those whose work they have by now;
+	/// none where nobody does, and then everything counts.
+	pub sessions: Vec<String>,
+	/// The topics they are in; `None` where the ledger does not tell.
+	pub topics: Option<Vec<String>>,
+	/// Whether the ledger tells the topics of tickets.
+	pub has_tickets: bool,
+}
+
+impl Scope {
+	/// Whether it leaves anything out.
+	#[must_use]
+	pub const fn is_known(&self) -> bool {
+		!self.sessions.is_empty() && self.topics.is_some()
+	}
+
+	/// Whether something in this topic, raised by this session, belongs to it.
+	fn has(&self, topic: Option<&String>, by: Option<&String>) -> bool {
+		by.is_some_and(|by| self.sessions.contains(by))
+			|| topic.is_some_and(|topic| {
+				self.topics.as_ref().is_some_and(|all| all.contains(topic))
+			})
+	}
+
+	/// Whether a question is of the work here, or holds a piece of it up.
+	#[must_use]
+	pub fn has_question(&self, question: &Question) -> bool {
+		let decision = &question.decision;
+		!question.holds.is_empty()
+			|| self
+				.has(decision.topic.as_ref(), Some(&decision.raised_by_session))
+	}
+
+	/// The same of a ticket; all are where the ledger does not tell.
+	#[must_use]
+	pub fn has_ticket(&self, ticket: &ledger::Ticket) -> bool {
+		!self.has_tickets
+			|| self
+				.has(ticket.topic.as_ref(), ticket.raised_by_session.as_ref())
+	}
+
+	/// Finds the topics of these sessions. A ledger that does not tell them has
+	/// them only by what the sessions asked, of late or long ago.
+	fn of(
+		asker: &Asker,
+		sessions: Vec<String>,
+		found: &ledger::Found,
+		now: Moment,
+	) -> Self {
+		/// How far back is looked for what a session asked: 90 days.
+		const BACK_MS: i64 = 90 * 24 * 3_600_000;
+		let has_tickets = found.chats.is_some();
+		let topics = if let Some(chats) = &found.chats {
+			let of = chats.iter().filter(|it| sessions.contains(&it.id));
+			Some(of.filter_map(|it| it.topic.clone()).collect())
+		} else if sessions.is_empty()
+			|| found.decisions.iter().all(|it| it.settled.is_some())
+		{
+			None
+		} else {
+			let by = |all: &[Decision]| -> Option<Vec<String>> {
+				let newest = |id: &String| {
+					all.iter()
+						.filter(|it| it.raised_by_session == *id)
+						.max_by_key(|it| it.raised_at.0)
+				};
+				let own: Vec<_> = sessions.iter().filter_map(newest).collect();
+				let topics = own.iter().filter_map(|it| it.topic.clone());
+				(!own.is_empty()).then(|| topics.collect())
+			};
+			by(&found.decisions).or_else(|| {
+				let since = Moment(now.0 - BACK_MS);
+				let read =
+					ledger::read(&asker.home, &asker.project, since, &[]);
+				by(&read.read()?.decisions)
+			})
+		};
+		Self {
+			sessions,
+			topics,
+			has_tickets,
+		}
 	}
 }
 
@@ -854,11 +946,28 @@ pub fn look(
 			|| whole == Whole::One(piece.id)
 	});
 	let finished = judge.finished(pieces, &grounds, &waves, whole, memory)?;
+	let formers = match &me {
+		Some(me) => session::formers(store.read(), &me.id)?,
+		None => Vec::new(),
+	};
+	let mut at_hand: Vec<String> = me.iter().map(|it| it.id.clone()).collect();
+	at_hand.extend(formers.iter().cloned());
+	if me.is_none() {
+		for one in &sessions {
+			if session::orchestrates(store.read(), &one.id)? {
+				at_hand.push(one.id.clone());
+				at_hand.extend(session::formers(store.read(), &one.id)?);
+			}
+		}
+	}
+	let from_ledger = links.ledger.read().cloned().unwrap_or_default();
+	let scope = Scope::of(asker, at_hand, &from_ledger, now);
 	let ledger::Found {
 		decisions,
 		tickets,
 		open: counts,
-	} = links.ledger.read().cloned().unwrap_or_default();
+		..
+	} = from_ledger;
 	let (due, later) = follow_ups(store.read(), project, &decisions)?;
 	let holds = |id: &str| -> Vec<PieceId> {
 		open.iter()
@@ -879,10 +988,7 @@ pub fn look(
 			Some(me) => session::orchestrates(store.read(), &me.id)?,
 			None => true,
 		},
-		formers: match &me {
-			Some(me) => session::formers(store.read(), &me.id)?,
-			None => Vec::new(),
-		},
+		formers,
 		session: me,
 		sessions,
 		questions: unsettled
@@ -909,6 +1015,7 @@ pub fn look(
 		settings,
 		counts,
 		tickets,
+		scope,
 		troubles,
 	})
 }

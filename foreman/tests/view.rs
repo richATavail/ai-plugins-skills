@@ -161,7 +161,7 @@ impl Project {
 		fs::write(
 			&script,
 			"#!/bin/sh\nif [ \"$1\" = view ]; then\n\
-			 echo \"LEDGER OPEN AT $3 ON $5\"; read key; exit 0\nfi\n\
+			 echo \"LEDGER OPEN AT $3 ON $5 WITH $6 $7\"; read key; exit 0\nfi\n\
 			 cat \"$(dirname \"$0\")/answer.json\"\n",
 		)
 		.expect("it is written");
@@ -869,6 +869,138 @@ fn answers_are_given_in_full_where_they_are_needed() {
 		"waits_for": ["D-OLD1"]}),
 	);
 	assert!(page().contains("Half to even"), "{}", page());
+}
+
+/// A ledger in which a chat that is gone left 16 questions and a bead in a
+/// topic of its own, while the session at work, in another, asked none.
+/// `tells` is whether it gives the topics of sessions and tickets.
+fn old_questions(project: &Project, tells: bool, has_asked: bool) {
+	let path = project.home().join(".claude/ledger-pane/bin/answer.json");
+	let text = fs::read_to_string(&path).expect("it reads");
+	let mut answer: serde_json::Value =
+		serde_json::from_str(&text).expect("it is JSON");
+	let asked = answer["decisions"][0].clone();
+	let decisions = answer["decisions"].as_array_mut().expect("a list");
+	decisions.clear();
+	for number in 0..16 {
+		let mut old = asked.clone();
+		old["id"] = json!(format!("D-OLD{number}"));
+		old["title"] = json!(format!("Old question {number}?"));
+		old["raised_by_session"] = json!("gone");
+		old["topic"] = json!("bulk-bead-review");
+		decisions.push(old);
+	}
+	if has_asked {
+		let mut own = asked;
+		let at = own["raised_at"].clone();
+		own["id"] = json!("D-OWN");
+		own["topic"] = json!("code-spec-changes");
+		own["settled"] =
+			json!({"outcome": "resolved", "words": "Yes", "at": at});
+		decisions.push(own);
+	}
+	let ticket = |name: &str, topic: &str| {
+		let mut it = json!({"name": name, "title": format!("Bead {name}"),
+			"status": "open", "is_bead": true});
+		if tells {
+			it["topic"] = json!(topic);
+			it["raised_by_session"] = json!("whoever");
+		}
+		it
+	};
+	answer["tickets"] = json!([
+		ticket("ps-new", "code-spec-changes"),
+		ticket("ps-old", "bulk-bead-review")
+	]);
+	answer["open"] = json!({"decisions": 16, "beads": 2, "tickets": 0});
+	if tells {
+		answer["chats"] = json!([
+			{"id": "gone", "topic": "bulk-bead-review"},
+			{"id": "one", "topic": "code-spec-changes"}]);
+	}
+	fs::write(&path, answer.to_string()).expect("it is written");
+	project.tool(
+		"piece",
+		json!({"action": "change", "piece": "W-04", "waits_for": [],
+			"tickets": []}),
+	);
+}
+
+/// The person took a gone chat's questions for those of the work at hand.
+#[test]
+fn the_ledger_is_shown_for_the_topic_of_the_work_at_hand() {
+	let project = Project::at_work();
+	old_questions(&project, true, false);
+	let mut shown = Shown::new(&project, (128, 44));
+	shown.see("[All 1]");
+	shown.see("Bead ps-new");
+	let text =
+		shown.see("T shows 17 more, of other topics: 17 in bulk-bead-review");
+	assert!(!text.contains("Old question"), "{text}");
+	assert!(!text.contains("16 waiting"), "{text}");
+	// It opens in that topic, and not where all are listed.
+	shown.press("l");
+	shown.see("[Decisions 0]");
+	shown.press("l");
+	shown.see("[Beads 1]");
+	// A key right after a list has changed is not taken.
+	thread::sleep(Duration::from_secs(1));
+	shown.press(ENTER);
+	shown.see("LEDGER OPEN AT ps-new ON beads WITH --topic code-spec-changes");
+	shown.press(ENTER);
+	shown.see("[Beads 1]");
+	shown.press("T");
+	shown.see("[Beads 2]");
+	shown.see("Shown is every topic's");
+	shown.press("L");
+	shown.see("Old question");
+	shown.press("T");
+	shown.lose("Old question");
+	// A piece that waits for one brings that one back.
+	project.tool(
+		"piece",
+		json!({"action": "change", "piece": "W-04",
+			"waits_for": ["D-OLD3"]}),
+	);
+	shown.see("Old question 3?");
+	shown.lose("Old question 4?");
+	shown.quit();
+	let page = project.tool("state", json!({})).to_string();
+	assert!(
+		page.contains("D-OLD3") && !page.contains("D-OLD4"),
+		"{page}"
+	);
+	assert!(page.contains("15 questions of other sessions"), "{page}");
+}
+
+/// A ledger that does not tell a session's topic yet has it by what that asked.
+#[test]
+fn an_older_ledger_tells_the_topic_by_what_the_session_asked() {
+	let project = Project::at_work();
+	old_questions(&project, false, true);
+	let mut shown = Shown::new(&project, (128, 44));
+	shown.see("T shows 16 more, of other topics: 16 in bulk-bead-review");
+	// Of tickets it does not tell, and an option it does not know is not given.
+	shown.see("Bead ps-old");
+	shown.press("ll");
+	shown.see("[Beads 2]");
+	shown.press(ENTER);
+	let text = shown.see("LEDGER OPEN AT ps-new ON beads WITH");
+	assert!(!text.contains("--topic"), "{text}");
+	shown.press(ENTER);
+	shown.see("[Beads 2]");
+	shown.quit();
+	// One that asked nothing at all leaves nothing out, and says so.
+	let project = Project::at_work();
+	old_questions(&project, false, false);
+	let path = project.home().join(".claude/ledger-pane/bin/answer.json");
+	let text = fs::read_to_string(&path).expect("it reads");
+	let text = text.replacen("bulk-bead-review", "round9", 1);
+	fs::write(&path, text).expect("it is written");
+	let mut shown = Shown::new(&project, (128, 44));
+	shown.see("does not tell the topic of the work here");
+	shown.see("Old question");
+	shown.quit();
 }
 
 /// Those that wait for others are named by where they were asked.

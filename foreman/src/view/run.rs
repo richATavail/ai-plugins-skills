@@ -370,6 +370,12 @@ impl Running {
 					// One from before it had tabs.
 					command.args(["view", "--decision", &id]);
 				}
+				let topic = found
+					.filter(|_| !self.control.has_all_topics)
+					.and_then(|it| topic_of(&it.state, &id));
+				if let Some(topic) = topic {
+					command.args(["--topic", topic]);
+				}
 				command
 					.arg("--from-foreman")
 					.current_dir(&self.wanted.project);
@@ -603,4 +609,27 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 	// closed it cannot, and to say so there would bring the program down.
 	mem::forget(terminal);
 	shown.and(restored)
+}
+
+/// The topic that the ledger is to open in at an item: that of the work here,
+/// where the item is in it and the ledger knows the option, as one does that
+/// tells of its sessions.
+fn topic_of<'a>(state: &'a crate::state::State, name: &str) -> Option<&'a str> {
+	let topics = state.scope.topics.as_ref()?;
+	if !state.scope.has_tickets {
+		return None;
+	}
+	let questions = state.questions.iter();
+	let topic = questions
+		.filter(|it| it.decision.id == name)
+		.map(|it| it.decision.topic.as_ref())
+		.chain(
+			state
+				.tickets
+				.iter()
+				.filter(|it| it.name == name)
+				.map(|it| it.topic.as_ref()),
+		)
+		.next()??;
+	topics.contains(topic).then_some(topic.as_str())
 }
