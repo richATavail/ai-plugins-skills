@@ -2,6 +2,10 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.1.6**
+
+- After a compaction that the session asked for, the state page comes first. If other news waited, it comes in the same message, where the page could come a turn late.
+
 **New in 0.1.5**
 
 - **Jobs share cores as well as memory.** A job says with `--cores` how many it takes, and waits until they are free. Without that, foreman goes by what the same command used the last time. It holds jobs back, and does not stop one from using more than it said. `cores` under `[machine]` leaves some for you.

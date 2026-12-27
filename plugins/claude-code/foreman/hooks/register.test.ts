@@ -346,6 +346,23 @@ test('the session is compacted after its own turn, with its words, and goes on w
   expect(it.compacted.length).toBe(1)
 })
 
+test('after a compaction the page comes first, in one turn with the news that waited', async ($, on) => {
+  let news: string[] = []
+  const it = world({ answer: what => (what === 'compacted' ? { text: 'THE PAGE' } : { orchestrates: true, news }) })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  const end = await turn($)
+  news = ['An agent is filling up.']
+  await clock.advance(TICK_MS)
+  news = []
+  await $.tool.call({ tool: 'mcp__foreman__compact', keep: 'my rules' } as never)
+  await end()
+  await clock.advance(TICK_MS)
+  expect(it.prompts.length).toBe(1)
+  expect(it.prompts[0]).toMatch(/^You asked to be compacted[^]*THE PAGE[^]*An agent is filling up\.$/)
+})
+
 test('the size of before a compaction is not passed on after it', async ($, on) => {
   const it = world()
   const clock = stand(on, it)

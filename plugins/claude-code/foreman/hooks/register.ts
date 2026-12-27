@@ -192,19 +192,19 @@ async function tell($: EngineInterface, told: Told[]): Promise<void> {
 /** Has the session told what waits for it, one prompt each. What does not go in waits for the next look. */
 async function deliver($: EngineInterface): Promise<void> {
   // It would come a whole turn late. It goes with the next prompt, or in when this turn is over.
-  if (isTurnRunning) return
+  // While it is compacted, the page is still to come, and goes first.
+  if (isTurnRunning || isCompacting || untold.length === 0) return
   const [waiting, whose] = [untold, mine]
   untold = []
-  for (const text of waiting) {
-    if (await isAnother($)) void tick($, true)
-    if (mine !== whose) return
-    try {
-      const sent = await $.prompt.submit({ text })
-      if (sent.drop !== undefined) untold.push(text)
-    } catch (error) {
-      untold.push(text)
-      note($, 'telling the session something', error)
-    }
+  if (await isAnother($)) void tick($, true)
+  if (mine !== whose) return
+  // All in one: each by itself would be a turn, and the last one late.
+  try {
+    const sent = await $.prompt.submit({ text: waiting.join('\n\n') })
+    if (sent.drop !== undefined) untold.unshift(...waiting)
+  } catch (error) {
+    untold.unshift(...waiting)
+    note($, 'telling the session something', error)
   }
 }
 
@@ -315,7 +315,7 @@ async function compactNow($: EngineInterface): Promise<void> {
       staleTokens = tokens
       size = null
       // The plugin's own hook does not hear a compaction that it asked for.
-      untold.push(`You asked to be compacted, and it is done. ${await pageAfter($, 'plugin')}\n\nGo on with what you said comes next.`)
+      untold.unshift(`You asked to be compacted, and it is done. ${await pageAfter($, 'plugin')}\n\nGo on with what you said comes next.`)
     }
   } catch (error) {
     // Refused while a turn runs: the end of that one tries again.
