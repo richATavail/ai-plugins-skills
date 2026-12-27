@@ -5,6 +5,7 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 **New in 0.1.8**
 
 - **How much of your subscription is used:** the 5-hour and the weekly limit, with when each resets, in the view and on the state page. A session that coordinates work is told once when one is nearly used up, so that it starts nothing large just before all stops. `tell_at_percent` under `[subscription]` says when; 85 is usual. They are your account's, and as new as the last answer any session got.
+- The top of the board names the topic that it shows, after the project: `wovenspec › code-spec-changes`.
 
 **New in 0.1.7**
 

@@ -933,6 +933,7 @@ fn the_ledger_is_shown_for_the_topic_of_the_work_at_hand() {
 	old_questions(&project, true, false);
 	let mut shown = Shown::new(&project, (128, 44));
 	shown.see("[All 1]");
+	shown.see(" › code-spec-changes");
 	shown.see("Bead ps-new");
 	let text =
 		shown.see("T shows 17 more, of other topics: 17 in bulk-bead-review");
@@ -952,6 +953,7 @@ fn the_ledger_is_shown_for_the_topic_of_the_work_at_hand() {
 	shown.press("T");
 	shown.see("[Beads 2]");
 	shown.see("Shown is every topic's");
+	shown.see(" › every topic");
 	shown.press("L");
 	shown.see("Old question");
 	shown.press("T");

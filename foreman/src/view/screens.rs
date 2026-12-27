@@ -755,16 +755,46 @@ pub(crate) fn to_acknowledge(found: &Found) -> Vec<Subject> {
 	pieces.chain(waves).collect()
 }
 
+/// Whose questions and tickets the board shows, by the ledger's topics; `None`
+/// where that is not known.
+fn topic(state: &State, has_all: bool) -> Option<String> {
+	if !state.scope.is_known() {
+		return None;
+	}
+	if has_all {
+		return Some("every topic".into());
+	}
+	let mut topics: Vec<String> = state
+		.scope
+		.topics
+		.iter()
+		.flatten()
+		.map(|it| line(it))
+		.collect();
+	topics.sort();
+	topics.dedup();
+	Some(if topics.is_empty() {
+		"no topic".into()
+	} else {
+		topics.join(", ")
+	})
+}
+
 /// The line at the top.
 fn top(control: &Control, found: &Found, place: &str) -> Row {
 	let state = &found.state;
 	let mut left = vec![bare("Foreman   "), bare(project_name(&state.project))];
 	if !place.is_empty() {
 		left.push(bare(format!(" › {place}")));
-	} else if let Some(at) = found.left_at.filter(|_| control.is_first) {
-		let words =
-			format!("   since you last looked, {}", since(at, state.now));
-		left.push(muted(words));
+	} else {
+		if let Some(topic) = topic(state, control.has_all_topics) {
+			left.push(bare(format!(" › {topic}")));
+		}
+		if let Some(at) = found.left_at.filter(|_| control.is_first) {
+			let words =
+				format!("   since you last looked, {}", since(at, state.now));
+			left.push(muted(words));
+		}
 	}
 	let mut right = Vec::new();
 	let mut add = |count: usize, words: &str, tag: Tag| {
