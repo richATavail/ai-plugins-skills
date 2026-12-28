@@ -284,10 +284,12 @@ fn job_line(job: &Job, state: &State) -> String {
 	let how = match job.began_at {
 		Some(at) => {
 			let alone = if job.is_alone { ", alone" } else { "" };
+			let silent = state.silence(job).map(|it| format!(", {it}"));
 			format!(
-				"running {}{}{alone}",
+				"running {}{}{alone}{}",
 				lasting(state.now.seconds_since(at)),
-				job.progress()
+				job.progress(),
+				silent.unwrap_or_default()
 			)
 		}
 		None => format!(
@@ -413,11 +415,19 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 			)
 		}),
 	);
-	let due = state.due.iter().filter(|it| mine(&it.session));
-	page.add(
-		"due",
-		due.map(|it| format!("{}. {}", it.id, said(&it.what))),
-	);
+	let mut due: Vec<String> = state
+		.due
+		.iter()
+		.filter(|it| mine(&it.session))
+		.map(|it| format!("{}. {}", it.id, said(&it.what)))
+		.collect();
+	if !due.is_empty() {
+		due.push(
+			"take off what is done: follow_up, action done, with its number"
+				.into(),
+		);
+	}
+	page.add("due", due);
 	let later = state.later.iter().filter(|it| mine(&it.session));
 	page.add(
 		"later",

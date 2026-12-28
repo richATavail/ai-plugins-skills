@@ -659,7 +659,10 @@ fn job_row(job: &Job, found: &Found, room: Room) -> Row {
 			lasting(job.most_seconds)
 		)
 	});
-	let limits = job.progress() + &limits.unwrap_or_default();
+	let silent = state.silence(job).map(|it| format!(" · {it}"));
+	let limits = job.progress()
+		+ &silent.unwrap_or_default()
+		+ &limits.unwrap_or_default();
 	if job.began_at.is_some() {
 		let ran = job.ran_ms / 1000;
 		if let Some(&usual) = found.usual.get(&job.id)
@@ -922,12 +925,7 @@ fn plan_row(look: &Look, it: &RowLook, wide: usize, now: Moment) -> Row {
 	right.push(part(state, &[tag]));
 	let mut more = plan_page::progress_words(it);
 	more.extend(it.row.target.as_ref().map(|it| line(it)));
-	if look.plan.is_since_approval(&it.row) {
-		let word = if it.row.dropped_at.is_some() {
-			"dropped"
-		} else {
-			"added"
-		};
+	if let Some(word) = look.plan.since_approval(&it.row) {
 		more.push(format!("{word} since you approved"));
 	}
 	if !more.is_empty() {

@@ -332,6 +332,46 @@ fn by_code(
 	}
 }
 
+/// The piece or wave that an order names, where it is written as one.
+fn named(order: &Order) -> Option<Subject> {
+	match (&order.piece, &order.wave) {
+		(Some(id), None) => PieceId::read(id).map(Subject::Piece),
+		(None, Some(name)) => Some(Subject::Wave(name.clone())),
+		_ => None,
+	}
+}
+
+/// That the projects have no such piece or wave. A repository may lie within
+/// that of the project whose work it is, which is then named.
+fn not_there(store: &Store, projects: &[String], named: &Subject) -> String {
+	let what = match named {
+		Subject::Piece(id) => format!("piece {id}"),
+		Subject::Wave(name) => format!("wave {}", crate::text::line(name)),
+	};
+	let has = |project: &String| {
+		let read = store.read();
+		match named {
+			Subject::Piece(id) => piece::find(read, project, *id).is_ok(),
+			Subject::Wave(name) => {
+				piece::find_wave(read, project, name).is_ok()
+			}
+		}
+	};
+	let mut above = Path::new(&projects[0])
+		.ancestors()
+		.skip(1)
+		.filter_map(|folder| project::of(folder).ok());
+	let text = format!("{} has no {what}", projects.join(" and "));
+	match above.find(has) {
+		Some(above) => format!(
+			"{text}. This folder is a repository of its own within {above}, \
+			 which has it: run foreman there, with a command that changes into \
+			 this folder"
+		),
+		None => text,
+	}
+}
+
 /// The project that has the piece or wave: that of the folder, or, in a clone,
 /// that of the folder it was cloned from.
 fn find_subject(
@@ -353,7 +393,7 @@ fn find_subject(
 		projects.push(from);
 	}
 	let mut why = None;
-	for project in projects {
+	for project in projects.clone() {
 		let found = match (&order.piece, &order.wave) {
 			(Some(id), None) => match PieceId::read(id) {
 				Some(id) => piece::find(store.read(), &project, id)
@@ -384,6 +424,11 @@ fn find_subject(
 			Ok((subject, _)) => return Ok((project, subject)),
 			Err(error) => why = why.or(Some(error)),
 		}
+	}
+	if let Some(Trouble::Refused(_)) = why
+		&& let Some(named) = named(order)
+	{
+		return refused(not_there(store, &projects, &named));
 	}
 	Err(why.unwrap_or_else(|| Trouble::Refused("nothing was given".into())))
 }
@@ -1015,7 +1060,7 @@ impl Running {
 		let several = plan.steps.len() > 1;
 		let named = if several { failed.as_slice() } else { &[] };
 		self.close(all, &ran_on, named, log)?;
-		self.tell(all, plan, named, log);
+		self.tell((all, &ran_on), plan, named, log);
 		Ok(all.exit)
 	}
 
@@ -1464,7 +1509,13 @@ impl Running {
 	}
 
 	/// Prints the result: one line, and the end of the log where it failed.
-	fn tell(&self, ended: Ended, plan: &Plan, failed: &[String], log: &Path) {
+	fn tell(
+		&self,
+		(ended, ran_on): (Ended, &RanOn),
+		plan: &Plan,
+		failed: &[String],
+		log: &Path,
+	) {
 		let has_passed = ended.exit == 0 && ended.by.is_none();
 		// Whoever reads it may be gone.
 		let mut out = io::stdout().lock();
@@ -1515,6 +1566,14 @@ impl Running {
 				self.left.join(", ")
 			)
 		};
+		let code = if *ran_on == RanOn::Unconfirmed {
+			format!(
+				" · on which code is not known: it counts for that which {}",
+				handover::SAYS_CODE
+			)
+		} else {
+			String::new()
+		};
 		let is_long = self.ran.as_secs() > handover::COLD_AFTER;
 		let long = if is_long && !self.is_handed {
 			" · next time hand it over with --then, so that no agent waits"
@@ -1528,7 +1587,7 @@ impl Running {
 		};
 		let _ = writeln!(
 			out,
-			"foreman: {} of {} {how} · {} · at most {}{cores} · log {}{left}{long}",
+			"foreman: {} of {} {how} · {} · at most {}{cores} · log {}{left}{code}{long}",
 			plan.kind.title(),
 			plan.subject,
 			lasting(self.ran.as_secs()),

@@ -199,7 +199,7 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
   build servers you name.
 - It prints one line, and the end of the log where a job failed. The logs are in `~/.claude/foreman/logs/`.
 
-`foreman --help` has the other options, such as many commands from a file, or a job on another computer.
+`foreman --help` has the other options, such as many commands from a file, or a job on another computer, whose result counts once its command prints which commit that computer has.
 
 **Do not allow `foreman run` with a `*` before the command in Claude Code's permissions.** The `*` could hold a `--` and any
 command of its own. A rule is as narrow as it looks only when all before the command is written out, such as

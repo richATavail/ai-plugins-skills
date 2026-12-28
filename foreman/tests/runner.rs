@@ -1364,3 +1364,116 @@ fn a_job_waits_on_though_the_record_is_busy() {
 		assert!(ended.status.success(), "{ended:?}");
 	}
 }
+
+/// Who goes on with the notes of a job that is over: the agent that is on the
+/// piece, a fresh one, or the session itself where no agent is known to have
+/// handed the job over.
+#[test]
+fn the_notes_go_to_who_is_at_work() {
+	let yard = Yard::new();
+	fs::write(yard.ground.folder.join("notes.md"), "Judge it.").expect("so");
+	let news = |count: usize| {
+		let given = ["--as", "build", "--then", "../notes.md"];
+		let (code, said) = done(&mut yard.act("burn 0", &given));
+		assert_eq!(code, 0, "{said}");
+		yard.until("are over", |jobs| {
+			jobs.len() == count && jobs.iter().all(|it| it.ended_at.is_some())
+		});
+	};
+	let agent = |id: &str| {
+		yard.sql(&format!(
+			"INSERT INTO agents (id, project, session, piece, title, task,
+				began_at, seen_at)
+			 SELECT '{id}', project, 'one', 1, 'Mend {id}', 'x', 1, 1
+			 FROM pieces"
+		));
+	};
+	news(1);
+	let own = yard.news();
+	assert!(own.contains("go on yourself"), "{own}");
+	assert!(!own.contains("agent that did so"), "{own}");
+	agent("a1");
+	news(2);
+	let busy = yard.news();
+	assert!(busy.contains("Mend a1"), "{busy}");
+	assert!(busy.contains("Start no other agent"), "{busy}");
+	assert!(!busy.contains("start a fresh agent"), "{busy}");
+	assert!(busy.contains("Judge it."), "{busy}");
+	news(3);
+	yard.sql("UPDATE agents SET ended_at = 9999999999999");
+	let ended = yard.news();
+	assert!(ended.contains("start a fresh agent"), "{ended}");
+	assert!(!ended.contains("go on yourself"), "{ended}");
+}
+
+/// What another computer ran counts only where it says for which commit, and
+/// whoever asked is told how it does.
+#[test]
+fn a_job_elsewhere_says_how_its_code_is_told() {
+	let yard = Yard::new();
+	fs::write(yard.ground.folder.join("notes.md"), "Judge it.").expect("so");
+	let on = ["--as", "build", "--on", "other"];
+	let (_, said) = done(&mut yard.act("burn 0", &on));
+	assert!(said.contains("foreman-code:"), "{said}");
+	let handed = [&on[..], &["--then", "../notes.md"]].concat();
+	let (code, said) = done(&mut yard.act("burn 0", &handed));
+	assert!(code == 0 && said.contains("foreman-code:"), "{said}");
+	assert!(!said.contains("Change nothing"), "{said}");
+	yard.until("is over", |jobs| {
+		jobs.len() == 2 && jobs[1].ended_at.is_some()
+	});
+	let news = yard.news();
+	assert!(news.contains("foreman-code:"), "{news}");
+}
+
+/// A repository within the project's folder is a project of its own: who runs
+/// something there is told which one has the piece.
+#[test]
+fn a_repository_within_another_names_the_one_with_the_piece() {
+	let yard = Yard::new();
+	let inner = yard.ground.root.join("inner");
+	fs::create_dir_all(&inner).expect("it is made");
+	common::git(&inner, &["init", "-q"]);
+	let run = |id: &str| {
+		let words = ["--piece", id, "--as", "build", "--", "git", "status"];
+		done(&mut yard.runner(&inner, "", &words))
+	};
+	let (code, said) = run("W-01");
+	assert_eq!(code, 2, "{said}");
+	assert!(said.contains("inner has no piece W-01"), "{said}");
+	let root = yard.ground.project();
+	assert!(
+		said.contains(&format!("within {root}, which has")),
+		"{said}"
+	);
+	let (code, said) = run("W-07");
+	assert!(code == 2 && said.contains("has no piece W-07"), "{said}");
+	assert!(!said.contains("which has it"), "{said}");
+}
+
+/// That a job prints nothing for long is said, by the age of its log.
+#[test]
+fn a_job_that_prints_nothing_says_for_how_long() {
+	let yard = Yard::new();
+	let mut run = yard
+		.act("stay quiet", &["--as", "build"])
+		.stdout(std::process::Stdio::null())
+		.spawn()
+		.expect("it starts");
+	let jobs = yard.until("runs", |jobs| {
+		jobs.first().is_some_and(|it| it.process.is_some())
+	});
+	let page = || yard.tool("state", json!({}));
+	assert!(!page().contains("no output for"), "{}", page());
+	let log = jobs[0].log.as_ref().expect("it has a log");
+	let then = std::time::SystemTime::now() - Duration::from_secs(16 * 60 + 5);
+	fs::File::options()
+		.append(true)
+		.open(log)
+		.and_then(|file| file.set_modified(then))
+		.expect("it is set");
+	assert!(page().contains("no output for 16 min"), "{}", page());
+	yard.sql("UPDATE jobs SET stop_asked_at = 1 WHERE id = 1");
+	run.wait().expect("it ends");
+	assert!(is_gone("stay quiet"));
+}

@@ -367,12 +367,7 @@ fn row_line(look: &Look, it: &RowLook) -> String {
 	if !beside.is_empty() && !row.is_over() {
 		parts.push(format!("not beside {}", beside.join(", ")));
 	}
-	if look.plan.is_since_approval(row) {
-		let word = if row.dropped_at.is_some() {
-			"dropped"
-		} else {
-			"added"
-		};
+	if let Some(word) = look.plan.since_approval(row) {
 		parts.push(format!("{word} since the person approved"));
 	}
 	if let Some(note) = &row.note {

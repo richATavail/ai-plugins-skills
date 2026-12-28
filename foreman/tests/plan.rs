@@ -985,3 +985,31 @@ fn work_that_was_done_before_is_entered_as_done() {
 		assert!(said.contains("a day that has been"), "{said}");
 	}
 }
+
+/// A row that was dropped when the person approved the plan, and is taken up
+/// after that, was not approved with it; one taken up before was.
+#[test]
+fn a_row_taken_up_after_the_approval_is_marked() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage"},
+		{"label": "B", "title": "Names"},
+		{"label": "C", "title": "Pages"}]));
+	let act = |action: &str, row: &str| {
+		it.plan(&json!({"action": action, "row": row, "why": "so"}));
+		std::thread::sleep(std::time::Duration::from_millis(2));
+	};
+	act("drop", "A");
+	act("free", "A");
+	act("drop", "B");
+	it.plan(&json!({"action": "approve", "decision": "D-AAAA"}));
+	std::thread::sleep(std::time::Duration::from_millis(2));
+	let word = "taken up again since the person approved";
+	assert!(!it.show().contains("since the person approved"));
+	act("free", "B");
+	act("hold", "C");
+	act("free", "C");
+	assert!(it.row("Names").contains(word), "{}", it.row("Names"));
+	for title in ["Storage", "Pages"] {
+		assert!(!it.row(title).contains("since the"), "{}", it.row(title));
+	}
+}

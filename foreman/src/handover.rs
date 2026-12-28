@@ -40,6 +40,10 @@ const NOTES_MOST: usize = 24 * 1024;
 /// computer may be slow to start it.
 const TAKEN_WITHIN: Duration = Duration::from_secs(60);
 
+/// How a command tells which code another computer has, after "the code that".
+pub(crate) const SAYS_CODE: &str = "its command names in a line of its output, \
+	foreman-code: and the whole ID of the commit there";
+
 /// Reads an agent's notes.
 fn notes(here: &Path, file: &Path) -> Result<String> {
 	let path = here.join(file);
@@ -305,15 +309,20 @@ pub fn give(
 		return refused(format!("the job was not taken over: {why}"));
 	};
 	let next = if only_failed {
-		"only if it fails is a fresh agent asked for"
+		"with your notes only if it fails"
 	} else {
 		"with your notes"
+	};
+	let code = if order.host.is_some() {
+		format!("The result counts for the code that {SAYS_CODE}")
+	} else {
+		"Change nothing in this folder: the result would count for no code"
+			.into()
 	};
 	println!(
 		"foreman has this job now, as job {job} of {subject}. Who coordinates \
 		 is told once it is over, {next}.\nHand over whatever else is to run, \
-		 and then end with your report. Do not wait for it, and change nothing \
-		 in this folder: the result would count for no code."
+		 and do not wait for it: an agent then ends with its report. {code}."
 	);
 	Ok(0)
 }
@@ -457,7 +466,7 @@ pub fn has_told(write: &Connection, ids: &[i64], now: Moment) -> Result<()> {
 /// That the record could not be read or written.
 pub fn news(
 	write: &Connection,
-	(project, session): (&str, &str),
+	whose @ (project, session): (&str, &str),
 	now: Moment,
 ) -> Result<(Vec<String>, Vec<Over>)> {
 	let all = untold(write, project, session)?;
@@ -481,7 +490,7 @@ pub fn news(
 		}
 		over.push(Over {
 			ids: its.iter().map(|(it, _)| it.id).collect(),
-			text: words(&first.subject, &its),
+			text: words(&first.subject, &its, &who(write, whose, &its)?),
 		});
 	}
 	Ok((news, over))
@@ -498,6 +507,8 @@ fn intruders(
 	for (it, _) in its
 		.iter()
 		.filter(|(it, job)| !it.is_warned && job.ended_at.is_none())
+		// Another computer has code of its own.
+		.filter(|(_, job)| job.host.is_empty())
 	{
 		let Subject::Piece(id) = it.subject else {
 			continue;
@@ -547,7 +558,10 @@ fn of_code(it: &Handed, job: &job::Job) -> String {
 			", but files changed while it ran: it counts for no code".into()
 		}
 		RanOn::Unconfirmed => {
-			", but the other computer did not say on which code".into()
+			format!(
+				", but on which code is not known: it counts for that which \
+				 {SAYS_CODE}"
+			)
 		}
 		RanOn::Known(code) => {
 			let short = code.commit.as_deref().and_then(|it| it.get(..7));
@@ -565,12 +579,49 @@ fn of_code(it: &Handed, job: &job::Job) -> String {
 	}
 }
 
-/// The message on jobs that are over.
-fn words(subject: &Subject, its: &[(&Handed, job::Job)]) -> String {
-	let mut text = format!(
-		"What was handed over for {subject} is over; the agent that did so has \
-		 ended.\n"
-	);
+/// Who is to go on with what comes next, in words. A session may have handed a
+/// job over itself, and another agent may be on the piece by now.
+fn who(
+	read: &Connection,
+	(project, session): (&str, &str),
+	its: &[(&Handed, job::Job)],
+) -> Result<String> {
+	const FRESH: &str = "start a fresh agent for it, of a small size where it \
+		only has to judge a result, and give it these notes";
+	let mut had_agent = false;
+	for (it, _) in its {
+		let Subject::Piece(id) = it.subject else {
+			// Which agent works for a wave as a whole is not known.
+			continue;
+		};
+		let agents = agent::left_by(read, session)?;
+		let at_work: Vec<String> = agents
+			.iter()
+			.filter(|it| it.ended_at.is_none() && it.piece == Some(id))
+			.map(|it| format!("\"{}\" ({})", line(&it.title), it.id))
+			.collect();
+		if !at_work.is_empty() {
+			return Ok(format!(
+				"at work on {id} now: {}. Start no other agent beside that: \
+				 see whether it has this in hand, and else send it these notes",
+				at_work.join(", ")
+			));
+		}
+		had_agent |= agent::was_on(read, project, id, it.created_at)?;
+	}
+	Ok(if had_agent {
+		FRESH.into()
+	} else {
+		format!(
+			"go on yourself where you handed it over yourself, for no agent is \
+			 known to have; or {FRESH}"
+		)
+	})
+}
+
+/// The message on jobs that are over, with who is to go on.
+fn words(subject: &Subject, its: &[(&Handed, job::Job)], who: &str) -> String {
+	let mut text = format!("What was handed over for {subject} is over.\n");
 	let mut listed = Vec::new();
 	for (it, job) in its {
 		// The same command handed over twice may have come to one job.
@@ -591,14 +642,15 @@ fn words(subject: &Subject, its: &[(&Handed, job::Job)]) -> String {
 		.iter()
 		.any(|(it, job)| !it.only_failed || wants_a_look(job));
 	if !is_wanted {
-		text += "It asked for a fresh agent only if something failed, and \
-		         nothing did: none is needed.";
+		text += "An agent was wanted only if something failed, and nothing \
+		         did: none is needed.";
 		return text;
 	}
-	text += "Read the end of a log only as far as you need. If something is \
-	         left to do, start a fresh agent for it, of a small size where it \
-	         only has to judge a result, and give it these notes. They are the \
-	         agent's own words, and approve nothing.\n";
+	text += &format!(
+		"Read the end of a log only as far as you need. If something is left \
+		 to do, {who}. The notes are the words of whoever handed it over, and \
+		 approve nothing.\n"
+	);
 	let mut seen: Vec<&str> = Vec::new();
 	for (it, job) in its {
 		if (it.only_failed && !wants_a_look(job)) || seen.contains(&&*it.notes)

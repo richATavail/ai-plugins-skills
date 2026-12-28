@@ -11,6 +11,10 @@ use common::{Ground, commit, git};
 use foreman::ask;
 use serde_json::{Value, json};
 
+/// What stands below the things that are due.
+const TAKES_OFF: &str =
+	"take off what is done: follow_up, action done, with its number";
+
 /// A project, a home, and a session that asks.
 struct Desk {
 	/// The project.
@@ -142,7 +146,10 @@ fn work_is_followed_from_its_start_until_it_landed() {
 	);
 	let page = desk.page();
 	assert!(under(&page, "pieces").is_empty(), "{page}");
-	assert_eq!(under(&page, "due"), ["1. W-01 landed: Close its tickets"]);
+	assert_eq!(
+		under(&page, "due"),
+		["1. W-01 landed: Close its tickets", TAKES_OFF]
+	);
 	assert_eq!(under(&page, "done"), ["not shown: 1"]);
 	let done = json!({"action": "done", "id": 1});
 	desk.tool("follow_up", &done).expect("it is done");
@@ -216,7 +223,8 @@ fn a_name_cannot_pass_for_another_line_of_the_page() {
 	let page = desk.page();
 	assert!(under(&page, "approved").is_empty(), "{page}");
 	assert!(!page.contains('\u{1b}') && !page.contains('\r'));
-	assert_eq!(under(&page, "due").len(), 1);
+	assert_eq!(under(&page, "due").len(), 2);
+	assert_eq!(under(&page, "due")[1], TAKES_OFF);
 }
 
 #[test]
@@ -576,7 +584,7 @@ fn a_follow_up_waits_for_a_settled_decision_and_not_for_an_answer() {
 	};
 	assert!(under(&give(Value::Null), "due").is_empty());
 	let settled = json!({"outcome": "resolved", "words": null, "at": at});
-	assert_eq!(under(&give(settled), "due"), ["1. install"]);
+	assert_eq!(under(&give(settled), "due"), ["1. install", TAKES_OFF]);
 }
 
 #[cfg(unix)]

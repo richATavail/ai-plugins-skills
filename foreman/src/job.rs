@@ -1,5 +1,7 @@
 //! What the runner was asked to run, and what came of it.
 
+use std::{fs, time::UNIX_EPOCH};
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{
@@ -230,6 +232,18 @@ impl Job {
 		self.ended_at.is_some()
 			&& self.exit == Some(0)
 			&& self.ended_by.is_none()
+	}
+
+	/// When it last printed something, by the age of its log; `None` for one that
+	/// does not run.
+	#[must_use]
+	pub fn printed_at(&self) -> Option<Moment> {
+		if self.began_at.is_none() || self.ended_at.is_some() {
+			return None;
+		}
+		let written = fs::metadata(self.log.as_ref()?).ok()?.modified().ok()?;
+		let since = written.duration_since(UNIX_EPOCH).ok()?;
+		i64::try_from(since.as_millis()).ok().map(Moment)
 	}
 
 	/// How far one of several commands is, `, 38 of 62`; empty for a single one.

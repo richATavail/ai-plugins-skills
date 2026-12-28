@@ -41,7 +41,9 @@ its exit code; 124 at its time limit, and 137 at its memory limit. Without
   --alone           it wants the computer to itself
   --minutes <n>     the longest it may take
   --why <text>      with break: what is broken, and to see what
-  --on <name>       it uses another computer, by that name
+  --on <name>       it uses another computer, by that name; the result counts
+                    once the command prints which commit that has, whole, in a
+                    line of its own: foreman-code: <commit>
   --each <file>     in place of a command: one on each line of a file
   --then <file>     hand the job over and end: once it is over, who coordinates
                     gets the result with the notes in this file, which

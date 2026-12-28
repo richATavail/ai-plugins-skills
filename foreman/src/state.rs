@@ -31,7 +31,7 @@ use crate::{
 	settings::Settings,
 	stage::{Grounds, Stage, Standing},
 	store::Store,
-	text::Moment,
+	text::{Moment, lasting},
 	trouble::Result,
 };
 
@@ -112,6 +112,8 @@ pub struct State {
 	pub plan: Option<crate::plan::Look>,
 	/// The jobs under way that nobody waits for, by their numbers.
 	pub handed: Vec<i64>,
+	/// When each job that runs last printed something, by its number.
+	pub printed: HashMap<i64, Moment>,
 	/// How much of the limits of the subscription is used.
 	pub limits: Vec<crate::limits::Limit>,
 	/// Whether the agents of the one that asked are followed: they are while it
@@ -164,7 +166,19 @@ pub struct State {
 	pub troubles: Vec<String>,
 }
 
+/// After how many seconds without output it is said of a job.
+const SILENT_AFTER: u64 = 5 * 60;
+
 impl State {
+	/// That a job printed nothing for a while, `no output for 16 min`. Many are
+	/// quiet for long and well; whoever knows the command can judge it.
+	#[must_use]
+	pub fn silence(&self, job: &Job) -> Option<String> {
+		let since = self.now.seconds_since(*self.printed.get(&job.id)?);
+		(since >= SILENT_AFTER)
+			.then(|| format!("no output for {}", lasting(since)))
+	}
+
 	/// The piece that a reviewer looks at: the task it was given names its
 	/// review.
 	#[must_use]
@@ -1048,6 +1062,10 @@ pub fn look(
 		now,
 		project: project.clone(),
 		handed: crate::handover::under_way(store.read())?,
+		printed: jobs
+			.iter()
+			.filter_map(|job| Some((job.id, job.printed_at()?)))
+			.collect(),
 		plan,
 		limits: crate::limits::known(&asker.home, now),
 		is_followed: match &me {

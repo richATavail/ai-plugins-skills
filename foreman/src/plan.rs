@@ -121,6 +121,8 @@ pub struct Plan {
 	pub about: String,
 	/// The decision with which the person approved it, and when that was said.
 	pub approved: Option<(String, Moment)>,
+	/// The rows that were dropped at that time, by their numbers.
+	pub dropped_then: Vec<u32>,
 	/// When it was begun, in milliseconds since 1970. One that was made again
 	/// from a file has that of the first.
 	pub began: i64,
@@ -202,12 +204,22 @@ impl Plan {
 			.filter(move |row| row.group == Some(number))
 	}
 
-	/// Whether a row was added or dropped since the person approved the plan.
+	/// What became of a row since the person approved the plan: whether it was
+	/// added, dropped, or taken up again.
 	#[must_use]
-	pub fn is_since_approval(&self, row: &Row) -> bool {
-		self.approved.as_ref().is_some_and(|(_, at)| {
-			row.added_at > *at || row.dropped_at.is_some_and(|it| it > *at)
-		})
+	pub fn since_approval(&self, row: &Row) -> Option<&'static str> {
+		let (_, at) = self.approved.as_ref()?;
+		if row.dropped_at.is_some_and(|it| it > *at) {
+			Some("dropped")
+		} else if row.added_at > *at {
+			Some("added")
+		} else if row.dropped_at.is_none()
+			&& self.dropped_then.contains(&row.number)
+		{
+			Some("taken up again")
+		} else {
+			None
+		}
 	}
 }
 
@@ -474,6 +486,7 @@ pub fn load(
 					name: row.get(1)?,
 					about: row.get(2)?,
 					approved: decision.zip(at.map(Moment)),
+					dropped_then: Vec::new(),
 					began: row.get(5)?,
 					rows: Vec::new(),
 				})
@@ -492,6 +505,20 @@ pub fn load(
 	plan.rows = asked
 		.query_map(params![project, plan.id.0], row_of)?
 		.collect::<rusqlite::Result<_>>()?;
+	if let Some((_, at)) = &plan.approved {
+		let mut asked = read.prepare_cached(
+			"SELECT DISTINCT row FROM plan_changes AS it WHERE project = ?1
+				AND plan = ?2 AND at <= ?3 AND what = 'dropped'
+				AND row IS NOT NULL
+				AND NOT EXISTS (SELECT 1 FROM plan_changes AS later
+					WHERE later.project = it.project AND later.plan = it.plan
+					AND later.row = it.row AND later.id > it.id
+					AND later.at <= ?3 AND later.what = 'opened')",
+		)?;
+		plan.dropped_then = asked
+			.query_map(params![project, plan.id.0, at.0], |row| row.get(0))?
+			.collect::<rusqlite::Result<_>>()?;
+	}
 	let mut asked = read.prepare_cached(
 		"SELECT row, kind, value FROM plan_ties
 		 WHERE project = ?1 AND plan = ?2 ORDER BY rowid",
@@ -2335,6 +2362,7 @@ mod tests {
 			name: "It".into(),
 			about: String::new(),
 			approved: None,
+			dropped_then: Vec::new(),
 			began: 0,
 			rows: vec![row(1, &["p.g"]), row(2, &["p.g.2", "p.7"])],
 		};

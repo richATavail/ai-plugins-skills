@@ -578,6 +578,25 @@ pub fn left_by(read: &Connection, session: &str) -> Result<Vec<Agent>> {
 	Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Whether an agent was at work on a piece at a moment, as far as is known.
+///
+/// # Errors
+/// That it could not be read.
+pub fn was_on(
+	read: &Connection,
+	project: &str,
+	piece: PieceId,
+	at: Moment,
+) -> Result<bool> {
+	Ok(read.query_row(
+		"SELECT EXISTS (SELECT 1 FROM agents WHERE project = ?1
+			AND piece = ?2 AND began_at <= ?3
+			AND (ended_at IS NULL OR ended_at >= ?3))",
+		params![project, piece.0, at.0],
+		|row| row.get(0),
+	)?)
+}
+
 /// The agents of a project's open pieces that ended with work left lying, and
 /// after which no other was started on the same piece.
 ///
