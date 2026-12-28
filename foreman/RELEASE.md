@@ -8,6 +8,9 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 - The state page says what a waiting agent costs to wake, `waiting, cold: 220k to load again`, and the page of a piece how often that happened and how many tokens it was.
 - A job that took longer than five minutes says that it could be handed over. The worker types are told to do so.
 - The message on your subscription's limits no longer has the session write to agents that wait.
+- A job of several commands says how many are done, `38 of 62`. `--as measure` is for measurements, which count for no step and cannot fail. A build that is over at once says that there was perhaps nothing to build.
+- A folder is no longer said to hold a fault where the faults were tried in a copy.
+- foreman takes a quarter of the processor time beside a job that holds little memory and does not grow.
 
 After the update, type `/reload-plugins` in every open chat and open foreman's views anew: older versions cannot read the record any more.
 

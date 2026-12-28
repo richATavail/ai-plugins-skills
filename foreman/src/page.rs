@@ -281,7 +281,11 @@ fn job_line(job: &Job, state: &State) -> String {
 	let how = match job.began_at {
 		Some(at) => {
 			let alone = if job.is_alone { ", alone" } else { "" };
-			format!("running {}{alone}", lasting(state.now.seconds_since(at)))
+			format!(
+				"running {}{}{alone}",
+				lasting(state.now.seconds_since(at)),
+				job.progress()
+			)
 		}
 		None => format!(
 			"waits {}, {}",

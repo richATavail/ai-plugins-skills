@@ -31,7 +31,7 @@ Usage:
 foreman run runs a command for a piece of work once it is its turn, and gives
 its exit code; 124 at its time limit, and 137 at its memory limit. Without
 --piece and --wave it is for the open piece whose code is in this folder.
-  --as build|quick|full|system|break
+  --as build|quick|full|system|break|measure
   --part <name>     which part of the full checks it is
   --gb <n>          how much memory it takes; for break the most it may take
   --cores <n>       how many cores it takes; it waits until they are free

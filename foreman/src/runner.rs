@@ -44,6 +44,9 @@ const USUAL_BYTES: u64 = 8 * GB;
 /// How often a job's processes are looked at.
 const LOOK: Duration = Duration::from_millis(250);
 
+/// The same of one that holds little and does not grow.
+const CALM: Duration = Duration::from_secs(1);
+
 /// How long the guard waits for a sign of the runner, which gives one with
 /// each look; and how often in a row it does so in vain before it ends the job.
 const BEAT: Duration = Duration::from_secs(2);
@@ -396,7 +399,9 @@ fn plan(
 		);
 	}
 	let Some(kind) = JobKind::named(&order.kind) else {
-		return refused("give --as build, quick, full, system or break");
+		return refused(
+			"give --as build, quick, full, system, break or measure",
+		);
 	};
 	let (project, subject) = find_subject(home, store, here, order)?;
 	let settings = Settings::of(home, Path::new(&project));
@@ -903,7 +908,9 @@ impl Running {
 		let before = code::tree(here).ok();
 		let mut all = Ended { exit: 0, by: None };
 		let mut failed = Vec::new();
-		for step in &plan.steps {
+		let count = signed(u64::try_from(plan.steps.len()).unwrap_or(1));
+		for (over, step) in (0_i64..).zip(&plan.steps) {
+			self.count_steps(over, count);
 			let is_one = plan.steps.len() == 1;
 			if !is_one {
 				let _ = writeln!(file, "\n== {}", step.text());
@@ -936,12 +943,32 @@ impl Running {
 				break;
 			}
 		}
+		if !plan.steps.is_empty() && all.by.is_none() {
+			let count = signed(u64::try_from(plan.steps.len()).unwrap_or(1));
+			self.count_steps(count, count);
+		}
 		let ran_on = self.ran_on(plan, here, before, log);
 		let several = plan.steps.len() > 1;
 		let named = if several { failed.as_slice() } else { &[] };
 		self.close(all, &ran_on, named, log)?;
 		self.tell(all, plan, named, log);
 		Ok(all.exit)
+	}
+
+	/// Has the record say how many of the commands are over. It is no loss where
+	/// that cannot be written.
+	fn count_steps(&mut self, over: i64, all: i64) {
+		if all < 2 {
+			return;
+		}
+		let id = self.id;
+		if let Ok(write) = self.store.write() {
+			let _ = write.execute(
+				"UPDATE jobs SET steps = ?2, steps_done = ?3 WHERE id = ?1",
+				params![id, all, over],
+			);
+			let _ = write.commit();
+		}
 	}
 
 	/// The code that the job ran on.
@@ -1082,6 +1109,7 @@ impl Running {
 		let mut took = Duration::ZERO;
 		let mut pause = Duration::from_millis(5);
 		let mut names = String::new();
+		let mut before = 0;
 		loop {
 			let exit = ended(child).map_err(|error| {
 				Trouble::File("the job cannot be followed".into(), error)
@@ -1154,8 +1182,23 @@ impl Running {
 			}
 			// A short command is over sooner than the first look.
 			thread::sleep(pause);
-			pause = (pause * 2).min(LOOK);
+			let most = if self.is_calm(held, before) {
+				CALM
+			} else {
+				LOOK
+			};
+			before = held;
+			pause = (pause * 2).min(most);
 		}
+	}
+
+	/// Whether a job may be looked at less often: every look goes through all
+	/// processes there are. Not one that breaks something, nor one that grows or
+	/// holds much, as it could then take the computer's memory between two.
+	const fn is_calm(&self, held: u64, before: u64) -> bool {
+		!matches!(self.kind, JobKind::Break)
+			&& held < self.share / 2
+			&& held.abs_diff(before) < 64 << 20
 	}
 
 	/// Ends what a command that is over left running. Only what put itself in
@@ -1375,6 +1418,14 @@ impl Running {
 					"ended with exit code {}: something failed, as it was to?",
 					ended.exit
 				)
+			}
+			(None, _) if plan.kind == JobKind::Measure => {
+				format!("is done with exit code {}", ended.exit)
+			}
+			(None, true)
+				if plan.kind == JobKind::Build && self.ran.as_secs() == 0 =>
+			{
+				"passed at once, perhaps with nothing to build".into()
 			}
 			(None, true) => "passed".into(),
 			(None, false) if plan.steps.len() > 1 => {

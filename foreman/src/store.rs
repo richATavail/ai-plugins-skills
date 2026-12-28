@@ -288,6 +288,8 @@ CREATE TABLE handoffs (
   told_at INTEGER,
   warned_at INTEGER
 );
+ALTER TABLE jobs ADD COLUMN steps INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE jobs ADD COLUMN steps_done INTEGER NOT NULL DEFAULT 0;
 PRAGMA user_version = 5;
 ",
 ];

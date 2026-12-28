@@ -713,6 +713,36 @@ fn the_session_is_told_too_when_the_person_stops_a_waves_job() {
 	assert!(news.contains("full checks of wave 12"), "{news}");
 }
 
+/// What is measured is no check: it counts for no step, and fails none.
+#[test]
+fn a_measurement_is_done_whatever_it_ends_with() {
+	let yard = Yard::new();
+	let (code, said) = done(&mut yard.act("fail 7", &["--as", "measure"]));
+	assert!(
+		code == 7 && said.contains("is done with exit code 7"),
+		"{said}"
+	);
+	let page = yard.tool("state", json!({"piece": "W-1"}));
+	assert!(page.contains("measurement: done (exit 7)"), "{page}");
+	let page = yard.tool("state", json!({}));
+	assert!(page.contains("no quick checks yet"), "{page}");
+}
+
+/// Several faults on the same files were tried in a copy: they are not there.
+#[test]
+fn a_fault_that_was_tried_in_a_copy_is_not_in_the_folder() {
+	let yard = Yard::new();
+	fs::write(yard.tree.join("a.txt"), "the mend").expect("it is written");
+	let page = || yard.tool("state", json!({}));
+	let try_out = |why: &str| {
+		done(&mut yard.act("fail 1", &["--as", "break", "--why", why]));
+	};
+	try_out("the lock");
+	assert!(page().contains("may still hold a fault"), "{}", page());
+	try_out("the bound");
+	assert!(!page().contains("may still hold a fault"), "{}", page());
+}
+
 /// Nobody waits for a job that was handed over: who asked is let go at once, and
 /// who coordinates is told once, with the notes, when all of them are over.
 #[test]
@@ -1025,6 +1055,7 @@ fn many_commands_are_one_job_that_names_those_that_failed() {
 		"{text}"
 	);
 	let jobs = yard.jobs();
+	assert_eq!((jobs[0].steps, jobs[0].steps_done), (60, 60));
 	assert_eq!((jobs.len(), jobs[0].failed.len()), (1, 2));
 }
 

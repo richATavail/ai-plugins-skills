@@ -22,16 +22,20 @@ pub enum JobKind {
 	System,
 	/// A test that breaks something on purpose.
 	Break,
+	/// Something that is measured. It counts for no step, and whatever it ends
+	/// with is no failure.
+	Measure,
 }
 
 impl JobKind {
 	/// Every kind.
-	pub const ALL: [Self; 5] = [
+	pub const ALL: [Self; 6] = [
 		Self::Build,
 		Self::Quick,
 		Self::Full,
 		Self::System,
 		Self::Break,
+		Self::Measure,
 	];
 
 	/// Its name, as it is given and stored.
@@ -43,6 +47,7 @@ impl JobKind {
 			Self::Full => "full",
 			Self::System => "system",
 			Self::Break => "break",
+			Self::Measure => "measure",
 		}
 	}
 
@@ -55,6 +60,7 @@ impl JobKind {
 			Self::Full => "full checks",
 			Self::System => "other system",
 			Self::Break => "breaking",
+			Self::Measure => "measurement",
 		}
 	}
 
@@ -199,6 +205,10 @@ pub struct Job {
 	pub ran_ms: u64,
 	/// How long its processes had a core, all together, in milliseconds.
 	pub cpu_ms: u64,
+	/// How many commands it has, one after another.
+	pub steps: u64,
+	/// How many of them are over.
+	pub steps_done: u64,
 	/// When the person asked to stop it.
 	pub stop_asked_at: Option<Moment>,
 	/// What it ended with.
@@ -222,6 +232,16 @@ impl Job {
 			&& self.ended_by.is_none()
 	}
 
+	/// How far one of several commands is, `, 38 of 62`; empty for a single one.
+	#[must_use]
+	pub fn progress(&self) -> String {
+		if self.steps > 1 {
+			format!(", {} of {}", self.steps_done, self.steps)
+		} else {
+			String::new()
+		}
+	}
+
 	/// How it ended, in words. One that breaks something is meant to have a
 	/// check fail, so an exit code says the opposite there.
 	#[must_use]
@@ -234,6 +254,11 @@ impl Job {
 			(JobKind::Break, 0) => "nothing failed (exit 0)".into(),
 			(JobKind::Break, _) => {
 				format!("something failed, as it was to? (exit {exit})")
+			}
+			(JobKind::Measure, 0) => "done".into(),
+			(JobKind::Measure, _) => format!("done (exit {exit})"),
+			(JobKind::Build, 0) if self.ran_ms < 1000 => {
+				"passed at once, perhaps with nothing to build".into()
 			}
 			(_, 0) => "passed".into(),
 			_ => format!("exit {exit}"),
@@ -260,7 +285,7 @@ pub(crate) const JOB: &str =
 	folder, host, expects, is_alone, most_bytes, most_seconds, asked_at,
 	waits_seen_at, began_at, ended_at, runner, process, held, peak, ran_ms,
 	stop_asked_at, exit, ended_by, tree, commit_id, untracked, code, failed, log,
-	cores, cpu_ms";
+	cores, cpu_ms, steps, steps_done";
 
 /// A count that the record holds as a signed number.
 fn count(row: &Row<'_>, at: usize) -> rusqlite::Result<u64> {
@@ -331,6 +356,8 @@ pub(crate) fn job_of(row: &Row<'_>) -> rusqlite::Result<Job> {
 		log: row.get(31)?,
 		cores: count(row, 32)?,
 		cpu_ms: count(row, 33)?,
+		steps: count(row, 34)?,
+		steps_done: count(row, 35)?,
 	})
 }
 

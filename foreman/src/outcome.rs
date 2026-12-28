@@ -526,7 +526,20 @@ pub fn may_hold_a_fault(
 		.as_deref()
 		.and_then(|commit| code::of_commit(Path::new(folder), commit));
 	let is_clean = committed.is_some_and(|it| it.tree == code.tree);
-	Ok(!is_clean)
+	if is_clean {
+		return Ok(false);
+	}
+	// Nor do files on which something else passed, or on which several
+	// different faults were tried: these were put into a copy.
+	let is_sound: bool = read.query_row(
+		"SELECT EXISTS (SELECT 1 FROM jobs WHERE folder = ?1 AND tree = ?2
+				AND kind <> 'break' AND exit = 0 AND ended_by IS NULL)
+			OR (SELECT COUNT(DISTINCT why) > 1 FROM jobs WHERE folder = ?1
+				AND tree = ?2 AND kind = 'break')",
+		[folder, &code.tree],
+		|row| row.get(0),
+	)?;
+	Ok(!is_sound)
 }
 
 #[cfg(test)]

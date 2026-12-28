@@ -648,7 +648,7 @@ fn job_row(job: &Job, found: &Found, room: Room) -> Row {
 			lasting(job.most_seconds)
 		)
 	});
-	let limits = limits.unwrap_or_default();
+	let limits = job.progress() + &limits.unwrap_or_default();
 	if job.began_at.is_some() {
 		let ran = job.ran_ms / 1000;
 		if let Some(&usual) = found.usual.get(&job.id)
