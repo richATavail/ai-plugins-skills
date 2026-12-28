@@ -11,6 +11,7 @@ use std::{
 	sync::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
+		mpsc::{Receiver, Sender, channel},
 	},
 	thread,
 	time::{Duration, Instant, SystemTime},
@@ -18,6 +19,7 @@ use std::{
 
 use ratatui::{
 	DefaultTerminal,
+	buffer::Buffer,
 	crossterm::{
 		cursor,
 		event::{
@@ -35,11 +37,13 @@ use super::{
 	ask::Asker,
 	draw::{Places, draw},
 	looks::{Looks, Mistake, as_text},
-	state::{Act, Done, Held, Key, SURPRISE, State, Tab},
+	state::{Act, Done, Held, Key, Mode, SURPRISE, State, Tab},
 };
 use crate::{
 	chats::Chat,
+	editor::{self, Places as Installed, Wishes},
 	item::{Contents, Item, Outcome, Settlement, name},
+	named::{self, Folders, Place},
 	project::project_of,
 	store::{AnswerOutcome, Ledger, LedgerError, SettleOutcome, Standing},
 };
@@ -142,7 +146,7 @@ fn read(
 }
 
 /// The settings as written; empty where there are none.
-fn settings(path: &Path) -> io::Result<String> {
+pub(crate) fn settings(path: &Path) -> io::Result<String> {
 	match fs::read(path) {
 		Err(error) if error.kind() == io::ErrorKind::NotFound => {
 			Ok(String::new())
@@ -198,6 +202,31 @@ fn settled(id: &str, asked: &Settlement, outcome: SettleOutcome) -> Done {
 	}
 }
 
+/// What came of looking for a file or opening it, which is done beside the view.
+enum Came {
+	/// These are named by the item that was selected.
+	Files(Option<Key>, Vec<Place>),
+	/// This is to be said of it, and whether something went wrong.
+	Said(String, bool),
+}
+
+/// The word at a place of the screen: what stands there between spaces and the
+/// lines of boxes.
+fn word_at(screen: &Buffer, at: Position) -> String {
+	let is_in = |x: &u16| {
+		let cell = screen.cell((*x, at.y));
+		let symbol = cell.map_or(" ", |cell| cell.symbol());
+		!symbol.trim().is_empty() && symbol != "│"
+	};
+	if !is_in(&at.x) {
+		return String::new();
+	}
+	let from = (0..at.x).rev().take_while(is_in).last().unwrap_or(at.x);
+	let word = (from..screen.area.right()).take_while(is_in);
+	word.filter_map(|x| Some(screen.cell((x, at.y))?.symbol()))
+		.collect()
+}
+
 /// Does what the person asked to the ledger, and says what came of it.
 fn perform(
 	database: &Path,
@@ -209,7 +238,8 @@ fn perform(
 	};
 	let gone = |name: &str| Done::No(format!("{name} has changed meanwhile."));
 	Ok(match act {
-		Act::Quit => Done::Yes(String::new()),
+		// Neither is for the ledger.
+		Act::Quit | Act::Named(..) | Act::File(_) => Done::Yes(String::new()),
 		Act::Batch(true) => {
 			ledger.begin_batch()?;
 			Done::Yes(
@@ -399,6 +429,12 @@ struct Running {
 	settings_seen: Option<Stamp>,
 	/// Asks trackers about tickets.
 	asker: Asker,
+	/// What is done beside the view tells here what came of it.
+	tell: Sender<Came>,
+	/// And that is heard here.
+	came: Receiver<Came>,
+	/// What the screen shows.
+	screen: Buffer,
 	/// Where the last drawing put things.
 	places: Places,
 	/// Since when the options have been where they are.
@@ -502,10 +538,111 @@ impl Running {
 		true
 	}
 
+	/// Takes what came of what was done beside the view. Returns whether there
+	/// was anything.
+	fn hear(&mut self) -> bool {
+		let mut has_any = false;
+		while let Ok(came) = self.came.try_recv() {
+			has_any = true;
+			match came {
+				Came::Said(words, is_error) => {
+					self.state.notice = Some((words, is_error));
+				}
+				// The person may have gone on meanwhile.
+				Came::Files(of, places) if of == self.state.selected_key() => {
+					self.open_one(places);
+				}
+				Came::Files(..) => {}
+			}
+		}
+		has_any
+	}
+
+	/// Opens the one file there is, or asks which.
+	fn open_one(&mut self, mut places: Vec<Place>) {
+		match places.len() {
+			0 => {
+				let words = "No file of the project is named here.";
+				self.state.notice = Some((words.to_owned(), true));
+			}
+			1 => self.open_file(places.remove(0)),
+			_ => self.state.choose_file(places),
+		}
+	}
+
+	/// Opens a file in the person's editor, beside the view.
+	fn open_file(&mut self, place: Place) {
+		let shown = crate::text::plain_line(&place.shown());
+		self.state.notice = Some((format!("Opening {shown} …"), false));
+		let root = self.state.project().unwrap_or_default().to_owned();
+		let (view, tell) = (self.settings.clone(), self.tell.clone());
+		thread::spawn(move || {
+			let home = env::home_dir().filter(|it| !it.as_os_str().is_empty());
+			let wishes =
+				Wishes::of_project(&view, home.as_deref(), Path::new(&root));
+			let at = (place.file.as_path(), place.line);
+			let installed = Installed::here(home);
+			let came =
+				match editor::open(&place.folder, at, &wishes, &installed) {
+					Ok(name) => (format!("{shown} is open in {name}."), false),
+					Err(why) => (format!("{shown} not opened: {why}."), true),
+				};
+			let _ = tell.send(Came::Said(came.0, came.1));
+		});
+	}
+
+	/// Looks beside the view for the files that these texts name.
+	fn find_named(&mut self, root: String, texts: Vec<String>) {
+		let words = "Looking for the file …".to_owned();
+		self.state.notice = Some((words, false));
+		let (tell, of) = (self.tell.clone(), self.state.selected_key());
+		thread::spawn(move || {
+			let folders = Folders::of(Path::new(&root), &[]);
+			let _ = tell.send(Came::Files(of, named::places(&texts, &folders)));
+		});
+	}
+
+	/// Opens the file whose name was clicked on in the details, if it is one.
+	/// Returns whether it was.
+	fn click_file(&mut self, at: Position) -> bool {
+		let line = usize::from(at.y.saturating_sub(self.places.list.y));
+		let is_beneath = self.places.list.contains(at)
+			&& self.places.rows.get(line) == Some(&None);
+		let is_beside = self.places.detail.is_some_and(|it| it.contains(at));
+		if self.state.mode != Mode::List || !(is_beneath || is_beside) {
+			return false;
+		}
+		let word = word_at(&self.screen, at);
+		let Some(root) = self.state.project() else {
+			return false;
+		};
+		if !named::may_be_one(&word) {
+			return false;
+		}
+		let folders = Folders::of(Path::new(root), &[]);
+		let places = named::places(&[word], &folders);
+		if places.is_empty() {
+			return false;
+		}
+		self.open_one(places);
+		true
+	}
+
 	/// Does an act, and reads what it changed. Returns whether to go on.
 	fn act(&mut self, act: &Act) -> bool {
 		if *act == Act::Quit {
 			return false;
+		}
+		match act {
+			Act::Named(root, texts) => {
+				self.find_named(root.clone(), texts.clone());
+				return true;
+			}
+			Act::File(place) => {
+				self.open_file(place.clone());
+				return true;
+			}
+			_ => {}
 		}
 		let begun = Instant::now();
 		let done = perform(&self.database, act, &self.state.chats)
@@ -580,6 +717,9 @@ impl Running {
 			at,
 			selected: self.state.selected_key(),
 		});
+		if self.option_at(at).is_none() && self.click_file(at) {
+			return;
+		}
 		let mut trail = self.places.trail.iter();
 		let mut tabs = self.places.tabs.iter();
 		if let Some(option) = self.option_at(at) {
@@ -682,12 +822,14 @@ impl Running {
 				self.state.told = told;
 				is_new = true;
 			}
+			is_new |= self.hear();
 			if is_new {
 				let mut places = Places::default();
-				terminal.draw(|frame| {
+				let done = terminal.draw(|frame| {
 					places =
 						draw(frame, &self.state, &self.looks, &self.mistakes);
 				})?;
+				self.screen.clone_from(done.buffer);
 				self.state.saw(places.seen);
 				if (&places.options, &places.asked)
 					!= (&self.places.options, &self.places.asked)
@@ -807,6 +949,7 @@ pub fn run(
 	};
 	let project = here.map(|project| project.root).filter(is_known);
 	let is_ended = Arc::new(AtomicBool::new(false));
+	let (tell, came) = channel();
 	let mut running = Running {
 		database,
 		asker: Asker::new(
@@ -820,6 +963,9 @@ pub fn run(
 		mistakes: Vec::new(),
 		ledger_seen: None,
 		settings_seen: None,
+		tell,
+		came,
+		screen: Buffer::default(),
 		places: Places::default(),
 		still: Instant::now(),
 		pressed: None,

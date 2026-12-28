@@ -653,6 +653,7 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 			keys.push("esc not");
 			keys
 		}
+		Mode::Choosing(_) => vec!["1-9 open", "esc not"],
 		Mode::Leaving => {
 			vec!["b send", "q keep", "esc stay"]
 		}
@@ -697,6 +698,11 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 			});
 			if state.item().is_some() && state.moving.is_none() {
 				keys.push("m move");
+			}
+			if state.item().is_some_and(Item::is_outstanding)
+				&& state.may_name_one()
+			{
+				keys.push("o open a file");
 			}
 			if state.goes_back() {
 				keys.push("esc back");
@@ -823,7 +829,7 @@ const HELP: [(&str, &str); 20] = [
 	("1 to 9", "answer the decision with that option"),
 	("r", "resolve the decision, or mark the ticket done"),
 	("d", "drop the decision, or stop tracking the ticket"),
-	("o", "open again what is done"),
+	("o", "open a file it names, or again what is done"),
 	("m", "take up an item, or put it here; x lets go"),
 	("b", "hold your answers in a batch, or send them all"),
 	("w", "take back an answer held, or all in that place"),
@@ -1057,6 +1063,23 @@ fn field_box(mode: &Mode, names: &[String], room: usize) -> Option<Typed> {
 			let mut lines = wrap(&head, room);
 			for (at, name) in names.iter().enumerate() {
 				lines.push(cut(&format!("{} {name}", at + 1), room));
+			}
+			Some(Typed {
+				head: String::new(),
+				lines,
+				at: None,
+			})
+		}
+		Mode::Choosing(places) => {
+			let mut lines = vec!["Which file?".to_owned()];
+			for (at, place) in places.iter().take(9).enumerate() {
+				let words =
+					format!("{} {}", at + 1, plain_line(&place.shown()));
+				lines.push(cut(&words, room));
+			}
+			if places.len() > 9 {
+				let words = "There are more: click on the name of one.";
+				lines.extend(wrap(words, room));
 			}
 			Some(Typed {
 				head: String::new(),

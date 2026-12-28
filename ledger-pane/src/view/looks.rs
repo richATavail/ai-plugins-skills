@@ -421,6 +421,18 @@ impl Looks {
 						}
 					}
 				}
+				// With which programs files are opened, which are no looks.
+				"open" => {
+					let of = reader.source.parse::<toml::Table>().ok();
+					let of = of.as_ref().and_then(|it| it.get("open"));
+					let mistakes = match of.and_then(toml::Value::as_table) {
+						Some(open) => crate::editor::Wish::read(open).1,
+						None => vec!["open must be a table".to_owned()],
+					};
+					for what in mistakes {
+						reader.note(value.span().start, plain(&what));
+					}
+				}
 				other => {
 					let what =
 						format!("there is no setting \"{}\"", plain(other));

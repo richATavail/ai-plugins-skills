@@ -77,7 +77,7 @@ fn is_in_repository(folder: &Path) -> bool {
 
 /// A path as the ledger writes it: on Windows as git prints one, which is what
 /// is compared, and elsewhere as it is.
-fn written(path: &str) -> String {
+pub(crate) fn written(path: &str) -> String {
 	if cfg!(windows) {
 		windows_path(path)
 	} else {

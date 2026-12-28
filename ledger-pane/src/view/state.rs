@@ -19,6 +19,7 @@ use crate::{
 		Batch, Contents, Item, ItemKind, Outcome, ProjectSummary, Said,
 		Settlement,
 	},
+	named::Place as FilePlace,
 	store::Target,
 	text::{named_after, now, plain_line, trim},
 	tracker::Ticket,
@@ -321,6 +322,8 @@ pub(crate) enum Mode {
 	TakingBack(String, Vec<String>),
 	/// It is asked which open chat gets decisions of one that is closed.
 	Giving(Box<Giving>),
+	/// It is asked which of these files is to be opened.
+	Choosing(Vec<FilePlace>),
 	/// It is asked what to do with the answers held, before the view ends.
 	Leaving,
 }
@@ -367,6 +370,10 @@ pub(crate) enum Act {
 	/// To give these decisions of the project's from one chat to another; then
 	/// comes that one's name for the person.
 	Give(String, Vec<String>, String, Chat, String),
+	/// To open a file that these texts of the project's name, or to ask which.
+	Named(String, Vec<String>),
+	/// To open this one.
+	File(FilePlace),
 	/// To send the answers held, and then end the view.
 	SendAndQuit,
 	/// To end the view.
@@ -1230,13 +1237,54 @@ impl State {
 		}
 	}
 
-	/// `o`: opens again what is settled.
+	/// The texts of the selected item, in which files may be named.
+	pub(crate) fn texts(&self) -> Vec<String> {
+		let Some(item) = self.item() else {
+			return Vec::new();
+		};
+		let mut texts = vec![item.title.clone()];
+		if let ItemKind::Decision {
+			options,
+			settlement,
+			answer,
+			..
+		} = &item.kind
+		{
+			texts.extend(options.iter().cloned());
+			let words = settlement.as_ref().and_then(|it| it.words.clone());
+			texts.extend(words);
+			let said = answer.as_ref().map(|it| it.said.text().to_owned());
+			texts.extend(said);
+		}
+		if let Some(Told::Text(printed)) = self.told.as_deref() {
+			texts.push(printed.text.clone());
+		}
+		texts
+	}
+
+	/// Whether the selected item may name a file, by how its words are written.
+	pub(crate) fn may_name_one(&self) -> bool {
+		let texts = self.texts();
+		let mut words = texts.iter().flat_map(|it| it.split_whitespace());
+		words.any(crate::named::may_be_one)
+	}
+
+	/// Asks which of these files is to be opened, unless something else has the
+	/// keyboard by now.
+	pub(crate) fn choose_file(&mut self, places: Vec<FilePlace>) {
+		if self.mode == Mode::List {
+			self.notice = None;
+			self.mode = Mode::Choosing(places);
+		}
+	}
+
+	/// `o`: opens a file that is named, or again what is settled.
 	fn reopen(&mut self) -> Option<Act> {
 		let item = self.item()?.clone();
-		if item.is_outstanding() {
-			return None;
-		}
 		let root = self.project()?.to_owned();
+		if item.is_outstanding() {
+			return Some(Act::Named(root, self.texts()));
+		}
 		let Some(key) = ticket_key(&item) else {
 			return Some(Act::Reopen(root, item.id));
 		};
@@ -1727,6 +1775,19 @@ impl State {
 					vec![giving.id]
 				};
 				Some(Act::Give(giving.root, ids, giving.from, chat, name))
+			}
+			Mode::Choosing(places) => {
+				let place = match key.code {
+					KeyCode::Char(digit @ '1'..='9') => {
+						places.get(digit as usize - '1' as usize)
+					}
+					_ => None,
+				};
+				let act = place.map(|place| Act::File(place.clone()));
+				if act.is_some() || key.code == KeyCode::Esc {
+					self.mode = Mode::List;
+				}
+				act
 			}
 			Mode::Leaving => {
 				self.mode = Mode::List;
@@ -2424,7 +2485,9 @@ mod tests {
 			Some(Act::Mark(ROOT.to_owned(), key, is_open))
 		};
 		pick(&mut state, "jira P-1");
-		assert_eq!(tap(&mut state, 'o'), None);
+		// Of what is open, it is a file that is named which opens.
+		let named = Act::Named(ROOT.to_owned(), vec!["Do P-1".into()]);
+		assert_eq!(tap(&mut state, 'o'), Some(named));
 		assert_eq!(tap(&mut state, 'r'), mark("P-1", false));
 		pick(&mut state, "ab-1");
 		assert_eq!(tap(&mut state, 'r'), None);

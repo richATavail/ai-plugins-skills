@@ -1439,3 +1439,92 @@ fn it_opens_in_a_topic() {
 	shown.press("q");
 	assert!(shown.end());
 }
+
+/// A file that a question names opens in the person's editor, by a key and by
+/// a click on its name; where several may be meant, the person says which. The
+/// settings are this view's, and foreman's where it has none.
+#[test]
+fn a_file_that_a_question_names_opens_in_the_editor() {
+	use std::os::unix::fs::PermissionsExt;
+	let held = Held::new();
+	let work = TempDir::new().expect("a folder can be made");
+	let root = work.path().canonicalize().expect("it is there").join("app");
+	for name in ["docs/plan.md", "docs/old/rules.md", "docs/rules.md"] {
+		let path = root.join(name);
+		fs::create_dir_all(path.parent().expect("one")).expect("made");
+		fs::write(path, "x").expect("it is written");
+	}
+	let ran = std::process::Command::new("git")
+		.args(["init", "-q"])
+		.current_dir(&root)
+		.status();
+	assert!(ran.expect("git runs").success());
+	let of = ledger_pane::project::project_of(root.to_str().expect("a text"))
+		.expect("it is a project");
+	let title = "Go by docs/plan.md:7 from now on?";
+	for title in [title, "Which rules.md counts?"] {
+		held.ledger()
+			.open_decision(&of, None, title, &[])
+			.expect("it is written");
+	}
+	let mut shown = Shown::within(&held.path, &[], Some(&root));
+	let home = shown.home.path().to_owned();
+	let told = home.join("told");
+	let program = |name: &str| {
+		let path = home.join(name);
+		let script =
+			format!("#!/bin/sh\necho {name} \"$@\" > '{}'\n", told.display());
+		fs::write(&path, script).expect("it is written");
+		let mode = fs::Permissions::from_mode(0o755);
+		fs::set_permissions(&path, mode).expect("it may be run");
+	};
+	program("one");
+	program("two");
+	let foreman = home.join(".claude/foreman.toml");
+	fs::create_dir_all(foreman.parent().expect("one")).expect("made");
+	fs::write(foreman, "[open]\neditor = '~/one'\n").expect("written");
+	let read = || fs::read_to_string(&told).expect("it was started");
+	shown.see("Unsorted");
+	shown.press("\r");
+	shown.see("Go by docs");
+	let at = shown.place_of("Go by docs");
+	shown.click(at);
+	shown.see("o open a file");
+	thread::sleep(STILL);
+	shown.press("o");
+	shown.see("docs/plan.md:7 is open in one.");
+	let whole = root.join("docs/plan.md");
+	assert_eq!(read(), format!("one {}\n", whole.display()));
+	shown.set("[open.with]\n'*.md' = '~/two'\n");
+	let at = shown.place_of("Which rules.md");
+	shown.click(at);
+	thread::sleep(STILL);
+	shown.press("o");
+	shown.see("Which file?");
+	shown.see("1 docs/old/rules.md");
+	shown.press("2");
+	shown.see("docs/rules.md is open in two.");
+	assert!(read().ends_with("docs/rules.md\n"));
+	// In the details, a click on the name does the same.
+	let at = shown.place_of("Go by docs");
+	shown.click(at);
+	thread::sleep(STILL);
+	fs::remove_file(&told).expect("it goes");
+	// Where it is on the right, beside the list.
+	let beside = |screen: &vt100::Screen| {
+		let mut lines = screen.rows(0, 112).enumerate();
+		lines.find_map(|(row, line)| {
+			let column = line[..line.rfind("docs/plan.md:7")?].chars().count();
+			(column > 60).then_some((row, column))
+		})
+	};
+	shown.until("the details", |screen| beside(screen).is_some());
+	let (line, column) = beside(shown.screen.screen()).expect("it is there");
+	let at = (
+		line.try_into().expect("few"),
+		column.try_into().expect("few"),
+	);
+	shown.click(at);
+	shown.see("docs/plan.md:7 is open in two.");
+	assert!(read().starts_with("two "));
+}
