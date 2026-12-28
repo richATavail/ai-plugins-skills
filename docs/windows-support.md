@@ -322,6 +322,12 @@ write it out. The cross-check from a Mac does not see this, since it runs nothin
 
 ## Not known yet
 
+- Whether a program that is killed in the moment it starts another leaves that behind,
+  frozen. foreman's test of it failed once in ten runs on GitHub's Windows with an ARM
+  processor (2026-12-27). A guess: the new process is made frozen, tied to a job object,
+  and only then let go; whoever dies between the first two leaves it. It would do nothing,
+  and stay until somebody ends it. The test now says whether what is left ever ran.
+
 - Anything live on a Windows machine with an ARM processor. The program and the storage
   tests pass on GitHub's.
 - How the terminal view of `adversarial-review` (0.9.0) looks in Windows Terminal, and

@@ -6,6 +6,7 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 - **A plan for work of many waves,** kept in foreman in place of a table by hand. Rows have an order, groups, what they come after, what they are not worked on beside, and decisions of yours that they wait for. `g` opens it in the view.
 - **It updates by itself when work reaches the main branch:** the session gets one message with what landed, what is done and what can begin. A merge into a wave's branch does not count, and what is not known is never taken for done.
+- **A plan that is half done can move in:** what was finished before is entered with its day and pull request.
 - **Beads are optional in it.** Name a bead or an epic in a row, and foreman counts what is closed, and says which open ones no row has. With a plan, the ledger's box on the board leaves beads out.
 - `foreman plan --markdown` prints it as a table for a document, and `foreman plan --export` all of it, to be made again from that file.
 - The worktrees of agents that lie in the project's folder no longer count as files that are not committed.

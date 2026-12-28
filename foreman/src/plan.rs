@@ -38,7 +38,7 @@ impl fmt::Display for PlanId {
 /// What a row points to besides its tickets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pointer {
-	/// `decision`, `design`, `report`, `review` or `pr`.
+	/// `decision`, `design`, `report`, `review`, `pr` or `commit`.
 	pub kind: String,
 	/// What it names.
 	pub to: String,
@@ -938,10 +938,13 @@ pub struct Given {
 	pub note: Option<String>,
 	/// Whether no more is to come than it is tagged with.
 	pub complete: Option<bool>,
+	/// add: the day on which it was done, before this plan was begun.
+	pub done_on: Option<String>,
 }
 
 /// The kinds of [`Pointer`].
-const KINDS: [&str; 5] = ["decision", "design", "report", "review", "pr"];
+const KINDS: [&str; 6] =
+	["decision", "design", "report", "review", "pr", "commit"];
 
 /// The most rows that a plan has.
 const ROWS_MOST: usize = 400;
@@ -1097,7 +1100,15 @@ fn write_row(
 				line(kind)
 			));
 		}
-		tie(write, whole, kind, values)?;
+		// People write a pull request's number with its sign.
+		let values: Vec<String> = values
+			.iter()
+			.map(|it| match kind.as_str() {
+				"pr" => it.trim().trim_start_matches('#').to_owned(),
+				_ => it.clone(),
+			})
+			.collect();
+		tie(write, whole, kind, &values)?;
 	}
 	Ok(())
 }
@@ -1241,9 +1252,37 @@ pub fn add(
 		if let Some(before) = &given.before {
 			put_before(write, project, &plan, (*number, before))?;
 		}
+		if let Some(day) = &given.done_on {
+			enter_as_done(write, (project, plan.id, *number), day, now)?;
+		}
 	}
 	assert_sound(&current(write, project, sessions)?)?;
 	Ok(added)
+}
+
+/// Has a row that is added count as done since a day before the plan was begun.
+/// Its history says that this was entered, and not seen.
+fn enter_as_done(
+	write: &Connection,
+	(project, plan, number): (&str, PlanId, u32),
+	day: &str,
+	now: Moment,
+) -> Result<()> {
+	let Some(at) = Moment::noon_of(day).filter(|at| at.day() <= now.day())
+	else {
+		return refused(format!(
+			"done_on is a day that has been, such as 2026-12-02, not {}",
+			line(day)
+		));
+	};
+	write.execute(
+		"UPDATE plan_rows SET done_at = ?4
+		 WHERE project = ?1 AND plan = ?2 AND number = ?3",
+		params![project, plan.0, number, at.0],
+	)?;
+	let what = "entered as done";
+	let why = format!("on {}, before foreman kept this plan", at.day());
+	note(write, (project, plan), Some(number), (what, &why), now)
 }
 
 /// Puts a row before another in the order of work.
@@ -1308,6 +1347,12 @@ pub fn change(
 			return refused("say of each which row it is, as row");
 		};
 		let number = plan.meant(name)?.number;
+		if given.done_on.is_some() {
+			return refused(
+				"done_on is for rows that are added; one that is there is done \
+				 by action done",
+			);
+		}
 		write_row(write, project, &plan, number, given)?;
 		if let Some(before) = &given.before {
 			put_before(write, project, &plan, (number, before))?;

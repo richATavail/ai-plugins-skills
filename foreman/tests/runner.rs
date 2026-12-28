@@ -236,6 +236,12 @@ fn done(command: &mut Command) -> (i32, String) {
 
 /// How many processes of these tests' program do what this one test had one do.
 fn still_there(act: &str) -> usize {
+	those_there(act).len()
+}
+
+/// What [`still_there`] counts, each with how long its processors worked: one
+/// that never ran is told apart by that.
+fn those_there(act: &str) -> Vec<String> {
 	use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 	let mut system = System::new().expect("it tells of processes");
 	system.refresh_processes_specifics(
@@ -244,6 +250,7 @@ fn still_there(act: &str) -> usize {
 		ProcessRefreshKind::nothing()
 			.with_environ(UpdateKind::Always)
 			.with_cmd(UpdateKind::Always)
+			.with_cpu()
 			.without_tasks(),
 	);
 	let wanted = format!("{ACT}={act}");
@@ -255,7 +262,16 @@ fn still_there(act: &str) -> usize {
 		.filter(|it| {
 			it.environ().iter().any(|one| one.to_str() == Some(&wanted))
 		})
-		.count()
+		.map(|it| {
+			format!(
+				"{} of {:?}, {:?}, worked {} ms",
+				it.pid(),
+				it.parent(),
+				it.status(),
+				it.accumulated_cpu_time()
+			)
+		})
+		.collect()
 }
 
 /// Waits until the job itself runs: it is in the record before it may begin.
@@ -613,7 +629,11 @@ fn nothing_runs_on_however_early_its_runner_is_killed() {
 			.expect("it starts");
 		thread::sleep(Duration::from_millis(wait));
 		kill(&mut run);
-		assert!(is_gone(act), "killed after {wait} ms");
+		assert!(
+			is_gone(act),
+			"killed after {wait} ms, and left: {:?}",
+			those_there(act)
+		);
 		// The place in line that is kept would be taken by the next.
 		yard.sql("UPDATE jobs SET ended_at = 1 WHERE ended_at IS NULL");
 	}

@@ -957,3 +957,31 @@ fn what_is_apart_by_its_group_is_not_offered() {
 	let line = it.show().lines().next().unwrap_or_default().to_owned();
 	assert!(line.contains("now H1 · next D"), "{line}");
 }
+
+/// A plan that is half done moves in: what was finished is entered so, with its
+/// day and pull request, and is not said to have been seen.
+#[test]
+fn work_that_was_done_before_is_entered_as_done() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "done_on": "2026-12-02",
+			"links": {"pr": ["#471"], "commit": ["1a2b3c4"]}},
+		{"label": "B", "title": "Names", "after": ["A"],
+			"note": "now, since C reads these"}]));
+	assert!(it.show().contains("1 of 2 done · next B"), "{}", it.show());
+	assert_eq!(it.news(), "[]");
+	let whole = it.plan(&json!({"action": "show", "row": "A"}));
+	assert!(whole.contains("entered as done: on 2026-12-02"), "{whole}");
+	assert!(whole.contains("pr: #471"), "{whole}");
+	let table = it.run(&["plan", "--markdown"]);
+	assert!(table.contains("| done 2026-12-02 (#471) |"), "{table}");
+	assert!(table.contains("now, since C reads these"), "{table}");
+	for day in ["2999-01-01", "yesterday"] {
+		let said = it.call(
+			"plan",
+			&json!({"action": "add",
+				"rows": [{"title": "X", "done_on": day}]}),
+		);
+		let said = said.expect_err("refused");
+		assert!(said.contains("a day that has been"), "{said}");
+	}
+}

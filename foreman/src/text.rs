@@ -83,6 +83,14 @@ impl Moment {
 		u64::try_from((self.0 - earlier.0) / 1000).unwrap_or(0)
 	}
 
+	/// The noon of a day where the person is, written `2026-12-08`.
+	#[must_use]
+	pub fn noon_of(day: &str) -> Option<Self> {
+		let day: jiff::civil::Date = day.trim().parse().ok()?;
+		let noon = day.at(12, 0, 0, 0).to_zoned(jiff::tz::TimeZone::system());
+		Some(Self(noon.ok()?.timestamp().as_millisecond()))
+	}
+
 	/// The moment where the person is, by a pattern of `strftime`.
 	fn by(self, pattern: &str) -> String {
 		Timestamp::from_millisecond(self.0).map_or_else(
