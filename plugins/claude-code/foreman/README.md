@@ -297,7 +297,7 @@ do = ["Close its tickets"]
 
 ### Let Claude help you decide
 
-When you want to know which settings are worth it for you, paste this into a Claude session in your project:
+Two texts to paste into a Claude session in your project. This one is for the settings that are worth it for you:
 
 ```text
 Help me decide how to configure the foreman plugin for this project and for me. Change nothing until I say
@@ -309,31 +309,37 @@ First find out, without asking me:
 - Run `~/.claude/foreman/bin/foreman settings` in this project. It prints what is in force, and a NOTE for
   each setting that was not understood or not allowed. If the program is not there, ask me to type
   /foreman-terminal first.
-- Look at this computer: how much memory it has, and what usually runs beside Claude.
+- Look at this computer: how much memory and how many cores it has, and what usually runs beside Claude.
 - Look at this project: how it is built and tested, which checks run before something lands and whether they
   have parts that run by themselves, how long they take and how much memory; which tests break something on
-  purpose or could run away; whether a compiler cache or another build server is used; which documents a
-  coordinating session has to know, such as its rules; and how work lands: merges, squashes, waves.
-- See whether the ledger-pane and adversarial-review plugins are installed.
+  purpose or could run away; whether a compiler cache or another build server is used; which files no quick
+  check looks at, such as documents; which documents a coordinating session has to know, such as its rules;
+  how work lands: merges, squashes, waves; and whether a plan of the work is kept in some document.
+- See whether the ledger-pane and adversarial-review plugins are installed, and whether the project uses beads.
 
 Then tell me in a few lines what you found, and ask me only what you cannot know, such as:
 - what else I need this computer for while agents work, and so how much memory jobs may take;
 - what I always want done after something has landed;
 - how long an agent may be silent before I want it looked at;
+- how much of my subscription's limit may be used before a session is told;
 - whether I work with others here, who would get the project's file too.
 
 Then go through the settings that matter here, one at a time, the most useful first, and leave out the rest.
 For each say in plain words what it changes for me, what it costs or risks, and what you recommend and why.
-Say so where the default is right. Consider at least: the memory for all jobs, the limits for tests that break
-something on purpose, the parts of the full checks, the results that each kind of work needs, the files on the
-state page, the marks at which the session is told its context's size and that of an agent, and the follow-ups after a landing.
+Say so where the default is right. Consider at least: the memory and the cores for all jobs, what may go on in
+the background after one, the limits for tests that break something on purpose, the parts of the full checks,
+the files whose change does not make the quick checks older, the results that each kind of work needs, the
+files on the state page, the marks at which the session is told its context's size and that of an agent, the
+sizes at which worker agents compact, the mark for my subscription's limit, and the follow-ups after a landing.
 
 At the end show me the exact lines for each file, and why they go there: ~/.claude/foreman.toml for me in every
 project, .claude/foreman.toml for everybody in this project (it can only ask for more care), or
 .claude/foreman.local.toml for me in this project only, which has to stay out of git.
 - Write them only after my yes. Keep what is in the files already.
-- Propose the lines for CLAUDE.md that tell a coordinating session to use foreman here, with this project's own
-  build and test commands behind `foreman run`. They too are written only after my yes.
+- Propose the lines for CLAUDE.md that tell a coordinating session to use foreman here: this project's own build
+  and test commands behind `foreman run`; which of them take more than five minutes and are handed over with
+  --then and notes; and, where the work takes many waves, that its plan is kept with foreman's tool plan. They
+  too are written only after my yes.
 - Permissions in Claude Code's settings.json are for me to add by hand. Never propose a rule for `foreman run`
   with a * before the command: that would allow any command.
 - When all is in place, run `foreman settings` again, and tell me of every NOTE and whether each value is the
@@ -342,6 +348,42 @@ Start no job and no piece of work.
 ```
 
 It reads your project and asks a few questions. It costs what any such chat costs.
+
+And this one moves a plan that you keep in a document into foreman. Paste it into the session that coordinates the work, as the
+plan goes with that session:
+
+```text
+Help me move the plan of this work from its document into foreman. Enter nothing and change no file until I
+say yes to what you show me.
+
+First read, without asking me:
+- the section "The plan" in the foreman plugin's README.md, in the folder it was started from or in the newest
+  version's folder under ~/.claude/plugins/cache/plugins-skills/foreman/, and what your tool `plan` takes;
+- the document that holds the plan. If you are not sure which one it is, ask me;
+- what git, the tracker and the ledger say of the same work. Where the document disagrees with them, tell me
+  and do not choose by yourself.
+
+Then sort what the document holds, and show me:
+- What becomes a row: a piece of the work that is done or not, with a short label, a title, its tickets or
+  epic, what it comes after, what it may not run beside, the decision of mine that it waits for, and one line
+  on why it comes now or was put off. Make groups where the document has them, one level deep.
+- What is finished already: with the day it was done (done_on) and its pull request or commit. Leave out the
+  day only if nothing tells it, and say so. Do not guess one.
+- What stays in the document: rules, rulings, reasons longer than a line, and consequences we accepted. Name
+  the sections. foreman is not the place for them; a row can link to them.
+- What fits nowhere, or is out of date.
+
+Ask me what you cannot know: which open tickets that no row has belong into one, and of which rows the scope is
+complete, so that they may be done by themselves. If you are not sure of a row, do not call it complete.
+
+After my yes:
+- Enter all of it in one call, with the finished rows. Then show me the plan, and compare it with the document
+  row by row: how many there are of each state, and every difference.
+- Write `foreman plan --markdown` into a file only where I say, and `foreman plan --export` beside it if I want
+  that, so that the plan can be read without foreman and is not lost with this computer.
+- Leave the old document as it is. Propose what to take out of it once the plan has gone through a landing and I
+  am content, and do that only when I say so.
+```
 
 ## What Claude gets
 
