@@ -38,6 +38,7 @@ use crate::{
 	settings::{Asked, Settings},
 	start::Change,
 	target::{self, Measurement, Parts, Selection},
+	text::{clip, trim},
 	writer::Checked,
 };
 
@@ -626,7 +627,12 @@ fn find(run: &str, cwd: &Path) -> Result<PathBuf, String> {
 	Ok(one.clone())
 }
 
-/// Where a run stands, as it is told.
+/// The most characters that a list says of what a run was asked: enough to know
+/// it by, where a goal may be a page long.
+const ASKED_MOST: usize = 120;
+
+/// Where a run stands, as it is told to who changed it: they know what it is
+/// about, and are told so after each of many findings.
 fn standing(run: &Summary) -> Value {
 	let counts: Object = STATUSES
 		.iter()
@@ -639,10 +645,8 @@ fn standing(run: &Summary) -> Value {
 	};
 	json!({
 		"id": run.id,
-		"age_days": run.age_days,
 		"status": run.status,
 		"review": run.review,
-		"asked": run.asked,
 		"findings": counts,
 		"conclusion": conclusion,
 	})
@@ -823,6 +827,13 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 				.filter(|(_, run)| status.is_none_or(|one| run.status == one))
 				.map(|(out, run)| {
 					let mut told_of = standing(run);
+					let first = trim(&run.asked).lines().next();
+					let first = first.unwrap_or_default();
+					let is_cut = first.len() < trim(&run.asked).len();
+					let more = if is_cut { " …" } else { "" };
+					told_of["asked"] =
+						clip(&format!("{first}{more}"), ASKED_MOST).into();
+					told_of["age_days"] = run.age_days.into();
 					let run = out.join(&run.id);
 					locate(&mut told_of, &run, place.is_shared());
 					let holds = Holds::now(&run, home.as_deref());
@@ -840,6 +851,8 @@ fn of_run(asked: Runs) -> Result<Value, String> {
 			let report = run.join("report.html");
 			let summary = runs::summary(&run, now);
 			let mut told_of = standing(&summary);
+			told_of["asked"] = summary.asked.clone().into();
+			told_of["age_days"] = summary.age_days.into();
 			let unchecked = run::gaps(&run);
 			let followed = run::followed(&run);
 			let trouble = [

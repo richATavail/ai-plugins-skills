@@ -106,7 +106,7 @@ with `--path`.
    changed file (`Cargo.toml`, `build.gradle(.kts)`, `pom.xml`,
    `package.json`, `pyproject.toml`) gives the unit.
 4. **Cleanup.** `review_run` with `{"action": "list"}` gives every run: `id`,
-   `age_days`, `status`, `asked` (its goal, else its scope) and how many
+   `age_days`, `status`, `asked` (the first line of its goal, else its scope) and how many
    `findings` have each status. If there are closed runs, show them before the
    questions, with all of these. Then ask which to delete, with "none" as an
    option, and delete each pick with `review_delete`. Delete nothing unasked, and

@@ -771,7 +771,13 @@ fn findings_settled_at_once_are_all_settled() {
 #[test]
 fn a_run_is_closed_and_then_deleted() {
 	let project = Project::new();
-	let run = run_of(&project.start(&branch()).expect("it begins"));
+	let goal = format!("Pay back {}\n\nand tell them", "in whole ".repeat(40));
+	let mut choices = choices("base");
+	choices["goal"] = goal.trim().into();
+	choices["goal_source"] = "argument".into();
+	let given =
+		json!({"action": "start", "change": branch(), "choices": choices});
+	let run = run_of(&project.tool("run", given).expect("it begins"));
 	let note = json!({"run": run, "check": {"name": "a", "covered": "b"}});
 	project.tool("note", note).expect("it is recorded");
 	let ask = |action: &str, more: Value| {
@@ -785,16 +791,28 @@ fn a_run_is_closed_and_then_deleted() {
 	let delete = || project.tool("delete", json!({"run": run}));
 	assert!(delete().expect_err("refused").contains("closed"));
 	ask("close", json!({"by": "agent", "note": "abc"})).expect("it closes");
-	ask("reopen", json!({})).expect("it opens");
+	let opened = ask("reopen", json!({})).expect("it opens");
 	let closed = ask("close", json!({"by": "person"})).expect("it closes");
 	assert_eq!(closed["status"], "closed");
+	// Who changes a run knows what it is about: it is told again only to one
+	// who looks a run up, and whole only where it is one.
+	for changed in [&opened, &closed] {
+		assert_eq!(changed.get("asked"), None);
+		assert_eq!(changed.get("age_days"), None);
+	}
+	let found = ask("find", json!({})).expect("it is found");
+	assert_eq!(found["asked"], goal.trim());
+	assert_eq!(found["age_days"], 0);
 	let list = |status: &str| {
 		let given = json!({"action": "list", "status": status});
 		project.tool("run", given)
 	};
 	let listed = list("closed").expect("it lists");
 	assert_eq!(listed["runs"].as_array().map(Vec::len), Some(1));
-	assert_eq!(listed["runs"][0]["asked"], "the change");
+	let asked = listed["runs"][0]["asked"].as_str().expect("a text");
+	assert!(asked.starts_with("Pay back in whole in"), "{asked}");
+	assert!(asked.ends_with('…') && !asked.contains('\n'), "{asked}");
+	assert_eq!(asked.chars().count(), 120);
 	assert_eq!(list("pending").expect("it lists")["runs"], json!([]));
 	assert!(list("open").is_err());
 	delete().expect("it is deleted");
