@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use crate::{
 	item::BEADS,
+	project::project_of,
 	store::{Ledger, LedgerError},
 };
 
@@ -213,23 +214,58 @@ pub fn decisions(
 	database: &Path,
 	wanted: &Wanted,
 ) -> Result<Value, LedgerError> {
-	let (decisions, tickets, open, chats, named) =
-		match Ledger::open_existing(database)? {
-			Some(ledger) => (
-				ledger.decisions(wanted)?,
-				ledger.open_tickets(&wanted.project)?,
-				ledger.open_counts(&wanted.project)?,
-				ledger.chats(&wanted.project)?,
-				ledger.named_tickets(wanted)?,
-			),
-			None => (
-				Vec::new(),
-				Vec::new(),
-				json!({"decisions": 0, "beads": 0, "tickets": 0}),
-				Vec::new(),
-				Vec::new(),
-			),
-		};
+	answer(Ledger::open_existing(database)?, wanted)
+}
+
+/// Gives the same of a ledger that is left in the form it has; `None` where
+/// there is no ledger yet.
+///
+/// # Errors
+/// That the ledger cannot be read, or has another form.
+pub fn decisions_as_it_is(
+	database: &Path,
+	wanted: &Wanted,
+) -> Result<Option<Value>, LedgerError> {
+	let ledger = Ledger::open_as_it_is(database)?;
+	ledger
+		.map(|ledger| answer(Some(ledger), wanted))
+		.transpose()
+}
+
+/// A project as the ledger names it, from whichever folder of it is given. One
+/// that is not there is looked up as it is given.
+#[must_use]
+pub fn project_named(given: &str) -> String {
+	let mut name = given.to_owned();
+	if Path::new(given).is_dir()
+		&& let Ok(whole) = std::path::absolute(given)
+	{
+		name = whole.to_string_lossy().into_owned();
+	}
+	project_of(&name).map_or(name, |project| project.root)
+}
+
+/// What is given of a ledger, or of there being none.
+fn answer(
+	ledger: Option<Ledger>,
+	wanted: &Wanted,
+) -> Result<Value, LedgerError> {
+	let (decisions, tickets, open, chats, named) = match ledger {
+		Some(ledger) => (
+			ledger.decisions(wanted)?,
+			ledger.open_tickets(&wanted.project)?,
+			ledger.open_counts(&wanted.project)?,
+			ledger.chats(&wanted.project)?,
+			ledger.named_tickets(wanted)?,
+		),
+		None => (
+			Vec::new(),
+			Vec::new(),
+			json!({"decisions": 0, "beads": 0, "tickets": 0}),
+			Vec::new(),
+			Vec::new(),
+		),
+	};
 	Ok(json!({
 		"format": FORMAT,
 		"decisions": decisions,

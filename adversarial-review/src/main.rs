@@ -77,7 +77,8 @@ fn run(arguments: &[String]) -> Result<Option<String>, String> {
 		["view", "--looks"] => return looks().map(|()| None),
 		["read", "--project", project] => {
 			let (home, _) = settings()?;
-			read::reviews(Path::new(project), Some(&home), SystemTime::now())?
+			let project = Path::new(project);
+			read::reviews(project, Some(&home), SystemTime::now())?.answer
 		}
 		["tool", name] => job::tool(name, io::stdin().lock())?,
 		["plugin", name] => job::plugin(name, io::stdin().lock())?,

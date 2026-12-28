@@ -1,10 +1,10 @@
 //! Reviews, from adversarial-review.
 
-use std::path::Path;
+use std::{path::Path, time::SystemTime};
 
 use serde::{Deserialize, Serialize};
 
-use super::{Link, ask};
+use super::{Link, Own, read_or_ask};
 use crate::{project, text::Moment};
 
 /// How many findings of a review stand where.
@@ -129,7 +129,21 @@ pub fn read(home: &Path, project: &str) -> Link<Vec<Review>> {
 		/// The reviews.
 		reviews: Vec<Review>,
 	}
+	let own = || {
+		let now = SystemTime::now();
+		let found = adversarial_review::read::reviews(
+			project.as_ref(),
+			Some(home),
+			now,
+		)?;
+		// A later version may keep them elsewhere, or in another form.
+		Ok(if found.count == 0 || found.unread > 0 {
+			Own::Perhaps(found.answer)
+		} else {
+			Own::Answer(found.answer)
+		})
+	};
 	let arguments = ["read", "--project", project];
-	ask::<Found>(home, "adversarial-review", &arguments)
+	read_or_ask::<Found>(home, "adversarial-review", own, &arguments)
 		.map(|found| found.reviews)
 }

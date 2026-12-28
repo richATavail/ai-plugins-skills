@@ -8,6 +8,16 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/richATavail/ai-plugins-skills"
 publish = false
 
+[features]
+default = ["server"]
+# Serves the ledger to agents. A program that only shows it does without.
+server = ["dep:rmcp", "dep:tokio"]
+
+[[bin]]
+name = "ledger-pane"
+path = "src/main.rs"
+required-features = ["server"]
+
 [dependencies]
 # Has the view end as it should when it is told to stop from outside.
 ctrlc = { version = "3", features = ["termination"] }
@@ -19,7 +29,7 @@ jiff = "0.2"
 process-wrap = { version = "11", default-features = false, features = ["std", "process-session", "job-object", "creation-flags"] }
 # Draws the view, and gives the crossterm it draws with.
 ratatui = "0.30.2"
-rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io"] }
+rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io"], optional = true }
 # With its own SQLite: a machine's may lack the fix for two programs
 # writing at once.
 rusqlite = { version = "0.44", features = ["bundled"] }
@@ -31,7 +41,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 toml = { version = "1", features = ["preserve_order"] }
 # What a screen has to do to be shown here or in another program.
 tool-screen = { path = "../tool-screen" }
-tokio = { version = "1", features = ["rt", "io-std"] }
+tokio = { version = "1", features = ["rt", "io-std"], optional = true }
 # Unicode classes, for the invisible characters an ID or a title may not hold.
 regex = "1"
 # How many columns a character takes, as Ratatui counts it.

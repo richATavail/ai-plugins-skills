@@ -24,6 +24,12 @@ toml = { version = "1", features = ["preserve_order"] }
 unicode-segmentation = "1"
 unicode-width = "0.2"
 
+# The two siblings, whose records and screens are a part of this program. The
+# ledger's without what serves it to agents.
+adversarial-review = { path = "../adversarial-review" }
+ledger-pane = { path = "../ledger-pane", default-features = false }
+tool-screen = { path = "../tool-screen" }
+
 # The terminal view.
 ratatui = "0.30.2"
 # What a job started, and how much memory that holds. Of all it can tell only

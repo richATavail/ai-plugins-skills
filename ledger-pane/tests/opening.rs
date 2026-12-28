@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::{fs, thread};
+use std::{collections::BTreeMap, fs, path::PathBuf, thread};
 
 use common::Held;
 use ledger_pane::store::{Ledger, LedgerError};
@@ -325,4 +325,47 @@ fn a_ledger_that_cannot_be_looked_at_is_not_taken_for_none() {
 	let found = Ledger::open_existing(&held.path);
 	allow(0o700);
 	assert!(matches!(found, Err(LedgerError::Unreachable(_))));
+}
+
+/// What lies in a ledger's folder, each file with its bytes.
+fn whole_folder(held: &Held) -> BTreeMap<PathBuf, Vec<u8>> {
+	let folder = held.path.parent().expect("it is in a folder");
+	let found = fs::read_dir(folder).expect("the folder lists");
+	found
+		.map(|entry| entry.expect("the folder lists").path())
+		.filter(|path| path.is_file())
+		.map(|path| (path.clone(), fs::read(path).expect("it reads")))
+		.collect()
+}
+
+/// A program that contains this one may be ahead of the plugin that the person
+/// has, which would be left behind by a ledger that was taken on.
+#[test]
+fn a_ledger_of_another_form_can_be_left_as_it_is() {
+	let older = Held::new();
+	fourth(&older);
+	let newer = Held::new();
+	pretend(&newer, 6, 6);
+	for (held, version) in [(older, 4), (newer, 6)] {
+		let before = whole_folder(&held);
+		let opened = Ledger::open_as_it_is(&held.path);
+		let error = opened.expect_err("it is refused");
+		assert!(error.is_of_other_form(), "{error}");
+		assert!(error.to_string().contains(&version.to_string()), "{error}");
+		assert_eq!(whole_folder(&held), before);
+	}
+	// One of this form can be written to as well, and none is made.
+	let held = Held::new();
+	assert!(
+		Ledger::open_as_it_is(&held.path)
+			.expect("none is no error")
+			.is_none()
+	);
+	assert!(!held.path.exists());
+	drop(held.ledger());
+	let ledger = Ledger::open_as_it_is(&held.path).expect("it opens");
+	let mut ledger = ledger.expect("it is there");
+	ledger
+		.open_decision(&common::project(), None, "Which?", &[])
+		.expect("it is written");
 }

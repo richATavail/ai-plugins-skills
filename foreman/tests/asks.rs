@@ -104,10 +104,18 @@ fn a_project_without_work_has_a_page_that_says_so() {
 		let cache = ".claude/plugins/cache/plugins-skills";
 		fs::create_dir_all(desk.home().join(cache).join(name)).expect("made");
 	}
+	// Nor that their programs are, which are not needed to read them.
+	assert!(under(&desk.page(), "trouble").is_empty());
+	// But for a ledger of another version its own is, and what puts it there
+	// is named.
+	let database = foreman::link::ledger::database(&desk.home());
+	drop(ledger_pane::store::Ledger::open(&database).expect("it is made"));
+	rusqlite::Connection::open(&database)
+		.and_then(|raw| raw.execute_batch("PRAGMA user_version = 4;"))
+		.expect("the version can be set");
 	let page = desk.page();
 	let trouble = under(&page, "trouble").join("\n");
 	assert!(trouble.contains("/ledger-terminal"), "{trouble}");
-	assert!(trouble.contains("/review-terminal"), "{trouble}");
 }
 
 #[test]

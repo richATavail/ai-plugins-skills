@@ -4,12 +4,11 @@ use std::{
 	env,
 	ffi::OsString,
 	io::{self, Write},
-	path::{Path, PathBuf},
+	path::PathBuf,
 	process::ExitCode,
 };
 
 use ledger_pane::{
-	project::project_of,
 	read::Wanted,
 	view::{Opening, Tab},
 };
@@ -198,16 +197,7 @@ fn run(asked: Asked) -> Result<(), String> {
 		)
 		.map_err(|error| format!("{error}.")),
 		Asked::Read(database, mut wanted) => {
-			// As the ledger names it, from whichever folder of it was given.
-			// One that is not there is looked up as it was given.
-			let is_there = Path::new(&wanted.project).is_dir();
-			if is_there && let Ok(whole) = std::path::absolute(&wanted.project)
-			{
-				wanted.project = whole.to_string_lossy().into_owned();
-			}
-			if let Ok(project) = project_of(&wanted.project) {
-				wanted.project = project.root;
-			}
+			wanted.project = ledger_pane::read::project_named(&wanted.project);
 			let found =
 				ledger_pane::read::decisions(&database_at(database)?, &wanted)
 					.map_err(|error| error.to_string())?;

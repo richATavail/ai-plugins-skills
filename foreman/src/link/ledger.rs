@@ -1,11 +1,13 @@
 //! Decisions, from the ledger.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
+use ledger_pane::read::{Wanted, decisions_as_it_is, project_named};
 use serde::{Deserialize, Deserializer, de::Error as _};
+use serde_json::json;
 
-use super::{Link, ask};
+use super::{FORMAT, Link, Own, ask, read_or_ask};
 use crate::text::Moment;
 
 /// Reads a time as the ledger writes it, `2026-12-22T15:00:00.000Z`.
@@ -220,14 +222,7 @@ pub fn read(
 	since: Moment,
 	named: &[String],
 ) -> Link<Found> {
-	let since = Timestamp::from_millisecond(since.0)
-		.map(|at| format!("{at:.3}"))
-		.unwrap_or_default();
-	let mut arguments = vec!["read", "--project", project, "--since", &since];
-	for id in named {
-		arguments.extend(["--id", id]);
-	}
-	ask(home, "ledger-pane", &arguments)
+	read_with(home, project, since, named, &[])
 }
 
 /// The same with the tickets of these names, closed ones too. A ledger that
@@ -236,27 +231,57 @@ pub fn read(
 pub fn read_with(
 	home: &Path,
 	project: &str,
-	now: Moment,
+	since: Moment,
 	named: &[String],
 	tickets: &[String],
 ) -> Link<Found> {
-	if tickets.is_empty() {
-		return read(home, project, now, named);
-	}
-	let since = Timestamp::from_millisecond(now.0)
+	let since = Timestamp::from_millisecond(since.0)
 		.map(|at| format!("{at:.3}"))
 		.unwrap_or_default();
-	let mut arguments = vec!["read", "--project", project, "--since", &since];
-	for id in named {
-		arguments.extend(["--id", id]);
-	}
-	for name in tickets {
-		arguments.extend(["--ticket", name]);
-	}
-	match ask(home, "ledger-pane", &arguments) {
+	let own = || {
+		let wanted = Wanted {
+			project: project_named(project),
+			since: Some(since.clone()),
+			ids: named.to_vec(),
+			tickets: tickets.to_vec(),
+		};
+		match decisions_as_it_is(&database(home), &wanted) {
+			Ok(Some(answer)) => Ok(Own::Answer(answer)),
+			// There is none yet, unless its own program knows better.
+			Ok(None) => {
+				let none = json!({
+					"format": FORMAT, "decisions": [], "tickets": [],
+					"open": {"decisions": 0, "beads": 0, "tickets": 0},
+					"chats": [], "named_tickets": [],
+				});
+				Ok(Own::Perhaps(none))
+			}
+			Err(error) if error.is_of_other_form() => Ok(Own::Other),
+			Err(error) => {
+				Err(error.to_string().trim_end_matches('.').to_owned())
+			}
+		}
+	};
+	let arguments = |tickets: &[String]| {
+		let mut all = vec!["read", "--project", project, "--since", &since];
+		all.extend(named.iter().flat_map(|id| ["--id", id]));
+		all.extend(tickets.iter().flat_map(|name| ["--ticket", name]));
+		all.into_iter().map(str::to_owned).collect::<Vec<_>>()
+	};
+	let asked = arguments(tickets);
+	let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
+	match read_or_ask(home, "ledger-pane", own, &asked) {
 		Link::Failed(why) if why.contains("no option --ticket") => {
-			read(home, project, now, named)
+			let asked = arguments(&[]);
+			let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
+			ask(home, "ledger-pane", &asked)
 		}
 		found => found,
 	}
+}
+
+/// Where the ledger lies.
+#[must_use]
+pub fn database(home: &Path) -> PathBuf {
+	home.join(".claude/ledger-pane/ledger.db")
 }

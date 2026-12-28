@@ -1,7 +1,9 @@
 //! What the ledger, the reviews and the tracker hold.
 //!
-//! Each is read by its own program, so that its rules stay in one place, and
-//! none knows who reads it. A link can be turned off, and one that is off or
+//! The rules of each stay in one place, its own code, which is a part of this
+//! program too. That code never changes the form of a record: one of another form
+//! is read by the tool's own program, which is the version that the person has.
+//! None knows who reads it. A link can be turned off, and one that is off or
 //! missing hides only its own part.
 
 pub mod ledger;
@@ -19,6 +21,8 @@ use std::{
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+
+use crate::fault;
 
 /// The format of the siblings' answers that this program knows.
 const FORMAT: u64 = 1;
@@ -149,6 +153,43 @@ pub(crate) fn said(
 	Err(why.trim_end_matches('.').to_owned())
 }
 
+/// What the built-in code of a sibling can do with its record.
+enum Own {
+	/// It gives this.
+	Answer(Value),
+	/// It gives this, but there may be more that only the sibling's own program
+	/// knows of.
+	Perhaps(Value),
+	/// That program has to be asked.
+	Other,
+}
+
+/// Reads a sibling's record by its built-in code, and where that cannot, by its
+/// own program with these arguments.
+fn read_or_ask<T: DeserializeOwned>(
+	home: &Path,
+	name: &str,
+	own: impl FnOnce() -> Result<Own, String>,
+	arguments: &[&str],
+) -> Link<T> {
+	if !has_plugin(home, name) {
+		return Link::Absent;
+	}
+	match fault::guarded(own) {
+		Ok(Ok(Own::Answer(answer))) => understood(answer),
+		Ok(Ok(Own::Perhaps(answer))) => {
+			if program(home, name).is_file() {
+				ask(home, name, arguments)
+			} else {
+				understood(answer)
+			}
+		}
+		Ok(Ok(Own::Other)) => ask(home, name, arguments),
+		Ok(Err(why)) => Link::Failed(why),
+		Err(said) => Link::Failed(format!("a fault in it, {said}")),
+	}
+}
+
 /// Asks a sibling's program, and reads its answer.
 fn ask<T: DeserializeOwned>(
 	home: &Path,
@@ -157,11 +198,7 @@ fn ask<T: DeserializeOwned>(
 ) -> Link<T> {
 	let program = program(home, name);
 	if !program.is_file() {
-		return if has_plugin(home, name) {
-			Link::Missing
-		} else {
-			Link::Absent
-		};
+		return Link::Missing;
 	}
 	let mut command = Command::new(program);
 	command.args(arguments);
@@ -173,11 +210,63 @@ fn ask<T: DeserializeOwned>(
 		}
 		Err(why) => return Link::Failed(why),
 	};
-	let Ok(answer) = serde_json::from_slice::<Value>(&said) else {
-		return Link::NeedsUpdate;
-	};
+	serde_json::from_slice::<Value>(&said).map_or(Link::NeedsUpdate, understood)
+}
+
+/// Reads an answer, if it is in the form that this program knows.
+fn understood<T: DeserializeOwned>(answer: Value) -> Link<T> {
 	if answer.get("format").and_then(Value::as_u64) != Some(FORMAT) {
 		return Link::NeedsUpdate;
 	}
 	serde_json::from_value(answer).map_or(Link::NeedsUpdate, Link::Read)
+}
+
+#[cfg(test)]
+mod tests {
+	use serde_json::json;
+
+	use super::*;
+
+	/// A home where a tool's plugin was, but not its program.
+	fn home() -> tempfile::TempDir {
+		let home = tempfile::tempdir().expect("a folder can be made");
+		std::fs::create_dir_all(home.path().join(".claude/a-tool"))
+			.expect("it is made");
+		home
+	}
+
+	/// Reads a tool in that home by this.
+	fn read(own: impl FnOnce() -> Result<Own, String>) -> Link<Value> {
+		read_or_ask(home().path(), "a-tool", own, &["read"])
+	}
+
+	/// Each was a program of its own, whose fault ended only itself.
+	#[test]
+	fn a_panic_in_a_reader_is_a_failed_link() {
+		fault::watch();
+		let Link::Failed(why) = read(|| panic!("no such row")) else {
+			panic!("it is not said to have failed");
+		};
+		assert!(why.starts_with("a fault in it, no such row (link.rs:"));
+		let failed = Link::Failed("it is locked".to_owned());
+		assert_eq!(read(|| Err("it is locked".to_owned())), failed);
+	}
+
+	#[test]
+	fn its_own_program_is_asked_only_where_that_is_needed() {
+		let good = json!({"format": 1});
+		let answer = || Ok(Own::Answer(json!({"format": 1})));
+		assert_eq!(read(answer), Link::Read(good.clone()));
+		// It may know better, and is not there.
+		let perhaps = || Ok(Own::Perhaps(json!({"format": 1})));
+		assert_eq!(read(perhaps), Link::Read(good));
+		assert_eq!(read(|| Ok(Own::Other)), Link::Missing);
+		let later = || Ok(Own::Answer(json!({"format": 2})));
+		assert_eq!(read(later), Link::NeedsUpdate);
+		// Nothing is looked at for somebody without the plugin.
+		let bare = tempfile::tempdir().expect("a folder can be made");
+		let own = || -> Result<Own, String> { panic!("it was looked at") };
+		let read = read_or_ask::<Value>(bare.path(), "a-tool", own, &[]);
+		assert_eq!(read, Link::Absent);
+	}
 }

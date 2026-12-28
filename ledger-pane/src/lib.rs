@@ -11,8 +11,8 @@
 //! - [`store`] reads and writes the file; it alone speaks SQL.
 //! - [`item`] is what the store gives back.
 //! - [`chats`] tells which Claude chats are open.
-//! - [`reply`] words the answer an agent reads.
-//! - [`server`] is the thin MCP layer over all of these.
+//! - `reply` words the answer an agent reads.
+//! - `server` is the thin MCP layer over all of these.
 //! - [`plugin`] does for the plugin what it cannot do by itself.
 //! - [`named`] finds the files that a text names, and [`editor`] opens them.
 //! - [`view`] shows the ledger to the person, in a terminal.
@@ -29,7 +29,9 @@ pub mod named;
 pub mod plugin;
 pub mod project;
 pub mod read;
+#[cfg(feature = "server")]
 pub mod reply;
+#[cfg(feature = "server")]
 pub mod server;
 pub mod store;
 mod text;

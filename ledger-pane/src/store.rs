@@ -227,6 +227,15 @@ impl From<rusqlite::Error> for LedgerError {
 	}
 }
 
+impl LedgerError {
+	/// Whether the ledger has another form than this program uses, so that
+	/// another version of it may well do better.
+	#[must_use]
+	pub const fn is_of_other_form(&self) -> bool {
+		matches!(self, Self::Older(_) | Self::Newer(_))
+	}
+}
+
 impl fmt::Display for LedgerError {
 	/// Says what the person can do about it.
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -919,6 +928,24 @@ impl Ledger {
 	/// # Errors
 	/// See [`LedgerError`].
 	pub fn open_existing(path: &Path) -> Result<Option<Self>> {
+		Self::open_there(path, true)
+	}
+
+	/// Opens a ledger as [`open_existing`](Self::open_existing) does, but never
+	/// takes it to another form: one that is not of the form this program uses
+	/// is left as it is. For a program that contains this one, whose version
+	/// may be ahead of the plugin's that the person has.
+	///
+	/// # Errors
+	/// See [`LedgerError`]; for another form, one that
+	/// [is of that](LedgerError::is_of_other_form).
+	pub fn open_as_it_is(path: &Path) -> Result<Option<Self>> {
+		Self::open_there(path, false)
+	}
+
+	/// Opens a ledger that is there, and has it be of the present form first
+	/// where that `is_taken_on`.
+	fn open_there(path: &Path, is_taken_on: bool) -> Result<Option<Self>> {
 		match fs::metadata(path) {
 			Ok(_) => {}
 			Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -945,7 +972,9 @@ impl Ledger {
 				Err(LedgerError::Foreign)
 			};
 		}
-		take_on(path, &mut connection)?;
+		if is_taken_on {
+			take_on(path, &mut connection)?;
+		}
 		assert_usable(&connection)?;
 		Ok(Some(Self { connection }))
 	}

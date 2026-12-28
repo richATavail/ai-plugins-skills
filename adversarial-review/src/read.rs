@@ -80,6 +80,17 @@ fn review(run: &Path, now: SystemTime) -> Option<Value> {
 	}))
 }
 
+/// What there is to give of a project's reviews.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+	/// The answer that is given.
+	pub answer: Value,
+	/// How many reviews are in it.
+	pub count: usize,
+	/// How many there are besides that this version cannot read.
+	pub unread: usize,
+}
+
 /// Gives the reviews of all worktrees of the project that a folder is in, the
 /// newest first, wherever they are kept.
 ///
@@ -89,7 +100,7 @@ pub fn reviews(
 	project: &Path,
 	home: Option<&Path>,
 	now: SystemTime,
-) -> Result<Value, String> {
+) -> Result<Found, String> {
 	if !project.is_dir() {
 		return Err(format!("{} is no folder", project.display()));
 	}
@@ -107,5 +118,9 @@ pub fn reviews(
 	runs.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
 	let reviews: Vec<Value> =
 		runs.iter().filter_map(|run| review(run, now)).collect();
-	Ok(json!({"format": FORMAT, "reviews": reviews}))
+	Ok(Found {
+		count: reviews.len(),
+		unread: runs.len() - reviews.len(),
+		answer: json!({"format": FORMAT, "reviews": reviews}),
+	})
 }

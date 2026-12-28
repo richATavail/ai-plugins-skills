@@ -73,6 +73,19 @@ fn stamps(database: &Path) -> [Stamp; 2] {
 	[stamp(database), ahead]
 }
 
+/// Opens the ledger if there is one. Built into another program it is never
+/// taken to another form.
+fn open(
+	database: &Path,
+	is_built_in: bool,
+) -> Result<Option<Ledger>, LedgerError> {
+	if is_built_in {
+		Ledger::open_as_it_is(database)
+	} else {
+		Ledger::open_existing(database)
+	}
+}
+
 /// What a look at the ledger found.
 struct Found {
 	/// What the view shows: every project, and all of the one it is in.
@@ -88,10 +101,11 @@ struct Found {
 /// held to them `before`.
 fn read(
 	database: &Path,
+	is_built_in: bool,
 	project: Option<&str>,
 	before: &[(String, String)],
 ) -> std::result::Result<Found, LedgerError> {
-	let Some(mut ledger) = Ledger::open_existing(database)? else {
+	let Some(mut ledger) = open(database, is_built_in)? else {
 		return Ok(Found {
 			held: Held::Nothing,
 			standing: Vec::new(),
@@ -127,7 +141,7 @@ fn read(
 
 /// Whether the ledger has this project.
 pub(super) fn has_project(database: &Path, root: &str) -> bool {
-	matches!(read(database, None, &[]).map(|found| found.held),
+	matches!(read(database, false, None, &[]).map(|found| found.held),
 		Ok(Held::Ledger(projects, _))
 		if projects.iter().any(|one| one.root == *root))
 }
@@ -217,10 +231,11 @@ fn word_at(screen: &Buffer, at: Position) -> String {
 /// Does what the person asked to the ledger, and says what came of it.
 fn perform(
 	database: &Path,
+	is_built_in: bool,
 	act: &Act,
 	chats: &[Chat],
 ) -> Result<Done, LedgerError> {
-	let Some(mut ledger) = Ledger::open_existing(database)? else {
+	let Some(mut ledger) = open(database, is_built_in)? else {
 		return Ok(Done::No(NO_LEDGER.to_owned()));
 	};
 	let gone = |name: &str| Done::No(format!("{name} has changed meanwhile."));
@@ -370,6 +385,8 @@ pub struct LedgerScreen {
 	keys_still: Instant,
 	/// When which option was last clicked.
 	chosen: Option<(Instant, usize)>,
+	/// Whether the ledger was found to have another form.
+	has_other_form: bool,
 	/// When the files were last looked at.
 	looked: Instant,
 	/// Has the commands that ask trackers end, once it is set.
@@ -414,6 +431,7 @@ impl LedgerScreen {
 			pressed_key: None,
 			keys_still: Instant::now(),
 			chosen: None,
+			has_other_form: false,
 			looked: Instant::now(),
 			is_ended,
 		};
@@ -456,6 +474,13 @@ impl LedgerScreen {
 		self.state.come_to(item, topic);
 	}
 
+	/// Whether the ledger has another form than this program uses, and only
+	/// its own program can show it. What was typed is still here.
+	#[must_use]
+	pub const fn has_other_form(&self) -> bool {
+		self.has_other_form
+	}
+
 	/// Reads the ledger again if it changed. One that cannot be read for the
 	/// moment leaves what is shown, says so, and is tried at the next look.
 	/// Returns whether anything did.
@@ -466,13 +491,14 @@ impl LedgerScreen {
 			return false;
 		}
 		let (project, before) = (self.state.project(), &self.state.standing);
-		match read(&self.database, project, before) {
+		match read(&self.database, self.state.is_built_in, project, before) {
 			Ok(found) => {
 				self.state.take(found.held);
 				self.state.standing = found.standing;
 				self.state.tell_gone(&found.gone);
 				self.state.trouble = None;
 				self.ledger_seen = Some(now);
+				self.has_other_form = false;
 			}
 			Err(LedgerError::Unusable(error))
 				if self.state.contents().is_some() =>
@@ -482,6 +508,7 @@ impl LedgerScreen {
 				self.ledger_seen = None;
 			}
 			Err(error) => {
+				self.has_other_form = error.is_of_other_form();
 				self.state.take(Held::Unusable(error.to_string()));
 				self.state.trouble = None;
 				self.ledger_seen = None;
@@ -506,7 +533,8 @@ impl LedgerScreen {
 			return false;
 		}
 		if let Some(project) = project
-			&& let Ok(Some(ledger)) = Ledger::open_existing(&self.database)
+			&& let Ok(Some(ledger)) =
+				open(&self.database, self.state.is_built_in)
 			&& let Ok(sessions) = ledger.chats(project)
 		{
 			for chat in &mut chats {
@@ -650,8 +678,13 @@ impl LedgerScreen {
 			_ => {}
 		}
 		let begun = Instant::now();
-		let done = perform(&self.database, act, &self.state.chats)
-			.unwrap_or_else(|error| Done::No(error.to_string()));
+		let done = perform(
+			&self.database,
+			self.state.is_built_in,
+			act,
+			&self.state.chats,
+		)
+		.unwrap_or_else(|error| Done::No(error.to_string()));
 		// Not when it failed: they would find out only at the next start.
 		if *act == Act::SendAndQuit && matches!(done, Done::Yes(_)) {
 			return false;

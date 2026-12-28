@@ -32,7 +32,8 @@
 //! - [`stop`] takes a job back.
 //! - [`limits`] keeps how much of the subscription is used, and [`costs`] what
 //!   was spent where Claude is billed by use.
-//! - [`link`] reads the ledger, the reviews and the tracker.
+//! - [`link`] reads the ledger, the reviews and the tracker, and [`fault`] keeps
+//!   a fault in the first two from taking the rest down.
 
 pub mod agent;
 pub mod approval;
@@ -40,6 +41,7 @@ pub mod ask;
 pub mod code;
 pub mod costs;
 pub mod editor;
+pub mod fault;
 pub mod flag;
 pub mod follow;
 pub mod git;

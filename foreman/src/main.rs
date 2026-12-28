@@ -414,6 +414,7 @@ fn main() -> ExitCode {
 		};
 		arguments.push(one);
 	}
+	foreman::fault::watch();
 	let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
 	if let ["run", rest @ ..] = &*words {
 		let code = run_job(rest).unwrap_or_else(|why| {
