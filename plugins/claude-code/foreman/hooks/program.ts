@@ -10,7 +10,7 @@ import { windowsPath } from './paths.ts'
 export type CommandResult = { exitCode: number; stdout: string; stderr: string; isStdoutTruncated?: boolean }
 
 /** What the program is asked for. */
-export type Ask = 'tool' | 'agents' | 'tick' | 'landed' | 'told' | 'compacting' | 'compacted' | 'agent_compacting' | 'turn' | 'take' | 'ended' | 'cost' | 'install'
+export type Ask = 'tool' | 'agents' | 'tick' | 'landed' | 'told' | 'compacting' | 'compacted' | 'agent_compacting' | 'turn' | 'take' | 'ended' | 'cost' | 'switch' | 'install'
 
 /** Asks it, and gives its answer. Rejects with the program's own reason, or why there is none. */
 export type Program = (ask: Ask, input: unknown) => Promise<unknown>

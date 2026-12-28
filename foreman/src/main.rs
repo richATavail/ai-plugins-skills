@@ -382,6 +382,12 @@ fn run(arguments: &[String]) -> Result<String, String> {
 	let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
 	match *words {
 		["--version" | "-V"] => {
+			// Beside the answer, which programs read.
+			eprintln!(
+				"with ledger-pane {} and adversarial-review {}",
+				ledger_pane::VERSION,
+				adversarial_review::VERSION
+			);
 			Ok(format!("foreman {}", env!("CARGO_PKG_VERSION")))
 		}
 		["--help" | "-h"] => Ok(USAGE.trim_end().to_owned()),

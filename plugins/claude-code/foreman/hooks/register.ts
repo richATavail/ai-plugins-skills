@@ -28,7 +28,8 @@ const SETTLE_MS = 300
 
 const HELP =
   '/foreman on: this session coordinates work, before its first piece too. /foreman off: it no longer does. ' +
-  '/foreman take: takes over the work of another session of this project. /foreman-terminal: the terminal view.'
+  '/foreman take: takes over the work of another session of this project. ' +
+  '/foreman ledger off, /foreman reviews off: turns that tool off altogether, and on again with on. /foreman-terminal: the terminal view.'
 
 // The build of the program for this computer, or why there is none.
 let programPath: string | null = null
@@ -416,13 +417,20 @@ async function command($: EngineInterface, args: string): Promise<string> {
     return text
   }
 
+  const [to] = rest
+  if ((what === 'ledger' || what === 'reviews') && (to === 'on' || to === 'off')) {
+    const { text } = (await ask($, 'switch', { tool: what, is_on: to === 'on' })) as { text: string }
+
+    return text
+  }
+
   return HELP
 }
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await isAnother($)
-    await $.command.register({ name: 'foreman', description: 'Have this session coordinate work (on, off), or take over the work of another (take)' })
+    await $.command.register({ name: 'foreman', description: 'Have this session coordinate work (on, off), take over the work of another (take), or turn the ledger or the reviews off or on (ledger off, reviews off)' })
     await $.command.register({ name: 'foreman-terminal', description: 'Put the terminal view of all work on this computer and show how to start it' })
     await findProgram($)
     for (const { name, description, inputSchema, isDeferred } of TOOLS) {

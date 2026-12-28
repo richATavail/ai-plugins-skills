@@ -15,6 +15,7 @@ use crate::{
 	editor::{Wish, Wishes, is_known},
 	git,
 	kind::{Kind, Step},
+	switch::Tool,
 	text::line,
 };
 
@@ -76,6 +77,9 @@ pub struct Settings {
 	pub reads_ledger: bool,
 	/// Whether the reviews are read.
 	pub reads_reviews: bool,
+	/// The tools that the person turned off altogether, by the switch of each:
+	/// neither is read then, whatever the files say.
+	pub turned_off: Vec<Tool>,
 	/// What is to be done after every landing.
 	pub after_landing: Vec<String>,
 	/// The steps of the kinds for which others were set.
@@ -111,6 +115,7 @@ impl Default for Settings {
 			workers: vec![120, 250],
 			reads_ledger: true,
 			reads_reviews: true,
+			turned_off: Vec::new(),
 			after_landing: Vec::new(),
 			steps: BTreeMap::new(),
 			open: Wishes::default(),
@@ -486,7 +491,29 @@ impl Settings {
 			));
 		}
 		settings.take(&local, LOCAL, is_tracked);
+		settings.leave_out(home);
 		settings
+	}
+
+	/// Leaves out what the person turned off. Where the reviews are, no work can
+	/// lack one.
+	fn leave_out(&mut self, home: &Path) {
+		let mut all = vec![Tool::Ledger, Tool::Reviews];
+		all.retain(|tool| tool.is_off(home));
+		self.turned_off = all;
+		if self.turned_off.contains(&Tool::Ledger) {
+			self.reads_ledger = false;
+		}
+		if self.turned_off.contains(&Tool::Reviews) {
+			self.reads_reviews = false;
+			for kind in Kind::ALL {
+				let mut steps = self.steps_of(kind).to_vec();
+				steps.retain(|step| {
+					!matches!(step, Step::Review | Step::SecondReview)
+				});
+				self.steps.insert(kind.name(), steps);
+			}
+		}
 	}
 
 	/// What is in force, as settings are written, for a person to read.
@@ -558,6 +585,9 @@ impl Settings {
 			format!("do = {}", list(&self.after_landing)),
 		]);
 		lines.extend(self.open_toml());
+		lines.extend(self.turned_off.iter().map(|tool| {
+			format!("\n# NOTE {}, whatever is set here", tool.words())
+		}));
 		lines.extend(self.mistakes.iter().map(|it| format!("\n# NOTE {it}")));
 		lines.join("\n")
 	}
@@ -643,6 +673,41 @@ mod tests {
 			}
 		}
 		Settings::of(&home, &root)
+	}
+
+	#[test]
+	fn what_the_person_turned_off_is_left_out_whatever_is_set() {
+		let folder = TempDir::new().expect("a folder is made");
+		let (home, root) =
+			(folder.path().join("home"), folder.path().join("app"));
+		for tool in ["ledger-pane", "adversarial-review"] {
+			fs::create_dir_all(home.join(".claude").join(tool))
+				.expect("it is made");
+		}
+		fs::write(
+			home.join(".claude/foreman.toml"),
+			"[links]\nledger = true\nreviews = true\n",
+		)
+		.expect("it is written");
+		let before = Settings::of(&home, &root);
+		assert!(before.steps_of(Kind::Data).contains(&Step::SecondReview));
+		for tool in [Tool::Ledger, Tool::Reviews] {
+			tool.turn(&home, false).expect("it is turned off");
+		}
+		let settings = Settings::of(&home, &root);
+		assert!(!settings.reads_ledger && !settings.reads_reviews);
+		for (kind, left) in [
+			(Kind::Data, &[Step::Quick, Step::Full][..]),
+			(Kind::Spec, &[]),
+		] {
+			assert_eq!(settings.steps_of(kind), left);
+		}
+		let told = settings.to_toml();
+		assert!(told.contains("# NOTE the person turned the reviews off"));
+		for tool in [Tool::Ledger, Tool::Reviews] {
+			tool.turn(&home, true).expect("it is turned on");
+		}
+		assert_eq!(Settings::of(&home, &root), before);
 	}
 
 	#[test]

@@ -583,6 +583,18 @@ test('the person takes over work, and the session goes on with it', async ($, on
   expect(((await typed($, 'foreman')) as { text: string }).text).toContain('/foreman take')
 })
 
+test('the person turns the ledger or the reviews off and on', async ($, on) => {
+  const it = world({ answer: (what, given) => (what === 'switch' ? { text: `${String(given['tool'])} ${String(given['is_on'])}` } : { orchestrates: false, news: [] }) })
+  stand(on, it)
+  await start($)
+  expect(await typed($, 'foreman', 'ledger off')).toEqual({ text: 'ledger false' })
+  expect(await typed($, 'foreman', ' reviews  on')).toEqual({ text: 'reviews true' })
+  // Without saying which way, nothing is turned.
+  const asked = it.asks.length
+  expect(((await typed($, 'foreman', 'reviews')) as { text: string }).text).toContain('/foreman reviews off')
+  expect(it.asks.length).toBe(asked)
+})
+
 test('a computer without a build says so', async ($, on) => {
   const it = world({ machine: { sysname: 'Plan9', machine: 'mips' } })
   stand(on, it)

@@ -33,7 +33,8 @@
 //! - [`limits`] keeps how much of the subscription is used, and [`costs`] what
 //!   was spent where Claude is billed by use.
 //! - [`link`] reads the ledger, the reviews and the tracker, and [`fault`] keeps
-//!   a fault in the first two from taking the rest down.
+//!   a fault in the first two from taking the rest down. [`switch`] says whether
+//!   the person turned one of those off.
 
 pub mod agent;
 pub mod approval;
@@ -69,6 +70,7 @@ pub mod stage;
 pub mod state;
 pub mod stop;
 pub mod store;
+pub mod switch;
 pub mod text;
 pub mod trouble;
 pub mod view;

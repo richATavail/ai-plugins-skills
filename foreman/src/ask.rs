@@ -32,6 +32,7 @@ use crate::{
 	stage::{Grounds, Stage},
 	state::{self, Asker, Memory, State, Whole},
 	store::Store,
+	switch::Tool,
 	text::{Moment, counted, line},
 	trouble::{Result, Trouble, refused},
 };
@@ -150,6 +151,23 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 			Value::Null,
 			|copy| json!({"path": copy.path, "version": copy.version}),
 		));
+	}
+	if what == "switch" {
+		#[derive(Deserialize)]
+		struct Switch {
+			/// The tool, as the person calls it.
+			tool: String,
+			/// Whether it is to be on.
+			is_on: bool,
+		}
+		let Switch { tool, is_on } = read(given)?;
+		let Some(tool) = Tool::named(&tool) else {
+			return refused(format!("{} has no switch", line(&tool)));
+		};
+		let text = tool
+			.turn(home, is_on)
+			.map_err(|error| Trouble::Refused(error.to_string()))?;
+		return Ok(json!({"text": text}));
 	}
 	let whose: Whose = read(given)?;
 	let path = record(home);

@@ -647,6 +647,49 @@ fn a_follow_up_waits_for_a_settled_decision_and_not_for_an_answer() {
 }
 
 #[cfg(unix)]
+/// The switch is the tool's own: each goes by it without this program.
+#[test]
+fn what_the_person_turned_off_is_left_out_of_all() {
+	let desk = Desk::new();
+	for name in ["ledger-pane", "adversarial-review"] {
+		let folder = desk.home().join(".claude").join(name);
+		fs::create_dir_all(folder).expect("it is made");
+	}
+	commit(&desk.start("side"), "a.txt", "a");
+	assert!(desk.page().contains("no review yet"));
+	let turn = |tool: &str, is_on: bool| {
+		let given = json!({"tool": tool, "is_on": is_on});
+		let said = ask::answer(&desk.home(), "switch", &given);
+		said.map(|said| said["text"].as_str().expect("it is text").to_owned())
+	};
+	let said = turn("reviews", false).expect("it is turned off");
+	assert!(
+		said.starts_with("The reviews are off from the next"),
+		"{said}"
+	);
+	let switch = desk.home().join(".claude/adversarial-review/off");
+	assert!(switch.is_file());
+	let page = desk.page();
+	assert!(!page.contains("no review yet"), "{page}");
+	assert!(page.contains("no quick checks yet"), "{page}");
+	let off = under(&page, "off").join("\n");
+	assert!(
+		off.contains("the reviews off, so no work needs one"),
+		"{off}"
+	);
+	turn("ledger", false).expect("it is turned off");
+	let page = desk.page();
+	assert_eq!(under(&page, "off").len(), 2, "{page}");
+	assert!(under(&page, "trouble").is_empty(), "{page}");
+	for tool in ["ledger", "reviews"] {
+		turn(tool, true).expect("it is turned on");
+	}
+	let page = desk.page();
+	assert!(page.contains("no review yet"), "{page}");
+	assert!(under(&page, "off").is_empty(), "{page}");
+	assert!(turn("foreman", false).is_err());
+}
+
 #[test]
 fn a_link_that_cannot_be_read_hides_only_its_part() {
 	let desk = Desk::new();

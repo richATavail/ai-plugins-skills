@@ -18,6 +18,7 @@ use crate::{
 	session,
 	stage::{Stage, Unseen},
 	state::{PieceLook, State, WaveLook},
+	switch::Tool,
 	text::{Moment, clip, counted, lasting, line},
 	trouble::Result,
 };
@@ -527,6 +528,8 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 			))
 		}),
 	);
+	let off = state.settings.turned_off.iter();
+	page.add("off", off.map(|tool| tool.words().to_owned()));
 	page.add("trouble", state.troubles.iter().map(|it| said(it)));
 	if state.done > 0 {
 		page.add("done", [format!("not shown: {}", state.done)]);
@@ -587,6 +590,9 @@ fn add_decisions(page: &mut Page, state: &State, knows_answers: bool) {
 		));
 	}
 	page.add("waits", lines);
+	if state.settings.turned_off.contains(&Tool::Ledger) {
+		return;
+	}
 	if !state.settings.reads_ledger {
 		page.add(
 			"approved",

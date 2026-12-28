@@ -384,6 +384,28 @@ fn held_answers_are_sent_or_left_at_the_end() {
 	}
 }
 
+#[test]
+fn a_tool_that_is_turned_off_has_no_tab() {
+	let (ground, _) = with_reviews();
+	questions(&ground, ["Which port?"]);
+	let folder = |tool: &str| home(&ground).join(".claude").join(tool);
+	let switch = |tool: &str| folder(tool).join("off");
+	fs::write(switch("ledger-pane"), "").expect("it is written");
+	let mut shown = Shown::of(&ground, (120, 40), None);
+	shown.see("Retry it");
+	let text = shown.see(" [foreman]  Reviews 2 ");
+	assert!(!text.contains("Ledger"), "{text}");
+	// It goes away and comes back in a view that is open.
+	shown.press("]");
+	shown.see("[Reviews 2]");
+	fs::write(switch("adversarial-review"), "").expect("it is written");
+	shown.lose("Reviews");
+	shown.see(" Foreman   app");
+	fs::remove_file(switch("ledger-pane")).expect("it is taken away");
+	shown.see(" [foreman]  Ledger 1 ");
+	shown.quit();
+}
+
 /// The tabs of a folder that is gone say so, and the rest goes on.
 #[test]
 fn a_projects_folder_may_go_while_it_is_shown() {
