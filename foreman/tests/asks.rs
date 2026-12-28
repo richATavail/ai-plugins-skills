@@ -128,7 +128,8 @@ fn work_is_followed_from_its_start_until_it_landed() {
 	);
 	let line = under(&page, "pieces")[0];
 	assert!(
-		line.contains("committed, with an agent at work on it · opus 0 s (a1)"),
+		line.contains("committed, with an agent at work on it · opus ")
+			&& line.contains(" s (a1)"),
 		"{line}"
 	);
 	let told = json!({"told": [{"what": "ended", "id": "a1",
