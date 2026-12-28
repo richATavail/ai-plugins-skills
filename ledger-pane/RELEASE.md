@@ -1,5 +1,16 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.7.0**
+
+- **Ask the agent something for later.** Put down a question that is not urgent, in the pane with `l` and `n`, or in the terminal view on the tab **For the agent**. Claude gets it at a pause in its work, answers in the ledger, and it stays there until you close it. One that begins with `!` goes to it at once, and `p` makes a bead of one. `ledger-pane view --tab questions` opens the list.
+- **A file opens within its project,** which opens first if it is not open yet. An agent's worktree is a project of its own. Android Studio is known too, as `studio`.
+- **`/ledger off`** turns the ledger off altogether, and `/ledger on` on again, for whoever uses foreman without it. Nothing recorded is deleted.
+- The keys named at the bottom of the terminal view can be clicked, and line breaks in what you type are shown.
+- The terminal view ends when its window is closed, also where nobody tells it.
+- foreman 0.5.0 shows this view in a tab of its own.
+
+After the update, type `/reload-plugins` in every open chat. The ledger's file takes a new form that versions from 3.0.0 on can still use, but they do not show the questions.
+
 **New in 3.6.0**
 
 - **Open files from the terminal view.** `o`, or a click on its name in the details, opens a file that a question or a ticket names, in your editor and at its line. You can set a program for each kind of file, under `[open]` in `view.toml`, or once for this and foreman.

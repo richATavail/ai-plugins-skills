@@ -1,5 +1,17 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.22.0**
+
+- **A file opens within its project,** which opens first if it is not open yet. Android Studio is known too, as `studio`.
+- **Short answers.** Settling a finding, closing or reopening a review no longer gives Claude the review's whole goal back, and a list has only its first line. Looking up one review still gives it whole.
+- **`/review-pane off`** turns the reviews off altogether, and `/review-pane on` on again, for whoever uses foreman without them. No review is deleted.
+- A review whose reviewer is gone no longer counts as at work.
+- The keys named at the bottom of the terminal view can be clicked, and line breaks in what you type are shown.
+- The terminal view ends when its window is closed, also where nobody tells it.
+- foreman 0.5.0 shows this view in a tab of its own.
+
+After the update, type `/reload-plugins` in every open chat.
+
 **New in 0.21.0**
 
 - **Esc goes back a step in the terminal view,** and back to foreman where that opened it, as in foreman's and the ledger's views.

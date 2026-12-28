@@ -14,8 +14,9 @@ For a Claude Code session that coordinates agents, and for you, whose work it is
   has to wait for it.
 - **When a session is lost,** another one takes over its work with one command.
 
-It works by itself. With [ledger-pane](../ledger-pane/README.md) it also shows what you were asked and approved, and with
-[adversarial-review](../adversarial-review/README.md) the reviews of each piece.
+It brings [ledger-pane](../ledger-pane/README.md), which shows what you were asked and approved, and
+[adversarial-review](../adversarial-review/README.md) with the reviews of each piece. All three are in one view, and you can
+[turn off](#turning-the-ledger-or-the-reviews-off) either of the two.
 
 > **In development.** It is made on macOS. On Linux and Windows its automated tests pass, but nobody
 > has tried it by hand there. Expect changes from version to version, and please
@@ -32,17 +33,23 @@ In a terminal, and then `/reload-plugins` in Claude Code:
 claude plugin install foreman --marketplace richATavail/ai-plugins-skills
 ```
 
+That installs ledger-pane and adversarial-review too, or turns them on where you have them. If you uninstall one of them later,
+Claude Code no longer loads foreman; to do without one, [turn it off](#turning-the-ledger-or-the-reviews-off) instead.
+
 Then type `/foreman-terminal` once in Claude Code. It puts the program at `~/.claude/foreman/bin/`, where the view and
 your agents start it, and says how to give it a short name.
 
-It needs Claude Code 2.1.348 or later, and git. To see your decisions and reviews in it, you need ledger-pane 3.3.0 or
-later and adversarial-review 0.20.0 or later, and to have typed `/ledger-terminal` and `/review-terminal` once. It works without them.
+It needs Claude Code 2.1.348 or later, and git. It reads your decisions and reviews itself. Only where the ledger's file is of
+another version than foreman knows does it start the ledger's own program, which is there once you have typed `/ledger-terminal`;
+it says so when that is needed.
 
 A new version comes with:
 
 ```bash
 claude plugin marketplace update plugins-skills
 claude plugin update foreman@plugins-skills
+claude plugin update ledger-pane@plugins-skills
+claude plugin update adversarial-review@plugins-skills
 ```
 
 Then type `/reload-plugins` in every open chat, and open foreman's views anew.
@@ -67,6 +74,7 @@ wake-ups are held back, and it gets the state page after each compaction. To hav
 | `/foreman-terminal` | Puts the program in place for the terminal, and says how to start the view |
 | `/foreman take` | This session takes over the work of another one, lost or not |
 | `/foreman on`, `/foreman off` | Has a session count as coordinating before its first piece, or no longer |
+| `/foreman ledger off`, `/foreman reviews off` | Turns that tool [off altogether](#turning-the-ledger-or-the-reviews-off); with `on`, on again |
 
 ## Where a piece stands
 
@@ -109,9 +117,11 @@ should have had, or with one that failed, the session is asked once why, and its
 | `✓` `◑` `▸` | Done, done on older code, under way |
 | `✗` `·` `–` | Failed, no result, left out with a reason |
 
+- **The tabs at the top** are foreman, the ledger, the reviews, and [programs of your own](#other-programs-as-tabs): `]` goes to
+  the next and `[` to the one before, or click one. What you typed, selected and scrolled is kept in each.
 - **The keys named at the bottom can be clicked** as well, and so can the answers to a question there.
-- **Enter** opens a piece, a log, its reviews, or a question in the ledger's own view.
-- **Esc goes back a step**, in the ledger's and the reviews' views too, and from those back to foreman.
+- **Enter** opens a piece, a log, its reviews in the Reviews tab, or a question in the Ledger tab.
+- **Esc goes back a step**, in the other tabs too, and from those back to foreman. `q` there goes to foreman at once.
 - **`o` opens a file that is named** where you are, [in your editor](#opening-files).
 - **`a`** acknowledges finished work: it leaves the board and stays in the history (`h`). `A` does so with all of it. **Nothing is
   ever deleted.**
@@ -189,6 +199,32 @@ no charge.
   the one that coordinates work is told. **Nothing is stopped.**
 - Every session counts, also one that coordinates nothing. Of that one foreman keeps its ID, project, day and dollars, and only where foreman
   has a record at all.
+
+### Other programs as tabs
+
+A terminal program of yours can have a tab too. In `~/.claude/foreman.toml`:
+
+```toml
+[[screens]]
+name = "Git"
+command = ["lazygit"]
+```
+
+Going to the tab gives the program the whole window, in the project's folder, until it ends; then foreman is back. It starts anew
+each time. The command is run as it is written, without a shell. It counts only in your own file: one that a project names is
+ignored, with a note, and a program that lies in the project is not started.
+
+### Turning the ledger or the reviews off
+
+| | What it does |
+|---|---|
+| `/ledger off` or `/foreman ledger off` | The ledger has no tools and no pane, records nothing, and Claude is told nothing of it |
+| `/review-pane off` or `/foreman reviews off` | The reviews have no tools and no pane, and no reviewer is followed. Their two skills stay in Claude Code's list and say that they are off |
+| `ledger = false` or `reviews = false` under `[links]` | Only foreman leaves it out. The plugin works on |
+
+The first two are for all your projects. They hold in new sessions, and in an open one after `/reload-plugins`; the same with `on`
+undoes them. What is off has no tab in foreman, and with the reviews off no piece is said to lack one. Nothing recorded is deleted,
+but what happens meanwhile is not recorded. `ledger-pane view` and `adversarial-review view` still start by hand.
 
 ### Opening files
 
@@ -327,8 +363,8 @@ You need none to begin. There are three files; `foreman settings` prints what is
 
 In a linked worktree the files of the main checkout count, so a change to the project's file takes effect once it is there, and can't
 be tried on a branch. What only you may set is ignored in the project's file, with a note: `[machine]`, `[context]`, `[agents]`,
-`[subscription]`, `[cost]`, `ignore` under `[quick]`, `[links]` and `[after_landing]`, whose words would come before Claude as things to do. Under `[open]` the
-project's file may choose among Zed, VS Code and its like, and the JetBrains IDEs, and counts only where you set nothing.
+`[subscription]`, `[cost]`, `[[screens]]`, `ignore` under `[quick]`, `[links]` and `[after_landing]`, whose words would come before Claude as things to do. Under `[open]` the
+project's file may choose among Zed, VS Code and its like, the JetBrains IDEs and Android Studio, and counts only where you set nothing.
 
 ```toml
 [machine]                       # only in ~/.claude/foreman.toml
@@ -372,9 +408,13 @@ tell_at_percent = 85            # how much of a limit of yours may be used befor
 dollars_a_day = 50              # you and the session are told once this is reached; without it, no budget
 dollars_a_month = 800
 
-[links]
+[links]                         # false leaves it out of foreman; to turn it off, see "Turning the ledger or the reviews off"
 ledger = true
 reviews = true
+
+[[screens]]                     # only in ~/.claude/foreman.toml: a tab for a program of yours
+name = "Git"
+command = ["lazygit"]
 
 [open]                          # programs to open files with, see "Opening files"
 editor = "zed"
@@ -421,7 +461,9 @@ Then tell me in a few lines what you found, and ask me only what you cannot know
 - how long an agent may be silent before I want it looked at;
 - whether Claude is billed here by a subscription or by use; then how much of my subscription's limit may be used
   before a session is told, or whether I want a budget in dollars for a day or a month;
-- with which program I want each kind of file opened from the view, such as documents and code;
+- with which program I want each kind of file opened from the view, such as documents and each language of code;
+- whether I use both the ledger and the reviews, or want one of them turned off or only left out of foreman;
+- whether there is another terminal program that I would like as a tab in foreman's view;
 - whether I work with others here, who would get the project's file too.
 
 Then go through the settings that matter here, one at a time, the most useful first, and leave out the rest.

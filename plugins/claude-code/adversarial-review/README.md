@@ -494,6 +494,13 @@ A project's files can choose only among Zed, JetBrains' IDEs, Android Studio, VS
 and Windsurf, by name such as `"idea"`, since they may come from somebody else. On
 Windows an editor's `.exe` is started, never a `.cmd` or `.bat` file.
 
+### Turning the reviews off
+
+`/review-pane off` turns them off for all your projects: Claude has no tools for them, no reviewer is followed, and the pane is
+gone. The two skills stay in Claude Code's list and say that they are off. `/review-pane on` turns them on again. Both
+hold in new sessions, and in an open one after `/reload-plugins`. No review is deleted. It is for when
+[foreman](../foreman/README.md), which needs this plugin, is to work without it.
+
 ### Starting a review from the pane
 
 Press `w` (or just open the pane, when there are no runs) and choose:

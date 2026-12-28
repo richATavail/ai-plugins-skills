@@ -36,6 +36,10 @@ claude plugin install foreman --marketplace richATavail/ai-plugins-skills
 
 Inside a Claude Code session the same command is
 `/plugin install ledger-pane --marketplace richATavail/ai-plugins-skills`.
+
+`foreman` brings `ledger-pane` and `adversarial-review` with it, so it alone is enough for all three.
+Each of the two also works without it, and can be [turned off](foreman/README.md#turning-the-ledger-or-the-reviews-off).
+
 The one-command form needs Claude Code 2.1.292 or later; on an older one,
 add the marketplace first and install by name:
 
@@ -130,9 +134,11 @@ First find out, without asking me:
 - See whether this project uses beads (a folder .beads, and the command bd) or another tracker.
 
 Then tell me in a small table what is there, what is missing or too old, and what each missing part would give me.
-Say so if I do not need one of them: they work alone too.
+Say so if I do not need one of them. ledger-pane and adversarial-review work alone; foreman brings both, and does not load
+without them, so one that I do not want beside it is turned off with `/foreman ledger off` or `/foreman reviews off`.
 
 Then ask me which of it I want, and go through that one step at a time:
+- If I want foreman, install that alone: the other two come with it.
 - What I have to do myself, give me to type, one line at a time, and wait: `claude plugin install …` or
   `claude plugin update …` in a terminal, then /reload-plugins, /ledger-terminal, /review-terminal and
   /foreman-terminal in this chat.
@@ -140,7 +146,8 @@ Then ask me which of it I want, and go through that one step at a time:
 - For the settings of each plugin, tell me which text of its README to paste next. Do not set them here.
 
 At the end:
-- Name the three commands that open the views, and offer short names for them for my shell. Show me the lines; do
+- Name the commands that open the views, where foreman's has the other two in its tabs, and offer short names for them for
+  my shell. Show me the lines; do
   not write into my shell's profile.
 - Say in three sentences how I would use them together on this project tomorrow.
 - List what is still open.
@@ -156,7 +163,7 @@ claude plugin marketplace add "$(pwd)"
 claude plugin install email-guard@plugins-skills
 ```
 
-That is for `email-guard`. The other two are delivered as zips with a program
+That is for `email-guard`. The others are delivered as zips with a program
 inside, which a checkout does not have: the `DEVELOPMENT.md` of
 [`ledger-pane`](ledger-pane/DEVELOPMENT.md) and of
 [`adversarial-review`](adversarial-review/DEVELOPMENT.md) say how to run them from one.

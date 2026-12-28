@@ -208,6 +208,13 @@ tracker unless it is `bd`:
 `as of` means the status is not from a successful check at the last try: it is
 what was reported that day. A bead's plain `open` is left out.
 
+### Turning it off
+
+`/ledger off` turns the ledger off for all your projects: Claude has no tools for it, nothing is recorded, and the pane is gone.
+`/ledger on` turns it on again. Both hold in new sessions, and in an open one after `/reload-plugins`. Nothing recorded is deleted.
+It is for when [foreman](../foreman/README.md), which needs this plugin, is to work without it: Claude Code does not disable
+a plugin that another needs. Other agents that you connected to the ledger go on recording.
+
 ### Answering a decision
 
 An open decision, expanded, lists its options as numbered rows, as the question

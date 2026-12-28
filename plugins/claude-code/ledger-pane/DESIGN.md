@@ -2011,3 +2011,6 @@ with the live-session check of §11 still to run.
 - **2026-12-27, version 3.5.0.** The program's view tells when the chat that asked is closed,
   and gives its decisions to an open one (§5.6). It opens at a topic, and `read` gives the
   topics of chats and tickets. The database's schema is unchanged.
+- **2026-12-28, version 3.7.0.** The person's questions for the agent (§3.3), in tables of their own that the
+  ledger's schema 6 adds; versions from schema 4 on go on opening it and leave them alone. `/ledger off` and `/ledger on`
+  turn the plugin off and on again (§5). The program's view is a screen that foreman's view can hold.
