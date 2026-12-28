@@ -81,7 +81,8 @@ Nobody ticks anything off. foreman works it out each time:
 
 What a piece needs before it lands goes by its kind: quick checks, a review, perhaps a second, blind one, a run on another
 system, and the full checks. **Each result belongs to the exact code it was about.** Once files change, it shows as older, with
-how many files. foreman shows what is missing; it does not stop anybody from landing.
+how many files. foreman shows what is missing; it does not stop anybody from landing. When something lands without a check that it
+should have had, or with one that failed, the session is asked once why, and its line stays with the piece.
 
 ## The terminal view
 
@@ -108,7 +109,9 @@ how many files. foreman shows what is missing; it does not stop anybody from lan
 | `✓` `◑` `▸` | Done, done on older code, under way |
 | `✗` `·` `–` | Failed, no result, left out with a reason |
 
-- **Enter** opens a piece, a log, its reviews, or a question in the ledger's own view. Esc goes back.
+- **Enter** opens a piece, a log, its reviews, or a question in the ledger's own view.
+- **Esc goes back a step**, in the ledger's and the reviews' views too, and from those back to foreman.
+- **`o` opens a file that is named** where you are, [in your editor](#opening-files).
 - **`a`** acknowledges finished work: it leaves the board and stays in the history (`h`). `A` does so with all of it. **Nothing is
   ever deleted.**
 - **`f`** flags finished work with a line of yours. The session gets it when it is free, and answers there and in the chat.
@@ -149,8 +152,10 @@ Enter opens a row: its pieces, its tickets, what it links to, and what happened 
 - **A row is done by itself only if** its scope was called complete, no ticket of it is open and nothing holds it up. Otherwise the
   session is asked. **What foreman cannot see, it does not take for done:** while `bd` does not answer, it says so and waits.
 - **Beads are optional.** Name a bead or an epic in a row, and foreman counts what is closed as `bd` has it, and says which open
-  ones are in no row. With a plan, the ledger's box on the board leaves beads out. Tickets of other trackers can be named; foreman
-  does not know yet whether they are closed.
+  ones are in no row. With a plan, the ledger's box on the board leaves beads out.
+- **Tickets of GitHub, Jira and other trackers count too,** as the ledger has them; this takes ledger-pane 3.6.0. foreman does not ask
+  those trackers itself. The row says when the ledger last heard of them. One that was closed when it was last looked at more than a
+  day ago does not end a row by itself: the session is asked.
 - **If the main branch is moved back,** the session is told which rows that concerns.
 
 The plan is in foreman's record on this computer. For anyone else, and for safety, it goes into a file:
@@ -162,6 +167,29 @@ The plan is in foreman's record on this computer. For anyone else, and for safet
 | `foreman plan --export` | All of it, for a session to make it again from |
 
 Nothing is written into your project by itself: `foreman plan --markdown > docs/plan.md` is yours to run, or the session's.
+
+### Opening files
+
+`o` opens the file that the selected row names, or the page of a piece, a row of the plan or a bead. In a log it opens the place of an
+error. A click on a file's name there does the same. The ledger's terminal view has it too, from version 3.6.0 on.
+
+- **A word is a file only if it is there**: in the project, or in a worktree of it. For a piece its own worktree comes first. A short
+  name such as `plan.md` counts where a file of git's ends so. If several do, you are asked which. Nothing outside the project is opened.
+- `src/pay.rs:42` opens at that line, in editors known to take one: Zed, VS Code and its like, and the JetBrains IDEs.
+- **Which editor:** the one that you set, else the one you set for adversarial-review, else Zed, IntelliJ IDEA or VS Code, whichever is
+  there. You can set one for each kind of file, for all projects or for one:
+
+```toml
+[open]
+editor = "zed"                  # a name on your PATH, or a whole path
+
+[open.with]                     # the first pattern that fits counts
+"*.md" = "~/bin/my-markdown"
+"*.kt" = "idea"
+"docs/**" = "code"
+```
+
+Enter on a bead in a row of the plan shows its whole text, and `o` there opens the files that it names.
 
 ### Colors
 
@@ -193,7 +221,8 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
   than it said, so give your build tool the same number, such as `cargo build -j 4`.
 - **All jobs together may hold three quarters of your memory.** Beyond that, the one furthest over what it expected is stopped.
 - **`break` is for tests that break something on purpose.** They are stopped at 6 GB and 10 minutes, and need `--why`, which
-  you see while they run.
+  you see while they run. Until all is checked again, the folder is said to perhaps still hold the fault. Where a test breaks things only
+  in a copy, the session can say so with `--in-copy`, and the view shows that it was said.
 - Any other job has 3 hours, or `--minutes`.
 - At a limit, everything the job started is stopped. When a job is over, what it left running is stopped too, except
   build servers you name.
@@ -248,7 +277,8 @@ You need none to begin. There are three files; `foreman settings` prints what is
 
 In a linked worktree the files of the main checkout count, so a change to the project's file takes effect once it is there, and can't
 be tried on a branch. What only you may set is ignored in the project's file, with a note: `[machine]`, `[context]`, `[agents]`,
-`[subscription]`, `[quick]`, `[links]` and `[after_landing]`, whose words would come before Claude as things to do.
+`[subscription]`, `[quick]`, `[links]` and `[after_landing]`, whose words would come before Claude as things to do. Under `[open]` the
+project's file may choose among Zed, VS Code and its like, and the JetBrains IDEs, and counts only where you set nothing.
 
 ```toml
 [machine]                       # only in ~/.claude/foreman.toml
@@ -291,6 +321,11 @@ tell_at_percent = 85            # how much of a limit of yours may be used befor
 ledger = true
 reviews = true
 
+[open]                          # programs to open files with, see "Opening files"
+editor = "zed"
+[open.with]
+"*.md" = "code"
+
 [after_landing]                 # what the session is reminded of after every landing
 do = ["Close its tickets"]
 ```
@@ -315,13 +350,16 @@ First find out, without asking me:
   purpose or could run away; whether a compiler cache or another build server is used; which files no quick
   check looks at, such as documents; which documents a coordinating session has to know, such as its rules;
   how work lands: merges, squashes, waves; and whether a plan of the work is kept in some document.
-- See whether the ledger-pane and adversarial-review plugins are installed, and whether the project uses beads.
+- See whether the ledger-pane and adversarial-review plugins are installed and how new they are, and whether the
+  project uses beads, or tickets of another tracker that the ledger holds.
+- See which editors are installed, and which kinds of files this project has that I would read or change.
 
 Then tell me in a few lines what you found, and ask me only what you cannot know, such as:
 - what else I need this computer for while agents work, and so how much memory jobs may take;
 - what I always want done after something has landed;
 - how long an agent may be silent before I want it looked at;
 - how much of my subscription's limit may be used before a session is told;
+- with which program I want each kind of file opened from the view, such as documents and code;
 - whether I work with others here, who would get the project's file too.
 
 Then go through the settings that matter here, one at a time, the most useful first, and leave out the rest.
@@ -330,7 +368,8 @@ Say so where the default is right. Consider at least: the memory and the cores f
 the background after one, the limits for tests that break something on purpose, the parts of the full checks,
 the files whose change does not make the quick checks older, the results that each kind of work needs, the
 files on the state page, the marks at which the session is told its context's size and that of an agent, the
-sizes at which worker agents compact, the mark for my subscription's limit, and the follow-ups after a landing.
+sizes at which worker agents compact, the mark for my subscription's limit, the editors to open files with, and
+the follow-ups after a landing.
 
 At the end show me the exact lines for each file, and why they go there: ~/.claude/foreman.toml for me in every
 project, .claude/foreman.toml for everybody in this project (it can only ask for more care), or
@@ -338,8 +377,9 @@ project, .claude/foreman.toml for everybody in this project (it can only ask for
 - Write them only after my yes. Keep what is in the files already.
 - Propose the lines for CLAUDE.md that tell a coordinating session to use foreman here: this project's own build
   and test commands behind `foreman run`; which of them take more than five minutes and are handed over with
-  --then and notes; and, where the work takes many waves, that its plan is kept with foreman's tool plan. They
-  too are written only after my yes.
+  --then and notes; that what a pull request has to say, and what stays owed, is kept with foreman's tool
+  follow_up when it comes up; and, where the work takes many waves, that its plan is kept with foreman's tool
+  plan. They too are written only after my yes.
 - Permissions in Claude Code's settings.json are for me to add by hand. Never propose a rule for `foreman run`
   with a * before the command: that would allow any command.
 - When all is in place, run `foreman settings` again, and tell me of every NOTE and whether each value is the
@@ -357,8 +397,9 @@ Help me move the plan of this work from its document into foreman. Enter nothing
 say yes to what you show me.
 
 First read, without asking me:
-- the section "The plan" in the foreman plugin's README.md, in the folder it was started from or in the newest
-  version's folder under ~/.claude/plugins/cache/plugins-skills/foreman/, and what your tool `plan` takes;
+- the sections "The plan" and "Notes that outlast a compaction" in the foreman plugin's README.md, in the folder it was started from or in the newest
+  version's folder under ~/.claude/plugins/cache/plugins-skills/foreman/, and what your tools `plan`
+  and `follow_up` take;
 - the document that holds the plan. If you are not sure which one it is, ask me;
 - what git, the tracker and the ledger say of the same work. Where the document disagrees with them, tell me
   and do not choose by yourself.
@@ -369,6 +410,8 @@ Then sort what the document holds, and show me:
   on why it comes now or was put off. Make groups where the document has them, one level deep.
 - What is finished already: with the day it was done (done_on) and its pull request or commit. Leave out the
   day only if nothing tells it, and say so. Do not guess one.
+- What is still owed and belongs to no row, such as a promise or a gap left on purpose: it goes into foreman's
+  notes, with the tool `follow_up`, action owe.
 - What stays in the document: rules, rulings, reasons longer than a line, and consequences we accepted. Name
   the sections. foreman is not the place for them; a row can link to them.
 - What fits nowhere, or is out of date.
@@ -385,10 +428,30 @@ After my yes:
   am content, and do that only when I say so.
 ```
 
+## Notes that outlast a compaction
+
+The session that coordinates the work keeps them with the tool `follow_up`, as it learns them:
+
+- **Points for a pull request,** of a piece or a wave. When the wave is to land, it gets all of them in one call, by piece. They leave the
+  page once the work has landed.
+- **What is still owed:** a promise, or a gap that was left on purpose. It outlives its piece, stays on the page and in the view, and
+  ends only when somebody says why.
+
+A note is kept as it was written; a correction is a new one in its place.
+
+| Command | |
+|---|---|
+| `foreman notes` | Prints what is owed, the points for pull requests still to come, and the lines for you |
+| `foreman notes W-12`, `foreman notes <wave>` | The points for the pull request of that |
+| `foreman notes --export` | All notes of the project as text, such as for another computer. The same notes give the same text |
+| `foreman notes --import <file>` | Takes such a text in. What is there already stays as it is |
+
+Nothing is written into your project or sent by itself.
+
 ## What Claude gets
 
 Five tools: `state` (the page, one piece, or a search in what is done), `piece` (start, change, drop), `follow_up` (what
-to do later, and approvals that stand), `plan` (its rows, and what is next) and `compact`. An agent can only read the state. No tool can retire work, answer
+to do later, [notes](#notes-that-outlast-a-compaction), and approvals that stand), `plan` (its rows, and what is next) and `compact`. An agent can only read the state. No tool can retire work, answer
 a question for you, end an approval or take over a session's work.
 
 Your answers are on the page in full after each compaction, and always where they stand for good or a piece waits for them. In

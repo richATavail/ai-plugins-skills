@@ -11,6 +11,8 @@ foreman view --looks   print the view's looks, to change them
 foreman plan [P-1]     print the plan of this project's work
 foreman plan --markdown   the same as a table for a document
 foreman plan --export     the same as a file, to make it again from
+foreman notes          print what is owed, and the points for pull requests to come
+foreman notes --export    all notes as text, which --import <file> takes in
 foreman settings       print the settings in force in this project
 ```
 

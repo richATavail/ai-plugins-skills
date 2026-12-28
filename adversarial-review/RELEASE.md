@@ -1,5 +1,9 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.21.0**
+
+- **Esc goes back a step in the terminal view,** and back to foreman where that opened it, as in foreman's and the ledger's views.
+
 **New in 0.20.0**
 
 - Other programs can read a project's reviews: `adversarial-review read --project <folder>` prints them as JSON, those of its other worktrees too, with the exact state each one looked at. The new plugin foreman shows them beside each piece of work.

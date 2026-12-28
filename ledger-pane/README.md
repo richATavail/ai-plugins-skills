@@ -56,7 +56,7 @@ your editor's own terminal: Zed, VS Code and the JetBrains IDEs each have one.
 | Click | Selects a row, and opens it when it is selected already. On one of a decision's options, answers with that option, once the options have been still for a moment. On a name in the line at the top, goes up to it. On a key in the line at the bottom, does what the key does; `1-9 answer` shows the options where they are not on the screen, and they are clicked themselves |
 | `r` | Resolves the decision, or marks the ticket done |
 | `d` | Drops the decision, or stops tracking the ticket after a `y` |
-| `o` | Opens again what is done |
+| `o` | Opens a file that the decision or ticket names, [in your editor](#open-the-files-that-are-named). Of what is done, opens the item itself again |
 | `m` | Takes up the selected decision or ticket, to be moved. Go to where it belongs, and `m` puts it there: into the session you are on, or the session of the item you are on; on a topic or Unsorted, into a new session made for it. It stays in its project |
 | `x` | Lets go of what `m` took up, which then stays where it was |
 | `b` | Begins a batch: what you answer is held, and no agent sees it. Pressed again, it sends all of it, in every project |
@@ -112,6 +112,25 @@ Claude Code plugin uses too:
 ID. The command runs in your home folder, without a shell. Without one, a ticket shows
 what the ledger holds. The view only reads: `Last heard` is what the plugin or an agent
 last recorded, and beads are closed and reopened with `bd`. It never makes a ledger.
+
+### Open the files that are named
+
+`o` opens a file that the selected question or ticket names, at its line where it says one, as in `src/pay.rs:42`. A
+click on the name in the details does the same, but on an option it answers. A word is a file only if it is there, in the project or a worktree
+of it; if a short name fits several, you are asked which.
+
+Without a setting it opens in Zed, IntelliJ IDEA or VS Code, whichever is there. To choose, also by kind of file, write
+into `~/.claude/ledger-pane/view.toml`:
+
+```toml
+[open]
+editor = "zed"            # a name on your PATH, or a whole path
+
+[open.with]               # the first pattern that fits counts
+"*.md" = "~/bin/my-markdown"
+```
+
+If you use the plugin foreman, set it in `~/.claude/foreman.toml` instead, where it is for both.
 
 ### Make it look as you like
 

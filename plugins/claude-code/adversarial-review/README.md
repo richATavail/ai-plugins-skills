@@ -554,6 +554,7 @@ confirmed, with the code across the bottom.
 | `n` | A new review |
 | `$` | What the reviews [cost](#what-reviews-cost), beside what they found |
 | `s`, `v` | Show what is done; put the details beside the list or beneath the row |
+| Esc | Go back a step; back to foreman where that opened the view |
 | `?`, `q` | List the keys; quit |
 
 The mouse works too: click a row, a number, a key, or the finding's place.

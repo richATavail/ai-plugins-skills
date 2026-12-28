@@ -1,5 +1,13 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.6.0**
+
+- **Open files from the terminal view.** `o`, or a click on its name in the details, opens a file that a question or a ticket names, in your editor and at its line. You can set a program for each kind of file, under `[open]` in `view.toml`, or once for this and foreman.
+- **Esc goes back a step,** out of the details and then up, and at last back to foreman where that opened the view. `u` goes up at once, as before.
+- `ledger-pane read --ticket <name>` tells of single tickets, open or not, by which foreman 0.4.0 counts those of GitHub, Jira and others in its plan.
+
+After the update, type `/reload-plugins` in every open chat. The ledger is the same as in 3.5.0.
+
 **New in 3.5.0**
 
 - **An answer to a chat that is closed is no longer lost sight of.** An answer goes to the chat that asked, and waited there unseen when that was closed. The terminal view now says so at the question and when you answer, and `g` gives the question, or all of that chat's, to a chat that is open in the same project, with the answers that wait. Nothing moves by itself.

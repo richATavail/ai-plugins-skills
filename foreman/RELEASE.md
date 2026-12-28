@@ -4,16 +4,24 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **New in 0.4.0**
 
-Mended after the reports of a real wave:
+- **Open files from the view.** `o`, or a click on its name, opens a file that a piece, a row of the plan, a question, a bead or a log names, in your editor and at its line. A piece's own worktree comes first. You can set a program for each kind of file, for all projects or one, under `[open]`.
+- **Read a bead** from its row of the plan: Enter shows its whole text.
+- **Points for a pull request, and what is still owed.** The session keeps both when they come up. The points of a wave come in one call when it is to land. What is owed outlives its piece, and ends only when somebody says why. `foreman notes` prints them, and `--export` and `--import` take them to another computer.
+- **Tickets of GitHub, Jira and other trackers count in the plan** as beads do, as the ledger has them. It takes ledger-pane 3.6.0.
+- **Why something landed without a check:** the session is asked once, and its line stays with the piece. The landing goes on.
+- **A test that breaks something only in a copy** can say so, with `--in-copy`. The folder is then not said to perhaps hold the fault.
+- **Esc goes back a step everywhere,** and from the ledger and the reviews back to foreman, with ledger-pane 3.6.0 and adversarial-review 0.21.0.
+
+Mended after the reports of a real wave and of a plan that was moved in:
 
 - **The message on a job that was handed over says who goes on:** the agent that is at work on the piece, a fresh one, or the session itself where it handed the job over. Before, it always asked for a fresh agent, also beside one that was at work.
 - **A job on another computer says how its result comes to count:** its command prints `foreman-code:` and the whole ID of the commit that is there. Nothing is said any more of changes in this computer's folder, which do not matter to it.
 - A job that prints nothing for five minutes or more says so in the view and on the state page, `no output for 16 min`.
 - `foreman run` in a repository that lies within another project's folder names the project where it looked, and the one above that has the piece.
-- A row of the plan that was dropped when you approved it, and was taken up later, is marked "taken up again since you approved".
+- A row of the plan that was dropped when you approved it, and was taken up later, is marked "taken up again since you approved". Tickets that a finished row still has open in the tracker are named.
 - The state page says how a session takes off what is done of the things that are due.
 
-After the update, type `/reload-plugins` in every open chat. The record is the same as in 0.3.0.
+After the update, type `/reload-plugins` in every open chat. Chats that have 0.2.1 or later keep foreman's tools until then.
 
 **New in 0.3.0**
 
