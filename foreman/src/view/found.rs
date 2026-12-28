@@ -13,6 +13,7 @@ use std::{
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{
+	agent_notes::{self, AgentNote},
 	happened::{self, Event},
 	job::{self, Job},
 	line,
@@ -83,6 +84,8 @@ pub(crate) struct Found {
 	/// The jobs that ended of the piece that is shown, and of its wave, the
 	/// newest first.
 	pub(crate) ended: Vec<Job>,
+	/// What the agents of the piece that is shown left, the newest first.
+	pub(crate) agent_notes: Vec<AgentNote>,
 	/// The piece of which these are.
 	pub(crate) shows: Option<PieceId>,
 	/// Titles of the tickets of the piece that is shown.
@@ -270,7 +273,9 @@ fn look(
 		)
 		.optional()?;
 	let mut ended = Vec::new();
+	let mut notes = Vec::new();
 	if let Some(id) = wanted.piece {
+		notes = agent_notes::on(read, project, &Subject::Piece(id))?;
 		ended = job::ended(read, project, &Subject::Piece(id))?;
 		if let Some(wave) = piece::find(read, project, id)?.wave {
 			ended.extend(job::ended(read, project, &Subject::Wave(wave))?);
@@ -313,6 +318,7 @@ fn look(
 		usual,
 		left_at,
 		ended,
+		agent_notes: notes,
 		shows: wanted.piece,
 		tickets,
 		plan: shown,

@@ -3,12 +3,13 @@
 use std::{
 	env,
 	ffi::OsString,
-	io::{self, Read, Write},
+	io::{self, IsTerminal, Read, Write},
 	path::{Path, PathBuf},
 	process::ExitCode,
 };
 
 use foreman::{
+	agent_notes::{self, NoteKind, Writer},
 	ask,
 	piece::Subject,
 	plan_page, project,
@@ -31,9 +32,17 @@ Usage:
   foreman plan [P-1]     print the plan of this project's work
   foreman plan --markdown  the same as a table for a document
   foreman plan --export    the same as a file, to make it again from
+  foreman note [--piece <W-12> | --wave <name>] <text>
+                         keep a note on the way, for whoever goes on after you:
+                         what is done, what is left, what you found
+  foreman note [...] --file <file>   the same from a file; without either, what
+                         comes in is taken: foreman note <<'END'
   foreman notes          print what is owed, the points for pull requests still
                          to come, and the lines for you
   foreman notes <W-12 or wave>  the points for the pull request of that
+  foreman notes <W-12> --agents  all that its agents left: what they handed over
+                         or wrote on the way, their reports, and the last words
+                         of one that was cut off
   foreman notes --export   all notes of this project as text
   foreman notes --import <file>  take such a text in; what is there stays
   foreman cost           print what work cost, by project and by day, where
@@ -291,6 +300,14 @@ fn plan(rest: &[&str]) -> Result<String, String> {
 	})
 }
 
+/// A piece or a wave by what the person called it.
+fn subject(text: &str) -> Subject {
+	foreman::piece::PieceId::read(text).map_or_else(
+		|| Subject::Wave(foreman::text::line(text)),
+		Subject::Piece,
+	)
+}
+
 /// The notes of the project's work: all that count, the points for one pull
 /// request, or as a text to keep; or takes such a text in.
 fn notes(rest: &[&str]) -> Result<String, String> {
@@ -330,19 +347,110 @@ fn notes(rest: &[&str]) -> Result<String, String> {
 		}
 		["--export"] => foreman::notes::export(read, &project),
 		[of] if !of.starts_with('-') => {
-			let of = foreman::piece::PieceId::read(of).map_or_else(
-				|| Subject::Wave(foreman::text::line(of)),
-				Subject::Piece,
-			);
+			let of = subject(of);
+			// Beside it: the text goes to a pull request as it is.
+			let its = agent_notes::on(read, &project, &of).map_err(words)?;
+			if !its.is_empty() {
+				let _ = writeln!(
+					io::stderr(),
+					"foreman: its agents left {} too: foreman notes {} --agents",
+					foreman::text::counted(its.len(), "note"),
+					rest[0]
+				);
+			}
 			foreman::notes::pr_text(read, &project, &of)
 		}
+		[of, "--agents"] | ["--agents", of] if !of.starts_with('-') => {
+			let now = foreman::text::Moment::now();
+			agent_notes::page(read, &project, &subject(of), now)
+		}
 		_ => {
-			return Err("give a piece, a wave, --export, or --import with a \
+			return Err("give a piece or a wave, with --agents or without, --export, or --import with a \
 			            file"
 				.into());
 		}
 	}
 	.map_err(words)
+}
+
+/// Keeps a note of an agent on the piece it works on, for whoever goes on with
+/// that.
+fn note(rest: &[&str]) -> Result<String, String> {
+	let words = |why: foreman::trouble::Trouble| why.to_string();
+	let (mut piece, mut wave, mut file) = (None, None, None);
+	let mut said: Vec<&str> = Vec::new();
+	let mut rest = rest.iter();
+	while let Some(&word) = rest.next() {
+		let place = match word {
+			"--piece" => &mut piece,
+			"--wave" => &mut wave,
+			"--file" => &mut file,
+			"--" => {
+				said.extend(rest.by_ref());
+				break;
+			}
+			_ if word.starts_with("--") && said.is_empty() => {
+				return Err(format!(
+					"there is no option {}; words that begin so go after --",
+					foreman::text::line(word)
+				));
+			}
+			_ => {
+				said.push(word);
+				continue;
+			}
+		};
+		let value = rest.next();
+		*place = Some(*value.ok_or_else(|| format!("{word} needs a value"))?);
+	}
+	let here = env::current_dir()
+		.map_err(|error| format!("this folder cannot be read: {error}"))?;
+	let text = match (file, said.is_empty()) {
+		(Some(_), false) => {
+			return Err("give the text or --file, not both".into());
+		}
+		(Some(file), true) => std::fs::read_to_string(here.join(file))
+			.map_err(|error| {
+				format!("{} cannot be read: {error}", foreman::text::line(file))
+			})?,
+		(None, false) => said.join(" "),
+		(None, true) if io::stdin().is_terminal() => String::new(),
+		(None, true) => {
+			let mut text = String::new();
+			io::stdin()
+				.lock()
+				.read_to_string(&mut text)
+				.map_err(|error| format!("nothing could be read: {error}"))?;
+			text
+		}
+	};
+	let text = agent_notes::checked(
+		&text,
+		"the note",
+		"write what is done, what is left and what you found, so that another \
+		 agent can go on from it",
+	)
+	.map_err(words)?;
+	let home = home()?;
+	let path = ask::record(&home);
+	if !path.exists() {
+		return Err("nothing is recorded yet".into());
+	}
+	let mut store = foreman::store::Store::open(&path).map_err(words)?;
+	let (project, on) =
+		runner::subject_here(&home, &store, &here, (piece, wave))
+			.map_err(words)?;
+	let by = Writer::at_work(store.read(), &project, &on).map_err(words)?;
+	let write = store.write().map_err(words)?;
+	let now = foreman::text::Moment::now();
+	let it = (NoteKind::Status, &*text);
+	agent_notes::keep(&write, &project, (&on, &by), it, now).map_err(words)?;
+	write
+		.commit()
+		.map_err(|why| format!("it could not be recorded: {why}"))?;
+	Ok(format!(
+		"kept for {on}: whoever goes on with it is given it"
+	))
 }
 
 /// The settings that are in force here, with what in them was not understood.
@@ -398,6 +506,7 @@ fn run(arguments: &[String]) -> Result<String, String> {
 		["settings"] => settings(),
 		["cost"] => cost(),
 		["plan", ref rest @ ..] => plan(rest),
+		["note", ref rest @ ..] => note(rest),
 		["notes", ref rest @ ..] => notes(rest),
 		_ => Err("this was not understood; see --help".into()),
 	}

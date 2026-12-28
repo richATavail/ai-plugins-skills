@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::{
 	agent::{self, Began},
+	agent_notes::{self, NoteKind, Writer},
 	approval, code, costs, flag,
 	follow::{self, Due, End},
 	git, happened, install,
@@ -230,6 +231,7 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 	match what {
 		"tool" => asking.tool(given),
 		"agents" => asking.agents(given),
+		"starting" => asking.starting(given),
 		// By itself, since it may ask git, the tracker and the ledger: what else
 		// there is to tell does not wait for these.
 		"landed" => Ok(json!({"news": asking.plan_news()?})),
@@ -473,6 +475,8 @@ enum Told {
 		how: String,
 		/// Whether it handed in a report.
 		has_reported: bool,
+		/// The report.
+		report: Option<String>,
 	},
 	/// Its transcript is this file.
 	Transcript {
@@ -1142,14 +1146,18 @@ impl Asking {
 		if !session::orchestrates(self.store.read(), &self.session)? {
 			return Ok(json!({"orchestrates": false}));
 		}
-		let whose = (&*self.project, &*self.session);
 		for told in told {
-			let has_left_work = match &told {
-				Told::Ended { id, .. } => {
-					has_left_work(&self.store, whose.0, id)?
-				}
-				_ => false,
-			};
+			if let Told::Ended {
+				id,
+				how,
+				has_reported,
+				report,
+			} = told
+			{
+				self.end_agent(&id, (&how, has_reported), report)?;
+				continue;
+			}
+			let whose = (&*self.project, &*self.session);
 			let write = self.store.write()?;
 			match told {
 				Told::Began {
@@ -1223,22 +1231,94 @@ impl Asking {
 				Told::Transcript { id, path } => {
 					agent::has_transcript(&write, &id, &path)?;
 				}
-				Told::Ended {
-					id,
-					how,
-					has_reported,
-				} => agent::ended(
-					&write,
-					whose.0,
-					&id,
-					(&how, has_reported),
-					has_left_work,
-					self.now,
-				)?,
+				// Done above.
+				Told::Ended { .. } => {}
 			}
 			write.commit()?;
 		}
 		Ok(json!({"orchestrates": true}))
+	}
+
+	/// An agent is about to start: what is added to its task, if it is to work
+	/// on a piece.
+	fn starting(&self, given: &Value) -> Result<Value> {
+		#[derive(Deserialize)]
+		struct Starting {
+			/// What it is called.
+			title: String,
+			/// What it is told to do.
+			task: String,
+			/// The agent that starts it.
+			parent: Option<String>,
+			/// The folder it is to work in, where one was given.
+			folder: Option<String>,
+		}
+		let Starting {
+			title,
+			task,
+			parent,
+			folder,
+		} = read(given)?;
+		let began = Began {
+			title,
+			task,
+			parent,
+			folder,
+			..Began::default()
+		};
+		let read = self.store.read();
+		let piece = agent::piece_for(read, &self.project, &began)?;
+		let text = match piece {
+			Some(piece) if session::orchestrates(read, &self.session)? => {
+				let copies = self.home.join(".claude/foreman/bin");
+				let has = ["foreman", "foreman.exe"]
+					.iter()
+					.any(|it| copies.join(it).exists());
+				let (project, now) = (&self.project, self.now);
+				agent_notes::for_next(read, project, piece, has, now)?
+			}
+			_ => None,
+		};
+		Ok(json!({"text": text}))
+	}
+
+	/// Records that an agent ended, and what it leaves behind on its piece: its
+	/// report, or, where it was cut off, the last it said.
+	fn end_agent(
+		&mut self,
+		id: &str,
+		(how, has_reported): (&str, bool),
+		report: Option<String>,
+	) -> Result<()> {
+		let project = &*self.project;
+		let has_left = has_left_work(&self.store, project, id)?;
+		let agent = agent::find(self.store.read(), id)?;
+		let on = agent.as_ref().and_then(|it| Some((it, it.piece?)));
+		let left = on.and_then(|(agent, piece)| {
+			let note = if has_reported {
+				(NoteKind::Report, report?)
+			} else {
+				let told = agent.transcript.as_ref().map(PathBuf::from);
+				let file = told.or_else(|| {
+					agent_notes::transcript_of(&self.home, &agent.session, id)
+				})?;
+				(NoteKind::LastWords, agent_notes::last_words(&file)?)
+			};
+			let by = Writer {
+				agent: Some(agent.id.clone()),
+				name: Some(line(&agent.title)),
+			};
+			Some((Subject::Piece(piece), by, note))
+		});
+		let write = self.store.write()?;
+		let told = (how, has_reported);
+		agent::ended(&write, project, id, told, has_left, self.now)?;
+		if let Some((subject, by, (kind, text))) = &left {
+			let whose = (subject, by);
+			agent_notes::keep(&write, project, whose, (*kind, text), self.now)?;
+		}
+		write.commit()?;
+		Ok(())
 	}
 
 	/// Takes what the session told of its cost. One that a subscription pays
@@ -2329,18 +2409,7 @@ impl Asking {
 			if agent.ended_at.is_some() || but.contains(&agent.id) {
 				continue;
 			}
-			let has_left =
-				has_left_work(&self.store, &self.project, &agent.id)?;
-			let write = self.store.write()?;
-			agent::ended(
-				&write,
-				&self.project,
-				&agent.id,
-				(agent::WITH_SESSION, false),
-				has_left,
-				self.now,
-			)?;
-			write.commit()?;
+			self.end_agent(&agent.id, (agent::WITH_SESSION, false), None)?;
 		}
 		let write = self.store.write()?;
 		agent::forget_left(&write, &self.session, but)?;

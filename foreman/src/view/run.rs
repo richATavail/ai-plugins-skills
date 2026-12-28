@@ -363,7 +363,11 @@ impl Running {
 					if from == here && self.control.over.is_none() =>
 				{
 					self.control.notice = None;
-					self.control.go(Screen::Bead { title, text });
+					self.control.go(Screen::Text {
+						what: "Bead",
+						title,
+						text,
+					});
 				}
 				Came::Files(..) | Came::Bead { .. } => {}
 			}

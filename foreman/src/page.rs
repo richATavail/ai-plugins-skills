@@ -23,6 +23,9 @@ use crate::{
 	trouble::Result,
 };
 
+/// How many notes of its agents a piece's page names.
+const NOTES: usize = 8;
+
 /// The most columns that a text of others takes on the page.
 const MOST: usize = 120;
 
@@ -202,6 +205,10 @@ fn piece_line(look: &PieceLook, state: &State) -> String {
 			agent.left_words(),
 			title_on(agent, look.piece.id)
 		));
+	}
+	let noted = state.left.iter().find(|(id, _)| *id == look.piece.id);
+	if let Some((_, head)) = noted {
+		parts.push(format!("notes left for the next agent: {}", said(head)));
 	}
 	let own = crate::piece::Subject::Piece(look.piece.id);
 	let handed = state.jobs.iter().filter(|job| {
@@ -886,6 +893,19 @@ pub fn piece(
 			)
 		}),
 	);
+	let notes = crate::agent_notes::on(read, &state.project, &subject)?;
+	let shown = notes.iter().take(NOTES).map(|it| {
+		let first = clip(&it.gist(), 100);
+		format!("{} · {}", said(&it.head(state.now)), said(&first))
+	});
+	let more = (!notes.is_empty()).then(|| {
+		format!(
+			"{} of its agents, whole: foreman notes {} --agents",
+			counted(notes.len(), "note"),
+			piece.id
+		)
+	});
+	page.add("notes", shown.chain(more));
 	let (count, all) =
 		crate::handover::cold_loads(read, &state.project, piece.id)?;
 	page.add(

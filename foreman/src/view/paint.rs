@@ -16,7 +16,7 @@ use super::{
 	looks::{Looks, Tag},
 	wrap::{cut, width},
 };
-use crate::{piece::PieceId, plan::PlanId};
+use crate::{agent_notes::NoteKind, piece::PieceId, plan::PlanId};
 
 /// What a row is of, by which it is selected.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -55,6 +55,8 @@ pub(crate) enum Key {
 	Ticket(String),
 	/// A bead of a row of the plan, by its ID.
 	Bead(String),
+	/// A note of an agent, by its kind and its number.
+	Note(NoteKind, i64),
 	/// A tab, which is clicked and never selected.
 	Tab(Tab),
 }

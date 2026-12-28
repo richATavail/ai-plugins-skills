@@ -353,6 +353,21 @@ async function serve($: EngineInterface, tool: ToolName, call: unknown): Promise
   }
 }
 
+/** What an agent that starts is told besides its task: the notes of those before it on its piece. Empty where nothing is, or can be. */
+async function addedTo($: EngineInterface, { description, prompt, parentAgentId, cwd }: { description: string; prompt: string; parentAgentId?: string; cwd?: string }): Promise<string> {
+  try {
+    // One that was stopped just now is to be known as ended: it may be the one whose work this one goes on with.
+    await tell($, watch.look(await $.agent.list(), await $.clock.now()))
+    const given = { title: description, task: prompt, ...(parentAgentId === undefined ? {} : { parent: parentAgentId }), ...(cwd === undefined ? {} : { folder: written(cwd) }) }
+
+    return ((await ask($, 'starting', given)) as { text?: string | null } | null)?.text ?? ''
+  } catch (error) {
+    note($, 'what an agent is told that starts', error)
+
+    return ''
+  }
+}
+
 /** What the summary of an agent is to keep; empty where nothing can be said, since it is compacted all the same. */
 async function agentKeeps($: EngineInterface, id: string): Promise<string> {
   try {
@@ -523,7 +538,9 @@ export const register: Register = on => {
   on('agent.offer', async (_$, e, next) => (e.agent.startsWith('foreman:worker-') && e.agentId === undefined && !isOn ? { isOffered: false } : next(e)))
 
   on('agent.spawn', async ($, e, next) => {
-    const started = await next(e)
+    // The task of a workflow's agent cannot be added to.
+    const more = isOn && e.workflow === undefined ? await addedTo($, e) : ''
+    const started = await next(more === '' ? e : { ...e, prompt: `${e.prompt}\n\n${more}` })
     if (isOn && 'agentId' in started && started.agentId !== undefined) {
       const id = started.agentId
       watch.began(id, await $.clock.now())
@@ -565,7 +582,7 @@ export const register: Register = on => {
     }
     watch.ended(e.agentId)
     const size = itself === undefined ? [] : [...watch.size(itself), ...(meter.isBilled ? watch.costs([itself]) : [])]
-    await tell($, [...size, { what: 'ended', id: e.agentId, how: e.status, has_reported: e.text.trim() !== '' }])
+    await tell($, [...size, { what: 'ended', id: e.agentId, how: e.status, has_reported: e.text.trim() !== '', ...(e.text.trim() === '' ? {} : { report: e.text }) }])
 
     return next(e)
   }).catch((_$, e, next) => next(e)) // Whatever goes wrong here, no report may be lost.

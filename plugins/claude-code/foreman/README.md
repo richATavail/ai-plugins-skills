@@ -12,6 +12,8 @@ For a Claude Code session that coordinates agents, and for you, whose work it is
 - **Builds and tests take turns.** A job that grows without end is stopped before it takes your
   computer's memory, with all it started. A long one is [handed over](#running-builds-and-tests), so that no agent
   has to wait for it.
+- **What an agent knew is not lost with it.** Its [notes and its report](#what-agents-leave-behind) stay with the piece, and the
+  next agent there starts with what it needs of them, also after one that was cut off.
 - **When a session is lost,** another one takes over its work with one command.
 
 It brings [ledger-pane](../ledger-pane/README.md), which shows what you were asked and approved, and
@@ -499,7 +501,8 @@ project, .claude/foreman.toml for everybody in this project (it can only ask for
   --then and notes; that what a pull request has to say, and what stays owed, is kept with foreman's tool
   follow_up when it comes up; and, where the work takes many waves, that its plan is kept with foreman's tool
   plan, with begin said of a row when it is taken up and built once it has only to land. They too are written only after my yes.
-- Permissions in Claude Code's settings.json are for me to add by hand. Never propose a rule for `foreman run`
+- Permissions in Claude Code's settings.json are for me to add by hand. Show me the two lines that let agents keep and read
+  notes, from the part "What agents leave behind" of the README. Never propose a rule for `foreman run`
   with a * before the command: that would allow any command.
 - When all is in place, run `foreman settings` again, and tell me of every NOTE and whether each value is the
   one we meant.
@@ -628,6 +631,35 @@ A note is kept as it was written; a correction is a new one in its place.
 
 Nothing is written into your project or sent by itself.
 
+## What agents leave behind
+
+An agent forgets all it knew when it ends, and may be stopped at any time. foreman keeps with each piece what its agents left:
+
+- **handover:** the notes with which one handed a job over;
+- **status:** what one wrote on the way, before a long step or after a long search, with `foreman note`;
+- **report:** the report with which it ended;
+- **last words:** for one that ended without a report, the last things it did and said, taken from its transcript. It did not
+  write them for anybody.
+
+You read them on the piece's page in the view, where Enter shows one whole, or with `foreman notes W-12 --agents`.
+
+**The next agent starts with them.** When an agent starts on a piece, foreman adds a few lines to its task: how to keep a note, and in
+full the notes that no later report has settled, marked as an agent's words that it has to check and that approve nothing. Older ones and
+reports are only named. The added part says that it is from foreman. An agent whose task names no piece, nor its
+folder, gets nothing, and none of its notes are kept. The agents of a workflow get nothing either: Claude Code does not let their tasks be
+changed.
+
+| Command | |
+|---|---|
+| `foreman note <text>`, `foreman note --file <file>` | Keeps a status on the piece whose code is in this folder, or with `--piece W-12` on that one. At most 24 KB |
+| `foreman notes W-12 --agents` | Prints all notes on a piece or a wave, the newest last |
+
+So that agents are not refused, you can allow both in Claude Code's permissions. Neither runs another program:
+`Bash(~/.claude/foreman/bin/foreman note *)` and `Bash(~/.claude/foreman/bin/foreman notes *)`.
+
+A command does not know which agent runs it. A note is said to be by the agent at work on the piece, and where several are, by one of them.
+All of it is in foreman's record on your computer, and nothing in your project. foreman deletes no note.
+
 ## What Claude gets
 
 Five tools: `state` (the page, one piece, or a search in what is done), `piece` (start, change, drop), `follow_up` (what
@@ -660,7 +692,8 @@ had at its end stays in what happened (`s`).
 ## What is kept, and where
 
 All on your computer, in `~/.claude/foreman/`: the record (`foreman.db`), logs, the program and the view's colors. Nothing is
-sent anywhere. foreman never fetches, commits, or touches your files, index or branches.
+sent anywhere. The record also has what agents wrote and said last, so whatever they
+quoted, such as a key in a command, is in it. foreman never fetches, commits, or touches your files, index or branches.
 
 To remove it: `claude plugin uninstall foreman`, and delete that folder if you do not want its history.
 

@@ -20,7 +20,7 @@ export type Told =
   | { what: 'woke'; id: string }
   | { what: 'waits'; id: string }
   | { what: 'left'; id: string; is_running: boolean }
-  | { what: 'ended'; id: string; how: string; has_reported: boolean }
+  | { what: 'ended'; id: string; how: string; has_reported: boolean; report?: string }
   | { what: 'transcript'; id: string; path: string }
 
 /** What is remembered of an agent between two looks. */

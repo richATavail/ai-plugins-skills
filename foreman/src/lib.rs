@@ -28,6 +28,7 @@
 //!   it.
 //! - [`plan`] keeps a plan that is worked through over many waves, and
 //!   [`plan_page`] says it in few words.
+//! - [`agent_notes`] keeps what agents leave for whoever goes on after them.
 //! - [`handover`] has a job go on without the agent that asked for it.
 //! - [`stop`] takes a job back.
 //! - [`limits`] keeps how much of the subscription is used, and [`costs`] what
@@ -37,6 +38,7 @@
 //!   the person turned one of those off.
 
 pub mod agent;
+pub mod agent_notes;
 pub mod approval;
 pub mod ask;
 pub mod code;

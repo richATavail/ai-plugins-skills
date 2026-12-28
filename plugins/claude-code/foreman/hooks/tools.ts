@@ -38,7 +38,7 @@ export const TOOLS: readonly Tool[] = [
       'and call it after a compaction, before you plan, and before you say where something stands. It shows nothing that is done.',
     inputSchema: object(
       {
-        piece: text('one piece, such as W-12: everything on it, with its files, results, logs and reviews'),
+        piece: text('one piece, such as W-12: everything on it, with its files, results, logs, reviews and the notes of its agents'),
         only: oneOf(['context', 'done'], 'context: only the size of your context. done: search the finished pieces, with the fields below'),
         words: text('done: words in the name, tickets, sections or branch'),
         wave: text('done: its wave'),
@@ -53,7 +53,8 @@ export const TOOLS: readonly Tool[] = [
     isDeferred: true,
     description:
       'Records a piece of work (its own branch, usually its own worktree) or a wave (several pieces checked and landed together) in foreman. Say only what git cannot show: ' +
-      'stages and steps are worked out, never ticked. start: once its branch exists. Then name its ID, W-12, in the task of each agent on it. ' +
+      'stages and steps are worked out, never ticked. start: once its branch exists. Then name its ID, W-12, in the task of each agent on it: foreman adds to that ' +
+      'task what earlier agents left there, and how to keep notes. ' +
       'start_wave: name and branch. change: any field; wave "" takes it out of one. drop: with why. landed: only where git cannot show it, as after a squash, with commit. ' +
       'holds: why the result of step still counts though the code changed since. explain: why it landed without a check, when foreman asks. answer_flag: text for the person, who flagged a finished piece.',
     inputSchema: object(

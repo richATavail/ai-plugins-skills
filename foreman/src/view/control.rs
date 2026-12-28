@@ -69,9 +69,11 @@ pub(crate) enum Screen {
 		/// Its lines.
 		lines: Vec<String>,
 	},
-	/// The text of a bead.
-	Bead {
-		/// Its ID and title.
+	/// A text that somebody wrote: that of a bead, or an agent's note.
+	Text {
+		/// What it is, `Bead`.
+		what: &'static str,
+		/// Its ID and title, or by whom it is and when.
 		title: String,
 		/// Its text.
 		text: String,
@@ -687,6 +689,19 @@ impl Control {
 				self.selected = None;
 			}
 			Key::Bead(id) => return Some(Act::Bead(id)),
+			Key::Note(kind, id) => {
+				let mut notes = found.agent_notes.iter();
+				let note = notes.find(|it| (it.kind, it.id) == (kind, id))?;
+				self.go(Screen::Text {
+					what: "Note",
+					title: format!(
+						"{} · {}",
+						note.subject,
+						note.head(found.state.now)
+					),
+					text: note.text.clone(),
+				});
+			}
 			Key::Event(id) => {
 				let mut events = found.events.iter();
 				let event = events.find(|event| event.id == id);
@@ -1132,7 +1147,7 @@ impl Control {
 		match self.screen {
 			Screen::Piece(_)
 			| Screen::PlanRow(_)
-			| Screen::Bead { .. }
+			| Screen::Text { .. }
 			| Screen::Happened
 			| Screen::Log { .. } => true,
 			Screen::Board => matches!(hit, Some((_, Key::Question(_)))),

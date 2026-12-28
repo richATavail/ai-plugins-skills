@@ -20,7 +20,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
-	agent, git,
+	agent,
+	agent_notes::{self, Writer},
+	git,
 	job::{self, JobKind, RanOn},
 	piece::{self, PieceId, Subject},
 	runner::Order,
@@ -32,9 +34,6 @@ use crate::{
 /// For how many seconds an agent may wait before all it knows has to be loaded
 /// again.
 pub const COLD_AFTER: u64 = 5 * 60;
-
-/// The longest notes, in bytes: they come to a session as they are.
-const NOTES_MOST: usize = 24 * 1024;
 
 /// How long the runner that takes a job may need until it is in line. A busy
 /// computer may be slow to start it.
@@ -50,22 +49,12 @@ fn notes(here: &Path, file: &Path) -> Result<String> {
 	let Ok(text) = fs::read_to_string(&path) else {
 		return refused(format!("{} cannot be read", path.display()));
 	};
-	let text = text.trim();
-	if text.is_empty() {
-		return refused(format!(
-			"{} is empty: write what the job is for, what counts as passed, \
-			 and what comes next. What is not in it is lost",
-			path.display()
-		));
-	}
-	if text.len() > NOTES_MOST {
-		return refused(format!(
-			"{} is longer than 24 KB: keep to what the next agent needs, and \
-			 name files for the rest",
-			path.display()
-		));
-	}
-	Ok(text.to_owned())
+	agent_notes::checked(
+		&text,
+		&path.display().to_string(),
+		"write what the job is for, what counts as passed, and what comes \
+		 next. What is not in it is lost",
+	)
 }
 
 /// The code that a job is handed over with, in words.
@@ -239,10 +228,12 @@ pub fn give(
 	let notes = notes(here, file)?;
 	let mut store = Store::open(&crate::ask::record(home))?;
 	let (piece, wave) = subject.parts();
+	let by = Writer::at_work(store.read(), project, subject)?;
 	let write = store.write()?;
 	write.execute(
 		"INSERT INTO handoffs (project, piece, wave, notes, only_failed, code,
-			created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+			created_at, agent, name)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
 		params![
 			project,
 			piece.map(|it| it.0),
@@ -250,7 +241,9 @@ pub fn give(
 			notes,
 			only_failed,
 			code_words(Path::new(folder)),
-			Moment::now().0
+			Moment::now().0,
+			by.agent,
+			by.name
 		],
 	)?;
 	let id = write.last_insert_rowid();

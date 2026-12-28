@@ -26,6 +26,8 @@ type World = {
   compacted: (string | undefined)[]
   compact: () => { skip: string } | { messages: (typeof SUMMARY)[] }
   agents: { id: string; tokenCount: number; taskStatus: string; status?: string; cost?: { usd: number } }[]
+  // The tasks that agents were started with.
+  spawned: string[]
   // The session that the process is at.
   session: string
   tokens: number
@@ -49,6 +51,7 @@ const world = (part: Partial<World> = {}): World => ({
   compacted: [],
   compact: () => ({ messages: [SUMMARY] }),
   agents: [],
+  spawned: [],
   session: 'chat-1',
   tokens: 410_000,
   window: 1_000_000,
@@ -87,7 +90,10 @@ function stand(on: On, it: World) {
   on('turn.start', (_$, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_$, e) => ({ text: e.answer }))
   on('classic.Stop', () => ({}) as never)
-  on('agent.spawn', () => ({ model: 'claude-opus-5-6', agentId: 'a1' }))
+  on('agent.spawn', (_$, e) => {
+    it.spawned.push(e.prompt)
+    return { model: 'claude-opus-5-6', agentId: 'a1' }
+  })
   on('agent.report', (_$, e) => ({ text: e.text }))
   on('agent.list', () => ({ value: it.agents.map(agent => ({ ...agent, description: 'x', cwd: `${ROOT}-side`, type: 'general-purpose' })) as never }))
   on('session.compact', (_$, e) => {
@@ -653,4 +659,36 @@ test('the program is told whether the session works, and what still runs when it
   await clock.advance(TICK_MS)
   expect(it.asks.at(-1)?.given['doing']).toMatchObject({ is_working: false })
   expect((it.asks.at(-1)?.given['doing'] as { runs?: unknown }).runs).toBeUndefined()
+})
+
+test('an agent starts with what the program adds to its task, and without it where there is nothing', async ($, on) => {
+  let text: string | null = 'NOTES OF THE LAST'
+  const it = world({ answer: what => (what === 'starting' ? { text } : { orchestrates: true, news: [] }) })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  await $.agent.spawn({ prompt: 'You work on W-01', description: 'Write it' } as never)
+  // Stopped a moment ago, and that is told before the next one starts.
+  it.agents = [{ id: 'a1', tokenCount: 0, taskStatus: 'killed' }]
+  text = null
+  await $.agent.spawn({ prompt: 'You work on W-01', description: 'Go on' } as never)
+  expect(it.spawned).toEqual(['You work on W-01\n\nNOTES OF THE LAST', 'You work on W-01'])
+  // What the record says is the task is the one that was given.
+  expect(told(it).filter(({ what }) => what === 'began')[0]).toMatchObject({ task: 'You work on W-01' })
+  const asked = it.asks.map(({ what, given }) => (what === 'agents' ? (given['told'] as { what: string }[])[0]?.what : what))
+  expect(asked.slice(-3)).toEqual(['ended', 'starting', 'began'])
+})
+
+test('an agent starts though the program fails', async ($, on) => {
+  const it = world({
+    answer: what => {
+      if (what === 'starting') throw new Error('no')
+      return { orchestrates: true, news: [] }
+    },
+  })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  await $.agent.spawn({ prompt: 'You work on W-01', description: 'Write it' } as never)
+  expect(it.spawned).toEqual(['You work on W-01'])
 })

@@ -792,3 +792,133 @@ fn the_page_says_what_the_session_is_at() {
 	desk.ask("tick", &json!({"doing": done})).expect("so");
 	assert_eq!(under(&desk.page(), "now"), ["A Refunds"]);
 }
+
+/// Whatever becomes of an agent, what it knew stays with its piece.
+#[test]
+fn what_an_agent_leaves_stays_with_its_piece() {
+	let desk = Desk::new();
+	desk.start("side");
+	let tell = |told: Value| {
+		desk.ask("agents", &json!({"told": told}))
+			.expect("it is told")
+	};
+	// One that hands in: its report is kept, once.
+	tell(json!([
+		{"what": "began", "id": "a1", "title": "Mend it", "task": "W-01"},
+		{"what": "ended", "id": "a1", "how": "completed", "has_reported": true,
+			"report": "Done.\n\u{1b}[31mTwo files.\n"},
+		{"what": "woke", "id": "a1"},
+		{"what": "ended", "id": "a1", "how": "completed", "has_reported": true,
+			"report": "Done.\nTwo files."},
+	]));
+	// One that is stopped, of which no transcript was told.
+	let folder = desk.home().join(".claude/projects/-app/one/subagents");
+	fs::create_dir_all(&folder).expect("it is made");
+	let said = json!({"type": "assistant", "message": {"content": [
+		{"type": "text", "text": "The fault is in line 7."}]}});
+	fs::write(folder.join("agent-a2.jsonl"), said.to_string())
+		.expect("it is written");
+	tell(json!([
+		{"what": "began", "id": "a2", "title": "Look on", "task": "W-01"},
+		{"what": "ended", "id": "a2", "how": "stopped", "has_reported": false},
+	]));
+	// One without a piece leaves nothing, and one may have said nothing.
+	tell(json!([
+		{"what": "began", "id": "a3", "title": "Search", "task": "Look"},
+		{"what": "ended", "id": "a3", "how": "completed", "has_reported": true,
+			"report": "Found."},
+		{"what": "began", "id": "a4", "title": "Mute", "task": "W-01"},
+		{"what": "ended", "id": "a4", "how": "failed", "has_reported": false},
+	]));
+	let store = desk.ground.store();
+	let piece = foreman::piece::Subject::Piece(foreman::piece::PieceId(1));
+	let notes =
+		foreman::agent_notes::on(store.read(), &desk.ground.project(), &piece)
+			.expect("they are read");
+	let kept: Vec<_> = notes
+		.iter()
+		.map(|it| {
+			let by = it.by.name.as_deref().unwrap_or_default();
+			(it.kind.name(), by, &*it.text)
+		})
+		.collect();
+	assert_eq!(
+		kept,
+		[
+			(
+				"last words",
+				"Look on",
+				"What it said last:\n\nThe fault is in line 7."
+			),
+			("report", "Mend it", "Done.\nTwo files."),
+		]
+	);
+}
+
+/// The agents that went down with their session leave their last words too.
+#[test]
+fn an_agent_that_is_lost_with_its_session_leaves_its_last_words() {
+	let desk = Desk::new();
+	desk.start("side");
+	let file = desk.ground.folder.join("a1.jsonl");
+	let said = json!({"type": "assistant", "message": {"content": [
+		{"type": "text", "text": "Half of it is done."}]}});
+	fs::write(&file, said.to_string()).expect("it is written");
+	let told = json!({"told": [
+		{"what": "began", "id": "a1", "title": "Mend it", "task": "W-01"},
+		{"what": "transcript", "id": "a1", "path": file},
+	]});
+	desk.ask("agents", &told).expect("it is told");
+	desk.ask("tick", &json!({"is_start": true, "agents": []}))
+		.expect("it is answered");
+	let store = desk.ground.store();
+	let piece = foreman::piece::Subject::Piece(foreman::piece::PieceId(1));
+	let project = desk.ground.project();
+	let notes = foreman::agent_notes::on(store.read(), &project, &piece)
+		.expect("they are read");
+	assert_eq!(notes.len(), 1);
+	assert!(notes[0].text.ends_with("Half of it is done."));
+}
+
+/// Whoever goes on with a piece starts with what the last one left, and one that
+/// works on none is left alone.
+#[test]
+fn the_next_agent_is_given_what_the_last_one_left() {
+	let desk = Desk::new();
+	desk.start("side");
+	let starts = |task: &str| {
+		let given = json!({"title": "Go on", "task": task});
+		let answer = desk.ask("starting", &given).expect("it is answered");
+		answer["text"].as_str().map(str::to_owned)
+	};
+	// Nothing is there yet, not even the command.
+	assert_eq!(starts("W-01"), None);
+	let bin = desk.home().join(".claude/foreman/bin");
+	fs::create_dir_all(&bin).expect("it is made");
+	fs::write(bin.join("foreman"), "").expect("it is written");
+	let text = starts("Work on W-01.").expect("it is told how");
+	assert!(
+		text.contains("foreman note --piece W-01 '<text>'"),
+		"{text}"
+	);
+	assert!(!text.contains("Earlier agents"), "{text}");
+	assert_eq!(starts("Search the web"), None);
+	let file = desk.ground.folder.join("a1.jsonl");
+	let said = json!({"type": "assistant", "message": {"content": [
+		{"type": "text", "text": "Line 7 is still wrong."}]}});
+	fs::write(&file, said.to_string()).expect("it is written");
+	let told = json!({"told": [
+		{"what": "began", "id": "a0", "title": "First", "task": "W-01"},
+		{"what": "ended", "id": "a0", "how": "completed",
+			"has_reported": true, "report": "The report."},
+		{"what": "began", "id": "a1", "title": "Mend it", "task": "W-01"},
+		{"what": "transcript", "id": "a1", "path": file},
+		{"what": "ended", "id": "a1", "how": "stopped", "has_reported": false},
+	]});
+	desk.ask("agents", &told).expect("it is told");
+	let text = starts("Go on with W-01.").expect("it is told more");
+	assert!(text.contains("[last words · Mend it · "), "{text}");
+	assert!(text.contains("Line 7 is still wrong."), "{text}");
+	assert!(!text.contains("The report."), "{text}");
+	assert!(text.contains("There is 1 note besides on W-01"), "{text}");
+}

@@ -348,9 +348,12 @@ fn names(text: &str, folder: &str) -> bool {
 	})
 }
 
-/// The piece that an agent works on: the one named in its task, else the one
+/// The piece that an agent works on, or is about to: the one named in its task, else the one
 /// whose folder is named there, else its parent's.
-fn piece_for(
+///
+/// # Errors
+/// That the record could not be read.
+pub fn piece_for(
 	read: &Connection,
 	project: &str,
 	began: &Began,

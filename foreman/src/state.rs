@@ -14,6 +14,7 @@ use rusqlite::Connection;
 
 use crate::{
 	agent::{self, Agent},
+	agent_notes,
 	approval::{self, Approval},
 	code::{self, Code},
 	flag::{self, Flag},
@@ -150,6 +151,9 @@ pub struct State {
 	pub agents: Vec<Agent>,
 	/// Those that ended with work left lying.
 	pub unfinished: Vec<Agent>,
+	/// The open pieces on which nobody is at work, though an agent left notes
+	/// for the next, with what the newest of these is.
+	pub left: Vec<(PieceId, String)>,
 	/// What is to be done now.
 	pub due: Vec<FollowUp>,
 	/// What is to be done later.
@@ -1224,8 +1228,18 @@ pub fn look(
 		let known = (plan.as_ref(), &*agents);
 		crate::now::all(store.read(), project, &sessions, known, now)?
 	};
+	let mut left = Vec::new();
+	for look in open.iter().filter(|it| it.agents.is_empty()) {
+		let id = look.piece.id;
+		let on = Subject::Piece(id);
+		let notes = agent_notes::on(store.read(), project, &on)?;
+		if let Some(newest) = agent_notes::standing(&notes, &[]).first() {
+			left.push((id, newest.head(now)));
+		}
+	}
 	Ok(State {
 		now,
+		left,
 		now_on,
 		project: project.clone(),
 		handed: crate::handover::under_way(store.read())?,

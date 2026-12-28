@@ -67,12 +67,15 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		 ALTER TABLE agents DROP COLUMN cost;
 		 ALTER TABLE agents DROP COLUMN cost_total;
 		 ALTER TABLE agents DROP COLUMN cost_run;";
-	let eighth = "DROP TABLE session_runs;
+	let eighth = "DROP TABLE session_runs; DROP TABLE agent_notes;
 		 ALTER TABLE sessions DROP COLUMN is_working;
 		 ALTER TABLE sessions DROP COLUMN turned_at;
 		 ALTER TABLE agents DROP COLUMN left_since;";
 	let seventh = format!("{eighth}{seventh}");
-	// The tables of the plans came with the fifth.
+	// The tables of the plans came with the fifth, that of handing over with the
+	// fourth.
+	let hands = "ALTER TABLE handoffs DROP COLUMN agent;
+		 ALTER TABLE handoffs DROP COLUMN name;";
 	let rows = "ALTER TABLE plan_rows DROP COLUMN begun_at;
 		 ALTER TABLE plan_rows DROP COLUMN built_at;";
 	for (version, without) in [
@@ -83,10 +86,10 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		(2, format!("{seventh}{sixth}{fifth}{fourth}{third}{second}")),
 		(3, format!("{seventh}{sixth}{fifth}{fourth}{third}")),
 		(4, format!("{seventh}{sixth}{fifth}{fourth}")),
-		(5, format!("{seventh}{sixth}{fifth}")),
-		(6, format!("{seventh}{sixth}{rows}")),
-		(7, format!("{seventh}{rows}")),
-		(8, format!("{eighth}{rows}")),
+		(5, format!("{seventh}{sixth}{fifth}{hands}")),
+		(6, format!("{seventh}{sixth}{rows}{hands}")),
+		(7, format!("{seventh}{rows}{hands}")),
+		(8, format!("{eighth}{rows}{hands}")),
 	] {
 		let ground = Ground::new();
 		drop(ground.store());

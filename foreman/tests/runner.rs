@@ -896,6 +896,15 @@ fn a_job_that_is_handed_over_goes_on_by_itself() {
 	assert!(!tick().contains("handed over"), "it is told once");
 	assert!(!page().contains("handed over"), "{}", page());
 	assert!(is_gone(act));
+	// The notes stay with the piece.
+	let on = foreman::piece::Subject::Piece(foreman::piece::PieceId(1));
+	let store = yard.ground.store();
+	let kept =
+		foreman::agent_notes::on(store.read(), &yard.ground.project(), &on)
+			.expect("they are read");
+	assert_eq!(kept.len(), 1);
+	let head = kept[0].head(kept[0].at);
+	assert!(head.starts_with("handover · the session · "), "{head}");
 }
 
 /// Where nothing follows if it passed, nobody is asked for.
@@ -1723,4 +1732,70 @@ fn a_job_in_a_folder_with_other_code_is_refused() {
 	let from = format!("quick checks ran in {}", yard.ground.project());
 	assert!(page.contains(&from), "{page}");
 	assert!(page.contains("where 1 file is other than here"), "{page}");
+}
+
+/// An agent writes down where it is without knowing its piece, and who wrote it
+/// is said only where that is known.
+#[test]
+fn an_agent_keeps_a_note_on_its_piece() {
+	let yard = Yard::new();
+	let note = |folder: &Path, words: &[&str], comes_in: &str| {
+		let mut command = Command::new(env!("CARGO_BIN_EXE_foreman"));
+		command
+			.arg("note")
+			.args(words)
+			.current_dir(folder)
+			.env("HOME", yard.home())
+			.env("USERPROFILE", yard.home())
+			.stdin(Stdio::piped())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped());
+		let mut child = command.spawn().expect("it starts");
+		let mut input = child.stdin.take().expect("it is there");
+		let _ = std::io::Write::write_all(&mut input, comes_in.as_bytes());
+		drop(input);
+		let output = child.wait_with_output().expect("it ends");
+		(output.status.success(), said(&output))
+	};
+	let began = |id: &str, title: &str| {
+		let told = json!({"session": "one", "folder": yard.ground.root,
+			"told": [{"what": "began", "id": id, "title": title,
+				"task": "W-01"}]});
+		ask::answer(&yard.home(), "agents", &told).expect("it is told");
+	};
+	let (is_kept, text) = note(&yard.tree, &["Nobody", "works."], "");
+	assert!(is_kept && text.contains("kept for W-01"), "{text}");
+	began("a1", "Mend it");
+	assert!(note(&yard.tree, &[], "# Left\n- the 'second' bound\n").0);
+	began("a2", "Look");
+	fs::write(yard.ground.folder.join("n.md"), "From a file.").expect("made");
+	let file = ["--piece", "W-01", "--file", "../n.md"];
+	assert!(note(&yard.ground.root, &file, "").0);
+	for (words, comes_in, why) in [
+		(&[][..], " \n", "is empty"),
+		(&["--file", "gone.md"], "", "cannot be read"),
+		(&["--file", "../n.md", "too"], "", "not both"),
+		(&["--pice", "W-01", "x"], "", "no option --pice"),
+		(&["--piece", "W-77", "x"], "", "W-77"),
+		(&[], &*"x".repeat(25 * 1024), "longer than 24 KB"),
+	] {
+		let (is_kept, text) = note(&yard.tree, words, comes_in);
+		assert!(!is_kept && text.contains(why), "{why}: {text}");
+	}
+	let store = yard.ground.store();
+	let on = foreman::piece::Subject::Piece(foreman::piece::PieceId(1));
+	let project = yard.ground.project();
+	let notes = foreman::agent_notes::on(store.read(), &project, &on);
+	let notes: Vec<_> = notes
+		.expect("they are read")
+		.into_iter()
+		.map(|it| (it.by.name.clone().unwrap_or_default(), it.gist()))
+		.collect();
+	let expected = [
+		("one of \"Mend it\", \"Look\"", "From a file."),
+		("Mend it", "Left the 'second' bound"),
+		("the session", "Nobody works."),
+	];
+	let expected = expected.map(|(by, text)| (by.into(), text.into()));
+	assert_eq!(notes, expected);
 }

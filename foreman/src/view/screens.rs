@@ -13,6 +13,7 @@ use super::{
 };
 use crate::{
 	agent::Agent,
+	agent_notes::{AgentNote, NoteKind},
 	flag::Flag,
 	follow::{Due, FollowUp},
 	happened::Event,
@@ -1187,8 +1188,8 @@ fn whole_row(number: u32, found: &Found) -> Vec<Band> {
 	bands
 }
 
-/// The text of a bead, wrapped into the room there is.
-fn bead(text: &str, room: Room) -> Vec<Band> {
+/// A text that somebody wrote, wrapped into the room there is.
+fn text_whole(what: &str, text: &str, room: Room) -> Vec<Band> {
 	let wide = usize::from(room.wide).saturating_sub(6).max(20);
 	let rows = text.lines().enumerate().flat_map(|(at, text)| {
 		let text = crate::text::plain(text).replace('\t', "    ");
@@ -1199,7 +1200,7 @@ fn bead(text: &str, room: Room) -> Vec<Band> {
 	vec![Band::Boxes(vec![Panel {
 		grows: true,
 		..panel(
-			"Bead",
+			what,
 			Tag::Heading,
 			"o opens a file it names",
 			rows.collect(),
@@ -1545,6 +1546,36 @@ fn decision_rows(decision: &Decision, now: Moment, room: usize) -> Vec<Row> {
 	rows
 }
 
+/// The box with what the agents of a piece left, the newest first.
+fn notes_panel(notes: &[AgentNote], now: Moment) -> Panel {
+	let row = |note: &AgentNote| {
+		let tag = match note.kind {
+			NoteKind::LastWords => Tag::Older,
+			_ => Tag::Heading,
+		};
+		let by = note.by.name.as_deref().unwrap_or("not known by whom");
+		Row::of(
+			&Key::Note(note.kind, note.id),
+			vec![
+				part(format!("{:<12}", note.kind.name()), &[tag]),
+				bare(note.gist()),
+			],
+			vec![muted(format!(
+				"{} · {}",
+				crate::text::clip(by, 30),
+				note.at.label(now)
+			))],
+		)
+	};
+	let rows = notes.iter().map(row).collect();
+	panel(
+		"Notes of its agents",
+		Tag::Heading,
+		"Enter shows one whole",
+		rows,
+	)
+}
+
 /// The box with a piece's reviews.
 fn reviews_panel(reviews: &[Review], now: Moment) -> Panel {
 	let row = |review: &Review| {
@@ -1743,6 +1774,10 @@ fn whole(
 			let one = panel("Retired by you", Tag::Heading, "", vec![row]);
 			bands.push(Band::Boxes(vec![one]));
 		}
+		if found.shows == Some(id) && !found.agent_notes.is_empty() {
+			let one = notes_panel(&found.agent_notes, state.now);
+			bands.push(Band::Boxes(vec![one]));
+		}
 		bands.push(Band::Boxes(vec![happened]));
 		return (name_of(found, id), bands);
 	};
@@ -1764,6 +1799,10 @@ fn whole(
 	}
 	if !look.reviews.is_empty() {
 		let one = reviews_panel(&look.reviews, state.now);
+		bands.push(Band::Boxes(vec![one]));
+	}
+	if found.shows == Some(id) && !found.agent_notes.is_empty() {
+		let one = notes_panel(&found.agent_notes, state.now);
 		bands.push(Band::Boxes(vec![one]));
 	}
 	bands.push(Band::Boxes(vec![happened, next_panel(look, found)]));
@@ -2243,7 +2282,7 @@ fn keys(screen: &Screen) -> Vec<Named> {
 			vec![BACK, OPEN, letter("e end an approval", 'e'), HELP, QUIT]
 		}
 		Screen::Projects => vec![BACK, OPEN, HELP, QUIT],
-		Screen::Log { .. } | Screen::Bead { .. } => {
+		Screen::Log { .. } | Screen::Text { .. } => {
 			vec![BACK, up, down, page_up, page_down, FILE, HELP, QUIT]
 		}
 		Screen::Help => vec![BACK, up, down, page_up, page_down, QUIT],
@@ -2491,7 +2530,7 @@ pub(crate) fn sheet(
 		Screen::Sessions => "Sessions",
 		Screen::Happened => "What happened",
 		Screen::Projects => "Projects",
-		Screen::Log { title, .. } | Screen::Bead { title, .. } => title,
+		Screen::Log { title, .. } | Screen::Text { title, .. } => title,
 		Screen::Help => "Help",
 	};
 	let mut place = place.to_owned();
@@ -2506,7 +2545,7 @@ pub(crate) fn sheet(
 				..panel("Log", Tag::Heading, "its last lines", rows.collect())
 			}])]
 		}
-		(Screen::Bead { text, .. }, _) => bead(text, room),
+		(Screen::Text { what, text, .. }, _) => text_whole(what, text, room),
 		(_, None) => {
 			let words = vec![muted("Looking …")];
 			vec![Band::Bare(Row::plain(words))]
@@ -2605,11 +2644,11 @@ pub(crate) fn texts(
 	}
 	let is_of_one = matches!(
 		control.screen,
-		Screen::Piece(_) | Screen::PlanRow(_) | Screen::Bead { .. }
+		Screen::Piece(_) | Screen::PlanRow(_) | Screen::Text { .. }
 	);
 	let mut all: Vec<String> =
 		rows().filter(|_| is_of_one).map(text_of).collect();
-	if let Screen::Bead { text, .. } = &control.screen {
+	if let Screen::Text { text, .. } = &control.screen {
 		// As it is, and not as it was wrapped for this window.
 		let line = match control.selected {
 			Some(Key::Line(at)) => text.lines().nth(at),

@@ -442,6 +442,25 @@ fn find_subject(
 	Err(why.unwrap_or_else(|| Trouble::Refused("nothing was given".into())))
 }
 
+/// The project and the piece or wave that a note is on, found as for a job: the
+/// one that is named, or whose code is in this folder.
+///
+/// # Errors
+/// That there is none, or that several may be meant.
+pub fn subject_here(
+	home: &Path,
+	store: &Store,
+	here: &Path,
+	(piece, wave): (Option<&str>, Option<&str>),
+) -> Result<(String, Subject)> {
+	let order = Order {
+		piece: piece.map(str::to_owned),
+		wave: wave.map(str::to_owned),
+		..Order::default()
+	};
+	find_subject(home, store, here, &order)
+}
+
 /// Refuses a job in a folder that does not have the code of the piece or wave it
 /// is for, before it takes its minutes: its result would count for other code.
 /// To measure or to break something, other code may be just what is wanted.

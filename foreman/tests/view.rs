@@ -1553,3 +1553,72 @@ fn the_board_says_what_the_session_does_now() {
 	low.see("Now  B Search · stopped ");
 	low.quit();
 }
+
+/// What agents left on a piece is on its page, each read whole; and the page of
+/// the session names what waits for the next one.
+#[test]
+fn the_notes_of_agents_are_read_on_their_piece() {
+	let project = Project::at_work();
+	let told = json!({"told": [
+		{"what": "ended", "id": "a1", "how": "completed", "has_reported": true,
+			"report": "## Done.\n\nThe bound is in limits.rs.\nAll passed."},
+	]});
+	project.ask("one", "agents", &told);
+	let page = || project.tool("state", json!({})).to_string();
+	assert!(!page().contains("notes left"), "{}", page());
+	let folder = project.home().join(".claude/projects/-app/one/subagents");
+	fs::create_dir_all(&folder).expect("it is made");
+	let said = json!({"type": "assistant", "message": {"content": [
+		{"type": "text", "text": "I look at the sums."},
+		{"type": "text", "text": "Half of the totals add up."}]}});
+	fs::write(folder.join("agent-a3.jsonl"), said.to_string())
+		.expect("it is written");
+	let told = json!({"told": [
+		{"what": "began", "id": "a3", "title": "Go on", "task": "W-04"},
+		{"what": "ended", "id": "a3", "how": "stopped", "has_reported": false},
+	]});
+	project.ask("one", "agents", &told);
+	let left = "notes left for the next agent: last words · Go on";
+	assert!(page().contains(left), "{}", page());
+	let whole = project.tool("state", json!({"piece": "W-04"}));
+	assert!(whole.contains("Fix 3 findings"), "{whole}");
+	assert!(whole.contains("foreman notes W-04 --agents"), "{whole}");
+	let mut shown = Shown::new(&project, (128, 50));
+	shown.see("Refund window");
+	shown.press(ENTER);
+	let text = shown.see("Notes of its agents");
+	shown.keep("agent-notes");
+	assert!(
+		text.contains("last words  Half of the totals add up."),
+		"{text}"
+	);
+	assert!(
+		text.contains("report      Done. The bound is in limits.rs."),
+		"{text}"
+	);
+	shown.click("report      Done. The bound is in limits.rs.");
+	shown.rest();
+	shown.press(ENTER);
+	let text = shown.see("W-04 · report · Fix 3 findings");
+	assert!(text.contains("The bound is in limits.rs."), "{text}");
+	shown.press("\x1b");
+	shown.see("Notes of its agents");
+	shown.quit();
+	let print = |words: &[&str]| {
+		let done = std::process::Command::new(env!("CARGO_BIN_EXE_foreman"))
+			.args(words)
+			.current_dir(&project.ground.root)
+			.env("HOME", project.home())
+			.output()
+			.expect("it runs");
+		let text = |bytes| String::from_utf8(bytes).expect("it is text");
+		(text(done.stdout), text(done.stderr))
+	};
+	let (text, _) = print(&["notes", "W-04", "--agents"]);
+	let at = |words| text.find(words).unwrap_or_else(|| panic!("{text}"));
+	assert!(at("[report") < at("[last words"), "the newest last: {text}");
+	// The text for a pull request has nothing of them.
+	let (text, beside) = print(&["notes", "W-04"]);
+	assert!(!text.contains("limits.rs"), "{text}");
+	assert!(beside.contains("its agents left 2 notes too"), "{beside}");
+}

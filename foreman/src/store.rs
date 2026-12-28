@@ -422,6 +422,20 @@ CREATE TABLE session_runs (
 ALTER TABLE agents ADD COLUMN left_since INTEGER;
 ALTER TABLE plan_rows ADD COLUMN begun_at INTEGER;
 ALTER TABLE plan_rows ADD COLUMN built_at INTEGER;
+CREATE TABLE agent_notes (
+  id INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  piece INTEGER,
+  wave TEXT,
+  agent TEXT,
+  name TEXT,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+CREATE INDEX agent_notes_on ON agent_notes (project, piece, wave);
+ALTER TABLE handoffs ADD COLUMN agent TEXT;
+ALTER TABLE handoffs ADD COLUMN name TEXT;
 PRAGMA user_version = 9;
 ",
 ];
