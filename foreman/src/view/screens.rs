@@ -1926,21 +1926,21 @@ const fn keys(screen: &Screen) -> &'static str {
 			"Esc back   Tab next box   Enter open   f flag   a acknowledge   c \
 			 close a flag   ? help   q quit"
 		}
-		Screen::Plan => "g back   Enter open a row   ? help   q quit",
+		Screen::Plan => "Esc back   Enter open a row   ? help   q quit",
 		Screen::PlanRow(_) => {
 			"Esc back   Tab next box   Enter open   ? help   q quit"
 		}
 		Screen::History => {
-			"h back   Enter open   u bring back   f flag   / search   ? help   q \
+			"Esc back   Enter open   u bring back   f flag   / search   ? help   q \
 			 quit"
 		}
 		Screen::Sessions => {
-			"p back   t give its work to another   ? help   q quit"
+			"Esc back   t give its work to another   ? help   q quit"
 		}
 		Screen::Happened => {
-			"s back   Enter open   e end an approval   ? help   q quit"
+			"Esc back   Enter open   e end an approval   ? help   q quit"
 		}
-		Screen::Projects => "P back   Enter open   ? help   q quit",
+		Screen::Projects => "Esc back   Enter open   ? help   q quit",
 		Screen::Log { .. } | Screen::Help => {
 			"Esc back   ↑ ↓ PgUp PgDn   q quit"
 		}

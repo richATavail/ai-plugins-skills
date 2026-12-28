@@ -698,8 +698,8 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 			if state.item().is_some() && state.moving.is_none() {
 				keys.push("m move");
 			}
-			if state.place != Place::All {
-				keys.push("u up");
+			if state.goes_back() {
+				keys.push("esc back");
 			}
 			if state.moving.is_none() {
 				keys.push("l tab");
@@ -768,12 +768,12 @@ fn draw_keys(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 	// The key that lists the others is there whatever is left out for it.
 	let help = "   ? help";
 	// And so is the way out.
-	let leave = keys.iter().find(|key| key.starts_with("q "));
+	let leave = keys.iter().find(|key| **key == state.leaving());
 	let leave = leave.map_or(0, |key| width(key) + 3);
 	for key in &keys {
 		let gap = if line.is_empty() { " " } else { "   " };
 		let kept = match *key {
-			_ if key.starts_with("q ") => 0,
+			key if key == state.leaving() => 0,
 			"? help" => leave,
 			_ if keys.contains(&"? help") => width(help) + leave,
 			_ => 0,
@@ -818,7 +818,8 @@ const HELP: [(&str, &str); 20] = [
 	("↑ ↓  k j", "move"),
 	("page up, page down, home, end", "move further"),
 	("enter", "open what is selected, or its details"),
-	("u, backspace", "go up"),
+	("esc", "go back a step; what is typed is kept"),
+	("u, backspace", "go up at once"),
 	("1 to 9", "answer the decision with that option"),
 	("r", "resolve the decision, or mark the ticket done"),
 	("d", "drop the decision, or stop tracking the ticket"),
@@ -831,7 +832,6 @@ const HELP: [(&str, &str); 20] = [
 	("s", "show or hide what is done"),
 	("i", "a project's topics only, or what is in them too"),
 	("v", "details beside the list, or beneath the row"),
-	("esc", "leave details or a field; what is typed is kept"),
 	("alt-enter, ctrl-j", "in a field, a new line"),
 	("mouse", "a click opens or answers; the wheel scrolls"),
 	("q, ctrl-c", "quit"),
@@ -1591,7 +1591,7 @@ mod tests {
 			"                                                                   │   4  Something else…",
 			" Unsorted                                                 1 ?  0 ● │",
 			"  S-0RPC  Dec 22                                                   │  Raised by Claude in S-4KT2 \"Dec 22\", Dec",
-			" 1-9 answer   r resolve   d drop   b batch   m move   u up   l tab   s show done   i fold   ? help   q quit",
+			" 1-9 answer   r resolve   d drop   b batch   m move   esc back   l tab   s show done   i fold   ? help   q quit",
 		];
 		assert_eq!(text(&screen), expected);
 		assert!(places.seen.is_side);
@@ -1756,7 +1756,7 @@ mod tests {
 			is("d drop", KeyCode::Char('d')),
 			is("b batch", KeyCode::Char('b')),
 			is("m move", KeyCode::Char('m')),
-			is("u up", KeyCode::Char('u')),
+			is("esc back", KeyCode::Esc),
 			is("l tab", KeyCode::Char('l')),
 			is("s show done", KeyCode::Char('s')),
 			is("i fold", KeyCode::Char('i')),

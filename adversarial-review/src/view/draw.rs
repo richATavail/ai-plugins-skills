@@ -1037,7 +1037,7 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 		Mode::Help => vec!["any key back"],
 		Mode::Sums => vec!["↑ ↓ scroll", "any other key back"],
 		Mode::List if state.place == Place::Kinds => {
-			vec!["enter choose", "u all reviews", "? help", "q quit"]
+			vec!["enter choose", "esc all reviews", "? help", "q quit"]
 		}
 		Mode::List if state.place == Place::Picking => picking_keys(state),
 		Mode::List => {
@@ -1070,7 +1070,7 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 				}
 			}
 			if is_within {
-				keys.push("u all reviews");
+				keys.push("esc all reviews");
 			}
 			keys.push("n new review");
 			if !is_within && !state.rows.is_empty() {
@@ -1096,7 +1096,11 @@ fn picking_keys(state: &State) -> Vec<&'static str> {
 	let mut keys = match state.new.hand {
 		Hand::Waiting(..) => return vec!["x take it back", "q quit"],
 		Hand::Taken(_) => {
-			return vec!["u all reviews", "n change what is picked", "q quit"];
+			return vec![
+				"esc all reviews",
+				"n change what is picked",
+				"q quit",
+			];
 		}
 		Hand::Choosing | Hand::Other => Vec::new(),
 	};
@@ -1116,7 +1120,7 @@ fn picking_keys(state: &State) -> Vec<&'static str> {
 	if state.new.kind == Kind::Code {
 		keys.push("c clear");
 	}
-	keys.extend(["u back", "? help", "q quit"]);
+	keys.extend(["esc back", "? help", "q quit"]);
 	keys
 }
 
@@ -1192,7 +1196,7 @@ const HELP: [(&str, &str); 20] = [
 	("↑ ↓  k j", "move"),
 	("page up, page down, home, end", "move further"),
 	("enter", "open a review, or go into a finding's details"),
-	("u, backspace", "go up to all reviews"),
+	("u, backspace", "go up to all reviews at once"),
 	(
 		"1  2  3",
 		"the finding is fixed, is no defect, or is for later",
@@ -1212,10 +1216,7 @@ const HELP: [(&str, &str); 20] = [
 	),
 	("s", "show or hide what is done"),
 	("v", "put the details beside the list, or beneath the row"),
-	(
-		"esc",
-		"leave the details, or a field: what is typed is kept",
-	),
+	("esc", "go back a step; what is typed is kept"),
 	("alt-enter, ctrl-j", "in a field, a new line"),
 	(
 		"mouse",
@@ -2629,7 +2630,7 @@ export async function charge(card: Card, order: Order) {
 				"  src/checkout/charge.ts:6   o opens it",
 				"  5   for (let n = 0; n < TRIES; n++) {",
 				" ▸6     const paid = await bank.charge(card, newKey())",
-				"1-3 decide   o open in editor   u all reviews   n new review",
+				"1-3 decide   o open in editor   esc all reviews   n new review",
 			],
 		);
 		assert_eq!(places.code, Some(Rect::new(0, 19, 112, 10)));
@@ -3374,7 +3375,7 @@ export async function charge(card: Card, order: Order) {
 			&[
 				"Zed has it",
 				"is at work, and begins with this once",
-				"u all",
+				"esc all",
 			],
 		);
 	}

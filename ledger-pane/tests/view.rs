@@ -217,17 +217,27 @@ fn the_way_back_to_foreman_is_named_and_works() {
 	let options = ["--from-foreman", "--decision", &id];
 	for way in ["q", "\x1b", "click"] {
 		let mut shown = Shown::opened(&held.path, &options);
-		shown.see("q back to foreman");
+		shown.see("esc back to foreman");
 		assert!(!shown.screen.screen().contents().contains("q quit"));
 		if way == "click" {
 			thread::sleep(STILL);
-			shown.click(shown.place_of("q back to foreman"));
+			shown.click(shown.place_of("esc back to foreman"));
 		} else {
 			shown.press(way);
 		}
 		assert!(shown.end(), "{way}");
 		assert!(shown.is_put_back(), "{way}");
 	}
+	// Whoever went further goes back a step at a time.
+	let mut shown = Shown::opened(&held.path, &["--from-foreman"]);
+	shown.see("esc back to foreman");
+	shown.press("\r");
+	shown.see("All › project");
+	shown.see("q back to foreman");
+	shown.press("\x1b");
+	shown.see("esc back to foreman");
+	shown.press("\x1b");
+	assert!(shown.end());
 	// By itself it leads nowhere else, and Esc does not end it.
 	let mut shown = Shown::new(&held.path);
 	shown.see("q quit");

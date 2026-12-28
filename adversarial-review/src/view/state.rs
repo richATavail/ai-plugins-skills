@@ -44,6 +44,17 @@ pub(crate) enum Place {
 	Picking,
 }
 
+impl Place {
+	/// How many steps from the project's reviews it is.
+	const fn tier(&self) -> usize {
+		match self {
+			Self::Reviews => 0,
+			Self::Findings(_) | Self::Kinds => 1,
+			Self::Picking => 2,
+		}
+	}
+}
+
 /// One row of the list.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Row {
@@ -290,6 +301,8 @@ pub(crate) struct Seen {
 pub(crate) struct State {
 	/// Whether foreman's view opened this one, and is waited for to come back.
 	pub(crate) is_from_foreman: bool,
+	/// Where it was when the first key was pressed.
+	came_to: Option<Place>,
 	/// The project's folder.
 	pub(crate) root: PathBuf,
 	/// Its name: the folder's.
@@ -357,6 +370,7 @@ impl State {
 		let name = root.file_name().unwrap_or(root.as_os_str());
 		Self {
 			is_from_foreman: false,
+			came_to: None,
 			project: name.to_string_lossy().into_owned(),
 			root,
 			place: Place::Reviews,
@@ -797,12 +811,39 @@ impl State {
 	}
 
 	/// How the key that leaves is named: by where it leads to.
-	pub(crate) const fn leaving(&self) -> &'static str {
-		if self.is_from_foreman {
-			"q back to foreman"
-		} else {
-			"q quit"
+	pub(crate) fn leaving(&self) -> &'static str {
+		match (self.is_from_foreman, self.goes_back()) {
+			(true, false) => "esc back to foreman",
+			(true, true) => "q back to foreman",
+			(false, _) => "q quit",
 		}
+	}
+
+	/// Whether the details lie beneath their row, where they are left by a key
+	/// of their own.
+	const fn is_within(&self) -> bool {
+		self.is_open && !self.seen.is_side
+	}
+
+	/// Whether Esc goes back within this view: out of the details, or up a tier.
+	/// Opened from foreman, it goes no further up than where that led to.
+	pub(crate) fn goes_back(&self) -> bool {
+		let start = self.came_to.as_ref().filter(|_| self.is_from_foreman);
+		let top = start.map_or(0, Place::tier);
+		self.is_within() || self.place.tier() > top
+	}
+
+	/// Esc, which goes back in every view alike: a step within this one, else
+	/// to foreman's where that opened it.
+	fn go_back(&mut self) -> Option<Act> {
+		if self.is_within() {
+			self.close();
+		} else if self.goes_back() {
+			self.up();
+		} else if self.is_from_foreman {
+			return self.list_key(KeyCode::Char('q'));
+		}
+		None
 	}
 
 	/// Takes note of what a drawing showed.
@@ -1120,6 +1161,9 @@ impl State {
 
 	/// Does what a key pressed in the list does.
 	fn list_key(&mut self, code: KeyCode) -> Option<Act> {
+		if self.came_to.is_none() {
+			self.came_to = Some(self.place.clone());
+		}
 		if self.place == Place::Picking
 			&& let Some(act) = self.picking_key(code)
 		{
@@ -1134,17 +1178,7 @@ impl State {
 			KeyCode::Home => self.move_by(isize::MIN),
 			KeyCode::End => self.move_by(isize::MAX),
 			KeyCode::Enter => self.enter(),
-			// As in foreman's own view, where it goes back.
-			KeyCode::Esc
-				if self.is_from_foreman
-					&& (self.seen.is_side || !self.is_open) =>
-			{
-				if self.place == Place::Reviews {
-					return Some(Act::Quit);
-				}
-				self.up();
-			}
-			KeyCode::Esc => self.close(),
+			KeyCode::Esc => return self.go_back(),
 			KeyCode::Backspace | KeyCode::Char('u') => self.up(),
 			KeyCode::Char('q') => return Some(Act::Quit),
 			KeyCode::Char('?') => self.mode = Mode::Help,

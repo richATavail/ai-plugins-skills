@@ -294,13 +294,13 @@ fn the_way_back_to_foreman_is_named_and_works() {
 		let mut shown =
 			Shown::opened(&project.root(), None, &["--from-foreman"]);
 		shown.see("2 open");
-		shown.see("q back to foreman");
+		shown.see("esc back to foreman");
 		shown.press("\r");
-		shown.see("u all reviews");
+		shown.see("esc all reviews");
 		shown.see("q back to foreman");
 		if way == "\x1b" {
 			shown.press(way);
-			shown.see("enter open");
+			shown.see("esc back to foreman");
 		}
 		shown.press(way);
 		assert!(shown.end(), "{way}");
