@@ -643,6 +643,7 @@ impl Judge<'_> {
 			open: &self.open_of(&subject),
 			reviews: &[],
 			holds: &outcome::holds(self.read, self.project, &subject)?,
+			folder: standing.worktree.as_deref(),
 			quick_ignore: &self.settings.quick_ignore,
 		};
 		let full =
@@ -682,6 +683,7 @@ impl Judge<'_> {
 			open: &self.open_of(&subject),
 			reviews: &its,
 			holds: &outcome::holds(self.read, self.project, &subject)?,
+			folder: standing.worktree.as_deref(),
 			quick_ignore: &self.settings.quick_ignore,
 		};
 		let mut steps = evidence.steps(

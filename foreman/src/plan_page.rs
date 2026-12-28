@@ -429,8 +429,15 @@ pub fn in_line(look: &Look) -> String {
 		parts.push(format!("not in the plan: {}", ids.join(", ")));
 	}
 	if !look.loose.is_empty() {
+		/// The most that are named here.
+		const FEW: usize = 5;
+		let which = if look.loose.len() > FEW {
+			" (plan, action show, names them)".to_owned()
+		} else {
+			format!(": {}", line(&look.loose.join(", ")))
+		};
 		parts.push(format!(
-			"{} in no row",
+			"{} in no row{which}",
 			counted(look.loose.len(), "open ticket")
 		));
 	}

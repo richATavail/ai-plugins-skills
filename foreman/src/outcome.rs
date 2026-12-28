@@ -36,6 +36,9 @@ pub enum StepState {
 		files: Vec<String>,
 		/// Why it still holds, as the orchestrator said.
 		holds: Option<String>,
+		/// The folder it ran in, where that is another than the one it is for:
+		/// nothing need have changed since then.
+		ran_in: Option<String>,
 	},
 	/// It passed, on code that cannot be compared any more, or was never
 	/// told, for this reason.
@@ -90,6 +93,8 @@ pub struct Evidence<'a> {
 	pub reviews: &'a [Review],
 	/// What was said to hold.
 	pub holds: &'a [Hold],
+	/// The folder that its code is in, where that is there.
+	pub folder: Option<&'a Path>,
 	/// Files that do not make the quick checks older, by patterns.
 	pub quick_ignore: &'a [String],
 }
@@ -265,6 +270,7 @@ impl Evidence<'_> {
 					holds: Some(
 						"the person's settings let such files out".into(),
 					),
+					ran_in: None,
 				}
 			}
 			Compared::Older(files) => StepState::Older {
@@ -278,6 +284,7 @@ impl Evidence<'_> {
 							&& it.tree == now.tree
 					})
 					.map(|it| it.why.clone()),
+				ran_in: None,
 			},
 			Compared::Unknown => {
 				StepState::Unknown("git no longer has the code it ran on")
@@ -323,7 +330,17 @@ impl Evidence<'_> {
 		}
 		match &job.code {
 			RanOn::Known(code) => {
-				self.passed_on(code, step, part.unwrap_or_default())
+				let mut state =
+					self.passed_on(code, step, part.unwrap_or_default());
+				if let StepState::Older { ran_in, .. } = &mut state
+					&& job.host.is_empty()
+				{
+					let own = self.folder.map(crate::project::written);
+					*ran_in = own
+						.is_some_and(|own| own != job.folder)
+						.then(|| job.folder.clone());
+				}
+				state
 			}
 			RanOn::Changed => StepState::Unknown("files changed while it ran"),
 			RanOn::Unconfirmed => StepState::Unknown("code not confirmed"),

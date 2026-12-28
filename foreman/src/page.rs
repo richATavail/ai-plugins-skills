@@ -73,7 +73,20 @@ pub(crate) fn step_words(line: &StepLine) -> Option<String> {
 		StepState::Passed | StepState::LeftOut(_) => return None,
 		StepState::Missing => format!("no {title}{of} yet"),
 		StepState::Running(_) => format!("{title}{of} running"),
-		StepState::Older { files, holds } => {
+		StepState::Older {
+			files,
+			holds,
+			ran_in: Some(folder),
+		} => format!(
+			"{title}{of} ran in {}, where {} other than here{}",
+			said(folder),
+			counted_are(files.len()),
+			holds
+				.as_ref()
+				.map(|why| format!(", said to hold: {}", said(why)))
+				.unwrap_or_default()
+		),
+		StepState::Older { files, holds, .. } => {
 			let holds = holds
 				.as_ref()
 				.map(|why| format!(", said to hold: {}", said(why)));
@@ -86,6 +99,12 @@ pub(crate) fn step_words(line: &StepLine) -> Option<String> {
 		StepState::Unknown(why) => format!("{title}{of}: {why}"),
 		StepState::Failed(why) => format!("{title}{of} failed: {}", said(why)),
 	})
+}
+
+/// So many files, and whether that is one or more of them.
+fn counted_are(files: usize) -> String {
+	let verb = if files == 1 { "is" } else { "are" };
+	format!("{} {verb}", counted(files, "file"))
 }
 
 /// What something landed without, and why.

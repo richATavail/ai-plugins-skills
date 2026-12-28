@@ -597,6 +597,19 @@ pub fn was_on(
 	)?)
 }
 
+/// Whether any agent was at work in a project at a moment, on a piece or not.
+///
+/// # Errors
+/// That it could not be read.
+pub fn was_any(read: &Connection, project: &str, at: Moment) -> Result<bool> {
+	Ok(read.query_row(
+		"SELECT EXISTS (SELECT 1 FROM agents WHERE project = ?1
+			AND began_at <= ?2 AND (ended_at IS NULL OR ended_at >= ?2))",
+		params![project, at.0],
+		|row| row.get(0),
+	)?)
+}
+
 /// The agents of a project's open pieces that ended with work left lying, and
 /// after which no other was started on the same piece.
 ///

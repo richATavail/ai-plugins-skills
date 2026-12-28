@@ -322,7 +322,8 @@ pub fn give(
 	println!(
 		"foreman has this job now, as job {job} of {subject}. Who coordinates \
 		 is told once it is over, {next}.\nHand over whatever else is to run, \
-		 and do not wait for it: an agent then ends with its report. {code}."
+		 and do not wait for it: an agent ends with its report now, and who \
+		 coordinates goes on with other work or ends the turn. {code}."
 	);
 	Ok(0)
 }
@@ -589,7 +590,9 @@ fn who(
 	const FRESH: &str = "start a fresh agent for it, of a small size where it \
 		only has to judge a result, and give it these notes";
 	let mut had_agent = false;
+	let mut had_any = false;
 	for (it, _) in its {
+		had_any |= agent::was_any(read, project, it.created_at)?;
 		let Subject::Piece(id) = it.subject else {
 			// Which agent works for a wave as a whole is not known.
 			continue;
@@ -611,6 +614,8 @@ fn who(
 	}
 	Ok(if had_agent {
 		FRESH.into()
+	} else if !had_any {
+		"go on yourself: no agent was at work when it was handed over".into()
 	} else {
 		format!(
 			"go on yourself where you handed it over yourself, for no agent is \

@@ -50,6 +50,9 @@ its exit code; 124 at its time limit, and 137 at its memory limit. Without
   --why <text>      with break: what is broken, and to see what
   --in-copy         with break: the fault is put into a copy only, never into
                     this folder, which is then not said to perhaps hold it
+  --anyway          run it though this folder does not have the code of the
+                    piece or wave; build, quick, full and system are refused
+                    there otherwise, since the result would not count
   --on <name>       it uses another computer, by that name; the result counts
                     once the command prints which commit that has, whole, in a
                     line of its own: foreman-code: <commit>
@@ -57,7 +60,8 @@ its exit code; 124 at its time limit, and 137 at its memory limit. Without
   --then <file>     hand the job over and end: once it is over, who coordinates
                     gets the result with the notes in this file, which
                     is best written outside the worktree
-  --if-failed <file> the same, and a fresh agent is wanted only if it failed
+  --if-failed <file> the same, and the notes come only if it failed; if it
+                    passed, who coordinates gets one line that says so
 
 The work is recorded in Claude Code, by the plugin of the same name.
 ";
@@ -97,6 +101,10 @@ fn order(words: &[&str]) -> Result<Order, String> {
 		}
 		if word == "--in-copy" {
 			order.is_in_copy = true;
+			continue;
+		}
+		if word == "--anyway" {
+			order.is_anyway = true;
 			continue;
 		}
 		if word == "--alone" {

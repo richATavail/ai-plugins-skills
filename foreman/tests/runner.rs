@@ -1390,7 +1390,8 @@ fn the_notes_go_to_who_is_at_work() {
 	};
 	news(1);
 	let own = yard.news();
-	assert!(own.contains("go on yourself"), "{own}");
+	assert!(own.contains("go on yourself: no agent was"), "{own}");
+	assert!(!own.contains("start a fresh agent"), "{own}");
 	assert!(!own.contains("agent that did so"), "{own}");
 	agent("a1");
 	news(2);
@@ -1530,4 +1531,67 @@ fn a_landing_without_a_check_asks_why_once() {
 		"input": {"action": "explain", "piece": "W-09", "why": "x"}});
 	let said = ask::answer(&yard.home(), "tool", &given);
 	assert!(said.is_err());
+}
+
+/// A job in a folder without the code of its piece is refused before it takes
+/// its time, and says where to run it; whoever means other code can say so, and
+/// is then told where the result is from.
+#[test]
+fn a_job_in_a_folder_with_other_code_is_refused() {
+	let yard = Yard::new();
+	let root = yard.ground.root.clone();
+	let run = |folder: &Path, words: &[&str]| {
+		let words = [words, &["--", "git", "--version"]].concat();
+		done(&mut yard.runner(folder, "", &words))
+	};
+	let quick = ["--piece", "W-01", "--as", "quick"];
+	let (code, said) = run(&root, &quick);
+	assert_eq!(code, 2, "{said}");
+	let tree =
+		foreman::project::written(&yard.tree.canonicalize().expect("there"));
+	assert!(said.contains(&format!("Run foreman in {tree}")), "{said}");
+	assert_eq!(yard.jobs().len(), 0);
+	// Nothing is handed over for later either.
+	let notes = yard.ground.folder.join("notes.md");
+	fs::write(&notes, "Judge it.").expect("so");
+	let notes = notes.to_str().expect("a text");
+	let (code, said) = run(&root, &[&quick[..], &["--then", notes]].concat());
+	assert_eq!(code, 2, "{said}");
+	// Another folder at the piece's commit has its code, and so does the wave's
+	// once the piece is in it.
+	let other = yard.ground.folder.join("other");
+	let at = other.to_str().expect("a text");
+	git(&root, &["worktree", "add", "-q", "--detach", at, "side"]);
+	assert_eq!(run(&other, &quick).0, 0);
+	let wave = yard.ground.worktree("wave");
+	assert_eq!(run(&wave, &quick).0, 2);
+	git(&wave, &["merge", "-q", "--no-ff", "-m", "bring", "side"]);
+	assert_eq!(run(&wave, &quick).0, 0);
+	// To measure other code may be the point, and another computer has its own.
+	for more in [
+		&["--piece", "W-01", "--as", "measure"][..],
+		&["--piece", "W-01", "--as", "system", "--on", "far"],
+	] {
+		assert_eq!(run(&root, more).0, 0);
+	}
+	// A piece without a commit is where the main branch is; its changes are
+	// not.
+	let fresh = yard.ground.worktree("fresh");
+	yard.tool(
+		"piece",
+		json!({"action": "start", "name": "Fresh", "worktree": fresh}),
+	);
+	let quick = ["--piece", "W-02", "--as", "quick"];
+	assert_eq!(run(&root, &quick).0, 0);
+	fs::write(fresh.join("new.txt"), "x").expect("it is written");
+	let (code, said) = run(&root, &quick);
+	assert_eq!(code, 2, "{said}");
+	assert_eq!(run(&fresh, &quick).0, 0);
+	git(&fresh, &["add", "new.txt"]);
+	let (code, said) = run(&root, &[&quick[..], &["--anyway"]].concat());
+	assert_eq!(code, 0, "{said}");
+	let page = yard.tool("state", json!({"piece": "W-02"}));
+	let from = format!("quick checks ran in {}", yard.ground.project());
+	assert!(page.contains(&from), "{page}");
+	assert!(page.contains("where 1 file is other than here"), "{page}");
 }

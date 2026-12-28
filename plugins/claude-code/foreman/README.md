@@ -225,6 +225,10 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
   you see while they run. Until all is checked again, the folder is said to perhaps still hold the fault. Where a test breaks things only
   in a copy, the session can say so with `--in-copy`, and the view shows that it was said.
 - Any other job has 3 hours, or `--minutes`.
+- **A job runs on the code of the folder it is started in.** For a piece or wave whose code is not there, foreman refuses a build or a
+  check before it takes its time, and names the folder to start it in. That a script goes there by itself is not enough. `--anyway` runs
+  it all the same; the state page then says where the result is from. `measure` and `break` run anywhere, as do reviewers' copies,
+  clones, and jobs on another computer.
 - At a limit, everything the job started is stopped. When a job is over, what it left running is stopped too, except
   build servers you name.
 - It prints one line, and the end of the log where a job failed. The logs are in `~/.claude/foreman/logs/`.
@@ -240,7 +244,7 @@ what the job is for, what counts as passed and what comes next, and ends:
 
 ```sh
 foreman run --piece W-12 --as full --then notes.md -- ./gates.sh        # who coordinates is told, with the notes
-foreman run --piece W-12 --as full --if-failed notes.md -- ./gates.sh   # and needs a fresh agent only if it failed
+foreman run --piece W-12 --as full --if-failed notes.md -- ./gates.sh   # one line if it passed, the notes if not
 ```
 
 foreman does the job by itself, in the same line and with the same limits, also when Claude Code is closed. You can stop it in the view.

@@ -249,7 +249,9 @@ fn worth_knowing(look: &PieceLook, state: &State) -> Vec<Part> {
 		parts.push(part(words, &[Tag::Failed]));
 	}
 	let older = look.steps.iter().find_map(|line| match &line.state {
-		StepState::Older { files, holds: None } => Some(format!(
+		StepState::Older {
+			files, holds: None, ..
+		} => Some(format!(
 			"{} older by {}",
 			short(line.step),
 			counted(files.len(), "file")
@@ -1258,11 +1260,18 @@ fn step_words(line: &StepLine, found: &Found) -> String {
 		StepState::Missing => "no result yet".into(),
 		StepState::LeftOut(why) => format!("left out: {why}"),
 		StepState::Running(at) => format!("since {}", since(*at, now)),
-		StepState::Older { files, holds } => {
+		StepState::Older {
+			files,
+			holds,
+			ran_in,
+		} => {
 			let holds = holds.as_ref().map(|why| format!(", holds: {why}"));
+			let place = ran_in.as_ref().map(|it| format!(", ran in {it}"));
 			format!(
-				"older by {}{}",
+				"{} by {}{}{}",
+				if place.is_some() { "differs" } else { "older" },
 				counted(files.len(), "file"),
+				place.unwrap_or_default(),
 				holds.unwrap_or_default()
 			)
 		}

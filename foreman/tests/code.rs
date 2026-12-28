@@ -180,6 +180,7 @@ fn a_result_of_earlier_code_is_older_until_it_is_said_to_hold() {
 			open: &[],
 			reviews: &[],
 			holds,
+			folder: None,
 			quick_ignore: ignore,
 		}
 		.step(Step::Quick, &[])
@@ -190,6 +191,7 @@ fn a_result_of_earlier_code_is_older_until_it_is_said_to_hold() {
 	let older = |holds| StepState::Older {
 		files: vec!["a.txt".into()],
 		holds,
+		ran_in: None,
 	};
 	assert_eq!(look(&now, &[]), older(None));
 	let held = older(Some("only a comment".into()));
@@ -217,6 +219,7 @@ fn a_job_does_a_step_only_when_it_passed_on_known_code() {
 			open: &[],
 			reviews: &[],
 			holds: &[],
+			folder: None,
 			quick_ignore: &[],
 		}
 		.step(Step::Quick, &[])
@@ -261,6 +264,7 @@ fn full_checks_may_be_done_part_by_part() {
 			open: &[],
 			reviews: &[],
 			holds: &[],
+			folder: None,
 			quick_ignore: &[],
 		}
 		.step(Step::Full, &parts)
@@ -295,6 +299,7 @@ fn a_review_does_the_step_by_what_it_looked_at() {
 			open: &[],
 			reviews,
 			holds: &[],
+			folder: None,
 			quick_ignore: &[],
 		}
 		.step(step, &[])
@@ -396,6 +401,7 @@ fn a_piece_in_a_wave_has_the_waves_full_checks() {
 		open: &[],
 		reviews: &[],
 		holds: &[],
+		folder: None,
 		quick_ignore: &[],
 	};
 	let piece = Piece {

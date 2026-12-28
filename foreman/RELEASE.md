@@ -2,6 +2,18 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.4.1**
+
+Mended after the first real piece of work on 0.4.0:
+
+- **A build or check for a piece is refused in a folder that does not have the piece's code,** before it takes its minutes, and foreman names the folder to start it in. Before, it ran, counted for the other code, and the piece only said "older by 13 files". `--anyway` runs it all the same.
+- A result that is from another folder says so, `quick checks ran in …`, in place of "older".
+- The message on a job that was handed over says only "go on yourself" where no agent was at work when that was done.
+- The state page names the open tickets that no row of the plan has, up to five.
+- `foreman run --help` says what comes of `--if-failed` when the job passes: one line that says so.
+
+After the update, type `/reload-plugins` in every open chat. Nothing in the record changes.
+
 **New in 0.4.0**
 
 - **Open files from the view.** `o`, or a click on its name, opens a file that a piece, a row of the plan, a question, a bead or a log names, in your editor and at its line. A piece's own worktree comes first. You can set a program for each kind of file, for all projects or one, under `[open]`.

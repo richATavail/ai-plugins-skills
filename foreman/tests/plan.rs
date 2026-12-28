@@ -1338,3 +1338,26 @@ fn a_review_that_could_not_be_read_is_not_missing() {
 		assert_eq!(page.contains("r1 complete"), has_review, "{page}");
 	}
 }
+
+/// The state page names the open tickets that no row has, where they are few.
+#[cfg(unix)]
+#[test]
+fn a_few_tickets_in_no_row_are_named() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "tickets": ["e.1"]}]));
+	let page = |count: usize| {
+		let ids: Vec<String> = (1..=count).map(|n| format!("e.{n}")).collect();
+		let mut all = vec![("e", "", "open")];
+		all.extend(ids.iter().map(|id| (id.as_str(), "e", "open")));
+		it.beads(Some(&all));
+		let said = it.built("tool", &json!({"tool": "state", "input": {}}));
+		said["text"].as_str().unwrap_or_default().to_owned()
+	};
+	let few = page(3);
+	assert!(few.contains("2 open tickets in no row: e.2, e.3"), "{few}");
+	let many = page(9);
+	assert!(
+		many.contains("8 open tickets in no row (plan, action"),
+		"{many}"
+	);
+}

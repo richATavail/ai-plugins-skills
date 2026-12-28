@@ -100,6 +100,9 @@ pub struct Order {
 	pub why: Option<String>,
 	/// Whether it does so only in a copy, and not in this folder.
 	pub is_in_copy: bool,
+	/// Whether it is to run though this folder does not have the code of what
+	/// it is for.
+	pub is_anyway: bool,
 	/// The other computer that it uses.
 	pub host: Option<String>,
 	/// A file with a command on each line.
@@ -435,6 +438,80 @@ fn find_subject(
 	Err(why.unwrap_or_else(|| Trouble::Refused("nothing was given".into())))
 }
 
+/// Refuses a job in a folder that does not have the code of the piece or wave it
+/// is for, before it takes its minutes: its result would count for other code.
+/// To measure or to break something, other code may be just what is wanted.
+fn assert_has_code(
+	home: &Path,
+	store: &Store,
+	here: &Path,
+	(project, subject): (&str, &Subject),
+	folder: &str,
+) -> Result<()> {
+	// A reviewer's copy, or a clone, is of the project and no worktree of it.
+	if crate::link::reviews::copy_of(home, here).is_some()
+		|| project::of(here).is_ok_and(|own| own != project)
+	{
+		return Ok(());
+	}
+	let read = store.read();
+	let (branch, worktree) = match subject {
+		Subject::Piece(id) => {
+			let it = piece::find(read, project, *id)?;
+			(it.branch, it.worktree)
+		}
+		Subject::Wave(name) => {
+			let it = piece::find_wave(read, project, name)?;
+			(it.branch, it.worktree)
+		}
+	};
+	let own = worktree.filter(|it| Path::new(it).is_dir());
+	let on = git::text(here, &["rev-parse", "--abbrev-ref", "HEAD"]);
+	if own.as_deref() == Some(folder) || on.is_ok_and(|on| on == branch) {
+		return Ok(());
+	}
+	let root = Path::new(project);
+	let main = git::main_tips(root);
+	let is_in_main =
+		|id: &str| main.iter().any(|tip| git::is_in(root, id, tip));
+	// One that is in the main branch as well tells nothing: a piece without a
+	// commit is where that is, and its changes are not.
+	if let Some(head) = git::commit(here, "HEAD")
+		&& let Some(tip) = git::tip(root, &branch)
+		&& ((!is_in_main(&tip) && git::is_in(root, &tip, &head))
+			|| (!is_in_main(&head) && git::is_in(root, &head, &tip)))
+	{
+		return Ok(());
+	}
+	// A folder that git knows nothing of has nothing to compare.
+	let Ok(now) = code::tree(here) else {
+		return Ok(());
+	};
+	if let Some(own) = &own
+		&& let Ok(its) = code::tree(Path::new(own))
+		&& its.tree == now.tree
+		// New files that git does not know yet are of the piece as well.
+		&& its.untracked.iter().all(|it| now.untracked.get(it.0) == Some(it.1))
+	{
+		return Ok(());
+	}
+	let to = own.map_or_else(
+		|| {
+			format!(
+				"where its branch {} is checked out",
+				crate::text::line(&branch)
+			)
+		},
+		|own| format!("in {own}"),
+	);
+	refused(format!(
+		"this folder, {folder}, does not have the code of {subject}, and the \
+		 result would not count for it. Run foreman {to}: that its command goes \
+		 there by itself is not enough. If other code is what you mean, add \
+		 --anyway"
+	))
+}
+
 /// Checks what was asked for.
 fn plan(
 	home: &Path,
@@ -518,6 +595,18 @@ fn plan(
 		Ok(top) if !top.is_empty() => project::real(Path::new(&top))?,
 		_ => project::real(here)?,
 	};
+	let counts = matches!(
+		kind,
+		JobKind::Build | JobKind::Quick | JobKind::Full | JobKind::System
+	);
+	// The runner that takes over what was handed need not look again.
+	if counts
+		&& !order.is_anyway
+		&& order.host.is_none()
+		&& order.handed.is_none()
+	{
+		assert_has_code(home, store, here, (&project, &subject), &folder)?;
+	}
 	Ok(Plan {
 		project,
 		subject,
