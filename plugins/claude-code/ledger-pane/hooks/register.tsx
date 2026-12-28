@@ -114,6 +114,8 @@ import type { MoveTarget } from './tiers.ts'
 import { OFF_WORDS, SWITCH_FILE, switchIn, switchedWords } from './switch.ts'
 import { COPY_FOLDER, terminalWords } from './terminal.ts'
 import { ANSWER_SCHEMA, answerRequest, beadOf, isLate, questionDetail, questionRow, replyWords, typedQuestion, whoGets } from './questions.ts'
+import { PAUSE_MS, dueFor, isAnothers, readSign, toldText } from './telling.ts'
+import type { ChatSign } from './telling.ts'
 import { TICKET_SCHEMA, ticketDetail, ticketRequest } from './tickets.ts'
 import type { TicketRequest } from './tickets.ts'
 import { NO_SETTINGS, commandFor, isCheckable, liveTrackersOf, parseTrackers, plainContent, plainLine, plainReason, plainText, readContent, readStatus, ticketsToCheck } from './trackers.ts'
@@ -152,6 +154,8 @@ const LOOK_MS = 2_000
 
 /** How often a chat says that it is open; the program counts one as closed after 100 seconds. */
 const SIGN_MS = 30_000
+/** How soon it is looked again whether a question that waits may go now: agents end, and other chats close, without a change to the ledger. */
+const ASK_AGAIN_MS = 10_000
 /** How long a press waits for a look that is sending something, which may itself wait for a turn to end. */
 const SENT_WITHIN_MS = 2_000
 // A Button draws two brackets and their padding around its label.
@@ -275,8 +279,27 @@ let awaitedRow: { key: RowKey; tell: () => void } | null = null
 // How many times the ring has moved, but for being put where it already was.
 let ringMoves = 0
 let isLooking = false
-// The last sign this chat gave of being open, and the project of its root.
-let signed: { id: string; root: string; project: string; at: number } | null = null
+// The last sign this chat gave of being open, the project of its root, and
+// what else it said there.
+let signed: { id: string; root: string; project: string; at: number; more: string } | null = null
+// What the chat is to a question of the person's: when its last turn began and
+// when it ended, whether agents have worked for it, and its topic. Null for a
+// chat nobody has used yet, and while a turn runs.
+let usedAt: number | null = null
+let quietSince: number | null = null
+let hasLed = false
+let ownTopic: string | null = null
+// The questions that wait in its project, as of the ledger's files then; null
+// to read them again.
+let asked: { id: string; files: string; key: SessionKey; questions: readonly Question[] } | null = null
+// When it is next looked whether one of them may go.
+let askedNextAt = 0
+// Those the chat was given and does not have, by ID; and whether it was
+// compacted since they were last looked for.
+const lost = new Set<string>()
+let isCompacted = false
+// The giving of questions that is under way.
+let telling: Promise<void> | null = null
 // The chat's ID and the ledger's files as answers were last sought; null to
 // seek them whatever these are.
 let sought: { id: string; files: string } | null = null
@@ -672,6 +695,7 @@ async function start($: EngineInterface, retentionDays: number): Promise<void> {
   isTurnRunning = false
   isTurnAwaited = false
   isHeldBack = false
+  leaveChat()
   await update($, currentAtom, () => null)
   await update($, projectAtom, () => null)
   await update($, upgradeNoticeAtom, () => null)
@@ -2259,7 +2283,14 @@ const isForThisChat = (ledger: Ledger, current: SessionKey | null, project: stri
 async function getsWords($: EngineInterface, project: string, topic: string | null, isUrgent: boolean): Promise<string> {
   const ledger = await ledgerOf($)
   const name = ledger.topics.find(one => one.project === project && one.id === topic)?.name ?? null
-  return whoGets(isForThisChat(ledger, await read($, currentAtom), project, topic), name, isUrgent)
+  const isHere = isForThisChat(ledger, await read($, currentAtom), project, topic) && !(await isForAnother($, project, topic))
+  return whoGets(isHere, name, isUrgent)
+}
+
+/** Whether another chat that is open gets a question of this topic, and not this one. */
+async function isForAnother($: EngineInterface, project: string, topic: string | null): Promise<boolean> {
+  const [at, id] = [await $.clock.now(), await $.session.id()]
+  return isAnothers({ ...ownSign(id, project, at), topic }, await otherChats($, id, at), { project, topic })
 }
 
 /**
@@ -2700,17 +2731,129 @@ async function giveSign($: EngineInterface): Promise<void> {
   const at = await $.clock.now()
   const id = await $.session.id()
   const isNew = signed?.id !== id
-  if (!isNew && at - (signed?.at ?? 0) < SIGN_MS) return
+  const about = { topic: ownTopic, used: usedAt, leads: hasLed }
+  const more = JSON.stringify(about)
+  if (!isNew && signed?.more === more && at - (signed?.at ?? 0) < SIGN_MS) return
   const root = await rootOf($)
   const project = signed !== null && signed.root === root ? signed.project : (await projectAt($, root)).root
-  signed = { id, root, project, at }
+  signed = { id, root, project, at, more }
   const carries = carried?.id === id ? carried.from : []
-  await $.fs.write(`${signs(dbPath)}/${id}.json`, JSON.stringify({ project, at, carries }))
+  await $.fs.write(`${signs(dbPath)}/${id}.json`, JSON.stringify({ project, at, carries, ...about }))
   if (!isNew) return
   // Those of chats that ended without a word, as when the computer went off.
   for (const file of await $.fs.list(signs(dbPath))) {
     if (file.name.endsWith('.json') && file.kind === 'file' && at - file.mtimeMs > DAY_MS) await $.fs.remove(`${signs(dbPath)}/${file.name}`)
   }
+}
+
+/** Forgets what was known of the chat the pane was beside: another begins, or the plugin was loaded again. */
+function leaveChat(): void {
+  usedAt = quietSince = ownTopic = asked = null
+  hasLed = isCompacted = false
+  lost.clear()
+}
+
+/** Goes on from the sign that the plugin gave of this very chat before it was loaded again. */
+async function recallChat($: EngineInterface): Promise<void> {
+  if (dbPath === null) return
+  const id = await $.session.id()
+  const file = `${signs(dbPath)}/${id}.json`
+  if (!(await $.fs.exists(file))) return
+  const at = await $.clock.now()
+  const sign = readSign(id, String(await $.fs.read(file)), at)
+  if (sign === null || sign.used === null) return
+  usedAt ??= sign.used
+  hasLed ||= sign.leads
+  if (!isTurnRunning) quietSince ??= at
+}
+
+/** This chat as its sign tells of it, in the project it writes to. */
+const ownSign = (id: string, project: string, at: number): ChatSign => ({
+  id,
+  project,
+  at,
+  carries: carried?.id === id ? carried.from : [],
+  topic: ownTopic,
+  used: usedAt,
+  leads: hasLed,
+})
+
+/** The other chats that are open, by the signs they give. */
+async function otherChats($: EngineInterface, id: string, at: number): Promise<ChatSign[]> {
+  if (dbPath === null) return []
+  const folder = signs(dbPath)
+  const files = await $.fs.list(folder).catch(() => [])
+  const names = files.filter(file => file.kind === 'file' && file.name.endsWith('.json')).map(file => file.name.slice(0, -'.json'.length))
+  // One may end meanwhile, and take its sign away.
+  const read = async (chat: string) => readSign(chat, String(await $.fs.read(`${folder}/${chat}.json`)), at)
+  const found = await Promise.all(names.filter(chat => chat !== id).map(chat => read(chat).catch(() => null)))
+
+  return found.filter(sign => sign !== null)
+}
+
+/** Whether an agent of this chat is at work. */
+const hasAgentAtWork = async ($: EngineInterface): Promise<boolean> =>
+  (await $.agent.list()).some(({ status }) => status === 'running' || status === 'waiting' || status === 'pending')
+
+/**
+ * Gives Claude those of the person's questions that wait for this chat, once:
+ * an urgent one now, in the middle of a turn too, and the rest once the chat
+ * has been idle for a while with no agent at work. `files` is what the
+ * ledger's files are like, by which the questions are read again.
+ */
+async function giveAsked($: EngineInterface, files: string): Promise<void> {
+  if (dbPath === null || !isInteractive || usedAt === null) return
+  const [at, id] = [await $.clock.now(), await $.session.id()]
+  if (asked?.id !== id || asked.files !== files) {
+    // Used, it is linked, but for a plugin that was loaded again since. The pane is left as it is.
+    const { key } = linkFor(id, await rootOf($)) ?? (await inTurn(() => makeLink($)))
+    const { topic, questions } = await store.waitingQuestions(runner($), key)
+    asked = { id, files, key, questions: questions.map(plainQuestion) }
+    ownTopic = topic
+    askedNextAt = 0
+    if (isCompacted) for (const one of questions) if (one.toldTo === id && one.isTold) lost.add(one.id)
+    isCompacted = false
+  }
+  const { key, questions } = asked
+  const isPause = !isTurnRunning && !isTurnAwaited && quietSince !== null && at - quietSince >= PAUSE_MS
+  if (isHeldBack || at < askedNextAt || !questions.some(one => isPause || one.isUrgent)) return
+  // An answer to what Claude asked goes first.
+  if (!isTurnRunning && (sending !== null || presses > 0)) return
+  askedNextAt = at + ASK_AGAIN_MS
+  let due = dueFor(questions, ownSign(id, key.project, at), await otherChats($, id, at), lost)
+  if (!due.every(one => one.isUrgent) && (!isPause || (await hasAgentAtWork($)) || isTurnRunning)) due = due.filter(one => one.isUrgent)
+  if (due.length === 0) return
+  const told = new Set([...(await store.tellQuestions(runner($), key.project, due, id)), ...lost])
+  // Another chat may have been first.
+  const going = due.filter(one => told.has(one.id))
+  asked = null
+  if (going.length === 0) return
+  for (const { id: one } of going) lost.delete(one)
+  $.ui.toast(going.length === 1 ? `Giving Claude your question ${going[0]?.id}.` : `Giving Claude ${going.length} of your questions.`)
+  const isEntering = isTurnRunning || isTurnAwaited
+  try {
+    const text = toldText(going, going.every(one => one.isUrgent))
+    const sent = await $.prompt.submit({ text, ...(isEntering ? { wait: false } : {}) })
+    if (sent.drop === undefined) {
+      if (!isEntering) isTurnAwaited = true
+      return
+    }
+  } catch (error) {
+    $.ui.log(`ledger-pane: giving Claude a question: ${String(error)}`, { to: 'debug' })
+  }
+  // As with an answer that is not taken: after the next turn.
+  isHeldBack = true
+  for (const { id: one } of going) lost.add(one)
+}
+
+/** Has the questions seen to that wait for this chat, unless that is under way. Not waited for: a prompt may go in late. */
+function seeToAsked($: EngineInterface, files: string): void {
+  if (telling !== null) return
+  telling = giveAsked($, files)
+    .catch((error: unknown) => $.ui.log(`ledger-pane: giving Claude what was asked: ${String(error)}`, { to: 'debug' }))
+    .finally(() => {
+      telling = null
+    })
 }
 
 /** Takes the sign away as the chat ends; one left there is soon too old to count. */
@@ -2742,6 +2885,7 @@ async function look($: EngineInterface, timer: Timer): Promise<void> {
     if (isShown && files !== shownFiles) await reload($)
     // An open pane is kept current meanwhile.
     seeToWaiting($, files)
+    seeToAsked($, files)
     await giveSign($)
   } catch (error) {
     $.ui.log(`ledger-pane: looking for changes to the ledger: ${String(error)}`, { to: 'debug' })
@@ -2920,6 +3064,7 @@ export const register: Register = (on, options) => {
       isDeferred: false,
     })
     await start($, retentionDays)
+    await recallChat($).catch((error: unknown) => $.ui.log(`ledger-pane: reading the chat's own sign: ${String(error)}`, { to: 'debug' }))
     // A change to the options loads the plugin again under an open pane.
     await repaintPane($)
     if (isInteractive || (await isPaneOpen($))) keepLooking($)
@@ -2950,6 +3095,7 @@ export const register: Register = (on, options) => {
       // What it was given is not for the next chat to be reminded of.
       toSettle = null
       if (e.reason !== 'clear' && e.reason !== 'resume') await leaveWaiting($)
+      leaveChat()
       if (e.reason === 'clear') clearedChats = [...clearedChats, e.sessionId]
       else await followPane($, e.sessionId)
     } catch (error) {
@@ -2973,7 +3119,11 @@ export const register: Register = (on, options) => {
 
   on('turn.start', async ($, e, next) => {
     // A subagent in the background starts turns while the chat is idle too.
-    if (e.agentId === undefined) isTurnRunning = true
+    if (e.agentId === undefined) {
+      isTurnRunning = true
+      usedAt = await $.clock.now()
+      quietSince = null
+    } else hasLed = true
 
     return next(e)
   })
@@ -2987,6 +3137,7 @@ export const register: Register = (on, options) => {
       isHeldBack = false
       sought = null
       foundNone = null
+      quietSince = await $.clock.now()
       const { answer } = e
       if (toSettle !== null && e.reason === 'answer') toSettle = { decisions: toSettle.decisions.filter(({ id }) => !answer.includes(id)), isTurnOver: true }
       // Of one stopped, or that failed, Claude may not have come to the rest.
@@ -2996,6 +3147,18 @@ export const register: Register = (on, options) => {
     await reload($)
 
     return next(e)
+  })
+
+  // What the chat was given before is in the summary at best: it is given again, once.
+  on('session.compact', async ($, e, next) => {
+    const done = await next(e)
+    if (e.agentId === undefined && done.skip === undefined && e.trigger !== 'precompute') {
+      isCompacted = true
+      asked = null
+      if (!isTurnRunning && usedAt !== null) quietSince = await $.clock.now()
+    }
+
+    return done
   })
 
   on('prompt.compose', async ($, e, next) => {
@@ -3110,6 +3273,8 @@ export const register: Register = (on, options) => {
     const asking = await read($, askingAtom)
     const beading = await read($, beadingAtom)
     const opened = await read($, openedAtom)
+    const openedQuestion = opened === null ? undefined : ledger.questions.find(one => isSameQuestion(opened, one))
+    const isOpenedAnothers = openedQuestion?.waits === true && (await isForAnother($, openedQuestion.project, openedQuestion.topic))
     const isAskingShown = await read($, askingShownAtom)
     const isPromptOpen = await read($, promptOpenAtom)
     const path = (await read($, pathAtom)) ?? homePath(ledger, current)
@@ -3574,7 +3739,7 @@ export const register: Register = (on, options) => {
         const key: RowKey = { row: 'question', project: question.project, id: question.id }
         const row = <Button plain key={JSON.stringify(key)} label={`${mark(key)}${questionRow(question, beadStatus(question), askedAt)}`} onPress={() => press($, key)} />
         if (opened === null || !isSameQuestion(opened, question)) return row
-        const gets = whoGets(isForThisChat(ledger, current, question.project, question.topic), topicName(question), question.isUrgent)
+        const gets = whoGets(isForThisChat(ledger, current, question.project, question.topic) && !isOpenedAnothers, topicName(question), question.isUrgent)
         return (
           <Box key={`${JSON.stringify(key)}+detail`} flexDirection="column">
             {row}

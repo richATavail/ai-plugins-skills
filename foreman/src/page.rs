@@ -537,6 +537,39 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 	page.0.join("\n")
 }
 
+/// What the person asked the agent and has no answer to yet.
+fn asked_line(state: &State) -> Option<String> {
+	/// How many are named.
+	const NAMED: usize = 5;
+	if state.asked.is_empty() {
+		return None;
+	}
+	let mut names: Vec<String> = state
+		.asked
+		.iter()
+		.take(NAMED)
+		.map(|one| {
+			let urgent = if one.is_urgent { "urgent, " } else { "" };
+			let words = quoted(&clip(&line(&one.words), 60));
+			format!("{urgent}{} {words}", said(&one.id))
+		})
+		.collect();
+	if state.asked.len() > NAMED {
+		names.push(format!("{} more", state.asked.len() - NAMED));
+	}
+	let verb = if state.asked.len() == 1 {
+		"waits"
+	} else {
+		"wait"
+	};
+	Some(format!(
+		"{} of the person's {verb} for you in the ledger, by query_ledger with \
+		 the id, to be answered at a pause with answer_question: {}",
+		counted(state.asked.len(), "question"),
+		names.join(", ")
+	))
+}
+
 /// Adds the questions that wait, and what was approved.
 fn add_decisions(page: &mut Page, state: &State, knows_answers: bool) {
 	let me = state.session.as_ref();
@@ -590,6 +623,7 @@ fn add_decisions(page: &mut Page, state: &State, knows_answers: bool) {
 		));
 	}
 	page.add("waits", lines);
+	page.add("asked", asked_line(state));
 	if state.settings.turned_off.contains(&Tool::Ledger) {
 		return;
 	}

@@ -206,7 +206,9 @@ pub(crate) fn decision(row: &Row<'_>) -> rusqlite::Result<Value> {
 
 /// Gives the decisions of a ledger that are asked for, the oldest first; its
 /// open tickets; how much of the project is open; in which topic each Claude
-/// chat is; and the tickets that were named, closed ones too. There is none where there is no ledger yet.
+/// chat is; the tickets that were named, closed ones too; and the person's
+/// questions that wait for the agent, the oldest first. There is none where
+/// there is no ledger yet.
 ///
 /// # Errors
 /// That the ledger cannot be read.
@@ -250,18 +252,20 @@ fn answer(
 	ledger: Option<Ledger>,
 	wanted: &Wanted,
 ) -> Result<Value, LedgerError> {
-	let (decisions, tickets, open, chats, named) = match ledger {
+	let (decisions, tickets, open, chats, named, questions) = match ledger {
 		Some(ledger) => (
 			ledger.decisions(wanted)?,
 			ledger.open_tickets(&wanted.project)?,
 			ledger.open_counts(&wanted.project)?,
 			ledger.chats(&wanted.project)?,
 			ledger.named_tickets(wanted)?,
+			waiting(&ledger, &wanted.project)?,
 		),
 		None => (
 			Vec::new(),
 			Vec::new(),
 			json!({"decisions": 0, "beads": 0, "tickets": 0}),
+			Vec::new(),
 			Vec::new(),
 			Vec::new(),
 		),
@@ -273,5 +277,29 @@ fn answer(
 		"open": open,
 		"chats": chats,
 		"named_tickets": named,
+		"questions": questions,
 	}))
+}
+
+/// The person's questions that wait for the agent, by what they are and which
+/// topic they are in. What was said on one the agent reads with its own tool.
+fn waiting(ledger: &Ledger, project: &str) -> Result<Vec<Value>, LedgerError> {
+	let waiting = ledger.questions_waiting(project, None)?;
+	waiting
+		.into_iter()
+		.map(|one| {
+			let topic = one.topic.as_deref();
+			let topic = topic
+				.map(|id| ledger.topic_name(project, id))
+				.transpose()?
+				.flatten();
+			Ok(json!({
+				"id": one.id,
+				"words": one.said.first().map(|word| &word.words),
+				"topic": topic,
+				"is_urgent": one.is_urgent,
+				"told_to_session": one.told_to,
+			}))
+		})
+		.collect()
 }

@@ -1,0 +1,77 @@
+//! Giving the person's questions to the agent, for a program that contains
+//! this one and has something to tell a chat anyway.
+//!
+//! The plugin gives them to its own chat when that is idle; see its
+//! `hooks/telling.ts`, whose rule and words these follow. Whoever is first
+//! notes it in the ledger, so that each is told once and by one of the two.
+
+use std::path::Path;
+
+use crate::{
+	chats,
+	item::{Question, Speaker},
+	store::{Ledger, LedgerError},
+};
+
+/// Takes the questions that wait for a chat and that it has not been told, the
+/// oldest first, and notes them as told to it: those of its topic, and those
+/// of none. One that another open chat was given is left to that. There are
+/// none where the ledger has another form than this program's.
+///
+/// # Errors
+/// That the ledger cannot be read or written.
+pub fn take(
+	database: &Path,
+	project: &str,
+	chat: &str,
+) -> Result<Vec<Question>, LedgerError> {
+	let mut ledger = match Ledger::open_as_it_is(database) {
+		Ok(Some(ledger)) => ledger,
+		Ok(None) => return Ok(Vec::new()),
+		Err(error) if error.is_of_other_form() => return Ok(Vec::new()),
+		Err(error) => return Err(error),
+	};
+	let mut waiting = ledger.questions_waiting(project, None)?;
+	if waiting.is_empty() {
+		return Ok(waiting);
+	}
+	let topic = ledger.topic_of_chat(project, chat)?;
+	let mut open = chats::open_in(database, project);
+	open.retain(|one| one.id != chat);
+	waiting.retain(|one| {
+		let is_ours = one.topic.is_none() || one.topic == topic;
+		let is_free = match one.told_to.as_deref() {
+			None => true,
+			Some(told) if told == chat => !one.is_told,
+			Some(told) => !open.iter().any(|other| other.gets_for(told)),
+		};
+		is_ours && is_free
+	});
+	let taken = ledger.tell_questions(project, chat, &waiting)?;
+	waiting.retain(|one| taken.contains(&one.id));
+	Ok(waiting)
+}
+
+/// What a chat is told of these questions, at a pause in its work.
+#[must_use]
+pub fn words(questions: &[Question]) -> String {
+	let these = match questions {
+		[_] => "a question".to_owned(),
+		all => format!("{} questions", all.len()),
+	};
+	let mut parts = vec![format!(
+		"The person put {these} down for you in the ledger, to be taken up at \
+		 a pause like this one. Answer each with answer_question; they read it \
+		 in the ledger, so it has to stand by itself. A question is no \
+		 approval, and no order to change anything."
+	)];
+	parts.extend(questions.iter().map(|one| {
+		let said = one.said.iter().map(|word| match word.who {
+			Speaker::Person => word.words.clone(),
+			Speaker::Agent => format!("(You: {})", word.words),
+		});
+		let said: Vec<String> = said.collect();
+		format!("{}: {}", one.id, said.join("\n"))
+	}));
+	parts.join("\n\n")
+}

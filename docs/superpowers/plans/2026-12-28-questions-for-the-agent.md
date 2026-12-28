@@ -61,8 +61,8 @@ A question is in a topic, not in a ledger session. Whether it waits is worked ou
 
 An urgent one goes in by `$.prompt.submit`. The others go in after two minutes without a turn and without an agent at work, or with foreman's message after a landing. `tell_questions` notes whom each was told to, so that it is told once, and by one of the two only.
 
-- [ ] Tests: nothing is sent when one is put down; an urgent one goes in during a turn; two minutes idle sends all in one, and nothing more after; not while an agent works; two chats, one gets it; a new chat of the topic gets what waited; foreman's landing message has them and the ledger then sends none; the page says how many wait.
-- [ ] They fail; implement; they pass. Commit.
+- [x] Tests: nothing is sent when one is put down; an urgent one goes in during a turn; two minutes idle sends all in one, and nothing more after; not while an agent works; two chats, one gets it; a new chat of the topic gets what waited; foreman's landing message has them and the ledger then sends none; the page says how many wait.
+- [x] They fail; implement; they pass. Commit.
 
 ### Task 5: The plan's row (A4; after Task 5 of the screens)
 

@@ -1307,7 +1307,9 @@ impl Asking {
 		}
 		let (warned, over) = crate::handover::news(&write, whose, self.now)?;
 		news.extend(warned);
-		news.extend(crate::landing::question(&write, whose, self.now)?);
+		let landed = crate::landing::question(&write, whose, self.now)?;
+		let has_landed = landed.is_some();
+		news.extend(landed);
 		let percent = settings.limits_percent;
 		for limit in
 			limits::untold(&self.home, &self.session, percent, self.now)
@@ -1461,6 +1463,9 @@ impl Asking {
 			)
 		});
 		write.commit()?;
+		if has_landed {
+			news.extend(self.questions_at_a_pause(&settings));
+		}
 		news.extend(self.news_of_taken()?);
 		Ok(json!({
 			"orchestrates": true, "is_known": true, "news": news, "size": size,
@@ -1817,6 +1822,14 @@ impl Asking {
 		})
 	}
 
+	/// The person's questions that wait for this session, for a message on
+	/// something that landed: its work pauses there.
+	fn questions_at_a_pause(&self, settings: &Settings) -> Option<String> {
+		settings.reads_ledger.then(|| {
+			ledger::take_questions(&self.home, &self.project, &self.session)
+		})?
+	}
+
 	/// What landed since the session was told, as far as its plan goes; `None`
 	/// where it has none or nothing did.
 	fn plan_news(&mut self) -> Result<Option<String>> {
@@ -1877,6 +1890,7 @@ impl Asking {
 		};
 		// All at once: what is noted as seen is told.
 		let mut said = Vec::new();
+		let mut has_landed = false;
 		let write = self.store.write()?;
 		// Which pieces are of a row is not known without the tickets.
 		let is_blind =
@@ -1888,12 +1902,10 @@ impl Asking {
 					&write, &project, look, tips, now,
 				)?);
 			}
-			said.extend(plan::landed(
-				&write,
-				&project,
-				(look, &sessions),
-				now,
-			)?);
+			let landed =
+				plan::landed(&write, &project, (look, &sessions), now)?;
+			has_landed = landed.is_some();
+			said.extend(landed);
 		}
 		if looks {
 			let kept = plan::Main {
@@ -1909,6 +1921,12 @@ impl Asking {
 			plan::keep_main(&write, &project, plan.id, &kept)?;
 		}
 		write.commit()?;
+		let settings = Settings::of(&self.home, Path::new(&project));
+		if has_landed
+			&& let Some(questions) = self.questions_at_a_pause(&settings)
+		{
+			said.push(format!("\n{questions}"));
+		}
 		Ok((!said.is_empty()).then(|| said.join("\n")))
 	}
 

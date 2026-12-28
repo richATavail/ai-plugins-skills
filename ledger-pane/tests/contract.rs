@@ -567,7 +567,7 @@ fn hold(name: &str, case: &Value) {
 					"is_urgent": one.is_urgent, "waits": one.waits,
 					"is_new": one.is_new, "asks_again": one.asks_again(),
 					"is_closed": one.closed_at.is_some(), "bead": one.bead,
-					"told_to": one.told_to,
+					"told_to": one.told_to, "is_told": one.is_told,
 					"said": said
 						.map(|it| {
 							json!([it.who.as_str(), it.words, it.is_asking])

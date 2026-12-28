@@ -289,6 +289,7 @@ for (const name of names('written/')) {
         is_closed: one.closedAt !== null,
         bead: one.bead,
         told_to: one.toldTo,
+        is_told: one.isTold,
         said: one.said.map(({ who, words, isAsking }) => [who, words, isAsking]),
       }))
       assert.equal(questions.length, end.questions.length)

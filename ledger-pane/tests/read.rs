@@ -5,7 +5,10 @@ mod common;
 use std::process::Command;
 
 use common::{Held, ROOT, project};
-use ledger_pane::item::{By, Outcome, Raiser, Said, Settlement};
+use ledger_pane::{
+	item::{By, Outcome, Raiser, Said, Settlement},
+	read::{Wanted, decisions},
+};
 use serde_json::{Value, json};
 
 /// What `ledger-pane read` prints for the tests' project, or why it fails.
@@ -327,4 +330,42 @@ fn a_named_ticket_is_given_though_it_is_closed() {
 	assert_eq!(ask(&["gitlab o/r#1"])[0]["seen_at"], "2026-12-07");
 	assert!(ask(&["o/r#1", "P-9"]).is_empty());
 	assert!(read(&held, &["--ticket", "P-1"]).is_ok());
+}
+
+/// What waits for the agent is told by its topic's name; what is answered is
+/// not told of any more.
+#[test]
+fn the_questions_that_wait_are_told() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	let mut ask = |topic, words| {
+		ledger
+			.put_question(&project(), topic, words, topic.is_some())
+			.expect("it is written")
+	};
+	let ids = [ask(None, "Why?"), ask(Some("T-0001"), "Which?")];
+	let topic = "INSERT INTO topics (project, id, name, created_at, updated_at)
+		VALUES (?1, 'T-0001', 'Parser', '', '')";
+	held.raw().execute(topic, [ROOT]).expect("it is written");
+	let waiting = || {
+		let wanted = Wanted {
+			project: ROOT.to_owned(),
+			..Wanted::default()
+		};
+		let found = decisions(&held.path, &wanted).expect("it reads");
+		let mut found = found["questions"].as_array().expect("a list").clone();
+		found.sort_by_key(|one| one["words"] == "Which?");
+		found
+	};
+	let found = waiting();
+	assert_eq!(found.len(), 2);
+	assert_eq!(
+		[&found[0]["topic"], &found[1]["topic"]],
+		[&Value::Null, &json!("Parser")]
+	);
+	assert_eq!(found[1]["is_urgent"], true);
+	held.ledger()
+		.answer_question(ROOT, &ids[0], "one", ("So.", false))
+		.expect("it is answered");
+	assert_eq!(waiting().len(), 1);
 }

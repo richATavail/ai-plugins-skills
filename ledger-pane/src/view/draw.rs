@@ -2526,6 +2526,7 @@ mod tests {
 			bead: None,
 			plan_row: None,
 			told_to: None,
+			is_told: false,
 			created_at: at(said[0].2),
 			closed_at: None,
 		}

@@ -175,6 +175,9 @@ pub struct State {
 	pub counts: Option<ledger::Open>,
 	/// The ledger's open tickets.
 	pub tickets: Vec<ledger::Ticket>,
+	/// The person's questions that wait for the agent, of the work here and of
+	/// no topic.
+	pub asked: Vec<ledger::Asked>,
 	/// Which of the questions and tickets are of the work here.
 	pub scope: Scope,
 	/// Why a part is missing, a line for each.
@@ -1188,8 +1191,13 @@ pub fn look(
 		decisions,
 		tickets,
 		open: counts,
+		questions: mut asked,
 		..
 	} = from_ledger;
+	asked.retain(|one| {
+		let topic = one.topic.as_ref();
+		!scope.is_known() || topic.is_none() || scope.has(topic, None)
+	});
 	let (due, later) = follow_ups(store.read(), project, &decisions)?;
 	let holds = |id: &str| -> Vec<PieceId> {
 		open.iter()
@@ -1249,6 +1257,7 @@ pub fn look(
 		settings,
 		counts,
 		tickets,
+		asked,
 		scope,
 		troubles,
 		are_reviews_failing: matches!(links.reviews, Link::Failed(_)),

@@ -4966,13 +4966,15 @@ describe('the questions for the agent in the pane', () => {
     isNew: 0,
     bead: null as string | null,
     planRow: null,
-    toldTo: null,
+    toldTo: null as string | null,
+    isTold: 0,
     createdAt: '2026-10-25T12:00:00.000Z',
     closedAt: null,
   }
 
   /** Opens the pane at the questions, with this one in the ledger; what is written of it is not carried out. */
   const listed = async ($: Engine, on: On, held: Record<string, unknown> = waiting, bd: (argv: readonly string[]) => string | Promise<string> = () => 'ws-9\n') => {
+    mock.clock(on)
     const toasts: string[] = []
     on('ui.toast', (_$, e) => {
       toasts.push(e.text)
@@ -5084,5 +5086,196 @@ describe('the questions for the agent in the pane', () => {
     await ui.press({ key: 'make-bead' })
     expect(await ui.find({ key: 'confirm-bead' })).toBeDefined()
     await ui.unmount()
+  })
+})
+
+describe('the questions for the agent, given to it', () => {
+  /** Where a chat's sign is. */
+  const signOf = (id: string): string => `/home/pat/.claude/ledger-pane/chats/${id}.json`
+  type Row = { id: string; topic?: string | null; isUrgent?: number; toldTo?: string | null; isTold?: number; words?: string }
+
+  /**
+   * A chat with these questions waiting, a clock, and what was submitted of
+   * them. `rows` can be changed, which `wrote` then tells. Whether a prompt is to
+   * enter a running turn no hook is shown, so no test here sees it. `drop` is
+   * why Claude Code takes none.
+   */
+  const waiting = async ($: Engine, on: On, rows: Row[], drop?: string) => {
+    const clock = mock.clock(on)
+    on('turn.start', (_$, e) => ({ turnId: e.turnId }))
+    on('turn.complete', (_$, e) => ({ text: e.answer }))
+    on('session.compact', (_$, e) => ({ messages: [...e.messages] }) as never)
+    const chat = { id: 's1', wrote: 1, rows, agents: [] as object[], drop, files: { [signOf('s9')]: '{}' } as Record<string, string> }
+    on('agent.list', () => ({ value: chat.agents as never }))
+    const submitted: string[] = []
+    on('prompt.submit', (_$, e) => {
+      if (e.origin?.kind !== 'plugin') return { text: e.text }
+      submitted.push(e.text)
+      return chat.drop === undefined ? { text: e.text } : { drop: chat.drop }
+    })
+    on('ui.toast', () => ({ value: undefined }))
+    const whole = ({ id, words = `Why ${id}?`, ...more }: Row) => ({
+      project: ROOT, id, topic: null, said: [{ who: 'person', words, isAsking: 0, at: '2026-10-25T12:00:00.000Z' }], isUrgent: 0, waits: 1, isNew: 0,
+      bead: null, planRow: null, toldTo: null, isTold: 0, createdAt: '2026-10-25T12:00:00.000Z', closedAt: null, ...more,
+    })
+    const calls = world(
+      on,
+      sql => {
+        if (sql.includes('AS waiting;')) return JSON.stringify([{ own_topic: null, waiting: JSON.stringify(chat.rows.map(whole)) }])
+        if (sql.startsWith('UPDATE questions SET told')) {
+          const going = chat.rows.filter(one => sql.includes(`"${one.id}"`) && !(one.isTold === 1 && one.toldTo === chat.id))
+          for (const one of going) Object.assign(one, { toldTo: chat.id, isTold: 1 })
+          chat.wrote += 1
+          return JSON.stringify(going.map(({ id }) => ({ id })))
+        }
+        return unasked(sql)
+      },
+      undefined,
+      undefined,
+      undefined,
+      { files: chat.files, stat: name => (name === 'ledger.db' ? { size: 4096, mtimeMs: chat.wrote } : null), id: () => chat.id },
+    )
+    const sign = (id: string, more: object) => {
+      chat.files[signOf(id)] = JSON.stringify({ project: ROOT, at: clock.now(), carries: [], topic: null, used: 1, leads: false, ...more })
+    }
+    await start($)
+    const turn = {
+      begins: () => $.turn.start({ turnId: 't' } as never),
+      ends: () => $.turn.complete({ turnId: 't', reason: 'answer', answer: '' } as never),
+    }
+    /** Lets so many seconds go by. */
+    const wait = async (seconds: number) => {
+      for (let at = 0; at < seconds; at += 2) {
+        await clock.advance(LOOK_MS)
+        await clock.settle()
+      }
+    }
+    return { calls, chat, clock, sign, submitted, turn, wait }
+  }
+
+  test('nothing is sent when one is put down, and all in one after two idle minutes, once', async ($, on) => {
+    const { chat, submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001' }, { id: 'Q-0002' }])
+    // Nobody has used the chat yet.
+    await wait(300)
+    expect(submitted).toEqual([])
+    await turn.begins()
+    await wait(300)
+    await turn.ends()
+    await wait(100)
+    expect(submitted).toEqual([])
+    await wait(40)
+    expect(submitted).toHaveLength(1)
+    expect(submitted[0]).toContain('2 questions')
+    expect(submitted[0]).toContain('Q-0002: Why Q-0002?')
+    await turn.begins()
+    await turn.ends()
+    await wait(300)
+    expect(submitted).toHaveLength(1)
+    // Written on, it goes again.
+    Object.assign(chat.rows[0] ?? {}, { isTold: 0, words: 'And now?' })
+    chat.wrote += 1
+    await wait(20)
+    expect(submitted).toHaveLength(2)
+    expect(submitted[1]).toContain('And now?')
+    expect(submitted[1]).not.toContain('Q-0002')
+  })
+
+  test('an urgent one goes in during a turn, alone', async ($, on) => {
+    const { chat, submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001' }])
+    await turn.begins()
+    await wait(20)
+    chat.rows.push({ id: 'Q-0002', isUrgent: 1 })
+    chat.wrote += 1
+    await wait(4)
+    expect(submitted).toHaveLength(1)
+    expect(submitted[0]).toContain('as urgent')
+    expect(submitted[0]).not.toContain('Q-0001')
+    await wait(60)
+    expect(submitted).toHaveLength(1)
+  })
+
+  test('none goes while an agent works, but an urgent one', async ($, on) => {
+    const { chat, submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001' }])
+    chat.agents = [{ id: 'a1', status: 'running' }]
+    await turn.begins()
+    await turn.ends()
+    await wait(200)
+    expect(submitted).toEqual([])
+    chat.rows.push({ id: 'Q-0002', isUrgent: 1 })
+    chat.wrote += 1
+    await wait(4)
+    expect(submitted.map(text => text.includes('Q-0001'))).toEqual([false])
+    await turn.begins()
+    await turn.ends()
+    chat.agents = [{ id: 'a1', status: 'completed' }]
+    await wait(140)
+    expect(submitted.map(text => text.includes('Q-0001'))).toEqual([false, true])
+  })
+
+  test('of two chats one gets it: the one that coordinates, until it closes', async ($, on) => {
+    const { chat, sign, submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001' }, { id: 'Q-0002', toldTo: 's9', isTold: 1 }])
+    await turn.begins()
+    await turn.ends()
+    for (let at = 0; at < 4; at += 1) {
+      sign('s9', { leads: true })
+      await wait(50)
+    }
+    expect(submitted).toEqual([])
+    // Its sign is not renewed any more.
+    await wait(120)
+    expect(submitted).toHaveLength(1)
+    expect(submitted[0]).toContain('2 questions')
+    expect(chat.rows.map(one => one.toldTo)).toEqual(['s1', 's1'])
+  })
+
+  test('after a compaction what still waits is given again, once', async ($, on) => {
+    const { submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001', toldTo: 's1', isTold: 1 }])
+    await turn.begins()
+    await turn.ends()
+    await wait(200)
+    expect(submitted).toEqual([])
+    await $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'Hello', toolUses: [] }] } as never)
+    await wait(140)
+    expect(submitted).toHaveLength(1)
+    await turn.begins()
+    await turn.ends()
+    await wait(300)
+    expect(submitted).toHaveLength(1)
+  })
+
+  test('after a /clear the next chat is given it, once it is used', async ($, on) => {
+    const { chat, submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001', toldTo: 's1', isTold: 1 }])
+    await turn.begins()
+    await turn.ends()
+    await $.session.end({ reason: 'clear', sessionId: 's1' } as never)
+    chat.id = 's2'
+    await wait(200)
+    expect(submitted).toEqual([])
+    await turn.begins()
+    await turn.ends()
+    await wait(140)
+    expect(submitted).toHaveLength(1)
+    expect(chat.rows[0]?.toldTo).toBe('s2')
+  })
+
+  test('one that was not taken goes after the next turn', async ($, on) => {
+    const { chat, submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001', isUrgent: 1 }], 'a Stop stands')
+    await turn.begins()
+    await wait(60)
+    expect(submitted).toHaveLength(1)
+    chat.drop = undefined
+    await turn.ends()
+    await wait(20)
+    expect(submitted).toHaveLength(2)
+    expect(submitted[1]).toContain('Q-0001')
+  })
+
+  test('loaded again, the plugin goes on from the sign it gave', async ($, on) => {
+    const { sign, submitted, wait } = await waiting($, on, [{ id: 'Q-0001' }])
+    await wait(4)
+    sign('s1', { used: 1 })
+    await start($)
+    await wait(140)
+    expect(submitted).toHaveLength(1)
   })
 })

@@ -1,0 +1,82 @@
+import { describe, expect, test } from 'claude-code/testing'
+
+import type { Question } from '../types'
+import { dueFor, readSign, toldText } from './telling.ts'
+import type { ChatSign } from './telling.ts'
+
+const AT = '2026-10-22T12:00:00.000Z'
+const question = (overrides: Partial<Question> = {}): Question => ({
+  project: '/work/app',
+  id: 'Q-4KD2',
+  topic: 'T-0001',
+  said: [{ who: 'person', words: 'Why?', isAsking: false, at: AT }],
+  isUrgent: false,
+  waits: true,
+  isNew: false,
+  bead: null,
+  planRow: null,
+  toldTo: null,
+  isTold: false,
+  createdAt: AT,
+  closedAt: null,
+  ...overrides,
+})
+const chat = (id: string, overrides: Partial<ChatSign> = {}): ChatSign => ({ id, project: '/work/app', at: 0, carries: [], topic: 'T-0001', used: 5, leads: false, ...overrides })
+
+describe('which chat gets a question', () => {
+  const me = chat('me')
+  const isDue = (overrides: Partial<Question>, others: readonly ChatSign[] = [], own: ChatSign = me, again: readonly string[] = []): boolean =>
+    dueFor([question(overrides)], own, others, new Set(again)).length === 1
+
+  test('is one of its topic, and for one in none any of the project', () => {
+    expect(isDue({})).toBe(true)
+    expect(isDue({ topic: null })).toBe(true)
+    expect(isDue({ topic: 'T-0002' })).toBe(false)
+    expect(isDue({ topic: null, project: '/work/other' })).toBe(false)
+    expect(isDue({ waits: false })).toBe(false)
+  })
+
+  test('is the one that coordinates, else the one used last', () => {
+    expect(isDue({}, [chat('other', { used: 9 })])).toBe(false)
+    expect(isDue({}, [chat('other', { used: 3 })])).toBe(true)
+    expect(isDue({}, [chat('other', { used: 3, leads: true })])).toBe(false)
+    expect(isDue({}, [chat('other', { used: 9, topic: 'T-0002' })])).toBe(true)
+    // One in no topic is before one in some, for a question in none.
+    expect(isDue({ topic: null }, [chat('other', { used: 3, topic: null })])).toBe(false)
+    // Nobody has used it yet, or its plugin gives no questions.
+    expect(isDue({}, [chat('other', { used: null })])).toBe(true)
+    // At one moment it is still only one of the two.
+    expect(isDue({}, [chat('other')])).toBe(true)
+    expect(isDue({}, [me], chat('other'))).toBe(false)
+  })
+
+  test('is told once, and again when it lost it or the person wrote more', () => {
+    expect(isDue({ toldTo: 'me', isTold: true })).toBe(false)
+    expect(isDue({ toldTo: 'me', isTold: true }, [], me, ['Q-4KD2'])).toBe(true)
+    expect(isDue({ toldTo: 'me', isTold: false })).toBe(true)
+    // Another has it while it is open, also under the name it had before.
+    expect(isDue({ toldTo: 'other', isTold: true }, [chat('other', { used: 1 })])).toBe(false)
+    expect(isDue({ toldTo: 'before', isTold: true }, [chat('other', { used: 1, carries: ['before'] })])).toBe(false)
+    expect(isDue({ toldTo: 'before', isTold: true }, [], chat('me', { carries: ['before'] }))).toBe(false)
+    expect(isDue({ toldTo: 'other', isTold: true })).toBe(true)
+  })
+
+  test('is told by its sign, while that is new and whole', () => {
+    const text = JSON.stringify({ project: '/work/app', at: 1_000, carries: ['x'], topic: 'T-0001', used: 5, leads: true })
+    expect(readSign('a', text, 50_000)).toEqual({ id: 'a', project: '/work/app', at: 1_000, carries: ['x'], topic: 'T-0001', used: 5, leads: true })
+    expect(readSign('a', text, 101_000)).toBeNull()
+    expect(readSign('a', '{', 1_000)).toBeNull()
+    // From a plugin that tells no more than that it is open.
+    expect(readSign('a', '{"project":"/work/app","at":1000}', 1_000)).toMatchObject({ used: null, leads: false, topic: null })
+  })
+})
+
+test('what Claude is told has every word, and says that it is no order', () => {
+  const said = [...question().said, { who: 'agent' as const, words: 'Which?', isAsking: true, at: AT }, { who: 'person' as const, words: 'The old.', isAsking: false, at: AT }]
+  const text = toldText([question({ said }), question({ id: 'Q-8MW1' })], false)
+  expect(text).toContain('2 questions')
+  expect(text).toContain('Q-4KD2: Why?\n(You: Which?)\nThe old.')
+  expect(text).toContain('Q-8MW1: Why?')
+  expect(text).toContain('no order')
+  expect(toldText([question()], true)).toContain('a question down for you in the ledger as urgent')
+})

@@ -474,6 +474,7 @@ mod tests {
 			bead: None,
 			plan_row: None,
 			told_to: None,
+			is_told: false,
 			created_at: "2026-12-28T10:00:00Z".to_owned(),
 			closed_at: None,
 		}

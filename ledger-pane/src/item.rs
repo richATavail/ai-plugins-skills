@@ -290,6 +290,8 @@ pub struct Question {
 	pub plan_row: Option<String>,
 	/// The Claude chat that was last given it.
 	pub told_to: Option<String>,
+	/// Whether that chat was given all that was said.
+	pub is_told: bool,
 	/// When it was put down, as [`Item::created_at`] is written.
 	pub created_at: String,
 	/// When the person closed it, who alone may; `None` while it is open.

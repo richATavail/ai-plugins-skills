@@ -3,7 +3,10 @@
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
-use ledger_pane::read::{Wanted, decisions_as_it_is, project_named};
+use ledger_pane::{
+	read::{Wanted, decisions_as_it_is, project_named},
+	telling,
+};
 use serde::{Deserialize, Deserializer, de::Error as _};
 use serde_json::json;
 
@@ -195,6 +198,19 @@ pub struct Chat {
 	pub topic: Option<String>,
 }
 
+/// A question of the person's that waits for the agent.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Asked {
+	/// Its ID, `Q-4KD2`.
+	pub id: String,
+	/// The question itself.
+	pub words: String,
+	/// The topic it is in, where it is in one.
+	pub topic: Option<String>,
+	/// Whether it goes to the agent at once.
+	pub is_urgent: bool,
+}
+
 /// What the ledger has of a project.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Found {
@@ -211,6 +227,25 @@ pub struct Found {
 	/// The tickets that were asked for by name; `None` from a ledger that does
 	/// not tell of them yet.
 	pub named_tickets: Option<Vec<Named>>,
+	/// The person's questions that wait for the agent, the oldest first; none
+	/// from a ledger that has no questions yet.
+	#[serde(default)]
+	pub questions: Vec<Asked>,
+}
+
+/// Takes the person's questions that wait for a chat, in the words it is told
+/// them with, and has the ledger note that it was. `None` where there are
+/// none, and where they cannot be had now: the ledger's own plugin gives them
+/// to the chat once it is idle.
+#[must_use]
+pub fn take_questions(
+	home: &Path,
+	project: &str,
+	chat: &str,
+) -> Option<String> {
+	let project = project_named(project);
+	let taken = telling::take(&database(home), &project, chat).ok()?;
+	(!taken.is_empty()).then(|| telling::words(&taken))
 }
 
 /// Reads a project's open decisions, those settled since a moment, and those

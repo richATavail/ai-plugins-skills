@@ -16,6 +16,7 @@ const question = (overrides: Partial<Question> = {}): Question => ({
   bead: null,
   planRow: null,
   toldTo: null,
+  isTold: false,
   createdAt: AT,
   closedAt: null,
   ...overrides,

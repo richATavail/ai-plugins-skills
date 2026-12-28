@@ -130,6 +130,7 @@ fn question(row: &Row<'_>) -> rusqlite::Result<Question> {
 		bead: row.get("bead")?,
 		plan_row: row.get("plan_row")?,
 		told_to: row.get("told_to")?,
+		is_told: row.get("is_told")?,
 		created_at: row.get("created_at")?,
 		closed_at: row.get("closed_at")?,
 	})
@@ -147,7 +148,8 @@ pub(super) fn all(
 			   WHERE topics.project = questions.project
 			     AND topics.id = questions.topic) AS topic,
 			   is_urgent, bead, plan_row, told_to, created_at, closed_at,
-			   {WAITS} AS waits, {IS_NEW} AS is_new
+			   {WAITS} AS waits, {IS_NEW} AS is_new,
+			   told >= {LAST} AS is_told
 			 FROM questions WHERE project = ?1
 			 ORDER BY created_at DESC, id"
 		))?
@@ -335,7 +337,8 @@ impl Ledger {
 	}
 
 	/// Marks a question urgent, or takes that back. Returns whether that
-	/// changed it.
+	/// changed it. One that becomes urgent counts as told to nobody, so that it
+	/// goes to the agent now, also where it was told of it at a pause.
 	///
 	/// # Errors
 	/// When the file cannot be written.
@@ -345,7 +348,10 @@ impl Ledger {
 		id: &str,
 		is_urgent: bool,
 	) -> Result<bool> {
-		let set = "is_urgent = :given WHERE is_urgent <> :given";
+		let set = "is_urgent = :given,
+			   told = CASE WHEN :given THEN 0 ELSE told END,
+			   told_to = CASE WHEN :given THEN NULL ELSE told_to END
+			 WHERE is_urgent <> :given";
 		self.change_question((project, id), set, &[(":given", &is_urgent)])
 	}
 
@@ -398,6 +404,46 @@ impl Ledger {
 		});
 		found.reverse();
 		Ok(found)
+	}
+
+	/// The topic, by ID, of the ledger session that a chat writes to; `None`
+	/// for one in no topic, or that has none.
+	///
+	/// # Errors
+	/// When the file cannot be read.
+	pub fn topic_of_chat(
+		&self,
+		project: &str,
+		chat: &str,
+	) -> Result<Option<String>> {
+		let found: Option<Option<String>> = self
+			.connection
+			.query_row(
+				"SELECT sessions.topic FROM session_links AS links
+				 JOIN sessions ON sessions.project = links.project
+				   AND sessions.id = links.ledger_session
+				 WHERE links.project = ?1 AND links.claude_session = ?2",
+				(project, chat),
+				|row| row.get(0),
+			)
+			.optional()?;
+		Ok(found.flatten())
+	}
+
+	/// What a topic is called; `None` where it is gone.
+	///
+	/// # Errors
+	/// When the file cannot be read.
+	pub(crate) fn topic_name(
+		&self,
+		project: &str,
+		id: &str,
+	) -> Result<Option<String>> {
+		let name = "SELECT name FROM topics WHERE project = ?1 AND id = ?2";
+		Ok(self
+			.connection
+			.query_row(name, (project, id), |row| row.get(0))
+			.optional()?)
 	}
 
 	/// Gives a chat those of these questions, as they were read, that wait and

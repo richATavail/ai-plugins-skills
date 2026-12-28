@@ -172,6 +172,25 @@ A question goes in the topic the person is at. In the terminal view's list of a 
 first row is selected by itself, it goes in the topic of the open chats when that is one other
 topic, and Tab in the field changes it. Each question says who gets it.
 
+**When the agent gets them.** Nothing is sent when one is put down.
+
+- An urgent one goes to the agent at the next look, two seconds at most, in the middle of a turn too
+  (`$.prompt.submit` with `wait: false`). One that is marked urgent after it was told goes again.
+- The rest go in one prompt once the chat has been idle for two minutes with no agent of its at
+  work. Where foreman has a landing to tell its session of, it adds them to that message
+  (the program's `telling.rs`).
+- Each is told once: whoever is first notes the chat and how much was said, in one step. It is told
+  again when the person writes more, when the chat was compacted since, or when the chat that had it
+  is no longer open.
+- Of several open chats one gets a question: one in its very topic before others, for a question in
+  no topic any of the project; then one that has had agents work for it, as it coordinates; then the
+  one used last. A chat that nobody has used yet gets none. For this a chat's sign (§5.6) also says
+  its topic, when its last turn began, and whether agents worked for it.
+- What Claude Code does not take waits for the end of the next turn, as an answer does.
+
+The prompt says that a question is no approval and no order. It goes in as the plugin's, not as the
+person's own words.
+
 ## 4. How items are captured
 
 Items are written to the ledger session linked to the Claude Code

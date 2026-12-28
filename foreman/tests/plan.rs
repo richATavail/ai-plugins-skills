@@ -1368,3 +1368,50 @@ fn a_few_tickets_in_no_row_are_named() {
 		"{many}"
 	);
 }
+
+/// The person's questions for the agent wait for a pause in its work: what
+/// landed is one, and brings them along, once.
+#[test]
+fn a_landing_brings_the_persons_questions_along() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "complete": true},
+		{"label": "B", "title": "Names", "complete": true}]));
+	let home = it.ground.folder.join("home");
+	let of = it.ground.project();
+	let project = ledger_pane::project::project_of(&of).expect("a project");
+	let path = foreman::link::ledger::database(&home);
+	let ask = |words: &str| {
+		let ledger = ledger_pane::store::Ledger::open(&path);
+		let mut ledger = ledger.expect("the ledger opens");
+		ledger
+			.put_question(&project, None, words, false)
+			.expect("it is written")
+	};
+	let first = ask("Why two copies of the reader?");
+	it.piece("one", &json!({"rows": ["A"]}));
+	assert!(!it.news().contains(&first), "nothing has landed");
+	let page = it.ask_as("one", "tool", &json!({"tool": "state", "input": {}}));
+	let page = page.expect("it is shown").to_string();
+	assert!(
+		page.contains("1 question of the person's waits for you"),
+		"{page}"
+	);
+	assert!(page.contains(&first), "{page}");
+	it.merge(&it.ground.root, "one", "Bring one");
+	let news = it.news();
+	assert!(news.contains("A is done"), "{news}");
+	assert_eq!(news.matches(&first).count(), 1, "{news}");
+	assert!(news.contains("Why two copies"), "{news}");
+	assert!(!it.news().contains(&first));
+	// With the link off they are left to the ledger's own plugin.
+	let settings = home.join(".claude/foreman.toml");
+	fs::write(settings, "[links]\nledger = false\n").expect("it is written");
+	let second = ask("And who reads it?");
+	it.piece("two", &json!({"rows": ["B"]}));
+	it.merge(&it.ground.root, "two", "Bring two");
+	let news = it.news();
+	assert!(
+		news.contains("B is done") && !news.contains(&second),
+		"{news}"
+	);
+}

@@ -694,15 +694,18 @@ const QUESTION_WAITS = `(questions.closed_at IS NULL AND EXISTS (SELECT 1 FROM q
 const QUESTION_IS_NEW = `EXISTS (SELECT 1 FROM question_words AS w
     WHERE w.project = questions.project AND w.question = questions.id AND w.who = 'agent' AND w.place > questions.seen)`
 
-/** Every question with all that was said on it, newest first, as one JSON text. One whose topic is gone is in none. */
-const ALL_QUESTIONS = `SELECT json_group_array(json(one)) FROM (SELECT json_object('project', project, 'id', id,
+/**
+ * Every question for which `where` holds, with all that was said on it,
+ * newest first, as one JSON text. One whose topic is gone is in none.
+ */
+const questionsWhere = (where: string): string => `SELECT json_group_array(json(one)) FROM (SELECT json_object('project', project, 'id', id,
     'topic', (SELECT topics.id FROM topics WHERE topics.project = questions.project AND topics.id = questions.topic),
     'isUrgent', is_urgent, 'waits', ${QUESTION_WAITS}, 'isNew', ${QUESTION_IS_NEW}, 'bead', bead, 'planRow', plan_row,
-    'toldTo', told_to, 'createdAt', created_at, 'closedAt', closed_at,
+    'toldTo', told_to, 'isTold', told >= ${LAST_WORDS}, 'createdAt', created_at, 'closedAt', closed_at,
     'said', json((SELECT json_group_array(json_object('who', who, 'words', words, 'isAsking', is_asking, 'at', at)) FROM (
       SELECT who, words, is_asking, at FROM question_words AS w
       WHERE w.project = questions.project AND w.question = questions.id ORDER BY w.place)))) AS one
-  FROM questions ORDER BY created_at DESC, id)`
+  FROM questions WHERE ${where} ORDER BY created_at DESC, id)`
 
 /**
  * Every project's items, topics and ledger sessions, and the batch: a script for each, since
@@ -731,7 +734,7 @@ ORDER BY name COLLATE NOCASE, id;`)).map(toTopic)
   const sessions = (await run(`SELECT project, id, topic, name, name_source, topic_asked_at, first_prompt, created_at, updated_at FROM sessions
 ORDER BY created_at DESC, id;`)).map(toSession)
   const [batch] = await run(`SELECT ${IS_ON} AS is_on, (SELECT COUNT(*) FROM held_answers JOIN items ON ${HELD_FOR} WHERE ${HOLDS}) AS held,
-  (${ALL_QUESTIONS}) AS questions;`)
+  (${questionsWhere('1')}) AS questions;`)
   const questions = (JSON.parse(String(batch?.questions ?? '[]')) as Record<string, unknown>[]).map(toQuestion)
 
   return { items, questions, topics, sessions, batch: { isOn: Number(batch?.is_on ?? 0) === 1, held: Number(batch?.held ?? 0) } }
@@ -795,7 +798,7 @@ function toItem(row: Record<string, unknown>): Item {
   } satisfies DecisionItem
 }
 
-/** One of {@link ALL_QUESTIONS} as a {@link Question}: SQLite's JSON has numbers for true and false. */
+/** One of {@link questionsWhere} as a {@link Question}: SQLite's JSON has numbers for true and false. */
 const toQuestion = (row: Record<string, unknown>): Question => ({
   project: String(row.project),
   id: String(row.id),
@@ -814,6 +817,7 @@ const toQuestion = (row: Record<string, unknown>): Question => ({
   bead: textOrNull(row.bead),
   planRow: textOrNull(row.planRow),
   toldTo: textOrNull(row.toldTo),
+  isTold: row.isTold === 1,
   createdAt: String(row.createdAt),
   closedAt: textOrNull(row.closedAt),
 })
@@ -2159,9 +2163,31 @@ COMMIT;`)
 export const closeQuestion = (run: Runner, key: QuestionKey, now: string): Promise<boolean> =>
   changeQuestion(run, key, now, v => `closed_at = json_extract(${v}, '$.given') WHERE closed_at IS NULL`)
 
-/** Marks a question urgent, or takes that back. Returns whether that changed it. */
+/**
+ * Marks a question urgent, or takes that back. Returns whether that changed
+ * it. One that becomes urgent counts as told to nobody, so that it goes to
+ * the agent now, also where it was told of it at a pause.
+ */
 export const markUrgent = (run: Runner, key: QuestionKey, isUrgent: boolean): Promise<boolean> =>
-  changeQuestion(run, key, isUrgent, v => `is_urgent = json_extract(${v}, '$.given') WHERE is_urgent <> json_extract(${v}, '$.given')`)
+  changeQuestion(
+    run,
+    key,
+    isUrgent,
+    v => `is_urgent = json_extract(${v}, '$.given')${isUrgent ? ', told = 0, told_to = NULL' : ''} WHERE is_urgent <> json_extract(${v}, '$.given')`,
+  )
+
+/** The questions of a ledger session's project that wait for the agent, and the topic, by ID, that the session is in. */
+export async function waitingQuestions(run: Runner, key: SessionKey): Promise<{ topic: string | null; questions: Question[] }> {
+  const v = literal(key)
+  const [found] = await run(`SELECT (SELECT topic FROM sessions
+    WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.session')) AS own_topic,
+  (${questionsWhere(`project = json_extract(${v}, '$.project') AND ${QUESTION_WAITS}`)}) AS waiting;`)
+
+  return {
+    topic: textOrNull(found?.own_topic),
+    questions: (JSON.parse(String(found?.waiting ?? '[]')) as Record<string, unknown>[]).map(toQuestion),
+  }
+}
 
 /**
  * Notes the bead that a question became, from when on it waits no more until
