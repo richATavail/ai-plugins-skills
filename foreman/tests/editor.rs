@@ -1,5 +1,6 @@
 //! Which editor a file is opened with, and how.
 
+#[cfg(unix)]
 mod common;
 
 use std::{

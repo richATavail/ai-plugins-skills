@@ -13,7 +13,11 @@ use foreman::named::{Folders, meant, places};
 /// A project with some files, and a worktree that has one more.
 fn project() -> (Ground, PathBuf, PathBuf) {
 	let ground = Ground::new();
-	let root = ground.root.canonicalize().expect("it is there");
+	// As the record writes them: Windows has a longer form that nobody uses.
+	let real = |folder: &Path| -> PathBuf {
+		foreman::project::real(folder).expect("it is there").into()
+	};
+	let root = real(&ground.root);
 	for file in [
 		"docs/plan.md",
 		"docs/old/plan.md",
@@ -26,7 +30,7 @@ fn project() -> (Ground, PathBuf, PathBuf) {
 		fs::create_dir_all(folder.parent().expect("one")).expect("made");
 		commit(&root, file, "x");
 	}
-	let tree = ground.worktree("one").canonicalize().expect("it is there");
+	let tree = real(&ground.worktree("one"));
 	commit(&tree, "src/new.rs", "x");
 	(ground, root, tree)
 }
