@@ -1271,6 +1271,8 @@ impl Asking {
 		}
 		let whose = (&*self.project, &*self.session);
 		let mut news: Vec<String> = Vec::new();
+		// This asks git, and no other session is to wait for that.
+		let outdated = crate::stop::outdated(self.store.read(), whose)?;
 		// Told once that its work went to another.
 		let write = self.store.write()?;
 		let was_given: Option<String> = {
@@ -1448,7 +1450,7 @@ impl Asking {
 			)?;
 			news.push(format!("The person stopped a job: {title}."));
 		}
-		for (id, text) in crate::stop::outdated(&write, whose)? {
+		for (id, text) in outdated {
 			let is_first = write.execute(
 				"INSERT OR IGNORE INTO told (session, what) VALUES (?1, ?2)",
 				[whose.1, &format!("outdated {id}")],

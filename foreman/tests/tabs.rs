@@ -489,6 +489,30 @@ fn another_program_has_the_window_until_it_ends() {
 	shown.ends();
 }
 
+/// One that is killed leaves the terminal as it had it, which is not to be taken
+/// for how the person's shell has it.
+#[test]
+fn a_program_that_is_killed_leaves_no_mode_of_its_own() {
+	let ground = Ground::new();
+	let bin = ground.folder.join("bin");
+	script(&bin.join("killed"), "stty raw -echo\nkill -9 $$");
+	script(&bin.join("mode"), "stty -a\nexec sleep 60");
+	let all = [("killed", "[\"killed\"]"), ("mode", "[\"mode\"]")];
+	programs(&home(&ground), &all);
+	let mut shown = Shown::of(&ground, (160, 40), Some(&bin));
+	shown.see(" killed   mode ");
+	shown.click("killed");
+	shown.see("killed ended with an error");
+	settle(&mut shown);
+	shown.click("mode");
+	let text = shown.see("icanon");
+	assert!(!text.contains("-icanon"), "{text}");
+	assert!(!text.contains("-isig"), "{text}");
+	shown.press("\x03");
+	shown.see(" [foreman] ");
+	shown.quit();
+}
+
 #[test]
 fn a_program_that_is_not_there_or_is_the_projects_is_not_run() {
 	let ground = Ground::new();

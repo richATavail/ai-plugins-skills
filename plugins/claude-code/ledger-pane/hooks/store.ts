@@ -2108,12 +2108,13 @@ async function changeQuestion(run: Runner, key: QuestionKey, given: unknown, set
 
 /**
  * Has the person write more on a question, which then waits again, also where
- * it was closed. What they answer they have seen. Returns whether it is there.
+ * it was closed. An answer that came as they wrote is still new. Returns
+ * whether it is there.
  */
 export async function writeOnQuestion(run: Runner, key: QuestionKey, words: string, now: string): Promise<boolean> {
   const v = literal({ ...key, words, isAsking: false, now })
   const found = await run(`BEGIN IMMEDIATE;
-UPDATE questions SET closed_at = NULL, seen = ${LAST_WORDS} WHERE ${isQuestion(v)};
+UPDATE questions SET closed_at = NULL WHERE ${isQuestion(v)};
 ${addWords(v, 'person', '1')}
 SELECT id FROM questions WHERE ${isQuestion(v)};
 COMMIT;`)
@@ -2159,21 +2160,30 @@ COMMIT;`)
   return words.length === 0 ? { kind: 'taken' } : { kind: 'more', words }
 }
 
-/** Closes a question for the person, who alone may. Returns whether it was open. */
-export const closeQuestion = (run: Runner, key: QuestionKey, now: string): Promise<boolean> =>
-  changeQuestion(run, key, now, v => `closed_at = json_extract(${v}, '$.given') WHERE closed_at IS NULL`)
+/**
+ * Closes a question for the person, who alone may. Returns whether it did: one
+ * on which more was said than the `read` words that they saw stays open.
+ */
+export const closeQuestion = (run: Runner, key: QuestionKey, now: string, read = Number.MAX_SAFE_INTEGER): Promise<boolean> =>
+  changeQuestion(
+    run,
+    key,
+    { now, read },
+    v => `closed_at = json_extract(${v}, '$.given.now') WHERE closed_at IS NULL AND ${LAST_WORDS} <= json_extract(${v}, '$.given.read')`,
+  )
 
 /**
  * Marks a question urgent, or takes that back. Returns whether that changed
  * it. One that becomes urgent counts as told to nobody, so that it goes to
- * the agent now, also where it was told of it at a pause.
+ * the agent now, also where it was told of it at a pause. How much that was is
+ * kept: an answer under way is to no more than that.
  */
 export const markUrgent = (run: Runner, key: QuestionKey, isUrgent: boolean): Promise<boolean> =>
   changeQuestion(
     run,
     key,
     isUrgent,
-    v => `is_urgent = json_extract(${v}, '$.given')${isUrgent ? ', told = 0, told_to = NULL' : ''} WHERE is_urgent <> json_extract(${v}, '$.given')`,
+    v => `is_urgent = json_extract(${v}, '$.given')${isUrgent ? ', told_to = NULL' : ''} WHERE is_urgent <> json_extract(${v}, '$.given')`,
   )
 
 /** The questions of a ledger session's project that wait for the agent, and the topic, by ID, that the session is in. */
@@ -2227,4 +2237,11 @@ RETURNING questions.id AS id;`)
   const told = new Set(found.map(row => String(row.id)))
 
   return read.map(one => one.id).filter(id => told.has(id))
+}
+
+/** Has questions that the chat `sessionId` was to be given, and that did not reach it, count as told to nobody. */
+export async function untellQuestions(run: Runner, project: string, ids: readonly string[], sessionId: string): Promise<void> {
+  const v = literal({ project, ids, sessionId })
+  await run(`UPDATE questions SET told_to = NULL WHERE project = json_extract(${v}, '$.project')
+  AND told_to = json_extract(${v}, '$.sessionId') AND id IN (SELECT value FROM json_each(${v}, '$.ids'));`)
 }

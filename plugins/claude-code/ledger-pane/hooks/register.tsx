@@ -1402,7 +1402,10 @@ async function serveQuery(
   if ('id' in query) {
     // Read whole, it has been told, and what is answered is this.
     const read = ledger.questions.filter(one => one.project === current.project && one.id === query.id && one.waits)
-    await store.tellQuestions(runner($), current.project, read, sessionId)
+    // Where that cannot be noted, it is only told once more.
+    await store.tellQuestions(runner($), current.project, read, sessionId).catch((error: unknown) => {
+      $.ui.log(`ledger-pane: noting that a question was read: ${String(error)}`, { to: 'debug' })
+    })
   }
 
   return { result: answer.text }
@@ -2348,7 +2351,7 @@ async function changeSelected($: EngineInterface, where: string, act: (question:
 
 /** c: closes the selected question. */
 const closeSelected = ($: EngineInterface): Promise<void> =>
-  changeSelected($, 'closing a question', async (question, run) => ((await store.closeQuestion(run, question, now())) ? `${question.id} is closed.` : null))
+  changeSelected($, 'closing a question', async (question, run) => ((await store.closeQuestion(run, question, now(), question.said.length)) ? `${question.id} is closed.` : null))
 
 /** !: marks the selected question urgent, or takes that back. */
 const turnUrgent = ($: EngineInterface): Promise<void> =>
@@ -2843,7 +2846,14 @@ async function giveAsked($: EngineInterface, files: string): Promise<void> {
   }
   // As with an answer that is not taken: after the next turn.
   isHeldBack = true
-  for (const { id: one } of going) lost.add(one)
+  const ids = going.map(one => one.id)
+  try {
+    // In the ledger, as this process may end before that.
+    await store.untellQuestions(runner($), key.project, ids, id)
+  } catch (error) {
+    for (const one of ids) lost.add(one)
+    throw error
+  }
 }
 
 /** Has the questions seen to that wait for this chat, unless that is under way. Not waited for: a prompt may go in late. */

@@ -407,9 +407,12 @@ export type ClearSummary = {
   openDecisions: number
   tickets: number
   openTickets: number
+  // The person's questions for the agent, which are in a topic and in no session.
+  questions: number
+  openQuestions: number
 }
 
-/** Counts what clearing `target` deletes: its ledger sessions and their items. */
+/** Counts what clearing `target` deletes: its ledger sessions and their items, and the questions for the agent. */
 export const clearSummary = (ledger: Ledger, target: ClearTarget): ClearSummary => {
   const sessions = ledger.sessions.filter(
     session =>
@@ -422,6 +425,9 @@ export const clearSummary = (ledger: Ledger, target: ClearTarget): ClearSummary 
   const items = ledger.items.filter(item => item.project === target.project && ids.has(item.ledgerSession))
   const decisions = items.filter(item => item.kind === 'decision')
   const tickets = items.filter(item => item.kind === 'ticket')
+  const questions = ledger.questions.filter(
+    one => one.project === target.project && (target.tier === 'project' || (target.tier === 'topic' && one.topic === target.topic)),
+  )
   const name =
     target.tier === 'project'
       ? projectName(target.project)
@@ -436,6 +442,8 @@ export const clearSummary = (ledger: Ledger, target: ClearTarget): ClearSummary 
     openDecisions: decisions.filter(isOutstanding).length,
     tickets: tickets.length,
     openTickets: tickets.filter(isOutstanding).length,
+    questions: questions.length,
+    openQuestions: questions.filter(one => one.closedAt === null).length,
   }
 }
 
@@ -443,7 +451,9 @@ export const clearSummary = (ledger: Ledger, target: ClearTarget): ClearSummary 
 export const clearQuestion = (tier: ClearTarget['tier'], summary: ClearSummary): string =>
   `Clear ${tier} "${summary.name}": ${several(summary.sessions, 'session')}, ` +
   `${several(summary.decisions, 'decision')} (${summary.openDecisions} open), ` +
-  `${several(summary.tickets, 'ticket')} (${summary.openTickets} open)? Tickets in their trackers are untouched.`
+  `${several(summary.tickets, 'ticket')} (${summary.openTickets} open)` +
+  (summary.questions === 0 ? '' : `, ${several(summary.questions, 'question')} of yours for Claude (${summary.openQuestions} open)`) +
+  `? Tickets in their trackers are untouched.`
 
 /**
  * Where a held item goes when m is pressed: into an existing ledger

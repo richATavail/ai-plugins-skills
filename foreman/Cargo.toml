@@ -49,6 +49,9 @@ libproc = "0.15"
 # not. crossterm brings it already.
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.3"
+# Putting a terminal back that another program left in a mode of its own, which
+# crossterm would take for the ordinary one. crossterm brings it already.
+rustix = { version = "1", features = ["termios"] }
 
 [dev-dependencies]
 # A terminal for the tests, and what is on its screen.

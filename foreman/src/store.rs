@@ -399,9 +399,10 @@ CREATE TABLE costs (
 );
 CREATE INDEX costs_on ON costs (day);
 CREATE TABLE cost_seen (
-  session TEXT PRIMARY KEY,
+  session TEXT NOT NULL,
+  run INTEGER NOT NULL,
   total INTEGER NOT NULL,
-  run INTEGER NOT NULL
+  PRIMARY KEY (session, run)
 );
 ALTER TABLE agents ADD COLUMN cost INTEGER;
 ALTER TABLE agents ADD COLUMN cost_total INTEGER;

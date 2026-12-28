@@ -79,6 +79,10 @@ jobs:
       - name: Test the program
         working-directory: foreman
         run: cargo test --locked --no-fail-fast --target "$TARGET"
+      - name: Test what the three programs share
+        if: ${{ !cancelled() }}
+        working-directory: tool-screen
+        run: cargo test --locked --target "$TARGET"
       - name: Test the plugin with this build
         if: ${{ !cancelled() }}
         working-directory: plugins/claude-code/foreman

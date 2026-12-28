@@ -99,6 +99,50 @@ fn cost_is_added_up_and_shown_with_its_agents_and_pieces() {
 	assert!(desk.page().contains("this session $4.00"));
 }
 
+/// The same session is open in two terminals, and each goes on from the total
+/// that it was resumed with.
+#[test]
+fn a_session_that_is_open_twice_is_counted_once() {
+	let desk = Desk::new("[cost]\ndollars_a_day = 50\n");
+	let tell = |run: i64, since: f64, usd: f64| {
+		let cost = json!({"usd": usd, "since": since, "run": run});
+		desk.ask("one", "tick", &json!({"cost": cost}))
+	};
+	for (first, second) in
+		[(15.0, 15.0), (25.0, 18.0), (26.0, 19.0), (27.0, 21.0)]
+	{
+		assert_eq!(tell(1, 0.0, first)["toast"], Value::Null);
+		assert_eq!(tell(2, 15.0, second)["toast"], Value::Null);
+	}
+	assert!(desk.page().contains("this session $33.00"));
+	// One that arrives late, of either, adds nothing.
+	tell(1, 0.0, 26.0);
+	tell(2, 15.0, 20.0);
+	assert!(desk.page().contains("this session $33.00"));
+	// One whose total began anew after a /clear counts from there.
+	tell(3, 0.0, 2.0);
+	assert!(desk.page().contains("this session $35.00"));
+}
+
+#[test]
+fn costs_are_shown_on_the_first_of_a_month_too() {
+	let desk = Desk::new("");
+	desk.tick("one", 5.0);
+	let store = foreman::store::Store::open(&ask::record(&desk.home()))
+		.expect("it opens");
+	let day = 24 * 60 * 60 * 1000;
+	let settings =
+		foreman::settings::Settings::of(&desk.home(), &desk.ground.root);
+	let page = |days: i64| {
+		let now =
+			foreman::text::Moment(foreman::text::Moment::now().0 + days * day);
+		foreman::costs::page(store.read(), &settings, now).expect("it is read")
+	};
+	assert!(page(30).contains("By day"), "{}", page(30));
+	assert!(page(30).contains("today $0.00"), "{}", page(30));
+	assert!(page(40).contains("Nothing was billed"), "{}", page(40));
+}
+
 #[test]
 fn what_a_subscription_pays_for_is_taken_out_again() {
 	let desk = Desk::new("");

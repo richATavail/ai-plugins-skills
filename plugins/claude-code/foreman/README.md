@@ -241,8 +241,11 @@ error. A click on a file's name there does the same. The ledger's terminal view 
   checkout or worktree. JetBrains' IDEs and Android Studio get the folder in it whose build the file belongs to, such as
   `android/`, or the nearest one that you opened in such an IDE before. They ask once per folder whether you trust it, so
   also for each new worktree.
-- What an editor leaves in the folder is not counted as an agent's change: `.idea`, `.gradle`, `.kotlin`,
-  `local.properties`, Cargo's `target`, and a `Cargo.lock` or Gradle wrapper that git does not know beside a build that it
+- **An open project may run something**, such as a task that starts with its folder or a language server that it names.
+  Some editors ask before that and some do not, as when you open the folder yourself. An editor that only the project's own
+  settings chose gets the file alone.
+- What an editor leaves in the folder is not counted as an agent's change: `.idea` but for its `runConfigurations`; `.gradle`,
+  `.kotlin` and `local.properties` beside a Gradle build; Cargo's `target`; and a `Cargo.lock` or Gradle wrapper that git does not know beside a build that it
   does.
 - **Which editor:** the one that you set, else the one in the project's `foreman.toml`, else the one you set for adversarial-review,
   else Zed, IntelliJ IDEA or VS Code, whichever is there. You can set one for each kind of file, for all projects or for one:

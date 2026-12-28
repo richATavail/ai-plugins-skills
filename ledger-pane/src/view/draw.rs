@@ -1653,6 +1653,7 @@ mod tests {
 			id: "chat".to_owned(),
 			session: None,
 			carries: Vec::new(),
+			is_used: true,
 		}];
 		state
 	}

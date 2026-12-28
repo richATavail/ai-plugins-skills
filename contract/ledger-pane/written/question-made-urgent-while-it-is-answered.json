@@ -1,0 +1,81 @@
+{
+  "why": "What the person adds to a question and then marks urgent is not covered by an answer to what the agent was told before",
+  "start": {
+    "topics": [
+      {
+        "id": "T-0001",
+        "name": "Parser"
+      },
+      {
+        "id": "T-0002",
+        "name": "View"
+      }
+    ],
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "one",
+        "topic": "T-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "ask",
+      "topic": "T-0001",
+      "words": "Why two copies?",
+      "as": "$q",
+      "gives": {
+        "kind": "asked"
+      }
+    },
+    {
+      "do": "tell",
+      "ids": [
+        "$q"
+      ],
+      "gives": {
+        "kind": "told",
+        "count": 1
+      }
+    },
+    {
+      "do": "write",
+      "id": "$q",
+      "words": "And not on Windows!",
+      "gives": {
+        "kind": "written"
+      }
+    },
+    {
+      "do": "urgent",
+      "id": "$q",
+      "is_urgent": true,
+      "gives": {
+        "kind": "changed"
+      }
+    },
+    {
+      "do": "respond",
+      "id": "$q",
+      "words": "One is old.",
+      "gives": {
+        "kind": "more",
+        "words": [
+          "And not on Windows!"
+        ]
+      }
+    }
+  ],
+  "end": {
+    "items": [],
+    "events": [],
+    "questions": [
+      {
+        "id": "$q",
+        "waits": true,
+        "told_to": "one"
+      }
+    ]
+  }
+}

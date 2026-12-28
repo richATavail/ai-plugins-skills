@@ -254,14 +254,23 @@ impl Changes {
 }
 
 /// Whether a file that git does not know was left by an editor or a build tool
-/// for itself: opening a project in one makes them, and nobody commits them.
+/// for itself: opening a project in one makes them, and nobody commits them. A
+/// configuration to run something is made by hand, and may be work.
 #[must_use]
 pub fn is_for_tools(worktree: &Path, name: &str) -> bool {
 	let mut folders: Vec<&str> = name.split('/').collect();
 	let file = folders.pop().unwrap_or_default();
-	let own = [".idea", ".gradle", ".kotlin"];
-	file == "local.properties"
-		|| folders.iter().any(|folder| own.contains(folder))
+	// What is Gradle's lies beside a build of it. Elsewhere it only has the name.
+	let is_built = |above: &[&str]| {
+		let above = worktree.join(above.join("/"));
+		GRADLE.iter().any(|build| above.join(build).is_file())
+	};
+	(file == "local.properties" && is_built(&folders))
+		|| folders.iter().enumerate().any(|(at, folder)| match *folder {
+			".idea" => folders.get(at + 1) != Some(&"runConfigurations"),
+			".gradle" | ".kotlin" => is_built(&folders[..at]),
+			_ => false,
+		})
 		// Another's folder of that name may be work: Cargo marks its own.
 		|| folders.iter().enumerate().any(|(at, folder)| {
 			*folder == "target"

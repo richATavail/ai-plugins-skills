@@ -60,7 +60,7 @@ fn stored(folder: &Path) -> PathBuf {
 
 /// The worktrees of the repository that a folder is in, without those that were
 /// deleted. The first is the main checkout, if there is one.
-fn worktrees(root: &Path) -> Vec<PathBuf> {
+pub(crate) fn worktrees(root: &Path) -> Vec<PathBuf> {
 	let asked = ["worktree", "list", "--porcelain"];
 	let listed = git::output(root, &asked).unwrap_or_default();
 	let listed = String::from_utf8_lossy(&listed).replace('\r', "");

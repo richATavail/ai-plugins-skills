@@ -30,6 +30,9 @@ pub struct Chat {
 	pub session: Option<String>,
 	/// The chats that went on as this one, whose answers it gets too.
 	pub carries: Vec<String>,
+	/// Whether it has had a turn. One that nobody used yet is given no
+	/// question, nor is one whose plugin is too old to say.
+	pub is_used: bool,
 }
 
 impl Chat {
@@ -48,6 +51,9 @@ struct Sign {
 	/// See [`Chat::carries`].
 	#[serde(default)]
 	carries: Vec<String>,
+	/// When its last turn began.
+	#[serde(default)]
+	used: Option<f64>,
 	/// When it was written, in milliseconds since 1970.
 	at: u64,
 }
@@ -78,6 +84,7 @@ pub fn open_in(database: &Path, project: &str) -> Vec<Chat> {
 				id,
 				session: None,
 				carries: sign.carries,
+				is_used: sign.used.is_some(),
 			})
 		})
 		.collect();

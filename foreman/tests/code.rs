@@ -143,10 +143,13 @@ fn what_an_editor_makes_is_no_change() {
 	assert_eq!(code::compare(root, &before, &after), Compared::Same);
 	// What only has such a name, or belongs to a build that is new, is work.
 	let work = [
+		".idea/runConfigurations/a.xml",
+		"docs/local.properties",
 		"docs/target/a.md",
 		"gradle/libs.versions.toml",
 		"new/Cargo.lock",
 		"new/Cargo.toml",
+		"other/.gradle/init.gradle",
 		"other/gradlew",
 	];
 	for name in work {
@@ -158,7 +161,7 @@ fn what_an_editor_makes_is_no_change() {
 	assert_eq!(names[0], "Cargo.toml");
 	assert_eq!(names[1..], work);
 	let count = foreman::git::changes(root).expect("told");
-	assert_eq!((count.known, count.unknown), (1, 5));
+	assert_eq!((count.known, count.unknown), (1, 8));
 }
 
 #[test]

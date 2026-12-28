@@ -491,7 +491,8 @@ IDEs and Android Studio (`"studio"`) get the folder whose build the file belongs
 per folder whether you trust it.
 
 A project's files can choose only among Zed, JetBrains' IDEs, Android Studio, VS Code, Cursor, VSCodium
-and Windsurf, by name such as `"idea"`, since they may come from somebody else. On
+and Windsurf, by name such as `"idea"`, since they may come from somebody else. One that you did
+not set yourself gets the file alone, without its project. On
 Windows an editor's `.exe` is started, never a `.cmd` or `.bat` file.
 
 ### Turning the reviews off

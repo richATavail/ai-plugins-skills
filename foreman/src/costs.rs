@@ -18,6 +18,10 @@ use crate::{
 /// spoil every sum.
 const MOST: f64 = 1e9;
 
+/// For how long after the last amount costs are still shown: 31 days, in
+/// milliseconds.
+const LATELY: i64 = 31 * 24 * 60 * 60 * 1000;
+
 /// An amount of money, in millionths of a dollar, so that sums are exact.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Cost(pub i64);
@@ -79,21 +83,6 @@ pub struct Told {
 	pub is_unsure: bool,
 }
 
-/// What a reading adds to what is known: the last one, with its run, if there
-/// is one. `since` is what there was before the run.
-const fn added(last: Option<(Cost, i64)>, now: Cost, told: (Cost, i64)) -> i64 {
-	let (since, run) = told;
-	let more = match last {
-		// An older reading may arrive late.
-		Some((last, of)) if of >= run => now.0 - last.0,
-		// Another run goes on from the total, or that began anew.
-		Some((last, _)) if since.0 >= last.0 => now.0 - last.0,
-		Some(_) => now.0,
-		None => now.0 - since.0,
-	};
-	if more > 0 { more } else { 0 }
-}
-
 /// Takes what a session told of its cost.
 ///
 /// # Errors
@@ -104,23 +93,25 @@ pub fn take(
 	told: Told,
 	now: Moment,
 ) -> Result<()> {
-	let (usd, since) = (Cost::of(told.usd), Cost::of(told.since));
-	let last: Option<(Cost, i64)> = write
+	let usd = Cost::of(told.usd);
+	// Each run by itself: a session may be open in two processes, of which each
+	// goes on from the total that it began with.
+	let last: Option<i64> = write
 		.query_row(
-			"SELECT total, run FROM cost_seen WHERE session = ?1",
-			[session],
-			|row| Ok((Cost(row.get(0)?), row.get(1)?)),
+			"SELECT total FROM cost_seen WHERE session = ?1 AND run = ?2",
+			params![session, told.run],
+			|row| row.get(0),
 		)
 		.optional()?;
-	let more = added(last, usd, (since, told.run));
-	let is_new_run = last.is_none_or(|(_, run)| told.run > run);
-	if more == 0 && !is_new_run {
+	let more = usd.0 - last.unwrap_or(Cost::of(told.since).0);
+	// An older reading may arrive late.
+	if more < 0 || (more == 0 && last.is_some()) {
 		return Ok(());
 	}
 	write.execute(
-		"INSERT OR REPLACE INTO cost_seen (session, total, run)
+		"INSERT OR REPLACE INTO cost_seen (session, run, total)
 		 VALUES (?1, ?2, ?3)",
-		params![session, usd.0, told.run],
+		params![session, told.run, usd.0],
 	)?;
 	write.execute(
 		"INSERT INTO costs (session, project, day, amount, is_unsure)
@@ -156,9 +147,13 @@ pub fn take_agent(
 	let Some(last) = last else {
 		return Ok(());
 	};
-	// Its own total says whether that went on or began anew.
-	let since = if last.is_some() { usd } else { Cost(0) };
-	let more = added(last, usd, (since, run));
+	let more = match last {
+		None => usd.0,
+		// Another run goes on from the total, or that began anew.
+		Some((last, of)) if run > of && usd < last => usd.0,
+		// An older reading may arrive late.
+		Some((last, _)) => (usd.0 - last.0).max(0),
+	};
 	if more == 0 && last.is_some_and(|(_, of)| of >= run) {
 		return Ok(());
 	}
@@ -228,7 +223,7 @@ fn sums(
 }
 
 /// What is known for somebody who looks at a project; `None` where nothing was
-/// billed by use this month.
+/// billed by use for so long that it is no longer how Claude is paid.
 ///
 /// # Errors
 /// That it could not be read.
@@ -244,7 +239,14 @@ pub fn known(
 		 WHERE substr(day, 1, 7) = ?1 GROUP BY project",
 		&month,
 	)?;
-	if projects.is_empty() {
+	// On the first of a month there is nothing of it yet.
+	let lately = Moment(now.0 - LATELY).day();
+	let has_any: bool = read.query_row(
+		"SELECT EXISTS (SELECT 1 FROM costs WHERE day >= ?1)",
+		[lately],
+		|row| row.get(0),
+	)?;
+	if !has_any {
 		return Ok(None);
 	}
 	let day = sums(
@@ -374,7 +376,7 @@ pub fn page(
 	now: Moment,
 ) -> Result<String> {
 	let Some(costs) = known(read, "", now)? else {
-		return Ok("Nothing was billed by use this month, as far as foreman \
+		return Ok("Nothing was billed by use lately, as far as foreman \
 		           knows. With a subscription there is nothing to show."
 			.into());
 	};
@@ -435,22 +437,5 @@ mod tests {
 		for none in [-3.0, f64::NAN, f64::INFINITY, 1e12] {
 			assert_eq!(Cost::of(none), Cost(0));
 		}
-	}
-
-	#[test]
-	fn a_reading_adds_what_is_new_and_never_twice() {
-		let reads = |last: Option<(i64, i64)>, now, since, run| {
-			let last = last.map(|(total, run)| (Cost(total), run));
-			added(last, Cost(now), (Cost(since), run))
-		};
-		// The first: not what the session cost before.
-		assert_eq!(reads(None, 12, 10, 1), 2);
-		assert_eq!(reads(Some((12, 1)), 15, 10, 1), 3);
-		// One that arrives late, of this run or the one before.
-		assert_eq!(reads(Some((15, 1)), 12, 10, 1), 0);
-		assert_eq!(reads(Some((20, 2)), 16, 10, 1), 0);
-		// Another run goes on from the total, or that began anew.
-		assert_eq!(reads(Some((15, 1)), 18, 16, 2), 3);
-		assert_eq!(reads(Some((15, 1)), 4, 0, 2), 4);
 	}
 }

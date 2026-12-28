@@ -633,7 +633,9 @@ impl LedgerScreen {
 		let known = &self.state.chats;
 		let is_same = known.len() == chats.len()
 			&& known.iter().zip(&chats).all(|(one, now)| {
-				one.id == now.id && one.carries == now.carries
+				one.id == now.id
+					&& one.carries == now.carries
+					&& one.is_used == now.is_used
 			});
 		// One may record its first item later.
 		if is_same && known.iter().all(|it| it.session.is_some()) {

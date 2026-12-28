@@ -213,8 +213,8 @@ impl Ledger {
 	}
 
 	/// Has the person write more on a question, which then waits again, also
-	/// where it was closed. What they answer they have seen. Returns whether
-	/// it is there.
+	/// where it was closed. An answer that came as they wrote is still new.
+	/// Returns whether it is there.
 	///
 	/// # Errors
 	/// When the file cannot be written.
@@ -226,10 +226,7 @@ impl Ledger {
 	) -> Result<bool> {
 		let transaction = self.write()?;
 		let changed = transaction.execute(
-			&format!(
-				"UPDATE questions SET closed_at = NULL, seen = {LAST}
-				 WHERE {NAMED}"
-			),
+			&format!("UPDATE questions SET closed_at = NULL WHERE {NAMED}"),
 			named_params! {":project": project, ":id": id},
 		)?;
 		if changed == 1 {
@@ -338,7 +335,8 @@ impl Ledger {
 
 	/// Marks a question urgent, or takes that back. Returns whether that
 	/// changed it. One that becomes urgent counts as told to nobody, so that it
-	/// goes to the agent now, also where it was told of it at a pause.
+	/// goes to the agent now, also where it was told of it at a pause. How much
+	/// that was is kept: an answer under way is to no more than that.
 	///
 	/// # Errors
 	/// When the file cannot be written.
@@ -349,7 +347,6 @@ impl Ledger {
 		is_urgent: bool,
 	) -> Result<bool> {
 		let set = "is_urgent = :given,
-			   told = CASE WHEN :given THEN 0 ELSE told END,
 			   told_to = CASE WHEN :given THEN NULL ELSE told_to END
 			 WHERE is_urgent <> :given";
 		self.change_question((project, id), set, &[(":given", &is_urgent)])

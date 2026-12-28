@@ -303,11 +303,22 @@ describe('clearing', () => {
   // so the person knows what they are deleting.
   test('the confirmation counts what a topic holds', () => {
     const summary = clearSummary(LEDGER, { tier: 'topic', project: HERE, topic: 'T-1' })
-    expect(summary).toEqual({ name: 'Parser', sessions: 3, decisions: 2, openDecisions: 1, tickets: 2, openTickets: 1 })
+    expect(summary).toEqual({ name: 'Parser', sessions: 3, decisions: 2, openDecisions: 1, tickets: 2, openTickets: 1, questions: 0, openQuestions: 0 })
     expect(clearQuestion('topic', summary)).toBe(
       'Clear topic "Parser": 3 sessions, 2 decisions (1 open), 2 tickets (1 open)? Tickets in their trackers are untouched.',
     )
     expect(clearSummary(LEDGER, { tier: 'project', project: HERE }).sessions).toBe(4)
+  })
+
+  // They are deleted with their topic, which is in no other count.
+  test('the person’s questions for Claude are named', () => {
+    const one = (id: string, topic: string | null, closedAt: string | null, project = HERE) => ({ id, topic, closedAt, project })
+    const questions = [one('Q-1', 'T-1', null), one('Q-2', 'T-1', 'then'), one('Q-3', null, null), one('Q-4', 'T-1', null, '/else')]
+    const ledger = { ...LEDGER, questions: questions as never }
+    const said = (target: Parameters<typeof clearSummary>[1]) => clearQuestion(target.tier, clearSummary(ledger, target))
+    expect(said({ tier: 'topic', project: HERE, topic: 'T-1' })).toContain('(1 open), 2 questions of yours for Claude (1 open)? Tickets')
+    expect(said({ tier: 'project', project: HERE })).toContain('3 questions of yours for Claude (2 open)?')
+    expect(said({ tier: 'session', project: HERE, session: 'S-1' })).not.toContain('question')
   })
 })
 

@@ -19,7 +19,8 @@ to be built and copied again.
 ## Releasing a version
 
 1. On a branch, set `version` in `.claude-plugin/plugin.json` and in the program's
-   `Cargo.toml`, run `cargo build` there so that `Cargo.lock` follows, say what is new in
+   `Cargo.toml`, run `cargo build` there and in `foreman/`, which has this program built in, so that
+   both `Cargo.lock` files follow, say what is new in
    `adversarial-review/RELEASE.md`, under the version, and push. Packing fails where the
    three do not agree. GitHub builds the program for the six systems and tests it there
    (`.github/workflows/adversarial-review.yml`).

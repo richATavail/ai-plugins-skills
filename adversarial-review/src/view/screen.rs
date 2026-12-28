@@ -467,9 +467,8 @@ impl ReviewsScreen {
 		true
 	}
 
-	/// Looks up what the screens of a new review need, and how far the handing
-	/// over is. Returns whether anything is another than before.
-	fn look_at_new(&mut self) -> bool {
+	/// Takes what was looked up beside the view. Returns whether anything was.
+	fn take_found(&mut self) -> bool {
 		let mut is_new = false;
 		while let Ok(found) = self.found.1.try_recv() {
 			match found {
@@ -492,6 +491,13 @@ impl ReviewsScreen {
 			self.state.renew();
 			is_new = true;
 		}
+		is_new
+	}
+
+	/// Looks up what the screens of a new review need, and how far the handing
+	/// over is. Returns whether anything is another than before.
+	fn look_at_new(&mut self) -> bool {
+		let mut is_new = false;
 		let is_picking = self.state.place == Place::Picking;
 		if !is_picking {
 			// Nobody need answer, and nothing waits, once they went elsewhere.
@@ -898,9 +904,11 @@ impl Screen for ReviewsScreen {
 		let mut is_new = false;
 		if self.looked.elapsed() >= LOOK {
 			self.looked = Instant::now();
+			// The number of what is open goes by the time as well: a reviewer that
+			// says nothing for long is no longer at work.
+			is_new |= self.look_at_time();
 			is_new |= self.look_at_reviews();
 			if is_shown {
-				is_new |= self.look_at_time();
 				is_new |= self.look_at_code();
 				is_new |= self.look_at_settings();
 			}
@@ -913,6 +921,7 @@ impl Screen for ReviewsScreen {
 				is_new = true;
 			}
 		}
+		is_new |= self.take_found();
 		if is_shown {
 			is_new |= self.look_at_new();
 		} else if self.given.is_some() {
@@ -1239,5 +1248,48 @@ mod tests {
 		screen.show_only(Some(Vec::new()), None);
 		let shown = alone(&mut screen);
 		assert!(shown.contains("Nothing here was reviewed yet."), "{shown}");
+	}
+
+	/// Whoever shows it in a tab tells the number of what is open there.
+	#[test]
+	fn what_is_open_is_counted_while_it_is_not_shown() {
+		let (_folder, project) = project();
+		let mut screen = screen(&project, true);
+		assert_eq!(screen.open_count(), Some(3));
+		let ago = |by: Duration| Instant::now().checked_sub(by).expect("later");
+		let mut until = |count: usize| {
+			let since = Instant::now();
+			while screen.open_count() != Some(count) {
+				assert!(since.elapsed().as_secs() < 20, "it is not {count}");
+				(screen.placed.0, screen.looked) =
+					(ago(PLACE * 2), ago(LOOK * 2));
+				screen.turn(false);
+				thread::sleep(Duration::from_millis(20));
+			}
+		};
+		let asked = ["worktree", "add", "-q", "trees/new", "-b", "new"];
+		let ran = Command::new("git")
+			.args(asked)
+			.current_dir(&project)
+			.output();
+		assert!(ran.expect("git runs").status.success());
+		let run = project.join("trees/new").join(FOLDER);
+		let run = run.join("20260107T120000Z-ddd");
+		fs::create_dir_all(&run).expect("it is made");
+		let from = project.join("trees/retry").join(FOLDER).join(RUNS[1].0);
+		for name in ["findings.jsonl", "checks.jsonl"] {
+			fs::write(run.join(name), "").expect("it is written");
+		}
+		let facts = fs::read_to_string(from.join("run.json")).expect("text");
+		let facts = facts.replace("complete", "running");
+		fs::write(run.join("run.json"), facts).expect("it is written");
+		until(4);
+		for name in ["run.json", "findings.jsonl", "checks.jsonl"] {
+			let file = fs::File::options().write(true).open(run.join(name));
+			let then = SystemTime::now() - Duration::from_hours(72);
+			file.and_then(|it| it.set_modified(then))
+				.expect("it is set");
+		}
+		until(3);
 	}
 }

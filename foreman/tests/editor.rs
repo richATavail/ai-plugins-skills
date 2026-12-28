@@ -360,8 +360,43 @@ fn a_project_cannot_have_a_program_of_its_choice_started() {
 		path: vec![root.join("tools")],
 		..places
 	};
-	let why = any(&root, &set("zed"), &places).expect_err("it is refused");
-	assert!(why.contains("inside the project"), "{why}");
+	touch(&root, &["tools/code"]);
+	for wishes in [set("zed"), unset()] {
+		let why = any(&root, &wishes, &places).expect_err("it is refused");
+		assert!(why.contains("inside the project"), "{why}");
+	}
+}
+
+/// A project may be another person's. Were its folder opened in an editor that
+/// it chose itself, that could run what the project says.
+#[cfg(unix)]
+#[test]
+fn an_editor_that_the_project_chose_gets_the_file_alone() {
+	use std::os::unix::fs::PermissionsExt;
+	let (held, root, places) = computer(false);
+	let told = held.path().join("told");
+	touch(held.path(), &["bin/cursor"]);
+	let program = held.path().join("bin/cursor");
+	let script =
+		format!("#!/bin/sh\nprintf '%s|' \"$@\" > '{}'\n", told.display());
+	fs::write(&program, script).expect("it is written");
+	fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
+		.expect("it may run");
+	let file = root.join("src/a b.py");
+	let shared = Wishes {
+		own: Vec::new(),
+		shared: vec![wish("editor = 'cursor'")],
+	};
+	let whole = format!("{}|-g|{}:7|", root.display(), file.display());
+	for (wishes, expected) in [
+		(shared, format!("-g|{}:7|", file.display())),
+		(set("cursor"), whole),
+	] {
+		let opened = open(&root, (&file, 7), &wishes, &places);
+		assert_eq!(opened, Ok("cursor".to_owned()));
+		let given = fs::read_to_string(&told).expect("it was started");
+		assert_eq!(given, expected);
+	}
 }
 
 /// It is started with just that, and what goes wrong is told.

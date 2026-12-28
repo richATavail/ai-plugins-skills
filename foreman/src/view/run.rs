@@ -27,6 +27,7 @@ use ratatui::{
 			MouseButton, MouseEventKind,
 		},
 		execute,
+		style::Print,
 		terminal::{Clear, ClearType, EnterAlternateScreen, enable_raw_mode},
 	},
 	layout::Rect,
@@ -227,6 +228,49 @@ fn went(ran: io::Result<ExitStatus>) -> std::result::Result<(), String> {
 	}
 }
 
+/// Turns off what a program that was killed may have left on, and that neither
+/// crossterm nor Ratatui knows of: reports of the window's focus, other codes for
+/// the arrows and the keypad, and both ways to tell more of a key.
+const LEFT_ON: &str = "\x1b[?1004l\x1b[?1l\x1b>\x1b[>4;0m\x1b[<9u";
+
+/// The mode the terminal is in, as the person's shell set it. What is found once
+/// a program ended is not to be taken for it: that may have been killed.
+#[cfg(unix)]
+struct Mode(Option<rustix::termios::Termios>);
+
+#[cfg(unix)]
+impl Mode {
+	/// The one of now, where this is a terminal.
+	fn now() -> Self {
+		Self(rustix::termios::tcgetattr(io::stdin()).ok())
+	}
+
+	/// Sets it again.
+	fn set(&self) {
+		use rustix::termios::{OptionalActions, tcsetattr};
+		if let Some(mode) = &self.0 {
+			// Where that fails the terminal is gone, which the next key tells.
+			let _ = tcsetattr(io::stdin(), OptionalActions::Now, mode);
+		}
+	}
+}
+
+/// The mode the terminal is in. Windows' console has no more of it than what
+/// crossterm sets by itself.
+#[cfg(windows)]
+struct Mode;
+
+#[cfg(windows)]
+impl Mode {
+	/// The one of now.
+	const fn now() -> Self {
+		Self
+	}
+
+	/// Sets it again.
+	const fn set(&self) {}
+}
+
 /// Leaves the terminal to another program until that ends, and takes it again.
 /// Gives how that went.
 fn lend(
@@ -237,10 +281,13 @@ fn lend(
 	is_away.store(true, Ordering::Relaxed);
 	put_back();
 	ratatui::try_restore()?;
+	let mode = Mode::now();
 	let ran = command.status();
+	mode.set();
 	enable_raw_mode()?;
 	execute!(
 		stdout(),
+		Print(LEFT_ON),
 		EnterAlternateScreen,
 		Clear(ClearType::All),
 		EnableMouseCapture,

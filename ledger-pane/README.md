@@ -157,7 +157,8 @@ editor = "zed"            # a name on your PATH, or a whole path
 
 Zed, VS Code and its like, the JetBrains IDEs and Android Studio open the file within its project, which opens first if
 it is not open yet: the checkout or worktree that the file lies in, or for a JetBrains IDE and Android Studio the folder
-in it whose build the file belongs to. Those two ask once per folder whether you trust it.
+in it whose build the file belongs to. Those two ask once per folder whether you trust it. An editor that only the
+project's own settings chose gets the file alone.
 
 If you use the plugin foreman, set it in `~/.claude/foreman.toml` instead, where it is for both.
 

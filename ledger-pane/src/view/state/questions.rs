@@ -245,10 +245,10 @@ impl State {
 			let id = chat.session.as_ref()?;
 			sessions.iter().find(|it| it.id == *id)?.topic.as_deref()
 		};
-		let own: Vec<&Chat> =
-			self.chats.iter().filter(|it| of(it) == topic).collect();
+		let used = || self.chats.iter().filter(|it| it.is_used);
+		let own: Vec<&Chat> = used().filter(|it| of(it) == topic).collect();
 		if own.is_empty() && topic.is_none() {
-			return self.chats.iter().collect();
+			return used().collect();
 		}
 		own
 	}
@@ -622,6 +622,7 @@ mod tests {
 			id: format!("chat of {session}"),
 			session: Some(session.to_owned()),
 			carries: Vec::new(),
+			is_used: true,
 		}
 	}
 

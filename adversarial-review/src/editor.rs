@@ -17,6 +17,7 @@ use std::{
 use crate::{
 	config,
 	path::{as_stored, normal, plain, real, told},
+	place::worktrees,
 };
 
 /// How long an editor may take to say that it could not start. One that runs
@@ -232,31 +233,58 @@ fn is_known(editor: &str) -> bool {
 /// # Errors
 /// Why the one that is set cannot be used, or that there is none.
 pub fn find(root: &Path, places: &Places) -> Result<PathBuf, String> {
+	chosen(root, places).map(|(editor, _)| editor)
+}
+
+/// The editor for a project's files, and whether it is the person's choice: it
+/// is not where a file of the project's names one that they do not.
+///
+/// # Errors
+/// Why the one that is set cannot be used, or that there is none.
+fn chosen(root: &Path, places: &Places) -> Result<(PathBuf, bool), String> {
 	let set = config::text(root, places.home.as_deref(), "pane", "editor");
 	let of_project = set
 		.by_project
 		.filter(|editor| set.by_person.is_none() || is_known(editor));
+	let is_own = of_project.is_none() || of_project == set.by_person;
 	let set = match (of_project, set.by_person) {
-		(Some(editor), _) if is_known(&editor) => editor,
+		(Some(editor), _) if is_known(&editor) => Some(editor),
 		(Some(editor), _) => {
 			return Err(format!(
 				"the project names the editor '{editor}', which only you \
 				 may; {SET_ONE}"
 			));
 		}
-		(None, Some(editor)) => editor,
-		(None, None) => {
-			return places
-				.usual()
-				.ok_or_else(|| format!("no editor was found: {SET_ONE}"));
-		}
+		(None, by_person) => by_person,
 	};
+	let found = match &set {
+		Some(set) => set_one(set, places)?,
+		None => places
+			.usual()
+			.ok_or_else(|| format!("no editor was found: {SET_ONE}"))?,
+	};
+	// Such as by a folder of the project's on `PATH`, of any of its worktrees.
+	let program = real(&found);
+	if program.starts_with(real(root))
+		|| worktrees(root).iter().any(|it| program.starts_with(it))
+	{
+		let name = name(&found);
+		return Err(format!("the editor '{name}' lies inside the project"));
+	}
+	Ok((found, is_own))
+}
+
+/// Finds the editor that somebody set, by its name or path.
+///
+/// # Errors
+/// That it is not there, or is a script.
+fn set_one(set: &str, places: &Places) -> Result<PathBuf, String> {
 	let is_bare = !set.contains(['/', '\\']);
 	let own = set.strip_prefix("~/").zip(places.home.as_ref());
 	let found = match own {
 		Some((rest, home)) => Some(home.join(rest)),
-		None if is_bare => places.named(&set),
-		None => Some(PathBuf::from(&set)),
+		None if is_bare => places.named(set),
+		None => Some(PathBuf::from(set)),
 	};
 	let found = found
 		.filter(|path| path.is_absolute() && path.is_file())
@@ -267,10 +295,6 @@ pub fn find(root: &Path, places: &Places) -> Result<PathBuf, String> {
 			"'{set}' is a script, which is not started with a file's name; \
 			 {SET_ONE} to the editor's .exe"
 		));
-	}
-	// Such as by a folder of the project's on `PATH`.
-	if real(&found).starts_with(real(root)) {
-		return Err(format!("the editor '{set}' lies inside the project"));
 	}
 	Ok(found)
 }
@@ -412,13 +436,15 @@ pub fn open(
 	places: &Places,
 ) -> Result<String, String> {
 	let path = inside(root, file)?;
-	let editor = find(root, places)?;
+	let (editor, is_own) = chosen(root, places)?;
 	let name = name(&editor);
 	let project = project_of(&editor, &real(root), &path);
 	// Who has a review of their home folder wants no IDE to read all of it.
-	let project = Some(&*project).filter(|it| {
-		places.home.as_ref().is_none_or(|home| real(home) != **it)
-	});
+	let is_home =
+		|it: &Path| places.home.as_ref().is_some_and(|home| real(home) == it);
+	// And where the project chose the editor, it could choose one that runs what
+	// a project says as soon as its folder is open: it gets the file alone.
+	let project = Some(&*project).filter(|it| is_own && !is_home(it));
 	let mut command = Command::new(&editor);
 	command
 		.args(arguments(&editor, project, (&path, line)))

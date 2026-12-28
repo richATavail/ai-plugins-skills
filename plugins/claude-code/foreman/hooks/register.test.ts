@@ -389,6 +389,29 @@ test('news that does not go in is told later, and only once', async ($, on) => {
   expect(it.prompts).toEqual(['The person flagged W-04'])
 })
 
+test('news that went with a prompt that was not taken is not lost', async ($, on) => {
+  let news: string[] = []
+  const it = world({
+    answer: what => {
+      const now = what === 'tick' ? news : []
+      if (what === 'tick') news = []
+      return { orchestrates: true, news: now }
+    },
+  })
+  const clock = stand(on, it)
+  await start($)
+  await turn($)
+  news = ['a question of the person']
+  await clock.advance(TICK_MS)
+  it.drop = 'a Stop stands'
+  const say = (text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+  await say('one')
+  it.drop = null
+  await say('two')
+  await say('three')
+  expect(it.prompts).toEqual(['two + a question of the person', 'three'])
+})
+
 test('the message on a job that was handed over is kept until the session has it', async ($, on) => {
   const told: unknown[] = []
   let over = [{ ids: [3, 4], text: 'THE NOTES' }]

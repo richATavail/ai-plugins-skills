@@ -483,7 +483,9 @@ impl Tabs {
 		};
 		let (before, shown) = (numbers(self), self.key());
 		let mut is_new = false;
-		let keys: Vec<_> = self.kept.keys().cloned().collect();
+		// What was turned off is kept as it was, and reads nothing any more.
+		let keys = self.kept.keys().filter(|(_, at)| self.has(*at));
+		let keys: Vec<_> = keys.cloned().collect();
 		for key in keys {
 			let is_shown = key == shown;
 			let had_one = matches!(self.kept[&key], Kept::Works { .. });
@@ -920,7 +922,7 @@ mod tests {
 
 	#[test]
 	fn another_project_and_back_finds_it_as_it_was() {
-		let (mut tabs, ..) = tabs();
+		let (mut tabs, told, _) = tabs();
 		let tools = || vec![At::Ledger, At::Reviews];
 		tabs.go(At::Ledger);
 		type_in(&mut tabs, 'x');
@@ -940,6 +942,9 @@ mod tests {
 		// A tool turned off meanwhile is not shown, and loses nothing.
 		tabs.at_project("/work/app", vec![At::Reviews]);
 		assert_eq!(tabs.at(), At::Foreman);
+		told.borrow_mut().clear();
+		tabs.turn();
+		assert_eq!(*told.borrow(), Vec::<String>::new());
 		tabs.at_project("/work/app", tools());
 		tabs.go(At::Ledger);
 		assert!(window(&mut tabs)[1].starts_with("Ledger has x"));

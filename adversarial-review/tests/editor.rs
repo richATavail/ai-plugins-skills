@@ -359,6 +359,65 @@ fn only_a_file_of_the_project_is_opened() {
 	}
 }
 
+/// A project may be another person's. Were its folder opened in an editor that
+/// it chose itself, that could run what the project says.
+#[cfg(unix)]
+#[test]
+fn an_editor_that_the_project_chose_gets_the_file_alone() {
+	use std::os::unix::fs::PermissionsExt;
+	let (held, root, places) = computer(false);
+	let told = held.path().join("told");
+	touch(held.path(), &["bin/cursor"]);
+	let program = held.path().join("bin/cursor");
+	let script =
+		format!("#!/bin/sh\nprintf '%s|' \"$@\" > '{}'\n", told.display());
+	fs::write(&program, script).expect("it is written");
+	fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
+		.expect("it may run");
+	let file = root.join("src/a b.py");
+	let own = root.join(".claude");
+	fs::create_dir_all(&own).expect("it is made");
+	let text = "[pane]\neditor = 'cursor'\n";
+	fs::write(own.join("adversarial-review.toml"), text).expect("written");
+	let alone = format!("-g|{}:7|", file.display());
+	let given = || {
+		let opened =
+			adversarial_review::editor::open(&root, "src/a b.py", 7, &places);
+		assert_eq!(opened, Ok("cursor".to_owned()));
+		fs::read_to_string(&told).expect("it was started")
+	};
+	assert_eq!(given(), alone);
+	set(&places, "zed");
+	assert_eq!(given(), alone);
+	set(&places, "cursor");
+	assert_eq!(given(), format!("{}|{alone}", root.display()));
+}
+
+/// What lies in the project may have come with a clone, in any worktree of it.
+#[test]
+fn an_editor_of_the_projects_is_not_used() {
+	let (held, root, places) = computer(false);
+	touch(&root, &["tools/code"]);
+	common::git(&root, &["init", "-q"]);
+	common::git(&root, &["add", "-A"]);
+	common::git(&root, &["commit", "-q", "-m", "x"]);
+	let tree = held
+		.path()
+		.canonicalize()
+		.expect("it is there")
+		.join("tree");
+	let path = tree.to_str().expect("a text");
+	common::git(&root, &["worktree", "add", "-q", "--detach", path]);
+	let places = Places {
+		path: vec![root.join("tools")],
+		..places
+	};
+	for folder in [&root, &tree] {
+		let why = find(folder, &places).expect_err("it is refused");
+		assert!(why.contains("inside the project"), "{why}");
+	}
+}
+
 /// It is started with just that, and what goes wrong is told.
 #[cfg(unix)]
 #[test]

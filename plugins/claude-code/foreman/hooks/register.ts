@@ -490,13 +490,18 @@ export const register: Register = on => {
     const jobs = jobsOver()
     const words = [...untold, ...jobs.map(({ text }) => text), ...(size === null ? [] : [size])]
     if (words.length === 0) return next(e)
-    const whose = mine
+    const [whose, waiting, was] = [mine, untold, size]
     untold = []
     size = null
     for (const job of jobs) job.isTold = true
     const done = await next({ ...e, context: [...(e.context ?? []), ...words] })
     if (done.drop === undefined && mine === whose) await confirm($)
-    else for (const job of jobs) job.isTold = false
+    else if (mine === whose) {
+      // Nobody else has these any more, such as the person's questions.
+      untold.unshift(...waiting)
+      size ??= was
+      for (const job of jobs) job.isTold = false
+    }
 
     return done
   })

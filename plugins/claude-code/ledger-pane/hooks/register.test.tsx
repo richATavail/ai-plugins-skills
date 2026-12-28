@@ -5122,11 +5122,16 @@ describe('the questions for the agent, given to it', () => {
       on,
       sql => {
         if (sql.includes('AS waiting;')) return JSON.stringify([{ own_topic: null, waiting: JSON.stringify(chat.rows.map(whole)) }])
-        if (sql.startsWith('UPDATE questions SET told')) {
+        if (sql.startsWith('UPDATE questions SET told =')) {
           const going = chat.rows.filter(one => sql.includes(`"${one.id}"`) && !(one.isTold === 1 && one.toldTo === chat.id))
           for (const one of going) Object.assign(one, { toldTo: chat.id, isTold: 1 })
           chat.wrote += 1
           return JSON.stringify(going.map(({ id }) => ({ id })))
+        }
+        if (sql.startsWith('UPDATE questions SET told_to = NULL')) {
+          for (const one of chat.rows) if (sql.includes(`"${one.id}"`) && one.toldTo === chat.id) one.toldTo = null
+          chat.wrote += 1
+          return ''
         }
         return unasked(sql)
       },
@@ -5268,6 +5273,21 @@ describe('the questions for the agent, given to it', () => {
     await wait(20)
     expect(submitted).toHaveLength(2)
     expect(submitted[1]).toContain('Q-0001')
+  })
+
+  test('one that was not taken is given to the chat when it is resumed', async ($, on) => {
+    const { chat, submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001', isUrgent: 1 }], 'a Stop stands')
+    await turn.begins()
+    await wait(20)
+    expect(submitted).toHaveLength(1)
+    expect(chat.rows[0]?.toldTo).toBe(null)
+    await $.session.end({ reason: 'other', sessionId: 's1' } as never)
+    chat.drop = undefined
+    await start($)
+    await turn.begins()
+    await turn.ends()
+    await wait(140)
+    expect(submitted).toHaveLength(2)
   })
 
   test('loaded again, the plugin goes on from the sign it gave', async ($, on) => {

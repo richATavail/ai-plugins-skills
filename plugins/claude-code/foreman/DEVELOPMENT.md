@@ -58,5 +58,9 @@ After a change to the program, `./check.sh` in `foreman/`.
 ## Releasing a version
 
 As for the other plugins; see [adversarial-review's](../adversarial-review/DEVELOPMENT.md#releasing-a-version), with `foreman`
-for its name. What is new goes into `foreman/RELEASE.md`. The ledger and the reviews need their `read` commands
-released first, or foreman shows neither.
+for its name. What is new goes into `foreman/RELEASE.md`.
+
+**The ledger and the reviews go first.** Both are built into foreman, which may only have what their own latest releases have. So
+where `ledger-pane/src`, `adversarial-review/src` or `tool-screen/src` changed, release those two, of a change in `tool-screen`
+both, and fetch their tags. Then run `foreman/same-as-released.sh`: a tag of foreman's is refused where it fails, and only
+after all six builds.
