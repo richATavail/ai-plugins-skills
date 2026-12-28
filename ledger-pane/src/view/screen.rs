@@ -481,6 +481,36 @@ impl LedgerScreen {
 		self.has_other_form
 	}
 
+	/// Every text that was typed and is not sent, with the name of the item that
+	/// it was typed for.
+	#[must_use]
+	pub fn typed(&self) -> Vec<(String, String)> {
+		self.state.typed()
+	}
+
+	/// How many answers are held, to be sent together.
+	#[must_use]
+	pub fn held_count(&self) -> u32 {
+		self.state.batch().held
+	}
+
+	/// Sends the answers that are held.
+	///
+	/// # Errors
+	/// Why they were not sent.
+	pub fn send_held(&mut self) -> Result<(), String> {
+		let is_built_in = self.state.is_built_in;
+		let act = Act::Batch(false);
+		let done = perform(&self.database, is_built_in, &act, &[]);
+		self.ledger_seen = None;
+		self.look_at_ledger();
+		match done {
+			Ok(Done::No(why)) => Err(why),
+			Ok(_) => Ok(()),
+			Err(error) => Err(error.to_string()),
+		}
+	}
+
 	/// Reads the ledger again if it changed. One that cannot be read for the
 	/// moment leaves what is shown, says so, and is tried at the next look.
 	/// Returns whether anything did.
@@ -1144,6 +1174,9 @@ mod tests {
 			let left = press(&mut screen, KeyCode::Char('q'));
 			assert_eq!(matches!(left, Want::Leave), is_built_in);
 			assert_eq!(screen.state.mode == Mode::Leaving, !is_built_in);
+			assert_eq!(screen.held_count(), 1);
+			assert_eq!(screen.send_held(), Ok(()));
+			assert_eq!(screen.held_count(), 0);
 		}
 	}
 
@@ -1165,8 +1198,11 @@ mod tests {
 		screen.show(&id, None);
 		assert!(!screen.is_writing());
 		assert_eq!(screen.unsent(), of_it);
+		let text = "a thought".to_owned();
+		assert_eq!(screen.typed(), [(id.clone(), text.clone())]);
 		show(&mut screen, (100, 30), Rect::new(0, 0, 100, 30));
 		press(&mut screen, KeyCode::Char('3'));
+		assert_eq!(screen.typed(), [(id, text)]);
 		press(&mut screen, KeyCode::Enter);
 		assert_eq!(screen.unsent(), []);
 	}

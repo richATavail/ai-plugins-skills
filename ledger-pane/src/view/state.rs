@@ -1028,6 +1028,24 @@ impl State {
 		self.show(id, topic);
 	}
 
+	/// Every text that was typed and is not sent, with the name of the item that
+	/// it was typed for.
+	pub(crate) fn typed(&self) -> Vec<(String, String)> {
+		let aside = self.drafts.iter();
+		let aside = aside.map(|one| (one.name.clone(), one.text.clone()));
+		let open = match &self.mode {
+			Mode::Writing(about, _, field) if !field.text().is_empty() => {
+				Some((about.item.name(), field.text().to_owned()))
+			}
+			_ => None,
+		};
+		let mut all: Vec<_> = aside.chain(open).collect();
+		all.sort();
+		// The one being typed may lie aside too, as it was before.
+		all.dedup();
+		all
+	}
+
 	/// What was typed and is not sent.
 	pub(crate) fn unsent(&self) -> Vec<Unsent> {
 		let aside = self.drafts.iter().map(|one| (&one.root, one.name.clone()));
