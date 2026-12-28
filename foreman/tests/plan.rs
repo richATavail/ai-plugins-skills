@@ -892,6 +892,8 @@ fn what_is_gone_from_main_finishes_no_row() {
 	it.piece("one", &json!({"rows": ["A"]}));
 	it.merge(&it.ground.root, "one", "Bring one");
 	assert!(it.news().contains("A is done"));
+	// What it landed without is asked once, and is no news of the plan.
+	assert!(it.news().contains("Landed: W-01 with"));
 	git(&it.ground.root, &["commit", "-q", "--amend", "-m", "Again"]);
 	assert_eq!(it.news(), "[]");
 	git(&it.ground.root, &["reset", "-q", "--hard", "HEAD~1"]);

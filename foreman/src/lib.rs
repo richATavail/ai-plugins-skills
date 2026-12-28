@@ -42,6 +42,7 @@ pub mod happened;
 mod install;
 pub mod job;
 pub mod kind;
+pub mod landing;
 pub mod limits;
 pub mod line;
 pub mod link;

@@ -1477,3 +1477,57 @@ fn a_job_that_prints_nothing_says_for_how_long() {
 	run.wait().expect("it ends");
 	assert!(is_gone("stay quiet"));
 }
+
+/// Of a fault that is put into a copy the session can say so: the folder is not
+/// said to hold it, while one that was put there before still may be.
+#[test]
+fn a_fault_in_a_copy_is_said_to_be_there() {
+	let yard = Yard::new();
+	let run = |act: &str, words: &[&str]| done(&mut yard.act(act, words));
+	let page = || yard.tool("state", json!({}));
+	fs::write(yard.tree.join("a.txt"), "being worked on").expect("written");
+	let copy = ["--as", "break", "--why", "tests see it", "--in-copy"];
+	run("fail 1", &copy);
+	assert!(!page().contains("may still hold a fault"), "{}", page());
+	let whole = yard.tool("state", json!({"piece": "W-01"}));
+	assert!(
+		whole.contains("in a copy, by its session's word"),
+		"{whole}"
+	);
+	run("fail 1", &["--as", "break", "--why", "here"]);
+	run("fail 1", &copy);
+	assert!(page().contains("may still hold a fault"), "{}", page());
+	let (code, said) = run("fail 1", &["--as", "quick", "--in-copy"]);
+	assert!(code == 2 && said.contains("is for break"), "{said}");
+}
+
+/// What lands with a check that failed or was not run lands all the same. The
+/// session is asked why, once, and what it says stays with the piece.
+#[test]
+fn a_landing_without_a_check_asks_why_once() {
+	let yard = Yard::new();
+	yard.tool("state", json!({}));
+	assert!(!yard.news().contains("Landed"));
+	done(&mut yard.act("fail 3", &["--as", "full"]));
+	let root = &yard.ground.root;
+	git(root, &["merge", "-q", "--no-ff", "-m", "bring", "side"]);
+	yard.tool("state", json!({}));
+	let asked = yard.news();
+	assert!(asked.contains("W-01 with "), "{asked}");
+	assert!(asked.contains("full checks failed: exit code 3"), "{asked}");
+	assert!(asked.contains("no review,"), "{asked}");
+	assert!(!yard.news().contains("Landed"), "it is asked once");
+	let piece = || yard.tool("state", json!({"piece": "W-01"}));
+	assert!(piece().contains("no reason was given"), "{}", piece());
+	yard.tool(
+		"piece",
+		json!({"action": "explain", "piece": "W-01",
+			"why": "That test fails on the main branch too"}),
+	);
+	assert!(piece().contains("why: That test fails on"), "{}", piece());
+	assert!(!yard.news().contains("Landed"));
+	let given = json!({"session": "one", "folder": root, "tool": "piece",
+		"input": {"action": "explain", "piece": "W-09", "why": "x"}});
+	let said = ask::answer(&yard.home(), "tool", &given);
+	assert!(said.is_err());
+}

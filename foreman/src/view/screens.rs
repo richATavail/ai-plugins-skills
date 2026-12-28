@@ -1299,6 +1299,14 @@ fn now_panel(look: &PieceLook, found: &Found) -> Panel {
 		}
 		add(parts);
 	}
+	if let Some(it) = &look.lacking {
+		add(vec![part(
+			format!("landed with {}", it.what),
+			&[Tag::Older],
+		)]);
+		let why = it.why.as_deref().unwrap_or("no reason was given");
+		add(vec![muted(format!("why: {}", line(why)))]);
+	}
 	for id in &look.piece.tickets {
 		let title = found.tickets.iter().find(|it| it.id == *id);
 		let title = title.map(|it| format!("  {} ({})", it.title, it.status));

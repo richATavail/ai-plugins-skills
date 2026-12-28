@@ -505,7 +505,7 @@ impl Evidence<'_> {
 
 /// Whether the worktree of a piece may still hold a fault that a `break` job
 /// was run with: it was the last to run there, and the files are not as they are
-/// committed.
+/// committed. One whose session said that it breaks only a copy put none there.
 ///
 /// # Errors
 /// That the jobs could not be read.
@@ -518,6 +518,7 @@ pub fn may_hold_a_fault(
 		.query_row(
 			&format!(
 				"SELECT {} FROM jobs WHERE folder = ?1 AND began_at IS NOT NULL
+					AND NOT is_in_copy
 				 ORDER BY began_at DESC, id DESC LIMIT 1",
 				crate::job::JOB
 			),

@@ -20,7 +20,7 @@ use crate::trouble::{Result, Trouble};
 
 /// The schema this program reads and writes, kept as the file's
 /// `user_version`.
-const SCHEMA_VERSION: i64 = 6;
+const SCHEMA_VERSION: i64 = 7;
 
 /// How long to wait for another program's transaction.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -42,6 +42,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 ///   its session wants kept then.
 /// - `jobs` are the runner's commands, each its own result once it ended;
 ///   `holds` says why an older result still counts.
+/// - `landings` has what each landing lacked: null until somebody looked, and
+///   empty where all was there.
 /// - `told` has what a session was told once of what it took over.
 /// - `happened` has what the person can look back on.
 const SCHEMA: &str = "
@@ -261,7 +263,7 @@ PRAGMA user_version = 1;
 /// using the record: that of the last upgrade that did more than add. One that
 /// does more has to name its own, or older programs would write what no longer
 /// fits.
-const UPGRADES: [&str; 5] = [
+const UPGRADES: [&str; 6] = [
 	"
 ALTER TABLE agents ADD COLUMN tokens INTEGER;
 ALTER TABLE agents ADD COLUMN window INTEGER;
@@ -364,6 +366,27 @@ CREATE TABLE plan_changes (
 );
 PRAGMA user_version = 6;
 PRAGMA application_id = 5;
+",
+	"
+CREATE TABLE landings (
+  id INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  piece INTEGER,
+  wave TEXT,
+  at INTEGER NOT NULL,
+  lacks TEXT,
+  asked_at INTEGER,
+  why TEXT
+);
+CREATE INDEX landings_of ON landings (project, piece, wave);
+ALTER TABLE jobs ADD COLUMN is_in_copy INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE follow_ups ADD COLUMN wave TEXT;
+ALTER TABLE follow_ups ADD COLUMN corrects INTEGER;
+ALTER TABLE follow_ups ADD COLUMN ended_why TEXT;
+ALTER TABLE notes ADD COLUMN kind TEXT NOT NULL DEFAULT 'person';
+ALTER TABLE notes ADD COLUMN wave TEXT;
+ALTER TABLE notes ADD COLUMN corrects INTEGER;
+PRAGMA user_version = 7;
 ",
 ];
 

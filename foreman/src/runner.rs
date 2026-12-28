@@ -98,6 +98,8 @@ pub struct Order {
 	pub minutes: Option<u64>,
 	/// What it breaks.
 	pub why: Option<String>,
+	/// Whether it does so only in a copy, and not in this folder.
+	pub is_in_copy: bool,
 	/// The other computer that it uses.
 	pub host: Option<String>,
 	/// A file with a command on each line.
@@ -483,6 +485,12 @@ fn plan(
 			 it while it runs",
 		);
 	}
+	if order.is_in_copy && kind != JobKind::Break {
+		return refused(
+			"--in-copy is for break: it says that the fault is put into a copy \
+			 of the folder, and never into the folder itself",
+		);
+	}
 	let steps = match &order.each {
 		Some(_) if !order.command.is_empty() => {
 			return refused("give --each or a command, not both");
@@ -765,6 +773,10 @@ fn join(
 		)?;
 		write.last_insert_rowid()
 	};
+	write.execute(
+		"UPDATE jobs SET is_in_copy = ?2 WHERE id = ?1",
+		params![id, order.is_in_copy],
+	)?;
 	write.commit()?;
 	Ok(id)
 }

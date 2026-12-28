@@ -41,6 +41,8 @@ its exit code; 124 at its time limit, and 137 at its memory limit. Without
   --alone           it wants the computer to itself
   --minutes <n>     the longest it may take
   --why <text>      with break: what is broken, and to see what
+  --in-copy         with break: the fault is put into a copy only, never into
+                    this folder, which is then not said to perhaps hold it
   --on <name>       it uses another computer, by that name; the result counts
                     once the command prints which commit that has, whole, in a
                     line of its own: foreman-code: <commit>
@@ -85,6 +87,10 @@ fn order(words: &[&str]) -> Result<Order, String> {
 		if word == "--" {
 			order.command = words.map(|&word| word.to_owned()).collect();
 			break;
+		}
+		if word == "--in-copy" {
+			order.is_in_copy = true;
+			continue;
 		}
 		if word == "--alone" {
 			order.is_alone = true;

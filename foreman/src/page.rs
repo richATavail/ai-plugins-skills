@@ -55,7 +55,7 @@ impl Page {
 }
 
 /// A step in a few words, where it is worth saying.
-fn step_words(line: &StepLine) -> Option<String> {
+pub(crate) fn step_words(line: &StepLine) -> Option<String> {
 	let title = line.step.title();
 	let lacking: Vec<String> = line
 		.parts
@@ -85,6 +85,15 @@ fn step_words(line: &StepLine) -> Option<String> {
 		StepState::Unknown(why) => format!("{title}{of}: {why}"),
 		StepState::Failed(why) => format!("{title}{of} failed: {}", said(why)),
 	})
+}
+
+/// What something landed without, and why.
+fn lacking_words(it: &crate::landing::Lacking) -> String {
+	let why = it.why.as_deref().map_or_else(
+		|| "no reason was given".to_owned(),
+		|why| format!("why: {}", said(why)),
+	);
+	format!("with {}; {why}", said(&it.what))
 }
 
 /// Where a piece stands, in a word or two.
@@ -262,6 +271,7 @@ fn wave_line(look: &WaveLook, state: &State) -> String {
 	parts.push(
 		step_words(&look.full).unwrap_or_else(|| "full checks current".into()),
 	);
+	parts.extend(look.lacking.iter().map(lacking_words));
 	parts.extend(look.quick.as_ref().map(|it| {
 		step_words(it).unwrap_or_else(|| "quick checks current".into())
 	}));
@@ -649,6 +659,7 @@ pub fn piece(
 		_ => step_words(step).unwrap_or_default(),
 	});
 	page.add("steps", steps);
+	page.add("landed", look.lacking.iter().map(lacking_words));
 	page.add(
 		"reviews",
 		look.reviews.iter().map(|review| {
@@ -690,8 +701,13 @@ pub fn piece(
 			} else {
 				format!(" on {}", said(&job.host))
 			};
+			let copy = if job.is_in_copy {
+				" (in a copy, by its session's word)"
+			} else {
+				""
+			};
 			format!(
-				"{}{host}: {}, {}, {} · {}",
+				"{}{copy}{host}: {}, {}, {} · {}",
 				job.kind.title(),
 				job.how(),
 				lasting(job.ran_ms / 1000),

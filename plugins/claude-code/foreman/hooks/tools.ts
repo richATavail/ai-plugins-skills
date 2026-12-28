@@ -55,10 +55,10 @@ export const TOOLS: readonly Tool[] = [
       'Records a piece of work (its own branch, usually its own worktree) or a wave (several pieces checked and landed together) in foreman. Say only what git cannot show: ' +
       'stages and steps are worked out, never ticked. start: once its branch exists. Then name its ID, W-12, in the task of each agent on it. ' +
       'start_wave: name and branch. change: any field; wave "" takes it out of one. drop: with why. landed: only where git cannot show it, as after a squash, with commit. ' +
-      'holds: why the result of step still counts though the code changed since. answer_flag: text for the person, who flagged a finished piece.',
+      'holds: why the result of step still counts though the code changed since. explain: why it landed without a check, when foreman asks. answer_flag: text for the person, who flagged a finished piece.',
     inputSchema: object(
       {
-        action: oneOf(['start', 'start_wave', 'change', 'drop', 'landed', 'holds', 'answer_flag'], 'what to do'),
+        action: oneOf(['start', 'start_wave', 'change', 'drop', 'landed', 'holds', 'explain', 'answer_flag'], 'what to do'),
         piece: text('which piece, W-12; for all but start and start_wave'),
         wave: text('the wave it lands with; or, without piece, the wave that is meant'),
         name: text('a few words that the person will recognize'),
@@ -75,7 +75,7 @@ export const TOOLS: readonly Tool[] = [
         rows: texts('rows of the plan that it works on, where its tickets do not say it'),
         waits_for: texts('decisions in the ledger that hold it up, D-7KQ2; an empty list once none does'),
         leave_out: { type: 'object', additionalProperties: { type: 'string' }, description: `steps it does without, each with the reason, which the person sees: ${STEPS.join(', ')}` },
-        why: text('drop and holds: the reason, in one line'),
+        why: text('drop, holds and explain: the reason, in one line'),
         step: oneOf(STEPS, 'holds: which step'),
         part: text('holds: which part of the full checks'),
         commit: text('landed: the commit on the main branch'),

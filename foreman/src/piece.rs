@@ -891,6 +891,7 @@ pub fn land(
 			"landed",
 			&detail,
 		)?;
+		crate::landing::note(write, project, subject, *at)?;
 	}
 	Ok(count > 0)
 }

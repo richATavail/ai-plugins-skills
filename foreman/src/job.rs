@@ -170,6 +170,8 @@ pub struct Job {
 	pub part: Option<String>,
 	/// What it breaks, and to see what.
 	pub why: Option<String>,
+	/// Whether it breaks that only in a copy of its folder, as was said of it.
+	pub is_in_copy: bool,
 	/// The command, as one text.
 	pub command: String,
 	/// The folder it runs in.
@@ -297,6 +299,10 @@ impl Job {
 	#[must_use]
 	pub fn title(&self) -> String {
 		let part = self.part.as_ref().map(|part| format!(" ({part})"));
+		let part = part.or_else(|| {
+			self.is_in_copy
+				.then(|| " (in a copy, by its session's word)".to_owned())
+		});
 		let subject = self.subject.as_ref().map(|it| format!(", {it}"));
 		format!(
 			"{}{}{}",
@@ -313,7 +319,7 @@ pub(crate) const JOB: &str =
 	folder, host, expects, is_alone, most_bytes, most_seconds, asked_at,
 	waits_seen_at, began_at, ended_at, runner, process, held, peak, ran_ms,
 	stop_asked_at, exit, ended_by, tree, commit_id, untracked, code, failed, log,
-	cores, cpu_ms, steps, steps_done";
+	cores, cpu_ms, steps, steps_done, is_in_copy";
 
 /// A count that the record holds as a signed number.
 fn count(row: &Row<'_>, at: usize) -> rusqlite::Result<u64> {
@@ -386,6 +392,7 @@ pub(crate) fn job_of(row: &Row<'_>) -> rusqlite::Result<Job> {
 		cpu_ms: count(row, 33)?,
 		steps: count(row, 34)?,
 		steps_done: count(row, 35)?,
+		is_in_copy: row.get(36)?,
 	})
 }
 

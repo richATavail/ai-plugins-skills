@@ -686,6 +686,14 @@ impl Asking {
 				call.part.as_deref().unwrap_or_default(),
 				call.why.as_deref().unwrap_or_default(),
 			)?,
+			"explain" => {
+				let subject = wanted_subject()?;
+				let why = call.why.unwrap_or_default();
+				let write = self.store.write()?;
+				crate::landing::explain(&write, &project, &subject, &why, now)?;
+				write.commit()?;
+				format!("it is kept with {subject}")
+			}
 			"answer_flag" => {
 				let id = id_of(&wanted(call.piece, "the piece")?)?;
 				let text = wanted(call.text, "what to answer, as text")?;
@@ -696,8 +704,8 @@ impl Asking {
 			}
 			other => {
 				return refused(format!(
-					"action is start, start_wave, change, drop, landed, holds or \
-					 answer_flag, not {}",
+					"action is start, start_wave, change, drop, landed, holds, \
+					 explain or answer_flag, not {}",
 					line(other)
 				));
 			}
@@ -1122,6 +1130,7 @@ impl Asking {
 		}
 		let (warned, over) = crate::handover::news(&write, whose, self.now)?;
 		news.extend(warned);
+		news.extend(crate::landing::question(&write, whose, self.now)?);
 		let percent = settings.limits_percent;
 		for limit in
 			limits::untold(&self.home, &self.session, percent, self.now)

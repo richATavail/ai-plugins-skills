@@ -20,6 +20,7 @@ use crate::{
 	follow::{self, Due, FollowUp, Note},
 	git,
 	job::{self, Job},
+	landing::{self, Lacking},
 	link::{
 		Link,
 		ledger::{self, Decision},
@@ -63,6 +64,8 @@ pub struct PieceLook {
 	pub reviews: Vec<Review>,
 	/// How many of its commits are not in its wave.
 	pub not_in_wave: usize,
+	/// What it landed without.
+	pub lacking: Option<Lacking>,
 	/// Whether its folder may still hold a fault put in to try something.
 	pub may_hold_a_fault: bool,
 }
@@ -86,6 +89,8 @@ pub struct WaveLook {
 	pub full: StepLine,
 	/// How its quick checks stand, where any were run on it.
 	pub quick: Option<StepLine>,
+	/// What it landed without.
+	pub lacking: Option<Lacking>,
 }
 
 /// A question that waits for the person, or for Claude to settle it.
@@ -640,6 +645,7 @@ impl Judge<'_> {
 			wave,
 			standing,
 			full,
+			lacking: landing::of(self.read, self.project, &subject)?,
 			quick: (quick.state != outcome::StepState::Missing)
 				.then_some(quick),
 		})
@@ -727,6 +733,7 @@ impl Judge<'_> {
 			steps,
 			reviews: its,
 			not_in_wave,
+			lacking: landing::of(self.read, self.project, &subject)?,
 			may_hold_a_fault,
 		})
 	}
@@ -765,7 +772,8 @@ impl Judge<'_> {
 		let ended: Vec<i64> = ended.iter().map(|job| job.id).collect();
 		let holds = outcome::holds(self.read, self.project, subject)?;
 		let set = (&self.settings.steps, &self.settings.full_parts);
-		Ok(format!("{ended:?} {holds:?} {set:?}"))
+		let lacks = landing::of(self.read, self.project, subject)?;
+		Ok(format!("{ended:?} {holds:?} {set:?} {lacks:?}"))
 	}
 
 	/// A wave that is finished. It is looked up whole too where an open piece
@@ -788,6 +796,7 @@ impl Judge<'_> {
 					parts: Vec::new(),
 				},
 				quick: None,
+				lacking: None,
 				wave,
 			});
 		}
@@ -836,6 +845,7 @@ impl Judge<'_> {
 						agents: Vec::new(),
 						steps: Vec::new(),
 						not_in_wave: 0,
+						lacking: None,
 						may_hold_a_fault: false,
 					},
 				);
@@ -878,6 +888,48 @@ impl Judge<'_> {
 			looks.insert(id, look);
 		}
 		Ok(ids.iter().filter_map(|id| looks.remove(id)).collect())
+	}
+}
+
+impl Judge<'_> {
+	/// What each landing lacked that nobody has judged yet, in words.
+	fn landings(
+		&self,
+		grounds: &Grounds,
+		waves: &[WaveLook],
+		memory: &mut Memory,
+	) -> Result<Vec<(i64, String)>> {
+		let mut all = Vec::new();
+		for (id, subject) in landing::unjudged(self.read, self.project)? {
+			let steps = match &subject {
+				Subject::Piece(id) => {
+					let piece = piece::find(self.read, self.project, *id)?;
+					let is_in_wave = piece.wave.is_some();
+					let one = Whole::One(*id);
+					let looks = self.finished(
+						vec![piece],
+						grounds,
+						waves,
+						one,
+						memory,
+					)?;
+					let steps = looks.into_iter().flat_map(|it| it.steps);
+					// Those are asked of the wave.
+					steps
+						.filter(|it| {
+							!is_in_wave || it.step != crate::kind::Step::Full
+						})
+						.collect()
+				}
+				Subject::Wave(name) => {
+					let wave = piece::find_wave(self.read, self.project, name)?;
+					let used = (Whole::None, true);
+					vec![self.finished_wave(wave, grounds, used, memory)?.full]
+				}
+			};
+			all.push((id, landing::lacking(&steps)));
+		}
+		Ok(all)
 	}
 }
 
@@ -998,6 +1050,14 @@ pub fn look(
 			|| whole == Whole::One(piece.id)
 	});
 	let finished = judge.finished(pieces, &grounds, &waves, whole, memory)?;
+	let landings = judge.landings(&grounds, &waves, memory)?;
+	if !landings.is_empty() {
+		let write = store.write()?;
+		for (id, lacks) in landings {
+			landing::judged(&write, id, &lacks)?;
+		}
+		write.commit()?;
+	}
 	let formers = match &me {
 		Some(me) => session::formers(store.read(), &me.id)?,
 		None => Vec::new(),

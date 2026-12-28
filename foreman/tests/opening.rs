@@ -57,12 +57,19 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		 DROP TABLE plan_ties; DROP TABLE plan_changes; DROP TABLE plan_told;";
 	let fourth = "DROP TABLE handoffs; ALTER TABLE jobs DROP COLUMN steps;
 		 ALTER TABLE jobs DROP COLUMN steps_done;";
+	let sixth = "DROP TABLE landings; ALTER TABLE jobs DROP COLUMN is_in_copy;
+		 ALTER TABLE follow_ups DROP COLUMN wave;
+		 ALTER TABLE follow_ups DROP COLUMN corrects;
+		 ALTER TABLE follow_ups DROP COLUMN ended_why;
+		 ALTER TABLE notes DROP COLUMN kind; ALTER TABLE notes DROP COLUMN wave;
+		 ALTER TABLE notes DROP COLUMN corrects;";
 	for (version, without) in [
-		(1, format!("{fifth}{fourth}{third}{second}{first}")),
-		(2, format!("{fifth}{fourth}{third}{second}")),
-		(3, format!("{fifth}{fourth}{third}")),
-		(4, format!("{fifth}{fourth}")),
-		(5, fifth.to_owned()),
+		(1, format!("{sixth}{fifth}{fourth}{third}{second}{first}")),
+		(2, format!("{sixth}{fifth}{fourth}{third}{second}")),
+		(3, format!("{sixth}{fifth}{fourth}{third}")),
+		(4, format!("{sixth}{fifth}{fourth}")),
+		(5, format!("{sixth}{fifth}")),
+		(6, sixth.to_owned()),
 	] {
 		let ground = Ground::new();
 		drop(ground.store());

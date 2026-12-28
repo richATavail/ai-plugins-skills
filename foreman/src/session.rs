@@ -191,7 +191,8 @@ pub fn open_work(read: &Connection, id: &str) -> Result<usize> {
 }
 
 /// Whether a session coordinates work: it has open work, or an open flag or
-/// follow-up of work that is finished, or the person turned it on.
+/// follow-up of work that is finished, or is still to be asked or told something
+/// of it, or the person turned it on.
 ///
 /// # Errors
 /// That it could not be read.
@@ -213,6 +214,13 @@ pub fn orchestrates(read: &Connection, id: &str) -> Result<bool> {
 				LEFT JOIN waves ON waves.project = h.project
 					AND waves.name = h.wave
 				WHERE h.told_at IS NULL AND h.job IS NOT NULL
+					AND COALESCE(pieces.session, waves.session) = ?1)
+			OR EXISTS (SELECT 1 FROM landings AS l
+				LEFT JOIN pieces ON pieces.project = l.project
+					AND pieces.number = l.piece
+				LEFT JOIN waves ON waves.project = l.project
+					AND waves.name = l.wave
+				WHERE l.asked_at IS NULL AND l.why IS NULL AND l.lacks != ''
 					AND COALESCE(pieces.session, waves.session) = ?1)",
 		[id],
 		|row| row.get(0),
@@ -367,6 +375,18 @@ pub fn give(
 	if !orchestrates(write, from)? {
 		return refused("that session has no open work to take over");
 	}
+	// Why something landed as it did only the one before could tell.
+	write.execute(
+		"UPDATE landings SET asked_at = ?3 WHERE project = ?2
+			AND asked_at IS NULL
+			AND (EXISTS (SELECT 1 FROM pieces
+					WHERE pieces.project = ?2 AND number = landings.piece
+					AND session = ?1)
+				OR EXISTS (SELECT 1 FROM waves
+					WHERE waves.project = ?2 AND name = landings.wave
+					AND session = ?1))",
+		params![from, project, now.0],
+	)?;
 	for table in ["pieces", "waves", "plans"] {
 		write.execute(
 			&format!(
