@@ -879,9 +879,9 @@ const fn plan_mark(standing: &Standing) -> (&'static str, Tag) {
 		Standing::InProgress => ("▶", Tag::Running),
 		Standing::Ready => ("○", Tag::Developing),
 		Standing::Waits(_) => ("?", Tag::Waiting),
-		Standing::Held => ("‖", Tag::Older),
+		Standing::Held(_) => ("‖", Tag::Older),
 		Standing::Planned(_) => ("·", Tag::Muted),
-		Standing::Dropped => ("✗", Tag::Muted),
+		Standing::Dropped(_) => ("✗", Tag::Muted),
 	}
 }
 
@@ -922,7 +922,12 @@ fn plan_row(look: &Look, it: &RowLook, wide: usize, now: Moment) -> Row {
 	let mut more = plan_page::progress_words(it);
 	more.extend(it.row.target.as_ref().map(|it| line(it)));
 	if look.plan.is_since_approval(&it.row) {
-		more.push("added since you approved".into());
+		let word = if it.row.dropped_at.is_some() {
+			"dropped"
+		} else {
+			"added"
+		};
+		more.push(format!("{word} since you approved"));
 	}
 	if !more.is_empty() {
 		right.push(muted(format!(" · {}", more.join(" · "))));
@@ -973,10 +978,8 @@ fn plan(found: &Found) -> Vec<Band> {
 		..panel(&title, Tag::Heading, hint, rows)
 	}]));
 	if !look.loose.is_empty() {
-		let words = format!(
-			"  {} under the same epics in no row",
-			counted(look.loose.len(), "open ticket")
-		);
+		let words =
+			format!("  {} in no row", counted(look.loose.len(), "open ticket"));
 		bands.push(Band::Bare(Row::plain(vec![muted(words)])));
 	}
 	bands

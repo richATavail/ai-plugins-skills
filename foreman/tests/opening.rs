@@ -54,7 +54,7 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 	let third = "ALTER TABLE jobs DROP COLUMN cores;
 		 ALTER TABLE jobs DROP COLUMN cpu_ms;";
 	let fifth = "DROP TABLE plans; DROP TABLE plan_rows;
-		 DROP TABLE plan_ties; DROP TABLE plan_changes;";
+		 DROP TABLE plan_ties; DROP TABLE plan_changes; DROP TABLE plan_told;";
 	let fourth = "DROP TABLE handoffs; ALTER TABLE jobs DROP COLUMN steps;
 		 ALTER TABLE jobs DROP COLUMN steps_done;";
 	for (version, without) in [
@@ -96,6 +96,9 @@ fn a_record_of_a_newer_program_is_refused_and_left() {
 	drop(ground.store());
 	let raw = Connection::open(ground.record()).expect("it opens");
 	raw.pragma_update(None, "user_version", 99)
+		.expect("it is set");
+	// It says of no older schema that this would do.
+	raw.pragma_update(None, "application_id", 99)
 		.expect("it is set");
 	drop(raw);
 	let refusal = Store::open(&ground.record()).expect_err("it is newer");
@@ -185,7 +188,7 @@ fn a_newer_record_is_used_where_it_allows_that() {
 		let made = rusqlite::Connection::open(&path).expect("it opens");
 		made.execute_batch(script).expect("it is set");
 	};
-	set("PRAGMA user_version = 99");
+	set("PRAGMA user_version = 99; PRAGMA application_id = 0");
 	assert!(Store::open(&path).is_err());
 	set("PRAGMA application_id = 98");
 	assert!(Store::open(&path).is_err());

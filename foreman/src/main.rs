@@ -171,6 +171,10 @@ fn plan(form: &str) -> Result<String, String> {
 	let Some((look, troubles)) = found.map_err(words)? else {
 		return Err("there is no plan in this project".into());
 	};
+	// A document is not written from half of what it says.
+	if form == "--markdown" && !troubles.is_empty() {
+		return Err(troubles.join("; "));
+	}
 	for trouble in troubles {
 		let _ = writeln!(io::stderr(), "foreman: {trouble}");
 	}

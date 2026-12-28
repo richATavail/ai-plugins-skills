@@ -211,7 +211,7 @@ fn look(
 				read,
 				(project, look.plan.id),
 				look,
-				&number.to_string(),
+				&look.plan.fixed(&it.row),
 				state.now,
 			)?;
 			plan_rows.insert(number, text);

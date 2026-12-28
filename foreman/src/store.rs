@@ -256,6 +256,11 @@ PRAGMA user_version = 1;
 
 /// What each version after the first adds to the tables, in turn. A record that
 /// is just made goes through them too, so that all are the same.
+///
+/// Each also sets `application_id` to the oldest schema whose programs may go on
+/// using the record: that of the last upgrade that did more than add. One that
+/// does more has to name its own, or older programs would write what no longer
+/// fits.
 const UPGRADES: [&str; 5] = [
 	"
 ALTER TABLE agents ADD COLUMN tokens INTEGER;
@@ -302,8 +307,9 @@ CREATE TABLE plans (
   decision TEXT,
   approved_at INTEGER,
   created_at INTEGER NOT NULL,
-  told_at INTEGER NOT NULL,
   seen_main TEXT,
+  is_stirred INTEGER NOT NULL DEFAULT 0,
+  looked_at INTEGER NOT NULL DEFAULT 0,
   closed_at INTEGER,
   PRIMARY KEY (project, number)
 );
@@ -323,8 +329,9 @@ CREATE TABLE plan_rows (
   done_at INTEGER,
   left_open TEXT,
   dropped_why TEXT,
+  dropped_at INTEGER,
   added_at INTEGER NOT NULL,
-  asked_at INTEGER,
+  waits_since INTEGER,
   PRIMARY KEY (project, plan, number)
 );
 CREATE TABLE plan_ties (
@@ -334,6 +341,12 @@ CREATE TABLE plan_ties (
   kind TEXT NOT NULL,
   value TEXT NOT NULL,
   UNIQUE (project, plan, row, kind, value)
+);
+CREATE TABLE plan_told (
+  project TEXT NOT NULL,
+  plan INTEGER NOT NULL,
+  piece INTEGER NOT NULL,
+  PRIMARY KEY (project, plan, piece)
 );
 CREATE TABLE plan_changes (
   id INTEGER PRIMARY KEY,
@@ -345,6 +358,7 @@ CREATE TABLE plan_changes (
   why TEXT NOT NULL
 );
 PRAGMA user_version = 6;
+PRAGMA application_id = 5;
 ",
 ];
 

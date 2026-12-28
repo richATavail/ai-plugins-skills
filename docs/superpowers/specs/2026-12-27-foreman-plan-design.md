@@ -23,6 +23,7 @@ Status: approved by the person, 2026-12-27 (D-TSZW, D-RZ5R, D-BASC). Revised wit
 ## Beads: an optional part of the plan, no longer by way of the ledger
 - A row can own beads or whole epics. foreman reads their state from `bd` itself, whatever topic of the ledger they are in, or if they are in none.
 - Without beads the plan works the same: rows, pieces and landings need no ticket. Tickets of other trackers can be named too.
+- What holds up a group (after, held, waits for) holds up its parts.
 - Open beads that belong to no row are one line, "12 beads in no row", so that nothing gets lost.
 - Once a project has a plan, the ledger box in foreman's view shows what waits for you: decisions, and tickets without a row. Beads are seen in the plan.
 - The ledger itself stays as it is, for you and for people without foreman.
@@ -36,6 +37,8 @@ Status: approved by the person, 2026-12-27 (D-TSZW, D-RZ5R, D-BASC). Revised wit
 - By itself, if the orchestrator said that its scope is complete, all its pieces have landed, and no ticket is open.
 - Otherwise foreman asks: `G2: all landed, 2 tickets open: done?` One word settles it, and the open tickets stay on the row as "left open" (O).
 - Why not always by itself: epics D and E are finished with 1 and 5 tickets open, since reviews file follow-ups there. They would never be done, and what waits for them never ready (O).
+- A ticket that nobody can see (another tracker's, or while `bd` does not answer) is not taken for closed: such a row is never done by itself.
+- A new part of a finished group does open the group again, since the group is what its parts are.
 - A small follow-up on a finished row does not open it again, nor take "ready" from others (O). If its commit leaves the main branch, foreman says so.
 
 ## Your approval
@@ -46,7 +49,7 @@ Status: approved by the person, 2026-12-27 (D-TSZW, D-RZ5R, D-BASC). Revised wit
 - `show` gives what is open, a line each: state, target, held and why, not beside. Also by target, one row, or everything with its history.
 - The state page gets one line: `plan P-1 Code follow-up: 9 of 16 done, 69 tickets open · now G2, I3 · next J1`.
 
-## For you: a plan screen in the view, key `P`
+## For you: a plan screen in the view, key `g` (`P` shows the projects)
 ```
 P-1 Code follow-up                     9 of 16 done · 69 tickets open · approved D-7KQ2
 The spec review's changes, brought into the code epic by epic.

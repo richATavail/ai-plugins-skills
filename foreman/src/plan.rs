@@ -10,6 +10,7 @@ use std::{
 	collections::{BTreeMap, BTreeSet, HashMap},
 	fmt,
 	path::Path,
+	sync::Arc,
 };
 
 use rusqlite::{Connection, OptionalExtension, Row as Line, params};
@@ -76,6 +77,8 @@ pub struct Row {
 	pub left_open: Option<String>,
 	/// Why it was dropped.
 	pub dropped: Option<String>,
+	/// When it was dropped.
+	pub dropped_at: Option<Moment>,
 	/// When it was added.
 	pub added_at: Moment,
 	/// The rows that come before it.
@@ -128,26 +131,42 @@ impl Plan {
 		self.rows.iter().find(|row| row.number == number)
 	}
 
-	/// The row that somebody means by `P-1.7`, `7` or the person's name for it.
+	/// The row that somebody means by `P-1.7`, `.7`, `7` or the person's name
+	/// for it. No name reads as a number: see [`reads_as_number`].
 	///
 	/// # Errors
 	/// That there is none.
 	pub fn meant(&self, name: &str) -> Result<&Row> {
 		let name = name.trim();
-		let own = format!("{}.", self.id);
-		let number = name.strip_prefix(&own).unwrap_or(name).parse().ok();
-		self.rows
-			.iter()
-			.find(|row| {
+		let found = if reads_as_number(name) {
+			self.numbered(name).and_then(|number| self.row(number))
+		} else {
+			self.rows.iter().find(|row| {
 				row.label
 					.as_ref()
 					.is_some_and(|it| it.eq_ignore_ascii_case(name))
 			})
-			.or_else(|| self.row(number?))
-			.map_or_else(
-				|| refused(format!("{} has no row {}", self.id, line(name))),
-				Ok,
-			)
+		};
+		found.map_or_else(
+			|| refused(format!("{} has no row {}", self.id, line(name))),
+			Ok,
+		)
+	}
+
+	/// The number in `P-1.7`, `.7` or `7`; `None` where it is another plan's.
+	fn numbered(&self, name: &str) -> Option<u32> {
+		let own = format!("{}.", self.id);
+		let number = name
+			.strip_prefix(&own)
+			.or_else(|| name.strip_prefix('.'))
+			.unwrap_or(name);
+		number.parse().ok()
+	}
+
+	/// How a row is named where the person may call it otherwise tomorrow.
+	#[must_use]
+	pub fn fixed(&self, row: &Row) -> String {
+		format!("{}.{}", self.id, row.number)
 	}
 
 	/// The parts of a row.
@@ -160,9 +179,24 @@ impl Plan {
 	/// Whether a row was added or dropped since the person approved the plan.
 	#[must_use]
 	pub fn is_since_approval(&self, row: &Row) -> bool {
-		self.approved
-			.as_ref()
-			.is_some_and(|(_, at)| row.added_at > *at)
+		self.approved.as_ref().is_some_and(|(_, at)| {
+			row.added_at > *at || row.dropped_at.is_some_and(|it| it > *at)
+		})
+	}
+}
+
+/// Whether a name could be taken for a row's number, `7`, `.7` or `P-1.7`.
+fn reads_as_number(name: &str) -> bool {
+	let is_number =
+		|it: &str| !it.is_empty() && it.chars().all(|it| it.is_ascii_digit());
+	match name.rsplit_once('.') {
+		None => is_number(name),
+		Some((plan, row)) => {
+			let plan = plan.to_ascii_uppercase();
+			is_number(row)
+				&& (plan.is_empty()
+					|| plan.strip_prefix("P-").is_some_and(is_number))
+		}
 	}
 }
 
@@ -174,15 +208,15 @@ pub enum Standing {
 	/// A decision of the person's holds it up.
 	Waits(Vec<String>),
 	/// It could begin, and is not to yet.
-	Held,
+	Held(Held),
 	/// It can begin.
 	Ready,
 	/// Somebody works on it, or a part of it is done.
 	InProgress,
 	/// It is done.
 	Done,
-	/// It was given up.
-	Dropped,
+	/// It was given up, for this reason, or with the row it is a part of.
+	Dropped(String),
 }
 
 /// A row with all that is known of it.
@@ -198,7 +232,10 @@ pub struct RowLook {
 	pub landed: Vec<PieceId>,
 	/// Its tickets that are open, by ID.
 	pub open_tickets: Vec<String>,
-	/// How many tickets it has.
+	/// Those that nobody could tell of: another tracker's, or all where `bd`
+	/// did not answer.
+	pub unseen_tickets: Vec<String>,
+	/// How many tickets it has that are known.
 	pub tickets: usize,
 	/// How many of its parts are over, and how many there are.
 	pub parts: (usize, usize),
@@ -222,10 +259,16 @@ pub struct Look {
 	pub plan: Plan,
 	/// Its rows, in the order of work.
 	pub rows: Vec<RowLook>,
-	/// Open tickets beside its own, under the same epics, that no row has.
+	/// Open tickets that no row has.
 	pub loose: Vec<String>,
-	/// Open pieces that no row has.
+	/// The session's open pieces that no row has.
 	pub untagged: Vec<PieceId>,
+	/// Every piece that had landed when this was looked at.
+	pub finished: BTreeSet<PieceId>,
+	/// The tickets that this was made from.
+	pub beads: Arc<Vec<Bead>>,
+	/// The decisions that wait for the person.
+	pub undecided: Vec<String>,
 }
 
 /// Reads one row.
@@ -245,6 +288,7 @@ fn row_of(row: &Line<'_>) -> rusqlite::Result<Row> {
 		left_open: row.get(10)?,
 		dropped: row.get(11)?,
 		added_at: Moment(row.get(12)?),
+		dropped_at: row.get::<_, Option<i64>>(13)?.map(Moment),
 		after: Vec::new(),
 		beside: Vec::new(),
 		waits_for: Vec::new(),
@@ -288,7 +332,8 @@ pub fn of(
 	};
 	let mut asked = read.prepare_cached(
 		"SELECT number, label, title, part_of, note, target, held_why,
-			held_until, is_complete, done_at, left_open, dropped_why, added_at
+			held_until, is_complete, done_at, left_open, dropped_why, added_at,
+			dropped_at
 		 FROM plan_rows WHERE project = ?1 AND plan = ?2 ORDER BY rank, number",
 	)?;
 	plan.rows = asked
@@ -335,12 +380,36 @@ pub fn of(
 	Ok(Some(plan))
 }
 
+/// The other open plans that these sessions have: one that took over the work of
+/// another may have had one itself.
+///
+/// # Errors
+/// That they could not be read.
+pub fn others(
+	read: &Connection,
+	project: &str,
+	sessions: &[String],
+	plan: PlanId,
+) -> Result<Vec<(PlanId, String)>> {
+	let mut asked = read.prepare_cached(
+		"SELECT number, name FROM plans
+		 WHERE project = ?1 AND closed_at IS NULL AND number <> ?3
+			AND session IN (SELECT value FROM json_each(?2))",
+	)?;
+	let sessions = serde_json::json!(sessions).to_string();
+	let rows = asked.query_map(params![project, sessions, plan.0], |row| {
+		Ok((PlanId(row.get(0)?), row.get(1)?))
+	})?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Which row each ticket belongs to: that which names it, or the nearest epic
-/// above it.
+/// above it. A dropped row has none.
 fn owners(plan: &Plan, beads: &[Bead]) -> HashMap<String, u32> {
 	let named: HashMap<&str, u32> = plan
 		.rows
 		.iter()
+		.filter(|row| row.dropped.is_none())
 		.flat_map(|row| {
 			row.tickets.iter().map(|ticket| (&**ticket, row.number))
 		})
@@ -370,57 +439,69 @@ fn owners(plan: &Plan, beads: &[Bead]) -> HashMap<String, u32> {
 	owners
 }
 
-/// The open tickets that no row has, though they lie under an epic that others
-/// of the plan's lie under too.
+/// The row that has a ticket by an epic above it, whatever names the ticket
+/// itself.
+#[must_use]
+pub fn by_epic<'a>(look: &'a Look, ticket: &str) -> Option<&'a Row> {
+	let bead = look.beads.iter().find(|bead| bead.id == ticket)?;
+	let number = *owners(&look.plan, &look.beads).get(bead.parent.as_ref()?)?;
+	look.plan.row(number)
+}
+
+/// The open tickets that no row has. An epic is not one beside what lies below
+/// it.
 fn loose(owners: &HashMap<String, u32>, beads: &[Bead]) -> Vec<String> {
-	let above: HashMap<&str, &str> = beads
+	let holds: BTreeSet<&str> = beads
 		.iter()
-		.filter_map(|bead| Some((&*bead.id, bead.parent.as_deref()?)))
+		.filter_map(|bead| bead.parent.as_deref())
 		.collect();
-	let top = |id: &str| {
-		let mut at = id.to_owned();
-		for _ in 0..16 {
-			let Some(next) = above.get(&*at) else {
-				break;
-			};
-			at = (*next).to_owned();
-		}
-		at
-	};
-	let tops: BTreeSet<String> = owners.keys().map(|id| top(id)).collect();
-	let holds: BTreeSet<&str> = above.values().copied().collect();
 	beads
 		.iter()
 		.filter(|bead| {
 			bead.is_open()
 				&& !owners.contains_key(&bead.id)
 				&& !holds.contains(&*bead.id)
-				&& tops.contains(&top(&bead.id))
 		})
 		.map(|bead| bead.id.clone())
 		.collect()
 }
 
-/// Looks where every row stands. `is_open` says of a decision whether it still
-/// waits for the person.
+/// What a plan is looked at with.
+#[derive(Debug, Clone, Copy)]
+pub struct Known<'a> {
+	/// The project's pieces.
+	pub pieces: &'a [Piece],
+	/// Its tickets.
+	pub beads: &'a Arc<Vec<Bead>>,
+	/// The decisions that wait for the person.
+	pub undecided: &'a [String],
+	/// The sessions whose work this is.
+	pub sessions: &'a [String],
+}
+
+/// Looks where every row stands.
 #[must_use]
-pub fn look(
-	plan: Plan,
-	pieces: &[Piece],
-	beads: &[Bead],
-	is_open: &dyn Fn(&str) -> bool,
-) -> Look {
+pub fn look(plan: Plan, known: Known<'_>) -> Look {
+	let Known {
+		pieces,
+		beads,
+		undecided,
+		sessions,
+	} = known;
 	let owners = owners(&plan, beads);
 	let holds: BTreeSet<&str> = beads
 		.iter()
 		.filter_map(|bead| bead.parent.as_deref())
 		.collect();
+	let seen: BTreeSet<&str> = beads.iter().map(|bead| &*bead.id).collect();
 	let rows_of = |piece: &Piece| -> BTreeSet<u32> {
+		// Written with the plan's number: another plan may call its rows alike.
 		let mut rows: BTreeSet<u32> = piece
 			.rows
 			.iter()
-			.filter_map(|name| plan.meant(name).ok())
-			.map(|row| row.number)
+			.filter(|name| name.starts_with("P-"))
+			.filter_map(|name| plan.numbered(name))
+			.filter(|number| plan.row(*number).is_some())
 			.collect();
 		// What was said of a piece counts for more than its tickets.
 		if rows.is_empty() {
@@ -431,27 +512,45 @@ pub fn look(
 	let mut open: BTreeMap<u32, Vec<PieceId>> = BTreeMap::new();
 	let mut landed: BTreeMap<u32, Vec<PieceId>> = BTreeMap::new();
 	let mut untagged = Vec::new();
+	let mut finished = BTreeSet::new();
 	for piece in pieces.iter().filter(|piece| piece.dropped.is_none()) {
 		let rows = rows_of(piece);
-		if rows.is_empty() && piece.landed.is_none() {
-			untagged.push(piece.id);
-		}
 		let to = if piece.landed.is_some() {
+			finished.insert(piece.id);
 			&mut landed
 		} else {
+			if rows.is_empty() && sessions.contains(&piece.session) {
+				untagged.push(piece.id);
+			}
 			&mut open
 		};
 		for row in rows {
 			to.entry(row).or_default().push(piece.id);
 		}
 	}
+	let group_of = |row: &Row| row.group.and_then(|number| plan.row(number));
+	let dropped = |row: &Row| -> Option<String> {
+		row.dropped.clone().or_else(|| {
+			let group = group_of(row)?;
+			let why = group.dropped.as_ref()?;
+			Some(format!("with {}: {why}", group.called()))
+		})
+	};
+	let is_over_itself = |row: &Row| row.is_over() || dropped(row).is_some();
+	// A group is over with its parts: one that is added later opens it again.
 	let is_over: HashMap<u32, bool> = plan
 		.rows
 		.iter()
 		.map(|row| {
 			let mut parts = plan.parts(row.number).peekable();
-			let by_parts = parts.peek().is_some() && parts.all(Row::is_over);
-			(row.number, row.is_over() || by_parts)
+			let is = if parts.peek().is_none() || row.dropped.is_some() {
+				is_over_itself(row)
+			} else {
+				parts.all(is_over_itself)
+					&& (row.done_at.is_some()
+						|| !open.contains_key(&row.number))
+			};
+			(row.number, is)
 		})
 		.collect();
 	let mut rows: Vec<RowLook> = plan
@@ -467,29 +566,36 @@ pub fn look(
 						&& !holds.contains(&*bead.id)
 				})
 				.collect();
-			let parts = plan.parts(number).count();
-			let over = plan.parts(number).filter(|it| it.is_over()).count();
-			let before: Vec<u32> = row
-				.after
-				.iter()
-				.copied()
+			let parts: Vec<&Row> = plan.parts(number).collect();
+			let over = parts.iter().filter(|it| is_over_itself(it)).count();
+			// What holds up a group holds up its parts.
+			let above = [Some(row), group_of(row)];
+			let all = || above.iter().flatten();
+			let mut before: Vec<u32> = all()
+				.flat_map(|it| it.after.iter().copied())
 				.filter(|it| !is_over.get(it).copied().unwrap_or(true))
 				.collect();
-			let waits: Vec<String> = row
-				.waits_for
-				.iter()
-				.filter(|id| is_open(id))
+			before.dedup();
+			let mut waits: Vec<String> = all()
+				.flat_map(|it| &it.waits_for)
+				.filter(|id| undecided.contains(id))
 				.cloned()
 				.collect();
+			waits.dedup();
+			let held = all().find_map(|it| it.held.clone());
 			let open = open.remove(&number).unwrap_or_default();
-			let standing = if row.dropped.is_some() {
-				Standing::Dropped
+			let is_empty = !parts.is_empty()
+				&& parts.iter().all(|it| dropped(it).is_some());
+			let standing = if let Some(why) = dropped(row) {
+				Standing::Dropped(why)
+			} else if is_over[&number] && is_empty && row.done_at.is_none() {
+				Standing::Dropped("all its parts were".into())
 			} else if is_over[&number] {
 				Standing::Done
 			} else if !open.is_empty() {
 				Standing::InProgress
-			} else if row.held.is_some() {
-				Standing::Held
+			} else if let Some(held) = held {
+				Standing::Held(held)
 			} else if !waits.is_empty() {
 				Standing::Waits(waits)
 			} else if !before.is_empty() {
@@ -509,8 +615,14 @@ pub fn look(
 					.filter(|bead| bead.is_open())
 					.map(|bead| bead.id.clone())
 					.collect(),
+				unseen_tickets: row
+					.tickets
+					.iter()
+					.filter(|it| !seen.contains(&***it))
+					.cloned()
+					.collect(),
 				tickets: its.len(),
-				parts: (over, parts),
+				parts: (over, parts.len()),
 			}
 		})
 		.collect();
@@ -526,14 +638,13 @@ pub fn look(
 		}
 	}
 	Look {
-		loose: if owners.is_empty() {
-			Vec::new()
-		} else {
-			loose(&owners, beads)
-		},
+		loose: loose(&owners, beads),
 		plan,
 		rows,
 		untagged,
+		finished,
+		beads: Arc::clone(beads),
+		undecided: undecided.to_vec(),
 	}
 }
 
@@ -591,6 +702,12 @@ fn note(
 	Ok(())
 }
 
+/// A text of several lines, each without what would move a terminal's cursor.
+fn paragraphs(text: &str) -> String {
+	let lines: Vec<String> = text.trim().lines().map(line).collect();
+	lines.join("\n")
+}
+
 /// Begins a plan for a session. Its rows are added with [`add`].
 ///
 /// # Errors
@@ -614,12 +731,18 @@ pub fn create(
 		return refused("give the plan a name");
 	}
 	let id = write.query_row(
-		"INSERT INTO plans (project, number, session, name, about, created_at,
-			told_at)
-		 SELECT ?1, COALESCE(MAX(number), 0) + 1, ?2, ?3, ?4, ?5, ?5
+		"INSERT INTO plans (project, number, session, name, about, created_at)
+		 SELECT ?1, COALESCE(MAX(number), 0) + 1, ?2, ?3, ?4, ?5
 		 FROM plans WHERE project = ?1 RETURNING number",
-		params![project, session, name, about.trim(), now.0],
+		params![project, session, name, paragraphs(about), now.0],
 		|row| row.get(0).map(PlanId),
+	)?;
+	// What landed before is no news of it.
+	write.execute(
+		"INSERT INTO plan_told (project, plan, piece)
+		 SELECT project, ?2, number FROM pieces
+		 WHERE project = ?1 AND landed_at IS NOT NULL",
+		params![project, id.0],
 	)?;
 	note(write, (project, id), None, ("created", &name), now)?;
 	Ok(id)
@@ -657,32 +780,10 @@ fn write_row(
 ) -> Result<()> {
 	let whole = (project, plan.id, number);
 	let empty = |text: &Option<String>| text.as_deref().map(line);
-	if let Some(label) = empty(&given.label).filter(|it| !it.is_empty())
-		&& let Some(other) = plan.rows.iter().find(|row| {
-			row.number != number
-				&& row
-					.label
-					.as_ref()
-					.is_some_and(|it| it.eq_ignore_ascii_case(&label))
-		}) {
-		return refused(format!(
-			"row {} is called {label} already",
-			other.number
-		));
-	}
 	let group = match given.group.as_deref().map(str::trim) {
 		None => None,
 		Some("") => Some(None),
-		Some(name) => {
-			let group = plan.meant(name)?;
-			let is_deep = group.group.is_some()
-				|| group.number == number
-				|| plan.parts(number).next().is_some();
-			if is_deep {
-				return refused("a part has no parts of its own");
-			}
-			Some(Some(group.number))
-		}
+		Some(name) => Some(Some(plan.meant(name)?.number)),
 	};
 	if let Some(group) = group {
 		write.execute(
@@ -716,11 +817,7 @@ fn write_row(
 		};
 		let mut rows = Vec::new();
 		for name in names {
-			let other = plan.meant(name)?.number;
-			if other == number {
-				return refused("a row cannot be tied to itself");
-			}
-			rows.push(other.to_string());
+			rows.push(plan.meant(name)?.number.to_string());
 		}
 		tie(write, whole, kind, &rows)?;
 	}
@@ -744,11 +841,63 @@ fn write_row(
 	Ok(())
 }
 
-/// Refuses an order that comes back to itself.
+/// Refuses a plan that nobody could follow: names that mean two rows, groups in
+/// groups, ties to nothing, an order that comes back to itself, and tickets
+/// that two rows have.
+fn assert_sound(plan: &Plan) -> Result<()> {
+	let mut names = BTreeSet::new();
+	for row in &plan.rows {
+		if row.title.is_empty() {
+			return refused("each row needs a title");
+		}
+		if let Some(label) = &row.label {
+			if reads_as_number(label) {
+				return refused(format!(
+					"{label} reads as a row's number: give it another label"
+				));
+			}
+			if !names.insert(label.to_ascii_lowercase()) {
+				return refused(format!("two rows would be called {label}"));
+			}
+		}
+		if let Some(number) = row.group {
+			let is_top = plan.row(number).is_some_and(|it| {
+				it.group.is_none() && it.number != row.number
+			});
+			if !is_top {
+				return refused(format!(
+					"{} cannot be a part of .{number}: a group is a row of the \
+					 plan that is no part itself",
+					row.called()
+				));
+			}
+		}
+		for other in row.after.iter().chain(&row.beside) {
+			if *other == row.number {
+				return refused("a row cannot be tied to itself");
+			}
+			if plan.row(*other).is_none() {
+				return refused(format!("the plan has no row .{other}"));
+			}
+		}
+	}
+	assert_no_circle(plan)?;
+	assert_one_owner(plan)
+}
+
+/// Refuses an order that comes back to itself, also by way of a group: that
+/// waits for its parts, and they for whatever comes before it.
 fn assert_no_circle(plan: &Plan) -> Result<()> {
+	let before = |row: &Row| {
+		let group = row.group.and_then(|number| plan.row(number));
+		let mut all = row.after.clone();
+		all.extend(group.into_iter().flat_map(|it| &it.after));
+		all.extend(plan.parts(row.number).map(|part| part.number));
+		all
+	};
 	for start in &plan.rows {
 		let mut seen = BTreeSet::new();
-		let mut next = start.after.clone();
+		let mut next = before(start);
 		while let Some(number) = next.pop() {
 			if number == start.number {
 				return refused(format!(
@@ -759,7 +908,7 @@ fn assert_no_circle(plan: &Plan) -> Result<()> {
 			if seen.insert(number)
 				&& let Some(row) = plan.row(number)
 			{
-				next.extend(&row.after);
+				next.extend(before(row));
 			}
 		}
 	}
@@ -824,16 +973,16 @@ pub fn add(
 		let whole = (project, plan.id);
 		note(write, whole, Some(number), ("added", &title), now)?;
 	}
-	let plan = current(write, project, sessions)?;
 	for (number, given) in added.iter().zip(rows) {
+		// Anew each time: the last one may have changed the order.
+		let plan = current(write, project, sessions)?;
 		write_row(write, project, &plan, *number, given)?;
 		if let Some(before) = &given.before {
 			put_before(write, project, &plan, (*number, before))?;
 		}
 	}
-	let plan = current(write, project, sessions)?;
-	assert_no_circle(&plan)?;
-	assert_one_owner(&plan)?;
+	assert_sound(&current(write, project, sessions)?)?;
+	stir(write, project, plan.id)?;
 	Ok(added)
 }
 
@@ -903,20 +1052,24 @@ pub fn change(
 		if let Some(before) = &given.before {
 			put_before(write, project, &plan, (number, before))?;
 		}
-		// What was asked of it is asked anew.
-		write.execute(
-			"UPDATE plan_rows SET asked_at = NULL
-			 WHERE project = ?1 AND plan = ?2 AND number = ?3",
-			params![project, plan.id.0, number],
-		)?;
 		let whole = (project, plan.id);
 		note(write, whole, Some(number), ("changed", why), now)?;
 		changed.push(number);
 	}
 	let plan = current(write, project, sessions)?;
-	assert_no_circle(&plan)?;
-	assert_one_owner(&plan)?;
+	assert_sound(&plan)?;
+	stir(write, project, plan.id)?;
 	Ok(changed)
+}
+
+/// Has the plan looked at again at the session's next turn: a row that was
+/// declared complete may be done by now.
+fn stir(write: &Connection, project: &str, plan: PlanId) -> Result<()> {
+	write.execute(
+		"UPDATE plans SET is_stirred = 1 WHERE project = ?1 AND number = ?2",
+		params![project, plan.0],
+	)?;
+	Ok(())
 }
 
 /// Moves tickets into a row, from wherever they are; or out of all, where none
@@ -934,6 +1087,9 @@ pub fn move_tickets(
 	let plan = current(write, project, sessions)?;
 	let to = to.map(|name| plan.meant(name)).transpose()?;
 	for ticket in tickets.iter().map(|it| line(it)) {
+		if ticket.is_empty() {
+			return refused("a ticket needs a name");
+		}
 		write.execute(
 			"DELETE FROM plan_ties WHERE project = ?1 AND plan = ?2
 				AND kind = 'ticket' AND value = ?3",
@@ -955,7 +1111,7 @@ pub fn move_tickets(
 		let row = to.map(|row| row.number);
 		note(write, (project, plan.id), row, (what, &words), now)?;
 	}
-	Ok(())
+	stir(write, project, plan.id)
 }
 
 /// What somebody decides of a row.
@@ -987,6 +1143,29 @@ pub fn decide(
 	let its = look.rows.iter().find(|it| it.row.number == row.number);
 	let called = row.called();
 	let at = (project, plan.id.0, row.number);
+	let is_dropped =
+		matches!(its.map(|it| &it.standing), Some(Standing::Dropped(_)));
+	let is_done = matches!(its.map(|it| &it.standing), Some(Standing::Done));
+	if is_dropped && *verdict != Verdict::Free {
+		return refused(format!("{called} was dropped: free it first"));
+	}
+	if is_done && matches!(verdict, Verdict::Hold(_)) {
+		return refused(format!("{called} is done: free it first"));
+	}
+	if *verdict == Verdict::Drop {
+		let open = look
+			.rows
+			.iter()
+			.filter(|it| {
+				it.row.number == row.number || it.row.group == Some(row.number)
+			})
+			.find_map(|it| it.open.first());
+		if let Some(piece) = open {
+			return refused(format!(
+				"{piece} is open on {called}: drop or land that first"
+			));
+		}
+	}
 	let (what, said) = match verdict {
 		Verdict::Done(left) => {
 			if let Some(piece) = its.and_then(|it| it.open.first()) {
@@ -1032,7 +1211,7 @@ pub fn decide(
 			write.execute(
 				"UPDATE plan_rows SET held_why = NULL, held_until = NULL,
 					done_at = NULL, left_open = NULL, dropped_why = NULL,
-					asked_at = NULL
+					dropped_at = NULL, is_complete = 0, waits_since = NULL
 				 WHERE project = ?1 AND plan = ?2 AND number = ?3",
 				params![at.0, at.1, at.2],
 			)?;
@@ -1043,9 +1222,9 @@ pub fn decide(
 				return refused("say why it is dropped");
 			}
 			write.execute(
-				"UPDATE plan_rows SET dropped_why = ?4
+				"UPDATE plan_rows SET dropped_why = ?4, dropped_at = ?5
 				 WHERE project = ?1 AND plan = ?2 AND number = ?3",
-				params![at.0, at.1, at.2, line(why)],
+				params![at.0, at.1, at.2, line(why), now.0],
 			)?;
 			("dropped", format!("{called} is dropped"))
 		}
@@ -1056,23 +1235,57 @@ pub fn decide(
 	};
 	let whole = (project, plan.id);
 	note(write, whole, Some(row.number), (what, words), now)?;
+	let sessions: String = write.query_row(
+		"SELECT session FROM plans WHERE project = ?1 AND number = ?2",
+		params![project, plan.id.0],
+		|row| row.get(0),
+	)?;
+	// One that was dropped may have had what another has by now.
+	assert_sound(&current(write, project, &[sessions])?)?;
 	Ok(said)
 }
 
-/// The pull request that brought a commit into the main branch, by what its
-/// merge or squash says.
+/// The pull request that brought a commit into the main branch, by what a merge
+/// or a squash of GitHub's says: other numbers may be of issues.
 #[must_use]
 pub fn pull_request(root: &Path, commit: &str) -> Option<String> {
 	let asked = ["log", "-1", "--format=%s", commit];
 	let subject = git::text(root, &asked).ok()?;
-	let (_, after) = subject.rsplit_once('#')?;
-	let number: String =
-		after.chars().take_while(char::is_ascii_digit).collect();
-	(!number.is_empty()).then_some(number)
+	request_in(&subject)
 }
 
-/// Notes where the main branch is, and says whether it was elsewhere when this
-/// was last asked.
+/// The number of the pull request in the first line of a commit's message.
+fn request_in(subject: &str) -> Option<String> {
+	let subject = subject.trim();
+	let number = subject
+		.strip_prefix("Merge pull request #")
+		.and_then(|rest| rest.split(' ').next())
+		.or_else(|| {
+			let (_, last) = subject.strip_suffix(')')?.rsplit_once("(#")?;
+			Some(last)
+		})?;
+	let is_number =
+		!number.is_empty() && number.chars().all(|it| it.is_ascii_digit());
+	is_number.then(|| number.to_owned())
+}
+
+/// The tips of the main branch when it was last looked at for a plan.
+///
+/// # Errors
+/// That it could not be read.
+pub fn seen_main(
+	read: &Connection,
+	project: &str,
+	plan: PlanId,
+) -> Result<Option<String>> {
+	Ok(read.query_row(
+		"SELECT seen_main FROM plans WHERE project = ?1 AND number = ?2",
+		params![project, plan.0],
+		|row| row.get(0),
+	)?)
+}
+
+/// Notes where the main branch was when it was looked at.
 ///
 /// # Errors
 /// That it could not be written.
@@ -1080,18 +1293,18 @@ pub fn saw_main(
 	write: &Connection,
 	project: &str,
 	plan: PlanId,
-	main: &str,
-) -> Result<bool> {
-	let count = write.execute(
-		"UPDATE plans SET seen_main = ?3
-		 WHERE project = ?1 AND number = ?2 AND seen_main IS NOT ?3",
+	main: Option<&str>,
+) -> Result<()> {
+	write.execute(
+		"UPDATE plans SET seen_main = ?3 WHERE project = ?1 AND number = ?2",
 		params![project, plan.0, main],
 	)?;
-	Ok(count > 0)
+	Ok(())
 }
 
-/// Whether anything landed since a plan's session was last told of it. Looking
-/// at a whole plan asks the tracker, which is not done at every turn.
+/// Whether a plan has to be looked at whole, which asks the tracker and is not
+/// done at every turn: something landed that its session was not told of, a row
+/// was changed, or one waits only for its last tickets to be closed.
 ///
 /// # Errors
 /// That it could not be read.
@@ -1099,19 +1312,30 @@ pub fn has_news(
 	read: &Connection,
 	project: &str,
 	plan: PlanId,
+	now: Moment,
 ) -> Result<bool> {
+	/// How often the tracker is asked for a row that waits for its tickets.
+	const EVERY: i64 = 60_000;
 	Ok(read.query_row(
-		"SELECT EXISTS (SELECT 1 FROM pieces JOIN plans
-			ON plans.project = pieces.project AND plans.number = ?2
-			WHERE pieces.project = ?1 AND landed_at > told_at)",
-		params![project, plan.0],
+		"SELECT EXISTS (SELECT 1 FROM pieces WHERE project = ?1
+				AND landed_at IS NOT NULL
+				AND number NOT IN (SELECT piece FROM plan_told
+					WHERE project = ?1 AND plan = ?2))
+			OR EXISTS (SELECT 1 FROM plans WHERE project = ?1
+				AND number = ?2 AND (is_stirred OR (looked_at < ?3
+					AND EXISTS (SELECT 1 FROM plan_rows
+						WHERE project = ?1 AND plan = ?2
+						AND waits_since IS NOT NULL AND done_at IS NULL
+						AND dropped_why IS NULL))))",
+		params![project, plan.0, now.0 - EVERY],
 		|row| row.get(0),
 	)?)
 }
 
-/// Brings a plan up to date with what landed since its session was told: a row
-/// whose scope is complete is done by itself; of another it is asked, once,
-/// whether it is. Returns what to tell the session, in one message.
+/// Brings a plan up to date: a row whose scope is complete is done by itself
+/// once all of it landed and every ticket is known to be closed; of another it
+/// is asked, when the last of it lands, whether it is. Returns what to tell the
+/// session, in one message.
 ///
 /// # Errors
 /// That the record could not be read or written.
@@ -1119,43 +1343,46 @@ pub fn landed(
 	write: &Connection,
 	project: &str,
 	look: &Look,
-	is_open: &dyn Fn(&str) -> bool,
+	sessions: &[String],
 	now: Moment,
 ) -> Result<Option<String>> {
 	let plan = &look.plan;
-	let told: i64 = write.query_row(
-		"SELECT told_at FROM plans WHERE project = ?1 AND number = ?2",
-		params![project, plan.id.0],
-		|row| row.get(0),
-	)?;
-	let pieces = piece::all(write, project, Which::Finished)?;
-	let new: Vec<(&Piece, &str)> = pieces
-		.iter()
-		.filter_map(|piece| {
-			let landing = piece.landed.as_ref()?;
-			(landing.at.0 > told).then_some((piece, landing.commit.as_str()))
-		})
-		.collect();
-	write.execute(
-		"UPDATE plans SET told_at = ?3 WHERE project = ?1 AND number = ?2",
-		params![project, plan.id.0, now.0],
-	)?;
-	if new.is_empty() {
-		return Ok(None);
-	}
-	let mut said = Vec::new();
-	let mut done = Vec::new();
-	for look_at in &look.rows {
-		let its: Vec<&(&Piece, &str)> = new
-			.iter()
-			.filter(|(piece, _)| look_at.landed.contains(&piece.id))
-			.collect();
-		if its.is_empty() || look_at.row.is_over() {
+	let mut new: BTreeMap<PieceId, String> = BTreeMap::new();
+	for piece in piece::all(write, project, Which::Finished)? {
+		// One that landed since this was looked at is told the next time.
+		let Some(landing) = &piece.landed else {
+			continue;
+		};
+		if !look.finished.contains(&piece.id) {
 			continue;
 		}
-		let row = &look_at.row;
+		let is_new = write.execute(
+			"INSERT OR IGNORE INTO plan_told (project, plan, piece)
+			 VALUES (?1, ?2, ?3)",
+			params![project, plan.id.0, piece.id.0],
+		)?;
+		let is_ours = sessions.contains(&piece.session)
+			|| look.rows.iter().any(|it| it.landed.contains(&piece.id));
+		if is_new > 0 && is_ours {
+			new.insert(piece.id, landing.commit.clone());
+		}
+	}
+	write.execute(
+		"UPDATE plans SET is_stirred = 0, looked_at = ?3
+		 WHERE project = ?1 AND number = ?2",
+		params![project, plan.id.0, now.0],
+	)?;
+	let mut said = Vec::new();
+	let mut done: BTreeSet<u32> = BTreeSet::new();
+	for it in &look.rows {
+		let row = &it.row;
+		let its: Vec<&String> =
+			it.landed.iter().filter_map(|id| new.get(id)).collect();
+		if row.is_over() || matches!(it.standing, Standing::Dropped(_)) {
+			continue;
+		}
 		let at = (project, plan.id.0, row.number);
-		for (_, commit) in &its {
+		for commit in &its {
 			if let Some(number) = pull_request(Path::new(project), commit) {
 				write.execute(
 					"INSERT OR IGNORE INTO plan_ties
@@ -1165,57 +1392,81 @@ pub fn landed(
 				)?;
 			}
 		}
-		let tickets = look_at.open_tickets.len();
-		if look_at.may_be_done() && row.is_complete && tickets == 0 {
-			write.execute(
+		let is_settled =
+			it.open_tickets.is_empty() && it.unseen_tickets.is_empty();
+		let waits = it.may_be_done() && row.is_complete;
+		if waits && is_settled {
+			let is_first = write.execute(
 				"UPDATE plan_rows SET done_at = ?4
-				 WHERE project = ?1 AND plan = ?2 AND number = ?3",
+				 WHERE project = ?1 AND plan = ?2 AND number = ?3
+					AND done_at IS NULL AND dropped_why IS NULL",
 				params![at.0, at.1, at.2, now.0],
 			)?;
-			let whole = (project, plan.id);
-			let why = "all of it landed";
-			note(write, whole, Some(row.number), ("done", why), now)?;
-			done.push(row.number);
-			said.push(format!("{} is done", row.called()));
+			if is_first > 0 {
+				let whole = (project, plan.id);
+				let why = "all of it landed, and no ticket is open";
+				note(write, whole, Some(row.number), ("done", why), now)?;
+				done.insert(row.number);
+				said.push(format!("{} is done", row.called()));
+			}
 			continue;
 		}
-		let left = match tickets {
-			0 => "no ticket open".to_owned(),
-			_ => format!("{} open", counted(tickets, "ticket")),
-		};
-		if look_at.may_be_done() {
-			let is_new = write.execute(
-				"UPDATE plan_rows SET asked_at = ?4 WHERE project = ?1
-					AND plan = ?2 AND number = ?3 AND asked_at IS NULL",
-				params![at.0, at.1, at.2, now.0],
-			)?;
-			if is_new > 0 {
-				said.push(format!(
-					"{}: all of it landed, {left}: done? Say so with action \
-					 done, or leave it if more is to come",
-					row.called()
-				));
-				continue;
-			}
+		write.execute(
+			"UPDATE plan_rows SET waits_since = CASE WHEN ?4
+				THEN COALESCE(waits_since, ?5) END
+			 WHERE project = ?1 AND plan = ?2 AND number = ?3",
+			params![at.0, at.1, at.2, waits, now.0],
+		)?;
+		if its.is_empty() {
+			continue;
 		}
-		said.push(format!("{}: {left}", row.called()));
+		let left = tickets_left(it);
+		said.push(match (it.may_be_done(), row.is_complete) {
+			(true, true) => format!(
+				"{}: all of it landed, {left}: it is done by itself once they \
+				 are closed",
+				row.called()
+			),
+			(true, false) => format!(
+				"{}: all of it landed, {left}: done? Say so with action done, \
+				 or leave it if more is to come",
+				row.called()
+			),
+			_ => format!("{}: {left}", row.called()),
+		});
 	}
 	if !done.is_empty() {
 		// What only waited for these can begin now.
-		let after = self_look(write, project, look, is_open)?;
+		let mut plan = plan.clone();
+		for row in &mut plan.rows {
+			if done.contains(&row.number) {
+				row.done_at = Some(now);
+			}
+		}
+		let pieces = piece::all(write, project, Which::All)?;
+		let known = Known {
+			pieces: &pieces,
+			beads: &look.beads,
+			undecided: &look.undecided,
+			sessions,
+		};
+		let after = self::look(plan, known);
 		for (then, now) in look.rows.iter().zip(&after.rows) {
 			if now.standing == Standing::Ready
-				&& matches!(then.standing, Standing::Planned(_))
+				&& then.standing != Standing::Ready
 			{
 				said.push(format!("{} is ready", now.row.called()));
 			}
 		}
 	}
-	let ids: BTreeSet<PieceId> =
-		new.iter().map(|(piece, _)| piece.id).collect();
-	let names: Vec<String> = ids.iter().map(ToString::to_string).collect();
+	if new.is_empty() {
+		return Ok((!said.is_empty()).then(|| {
+			format!("In the plan {}: {}.", plan.id, said.join("; "))
+		}));
+	}
+	let names: Vec<String> = new.keys().map(ToString::to_string).collect();
 	if said.is_empty() {
-		said.push("no row of the plan has it".into());
+		said.push("nothing changes in a row".into());
 	}
 	Ok(Some(format!(
 		"{} landed. In the plan {}: {}.",
@@ -1225,30 +1476,66 @@ pub fn landed(
 	)))
 }
 
-/// The same plan once more, after rows were done: of the tickets nothing is
-/// asked again.
-fn self_look(
+/// Which tickets of a row are open or not known, in words.
+fn tickets_left(it: &RowLook) -> String {
+	let mut parts = Vec::new();
+	if !it.open_tickets.is_empty() {
+		parts
+			.push(format!("{} open", counted(it.open_tickets.len(), "ticket")));
+	}
+	if !it.unseen_tickets.is_empty() {
+		parts.push(format!(
+			"foreman cannot see how {} is",
+			it.unseen_tickets.join(", ")
+		));
+	}
+	if parts.is_empty() {
+		"no ticket open".into()
+	} else {
+		parts.join(", ")
+	}
+}
+
+/// The pieces of a plan whose commit was in the main branch and is not any
+/// more, where that was moved back, in words.
+///
+/// # Errors
+/// That the record could not be read.
+pub fn gone_from_main(
 	read: &Connection,
 	project: &str,
-	before: &Look,
-	is_open: &dyn Fn(&str) -> bool,
-) -> Result<Look> {
-	let mut plan = before.plan.clone();
-	let mut asked = read.prepare_cached(
-		"SELECT number, done_at FROM plan_rows
-		 WHERE project = ?1 AND plan = ?2",
-	)?;
-	let rows = asked.query_map(params![project, plan.id.0], |row| {
-		Ok((row.get::<_, u32>(0)?, row.get::<_, Option<i64>>(1)?))
-	})?;
-	for row in rows {
-		let (number, done_at) = row?;
-		if let Some(row) = plan.rows.iter_mut().find(|it| it.number == number) {
-			row.done_at = done_at.map(Moment);
+	look: &Look,
+	main: &[String],
+) -> Result<Option<String>> {
+	let root = Path::new(project);
+	let mut gone = Vec::new();
+	for piece in piece::all(read, project, Which::Finished)? {
+		let its: Vec<String> = look
+			.rows
+			.iter()
+			.filter(|it| it.landed.contains(&piece.id))
+			.map(|it| it.row.called())
+			.collect();
+		let Some(landing) = piece.landed.filter(|_| !its.is_empty()) else {
+			continue;
+		};
+		// A commit that git does not have says nothing.
+		if git::commit(root, &landing.commit).is_some()
+			&& !main
+				.iter()
+				.any(|tip| git::is_in(root, &landing.commit, tip))
+		{
+			gone.push(format!("{} (row {})", piece.id, its.join(", ")));
 		}
 	}
-	let pieces = piece::all(read, project, Which::All)?;
-	Ok(look(plan, &pieces, &[], is_open))
+	Ok((!gone.is_empty()).then(|| {
+		format!(
+			"The main branch was moved back, and no longer has {}. The plan \
+			 still counts that as landed: free a row that has to be done again, \
+			 and start a new piece for it.",
+			gone.join(", ")
+		)
+	}))
 }
 
 /// Notes with which decision the person approved a plan.
@@ -1344,6 +1631,9 @@ struct Written {
 	/// See [`Row::dropped`].
 	#[serde(skip_serializing_if = "Option::is_none")]
 	dropped: Option<String>,
+	/// See [`Row::dropped_at`].
+	#[serde(skip_serializing_if = "Option::is_none")]
+	dropped_at: Option<i64>,
 	/// See [`Row::added_at`].
 	added_at: i64,
 	/// See [`Row::after`].
@@ -1369,6 +1659,8 @@ struct Written {
 struct WrittenPlan {
 	/// The form of the file.
 	format: u32,
+	/// See [`Plan::id`]: the project's pieces name their rows by it.
+	number: u32,
 	/// See [`Plan::name`].
 	name: String,
 	/// See [`Plan::about`].
@@ -1389,6 +1681,7 @@ pub fn export(plan: &Plan) -> String {
 	rows.sort_by_key(|row| row.number);
 	let written = WrittenPlan {
 		format: 1,
+		number: plan.id.0,
 		name: plan.name.clone(),
 		about: plan.about.clone(),
 		approved: plan.approved.clone().map(|(id, at)| (id, at.0)),
@@ -1418,6 +1711,7 @@ pub fn export(plan: &Plan) -> String {
 					done_at: row.done_at.map(|at| at.0),
 					left_open: row.left_open.clone(),
 					dropped: row.dropped.clone(),
+					dropped_at: row.dropped_at.map(|at| at.0),
 					added_at: row.added_at.0,
 					after: row.after.clone(),
 					beside: row.beside.clone(),
@@ -1459,9 +1753,9 @@ pub fn import(
 		write.execute(
 			"INSERT INTO plan_rows (project, plan, number, label, title,
 				part_of, rank, note, target, held_why, held_until, is_complete,
-				done_at, left_open, dropped_why, added_at)
+				done_at, left_open, dropped_why, added_at, dropped_at)
 			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
-				?14, ?15, ?16)",
+				?14, ?15, ?16, ?17)",
 			params![
 				project,
 				id.0,
@@ -1476,9 +1770,10 @@ pub fn import(
 				row.held_until.as_deref().map(line),
 				row.complete,
 				row.done_at,
-				row.left_open,
+				row.left_open.as_deref().map(line),
 				row.dropped.as_deref().map(line),
-				row.added_at
+				row.added_at,
+				row.dropped_at
 			],
 		)?;
 		let whole = (project, id, number);
@@ -1490,17 +1785,31 @@ pub fn import(
 		tie(write, whole, "waits", &row.waits_for)?;
 		tie(write, whole, "ticket", &row.tickets)?;
 		for (kind, values) in &row.links {
-			if KINDS.contains(&kind.as_str()) {
-				tie(write, whole, kind, values)?;
+			if !KINDS.contains(&kind.as_str()) {
+				return refused(format!("{} is no kind of link", line(kind)));
 			}
+			tie(write, whole, kind, values)?;
 		}
 	}
 	if let Some((decision, at)) = &written.approved {
 		approve(write, project, id, decision, Moment(*at))?;
 	}
-	let plan = current(write, project, sessions)?;
-	assert_no_circle(&plan)?;
-	assert_one_owner(&plan)?;
+	assert_sound(&current(write, project, sessions)?)?;
+	// The pieces that worked on the same plan, closed since, work on this.
+	write.execute(
+		"UPDATE piece_refs SET value = ?3 || substr(value, length(?4) + 1)
+		 WHERE project = ?1 AND what = 'row'
+			AND substr(value, 1, length(?4)) = ?4
+			AND EXISTS (SELECT 1 FROM plans WHERE project = ?1
+				AND number = ?2 AND closed_at IS NOT NULL AND name = ?5)",
+		params![
+			project,
+			written.number,
+			format!("{id}."),
+			format!("{}.", PlanId(written.number)),
+			line(&written.name)
+		],
+	)?;
 	Ok(id)
 }
 
@@ -1544,6 +1853,7 @@ mod tests {
 			done_at: None,
 			left_open: None,
 			dropped: None,
+			dropped_at: None,
 			added_at: Moment(0),
 			after: Vec::new(),
 			beside: Vec::new(),
@@ -1555,7 +1865,7 @@ mod tests {
 
 	#[test]
 	fn a_ticket_is_of_the_row_that_names_it_or_the_nearest_epic() {
-		let beads = [
+		let beads = Arc::new(vec![
 			bead("p", "", "open"),
 			bead("p.g", "p", "open"),
 			bead("p.g.1", "p.g", "closed"),
@@ -1565,7 +1875,7 @@ mod tests {
 			bead("p.8", "p", "open"),
 			bead("p.9", "p", "closed"),
 			bead("else", "", "open"),
-		];
+		]);
 		let plan = Plan {
 			id: PlanId(1),
 			name: "It".into(),
@@ -1573,7 +1883,13 @@ mod tests {
 			approved: None,
 			rows: vec![row(1, &["p.g"]), row(2, &["p.g.2", "p.7"])],
 		};
-		let look = look(plan, &[], &beads, &|_| false);
+		let known = Known {
+			pieces: &[],
+			beads: &beads,
+			undecided: &[],
+			sessions: &[],
+		};
+		let look = look(plan, known);
 		let its = |at: usize| {
 			let it = &look.rows[at];
 			(it.tickets, it.open_tickets.join(" "))
@@ -1581,7 +1897,20 @@ mod tests {
 		// An epic is not counted beside what lies below it.
 		assert_eq!(its(0), (1, String::new()));
 		assert_eq!(its(1), (2, "p.g.2.1 p.7".into()));
-		// What lies elsewhere in the tracker is none of the plan's business.
-		assert_eq!(look.loose, ["p.8"]);
+		// Nothing that is open gets lost.
+		assert_eq!(look.loose, ["p.8", "else"]);
+	}
+
+	#[test]
+	fn only_what_a_merge_says_is_a_pull_request() {
+		for (subject, number) in [
+			("Merge pull request #633 from x/fix-#7-names", Some("633")),
+			("Keep the names (#12)", Some("12")),
+			("Mend the crash of issue #12 in the parser", None),
+			("Mend it (see #12)", None),
+			("Merge branch 'a'", None),
+		] {
+			assert_eq!(request_in(subject).as_deref(), number, "{subject}");
+		}
 	}
 }

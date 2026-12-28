@@ -29,7 +29,7 @@ use crate::{
 	plan, plan_page, project,
 	session::{self, Context},
 	settings::Settings,
-	stage::Grounds,
+	stage::{Grounds, Stage},
 	state::{self, Asker, Memory, State, Whole},
 	store::Store,
 	text::{Moment, counted, line},
@@ -598,7 +598,7 @@ impl Asking {
 			sections: call.sections,
 			read: call.read,
 			waits_for: call.waits_for,
-			rows: call.rows,
+			rows: call.rows.map(|rows| self.fixed_rows(&rows)).transpose()?,
 			left_out: call.leave_out.map(|it| it.into_iter().collect()),
 		};
 		let subject = match (&call.piece, &call.wave) {
@@ -1243,7 +1243,13 @@ impl Asking {
 		});
 		write.commit()?;
 		news.extend(self.news_of_taken()?);
-		news.extend(self.plan_news()?);
+		// What was found so far is told whatever comes of this.
+		match self.plan_news() {
+			Ok(said) => news.extend(said),
+			Err(why) => news.push(format!(
+				"foreman could not see what landed in the plan: {why}"
+			)),
+		}
 		Ok(json!({
 			"orchestrates": true, "is_known": true, "news": news, "size": size,
 			"over": over,
@@ -1342,6 +1348,36 @@ impl Asking {
 		Ok(news)
 	}
 
+	/// Refuses to change the plan that went to another session with the work. One
+	/// that this session began since is its own.
+	fn assert_has_plan(&self, sessions: &[String]) -> Result<()> {
+		let read = self.store.read();
+		let me = session::find(read, &self.session)?;
+		if me.is_some_and(|me| me.given_to.is_some())
+			&& plan::of(read, &self.project, sessions)?.is_none()
+		{
+			return refused(
+				"the person gave the work of this session to another, and its \
+				 plan with it",
+			);
+		}
+		Ok(())
+	}
+
+	/// The rows that a piece is said to work on, by what they are called for
+	/// good.
+	fn fixed_rows(&self, names: &[String]) -> Result<Vec<String>> {
+		if names.is_empty() {
+			return Ok(Vec::new());
+		}
+		let plan =
+			plan::current(self.store.read(), &self.project, &self.sessions()?)?;
+		names
+			.iter()
+			.map(|name| plan.meant(name).map(|row| plan.fixed(row)))
+			.collect()
+	}
+
 	/// This session and those whose work it has by now.
 	fn sessions(&self) -> Result<Vec<String>> {
 		let mut all = vec![self.session.clone()];
@@ -1350,7 +1386,10 @@ impl Asking {
 	}
 
 	/// The session's plan with all that is known of it.
-	fn plan_look(&self, sessions: &[String]) -> Result<plan::Look> {
+	fn plan_look(
+		&self,
+		sessions: &[String],
+	) -> Result<(plan::Look, Vec<String>)> {
 		let whose = (&*self.home, &*self.project);
 		let found = plan_page::look(
 			self.store.read(),
@@ -1359,12 +1398,14 @@ impl Asking {
 			self.now,
 			&mut plan_page::Kept::default(),
 		)?;
-		match found {
-			Some((look, _)) => Ok(look),
-			None => refused(
-				"this session has no plan: begin one with action create",
-			),
-		}
+		found.map_or_else(
+			|| {
+				refused(
+					"this session has no plan: begin one with action create",
+				)
+			},
+			Ok,
+		)
 	}
 
 	/// Creates, changes and shows the plan of the session's work.
@@ -1373,6 +1414,14 @@ impl Asking {
 		let sessions = self.sessions()?;
 		let (project, session) = (self.project.clone(), self.session.clone());
 		let why = call.why.clone().unwrap_or_default();
+		if !matches!(call.action.as_str(), "create" | "import") {
+			self.assert_has_plan(&sessions)?;
+		}
+		for row in &call.rows {
+			// Refused where the ledger has no such decision.
+			let ids = row.waits_for.clone().unwrap_or_default();
+			self.questions_in_words(&ids)?;
+		}
 		let named = |plan: &plan::Plan, numbers: &[u32]| {
 			let names: Vec<String> = numbers
 				.iter()
@@ -1438,6 +1487,19 @@ impl Asking {
 				if call.tickets.is_empty() {
 					return refused("give the tickets, as a list");
 				}
+				if call.row.is_none() {
+					let (look, _) = self.plan_look(&sessions)?;
+					for ticket in &call.tickets {
+						if let Some(row) = plan::by_epic(&look, ticket.trim()) {
+							return refused(format!(
+								"{} lies under an epic of {}: say to which row \
+								 it goes",
+								line(ticket),
+								row.called()
+							));
+						}
+					}
+				}
 				let what = (&*call.tickets, call.row.as_deref(), &*why);
 				let write = self.store.write()?;
 				plan::move_tickets(&write, &project, &sessions, what, now)?;
@@ -1450,14 +1512,23 @@ impl Asking {
 			}
 			"done" | "hold" | "free" | "drop" => {
 				let row = wanted(call.row, "the row, by its ID or label")?;
-				let look = self.plan_look(&sessions)?;
+				let (look, troubles) = self.plan_look(&sessions)?;
 				let number = look.plan.meant(&row)?.number;
 				let verdict = match call.action.as_str() {
 					"done" => plan::Verdict::Done(
 						look.rows
 							.iter()
 							.find(|it| it.row.number == number)
-							.map(|it| it.open_tickets.clone())
+							.map(|it| {
+								let unseen = it.unseen_tickets.iter();
+								let unseen =
+									unseen.map(|it| format!("{it} (not seen)"));
+								it.open_tickets
+									.iter()
+									.cloned()
+									.chain(unseen)
+									.collect()
+							})
 							.unwrap_or_default(),
 					),
 					"hold" => plan::Verdict::Hold(plan::Held {
@@ -1469,8 +1540,12 @@ impl Asking {
 				};
 				let write = self.store.write()?;
 				let what = (&*row, &verdict, &*why);
-				let said = plan::decide(&write, &project, &look, what, now)?;
+				let mut said =
+					plan::decide(&write, &project, &look, what, now)?;
 				write.commit()?;
+				for trouble in troubles {
+					said += &format!(". But {trouble}");
+				}
 				said
 			}
 			"import" => {
@@ -1504,8 +1579,8 @@ impl Asking {
 				format!("{} is closed", plan.id)
 			}
 			"show" => {
-				let look = self.plan_look(&sessions)?;
-				match call.row {
+				let (look, troubles) = self.plan_look(&sessions)?;
+				let mut said = match call.row {
 					Some(row) => plan_page::row(
 						self.store.read(),
 						(&project, look.plan.id),
@@ -1520,7 +1595,11 @@ impl Asking {
 							target: call.target,
 						},
 					),
+				};
+				for trouble in troubles {
+					said += &format!("\n! {trouble}");
 				}
+				said
 			}
 			other => {
 				return refused(format!(
@@ -1541,34 +1620,57 @@ impl Asking {
 		else {
 			return Ok(None);
 		};
+		let grounds = Grounds::of(&project);
+		let main = grounds.main.join(" ");
+		let before = plan::seen_main(self.store.read(), &project, plan.id)?;
+		let mut said = Vec::new();
 		// Landings are seen by looking at git, which is done here only once the
-		// main branch has moved.
-		let main = Grounds::of(&project).main.join(" ");
-		let write = self.store.write()?;
-		let has_moved = plan::saw_main(&write, &project, plan.id, &main)?;
-		write.commit()?;
-		if has_moved {
-			self.look(Whole::None)?;
+		// main branch has moved, and until nothing in it is held back by a
+		// change in its folder or by an agent.
+		if before.as_deref() != Some(&*main) {
+			let state = self.look(Whole::None)?;
+			let is_held_back = state
+				.open
+				.iter()
+				.map(|look| &look.standing)
+				.chain(state.waves.iter().map(|look| &look.standing))
+				.any(|it| {
+					it.is_merged
+						&& !matches!(
+							it.stage,
+							Stage::Landed(_) | Stage::Dropped(_)
+						)
+				});
+			let was_moved_back = before.is_some_and(|before| {
+				before.split(' ').any(|tip| {
+					!grounds
+						.main
+						.iter()
+						.any(|now| git::is_in(&grounds.root, tip, now))
+				})
+			});
+			if was_moved_back {
+				let (look, _) = self.plan_look(&sessions)?;
+				said.extend(plan::gone_from_main(
+					self.store.read(),
+					&project,
+					&look,
+					&grounds.main,
+				)?);
+			}
+			let seen = (!is_held_back).then_some(&*main);
+			let write = self.store.write()?;
+			plan::saw_main(&write, &project, plan.id, seen)?;
+			write.commit()?;
 		}
-		if !plan::has_news(self.store.read(), &project, plan.id)? {
-			return Ok(None);
+		let now = self.now;
+		if plan::has_news(self.store.read(), &project, plan.id, now)? {
+			let (look, _) = self.plan_look(&sessions)?;
+			let write = self.store.write()?;
+			said.extend(plan::landed(&write, &project, &look, &sessions, now)?);
+			write.commit()?;
 		}
-		let look = self.plan_look(&sessions)?;
-		// One that waited for an answer still does, as far as this goes.
-		let waits: Vec<String> = look
-			.rows
-			.iter()
-			.filter_map(|it| match &it.standing {
-				plan::Standing::Waits(ids) => Some(ids.clone()),
-				_ => None,
-			})
-			.flatten()
-			.collect();
-		let is_open = |id: &str| waits.iter().any(|it| it == id);
-		let write = self.store.write()?;
-		let said = plan::landed(&write, &project, &look, &is_open, self.now)?;
-		write.commit()?;
-		Ok(said)
+		Ok((!said.is_empty()).then(|| said.join("\n")))
 	}
 
 	/// The questions that a piece is to wait for, by their titles, so that a

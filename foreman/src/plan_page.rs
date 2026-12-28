@@ -1,12 +1,15 @@
 //! What a session reads of its plan: few words, and only what is open unless it
 //! asks for more.
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use rusqlite::Connection;
 
 use crate::{
-	link::{Link, ledger, tickets},
+	link::{
+		Link, ledger,
+		tickets::{self, Bead},
+	},
 	piece::{self, Which},
 	plan::{self, Look, Plan, PlanId, RowLook, Standing},
 	settings::Settings,
@@ -18,31 +21,36 @@ use crate::{
 const NAMED: usize = 5;
 
 /// The beads as they were last asked for, for whoever looks again and again:
-/// `bd` goes through all of a project's.
+/// `bd` goes through all of a project's. That it did not answer is kept too.
 #[derive(Debug, Default)]
-pub struct Kept(Option<(String, Moment, Vec<tickets::Bead>)>);
+pub struct Kept {
+	/// Of which project, and when that was; `None` before the first time.
+	asked: Option<(String, Moment)>,
+	/// What came of it.
+	beads: Option<Link<Arc<Vec<Bead>>>>,
+}
 
 impl Kept {
 	/// For how many seconds they are gone by.
 	const SECONDS: u64 = 15;
 
 	/// The beads of a project.
-	fn beads(
-		&mut self,
-		project: &str,
-		now: Moment,
-	) -> Link<Vec<tickets::Bead>> {
-		if let Some((of, at, beads)) = &self.0
+	fn beads(&mut self, project: &str, now: Moment) -> Link<Arc<Vec<Bead>>> {
+		if let (Some((of, at)), Some(beads)) = (&self.asked, &self.beads)
 			&& of == project
 			&& now.seconds_since(*at) < Self::SECONDS
 		{
-			return Link::Read(beads.clone());
+			return beads.clone();
 		}
-		let read = tickets::all(Path::new(project));
-		if let Link::Read(beads) = &read {
-			self.0 = Some((project.to_owned(), now, beads.clone()));
-		}
-		read
+		let beads = match tickets::all(Path::new(project)) {
+			Link::Read(beads) => Link::Read(Arc::new(beads)),
+			Link::Failed(why) => Link::Failed(why),
+			Link::NeedsUpdate => Link::NeedsUpdate,
+			_ => Link::Off,
+		};
+		self.asked = Some((project.to_owned(), now));
+		self.beads = Some(beads.clone());
+		beads
 	}
 }
 
@@ -62,33 +70,54 @@ pub fn look(
 		return Ok(None);
 	};
 	let mut troubles = Vec::new();
+	for (id, name) in plan::others(read, project, sessions, plan.id)? {
+		troubles.push(format!(
+			"another plan is open here too, {id} {}: it is shown once {} is \
+			 closed",
+			line(&name),
+			plan.id
+		));
+	}
 	let has_tickets = plan.rows.iter().any(|row| !row.tickets.is_empty());
 	let beads = if has_tickets {
 		match kept.beads(project, now) {
 			Link::Read(beads) => beads,
 			Link::Failed(why) => {
-				troubles.push(format!("bd did not answer: {}", line(&why)));
-				Vec::new()
+				troubles.push(format!(
+					"bd did not answer, so the plan's tickets are not known: {}",
+					line(&why)
+				));
+				Arc::default()
+			}
+			Link::NeedsUpdate => {
+				troubles.push(
+					"bd's answer was not understood, so the plan's tickets are \
+					 not known"
+						.into(),
+				);
+				Arc::default()
 			}
 			// A project may track its tickets elsewhere, or not at all.
-			_ => Vec::new(),
+			_ => Arc::default(),
 		}
 	} else {
-		Vec::new()
+		Arc::default()
 	};
-	let open = open_decisions(&plan, (home, project), now, &mut troubles);
-	let pieces = piece::all(read, project, Which::All)?;
-	let is_open = |id: &str| open.iter().any(|it| it == id);
-	Ok(Some((
-		plan::look(plan, &pieces, &beads, &is_open),
-		troubles,
-	)))
+	let undecided = undecided(&plan, (home, project), now, &mut troubles);
+	let known = plan::Known {
+		pieces: &piece::all(read, project, Which::All)?,
+		beads: &beads,
+		undecided: &undecided,
+		sessions,
+	};
+	Ok(Some((plan::look(plan, known), troubles)))
 }
 
-/// The decisions that a plan's rows wait for and that the person has not
-/// answered. One that the ledger does not tell of counts as open: a row that
-/// waits for the person must not begin by mistake.
-fn open_decisions(
+/// The decisions that a plan's rows wait for and that the person has not made.
+/// One that the ledger does not tell of, that closed by itself or that was
+/// dropped counts as open: a row that waits for the person must not begin by
+/// mistake.
+fn undecided(
 	plan: &Plan,
 	(home, project): (&Path, &str),
 	now: Moment,
@@ -105,7 +134,14 @@ fn open_decisions(
 	}
 	let read = ledger::read(home, project, now, &ids);
 	let Some(found) = read.read() else {
-		troubles.push("the ledger did not answer".into());
+		// Without a ledger nobody can tell, and that is no trouble.
+		if !matches!(read, Link::Off | Link::Absent) {
+			troubles.push(
+				"the ledger did not answer, so every row that waits for a \
+				 decision still does"
+					.into(),
+			);
+		}
 		return ids;
 	};
 	ids.into_iter()
@@ -114,7 +150,7 @@ fn open_decisions(
 				.decisions
 				.iter()
 				.find(|it| it.id == *id)
-				.is_none_or(|it| it.answer.is_none() && it.settled.is_none())
+				.is_none_or(|it| !it.is_decided())
 		})
 		.collect()
 }
@@ -123,10 +159,9 @@ fn open_decisions(
 /// counted by its parts.
 #[must_use]
 pub fn progress(look: &Look) -> (usize, usize) {
-	let works = look
-		.rows
-		.iter()
-		.filter(|it| it.parts.1 == 0 && it.standing != Standing::Dropped);
+	let works = look.rows.iter().filter(|it| {
+		it.parts.1 == 0 && !matches!(it.standing, Standing::Dropped(_))
+	});
 	let done = works.clone().filter(|it| it.standing == Standing::Done);
 	(done.count(), works.count())
 }
@@ -220,15 +255,12 @@ pub fn standing_words(look: &Look, it: &RowLook) -> String {
 		Standing::Waits(ids) => {
 			format!("waits for the person's answer, {}", line(&ids.join(", ")))
 		}
-		Standing::Held => it.row.held.as_ref().map_or_else(
-			|| "held".into(),
-			|held| {
-				let until = held.until.as_deref().map(line);
-				let until = until
-					.map_or_else(String::new, |it| format!(", until {it}"));
-				format!("held{until}: {}", line(&held.why))
-			},
-		),
+		Standing::Held(held) => {
+			let until = held.until.as_deref().map(line);
+			let until =
+				until.map_or_else(String::new, |it| format!(", until {it}"));
+			format!("held{until}: {}", line(&held.why))
+		}
 		Standing::Ready => "ready".into(),
 		Standing::InProgress => "in progress".into(),
 		Standing::Done => {
@@ -237,10 +269,7 @@ pub fn standing_words(look: &Look, it: &RowLook) -> String {
 				.map_or_else(String::new, |it| format!(", left open: {it}"));
 			format!("done{left}")
 		}
-		Standing::Dropped => format!(
-			"dropped: {}",
-			line(it.row.dropped.as_deref().unwrap_or_default())
-		),
+		Standing::Dropped(why) => format!("dropped: {}", line(why)),
 	}
 }
 
@@ -261,6 +290,12 @@ pub fn progress_words(it: &RowLook) -> Vec<String> {
 			"{} of {} tickets closed",
 			it.tickets - it.open_tickets.len(),
 			it.tickets
+		));
+	}
+	if !it.unseen_tickets.is_empty() && !it.row.is_over() {
+		parts.push(format!(
+			"{} not seen by foreman",
+			clip(&line(&it.unseen_tickets.join(", ")), 60)
 		));
 	}
 	parts
@@ -288,7 +323,12 @@ fn row_line(look: &Look, it: &RowLook) -> String {
 		parts.push(format!("not beside {}", beside.join(", ")));
 	}
 	if look.plan.is_since_approval(row) {
-		parts.push("added since the person approved".into());
+		let word = if row.dropped_at.is_some() {
+			"dropped"
+		} else {
+			"added"
+		};
+		parts.push(format!("{word} since the person approved"));
 	}
 	if let Some(note) = &row.note {
 		parts.push(line(note));
@@ -326,11 +366,12 @@ pub fn rows(look: &Look, wanted: &Wanted) -> String {
 		.map(|(decision, _)| format!("approved by {}", line(decision)));
 	lines.extend(approved);
 	if wanted.all && !look.plan.about.is_empty() {
-		lines.push(look.plan.about.clone());
+		// Set in, so that none of it reads as a row.
+		lines.extend(look.plan.about.lines().map(|it| format!("    {it}")));
 	}
 	let is_wanted = |it: &RowLook| {
 		(wanted.all
-			|| !matches!(it.standing, Standing::Done | Standing::Dropped))
+			|| !matches!(it.standing, Standing::Done | Standing::Dropped(_)))
 			&& wanted.target.as_ref().is_none_or(|target| {
 				it.row
 					.target
@@ -351,7 +392,13 @@ pub fn rows(look: &Look, wanted: &Wanted) -> String {
 			lines.extend(parts.into_iter().map(|it| row_line(look, it)));
 		}
 	}
-	let left = look.rows.iter().filter(|it| it.row.is_over()).count();
+	let left = look
+		.rows
+		.iter()
+		.filter(|it| {
+			matches!(it.standing, Standing::Done | Standing::Dropped(_))
+		})
+		.count();
 	if !wanted.all && left > 0 {
 		lines.push(format!("not shown: {}", counted(left, "finished row")));
 	}

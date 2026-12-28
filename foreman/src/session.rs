@@ -207,6 +207,8 @@ pub fn orchestrates(read: &Connection, id: &str) -> Result<bool> {
 			OR EXISTS (SELECT 1 FROM flags JOIN pieces
 				ON pieces.project = flags.project AND number = piece
 				WHERE session = ?1 AND closed_at IS NULL)
+			OR EXISTS (SELECT 1 FROM plans
+				WHERE session = ?1 AND closed_at IS NULL)
 			OR EXISTS (SELECT 1 FROM handoffs AS h
 				LEFT JOIN pieces ON pieces.project = h.project
 					AND pieces.number = h.piece
@@ -366,7 +368,7 @@ pub fn give(
 	if !orchestrates(write, from)? {
 		return refused("that session has no open work to take over");
 	}
-	for table in ["pieces", "waves"] {
+	for table in ["pieces", "waves", "plans"] {
 		write.execute(
 			&format!(
 				"UPDATE {table} SET session = ?2 WHERE session = ?1
