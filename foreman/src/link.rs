@@ -95,7 +95,7 @@ pub fn program(home: &Path, name: &str) -> PathBuf {
 
 /// Whether the person has a sibling's plugin, by the folders that it or its
 /// installing leaves.
-fn has_plugin(home: &Path, name: &str) -> bool {
+pub(crate) fn has_plugin(home: &Path, name: &str) -> bool {
 	home.join(format!(".claude/{name}")).is_dir()
 		|| home
 			.join(format!(".claude/plugins/cache/plugins-skills/{name}"))

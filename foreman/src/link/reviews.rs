@@ -53,6 +53,9 @@ pub struct Review {
 	pub pair: Option<String>,
 	/// `running`, `complete` or `failed`.
 	pub state: String,
+	/// Whether the person closed it, so that nothing in it waits any more.
+	#[serde(default)]
+	pub is_closed: bool,
 	/// What the reviewer concluded, `ready` or `not ready` in its words.
 	pub conclusion: Option<String>,
 	/// Its findings.
@@ -76,6 +79,14 @@ impl Review {
 	#[must_use]
 	pub fn is_complete(&self) -> bool {
 		self.state == "complete"
+	}
+
+	/// Whether something in it goes on or waits: it is at work, or has findings
+	/// that nobody dealt with.
+	#[must_use]
+	pub fn is_open(&self) -> bool {
+		let has_findings = self.is_complete() && self.findings.open > 0;
+		!self.is_closed && (self.is_running() || has_findings)
 	}
 
 	/// When it began.

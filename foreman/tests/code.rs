@@ -65,6 +65,7 @@ fn review(id: &str, tree: Option<&str>) -> Review {
 		paths: Vec::new(),
 		since: None,
 		pair: None,
+		is_closed: false,
 		state: "complete".into(),
 		conclusion: None,
 		findings: Findings::default(),

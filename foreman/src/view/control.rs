@@ -87,6 +87,9 @@ pub(crate) enum Over {
 		/// What is done after a yes.
 		act: Act,
 	},
+	/// Whether so many answers that the ledger holds are to be sent before the
+	/// view ends.
+	Leaving(u32),
 	/// A line for a flag being typed.
 	Write {
 		/// On which piece.
@@ -111,8 +114,14 @@ pub(crate) enum Over {
 /// Something that a key has done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Act {
-	/// To end the view.
+	/// To end the view, once nothing is lost or left by it without a word.
 	Quit,
+	/// The same, though what was typed and not sent is lost.
+	Lose,
+	/// To send the answers that the ledger holds, and end the view.
+	SendAndLeave,
+	/// To end the view as things are.
+	Leave,
 	/// To retire these.
 	Retire(Vec<Subject>),
 	/// To bring one back.
@@ -136,8 +145,13 @@ pub(crate) enum Act {
 	},
 	/// To open the ledger at an item, by its name there.
 	Answer(String),
-	/// To open the reviews of a folder.
-	Reviews(PathBuf),
+	/// To open the reviews of a piece.
+	Reviews {
+		/// Their IDs.
+		ids: Vec<String>,
+		/// The piece's worktree.
+		folder: PathBuf,
+	},
 	/// To show a log.
 	Log {
 		/// What it is of.
@@ -465,8 +479,28 @@ impl Control {
 		}
 	}
 
+	/// Whether the person is typing.
+	pub(crate) const fn is_writing(&self) -> bool {
+		matches!(self.over, Some(Over::Write { .. } | Over::Search))
+	}
+
+	/// Keeps what is being typed on a flag, and leaves the field.
+	pub(crate) fn leave_field(&mut self) {
+		if let Some(Over::Write { piece, field }) = &self.over {
+			let (piece, text) = (*piece, field.text().to_owned());
+			self.over = None;
+			self.put_aside(piece, text);
+		}
+	}
+
+	/// The flags that something was typed for and not sent, by the project and
+	/// the piece.
+	pub(crate) fn unsent(&self) -> impl Iterator<Item = &(String, PieceId)> {
+		self.drafts.keys()
+	}
+
 	/// Asks before something is done.
-	fn ask(&mut self, question: impl Into<String>, act: Act) {
+	pub(crate) fn ask(&mut self, question: impl Into<String>, act: Act) {
 		self.over = Some(Over::Ask {
 			question: question.into(),
 			act,
@@ -527,9 +561,13 @@ impl Control {
 		});
 	}
 
-	/// Keeps what was typed on a piece's flag.
+	/// Keeps what was typed on a piece's flag, where that is anything.
 	fn put_aside(&mut self, piece: PieceId, text: String) {
-		self.drafts.insert((self.project.clone(), piece), text);
+		if text.trim().is_empty() {
+			self.has_said(piece);
+		} else {
+			self.drafts.insert((self.project.clone(), piece), text);
+		}
 	}
 
 	/// Lets go of what was typed, once it is written.
@@ -623,7 +661,10 @@ impl Control {
 				false,
 			);
 		}
-		folder.map(Act::Reviews)
+		Some(Act::Reviews {
+			ids: look.reviews.iter().map(|it| it.id.clone()).collect(),
+			folder: folder?,
+		})
 	}
 
 	/// Does what a key does while something lies over the screen.
@@ -640,6 +681,11 @@ impl Control {
 				}
 				self.say("Left as it is.", false);
 			}
+			Over::Leaving(_) => match key.code {
+				KeyCode::Char('y') => return Some(Act::SendAndLeave),
+				KeyCode::Char('q') => return Some(Act::Leave),
+				_ => {}
+			},
 			Over::Give { from, targets } => {
 				let digit = match key.code {
 					KeyCode::Char(digit) => digit.to_digit(10),
@@ -709,8 +755,8 @@ impl Control {
 								"Put aside; f on the piece goes on with it.",
 								false,
 							);
-							self.put_aside(piece, text);
 						}
+						self.put_aside(piece, text);
 						return None;
 					}
 					KeyCode::Enter if !is_break => {
@@ -770,7 +816,12 @@ impl Control {
 		}
 		let is_control = key.modifiers.contains(KeyModifiers::CONTROL);
 		if is_control && key.code == KeyCode::Char('c') {
-			return Some(Act::Quit);
+			// Pressed again at what it asked, it is meant.
+			let is_asked = matches!(
+				self.over,
+				Some(Over::Leaving(_) | Over::Ask { act: Act::Lose, .. })
+			);
+			return Some(if is_asked { Act::Leave } else { Act::Quit });
 		}
 		if let Some(over) = self.over.take() {
 			return self.over_key(over, key, found);

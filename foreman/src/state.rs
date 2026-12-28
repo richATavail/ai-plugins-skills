@@ -181,6 +181,9 @@ pub struct State {
 	pub troubles: Vec<String>,
 	/// Whether the reviews could not be read this time.
 	pub are_reviews_failing: bool,
+	/// How many reviews are at work or have findings that wait, where they
+	/// were read.
+	pub open_reviews: Option<usize>,
 }
 
 /// After how many seconds without output it is said of a job.
@@ -1249,6 +1252,10 @@ pub fn look(
 		scope,
 		troubles,
 		are_reviews_failing: matches!(links.reviews, Link::Failed(_)),
+		open_reviews: links
+			.reviews
+			.read()
+			.map(|all| all.iter().filter(|it| it.is_open()).count()),
 	})
 }
 

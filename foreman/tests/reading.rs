@@ -179,6 +179,20 @@ fn the_reviews_of_all_worktrees_are_read_without_their_program() {
 		("20260104T120000Z-aaa", 1, root.as_str()),
 	];
 	assert_eq!(told, expected);
+	assert!(found.iter().all(reviews::Review::is_open));
+	// One that the person closed waits for nothing, whatever is left in it.
+	let run = ground
+		.root
+		.join(".adversarial-review/20260104T120000Z-aaa/run.json");
+	let facts = fs::read_to_string(&run).expect("it reads");
+	let mut facts: serde_json::Value =
+		serde_json::from_str(&facts).expect("it is JSON");
+	facts["closed"] = json!({"at": "2026-01-06T12:00:00Z"});
+	fs::write(&run, facts.to_string()).expect("written");
+	let found = reviews::read(&home, &project);
+	let found = found.read().expect("they are read");
+	let open: Vec<bool> = found.iter().map(|one| one.is_open()).collect();
+	assert_eq!(open, [true, false]);
 	// Nothing was written beside what was there.
 	let status = git(&ground.root, &["status", "--short", "-uall"]);
 	assert_eq!(status.lines().count(), 2, "{status}");

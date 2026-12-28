@@ -392,6 +392,13 @@ impl Painter<'_> {
 		}
 	}
 
+	/// Draws a row over a whole line of the window, with a space on either side.
+	fn line(&mut self, at: Rect, area: Tag, row: &Row) {
+		self.buffer.set_style(at, self.looks.style(area, &[]));
+		let wide = at.width.saturating_sub(2);
+		self.row(Rect::new(at.x + 1, at.y, wide, 1), area, row);
+	}
+
 	/// Draws a box.
 	fn panel(&mut self, at: Rect, area: Tag, panel: &Panel) {
 		let border = self.looks.style(area, &[Tag::Border]);
@@ -505,6 +512,25 @@ impl Painter<'_> {
 	}
 }
 
+/// Draws a row over a line of a window by itself: its text begins in the second
+/// column.
+pub(crate) fn line(
+	row: &Row,
+	area: Tag,
+	looks: &Looks,
+	at: Rect,
+	buffer: &mut Buffer,
+) {
+	let mut painter = Painter {
+		looks,
+		buffer,
+		selected: None,
+		places: Vec::new(),
+		presses: Vec::new(),
+	};
+	painter.line(at, area, row);
+}
+
 /// Draws a sheet over the whole of a buffer. `scroll` is how far it was
 /// scrolled before.
 pub(crate) fn draw(
@@ -604,16 +630,10 @@ pub(crate) fn draw(
 		presses: Vec::new(),
 	};
 	let line = |y| Rect::new(all.x, y, all.width, 1);
-	let within = |y| Rect::new(1, y, all.width.saturating_sub(2), 1);
-	painter
-		.buffer
-		.set_style(line(0), looks.style(Tag::Top, &[]));
-	painter.row(within(0), Tag::Top, &sheet.top);
+	painter.line(line(0), Tag::Top, &sheet.top);
 	let begins = all.height - foot;
 	for (at, (area, row)) in sheet.foot.iter().take(foot.into()).enumerate() {
-		let y = begins + rows(at);
-		painter.buffer.set_style(line(y), looks.style(*area, &[]));
-		painter.row(within(y), *area, row);
+		painter.line(line(begins + rows(at)), *area, row);
 	}
 	let cursor = sheet.cursor.map(|(row, column)| {
 		let x = (rows(column) + 1).min(all.width.saturating_sub(1));

@@ -5,7 +5,7 @@ use std::{
 	collections::HashMap,
 	fs,
 	path::{Path, PathBuf},
-	sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+	sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel},
 	thread,
 	time::{Duration, Instant},
 };
@@ -277,13 +277,16 @@ impl Tickets {
 
 /// Looks again and again until nobody listens. What is sent to it is what to
 /// look at from then on, and has it look at once.
+///
+/// It looks no further ahead than one page that nobody took yet: while another
+/// program has the terminal none is, and that may be so for a day.
 pub(crate) fn follow(
 	home: PathBuf,
 	record: PathBuf,
 	first: Wanted,
 ) -> (Sender<Wanted>, Receiver<Told>) {
 	let (ask, asked) = channel::<Wanted>();
-	let (tell, told) = channel();
+	let (tell, told) = sync_channel(1);
 	thread::spawn(move || {
 		let memory = processes::memory().map_or(16 * GB, |total| total / 4 * 3);
 		let mut wanted = first;

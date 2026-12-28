@@ -6,26 +6,22 @@
 #![cfg(unix)]
 
 mod common;
+#[path = "common/shown.rs"]
+mod shown;
 
 use std::{
 	env, fs,
-	io::{Read, Write},
 	os::unix::fs::PermissionsExt,
 	path::{Path, PathBuf},
-	sync::mpsc::{Receiver, channel},
 	thread,
 	time::{Duration, Instant},
 };
 
 use common::{Ground, commit, git};
 use foreman::ask;
-use portable_pty::{
-	Child, CommandBuilder, MasterPty, PtySize, native_pty_system,
-};
+use portable_pty::PtySize;
 use serde_json::{Value, json};
-
-/// The longest anything may take to show.
-const PATIENCE: Duration = Duration::from_secs(15);
+use shown::Shown;
 
 /// A project with work in every lane, as an orchestrating session has it.
 struct Project {
@@ -127,10 +123,12 @@ impl Project {
 	}
 
 	/// Puts a stand-in for the ledger's program there: it prints a question,
-	/// and for a view a line that it was opened.
+	/// and for a view a line that it was opened. The ledger beside it has a form
+	/// that only that program knows.
 	fn ledger(&self) {
 		let folder = self.home().join(".claude/ledger-pane/bin");
 		fs::create_dir_all(&folder).expect("it is made");
+		common::ledger_of_other_form(&self.home());
 		let ago = foreman::text::Moment::now().0 - 2 * 3_600_000;
 		let ago = jiff::Timestamp::from_millisecond(ago).expect("a time");
 		let answer = json!({"format": 1,
@@ -170,211 +168,19 @@ impl Project {
 	}
 }
 
-/// The program showing the view, and the terminal it does so in.
-struct Shown {
-	/// The program.
-	child: Box<dyn Child + Send + Sync>,
-	/// What the person types goes in here.
-	keys: Box<dyn Write + Send>,
-	/// The terminal's own side.
-	master: Box<dyn MasterPty + Send>,
-	/// What the program writes, as it comes.
-	output: Receiver<Vec<u8>>,
-	/// The terminal as all of that has left it.
-	screen: vt100::Parser,
-}
-
 impl Shown {
 	/// Starts the view of a project in a window of this size.
 	fn new(project: &Project, size: (u16, u16)) -> Self {
-		Self::with(project, size, None)
+		Self::of(&project.ground, size, None)
 	}
 
 	/// The same with a folder of programs that are found first.
 	fn with(
 		project: &Project,
-		(cols, rows): (u16, u16),
+		size: (u16, u16),
 		programs: Option<&Path>,
 	) -> Self {
-		let size = PtySize {
-			rows,
-			cols,
-			..PtySize::default()
-		};
-		let pair = native_pty_system().openpty(size).expect("a terminal");
-		let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_foreman"));
-		command.env_remove("FOREMAN_JOB");
-		command.arg("view");
-		command.cwd(&project.ground.root);
-		command.env("HOME", project.home());
-		command.env("TZ", "UTC");
-		command.env("TERM", "xterm-256color");
-		command.env_remove("NO_COLOR");
-		if let Some(programs) = programs {
-			let path = env::var("PATH").unwrap_or_default();
-			command.env("PATH", format!("{}:{path}", programs.display()));
-		}
-		let child = pair.slave.spawn_command(command).expect("it starts");
-		drop(pair.slave);
-		let mut reader = pair.master.try_clone_reader().expect("it is read");
-		let (sender, output) = channel();
-		thread::spawn(move || {
-			let mut buffer = [0; 4096];
-			while let Ok(count @ 1..) = reader.read(&mut buffer) {
-				if sender.send(buffer[..count].to_vec()).is_err() {
-					break;
-				}
-			}
-		});
-		Self {
-			child,
-			keys: pair.master.take_writer().expect("it can be typed to"),
-			master: pair.master,
-			output,
-			screen: vt100::Parser::new(rows, cols, 0),
-		}
-	}
-
-	/// Takes in what the program has written by now, waiting a little for it.
-	fn take(&mut self) {
-		if let Ok(bytes) = self.output.recv_timeout(Duration::from_millis(40)) {
-			self.screen.process(&bytes);
-		}
-	}
-
-	/// Takes in all that comes until nothing does for a moment.
-	fn settle(&mut self) {
-		while let Ok(bytes) =
-			self.output.recv_timeout(Duration::from_millis(60))
-		{
-			self.screen.process(&bytes);
-		}
-	}
-
-	/// What is on the screen.
-	fn text(&self) -> String {
-		self.screen.screen().contents()
-	}
-
-	/// Waits until the screen is as `is_so` says.
-	fn until(&mut self, what: &str, is_so: impl Fn(&str) -> bool) -> String {
-		let begun = Instant::now();
-		loop {
-			let mut text = self.text();
-			if is_so(&text) {
-				// The rest of a drawing may still be on its way.
-				self.settle();
-				text = self.text();
-				if is_so(&text) {
-					return text;
-				}
-			}
-			assert!(begun.elapsed() < PATIENCE, "never {what}:\n{text}");
-			self.take();
-		}
-	}
-
-	/// Waits until this is shown, and gives the screen.
-	fn see(&mut self, words: &str) -> String {
-		self.until(words, |text| text.contains(words))
-	}
-
-	/// Waits until this is not shown any more.
-	fn lose(&mut self, words: &str) -> String {
-		self.until(&format!("without {words}"), |text| !text.contains(words))
-	}
-
-	/// Where some words begin on the screen, as a terminal counts: the column,
-	/// and the row.
-	fn place_of(&self, words: &str) -> (usize, usize) {
-		let screen = self.screen.screen();
-		let mut lines = screen.rows(0, screen.size().1).zip(1..);
-		let at = lines.find_map(|(line, row): (String, usize)| {
-			let before = &line[..line.find(words)?];
-			Some((before.chars().count() + 1, row))
-		});
-		at.expect("they are shown")
-	}
-
-	/// Clicks on some words that are shown.
-	fn click(&mut self, words: &str) {
-		let (column, row) = self.place_of(words);
-		let at = format!("{column};{row}");
-		self.press(&format!("\x1b[<0;{at}M\x1b[<0;{at}m"));
-	}
-
-	/// Waits until the keys at the foot have stood long enough to be clicked.
-	fn rest(&mut self) {
-		thread::sleep(Duration::from_millis(700));
-		self.settle();
-	}
-
-	/// Clicks on a key at the foot, and waits for what comes of it.
-	fn click_key(&mut self, key: &str, wanted: &str) -> String {
-		self.rest();
-		self.click(key);
-		self.see(wanted)
-	}
-
-	/// Presses a key that acts on what is selected until something is there. On a
-	/// slow computer the list may have changed just before: the view asks to
-	/// press it again then, as a person would.
-	fn press_for(&mut self, key: &str, wanted: &str) -> String {
-		self.press(key);
-		loop {
-			let text = self.until(wanted, |text| {
-				text.contains(wanted) || text.contains("press it again")
-			});
-			if text.contains(wanted) {
-				return text;
-			}
-			std::thread::sleep(Duration::from_millis(1500));
-			self.press(key);
-		}
-	}
-
-	/// Presses keys.
-	fn press(&mut self, keys: &str) {
-		self.keys.write_all(keys.as_bytes()).expect("it is typed");
-		self.keys.flush().expect("it is typed");
-	}
-
-	/// Keeps the screen as text, where somebody wants to look at it.
-	fn keep(&self, name: &str) {
-		if let Ok(folder) = env::var("FOREMAN_TEST_SCREENS") {
-			let path = PathBuf::from(folder).join(format!("{name}.txt"));
-			fs::write(path, self.text()).expect("it is kept");
-		}
-	}
-
-	/// Quits, and has the program end well and give the terminal back.
-	fn quit(&mut self) {
-		self.press("q");
-		self.ends();
-	}
-
-	/// Waits for the program's end, which is to be a good one.
-	fn ends(&mut self) {
-		let begun = Instant::now();
-		while begun.elapsed() < PATIENCE {
-			self.take();
-			if let Some(status) = self.child.try_wait().expect("it is asked") {
-				assert!(status.success(), "{status:?}");
-				for _ in 0..5 {
-					self.take();
-				}
-				assert!(!self.screen.screen().alternate_screen());
-				return;
-			}
-		}
-		panic!("it did not end");
-	}
-}
-
-impl Drop for Shown {
-	fn drop(&mut self) {
-		let _ = self.child.kill();
-		let _ = self.child.wait();
+		Self::of(&project.ground, size, programs)
 	}
 }
 
@@ -427,7 +233,7 @@ fn the_board_has_each_piece_in_its_lane() {
 		"{text}"
 	);
 	let tabs = "Ledger [All 17]  Decisions 4   Beads 12   Tickets 1";
-	assert!(line("Ledger").contains(tabs), "{text}");
+	assert!(line("Ledger [").contains(tabs), "{text}");
 	assert!(text.contains("2 to acknowledge"), "{text}");
 	shown.quit();
 }
@@ -561,16 +367,17 @@ fn a_draft_is_put_aside_and_keys_typed_into_it_do_nothing_else() {
 	shown.see("Put aside");
 	shown.press("f");
 	shown.see("quit? A half thought");
-	shown.quit_after("\x1b");
-}
-
-impl Shown {
-	/// Presses something, and quits.
-	fn quit_after(&mut self, keys: &str) {
-		self.press(keys);
-		self.see("Put aside");
-		self.quit();
-	}
+	shown.press("\x1b");
+	shown.see("Put aside");
+	// Quitting would lose it, which is asked first.
+	shown.press("q");
+	shown.see("did not send it, for the flag on W-02 in app. Quit, and lose");
+	shown.press("n");
+	shown.see("Left as it is.");
+	shown.press("q");
+	shown.see("Quit, and lose");
+	shown.press("y");
+	shown.ends();
 }
 
 #[test]

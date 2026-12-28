@@ -52,6 +52,9 @@ pub(crate) struct Room {
 	pub(crate) high: u16,
 	/// Whether boxes stand one above the other.
 	pub(crate) is_stacked: bool,
+	/// Whether the tabs of the tools stand above it, which say already whose
+	/// view it is.
+	pub(crate) has_tabs: bool,
 }
 
 impl Room {
@@ -65,6 +68,7 @@ impl Room {
 			wide,
 			high,
 			is_stacked,
+			has_tabs: false,
 		}
 	}
 
@@ -813,9 +817,12 @@ fn topic(state: &State, has_all: bool) -> Option<String> {
 }
 
 /// The line at the top.
-fn top(control: &Control, found: &Found, place: &str) -> Row {
+fn top(control: &Control, found: &Found, room: Room, place: &str) -> Row {
 	let state = &found.state;
-	let mut left = vec![bare("Foreman   "), bare(project_name(&state.project))];
+	let mut left = vec![bare(project_name(&state.project))];
+	if !room.has_tabs {
+		left.insert(0, bare("Foreman   "));
+	}
 	if !place.is_empty() {
 		left.push(bare(format!(" › {place}")));
 	} else {
@@ -1974,7 +1981,7 @@ fn projects(found: &Found) -> Vec<Band> {
 
 /// Every key and what it does.
 fn help() -> Vec<Band> {
-	let keys: [(&str, &str); 24] = [
+	let keys: [(&str, &str); 25] = [
 		("← → ↑ ↓", "move; Tab goes to the next box"),
 		("Enter", "opens a piece, a log, a review or a question"),
 		("Esc, Backspace", "goes back"),
@@ -2017,6 +2024,11 @@ fn help() -> Vec<Band> {
 		("g", "the plan of the work, and back"),
 		("T", "the ledger of every topic, or only of the work here"),
 		("v", "boxes side by side, or one above the other"),
+		(
+			"], [",
+			"the next of the tabs at the top, and the one before; a click \
+		       goes to one",
+		),
 		("q", "quits"),
 		("", ""),
 		("✓ ◑ ▸", "a step is done, done on older code, under way"),
@@ -2183,6 +2195,24 @@ fn foot(
 			]));
 			return (lines, None);
 		}
+		Some(Over::Leaving(held)) => {
+			let question = format!(
+				"{} held in the ledger, to be sent together. Send them now?",
+				match held {
+					1 => "1 answer is".to_owned(),
+					_ => format!("{held} answers are"),
+				}
+			);
+			for line in wrap(&question, wide) {
+				lines.push((Tag::Field, Row::plain(vec![bare(line)])));
+			}
+			lines.push(named(&[
+				letter("y send and quit", 'y'),
+				letter("q quit, they stay held", 'q'),
+				("Esc stay", plain(KeyCode::Esc)),
+			]));
+			return (lines, None);
+		}
 		Some(Over::Give { targets, .. }) => {
 			let title = "Give the work of the session to which other?";
 			lines.push((
@@ -2335,7 +2365,10 @@ pub(crate) fn sheet(
 	let (foot, cursor) = foot(control, found, room, mistakes);
 	let mut sheet = Sheet {
 		area: Tag::Board,
-		top: Row::plain(vec![bare("Foreman")]),
+		top: Row::plain(match room.has_tabs {
+			true => Vec::new(),
+			false => vec![bare("Foreman")],
+		}),
 		bands: Vec::new(),
 		foot,
 		cursor,
@@ -2399,7 +2432,7 @@ pub(crate) fn sheet(
 		(Screen::Projects, Some(found)) => projects(found),
 	};
 	if let Some(found) = found {
-		sheet.top = top(control, found, &place);
+		sheet.top = top(control, found, room, &place);
 	}
 	sheet
 }

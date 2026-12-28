@@ -1,0 +1,454 @@
+//! The ledger's and the reviews' screens within the view, in a terminal of the
+//! test's own. The person's home folder is one of the test's too.
+
+// Windows' own terminal has to be asked for in other ways, and is tried by
+// hand.
+#![cfg(unix)]
+
+mod common;
+#[path = "common/shown.rs"]
+mod shown;
+
+use std::{
+	fs,
+	os::unix::fs::PermissionsExt,
+	path::{Path, PathBuf},
+	thread,
+	time::{Duration, Instant},
+};
+
+use common::{Ground, commit};
+use foreman::{ask, link::ledger};
+use ledger_pane::{item::Raiser, project::project_of, store::Ledger};
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use serde_json::{Value, json};
+use shown::{PATIENCE, Shown};
+
+/// Enter, as a terminal sends it.
+const ENTER: &str = "\r";
+/// Escape.
+const ESC: &str = "\x1b";
+
+/// The person's folder.
+fn home(ground: &Ground) -> PathBuf {
+	ground.folder.join("home")
+}
+
+/// Has the person's ledger hold these questions of the project, all asked in
+/// one chat, and gives their IDs.
+fn questions<const N: usize>(
+	ground: &Ground,
+	titles: [&str; N],
+) -> [String; N] {
+	let project = project_of(&ground.project()).expect("it is a project");
+	let mut ledger = Ledger::open(&ledger::database(&home(ground)))
+		.expect("the ledger opens");
+	let options = ["Never".to_owned(), "With a reason".to_owned()];
+	let mut chat = None;
+	titles.map(|title| {
+		let recorded = ledger
+			.open_decision(&project, chat.as_ref(), title, &options)
+			.expect("it is recorded");
+		chat = chat.take().or(recorded.begun.as_deref().map(Raiser::chat));
+		recorded.id
+	})
+}
+
+/// Calls one of Claude's tools, as the session that coordinates.
+fn tool(ground: &Ground, tool: &str, input: &Value) {
+	let given = json!({"session": "one", "folder": ground.root,
+		"tokens": 358_000, "window": 1_000_000, "tool": tool,
+		"input": input});
+	ask::answer(&home(ground), "tool", &given).expect("it is done");
+}
+
+/// Puts a review with one open finding into a folder.
+fn review(folder: &Path, id: &str) {
+	let run = folder.join(".adversarial-review").join(id);
+	fs::create_dir_all(&run).expect("it is made");
+	let facts = json!({
+		"run_id": id, "variant": "generic", "review": "blind", "mode": "base",
+		"scope": format!("what {id} is of"), "base_commit": "",
+		"reviewer_model": "m", "goal_source": "none", "state": "complete",
+	});
+	let finding = json!({
+		"id": "D1-1", "severity": "high", "dimension": "d", "file": "a.rs",
+		"line": 1, "summary": "A slip", "failure_scenario": "It fails.",
+		"verdict": "confirmed", "status": "open",
+	});
+	for (name, text) in [
+		("run.json", facts.to_string()),
+		("findings.jsonl", format!("{finding}\n")),
+		("checks.jsonl", String::new()),
+	] {
+		fs::write(run.join(name), text).expect("it is written");
+	}
+}
+
+/// A project whose own checkout has a review, and a piece with another in its
+/// worktree.
+fn with_reviews() -> (Ground, PathBuf) {
+	let ground = Ground::new();
+	fs::create_dir_all(home(&ground).join(".claude/adversarial-review"))
+		.expect("it is made");
+	let tree = ground.worktree("retry");
+	fs::create_dir_all(ground.root.join(".git/info")).expect("it is made");
+	fs::write(
+		ground.root.join(".git/info/exclude"),
+		".adversarial-review\n",
+	)
+	.expect("it is written");
+	tool(
+		&ground,
+		"piece",
+		&json!({"action": "start", "name": "Retry it", "worktree": tree}),
+	);
+	commit(&tree, "a.rs", "x\n");
+	review(&ground.root, "20260104T120000Z-aaa");
+	review(&tree, "20260105T120000Z-bbb");
+	(ground, tree)
+}
+
+/// Makes a program for the tests that is a shell script.
+fn script(path: &Path, text: &str) {
+	fs::create_dir_all(path.parent().expect("a folder")).expect("made");
+	fs::write(path, format!("#!/bin/sh\n{text}\n")).expect("it is written");
+	fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+		.expect("it may run");
+}
+
+/// Waits until the options of a question take an answer: not right after they
+/// came to be where they are.
+fn settle(shown: &mut Shown) {
+	thread::sleep(Duration::from_millis(900));
+	shown.settle();
+}
+
+/// Types an answer to the one question there is, and puts it aside.
+fn type_answer(shown: &mut Shown, id: &str) {
+	shown.press("]");
+	shown.see("[Ledger 1]");
+	shown.press(ENTER);
+	shown.see("With a reason");
+	shown.see(id);
+	settle(shown);
+	// The digit after the last option is for words of one's own.
+	shown.press("3");
+	settle(shown);
+	shown.press("a [half] thought");
+	shown.see("a [half] thought");
+}
+
+#[test]
+fn what_is_typed_survives_all_the_tabs_and_is_asked_about_at_the_end() {
+	let (ground, _) = with_reviews();
+	let [id] = questions(&ground, ["May a refund go past 90 days?"]);
+	let mut shown = Shown::of(&ground, (120, 40), None);
+	shown.see("Retry it");
+	let text = shown.see(" [foreman]  Ledger 1   Reviews 2 ");
+	let top = text.lines().next().unwrap_or_default().trim_end();
+	assert!(top.ends_with("app"), "{top}");
+	type_answer(&mut shown, &id);
+	shown.press(ESC);
+	shown.lose("a [half] thought");
+	shown.press("]");
+	shown.see("[Reviews 2]");
+	shown.press("]");
+	shown.see("[foreman]");
+	shown.see("Retry it");
+	shown.press("[");
+	shown.see("[Reviews 2]");
+	shown.press("[");
+	shown.see("[Ledger 1]");
+	settle(&mut shown);
+	shown.press("3");
+	shown.see("a [half] thought");
+	// Leaving the tab with it still open loses nothing, and asks nothing.
+	shown.click("foreman");
+	shown.see("Retry it");
+	shown.press("]");
+	shown.see("a [half] thought");
+	shown.press(ESC);
+	settle(&mut shown);
+	shown.press("q");
+	shown.see("[foreman]");
+	shown.press("q");
+	shown.see(&format!("did not send it, for {id} in app. Quit, and lose"));
+	shown.press("n");
+	shown.see("Left as it is.");
+	shown.press("[[");
+	settle(&mut shown);
+	shown.press("3");
+	shown.see("a [half] thought");
+	// Meant all the same when it is said twice.
+	shown.press("\x03");
+	shown.see("Quit, and lose");
+	shown.press("\x03");
+	shown.ends();
+}
+
+#[test]
+fn the_mouse_is_for_the_tab_that_is_shown() {
+	let (ground, _) = with_reviews();
+	let [_, second] = questions(&ground, ["Which port?", "Which store?"]);
+	let mut shown = Shown::of(&ground, (120, 40), None);
+	shown.see("Retry it");
+	shown.click("Reviews 2");
+	shown.see("[Reviews 2]");
+	shown.see("what 20260105T120000Z-bbb is of");
+	// What stands in the same place of another tab is left alone.
+	shown.click("Ledger 2");
+	shown.see("[Ledger 2]");
+	shown.click("Unsorted");
+	shown.see("Which store?");
+	shown.click("Which store?");
+	shown.settle();
+	shown.click("Which store?");
+	shown.see(&second);
+	shown.click("foreman");
+	shown.see("[foreman]");
+	// Its own rows are one lower than where it has them.
+	shown.rest();
+	shown.click_key("? help", "acknowledges a finished piece");
+	shown.see("the next of the tabs at the top");
+	shown.press(ESC);
+	shown.see("Retry it");
+	shown.press("T");
+	shown.see("Which port?");
+	shown.click("Which port?");
+	shown.settle();
+	shown.click("Which port?");
+	shown.see("[Ledger 2]");
+	shown.press("q");
+	shown.see("[foreman]");
+	shown.quit();
+}
+
+#[test]
+fn the_board_keeps_its_lanes_in_a_small_window() {
+	let (ground, _) = with_reviews();
+	questions(&ground, ["Which port?"]);
+	let mut shown = Shown::of(&ground, (80, 23), None);
+	let text = shown.see("Retry it");
+	assert!(
+		text.starts_with(" [foreman]  Ledger 1   Reviews 2 "),
+		"{text}"
+	);
+	assert!(text.contains("In development"), "{text}");
+	assert!(
+		text.contains("? help") || text.contains("Enter open"),
+		"{text}"
+	);
+	shown.quit();
+}
+
+#[test]
+fn a_question_leads_to_the_ledger_and_a_review_to_the_pieces_own() {
+	let (ground, tree) = with_reviews();
+	let [id, _] = questions(&ground, ["Which port?", "Which store?"]);
+	tool(
+		&ground,
+		"piece",
+		&json!({"action": "change", "piece": "W-01", "waits_for": [id]}),
+	);
+	let bin = home(&ground).join("bin");
+	script(
+		&bin.join("claude"),
+		"echo \"$PWD\" >\"$HOME/said\"\necho Claude is here\nread line",
+	);
+	let mut shown = Shown::of(&ground, (120, 44), Some(&bin));
+	shown.see("Retry it");
+	shown.press(ENTER);
+	shown.see("What happened");
+	shown.click("Which port?");
+	shown.settle();
+	shown.click("Which port?");
+	shown.see("[Ledger 2]");
+	let text = shown.see("With a reason");
+	assert!(text.contains(&id) && !text.contains("has no"), "{text}");
+	// Back a step at a time, and to where one came from.
+	while shown.text().contains("[Ledger 2]") {
+		shown.press(ESC);
+		shown.settle();
+		thread::sleep(Duration::from_millis(200));
+	}
+	shown.see("What happened");
+	shown.click("1 open");
+	shown.settle();
+	shown.click("1 open");
+	shown.see("[Reviews 2]");
+	let text = shown.see("a all reviews");
+	assert!(text.contains("what 20260105T120000Z-bbb is of"), "{text}");
+	assert!(!text.contains("what 20260104T120000Z-aaa is of"), "{text}");
+	// One begun there is of the piece's worktree, in Claude Code, after which
+	// all tabs are as they were.
+	shown.press("n");
+	shown.see("new review of");
+	shown.see("+1 -0");
+	shown.press("1\r");
+	shown.see("No Claude chat is open in this project");
+	thread::sleep(Duration::from_millis(800));
+	shown.settle();
+	shown.keep("tabs-start");
+	shown.press("1");
+	shown.see("Claude is here");
+	shown.press("]]]\r");
+	shown.see("[Reviews 2]");
+	let said = fs::read_to_string(home(&ground).join("said"));
+	let said = said.expect("it was started");
+	assert_eq!(Path::new(said.trim()), tree);
+	for _ in 0..4 {
+		if shown.text().contains("a all reviews") {
+			break;
+		}
+		shown.press("u");
+		thread::sleep(Duration::from_millis(300));
+		shown.settle();
+	}
+	shown.press("a");
+	shown.see("what 20260104T120000Z-aaa is of");
+	shown.press("q");
+	shown.see("[foreman]");
+	shown.see("What happened");
+	shown.quit();
+}
+
+/// Another program may take the ledger's file to another form at any time.
+#[test]
+fn a_ledger_of_another_form_goes_to_its_own_program() {
+	let ground = Ground::new();
+	let [id] = questions(&ground, ["Which port?"]);
+	let program = foreman::link::program(&home(&ground), "ledger-pane");
+	let answer = json!({"format": 1, "decisions": [],
+		"open": {"decisions": 5, "beads": 0, "tickets": 0}});
+	script(
+		&program,
+		&format!(
+			"if [ \"$1\" = view ]; then echo \"ITS OWN: $*\"; read key; exit; \
+			 fi\necho '{answer}'"
+		),
+	);
+	let mut shown = Shown::of(&ground, (120, 40), None);
+	shown.see("Ledger 1");
+	type_answer(&mut shown, &id);
+	common::ledger_of_other_form(&home(&ground));
+	let text = shown.see("has another form");
+	assert!(text.contains("did not send"), "{text}");
+	assert!(text.contains(&id), "{text}");
+	assert!(text.contains("a [half] thought"), "{text}");
+	shown.see("[Ledger 5]");
+	settle(&mut shown);
+	shown.press(ENTER);
+	shown.see("ITS OWN: view --from-foreman");
+	shown.press("\n");
+	shown.see("has another form");
+	shown.press(ESC);
+	shown.see("[foreman]");
+	shown.press("q");
+	shown.see(&format!("for {id} in app"));
+	shown.press("y");
+	shown.ends();
+}
+
+#[test]
+fn held_answers_are_sent_or_left_at_the_end() {
+	for (key, held) in [("y", 0), ("q", 1)] {
+		let ground = Ground::new();
+		questions(&ground, ["Which port?", "Which store?"]);
+		let mut shown = Shown::of(&ground, (120, 40), None);
+		shown.see("Ledger 2");
+		shown.press("]");
+		shown.see("[Ledger 2]");
+		shown.press("b");
+		shown.see("held from now on");
+		shown.press(ENTER);
+		shown.see("With a reason");
+		settle(&mut shown);
+		shown.press("1");
+		shown.see("Held.");
+		settle(&mut shown);
+		// Leaving the tab leaves nothing, so it asks nothing.
+		shown.press("q");
+		shown.see("[foreman]");
+		shown.press("q");
+		shown.see("1 answer is held in the ledger");
+		shown.press(ESC);
+		shown.lose("1 answer is held in the ledger");
+		shown.press("q");
+		shown.see("1 answer is held in the ledger");
+		shown.press(key);
+		shown.ends();
+		let ledger = Ledger::open(&ledger::database(&home(&ground)))
+			.expect("the ledger opens");
+		assert_eq!(ledger.batch().expect("it is told").held, held, "{key}");
+	}
+}
+
+/// The tabs of a folder that is gone say so, and the rest goes on.
+#[test]
+fn a_projects_folder_may_go_while_it_is_shown() {
+	let (ground, _) = with_reviews();
+	questions(&ground, ["Which port?"]);
+	let mut shown = Shown::of(&ground, (120, 40), None);
+	shown.see("Retry it");
+	shown.press("]");
+	shown.see("[Ledger 1]");
+	fs::rename(&ground.root, ground.folder.join("elsewhere"))
+		.expect("it can be moved");
+	shown.press("]");
+	shown.see("The reviews cannot be shown");
+	thread::sleep(Duration::from_secs(3));
+	shown.press(ENTER);
+	shown.see("The reviews cannot be shown");
+	fs::rename(ground.folder.join("elsewhere"), &ground.root)
+		.expect("it can be moved");
+	shown.press(ENTER);
+	shown.see("what 20260104T120000Z-aaa is of");
+	shown.press("[");
+	shown.see("Unsorted");
+	shown.press("[");
+	shown.see("[foreman]");
+	shown.quit();
+}
+
+/// Whoever runs the view may keep word of its terminal's closing to itself. It
+/// ends all the same, and does not look for keys for ever.
+#[test]
+fn it_ends_with_its_terminal_though_nobody_tells_it() {
+	let ground = Ground::new();
+	let ended = ground.folder.join("ended");
+	fs::create_dir_all(home(&ground).join(".claude")).expect("it is made");
+	let pair = native_pty_system()
+		.openpty(PtySize::default())
+		.expect("a terminal");
+	let mut command = CommandBuilder::new("/bin/sh");
+	command.args([
+		"-c",
+		"trap '' HUP; \"$0\" view; echo > \"$1\"",
+		env!("CARGO_BIN_EXE_foreman"),
+		ended.to_str().expect("text"),
+	]);
+	command.cwd(&ground.root);
+	command.env("HOME", home(&ground));
+	command.env("TERM", "xterm-256color");
+	let mut child = pair.slave.spawn_command(command).expect("it starts");
+	drop(pair.slave);
+	let mut reader = pair.master.try_clone_reader().expect("it is read");
+	// It waits for keys once it has drawn all there is.
+	let mut shown = Vec::new();
+	while !String::from_utf8_lossy(&shown).contains("orchestrat") {
+		let mut part = [0; 1024];
+		let count = reader.read(&mut part).expect("it draws");
+		assert!(count > 0, "it ended");
+		shown.extend_from_slice(&part[..count]);
+	}
+	thread::sleep(Duration::from_millis(600));
+	drop(reader);
+	drop(pair.master);
+	let begun = Instant::now();
+	while !ended.exists() {
+		assert!(begun.elapsed() < PATIENCE, "it runs on");
+		thread::sleep(Duration::from_millis(20));
+	}
+	let _ = child.wait();
+}

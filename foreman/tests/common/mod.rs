@@ -48,6 +48,20 @@ pub fn commit(folder: &Path, file: &str, text: &str) -> String {
 	git(folder, &["rev-parse", "HEAD"])
 }
 
+/// Makes a ledger in this home folder whose form this program does not know.
+pub fn ledger_of_other_form(home: &Path) {
+	let database = foreman::link::ledger::database(home);
+	drop(ledger_pane::store::Ledger::open(&database).expect("it is made"));
+	rusqlite::Connection::open(&database)
+		.and_then(|raw| {
+			raw.execute_batch(
+				"PRAGMA user_version = 99;
+				 UPDATE compatibility SET oldest_reader = 99;",
+			)
+		})
+		.expect("its form can be changed");
+}
+
 impl Ground {
 	/// A repository with one commit on `main`, in a folder whose name has a
 	/// space and a letter outside ASCII.

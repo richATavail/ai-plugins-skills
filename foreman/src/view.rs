@@ -3,7 +3,7 @@
 //! What is shown is told apart from how it is drawn, and both from the
 //! terminal: `found` looks, `screens` tells what a screen holds, `paint`
 //! draws it, `control` knows what each key does, and `run` has the
-//! terminal.
+//! terminal. `tabs` has the screens of the tools that are a part of this view.
 
 mod control;
 mod field;
@@ -12,6 +12,7 @@ mod looks;
 mod paint;
 mod run;
 mod screens;
+mod tabs;
 mod wrap;
 
 pub use run::{looks_in_force, run};

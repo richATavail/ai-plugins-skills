@@ -6,8 +6,14 @@
 
 use std::{
 	cell::{Cell, RefCell},
-	panic::{self, AssertUnwindSafe},
+	panic::{self, AssertUnwindSafe, PanicHookInfo},
+	sync::Mutex,
+	thread::{self, ThreadId},
 };
+
+/// What the last panic of a thread said that was not to be heard: see
+/// [`watch_terminal`].
+static ELSEWHERE: Mutex<Option<String>> = Mutex::new(None);
 
 thread_local! {
 	/// Whether what this thread does now is guarded.
@@ -16,29 +22,54 @@ thread_local! {
 	static SAID: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
+/// What a panic said, and where it was.
+fn words(info: &PanicHookInfo<'_>) -> String {
+	let given = info.payload();
+	let words = given
+		.downcast_ref::<&str>()
+		.copied()
+		.or_else(|| given.downcast_ref::<String>().map(String::as_str))
+		.unwrap_or("it has no words for it");
+	let at = info.location().map_or_else(String::new, |at| {
+		let file = at.file().replace('\\', "/");
+		let file = file.rsplit('/').next().unwrap_or_default();
+		format!(" ({file}:{})", at.line())
+	});
+	format!("{words}{at}")
+}
+
 /// Has a panic that is caught say nothing by itself, and leaves every other to
-/// what was arranged for it before. To be called again after something else was
-/// arranged, as by whoever takes the terminal.
-pub fn watch() {
+/// what was arranged for it before; with an owner, only one of that thread's.
+fn arrange(owner: Option<ThreadId>) {
 	let before = panic::take_hook();
 	panic::set_hook(Box::new(move |info| {
-		if !IS_GUARDED.get() {
+		if IS_GUARDED.get() {
+			SAID.set(Some(words(info)));
+		} else if owner.is_none_or(|owner| owner == thread::current().id()) {
 			before(info);
-			return;
+		} else if let Ok(mut elsewhere) = ELSEWHERE.lock() {
+			*elsewhere = Some(words(info));
 		}
-		let given = info.payload();
-		let words = given
-			.downcast_ref::<&str>()
-			.copied()
-			.or_else(|| given.downcast_ref::<String>().map(String::as_str))
-			.unwrap_or("it has no words for it");
-		let at = info.location().map_or_else(String::new, |at| {
-			let file = at.file().replace('\\', "/");
-			let file = file.rsplit('/').next().unwrap_or_default();
-			format!(" ({file}:{})", at.line())
-		});
-		SAID.set(Some(format!("{words}{at}")));
 	}));
+}
+
+/// Has a panic that is caught say nothing by itself, and leaves every other to
+/// what was arranged for it before.
+pub fn watch() {
+	arrange(None);
+}
+
+/// The same once this thread took the terminal, which is given back before its
+/// own panic is told. One of another thread must do neither while the view goes
+/// on: it is kept for [`elsewhere`].
+pub fn watch_terminal() {
+	arrange(Some(thread::current().id()));
+}
+
+/// What the last panic of a thread said that has not the terminal.
+#[must_use]
+pub fn elsewhere() -> Option<String> {
+	ELSEWHERE.lock().ok()?.take()
 }
 
 /// Does something that may panic.

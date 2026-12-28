@@ -5,7 +5,7 @@ use std::{
 	io::{self, IsTerminal, stdout},
 	mem,
 	path::{Path, PathBuf},
-	process::{self, Command},
+	process::{self, Command, ExitStatus},
 	sync::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
@@ -16,36 +16,42 @@ use std::{
 };
 
 use ratatui::{
-	DefaultTerminal,
-	buffer::Buffer,
+	DefaultTerminal, Frame, Terminal,
+	backend::CrosstermBackend,
+	buffer::{Buffer, Cell},
 	crossterm::{
 		cursor,
 		event::{
-			self, DisableBracketedPaste, DisableMouseCapture,
-			EnableBracketedPaste, EnableMouseCapture, Event, MouseButton,
-			MouseEventKind,
+			DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste,
+			EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
+			MouseButton, MouseEventKind,
 		},
 		execute,
+		terminal::{Clear, ClearType, EnterAlternateScreen, enable_raw_mode},
 	},
+	layout::Rect,
 	widgets::Paragraph,
 };
+use tool_screen::{NOW, Waiting, Want, is_seen};
 
 use super::{
-	control::{Act, Control, Screen},
+	control::{Act, Control, Over, Screen},
 	found::{self, Found, Told, Wanted},
 	looks::{Layout, Looks, as_text},
 	paint,
 	screens::{Room, SMALLEST, folders, sheet, texts},
+	tabs::{self, Asks, At, Tabs, To},
 };
 use crate::{
 	approval, ask,
 	editor::{self, Places, Wishes},
-	flag, follow, link,
+	fault, flag, follow, link,
 	named::{self, Folders, Place},
 	notes,
 	piece::{self, Subject, Which},
 	project::{self, name as project_name},
 	session,
+	settings::Settings,
 	store::Store,
 	text::{Moment, counted},
 	trouble::Result,
@@ -139,6 +145,17 @@ fn word_at(screen: &Buffer, (x, y): (u16, u16)) -> String {
 		.collect()
 }
 
+/// What comes after an event was taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Next {
+	/// The next event.
+	Go,
+	/// Drawing first, so that the next is for what the person sees.
+	Draw,
+	/// The end of the view.
+	End,
+}
+
 /// The view while it runs.
 struct Running {
 	/// The person's own folder.
@@ -159,8 +176,16 @@ struct Running {
 	tell: Sender<Came>,
 	/// And that is heard here.
 	came: Receiver<Came>,
-	/// What the screen shows.
+	/// What this program's own tab shows.
 	screen: Buffer,
+	/// The tools' screens, and which tab is shown.
+	tabs: Tabs,
+	/// Whether the mouse's button was last pressed on the line of tabs.
+	is_on_line: bool,
+	/// Whether another program has the terminal.
+	is_away: Arc<AtomicBool>,
+	/// Whether one had it since the last event.
+	has_lent: bool,
 	/// The looks.
 	looks: Looks,
 	/// What is wrong in their settings.
@@ -179,11 +204,42 @@ fn put_back() {
 	);
 }
 
-/// Takes the terminal over.
+/// Takes the terminal over. A panic of this thread gives it back from now on,
+/// unless it is caught.
 fn take_over() -> io::Result<DefaultTerminal> {
 	let terminal = ratatui::try_init()?;
+	// After Ratatui put its own hook before all others.
+	fault::watch_terminal();
 	execute!(stdout(), EnableMouseCapture, EnableBracketedPaste)?;
 	Ok(terminal)
+}
+
+/// Leaves the terminal to another program until that ends, and takes it again.
+/// Gives how that went.
+fn lend(
+	terminal: &mut DefaultTerminal,
+	command: &mut Command,
+	is_away: &AtomicBool,
+) -> io::Result<io::Result<ExitStatus>> {
+	is_away.store(true, Ordering::Relaxed);
+	put_back();
+	ratatui::try_restore()?;
+	let ran = command.status();
+	enable_raw_mode()?;
+	execute!(
+		stdout(),
+		EnterAlternateScreen,
+		Clear(ClearType::All),
+		EnableMouseCapture,
+		EnableBracketedPaste
+	)?;
+	// Anew, as nothing of what it drew is there. To clear this one would ask the
+	// terminal where the cursor is, which not every one answers.
+	let new = Terminal::new(CrosstermBackend::new(stdout()))?;
+	// The old one is not let go in the ordinary way, as at the view's end.
+	mem::forget(mem::replace(terminal, new));
+	is_away.store(false, Ordering::Relaxed);
+	Ok(ran)
 }
 
 impl Running {
@@ -199,6 +255,9 @@ impl Running {
 					}
 					match found {
 						Ok(found) => {
+							let tools =
+								tabs::tools(&self.home, &found.state.settings);
+							self.tabs.hear(&found.state, tools);
 							self.found = Some(found);
 							has_any = true;
 						}
@@ -210,9 +269,12 @@ impl Running {
 				}
 				Err(TryRecvError::Empty) => return Ok(has_any),
 				Err(TryRecvError::Disconnected) => {
-					return Err(io::Error::other(
-						"looking at the work ended by an error",
-					));
+					let why = fault::elsewhere();
+					let why =
+						why.map_or_else(String::new, |it| format!(": {it}"));
+					return Err(io::Error::other(format!(
+						"looking at the work ended by an error{why}"
+					)));
 				}
 			}
 		}
@@ -305,6 +367,7 @@ impl Running {
 			wide: self.screen.area.width,
 			high: self.screen.area.height,
 			is_stacked: self.control.stands_stacked,
+			has_tabs: !self.tabs.is_alone(),
 		};
 		let sheet = sheet(&self.control, self.found.as_ref(), room, &[]);
 		texts(&self.control, self.found.as_ref(), &sheet)
@@ -398,48 +461,68 @@ impl Running {
 			Layout::Side => Some(false),
 			Layout::Stacked => Some(true),
 		});
-		Room::of(wide, high, said)
+		Room {
+			has_tabs: !self.tabs.is_alone(),
+			..Room::of(wide, high, said)
+		}
 	}
 
-	/// Draws the screen.
-	fn draw(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
+	/// Draws the window. Says whether it is to be drawn once more at once.
+	fn draw(&mut self, terminal: &mut DefaultTerminal) -> io::Result<bool> {
+		let mut is_new = false;
+		terminal.draw(|frame| {
+			let mut area = frame.area();
+			if area.width < SMALLEST.0 || area.height < SMALLEST.1 {
+				let words = "This window is too small.";
+				frame.render_widget(Paragraph::new(words), area);
+				return;
+			}
+			if !self.tabs.is_alone() {
+				self.tabs.draw_line(frame, &self.looks);
+				(area.y, area.height) = (area.y + 1, area.height - 1);
+			}
+			if self.tabs.at() == At::Foreman {
+				self.draw_own(frame, area);
+			} else {
+				is_new = self.tabs.draw(frame, area, &self.looks);
+			}
+		})?;
+		Ok(is_new)
+	}
+
+	/// Draws this program's own screen into a part of the window.
+	fn draw_own(&mut self, frame: &mut Frame<'_>, area: Rect) {
+		let room = self.room((area.width, area.height));
+		self.control.stands_stacked = room.is_stacked;
 		// Twice at the most: what is selected first is known once it is drawn.
 		for _ in 0..2 {
-			let size = terminal.size()?;
-			let room = self.room((size.width, size.height));
-			self.control.stands_stacked = room.is_stacked;
-			let mut drawn = None;
-			let done = terminal.draw(|frame| {
-				let area = frame.area();
-				if area.width < SMALLEST.0 || area.height < SMALLEST.1 {
-					let words = "This window is too small.";
-					frame.render_widget(Paragraph::new(words), area);
-					return;
-				}
-				let sheet = sheet(
-					&self.control,
-					self.found.as_ref(),
-					room,
-					&self.mistakes,
-				);
-				let done = paint::draw(
-					&sheet,
-					&self.looks,
-					self.control.selected.as_ref(),
-					self.control.drawn.scroll,
-					frame.buffer_mut(),
-				);
-				if let Some(at) = done.cursor {
-					frame.set_cursor_position(at);
-				}
-				drawn = Some(done);
-			})?;
-			self.screen.clone_from(done.buffer);
-			if !drawn.is_some_and(|drawn| self.control.saw(drawn)) {
-				break;
+			let sheet =
+				sheet(&self.control, self.found.as_ref(), room, &self.mistakes);
+			// As if there were nothing above it. The mouse's rows are told to it
+			// likewise.
+			let own = Rect::new(0, 0, area.width, area.height);
+			self.screen = Buffer::empty(own);
+			let drawn = paint::draw(
+				&sheet,
+				&self.looks,
+				self.control.selected.as_ref(),
+				self.control.drawn.scroll,
+				&mut self.screen,
+			);
+			let cursor = drawn.cursor;
+			if self.control.saw(drawn) {
+				continue;
+			}
+			if let Some(at) = cursor {
+				frame.set_cursor_position((area.x + at.x, area.y + at.y));
+			}
+			break;
+		}
+		for (row, from) in area.rows().zip(own_rows(&self.screen)) {
+			for (at, cell) in row.columns().zip(from) {
+				frame.buffer_mut()[(at.x, at.y)].clone_from(cell);
 			}
 		}
-		Ok(())
 	}
 
 	/// Has it looked at what is shown now.
@@ -459,36 +542,101 @@ impl Running {
 		Ok(said)
 	}
 
-	/// Runs another program in this terminal until it is over.
-	fn lend(
+	/// Runs the ledger's own program in this terminal until it is over: at an
+	/// item, where one is named.
+	fn open_ledger(
 		&mut self,
+		item: Option<&str>,
 		terminal: &mut DefaultTerminal,
-		mut command: Command,
-		what: &str,
 	) -> io::Result<()> {
-		put_back();
-		ratatui::try_restore()?;
-		let ran = command.status();
-		*terminal = take_over()?;
-		match ran {
-			Ok(status) if status.success() => {}
-			Ok(_) => self.control.say(
-				format!(
-					"{what} could not be shown there. Bring its plugin up to \
-					 date, and run its command for the terminal once"
-				),
-				true,
+		let mut command =
+			Command::new(link::program(&self.home, "ledger-pane"));
+		command.arg("view");
+		let found = self.found.as_ref();
+		if let Some(id) = item {
+			if found.is_some_and(|it| it.state.counts.is_some()) {
+				let tab = self.control.tab.name().to_lowercase();
+				command.args(["--item", id, "--tab", &tab]);
+			} else {
+				// One from before it had tabs.
+				command.args(["--decision", id]);
+			}
+			if let Some(topic) = self.topic(id) {
+				command.args(["--topic", &topic]);
+			}
+		}
+		command
+			.arg("--from-foreman")
+			.current_dir(&self.wanted.project);
+		self.has_lent = true;
+		let why = match lend(terminal, &mut command, &self.is_away)? {
+			Ok(status) if status.success() => None,
+			Ok(_) => Some(
+				"The ledger could not be shown there. Bring its plugin up to \
+				 date, and run /ledger-terminal once",
 			),
-			Err(_) => self.control.say(
-				format!(
-					"{what} has no program for the terminal yet: run its \
-					 command for that once in Claude Code"
-				),
-				true,
+			Err(_) => Some(
+				"The ledger has no program for the terminal yet: run \
+				 /ledger-terminal once in Claude Code",
 			),
+		};
+		if let Some(why) = why {
+			self.tabs.say(format!("{why}."));
+			self.control.say(why, true);
 		}
 		self.want();
 		Ok(())
+	}
+
+	/// The topic to show an item of the ledger in; none where the board shows
+	/// every topic.
+	fn topic(&self, item: &str) -> Option<String> {
+		let found = self.found.as_ref();
+		found
+			.filter(|_| !self.control.has_all_topics)
+			.and_then(|it| topic_of(&it.state, item))
+			.map(str::to_owned)
+	}
+
+	/// Asks what has to be asked before the view ends. Says whether it goes on.
+	fn quit(&mut self) -> bool {
+		self.control.leave_field();
+		let named = |of: &str, project: &str| {
+			format!("{of} in {}", project_name(project))
+		};
+		let mut all: Vec<String> = self
+			.tabs
+			.unsent()
+			.iter()
+			.map(|it| named(&it.of, &it.project))
+			.collect();
+		let flags = self.control.unsent();
+		all.extend(flags.map(|(project, piece)| {
+			named(&format!("the flag on {piece}"), project)
+		}));
+		if all.is_empty() {
+			return self.lose();
+		}
+		all.sort();
+		let question = format!(
+			"You typed something and did not send it, for {}. Quit, and lose \
+			 that?",
+			all.join(", ")
+		);
+		self.tabs.go(At::Foreman);
+		self.control.ask(question, Act::Lose);
+		true
+	}
+
+	/// Asks whether held answers are to be sent, where there are any. Says
+	/// whether the view goes on.
+	fn lose(&mut self) -> bool {
+		let held = self.tabs.held_count();
+		if held > 0 {
+			self.tabs.go(At::Foreman);
+			self.control.over = Some(Over::Leaving(held));
+		}
+		held > 0
 	}
 
 	/// Does what a key asked for. Says whether the view goes on.
@@ -499,7 +647,16 @@ impl Running {
 	) -> io::Result<bool> {
 		let mut said = None;
 		let done = match act {
-			Act::Quit => return Ok(false),
+			Act::Quit => return Ok(self.quit()),
+			Act::Lose => return Ok(self.lose()),
+			Act::Leave => return Ok(false),
+			Act::SendAndLeave => match self.tabs.send_held() {
+				Ok(()) => return Ok(false),
+				Err(why) => {
+					self.control.say(format!("Not sent: {why}"), true);
+					return Ok(true);
+				}
+			},
 			Act::Retire(all) => self.change(|write, project, now| {
 				let mut open = 0;
 				for subject in &all {
@@ -576,33 +733,22 @@ impl Running {
 					.into())
 			}),
 			Act::Answer(id) => {
-				let program = link::program(&self.home, "ledger-pane");
-				let mut command = Command::new(program);
-				let found = self.found.as_ref();
-				if found.is_some_and(|it| it.state.counts.is_some()) {
-					let tab = self.control.tab.name().to_lowercase();
-					command.args(["view", "--item", &id, "--tab", &tab]);
-				} else {
-					// One from before it had tabs.
-					command.args(["view", "--decision", &id]);
+				let to = To::Item {
+					topic: self.topic(&id),
+					name: id.clone(),
+				};
+				self.tabs.come(At::Ledger, &to);
+				// What was typed there is shown first, as it is kept nowhere
+				// else.
+				if self.tabs.has_other_form() && self.tabs.typed().is_empty() {
+					self.tabs.go(At::Foreman);
+					self.open_ledger(Some(&id), terminal)?;
 				}
-				let topic = found
-					.filter(|_| !self.control.has_all_topics)
-					.and_then(|it| topic_of(&it.state, &id));
-				if let Some(topic) = topic {
-					command.args(["--topic", topic]);
-				}
-				command
-					.arg("--from-foreman")
-					.current_dir(&self.wanted.project);
-				self.lend(terminal, command, "The ledger")?;
 				return Ok(true);
 			}
-			Act::Reviews(folder) => {
-				let program = link::program(&self.home, "adversarial-review");
-				let mut command = Command::new(program);
-				command.args(["view", "--from-foreman"]).current_dir(folder);
-				self.lend(terminal, command, "The reviews")?;
+			Act::Reviews { ids, folder } => {
+				let to = To::Reviews { ids, folder };
+				self.tabs.come(At::Reviews, &to);
 				return Ok(true);
 			}
 			Act::Named => {
@@ -642,6 +788,10 @@ impl Running {
 				};
 				self.found = None;
 				self.control.at_project(&self.wanted.project);
+				let root = Path::new(&self.wanted.project);
+				let settings = Settings::of(&self.home, root);
+				let tools = tabs::tools(&self.home, &settings);
+				self.tabs.at_project(&self.wanted.project, tools);
 				self.want();
 				return Ok(true);
 			}
@@ -667,12 +817,118 @@ impl Running {
 		}
 	}
 
-	/// Takes one event. Gives whether the view goes on.
+	/// Whether the person is typing, so that every character is text.
+	fn is_writing(&self) -> bool {
+		if self.tabs.at() == At::Foreman {
+			self.control.is_writing()
+		} else {
+			self.tabs.is_writing()
+		}
+	}
+
+	/// Goes to another tab by this. The work may stand otherwise once the person
+	/// is back from a tool.
+	fn change_tab(&mut self, go: impl FnOnce(&mut Tabs)) -> Next {
+		let before = self.tabs.at();
+		go(&mut self.tabs);
+		if self.tabs.at() != before && self.tabs.at() == At::Foreman {
+			self.want();
+		}
+		Next::Draw
+	}
+
+	/// Takes one event, and gives it to the tab that is shown unless it is for
+	/// the tabs themselves.
 	fn take(
+		&mut self,
+		mut event: Event,
+		terminal: &mut DefaultTerminal,
+	) -> io::Result<Next> {
+		match &mut event {
+			Event::Key(key) if key.kind != KeyEventKind::Release => {
+				let is_control = key.modifiers.contains(KeyModifiers::CONTROL);
+				let is_own = self.tabs.at() == At::Foreman;
+				match key.code {
+					// The end of all of it, whatever is shown.
+					KeyCode::Char('c') if is_control && !is_own => {
+						let goes_on = self.act(Act::Quit, terminal)?;
+						return Ok(if goes_on {
+							Next::Draw
+						} else {
+							Next::End
+						});
+					}
+					KeyCode::Char(way @ ('[' | ']'))
+						if !self.tabs.is_alone() && !self.is_writing() =>
+					{
+						return Ok(self.change_tab(|it| it.step(way == '[')));
+					}
+					_ => {}
+				}
+			}
+			Event::Mouse(mouse) if !self.tabs.is_alone() => {
+				let is_down = matches!(mouse.kind, MouseEventKind::Down(_));
+				if is_down {
+					self.is_on_line = mouse.row == 0;
+				}
+				let is_of_button = is_down
+					|| matches!(
+						mouse.kind,
+						MouseEventKind::Up(_) | MouseEventKind::Drag(_)
+					);
+				if self.is_on_line && is_of_button {
+					let is_left =
+						mouse.kind == MouseEventKind::Down(MouseButton::Left);
+					let at = self.tabs.tab_at(mouse.column);
+					return Ok(match at.filter(|_| is_left) {
+						Some(at) => self.change_tab(|it| it.go(at)),
+						None => Next::Go,
+					});
+				}
+				if self.tabs.at() == At::Foreman {
+					// Its own rows begin beneath the line.
+					mouse.row = mouse.row.checked_sub(1).unwrap_or(u16::MAX);
+				}
+			}
+			_ => {}
+		}
+		if self.tabs.at() == At::Foreman {
+			return self.take_own(event, terminal);
+		}
+		Ok(match self.tabs.take(event) {
+			Asks::Of(Want::Stay) => Next::Go,
+			Asks::Of(Want::Pause) => Next::Draw,
+			Asks::Of(Want::Leave) => self.change_tab(|it| it.go(At::Foreman)),
+			Asks::Of(Want::Lend(mut command)) => {
+				self.has_lent = true;
+				let came = match lend(terminal, &mut command, &self.is_away)? {
+					Ok(status) if status.success() => Ok(()),
+					// What it said went with the screen it said it on.
+					Ok(status) => Err(format!(
+						"ended with an error ({status}). Start it by itself to \
+						 see what it says."
+					)),
+					Err(error) => {
+						Err(format!("could not be started: {error}."))
+					}
+				};
+				self.tabs.is_back(came);
+				Next::Draw
+			}
+			Asks::OwnProgram => {
+				self.open_ledger(None, terminal)?;
+				Next::Draw
+			}
+		})
+	}
+
+	/// Takes one event for this program's own screen.
+	fn take_own(
 		&mut self,
 		event: Event,
 		terminal: &mut DefaultTerminal,
-	) -> io::Result<bool> {
+	) -> io::Result<Next> {
+		let is_seen = is_seen(&event);
 		let act = match event {
 			Event::Key(key) => self.control.key(key, self.found.as_ref()),
 			Event::Paste(text) => {
@@ -716,7 +972,12 @@ impl Running {
 			self.wanted.piece = self.control.piece();
 			self.want();
 		}
-		Ok(goes_on)
+		Ok(match goes_on {
+			false => Next::End,
+			// Where a key leads to goes by what was drawn before it.
+			true if is_seen => Next::Draw,
+			true => Next::Go,
+		})
 	}
 
 	/// Shows the view until the person quits.
@@ -726,6 +987,7 @@ impl Running {
 		is_ended: &AtomicBool,
 	) -> io::Result<()> {
 		let mut looked = Instant::now();
+		let mut waiting = Waiting::default();
 		let mut is_new = true;
 		while !is_ended.load(Ordering::Relaxed) {
 			is_new |= self.hear()? | self.hear_of();
@@ -733,36 +995,40 @@ impl Running {
 				looked = Instant::now();
 				is_new |= self.look_at_settings();
 			}
+			is_new |= self.tabs.turn();
 			if is_new {
-				self.draw(terminal)?;
-				is_new = false;
+				is_new = self.draw(terminal)?;
 			}
-			if !event::poll(WAIT)? {
-				continue;
+			if waiting.is_empty() {
+				let patience = self.tabs.patience().unwrap_or(WAIT).min(WAIT);
+				// Even when there is more to draw at once, a key gets its turn.
+				waiting.gather(if is_new { NOW } else { patience })?;
 			}
-			// All there is by now is taken before drawing again: a held key
-			// comes faster than a slow terminal draws.
-			loop {
-				let event = event::read()?;
-				let moves = !matches!(&event, Event::Mouse(mouse)
-					if mouse.kind == MouseEventKind::Moved);
-				is_new |= moves;
-				if !self.take(event, terminal)? {
-					return Ok(());
+			while let Some(event) = waiting.next(!is_new, self.is_writing())? {
+				is_new |= is_seen(&event);
+				self.has_lent = false;
+				let next = self.take(event, terminal)?;
+				if self.has_lent {
+					// It was typed for what had the terminal.
+					waiting.clear();
 				}
-				// What a key came to is drawn before the next is taken.
-				if self.control.notice.is_some()
-					|| !event::poll(Duration::ZERO)?
-				{
-					break;
-				}
-				if is_new {
-					self.draw(terminal)?;
+				match next {
+					Next::Go => {}
+					Next::Draw => {
+						is_new = true;
+						break;
+					}
+					Next::End => return Ok(()),
 				}
 			}
 		}
 		Ok(())
 	}
+}
+
+/// The rows of a buffer, from above.
+fn own_rows(buffer: &Buffer) -> impl Iterator<Item = &[Cell]> {
+	buffer.content.chunks(usize::from(buffer.area.width).max(1))
 }
 
 /// The last lines of a log.
@@ -820,7 +1086,11 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 	let (ask, told) =
 		found::follow(home.to_owned(), record.clone(), wanted.clone());
 	let is_ended = Arc::new(AtomicBool::new(false));
+	let is_away = Arc::new(AtomicBool::new(false));
 	let (tell, came) = channel();
+	let project = Path::new(&wanted.project);
+	let tools = tabs::tools(home, &Settings::of(home, project));
+	let tabs = Tabs::new(tabs::maker(home), &wanted.project, tools);
 	let mut running = Running {
 		home: home.to_owned(),
 		record,
@@ -832,6 +1102,10 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 		tell,
 		came,
 		screen: Buffer::default(),
+		tabs,
+		is_on_line: false,
+		is_away: Arc::clone(&is_away),
+		has_lent: false,
 		looks: Looks::default(),
 		mistakes: Vec::new(),
 		settings_seen: None,
@@ -842,6 +1116,10 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 	// terminal gives no more keys, it ends all the same.
 	let _ = ctrlc::set_handler(move || {
 		ends.store(true, Ordering::Relaxed);
+		// Whatever has the terminal is told by itself; the view ends after it.
+		if is_away.load(Ordering::Relaxed) {
+			return;
+		}
 		thread::sleep(Duration::from_secs(1));
 		put_back();
 		let _ = ratatui::try_restore();
