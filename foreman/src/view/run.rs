@@ -93,16 +93,28 @@ fn settings_at(home: &Path) -> PathBuf {
 	home.join(".claude/foreman/view.toml")
 }
 
+/// Where the person was when they asked for something that takes a while: once
+/// they have gone on, what comes of it is no more what they look at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Asked {
+	/// The project.
+	project: String,
+	/// The screen.
+	screen: Screen,
+	/// The row that was selected.
+	selected: Option<paint::Key>,
+}
+
 /// What came of something that takes a while, and is done beside the view.
 enum Came {
-	/// These files are named, on the screen that was shown.
-	Files(Screen, Vec<Place>),
+	/// These files are named where the person was.
+	Files(Asked, Vec<Place>),
 	/// This is to be said of it, and whether it is bad.
 	Said(String, bool),
-	/// The text of a bead, asked for on this screen.
+	/// The text of a bead.
 	Bead {
-		/// The screen.
-		from: Screen,
+		/// Where it was asked for.
+		from: Asked,
 		/// Its ID and title.
 		title: String,
 		/// Its text.
@@ -209,17 +221,17 @@ impl Running {
 	/// anything.
 	fn hear_of(&mut self) -> bool {
 		let mut has_any = false;
+		let here = self.here();
 		while let Ok(came) = self.came.try_recv() {
 			has_any = true;
 			match came {
 				Came::Said(words, is_bad) => self.control.say(words, is_bad),
 				// The person may have gone on meanwhile.
-				Came::Files(from, places) if from == self.control.screen => {
+				Came::Files(from, places) if from == here => {
 					self.open_one(places);
 				}
 				Came::Bead { from, title, text }
-					if from == self.control.screen
-						&& self.control.over.is_none() =>
+					if from == here && self.control.over.is_none() =>
 				{
 					self.control.notice = None;
 					self.control.go(Screen::Bead { title, text });
@@ -228,6 +240,15 @@ impl Running {
 			}
 		}
 		has_any
+	}
+
+	/// Where the person is now.
+	fn here(&self) -> Asked {
+		Asked {
+			project: self.wanted.project.clone(),
+			screen: self.control.screen.clone(),
+			selected: self.control.selected.clone(),
+		}
 	}
 
 	/// Opens the one file there is, or asks which.
@@ -291,7 +312,7 @@ impl Running {
 	/// Looks beside the view for the files that are named where the person is.
 	fn find_named(&mut self) {
 		let (own, all) = self.texts();
-		let (about, from) = (self.folders(), self.control.screen.clone());
+		let (about, from) = (self.folders(), self.here());
 		let root = PathBuf::from(&self.wanted.project);
 		let tell = self.tell.clone();
 		self.control.say("Looking for the file …", false);
@@ -332,7 +353,7 @@ impl Running {
 	/// Has the text of a bead read, beside the view.
 	fn read_bead(&mut self, id: String) {
 		let root = PathBuf::from(&self.wanted.project);
-		let (tell, from) = (self.tell.clone(), self.control.screen.clone());
+		let (tell, from) = (self.tell.clone(), self.here());
 		self.control.say(format!("Reading {id} …"), false);
 		thread::spawn(move || {
 			let came = match link::tickets::text(&root, &id) {

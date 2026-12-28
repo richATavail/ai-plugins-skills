@@ -1,5 +1,7 @@
 //! Which editor a file is opened with, and how.
 
+mod common;
+
 use std::{
 	fs,
 	path::{Path, PathBuf},
@@ -287,4 +289,32 @@ fn a_file_is_opened_at_its_line() {
 	let since = std::time::Instant::now();
 	assert!(open().is_ok());
 	assert!(since.elapsed().as_secs() < 4);
+}
+
+/// A program that lies in another worktree of the project is as little to be
+/// run as one beside the file.
+#[cfg(unix)]
+#[test]
+fn an_editor_of_another_worktree_is_not_run() {
+	use std::os::unix::fs::PermissionsExt;
+	let ground = common::Ground::new();
+	let root = ground.root.canonicalize().expect("it is there");
+	let tree = ground.worktree("one").canonicalize().expect("it is there");
+	let program = root.join("bin/code");
+	fs::create_dir_all(root.join("bin")).expect("made");
+	fs::write(&program, "#!/bin/sh\necho x > ran\n").expect("written");
+	fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
+		.expect("it may run");
+	touch(&tree, &["a.md"]);
+	let places = Places {
+		path: vec![root.join("bin")],
+		..Places::default()
+	};
+	let shared = Wishes {
+		own: Vec::new(),
+		shared: vec![wish("editor = 'code'")],
+	};
+	let why = open(&tree, (&tree.join("a.md"), 0), &shared, &places);
+	assert!(why.expect_err("refused").contains("inside the project"));
+	assert!(!tree.join("ran").exists());
 }

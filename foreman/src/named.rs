@@ -21,8 +21,9 @@ const AROUND: &[char] = &[
 /// What may stand after one.
 const AFTER: &[char] = &['.', ':', '!', '?'];
 
-/// The most files that a short name may be of to be offered.
-const MOST: usize = 9;
+/// The most files that a short name is looked up in. Fewer have a digit to be
+/// chosen by, but that there are more is said.
+const MOST: usize = 99;
 
 /// The longest name with a space that is looked for.
 const LONGEST: usize = 400;
@@ -268,6 +269,20 @@ fn mended(text: &str) -> Vec<String> {
 	halves.collect()
 }
 
+/// Whether a word is a half of a path that a line's end has cut, as [`mended`]
+/// has them: the first, up to a hyphen or a slash, or the last.
+fn is_half(word: &str, place: &Place) -> bool {
+	let path = Place {
+		line: 0,
+		..place.clone()
+	};
+	let path = path.shown();
+	word.contains('/')
+		&& word.contains(char::is_alphanumeric)
+		&& (path.ends_with(word)
+			|| word.ends_with(['-', '/']) && path.contains(word))
+}
+
 /// The places that a word on the screen names. Of a path that was cut in two at
 /// a line's end it may be a half: then it is the one that `texts` name whole.
 #[must_use]
@@ -284,7 +299,7 @@ pub fn meant<T: AsRef<str>>(
 		let half = with_line(word.trim_matches(AROUND)).0;
 		let half = half.trim_end_matches(AFTER).trim_end_matches(AROUND);
 		found = places(texts, folders);
-		found.retain(|it| half.contains('/') && it.shown().contains(half));
+		found.retain(|it| is_half(half, it));
 	}
 	found
 }

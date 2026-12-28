@@ -8,7 +8,7 @@ use std::{
 };
 
 use common::{Ground, commit};
-use foreman::named::{Folders, places};
+use foreman::named::{Folders, meant, places};
 
 /// A project with some files, and a worktree that has one more.
 fn project() -> (Ground, PathBuf, PathBuf) {
@@ -134,4 +134,30 @@ fn the_worktree_that_the_text_is_about_comes_first() {
 	// A file that is not committed yet is one too.
 	fs::write(tree.join("src/fresh.rs"), "x").expect("written");
 	assert_eq!(of(about, "fresh.rs"), vec![tree]);
+}
+
+/// Only a half of a path is taken for the whole, and a short name leads to all
+/// that go by it.
+#[test]
+fn a_word_is_no_more_than_it_says() {
+	let (_ground, root, _) = project();
+	let folders = Folders::of(&root, &[]);
+	let of = |word: &str| {
+		let text = "read / write docs/old/plan.md";
+		let found = meant(word, &[text], &folders);
+		found
+			.iter()
+			.map(foreman::named::Place::shown)
+			.collect::<Vec<_>>()
+	};
+	let nothing: Vec<String> = Vec::new();
+	assert_eq!(of("/"), nothing);
+	assert_eq!(of("ocs/ol"), nothing);
+	assert_eq!(of("docs/old/"), ["docs/old/plan.md"]);
+	for number in 0..12 {
+		let folder = root.join(format!("n{number}"));
+		fs::create_dir_all(&folder).expect("made");
+		fs::write(folder.join("mod.rs"), "x").expect("written");
+	}
+	assert_eq!(named(&root, &[], "mod.rs").len(), 12);
 }

@@ -283,8 +283,6 @@ fn finding(id: &str, summary: &str) -> Value {
 	})
 }
 
-/// The person's whole way: they find the review from a folder within the
-/// project, decide on what it found, and close it.
 /// Opened by foreman's view, it says how to come back there. Esc leaves what is
 /// open first, as it does in that one.
 #[test]
@@ -305,8 +303,20 @@ fn the_way_back_to_foreman_is_named_and_works() {
 		shown.press(way);
 		assert!(shown.end(), "{way}");
 	}
+	// Who went on by a click goes back a step too.
+	let mut shown = Shown::opened(&project.root(), None, &["--from-foreman"]);
+	shown.see("esc back to foreman");
+	thread::sleep(Duration::from_millis(600));
+	shown.click(shown.place_of("Nothing breaks"));
+	shown.see("esc all reviews");
+	shown.press("\x1b");
+	shown.see("esc back to foreman");
+	shown.press("\x1b");
+	assert!(shown.end());
 }
 
+/// The person's whole way: they find the review from a folder within the
+/// project, decide on what it found, and close it.
 #[test]
 fn a_review_is_read_decided_on_and_closed() {
 	let project = Project::new("complete");

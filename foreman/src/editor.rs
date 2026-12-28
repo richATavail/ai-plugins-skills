@@ -180,7 +180,7 @@ impl Places {
 }
 
 /// Whether an editor's name is one known here, and no path.
-fn is_known(editor: &str) -> bool {
+pub(crate) fn is_known(editor: &str) -> bool {
 	["zed", "zeditor"]
 		.iter()
 		.chain(&JETBRAINS)
@@ -395,6 +395,12 @@ pub fn open(
 	let within = file.strip_prefix(folder).unwrap_or(file);
 	let editor = find(folder, &written(within), wishes, places)?;
 	let name = name(&editor);
+	// The project's other worktrees are as much another person's.
+	let program = real(&editor);
+	let folders = crate::git::worktrees(folder);
+	if folders.iter().any(|it| program.starts_with(&it.folder)) {
+		return Err(format!("the editor '{name}' lies inside the project"));
+	}
 	let mut command = Command::new(&editor);
 	command
 		.args(arguments(&editor, file, line))

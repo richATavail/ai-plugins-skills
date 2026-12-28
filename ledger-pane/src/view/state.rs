@@ -481,6 +481,12 @@ fn ticket_key(item: &Item) -> Option<(String, String)> {
 	}
 }
 
+/// What the keys of an item go by, as it was read: when it had last been
+/// reworded, and whether it is still open. `o` opens a file or the item again.
+fn as_read(item: &Item) -> (Option<String>, bool) {
+	(read_at(item), item.is_outstanding())
+}
+
 /// When a decision had last been reworded, as this item was read.
 fn read_at(item: &Item) -> Option<String> {
 	match &item.kind {
@@ -721,7 +727,7 @@ impl State {
 		}
 		let old = self.rows.get(self.selected).map(Row::key);
 		let old = old.or_else(|| self.missed.take());
-		let read = self.item().and_then(read_at);
+		let read = self.item().map(as_read);
 		self.gather();
 		self.follow_hold();
 		if self.rows.is_empty() {
@@ -732,7 +738,7 @@ impl State {
 		} else {
 			self.select(old.as_ref());
 			let is_same = self.rows.get(self.selected).map(Row::key) == old;
-			if !is_same || self.item().and_then(read_at) != read {
+			if !is_same || self.item().map(as_read) != read {
 				self.surprised = Some(Instant::now());
 			}
 		}
@@ -852,9 +858,22 @@ impl State {
 	/// Whether Esc goes back within this view: out of the details, or up a tier.
 	/// Opened from foreman, it goes no further up than where that led to.
 	pub(crate) fn goes_back(&self) -> bool {
-		let start = self.came_to.as_ref().filter(|_| self.is_from_foreman);
-		let top = start.map_or(0, Place::tier);
+		// Until the person does something, they are where they came to.
+		let start = self.came_to.as_ref().unwrap_or(&self.place);
+		let top = if self.is_from_foreman {
+			start.tier()
+		} else {
+			0
+		};
 		self.is_within() || self.place.tier() > top
+	}
+
+	/// Notes where the person was when they first did something: a key or a
+	/// click may lead on from there.
+	fn sets_out(&mut self) {
+		if self.came_to.is_none() {
+			self.came_to = Some(self.place.clone());
+		}
 	}
 
 	/// Esc, which goes back in every view alike: a step within this one, else
@@ -870,13 +889,17 @@ impl State {
 		None
 	}
 
-	/// Takes note of what a drawing showed.
-	pub(crate) fn saw(&mut self, seen: Seen) {
+	/// Takes note of what a drawing showed. Says whether the details lie
+	/// elsewhere than was known: what the keys do goes by that, so it is to be
+	/// drawn again.
+	pub(crate) fn saw(&mut self, seen: Seen) -> bool {
+		let is_other = self.seen.is_side != seen.is_side;
 		self.seen = seen;
 		self.drawn = (seen.is_side || self.is_open)
 			.then(|| self.selected_key())
 			.flatten();
 		self.scroll = self.scroll.min(seen.further);
+		is_other
 	}
 
 	/// The first line of the list that was shown last.
@@ -1547,9 +1570,7 @@ impl State {
 
 	/// Does what a key pressed in the list does.
 	fn list_key(&mut self, code: KeyCode) -> Option<Act> {
-		if self.came_to.is_none() {
-			self.came_to = Some(self.place.clone());
-		}
+		self.sets_out();
 		let page = isize::try_from(self.seen.page.max(2) - 1).unwrap_or(1);
 		match code {
 			KeyCode::Up | KeyCode::Char('k') => self.step(false),
@@ -1812,6 +1833,7 @@ impl State {
 		if self.mode != Mode::List || row >= self.rows.len() {
 			return;
 		}
+		self.sets_out();
 		self.notice = None;
 		if row == self.selected {
 			self.enter();
@@ -1828,6 +1850,7 @@ impl State {
 		if self.mode != Mode::List {
 			return;
 		}
+		self.sets_out();
 		self.notice = None;
 		while self.place.tier() > tier {
 			self.up();
@@ -2402,6 +2425,23 @@ mod tests {
 		fewer.items.retain(|item| item.id != "D-3");
 		state.take(held(fewer));
 		assert_eq!(tap(&mut state, '1'), None);
+	}
+
+	/// `o` opens a file that an open question names, and a settled question
+	/// again: one that was settled just now is not opened by it.
+	#[test]
+	fn a_question_settled_just_now_is_not_opened_again() {
+		let mut state = view();
+		state.shows_done = true;
+		state.regather();
+		pick(&mut state, "D-1");
+		let mut newer = contents();
+		let item = newer.items.iter_mut().find(|item| item.id == "D-1");
+		item.expect("it is there").settled_at = Some("now".to_owned());
+		state.take(held(newer));
+		assert_eq!(picked(&state), "D-1");
+		assert_eq!(tap(&mut state, 'o'), None);
+		assert!(state.notice.is_some());
 	}
 
 	/// The same goes for a question whose words changed as it was answered.

@@ -828,9 +828,22 @@ impl State {
 	/// Whether Esc goes back within this view: out of the details, or up a tier.
 	/// Opened from foreman, it goes no further up than where that led to.
 	pub(crate) fn goes_back(&self) -> bool {
-		let start = self.came_to.as_ref().filter(|_| self.is_from_foreman);
-		let top = start.map_or(0, Place::tier);
+		// Until the person does something, they are where they came to.
+		let start = self.came_to.as_ref().unwrap_or(&self.place);
+		let top = if self.is_from_foreman {
+			start.tier()
+		} else {
+			0
+		};
 		self.is_within() || self.place.tier() > top
+	}
+
+	/// Notes where the person was when they first did something: a key or a
+	/// click may lead on from there.
+	fn sets_out(&mut self) {
+		if self.came_to.is_none() {
+			self.came_to = Some(self.place.clone());
+		}
 	}
 
 	/// Esc, which goes back in every view alike: a step within this one, else
@@ -846,14 +859,18 @@ impl State {
 		None
 	}
 
-	/// Takes note of what a drawing showed.
-	pub(crate) fn saw(&mut self, seen: Seen) {
+	/// Takes note of what a drawing showed. Says whether the details lie
+	/// elsewhere than was known: what the keys do goes by that, so it is to be
+	/// drawn again.
+	pub(crate) fn saw(&mut self, seen: Seen) -> bool {
+		let is_other = self.seen.is_side != seen.is_side;
 		self.seen = seen;
 		self.drawn = (seen.is_side || self.is_open)
 			.then(|| self.selected_key())
 			.flatten();
 		self.scroll = self.scroll.min(seen.further);
 		self.sums_from = self.sums_from.min(seen.sums);
+		is_other
 	}
 
 	/// The first line of the list that was shown last.
@@ -1161,9 +1178,7 @@ impl State {
 
 	/// Does what a key pressed in the list does.
 	fn list_key(&mut self, code: KeyCode) -> Option<Act> {
-		if self.came_to.is_none() {
-			self.came_to = Some(self.place.clone());
-		}
+		self.sets_out();
 		if self.place == Place::Picking
 			&& let Some(act) = self.picking_key(code)
 		{
@@ -1337,6 +1352,7 @@ impl State {
 		if self.mode != Mode::List || row >= self.rows.len() {
 			return;
 		}
+		self.sets_out();
 		self.notice = None;
 		if self.is_picking() {
 			// Here it does what is done most, as Space does.
@@ -1355,6 +1371,7 @@ impl State {
 	pub(crate) fn click_trail(&mut self, tier: usize) {
 		let is_waiting = matches!(self.new.hand, Hand::Waiting(..));
 		if self.mode == Mode::List && tier == 0 && !is_waiting {
+			self.sets_out();
 			self.notice = None;
 			while self.place != Place::Reviews {
 				self.up();

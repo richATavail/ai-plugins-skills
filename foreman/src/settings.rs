@@ -12,7 +12,7 @@ use std::{collections::BTreeMap, fs, io, path::Path};
 use toml::{Table, Value};
 
 use crate::{
-	editor::{Wish, Wishes},
+	editor::{Wish, Wishes, is_known},
 	git,
 	kind::{Kind, Step},
 	text::line,
@@ -523,31 +523,51 @@ impl Settings {
 		lines.join("\n")
 	}
 
-	/// The editors as settings are written: the person's own, with what counts
-	/// first above.
+	/// The editors as settings are written, with what counts first above: the
+	/// person's own, and beneath them those of the project's file, unless the
+	/// person has one for every file.
 	fn open_toml(&self) -> Vec<String> {
 		let mut lines = vec!["\n[open]".to_owned()];
 		let own = &self.open.own;
-		let editor = own.iter().find_map(|it| it.editor.as_ref());
+		let mut editor = own.iter().find_map(|it| it.editor.as_ref());
+		let has_own = editor.is_some();
+		let shared = self.open.shared.iter().filter(|_| !has_own);
+		editor =
+			editor.or_else(|| shared.clone().find_map(|it| it.editor.as_ref()));
+		let from = |is_own: bool, editor: &str| match (is_own, is_known(editor))
+		{
+			(true, _) => "",
+			(false, true) => "  # from the project's file",
+			(false, false) => {
+				"  # from the project's file, and refused: only you may name it"
+			}
+		};
 		lines.push(editor.map_or_else(
 			|| {
 				"# editor: the reviews' one, else Zed, IntelliJ IDEA or VS Code"
 					.into()
 			},
-			|editor| format!("editor = {}", Value::from(editor.as_str())),
+			|editor| {
+				let note = from(has_own, editor);
+				format!("editor = {}{note}", Value::from(editor.as_str()))
+			},
 		));
-		let mut with: Vec<&(String, String)> = Vec::new();
-		for one in own.iter().flat_map(|it| &it.with) {
-			if !with.iter().any(|it| it.0 == one.0) {
-				with.push(one);
+		let mut with: Vec<(&String, &String, bool)> = Vec::new();
+		let all = own.iter().map(|it| (it, true));
+		for (wish, is_own) in all.chain(shared.map(|it| (it, false))) {
+			for (pattern, editor) in &wish.with {
+				if !with.iter().any(|it| it.0 == pattern) {
+					with.push((pattern, editor, is_own));
+				}
 			}
 		}
 		if !with.is_empty() {
 			lines.push("\n[open.with]".into());
 		}
-		lines.extend(with.iter().map(|(pattern, editor)| {
+		lines.extend(with.iter().map(|(pattern, editor, is_own)| {
 			let quoted = |text: &str| Value::from(text).to_string();
-			format!("{} = {}", quoted(pattern), quoted(editor))
+			let note = from(*is_own, editor);
+			format!("{} = {}{note}", quoted(pattern), quoted(editor))
 		}));
 		lines
 	}
@@ -599,6 +619,25 @@ mod tests {
 		assert_eq!(again.to_toml(), settings.to_toml());
 		assert_eq!(again.mistakes, Vec::<String>::new());
 		assert_eq!((again.share, again.break_bytes), (Some(40 * GB), 3 * GB));
+	}
+
+	/// What the project's file says of editors is shown as its own, and only
+	/// where it counts.
+	#[test]
+	fn an_editor_of_the_projects_file_is_shown_as_that() {
+		let shared =
+			"[open]\neditor = \"code\"\n[open.with]\n\"*.md\" = \"vim\"\n";
+		let shown = from("", shared, "").to_toml();
+		assert!(
+			shown.contains("editor = \"code\"  # from the project's file\n"),
+			"{shown}"
+		);
+		assert!(
+			shown.contains("\"vim\"  # from the project's file, and refused")
+		);
+		let shown = from("[open]\neditor = \"zed\"\n", shared, "").to_toml();
+		assert!(shown.contains("editor = \"zed\""), "{shown}");
+		assert!(!shown.contains("vim"), "{shown}");
 	}
 
 	#[test]

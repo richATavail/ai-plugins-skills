@@ -830,7 +830,7 @@ impl Running {
 						draw(frame, &self.state, &self.looks, &self.mistakes);
 				})?;
 				self.screen.clone_from(done.buffer);
-				self.state.saw(places.seen);
+				let is_other = self.state.saw(places.seen);
 				if (&places.options, &places.asked)
 					!= (&self.places.options, &self.places.asked)
 				{
@@ -840,7 +840,7 @@ impl Running {
 					self.keys_still = Instant::now();
 				}
 				self.places = places;
-				is_new = false;
+				is_new = is_other;
 			}
 			let wait = if self.asker.is_waiting() { SOON } else { WAIT };
 			let until =

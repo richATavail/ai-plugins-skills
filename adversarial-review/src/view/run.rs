@@ -939,7 +939,7 @@ impl Running {
 					places =
 						draw(frame, &self.state, &self.looks, &self.mistakes);
 				})?;
-				self.state.saw(places.seen);
+				let is_other = self.state.saw(places.seen);
 				if (&places.options, &places.asked)
 					!= (&self.places.options, &self.places.asked)
 				{
@@ -951,7 +951,7 @@ impl Running {
 				self.places = places;
 				// What is shown now may be another finding than the code is of,
 				// which is known only once it is drawn.
-				is_new = self.look_at_code();
+				is_new = self.look_at_code() | is_other;
 			}
 			let until = LOOK.saturating_sub(looked.elapsed()).min(WAIT);
 			if waiting.is_empty() {

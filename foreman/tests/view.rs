@@ -1491,3 +1491,59 @@ fn a_bead_of_the_plan_is_read_and_its_files_open() {
 	shown.see("Enter reads it");
 	shown.quit();
 }
+
+/// A name at the end of a row is read by itself, whatever stands to the right of
+/// it; and files that are found only once the person has gone on to another row
+/// are not offered there.
+#[test]
+fn a_file_is_that_of_the_row_it_was_asked_on() {
+	let project = Project::at_work();
+	let told = editor(&project);
+	let root = &project.ground.root;
+	fs::create_dir_all(root.join("docs/old")).expect("made");
+	commit(root, "docs/rules.md", "x");
+	commit(root, "docs/old/rules.md", "x");
+	let bin = project.home().join("bin");
+	fs::create_dir(&bin).expect("made");
+	let path = env::var("PATH").expect("there is one");
+	let git = env::split_paths(&path)
+		.map(|folder| folder.join("git"))
+		.find(|it| it.is_file())
+		.expect("git is there");
+	let script = format!(
+		"#!/bin/sh\ncase \"$*\" in *--cached*) sleep 2;; esac\nexec '{}' \"$@\"\n",
+		git.display()
+	);
+	fs::write(bin.join("git"), script).expect("it is written");
+	let mode = fs::Permissions::from_mode(0o755);
+	fs::set_permissions(bin.join("git"), mode).expect("it may be run");
+	let answer = project.home().join(".claude/ledger-pane/bin/answer.json");
+	let asks = |title: &str| {
+		let text = fs::read_to_string(&answer).expect("it is there");
+		let mut all: Value = serde_json::from_str(&text).expect("it is JSON");
+		all["decisions"][0]["title"] = json!(title);
+		fs::write(&answer, all.to_string()).expect("it is written");
+	};
+	asks("Change docs/rules.md:1");
+	let mut shown = Shown::with(&project, (128, 44), Some(&bin));
+	shown.see("Change docs/rules.md:1");
+	shown.click("Change");
+	shown.press_for("o", "docs/rules.md:1 is open in my editor");
+	let text = fs::read_to_string(told).expect("it was started");
+	assert!(text.contains("docs/rules.md"), "{text}");
+	asks("Which rules.md counts?");
+	shown.see("Which rules.md counts?");
+	thread::sleep(Duration::from_millis(1500));
+	shown.press_for("o", "Which file?");
+	shown.press("\x1b");
+	shown.lose("Which file?");
+	shown.press("o");
+	shown.see("Looking for the file");
+	shown.press(DOWN);
+	let begun = Instant::now();
+	while begun.elapsed() < Duration::from_millis(3500) {
+		shown.take();
+		assert!(!shown.text().contains("Which file?"), "{}", shown.text());
+	}
+	shown.quit();
+}

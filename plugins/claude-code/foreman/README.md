@@ -174,10 +174,11 @@ Nothing is written into your project by itself: `foreman plan --markdown > docs/
 error. A click on a file's name there does the same. The ledger's terminal view has it too, from version 3.6.0 on.
 
 - **A word is a file only if it is there**: in the project, or in a worktree of it. For a piece its own worktree comes first. A short
-  name such as `plan.md` counts where a file of git's ends so. If several do, you are asked which. Nothing outside the project is opened.
+  name such as `plan.md` counts where a file of git's ends so. If several do, you are asked which, among
+  the first nine. Nothing outside the project is opened.
 - `src/pay.rs:42` opens at that line, in editors known to take one: Zed, VS Code and its like, and the JetBrains IDEs.
-- **Which editor:** the one that you set, else the one you set for adversarial-review, else Zed, IntelliJ IDEA or VS Code, whichever is
-  there. You can set one for each kind of file, for all projects or for one:
+- **Which editor:** the one that you set, else the one in the project's `foreman.toml`, else the one you set for adversarial-review,
+  else Zed, IntelliJ IDEA or VS Code, whichever is there. You can set one for each kind of file, for all projects or for one:
 
 ```toml
 [open]

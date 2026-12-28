@@ -1433,6 +1433,29 @@ fn it_opens_in_a_topic() {
 	shown.see("› payments");
 	shown.press("q");
 	assert!(shown.end());
+	// From foreman, Esc leads back there from where that led to, and a step at a
+	// time from where a click did.
+	let options = ["--from-foreman", "--decision", &id];
+	let mut shown = Shown::within(&held.path, &options, Some(&folder));
+	shown.see("Which provider?");
+	shown.see("esc back to foreman");
+	shown.press("\x1b");
+	assert!(shown.end());
+	let mut shown =
+		Shown::within(&held.path, &["--from-foreman"], Some(&folder));
+	shown.see("esc back to foreman");
+	thread::sleep(STILL);
+	for _ in 0..2 {
+		let at = shown.place_of("payments");
+		shown.click(at);
+		thread::sleep(STILL);
+	}
+	shown.see("› payments");
+	shown.see("q back to foreman");
+	shown.press("\x1b");
+	shown.see("esc back to foreman");
+	shown.press("\x1b");
+	assert!(shown.end());
 	let options = ["--topic", "nowhere"];
 	let mut shown = Shown::within(&held.path, &options, Some(&folder));
 	shown.see("has no topic nowhere");

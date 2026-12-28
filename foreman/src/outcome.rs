@@ -98,32 +98,11 @@ pub struct Evidence<'a> {
 /// `**` for any folders, and a pattern that ends in `/` for all in that folder.
 /// Everything else is taken as written.
 pub(crate) fn is_like(pattern: &str, file: &str) -> bool {
-	/// Whether one name is like one part of a pattern.
-	fn is_name(pattern: &str, name: &str) -> bool {
-		let Some((first, rest)) = pattern.split_once('*') else {
-			return pattern == name;
-		};
-		let Some(name) = name.strip_prefix(first) else {
-			return false;
-		};
-		name.char_indices()
-			.map(|(at, _)| at)
-			.chain([name.len()])
-			.any(|at| is_name(rest, &name[at..]))
-	}
-	/// Whether the names of a path are like the parts of a pattern.
-	fn is_path(pattern: &[&str], names: &[&str]) -> bool {
-		match (pattern.split_first(), names.split_first()) {
-			(None, None) => true,
-			(Some((&"**", rest)), _) => {
-				(0..=names.len()).any(|at| is_path(rest, &names[at..]))
-			}
-			(Some((part, rest)), Some((name, names))) => {
-				is_name(part, name) && is_path(rest, names)
-			}
-			_ => false,
-		}
-	}
+	let is_name = |pattern: &str, name: &str| {
+		let pattern: Vec<char> = pattern.chars().collect();
+		let name: Vec<char> = name.chars().collect();
+		fits(&pattern, &name, |it| *it == '*', |one, other| one == other)
+	};
 	let whole = if pattern.ends_with('/') {
 		format!("{pattern}**")
 	} else {
@@ -131,7 +110,47 @@ pub(crate) fn is_like(pattern: &str, file: &str) -> bool {
 	};
 	let parts: Vec<&str> = whole.split('/').collect();
 	let names: Vec<&str> = file.split('/').collect();
-	is_path(&parts, &names)
+	fits(
+		&parts,
+		&names,
+		|it| *it == "**",
+		|one, name| is_name(one, name),
+	)
+}
+
+/// Whether some things are like the parts of a pattern, of which some stand for
+/// any number of them. Only the last of those that was met is ever tried with
+/// more: the pattern may be another person's, and to try them all with all
+/// could take longer than anybody waits.
+fn fits<P, N>(
+	pattern: &[P],
+	names: &[N],
+	is_any: impl Fn(&P) -> bool,
+	is_one: impl Fn(&P, &N) -> bool,
+) -> bool {
+	let (mut part, mut at) = (0, 0);
+	// Where the last that stands for any is, and up to where it goes.
+	let mut any: Option<(usize, usize)> = None;
+	while at < names.len() {
+		match pattern.get(part) {
+			Some(one) if is_any(one) => {
+				any = Some((part, at));
+				part += 1;
+			}
+			Some(one) if is_one(one, &names[at]) => {
+				part += 1;
+				at += 1;
+			}
+			_ => {
+				let Some((last, to)) = any else {
+					return false;
+				};
+				any = Some((last, to + 1));
+				(part, at) = (last + 1, to + 1);
+			}
+		}
+	}
+	pattern[part..].iter().all(is_any)
 }
 
 /// That an older result still counts, as the orchestrator said.
@@ -559,6 +578,17 @@ pub fn may_hold_a_fault(
 #[cfg(test)]
 mod tests {
 	use super::is_like;
+
+	/// A pattern may be another person's. With each star tried against each
+	/// place this would not end.
+	#[test]
+	fn no_pattern_takes_long() {
+		let name = "a".repeat(200);
+		assert!(!is_like(&format!("{}b", "*a".repeat(40)), &name));
+		assert!(is_like(&"*a".repeat(40), &name));
+		let path = "a/".repeat(200);
+		assert!(!is_like(&format!("{}b", "**/a/".repeat(40)), &path));
+	}
 
 	#[test]
 	fn a_pattern_names_files_and_no_more() {

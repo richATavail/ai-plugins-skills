@@ -2073,7 +2073,7 @@ fn foot(
 			}
 			if places.len() > 9 {
 				let words = format!(
-					"and {} more: select the row that names it, or click on it",
+					"and {} more: a click on a name asks only for that one",
 					places.len() - 9
 				);
 				lines.push((Tag::Field, Row::plain(vec![muted(words)])));
@@ -2253,13 +2253,12 @@ pub(crate) fn sheet(
 	sheet
 }
 
-/// A row's text.
+/// A row's text, with a space where its two sides meet.
 fn text_of(row: &Row) -> String {
-	row.left
-		.iter()
-		.chain(&row.right)
-		.map(|it| it.text.as_str())
-		.collect()
+	let of = |parts: &[Part]| -> String {
+		parts.iter().map(|it| it.text.as_str()).collect()
+	};
+	format!("{} {}", of(&row.left), of(&row.right))
 }
 
 /// The texts in which a file may be named where the person is: those of the
@@ -2289,7 +2288,11 @@ pub(crate) fn texts(
 				.questions
 				.iter()
 				.filter(|it| it.decision.id == *id)
-				.flat_map(|it| &it.decision.options)
+				.flat_map(|it| {
+					// Whole, where the row has no room for all of it.
+					let title = std::iter::once(&it.decision.title);
+					title.chain(&it.decision.options)
+				})
 				.cloned()
 				.collect(),
 			Some(Key::Piece(id) | Key::Flag(id)) => found
