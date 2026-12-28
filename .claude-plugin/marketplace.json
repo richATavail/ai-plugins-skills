@@ -21,8 +21,8 @@
       "name": "foreman",
       "source": {
         "source": "archive",
-        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/foreman-0.2.1/foreman.zip",
-        "sha256": "95b4de5b3de87af92f0c3ced0e2e430a321e36625bc0494659753dd58a434112"
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/foreman-0.3.0/foreman.zip",
+        "sha256": "1c99aa500726b32186ef459a8573609766b78b9941b7fe34f57b5f9c14794bc0"
       }
     },
     {
