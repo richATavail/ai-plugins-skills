@@ -296,6 +296,17 @@ impl Place {
 		all
 	}
 
+	/// Adds the folders of all worktrees, also where each keeps its own.
+	pub(crate) fn span(&mut self) {
+		for tree in self.every() {
+			let folder = tree.join(FOLDER);
+			// One that is a link would be another project's.
+			if !folder.is_symlink() && !self.folders.contains(&folder) {
+				self.folders.push(folder);
+			}
+		}
+	}
+
 	/// Every worktree of the repository, also where each keeps its own.
 	pub(crate) fn every(&self) -> Vec<PathBuf> {
 		if self.worktrees.is_empty() {

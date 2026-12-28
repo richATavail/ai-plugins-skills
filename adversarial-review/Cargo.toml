@@ -24,6 +24,8 @@ serde_json = { version = "1", features = ["preserve_order"] }
 # Names the set of files a person confirmed.
 sha2 = "0.10"
 toml = "1"
+# What a screen has to do to be shown here or in another program.
+tool-screen = { path = "../tool-screen" }
 # How many columns a character takes, as Ratatui counts it.
 unicode-segmentation = "1"
 unicode-width = "0.2"

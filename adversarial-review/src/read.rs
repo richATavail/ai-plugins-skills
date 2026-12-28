@@ -17,7 +17,7 @@ use crate::{
 	cost,
 	place::{Place, reviewed},
 	run::{Run, STATUSES, conclusions},
-	runs::{FOLDER, changed_at},
+	runs::changed_at,
 	time,
 };
 
@@ -93,16 +93,10 @@ pub fn reviews(
 	if !project.is_dir() {
 		return Err(format!("{} is no folder", project.display()));
 	}
-	let place = Place::of(project, home)?;
-	let mut folders = place.folders.clone();
-	for tree in place.every() {
-		let folder = tree.join(FOLDER);
-		// One that is a link would be another project's.
-		if !folder.is_symlink() && !folders.contains(&folder) {
-			folders.push(folder);
-		}
-	}
-	let mut runs: Vec<PathBuf> = folders
+	let mut place = Place::of(project, home)?;
+	place.span();
+	let mut runs: Vec<PathBuf> = place
+		.folders
 		.iter()
 		.filter_map(|folder| fs::read_dir(folder).ok())
 		.flatten()

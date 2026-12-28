@@ -922,7 +922,12 @@ fn trail(state: &State) -> Vec<String> {
 		Place::Findings(_) => {
 			trail.extend(state.review().map(|review| when(state, review)));
 		}
-		Place::Kinds | Place::Picking => trail.push("new review".to_owned()),
+		Place::Kinds | Place::Picking => {
+			trail.push(state.begins_in.as_ref().map_or_else(
+				|| "new review".to_owned(),
+				|name| format!("new review of {}", plain_line(name)),
+			));
+		}
 	}
 	trail
 }
@@ -957,10 +962,10 @@ fn tally(state: &State, is_short: bool) -> Pieces {
 		let older = open().filter(|one| one.is_older).count();
 		counts.push((older, Tag::Muted, "older", " older"));
 	} else {
-		let open = state.reviews.iter();
+		let open = state.listed();
 		let open = open.filter(|one| one.standing() != Standing::Running);
 		let open = open.map(|one| one.open()).sum();
-		let running = state.reviews.iter().filter(|one| {
+		let running = state.listed().filter(|one| {
 			one.standing() == Standing::Running
 				&& one.stopped_for(state.now).is_none()
 		});
@@ -1071,6 +1076,9 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 			}
 			if is_within {
 				keys.push("esc all reviews");
+			}
+			if !is_within && state.only.is_some() {
+				keys.push("a all reviews");
 			}
 			keys.push("n new review");
 			if !is_within && !state.rows.is_empty() {
@@ -1347,12 +1355,14 @@ fn draw_sums(part: &mut Part<'_, '_>, state: &State) -> usize {
 }
 
 /// Draws the list of keys in place of everything else.
-fn draw_help(part: &mut Part<'_, '_>) {
+fn draw_help(part: &mut Part<'_, '_>, state: &State) {
 	part.clear();
 	let room = usize::from(part.at.width);
 	let beside = room >= 80;
 	let mut y = 1;
-	for (key, does) in HELP {
+	let of_some = [("a", "all of the project's reviews again")];
+	let of_some = of_some.into_iter().filter(|_| state.only.is_some());
+	for (key, does) in HELP.into_iter().chain(of_some) {
 		let lead = if beside {
 			format!(" {key:<31}")
 		} else {
@@ -1785,6 +1795,12 @@ fn empty_words(state: &State) -> (String, Option<Tag>) {
 			Ok(_) => ("Nothing was found.".to_owned(), None),
 		},
 		_ if state.hidden > 0 => ("Every review is closed.".to_owned(), None),
+		_ if state.only.is_some() => (
+			"Nothing here was reviewed yet. n starts a review, and a shows all \
+			 of the project."
+				.to_owned(),
+			None,
+		),
 		_ => (
 			"No review was made in this project yet. n starts one.".to_owned(),
 			None,
@@ -2243,14 +2259,14 @@ fn notices(
 	lines.into_iter().take(3).map(marked).collect()
 }
 
-/// Draws the whole view, and says what is where.
+/// Draws the whole view into this part of the window, and says what is where.
 pub(crate) fn draw(
 	frame: &mut Frame<'_>,
+	all: Rect,
 	state: &State,
 	looks: &Looks,
 	mistakes: &[Mistake],
 ) -> Places {
-	let all = frame.area();
 	let mut places = Places::default();
 	if all.width < SMALLEST.0 || all.height < SMALLEST.1 {
 		let words = "Too small to show the reviews";
@@ -2292,7 +2308,7 @@ pub(crate) fn draw(
 		}
 	});
 	if state.mode == Mode::Help {
-		part(Tag::List, body, &mut draw_help);
+		part(Tag::List, body, &mut |part| draw_help(part, state));
 		return places;
 	}
 	if state.mode == Mode::Sums {
@@ -2514,7 +2530,7 @@ export async function charge(card: Card, order: Order) {
 			Terminal::new(TestBackend::new(wide, high)).expect("it is made");
 		let mut places = Places::default();
 		terminal
-			.draw(|frame| places = draw(frame, state, looks, &[]))
+			.draw(|frame| places = draw(frame, frame.area(), state, looks, &[]))
 			.expect("it is drawn");
 		(terminal.backend().buffer().clone(), places)
 	}

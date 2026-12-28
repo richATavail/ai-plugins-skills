@@ -4,7 +4,7 @@
 
 use std::{
 	collections::HashSet,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	rc::Rc,
 	time::{Duration, Instant, SystemTime},
 };
@@ -13,6 +13,8 @@ use jiff::tz::TimeZone;
 use ratatui::crossterm::event::{
 	KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
 };
+
+use tool_screen::Unsent;
 
 use super::{
 	code::Code,
@@ -303,8 +305,11 @@ pub(crate) struct State {
 	pub(crate) is_from_foreman: bool,
 	/// Where it was when the first key was pressed.
 	came_to: Option<Place>,
-	/// The project's folder.
+	/// The folder that a review begun here is of: the project's, or one of its
+	/// worktrees.
 	pub(crate) root: PathBuf,
+	/// That worktree's name, where it is another folder than the project's.
+	pub(crate) begins_in: Option<String>,
 	/// Its name: the folder's.
 	pub(crate) project: String,
 	/// Where the person is.
@@ -313,6 +318,8 @@ pub(crate) struct State {
 	pub(crate) new: New,
 	/// The project's reviews, the newest first.
 	pub(crate) reviews: Vec<Rc<Review>>,
+	/// The only ones that are listed, by their IDs; `None` for all.
+	pub(crate) only: Option<HashSet<String>>,
 	/// The worktrees there are, where they share one place for their reviews.
 	pub(crate) worktrees: Vec<String>,
 	/// Whether the reviews are of several, so that each is to say of which.
@@ -373,9 +380,11 @@ impl State {
 			came_to: None,
 			project: name.to_string_lossy().into_owned(),
 			root,
+			begins_in: None,
 			place: Place::Reviews,
 			new: New::default(),
 			reviews: Vec::new(),
+			only: None,
 			worktrees: Vec::new(),
 			names_worktrees: false,
 			rows: Vec::new(),
@@ -401,6 +410,71 @@ impl State {
 			zone,
 			is_read: false,
 		}
+	}
+
+	/// The reviews that are listed, but for the closed ones that are hidden.
+	pub(crate) fn listed(&self) -> impl Iterator<Item = &Rc<Review>> {
+		let is_wanted = |one: &&Rc<Review>| {
+			let only = self.only.as_ref();
+			only.is_none_or(|only| only.contains(&one.id))
+		};
+		self.reviews.iter().filter(is_wanted)
+	}
+
+	/// Goes to the list with only these reviews, or all of them, from wherever
+	/// the person is by now. A new one is of the folder `root` from now on; if
+	/// it `is_elsewhere`, and not in the project's own, that is said.
+	pub(crate) fn come_to(
+		&mut self,
+		reviews: Option<Vec<String>>,
+		root: &Path,
+		is_elsewhere: bool,
+	) {
+		self.put_aside();
+		self.came_to = None;
+		if self.root != root {
+			self.new = New::default();
+			self.root = root.to_owned();
+		} else if matches!(self.new.hand, Hand::Waiting(..)) {
+			(self.new.hand, self.new.awaited) = (Hand::Choosing, None);
+		}
+		let name = root.file_name().unwrap_or(root.as_os_str());
+		self.begins_in =
+			is_elsewhere.then(|| name.to_string_lossy().into_owned());
+		self.only = reviews.map(|all| all.into_iter().collect());
+		self.place = Place::Reviews;
+		self.gather();
+		self.selected = 0;
+		self.close();
+	}
+
+	/// What was typed and is not sent, in this project.
+	pub(crate) fn unsent(&self, project: &str) -> Vec<Unsent> {
+		let aside = self.drafts.iter().map(|one| (&one.finding, &one.review));
+		let open = match &self.mode {
+			Mode::Writing(about, _, field) if !field.text().is_empty() => {
+				Some((&about.finding.id, &about.review))
+			}
+			_ => None,
+		};
+		let all = aside.chain(open).map(|(finding, review)| Unsent {
+			project: project.to_owned(),
+			of: format!("{finding} of the review {review}"),
+		});
+		let mut all: Vec<Unsent> = all.collect();
+		// Several may be for one finding.
+		all.sort();
+		all.dedup();
+		all
+	}
+
+	/// How many of the project's reviews are at work, or have findings that
+	/// wait.
+	pub(crate) fn open_count(&self) -> usize {
+		let is_open = |one: &&Rc<Review>| {
+			matches!(one.standing(), Standing::Running | Standing::Open)
+		};
+		self.reviews.iter().filter(is_open).count()
 	}
 
 	/// The review whose findings are shown, or that is selected.
@@ -486,7 +560,7 @@ impl State {
 				// One of another worktree may be about the same.
 				let of = &written.facts.worktree;
 				let is_here = if of.is_empty() {
-					one.folder.starts_with(&self.root)
+					one.folder.ancestors().nth(2) == Some(&*self.root)
 				} else {
 					*of == told(&self.root)
 				};
@@ -500,6 +574,9 @@ impl State {
 			changes: None,
 			..New::default()
 		};
+		if let Some(only) = &mut self.only {
+			only.insert(id.clone());
+		}
 		if matches!(self.place, Place::Kinds | Place::Picking) {
 			self.go_to(id);
 			self.say("The review has begun.", false);
@@ -748,11 +825,12 @@ impl State {
 			return;
 		}
 		let Place::Findings(id) = &self.place else {
-			let mut shown = self.reviews.clone();
+			let mut shown: Vec<_> = self.listed().cloned().collect();
+			let all = shown.len();
 			if !self.shows_closed {
 				shown.retain(|one| one.standing() != Standing::Closed);
 			}
-			self.hidden = self.reviews.len() - shown.len();
+			self.hidden = all - shown.len();
 			self.rows = shown.into_iter().map(Row::Review).collect();
 			return;
 		};
@@ -1211,6 +1289,12 @@ impl State {
 			}
 			KeyCode::Char('v') => self.switch_layout(),
 			KeyCode::Char('n') => self.begin(),
+			KeyCode::Char('a')
+				if self.place == Place::Reviews && self.only.is_some() =>
+			{
+				self.only = None;
+				self.regather();
+			}
 			KeyCode::Char('o') => {
 				let finding = self.finding()?.clone();
 				return Some(Act::Open(Box::new(finding)));
