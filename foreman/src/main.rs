@@ -24,7 +24,7 @@ Usage:
   foreman run [--piece <W-12> | --wave <name>] --as <kind> [options] -- <command>
   foreman view           show the work of this project in this terminal
   foreman view --looks   print the view's looks, to change them
-  foreman plan           print the plan of this project's work
+  foreman plan [P-1]     print the plan of this project's work
   foreman plan --markdown  the same as a table for a document
   foreman plan --export    the same as a file, to make it again from
   foreman settings       print the settings in force in this project
@@ -148,29 +148,71 @@ fn show() -> Result<String, String> {
 		.map_err(|error| error.to_string())
 }
 
-/// The latest plan of the project's work, in words or in the form asked for.
-fn plan(form: &str) -> Result<String, String> {
+/// A plan of the project's work, in words or in the form asked for: the latest,
+/// or that whose number is given.
+fn plan(rest: &[&str]) -> Result<String, String> {
 	let words = |why: foreman::trouble::Trouble| why.to_string();
+	let mut form = "";
+	let mut wanted: Option<u32> = None;
+	for &word in rest {
+		let number = word.get(..2).filter(|it| it.eq_ignore_ascii_case("P-"));
+		let number = number.and_then(|_| word.get(2..)?.parse().ok());
+		match word {
+			"--markdown" | "--export" if form.is_empty() => form = word,
+			_ if number.is_some() && wanted.is_none() => wanted = number,
+			_ => {
+				return Err(format!(
+					"give a plan's number, such as P-1, and --markdown or \
+					 --export, not {}",
+					foreman::text::line(word)
+				));
+			}
+		}
+	}
+	let none = || Err("there is no such plan in this project".to_owned());
 	let here = env::current_dir()
 		.map_err(|error| format!("this folder cannot be read: {error}"))?;
 	let (home, project) = (home()?, project::of(&here).map_err(words)?);
 	let path = foreman::ask::record(&home);
 	if !path.exists() {
-		return Err("there is no plan in this project".into());
+		return none();
 	}
 	let store = foreman::store::Store::open(&path).map_err(words)?;
-	let keepers =
-		foreman::plan::keepers(store.read(), &project).map_err(words)?;
-	let found = plan_page::look(
-		store.read(),
+	let read = store.read();
+	let open: Vec<foreman::plan::Kept> = foreman::plan::all_open(read)
+		.map_err(words)?
+		.into_iter()
+		.filter(|it| it.project == project)
+		.collect();
+	let id = wanted.map(foreman::plan::PlanId);
+	let Some(id) = id.or_else(|| open.first().map(|it| it.id)) else {
+		return none();
+	};
+	let found = foreman::plan::load(read, &project, id).map_err(words)?;
+	let Some(found) = found else {
+		return none();
+	};
+	let owner = open.iter().find(|it| it.id == id);
+	let owner: Vec<String> =
+		owner.map(|it| it.owner.clone()).into_iter().collect();
+	if wanted.is_none() {
+		for it in open.iter().filter(|it| it.id != id) {
+			let _ = writeln!(
+				io::stderr(),
+				"foreman: there is also {0} {1}: foreman plan {0}",
+				it.id,
+				foreman::text::line(&it.name)
+			);
+		}
+	}
+	let (look, troubles) = plan_page::look_at(
+		read,
 		(&home, &project),
-		&keepers,
+		(found, &owner),
 		foreman::text::Moment::now(),
 		&mut plan_page::Kept::default(),
-	);
-	let Some((look, troubles)) = found.map_err(words)? else {
-		return Err("there is no plan in this project".into());
-	};
+	)
+	.map_err(words)?;
 	// A document is not written from half of what it says.
 	if form == "--markdown" && !troubles.is_empty() {
 		return Err(troubles.join("; "));
@@ -221,8 +263,7 @@ fn run(arguments: &[String]) -> Result<String, String> {
 		["view"] => show(),
 		["view", "--looks"] => looks(),
 		["settings"] => settings(),
-		["plan"] => plan(""),
-		["plan", form @ ("--markdown" | "--export")] => plan(form),
+		["plan", ref rest @ ..] => plan(rest),
 		_ => Err("this was not understood; see --help".into()),
 	}
 }

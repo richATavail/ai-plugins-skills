@@ -307,8 +307,11 @@ CREATE TABLE plans (
   decision TEXT,
   approved_at INTEGER,
   created_at INTEGER NOT NULL,
+  began INTEGER NOT NULL,
   seen_main TEXT,
-  is_stirred INTEGER NOT NULL DEFAULT 0,
+  is_held_back INTEGER NOT NULL DEFAULT 0,
+  seen INTEGER,
+  is_due INTEGER NOT NULL DEFAULT 0,
   looked_at INTEGER NOT NULL DEFAULT 0,
   closed_at INTEGER,
   PRIMARY KEY (project, number)
@@ -331,7 +334,6 @@ CREATE TABLE plan_rows (
   dropped_why TEXT,
   dropped_at INTEGER,
   added_at INTEGER NOT NULL,
-  waits_since INTEGER,
   PRIMARY KEY (project, plan, number)
 );
 CREATE TABLE plan_ties (

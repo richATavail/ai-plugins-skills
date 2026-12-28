@@ -69,55 +69,83 @@ pub fn look(
 	let Some(plan) = plan::of(read, project, sessions)? else {
 		return Ok(None);
 	};
+	look_at(read, (home, project), (plan, sessions), now, kept).map(Some)
+}
+
+/// One plan, as [`look`] gives that of a session.
+///
+/// # Errors
+/// That the record could not be read.
+pub fn look_at(
+	read: &Connection,
+	(home, project): (&Path, &str),
+	(plan, sessions): (Plan, &[String]),
+	now: Moment,
+	kept: &mut Kept,
+) -> Result<(Look, Vec<String>)> {
 	let mut troubles = Vec::new();
-	for (id, name) in plan::others(read, project, sessions, plan.id)? {
-		troubles.push(format!(
-			"another plan is open here too, {id} {}: it is shown once {} is \
-			 closed",
-			line(&name),
-			plan.id
-		));
-	}
-	let has_tickets = plan.rows.iter().any(|row| !row.tickets.is_empty());
-	let beads = if has_tickets {
+	let beads = if plan.has_tickets() {
 		match kept.beads(project, now) {
-			Link::Read(beads) => beads,
+			Link::Read(beads) => Some(beads),
 			Link::Failed(why) => {
 				troubles.push(format!(
-					"bd did not answer, so the plan's tickets are not known: {}",
+					"bd did not answer, so the plan's tickets, and the pieces \
+					 on them, are not known: {}",
 					line(&why)
 				));
-				Arc::default()
+				None
 			}
 			Link::NeedsUpdate => {
 				troubles.push(
-					"bd's answer was not understood, so the plan's tickets are \
-					 not known"
+					"bd's answer was not understood, so the plan's tickets, and \
+					 the pieces on them, are not known"
 						.into(),
 				);
-				Arc::default()
+				None
 			}
 			// A project may track its tickets elsewhere, or not at all.
-			_ => Arc::default(),
+			_ => Some(Arc::default()),
 		}
 	} else {
-		Arc::default()
+		None
 	};
-	let undecided = undecided(&plan, (home, project), now, &mut troubles);
+	let decided = decided(&plan, (home, project), now, &mut troubles);
 	let known = plan::Known {
 		pieces: &piece::all(read, project, Which::All)?,
-		beads: &beads,
-		undecided: &undecided,
+		beads: beads.as_ref(),
+		decided: &decided,
 		sessions,
 	};
-	Ok(Some((plan::look(plan, known), troubles)))
+	Ok((plan::look(plan, known), troubles))
 }
 
-/// The decisions that a plan's rows wait for and that the person has not made.
-/// One that the ledger does not tell of, that closed by itself or that was
-/// dropped counts as open: a row that waits for the person must not begin by
-/// mistake.
-fn undecided(
+/// Says of the session's other open plans that they are not shown.
+///
+/// # Errors
+/// That the record could not be read.
+pub fn not_shown(
+	read: &Connection,
+	project: &str,
+	shown: PlanId,
+) -> Result<Vec<String>> {
+	let others = plan::others(read, project, shown)?;
+	Ok(others
+		.into_iter()
+		.map(|it| {
+			format!(
+				"this session has another open plan, {} {}: it is shown once \
+				 {shown} is closed",
+				it.id,
+				line(&it.name)
+			)
+		})
+		.collect())
+}
+
+/// The decisions that a plan's rows wait for and that the person has made. One
+/// that the ledger does not tell of, that closed by itself or that was dropped
+/// is not among them: a row that waits for the person must not begin by mistake.
+fn decided(
 	plan: &Plan,
 	(home, project): (&Path, &str),
 	now: Moment,
@@ -126,11 +154,10 @@ fn undecided(
 	let ids: Vec<String> = plan
 		.rows
 		.iter()
-		.filter(|row| !row.is_over())
 		.flat_map(|row| row.waits_for.iter().cloned())
 		.collect();
 	if ids.is_empty() || !Settings::of(home, Path::new(project)).reads_ledger {
-		return ids;
+		return Vec::new();
 	}
 	let read = ledger::read(home, project, now, &ids);
 	let Some(found) = read.read() else {
@@ -142,15 +169,12 @@ fn undecided(
 					.into(),
 			);
 		}
-		return ids;
+		return Vec::new();
 	};
 	ids.into_iter()
 		.filter(|id| {
-			found
-				.decisions
-				.iter()
-				.find(|it| it.id == *id)
-				.is_none_or(|it| !it.is_decided())
+			let mut all = found.decisions.iter();
+			all.any(|it| it.id == *id && it.is_decided())
 		})
 		.collect()
 }
@@ -209,10 +233,20 @@ pub fn in_line(look: &Look) -> String {
 			.iter()
 			.filter(move |it| it.parts.1 == 0 && it.standing == standing)
 	};
-	for (word, standing) in
-		[("now", Standing::InProgress), ("next", Standing::Ready)]
-	{
-		let named = names(works(standing));
+	let busy: Vec<u32> = works(Standing::InProgress)
+		.map(|it| it.row.number)
+		.collect();
+	let is_free =
+		|it: &&RowLook| !it.row.beside.iter().any(|other| busy.contains(other));
+	for (word, named) in [
+		("now", names(works(Standing::InProgress))),
+		("next", names(works(Standing::Ready).filter(is_free))),
+		(
+			"done?",
+			names(look.rows.iter().filter(|it| it.asks_for_a_word())),
+		),
+		("not known", names(works(Standing::Unseen))),
+	] {
 		if !named.is_empty() {
 			parts.push(format!("{word} {named}"));
 		}
@@ -261,6 +295,9 @@ pub fn standing_words(look: &Look, it: &RowLook) -> String {
 				until.map_or_else(String::new, |it| format!(", until {it}"));
 			format!("held{until}: {}", line(&held.why))
 		}
+		Standing::Unseen => {
+			"not known, since bd did not tell of its tickets".into()
+		}
 		Standing::Ready => "ready".into(),
 		Standing::InProgress => "in progress".into(),
 		Standing::Done => {
@@ -306,8 +343,12 @@ fn row_line(look: &Look, it: &RowLook) -> String {
 	let row = &it.row;
 	let mut parts = vec![standing_words(look, it)];
 	parts.extend(progress_words(it));
-	if it.may_be_done() {
-		parts.push("all of it landed: done?".into());
+	if it.asks_for_a_word() {
+		parts.push(if it.parts.1 > 0 {
+			"all parts are done: done?".into()
+		} else {
+			"all of it landed: done?".into()
+		});
 	}
 	if let Some(target) = &row.target {
 		parts.push(format!("for {}", line(target)));

@@ -196,7 +196,7 @@ pub fn open_work(read: &Connection, id: &str) -> Result<usize> {
 /// # Errors
 /// That it could not be read.
 pub fn orchestrates(read: &Connection, id: &str) -> Result<bool> {
-	Ok(read.query_row(
+	let has_work: bool = read.query_row(
 		"SELECT EXISTS (SELECT 1 FROM sessions WHERE id = ?1 AND is_on)
 			OR EXISTS (SELECT 1 FROM pieces WHERE session = ?1
 				AND landed_at IS NULL AND dropped_at IS NULL)
@@ -207,8 +207,6 @@ pub fn orchestrates(read: &Connection, id: &str) -> Result<bool> {
 			OR EXISTS (SELECT 1 FROM flags JOIN pieces
 				ON pieces.project = flags.project AND number = piece
 				WHERE session = ?1 AND closed_at IS NULL)
-			OR EXISTS (SELECT 1 FROM plans
-				WHERE session = ?1 AND closed_at IS NULL)
 			OR EXISTS (SELECT 1 FROM handoffs AS h
 				LEFT JOIN pieces ON pieces.project = h.project
 					AND pieces.number = h.piece
@@ -218,7 +216,8 @@ pub fn orchestrates(read: &Connection, id: &str) -> Result<bool> {
 					AND COALESCE(pieces.session, waves.session) = ?1)",
 		[id],
 		|row| row.get(0),
-	)?)
+	)?;
+	Ok(has_work || crate::plan::is_open_in(read, id)?)
 }
 
 /// The sessions whose work a session has by now: those that gave it theirs, and

@@ -1398,14 +1398,15 @@ impl Asking {
 			self.now,
 			&mut plan_page::Kept::default(),
 		)?;
-		found.map_or_else(
-			|| {
-				refused(
-					"this session has no plan: begin one with action create",
-				)
-			},
-			Ok,
-		)
+		let Some((look, mut troubles)) = found else {
+			return refused(
+				"this session has no plan: begin one with action create",
+			);
+		};
+		let id = look.plan.id;
+		let read = self.store.read();
+		troubles.extend(plan_page::not_shown(read, &self.project, id)?);
+		Ok((look, troubles))
 	}
 
 	/// Creates, changes and shows the plan of the session's work.
@@ -1489,6 +1490,13 @@ impl Asking {
 				}
 				if call.row.is_none() {
 					let (look, _) = self.plan_look(&sessions)?;
+					if look.is_blind() {
+						return refused(
+							"bd did not tell of the plan's tickets, so nobody \
+							 knows which lie under an epic of it: try again \
+							 once it answers",
+						);
+					}
 					for ticket in &call.tickets {
 						if let Some(row) = plan::by_epic(&look, ticket.trim()) {
 							return refused(format!(
@@ -1513,24 +1521,8 @@ impl Asking {
 			"done" | "hold" | "free" | "drop" => {
 				let row = wanted(call.row, "the row, by its ID or label")?;
 				let (look, troubles) = self.plan_look(&sessions)?;
-				let number = look.plan.meant(&row)?.number;
 				let verdict = match call.action.as_str() {
-					"done" => plan::Verdict::Done(
-						look.rows
-							.iter()
-							.find(|it| it.row.number == number)
-							.map(|it| {
-								let unseen = it.unseen_tickets.iter();
-								let unseen =
-									unseen.map(|it| format!("{it} (not seen)"));
-								it.open_tickets
-									.iter()
-									.cloned()
-									.chain(unseen)
-									.collect()
-							})
-							.unwrap_or_default(),
-					),
+					"done" => plan::Verdict::Done,
 					"hold" => plan::Verdict::Hold(plan::Held {
 						why: why.clone(),
 						until: call.until,
@@ -1540,8 +1532,13 @@ impl Asking {
 				};
 				let write = self.store.write()?;
 				let what = (&*row, &verdict, &*why);
-				let mut said =
-					plan::decide(&write, &project, &look, what, now)?;
+				let mut said = plan::decide(
+					&write,
+					&project,
+					(&look, &sessions),
+					what,
+					now,
+				)?;
 				write.commit()?;
 				for trouble in troubles {
 					said += &format!(". But {trouble}");
@@ -1622,14 +1619,18 @@ impl Asking {
 		};
 		let grounds = Grounds::of(&project);
 		let main = grounds.main.join(" ");
-		let before = plan::seen_main(self.store.read(), &project, plan.id)?;
-		let mut said = Vec::new();
+		let read = self.store.read();
+		let (before, was_held_back) = plan::seen_main(read, &project, plan.id)?;
 		// Landings are seen by looking at git, which is done here only once the
 		// main branch has moved, and until nothing in it is held back by a
 		// change in its folder or by an agent.
-		if before.as_deref() != Some(&*main) {
+		let has_moved = before.as_deref() != Some(&*main);
+		// Without a main branch nothing can be told of it.
+		let looks = !grounds.main.is_empty() && (has_moved || was_held_back);
+		let mut is_held_back = was_held_back;
+		if looks {
 			let state = self.look(Whole::None)?;
-			let is_held_back = state
+			is_held_back = state
 				.open
 				.iter()
 				.map(|look| &look.standing)
@@ -1641,35 +1642,46 @@ impl Asking {
 							Stage::Landed(_) | Stage::Dropped(_)
 						)
 				});
-			let was_moved_back = before.is_some_and(|before| {
-				before.split(' ').any(|tip| {
+		}
+		let was_moved_back = looks
+			&& before.is_some_and(|before| {
+				before.split(' ').filter(|tip| !tip.is_empty()).any(|tip| {
 					!grounds
 						.main
 						.iter()
 						.any(|now| git::is_in(&grounds.root, tip, now))
 				})
 			});
+		let now = self.now;
+		let has_news =
+			plan::has_news(self.store.read(), &project, plan.id, now)?;
+		let look = if has_news || was_moved_back {
+			Some(self.plan_look(&sessions)?.0)
+		} else {
+			None
+		};
+		// All at once: what is noted as seen is told.
+		let mut said = Vec::new();
+		let write = self.store.write()?;
+		if let Some(look) = &look {
 			if was_moved_back {
-				let (look, _) = self.plan_look(&sessions)?;
+				let main = &grounds.main;
 				said.extend(plan::gone_from_main(
-					self.store.read(),
-					&project,
-					&look,
-					&grounds.main,
+					&write, &project, look, main,
 				)?);
 			}
-			let seen = (!is_held_back).then_some(&*main);
-			let write = self.store.write()?;
+			said.extend(plan::landed(
+				&write,
+				&project,
+				(look, &sessions),
+				now,
+			)?);
+		}
+		if looks {
+			let seen = (&*main, is_held_back);
 			plan::saw_main(&write, &project, plan.id, seen)?;
-			write.commit()?;
 		}
-		let now = self.now;
-		if plan::has_news(self.store.read(), &project, plan.id, now)? {
-			let (look, _) = self.plan_look(&sessions)?;
-			let write = self.store.write()?;
-			said.extend(plan::landed(&write, &project, &look, &sessions, now)?);
-			write.commit()?;
-		}
+		write.commit()?;
 		Ok((!said.is_empty()).then(|| said.join("\n")))
 	}
 

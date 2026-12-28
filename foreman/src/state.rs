@@ -1004,7 +1004,11 @@ pub fn look(
 		now,
 		&mut memory.kept,
 	)?;
-	let (plan, plan_troubles) = planned.unzip();
+	let (plan, mut plan_troubles) = planned.unzip();
+	if let (Some(plan), Some(all)) = (&plan, &mut plan_troubles) {
+		let id = plan.plan.id;
+		all.extend(crate::plan_page::not_shown(store.read(), project, id)?);
+	}
 	let from_ledger = links.ledger.read().cloned().unwrap_or_default();
 	let scope = Scope::of(asker, at_hand, &from_ledger, now);
 	let ledger::Found {

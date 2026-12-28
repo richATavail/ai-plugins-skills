@@ -878,6 +878,7 @@ const fn plan_mark(standing: &Standing) -> (&'static str, Tag) {
 		Standing::Done => ("✓", Tag::Passed),
 		Standing::InProgress => ("▶", Tag::Running),
 		Standing::Ready => ("○", Tag::Developing),
+		Standing::Unseen => ("!", Tag::Failed),
 		Standing::Waits(_) => ("?", Tag::Waiting),
 		Standing::Held(_) => ("‖", Tag::Older),
 		Standing::Planned(_) => ("·", Tag::Muted),

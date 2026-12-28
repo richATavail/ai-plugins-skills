@@ -144,6 +144,18 @@ impl Planned {
 		serde_json::from_slice(&ran.stdout).expect("it answers")
 	}
 
+	/// What the built program prints for these words.
+	fn run(&self, words: &[&str]) -> String {
+		let ran = std::process::Command::new(env!("CARGO_BIN_EXE_foreman"))
+			.args(words)
+			.current_dir(&self.ground.root)
+			.env("HOME", self.home())
+			.env("USERPROFILE", self.home())
+			.output()
+			.expect("it runs");
+		String::from_utf8(ran.stdout).expect("it is text")
+	}
+
 	/// Changes the record by itself.
 	fn sql(&self, script: &str) {
 		let mut store = self.ground.store();
@@ -383,7 +395,7 @@ fn a_plan_goes_into_a_file_and_comes_back() {
 	it.plan(&json!({"action": "import", "file": "plan.json"}));
 	let after = cut(it.plan(&json!({"action": "show", "all": true})));
 	assert_eq!(before, after);
-	let again = run("--export").replace("\"number\": 2", "\"number\": 1");
+	let again = run("--export");
 	assert_eq!(kept, again);
 }
 
@@ -404,10 +416,14 @@ fn a_row_is_done_only_when_its_tickets_are_known_to_be_closed() {
 	it.piece("one", &json!({"rows": ["A"]}));
 	it.beads(None);
 	it.merge(&it.ground.root, "one", "Bring one");
-	let said = news();
-	assert!(said.contains("cannot see how e is"), "{said}");
-	assert!(!said.contains("A is done"), "{said}");
+	assert_eq!(news(), "[]");
 	it.beads(Some(&[("e", "", "open"), ("e.1", "e", "open")]));
+	let said = news();
+	assert!(said.contains("W-01 landed"), "{said}");
+	assert!(
+		said.contains("1 ticket open: it is done by itself"),
+		"{said}"
+	);
 	assert_eq!(news(), "[]");
 	it.beads(Some(&[("e", "", "open"), ("e.1", "e", "closed")]));
 	let said = news();
@@ -607,4 +623,195 @@ fn a_main_branch_that_was_moved_back_is_told_of() {
 	let show = json!({"tool": "plan", "input": {"action": "show"}});
 	let said = it.ask_as("two", "tool", &show).expect("it is shown");
 	assert!(said["text"].to_string().contains("Code follow-up"));
+}
+
+/// A piece may be of a row by its ticket's epic alone. While `bd` tells nothing,
+/// that is not known: the row is not called ready, nor done by a word, and a
+/// landing waits to be told.
+#[cfg(unix)]
+#[test]
+fn nothing_is_decided_while_the_tickets_are_not_known() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "complete": true, "tickets": ["e"]},
+		{"label": "B", "title": "Names", "after": ["A"]},
+	]));
+	it.piece("one", &json!({"tickets": ["e.1"]}));
+	it.beads(None);
+	let call = |input: Value| {
+		let said = it.built("tool", &json!({"tool": "plan", "input": input}));
+		said["text"].as_str().unwrap_or_default().to_owned()
+	};
+	let shown = call(json!({"action": "show"}));
+	assert!(shown.contains("Storage  not known"), "{shown}");
+	assert!(!shown.contains("next A"), "{shown}");
+	it.merge(&it.ground.root, "one", "Bring one");
+	let news = || {
+		it.sql("UPDATE plans SET looked_at = 0");
+		it.built("tick", &json!({}))["news"].to_string()
+	};
+	assert_eq!(news(), "[]");
+	it.beads(Some(&[("e", "", "open"), ("e.1", "e", "closed")]));
+	let said = news();
+	assert!(said.contains("W-01 landed"), "{said}");
+	assert!(said.contains("A is done; B is ready"), "{said}");
+}
+
+/// Whatever takes the last obstacle away, the row is done.
+#[test]
+fn a_change_of_a_piece_can_finish_a_row() {
+	let rows = json!([
+		{"label": "A", "title": "Storage", "complete": true},
+		{"label": "B", "title": "Names", "after": ["A"]},
+	]);
+	let it = Planned::new(&rows);
+	it.piece("one", &json!({"rows": ["A"]}));
+	it.piece("two", &json!({"rows": ["A"]}));
+	it.merge(&it.ground.root, "one", "Bring one");
+	assert!(!it.news().contains("A is done"));
+	it.call(
+		"piece",
+		&json!({"action": "drop", "piece": "W-02", "why": "no"}),
+	)
+	.expect("it is dropped");
+	assert!(it.news().contains("A is done; B is ready"));
+	// Tagged only after it landed.
+	let it = Planned::new(&rows);
+	it.piece("one", &json!({}));
+	it.merge(&it.ground.root, "one", "Bring one");
+	assert!(it.news().contains("nothing changes in a row"));
+	it.call(
+		"piece",
+		&json!({"action": "change", "piece": "W-01", "rows": ["A"]}),
+	)
+	.expect("it is tagged");
+	assert!(it.news().contains("A is done; B is ready"));
+}
+
+/// Who took the work over has its plan, whatever the former session begins, and
+/// though an older foreman gave the work and knew of no plan.
+#[test]
+fn a_plan_stays_with_who_took_the_work() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "complete": true}]));
+	it.piece("one", &json!({"rows": ["A"]}));
+	it.ask_as("two", "tick", &json!({"is_start": true}))
+		.expect("so");
+	it.ask_as("two", "turn", &json!({"is_on": true}))
+		.expect("so");
+	it.ask_as("two", "take", &json!({"which": "one yes"}))
+		.expect("it is taken");
+	it.sql("UPDATE plans SET session = 'one'");
+	it.plan(&json!({"action": "create", "name": "Mine",
+		"rows": [{"label": "A", "title": "Else"}]}));
+	let as_two = |input: Value| {
+		let call = json!({"tool": "plan", "input": input});
+		let said = it.ask_as("two", "tool", &call).expect("it is done");
+		said["text"].as_str().expect("it is text").to_owned()
+	};
+	let shown = as_two(json!({"action": "show"}));
+	assert!(shown.contains("P-1 Code follow-up"), "{shown}");
+	assert!(!shown.contains("P-2"), "{shown}");
+	assert!(it.show().contains("P-2 Mine"), "{}", it.show());
+	it.merge(&it.ground.root, "one", "Bring one");
+	assert!(!it.news().contains("landed"));
+	let news = it.ask_as("two", "tick", &json!({})).expect("so");
+	assert!(news["news"].to_string().contains("A is done"), "{news}");
+	// Both can be printed and kept.
+	assert!(it.run(&["plan"]).contains("P-2 Mine"));
+	assert!(it.run(&["plan", "P-1", "--markdown"]).contains("Storage"));
+	assert!(
+		it.run(&["plan", "p-1", "--export"])
+			.contains("Code follow-up")
+	);
+}
+
+/// A row that came after the file was written has its number to itself.
+#[test]
+fn an_import_takes_only_the_pieces_of_its_own_rows() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "complete": true}]));
+	it.piece("old", &json!({"rows": ["A"]}));
+	let kept = it.run(&["plan", "--export"]);
+	fs::write(it.ground.root.join("plan.json"), kept).expect("it is written");
+	it.plan(&json!({"action": "add",
+		"rows": [{"label": "C", "title": "Later"}]}));
+	it.piece("late", &json!({"rows": ["C"]}));
+	let again = || {
+		it.plan(&json!({"action": "close"}));
+		it.plan(&json!({"action": "import", "file": "plan.json"}));
+	};
+	again();
+	it.plan(&json!({"action": "add", "rows": [
+		{"label": "U", "title": "Unrelated", "complete": true}]}));
+	assert!(
+		it.row("Unrelated").contains("ready"),
+		"{}",
+		it.row("Unrelated")
+	);
+	assert!(it.row("Storage").contains("W-01 open"));
+	// Also where that is done once more, and it landed in between.
+	it.merge(&it.ground.root, "old", "Bring old");
+	it.call("state", &json!({})).expect("it looks");
+	again();
+	assert!(it.news().contains("A is done"), "{}", it.row("Storage"));
+}
+
+/// A group owns its epic: what is open there itself holds it back, and it can
+/// begin only where a part can.
+#[cfg(unix)]
+#[test]
+fn a_group_is_no_further_than_its_own_tickets_and_parts() {
+	let it = Planned::new(&json!([
+		{"label": "G", "title": "Modules", "tickets": ["e"]},
+		{"label": "G1", "title": "Scope", "group": "G", "tickets": ["e.1"]},
+		{"label": "J", "title": "Commands", "after": ["G"]},
+		{"label": "H", "title": "Outer"},
+		{"label": "H1", "title": "Inner", "group": "H", "after": ["J"]},
+	]));
+	it.beads(Some(&[
+		("e", "", "open"),
+		("e.1", "e", "closed"),
+		("e.2", "e", "open"),
+	]));
+	let call = |input: Value| {
+		let said = it.built("tool", &json!({"tool": "plan", "input": input}));
+		said["text"].as_str().unwrap_or_default().to_owned()
+	};
+	assert_eq!(call(json!({"action": "done", "row": "G1"})), "G1 is done");
+	let shown = call(json!({"action": "show"}));
+	assert!(shown.contains("all parts are done: done?"), "{shown}");
+	assert!(shown.contains("J Commands  after G"), "{shown}");
+	assert!(shown.contains("H Outer  after J"), "{shown}");
+	let said = call(json!({"action": "done", "row": "G"}));
+	assert_eq!(said, "G is done, with e.2 left open");
+	assert!(call(json!({"action": "show"})).contains("J Commands  ready"));
+}
+
+/// What is held or waits for the person is not done behind their back; and what
+/// was held back by one piece does not hide that another was taken out again.
+#[test]
+fn a_held_row_waits_and_a_reset_is_seen() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "complete": true},
+		{"label": "B", "title": "Names", "complete": true}]));
+	it.plan(&json!({"action": "hold", "row": "B", "why": "design unread"}));
+	let tree = it.piece("two", &json!({}));
+	fs::write(tree.join("two.txt"), "more").expect("it is written");
+	it.merge(&it.ground.root, "two", "Bring two");
+	assert_eq!(it.news(), "[]");
+	it.piece("one", &json!({"rows": ["A", "B"]}));
+	it.merge(&it.ground.root, "one", "Bring one");
+	let news = it.news();
+	assert!(news.contains("A is done"), "{news}");
+	assert!(news.contains("it is held or waits"), "{news}");
+	assert!(!news.contains("B is done"), "{news}");
+	git(&it.ground.root, &["reset", "-q", "--hard", "HEAD~1"]);
+	let news = it.news();
+	assert!(news.contains("no longer has W-02"), "{news}");
+	it.plan(&json!({"action": "free", "row": "B"}));
+	let row = it.row("Names");
+	assert!(
+		row.contains("in progress") && !row.contains("held"),
+		"{row}"
+	);
 }
