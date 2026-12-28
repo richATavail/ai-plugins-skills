@@ -176,6 +176,42 @@ impl Planned {
 		git(folder, &["merge", "-q", "--no-ff", "-m", words, branch]);
 	}
 
+	/// Puts a program in the place of another plugin's.
+	#[cfg(unix)]
+	fn puts(&self, name: &str, script: &str) {
+		use std::os::unix::fs::PermissionsExt;
+		let folder = self.home().join(format!(".claude/{name}/bin"));
+		fs::create_dir_all(&folder).expect("it is made");
+		let program = folder.join(name);
+		fs::write(&program, script).expect("it is written");
+		fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
+			.expect("it may run");
+	}
+
+	/// Has the ledger tell of these tickets: asked for as, its name, its ID, and
+	/// whether it is open.
+	#[cfg(unix)]
+	fn ledger(&self, all: &[(&str, &str, &str, bool)]) {
+		let now = jiff::Timestamp::now().to_string();
+		let all: Vec<Value> = all
+			.iter()
+			.map(|(asked, name, id, is_open)| {
+				json!({"asked": asked, "name": name, "id": id, "url": null,
+					"is_bead": false, "is_open": is_open, "seen_at": now})
+			})
+			.collect();
+		let all = json!({"format": 1, "decisions": [], "named_tickets": all});
+		self.puts("ledger-pane", &format!("#!/bin/sh\ncat <<'E'\n{all}\nE\n"));
+	}
+
+	/// The plan, by the built program.
+	#[cfg(unix)]
+	fn shown(&self) -> String {
+		let given = json!({"tool": "plan", "input": {"action": "show"}});
+		let said = self.built("tool", &given);
+		said["text"].as_str().expect("it is text").to_owned()
+	}
+
 	/// What the session is told by itself.
 	fn news(&self) -> String {
 		self.news_of("one")
@@ -1158,4 +1194,147 @@ fn tickets_of_other_trackers_count_too() {
 	assert!(show().contains("3 of 3"), "{}", show());
 	let said = news();
 	assert!(said.contains("A is done; B is ready"), "{said}");
+}
+
+/// Two trackers may have a ticket with the same ID: what is known of one says
+/// nothing of a row that names the bare ID.
+#[cfg(unix)]
+#[test]
+fn a_ticket_of_another_tracker_finishes_no_row() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "complete": true,
+			"tickets": ["P-1"]},
+		{"label": "B", "title": "Names", "after": ["A"]},
+		{"label": "C", "title": "Theirs", "tickets": ["jira P-1"]}]));
+	// The ledger tells nothing of a name that two go by.
+	it.ledger(&[("jira P-1", "jira P-1", "P-1", false)]);
+	it.piece("one", &json!({"rows": ["A"]}));
+	it.merge(&it.ground.root, "one", "Bring one");
+	let said = it.built("landed", &json!({}))["news"].to_string();
+	assert!(said.contains("cannot see how P-1 is"), "{said}");
+	assert!(it.shown().contains("P-1 not seen"), "{}", it.shown());
+}
+
+/// A piece that names a row's ticket otherwise is not known to be of it while
+/// the ledger fails: the row must not be offered then.
+#[cfg(unix)]
+#[test]
+fn a_row_is_not_ready_while_the_ledger_fails() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "tickets": ["jira P-1"]},
+		{"label": "B", "title": "Names"}]));
+	it.piece("one", &json!({"tickets": ["P-1"]}));
+	it.ledger(&[
+		("P-1", "jira P-1", "P-1", true),
+		("jira P-1", "jira P-1", "P-1", true),
+	]);
+	assert!(it.shown().contains("W-01 open"), "{}", it.shown());
+	it.puts("ledger-pane", "#!/bin/sh\nexit 1\n");
+	let shown = it.shown();
+	assert!(shown.contains("not known A"), "{shown}");
+	assert!(shown.contains("next B"), "{shown}");
+}
+
+/// There is a limit to how many tickets are asked for: a row's own come before
+/// those of what landed long ago.
+#[cfg(unix)]
+#[test]
+fn a_rows_own_ticket_is_asked_for_first() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "tickets": ["jira Z-1"]}]));
+	it.piece("one", &json!({"rows": ["A"]}));
+	for number in 10..220 {
+		it.sql(&format!(
+			"INSERT INTO pieces (project, number, session, name, kind, branch,
+				base, rank, created_at, landed_at, landed_commit)
+			 SELECT project, {number}, session, 'old', kind, 'b{number}', base,
+				{number}, 1, 2, base FROM pieces WHERE number = 1;
+			 INSERT INTO piece_refs (project, piece, what, value)
+			 SELECT project, {number}, 'ticket', 'jira A-{number}'
+				FROM pieces WHERE number = 1;"
+		));
+	}
+	let asked = it.home().join("asked");
+	it.puts(
+		"ledger-pane",
+		"#!/bin/sh\necho \"$@\" > \"$HOME/asked\"\n\
+		 echo '{\"format\":1,\"decisions\":[],\"named_tickets\":[]}'\n",
+	);
+	it.shown();
+	let asked = fs::read_to_string(asked).expect("it was asked");
+	assert!(asked.contains("jira Z-1"), "{asked}");
+	assert!(!asked.contains("jira A-10 "), "the limit holds: {asked}");
+}
+
+/// Quick checks of a piece are not missed where its wave's checks passed, and
+/// its page shows those once all of it landed too.
+#[cfg(unix)]
+#[test]
+fn what_its_wave_passed_a_piece_did_not_land_without() {
+	for steps in [vec!["full"], vec!["quick", "full"]] {
+		let it = Planned::new(&json!([{"label": "A", "title": "S"}]));
+		let wave = it.ground.worktree("wv");
+		it.call(
+			"piece",
+			&json!({"action": "start_wave", "name": "auth", "branch": "wv",
+				"worktree": wave}),
+		)
+		.expect("it begins");
+		it.piece(
+			"one",
+			&json!({"rows": ["A"], "wave": "auth",
+				"leave_out": {"review": "small"}}),
+		);
+		it.merge(&wave, "one", "Into the wave");
+		for step in steps {
+			let ran = std::process::Command::new(env!("CARGO_BIN_EXE_foreman"))
+				.env_remove("FOREMAN_JOB")
+				.args(["run", "--wave", "auth", "--as", step, "--", "true"])
+				.current_dir(&wave)
+				.env("HOME", it.home())
+				.output()
+				.expect("it runs");
+			assert!(ran.status.success(), "{ran:?}");
+		}
+		it.merge(&it.ground.root, "wv", "Bring the wave");
+		let news = [it.news(), it.news(), it.news()].concat();
+		assert!(!news.contains("Landed:"), "{news}");
+		let page = it.call("state", &json!({"piece": "W-01"})).expect("so");
+		assert!(page.contains("full checks: passed"), "{page}");
+	}
+}
+
+/// A landing is judged once, and so only when the reviews can be read.
+#[cfg(unix)]
+#[test]
+fn a_review_that_could_not_be_read_is_not_missing() {
+	for has_review in [true, false] {
+		let it = Planned::new(&json!([{"label": "A", "title": "S"}]));
+		let left = json!({"quick": "x", "full": "x"});
+		let tree = it.piece("one", &json!({"rows": ["A"], "leave_out": left}));
+		let of = |at: &std::path::Path, what| git(at, &["rev-parse", what]);
+		let review = json!({"id": "r1", "worktree": tree, "branch": "one",
+			"tree": of(&tree, "HEAD^{tree}"), "base": of(&it.ground.root, "HEAD"),
+			"paths": [], "since": null, "pair": null, "state": "complete",
+			"conclusion": "ready", "findings": {"open": 0, "fixed": 0,
+				"deferred": 0, "invalid": 0},
+			"model": null, "cost_usd": null, "began_at": 5});
+		let all = if has_review { vec![review] } else { vec![] };
+		let all = json!({"format": 1, "reviews": all});
+		it.puts("adversarial-review", "#!/bin/sh\nexit 1\n");
+		it.merge(&it.ground.root, "one", "Bring one");
+		let news = [it.news(), it.news()].concat();
+		assert!(!news.contains("Landed:"), "{news}");
+		it.puts(
+			"adversarial-review",
+			&format!("#!/bin/sh\ncat <<'E'\n{all}\nE\n"),
+		);
+		let news = [it.news(), it.news()].concat();
+		let is_asked = news.contains("Landed: W-01 with no review");
+		assert_eq!(is_asked, !has_review, "{news}");
+		// It is kept with the piece, whatever becomes of its folder.
+		it.puts("adversarial-review", "#!/bin/sh\nexit 1\n");
+		let page = it.call("state", &json!({"piece": "W-01"})).expect("so");
+		assert_eq!(page.contains("r1 complete"), has_review, "{page}");
+	}
 }

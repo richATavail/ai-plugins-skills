@@ -678,6 +678,15 @@ pub fn start_wave(
 	if name.is_empty() {
 		return refused("give the wave a name");
 	}
+	if name
+		.split(' ')
+		.next()
+		.is_some_and(|it| it.starts_with("W-") && PieceId::read(it).is_some())
+	{
+		return refused(format!(
+			"{name} reads like a piece: give the wave another name"
+		));
+	}
 	if find_wave(write, project, &name).is_ok() {
 		return refused(format!("there is a wave {name} already"));
 	}

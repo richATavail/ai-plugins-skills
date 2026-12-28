@@ -441,10 +441,10 @@ A note is kept as it was written; a correction is a new one in its place.
 
 | Command | |
 |---|---|
-| `foreman notes` | Prints what is owed, the points for pull requests still to come, and the lines for you |
+| `foreman notes` | Prints what is owed, the points for pull requests still to come, those of work that only another computer's record has, and the lines for you |
 | `foreman notes W-12`, `foreman notes <wave>` | The points for the pull request of that |
 | `foreman notes --export` | All notes of the project as text, such as for another computer. The same notes give the same text |
-| `foreman notes --import <file>` | Takes such a text in. What is there already stays as it is |
+| `foreman notes --import <file>` | Takes such a text in. What is there already stays as it is, except that what was settled or corrected on the other computer ends here too |
 
 Nothing is written into your project or sent by itself.
 

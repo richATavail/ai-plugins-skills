@@ -265,12 +265,17 @@ fn notes(rest: &[&str]) -> Result<String, String> {
 		})?;
 		let mut store = foreman::store::Store::open(&path).map_err(words)?;
 		let write = store.write().map_err(words)?;
-		let (new, there) =
+		let took =
 			foreman::notes::import(&write, &project, &text).map_err(words)?;
 		write.commit().map_err(|error| error.to_string())?;
+		let ended = match took.ended {
+			0 => String::new(),
+			count => format!(", of which {count} not owed any more"),
+		};
 		return Ok(format!(
-			"taken in: {}; {there} were there already",
-			foreman::text::counted(new, "note")
+			"taken in: {}; {} were there already{ended}",
+			foreman::text::counted(took.new, "note"),
+			took.there
 		));
 	}
 	if !path.exists() {

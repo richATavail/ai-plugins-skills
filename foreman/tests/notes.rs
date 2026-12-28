@@ -5,7 +5,7 @@ mod common;
 use std::path::PathBuf;
 
 use common::{Ground, commit, git};
-use foreman::{ask, notes, project, store::Store, text::Moment};
+use foreman::{ask, notes, project, session, store::Store, text::Moment};
 use serde_json::{Value, json};
 
 /// A project, with the home beside it.
@@ -185,13 +185,18 @@ fn notes_go_out_and_come_back_the_same() {
 	let text = work.export();
 	assert_eq!(text, work.export());
 	assert!(!text.contains("no note"), "{text}");
+	let taken = |new, there| notes::Taken {
+		new,
+		there,
+		ended: 0,
+	};
 	let take = |store: &mut Store, project: &str| {
 		let write = store.write().expect("it is free");
 		let took = notes::import(&write, project, &text).expect("taken in");
 		write.commit().expect("it is written");
 		took
 	};
-	assert_eq!(take(&mut work.store(), &work.project()), (0, 6));
+	assert_eq!(take(&mut work.store(), &work.project()), taken(0, 6));
 	assert_eq!(work.export(), text);
 	// Another record has no such pieces, or others under their numbers.
 	for has_others in [false, true] {
@@ -209,10 +214,10 @@ fn notes_go_out_and_come_back_the_same() {
 				)
 				.expect("it is written");
 		}
-		assert_eq!(take(&mut store, "there"), (6, 0));
+		assert_eq!(take(&mut store, "there"), taken(6, 0));
 		let there = notes::export(store.read(), "there").expect("written");
 		assert_eq!(there, text);
-		assert_eq!(take(&mut store, "there"), (0, 6));
+		assert_eq!(take(&mut store, "there"), taken(0, 6));
 		let points = notes::points(store.read(), "there").expect("read");
 		let on: Vec<_> = points.iter().map(notes::Kept::on).collect();
 		let expected = ["wave auth", "W-01 Login"].map(|it| Some(it.into()));
@@ -246,4 +251,69 @@ fn what_is_no_export_is_refused_whole() {
 	}
 	let all = notes::points(store.read(), &work.project()).expect("read");
 	assert_eq!(all, []);
+}
+
+/// What was corrected or settled on the other computer ends here too, and what
+/// is on work that this record does not have can still be read.
+#[test]
+fn what_ended_elsewhere_ends_here() {
+	let work = Work::new();
+	let mut store =
+		Store::open(&work.ground.folder.join("other.db")).expect("made");
+	let mut take = || {
+		let write = store.write().expect("it is free");
+		let took = notes::import(&write, "there", &work.export());
+		write.commit().expect("it is written");
+		let page = notes::page(store.read(), "there", Moment::now());
+		(took.expect("taken in").ended, page.expect("written"))
+	};
+	work.note(&json!({"action": "owe", "what": "Tell the shop"}));
+	work.note(&json!({"action": "pr_point", "piece": "W-01", "what": "New."}));
+	let (ended, page) = take();
+	assert_eq!(ended, 0);
+	assert!(page.contains("another record's work\n- New."), "{page}");
+	work.note(&json!({"action": "owe", "corrects": 1, "what": "Tell both"}));
+	let (ended, page) = take();
+	assert_eq!(ended, 1);
+	assert!(!page.contains("Tell the shop"), "{page}");
+	assert!(page.contains("Tell both"), "{page}");
+	work.note(&json!({"action": "done", "id": 2, "why": "said"}));
+	let (ended, page) = take();
+	assert_eq!(ended, 1);
+	assert!(!page.contains("Owed"), "{page}");
+	assert_eq!(take().0, 0);
+}
+
+/// Whoever gave the work away changes none of its notes, and no wave can be
+/// taken for a piece.
+#[test]
+fn notes_of_work_that_was_given_away_are_not_changed() {
+	let work = Work::new();
+	work.note(&json!({"action": "owe", "piece": "W-01", "what": "A word"}));
+	work.note(&json!({"action": "pr_point", "piece": "W-01", "what": "New."}));
+	let mut store = work.store();
+	let write = store.write().expect("it is free");
+	write
+		.execute(
+			"INSERT INTO sessions (id, project, began_at, seen_at)
+			 SELECT 'two', project, began_at, seen_at FROM sessions
+				WHERE id = 'one'",
+			[],
+		)
+		.expect("it is there");
+	session::give(&write, &work.project(), ("one", "two"), Moment::now())
+		.expect("it is given");
+	write.commit().expect("it is written");
+	for input in [
+		json!({"action": "pr_point", "wave": "auth", "what": "late"}),
+		json!({"action": "pr_point", "corrects": 1, "what": "late"}),
+		json!({"action": "owe", "corrects": 1, "what": "late"}),
+		json!({"action": "drop", "id": 1, "why": "late"}),
+	] {
+		let why = work.call("follow_up", &input).expect_err("refused");
+		assert!(why.contains("gave this session's work"), "{why}");
+	}
+	let named = json!({"action": "start_wave", "name": "W-01 Login",
+		"branch": "wave-auth"});
+	assert!(work.call("piece", &named).is_err());
 }

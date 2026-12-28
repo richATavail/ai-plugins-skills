@@ -21,7 +21,7 @@ Mended after the reports of a real wave and of a plan that was moved in:
 - A row of the plan that was dropped when you approved it, and was taken up later, is marked "taken up again since you approved". Tickets that a finished row still has open in the tracker are named.
 - The state page says how a session takes off what is done of the things that are due.
 
-After the update, type `/reload-plugins` in every open chat. Chats that have 0.2.1 or later keep foreman's tools until then.
+After the update, type `/reload-plugins` in every open chat. Chats that have 0.2.1 or later keep foreman's tools until then. To them, what is owed is a thing that is due, which they can end without saying why.
 
 **New in 0.3.0**
 

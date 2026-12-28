@@ -882,7 +882,10 @@ pub fn look(plan: Plan, known: Known<'_>) -> Look {
 				Standing::Planned(before)
 			} else if over > 0 || landed.contains_key(&number) {
 				Standing::InProgress
-			} else if is_blind && !row.tickets.is_empty() {
+			} else if is_blind && !row.tickets.is_empty()
+				|| is_deaf && row.tickets.iter().any(|it| !seen.contains(&**it))
+			{
+				// A piece that is open may be of it.
 				Standing::Unseen
 			} else {
 				Standing::Ready

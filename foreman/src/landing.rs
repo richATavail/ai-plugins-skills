@@ -26,9 +26,10 @@ pub struct Lacking {
 
 /// Which checks a landing lacked, in words. Quick checks are not missed where
 /// the full ones passed, and a review of a little earlier code is not either:
-/// what it finds is mended after it. Full checks have to be of what landed.
+/// what it finds is mended after it. Full checks have to be of what landed; of a
+/// piece in a wave they are asked of the wave.
 #[must_use]
-pub fn lacking(steps: &[StepLine]) -> String {
+pub fn lacking(steps: &[StepLine], is_in_wave: bool) -> String {
 	let is_full_passed = steps
 		.iter()
 		.any(|it| it.step == Step::Full && it.state == StepState::Passed);
@@ -41,6 +42,7 @@ pub fn lacking(steps: &[StepLine]) -> String {
 	};
 	steps
 		.iter()
+		.filter(|it| !(is_in_wave && it.step == Step::Full))
 		.filter(lacks)
 		.filter_map(crate::page::step_words)
 		.map(|it| it.strip_suffix(" yet").map_or(it.clone(), str::to_owned))

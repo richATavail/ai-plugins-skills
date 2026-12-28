@@ -509,6 +509,22 @@ impl Asking {
 		Ok(())
 	}
 
+	/// Refuses what is not this session's any more to change, once its work was
+	/// given to another: a follow-up, something owed, or a PR point.
+	fn assert_mine(&self, id: i64, of: notes::Of) -> Result<()> {
+		let read = self.store.read();
+		let me = session::find(read, &self.session)?;
+		let is_given = me.is_some_and(|me| me.given_to.is_some());
+		let whose = notes::session_of(read, &self.project, id, of)?;
+		if is_given && whose.is_some_and(|it| it != self.session) {
+			return refused(
+				"the person gave this session's work to another session, and \
+				 this follow-up or note with it",
+			);
+		}
+		Ok(())
+	}
+
 	/// A call of one of Claude's tools.
 	fn tool(&mut self, given: &Value) -> Result<Value> {
 		#[derive(Deserialize)]
@@ -882,8 +898,18 @@ impl Asking {
 		if let Some(id) = piece {
 			self.assert_not_given(&Subject::Piece(id))?;
 		}
+		if let Some(name) = &call.wave {
+			self.assert_not_given(&Subject::Wave(line(name)))?;
+		}
+		let of = match call.action.as_str() {
+			"pr_point" => call.corrects.map(|id| (id, notes::Of::Points)),
+			"owe" => call.corrects.map(|id| (id, notes::Of::Owed)),
+			_ => call.id.map(|id| (id, notes::Of::Owed)),
+		};
+		if let Some((id, of)) = of {
+			self.assert_mine(id, of)?;
+		}
 		if let Some(id) = call.id {
-			let all = follow::open(self.store.read(), &project)?;
 			let is_owed = notes::owed(self.store.read(), &project)?
 				.iter()
 				.any(|it| it.id == id);
@@ -898,17 +924,6 @@ impl Asking {
 				notes::settle(&write, &project, id, (how, &why), now)?;
 				write.commit()?;
 				return Ok(format!("{id} is not owed any more"));
-			}
-			let me = session::find(self.store.read(), &session)?;
-			let is_others =
-				|it: &follow::FollowUp| it.id == id && it.session != session;
-			if me.is_some_and(|me| me.given_to.is_some())
-				&& all.iter().any(is_others)
-			{
-				return refused(
-					"the person gave this session's work to another session, \
-					 and this follow-up with it",
-				);
 			}
 		}
 		match call.action.as_str() {
@@ -1710,6 +1725,10 @@ impl Asking {
 							Stage::Landed(_) | Stage::Dropped(_)
 						)
 				});
+			// What it landed without is judged once the reviews can be read.
+			is_held_back |= state.are_reviews_failing
+				&& !crate::landing::unjudged(self.store.read(), &project)?
+					.is_empty();
 		}
 		// Whether a tip that was there is not in what there is now. What is gone
 		// may also come back.

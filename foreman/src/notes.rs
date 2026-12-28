@@ -186,6 +186,38 @@ fn kept(read: &Connection, project: &str, query: &str) -> Result<Vec<Kept>> {
 	Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Among what a number is looked for: points have their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Of {
+	/// The points for pull requests.
+	Points,
+	/// What is owed, and all other follow-ups.
+	Owed,
+}
+
+/// The session that has a point or a follow-up; `None` where there is none.
+///
+/// # Errors
+/// That it could not be read.
+pub fn session_of(
+	read: &Connection,
+	project: &str,
+	id: i64,
+	of: Of,
+) -> Result<Option<String>> {
+	let table = match of {
+		Of::Points => "notes",
+		Of::Owed => "follow_ups",
+	};
+	Ok(read
+		.query_row(
+			&format!("SELECT session FROM {table} WHERE id=?1 AND project=?2"),
+			params![id, project],
+			|row| row.get(0),
+		)
+		.optional()?)
+}
+
 /// Keeps something that is owed, and gives its number, which is one of the
 /// follow-ups'. With `corrects` it takes the place of another.
 ///
@@ -381,6 +413,10 @@ pub fn page(read: &Connection, project: &str, now: Moment) -> Result<String> {
 		"For pull requests still to come",
 		open.iter().map(said).collect(),
 	);
+	add(
+		"For pull requests of another record's work",
+		foreign_points(read, project)?.iter().map(said).collect(),
+	);
 	let told = crate::follow::notes(read, project)?;
 	add(
 		"For the person",
@@ -415,6 +451,23 @@ pub fn open_points(read: &Connection, project: &str) -> Result<Vec<Kept>> {
 			.is_some_and(|id| pieces.iter().any(|one| one.id == id))
 			|| it.wave.as_ref().is_some_and(is_open)
 	});
+	Ok(all)
+}
+
+/// The points that came from another record and are on what this one does not
+/// have.
+///
+/// # Errors
+/// That they could not be read.
+fn foreign_points(read: &Connection, project: &str) -> Result<Vec<Kept>> {
+	let mut all = points(read, project)?;
+	all.retain(|it| it.piece.is_none());
+	if !all.is_empty() {
+		let waves = piece::waves(read, project)?;
+		all.retain(|it| {
+			!waves.iter().any(|one| it.wave.as_ref() == Some(&one.name))
+		});
+	}
 	Ok(all)
 }
 
@@ -539,17 +592,24 @@ pub fn export(read: &Connection, project: &str) -> Result<String> {
 	Ok(serde_json::to_string_pretty(&written).unwrap_or_default())
 }
 
-/// Takes in what [`export`] wrote, and gives how many were new and how many
-/// were there. A note on a piece that this record has under the same number and
+/// What came of an [`import`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Taken {
+	/// How many notes were new.
+	pub new: usize,
+	/// How many were there.
+	pub there: usize,
+	/// Of these, how many were still owed here, and are not any more.
+	pub ended: usize,
+}
+
+/// Takes in what [`export`] wrote. What is owed here and was ended or corrected
+/// there ends here too; else what is there stays as it is. A note on a piece that this record has under the same number and
 /// name is on that; on any other it only says what it was on.
 ///
 /// # Errors
 /// That it is no such text; then nothing is taken in.
-pub fn import(
-	write: &Connection,
-	project: &str,
-	text: &str,
-) -> Result<(usize, usize)> {
+pub fn import(write: &Connection, project: &str, text: &str) -> Result<Taken> {
 	let written: WrittenNotes = match serde_json::from_str(text) {
 		Ok(written) => written,
 		Err(error) => {
@@ -561,7 +621,7 @@ pub fn import(
 	}
 	let there = all_written(write, project)?;
 	let pieces = piece::all(write, project, Which::All)?;
-	let (mut ids, mut added) = (Vec::new(), 0);
+	let (mut ids, mut added, mut ended) = (Vec::new(), 0, 0);
 	let mut taken = vec![false; there.len()];
 	for (at, note) in written.notes.iter().enumerate() {
 		let is_owed = note.kind == "owed";
@@ -586,8 +646,20 @@ pub fn import(
 			!taken[*place]
 				&& (&it.kind, &it.text, it.at) == (&note.kind, &text, note.at)
 		});
-		if let Some((place, ((_, id), _))) = same {
+		if let Some((place, ((_, id), it))) = same {
 			taken[place] = true;
+			let is_open = |it: &Written| {
+				it.kind == "owed"
+					&& it.done_at.is_none()
+					&& it.dropped_at.is_none()
+			};
+			if is_open(it) && !is_open(note) {
+				ended += write.execute(
+					"UPDATE follow_ups SET done_at = ?2, dropped_at = ?3,
+						ended_why = ?4 WHERE id = ?1",
+					params![id, note.done_at, note.dropped_at, note.why],
+				)?;
+			}
 			ids.push((*id, false));
 			continue;
 		}
@@ -649,5 +721,9 @@ pub fn import(
 			)?;
 		}
 	}
-	Ok((added, written.notes.len() - added))
+	Ok(Taken {
+		new: added,
+		there: written.notes.len() - added,
+		ended,
+	})
 }

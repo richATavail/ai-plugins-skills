@@ -5,7 +5,7 @@
 //! and what is to be done after a landing becomes due.
 
 use std::{
-	collections::HashMap,
+	collections::{BTreeSet, HashMap},
 	path::{Path, PathBuf},
 	thread,
 };
@@ -174,6 +174,8 @@ pub struct State {
 	pub scope: Scope,
 	/// Why a part is missing, a line for each.
 	pub troubles: Vec<String>,
+	/// Whether the reviews could not be read this time.
+	pub are_reviews_failing: bool,
 }
 
 /// After how many seconds without output it is said of a job.
@@ -781,8 +783,8 @@ impl Judge<'_> {
 		Ok(format!("{ended:?} {holds:?} {set:?} {lacks:?}"))
 	}
 
-	/// A wave that is finished. It is looked up whole too where an open piece
-	/// is still in it, which goes by the wave's results.
+	/// A wave that is finished. It is looked up whole too where a piece in it is
+	/// looked at, which goes by the wave's results.
 	fn finished_wave(
 		&self,
 		wave: Wave,
@@ -871,7 +873,7 @@ impl Judge<'_> {
 			});
 			let now = format!(
 				"{piece:?} {reviews:?} {:?} {}",
-				full.map(|look| &look.full),
+				full.map(|look| (&look.full, &look.quick)),
 				self.grounds_of(&Subject::Piece(piece.id))?
 			);
 			match before {
@@ -897,20 +899,24 @@ impl Judge<'_> {
 }
 
 impl Judge<'_> {
-	/// What each landing lacked that nobody has judged yet, in words.
+	/// What each landing lacked that nobody has judged yet, in words, and the
+	/// reviews of it. Of a piece only where the reviews could be read: it is
+	/// judged once, and one that is there would be missing for good.
 	fn landings(
 		&self,
 		grounds: &Grounds,
 		waves: &[WaveLook],
+		has_reviews: bool,
 		memory: &mut Memory,
-	) -> Result<Vec<(i64, String)>> {
+	) -> Result<Vec<Judged>> {
 		let mut all = Vec::new();
 		for (id, subject) in landing::unjudged(self.read, self.project)? {
-			let steps = match &subject {
-				Subject::Piece(id) => {
-					let piece = piece::find(self.read, self.project, *id)?;
+			let judged = match subject {
+				Subject::Piece(_) if !has_reviews => continue,
+				Subject::Piece(piece_id) => {
+					let piece = piece::find(self.read, self.project, piece_id)?;
 					let is_in_wave = piece.wave.is_some();
-					let one = Whole::One(*id);
+					let one = Whole::One(piece_id);
 					let looks = self.finished(
 						vec![piece],
 						grounds,
@@ -918,24 +924,67 @@ impl Judge<'_> {
 						one,
 						memory,
 					)?;
-					let steps = looks.into_iter().flat_map(|it| it.steps);
-					// Those are asked of the wave.
-					steps
-						.filter(|it| {
-							!is_in_wave || it.step != crate::kind::Step::Full
-						})
-						.collect()
+					let Some(look) = looks.into_iter().next() else {
+						continue;
+					};
+					Judged {
+						id,
+						lacks: landing::lacking(&look.steps, is_in_wave),
+						reviews: Some((piece_id, look.reviews)),
+					}
 				}
 				Subject::Wave(name) => {
-					let wave = piece::find_wave(self.read, self.project, name)?;
+					let wave =
+						piece::find_wave(self.read, self.project, &name)?;
 					let used = (Whole::None, true);
-					vec![self.finished_wave(wave, grounds, used, memory)?.full]
+					let look =
+						self.finished_wave(wave, grounds, used, memory)?;
+					Judged {
+						id,
+						lacks: landing::lacking(&[look.full], false),
+						reviews: None,
+					}
 				}
 			};
-			all.push((id, landing::lacking(&steps)));
+			all.push(judged);
 		}
 		Ok(all)
 	}
+}
+
+/// A landing that was judged.
+struct Judged {
+	/// Its number.
+	id: i64,
+	/// What it lacked, in words.
+	lacks: String,
+	/// Its piece, where it is one's, and the reviews of that, to be kept.
+	reviews: Option<(PieceId, Vec<Review>)>,
+}
+
+/// The finished waves that a look goes by: those with a piece that is open, that
+/// is asked for, or whose landing nobody has judged yet.
+fn waves_used(
+	read: &Connection,
+	project: &str,
+	open: &[Stood<Piece>],
+	whole: Whole,
+) -> Result<BTreeSet<String>> {
+	let mut all: BTreeSet<String> = open
+		.iter()
+		.filter_map(|(piece, ..)| piece.wave.clone())
+		.collect();
+	let asked = match whole {
+		Whole::One(id) => Some(id),
+		_ => None,
+	};
+	let landed = landing::unjudged(read, project)?;
+	let landed = landed.into_iter().filter_map(|(_, it)| it.parts().0);
+	for id in landed.chain(asked) {
+		// One that is not there is told of elsewhere.
+		all.extend(piece::find(read, project, id).ok().and_then(|it| it.wave));
+	}
+	Ok(all)
 }
 
 /// Looks at a project's work.
@@ -1024,11 +1073,10 @@ pub fn look(
 		.map(|wave| judge.wave(wave))
 		.collect::<Result<Vec<_>>>()?;
 	// Before the pieces, of which some may still be open in a wave that landed.
+	let used = waves_used(store.read(), project, &stood_pieces, whole)?;
 	for wave in piece::waves(store.read(), project)? {
 		if wave.landed.is_some() || wave.dropped.is_some() {
-			let is_used = stood_pieces
-				.iter()
-				.any(|(piece, ..)| piece.wave.as_ref() == Some(&wave.name));
+			let is_used = used.contains(&wave.name);
 			waves.push(judge.finished_wave(
 				wave,
 				&grounds,
@@ -1055,11 +1103,17 @@ pub fn look(
 			|| whole == Whole::One(piece.id)
 	});
 	let finished = judge.finished(pieces, &grounds, &waves, whole, memory)?;
-	let landings = judge.landings(&grounds, &waves, memory)?;
+	let has_reviews =
+		!matches!(links.reviews, Link::Failed(_) | Link::NeedsUpdate);
+	let landings = judge.landings(&grounds, &waves, has_reviews, memory)?;
 	if !landings.is_empty() {
 		let write = store.write()?;
-		for (id, lacks) in landings {
-			landing::judged(&write, id, &lacks)?;
+		for it in landings {
+			landing::judged(&write, it.id, &it.lacks)?;
+			// They may not have been known yet when it landed.
+			if let Some((piece, its)) = it.reviews {
+				keep_reviews(&write, project, piece, &its)?;
+			}
 		}
 		write.commit()?;
 	}
@@ -1168,6 +1222,7 @@ pub fn look(
 		tickets,
 		scope,
 		troubles,
+		are_reviews_failing: matches!(links.reviews, Link::Failed(_)),
 	})
 }
 

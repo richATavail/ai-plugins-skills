@@ -1,7 +1,11 @@
 //! What a session reads of its plan: few words, and only what is open unless it
 //! asks for more.
 
-use std::{collections::BTreeSet, path::Path, sync::Arc};
+use std::{
+	collections::{BTreeMap, BTreeSet},
+	path::Path,
+	sync::Arc,
+};
 
 use rusqlite::Connection;
 
@@ -170,17 +174,26 @@ fn outside(
 	};
 	let known: BTreeSet<&str> = beads.iter().map(|it| &*it.id).collect();
 	let of_rows = plan.rows.iter().flat_map(|row| &row.tickets);
-	// Those that landed are known by the rows they were tagged with, or were
-	// told of while they were open.
-	let of_pieces = pieces
-		.iter()
-		.filter(|piece| piece.dropped.is_none())
-		.flat_map(|piece| &piece.tickets);
-	let all: BTreeSet<&String> = of_rows
-		.chain(of_pieces)
+	let of_pieces = |is_landed: bool| {
+		pieces
+			.iter()
+			.rev()
+			.filter(move |it| {
+				it.dropped.is_none() && it.landed.is_some() == is_landed
+			})
+			.flat_map(|piece| &piece.tickets)
+	};
+	// There is a limit, and the rows go by their own first. What landed is
+	// asked for last: it may call a row's ticket by another of its names.
+	let mut there = BTreeSet::new();
+	of_rows
+		.chain(of_pieces(false))
+		.chain(of_pieces(true))
 		.filter(|id| !known.contains(&***id) && !id.starts_with('-'))
-		.collect();
-	all.into_iter().take(ASKED).cloned().collect()
+		.filter(|id| there.insert(*id))
+		.take(ASKED)
+		.cloned()
+		.collect()
 }
 
 /// The decisions that a plan's rows wait for and that the person has made, and
@@ -236,34 +249,52 @@ fn from_ledger(
 			all.any(|it| it.id == *id && it.is_decided())
 		})
 		.collect();
-	// Asked for by two names, it is still one.
-	let mut tickets: Vec<Bead> = Vec::new();
-	for it in found.named_tickets.iter().flatten() {
-		if it.is_bead {
-			continue;
-		}
-		let mut names = vec![it.name.clone(), it.id.clone()];
-		names.extend(it.url.clone());
-		let has = tickets.iter().any(|other| {
-			other.outside.as_ref().is_some_and(|its| its.names == names)
+	let named = found.named_tickets.iter().flatten();
+	(decided, Some(outside_tickets(plan, named)))
+}
+
+/// The tickets of other trackers that the ledger told of, each once, however
+/// many names it was asked for by.
+fn outside_tickets<'a>(
+	plan: &Plan,
+	named: impl Iterator<Item = &'a ledger::Named>,
+) -> Vec<Bead> {
+	let mut all: BTreeMap<&str, (&ledger::Named, Vec<String>)> =
+		BTreeMap::new();
+	for it in named.filter(|it| !it.is_bead) {
+		let (_, names) = all.entry(&it.name).or_insert_with(|| {
+			(
+				it,
+				[Some(&it.name), it.url.as_ref()]
+					.into_iter()
+					.flatten()
+					.cloned()
+					.collect(),
+			)
 		});
-		if has {
-			continue;
+		// Its ID alone only where the ledger took that for this one: another
+		// tracker may have one with the same.
+		if !names.contains(&it.asked) {
+			names.push(it.asked.clone());
 		}
-		// Called as the plan calls it, where it does.
-		let id = of_rows().find(|id| names.contains(id));
-		tickets.push(Bead {
-			id: id.unwrap_or(&it.name).clone(),
-			parent: None,
-			status: if it.is_open { "open" } else { "closed" }.into(),
-			is_epic: false,
-			outside: Some(Outside {
-				names,
-				seen_at: it.seen_at,
-			}),
-		});
 	}
-	(decided, Some(tickets))
+	all.into_values()
+		.map(|(it, names)| {
+			// Called as the plan calls it, where it does.
+			let mut of_rows = plan.rows.iter().flat_map(|row| &row.tickets);
+			let id = of_rows.find(|id| names.contains(id));
+			Bead {
+				id: id.unwrap_or(&it.name).clone(),
+				parent: None,
+				status: if it.is_open { "open" } else { "closed" }.into(),
+				is_epic: false,
+				outside: Some(Outside {
+					names,
+					seen_at: it.seen_at,
+				}),
+			}
+		})
+		.collect()
 }
 
 /// How many rows that hold work are over, and how many there are: a group is
@@ -429,7 +460,7 @@ pub fn standing_words(look: &Look, it: &RowLook) -> String {
 			format!("held{until}: {}", line(&held.why))
 		}
 		Standing::Unseen => {
-			"not known, since bd did not tell of its tickets".into()
+			"not known, since how its tickets are cannot be seen now".into()
 		}
 		Standing::Ready => "ready".into(),
 		Standing::InProgress => "in progress".into(),

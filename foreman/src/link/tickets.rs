@@ -120,7 +120,8 @@ pub struct Bead {
 /// What is known of a ticket that is not of `bd`, by way of the ledger.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outside {
-	/// All that it goes by: the ledger's name, its ID, and its link.
+	/// All that it goes by: the ledger's name, its link, and what it was asked
+	/// for by.
 	pub names: Vec<String>,
 	/// When its tracker was asked, or somebody said how it stands.
 	pub seen_at: Moment,

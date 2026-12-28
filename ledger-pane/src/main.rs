@@ -27,8 +27,9 @@ Usage:
   ledger-pane view --topic <name>       show one topic of this project
   ledger-pane view --looks              print the view's looks, to change them
   ledger-pane read --project <folder> [--since <time>] [--id <id>]...
-                                        print its decisions as JSON: those that
-                                        are open, settled since, or named
+              [--ticket <name>]...      print its decisions as JSON: those that
+                                        are open, settled since, or named; and
+                                        the tickets that are named
   ledger-pane mcp [--database <path>]   serve the ledger to an agent over MCP
   ledger-pane --version
   ledger-pane --help
