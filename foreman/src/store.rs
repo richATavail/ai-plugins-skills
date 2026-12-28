@@ -379,7 +379,13 @@ impl Store {
 			write.commit()?;
 		}
 		let version = version_of(&connection)?;
-		if version > SCHEMA_VERSION {
+		// A newer program that only added to the record says from which schema on
+		// others may still use it: a chat that is not loaded again yet then
+		// keeps its tools.
+		let oldest: i64 =
+			connection
+				.query_row("PRAGMA application_id", [], |row| row.get(0))?;
+		if version > SCHEMA_VERSION && !(1..=SCHEMA_VERSION).contains(&oldest) {
 			return Err(Trouble::Newer(version));
 		}
 		connection.pragma_update(None, "foreign_keys", true)?;

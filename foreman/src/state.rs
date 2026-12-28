@@ -84,6 +84,8 @@ pub struct WaveLook {
 	pub standing: Standing,
 	/// How its full checks stand.
 	pub full: StepLine,
+	/// How its quick checks stand, where any were run on it.
+	pub quick: Option<StepLine>,
 }
 
 /// A question that waits for the person, or for Claude to settle it.
@@ -617,10 +619,13 @@ impl Judge<'_> {
 		};
 		let full =
 			evidence.step(crate::kind::Step::Full, &self.settings.full_parts);
+		let quick = evidence.step(crate::kind::Step::Quick, &[]);
 		Ok(WaveLook {
 			wave,
 			standing,
 			full,
+			quick: (quick.state != outcome::StepState::Missing)
+				.then_some(quick),
 		})
 	}
 
@@ -660,15 +665,6 @@ impl Judge<'_> {
 			.wave
 			.as_ref()
 			.and_then(|name| waves.iter().find(|look| look.wave.name == *name));
-		if let Some(wave) = wave {
-			for line in &mut steps {
-				let is_left_out =
-					matches!(line.state, outcome::StepState::LeftOut(_));
-				if line.step == crate::kind::Step::Full && !is_left_out {
-					*line = wave.full.clone();
-				}
-			}
-		}
 		let not_in_wave = match (wave, &standing.tip) {
 			(Some(wave), Some(tip)) if !piece.is_finished() => wave
 				.standing
@@ -677,6 +673,25 @@ impl Judge<'_> {
 				.map_or(0, |wave| git::ahead(self.root, wave, tip)),
 			_ => 0,
 		};
+		if let Some(wave) = wave {
+			for line in &mut steps {
+				if matches!(line.state, outcome::StepState::LeftOut(_)) {
+					continue;
+				}
+				if line.step == crate::kind::Step::Full {
+					*line = wave.full.clone();
+				}
+				// What passes with all of it in the wave passes with it.
+				if line.step == crate::kind::Step::Quick
+					&& not_in_wave == 0
+					&& standing.changes == 0
+					&& let Some(quick) = &wave.quick
+					&& quick.state == outcome::StepState::Passed
+				{
+					*line = quick.clone();
+				}
+			}
+		}
 		let may_hold_a_fault = match &standing.worktree {
 			Some(folder) if !piece.is_finished() => {
 				let folder = crate::project::written(folder);
@@ -752,6 +767,7 @@ impl Judge<'_> {
 					state: outcome::StepState::Missing,
 					parts: Vec::new(),
 				},
+				quick: None,
 				wave,
 			});
 		}

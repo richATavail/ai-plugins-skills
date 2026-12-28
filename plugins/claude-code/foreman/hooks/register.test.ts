@@ -348,6 +348,35 @@ test('news that does not go in is told later, and only once', async ($, on) => {
   expect(it.prompts).toEqual(['The person flagged W-04'])
 })
 
+test('the message on a job that was handed over is kept until the session has it', async ($, on) => {
+  const told: unknown[] = []
+  let over = [{ ids: [3, 4], text: 'THE NOTES' }]
+  const it = world({
+    answer: (what, given) => {
+      if (what !== 'told') return { orchestrates: true, news: [], over: given['session'] === 'chat-1' ? over : [] }
+      told.push(given['ids'])
+      over = []
+
+      return null
+    },
+  })
+  const clock = stand(on, it)
+  await start($)
+  const end = await turn($)
+  await clock.advance(TICK_MS)
+  // The session changes before the turn is over, and comes back.
+  it.session = 'chat-2'
+  await clock.advance(2 * TICK_MS)
+  await end()
+  await clock.advance(1000)
+  expect(it.prompts).toEqual([])
+  expect(told).toEqual([])
+  it.session = 'chat-1'
+  await clock.advance(3 * TICK_MS)
+  expect(it.prompts).toEqual(['THE NOTES'])
+  expect(told).toEqual([[3, 4]])
+})
+
 test('the session is compacted after its own turn, with its words, and goes on with the page', async ($, on) => {
   const it = world()
   const clock = stand(on, it)

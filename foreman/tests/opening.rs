@@ -170,3 +170,22 @@ fn a_worktrees_changes_are_counted_with_new_and_renamed_files() {
 	assert_eq!(asked::changes(root).expect("git looks").all(), 2);
 	assert!(asked::changes(&ground.folder.join("gone")).is_err());
 }
+
+/// A chat that is not loaded again yet keeps its tools where a newer program
+/// only added to the record, and said so.
+#[test]
+fn a_newer_record_is_used_where_it_allows_that() {
+	let folder = tempfile::tempdir().expect("there is room");
+	let path = folder.path().join("foreman.db");
+	drop(Store::open(&path).expect("it is made"));
+	let set = |script: &str| {
+		let made = rusqlite::Connection::open(&path).expect("it opens");
+		made.execute_batch(script).expect("it is set");
+	};
+	set("PRAGMA user_version = 99");
+	assert!(Store::open(&path).is_err());
+	set("PRAGMA application_id = 98");
+	assert!(Store::open(&path).is_err());
+	set("PRAGMA application_id = 5");
+	assert!(Store::open(&path).is_ok());
+}

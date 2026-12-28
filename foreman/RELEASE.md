@@ -2,6 +2,21 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.2.1**
+
+Mended after an independent review of handing jobs over, and three reports from a real wave:
+
+- **The message on a job that was handed over always comes,** also when the last open work landed or was given up meanwhile, and is told again until the session has it.
+- **It says what the result is worth:** when files changed while the job ran, when it ran on other code than it was handed over with, or when the other computer did not say on which.
+- A runner that comes too late does nothing, one that waits lives through a record that is busy, and one that is gone no longer holds up the message for 15 minutes.
+- With `--if-failed`, a `break` job asks for an agent when nothing failed, and a measurement never does by its exit code.
+- **A folder is said to perhaps hold a fault** until it is committed or every full check passes on the same files. The rule of 0.2.0 could hide one that was there.
+- Short bursts of memory are measured again: only a job that did nothing for 30 seconds is looked at less often.
+- A wave's own quick checks are shown, and do for the pieces that are in it. A failure says when files changed since. A command that could not be started is no longer called a failed check.
+- Later updates need not take foreman's tools from chats that are not loaded again yet.
+
+After the update, type `/reload-plugins` in every open chat. The record is the same as in 0.2.0.
+
 **New in 0.2.0**
 
 - **No agent has to wait for a long job.** One that waits for more than five minutes has all it knows loaded again when it goes on: in a real wave that was about a fifth of what the agents cost. With `foreman run --then notes.md -- <command>` foreman takes the job, and the agent ends. Once all jobs handed over for a piece are done, the coordinating session gets one message with the results, the logs and the notes, and starts a fresh agent if one is needed. With `--if-failed` it is asked to only if something failed. Without notes nothing is handed over. The job keeps its place in line and its limits, and goes on if Claude Code is closed.
@@ -9,7 +24,6 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 - A job that took longer than five minutes says that it could be handed over. The worker types are told to do so.
 - The message on your subscription's limits no longer has the session write to agents that wait.
 - A job of several commands says how many are done, `38 of 62`. `--as measure` is for measurements, which count for no step and cannot fail. A build that is over at once says that there was perhaps nothing to build.
-- A folder is no longer said to hold a fault where the faults were tried in a copy.
 - foreman takes a quarter of the processor time beside a job that holds little memory and does not grow.
 
 After the update, type `/reload-plugins` in every open chat and open foreman's views anew: older versions cannot read the record any more.

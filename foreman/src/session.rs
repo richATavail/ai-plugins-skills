@@ -206,7 +206,14 @@ pub fn orchestrates(read: &Connection, id: &str) -> Result<bool> {
 				AND done_at IS NULL AND dropped_at IS NULL)
 			OR EXISTS (SELECT 1 FROM flags JOIN pieces
 				ON pieces.project = flags.project AND number = piece
-				WHERE session = ?1 AND closed_at IS NULL)",
+				WHERE session = ?1 AND closed_at IS NULL)
+			OR EXISTS (SELECT 1 FROM handoffs AS h
+				LEFT JOIN pieces ON pieces.project = h.project
+					AND pieces.number = h.piece
+				LEFT JOIN waves ON waves.project = h.project
+					AND waves.name = h.wave
+				WHERE h.told_at IS NULL AND h.job IS NOT NULL
+					AND COALESCE(pieces.session, waves.session) = ?1)",
 		[id],
 		|row| row.get(0),
 	)?)

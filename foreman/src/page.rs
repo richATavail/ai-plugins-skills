@@ -262,6 +262,9 @@ fn wave_line(look: &WaveLook, state: &State) -> String {
 	parts.push(
 		step_words(&look.full).unwrap_or_else(|| "full checks current".into()),
 	);
+	parts.extend(look.quick.as_ref().map(|it| {
+		step_words(it).unwrap_or_else(|| "quick checks current".into())
+	}));
 	format!("{}  {}", said(&look.wave.name), parts.join(" · "))
 }
 

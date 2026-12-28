@@ -242,6 +242,16 @@ impl Job {
 		}
 	}
 
+	/// Whether its command could not be started at all, by what a shell ends with
+	/// then: nothing was checked.
+	#[must_use]
+	pub fn has_not_started(&self) -> bool {
+		matches!(self.exit, Some(126 | 127))
+			&& self.ended_by.is_none()
+			&& self.steps <= 1
+			&& self.ran_ms < 2000
+	}
+
 	/// How it ended, in words. One that breaks something is meant to have a
 	/// check fail, so an exit code says the opposite there.
 	#[must_use]
@@ -250,6 +260,9 @@ impl Job {
 			return by.words().to_owned();
 		}
 		let exit = self.exit.unwrap_or(-1);
+		if self.has_not_started() {
+			return format!("the command could not be started (exit {exit})");
+		}
 		match (self.kind, exit) {
 			(JobKind::Break, 0) => "nothing failed (exit 0)".into(),
 			(JobKind::Break, _) => {
