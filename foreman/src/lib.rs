@@ -57,6 +57,7 @@ pub mod line;
 pub mod link;
 pub mod named;
 pub mod notes;
+pub mod now;
 pub mod outcome;
 pub mod page;
 pub mod piece;

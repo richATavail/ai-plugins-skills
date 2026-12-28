@@ -98,6 +98,7 @@ should have had, or with one that failed, the session is asked once why, and its
 
 ```
  Foreman   harbor-app   since you last looked, 4 h 10 min                    1 waiting   1 flagged   2 to acknowledge
+   Now  B Refunds · waits for: 1 agent, Watch GitHub's tests (8 min), 1 question waits on you
 ╭─ Ledger [All 4]  Decisions 1   Beads 2   Tickets 1 ──────────────────────────────────── l next tab · Enter opens ─╮
 │ ? May a refund go past 90 days?                                                D-7KQ2 · holds Refund window   2 h │
 │ ● Close the old endpoint                                                                   bd ha-41 · in_progress │
@@ -119,6 +120,11 @@ should have had, or with one that failed, the session is asked once why, and its
 
 - **The tabs at the top** are foreman, the ledger, the reviews, and [programs of your own](#other-programs-as-tabs): `]` goes to
   the next and `[` to the one before, or click one. What you typed, selected and scrolled is kept in each.
+- **The line "Now"** says what the coordinating session is at: the [row of the plan](#the-plan) it works on, and whether it is
+  working, waits for something, or stopped. It waits for its agents and for commands that run in the background, such as one that
+  watches GitHub's tests, each with how long it has been there. Below it stands an agent that handed in while something of its
+  still runs. Claude Code tells foreman of these, and at times goes on listing a command that is over: a very high age is a sign
+  of that. With several sessions there is a line for each.
 - **The keys named at the bottom can be clicked** as well, and so can the answers to a question there.
 - **Enter** opens a piece, a log, its reviews in the Reviews tab, or a question in the Ledger tab.
 - **Esc goes back a step**, in the other tabs too, and from those back to foreman. `q` there goes to foreman at once.
@@ -166,6 +172,8 @@ of one session's work, group the rows of its plan.
   finished before is entered with its day and pull request, and its history says that it was entered, not seen.
 - **It updates by itself when work reaches the main branch.** A merge into a wave's branch does not count. The session then gets
   one message: what landed, what is done, and what can begin. Its page has one line of the plan, not all of it.
+- **The session says when it begins a row and when it is built.** A row that has only to land says "built, not landed", and the plan
+  counts it apart: `1 of 5 done, 2 built`. Where the session says nothing, a ticket in progress shows which row it is at.
 - **Rows** can have parts, come after others, be kept from running beside others, wait for a decision of yours, or be held with a
   reason. One line says why a row comes now or was put off.
 - **A row is done by itself only if** its scope was called complete, no ticket of it is open and nothing holds it up. Otherwise the
@@ -490,7 +498,7 @@ project, .claude/foreman.toml for everybody in this project (it can only ask for
   and test commands behind `foreman run`; which of them take more than five minutes and are handed over with
   --then and notes; that what a pull request has to say, and what stays owed, is kept with foreman's tool
   follow_up when it comes up; and, where the work takes many waves, that its plan is kept with foreman's tool
-  plan. They too are written only after my yes.
+  plan, with begin said of a row when it is taken up and built once it has only to land. They too are written only after my yes.
 - Permissions in Claude Code's settings.json are for me to add by hand. Never propose a rule for `foreman run`
   with a * before the command: that would allow any command.
 - When all is in place, run `foreman settings` again, and tell me of every NOTE and whether each value is the

@@ -1,13 +1,13 @@
 import { expect, test } from 'claude-code/testing'
 
-import { SEEN_EVERY_MS, Watch, isEmptyWait } from './watch.ts'
+import { SEEN_EVERY_MS, Watch, isEmptyWait, runsOf } from './watch.ts'
 import type { Listed } from './watch.ts'
 
 const WAIT = 'This agent has not reported yet: it is waiting on its own background work and will deliver its report through SubagentHandback when that finishes.\n'
 
 const sized = (id: string, tokenCount: number, taskStatus = 'running'): Listed => ({ ...listed(id, tokenCount, taskStatus), contextWindowSize: 1000 })
 
-const listed = (id: string, tokenCount: number, taskStatus = 'running'): Listed => ({ id, description: '', cwd: '/w', tokenCount, taskStatus })
+const listed = (id: string, tokenCount: number, taskStatus = 'running'): Listed => ({ id, description: '', cwd: '/w', tokenCount, status: taskStatus, taskStatus })
 
 test('only the fixed notice is an empty wait', () => {
   expect(isEmptyWait('completed', WAIT)).toBe(true)
@@ -81,4 +81,33 @@ test('what an agent costs is told where it changed, also after its end', () => {
   expect(watch.costs([priced(0.2)])).toEqual([])
   watch.ended('a')
   expect(watch.costs([priced(0.3, 'completed')])).toEqual([{ what: 'costs', costs: [{ id: 'a', usd: 0.3 }] }])
+})
+
+test('an agent that handed in and left something running is told of, and again once that is over', () => {
+  const watch = new Watch()
+  const waits: Listed = { ...listed('a', 10, 'completed'), status: 'waiting' }
+  watch.began('a', 0)
+  // Its report is not in yet.
+  expect(watch.look([waits], 1)).toEqual([])
+  watch.ended('a')
+  expect(watch.look([waits], 2)).toEqual([{ what: 'left', id: 'a', is_running: true }])
+  expect(watch.look([waits], 3)).toEqual([])
+  expect(watch.look([listed('a', 10, 'completed')], 4)).toEqual([{ what: 'left', id: 'a', is_running: false }])
+  // One that had handed in before the plugin was loaded.
+  watch.hadLeft('b', 5)
+  expect(watch.look([{ ...waits, id: 'b' }], 6)).toEqual([])
+  expect(watch.look([listed('b', 10, 'completed')], 7)).toEqual([{ what: 'left', id: 'b', is_running: false }])
+})
+
+test('what runs in the background is named by what it was started as, agents left out', () => {
+  expect(
+    runsOf([
+      { id: 'b1', type: 'shell', description: 'Watch the tests' },
+      { id: 'a1', type: 'subagent', description: 'Review' },
+      { id: 'm1', type: 'monitor', description: ' ' },
+    ]),
+  ).toEqual([
+    { id: 'b1', what: 'Watch the tests' },
+    { id: 'm1', what: 'monitor' },
+  ])
 })

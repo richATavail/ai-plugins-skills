@@ -399,6 +399,24 @@ fn costs(state: &State) -> Option<String> {
 	))
 }
 
+/// What the session that asked works on, and what went on without it. That it
+/// works it knows.
+fn now_lines(state: &State) -> Vec<String> {
+	let me = state.session.as_ref().map(|it| &it.id);
+	let own = state.now_on.iter().find(|it| Some(&it.session) == me);
+	let Some(own) = own else {
+		return Vec::new();
+	};
+	let runs = own.runs_in_words(state.now);
+	let runs = runs.map(|it| format!("ran when you last stopped: {it}"));
+	let first: Vec<String> = own.on.iter().cloned().chain(runs).collect();
+	let first = (!first.is_empty()).then(|| first.join(" · "));
+	first
+		.into_iter()
+		.chain(own.left_in_words(state.now))
+		.collect()
+}
+
 /// The page with the state of the work, for the session that asked. One that
 /// still knows the answers it was given gets only their names: the full words
 /// of all of them would be longer than the rest of the page.
@@ -424,6 +442,7 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 	// Several of these may be in one context.
 	first.push(format!("as of {}", state.now.full()));
 	page.add("context", [first.join(" · ")]);
+	page.add("now", now_lines(state));
 	page.add("limits", limits(state));
 	page.add("cost", costs(state));
 	page.add("plan", state.plan.as_ref().map(crate::plan_page::in_line));

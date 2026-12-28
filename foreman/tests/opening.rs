@@ -67,6 +67,14 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		 ALTER TABLE agents DROP COLUMN cost;
 		 ALTER TABLE agents DROP COLUMN cost_total;
 		 ALTER TABLE agents DROP COLUMN cost_run;";
+	let eighth = "DROP TABLE session_runs;
+		 ALTER TABLE sessions DROP COLUMN is_working;
+		 ALTER TABLE sessions DROP COLUMN turned_at;
+		 ALTER TABLE agents DROP COLUMN left_since;";
+	let seventh = format!("{eighth}{seventh}");
+	// The tables of the plans came with the fifth.
+	let rows = "ALTER TABLE plan_rows DROP COLUMN begun_at;
+		 ALTER TABLE plan_rows DROP COLUMN built_at;";
 	for (version, without) in [
 		(
 			1,
@@ -76,8 +84,9 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		(3, format!("{seventh}{sixth}{fifth}{fourth}{third}")),
 		(4, format!("{seventh}{sixth}{fifth}{fourth}")),
 		(5, format!("{seventh}{sixth}{fifth}")),
-		(6, format!("{seventh}{sixth}")),
-		(7, seventh.to_owned()),
+		(6, format!("{seventh}{sixth}{rows}")),
+		(7, format!("{seventh}{rows}")),
+		(8, format!("{eighth}{rows}")),
 	] {
 		let ground = Ground::new();
 		drop(ground.store());

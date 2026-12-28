@@ -114,6 +114,8 @@ pub struct State {
 	pub session: Option<Session>,
 	/// The project's sessions.
 	pub sessions: Vec<Session>,
+	/// What each session does that is there and coordinates work.
+	pub now_on: Vec<crate::now::Now>,
 	/// The plan of the work, where there is one.
 	pub plan: Option<crate::plan::Look>,
 	/// The jobs under way that nobody waits for, by their numbers.
@@ -1216,8 +1218,15 @@ pub fn look(
 	troubles.extend(links.ledger.trouble("the ledger is", "/ledger-terminal"));
 	troubles
 		.extend(links.reviews.trouble("the reviews are", "/review-terminal"));
+	let now_on = if whole == Whole::Landings {
+		Vec::new()
+	} else {
+		let known = (plan.as_ref(), &*agents);
+		crate::now::all(store.read(), project, &sessions, known, now)?
+	};
 	Ok(State {
 		now,
+		now_on,
 		project: project.clone(),
 		handed: crate::handover::under_way(store.read())?,
 		left_line: crate::line::left(&jobs),

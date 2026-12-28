@@ -5,25 +5,26 @@
  */
 
 /** An agent as the host lists it, as far as it is used here. */
-export type Listed = { id: string; description: string; cost?: { usd: number }; model?: string; parentId?: string; cwd: string; tokenCount: number; contextWindowSize?: number; taskStatus: string }
+export type Listed = { id: string; description: string; cost?: { usd: number }; model?: string; parentId?: string; cwd: string; tokenCount: number; contextWindowSize?: number; status: string; taskStatus: string }
 
 /** How full an agent's context is. */
 export type Size = { id: string; tokens: number; window: number }
 
 /** What the program is told of an agent. */
 export type Told =
-  | { what: 'began'; id: string; title: string; task: string; model?: string; parent?: string; folder?: string; kind?: string; reserve?: number; window?: number; is_there?: boolean }
+  | { what: 'began'; id: string; title: string; task: string; model?: string; parent?: string; folder?: string; kind?: string; reserve?: number; window?: number; is_there?: boolean; has_left?: boolean }
   | { what: 'seen'; ids: string[] }
   | { what: 'sizes'; sizes: Size[] }
   | { what: 'costs'; costs: { id: string; usd: number }[] }
   | { what: 'compacted'; id: string; before?: number }
   | { what: 'woke'; id: string }
   | { what: 'waits'; id: string }
+  | { what: 'left'; id: string; is_running: boolean }
   | { what: 'ended'; id: string; how: string; has_reported: boolean }
   | { what: 'transcript'; id: string; path: string }
 
 /** What is remembered of an agent between two looks. */
-type Known = { tokens: number; toldTokens: number; toldAt: number; isOver: boolean; isSettled: boolean }
+type Known = { tokens: number; toldTokens: number; toldAt: number; isOver: boolean; isSettled: boolean; hasLeft: boolean }
 
 /** By which part of its window an agent's context has to change before that is passed on. */
 const SIZE_STEP = 0.02
@@ -35,6 +36,19 @@ export const SEEN_EVERY_MS = 60_000
 const EMPTY_WAIT = /^This agent has not reported yet: it is waiting on its own background work and will deliver its report through SubagentHandback when that finishes\.\s*$/
 
 export const isEmptyWait = (status: string, text: string): boolean => status === 'completed' && EMPTY_WAIT.test(text)
+
+/** Whether an agent handed in while something that it started in the background still runs. */
+export const hasLeft = ({ status, taskStatus }: Pick<Listed, 'status' | 'taskStatus'>): boolean => status === 'waiting' && taskStatus === 'completed'
+
+/** What a session does: whether a turn of it runs, since when, and what still ran when it stopped. */
+export type Doing = { is_working: boolean; since: number; runs?: { id: string; what: string }[] }
+
+/** The most of what still runs that is passed on. */
+const MOST_RUNS = 20
+
+/** What still runs, by what it was started as. Agents are followed by themselves. */
+export const runsOf = (tasks: readonly { id: string; type: string; description: string }[]): NonNullable<Doing['runs']> =>
+  tasks.filter(({ type }) => type !== 'subagent').slice(0, MOST_RUNS).map(({ id, type, description }) => ({ id, what: description.trim() || type }))
 
 /** Follows a session's agents from look to look. */
 export class Watch {
@@ -48,13 +62,20 @@ export class Watch {
 
   /** An agent began, or was woken again. */
   began(id: string, now: number): void {
-    this.#known.set(id, { tokens: this.#known.get(id)?.tokens ?? 0, toldTokens: this.#known.get(id)?.toldTokens ?? 0, toldAt: now, isOver: false, isSettled: false })
+    this.#known.set(id, { tokens: this.#known.get(id)?.tokens ?? 0, toldTokens: this.#known.get(id)?.toldTokens ?? 0, toldAt: now, isOver: false, isSettled: false, hasLeft: false })
   }
 
   /** An agent ended, as the program was told already. */
   ended(id: string): void {
     const known = this.#known.get(id)
     if (known !== undefined) Object.assign(known, { isOver: true, isSettled: false })
+  }
+
+  /** An agent had handed in before anybody followed it, and something of its still runs. */
+  hadLeft(id: string, now: number): void {
+    this.began(id, now)
+    this.ended(id)
+    Object.assign(this.#known.get(id) as Known, { hasLeft: true })
   }
 
   /** An agent's size as it stands now, to be told at its end. */
@@ -79,7 +100,7 @@ export class Watch {
     const seen: string[] = []
     const told: Told[] = []
     const sizes: Size[] = []
-    for (const { id, tokenCount, contextWindowSize: window, taskStatus } of listed) {
+    for (const { id, tokenCount, contextWindowSize: window, status, taskStatus } of listed) {
       const known = this.#known.get(id)
       if (known === undefined) continue
       const isActive = tokenCount !== known.tokens
@@ -93,8 +114,11 @@ export class Watch {
       if (known.isOver) {
         // What it used up to its end may be told only after that. More since then is new work.
         if (isActive && known.isSettled && taskStatus === 'running') {
-          Object.assign(known, { isOver: false, toldAt: now })
+          Object.assign(known, { isOver: false, toldAt: now, hasLeft: false })
           told.push({ what: 'woke', id })
+        } else if (hasLeft({ status, taskStatus }) !== known.hasLeft) {
+          known.hasLeft = !known.hasLeft
+          told.push({ what: 'left', id, is_running: known.hasLeft })
         }
         known.isSettled = true
         continue

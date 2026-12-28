@@ -43,6 +43,8 @@ pub struct Agent {
 	pub reported_at: Option<Moment>,
 	/// Whether it ended with work left lying.
 	pub is_unfinished: bool,
+	/// Since when something of its still runs, though it handed in.
+	pub left_since: Option<Moment>,
 	/// The file with all it said and did.
 	pub transcript: Option<String>,
 	/// How full its context is, or was at its end; `None` until it is told.
@@ -61,7 +63,7 @@ pub struct Agent {
 /// The columns that [`agent_of`] reads.
 const AGENT: &str = "id, session, piece, title, task, model, began_at, seen_at,
 	waits_since, ended_at, reported_at, is_unfinished, transcript, tokens,
-	window, compactions, compacts_at, keep, cost";
+	window, compactions, compacts_at, keep, cost, left_since";
 
 /// An agent from a row of [`AGENT`].
 fn agent_of(row: &Row<'_>) -> rusqlite::Result<Agent> {
@@ -93,6 +95,7 @@ fn agent_of(row: &Row<'_>) -> rusqlite::Result<Agent> {
 		compacts_at: row.get::<_, Option<i64>>(16)?.map(i64::unsigned_abs),
 		keep: row.get(17)?,
 		cost: row.get::<_, Option<i64>>(18)?.map(crate::costs::Cost),
+		left_since: moment(19)?,
 	})
 }
 
@@ -411,7 +414,8 @@ pub fn began(
 			began_at, seen_at, compacts_at)
 		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9)
 		 ON CONFLICT (id) DO UPDATE SET seen_at = ?8, waits_since = NULL,
-			ended_at = NULL, silence_told_at = NULL, is_unfinished = 0",
+			ended_at = NULL, silence_told_at = NULL, is_unfinished = 0,
+			left_since = NULL",
 		params![
 			began.id,
 			project,
@@ -446,7 +450,8 @@ pub fn began(
 pub fn woke(write: &Connection, id: &str, now: Moment) -> Result<()> {
 	write.execute(
 		"UPDATE agents SET seen_at = ?2, waits_since = NULL, ended_at = NULL,
-			silence_told_at = NULL, is_unfinished = 0 WHERE id = ?1",
+			silence_told_at = NULL, is_unfinished = 0, left_since = NULL
+		 WHERE id = ?1",
 		params![id, now.0],
 	)?;
 	Ok(())
@@ -475,10 +480,68 @@ pub fn seen(write: &Connection, ids: &[String], now: Moment) -> Result<()> {
 pub fn waits(write: &Connection, id: &str, now: Moment) -> Result<()> {
 	write.execute(
 		"UPDATE agents SET seen_at = ?2, silence_told_at = NULL,
-			waits_since = COALESCE(waits_since, ?2) WHERE id = ?1",
+			waits_since = COALESCE(waits_since, ?2)
+		 WHERE id = ?1 AND ended_at IS NULL",
 		params![id, now.0],
 	)?;
 	Ok(())
+}
+
+/// Records whether something still runs of an agent that handed in.
+///
+/// # Errors
+/// That it could not be written.
+pub fn leaves(
+	write: &Connection,
+	id: &str,
+	is_running: bool,
+	now: Moment,
+) -> Result<()> {
+	write.execute(
+		"UPDATE agents SET left_since =
+			CASE WHEN ?2 THEN COALESCE(left_since, ?3) END
+		 WHERE id = ?1 AND ended_at IS NOT NULL",
+		params![id, is_running, now.0],
+	)?;
+	Ok(())
+}
+
+/// Forgets what still ran of a session's agents, but for these.
+///
+/// # Errors
+/// That it could not be written.
+pub fn forget_left(
+	write: &Connection,
+	session: &str,
+	but: &[String],
+) -> Result<()> {
+	let mut asked = write.prepare(
+		"SELECT id FROM agents WHERE session = ?1 AND left_since IS NOT NULL",
+	)?;
+	let left = asked
+		.query_map([session], |row| row.get::<_, String>(0))?
+		.collect::<rusqlite::Result<Vec<_>>>()?;
+	for id in left.iter().filter(|id| !but.contains(id)) {
+		write.execute(
+			"UPDATE agents SET left_since = NULL WHERE id = ?1",
+			[id],
+		)?;
+	}
+	Ok(())
+}
+
+/// A project's agents that handed in while something of theirs still runs, the
+/// oldest first.
+///
+/// # Errors
+/// That they could not be read.
+pub fn with_left(read: &Connection, project: &str) -> Result<Vec<Agent>> {
+	let mut asked = read.prepare_cached(&format!(
+		"SELECT {AGENT} FROM agents WHERE project = ?1
+			AND left_since IS NOT NULL ORDER BY left_since, id"
+	))?;
+	let rows = asked.query_map([project], agent_of)?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Records that an agent ended. `has_left_work` says that its piece has

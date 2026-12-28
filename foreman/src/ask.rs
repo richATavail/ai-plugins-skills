@@ -52,6 +52,9 @@ struct PlanCall {
 	rows: Vec<plan::Given>,
 	/// The one row that it is about.
 	row: Option<String>,
+	/// More rows that were begun, built or done at once.
+	#[serde(default)]
+	several: Vec<String>,
 	/// The tickets to move.
 	#[serde(default)]
 	tickets: Vec<String>,
@@ -101,6 +104,8 @@ struct Whose {
 	limits: Vec<limits::Limit>,
 	/// What it has cost, where Claude is billed by use.
 	cost: Option<costs::Told>,
+	/// Whether it works, and what goes on without it.
+	doing: Option<crate::now::Doing>,
 }
 
 /// An ask, ready to be done.
@@ -217,6 +222,9 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 			context,
 			asking.now,
 		)?;
+		if let Some(doing) = whose.doing.filter(|_| what != "ended") {
+			crate::now::take(&write, &asking.session, &doing)?;
+		}
 		write.commit()?;
 	}
 	match what {
@@ -414,6 +422,9 @@ enum Told {
 		/// Whether it was at work before anybody followed it.
 		#[serde(default)]
 		is_there: bool,
+		/// Whether something of its still runs though its task is over.
+		#[serde(default)]
+		has_left: bool,
 	},
 	/// It had ended, and works again.
 	Woke {
@@ -446,6 +457,13 @@ enum Told {
 	Waits {
 		/// Its ID.
 		id: String,
+	},
+	/// It had handed in, and something of its runs still or no longer.
+	Left {
+		/// Its ID.
+		id: String,
+		/// Whether it does.
+		is_running: bool,
 	},
 	/// It ended.
 	Ended {
@@ -1145,8 +1163,17 @@ impl Asking {
 					reserve,
 					window,
 					is_there,
+					has_left,
 				} => {
 					let known = agent::find(&write, &id)?;
+					let has_reported = known.as_ref().is_some_and(|it| {
+						it.ended_at.is_some() && it.reported_at.is_some()
+					});
+					if is_there && has_left && has_reported {
+						agent::leaves(&write, &id, true, self.now)?;
+						write.commit()?;
+						continue;
+					}
 					if is_there && known.is_some() {
 						agent::woke(&write, &id, self.now)?;
 						write.commit()?;
@@ -1190,6 +1217,9 @@ impl Asking {
 				}
 				Told::Woke { id } => agent::woke(&write, &id, self.now)?,
 				Told::Waits { id } => agent::waits(&write, &id, self.now)?,
+				Told::Left { id, is_running } => {
+					agent::leaves(&write, &id, is_running, self.now)?;
+				}
 				Told::Transcript { id, path } => {
 					agent::has_transcript(&write, &id, &path)?;
 				}
@@ -1268,6 +1298,9 @@ impl Asking {
 		// Whatever was at work when Claude Code ended is no more.
 		if let Some(at_work) = started {
 			self.end_agents(at_work)?;
+			let write = self.store.write()?;
+			crate::now::forget_turn(&write, &self.session)?;
+			write.commit()?;
 		}
 		let whose = (&*self.project, &*self.session);
 		let mut news: Vec<String> = Vec::new();
@@ -1746,10 +1779,21 @@ impl Asking {
 				);
 				format!("{} {to}", line(&call.tickets.join(", ")))
 			}
-			"done" | "hold" | "free" | "drop" => {
-				let row = wanted(call.row, "the row, by its ID or label")?;
+			"begin" | "built" | "done" | "hold" | "free" | "drop" => {
+				let mut rows: Vec<String> = call.row.into_iter().collect();
+				let is_for_many =
+					matches!(call.action.as_str(), "begin" | "built" | "done");
+				if !is_for_many && !call.several.is_empty() {
+					return refused("give this of one row at a time, as row");
+				}
+				rows.extend(call.several);
+				if rows.is_empty() {
+					return refused("give the row, by its ID or label");
+				}
 				let (look, troubles) = self.plan_look(&sessions)?;
 				let verdict = match call.action.as_str() {
+					"begin" => plan::Verdict::Begin,
+					"built" => plan::Verdict::Built,
 					"done" => plan::Verdict::Done,
 					"hold" => plan::Verdict::Hold(plan::Held {
 						why: why.clone(),
@@ -1759,15 +1803,18 @@ impl Asking {
 					_ => plan::Verdict::Drop,
 				};
 				let write = self.store.write()?;
-				let what = (&*row, &verdict, &*why);
-				let mut said = plan::decide(
-					&write,
-					&project,
-					(&look, &sessions),
-					what,
-					now,
-				)?;
+				let mut said = Vec::new();
+				for row in &rows {
+					said.push(plan::decide(
+						&write,
+						&project,
+						(&look, &sessions),
+						(row, &verdict, &why),
+						now,
+					)?);
+				}
 				write.commit()?;
+				let mut said = said.join(", ");
 				for trouble in troubles {
 					said += &format!(". But {trouble}");
 				}
@@ -2295,6 +2342,9 @@ impl Asking {
 			)?;
 			write.commit()?;
 		}
+		let write = self.store.write()?;
+		agent::forget_left(&write, &self.session, but)?;
+		write.commit()?;
 		Ok(())
 	}
 
@@ -2303,6 +2353,7 @@ impl Asking {
 		self.end_agents(&[])?;
 		let write = self.store.write()?;
 		session::ended(&write, &self.session, self.now)?;
+		crate::now::forget(&write, &self.session)?;
 		happened::note(
 			&write,
 			&self.project,

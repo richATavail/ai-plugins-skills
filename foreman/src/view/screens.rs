@@ -907,6 +907,49 @@ fn costs(state: &State) -> Option<Row> {
 	Some(Row::plain(parts))
 }
 
+/// What each session does now, of which there may be several; in a low window
+/// only the first line.
+fn now_on(state: &State, is_low: bool) -> Vec<Row> {
+	let mut rows = Vec::new();
+	for it in state.now_on.iter().filter(|it| it.is_known()) {
+		let label = if rows.is_empty() {
+			"  Now  "
+		} else {
+			"       "
+		};
+		let mut left = vec![muted(label)];
+		left.extend(it.on.as_ref().map(bare));
+		let asks = |one: &&Question| {
+			one.decision.waits() && one.decision.raised_by_session == it.session
+		};
+		let asked = state.questions.iter().filter(asks).count();
+		if let Some(words) = it.doing(asked, state.now) {
+			if left.len() > 1 {
+				left.push(muted(" · "));
+			}
+			let is_working = it.turn.is_some_and(|(is_working, _)| is_working);
+			left.push(match (is_working, asked) {
+				(true, _) => part(words, &[Tag::Running]),
+				(false, 0) => muted(words),
+				(false, _) => part(words, &[Tag::Waiting]),
+			});
+		}
+		if left.len() > 1 {
+			rows.push(Row::plain(left));
+		}
+		for words in it.left_in_words(state.now) {
+			let label = if rows.is_empty() {
+				"  Now  "
+			} else {
+				"       "
+			};
+			rows.push(Row::plain(vec![muted(label), muted(words)]));
+		}
+	}
+	rows.truncate(if is_low { 1 } else { rows.len() });
+	rows
+}
+
 /// The plan in one line of the board.
 fn plan_in_line(state: &State) -> Option<Row> {
 	let look = state.plan.as_ref()?;
@@ -923,6 +966,7 @@ const fn plan_mark(standing: &Standing) -> (&'static str, Tag) {
 	match standing {
 		Standing::Done => ("✓", Tag::Passed),
 		Standing::InProgress => ("▶", Tag::Running),
+		Standing::Built => ("●", Tag::Committed),
 		Standing::Ready => ("○", Tag::Developing),
 		Standing::Unseen => ("!", Tag::Failed),
 		Standing::Waits(_) => ("?", Tag::Waiting),
@@ -1012,9 +1056,9 @@ fn plan(control: &Control, found: &Found) -> Vec<Band> {
 			Band::Bare(Row::plain(vec![muted(format!("  {}", line(it)))]))
 		})
 		.collect();
-	let (done, all) = plan_page::progress(look);
 	let mut hint = format!(
-		"{done} of {all} done · {} open",
+		"{} · {} open",
+		plan_page::progress_in_words(look),
 		counted(plan_page::open_tickets(look), "ticket")
 	);
 	if let Some((decision, _)) = &look.plan.approved {
@@ -1169,6 +1213,7 @@ fn board(found: &Found, room: Room, (tab, has_all): (Tab, bool)) -> Vec<Band> {
 	let is_low = room.is_low();
 	let mut bands = Vec::new();
 	let waits = waiting(found, room, has_all);
+	bands.extend(now_on(state, is_low).into_iter().map(Band::Bare));
 	if !is_low {
 		bands.extend(limits(state).map(Band::Bare));
 		bands.extend(costs(state).map(Band::Bare));

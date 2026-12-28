@@ -7,8 +7,8 @@ import type { Ask, Machine } from './program.ts'
 import { COPY_FOLDER, terminalWords } from './terminal.ts'
 import { TOOLS } from './tools.ts'
 import type { ToolName } from './tools.ts'
-import { Watch, isEmptyWait } from './watch.ts'
-import type { Told } from './watch.ts'
+import { Watch, hasLeft, isEmptyWait, runsOf } from './watch.ts'
+import type { Doing, Told } from './watch.ts'
 import { USUAL_RESERVE, workerOf } from './workers.ts'
 
 /** How often a session that coordinates work asks what is new. */
@@ -44,6 +44,10 @@ let isKnown = false
 let ticks = 0
 // Whether a turn of the session's own runs.
 let isTurnRunning = false
+// What the program is told that the session does; undefined until a turn of it begins or ends.
+let doing: Doing | undefined
+// What still runs, as Claude Code said last in the turn that ends.
+let runs: Doing['runs']
 // What the session's next compaction is to keep, once it asked for one.
 let toKeep: string | null = null
 let isCompacting = false
@@ -88,6 +92,8 @@ async function isAnother($: EngineInterface): Promise<boolean> {
   isOn = false
   isKnown = false
   isTurnRunning = false
+  doing = undefined
+  runs = undefined
   toKeep = null
   size = null
   staleTokens = undefined
@@ -105,7 +111,7 @@ async function ask($: EngineInterface, what: Ask, more: Record<string, unknown>)
   const [session, folder, { context, rateLimits, cost }] = [await $.session.id(), written(await $.session.root()), await $.session.usage()]
   const billed = meter.read(cost, rateLimits, await $.clock.now())
   if (context.tokens !== staleTokens) staleTokens = undefined
-  const given = { session, folder, tokens: staleTokens === undefined ? context.tokens : undefined, window: Math.min(context.window, ownWindow?.tokens ?? context.window), ...(rateLimits.length === 0 ? {} : { limits: rateLimits }), ...(billed === undefined ? {} : { cost: billed }), ...more }
+  const given = { session, folder, tokens: staleTokens === undefined ? context.tokens : undefined, window: Math.min(context.window, ownWindow?.tokens ?? context.window), ...(rateLimits.length === 0 ? {} : { limits: rateLimits }), ...(billed === undefined ? {} : { cost: billed }), ...(doing === undefined ? {} : { doing }), ...more }
 
   return programOf(async (words, input) => {
     if (programPath === null) throw new Error(noProgram)
@@ -249,8 +255,10 @@ async function followThose($: EngineInterface): Promise<void> {
   for (const agent of await $.agent.list()) {
     if (watch.knows(agent.id) || !(agent.status === 'running' || agent.status === 'waiting')) continue
     const kept = await reserveOf($)
-    watch.began(agent.id, await $.clock.now())
-    told.push({ what: 'began', id: agent.id, title: agent.description, task: '', folder: written(agent.cwd), kind: agent.type, is_there: true, ...limits(kept) })
+    const isOver = hasLeft(agent)
+    if (isOver) watch.hadLeft(agent.id, await $.clock.now())
+    else watch.began(agent.id, await $.clock.now())
+    told.push({ what: 'began', id: agent.id, title: agent.description, task: '', folder: written(agent.cwd), kind: agent.type, is_there: true, ...(isOver ? { has_left: true } : {}), ...limits(kept) })
     if (agent.model !== undefined) Object.assign(told.at(-1) as object, { model: agent.model })
     if (agent.status === 'waiting') told.push({ what: 'waits', id: agent.id })
   }
@@ -467,7 +475,11 @@ export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
     if (await isAnother($)) void tick($, true)
     // An agent in the background starts turns while the session is idle too.
-    if (e.agentId === undefined) isTurnRunning = true
+    if (e.agentId === undefined) {
+      isTurnRunning = true
+      doing = { is_working: true, since: await $.clock.now() }
+      runs = undefined
+    }
 
     return next(e)
   })
@@ -476,6 +488,7 @@ export const register: Register = on => {
     const done = await next(e)
     if (e.agentId === undefined) {
       isTurnRunning = false
+      doing = { is_working: false, since: await $.clock.now(), ...(runs === undefined ? {} : { runs }) }
       if (!isOn) void count($)
       if (toKeep !== null) $.clock.after(SETTLE_MS, () => void compactNow($))
       else if (hasNews()) $.clock.after(SETTLE_MS, () => void deliver($))
@@ -556,6 +569,13 @@ export const register: Register = on => {
 
     return next(e)
   }).catch((_$, e, next) => next(e)) // Whatever goes wrong here, no report may be lost.
+
+  // Comes before the end of the turn, and not where the person broke it off.
+  on('classic.Stop', async (_$, e, next) => {
+    runs = e.background_tasks === undefined ? undefined : runsOf(e.background_tasks)
+
+    return next(e)
+  })
 
   on('classic.SubagentStop', async ($, e, next) => {
     if (isOn && e.agent_transcript_path !== '') await tell($, [{ what: 'transcript', id: e.agent_id, path: written(e.agent_transcript_path) }])

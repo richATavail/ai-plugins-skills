@@ -20,7 +20,7 @@ use crate::trouble::{Result, Trouble};
 
 /// The schema this program reads and writes, kept as the file's
 /// `user_version`.
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
 
 /// How long to wait for another program's transaction.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -263,7 +263,7 @@ PRAGMA user_version = 1;
 /// using the record: that of the last upgrade that did more than add. One that
 /// does more has to name its own, or older programs would write what no longer
 /// fits.
-const UPGRADES: [&str; 7] = [
+const UPGRADES: [&str; 8] = [
 	"
 ALTER TABLE agents ADD COLUMN tokens INTEGER;
 ALTER TABLE agents ADD COLUMN window INTEGER;
@@ -408,6 +408,21 @@ ALTER TABLE agents ADD COLUMN cost INTEGER;
 ALTER TABLE agents ADD COLUMN cost_total INTEGER;
 ALTER TABLE agents ADD COLUMN cost_run INTEGER;
 PRAGMA user_version = 8;
+",
+	"
+ALTER TABLE sessions ADD COLUMN is_working INTEGER;
+ALTER TABLE sessions ADD COLUMN turned_at INTEGER;
+CREATE TABLE session_runs (
+  session TEXT NOT NULL,
+  id TEXT NOT NULL,
+  what TEXT NOT NULL,
+  since INTEGER NOT NULL,
+  PRIMARY KEY (session, id)
+);
+ALTER TABLE agents ADD COLUMN left_since INTEGER;
+ALTER TABLE plan_rows ADD COLUMN begun_at INTEGER;
+ALTER TABLE plan_rows ADD COLUMN built_at INTEGER;
+PRAGMA user_version = 9;
 ",
 ];
 

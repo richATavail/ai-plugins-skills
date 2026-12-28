@@ -86,6 +86,7 @@ function stand(on: On, it: World) {
   on('fs.exists', () => ({ value: false }))
   on('turn.start', (_$, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_$, e) => ({ text: e.answer }))
+  on('classic.Stop', () => ({}) as never)
   on('agent.spawn', () => ({ model: 'claude-opus-5-6', agentId: 'a1' }))
   on('agent.report', (_$, e) => ({ text: e.text }))
   on('agent.list', () => ({ value: it.agents.map(agent => ({ ...agent, description: 'x', cwd: `${ROOT}-side`, type: 'general-purpose' })) as never }))
@@ -630,4 +631,26 @@ test('a computer without a build says so', async ($, on) => {
 test('the terminal words fit the system', () => {
   expect(terminalWords(false, '0.1.0')).toContain('    ~/.claude/foreman/bin/foreman view')
   expect(terminalWords(true, '0.1.0')).toContain('    & "$env:USERPROFILE\\.claude\\foreman\\bin\\foreman.exe" view')
+})
+
+test('the program is told whether the session works, and what still runs when it stops', async ($, on) => {
+  const it = world()
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  // Of before the first turn nothing is known.
+  expect(it.asks.at(-1)?.given['doing']).toBeUndefined()
+  const end = await turn($)
+  await clock.advance(TICK_MS)
+  expect(it.asks.at(-1)?.given['doing']).toMatchObject({ is_working: true })
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [{ id: 'b1', type: 'shell', status: 'running', description: 'Watch the tests' }] } as never)
+  await end()
+  await clock.advance(TICK_MS)
+  expect(it.asks.at(-1)?.given['doing']).toMatchObject({ is_working: false, runs: [{ id: 'b1', what: 'Watch the tests' }] })
+  // One that the person broke off says nothing of what runs, and an agent's turn is not the session's.
+  await (await turn($))()
+  await turn($, 'a1')
+  await clock.advance(TICK_MS)
+  expect(it.asks.at(-1)?.given['doing']).toMatchObject({ is_working: false })
+  expect((it.asks.at(-1)?.given['doing'] as { runs?: unknown }).runs).toBeUndefined()
 })

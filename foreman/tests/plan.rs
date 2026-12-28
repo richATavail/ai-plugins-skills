@@ -1469,3 +1469,73 @@ fn a_question_shows_the_row_that_has_its_bead() {
 	plan(json!({"action": "drop", "row": "S", "why": "not now"}));
 	assert_eq!(rows(), [None, of("P-1.2"), None]);
 }
+
+/// Rows that the session said it began and built: the last begun is what it is
+/// at, and one that is built says so until all of it landed.
+#[test]
+fn a_built_row_is_told_from_one_that_is_worked_on() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage"},
+		{"label": "B", "title": "Names"},
+		{"label": "C", "title": "Search"},
+		{"label": "G", "title": "Group"},
+		{"label": "P", "title": "Part", "group": "G"},
+	]));
+	let refused = |input: Value| it.call("plan", &input).unwrap_err();
+	let tree = it.piece("side", &json!({"rows": ["A", "B"]}));
+	assert_eq!(
+		it.plan(&json!({"action": "begin", "several": ["A", "B"]})),
+		"A is begun, B is begun"
+	);
+	assert!(it.row("Storage").contains("in progress"));
+	it.plan(&json!({"action": "built", "several": ["A", "B"]}));
+	it.plan(&json!({"action": "begin", "row": "C"}));
+	assert!(it.row("Storage").contains("built, not landed · W-01 open"));
+	let page = it.call("state", &json!({})).expect("it is told");
+	assert!(page.contains("0 of 4 done, 2 built · now C"), "{page}");
+	assert!(page.contains("now      C Search"), "{page}");
+
+	// What is said of several is said of all or of none.
+	let why = refused(json!({"action": "built", "several": ["C", "G"]}));
+	assert!(why.contains("name the part"), "{why}");
+	assert!(it.row("Search").contains("in progress"));
+	let why = refused(json!({"action": "drop", "several": ["C"], "why": "x"}));
+	assert!(why.contains("one row at a time"), "{why}");
+	it.plan(&json!({"action": "hold", "row": "C", "why": "later"}));
+	assert!(it.row("Search").contains("held"));
+	let why = refused(json!({"action": "begin", "row": "C"}));
+	assert!(why.contains("free it first"), "{why}");
+
+	// Work on it goes on after all.
+	it.plan(&json!({"action": "begin", "row": "B"}));
+	assert!(it.row("Names").contains("in progress"));
+	it.plan(&json!({"action": "built", "row": "B"}));
+
+	// A copy keeps it.
+	let kept = it.run(&["plan", "--export"]);
+	assert!(kept.contains("built_at"), "{kept}");
+
+	it.merge(&it.ground.root, "side", "Merge side");
+	it.news();
+	let row = it.row("Storage");
+	assert!(row.contains("all of it landed: done?"), "{row}");
+	assert!(!row.contains("built"), "{row}");
+	it.plan(&json!({"action": "done", "several": ["A", "B"]}));
+	assert!(it.row("Names").contains("done"));
+	drop(tree);
+}
+
+/// Where the session said nothing, a ticket in progress says what it is at.
+#[cfg(unix)]
+#[test]
+fn a_ticket_in_progress_says_what_is_worked_on() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "tickets": ["t-1"]},
+		{"label": "B", "title": "Names", "tickets": ["t-2"]},
+	]));
+	it.beads(Some(&[("t-1", "", "open"), ("t-2", "", "in_progress")]));
+	let page = it.built("tool", &json!({"tool": "state", "input": {}}));
+	let page = page["text"].as_str().expect("it is text");
+	assert!(page.contains("now      B Names"), "{page}");
+	assert!(page.contains("now B · next A"), "{page}");
+}

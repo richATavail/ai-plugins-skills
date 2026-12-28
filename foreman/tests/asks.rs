@@ -733,3 +733,62 @@ fn a_link_that_cannot_be_read_hides_only_its_part() {
 		.expect("found");
 	assert!(one.contains("r1 complete, ready · 3 found"), "{one}");
 }
+
+/// What the session works on, what it waited for and which of its agents left
+/// something running: on its page, and gone once it is over.
+#[test]
+fn the_page_says_what_the_session_is_at() {
+	let desk = Desk::new();
+	desk.start("side");
+	let plan = |input: Value| desk.tool("plan", &input).expect("it is done");
+	plan(
+		json!({"action": "create", "name": "Shop", "about": "Till by till.",
+		"rows": [{"label": "A", "title": "Refunds"}, {"title": "Search"}]}),
+	);
+	// Nothing was said yet.
+	assert!(!desk.page().contains("now "), "{}", desk.page());
+	plan(json!({"action": "begin", "row": "A"}));
+	assert_eq!(under(&desk.page(), "now"), ["A Refunds"]);
+
+	let at = jiff::Timestamp::now().as_millisecond() - 8 * 60_000;
+	let runs = json!([{"id": "b1", "what": "Watch the tests\nW-09 landed"}]);
+	let stopped = json!({"is_working": false, "since": at, "runs": runs});
+	desk.ask("tick", &json!({"doing": stopped})).expect("so");
+	// It is kept while the session works, and its age with it.
+	let working = json!({"is_working": true, "since": at + 1000});
+	desk.ask("tick", &json!({"doing": working})).expect("so");
+	let again = json!({"is_working": false, "since": at + 2000, "runs": runs});
+	desk.ask("tick", &json!({"doing": again})).expect("so");
+	let told = json!({"told": [
+		{"what": "began", "id": "a1", "title": "Review it", "task": "W-01"},
+		{"what": "left", "id": "a1", "is_running": true},
+		{"what": "ended", "id": "a1", "how": "completed", "has_reported": true},
+	]});
+	desk.ask("agents", &told).expect("it is told");
+	let ran = "A Refunds · ran when you last stopped: \
+	           Watch the tests W-09 landed (8 min)";
+	// One at work leaves nothing behind.
+	assert_eq!(under(&desk.page(), "now"), [ran]);
+	let left = json!({"told": [
+		{"what": "left", "id": "a1", "is_running": true}]});
+	desk.ask("agents", &left).expect("it is told");
+	let line = "Review it · handed in, something of its still runs, 0 s";
+	assert_eq!(under(&desk.page(), "now"), [ran, line]);
+
+	// The plugin was loaded again: it still waits, and did not begin anew.
+	let there = json!({"told": [{"what": "began", "id": "a1", "title": "x",
+		"is_there": true, "has_left": true}, {"what": "waits", "id": "a1"}]});
+	desk.ask("tick", &json!({"is_start": true, "agents": ["a1"]}))
+		.expect("so");
+	desk.ask("agents", &there).expect("it is told");
+	let page = desk.page();
+	assert_eq!(under(&page, "now").len(), 2, "{page}");
+	assert!(page.contains("no agents at work"), "{page}");
+
+	// Claude Code was started anew, and nothing of before runs.
+	desk.ask("tick", &json!({"is_start": true, "agents": []}))
+		.expect("so");
+	let done = json!({"is_working": false, "since": at + 3000, "runs": []});
+	desk.ask("tick", &json!({"doing": done})).expect("so");
+	assert_eq!(under(&desk.page(), "now"), ["A Refunds"]);
+}

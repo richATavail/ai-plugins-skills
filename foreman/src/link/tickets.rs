@@ -138,6 +138,13 @@ impl Bead {
 		(!self.is_open() && now.seconds_since(at) > FRESH).then_some(at)
 	}
 
+	/// Whether somebody works on it, in whatever way its tracker writes that.
+	#[must_use]
+	pub fn is_in_progress(&self) -> bool {
+		let status = self.status.to_lowercase().replace(['_', '-'], " ");
+		status == "in progress"
+	}
+
 	/// Whether something is left to do on it.
 	#[must_use]
 	pub fn is_open(&self) -> bool {

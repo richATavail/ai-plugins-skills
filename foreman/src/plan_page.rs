@@ -342,6 +342,18 @@ pub fn progress(look: &Look) -> (usize, usize) {
 	(done.count(), works.count())
 }
 
+/// How far the plan is, in words: `19 of 24 done, 3 built`.
+#[must_use]
+pub fn progress_in_words(look: &Look) -> String {
+	let (done, all) = progress(look);
+	let is_built =
+		|it: &&RowLook| it.parts.1 == 0 && it.standing == Standing::Built;
+	match look.rows.iter().filter(is_built).count() {
+		0 => format!("{done} of {all} done"),
+		built => format!("{done} of {all} done, {built} built"),
+	}
+}
+
 /// How many tickets of the plan are open, those of finished rows left out.
 #[must_use]
 pub fn open_tickets(look: &Look) -> usize {
@@ -430,11 +442,11 @@ fn next_words(look: &Look, ready: &[&RowLook]) -> Vec<String> {
 /// The plan in one line, for the state page.
 #[must_use]
 pub fn in_line(look: &Look) -> String {
-	let (done, all) = progress(look);
 	let mut parts = vec![format!(
-		"{} {}: {done} of {all} done",
+		"{} {}: {}",
 		look.plan.id,
-		clip(&line(&look.plan.name), 60)
+		clip(&line(&look.plan.name), 60),
+		progress_in_words(look)
 	)];
 	let tickets = open_tickets(look);
 	if tickets > 0 {
@@ -526,6 +538,7 @@ pub fn standing_words(look: &Look, it: &RowLook) -> String {
 		}
 		Standing::Ready => "ready".into(),
 		Standing::InProgress => "in progress".into(),
+		Standing::Built => "built, not landed".into(),
 		Standing::Done => {
 			let day = it.row.done_at.map(|at| format!(" {}", at.day()));
 			let day = day.unwrap_or_default();
@@ -807,10 +820,10 @@ fn noted(row: &plan::Row) -> String {
 /// plan gives the same text: it says nothing of when it was made.
 #[must_use]
 pub fn markdown(look: &Look) -> String {
-	let (done, all) = progress(look);
 	let mut lines = vec![format!(
-		"**{}:** {done} of {all} done, {} open",
+		"**{}:** {}, {} open",
 		cell(&look.plan.name),
+		progress_in_words(look),
 		counted(open_tickets(look), "ticket")
 	)];
 	if !look.plan.about.is_empty() {

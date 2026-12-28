@@ -72,6 +72,10 @@ pub struct Row {
 	pub held: Option<Held>,
 	/// Whether no more is to come than it is tagged with.
 	pub is_complete: bool,
+	/// When its session said that it works on it.
+	pub begun_at: Option<Moment>,
+	/// When its session said that it is built, and has only to land.
+	pub built_at: Option<Moment>,
 	/// When it was done.
 	pub done_at: Option<Moment>,
 	/// What was left open on purpose when it was.
@@ -264,6 +268,8 @@ pub enum Standing {
 	Ready,
 	/// Somebody works on it, or a part of it is done.
 	InProgress,
+	/// It is built and has yet to land.
+	Built,
 	/// It is done.
 	Done,
 	/// It was given up, for this reason, or with the row it is a part of.
@@ -283,6 +289,8 @@ pub struct RowLook {
 	pub landed: Vec<PieceId>,
 	/// Its tickets that are open, by ID.
 	pub open_tickets: Vec<String>,
+	/// Those that somebody works on, epics left out.
+	pub busy_tickets: Vec<String>,
 	/// Those that nobody could tell of: another tracker's, or all where `bd`
 	/// did not answer.
 	pub unseen_tickets: Vec<String>,
@@ -378,6 +386,8 @@ fn row_of(row: &Line<'_>) -> rusqlite::Result<Row> {
 		dropped: row.get(11)?,
 		added_at: Moment(row.get(12)?),
 		dropped_at: row.get::<_, Option<i64>>(13)?.map(Moment),
+		begun_at: row.get::<_, Option<i64>>(14)?.map(Moment),
+		built_at: row.get::<_, Option<i64>>(15)?.map(Moment),
 		after: Vec::new(),
 		beside: Vec::new(),
 		waits_for: Vec::new(),
@@ -563,7 +573,7 @@ pub fn load(
 	let mut asked = read.prepare_cached(
 		"SELECT number, label, title, part_of, note, target, held_why,
 			held_until, is_complete, done_at, left_open, dropped_why, added_at,
-			dropped_at
+			dropped_at, begun_at, built_at
 		 FROM plan_rows WHERE project = ?1 AND plan = ?2 ORDER BY rank, number",
 	)?;
 	plan.rows = asked
@@ -931,6 +941,15 @@ pub fn look(plan: Plan, known: Known<'_>) -> Look {
 			waits.dedup();
 			let held = all().find_map(|it| it.held.clone());
 			let open = open.remove(&number).unwrap_or_default();
+			// Once all of it landed it is asked whether it is done.
+			let is_built = row.built_at.is_some()
+				&& (!open.is_empty() || !landed.contains_key(&number));
+			let busy_tickets: Vec<String> = its
+				.iter()
+				.filter(|bead| bead.is_in_progress())
+				.filter(|bead| !holds.contains(&*bead.id))
+				.map(|bead| bead.id.clone())
+				.collect();
 			let is_empty = !parts.is_empty()
 				&& parts.iter().all(|it| dropped(it).is_some());
 			let standing = if let Some(why) = dropped(row) {
@@ -939,7 +958,9 @@ pub fn look(plan: Plan, known: Known<'_>) -> Look {
 				Standing::Dropped("all its parts were".into())
 			} else if is_over[&number] {
 				Standing::Done
-			} else if !open.is_empty() {
+			} else if is_built {
+				Standing::Built
+			} else if !open.is_empty() || row.begun_at.is_some() {
 				Standing::InProgress
 			} else if let Some(held) = held {
 				Standing::Held(held)
@@ -954,6 +975,8 @@ pub fn look(plan: Plan, known: Known<'_>) -> Look {
 			{
 				// A piece that is open may be of it.
 				Standing::Unseen
+			} else if !busy_tickets.is_empty() {
+				Standing::InProgress
 			} else {
 				Standing::Ready
 			};
@@ -962,6 +985,7 @@ pub fn look(plan: Plan, known: Known<'_>) -> Look {
 				standing,
 				open,
 				landed: landed.remove(&number).unwrap_or_default(),
+				busy_tickets,
 				open_tickets: its
 					.iter()
 					.filter(|bead| bead.is_open())
@@ -1588,6 +1612,10 @@ pub fn move_tickets(
 /// What somebody decides of a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
+	/// Its session works on it now.
+	Begin,
+	/// It is built and has yet to land.
+	Built,
 	/// It is done; what is still open of it stays so on purpose.
 	Done,
 	/// It is held.
@@ -1624,8 +1652,20 @@ pub fn decide(
 	if is_dropped && *verdict != Verdict::Free {
 		return refused(format!("{called} was dropped: free it first"));
 	}
-	if is_done && matches!(verdict, Verdict::Hold(_)) {
+	if is_done
+		&& matches!(verdict, Verdict::Hold(_) | Verdict::Begin | Verdict::Built)
+	{
 		return refused(format!("{called} is done: free it first"));
+	}
+	if matches!(verdict, Verdict::Begin | Verdict::Built) {
+		if row.held.is_some() {
+			return refused(format!("{called} is held: free it first"));
+		}
+		if plan.parts(row.number).next().is_some() {
+			return refused(format!(
+				"{called} is as far as its parts are: name the part"
+			));
+		}
 	}
 	if look.is_blind() && matches!(verdict, Verdict::Done | Verdict::Drop) {
 		return refused(
@@ -1665,6 +1705,22 @@ pub fn decide(
 		}
 	}
 	let (what, said) = match verdict {
+		Verdict::Begin => {
+			write.execute(
+				"UPDATE plan_rows SET begun_at = ?4, built_at = NULL
+				 WHERE project = ?1 AND plan = ?2 AND number = ?3",
+				params![at.0, at.1, at.2, now.0],
+			)?;
+			("begun", format!("{called} is begun"))
+		}
+		Verdict::Built => {
+			write.execute(
+				"UPDATE plan_rows SET built_at = ?4
+				 WHERE project = ?1 AND plan = ?2 AND number = ?3",
+				params![at.0, at.1, at.2, now.0],
+			)?;
+			("built", format!("{called} is built"))
+		}
 		Verdict::Done => {
 			if let Some(piece) = its.and_then(|it| it.open.first()) {
 				return refused(format!(
@@ -1699,7 +1755,8 @@ pub fn decide(
 				return refused("say why it is held");
 			}
 			write.execute(
-				"UPDATE plan_rows SET held_why = ?4, held_until = ?5
+				"UPDATE plan_rows SET held_why = ?4, held_until = ?5,
+					begun_at = NULL
 				 WHERE project = ?1 AND plan = ?2 AND number = ?3",
 				params![
 					at.0,
@@ -1715,7 +1772,8 @@ pub fn decide(
 			write.execute(
 				"UPDATE plan_rows SET held_why = NULL, held_until = NULL,
 					done_at = NULL, left_open = NULL, dropped_why = NULL,
-					dropped_at = NULL, is_complete = 0
+					dropped_at = NULL, is_complete = 0, begun_at = NULL,
+					built_at = NULL
 				 WHERE project = ?1 AND plan = ?2 AND number = ?3",
 				params![at.0, at.1, at.2],
 			)?;
@@ -2261,7 +2319,13 @@ struct Written {
 	/// See [`Row::is_complete`].
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	complete: bool,
-	/// See [`Row::done_at`], in milliseconds since 1970.
+	/// See [`Row::begun_at`], in milliseconds since 1970.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	begun_at: Option<i64>,
+	/// See [`Row::built_at`].
+	#[serde(skip_serializing_if = "Option::is_none")]
+	built_at: Option<i64>,
+	/// See [`Row::done_at`].
 	#[serde(skip_serializing_if = "Option::is_none")]
 	done_at: Option<i64>,
 	/// See [`Row::left_open`].
@@ -2347,6 +2411,8 @@ pub fn export(plan: &Plan) -> String {
 						.as_ref()
 						.and_then(|it| it.until.clone()),
 					complete: row.is_complete,
+					begun_at: row.begun_at.map(|at| at.0),
+					built_at: row.built_at.map(|at| at.0),
 					done_at: row.done_at.map(|at| at.0),
 					left_open: row.left_open.clone(),
 					dropped: row.dropped.clone(),
@@ -2392,9 +2458,10 @@ pub fn import(
 		write.execute(
 			"INSERT INTO plan_rows (project, plan, number, label, title,
 				part_of, rank, note, target, held_why, held_until, is_complete,
-				done_at, left_open, dropped_why, added_at, dropped_at)
+				done_at, left_open, dropped_why, added_at, dropped_at, begun_at,
+				built_at)
 			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
-				?14, ?15, ?16, ?17)",
+				?14, ?15, ?16, ?17, ?18, ?19)",
 			params![
 				project,
 				id.0,
@@ -2412,7 +2479,9 @@ pub fn import(
 				row.left_open.as_deref().map(line),
 				row.dropped.as_deref().map(line),
 				row.added_at,
-				row.dropped_at
+				row.dropped_at,
+				row.begun_at,
+				row.built_at
 			],
 		)?;
 		let whole = (project, id, number);
@@ -2506,6 +2575,8 @@ mod tests {
 			left_open: None,
 			dropped: None,
 			dropped_at: None,
+			begun_at: None,
+			built_at: None,
 			added_at: Moment(0),
 			after: Vec::new(),
 			beside: Vec::new(),

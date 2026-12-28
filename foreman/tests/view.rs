@@ -1507,3 +1507,49 @@ fn a_file_is_that_of_the_row_it_was_asked_on() {
 	}
 	shown.quit();
 }
+
+/// What the session is at stands at the top of the board, whether it works,
+/// waits or stopped; in a low window too.
+#[test]
+fn the_board_says_what_the_session_does_now() {
+	let project = Project::at_work();
+	project.tool(
+		"plan",
+		json!({"action": "create", "name": "Shop", "about": "Till by till.",
+			"rows": [{"label": "A", "title": "Refunds"},
+				{"label": "B", "title": "Search"}]}),
+	);
+	project.tool("plan", json!({"action": "built", "row": "A"}));
+	project.tool("plan", json!({"action": "begin", "row": "B"}));
+	let at = jiff::Timestamp::now().as_millisecond() - 8 * 60_000;
+	let does = |doing: Value| {
+		project.ask("one", "tick", &json!({"doing": doing}));
+	};
+	does(json!({"is_working": true, "since": at}));
+	let mut shown = Shown::new(&project, (128, 44));
+	shown.see("Now  B Search · working, 8 min");
+	shown.see("0 of 2 done, 1 built");
+	let runs = json!([{"id": "b1", "what": "Watch GitHub's tests"}]);
+	does(json!({"is_working": false, "since": at + 1, "runs": runs}));
+	shown.see("waits for: 2 agents, Watch GitHub's tests (8 min)");
+	project.ask(
+		"one",
+		"agents",
+		&json!({"told": [
+			{"what": "ended", "id": "a1", "how": "completed",
+				"has_reported": true},
+			{"what": "ended", "id": "a2", "how": "completed",
+				"has_reported": true},
+			{"what": "left", "id": "a2", "is_running": true}]}),
+	);
+	does(json!({"is_working": false, "since": at + 2, "runs": []}));
+	shown.see("Now  B Search · stopped ");
+	shown.see("Write it · handed in, something of its still runs, ");
+	shown.press("g");
+	shown.see("● A  Refunds");
+	shown.see("built, not landed");
+	shown.quit();
+	let mut low = Shown::new(&project, (80, 20));
+	low.see("Now  B Search · stopped ");
+	low.quit();
+}

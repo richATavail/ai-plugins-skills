@@ -114,11 +114,12 @@ export const TOOLS: readonly Tool[] = [
     description:
       'For work of many waves: keeps its plan, so that no table of it is kept by hand. Rows have a title, an order and what they come after; pieces are tagged with rows, by themselves where a ticket of theirs is in the row. ' +
       'When work reaches the main branch, the rows update by themselves, and you are told what is ready next. show gives what is open, a line each: call it before you pick a wave. ' +
-      'Say done when foreman asks and nothing more is to come. Rulings and long reasons stay in your documents; link them.',
+      'Say begin when you take up a row and built once it has only to land: the person sees by it what you do now. Say done when foreman asks and nothing more is to come. Rulings and long reasons stay in your documents; link them.',
     inputSchema: object(
       {
-        action: oneOf(['show', 'create', 'add', 'change', 'tickets', 'done', 'hold', 'free', 'drop', 'approve', 'import', 'close'], 'tickets moves tickets into row, or out of all; free ends hold, done or drop'),
+        action: oneOf(['show', 'create', 'add', 'change', 'tickets', 'begin', 'built', 'done', 'hold', 'free', 'drop', 'approve', 'import', 'close'], 'tickets moves tickets into row, or out of all; begin opens a built row again; free ends hold, done or drop'),
         row: text('one row, by its ID P-1.7 or its label; with show everything on it'),
+        several: texts('begin, built, done: more rows at once'),
         rows: {
           type: 'array',
           description: 'create, add, change: the rows; they may name each other by label. A list that is given replaces the old one',
