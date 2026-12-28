@@ -333,6 +333,27 @@ fn names<'a>(rows: impl Iterator<Item = &'a RowLook>) -> String {
 	text
 }
 
+/// Which tickets of a row are open, in words; `None` where none is.
+fn still_open(it: &RowLook) -> Option<String> {
+	let all = &it.open_tickets;
+	(!all.is_empty())
+		.then(|| format!("{} still open", clip(&line(&all.join(", ")), 60)))
+}
+
+/// Rows of which it is asked whether they are done, each with its tickets that
+/// are open, or it would look as if that had not been seen.
+fn asked<'a>(rows: impl Iterator<Item = &'a RowLook>) -> String {
+	let all: Vec<&RowLook> = rows.collect();
+	if all.iter().all(|it| it.open_tickets.is_empty()) || all.len() > NAMED {
+		return names(all.into_iter());
+	}
+	let named = all.iter().map(|it| {
+		let open = still_open(it).map(|it| format!(" ({it})"));
+		line(&it.row.called()) + &open.unwrap_or_default()
+	});
+	named.collect::<Vec<_>>().join(", ")
+}
+
 /// What can begin, in words: of rows that are not to be worked on side by side
 /// it says so, for each knot of them.
 fn next_words(look: &Look, ready: &[&RowLook]) -> Vec<String> {
@@ -407,7 +428,7 @@ pub fn in_line(look: &Look) -> String {
 	for (word, named) in [
 		(
 			"done?",
-			names(look.rows.iter().filter(|it| it.asks_for_a_word())),
+			asked(look.rows.iter().filter(|it| it.asks_for_a_word())),
 		),
 		("not known", names(works(Standing::Unseen))),
 	] {
@@ -533,10 +554,14 @@ fn row_line(look: &Look, it: &RowLook) -> String {
 	let mut parts = vec![standing_words(look, it)];
 	parts.extend(progress_words(it));
 	if it.asks_for_a_word() {
-		parts.push(if it.parts.1 > 0 {
-			"all parts are done: done?".into()
+		let what = if it.parts.1 > 0 {
+			"all parts are done"
 		} else {
-			"all of it landed: done?".into()
+			"all of it landed"
+		};
+		parts.push(match still_open(it) {
+			Some(open) => format!("{what}, {open}: done?"),
+			None => format!("{what}: done?"),
 		});
 	}
 	if let Some(target) = &row.target {

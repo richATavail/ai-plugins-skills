@@ -118,6 +118,9 @@ pub struct State {
 	pub plan: Option<crate::plan::Look>,
 	/// The jobs under way that nobody waits for, by their numbers.
 	pub handed: Vec<i64>,
+	/// The jobs in line whose command has ended, by their numbers: a place is
+	/// kept for a while for whoever comes back with the same.
+	pub left_line: Vec<i64>,
 	/// When each job that runs last printed something, by its number.
 	pub printed: HashMap<i64, Moment>,
 	/// How much of the limits of the subscription is used.
@@ -182,6 +185,17 @@ pub struct State {
 const SILENT_AFTER: u64 = 5 * 60;
 
 impl State {
+	/// What a job in line waits for, in words.
+	#[must_use]
+	pub fn waits_for(&self, job: &Job) -> String {
+		if self.left_line.contains(&job.id) {
+			return "but its command has ended: its place is kept for up to 15 \
+			        minutes, for the same command"
+				.into();
+		}
+		crate::line::waits_for(job, &self.jobs, &self.settings)
+	}
+
 	/// That a job printed nothing for a while, `no output for 16 min`. Many are
 	/// quiet for long and well; whoever knows the command can judge it.
 	#[must_use]
@@ -1183,6 +1197,7 @@ pub fn look(
 		now,
 		project: project.clone(),
 		handed: crate::handover::under_way(store.read())?,
+		left_line: crate::line::left(&jobs),
 		printed: jobs
 			.iter()
 			.filter_map(|job| Some((job.id, job.printed_at()?)))

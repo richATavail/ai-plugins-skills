@@ -202,6 +202,23 @@ pub fn room(settings: &Settings) -> Room {
 	}
 }
 
+/// Those in line for whom nobody waits any more, by their numbers.
+#[must_use]
+pub fn left(jobs: &[Job]) -> Vec<i64> {
+	let waiting: Vec<&Job> =
+		jobs.iter().filter(|it| it.began_at.is_none()).collect();
+	let runners: Vec<&str> = waiting
+		.iter()
+		.filter_map(|it| it.runner.as_deref())
+		.collect();
+	let alive = processes::alive(&runners);
+	waiting
+		.iter()
+		.filter(|it| !it.runner.as_ref().is_some_and(|it| alive.contains(it)))
+		.map(|it| it.id)
+		.collect()
+}
+
 /// What a waiting job waits for, in words: `for 3 cores, 1 is free`.
 #[must_use]
 pub fn waits_for(job: &Job, all: &[Job], settings: &Settings) -> String {

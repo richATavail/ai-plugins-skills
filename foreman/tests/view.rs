@@ -1253,7 +1253,10 @@ fn an_agent_is_as_full_as_its_own_limit_says() {
 			{"id": "b9", "tokens": 90_000, "window": 1_000_000}]}]),
 	);
 	let news = project.ask("one", "tick", &json!({}))["news"].to_string();
-	assert!(news.contains("It has changed nothing yet"), "{news}");
+	assert!(
+		news.contains("It has changed nothing in the worktree yet"),
+		"{news}"
+	);
 	assert!(!news.contains("(b2)"), "{news}");
 	// What the person set for all counts for each, unless its own is less.
 	let mut all = began("b4", "general-purpose");

@@ -169,6 +169,8 @@ pub struct Hold {
 	pub tree: String,
 	/// Why.
 	pub why: String,
+	/// When it was said: of a job that ended later it says nothing.
+	pub at: Moment,
 }
 
 /// What was said to hold of a piece or a wave.
@@ -181,23 +183,25 @@ pub fn holds(
 	subject: &Subject,
 ) -> Result<Vec<Hold>> {
 	let mut asked = read.prepare_cached(
-		"SELECT step, part, tree, why FROM holds
+		"SELECT step, part, tree, why, at FROM holds
 		 WHERE project = ?1 AND subject = ?2",
 	)?;
 	let rows =
 		asked.query_map(params![project, subject.to_string()], |row| {
 			let step: String = row.get(0)?;
-			Ok(Step::named(&step)
-				.map(|step| (step, row.get(1), row.get(2), row.get(3))))
+			Ok(Step::named(&step).map(|step| {
+				(step, row.get(1), row.get(2), row.get(3), row.get(4))
+			}))
 		})?;
 	let mut holds = Vec::new();
 	for row in rows {
-		if let Some((step, part, tree, why)) = row? {
+		if let Some((step, part, tree, why, at)) = row? {
 			holds.push(Hold {
 				step,
 				part: part?,
 				tree: tree?,
 				why: why?,
+				at: Moment(at?),
 			});
 		}
 	}
@@ -292,6 +296,22 @@ impl Evidence<'_> {
 		}
 	}
 
+	/// What was said of a failed job, in words to go after it. It stays failed,
+	/// and what was said of it stays in sight when the code changes, or it
+	/// would look like one that nobody has judged.
+	fn judged(&self, step: Step, part: &str, job: &Job) -> String {
+		let said = self.holds.iter().find(|it| {
+			it.step == step
+				&& it.part == part
+				&& job.ended_at.is_none_or(|ended| ended <= it.at)
+		});
+		said.map_or_else(String::new, |it| {
+			let is_of_now = self.code.is_some_and(|now| now.tree == it.tree);
+			let of = if is_of_now { "" } else { " for earlier code" };
+			format!(", judged{of}: {}", it.why)
+		})
+	}
+
 	/// How a step stands by the jobs run for it.
 	fn by_jobs(
 		&self,
@@ -326,6 +346,7 @@ impl Evidence<'_> {
 					crate::text::counted(files.len(), "file")
 				);
 			}
+			why += &self.judged(step, part.unwrap_or_default(), job);
 			return StepState::Failed(why);
 		}
 		match &job.code {

@@ -884,7 +884,9 @@ impl Asking {
 		)?;
 		write.commit()?;
 		Ok(format!(
-			"{} of {subject} holds for the code as it is now",
+			"Noted of {} of {subject}, for the code as it is now: if it passed \
+			 on older code, it still holds; if it failed, it stays failed, \
+			 with your words beside it",
 			step.title()
 		))
 	}
@@ -1265,9 +1267,10 @@ impl Asking {
 			};
 			let advice = begun.map_or_else(
 				|| {
-					"It has changed nothing yet, so what fills it is what it \
-					 read, and a fresh agent would have to read that again: \
-					 let it go on, and have it write down what it found"
+					"It has changed nothing in the worktree yet, so what \
+					 fills it is what it read, and a fresh agent would have \
+					 to read that again: let it go on, and have it write down \
+					 what it found"
 						.to_owned()
 				},
 				|begun| {

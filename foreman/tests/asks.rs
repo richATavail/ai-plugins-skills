@@ -57,6 +57,13 @@ impl Desk {
 		Ok(answer["text"].as_str().expect("it is text").to_owned())
 	}
 
+	/// Changes the record past foreman's back.
+	fn sql(&self, script: &str) {
+		let record = ask::record(&self.home());
+		let record = rusqlite::Connection::open(record).expect("it opens");
+		record.execute_batch(script).expect("it is run");
+	}
+
 	/// The state page.
 	fn page(&self) -> String {
 		self.tool("state", &json!({})).expect("the page is made")
@@ -448,6 +455,50 @@ fn an_older_result_holds_by_what_the_session_says() {
 			.contains("quick, ")
 	);
 	assert!(holds("quick", "only a comment").is_ok());
+}
+
+/// What was said of a failed job stays beside it: for the code it was said of,
+/// for later code too, and not for a job that failed after it.
+#[test]
+fn a_failed_result_keeps_what_was_said_of_it() {
+	let desk = Desk::new();
+	let tree = desk.start("side");
+	commit(&tree, "a.txt", "a");
+	let project = desk.ground.project();
+	let fails = |id: i64, at: i64| {
+		let tree = git(&tree, &["rev-parse", "HEAD^{tree}"]);
+		desk.sql(&format!(
+			"INSERT INTO jobs (id, project, piece, kind, command, folder,
+				expects, is_alone, most_seconds, asked_at, began_at, ended_at,
+				exit, ran_ms, tree)
+			 VALUES ({id}, '{project}', 1, 'quick', 'x', '/', 1, 0, 60, {at},
+				{at}, {at}, 1, 60000, '{tree}')"
+		));
+	};
+	fails(1, 1);
+	desk.tool(
+		"piece",
+		&json!({"action": "holds", "piece": "W-01", "step": "quick",
+		"why": "a known fault"}),
+	)
+	.expect("it is noted");
+	let page = desk.page();
+	assert!(
+		page.contains("exit code 1, judged: a known fault"),
+		"{page}"
+	);
+	commit(&tree, "b.txt", "b");
+	let page = desk.page();
+	assert!(
+		page.contains(
+			"not run again since, judged for earlier code: a known fault"
+		),
+		"{page}"
+	);
+	fails(2, i64::MAX / 2);
+	let page = desk.page();
+	assert!(page.contains("exit code 1"), "{page}");
+	assert!(!page.contains("a known fault"), "{page}");
 }
 
 /// Puts a stand-in for a sibling's program into a home: it prints this.

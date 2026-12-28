@@ -325,7 +325,7 @@ fn job_line(job: &Job, state: &State) -> String {
 		None => format!(
 			"waits {}, {}",
 			lasting(state.now.seconds_since(job.asked_at)),
-			crate::line::waits_for(job, &state.jobs, &state.settings)
+			state.waits_for(job)
 		),
 	};
 	let handed = if state.handed.contains(&job.id) {

@@ -307,7 +307,8 @@ impl RowLook {
 	}
 
 	/// Whether somebody has to say that it is done: nothing holds it up, and it
-	/// is not one that will be done by itself.
+	/// is not one that will be done by itself. Tickets may still be open, which
+	/// the asking names.
 	#[must_use]
 	pub fn asks_for_a_word(&self) -> bool {
 		self.may_be_done()

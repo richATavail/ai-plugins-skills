@@ -840,7 +840,10 @@ fn a_group_is_no_further_than_its_own_tickets_and_parts() {
 	};
 	assert_eq!(call(json!({"action": "done", "row": "G1"})), "G1 is done");
 	let shown = call(json!({"action": "show"}));
-	assert!(shown.contains("all parts are done: done?"), "{shown}");
+	assert!(
+		shown.contains("all parts are done, e.2 still open: done?"),
+		"{shown}"
+	);
 	assert!(shown.contains("J Commands  after G"), "{shown}");
 	assert!(shown.contains("H Outer  after J"), "{shown}");
 	let said = call(json!({"action": "done", "row": "G"}));

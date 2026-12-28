@@ -1244,6 +1244,8 @@ fn jobs_take_turns_and_a_place_is_kept_for_who_comes_back() {
 	let jobs = yard.until("waits", |jobs| jobs.len() == 2);
 	assert_eq!(jobs[1].began_at, None);
 	kill(&mut two);
+	let page = yard.tool("state", json!({}));
+	assert!(page.contains("but its command has ended"), "{page}");
 	// Another session's job comes after it, whoever is there now.
 	let other = ["--piece", "W-1", "--as", "build", "--", "git", "status"];
 	let mut three = yard
@@ -1251,7 +1253,11 @@ fn jobs_take_turns_and_a_place_is_kept_for_who_comes_back() {
 		.spawn()
 		.expect("it starts");
 	yard.until("waits too", |jobs| jobs.len() == 3);
-	let mut again = wait();
+	let again = yard
+		.runner(&yard.tree, "", &words)
+		.stderr(Stdio::piped())
+		.spawn()
+		.expect("starts");
 	yard.until("is back", |jobs| {
 		jobs.len() == 3
 			&& jobs[1].runner.is_some()
@@ -1261,7 +1267,10 @@ fn jobs_take_turns_and_a_place_is_kept_for_who_comes_back() {
 	assert_eq!(yard.jobs().len(), 3, "it took its place again");
 	yard.sql("UPDATE jobs SET stop_asked_at = 1 WHERE id = 1");
 	one.wait().expect("it ends");
-	assert_eq!(again.wait().expect("it ends").code(), Some(0));
+	let again = again.wait_with_output().expect("it ends");
+	assert_eq!(again.status.code(), Some(0));
+	let said = String::from_utf8_lossy(&again.stderr);
+	assert_eq!(said.matches("foreman: this waits ").count(), 1, "{said}");
 	assert_eq!(three.wait().expect("it ends").code(), Some(0));
 	let jobs = yard.jobs();
 	assert!(jobs[1].has_passed() && jobs[2].has_passed(), "{jobs:#?}");
@@ -1416,8 +1425,12 @@ fn the_notes_go_to_who_is_at_work() {
 	news(2);
 	let busy = yard.news();
 	assert!(busy.contains("Mend a1"), "{busy}");
-	assert!(busy.contains("Start no other agent"), "{busy}");
-	assert!(!busy.contains("start a fresh agent"), "{busy}");
+	assert!(busy.contains("last heard of "), "{busy}");
+	assert!(busy.contains("start no other agent beside it"), "{busy}");
+	assert!(
+		busy.contains("If it has ended since, start a fresh"),
+		"{busy}"
+	);
 	assert!(busy.contains("Judge it."), "{busy}");
 	news(3);
 	yard.sql("UPDATE agents SET ended_at = 9999999999999");

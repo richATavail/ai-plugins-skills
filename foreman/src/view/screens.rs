@@ -691,7 +691,7 @@ fn job_row(job: &Job, found: &Found, room: Room) -> Row {
 			left.push(muted(format!("{}{limits}", lasting(ran))));
 		}
 	} else if job.runner.is_some() {
-		let what = crate::line::waits_for(job, &state.jobs, &state.settings);
+		let what = state.waits_for(job);
 		let since = lasting(state.now.seconds_since(job.asked_at));
 		left.push(muted(format!("waits {since}, {what}{limits}")));
 	}

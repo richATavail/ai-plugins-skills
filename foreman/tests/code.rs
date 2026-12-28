@@ -169,6 +169,7 @@ fn a_result_of_earlier_code_is_older_until_it_is_said_to_hold() {
 		part: String::new(),
 		tree: tree.into(),
 		why: "only a comment".into(),
+		at: Moment(0),
 	};
 	let seen = |code: &Code, holds: &[Hold], ignore: &[String]| {
 		Evidence {

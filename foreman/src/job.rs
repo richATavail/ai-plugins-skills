@@ -295,7 +295,10 @@ impl Job {
 		match (self.kind, exit) {
 			(JobKind::Break, 0) => "nothing failed (exit 0)".into(),
 			(JobKind::Break, _) => {
-				format!("something failed, as it was to? (exit {exit})")
+				format!(
+					"something failed: see whether by what was broken \
+					 (exit {exit})"
+				)
 			}
 			(JobKind::Measure, 0) => "done".into(),
 			(JobKind::Measure, _) => format!("done (exit {exit})"),

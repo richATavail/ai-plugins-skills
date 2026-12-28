@@ -48,10 +48,13 @@ the command itself changes into another folder does not count.
   --gb <n>          how much memory it takes; for break the most it may take
   --cores <n>       how many cores it takes; it waits until they are free
   --alone           it wants the computer to itself
-  --minutes <n>     the longest it may take
+  --minutes <n>     the longest the whole command may take, with what it builds
+                    first, once it is its turn
   --why <text>      with break: what is broken, and to see what
-  --in-copy         with break: the fault is put into a copy only, never into
-                    this folder, which is then not said to perhaps hold it
+  --in-copy         with break: you say that your command puts the fault into a
+                    copy of its own, never into this folder, which is then not
+                    said to perhaps hold it; foreman makes no copy, and does
+                    not look
   --anyway          run it though this folder does not have the code of the
                     piece or wave; build, quick, full and system are refused
                     there otherwise, since the result would not count

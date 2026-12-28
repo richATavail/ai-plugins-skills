@@ -27,7 +27,7 @@ use rusqlite::params;
 
 use crate::{
 	ask, code, git, handover, happened,
-	job::{EndedBy, JobKind, RanOn},
+	job::{self, EndedBy, JobKind, RanOn},
 	line,
 	piece::{self, PieceId, Subject},
 	project,
@@ -710,7 +710,8 @@ fn run_it(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 			return refused("who handed this over no longer waits for it");
 		}
 	}
-	if let Some(code) = wait(&mut store, id, room)? {
+	let settings = &plan.settings;
+	if let Some(code) = wait(&mut store, id, room, settings)? {
 		return Ok(code);
 	}
 	let logs = home.join(".claude/foreman/logs");
@@ -876,13 +877,28 @@ fn join(
 /// Waits until it is the job's turn. Gives an exit code where that never comes.
 /// A record that is out of reach for a while costs nobody the place in line:
 /// of a job that was handed over nobody would hear it.
-fn wait(store: &mut Store, id: i64, room: line::Room) -> Result<Option<i32>> {
+fn wait(
+	store: &mut Store,
+	id: i64,
+	room: line::Room,
+	settings: &Settings,
+) -> Result<Option<i32>> {
 	/// For how long it is tried again.
 	const TRIED: Duration = Duration::from_secs(15 * 60);
 	let mut told = Instant::now();
 	let mut failing: Option<Instant> = None;
+	// Whoever ordered it could else not tell waiting from hanging.
+	let mut say = Some(|store: &Store| {
+		let jobs = job::open(store.read()).unwrap_or_default();
+		if let Some(job) = jobs.iter().find(|it| it.id == id) {
+			eprintln!(
+				"foreman: this waits {}. It begins by itself.",
+				line::waits_for(job, &jobs, settings)
+			);
+		}
+	});
 	loop {
-		match wait_on(store, id, room, &mut told, &mut failing) {
+		match wait_on(store, id, room, (&mut told, &mut say), &mut failing) {
 			Err(Trouble::Record(_))
 				if failing.get_or_insert_with(Instant::now).elapsed()
 					< TRIED =>
@@ -895,12 +911,12 @@ fn wait(store: &mut Store, id: i64, room: line::Room) -> Result<Option<i32>> {
 }
 
 /// What [`wait`] does while the record can be read and written. `failing` is
-/// cleared once that is so again.
+/// cleared once that is so again. `say` is done once, if it has to wait.
 fn wait_on(
 	store: &mut Store,
 	id: i64,
 	room: line::Room,
-	told: &mut Instant,
+	(told, say): (&mut Instant, &mut Option<impl FnOnce(&Store)>),
 	failing: &mut Option<Instant>,
 ) -> Result<Option<i32>> {
 	loop {
@@ -932,6 +948,11 @@ fn wait_on(
 			return Ok(None);
 		}
 		*failing = None;
+		if told.elapsed() >= TELL
+			&& let Some(say) = say.take()
+		{
+			say(store);
+		}
 		if told.elapsed() > Duration::from_secs(30) {
 			*told = Instant::now();
 			touch(store, id, now)?;
@@ -1641,7 +1662,8 @@ impl Running {
 				if plan.kind == JobKind::Break && plan.steps.len() == 1 =>
 			{
 				format!(
-					"ended with exit code {}: something failed, as it was to?",
+					"ended with exit code {}: something failed; see whether \
+					 by what was broken",
 					ended.exit
 				)
 			}

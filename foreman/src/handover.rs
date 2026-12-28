@@ -491,7 +491,7 @@ pub fn news(
 		}
 		over.push(Over {
 			ids: its.iter().map(|(it, _)| it.id).collect(),
-			text: words(&first.subject, &its, &who(write, whose, &its)?),
+			text: words(&first.subject, &its, &who(write, whose, &its, now)?),
 		});
 	}
 	Ok((news, over))
@@ -586,6 +586,7 @@ fn who(
 	read: &Connection,
 	(project, session): (&str, &str),
 	its: &[(&Handed, job::Job)],
+	now: Moment,
 ) -> Result<String> {
 	const FRESH: &str = "start a fresh agent for it, of a small size where it \
 		only has to judge a result, and give it these notes";
@@ -601,12 +602,20 @@ fn who(
 		let at_work: Vec<String> = agents
 			.iter()
 			.filter(|it| it.ended_at.is_none() && it.piece == Some(id))
-			.map(|it| format!("\"{}\" ({})", line(&it.title), it.id))
+			.map(|it| {
+				let ago = lasting(now.seconds_since(it.seen_at));
+				format!(
+					"\"{}\" ({}), last heard of {ago} ago",
+					line(&it.title),
+					it.id
+				)
+			})
 			.collect();
 		if !at_work.is_empty() {
 			return Ok(format!(
-				"at work on {id} now: {}. Start no other agent beside that: \
-				 see whether it has this in hand, and else send it these notes",
+				"at work on {id}, by what foreman knows: {}. While it is, start \
+				 no other agent beside it: see whether it has this in hand, \
+				 and else send it these notes. If it has ended since, {FRESH}",
 				at_work.join(", ")
 			));
 		}
