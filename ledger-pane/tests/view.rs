@@ -1551,3 +1551,43 @@ fn a_file_that_a_question_names_opens_in_the_editor() {
 	shown.see("docs/plan.md:7 is open in two.");
 	assert!(read().starts_with("two "));
 }
+
+/// Whoever runs the view may keep word of its terminal's closing to itself. It
+/// ends all the same, and does not look for keys for ever.
+#[test]
+fn it_ends_with_its_terminal_though_nobody_tells_it() {
+	let home = TempDir::new().expect("a folder can be made");
+	let ended = home.path().join("ended");
+	let pair = native_pty_system()
+		.openpty(PtySize::default())
+		.expect("a terminal");
+	let mut command = CommandBuilder::new("/bin/sh");
+	command.args([
+		"-c",
+		"trap '' HUP; \"$0\" view; echo > \"$1\"",
+		env!("CARGO_BIN_EXE_ledger-pane"),
+		ended.to_str().expect("text"),
+	]);
+	command.env("HOME", home.path());
+	command.env("TERM", "xterm-256color");
+	let mut child = pair.slave.spawn_command(command).expect("it starts");
+	drop(pair.slave);
+	let mut reader = pair.master.try_clone_reader().expect("it is read");
+	// It waits for keys once it has drawn all there is.
+	let mut shown = Vec::new();
+	while !String::from_utf8_lossy(&shown).contains("ticket.") {
+		let mut part = [0; 1024];
+		let count = reader.read(&mut part).expect("it draws");
+		assert!(count > 0, "it ended");
+		shown.extend_from_slice(&part[..count]);
+	}
+	thread::sleep(Duration::from_millis(600));
+	drop(reader);
+	drop(pair.master);
+	let begun = Instant::now();
+	while !ended.exists() {
+		assert!(begun.elapsed() < PATIENCE, "it runs on");
+		thread::sleep(Duration::from_millis(20));
+	}
+	let _ = child.wait();
+}

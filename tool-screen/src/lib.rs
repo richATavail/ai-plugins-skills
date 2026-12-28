@@ -135,6 +135,24 @@ fn is_enter(event: &Event) -> bool {
 		&& matches!(event, Event::Key(key) if key.code == KeyCode::Enter)
 }
 
+/// Whether the terminal was closed on its other side. It still says that it is
+/// one, and reading from it gives nothing as if no key were pressed.
+#[cfg(unix)]
+fn is_gone() -> bool {
+	use rustix::event::{PollFd, PollFlags, Timespec, poll};
+	let stdin = io::stdin();
+	let mut asked = [PollFd::new(&stdin, PollFlags::IN)];
+	let at_once = Timespec::default();
+	poll(&mut asked, Some(&at_once)).is_ok()
+		&& asked[0].revents().contains(PollFlags::HUP)
+}
+
+/// Whether the terminal was closed: Windows ends all that ran in it.
+#[cfg(not(unix))]
+const fn is_gone() -> bool {
+	false
+}
+
 /// What the terminal reported and no screen has taken yet.
 #[derive(Debug, Default)]
 pub struct Waiting(VecDeque<Event>);
@@ -150,8 +168,14 @@ impl Waiting {
 	/// the first thing is waited for, for as long as this.
 	///
 	/// # Errors
-	/// When the terminal cannot be read.
+	/// When the terminal cannot be read, or is there no longer. Whoever closes
+	/// its window mostly has the program told to end, but not always; and one
+	/// that is gone gives nothing at once, for ever, so that waiting for it
+	/// would keep the computer busy.
 	pub fn gather(&mut self, patience: Duration) -> io::Result<()> {
+		if is_gone() {
+			return Err(io::Error::other("its terminal was closed"));
+		}
 		let mut patience = patience;
 		while event::poll(patience)? {
 			self.0.push_back(event::read()?);
