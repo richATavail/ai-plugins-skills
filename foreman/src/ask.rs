@@ -587,7 +587,9 @@ impl Asking {
 				};
 				format!(
 					"{id} is started. Name {id} in the task of each agent that \
-					 works on it{workers}{holding}"
+					 works on it, and that it hands jobs over 5 minutes to \
+					 foreman run --then <notes> and ends, unless it is in the \
+					 middle of writing{workers}{holding}"
 				)
 			}
 			"start_wave" => {
@@ -1066,13 +1068,14 @@ impl Asking {
 				line(&it.name)
 			));
 		}
+		news.extend(crate::handover::news(&write, whose, self.now)?);
 		let percent = settings.limits_percent;
 		for limit in
 			limits::untold(&self.home, &self.session, percent, self.now)
 		{
 			let left = with_files_left(&write, whose, self.now)?;
 			let left = if left.is_empty() {
-				"none has files that are not committed".to_owned()
+				"none of them has files that are not committed".to_owned()
 			} else {
 				format!("with files not committed: {}", left.join(", "))
 			};
@@ -1080,8 +1083,9 @@ impl Asking {
 				"A limit of the person's subscription is nearly used up: {}. \
 				 It is for all their sessions. Once it is reached, everything \
 				 stops until it resets: start nothing large that would not be \
-				 done by then, and have the agents at work commit or write \
-				 down what they have ({left}).",
+				 done by then, and have the agents that work now commit or \
+				 write down what they have ({left}). Leave those that wait \
+				 alone: a message has all they know loaded again.",
 				limit.words(self.now)
 			));
 		}
@@ -1655,7 +1659,8 @@ impl Asking {
 	}
 }
 
-/// The session's agents at work whose piece has files that are not
+/// The session's agents that work now, and do not wait, whose piece has files
+/// that are not
 /// committed: `"Write" on W-04 (a1)`.
 fn with_files_left(
 	read: &rusqlite::Connection,
@@ -1665,7 +1670,9 @@ fn with_files_left(
 	let grounds = Grounds::of(project);
 	let mut named = Vec::new();
 	for agent in agent::left_by(read, session)? {
-		let Some(id) = agent.piece.filter(|_| agent.ended_at.is_none()) else {
+		let Some(id) = agent.piece.filter(|_| {
+			agent.ended_at.is_none() && agent.waits_since.is_none()
+		}) else {
 			continue;
 		};
 		let piece = piece::find(read, project, id)?;

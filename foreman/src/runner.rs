@@ -26,7 +26,7 @@ use process_wrap::std::{ChildWrapper, CommandWrap};
 use rusqlite::params;
 
 use crate::{
-	ask, code, git, happened,
+	ask, code, git, handover, happened,
 	job::{EndedBy, JobKind, RanOn},
 	line,
 	piece::{self, PieceId, Subject},
@@ -98,6 +98,14 @@ pub struct Order {
 	pub each: Option<PathBuf>,
 	/// The command.
 	pub command: Vec<String>,
+	/// The notes with which it is handed over.
+	pub then: Option<PathBuf>,
+	/// The same, where a fresh agent is wanted only if it fails.
+	pub if_failed: Option<PathBuf>,
+	/// Which handover this runner takes.
+	pub handed: Option<i64>,
+	/// All words of it as they were given.
+	pub words: Vec<String>,
 }
 
 /// One command of a job.
@@ -162,6 +170,8 @@ struct Running {
 	most_bytes: Option<u64>,
 	/// The longest each command may run.
 	most: Duration,
+	/// Whether nobody waits for it.
+	is_handed: bool,
 	/// How much all jobs together may hold.
 	share: u64,
 	/// The most it held.
@@ -472,12 +482,27 @@ pub fn run(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	let mut store = Store::open(&ask::record(home))?;
 	line::tidy(&mut store, Moment::now())?;
 	let plan = plan(home, &store, here, order)?;
+	if order.then.is_some() || order.if_failed.is_some() {
+		drop(store);
+		let whose = (&*plan.project, &plan.subject, &*plan.folder);
+		return handover::give(home, here, order, whose);
+	}
 	// Without it, being told to end ends the runner, and the guard the job.
 	let _ = ctrlc::set_handler(|| IS_TOLD.store(true, Ordering::Relaxed));
 	let room = line::room(&plan.settings);
 	let share = room.memory;
 	let host = order.host.clone().unwrap_or_default();
 	let usual = line::usual(store.read(), &plan.project, &plan.command, &host)?;
+	if let Some(it) = usual.filter(|it| it.seconds > handover::COLD_AFTER)
+		&& order.handed.is_none()
+	{
+		eprintln!(
+			"foreman: this took {} the last time. An agent that waits longer \
+			 than 5 minutes has all it knows loaded again: hand it over with \
+			 --then <notes>, or have other checks run in this same job.",
+			lasting(it.seconds)
+		);
+	}
 	let last = usual.map(|it| it.peak).filter(|&peak| peak > 0);
 	let cores = order.cores.or(usual.map(|it| it.cores)).unwrap_or(0);
 	let most_bytes = (plan.kind == JobKind::Break).then(|| {
@@ -502,6 +527,11 @@ pub fn run(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 			signed(cores),
 		],
 	)?;
+	if let Some(handed) = order.handed {
+		let write = store.write()?;
+		handover::taken(&write, handed, id)?;
+		write.commit()?;
+	}
 	if let Some(code) = wait(&mut store, id, room)? {
 		return Ok(code);
 	}
@@ -518,6 +548,7 @@ pub fn run(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 		mark,
 		kind: plan.kind,
 		is_elsewhere: !host.is_empty(),
+		is_handed: order.handed.is_some(),
 		expects,
 		most_bytes,
 		most: Duration::from_secs(plan.seconds),
@@ -1362,6 +1393,12 @@ impl Running {
 				self.left.join(", ")
 			)
 		};
+		let is_long = self.ran.as_secs() > handover::COLD_AFTER;
+		let long = if is_long && !self.is_handed {
+			" · next time hand it over with --then, so that no agent waits"
+		} else {
+			""
+		};
 		let ran = u64::try_from(self.ran.as_millis()).unwrap_or(u64::MAX);
 		let cores = match line::cores_of(self.cpu_ms, ran) {
 			0 | 1 => String::new(),
@@ -1369,7 +1406,7 @@ impl Running {
 		};
 		let _ = writeln!(
 			out,
-			"foreman: {} of {} {how} · {} · at most {}{cores} · log {}{left}",
+			"foreman: {} of {} {how} · {} · at most {}{cores} · log {}{left}{long}",
 			plan.kind.title(),
 			plan.subject,
 			lasting(self.ran.as_secs()),

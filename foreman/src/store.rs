@@ -20,7 +20,7 @@ use crate::trouble::{Result, Trouble};
 
 /// The schema this program reads and writes, kept as the file's
 /// `user_version`.
-const SCHEMA_VERSION: i64 = 4;
+const SCHEMA_VERSION: i64 = 5;
 
 /// How long to wait for another program's transaction.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -256,7 +256,7 @@ PRAGMA user_version = 1;
 
 /// What each version after the first adds to the tables, in turn. A record that
 /// is just made goes through them too, so that all are the same.
-const UPGRADES: [&str; 3] = [
+const UPGRADES: [&str; 4] = [
 	"
 ALTER TABLE agents ADD COLUMN tokens INTEGER;
 ALTER TABLE agents ADD COLUMN window INTEGER;
@@ -273,6 +273,22 @@ PRAGMA user_version = 3;
 ALTER TABLE jobs ADD COLUMN cores INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE jobs ADD COLUMN cpu_ms INTEGER NOT NULL DEFAULT 0;
 PRAGMA user_version = 4;
+",
+	"
+CREATE TABLE handoffs (
+  id INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  piece INTEGER,
+  wave TEXT,
+  job INTEGER,
+  notes TEXT NOT NULL,
+  only_failed INTEGER NOT NULL,
+  code TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  told_at INTEGER,
+  warned_at INTEGER
+);
+PRAGMA user_version = 5;
 ",
 ];
 

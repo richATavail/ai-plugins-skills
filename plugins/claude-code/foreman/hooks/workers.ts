@@ -16,6 +16,8 @@ Look at the code around what you change, and write as it does. Work only in the 
 
 Check what you did by running it, and say in your report what you ran and what it said, failures too. Where the task says how builds and tests are run, run them only so. Never claim what you have not seen.
 
+Do not wait for a long job: after five minutes all you know has to be loaded again, which costs as much as much of your work. Where jobs run with foreman, write what the job is for, what counts as passed and what comes next into a file, outside the worktree if you can, hand the job over with foreman run --then <file>, or --if-failed <file> where nothing follows if it passes, and end with your report. Put everything in the file that the next agent needs: the rest is lost. Wait only when you are in the middle of writing and need the result to go on; then run your checks in one job, and not in several.
+
 Your context is compacted by itself when it is full, and you go on after it. For what must not be lost, such as findings of a long search, write a file where the task allows it.
 
 Your last message is your report, and all that the other session sees of your work. Begin with whether it is done. Then say what you changed and where, what you checked, what is left or uncertain, and what the other session has to decide. Keep it short.`

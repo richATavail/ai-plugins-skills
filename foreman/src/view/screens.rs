@@ -118,10 +118,12 @@ fn model(name: Option<&str>) -> String {
 
 /// Who works on a piece and for how long.
 fn worker(agent: &Agent, now: Moment) -> String {
-	let waits = if agent.waits_since.is_some() {
-		", waits"
-	} else {
-		""
+	let waits = match agent.waits_since {
+		Some(at) if now.seconds_since(at) > crate::handover::COLD_AFTER => {
+			", waits, cold"
+		}
+		Some(_) => ", waits",
+		None => "",
 	};
 	let who = model(agent.model.as_deref());
 	format!("{who}, {}{waits}", since(agent.began_at, now))
@@ -679,6 +681,11 @@ fn job_row(job: &Job, found: &Found, room: Room) -> Row {
 		gigabytes(job.held)
 	} else {
 		gigabytes(job.expects)
+	};
+	let takes = if found.state.handed.contains(&job.id) {
+		format!("handed over {takes}")
+	} else {
+		takes
 	};
 	let cores = match job.cores {
 		0 => String::new(),

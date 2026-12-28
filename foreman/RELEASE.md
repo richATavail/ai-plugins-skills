@@ -2,6 +2,15 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.2.0**
+
+- **No agent has to wait for a long job.** One that waits for more than five minutes has all it knows loaded again when it goes on: in a real wave that was about a fifth of what the agents cost. With `foreman run --then notes.md -- <command>` foreman takes the job, and the agent ends. Once all jobs handed over for a piece are done, the coordinating session gets one message with the results, the logs and the notes, and starts a fresh agent if one is needed. With `--if-failed` it is asked to only if something failed. Without notes nothing is handed over. The job keeps its place in line and its limits, and goes on if Claude Code is closed.
+- The state page says what a waiting agent costs to wake, `waiting, cold: 220k to load again`, and the page of a piece how often that happened and how many tokens it was.
+- A job that took longer than five minutes says that it could be handed over. The worker types are told to do so.
+- The message on your subscription's limits no longer has the session write to agents that wait.
+
+After the update, type `/reload-plugins` in every open chat and open foreman's views anew: older versions cannot read the record any more.
+
 **New in 0.1.10**
 
 - **Files that the quick checks do not cover:** name them with `ignore` under `[quick]` in your own settings, such as `ignore = ["specs/"]`. If only such files changed since a result, it still holds, and the page says why. A project's tracked file cannot set it, since it asks for less care.

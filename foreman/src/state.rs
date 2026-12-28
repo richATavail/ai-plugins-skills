@@ -106,6 +106,8 @@ pub struct State {
 	pub session: Option<Session>,
 	/// The project's sessions.
 	pub sessions: Vec<Session>,
+	/// The jobs under way that nobody waits for, by their numbers.
+	pub handed: Vec<i64>,
 	/// How much of the limits of the subscription is used.
 	pub limits: Vec<crate::limits::Limit>,
 	/// Whether the agents of the one that asked are followed: they are while it
@@ -998,6 +1000,7 @@ pub fn look(
 	Ok(State {
 		now,
 		project: project.clone(),
+		handed: crate::handover::under_way(store.read())?,
 		limits: crate::limits::known(&asker.home, now),
 		is_followed: match &me {
 			Some(me) => session::orchestrates(store.read(), &me.id)?,

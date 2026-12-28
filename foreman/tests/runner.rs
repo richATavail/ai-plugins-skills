@@ -167,6 +167,13 @@ impl Yard {
 		self.runner(&self.tree, act, &words)
 	}
 
+	/// What the session is told when it is asked what is new.
+	fn news(&self) -> String {
+		let given = json!({"session": "one", "folder": self.ground.root});
+		let told = foreman::ask::answer(&self.home(), "tick", &given);
+		told.expect("it is told")["news"].to_string()
+	}
+
 	/// The jobs there are, the first that came first.
 	fn jobs(&self) -> Vec<Job> {
 		let store = self.ground.store();
@@ -704,6 +711,86 @@ fn the_session_is_told_too_when_the_person_stops_a_waves_job() {
 	let told = ask::answer(&yard.home(), "tick", &tick).expect("it asks");
 	let news = told["news"].to_string();
 	assert!(news.contains("full checks of wave 12"), "{news}");
+}
+
+/// Nobody waits for a job that was handed over: who asked is let go at once, and
+/// who coordinates is told once, with the notes, when all of them are over.
+#[test]
+fn a_job_that_is_handed_over_goes_on_by_itself() {
+	let yard = Yard::new();
+	let notes = yard.ground.folder.join("notes.md");
+	let given =
+		|notes: &str| ["--as", "build", "--then", notes].map(String::from);
+	let hand = |act: &str, options: &[String]| {
+		let options: Vec<&str> = options.iter().map(String::as_str).collect();
+		done(&mut yard.act(act, &options))
+	};
+	// Without notes what the agent knows would be lost.
+	let (code, said) = hand("burn 1", &given("../notes.md"));
+	assert!(code == 2 && said.contains("cannot be read"), "{said}");
+	fs::write(&notes, " \n").expect("it is written");
+	let (code, said) = hand("burn 1", &given("../notes.md"));
+	assert!(code == 2 && said.contains("is empty"), "{said}");
+	assert!(yard.jobs().is_empty());
+	fs::write(&notes, "If it passed, mend the second bound.").expect("written");
+	let begun = Instant::now();
+	let (code, said) = hand("burn 1", &given("../notes.md"));
+	// The job itself takes three seconds.
+	assert!(
+		begun.elapsed() < Duration::from_millis(2800),
+		"it was waited for"
+	);
+	assert!(
+		code == 0 && said.contains("has this job now, as job 1"),
+		"{said}"
+	);
+	let page = || yard.tool("state", json!({})).to_string();
+	assert!(
+		page().contains("1 job handed over, under way"),
+		"{}",
+		page()
+	);
+	let tick = || yard.news();
+	assert!(!tick().contains("handed over"));
+	yard.until("is over", |jobs| jobs[0].ended_at.is_some());
+	let news = tick();
+	assert!(news.contains("handed over for W-01 is over"), "{news}");
+	assert!(news.contains("build: passed"), "{news}");
+	assert!(news.contains("mend the second bound"), "{news}");
+	assert!(news.contains("branch side at"), "{news}");
+	assert!(!tick().contains("handed over"), "it is told once");
+	assert!(!page().contains("handed over"), "{}", page());
+}
+
+/// Where nothing follows if it passed, nobody is asked for.
+#[test]
+fn a_fresh_agent_is_asked_for_only_if_it_failed() {
+	let yard = Yard::new();
+	fs::write(yard.ground.folder.join("notes.md"), "Mend what it names.")
+		.expect("it is written");
+	let hand = |act: &str| {
+		let words = ["--as", "build", "--if-failed", "../notes.md"];
+		let (code, said) = done(&mut yard.act(act, &words));
+		assert_eq!(code, 0, "{said}");
+	};
+	let news = |count: usize| {
+		yard.until("are over", |jobs| {
+			jobs.len() == count && jobs.iter().all(|it| it.ended_at.is_some())
+		});
+		yard.news()
+	};
+	hand("burn 0");
+	let good = news(1);
+	assert!(good.contains("none is needed"), "{good}");
+	assert!(!good.contains("Mend what it names"), "{good}");
+	hand("fail 3");
+	let bad = news(2);
+	assert!(bad.contains("build: exit 3"), "{bad}");
+	assert!(bad.contains("Mend what it names"), "{bad}");
+	// What is wrong with an order is said at once, by who gave it.
+	let words = ["--as", "dance", "--if-failed", "../notes.md"];
+	assert_eq!(done(&mut yard.act("burn 0", &words)).0, 2);
+	assert_eq!(yard.jobs().len(), 2);
 }
 
 /// A reviewer builds in a copy, and does not know for which piece.

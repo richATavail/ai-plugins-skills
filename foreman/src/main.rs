@@ -40,6 +40,10 @@ its exit code; 124 at its time limit, and 137 at its memory limit. Without
   --why <text>      with break: what is broken, and to see what
   --on <name>       it uses another computer, by that name
   --each <file>     in place of a command: one on each line of a file
+  --then <file>     hand the job over and end: once it is over, who coordinates
+                    gets the result with the notes in this file, which
+                    is best written outside the worktree
+  --if-failed <file> the same, and a fresh agent is wanted only if it failed
 
 The work is recorded in Claude Code, by the plugin of the same name.
 ";
@@ -67,7 +71,10 @@ fn plugin(what: &str) -> Result<String, String> {
 
 /// Reads what is to be run.
 fn order(words: &[&str]) -> Result<Order, String> {
-	let mut order = Order::default();
+	let mut order = Order {
+		words: words.iter().map(|&word| word.to_owned()).collect(),
+		..Order::default()
+	};
 	let mut words = words.iter();
 	while let Some(&word) = words.next() {
 		if word == "--" {
@@ -102,6 +109,11 @@ fn order(words: &[&str]) -> Result<Order, String> {
 			"--why" => order.why = Some(value()?),
 			"--on" => order.host = Some(value()?),
 			"--each" => order.each = Some(value()?.into()),
+			"--then" => order.then = Some(value()?.into()),
+			"--if-failed" => order.if_failed = Some(value()?.into()),
+			"--handed" => {
+				order.handed = i64::try_from(number()?).ok();
+			}
 			_ => {
 				return Err(format!(
 					"there is no option {word}; the command goes after --"

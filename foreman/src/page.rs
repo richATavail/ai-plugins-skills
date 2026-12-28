@@ -145,11 +145,9 @@ fn agent_words(agent: &Agent, state: &State) -> String {
 	let size = size.map(|(it, part)| format!(", context {it} ({part}%)"));
 	let compacted = agent.compacted().map(|it| format!(", {it}"));
 	let full = size.unwrap_or_default() + &compacted.unwrap_or_default();
-	let waits = if agent.waits_since.is_some() {
-		", waiting"
-	} else {
-		""
-	};
+	let waits = agent
+		.waits_words(state.now)
+		.map_or_else(String::new, |it| format!(", {it}"));
 	format!("{} {time}{waits}{full} ({})", said(model), agent.id)
 }
 
@@ -171,6 +169,17 @@ fn piece_line(look: &PieceLook, state: &State) -> String {
 			agent.left_words(),
 			title_on(agent, look.piece.id)
 		));
+	}
+	let own = crate::piece::Subject::Piece(look.piece.id);
+	let handed = state.jobs.iter().filter(|job| {
+		state.handed.contains(&job.id)
+			&& job.project == state.project
+			&& job.subject.as_ref() == Some(&own)
+	});
+	let handed = handed.count();
+	if handed > 0 {
+		parts
+			.push(format!("{} handed over, under way", counted(handed, "job")));
 	}
 	if let Some(unseen) = look.standing.unseen {
 		parts.push(unseen_words(unseen).into());
@@ -280,7 +289,12 @@ fn job_line(job: &Job, state: &State) -> String {
 			crate::line::waits_for(job, &state.jobs, &state.settings)
 		),
 	};
-	format!("{}{elsewhere}{host}: {how}", said(&job.title()))
+	let handed = if state.handed.contains(&job.id) {
+		", handed over: no agent waits for it"
+	} else {
+		""
+	};
+	format!("{}{elsewhere}{host}: {how}{handed}", said(&job.title()))
 }
 
 /// What was approved: question, answer and who gave it.
@@ -666,6 +680,17 @@ pub fn piece(
 					.map(|at| at.label(state.now))
 					.unwrap_or_default(),
 				job.log.as_deref().unwrap_or("no log")
+			)
+		}),
+	);
+	let (count, all) =
+		crate::handover::cold_loads(read, &state.project, piece.id)?;
+	page.add(
+		"cold",
+		(count > 0).then(|| {
+			format!(
+				"its agents went on cold {count}×, with {} tokens loaded again",
+				crate::text::tokens(all)
 			)
 		}),
 	);

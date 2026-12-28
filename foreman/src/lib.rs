@@ -24,6 +24,7 @@
 //! - [`mod@view`] shows it all to the person in a terminal.
 //! - [`runner`] runs a command for a piece, in the turn that [`mod@line`] gives
 //!   it.
+//! - [`handover`] has a job go on without the agent that asked for it.
 //! - [`limits`] keeps how much of the subscription is used.
 //! - [`link`] reads the ledger, the reviews and the tracker.
 
@@ -34,6 +35,7 @@ pub mod code;
 pub mod flag;
 pub mod follow;
 pub mod git;
+pub mod handover;
 pub mod happened;
 mod install;
 pub mod job;

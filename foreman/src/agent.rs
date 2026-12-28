@@ -94,6 +94,20 @@ fn agent_of(row: &Row<'_>) -> rusqlite::Result<Agent> {
 }
 
 impl Agent {
+	/// That it waits, in words: once it did so for five minutes, all it knows
+	/// has to be loaded again when it goes on.
+	#[must_use]
+	pub fn waits_words(&self, now: Moment) -> Option<String> {
+		let since = now.seconds_since(self.waits_since?);
+		let size = self.context.map(|it| crate::text::tokens(it.tokens));
+		Some(match size {
+			Some(size) if since > crate::handover::COLD_AFTER => {
+				format!("waiting, cold: {size} to load again")
+			}
+			_ => "waiting".into(),
+		})
+	}
+
 	/// What became of one that ended with files not committed: it handed its
 	/// work in, or was cut off.
 	#[must_use]

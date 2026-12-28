@@ -161,6 +161,18 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
 command of its own. A rule is as narrow as it looks only when all before the command is written out, such as
 `Bash(~/.claude/foreman/bin/foreman run --piece W-12 --as quick -- cargo nextest run *)`, and then it is for that piece alone.
 
+**Hand long jobs over.** An agent that waits for more than five minutes has all it knows loaded again when it goes on. So it writes down
+what the job is for, what counts as passed and what comes next, and ends:
+
+```sh
+foreman run --piece W-12 --as full --then notes.md -- ./gates.sh        # who coordinates is told, with the notes
+foreman run --piece W-12 --as full --if-failed notes.md -- ./gates.sh   # and needs a fresh agent only if it failed
+```
+
+foreman does the job by itself, in the same line and with the same limits, also when Claude Code is closed. You can stop it in the view.
+The coordinating session gets one message once all that was handed over for a piece is done. An agent in the middle of writing should
+rather wait: a fresh one would have to read everything again.
+
 **Reviewers** build in a copy and don't know the piece. Without `--piece` and `--wave`, a job there is for what the
 review is of, and elsewhere for the open piece whose code is in the folder, so one line does for all in the `[[building]]` settings of adversarial-review:
 
