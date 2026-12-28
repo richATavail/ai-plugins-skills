@@ -1,0 +1,485 @@
+//! What the person asks the agent: put down at once, and answered when it
+//! suits the work.
+//!
+//! Questions have tables of their own. Programs from before them take every
+//! item that is no decision for a ticket, and delete old events, by which an
+//! answer would be lost and its question wait again.
+
+use rusqlite::{
+	Connection, OptionalExtension, Row, ToSql, Transaction, named_params,
+};
+
+use super::{Ledger, Result, short_id};
+use crate::{
+	item::{Question, Speaker, Word},
+	project::Project,
+	text::{now, storable},
+};
+
+/// What the sixth schema added to the fifth; the plugin makes the same. A
+/// question is in a topic, null for none, and not in a ledger session. That
+/// refers to nothing, since a program from before may delete the topic and
+/// would be kept from it.
+///
+/// `question_words` has all that was said on it, by `place` from 1 on.
+/// `answered` is the last place that needs no answer any more, `seen` the last
+/// that the person has opened, and `told` the last that the chat `told_to` was
+/// given.
+pub(super) const QUESTION_TABLES: &str = "
+CREATE TABLE questions (
+  project TEXT NOT NULL,
+  id TEXT NOT NULL,
+  topic TEXT,
+  is_urgent INTEGER NOT NULL,
+  bead TEXT,
+  plan_row TEXT,
+  answered INTEGER NOT NULL DEFAULT 0,
+  seen INTEGER NOT NULL DEFAULT 0,
+  told INTEGER NOT NULL DEFAULT 0,
+  told_to TEXT,
+  created_at TEXT NOT NULL,
+  closed_at TEXT,
+  PRIMARY KEY (project, id)
+);
+CREATE TABLE question_words (
+  project TEXT NOT NULL,
+  question TEXT NOT NULL,
+  place INTEGER NOT NULL,
+  who TEXT NOT NULL,
+  words TEXT NOT NULL,
+  is_asking INTEGER NOT NULL DEFAULT 0,
+  at TEXT NOT NULL,
+  PRIMARY KEY (project, question, place),
+  FOREIGN KEY (project, question) REFERENCES questions(project, id)
+    ON DELETE CASCADE
+);
+PRAGMA user_version = 6;
+";
+
+/// The last place of what was said on the row of `questions` around it.
+const LAST: &str = "(SELECT MAX(w.place) FROM question_words AS w
+  WHERE w.project = questions.project AND w.question = questions.id)";
+
+/// Whether the row of `questions` around it waits for the agent: the person
+/// said something that has no answer yet.
+const WAITS: &str = "(questions.closed_at IS NULL AND EXISTS (
+  SELECT 1 FROM question_words AS w WHERE w.project = questions.project
+    AND w.question = questions.id AND w.who = 'person'
+    AND w.place > questions.answered))";
+
+/// Whether something of the agent's is there that the person has not opened.
+const IS_NEW: &str = "EXISTS (
+  SELECT 1 FROM question_words AS w WHERE w.project = questions.project
+    AND w.question = questions.id AND w.who = 'agent'
+    AND w.place > questions.seen)";
+
+/// The one question that `:project` and `:id` name.
+const NAMED: &str = "project = :project AND id = :id";
+
+/// What became of the agent's answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reply {
+	/// It is there, and nothing more waits.
+	Taken,
+	/// It is there; but the person had written this meanwhile, which the agent
+	/// had not been told, and which still waits.
+	More(Vec<String>),
+	/// The person has closed the question, and nothing was written.
+	Closed,
+	/// The ledger does not hold the question.
+	Missing,
+}
+
+/// Adds words to a question that is there.
+fn add(
+	transaction: &Transaction<'_>,
+	(project, id): (&str, &str),
+	who: Speaker,
+	words: &str,
+	is_asking: bool,
+) -> rusqlite::Result<()> {
+	transaction
+		.execute(
+			"INSERT INTO question_words (project, question, place, who, words,
+			   is_asking, at)
+			 VALUES (:project, :id,
+			   (SELECT COALESCE(MAX(place), 0) + 1 FROM question_words
+			     WHERE project = :project AND question = :id),
+			   :who, :words, :is_asking, :at)",
+			named_params! {
+				":project": project,
+				":id": id,
+				":who": who.as_str(),
+				":words": storable(words),
+				":is_asking": is_asking,
+				":at": now(),
+			},
+		)
+		.map(drop)
+}
+
+/// Reads a row of [`all`], without what was said on it.
+fn question(row: &Row<'_>) -> rusqlite::Result<Question> {
+	Ok(Question {
+		id: row.get("id")?,
+		topic: row.get("topic")?,
+		said: Vec::new(),
+		is_urgent: row.get("is_urgent")?,
+		waits: row.get("waits")?,
+		is_new: row.get("is_new")?,
+		bead: row.get("bead")?,
+		plan_row: row.get("plan_row")?,
+		told_to: row.get("told_to")?,
+		created_at: row.get("created_at")?,
+		closed_at: row.get("closed_at")?,
+	})
+}
+
+/// Every question of a project, the newest first, each with all that was said.
+/// One whose topic is gone is in none.
+pub(super) fn all(
+	connection: &Connection,
+	project: &str,
+) -> rusqlite::Result<Vec<Question>> {
+	let mut found: Vec<Question> = connection
+		.prepare(&format!(
+			"SELECT id, (SELECT topics.id FROM topics
+			   WHERE topics.project = questions.project
+			     AND topics.id = questions.topic) AS topic,
+			   is_urgent, bead, plan_row, told_to, created_at, closed_at,
+			   {WAITS} AS waits, {IS_NEW} AS is_new
+			 FROM questions WHERE project = ?1
+			 ORDER BY created_at DESC, id"
+		))?
+		.query_map([project], question)?
+		.collect::<rusqlite::Result<_>>()?;
+	let mut said = connection.prepare(
+		"SELECT who, words, is_asking, at FROM question_words
+		 WHERE project = ?1 AND question = ?2 ORDER BY place",
+	)?;
+	for one in &mut found {
+		one.said = said
+			.query_map([project, &one.id], |row| {
+				Ok(Word {
+					who: Speaker::named(&row.get::<_, String>(0)?),
+					words: row.get(1)?,
+					is_asking: row.get(2)?,
+					at: row.get(3)?,
+				})
+			})?
+			.collect::<rusqlite::Result<_>>()?;
+	}
+	Ok(found)
+}
+
+impl Ledger {
+	/// Puts down a question of the person's in a topic, `None` for none, and
+	/// gives its ID.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn put_question(
+		&mut self,
+		project: &Project,
+		topic: Option<&str>,
+		words: &str,
+		is_urgent: bool,
+	) -> Result<String> {
+		let at = now();
+		let transaction = self.write()?;
+		transaction.execute(
+			"INSERT INTO projects (root, remote, first_seen)
+			 VALUES (?1, ?2, ?3) ON CONFLICT (root) DO NOTHING",
+			(&project.root, project.remote.as_deref().map(storable), &at),
+		)?;
+		let id = loop {
+			let id = short_id('Q');
+			let made = transaction.execute(
+				"INSERT INTO questions (project, id, topic, is_urgent,
+				   created_at)
+				 VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING",
+				(&project.root, &id, topic, is_urgent, &at),
+			)?;
+			if made == 1 {
+				break id;
+			}
+		};
+		let key = (project.root.as_str(), id.as_str());
+		add(&transaction, key, Speaker::Person, words, false)?;
+		transaction.commit()?;
+		Ok(id)
+	}
+
+	/// Has the person write more on a question, which then waits again, also
+	/// where it was closed. What they answer they have seen. Returns whether
+	/// it is there.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn write_on_question(
+		&mut self,
+		project: &str,
+		id: &str,
+		words: &str,
+	) -> Result<bool> {
+		let transaction = self.write()?;
+		let changed = transaction.execute(
+			&format!(
+				"UPDATE questions SET closed_at = NULL, seen = {LAST}
+				 WHERE {NAMED}"
+			),
+			named_params! {":project": project, ":id": id},
+		)?;
+		if changed == 1 {
+			add(&transaction, (project, id), Speaker::Person, words, false)?;
+			transaction.commit()?;
+		}
+		Ok(changed == 1)
+	}
+
+	/// Has the agent of a chat answer a question, or ask back. It answers what
+	/// was told of it; where nobody was told, all that is there.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn answer_question(
+		&mut self,
+		project: &str,
+		id: &str,
+		chat: &str,
+		(words, is_asking): (&str, bool),
+	) -> Result<Reply> {
+		let transaction = self.write()?;
+		let named = named_params! {":project": project, ":id": id};
+		let is_closed: Option<bool> = transaction
+			.query_row(
+				&format!(
+					"SELECT closed_at IS NOT NULL FROM questions WHERE {NAMED}"
+				),
+				named,
+				|row| row.get(0),
+			)
+			.optional()?;
+		match is_closed {
+			None => return Ok(Reply::Missing),
+			Some(true) => return Ok(Reply::Closed),
+			Some(false) => {}
+		}
+		transaction.execute(
+			&format!(
+				"UPDATE questions SET answered = MAX(answered,
+				   CASE told WHEN 0 THEN {LAST} ELSE told END) WHERE {NAMED}"
+			),
+			named,
+		)?;
+		let more: Vec<String> = transaction
+			.prepare(
+				"SELECT words FROM question_words
+				 WHERE project = :project AND question = :id
+				   AND who = 'person' AND place > (SELECT answered
+				     FROM questions WHERE project = :project AND id = :id)
+				 ORDER BY place",
+			)?
+			.query_map(named, |row| row.get(0))?
+			.collect::<rusqlite::Result<_>>()?;
+		add(
+			&transaction,
+			(project, id),
+			Speaker::Agent,
+			words,
+			is_asking,
+		)?;
+		// It is given those with this answer's result.
+		transaction.execute(
+			&format!(
+				"UPDATE questions SET told = {LAST}, told_to = :chat
+				 WHERE {NAMED}"
+			),
+			named_params! {":project": project, ":id": id, ":chat": chat},
+		)?;
+		transaction.commit()?;
+		Ok(if more.is_empty() {
+			Reply::Taken
+		} else {
+			Reply::More(more)
+		})
+	}
+
+	/// Changes one question, by what to set of it and on which condition.
+	/// Returns whether it did.
+	fn change_question(
+		&mut self,
+		(project, id): (&str, &str),
+		set: &str,
+		given: &[(&str, &dyn ToSql)],
+	) -> Result<bool> {
+		let mut all = given.to_vec();
+		all.extend([(":project", &project as &dyn ToSql), (":id", &id)]);
+		let transaction = self.write()?;
+		let changed = transaction.execute(
+			&format!("UPDATE questions SET {set} AND {NAMED}"),
+			&*all,
+		)?;
+		transaction.commit()?;
+		Ok(changed == 1)
+	}
+
+	/// Closes a question for the person, who alone may. Returns whether it was
+	/// open.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn close_question(&mut self, project: &str, id: &str) -> Result<bool> {
+		let set = "closed_at = :given WHERE closed_at IS NULL";
+		self.change_question((project, id), set, &[(":given", &now())])
+	}
+
+	/// Marks a question urgent, or takes that back. Returns whether that
+	/// changed it.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn mark_urgent(
+		&mut self,
+		project: &str,
+		id: &str,
+		is_urgent: bool,
+	) -> Result<bool> {
+		let set = "is_urgent = :given WHERE is_urgent <> :given";
+		self.change_question((project, id), set, &[(":given", &is_urgent)])
+	}
+
+	/// Notes the bead that a question became, from when on it waits no more
+	/// until the person writes again. Returns whether it had none before.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn give_question_bead(
+		&mut self,
+		project: &str,
+		id: &str,
+		bead: &str,
+	) -> Result<bool> {
+		let set =
+			format!("bead = :given, answered = {LAST} WHERE bead IS NULL");
+		self.change_question((project, id), &set, &[(":given", &bead)])
+	}
+
+	/// Notes that the person has opened a question, and so has seen all that is
+	/// there. Returns whether anything was new.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn see_question(&mut self, project: &str, id: &str) -> Result<bool> {
+		let set = format!("seen = {LAST} WHERE {IS_NEW}");
+		self.change_question((project, id), &set, &[])
+	}
+
+	/// The questions of a project that wait for the agent, the oldest first; of
+	/// one topic alone, where one is given.
+	///
+	/// # Errors
+	/// When the file cannot be read.
+	pub fn questions_waiting(
+		&self,
+		project: &str,
+		topic: Option<&str>,
+	) -> Result<Vec<Question>> {
+		let mut found = all(&self.connection, project)?;
+		found.retain(|one| {
+			one.waits && (topic.is_none() || one.topic.as_deref() == topic)
+		});
+		found.reverse();
+		Ok(found)
+	}
+
+	/// Gives a chat those of these questions, as they were read, that wait and
+	/// of which it was not told yet as they were read, and counts what was
+	/// read as told. One that was given to a chat since it was read is left to that:
+	/// of several that ask at once, one gets each. Returns their IDs.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn tell_questions(
+		&mut self,
+		project: &str,
+		chat: &str,
+		read: &[Question],
+	) -> Result<Vec<String>> {
+		if read.is_empty() {
+			return Ok(Vec::new());
+		}
+		let transaction = self.write()?;
+		let mut told = Vec::new();
+		for one in read {
+			let place = i64::try_from(one.said.len()).unwrap_or(i64::MAX);
+			let changed = transaction.execute(
+				&format!(
+					"UPDATE questions SET told = :place, told_to = :chat
+					 WHERE {NAMED} AND {WAITS} AND told_to IS :told_to
+					   AND (told < :place OR told_to IS NOT :chat)"
+				),
+				named_params! {
+					":project": project,
+					":id": one.id,
+					":chat": chat,
+					":told_to": one.told_to,
+					":place": place,
+				},
+			)?;
+			if changed == 1 {
+				told.push(one.id.clone());
+			}
+		}
+		transaction.commit()?;
+		Ok(told)
+	}
+
+	/// Has each question show the row of the plan that has its bead, given as
+	/// all beads that have one with what the row is called. One whose bead is
+	/// not among them shows none.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn set_plan_rows(
+		&mut self,
+		project: &str,
+		rows: &[(String, String)],
+	) -> Result<()> {
+		let mut has = self.connection.prepare(
+			"SELECT id, bead, plan_row FROM questions
+			 WHERE project = ?1 AND (bead IS NOT NULL OR plan_row IS NOT NULL)",
+		)?;
+		let changed: Vec<(String, Option<String>)> = has
+			.query_map([project], |row| {
+				Ok((
+					row.get::<_, String>(0)?,
+					row.get::<_, Option<String>>(1)?,
+					row.get::<_, Option<String>>(2)?,
+				))
+			})?
+			.collect::<rusqlite::Result<Vec<_>>>()?
+			.into_iter()
+			.filter_map(|(id, bead, before)| {
+				let row = rows.iter().find(|(of, _)| Some(of) == bead.as_ref());
+				let row = row.map(|(_, row)| row.clone());
+				(row != before).then_some((id, row))
+			})
+			.collect();
+		drop(has);
+		// A write would make every open pane read the ledger again.
+		if changed.is_empty() {
+			return Ok(());
+		}
+		let transaction = self.write()?;
+		for (id, row) in changed {
+			transaction.execute(
+				"UPDATE questions SET plan_row = ?3
+				 WHERE project = ?1 AND id = ?2",
+				(project, id, row),
+			)?;
+		}
+		transaction.commit()?;
+		Ok(())
+	}
+}

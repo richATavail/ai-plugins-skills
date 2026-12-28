@@ -16,7 +16,7 @@ and the steps are done one after another on a new database.
 | `start` | What is there first: `topics`, `sessions` with who raises items in each and its `topic`, then `items` and `events`. `session_id` is who raised an item, or whom an event is told to; `is_settled`, `is_reported` and `is_checked` stand for whether that time is set, `is_reported_anew` for whether a report came since the start, and `is_updated` and
 `is_created_anew` for whether those times are others than at the start |
 | `steps` | What is done, and what each `gives` |
-| `end` | Every item, by tracker and ID, and every event, in order; `held`, where it is given, every held answer in the order given, with `stands` for whether it would still be sent, and `is_on` for whether answers are held; where `sessions` is given, every ledger session too, in the order they were made, with `is_asked` for whether it was asked about a topic |
+| `end` | Every item, by tracker and ID, and every event, in order; `held`, where it is given, every held answer in the order given, with `stands` for whether it would still be sent, and `is_on` for whether answers are held; where `sessions` is given, every ledger session too, in the order they were made, with `is_asked` for whether it was asked about a topic; where `questions` is given, every question as both programs read it, in the order they were put down, with what was `said`: who, the words, and whether they ask back |
 
 | `do` | Does | `gives` |
 |---|---|---|
@@ -35,6 +35,12 @@ and the steps are done one after another on a new database.
 | `move` | Moves an item `to` another `session`, or to a new one with this `name` in a `topic`, null for none; `as` names the ID that one gets | `moved`, `missing` |
 | `answers` | Reads the person's answers waiting for the chat | Each decision's ID, and the answer |
 | `take` | Takes the person's changes the chat has not been told | Each one, oldest first |
+| `ask` | Puts down a question of the person's in a `topic`, null for none; `as` names the ID it gets | `asked` |
+| `write` | Has the person write more on a question | `written`, `missing` |
+| `respond` | Has the chat answer a question, or ask back with `is_asking` | `taken`, `more` and what the person wrote meanwhile, `closed`, `missing` |
+| `tell` | Tells the chat of the questions `ids`, as they are now or, with `is_read_before`, as `read_questions` found them | `told`, and of how many |
+| `read_questions` | Reads the questions, for a later `tell` | `read` |
+| `close`, `urgent`, `bead`, `see` | Closes a question, marks it by `is_urgent`, notes its `bead`, or notes that the person opened it | `changed`, `same` |
 
 `by` is the ledger session whose chat acts, `S-0001` when left out. A step with
 `person` is done by the person, and `by` is then the one whose chat raised the item.

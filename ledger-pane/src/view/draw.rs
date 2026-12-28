@@ -1468,6 +1468,7 @@ mod tests {
 		let keep = decision("D-M3FA", "S-4KT2", "Keep guest checkout?", &[]);
 		let engine = decision("D-1ZN4", "S-WW61", "Which search engine?", &[]);
 		Contents {
+			questions: Vec::new(),
 			batch: Batch::default(),
 			items: vec![
 				decision(

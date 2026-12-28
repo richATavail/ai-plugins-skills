@@ -10,11 +10,11 @@ use std::{collections::HashMap, fs, path::PathBuf, thread};
 use common::{Held, ROOT};
 use ledger_pane::{
 	input::{Arguments, DecisionRequest, TicketRequest},
-	item::{By, ItemKind, Outcome, Raiser, Said, Settlement},
+	item::{By, ItemKind, Outcome, Question, Raiser, Said, Settlement},
 	project::Project,
 	store::{
-		AnswerOutcome, EditOutcome, Ledger, NewTicket, SettleOutcome, Target,
-		TicketChange, TicketOutcome,
+		AnswerOutcome, EditOutcome, Ledger, NewTicket, Reply, SettleOutcome,
+		Target, TicketChange, TicketOutcome,
 	},
 	tracker::{fill, read_settings},
 };
@@ -151,6 +151,7 @@ fn act(
 	step: &Value,
 	raiser: &Raiser,
 	ids: &mut HashMap<String, String>,
+	before: &mut Vec<Question>,
 ) -> Value {
 	let project = Project {
 		root: ROOT.to_owned(),
@@ -168,7 +169,74 @@ fn act(
 	} else {
 		By::Agent(raiser)
 	};
+	let changed = |is_changed| json!({"kind": if is_changed { "changed" } else { "same" }});
 	match text(step, "do") {
+		"ask" => {
+			let made = ledger
+				.put_question(
+					&project,
+					step["topic"].as_str(),
+					text(step, "words"),
+					step["is_urgent"] == true,
+				)
+				.expect("it is written");
+			ids.insert(text(step, "as").to_owned(), made);
+			json!({"kind": "asked"})
+		}
+		"write" => {
+			let is_there = ledger
+				.write_on_question(ROOT, &id, text(step, "words"))
+				.expect("it is written");
+			json!({"kind": if is_there { "written" } else { "missing" }})
+		}
+		"respond" => {
+			let words = (text(step, "words"), step["is_asking"] == true);
+			let reply = ledger
+				.answer_question(ROOT, &id, raiser.as_str(), words)
+				.expect("it is written");
+			match reply {
+				Reply::Taken => json!({"kind": "taken"}),
+				Reply::More(words) => json!({"kind": "more", "words": words}),
+				Reply::Closed => json!({"kind": "closed"}),
+				Reply::Missing => json!({"kind": "missing"}),
+			}
+		}
+		"read_questions" => {
+			*before = ledger.contents(ROOT).expect("it reads").questions;
+			json!({"kind": "read"})
+		}
+		"tell" => {
+			let wanted: Vec<&String> = list(step, "ids")
+				.iter()
+				.map(|one| &ids[one.as_str().expect("an ID is text")])
+				.collect();
+			let mut read = if step["is_read_before"] == true {
+				before.clone()
+			} else {
+				ledger.contents(ROOT).expect("it reads").questions
+			};
+			read.retain(|one| wanted.contains(&&one.id));
+			let told = ledger
+				.tell_questions(ROOT, raiser.as_str(), &read)
+				.expect("it is written");
+			json!({"kind": "told", "count": told.len()})
+		}
+		"close" => {
+			changed(ledger.close_question(ROOT, &id).expect("it is written"))
+		}
+		"urgent" => changed(
+			ledger
+				.mark_urgent(ROOT, &id, step["is_urgent"] == true)
+				.expect("it is written"),
+		),
+		"bead" => changed(
+			ledger
+				.give_question_bead(ROOT, &id, text(step, "bead"))
+				.expect("it is written"),
+		),
+		"see" => {
+			changed(ledger.see_question(ROOT, &id).expect("it is written"))
+		}
 		"open" => {
 			let recorded = ledger
 				.open_decision(
@@ -425,6 +493,7 @@ fn hold(name: &str, case: &Value) {
 	let mut ledger = held.ledger();
 	begin(&held.raw(), &case["start"]);
 	let mut ids = HashMap::new();
+	let mut before = Vec::new();
 	for (at, step) in list(case, "steps").iter().enumerate() {
 		let by = step["by"].as_str().unwrap_or("S-0001");
 		let session = list(&case["start"], "sessions")
@@ -432,7 +501,7 @@ fn hold(name: &str, case: &Value) {
 			.find(|session| session["id"] == by)
 			.unwrap_or_else(|| panic!("{name}: no session {by}"));
 		let raiser = Raiser::claude(text(session, "raiser"));
-		let gives = act(&mut ledger, step, &raiser, &mut ids);
+		let gives = act(&mut ledger, step, &raiser, &mut ids, &mut before);
 		assert_eq!(gives, step["gives"], "{name}: step {}", at + 1);
 	}
 	let raw = held.raw();
@@ -470,6 +539,36 @@ fn hold(name: &str, case: &Value) {
 		let standing = answers.iter().filter(|one| one["stands"] == true);
 		assert_eq!(contents.batch.held as usize, standing.count(), "{name}");
 		assert_eq!(contents.batch.is_on, case["end"]["is_on"], "{name}");
+	}
+	if case["end"]["questions"].is_array() {
+		let mut read = ledger.contents(ROOT).expect("it reads").questions;
+		// Two that are put down in one moment have no order of their own.
+		let expected = list(&case["end"], "questions");
+		let place = |one: &Question| {
+			let is_it = |row: &Value| ids[text(row, "id")] == one.id;
+			expected.iter().position(is_it)
+		};
+		read.sort_by_key(place);
+		let found: Vec<Value> = read
+			.iter()
+			.map(|one| {
+				let said = one.said.iter();
+				json!({
+					"id": one.id, "topic": one.topic,
+					"is_urgent": one.is_urgent, "waits": one.waits,
+					"is_new": one.is_new, "asks_again": one.asks_again(),
+					"is_closed": one.closed_at.is_some(), "bead": one.bead,
+					"told_to": one.told_to,
+					"said": said
+						.map(|it| {
+							json!([it.who.as_str(), it.words, it.is_asking])
+						})
+						.collect::<Value>()
+						.to_string(),
+				})
+			})
+			.collect();
+		compare(name, &found, expected, &ids);
 	}
 	if case["end"]["sessions"].is_array() {
 		let sessions = rows(

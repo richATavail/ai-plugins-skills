@@ -11,26 +11,36 @@ import { test } from 'node:test'
 
 import { dayLabel, namedAfter, toolRequest } from '../hooks/model.ts'
 import {
+  answerQuestion,
   beginBatch,
+  closeQuestion,
   editDecision,
   giveAnswer,
+  giveQuestionBead,
   leaveBatch,
   literal,
   load,
+  markUrgent,
   moveItem,
   moveItemToNewSession,
   open,
   openDecision,
+  putQuestion,
   reopenDecision,
+  seeQuestion,
   settleDecision,
   takeBack,
   takeNotes,
+  tellQuestions,
   trackTicket,
   untrack,
   updateTicket,
+  writeOnQuestion,
 } from '../hooks/store.ts'
 import type { Runner } from '../hooks/store.ts'
+import type { Question } from '../types'
 import { windowsPath } from '../hooks/paths.ts'
+import { isAskingBack } from '../hooks/questions.ts'
 import { ticketRequest } from '../hooks/tickets.ts'
 import { commandFor, parseTrackers } from '../hooks/trackers.ts'
 import { LATER, NOW, ROOT, fresh } from './harness.ts'
@@ -40,7 +50,7 @@ type Fields = Record<string, unknown>
 type Case = {
   start: { topics?: { id: string; name: string }[]; sessions?: { id: string; raiser: string; topic?: string }[]; items?: Fields[]; events?: Fields[] }
   steps: (Fields & { do: string; by?: string; gives: unknown })[]
-  end: { items: Fields[]; events: Fields[]; sessions?: Fields[]; held?: Fields[]; is_on?: boolean }
+  end: { items: Fields[]; events: Fields[]; sessions?: Fields[]; held?: Fields[]; questions?: Fields[]; is_on?: boolean }
 }
 
 const CASES = new URL('../../../../contract/ledger-pane/', import.meta.url)
@@ -85,14 +95,48 @@ async function begin(run: Runner, { topics = [], sessions = [], items = [], even
   )
 }
 
-/** Does one step as the chat `raiser` does, and returns what it gives. */
-async function act(run: Runner, step: Case['steps'][number], session: string, raiser: string, ids: Map<string, string>): Promise<unknown> {
+/** Does one step as the chat `raiser` does, and returns what it gives. `before` holds the questions as a step read them. */
+async function act(
+  run: Runner,
+  step: Case['steps'][number],
+  session: string,
+  raiser: string,
+  ids: Map<string, string>,
+  before: Question[],
+): Promise<unknown> {
   const id = ids.get(String(step.id)) ?? String(step.id)
   const text = (field: string): string => String(step[field])
   const decision = { project: ROOT, tracker: '', id }
   const ticket = { project: ROOT, tracker: text('tracker'), id }
   const actor = step.person === true ? 'person' : 'agent'
+  const question = { project: ROOT, id }
+  const changed = (isChanged: boolean) => ({ kind: isChanged ? 'changed' : 'same' })
   switch (step.do) {
+    case 'ask': {
+      const asked = { project: ROOT, topic: step.topic as string | null, words: text('words'), isUrgent: step.is_urgent === true }
+      ids.set(text('as'), await putQuestion(run, asked, LATER))
+      return { kind: 'asked' }
+    }
+    case 'write':
+      return { kind: (await writeOnQuestion(run, question, text('words'), LATER)) ? 'written' : 'missing' }
+    case 'respond':
+      return answerQuestion(run, question, { words: text('words'), isAsking: step.is_asking === true }, raiser, LATER)
+    case 'read_questions':
+      before.push(...(await load(run)).questions)
+      return { kind: 'read' }
+    case 'tell': {
+      const wanted = (step.ids as string[]).map(one => ids.get(one))
+      const read = step.is_read_before === true ? before : (await load(run)).questions
+      return { kind: 'told', count: (await tellQuestions(run, ROOT, read.filter(one => wanted.includes(one.id)), raiser)).length }
+    }
+    case 'close':
+      return changed(await closeQuestion(run, question, LATER))
+    case 'urgent':
+      return changed(await markUrgent(run, question, step.is_urgent === true))
+    case 'bead':
+      return changed(await giveQuestionBead(run, question, text('bead')))
+    case 'see':
+      return changed(await seeQuestion(run, question))
     case 'open': {
       const made = await openDecision(
         run,
@@ -192,11 +236,12 @@ for (const name of names('written/')) {
     await begin(run, start)
     const raisers = new Map((start.sessions ?? []).map(({ id, raiser }) => [id, raiser]))
     const ids = new Map<string, string>()
+    const before: Question[] = []
     for (const [at, step] of steps.entries()) {
       const session = step.by ?? 'S-0001'
       const raiser = raisers.get(session)
       assert.ok(raiser !== undefined, `step ${at + 1} is by ${session}, which the case does not start with`)
-      assert.deepEqual(await act(run, step, session, raiser, ids), step.gives, `step ${at + 1}, ${step.do}`)
+      assert.deepEqual(await act(run, step, session, raiser, ids, before), step.gives, `step ${at + 1}, ${step.do}`)
     }
     // A step's name for an ID may stand in any text the case gives.
     const known = (value: unknown): unknown =>
@@ -229,6 +274,25 @@ for (const name of names('written/')) {
       assert.equal(held.length, end.held.length)
       assert.deepEqual(matching(held, end.held), end.held)
       assert.deepEqual(ledger.batch, { isOn: end.is_on, held: held.filter(row => row.stands === true).length })
+    }
+    if (end.questions !== undefined) {
+      const made = [...ids.values()]
+      const read = (await load(run)).questions.sort((a, b) => made.indexOf(a.id) - made.indexOf(b.id))
+      const questions = read.map(one => ({
+        id: one.id,
+        topic: one.topic,
+        is_urgent: one.isUrgent,
+        waits: one.waits,
+        is_new: one.isNew,
+        asks_again: isAskingBack(one),
+        is_closed: one.closedAt !== null,
+        bead: one.bead,
+        told_to: one.toldTo,
+        said: one.said.map(({ who, words, isAsking }) => [who, words, isAsking]),
+      }))
+      assert.equal(questions.length, end.questions.length)
+      const expected = end.questions.map(named)
+      assert.deepEqual(matching(questions, expected), expected)
     }
     if (end.sessions === undefined) return
     const sessions = end.sessions.map(named)

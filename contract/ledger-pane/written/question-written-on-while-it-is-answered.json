@@ -1,0 +1,106 @@
+{
+  "why": "What the person writes while the agent answers still waits after the answer, which stays; the agent is given it with the answer's result, and not again",
+  "start": {
+    "topics": [
+      {
+        "id": "T-0001",
+        "name": "Parser"
+      },
+      {
+        "id": "T-0002",
+        "name": "View"
+      }
+    ],
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "one",
+        "topic": "T-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "two",
+        "topic": "T-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "ask",
+      "topic": "T-0001",
+      "words": "Why two copies?\nOf the reader.",
+      "as": "$q",
+      "gives": {
+        "kind": "asked"
+      }
+    },
+    {
+      "do": "tell",
+      "ids": [
+        "$q"
+      ],
+      "gives": {
+        "kind": "told",
+        "count": 1
+      }
+    },
+    {
+      "do": "write",
+      "id": "$q",
+      "words": "And is it slow?",
+      "gives": {
+        "kind": "written"
+      }
+    },
+    {
+      "do": "respond",
+      "id": "$q",
+      "words": "One is old.",
+      "gives": {
+        "kind": "more",
+        "words": [
+          "And is it slow?"
+        ]
+      }
+    },
+    {
+      "do": "tell",
+      "ids": [
+        "$q"
+      ],
+      "gives": {
+        "kind": "told",
+        "count": 0
+      }
+    }
+  ],
+  "end": {
+    "items": [],
+    "events": [],
+    "questions": [
+      {
+        "id": "$q",
+        "waits": true,
+        "is_new": true,
+        "asks_again": false,
+        "said": [
+          [
+            "person",
+            "Why two copies?\nOf the reader.",
+            false
+          ],
+          [
+            "person",
+            "And is it slow?",
+            false
+          ],
+          [
+            "agent",
+            "One is old.",
+            false
+          ]
+        ]
+      }
+    ]
+  }
+}

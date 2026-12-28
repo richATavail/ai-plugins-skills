@@ -241,6 +241,8 @@ export const PROMPT_SECTION = [
   `that decision, and "${ANSWER_LEAD} 3 decisions" the person answering each of those numbered in it:`,
   'a decision stays open until you judge whether its answer settles it and resolve it if so;',
   'when its project is not this session\'s, pass the project as "project" to resolve or drop.',
+  'The person also puts questions down there for you, as Q-XXXX, to be taken up when it suits the work: answer one with',
+  'mcp__ledger-pane__answer_question and not in the chat alone, for they read it there; an answer is no approval of anything.',
   'You never attach, move or clear ledger sessions or topics, nor move an item already in the ledger; the person does that.',
 ].join(' ')
 

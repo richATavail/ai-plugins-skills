@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import type { DecisionItem, LedgerSession, TicketItem, Topic } from '../types'
+import type { DecisionItem, LedgerSession, Question, TicketItem, Topic } from '../types'
 import { QUERY_SCHEMA, lookupAnswer, queryAnswer, queryRequest } from './query.ts'
 import type { ListQuery } from './query.ts'
 import type { Ledger } from './store.ts'
@@ -87,6 +87,7 @@ const bead = (id: string, overrides: Partial<TicketItem> = {}): TicketItem => ({
  */
 const LEDGER: Ledger = {
   batch: { isOn: false, held: 0 },
+  questions: [],
   topics: [topic('T-2', 'Old', { archivedAt: AT }), topic('T-9', 'Parser', { project: THERE }), topic('T-1', 'Parser')],
   sessions: [
     session('S-0001', { topic: 'T-9', project: THERE, name: 'Elsewhere' }),
@@ -146,14 +147,14 @@ describe('checking a query', () => {
   // A mistaken value must not quietly become the default: the agent would
   // take the answer for what it asked. The refusal names what is allowed.
   test('a value not offered is refused', () => {
-    expect(queryRequest({ kind: 'epic' })).toEqual({ refusal: 'kind must be one of ticket, bead, decision, all.' })
+    expect(queryRequest({ kind: 'epic' })).toEqual({ refusal: 'kind must be one of ticket, bead, decision, question, all.' })
     expect(queryRequest({ status: 5 })).toEqual({ refusal: 'status must be one of open, closed, all.' })
     expect(queryRequest({ scope: 'all' })).toEqual({ refusal: 'scope must be one of session, topic, project.' })
     expect(queryRequest({ topic: '' })).toEqual({ refusal: 'topic must be a topic name or ID.' })
     for (const limit of [0, 2.5, '10']) {
       expect(queryRequest({ limit })).toEqual({ refusal: 'limit must be a whole number, 1 or more.' })
     }
-    expect(queryRequest({ id: ' ' })).toEqual({ refusal: 'id must be a decision or ticket ID.' })
+    expect(queryRequest({ id: ' ' })).toEqual({ refusal: 'id must be a decision, ticket or question ID.' })
   })
 
   // A lookup by ID has nothing to filter; taking the filters without a
@@ -284,7 +285,7 @@ describe('answering a query', () => {
   // The person holds answers so that Claude does not act on one too soon.
   test('a held answer is not told, nor that there is one', () => {
     const held = { kind: 'reply', text: 'zinnia', at: AT, stands: true } as const
-    const of = (item: DecisionItem): Ledger => ({ topics: [], sessions: [session('S-0001')], items: [item], batch: { isOn: true, held: 1 } })
+    const of = (item: DecisionItem): Ledger => ({ questions: [], topics: [], sessions: [session('S-0001')], items: [item], batch: { isOn: true, held: 1 } })
     const [holding, without] = [of(decision('D-AAAA', { held })), of(decision('D-AAAA'))]
     expect(lines({}, CURRENT, holding)).toEqual(lines({}, CURRENT, without))
     expect(lookupAnswer(holding, CURRENT, 'D-AAAA', NONE)).toEqual(lookupAnswer(without, CURRENT, 'D-AAAA', NONE))
@@ -295,6 +296,7 @@ describe('answering a query', () => {
   test('an item is one line whatever its texts hold', () => {
     const broken: Ledger = {
       batch: { isOn: false, held: 0 },
+      questions: [],
       topics: [],
       sessions: [session('S-0001')],
       items: [decision('D-AAAA', { title: 'Which\nstore?', answer: { kind: 'reply', text: 'a\r\nb', at: AT } })],
@@ -330,7 +332,7 @@ describe('answering a query', () => {
       'This session (in no topic): 1 open',
       'ws-d  bead  open  Bead ws-d',
     ])
-    expect(lines({}, CURRENT, { items: [], topics: [], sessions: [session('S-0001')], batch: { isOn: false, held: 0 } })).toEqual([
+    expect(lines({}, CURRENT, { items: [], questions: [], topics: [], sessions: [session('S-0001')], batch: { isOn: false, held: 0 } })).toEqual([
       'This session (in no topic): 0 open',
     ])
   })
@@ -399,7 +401,7 @@ describe('looking a decision up', () => {
     expect(found('azure X-1', items)[0]).toBe('azure X-1  ticket  open  In Azure (open, as of Oct 22)')
     expect(found('azure X-1', items)).toHaveLength(2)
     expect(lookupAnswer({ ...LEDGER, items }, CURRENT, 'gitlab X-1', NONE)).toEqual({
-      refusal: 'No decision or ticket gitlab X-1 in this project.',
+      refusal: 'No decision, ticket or question gitlab X-1 in this project.',
     })
   })
 
@@ -436,7 +438,73 @@ describe('looking a decision up', () => {
   // where the rest is. Another project's item is as unknown as none.
   test('a bead is left to bd, and an unknown ID refused', () => {
     expect(lookupAnswer(LEDGER, CURRENT, 'ws-a', NONE)).toEqual({ refusal: 'ws-a is a bead; run bd show ws-a.' })
-    expect(lookupAnswer(LEDGER, CURRENT, 'D-ZZZZ', NONE)).toEqual({ refusal: 'No decision or ticket D-ZZZZ in this project.' })
-    expect(lookupAnswer(LEDGER, CURRENT, 'there-a', NONE)).toEqual({ refusal: 'No decision or ticket there-a in this project.' })
+    expect(lookupAnswer(LEDGER, CURRENT, 'D-ZZZZ', NONE)).toEqual({ refusal: 'No decision, ticket or question D-ZZZZ in this project.' })
+    expect(lookupAnswer(LEDGER, CURRENT, 'there-a', NONE)).toEqual({ refusal: 'No decision, ticket or question there-a in this project.' })
+  })
+})
+
+// What the person put down for Claude goes with a list of everything while it
+// waits, and by itself with what became of it.
+describe('the person’s questions', () => {
+  const asked = (id: string, topic: string | null, overrides: Partial<Question> = {}): Question => ({
+    project: CURRENT.project,
+    id,
+    topic,
+    said: [{ who: 'person', words: `About ${id}?`, isAsking: false, at: AT }],
+    isUrgent: false,
+    waits: true,
+    isNew: false,
+    bead: null,
+    planRow: null,
+    toldTo: null,
+    createdAt: AT,
+    closedAt: null,
+    ...overrides,
+  })
+  const ledger: Ledger = {
+    batch: { isOn: false, held: 0 },
+    items: [],
+    topics: [topic('T-1', 'Parser'), topic('T-2', 'View')],
+    sessions: [session(CURRENT.session, { topic: 'T-1' })],
+    questions: [
+      asked('Q-0001', 'T-1'),
+      asked('Q-0002', 'T-2'),
+      asked('Q-0003', 'T-1', { waits: false }),
+      asked('Q-0004', 'T-1', { waits: false, closedAt: AT }),
+      asked('Q-0005', 'T-1', { project: '/elsewhere' }),
+    ],
+  }
+  const shown = (input: Record<string, unknown>): string[] => {
+    const query = queryRequest(input)
+    if ('refusal' in query || 'id' in query) throw new Error('it is no list')
+    const answer = queryAnswer(ledger, CURRENT, query, null, new Set())
+    return ('text' in answer ? answer.text : answer.refusal).split('\n').map(line => /^Q-\d+/.exec(line)?.[0] ?? line)
+  }
+
+  test('those that wait stand beneath a list of everything', () => {
+    expect(shown({})).toEqual([
+      'Topic "Parser": 0 open',
+      'Questions the person put down for you, to answer with answer_question when it suits the work:',
+      'Q-0001',
+    ])
+    expect(shown({ kind: 'decision' })).toEqual(['Topic "Parser" (decisions only): 0 open'])
+    expect(shown({ status: 'closed' })).toEqual(['Topic "Parser": 0 closed'])
+  })
+
+  test('alone, by status and topic', () => {
+    expect(shown({ kind: 'question' })).toEqual(['Topic "Parser" (questions only): 2 open, 1 of them waiting for you', 'Q-0001', 'Q-0003'])
+    expect(shown({ kind: 'question', status: 'all', scope: 'project' })).toEqual([
+      'This project (questions only): 3 open, 2 of them waiting for you; 1 closed',
+      'Q-0001',
+      'Q-0002',
+      'Q-0003',
+      'Q-0004',
+    ])
+  })
+
+  test('one is read whole by its ID, in this project alone', () => {
+    const look = (id: string) => lookupAnswer(ledger, CURRENT, id, new Set())
+    expect(look('Q-0001')).toEqual({ text: expect.stringContaining('The person') })
+    expect('refusal' in look('Q-0005')).toBe(true)
   })
 })

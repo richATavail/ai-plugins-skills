@@ -34,6 +34,7 @@ import type {
   ItemKey,
   LiveTracker,
   Naming,
+  Question,
   RowKey,
   SessionKey,
   TicketItem,
@@ -107,6 +108,7 @@ import {
 import type { MoveTarget } from './tiers.ts'
 import { OFF_WORDS, SWITCH_FILE, switchIn, switchedWords } from './switch.ts'
 import { COPY_FOLDER, terminalWords } from './terminal.ts'
+import { ANSWER_SCHEMA, answerRequest, replyWords } from './questions.ts'
 import { TICKET_SCHEMA, ticketDetail, ticketRequest } from './tickets.ts'
 import type { TicketRequest } from './tickets.ts'
 import { NO_SETTINGS, commandFor, isCheckable, liveTrackersOf, parseTrackers, plainContent, plainLine, plainReason, plainText, readContent, readStatus, ticketsToCheck } from './trackers.ts'
@@ -119,6 +121,8 @@ const TOOL_NAME = 'mcp__ledger-pane__record_decision'
 const TOOL_PATTERN = /^mcp__ledger-pane__record_decision$/
 const QUERY_TOOL = 'query_ledger'
 const QUERY_TOOL_PATTERN = /^mcp__ledger-pane__query_ledger$/
+const ANSWER_TOOL = 'answer_question'
+const ANSWER_TOOL_PATTERN = /^mcp__ledger-pane__answer_question$/
 const TICKET_TOOL = 'record_ticket'
 const TICKET_TOOL_PATTERN = /^mcp__ledger-pane__record_ticket$/
 /** The tools Claude runs commands with: on Windows it has both. */
@@ -161,6 +165,7 @@ type ShownKey = { key?: string; hotkey: string; label: string; about: string; on
 const itemsAtom = atom({ plugin: 'ledger-pane', key: 'items' } as const, [])
 const topicsAtom = atom({ plugin: 'ledger-pane', key: 'topics' } as const, [])
 const sessionsAtom = atom({ plugin: 'ledger-pane', key: 'sessions' } as const, [])
+const questionsAtom = atom({ plugin: 'ledger-pane', key: 'questions' } as const, [])
 const batchAtom = atom({ plugin: 'ledger-pane', key: 'batch' } as const, { isOn: false, held: 0 })
 const projectAtom = atom({ plugin: 'ledger-pane', key: 'project' } as const, null)
 const currentAtom = atom({ plugin: 'ledger-pane', key: 'current' } as const, null)
@@ -248,7 +253,7 @@ const configuredRefreshes = new Map<string, Promise<void>>()
 let readsBegun = 0
 let newestRead: { turn: number; ledger: Ledger; files: string | null } = {
   turn: 0,
-  ledger: { items: [], topics: [], sessions: [], batch: { isOn: false, held: 0 } },
+  ledger: { items: [], questions: [], topics: [], sessions: [], batch: { isOn: false, held: 0 } },
   files: null,
 }
 let shownFiles: string | null = null
@@ -362,9 +367,22 @@ const plainItem = (item: Item): Item =>
 const plainHeld = (held: HeldAnswer | null): HeldAnswer | null =>
   held === null ? null : held.kind === 'option' ? { ...held, option: plainText(held.option) } : { ...held, text: plainText(held.text) }
 
+/** A question as it may be shown: what was said may have been pasted. */
+const plainQuestion = (question: Question): Question => ({
+  ...question,
+  said: question.said.map(one => ({ ...one, words: plainText(one.words) })),
+  planRow: question.planRow === null ? null : plainLine(question.planRow),
+})
+
 /** The ledger as last read, from the state the pane draws from. */
 async function ledgerOf($: EngineInterface): Promise<Ledger> {
-  return { items: await read($, itemsAtom), topics: await read($, topicsAtom), sessions: await read($, sessionsAtom), batch: await read($, batchAtom) }
+  return {
+    items: await read($, itemsAtom),
+    questions: await read($, questionsAtom),
+    topics: await read($, topicsAtom),
+    sessions: await read($, sessionsAtom),
+    batch: await read($, batchAtom),
+  }
 }
 
 /**
@@ -391,6 +409,7 @@ async function applyRead($: EngineInterface, turn: number, found: Ledger, files:
   // misses no answer that was sent before its decision was settled.
   if (await isPaneOpen($)) for (const words of heldGone(before, ledger.items)) $.ui.toast(words)
   await update($, itemsAtom, () => ledger.items.map(plainItem))
+  await update($, questionsAtom, () => ledger.questions.map(plainQuestion))
   await update($, topicsAtom, () => ledger.topics)
   await update($, sessionsAtom, () => ledger.sessions)
   await update($, batchAtom, () => ledger.batch)
@@ -1264,6 +1283,47 @@ async function serveTicket(
   }
 }
 
+/** Serves one call of the `answer_question` tool: its answer, or a refusal. */
+async function serveAnswer(
+  $: EngineInterface,
+  input: Readonly<Record<string, unknown>>,
+): Promise<{ result: string } | { deny: string }> {
+  let current: SessionKey | null = null
+  try {
+    current = await ensureCurrent($)
+  } catch (error) {
+    await fail($, 'linking the session', error)
+  }
+  if (current === null) {
+    return { deny: `The ledger is unavailable: ${(await read($, errorAtom)) ?? 'it has not started'}.` }
+  }
+  const request = answerRequest(input)
+  if ('refusal' in request) return { deny: request.refusal }
+  const { id, said, bead } = request
+  const key = { project: current.project, id }
+  const run = runner($)
+  try {
+    const words: string[] = []
+    if (said !== null) {
+      const told = replyWords(id, await store.answerQuestion(run, key, said, sessionId, now()), said.isAsking)
+      if ('deny' in told) return told
+      words.push(told.result)
+    }
+    if (bead !== null) {
+      // Before the question names it, so that it never names one that is not there.
+      const recorded = await recordBead($, current, { tracker: TRACKER.name, id: bead, title: null, url: null, status: null, isOpen: null })
+      if ('deny' in recorded) return { deny: [...words, recorded.deny].join(' ') }
+      const isNoted = await store.giveQuestionBead(run, key, bead)
+      words.push(isNoted ? `${id} shows the bead ${bead}.` : `${id} has a bead already, or is not there: ${bead} was not noted on it.`)
+    }
+    await reload($)
+    return { result: words.join(' ') }
+  } catch (error) {
+    await fail($, 'answering a question', error)
+    return { deny: `The ledger could not record that: ${error instanceof Error ? error.message : String(error)}` }
+  }
+}
+
 /** What Claude is told when a decision it would change is settled. */
 const HOW_TO_REOPEN = 'Only the person can reopen it, with o in the pane.'
 
@@ -1295,13 +1355,20 @@ async function serveQuery(
   if (!(await reload($))) return unread()
   const ledger = await ledgerOf($)
   let answer = 'id' in query ? lookupAnswer(ledger, current, query.id, liveTrackers) : queryAnswer(ledger, current, query, null, liveTrackers)
-  if (!('id' in query) && query.kind !== 'decision' && !('refusal' in answer)) {
+  if (!('id' in query) && query.kind !== 'decision' && query.kind !== 'question' && !('refusal' in answer)) {
     const staleBecause = await (query.kind === 'bead' ? refreshBeads($, current.project) : refreshAll($, current.project))
     if (!(await reload($))) return unread()
     answer = queryAnswer(await ledgerOf($), current, query, staleBecause, liveTrackers)
   }
 
-  return 'refusal' in answer ? { deny: answer.refusal } : { result: answer.text }
+  if ('refusal' in answer) return { deny: answer.refusal }
+  if ('id' in query) {
+    // Read whole, it has been told, and what is answered is this.
+    const read = ledger.questions.filter(one => one.project === current.project && one.id === query.id && one.waits)
+    await store.tellQuestions(runner($), current.project, read, sessionId)
+  }
+
+  return { result: answer.text }
 }
 
 /**
@@ -2620,11 +2687,20 @@ export const register: Register = (on, options) => {
       isDeferred: false,
     })
     await $.tool.register({
+      name: ANSWER_TOOL,
+      description:
+        'Answers a question that the person put down in their ledger for you (Q-XXXX), to be taken up when it suits the work: ' +
+        'give an answer, or ask back. The answer goes into the ledger, where the person reads it, so it has to stand by itself. ' +
+        'It is no approval of anything, and only the person closes a question.',
+      inputSchema: ANSWER_SCHEMA,
+      isDeferred: false,
+    })
+    await $.tool.register({
       name: QUERY_TOOL,
       description:
         "Lists what the person's ledger holds: the tickets, beads among them, and decisions recorded in this session's topic, " +
-        'another topic, this session or the whole project, by status, as IDs and titles. Give a decision\'s or ' +
-        'ticket\'s id alone to read all the ledger holds of it; open a bead with bd show. Read-only. Tickets never ' +
+        'another topic, this session or the whole project, by status, as IDs and titles, and the questions that the ' +
+        'person put down there for you. Give a decision\'s, ticket\'s or question\'s id alone to read all the ledger holds of it; open a bead with bd show. Read-only. Tickets never ' +
         'recorded, and closed items since pruned or cleared, are not listed; each tracker has every one of its own.',
       inputSchema: QUERY_SCHEMA,
       isDeferred: false,
@@ -2765,6 +2841,8 @@ export const register: Register = (on, options) => {
 
   on('tool.call', { tool: TICKET_TOOL_PATTERN }, async ($, e) => serveTicket($, e as unknown as Readonly<Record<string, unknown>>))
 
+  on('tool.call', { tool: ANSWER_TOOL_PATTERN }, async ($, e) => serveAnswer($, e as unknown as Readonly<Record<string, unknown>>))
+
   on('tool.call', { tool: QUERY_TOOL_PATTERN }, async ($, e) => serveQuery($, e as unknown as Readonly<Record<string, unknown>>))
 
   on('ui.focus', { requestId: PANE }, async ($, e, next) => {
@@ -2785,7 +2863,7 @@ export const register: Register = (on, options) => {
     // Mobile has no text field: a resolution is then recorded without
     // words, a topic is picked from those there are, and naming is off.
     const Input = 'Input' in elements ? elements.Input : undefined
-    const ledger: Ledger = { items: await read($, itemsAtom), topics: await read($, topicsAtom), sessions: await read($, sessionsAtom), batch: await read($, batchAtom) }
+    const ledger = await ledgerOf($)
     const current = await read($, currentAtom)
     const error = await read($, errorAtom)
     const readError = await read($, readErrorAtom)

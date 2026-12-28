@@ -1,0 +1,148 @@
+{
+  "why": "An answer ends the waiting and is new until the person opens it; what they write then waits again; asking back waits on them",
+  "start": {
+    "topics": [
+      {
+        "id": "T-0001",
+        "name": "Parser"
+      },
+      {
+        "id": "T-0002",
+        "name": "View"
+      }
+    ],
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "one",
+        "topic": "T-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "two",
+        "topic": "T-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "ask",
+      "topic": "T-0001",
+      "words": "Why two copies?\nOf the reader.",
+      "as": "$q",
+      "gives": {
+        "kind": "asked"
+      }
+    },
+    {
+      "do": "tell",
+      "ids": [
+        "$q"
+      ],
+      "gives": {
+        "kind": "told",
+        "count": 1
+      }
+    },
+    {
+      "do": "respond",
+      "id": "$q",
+      "words": "One is old.",
+      "gives": {
+        "kind": "taken"
+      }
+    },
+    {
+      "do": "see",
+      "id": "$q",
+      "gives": {
+        "kind": "changed"
+      }
+    },
+    {
+      "do": "see",
+      "id": "$q",
+      "gives": {
+        "kind": "same"
+      }
+    },
+    {
+      "do": "write",
+      "id": "$q",
+      "words": "Then drop it?",
+      "gives": {
+        "kind": "written"
+      }
+    },
+    {
+      "do": "tell",
+      "ids": [
+        "$q"
+      ],
+      "gives": {
+        "kind": "told",
+        "count": 1
+      }
+    },
+    {
+      "do": "respond",
+      "id": "$q",
+      "words": "Which one?",
+      "is_asking": true,
+      "gives": {
+        "kind": "taken"
+      }
+    },
+    {
+      "do": "write",
+      "id": "Q-NONE",
+      "words": "Lost",
+      "gives": {
+        "kind": "missing"
+      }
+    },
+    {
+      "do": "respond",
+      "id": "Q-NONE",
+      "words": "Lost",
+      "gives": {
+        "kind": "missing"
+      }
+    }
+  ],
+  "end": {
+    "items": [],
+    "events": [],
+    "questions": [
+      {
+        "id": "$q",
+        "waits": false,
+        "is_new": true,
+        "asks_again": true,
+        "told_to": "one",
+        "said": [
+          [
+            "person",
+            "Why two copies?\nOf the reader.",
+            false
+          ],
+          [
+            "agent",
+            "One is old.",
+            false
+          ],
+          [
+            "person",
+            "Then drop it?",
+            false
+          ],
+          [
+            "agent",
+            "Which one?",
+            true
+          ]
+        ]
+      }
+    ]
+  }
+}

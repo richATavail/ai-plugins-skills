@@ -1,0 +1,129 @@
+{
+  "why": "Only the person closes a question; the agent's answer to it is refused then; writing on it opens it again",
+  "start": {
+    "topics": [
+      {
+        "id": "T-0001",
+        "name": "Parser"
+      },
+      {
+        "id": "T-0002",
+        "name": "View"
+      }
+    ],
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "one",
+        "topic": "T-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "two",
+        "topic": "T-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "ask",
+      "topic": "T-0001",
+      "words": "Why two copies?\nOf the reader.",
+      "as": "$q",
+      "gives": {
+        "kind": "asked"
+      }
+    },
+    {
+      "do": "close",
+      "id": "$q",
+      "gives": {
+        "kind": "changed"
+      }
+    },
+    {
+      "do": "close",
+      "id": "$q",
+      "gives": {
+        "kind": "same"
+      }
+    },
+    {
+      "do": "respond",
+      "id": "$q",
+      "words": "Late",
+      "gives": {
+        "kind": "closed"
+      }
+    },
+    {
+      "do": "tell",
+      "ids": [
+        "$q"
+      ],
+      "gives": {
+        "kind": "told",
+        "count": 0
+      }
+    },
+    {
+      "do": "ask",
+      "topic": null,
+      "words": "Second",
+      "as": "$s",
+      "gives": {
+        "kind": "asked"
+      }
+    },
+    {
+      "do": "close",
+      "id": "$s",
+      "gives": {
+        "kind": "changed"
+      }
+    },
+    {
+      "do": "write",
+      "id": "$s",
+      "words": "Still",
+      "gives": {
+        "kind": "written"
+      }
+    }
+  ],
+  "end": {
+    "items": [],
+    "events": [],
+    "questions": [
+      {
+        "id": "$q",
+        "waits": false,
+        "is_closed": true,
+        "said": [
+          [
+            "person",
+            "Why two copies?\nOf the reader.",
+            false
+          ]
+        ]
+      },
+      {
+        "id": "$s",
+        "waits": true,
+        "is_closed": false,
+        "said": [
+          [
+            "person",
+            "Second",
+            false
+          ],
+          [
+            "person",
+            "Still",
+            false
+          ]
+        ]
+      }
+    ]
+  }
+}

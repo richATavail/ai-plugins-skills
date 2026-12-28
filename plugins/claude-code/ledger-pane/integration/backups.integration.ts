@@ -98,7 +98,7 @@ test('sessions starting at once leave one copy of each schema between them', asy
 test('a ledger found between two steps is copied as it is', async () => {
   const { folder, run, start } = await older(THIRD_SCHEMA)
   await open(run)
-  await run('DROP TABLE held_answers; DROP TABLE batch; DROP INDEX events_of; ALTER TABLE events DROP COLUMN is_from_pane; PRAGMA user_version = 4;')
+  await run('DROP TABLE question_words; DROP TABLE questions; DROP TABLE held_answers; DROP TABLE batch; DROP INDEX events_of; ALTER TABLE events DROP COLUMN is_from_pane; PRAGMA user_version = 4;')
   await start()
   assert.equal(await schemaVersion(run), SCHEMA_VERSION)
   assert.deepEqual(besideLedger(folder), ['ledger-v4-2026-12-21.db'])

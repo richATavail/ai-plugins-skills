@@ -134,13 +134,13 @@ test('opens racing over the third schema all succeed', async () => {
   assert.equal((await run('SELECT seq FROM events;')).length, 6)
 })
 
-// The step to the fifth schema only adds, and an older version goes on using
-// the ledger: nothing that was there may change, in any row.
+// The steps after the fourth schema only add, and an older version goes on
+// using the ledger: nothing that was there may change, in any row.
 test('the fourth schema migrates, every row as it was', async () => {
   const run = fresh()
   await run(THIRD_SCHEMA)
   await open(run)
-  await run('DROP TABLE held_answers; DROP TABLE batch; DROP INDEX events_of; ALTER TABLE events DROP COLUMN is_from_pane; PRAGMA user_version = 4;')
+  await run('DROP TABLE question_words; DROP TABLE questions; DROP TABLE held_answers; DROP TABLE batch; DROP INDEX events_of; ALTER TABLE events DROP COLUMN is_from_pane; PRAGMA user_version = 4;')
   const all = async () => {
     const rows: Record<string, unknown> = {}
     for (const table of ['projects', 'topics', 'sessions', 'session_links', 'items', 'events', 'compatibility']) rows[table] = await run(`SELECT * FROM ${table};`)
@@ -149,11 +149,24 @@ test('the fourth schema migrates, every row as it was', async () => {
   const before = await all()
   const copied: number[] = []
   await Promise.all(Array.from({ length: 6 }, () => open(run, async version => void copied.push(version))))
-  assert.equal(await versionOf(run), 5)
-  assert.ok(copied.length > 0 && copied.every(version => version === 4))
+  assert.equal(await versionOf(run), SCHEMA_VERSION)
+  // One that comes between the two steps copies what it then finds.
+  assert.ok(copied.includes(4) && copied.every(version => version === 4 || version === 5))
   const events = (before.events as object[]).map(row => ({ ...row, is_from_pane: 0 }))
   assert.deepEqual(await all(), { ...before, events })
   assert.deepEqual((await load(run)).batch, { isOn: false, held: 0 })
+})
+
+// The released version made this one, and its answers held must stay so.
+test('the fifth schema migrates, once, after a copy', async () => {
+  const run = await ready()
+  await run("DROP TABLE question_words; DROP TABLE questions; UPDATE batch SET is_on = 1; PRAGMA user_version = 5;")
+  const copied: number[] = []
+  await Promise.all(Array.from({ length: 4 }, () => open(run, async version => void copied.push(version))))
+  assert.equal(await versionOf(run), SCHEMA_VERSION)
+  assert.ok(copied.length > 0 && copied.every(version => version === 5))
+  const { batch, questions } = await load(run)
+  assert.deepEqual([batch.isOn, questions], [true, []])
 })
 
 // A step that fails with no other session having made it is a real failure:
@@ -182,7 +195,7 @@ test('a newer database is opened only if it says this version can', async () => 
   await open(run)
   assert.equal(await versionOf(run), SCHEMA_VERSION + 1)
   await run(`UPDATE compatibility SET oldest_reader = ${SCHEMA_VERSION + 1};`)
-  await assert.rejects(open(run), /the database has schema 6; this plugin reads 5/)
+  await assert.rejects(open(run), /the database has schema 7; this plugin reads 6/)
 })
 
 // A newer tool may record a kind this version does not know; shown as a

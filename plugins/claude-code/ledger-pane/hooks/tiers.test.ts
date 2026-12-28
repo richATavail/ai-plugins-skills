@@ -84,6 +84,7 @@ const topic = (id: string, name: string, overrides: Partial<Topic> = {}): Topic 
  */
 const LEDGER: Ledger = {
   batch: { isOn: false, held: 0 },
+  questions: [],
   // By name, as the store loads them.
   topics: [topic('T-3', 'Lexer'), topic('T-2', 'Old', { archivedAt: AT }), topic('T-1', 'Parser', { updatedAt: '2026-10-23T00:00:00Z' })],
   sessions: [

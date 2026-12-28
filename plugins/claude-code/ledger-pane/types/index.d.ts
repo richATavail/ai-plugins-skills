@@ -121,6 +121,38 @@ export type TicketItem = ItemCommon & {
 
 export type Item = DecisionItem | TicketItem
 
+/** What the person or the agent said on a question; `isAsking` where the agent asked back. */
+export type QuestionWords = { who: 'person' | 'agent'; words: string; isAsking: boolean; at: string }
+
+/**
+ * A question the person put down for the agent, to be answered when it suits
+ * the work. It is in a topic, not in a ledger session, and is no {@link Item}:
+ * nothing waits on the person in it.
+ */
+export type Question = {
+  project: string
+  // `Q-` and four characters.
+  id: string
+  // The topic's ID; null for none, and where that topic is gone.
+  topic: string | null
+  // All that was said, the question itself first.
+  said: QuestionWords[]
+  isUrgent: boolean
+  // Whether the person said something that the agent has yet to answer.
+  waits: boolean
+  // Whether the agent said something that the person has not opened.
+  isNew: boolean
+  // The bead it became; null when none.
+  bead: string | null
+  // The row of foreman's plan that has that bead, as foreman calls it.
+  planRow: string | null
+  // The Claude chat that was last given it; null when none was.
+  toldTo: string | null
+  createdAt: string
+  // When the person closed it, who alone may; null while it is open.
+  closedAt: string | null
+}
+
 /**
  * Names one item: an ID is unique within its project and tracker only, since
  * two trackers may each have a `PROJ-41`. `tracker` is empty for a decision.
@@ -325,6 +357,8 @@ declare module 'claude-code' {
       items: Item[]
       topics: Topic[]
       sessions: LedgerSession[]
+      // Every project's questions for the agent, newest first.
+      questions: Question[]
       // The batch, which is one for the whole ledger.
       batch: Batch
       // This session's project root, as of its last link; null until its

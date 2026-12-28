@@ -32,6 +32,8 @@ import type {
   ItemKey,
   LedgerSession,
   NameSource,
+  Question,
+  QuestionWords,
   SessionKey,
   Source,
   TicketItem,
@@ -67,7 +69,7 @@ export const runnerOn =
   }
 
 /** The schema this module reads and writes, kept as the database's `user_version`. */
-export const SCHEMA_VERSION = 5
+export const SCHEMA_VERSION = 6
 
 /**
  * The oldest schema whose tools can use a database of {@link SCHEMA_VERSION},
@@ -233,6 +235,48 @@ CREATE INDEX events_of ON events (project, tracker, item_id);
 `
 
 /**
+ * What the sixth schema added: the questions the person puts down for the
+ * agent. They are no `items`, since tools from before them take every item
+ * that is no decision for a ticket, and delete old events, by which an answer
+ * would be lost and its question wait again. A question names its topic by no
+ * reference, which would keep such a tool from deleting the topic.
+ *
+ * `question_words` has all that was said on one, by `place` from 1 on.
+ * `answered` is the last place that needs no answer any more, `seen` the last
+ * the person has opened, and `told` the last that the chat `told_to` was
+ * given. The ledger's program makes the same tables, by the same text.
+ */
+const QUESTION_TABLES = `
+CREATE TABLE questions (
+  project TEXT NOT NULL,
+  id TEXT NOT NULL,
+  topic TEXT,
+  is_urgent INTEGER NOT NULL,
+  bead TEXT,
+  plan_row TEXT,
+  answered INTEGER NOT NULL DEFAULT 0,
+  seen INTEGER NOT NULL DEFAULT 0,
+  told INTEGER NOT NULL DEFAULT 0,
+  told_to TEXT,
+  created_at TEXT NOT NULL,
+  closed_at TEXT,
+  PRIMARY KEY (project, id)
+);
+CREATE TABLE question_words (
+  project TEXT NOT NULL,
+  question TEXT NOT NULL,
+  place INTEGER NOT NULL,
+  who TEXT NOT NULL,
+  words TEXT NOT NULL,
+  is_asking INTEGER NOT NULL DEFAULT 0,
+  at TEXT NOT NULL,
+  PRIMARY KEY (project, question, place),
+  FOREIGN KEY (project, question) REFERENCES questions(project, id)
+    ON DELETE CASCADE
+);
+`
+
+/**
  * Every table, for a database new to this module. `projects` names each
  * project once; `items` holds both kinds, a ticket's row caching what its
  * tracker last said of it; `events` records every change with who made it, and
@@ -251,6 +295,7 @@ ${eventsTable('events')}
 ${EVENTS_INDEX}
 ${COMPATIBILITY}
 ${BATCH_TABLES}
+${QUESTION_TABLES}
 `
 
 /**
@@ -316,8 +361,8 @@ export type Note = {
  */
 export type TicketState = { id: string; title: string | null; status: string; isOpen: boolean }
 
-/** Everything the pane draws from: every project's items, topics and ledger sessions, and the batch, which is one for all. */
-export type Ledger = { items: Item[]; topics: Topic[]; sessions: LedgerSession[]; batch: Batch }
+/** Everything the pane draws from: every project's items, questions, topics and ledger sessions, and the batch, which is one for all. */
+export type Ledger = { items: Item[]; questions: Question[]; topics: Topic[]; sessions: LedgerSession[]; batch: Batch }
 
 /** The database cannot be used: the program did not run, or a script failed. */
 export class LedgerDbError extends Error {
@@ -460,6 +505,9 @@ COMMIT;`)
       return
     case 4:
       await run(`BEGIN IMMEDIATE;${BATCH_TABLES}PRAGMA user_version = 5;COMMIT;`)
+      return
+    case 5:
+      await run(`BEGIN IMMEDIATE;${QUESTION_TABLES}PRAGMA user_version = 6;COMMIT;`)
       return
     default:
       throw new LedgerDbError(`the database has schema ${version}, which no version of this plugin wrote`)
@@ -633,9 +681,32 @@ const OTHERS_COMPLETE = `items.session_id LIKE '${OTHER_AGENT}%' AND ${SET} NOT 
 const FORGET_SETTLED = `DELETE FROM held_answers WHERE NOT EXISTS (
   SELECT 1 FROM items WHERE ${HELD_FOR} AND items.kind = 'decision' AND items.status = 'open');`
 
+/** The last place of what was said on the row of `questions` around it. */
+const LAST_WORDS = `(SELECT MAX(w.place) FROM question_words AS w
+    WHERE w.project = questions.project AND w.question = questions.id)`
+
+/** Whether the row of `questions` around it waits for the agent: the person said something that has no answer yet. */
+const QUESTION_WAITS = `(questions.closed_at IS NULL AND EXISTS (SELECT 1 FROM question_words AS w
+    WHERE w.project = questions.project AND w.question = questions.id AND w.who = 'person' AND w.place > questions.answered))`
+
+/** Whether something of the agent's is there that the person has not opened. */
+const QUESTION_IS_NEW = `EXISTS (SELECT 1 FROM question_words AS w
+    WHERE w.project = questions.project AND w.question = questions.id AND w.who = 'agent' AND w.place > questions.seen)`
+
+/** Every question with all that was said on it, newest first, as one JSON text. One whose topic is gone is in none. */
+const ALL_QUESTIONS = `SELECT json_group_array(json(one)) FROM (SELECT json_object('project', project, 'id', id,
+    'topic', (SELECT topics.id FROM topics WHERE topics.project = questions.project AND topics.id = questions.topic),
+    'isUrgent', is_urgent, 'waits', ${QUESTION_WAITS}, 'isNew', ${QUESTION_IS_NEW}, 'bead', bead, 'planRow', plan_row,
+    'toldTo', told_to, 'createdAt', created_at, 'closedAt', closed_at,
+    'said', json((SELECT json_group_array(json_object('who', who, 'words', words, 'isAsking', is_asking, 'at', at)) FROM (
+      SELECT who, words, is_asking, at FROM question_words AS w
+      WHERE w.project = questions.project AND w.question = questions.id ORDER BY w.place)))) AS one
+  FROM questions ORDER BY created_at DESC, id)`
+
 /**
  * Every project's items, topics and ledger sessions, and the batch: a script for each, since
- * each prints the rows of one statement. Items come newest first, topics
+ * each prints the rows of one statement. The questions come with the batch, as
+ * one text, since a script more is a process more at every look. Items come newest first, topics
  * by name, ledger sessions newest first. An item of a kind a newer tool
  * added is left out, since read as either kind here it would be acted on
  * as one.
@@ -658,9 +729,11 @@ ORDER BY created_at DESC, id;`)).map(toItem)
 ORDER BY name COLLATE NOCASE, id;`)).map(toTopic)
   const sessions = (await run(`SELECT project, id, topic, name, name_source, topic_asked_at, first_prompt, created_at, updated_at FROM sessions
 ORDER BY created_at DESC, id;`)).map(toSession)
-  const [batch] = await run(`SELECT ${IS_ON} AS is_on, (SELECT COUNT(*) FROM held_answers JOIN items ON ${HELD_FOR} WHERE ${HOLDS}) AS held;`)
+  const [batch] = await run(`SELECT ${IS_ON} AS is_on, (SELECT COUNT(*) FROM held_answers JOIN items ON ${HELD_FOR} WHERE ${HOLDS}) AS held,
+  (${ALL_QUESTIONS}) AS questions;`)
+  const questions = (JSON.parse(String(batch?.questions ?? '[]')) as Record<string, unknown>[]).map(toQuestion)
 
-  return { items, topics, sessions, batch: { isOn: Number(batch?.is_on ?? 0) === 1, held: Number(batch?.held ?? 0) } }
+  return { items, questions, topics, sessions, batch: { isOn: Number(batch?.is_on ?? 0) === 1, held: Number(batch?.held ?? 0) } }
 }
 
 /**
@@ -721,6 +794,29 @@ function toItem(row: Record<string, unknown>): Item {
   } satisfies DecisionItem
 }
 
+/** One of {@link ALL_QUESTIONS} as a {@link Question}: SQLite's JSON has numbers for true and false. */
+const toQuestion = (row: Record<string, unknown>): Question => ({
+  project: String(row.project),
+  id: String(row.id),
+  topic: textOrNull(row.topic),
+  said: (row.said as Record<string, unknown>[]).map(
+    (one): QuestionWords => ({
+      who: one.who === 'person' ? 'person' : 'agent',
+      words: String(one.words),
+      isAsking: one.isAsking === 1,
+      at: String(one.at),
+    }),
+  ),
+  isUrgent: row.isUrgent === 1,
+  waits: row.waits === 1,
+  isNew: row.isNew === 1,
+  bead: textOrNull(row.bead),
+  planRow: textOrNull(row.planRow),
+  toldTo: textOrNull(row.toldTo),
+  createdAt: String(row.createdAt),
+  closedAt: textOrNull(row.closedAt),
+})
+
 /** A row of `topics` as a {@link Topic}. */
 const toTopic = (row: Record<string, unknown>): Topic => ({
   project: String(row.project),
@@ -771,11 +867,12 @@ const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 
 /**
  * A fresh short ID, a one-letter prefix and four base32 characters: `D-`
- * for a decision, `T-` for a topic, `S-` for a ledger session. Short enough
+ * for a decision, `T-` for a topic, `S-` for a ledger session, `Q-` for a
+ * question. Short enough
  * to type, and with about a million values, unlikely to collide within one
  * project; each writer draws again when one does.
  */
-export const shortId = (prefix: 'D' | 'T' | 'S', random: () => number = Math.random): string =>
+export const shortId = (prefix: 'D' | 'T' | 'S' | 'Q', random: () => number = Math.random): string =>
   `${prefix}-${Array.from({ length: 4 }, () => ALPHABET[Math.floor(random() * ALPHABET.length)]).join('')}`
 
 /** A fresh decision ID; see {@link shortId}. */
@@ -785,7 +882,7 @@ export const decisionId = (random: () => number = Math.random): string => shortI
  * Runs `write` with fresh IDs until one is not taken, a few times over:
  * the primary key refuses a taken ID, and the refusal draws another.
  */
-async function withFreshId<T>(prefix: 'D' | 'T' | 'S', write: (id: string) => Promise<T>): Promise<T> {
+async function withFreshId<T>(prefix: 'D' | 'T' | 'S' | 'Q', write: (id: string) => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt += 1) {
     try {
       return await write(shortId(prefix))
@@ -985,8 +1082,8 @@ COMMIT;`)
 }
 
 /**
- * Merges one topic into another: every ledger session of `source` moves to
- * `target`, and `source` is deleted. The note names both.
+ * Merges one topic into another: every ledger session and question of
+ * `source` moves to `target`, and `source` is deleted. The note names both.
  */
 export async function mergeTopic(run: Runner, source: TopicKey, target: string, sessionId: string, now: string): Promise<void> {
   const v = literal({ ...source, target, sessionId, now })
@@ -997,6 +1094,8 @@ SELECT s.project, s.id, s.name, json_extract(${v}, '$.sessionId'), json_extract(
 FROM topics AS s JOIN topics AS t ON t.project = s.project AND t.id = json_extract(${v}, '$.target')
 WHERE s.project = json_extract(${v}, '$.project') AND s.id = json_extract(${v}, '$.topic');
 UPDATE sessions SET topic = json_extract(${v}, '$.target'), updated_at = json_extract(${v}, '$.now')
+WHERE project = json_extract(${v}, '$.project') AND topic = json_extract(${v}, '$.topic');
+UPDATE questions SET topic = json_extract(${v}, '$.target')
 WHERE project = json_extract(${v}, '$.project') AND topic = json_extract(${v}, '$.topic');
 UPDATE topics SET updated_at = json_extract(${v}, '$.now')
 WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.target');
@@ -1095,7 +1194,7 @@ SELECT ${cleared.project}, ${cleared.id}, ${cleared.title}, raiser, ${now}, 'per
 /**
  * Deletes a tier and everything beneath it: for a ledger session its
  * items, their events and its links; for a topic each of its sessions so,
- * then the topic; for a project every row it has. No tracker is touched.
+ * then its questions and the topic; for a project every row it has. No tracker is touched.
  *
  * Changes waiting to be told to Claude about what goes are dropped with
  * it, and one note naming the clear (`title`) takes their place. Another agent
@@ -1127,9 +1226,11 @@ export async function clearTier(run: Runner, target: ClearTarget, title: string,
   OR (tracker, item_id) IN (SELECT tracker, id FROM items WHERE project = ${project} AND ledger_session IN (${doomed})));`
   const tail =
     target.tier === 'topic'
-      ? `DELETE FROM topics WHERE project = ${project} AND id = json_extract(${v}, '$.topic');`
+      ? `DELETE FROM questions WHERE project = ${project} AND topic = json_extract(${v}, '$.topic');
+DELETE FROM topics WHERE project = ${project} AND id = json_extract(${v}, '$.topic');`
       : target.tier === 'project'
-        ? `DELETE FROM topics WHERE project = ${project};
+        ? `DELETE FROM questions WHERE project = ${project};
+DELETE FROM topics WHERE project = ${project};
 DELETE FROM projects WHERE root = ${project};`
         : ''
   const word = leavingWord(
@@ -1948,12 +2049,154 @@ DELETE FROM items WHERE settled_at IS NOT NULL AND settled_at < json_extract(${v
 DELETE FROM events WHERE at < json_extract(${v}, '$.cutoff')
   AND seq NOT IN (SELECT answer FROM (
     SELECT (${STANDING_ANSWER}) AS answer FROM items WHERE kind = 'decision' AND status = 'open') WHERE answer IS NOT NULL);
+DELETE FROM questions WHERE closed_at IS NOT NULL AND closed_at < json_extract(${v}, '$.cutoff');
 DELETE FROM session_links WHERE (project, ledger_session) IN (${empty});
 DELETE FROM sessions WHERE (project, id) IN (${empty});
 DELETE FROM projects
   WHERE first_seen < json_extract(${v}, '$.cutoff')
     AND NOT EXISTS (SELECT 1 FROM sessions AS s WHERE s.project = projects.root)
     AND NOT EXISTS (SELECT 1 FROM topics AS t WHERE t.project = projects.root)
-    AND NOT EXISTS (SELECT 1 FROM items AS i WHERE i.project = projects.root);
+    AND NOT EXISTS (SELECT 1 FROM items AS i WHERE i.project = projects.root)
+    AND NOT EXISTS (SELECT 1 FROM questions AS q WHERE q.project = projects.root);
 COMMIT;`)
+}
+
+/** Names one question: its ID is unique within its project. */
+export type QuestionKey = { project: string; id: string }
+
+/** The SQL condition matching the one question a {@link QuestionKey} names, read from the literal `v`. */
+const isQuestion = (v: string): string => `questions.project = json_extract(${v}, '$.project') AND questions.id = json_extract(${v}, '$.id')`
+
+/**
+ * The SQL adding what was said to a question, when the condition `when`
+ * holds; `v` holds its key, `words`, `isAsking` and `now`.
+ */
+const addWords = (v: string, who: 'person' | 'agent', when: string): string => `INSERT INTO question_words (project, question, place, who, words, is_asking, at)
+SELECT questions.project, questions.id, COALESCE(${LAST_WORDS}, 0) + 1, '${who}', json_extract(${v}, '$.words'), json_extract(${v}, '$.isAsking'),
+  json_extract(${v}, '$.now')
+FROM questions WHERE ${isQuestion(v)} AND ${when};`
+
+/** Puts down a question of the person's, and returns its ID. Nobody is told of it here. */
+export async function putQuestion(
+  run: Runner,
+  question: { project: string; topic: string | null; words: string; isUrgent: boolean },
+  now: string,
+): Promise<string> {
+  return withFreshId('Q', async id => {
+    const v = literal({ ...question, id, isAsking: false, now })
+    await run(`BEGIN IMMEDIATE;
+INSERT INTO projects (root, first_seen) VALUES (json_extract(${v}, '$.project'), json_extract(${v}, '$.now')) ON CONFLICT (root) DO NOTHING;
+INSERT INTO questions (project, id, topic, is_urgent, created_at)
+VALUES (json_extract(${v}, '$.project'), json_extract(${v}, '$.id'), json_extract(${v}, '$.topic'), json_extract(${v}, '$.isUrgent'),
+  json_extract(${v}, '$.now'));
+${addWords(v, 'person', '1')}
+COMMIT;`)
+
+    return id
+  })
+}
+
+/** Changes one question, by what to `set` of it and on which condition; `given` is `$.given` in it. Returns whether it did. */
+async function changeQuestion(run: Runner, key: QuestionKey, given: unknown, set: (v: string) => string): Promise<boolean> {
+  const v = literal({ ...key, given })
+  const found = await run(`UPDATE questions SET ${set(v)} AND ${isQuestion(v)} RETURNING id;`)
+
+  return found.length > 0
+}
+
+/**
+ * Has the person write more on a question, which then waits again, also where
+ * it was closed. What they answer they have seen. Returns whether it is there.
+ */
+export async function writeOnQuestion(run: Runner, key: QuestionKey, words: string, now: string): Promise<boolean> {
+  const v = literal({ ...key, words, isAsking: false, now })
+  const found = await run(`BEGIN IMMEDIATE;
+UPDATE questions SET closed_at = NULL, seen = ${LAST_WORDS} WHERE ${isQuestion(v)};
+${addWords(v, 'person', '1')}
+SELECT id FROM questions WHERE ${isQuestion(v)};
+COMMIT;`)
+
+  return found.length > 0
+}
+
+/**
+ * What became of the agent's answer: `taken`, or `more` when the person had
+ * written meanwhile what it was not told, which still waits; `closed`, when
+ * the person closed the question, and `missing` write nothing.
+ */
+export type QuestionReply = { kind: 'taken' } | { kind: 'more'; words: string[] } | { kind: 'closed' } | { kind: 'missing' }
+
+/**
+ * Has the agent of the chat `sessionId` answer a question, or ask back. It
+ * answers what was told of it; where nobody was told, all that is there. What
+ * is given back counts as told, since the chat gets it with this answer's
+ * result.
+ */
+export async function answerQuestion(
+  run: Runner,
+  key: QuestionKey,
+  answer: { words: string; isAsking: boolean },
+  sessionId: string,
+  now: string,
+): Promise<QuestionReply> {
+  const v = literal({ ...key, ...answer, sessionId, now })
+  const isOpen = 'questions.closed_at IS NULL'
+  const [found] = await run(`BEGIN IMMEDIATE;
+UPDATE questions SET answered = MAX(answered, CASE told WHEN 0 THEN ${LAST_WORDS} ELSE told END) WHERE ${isQuestion(v)} AND ${isOpen};
+CREATE TEMP TABLE more AS SELECT w.place, w.words FROM question_words AS w JOIN questions ON w.project = questions.project AND w.question = questions.id
+WHERE ${isQuestion(v)} AND ${isOpen} AND w.who = 'person' AND w.place > questions.answered;
+${addWords(v, 'agent', isOpen)}
+UPDATE questions SET told = ${LAST_WORDS}, told_to = json_extract(${v}, '$.sessionId') WHERE ${isQuestion(v)} AND ${isOpen};
+SELECT ${isOpen} AS is_open, (SELECT json_group_array(words) FROM (SELECT words FROM more ORDER BY place)) AS more
+FROM questions WHERE ${isQuestion(v)};
+COMMIT;`)
+  if (found === undefined) return { kind: 'missing' }
+  if (Number(found.is_open) === 0) return { kind: 'closed' }
+  const words = JSON.parse(String(found.more)) as string[]
+
+  return words.length === 0 ? { kind: 'taken' } : { kind: 'more', words }
+}
+
+/** Closes a question for the person, who alone may. Returns whether it was open. */
+export const closeQuestion = (run: Runner, key: QuestionKey, now: string): Promise<boolean> =>
+  changeQuestion(run, key, now, v => `closed_at = json_extract(${v}, '$.given') WHERE closed_at IS NULL`)
+
+/** Marks a question urgent, or takes that back. Returns whether that changed it. */
+export const markUrgent = (run: Runner, key: QuestionKey, isUrgent: boolean): Promise<boolean> =>
+  changeQuestion(run, key, isUrgent, v => `is_urgent = json_extract(${v}, '$.given') WHERE is_urgent <> json_extract(${v}, '$.given')`)
+
+/**
+ * Notes the bead that a question became, from when on it waits no more until
+ * the person writes again. Returns whether it had none before.
+ */
+export const giveQuestionBead = (run: Runner, key: QuestionKey, bead: string): Promise<boolean> =>
+  changeQuestion(run, key, bead, v => `bead = json_extract(${v}, '$.given'), answered = ${LAST_WORDS} WHERE bead IS NULL`)
+
+/** Notes that the person has opened a question, and so has seen all that is there. Returns whether anything was new. */
+export const seeQuestion = (run: Runner, key: QuestionKey): Promise<boolean> =>
+  changeQuestion(run, key, null, () => `seen = ${LAST_WORDS} WHERE ${QUESTION_IS_NEW}`)
+
+/**
+ * Gives the chat `sessionId` those of these questions, as they were read, that
+ * wait and of which it was not told yet as they were read, and counts what was
+ * read as told. One that was given to a chat since it was read is left to that: of
+ * several that ask at once, one gets each. Returns their IDs.
+ */
+export async function tellQuestions(
+  run: Runner,
+  project: string,
+  read: readonly Pick<Question, 'id' | 'toldTo' | 'said'>[],
+  sessionId: string,
+): Promise<string[]> {
+  if (read.length === 0) return []
+  const v = literal({ project, read: read.map(({ id, toldTo, said }) => ({ id, toldTo, place: said.length })), sessionId })
+  const found = await run(`UPDATE questions SET told = json_extract(r.value, '$.place'), told_to = json_extract(${v}, '$.sessionId')
+FROM json_each(${v}, '$.read') AS r
+WHERE questions.project = json_extract(${v}, '$.project') AND questions.id = json_extract(r.value, '$.id')
+  AND json_extract(r.value, '$.toldTo') IS questions.told_to AND ${QUESTION_WAITS}
+  AND (told < json_extract(r.value, '$.place') OR told_to IS NOT json_extract(${v}, '$.sessionId'))
+RETURNING questions.id AS id;`)
+  const told = new Set(found.map(row => String(row.id)))
+
+  return read.map(one => one.id).filter(id => told.has(id))
 }

@@ -1,0 +1,86 @@
+{
+  "why": "A question the person puts down waits, is in its topic, and is told to nobody by that; no item and no event comes of it",
+  "start": {
+    "topics": [
+      {
+        "id": "T-0001",
+        "name": "Parser"
+      },
+      {
+        "id": "T-0002",
+        "name": "View"
+      }
+    ],
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "one",
+        "topic": "T-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "two",
+        "topic": "T-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "ask",
+      "topic": "T-0001",
+      "words": "Why two copies?\nOf the reader.",
+      "as": "$q",
+      "gives": {
+        "kind": "asked"
+      }
+    },
+    {
+      "do": "ask",
+      "topic": null,
+      "words": "Is it signed?",
+      "is_urgent": true,
+      "as": "$u",
+      "gives": {
+        "kind": "asked"
+      }
+    }
+  ],
+  "end": {
+    "items": [],
+    "events": [],
+    "questions": [
+      {
+        "id": "$q",
+        "topic": "T-0001",
+        "is_urgent": false,
+        "waits": true,
+        "is_new": false,
+        "asks_again": false,
+        "is_closed": false,
+        "bead": null,
+        "told_to": null,
+        "said": [
+          [
+            "person",
+            "Why two copies?\nOf the reader.",
+            false
+          ]
+        ]
+      },
+      {
+        "id": "$u",
+        "topic": null,
+        "is_urgent": true,
+        "waits": true,
+        "told_to": null,
+        "said": [
+          [
+            "person",
+            "Is it signed?",
+            false
+          ]
+        ]
+      }
+    ]
+  }
+}

@@ -37,7 +37,7 @@ fn a_ledger_is_made_where_there_is_none() {
 		.expect("the ledger answers")
 	};
 	assert_eq!(one("PRAGMA journal_mode"), "wal");
-	assert_eq!(one("PRAGMA user_version"), "5");
+	assert_eq!(one("PRAGMA user_version"), "6");
 	assert_eq!(one("SELECT oldest_reader FROM compatibility"), "4");
 }
 
@@ -60,26 +60,26 @@ fn an_older_ledger_is_refused_and_untouched() {
 #[test]
 fn a_newer_ledger_is_used_only_when_it_allows() {
 	let held = Held::new();
-	pretend(&held, 6, 4);
+	pretend(&held, 7, 4);
 	assert!(Ledger::open(&held.path).is_ok());
 	pretend_newer_only(&held);
 	assert!(matches!(
 		Ledger::open(&held.path),
-		Err(LedgerError::Newer(6))
+		Err(LedgerError::Newer(7))
 	));
 	held.raw()
 		.execute_batch("DROP TABLE compatibility")
 		.expect("the table can go");
 	assert!(matches!(
 		Ledger::open(&held.path),
-		Err(LedgerError::Newer(6))
+		Err(LedgerError::Newer(7))
 	));
 }
 
-/// Raises the oldest version that may use a ledger already at the sixth.
+/// Raises the oldest version that may use a ledger already at the seventh.
 fn pretend_newer_only(held: &Held) {
 	held.raw()
-		.execute_batch("UPDATE compatibility SET oldest_reader = 6")
+		.execute_batch("UPDATE compatibility SET oldest_reader = 7")
 		.expect("the version can be set");
 }
 
@@ -92,7 +92,8 @@ fn fourth(held: &Held) {
 	drop(ledger);
 	held.raw()
 		.execute_batch(
-			"DROP TABLE held_answers; DROP TABLE batch;
+			"DROP TABLE question_words; DROP TABLE questions;
+			 DROP TABLE held_answers; DROP TABLE batch;
 			 DROP INDEX events_of;
 			 ALTER TABLE events DROP COLUMN is_from_pane;
 			 PRAGMA user_version = 4;",
@@ -154,7 +155,7 @@ fn a_ledger_of_the_fourth_schema_is_taken_on_after_a_copy() {
 				|row| Ok((row.get(0)?, row.get(1)?)),
 			)
 			.expect("the ledger answers");
-		assert_eq!(kept, (5, 4));
+		assert_eq!(kept, (6, 4));
 	}
 }
 
@@ -345,8 +346,8 @@ fn a_ledger_of_another_form_can_be_left_as_it_is() {
 	let older = Held::new();
 	fourth(&older);
 	let newer = Held::new();
-	pretend(&newer, 6, 6);
-	for (held, version) in [(older, 4), (newer, 6)] {
+	pretend(&newer, 7, 7);
+	for (held, version) in [(older, 4), (newer, 7)] {
 		let before = whole_folder(&held);
 		let opened = Ledger::open_as_it_is(&held.path);
 		let error = opened.expect_err("it is refused");

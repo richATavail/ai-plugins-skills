@@ -1,0 +1,123 @@
+{
+  "why": "A question that became a bead waits no more, though it stays; it becomes one only once; urgent is marked and taken back",
+  "start": {
+    "topics": [
+      {
+        "id": "T-0001",
+        "name": "Parser"
+      },
+      {
+        "id": "T-0002",
+        "name": "View"
+      }
+    ],
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "one",
+        "topic": "T-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "two",
+        "topic": "T-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "ask",
+      "topic": "T-0001",
+      "words": "Why two copies?\nOf the reader.",
+      "as": "$q",
+      "gives": {
+        "kind": "asked"
+      }
+    },
+    {
+      "do": "urgent",
+      "id": "$q",
+      "is_urgent": true,
+      "gives": {
+        "kind": "changed"
+      }
+    },
+    {
+      "do": "urgent",
+      "id": "$q",
+      "is_urgent": true,
+      "gives": {
+        "kind": "same"
+      }
+    },
+    {
+      "do": "bead",
+      "id": "$q",
+      "bead": "ws-1",
+      "gives": {
+        "kind": "changed"
+      }
+    },
+    {
+      "do": "bead",
+      "id": "$q",
+      "bead": "ws-2",
+      "gives": {
+        "kind": "same"
+      }
+    },
+    {
+      "do": "tell",
+      "ids": [
+        "$q"
+      ],
+      "gives": {
+        "kind": "told",
+        "count": 0
+      }
+    },
+    {
+      "do": "ask",
+      "topic": null,
+      "words": "Second",
+      "as": "$s",
+      "gives": {
+        "kind": "asked"
+      }
+    },
+    {
+      "do": "bead",
+      "id": "$s",
+      "bead": "ws-3",
+      "gives": {
+        "kind": "changed"
+      }
+    },
+    {
+      "do": "write",
+      "id": "$s",
+      "words": "When?",
+      "gives": {
+        "kind": "written"
+      }
+    }
+  ],
+  "end": {
+    "items": [],
+    "events": [],
+    "questions": [
+      {
+        "id": "$q",
+        "waits": false,
+        "is_urgent": true,
+        "bead": "ws-1",
+        "is_closed": false
+      },
+      {
+        "id": "$s",
+        "waits": true,
+        "bead": "ws-3"
+      }
+    ]
+  }
+}

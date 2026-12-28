@@ -2033,6 +2033,7 @@ mod tests {
 			topic: topic.map(str::to_owned),
 		};
 		Contents {
+			questions: Vec::new(),
 			batch: Batch::default(),
 			items: vec![
 				ticket("jira", "P-1", "S-A"),

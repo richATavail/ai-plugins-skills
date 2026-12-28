@@ -1,0 +1,117 @@
+{
+  "why": "A chat is told of a question once; another only if it knows whom it was told to; and again once the person writes",
+  "start": {
+    "topics": [
+      {
+        "id": "T-0001",
+        "name": "Parser"
+      },
+      {
+        "id": "T-0002",
+        "name": "View"
+      }
+    ],
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "one",
+        "topic": "T-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "two",
+        "topic": "T-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "ask",
+      "topic": "T-0001",
+      "words": "Why two copies?\nOf the reader.",
+      "as": "$q",
+      "gives": {
+        "kind": "asked"
+      }
+    },
+    {
+      "do": "read_questions",
+      "gives": {
+        "kind": "read"
+      }
+    },
+    {
+      "do": "tell",
+      "ids": [
+        "$q"
+      ],
+      "gives": {
+        "kind": "told",
+        "count": 1
+      }
+    },
+    {
+      "do": "tell",
+      "ids": [
+        "$q"
+      ],
+      "gives": {
+        "kind": "told",
+        "count": 0
+      }
+    },
+    {
+      "do": "tell",
+      "ids": [
+        "$q"
+      ],
+      "by": "S-0002",
+      "is_read_before": true,
+      "gives": {
+        "kind": "told",
+        "count": 0
+      }
+    },
+    {
+      "do": "tell",
+      "ids": [
+        "$q"
+      ],
+      "by": "S-0002",
+      "gives": {
+        "kind": "told",
+        "count": 1
+      }
+    },
+    {
+      "do": "write",
+      "id": "$q",
+      "words": "Well?",
+      "gives": {
+        "kind": "written"
+      }
+    },
+    {
+      "do": "tell",
+      "ids": [
+        "$q"
+      ],
+      "by": "S-0002",
+      "gives": {
+        "kind": "told",
+        "count": 1
+      }
+    }
+  ],
+  "end": {
+    "items": [],
+    "events": [],
+    "questions": [
+      {
+        "id": "$q",
+        "waits": true,
+        "told_to": "two"
+      }
+    ]
+  }
+}

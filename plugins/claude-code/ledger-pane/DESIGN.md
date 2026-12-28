@@ -145,6 +145,18 @@ An older `bd`, such as 1.2.2, does not know `--include-ephemeral`. It is asked
 again without it, and then with one `bd show <ids> --json` for the beads its list
 left out, since an ephemeral one is not gone.
 
+### 3.3 Questions for the agent
+
+A question goes the other way: the person puts it down for the agent, to be answered when it
+suits the work, and finds it again outside the transcript. It is in a topic and not in a
+ledger session, since whichever chat works there may answer it.
+
+It waits while the person said something that has no answer yet. An answer covers what the
+agent had been given; words the person wrote meanwhile go on waiting, and are given to it
+with the answer's result. One that became a bead waits no more until the person writes
+again. The agent answers or asks back with `answer_question`, and cannot close a question;
+an answer is no approval of anything.
+
 ## 4. How items are captured
 
 Items are written to the ledger session linked to the Claude Code
@@ -1100,7 +1112,7 @@ it does not know, rather than taking it for a decision, and `kind` and
 `ledger-pane/`, opens the same file for agents other than Claude, as an MCP
 server, and shows it in a terminal. There it follows the rules by itself, where
 the plugin sends its own SQL. It creates a ledger of this schema where there
-is none, takes the step from schema 4 to 5 (§8.2), and leaves other upgrades and pruning to the plugin. What both write
+is none, takes the steps from schema 4 on (§8.2), and leaves other upgrades and pruning to the plugin. What both write
 follows the cases in `contract/ledger-pane`. Its items are marked by a
 `session_id` beginning `mcp:` (§5.5, §5.6).
 
@@ -1113,7 +1125,7 @@ project would be two. The rule is a shared case (`contract/ledger-pane/paths`).
 The home folder is `HOME`, but on Windows `USERPROFILE` before it, as for the
 program run by itself: a Unix shell there may set `HOME` to a folder of its own.
 
-**Schema (v5).**
+**Schema (v6).**
 
 ```sql
 CREATE TABLE compatibility (      -- one row
@@ -1208,6 +1220,32 @@ CREATE TABLE held_answers (        -- answers of a batch not sent yet (§5.7), o
 );
 CREATE TABLE batch (is_on INTEGER NOT NULL);  -- one row: whether answers are held
 CREATE INDEX events_of ON events (project, tracker, item_id);
+CREATE TABLE questions (           -- what the person asks the agent (§3.3)
+  project    TEXT NOT NULL,
+  id         TEXT NOT NULL,        -- Q-XXXX
+  topic      TEXT,                 -- null: none; a topic that is gone counts as none
+  is_urgent  INTEGER NOT NULL,
+  bead       TEXT,                 -- the bead it became
+  plan_row   TEXT,                 -- the row of foreman's plan with that bead, in foreman's words
+  answered   INTEGER NOT NULL DEFAULT 0,  -- the last place that needs no answer any more
+  seen       INTEGER NOT NULL DEFAULT 0,  -- the last place the person has opened
+  told       INTEGER NOT NULL DEFAULT 0,  -- the last place the chat told_to was given
+  told_to    TEXT,
+  created_at TEXT NOT NULL,
+  closed_at  TEXT,                 -- null while open; only the person closes one
+  PRIMARY KEY (project, id)
+);
+CREATE TABLE question_words (      -- all that was said on it, the question itself at place 1
+  project   TEXT NOT NULL,
+  question  TEXT NOT NULL,
+  place     INTEGER NOT NULL,
+  who       TEXT NOT NULL,         -- person | agent
+  words     TEXT NOT NULL,
+  is_asking INTEGER NOT NULL DEFAULT 0,  -- the agent asks back
+  at        TEXT NOT NULL,
+  PRIMARY KEY (project, question, place),
+  FOREIGN KEY (project, question) REFERENCES questions(project, id) ON DELETE CASCADE
+);
 ```
 
 `action` is one of `opened`, `edited`, `answered`, `replied`, `resolved`, `dropped`, `reopened`,
@@ -1276,6 +1314,13 @@ for what was done to it. Nothing else changes, and version 4 can go on using the
 `ledger-pane` program takes this step by itself, after a copy made and named as
 above: someone who uses it without Claude Code has nothing else that would. An older
 schema it still leaves to the plugin.
+
+From v5 to v6, in one transaction: `questions` and `question_words` are added, and nothing
+else changes; the program takes this step too. Questions are not `items`: versions before
+this one take every item that is no decision for a ticket when another program reads the
+ledger, and pruning deletes old events, by which an old answer would be lost and its
+question wait again. They refer to neither project nor topic, which such a version would
+then be kept from deleting.
 
 Version 4 is not usable by 1.0.0, which checks the version only when a
 session starts. A session already running 1.0.0 when the database is

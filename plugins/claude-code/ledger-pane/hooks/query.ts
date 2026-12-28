@@ -1,15 +1,16 @@
 /**
- * What the `query_ledger` tool takes and answers: the ledger's tickets and
- * decisions, by status, for a session, a topic or the project, or what it
+ * What the `query_ledger` tool takes and answers: the ledger's tickets,
+ * decisions and the person's questions, by status, for a session, a topic or the project, or what it
  * holds of one item. Pure, so `query.test.ts` covers it without a session;
  * `register.tsx` refreshes the beads and reads the ledger before asking it.
  */
-import type { DecisionItem, Item, LedgerSession, SessionKey, TicketItem, Topic } from '../types'
+import type { DecisionItem, Item, LedgerSession, Question, SessionKey, TicketItem, Topic } from '../types'
 import { GONE, clip, dayLabel, isBead, isOutstanding, isRaisedElsewhere, itemName, statusText } from './model.ts'
+import { questionLine, questionText } from './questions.ts'
 import type { Ledger } from './store.ts'
 
 // `bead` is the tickets of `bd`; `ticket` is every tracker's, those included.
-const KINDS = ['ticket', 'bead', 'decision', 'all'] as const
+const KINDS = ['ticket', 'bead', 'decision', 'question', 'all'] as const
 const STATUSES = ['open', 'closed', 'all'] as const
 const SCOPES = ['session', 'topic', 'project'] as const
 
@@ -37,7 +38,7 @@ export type Lookup = { id: string }
 export const QUERY_SCHEMA = {
   type: 'object',
   properties: {
-    kind: { type: 'string', enum: KINDS, description: 'which items to list: tickets of any tracker, beads (the tickets of bd) alone, or decisions; all by default' },
+    kind: { type: 'string', enum: KINDS, description: 'which items to list: tickets of any tracker, beads (the tickets of bd) alone, decisions, or questions the person put down for you; all by default' },
     status: {
       type: 'string',
       enum: STATUSES,
@@ -63,7 +64,7 @@ export const QUERY_SCHEMA = {
       type: 'string',
       description:
         'a decision ID (D-XXXX) or a ticket ID, alone or after its tracker as a list prints it (jira PROJ-41), and no other input: that decision in full, with its options, answer or outcome, and origin; ' +
-        'or that ticket, with its link and origin',
+        'or that ticket, with its link and origin; or a question of the person’s (Q-XXXX), with all that was said on it',
     },
   },
 } as const
@@ -76,7 +77,7 @@ export const QUERY_SCHEMA = {
 export const queryRequest = (input: Readonly<Record<string, unknown>>): ListQuery | Lookup | { refusal: string } => {
   const id = input.id ?? null
   if (id !== null) {
-    if (typeof id !== 'string' || id.trim() === '') return { refusal: 'id must be a decision or ticket ID.' }
+    if (typeof id !== 'string' || id.trim() === '') return { refusal: 'id must be a decision, ticket or question ID.' }
     const beside = ['kind', 'status', 'scope', 'topic', 'limit'].filter(key => (input[key] ?? null) !== null)
     return beside.length > 0 ? { refusal: `id goes alone, without ${beside.join(', ')}.` } : { id: id.trim() }
   }
@@ -106,7 +107,12 @@ const topicNamed = (given: string, topics: readonly Topic[]): Topic | undefined 
   topics.find(topic => topic.id === given) ?? topics.find(topic => topic.name.toLowerCase() === given.toLowerCase())
 
 /** What a query covers: the heading's words for it, and the ledger sessions in it. */
-type Coverage = { label: string; sessions: readonly LedgerSession[] }
+type Coverage = {
+  label: string
+  sessions: readonly LedgerSession[]
+  // Whether a question in this topic, null for none, is covered.
+  hasQuestionsOf: (topic: string | null) => boolean
+}
 
 /**
  * What the query covers among the project's `topics` and `sessions`, or
@@ -119,11 +125,13 @@ const coverageOf = (
   sessions: readonly LedgerSession[],
   current: SessionKey,
 ): Coverage | { refusal: string } => {
-  if (query.scope === 'project') return { label: 'This project', sessions }
+  if (query.scope === 'project') return { label: 'This project', sessions, hasQuestionsOf: () => true }
   const own = sessions.filter(session => session.id === current.session)
-  if (query.scope === 'session') return { label: 'This session', sessions: own }
+  // A question is in no session, so a session's are those of its topic.
+  const ofOwn = (topic: string | null): boolean => topic === (own[0]?.topic ?? null)
+  if (query.scope === 'session') return { label: 'This session', sessions: own, hasQuestionsOf: ofOwn }
   const wanted = query.topic ?? own[0]?.topic ?? null
-  if (wanted === null) return { label: 'This session (in no topic)', sessions: own }
+  if (wanted === null) return { label: 'This session (in no topic)', sessions: own, hasQuestionsOf: ofOwn }
   const topic = topicNamed(wanted, topics)
   if (topic === undefined) {
     const active = topics.filter(one => one.archivedAt === null).map(one => one.name)
@@ -131,7 +139,11 @@ const coverageOf = (
     return { refusal: `No topic ${JSON.stringify(wanted)} in this project. ${offer}` }
   }
 
-  return { label: `Topic ${JSON.stringify(topic.name)}`, sessions: sessions.filter(session => session.topic === topic.id) }
+  return {
+    label: `Topic ${JSON.stringify(topic.name)}`,
+    sessions: sessions.filter(session => session.topic === topic.id),
+    hasQuestionsOf: of => of === topic.id,
+  }
 }
 
 /** How much of an answer given in the pane a list line carries; a lookup by ID gives it whole. */
@@ -192,6 +204,18 @@ const bySettled = (a: Item, b: Item): number => {
   return left < right ? 1 : -1
 }
 
+/** The answer to a query for questions alone: the open ones first, then the closed ones up to the limit. */
+const questionList = (label: string, asked: readonly Question[], query: ListQuery): string => {
+  const open = query.status === 'closed' ? [] : asked.filter(one => one.closedAt === null)
+  const closed = query.status === 'open' ? [] : asked.filter(one => one.closedAt !== null)
+  const counts = [
+    ...(query.status === 'closed' ? [] : [`${open.length} open, ${open.filter(one => one.waits).length} of them waiting for you`]),
+    ...(query.status === 'open' ? [] : [`${closed.length} closed`]),
+  ]
+
+  return [`${label} (questions only): ${counts.join('; ')}`, ...[...open, ...closed.slice(0, query.limit)].map(questionLine)].join('\n')
+}
+
 /**
  * The tool's answer to a list `query`, asked from the ledger session
  * `current`: a heading that says what is covered and counts the statuses
@@ -231,6 +255,10 @@ export const queryAnswer = (
   const closed = query.status === 'open' ? [] : items.filter(item => !isOutstanding(item)).sort(bySettled)
   // Cut before grouping by kind, or many decisions would crowd out every ticket.
   const shown = closed.slice(0, query.limit)
+  const asked = ledger.questions.filter(one => isHere(one) && coverage.hasQuestionsOf(one.topic) && (query.kind === 'question' || query.kind === 'all'))
+  if (query.kind === 'question') return { text: questionList(coverage.label, asked, query) }
+  // With the rest only what waits for Claude: the others wait on nobody.
+  const waiting = query.status === 'closed' ? [] : asked.filter(one => one.waits)
 
   const cut = shown.length < closed.length ? ` (the last ${shown.length} closed shown; limit sets how many)` : ''
   const counts = [
@@ -241,6 +269,7 @@ export const queryAnswer = (
   const text = [
     `${coverage.label}${only}: ${counts.join(', ')}`,
     ...[...byKind(open), ...byKind(shown)].map(item => itemLine(item, current, liveTrackers)),
+    ...(waiting.length === 0 ? [] : ['Questions the person put down for you, to answer with answer_question when it suits the work:', ...waiting.map(questionLine)]),
     ...(staleBecause === null ? [] : [`Warning: bead statuses may be stale: ${flat(staleBecause)}`]),
   ].join('\n')
 
@@ -319,8 +348,10 @@ export const lookupAnswer = (
   id: string,
   liveTrackers: ReadonlySet<string>,
 ): { text: string } | { refusal: string } => {
+  const question = ledger.questions.find(one => one.project === current.project && one.id === id)
+  if (question !== undefined) return { text: questionText(question) }
   const named = ledger.items.filter(item => item.project === current.project && (item.id === id || itemName(item) === id))
-  if (named.length === 0) return { refusal: `No decision or ticket ${id} in this project.` }
+  if (named.length === 0) return { refusal: `No decision, ticket or question ${id} in this project.` }
   if (named.every(item => isBead(item) && !isGone(item))) return { refusal: beadPointer(id) }
   const texts = named.map(item => {
     if (item.kind === 'decision') return decisionText(item, ledger, liveTrackers)

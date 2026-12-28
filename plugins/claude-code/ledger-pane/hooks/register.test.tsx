@@ -568,6 +568,39 @@ describe('the tool', () => {
   })
 })
 
+describe('the tool for answering a question', () => {
+  /** Answers the script that writes an answer as the database would. */
+  const answering = (reply: string) => (sql: string): string => (sql.includes('CREATE TEMP TABLE more') ? reply : unasked(sql))
+  const answer = async ($: Engine, input: Record<string, unknown>) =>
+    $.tool.call({ tool: 'mcp__ledger-pane__answer_question', ...input } as unknown as Parameters<Engine['tool']['call']>[0])
+
+  test('writes the answer for this chat, and tells what waits still', async ($, on) => {
+    const calls = world(on, answering('[{"is_open":1,"more":"[\\"And why?\\"]"}]'))
+    await start($)
+    const told = String((await answer($, { id: 'Q-4KD2', answer: 'One is old.' })).result)
+    expect(told).toContain('still waits for you')
+    expect(told).toContain('And why?')
+    const written = calls.sql.find(sql => sql.includes('CREATE TEMP TABLE more')) ?? ''
+    expect(written).toContain('"sessionId":"s1"')
+    expect(written).toContain('One is old.')
+  })
+
+  test('cannot close one, nor write on one the person closed', async ($, on) => {
+    const calls = world(on, answering('[{"is_open":0,"more":"[]"}]'))
+    await start($)
+    expect((await answer($, { id: 'Q-4KD2', status: 'closed' })).deny).toContain('only the person closes one')
+    expect(calls.sql.some(sql => sql.includes('CREATE TEMP TABLE more'))).toBe(false)
+    expect((await answer($, { id: 'Q-4KD2', answer: 'Late' })).deny).toContain('The person has closed Q-4KD2')
+  })
+
+  test('names a bead only once bd has it', async ($, on) => {
+    const calls = world(on, sql => (sql.includes('SET bead') ? '[{"id":"Q-4KD2"}]' : unasked(sql)), () => '[]')
+    await start($)
+    expect((await answer($, { id: 'Q-4KD2', bead: 'ws-a' })).deny).toContain('has no bead ws-a')
+    expect(calls.sql.some(sql => sql.includes('SET bead'))).toBe(false)
+  })
+})
+
 describe('the reading tool', () => {
   /** The rows `load` reads for one bead the session tracks, whose cached status is open. */
   const TRACKED =
@@ -614,7 +647,7 @@ describe('the reading tool', () => {
     expect((await callQuery($, { kind: 'decision' })).result).toBe('This session (in no topic) (decisions only): 0 open')
     expect((await callQuery($, { topic: 'Nope' })).deny).toBe('No topic "Nope" in this project. It has no active topics.')
     expect((await callQuery($, { id: 'ws-a' })).deny).toBe('ws-a is a bead; run bd show ws-a.')
-    expect((await callQuery($, { kind: 'epic' })).deny).toBe('kind must be one of ticket, bead, decision, all.')
+    expect((await callQuery($, { kind: 'epic' })).deny).toBe('kind must be one of ticket, bead, decision, question, all.')
     expect(calls.bd).toEqual([])
   })
 

@@ -10,6 +10,8 @@ import {
   archiveTopic,
   attachSession,
   carriedTopic,
+  answerQuestion,
+  closeQuestion,
   clearItem,
   clearTier,
   continueSession,
@@ -26,6 +28,7 @@ import {
   keepFirstPrompt,
   openDecision,
   prune,
+  putQuestion,
   renameSession,
   renameTopic,
   reopenDecision,
@@ -226,6 +229,20 @@ test('sessions attach to topics, and topic names stay unique', async () => {
   assert.equal((await load(run)).sessions[0]?.topic, null)
 })
 
+// What was said on a question is no event, which goes with time: an answer from
+// long ago must not leave its question waiting again.
+test('pruning takes closed questions, and leaves what was said on open ones', async () => {
+  const run = await ready()
+  const asked = (words: string) => putQuestion(run, { project: ROOT, topic: null, words, isUrgent: false }, NOW)
+  const [answered, closed] = [await asked('Why?'), await asked('When?')]
+  await answerQuestion(run, { project: ROOT, id: answered }, { words: 'So.', isAsking: false }, 's1', NOW)
+  await closeQuestion(run, { project: ROOT, id: closed }, NOW)
+  await prune(run, LATER, null)
+  const { questions } = await load(run)
+  assert.deepEqual(questions.map(({ id, waits, said }) => [id, waits, said.length]), [[answered, false, 2]])
+  assert.deepEqual(await run('SELECT root FROM projects;'), [{ root: ROOT }])
+})
+
 // A merge leaves every session of the source in the target and no source
 // behind; archiving changes only the topic.
 test('topics merge and archive', async () => {
@@ -236,11 +253,13 @@ test('topics merge and archive', async () => {
   const target = await findOrCreateTopic(run, ROOT, 'New', 's1', NOW)
   await attachSession(run, { project: ROOT, session: a }, source.id, 's1', NOW)
   await attachSession(run, { project: ROOT, session: b }, source.id, 's1', NOW)
+  await putQuestion(run, { project: ROOT, topic: source.id, words: 'Why?', isUrgent: false }, NOW)
   await takeNotes(run, 's1')
   await mergeTopic(run, { project: ROOT, topic: source.id }, target.id, 's1', LATER)
   let ledger = await load(run)
   assert.deepEqual(ledger.topics.map(topic => topic.id), [target.id])
   assert.deepEqual(ledger.sessions.map(session => session.topic), [target.id, target.id])
+  assert.deepEqual(ledger.questions.map(one => one.topic), [target.id])
   assert.deepEqual(await takeNotes(run, 's1'), [{ tracker: '', itemId: source.id, title: 'Old', action: 'merged', detail: 'New' }])
   await archiveTopic(run, { project: ROOT, topic: target.id }, true, 's1', LATER)
   ledger = await load(run)
@@ -279,6 +298,8 @@ test('clearing a session, a topic and a project', async () => {
   const doomed = await openDecision(run, decision(a), 'agent', NOW)
   await trackTicket(run, { project: ROOT, session: b }, ticket('ws-b1', 'B'), 'tracker', 's1', NOW)
   await settleDecision(run, { project: ROOT, tracker: '', id: doomed }, { status: 'dropped', resolution: null }, 'person', 's1', NOW)
+  const asked = async (of: string | null) => putQuestion(run, { project: ROOT, topic: of, words: 'Why?', isUrgent: false }, NOW)
+  const [inTopic, inNone] = [await asked(topic.id), await asked(null)]
   await takeNotes(run, 's0')
   await takeNotes(run, 's2')
 
@@ -286,6 +307,8 @@ test('clearing a session, a topic and a project', async () => {
   let ledger = await load(run)
   assert.deepEqual(ledger.items.map(item => item.id).sort(), [keptId, 'ws-b1'].sort())
   assert.equal(ledger.sessions.some(session => session.id === a), false)
+  // A question is in no session, and goes with its topic.
+  assert.deepEqual(ledger.questions.map(one => one.id).sort(), [inTopic, inNone].sort())
   assert.deepEqual(await takeNotes(run, 's1'), [{ tracker: '', itemId: a, title: 'Oct 22', action: 'cleared', detail: 'session' }])
   assert.notEqual(await link(run, 's1'), a)
 
@@ -293,10 +316,12 @@ test('clearing a session, a topic and a project', async () => {
   ledger = await load(run)
   assert.deepEqual(ledger.items.map(item => item.id), [keptId])
   assert.deepEqual(ledger.topics, [])
+  assert.deepEqual(ledger.questions.map(one => one.id), [inNone])
 
   await clearTier(run, { tier: 'project', project: ROOT }, 'project', 's1', LATER)
   ledger = await load(run)
-  assert.deepEqual(ledger, { items: [], topics: [], sessions: [], batch: { isOn: false, held: 0 } })
+  assert.deepEqual(ledger, { items: [], questions: [], topics: [], sessions: [], batch: { isOn: false, held: 0 } })
+  assert.deepEqual(await run('SELECT * FROM question_words;'), [])
   assert.deepEqual(await run('SELECT root FROM projects;'), [])
 })
 

@@ -75,7 +75,7 @@ fn the_ledger_is_read_without_its_program() {
 /// program that the person has may change it.
 #[test]
 fn an_older_and_a_newer_ledger_stay_byte_for_byte() {
-	for version in [4, 6] {
+	for version in [5, 99] {
 		let (ground, _) = with_ledger();
 		let database = ledger::database(&ground.folder.join("home"));
 		rusqlite::Connection::open(&database)

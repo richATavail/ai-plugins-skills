@@ -354,7 +354,7 @@ fn a_ledger_changed_since_is_noticed_at_the_next_call() {
 	set(3);
 	let (is_refused, why) = client.try_call("query_ledger", json!({}));
 	assert!(is_refused && why.contains("Open Claude Code"), "{why}");
-	set(5);
+	set(6);
 	client.call("query_ledger", json!({}));
 }
 

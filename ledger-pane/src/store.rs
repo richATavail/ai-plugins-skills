@@ -10,6 +10,8 @@
 //! person wait there until the chat they are for is told; see
 //! [`Ledger::waiting`].
 
+mod questions;
+
 use std::{
 	fmt, fs, io,
 	path::Path,
@@ -37,9 +39,11 @@ use crate::{
 	text::{day_label, now, short_id, storable, today},
 };
 
+pub use questions::Reply;
+
 /// The schema this program reads and writes, which the file keeps as its
 /// `user_version`.
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 /// How long to wait for another program's transaction.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -49,7 +53,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 /// person's grouping, and `session_links` ties a chat to the ledger session it
 /// writes to. `items` holds both kinds. `events` holds every change, and
 /// `compatibility` the oldest schema whose programs can use this one.
-/// [`BATCH_TABLES`] follow it.
+/// [`STEPS`] follow it.
 const SCHEMA: &str = "
 CREATE TABLE projects (
   root TEXT PRIMARY KEY,
@@ -125,7 +129,15 @@ CREATE TABLE events (
 CREATE INDEX events_waiting ON events (session_id, delivered);
 CREATE TABLE compatibility (oldest_reader INTEGER NOT NULL);
 INSERT INTO compatibility (oldest_reader) VALUES (4);
+PRAGMA user_version = 4;
 ";
+
+/// The schema that [`SCHEMA`] makes, and the first that this program takes on;
+/// only the plugin upgrades one from before it.
+const FIRST_STEP: i64 = 4;
+
+/// What each later schema added to the one before it, from [`FIRST_STEP`] on.
+const STEPS: [&str; 2] = [BATCH_TABLES, questions::QUESTION_TABLES];
 
 /// What the fifth schema added to the fourth. `held_answers` has the answers
 /// of a batch, apart from the events so that nothing an agent reads, and no
@@ -435,7 +447,7 @@ fn make(connection: &mut Connection) -> rusqlite::Result<()> {
 			Ok(transaction) => {
 				if version_of(&transaction)? == 0 {
 					transaction.execute_batch(SCHEMA)?;
-					transaction.execute_batch(BATCH_TABLES)?;
+					take_steps(&transaction)?;
 				}
 				transaction.commit()?;
 			}
@@ -444,26 +456,38 @@ fn make(connection: &mut Connection) -> rusqlite::Result<()> {
 	connection.busy_timeout(PATIENCE)
 }
 
-/// Takes a ledger of the fourth schema to the fifth, once it has been
-/// copied. That step only adds, so programs of the fourth go on using the
-/// ledger. Several may do it at once: one that comes to it later finds it
-/// done, whether as it copies or as it gets its turn to write.
-fn take_on(path: &Path, connection: &mut Connection) -> Result<()> {
-	if version_of(connection)? != SCHEMA_VERSION - 1 {
-		return Ok(());
+/// Takes the steps that a ledger of the fourth schema or a later one lacks.
+fn take_steps(transaction: &Transaction<'_>) -> rusqlite::Result<()> {
+	for (from, step) in (FIRST_STEP..).zip(STEPS) {
+		if version_of(transaction)? == from {
+			transaction.execute_batch(step)?;
+		}
 	}
-	if let Err(why) = copy::keep(path, SCHEMA_VERSION - 1, &today()) {
-		return if version_of(connection)? == SCHEMA_VERSION - 1 {
-			Err(LedgerError::Uncopied(why))
-		} else {
-			Ok(())
-		};
+	Ok(())
+}
+
+/// Takes a ledger of the fourth schema or a later one to the present, once it
+/// has been copied. Those steps only add, so programs of the fourth go on
+/// using the ledger. Several may do it at once: one that comes to it later
+/// finds it done, whether as it copies or as it gets its turn to write.
+fn take_on(path: &Path, connection: &mut Connection) -> Result<()> {
+	loop {
+		let version = version_of(connection)?;
+		if !(FIRST_STEP..SCHEMA_VERSION).contains(&version) {
+			return Ok(());
+		}
+		match copy::keep(path, version, &today()) {
+			Ok(_) => break,
+			Err(why) if version_of(connection)? == version => {
+				return Err(LedgerError::Uncopied(why));
+			}
+			// Another program took it on meanwhile, maybe not all the way.
+			Err(_) => {}
+		}
 	}
 	let transaction =
 		connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-	if version_of(&transaction)? == SCHEMA_VERSION - 1 {
-		transaction.execute_batch(BATCH_TABLES)?;
-	}
+	take_steps(&transaction)?;
 	transaction.commit()?;
 	Ok(())
 }
@@ -1867,6 +1891,7 @@ impl Ledger {
 			})?
 			.collect::<rusqlite::Result<_>>()?;
 		Ok(Contents {
+			questions: questions::all(&transaction, project)?,
 			items,
 			topics,
 			sessions,

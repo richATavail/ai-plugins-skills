@@ -225,6 +225,85 @@ pub fn name(tracker: &str, id: &str) -> String {
 	}
 }
 
+/// Who said something on a question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Speaker {
+	/// The person, whose question it is.
+	Person,
+	/// The agent that answers.
+	Agent,
+}
+
+impl Speaker {
+	/// The ledger's word for them.
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::Person => "person",
+			Self::Agent => "agent",
+		}
+	}
+
+	/// Whom the ledger's word names. Whatever is not the person is an agent.
+	#[must_use]
+	pub fn named(word: &str) -> Self {
+		if word == "person" {
+			Self::Person
+		} else {
+			Self::Agent
+		}
+	}
+}
+
+/// What was said on a question at one time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Word {
+	/// Who said it.
+	pub who: Speaker,
+	/// What, as it was given; it may hold anything, and many lines.
+	pub words: String,
+	/// Whether the agent asks the person back by it.
+	pub is_asking: bool,
+	/// When, as [`Item::created_at`] is written.
+	pub at: String,
+}
+
+/// A question that the person put down for the agent, to be answered when it
+/// suits the work. It is no [`Item`]: nothing waits on the person in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+	/// Its ID, `Q-` and four characters.
+	pub id: String,
+	/// The topic it is in, by ID; `None` for none.
+	pub topic: Option<String>,
+	/// All that was said, the question itself first.
+	pub said: Vec<Word>,
+	/// Whether it goes to the agent at once.
+	pub is_urgent: bool,
+	/// Whether the person said something that the agent has yet to answer.
+	pub waits: bool,
+	/// Whether the agent said something that the person has not opened.
+	pub is_new: bool,
+	/// The bead it became.
+	pub bead: Option<String>,
+	/// The row of foreman's plan that has that bead, as foreman calls it.
+	pub plan_row: Option<String>,
+	/// The Claude chat that was last given it.
+	pub told_to: Option<String>,
+	/// When it was put down, as [`Item::created_at`] is written.
+	pub created_at: String,
+	/// When the person closed it, who alone may; `None` while it is open.
+	pub closed_at: Option<String>,
+}
+
+impl Question {
+	/// Whether the agent asked back, and the person has not written since.
+	#[must_use]
+	pub fn asks_again(&self) -> bool {
+		self.said.last().is_some_and(|last| last.is_asking)
+	}
+}
+
 /// A named group of ledger sessions, which the person makes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Topic {
@@ -270,6 +349,8 @@ pub struct Session {
 pub struct Contents {
 	/// Every item, newest first.
 	pub items: Vec<Item>,
+	/// Every question of the person's for the agent, newest first.
+	pub questions: Vec<Question>,
 	/// Every topic, by name.
 	pub topics: Vec<Topic>,
 	/// Every ledger session, newest first.
