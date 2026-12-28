@@ -691,7 +691,7 @@ pub fn half_done(
 			AND NOT EXISTS (SELECT 1 FROM happened AS h
 				WHERE h.project = it.project AND h.piece = it.piece
 				AND at >= it.reported_at
-				AND what IN ('note', 'holds', 'changed'))
+				AND what IN ('note', 'holds', 'changed', 'PR point'))
 		 ORDER BY reported_at"
 	))?;
 	let rows = asked.query_map([project, session], agent_of)?;

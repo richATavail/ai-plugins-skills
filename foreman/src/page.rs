@@ -12,6 +12,7 @@ use crate::{
 	happened,
 	job::Job,
 	link::ledger::Decision,
+	notes::Kept,
 	outcome::{StepLine, StepState},
 	piece::{Piece, PieceId, Which},
 	session,
@@ -454,6 +455,8 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 			format!("{}. {when}: {}", it.id, said(&it.what))
 		}),
 	);
+	page.add("owed", owed_lines(&state.owed));
+	page.add("PR points", points_line(&state.pr_points));
 	add_decisions(&mut page, state, knows_answers);
 	page.add(
 		"flagged",
@@ -581,6 +584,53 @@ fn add_decisions(page: &mut Page, state: &State, knows_answers: bool) {
 	page.add("approved", standing.chain(settled).chain(named));
 }
 
+/// What is owed, a line each, as many as a page has room for.
+fn owed_lines(owed: &[Kept]) -> Vec<String> {
+	/// How many are shown.
+	const MOST: usize = 12;
+	let mut lines: Vec<String> = owed
+		.iter()
+		.take(MOST)
+		.map(|it| {
+			let on = it.on().map(|on| format!(" ({})", said(&on)));
+			format!("{}. {}{}", it.id, said(&it.text), on.unwrap_or_default())
+		})
+		.collect();
+	if owed.len() > MOST {
+		lines.push(format!(
+			"and {} more: foreman notes prints them",
+			owed.len() - MOST
+		));
+	}
+	if !lines.is_empty() {
+		lines.push(
+			"ends only by a word: follow_up, action done or drop, with id and \
+			 why"
+			.into(),
+		);
+	}
+	lines
+}
+
+/// How many points there are for the pull request of each open piece and wave.
+fn points_line(points: &[Kept]) -> Option<String> {
+	let mut counts: std::collections::BTreeMap<String, usize> =
+		std::collections::BTreeMap::new();
+	for on in points.iter().filter_map(Kept::on) {
+		*counts.entry(said(&on)).or_default() += 1;
+	}
+	(!counts.is_empty()).then(|| {
+		let counts: Vec<String> = counts
+			.iter()
+			.map(|(on, count)| format!("{count} on {on}"))
+			.collect();
+		format!(
+			"{} · follow_up, action pr_points, gives those of a wave or piece",
+			counts.join(" · ")
+		)
+	})
+}
+
 /// Everything there is on one piece.
 ///
 /// # Errors
@@ -631,6 +681,14 @@ pub fn piece(
 	page.add("sections", list(&piece.sections));
 	page.add("read", list(&piece.read));
 	page.add("waits", list(&piece.waits_for));
+	let its = |it: &&Kept| it.piece == Some(piece.id);
+	let owed: Vec<Kept> = state.owed.iter().filter(its).cloned().collect();
+	page.add("owed", owed_lines(&owed));
+	let points = state.pr_points.iter().filter(its);
+	page.add(
+		"PR points",
+		points.map(|it| format!("{}. {}", it.id, said(&it.text))),
+	);
 	let steps = look.steps.iter().map(|step| match &step.state {
 		// A review is done, whatever it found.
 		StepState::Passed

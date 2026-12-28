@@ -24,7 +24,7 @@ use crate::{
 	kind::{Step, any_of},
 	limits, line as turns,
 	link::{Link, ledger, reviews::Review},
-	outcome, page,
+	notes, outcome, page,
 	piece::{self, Given, Landing, PieceId, Subject, Which},
 	plan, plan_page, project,
 	session::{self, Context},
@@ -300,6 +300,14 @@ struct FollowCall {
 	piece: Option<String>,
 	/// When it is due; at once where it is left out.
 	when: Option<When>,
+	/// Several PR points or things that are owed at once.
+	several: Vec<String>,
+	/// The wave it is about.
+	wave: Option<String>,
+	/// Which one a PR point or something owed takes the place of.
+	corrects: Option<i64>,
+	/// How something that was owed was settled, or why it is not owed.
+	why: Option<String>,
 	/// Which follow-up.
 	id: Option<i64>,
 	/// The decision that approves something for good.
@@ -876,6 +884,21 @@ impl Asking {
 		}
 		if let Some(id) = call.id {
 			let all = follow::open(self.store.read(), &project)?;
+			let is_owed = notes::owed(self.store.read(), &project)?
+				.iter()
+				.any(|it| it.id == id);
+			if is_owed && matches!(call.action.as_str(), "done" | "drop") {
+				let how = if call.action == "done" {
+					End::Done
+				} else {
+					End::Dropped
+				};
+				let why = call.why.unwrap_or_default();
+				let write = self.store.write()?;
+				notes::settle(&write, &project, id, (how, &why), now)?;
+				write.commit()?;
+				return Ok(format!("{id} is not owed any more"));
+			}
 			let me = session::find(self.store.read(), &session)?;
 			let is_others =
 				|it: &follow::FollowUp| it.id == id && it.session != session;
@@ -917,6 +940,50 @@ impl Asking {
 				write.commit()?;
 				Ok(format!("follow-up {id} is off the page"))
 			}
+			"pr_point" | "owe" => {
+				let is_point = call.action == "pr_point";
+				let on = match (piece, call.wave.as_deref()) {
+					(Some(_), Some(_)) => {
+						return refused("name the piece or the wave, not both");
+					}
+					(Some(id), None) => Some(Subject::Piece(id)),
+					(None, Some(name)) => Some(Subject::Wave(line(name))),
+					(None, None) => None,
+				};
+				let mut all = call.several;
+				all.splice(..0, call.what);
+				if all.is_empty() {
+					return refused("say it, as what, or several as several");
+				}
+				if call.corrects.is_some() && all.len() > 1 {
+					return refused("one corrects another: give only that one");
+				}
+				let write = self.store.write()?;
+				let mut ids = Vec::new();
+				for text in &all {
+					let add = if is_point { notes::point } else { notes::owe };
+					let id = add(
+						&write,
+						whose,
+						on.as_ref(),
+						text,
+						call.corrects,
+						now,
+					)?;
+					ids.push(id.to_string());
+				}
+				write.commit()?;
+				let noun = if is_point { "PR point" } else { "owed, as" };
+				Ok(format!("kept: {noun} {}", ids.join(", ")))
+			}
+			"pr_points" => {
+				let of = match (piece, call.wave.as_deref()) {
+					(Some(id), None) => Subject::Piece(id),
+					(None, Some(name)) => Subject::Wave(line(name)),
+					_ => return refused("name the wave, or one piece"),
+				};
+				notes::pr_text(self.store.read(), &project, &of)
+			}
 			"note" => {
 				let text = wanted(call.what, "the note, as what")?;
 				let write = self.store.write()?;
@@ -929,7 +996,8 @@ impl Asking {
 				self.approve(&id)
 			}
 			other => refused(format!(
-				"action is add, done, drop, note or approve, not {}",
+				"action is add, done, drop, pr_point, pr_points, owe, note or \
+				 approve, not {}",
 				line(other)
 			)),
 		}

@@ -23,6 +23,7 @@ use crate::{
 		ledger::{Decision, Open, Ticket},
 		reviews::Review,
 	},
+	notes::Kept,
 	outcome::{StepLine, StepState},
 	piece::{Piece, PieceId, Subject},
 	plan::{Look, RowLook, Standing},
@@ -1490,6 +1491,18 @@ fn next_panel(look: &PieceLook, found: &Found) -> Panel {
 			));
 		}
 	}
+	let its_wave = look.piece.wave.as_ref();
+	let is_on = |it: &&Kept| {
+		it.piece == Some(id)
+			|| it.wave.is_some() && it.wave.as_ref() == its_wave
+	};
+	for it in state.owed.iter().filter(is_on) {
+		let left = vec![part("owed  ", &[Tag::Waiting]), bare(&it.text)];
+		rows.push(Row::of(&Key::FollowUp(it.id), left, Vec::new()));
+	}
+	for it in state.pr_points.iter().filter(is_on) {
+		rows.push(Row::plain(vec![muted("for the PR  "), bare(&it.text)]));
+	}
 	let notes = state.notes.iter().filter(|note| note.piece == Some(id));
 	for note in notes {
 		let left = vec![part("told  ", &[Tag::Told]), bare(&note.text)];
@@ -1784,7 +1797,8 @@ fn sessions(found: &Found) -> Vec<Band> {
 	bands
 }
 
-/// All follow-ups that are due, and those for later that no piece shows.
+/// All follow-ups that are due, what is owed, and what is for later that no
+/// piece shows.
 fn to_do(found: &Found) -> Vec<Row> {
 	let state = &found.state;
 	let row = |it: &FollowUp, when: Part| {
@@ -1800,7 +1814,13 @@ fn to_do(found: &Found) -> Vec<Row> {
 	});
 	let later =
 		later.map(|it| row(it, muted(format!("{}  ", due_words(&it.due)))));
-	due.chain(later).collect()
+	let owed = state.owed.iter().map(|it| {
+		let on = it.on().map(|on| format!("{on}  ")).unwrap_or_default();
+		let when = part("owed  ", &[Tag::Waiting]);
+		let left = vec![when, muted(on), bare(&it.text)];
+		Row::of(&Key::FollowUp(it.id), left, Vec::new())
+	});
+	due.chain(owed).chain(later).collect()
 }
 
 /// What happened in the project, under what the person approved for good.

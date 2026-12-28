@@ -22,6 +22,7 @@
 //! - [`ask`] is how the plugin asks for any of this, and `install` puts a copy
 //!   of this program where the person and their agents can start it.
 //! - [`mod@view`] shows it all to the person in a terminal.
+//! - [`notes`] keeps the points for a pull request, and what is owed.
 //! - [`named`] finds the files that a text names, and [`editor`] opens them.
 //! - [`runner`] runs a command for a piece, in the turn that [`mod@line`] gives
 //!   it.
@@ -49,6 +50,7 @@ pub mod limits;
 pub mod line;
 pub mod link;
 pub mod named;
+pub mod notes;
 pub mod outcome;
 pub mod page;
 pub mod piece;

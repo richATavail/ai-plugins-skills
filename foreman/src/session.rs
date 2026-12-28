@@ -204,7 +204,8 @@ pub fn orchestrates(read: &Connection, id: &str) -> Result<bool> {
 			OR EXISTS (SELECT 1 FROM waves WHERE session = ?1
 				AND landed_at IS NULL AND dropped_at IS NULL)
 			OR EXISTS (SELECT 1 FROM follow_ups WHERE session = ?1
-				AND done_at IS NULL AND dropped_at IS NULL)
+				AND done_at IS NULL AND dropped_at IS NULL
+				AND due <> 'owed')
 			OR EXISTS (SELECT 1 FROM flags JOIN pieces
 				ON pieces.project = flags.project AND number = piece
 				WHERE session = ?1 AND closed_at IS NULL)

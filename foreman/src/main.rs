@@ -9,7 +9,9 @@ use std::{
 };
 
 use foreman::{
-	ask, plan_page, project,
+	ask,
+	piece::Subject,
+	plan_page, project,
 	runner::{self, Order},
 	settings::Settings,
 	view,
@@ -27,6 +29,11 @@ Usage:
   foreman plan [P-1]     print the plan of this project's work
   foreman plan --markdown  the same as a table for a document
   foreman plan --export    the same as a file, to make it again from
+  foreman notes          print what is owed, the points for pull requests still
+                         to come, and the lines for you
+  foreman notes <W-12 or wave>  the points for the pull request of that
+  foreman notes --export   all notes of this project as text
+  foreman notes --import <file>  take such a text in; what is there stays
   foreman settings       print the settings in force in this project
   foreman --version
   foreman --help
@@ -244,6 +251,55 @@ fn plan(rest: &[&str]) -> Result<String, String> {
 	})
 }
 
+/// The notes of the project's work: all that count, the points for one pull
+/// request, or as a text to keep; or takes such a text in.
+fn notes(rest: &[&str]) -> Result<String, String> {
+	let words = |why: foreman::trouble::Trouble| why.to_string();
+	let here = env::current_dir()
+		.map_err(|error| format!("this folder cannot be read: {error}"))?;
+	let project = project::of(&here).map_err(words)?;
+	let path = foreman::ask::record(&home()?);
+	if let ["--import", file] = *rest {
+		let text = std::fs::read_to_string(file).map_err(|error| {
+			format!("{} cannot be read: {error}", foreman::text::line(file))
+		})?;
+		let mut store = foreman::store::Store::open(&path).map_err(words)?;
+		let write = store.write().map_err(words)?;
+		let (new, there) =
+			foreman::notes::import(&write, &project, &text).map_err(words)?;
+		write.commit().map_err(|error| error.to_string())?;
+		return Ok(format!(
+			"taken in: {}; {there} were there already",
+			foreman::text::counted(new, "note")
+		));
+	}
+	if !path.exists() {
+		return Err("no notes are kept in this project".into());
+	}
+	let store = foreman::store::Store::open(&path).map_err(words)?;
+	let read = store.read();
+	match *rest {
+		[] => {
+			let now = foreman::text::Moment::now();
+			foreman::notes::page(read, &project, now)
+		}
+		["--export"] => foreman::notes::export(read, &project),
+		[of] if !of.starts_with('-') => {
+			let of = foreman::piece::PieceId::read(of).map_or_else(
+				|| Subject::Wave(foreman::text::line(of)),
+				Subject::Piece,
+			);
+			foreman::notes::pr_text(read, &project, &of)
+		}
+		_ => {
+			return Err("give a piece, a wave, --export, or --import with a \
+			            file"
+				.into());
+		}
+	}
+	.map_err(words)
+}
+
 /// The settings that are in force here, with what in them was not understood.
 fn settings() -> Result<String, String> {
 	let here = env::current_dir()
@@ -275,6 +331,7 @@ fn run(arguments: &[String]) -> Result<String, String> {
 		["view", "--looks"] => looks(),
 		["settings"] => settings(),
 		["plan", ref rest @ ..] => plan(rest),
+		["notes", ref rest @ ..] => notes(rest),
 		_ => Err("this was not understood; see --help".into()),
 	}
 }

@@ -42,6 +42,7 @@ use crate::{
 	editor::{self, Places, Wishes},
 	flag, follow, link,
 	named::{self, Folders, Place},
+	notes,
 	piece::{self, Subject, Which},
 	project, session,
 	store::Store,
@@ -530,7 +531,14 @@ impl Running {
 				Ok(format!("{id} counts for nothing from now on"))
 			}),
 			Act::CallOff(id) => self.change(|write, project, now| {
-				follow::end(write, project, id, follow::End::Dropped, now)?;
+				let is_owed = notes::owed(write, project)?;
+				if is_owed.iter().any(|it| it.id == id) {
+					let why = "the person called it off in the view";
+					let how = (follow::End::Dropped, why);
+					notes::settle(write, project, id, how, now)?;
+				} else {
+					follow::end(write, project, id, follow::End::Dropped, now)?;
+				}
 				Ok("It is called off".into())
 			}),
 			Act::Give { from, to } => self.change(|write, project, now| {

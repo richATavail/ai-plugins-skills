@@ -692,6 +692,27 @@ fn what_is_to_be_done_is_shown_and_called_off() {
 	shown.press("y");
 	shown.lose("due  Tell the support team");
 	shown.see("W-05  Measure it again");
+	// What is owed is shown there too, and on its piece with what its pull
+	// request is to say.
+	project.tool(
+		"follow_up",
+		json!({"action": "owe", "piece": "W-05",
+		"what": "Tell the shop"}),
+	);
+	project.tool(
+		"follow_up",
+		json!({"action": "pr_point", "piece": "W-05",
+		"what": "The index is new"}),
+	);
+	shown.see("owed  W-05  Tell the shop");
+	shown.press(DOWN);
+	shown.press_for("d", "Call this follow-up off?");
+	shown.press("y");
+	shown.lose("owed  W-05");
+	shown.press("s");
+	shown.see("Search index");
+	shown.click("Search index");
+	shown.press_for(ENTER, "for the PR  The index is new");
 	shown.quit();
 }
 

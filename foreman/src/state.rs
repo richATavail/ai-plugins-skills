@@ -26,6 +26,7 @@ use crate::{
 		ledger::{self, Decision},
 		reviews::{self, Review},
 	},
+	notes::{self, Kept},
 	outcome::{self, Evidence, StepLine},
 	piece::{self, Piece, PieceId, Subject, Wave, Which},
 	session::{self, Session},
@@ -159,6 +160,10 @@ pub struct State {
 	pub flags: Vec<Flag>,
 	/// The notes.
 	pub notes: Vec<Note>,
+	/// What is still owed, whoever noted it.
+	pub owed: Vec<Kept>,
+	/// The points for pull requests of what has not landed.
+	pub pr_points: Vec<Kept>,
 	/// What is in force.
 	pub settings: Settings,
 	/// How much is open in the ledger, where that tells.
@@ -1156,6 +1161,8 @@ pub fn look(
 		ended: approval::ended(store.read(), project)?,
 		flags,
 		notes: follow::notes(store.read(), project)?,
+		owed: notes::owed(store.read(), project)?,
+		pr_points: notes::open_points(store.read(), project)?,
 		settings,
 		counts,
 		tickets,

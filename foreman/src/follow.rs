@@ -102,7 +102,8 @@ pub fn add(
 	Ok(write.last_insert_rowid())
 }
 
-/// What is still to be done in a project.
+/// What is still to be done in a project; what is owed is told by
+/// [`crate::notes`].
 ///
 /// # Errors
 /// That it could not be read.
@@ -110,7 +111,7 @@ pub fn open(read: &Connection, project: &str) -> Result<Vec<FollowUp>> {
 	let mut asked = read.prepare_cached(
 		"SELECT id, session, piece, what, due, due_on FROM follow_ups
 		 WHERE project = ?1 AND done_at IS NULL AND dropped_at IS NULL
-		 ORDER BY id",
+			AND due <> 'owed' ORDER BY id",
 	)?;
 	let rows = asked.query_map([project], follow_up_of)?;
 	Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -203,14 +204,14 @@ pub fn note(
 	happened::note(write, project, (piece, None), now, "note", &text)
 }
 
-/// A project's notes, the newest first.
+/// A project's notes for the person, the newest first.
 ///
 /// # Errors
 /// That they could not be read.
 pub fn notes(read: &Connection, project: &str) -> Result<Vec<Note>> {
 	let mut asked = read.prepare_cached(
 		"SELECT piece, text, at FROM notes
-		 WHERE project = ?1 AND retired_at IS NULL ORDER BY at DESC, id DESC",
+		 WHERE project = ?1 AND kind = 'person' ORDER BY at DESC, id DESC",
 	)?;
 	let rows = asked.query_map([project], |row| {
 		Ok(Note {
