@@ -71,6 +71,7 @@ fn review(run: &Path, now: SystemTime) -> Option<Value> {
 		"since": some(&facts.since),
 		"pair": facts.pair.as_ref().map(|it| &it.other),
 		"state": state,
+		"is_closed": facts.is_closed,
 		"conclusion": outcome.map(|it| it.words()),
 		"findings": counts,
 		"model": some(&facts.reviewer_model),

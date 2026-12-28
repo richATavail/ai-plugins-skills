@@ -469,10 +469,11 @@ impl State {
 	}
 
 	/// How many of the project's reviews are at work, or have findings that
-	/// wait.
+	/// wait. One whose reviewer is gone is not at work.
 	pub(crate) fn open_count(&self) -> usize {
-		let is_open = |one: &&Rc<Review>| {
-			matches!(one.standing(), Standing::Running | Standing::Open)
+		let is_open = |one: &&Rc<Review>| match one.standing() {
+			Standing::Running => one.stopped_for(self.now).is_none(),
+			standing => standing == Standing::Open,
 		};
 		self.reviews.iter().filter(is_open).count()
 	}
