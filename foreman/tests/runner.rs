@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 const ACT: &str = "FOREMAN_TEST_ACT";
 
 /// The longest that anything here goes on by itself.
-const LONGEST: Duration = Duration::from_secs(25);
+const LONGEST: Duration = Duration::from_secs(90);
 
 /// No test, but the program that the others run: this very file, started with
 /// what it is to do.

@@ -571,11 +571,13 @@ fn run_it(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	let logs = home.join(".claude/foreman/logs");
 	let log = logs.join(format!("{id}.log"));
 	// Now, for one that is cut off: it could not say it any more.
+	let _ = store.wait(false);
 	if let Ok(write) = store.write() {
 		let set = "UPDATE jobs SET log = ?2 WHERE id = ?1";
 		let _ = write.execute(set, params![id, project::written(&log)]);
 		let _ = write.commit();
 	}
+	let _ = store.wait(true);
 	// With the number of this process: two records may each start their job 1 in
 	// one moment, and a job is ended by its mark.
 	let mark = format!("{id}-{:x}-{:x}", Moment::now().0, std::process::id());

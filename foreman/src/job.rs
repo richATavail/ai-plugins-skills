@@ -249,7 +249,8 @@ impl Job {
 		matches!(self.exit, Some(126 | 127))
 			&& self.ended_by.is_none()
 			&& self.steps <= 1
-			&& self.ran_ms < 2000
+			// A shell alone may take seconds to start on a busy computer.
+			&& self.ran_ms < 10_000
 	}
 
 	/// How it ended, in words. One that breaks something is meant to have a
