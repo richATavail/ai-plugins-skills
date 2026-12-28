@@ -63,6 +63,29 @@ right, the marketplace has not been added here yet: install with
 `--marketplace richATavail/ai-plugins-skills`, or run
 `claude plugin marketplace add richATavail/ai-plugins-skills` first.
 
+`Cannot add marketplace "plugins-skills": its source doesn't match its
+extraKnownMarketplaces entry` means this machine's settings already have a
+marketplace named `plugins-skills` that comes from somewhere else, such as a
+checkout or an older address of this repository. Claude Code does not replace
+it. See where it comes from:
+
+```bash
+grep -A 8 '"plugins-skills"' ~/.claude/settings.json
+```
+
+Then remove it and install again. Removing it also uninstalls the plugins
+that came from it and deletes their saved options and data where it can:
+
+```bash
+claude plugin marketplace remove plugins-skills
+```
+
+If that says `Marketplace 'plugins-skills' not found`, the entry is only in
+the settings file: delete the `plugins-skills` block under
+`extraKnownMarketplaces` in `~/.claude/settings.json`, and install again. If
+the file has no such block, the entry may be in settings your organization
+manages, which only its administrator can change.
+
 ### Updating
 
 Claude Code does not update this marketplace's plugins on its own unless
