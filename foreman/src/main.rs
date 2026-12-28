@@ -220,6 +220,9 @@ fn plan(rest: &[&str]) -> Result<String, String> {
 	for trouble in troubles {
 		let _ = writeln!(io::stderr(), "foreman: {trouble}");
 	}
+	if owner.is_empty() {
+		let _ = writeln!(io::stderr(), "foreman: {id} is closed");
+	}
 	Ok(match form {
 		"--markdown" => plan_page::markdown(&look),
 		"--export" => foreman::plan::export(&look.plan),

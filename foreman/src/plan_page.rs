@@ -115,6 +115,7 @@ pub fn look_at(
 		beads: beads.as_ref(),
 		decided: &decided,
 		sessions,
+		gone: &plan::gone(read, project, plan.id)?,
 	};
 	Ok((plan::look(plan, known), troubles))
 }
@@ -236,8 +237,11 @@ pub fn in_line(look: &Look) -> String {
 	let busy: Vec<u32> = works(Standing::InProgress)
 		.map(|it| it.row.number)
 		.collect();
-	let is_free =
-		|it: &&RowLook| !it.row.beside.iter().any(|other| busy.contains(other));
+	let is_free = |it: &&RowLook| {
+		!busy
+			.iter()
+			.any(|other| look.plan.are_apart(it.row.number, *other))
+	};
 	for (word, named) in [
 		("now", names(works(Standing::InProgress))),
 		("next", names(works(Standing::Ready).filter(is_free))),

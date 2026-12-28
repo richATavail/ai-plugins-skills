@@ -195,6 +195,9 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 	match what {
 		"tool" => asking.tool(given),
 		"agents" => asking.agents(given),
+		// By itself, since it may ask git, the tracker and the ledger: what else
+		// there is to tell does not wait for these.
+		"landed" => Ok(json!({"news": asking.plan_news()?})),
 		"told" => {
 			#[derive(Deserialize)]
 			struct Told {
@@ -1243,16 +1246,10 @@ impl Asking {
 		});
 		write.commit()?;
 		news.extend(self.news_of_taken()?);
-		// What was found so far is told whatever comes of this.
-		match self.plan_news() {
-			Ok(said) => news.extend(said),
-			Err(why) => news.push(format!(
-				"foreman could not see what landed in the plan: {why}"
-			)),
-		}
 		Ok(json!({
 			"orchestrates": true, "is_known": true, "news": news, "size": size,
 			"over": over,
+			"has_plan": plan::is_open_in(self.store.read(), &self.session)?,
 			"workers": settings.workers,
 		}))
 	}
@@ -1370,19 +1367,15 @@ impl Asking {
 		if names.is_empty() {
 			return Ok(Vec::new());
 		}
-		let plan =
-			plan::current(self.store.read(), &self.project, &self.sessions()?)?;
+		let plan = plan::current(
+			self.store.read(),
+			&self.project,
+			std::slice::from_ref(&self.session),
+		)?;
 		names
 			.iter()
 			.map(|name| plan.meant(name).map(|row| plan.fixed(row)))
 			.collect()
-	}
-
-	/// This session and those whose work it has by now.
-	fn sessions(&self) -> Result<Vec<String>> {
-		let mut all = vec![self.session.clone()];
-		all.extend(session::formers(self.store.read(), &self.session)?);
-		Ok(all)
 	}
 
 	/// The session's plan with all that is known of it.
@@ -1412,7 +1405,7 @@ impl Asking {
 	/// Creates, changes and shows the plan of the session's work.
 	fn plan(&mut self, call: PlanCall) -> Result<String> {
 		let now = self.now;
-		let sessions = self.sessions()?;
+		let sessions = [self.session.clone()];
 		let (project, session) = (self.project.clone(), self.session.clone());
 		let why = call.why.clone().unwrap_or_default();
 		if !matches!(call.action.as_str(), "create" | "import") {
@@ -1611,7 +1604,7 @@ impl Asking {
 	/// What landed since the session was told, as far as its plan goes; `None`
 	/// where it has none or nothing did.
 	fn plan_news(&mut self) -> Result<Option<String>> {
-		let sessions = self.sessions()?;
+		let sessions = [self.session.clone()];
 		let project = self.project.clone();
 		let Some(plan) = plan::of(self.store.read(), &project, &sessions)?
 		else {
@@ -1619,17 +1612,15 @@ impl Asking {
 		};
 		let grounds = Grounds::of(&project);
 		let main = grounds.main.join(" ");
-		let read = self.store.read();
-		let (before, was_held_back) = plan::seen_main(read, &project, plan.id)?;
-		// Landings are seen by looking at git, which is done here only once the
-		// main branch has moved, and until nothing in it is held back by a
-		// change in its folder or by an agent.
-		let has_moved = before.as_deref() != Some(&*main);
-		// Without a main branch nothing can be told of it.
-		let looks = !grounds.main.is_empty() && (has_moved || was_held_back);
-		let mut is_held_back = was_held_back;
+		let now = self.now;
+		let known = plan::main_of(self.store.read(), &project, plan.id)?;
+		// Landings are seen by looking at git: once the main branch has moved,
+		// and until nothing in it is held back by a change in its folder or by
+		// an agent.
+		let looks = known.is_to_be_looked_at(&main, now);
+		let mut is_held_back = false;
 		if looks {
-			let state = self.look(Whole::None)?;
+			let state = self.look(Whole::Landings)?;
 			is_held_back = state
 				.open
 				.iter()
@@ -1643,8 +1634,10 @@ impl Asking {
 						)
 				});
 		}
-		let was_moved_back = looks
-			&& before.is_some_and(|before| {
+		// Whether a tip that was there is not in what there is now. What is gone
+		// may also come back.
+		let was_moved = looks
+			&& known.seen.as_ref().is_some_and(|before| {
 				before.split(' ').filter(|tip| !tip.is_empty()).any(|tip| {
 					!grounds
 						.main
@@ -1652,10 +1645,12 @@ impl Asking {
 						.any(|now| git::is_in(&grounds.root, tip, now))
 				})
 			});
-		let now = self.now;
+		let has_gone =
+			!plan::gone(self.store.read(), &project, plan.id)?.is_empty();
+		let checks = was_moved || (looks && has_gone);
 		let has_news =
 			plan::has_news(self.store.read(), &project, plan.id, now)?;
-		let look = if has_news || was_moved_back {
+		let look = if has_news || checks {
 			Some(self.plan_look(&sessions)?.0)
 		} else {
 			None
@@ -1663,11 +1658,14 @@ impl Asking {
 		// All at once: what is noted as seen is told.
 		let mut said = Vec::new();
 		let write = self.store.write()?;
+		// Which pieces are of a row is not known without the tickets.
+		let is_blind =
+			checks && look.as_ref().is_some_and(plan::Look::is_blind);
 		if let Some(look) = &look {
-			if was_moved_back {
-				let main = &grounds.main;
+			if checks && !is_blind {
+				let tips = &grounds.main;
 				said.extend(plan::gone_from_main(
-					&write, &project, look, main,
+					&write, &project, look, tips, now,
 				)?);
 			}
 			said.extend(plan::landed(
@@ -1678,8 +1676,17 @@ impl Asking {
 			)?);
 		}
 		if looks {
-			let seen = (&*main, is_held_back);
-			plan::saw_main(&write, &project, plan.id, seen)?;
+			let kept = plan::Main {
+				seen: if is_blind {
+					known.seen
+				} else {
+					Some(main.clone())
+				},
+				tried: Some(main),
+				tried_at: now,
+				is_held_back: is_held_back || is_blind,
+			};
+			plan::keep_main(&write, &project, plan.id, &kept)?;
 		}
 		write.commit()?;
 		Ok((!said.is_empty()).then(|| said.join("\n")))

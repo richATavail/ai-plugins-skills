@@ -310,6 +310,8 @@ CREATE TABLE plans (
   began INTEGER NOT NULL,
   seen_main TEXT,
   is_held_back INTEGER NOT NULL DEFAULT 0,
+  tried_main TEXT,
+  tried_at INTEGER NOT NULL DEFAULT 0,
   seen INTEGER,
   is_due INTEGER NOT NULL DEFAULT 0,
   looked_at INTEGER NOT NULL DEFAULT 0,
@@ -348,6 +350,7 @@ CREATE TABLE plan_told (
   project TEXT NOT NULL,
   plan INTEGER NOT NULL,
   piece INTEGER NOT NULL,
+  gone_at INTEGER,
   PRIMARY KEY (project, plan, piece)
 );
 CREATE TABLE plan_changes (

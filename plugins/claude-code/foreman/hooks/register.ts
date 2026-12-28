@@ -274,7 +274,7 @@ async function tick($: EngineInterface, isStart = false): Promise<void> {
       await followThose($)
       await tell($, watch.look(await $.agent.list(), await $.clock.now()))
     }
-    const { orchestrates, is_known, news, over: jobs, size: words, workers } = (await ask($, 'tick', { is_start: isStart, ...(isStart ? { agents: await atWork($) } : {}) })) as { orchestrates: boolean; is_known?: boolean; news: string[]; over?: { ids: number[]; text: string }[]; size?: string | null; workers?: number[] | null }
+    const { orchestrates, is_known, news, over: jobs, has_plan, size: words, workers } = (await ask($, 'tick', { is_start: isStart, ...(isStart ? { agents: await atWork($) } : {}) })) as { orchestrates: boolean; is_known?: boolean; news: string[]; over?: { ids: number[]; text: string }[]; has_plan?: boolean; size?: string | null; workers?: number[] | null }
     if (whose !== mine) return
     isOn = orchestrates
     isKnown = is_known === true
@@ -287,6 +287,7 @@ async function tick($: EngineInterface, isStart = false): Promise<void> {
     }
     // At once: until then the page would not have them.
     if (isStart && isOn) await followThose($)
+    if (has_plan === true) await askPlan($, whose)
   } catch (error) {
     note($, 'looking for what is new', error)
   } finally {
@@ -294,6 +295,13 @@ async function tick($: EngineInterface, isStart = false): Promise<void> {
   }
   // Not waited for: a prompt goes in when a running turn ends.
   if (hasNews()) void deliver($)
+}
+
+/** Asks what landed as far as the plan goes. By itself: it may take long, and nothing else is to be lost with it. */
+async function askPlan($: EngineInterface, whose: string): Promise<void> {
+  if (untold.length > 0) void deliver($)
+  const { news } = (await ask($, 'landed', {})) as { news: string | null }
+  if (whose === mine && typeof news === 'string') untold.push(news)
 }
 
 /** Passes a call of one of Claude's tools on. */

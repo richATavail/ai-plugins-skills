@@ -722,6 +722,8 @@ impl Judge<'_> {
 /// only what the record has is told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Whole {
+	/// Of none, and nothing of the plan: only what git and the record show.
+	Landings,
 	/// Of none.
 	None,
 	/// Of this piece.
@@ -997,13 +999,24 @@ pub fn look(
 		}
 	}
 	let whose = (&*asker.home, &*asker.project);
-	let planned = crate::plan_page::look(
-		store.read(),
-		whose,
-		&at_hand,
-		now,
-		&mut memory.kept,
-	)?;
+	// Not of those whose work went on: what they began since is their own. Who
+	// asks for nothing whole does not go by it, and it takes the tracker.
+	let mine: Vec<String> = at_hand
+		.iter()
+		.filter(|id| !formers.contains(id) || me.is_none())
+		.cloned()
+		.collect();
+	let planned = if whole == Whole::Landings {
+		None
+	} else {
+		crate::plan_page::look(
+			store.read(),
+			whose,
+			&mine,
+			now,
+			&mut memory.kept,
+		)?
+	};
 	let (plan, mut plan_troubles) = planned.unzip();
 	if let (Some(plan), Some(all)) = (&plan, &mut plan_troubles) {
 		let id = plan.plan.id;

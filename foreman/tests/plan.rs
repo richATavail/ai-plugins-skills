@@ -173,7 +173,20 @@ impl Planned {
 
 	/// What the session is told by itself.
 	fn news(&self) -> String {
-		self.ask("tick", &json!({})).expect("it is told")["news"].to_string()
+		self.news_of("one")
+	}
+
+	/// The same of some session. What is asked for once a minute is due.
+	fn news_of(&self, session: &str) -> String {
+		self.sql("UPDATE plans SET tried_at = 0, looked_at = 0");
+		let ask = |what| self.ask_as(session, what, &json!({}));
+		let said = ask("tick").expect("it is told");
+		let mut news = said["news"].as_array().cloned().unwrap_or_default();
+		if said["has_plan"] == true {
+			let landed = ask("landed").expect("it is told")["news"].clone();
+			news.extend((!landed.is_null()).then_some(landed));
+		}
+		json!(news).to_string()
 	}
 }
 
@@ -413,8 +426,9 @@ fn a_row_is_done_only_when_its_tickets_are_known_to_be_closed() {
 	]));
 	let news = || {
 		// As if the last look were long ago.
-		it.sql("UPDATE plans SET looked_at = 0");
-		it.built("tick", &json!({}))["news"].to_string()
+		it.sql("UPDATE plans SET looked_at = 0, tried_at = 0");
+		let said = it.built("landed", &json!({}))["news"].clone();
+		said.as_str().map_or_else(|| "[]".to_owned(), str::to_owned)
 	};
 	it.piece("one", &json!({"rows": ["A"]}));
 	it.beads(None);
@@ -651,8 +665,9 @@ fn nothing_is_decided_while_the_tickets_are_not_known() {
 	assert!(!shown.contains("next A"), "{shown}");
 	it.merge(&it.ground.root, "one", "Bring one");
 	let news = || {
-		it.sql("UPDATE plans SET looked_at = 0");
-		it.built("tick", &json!({}))["news"].to_string()
+		it.sql("UPDATE plans SET looked_at = 0, tried_at = 0");
+		let said = it.built("landed", &json!({}))["news"].clone();
+		said.as_str().map_or_else(|| "[]".to_owned(), str::to_owned)
 	};
 	assert_eq!(news(), "[]");
 	it.beads(Some(&[("e", "", "open"), ("e.1", "e", "closed")]));
@@ -719,8 +734,8 @@ fn a_plan_stays_with_who_took_the_work() {
 	assert!(it.show().contains("P-2 Mine"), "{}", it.show());
 	it.merge(&it.ground.root, "one", "Bring one");
 	assert!(!it.news().contains("landed"));
-	let news = it.ask_as("two", "tick", &json!({})).expect("so");
-	assert!(news["news"].to_string().contains("A is done"), "{news}");
+	let news = it.news_of("two");
+	assert!(news.contains("A is done"), "{news}");
 	// Both can be printed and kept.
 	assert!(it.run(&["plan"]).contains("P-2 Mine"));
 	assert!(it.run(&["plan", "P-1", "--markdown"]).contains("Storage"));
@@ -815,10 +830,7 @@ fn a_held_row_waits_and_a_reset_is_seen() {
 	assert!(news.contains("no longer has W-02"), "{news}");
 	it.plan(&json!({"action": "free", "row": "B"}));
 	let row = it.row("Names");
-	assert!(
-		row.contains("in progress") && !row.contains("held"),
-		"{row}"
-	);
+	assert!(row.contains("ready") && !row.contains("held"), "{row}");
 }
 
 /// The worktrees of agents may lie in the project's folder: they are no files of
@@ -833,4 +845,115 @@ fn a_worktree_within_the_folder_is_no_change_of_it() {
 	fs::write(ground.root.join("own.txt"), "x").expect("it is written");
 	let found = foreman::git::changes(&ground.root).expect("it is read");
 	assert_eq!((found.known, found.unknown), (0, 1));
+}
+
+/// What the giver begins after its work went on is its own alone.
+#[test]
+fn a_plan_that_is_begun_after_a_handover_has_one_owner() {
+	let it = Planned::new(&json!([{"label": "Z", "title": "Old"}]));
+	it.piece("one", &json!({}));
+	it.ask_as("two", "tick", &json!({"is_start": true}))
+		.expect("so");
+	it.ask_as("two", "turn", &json!({"is_on": true}))
+		.expect("so");
+	it.ask_as("two", "take", &json!({"which": "one yes"}))
+		.expect("it is taken");
+	let as_two = |input: Value| {
+		it.ask_as("two", "tool", &json!({"tool": "plan", "input": input}))
+	};
+	as_two(json!({"action": "close"})).expect("it is closed");
+	it.plan(&json!({"action": "create", "name": "Mine", "rows": [
+		{"label": "A", "title": "Storage", "complete": true}]}));
+	assert!(as_two(json!({"action": "show"})).is_err());
+	assert!(as_two(json!({"action": "close"})).is_err());
+	// Told once that the rest went to another.
+	assert!(it.news().contains("to another session"));
+	it.piece("later", &json!({"rows": ["A"]}));
+	it.merge(&it.ground.root, "later", "Bring later");
+	assert!(!it.news_of("two").contains("A is done"));
+	assert!(it.news().contains("A is done"));
+	as_two(json!({"action": "create", "name": "Theirs",
+		"rows": [{"title": "Else"}]}))
+	.expect("it is begun");
+}
+
+/// What was taken out of the main branch counts for no row, until it is there
+/// again; a merge that was only made anew was never gone.
+#[test]
+fn what_is_gone_from_main_finishes_no_row() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "complete": true},
+		{"label": "B", "title": "Names", "after": ["A"]}]));
+	it.piece("one", &json!({"rows": ["A"]}));
+	it.merge(&it.ground.root, "one", "Bring one");
+	assert!(it.news().contains("A is done"));
+	git(&it.ground.root, &["commit", "-q", "--amend", "-m", "Again"]);
+	assert_eq!(it.news(), "[]");
+	git(&it.ground.root, &["reset", "-q", "--hard", "HEAD~1"]);
+	assert!(it.news().contains("no longer has W-01"));
+	it.plan(&json!({"action": "free", "row": "A"}));
+	it.plan(&json!({"action": "change",
+		"rows": [{"row": "A", "complete": true}]}));
+	assert_eq!(it.news(), "[]");
+	assert!(it.row("Storage").contains("ready"), "{}", it.row("Storage"));
+	it.merge(&it.ground.root, "one", "Bring it once more");
+	let news = it.news();
+	assert!(news.contains("A is done; B is ready"), "{news}");
+}
+
+/// A reset while `bd` tells nothing is told of once it does; and a task is not
+/// closed because all below it is, as an epic would be.
+#[cfg(unix)]
+#[test]
+fn a_reset_is_not_missed_and_a_task_is_no_epic() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "complete": true, "tickets": ["e"]},
+		{"label": "T", "title": "Task", "complete": true, "tickets": ["t"]}]));
+	let beads: &[(&str, &str, &str)] = &[
+		("e", "", "open"),
+		("e.1", "e", "closed"),
+		("t", "", "open"),
+		("t.1", "t", "closed"),
+	];
+	it.beads(Some(beads));
+	let program = it.ground.folder.join("bin/bd");
+	let script = fs::read_to_string(&program).expect("it is read");
+	let kinds =
+		script.replace("\"id\":\"t\"", "\"issue_type\":\"task\",\"id\":\"t\"");
+	assert_ne!(script, kinds);
+	fs::write(&program, &kinds).expect("it is written");
+	it.piece("one", &json!({"tickets": ["e.1"]}));
+	it.piece("two", &json!({"tickets": ["t.1"]}));
+	it.merge(&it.ground.root, "two", "Bring two");
+	it.merge(&it.ground.root, "one", "Bring one");
+	let news = || {
+		it.sql("UPDATE plans SET looked_at = 0, tried_at = 0");
+		it.built("landed", &json!({}))["news"].to_string()
+	};
+	let said = news();
+	assert!(said.contains("A is done"), "{said}");
+	assert!(!said.contains("T is done"), "{said}");
+	git(&it.ground.root, &["reset", "-q", "--hard", "HEAD~1"]);
+	it.beads(None);
+	assert_eq!(news(), "null");
+	it.beads(Some(beads));
+	let said = news();
+	assert!(said.contains("no longer has W-01 (row A)"), "{said}");
+	assert_eq!(news(), "null");
+}
+
+/// Rows that are not to be worked on side by side are not offered so, also where
+/// that was said of their groups.
+#[test]
+fn what_is_apart_by_its_group_is_not_offered() {
+	let it = Planned::new(&json!([
+		{"label": "H", "title": "One"},
+		{"label": "H1", "title": "Inner", "group": "H"},
+		{"label": "G", "title": "Two", "beside": ["H"]},
+		{"label": "G1", "title": "Part", "group": "G"},
+		{"label": "C", "title": "Three", "beside": ["H"]},
+		{"label": "D", "title": "Free"}]));
+	it.piece("one", &json!({"rows": ["H1"]}));
+	let line = it.show().lines().next().unwrap_or_default().to_owned();
+	assert!(line.contains("now H1 · next D"), "{line}");
 }

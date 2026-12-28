@@ -174,6 +174,21 @@ impl Plan {
 		format!("{}.{}", self.id, row.number)
 	}
 
+	/// Whether two rows are not to be worked on at the same time, by themselves
+	/// or by the groups they are parts of.
+	#[must_use]
+	pub fn are_apart(&self, one: u32, other: u32) -> bool {
+		let whole = |number: u32| {
+			let group = self.row(number).and_then(|row| row.group);
+			[Some(number), group].into_iter().flatten()
+		};
+		whole(one).any(|one| {
+			self.row(one).is_some_and(|row| {
+				whole(other).any(|other| row.beside.contains(&other))
+			})
+		})
+	}
+
 	/// Whether any row names a ticket.
 	#[must_use]
 	pub fn has_tickets(&self) -> bool {
@@ -349,8 +364,9 @@ pub struct Kept {
 }
 
 /// Every open plan, the latest first, with the session that has it now. A plan
-/// goes with the work: also where an older foreman gave that to another session
-/// and knew of no plans. One that a session began after that is its own.
+/// goes with the work of its project: also where an older foreman gave that to
+/// another session and knew of no plans. One that a session began after that is
+/// its own.
 ///
 /// # Errors
 /// That the record could not be read.
@@ -369,8 +385,9 @@ pub fn all_open(read: &Connection) -> Result<Vec<Kept>> {
 		Ok((it, row.get::<_, i64>(4)?))
 	})?;
 	let mut given = read.prepare_cached(
-		"SELECT given_to FROM sessions
-		 WHERE id = ?1 AND given_to IS NOT NULL AND given_at >= ?2",
+		"SELECT giver.given_to FROM sessions AS giver
+		 JOIN sessions AS taker ON taker.id = giver.given_to
+		 WHERE giver.id = ?1 AND giver.given_at >= ?2 AND taker.project = ?3",
 	)?;
 	let mut all = Vec::new();
 	for row in rows {
@@ -378,7 +395,9 @@ pub fn all_open(read: &Connection) -> Result<Vec<Kept>> {
 		// Work goes from hand to hand no more often than this.
 		for _ in 0..64 {
 			let to: Option<String> = given
-				.query_row(params![it.owner, created_at], |row| row.get(0))
+				.query_row(params![it.owner, created_at, it.project], |row| {
+					row.get(0)
+				})
 				.optional()?;
 			let Some(to) = to else {
 				break;
@@ -594,6 +613,19 @@ pub fn by_epic<'a>(look: &'a Look, ticket: &str) -> Option<&'a Row> {
 	look.plan.row(number)
 }
 
+/// The epics that have something below them: what is left to do there is that.
+fn epics(beads: &[Bead]) -> BTreeSet<&str> {
+	let above: BTreeSet<&str> = beads
+		.iter()
+		.filter_map(|bead| bead.parent.as_deref())
+		.collect();
+	beads
+		.iter()
+		.filter(|bead| bead.is_epic && above.contains(&*bead.id))
+		.map(|bead| &*bead.id)
+		.collect()
+}
+
 /// The open tickets that no row has: those that lie under a topmost epic which
 /// others of the plan lie under too, and how many there are elsewhere. An epic
 /// is not one beside what lies below it.
@@ -616,7 +648,7 @@ fn loose(
 		at
 	};
 	let tops: BTreeSet<String> = owners.keys().map(|id| top(id)).collect();
-	let holds: BTreeSet<&str> = above.values().copied().collect();
+	let holds = epics(beads);
 	let (near, far): (Vec<&Bead>, Vec<&Bead>) = beads
 		.iter()
 		.filter(|bead| {
@@ -639,6 +671,8 @@ pub struct Known<'a> {
 	pub decided: &'a [String],
 	/// The sessions whose work this is.
 	pub sessions: &'a [String],
+	/// The pieces that landed and are not in the main branch any more.
+	pub gone: &'a BTreeSet<PieceId>,
 }
 
 /// Looks where every row stands.
@@ -649,14 +683,12 @@ pub fn look(plan: Plan, known: Known<'_>) -> Look {
 		beads: tickets,
 		decided,
 		sessions,
+		gone,
 	} = known;
 	let beads: &[Bead] = tickets.map_or(&[], |it| it.as_slice());
 	let is_blind = tickets.is_none() && plan.has_tickets();
 	let owners = owners(&plan, beads);
-	let holds: BTreeSet<&str> = beads
-		.iter()
-		.filter_map(|bead| bead.parent.as_deref())
-		.collect();
+	let holds = epics(beads);
 	let seen: BTreeSet<&str> = beads.iter().map(|bead| &*bead.id).collect();
 	let rows_of = |piece: &Piece| -> BTreeSet<u32> {
 		// Written with the plan's number: another plan may call its rows alike.
@@ -676,7 +708,9 @@ pub fn look(plan: Plan, known: Known<'_>) -> Look {
 	let mut open: BTreeMap<u32, Vec<PieceId>> = BTreeMap::new();
 	let mut landed: BTreeMap<u32, Vec<PieceId>> = BTreeMap::new();
 	let mut untagged = Vec::new();
-	for piece in pieces.iter().filter(|piece| piece.dropped.is_none()) {
+	let is_there =
+		|piece: &&Piece| piece.dropped.is_none() && !gone.contains(&piece.id);
+	for piece in pieces.iter().filter(is_there) {
 		let rows = rows_of(piece);
 		let to = if piece.landed.is_some() {
 			&mut landed
@@ -869,6 +903,7 @@ fn anew(
 		beads: before.beads.as_ref(),
 		decided: &before.decided,
 		sessions,
+		gone: &gone(read, project, before.plan.id)?,
 	};
 	Ok(Some(look(plan, known)))
 }
@@ -1516,40 +1551,93 @@ fn request_in(subject: &str) -> Option<String> {
 	is_number.then(|| number.to_owned())
 }
 
-/// The tips of the main branch when it was last looked at for a plan, and
-/// whether something in it did not count as landed yet.
+/// What a plan knows of the main branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Main {
+	/// Its tips when all that is in it was last known.
+	pub seen: Option<String>,
+	/// Its tips when it was last looked at.
+	pub tried: Option<String>,
+	/// When that was.
+	pub tried_at: Moment,
+	/// Whether something in it did not count as landed yet, or could not be told.
+	pub is_held_back: bool,
+}
+
+impl Main {
+	/// Whether to look at it, now that it is at these tips: once it moved, and
+	/// each minute while something is held back, which takes all of git.
+	#[must_use]
+	pub fn is_to_be_looked_at(&self, tips: &str, now: Moment) -> bool {
+		!tips.is_empty()
+			&& (self.tried.as_deref() != Some(tips)
+				|| (self.is_held_back
+					&& now.seconds_since(self.tried_at) >= 60))
+	}
+}
+
+/// What a plan knows of the main branch.
 ///
 /// # Errors
 /// That it could not be read.
-pub fn seen_main(
-	read: &Connection,
-	project: &str,
-	plan: PlanId,
-) -> Result<(Option<String>, bool)> {
+pub fn main_of(read: &Connection, project: &str, plan: PlanId) -> Result<Main> {
 	Ok(read.query_row(
-		"SELECT seen_main, is_held_back FROM plans
+		"SELECT seen_main, tried_main, tried_at, is_held_back FROM plans
 		 WHERE project = ?1 AND number = ?2",
 		params![project, plan.0],
-		|row| Ok((row.get(0)?, row.get(1)?)),
+		|row| {
+			Ok(Main {
+				seen: row.get(0)?,
+				tried: row.get(1)?,
+				tried_at: Moment(row.get(2)?),
+				is_held_back: row.get(3)?,
+			})
+		},
 	)?)
 }
 
-/// Notes what [`seen_main`] gives.
+/// Notes what [`main_of`] gives.
 ///
 /// # Errors
 /// That it could not be written.
-pub fn saw_main(
+pub fn keep_main(
 	write: &Connection,
 	project: &str,
 	plan: PlanId,
-	(main, is_held_back): (&str, bool),
+	main: &Main,
 ) -> Result<()> {
 	write.execute(
-		"UPDATE plans SET seen_main = ?3, is_held_back = ?4
+		"UPDATE plans SET seen_main = ?3, tried_main = ?4, tried_at = ?5,
+			is_held_back = ?6
 		 WHERE project = ?1 AND number = ?2",
-		params![project, plan.0, main, is_held_back],
+		params![
+			project,
+			plan.0,
+			main.seen,
+			main.tried,
+			main.tried_at.0,
+			main.is_held_back
+		],
 	)?;
 	Ok(())
+}
+
+/// The pieces that landed and were found not to be in the main branch any more.
+///
+/// # Errors
+/// That they could not be read.
+pub fn gone(
+	read: &Connection,
+	project: &str,
+	plan: PlanId,
+) -> Result<BTreeSet<PieceId>> {
+	let mut asked = read.prepare_cached(
+		"SELECT piece FROM plan_told WHERE project = ?1 AND plan = ?2
+			AND gone_at IS NOT NULL",
+	)?;
+	let rows = asked
+		.query_map(params![project, plan.0], |row| row.get(0).map(PieceId))?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// All in the record that a plan's rows are judged by, as one number: whatever
@@ -1567,6 +1655,9 @@ fn print_of(read: &Connection, project: &str, plan: PlanId) -> Result<i64> {
 			|| ' ' || (done_at IS NOT NULL) || ' ' || (dropped_at IS NOT NULL)
 			|| ' ' || (held_why IS NOT NULL)
 		 FROM plan_rows WHERE project = ?1 AND plan = ?2 ORDER BY number",
+		"SELECT piece || ' gone' FROM plan_told
+		 WHERE project = ?1 AND plan = ?2 AND gone_at IS NOT NULL
+		 ORDER BY piece",
 		"SELECT row || ' ' || kind || ' ' || value FROM plan_ties
 		 WHERE project = ?1 AND plan = ?2 AND kind <> 'pr'
 		 ORDER BY row, kind, value",
@@ -1779,44 +1870,67 @@ fn tickets_left(it: &RowLook) -> String {
 	}
 }
 
-/// The pieces of a plan whose commit was in the main branch and is not any
-/// more, where that was moved back, in words.
+/// Finds the pieces of a plan that were in the main branch and are not any
+/// more, where that was moved back, and says so once. They count for no row
+/// until they are there again.
 ///
 /// # Errors
-/// That the record could not be read.
+/// That the record could not be read or written.
 pub fn gone_from_main(
-	read: &Connection,
+	write: &Connection,
 	project: &str,
 	look: &Look,
 	main: &[String],
+	now: Moment,
 ) -> Result<Option<String>> {
 	let root = Path::new(project);
-	let mut gone = Vec::new();
-	for piece in piece::all(read, project, Which::Finished)? {
+	let id = look.plan.id;
+	let known = gone(write, project, id)?;
+	let is_in =
+		|commit: &str| main.iter().any(|tip| git::is_in(root, commit, tip));
+	let mut found = Vec::new();
+	for piece in piece::all(write, project, Which::Finished)? {
+		let Some(landing) = &piece.landed else {
+			continue;
+		};
 		let its: Vec<String> = look
 			.rows
 			.iter()
 			.filter(|it| it.landed.contains(&piece.id))
 			.map(|it| it.row.called())
 			.collect();
-		let Some(landing) = piece.landed.filter(|_| !its.is_empty()) else {
+		let was_gone = known.contains(&piece.id);
+		if its.is_empty() && !was_gone {
 			continue;
-		};
-		// A commit that git does not have says nothing.
-		if git::commit(root, &landing.commit).is_some()
-			&& !main
-				.iter()
-				.any(|tip| git::is_in(root, &landing.commit, tip))
-		{
-			gone.push(format!("{} (row {})", piece.id, its.join(", ")));
+		}
+		// The merge may have been made anew. A commit that git does not have
+		// says nothing.
+		let is_there = is_in(&landing.commit)
+			|| piece.last_commit.as_deref().is_some_and(is_in)
+			|| git::commit(root, &landing.commit).is_none();
+		if is_there == was_gone {
+			write.execute(
+				"INSERT INTO plan_told (project, plan, piece, gone_at)
+				 VALUES (?1, ?2, ?3, ?4)
+				 ON CONFLICT DO UPDATE SET gone_at = excluded.gone_at",
+				params![
+					project,
+					id.0,
+					piece.id.0,
+					(!is_there).then_some(now.0)
+				],
+			)?;
+		}
+		if !is_there && !was_gone {
+			found.push(format!("{} (row {})", piece.id, its.join(", ")));
 		}
 	}
-	Ok((!gone.is_empty()).then(|| {
+	Ok((!found.is_empty()).then(|| {
 		format!(
-			"The main branch was moved back, and no longer has {}. The plan \
-			 still counts that as landed: free a row that has to be done again, \
-			 and start a new piece for it.",
-			gone.join(", ")
+			"The main branch was moved back, and no longer has {}. That counts \
+			 for no row any more. A row that is done stays so: free it if it \
+			 has to be done again, and start a new piece for it.",
+			found.join(", ")
 		)
 	}))
 }
@@ -2130,6 +2244,7 @@ mod tests {
 			id: id.into(),
 			parent: (!parent.is_empty()).then(|| parent.into()),
 			status: status.into(),
+			is_epic: true,
 		}
 	}
 
@@ -2183,6 +2298,7 @@ mod tests {
 			beads: Some(&beads),
 			decided: &[],
 			sessions: &[],
+			gone: &BTreeSet::new(),
 		};
 		let look = look(plan, known);
 		let its = |at: usize| {

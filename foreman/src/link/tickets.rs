@@ -62,6 +62,9 @@ pub struct Bead {
 	pub parent: Option<String>,
 	/// Where it stands, in the tracker's word.
 	pub status: String,
+	/// Whether it is an epic, which is no work of its own beside what lies below
+	/// it. A task with others below it is.
+	pub is_epic: bool,
 }
 
 impl Bead {
@@ -99,6 +102,9 @@ pub fn all(root: &Path) -> Link<Vec<Bead>> {
 					id: text(one, "id")?,
 					parent: text(one, "parent"),
 					status: text(one, "status")?,
+					// From one that does not tell, whatever has others below.
+					is_epic: text(one, "issue_type")
+						.is_none_or(|kind| kind == "epic"),
 				})
 			})
 			.collect(),
