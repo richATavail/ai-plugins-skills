@@ -157,6 +157,21 @@ with the answer's result. One that became a bead waits no more until the person 
 again. The agent answers or asks back with `answer_question`, and cannot close a question;
 an answer is no approval of anything.
 
+The person finds them apart from what waits on them: in the terminal view on a tab, **For the
+agent**, and in the pane behind `l`. The same keys work in both: `n` puts one down, `a` writes
+more, `c` closes, `!` marks it urgent or takes that back, and `p` makes a bead of it with `bd`
+after a yes, once. The bead is tracked in the newest ledger session of the question's topic. A new
+question that begins with an exclamation mark is urgent from the start. In a project's view in the
+pane `n` still makes a topic, and `l` comes first there.
+
+An answer is new until the person opens the question, and opening counts only the words that were
+shown: an answer that comes at that moment stays new. One that has waited for more than a day is
+marked.
+
+A question goes in the topic the person is at. In the terminal view's list of a project, where the
+first row is selected by itself, it goes in the topic of the open chats when that is one other
+topic, and Tab in the field changes it. Each question says who gets it.
+
 ## 4. How items are captured
 
 Items are written to the ledger session linked to the Claude Code

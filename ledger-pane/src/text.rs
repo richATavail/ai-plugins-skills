@@ -134,6 +134,25 @@ pub(crate) fn day_label(time: &str) -> String {
 	)
 }
 
+/// How many seconds ago such a time was, none for one yet to come; `None` for a
+/// time no program wrote.
+pub(crate) fn seconds_since(time: &str) -> Option<i64> {
+	let at = time.parse::<Timestamp>().ok()?;
+	Some((Timestamp::now().as_second() - at.as_second()).max(0))
+}
+
+/// So many seconds in the largest unit that fits: `now`, `5 min`, `2 h`,
+/// `3 days`.
+pub(crate) fn age(seconds: i64) -> String {
+	match seconds {
+		..60 => "now".to_owned(),
+		60..3600 => format!("{} min", seconds / 60),
+		3600..86_400 => format!("{} h", seconds / 3600),
+		86_400..172_800 => "1 day".to_owned(),
+		_ => format!("{} days", seconds / 86_400),
+	}
+}
+
 /// Today where the person is, `2026-12-22`, as a copy's name has it.
 pub(crate) fn today() -> String {
 	Timestamp::now()
@@ -191,6 +210,16 @@ mod tests {
 	fn a_time_has_the_plugins_shape() {
 		let shape = pattern(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$");
 		assert!(shape.is_match(&now()), "{}", now());
+	}
+
+	#[test]
+	fn an_age_is_in_the_largest_unit_that_fits() {
+		let ages = [0, 59, 60, 7199, 86_399, 90_000, 200_000].map(age);
+		let expected =
+			["now", "now", "1 min", "1 h", "23 h", "1 day", "2 days"];
+		assert_eq!(ages, expected);
+		assert_eq!(seconds_since("2999-01-01T00:00:00.000Z"), Some(0));
+		assert_eq!(seconds_since("then"), None);
 	}
 
 	/// A time that some other tool wrote must not stop a whole answer.

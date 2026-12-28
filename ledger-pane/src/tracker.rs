@@ -32,8 +32,8 @@ use url::Url;
 
 use crate::{
 	input::{is_plain_https, is_tracker_name},
-	item::BEADS,
-	text::{is_unfit, plain, plain_line, trim},
+	item::{BEADS, Speaker},
+	text::{clip, is_unfit, plain, plain_line, trim},
 };
 
 /// The longest a command may take.
@@ -373,6 +373,50 @@ pub(crate) fn question(
 	// the command to pick up.
 	let folder = home.ok_or("your home folder is not known")?.to_owned();
 	Ok(Some(Question { run, folder }))
+}
+
+/// The longest title a new bead is given, in characters.
+const TITLE_MOST: usize = 200;
+
+/// The command that makes a bead of a question of the person's in a project,
+/// and the bead's title: the question on one line, all that was said on it
+/// being the description.
+pub(crate) fn new_bead(
+	root: &str,
+	of: &crate::item::Question,
+) -> (Question, String) {
+	let first = of.said.first().map_or("", |one| &one.words);
+	let title = clip(&plain_line(first), TITLE_MOST);
+	let said = of.said.iter().map(|one| match one.who {
+		Speaker::Person => plain(&one.words),
+		Speaker::Agent => format!("The agent: {}", plain(&one.words)),
+	});
+	let origin = format!("Asked in the session ledger as {}.", of.id);
+	let description: Vec<String> = said.chain([origin]).collect();
+	let run = [
+		"bd".to_owned(),
+		"create".to_owned(),
+		"--type=task".to_owned(),
+		format!("--title={title}"),
+		format!("--description={}", description.join("\n\n")),
+		"--silent".to_owned(),
+	];
+	let folder = PathBuf::from(root);
+	let run = run.to_vec();
+	(Question { run, folder }, title)
+}
+
+/// The ID of the bead that such a command says it made.
+///
+/// # Errors
+/// That it says something else.
+pub(crate) fn made_id(printed: &Printed) -> Result<String, String> {
+	let id = trim(&printed.text);
+	if is_plain_id(id) && id.split_whitespace().count() == 1 {
+		Ok(id.to_owned())
+	} else {
+		Err(format!("bd said {}", reason(id)))
+	}
 }
 
 /// A ticket's text, as plain text.

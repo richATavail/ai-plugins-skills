@@ -1,8 +1,8 @@
 /**
  * `bd` (beads), the one tracker the plugin reads by itself, with nothing
  * configured: which of its commands a shell command ran, the bead IDs their
- * output names, what `bd list` and `bd show` say of a bead, and the decision
- * bead a promotion creates. Everything the ledger knows of `bd` is here,
+ * output names, what `bd list` and `bd show` say of a bead, and the
+ * bead made of a decision or a question. Everything the ledger knows of `bd` is here,
  * behind {@link Tracker}; the rest of the plugin names `bd` only through
  * {@link BEADS}.
  *
@@ -214,10 +214,10 @@ export const BEADS: Tracker = {
       : { failure: (ran.stderr.trim().split('\n')[0] ?? '') || `bd show exited ${ran.exitCode}` }
   },
 
-  async createDecision(run: CommandRunner, project: string, title: string, description: string) {
+  async create(run: CommandRunner, project: string, type: 'decision' | 'task', title: string, description: string) {
     let ran
     try {
-      ran = await run(['bd', 'create', '--type=decision', `--title=${title}`, `--description=${description}`, '--silent'], project)
+      ran = await run(['bd', 'create', `--type=${type}`, `--title=${title}`, `--description=${description}`, '--silent'], project)
     } catch (error) {
       return { failure: runFailure('bd', error) }
     }

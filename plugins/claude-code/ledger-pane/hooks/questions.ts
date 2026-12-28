@@ -4,7 +4,7 @@
  * `questions.test.ts` covers it without a session.
  */
 import type { Question } from '../types'
-import { clip, dayLabel } from './model.ts'
+import { clip, dayLabel, projectName } from './model.ts'
 import type { QuestionReply } from './store.ts'
 import { isPlainId } from './tickets.ts'
 
@@ -19,6 +19,111 @@ export const questionState = (question: Question): string => {
 
   return question.bead === null || question.said.at(-1)?.who === 'agent' ? 'answered' : 'became a bead'
 }
+
+const DAY_SECONDS = 86_400
+
+/** How a question stands for the person, with its sign, as the terminal view has it. */
+const standing = (question: Question): readonly [sign: string, words: string] => {
+  if (question.closedAt !== null) return ['✓', 'closed']
+  if (question.waits) return question.isUrgent ? ['!', 'urgent'] : ['?', 'waits']
+  if (isAskingBack(question)) return ['?', 'asks you']
+
+  return ['✓', question.bead !== null && question.said.at(-1)?.who !== 'agent' ? 'a bead' : 'answered']
+}
+
+/**
+ * How many seconds a question has been as it is: since the first of the
+ * person's words after the agent's last while it waits, else since the last
+ * that was said.
+ */
+export const secondsSince = (question: Question, now: number): number => {
+  const answered = question.said.findLastIndex(one => one.who === 'agent')
+  const first = question.waits ? question.said[answered + 1] : undefined
+  const at = (first ?? question.said.at(-1))?.at ?? question.createdAt
+
+  return Math.max(0, Math.floor((now - Date.parse(at)) / 1000))
+}
+
+/** So many seconds in the largest unit that fits: `now`, `5 min`, `2 h`, `3 days`. */
+export const ageLabel = (seconds: number): string => {
+  if (seconds < 60) return 'now'
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min`
+  if (seconds < DAY_SECONDS) return `${Math.floor(seconds / 3600)} h`
+  const days = Math.floor(seconds / DAY_SECONDS)
+
+  return days === 1 ? '1 day' : `${days} days`
+}
+
+/** Whether a question has waited for more than a day, which the person is told. */
+export const isLate = (question: Question, now: number): boolean => question.waits && secondsSince(question, now) > DAY_SECONDS
+
+/** What a question became, with how its bead stands where the ledger knows: `ps-c1x, open · plan P-2 D`. */
+const becameNow = (question: Question, beadStatus: string): string[] => [
+  ...(question.bead === null ? [] : [beadStatus === '' ? question.bead : `${question.bead}, ${beadStatus}`]),
+  ...(question.planRow === null ? [] : [`plan ${question.planRow}`]),
+]
+
+/** A question's row in the pane: its sign and ID, its words, how it stands, what it became and since when. */
+export const questionRow = (question: Question, beadStatus: string, now: number): string => {
+  const [sign, words] = standing(question)
+  const notes = [
+    ...(question.isNew && question.closedAt === null ? ['new'] : []),
+    words,
+    ...becameNow(question, beadStatus),
+    ...(question.closedAt === null ? [ageLabel(secondsSince(question, now))] : []),
+  ]
+
+  return `${sign} ${question.id} ${(question.said[0]?.words ?? '').replace(/\s+/g, ' ').trim()}  [${notes.join(' · ')}]`
+}
+
+/** All that was said on a question, for the person, and who gets what waits. */
+export const questionDetail = (question: Question, beadStatus: string, gets: string): string => {
+  const became = becameNow(question, beadStatus)
+  const [first, ...more] = question.said
+
+  return [
+    first?.words ?? '',
+    ...more.map(one => `${one.who === 'person' ? 'You' : one.isAsking ? 'The agent asks' : 'The agent'}, ${dayLabel(one.at)}:\n${one.words}`),
+    [
+      ...(question.waits ? [gets] : []),
+      ...(became.length === 0 ? [] : [`Became ${became.join(' · ')}`]),
+      `Put down in ${projectName(question.project)}, ${dayLabel(question.createdAt)}`,
+    ].join('\n'),
+  ].join('\n\n')
+}
+
+/**
+ * Who gets a question, and when, as far as this chat can tell: it knows of
+ * itself, and that it is there.
+ */
+export const whoGets = (isHere: boolean, topic: string | null, isUrgent: boolean): string => {
+  const when = isUrgent ? 'at once' : 'when its work allows'
+  if (isHere) return `This chat gets it, ${when}.`
+
+  return topic === null
+    ? `A chat of this project gets it, ${when}, or the next one if none is open.`
+    : `A chat in topic ${topic} gets it, ${when}, or the next one there if none is open.`
+}
+
+/** What the person typed as a new question: one that begins with an exclamation mark is urgent. Null when it says nothing. */
+export const typedQuestion = (text: string): { words: string; isUrgent: boolean } | null => {
+  const isUrgent = text.trimStart().startsWith('!')
+  const words = (isUrgent ? text.trimStart().slice(1) : text).trim()
+
+  return words === '' ? null : { words, isUrgent }
+}
+
+/** The longest title of a bead made of a question. */
+const TITLE_WIDTH = 200
+
+/** The bead a question becomes: the question on one line, and all that was said on it. */
+export const beadOf = (question: Question): { title: string; description: string } => ({
+  title: clip((question.said[0]?.words ?? '').replace(/\s+/g, ' ').trim(), TITLE_WIDTH),
+  description: [
+    ...question.said.map(one => (one.who === 'person' ? one.words : `The agent: ${one.words}`)),
+    `Asked in the session ledger as ${question.id}.`,
+  ].join('\n\n'),
+})
 
 /** What a question became, for a line; empty while it is nothing but a question. */
 const became = (question: Question): string =>

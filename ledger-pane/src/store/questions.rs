@@ -68,7 +68,7 @@ const WAITS: &str = "(questions.closed_at IS NULL AND EXISTS (
     AND w.place > questions.answered))";
 
 /// Whether something of the agent's is there that the person has not opened.
-const IS_NEW: &str = "EXISTS (
+pub(super) const IS_NEW: &str = "EXISTS (
   SELECT 1 FROM question_words AS w WHERE w.project = questions.project
     AND w.question = questions.id AND w.who = 'agent'
     AND w.place > questions.seen)";
@@ -365,14 +365,21 @@ impl Ledger {
 		self.change_question((project, id), &set, &[(":given", &bead)])
 	}
 
-	/// Notes that the person has opened a question, and so has seen all that is
-	/// there. Returns whether anything was new.
+	/// Notes that the person has opened a question and seen this many of the
+	/// words said on it: one that came since is still new. Returns whether any
+	/// of them were.
 	///
 	/// # Errors
 	/// When the file cannot be written.
-	pub fn see_question(&mut self, project: &str, id: &str) -> Result<bool> {
-		let set = format!("seen = {LAST} WHERE {IS_NEW}");
-		self.change_question((project, id), &set, &[])
+	pub fn see_question(
+		&mut self,
+		project: &str,
+		id: &str,
+		read: usize,
+	) -> Result<bool> {
+		let read = i64::try_from(read).unwrap_or(i64::MAX);
+		let set = format!("seen = :given WHERE seen < :given AND {IS_NEW}");
+		self.change_question((project, id), &set, &[(":given", &read)])
 	}
 
 	/// The questions of a project that wait for the agent, the oldest first; of

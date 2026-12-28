@@ -1805,6 +1805,7 @@ impl Ledger {
 	/// # Errors
 	/// When the file cannot be read.
 	pub fn projects(&self) -> Result<Vec<ProjectSummary>> {
+		use questions::IS_NEW;
 		self.connection
 			.prepare(&format!(
 				"SELECT root,
@@ -1822,7 +1823,11 @@ impl Ledger {
 				     AND kind = 'decision' AND status = 'open'
 				     AND ({STANDING_ANSWER}) IS NULL
 				     AND NOT EXISTS (SELECT 1 FROM held_answers
-				       WHERE {HELD_FOR} AND {STANDS}))
+				       WHERE {HELD_FOR} AND {STANDS})),
+				   (SELECT COUNT(*) FROM questions WHERE project = root
+				     AND closed_at IS NULL),
+				   (SELECT COUNT(*) FROM questions WHERE project = root
+				     AND closed_at IS NULL AND {IS_NEW})
 				 FROM projects ORDER BY root"
 			))?
 			.query_map([], |row| {
@@ -1833,6 +1838,8 @@ impl Ledger {
 					beads: row.get(3)?,
 					held: row.get(4)?,
 					left: row.get(5)?,
+					questions: row.get(6)?,
+					answers: row.get(7)?,
 				})
 			})?
 			.collect::<rusqlite::Result<_>>()

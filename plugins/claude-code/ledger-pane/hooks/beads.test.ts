@@ -264,7 +264,7 @@ describe('promotion', () => {
   // decision bead and hand back the ID bd printed, or say why it could not.
   test('creates a decision bead and returns its ID', async () => {
     const stand = recorded(() => ok('probe-k2\n'))
-    expect(await BEADS.createDecision(stand.run, '/work', 'Which store?', 'Decided: SQLite')).toEqual({ id: 'probe-k2' })
+    expect(await BEADS.create(stand.run, '/work', 'decision', 'Which store?', 'Decided: SQLite')).toEqual({ id: 'probe-k2' })
     expect(stand.asked[0]?.argv).toEqual([
       'bd',
       'create',
@@ -274,6 +274,6 @@ describe('promotion', () => {
       '--silent',
     ])
     const refused = recorded(() => ({ exitCode: 1, stdout: '', stderr: 'Error: no database' }))
-    expect(await BEADS.createDecision(refused.run, '/work', 'x', 'y')).toEqual({ failure: 'bd create failed: Error: no database' })
+    expect(await BEADS.create(refused.run, '/work', 'task', 'x', 'y')).toEqual({ failure: 'bd create failed: Error: no database' })
   })
 })

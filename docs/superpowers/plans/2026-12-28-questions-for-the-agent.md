@@ -45,15 +45,15 @@ A question is in a topic, not in a ledger session. Whether it waits is worked ou
 
 **Files:** Modify `ledger-pane/src/view/{state,draw,screen}.rs`. Test: there and `tests/view.rs`.
 
-- [ ] Tests: the tab and its three lines as in the design's picture; `n` from any tab, Enter, `!`, closing; an answer is new until opened; one of more than a day is marked; who will get it is said.
-- [ ] They fail; implement; they pass. Commit.
+- [x] Tests: the tab and its three lines as in the design's picture; `n` from any tab, Enter, `!`, closing; an answer is new until opened; one of more than a day is marked; who will get it is said.
+- [x] They fail; implement; they pass. Commit.
 
 ### Task 3: The tab in the pane, and the step to a bead (A2)
 
 **Files:** Modify plugin `hooks/{register.tsx,beads.ts,model.ts}`; `ledger-pane/src/view/*` for `p` there, by the `bd` runner of `tracker.rs`.
 
-- [ ] Tests: the same acts in the pane; `p` asks, makes one bead and shows it with its status; `bd` missing or failing says so and the question stays; `p` twice makes one.
-- [ ] They fail; implement; they pass. Commit.
+- [x] Tests: the same acts in the pane; `p` asks, makes one bead and shows it with its status; `bd` missing or failing says so and the question stays; `p` twice makes one.
+- [x] They fail; implement; they pass. Commit.
 
 ### Task 4: Reaching the agent (A3)
 

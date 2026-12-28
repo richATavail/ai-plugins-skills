@@ -235,7 +235,16 @@ fn act(
 				.expect("it is written"),
 		),
 		"see" => {
-			changed(ledger.see_question(ROOT, &id).expect("it is written"))
+			// As many words as there are, where a case gives none.
+			let all = ledger.contents(ROOT).expect("it reads").questions;
+			let all = all.iter().find(|one| one.id == id);
+			let all = all.map_or(0, |one| one.said.len());
+			let read = step["read"].as_u64().map_or(all, |read| {
+				usize::try_from(read).expect("it is small")
+			});
+			changed(
+				ledger.see_question(ROOT, &id, read).expect("it is written"),
+			)
 		}
 		"open" => {
 			let recorded = ledger

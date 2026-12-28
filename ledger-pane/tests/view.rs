@@ -63,11 +63,27 @@ impl Shown {
 		Self::within(database, options, None)
 	}
 
+	/// The same with more options, where programs of the test's own in a folder
+	/// are found first.
+	fn with_path(database: &Path, options: &[&str], first: &Path) -> Self {
+		Self::started(database, options, None, Some(first))
+	}
+
 	/// The same, started in a folder; else in the person's home.
 	fn within(
 		database: &Path,
 		options: &[&str],
 		folder: Option<&Path>,
+	) -> Self {
+		Self::started(database, options, folder, None)
+	}
+
+	/// Starts the view with all of that.
+	fn started(
+		database: &Path,
+		options: &[&str],
+		folder: Option<&Path>,
+		first: Option<&Path>,
 	) -> Self {
 		let home = TempDir::new().expect("a folder can be made");
 		let size = PtySize {
@@ -85,6 +101,10 @@ impl Shown {
 		command.env("HOME", home.path());
 		command.env("TERM", "xterm-256color");
 		command.env_remove("NO_COLOR");
+		if let Some(first) = first {
+			let path = std::env::var("PATH").unwrap_or_default();
+			command.env("PATH", format!("{}:{path}", first.display()));
+		}
 		let child = pair.slave.spawn_command(command).expect("it starts");
 		drop(pair.slave);
 		let mut reader = pair.master.try_clone_reader().expect("it is read");
@@ -1590,4 +1610,158 @@ fn it_ends_with_its_terminal_though_nobody_tells_it() {
 		thread::sleep(Duration::from_millis(20));
 	}
 	let _ = child.wait();
+}
+
+/// Gives the view a `bd` of the test's own, found first, that notes how it was
+/// called. The view is to be started with [`Shown::with_path`].
+fn bd(folder: &Path, script: &str) {
+	use std::os::unix::fs::PermissionsExt;
+	let path = folder.join("bd");
+	let script = format!(
+		"#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}/called'\n{script}\n",
+		folder.display()
+	);
+	fs::write(&path, script).expect("it is written");
+	fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+		.expect("it can be run");
+}
+
+/// How often such a `bd` was asked to create a bead.
+fn created(folder: &Path) -> usize {
+	let called = fs::read_to_string(folder.join("called"));
+	let called = called.unwrap_or_default();
+	called.lines().filter(|line| *line == "create").count()
+}
+
+/// A ledger with the tests' project in a folder that is there, where `bd` can
+/// be run, and one decision in it.
+fn in_a_folder(held: &Held) -> (TempDir, Project) {
+	let folder = TempDir::new().expect("a folder can be made");
+	let root = folder.path().canonicalize().expect("it is there");
+	let project = Project {
+		root: root.to_string_lossy().into_owned(),
+		remote: None,
+	};
+	held.ledger()
+		.open_decision(&project, None, "Which one?", &[])
+		.expect("it is written");
+	(folder, project)
+}
+
+/// A thought goes down from wherever the person is, is found in its tab, and
+/// its answer there too.
+#[test]
+fn a_question_for_the_agent_is_put_down_answered_and_closed() {
+	let held = Held::new();
+	asked(&held, "Which provider?");
+	let mut shown = Shown::new(&held.path);
+	shown.see("1 ?  0 ●");
+	shown.press("n");
+	shown.see("Go into a project first");
+	shown.press("\r");
+	shown.see("n ask");
+	shown.press("n");
+	shown.see("Ask the agent, in no topic");
+	shown.press("Why two copies?\r");
+	shown.see("is put down. No chat is open in this project");
+	let all = || held.ledger().contents(ROOT).expect("it reads").questions;
+	assert_eq!(all().len(), 1);
+	let id = all()[0].id.clone();
+	shown.press("L");
+	shown.see("[For the agent 1]");
+	shown.see("waits · now");
+	shown.see("c close");
+	shown.press("!");
+	shown.see(&format!("{id} is urgent"));
+	assert!(all()[0].is_urgent);
+	held.ledger()
+		.answer_question(ROOT, &id, "chat", ("One is old.", false))
+		.expect("it is written");
+	shown.see("[For the agent 1, 1 new]");
+	shown.see("One is old.");
+	assert!(all()[0].is_new);
+	shown.press("\r");
+	shown.see("[For the agent 1]");
+	assert!(!all()[0].is_new);
+	thread::sleep(Duration::from_secs(1));
+	shown.press("aDrop it?\r");
+	shown.see(&format!("Written on {id}"));
+	assert!(all()[0].waits);
+	shown.press("c");
+	shown.see(&format!("{id} is closed"));
+	assert!(all()[0].closed_at.is_some());
+	shown.press("q");
+	assert!(shown.end());
+}
+
+/// A bead is made once and only after a yes, and the question says how it
+/// stands. It is noted on the question also when the view is left meanwhile.
+#[test]
+fn a_question_becomes_one_bead() {
+	let held = Held::new();
+	let (folder, project) = in_a_folder(&held);
+	let id = held
+		.ledger()
+		.put_question(&project, None, "Could it\ntake a date?", false)
+		.expect("it is written");
+	bd(folder.path(), "sleep 1; echo ab-7");
+	let options = ["--tab", "questions"];
+	let mut shown = Shown::with_path(&held.path, &options, folder.path());
+	shown.see("1 for the agent");
+	shown.press("\r");
+	shown.see("Could it take a date?");
+	shown.see("p make a bead");
+	shown.press("p");
+	shown.see("Make a bead of");
+	shown.press("n");
+	shown.see("p make a bead");
+	assert_eq!(created(folder.path()), 0);
+	shown.press("p");
+	shown.see("Make a bead of");
+	shown.press("y");
+	shown.see("Making a bead of");
+	shown.press("p");
+	shown.see("is being made");
+	shown.press("q");
+	assert!(shown.end());
+	let contents = held.ledger().contents(&project.root).expect("it reads");
+	assert_eq!(contents.questions[0].bead.as_deref(), Some("ab-7"));
+	assert!(!contents.questions[0].waits);
+	assert_eq!(created(folder.path()), 1);
+	let called = fs::read_to_string(folder.path().join("called"));
+	let called = called.expect("it was called");
+	assert!(
+		called.contains("--title=Could it take a date?\n"),
+		"{called}"
+	);
+	assert!(called.contains(&format!("ledger as {id}.")), "{called}");
+	let bead = contents.items.iter().find(|item| item.id == "ab-7");
+	assert!(bead.is_some_and(ledger_pane::item::Item::is_bead));
+	let mut shown = Shown::with_path(&held.path, &options, folder.path());
+	shown.see("1 for the agent");
+	shown.press("\r");
+	shown.see("a bead · ab-7, open");
+}
+
+/// Where `bd` cannot, the question stays as it is, and it can be tried again.
+#[test]
+fn a_bead_that_cannot_be_made_is_said() {
+	let held = Held::new();
+	let (folder, project) = in_a_folder(&held);
+	held.ledger()
+		.put_question(&project, None, "Could it?", false)
+		.expect("it is written");
+	bd(folder.path(), "echo 'no beads database found' >&2; exit 1");
+	let options = ["--tab", "questions"];
+	let mut shown = Shown::with_path(&held.path, &options, folder.path());
+	shown.see("1 for the agent");
+	shown.press("\r");
+	shown.see("Could it?");
+	shown.press("py");
+	shown.see("no beads database found");
+	shown.see("p make a bead");
+	let contents = held.ledger().contents(&project.root).expect("it reads");
+	assert!(contents.questions[0].waits && contents.items.len() == 1);
+	shown.press("q");
+	assert!(shown.end());
 }

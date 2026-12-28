@@ -10,7 +10,7 @@
  * items beneath each, which is the topic's roll-up; a ledger session lists
  * its items.
  */
-import type { ClearTarget, Item, ItemKey, LedgerSession, RowKey, SessionKey, TierPath, Topic } from '../types'
+import type { ClearTarget, Item, ItemKey, LedgerSession, Question, RowKey, SessionKey, TierPath, Topic } from '../types'
 import { countLabel, isHeld, isOutstanding, isSameItem, projectName } from './model.ts'
 import type { Ledger } from './store.ts'
 
@@ -284,7 +284,7 @@ export const parentPath = (ledger: Ledger, path: TierPath): TierPath | null => {
   }
 }
 
-/** The tier a tier row drills into; null for an item row, which expands rather than drills. */
+/** The tier a tier row drills into; null for an item's or a question's row, which expands rather than drills. */
 export const pathOf = (key: RowKey): TierPath | null => {
   switch (key.row) {
     case 'project':
@@ -294,8 +294,25 @@ export const pathOf = (key: RowKey): TierPath | null => {
     case 'session':
       return { tier: 'session', project: key.project, session: key.session }
     case 'item':
+    case 'question':
       return null
   }
+}
+
+/** The questions for the agent beneath a tier, newest first: of a session those of its topic, as none is in a session. */
+export const questionsAt = (ledger: Ledger, path: TierPath): Question[] => {
+  if (path.tier === 'all') return ledger.questions
+  const topic = topicAt(ledger, path)
+
+  return ledger.questions.filter(one => one.project === path.project && (path.tier === 'project' || one.topic === topic))
+}
+
+/** The topic the person is at in a tier: the tier's own, or its session's; null for none. */
+export const topicAt = (ledger: Ledger, path: TierPath): string | null => {
+  if (path.tier === 'topic') return path.topic
+  if (path.tier !== 'session') return null
+
+  return ledger.sessions.find(one => one.project === path.project && one.id === path.session)?.topic ?? null
 }
 
 /**
@@ -369,6 +386,8 @@ export const isSameRow = (a: RowKey | null, b: RowKey | null): boolean => {
       return b.row === 'session' && a.session === b.session
     case 'item':
       return b.row === 'item' && isSameItem(a, b)
+    case 'question':
+      return b.row === 'question' && a.id === b.id
   }
 }
 
@@ -457,6 +476,7 @@ export const moveTarget = (ledger: Ledger, held: ItemKey, selected: RowKey | nul
     case 'topic':
       return { into: 'new', topic: selected.topic }
     case 'project':
+    case 'question':
       return null
   }
 }

@@ -1,0 +1,795 @@
+//! What the person asks the agent, as the view has it: the tab that lists it,
+//! and what each key does to one.
+
+use std::time::Instant;
+
+use super::{
+	Act, Contents, Count, Done, Gathering, Mode, Place, Row, State, Tab,
+};
+use crate::{
+	chats::Chat,
+	item::{Question, Speaker, Word},
+	text::{plain_line, trim},
+	view::field::Field,
+};
+
+/// What a new question is called while it has no ID.
+const NEW: &str = "a new question";
+
+/// How long one may wait until that is marked, in seconds.
+const LATE: i64 = 24 * 60 * 60;
+
+/// Whom a question is written by, and to what.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Asking {
+	/// The project's folder.
+	pub(crate) root: String,
+	/// The topic a new one goes in; `None` for none.
+	pub(crate) topic: Option<String>,
+	/// The question that more is written on; `None` for a new one.
+	pub(crate) of: Option<String>,
+}
+
+impl Asking {
+	/// What it is written for, as it is named to the person. There is one new
+	/// question of a project's at a time, whichever topic it was begun in.
+	pub(crate) fn name(&self) -> &str {
+		self.of.as_deref().unwrap_or(NEW)
+	}
+}
+
+/// What the keys of a question go by, as it was read: how much was said on it,
+/// whether it is urgent and closed, and its bead.
+pub(super) type AsRead = (usize, bool, bool, Option<String>);
+
+/// See [`AsRead`].
+pub(super) fn as_read(question: &Question) -> AsRead {
+	let is_closed = question.closed_at.is_some();
+	let said = question.said.len();
+	(said, question.is_urgent, is_closed, question.bead.clone())
+}
+
+/// Whether a question has waited for too long without the person being told.
+pub(crate) fn is_late(question: &Question, age: Option<i64>) -> bool {
+	question.waits && age.is_some_and(|age| age > LATE)
+}
+
+/// Since when a question is as it is: since the first of the person's words
+/// that the agent has not answered, or since the last that was said. Where the
+/// agent answered while the person wrote, the first of those is not known here
+/// and the last is taken.
+pub(crate) fn since(question: &Question) -> &str {
+	let said = &question.said;
+	let first = if question.waits {
+		let own = |one: &&Word| one.who == Speaker::Person;
+		said.iter().rev().take_while(own).last()
+	} else {
+		None
+	};
+	let one = first.or(said.last());
+	one.map_or(&question.created_at, |one| &one.at)
+}
+
+impl Count {
+	/// Counts these questions too.
+	pub(super) fn with<'a>(
+		mut self,
+		questions: impl IntoIterator<Item = &'a Question>,
+	) -> Self {
+		let open = questions.into_iter().filter(|it| it.closed_at.is_none());
+		for one in open {
+			self.questions += 1;
+			self.answers += usize::from(one.is_new);
+		}
+		self
+	}
+}
+
+/// The questions of a topic, `None` for those in none.
+pub(super) fn in_topic<'a>(
+	contents: &'a Contents,
+	topic: Option<&'a str>,
+) -> impl Iterator<Item = &'a Question> {
+	let all = contents.questions.iter();
+	all.filter(move |it| it.topic.as_deref() == topic)
+}
+
+impl Gathering<'_> {
+	/// Adds the questions of a topic: what is new or waits is not sorted
+	/// before the rest, so that none moves as it is answered.
+	fn questions(&mut self, topic: Option<&str>) {
+		for one in in_topic(self.contents, topic) {
+			if self.shows_done || one.closed_at.is_none() {
+				self.rows.push(Row::Question(Box::new(one.clone())));
+			} else {
+				self.hidden += 1;
+			}
+		}
+	}
+
+	/// Adds the questions of a place: of a project beneath their topics, and
+	/// of a ledger session those of its topic, as none is in a session.
+	pub(super) fn questions_at(&mut self, place: &Place) {
+		let contents = self.contents;
+		match place {
+			Place::All => {}
+			Place::Topic(_, topic) => self.questions(topic.as_deref()),
+			Place::Session(_, id) => {
+				let mut sessions = contents.sessions.iter();
+				let session = sessions.find(|it| it.id == *id);
+				self.questions(session.and_then(|it| it.topic.as_deref()));
+			}
+			Place::Project(_) => {
+				let topics = contents.topics.iter();
+				let topics = topics
+					.map(|it| (Some(it.id.as_str()), &*it.name, it.is_archived))
+					.chain([(None, "Unsorted", false)]);
+				for (id, name, is_archived) in topics {
+					let at = self.rows.len();
+					self.questions(id);
+					if self.rows.len() == at {
+						continue;
+					}
+					let count = Count::in_topic(contents, id);
+					let row = Row::Topic {
+						id: id.map(str::to_owned),
+						name: name.to_owned(),
+						is_archived,
+						count,
+					};
+					self.rows.insert(at, row);
+				}
+			}
+		}
+	}
+}
+
+impl State {
+	/// The selected question, if one is selected.
+	pub(crate) fn question(&self) -> Option<&Question> {
+		match self.rows.get(self.selected) {
+			Some(Row::Question(question)) => Some(question),
+			_ => None,
+		}
+	}
+
+	/// The topic a new question goes in: the one the person is at. A project's
+	/// list has all of them, and which row is selected there may be nobody's
+	/// choice: its topic counts where a chat is open in it, or where the open
+	/// chats are not all in one other. `None` for none.
+	fn topic_to_ask_in(&self) -> Option<String> {
+		let here = self.topic_here();
+		if !matches!(self.place, Place::Project(_)) || self.chats.is_empty() {
+			return here;
+		}
+		let sessions = self.contents().map_or(&[][..], |it| &it.sessions);
+		let mut open: Vec<Option<&str>> = self
+			.chats
+			.iter()
+			.filter_map(|chat| {
+				let id = chat.session.as_ref()?;
+				let session = sessions.iter().find(|it| it.id == *id)?;
+				Some(session.topic.as_deref())
+			})
+			.collect();
+		open.sort_unstable();
+		open.dedup();
+		match &*open {
+			[one] if *one != here.as_deref() => one.map(str::to_owned),
+			_ => here,
+		}
+	}
+
+	/// Tab in the field of a new question: has it go in the next topic, those put
+	/// away left out, and after the last in none.
+	pub(super) fn next_topic(&mut self) {
+		let topics = self.contents().map_or(&[][..], |it| &it.topics);
+		let all: Vec<Option<String>> = topics
+			.iter()
+			.filter(|topic| !topic.is_archived)
+			.map(|topic| Some(topic.id.clone()))
+			.chain([None])
+			.collect();
+		if let Mode::Asking(asking, _) = &mut self.mode {
+			let at = all.iter().position(|one| *one == asking.topic);
+			let next = at.map_or(0, |at| (at + 1) % all.len());
+			asking.topic.clone_from(&all[next]);
+		}
+	}
+
+	/// The topic the person is at: that of the place, or in a project that of
+	/// the selected row. `None` for none.
+	fn topic_here(&self) -> Option<String> {
+		let contents = self.contents()?;
+		let of_session = |id: &str| {
+			let mut sessions = contents.sessions.iter();
+			sessions
+				.find(|it| it.id == id)
+				.and_then(|it| it.topic.clone())
+		};
+		match &self.place {
+			Place::All => None,
+			Place::Topic(_, topic) => topic.clone(),
+			Place::Session(_, id) => of_session(id),
+			Place::Project(_) => match self.rows.get(self.selected)? {
+				Row::Project(_) => None,
+				Row::Topic { id, .. } => id.clone(),
+				Row::Session { id, .. } => of_session(id),
+				Row::Item(item) => of_session(&item.ledger_session),
+				Row::Question(question) => question.topic.clone(),
+			},
+		}
+	}
+
+	/// How a topic is named in a sentence.
+	pub(crate) fn topic_words(&self, topic: Option<&str>) -> String {
+		topic.and_then(|id| self.topic_name(id)).map_or_else(
+			|| "no topic".to_owned(),
+			|name| format!("topic {}", plain_line(name)),
+		)
+	}
+
+	/// The open chats that a question of this topic may go to: those of the
+	/// topic, and for one in no topic, where no such chat is open, any.
+	fn takers(&self, topic: Option<&str>) -> Vec<&Chat> {
+		let sessions = self.contents().map_or(&[][..], |it| &it.sessions);
+		let of = |chat: &Chat| {
+			let id = chat.session.as_ref()?;
+			sessions.iter().find(|it| it.id == *id)?.topic.as_deref()
+		};
+		let own: Vec<&Chat> =
+			self.chats.iter().filter(|it| of(it) == topic).collect();
+		if own.is_empty() && topic.is_none() {
+			return self.chats.iter().collect();
+		}
+		own
+	}
+
+	/// Who gets a question of this topic, and when, in a sentence.
+	pub(crate) fn who_gets(
+		&self,
+		topic: Option<&str>,
+		is_urgent: bool,
+	) -> String {
+		let when = if is_urgent {
+			"at once"
+		} else {
+			"when its work allows"
+		};
+		match &*self.takers(topic) {
+			[] => {
+				let of = topic.map_or_else(
+					|| "in this project".to_owned(),
+					|_| format!("in {}", self.topic_words(topic)),
+				);
+				format!("No chat is open {of}: the next one there gets it.")
+			}
+			[one] => {
+				let name = self.chat_name(one.session.as_deref());
+				format!("Goes to {name}, {when}.")
+			}
+			all => format!(
+				"Goes to one of the {} chats open for {}, {when}.",
+				all.len(),
+				self.topic_words(topic)
+			),
+		}
+	}
+
+	/// `n`: begins a question to the agent, or goes on with the one begun.
+	pub(super) fn ask(&mut self) {
+		let Some(root) = self.project().map(str::to_owned) else {
+			self.say("Go into a project first, to ask its agent.", true);
+			return;
+		};
+		if self.contents().is_none() {
+			self.say("There is no ledger yet that could keep it.", true);
+			return;
+		}
+		let topic = self.topic_to_ask_in();
+		self.begin(Asking {
+			root,
+			topic,
+			of: None,
+		});
+	}
+
+	/// `a`: writes more on the selected question.
+	pub(super) fn write_on(&mut self) {
+		let Some((question, root)) = self.question().zip(self.project()) else {
+			return;
+		};
+		self.begin(Asking {
+			root: root.to_owned(),
+			topic: question.topic.clone(),
+			of: Some(question.id.clone()),
+		});
+	}
+
+	/// Opens the field for this, with what was typed for it before.
+	fn begin(&mut self, asking: Asking) {
+		let text = self.draft(&asking.root, asking.name(), None);
+		self.mode = Mode::Asking(Box::new(asking), Field::new(text));
+	}
+
+	/// `c`: closes the selected question.
+	pub(super) fn close_question(&mut self) -> Option<Act> {
+		let question = self.question()?;
+		if question.closed_at.is_some() {
+			let words = format!(
+				"{} is closed already. a writes more on it and opens it again.",
+				question.id
+			);
+			self.say(words, true);
+			return None;
+		}
+		let id = question.id.clone();
+		Some(Act::Close(self.project()?.to_owned(), id))
+	}
+
+	/// `!`: marks the selected question urgent, or takes that back.
+	pub(super) fn turn_urgent(&mut self) -> Option<Act> {
+		let question = self.question()?;
+		if !question.waits {
+			let words = format!("{} does not wait for the agent.", question.id);
+			self.say(words, true);
+			return None;
+		}
+		let gets = self.who_gets(question.topic.as_deref(), true);
+		let (id, is_urgent) = (question.id.clone(), !question.is_urgent);
+		let words = if is_urgent {
+			format!("{id} is urgent. {gets}")
+		} else {
+			format!("{id} is not urgent any more.")
+		};
+		let root = self.project()?.to_owned();
+		Some(Act::Urgent(root, id, is_urgent, words))
+	}
+
+	/// `p`: asks whether to make a bead of the selected question.
+	pub(super) fn ask_promotion(&mut self) {
+		let Some((question, root)) = self.question().zip(self.project()) else {
+			return;
+		};
+		let is_made = self
+			.making
+			.contains(&(root.to_owned(), question.id.clone()));
+		let words = match &question.bead {
+			Some(bead) => {
+				format!("{} is bead {} already.", question.id, plain_line(bead))
+			}
+			None if is_made => {
+				format!("A bead of {} is being made.", question.id)
+			}
+			None => {
+				let question = Box::new(question.clone());
+				self.mode = Mode::Promoting(root.to_owned(), question);
+				return;
+			}
+		};
+		self.say(words, true);
+	}
+
+	/// Goes to a question of the project that is shown, and opens it. Returns
+	/// whether there is one of this ID.
+	pub(super) fn show_question(&mut self, id: &str) -> bool {
+		let questions = self.contents().map_or(&[][..], |it| &it.questions);
+		let Some(found) = questions.iter().find(|it| it.id == id) else {
+			return false;
+		};
+		let is_closed = found.closed_at.is_some();
+		let Some(root) = self.project().map(str::to_owned) else {
+			return false;
+		};
+		self.shows_done |= is_closed;
+		self.tab = Tab::Questions;
+		self.go(Place::Project(root));
+		self.select(Some(&super::Key::Question(id.to_owned())));
+		self.is_open = true;
+		true
+	}
+
+	/// That the person has seen all that was said on the selected question,
+	/// where something was new to them.
+	pub(super) fn see(&self) -> Option<Act> {
+		let question = self.question().filter(|it| it.is_new)?;
+		let (id, read) = (question.id.clone(), question.said.len());
+		Some(Act::See(self.project()?.to_owned(), id, read))
+	}
+
+	/// What the text of the field of a question is to do, when it can be sent.
+	/// A new one that begins with an exclamation mark is urgent.
+	pub(super) fn send_question(&mut self) -> Option<Act> {
+		let Mode::Asking(asking, field) = &self.mode else {
+			return None;
+		};
+		let text = trim(field.text());
+		let (is_urgent, text) = match text.strip_prefix('!') {
+			Some(rest) if asking.of.is_none() => (true, trim(rest)),
+			_ => (false, text),
+		};
+		if text.is_empty() {
+			let words = "Write something, or press Esc to leave it.";
+			self.say(words, true);
+			return None;
+		}
+		let (root, text) = (asking.root.clone(), text.to_owned());
+		Some(if let Some(id) = &asking.of {
+			let found = self
+				.contents()
+				.and_then(|all| all.questions.iter().find(|it| it.id == *id));
+			let is_urgent = found.is_some_and(|it| it.is_urgent);
+			let gets = self.who_gets(asking.topic.as_deref(), is_urgent);
+			Act::WriteOn(root, id.clone(), text, gets)
+		} else {
+			let topic = asking.topic.clone();
+			let gets = self.who_gets(topic.as_deref(), is_urgent);
+			Act::Ask(root, topic, (text, is_urgent), gets)
+		})
+	}
+
+	/// Notes that a bead is being made of a question of the project's.
+	pub(crate) fn makes(&mut self, root: &str, id: &str) {
+		self.making.push((root.to_owned(), id.to_owned()));
+		self.say(format!("Making a bead of {id} …"), false);
+	}
+
+	/// Takes what came of making one.
+	pub(crate) fn made(&mut self, root: &str, id: &str, done: Done) {
+		self.making.retain(|(at, one)| at != root || one != id);
+		match done {
+			Done::Yes(words) => self.say(words, false),
+			Done::No(words) => {
+				self.say(words, true);
+				// Nobody waits for it at the keyboard, as for what a key does.
+				self.noticed = Some(Instant::now());
+			}
+			Done::Moved(..) | Done::Quietly => {}
+		}
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use ratatui::crossterm::event::{KeyCode, KeyEvent};
+
+	use super::*;
+	use crate::{
+		item::{ProjectSummary, Session, Topic},
+		view::state::{Held, Key, Seen},
+	};
+
+	/// The project of the tests.
+	const ROOT: &str = "/work/app";
+
+	/// A question in a topic, that waits.
+	fn question(id: &str, topic: Option<&str>) -> Question {
+		Question {
+			id: id.to_owned(),
+			topic: topic.map(str::to_owned),
+			said: vec![word(Speaker::Person, "Why?", "2026-12-28T10:00:00Z")],
+			is_urgent: false,
+			waits: true,
+			is_new: false,
+			bead: None,
+			plan_row: None,
+			told_to: None,
+			created_at: "2026-12-28T10:00:00Z".to_owned(),
+			closed_at: None,
+		}
+	}
+
+	/// Something said at a time.
+	fn word(who: Speaker, words: &str, at: &str) -> Word {
+		Word {
+			who,
+			words: words.to_owned(),
+			is_asking: false,
+			at: at.to_owned(),
+		}
+	}
+
+	/// The same question, with an answer that is new.
+	fn answered(mut question: Question) -> Question {
+		let answer = word(Speaker::Agent, "So.", "2026-12-28T11:00:00Z");
+		question.said.push(answer);
+		(question.waits, question.is_new) = (false, true);
+		question
+	}
+
+	/// A project with two topics and a chat's ledger session in each, and one
+	/// in no topic.
+	fn held(questions: Vec<Question>) -> Held {
+		let topic = |id: &str, name: &str| Topic {
+			id: id.to_owned(),
+			name: name.to_owned(),
+			is_archived: false,
+		};
+		let session = |id: &str, topic: Option<&str>| Session {
+			id: id.to_owned(),
+			name: "Dec 28".to_owned(),
+			topic: topic.map(str::to_owned),
+		};
+		let project = ProjectSummary {
+			root: ROOT.to_owned(),
+			decisions: 0,
+			tickets: 0,
+			beads: 0,
+			held: 0,
+			left: 0,
+			questions: 0,
+			answers: 0,
+		};
+		let contents = Contents {
+			questions,
+			topics: vec![topic("T-1", "export"), topic("T-2", "import")],
+			sessions: vec![
+				session("S-1", Some("T-1")),
+				session("S-2", Some("T-2")),
+				session("S-3", None),
+			],
+			..Contents::default()
+		};
+		Held::Ledger(vec![project], contents)
+	}
+
+	/// The view of a project with these questions, at their tab.
+	fn view(questions: Vec<Question>) -> State {
+		let mut state = State::new(Some(ROOT.to_owned()));
+		state.take(held(questions));
+		state.pick(Tab::Questions);
+		state.saw(Seen {
+			is_side: true,
+			page: 10,
+			..Seen::default()
+		});
+		state
+	}
+
+	/// Presses a key.
+	fn press(state: &mut State, code: KeyCode) -> Option<Act> {
+		state.key(KeyEvent::from(code))
+	}
+
+	/// Presses the keys of a text.
+	fn enter(state: &mut State, text: &str) -> Option<Act> {
+		let mut act = None;
+		for one in text.chars() {
+			act = press(state, KeyCode::Char(one));
+		}
+		act
+	}
+
+	/// An open chat whose ledger session this is.
+	fn chat(session: &str) -> Chat {
+		Chat {
+			id: format!("chat of {session}"),
+			session: Some(session.to_owned()),
+			carries: Vec::new(),
+		}
+	}
+
+	/// The rows' names.
+	fn rows(state: &State) -> Vec<String> {
+		let name = |row: &Row| match row {
+			Row::Topic { name, .. } => name.clone(),
+			Row::Question(one) => one.id.clone(),
+			_ => "?".to_owned(),
+		};
+		state.rows.iter().map(name).collect()
+	}
+
+	#[test]
+	fn they_are_beneath_their_topics_and_closed_ones_are_hidden() {
+		let mut closed = question("Q-3", None);
+		closed.closed_at = Some("2026-12-28T12:00:00Z".to_owned());
+		let all = vec![
+			question("Q-1", Some("T-1")),
+			answered(question("Q-2", None)),
+			closed,
+		];
+		let mut state = view(all);
+		assert_eq!(rows(&state), ["export", "Q-1", "Unsorted", "Q-2"]);
+		assert_eq!((state.hidden, state.selected), (1, 1));
+		let count = state.waiting();
+		assert_eq!((count.questions, count.answers), (2, 1));
+		assert_eq!(Tab::All.of(count), 0);
+		enter(&mut state, "s");
+		assert_eq!(rows(&state).last().expect("rows"), "Q-3");
+		// A session has none of its own, and shows those of its topic.
+		state.place = Place::Session(ROOT.to_owned(), "S-1".to_owned());
+		state.regather();
+		assert_eq!(rows(&state), ["Q-1"]);
+		assert_eq!(state.waiting().questions, 1);
+	}
+
+	/// It goes in the topic the person is at, from whichever tab.
+	#[test]
+	fn one_is_put_down_from_any_tab() {
+		for tab in Tab::ALL {
+			let mut state = view(vec![question("Q-1", Some("T-2"))]);
+			state.place = Place::Topic(ROOT.to_owned(), Some("T-1".into()));
+			state.chats = vec![chat("S-1"), chat("S-2")];
+			state.regather();
+			state.pick(tab);
+			enter(&mut state, "nHow long?");
+			assert!(state.is_writing());
+			let act = press(&mut state, KeyCode::Enter);
+			let Some(Act::Ask(root, topic, said, gets)) = act else {
+				panic!("it is put down");
+			};
+			assert_eq!((&*root, topic.as_deref()), (ROOT, Some("T-1")));
+			assert_eq!(said, ("How long?".to_owned(), false));
+			assert!(gets.contains("S-1 \"Dec 28\" in export"), "{gets}");
+		}
+		// In a project it goes with the row, and nowhere without a project.
+		let mut state = view(vec![question("Q-1", Some("T-2"))]);
+		enter(&mut state, "n! Now?");
+		let act = press(&mut state, KeyCode::Enter);
+		let said = ("Now?".to_owned(), true);
+		assert!(matches!(act, Some(Act::Ask(_, Some(topic), one, _))
+			if topic == "T-2" && one == said));
+		let mut state = State::new(None);
+		enter(&mut state, "n");
+		assert!(!state.is_writing() && state.notice.is_some());
+	}
+
+	/// The thought must not be lost by going elsewhere or by an error.
+	#[test]
+	fn what_is_typed_is_kept_until_it_is_put_down() {
+		let mut state = view(vec![question("Q-1", Some("T-1"))]);
+		enter(&mut state, "nHow");
+		press(&mut state, KeyCode::Esc);
+		assert_eq!(state.typed(), [(NEW.to_owned(), "How".to_owned())]);
+		enter(&mut state, "aMore");
+		assert_eq!(state.unsent().len(), 2);
+		press(&mut state, KeyCode::Esc);
+		enter(&mut state, "n");
+		assert!(press(&mut state, KeyCode::Enter).is_some());
+		state.done(Done::No("The disk is full.".to_owned()));
+		assert!(state.is_writing());
+		state.done(Done::Yes("It is put down.".to_owned()));
+		assert_eq!(state.typed(), [("Q-1".to_owned(), "More".to_owned())]);
+		// Nothing, or only the mark, is no question.
+		for nothing in ["n ", "n!"] {
+			enter(&mut state, nothing);
+			assert_eq!(press(&mut state, KeyCode::Enter), None);
+			assert!(state.is_writing());
+			for _ in nothing.chars().skip(1) {
+				press(&mut state, KeyCode::Backspace);
+			}
+			press(&mut state, KeyCode::Esc);
+		}
+	}
+
+	#[test]
+	fn each_key_does_its_part_to_the_selected_one() {
+		let mut state = view(vec![question("Q-1", None)]);
+		state.chats = vec![chat("S-2")];
+		let (root, id) = (ROOT.to_owned(), "Q-1".to_owned());
+		let act = enter(&mut state, "c");
+		assert_eq!(act, Some(Act::Close(root.clone(), id.clone())));
+		let act = enter(&mut state, "!");
+		assert!(matches!(act, Some(Act::Urgent(_, _, true, words))
+			if words.contains("at once")));
+		enter(&mut state, "aAnd?");
+		let act = press(&mut state, KeyCode::Enter);
+		assert!(matches!(act, Some(Act::WriteOn(_, one, words, _))
+			if one == id && words == "And?"));
+		state.done(Done::Quietly);
+		press(&mut state, KeyCode::Esc);
+		// A bead only after a yes.
+		enter(&mut state, "p");
+		assert_eq!(enter(&mut state, "n"), None);
+		assert_eq!(state.mode, Mode::List);
+		enter(&mut state, "p");
+		let act = enter(&mut state, "y");
+		assert!(matches!(act, Some(Act::Promote(at, one))
+			if at == root && one.id == id));
+		// And one, however often it is pressed.
+		state.makes(&root, &id);
+		enter(&mut state, "p");
+		assert_eq!(state.mode, Mode::List);
+		state.made(&root, &id, Done::No("bd was not found".to_owned()));
+		enter(&mut state, "p");
+		assert!(matches!(state.mode, Mode::Promoting(..)));
+	}
+
+	#[test]
+	fn an_answer_is_new_until_it_is_opened() {
+		let mut state = view(vec![question("Q-1", None)]);
+		assert_eq!(press(&mut state, KeyCode::Enter), None);
+		assert!(state.is_open);
+		// It comes while the question is open, just as `c` is pressed.
+		state.take(held(vec![answered(question("Q-1", None))]));
+		assert_eq!(enter(&mut state, "c"), None);
+		assert!(state.question().is_some_and(|it| it.is_new));
+		let act = press(&mut state, KeyCode::Enter);
+		let seen = Act::See(ROOT.to_owned(), "Q-1".to_owned(), 2);
+		assert_eq!(act, Some(seen.clone()));
+		state.is_open = false;
+		assert_eq!(state.click(state.selected), Some(seen));
+	}
+
+	/// Foreman goes to one by its ID, a closed one too.
+	#[test]
+	fn one_is_gone_to_by_its_id() {
+		let mut closed = question("Q-1", Some("T-1"));
+		closed.closed_at = Some("2026-12-28T12:00:00Z".to_owned());
+		let mut state = view(vec![closed]);
+		state.pick(Tab::All);
+		state.show("Q-1", None);
+		assert_eq!(state.selected_key(), Some(Key::Question("Q-1".into())));
+		assert!(state.is_open && state.tab == Tab::Questions);
+	}
+
+	/// The first topic of a project is selected by itself, and nobody may ever
+	/// answer there.
+	#[test]
+	fn in_a_project_one_goes_where_a_chat_is_open() {
+		let topic = |chats: &[&str], tabs: usize| {
+			let mut state = view(vec![question("Q-1", Some("T-1"))]);
+			state.chats = chats.iter().map(|it| chat(it)).collect();
+			enter(&mut state, "nHow?");
+			for _ in 0..tabs {
+				press(&mut state, KeyCode::Tab);
+			}
+			let Some(Act::Ask(_, topic, (words, _), _)) =
+				press(&mut state, KeyCode::Enter)
+			else {
+				panic!("it is put down");
+			};
+			assert_eq!(words, "How?");
+			topic
+		};
+		let first = Some("T-1".to_owned());
+		let second = Some("T-2".to_owned());
+		assert_eq!(topic(&[], 0), first);
+		assert_eq!(topic(&["S-2"], 0), second);
+		assert_eq!(topic(&["S-3"], 0), None);
+		assert_eq!(topic(&["S-1", "S-2"], 0), first);
+		assert_eq!(topic(&["S-2", "S-3"], 0), first);
+		// And the person has the last word.
+		assert_eq!(topic(&["S-2"], 1), None);
+		assert_eq!(topic(&["S-2"], 2), first);
+		// More on one that is there goes where that is.
+		let mut state = view(vec![question("Q-1", Some("T-1"))]);
+		enter(&mut state, "aSo");
+		press(&mut state, KeyCode::Tab);
+		assert!(matches!(&state.mode, Mode::Asking(asking, _)
+			if asking.topic.as_deref() == Some("T-1")));
+	}
+
+	#[test]
+	fn it_is_said_who_gets_one() {
+		let mut state = view(Vec::new());
+		let gets = |state: &State, topic| state.who_gets(topic, false);
+		assert_eq!(
+			gets(&state, Some("T-1")),
+			"No chat is open in topic export: the next one there gets it."
+		);
+		state.chats = vec![chat("S-2")];
+		assert!(gets(&state, Some("T-1")).starts_with("No chat"));
+		// One in no topic would wait for ever where every chat is in one.
+		assert!(gets(&state, None).contains("S-2"));
+		state.chats.push(chat("S-3"));
+		assert!(gets(&state, None).contains("S-3"));
+		state.chats.push(chat("S-3"));
+		assert!(gets(&state, None).contains("one of the 2 chats"));
+	}
+
+	#[test]
+	fn it_waits_since_the_first_word_without_an_answer() {
+		let mut one = answered(question("Q-1", None));
+		assert_eq!(since(&one), "2026-12-28T11:00:00Z");
+		one.said
+			.push(word(Speaker::Person, "And", "2026-12-28T12:00:00Z"));
+		one.said
+			.push(word(Speaker::Person, "so?", "2026-12-28T13:00:00Z"));
+		one.waits = true;
+		assert_eq!(since(&one), "2026-12-28T12:00:00Z");
+		assert!(!is_late(&one, Some(LATE)) && is_late(&one, Some(LATE + 1)));
+		one.waits = false;
+		assert!(!is_late(&one, Some(LATE + 1)));
+	}
+}

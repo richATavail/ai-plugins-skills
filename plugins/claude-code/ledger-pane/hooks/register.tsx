@@ -23,6 +23,7 @@ import type { EngineInterface, PromptOrigin, Register, Timer } from 'claude-code
 
 import type {
   AsRead,
+  Asking,
   ClearTarget,
   CommandResult,
   CommandRunner,
@@ -35,6 +36,7 @@ import type {
   LiveTracker,
   Naming,
   Question,
+  QuestionKey,
   RowKey,
   SessionKey,
   TicketItem,
@@ -102,13 +104,16 @@ import {
   moveTarget,
   parentPath,
   pathOf,
+  questionsAt,
   recentTopics,
+  sessionsIn,
   tierView,
+  topicAt,
 } from './tiers.ts'
 import type { MoveTarget } from './tiers.ts'
 import { OFF_WORDS, SWITCH_FILE, switchIn, switchedWords } from './switch.ts'
 import { COPY_FOLDER, terminalWords } from './terminal.ts'
-import { ANSWER_SCHEMA, answerRequest, replyWords } from './questions.ts'
+import { ANSWER_SCHEMA, answerRequest, beadOf, isLate, questionDetail, questionRow, replyWords, typedQuestion, whoGets } from './questions.ts'
 import { TICKET_SCHEMA, ticketDetail, ticketRequest } from './tickets.ts'
 import type { TicketRequest } from './tickets.ts'
 import { NO_SETTINGS, commandFor, isCheckable, liveTrackersOf, parseTrackers, plainContent, plainLine, plainReason, plainText, readContent, readStatus, ticketsToCheck } from './trackers.ts'
@@ -191,6 +196,10 @@ const clearingItemAtom = atom({ plugin: 'ledger-pane', key: 'clearingItem' } as 
 const takingBackAtom = atom({ plugin: 'ledger-pane', key: 'takingBack' } as const, null)
 const detailAtom = atom({ plugin: 'ledger-pane', key: 'detail' } as const, null)
 const movingAtom = atom({ plugin: 'ledger-pane', key: 'moving' } as const, null)
+const askingShownAtom = atom({ plugin: 'ledger-pane', key: 'isAskingShown' } as const, false)
+const askingAtom = atom({ plugin: 'ledger-pane', key: 'asking' } as const, null)
+const beadingAtom = atom({ plugin: 'ledger-pane', key: 'beading' } as const, null)
+const openedAtom = atom({ plugin: 'ledger-pane', key: 'opened' } as const, null)
 const promptOpenAtom = atom({ plugin: 'ledger-pane', key: 'isPromptOpen' } as const, false)
 
 // The tracker beads come from; the only place the hooks name it.
@@ -296,6 +305,10 @@ let clearedChats: readonly string[] = []
 // and the ID and awaited chats that none was found for since a turn last ended.
 let carried: { id: string; from: readonly string[] } | null = null
 let foundNone: string | null = null
+// The questions a bead is being made of, by project and ID.
+const beingMade = new Set<string>()
+// What is typed in the field of a question, as `typedReply` is for a reply.
+let typedAsking = ''
 // Each project's issue prefix, or null where the tracker gave none.
 const prefixes = new Map<string, string | null>()
 
@@ -1444,6 +1457,8 @@ async function closePrompts($: EngineInterface): Promise<void> {
   await update($, clearingAtom, () => null)
   await update($, clearingItemAtom, () => null)
   await update($, takingBackAtom, () => null)
+  await update($, askingAtom, () => null)
+  await update($, beadingAtom, () => null)
 }
 
 /** Shows another tier, with nothing selected. */
@@ -1452,6 +1467,7 @@ async function navigate($: EngineInterface, path: TierPath): Promise<void> {
   await update($, selectedAtom, () => null)
   await update($, detailAtom, () => null)
   await update($, promptOpenAtom, () => false)
+  await update($, openedAtom, () => null)
   await closePrompts($)
 }
 
@@ -1459,6 +1475,7 @@ async function navigate($: EngineInterface, path: TierPath): Promise<void> {
 async function select($: EngineInterface, key: RowKey): Promise<void> {
   await update($, selectedAtom, () => key)
   await update($, detailAtom, () => null)
+  await update($, openedAtom, () => null)
   await closePrompts($)
 }
 
@@ -1487,7 +1504,7 @@ async function focusRow($: EngineInterface, element: string | undefined): Promis
   } catch {
     return false
   }
-  if (!['project', 'topic', 'session', 'item'].includes(key.row)) return false
+  if (!['project', 'topic', 'session', 'item', 'question'].includes(key.row)) return false
   if (isSameRow(await read($, selectedAtom), key)) return false
   const drawn = new Promise<void>(tell => {
     awaitedRow = { key, tell }
@@ -1518,7 +1535,7 @@ function putBack($: EngineInterface, element: string): void {
  * field takes it only while the person has never moved it, and what they then
  * type would go to Claude's prompt.
  */
-function focusField($: EngineInterface, key: 'resolution' | 'reply' | 'naming' | 'pick-new'): void {
+function focusField($: EngineInterface, key: 'resolution' | 'reply' | 'naming' | 'pick-new' | 'asking'): void {
   ringMoves += 1
   // The host waits for the field to be drawn, which is after this press ends.
   $.clock.after(0, async () => {
@@ -1539,6 +1556,7 @@ async function press($: EngineInterface, key: RowKey): Promise<void> {
   const path = pathOf(key)
   if (path !== null) await navigate($, path)
   else if (key.row === 'item') await toggleDetail($, { project: key.project, tracker: key.tracker, id: key.id })
+  else if (key.row === 'question') await toggleQuestion($, { project: key.project, id: key.id })
 }
 
 /**
@@ -2153,7 +2171,7 @@ async function promote($: EngineInterface, key: ItemKey): Promise<void> {
   await update($, promotingAtom, () => null)
   const item = (await read($, itemsAtom)).find(one => isSameItem(one, key))
   if (item?.kind !== 'decision') return
-  const created = await TRACKER.createDecision(commands($), item.project, item.title, promotionDescription(item))
+  const created = await TRACKER.create(commands($), item.project, 'decision', item.title, promotionDescription(item))
   if ('failure' in created) {
     $.ui.toast(plainText(created.failure))
     return
@@ -2167,6 +2185,202 @@ async function promote($: EngineInterface, key: ItemKey): Promise<void> {
     $.ui.toast(isPromoted ? `Promoted ${item.id} to ${id}.` : `Created ${id}, but ${item.id} is no longer in the ledger.`)
   } catch (error) {
     await fail($, 'recording a promotion', error)
+  }
+  await reload($)
+}
+
+/** Whether two keys name the same question. */
+const isSameQuestion = (a: QuestionKey, b: QuestionKey): boolean => a.project === b.project && a.id === b.id
+
+/** The question of this key as the pane has it, or undefined when it is gone. */
+async function questionOf($: EngineInterface, key: QuestionKey): Promise<Question | undefined> {
+  return (await read($, questionsAtom)).find(one => isSameQuestion(one, key))
+}
+
+/** The selected question, if a question's row is selected and it is still there. */
+async function selectedQuestion($: EngineInterface): Promise<Question | undefined> {
+  const selected = await read($, selectedAtom)
+  return selected?.row === 'question' ? questionOf($, selected) : undefined
+}
+
+/** l: shows the questions for the agent in place of the items, or the items again. */
+async function switchQuestions($: EngineInterface): Promise<void> {
+  await update($, askingShownAtom, isOn => !isOn)
+  await update($, selectedAtom, () => null)
+  await update($, detailAtom, () => null)
+  await update($, openedAtom, () => null)
+  await closePrompts($)
+}
+
+/**
+ * Shows a question whole beneath its row, or folds it away. Either way the
+ * person has read what was there, and an answer that is new is so no more.
+ */
+async function toggleQuestion($: EngineInterface, key: QuestionKey): Promise<void> {
+  const question = await questionOf($, key)
+  if (question === undefined) return
+  await update($, openedAtom, now => (now !== null && isSameQuestion(now, key) ? null : key))
+  if (!question.isNew) return
+  try {
+    await store.seeQuestion(runner($), key, question.said.length)
+  } catch (error) {
+    await fail($, 'noting that an answer was read', error)
+  }
+  await reload($)
+}
+
+/** n: begins a question for the agent, in the topic shown. */
+async function askAgent($: EngineInterface): Promise<void> {
+  const path = await shownPath($)
+  if (path.tier === 'all') return
+  const topic = topicAt(await ledgerOf($), path)
+  await beginAsking($, { project: path.project, topic, of: null, draft: '', isSaving: false })
+}
+
+/** a: begins to write more on the selected question. */
+async function writeMore($: EngineInterface): Promise<void> {
+  const question = await selectedQuestion($)
+  if (question === undefined) return
+  await beginAsking($, { project: question.project, topic: question.topic, of: question.id, draft: '', isSaving: false })
+}
+
+/** Opens the field for what the person writes to the agent. */
+async function beginAsking($: EngineInterface, asking: Asking): Promise<void> {
+  await closePrompts($)
+  await update($, askingAtom, () => asking)
+  focusField($, 'asking')
+}
+
+/** Whether a question of this topic goes to this chat, as far as it can tell. */
+const isForThisChat = (ledger: Ledger, current: SessionKey | null, project: string, topic: string | null): boolean =>
+  current !== null && current.project === project && topicAt(ledger, { tier: 'session', ...current }) === topic
+
+/** Who gets a question of this topic, in a sentence. */
+async function getsWords($: EngineInterface, project: string, topic: string | null, isUrgent: boolean): Promise<string> {
+  const ledger = await ledgerOf($)
+  const name = ledger.topics.find(one => one.project === project && one.id === topic)?.name ?? null
+  return whoGets(isForThisChat(ledger, await read($, currentAtom), project, topic), name, isUrgent)
+}
+
+/**
+ * What the person wrote to the agent was entered; an empty text says nothing.
+ * Its field stays with it until it is saved, and one entered twice is saved
+ * once, as with a reply ({@link submitReply}).
+ */
+async function submitAsking($: EngineInterface, asking: Asking, text: string): Promise<void> {
+  const typed = asking.of === null ? typedQuestion(text) : text.trim() === '' ? null : { words: text.trim(), isUrgent: false }
+  const isSame = (now: Asking): boolean => now.project === asking.project && now.of === asking.of
+  let isTaken = false
+  await update($, askingAtom, now => {
+    isTaken = now !== null && !now.isSaving && isSame(now)
+    if (now === null || !isTaken) return now
+    return typed === null ? null : { ...now, isSaving: true }
+  })
+  if (!isTaken || typed === null) return
+  let said: string | null = null
+  try {
+    const run = runner($)
+    if (asking.of === null) {
+      const id = await store.putQuestion(run, { project: asking.project, topic: asking.topic, ...typed }, now())
+      said = `${id} is put down. ${await getsWords($, asking.project, asking.topic, typed.isUrgent)}`
+    } else {
+      const key = { project: asking.project, id: asking.of }
+      const isUrgent = (await questionOf($, key))?.isUrgent === true
+      said = (await store.writeOnQuestion(run, key, typed.words, now()))
+        ? `Written on ${asking.of}. ${await getsWords($, asking.project, asking.topic, isUrgent)}`
+        : `${asking.of} is not in the ledger any more.`
+    }
+  } catch (error) {
+    await fail($, 'saving a question', error)
+  }
+  if (said !== null) $.ui.toast(said)
+  await update($, askingAtom, now => {
+    if (now === null || !now.isSaving || !isSame(now)) return now
+    if (said !== null) return null
+    typedAsking = text
+    return { ...now, draft: text, isSaving: false }
+  })
+  await reload($)
+}
+
+/** Does something to the selected question, and says so; what `act` says is null when it changed nothing. */
+async function changeSelected($: EngineInterface, where: string, act: (question: Question, run: Runner) => Promise<string | null>): Promise<void> {
+  const question = await selectedQuestion($)
+  if (question === undefined) return
+  try {
+    $.ui.toast((await act(question, runner($))) ?? `${question.id} has changed meanwhile.`)
+  } catch (error) {
+    await fail($, where, error)
+  }
+  await reload($)
+}
+
+/** c: closes the selected question. */
+const closeSelected = ($: EngineInterface): Promise<void> =>
+  changeSelected($, 'closing a question', async (question, run) => ((await store.closeQuestion(run, question, now())) ? `${question.id} is closed.` : null))
+
+/** !: marks the selected question urgent, or takes that back. */
+const turnUrgent = ($: EngineInterface): Promise<void> =>
+  changeSelected($, 'marking a question urgent', async (question, run) => {
+    if (!(await store.markUrgent(run, question, !question.isUrgent))) return null
+    return question.isUrgent
+      ? `${question.id} is not urgent any more.`
+      : `${question.id} is urgent. ${await getsWords($, question.project, question.topic, true)}`
+  })
+
+/** p: asks whether to make a bead of the selected question. */
+async function askBead($: EngineInterface): Promise<void> {
+  const question = await selectedQuestion($)
+  if (question === undefined) return
+  await closePrompts($)
+  await update($, beadingAtom, () => ({ project: question.project, id: question.id }))
+}
+
+/**
+ * y: makes a bead of a question in the question's own project, tracks it in
+ * the newest ledger session of its topic, and notes it on the question, which
+ * stays as it was where `bd` fails.
+ */
+async function makeBead($: EngineInterface, key: QuestionKey): Promise<void> {
+  await update($, beadingAtom, () => null)
+  const name = `${key.project} ${key.id}`
+  if (beingMade.has(name)) return
+  beingMade.add(name)
+  try {
+    // Another window may have made one since the pane was drawn.
+    await reload($)
+    const question = await questionOf($, key)
+    if (question === undefined) return
+    if (question.bead !== null) {
+      $.ui.toast(`${question.id} is bead ${question.bead} already.`)
+      return
+    }
+    const { title, description } = beadOf(question)
+    const created = await TRACKER.create(commands($), question.project, 'task', title, description)
+    if ('failure' in created) {
+      $.ui.toast(plainText(`No bead was made of ${question.id}: ${created.failure}`))
+      return
+    }
+    await noteBead($, question, { id: created.id, title, status: 'open' })
+  } finally {
+    beingMade.delete(name)
+  }
+}
+
+/** Tracks the bead made of a question, and notes it there. */
+async function noteBead($: EngineInterface, question: Question, bead: IssueState): Promise<void> {
+  try {
+    const run = runner($)
+    const ledger = await ledgerOf($)
+    const { project, topic } = question
+    const current = await read($, currentAtom)
+    const session =
+      sessionsIn(ledger, project, topic)[0]?.id ?? (current?.project === project ? current.session : ledger.sessions.find(one => one.project === project)?.id)
+    if (session !== undefined) await trackBead(run, { project, session }, bead)
+    const isNoted = await store.giveQuestionBead(run, question, bead.id)
+    $.ui.toast(isNoted ? `${question.id} is bead ${bead.id} now.` : `Bead ${bead.id} was made, but ${question.id} has another by now, or is gone.`)
+  } catch (error) {
+    await fail($, `noting bead ${bead.id} on ${question.id}`, error)
   }
   await reload($)
 }
@@ -2893,6 +3107,10 @@ export const register: Register = (on, options) => {
     const batchWords = batchLine(batch)
     const detail = await read($, detailAtom)
     const moving = await read($, movingAtom)
+    const asking = await read($, askingAtom)
+    const beading = await read($, beadingAtom)
+    const opened = await read($, openedAtom)
+    const isAskingShown = await read($, askingShownAtom)
     const isPromptOpen = await read($, promptOpenAtom)
     const path = (await read($, pathAtom)) ?? homePath(ledger, current)
     const width = Math.max(10, e.props.bodyColumns - BUTTON_CHROME)
@@ -2909,6 +3127,14 @@ export const register: Register = (on, options) => {
           ? ledger.items.filter(item => item.project === path.project)
           : lines.flatMap(line => (line.line === 'item' ? [line.item] : []))
     const counts = countsOf(shownItems)
+    const questionsHere = questionsAt(ledger, path)
+    const openQuestions = questionsHere.filter(one => one.closedAt === null)
+    const newAnswers = openQuestions.filter(one => one.isNew).length
+    const chosenQuestion = selected?.row === 'question' ? questionsHere.find(one => isSameQuestion(one, selected)) : undefined
+    const topicName = (question: { project: string; topic: string | null }) =>
+      ledger.topics.find(topic => topic.project === question.project && topic.id === question.topic)?.name ?? null
+    const beadStatus = (question: Question): string =>
+      ledger.items.find(item => isBead(item) && item.project === question.project && item.id === question.bead)?.status ?? ''
     // A session's opening prompt, collapsed to the start of its first line
     // until opened: whole, it can run to pages.
     const opening =
@@ -2941,7 +3167,14 @@ export const register: Register = (on, options) => {
         <Text dimColor>
           {counts.decisions} open decision{counts.decisions === 1 ? '' : 's'} · {counts.tickets} ticket
           {counts.tickets === 1 ? '' : 's'}
+          {openQuestions.length === 0 ? '' : ` · ${openQuestions.length} for the agent`}
+          {newAnswers === 0 ? '' : `, ${newAnswers} new answer${newAnswers === 1 ? '' : 's'}`}
         </Text>
+        {isAskingShown && (
+          <Text key="asking-shown" bold>
+            For the agent
+          </Text>
+        )}
         {batchWords !== null && (
           <Text key="batch-line" color="green">
             {batchWords}
@@ -2980,7 +3213,47 @@ export const register: Register = (on, options) => {
     const hasHeld = chosenItem?.kind === 'decision' ? chosenItem.held !== null : selected !== null && heldBeneath(ledger, selected).length > 0
     // Each key the selection and tier allow, with what it does: the bar
     // shows the label, hovering a key shows its line, and h lists them all.
-    const shownKeys: ShownKey[] = [
+    const switchKey: ShownKey = {
+      key: 'switch-questions',
+      hotkey: 'l',
+      label: isAskingShown ? 'decisions and tickets' : 'for the agent',
+      about: isAskingShown ? 'goes back to the decisions and tickets' : 'lists the questions you put down for the agent, with its answers',
+      onPress: () => switchQuestions($),
+    }
+    const askKey: ShownKey[] =
+      path.tier === 'all' || Input === undefined
+        ? []
+        : [{ key: 'ask-agent', hotkey: 'n', label: 'ask the agent', about: 'puts down a question that the agent answers when its work allows', onPress: () => askAgent($) }]
+    const helpKey: ShownKey = isShowingHelp
+      ? { hotkey: 'h', label: 'hide help', about: 'hides the list of what each key does', onPress: () => update($, helpAtom, isOn => !isOn) }
+      : { hotkey: 'h', label: 'help', about: 'lists what each key shown does', onPress: () => update($, helpAtom, isOn => !isOn) }
+    const upKey: ShownKey[] = path.tier === 'all' ? [] : [{ hotkey: 'u', label: 'up', about: 'goes up one tier', onPress: () => goUp($) }]
+    const questionKeys: ShownKey[] = [
+      ...askKey,
+      ...(chosenQuestion !== undefined && Input !== undefined
+        ? [{ key: 'write-more', hotkey: 'a', label: 'write more', about: 'adds to this question, which then waits for the agent again', onPress: () => writeMore($) }]
+        : []),
+      ...(chosenQuestion !== undefined && chosenQuestion.closedAt === null
+        ? [{ key: 'close-question', hotkey: 'c', label: 'close', about: 'closes this question; writing more on it opens it again', onPress: () => closeSelected($) }]
+        : []),
+      ...(chosenQuestion?.waits === true
+        ? [
+            chosenQuestion.isUrgent
+              ? { key: 'urgent', hotkey: '!', label: 'not urgent', about: 'lets this question wait until the work allows again', onPress: () => turnUrgent($) }
+              : { key: 'urgent', hotkey: '!', label: 'urgent', about: 'sends this question to the agent at once', onPress: () => turnUrgent($) },
+          ]
+        : []),
+      ...(chosenQuestion !== undefined && chosenQuestion.bead === null
+        ? [{ key: 'make-bead', hotkey: 'p', label: 'make a bead', about: 'creates a bead of this question with bd, after a y; it then waits for no answer', onPress: () => askBead($) }]
+        : []),
+      switchKey,
+      isShowingSettled
+        ? { hotkey: 's', label: 'hide done', about: 'hides closed questions again', onPress: () => update($, settledAtom, isOn => !isOn) }
+        : { hotkey: 's', label: 'show done', about: 'shows closed questions', onPress: () => update($, settledAtom, isOn => !isOn) },
+      ...upKey,
+      helpKey,
+    ]
+    const itemKeys: ShownKey[] = [
       ...(chosenItem?.kind === 'decision' && chosenItem.status === 'open'
         ? [{ hotkey: 'r', label: 'resolve', about: 'settles this decision with the answer you type, or none', onPress: () => askResolution($) }]
         : []),
@@ -3079,11 +3352,13 @@ export const register: Register = (on, options) => {
               : { hotkey: 'i', label: 'items', about: 'lists every outstanding item beneath this tier, without its tiers', onPress: () => update($, flatAtom, isOn => !isOn) },
           ]
         : []),
-      ...(path.tier !== 'all' ? [{ hotkey: 'u', label: 'up', about: 'goes up one tier', onPress: () => goUp($) }] : []),
-      isShowingHelp
-        ? { hotkey: 'h', label: 'hide help', about: 'hides the list of what each key does', onPress: () => update($, helpAtom, isOn => !isOn) }
-        : { hotkey: 'h', label: 'help', about: 'lists what each key shown does', onPress: () => update($, helpAtom, isOn => !isOn) },
+      // In a project that key makes a topic; there the questions' list has it.
+      ...(path.tier === 'project' ? [] : askKey),
+      switchKey,
+      ...upKey,
+      helpKey,
     ]
+    const shownKeys = isAskingShown ? questionKeys : itemKeys
     const keys = (
       <Box flexDirection="column">
         <Box flexWrap="wrap" columnGap={2}>
@@ -3127,7 +3402,9 @@ export const register: Register = (on, options) => {
       merging !== null ||
       clearing !== null ||
       clearingItem !== null ||
-      takingBack !== null
+      takingBack !== null ||
+      asking !== null ||
+      beading !== null
     const prompts = (
       <Box flexDirection="column">
         {heldItem !== undefined && (
@@ -3179,6 +3456,39 @@ export const register: Register = (on, options) => {
               onSubmit={(value: string) => submitReply($, replying, value)}
             />
             <Button plain hotkey="x" label="cancel" onPress={() => update($, replyingAtom, () => null)} />
+          </Box>
+        )}
+        {asking !== null && Input !== undefined && (
+          <Box flexDirection="column">
+            <Text bold>
+              {asking.of !== null
+                ? `Write more on ${asking.of}`
+                : `Ask the agent, in ${topicName(asking) === null ? 'no topic' : `topic ${topicName(asking)}`}; ! first makes it urgent`}
+            </Text>
+            <Input
+              key="asking"
+              label="For the agent"
+              placeholder="answered when its work allows"
+              value={asking.draft === '' ? undefined : typedAsking}
+              onInput={(value: string) => {
+                typedAsking = value
+              }}
+              submitLabel="put down"
+              autoFocus
+              onSubmit={(value: string) => submitAsking($, asking, value)}
+            />
+            <Button plain key="cancel-asking" hotkey="x" label="cancel" onPress={() => update($, askingAtom, () => null)} />
+          </Box>
+        )}
+        {beading !== null && (
+          <Box flexDirection="column">
+            <Text bold>
+              Make a bead of {beading.id} in {projectName(beading.project)}? It then waits for no answer, and stays listed until you close it.
+            </Text>
+            <Box columnGap={2}>
+              <Button plain key="confirm-bead" hotkey="y" label="create" onPress={() => makeBead($, beading)} />
+              <Button plain key="cancel-bead" hotkey="x" label="cancel" onPress={() => update($, beadingAtom, () => null)} />
+            </Box>
           </Box>
         )}
         {promotingItem !== undefined && promoting !== null && (
@@ -3255,6 +3565,32 @@ export const register: Register = (on, options) => {
         )}
       </Box>
     )
+
+    const askedAt = Date.parse(now())
+    const listed = isShowingSettled ? questionsHere : openQuestions
+    const closed = questionsHere.length - openQuestions.length
+    const questionBody = [
+      ...listed.map(question => {
+        const key: RowKey = { row: 'question', project: question.project, id: question.id }
+        const row = <Button plain key={JSON.stringify(key)} label={`${mark(key)}${questionRow(question, beadStatus(question), askedAt)}`} onPress={() => press($, key)} />
+        if (opened === null || !isSameQuestion(opened, question)) return row
+        const gets = whoGets(isForThisChat(ledger, current, question.project, question.topic), topicName(question), question.isUrgent)
+        return (
+          <Box key={`${JSON.stringify(key)}+detail`} flexDirection="column">
+            {row}
+            {isLate(question, askedAt) && <Text color="yellow">{'    '}It has waited for more than a day.</Text>}
+            {detailLines(questionDetail(question, beadStatus(question), gets), width - 4, false).map((part, at) => (
+              <Text key={`q${at}`}>
+                {'    '}
+                {part}
+              </Text>
+            ))}
+          </Box>
+        )
+      }),
+      ...(listed.length === 0 ? [<Text key="no-questions" dimColor>No questions for the agent here.</Text>] : []),
+      ...(closed > 0 && !isShowingSettled ? [<Text key="closed-questions" dimColor>{closed} closed; s shows them</Text>] : []),
+    ]
 
     const body = lines.map((line, index) => {
       switch (line.line) {
@@ -3372,8 +3708,8 @@ export const register: Register = (on, options) => {
         {keys}
         {!e.props.isFocused && <Text dimColor>Keys are off: press ctrl+x then tab to use them (esc returns).</Text>}
         {prompts}
-        {body}
-        {shownItems.some(item => isOutstanding(item) && isCarriedOver(item, sessionId)) && (
+        {isAskingShown ? questionBody : body}
+        {!isAskingShown && shownItems.some(item => isOutstanding(item) && isCarriedOver(item, sessionId)) && (
           <Text dimColor>↩ recorded in another session</Text>
         )}
       </Box>

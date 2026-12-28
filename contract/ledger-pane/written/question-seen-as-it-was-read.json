@@ -1,0 +1,95 @@
+{
+  "why": "The person has seen what was there when they opened a question: an answer that came just then is still new",
+  "start": {
+    "topics": [
+      {
+        "id": "T-0001",
+        "name": "Parser"
+      },
+      {
+        "id": "T-0002",
+        "name": "View"
+      }
+    ],
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "one",
+        "topic": "T-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "ask",
+      "topic": "T-0001",
+      "words": "Why two copies?",
+      "as": "$q",
+      "gives": {
+        "kind": "asked"
+      }
+    },
+    {
+      "do": "respond",
+      "id": "$q",
+      "words": "One is old.",
+      "gives": {
+        "kind": "taken"
+      }
+    },
+    {
+      "do": "respond",
+      "id": "$q",
+      "words": "I can drop it.",
+      "gives": {
+        "kind": "taken"
+      }
+    },
+    {
+      "do": "see",
+      "id": "$q",
+      "read": 2,
+      "gives": {
+        "kind": "changed"
+      }
+    },
+    {
+      "do": "see",
+      "id": "$q",
+      "read": 2,
+      "gives": {
+        "kind": "same"
+      }
+    }
+  ],
+  "end": {
+    "items": [],
+    "events": [],
+    "questions": [
+      {
+        "id": "$q",
+        "waits": false,
+        "is_new": true,
+        "asks_again": false,
+        "told_to": "one",
+        "said": [
+          [
+            "person",
+            "Why two copies?",
+            false
+          ],
+          [
+            "agent",
+            "One is old.",
+            false
+          ],
+          [
+            "agent",
+            "I can drop it.",
+            false
+          ]
+        ]
+      }
+    ]
+  }
+}

@@ -330,6 +330,10 @@ pub struct ProjectSummary {
 	pub held: u32,
 	/// How many of its open decisions have no answer that stands, held or sent.
 	pub left: u32,
+	/// How many questions for the agent the person has not closed.
+	pub questions: u32,
+	/// How many of those have an answer that is new to the person.
+	pub answers: u32,
 }
 
 /// Where items are filed: one for each chat, until the person rearranges

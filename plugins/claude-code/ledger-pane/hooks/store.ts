@@ -33,6 +33,7 @@ import type {
   LedgerSession,
   NameSource,
   Question,
+  QuestionKey,
   QuestionWords,
   SessionKey,
   Source,
@@ -2061,9 +2062,6 @@ DELETE FROM projects
 COMMIT;`)
 }
 
-/** Names one question: its ID is unique within its project. */
-export type QuestionKey = { project: string; id: string }
-
 /** The SQL condition matching the one question a {@link QuestionKey} names, read from the literal `v`. */
 const isQuestion = (v: string): string => `questions.project = json_extract(${v}, '$.project') AND questions.id = json_extract(${v}, '$.id')`
 
@@ -2172,9 +2170,13 @@ export const markUrgent = (run: Runner, key: QuestionKey, isUrgent: boolean): Pr
 export const giveQuestionBead = (run: Runner, key: QuestionKey, bead: string): Promise<boolean> =>
   changeQuestion(run, key, bead, v => `bead = json_extract(${v}, '$.given'), answered = ${LAST_WORDS} WHERE bead IS NULL`)
 
-/** Notes that the person has opened a question, and so has seen all that is there. Returns whether anything was new. */
-export const seeQuestion = (run: Runner, key: QuestionKey): Promise<boolean> =>
-  changeQuestion(run, key, null, () => `seen = ${LAST_WORDS} WHERE ${QUESTION_IS_NEW}`)
+/**
+ * Notes that the person has opened a question and seen this many of the words
+ * said on it: one that came since is still new. Returns whether any of them
+ * were.
+ */
+export const seeQuestion = (run: Runner, key: QuestionKey, read: number): Promise<boolean> =>
+  changeQuestion(run, key, read, v => `seen = json_extract(${v}, '$.given') WHERE seen < json_extract(${v}, '$.given') AND ${QUESTION_IS_NEW}`)
 
 /**
  * Gives the chat `sessionId` those of these questions, as they were read, that

@@ -13,6 +13,7 @@ use ratatui::{
 
 use super::{
 	ask::Told,
+	field::Field,
 	looks::{Layout, Looks, Mistake, Tag},
 	state::{
 		Count, Held, Mode, NUMBERED, Place, Row, Seen, State, Tab, Writing,
@@ -24,6 +25,8 @@ use crate::{
 	item::{Batch, Contents, GONE, Item, ItemKind},
 	text::{day_label, plain, plain_line},
 };
+
+mod questions;
 
 /// From how many columns on the details are beside the list.
 const SIDE_FROM: u16 = 100;
@@ -168,13 +171,20 @@ fn counted(count: Count) -> String {
 
 /// The tabs with how much is open on each, for as much room as there is beside
 /// the path: in words, by their first letters, or only the one that is picked.
+/// The last says besides how many answers are new.
 /// Each takes as much room picked or not, so that none moves under the mouse.
 fn tabs(state: &State, path: usize, room: usize) -> Vec<(Tab, String)> {
 	let count = state.waiting();
 	let all = |letters: usize| -> Vec<(Tab, String)> {
 		let one = |tab: Tab| {
 			let name = tab.name().get(..letters).unwrap_or(tab.name());
-			let text = format!("{name} {}", tab.of(count));
+			let new = match count.answers {
+				answers @ 1.. if tab == Tab::Questions => {
+					format!(", {answers} new")
+				}
+				_ => String::new(),
+			};
+			let text = format!("{name} {}{new}", tab.of(count));
 			let is_picked = tab == state.tab;
 			let (from, to) = if is_picked { ("[", "]") } else { (" ", " ") };
 			(tab, format!("{from}{text}{to}"))
@@ -190,7 +200,14 @@ fn tabs(state: &State, path: usize, room: usize) -> Vec<(Tab, String)> {
 	let wide = |tabs: &[(Tab, String)]| -> usize {
 		tabs.iter().map(|(_, text)| width(text)).sum()
 	};
-	let words = all(usize::MAX);
+	let mut words = all(usize::MAX);
+	if path + wide(&words) + 3 <= room {
+		return words;
+	}
+	// The one with the longest name gives way first.
+	if let Some((tab, text)) = words.last_mut() {
+		*text = text.replace(tab.name(), "Agent");
+	}
 	if path + wide(&words) + 3 <= room {
 		return words;
 	}
@@ -309,14 +326,26 @@ fn item_mark(item: &Item) -> (&'static str, Tag) {
 
 /// An item's row, on as many lines as its title takes.
 fn item_lines(item: &Item, room: usize) -> Vec<Pieces> {
-	let (sign, tag) = item_mark(item);
-	let name = format!("   {sign} {}", plain_line(&item.name()));
-	let title_mark = (tag == Tag::Done).then_some(Tag::Done);
 	let title = plain_line(&item.title);
+	let note = item_note(item, room);
+	item_row(item_mark(item), &item.name(), &title, note, room)
+}
+
+/// A row of a mark, a name, a title and a note at the right, on as many lines
+/// as the title takes.
+fn item_row(
+	(sign, tag): (&str, Tag),
+	name: &str,
+	title: &str,
+	note: Pieces,
+	room: usize,
+) -> Vec<Pieces> {
+	let name = format!("   {sign} {}", plain_line(name));
+	let title_mark = (tag == Tag::Done).then_some(Tag::Done);
 	let beside = width(&name) + 2;
 	let mut lines: Vec<Pieces> = Vec::new();
 	let indent = if beside <= room / 2 { beside } else { 5 };
-	let mut texts = wrap(&title, room.saturating_sub(indent + 1)).into_iter();
+	let mut texts = wrap(title, room.saturating_sub(indent + 1)).into_iter();
 	let mut first = vec![piece(cut(&name, room), Some(tag))];
 	if indent == beside {
 		first.push(piece("  ", None));
@@ -327,12 +356,24 @@ fn item_lines(item: &Item, room: usize) -> Vec<Pieces> {
 		vec![piece(" ".repeat(indent), None), piece(text, title_mark)]
 	}));
 	let last = lines.pop().unwrap_or_default();
-	lines.extend(with_note(last, item_note(item, room), room));
+	lines.extend(with_note(last, note, room));
 	lines
 }
 
 /// A row of the list, on as many lines as it takes.
-fn row_lines(row: &Row, is_shared: bool, room: usize) -> Vec<Pieces> {
+fn row_lines(
+	row: &Row,
+	is_shared: bool,
+	state: &State,
+	room: usize,
+) -> Vec<Pieces> {
+	let counted = |count: Count| {
+		if state.tab == Tab::Questions {
+			format!("{} for the agent", count.questions)
+		} else {
+			counted(count)
+		}
+	};
 	let named = |name: String, mark, indent: usize| -> Vec<Pieces> {
 		let texts = wrap(&name, room.saturating_sub(indent + 1));
 		let indent = " ".repeat(indent);
@@ -341,6 +382,9 @@ fn row_lines(row: &Row, is_shared: bool, room: usize) -> Vec<Pieces> {
 	};
 	let (mut lines, note, held) = match row {
 		Row::Item(item) => return item_lines(item, room),
+		Row::Question(question) => {
+			return questions::row(question, state.contents(), room);
+		}
 		Row::Project(one) => {
 			let name = if is_shared {
 				&one.root
@@ -642,11 +686,20 @@ fn draw_top(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 /// The keys to be named for what has the keyboard, the most useful first.
 fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 	match &state.mode {
-		Mode::Writing(..) => {
+		Mode::Asking(asking, _) if asking.of.is_none() => {
+			vec![
+				"enter send",
+				"tab other topic",
+				"alt-enter new line",
+				"esc put aside",
+			]
+		}
+		Mode::Writing(..) | Mode::Asking(..) => {
 			vec!["enter send", "alt-enter new line", "esc put aside"]
 		}
 		Mode::Untracking(_) => vec!["y stop tracking it", "any other key not"],
 		Mode::TakingBack(..) => vec!["y take back", "any other key not"],
+		Mode::Promoting(..) => vec!["y make a bead", "any other key not"],
 		Mode::Giving(giving) => {
 			let mut keys = vec!["1-9 give"];
 			if giving.all.len() > 1 {
@@ -686,6 +739,24 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 					(true, _) => &["d untrack"][..],
 				};
 				keys.extend(act);
+			} else if let Some(question) = state.question() {
+				keys.push("a write more");
+				if question.closed_at.is_none() {
+					keys.push("c close");
+				}
+				if question.waits {
+					keys.push(if question.is_urgent {
+						"! not urgent"
+					} else {
+						"! urgent"
+					});
+				}
+				if question.bead.is_none() {
+					keys.push("p make a bead");
+				}
+				if state.may_name_one() {
+					keys.push("o open a file");
+				}
 			} else {
 				keys.push("enter open");
 			}
@@ -710,11 +781,19 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 			{
 				keys.push("o open a file");
 			}
+			if state.tab == Tab::Questions && state.project().is_some() {
+				// What the tab is for comes before all that every tab has.
+				let at = keys.len() - 1;
+				keys.insert(at, "n ask");
+			}
 			if state.goes_back() {
 				keys.push("esc back");
 			}
 			if state.moving.is_none() {
 				keys.push("l tab");
+			}
+			if state.tab != Tab::Questions && state.project().is_some() {
+				keys.push("n ask");
 			}
 			let done = if state.shows_done {
 				"s hide done"
@@ -752,7 +831,7 @@ fn has_held(state: &State) -> bool {
 		Some(Row::Item(item)) => {
 			matches!(&item.kind, ItemKind::Decision { held: Some(_), .. })
 		}
-		None => false,
+		Some(Row::Question(_)) | None => false,
 	}
 }
 
@@ -815,6 +894,7 @@ fn key_of(words: &str, shows_options: bool) -> Option<KeyEvent> {
 		"1-9" if shows_options => return None,
 		"1-9" => KeyCode::Char('1'),
 		"enter" => KeyCode::Enter,
+		"tab" => KeyCode::Tab,
 		"alt-enter" => {
 			return Some(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
 		}
@@ -827,11 +907,12 @@ fn key_of(words: &str, shows_options: bool) -> Option<KeyEvent> {
 
 /// Every key, for the person who asks.
 const HELP: [(&str, &str); 20] = [
-	("↑ ↓  k j", "move"),
-	("page up, page down, home, end", "move further"),
+	("↑ ↓  k j, page, home, end", "move"),
 	("enter", "open what is selected, or its details"),
-	("esc", "go back a step; what is typed is kept"),
-	("u, backspace", "go up at once"),
+	(
+		"esc; u, backspace",
+		"back a step, keeping what is typed; up",
+	),
 	("1 to 9", "answer the decision with that option"),
 	("r", "resolve the decision, or mark the ticket done"),
 	("d", "drop the decision, or stop tracking the ticket"),
@@ -840,9 +921,11 @@ const HELP: [(&str, &str); 20] = [
 	("b", "hold your answers in a batch, or send them all"),
 	("w", "take back an answer held, or all in that place"),
 	("g", "give a closed chat's decision to an open chat"),
+	("n", "put down a question for the agent, from any tab"),
+	("a, c", "write more on such a question, or close it"),
+	("!, p", "make it urgent or not; make a bead of it"),
 	("l, L", "the next tab, or the one before"),
-	("s", "show or hide what is done"),
-	("i", "a project's topics only, or what is in them too"),
+	("s, i", "show or hide what is done; fold a project"),
 	("v", "details beside the list, or beneath the row"),
 	("alt-enter, ctrl-j", "in a field, a new line"),
 	("mouse", "a click opens or answers; the wheel scrolls"),
@@ -881,6 +964,12 @@ fn empty_words(state: &State) -> (String, Option<Tag>) {
 			None,
 		),
 		Held::Unusable(why) => (plain(why), Some(Tag::Error)),
+		Held::Ledger(..) if state.tab == Tab::Questions => (
+			"No questions for the agent here. n puts one down, and the agent \
+			 answers when its work allows."
+				.to_owned(),
+			None,
+		),
 		Held::Ledger(..) => ("Nothing is waiting here.".to_owned(), None),
 	}
 }
@@ -926,7 +1015,7 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 		let start = lines.len();
 		let is_shared = matches!(row, Row::Project(one)
 			if names.iter().filter(|name| **name == project_name(&one.root)).count() > 1);
-		let own = row_lines(row, is_shared, room);
+		let own = row_lines(row, is_shared, state, room);
 		lines.extend(own.into_iter().map(|line| (line, Some(at), false)));
 		if at == state.selected {
 			if let (Row::Item(item), Some(contents), true) =
@@ -954,6 +1043,17 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 				details.first =
 					lines.len() + details.first.saturating_sub(known);
 				lines.extend(own.map(|mut line| {
+					line.insert(0, piece("   │  ", Some(Tag::Border)));
+					(line, Some(at), true)
+				}));
+			}
+			if let (Row::Question(question), true) =
+				(row, state.is_open && !places.seen.is_side)
+			{
+				let room = room.saturating_sub(7);
+				let known = questions::known(question, room);
+				let own = questions::details(question, state, room).lines;
+				lines.extend(own.into_iter().skip(known).map(|mut line| {
 					line.insert(0, piece("   │  ", Some(Tag::Border)));
 					(line, Some(at), true)
 				}));
@@ -1004,14 +1104,16 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 fn draw_detail(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 	part.clear();
 	places.detail = Some(part.at);
-	let (Some(item), Some(contents)) = (state.item(), state.contents()) else {
-		return;
-	};
 	let room = usize::from(part.at.width).saturating_sub(3);
 	let height = usize::from(part.at.height).saturating_sub(1);
-	let told = state.told.as_deref();
-	let mut details =
-		detail_lines(item, contents, (told, state.is_left(item)), room);
+	let mut details = if let Some(question) = state.question() {
+		questions::details(question, state, room)
+	} else if let Some((item, contents)) = state.item().zip(state.contents()) {
+		let told = state.told.as_deref();
+		detail_lines(item, contents, (told, state.is_left(item)), room)
+	} else {
+		return;
+	};
 	let lines = mem::take(&mut details.lines);
 	places.seen.further = lines.len().saturating_sub(height);
 	let scroll = state.scroll.min(places.seen.further);
@@ -1024,7 +1126,9 @@ fn draw_detail(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 		line.insert(0, piece("  ", None));
 		part.line(y + 1, &line, &[]);
 	}
-	places.note_asked(item);
+	if let Some(item) = state.item() {
+		places.note_asked(item);
+	}
 }
 
 /// What a field shows: what it is for, its lines, and where in
@@ -1039,8 +1143,8 @@ struct Typed {
 }
 
 /// What to show of the field or the question that has the keyboard.
-fn field_box(mode: &Mode, names: &[String], room: usize) -> Option<Typed> {
-	match mode {
+fn field_box(state: &State, names: &[String], room: usize) -> Option<Typed> {
+	match &state.mode {
 		Mode::List | Mode::Help => None,
 		Mode::TakingBack(_, ids) => {
 			let count = ids.len();
@@ -1122,35 +1226,65 @@ fn field_box(mode: &Mode, names: &[String], room: usize) -> Option<Typed> {
 					format!("Why is {} dropped? May be empty", item.id)
 				}
 			};
-			let (before, after) = field.parts();
-			// The lines are those of the whole text, so that they do not move
-			// with the place, which is found by counting through them.
-			let mut lines = Vec::new();
-			let (mut at, mut left) = ((0, 0), Some(before.len()));
-			for given in format!("{before}{after}").split('\n') {
-				let shown = flow(given, room);
-				let last = shown.len() - 1;
-				for (n, line) in shown.into_iter().enumerate() {
-					// At the end of a broken line the place is on the next.
-					let is_here = |left| left < line.len() || n == last;
-					if let Some(past) = left.filter(|left| *left <= line.len())
-						&& is_here(past)
-					{
-						at = (lines.len(), width(&line[..past]).min(room));
-						left = None;
-					}
-					left = left.map(|left| left - line.len());
-					lines.push(line);
-				}
-				// The break itself is a character too.
-				left = left.map(|left| left - 1);
-			}
+			Some(typed(head, field, room))
+		}
+		Mode::Asking(asking, field) => {
+			let topic = asking.topic.as_deref();
+			let head = asking.of.as_ref().map_or_else(
+				|| {
+					format!(
+						"Ask the agent, in {} (! first: urgent)",
+						state.topic_words(topic)
+					)
+				},
+				|id| format!("Write more on {}", plain_line(id)),
+			);
+			Some(typed(head, field, room))
+		}
+		Mode::Promoting(_, question) => {
+			let id = plain_line(&question.id);
+			let words = format!(
+				"Make a bead of {id} with bd? It then waits for no answer, \
+				 and stays here until you close it."
+			);
 			Some(Typed {
-				head,
-				lines,
-				at: Some(at),
+				head: String::new(),
+				lines: wrap(&words, room),
+				at: None,
 			})
 		}
+	}
+}
+
+/// What a field with this head shows.
+fn typed(head: String, field: &Field, room: usize) -> Typed {
+	let (before, after) = field.parts();
+	// The lines are those of the whole text, so that they do not move
+	// with the place, which is found by counting through them.
+	let mut lines = Vec::new();
+	let (mut at, mut left) = ((0, 0), Some(before.len()));
+	for given in format!("{before}{after}").split('\n') {
+		let shown = flow(given, room);
+		let last = shown.len() - 1;
+		for (n, line) in shown.into_iter().enumerate() {
+			// At the end of a broken line the place is on the next.
+			let is_here = |left| left < line.len() || n == last;
+			if let Some(past) = left.filter(|left| *left <= line.len())
+				&& is_here(past)
+			{
+				at = (lines.len(), width(&line[..past]).min(room));
+				left = None;
+			}
+			left = left.map(|left| left - line.len());
+			lines.push(line);
+		}
+		// The break itself is a character too.
+		left = left.map(|left| left - 1);
+	}
+	Typed {
+		head,
+		lines,
+		at: Some(at),
 	}
 }
 
@@ -1172,7 +1306,7 @@ fn draw_field(
 		}
 		_ => Vec::new(),
 	};
-	let Some(shown) = field_box(&state.mode, &names, room) else {
+	let Some(shown) = field_box(state, &names, room) else {
 		return at;
 	};
 	let is_typed = shown.at.is_some();
@@ -1386,8 +1520,8 @@ mod tests {
 
 	use super::*;
 	use crate::item::{
-		Answer, BEADS, HeldAnswer, Outcome, ProjectSummary, Raiser, Said,
-		Session, Settlement, Topic,
+		Answer, BEADS, HeldAnswer, Outcome, ProjectSummary, Question, Raiser,
+		Said, Session, Settlement, Speaker, Topic, Word,
 	};
 
 	/// The project of the tests.
@@ -1502,6 +1636,8 @@ mod tests {
 			beads: 1,
 			held: 0,
 			left: 0,
+			questions: 0,
+			answers: 0,
 		};
 		state.take(Held::Ledger(vec![project], contents));
 		press(&mut state, KeyCode::Char('i'));
@@ -1606,7 +1742,7 @@ mod tests {
 		let (screen, places) = show(&mut state, &Looks::default(), (112, 14));
 		let day = day_label("2026-12-21T12:00:00.000Z");
 		let expected = [
-			" Ledger  All › harbor-app                                           [All 5]  Decisions 3   Beads 1   Tickets 1",
+			" Ledger  All › harbor-app                         [All 5]  Decisions 3   Beads 1   Tickets 1   For the agent 0",
 			" checkout                                                 2 ?  1 ● │",
 			"  S-4KT2  Dec 22                                                   │  D-7QX1  open",
 			"   ? D-7QX1  Which payment provider should we integrate first?     │",
@@ -1623,7 +1759,7 @@ mod tests {
 			"                                                                   │   4  Something else…",
 			" Unsorted                                                 1 ?  0 ● │",
 			"  S-0RPC  Dec 22                                                   │  Raised by Claude in S-4KT2 \"Dec 22\", Dec",
-			" 1-9 answer   r resolve   d drop   b batch   m move   esc back   l tab   s show done   i fold   ? help   q quit",
+			" 1-9 answer   r resolve   d drop   b batch   m move   esc back   l tab   n ask   s show done   ? help   q quit",
 		];
 		assert_eq!(text(&screen), expected);
 		assert!(places.seen.is_side);
@@ -1660,11 +1796,11 @@ mod tests {
 		];
 		for (place, [all, decisions, beads, tickets]) in expected {
 			state.place = place;
-			let (screen, _) = show(&mut state, &Looks::default(), (112, 14));
+			let (screen, _) = show(&mut state, &Looks::default(), (130, 14));
 			let top = text(&screen).swap_remove(0);
 			let words = format!(
 				"[All {all}]  Decisions {decisions}   Beads {beads}   \
-				 Tickets {tickets}"
+				 Tickets {tickets}   For the agent 0"
 			);
 			assert!(top.trim_end().ends_with(&words), "{top}");
 		}
@@ -1681,9 +1817,12 @@ mod tests {
 				show(&mut state, &Looks::default(), (columns, 14));
 			text(&screen).swap_remove(0).trim_end().to_owned()
 		};
-		let words = "[All 5]  Decisions 3   Beads 1   Tickets 1";
-		assert!(top(72).ends_with(words), "{}", top(72));
-		assert!(top(60).ends_with("[A 5] D 3  B 1  T 1"), "{}", top(60));
+		let words =
+			"[All 5]  Decisions 3   Beads 1   Tickets 1   For the agent 0";
+		assert!(top(90).ends_with(words), "{}", top(90));
+		let words = "[All 5]  Decisions 3   Beads 1   Tickets 1   Agent 0";
+		assert!(top(84).ends_with(words), "{}", top(84));
+		assert!(top(60).ends_with("[A 5] D 3  B 1  T 1  F 0"), "{}", top(60));
 		assert!(top(60).contains("All › harbor-app"));
 		assert!(top(24).ends_with("[A 5]"), "{}", top(24));
 	}
@@ -1790,13 +1929,14 @@ mod tests {
 			is("m move", KeyCode::Char('m')),
 			is("esc back", KeyCode::Esc),
 			is("l tab", KeyCode::Char('l')),
+			is("n ask", KeyCode::Char('n')),
 			is("s show done", KeyCode::Char('s')),
 			is("i fold", KeyCode::Char('i')),
 			is("v stacked", KeyCode::Char('v')),
 			is("? help", KeyCode::Char('?')),
 			is("q quit", KeyCode::Char('q')),
 		];
-		assert_eq!(named(&mut state, 130), expected);
+		assert_eq!(named(&mut state, 140), expected);
 		// The options are not shown there yet, and a digit shows them. The
 		// first drawing in another layout must know that already: then the
 		// digit would answer, or do nothing.
@@ -1813,7 +1953,7 @@ mod tests {
 		let narrow = named(&mut state, 40);
 		assert_eq!(narrow[0], is("1-9 answer", KeyCode::Char('1')));
 		// Named however little room there is: the list of keys, and the way out.
-		assert_eq!(narrow[narrow.len() - 2..], expected[9..]);
+		assert_eq!(narrow[narrow.len() - 2..], expected[10..]);
 		press(&mut state, KeyCode::Char('i'));
 		let unfold = is("i unfold", KeyCode::Char('i'));
 		assert!(named(&mut state, 112).contains(&unfold));
@@ -1887,7 +2027,7 @@ mod tests {
 		};
 		let all = ["All", "harbor-app", "checkout", "S-4KT2 Dec 22"];
 		assert_eq!(trail(&mut state, 112), all);
-		assert_eq!(trail(&mut state, 40), ["All", "ha…", "", ""]);
+		assert_eq!(trail(&mut state, 45), ["All", "ha…", "", ""]);
 		state.place = Place::Session(ROOT.to_owned(), "S-0RPC".to_owned());
 		assert_eq!(trail(&mut state, 112)[2], "Unsorted");
 		state.place = Place::All;
@@ -1928,7 +2068,7 @@ mod tests {
 		assert_eq!(
 			text(&screen)[..13],
 			[
-				" Ledger  All › ha… [A 5] D 3  B 1  T 1",
+				" Ledger  All… [A 5] D 3  B 1  T 1  F 0",
 				" checkout                      2 ?  1 ●",
 				"  S-4KT2  Dec 22",
 				"   ? D-7QX1  Which payment provider",
@@ -1960,7 +2100,7 @@ mod tests {
 		let mut state = view(contents());
 		assert_eq!(shown(&mut state, "", 130), (true, false));
 		press(&mut state, KeyCode::Char('v'));
-		assert_eq!(shown(&mut state, "layout = \"side\"", 130), (false, true));
+		assert_eq!(shown(&mut state, "layout = \"side\"", 140), (false, true));
 		press(&mut state, KeyCode::Char('v'));
 		assert_eq!(shown(&mut state, "", 80), (true, false));
 	}
@@ -2192,6 +2332,8 @@ mod tests {
 			beads: 0,
 			held: 0,
 			left: 0,
+			questions: 0,
+			answers: 0,
 		};
 		state.take(Held::Ledger(vec![idle], Contents::default()));
 		let said = words(&mut state);
@@ -2209,6 +2351,8 @@ mod tests {
 			beads: 0,
 			held: 0,
 			left: 0,
+			questions: 0,
+			answers: 0,
 		};
 		let all = ["/a/app", "/b/app", "/b/other"].map(project).to_vec();
 		let mut state = State::new(None);
@@ -2353,5 +2497,170 @@ mod tests {
 				assert!(line.contains(&item.id), "{line}");
 			}
 		}
+	}
+
+	/// A question, by its ID and the topic it is in, with who said what on it
+	/// how many seconds ago.
+	fn asked(id: &str, topic: &str, said: &[(Speaker, &str, i64)]) -> Question {
+		let at = |ago: i64| {
+			let now = jiff::Timestamp::now().as_second();
+			let at = jiff::Timestamp::from_second(now - ago);
+			at.expect("it is near").to_string()
+		};
+		let last = said.last().expect("something is said").0;
+		Question {
+			id: id.to_owned(),
+			topic: Some(topic.to_owned()),
+			said: said
+				.iter()
+				.map(|(who, words, ago)| Word {
+					who: *who,
+					words: (*words).to_owned(),
+					is_asking: false,
+					at: at(*ago),
+				})
+				.collect(),
+			is_urgent: false,
+			waits: last == Speaker::Person,
+			is_new: last == Speaker::Agent,
+			bead: None,
+			plan_row: None,
+			told_to: None,
+			created_at: at(said[0].2),
+			closed_at: None,
+		}
+	}
+
+	/// What the design shows, in the topic of the first mockup.
+	fn with_questions() -> Contents {
+		use Speaker::{Agent, Person};
+		let urgent = Question {
+			is_urgent: true,
+			..asked(
+				"Q-8MW1",
+				"T-1",
+				&[(Person, "Is the Windows build signed?", 65)],
+			)
+		};
+		let bead = Question {
+			bead: Some("hb-3fa".to_owned()),
+			plan_row: Some("P-2 D".to_owned()),
+			is_new: false,
+			..asked(
+				"Q-1TR7",
+				"T-1",
+				&[
+					(Person, "Could the export take a date?", 90_000),
+					(Agent, "It could.\nAs a bead.", 7300),
+				],
+			)
+		};
+		Contents {
+			questions: vec![
+				asked(
+					"Q-4KD2",
+					"T-1",
+					&[(Person, "Why do we keep two copies?", 7300)],
+				),
+				urgent,
+				bead,
+				asked("Q-0LD5", "T-1", &[(Person, "Still there?", 200_000)]),
+				asked(
+					"Q-NEW1",
+					"T-1",
+					&[(Person, "Which one?", 90), (Agent, "The first.", 80)],
+				),
+			],
+			..contents()
+		}
+	}
+
+	/// The tab as the design has it: who waits, since when, and what became of
+	/// one, whose bead is said with how it stands.
+	#[test]
+	fn the_questions_are_listed_with_how_each_stands() {
+		let mut state = view(with_questions());
+		state.pick(Tab::Questions);
+		let (screen, _) = show(&mut state, &Looks::default(), (170, 14));
+		let half = |line: String| -> String {
+			line.split('│').next().unwrap_or_default().trim_end().into()
+		};
+		let all: Vec<String> = text(&screen).into_iter().map(half).collect();
+		assert!(all[0].ends_with("[For the agent 5, 1 new]"), "{}", all[0]);
+		assert!(all[1].starts_with(" checkout"), "{all:#?}");
+		assert!(all[1].ends_with("5 for the agent"), "{all:#?}");
+		for (line, from, to) in [
+			(2, "   ? Q-4KD2  Why do we keep two copies?", "waits · 2 h"),
+			(3, "   ! Q-8MW1  Is the Windows build", "urgent · 1 min"),
+			(
+				4,
+				"   ✓ Q-1TR7  Could the export",
+				"answered · hb-3fa, in_progress · plan P-2 D · 2 h",
+			),
+			(5, "   ? Q-0LD5  Still there?", "waits · 2 days"),
+			(6, "   ✓ Q-NEW1  Which one?", "new · answered · 1 min"),
+		] {
+			let line = &all[line];
+			assert!(line.starts_with(from) && line.ends_with(to), "{line}");
+		}
+		let keys = all.last().expect("there are lines");
+		let expected = " a write more   c close   ! urgent   p make a bead   \
+		                n ask";
+		assert!(keys.starts_with(expected), "{keys}");
+	}
+
+	/// What waited too long is told by its color, and an urgent one too.
+	#[test]
+	fn a_question_that_waits_too_long_is_marked() {
+		let mut state = view(with_questions());
+		state.pick(Tab::Questions);
+		let (looks, color) = told_apart();
+		let (screen, _) = show(&mut state, &looks, (150, 14));
+		assert_eq!(color_of(&screen, "waits · 2 days"), color("error"));
+		assert_eq!(color_of(&screen, "! Q-8MW1"), color("error"));
+		assert_eq!(color_of(&screen, "✓ Q-1TR7"), color("answered"));
+		assert_eq!(color_of(&screen, "new · "), color("heading"));
+	}
+
+	/// Opened, it is whole: all that was said, and who will get what waits.
+	#[test]
+	fn a_question_is_read_whole_in_both_layouts() {
+		for wide in [60, 150] {
+			let mut state = view(with_questions());
+			state.pick(Tab::Questions);
+			let mut read = |id: &str| {
+				let at = state.rows.iter().position(
+					|row| matches!(row, Row::Question(one) if one.id == id),
+				);
+				state.selected = at.expect("it is listed");
+				state.is_open = true;
+				let (screen, _) =
+					show(&mut state, &Looks::default(), (wide, 30));
+				text(&screen).join("\n")
+			};
+			let all = read("Q-1TR7");
+			for words in ["It could.", "As a bead.", "The agent, ", "Became"] {
+				assert!(all.contains(words), "{wide}: {words} in\n{all}");
+			}
+			assert!(!all.contains("No chat is open"), "{all}");
+			let all = read("Q-0LD5");
+			assert!(all.contains("It has waited for 2 days."), "{all}");
+			assert!(all.contains("No chat is open in topic"), "{all}");
+		}
+	}
+
+	/// The field says where a question goes, and what makes it urgent.
+	#[test]
+	fn the_field_of_a_question_says_its_topic() {
+		let mut state = view(with_questions());
+		press(&mut state, KeyCode::Char('n'));
+		let (screen, _) = show(&mut state, &Looks::default(), (150, 14));
+		let all = text(&screen).join("\n");
+		let head = "Ask the agent, in topic checkout (! first: urgent)";
+		assert!(all.contains(head), "{all}");
+		assert!(all.contains("tab other topic"), "{all}");
+		press(&mut state, KeyCode::Tab);
+		let (screen, _) = show(&mut state, &Looks::default(), (150, 14));
+		assert!(text(&screen).join("\n").contains("in topic search"));
 	}
 }

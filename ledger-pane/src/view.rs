@@ -7,6 +7,7 @@ mod ask;
 mod draw;
 mod field;
 mod looks;
+mod making;
 mod run;
 mod screen;
 mod state;

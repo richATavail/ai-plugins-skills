@@ -1448,7 +1448,7 @@ describe('the pane', () => {
     await ui.press({ key: 'help' })
     expect(await ui.find({ key: 'help-s' })).toBeDefined()
     expect((await ui.find({ key: 'help-u' }))?.text).toBe('u up: goes up one tier')
-    expect(await ui.find({ key: 'help-n' })).toBeUndefined()
+    expect((await ui.find({ key: 'help-n' }))?.text).toMatch(/^n ask the agent: /)
     await ui.press({ key: 'up' })
     expect((await ui.find({ key: 'help-n' }))?.text).toMatch(/^n new topic: makes a topic in this project/)
     await ui.press({ key: 'hide help' })
@@ -1458,7 +1458,7 @@ describe('the pane', () => {
 
   // The keys follow the tier: topics are made in a project, and sessions
   // are filed where they are listed or shown.
-  test('n shows only in a project, t only on a session', async ($, on) => {
+  test('a topic is made only in a project, and t shows only on a session', async ($, on) => {
     world(on, unasked)
     await start($)
 
@@ -4949,5 +4949,140 @@ describe('turned off', () => {
     expect(calls.offered).toEqual(['/ledger'])
     expect(await typed($, 'off')).toContain('is turned off')
     expect(calls.deleted.filter(path => !path.includes('/chats/'))).toEqual([])
+  })
+})
+
+describe('the questions for the agent in the pane', () => {
+  const QUESTION = JSON.stringify({ row: 'question', project: ROOT, id: 'Q-4KD2' })
+  const said = (who: string, words: string) => ({ who, words, isAsking: 0, at: '2026-10-25T12:00:00.000Z' })
+  const waiting = {
+    project: ROOT,
+    id: 'Q-4KD2',
+    topic: null,
+    said: [said('person', 'Why two copies?')],
+    // As the database prints them.
+    isUrgent: 0,
+    waits: 1,
+    isNew: 0,
+    bead: null as string | null,
+    planRow: null,
+    toldTo: null,
+    createdAt: '2026-10-25T12:00:00.000Z',
+    closedAt: null,
+  }
+
+  /** Opens the pane at the questions, with this one in the ledger; what is written of it is not carried out. */
+  const listed = async ($: Engine, on: On, held: Record<string, unknown> = waiting, bd: (argv: readonly string[]) => string | Promise<string> = () => 'ws-9\n') => {
+    const toasts: string[] = []
+    on('ui.toast', (_$, e) => {
+      toasts.push(e.text)
+      return { value: undefined }
+    })
+    const calls = world(
+      on,
+      sql => {
+        if (sql.includes('AS questions;')) return JSON.stringify([{ is_on: 0, held: 0, questions: JSON.stringify([held]) }])
+        return sql.startsWith('UPDATE questions') ? '[{"id":"Q-4KD2"}]' : unasked(sql)
+      },
+      bd,
+    )
+    await start($)
+    const ui = await openPane($)
+    await ui.press({ key: 'switch-questions' })
+    const written = (words: string) => calls.sql.filter(sql => sql.includes(words))
+    return { calls, toasts, ui, written, held }
+  }
+  const type = ($: Engine, text: string) => $.ui.input({ plugin: 'ledger-pane', key: 'asking', text })
+
+  test('are listed apart, and one is put down in the topic shown', async ($, on) => {
+    const { toasts, ui, written } = await listed($, on)
+    expect((await ui.find({ key: QUESTION }))?.text).toMatch(/\? Q-4KD2 Why two copies\?/)
+    expect(await ui.find({ key: JSON.stringify({ row: 'session', project: ROOT, session: 'S-0001' }) })).toBeUndefined()
+    await ui.press({ key: 'ask-agent' })
+    await type($, '  ')
+    expect(written('INSERT INTO questions')).toEqual([])
+    await ui.press({ key: 'ask-agent' })
+    await type($, '! Is it signed?')
+    const [put] = written('INSERT INTO questions')
+    expect(put).toContain('"words":"Is it signed?","isUrgent":true')
+    expect(put).toContain('"topic":null')
+    expect(toasts.at(-1)).toMatch(/^Q-\w{4} is put down\. This chat gets it, at once\.$/)
+    expect(await ui.find({ key: 'asking' })).toBeUndefined()
+    // Back at the items, the same key is there too.
+    await ui.press({ key: 'switch-questions' })
+    expect(await ui.find({ key: 'ask-agent' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test('an answer is new until its question is opened', async ($, on) => {
+    const answered = { ...waiting, waits: 0, isNew: 1, said: [...waiting.said, said('agent', 'One is old.')] }
+    const { ui, written } = await listed($, on, answered)
+    expect((await ui.find({ key: QUESTION }))?.text).toContain('new · answered')
+    await ui.press({ key: QUESTION })
+    expect(written('SET seen')).toEqual([])
+    await ui.press({ key: QUESTION })
+    // As many words as were shown, so that one that comes just now stays new.
+    expect(written('SET seen')[0]).toContain('"given":2')
+    expect((await ui.find({ key: `${QUESTION}+detail` }))?.text).toContain('One is old.')
+    expect(await ui.find({ key: 'urgent' })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('one is written on, marked urgent and closed', async ($, on) => {
+    const { toasts, ui, written } = await listed($, on)
+    expect(await ui.find({ key: 'write-more' })).toBeUndefined()
+    await ui.press({ key: QUESTION })
+    await ui.press({ key: 'write-more' })
+    await type($, '! and why?')
+    // The mark is for a new one only.
+    expect(written('SET closed_at = NULL')[0]).toContain('"words":"! and why?"')
+    await ui.press({ key: 'urgent' })
+    expect(written('SET is_urgent')[0]).toContain('"given":true')
+    expect(toasts.at(-1)).toContain('at once')
+    await ui.press({ key: 'close-question' })
+    expect(written('SET closed_at = json_extract')).toHaveLength(1)
+    await ui.unmount()
+  })
+
+  test('one becomes a bead after a y, once', async ($, on) => {
+    let go: () => void = () => {}
+    const made = new Promise<void>(resolve => {
+      go = resolve
+    })
+    const { calls, toasts, ui, written } = await listed($, on, { ...waiting }, async argv => {
+      if (argv[1] === 'create') await made
+      return argv[1] === 'create' ? 'ws-9\n' : ''
+    })
+    const created = () => calls.bd.filter(one => one.argv[1] === 'create')
+    await ui.press({ key: QUESTION })
+    await ui.press({ key: 'make-bead' })
+    await ui.press({ key: 'cancel-bead' })
+    expect(created()).toEqual([])
+    await ui.press({ key: 'make-bead' })
+    const first = ui.press({ key: 'confirm-bead' })
+    await Promise.resolve()
+    await ui.press({ key: 'make-bead' })
+    await ui.press({ key: 'confirm-bead' })
+    go()
+    await first
+    expect(created()).toHaveLength(1)
+    expect(created()[0]?.cwd).toBe(ROOT)
+    expect(created()[0]?.argv).toContain('--type=task')
+    expect(written('SET bead')[0]).toContain('"given":"ws-9"')
+    expect(toasts.at(-1)).toBe('Q-4KD2 is bead ws-9 now.')
+    await ui.unmount()
+  })
+
+  test('one stays as it is where bd makes no bead', async ($, on) => {
+    const { toasts, ui, written } = await listed($, on, waiting, () => '')
+    await ui.press({ key: QUESTION })
+    await ui.press({ key: 'make-bead' })
+    await ui.press({ key: 'confirm-bead' })
+    expect(toasts.at(-1)).toContain('No bead was made of Q-4KD2')
+    expect(written('SET bead')).toEqual([])
+    // And it can be tried again.
+    await ui.press({ key: 'make-bead' })
+    expect(await ui.find({ key: 'confirm-bead' })).toBeDefined()
+    await ui.unmount()
   })
 })

@@ -228,12 +228,24 @@ export type TierPath =
   | { tier: 'topic'; project: string; topic: string | null }
   | { tier: 'session'; project: string; session: string }
 
-/** One selectable row of the pane: a tier beneath the one shown, or an item. */
+/** One selectable row of the pane: a tier beneath the one shown, an item, or a question for the agent. */
 export type RowKey =
   | { row: 'project'; project: string }
   | { row: 'topic'; project: string; topic: string | null }
   | { row: 'session'; project: string; session: string }
   | { row: 'item'; project: string; tracker: string; id: string }
+  | { row: 'question'; project: string; id: string }
+
+/** Names one question: its ID is unique within its project. */
+export type QuestionKey = { project: string; id: string }
+
+/**
+ * What the person is writing to the agent: a new question in a topic, null
+ * for none, or, with `of`, more on the question of that ID. `draft` is what
+ * one said that could not be saved, to begin again from; while `isSaving`, it
+ * has been entered and is on its way.
+ */
+export type Asking = { project: string; topic: string | null; of: string | null; draft: string; isSaving: boolean }
 
 /** A tier the person may clear: everything beneath it is deleted. */
 export type ClearTarget =
@@ -326,10 +338,11 @@ export interface Tracker {
    * had. `isCut` when the runner kept only the start of it.
    */
   detail(run: CommandRunner, project: string, id: string): Promise<{ text: string; isCut?: boolean } | { failure: string }>
-  /** Creates the issue a decision is promoted to, and returns its ID, or why it could not. */
-  createDecision(
+  /** Creates the issue made of a decision, or of a question as a task, and returns its ID, or why it could not. */
+  create(
     run: CommandRunner,
     project: string,
+    type: 'decision' | 'task',
     title: string,
     description: string,
   ): Promise<{ id: string } | { failure: string }>
@@ -421,6 +434,14 @@ declare module 'claude-code' {
       takingBack: ItemKey[] | null
       // The item whose detail is shown beneath its row.
       detail: Detail | null
+      // Whether the questions for the agent are shown in place of the items.
+      isAskingShown: boolean
+      // The question for the agent being written, or what is written on one.
+      asking: Asking | null
+      // The question awaiting a y or x before a bead is made of it.
+      beading: QuestionKey | null
+      // The question that is shown whole beneath its row.
+      opened: QuestionKey | null
       // Whether the shown session's opening prompt is unfolded in full.
       isPromptOpen: boolean
       // The item held to be moved, until m is pressed on where it goes or

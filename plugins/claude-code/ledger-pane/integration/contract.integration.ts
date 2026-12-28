@@ -136,7 +136,8 @@ async function act(
     case 'bead':
       return changed(await giveQuestionBead(run, question, text('bead')))
     case 'see':
-      return changed(await seeQuestion(run, question))
+      // As many words as there are, where a case gives none.
+      return changed(await seeQuestion(run, question, Number(step.read ?? (await load(run)).questions.find(one => one.id === question.id)?.said.length ?? 0)))
     case 'open': {
       const made = await openDecision(
         run,

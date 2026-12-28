@@ -10,7 +10,7 @@ use std::{
 		atomic::AtomicBool,
 		mpsc::{Receiver, Sender, channel},
 	},
-	thread,
+	thread::{self, JoinHandle},
 	time::{Duration, Instant, SystemTime},
 };
 
@@ -28,6 +28,7 @@ use super::{
 	ask::Asker,
 	draw::{Places, draw},
 	looks::{Looks, Mistake, as_text},
+	making::make_bead,
 	state::{Act, Done, Held, Key, Mode, SURPRISE, State, Tab},
 };
 use crate::{
@@ -35,6 +36,7 @@ use crate::{
 	editor::{self, Places as Installed, Wishes},
 	item::{Contents, Item, Outcome, Settlement, name},
 	named::{self, Folders, Place},
+	project::{Project, project_of},
 	store::{AnswerOutcome, Ledger, LedgerError, SettleOutcome, Standing},
 };
 
@@ -75,7 +77,7 @@ fn stamps(database: &Path) -> [Stamp; 2] {
 
 /// Opens the ledger if there is one. Built into another program it is never
 /// taken to another form.
-fn open(
+pub(super) fn open(
 	database: &Path,
 	is_built_in: bool,
 ) -> Result<Option<Ledger>, LedgerError> {
@@ -209,6 +211,9 @@ enum Came {
 	Files(Option<Key>, Vec<Place>),
 	/// This is to be said of it, and whether something went wrong.
 	Said(String, bool),
+	/// A bead was to be made of a question of this project's, by its folder and
+	/// the question's ID, and this came of it.
+	Made(String, String, Done),
 }
 
 /// The word at a place of the screen: what stands there between spaces and the
@@ -228,6 +233,18 @@ fn word_at(screen: &Buffer, at: Position) -> String {
 		.collect()
 }
 
+/// The project of this folder, as the ledger names it, with the address of its
+/// repository where git tells of one.
+fn project_at(root: &str) -> Project {
+	project_of(root)
+		.ok()
+		.filter(|project| project.root == root)
+		.unwrap_or_else(|| Project {
+			root: root.to_owned(),
+			remote: None,
+		})
+}
+
 /// Does what the person asked to the ledger, and says what came of it.
 fn perform(
 	database: &Path,
@@ -240,8 +257,40 @@ fn perform(
 	};
 	let gone = |name: &str| Done::No(format!("{name} has changed meanwhile."));
 	Ok(match act {
-		// Neither is for the ledger.
-		Act::Quit | Act::Named(..) | Act::File(_) => Done::Yes(String::new()),
+		// None is for the ledger, or not at once.
+		Act::Quit | Act::Named(..) | Act::File(_) | Act::Promote(..) => {
+			Done::Quietly
+		}
+		Act::Ask(root, topic, (words, is_urgent), gets) => {
+			let (project, topic) = (project_at(root), topic.as_deref());
+			let id = ledger.put_question(&project, topic, words, *is_urgent)?;
+			Done::Yes(format!("{id} is put down. {gets}"))
+		}
+		Act::WriteOn(root, id, words, gets) => {
+			if ledger.write_on_question(root, id, words)? {
+				Done::Yes(format!("Written on {id}. {gets}"))
+			} else {
+				Done::No(format!("{id} is not in the ledger any more."))
+			}
+		}
+		Act::Close(root, id) => {
+			if ledger.close_question(root, id)? {
+				Done::Yes(format!("{id} is closed. s shows what is done."))
+			} else {
+				gone(id)
+			}
+		}
+		Act::Urgent(root, id, is_urgent, words) => {
+			if ledger.mark_urgent(root, id, *is_urgent)? {
+				Done::Yes(words.clone())
+			} else {
+				gone(id)
+			}
+		}
+		Act::See(root, id, read) => {
+			ledger.see_question(root, id, *read)?;
+			Done::Quietly
+		}
 		Act::Batch(true) => {
 			ledger.begin_batch()?;
 			Done::Yes(
@@ -391,6 +440,17 @@ pub struct LedgerScreen {
 	looked: Instant,
 	/// Has the commands that ask trackers end, once it is set.
 	is_ended: Arc<AtomicBool>,
+	/// The threads in which beads are made.
+	making: Vec<JoinHandle<()>>,
+}
+
+impl Drop for LedgerScreen {
+	/// A bead that is being made is noted on its question first.
+	fn drop(&mut self) {
+		for thread in self.making.drain(..) {
+			let _ = thread.join();
+		}
+	}
 }
 
 impl LedgerScreen {
@@ -434,6 +494,7 @@ impl LedgerScreen {
 			has_other_form: false,
 			looked: Instant::now(),
 			is_ended,
+			making: Vec::new(),
 		};
 		if is_built_in {
 			screen.state.build_in();
@@ -616,6 +677,11 @@ impl LedgerScreen {
 					self.open_one(places);
 				}
 				Came::Files(..) => {}
+				Came::Made(root, id, done) => {
+					self.ledger_seen = None;
+					self.look_at_ledger();
+					self.state.made(&root, &id, done);
+				}
 			}
 		}
 		has_any
@@ -665,6 +731,21 @@ impl LedgerScreen {
 		});
 	}
 
+	/// Has a bead made of a question of a project's, beside the view.
+	fn promote(&mut self, root: &str, id: &str) {
+		self.state.makes(root, id);
+		let (root, id) = (root.to_owned(), id.to_owned());
+		let (database, tell) = (self.database.clone(), self.tell.clone());
+		let is_built_in = self.state.is_built_in;
+		self.making.retain(|thread| !thread.is_finished());
+		self.making.push(thread::spawn(move || {
+			let project = project_at(&root);
+			let done = make_bead(&database, is_built_in, &project, &id);
+			// The view may have ended meanwhile.
+			let _ = tell.send(Came::Made(root, id, done));
+		}));
+	}
+
 	/// Opens the file whose name was clicked on in the details, if it is one.
 	/// Returns whether it was.
 	fn click_file(&mut self, at: Position) -> bool {
@@ -705,6 +786,10 @@ impl LedgerScreen {
 				self.open_file(place.clone());
 				return true;
 			}
+			Act::Promote(root, question) => {
+				self.promote(root, &question.id);
+				return true;
+			}
 			_ => {}
 		}
 		let begun = Instant::now();
@@ -735,7 +820,7 @@ impl LedgerScreen {
 		match event.kind {
 			MouseEventKind::ScrollUp => self.state.wheel(false, is_detail),
 			MouseEventKind::ScrollDown => self.state.wheel(true, is_detail),
-			MouseEventKind::Down(MouseButton::Left) => self.press(at),
+			MouseEventKind::Down(MouseButton::Left) => return self.press(at),
 			MouseEventKind::Up(MouseButton::Left) => return self.release(at),
 			_ => {}
 		}
@@ -771,8 +856,9 @@ impl LedgerScreen {
 	}
 
 	/// Takes the mouse's button pressed here. An option is answered with, and a
-	/// key of the line of keys pressed, only when it is let go there.
-	fn press(&mut self, at: Position) {
+	/// key of the line of keys pressed, only when it is let go there. Returns
+	/// what is to be done with the ledger at once.
+	fn press(&mut self, at: Position) -> Option<Act> {
 		self.pressed = None;
 		// Another key may have taken the place of the one clicked first, even
 		// the one that says yes to what that one asks: the second click of a
@@ -786,7 +872,7 @@ impl LedgerScreen {
 			selected: self.state.selected_key(),
 		});
 		if self.option_at(at).is_none() && self.click_file(at) {
-			return;
+			return None;
 		}
 		let mut trail = self.places.trail.iter();
 		let mut tabs = self.places.tabs.iter();
@@ -807,9 +893,10 @@ impl LedgerScreen {
 		} else if self.places.list.contains(at) {
 			let line = usize::from(at.y - self.places.list.y);
 			if let Some(Some(row)) = self.places.rows.get(line) {
-				self.state.click(*row);
+				return self.state.click(*row);
 			}
 		}
+		None
 	}
 
 	/// Takes the button let go here, and answers with the option it was pressed

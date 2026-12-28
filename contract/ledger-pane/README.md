@@ -40,7 +40,7 @@ and the steps are done one after another on a new database.
 | `respond` | Has the chat answer a question, or ask back with `is_asking` | `taken`, `more` and what the person wrote meanwhile, `closed`, `missing` |
 | `tell` | Tells the chat of the questions `ids`, as they are now or, with `is_read_before`, as `read_questions` found them | `told`, and of how many |
 | `read_questions` | Reads the questions, for a later `tell` | `read` |
-| `close`, `urgent`, `bead`, `see` | Closes a question, marks it by `is_urgent`, notes its `bead`, or notes that the person opened it | `changed`, `same` |
+| `close`, `urgent`, `bead`, `see` | Closes a question, marks it by `is_urgent`, notes its `bead`, or notes that the person opened it and saw the first `read` of its words, all where that is not given | `changed`, `same` |
 
 `by` is the ledger session whose chat acts, `S-0001` when left out. A step with
 `person` is done by the person, and `by` is then the one whose chat raised the item.

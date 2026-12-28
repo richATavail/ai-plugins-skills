@@ -14,18 +14,21 @@ use ratatui::crossterm::event::{
 
 use tool_screen::Unsent;
 
+use self::questions::Asking;
 use super::{ask::Told, field::Field};
 use crate::{
 	chats::Chat,
 	item::{
-		Batch, Contents, Item, ItemKind, Outcome, ProjectSummary, Said,
-		Settlement,
+		Batch, Contents, Item, ItemKind, Outcome, ProjectSummary, Question,
+		Said, Settlement,
 	},
 	named::Place as FilePlace,
 	store::Target,
 	text::{named_after, now, plain_line, trim},
 	tracker::Ticket,
 };
+
+pub(crate) mod questions;
 
 /// Where in the ledger the person is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +86,10 @@ pub(crate) struct Count {
 	pub(crate) held: usize,
 	/// Of the decisions, how many have no answer that stands, held or sent.
 	pub(crate) left: usize,
+	/// The person's questions for the agent that they have not closed.
+	pub(crate) questions: usize,
+	/// Of those, how many have an answer that is new to the person.
+	pub(crate) answers: usize,
 }
 
 impl Count {
@@ -117,6 +124,7 @@ impl Count {
 			})
 		};
 		Self::of(contents.items.iter().filter(is_in))
+			.with(questions::in_topic(contents, topic))
 	}
 }
 
@@ -132,12 +140,20 @@ pub enum Tab {
 	Beads,
 	/// Those of every other tracker.
 	Tickets,
+	/// What the person asks the agent. Nothing waits on the person there, so
+	/// it is not on the tab of all.
+	Questions,
 }
 
 impl Tab {
 	/// Each, as they stand beside each other.
-	pub const ALL: [Self; 4] =
-		[Self::All, Self::Decisions, Self::Beads, Self::Tickets];
+	pub const ALL: [Self; 5] = [
+		Self::All,
+		Self::Decisions,
+		Self::Beads,
+		Self::Tickets,
+		Self::Questions,
+	];
 
 	/// What it is called.
 	#[must_use]
@@ -147,6 +163,16 @@ impl Tab {
 			Self::Decisions => "Decisions",
 			Self::Beads => "Beads",
 			Self::Tickets => "Tickets",
+			Self::Questions => "For the agent",
+		}
+	}
+
+	/// The word that names it on a command line.
+	#[must_use]
+	pub const fn word(self) -> &'static str {
+		match self {
+			Self::Questions => "questions",
+			_ => self.name(),
 		}
 	}
 
@@ -163,6 +189,7 @@ impl Tab {
 			Self::All => true,
 			Self::Decisions => matches!(item.kind, ItemKind::Decision { .. }),
 			Self::Beads => item.is_bead(),
+			Self::Questions => false,
 			Self::Tickets => {
 				matches!(item.kind, ItemKind::Ticket { .. }) && !item.is_bead()
 			}
@@ -176,6 +203,7 @@ impl Tab {
 			Self::Decisions => count.decisions,
 			Self::Beads => count.beads,
 			Self::Tickets => count.tickets - count.beads,
+			Self::Questions => count.questions,
 		}
 	}
 }
@@ -188,6 +216,8 @@ pub(crate) const fn count_of(one: &ProjectSummary) -> Count {
 		beads: one.beads as usize,
 		held: 0,
 		left: 0,
+		questions: one.questions as usize,
+		answers: one.answers as usize,
 	}
 }
 
@@ -218,6 +248,8 @@ pub(crate) enum Row {
 	},
 	/// A decision or a ticket.
 	Item(Box<Item>),
+	/// A question of the person's for the agent.
+	Question(Box<Question>),
 }
 
 /// What tells one row from every other, however the ledger changes.
@@ -231,6 +263,8 @@ pub(crate) enum Key {
 	Session(String),
 	/// An item's name, which its tracker is part of.
 	Item(String),
+	/// A question's ID.
+	Question(String),
 }
 
 impl Row {
@@ -241,6 +275,7 @@ impl Row {
 			Self::Topic { id, .. } => Key::Topic(id.clone()),
 			Self::Session { id, .. } => Key::Session(id.clone()),
 			Self::Item(item) => Key::Item(item.name()),
+			Self::Question(question) => Key::Question(question.id.clone()),
 		}
 	}
 }
@@ -291,20 +326,18 @@ pub(crate) struct About {
 struct Draft {
 	/// The project's folder.
 	root: String,
-	/// The item's name.
+	/// The name of what it is for: an item's, or a question's.
 	name: String,
-	/// What it was for.
-	writing: Writing,
+	/// What it was for; `None` for a question's own words.
+	writing: Option<Writing>,
 	/// The text.
 	text: String,
 }
 
 impl Draft {
 	/// Whether it was typed for this.
-	fn is_for(&self, about: &About, writing: Writing) -> bool {
-		self.root == about.root
-			&& self.name == about.item.name()
-			&& self.writing == writing
+	fn is_for(&self, root: &str, name: &str, writing: Option<Writing>) -> bool {
+		self.root == root && self.name == name && self.writing == writing
 	}
 }
 
@@ -317,6 +350,10 @@ pub(crate) enum Mode {
 	Help,
 	/// A field is typed in, about the item.
 	Writing(Box<About>, Writing, Field),
+	/// A field is typed in, with words for the agent.
+	Asking(Box<Asking>, Field),
+	/// It is asked whether to make a bead of this question of the project's.
+	Promoting(String, Box<Question>),
 	/// It is asked whether to stop tracking the ticket.
 	Untracking(Box<About>),
 	/// It is asked whether to take back the answers held to these decisions of
@@ -376,6 +413,21 @@ pub(crate) enum Act {
 	Named(String, Vec<String>),
 	/// To open this one.
 	File(FilePlace),
+	/// To put down a question in a topic of the project's: its words, and
+	/// whether it is urgent. Then comes who gets it, in a sentence.
+	Ask(String, Option<String>, (String, bool), String),
+	/// To write these words on a question of the project's; then comes who gets
+	/// them.
+	WriteOn(String, String, String, String),
+	/// To close a question of the project's.
+	Close(String, String),
+	/// To mark a question of the project's as urgent or not, and what to say
+	/// then.
+	Urgent(String, String, bool, String),
+	/// To note that the person has seen this many words of a question's.
+	See(String, String, usize),
+	/// To make a bead of a question of the project's.
+	Promote(String, Box<Question>),
 	/// To send the answers held, and then end the view.
 	SendAndQuit,
 	/// To end the view.
@@ -391,6 +443,8 @@ pub(crate) enum Done {
 	Moved(String, String),
 	/// It was not, and what they typed for it is kept.
 	No(String),
+	/// It was done, and there is nothing to say of it.
+	Quietly,
 }
 
 /// What the last drawing showed, which the next key goes by.
@@ -473,6 +527,9 @@ pub(crate) struct State {
 	pub(crate) standing: Vec<(String, String)>,
 	/// The Claude chats that are open in the project.
 	pub(crate) chats: Vec<Chat>,
+	/// The questions of which a bead is being made, each by its project's
+	/// folder and its ID.
+	making: Vec<(String, String)>,
 }
 
 /// The tracker and ID that name a ticket.
@@ -644,6 +701,7 @@ impl State {
 			switched: None,
 			standing: Vec::new(),
 			chats: Vec::new(),
+			making: Vec::new(),
 		}
 	}
 
@@ -682,16 +740,25 @@ impl State {
 					all.decisions += one.decisions;
 					all.tickets += one.tickets;
 					all.beads += one.beads;
+					all.questions += one.questions;
+					all.answers += one.answers;
 				}
 				all
 			}
-			Place::Project(_) => Count::of(&contents.items),
+			Place::Project(_) => {
+				Count::of(&contents.items).with(&contents.questions)
+			}
 			Place::Topic(_, topic) => {
 				Count::in_topic(contents, topic.as_deref())
 			}
 			Place::Session(_, id) => {
 				let items = contents.items.iter();
-				Count::of(items.filter(|item| item.ledger_session == *id))
+				let own = items.filter(|item| item.ledger_session == *id);
+				let mut sessions = contents.sessions.iter();
+				let topic = sessions
+					.find(|it| it.id == *id)
+					.and_then(|it| it.topic.as_deref());
+				Count::of(own).with(questions::in_topic(contents, topic))
 			}
 		}
 	}
@@ -738,7 +805,11 @@ impl State {
 		}
 		let old = self.rows.get(self.selected).map(Row::key);
 		let old = old.or_else(|| self.missed.take());
-		let read = self.item().map(as_read);
+		let as_read = |state: &Self| {
+			let question = state.question().map(questions::as_read);
+			(state.item().map(as_read), question)
+		};
+		let read = as_read(self);
 		self.gather();
 		self.follow_hold();
 		if self.rows.is_empty() {
@@ -749,7 +820,7 @@ impl State {
 		} else {
 			self.select(old.as_ref());
 			let is_same = self.rows.get(self.selected).map(Row::key) == old;
-			if !is_same || self.item().map(as_read) != read {
+			if !is_same || as_read(self) != read {
 				self.surprised = Some(Instant::now());
 			}
 		}
@@ -793,11 +864,15 @@ impl State {
 			rows: Vec::new(),
 			hidden: 0,
 		};
-		match &self.place {
-			Place::All => {}
-			Place::Project(_) => found.topics(self.folds()),
-			Place::Topic(_, topic) => found.sessions(topic.as_deref()),
-			Place::Session(_, id) => found.items(id),
+		if self.tab == Tab::Questions {
+			found.questions_at(&self.place);
+		} else {
+			match &self.place {
+				Place::All => {}
+				Place::Project(_) => found.topics(self.folds()),
+				Place::Topic(_, topic) => found.sessions(topic.as_deref()),
+				Place::Session(_, id) => found.items(id),
+			}
 		}
 		(self.rows, self.hidden) = (found.rows, found.hidden);
 	}
@@ -814,10 +889,11 @@ impl State {
 		self.close();
 	}
 
-	/// Selects the first item, which is what a person comes for, or the first
-	/// row where there is none.
+	/// Selects the first item or question, which is what a person comes for, or
+	/// the first row where there is none.
 	fn select_first(&mut self) {
-		let is_item = |row: &Row| matches!(row, Row::Item(_));
+		let is_item =
+			|row: &Row| matches!(row, Row::Item(_) | Row::Question(_));
 		self.selected = self.rows.iter().position(is_item).unwrap_or(0);
 		self.close();
 	}
@@ -838,7 +914,10 @@ impl State {
 		self.tab = tab;
 		let old = self.rows.get(self.selected).map(Row::key);
 		self.gather();
-		if self.rows.iter().any(|row| Some(row.key()) == old) {
+		// A topic is on either, but the person comes here for the questions.
+		let is_kept = tab != Tab::Questions
+			&& self.rows.iter().any(|row| Some(row.key()) == old);
+		if is_kept {
 			self.select(old.as_ref());
 		} else {
 			self.select_first();
@@ -955,10 +1034,15 @@ impl State {
 	/// Takes what an act came to.
 	pub(crate) fn done(&mut self, done: Done) {
 		self.switched = None;
+		// What the person did to a question themselves is no surprise to them.
+		if self.question().is_some() && !matches!(done, Done::No(_)) {
+			self.surprised = None;
+		}
 		match done {
 			Done::Yes(words) => {
-				if let Mode::Writing(about, writing, _) = &self.mode {
-					self.drafts.retain(|one| !one.is_for(about, *writing));
+				if let Some((root, name, writing, _)) = self.typing() {
+					self.drafts
+						.retain(|one| !one.is_for(&root, &name, writing));
 					self.mode = Mode::List;
 				}
 				self.say(words, false);
@@ -976,6 +1060,7 @@ impl State {
 				self.say(words, false);
 			}
 			Done::No(words) => self.say(words, true),
+			Done::Quietly => {}
 		}
 	}
 
@@ -992,6 +1077,9 @@ impl State {
 	///
 	/// With the name of a topic that the item is in, the list is that topic's.
 	pub(crate) fn show(&mut self, id: &str, topic: Option<&str>) {
+		if self.show_question(id) {
+			return;
+		}
 		let found = self.contents().and_then(|contents| {
 			contents.items.iter().find(|item| item.name() == id)
 		});
@@ -1033,12 +1121,8 @@ impl State {
 	pub(crate) fn typed(&self) -> Vec<(String, String)> {
 		let aside = self.drafts.iter();
 		let aside = aside.map(|one| (one.name.clone(), one.text.clone()));
-		let open = match &self.mode {
-			Mode::Writing(about, _, field) if !field.text().is_empty() => {
-				Some((about.item.name(), field.text().to_owned()))
-			}
-			_ => None,
-		};
+		let open = self.typing().filter(|(.., text)| !text.is_empty());
+		let open = open.map(|(_, name, _, text)| (name, text.to_owned()));
 		let mut all: Vec<_> = aside.chain(open).collect();
 		all.sort();
 		// The one being typed may lie aside too, as it was before.
@@ -1048,17 +1132,14 @@ impl State {
 
 	/// What was typed and is not sent.
 	pub(crate) fn unsent(&self) -> Vec<Unsent> {
-		let aside = self.drafts.iter().map(|one| (&one.root, one.name.clone()));
-		let open = match &self.mode {
-			Mode::Writing(about, _, field) if !field.text().is_empty() => {
-				Some((&about.root, about.item.name()))
-			}
-			_ => None,
+		let of = |project: &str, of: &str| Unsent {
+			project: project.to_owned(),
+			of: of.to_owned(),
 		};
-		let all = aside.chain(open).map(|(project, of)| Unsent {
-			project: project.clone(),
-			of,
-		});
+		let aside = self.drafts.iter().map(|one| of(&one.root, &one.name));
+		let open = self.typing().filter(|(.., text)| !text.is_empty());
+		let open = open.map(|(root, name, ..)| of(&root, &name));
+		let all = aside.chain(open);
 		let mut all: Vec<Unsent> = all.collect();
 		// Several may be for one item.
 		all.sort();
@@ -1153,8 +1234,9 @@ impl State {
 		}
 	}
 
-	/// Goes into the selected row, or out of its details.
-	fn enter(&mut self) {
+	/// Goes into the selected row, or out of its details. Returns that an
+	/// answer has been seen, where one was new.
+	fn enter(&mut self) -> Option<Act> {
 		let Some(root) = self.project().map(str::to_owned) else {
 			if let Some(Row::Project(one)) = self.rows.get(self.selected) {
 				self.place = Place::Project(one.root.clone());
@@ -1169,7 +1251,7 @@ impl State {
 					};
 				}
 			}
-			return;
+			return None;
 		};
 		match self.rows.get(self.selected) {
 			Some(Row::Topic { id, .. }) => {
@@ -1182,8 +1264,16 @@ impl State {
 				self.is_open = !self.is_open;
 				self.scroll = 0;
 			}
+			// Beside the list it is read already, and Enter only says so. One
+			// that came while it was open has been read when it is left.
+			Some(Row::Question(_)) => {
+				self.is_open = !self.is_open;
+				self.scroll = 0;
+				return self.see();
+			}
 			Some(Row::Project(_)) | None => {}
 		}
+		None
 	}
 
 	/// The selected item, to write or ask about.
@@ -1198,21 +1288,53 @@ impl State {
 		let Some(about) = self.about() else {
 			return;
 		};
-		let draft = self.drafts.iter().find(|one| one.is_for(&about, writing));
-		let text = draft.map(|one| one.text.clone()).unwrap_or_default();
+		let text = self.draft(&about.root, &about.item.name(), Some(writing));
 		self.mode = Mode::Writing(about, writing, Field::new(text));
+	}
+
+	/// What was typed for this and put aside; empty where nothing was.
+	fn draft(
+		&self,
+		root: &str,
+		name: &str,
+		writing: Option<Writing>,
+	) -> String {
+		let mut drafts = self.drafts.iter();
+		let found = drafts.find(|one| one.is_for(root, name, writing));
+		found.map(|one| one.text.clone()).unwrap_or_default()
+	}
+
+	/// What is typed now: the project's folder, the name of what it is for, what
+	/// it is to be for that, and the text; `None` while no field is open.
+	fn typing(&self) -> Option<(String, String, Option<Writing>, &str)> {
+		match &self.mode {
+			Mode::Writing(about, writing, field) => Some((
+				about.root.clone(),
+				about.item.name(),
+				Some(*writing),
+				field.text(),
+			)),
+			Mode::Asking(asking, field) => Some((
+				asking.root.clone(),
+				asking.name().to_owned(),
+				None,
+				field.text(),
+			)),
+			_ => None,
+		}
 	}
 
 	/// Leaves the field, keeping what is typed in it.
 	fn put_aside(&mut self) {
-		if let Mode::Writing(about, writing, field) = &self.mode {
-			self.drafts.retain(|one| !one.is_for(about, *writing));
-			if !field.text().is_empty() {
+		if let Some((root, name, writing, text)) = self.typing() {
+			let text = text.to_owned();
+			self.drafts.retain(|one| !one.is_for(&root, &name, writing));
+			if !text.is_empty() {
 				self.drafts.push(Draft {
-					root: about.root.clone(),
-					name: about.item.name(),
-					writing: *writing,
-					text: field.text().to_owned(),
+					root,
+					name,
+					writing,
+					text,
 				});
 			}
 		}
@@ -1243,7 +1365,8 @@ impl State {
 		self.is_side = Some(is_side);
 		// The next key may come before the next drawing.
 		self.seen.is_side = is_side;
-		self.is_open = !is_side && self.item().is_some();
+		let has_details = self.item().is_some() || self.question().is_some();
+		self.is_open = !is_side && has_details;
 		self.scroll = 0;
 	}
 
@@ -1335,6 +1458,10 @@ impl State {
 
 	/// The texts of the selected item, in which files may be named.
 	pub(crate) fn texts(&self) -> Vec<String> {
+		if let Some(question) = self.question() {
+			let said = question.said.iter();
+			return said.map(|one| one.words.clone()).collect();
+		}
 		let Some(item) = self.item() else {
 			return Vec::new();
 		};
@@ -1376,6 +1503,10 @@ impl State {
 
 	/// `o`: opens a file that is named, or again what is settled.
 	fn reopen(&mut self) -> Option<Act> {
+		if self.question().is_some() {
+			let root = self.project()?.to_owned();
+			return Some(Act::Named(root, self.texts()));
+		}
 		let item = self.item()?.clone();
 		let root = self.project()?.to_owned();
 		if item.is_outstanding() {
@@ -1422,7 +1553,7 @@ impl State {
 			// Nothing to select there: it goes into the place itself.
 			(None, Place::Topic(_, topic)) => new(topic),
 			(None, Place::Session(_, id)) => Target::Session(id.clone()),
-			(Some(Row::Project(_)), _)
+			(Some(Row::Project(_) | Row::Question(_)), _)
 			| (None, Place::All | Place::Project(_)) => {
 				return Err(format!("Select where {name} is to go."));
 			}
@@ -1507,6 +1638,7 @@ impl State {
 				.collect()
 		};
 		let (root, ids) = match self.rows.get(self.selected)? {
+			Row::Question(_) => return None,
 			Row::Project(one) => {
 				let own =
 					self.standing.iter().filter(|(at, _)| *at == one.root);
@@ -1652,7 +1784,7 @@ impl State {
 			KeyCode::PageDown => self.move_by(page),
 			KeyCode::Home => self.move_by(isize::MIN),
 			KeyCode::End => self.move_by(isize::MAX),
-			KeyCode::Enter => self.enter(),
+			KeyCode::Enter => return self.enter(),
 			KeyCode::Esc => return self.go_back(),
 			KeyCode::Backspace | KeyCode::Char('u') => self.up(),
 			// Going back to what it is a part of leaves nothing.
@@ -1671,6 +1803,11 @@ impl State {
 			}
 			KeyCode::Char('w') => return self.take_back(),
 			KeyCode::Char('g') => self.give(),
+			KeyCode::Char('n') => self.ask(),
+			KeyCode::Char('a') => self.write_on(),
+			KeyCode::Char('c') => return self.close_question(),
+			KeyCode::Char('!') => return self.turn_urgent(),
+			KeyCode::Char('p') => self.ask_promotion(),
 			KeyCode::Char('?') => self.mode = Mode::Help,
 			KeyCode::Char('s') => {
 				self.shows_done = !self.shows_done;
@@ -1708,6 +1845,9 @@ impl State {
 
 	/// What the field's text is to do, when it can be sent.
 	fn send(&mut self) -> Option<Act> {
+		if matches!(self.mode, Mode::Asking(..)) {
+			return self.send_question();
+		}
 		let Mode::Writing(about, writing, field) = &self.mode else {
 			return None;
 		};
@@ -1741,7 +1881,14 @@ impl State {
 
 	/// Does what a key pressed in a field does.
 	fn field_key(&mut self, key: KeyEvent) -> Option<Act> {
-		let Mode::Writing(_, _, field) = &mut self.mode else {
+		let is_new = matches!(&self.mode, Mode::Asking(asking, _) if asking.of.is_none());
+		if is_new && key.code == KeyCode::Tab {
+			self.next_topic();
+			return None;
+		}
+		let (Mode::Writing(_, _, field) | Mode::Asking(_, field)) =
+			&mut self.mode
+		else {
 			return None;
 		};
 		let has = |modifier| key.modifiers.contains(modifier);
@@ -1794,7 +1941,7 @@ impl State {
 
 	/// Whether a field is typed in.
 	pub(crate) const fn is_writing(&self) -> bool {
-		matches!(self.mode, Mode::Writing(..))
+		matches!(self.mode, Mode::Writing(..) | Mode::Asking(..))
 	}
 
 	/// Does what a key does, and returns what is to be done with the ledger.
@@ -1826,7 +1973,18 @@ impl State {
 				let is_done_to_item = matches!(
 					key.code,
 					KeyCode::Char(
-						'1'..='9' | 'r' | 'd' | 'o' | 'm' | 'w' | 'b' | 'g'
+						'1'..='9'
+							| 'r'
+							| 'd'
+							| 'o'
+							| 'm'
+							| 'w'
+							| 'b'
+							| 'g'
+							| 'a'
+							| 'c'
+							| '!'
+							| 'p'
 					)
 				);
 				if is_done_to_item && !self.is_meant(key.kind) {
@@ -1838,7 +1996,13 @@ impl State {
 				self.mode = Mode::List;
 				None
 			}
-			Mode::Writing(..) => self.field_key(key),
+			Mode::Writing(..) | Mode::Asking(..) => self.field_key(key),
+			Mode::Promoting(root, question) => {
+				let act = (key.code == KeyCode::Char('y'))
+					.then(|| Act::Promote(root.clone(), question.clone()));
+				self.mode = Mode::List;
+				act
+			}
 			Mode::Untracking(about) => {
 				let act = ticket_key(&about.item)
 					.filter(|_| key.code == KeyCode::Char('y'))
@@ -1899,24 +2063,27 @@ impl State {
 
 	/// Takes text pasted, which only a field has a use for.
 	pub(crate) fn paste(&mut self, text: &str) {
-		if let Mode::Writing(_, _, field) = &mut self.mode {
+		if let Mode::Writing(_, _, field) | Mode::Asking(_, field) =
+			&mut self.mode
+		{
 			field.insert(text);
 		}
 	}
 
-	/// Takes a click on a row: it selects one, and goes into one selected.
-	pub(crate) fn click(&mut self, row: usize) {
+	/// Takes a click on a row: it selects one, and goes into one selected. What
+	/// is to be done then is as with the key.
+	pub(crate) fn click(&mut self, row: usize) -> Option<Act> {
 		if self.mode != Mode::List || row >= self.rows.len() {
-			return;
+			return None;
 		}
 		self.sets_out();
 		self.notice = None;
 		if row == self.selected {
-			self.enter();
-		} else {
-			self.selected = row;
-			self.close();
+			return self.enter();
 		}
+		self.selected = row;
+		self.close();
+		None
 	}
 
 	/// Takes a click on a tier's name in the trail, counted from every project
@@ -2066,6 +2233,8 @@ mod tests {
 			beads: tickets / 2,
 			held: 0,
 			left: 0,
+			questions: 0,
+			answers: 0,
 		};
 		let projects = vec![
 			summary(ROOT, 3, 2),
@@ -2101,6 +2270,7 @@ mod tests {
 				}
 				Row::Session { id, .. } => id.clone(),
 				Row::Item(item) => item.name(),
+				Row::Question(question) => question.id.clone(),
 			})
 			.collect()
 	}
@@ -3144,6 +3314,8 @@ mod tests {
 			beads: 0,
 			held,
 			left: 0,
+			questions: 0,
+			answers: 0,
 		};
 		let projects = vec![project("/a", 0), project("/b", 2)];
 		state.take(Held::Ledger(projects, Contents::default()));
