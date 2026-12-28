@@ -1270,10 +1270,107 @@ fn jobs_take_turns_and_a_place_is_kept_for_who_comes_back() {
 	let again = again.wait_with_output().expect("it ends");
 	assert_eq!(again.status.code(), Some(0));
 	let said = String::from_utf8_lossy(&again.stderr);
-	assert_eq!(said.matches("foreman: this waits ").count(), 1, "{said}");
+	assert_eq!(said.matches("foreman: job 2 waits ").count(), 1, "{said}");
 	assert_eq!(three.wait().expect("it ends").code(), Some(0));
 	let jobs = yard.jobs();
 	assert!(jobs[1].has_passed() && jobs[2].has_passed(), "{jobs:#?}");
+}
+
+/// A session takes back a job of its own work, in line or running, and nobody
+/// else's; and is told once of a full run in line that newer commits overtook.
+#[test]
+fn a_session_stops_a_job_of_its_own() {
+	let yard = Yard::new();
+	let stop = |id: &str, session: Option<&str>| {
+		let mut command = yard.runner(&yard.tree, "", &[]);
+		let mut stop = Command::new(command.get_program());
+		stop.args(["stop", id]).current_dir(&yard.tree);
+		stop.env("HOME", yard.home())
+			.env("USERPROFILE", yard.home());
+		stop.env_remove("CLAUDE_CODE_SESSION_ID");
+		if let Some(session) = session {
+			stop.env("CLAUDE_CODE_SESSION_ID", session);
+		}
+		command.stdin(Stdio::null());
+		done(&mut stop)
+	};
+	let mut one = yard
+		.act("stay first", &["--as", "build", "--alone"])
+		.spawn()
+		.expect("it starts");
+	yard.until("runs", |jobs| {
+		jobs.first().is_some_and(|job| job.process.is_some())
+	});
+	let words = ["--piece", "W-1", "--as", "full", "--", "git", "status"];
+	let mut two = yard
+		.runner(&yard.tree, "", &words)
+		.spawn()
+		.expect("it starts");
+	yard.until("waits", |jobs| jobs.len() == 2);
+	let page = yard.tool("state", json!({}));
+	assert!(page.contains("job 2, full checks"), "{page}");
+	for (session, why) in [
+		(None, "only a Claude session"),
+		(Some("other"), "another session's work"),
+	] {
+		let (code, said) = stop("2", session);
+		assert!(code != 0 && said.contains(why), "{said}");
+	}
+	let clone = yard.ground.folder.join("clone");
+	let from = yard.tree.to_str().expect("it is text");
+	let to = clone.to_str().expect("it is text");
+	git(&yard.ground.root, &["clone", "-q", from, to]);
+	yard.sql(&format!("UPDATE jobs SET folder = '{to}' WHERE id = 2"));
+	assert!(!yard.news().contains("newer commits"));
+	commit(&yard.tree, "b.txt", "b");
+	assert!(
+		yard.news()
+			.contains("side has newer commits than its folder")
+	);
+	assert!(!yard.news().contains("newer commits"), "it is told once");
+	let (code, said) = stop("2", Some("one"));
+	assert!(code == 0 && said.contains("out of the line"), "{said}");
+	assert_eq!(two.wait().expect("it ends").code(), Some(143));
+	let (code, said) = stop("1", Some("one"));
+	assert!(code == 0 && said.contains("is being stopped"), "{said}");
+	assert_eq!(one.wait().expect("it ends").code(), Some(143));
+	let jobs = yard.jobs();
+	assert_eq!(jobs[0].ended_by, Some(EndedBy::Session));
+	assert_eq!(jobs[1].ended_by, Some(EndedBy::Session));
+	assert!(jobs[1].began_at.is_none());
+	assert!(!yard.news().contains("The person stopped"));
+	assert!(stop("2", Some("one")).1.contains("is over already"));
+}
+
+/// Where a project names its quick checks, one that names none of them does for
+/// none, and full ones say what this code lacks. Nothing is refused for it.
+#[test]
+fn full_checks_say_which_quick_ones_are_lacking() {
+	let yard = Yard::new();
+	let run = |more: &[&str]| {
+		let end = ["--", "git", "status"];
+		let words = [&["--piece", "W-1", "--as"][..], more, &end].concat();
+		done(&mut yard.runner(&yard.tree, "", &words))
+	};
+	let (code, said) = run(&["full"]);
+	assert!(code == 0 && said.contains("no quick checks yet"), "{said}");
+	assert_eq!(run(&["quick"]).0, 0);
+	assert!(!run(&["full"]).1.contains("before these full checks"));
+	assert_eq!(run(&["quick", "--part", "lint"]).0, 2);
+	let settings = yard.home().join(".claude/foreman.toml");
+	fs::create_dir_all(settings.parent().expect("so")).expect("it is made");
+	fs::write(settings, "[quick]\nparts = [\"lint\", \"scans\"]\n")
+		.expect("it is written");
+	let (code, said) = run(&["quick"]);
+	assert!(code == 0 && said.contains("this names no part"), "{said}");
+	assert_eq!(run(&["quick", "--part", "lint"]).0, 0);
+	let (code, said) = run(&["full"]);
+	assert!(code == 0, "{said}");
+	assert!(said.contains("no quick checks (scans) yet"), "{said}");
+	let page = yard.tool("state", json!({}));
+	assert!(page.contains("no quick checks (scans) yet"), "{page}");
+	assert_eq!(run(&["quick", "--part", "scans"]).0, 0);
+	assert!(!run(&["full"]).1.contains("before these full checks"));
 }
 
 #[test]

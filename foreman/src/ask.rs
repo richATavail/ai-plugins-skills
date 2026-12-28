@@ -1322,6 +1322,15 @@ impl Asking {
 			)?;
 			news.push(format!("The person stopped a job: {title}."));
 		}
+		for (id, text) in crate::stop::outdated(&write, whose)? {
+			let is_first = write.execute(
+				"INSERT OR IGNORE INTO told (session, what) VALUES (?1, ?2)",
+				[whose.1, &format!("outdated {id}")],
+			)?;
+			if is_first > 0 {
+				news.push(text);
+			}
+		}
 		let size = context.and_then(|context| {
 			session::passed_mark(
 				&write,

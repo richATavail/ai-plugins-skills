@@ -62,6 +62,8 @@ pub struct Settings {
 	/// Files whose change does not make a result of the quick checks older, by
 	/// patterns.
 	pub quick_ignore: Vec<String>,
+	/// The parts of the quick checks; none where one command does it all.
+	pub quick_parts: Vec<String>,
 	/// The sizes in thousands of tokens at which the workers compact that a
 	/// session is offered; none for no workers.
 	pub workers: Vec<u64>,
@@ -98,6 +100,7 @@ impl Default for Settings {
 			full_percent: 70,
 			limits_percent: 85,
 			quick_ignore: Vec::new(),
+			quick_parts: Vec::new(),
 			workers: vec![120, 250],
 			reads_ledger: true,
 			reads_reviews: true,
@@ -262,14 +265,20 @@ impl Reading<'_> {
 				let now = self.into.other_minutes;
 				self.into.other_minutes = self.limit(&name, value, now);
 			}
-			("full", "parts") => {
+			("full" | "quick", "parts") => {
 				if let Some(parts) = self.texts(&name, value) {
+					let into = if table == "full" {
+						&mut self.into.full_parts
+					} else {
+						&mut self.into.quick_parts
+					};
+					// A tracked file adds to them.
 					if !self.is_tracked {
-						self.into.full_parts.clear();
+						into.clear();
 					}
 					for part in parts {
-						if !self.into.full_parts.contains(&part) {
-							self.into.full_parts.push(part);
+						if !into.contains(&part) {
+							into.push(part);
 						}
 					}
 				}
@@ -500,6 +509,7 @@ impl Settings {
 			"\n[full]".into(),
 			format!("parts = {}", list(&self.full_parts)),
 			"\n[quick]".into(),
+			format!("parts = {}", list(&self.quick_parts)),
 			format!("ignore = {}", list(&self.quick_ignore)),
 			"\n[handoff]".into(),
 			format!("read = {}", list(&self.read)),
@@ -612,7 +622,7 @@ mod tests {
 			[limits.break]\ngb = 3\n[full]\nparts = [\"a \\\"b\\\"\"]\n\
 			[kinds]\nchore = [\"quick\"]\n[handoff]\nread = [\"r.md\"]\n\
 			[context]\ntell_at_percent = [30]\n[agents]\nsilent_minutes = 5\n\
-			full_percent = 60\nworkers = [90]\n[subscription]\ntell_at_percent = 50\n[quick]\nignore = [\"**/*.md\"]\n[links]\nledger = false\n[after_landing]\ndo = [\"Say so\"]\n\
+			full_percent = 60\nworkers = [90]\n[subscription]\ntell_at_percent = 50\n[quick]\nparts = [\"lint\"]\nignore = [\"**/*.md\"]\n[links]\nledger = false\n[after_landing]\ndo = [\"Say so\"]\n\
 			[open]\neditor = \"zed\"\n[open.with]\n\"*.md\" = \"idea\"\n\"*.kt\" = \"/x/my \\\"ed\"\n";
 		let settings = from(set, "", "");
 		let again = from(&settings.to_toml(), "", "");

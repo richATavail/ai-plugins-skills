@@ -835,5 +835,21 @@ pub fn markdown(look: &Look) -> String {
 			.filter(|it| it.row.group == number)
 			.for_each(&mut add);
 	}
+	let mut open = look
+		.rows
+		.iter()
+		.filter(|it| !it.row.is_over() && !it.open_tickets.is_empty())
+		.map(|it| {
+			format!(
+				"- {}: {}",
+				cell(&it.row.called()),
+				cell(&it.open_tickets.join(", "))
+			)
+		})
+		.peekable();
+	if open.peek().is_some() {
+		lines.extend([String::new(), "Open tickets:".into(), String::new()]);
+		lines.extend(open);
+	}
 	lines.join("\n")
 }

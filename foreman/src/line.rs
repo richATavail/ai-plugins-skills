@@ -20,6 +20,10 @@ use crate::{
 /// For how long a place in line is kept once nobody waits at it.
 const KEPT_SECONDS: u64 = 15 * 60;
 
+/// How long a job may take, in seconds, that goes ahead of another though nobody
+/// knows when that one could start.
+const SHORT: u64 = 10 * 60;
+
 /// A job as the rule sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Claim {
@@ -34,8 +38,11 @@ pub struct Claim {
 	pub cores: u64,
 	/// Whether it wants the computer to itself.
 	pub is_alone: bool,
-	/// The longest it may run, in seconds.
-	pub most_seconds: u64,
+	/// How long it should take, in seconds: its limit, or what it took the last
+	/// time with some to spare, where that is less.
+	pub takes: u64,
+	/// In how many seconds from now it is over by its limit, if it runs.
+	pub over_in: u64,
 	/// In how many seconds from now it should end if it runs, by how long it
 	/// took the last time; `None` where that is not known.
 	pub ends_in: Option<u64>,
@@ -72,15 +79,16 @@ fn taken_by<'a>(jobs: impl Iterator<Item = &'a Claim>) -> (u64, u64) {
 
 /// Which of the waiting jobs may start now. `waiting` is in the order they came.
 ///
-/// They start in that order. One may go ahead of another that waits, if its own
-/// time limit ends before that one could start anyway, which is known only while
-/// it is known when each running job ends.
+/// They start in that order. One may go ahead of another that waits, if it should
+/// be over before that one could start anyway. Where nobody knows when a running
+/// job ends, its limit stands for that, and only a short one goes ahead: what
+/// runs may be over sooner, and the other then waits no longer than that.
 #[must_use]
 pub fn next(waiting: &[Claim], running: &[Claim], room: Room) -> Vec<i64> {
 	let mut running: Vec<Claim> = running.to_vec();
 	let mut may = Vec::new();
 	// For each computer, in how many seconds the first that waits could start.
-	let mut held_up: Vec<(&str, Option<u64>)> = Vec::new();
+	let mut held_up: Vec<(&str, (u64, bool))> = Vec::new();
 	for claim in waiting {
 		let there: Vec<&Claim> =
 			running.iter().filter(|it| it.host == claim.host).collect();
@@ -93,13 +101,13 @@ pub fn next(waiting: &[Claim], running: &[Claim], room: Room) -> Vec<i64> {
 				&& !claim.is_alone
 				&& !there.iter().any(|it| it.is_alone)
 				&& room.has(taken, claim));
-		let ahead: Vec<Option<u64>> = held_up
+		let ahead: Vec<(u64, bool)> = held_up
 			.iter()
 			.filter(|(host, _)| *host == claim.host)
 			.map(|(_, starts_in)| *starts_in)
 			.collect();
-		let may_pass = ahead.iter().all(|starts_in| {
-			starts_in.is_some_and(|starts_in| claim.most_seconds <= starts_in)
+		let may_pass = ahead.iter().all(|&(starts_in, is_known)| {
+			claim.takes <= starts_in && (is_known || claim.takes <= SHORT)
 		});
 		if fits && may_pass {
 			may.push(claim.id);
@@ -113,21 +121,22 @@ pub fn next(waiting: &[Claim], running: &[Claim], room: Room) -> Vec<i64> {
 }
 
 /// In how many seconds a job could start, as the running ones end one after
-/// another; `None` where one that it waits for may take any time.
-fn starts_in(claim: &Claim, running: &[&Claim], room: Room) -> Option<u64> {
+/// another; and whether it is known when they do, or only by their limits.
+fn starts_in(claim: &Claim, running: &[&Claim], room: Room) -> (u64, bool) {
+	let is_known = running.iter().all(|it| it.ends_in.is_some());
 	let mut ends: Vec<(u64, &Claim)> = running
 		.iter()
-		.map(|it| Some((it.ends_in?, *it)))
-		.collect::<Option<_>>()?;
+		.map(|it| (it.ends_in.unwrap_or(it.over_in), *it))
+		.collect();
 	ends.sort_unstable_by_key(|(at, _)| *at);
 	let wants_all = claim.is_alone || !claim.host.is_empty();
 	for (over, (at, _)) in ends.iter().enumerate() {
 		let left = ends[over + 1..].iter().map(|(_, it)| *it);
 		if !wants_all && room.has(taken_by(left), claim) {
-			return Some(*at);
+			return (*at, is_known);
 		}
 	}
-	Some(ends.last().map_or(0, |(at, _)| *at))
+	(ends.last().map_or(0, |(at, _)| *at), is_known)
 }
 
 /// What the last job took that did the same and passed.
@@ -186,7 +195,10 @@ fn claim_of(read: &Connection, job: &Job, room: Room) -> Result<Claim> {
 		needs: job.expects.min(room.memory).max(job.held),
 		cores: job.cores.min(room.cores),
 		is_alone: job.is_alone,
-		most_seconds: job.most_seconds,
+		takes: usual.map_or(job.most_seconds, |it| {
+			job.most_seconds.min(it.seconds + it.seconds / 4 + 30)
+		}),
+		over_in: job.most_seconds.saturating_sub(job.ran_ms / 1000),
 		ends_in: usual.map(|it| it.seconds.saturating_sub(job.ran_ms / 1000)),
 	})
 }
@@ -399,7 +411,8 @@ mod tests {
 			needs,
 			cores: 0,
 			is_alone: false,
-			most_seconds: 100,
+			takes: 100,
+			over_in: 50,
 			ends_in: None,
 		}
 	}
@@ -477,7 +490,20 @@ mod tests {
 		assert_eq!(next(&waiting, &[ending(9, 10, 100)], ROOM), [2]);
 		assert_eq!(next(&waiting, &[ending(9, 10, 99)], ROOM), [0_i64; 0]);
 		// Nobody knows when the running one ends.
-		assert_eq!(next(&waiting, &[claim(9, 10)], ROOM), [0_i64; 0]);
+		let unknown = |over_in| Claim {
+			over_in,
+			..claim(9, 10)
+		};
+		assert_eq!(next(&waiting, &[unknown(99)], ROOM), [0_i64; 0]);
+		// Only a short one goes by the limit of what runs.
+		assert_eq!(next(&waiting, &[unknown(9000)], ROOM), [2]);
+		let long = Claim {
+			takes: SHORT + 1,
+			..claim(3, 10)
+		};
+		let after = [alone(1), long];
+		assert_eq!(next(&after, &[unknown(9000)], ROOM), [0_i64; 0]);
+		assert_eq!(next(&after, &[ending(9, 10, 9000)], ROOM), [3]);
 		// The first could start once the shorter of the two is over.
 		let running = [ending(8, 50, 60), ending(9, 40, 500)];
 		let waiting = [claim(1, 50), claim(2, 10)];

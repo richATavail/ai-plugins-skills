@@ -163,7 +163,7 @@ The plan is in foreman's record on this computer. For anyone else, and for safet
 | Command | Prints |
 |---|---|
 | `foreman plan` | The plan in the terminal. With more than one, name it: `foreman plan P-1` |
-| `foreman plan --markdown` | A table for a document of your project. The same plan gives the same text |
+| `foreman plan --markdown` | A table for a document of your project, and beneath it the open tickets of each row. The same plan gives the same text |
 | `foreman plan --export` | All of it, for a session to make it again from |
 
 Nothing is written into your project by itself: `foreman plan --markdown > docs/plan.md` is yours to run, or the session's.
@@ -217,6 +217,9 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
 
 - **All projects share one line.** A job waits until there is memory for it. It says how much with `--gb`; without that, foreman takes
   what the same command used the last time, or 8 GB. `--alone` waits for the computer to itself.
+- **A short job may go ahead of one that waits**, if it should be over before that one could start: by its `--minutes`, or by how long the
+  same command took the last time. If nobody knows when the running jobs end, only one of 10 minutes or less goes ahead. So
+  give a build that you know to be short its `--minutes`.
 - **Cores are shared too.** A job says with `--cores` how many it takes, and waits until they are free. Without that, foreman takes what
   the same command used on average the last time; the first time it holds nothing back for cores. It does not stop a job from using more
   than it said, so give your build tool the same number, such as `cargo build -j 4`.
@@ -224,7 +227,12 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
 - **`break` is for tests that break something on purpose.** They are stopped at 6 GB and 10 minutes, and need `--why`, which
   you see while they run. Until all is checked again, the folder is said to perhaps still hold the fault. Where a test breaks things only
   in a copy, the session can say so with `--in-copy`, and the view shows that it was said.
-- Any other job has 3 hours, or `--minutes`.
+- Any other job has 3 hours, or `--minutes`, which counts what the command builds first, and not the time in line.
+- **`foreman stop 197`** has a session take back a job of its own work, in line or running. It is told when a full run still waits though
+  its branch has newer commits. You stop any job with `k` in the view.
+- **Before full checks foreman says which quick ones this code lacks.** It refuses nothing. If your project has several quick checks,
+  name them under `[quick] parts`, and run each with `--part`: a quick check without a name, such as the tests of one repair, then does for
+  none of them.
 - **A job runs on the code of the folder it is started in.** For a piece or wave whose code is not there, foreman refuses a build or a
   check before it takes its time, and names the folder to start it in. That a script goes there by itself is not enough. `--anyway` runs
   it all the same; the state page then says where the result is from. `measure` and `break` run anywhere, as do reviewers' copies,
@@ -284,7 +292,7 @@ You need none to begin. There are three files; `foreman settings` prints what is
 
 In a linked worktree the files of the main checkout count, so a change to the project's file takes effect once it is there, and can't
 be tried on a branch. What only you may set is ignored in the project's file, with a note: `[machine]`, `[context]`, `[agents]`,
-`[subscription]`, `[quick]`, `[links]` and `[after_landing]`, whose words would come before Claude as things to do. Under `[open]` the
+`[subscription]`, `ignore` under `[quick]`, `[links]` and `[after_landing]`, whose words would come before Claude as things to do. Under `[open]` the
 project's file may choose among Zed, VS Code and its like, and the JetBrains IDEs, and counts only where you set nothing.
 
 ```toml
@@ -307,6 +315,7 @@ data = ["quick", "review", "second_review", "full"]
 parts = ["docs", "tests"]       # full checks that run in parts: --part docs
 
 [quick]
+parts = ["lint", "scans"]      # quick checks by name: --as quick --part lint
 ignore = ["specs/", "**/*.md"] # files whose change does not make the quick checks older
 
 [handoff]
@@ -378,8 +387,8 @@ Then tell me in a few lines what you found, and ask me only what you cannot know
 Then go through the settings that matter here, one at a time, the most useful first, and leave out the rest.
 For each say in plain words what it changes for me, what it costs or risks, and what you recommend and why.
 Say so where the default is right. Consider at least: the memory and the cores for all jobs, what may go on in
-the background after one, the limits for tests that break something on purpose, the parts of the full checks,
-the files whose change does not make the quick checks older, the results that each kind of work needs, the
+the background after one, the limits for tests that break something on purpose, the parts of the quick and
+of the full checks, the files whose change does not make the quick checks older, the results that each kind of work needs, the
 files on the state page, the marks at which the session is told its context's size and that of an agent, the
 sizes at which worker agents compact, the mark for my subscription's limit, the editors to open files with, and
 the follow-ups after a landing.

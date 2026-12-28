@@ -333,7 +333,11 @@ fn job_line(job: &Job, state: &State) -> String {
 	} else {
 		""
 	};
-	format!("{}{elsewhere}{host}: {how}{handed}", said(&job.title()))
+	format!(
+		"job {}, {}{elsewhere}{host}: {how}{handed}",
+		job.id,
+		said(&job.title())
+	)
 }
 
 /// What was approved: question, answer and who gave it.

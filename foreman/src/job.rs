@@ -97,6 +97,8 @@ pub enum EndedBy {
 	Share,
 	/// The person stopped it.
 	Person,
+	/// The session whose work it is for took it back.
+	Session,
 	/// Its runner is gone, as after the computer was restarted.
 	CutOff,
 	/// It was given up while it waited.
@@ -109,11 +111,12 @@ pub enum EndedBy {
 
 impl EndedBy {
 	/// Every way.
-	const ALL: [Self; 8] = [
+	const ALL: [Self; 9] = [
 		Self::Memory,
 		Self::Time,
 		Self::Share,
 		Self::Person,
+		Self::Session,
 		Self::CutOff,
 		Self::GivenUp,
 		Self::Low,
@@ -128,6 +131,7 @@ impl EndedBy {
 			Self::Time => "time",
 			Self::Share => "share",
 			Self::Person => "person",
+			Self::Session => "session",
 			Self::CutOff => "cut off",
 			Self::GivenUp => "given up",
 			Self::Low => "low",
@@ -146,6 +150,7 @@ impl EndedBy {
 				 is to share, and it was furthest over what it expected"
 			}
 			Self::Person => "stopped by the person",
+			Self::Session => "stopped by the session that it was for",
 			Self::CutOff => "cut off: its runner was ended, by no limit",
 			Self::GivenUp => "given up while it waited",
 			Self::Low => "ended, since the computer had almost no memory left",

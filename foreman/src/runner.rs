@@ -29,6 +29,7 @@ use crate::{
 	ask, code, git, handover, happened,
 	job::{self, EndedBy, JobKind, RanOn},
 	line,
+	outcome::{self, Evidence},
 	piece::{self, PieceId, Subject},
 	project,
 	settings::{GB, Settings},
@@ -515,6 +516,50 @@ fn assert_has_code(
 	))
 }
 
+/// Says that the settings do not name a part.
+fn no_part(part: &str, checks: &str, parts: &[String]) -> String {
+	format!(
+		"the settings name no part {part} of the {checks} checks: they have {}",
+		if parts.is_empty() {
+			"no parts".to_owned()
+		} else {
+			parts.join(", ")
+		}
+	)
+}
+
+/// What the quick checks of the code in this folder lack, in words, for who is
+/// about to have the full ones run: those take long to find what a quick one
+/// finds at once. `None` where nothing is lacking, or cannot be told.
+fn lacks_quick(store: &Store, plan: &Plan) -> Option<String> {
+	let read = store.read();
+	let folder = Path::new(&plan.folder);
+	let code = code::tree(folder).ok()?;
+	let subject = &plan.subject;
+	let open: Vec<_> = job::open(read)
+		.ok()?
+		.into_iter()
+		.filter(|it| {
+			it.project == plan.project && it.subject.as_ref() == Some(subject)
+		})
+		.collect();
+	let line = Evidence {
+		root: Path::new(&plan.project),
+		code: Some(&code),
+		base: "",
+		main: &[],
+		ended: &job::ended(read, &plan.project, subject).ok()?,
+		open: &open,
+		reviews: &[],
+		holds: &outcome::holds(read, &plan.project, subject).ok()?,
+		folder: Some(folder),
+		quick_ignore: &plan.settings.quick_ignore,
+		quick_parts: &plan.settings.quick_parts,
+	}
+	.step(crate::kind::Step::Quick, &[]);
+	crate::page::step_words(&line)
+}
+
 /// Checks what was asked for.
 fn plan(
 	home: &Path,
@@ -536,19 +581,16 @@ fn plan(
 	let (project, subject) = find_subject(home, store, here, order)?;
 	let settings = Settings::of(home, Path::new(&project));
 	match (&order.part, kind) {
+		(Some(part), JobKind::Quick) => {
+			if !settings.quick_parts.contains(part) {
+				return refused(no_part(part, "quick", &settings.quick_parts));
+			}
+		}
 		(Some(_), kind) if kind != JobKind::Full => {
-			return refused("only the full checks have parts");
+			return refused("only the quick and the full checks have parts");
 		}
 		(Some(part), _) if !settings.full_parts.contains(part) => {
-			return refused(format!(
-				"the settings name no part {part} of the full checks: they \
-				 have {}",
-				if settings.full_parts.is_empty() {
-					"no parts".to_owned()
-				} else {
-					settings.full_parts.join(", ")
-				}
-			));
+			return refused(no_part(part, "full", &settings.full_parts));
 		}
 		(None, JobKind::Full) if !settings.full_parts.is_empty() => {
 			return refused(format!(
@@ -639,6 +681,29 @@ pub fn run(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	done
 }
 
+/// Says what whoever orders a job may want to know before it takes its minutes.
+fn advise(store: &Store, plan: &Plan, order: &Order) {
+	if plan.kind == JobKind::Full
+		&& let Some(lacks) = lacks_quick(store, plan)
+	{
+		eprintln!(
+			"foreman: before these full checks of {}: {lacks}. A quick check \
+			 finds in a minute what these may find late. They go on all the \
+			 same.",
+			plan.subject
+		);
+	}
+	let parts = &plan.settings.quick_parts;
+	if plan.kind == JobKind::Quick && order.part.is_none() && !parts.is_empty()
+	{
+		eprintln!(
+			"foreman: this names no part, and so does for none of the quick \
+			 checks: {}. Give --part where it is one of them.",
+			parts.join(", ")
+		);
+	}
+}
+
 /// See [`run`].
 fn run_it(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	let mut store = Store::open(&ask::record(home))?;
@@ -648,6 +713,9 @@ fn run_it(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 		&& !handover::is_wanted(store.read(), handed)?
 	{
 		return refused("who handed this over no longer waits for it");
+	}
+	if order.handed.is_none() && order.host.is_none() {
+		advise(&store, &plan, order);
 	}
 	if order.then.is_some() || order.if_failed.is_some() {
 		drop(store);
@@ -892,8 +960,15 @@ fn wait(
 		let jobs = job::open(store.read()).unwrap_or_default();
 		if let Some(job) = jobs.iter().find(|it| it.id == id) {
 			eprintln!(
-				"foreman: this waits {}. It begins by itself.",
-				line::waits_for(job, &jobs, settings)
+				"foreman: job {id} waits {}. It begins by itself; foreman \
+				 stop {id} takes it back.{}",
+				line::waits_for(job, &jobs, settings),
+				if job.is_alone {
+					""
+				} else {
+					" One that is known to be short, by --minutes or by its \
+					 last run, goes ahead where that delays nobody."
+				}
 			);
 		}
 	});
@@ -936,12 +1011,13 @@ fn wait_on(
 		if is_stopped {
 			let write = store.write()?;
 			write.execute(
-				"UPDATE jobs SET ended_at = ?2, ended_by = 'person'
+				"UPDATE jobs SET ended_at = ?2,
+					ended_by = COALESCE(ended_by, 'person')
 				 WHERE id = ?1 AND ended_at IS NULL",
 				params![id, now.0],
 			)?;
 			write.commit()?;
-			println!("stopped by the person while it waited");
+			println!("stopped while it waited");
 			return Ok(Some(143));
 		}
 		if line::take_turn(store, id, room, now)? {
@@ -1164,6 +1240,7 @@ impl Running {
 				Some(
 					EndedBy::Share
 						| EndedBy::Person
+						| EndedBy::Session
 						| EndedBy::CutOff
 						| EndedBy::Low
 						| EndedBy::Log
@@ -1394,7 +1471,10 @@ impl Running {
 				// What grows is not given time to grow on.
 				let is_polite = matches!(
 					by,
-					EndedBy::Time | EndedBy::Person | EndedBy::CutOff
+					EndedBy::Time
+						| EndedBy::Person
+						| EndedBy::Session
+						| EndedBy::CutOff
 				);
 				if cfg!(windows) {
 					let _ = child.start_kill();
@@ -1528,19 +1608,24 @@ impl Running {
 				params![id, signed(held), peak, ran],
 			)
 			.ok()?;
-		let (is_stopped, together): (bool, i64) = write
+		let (is_stopped, by, together): (bool, Option<String>, i64) = write
 			.query_row(
-				"SELECT stop_asked_at IS NOT NULL, (SELECT
+				"SELECT stop_asked_at IS NOT NULL, ended_by, (SELECT
 					COALESCE(SUM(held), 0) FROM jobs
 					WHERE began_at IS NOT NULL AND ended_at IS NULL)
 				 FROM jobs WHERE id = ?1",
 				[id],
-				|row| Ok((row.get(0)?, row.get(1)?)),
+				|row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
 			)
 			.ok()?;
 		write.commit().ok()?;
 		if is_stopped {
-			return Some(EndedBy::Person);
+			let is_sessions = by.as_deref() == Some(EndedBy::Session.name());
+			return Some(if is_sessions {
+				EndedBy::Session
+			} else {
+				EndedBy::Person
+			});
 		}
 		if u64::try_from(together).unwrap_or(0) <= share {
 			return None;

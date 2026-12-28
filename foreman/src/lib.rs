@@ -29,6 +29,7 @@
 //! - [`plan`] keeps a plan that is worked through over many waves, and
 //!   [`plan_page`] says it in few words.
 //! - [`handover`] has a job go on without the agent that asked for it.
+//! - [`stop`] takes a job back.
 //! - [`limits`] keeps how much of the subscription is used.
 //! - [`link`] reads the ledger, the reviews and the tracker.
 
@@ -62,6 +63,7 @@ pub mod session;
 pub mod settings;
 pub mod stage;
 pub mod state;
+pub mod stop;
 pub mod store;
 pub mod text;
 pub mod trouble;

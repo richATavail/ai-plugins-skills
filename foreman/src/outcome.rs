@@ -97,6 +97,8 @@ pub struct Evidence<'a> {
 	pub folder: Option<&'a Path>,
 	/// Files that do not make the quick checks older, by patterns.
 	pub quick_ignore: &'a [String],
+	/// The parts of the quick checks, where the settings name any.
+	pub quick_parts: &'a [String],
 }
 
 /// Whether a file's path is like a pattern: `*` stands for any part of a name,
@@ -171,6 +173,21 @@ pub struct Hold {
 	pub why: String,
 	/// When it was said: of a job that ended later it says nothing.
 	pub at: Moment,
+}
+
+/// A step that has parts: it stands as the one does that wants most.
+fn in_parts(step: Step, parts: Vec<(String, StepState)>) -> StepLine {
+	let worst = parts
+		.iter()
+		.map(|(_, state)| state)
+		.max_by_key(|state| state.lack())
+		.cloned()
+		.unwrap_or(StepState::Missing);
+	StepLine {
+		step,
+		state: worst,
+		parts,
+	}
 }
 
 /// What was said to hold of a piece or a wave.
@@ -486,6 +503,15 @@ impl Evidence<'_> {
 			parts: Vec::new(),
 		};
 		match step {
+			Step::Quick if !self.quick_parts.is_empty() => {
+				// One that names no part, as the checks of a mend alone, does
+				// for none of them.
+				let part = |part: &String| {
+					let state = self.by_jobs(step, JobKind::Quick, Some(part));
+					(part.clone(), state)
+				};
+				in_parts(step, self.quick_parts.iter().map(part).collect())
+			}
 			Step::Quick => whole(self.by_jobs(step, JobKind::Quick, None)),
 			Step::System => whole(self.by_jobs(step, JobKind::System, None)),
 			Step::Review | Step::SecondReview => whole(self.by_reviews(step)),
@@ -514,17 +540,7 @@ impl Evidence<'_> {
 						(part.clone(), state)
 					})
 					.collect();
-				let worst = parts
-					.iter()
-					.map(|(_, state)| state)
-					.max_by_key(|state| state.lack())
-					.cloned()
-					.unwrap_or(StepState::Missing);
-				StepLine {
-					step,
-					state: worst,
-					parts,
-				}
+				in_parts(step, parts)
 			}
 		}
 	}

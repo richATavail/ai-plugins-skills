@@ -183,6 +183,7 @@ fn a_result_of_earlier_code_is_older_until_it_is_said_to_hold() {
 			holds,
 			folder: None,
 			quick_ignore: ignore,
+			quick_parts: &[],
 		}
 		.step(Step::Quick, &[])
 		.state
@@ -222,6 +223,7 @@ fn a_job_does_a_step_only_when_it_passed_on_known_code() {
 			holds: &[],
 			folder: None,
 			quick_ignore: &[],
+			quick_parts: &[],
 		}
 		.step(Step::Quick, &[])
 		.state
@@ -267,6 +269,7 @@ fn full_checks_may_be_done_part_by_part() {
 			holds: &[],
 			folder: None,
 			quick_ignore: &[],
+			quick_parts: &[],
 		}
 		.step(Step::Full, &parts)
 	};
@@ -302,6 +305,7 @@ fn a_review_does_the_step_by_what_it_looked_at() {
 			holds: &[],
 			folder: None,
 			quick_ignore: &[],
+			quick_parts: &[],
 		}
 		.step(step, &[])
 		.state
@@ -404,6 +408,7 @@ fn a_piece_in_a_wave_has_the_waves_full_checks() {
 		holds: &[],
 		folder: None,
 		quick_ignore: &[],
+		quick_parts: &[],
 	};
 	let piece = Piece {
 		id: PieceId(1),

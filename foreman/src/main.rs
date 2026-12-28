@@ -24,6 +24,8 @@ foreman: where the work of a coordinating AI session stands
 
 Usage:
   foreman run [--piece <W-12> | --wave <name>] --as <kind> [options] -- <command>
+  foreman stop <number>  a session stops a job of its own work, or takes it out
+                         of the line
   foreman view           show the work of this project in this terminal
   foreman view --looks   print the view's looks, to change them
   foreman plan [P-1]     print the plan of this project's work
@@ -44,7 +46,8 @@ its exit code; 124 at its time limit, and 137 at its memory limit. Without
 foreman is started in, or, in a reviewer's copy, for what the review is of. That
 the command itself changes into another folder does not count.
   --as build|quick|full|system|break|measure
-  --part <name>     which part of the full checks it is
+  --part <name>     which part of the quick or the full checks it is, by the
+                    names in the settings
   --gb <n>          how much memory it takes; for break the most it may take
   --cores <n>       how many cores it takes; it waits until they are free
   --alone           it wants the computer to itself
@@ -165,6 +168,28 @@ fn run_job(words: &[&str]) -> Result<i32, String> {
 	let here = env::current_dir()
 		.map_err(|error| format!("this folder cannot be read: {error}"))?;
 	runner::run(&home()?, &here, &order(words)?).map_err(|why| why.to_string())
+}
+
+/// Stops a job for the session that this runs in.
+fn stop(id: &str) -> Result<String, String> {
+	let id: i64 = id
+		.parse()
+		.map_err(|_| "give the number of a job, such as 197".to_owned())?;
+	let path = ask::record(&home()?);
+	if !path.exists() {
+		return Err("nothing is recorded yet".into());
+	}
+	let session = env::var("CLAUDE_CODE_SESSION_ID").ok();
+	let words = |why: foreman::trouble::Trouble| why.to_string();
+	let mut store = foreman::store::Store::open(&path).map_err(words)?;
+	let write = store.write().map_err(words)?;
+	let now = foreman::text::Moment::now();
+	let said = foreman::stop::ask(&write, id, session.as_deref(), now)
+		.map_err(words)?;
+	write
+		.commit()
+		.map_err(|why| format!("it could not be recorded: {why}"))?;
+	Ok(said)
 }
 
 /// Shows the view until the person quits.
@@ -346,6 +371,7 @@ fn run(arguments: &[String]) -> Result<String, String> {
 		["--help" | "-h"] => Ok(USAGE.trim_end().to_owned()),
 		["plugin", what] => plugin(what),
 		["view"] => show(),
+		["stop", id] => stop(id),
 		["view", "--looks"] => looks(),
 		["settings"] => settings(),
 		["plan", ref rest @ ..] => plan(rest),

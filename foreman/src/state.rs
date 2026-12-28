@@ -659,6 +659,7 @@ impl Judge<'_> {
 			holds: &outcome::holds(self.read, self.project, &subject)?,
 			folder: standing.worktree.as_deref(),
 			quick_ignore: &self.settings.quick_ignore,
+			quick_parts: &self.settings.quick_parts,
 		};
 		let full =
 			evidence.step(crate::kind::Step::Full, &self.settings.full_parts);
@@ -699,6 +700,7 @@ impl Judge<'_> {
 			holds: &outcome::holds(self.read, self.project, &subject)?,
 			folder: standing.worktree.as_deref(),
 			quick_ignore: &self.settings.quick_ignore,
+			quick_parts: &self.settings.quick_parts,
 		};
 		let mut steps = evidence.steps(
 			&piece,
@@ -794,7 +796,11 @@ impl Judge<'_> {
 		let ended = job::ended(self.read, self.project, subject)?;
 		let ended: Vec<i64> = ended.iter().map(|job| job.id).collect();
 		let holds = outcome::holds(self.read, self.project, subject)?;
-		let set = (&self.settings.steps, &self.settings.full_parts);
+		let set = (
+			&self.settings.steps,
+			&self.settings.full_parts,
+			&self.settings.quick_parts,
+		);
 		let lacks = landing::of(self.read, self.project, subject)?;
 		Ok(format!("{ended:?} {holds:?} {set:?} {lacks:?}"))
 	}

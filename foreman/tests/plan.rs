@@ -1115,6 +1115,10 @@ fn a_real_plan_reads_right() {
 		table.contains("decision: D-AAAA, design: docs/a.md"),
 		"{table}"
 	);
+	assert!(
+		table.ends_with("\n\nOpen tickets:\n\n- S: o.1\n"),
+		"{table}"
+	);
 	// The row that had it, and not the one that is being added.
 	let said = it.call(
 		"plan",
