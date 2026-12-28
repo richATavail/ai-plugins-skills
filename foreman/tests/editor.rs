@@ -9,7 +9,7 @@ use std::{
 };
 
 #[cfg(unix)]
-use foreman::editor::open;
+use foreman::editor::{self, open};
 use foreman::editor::{
 	Places, Wish, Wishes, arguments, find, name, project_of,
 };
@@ -431,7 +431,7 @@ fn a_file_is_opened_at_its_line() {
 		home: Some(root.clone()),
 		..places.clone()
 	};
-	let opened = open(&root, (&file, 7), &unset(), &own);
+	let opened = editor::open(&root, (&file, 7), &unset(), &own);
 	assert!(opened.is_ok(), "{opened:?}");
 	let given = fs::read_to_string(&told).expect("it was started");
 	assert_eq!(given, format!("-g|{}:7|", file.display()));
