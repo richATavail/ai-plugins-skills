@@ -72,6 +72,8 @@ fn code_words(folder: &Path) -> String {
 	let status = text(&["status", "--porcelain", "--untracked-files=all"]);
 	let files: Vec<String> = status
 		.lines()
+		// A worktree within this one is work of its own.
+		.filter(|it| !(it.starts_with("??") && it.ends_with('/')))
 		.filter_map(|it| it.trim_start().split_once(' '))
 		.map(|(_, name)| line(name.trim()))
 		.collect();

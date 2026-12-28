@@ -194,6 +194,7 @@ impl Shown {
 		};
 		let pair = native_pty_system().openpty(size).expect("a terminal");
 		let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_foreman"));
+		command.env_remove("FOREMAN_JOB");
 		command.arg("view");
 		command.cwd(&project.ground.root);
 		command.env("HOME", project.home());
@@ -525,6 +526,7 @@ impl Shown {
 fn a_job_is_stopped_after_a_yes() {
 	let project = Project::at_work();
 	let mut run = std::process::Command::new(env!("CARGO_BIN_EXE_foreman"))
+		.env_remove("FOREMAN_JOB")
 		.args([
 			"run",
 			"--piece",
@@ -1272,6 +1274,7 @@ fn a_failed_part_opens_its_own_log() {
 	{
 		let line = format!("echo {says}; exit {code}");
 		let ran = std::process::Command::new(env!("CARGO_BIN_EXE_foreman"))
+			.env_remove("FOREMAN_JOB")
 			.args(["run", "--piece", "W-05", "--as", "full", "--part", part])
 			.args(["--", "sh", "-c", &line])
 			.current_dir(project.ground.folder.join("tree search"))

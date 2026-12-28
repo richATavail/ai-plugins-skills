@@ -145,6 +145,8 @@ impl Yard {
 	fn runner(&self, folder: &Path, act: &str, words: &[&str]) -> Command {
 		let mut command = Command::new(env!("CARGO_BIN_EXE_foreman"));
 		command
+			// These tests may run in a job of foreman's themselves.
+			.env_remove("FOREMAN_JOB")
 			.arg("run")
 			.args(words)
 			.current_dir(folder)
@@ -793,6 +795,7 @@ fn quick_checks_of_a_wave_do_for_what_is_in_it() {
 		let words: Vec<_> =
 			command.get_args().skip(3).map(ToOwned::to_owned).collect();
 		let mut of_wave = Command::new(command.get_program());
+		of_wave.env_remove("FOREMAN_JOB");
 		for (name, value) in command.get_envs() {
 			if let Some(value) = value {
 				of_wave.env(name, value);

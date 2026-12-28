@@ -129,6 +129,7 @@ impl Planned {
 		let bin = self.ground.folder.join("bin");
 		let mut child =
 			std::process::Command::new(env!("CARGO_BIN_EXE_foreman"))
+				.env_remove("FOREMAN_JOB")
 				.args(["plugin", what])
 				.current_dir(&self.ground.root)
 				.env("HOME", self.home())
@@ -147,6 +148,7 @@ impl Planned {
 	/// What the built program prints for these words.
 	fn run(&self, words: &[&str]) -> String {
 		let ran = std::process::Command::new(env!("CARGO_BIN_EXE_foreman"))
+			.env_remove("FOREMAN_JOB")
 			.args(words)
 			.current_dir(&self.ground.root)
 			.env("HOME", self.home())
@@ -362,6 +364,7 @@ fn a_plan_goes_into_a_file_and_comes_back() {
 	it.plan(&json!({"action": "approve", "decision": "D-7KQ2"}));
 	let run = |form: &str| {
 		let ran = std::process::Command::new(env!("CARGO_BIN_EXE_foreman"))
+			.env_remove("FOREMAN_JOB")
 			.args(["plan", form])
 			.current_dir(&it.ground.root)
 			.env("HOME", it.home())
@@ -489,6 +492,7 @@ fn a_row_keeps_its_pieces_whatever_it_is_called() {
 	assert!(said.contains("P-2.1 A1 Other  ready"), "{said}");
 	// Made again from its file, it has another number and the same work.
 	let ran = std::process::Command::new(env!("CARGO_BIN_EXE_foreman"))
+		.env_remove("FOREMAN_JOB")
 		.args(["plan", "--export"])
 		.current_dir(&it.ground.root)
 		.env("HOME", it.home())
@@ -500,6 +504,7 @@ fn a_row_keeps_its_pieces_whatever_it_is_called() {
 	let out = json!({"tool": "plan", "input": {"action": "close"}});
 	it.ask_as("two", "tool", &out).expect("it is closed");
 	let ran = std::process::Command::new(env!("CARGO_BIN_EXE_foreman"))
+		.env_remove("FOREMAN_JOB")
 		.args(["plan", "--export"])
 		.current_dir(&it.ground.root)
 		.env("HOME", it.home())
@@ -814,4 +819,18 @@ fn a_held_row_waits_and_a_reset_is_seen() {
 		row.contains("in progress") && !row.contains("held"),
 		"{row}"
 	);
+}
+
+/// The worktrees of agents may lie in the project's folder: they are no files of
+/// it that somebody forgot to commit.
+#[test]
+fn a_worktree_within_the_folder_is_no_change_of_it() {
+	let ground = Ground::new();
+	let inner = ground.root.join(".claude/worktrees/agent");
+	fs::create_dir_all(inner.parent().expect("so")).expect("it is made");
+	let inner = inner.to_str().expect("it is text");
+	git(&ground.root, &["worktree", "add", "-q", "--detach", inner]);
+	fs::write(ground.root.join("own.txt"), "x").expect("it is written");
+	let found = foreman::git::changes(&ground.root).expect("it is read");
+	assert_eq!((found.known, found.unknown), (0, 1));
 }

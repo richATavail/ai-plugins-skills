@@ -253,6 +253,13 @@ impl Changes {
 	}
 }
 
+/// Whether an entry of `git status`, asked for all files, is a repository or
+/// worktree within this one, such as an agent's own: git names it as a folder.
+/// It is work of its own, and no file of this.
+fn is_repository(entry: &[u8]) -> bool {
+	entry.starts_with(b"??") && entry.ends_with(b"/")
+}
+
 /// How many files a worktree has that differ from its commit.
 ///
 /// # Errors
@@ -263,6 +270,9 @@ pub fn changes(worktree: &Path) -> Result<Changes> {
 	let mut count = Changes::default();
 	let mut entries = said.split(|&byte| byte == 0);
 	while let Some(entry) = entries.next().filter(|one| !one.is_empty()) {
+		if is_repository(entry) {
+			continue;
+		}
 		if entry.starts_with(b"??") {
 			count.unknown += 1;
 		} else {
@@ -312,6 +322,9 @@ pub fn changed_since(worktree: &Path, since: crate::text::Moment) -> usize {
 	while let Some(entry) = entries.next().filter(|one| one.len() > 3) {
 		if matches!(entry.first(), Some(b'R' | b'C')) {
 			entries.next();
+		}
+		if is_repository(entry) {
+			continue;
 		}
 		let name = String::from_utf8_lossy(&entry[3..]);
 		let at = std::fs::metadata(worktree.join(&*name))
