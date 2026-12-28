@@ -978,10 +978,16 @@ fn plan_row(look: &Look, it: &RowLook, wide: usize, now: Moment) -> Row {
 }
 
 /// The plan: what it is about, and all its rows.
-fn plan(found: &Found) -> Vec<Band> {
-	let Some(look) = &found.state.plan else {
-		let words = "There is no plan yet. The session that coordinates the \
-		             work can keep one here, with foreman's tool plan.";
+fn plan(control: &Control, found: &Found) -> Vec<Band> {
+	let is_it =
+		|look: &&Look| control.plan.is_none_or(|picked| picked == look.plan.id);
+	let Some(look) = found.plan.as_ref().filter(is_it) else {
+		let words = if control.plan.is_some() {
+			"Looking …"
+		} else {
+			"There is no open plan. The session that coordinates the work can \
+			 keep one here, with foreman's tool plan."
+		};
 		return vec![Band::Bare(Row::plain(vec![muted(words)]))];
 	};
 	let wide = look
@@ -1030,14 +1036,59 @@ fn plan(found: &Found) -> Vec<Band> {
 	bands
 }
 
+/// Every plan of the project: whose it is, and how far it has come.
+fn plans(found: &Found) -> Vec<Band> {
+	let Some(all) = &found.plans else {
+		return vec![Band::Bare(Row::plain(vec![muted("Looking …")]))];
+	};
+	let now = found.state.now;
+	let shown = found.state.plan.as_ref().map(|look| look.plan.id);
+	let mut rows: Vec<Row> = all
+		.iter()
+		.map(|one| {
+			let it = &one.plan;
+			let name = format!("{:<5} {}", it.id.to_string(), line(&it.name));
+			let mut left = vec![if it.closed_at.is_some() {
+				muted(name)
+			} else {
+				part(name, &[Tag::Heading])
+			}];
+			if shown == Some(it.id) {
+				left.push(muted("  the work at hand"));
+			}
+			let mut right: Vec<String> = Vec::new();
+			let done = one.progress;
+			right.extend(
+				done.map(|(done, all)| format!("{done} of {all} done")),
+			);
+			let session = one.session.as_ref();
+			right.extend(session.map(|it| format!("session of {}", line(it))));
+			right.push(it.closed_at.map_or_else(
+				|| format!("made {}", it.made_at.label(now)),
+				|at| format!("closed {}", at.label(now)),
+			));
+			let right = vec![muted(right.join(" · "))];
+			Row::of(&Key::Plan(it.id), left, right)
+		})
+		.collect();
+	if rows.is_empty() {
+		let words = "No session has kept a plan here yet.";
+		rows.push(Row::plain(vec![muted(words)]));
+	}
+	vec![Band::Boxes(vec![Panel {
+		grows: true,
+		..panel("Plans", Tag::Heading, "Enter opens one", rows)
+	}])]
+}
+
 /// Everything on one row of the plan. Its pieces and the decisions that it
 /// waits for can be opened.
 fn whole_row(number: u32, found: &Found) -> Vec<Band> {
 	let text = found.plan_rows.get(&number);
-	let its =
-		found.state.plan.as_ref().and_then(|look| {
-			look.rows.iter().find(|it| it.row.number == number)
-		});
+	let its = found
+		.plan
+		.as_ref()
+		.and_then(|look| look.rows.iter().find(|it| it.row.number == number));
 	let (Some(text), Some(it)) = (text, its) else {
 		let words = "The plan has no such row any more.";
 		return vec![Band::Bare(Row::plain(vec![muted(words)]))];
@@ -2026,7 +2077,7 @@ fn help() -> Vec<Band> {
 		),
 		("d", "calls off a follow-up"),
 		("l, L", "the ledger's next tab, or the one before"),
-		("g", "the plan of the work, and back"),
+		("g", "the plan of the work, and back; l there has all plans"),
 		("T", "the ledger of every topic, or only of the work here"),
 		("v", "boxes side by side, or one above the other"),
 		(
@@ -2126,8 +2177,10 @@ fn keys(screen: &Screen) -> Vec<Named> {
 			QUIT,
 		],
 		Screen::Plan => {
-			vec![BACK, ("Enter open a row", OPEN.1), ASK, HELP, QUIT]
+			let open = ("Enter open a row", OPEN.1);
+			vec![BACK, open, letter("l all plans", 'l'), ASK, HELP, QUIT]
 		}
+		Screen::Plans => vec![BACK, OPEN, HELP, QUIT],
 		Screen::PlanRow(_) => vec![BACK, NEXT, OPEN, FILE, ASK, HELP, QUIT],
 		Screen::History => vec![
 			BACK,
@@ -2387,6 +2440,7 @@ pub(crate) fn sheet(
 		Screen::Board => "",
 		Screen::Piece(_) => "piece",
 		Screen::Plan => "Plan",
+		Screen::Plans => "Plans",
 		Screen::PlanRow(_) => "row of the plan",
 		Screen::History => "History",
 		Screen::Sessions => "Sessions",
@@ -2433,7 +2487,8 @@ pub(crate) fn sheet(
 			place = name;
 			bands
 		}
-		(Screen::Plan, Some(found)) => plan(found),
+		(Screen::Plan, Some(found)) => plan(control, found),
+		(Screen::Plans, Some(found)) => plans(found),
 		(Screen::PlanRow(number), Some(found)) => whole_row(*number, found),
 		(Screen::History, Some(found)) => history(control, found),
 		(Screen::Sessions, Some(found)) => sessions(found),
@@ -2531,7 +2586,7 @@ pub(crate) fn folders(control: &Control, found: &Found) -> Vec<PathBuf> {
 	let state = &found.state;
 	let mut pieces: Vec<PieceId> = Vec::new();
 	let of_row = |number: u32| {
-		let rows = state.plan.iter().flat_map(|look| &look.rows);
+		let rows = found.plan.iter().flat_map(|look| &look.rows);
 		rows.filter(move |it| it.row.number == number)
 			.flat_map(|it| it.open.iter().copied())
 	};

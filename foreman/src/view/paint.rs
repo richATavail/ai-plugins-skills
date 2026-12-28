@@ -16,7 +16,7 @@ use super::{
 	looks::{Looks, Tag},
 	wrap::{cut, width},
 };
-use crate::piece::PieceId;
+use crate::{piece::PieceId, plan::PlanId};
 
 /// What a row is of, by which it is selected.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -29,6 +29,8 @@ pub(crate) enum Key {
 	Piece(PieceId),
 	/// A row of the plan, by its number.
 	PlanRow(u32),
+	/// A plan of the project.
+	Plan(PlanId),
 	/// A wave.
 	Wave(String),
 	/// A job that runs or waits.

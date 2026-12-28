@@ -690,7 +690,23 @@ fn a_question_is_asked_from_the_board_and_leads_to_the_plan() {
 	shown.see("[foreman]");
 	shown.see("Clearer retries");
 	shown.see("row of the plan");
-	shown.press(ESC);
-	shown.see("Retry it");
+	// Also where another session's plan is the one at hand.
+	let input = json!({"action": "create", "name": "Next",
+		"rows": [{"label": "D", "title": "Something else"}]});
+	let given = json!({"session": "two", "folder": ground.project(),
+		"tool": "plan", "input": input});
+	ask::answer(&home(&ground), "tool", &given).expect("it is done");
+	shown.press_for(ESC, "app › Plan");
+	shown.press_for(ESC, "app › Retry it");
+	shown.press_for(ESC, "Plan P-2 Next");
+	settle(&mut shown);
+	shown.press("]");
+	shown.see("enter to the plan");
+	settle(&mut shown);
+	shown.press("\r");
+	shown.see("Clearer retries");
+	assert!(!shown.text().contains("Something else"));
+	shown.press_for(ESC, "app › Plan");
+	shown.press_for(ESC, "Plan P-2 Next");
 	shown.quit();
 }

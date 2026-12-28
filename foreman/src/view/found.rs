@@ -21,6 +21,8 @@ use crate::{
 		tickets::{self, Ticket},
 	},
 	piece::{self, Piece, PieceId, Subject, Which},
+	plan::{self, Listed, Look, Plan, PlanId},
+	plan_page,
 	runner::processes,
 	session::{self, Session},
 	settings::GB,
@@ -85,12 +87,29 @@ pub(crate) struct Found {
 	pub(crate) shows: Option<PieceId>,
 	/// Titles of the tickets of the piece that is shown.
 	pub(crate) tickets: Vec<Ticket>,
-	/// Everything on each row of the plan, by its number.
+	/// The plan that the person looks at: the one they picked, else that of the
+	/// work at hand.
+	pub(crate) plan: Option<Look>,
+	/// Every plan of the project, once their list is wanted, each open one with
+	/// how many of its rows are done, of how many.
+	pub(crate) plans: Option<Vec<OnePlan>>,
+	/// Everything on each row of that plan, by its number.
 	pub(crate) plan_rows: HashMap<u32, String>,
 	/// How much memory the jobs may share, in bytes.
 	pub(crate) share: u64,
 	/// How large the record is, and all logs, in bytes.
 	pub(crate) sizes: (u64, u64),
+}
+
+/// A plan in the list of the project's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OnePlan {
+	/// It.
+	pub(crate) plan: Listed,
+	/// What its session is called; `None` for one that is not known any more.
+	pub(crate) session: Option<String>,
+	/// How many of its rows are done, of how many; only of an open one.
+	pub(crate) progress: Option<(usize, usize)>,
 }
 
 /// What the view wants to see.
@@ -100,6 +119,10 @@ pub(crate) struct Wanted {
 	pub(crate) project: String,
 	/// The piece that is shown whole.
 	pub(crate) piece: Option<PieceId>,
+	/// The plan that the person picked.
+	pub(crate) plan: Option<PlanId>,
+	/// Whether the list of the project's plans is shown.
+	pub(crate) lists_plans: bool,
 }
 
 /// What looking came to: of what was wanted, or why there is nothing.
@@ -149,6 +172,56 @@ pub(crate) fn leave(store: &mut Store, project: &str) -> Result<()> {
 	)?;
 	write.commit()?;
 	Ok(())
+}
+
+/// One plan as it stands, whichever session's.
+fn look_at(
+	read: &Connection,
+	whose: (&Path, &str),
+	plan: Plan,
+	now: Moment,
+	known: &mut Memory,
+) -> Result<Look> {
+	let all = plan::all_open(read)?;
+	let its = all
+		.iter()
+		.find(|it| it.project == whose.1 && it.id == plan.id);
+	let owner: Vec<String> =
+		its.map(|it| it.owner.clone()).into_iter().collect();
+	let of = (plan, &*owner);
+	let looked = plan_page::look_at(read, whose, of, now, &mut known.kept)?;
+	Ok(looked.0)
+}
+
+/// Every plan of a project, for their list.
+fn all_plans(
+	read: &Connection,
+	whose: (&Path, &str),
+	state: &State,
+	now: Moment,
+	known: &mut Memory,
+) -> Result<Vec<OnePlan>> {
+	let mut all = Vec::new();
+	for plan in plan::all_of(read, whose.1)? {
+		let mut progress = None;
+		if plan.closed_at.is_none() {
+			let here = state.plan.as_ref();
+			progress = match here.filter(|it| it.plan.id == plan.id) {
+				Some(look) => Some(plan_page::progress(look)),
+				None => plan::load(read, whose.1, plan.id)?
+					.map(|it| look_at(read, whose, it, now, known))
+					.transpose()?
+					.map(|look| plan_page::progress(&look)),
+			};
+		}
+		let session = session::find(read, &plan.owner)?;
+		all.push(OnePlan {
+			session: session.map(|it| it.label()),
+			progress,
+			plan,
+		});
+	}
+	Ok(all)
 }
 
 /// Looks once.
@@ -203,8 +276,22 @@ fn look(
 			ended.extend(job::ended(read, project, &Subject::Wave(wave))?);
 		}
 	}
+	let picked = match wanted.plan {
+		Some(id) if state.plan.as_ref().is_none_or(|it| it.plan.id != id) => {
+			plan::load(read, project, id)?
+		}
+		_ => None,
+	};
+	let picked = picked
+		.map(|it| look_at(read, (home, project), it, now, known))
+		.transpose()?;
+	let shown = picked.or_else(|| state.plan.clone());
+	let mut plans = None;
+	if wanted.lists_plans {
+		plans = Some(all_plans(read, (home, project), &state, now, known)?);
+	}
 	let mut plan_rows = HashMap::new();
-	if let Some(look) = &state.plan {
+	if let Some(look) = &shown {
 		for it in &look.rows {
 			let number = it.row.number;
 			let text = crate::plan_page::row(
@@ -228,6 +315,8 @@ fn look(
 		ended,
 		shows: wanted.piece,
 		tickets,
+		plan: shown,
+		plans,
 		plan_rows,
 		share: state.settings.share.unwrap_or(memory),
 		sizes: (

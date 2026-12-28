@@ -445,6 +445,46 @@ pub fn all_open(read: &Connection) -> Result<Vec<Kept>> {
 	Ok(all)
 }
 
+/// A plan of a project, open or closed, as a list has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+	/// Its number.
+	pub id: PlanId,
+	/// Its name.
+	pub name: String,
+	/// The session that coordinates its work, or did when it was closed.
+	pub owner: String,
+	/// When it was made.
+	pub made_at: Moment,
+	/// When it was closed; `None` for an open one.
+	pub closed_at: Option<Moment>,
+}
+
+/// Every plan of a project: the open ones first, and of both the latest first.
+///
+/// # Errors
+/// That the record could not be read.
+pub fn all_of(read: &Connection, project: &str) -> Result<Vec<Listed>> {
+	let open = all_open(read)?;
+	let mut asked = read.prepare_cached(
+		"SELECT number, name, session, created_at, closed_at FROM plans
+		 WHERE project = ?1 ORDER BY closed_at IS NOT NULL, number DESC",
+	)?;
+	let rows = asked.query_map([project], |row| {
+		let id = PlanId(row.get(0)?);
+		// Its work may have gone to another session since.
+		let now = open.iter().find(|it| it.project == project && it.id == id);
+		Ok(Listed {
+			id,
+			name: row.get(1)?,
+			owner: now.map_or_else(|| row.get(2), |it| Ok(it.owner.clone()))?,
+			made_at: Moment(row.get(3)?),
+			closed_at: row.get::<_, Option<i64>>(4)?.map(Moment),
+		})
+	})?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Whether a session has an open plan in any project.
 ///
 /// # Errors

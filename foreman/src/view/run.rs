@@ -50,6 +50,7 @@ use crate::{
 	named::{self, Folders, Place},
 	notes,
 	piece::{self, Subject, Which},
+	plan::{Look, PlanId},
 	project::{self, name as project_name},
 	session,
 	settings::{Program, Settings},
@@ -167,6 +168,9 @@ struct Running {
 	control: Control,
 	/// What is looked at.
 	wanted: Wanted,
+	/// The row of the plan, by its name, that a question led to and whose plan is
+	/// still looked up.
+	to_row: Option<String>,
 	/// What there is to show, once it is known.
 	found: Option<Found>,
 	/// What to look at goes here.
@@ -320,6 +324,7 @@ impl Running {
 							self.tabs.hear(&found.state, tools);
 							self.tabs.has_others(&found.state.settings.screens);
 							self.found = Some(found);
+							self.come_to_row();
 							has_any = true;
 						}
 						Err(why) => {
@@ -589,6 +594,43 @@ impl Running {
 	/// Has it looked at what is shown now.
 	fn want(&mut self) {
 		let _ = self.ask.send(self.wanted.clone());
+	}
+
+	/// Has looked at what the screen is about, where that is another now.
+	fn want_what_is_shown(&mut self) {
+		let wanted = Wanted {
+			project: self.wanted.project.clone(),
+			piece: self.control.piece(),
+			plan: self.control.plan,
+			lists_plans: self.control.screen == Screen::Plans,
+		};
+		if wanted != self.wanted {
+			self.wanted = wanted;
+			self.want();
+		}
+	}
+
+	/// Goes on to the row of the plan that a question led to, once its plan is
+	/// there.
+	fn come_to_row(&mut self) {
+		if self.control.screen != Screen::Plan {
+			self.to_row = None;
+		}
+		let shown = self.found.as_ref().and_then(|it| it.plan.as_ref());
+		let is_it = |look: &&Look| Some(look.plan.id) == self.control.plan;
+		let Some(look) = shown.filter(is_it) else {
+			return;
+		};
+		let Some(name) = self.to_row.take() else {
+			return;
+		};
+		let mut rows = look.plan.rows.iter();
+		if let Some(row) = rows.find(|row| look.plan.named(row) == name) {
+			self.control.go(Screen::PlanRow(row.number));
+		} else {
+			let words = format!("The plan has no row {} any more", line(&name));
+			self.control.say(words, true);
+		}
 	}
 
 	/// Changes something in the record, and gives what to say of it.
@@ -865,6 +907,8 @@ impl Running {
 				self.wanted = Wanted {
 					project: root,
 					piece: None,
+					plan: None,
+					lists_plans: false,
 				};
 				self.found = None;
 				self.control.at_project(&self.wanted.project);
@@ -1051,21 +1095,19 @@ impl Running {
 		name: &str,
 		terminal: &mut DefaultTerminal,
 	) -> io::Result<Next> {
-		let plan = self.found.as_ref().and_then(|it| it.state.plan.as_ref());
-		let number = plan.and_then(|look| {
-			let mut rows = look.plan.rows.iter();
-			let row = rows.find(|row| look.plan.named(row) == name)?;
-			Some(row.number)
-		});
 		let next = self.change_tab(|it| it.go(At::Foreman), terminal)?;
+		// It may be of another plan than the one at hand.
+		let number = name.strip_prefix("P-").and_then(|rest| {
+			rest.split([' ', '.']).next()?.parse::<u32>().ok()
+		});
 		if let Some(number) = number {
-			self.control.go(Screen::PlanRow(number));
+			self.control.plan = Some(PlanId(number));
+			self.to_row = Some(name.to_owned());
+			self.control.go(Screen::Plan);
+			self.want_what_is_shown();
+			self.come_to_row();
 		} else {
-			let words = format!(
-				"The plan that is shown here has no row {}: it may be another \
-				 session's, or have changed just now",
-				line(name)
-			);
+			let words = format!("There is no row {} of a plan", line(name));
 			self.control.say(words, true);
 		}
 		Ok(next)
@@ -1117,10 +1159,7 @@ impl Running {
 			Some(act) => self.act(act, terminal)?,
 			None => true,
 		};
-		if self.control.piece() != self.wanted.piece {
-			self.wanted.piece = self.control.piece();
-			self.want();
-		}
+		self.want_what_is_shown();
 		Ok(match goes_on {
 			false => Next::End,
 			// Where a key leads to goes by what was drawn before it.
@@ -1276,6 +1315,8 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 	let wanted = Wanted {
 		project: own,
 		piece: None,
+		plan: None,
+		lists_plans: false,
 	};
 	let (ask, told) =
 		found::follow(home.to_owned(), record.clone(), wanted.clone());
@@ -1288,6 +1329,7 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 	let mut tabs = Tabs::new(tabs::maker(home), &wanted.project, tools);
 	tabs.has_others(&settings.screens);
 	let mut running = Running {
+		to_row: None,
 		home: home.to_owned(),
 		record,
 		control,

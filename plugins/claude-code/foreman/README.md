@@ -158,6 +158,10 @@ For work of many waves, the session that coordinates it can keep its plan in for
 
 Enter opens a row: its pieces, its tickets, what it links to, and what happened to it.
 
+**A session keeps one open plan, and a project can have several,** one for each session that coordinates work there. The view shows
+that of the work at hand. `l` lists all plans of the project, also the closed ones, and Enter opens one. For separate strands
+of one session's work, group the rows of its plan.
+
 - **To begin,** tell the session: "Keep the plan of this work in foreman". It can take the rows from a document you have. What was
   finished before is entered with its day and pull request, and its history says that it was entered, not seen.
 - **It updates by itself when work reaches the main branch.** A merge into a wave's branch does not count. The session then gets

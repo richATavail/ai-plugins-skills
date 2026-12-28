@@ -10,6 +10,7 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 - **What work costs,** where Claude is billed by API use: today, this month, by project, session, agent and piece, in the view, on the session's page and with `foreman cost`. It is Claude Code's estimate, not the bill, and counts from this version on. With a budget under `[cost]` you and the session are told once it is reached; nothing is stopped.
 - **Ask the agent something for later.** `n` puts down a question about the piece, ticket or row that is selected. Claude gets it when something lands or at a pause, and answers in the ledger. One that became a bead shows its row of the plan.
 - **A file opens within its project,** which opens first if it is not open yet. An agent's worktree is a project of its own. Android Studio is known too, as `studio`. What an editor leaves in the folder is not counted as an agent's change.
+- **All plans of a project in a list:** `l` on the plan's page, closed ones too. A session still keeps one open plan.
 - **Short jobs go ahead of waiting ones** where they are over in time, cores are shared as memory is, and `foreman stop <number>` has a session take back a job of its own.
 - The state page says which quick checks this code lacks, and which tickets are open.
 - The keys named at the bottom of the view can be clicked.

@@ -795,7 +795,7 @@ pub struct Memory {
 	/// The waves.
 	waves: HashMap<String, (String, WaveLook)>,
 	/// The project's beads.
-	kept: crate::plan_page::Kept,
+	pub(crate) kept: crate::plan_page::Kept,
 }
 
 impl Judge<'_> {

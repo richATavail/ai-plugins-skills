@@ -24,6 +24,7 @@ use crate::{
 	kind::Step,
 	named::Place,
 	piece::{PieceId, Subject},
+	plan::PlanId,
 	stage::Stage,
 	text::{clip, counted, line},
 };
@@ -49,6 +50,8 @@ pub(crate) enum Screen {
 	Plan,
 	/// A row of it, by its number.
 	PlanRow(u32),
+	/// Every plan of the project.
+	Plans,
 	/// What was retired.
 	History,
 	/// The sessions.
@@ -195,6 +198,9 @@ pub(crate) struct Control {
 	back: Vec<(Screen, Option<Key>)>,
 	/// What is selected.
 	pub(crate) selected: Option<Key>,
+	/// The plan that was picked from the project's, until the person is on the
+	/// board again; `None` for that of the work at hand.
+	pub(crate) plan: Option<PlanId>,
 	/// Which of the ledger's items the board shows.
 	pub(crate) tab: Tab,
 	/// Whether the board shows what the ledger has in every topic.
@@ -232,6 +238,7 @@ impl Control {
 	pub(crate) fn new(project: &str) -> Self {
 		Self {
 			has_all_topics: false,
+			plan: None,
 			screen: Screen::Board,
 			back: Vec::new(),
 			selected: None,
@@ -585,7 +592,7 @@ impl Control {
 			format!("{id} ({})", clip(&line(title), 60))
 		};
 		let of_row = |number: u32| {
-			let look = state.plan.as_ref()?;
+			let look = found.plan.as_ref()?;
 			let row = look.plan.row(number)?;
 			Some(with(look.plan.named(row), &row.title))
 		};
@@ -673,6 +680,12 @@ impl Control {
 			}
 			Key::Review(_) => return self.reviews(found),
 			Key::Project(root) => return Some(Act::Go(root)),
+			Key::Plan(id) => {
+				self.plan = Some(id);
+				self.go_back();
+				self.go(Screen::Plan);
+				self.selected = None;
+			}
 			Key::Bead(id) => return Some(Act::Bead(id)),
 			Key::Event(id) => {
 				let mut events = found.events.iter();
@@ -873,6 +886,9 @@ impl Control {
 			return self.over_key(over, key, found);
 		}
 		self.notice = None;
+		if self.screen == Screen::Board {
+			self.plan = None;
+		}
 		match key.code {
 			KeyCode::Char('q') => return Some(Act::Quit),
 			KeyCode::Up => self.step(-1),
@@ -892,6 +908,11 @@ impl Control {
 			KeyCode::Char('s') => self.toggle(Screen::Happened),
 			KeyCode::Char('p') => self.toggle(Screen::Sessions),
 			KeyCode::Char('P') => self.toggle(Screen::Projects),
+			KeyCode::Char('l')
+				if matches!(self.screen, Screen::Plan | Screen::Plans) =>
+			{
+				self.toggle(Screen::Plans);
+			}
 			KeyCode::Char('l') => self.pick(self.tab.next(false), found),
 			KeyCode::Char('L') => self.pick(self.tab.next(true), found),
 			KeyCode::Char('T') if self.screen == Screen::Board => {

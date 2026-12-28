@@ -1067,6 +1067,48 @@ fn the_plan_is_a_screen_of_the_view() {
 	shown.quit();
 }
 
+/// Two sessions may each keep a plan here, and one that is closed can still be
+/// read.
+#[test]
+fn every_plan_of_the_project_can_be_looked_at() {
+	let project = Project::at_work();
+	let plan = |session: &str, input: Value| {
+		let given = json!({"tool": "plan", "input": input});
+		project.ask(session, "tool", &given);
+	};
+	let make = |session: &str, name: &str, row: &str| {
+		plan(
+			session,
+			json!({"action": "create", "name": name,
+				"rows": [{"label": "A", "title": row}]}),
+		);
+	};
+	make("one", "Old shop", "Old refunds");
+	plan("one", json!({"action": "close"}));
+	make("two", "Search", "Better words");
+	make("one", "Shop", "Refunds");
+	let mut shown = Shown::new(&project, (128, 44));
+	shown.see("Plan P-3 Shop");
+	shown.press("g");
+	shown.see("A  Refunds");
+	shown.press("l");
+	let text = shown.see("closed ");
+	for words in ["P-3   Shop  the work at hand", "0 of 1 done"] {
+		assert!(text.contains(words), "{words:?} is not in {text}");
+	}
+	let at = |words: &str| text.find(words).expect("it is listed");
+	assert!(at("P-3 ") < at("P-2 ") && at("P-2 ") < at("P-1 "), "{text}");
+	shown.click("P-2   Search");
+	shown.press_for(ENTER, "Better words");
+	shown.press_for("l", "P-1   Old shop");
+	shown.click("P-1   Old shop");
+	shown.press_for(ENTER, "Old refunds");
+	// The board is of the work at hand, and so is its plan again.
+	shown.press_for("\x1b", "Plan P-3 Shop");
+	shown.press_for("g", "A  Refunds");
+	shown.quit();
+}
+
 /// The limits are the account's: told by one session, known to all.
 #[test]
 fn the_subscriptions_limits_are_shown_and_told_of_once() {
