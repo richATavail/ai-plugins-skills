@@ -44,8 +44,11 @@ const USUAL_BYTES: u64 = 8 * GB;
 /// How often a job's processes are looked at.
 const LOOK: Duration = Duration::from_millis(250);
 
-/// The same of one that holds little and does not grow.
+/// The same of one that only sleeps, for [`CALM_AFTER`] by now.
 const CALM: Duration = Duration::from_secs(1);
+
+/// For how long a job must have done nothing to be looked at less often.
+const CALM_AFTER: Duration = Duration::from_secs(30);
 
 /// How long the guard waits for a sign of the runner, which gives one with
 /// each look; and how often in a row it does so in vain before it ends the job.
@@ -496,6 +499,11 @@ fn run_it(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	let mut store = Store::open(&ask::record(home))?;
 	line::tidy(&mut store, Moment::now())?;
 	let plan = plan(home, &store, here, order)?;
+	if let Some(handed) = order.handed
+		&& !handover::is_wanted(store.read(), handed)?
+	{
+		return refused("who handed this over no longer waits for it");
+	}
 	if order.then.is_some() || order.if_failed.is_some() {
 		drop(store);
 		let whose = (&*plan.project, &plan.subject, &*plan.folder);
@@ -543,14 +551,31 @@ fn run_it(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	)?;
 	if let Some(handed) = order.handed {
 		let write = store.write()?;
-		handover::taken(&write, handed, id)?;
+		let is_ours = handover::taken(&write, handed, id)?;
+		if !is_ours {
+			write.execute(
+				"UPDATE jobs SET ended_at = ?2, ended_by = 'given up'
+				 WHERE id = ?1 AND began_at IS NULL AND ended_at IS NULL
+					AND NOT EXISTS (SELECT 1 FROM handoffs WHERE job = ?1)",
+				params![id, Moment::now().0],
+			)?;
+		}
 		write.commit()?;
+		if !is_ours {
+			return refused("who handed this over no longer waits for it");
+		}
 	}
 	if let Some(code) = wait(&mut store, id, room)? {
 		return Ok(code);
 	}
 	let logs = home.join(".claude/foreman/logs");
 	let log = logs.join(format!("{id}.log"));
+	// Now, for one that is cut off: it could not say it any more.
+	if let Ok(write) = store.write() {
+		let set = "UPDATE jobs SET log = ?2 WHERE id = ?1";
+		let _ = write.execute(set, params![id, project::written(&log)]);
+		let _ = write.commit();
+	}
 	// With the number of this process: two records may each start their job 1 in
 	// one moment, and a job is ended by its mark.
 	let mark = format!("{id}-{:x}-{:x}", Moment::now().0, std::process::id());
@@ -698,8 +723,35 @@ fn join(
 }
 
 /// Waits until it is the job's turn. Gives an exit code where that never comes.
+/// A record that is out of reach for a while costs nobody the place in line:
+/// of a job that was handed over nobody would hear it.
 fn wait(store: &mut Store, id: i64, room: line::Room) -> Result<Option<i32>> {
+	/// For how long it is tried again.
+	const TRIED: Duration = Duration::from_secs(15 * 60);
 	let mut told = Instant::now();
+	let mut failing: Option<Instant> = None;
+	loop {
+		match wait_on(store, id, room, &mut told, &mut failing) {
+			Err(Trouble::Record(_))
+				if failing.get_or_insert_with(Instant::now).elapsed()
+					< TRIED =>
+			{
+				thread::sleep(TELL);
+			}
+			done => return done,
+		}
+	}
+}
+
+/// What [`wait`] does while the record can be read and written. `failing` is
+/// cleared once that is so again.
+fn wait_on(
+	store: &mut Store,
+	id: i64,
+	room: line::Room,
+	told: &mut Instant,
+	failing: &mut Option<Instant>,
+) -> Result<Option<i32>> {
 	loop {
 		let now = Moment::now();
 		if IS_TOLD.load(Ordering::Relaxed) {
@@ -728,8 +780,9 @@ fn wait(store: &mut Store, id: i64, room: line::Room) -> Result<Option<i32>> {
 		if line::take_turn(store, id, room, now)? {
 			return Ok(None);
 		}
+		*failing = None;
 		if told.elapsed() > Duration::from_secs(30) {
-			told = Instant::now();
+			*told = Instant::now();
 			touch(store, id, now)?;
 			line::tidy(store, now)?;
 		}
@@ -1118,7 +1171,7 @@ impl Running {
 		let mut took = Duration::ZERO;
 		let mut pause = Duration::from_millis(5);
 		let mut names = String::new();
-		let mut before = 0;
+		let mut worked = (Instant::now(), 0);
 		loop {
 			let exit = ended(child).map_err(|error| {
 				Trouble::File("the job cannot be followed".into(), error)
@@ -1189,25 +1242,32 @@ impl Running {
 				};
 				return Ok(Ended { exit, by: Some(by) });
 			}
+			// Any work at all is some of a processor's time.
+			if self.cpu_ms.saturating_sub(worked.1) > 20 {
+				worked = (Instant::now(), self.cpu_ms);
+			}
+			let is_calm = self.is_calm(held) && worked.0.elapsed() > CALM_AFTER;
+			let most = if is_calm { CALM } else { LOOK };
 			// A short command is over sooner than the first look.
-			thread::sleep(pause);
-			let most = if self.is_calm(held, before) {
-				CALM
-			} else {
-				LOOK
-			};
-			before = held;
+			let until = Instant::now() + pause;
+			loop {
+				let left = until.saturating_duration_since(Instant::now());
+				thread::sleep(left.min(LOOK));
+				// That it is over is seen in time, for how long it took.
+				if left <= LOOK || matches!(ended(child), Ok(Some(_))) {
+					break;
+				}
+			}
 			pause = (pause * 2).min(most);
 		}
 	}
 
-	/// Whether a job may be looked at less often: every look goes through all
-	/// processes there are. Not one that breaks something, nor one that grows or
-	/// holds much, as it could then take the computer's memory between two.
-	const fn is_calm(&self, held: u64, before: u64) -> bool {
-		!matches!(self.kind, JobKind::Break)
-			&& held < self.share / 2
-			&& held.abs_diff(before) < 64 << 20
+	/// Whether a job that does nothing may be looked at less often: every look
+	/// goes through all processes there are, and one that comes and goes between
+	/// two is not measured. Not one that breaks something, nor one that holds
+	/// much.
+	const fn is_calm(&self, held: u64) -> bool {
+		!matches!(self.kind, JobKind::Break) && held < self.share / 2
 	}
 
 	/// Ends what a command that is over left running. Only what put itself in

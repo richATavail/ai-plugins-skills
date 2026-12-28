@@ -51,6 +51,9 @@ let size: string | null = null
 let staleTokens: number | undefined
 // What the session is to be told and could not be yet.
 let untold: string[] = []
+// The messages on jobs that were handed over, by what they are of. The program gives each again until it hears that the
+// session has it: the notes in it stand nowhere else.
+let over = new Map<string, { ids: number[]; text: string; isTold: boolean }>()
 let isTicking = false
 let watch = new Watch()
 // The workers there are, by size, each with what takes it back.
@@ -86,6 +89,7 @@ async function isAnother($: EngineInterface): Promise<boolean> {
   size = null
   staleTokens = undefined
   untold = []
+  over = new Map()
   watch = new Watch()
 
   return true
@@ -193,18 +197,44 @@ async function tell($: EngineInterface, told: Told[]): Promise<void> {
 async function deliver($: EngineInterface): Promise<void> {
   // It would come a whole turn late. It goes with the next prompt, or in when this turn is over.
   // While it is compacted, the page is still to come, and goes first.
-  if (isTurnRunning || isCompacting || untold.length === 0) return
-  const [waiting, whose] = [untold, mine]
-  untold = []
+  if (isTurnRunning || isCompacting || !hasNews()) return
+  const whose = mine
   if (await isAnother($)) void tick($, true)
-  if (mine !== whose) return
+  if (mine !== whose || isTurnRunning || isCompacting || !hasNews()) return
+  const [waiting, jobs] = [untold, jobsOver()]
+  untold = []
+  for (const job of jobs) job.isTold = true
+  const again = (): void => {
+    if (mine !== whose) return
+    untold.unshift(...waiting)
+    for (const job of jobs) job.isTold = false
+  }
   // All in one: each by itself would be a turn, and the last one late.
   try {
-    const sent = await $.prompt.submit({ text: waiting.join('\n\n') })
-    if (sent.drop !== undefined) untold.unshift(...waiting)
+    const sent = await $.prompt.submit({ text: [...waiting, ...jobs.map(({ text }) => text)].join('\n\n') })
+    if (sent.drop === undefined) await confirm($)
+    else again()
   } catch (error) {
-    untold.unshift(...waiting)
+    again()
     note($, 'telling the session something', error)
+  }
+}
+
+/** The messages on jobs that the session has not got. */
+const jobsOver = () => [...over.values()].filter(({ isTold }) => !isTold)
+
+/** Whether there is anything to tell. */
+const hasNews = (): boolean => untold.length > 0 || jobsOver().length > 0
+
+/** Has the program know which messages on jobs the session has. Where that fails, the next look does it. */
+async function confirm($: EngineInterface): Promise<void> {
+  const told = [...over].filter(([, { isTold }]) => isTold)
+  if (told.length === 0) return
+  try {
+    await ask($, 'told', { ids: told.flatMap(([, { ids }]) => ids) })
+    for (const [key] of told) over.delete(key)
+  } catch (error) {
+    note($, 'saying what the session was told', error)
   }
 }
 
@@ -239,17 +269,22 @@ async function tick($: EngineInterface, isStart = false): Promise<void> {
   const whose = mine
   try {
     await learnWindow($)
+    await confirm($)
     if (isOn) {
       await followThose($)
       await tell($, watch.look(await $.agent.list(), await $.clock.now()))
     }
-    const { orchestrates, is_known, news, size: words, workers } = (await ask($, 'tick', { is_start: isStart, ...(isStart ? { agents: await atWork($) } : {}) })) as { orchestrates: boolean; is_known?: boolean; news: string[]; size?: string | null; workers?: number[] | null }
+    const { orchestrates, is_known, news, over: jobs, size: words, workers } = (await ask($, 'tick', { is_start: isStart, ...(isStart ? { agents: await atWork($) } : {}) })) as { orchestrates: boolean; is_known?: boolean; news: string[]; over?: { ids: number[]; text: string }[]; size?: string | null; workers?: number[] | null }
     if (whose !== mine) return
     isOn = orchestrates
     isKnown = is_known === true
     if (Array.isArray(workers)) void haveWorkers($, workers)
     if (typeof words === 'string') size = words
     untold.push(...news)
+    for (const job of jobs ?? []) {
+      const key = job.ids.join()
+      if (!over.has(key)) over.set(key, { ...job, isTold: false })
+    }
     // At once: until then the page would not have them.
     if (isStart && isOn) await followThose($)
   } catch (error) {
@@ -258,7 +293,7 @@ async function tick($: EngineInterface, isStart = false): Promise<void> {
     isTicking = false
   }
   // Not waited for: a prompt goes in when a running turn ends.
-  if (untold.length > 0) void deliver($)
+  if (hasNews()) void deliver($)
 }
 
 /** Passes a call of one of Claude's tools on. */
@@ -375,7 +410,7 @@ export const register: Register = on => {
     }
     $.clock.every(TICK_MS, async () => {
       if (await isAnother($)) await tick($, true)
-      else if (isOn || untold.length > 0 || (isKnown && ++ticks % SLOWLY === 0)) void tick($)
+      else if (isOn || hasNews() || (isKnown && ++ticks % SLOWLY === 0)) void tick($)
     })
 
     return next(e)
@@ -408,7 +443,7 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       isTurnRunning = false
       if (toKeep !== null) $.clock.after(SETTLE_MS, () => void compactNow($))
-      else if (untold.length > 0) $.clock.after(SETTLE_MS, () => void deliver($))
+      else if (hasNews()) $.clock.after(SETTLE_MS, () => void deliver($))
     }
 
     return done
@@ -417,11 +452,18 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     if (await isAnother($)) void tick($, true)
     if (e.command !== undefined) return next(e)
-    const words = [...untold, ...(size === null ? [] : [size])]
+    const jobs = jobsOver()
+    const words = [...untold, ...jobs.map(({ text }) => text), ...(size === null ? [] : [size])]
+    if (words.length === 0) return next(e)
+    const whose = mine
     untold = []
     size = null
+    for (const job of jobs) job.isTold = true
+    const done = await next({ ...e, context: [...(e.context ?? []), ...words] })
+    if (done.drop === undefined && mine === whose) await confirm($)
+    else for (const job of jobs) job.isTold = false
 
-    return words.length === 0 ? next(e) : next({ ...e, context: [...(e.context ?? []), ...words] })
+    return done
   })
 
   // Only a session that coordinates work sees the workers, since each costs it a line.

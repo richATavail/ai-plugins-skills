@@ -195,6 +195,18 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 	match what {
 		"tool" => asking.tool(given),
 		"agents" => asking.agents(given),
+		"told" => {
+			#[derive(Deserialize)]
+			struct Told {
+				/// The handovers whose message the session has.
+				ids: Vec<i64>,
+			}
+			let Told { ids } = read(given)?;
+			let write = asking.store.write()?;
+			crate::handover::has_told(&write, &ids, asking.now)?;
+			write.commit()?;
+			Ok(Value::Null)
+		}
 		"tick" => {
 			#[derive(Deserialize)]
 			struct Tick {
@@ -1105,7 +1117,8 @@ impl Asking {
 				line(&it.name)
 			));
 		}
-		news.extend(crate::handover::news(&write, whose, self.now)?);
+		let (warned, over) = crate::handover::news(&write, whose, self.now)?;
+		news.extend(warned);
 		let percent = settings.limits_percent;
 		for limit in
 			limits::untold(&self.home, &self.session, percent, self.now)
@@ -1180,6 +1193,7 @@ impl Asking {
 		let mut asked = write.prepare(
 			"SELECT id, kind, piece, wave FROM jobs WHERE project = ?1
 				AND ended_by = 'person' AND stop_told_at IS NULL
+				AND NOT EXISTS (SELECT 1 FROM handoffs WHERE job = jobs.id)
 				AND (EXISTS (SELECT 1 FROM pieces
 						WHERE pieces.project = jobs.project
 						AND number = piece AND session = ?2)
@@ -1232,6 +1246,7 @@ impl Asking {
 		news.extend(self.plan_news()?);
 		Ok(json!({
 			"orchestrates": true, "is_known": true, "news": news, "size": size,
+			"over": over,
 			"workers": settings.workers,
 		}))
 	}
@@ -1297,6 +1312,8 @@ impl Asking {
 				 LEFT JOIN waves ON waves.project = jobs.project
 					AND waves.name = jobs.wave
 				 WHERE jobs.project = ?1 AND jobs.began_at IS NOT NULL
+					AND NOT EXISTS (SELECT 1 FROM handoffs
+						WHERE job = jobs.id)
 					AND jobs.asked_at < former.given_at
 					AND jobs.ended_at >= former.given_at
 					AND COALESCE(pieces.session, waves.session) = ?2",

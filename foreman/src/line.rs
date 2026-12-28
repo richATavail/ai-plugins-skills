@@ -327,7 +327,13 @@ pub fn tidy(store: &mut Store, now: Moment) -> Result<()> {
 			continue;
 		}
 		let seen = job.waits_seen_at.unwrap_or(job.asked_at);
-		if now.seconds_since(seen) > KEPT_SECONDS {
+		// Nobody asks again for one that was handed over.
+		let is_handed: bool = store.read().query_row(
+			"SELECT EXISTS (SELECT 1 FROM handoffs WHERE job = ?1)",
+			[job.id],
+			|row| row.get(0),
+		)?;
+		if is_handed || now.seconds_since(seen) > KEPT_SECONDS {
 			close(store, job, EndedBy::GivenUp, now)?;
 		}
 	}

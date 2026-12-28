@@ -16,10 +16,12 @@ use std::{
 };
 
 use rusqlite::{Connection, params};
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
-	agent, git, job,
+	agent, git,
+	job::{self, JobKind, RanOn},
 	piece::{self, PieceId, Subject},
 	runner::Order,
 	store::Store,
@@ -160,14 +162,15 @@ fn detached(here: &Path, words: &[String]) -> std::io::Result<Started> {
 	// By variables, so that nothing in them is read as a script.
 	let script = "$ErrorActionPreference = 'Stop'; Start-Process \
 		-WindowStyle Hidden -FilePath $env:FOREMAN_HANDS_TO \
-		-ArgumentList $env:FOREMAN_HANDS_WORDS \
-		-WorkingDirectory $env:FOREMAN_HANDS_IN";
+		-ArgumentList $env:FOREMAN_HANDS_WORDS";
 	let words: Vec<String> = words.iter().map(|it| quoted(it)).collect();
 	let done = Command::new("powershell.exe")
 		.args(["-NoProfile", "-NonInteractive", "-Command", script])
 		.env("FOREMAN_HANDS_TO", env::current_exe()?)
 		.env("FOREMAN_HANDS_WORDS", words.join(" "))
-		.env("FOREMAN_HANDS_IN", here)
+		// It passes its own folder on. Given as -WorkingDirectory, one with
+		// brackets in its name would be read as a pattern.
+		.current_dir(here)
 		.stdin(Stdio::null())
 		.creation_flags(OWN_CONSOLE)
 		.output()?;
@@ -276,10 +279,22 @@ pub fn give(
 		}
 	}
 	let _ = fs::remove_file(&said);
-	let Some(job) = job else {
+	if job.is_none() {
+		// From here on a runner that comes late is turned away; one that came
+		// just now has it. The number is not given again.
 		let write = store.write()?;
-		write.execute("DELETE FROM handoffs WHERE id = ?1", [id])?;
+		write.execute(
+			"UPDATE handoffs SET told_at = ?2 WHERE id = ?1 AND job IS NULL",
+			[id, Moment::now().0],
+		)?;
+		job = write.query_row(
+			"SELECT job FROM handoffs WHERE id = ?1",
+			[id],
+			|row| row.get(0),
+		)?;
 		write.commit()?;
+	}
+	let Some(job) = job else {
 		let why = if why.is_empty() {
 			"its runner did not begin"
 		} else {
@@ -301,14 +316,32 @@ pub fn give(
 	Ok(0)
 }
 
-/// Notes which job a runner has that took one over.
+/// Whether a runner may still take over what was handed: who did so may have
+/// given up by now, and said so to its agent.
+///
+/// # Errors
+/// That it could not be read.
+pub fn is_wanted(read: &Connection, handed: i64) -> Result<bool> {
+	Ok(read.query_row(
+		"SELECT EXISTS (SELECT 1 FROM handoffs WHERE id = ?1
+			AND job IS NULL AND told_at IS NULL)",
+		[handed],
+		|row| row.get(0),
+	)?)
+}
+
+/// Notes which job a runner has that took one over. Says whether it may: see
+/// [`is_wanted`].
 ///
 /// # Errors
 /// That it could not be written.
-pub fn taken(write: &Connection, handed: i64, job: i64) -> Result<()> {
-	write
-		.execute("UPDATE handoffs SET job = ?2 WHERE id = ?1", [handed, job])?;
-	Ok(())
+pub fn taken(write: &Connection, handed: i64, job: i64) -> Result<bool> {
+	let count = write.execute(
+		"UPDATE handoffs SET job = ?2
+		 WHERE id = ?1 AND job IS NULL AND told_at IS NULL",
+		[handed, job],
+	)?;
+	Ok(count > 0)
 }
 
 /// The jobs under way that nobody waits for, by their numbers.
@@ -389,9 +422,34 @@ fn untold(
 	Ok(all)
 }
 
-/// What a session is told of the jobs handed over in its work: one message for
-/// each piece or wave, once none of its handed jobs is under way; and that
-/// somebody works in a folder that such a job still reads.
+/// A message on what was handed over, which is told again until the session is
+/// known to have it: the notes stand nowhere else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Over {
+	/// What it is of, for [`has_told`].
+	pub ids: Vec<i64>,
+	/// The message.
+	pub text: String,
+}
+
+/// Notes that a session has the messages on these.
+///
+/// # Errors
+/// That it could not be written.
+pub fn has_told(write: &Connection, ids: &[i64], now: Moment) -> Result<()> {
+	for id in ids {
+		write.execute(
+			"UPDATE handoffs SET told_at = ?2
+			 WHERE id = ?1 AND told_at IS NULL",
+			[*id, now.0],
+		)?;
+	}
+	Ok(())
+}
+
+/// What a session is told of the jobs handed over in its work: that somebody
+/// works in a folder that such a job still reads; and one message for each
+/// piece or wave, once none of its handed jobs is under way.
 ///
 /// # Errors
 /// That the record could not be read or written.
@@ -399,9 +457,10 @@ pub fn news(
 	write: &Connection,
 	(project, session): (&str, &str),
 	now: Moment,
-) -> Result<Vec<String>> {
+) -> Result<(Vec<String>, Vec<Over>)> {
 	let all = untold(write, project, session)?;
 	let mut news = Vec::new();
+	let mut over = Vec::new();
 	let mut done: Vec<&Subject> = Vec::new();
 	for first in &all {
 		if done.contains(&&first.subject) {
@@ -418,15 +477,12 @@ pub fn news(
 			news.extend(intruders(write, session, &its, now)?);
 			continue;
 		}
-		news.push(words(&first.subject, &its));
-		for (it, _) in &its {
-			write.execute(
-				"UPDATE handoffs SET told_at = ?2 WHERE id = ?1",
-				[it.id, now.0],
-			)?;
-		}
+		over.push(Over {
+			ids: its.iter().map(|(it, _)| it.id).collect(),
+			text: words(&first.subject, &its),
+		});
 	}
-	Ok(news)
+	Ok((news, over))
 }
 
 /// The agents that began on a piece since a job for it was handed over, once.
@@ -468,24 +524,70 @@ fn intruders(
 	Ok(news)
 }
 
+/// Whether a job did not come to what it was run for. One that breaks something
+/// is to have a check fail, and a measurement has no wrong end.
+fn wants_a_look(job: &job::Job) -> bool {
+	let is_wrong_end = match job.kind {
+		JobKind::Break => job.exit == Some(0),
+		JobKind::Measure => false,
+		_ => job.exit != Some(0),
+	};
+	job.ended_by.is_some()
+		|| is_wrong_end
+		|| matches!(job.code, RanOn::Changed | RanOn::Unconfirmed)
+}
+
+/// What code the result of a job is for, where that is not simply the code it
+/// was handed over with.
+fn of_code(it: &Handed, job: &job::Job) -> String {
+	match &job.code {
+		RanOn::Changed => {
+			", but files changed while it ran: it counts for no code".into()
+		}
+		RanOn::Unconfirmed => {
+			", but the other computer did not say on which code".into()
+		}
+		RanOn::Known(code) => {
+			let short = code.commit.as_deref().and_then(|it| it.get(..7));
+			short.filter(|short| !it.code.contains(short)).map_or_else(
+				String::new,
+				|short| {
+					format!(
+						", on {short}: that is not the code it was handed \
+						 over with"
+					)
+				},
+			)
+		}
+		RanOn::None => String::new(),
+	}
+}
+
 /// The message on jobs that are over.
 fn words(subject: &Subject, its: &[(&Handed, job::Job)]) -> String {
 	let mut text = format!(
 		"What was handed over for {subject} is over; the agent that did so has \
 		 ended.\n"
 	);
-	for (_, job) in its {
+	let mut listed = Vec::new();
+	for (it, job) in its {
+		// The same command handed over twice may have come to one job.
+		if listed.contains(&job.id) {
+			continue;
+		}
+		listed.push(job.id);
 		text += &format!(
-			"- {}: {}, {} · log {}\n",
+			"- {}: {}, {}{} · log {}\n",
 			job.kind.title(),
 			job.how(),
 			lasting(job.ran_ms / 1000),
+			of_code(it, job),
 			job.log.as_deref().unwrap_or("none")
 		);
 	}
 	let is_wanted = its
 		.iter()
-		.any(|(it, job)| !it.only_failed || !job.has_passed());
+		.any(|(it, job)| !it.only_failed || wants_a_look(job));
 	if !is_wanted {
 		text += "It asked for a fresh agent only if something failed, and \
 		         nothing did: none is needed.";
@@ -497,7 +599,8 @@ fn words(subject: &Subject, its: &[(&Handed, job::Job)]) -> String {
 	         agent's own words, and approve nothing.\n";
 	let mut seen: Vec<&str> = Vec::new();
 	for (it, job) in its {
-		if (it.only_failed && job.has_passed()) || seen.contains(&&*it.notes) {
+		if (it.only_failed && !wants_a_look(job)) || seen.contains(&&*it.notes)
+		{
 			continue;
 		}
 		seen.push(&it.notes);

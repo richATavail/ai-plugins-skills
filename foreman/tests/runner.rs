@@ -169,9 +169,21 @@ impl Yard {
 
 	/// What the session is told when it is asked what is new.
 	fn news(&self) -> String {
-		let given = json!({"session": "one", "folder": self.ground.root});
-		let told = foreman::ask::answer(&self.home(), "tick", &given);
-		told.expect("it is told")["news"].to_string()
+		let ask = |what: &str, more: Value| {
+			let mut given = json!({"session": "one",
+				"folder": self.ground.root});
+			for (key, value) in more.as_object().expect("an object") {
+				given[key] = value.clone();
+			}
+			foreman::ask::answer(&self.home(), what, &given).expect("told")
+		};
+		let told = ask("tick", json!({}));
+		for one in told["over"].as_array().into_iter().flatten() {
+			// Until it is said that the session has it, it comes again.
+			assert_eq!(ask("tick", json!({}))["over"], told["over"]);
+			ask("told", json!({"ids": one["ids"]}));
+		}
+		format!("{}{}", told["news"], told["over"])
 	}
 
 	/// The jobs there are, the first that came first.
@@ -728,19 +740,90 @@ fn a_measurement_is_done_whatever_it_ends_with() {
 	assert!(page.contains("no quick checks yet"), "{page}");
 }
 
-/// Several faults on the same files were tried in a copy: they are not there.
+/// A fault that was put into the folder is told of until every check passes on
+/// the same files. That they build, or that it was tried twice, says nothing.
 #[test]
-fn a_fault_that_was_tried_in_a_copy_is_not_in_the_folder() {
+fn a_fault_is_told_of_until_all_checks_pass_with_the_same_files() {
 	let yard = Yard::new();
-	fs::write(yard.tree.join("a.txt"), "the mend").expect("it is written");
-	let page = || yard.tool("state", json!({}));
-	let try_out = |why: &str| {
-		done(&mut yard.act("fail 1", &["--as", "break", "--why", why]));
+	fs::write(yard.tree.join("a.txt"), "the fault").expect("it is written");
+	let tells = || {
+		let page = yard.tool("state", json!({}));
+		page.contains("may still hold a fault")
 	};
-	try_out("the lock");
-	assert!(page().contains("may still hold a fault"), "{}", page());
-	try_out("the bound");
-	assert!(!page().contains("may still hold a fault"), "{}", page());
+	let run = |act: &str, options: &[&str]| {
+		done(&mut yard.act(act, options));
+	};
+	run("fail 0", &["--as", "build"]);
+	run("fail 0", &["--as", "quick"]);
+	run("fail 1", &["--as", "break", "--why", "unit tests see it"]);
+	assert!(tells());
+	run(
+		"fail 1",
+		&["--as", "break", "--why", "the system test sees it"],
+	);
+	assert!(tells());
+	// All pass, so what was caught is not here: it was put into a copy.
+	run("fail 0", &["--as", "full"]);
+	run("fail 1", &["--as", "break", "--why", "once more"]);
+	assert!(!tells());
+	// One that no check catches may well be here.
+	run("fail 0", &["--as", "break", "--why", "nobody sees it"]);
+	assert!(tells());
+}
+
+/// Checks of a whole wave are shown, and do for the pieces that are in it.
+#[test]
+fn quick_checks_of_a_wave_do_for_what_is_in_it() {
+	let yard = Yard::new();
+	let wave = yard.ground.worktree("wave");
+	let start = json!({"action": "start_wave", "name": "1227",
+		"branch": "wave", "worktree": wave});
+	yard.tool("piece", start);
+	yard.tool(
+		"piece",
+		json!({"action": "change", "piece": "W-01", "wave": "1227"}),
+	);
+	commit(&yard.tree, "own.txt", "x");
+	let page = || yard.tool("state", json!({}));
+	assert!(page().contains("no quick checks yet"), "{}", page());
+	git(&wave, &["merge", "-q", "--no-ff", "-m", "bring", "side"]);
+	let run = |act: &str| {
+		let mut command = yard.act(act, &["--as", "quick"]);
+		// Of the wave in place of the piece.
+		let words: Vec<_> =
+			command.get_args().skip(3).map(ToOwned::to_owned).collect();
+		let mut of_wave = Command::new(command.get_program());
+		for (name, value) in command.get_envs() {
+			if let Some(value) = value {
+				of_wave.env(name, value);
+			}
+		}
+		of_wave.args(["run", "--wave", "1227"]).args(words);
+		command = of_wave;
+		command.current_dir(&wave);
+		done(&mut command)
+	};
+	let (code, said) = run("fail 3");
+	assert_eq!(code, 3, "{said}");
+	assert!(
+		page().contains("quick checks failed: exit code 3"),
+		"{}",
+		page()
+	);
+	commit(&wave, "mend.txt", "x");
+	assert!(
+		page().contains("exit code 3, before 1 file changed: not run again"),
+		"{}",
+		page()
+	);
+	let (code, said) = run("fail 0");
+	assert_eq!(code, 0, "{said}");
+	assert!(page().contains("quick checks current"), "{}", page());
+	assert!(!page().contains("no quick checks yet"), "{}", page());
+	// What could not be started checked nothing.
+	let (code, said) = run("fail 126");
+	assert_eq!(code, 126, "{said}");
+	assert!(page().contains("could not be started"), "{}", page());
 }
 
 /// Nobody waits for a job that was handed over: who asked is let go at once, and
@@ -1174,4 +1257,87 @@ fn together_over_the_share_the_one_furthest_over_is_ended() {
 		"{text}"
 	);
 	assert!(is_gone(act));
+}
+
+/// Nobody waits for a job that was handed over: its message comes although the
+/// last open work was given up meanwhile, and says for which code it counts.
+#[test]
+fn the_message_comes_and_says_what_the_result_is_worth() {
+	let yard = Yard::new();
+	fs::write(yard.ground.folder.join("notes.md"), "Judge it.").expect("so");
+	let given = ["--as", "quick", "--if-failed", "../notes.md"];
+	let (code, said) = done(&mut yard.act("burn 1", &given));
+	assert_eq!(code, 0, "{said}");
+	yard.until("runs", |jobs| jobs[0].process.is_some());
+	fs::write(yard.tree.join("a.txt"), "other").expect("it is written");
+	yard.tool(
+		"piece",
+		json!({"action": "drop", "piece": "W-01", "why": "no"}),
+	);
+	yard.until("is over", |jobs| jobs[0].ended_at.is_some());
+	let news = yard.news();
+	assert!(news.contains("it counts for no code"), "{news}");
+	assert!(news.contains("Judge it."), "{news}");
+	assert!(!yard.news().contains("Judge it."), "it is told once");
+}
+
+/// A check that a fault makes fail is what `break` is run for: only one that
+/// fails to is worth a look.
+#[test]
+fn a_fault_that_is_caught_asks_for_nobody() {
+	for (act, is_wanted) in [("fail 3", false), ("fail 0", true)] {
+		let yard = Yard::new();
+		fs::write(yard.ground.folder.join("notes.md"), "Judge it.")
+			.expect("so");
+		let given =
+			["--as", "break", "--why", "a", "--if-failed", "../notes.md"];
+		let (code, said) = done(&mut yard.act(act, &given));
+		assert_eq!(code, 0, "{said}");
+		yard.until("is over", |jobs| jobs[0].ended_at.is_some());
+		let news = yard.news();
+		assert_eq!(news.contains("Judge it."), is_wanted, "{act}: {news}");
+	}
+}
+
+/// One that comes after its agent was told that nobody took the job over does
+/// nothing: the agent runs it itself by then.
+#[test]
+fn a_runner_that_comes_too_late_is_turned_away() {
+	let yard = Yard::new();
+	yard.sql(
+		"INSERT INTO handoffs (id, project, piece, notes, only_failed, code,
+			created_at, told_at)
+		 SELECT 1, project, 1, 'x', 0, 'y', 1, 2 FROM pieces",
+	);
+	let (code, said) =
+		done(&mut yard.act("burn 1", &["--handed", "1", "--as", "quick"]));
+	assert!(code == 2 && said.contains("no longer waits"), "{said}");
+	assert!(yard.jobs().is_empty());
+}
+
+/// A record that is busy for a while does not cost a waiting job its place.
+#[test]
+fn a_job_waits_on_though_the_record_is_busy() {
+	let yard = Yard::new();
+	let first = yard
+		.act("burn 3", &["--as", "quick", "--alone"])
+		.spawn()
+		.expect("it runs");
+	yard.until("runs", |jobs| {
+		jobs.first().is_some_and(|it| it.process.is_some())
+	});
+	let mut second = yard.act("fail 0", &["--as", "build"]);
+	let second = second
+		.stdout(std::process::Stdio::piped())
+		.spawn()
+		.expect("it runs");
+	yard.until("waits", |jobs| jobs.len() == 2);
+	let mut store = yard.ground.store();
+	let write = store.write().expect("it is free");
+	std::thread::sleep(Duration::from_millis(6500));
+	drop(write);
+	for one in [first, second] {
+		let ended = one.wait_with_output().expect("it ends");
+		assert!(ended.status.success(), "{ended:?}");
+	}
 }

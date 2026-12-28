@@ -282,13 +282,24 @@ impl Evidence<'_> {
 			return StepState::Missing;
 		};
 		if !job.has_passed() {
-			let why = job.ended_by.map_or_else(
+			let mut why = job.ended_by.map_or_else(
 				|| match job.failed.len() {
+					_ if job.has_not_started() => job.how(),
 					0 => format!("exit code {}", job.exit.unwrap_or(-1)),
 					count => format!("{count} of its commands failed"),
 				},
 				|by| by.words().to_owned(),
 			);
+			// It may be mended since: nobody can tell before it runs again.
+			if let (RanOn::Known(then), Some(now)) = (&job.code, self.code)
+				&& let Compared::Older(files) =
+					code::compare(self.root, then, now)
+			{
+				why += &format!(
+					", before {} changed: not run again since",
+					crate::text::counted(files.len(), "file")
+				);
+			}
 			return StepState::Failed(why);
 		}
 		match &job.code {
@@ -514,7 +525,7 @@ pub fn may_hold_a_fault(
 			crate::job::job_of,
 		)
 		.optional()?;
-	if last.is_none_or(|job| job.kind != JobKind::Break) {
+	if last.as_ref().is_none_or(|job| job.kind != JobKind::Break) {
 		return Ok(false);
 	}
 	// The files as they are committed hold no fault that was put in to try.
@@ -529,16 +540,18 @@ pub fn may_hold_a_fault(
 	if is_clean {
 		return Ok(false);
 	}
-	// Nor do files on which something else passed, or on which several
-	// different faults were tried: these were put into a copy.
-	let is_sound: bool = read.query_row(
-		"SELECT EXISTS (SELECT 1 FROM jobs WHERE folder = ?1 AND tree = ?2
-				AND kind <> 'break' AND exit = 0 AND ended_by IS NULL)
-			OR (SELECT COUNT(DISTINCT why) > 1 FROM jobs WHERE folder = ?1
-				AND tree = ?2 AND kind = 'break')",
-		[folder, &code.tree],
-		|row| row.get(0),
-	)?;
+	// Nor do files on which every check passes, where a check did fail with the
+	// fault: that was put into a copy. That something builds says nothing, nor
+	// do quick checks, which may not cover it.
+	let is_caught = last.is_some_and(|job| job.exit != Some(0));
+	let is_sound: bool = is_caught
+		&& read.query_row(
+			"SELECT EXISTS (SELECT 1 FROM jobs WHERE folder = ?1 AND tree = ?2
+				AND kind = 'full' AND part IS NULL AND exit = 0
+				AND ended_by IS NULL)",
+			[folder, &code.tree],
+			|row| row.get(0),
+		)?;
 	Ok(!is_sound)
 }
 
