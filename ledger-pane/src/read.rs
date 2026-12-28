@@ -28,6 +28,9 @@ pub struct Wanted {
 	pub since: Option<String>,
 	/// IDs of decisions that are given however long ago they were settled.
 	pub ids: Vec<String>,
+	/// Tickets that are given though they are closed, by what the ledger calls
+	/// them, `jira PROJ-41`, or by their ID or link alone.
+	pub tickets: Vec<String>,
 }
 
 /// A decision's row with what the person said of it, as `answer_words`,
@@ -75,6 +78,43 @@ LEFT JOIN sessions ON sessions.project = said.project
 LEFT JOIN topics ON topics.project = sessions.project
   AND topics.id = sessions.topic
 ORDER BY said.created_at, said.id";
+
+/// The tickets of a project that go by a name: what the ledger calls them, or
+/// their ID or link alone. The first of those is only ever one ticket's.
+pub(crate) const NAMED_TICKETS: &str = "
+SELECT tracker, id, title, status, url, settled_at,
+  COALESCE(MAX(checked_at, COALESCE(reported_at, '')), reported_at, updated_at)
+    AS seen_at,
+  (tracker || ' ' || id) = :name AS is_whole
+FROM items WHERE project = :project AND kind <> 'decision'
+  AND ((tracker || ' ' || id) = :name OR id = :name OR url = :name)
+ORDER BY is_whole DESC, tracker, id LIMIT 2";
+
+/// Reads a row of [`NAMED_TICKETS`], and says whether it goes by its whole name.
+/// `asked` is the name by which it was asked for, and `seen_at` when somebody
+/// last told how it stands, a check of the tracker or an agent.
+pub(crate) fn named_ticket(
+	asked: &str,
+	row: &Row<'_>,
+) -> rusqlite::Result<(bool, Value)> {
+	let text = |name: &str| row.get::<_, Option<String>>(name);
+	let tracker = text("tracker")?.unwrap_or_default();
+	let id = text("id")?.unwrap_or_default();
+	let settled = text("settled_at")?;
+	let one = json!({
+		"asked": asked,
+		"name": crate::item::name(&tracker, &id),
+		"id": id,
+		"title": text("title")?,
+		"status": text("status")?,
+		"url": text("url")?,
+		"is_bead": tracker == BEADS,
+		"is_open": settled.is_none(),
+		// One that closed is not looked at again.
+		"seen_at": settled.max(text("seen_at")?),
+	});
+	Ok((row.get("is_whole")?, one))
+}
 
 /// How much of a project is open: its decisions, the tickets of `bd`, which are
 /// called beads, and those of all other trackers.
@@ -164,8 +204,8 @@ pub(crate) fn decision(row: &Row<'_>) -> rusqlite::Result<Value> {
 }
 
 /// Gives the decisions of a ledger that are asked for, the oldest first; its
-/// open tickets; how much of the project is open; and in which topic each Claude
-/// chat is. There is none where there is no ledger yet.
+/// open tickets; how much of the project is open; in which topic each Claude
+/// chat is; and the tickets that were named, closed ones too. There is none where there is no ledger yet.
 ///
 /// # Errors
 /// That the ledger cannot be read.
@@ -173,18 +213,20 @@ pub fn decisions(
 	database: &Path,
 	wanted: &Wanted,
 ) -> Result<Value, LedgerError> {
-	let (decisions, tickets, open, chats) =
+	let (decisions, tickets, open, chats, named) =
 		match Ledger::open_existing(database)? {
 			Some(ledger) => (
 				ledger.decisions(wanted)?,
 				ledger.open_tickets(&wanted.project)?,
 				ledger.open_counts(&wanted.project)?,
 				ledger.chats(&wanted.project)?,
+				ledger.named_tickets(wanted)?,
 			),
 			None => (
 				Vec::new(),
 				Vec::new(),
 				json!({"decisions": 0, "beads": 0, "tickets": 0}),
+				Vec::new(),
 				Vec::new(),
 			),
 		};
@@ -194,5 +236,6 @@ pub fn decisions(
 		"tickets": tickets,
 		"open": open,
 		"chats": chats,
+		"named_tickets": named,
 	}))
 }

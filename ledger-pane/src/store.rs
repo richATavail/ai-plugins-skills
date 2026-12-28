@@ -30,7 +30,10 @@ use crate::{
 	},
 	plugin::copy,
 	project::Project,
-	read::{DECISIONS, OPEN, TICKETS, Wanted, decision, open, ticket},
+	read::{
+		DECISIONS, NAMED_TICKETS, OPEN, TICKETS, Wanted, decision,
+		named_ticket, open, ticket,
+	},
 	text::{day_label, now, short_id, storable, today},
 };
 
@@ -1870,6 +1873,30 @@ impl Ledger {
 			.query_map([project], ticket)?
 			.collect::<rusqlite::Result<_>>()
 			.map_err(LedgerError::from)
+	}
+
+	/// The tickets that another program names, open or not. A name that several
+	/// have, such as one ID in two trackers, gives none.
+	///
+	/// # Errors
+	/// When the file cannot be read.
+	pub(crate) fn named_tickets(&self, wanted: &Wanted) -> Result<Vec<Value>> {
+		let mut asked = self.connection.prepare(NAMED_TICKETS)?;
+		let mut all = Vec::new();
+		for name in &wanted.tickets {
+			let mut found = asked
+				.query_map(
+					named_params! {":project": wanted.project, ":name": name},
+					|row| named_ticket(name, row),
+				)?
+				.collect::<rusqlite::Result<Vec<_>>>()?;
+			let is_one = found.len() == 1
+				|| found.first().is_some_and(|(is_whole, _)| *is_whole);
+			if is_one {
+				all.push(found.swap_remove(0).1);
+			}
+		}
+		Ok(all)
 	}
 
 	/// How much of a project is open, for another program.

@@ -1,14 +1,14 @@
 //! What a session reads of its plan: few words, and only what is open unless it
 //! asks for more.
 
-use std::{path::Path, sync::Arc};
+use std::{collections::BTreeSet, path::Path, sync::Arc};
 
 use rusqlite::Connection;
 
 use crate::{
 	link::{
 		Link, ledger,
-		tickets::{self, Bead},
+		tickets::{self, Bead, Outside},
 	},
 	piece::{self, Which},
 	plan::{self, Look, Plan, PlanId, RowLook, Standing},
@@ -19,6 +19,10 @@ use crate::{
 
 /// The most rows that the line on the state page names of one sort.
 const NAMED: usize = 5;
+
+/// The most tickets that the ledger is asked for at once: a command's line has
+/// an end.
+const ASKED: usize = 200;
 
 /// The beads as they were last asked for, for whoever looks again and again:
 /// `bd` goes through all of a project's. That it did not answer is kept too.
@@ -109,9 +113,20 @@ pub fn look_at(
 	} else {
 		None
 	};
-	let decided = decided(&plan, (home, project), now, &mut troubles);
+	let pieces = piece::all(read, project, Which::All)?;
+	let outside = outside(&plan, &pieces, beads.as_deref());
+	let (decided, tickets) =
+		from_ledger(&plan, (home, project), &outside, now, &mut troubles);
+	let beads = beads.map(|beads| match &tickets {
+		Some(tickets) if !tickets.is_empty() => {
+			Arc::new(beads.iter().chain(tickets).cloned().collect())
+		}
+		_ => beads,
+	});
 	let known = plan::Known {
-		pieces: &piece::all(read, project, Which::All)?,
+		now,
+		is_deaf: tickets.is_none(),
+		pieces: &pieces,
 		beads: beads.as_ref(),
 		decided: &decided,
 		sessions,
@@ -143,41 +158,112 @@ pub fn not_shown(
 		.collect())
 }
 
-/// The decisions that a plan's rows wait for and that the person has made. One
-/// that the ledger does not tell of, that closed by itself or that was dropped
-/// is not among them: a row that waits for the person must not begin by mistake.
-fn decided(
+/// The tickets of a plan and of open pieces that are none of `bd`'s: what the
+/// ledger is asked for.
+fn outside(
+	plan: &Plan,
+	pieces: &[piece::Piece],
+	beads: Option<&Vec<Bead>>,
+) -> Vec<String> {
+	let Some(beads) = beads.filter(|_| plan.has_tickets()) else {
+		return Vec::new();
+	};
+	let known: BTreeSet<&str> = beads.iter().map(|it| &*it.id).collect();
+	let of_rows = plan.rows.iter().flat_map(|row| &row.tickets);
+	// Those that landed are known by the rows they were tagged with, or were
+	// told of while they were open.
+	let of_pieces = pieces
+		.iter()
+		.filter(|piece| piece.dropped.is_none())
+		.flat_map(|piece| &piece.tickets);
+	let all: BTreeSet<&String> = of_rows
+		.chain(of_pieces)
+		.filter(|id| !known.contains(&***id) && !id.starts_with('-'))
+		.collect();
+	all.into_iter().take(ASKED).cloned().collect()
+}
+
+/// The decisions that a plan's rows wait for and that the person has made, and
+/// the tickets of other trackers that are asked for; `None` in place of these
+/// where the ledger failed to answer and rows go by them. A decision that the ledger
+/// does not tell of, that closed by itself or that was dropped is not among
+/// them: a row that waits for the person must not begin by mistake.
+fn from_ledger(
 	plan: &Plan,
 	(home, project): (&Path, &str),
+	outside: &[String],
 	now: Moment,
 	troubles: &mut Vec<String>,
-) -> Vec<String> {
+) -> (Vec<String>, Option<Vec<Bead>>) {
 	let ids: Vec<String> = plan
 		.rows
 		.iter()
 		.flat_map(|row| row.waits_for.iter().cloned())
 		.collect();
-	if ids.is_empty() || !Settings::of(home, Path::new(project)).reads_ledger {
-		return Vec::new();
+	if ids.is_empty() && outside.is_empty()
+		|| !Settings::of(home, Path::new(project)).reads_ledger
+	{
+		return (Vec::new(), Some(Vec::new()));
 	}
-	let read = ledger::read(home, project, now, &ids);
+	let of_rows = || plan.rows.iter().flat_map(|row| &row.tickets);
+	let asks_for_rows = || of_rows().any(|it| outside.contains(it));
+	let read = ledger::read_with(home, project, now, &ids, outside);
 	let Some(found) = read.read() else {
 		// Without a ledger nobody can tell, and that is no trouble.
 		if !matches!(read, Link::Off | Link::Absent) {
 			troubles.push(
 				"the ledger did not answer, so every row that waits for a \
-				 decision still does"
+				 decision still does, and tickets of other trackers are not \
+				 known"
 					.into(),
 			);
 		}
-		return Vec::new();
+		// Of one that is not there nothing more will come.
+		let is_failing = matches!(read, Link::Failed(_)) && asks_for_rows();
+		return (Vec::new(), (!is_failing).then(Vec::new));
 	};
-	ids.into_iter()
+	if found.named_tickets.is_none() && asks_for_rows() {
+		troubles.push(
+			"the ledger is too old to tell of other trackers' tickets: update \
+			 its plugin"
+				.into(),
+		);
+	}
+	let decided = ids
+		.into_iter()
 		.filter(|id| {
 			let mut all = found.decisions.iter();
 			all.any(|it| it.id == *id && it.is_decided())
 		})
-		.collect()
+		.collect();
+	// Asked for by two names, it is still one.
+	let mut tickets: Vec<Bead> = Vec::new();
+	for it in found.named_tickets.iter().flatten() {
+		if it.is_bead {
+			continue;
+		}
+		let mut names = vec![it.name.clone(), it.id.clone()];
+		names.extend(it.url.clone());
+		let has = tickets.iter().any(|other| {
+			other.outside.as_ref().is_some_and(|its| its.names == names)
+		});
+		if has {
+			continue;
+		}
+		// Called as the plan calls it, where it does.
+		let id = of_rows().find(|id| names.contains(id));
+		tickets.push(Bead {
+			id: id.unwrap_or(&it.name).clone(),
+			parent: None,
+			status: if it.is_open { "open" } else { "closed" }.into(),
+			is_epic: false,
+			outside: Some(Outside {
+				names,
+				seen_at: it.seen_at,
+			}),
+		});
+	}
+	(decided, Some(tickets))
 }
 
 /// How many rows that hold work are over, and how many there are: a group is
@@ -378,6 +464,9 @@ pub fn progress_words(it: &RowLook) -> Vec<String> {
 			it.tickets
 		));
 	}
+	if let Some(at) = it.as_of.filter(|_| !it.row.is_over()) {
+		parts.push(format!("other trackers as of {}", at.day()));
+	}
 	let left = it.row.left_open.as_deref().unwrap_or_default();
 	let still: Vec<&str> = it
 		.named_open
@@ -571,6 +660,12 @@ pub fn row(
 	add("landed", ids(&it.landed));
 	add("tickets", line(&it.row.tickets.join(", ")));
 	add("open tickets", line(&it.open_tickets.join(", ")));
+	if it.as_of.is_some() {
+		add(
+			"other trackers",
+			"query_ledger has the ledger look at open ones again".into(),
+		);
+	}
 	for pointer in &it.row.pointers {
 		let sign = if pointer.kind == "pr" { "#" } else { "" };
 		add(&pointer.kind, format!("{sign}{}", line(&pointer.to)));

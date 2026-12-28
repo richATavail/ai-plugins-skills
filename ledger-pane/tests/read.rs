@@ -276,3 +276,55 @@ fn what_is_asked_wrongly_is_refused() {
 		assert!(read(&held, wrong).is_err(), "{wrong:?}");
 	}
 }
+
+/// A ticket that is named is given though it is closed, with when somebody last
+/// told how it stands; and a name that two have is nobody's.
+#[test]
+fn a_named_ticket_is_given_though_it_is_closed() {
+	let held = Held::new();
+	raise(&held, "So that there is a session?");
+	held.raw()
+		.execute_batch(
+			"INSERT INTO items (project, tracker, id, ledger_session, kind,
+			   title, status, url, source, session_id, created_at, updated_at,
+			   settled_at, reported_at, checked_at)
+			 SELECT project, t.a, t.b, ledger_session, 'ticket', 'It', t.c, t.d,
+			   'x', 'chat', '2026-12-01', '2026-12-02', t.e, t.f, t.g
+			 FROM items JOIN (
+			   SELECT 'jira' AS a, 'P-1' AS b, 'Done' AS c, NULL AS d,
+			     '2026-12-05' AS e, NULL AS f, '2026-12-04' AS g
+			   UNION ALL SELECT 'github', 'o/r#1', 'OPEN',
+			     'https://github.com/o/r/issues/1', NULL, '2026-12-03',
+			     '2026-12-06'
+			   UNION ALL SELECT 'gitlab', 'o/r#1', 'opened', NULL, NULL,
+			     '2026-12-07', NULL) AS t;",
+		)
+		.expect("it is written");
+	let ask = |names: &[&str]| {
+		let wanted = ledger_pane::read::Wanted {
+			project: ROOT.to_owned(),
+			tickets: names.iter().map(|&it| it.to_owned()).collect(),
+			..ledger_pane::read::Wanted::default()
+		};
+		ledger_pane::read::decisions(&held.path, &wanted).expect("it reads")
+			["named_tickets"]
+			.as_array()
+			.expect("a list")
+			.clone()
+	};
+	let found = ask(&["P-1"]);
+	assert_eq!(found[0]["name"], "jira P-1");
+	assert_eq!(found[0]["asked"], "P-1");
+	assert_eq!(found[0]["is_open"], false);
+	assert_eq!(found[0]["seen_at"], "2026-12-05");
+	let url = "https://github.com/o/r/issues/1";
+	for name in ["github o/r#1", url] {
+		let found = ask(&[name]);
+		assert_eq!(found[0]["name"], "github o/r#1");
+		assert_eq!(found[0]["is_open"], true);
+		assert_eq!(found[0]["seen_at"], "2026-12-06");
+	}
+	assert_eq!(ask(&["gitlab o/r#1"])[0]["seen_at"], "2026-12-07");
+	assert!(ask(&["o/r#1", "P-9"]).is_empty());
+	assert!(read(&held, &["--ticket", "P-1"]).is_ok());
+}

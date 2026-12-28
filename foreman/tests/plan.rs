@@ -1085,3 +1085,77 @@ fn a_real_plan_reads_right() {
 	let said = said.expect_err("refused");
 	assert!(said.contains("o.1 is in S already, and N"), "{said}");
 }
+
+/// Tickets of other trackers count in a row by what the ledger tells of them:
+/// by any of their names, and closed for good only where somebody looked of
+/// late.
+#[cfg(unix)]
+#[test]
+fn tickets_of_other_trackers_count_too() {
+	use std::os::unix::fs::PermissionsExt;
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "complete": true,
+			"tickets": ["e", "jira P-1", "o/r#7"]},
+		{"label": "B", "title": "Names", "after": ["A"]}]));
+	it.beads(Some(&[("e", "", "closed")]));
+	let folder = it.home().join(".claude/ledger-pane/bin");
+	fs::create_dir_all(&folder).expect("it is made");
+	let program = folder.join("ledger-pane");
+	// Each as open or closed, and the day it was looked at.
+	let ledger = |script: &str| {
+		fs::write(&program, script).expect("it is written");
+		fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
+			.expect("it may run");
+	};
+	let tells = |jira: (bool, &str), github: (bool, &str)| {
+		let one = |name: &str, id: &str, (is_open, at): (bool, &str)| {
+			json!({"asked": id, "name": name, "id": id, "title": "It",
+				"url": format!("https://x.org/{id}"), "status": "?",
+				"is_bead": false, "is_open": is_open, "seen_at": at})
+		};
+		let all = json!({"format": 1, "decisions": [], "named_tickets": [
+			one("jira P-1", "P-1", jira), one("github o/r#7", "o/r#7", github)]});
+		ledger(&format!("#!/bin/sh\ncat <<'E'\n{all}\nE\n"));
+	};
+	let now = jiff::Timestamp::now().to_string();
+	let old = "2026-01-05T12:00:00.000Z";
+	let show = || {
+		let given = json!({"tool": "plan", "input": {"action": "show"}});
+		it.built("tool", &given)["text"]
+			.as_str()
+			.expect("so")
+			.to_owned()
+	};
+	let news = || {
+		it.sql("UPDATE plans SET looked_at = 0, tried_at = 0");
+		it.built("landed", &json!({}))["news"].to_string()
+	};
+	tells((true, old), (false, &now));
+	let shown = show();
+	assert!(shown.contains("2 of 3 tickets closed"), "{shown}");
+	assert!(shown.contains("other trackers as of 2026-01-05"), "{shown}");
+	// A piece may name one otherwise than the row does.
+	it.piece("one", &json!({"tickets": ["P-1"]}));
+	assert!(show().contains("now A"), "{}", show());
+	it.merge(&it.ground.root, "one", "Bring one");
+	let said = news();
+	assert!(said.contains("1 ticket open"), "{said}");
+	// Closed, but nobody looked for long: that is asked, and not decided.
+	tells((false, old), (false, &now));
+	assert_eq!(news(), "null");
+	assert!(show().contains("done? A"), "{}", show());
+	// A ledger that cannot tell of them, and one that does not answer.
+	for script in [
+		"#!/bin/sh\ncase \"$*\" in *--ticket*) echo 'There is no option \
+		 --ticket.' >&2; exit 1;; esac\necho '{\"format\":1,\"decisions\":[]}'\n",
+		"#!/bin/sh\nexit 1\n",
+	] {
+		ledger(script);
+		assert_eq!(news(), "null");
+		assert!(show().contains("not seen by foreman"), "{}", show());
+	}
+	tells((false, &now), (false, &now));
+	assert!(show().contains("3 of 3"), "{}", show());
+	let said = news();
+	assert!(said.contains("A is done; B is ready"), "{said}");
+}

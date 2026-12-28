@@ -127,7 +127,8 @@ fn reading(
 	let (mut database, mut wanted) = (None, Wanted::default());
 	while let Some(name) = arguments.next() {
 		let name = name.to_string_lossy().into_owned();
-		if !["--database", "--project", "--since", "--id"].contains(&&*name) {
+		let known = ["--database", "--project", "--since", "--id", "--ticket"];
+		if !known.contains(&&*name) {
 			return Err(format!("There is no option {name}."));
 		}
 		let given = arguments.next().filter(|given| !given.is_empty());
@@ -140,6 +141,7 @@ fn reading(
 		match &*name {
 			"--project" => wanted.project = text,
 			"--since" => wanted.since = Some(text),
+			"--ticket" => wanted.tickets.push(text),
 			_ => wanted.ids.push(text),
 		}
 	}

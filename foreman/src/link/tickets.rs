@@ -5,6 +5,7 @@ use std::{path::Path, process::Command};
 use serde_json::Value;
 
 use super::{Link, PATIENCE, said};
+use crate::text::Moment;
 
 /// A ticket, as its tracker has it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,9 +66,31 @@ pub struct Bead {
 	/// Whether it is an epic, which is no work of its own beside what lies below
 	/// it. A task with others below it is.
 	pub is_epic: bool,
+	/// Of another tracker's ticket: what else it goes by, and when somebody last
+	/// told how it stands. `bd` tells of its own as they are.
+	pub outside: Option<Outside>,
+}
+
+/// What is known of a ticket that is not of `bd`, by way of the ledger.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outside {
+	/// All that it goes by: the ledger's name, its ID, and its link.
+	pub names: Vec<String>,
+	/// When its tracker was asked, or somebody said how it stands.
+	pub seen_at: Moment,
 }
 
 impl Bead {
+	/// Whether it is closed for all that is known, though nobody looked for a
+	/// day: a row is not done by itself on that. `None` where it is not so.
+	#[must_use]
+	pub fn closed_long_ago(&self, now: Moment) -> Option<Moment> {
+		/// For how long a look at another tracker is gone by, in seconds.
+		const FRESH: u64 = 24 * 3600;
+		let at = self.outside.as_ref()?.seen_at;
+		(!self.is_open() && now.seconds_since(at) > FRESH).then_some(at)
+	}
+
 	/// Whether something is left to do on it.
 	#[must_use]
 	pub fn is_open(&self) -> bool {
@@ -105,6 +128,7 @@ pub fn all(root: &Path) -> Link<Vec<Bead>> {
 					// From one that does not tell, whatever has others below.
 					is_epic: text(one, "issue_type")
 						.is_none_or(|kind| kind == "epic"),
+					outside: None,
 				})
 			})
 			.collect(),

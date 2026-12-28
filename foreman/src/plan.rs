@@ -279,6 +279,12 @@ pub struct RowLook {
 	/// Those that it names itself, an epic too, and that the tracker still has
 	/// open.
 	pub named_open: Vec<String>,
+	/// Those of other trackers that were closed when somebody last looked, more
+	/// than a day ago, each with that day.
+	pub unsure: Vec<(String, Moment)>,
+	/// When that one of its other trackers' open tickets was looked at which was
+	/// looked at longest ago.
+	pub as_of: Option<Moment>,
 	/// How many tickets it has that are known.
 	pub tickets: usize,
 	/// How many of its parts are over, and how many there are.
@@ -305,7 +311,7 @@ impl RowLook {
 	#[must_use]
 	pub fn asks_for_a_word(&self) -> bool {
 		self.may_be_done()
-			&& !self.row.is_complete
+			&& (!self.row.is_complete || !self.unsure.is_empty())
 			&& !matches!(self.standing, Standing::Held(_) | Standing::Waits(_))
 	}
 }
@@ -328,6 +334,10 @@ pub struct Look {
 	pub beads: Option<Arc<Vec<Bead>>>,
 	/// The decisions that the person has made, of those that were asked for.
 	pub decided: Vec<String>,
+	/// Whether the ledger was asked for tickets of these rows and did not answer.
+	pub is_deaf: bool,
+	/// When this was looked at.
+	pub now: Moment,
 }
 
 impl Look {
@@ -335,7 +345,7 @@ impl Look {
 	/// may be of a row without this showing it.
 	#[must_use]
 	pub fn is_blind(&self) -> bool {
-		self.beads.is_none() && self.plan.has_tickets()
+		self.is_deaf || self.beads.is_none() && self.plan.has_tickets()
 	}
 }
 
@@ -617,6 +627,14 @@ fn owners(plan: &Plan, beads: &[Bead]) -> HashMap<String, u32> {
 		.map(|(ticket, row)| ((*ticket).to_owned(), *row))
 		.collect();
 	for bead in beads {
+		if let Some(outside) = &bead.outside {
+			let row = outside.names.iter().find_map(|it| named.get(&**it));
+			for name in row.iter().flat_map(|_| &outside.names) {
+				owners.extend(row.map(|row| (name.clone(), *row)));
+			}
+			owners.extend(row.map(|row| (bead.id.clone(), *row)));
+			continue;
+		}
 		let mut at = &*bead.id;
 		// A tracker's epics are no deeper than this, and might have a circle.
 		for _ in 0..16 {
@@ -697,6 +715,7 @@ fn loose(
 		.iter()
 		.filter(|bead| {
 			bead.is_open()
+				&& bead.outside.is_none()
 				&& !owners.contains_key(&bead.id)
 				&& !holds.contains(&*bead.id)
 		})
@@ -707,6 +726,10 @@ fn loose(
 /// What a plan is looked at with.
 #[derive(Debug, Clone, Copy)]
 pub struct Known<'a> {
+	/// Now.
+	pub now: Moment,
+	/// See [`Look::is_deaf`].
+	pub is_deaf: bool,
 	/// The project's pieces.
 	pub pieces: &'a [Piece],
 	/// Its tickets; `None` where nobody could tell, or nobody asked.
@@ -723,6 +746,8 @@ pub struct Known<'a> {
 #[must_use]
 pub fn look(plan: Plan, known: Known<'_>) -> Look {
 	let Known {
+		now,
+		is_deaf,
 		pieces,
 		beads: tickets,
 		decided,
@@ -733,7 +758,13 @@ pub fn look(plan: Plan, known: Known<'_>) -> Look {
 	let is_blind = tickets.is_none() && plan.has_tickets();
 	let owners = owners(&plan, beads);
 	let holds = epics(beads);
-	let seen: BTreeSet<&str> = beads.iter().map(|bead| &*bead.id).collect();
+	let seen: BTreeSet<&str> = beads
+		.iter()
+		.flat_map(|bead| {
+			let names = bead.outside.iter().flat_map(|it| &it.names);
+			names.map(|it| &**it).chain([&*bead.id])
+		})
+		.collect();
 	let rows_of = |piece: &Piece| -> BTreeSet<u32> {
 		// Written with the plan's number: another plan may call its rows alike.
 		let mut rows: BTreeSet<u32> = piece
@@ -878,6 +909,17 @@ pub fn look(plan: Plan, known: Known<'_>) -> Look {
 					.filter(|bead| row.tickets.contains(&bead.id))
 					.map(|bead| bead.id.clone())
 					.collect(),
+				unsure: its
+					.iter()
+					.filter_map(|bead| {
+						Some((bead.id.clone(), bead.closed_long_ago(now)?))
+					})
+					.collect(),
+				as_of: its
+					.iter()
+					.filter(|bead| bead.is_open())
+					.filter_map(|bead| Some(bead.outside.as_ref()?.seen_at))
+					.min(),
 				tickets: its.len(),
 				parts: (over, parts.len()),
 			}
@@ -928,6 +970,8 @@ pub fn look(plan: Plan, known: Known<'_>) -> Look {
 		untagged,
 		beads: tickets.cloned(),
 		decided: decided.to_vec(),
+		is_deaf,
+		now,
 	}
 }
 
@@ -949,6 +993,8 @@ fn anew(
 	};
 	let pieces = piece::all(read, project, Which::All)?;
 	let known = Known {
+		now: before.now,
+		is_deaf: before.is_deaf,
 		pieces: &pieces,
 		beads: before.beads.as_ref(),
 		decided: &before.decided,
@@ -1824,6 +1870,12 @@ pub fn landed(
 	let mut said = None;
 	if !is_due {
 		(said, is_due) = settle(write, project, look, sessions, now)?;
+		// Which piece is of such a row may not be known either.
+		is_due |= look.rows.iter().any(|it| {
+			it.row.is_complete
+				&& !it.row.is_over()
+				&& !it.unseen_tickets.is_empty()
+		});
 	}
 	write.execute(
 		"UPDATE plans SET is_due = ?3, looked_at = ?4, seen = ?5
@@ -1887,6 +1939,7 @@ fn settle(
 		let is_held_up =
 			matches!(it.standing, Standing::Held(_) | Standing::Waits(_));
 		let is_settled = it.open_tickets.is_empty()
+			&& it.unsure.is_empty()
 			&& it.unseen_tickets.is_empty()
 			&& !is_held_up;
 		let waits = it.may_be_done() && row.is_complete;
@@ -1912,7 +1965,8 @@ fn settle(
 		if is_held_up {
 			left += ", and it is held or waits for an answer";
 		}
-		said.push(match (it.may_be_done(), row.is_complete) {
+		let by_itself = row.is_complete && it.unsure.is_empty();
+		said.push(match (it.may_be_done(), by_itself) {
 			(true, true) => format!(
 				"{}: all of it landed, {left}: it is done by itself once that \
 				 is over",
@@ -1977,6 +2031,9 @@ fn tickets_left(it: &RowLook) -> String {
 			"foreman cannot see how {} is",
 			it.unseen_tickets.join(", ")
 		));
+	}
+	for (id, at) in &it.unsure {
+		parts.push(format!("{id} closed when last seen, {}", at.day()));
 	}
 	if parts.is_empty() {
 		"no ticket open".into()
@@ -2360,6 +2417,7 @@ mod tests {
 			parent: (!parent.is_empty()).then(|| parent.into()),
 			status: status.into(),
 			is_epic: true,
+			outside: None,
 		}
 	}
 
@@ -2410,6 +2468,8 @@ mod tests {
 			rows: vec![row(1, &["p.g"]), row(2, &["p.g.2", "p.7"])],
 		};
 		let known = Known {
+			now: Moment(0),
+			is_deaf: false,
 			pieces: &[],
 			beads: Some(&beads),
 			decided: &[],

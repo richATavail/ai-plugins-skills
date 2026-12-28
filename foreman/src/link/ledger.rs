@@ -164,6 +164,26 @@ pub struct Ticket {
 	pub raised_by_session: Option<String>,
 }
 
+/// A ticket that was asked for by a name, open or not.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Named {
+	/// The name by which it was asked for.
+	pub asked: String,
+	/// What the ledger calls it.
+	pub name: String,
+	/// Its ID in its tracker.
+	pub id: String,
+	/// Its link.
+	pub url: Option<String>,
+	/// Whether it is one of `bd`.
+	pub is_bead: bool,
+	/// Whether it is open.
+	pub is_open: bool,
+	/// When somebody last told how it stands.
+	#[serde(deserialize_with = "moment")]
+	pub seen_at: Moment,
+}
+
 /// A Claude session as the ledger has it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Chat {
@@ -186,6 +206,9 @@ pub struct Found {
 	/// The sessions it knows in the project, with their topics; `None` from a
 	/// ledger that does not tell yet, nor of a ticket's topic.
 	pub chats: Option<Vec<Chat>>,
+	/// The tickets that were asked for by name; `None` from a ledger that does
+	/// not tell of them yet.
+	pub named_tickets: Option<Vec<Named>>,
 }
 
 /// Reads a project's open decisions, those settled since a moment, and those
@@ -205,4 +228,35 @@ pub fn read(
 		arguments.extend(["--id", id]);
 	}
 	ask(home, "ledger-pane", &arguments)
+}
+
+/// The same with the tickets of these names, closed ones too. A ledger that
+/// cannot tell of them gives the rest all the same.
+#[must_use]
+pub fn read_with(
+	home: &Path,
+	project: &str,
+	now: Moment,
+	named: &[String],
+	tickets: &[String],
+) -> Link<Found> {
+	if tickets.is_empty() {
+		return read(home, project, now, named);
+	}
+	let since = Timestamp::from_millisecond(now.0)
+		.map(|at| format!("{at:.3}"))
+		.unwrap_or_default();
+	let mut arguments = vec!["read", "--project", project, "--since", &since];
+	for id in named {
+		arguments.extend(["--id", id]);
+	}
+	for name in tickets {
+		arguments.extend(["--ticket", name]);
+	}
+	match ask(home, "ledger-pane", &arguments) {
+		Link::Failed(why) if why.contains("no option --ticket") => {
+			read(home, project, now, named)
+		}
+		found => found,
+	}
 }
