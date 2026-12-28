@@ -34,8 +34,9 @@ pub const COLD_AFTER: u64 = 5 * 60;
 /// The longest notes, in bytes: they come to a session as they are.
 const NOTES_MOST: usize = 24 * 1024;
 
-/// How long the runner that takes a job may need until it is in line.
-const TAKEN_WITHIN: Duration = Duration::from_secs(20);
+/// How long the runner that takes a job may need until it is in line. A busy
+/// computer may be slow to start it.
+const TAKEN_WITHIN: Duration = Duration::from_secs(60);
 
 /// Reads an agent's notes.
 fn notes(here: &Path, file: &Path) -> Result<String> {

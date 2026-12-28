@@ -763,13 +763,10 @@ fn a_job_that_is_handed_over_goes_on_by_itself() {
 	assert!(code == 2 && said.contains("is empty"), "{said}");
 	assert!(yard.jobs().is_empty());
 	fs::write(&notes, "If it passed, mend the second bound.").expect("written");
-	let begun = Instant::now();
-	let (code, said) = hand("burn 1", &given("../notes.md"));
-	// The job itself takes three seconds.
-	assert!(
-		begun.elapsed() < Duration::from_millis(2800),
-		"it was waited for"
-	);
+	// This one does not end by itself: who waited for it would wait on.
+	let act = "stay handed";
+	let (code, said) = hand(act, &given("../notes.md"));
+	assert!(yard.jobs()[0].ended_at.is_none(), "it was waited for");
 	assert!(
 		code == 0 && said.contains("has this job now, as job 1"),
 		"{said}"
@@ -782,14 +779,17 @@ fn a_job_that_is_handed_over_goes_on_by_itself() {
 	);
 	let tick = || yard.news();
 	assert!(!tick().contains("handed over"));
+	yard.until("runs", |jobs| jobs[0].process.is_some());
+	yard.sql("UPDATE jobs SET stop_asked_at = 1 WHERE id = 1");
 	yard.until("is over", |jobs| jobs[0].ended_at.is_some());
 	let news = tick();
 	assert!(news.contains("handed over for W-01 is over"), "{news}");
-	assert!(news.contains("build: passed"), "{news}");
+	assert!(news.contains("build: stopped by the person"), "{news}");
 	assert!(news.contains("mend the second bound"), "{news}");
 	assert!(news.contains("branch side at"), "{news}");
 	assert!(!tick().contains("handed over"), "it is told once");
 	assert!(!page().contains("handed over"), "{}", page());
+	assert!(is_gone(act));
 }
 
 /// Where nothing follows if it passed, nobody is asked for.
