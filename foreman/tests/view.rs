@@ -285,6 +285,23 @@ impl Shown {
 		self.press(&format!("\x1b[<0;{at}M\x1b[<0;{at}m"));
 	}
 
+	/// Presses a key that acts on what is selected until something is there. On a
+	/// slow computer the list may have changed just before: the view asks to
+	/// press it again then, as a person would.
+	fn press_for(&mut self, key: &str, wanted: &str) -> String {
+		self.press(key);
+		loop {
+			let text = self.until(wanted, |text| {
+				text.contains(wanted) || text.contains("press it again")
+			});
+			if text.contains(wanted) {
+				return text;
+			}
+			std::thread::sleep(Duration::from_millis(1500));
+			self.press(key);
+		}
+	}
+
 	/// Presses keys.
 	fn press(&mut self, keys: &str) {
 		self.keys.write_all(keys.as_bytes()).expect("it is typed");
@@ -458,8 +475,7 @@ fn landed_work_is_acknowledged_brought_back_and_flagged() {
 	shown.see("is back on the board");
 	shown.press("h");
 	shown.see("2 to acknowledge");
-	shown.press("f");
-	shown.see("Enter send");
+	shown.press_for("f", "Enter send");
 	shown.press("Does this also work with gift cards?");
 	let text = shown.see("gift cards?");
 	shown.keep("flag");
