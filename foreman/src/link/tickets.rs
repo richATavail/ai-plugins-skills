@@ -52,3 +52,55 @@ pub fn read(root: &Path, ids: &[String]) -> Link<Vec<Ticket>> {
 			.collect(),
 	)
 }
+
+/// A bead, as far as a plan goes by it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bead {
+	/// Its ID.
+	pub id: String,
+	/// The epic above it.
+	pub parent: Option<String>,
+	/// Where it stands, in the tracker's word.
+	pub status: String,
+}
+
+impl Bead {
+	/// Whether something is left to do on it.
+	#[must_use]
+	pub fn is_open(&self) -> bool {
+		self.status != "closed"
+	}
+}
+
+/// Reads all beads of a project, those that are closed too, without their text.
+#[must_use]
+pub fn all(root: &Path) -> Link<Vec<Bead>> {
+	if !root.join(".beads").is_dir() {
+		return Link::Off;
+	}
+	let mut command = Command::new("bd");
+	command
+		.current_dir(root)
+		.args(["list", "--all", "--limit", "0", "--brief", "--json"]);
+	let said = match said(command, PATIENCE) {
+		Ok(said) => said,
+		Err(why) => return Link::Failed(why),
+	};
+	let Ok(Value::Array(list)) = serde_json::from_slice(&said) else {
+		return Link::NeedsUpdate;
+	};
+	let text = |one: &Value, name: &str| {
+		one.get(name).and_then(Value::as_str).map(str::to_owned)
+	};
+	Link::Read(
+		list.iter()
+			.filter_map(|one| {
+				Some(Bead {
+					id: text(one, "id")?,
+					parent: text(one, "parent"),
+					status: text(one, "status")?,
+				})
+			})
+			.collect(),
+	)
+}

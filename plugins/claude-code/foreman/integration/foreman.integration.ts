@@ -59,16 +59,22 @@ function desk() {
   return { root, git, ask, call }
 }
 
-type Schema = { properties: Record<string, { type?: string; enum?: readonly string[] }> }
+type Field = { type?: string; enum?: readonly string[]; items?: Field; properties?: Record<string, Field> }
+type Schema = { properties: Record<string, Field> }
 const schemaOf = (name: ToolName): Schema => TOOLS.find(tool => tool.name === name)?.inputSchema as Schema
 
 /** Something that a schema allows for a field. */
-const sample = (field: { type?: string; enum?: readonly string[] }): unknown =>
-  field.enum?.[0] ?? { string: 'x', integer: 1, boolean: true, array: ['x'], object: {} }[field.type ?? 'string']
+const sample = (field: Field): unknown => {
+  if (field.items !== undefined) return [sample(field.items)]
+  // Of a thing with fields each has to be known.
+  if (field.properties !== undefined) return Object.fromEntries(Object.entries(field.properties).map(([name, of]) => [name, sample(of)]))
+
+  return field.enum?.[0] ?? { string: 'x', integer: 1, boolean: true, array: ['x'], object: {} }[field.type ?? 'string']
+}
 
 test('every field and every action that a tool names is one the program knows', async () => {
   const { call } = desk()
-  for (const name of ['state', 'piece', 'follow_up'] as const) {
+  for (const name of ['state', 'piece', 'follow_up', 'plan'] as const) {
     const { properties } = schemaOf(name)
     for (const [field, of] of Object.entries(properties)) {
       await call(name, { ...(name === 'state' ? {} : { action: 'none' }), [field]: sample(of) }).catch((error: Error) => assert.doesNotMatch(error.message, /not understood/, `${name}.${field}`))

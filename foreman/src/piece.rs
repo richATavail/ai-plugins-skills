@@ -105,6 +105,8 @@ pub struct Piece {
 	pub read: Vec<String>,
 	/// The decisions that hold it up, by their IDs in the ledger.
 	pub waits_for: Vec<String>,
+	/// The rows of the plan that it works on, as they were named.
+	pub rows: Vec<String>,
 	/// The steps it does without, each with the reason.
 	pub left_out: Vec<(Step, String)>,
 }
@@ -163,6 +165,8 @@ pub struct Given {
 	pub read: Option<Vec<String>>,
 	/// Decisions that hold it up.
 	pub waits_for: Option<Vec<String>>,
+	/// The rows of the plan that it works on.
+	pub rows: Option<Vec<String>>,
 	/// Steps left out, by name, with the reasons.
 	pub left_out: Option<Vec<(String, String)>>,
 }
@@ -216,6 +220,7 @@ fn piece_of(row: &Row<'_>) -> rusqlite::Result<Piece> {
 		sections: Vec::new(),
 		read: Vec::new(),
 		waits_for: Vec::new(),
+		rows: Vec::new(),
 		left_out: Vec::new(),
 	})
 }
@@ -244,6 +249,7 @@ fn with_refs(
 			"section" => piece.sections.push(value),
 			"read" => piece.read.push(value),
 			"waits_for" => piece.waits_for.push(value),
+			"row" => piece.rows.push(value),
 			_ => {
 				if let Some(step) = Step::named(&value) {
 					piece.left_out.push((step, note.unwrap_or_default()));
@@ -450,6 +456,7 @@ fn write_refs(
 		("section", &given.sections),
 		("read", &given.read),
 		("waits_for", &given.waits_for),
+		("row", &given.rows),
 	];
 	for (what, values) in lists {
 		if let Some(values) = values {

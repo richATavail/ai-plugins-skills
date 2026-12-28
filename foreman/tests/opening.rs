@@ -53,13 +53,16 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		 ALTER TABLE agents DROP COLUMN full_told_at;";
 	let third = "ALTER TABLE jobs DROP COLUMN cores;
 		 ALTER TABLE jobs DROP COLUMN cpu_ms;";
+	let fifth = "DROP TABLE plans; DROP TABLE plan_rows;
+		 DROP TABLE plan_ties; DROP TABLE plan_changes;";
 	let fourth = "DROP TABLE handoffs; ALTER TABLE jobs DROP COLUMN steps;
 		 ALTER TABLE jobs DROP COLUMN steps_done;";
 	for (version, without) in [
-		(1, format!("{fourth}{third}{second}{first}")),
-		(2, format!("{fourth}{third}{second}")),
-		(3, format!("{fourth}{third}")),
-		(4, fourth.to_owned()),
+		(1, format!("{fifth}{fourth}{third}{second}{first}")),
+		(2, format!("{fifth}{fourth}{third}{second}")),
+		(3, format!("{fifth}{fourth}{third}")),
+		(4, format!("{fifth}{fourth}")),
+		(5, fifth.to_owned()),
 	] {
 		let ground = Ground::new();
 		drop(ground.store());

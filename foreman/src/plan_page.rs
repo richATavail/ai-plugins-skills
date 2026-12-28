@@ -1,0 +1,395 @@
+//! What a session reads of its plan: few words, and only what is open unless it
+//! asks for more.
+
+use std::path::Path;
+
+use rusqlite::Connection;
+
+use crate::{
+	link::{Link, ledger, tickets},
+	piece::{self, Which},
+	plan::{self, Look, Plan, PlanId, RowLook, Standing},
+	settings::Settings,
+	text::{Moment, clip, counted, line},
+	trouble::Result,
+};
+
+/// The most rows that the line on the state page names of one sort.
+const NAMED: usize = 5;
+
+/// A session's plan with all that git, the tracker and the ledger show of it.
+/// What could not be asked is told as it.
+///
+/// # Errors
+/// That the record could not be read.
+pub fn look(
+	read: &Connection,
+	(home, project): (&Path, &str),
+	sessions: &[String],
+	now: Moment,
+) -> Result<Option<(Look, Vec<String>)>> {
+	let Some(plan) = plan::of(read, project, sessions)? else {
+		return Ok(None);
+	};
+	let mut troubles = Vec::new();
+	let has_tickets = plan.rows.iter().any(|row| !row.tickets.is_empty());
+	let beads = if has_tickets {
+		match tickets::all(Path::new(project)) {
+			Link::Read(beads) => beads,
+			Link::Failed(why) => {
+				troubles.push(format!("bd did not answer: {}", line(&why)));
+				Vec::new()
+			}
+			// A project may track its tickets elsewhere, or not at all.
+			_ => Vec::new(),
+		}
+	} else {
+		Vec::new()
+	};
+	let open = open_decisions(&plan, (home, project), now, &mut troubles);
+	let pieces = piece::all(read, project, Which::All)?;
+	let is_open = |id: &str| open.iter().any(|it| it == id);
+	Ok(Some((
+		plan::look(plan, &pieces, &beads, &is_open),
+		troubles,
+	)))
+}
+
+/// The decisions that a plan's rows wait for and that the person has not
+/// answered. One that the ledger does not tell of counts as open: a row that
+/// waits for the person must not begin by mistake.
+fn open_decisions(
+	plan: &Plan,
+	(home, project): (&Path, &str),
+	now: Moment,
+	troubles: &mut Vec<String>,
+) -> Vec<String> {
+	let ids: Vec<String> = plan
+		.rows
+		.iter()
+		.filter(|row| !row.is_over())
+		.flat_map(|row| row.waits_for.iter().cloned())
+		.collect();
+	if ids.is_empty() || !Settings::of(home, Path::new(project)).reads_ledger {
+		return ids;
+	}
+	let read = ledger::read(home, project, now, &ids);
+	let Some(found) = read.read() else {
+		troubles.push("the ledger did not answer".into());
+		return ids;
+	};
+	ids.into_iter()
+		.filter(|id| {
+			found
+				.decisions
+				.iter()
+				.find(|it| it.id == *id)
+				.is_none_or(|it| it.answer.is_none() && it.settled.is_none())
+		})
+		.collect()
+}
+
+/// How many rows that hold work are over, and how many there are: a group is
+/// counted by its parts.
+#[must_use]
+pub fn progress(look: &Look) -> (usize, usize) {
+	let works = look
+		.rows
+		.iter()
+		.filter(|it| it.parts.1 == 0 && it.standing != Standing::Dropped);
+	let done = works.clone().filter(|it| it.standing == Standing::Done);
+	(done.count(), works.count())
+}
+
+/// How many tickets of the plan are open, those of finished rows left out.
+#[must_use]
+pub fn open_tickets(look: &Look) -> usize {
+	look.rows
+		.iter()
+		.filter(|it| !it.row.is_over())
+		.map(|it| it.open_tickets.len())
+		.sum()
+}
+
+/// Rows by what they are called, not too many.
+fn names<'a>(rows: impl Iterator<Item = &'a RowLook>) -> String {
+	let all: Vec<String> = rows.map(|it| line(&it.row.called())).collect();
+	let mut text = all
+		.iter()
+		.take(NAMED)
+		.cloned()
+		.collect::<Vec<_>>()
+		.join(", ");
+	if all.len() > NAMED {
+		text += &format!(" and {} more", all.len() - NAMED);
+	}
+	text
+}
+
+/// The plan in one line, for the state page.
+#[must_use]
+pub fn in_line(look: &Look) -> String {
+	let (done, all) = progress(look);
+	let mut parts = vec![format!(
+		"{} {}: {done} of {all} done",
+		look.plan.id,
+		clip(&line(&look.plan.name), 60)
+	)];
+	let tickets = open_tickets(look);
+	if tickets > 0 {
+		parts[0] += &format!(", {} open", counted(tickets, "ticket"));
+	}
+	let works = |standing: Standing| {
+		look.rows
+			.iter()
+			.filter(move |it| it.parts.1 == 0 && it.standing == standing)
+	};
+	for (word, standing) in
+		[("now", Standing::InProgress), ("next", Standing::Ready)]
+	{
+		let named = names(works(standing));
+		if !named.is_empty() {
+			parts.push(format!("{word} {named}"));
+		}
+	}
+	let waits = look
+		.rows
+		.iter()
+		.filter(|it| matches!(it.standing, Standing::Waits(_)));
+	let waits = names(waits);
+	if !waits.is_empty() {
+		parts.push(format!("waits for the person: {waits}"));
+	}
+	if !look.untagged.is_empty() {
+		let ids: Vec<String> =
+			look.untagged.iter().map(ToString::to_string).collect();
+		parts.push(format!("not in the plan: {}", ids.join(", ")));
+	}
+	if !look.loose.is_empty() {
+		parts.push(format!(
+			"{} in no row",
+			counted(look.loose.len(), "open ticket")
+		));
+	}
+	parts.join(" · ")
+}
+
+/// Where a row stands, in words.
+#[must_use]
+pub fn standing_words(look: &Look, it: &RowLook) -> String {
+	let called = |numbers: &[u32]| {
+		let names: Vec<String> = numbers
+			.iter()
+			.filter_map(|number| look.plan.row(*number))
+			.map(|row| line(&row.called()))
+			.collect();
+		names.join(", ")
+	};
+	match &it.standing {
+		Standing::Planned(before) => format!("after {}", called(before)),
+		Standing::Waits(ids) => {
+			format!("waits for the person's answer, {}", line(&ids.join(", ")))
+		}
+		Standing::Held => it.row.held.as_ref().map_or_else(
+			|| "held".into(),
+			|held| {
+				let until = held.until.as_deref().map(line);
+				let until = until
+					.map_or_else(String::new, |it| format!(", until {it}"));
+				format!("held{until}: {}", line(&held.why))
+			},
+		),
+		Standing::Ready => "ready".into(),
+		Standing::InProgress => "in progress".into(),
+		Standing::Done => {
+			let left = it.row.left_open.as_deref().map(line);
+			let left = left
+				.map_or_else(String::new, |it| format!(", left open: {it}"));
+			format!("done{left}")
+		}
+		Standing::Dropped => format!(
+			"dropped: {}",
+			line(it.row.dropped.as_deref().unwrap_or_default())
+		),
+	}
+}
+
+/// How much of a row is over, in words: its parts, or its pieces and tickets.
+#[must_use]
+pub fn progress_words(it: &RowLook) -> Vec<String> {
+	let mut parts = Vec::new();
+	if it.parts.1 > 0 {
+		parts.push(format!("{} of {} parts done", it.parts.0, it.parts.1));
+	}
+	if !it.open.is_empty() {
+		let ids: Vec<String> =
+			it.open.iter().map(ToString::to_string).collect();
+		parts.push(format!("{} open", ids.join(", ")));
+	}
+	if it.tickets > 0 && !it.row.is_over() {
+		parts.push(format!(
+			"{} of {} tickets closed",
+			it.tickets - it.open_tickets.len(),
+			it.tickets
+		));
+	}
+	parts
+}
+
+/// One row in a line.
+fn row_line(look: &Look, it: &RowLook) -> String {
+	let row = &it.row;
+	let mut parts = vec![standing_words(look, it)];
+	parts.extend(progress_words(it));
+	if it.may_be_done() {
+		parts.push("all of it landed: done?".into());
+	}
+	if let Some(target) = &row.target {
+		parts.push(format!("for {}", line(target)));
+	}
+	let beside: Vec<String> = row
+		.beside
+		.iter()
+		.filter_map(|number| look.plan.row(*number))
+		.filter(|other| !other.is_over())
+		.map(|other| line(&other.called()))
+		.collect();
+	if !beside.is_empty() && !row.is_over() {
+		parts.push(format!("not beside {}", beside.join(", ")));
+	}
+	if look.plan.is_since_approval(row) {
+		parts.push("added since the person approved".into());
+	}
+	if let Some(note) = &row.note {
+		parts.push(line(note));
+	}
+	let inner = if row.group.is_some() { "  " } else { "" };
+	format!(
+		"{inner}{}.{} {}{}  {}",
+		look.plan.id,
+		row.number,
+		row.label
+			.as_ref()
+			.map_or_else(String::new, |it| format!("{} ", line(it))),
+		line(&row.title),
+		parts.join(" · ")
+	)
+}
+
+/// Which rows are asked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Wanted {
+	/// Finished ones too.
+	pub all: bool,
+	/// Only those needed for this.
+	pub target: Option<String>,
+}
+
+/// The plan with a line for each row.
+#[must_use]
+pub fn rows(look: &Look, wanted: &Wanted) -> String {
+	let mut lines = vec![in_line(look)];
+	let approved = look
+		.plan
+		.approved
+		.as_ref()
+		.map(|(decision, _)| format!("approved by {}", line(decision)));
+	lines.extend(approved);
+	if wanted.all && !look.plan.about.is_empty() {
+		lines.push(look.plan.about.clone());
+	}
+	let is_wanted = |it: &RowLook| {
+		(wanted.all
+			|| !matches!(it.standing, Standing::Done | Standing::Dropped))
+			&& wanted.target.as_ref().is_none_or(|target| {
+				it.row
+					.target
+					.as_ref()
+					.is_some_and(|own| own.eq_ignore_ascii_case(target))
+			})
+	};
+	// A part stands below its group, wherever it is in the order.
+	for top in look.rows.iter().filter(|it| it.row.group.is_none()) {
+		let parts: Vec<&RowLook> = look
+			.rows
+			.iter()
+			.filter(|it| it.row.group == Some(top.row.number))
+			.filter(|it| is_wanted(it))
+			.collect();
+		if is_wanted(top) || !parts.is_empty() {
+			lines.push(row_line(look, top));
+			lines.extend(parts.into_iter().map(|it| row_line(look, it)));
+		}
+	}
+	let left = look.rows.iter().filter(|it| it.row.is_over()).count();
+	if !wanted.all && left > 0 {
+		lines.push(format!("not shown: {}", counted(left, "finished row")));
+	}
+	if !look.loose.is_empty() {
+		let ids: Vec<&str> =
+			look.loose.iter().take(20).map(String::as_str).collect();
+		let more = look.loose.len().saturating_sub(20);
+		let more = if more > 0 {
+			format!(" and {more} more")
+		} else {
+			String::new()
+		};
+		lines.push(format!("in no row: {}{more}", line(&ids.join(", "))));
+	}
+	lines.join("\n")
+}
+
+/// Everything on one row.
+///
+/// # Errors
+/// That the record could not be read, or has no such row.
+pub fn row(
+	read: &Connection,
+	(project, id): (&str, PlanId),
+	look: &Look,
+	name: &str,
+	now: Moment,
+) -> Result<String> {
+	let number = look.plan.meant(name)?.number;
+	let mut lines = Vec::new();
+	for it in look
+		.rows
+		.iter()
+		.filter(|it| it.row.number == number || it.row.group == Some(number))
+	{
+		lines.push(row_line(look, it));
+	}
+	let Some(it) = look.rows.iter().find(|it| it.row.number == number) else {
+		return Ok(lines.join("\n"));
+	};
+	let mut add = |label: &str, text: String| {
+		if !text.is_empty() {
+			lines.push(format!("{label}: {text}"));
+		}
+	};
+	let ids = |all: &[piece::PieceId]| {
+		all.iter()
+			.map(ToString::to_string)
+			.collect::<Vec<_>>()
+			.join(", ")
+	};
+	add("landed", ids(&it.landed));
+	add("tickets", line(&it.row.tickets.join(", ")));
+	add("open tickets", line(&it.open_tickets.join(", ")));
+	for pointer in &it.row.pointers {
+		let sign = if pointer.kind == "pr" { "#" } else { "" };
+		add(&pointer.kind, format!("{sign}{}", line(&pointer.to)));
+	}
+	if it.row.is_complete {
+		add("scope", "complete: it is done once all has landed".into());
+	}
+	for (at, what, why) in plan::changes(read, project, id, number)? {
+		let why = if why.is_empty() {
+			why
+		} else {
+			format!(": {}", line(&why))
+		};
+		add(&at.label(now), format!("{what}{why}"));
+	}
+	Ok(lines.join("\n"))
+}

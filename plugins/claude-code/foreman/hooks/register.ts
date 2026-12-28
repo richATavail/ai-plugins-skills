@@ -523,9 +523,10 @@ export const register: Register = on => {
   })
 
   // Each spelled out, so that who installs the plugin is told that it answers
-  // these four and not that it may touch every call.
+  // these five and not that it may touch every call.
   on('tool.call', { tool: /^mcp__foreman__state$/ }, async ($, e) => serve($, 'state', e))
   on('tool.call', { tool: /^mcp__foreman__piece$/ }, async ($, e) => serve($, 'piece', e))
   on('tool.call', { tool: /^mcp__foreman__follow_up$/ }, async ($, e) => serve($, 'follow_up', e))
+  on('tool.call', { tool: /^mcp__foreman__plan$/ }, async ($, e) => serve($, 'plan', e))
   on('tool.call', { tool: /^mcp__foreman__compact$/ }, async ($, e) => serve($, 'compact', e))
 }

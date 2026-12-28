@@ -24,6 +24,8 @@
 //! - [`mod@view`] shows it all to the person in a terminal.
 //! - [`runner`] runs a command for a piece, in the turn that [`mod@line`] gives
 //!   it.
+//! - [`plan`] keeps a plan that is worked through over many waves, and
+//!   [`plan_page`] says it in few words.
 //! - [`handover`] has a job go on without the agent that asked for it.
 //! - [`limits`] keeps how much of the subscription is used.
 //! - [`link`] reads the ledger, the reviews and the tracker.
@@ -46,6 +48,8 @@ pub mod link;
 pub mod outcome;
 pub mod page;
 pub mod piece;
+pub mod plan;
+pub mod plan_page;
 pub mod project;
 pub mod runner;
 pub mod session;

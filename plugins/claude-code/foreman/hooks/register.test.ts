@@ -121,7 +121,7 @@ test('Claude gets four tools, of which only the state is always there', async ($
   const it = world()
   stand(on, it)
   await start($)
-  expect(it.tools).toEqual(['state', 'piece, when needed', 'follow_up, when needed', 'compact, when needed'])
+  expect(it.tools).toEqual(['state', 'piece, when needed', 'follow_up, when needed', 'plan, when needed', 'compact, when needed'])
 })
 
 test('a call goes to the program with who asks, and its refusal comes back as it is', async ($, on) => {

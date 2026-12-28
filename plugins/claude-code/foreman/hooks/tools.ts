@@ -4,7 +4,7 @@
  */
 
 /** The tools' names; Claude calls one as `mcp__foreman__<name>`. */
-export type ToolName = 'state' | 'piece' | 'follow_up' | 'compact'
+export type ToolName = 'state' | 'piece' | 'follow_up' | 'plan' | 'compact'
 
 /** One of the tools. */
 export type Tool = {
@@ -72,6 +72,7 @@ export const TOOLS: readonly Tool[] = [
         tickets: texts('ticket IDs'),
         sections: texts('sections of the specification it implements'),
         read: texts('files to read about it, such as its brief, plan and rulings'),
+        rows: texts('rows of the plan that it works on, where its tickets do not say it'),
         waits_for: texts('decisions in the ledger that hold it up, D-7KQ2; an empty list once none does'),
         leave_out: { type: 'object', additionalProperties: { type: 'string' }, description: `steps it does without, each with the reason, which the person sees: ${STEPS.join(', ')}` },
         why: text('drop and holds: the reason, in one line'),
@@ -98,6 +99,51 @@ export const TOOLS: readonly Tool[] = [
         when: object({ lands: text('a piece or wave'), settled: text('a decision, D-7KQ2') }, [], 'add: when it is due, one of these; at once where it is left out'),
         id: { type: 'integer', description: 'done and drop: its number' },
         decision: text('approve: the decision, D-7KQ2'),
+      },
+      ['action'],
+    ),
+  },
+  {
+    name: 'plan',
+    isDeferred: true,
+    description:
+      'For work of many waves: keeps its plan, so that no table of it is kept by hand. Rows have a title, an order and what they come after; pieces are tagged with rows, by themselves where a ticket of theirs is in the row. ' +
+      'When work reaches the main branch, the rows update by themselves, and you are told what is ready next. show gives what is open, a line each: call it before you pick a wave. ' +
+      'Say done when foreman asks and nothing more is to come. Rulings and long reasons stay in your documents; link them.',
+    inputSchema: object(
+      {
+        action: oneOf(['show', 'create', 'add', 'change', 'tickets', 'done', 'hold', 'free', 'drop', 'approve', 'close'], 'tickets moves tickets into row, or out of all; free ends hold, done or drop'),
+        row: text('one row, by its ID P-1.7 or its label; with show everything on it'),
+        rows: {
+          type: 'array',
+          description: 'create, add, change: the rows; they may name each other by label. A list that is given replaces the old one',
+          items: object(
+            {
+              row: text('change: which row'),
+              label: text('a short name of yours, G2'),
+              title: text('what it is about'),
+              group: text('the row that it is a part of, one level deep'),
+              before: text('the row that it goes before in the order'),
+              after: texts('rows that have to be done first'),
+              beside: texts('rows not to work on at the same time, as with files of both'),
+              waits_for: texts('decisions of the ledger that hold it up; it is ready once they are answered'),
+              tickets: texts('its tickets; of an epic all below it count'),
+              links: { type: 'object', additionalProperties: texts('what it points to'), description: 'by kind: decision, design, report, review, pr' },
+              target: text('what it is needed for, such as a release'),
+              note: text('one line'),
+              complete: { type: 'boolean', description: 'no more is to come: it is done by itself once all landed and no ticket is open' },
+            },
+            [],
+          ),
+        },
+        name: text('create: its name'),
+        about: text('create: what it is about, a few sentences'),
+        tickets: texts('tickets: which'),
+        why: text('the reason: needed for hold and drop, and kept for any change'),
+        until: text('hold: until what'),
+        decision: text("create, approve: the ledger's decision with which the person approved it"),
+        all: { type: 'boolean', description: 'show: finished rows too' },
+        target: text('show: only rows needed for this'),
       },
       ['action'],
     ),

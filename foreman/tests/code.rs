@@ -416,6 +416,7 @@ fn a_piece_in_a_wave_has_the_waves_full_checks() {
 		sections: Vec::new(),
 		read: Vec::new(),
 		waits_for: Vec::new(),
+		rows: Vec::new(),
 		left_out: vec![(Step::Review, "too small".into())],
 	};
 	let lines = evidence(&now, &own).steps(

@@ -106,6 +106,8 @@ pub struct State {
 	pub session: Option<Session>,
 	/// The project's sessions.
 	pub sessions: Vec<Session>,
+	/// The plan of the work, where there is one.
+	pub plan: Option<crate::plan::Look>,
 	/// The jobs under way that nobody waits for, by their numbers.
 	pub handed: Vec<i64>,
 	/// How much of the limits of the subscription is used.
@@ -976,6 +978,9 @@ pub fn look(
 			}
 		}
 	}
+	let whose = (&*asker.home, &*asker.project);
+	let planned = crate::plan_page::look(store.read(), whose, &at_hand, now)?;
+	let (plan, plan_troubles) = planned.unzip();
 	let from_ledger = links.ledger.read().cloned().unwrap_or_default();
 	let scope = Scope::of(asker, at_hand, &from_ledger, now);
 	let ledger::Found {
@@ -994,6 +999,7 @@ pub fn look(
 	let (settled, unsettled): (Vec<_>, Vec<_>) =
 		decisions.into_iter().partition(|it| it.settled.is_some());
 	let mut troubles = settings.mistakes.clone();
+	troubles.extend(plan_troubles.into_iter().flatten());
 	troubles.extend(links.ledger.trouble("the ledger is", "/ledger-terminal"));
 	troubles
 		.extend(links.reviews.trouble("the reviews are", "/review-terminal"));
@@ -1001,6 +1007,7 @@ pub fn look(
 		now,
 		project: project.clone(),
 		handed: crate::handover::under_way(store.read())?,
+		plan,
 		limits: crate::limits::known(&asker.home, now),
 		is_followed: match &me {
 			Some(me) => session::orchestrates(store.read(), &me.id)?,

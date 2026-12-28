@@ -358,6 +358,7 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 	first.push(format!("as of {}", state.now.full()));
 	page.add("context", [first.join(" · ")]);
 	page.add("limits", limits(state));
+	page.add("plan", state.plan.as_ref().map(crate::plan_page::in_line));
 	page.add("jobs", state.jobs.iter().map(|job| job_line(job, state)));
 	page.add(
 		"read",
@@ -602,6 +603,7 @@ pub fn piece(
 		})
 	};
 	page.add("wave", piece.wave.as_ref().map(|it| said(it)));
+	page.add("rows", list(&piece.rows));
 	page.add("tickets", list(&piece.tickets));
 	page.add("sections", list(&piece.sections));
 	page.add("read", list(&piece.read));

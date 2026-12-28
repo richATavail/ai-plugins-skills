@@ -20,7 +20,7 @@ use crate::trouble::{Result, Trouble};
 
 /// The schema this program reads and writes, kept as the file's
 /// `user_version`.
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 
 /// How long to wait for another program's transaction.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -256,7 +256,7 @@ PRAGMA user_version = 1;
 
 /// What each version after the first adds to the tables, in turn. A record that
 /// is just made goes through them too, so that all are the same.
-const UPGRADES: [&str; 4] = [
+const UPGRADES: [&str; 5] = [
 	"
 ALTER TABLE agents ADD COLUMN tokens INTEGER;
 ALTER TABLE agents ADD COLUMN window INTEGER;
@@ -291,6 +291,60 @@ CREATE TABLE handoffs (
 ALTER TABLE jobs ADD COLUMN steps INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE jobs ADD COLUMN steps_done INTEGER NOT NULL DEFAULT 0;
 PRAGMA user_version = 5;
+",
+	"
+CREATE TABLE plans (
+  project TEXT NOT NULL,
+  number INTEGER NOT NULL,
+  session TEXT NOT NULL,
+  name TEXT NOT NULL,
+  about TEXT NOT NULL,
+  decision TEXT,
+  approved_at INTEGER,
+  created_at INTEGER NOT NULL,
+  told_at INTEGER NOT NULL,
+  seen_main TEXT,
+  closed_at INTEGER,
+  PRIMARY KEY (project, number)
+);
+CREATE TABLE plan_rows (
+  project TEXT NOT NULL,
+  plan INTEGER NOT NULL,
+  number INTEGER NOT NULL,
+  label TEXT,
+  title TEXT NOT NULL,
+  part_of INTEGER,
+  rank INTEGER NOT NULL,
+  note TEXT,
+  target TEXT,
+  held_why TEXT,
+  held_until TEXT,
+  is_complete INTEGER NOT NULL DEFAULT 0,
+  done_at INTEGER,
+  left_open TEXT,
+  dropped_why TEXT,
+  added_at INTEGER NOT NULL,
+  asked_at INTEGER,
+  PRIMARY KEY (project, plan, number)
+);
+CREATE TABLE plan_ties (
+  project TEXT NOT NULL,
+  plan INTEGER NOT NULL,
+  row INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  value TEXT NOT NULL,
+  UNIQUE (project, plan, row, kind, value)
+);
+CREATE TABLE plan_changes (
+  id INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  plan INTEGER NOT NULL,
+  row INTEGER,
+  at INTEGER NOT NULL,
+  what TEXT NOT NULL,
+  why TEXT NOT NULL
+);
+PRAGMA user_version = 6;
 ",
 ];
 
