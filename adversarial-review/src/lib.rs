@@ -75,3 +75,6 @@ mod text;
 mod time;
 pub mod view;
 pub mod writer;
+
+/// The version of this program, for one that it is a part of.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

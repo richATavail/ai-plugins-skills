@@ -24,8 +24,11 @@ Four tools of the plugin keep the run, on every system: `review_target`,
 `review_run`, `review_note` (for reviewers) and `review_delete`. Load them before
 the first step with `ToolSearch`, query
 `select:mcp__adversarial-review__review_target,mcp__adversarial-review__review_run,mcp__adversarial-review__review_delete`.
-If they are not there, or say that there is no build for this computer, tell the
-user so and stop. Never write a run's files yourself in their place. Where a
+If they are not there, the user may have turned the reviews off, for which there
+is a file `~/.claude/adversarial-review/off`: tell them so, and that
+`/review-pane on` and then `/reload-plugins` turn them on, and stop. Stop too, and
+say it, where there is no such file, or they say that there is no build for this
+computer. Never write a run's files yourself in their place. Where a
 tool refuses, it says why: mend that, or show it.
 
 ## 1. Read the arguments

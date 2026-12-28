@@ -61,7 +61,8 @@ def libraries(target: str) -> dict[str, dict]:
         ]
     if len(found) < 2:
         sys.exit(f"There are no libraries for {target}, which cannot be.")
-    return {one["id"]: one for one in data["packages"] if one["id"] in found - {root}}
+    # Those without a source are of this repository, and under its license.
+    return {one["id"]: one for one in data["packages"] if one["id"] in found and one["source"] is not None}
 
 
 def texts(package: dict) -> list[str]:

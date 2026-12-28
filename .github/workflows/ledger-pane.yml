@@ -12,6 +12,7 @@ on:
       - .github/workflows/ledger-pane.yml
       - contract/ledger-pane/**
       - ledger-pane/**
+      - tool-screen/**
       - plugins/claude-code/ledger-pane/**
 
 permissions:

@@ -12,6 +12,7 @@ on:
       - .github/workflows/adversarial-review.yml
       - contract/adversarial-review/**
       - adversarial-review/**
+      - tool-screen/**
       - plugins/claude-code/adversarial-review/**
 
 permissions:

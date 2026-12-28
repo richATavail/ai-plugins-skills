@@ -105,6 +105,7 @@ import {
   tierView,
 } from './tiers.ts'
 import type { MoveTarget } from './tiers.ts'
+import { OFF_WORDS, SWITCH_FILE, switchIn, switchedWords } from './switch.ts'
 import { COPY_FOLDER, terminalWords } from './terminal.ts'
 import { TICKET_SCHEMA, ticketDetail, ticketRequest } from './tickets.ts'
 import type { TicketRequest } from './tickets.ts'
@@ -226,6 +227,9 @@ let isTransparent = false
 // The person's home folder, set at session start. Their tracker commands run
 // there, so nothing in a project's folder is picked up by one.
 let homeFolder: string | null = null
+// Whether the person had turned the ledger off when the session started: then
+// nothing here does anything but answer `/ledger`.
+let isTurnedOff = false
 // The `trackers_file` option at each load; empty for the default file.
 let trackersFile = ''
 // The trackers whose tickets a status command is asked about, as the settings
@@ -654,7 +658,7 @@ async function start($: EngineInterface, retentionDays: number): Promise<void> {
   }
   programPath = `${$.plugin.root}/${build}`
   onWindows = isWindows(machine)
-  const home = homeFrom(onWindows, { HOME: await $.env.get('HOME'), USERPROFILE: await $.env.get('USERPROFILE') })
+  const home = await personsHome($, onWindows)
   if (home === undefined) {
     const name = onWindows ? 'USERPROFILE' : 'HOME'
     await fail($, 'opening the ledger', `${name} is not set, so there is nowhere to keep the database`)
@@ -2510,6 +2514,46 @@ async function giveTerminal($: EngineInterface): Promise<string> {
   }
 }
 
+/** The person's own folder, by what the system calls it; undefined where it is not said. */
+async function personsHome($: EngineInterface, isOnWindows: boolean): Promise<string | undefined> {
+  return homeFrom(isOnWindows, { HOME: await $.env.get('HOME'), USERPROFILE: await $.env.get('USERPROFILE') })
+}
+
+/** The file that is there while the ledger is turned off; null where nobody can tell where it would be. */
+async function switchFile($: EngineInterface): Promise<string | null> {
+  try {
+    const home = await personsHome($, isWindows(await $.session.machine()))
+
+    return home === undefined ? null : `${home}/${DB_FOLDER}/${SWITCH_FILE}`
+  } catch {
+    return null
+  }
+}
+
+/** Whether the person turned the ledger off. Where that cannot be told it is on. */
+async function isSwitchedOff($: EngineInterface): Promise<boolean> {
+  const file = await switchFile($)
+  try {
+    return file !== null && (await $.fs.exists(file))
+  } catch {
+    return false
+  }
+}
+
+/** /ledger on, /ledger off: turns the ledger on or off for good, from the next session or reload on. */
+async function turn($: EngineInterface, to: 'on' | 'off'): Promise<string> {
+  const file = await switchFile($)
+  try {
+    if (file === null) throw new Error('your home folder is not known')
+    if (to === 'off') await $.fs.write(file, '')
+    else if (await $.fs.exists(file)) await $.fs.remove(file)
+
+    return switchedWords(to, isTurnedOff)
+  } catch (error) {
+    return `The ledger could not be turned ${to}: ${plainReason(error instanceof Error ? error.message : String(error))}`
+  }
+}
+
 /** /ledger: opens the pane, or closes it when it is open. */
 async function togglePane($: EngineInterface): Promise<string> {
   if (await isPaneOpen($)) {
@@ -2542,9 +2586,17 @@ export const register: Register = (on, options) => {
   trackersFile = typeof options.trackers_file === 'string' ? options.trackers_file.trim() : ''
 
   on('session.start', async ($, e, next) => {
+    isTurnedOff = await isSwitchedOff($)
+    if (isTurnedOff) {
+      await $.command.register({ name: 'ledger', description: 'The ledger is turned off: /ledger on turns it on' })
+      // Open from before the plugin was loaded again.
+      if (await isPaneOpen($)) await $.ui.close({ id: PANE })
+
+      return next(e)
+    }
     // A desktop app or a phone may have been attached since before the plugin was loaded again.
     isInteractive = e.isInteractive || (await isAdapterChat($)) || (await $.session.surfaces()).length > 0
-    await $.command.register({ name: 'ledger', description: 'Show or hide the ledger of decisions and tickets, by project, topic and session' })
+    await $.command.register({ name: 'ledger', description: 'Show or hide the ledger of decisions and tickets, by project, topic and session, or turn it off or on (off, on)' })
     await $.command.register({ name: 'ledger-background', description: 'Switch the ledger pane between an opaque and a transparent background for this session' })
     await $.command.register({ name: 'ledger-terminal', description: 'Put the ledger’s terminal view on this computer and show how to start it' })
     await $.tool.register({
@@ -2591,6 +2643,7 @@ export const register: Register = (on, options) => {
   // already the project they opened it in. The link follows the root at the
   // session's next use, and the topic question is put on the next prompt.
   on('session.attach', async ($, e, next) => {
+    if (isTurnedOff) return next(e)
     // A spare may have read the ledger long ago.
     if (!isInteractive) void reload($).then(() => noteBatch($)).catch(() => undefined)
     isInteractive = true
@@ -2602,6 +2655,7 @@ export const register: Register = (on, options) => {
   // An answer taken and not yet with Claude would be lost with the process. After
   // a `/clear` or a resume that goes on, and what was submitted goes in.
   on('session.end', async ($, e, next) => {
+    if (isTurnedOff) return next(e)
     try {
       // What it was given is not for the next chat to be reminded of.
       toSettle = null
@@ -2616,7 +2670,12 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  on('command.run', { command: 'ledger' }, async $ => ({ text: await togglePane($) }))
+  on('command.run', { command: 'ledger' }, async ($, e) => {
+    const to = switchIn(e.args)
+    if (to !== null) return { text: await turn($, to) }
+
+    return { text: isTurnedOff ? OFF_WORDS : await togglePane($) }
+  })
 
   on('command.run', { command: 'ledger-background' }, async $ => ({ text: await toggleBackground($) }))
 
@@ -2630,6 +2689,7 @@ export const register: Register = (on, options) => {
   })
 
   on('turn.complete', async ($, e, next) => {
+    if (isTurnedOff) return next(e)
     // The end of a subagent's turn says nothing of the chat's own.
     if (e.agentId === undefined) {
       isTurnRunning = false

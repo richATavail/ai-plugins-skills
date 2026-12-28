@@ -9,6 +9,7 @@ import type { Asked, Whereabouts } from './handoff.ts'
 import { folderAt, placeIn, resolveInside, rootOf, rootsAbove, windowsPath } from './paths.ts'
 import { buildFor, homeFrom, isWindows, noBuildFor, programOf } from './program.ts'
 import type { Job, Machine } from './program.ts'
+import { OFF_WORDS, SWITCH_FILE, switchIn, switchedWords } from './switch.ts'
 import { COPY_FOLDER, terminalWords } from './terminal.ts'
 import {
   buildRun,
@@ -209,6 +210,9 @@ let programPath: string | null = null
 let noProgram = 'the plugin has not started'
 let onWindows = false
 let homeFolder: string | undefined
+// Whether the person had turned the reviews off when the session started: then
+// nothing here does anything but answer `/review-pane`.
+let areTurnedOff = false
 // The newest run when a selection was sent, '' if there was none, or null when
 // no review of it is expected. The selection is kept until its run appears.
 let newestWhenSent: string | null = null
@@ -875,17 +879,48 @@ async function openInEditor($: EngineInterface, root: string, f: FindingView | u
   }
 }
 
+/** Whether the person turned the reviews off. Where that cannot be told they are on. */
+async function areSwitchedOff($: EngineInterface): Promise<boolean> {
+  try {
+    return homeFolder !== undefined && (await $.fs.exists(`${homeFolder}/${SWITCH_FILE}`))
+  } catch {
+    return false
+  }
+}
+
+/** /review-pane on, /review-pane off: turns the reviews on or off for good, from the next session or reload on. */
+async function turn($: EngineInterface, to: 'on' | 'off'): Promise<string> {
+  try {
+    if (homeFolder === undefined) throw new Error('your home folder is not known')
+    const file = `${homeFolder}/${SWITCH_FILE}`
+    if (to === 'off') await $.fs.write(file, '')
+    else if (await $.fs.exists(file)) await $.fs.remove(file)
+
+    return switchedWords(to, areTurnedOff)
+  } catch (error) {
+    return `The reviews could not be turned ${to}: ${reason(error)}`
+  }
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    await findProgram($)
+    areTurnedOff = await areSwitchedOff($)
+    if (areTurnedOff) {
+      await $.command.register({ name: 'review-pane', description: 'The reviews are turned off: /review-pane on turns them on' })
+      // Open from before the plugin was loaded again.
+      if ((await $.ui.panes()).some(pane => pane.id === PANE)) await $.ui.close({ id: PANE })
+
+      return next(e)
+    }
     await $.command.register({
       name: 'review-pane',
-      description: 'Show the findings of the latest /adversarial-review run, or start a new one',
+      description: 'Show the findings of the latest /adversarial-review run, or start a new one; off and on turn the reviews off or on',
     })
     await $.command.register({
       name: 'review-terminal',
       description: 'Put the terminal view of reviews on this computer and show how to start it',
     })
-    await findProgram($)
     const env = await whereabouts($)
     app = appOf(env)
     // A desktop app or a phone may have been attached since before the plugin was loaded again.
@@ -934,6 +969,7 @@ export const register: Register = on => {
   })
 
   on('agent.spawn', async ($, e, next) => {
+    if (areTurnedOff) return next(e)
     const parent = e.parentAgentId === undefined ? undefined : agents.get(e.parentAgentId)
     const part = partOf(e.prompt) ?? (parent === undefined ? null : { run: parent.run, role: 'helper' as const })
     const started = await next(e)
@@ -984,7 +1020,10 @@ export const register: Register = on => {
   })
   on('tool.call', { tool: /^mcp__adversarial-review__review_delete$/ }, async ($, e) => serve($, 'review_delete', e))
 
-  on('command.run', { command: 'review-pane' }, async $ => {
+  on('command.run', { command: 'review-pane' }, async ($, e) => {
+    const to = switchIn(e.args)
+    if (to !== null) return { text: await turn($, to) }
+    if (areTurnedOff) return { text: OFF_WORDS }
     await poll($, await $.session.root())
     // `focus` is a request the surface may refuse; the pane says so below when it does.
     await $.ui.open({ id: PANE, title: 'Adversarial review', focus: true, closeOnEscape: true })

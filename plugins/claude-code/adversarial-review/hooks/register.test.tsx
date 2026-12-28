@@ -1363,3 +1363,46 @@ test('/review-terminal has the program copy itself and says how to start it', as
   }
   expect((await type()).text).toBe('The terminal view could not be put in place: the program could not be copied: no room')
 })
+
+/** What `/review-pane` says to these words. */
+const typed = async ($: Engine, args: string): Promise<string> => {
+  const said = await $.command.run({ command: 'review-pane', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+
+  return (said as { text: string }).text
+}
+
+test('turned off, the reviews give nothing and follow nobody, and say how they come on again', async ($, on) => {
+  const file = '/home/pat/.claude/adversarial-review/off'
+  const world = project({ files: { ...project().files, ...run(OLD_RUN, 'running'), [file]: '' } })
+  const clock = stand(on, world)
+  const closed: string[] = []
+  on('ui.panes', () => ({ value: [{ id: 'adversarial-review', title: 'Adversarial review', isShown: true, isFocused: false, isPlaced: true }] }))
+  on('ui.close', (_$, e) => {
+    closed.push(e.id)
+    return { value: undefined }
+  })
+  on('fs.remove', (_$, e) => {
+    delete world.files[asGiven(e.path, world)]
+    return { value: undefined }
+  })
+  on('fs.write', (_$, e) => {
+    world.files[asGiven(e.path, world)] = String(e.text)
+    return { value: undefined }
+  })
+  const start = () => $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+  await start()
+  expect(world.tools).toEqual([])
+  expect(closed).toEqual(['adversarial-review'])
+  await $.agent.spawn({ prompt: `Run folder: ${ROOT}/.adversarial-review/${OLD_RUN}`, description: 'review', subagentType: 'general-purpose' } as Parameters<Engine['agent']['spawn']>[0])
+  await clock.advance(POLL_MS * 3)
+  expect([world.asks, world.located]).toEqual([[], 0])
+  expect(await typed($, '')).toContain('/review-pane on')
+  expect(await typed($, 'on')).toContain('/reload-plugins')
+  expect(file in world.files).toBe(false)
+  // As a reload does, which runs the start of the session anew.
+  await start()
+  expect(world.tools.length).toBe(5)
+  expect(await typed($, 'off')).toContain('No review is deleted')
+  expect(file in world.files).toBe(true)
+  expect(`${ROOT}/.adversarial-review/${OLD_RUN}/run.json` in world.files).toBe(true)
+})

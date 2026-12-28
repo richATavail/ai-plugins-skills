@@ -17,6 +17,9 @@ The invoking message reads: $ARGUMENTS
 Every change goes through the plugin's tools, `review_run` and `review_delete`; never
 edit `findings.jsonl` or `report.html` by hand. Load them first with `ToolSearch`,
 query `select:mcp__adversarial-review__review_run,mcp__adversarial-review__review_delete`.
+If they are not there, the user may have turned the reviews off, for which there
+is a file `~/.claude/adversarial-review/off`: tell them so, and that
+`/review-pane on` and then `/reload-plugins` turn them on, and stop.
 They go by the session's directory; for another project give its folder as `cwd`.
 
 ## 1. Listing

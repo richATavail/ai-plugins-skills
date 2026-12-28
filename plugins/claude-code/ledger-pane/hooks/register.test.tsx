@@ -52,9 +52,10 @@ type Ran = { argv: readonly string[]; cwd: string | undefined }
  * program ran them and on which databases, each copy
  * asked for and after how many scripts, each `bd` and `trk`
  * argv, each file read, each file deleted, each folder searched for
- * transcripts, and how many times the database's own file was looked at.
+ * transcripts, how many times the database's own file was looked at, and each
+ * command and tool given to the session.
  */
-type Calls = { sql: string[]; programs: Set<string>; databases: Set<string>; copied: Record<string, unknown>[]; bd: Ran[]; trk: Ran[]; read: string[]; deleted: string[]; searched: string[]; looked: number }
+type Calls = { sql: string[]; programs: Set<string>; databases: Set<string>; copied: Record<string, unknown>[]; bd: Ran[]; trk: Ran[]; read: string[]; deleted: string[]; searched: string[]; looked: number; offered: string[] }
 
 /**
  * The person's machine as tracker commands see it: the files on it, by path,
@@ -119,7 +120,7 @@ function world(
   pane: PaneSurface = { isUp: false, painted: [] },
   machine: Machine = { files: {} },
 ): Calls {
-  const calls: Calls = { sql: [], programs: new Set(), databases: new Set(), copied: [], bd: [], trk: [], read: [], deleted: [], searched: [], looked: 0 }
+  const calls: Calls = { sql: [], programs: new Set(), databases: new Set(), copied: [], bd: [], trk: [], read: [], deleted: [], searched: [], looked: 0, offered: [] }
   // The files there are now: copies of the ledger come, are renamed and go.
   const files = new Set(Object.keys(machine.files))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
@@ -161,9 +162,15 @@ function world(
     return { value: {} } as never
   })
   on('env.get', (_$, e) => ({ value: machine.env?.[e.name] ?? (e.name === 'HOME' ? '/home/pat' : undefined) }))
-  on('command.register', () => ({ value: { command: 'ledger' } }))
-  on('tool.register', () => ({ value: { tool: TOOL } }))
-  on('fs.exists', (_$, e) => ({ value: e.path in machine.files }))
+  on('command.register', (_$, e) => {
+    calls.offered.push(`/${e.name}`)
+    return { value: { command: 'ledger' } }
+  })
+  on('tool.register', (_$, e) => {
+    calls.offered.push(e.name)
+    return { value: { tool: TOOL } }
+  })
+  on('fs.exists', (_$, e) => ({ value: e.path in machine.files || files.has(e.path) }))
   on('fs.stat', async (_$, e) => {
     const name = e.path.slice(e.path.lastIndexOf('/') + 1)
     if (name === 'ledger.db') {
@@ -185,6 +192,7 @@ function world(
   })
   on('fs.remove', (_$, e) => {
     if (!files.delete(e.path)) return { deny: `ENOENT: ${e.path}` }
+    delete (machine.files as Record<string, string | null>)[e.path]
     calls.deleted.push(e.path)
     return { value: undefined }
   })
@@ -4850,5 +4858,63 @@ describe('the terminal view', () => {
     const ui = await openPane($)
     expect(await ui.find({ type: 'Text', text: /could not be copied/ })).toBeUndefined()
     await ui.unmount()
+  })
+})
+
+describe('turned off', () => {
+  const SWITCH = '/home/pat/.claude/ledger-pane/off'
+  const typed = async ($: Engine, args: string): Promise<string> => {
+    const said = await $.command.run({
+      command: 'ledger',
+      args,
+      origin: { kind: 'composer' },
+      presentation: { isFullscreen: false, columns: 80 },
+    } as Parameters<Engine['command']['run']>[0])
+
+    return (said as { text: string }).text
+  }
+
+  test('it gives and records nothing, and says how it comes on again', async ($, on) => {
+    const pane: PaneSurface = { isUp: true, painted: [] }
+    on('ui.close', () => {
+      pane.isUp = false
+      return { value: undefined }
+    })
+    const submitted: unknown[] = []
+    on('prompt.submit', (_$, e) => {
+      submitted.push(e.context)
+      return { text: e.text }
+    })
+    on('prompt.compose', () => ({ sections: [] }))
+    on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: 'Created issue: ha-1', stderr: '', interrupted: false } }))
+    const calls = world(on, empty, undefined, undefined, pane, { files: { [SWITCH]: '' } })
+    await start($)
+    expect(calls.offered).toEqual(['/ledger'])
+    expect(pane.isUp).toBe(false)
+    await $.tool.call({ tool: 'Bash', command: 'bd create "x"' } as unknown as Parameters<Engine['tool']['call']>[0])
+    await $.prompt.submit({ text: 'go on' } as Parameters<Engine['prompt']['submit']>[0])
+    await $.session.attach({ clientId: 'c1' } as Parameters<Engine['session']['attach']>[0])
+    await $.session.end({ sessionId: 's1', reason: 'other' } as Parameters<Engine['session']['end']>[0])
+    expect(submitted).toEqual([undefined])
+    expect(calls.sql).toEqual([])
+    expect(calls.bd).toEqual([])
+    expect(await typed($, '')).toContain('/ledger on')
+    expect(pane.isUp).toBe(false)
+    expect(await typed($, 'on')).toContain('/reload-plugins')
+    // As a reload does, which runs the start of the session anew.
+    await start($)
+    expect(calls.offered).toContain(TOOL.replace('mcp__ledger-pane__', ''))
+    expect(calls.sql.length > 0).toBe(true)
+  })
+
+  test('/ledger off holds from the next start on, and deletes nothing', async ($, on) => {
+    const calls = world(on, empty)
+    await start($)
+    expect(await typed($, 'off')).toContain('Nothing recorded is deleted')
+    calls.offered.length = 0
+    await start($)
+    expect(calls.offered).toEqual(['/ledger'])
+    expect(await typed($, 'off')).toContain('is turned off')
+    expect(calls.deleted.filter(path => !path.includes('/chats/'))).toEqual([])
   })
 })
