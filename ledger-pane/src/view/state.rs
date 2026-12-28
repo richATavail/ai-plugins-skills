@@ -12,6 +12,8 @@ use ratatui::crossterm::event::{
 	KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
 };
 
+use tool_screen::Unsent;
+
 use super::{ask::Told, field::Field};
 use crate::{
 	chats::Chat,
@@ -409,6 +411,8 @@ pub(crate) struct Seen {
 pub(crate) struct State {
 	/// Whether foreman's view opened this one, and is waited for to come back.
 	pub(crate) is_from_foreman: bool,
+	/// Whether it is a part of another program's view, and of one project alone.
+	pub(crate) is_built_in: bool,
 	/// Where it was when the first key was pressed.
 	came_to: Option<Place>,
 	/// Where the person is.
@@ -610,6 +614,7 @@ impl State {
 	pub(crate) fn new(project: Option<String>) -> Self {
 		Self {
 			is_from_foreman: false,
+			is_built_in: false,
 			came_to: None,
 			place: project.map_or(Place::All, Place::Project),
 			held: Held::Nothing,
@@ -640,6 +645,11 @@ impl State {
 			standing: Vec::new(),
 			chats: Vec::new(),
 		}
+	}
+
+	/// Makes it a part of foreman's view.
+	pub(crate) const fn build_in(&mut self) {
+		(self.is_from_foreman, self.is_built_in) = (true, true);
 	}
 
 	/// The project whose contents are to be read.
@@ -707,7 +717,8 @@ impl State {
 			let is_gone = match &self.place {
 				Place::All => false,
 				Place::Project(root) => {
-					!projects.iter().any(|one| one.root == *root)
+					!self.is_built_in
+						&& !projects.iter().any(|one| one.root == *root)
 				}
 				Place::Topic(_, topic) => topic.as_ref().is_some_and(|id| {
 					!contents.topics.iter().any(|one| one.id == *id)
@@ -865,7 +876,13 @@ impl State {
 		} else {
 			0
 		};
+		let top = top.max(self.least_tier());
 		self.is_within() || self.place.tier() > top
+	}
+
+	/// The tier that it goes no further up than.
+	fn least_tier(&self) -> usize {
+		usize::from(self.is_built_in)
 	}
 
 	/// Notes where the person was when they first did something: a key or a
@@ -1003,6 +1020,41 @@ impl State {
 		self.is_open = true;
 	}
 
+	/// Goes to an item as [`show`](Self::show) does, from wherever the person
+	/// is by now. Esc then leads from there to where they came from.
+	pub(crate) fn come_to(&mut self, id: &str, topic: Option<&str>) {
+		self.put_aside();
+		self.came_to = None;
+		self.show(id, topic);
+	}
+
+	/// What was typed and is not sent.
+	pub(crate) fn unsent(&self) -> Vec<Unsent> {
+		let aside = self.drafts.iter().map(|one| (&one.root, one.name.clone()));
+		let open = match &self.mode {
+			Mode::Writing(about, _, field) if !field.text().is_empty() => {
+				Some((&about.root, about.item.name()))
+			}
+			_ => None,
+		};
+		let all = aside.chain(open).map(|(project, of)| Unsent {
+			project: project.clone(),
+			of,
+		});
+		let mut all: Vec<Unsent> = all.collect();
+		// Several may be for one item.
+		all.sort();
+		all.dedup();
+		all
+	}
+
+	/// How many decisions and tickets are open in the project; `None` while
+	/// there is no ledger to be read.
+	pub(crate) fn open_count(&self) -> Option<usize> {
+		let count = Count::of(&self.contents()?.items);
+		Some(Tab::All.of(count))
+	}
+
 	/// The ID of the topic an item is in.
 	fn topic_of(&self, item: &Item) -> Option<String> {
 		let mut sessions = self.contents()?.sessions.iter();
@@ -1034,6 +1086,9 @@ impl State {
 
 	/// Goes up a tier, to the row of what was left.
 	fn up(&mut self) {
+		if self.place.tier() <= self.least_tier() {
+			return;
+		}
 		let (place, left) = match self.place.clone() {
 			Place::All => return,
 			Place::Project(root) => (Place::All, Key::Project(root)),
@@ -1582,7 +1637,10 @@ impl State {
 			KeyCode::Enter => self.enter(),
 			KeyCode::Esc => return self.go_back(),
 			KeyCode::Backspace | KeyCode::Char('u') => self.up(),
-			KeyCode::Char('q') if self.batch().held > 0 => {
+			// Going back to what it is a part of leaves nothing.
+			KeyCode::Char('q')
+				if self.batch().held > 0 && !self.is_built_in =>
+			{
 				self.mode = Mode::Leaving;
 			}
 			KeyCode::Char('q') => return Some(Act::Quit),
@@ -1852,7 +1910,7 @@ impl State {
 		}
 		self.sets_out();
 		self.notice = None;
-		while self.place.tier() > tier {
+		while self.place.tier() > tier.max(self.least_tier()) {
 			self.up();
 		}
 	}

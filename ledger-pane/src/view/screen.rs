@@ -1,0 +1,1140 @@
+//! The view as a screen: reading the ledger when it changes, doing what the
+//! keys and the mouse ask, and drawing. It can be run in a terminal of its own
+//! or by another program, which owns the terminal.
+
+use std::{
+	env, fs, io,
+	path::{Path, PathBuf},
+	sync::{
+		Arc,
+		atomic::AtomicBool,
+		mpsc::{Receiver, Sender, channel},
+	},
+	thread,
+	time::{Duration, Instant, SystemTime},
+};
+
+use ratatui::{
+	Frame,
+	buffer::Buffer,
+	crossterm::event::{
+		Event, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
+	},
+	layout::{Position, Rect},
+};
+use tool_screen::{NOW, Screen, Unsent, Want, is_begun};
+
+use super::{
+	ask::Asker,
+	draw::{Places, draw},
+	looks::{Looks, Mistake, as_text},
+	state::{Act, Done, Held, Key, Mode, SURPRISE, State, Tab},
+};
+use crate::{
+	chats::Chat,
+	editor::{self, Places as Installed, Wishes},
+	item::{Contents, Item, Outcome, Settlement, name},
+	named::{self, Folders, Place},
+	store::{AnswerOutcome, Ledger, LedgerError, SettleOutcome, Standing},
+};
+
+/// How long the view goes between two looks at the files.
+const LOOK: Duration = Duration::from_secs(1);
+
+/// The longest it goes without a turn, so that being told to end is noticed.
+const WAIT: Duration = Duration::from_millis(250);
+
+/// The longest it waits while a tracker is asked, or is about to be.
+const SOON: Duration = Duration::from_millis(50);
+
+/// How soon the second click of a double one follows the first.
+const DOUBLE: Duration = Duration::from_millis(500);
+
+/// What to say when the ledger the view showed is there no longer.
+const NO_LEDGER: &str = "The ledger is not there any more.";
+
+/// What a file is like, which every write changes: its size and when it was
+/// modified. `None` for one that is not there.
+type Stamp = Option<(u64, Option<SystemTime>)>;
+
+/// What a file is like now.
+fn stamp(path: &Path) -> Stamp {
+	let found = fs::metadata(path).ok()?;
+	Some((found.len(), found.modified().ok()))
+}
+
+/// What the ledger's files are like now: the database, and beside it what was
+/// written and not yet moved into it.
+fn stamps(database: &Path) -> [Stamp; 2] {
+	let mut ahead = database.as_os_str().to_owned();
+	ahead.push("-wal");
+	// A reader may make an empty one, which is no change.
+	let ahead = stamp(Path::new(&ahead)).filter(|(size, _)| *size > 0);
+	[stamp(database), ahead]
+}
+
+/// What a look at the ledger found.
+struct Found {
+	/// What the view shows: every project, and all of the one it is in.
+	held: Held,
+	/// The decisions with a held answer that would be sent, in every project.
+	standing: Vec<(String, String)>,
+	/// Those that had one before and are open no more: each by its ID, with
+	/// how it was settled, or `None` when it is not in the ledger.
+	gone: Vec<(String, Option<Outcome>)>,
+}
+
+/// Reads what the view shows, in the light of the decisions that had an answer
+/// held to them `before`.
+fn read(
+	database: &Path,
+	project: Option<&str>,
+	before: &[(String, String)],
+) -> std::result::Result<Found, LedgerError> {
+	let Some(mut ledger) = Ledger::open_existing(database)? else {
+		return Ok(Found {
+			held: Held::Nothing,
+			standing: Vec::new(),
+			gone: Vec::new(),
+		});
+	};
+	let projects = ledger.projects()?;
+	let contents = match project {
+		Some(root) => ledger.contents(root)?,
+		// The batch is no project's alone.
+		None => Contents {
+			batch: ledger.batch()?,
+			..Contents::default()
+		},
+	};
+	let standing = ledger.held_decisions()?;
+	let mut gone = Vec::new();
+	for (root, id) in before.iter().filter(|one| !standing.contains(one)) {
+		match ledger.standing(root, id)? {
+			Standing::Open => {}
+			Standing::Settled(outcome) => {
+				gone.push((id.clone(), Some(outcome)))
+			}
+			Standing::Gone => gone.push((id.clone(), None)),
+		}
+	}
+	Ok(Found {
+		held: Held::Ledger(projects, contents),
+		standing,
+		gone,
+	})
+}
+
+/// Whether the ledger has this project.
+pub(super) fn has_project(database: &Path, root: &str) -> bool {
+	matches!(read(database, None, &[]).map(|found| found.held),
+		Ok(Held::Ledger(projects, _))
+		if projects.iter().any(|one| one.root == *root))
+}
+
+/// The settings as written; empty where there are none.
+pub(crate) fn settings(path: &Path) -> io::Result<String> {
+	match fs::read(path) {
+		Err(error) if error.kind() == io::ErrorKind::NotFound => {
+			Ok(String::new())
+		}
+		read => as_text(read?)
+			.ok_or_else(|| io::Error::other("it is not saved as UTF-8")),
+	}
+}
+
+/// Whether the person wants color: `NO_COLOR` set to anything says no.
+fn has_color() -> bool {
+	env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
+}
+
+/// Who gets an answer, and when. `is_left` is whether the chat that asked is
+/// closed.
+fn saved(item: &Item, is_left: bool) -> String {
+	if is_left {
+		"Saved, but the Claude chat that asked is not open: it gets this when \
+		 you next open it. g gives the question to an open chat."
+	} else if item.raiser.is_claude() {
+		"Saved. The Claude chat that asked gets it now, or when you next open \
+		 it."
+	} else {
+		"Saved. The agent sees it the next time it uses the ledger; send it a \
+		 message if it is waiting."
+	}
+	.to_owned()
+}
+
+/// What to say of a decision reworded since the person read it.
+fn reworded(id: &str) -> Done {
+	Done::No(format!(
+		"{id} was reworded since you read it, so nothing was saved. Look at it \
+		 again; what you typed is kept."
+	))
+}
+
+/// What settling a decision came to, in words.
+fn settled(id: &str, asked: &Settlement, outcome: SettleOutcome) -> Done {
+	match outcome {
+		SettleOutcome::Settled => {
+			Done::Yes(format!("{id} is {}.", asked.outcome.as_str()))
+		}
+		SettleOutcome::Already(standing) => Done::No(format!(
+			"{id} is already {}. Press o to reopen it.",
+			standing.outcome.as_str()
+		)),
+		SettleOutcome::Reworded => reworded(id),
+		SettleOutcome::Unfamiliar | SettleOutcome::Missing => {
+			Done::No(format!("{id} is not open any more."))
+		}
+	}
+}
+
+/// What came of looking for a file or opening it, which is done beside the view.
+enum Came {
+	/// These are named by the item that was selected.
+	Files(Option<Key>, Vec<Place>),
+	/// This is to be said of it, and whether something went wrong.
+	Said(String, bool),
+}
+
+/// The word at a place of the screen: what stands there between spaces and the
+/// lines of boxes.
+fn word_at(screen: &Buffer, at: Position) -> String {
+	let is_in = |x: &u16| {
+		let cell = screen.cell((*x, at.y));
+		let symbol = cell.map_or(" ", |cell| cell.symbol());
+		!symbol.trim().is_empty() && symbol != "│"
+	};
+	if !is_in(&at.x) {
+		return String::new();
+	}
+	let from = (0..at.x).rev().take_while(is_in).last().unwrap_or(at.x);
+	let word = (from..screen.area.right()).take_while(is_in);
+	word.filter_map(|x| Some(screen.cell((x, at.y))?.symbol()))
+		.collect()
+}
+
+/// Does what the person asked to the ledger, and says what came of it.
+fn perform(
+	database: &Path,
+	act: &Act,
+	chats: &[Chat],
+) -> Result<Done, LedgerError> {
+	let Some(mut ledger) = Ledger::open_existing(database)? else {
+		return Ok(Done::No(NO_LEDGER.to_owned()));
+	};
+	let gone = |name: &str| Done::No(format!("{name} has changed meanwhile."));
+	Ok(match act {
+		// Neither is for the ledger.
+		Act::Quit | Act::Named(..) | Act::File(_) => Done::Yes(String::new()),
+		Act::Batch(true) => {
+			ledger.begin_batch()?;
+			Done::Yes(
+				"Your answers are held from now on. b sends them.".to_owned(),
+			)
+		}
+		Act::Batch(false) | Act::SendAndQuit => {
+			let sent = ledger.leave_batch()?;
+			Done::Yes(match sent {
+				0 => "The batch is off. Nothing was held.".to_owned(),
+				1 => "Sent the answer. The batch is off.".to_owned(),
+				_ => format!("Sent {sent} answers. The batch is off."),
+			})
+		}
+		Act::TakeBack(root, ids) => {
+			let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+			let taken = ledger.take_back(root, &ids)?;
+			match taken {
+				0 => Done::No("Nothing is held there any more.".to_owned()),
+				1 => Done::Yes("Took the answer back.".to_owned()),
+				_ => Done::Yes(format!("Took {taken} answers back.")),
+			}
+		}
+		Act::Answer(root, item, said, seen) => {
+			match ledger.answer(root, &item.id, said, seen.as_deref())? {
+				AnswerOutcome::Saved => {
+					let raiser = item.raiser.as_str();
+					let is_left = item.raiser.is_claude()
+						&& !chats.iter().any(|it| it.gets_for(raiser));
+					Done::Yes(saved(item, is_left))
+				}
+				AnswerOutcome::Held => {
+					Done::Yes("Held. It goes when you press b, or when nothing is left to answer.".to_owned())
+				}
+				AnswerOutcome::NotOpen => {
+					Done::No(format!("{} is not open any more.", item.id))
+				}
+				AnswerOutcome::Reworded => reworded(&item.id),
+			}
+		}
+		Act::Give(root, ids, from, chat, name) => {
+			let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+			match ledger.give(root, &ids, from, &chat.id)? {
+				0 => Done::No("Nothing of that chat is open any more.".into()),
+				1 => Done::Yes(format!(
+					"Given to {name}, with your answer if there is one."
+				)),
+				given => Done::Yes(format!(
+					"Gave {given} to {name}, with the answers there are."
+				)),
+			}
+		}
+		Act::Settle(root, id, asked, seen) => {
+			let outcome =
+				ledger.settle_as_read(root, id, asked, seen.as_deref())?;
+			settled(id, asked, outcome)
+		}
+		Act::Reopen(root, id) => {
+			if ledger.reopen_decision(root, id)? {
+				Done::Yes(format!("{id} is open again."))
+			} else {
+				gone(id)
+			}
+		}
+		Act::Mark(root, (tracker, id), is_open) => {
+			let name = name(tracker, id);
+			if ledger.mark_ticket(root, tracker, id, *is_open)? {
+				let now = if *is_open { "open again" } else { "done" };
+				Done::Yes(format!("{name} is marked {now} here."))
+			} else {
+				gone(&name)
+			}
+		}
+		Act::Move(root, (tracker, id), target, (name, words)) => {
+			match ledger.move_item(root, tracker, id, target)? {
+				Some(_) => Done::Moved(name.clone(), words.clone()),
+				// It, the session or the topic went meanwhile.
+				None => Done::No(format!(
+					"{name} was not moved: it or that place has changed."
+				)),
+			}
+		}
+		Act::Untrack(root, (tracker, id)) => {
+			let name = name(tracker, id);
+			if ledger.untrack(root, tracker, id)? {
+				Done::Yes(format!("{name} is not tracked any more."))
+			} else {
+				gone(&name)
+			}
+		}
+	})
+}
+
+/// A key of the line of keys, with the mouse's button down on it.
+struct HeldKey {
+	/// The key.
+	key: KeyEvent,
+	/// When the button was pressed.
+	when: Instant,
+	/// Where it was.
+	at: Position,
+	/// What was selected then, which the key is for.
+	selected: Option<Key>,
+}
+
+/// The ledger's screen.
+pub struct LedgerScreen {
+	/// Where the ledger is.
+	database: PathBuf,
+	/// Where the person's settings for the view are.
+	settings: PathBuf,
+	/// What is shown.
+	state: State,
+	/// The looks in force.
+	looks: Looks,
+	/// What was not understood in the settings.
+	mistakes: Vec<Mistake>,
+	/// What the ledger's files were like just before they were last read;
+	/// `None` when they are to be read whatever they are like.
+	ledger_seen: Option<[Stamp; 2]>,
+	/// What the settings were like likewise.
+	settings_seen: Option<Stamp>,
+	/// Asks trackers about tickets.
+	asker: Asker,
+	/// What is done beside the view tells here what came of it.
+	tell: Sender<Came>,
+	/// And that is heard here.
+	came: Receiver<Came>,
+	/// What the screen shows.
+	screen: Buffer,
+	/// Where the last drawing put things.
+	places: Places,
+	/// Since when the options have been where they are.
+	still: Instant,
+	/// When and where the mouse's button was pressed on which option, until it
+	/// is let go.
+	pressed: Option<(Instant, Position, usize)>,
+	/// The key of the line of keys that the button was pressed on, likewise.
+	pressed_key: Option<HeldKey>,
+	/// Since when the line of keys has been as it is.
+	keys_still: Instant,
+	/// When which option was last clicked.
+	chosen: Option<(Instant, usize)>,
+	/// When the files were last looked at.
+	looked: Instant,
+	/// Has the commands that ask trackers end, once it is set.
+	is_ended: Arc<AtomicBool>,
+}
+
+impl LedgerScreen {
+	/// A screen that opens at a project, or at every one, and has read all
+	/// there is. The looks and the notes on trackers lie in the folder of the
+	/// settings.
+	///
+	/// One that `is_built_in` is a part of another program's view: it is of
+	/// its project alone, and what leaves it only goes back there.
+	#[must_use]
+	pub fn new(
+		database: PathBuf,
+		settings_at: PathBuf,
+		project: Option<String>,
+		is_built_in: bool,
+	) -> Self {
+		let is_ended = Arc::new(AtomicBool::new(false));
+		let (tell, came) = channel();
+		let mut screen = Self {
+			database,
+			asker: Asker::new(
+				settings_at.with_file_name("trackers.json"),
+				env::home_dir().filter(|home| !home.as_os_str().is_empty()),
+				Arc::clone(&is_ended),
+			),
+			settings: settings_at,
+			state: State::new(project),
+			looks: Looks::default(),
+			mistakes: Vec::new(),
+			ledger_seen: None,
+			settings_seen: None,
+			tell,
+			came,
+			screen: Buffer::default(),
+			places: Places::default(),
+			still: Instant::now(),
+			pressed: None,
+			pressed_key: None,
+			keys_still: Instant::now(),
+			chosen: None,
+			looked: Instant::now(),
+			is_ended,
+		};
+		if is_built_in {
+			screen.state.build_in();
+		}
+		screen.look_at_ledger();
+		screen.look_at_settings();
+		screen.look_at_chats();
+		screen
+	}
+
+	/// Has it say that leaving leads to foreman's view, which opened it and
+	/// waits.
+	pub(super) const fn comes_from_foreman(&mut self) {
+		self.state.is_from_foreman = true;
+	}
+
+	/// What has the commands that ask trackers end at once when it is set, as
+	/// where the program itself is told to.
+	pub(super) fn ends(&self) -> Arc<AtomicBool> {
+		Arc::clone(&self.is_ended)
+	}
+
+	/// Shows the items of a tab.
+	pub(super) fn pick(&mut self, tab: Tab) {
+		self.state.pick(tab);
+	}
+
+	/// Goes to the topic of this name.
+	pub(super) fn show_topic(&mut self, name: &str) {
+		self.state.show_topic(name);
+	}
+
+	/// Goes to an item by its name in the ledger, and opens its details; with
+	/// the name of the topic it is in, in that topic's list. Text that was being
+	/// typed is put aside, for the item that it was typed for.
+	pub fn show(&mut self, item: &str, topic: Option<&str>) {
+		self.look_at_ledger();
+		self.state.come_to(item, topic);
+	}
+
+	/// Reads the ledger again if it changed. One that cannot be read for the
+	/// moment leaves what is shown, says so, and is tried at the next look.
+	/// Returns whether anything did.
+	fn look_at_ledger(&mut self) -> bool {
+		// Before reading, so that a write meanwhile is seen as a change.
+		let now = stamps(&self.database);
+		if self.ledger_seen.as_ref() == Some(&now) {
+			return false;
+		}
+		let (project, before) = (self.state.project(), &self.state.standing);
+		match read(&self.database, project, before) {
+			Ok(found) => {
+				self.state.take(found.held);
+				self.state.standing = found.standing;
+				self.state.tell_gone(&found.gone);
+				self.state.trouble = None;
+				self.ledger_seen = Some(now);
+			}
+			Err(LedgerError::Unusable(error))
+				if self.state.contents().is_some() =>
+			{
+				let words = LedgerError::Unusable(error).to_string();
+				self.state.trouble = Some(words);
+				self.ledger_seen = None;
+			}
+			Err(error) => {
+				self.state.take(Held::Unusable(error.to_string()));
+				self.state.trouble = None;
+				self.ledger_seen = None;
+			}
+		}
+		true
+	}
+
+	/// Sees anew which chats are open. Returns whether others are.
+	fn look_at_chats(&mut self) -> bool {
+		let project = self.state.project();
+		let mut chats = project.map_or_else(Vec::new, |project| {
+			crate::chats::open_in(&self.database, project)
+		});
+		let known = &self.state.chats;
+		let is_same = known.len() == chats.len()
+			&& known.iter().zip(&chats).all(|(one, now)| {
+				one.id == now.id && one.carries == now.carries
+			});
+		// One may record its first item later.
+		if is_same && known.iter().all(|it| it.session.is_some()) {
+			return false;
+		}
+		if let Some(project) = project
+			&& let Ok(Some(ledger)) = Ledger::open_existing(&self.database)
+			&& let Ok(sessions) = ledger.chats(project)
+		{
+			for chat in &mut chats {
+				let own = sessions.iter().find(|it| it["id"] == *chat.id);
+				let own = own.and_then(|it| it["ledger_session"].as_str());
+				chat.session = own.map(str::to_owned);
+			}
+		}
+		let is_other = chats != self.state.chats;
+		self.state.chats = chats;
+		is_other
+	}
+
+	/// Reads the settings again if they changed. Returns whether they did.
+	fn look_at_settings(&mut self) -> bool {
+		let now = stamp(&self.settings);
+		if self.settings_seen == Some(now) {
+			return false;
+		}
+		self.settings_seen = Some(now);
+		match settings(&self.settings) {
+			Ok(source) => {
+				let before = self.looks.layout;
+				(self.looks, self.mistakes) = Looks::read(&source, has_color());
+				if self.looks.layout != before {
+					self.state.is_side = None;
+				}
+			}
+			Err(error) => {
+				let words = format!("view.toml could not be read: {error}.");
+				self.state.notice = Some((words, true));
+			}
+		}
+		true
+	}
+
+	/// Takes what came of what was done beside the view. Returns whether there
+	/// was anything.
+	fn hear(&mut self) -> bool {
+		let mut has_any = false;
+		while let Ok(came) = self.came.try_recv() {
+			has_any = true;
+			match came {
+				Came::Said(words, is_error) => {
+					self.state.notice = Some((words, is_error));
+				}
+				// The person may have gone on meanwhile.
+				Came::Files(of, places) if of == self.state.selected_key() => {
+					self.open_one(places);
+				}
+				Came::Files(..) => {}
+			}
+		}
+		has_any
+	}
+
+	/// Opens the one file there is, or asks which.
+	fn open_one(&mut self, mut places: Vec<Place>) {
+		match places.len() {
+			0 => {
+				let words = "No file of the project is named here.";
+				self.state.notice = Some((words.to_owned(), true));
+			}
+			1 => self.open_file(places.remove(0)),
+			_ => self.state.choose_file(places),
+		}
+	}
+
+	/// Opens a file in the person's editor, beside the view.
+	fn open_file(&mut self, place: Place) {
+		let shown = crate::text::plain_line(&place.shown());
+		self.state.notice = Some((format!("Opening {shown} …"), false));
+		let root = self.state.project().unwrap_or_default().to_owned();
+		let (view, tell) = (self.settings.clone(), self.tell.clone());
+		thread::spawn(move || {
+			let home = env::home_dir().filter(|it| !it.as_os_str().is_empty());
+			let wishes =
+				Wishes::of_project(&view, home.as_deref(), Path::new(&root));
+			let at = (place.file.as_path(), place.line);
+			let installed = Installed::here(home);
+			let came =
+				match editor::open(&place.folder, at, &wishes, &installed) {
+					Ok(name) => (format!("{shown} is open in {name}."), false),
+					Err(why) => (format!("{shown} not opened: {why}."), true),
+				};
+			let _ = tell.send(Came::Said(came.0, came.1));
+		});
+	}
+
+	/// Looks beside the view for the files that these texts name.
+	fn find_named(&mut self, root: String, texts: Vec<String>) {
+		let words = "Looking for the file …".to_owned();
+		self.state.notice = Some((words, false));
+		let (tell, of) = (self.tell.clone(), self.state.selected_key());
+		thread::spawn(move || {
+			let folders = Folders::of(Path::new(&root), &[]);
+			let _ = tell.send(Came::Files(of, named::places(&texts, &folders)));
+		});
+	}
+
+	/// Opens the file whose name was clicked on in the details, if it is one.
+	/// Returns whether it was.
+	fn click_file(&mut self, at: Position) -> bool {
+		let line = usize::from(at.y.saturating_sub(self.places.list.y));
+		let is_beneath = self.places.list.contains(at)
+			&& self.places.rows.get(line) == Some(&None);
+		let is_beside = self.places.detail.is_some_and(|it| it.contains(at));
+		if self.state.mode != Mode::List || !(is_beneath || is_beside) {
+			return false;
+		}
+		let word = word_at(&self.screen, at);
+		let Some(root) = self.state.project() else {
+			return false;
+		};
+		if !named::may_be_one(&word) {
+			return false;
+		}
+		let folders = Folders::of(Path::new(root), &[]);
+		let places = named::meant(&word, &self.state.texts(), &folders);
+		if places.is_empty() {
+			return false;
+		}
+		self.open_one(places);
+		true
+	}
+
+	/// Does an act, and reads what it changed. Returns whether to go on.
+	fn act(&mut self, act: &Act) -> bool {
+		if *act == Act::Quit {
+			return false;
+		}
+		match act {
+			Act::Named(root, texts) => {
+				self.find_named(root.clone(), texts.clone());
+				return true;
+			}
+			Act::File(place) => {
+				self.open_file(place.clone());
+				return true;
+			}
+			_ => {}
+		}
+		let begun = Instant::now();
+		let done = perform(&self.database, act, &self.state.chats)
+			.unwrap_or_else(|error| Done::No(error.to_string()));
+		// Not when it failed: they would find out only at the next start.
+		if *act == Act::SendAndQuit && matches!(done, Done::Yes(_)) {
+			return false;
+		}
+		self.ledger_seen = None;
+		self.look_at_ledger();
+		self.look_at_chats();
+		self.state.done(done);
+		self.leave_out(begun);
+		true
+	}
+
+	/// Takes what the mouse did, on what is under it, and returns what is to be
+	/// done with the ledger.
+	fn mouse(&mut self, event: MouseEvent) -> Option<Act> {
+		let at = Position::new(event.column, event.row);
+		let is_detail = self.places.detail.is_some_and(|one| one.contains(at));
+		match event.kind {
+			MouseEventKind::ScrollUp => self.state.wheel(false, is_detail),
+			MouseEventKind::ScrollDown => self.state.wheel(true, is_detail),
+			MouseEventKind::Down(MouseButton::Left) => self.press(at),
+			MouseEventKind::Up(MouseButton::Left) => return self.release(at),
+			_ => {}
+		}
+		None
+	}
+
+	/// The option at this place, by its place among them.
+	fn option_at(&self, at: Position) -> Option<usize> {
+		let mut options = self.places.options.iter();
+		let found = options.find(|(place, _)| place.contains(at));
+		found.map(|(_, option)| *option)
+	}
+
+	/// The key named at this place of the line of keys.
+	fn key_at(&self, at: Position) -> Option<KeyEvent> {
+		let mut keys = self.places.keys.iter();
+		let found = keys.find(|(place, ..)| place.contains(at));
+		found.map(|(.., key)| *key)
+	}
+
+	/// Takes the button let go here after it was pressed on a key of the line
+	/// of keys, and does what the key does: not when it was dragged, nor when
+	/// the keys or what is selected changed while it was down.
+	fn release_key(&mut self, at: Position, held: &HeldKey) -> Option<Act> {
+		if self.keys_still > held.when
+			|| held.at.x.abs_diff(at.x) > 1
+			|| self.key_at(at) != Some(held.key)
+			|| self.state.selected_key() != held.selected
+		{
+			return None;
+		}
+		self.state.key(held.key)
+	}
+
+	/// Takes the mouse's button pressed here. An option is answered with, and a
+	/// key of the line of keys pressed, only when it is let go there.
+	fn press(&mut self, at: Position) {
+		self.pressed = None;
+		// Another key may have taken the place of the one clicked first, even
+		// the one that says yes to what that one asks: the second click of a
+		// double one is not for it.
+		let is_known = self.keys_still.elapsed() >= DOUBLE;
+		let key = self.key_at(at).filter(|_| is_known);
+		self.pressed_key = key.map(|key| HeldKey {
+			key,
+			when: Instant::now(),
+			at,
+			selected: self.state.selected_key(),
+		});
+		if self.option_at(at).is_none() && self.click_file(at) {
+			return;
+		}
+		let mut trail = self.places.trail.iter();
+		let mut tabs = self.places.tabs.iter();
+		if let Some(option) = self.option_at(at) {
+			// What moved the option here may be the first click of a double
+			// one, a turn of the wheel or an agent: the person aimed at what
+			// was here before.
+			if self.state.is_writing() {
+			} else if self.still.elapsed() < SURPRISE {
+				self.state.is_refused = true;
+			} else if !self.is_chosen_just_now(option) {
+				self.pressed = Some((Instant::now(), at, option));
+			}
+		} else if let Some((_, tab)) = tabs.find(|(one, _)| one.contains(at)) {
+			self.state.pick(*tab);
+		} else if let Some(tier) = trail.position(|one| one.contains(at)) {
+			self.state.click_trail(tier);
+		} else if self.places.list.contains(at) {
+			let line = usize::from(at.y - self.places.list.y);
+			if let Some(Some(row)) = self.places.rows.get(line) {
+				self.state.click(*row);
+			}
+		}
+	}
+
+	/// Takes the button let go here, and answers with the option it was pressed
+	/// on: not when it was dragged, as over text to select it, nor when the
+	/// options have moved since.
+	fn release(&mut self, at: Position) -> Option<Act> {
+		if let Some(key) = self.pressed_key.take() {
+			return self.release_key(at, &key);
+		}
+		let (when, from, option) = self.pressed.take()?;
+		if self.still > when {
+			self.state.is_refused = true;
+			return None;
+		}
+		if from.x.abs_diff(at.x) > 1 || self.option_at(at) != Some(option) {
+			return None;
+		}
+		self.chosen = Some((Instant::now(), option));
+		self.state.click_option(option)
+	}
+
+	/// Whether a press on this option is the second of a double click, and for
+	/// what the first did.
+	fn is_chosen_just_now(&self, option: usize) -> bool {
+		self.chosen.is_some_and(|(when, same)| {
+			same == option && when.elapsed() < DOUBLE
+		})
+	}
+
+	/// Leaves the time since `begun` out of what is between two clicks: the
+	/// second may have been made while the ledger was waited for.
+	fn leave_out(&mut self, begun: Instant) {
+		if let Some((when, _)) = &mut self.chosen {
+			*when += begun.elapsed();
+		}
+	}
+}
+
+impl Screen for LedgerScreen {
+	fn turn(&mut self, is_shown: bool) -> bool {
+		let mut is_new = false;
+		if self.looked.elapsed() >= LOOK {
+			self.looked = Instant::now();
+			is_new |= self.look_at_ledger();
+			if is_shown {
+				is_new |= self.look_at_settings();
+				is_new |= self.look_at_chats();
+			}
+			self.leave_out(self.looked);
+		}
+		// A tracker is asked only for a person who looks.
+		if is_shown {
+			let told = self.asker.look(self.state.ticket_shown());
+			if self.state.told != told {
+				self.state.told = told;
+				is_new = true;
+			}
+		}
+		is_new | self.hear()
+	}
+
+	fn take(&mut self, event: Event) -> Want {
+		let project = self.state.project().map(str::to_owned);
+		let told = self.state.notice.clone();
+		if is_begun(&event) {
+			self.state.is_refused = false;
+		}
+		let act = match event {
+			// Windows reports a key's release as well.
+			Event::Key(key) if key.kind != KeyEventKind::Release => {
+				self.state.key(key)
+			}
+			Event::Mouse(event) => self.mouse(event),
+			Event::Paste(text) => {
+				self.state.paste(&text);
+				None
+			}
+			_ => None,
+		};
+		if act.is_some_and(|act| !self.act(&act)) {
+			return Want::Leave;
+		}
+		if self.state.project() != project.as_deref() {
+			self.ledger_seen = None;
+			self.look_at_ledger();
+		}
+		// What an act came to is drawn before the next key can take it away.
+		if self.state.notice == told {
+			Want::Stay
+		} else {
+			Want::Pause
+		}
+	}
+
+	fn draw(&mut self, frame: &mut Frame<'_>, area: Rect) -> bool {
+		let places =
+			draw(frame, area, &self.state, &self.looks, &self.mistakes);
+		self.screen.clone_from(frame.buffer_mut());
+		let is_other = self.state.saw(places.seen);
+		if (&places.options, &places.asked)
+			!= (&self.places.options, &self.places.asked)
+		{
+			self.still = Instant::now();
+		}
+		if places.keys != self.places.keys {
+			self.keys_still = Instant::now();
+		}
+		self.places = places;
+		is_other
+	}
+
+	fn patience(&self) -> Duration {
+		let wait = if self.asker.is_waiting() { SOON } else { WAIT };
+		LOOK.saturating_sub(self.looked.elapsed())
+			.min(wait)
+			.max(NOW)
+	}
+
+	fn is_writing(&self) -> bool {
+		self.state.is_writing()
+	}
+
+	fn unsent(&self) -> Vec<Unsent> {
+		self.state.unsent()
+	}
+
+	fn open_count(&self) -> Option<usize> {
+		self.state.open_count()
+	}
+
+	fn is_back(&mut self, _: Result<(), String>) {
+		// It never lends the terminal.
+	}
+}
+
+/// The settings in force, complete, for the person to start a file from, and
+/// what in their file was not understood.
+///
+/// # Errors
+/// When there is a file and it cannot be read.
+pub fn looks_in_force(settings_at: &Path) -> io::Result<(String, Vec<String>)> {
+	let (looks, mistakes) = Looks::read(&settings(settings_at)?, has_color());
+	let mistakes = mistakes.iter().map(ToString::to_string).collect();
+	Ok((looks.to_toml(), mistakes))
+}
+
+#[cfg(test)]
+mod tests {
+	use ratatui::{
+		Terminal,
+		backend::TestBackend,
+		crossterm::event::{KeyCode, KeyModifiers},
+	};
+	use tempfile::TempDir;
+
+	use super::*;
+	use crate::{item::Raiser, project::Project};
+
+	/// The project that the screens here are of.
+	const ROOT: &str = "/work/harbor-app";
+
+	/// A screen of a ledger with two projects, and with two decisions and their
+	/// options in this one. The folder it lies in goes with it.
+	fn screen(is_built_in: bool) -> (TempDir, LedgerScreen) {
+		let folder = tempfile::tempdir().expect("a folder can be made");
+		let database = folder.path().join("ledger.db");
+		let mut ledger = Ledger::open(&database).expect("it opens");
+		let mut chat = None;
+		for (root, title) in [
+			(ROOT, "Which store?"),
+			(ROOT, "Which port?"),
+			("/work/b", "Theirs"),
+		] {
+			let project = Project {
+				root: root.to_owned(),
+				remote: None,
+			};
+			let options = ["SQLite".to_owned(), "Files".to_owned()];
+			let recorded = ledger
+				.open_decision(&project, chat.as_ref(), title, &options)
+				.expect("it is recorded");
+			// All of the project's are of one chat, as answers are held only
+			// until it has none left to wait for.
+			chat = chat.or(recorded.begun.as_deref().map(Raiser::chat));
+		}
+		let screen = LedgerScreen::new(
+			database,
+			folder.path().join("view.toml"),
+			Some(ROOT.to_owned()),
+			is_built_in,
+		);
+		(folder, screen)
+	}
+
+	/// The ID of a decision of the project's.
+	fn an_id(screen: &LedgerScreen) -> String {
+		let contents = screen.state.contents().expect("there is a ledger");
+		contents.items[0].id.clone()
+	}
+
+	/// Draws it into a part of a window that is full of dots, as often as it
+	/// asks for.
+	fn show(
+		screen: &mut LedgerScreen,
+		(width, height): (u16, u16),
+		area: Rect,
+	) -> Buffer {
+		let mut terminal = Terminal::new(TestBackend::new(width, height))
+			.expect("the test's window can be drawn on");
+		let mut is_new = true;
+		while is_new {
+			terminal
+				.draw(|frame| {
+					for cell in &mut frame.buffer_mut().content {
+						cell.set_symbol("·");
+					}
+					is_new = screen.draw(frame, area);
+				})
+				.expect("it draws");
+		}
+		terminal.backend().buffer().clone()
+	}
+
+	/// The lines of a window.
+	fn lines(window: &Buffer) -> Vec<String> {
+		let line = |y| {
+			let cells = (0..window.area.width).map(|x| window[(x, y)].symbol());
+			cells.collect()
+		};
+		(0..window.area.height).map(line).collect()
+	}
+
+	/// Presses a key.
+	fn press(screen: &mut LedgerScreen, code: KeyCode) -> Want {
+		screen.take(Event::Key(KeyEvent::from(code)))
+	}
+
+	/// Clicks where these words are.
+	fn click(screen: &mut LedgerScreen, window: &Buffer, words: &str) {
+		let lines = lines(window);
+		let mut found = lines.iter().enumerate().filter_map(|(y, line)| {
+			let before = line.split_once(words)?.0.chars().count();
+			Some((before, y))
+		});
+		let (x, y) = found.next().expect("the words are there");
+		for kind in [
+			MouseEventKind::Down(MouseButton::Left),
+			MouseEventKind::Up(MouseButton::Left),
+		] {
+			screen.take(Event::Mouse(MouseEvent {
+				kind,
+				column: u16::try_from(x).expect("it is small"),
+				row: u16::try_from(y).expect("it is small"),
+				modifiers: KeyModifiers::NONE,
+			}));
+		}
+	}
+
+	#[test]
+	fn it_draws_only_within_its_area() {
+		let (_folder, mut screen) = screen(true);
+		let area = Rect::new(4, 3, 90, 20);
+		let window = show(&mut screen, (100, 30), area);
+		for y in 0..30 {
+			for x in 0..100 {
+				let is_within = area.contains(Position::new(x, y));
+				let is_left = window[(x, y)].symbol() == "·";
+				assert!(is_within || is_left, "at {x}, {y}");
+			}
+		}
+		let all = lines(&window);
+		assert!(all[3].contains("harbor-app"), "{all:#?}");
+		assert!(all[22].contains("? help"), "{all:#?}");
+		// What is clicked is found where it was drawn. The keys take a click
+		// once they have been there for a moment.
+		screen.keys_still = Instant::now()
+			.checked_sub(DOUBLE)
+			.expect("the computer runs for longer");
+		click(&mut screen, &window, "? help");
+		assert_eq!(screen.state.mode, Mode::Help);
+	}
+
+	#[test]
+	fn what_is_typed_outlives_a_window_too_small() {
+		let (_folder, mut screen) = screen(true);
+		let id = an_id(&screen);
+		screen.show(&id, None);
+		let large = Rect::new(0, 1, 100, 29);
+		show(&mut screen, (100, 30), large);
+		press(&mut screen, KeyCode::Char('3'));
+		assert!(screen.is_writing());
+		screen.take(Event::Paste("as we did before".to_owned()));
+		let small = show(&mut screen, (12, 4), Rect::new(0, 1, 12, 3));
+		assert!(lines(&small)[1].starts_with("Too small"), "{small:?}");
+		press(&mut screen, KeyCode::Char('!'));
+		let again = lines(&show(&mut screen, (100, 30), large)).join("\n");
+		assert!(again.contains("as we did before!"), "{again}");
+	}
+
+	#[test]
+	fn built_in_it_ends_at_the_project() {
+		let (_folder, mut screen) = screen(true);
+		let whole = Rect::new(0, 0, 100, 30);
+		let window = lines(&show(&mut screen, (100, 30), whole));
+		assert!(!window[0].contains("All ›"), "{}", window[0]);
+		// Up from an item to its project, and no further.
+		let id = an_id(&screen);
+		screen.show(&id, None);
+		for _ in 0..4 {
+			assert!(matches!(
+				press(&mut screen, KeyCode::Char('u')),
+				Want::Stay
+			));
+			assert_eq!(screen.state.project(), Some(ROOT));
+		}
+		screen.state.click_trail(0);
+		assert_eq!(screen.state.project(), Some(ROOT));
+		assert!(matches!(press(&mut screen, KeyCode::Esc), Want::Leave));
+	}
+
+	/// The ledger may have nothing of a project yet, or no more.
+	#[test]
+	fn built_in_it_stays_at_a_project_that_the_ledger_does_not_have() {
+		let (folder, _) = screen(true);
+		let mut other = LedgerScreen::new(
+			folder.path().join("ledger.db"),
+			folder.path().join("view.toml"),
+			Some("/work/new".to_owned()),
+			true,
+		);
+		let whole = Rect::new(0, 0, 100, 30);
+		let window = lines(&show(&mut other, (100, 30), whole)).join("\n");
+		assert!(window.contains("Unsorted"), "{window}");
+		assert_eq!(other.state.project(), Some("/work/new"));
+		assert_eq!(other.open_count(), Some(0));
+	}
+
+	#[test]
+	fn alone_it_goes_up_to_every_project() {
+		let (_folder, mut screen) = screen(false);
+		press(&mut screen, KeyCode::Char('u'));
+		assert_eq!(screen.state.project(), None);
+		assert_eq!(screen.state.rows.len(), 2);
+	}
+
+	/// Leaving it for foreman's view leaves nothing, so nothing is asked.
+	#[test]
+	fn built_in_it_is_left_without_a_question() {
+		for is_built_in in [true, false] {
+			let (_folder, mut screen) = screen(is_built_in);
+			let id = an_id(&screen);
+			screen.show(&id, None);
+			show(&mut screen, (100, 30), Rect::new(0, 0, 100, 30));
+			press(&mut screen, KeyCode::Char('b'));
+			press(&mut screen, KeyCode::Char('1'));
+			assert_eq!(
+				screen.state.batch().held,
+				1,
+				"{:?}",
+				screen.state.notice
+			);
+			let left = press(&mut screen, KeyCode::Char('q'));
+			assert_eq!(matches!(left, Want::Leave), is_built_in);
+			assert_eq!(screen.state.mode == Mode::Leaving, !is_built_in);
+		}
+	}
+
+	#[test]
+	fn what_is_typed_for_an_item_stays_with_it() {
+		let (_folder, mut screen) = screen(true);
+		let id = an_id(&screen);
+		assert_eq!(screen.unsent(), []);
+		screen.show(&id, None);
+		show(&mut screen, (100, 30), Rect::new(0, 0, 100, 30));
+		press(&mut screen, KeyCode::Char('3'));
+		screen.take(Event::Paste("a thought".to_owned()));
+		let of_it = [Unsent {
+			project: ROOT.to_owned(),
+			of: id.clone(),
+		}];
+		assert_eq!(screen.unsent(), of_it);
+		// Sent to an item from outside while it is being typed.
+		screen.show(&id, None);
+		assert!(!screen.is_writing());
+		assert_eq!(screen.unsent(), of_it);
+		show(&mut screen, (100, 30), Rect::new(0, 0, 100, 30));
+		press(&mut screen, KeyCode::Char('3'));
+		press(&mut screen, KeyCode::Enter);
+		assert_eq!(screen.unsent(), []);
+	}
+}

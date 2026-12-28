@@ -29,6 +29,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 # In the order of the file: of the patterns for editors the first counts.
 toml = { version = "1", features = ["preserve_order"] }
+# What a screen has to do to be shown here or in another program.
+tool-screen = { path = "../tool-screen" }
 tokio = { version = "1", features = ["rt", "io-std"] }
 # Unicode classes, for the invisible characters an ID or a title may not hold.
 regex = "1"

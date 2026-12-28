@@ -599,7 +599,13 @@ fn draw_top(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 	part.clear();
 	let room = usize::from(part.at.width);
 	let (lead, between) = (" Ledger  ", " › ");
-	let trail = trail(state);
+	let mut trail = trail(state);
+	if state.is_built_in {
+		// What it is a part of has a list of projects itself. The tier keeps
+		// its place among them.
+		trail.remove(0);
+		places.trail.push(Rect::default());
+	}
 	let path = format!("{lead}{}", trail.join(between));
 	let tabs = tabs(state, width(&path), room);
 	let wide: usize = tabs.iter().map(|(_, text)| width(text)).sum();
@@ -1264,14 +1270,14 @@ fn notices(
 	lines.into_iter().take(3).map(marked).collect()
 }
 
-/// Draws the whole view, and says what is where.
+/// Draws the whole view into this part of the window, and says what is where.
 pub(crate) fn draw(
 	frame: &mut Frame<'_>,
+	all: Rect,
 	state: &State,
 	looks: &Looks,
 	mistakes: &[Mistake],
 ) -> Places {
-	let all = frame.area();
 	let mut places = Places::default();
 	if all.width < SMALLEST.0 || all.height < SMALLEST.1 {
 		let words = "Too small to show the ledger";
@@ -1525,7 +1531,9 @@ mod tests {
 		let mut places = Places::default();
 		for _ in 0..2 {
 			terminal
-				.draw(|frame| places = draw(frame, state, looks, &[]))
+				.draw(|frame| {
+					places = draw(frame, frame.area(), state, looks, &[])
+				})
 				.expect("it draws");
 			state.saw(places.seen);
 		}
@@ -1796,7 +1804,8 @@ mod tests {
 		let mut places = Places::default();
 		terminal
 			.draw(|frame| {
-				places = draw(frame, &state, &Looks::default(), &[]);
+				places =
+					draw(frame, frame.area(), &state, &Looks::default(), &[]);
 			})
 			.expect("it draws");
 		assert_eq!(places.keys[0].1, "1-9 answer");
@@ -2144,7 +2153,7 @@ mod tests {
 			let mut terminal = Terminal::new(backend).expect("a screen");
 			let drawn = terminal
 				.draw(|frame| {
-					draw(frame, &state, &Looks::default(), &[]);
+					draw(frame, frame.area(), &state, &Looks::default(), &[]);
 				})
 				.map(|_| ());
 			drawn.expect("it draws");
@@ -2221,7 +2230,7 @@ mod tests {
 			Terminal::new(TestBackend::new(80, 12)).expect("a screen");
 		let drawn = terminal
 			.draw(|frame| {
-				draw(frame, &state, &looks, &mistakes);
+				draw(frame, frame.area(), &state, &looks, &mistakes);
 			})
 			.map(|_| ());
 		drawn.expect("it draws");
