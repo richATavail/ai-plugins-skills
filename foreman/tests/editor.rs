@@ -8,7 +8,9 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use foreman::editor::{Places, Wish, Wishes, arguments, find, name, open};
+use foreman::editor::{
+	Places, Wish, Wishes, arguments, find, name, open, project_of,
+};
 use tempfile::TempDir;
 
 /// Makes files with nothing in them.
@@ -60,26 +62,130 @@ fn any(root: &Path, wishes: &Wishes, at: &Places) -> Result<PathBuf, String> {
 	find(root, "src/a b.py", wishes, at)
 }
 
-/// Each has its own way to be given a line.
+/// Each has its own way to be given a project, a file and a line.
 #[test]
-fn an_editor_gets_the_file_and_line_its_own_way() {
-	let file = Path::new("/r/a b.py");
+fn an_editor_gets_the_project_file_and_line_its_own_way() {
+	let (project, file) = (Path::new("/r"), Path::new("/r/a b.py"));
 	for (editor, line, expected) in [
-		("/x/Zed.app/Contents/MacOS/cli", 42, vec!["/r/a b.py:42"]),
-		("/x/zeditor", 42, vec!["/r/a b.py:42"]),
-		("/x/zed", 0, vec!["/r/a b.py"]),
-		("/x/idea", 42, vec!["--line", "42", "/r/a b.py"]),
-		("/x/idea64.exe", 42, vec!["--line", "42", "/r/a b.py"]),
-		("/x/code", 42, vec!["-g", "/r/a b.py:42"]),
-		("/x/Code.exe", 42, vec!["-g", "/r/a b.py:42"]),
-		("/x/Cursor.exe", 0, vec!["/r/a b.py"]),
+		(
+			"/x/Zed.app/Contents/MacOS/cli",
+			42,
+			vec!["/r", "/r/a b.py:42"],
+		),
+		("/x/zeditor", 42, vec!["/r", "/r/a b.py:42"]),
+		("/x/zed", 0, vec!["/r", "/r/a b.py"]),
+		("/x/idea", 42, vec!["/r", "--line", "42", "/r/a b.py"]),
+		("/x/idea", 0, vec!["/r", "--line", "1", "/r/a b.py"]),
+		("/x/idea64.exe", 42, vec!["/r", "--line", "42", "/r/a b.py"]),
+		("/x/studio", 42, vec!["/r", "--line", "42", "/r/a b.py"]),
+		(
+			"/x/studio64.exe",
+			42,
+			vec!["/r", "--line", "42", "/r/a b.py"],
+		),
+		("/x/code", 42, vec!["/r", "-g", "/r/a b.py:42"]),
+		("/x/Code.exe", 42, vec!["/r", "-g", "/r/a b.py:42"]),
+		("/x/Cursor.exe", 0, vec!["/r", "/r/a b.py"]),
 		("/x/nvim", 42, vec!["/r/a b.py"]),
 	] {
-		let given = arguments(Path::new(editor), file, line);
+		let given = arguments(Path::new(editor), Some(project), (file, line));
 		assert_eq!(given, expected, "{editor}");
 	}
+	let alone = |line| arguments(Path::new("/x/idea"), None, (file, line));
+	assert_eq!(alone(0), ["/r/a b.py"]);
+	assert_eq!(alone(42), ["--line", "42", "/r/a b.py"]);
 	assert_eq!(name(Path::new("/x/Zed.app/Contents/MacOS/cli")), "zed");
 	assert_eq!(name(Path::new("/x/idea64.exe")), "idea");
+	assert_eq!(name(Path::new("/x/studio64.exe")), "studio");
+}
+
+/// An IDE reads the build of the folder it is given, and other editors the
+/// whole checkout.
+#[test]
+fn a_file_opens_within_its_project() {
+	let (_held, root, _) = computer(false);
+	touch(
+		&root,
+		&[
+			"package.json",
+			"README.md",
+			"android/settings.gradle.kts",
+			"android/app/build.gradle.kts",
+			"android/app/src/A.kt",
+			"android/build-logic/settings.gradle.kts",
+			"android/build-logic/B.kt",
+			"docs/a.md",
+			"service/pom.xml",
+			"service/core/pom.xml",
+			"service/core/C.java",
+			"service/core/tool/Cargo.toml",
+			"service/core/tool/d.rs",
+		],
+	);
+	let of = |editor: &str, file: &str| {
+		project_of(Path::new(editor), &root, &root.join(file))
+	};
+	for (file, expected) in [
+		("android/app/src/A.kt", "android"),
+		("android/build-logic/B.kt", "android"),
+		("service/core/C.java", "service"),
+		("service/core/tool/d.rs", "service/core/tool"),
+		("docs/a.md", ""),
+	] {
+		for editor in ["/x/idea", "/x/studio", "/x/idea64.exe"] {
+			assert_eq!(of(editor, file), root.join(expected), "{file}");
+		}
+		for editor in ["/x/zed", "/x/code", "/x/nvim"] {
+			assert_eq!(of(editor, file), root, "{file}");
+		}
+	}
+	// What the person opened there before is what they want again.
+	fs::create_dir_all(root.join("service/core/.idea")).expect("made");
+	let core = root.join("service/core");
+	assert_eq!(of("/x/idea", "service/core/tool/d.rs"), core);
+	// And nothing above the checkout is looked at.
+	touch(root.parent().expect("a folder"), &["pom.xml"]);
+	touch(&root, &["x.java"]);
+	assert_eq!(of("/x/idea", "x.java"), root);
+}
+
+/// A Mac's programs are mostly not on `PATH`, and yet known by their names.
+#[test]
+fn an_editor_that_is_set_is_found_where_it_is_installed() {
+	for (is_windows, file, editor) in [
+		(
+			false,
+			"programs/Android Studio.app/Contents/MacOS/studio",
+			"studio",
+		),
+		(
+			false,
+			"programs/IntelliJ IDEA CE.app/Contents/MacOS/idea",
+			"idea",
+		),
+		(
+			false,
+			"programs/Visual Studio Code.app/Contents/Resources/app/bin/code",
+			"code",
+		),
+		(
+			true,
+			"programs/Android/Android Studio/bin/studio64.exe",
+			"studio",
+		),
+		(true, "programs/Android Studio/bin/studio64.exe", "studio"),
+	] {
+		let (held, root, places) = computer(is_windows);
+
+		assert!(
+			any(&root, &set(editor), &places).is_err(),
+			"nothing is there yet"
+		);
+		touch(held.path(), &[file]);
+		let found = any(&root, &set(editor), &places).expect(file);
+		assert!(found.ends_with(file), "{}", found.display());
+		assert_eq!(name(&found), editor);
+	}
 }
 
 /// The usual editors, where each system puts them.
@@ -280,6 +386,16 @@ fn a_file_is_opened_at_its_line() {
 	let open = || open(&root, (&file, 7), &unset(), &places);
 	let opened = open();
 	assert_eq!(opened, Ok("code".to_owned()));
+	let given = fs::read_to_string(&told).expect("it was started");
+	let whole = root.display();
+	assert_eq!(given, format!("{whole}|-g|{}:7|", file.display()));
+	// A home folder that is a project is not read as a whole.
+	let own = Places {
+		home: Some(root.clone()),
+		..places.clone()
+	};
+	let opened = foreman::editor::open(&root, (&file, 7), &unset(), &own);
+	assert!(opened.is_ok(), "{opened:?}");
 	let given = fs::read_to_string(&told).expect("it was started");
 	assert_eq!(given, format!("-g|{}:7|", file.display()));
 	write("#!/bin/sh\nexit 3\n");

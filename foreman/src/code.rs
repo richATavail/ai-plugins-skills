@@ -125,8 +125,10 @@ pub fn tree(folder: &Path) -> Result<Code> {
 	let unknown: Vec<String> = unknown
 		.split(|&byte| byte == 0)
 		.filter(|path| !path.is_empty() && !path.contains(&b'\n'))
-		.take(MOST_UNTRACKED)
 		.map(|path| String::from_utf8_lossy(path).into_owned())
+		// An editor changes its own all the time, and no result by it.
+		.filter(|path| !git::is_for_tools(&top, path))
+		.take(MOST_UNTRACKED)
 		// A repository within this one is listed as a folder.
 		.filter(|path| !path.ends_with('/'))
 		// Nor has a link a content of its own; one that leads nowhere would

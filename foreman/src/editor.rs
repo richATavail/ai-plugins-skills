@@ -28,8 +28,9 @@ const PATIENCE: Duration = Duration::from_secs(2);
 const SET_ONE: &str = "set `editor` under [open] in ~/.claude/foreman.toml";
 
 /// The editors that take a line as `--line 42 file`.
-const JETBRAINS: [&str; 8] = [
+const JETBRAINS: [&str; 9] = [
 	"idea",
+	"studio",
 	"pycharm",
 	"webstorm",
 	"clion",
@@ -41,6 +42,23 @@ const JETBRAINS: [&str; 8] = [
 
 /// The editors that take a line as `-g file:42`.
 const CODES: [&str; 4] = ["code", "cursor", "codium", "windsurf"];
+
+/// The files by which a folder is known to have a build, by kind.
+const BUILDS: [&[&str]; 8] = [
+	&[
+		"settings.gradle.kts",
+		"settings.gradle",
+		"build.gradle.kts",
+		"build.gradle",
+	],
+	&["pom.xml"],
+	&["Cargo.toml"],
+	&["go.work", "go.mod"],
+	&["package.json"],
+	&["pyproject.toml", "setup.py"],
+	&["Gemfile"],
+	&["composer.json"],
+];
 
 /// Where editors are looked for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -145,37 +163,56 @@ impl Places {
 			.or_else(|| self.on_path("zeditor"))
 	}
 
+	/// Finds one of JetBrains' kind of IDE where it is installed: `idea`, or
+	/// `studio`, which is Android Studio.
+	fn installed_ide(&self, name: &str) -> Option<PathBuf> {
+		let (within, folder) = match name {
+			"idea" => ("JetBrains", "IntelliJ IDEA"),
+			"studio" => ("Android", "Android Studio"),
+			_ => return None,
+		};
+		if !self.is_windows {
+			return self.installed(folder, &format!("Contents/MacOS/{name}"));
+		}
+		// Each maker has a folder of its own for all its programs.
+		let program = format!("bin/{name}64.exe");
+		let programs = self.programs.iter().map(|one| one.join(within));
+		let makers = Self {
+			programs: programs.collect(),
+			..Self::default()
+		};
+		makers
+			.installed(folder, &program)
+			.or_else(|| self.installed(folder, &program))
+	}
+
+	/// Finds VS Code where it is installed.
+	fn installed_code(&self) -> Option<PathBuf> {
+		if self.is_windows {
+			self.installed("Microsoft VS Code", "Code.exe")
+		} else {
+			let program = "Contents/Resources/app/bin/code";
+			self.installed("Visual Studio Code", program)
+		}
+	}
+
+	/// Finds an editor by its bare name: on `PATH`, else where it is installed,
+	/// as a Mac's programs mostly are not on `PATH`.
+	fn named(&self, name: &str) -> Option<PathBuf> {
+		let installed = || match name {
+			"code" => self.installed_code(),
+			_ => self.installed_ide(name),
+		};
+		let zed = (name == "zed").then(|| self.zed()).flatten();
+		zed.or_else(|| self.on_path(name)).or_else(installed)
+	}
+
 	/// The first of the usual editors that there is: Zed, IntelliJ IDEA, then
 	/// VS Code.
 	fn usual(&self) -> Option<PathBuf> {
-		let windows = [
-			("JetBrains/IntelliJ IDEA", "bin/idea64.exe"),
-			("IntelliJ IDEA", "bin/idea64.exe"),
-			("Microsoft VS Code", "Code.exe"),
-		];
-		let mac = [
-			("", ""),
-			("IntelliJ IDEA", "Contents/MacOS/idea"),
-			("Visual Studio Code", "Contents/Resources/app/bin/code"),
-		];
-		let [idea_within, idea, code] =
-			if self.is_windows { windows } else { mac };
-		let within = |(folder, program): (&str, &str)| {
-			// JetBrains has a folder of its own for all its programs.
-			let (above, folder) = folder.rsplit_once('/')?;
-			let programs = self.programs.iter().map(|one| one.join(above));
-			let places = Self {
-				programs: programs.collect(),
-				..Self::default()
-			};
-			places.installed(folder, program)
-		};
 		self.zed()
-			.or_else(|| self.on_path("idea"))
-			.or_else(|| within(idea_within))
-			.or_else(|| self.installed(idea.0, idea.1))
-			.or_else(|| self.on_path("code"))
-			.or_else(|| self.installed(code.0, code.1))
+			.or_else(|| self.named("idea"))
+			.or_else(|| self.named("code"))
 	}
 }
 
@@ -324,8 +361,7 @@ pub fn find(
 	let own = set.strip_prefix("~/").zip(places.home.as_ref());
 	let found = match own {
 		Some((rest, home)) => Some(home.join(rest)),
-		None if set == "zed" => places.zed().or_else(|| places.on_path(&set)),
-		None if is_bare => places.on_path(&set),
+		None if is_bare => places.named(&set),
 		None => Some(PathBuf::from(&set)),
 	};
 	let found = found
@@ -398,24 +434,66 @@ pub fn name(editor: &Path) -> String {
 	}
 }
 
-/// What to give an editor so that it opens a file at a line; 0 for none.
+/// What to give an editor so that it opens a file at a line, 0 for none, within
+/// its project: that opens first where it is not open yet. An editor that is not
+/// known here gets the file alone.
 #[must_use]
-pub fn arguments(editor: &Path, file: &Path, line: u64) -> Vec<OsString> {
+pub fn arguments(
+	editor: &Path,
+	project: Option<&Path>,
+	(file, line): (&Path, u64),
+) -> Vec<OsString> {
 	let name = name(editor);
 	let plain = file.as_os_str().to_owned();
 	let mut at_line = plain.clone();
 	at_line.push(format!(":{line}"));
-	if line == 0 {
-		vec![plain]
-	} else if name == "zed" {
-		vec![at_line]
+	let project = project.map(|it| it.as_os_str().to_owned());
+	let place = if name == "zed" {
+		vec![if line == 0 { plain } else { at_line }]
 	} else if JETBRAINS.contains(&&*name) {
-		vec!["--line".into(), line.to_string().into(), plain]
+		// A project and a file are only known to go together with a line.
+		if line == 0 && project.is_none() {
+			vec![plain]
+		} else {
+			vec!["--line".into(), line.max(1).to_string().into(), plain]
+		}
 	} else if CODES.contains(&&*name) {
-		vec!["-g".into(), at_line]
+		if line == 0 {
+			vec![plain]
+		} else {
+			vec!["-g".into(), at_line]
+		}
 	} else {
-		vec![plain]
+		return vec![plain];
+	};
+	project.into_iter().chain(place).collect()
+}
+
+/// The folder that an editor opens as the project of a file, which lies in this
+/// checkout or worktree. That is the checkout; but JetBrains' IDEs read the
+/// build of the very folder they are given, so for them it is the one that the
+/// file belongs to: the nearest that was opened in such an IDE before, else the
+/// outermost with a build of the same kind as the nearest one.
+#[must_use]
+pub fn project_of(editor: &Path, checkout: &Path, file: &Path) -> PathBuf {
+	let within = || {
+		file.ancestors()
+			.skip(1)
+			.take_while(|folder| folder.starts_with(checkout))
+	};
+	let has = |folder: &Path, kind: &[&str]| {
+		kind.iter().any(|name| folder.join(name).is_file())
+	};
+	if !JETBRAINS.contains(&&*name(editor)) {
+		return checkout.to_owned();
 	}
+	let opened = within().find(|folder| folder.join(".idea").is_dir());
+	let built = || {
+		let kind = within()
+			.find_map(|folder| BUILDS.iter().find(|kind| has(folder, kind)))?;
+		within().filter(|folder| has(folder, kind)).last()
+	};
+	opened.or_else(built).unwrap_or(checkout).to_owned()
 }
 
 /// Opens a file, which is known to lie in this folder of the project, in the
@@ -438,9 +516,17 @@ pub fn open(
 	if folders.iter().any(|it| program.starts_with(&it.folder)) {
 		return Err(format!("the editor '{name}' lies inside the project"));
 	}
+	let project = project_of(&editor, folder, file);
+	// Whose project is their home folder wants no IDE to read all of it.
+	let project = Some(&*project).filter(|it| {
+		places
+			.home
+			.as_ref()
+			.is_none_or(|home| real(home) != real(it))
+	});
 	let mut command = Command::new(&editor);
 	command
-		.args(arguments(&editor, file, line))
+		.args(arguments(&editor, project, (file, line)))
 		.current_dir(folder)
 		// Set inside VS Code's own programs, it would make another of its
 		// kind run the file instead of showing it.

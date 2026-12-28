@@ -253,37 +253,119 @@ impl Changes {
 	}
 }
 
-/// Whether an entry of `git status`, asked for all files, is a repository or
-/// worktree within this one, such as an agent's own: git names it as a folder.
-/// It is work of its own, and no file of this.
-fn is_repository(entry: &[u8]) -> bool {
-	entry.starts_with(b"??") && entry.ends_with(b"/")
+/// Whether a file that git does not know was left by an editor or a build tool
+/// for itself: opening a project in one makes them, and nobody commits them.
+#[must_use]
+pub fn is_for_tools(worktree: &Path, name: &str) -> bool {
+	let mut folders: Vec<&str> = name.split('/').collect();
+	let file = folders.pop().unwrap_or_default();
+	let own = [".idea", ".gradle", ".kotlin"];
+	file == "local.properties"
+		|| folders.iter().any(|folder| own.contains(folder))
+		// Another's folder of that name may be work: Cargo marks its own.
+		|| folders.iter().enumerate().any(|(at, folder)| {
+			*folder == "target"
+				&& worktree
+					.join(folders[..=at].join("/"))
+					.join("CACHEDIR.TAG")
+					.is_file()
+		})
 }
 
-/// How many files a worktree has that differ from its commit.
+/// Whether a file that git does not know is one that a build tool makes beside
+/// a build that git does know: Cargo's lock, and Gradle's wrapper.
+fn is_beside_build(worktree: &Path, name: &str, unknown: &[String]) -> bool {
+	let (folder, file) = name.rsplit_once('/').unwrap_or(("", name));
+	let (above, builds): (&str, &[&str]) = match file {
+		"Cargo.lock" => (folder, &["Cargo.toml"]),
+		"gradlew" | "gradlew.bat" => (folder, &GRADLE),
+		"gradle-wrapper.jar"
+		| "gradle-wrapper.properties"
+		| "gradle-daemon-jvm.properties" => {
+			let above = folder.strip_suffix("/wrapper").unwrap_or(folder);
+			let Some(above) = above.strip_suffix("gradle") else {
+				return false;
+			};
+			(above.trim_end_matches('/'), &GRADLE)
+		}
+		_ => return false,
+	};
+	builds.iter().any(|build| {
+		let build = if above.is_empty() {
+			(*build).to_owned()
+		} else {
+			format!("{above}/{build}")
+		};
+		worktree.join(&build).is_file() && !unknown.contains(&build)
+	})
+}
+
+/// The files that a Gradle build is known by.
+const GRADLE: [&str; 4] = [
+	"settings.gradle.kts",
+	"settings.gradle",
+	"build.gradle.kts",
+	"build.gradle",
+];
+
+/// A file of a worktree that differs from its commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loose {
+	/// Its path from the worktree's folder on.
+	pub name: String,
+	/// Whether git keeps it.
+	pub is_known: bool,
+}
+
+/// The files of a worktree that differ from its commit, without what editors
+/// and build tools made for themselves.
 ///
 /// # Errors
 /// That git could not look, as where the folder is gone.
-pub fn changes(worktree: &Path) -> Result<Changes> {
+pub fn loose(worktree: &Path) -> Result<Vec<Loose>> {
 	let asked = ["status", "--porcelain", "-z", "--untracked-files=all"];
 	let said = printed("status", command(worktree, &asked).output())?;
-	let mut count = Changes::default();
+	let mut found = Vec::new();
 	let mut entries = said.split(|&byte| byte == 0);
-	while let Some(entry) = entries.next().filter(|one| !one.is_empty()) {
-		if is_repository(entry) {
-			continue;
-		}
-		if entry.starts_with(b"??") {
-			count.unknown += 1;
-		} else {
-			count.known += 1;
-		}
+	while let Some(entry) = entries.next().filter(|one| one.len() > 3) {
 		// A renamed file's earlier name follows as an entry of its own.
 		if matches!(entry.first(), Some(b'R' | b'C')) {
 			entries.next();
 		}
+		let is_known = !entry.starts_with(b"??");
+		// A repository or worktree within this one, such as an agent's own, is
+		// named as a folder. It is work of its own, and no file of this.
+		if !is_known && entry.ends_with(b"/") {
+			continue;
+		}
+		let name = String::from_utf8_lossy(&entry[3..]).into_owned();
+		found.push(Loose { name, is_known });
 	}
-	Ok(count)
+	let unknown: Vec<String> = found
+		.iter()
+		.filter(|it| !it.is_known)
+		.map(|it| it.name.clone())
+		.collect();
+	found.retain(|it| {
+		it.is_known
+			|| !(is_for_tools(worktree, &it.name)
+				|| is_beside_build(worktree, &it.name, &unknown))
+	});
+	Ok(found)
+}
+
+/// How many files a worktree has that differ from its commit, as [`loose`]
+/// gives them.
+///
+/// # Errors
+/// That git could not look, as where the folder is gone.
+pub fn changes(worktree: &Path) -> Result<Changes> {
+	let all = loose(worktree)?;
+	let known = all.iter().filter(|it| it.is_known).count();
+	Ok(Changes {
+		known,
+		unknown: all.len() - known,
+	})
 }
 
 /// The files that differ between two states, a commit or a tree each, among
@@ -313,28 +395,16 @@ pub fn differing(
 /// moment; one that was deleted counts, as nobody can tell when.
 #[must_use]
 pub fn changed_since(worktree: &Path, since: crate::text::Moment) -> usize {
-	let asked = ["status", "--porcelain", "-z", "--untracked-files=all"];
-	let Ok(said) = printed("status", command(worktree, &asked).output()) else {
-		return 0;
-	};
-	let mut entries = said.split(|&byte| byte == 0);
-	let mut count = 0;
-	while let Some(entry) = entries.next().filter(|one| one.len() > 3) {
-		if matches!(entry.first(), Some(b'R' | b'C')) {
-			entries.next();
-		}
-		if is_repository(entry) {
-			continue;
-		}
-		let name = String::from_utf8_lossy(&entry[3..]);
-		let at = std::fs::metadata(worktree.join(&*name))
+	let is_since = |file: &Loose| {
+		let at = std::fs::metadata(worktree.join(&file.name))
 			.and_then(|it| it.modified())
 			.ok()
 			.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
 			.and_then(|at| i64::try_from(at.as_millis()).ok());
-		count += usize::from(at.is_none_or(|at| at >= since.0));
-	}
-	count
+		at.is_none_or(|at| at >= since.0)
+	};
+	let all = loose(worktree).unwrap_or_default();
+	all.iter().filter(|file| is_since(file)).count()
 }
 
 /// A worktree of the project.

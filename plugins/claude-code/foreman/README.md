@@ -198,7 +198,16 @@ error. A click on a file's name there does the same. The ledger's terminal view 
 - **A word is a file only if it is there**: in the project, or in a worktree of it. For a piece its own worktree comes first. A short
   name such as `plan.md` counts where a file of git's ends so. If several do, you are asked which, among
   the first nine. Nothing outside the project is opened.
-- `src/pay.rs:42` opens at that line, in editors known to take one: Zed, VS Code and its like, and the JetBrains IDEs.
+- `src/pay.rs:42` opens at that line, in editors known to take one: Zed, VS Code and its like, the JetBrains IDEs and
+  Android Studio.
+- **It opens within its project**, in those same editors, and the project opens first if it is not open yet. An agent's
+  worktree is a project of its own, so you see the agent's code and not your checkout's. Zed and VS Code get the whole
+  checkout or worktree. JetBrains' IDEs and Android Studio get the folder in it whose build the file belongs to, such as
+  `android/`, or the nearest one that you opened in such an IDE before. They ask once per folder whether you trust it, so
+  also for each new worktree.
+- What an editor leaves in the folder is not counted as an agent's change: `.idea`, `.gradle`, `.kotlin`,
+  `local.properties`, Cargo's `target`, and a `Cargo.lock` or Gradle wrapper that git does not know beside a build that it
+  does.
 - **Which editor:** the one that you set, else the one in the project's `foreman.toml`, else the one you set for adversarial-review,
   else Zed, IntelliJ IDEA or VS Code, whichever is there. You can set one for each kind of file, for all projects or for one:
 
@@ -208,9 +217,13 @@ editor = "zed"                  # a name on your PATH, or a whole path
 
 [open.with]                     # the first pattern that fits counts
 "*.md" = "~/bin/my-markdown"
-"*.kt" = "idea"
+"*.rs" = "zed"
+"*.kt" = "studio"               # Android Studio; "idea" is IntelliJ IDEA
+"*.java" = "idea"
 "docs/**" = "code"
 ```
+
+`zed`, `idea`, `studio` and `code` are found where they are installed too, without being on your PATH.
 
 Enter on a bead in a row of the plan shows its whole text, and `o` there opens the files that it names.
 
@@ -524,7 +537,8 @@ Then ask me only this, one at a time:
 - whether my terminal is light or dark, and whether its own colors should be kept;
 - what is hard to read or to find in the views today;
 - whether the details should be beside the list or beneath it;
-- which program I want for documents, for code and for anything else, and whether for all projects or only this one.
+- which program I want for documents, for each language of code that you found and for anything else, such as Rust in
+  Zed and Kotlin in IntelliJ IDEA or Android Studio, and whether for all projects or only this one.
 
 Then show me the lines for each file, the same choice in all three where they have the same name:
 ~/.claude/foreman/view.toml, ~/.claude/ledger-pane/view.toml and ~/.claude/adversarial-review/view.toml for the looks;

@@ -486,7 +486,11 @@ your own `~/.claude/adversarial-review.toml`:
 editor = "C:\\Tools\\my-editor.exe"
 ```
 
-A project's files can choose only among Zed, JetBrains' IDEs, VS Code, Cursor, VSCodium
+Those editors open the file within its project, which opens first if it is not open yet. JetBrains'
+IDEs and Android Studio (`"studio"`) get the folder whose build the file belongs to, and ask once
+per folder whether you trust it.
+
+A project's files can choose only among Zed, JetBrains' IDEs, Android Studio, VS Code, Cursor, VSCodium
 and Windsurf, by name such as `"idea"`, since they may come from somebody else. On
 Windows an editor's `.exe` is started, never a `.cmd` or `.bat` file.
 

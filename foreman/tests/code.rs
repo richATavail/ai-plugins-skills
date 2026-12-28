@@ -105,6 +105,62 @@ fn a_folders_tree_is_that_of_its_files_and_nothing_of_it_is_touched() {
 	);
 }
 
+/// To look at an agent's work in an editor must not look like work of theirs.
+#[test]
+fn what_an_editor_makes_is_no_change() {
+	let ground = Ground::new();
+	let root = &ground.root;
+	let write = |name: &str| {
+		let path = root.join(name);
+		fs::create_dir_all(path.parent().expect("a folder")).expect("made");
+		fs::write(path, "x").expect("it is written");
+	};
+	for name in ["Cargo.toml", "app/settings.gradle.kts"] {
+		write(name);
+	}
+	commit(root, "a.txt", "a");
+	for name in [
+		".idea/workspace.xml",
+		"app/.idea/modules/a.iml",
+		"app/.gradle/8.9/checksums.lock",
+		"app/.kotlin/sessions/a",
+		"app/local.properties",
+		"app/gradlew",
+		"app/gradlew.bat",
+		"app/gradle/wrapper/gradle-wrapper.jar",
+		"app/gradle/wrapper/gradle-wrapper.properties",
+		"app/gradle/gradle-daemon-jvm.properties",
+		"Cargo.lock",
+		"target/CACHEDIR.TAG",
+		"target/debug/a b.d",
+	] {
+		write(name);
+	}
+	let before = code::tree(root).expect("it is told");
+	assert_eq!(foreman::git::loose(root).expect("told"), []);
+	fs::write(root.join(".idea/workspace.xml"), "y").expect("written");
+	let after = code::tree(root).expect("it is told");
+	assert_eq!(code::compare(root, &before, &after), Compared::Same);
+	// What only has such a name, or belongs to a build that is new, is work.
+	let work = [
+		"docs/target/a.md",
+		"gradle/libs.versions.toml",
+		"new/Cargo.lock",
+		"new/Cargo.toml",
+		"other/gradlew",
+	];
+	for name in work {
+		write(name);
+	}
+	fs::write(root.join("Cargo.toml"), "y").expect("written");
+	let loose = foreman::git::loose(root).expect("told");
+	let names: Vec<&str> = loose.iter().map(|it| &*it.name).collect();
+	assert_eq!(names[0], "Cargo.toml");
+	assert_eq!(names[1..], work);
+	let count = foreman::git::changes(root).expect("told");
+	assert_eq!((count.known, count.unknown), (1, 5));
+}
+
 #[test]
 fn a_clone_elsewhere_with_a_detached_commit_has_the_same_code() {
 	let ground = Ground::new();

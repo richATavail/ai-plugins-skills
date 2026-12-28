@@ -73,13 +73,10 @@ fn code_words(folder: &Path) -> String {
 	let text = |words: &[&str]| git::text(folder, words).unwrap_or_default();
 	let branch = text(&["rev-parse", "--abbrev-ref", "HEAD"]);
 	let commit = text(&["rev-parse", "--short", "HEAD"]);
-	let status = text(&["status", "--porcelain", "--untracked-files=all"]);
-	let files: Vec<String> = status
-		.lines()
-		// A worktree within this one is work of its own.
-		.filter(|it| !(it.starts_with("??") && it.ends_with('/')))
-		.filter_map(|it| it.trim_start().split_once(' '))
-		.map(|(_, name)| line(name.trim()))
+	let files: Vec<String> = git::loose(folder)
+		.unwrap_or_default()
+		.iter()
+		.map(|file| line(&file.name))
 		.collect();
 	let mut named = files
 		.iter()

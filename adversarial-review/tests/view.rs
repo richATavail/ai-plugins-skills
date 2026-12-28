@@ -556,7 +556,8 @@ fn a_place_is_opened_in_the_editor() {
 	let opened = fs::read_to_string(shown.home.path().join("opened"))
 		.expect("it was started");
 	let place = project.root().join("src/a.rs");
-	assert_eq!(opened, format!("-g {}:30\n", place.display()));
+	let root = place.ancestors().nth(2).expect("the project").display();
+	assert_eq!(opened, format!("{root} -g {}:30\n", place.display()));
 	fs::remove_file(&place).expect("it goes");
 	shown.see("src/a.rs is not there.");
 	shown.click(shown.place_of("src/a.rs:30"));
