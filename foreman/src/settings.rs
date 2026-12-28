@@ -12,6 +12,7 @@ use std::{collections::BTreeMap, fs, io, path::Path};
 use toml::{Table, Value};
 
 use crate::{
+	editor::{Wish, Wishes},
 	git,
 	kind::{Kind, Step},
 	text::line,
@@ -72,6 +73,8 @@ pub struct Settings {
 	pub after_landing: Vec<String>,
 	/// The steps of the kinds for which others were set.
 	pub steps: BTreeMap<&'static str, Vec<Step>>,
+	/// With which programs files are opened from the view.
+	pub open: Wishes,
 	/// What was not understood or not allowed, each naming its file.
 	pub mistakes: Vec<String>,
 }
@@ -100,6 +103,7 @@ impl Default for Settings {
 			reads_reviews: true,
 			after_landing: Vec::new(),
 			steps: BTreeMap::new(),
+			open: Wishes::default(),
 			mistakes: Vec::new(),
 		}
 	}
@@ -189,6 +193,23 @@ impl Reading<'_> {
 		}
 		steps.sort();
 		self.into.steps.insert(kind.name(), steps);
+	}
+
+	/// The editors to open files with. Those of a tracked file are kept apart,
+	/// since it may only choose among known ones.
+	fn open(&mut self, table: &Table) {
+		let (wish, mistakes) = Wish::read(table);
+		for mistake in mistakes {
+			self.wrong(&mistake);
+		}
+		let open = &mut self.into.open;
+		let of = if self.is_tracked {
+			&mut open.shared
+		} else {
+			&mut open.own
+		};
+		// Of the files that are read, the later ones count first.
+		of.insert(0, wish);
 	}
 
 	/// One setting, by the table it is in and its own name.
@@ -403,6 +424,7 @@ impl Settings {
 		};
 		for (table, values) in &tables {
 			match values.as_table() {
+				Some(values) if table == "open" => reading.open(values),
 				Some(values) => {
 					for (key, value) in values {
 						reading.set(table, key, value);
@@ -496,8 +518,38 @@ impl Settings {
 			"\n[after_landing]".into(),
 			format!("do = {}", list(&self.after_landing)),
 		]);
+		lines.extend(self.open_toml());
 		lines.extend(self.mistakes.iter().map(|it| format!("\n# NOTE {it}")));
 		lines.join("\n")
+	}
+
+	/// The editors as settings are written: the person's own, with what counts
+	/// first above.
+	fn open_toml(&self) -> Vec<String> {
+		let mut lines = vec!["\n[open]".to_owned()];
+		let own = &self.open.own;
+		let editor = own.iter().find_map(|it| it.editor.as_ref());
+		lines.push(editor.map_or_else(
+			|| {
+				"# editor: the reviews' one, else Zed, IntelliJ IDEA or VS Code"
+					.into()
+			},
+			|editor| format!("editor = {}", Value::from(editor.as_str())),
+		));
+		let mut with: Vec<&(String, String)> = Vec::new();
+		for one in own.iter().flat_map(|it| &it.with) {
+			if !with.iter().any(|it| it.0 == one.0) {
+				with.push(one);
+			}
+		}
+		if !with.is_empty() {
+			lines.push("\n[open.with]".into());
+		}
+		lines.extend(with.iter().map(|(pattern, editor)| {
+			let quoted = |text: &str| Value::from(text).to_string();
+			format!("{} = {}", quoted(pattern), quoted(editor))
+		}));
+		lines
 	}
 
 	/// The steps that a piece of this kind should have.
@@ -540,7 +592,8 @@ mod tests {
 			[limits.break]\ngb = 3\n[full]\nparts = [\"a \\\"b\\\"\"]\n\
 			[kinds]\nchore = [\"quick\"]\n[handoff]\nread = [\"r.md\"]\n\
 			[context]\ntell_at_percent = [30]\n[agents]\nsilent_minutes = 5\n\
-			full_percent = 60\nworkers = [90]\n[subscription]\ntell_at_percent = 50\n[quick]\nignore = [\"**/*.md\"]\n[links]\nledger = false\n[after_landing]\ndo = [\"Say so\"]\n";
+			full_percent = 60\nworkers = [90]\n[subscription]\ntell_at_percent = 50\n[quick]\nignore = [\"**/*.md\"]\n[links]\nledger = false\n[after_landing]\ndo = [\"Say so\"]\n\
+			[open]\neditor = \"zed\"\n[open.with]\n\"*.md\" = \"idea\"\n\"*.kt\" = \"/x/my \\\"ed\"\n";
 		let settings = from(set, "", "");
 		let again = from(&settings.to_toml(), "", "");
 		assert_eq!(again.to_toml(), settings.to_toml());

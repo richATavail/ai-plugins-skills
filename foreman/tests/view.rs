@@ -11,7 +11,7 @@ use std::{
 	env, fs,
 	io::{Read, Write},
 	os::unix::fs::PermissionsExt,
-	path::PathBuf,
+	path::{Path, PathBuf},
 	sync::mpsc::{Receiver, channel},
 	thread,
 	time::{Duration, Instant},
@@ -186,7 +186,16 @@ struct Shown {
 
 impl Shown {
 	/// Starts the view of a project in a window of this size.
-	fn new(project: &Project, (cols, rows): (u16, u16)) -> Self {
+	fn new(project: &Project, size: (u16, u16)) -> Self {
+		Self::with(project, size, None)
+	}
+
+	/// The same with a folder of programs that are found first.
+	fn with(
+		project: &Project,
+		(cols, rows): (u16, u16),
+		programs: Option<&Path>,
+	) -> Self {
 		let size = PtySize {
 			rows,
 			cols,
@@ -201,6 +210,10 @@ impl Shown {
 		command.env("TZ", "UTC");
 		command.env("TERM", "xterm-256color");
 		command.env_remove("NO_COLOR");
+		if let Some(programs) = programs {
+			let path = env::var("PATH").unwrap_or_default();
+			command.env("PATH", format!("{}:{path}", programs.display()));
+		}
 		let child = pair.slave.spawn_command(command).expect("it starts");
 		drop(pair.slave);
 		let mut reader = pair.master.try_clone_reader().expect("it is read");
@@ -1355,5 +1368,105 @@ fn every_screen_opens_and_goes_back() {
 			line.contains("In development") && line.contains("Committed")
 		})
 	});
+	shown.quit();
+}
+
+/// Stands in for the person's editor: it writes down what it was given.
+fn editor(project: &Project) -> PathBuf {
+	let told = project.home().join("told");
+	let program = project.home().join("my editor");
+	let script = format!("#!/bin/sh\necho \"$@\" >> '{}'\n", told.display());
+	fs::write(&program, script).expect("it is written");
+	let mode = fs::Permissions::from_mode(0o755);
+	fs::set_permissions(&program, mode).expect("it may be run");
+	fs::write(
+		project.home().join(".claude/foreman.toml"),
+		"[open]\neditor = \"~/my editor\"\n",
+	)
+	.expect("it is written");
+	told
+}
+
+/// A file that is named opens by a key and by a click, that of the piece's own
+/// worktree; where several may be meant, the person says which.
+#[test]
+fn a_file_that_is_named_opens_in_the_editor() {
+	let project = Project::at_work();
+	let told = editor(&project);
+	let tree = project.ground.folder.join("tree refund");
+	let tree = tree.canonicalize().expect("it is there");
+	fs::create_dir_all(tree.join("docs/old")).expect("made");
+	for name in [
+		"docs/refunds-brief.md",
+		"docs/old/rules.md",
+		"docs/rules.md",
+	] {
+		commit(&tree, name, "x");
+	}
+	let opened = |shown: &mut Shown, name: &str| {
+		shown.see("is open in my editor");
+		let text = fs::read_to_string(&told).expect("it was started");
+		let path = tree.join(name);
+		assert_eq!(text.lines().last(), Some(&*path.display().to_string()));
+	};
+	let mut shown = Shown::new(&project, (128, 44));
+	shown.see("Refund window");
+	shown.press_for("o", "docs/refunds-brief.md is open in my editor");
+	opened(&mut shown, "docs/refunds-brief.md");
+	shown.press(ENTER);
+	shown.see("read: docs/refunds-brief.md");
+	fs::remove_file(&told).expect("it goes");
+	shown.click("refunds-brief.md");
+	opened(&mut shown, "docs/refunds-brief.md");
+	project.tool(
+		"follow_up",
+		json!({"action": "add", "piece": "W-04", "what": "Mend rules.md"}),
+	);
+	shown.see("Mend rules.md");
+	shown.click("rules.md");
+	shown.see("Which file?");
+	shown.see("1  docs/old/rules.md");
+	shown.press("2");
+	opened(&mut shown, "docs/rules.md");
+	shown.quit();
+}
+
+/// A row of the plan leads to the text of its beads, and that to its files.
+#[test]
+fn a_bead_of_the_plan_is_read_and_its_files_open() {
+	let project = Project::at_work();
+	let told = editor(&project);
+	commit(&project.ground.root, "guide.md", "x");
+	fs::create_dir(project.ground.root.join(".beads")).expect("made");
+	let bin = project.home().join("bin");
+	fs::create_dir(&bin).expect("made");
+	let one = json!([{"id": "ps-9", "title": "Say how", "status": "open",
+		"issue_type": "task", "description": "First.\n\nThen guide.md:4 too.",
+		"notes": "Asked for twice."}]);
+	let script = format!("#!/bin/sh\ncat <<'E'\n{one}\nE\n");
+	fs::write(bin.join("bd"), script).expect("it is written");
+	let mode = fs::Permissions::from_mode(0o755);
+	fs::set_permissions(bin.join("bd"), mode).expect("it may be run");
+	project.tool(
+		"plan",
+		json!({"action": "create", "name": "Shop", "rows": [
+			{"label": "A", "title": "Refunds", "tickets": ["ps-9"]}]}),
+	);
+	let mut shown = Shown::with(&project, (128, 44), Some(&bin));
+	shown.see("Plan P-1 Shop");
+	shown.press("g");
+	shown.see("A  Refunds");
+	shown.press(ENTER);
+	shown.see("Enter reads it");
+	shown.press_for(ENTER, "Asked for twice.");
+	let text = shown.see("ps-9 Say how");
+	assert!(
+		text.contains("open · task") && text.contains("NOTES"),
+		"{text}"
+	);
+	shown.press_for("o", "guide.md:4 is open in my editor");
+	assert!(fs::read_to_string(told).expect("told").contains("guide.md"));
+	shown.press("\x1b");
+	shown.see("Enter reads it");
 	shown.quit();
 }

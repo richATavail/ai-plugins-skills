@@ -97,7 +97,7 @@ pub struct Evidence<'a> {
 /// Whether a file's path is like a pattern: `*` stands for any part of a name,
 /// `**` for any folders, and a pattern that ends in `/` for all in that folder.
 /// Everything else is taken as written.
-fn is_like(pattern: &str, file: &str) -> bool {
+pub(crate) fn is_like(pattern: &str, file: &str) -> bool {
 	/// Whether one name is like one part of a pattern.
 	fn is_name(pattern: &str, name: &str) -> bool {
 		let Some((first, rest)) = pattern.split_once('*') else {

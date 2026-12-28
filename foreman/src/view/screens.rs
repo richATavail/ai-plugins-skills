@@ -1,6 +1,9 @@
 //! What each screen shows, told as rows and boxes.
 
-use std::{collections::BTreeMap, path::Path};
+use std::{
+	collections::BTreeMap,
+	path::{Path, PathBuf},
+};
 
 use super::{
 	control::{Control, Over, Screen},
@@ -1014,6 +1017,19 @@ fn whole_row(number: u32, found: &Found) -> Vec<Band> {
 		let key = Key::Question(id.clone());
 		links.push(Row::of(&key, left, vec![muted("Enter answers it")]));
 	}
+	for id in &it.row.tickets {
+		// Another tracker's has no text here: the ledger leads to it.
+		let known = found.state.tickets.iter().find(|it| it.name == *id);
+		let is_bead =
+			known.map_or(!id.contains([' ', '/', '#']), |it| it.is_bead);
+		if is_bead {
+			let title = known.map(|it| format!("  {}", line(&it.title)));
+			let title = title.unwrap_or_default();
+			let left = vec![bare(line(id)), muted(title)];
+			let hint = vec![muted("Enter reads it")];
+			links.push(Row::of(&Key::Bead(id.clone()), left, hint));
+		}
+	}
 	let mut bands = Vec::new();
 	if !links.is_empty() {
 		let one = panel("Its work", Tag::Heading, "Enter opens", links);
@@ -1028,6 +1044,26 @@ fn whole_row(number: u32, found: &Found) -> Vec<Band> {
 		..panel("All of it", Tag::Heading, "", rows.collect())
 	}]));
 	bands
+}
+
+/// The text of a bead, wrapped into the room there is.
+fn bead(text: &str, room: Room) -> Vec<Band> {
+	let wide = usize::from(room.wide).saturating_sub(6).max(20);
+	let rows = text.lines().enumerate().flat_map(|(at, text)| {
+		let text = crate::text::plain(text).replace('\t', "    ");
+		wrap(&text, wide).into_iter().map(move |line| {
+			Row::of(&Key::Line(at), vec![bare(line)], Vec::new())
+		})
+	});
+	vec![Band::Boxes(vec![Panel {
+		grows: true,
+		..panel(
+			"Bead",
+			Tag::Heading,
+			"o opens a file it names",
+			rows.collect(),
+		)
+	}])]
 }
 
 /// The board.
@@ -1859,10 +1895,15 @@ fn projects(found: &Found) -> Vec<Band> {
 
 /// Every key and what it does.
 fn help() -> Vec<Band> {
-	let keys: [(&str, &str); 22] = [
+	let keys: [(&str, &str); 23] = [
 		("← → ↑ ↓", "move; Tab goes to the next box"),
 		("Enter", "opens a piece, a log, a review or a question"),
 		("Esc, Backspace", "goes back"),
+		(
+			"o",
+			"opens a file that the selected row or the screen names, in your \
+		       editor; so does a click on its name",
+		),
 		(
 			"a",
 			"acknowledges a finished piece or wave: it leaves the board",
@@ -1923,12 +1964,12 @@ const fn keys(screen: &Screen) -> &'static str {
 			 history   s what happened   p sessions   ? help   q quit"
 		}
 		Screen::Piece(_) => {
-			"Esc back   Tab next box   Enter open   f flag   a acknowledge   c \
-			 close a flag   ? help   q quit"
+			"Esc back   Tab next box   Enter open   o open a file   f flag   a \
+			 acknowledge   c close a flag   ? help   q quit"
 		}
 		Screen::Plan => "Esc back   Enter open a row   ? help   q quit",
 		Screen::PlanRow(_) => {
-			"Esc back   Tab next box   Enter open   ? help   q quit"
+			"Esc back   Tab next box   Enter open   o open a file   ? help   q quit"
 		}
 		Screen::History => {
 			"Esc back   Enter open   u bring back   f flag   / search   ? help   q \
@@ -1941,9 +1982,10 @@ const fn keys(screen: &Screen) -> &'static str {
 			"Esc back   Enter open   e end an approval   ? help   q quit"
 		}
 		Screen::Projects => "Esc back   Enter open   ? help   q quit",
-		Screen::Log { .. } | Screen::Help => {
-			"Esc back   ↑ ↓ PgUp PgDn   q quit"
+		Screen::Log { .. } | Screen::Bead { .. } => {
+			"Esc back   ↑ ↓ PgUp PgDn   o open a file   ? help   q quit"
 		}
+		Screen::Help => "Esc back   ↑ ↓ PgUp PgDn   q quit",
 	}
 }
 
@@ -1987,6 +2029,27 @@ fn foot(
 				lines.push((Tag::Field, Row::plain(vec![muted(line)])));
 			}
 			let keys = "1-9 give   Esc leave it";
+			lines.push((Tag::Keys, Row::plain(vec![bare(keys)])));
+			return (lines, None);
+		}
+		Some(Over::Files(places)) => {
+			let title = "Which file?";
+			lines.push((
+				Tag::Field,
+				Row::plain(vec![part(title, &[Tag::Heading])]),
+			));
+			for (at, place) in places.iter().take(9).enumerate() {
+				let words = format!("{}  {}", at + 1, place.shown());
+				lines.push((Tag::Field, Row::plain(vec![bare(words)])));
+			}
+			if places.len() > 9 {
+				let words = format!(
+					"and {} more: select the row that names it, or click on it",
+					places.len() - 9
+				);
+				lines.push((Tag::Field, Row::plain(vec![muted(words)])));
+			}
+			let keys = "1-9 open   Esc leave it";
 			lines.push((Tag::Keys, Row::plain(vec![bare(keys)])));
 			return (lines, None);
 		}
@@ -2107,7 +2170,7 @@ pub(crate) fn sheet(
 		Screen::Sessions => "Sessions",
 		Screen::Happened => "What happened",
 		Screen::Projects => "Projects",
-		Screen::Log { title, .. } => title,
+		Screen::Log { title, .. } | Screen::Bead { title, .. } => title,
 		Screen::Help => "Help",
 	};
 	let mut place = place.to_owned();
@@ -2122,6 +2185,7 @@ pub(crate) fn sheet(
 				..panel("Log", Tag::Heading, "its last lines", rows.collect())
 			}])]
 		}
+		(Screen::Bead { text, .. }, _) => bead(text, room),
 		(_, None) => {
 			let words = vec![muted("Looking …")];
 			vec![Band::Bare(Row::plain(words))]
@@ -2158,4 +2222,104 @@ pub(crate) fn sheet(
 		sheet.top = top(control, found, &place);
 	}
 	sheet
+}
+
+/// A row's text.
+fn text_of(row: &Row) -> String {
+	row.left
+		.iter()
+		.chain(&row.right)
+		.map(|it| it.text.as_str())
+		.collect()
+}
+
+/// The texts in which a file may be named where the person is: those of the
+/// selected row, with what it stands for, and after them those of the screen
+/// where it is about one thing.
+pub(crate) fn texts(
+	control: &Control,
+	found: Option<&Found>,
+	sheet: &Sheet,
+) -> (Vec<String>, Vec<String>) {
+	let rows = || {
+		sheet.bands.iter().flat_map(|band| match band {
+			Band::Bare(row) => vec![row],
+			Band::Boxes(boxes) => {
+				boxes.iter().flat_map(|it| &it.rows).collect()
+			}
+		})
+	};
+	let is_selected =
+		|row: &&Row| row.key.is_some() && row.key == control.selected;
+	let mut own: Vec<String> =
+		rows().filter(is_selected).map(text_of).collect();
+	if let Some(found) = found {
+		own.extend(match &control.selected {
+			Some(Key::Question(id)) => found
+				.state
+				.questions
+				.iter()
+				.filter(|it| it.decision.id == *id)
+				.flat_map(|it| &it.decision.options)
+				.cloned()
+				.collect(),
+			Some(Key::Piece(id) | Key::Flag(id)) => found
+				.state
+				.open
+				.iter()
+				.chain(&found.state.finished)
+				.filter(|look| look.piece.id == *id)
+				.flat_map(|it| it.piece.read.iter().chain(&it.piece.sections))
+				.cloned()
+				.collect(),
+			Some(Key::PlanRow(number)) => {
+				found.plan_rows.get(number).cloned().into_iter().collect()
+			}
+			_ => Vec::new(),
+		});
+	}
+	let is_of_one = matches!(
+		control.screen,
+		Screen::Piece(_) | Screen::PlanRow(_) | Screen::Bead { .. }
+	);
+	let all = rows().filter(|_| is_of_one).map(text_of).collect();
+	(own, all)
+}
+
+/// The folders whose files are likely meant where the person is: the worktree
+/// of the piece, or of those of the row of the plan or the question.
+pub(crate) fn folders(control: &Control, found: &Found) -> Vec<PathBuf> {
+	let mut folders = Vec::new();
+	if let Screen::Log { folder, .. } = &control.screen {
+		folders.push(folder.clone());
+	}
+	let state = &found.state;
+	let mut pieces: Vec<PieceId> = Vec::new();
+	let of_row = |number: u32| {
+		let rows = state.plan.iter().flat_map(|look| &look.rows);
+		rows.filter(move |it| it.row.number == number)
+			.flat_map(|it| it.open.iter().copied())
+	};
+	match &control.selected {
+		Some(Key::Piece(id) | Key::Flag(id)) => pieces.push(*id),
+		Some(Key::PlanRow(number)) => pieces.extend(of_row(*number)),
+		Some(Key::Question(name)) => {
+			let its = state.questions.iter();
+			let its = its.filter(|it| it.decision.id == *name);
+			pieces.extend(its.flat_map(|it| &it.holds));
+		}
+		Some(Key::Event(id)) => {
+			let its = found.events.iter().find(|it| it.id == *id);
+			pieces.extend(its.and_then(|it| it.piece));
+		}
+		_ => {}
+	}
+	pieces.extend(control.piece_here());
+	pieces.extend(control.plan_row_here().into_iter().flat_map(of_row));
+	let looks = || state.open.iter().chain(&state.finished);
+	folders.extend(pieces.iter().filter_map(|id| {
+		let look = looks().find(|look| look.piece.id == *id)?;
+		look.standing.worktree.clone()
+	}));
+	folders
 }

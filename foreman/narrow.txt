@@ -1,0 +1,40 @@
+ Foreman   app › no topic      1 waiting   2 to acknowledge 
+╭─ Ledger [All 17]  Decisions 4   Beads 12   Tickets 1  ───╮
+│ ? May a refund go past 90 days?                      2 h │
+│   D-7KQ2 · holds Refund window                           │
+│ ● Close the old endpoint         bd ps-a41 · in_progress │
+│ ● Say it in the help                    bd ps-b01 · open │
+│ ● Bead 2                                bd ps-b02 · open │
+│ ● Bead 3                                bd ps-b03 · open │
+╰──────────────────────────────────────────────────── ▾ 3 ─╯
+╭─ In development ───────────────────────────────────── 2 ─╮
+│ Refund window                                       W-04 │
+│ Opus, 0 s, 72% full · 3 commits                          │
+│ quick ·  review –  full ·                                │
+│ waits for D-7KQ2                                         │
+│                                                          │
+│ Search index                                        W-05 │
+│ Opus, 0 s · 1 commit                                     │
+│ quick ·  review ·  full ·                                │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+╰──────────────────────────────────────────────────────────╯
+╭─ Committed ────────────────────────────────────────── 1 ─╮
+│ Order totals                                        W-03 │
+│ 4 commits                                                │
+│ quick ·  review ·  full ·                                │
+╰──────────────────────────────────────────────────────────╯
+╭─ Landed ───────────────────────────────────────── 2 new ─╮
+│ Guest checkout                                      W-02 │
+│ 757452b · 5 commits                                      │
+│ quick ·  review ·  full ·                                │
+│                                                          │
+│ Login limits                                        W-01 │
+│ 3a44e69 · 3 commits                                      │
+│ quick ·  review ·  full ·                                │
+╰──────────────────────────────────────────────────────────╯
+ orchestrator 358k of 1M · 2 agents                         
+ Enter open   f flag   a acknowledge   k stop a job   g pl… 

@@ -1,0 +1,20 @@
+ Foreman   app › no topic   since you last looked, 0 s                                             1 waiting   2 to acknowledge 
+ ? May a refund go past 90 days?                                                             D-7KQ2 · holds Refund window   2 h
+╭─ In development ─────────────────── 2 ─╮ ╭─ Committed ──────────────────────── 1 ─╮ ╭─ Landed ─────────────────────── 0 new ─╮
+│ Refund window                     W-04 │ │ Order totals                      W-03 │ │ Guest checkout                    W-02 │
+│ Opus, 0 s, 72% full · 3 commits        │ │ 4 commits                              │ │ 757452b · 5 commits                    │
+│ quick ·  review –  full ·              │ │ quick ·  review ·  full ·              │ │ quick ·  review ·  full ·              │
+│                                        │ │                                        │ │                                        │
+│ Search index                      W-05 │ │                                        │ │ Login limits                      W-01 │
+│ Opus, 0 s · 1 commit                   │ │                                        │ │ 3a44e69 · 3 commits                    │
+│ quick ·  review ·  full ·              │ │                                        │ │ quick ·  review ·  full ·              │
+│                                        │ │                                        │ │                                        │
+│                                        │ │                                        │ │                                        │
+│                                        │ │                                        │ │                                        │
+│                                        │ │                                        │ │                                        │
+│                                        │ │                                        │ │                                        │
+│                                        │ │                                        │ │                                        │
+│                                        │ │                                        │ │                                        │
+╰────────────────────────────────────────╯ ╰────────────────────────────────────────╯ ╰────────────────────────────────────────╯
+ orchestrator 358k of 1M · 2 agents                                                                                             
+ Enter open   f flag   a acknowledge   k stop a job   g plan   h history   s what happened   p sessions   ? help   q quit       

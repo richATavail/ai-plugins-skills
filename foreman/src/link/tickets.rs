@@ -54,6 +54,52 @@ pub fn read(root: &Path, ids: &[String]) -> Link<Vec<Ticket>> {
 	)
 }
 
+/// Reads all the text of a bead: its title, and the rest with a heading for
+/// each part.
+///
+/// # Errors
+/// Why there is none, in a few words.
+pub fn text(root: &Path, id: &str) -> Result<(String, String), String> {
+	if !root.join(".beads").is_dir() || id.starts_with('-') {
+		return Err("this project has no beads".into());
+	}
+	let mut command = Command::new("bd");
+	command.current_dir(root).args(["show", "--json", id]);
+	let said = said(command, PATIENCE)?;
+	let all: Value = serde_json::from_slice(&said)
+		.map_err(|_| "bd gave an answer that is not understood".to_owned())?;
+	let one = all.get(0).ok_or("bd does not know it")?;
+	let of = |name: &str| {
+		let text = one.get(name).and_then(Value::as_str).unwrap_or_default();
+		text.trim()
+	};
+	let mut parts = vec![
+		[of("status"), of("issue_type"), of("assignee")]
+			.into_iter()
+			.filter(|it| !it.is_empty())
+			.collect::<Vec<_>>()
+			.join(" · "),
+	];
+	for (name, heading) in [
+		("description", ""),
+		("design", "DESIGN"),
+		("acceptance_criteria", "ACCEPTANCE CRITERIA"),
+		("notes", "NOTES"),
+		("close_reason", "WHY IT WAS CLOSED"),
+	] {
+		let text = of(name);
+		if !text.is_empty() {
+			let heading = if heading.is_empty() {
+				String::new()
+			} else {
+				format!("{heading}\n")
+			};
+			parts.push(format!("{heading}{text}"));
+		}
+	}
+	Ok((of("title").to_owned(), parts.join("\n\n")))
+}
+
 /// A bead, as far as a plan goes by it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bead {

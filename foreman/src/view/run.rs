@@ -9,7 +9,7 @@ use std::{
 	sync::{
 		Arc,
 		atomic::{AtomicBool, Ordering},
-		mpsc::{Receiver, Sender, TryRecvError},
+		mpsc::{Receiver, Sender, TryRecvError, channel},
 	},
 	thread,
 	time::{Duration, Instant, SystemTime},
@@ -17,6 +17,7 @@ use std::{
 
 use ratatui::{
 	DefaultTerminal,
+	buffer::Buffer,
 	crossterm::{
 		cursor,
 		event::{
@@ -34,10 +35,13 @@ use super::{
 	found::{self, Found, Told, Wanted},
 	looks::{Layout, Looks, as_text},
 	paint,
-	screens::{Room, SMALLEST, project_name, sheet},
+	screens::{Room, SMALLEST, folders, project_name, sheet, texts},
 };
 use crate::{
-	approval, ask, flag, follow, link,
+	approval, ask,
+	editor::{self, Places, Wishes},
+	flag, follow, link,
+	named::{self, Folders, Place},
 	piece::{self, Subject, Which},
 	project, session,
 	store::Store,
@@ -88,6 +92,39 @@ fn settings_at(home: &Path) -> PathBuf {
 	home.join(".claude/foreman/view.toml")
 }
 
+/// What came of something that takes a while, and is done beside the view.
+enum Came {
+	/// These files are named, on the screen that was shown.
+	Files(Screen, Vec<Place>),
+	/// This is to be said of it, and whether it is bad.
+	Said(String, bool),
+	/// The text of a bead, asked for on this screen.
+	Bead {
+		/// The screen.
+		from: Screen,
+		/// Its ID and title.
+		title: String,
+		/// Its text.
+		text: String,
+	},
+}
+
+/// The word at a place of the screen: what stands there between spaces and the
+/// lines of boxes.
+fn word_at(screen: &Buffer, (x, y): (u16, u16)) -> String {
+	let is_in = |x: &u16| {
+		let symbol = screen.cell((*x, y)).map_or(" ", |cell| cell.symbol());
+		!symbol.trim().is_empty() && symbol != "│"
+	};
+	if !is_in(&x) {
+		return String::new();
+	}
+	let from = (0..x).rev().take_while(is_in).last().unwrap_or(x);
+	let word = (from..screen.area.right()).take_while(is_in);
+	word.filter_map(|x| Some(screen.cell((x, y))?.symbol()))
+		.collect()
+}
+
 /// The view while it runs.
 struct Running {
 	/// The person's own folder.
@@ -104,6 +141,12 @@ struct Running {
 	ask: Sender<Wanted>,
 	/// And what was found comes here.
 	told: Receiver<Told>,
+	/// What takes a while tells here what came of it.
+	tell: Sender<Came>,
+	/// And that is heard here.
+	came: Receiver<Came>,
+	/// What the screen shows.
+	screen: Buffer,
 	/// The looks.
 	looks: Looks,
 	/// What is wrong in their settings.
@@ -161,6 +204,142 @@ impl Running {
 		}
 	}
 
+	/// Takes what came of what was done beside the view. Says whether there was
+	/// anything.
+	fn hear_of(&mut self) -> bool {
+		let mut has_any = false;
+		while let Ok(came) = self.came.try_recv() {
+			has_any = true;
+			match came {
+				Came::Said(words, is_bad) => self.control.say(words, is_bad),
+				// The person may have gone on meanwhile.
+				Came::Files(from, places) if from == self.control.screen => {
+					self.open_one(places);
+				}
+				Came::Bead { from, title, text }
+					if from == self.control.screen
+						&& self.control.over.is_none() =>
+				{
+					self.control.notice = None;
+					self.control.go(Screen::Bead { title, text });
+				}
+				Came::Files(..) | Came::Bead { .. } => {}
+			}
+		}
+		has_any
+	}
+
+	/// Opens the one file there is, or asks which.
+	fn open_one(&mut self, mut places: Vec<Place>) {
+		match places.len() {
+			0 => self
+				.control
+				.say("No file of the project is named here.", true),
+			1 => self.open_file(places.remove(0)),
+			_ => {
+				self.control.notice = None;
+				self.control.choose(places);
+			}
+		}
+	}
+
+	/// Opens a file in the person's editor, beside the view.
+	fn open_file(&mut self, place: Place) {
+		let wishes = self
+			.found
+			.as_ref()
+			.map_or_else(Wishes::default, |it| it.state.settings.open.clone());
+		let home = self.home.clone();
+		let tell = self.tell.clone();
+		self.control
+			.say(format!("Opening {} …", place.shown()), false);
+		thread::spawn(move || {
+			let places = Places::here(Some(home));
+			let at = (place.file.as_path(), place.line);
+			let came = match editor::open(&place.folder, at, &wishes, &places) {
+				Ok(name) => Came::Said(
+					format!("{} is open in {name}", place.shown()),
+					false,
+				),
+				Err(why) => Came::Said(
+					format!("{} not opened: {why}", place.shown()),
+					true,
+				),
+			};
+			let _ = tell.send(came);
+		});
+	}
+
+	/// The folders whose files are likely meant where the person is.
+	fn folders(&self) -> Vec<PathBuf> {
+		let found = self.found.as_ref();
+		found.map_or_else(Vec::new, |it| folders(&self.control, it))
+	}
+
+	/// Looks beside the view for the files that are named where the person is.
+	fn find_named(&mut self) {
+		let room = self.control.stands_stacked;
+		let room = Room {
+			wide: self.screen.area.width,
+			high: self.screen.area.height,
+			is_stacked: room,
+		};
+		let sheet = sheet(&self.control, self.found.as_ref(), room, &[]);
+		let (own, all) = texts(&self.control, self.found.as_ref(), &sheet);
+		let (about, from) = (self.folders(), self.control.screen.clone());
+		let root = PathBuf::from(&self.wanted.project);
+		let tell = self.tell.clone();
+		self.control.say("Looking for the file …", false);
+		thread::spawn(move || {
+			let folders = Folders::of(&root, &about);
+			let mut places = named::places(&own, &folders);
+			if places.is_empty() {
+				places = named::places(&all, &folders);
+			}
+			let _ = tell.send(Came::Files(from, places));
+		});
+	}
+
+	/// Opens the file whose name was clicked on, if it is one. Says whether it
+	/// was.
+	fn click_file(&mut self, at: (u16, u16)) -> bool {
+		if !self.control.opens_by_click(at) {
+			return false;
+		}
+		let word = word_at(&self.screen, at);
+		// Asked at once, for the click is else one on the row; so only for what
+		// may be a path.
+		if !named::may_be_one(&word) {
+			return false;
+		}
+		let root = Path::new(&self.wanted.project);
+		let folders = Folders::of(root, &self.folders());
+		let places = named::places(&[word], &folders);
+		if places.is_empty() {
+			return false;
+		}
+		self.open_one(places);
+		true
+	}
+
+	/// Has the text of a bead read, beside the view.
+	fn read_bead(&mut self, id: String) {
+		let root = PathBuf::from(&self.wanted.project);
+		let (tell, from) = (self.tell.clone(), self.control.screen.clone());
+		self.control.say(format!("Reading {id} …"), false);
+		thread::spawn(move || {
+			let came = match link::tickets::text(&root, &id) {
+				Ok((title, text)) => Came::Bead {
+					from,
+					title: format!("{id} {}", crate::text::line(&title)),
+					text,
+				},
+				Err(why) => Came::Said(format!("{id} not read: {why}"), true),
+			};
+			let _ = tell.send(came);
+		});
+	}
+
 	/// Reads the settings again if they changed. Says whether they did.
 	fn look_at_settings(&mut self) -> bool {
 		let path = settings_at(&self.home);
@@ -201,7 +380,7 @@ impl Running {
 			let room = self.room((size.width, size.height));
 			self.control.stands_stacked = room.is_stacked;
 			let mut drawn = None;
-			terminal.draw(|frame| {
+			let done = terminal.draw(|frame| {
 				let area = frame.area();
 				if area.width < SMALLEST.0 || area.height < SMALLEST.1 {
 					let words = "This window is too small.";
@@ -226,6 +405,7 @@ impl Running {
 				}
 				drawn = Some(done);
 			})?;
+			self.screen.clone_from(done.buffer);
 			if !drawn.is_some_and(|drawn| self.control.saw(drawn)) {
 				break;
 			}
@@ -389,12 +569,32 @@ impl Running {
 				self.lend(terminal, command, "The reviews")?;
 				return Ok(true);
 			}
-			Act::Log { title, path } => {
+			Act::Named => {
+				self.find_named();
+				return Ok(true);
+			}
+			Act::File(place) => {
+				self.open_file(place);
+				return Ok(true);
+			}
+			Act::Bead(id) => {
+				self.read_bead(id);
+				return Ok(true);
+			}
+			Act::Log {
+				title,
+				path,
+				folder,
+			} => {
 				// A running job's is named from the record's folder on.
 				let path = self.record.with_file_name("").join(path);
 				let lines = log_end(&path);
 				let last = lines.len().saturating_sub(1);
-				self.control.go(Screen::Log { title, lines });
+				self.control.go(Screen::Log {
+					title,
+					folder,
+					lines,
+				});
 				self.control.selected = Some(paint::Key::Line(last));
 				return Ok(true);
 			}
@@ -444,6 +644,11 @@ impl Running {
 				None
 			}
 			Event::Mouse(mouse) => match mouse.kind {
+				MouseEventKind::Down(MouseButton::Left)
+					if self.click_file((mouse.column, mouse.row)) =>
+				{
+					None
+				}
 				MouseEventKind::Down(MouseButton::Left) => self
 					.control
 					.click((mouse.column, mouse.row), self.found.as_ref()),
@@ -479,7 +684,7 @@ impl Running {
 		let mut looked = Instant::now();
 		let mut is_new = true;
 		while !is_ended.load(Ordering::Relaxed) {
-			is_new |= self.hear()?;
+			is_new |= self.hear()? | self.hear_of();
 			if looked.elapsed() >= SETTINGS {
 				looked = Instant::now();
 				is_new |= self.look_at_settings();
@@ -571,6 +776,7 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 	let (ask, told) =
 		found::follow(home.to_owned(), record.clone(), wanted.clone());
 	let is_ended = Arc::new(AtomicBool::new(false));
+	let (tell, came) = channel();
 	let mut running = Running {
 		home: home.to_owned(),
 		record,
@@ -579,6 +785,9 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 		found: None,
 		ask,
 		told,
+		tell,
+		came,
+		screen: Buffer::default(),
 		looks: Looks::default(),
 		mistakes: Vec::new(),
 		settings_seen: None,

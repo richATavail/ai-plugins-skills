@@ -50,6 +50,8 @@ pub(crate) enum Key {
 	Line(usize),
 	/// A ticket, by its name in the ledger.
 	Ticket(String),
+	/// A bead of a row of the plan, by its ID.
+	Bead(String),
 	/// A tab, which is clicked and never selected.
 	Tab(Tab),
 }

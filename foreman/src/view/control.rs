@@ -22,6 +22,7 @@ use super::{
 };
 use crate::{
 	kind::Step,
+	named::Place,
 	piece::{PieceId, Subject},
 	stage::Stage,
 	text::counted,
@@ -57,8 +58,17 @@ pub(crate) enum Screen {
 	Log {
 		/// What it is of.
 		title: String,
+		/// The folder that the job ran in, where the files are that it names.
+		folder: PathBuf,
 		/// Its lines.
 		lines: Vec<String>,
+	},
+	/// The text of a bead.
+	Bead {
+		/// Its ID and title.
+		title: String,
+		/// Its text.
+		text: String,
 	},
 	/// The keys.
 	Help,
@@ -89,6 +99,8 @@ pub(crate) enum Over {
 		/// called: a digit must not come to mean another.
 		targets: Vec<(String, String)>,
 	},
+	/// Which of several files is to be opened.
+	Files(Vec<Place>),
 	/// Words to look for being typed.
 	Search,
 }
@@ -129,7 +141,15 @@ pub(crate) enum Act {
 		title: String,
 		/// Its file.
 		path: PathBuf,
+		/// The folder that the job ran in.
+		folder: PathBuf,
 	},
+	/// To open the file that is named where the person is, or to ask which.
+	Named,
+	/// To open this one.
+	File(Place),
+	/// To show the text of a bead, by its ID.
+	Bead(String),
 	/// To show another project.
 	Go(String),
 }
@@ -199,6 +219,34 @@ impl Control {
 		match self.screen {
 			Screen::Piece(id) => Some(id),
 			_ => None,
+		}
+	}
+
+	/// The piece that is shown, or from which this screen was come to.
+	pub(crate) fn piece_here(&self) -> Option<PieceId> {
+		let behind = self.back.iter().rev().map(|(screen, _)| screen);
+		let mut all = std::iter::once(&self.screen).chain(behind);
+		all.find_map(|screen| match screen {
+			Screen::Piece(id) => Some(*id),
+			_ => None,
+		})
+	}
+
+	/// The row of the plan likewise.
+	pub(crate) fn plan_row_here(&self) -> Option<u32> {
+		let behind = self.back.iter().rev().map(|(screen, _)| screen);
+		let mut all = std::iter::once(&self.screen).chain(behind);
+		all.find_map(|screen| match screen {
+			Screen::PlanRow(number) => Some(*number),
+			_ => None,
+		})
+	}
+
+	/// Asks which of several files is to be opened, unless something else lies
+	/// over the screen by now.
+	pub(crate) fn choose(&mut self, places: Vec<Place>) {
+		if self.over.is_none() {
+			self.over = Some(Over::Files(places));
 		}
 	}
 
@@ -484,6 +532,7 @@ impl Control {
 				return Some(Act::Log {
 					title: job.title(),
 					path: log.into(),
+					folder: job.folder.clone().into(),
 				});
 			}
 			Key::Step(at, part) => {
@@ -503,6 +552,7 @@ impl Control {
 					return Some(Act::Log {
 						title: job.title(),
 						path: log.into(),
+						folder: job.folder.clone().into(),
 					});
 				}
 				let is_review =
@@ -514,6 +564,7 @@ impl Control {
 			}
 			Key::Review(_) => return self.reviews(found),
 			Key::Project(root) => return Some(Act::Go(root)),
+			Key::Bead(id) => return Some(Act::Bead(id)),
 			Key::Event(id) => {
 				let mut events = found.events.iter();
 				let event = events.find(|event| event.id == id);
@@ -590,6 +641,21 @@ impl Control {
 					self.ask(question, act);
 				} else if key.code != KeyCode::Esc {
 					self.over = Some(Over::Give { from, targets });
+				}
+			}
+			Over::Files(places) => {
+				let digit = match key.code {
+					KeyCode::Char(digit) => digit.to_digit(10),
+					_ => None,
+				};
+				let at = digit.and_then(|it| it.checked_sub(1));
+				let place =
+					at.and_then(|at| places.get(usize::try_from(at).ok()?));
+				if let Some(place) = place {
+					return Some(Act::File(place.clone()));
+				}
+				if key.code != KeyCode::Esc {
+					self.over = Some(Over::Files(places));
 				}
 			}
 			Over::Search => match key.code {
@@ -727,7 +793,7 @@ impl Control {
 			code,
 			KeyCode::Enter
 				| KeyCode::Char(
-					'a' | 'A' | 'f' | 'c' | 'k' | 'u' | 't' | 'e' | 'd'
+					'a' | 'A' | 'f' | 'c' | 'k' | 'u' | 't' | 'e' | 'd' | 'o'
 				)
 		) || self.is_surprised()
 		{
@@ -735,6 +801,7 @@ impl Control {
 		}
 		match (code, self.selected.clone()) {
 			(KeyCode::Enter, _) => return self.open(found),
+			(KeyCode::Char('o'), _) => return Some(Act::Named),
 			(KeyCode::Char('a'), _) => return self.acknowledge(found),
 			(KeyCode::Char('A'), _) => {
 				let all = to_acknowledge(found);
@@ -849,6 +916,25 @@ impl Control {
 		}
 		self.selected = Some(key);
 		None
+	}
+
+	/// Whether a click on a file's name opens it here: not where rows are names
+	/// that people gave, which a click is to select.
+	pub(crate) fn opens_by_click(&self, (x, y): (u16, u16)) -> bool {
+		if self.over.is_some() {
+			return false;
+		}
+		let at = ratatui::layout::Position::new(x, y);
+		let hit = self.drawn.places.iter().find(|(it, _)| it.contains(at));
+		match self.screen {
+			Screen::Piece(_)
+			| Screen::PlanRow(_)
+			| Screen::Bead { .. }
+			| Screen::Happened
+			| Screen::Log { .. } => true,
+			Screen::Board => matches!(hit, Some((_, Key::Question(_)))),
+			_ => false,
+		}
 	}
 
 	/// Moves as the wheel does.

@@ -1,0 +1,302 @@
+//! Finds the files that some text names.
+//!
+//! A word is a file only if it is there, in the project or a worktree of it:
+//! of what only looks like a path nothing is made. The text may be anybody's,
+//! so nothing outside of the project is found, and what would lead there is
+//! told by its words alone, without asking the disk.
+
+use std::{
+	collections::HashSet,
+	path::{Component, Path, PathBuf},
+};
+
+use crate::{git, project::written};
+
+/// What may stand around a name in a text.
+const AROUND: &[char] = &[
+	'(', ')', '[', ']', '{', '}', '<', '>', '"', '\'', '`', ',', ';', '|', '=',
+	'*', '“', '”', '‘', '’', '«', '»', '…',
+];
+
+/// What may stand after one.
+const AFTER: &[char] = &['.', ':', '!', '?'];
+
+/// The most files that a short name may be of to be offered.
+const MOST: usize = 9;
+
+/// The longest name with a space that is looked for.
+const LONGEST: usize = 400;
+
+/// The most words that are looked at.
+const WORDS: usize = 20_000;
+
+/// A place in a file that a text names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Place {
+	/// The project's folder, or the worktree of it, that has the file.
+	pub folder: PathBuf,
+	/// The file's whole path.
+	pub file: PathBuf,
+	/// The line that was named; 0 for none.
+	pub line: u64,
+}
+
+impl Place {
+	/// The file's path from its folder on, and its line.
+	#[must_use]
+	pub fn shown(&self) -> String {
+		let path = self.file.strip_prefix(&self.folder);
+		let path = written(path.unwrap_or(&self.file));
+		match self.line {
+			0 => path,
+			line => format!("{path}:{line}"),
+		}
+	}
+}
+
+/// Where files are looked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Folders {
+	/// Those that the text is about, such as the worktree of its piece, and
+	/// then the project's own. Here a short name counts too.
+	pub near: Vec<PathBuf>,
+	/// The project's other worktrees.
+	pub others: Vec<PathBuf>,
+}
+
+impl Folders {
+	/// Those of a project, with the ones the text is about.
+	#[must_use]
+	pub fn of(root: &Path, about: &[PathBuf]) -> Self {
+		let mut near: Vec<PathBuf> = Vec::new();
+		for folder in about.iter().map(PathBuf::as_path).chain([root]) {
+			// By its real path, as that of a file is compared with it.
+			let Ok(folder) = folder.canonicalize() else {
+				continue;
+			};
+			let folder = PathBuf::from(written(&folder));
+			if !near.contains(&folder) {
+				near.push(folder);
+			}
+		}
+		let others = git::worktrees(root).into_iter();
+		let others = others.map(|it| PathBuf::from(it.folder));
+		Self {
+			others: others.filter(|it| !near.contains(it)).collect(),
+			near,
+		}
+	}
+}
+
+/// A path without `.` and `..`, by its words alone.
+fn normal(path: &Path) -> PathBuf {
+	let mut normal = PathBuf::new();
+	for part in path.components() {
+		match part {
+			Component::CurDir => {}
+			Component::ParentDir => {
+				normal.pop();
+			}
+			part => normal.push(part),
+		}
+	}
+	normal
+}
+
+/// The file of a folder that a path names. It is there, and in the folder once
+/// every link in it is followed.
+fn inside(folder: &Path, path: &str) -> Option<PathBuf> {
+	// By its words first: Windows would ask another computer for a name such
+	// as `\\server\x`, and tell it who the person is.
+	let path = normal(&folder.join(path));
+	if !path.starts_with(folder) || path == folder || !path.is_file() {
+		return None;
+	}
+	let real = PathBuf::from(written(&path.canonicalize().ok()?));
+	real.starts_with(folder).then_some(real)
+}
+
+/// The number that a text begins with.
+fn number(text: &str) -> Option<u64> {
+	let end = text.find(|c: char| !c.is_ascii_digit());
+	text[..end.unwrap_or(text.len())].parse().ok()
+}
+
+/// A word as a path and a line: `a.rs:12:5`, `a.rs:12-20` and `a.rs#L12` name
+/// one, and what else follows a colon or `#` is no part of the path.
+fn with_line(word: &str) -> (&str, u64) {
+	if let Some((path, after)) = word.split_once('#') {
+		let line = after.strip_prefix('L').and_then(number);
+		return (path, line.unwrap_or(0));
+	}
+	// The colon of `C:/` is part of the path.
+	let from = usize::from(word.get(1..2) == Some(":")) * 2;
+	let colon = word[from.min(word.len())..].find(':').map(|at| at + from);
+	colon.map_or((word, 0), |at| {
+		(&word[..at], number(&word[at + 1..]).unwrap_or(0))
+	})
+}
+
+/// Whether a word is written as a path or a file's name is: with a folder, or
+/// an ending that is no number.
+fn is_like_path(word: &str) -> bool {
+	let has_letter = |text: &str| text.chars().any(char::is_alphabetic);
+	if word.contains("://") {
+		return false;
+	}
+	word.contains('/')
+		|| word.rsplit_once('.').is_some_and(|(_, ending)| {
+			has_letter(ending) && ending.chars().all(char::is_alphanumeric)
+		})
+}
+
+/// Whether a word may name a file, by how it is written.
+#[must_use]
+pub fn may_be_one(word: &str) -> bool {
+	word.split(AROUND)
+		.any(|part| is_like_path(with_line(part.trim_end_matches(AFTER)).0))
+}
+
+/// The files that git knows in a folder, and new ones that it does not pass
+/// over.
+fn files_of(folder: &Path) -> Vec<String> {
+	let asked = [
+		"ls-files",
+		"-z",
+		"--cached",
+		"--others",
+		"--exclude-standard",
+	];
+	let ran = git::command(folder, &asked).output();
+	let said = git::printed("ls-files", ran).unwrap_or_default();
+	said.split(|&byte| byte == 0)
+		// A repository within this one is named as a folder.
+		.filter(|name| !name.is_empty() && !name.ends_with(b"/"))
+		.map(|name| String::from_utf8_lossy(name).into_owned())
+		.collect()
+}
+
+/// Looking for files, with what is known of the folders by now.
+struct Looking<'a> {
+	/// Where.
+	folders: &'a Folders,
+	/// The files of the near folders, once they were asked for.
+	files: Vec<Option<Vec<String>>>,
+}
+
+impl Looking<'_> {
+	/// The files that a path names, each with its folder: of the first folder
+	/// that has it, else all of the first that has some whose paths end so.
+	fn at(&mut self, path: &str) -> Vec<(PathBuf, PathBuf)> {
+		let path = path.strip_prefix("./").unwrap_or(path);
+		if path.is_empty() || path.contains('\0') {
+			return Vec::new();
+		}
+		let is_like_path = is_like_path(path);
+		let others = self.folders.others.iter().filter(|_| is_like_path);
+		let whole = self
+			.folders
+			.near
+			.iter()
+			.chain(others)
+			.find_map(|it| Some((it.clone(), inside(it, path)?)));
+		if let Some(found) = whole {
+			return vec![found];
+		}
+		if !is_like_path || Path::new(path).is_absolute() {
+			return Vec::new();
+		}
+		let end = format!("/{}", path.trim_start_matches('/'));
+		for (at, folder) in self.folders.near.iter().enumerate() {
+			let files = self.files[at].get_or_insert_with(|| files_of(folder));
+			let found: Vec<_> = files
+				.iter()
+				.filter(|file| file.ends_with(&end))
+				.filter_map(|it| Some((folder.clone(), inside(folder, it)?)))
+				.take(MOST)
+				.collect();
+			if !found.is_empty() {
+				return found;
+			}
+		}
+		Vec::new()
+	}
+
+	/// The places that a name is of, taken as it is; `None` for none.
+	fn whole(&mut self, name: &str) -> Option<Vec<Place>> {
+		let (path, line) = with_line(name);
+		let path = if cfg!(windows) {
+			path.replace('\\', "/")
+		} else {
+			path.to_owned()
+		};
+		let found = self.at(&path).into_iter();
+		let found: Vec<Place> = found
+			.map(|(folder, file)| Place { folder, file, line })
+			.collect();
+		(!found.is_empty()).then_some(found)
+	}
+
+	/// The places that a word names, with what stands around it or without, or
+	/// that its parts do.
+	fn of(&mut self, word: &str) -> Vec<Place> {
+		let trimmed = word.trim_matches(AROUND).trim_end_matches(AFTER);
+		let trimmed = trimmed.trim_end_matches(AROUND);
+		if let Some(found) = self.whole(word).or_else(|| self.whole(trimmed)) {
+			return found;
+		}
+		let parts = word.split(AROUND);
+		let parts = parts.map(|part| part.trim_end_matches(AFTER));
+		parts
+			.filter(|part| *part != word && *part != trimmed)
+			.filter_map(|part| self.whole(part))
+			.flatten()
+			.collect()
+	}
+}
+
+/// The places that some texts name, in their order, each once.
+#[must_use]
+pub fn places<T: AsRef<str>>(texts: &[T], folders: &Folders) -> Vec<Place> {
+	let mut looking = Looking {
+		folders,
+		files: vec![None; folders.near.len()],
+	};
+	let mut found: Vec<Place> = Vec::new();
+	let mut seen = HashSet::new();
+	let mut left = WORDS;
+	for text in texts {
+		let text = text.as_ref();
+		// A name with a space is known by what stands around it, or by having
+		// the text to itself.
+		let quoted = ['`', '"']
+			.into_iter()
+			.flat_map(|c| text.split(c).skip(1).step_by(2));
+		let spaced = std::iter::once(text.trim()).chain(quoted);
+		let mut spaced = spaced.filter(|it| {
+			it.len() <= LONGEST && it.contains(' ') && may_be_one(it)
+		});
+		let mut its: Vec<Place> =
+			spaced.find_map(|it| looking.whole(it)).unwrap_or_default();
+		if its.is_empty() {
+			let words = text.split_whitespace().filter(|it| seen.insert(*it));
+			for word in words.take(left).collect::<Vec<_>>() {
+				left -= 1;
+				its.extend(looking.of(word));
+			}
+		}
+		for place in its {
+			if !found.contains(&place) {
+				found.push(place);
+			}
+		}
+	}
+	// Named with a line and without, it is the line that is meant.
+	let lined: Vec<PathBuf> = found
+		.iter()
+		.filter(|it| it.line > 0)
+		.map(|it| it.file.clone())
+		.collect();
+	found.retain(|it| it.line > 0 || !lined.contains(&it.file));
+	found
+}
