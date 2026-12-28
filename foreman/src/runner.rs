@@ -484,6 +484,15 @@ fn signed(number: u64) -> i64 {
 /// # Errors
 /// That it was not started, and why.
 pub fn run(home: &Path, here: &Path, order: &Order) -> Result<i32> {
+	let done = run_it(home, here, order);
+	if let (Some(handed), Err(why)) = (order.handed, &done) {
+		handover::refuse(home, handed, &why.to_string());
+	}
+	done
+}
+
+/// See [`run`].
+fn run_it(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	let mut store = Store::open(&ask::record(home))?;
 	line::tidy(&mut store, Moment::now())?;
 	let plan = plan(home, &store, here, order)?;

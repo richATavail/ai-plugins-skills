@@ -15,7 +15,6 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use process_wrap::std::{ChildWrapper, CommandWrap};
 use rusqlite::{Connection, params};
 use serde_json::Value;
 
@@ -115,31 +114,104 @@ fn words_for(words: &[String], id: i64) -> Vec<String> {
 	all
 }
 
+/// A runner that was started, as far as it can be followed.
+struct Started {
+	/// Its process; `None` on Windows, which starts it for foreman.
+	#[cfg(unix)]
+	child: Box<dyn process_wrap::std::ChildWrapper>,
+}
+
+impl Started {
+	/// Whether it is known to be over.
+	fn is_over(&mut self) -> bool {
+		#[cfg(unix)]
+		return self.child.try_wait().is_ok_and(|it| it.is_some());
+		#[cfg(windows)]
+		false
+	}
+}
+
 /// Starts a runner that belongs to nobody: it goes on when the agent, the
 /// terminal or Claude Code that it was started from ends.
-fn detached(mut command: Command) -> std::io::Result<Box<dyn ChildWrapper>> {
-	command.stdin(Stdio::null());
-	#[cfg(unix)]
-	{
-		CommandWrap::from(command)
-			.wrap(process_wrap::std::ProcessSession)
-			.spawn()
+#[cfg(unix)]
+fn detached(here: &Path, words: &[String]) -> std::io::Result<Started> {
+	let mut command = Command::new(env::current_exe()?);
+	command
+		.args(words)
+		.current_dir(here)
+		.stdin(Stdio::null())
+		.stdout(Stdio::null())
+		.stderr(Stdio::null());
+	let child = process_wrap::std::CommandWrap::from(command)
+		.wrap(process_wrap::std::ProcessSession)
+		.spawn()?;
+	Ok(Started { child })
+}
+
+/// The same on Windows, where a process gets every handle that its starter
+/// could pass on. The output that an agent reads is one, so that its command
+/// would only seem to end with the job. One that the shell starts gets none.
+#[cfg(windows)]
+fn detached(here: &Path, words: &[String]) -> std::io::Result<Started> {
+	use std::os::windows::process::CommandExt;
+	/// `CREATE_NO_WINDOW`: a console of its own, which is not shown.
+	const OWN_CONSOLE: u32 = 0x0800_0000;
+	// By variables, so that nothing in them is read as a script.
+	let script = "$ErrorActionPreference = 'Stop'; Start-Process \
+		-WindowStyle Hidden -FilePath $env:FOREMAN_HANDS_TO \
+		-ArgumentList $env:FOREMAN_HANDS_WORDS \
+		-WorkingDirectory $env:FOREMAN_HANDS_IN";
+	let words: Vec<String> = words.iter().map(|it| quoted(it)).collect();
+	let done = Command::new("powershell.exe")
+		.args(["-NoProfile", "-NonInteractive", "-Command", script])
+		.env("FOREMAN_HANDS_TO", env::current_exe()?)
+		.env("FOREMAN_HANDS_WORDS", words.join(" "))
+		.env("FOREMAN_HANDS_IN", here)
+		.stdin(Stdio::null())
+		.creation_flags(OWN_CONSOLE)
+		.output()?;
+	if done.status.success() {
+		Ok(Started {})
+	} else {
+		let said = String::from_utf8_lossy(&done.stderr);
+		Err(std::io::Error::other(line(&said)))
 	}
-	#[cfg(windows)]
-	{
-		use std::os::windows::process::CommandExt;
-		/// `CREATE_NO_WINDOW`: a console of its own, which is not shown.
-		const OWN_CONSOLE: u32 = 0x0800_0000;
-		/// `CREATE_BREAKAWAY_FROM_JOB`: out of the job object that would end
-		/// it with who started it. Not every one lets a process go.
-		const BREAK_AWAY: u32 = 0x0100_0000;
-		command.creation_flags(OWN_CONSOLE | BREAK_AWAY);
-		if let Ok(child) = command.spawn() {
-			return Ok(Box::new(child));
+}
+
+/// A word as Windows programs read it from a line of several: in quotes, with
+/// those within it and the backslashes before one written so that they stay.
+#[cfg(any(windows, test))]
+fn quoted(word: &str) -> String {
+	let mut all = String::from("\"");
+	let mut slashes = 0;
+	for letter in word.chars() {
+		if letter == '\\' {
+			slashes += 1;
+			continue;
 		}
-		command.creation_flags(OWN_CONSOLE);
-		CommandWrap::from(command).spawn()
+		let before = if letter == '"' {
+			slashes * 2 + 1
+		} else {
+			slashes
+		};
+		all.extend(std::iter::repeat_n('\\', before));
+		slashes = 0;
+		all.push(letter);
 	}
+	all.extend(std::iter::repeat_n('\\', slashes * 2));
+	all.push('"');
+	all
+}
+
+/// The file in which a runner says why it did not take a job.
+fn refusal(home: &Path, handed: i64) -> std::path::PathBuf {
+	home.join(format!(".claude/foreman/logs/handed-{handed}.txt"))
+}
+
+/// Says why a job was not taken over, for who handed it over and waits for
+/// that.
+pub fn refuse(home: &Path, handed: i64, why: &str) {
+	let _ = fs::write(refusal(home, handed), why);
 }
 
 /// Hands a job over to a runner of its own, and returns once that is in line.
@@ -176,50 +248,42 @@ pub fn give(
 	)?;
 	let id = write.last_insert_rowid();
 	write.commit()?;
-	let logs = home.join(".claude/foreman/logs");
-	let said = logs.join(format!("handed-{id}.txt"));
-	let started = fs::create_dir_all(&logs)
-		.and_then(|()| File::create(&said))
-		.and_then(|out| {
-			let mut command = Command::new(env::current_exe()?);
-			command
-				.args(words_for(&order.words, id))
-				.current_dir(here)
-				.stdout(out.try_clone()?)
-				.stderr(out);
-			detached(command)
-		});
+	let said = refusal(home, id);
+	let _ = fs::remove_file(&said);
+	let started = fs::create_dir_all(home.join(".claude/foreman/logs"))
+		.and_then(|()| detached(here, &words_for(&order.words, id)));
 	let mut why = String::new();
 	let mut job: Option<i64> = None;
 	match started {
 		Err(error) => why = error.to_string(),
-		Ok(mut child) => {
+		Ok(mut runner) => {
 			let begun = Instant::now();
 			while begun.elapsed() < TAKEN_WITHIN {
 				// First: a short job may be over by now.
-				let is_over = child.try_wait().is_ok_and(|it| it.is_some());
+				let is_over = runner.is_over();
 				job = store.read().query_row(
 					"SELECT job FROM handoffs WHERE id = ?1",
 					[id],
 					|row| row.get(0),
 				)?;
-				if job.is_some() || is_over {
+				why = fs::read_to_string(&said).unwrap_or_default();
+				if job.is_some() || is_over || !why.is_empty() {
 					break;
 				}
 				thread::sleep(Duration::from_millis(100));
 			}
-			if job.is_none() {
-				let _ = child.start_kill();
-				let _ = child.wait();
-				why = fs::read_to_string(&said).unwrap_or_default();
-			}
 		}
 	}
+	let _ = fs::remove_file(&said);
 	let Some(job) = job else {
 		let write = store.write()?;
 		write.execute("DELETE FROM handoffs WHERE id = ?1", [id])?;
 		write.commit()?;
-		let why = why.trim().trim_start_matches("foreman: ");
+		let why = if why.is_empty() {
+			"its runner did not begin"
+		} else {
+			&why
+		};
 		return refused(format!("the job was not taken over: {why}"));
 	};
 	let next = if only_failed {
@@ -522,6 +586,19 @@ mod tests {
 				"y"
 			]
 		);
+	}
+
+	#[test]
+	fn words_stay_as_they_are_on_windows() {
+		for (word, line) in [
+			("a b", r#""a b""#),
+			(r"C:\a b\", r#""C:\a b\\""#),
+			(r#"say "x""#, r#""say \"x\"""#),
+			(r#"a\"b"#, r#""a\\\"b""#),
+			("", r#""""#),
+		] {
+			assert_eq!(quoted(word), line);
+		}
 	}
 
 	#[test]
