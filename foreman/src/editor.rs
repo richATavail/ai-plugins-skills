@@ -345,6 +345,43 @@ pub fn find(
 	Ok(found)
 }
 
+/// Finds a program that the person named in their settings: by its bare name, or
+/// its whole path, which may begin with their own folder's `~/`.
+///
+/// # Errors
+/// That there is none, or that a bare name leads into the project, by a folder
+/// of it on `PATH`: what lies there may have come with a clone.
+pub(crate) fn program(
+	root: &Path,
+	named: &str,
+	places: &Places,
+) -> Result<PathBuf, String> {
+	let own = named.strip_prefix("~/").zip(places.home.as_ref());
+	let none = || format!("there is no program {named}");
+	if let Some((rest, home)) = own {
+		let path = home.join(rest);
+		return path.is_file().then_some(path).ok_or_else(none);
+	}
+	let path = Path::new(named);
+	if path.is_absolute() {
+		return path.is_file().then(|| path.to_owned()).ok_or_else(none);
+	}
+	let found = places.on_path(named).ok_or_else(none)?;
+	// Where it was found, and not what a link there leads to: the person may
+	// have linked what they build here to a folder of their own.
+	let folder = real(found.parent().unwrap_or(&found));
+	let mut trees = crate::git::worktrees(root).into_iter();
+	if folder.starts_with(real(root))
+		|| trees.any(|it| folder.starts_with(real(Path::new(&it.folder))))
+	{
+		return Err(format!(
+			"{named} lies inside the project; name it by its whole path if you \
+			 mean that one"
+		));
+	}
+	Ok(found)
+}
+
 /// The name of an editor by the program that starts it.
 #[must_use]
 pub fn name(editor: &Path) -> String {

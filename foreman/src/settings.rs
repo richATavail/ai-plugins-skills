@@ -28,6 +28,18 @@ const TRACKED: &str = ".claude/foreman.toml";
 /// Where the person's own for a project lies.
 const LOCAL: &str = ".claude/foreman.local.toml";
 
+/// The names that the tabs of this program's own have.
+const TAKEN: [&str; 3] = ["foreman", "ledger", "reviews"];
+
+/// Another program with a screen of its own, which gets a tab in the view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Program {
+	/// What its tab is called.
+	pub name: String,
+	/// The program, by its bare name or its whole path, and what it is given.
+	pub command: Vec<String>,
+}
+
 /// What is in force for a project.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
@@ -86,6 +98,9 @@ pub struct Settings {
 	pub steps: BTreeMap<&'static str, Vec<Step>>,
 	/// With which programs files are opened from the view.
 	pub open: Wishes,
+	/// The other programs that have a tab. Only the person's own file names
+	/// any: each of a project's could come with a clone.
+	pub screens: Vec<Program>,
 	/// What was not understood or not allowed, each naming its file.
 	pub mistakes: Vec<String>,
 }
@@ -119,6 +134,7 @@ impl Default for Settings {
 			after_landing: Vec::new(),
 			steps: BTreeMap::new(),
 			open: Wishes::default(),
+			screens: Vec::new(),
 			mistakes: Vec::new(),
 		}
 	}
@@ -225,6 +241,83 @@ impl Reading<'_> {
 		};
 		// Of the files that are read, the later ones count first.
 		of.insert(0, wish);
+	}
+
+	/// The other programs that get a tab.
+	fn screens(&mut self, value: &Value) {
+		if self.is_tracked || self.file == LOCAL {
+			self.wrong(
+				"screens is ignored, since a project may not name programs to \
+				 run; set it in your own ~/.claude/foreman.toml",
+			);
+			return;
+		}
+		let all = value.as_array().and_then(|all| {
+			all.iter().map(Value::as_table).collect::<Option<Vec<_>>>()
+		});
+		let Some(all) = all else {
+			self.wrong(
+				"each of the screens has to be a [[screens]] of its own, with a \
+				 name and a command",
+			);
+			return;
+		};
+		for (at, one) in (1..).zip(all) {
+			match self.screen(at, one) {
+				Ok(program) => self.into.screens.push(program),
+				Err(why) => self.wrong(&format!("[[screens]]: {why}")),
+			}
+		}
+	}
+
+	/// One of them, the how manyth it may be; or what is wrong with it.
+	fn screen(&self, at: usize, one: &Table) -> Result<Program, String> {
+		// It stands on one line, with nothing that a terminal acts on.
+		let name = one.get("name").and_then(Value::as_str).map(line);
+		let Some(name) = name.filter(|it| !it.is_empty()) else {
+			let which = if at == 1 {
+				"the first".to_owned()
+			} else {
+				format!("number {at}")
+			};
+			return Err(format!("{which} has no name, which has to be a text"));
+		};
+		let known = ["name", "command"];
+		if let Some(key) = one.keys().find(|key| !known.contains(&key.as_str()))
+		{
+			return Err(format!("{name}: there is no key {key}"));
+		}
+		let is_same = |other: &str| other.to_lowercase() == name.to_lowercase();
+		let mut others = self.into.screens.iter().map(|it| it.name.as_str());
+		if TAKEN.into_iter().any(is_same) || others.any(is_same) {
+			return Err(format!("the name {name} is taken by another tab"));
+		}
+		// As it is written: what a program is given may hold anything.
+		let command = one.get("command").and_then(Value::as_array);
+		let command = command.and_then(|all| {
+			all.iter()
+				.map(|it| it.as_str().map(str::to_owned))
+				.collect::<Option<Vec<_>>>()
+		});
+		let command = command
+			.filter(|all| all.first().is_some_and(|it| !it.trim().is_empty()))
+			.ok_or_else(|| {
+				format!(
+					"{name} has no command, which has to be a list of texts, \
+					 such as [\"{name}\", \"view\"]"
+				)
+			})?;
+		let program = &command[0];
+		// Any other would be sought in the project's folder.
+		if program.contains(['/', '\\'])
+			&& !program.starts_with("~/")
+			&& !Path::new(program).is_absolute()
+		{
+			return Err(format!(
+				"the program of {name} has to be a bare name or a whole path"
+			));
+		}
+		Ok(Program { name, command })
 	}
 
 	/// One setting, by the table it is in and its own name.
@@ -458,6 +551,7 @@ impl Settings {
 		};
 		for (table, values) in &tables {
 			match values.as_table() {
+				_ if table == "screens" => reading.screens(values),
 				Some(values) if table == "open" => reading.open(values),
 				Some(values) => {
 					for (key, value) in values {
@@ -585,6 +679,11 @@ impl Settings {
 			format!("do = {}", list(&self.after_landing)),
 		]);
 		lines.extend(self.open_toml());
+		lines.extend(self.screens.iter().map(|it| {
+			let name = Value::from(it.name.as_str());
+			let command = Value::from(it.command.clone());
+			format!("\n[[screens]]\nname = {name}\ncommand = {command}")
+		}));
 		lines.extend(self.turned_off.iter().map(|tool| {
 			format!("\n# NOTE {}, whatever is set here", tool.words())
 		}));
@@ -795,6 +894,76 @@ mod tests {
 			"handoff.read",
 		] {
 			assert!(told.contains(name), "{name} is not in {told}");
+		}
+	}
+
+	#[test]
+	fn other_programs_are_only_the_persons_to_name() {
+		let set = "[[screens]]\nname = \"wovenspec\"\n\
+			command = [\"wovenspec\", \"view\", \"; touch x\"]\n\
+			[[screens]]\nname = \"Notes\"\ncommand = [\"/opt/my notes\"]\n";
+		let settings = from(set, set, set);
+		assert_eq!(
+			settings.screens,
+			[
+				Program {
+					name: "wovenspec".to_owned(),
+					command: ["wovenspec", "view", "; touch x"]
+						.map(str::to_owned)
+						.to_vec(),
+				},
+				Program {
+					name: "Notes".to_owned(),
+					command: vec!["/opt/my notes".to_owned()],
+				},
+			]
+		);
+		// Of each of the project's files it is said once.
+		let told = &settings.mistakes;
+		assert_eq!(told.len(), 2, "{told:?}");
+		for (said, file) in told.iter().zip([TRACKED, LOCAL]) {
+			assert!(said.starts_with(&format!("{file}: screens")), "{said}");
+			assert!(said.contains("your own ~/.claude/foreman.toml"));
+		}
+		assert_eq!(from("", set, set).screens, []);
+		let again = from(&settings.to_toml(), "", "");
+		assert_eq!(again.screens, settings.screens);
+		assert_eq!(again.mistakes, Vec::<String>::new());
+	}
+
+	#[test]
+	fn a_program_that_is_set_wrongly_is_named_and_costs_only_itself() {
+		let good = "[[screens]]\nname = \"Good\"\ncommand = [\"good\"]\n";
+		for (wrong, said) in [
+			("command = [\"x\"]", "the first has no name"),
+			("name = \" \"\ncommand = [\"x\"]", "the first has no name"),
+			("name = 3\ncommand = [\"x\"]", "the first has no name"),
+			("name = \"x\"", "x has no command"),
+			("name = \"x\"\ncommand = []", "x has no command"),
+			("name = \"x\"\ncommand = [\"\"]", "x has no command"),
+			("name = \"x\"\ncommand = \"x view\"", "x has no command"),
+			("name = \"x\"\ncommand = [\"x\", 3]", "x has no command"),
+			("name = \"x\"\ncommand = [\"./x\"]", "a whole path"),
+			("name = \"x\"\ncommand = [\"bin/x\"]", "a whole path"),
+			("name = \"x\"\ncommand = [\"x\"]\nkey = \"x\"", "no key"),
+			("name = \"ledger\"\ncommand = [\"x\"]", "ledger is taken"),
+			("name = \"Foreman\"\ncommand = [\"x\"]", "Foreman is taken"),
+		] {
+			let settings =
+				from(&format!("[[screens]]\n{wrong}\n{good}"), "", "");
+			let names = settings.screens.iter().map(|it| it.name.as_str());
+			assert_eq!(names.collect::<Vec<_>>(), ["Good"], "{wrong}");
+			let told = settings.mistakes.join("\n");
+			assert_eq!(settings.mistakes.len(), 1, "{wrong}: {told}");
+			assert!(told.contains(said), "{wrong}: {told}");
+		}
+		let settings = from(&format!("{good}{good}"), "", "");
+		assert_eq!(settings.screens.len(), 1);
+		assert!(settings.mistakes[0].contains("Good is taken"));
+		for one in ["[screens]\nname = \"x\"\n", "screens = [3]\n"] {
+			let settings = from(one, "", "");
+			assert_eq!(settings.screens, []);
+			assert!(settings.mistakes[0].contains("[[screens]]"), "{one}");
 		}
 	}
 

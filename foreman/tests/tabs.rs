@@ -13,6 +13,7 @@ use std::{
 	fs,
 	os::unix::fs::PermissionsExt,
 	path::{Path, PathBuf},
+	process::Command,
 	thread,
 	time::{Duration, Instant},
 };
@@ -149,20 +150,26 @@ fn what_is_typed_survives_all_the_tabs_and_is_asked_about_at_the_end() {
 	let top = text.lines().next().unwrap_or_default().trim_end();
 	assert!(top.ends_with("app"), "{top}");
 	type_answer(&mut shown, &id);
+	// Pasted text is for what is shown, whatever a key of it would do.
+	shown.press("\x1b[200~ ] pasted\x1b[201~");
+	shown.see("a [half] thought ] pasted");
 	shown.press(ESC);
 	shown.lose("a [half] thought");
 	shown.press("]");
 	shown.see("[Reviews 2]");
+	shown.press("\x1b[200~elsewhere\x1b[201~");
 	shown.press("]");
 	shown.see("[foreman]");
 	shown.see("Retry it");
+	shown.press("\x1b[200~elsewhere\x1b[201~");
 	shown.press("[");
 	shown.see("[Reviews 2]");
 	shown.press("[");
 	shown.see("[Ledger 1]");
 	settle(&mut shown);
 	shown.press("3");
-	shown.see("a [half] thought");
+	let text = shown.see("a [half] thought ] pasted");
+	assert!(!text.contains("elsewhere"), "{text}");
 	// Leaving the tab with it still open loses nothing, and asks nothing.
 	shown.click("foreman");
 	shown.see("Retry it");
@@ -406,6 +413,110 @@ fn a_tool_that_is_turned_off_has_no_tab() {
 	shown.quit();
 }
 
+/// Sets other programs of the person's: each its name and its command, as they
+/// are written in the settings.
+fn programs(folder: &Path, all: &[(&str, &str)]) {
+	let all = all.iter().map(|(name, command)| {
+		format!("[[screens]]\nname = \"{name}\"\ncommand = {command}\n")
+	});
+	let path = folder.join(".claude/foreman.toml");
+	fs::create_dir_all(path.parent().expect("a folder")).expect("made");
+	fs::write(path, all.collect::<String>()).expect("it is written");
+}
+
+#[test]
+fn another_program_has_the_window_until_it_ends() {
+	let ground = Ground::new();
+	let [id] = questions(&ground, ["Which port?"]);
+	let bin = ground.folder.join("bin");
+	script(
+		&bin.join("woven"),
+		"echo \"WOVEN $# $1 $2 IN $(pwd -P)\"\nread key\nexit $key",
+	);
+	script(&bin.join("last"), "echo THE LAST ONE\nexec sleep 60");
+	// Of the project's own nothing is run, and it is said.
+	script(&bin.join("theirs"), "touch \"$HOME/theirs\"");
+	programs(&ground.root, &[("theirs", "[\"theirs\"]")]);
+	programs(
+		&home(&ground),
+		&[
+			("woven", "[\"woven\", \"view\", \"; touch x\"]"),
+			("last", "[\"last\"]"),
+		],
+	);
+	let mut shown = Shown::of(&ground, (160, 40), Some(&bin));
+	shown.see(" [foreman]  Ledger 1   woven   last ");
+	let text = shown.see("screens is ignored");
+	assert!(!text.contains(" theirs "), "{text}");
+	type_answer(&mut shown, &id);
+	shown.press(ESC);
+	shown.see("[Ledger 1]");
+	shown.click("woven");
+	let root = ground.root.canonicalize().expect("it is there");
+	let text = shown.see("WOVEN 2 view ; touch x IN");
+	let flat = text.replace('\n', "");
+	assert!(flat.contains(&root.display().to_string()), "{text}");
+	assert!(
+		!text.contains("[foreman]"),
+		"it has the whole window: {text}"
+	);
+	shown.press("0\n");
+	shown.see(" [foreman] ");
+	// One that ends with an error is told of.
+	shown.click("woven");
+	shown.see("WOVEN 2");
+	shown.press("3\n");
+	shown.see("woven ended with an error");
+	// The keys go on from where they were, though foreman's tab is shown, and
+	// what ends a program by its terminal ends only that.
+	shown.press("]");
+	shown.see("THE LAST ONE");
+	settle(&mut shown);
+	shown.press("\x03");
+	shown.see(" [foreman] ");
+	settle(&mut shown);
+	shown.press("]");
+	shown.see("[Ledger 1]");
+	settle(&mut shown);
+	shown.press("3");
+	let text = shown.see("a [half] thought");
+	assert!(text.contains(&id), "{text}");
+	assert!(!ground.root.join("x").exists());
+	assert!(!home(&ground).join("theirs").exists());
+	shown.press("\x03");
+	shown.see("Quit, and lose");
+	shown.press("y");
+	shown.ends();
+}
+
+#[test]
+fn a_program_that_is_not_there_or_is_the_projects_is_not_run() {
+	let ground = Ground::new();
+	let own = ground.root.join("bin");
+	script(&own.join("woven"), "echo FROM THE PROJECT\nread key");
+	let whole = own.join("woven");
+	programs(
+		&home(&ground),
+		&[
+			("bare", "[\"woven\"]"),
+			("gone", "[\"no-such-program\"]"),
+			("whole", &format!("[{:?}]", whole.display().to_string())),
+		],
+	);
+	let mut shown = Shown::of(&ground, (160, 40), Some(&own));
+	shown.see(" [foreman]  bare   gone   whole ");
+	shown.click("bare");
+	shown.see("bare was not started: woven lies inside the project");
+	shown.click("gone");
+	shown.see("gone was not started: there is no program no-such-program");
+	// Named by its whole path it is the person's own choice.
+	shown.click("whole");
+	shown.see("FROM THE PROJECT");
+	shown.press("\n");
+	shown.see(" [foreman] ");
+	shown.quit();
+}
+
 /// The tabs of a folder that is gone say so, and the rest goes on.
 #[test]
 fn a_projects_folder_may_go_while_it_is_shown() {
@@ -431,6 +542,34 @@ fn a_projects_folder_may_go_while_it_is_shown() {
 	shown.press("[");
 	shown.see("[foreman]");
 	shown.quit();
+}
+
+/// Told to stop from outside, it ends by itself, also after another program had
+/// the terminal.
+#[test]
+fn it_ends_when_it_is_told_to() {
+	for has_program in [false, true] {
+		let ground = Ground::new();
+		let bin = ground.folder.join("bin");
+		script(&bin.join("other"), "echo THE OTHER\nread key");
+		programs(&home(&ground), &[("other", "[\"other\"]")]);
+		let mut shown = Shown::of(&ground, (120, 40), Some(&bin));
+		shown.see(" [foreman]  other ");
+		if has_program {
+			shown.press("]");
+			shown.see("THE OTHER");
+		}
+		let id = shown.child.process_id().expect("it runs").to_string();
+		let told = Command::new("kill").arg(id).status();
+		assert!(told.expect("it is told").success());
+		if has_program {
+			// What has the terminal is let finish.
+			thread::sleep(Duration::from_millis(1500));
+			assert!(shown.child.try_wait().expect("asked").is_none());
+			shown.press("\n");
+		}
+		shown.ends();
+	}
 }
 
 /// Whoever runs the view may keep word of its terminal's closing to itself. It

@@ -45,6 +45,11 @@ process-wrap = { version = "11", default-features = false, features = ["std", "p
 [target.'cfg(target_os = "macos")'.dependencies]
 libproc = "0.15"
 
+# Telling an interrupt by the terminal from being told to stop, which ctrlc does
+# not. crossterm brings it already.
+[target.'cfg(unix)'.dependencies]
+signal-hook = "0.3"
+
 [dev-dependencies]
 # A terminal for the tests, and what is on its screen.
 portable-pty = "0.9"

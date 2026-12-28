@@ -51,7 +51,7 @@ use crate::{
 	piece::{self, Subject, Which},
 	project::{self, name as project_name},
 	session,
-	settings::Settings,
+	settings::{Program, Settings},
 	store::Store,
 	text::{Moment, counted},
 	trouble::Result,
@@ -214,6 +214,19 @@ fn take_over() -> io::Result<DefaultTerminal> {
 	Ok(terminal)
 }
 
+/// How another program went that had the terminal, in words where it went wrong.
+fn went(ran: io::Result<ExitStatus>) -> std::result::Result<(), String> {
+	match ran {
+		Ok(status) if status.success() => Ok(()),
+		// What it said went with the screen it said it on.
+		Ok(status) => Err(format!(
+			"ended with an error ({status}). Start it by itself to see what it \
+			 says."
+		)),
+		Err(error) => Err(format!("could not be started: {error}.")),
+	}
+}
+
 /// Leaves the terminal to another program until that ends, and takes it again.
 /// Gives how that went.
 fn lend(
@@ -258,6 +271,7 @@ impl Running {
 							let tools =
 								tabs::tools(&self.home, &found.state.settings);
 							self.tabs.hear(&found.state, tools);
+							self.tabs.has_others(&found.state.settings.screens);
 							self.found = Some(found);
 							has_any = true;
 						}
@@ -792,6 +806,7 @@ impl Running {
 				let settings = Settings::of(&self.home, root);
 				let tools = tabs::tools(&self.home, &settings);
 				self.tabs.at_project(&self.wanted.project, tools);
+				self.tabs.has_others(&settings.screens);
 				self.want();
 				return Ok(true);
 			}
@@ -828,13 +843,58 @@ impl Running {
 
 	/// Goes to another tab by this. The work may stand otherwise once the person
 	/// is back from a tool.
-	fn change_tab(&mut self, go: impl FnOnce(&mut Tabs)) -> Next {
+	fn change_tab(
+		&mut self,
+		go: impl FnOnce(&mut Tabs),
+		terminal: &mut DefaultTerminal,
+	) -> io::Result<Next> {
 		let before = self.tabs.at();
 		go(&mut self.tabs);
-		if self.tabs.at() != before && self.tabs.at() == At::Foreman {
+		let due = self.tabs.due();
+		let is_changed = self.tabs.at() != before || due.is_some();
+		if let Some(program) = due {
+			self.run_other(&program, terminal)?;
+		}
+		if is_changed && self.tabs.at() == At::Foreman {
 			self.want();
 		}
-		Next::Draw
+		Ok(Next::Draw)
+	}
+
+	/// Runs another program of the person's in this terminal and the project's
+	/// folder until it is over. No shell reads its command.
+	fn run_other(
+		&mut self,
+		program: &Program,
+		terminal: &mut DefaultTerminal,
+	) -> io::Result<()> {
+		let (name, root) = (&program.name, Path::new(&self.wanted.project));
+		let Some((first, rest)) = program.command.split_first() else {
+			return Ok(());
+		};
+		let places = Places::here(Some(self.home.clone()));
+		let found = editor::program(root, first, &places).and_then(|found| {
+			// Else it would be said that there is no such program.
+			let is_there = root.is_dir();
+			let none = || "the project's folder is gone".to_owned();
+			is_there.then_some(found).ok_or_else(none)
+		});
+		let path = match found {
+			Ok(path) => path,
+			Err(why) => {
+				self.control
+					.say(format!("{name} was not started: {why}"), true);
+				return Ok(());
+			}
+		};
+		let mut command = Command::new(path);
+		command.args(rest).current_dir(root);
+		self.has_lent = true;
+		let ran = lend(terminal, &mut command, &self.is_away)?;
+		if let Err(why) = went(ran) {
+			self.control.say(format!("{name} {why}"), true);
+		}
+		Ok(())
 	}
 
 	/// Takes one event, and gives it to the tab that is shown unless it is for
@@ -861,7 +921,8 @@ impl Running {
 					KeyCode::Char(way @ ('[' | ']'))
 						if !self.tabs.is_alone() && !self.is_writing() =>
 					{
-						return Ok(self.change_tab(|it| it.step(way == '[')));
+						return self
+							.change_tab(|it| it.step(way == '['), terminal);
 					}
 					_ => {}
 				}
@@ -880,10 +941,10 @@ impl Running {
 					let is_left =
 						mouse.kind == MouseEventKind::Down(MouseButton::Left);
 					let at = self.tabs.tab_at(mouse.column);
-					return Ok(match at.filter(|_| is_left) {
-						Some(at) => self.change_tab(|it| it.go(at)),
-						None => Next::Go,
-					});
+					return match at.filter(|_| is_left) {
+						Some(at) => self.change_tab(|it| it.go(at), terminal),
+						None => Ok(Next::Go),
+					};
 				}
 				if self.tabs.at() == At::Foreman {
 					// Its own rows begin beneath the line.
@@ -898,21 +959,13 @@ impl Running {
 		Ok(match self.tabs.take(event) {
 			Asks::Of(Want::Stay) => Next::Go,
 			Asks::Of(Want::Pause) => Next::Draw,
-			Asks::Of(Want::Leave) => self.change_tab(|it| it.go(At::Foreman)),
+			Asks::Of(Want::Leave) => {
+				self.change_tab(|it| it.go(At::Foreman), terminal)?
+			}
 			Asks::Of(Want::Lend(mut command)) => {
 				self.has_lent = true;
-				let came = match lend(terminal, &mut command, &self.is_away)? {
-					Ok(status) if status.success() => Ok(()),
-					// What it said went with the screen it said it on.
-					Ok(status) => Err(format!(
-						"ended with an error ({status}). Start it by itself to \
-						 see what it says."
-					)),
-					Err(error) => {
-						Err(format!("could not be started: {error}."))
-					}
-				};
-				self.tabs.is_back(came);
+				let ran = lend(terminal, &mut command, &self.is_away)?;
+				self.tabs.is_back(went(ran));
 				Next::Draw
 			}
 			Asks::OwnProgram => {
@@ -1053,6 +1106,51 @@ fn log_end(path: &Path) -> Vec<String> {
 	}
 }
 
+/// Has the view end once it is told to stop from outside, as `q` does; and where
+/// a closed terminal gives no more keys, it ends all the same.
+///
+/// An interrupt is no such word: while the view has the terminal, ctrl-c is a
+/// key like any other. It comes only where another program has the terminal,
+/// which gives it to all that runs there, and is meant for that one.
+fn ends_when_told(is_ended: &Arc<AtomicBool>, is_away: &Arc<AtomicBool>) {
+	let (is_ended, is_away) = (Arc::clone(is_ended), Arc::clone(is_away));
+	when_told(move || {
+		is_ended.store(true, Ordering::Relaxed);
+		// Whatever has the terminal is told by itself; the view ends after it.
+		if is_away.load(Ordering::Relaxed) {
+			return;
+		}
+		thread::sleep(Duration::from_secs(1));
+		put_back();
+		let _ = ratatui::try_restore();
+		process::exit(1);
+	});
+}
+
+/// Calls this, on a thread of its own, once the program is told to stop, and
+/// keeps an interrupt from ending it.
+#[cfg(unix)]
+fn when_told(told: impl Fn() + Send + 'static) {
+	use signal_hook::{
+		consts::{SIGHUP, SIGINT, SIGTERM},
+		iterator::Signals,
+	};
+	// Where it cannot be had, each ends the view at once, as any program.
+	if let Ok(mut signals) = Signals::new([SIGHUP, SIGINT, SIGTERM]) {
+		thread::spawn(move || {
+			let all = signals.forever();
+			all.filter(|it| *it != SIGINT).for_each(|_| told());
+		});
+	}
+}
+
+/// The same on Windows, where nothing but an interrupt is told in time: it ends
+/// a program itself when it closes its terminal.
+#[cfg(not(unix))]
+fn when_told(_: impl Fn() + Send + 'static) {
+	let _ = ctrlc::set_handler(|| {});
+}
+
 /// Shows the work in this terminal until the person quits. It opens at the
 /// project of the folder it is started in, or where that has no work but
 /// others do, at the projects.
@@ -1089,8 +1187,10 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 	let is_away = Arc::new(AtomicBool::new(false));
 	let (tell, came) = channel();
 	let project = Path::new(&wanted.project);
-	let tools = tabs::tools(home, &Settings::of(home, project));
-	let tabs = Tabs::new(tabs::maker(home), &wanted.project, tools);
+	let settings = Settings::of(home, project);
+	let tools = tabs::tools(home, &settings);
+	let mut tabs = Tabs::new(tabs::maker(home), &wanted.project, tools);
+	tabs.has_others(&settings.screens);
 	let mut running = Running {
 		home: home.to_owned(),
 		record,
@@ -1111,20 +1211,7 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 		settings_seen: None,
 	};
 	running.look_at_settings();
-	let ends = Arc::clone(&is_ended);
-	// Being told to stop from outside ends it as `q` does; and where a closed
-	// terminal gives no more keys, it ends all the same.
-	let _ = ctrlc::set_handler(move || {
-		ends.store(true, Ordering::Relaxed);
-		// Whatever has the terminal is told by itself; the view ends after it.
-		if is_away.load(Ordering::Relaxed) {
-			return;
-		}
-		thread::sleep(Duration::from_secs(1));
-		put_back();
-		let _ = ratatui::try_restore();
-		process::exit(1);
-	});
+	ends_when_told(&is_ended, &is_away);
 	// Ratatui puts its own hook before this one.
 	let hook = std::panic::take_hook();
 	std::panic::set_hook(Box::new(move |info| {

@@ -26,7 +26,10 @@ use super::{
 	wrap::{width, wrap},
 };
 use crate::{
-	fault::guarded, link, project::name as project_name, settings::Settings,
+	fault::guarded,
+	link,
+	project::name as project_name,
+	settings::{Program, Settings},
 	state::State,
 };
 
@@ -43,17 +46,9 @@ pub(crate) enum At {
 	Ledger,
 	/// The reviews.
 	Reviews,
-}
-
-impl At {
-	/// What its tab is called.
-	const fn name(self) -> &'static str {
-		match self {
-			Self::Foreman => "foreman",
-			Self::Ledger => "Ledger",
-			Self::Reviews => "Reviews",
-		}
-	}
+	/// Another program of the person's, by its place among them. It is never
+	/// shown itself: it gets the whole window, and foreman is there after it.
+	Other(usize),
 }
 
 /// What a tool's screen is to show when the person comes to it from a row of
@@ -165,7 +160,9 @@ pub(crate) fn maker(home: &Path) -> Maker {
 	Box::new(move |at, project| {
 		let own = |tool: &str| home.join(format!(".claude/{tool}/view.toml"));
 		Ok(match at {
-			At::Foreman => return Err("it has no screen of its own".into()),
+			At::Foreman | At::Other(_) => {
+				return Err("it has no screen of its own".into());
+			}
 			At::Ledger => Box::new(LedgerScreen::new(
 				link::ledger::database(&home),
 				own("ledger-pane"),
@@ -226,6 +223,13 @@ pub(crate) struct Tabs {
 	project: String,
 	/// The tools that have a tab.
 	tools: Vec<At>,
+	/// The other programs that have one, after those.
+	others: Vec<Program>,
+	/// The last of them that was gone to, from which the keys go on while
+	/// foreman's own tab is shown after it.
+	last: Option<At>,
+	/// The one that is to run now.
+	due: Option<Program>,
 	/// How much is open in each, as the record tells it: for one whose
 	/// screen was not made yet.
 	counts: BTreeMap<At, usize>,
@@ -248,6 +252,9 @@ impl Tabs {
 			make,
 			project: project.to_owned(),
 			tools,
+			others: Vec::new(),
+			last: None,
+			due: None,
 			counts: BTreeMap::new(),
 			at: At::Foreman,
 			kept: BTreeMap::new(),
@@ -265,12 +272,35 @@ impl Tabs {
 	/// Whether there is nothing but this program's own view, which then has no
 	/// line above it.
 	pub(crate) const fn is_alone(&self) -> bool {
-		self.tools.is_empty()
+		self.tools.is_empty() && self.others.is_empty()
 	}
 
-	/// Whether a tool has a tab.
-	pub(crate) fn has(&self, at: At) -> bool {
-		at == At::Foreman || self.tools.contains(&at)
+	/// Whether there is such a tab.
+	fn has(&self, at: At) -> bool {
+		self.all().any(|it| it == at)
+	}
+
+	/// Takes which other programs the person has a tab for.
+	pub(crate) fn has_others(&mut self, others: &[Program]) {
+		if self.others != others {
+			others.clone_into(&mut self.others);
+			self.last = None;
+		}
+	}
+
+	/// The other program that the person went to, once: it is to run now.
+	pub(crate) const fn due(&mut self) -> Option<Program> {
+		self.due.take()
+	}
+
+	/// What a tab is called.
+	fn name(&self, at: At) -> &str {
+		match at {
+			At::Foreman => "foreman",
+			At::Ledger => "Ledger",
+			At::Reviews => "Reviews",
+			At::Other(at) => self.others.get(at).map_or("", |it| &it.name),
+		}
 	}
 
 	/// Shows another project's from now on. What there is of the last is kept.
@@ -308,10 +338,17 @@ impl Tabs {
 		self.kept.get(&self.key())
 	}
 
-	/// Goes to a tab.
-	pub(crate) fn go(&mut self, at: At) {
+	/// Goes to a tab. To that of another program it goes by foreman's own: see
+	/// [`Self::due`].
+	pub(crate) fn go(&mut self, mut at: At) {
 		if !self.has(at) {
 			return;
+		}
+		self.last = None;
+		if let At::Other(place) = at {
+			self.last = Some(at);
+			self.due = self.others.get(place).cloned();
+			at = At::Foreman;
 		}
 		self.at = at;
 		(self.scroll, self.said) = (0, None);
@@ -345,14 +382,22 @@ impl Tabs {
 	/// Goes to the next tab, or to the one before.
 	pub(crate) fn step(&mut self, is_back: bool) {
 		let all: Vec<At> = self.all().collect();
-		let at = all.iter().position(|one| *one == self.at).unwrap_or(0);
+		let from = self.last.unwrap_or(self.at);
 		let by = if is_back { all.len() - 1 } else { 1 };
-		self.go(all[(at + by) % all.len()]);
+		let mut at = all.iter().position(|one| *one == from).unwrap_or(0);
+		at = (at + by) % all.len();
+		// After another program foreman's own is shown already.
+		if self.last.is_some() && all[at] == At::Foreman {
+			at = (at + by) % all.len();
+		}
+		self.go(all[at]);
 	}
 
 	/// Every tab, from the left.
 	fn all(&self) -> impl Iterator<Item = At> {
-		std::iter::once(At::Foreman).chain(self.tools.iter().copied())
+		std::iter::once(At::Foreman)
+			.chain(self.tools.iter().copied())
+			.chain((0..self.others.len()).map(At::Other))
 	}
 
 	/// Goes to a tool for something that it is to show.
@@ -554,7 +599,7 @@ impl Tabs {
 		for at in self.all() {
 			let count = self.count(at).filter(|count| *count > 0);
 			let count = count.map_or_else(String::new, |it| format!(" {it}"));
-			let name = at.name();
+			let name = self.name(at);
 			let (text, tag) = if at == self.at {
 				(format!("[{name}{count}]"), Tag::Heading)
 			} else {
@@ -786,7 +831,7 @@ mod tests {
 		let (tell, at_what) = (Rc::clone(&told), Rc::clone(&panics_at));
 		let make: Maker = Box::new(move |at, project| {
 			let screen = StandIn {
-				of: at.name().to_owned(),
+				of: format!("{at:?}"),
 				project: project.to_owned(),
 				text: String::new(),
 				panics_at: Rc::clone(&at_what),
@@ -925,6 +970,44 @@ mod tests {
 		assert_eq!(tabs.at(), At::Foreman);
 		tabs.go(At::Ledger);
 		assert_eq!(tabs.at(), At::Foreman);
+	}
+
+	#[test]
+	fn the_keys_reach_every_other_program() {
+		let (mut tabs, told, _) = tabs();
+		let others = ["one", "two"].map(|name| Program {
+			name: name.to_owned(),
+			command: vec![name.to_owned()],
+		});
+		tabs.has_others(&others);
+		let went = |tabs: &mut Tabs, is_back| {
+			tabs.step(is_back);
+			let due = tabs.due().map(|it| it.name);
+			// It is shown by itself, and foreman once it is over.
+			assert!(due.is_none() || tabs.at() == At::Foreman);
+			assert!(tabs.due().is_none(), "it runs once");
+			due.unwrap_or_else(|| tabs.name(tabs.at()).to_owned())
+		};
+		let mut there = Vec::new();
+		for _ in 0..5 {
+			there.push(went(&mut tabs, false));
+		}
+		assert_eq!(there, ["Ledger", "Reviews", "one", "two", "Ledger"]);
+		assert_eq!(went(&mut tabs, true), "foreman");
+		for before in ["two", "one", "Reviews"] {
+			assert_eq!(went(&mut tabs, true), before);
+		}
+		assert!(!told.borrow().iter().any(|it| it.contains("Other")));
+		// With nothing else there is a line all the same.
+		tabs.at_project("/work/app", Vec::new());
+		assert!(!tabs.is_alone());
+		let line = window(&mut tabs).remove(0);
+		assert!(line.starts_with(" [foreman]  one   two  "), "{line}");
+		assert_eq!(went(&mut tabs, false), "one");
+		// One that the person took out of their settings is no more gone to.
+		tabs.has_others(&others[..1]);
+		tabs.go(At::Other(1));
+		assert!(tabs.due().is_none());
 	}
 
 	#[test]

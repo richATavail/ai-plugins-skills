@@ -196,11 +196,26 @@ The switch is a file `~/.claude/<name>/off`: its being there means off. It is no
 
 ### Task 9: Other programs by settings
 
-- [ ] Tests: `[[screens]]` of the person makes a tab, and its program (a stand-in) gets the window in the project's folder; the same in both files of a project is ignored and named; the command goes without a shell (`"; touch x"` is an argument); a name twice, or none, is a mistake that is named.
-- [ ] They fail; implement; they pass. Commit.
+- [x] Tests: `[[screens]]` of the person makes a tab, and its program (a stand-in) gets the window in the project's folder; the same in both files of a project is ignored and named; the command goes without a shell (`"; touch x"` is an argument); a name twice, or none, is a mistake that is named.
+- [x] They fail; implement; they pass. Commit.
 
 ### Task 10: What has to be shown to work
 
-- [ ] Go through that section of the design, line by line, and write beside each which test shows it.
+- [x] Go through that section of the design, line by line, and write beside each which test shows it:
+  - Typed text, scrolling, the selected item: `tests/tabs.rs` `what_is_typed_survives_all_the_tabs…`; to another
+    project and back: `view/tabs.rs` `another_project_and_back_finds_it_as_it_was` (each screen is kept whole).
+  - Keys, mouse, pasting: `only_the_shown_tab_gets_keys_and_draws`, `the_mouse_is_for_the_tab_that_is_shown`, and the
+    pastes in the first test. macOS here, Linux in the workflow; Windows by hand, still to do.
+  - Claude Code from the Reviews tab: `a_question_leads_to_the_ledger_and_a_review_to_the_pieces_own`.
+  - Ledgers of another form: `tests/reading.rs` `an_older_and_a_newer_ledger_stay_byte_for_byte`,
+    `the_ledgers_program_is_asked_for_another_form`; `tests/tabs.rs` `a_ledger_of_another_form_goes_to_its_own_program`.
+  - Panics: `a_panic_leaves_the_others`, `link.rs` `a_panic_in_a_reader_is_a_failed_link`, `tests/faults.rs`.
+  - The same reviews counted, with worktrees: `the_reviews_of_all_worktrees_are_read_without_their_program`, and
+    `[Reviews 2]` in `tests/tabs.rs`.
+  - The state page on a copy of a real record: compared by hand on Dec 28, the same.
+  - Off, both off, not installed: `a_tool_that_is_turned_off_has_no_tab`,
+    `what_the_person_turned_off_is_left_out_whatever_is_set`, `foreman_alone_has_no_line`, `tests/asks.rs`.
+  - foreman's own record: its tests of before, unchanged.
+  - Measured: start 0.74 s before and after; the view's memory 13.8 to 16 MB; the program 6.7 to 8.3 MB.
 - [ ] By hand: `foreman view` on a copy of the real record, all tabs, mouse and paste. Windows on the test machine after asking the person.
 - [ ] READMEs of all three, the texts for setting up with an agent, `RELEASE.md`.
