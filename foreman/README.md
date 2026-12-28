@@ -1,13 +1,16 @@
 # foreman, the program
 
 It keeps the record of the work that a coordinating Claude Code session has under way, runs its builds and checks in
-turn, and shows it all in a terminal. The [plugin of the same name](../plugins/claude-code/foreman/README.md) carries it for
+turn, keeps the plan of work that takes many waves, and shows it all in a terminal. The [plugin of the same name](../plugins/claude-code/foreman/README.md) carries it for
 each system, and tells how it is used.
 
 ```
 foreman run [--piece <W-12> | --wave <name>] --as <kind> [options] -- <command>
 foreman view           show the work of this project in this terminal
 foreman view --looks   print the view's looks, to change them
+foreman plan [P-1]     print the plan of this project's work
+foreman plan --markdown   the same as a table for a document
+foreman plan --export     the same as a file, to make it again from
 foreman settings       print the settings in force in this project
 ```
 
@@ -18,5 +21,5 @@ foreman settings       print the settings in force in this project
 It takes [Rust](https://rustup.rs) 1.90 or later and a C compiler, which SQLite needs. `cargo build --release` makes
 `target/release/foreman`. `./check.sh` runs every check; the crate's documentation (`src/lib.rs`) says what is where.
 
-Some tests have a process grow, hang or start others on purpose. Each of them ends itself after 25 seconds and at 1.6 GB at
+Some tests have a process grow, hang or start others on purpose. Each of them ends itself after 90 seconds and at 1.6 GB at
 the most, whatever foreman does.

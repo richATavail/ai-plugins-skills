@@ -4,7 +4,7 @@
 |---|---|
 | [`adversarial-review`](adversarial-review/README.md) | An independent reviewer for a change or for existing code, a skill to work through its findings, and a pane and a terminal view that show them live |
 | [`email-guard`](email-guard/README.md) | Refuses agent requests that would send your email address to an unauthenticated URL |
-| [`foreman`](foreman/README.md) | **In development.** Shows where the work of a session that coordinates agents stands, in a terminal view, and has builds and tests take turns within your computer's memory |
+| [`foreman`](foreman/README.md) | **In development.** Shows where the work of a session that coordinates agents stands, in a terminal view, keeps its plan up to date as work lands, and has builds and tests take turns within your computer's memory |
 | [`ledger-pane`](ledger-pane/README.md) | A pane of outstanding decisions and tickets from any tracker, kept across sessions and organized by project, topic and session |
 
 ## Systems

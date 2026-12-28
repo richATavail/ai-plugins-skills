@@ -6,15 +6,18 @@ For a Claude Code session that coordinates agents, and for you, whose work it is
   and landed, what waits on you, and which builds and tests run. It asks the session nothing.
 - **The session stops remembering, and looks.** One page tells it where each piece of work stands, worked out from
   git, your reviews and your ledger. It gets that page again right after each compaction.
+- **The plan keeps itself up to date.** For work of many waves, foreman holds [the plan](#the-plan) and updates it when
+  something lands.
 - **It knows how full its context is,** and can compact itself at a good moment, with its own words on what to keep.
 - **Builds and tests take turns.** A job that grows without end is stopped before it takes your
-  computer's memory, with all it started.
+  computer's memory, with all it started. A long one is [handed over](#running-builds-and-tests), so that no agent
+  has to wait for it.
 - **When a session is lost,** another one takes over its work with one command.
 
 It works by itself. With [ledger-pane](../ledger-pane/README.md) it also shows what you were asked and approved, and with
 [adversarial-review](../adversarial-review/README.md) the reviews of each piece.
 
-> **In development.** 0.1.0 is the first version. It is made on macOS. On Linux and Windows its automated tests pass, but nobody
+> **In development.** It is made on macOS. On Linux and Windows its automated tests pass, but nobody
 > has tried it by hand there. Expect changes from version to version, and please
 > [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong or gets in your way.
 >
@@ -41,6 +44,8 @@ A new version comes with:
 claude plugin marketplace update plugins-skills
 claude plugin update foreman@plugins-skills
 ```
+
+Then type `/reload-plugins` in every open chat, and open foreman's views anew.
 
 To look at the view first, with made-up work and without touching anything of yours, run `foreman/demo.sh` in a checkout of the
 repository; it takes Rust. `foreman/demo.sh --colors` shows it in other colors.
@@ -115,7 +120,7 @@ how many files. foreman shows what is missing; it does not stop anybody from lan
   not all that `bd` has.
 - **It shows the topic of the work at hand**: the one that the coordinating session is in, and what a piece waits for. A line says how
   much is left out, by topic, and `T` shows all.
-- `s` shows what happened and your standing approvals, `p` the sessions, `P` other projects, `?` every key.
+- `g` shows [the plan](#the-plan), `s` what happened and your standing approvals, `p` the sessions, `P` other projects, `?` every key.
 
 It fits a window of 40 by 8 and up; `v` puts the boxes side by side or one above the other.
 
@@ -133,13 +138,30 @@ For work of many waves, the session that coordinates it can keep its plan in for
 ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ```
 
+Enter opens a row: its pieces, its tickets, what it links to, and what happened to it.
+
+- **To begin,** tell the session: "Keep the plan of this work in foreman". It can take the rows from a document you have. What was
+  finished before is entered with its day and pull request, and its history says that it was entered, not seen.
 - **It updates by itself when work reaches the main branch.** A merge into a wave's branch does not count. The session then gets
-  one message: what landed, what is done, and what can begin.
-- **A row is done by itself only if** its scope was called complete and no ticket of it is open. Otherwise foreman asks the session once.
+  one message: what landed, what is done, and what can begin. Its page has one line of the plan, not all of it.
+- **Rows** can have parts, come after others, be kept from running beside others, wait for a decision of yours, or be held with a
+  reason. One line says why a row comes now or was put off.
+- **A row is done by itself only if** its scope was called complete, no ticket of it is open and nothing holds it up. Otherwise the
+  session is asked. **What foreman cannot see, it does not take for done:** while `bd` does not answer, it says so and waits.
 - **Beads are optional.** Name a bead or an epic in a row, and foreman counts what is closed as `bd` has it, and says which open
-  ones are in no row. With a plan, the ledger's box on the board leaves beads out.
-- **`foreman plan --markdown`** prints it as a table for a document. The same plan gives the same text.
-- **`foreman plan --export`** prints all of it; the session can make it again from that file.
+  ones are in no row. With a plan, the ledger's box on the board leaves beads out. Tickets of other trackers can be named; foreman
+  does not know yet whether they are closed.
+- **If the main branch is moved back,** the session is told which rows that concerns.
+
+The plan is in foreman's record on this computer. For anyone else, and for safety, it goes into a file:
+
+| Command | Prints |
+|---|---|
+| `foreman plan` | The plan in the terminal. With more than one, name it: `foreman plan P-1` |
+| `foreman plan --markdown` | A table for a document of your project. The same plan gives the same text |
+| `foreman plan --export` | All of it, for a session to make it again from |
+
+Nothing is written into your project by itself: `foreman plan --markdown > docs/plan.md` is yours to run, or the session's.
 
 ### Colors
 
@@ -192,7 +214,8 @@ foreman run --piece W-12 --as full --if-failed notes.md -- ./gates.sh   # and ne
 ```
 
 foreman does the job by itself, in the same line and with the same limits, also when Claude Code is closed. You can stop it in the view.
-The coordinating session gets one message once all that was handed over for a piece is done. An agent in the middle of writing should
+The coordinating session gets one message once all that was handed over for a piece is done. It says too when the result counts for
+no code, as when files changed meanwhile, and comes again until the session has it. An agent in the middle of writing should
 rather wait: a fresh one would have to read everything again.
 
 **Reviewers** build in a copy and don't know the piece. Without `--piece` and `--wave`, a job there is for what the
@@ -207,7 +230,8 @@ how = "Run every build and test as: ~/.claude/foreman/bin/foreman run --as build
 - A job does not go on under a `foreman run` that was paused, as with Ctrl-Z: nobody would measure it, so it is stopped after
   some seconds.
 - What is started without `foreman run` is neither in line nor limited.
-- It looks several times a second, so a job can pass its limit for a moment before it is stopped. When less than a twelfth of
+- It looks several times a second, and once a second at a job that has done nothing for half a minute, so a job can pass its limit
+  for a moment before it is stopped. When less than a twelfth of
   all memory is left, foreman stops a job whatever its limit.
 - A program that makes itself a service of the system gets away.
 - `--on <computer>` only takes turns for that computer. What runs there is not measured.
@@ -322,7 +346,7 @@ It reads your project and asks a few questions. It costs what any such chat cost
 ## What Claude gets
 
 Five tools: `state` (the page, one piece, or a search in what is done), `piece` (start, change, drop), `follow_up` (what
-to do later, and approvals that stand), `plan` and `compact`. An agent can only read the state. No tool can retire work, answer
+to do later, and approvals that stand), `plan` (its rows, and what is next) and `compact`. An agent can only read the state. No tool can retire work, answer
 a question for you, end an approval or take over a session's work.
 
 Your answers are on the page in full after each compaction, and always where they stand for good or a piece waits for them. In

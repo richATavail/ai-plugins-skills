@@ -1,7 +1,8 @@
 # plugins-skills
 
 Skills and plugins for AI coding agents, kept in one place. Today that is
-Claude Code and an independent code-review workflow.
+Claude Code, with an independent code-review workflow, a ledger of decisions and
+tickets, and a foreman for sessions that coordinate agents.
 
 | Folder | Holds | See |
 |---|---|---|
@@ -24,6 +25,17 @@ of each other, and each says what it cost.
 [Its README](plugins/claude-code/adversarial-review/README.md) tells how. A skill is one
 thing a host can load, and a plugin is the package that delivers it, so the
 skills ship inside the plugin with the pane that reads what they write.
+
+`foreman` is for a Claude session that coordinates agents, and for the person whose
+work it is. It works out from git, the reviews and the ledger where each piece of work
+stands, and shows it in a terminal view. It keeps the plan of work that takes many
+rounds, and updates it when something lands. Builds and tests take turns through it,
+within the computer's memory, and a long one can be handed over so that no agent has to
+wait for it. [Its README](plugins/claude-code/foreman/README.md) tells how.
+
+`ledger-pane` keeps the decisions Claude asks you for and the tickets of any tracker, across
+sessions, in a pane and in any terminal. [Its README](plugins/claude-code/ledger-pane/README.md)
+tells how. The three work alone, and show each other's work where they are together.
 
 ## Optional wovenspec integration
 
