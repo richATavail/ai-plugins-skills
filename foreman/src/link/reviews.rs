@@ -85,6 +85,16 @@ impl Review {
 	}
 }
 
+/// Whether a folder is in a copy that a reviewer builds in, by its path alone,
+/// for the copy is removed once the review is old.
+#[must_use]
+pub fn is_in_copy(folder: &Path) -> bool {
+	let names: Vec<_> = folder.iter().collect();
+	names
+		.windows(2)
+		.any(|two| two[0] == ".cache" && two[1] == "adversarial-review")
+}
+
 /// Of which project and which review the copy is that a folder is in; `None`
 /// where it is in none.
 ///

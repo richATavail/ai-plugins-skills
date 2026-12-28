@@ -1,11 +1,12 @@
 //! What the runner was asked to run, and what came of it.
 
-use std::{fs, time::UNIX_EPOCH};
+use std::{fs, path::Path, time::UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{
 	code::Code,
+	link::reviews,
 	piece::{PieceId, Subject},
 	text::Moment,
 	trouble::{Result, refused},
@@ -63,6 +64,17 @@ impl JobKind {
 			Self::System => "other system",
 			Self::Break => "breaking",
 			Self::Measure => "measurement",
+		}
+	}
+
+	/// The same of one that runs in this folder: a reviewer's job is for the
+	/// piece as well, and is not to be taken for the writer's.
+	#[must_use]
+	pub fn title_in(self, folder: &str) -> String {
+		if reviews::is_in_copy(Path::new(folder)) {
+			format!("review's {}", self.title())
+		} else {
+			self.title().to_owned()
 		}
 	}
 
@@ -306,7 +318,7 @@ impl Job {
 		let subject = self.subject.as_ref().map(|it| format!(", {it}"));
 		format!(
 			"{}{}{}",
-			self.kind.title(),
+			self.kind.title_in(&self.folder),
 			part.unwrap_or_default(),
 			subject.unwrap_or_default()
 		)

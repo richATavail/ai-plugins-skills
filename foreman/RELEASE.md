@@ -2,6 +2,15 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.4.2**
+
+Mended after a reviewer could build nothing:
+
+- **A build that names no piece and is started in a folder without a piece's code** is refused with that folder's name, and with what to do: start foreman in the folder that has the code, a reviewer in the review's copy. That a script goes there by itself is not enough. If you tell your reviewers how to build in the settings of adversarial-review, the README has a clearer line for it.
+- **A reviewer's build is named `review's build`** among the jobs of a piece and in the view, so that one that fails is not taken for the writer's.
+
+After the update, type `/reload-plugins` in every open chat. Nothing in the record changes.
+
 **New in 0.4.1**
 
 Mended after the first real piece of work on 0.4.0:

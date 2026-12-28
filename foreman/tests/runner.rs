@@ -956,6 +956,15 @@ fn a_job_that_names_no_piece_is_for_the_one_whose_code_it_has() {
 	let (code, said) = run(&yard.ground.root);
 	assert_eq!(code, Some(2), "{said}");
 	assert!(said.contains("no open piece has the code"), "{said}");
+	// Whoever gave it learns where that was, and that a command which changes
+	// into the right folder does not help.
+	let main = foreman::project::real(&yard.ground.root).expect("it is there");
+	assert!(said.contains(&main), "{said}");
+	assert!(said.contains("a reviewer in the review's copy"), "{said}");
+	assert!(
+		said.contains("goes there by itself is not enough"),
+		"{said}"
+	);
 }
 
 /// adversarial-review's copies are plain folders in no repository, with the
@@ -1010,6 +1019,16 @@ fn a_job_in_a_reviewers_copy_is_for_what_is_reviewed() {
 			&& job.subject.as_ref().map(ToString::to_string).as_deref()
 				== Some("W-01")
 	}));
+	// It is not taken for the writer's, wherever it is named.
+	for job in &jobs {
+		assert_eq!(job.title(), "review's build, W-01");
+	}
+	let whole = yard.tool("state", json!({"piece": "W-01"}));
+	assert!(whole.contains("review's build: passed"), "{whole}");
+	// The writer's own is named as before.
+	assert_eq!(run(&yard.tree, &["--piece", "W-1"]).0, Some(0));
+	let last = yard.jobs().pop().expect("it is there");
+	assert_eq!(last.title(), "build, W-01");
 	// One of something else is for no piece, and it says of which review.
 	let (code, said) = run(&copy("r-else"), &[]);
 	assert_eq!(code, Some(2));

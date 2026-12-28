@@ -636,7 +636,7 @@ fn words(subject: &Subject, its: &[(&Handed, job::Job)], who: &str) -> String {
 		listed.push(job.id);
 		text += &format!(
 			"- {}: {}, {}{} · log {}\n",
-			job.kind.title(),
+			job.kind.title_in(&job.folder),
 			job.how(),
 			lasting(job.ran_ms / 1000),
 			of_code(it, job),

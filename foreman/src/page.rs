@@ -785,7 +785,7 @@ pub fn piece(
 			};
 			format!(
 				"{}{copy}{host}: {}, {}, {} · {}",
-				job.kind.title(),
+				job.kind.title_in(&job.folder),
 				job.how(),
 				lasting(job.ran_ms / 1000),
 				job.ended_at

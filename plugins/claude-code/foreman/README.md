@@ -253,10 +253,12 @@ no code, as when files changed meanwhile, and comes again until the session has 
 rather wait: a fresh one would have to read everything again.
 
 **Reviewers** build in a copy and don't know the piece. Without `--piece` and `--wave`, a job there is for what the
-review is of, and elsewhere for the open piece whose code is in the folder, so one line does for all in the `[[building]]` settings of adversarial-review:
+review is of, and elsewhere for the open piece whose code is in the folder. Among the piece's jobs it is
+named `review's build`. The reviewer has to be in the copy when it starts foreman; a script that goes there by itself is not enough. So one
+line does for all in the `[[building]]` settings of adversarial-review:
 
 ```toml
-how = "Run every build and test as: ~/.claude/foreman/bin/foreman run --as build -- <command>"
+how = "Run every build and test like this, and change into your copy first, not in a script: cd <your copy> && ~/.claude/foreman/bin/foreman run --as build -- <command>"
 ```
 
 ### What it cannot do

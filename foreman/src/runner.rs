@@ -322,10 +322,13 @@ fn by_code(
 	let found: Vec<_> = open.iter().filter(has_code).collect();
 	match found.as_slice() {
 		[it] => Ok(Subject::Piece(it.id)),
-		[] => refused(
-			"no open piece has the code of this folder: give --piece, such as \
-			 W-12, or --wave",
-		),
+		[] => refused(format!(
+			"no open piece has the code of this folder, {}. Run foreman in the \
+			 folder that has it, a reviewer in the review's copy: that its \
+			 command goes there by itself is not enough. Or give --piece, such \
+			 as W-12, or --wave",
+			project::real(here)?
+		)),
 		several => {
 			let names: Vec<String> =
 				several.iter().map(|it| it.id.to_string()).collect();
@@ -1689,7 +1692,7 @@ impl Running {
 		let _ = writeln!(
 			out,
 			"foreman: {} of {} {how} · {} · at most {}{cores} · log {}{left}{code}{long}",
-			plan.kind.title(),
+			plan.kind.title_in(&plan.folder),
 			plan.subject,
 			lasting(self.ran.as_secs()),
 			each::size(self.peak),
