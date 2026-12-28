@@ -401,6 +401,8 @@ fn an_editor_of_the_projects_is_not_used() {
 	touch(&root, &["tools/code"]);
 	common::git(&root, &["init", "-q"]);
 	common::git(&root, &["add", "-A"]);
+	common::git(&root, &["config", "user.name", "t"]);
+	common::git(&root, &["config", "user.email", "t@example.invalid"]);
 	common::git(&root, &["commit", "-q", "-m", "x"]);
 	let tree = held
 		.path()

@@ -899,9 +899,16 @@ mod tests {
 
 	#[test]
 	fn other_programs_are_only_the_persons_to_name() {
-		let set = "[[screens]]\nname = \"wovenspec\"\n\
-			command = [\"wovenspec\", \"view\", \"; touch x\"]\n\
-			[[screens]]\nname = \"Notes\"\ncommand = [\"/opt/my notes\"]\n";
+		let notes = if cfg!(windows) {
+			"C:/my notes"
+		} else {
+			"/opt/my notes"
+		};
+		let set = &format!(
+			"[[screens]]\nname = \"wovenspec\"\n\
+			 command = [\"wovenspec\", \"view\", \"; touch x\"]\n\
+			 [[screens]]\nname = \"Notes\"\ncommand = [\"{notes}\"]\n"
+		);
 		let settings = from(set, set, set);
 		assert_eq!(
 			settings.screens,
@@ -914,7 +921,7 @@ mod tests {
 				},
 				Program {
 					name: "Notes".to_owned(),
-					command: vec!["/opt/my notes".to_owned()],
+					command: vec![notes.to_owned()],
 				},
 			]
 		);

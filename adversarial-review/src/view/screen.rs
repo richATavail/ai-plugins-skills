@@ -1045,7 +1045,8 @@ mod tests {
 	fn project() -> (TempDir, PathBuf) {
 		let folder = tempfile::tempdir().expect("a folder can be made");
 		let root = folder.path().canonicalize().expect("it is there");
-		let project = root.join("harbor-app");
+		// Without what Windows puts before a resolved path.
+		let project = crate::path::plain(&root).join("harbor-app");
 		fs::create_dir_all(&project).expect("it is made");
 		let git = |arguments: &[&str]| {
 			let ran = Command::new("git")

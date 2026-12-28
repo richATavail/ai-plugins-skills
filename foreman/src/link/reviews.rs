@@ -155,6 +155,14 @@ pub fn read(home: &Path, project: &str) -> Link<Vec<Review>> {
 		})
 	};
 	let arguments = ["read", "--project", project];
-	read_or_ask::<Found>(home, "adversarial-review", own, &arguments)
-		.map(|found| found.reviews)
+	read_or_ask::<Found>(home, "adversarial-review", own, &arguments).map(
+		|found| {
+			let mut reviews = found.reviews;
+			for review in &mut reviews {
+				// As the record has folders: on Windows they are told otherwise.
+				review.worktree = project::written(Path::new(&review.worktree));
+			}
+			reviews
+		},
+	)
 }
