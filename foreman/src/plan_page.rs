@@ -216,6 +216,45 @@ fn names<'a>(rows: impl Iterator<Item = &'a RowLook>) -> String {
 	text
 }
 
+/// What can begin, in words: of rows that are not to be worked on side by side
+/// it says so, for each knot of them.
+fn next_words(look: &Look, ready: &[&RowLook]) -> Vec<String> {
+	let are_apart = |one: &RowLook, other: &RowLook| {
+		look.plan.are_apart(one.row.number, other.row.number)
+	};
+	let mut left: Vec<&RowLook> = ready.to_vec();
+	let mut free = Vec::new();
+	let mut parts = Vec::new();
+	while !left.is_empty() {
+		let mut knot = vec![left.remove(0)];
+		let mut at = 0;
+		while at < knot.len() {
+			let (its, others) =
+				left.into_iter().partition(|it| are_apart(knot[at], it));
+			knot.extend::<Vec<_>>(its);
+			left = others;
+			at += 1;
+		}
+		if knot.len() == 1 {
+			free.extend(knot);
+			continue;
+		}
+		let is_each = knot.iter().enumerate().all(|(at, one)| {
+			knot[at + 1..].iter().all(|it| are_apart(one, it))
+		});
+		let named = names(knot.into_iter());
+		parts.push(if is_each {
+			format!("next one of {named}")
+		} else {
+			format!("next of {named}, but not all side by side")
+		});
+	}
+	if !free.is_empty() {
+		parts.insert(0, format!("next {}", names(free.into_iter())));
+	}
+	parts
+}
+
 /// The plan in one line, for the state page.
 #[must_use]
 pub fn in_line(look: &Look) -> String {
@@ -242,9 +281,13 @@ pub fn in_line(look: &Look) -> String {
 			.iter()
 			.any(|other| look.plan.are_apart(it.row.number, *other))
 	};
+	let now = names(works(Standing::InProgress));
+	if !now.is_empty() {
+		parts.push(format!("now {now}"));
+	}
+	let ready: Vec<&RowLook> = works(Standing::Ready).filter(is_free).collect();
+	parts.extend(next_words(look, &ready));
 	for (word, named) in [
-		("now", names(works(Standing::InProgress))),
-		("next", names(works(Standing::Ready).filter(is_free))),
 		(
 			"done?",
 			names(look.rows.iter().filter(|it| it.asks_for_a_word())),
@@ -305,10 +348,12 @@ pub fn standing_words(look: &Look, it: &RowLook) -> String {
 		Standing::Ready => "ready".into(),
 		Standing::InProgress => "in progress".into(),
 		Standing::Done => {
+			let day = it.row.done_at.map(|at| format!(" {}", at.day()));
+			let day = day.unwrap_or_default();
 			let left = it.row.left_open.as_deref().map(line);
 			let left = left
 				.map_or_else(String::new, |it| format!(", left open: {it}"));
-			format!("done{left}")
+			format!("done{day}{left}")
 		}
 		Standing::Dropped(why) => format!("dropped: {}", line(why)),
 	}
@@ -331,6 +376,19 @@ pub fn progress_words(it: &RowLook) -> Vec<String> {
 			"{} of {} tickets closed",
 			it.tickets - it.open_tickets.len(),
 			it.tickets
+		));
+	}
+	let left = it.row.left_open.as_deref().unwrap_or_default();
+	let still: Vec<&str> = it
+		.named_open
+		.iter()
+		.map(String::as_str)
+		.filter(|id| !left.split([',', ' ']).any(|it| it == *id))
+		.collect();
+	if it.standing == Standing::Done && !still.is_empty() {
+		parts.push(format!(
+			"{} still open in the tracker",
+			clip(&line(&still.join(", ")), 60)
 		));
 	}
 	if !it.unseen_tickets.is_empty() && !it.row.is_over() {
@@ -441,6 +499,20 @@ pub fn rows(look: &Look, wanted: &Wanted) -> String {
 		.count();
 	if !wanted.all && left > 0 {
 		lines.push(format!("not shown: {}", counted(left, "finished row")));
+		let still: Vec<String> = look
+			.rows
+			.iter()
+			.filter(|it| it.standing == Standing::Done)
+			.filter(|it| it.row.left_open.is_none())
+			.flat_map(|it| &it.named_open)
+			.map(|id| line(id))
+			.collect();
+		if !still.is_empty() {
+			lines.push(format!(
+				"of finished rows, still open in the tracker: {}",
+				still.join(", ")
+			));
+		}
 	}
 	if !look.loose.is_empty() {
 		let ids: Vec<&str> =
@@ -522,6 +594,23 @@ fn cell(text: &str) -> String {
 	line(text).replace('|', "\\|")
 }
 
+/// A row's note with what else it points to, such as the decision that it comes
+/// of; its pull requests stand with its state.
+fn noted(row: &plan::Row) -> String {
+	let links: Vec<String> = row
+		.pointers
+		.iter()
+		.filter(|it| it.kind != "pr")
+		.map(|it| format!("{}: {}", it.kind, it.to))
+		.collect();
+	let note = row.note.clone().unwrap_or_default();
+	match (note.is_empty(), links.is_empty()) {
+		(_, true) => note,
+		(true, false) => links.join(", "),
+		(false, false) => format!("{note} ({})", links.join(", ")),
+	}
+}
+
 /// The plan as a table in Markdown, for a document of the project. The same
 /// plan gives the same text: it says nothing of when it was made.
 #[must_use]
@@ -577,7 +666,7 @@ pub fn markdown(look: &Look) -> String {
 			cell(&row.title),
 			cell(&state),
 			cell(row.target.as_deref().unwrap_or_default()),
-			cell(row.note.as_deref().unwrap_or_default())
+			cell(&noted(row))
 		));
 	};
 	for top in look.rows.iter().filter(|it| it.row.group.is_none()) {

@@ -147,12 +147,17 @@ impl Planned {
 
 	/// What the built program prints for these words.
 	fn run(&self, words: &[&str]) -> String {
+		let before = std::env::var_os("PATH").unwrap_or_default();
+		let path = std::iter::once(self.ground.folder.join("bin"))
+			.chain(std::env::split_paths(&before));
+		let path = std::env::join_paths(path).expect("they are paths");
 		let ran = std::process::Command::new(env!("CARGO_BIN_EXE_foreman"))
 			.env_remove("FOREMAN_JOB")
 			.args(words)
 			.current_dir(&self.ground.root)
 			.env("HOME", self.home())
 			.env("USERPROFILE", self.home())
+			.env("PATH", path)
 			.output()
 			.expect("it runs");
 		String::from_utf8(ran.stdout).expect("it is text")
@@ -1012,4 +1017,69 @@ fn a_row_taken_up_after_the_approval_is_marked() {
 	for title in ["Storage", "Pages"] {
 		assert!(!it.row(title).contains("since the"), "{}", it.row(title));
 	}
+}
+
+/// What the first plan of a real program showed: which row has a ticket, that
+/// the rest of an epic is not meant with one ticket of it, that rows which are
+/// apart are no list to begin all of, and that an epic may be left to close.
+#[cfg(unix)]
+#[test]
+fn a_real_plan_reads_right() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "complete": true, "tickets": ["e"],
+			"links": {"decision": ["D-AAAA"], "design": ["docs/a.md"]}},
+		{"label": "S", "title": "Single", "tickets": ["o.1"],
+			"beside": ["T"]},
+		{"label": "T", "title": "Third"},
+		{"label": "U", "title": "Fourth"}]));
+	let beads: &[(&str, &str, &str)] = &[
+		("e", "", "open"),
+		("e.1", "e", "closed"),
+		("o", "", "open"),
+		("o.1", "o", "open"),
+		("o.2", "o", "open"),
+	];
+	it.beads(Some(beads));
+	let show = |more: Value| {
+		let mut input = json!({"action": "show"});
+		for (key, value) in more.as_object().expect("an object") {
+			input[key] = value.clone();
+		}
+		let given = json!({"tool": "plan", "input": input});
+		it.built("tool", &given)["text"]
+			.as_str()
+			.expect("so")
+			.to_owned()
+	};
+	let shown = show(json!({}));
+	let first = shown.lines().next().unwrap_or_default();
+	assert!(first.contains("next A, U · next one of S, T"), "{shown}");
+	assert!(!first.contains("in no row"), "{shown}");
+	assert!(
+		shown.contains("elsewhere in the tracker: 1 open"),
+		"{shown}"
+	);
+	it.piece("one", &json!({"tickets": ["e.1"]}));
+	it.merge(&it.ground.root, "one", "Bring one");
+	it.sql("UPDATE plans SET looked_at = 0, tried_at = 0");
+	let news = it.built("landed", &json!({}))["news"].to_string();
+	assert!(news.contains("nothing left below: e."), "{news}");
+	let whole = show(json!({"all": true}));
+	assert!(whole.contains("e still open in the tracker"), "{whole}");
+	let day = foreman::text::Moment::now().day();
+	assert!(whole.contains(&format!("done {day}")), "{whole}");
+	assert!(show(json!({})).contains("still open in the tracker: e"));
+	let table = it.run(&["plan", "--markdown"]);
+	assert!(
+		table.contains("decision: D-AAAA, design: docs/a.md"),
+		"{table}"
+	);
+	// The row that had it, and not the one that is being added.
+	let said = it.call(
+		"plan",
+		&json!({"action": "add",
+			"rows": [{"label": "N", "title": "New", "tickets": ["o.1"]}]}),
+	);
+	let said = said.expect_err("refused");
+	assert!(said.contains("o.1 is in S already, and N"), "{said}");
 }

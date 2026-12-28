@@ -276,6 +276,9 @@ pub struct RowLook {
 	/// Those that nobody could tell of: another tracker's, or all where `bd`
 	/// did not answer.
 	pub unseen_tickets: Vec<String>,
+	/// Those that it names itself, an epic too, and that the tracker still has
+	/// open.
+	pub named_open: Vec<String>,
 	/// How many tickets it has that are known.
 	pub tickets: usize,
 	/// How many of its parts are over, and how many there are.
@@ -654,9 +657,11 @@ fn epics(beads: &[Bead]) -> BTreeSet<&str> {
 }
 
 /// The open tickets that no row has: those that lie under a topmost epic which
-/// others of the plan lie under too, and how many there are elsewhere. An epic
-/// is not one beside what lies below it.
+/// an epic of the plan lies under too, and how many there are elsewhere. A row
+/// that names a single ticket of an epic does not mean the rest of that, unless
+/// the plan names no epic at all. An epic is not one beside what lies below it.
 fn loose(
+	plan: &Plan,
 	owners: &HashMap<String, u32>,
 	beads: &[Bead],
 ) -> (Vec<String>, usize) {
@@ -674,8 +679,20 @@ fn loose(
 		}
 		at
 	};
-	let tops: BTreeSet<String> = owners.keys().map(|id| top(id)).collect();
 	let holds = epics(beads);
+	let named: BTreeSet<String> = plan
+		.rows
+		.iter()
+		.filter(|row| !is_dropped(plan, row))
+		.flat_map(|row| &row.tickets)
+		.filter(|id| holds.contains(&***id))
+		.map(|id| top(id))
+		.collect();
+	let tops = if named.is_empty() {
+		owners.keys().map(|id| top(id)).collect()
+	} else {
+		named
+	};
 	let (near, far): (Vec<&Bead>, Vec<&Bead>) = beads
 		.iter()
 		.filter(|bead| {
@@ -855,6 +872,12 @@ pub fn look(plan: Plan, known: Known<'_>) -> Look {
 					.filter(|it| !seen.contains(&***it))
 					.cloned()
 					.collect(),
+				named_open: beads
+					.iter()
+					.filter(|bead| bead.is_open())
+					.filter(|bead| row.tickets.contains(&bead.id))
+					.map(|bead| bead.id.clone())
+					.collect(),
 				tickets: its.len(),
 				parts: (over, parts.len()),
 			}
@@ -896,7 +919,7 @@ pub fn look(plan: Plan, known: Known<'_>) -> Look {
 			look.standing = first.clone();
 		}
 	}
-	let (loose, elsewhere) = loose(&owners, beads);
+	let (loose, elsewhere) = loose(&plan, &owners, beads);
 	Look {
 		loose,
 		elsewhere,
@@ -1220,10 +1243,18 @@ fn assert_one_owner(plan: &Plan) -> Result<()> {
 	for row in plan.rows.iter().filter(|row| row.dropped.is_none()) {
 		for ticket in &row.tickets {
 			if let Some(other) = owners.insert(ticket, row) {
+				// The one that was there first has it.
+				let (had, wants) = if other.number < row.number {
+					(other, row)
+				} else {
+					(row, other)
+				};
 				return refused(format!(
-					"{} is in {} already: move it with action tickets",
+					"{} is in {} already, and {} cannot have it too: leave it \
+					 out there, and move it with action tickets",
 					line(ticket),
-					other.called()
+					had.called(),
+					wants.called()
 				));
 			}
 		}
@@ -1831,6 +1862,7 @@ fn settle(
 	}
 	let mut is_due = false;
 	let mut said = Vec::new();
+	let mut to_close: Vec<String> = Vec::new();
 	let mut done: BTreeSet<u32> = BTreeSet::new();
 	for it in &look.rows {
 		let row = &it.row;
@@ -1868,6 +1900,8 @@ fn settle(
 			note(write, whole, Some(row.number), ("done", why), now)?;
 			done.insert(row.number);
 			said.push(format!("{} is done", row.called()));
+			// Such as an epic: all below it is closed, and it is not.
+			to_close.extend(it.named_open.iter().cloned());
 			continue;
 		}
 		is_due |= waits;
@@ -1904,9 +1938,18 @@ fn settle(
 			}
 		}
 	}
+	let to_close = if to_close.is_empty() {
+		String::new()
+	} else {
+		format!(
+			" Still open in the tracker, with nothing left below: {}.",
+			to_close.join(", ")
+		)
+	};
 	if new.is_empty() {
-		let said = (!said.is_empty())
-			.then(|| format!("In the plan {}: {}.", plan.id, said.join("; ")));
+		let said = (!said.is_empty()).then(|| {
+			format!("In the plan {}: {}.{to_close}", plan.id, said.join("; "))
+		});
 		return Ok((said, is_due));
 	}
 	let names: Vec<String> = new.keys().map(ToString::to_string).collect();
@@ -1914,7 +1957,7 @@ fn settle(
 		said.push("nothing changes in a row".into());
 	}
 	let said = format!(
-		"{} landed. In the plan {}: {}.",
+		"{} landed. In the plan {}: {}.{to_close}",
 		names.join(", "),
 		plan.id,
 		said.join("; ")
