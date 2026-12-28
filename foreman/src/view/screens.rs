@@ -1,9 +1,6 @@
 //! What each screen shows, told as rows and boxes.
 
-use std::{
-	collections::BTreeMap,
-	path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, path::PathBuf};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -30,6 +27,7 @@ use crate::{
 	piece::{Piece, PieceId, Subject},
 	plan::{Look, RowLook, Standing},
 	plan_page,
+	project::name as project_name,
 	settings::GB,
 	stage::{Stage, Unseen},
 	state::{PieceLook, Question, State, WaveLook},
@@ -723,12 +721,6 @@ fn job_row(job: &Job, found: &Found, room: Room) -> Row {
 	Row::of(&Key::Job(job.id), left, vec![right])
 }
 
-/// The last folder of a project's path.
-pub(crate) fn project_name(root: &str) -> String {
-	let name = Path::new(root).file_name();
-	name.map_or_else(|| root.to_owned(), |it| it.to_string_lossy().into_owned())
-}
-
 /// The memory that all jobs hold, of what there is to share.
 fn in_use(found: &Found) -> String {
 	let held: u64 = found.state.jobs.iter().map(|job| job.held).sum();
@@ -748,6 +740,11 @@ fn orchestrator(found: &Found, room: Room) -> Row {
 				|it| format!("{} of {}", tokens(it.tokens), tokens(it.window)),
 			);
 			parts.push(muted(format!("orchestrator {size}")));
+			let costs = state.costs.as_ref();
+			let own = costs.and_then(|it| it.sessions.get(&working.session.id));
+			parts.extend(
+				own.map(|it| muted(format!(" · {it} with its agents"))),
+			);
 			let is_there = |agent: &&Agent| !state.is_gone(&agent.session);
 			let agents = state.agents.iter().filter(is_there).count();
 			parts.push(muted(format!(" · {}", counted(agents, "agent"))));
@@ -859,7 +856,9 @@ fn limits(state: &State) -> Option<Row> {
 	if state.limits.is_empty() {
 		return None;
 	}
-	let mut parts = vec![muted("  Subscription used: ")];
+	let is_plans = !state.limits.iter().any(crate::limits::Limit::is_spending);
+	let what = if is_plans { "Subscription" } else { "Limits" };
+	let mut parts = vec![muted(format!("  {what} used: "))];
 	for (at, limit) in state.limits.iter().enumerate() {
 		if at > 0 {
 			parts.push(muted(" · "));
@@ -871,6 +870,32 @@ fn limits(state: &State) -> Option<Row> {
 		} else {
 			muted(words)
 		});
+	}
+	Some(Row::plain(parts))
+}
+
+/// What work costs, in one line; none where Claude is not billed by use.
+fn costs(state: &State) -> Option<Row> {
+	let costs = state.costs.as_ref()?;
+	let mut parts = vec![muted(format!("  Cost, {}: ", costs.kind()))];
+	for (at, spent) in costs
+		.spent(&state.settings, state.now)
+		.into_iter()
+		.enumerate()
+	{
+		if at > 0 {
+			parts.push(muted(" · "));
+		}
+		parts.push(if spent.is_reached {
+			part(spent.words, &[Tag::Waiting])
+		} else {
+			muted(spent.words)
+		});
+	}
+	if let Some(here) = costs.projects.get(&state.project)
+		&& costs.projects.len() > 1
+	{
+		parts.push(muted(format!(", {here} of it here")));
 	}
 	Some(Row::plain(parts))
 }
@@ -1088,6 +1113,7 @@ fn board(found: &Found, room: Room, (tab, has_all): (Tab, bool)) -> Vec<Band> {
 	let waits = waiting(found, room, has_all);
 	if !is_low {
 		bands.extend(limits(state).map(Band::Bare));
+		bands.extend(costs(state).map(Band::Bare));
 		bands.extend(plan_in_line(state).map(Band::Bare));
 	}
 	if is_low {
@@ -1322,7 +1348,9 @@ fn now_panel(look: &PieceLook, found: &Found) -> Panel {
 			.size()
 			.map_or_else(String::new, |it| format!(" · {it}"));
 		let compacted = agent.compacted().map(|it| format!(" · {it}"));
-		let size = size + &compacted.unwrap_or_default();
+		let cost = agent.cost.map(|it| format!(" · {it}"));
+		let size =
+			size + &compacted.unwrap_or_default() + &cost.unwrap_or_default();
 		let is_full = agent.is_full(found.state.settings.full_percent);
 		let tag = if is_full { Tag::Older } else { Tag::Muted };
 		add(vec![
@@ -1334,6 +1362,12 @@ fn now_panel(look: &PieceLook, found: &Found) -> Panel {
 	let known = worth_knowing(look, &found.state);
 	if !known.is_empty() {
 		add(known);
+	}
+	let costs = found.state.costs.as_ref();
+	if let Some(cost) = costs.and_then(|it| it.pieces.get(&look.piece.id)) {
+		add(vec![muted(format!(
+			"{cost} so far by its agents, estimated"
+		))]);
 	}
 	let folder = look.standing.worktree.as_ref();
 	let folder = folder.map_or_else(
@@ -1907,8 +1941,13 @@ fn projects(found: &Found) -> Vec<Band> {
 		.projects
 		.iter()
 		.map(|project| {
+			let costs = found.state.costs.as_ref();
+			let cost = costs.and_then(|it| it.projects.get(&project.root));
+			let cost = cost.map_or_else(String::new, |it| {
+				format!("{it} in {} · ", found.state.now.month_name())
+			});
 			let counts = format!(
-				"{} open · {} to acknowledge",
+				"{cost}{} open · {} to acknowledge",
 				project.open, project.finished
 			);
 			Row::of(

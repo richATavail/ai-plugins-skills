@@ -33,6 +33,13 @@ pub struct Limit {
 }
 
 impl Limit {
+	/// Whether it is what a company's gateway lets a person spend, and no part
+	/// of a subscription.
+	#[must_use]
+	pub fn is_spending(&self) -> bool {
+		self.kind == "spend_limit"
+	}
+
 	/// When it starts anew.
 	fn resets(&self) -> Option<Moment> {
 		let at: Timestamp = self.resets_at.as_ref()?.parse().ok()?;

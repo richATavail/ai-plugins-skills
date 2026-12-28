@@ -1,0 +1,163 @@
+//! What work costs where Claude is billed by use, from what the plugin tells to
+//! what the session, the page and the person are told.
+
+mod common;
+
+use std::{fs, path::PathBuf};
+
+use common::Ground;
+use foreman::ask;
+use serde_json::{Value, json};
+
+/// A project and a home.
+struct Desk {
+	/// The project, and the home beside it.
+	ground: Ground,
+}
+
+impl Desk {
+	/// One whose session `one` coordinates a piece, with these settings.
+	fn new(settings: &str) -> Self {
+		let desk = Self {
+			ground: Ground::new(),
+		};
+		fs::create_dir_all(desk.home().join(".claude")).expect("it is made");
+		fs::write(desk.home().join(".claude/foreman.toml"), settings)
+			.expect("it is written");
+		let tree = desk.ground.worktree("login");
+		desk.ask(
+			"one",
+			"tool",
+			&json!({"tool": "piece", "input": {"action": "start",
+				"name": "Login", "worktree": tree}}),
+		);
+		desk
+	}
+
+	/// The person's folder.
+	fn home(&self) -> PathBuf {
+		self.ground.folder.join("home")
+	}
+
+	/// Asks something as a session, with more fields.
+	fn ask(&self, session: &str, what: &str, more: &Value) -> Value {
+		let mut given = json!({"session": session, "folder": self.ground.root});
+		for (key, value) in more.as_object().expect("an object") {
+			given[key] = value.clone();
+		}
+		ask::answer(&self.home(), what, &given).expect("it is done")
+	}
+
+	/// What a look gives a session that has cost so much.
+	fn tick(&self, session: &str, usd: f64) -> Value {
+		self.ask(session, "tick", &json!({"cost": cost(usd)}))
+	}
+
+	/// The state page of the one that coordinates.
+	fn page(&self) -> String {
+		let call = json!({"tool": "state", "input": {}});
+		self.ask("one", "tool", &call)["text"]
+			.as_str()
+			.expect("it is text")
+			.to_owned()
+	}
+}
+
+/// What a session tells of its cost, all of it since the plugin first asked.
+fn cost(usd: f64) -> Value {
+	json!({"usd": usd, "since": 0.0, "run": 1})
+}
+
+#[test]
+fn cost_is_added_up_and_shown_with_its_agents_and_pieces() {
+	let desk = Desk::new("");
+	assert!(!desk.page().contains("cost"), "a subscription shows none");
+	desk.tick("one", 1.25);
+	desk.tick("one", 3.5);
+	// One that arrives late adds nothing.
+	desk.tick("one", 2.0);
+	// A session that coordinates nothing counts too.
+	assert_eq!(
+		desk.ask("two", "cost", &json!({"cost": cost(0.75)})),
+		json!({"toast": null})
+	);
+	let told = json!([
+		{"what": "began", "id": "a1", "title": "W-01", "task": "W-01",
+			"model": "opus"},
+		{"what": "costs", "costs": [{"id": "a1", "usd": 0.4}]},
+		{"what": "costs", "costs": [{"id": "a1", "usd": 0.6}]},
+	]);
+	desk.ask("one", "agents", &json!({"cost": cost(3.5), "told": told}));
+	let page = desk.page();
+	assert!(page.contains("this session $3.50"), "{page}");
+	assert!(page.contains("today $4.25 · "), "{page}");
+	assert!(page.contains("estimated, not the bill"), "{page}");
+	assert!(page.contains(", cost $0.60 (a1)"), "{page}");
+	// Another run goes on from the total that is there.
+	let later = json!({"usd": 4.0, "since": 3.5, "run": 2});
+	desk.ask("one", "tick", &json!({"cost": later}));
+	assert!(desk.page().contains("this session $4.00"));
+}
+
+#[test]
+fn what_a_subscription_pays_for_is_taken_out_again() {
+	let desk = Desk::new("");
+	desk.tick("one", 5.0);
+	assert!(desk.page().contains("today $5.00"));
+	let limits = json!([{"kind": "spend_limit", "percentUsed": 40}]);
+	let more = json!({"limits": limits, "cost": cost(6.0)});
+	desk.ask("one", "tick", &more);
+	let page = desk.page();
+	assert!(page.contains("today $6.00"), "{page}");
+	assert!(page.contains("the person's limits used: spend limit 40%"));
+	let limits = json!([{"kind": "seven_day", "percentUsed": 40}]);
+	desk.ask("one", "tick", &json!({"limits": limits, "cost": cost(7.0)}));
+	assert!(!desk.page().contains("today $"));
+}
+
+#[test]
+fn a_budget_is_told_of_once_and_stops_nothing() {
+	let desk = Desk::new("[cost]\ndollars_a_day = 10\n");
+	let first = desk.tick("one", 9.0);
+	assert_eq!(first["toast"], Value::Null);
+	assert!(desk.page().contains("today $9.00 of $10.00 · "));
+	let reached = desk.tick("one", 10.5);
+	let toast = reached["toast"].as_str().expect("the person is told");
+	assert!(toast.contains("today $10.50 of $10.00"), "{toast}");
+	let news = reached["news"].to_string();
+	assert!(news.contains("budget that the person set"), "{news}");
+	assert!(desk.page().contains("the budget is reached"));
+	let again = desk.tick("one", 11.0);
+	assert_eq!(again["toast"], Value::Null);
+	assert_eq!(again["news"], json!([]));
+	// Another session shows it to the person as well.
+	let other = desk.ask("two", "cost", &json!({"cost": cost(0.1)}));
+	assert!(other["toast"].is_string());
+}
+
+#[test]
+fn a_budget_is_the_persons_alone_and_for_all_projects() {
+	let desk = Desk::new("[cost]\ndollars_a_month = 100\n");
+	let folder = desk.ground.root.join(".claude");
+	fs::create_dir_all(&folder).expect("it is made");
+	for name in ["foreman.toml", "foreman.local.toml"] {
+		fs::write(folder.join(name), "[cost]\ndollars_a_month = 1\n")
+			.expect("it is written");
+	}
+	let settings =
+		foreman::settings::Settings::of(&desk.home(), &desk.ground.root);
+	assert_eq!(settings.month_dollars, Some(100));
+	assert_eq!(settings.mistakes.len(), 2, "{:?}", settings.mistakes);
+	assert!(settings.to_toml().contains("dollars_a_month = 100"));
+}
+
+#[test]
+fn without_a_record_a_session_leaves_none() {
+	let ground = Ground::new();
+	let home = ground.folder.join("home");
+	let given = json!({"session": "one", "folder": ground.root,
+		"cost": cost(4.0)});
+	let said = ask::answer(&home, "cost", &given).expect("it is done");
+	assert_eq!(said, Value::Null);
+	assert!(!ask::record(&home).exists());
+}

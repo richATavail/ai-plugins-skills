@@ -125,6 +125,8 @@ pub struct State {
 	pub printed: HashMap<i64, Moment>,
 	/// How much of the limits of the subscription is used.
 	pub limits: Vec<crate::limits::Limit>,
+	/// What work cost, where Claude is billed by use.
+	pub costs: Option<crate::costs::Costs>,
 	/// Whether the agents of the one that asked are followed: they are while it
 	/// coordinates work.
 	pub is_followed: bool,
@@ -1210,6 +1212,7 @@ pub fn look(
 			.collect(),
 		plan,
 		limits: crate::limits::known(&asker.home, now),
+		costs: crate::costs::known(store.read(), project, now)?,
 		is_followed: match &me {
 			Some(me) => session::orchestrates(store.read(), &me.id)?,
 			None => true,

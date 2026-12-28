@@ -36,6 +36,8 @@ Usage:
   foreman notes <W-12 or wave>  the points for the pull request of that
   foreman notes --export   all notes of this project as text
   foreman notes --import <file>  take such a text in; what is there stays
+  foreman cost           print what work cost, by project and by day, where
+                         Claude is billed by use
   foreman settings       print the settings in force in this project
   foreman --version
   foreman --help
@@ -351,6 +353,20 @@ fn settings() -> Result<String, String> {
 	Ok(Settings::of(&home()?, Path::new(&project)).to_toml())
 }
 
+/// What work cost, by project and by day.
+fn cost() -> Result<String, String> {
+	let words = |why: foreman::trouble::Trouble| why.to_string();
+	let home = home()?;
+	let path = ask::record(&home);
+	if !path.exists() {
+		return Err("nothing is recorded yet".into());
+	}
+	let store = foreman::store::Store::open(&path).map_err(words)?;
+	let settings = Settings::of(&home, Path::new(""));
+	let now = foreman::text::Moment::now();
+	foreman::costs::page(store.read(), &settings, now).map_err(words)
+}
+
 /// The looks of the view that are in force.
 fn looks() -> Result<String, String> {
 	let (looks, mistakes) = view::looks_in_force(&home()?)
@@ -374,6 +390,7 @@ fn run(arguments: &[String]) -> Result<String, String> {
 		["stop", id] => stop(id),
 		["view", "--looks"] => looks(),
 		["settings"] => settings(),
+		["cost"] => cost(),
 		["plan", ref rest @ ..] => plan(rest),
 		["notes", ref rest @ ..] => notes(rest),
 		_ => Err("this was not understood; see --help".into()),

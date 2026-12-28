@@ -25,13 +25,16 @@ type World = {
   // What each compaction was to keep, and how one ends.
   compacted: (string | undefined)[]
   compact: () => { skip: string } | { messages: (typeof SUMMARY)[] }
-  agents: { id: string; tokenCount: number; taskStatus: string; status?: string }[]
+  agents: { id: string; tokenCount: number; taskStatus: string; status?: string; cost?: { usd: number } }[]
   // The session that the process is at.
   session: string
   tokens: number
   // The window that it is compacted by.
   window: number
   limits: { kind: string; percentUsed: number; resetsAt?: string }[]
+  // What the session has cost, in dollars, and what the person was shown.
+  usd?: number
+  toasts: string[]
   tools: string[]
   // The types of agent that are offered, with their windows.
   workers: { name: string; at?: number }[]
@@ -50,6 +53,7 @@ const world = (part: Partial<World> = {}): World => ({
   tokens: 410_000,
   window: 1_000_000,
   limits: [],
+  toasts: [],
   tools: [],
   workers: [],
   ...part,
@@ -64,7 +68,11 @@ function stand(on: On, it: World) {
   on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
   on('session.id', () => ({ value: it.session }))
   on('session.root', () => ({ value: ROOT }))
-  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: it.tokens, window: 1_000_000, breakdown: { isAutoCompactEnabled: true, autoCompactThreshold: it.window - 33_000, rawMaxTokens: it.window, autocompactSource: it.window === 1_000_000 ? 'model-default' : 'settings' } as never }, rateLimits: it.limits } }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { tokens: it.tokens, window: 1_000_000, breakdown: { isAutoCompactEnabled: true, autoCompactThreshold: it.window - 33_000, rawMaxTokens: it.window, autocompactSource: it.window === 1_000_000 ? 'model-default' : 'settings' } as never }, rateLimits: it.limits, ...(it.usd === undefined ? {} : { cost: { usd: it.usd } }) } }))
+  on('ui.toast', (_$, e) => {
+    it.toasts.push(e.text)
+    return { value: undefined } as never
+  })
   on('agent.register', (_$, e) => {
     it.workers.push({ name: e.name, at: e.autoCompactWindow })
     return { value: { agent: `foreman:${e.name}` } } as never
@@ -233,6 +241,39 @@ test('what is known of the limits of the subscription is told', async ($, on) =>
   await start($)
   await clock.advance(TICK_MS)
   expect(it.asks.at(-1)?.given['limits']).toEqual(limits)
+})
+
+test('what a session costs is counted at the end of a turn though it coordinates nothing', async ($, on) => {
+  const it = world({ usd: 0, answer: what => (what === 'cost' ? { toast: 'Your budget is reached' } : { orchestrates: false, news: [] }) })
+  const clock = stand(on, it)
+  // It is not waited for, so that no turn ends later for it.
+  const oneTurn = async () => {
+    await (await turn($))()
+    await clock.advance(1)
+  }
+  await start($)
+  await oneTurn()
+  expect(it.asks.some(({ what }) => what === 'cost')).toBe(false)
+  it.usd = 1.5
+  await oneTurn()
+  expect(it.asks.at(-1)).toMatchObject({ what: 'cost', given: { cost: { usd: 1.5, since: 0 } } })
+  expect(it.toasts).toEqual(['Your budget is reached'])
+  // With a subscription the same amount is no charge.
+  const before = it.asks.length
+  Object.assign(it, { usd: 2, limits: [{ kind: 'seven_day', percentUsed: 3 }] })
+  await oneTurn()
+  expect(it.asks.length).toBe(before)
+})
+
+test('what agents cost is told only where somebody pays it', async ($, on) => {
+  const it = world({ usd: 0, agents: [{ id: 'a1', tokenCount: 10, taskStatus: 'running', status: 'running', cost: { usd: 0.25 } }] })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(2 * TICK_MS)
+  expect(told(it).some(({ what }) => what === 'costs')).toBe(false)
+  it.usd = 0.4
+  await clock.advance(3 * TICK_MS)
+  expect(told(it).filter(({ what }) => what === 'costs')).toEqual([{ what: 'costs', costs: [{ id: 'a1', usd: 0.25 }] }])
 })
 
 test('the size is told against the window that the person set', async ($, on) => {

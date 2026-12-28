@@ -1284,6 +1284,34 @@ fn the_subscriptions_limits_are_shown_and_told_of_once() {
 	assert!(!tell(93.0).contains("nearly"));
 }
 
+/// Where Claude is billed by use, the board says what that comes to.
+#[test]
+fn what_work_costs_is_on_the_board_and_in_the_piece() {
+	let project = Project::at_work();
+	fs::write(
+		project.home().join(".claude/foreman.toml"),
+		"[cost]\ndollars_a_day = 5\n",
+	)
+	.expect("it is written");
+	let cost = json!({"usd": 12.5, "since": 0, "run": 1});
+	project.ask(
+		"one",
+		"agents",
+		&json!({"cost": cost, "told": [
+			{"what": "costs", "costs": [{"id": "a1", "usd": 1.75}]}]}),
+	);
+	let mut shown = Shown::new(&project, (128, 40));
+	let text = shown.see("Cost, estimated: today $12.50 of $5.00");
+	shown.keep("cost");
+	assert!(text.contains("$12.50 with its agents"), "{text}");
+	shown.press(ENTER);
+	let text = shown.see("$1.75 so far by its agents, estimated");
+	assert!(text.contains(" · $1.75"), "{text}");
+	shown.press("P");
+	shown.see("$12.50 in ");
+	shown.quit();
+}
+
 /// A worker says by its name when it compacts, an agent of the person's in its
 /// file, and any other is seen to.
 #[test]

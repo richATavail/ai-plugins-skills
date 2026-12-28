@@ -30,13 +30,15 @@
 //!   [`plan_page`] says it in few words.
 //! - [`handover`] has a job go on without the agent that asked for it.
 //! - [`stop`] takes a job back.
-//! - [`limits`] keeps how much of the subscription is used.
+//! - [`limits`] keeps how much of the subscription is used, and [`costs`] what
+//!   was spent where Claude is billed by use.
 //! - [`link`] reads the ledger, the reviews and the tracker.
 
 pub mod agent;
 pub mod approval;
 pub mod ask;
 pub mod code;
+pub mod costs;
 pub mod editor;
 pub mod flag;
 pub mod follow;

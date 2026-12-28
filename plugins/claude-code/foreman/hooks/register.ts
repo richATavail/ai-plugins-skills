@@ -1,5 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 
+import { Meter } from './cost.ts'
 import { windowsPath } from './paths.ts'
 import { buildFor, homeFrom, isWindows, noBuildFor, programOf } from './program.ts'
 import type { Ask, Machine } from './program.ts'
@@ -56,6 +57,7 @@ let untold: string[] = []
 let over = new Map<string, { ids: number[]; text: string; isTold: boolean }>()
 let isTicking = false
 let watch = new Watch()
+let meter = new Meter()
 // The workers there are, by size, each with what takes it back.
 let workersNow = new Map<number, () => Promise<void>>()
 let isMakingWorkers = false
@@ -91,6 +93,7 @@ async function isAnother($: EngineInterface): Promise<boolean> {
   untold = []
   over = new Map()
   watch = new Watch()
+  meter = new Meter()
 
   return true
 }
@@ -98,9 +101,10 @@ async function isAnother($: EngineInterface): Promise<boolean> {
 /** Asks the program something, as this session in its project. */
 async function ask($: EngineInterface, what: Ask, more: Record<string, unknown>): Promise<unknown> {
   // Where the session started: a shell's `cd` does not move this.
-  const [session, folder, { context, rateLimits }] = [await $.session.id(), written(await $.session.root()), await $.session.usage()]
+  const [session, folder, { context, rateLimits, cost }] = [await $.session.id(), written(await $.session.root()), await $.session.usage()]
+  const billed = meter.read(cost, rateLimits, await $.clock.now())
   if (context.tokens !== staleTokens) staleTokens = undefined
-  const given = { session, folder, tokens: staleTokens === undefined ? context.tokens : undefined, window: Math.min(context.window, ownWindow?.tokens ?? context.window), ...(rateLimits.length === 0 ? {} : { limits: rateLimits }), ...more }
+  const given = { session, folder, tokens: staleTokens === undefined ? context.tokens : undefined, window: Math.min(context.window, ownWindow?.tokens ?? context.window), ...(rateLimits.length === 0 ? {} : { limits: rateLimits }), ...(billed === undefined ? {} : { cost: billed }), ...more }
 
   return programOf(async (words, input) => {
     if (programPath === null) throw new Error(noProgram)
@@ -272,9 +276,11 @@ async function tick($: EngineInterface, isStart = false): Promise<void> {
     await confirm($)
     if (isOn) {
       await followThose($)
-      await tell($, watch.look(await $.agent.list(), await $.clock.now()))
+      const listed = await $.agent.list()
+      await tell($, [...watch.look(listed, await $.clock.now()), ...(meter.isBilled ? watch.costs(listed) : [])])
     }
-    const { orchestrates, is_known, news, over: jobs, has_plan, size: words, workers } = (await ask($, 'tick', { is_start: isStart, ...(isStart ? { agents: await atWork($) } : {}) })) as { orchestrates: boolean; is_known?: boolean; news: string[]; over?: { ids: number[]; text: string }[]; has_plan?: boolean; size?: string | null; workers?: number[] | null }
+    const { orchestrates, is_known, news, over: jobs, has_plan, size: words, workers, toast } = (await ask($, 'tick', { is_start: isStart, ...(isStart ? { agents: await atWork($) } : {}) })) as { orchestrates: boolean; is_known?: boolean; news: string[]; over?: { ids: number[]; text: string }[]; has_plan?: boolean; size?: string | null; workers?: number[] | null; toast?: string | null }
+    if (typeof toast === 'string') $.ui.toast(toast)
     if (whose !== mine) return
     isOn = orchestrates
     isKnown = is_known === true
@@ -295,6 +301,18 @@ async function tick($: EngineInterface, isStart = false): Promise<void> {
   }
   // Not waited for: a prompt goes in when a running turn ends.
   if (hasNews()) void deliver($)
+}
+
+/** Has the cost of a session counted that coordinates nothing: the person's budget is for all they do. */
+async function count($: EngineInterface): Promise<void> {
+  try {
+    const { cost, rateLimits } = await $.session.usage()
+    if (programPath === null || meter.read(cost, rateLimits, await $.clock.now()) === undefined) return
+    const said = (await ask($, 'cost', {})) as { toast?: string | null } | null
+    if (typeof said?.toast === 'string') $.ui.toast(said.toast)
+  } catch (error) {
+    note($, 'counting what the session cost', error)
+  }
 }
 
 /** Asks what landed as far as the plan goes. By itself: it may take long, and nothing else is to be lost with it. */
@@ -450,6 +468,7 @@ export const register: Register = on => {
     const done = await next(e)
     if (e.agentId === undefined) {
       isTurnRunning = false
+      if (!isOn) void count($)
       if (toKeep !== null) $.clock.after(SETTLE_MS, () => void compactNow($))
       else if (hasNews()) $.clock.after(SETTLE_MS, () => void deliver($))
     }
@@ -519,7 +538,7 @@ export const register: Register = on => {
       return next(e)
     }
     watch.ended(e.agentId)
-    const size = itself === undefined ? [] : watch.size(itself)
+    const size = itself === undefined ? [] : [...watch.size(itself), ...(meter.isBilled ? watch.costs([itself]) : [])]
     await tell($, [...size, { what: 'ended', id: e.agentId, how: e.status, has_reported: e.text.trim() !== '' }])
 
     return next(e)

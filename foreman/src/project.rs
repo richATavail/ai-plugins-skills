@@ -36,6 +36,13 @@ fn windows_path(path: &str) -> String {
 	plain
 }
 
+/// The last folder of a project's path.
+#[must_use]
+pub fn name(root: &str) -> String {
+	let name = Path::new(root).file_name();
+	name.map_or_else(|| root.to_owned(), |it| it.to_string_lossy().into_owned())
+}
+
 /// A path as the record holds it, so that one folder is written one way.
 #[must_use]
 pub fn written(path: &Path) -> String {

@@ -35,7 +35,7 @@ use super::{
 	found::{self, Found, Told, Wanted},
 	looks::{Layout, Looks, as_text},
 	paint,
-	screens::{Room, SMALLEST, folders, project_name, sheet, texts},
+	screens::{Room, SMALLEST, folders, sheet, texts},
 };
 use crate::{
 	approval, ask,
@@ -44,7 +44,8 @@ use crate::{
 	named::{self, Folders, Place},
 	notes,
 	piece::{self, Subject, Which},
-	project, session,
+	project::{self, name as project_name},
+	session,
 	store::Store,
 	text::{Moment, counted},
 	trouble::Result,

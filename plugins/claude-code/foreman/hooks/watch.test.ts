@@ -72,3 +72,13 @@ test('the size of a context is told as it changes by a part of the window, and a
 test('an agent of before the plugin was loaded is not guessed at', () => {
   expect(new Watch().look([listed('a', 10, 'killed')], 1)).toEqual([])
 })
+
+test('what an agent costs is told where it changed, also after its end', () => {
+  const watch = new Watch()
+  watch.began('a', 0)
+  const priced = (usd: number, status = 'running'): Listed => ({ ...listed('a', 10, status), cost: { usd } })
+  expect(watch.costs([priced(0.2), { ...listed('b', 1), cost: { usd: 9 } }])).toEqual([{ what: 'costs', costs: [{ id: 'a', usd: 0.2 }] }])
+  expect(watch.costs([priced(0.2)])).toEqual([])
+  watch.ended('a')
+  expect(watch.costs([priced(0.3, 'completed')])).toEqual([{ what: 'costs', costs: [{ id: 'a', usd: 0.3 }] }])
+})

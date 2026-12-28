@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::{
 	agent::{self, Began},
-	approval, code, flag,
+	approval, code, costs, flag,
 	follow::{self, Due, End},
 	git, happened, install,
 	job::JobKind,
@@ -98,6 +98,8 @@ struct Whose {
 	/// What it knows of the limits of the subscription.
 	#[serde(default)]
 	limits: Vec<limits::Limit>,
+	/// What it has cost, where Claude is billed by use.
+	cost: Option<costs::Told>,
 }
 
 /// An ask, ready to be done.
@@ -112,6 +114,8 @@ struct Asking {
 	session: String,
 	/// When it was asked.
 	now: Moment,
+	/// What the session told of its cost.
+	cost: Option<costs::Told>,
 }
 
 /// Where the record lies in the person's folder.
@@ -161,7 +165,11 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 			"orchestrates": false, "news": [], "workers": workers,
 		}));
 	}
+	if what == "cost" && !path.exists() {
+		return Ok(Value::Null);
+	}
 	let mut asking = Asking {
+		cost: whose.cost,
 		store: Store::open(&path)?,
 		home: home.to_owned(),
 		project: project::of(&whose.folder)?,
@@ -172,6 +180,7 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 	if !whose.limits.is_empty() {
 		limits::take(home, &whose.limits, asking.now);
 	}
+	asking.take_cost(!whose.limits.iter().all(limits::Limit::is_spending))?;
 	// A session is recorded once it has work, or asks for some. One that never
 	// coordinates leaves no trace.
 	let context = whose
@@ -222,8 +231,13 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 				agents: Vec<String>,
 			}
 			let Tick { is_start, agents } = read(given)?;
-			asking.tick(context, is_start.then_some(&*agents))
+			let mut said =
+				asking.tick(context, is_start.then_some(&*agents))?;
+			said["toast"] = asking.budget_words()?.into();
+			Ok(said)
 		}
+		// Of a session that coordinates nothing, whose cost counts all the same.
+		"cost" => Ok(json!({"toast": asking.budget_words()?})),
 		"compacting" => asking.compacting(given),
 		"compacted" => asking.compacted(given),
 		"agent_compacting" => asking.agent_compacting(given),
@@ -343,6 +357,15 @@ struct Size {
 	window: u64,
 }
 
+/// What an agent has cost so far.
+#[derive(Debug, Deserialize)]
+struct AgentCost {
+	/// The agent's ID.
+	id: String,
+	/// Its cost in dollars.
+	usd: f64,
+}
+
 /// What Claude Code tells of an agent.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "what", rename_all = "snake_case")]
@@ -383,6 +406,11 @@ enum Told {
 	Seen {
 		/// Their IDs.
 		ids: Vec<String>,
+	},
+	/// What these have cost so far.
+	Costs {
+		/// Each of them.
+		costs: Vec<AgentCost>,
 	},
 	/// How full the contexts of these are.
 	Sizes {
@@ -1120,6 +1148,12 @@ impl Asking {
 						agent::has_size(&write, &id, size)?;
 					}
 				}
+				Told::Costs { costs } => {
+					let run = self.cost.map_or(0, |it| it.run);
+					for AgentCost { id, usd } in costs {
+						costs::take_agent(&write, &id, usd, run)?;
+					}
+				}
 				Told::Compacted { id, before } => {
 					let it = (&*id, before);
 					agent::compacted(&write, whose.0, it, self.now)?;
@@ -1145,6 +1179,46 @@ impl Asking {
 			write.commit()?;
 		}
 		Ok(json!({"orchestrates": true}))
+	}
+
+	/// Takes what the session told of its cost. One that a subscription pays
+	/// for costs nothing, whatever Claude Code would have it be.
+	fn take_cost(&mut self, has_plan: bool) -> Result<()> {
+		let whose = (&*self.project, &*self.session);
+		if has_plan {
+			self.cost = None;
+			if costs::has_any(self.store.read(), whose.1)? {
+				let write = self.store.write()?;
+				costs::forget(&write, whose.1)?;
+				write.commit()?;
+			}
+		} else if let Some(told) = self.cost {
+			let write = self.store.write()?;
+			costs::take(&write, whose, told, self.now)?;
+			write.commit()?;
+		}
+		Ok(())
+	}
+
+	/// What this session is to show the person of a budget that is reached,
+	/// once.
+	fn budget_words(&mut self) -> Result<Option<String>> {
+		if self.cost.is_none() {
+			return Ok(None);
+		}
+		let settings = Settings::of(&self.home, Path::new(&self.project));
+		let whose = (&*self.project, &*self.session);
+		let write = self.store.write()?;
+		let news =
+			costs::reached(&write, whose, "person", &settings, self.now)?;
+		write.commit()?;
+		Ok((!news.is_empty()).then(|| {
+			format!(
+				"Your budget for Claude is reached: {}, estimated. Nothing is \
+				 stopped.",
+				news.join(" · ")
+			)
+		}))
 	}
 
 	/// What the session is to be told now: asked every few seconds.
@@ -1226,14 +1300,34 @@ impl Asking {
 			} else {
 				format!("with files not committed: {}", left.join(", "))
 			};
+			let which = if limit.is_spending() {
+				"What the person may spend"
+			} else {
+				"A limit of the person's subscription"
+			};
 			news.push(format!(
-				"A limit of the person's subscription is nearly used up: {}. \
+				"{which} is nearly used up: {}. \
 				 It is for all their sessions. Once it is reached, everything \
 				 stops until it resets: start nothing large that would not be \
 				 done by then, and have the agents that work now commit or \
 				 write down what they have ({left}). Leave those that wait \
 				 alone: a message has all they know loaded again.",
 				limit.words(self.now)
+			));
+		}
+		let reached = if self.cost.is_some() {
+			costs::reached(&write, whose, "session", &settings, self.now)?
+		} else {
+			Vec::new()
+		};
+		if !reached.is_empty() {
+			news.push(format!(
+				"The budget that the person set for Claude is reached: {}. It \
+				 is an estimate over all their projects and sessions, and \
+				 nothing is stopped. Mention it to them in your next answer, \
+				 with what this work still has before it: whether it goes on \
+				 as planned is theirs to say.",
+				reached.join(" · ")
 			));
 		}
 		for agent in agent::silent(&write, whose, &settings, self.now)? {

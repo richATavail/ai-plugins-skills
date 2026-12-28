@@ -124,6 +124,7 @@ should have had, or with one that failed, the session is asked once why, and its
   not all that `bd` has.
 - **It shows the topic of the work at hand**: the one that the coordinating session is in, and what a piece waits for. A line says how
   much is left out, by topic, and `T` shows all.
+- **What work costs** is shown where [Claude is billed by use](#what-work-costs).
 - `g` shows [the plan](#the-plan), `s` what happened and your standing approvals, `p` the sessions, `P` other projects, `?` every key.
 
 It fits a window of 40 by 8 and up; `v` puts the boxes side by side or one above the other.
@@ -168,6 +169,21 @@ The plan is in foreman's record on this computer. For anyone else, and for safet
 | `foreman plan --export` | All of it, for a session to make it again from |
 
 Nothing is written into your project by itself: `foreman plan --markdown > docs/plan.md` is yours to run, or the session's.
+
+### What work costs
+
+Where Claude is billed by API use, as in many companies, and not by a subscription, the view and the session's page say what it comes
+to: today and this month over all projects, each project's month, the coordinating session with its agents, each agent, and each piece
+by the agents that worked on it. `foreman cost` prints it by project and by day. With a subscription nothing is shown, since the amounts would be
+no charge.
+
+- **It is an estimate, never the bill.** Claude Code makes it, at list prices or at those your company has set for it, and foreman adds it up.
+- **It begins with foreman 0.5.0,** and with this computer's sessions: earlier work, other computers and other programs are not in it. A review's
+  own cost stands beside the review, where it is known.
+- **A budget** for a day or a month is set in `~/.claude/foreman.toml`. Once it is reached, each open session shows you a line, once, and
+  the one that coordinates work is told. **Nothing is stopped.**
+- Every session counts, also one that coordinates nothing. Of that one foreman keeps its ID, project, day and dollars, and only where foreman
+  has a record at all.
 
 ### Opening files
 
@@ -293,7 +309,7 @@ You need none to begin. There are three files; `foreman settings` prints what is
 
 In a linked worktree the files of the main checkout count, so a change to the project's file takes effect once it is there, and can't
 be tried on a branch. What only you may set is ignored in the project's file, with a note: `[machine]`, `[context]`, `[agents]`,
-`[subscription]`, `ignore` under `[quick]`, `[links]` and `[after_landing]`, whose words would come before Claude as things to do. Under `[open]` the
+`[subscription]`, `[cost]`, `ignore` under `[quick]`, `[links]` and `[after_landing]`, whose words would come before Claude as things to do. Under `[open]` the
 project's file may choose among Zed, VS Code and its like, and the JetBrains IDEs, and counts only where you set nothing.
 
 ```toml
@@ -333,6 +349,10 @@ full_percent = 70               # how full an agent's context may get before the
 
 [subscription]
 tell_at_percent = 85            # how much of a limit of yours may be used before a session is told
+
+[cost]                          # only in ~/.claude/foreman.toml, where Claude is billed by use
+dollars_a_day = 50              # you and the session are told once this is reached; without it, no budget
+dollars_a_month = 800
 
 [links]
 ledger = true
@@ -381,7 +401,8 @@ Then tell me in a few lines what you found, and ask me only what you cannot know
 - what else I need this computer for while agents work, and so how much memory jobs may take;
 - what I always want done after something has landed;
 - how long an agent may be silent before I want it looked at;
-- how much of my subscription's limit may be used before a session is told;
+- whether Claude is billed here by a subscription or by use; then how much of my subscription's limit may be used
+  before a session is told, or whether I want a budget in dollars for a day or a month;
 - with which program I want each kind of file opened from the view, such as documents and code;
 - whether I work with others here, who would get the project's file too.
 
@@ -391,7 +412,7 @@ Say so where the default is right. Consider at least: the memory and the cores f
 the background after one, the limits for tests that break something on purpose, the parts of the quick and
 of the full checks, the files whose change does not make the quick checks older, the results that each kind of work needs, the
 files on the state page, the marks at which the session is told its context's size and that of an agent, the
-sizes at which worker agents compact, the mark for my subscription's limit, the editors to open files with, and
+sizes at which worker agents compact, the mark for my subscription's limit or a budget, the editors to open files with, and
 the follow-ups after a landing.
 
 At the end show me the exact lines for each file, and why they go there: ~/.claude/foreman.toml for me in every

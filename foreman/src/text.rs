@@ -109,6 +109,18 @@ impl Moment {
 		self.by("%Y-%m-%d")
 	}
 
+	/// Its month, `2026-12`, likewise.
+	#[must_use]
+	pub fn month(self) -> String {
+		self.by("%Y-%m")
+	}
+
+	/// Its month by name, `December`.
+	#[must_use]
+	pub fn month_name(self) -> String {
+		self.by("%B")
+	}
+
 	/// When it was, for somebody reading it at `now`: the time alone on the
 	/// same day, `20:35`, and else the day, `Dec 8`.
 	#[must_use]

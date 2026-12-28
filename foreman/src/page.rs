@@ -173,7 +173,10 @@ fn agent_words(agent: &Agent, state: &State) -> String {
 	let size = agent.size().zip(agent.percent());
 	let size = size.map(|(it, part)| format!(", context {it} ({part}%)"));
 	let compacted = agent.compacted().map(|it| format!(", {it}"));
-	let full = size.unwrap_or_default() + &compacted.unwrap_or_default();
+	let cost = agent.cost.map(|it| format!(", cost {it}"));
+	let full = size.unwrap_or_default()
+		+ &compacted.unwrap_or_default()
+		+ &cost.unwrap_or_default();
 	let waits = agent
 		.waits_words(state.now)
 		.map_or_else(String::new, |it| format!(", {it}"));
@@ -366,9 +369,33 @@ fn approval_line(decision: &Decision, now: Moment) -> Option<String> {
 fn limits(state: &State) -> Option<String> {
 	let all: Vec<String> =
 		state.limits.iter().map(|it| it.words(state.now)).collect();
-	(!all.is_empty()).then(|| {
-		format!("of the person's subscription used: {}", all.join(" · "))
-	})
+	let is_plans = !state.limits.iter().any(crate::limits::Limit::is_spending);
+	let whose = if is_plans { "subscription" } else { "limits" };
+	(!all.is_empty())
+		.then(|| format!("of the person's {whose} used: {}", all.join(" · ")))
+}
+
+/// What work costs, in one line; none where Claude is not billed by use.
+fn costs(state: &State) -> Option<String> {
+	let costs = state.costs.as_ref()?;
+	let me = state.session.as_ref();
+	let own = me.and_then(|me| costs.sessions.get(&me.id));
+	let own = own.map(|it| format!("this session {it}, its agents included"));
+	let [day, month] = costs.spent(&state.settings, state.now);
+	let mut all: Vec<String> = own.into_iter().collect();
+	for spent in [day, month] {
+		let reached = if spent.is_reached {
+			", the budget is reached"
+		} else {
+			""
+		};
+		all.push(format!("{}{reached}", spent.words));
+	}
+	Some(format!(
+		"{}, not the bill: {}",
+		costs.kind(),
+		all.join(" · ")
+	))
 }
 
 /// The page with the state of the work, for the session that asked. One that
@@ -397,6 +424,7 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 	first.push(format!("as of {}", state.now.full()));
 	page.add("context", [first.join(" · ")]);
 	page.add("limits", limits(state));
+	page.add("cost", costs(state));
 	page.add("plan", state.plan.as_ref().map(crate::plan_page::in_line));
 	page.add("jobs", state.jobs.iter().map(|job| job_line(job, state)));
 	page.add(

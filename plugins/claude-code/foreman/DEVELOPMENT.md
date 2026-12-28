@@ -37,6 +37,7 @@ After a change to the program, `./check.sh` in `foreman/`.
 | `hooks/tools.ts` | What Claude reads of the tools |
 | `hooks/workers.ts` | The types of agent that compact at a size of their own, and what they are told |
 | `hooks/watch.ts` | Signs of life of agents, and the one notice that is held back |
+| `hooks/cost.ts` | Whether what a session costs is billed, and what to tell of it |
 | `hooks/program.ts`, `paths.ts`, `terminal.ts` | Starting the program, folders on Windows, and how to start the view |
 
 ## Things to know

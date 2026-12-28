@@ -59,6 +59,11 @@ pub struct Settings {
 	pub full_percent: u64,
 	/// At how many percent of a limit of the subscription a session is told.
 	pub limits_percent: u64,
+	/// What all work may cost a day, in dollars, before the person and the
+	/// sessions are told, where Claude is billed by use.
+	pub day_dollars: Option<u64>,
+	/// The same for a month.
+	pub month_dollars: Option<u64>,
 	/// Files whose change does not make a result of the quick checks older, by
 	/// patterns.
 	pub quick_ignore: Vec<String>,
@@ -99,6 +104,8 @@ impl Default for Settings {
 			waiting_minutes: 45,
 			full_percent: 70,
 			limits_percent: 85,
+			day_dollars: None,
+			month_dollars: None,
 			quick_ignore: Vec::new(),
 			quick_parts: Vec::new(),
 			workers: vec![120, 250],
@@ -219,7 +226,9 @@ impl Reading<'_> {
 	fn set(&mut self, table: &str, key: &str, value: &Value) {
 		let name = format!("{table}.{key}");
 		match (table, key) {
-			("machine", _) if self.may(&name) && self.file == LOCAL => {
+			("machine" | "cost", _)
+				if self.may(&name) && self.file == LOCAL =>
+			{
 				// Two projects must not go by two.
 				self.wrong(&format!(
 					"{name} is for the whole computer: set it in \
@@ -237,6 +246,16 @@ impl Reading<'_> {
 			("machine", "share_gb") if !self.is_tracked => {
 				if let Some(number) = self.number(&name, value) {
 					self.into.share = Some(number * GB);
+				}
+			}
+			("cost", "dollars_a_day") if !self.is_tracked => {
+				if let Some(number) = self.number(&name, value) {
+					self.into.day_dollars = Some(number);
+				}
+			}
+			("cost", "dollars_a_month") if !self.is_tracked => {
+				if let Some(number) = self.number(&name, value) {
+					self.into.month_dollars = Some(number);
 				}
 			}
 			("limits", "break") => {
@@ -388,10 +407,11 @@ impl Reading<'_> {
 			},
 			(
 				"machine" | "context" | "agents" | "links" | "after_landing"
-				| "subscription" | "quick",
+				| "subscription" | "quick" | "cost",
 				"share_gb" | "cores" | "tell_at_percent" | "silent_minutes"
 				| "waiting_minutes" | "full_percent" | "workers" | "ledger"
-				| "ignore" | "reviews" | "do",
+				| "ignore" | "reviews" | "do" | "dollars_a_day"
+				| "dollars_a_month",
 			) if self.is_tracked => {}
 			_ => self.wrong(&format!("there is no {name}")),
 		}
@@ -479,6 +499,12 @@ impl Settings {
 		};
 		let marks: Vec<String> =
 			self.tell_at.iter().map(ToString::to_string).collect();
+		let budget = |name: &str, dollars: Option<u64>| {
+			dollars.map_or_else(
+				|| format!("# {name}: no budget"),
+				|dollars| format!("{name} = {dollars}"),
+			)
+		};
 		let mut lines = vec!["[machine]".to_owned()];
 		lines.push(self.share.map_or_else(
 			|| "# share_gb: three quarters of this computer's memory".into(),
@@ -522,6 +548,9 @@ impl Settings {
 			format!("workers = {:?}", self.workers),
 			"\n[subscription]".into(),
 			format!("tell_at_percent = {}", self.limits_percent),
+			"\n[cost]".into(),
+			budget("dollars_a_day", self.day_dollars),
+			budget("dollars_a_month", self.month_dollars),
 			"\n[links]".into(),
 			format!("ledger = {}", self.reads_ledger),
 			format!("reviews = {}", self.reads_reviews),

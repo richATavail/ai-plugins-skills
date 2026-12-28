@@ -5,7 +5,7 @@
  */
 
 /** An agent as the host lists it, as far as it is used here. */
-export type Listed = { id: string; description: string; model?: string; parentId?: string; cwd: string; tokenCount: number; contextWindowSize?: number; taskStatus: string }
+export type Listed = { id: string; description: string; cost?: { usd: number }; model?: string; parentId?: string; cwd: string; tokenCount: number; contextWindowSize?: number; taskStatus: string }
 
 /** How full an agent's context is. */
 export type Size = { id: string; tokens: number; window: number }
@@ -15,6 +15,7 @@ export type Told =
   | { what: 'began'; id: string; title: string; task: string; model?: string; parent?: string; folder?: string; kind?: string; reserve?: number; window?: number; is_there?: boolean }
   | { what: 'seen'; ids: string[] }
   | { what: 'sizes'; sizes: Size[] }
+  | { what: 'costs'; costs: { id: string; usd: number }[] }
   | { what: 'compacted'; id: string; before?: number }
   | { what: 'woke'; id: string }
   | { what: 'waits'; id: string }
@@ -38,6 +39,7 @@ export const isEmptyWait = (status: string, text: string): boolean => status ===
 /** Follows a session's agents from look to look. */
 export class Watch {
   #known = new Map<string, Known>()
+  #costs = new Map<string, number>()
 
   /** Whether an agent is followed. */
   knows(id: string): boolean {
@@ -62,6 +64,14 @@ export class Watch {
     known.toldTokens = tokenCount
 
     return [{ what: 'sizes', sizes: [{ id, tokens: tokenCount, window: contextWindowSize }] }]
+  }
+
+  /** What the followed agents have cost, where that changed. One that ended may still have its last request counted. */
+  costs(listed: readonly Listed[]): Told[] {
+    const costs = listed.flatMap(({ id, cost }) => (cost === undefined || !this.#known.has(id) || this.#costs.get(id) === cost.usd ? [] : [{ id, usd: cost.usd }]))
+    for (const { id, usd } of costs) this.#costs.set(id, usd)
+
+    return costs.length === 0 ? [] : [{ what: 'costs', costs }]
   }
 
   /** What is new since the last look. An agent acts when it uses tokens. */

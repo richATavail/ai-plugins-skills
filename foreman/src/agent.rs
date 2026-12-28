@@ -54,12 +54,14 @@ pub struct Agent {
 	pub compacts_at: Option<u64>,
 	/// What its session wants kept when it does.
 	pub keep: Option<String>,
+	/// What it has cost so far, where Claude is billed by use.
+	pub cost: Option<crate::costs::Cost>,
 }
 
 /// The columns that [`agent_of`] reads.
 const AGENT: &str = "id, session, piece, title, task, model, began_at, seen_at,
 	waits_since, ended_at, reported_at, is_unfinished, transcript, tokens,
-	window, compactions, compacts_at, keep";
+	window, compactions, compacts_at, keep, cost";
 
 /// An agent from a row of [`AGENT`].
 fn agent_of(row: &Row<'_>) -> rusqlite::Result<Agent> {
@@ -90,6 +92,7 @@ fn agent_of(row: &Row<'_>) -> rusqlite::Result<Agent> {
 		compactions: row.get(15)?,
 		compacts_at: row.get::<_, Option<i64>>(16)?.map(i64::unsigned_abs),
 		keep: row.get(17)?,
+		cost: row.get::<_, Option<i64>>(18)?.map(crate::costs::Cost),
 	})
 }
 
