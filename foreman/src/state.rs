@@ -723,6 +723,8 @@ pub struct Memory {
 	pieces: HashMap<PieceId, (String, PieceLook)>,
 	/// The waves.
 	waves: HashMap<String, (String, WaveLook)>,
+	/// The project's beads.
+	kept: crate::plan_page::Kept,
 }
 
 impl Judge<'_> {
@@ -979,7 +981,13 @@ pub fn look(
 		}
 	}
 	let whose = (&*asker.home, &*asker.project);
-	let planned = crate::plan_page::look(store.read(), whose, &at_hand, now)?;
+	let planned = crate::plan_page::look(
+		store.read(),
+		whose,
+		&at_hand,
+		now,
+		&mut memory.kept,
+	)?;
 	let (plan, plan_troubles) = planned.unzip();
 	let from_ledger = links.ledger.read().cloned().unwrap_or_default();
 	let scope = Scope::of(asker, at_hand, &from_ledger, now);

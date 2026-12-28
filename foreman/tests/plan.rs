@@ -256,3 +256,56 @@ fn a_closed_plan_makes_room_for_another() {
 		"rows": [{"title": "First"}]}));
 	assert!(said.contains("P-2 is begun with 1 row: P-2.1"), "{said}");
 }
+
+/// A plan is not lost with the record: it is made again as it was. Its table is
+/// the same each time, or every wave would change the document for nothing.
+#[test]
+fn a_plan_goes_into_a_file_and_comes_back() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage | keys", "complete": true},
+		{"label": "G", "title": "Modules", "target": "first release"},
+		{"title": "Scope", "group": "G", "before": "A",
+			"links": {"decision": ["D-1WY4"], "pr": ["516"]}},
+		{"label": "H", "title": "Audit", "after": ["A"], "beside": ["G"],
+			"waits_for": ["D-9"], "tickets": ["x-1"], "note": "one line"},
+	]));
+	it.plan(&json!({"action": "done", "row": "3"}));
+	it.plan(&json!({"action": "hold", "row": "A", "why": "wait"}));
+	it.plan(&json!({"action": "approve", "decision": "D-7KQ2"}));
+	let run = |form: &str| {
+		let ran = std::process::Command::new(env!("CARGO_BIN_EXE_foreman"))
+			.args(["plan", form])
+			.current_dir(&it.ground.root)
+			.env("HOME", it.home())
+			.env("USERPROFILE", it.home())
+			.output()
+			.expect("it runs");
+		String::from_utf8(ran.stdout).expect("it is text")
+	};
+	let table = run("--markdown");
+	assert!(
+		table.contains("| A | Storage \\| keys | held: wait |"),
+		"{table}"
+	);
+	assert!(
+		table.contains("| &nbsp;&nbsp;.3 | Scope | done "),
+		"{table}"
+	);
+	assert!(table.contains("(#516)"), "{table}");
+	assert_eq!(table, run("--markdown"));
+	let kept = run("--export");
+	fs::write(it.ground.root.join("plan.json"), &kept).expect("it is written");
+	let cut = |text: String| {
+		text.lines()
+			.filter(|line| !line.contains("added since"))
+			.map(|line| line.replace("P-2", "P-1"))
+			.collect::<Vec<_>>()
+			.join("\n")
+	};
+	let before = cut(it.plan(&json!({"action": "show", "all": true})));
+	it.plan(&json!({"action": "close"}));
+	it.plan(&json!({"action": "import", "file": "plan.json"}));
+	let after = cut(it.plan(&json!({"action": "show", "all": true})));
+	assert_eq!(before, after);
+	assert_eq!(kept, run("--export"));
+}

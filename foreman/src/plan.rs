@@ -13,7 +13,7 @@ use std::{
 };
 
 use rusqlite::{Connection, OptionalExtension, Row as Line, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
 	git,
@@ -1305,6 +1305,215 @@ pub fn changes(
 	let rows = asked.query_map(params![project, plan.0, row], |row| {
 		Ok((Moment(row.get(0)?), row.get(1)?, row.get(2)?))
 	})?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// A row as it is written into a file.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Written {
+	/// See [`Row::label`].
+	#[serde(skip_serializing_if = "Option::is_none")]
+	label: Option<String>,
+	/// See [`Row::title`].
+	title: String,
+	/// See [`Row::group`].
+	#[serde(skip_serializing_if = "Option::is_none")]
+	group: Option<u32>,
+	/// See [`Row::note`].
+	#[serde(skip_serializing_if = "Option::is_none")]
+	note: Option<String>,
+	/// See [`Row::target`].
+	#[serde(skip_serializing_if = "Option::is_none")]
+	target: Option<String>,
+	/// See [`Held::why`].
+	#[serde(skip_serializing_if = "Option::is_none")]
+	held: Option<String>,
+	/// See [`Held::until`].
+	#[serde(skip_serializing_if = "Option::is_none")]
+	held_until: Option<String>,
+	/// See [`Row::is_complete`].
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	complete: bool,
+	/// See [`Row::done_at`], in milliseconds since 1970.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	done_at: Option<i64>,
+	/// See [`Row::left_open`].
+	#[serde(skip_serializing_if = "Option::is_none")]
+	left_open: Option<String>,
+	/// See [`Row::dropped`].
+	#[serde(skip_serializing_if = "Option::is_none")]
+	dropped: Option<String>,
+	/// See [`Row::added_at`].
+	added_at: i64,
+	/// See [`Row::after`].
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	after: Vec<u32>,
+	/// See [`Row::beside`].
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	beside: Vec<u32>,
+	/// See [`Row::waits_for`].
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	waits_for: Vec<String>,
+	/// See [`Row::tickets`].
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	tickets: Vec<String>,
+	/// See [`Row::pointers`], by kind.
+	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
+	links: BTreeMap<String, Vec<String>>,
+}
+
+/// A plan as it is written into a file, from which it can be made again.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WrittenPlan {
+	/// The form of the file.
+	format: u32,
+	/// See [`Plan::name`].
+	name: String,
+	/// See [`Plan::about`].
+	about: String,
+	/// See [`Plan::approved`].
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	approved: Option<(String, i64)>,
+	/// The numbers of the rows in the order of work.
+	order: Vec<u32>,
+	/// The rows, by their numbers from 1 on.
+	rows: Vec<Written>,
+}
+
+/// A plan as a text from which [`import`] makes it again.
+#[must_use]
+pub fn export(plan: &Plan) -> String {
+	let mut rows: Vec<&Row> = plan.rows.iter().collect();
+	rows.sort_by_key(|row| row.number);
+	let written = WrittenPlan {
+		format: 1,
+		name: plan.name.clone(),
+		about: plan.about.clone(),
+		approved: plan.approved.clone().map(|(id, at)| (id, at.0)),
+		order: plan.rows.iter().map(|row| row.number).collect(),
+		rows: rows
+			.into_iter()
+			.map(|row| {
+				let mut links: BTreeMap<String, Vec<String>> = BTreeMap::new();
+				for it in &row.pointers {
+					links
+						.entry(it.kind.clone())
+						.or_default()
+						.push(it.to.clone());
+				}
+				Written {
+					label: row.label.clone(),
+					title: row.title.clone(),
+					group: row.group,
+					note: row.note.clone(),
+					target: row.target.clone(),
+					held: row.held.as_ref().map(|it| it.why.clone()),
+					held_until: row
+						.held
+						.as_ref()
+						.and_then(|it| it.until.clone()),
+					complete: row.is_complete,
+					done_at: row.done_at.map(|at| at.0),
+					left_open: row.left_open.clone(),
+					dropped: row.dropped.clone(),
+					added_at: row.added_at.0,
+					after: row.after.clone(),
+					beside: row.beside.clone(),
+					waits_for: row.waits_for.clone(),
+					tickets: row.tickets.clone(),
+					links,
+				}
+			})
+			.collect(),
+	};
+	serde_json::to_string_pretty(&written).unwrap_or_default()
+}
+
+/// Makes a plan from what [`export`] wrote.
+///
+/// # Errors
+/// That it is no such text, or the session has a plan.
+pub fn import(
+	write: &Connection,
+	whose: (&str, &str),
+	sessions: &[String],
+	text: &str,
+	now: Moment,
+) -> Result<PlanId> {
+	let written: WrittenPlan = match serde_json::from_str(text) {
+		Ok(written) => written,
+		Err(error) => {
+			return refused(format!("that is no exported plan: {error}"));
+		}
+	};
+	if written.format != 1 {
+		return refused("that plan was exported by a newer foreman");
+	}
+	let project = whose.0;
+	let about = (&*written.name, &*written.about);
+	let id = create(write, whose, sessions, about, now)?;
+	for (number, row) in (1_u32..).zip(&written.rows) {
+		let rank = written.order.iter().position(|it| *it == number);
+		write.execute(
+			"INSERT INTO plan_rows (project, plan, number, label, title,
+				part_of, rank, note, target, held_why, held_until, is_complete,
+				done_at, left_open, dropped_why, added_at)
+			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+				?14, ?15, ?16)",
+			params![
+				project,
+				id.0,
+				number,
+				row.label.as_deref().map(line),
+				line(&row.title),
+				row.group,
+				i64::try_from(rank.unwrap_or(usize::MAX)).unwrap_or(i64::MAX),
+				row.note.as_deref().map(line),
+				row.target.as_deref().map(line),
+				row.held.as_deref().map(line),
+				row.held_until.as_deref().map(line),
+				row.complete,
+				row.done_at,
+				row.left_open,
+				row.dropped.as_deref().map(line),
+				row.added_at
+			],
+		)?;
+		let whole = (project, id, number);
+		let numbers = |all: &[u32]| -> Vec<String> {
+			all.iter().map(ToString::to_string).collect()
+		};
+		tie(write, whole, "after", &numbers(&row.after))?;
+		tie(write, whole, "beside", &numbers(&row.beside))?;
+		tie(write, whole, "waits", &row.waits_for)?;
+		tie(write, whole, "ticket", &row.tickets)?;
+		for (kind, values) in &row.links {
+			if KINDS.contains(&kind.as_str()) {
+				tie(write, whole, kind, values)?;
+			}
+		}
+	}
+	if let Some((decision, at)) = &written.approved {
+		approve(write, project, id, decision, Moment(*at))?;
+	}
+	let plan = current(write, project, sessions)?;
+	assert_no_circle(&plan)?;
+	assert_one_owner(&plan)?;
+	Ok(id)
+}
+
+/// The sessions that have an open plan in a project, the latest first.
+///
+/// # Errors
+/// That they could not be read.
+pub fn keepers(read: &Connection, project: &str) -> Result<Vec<String>> {
+	let mut asked = read.prepare_cached(
+		"SELECT session FROM plans WHERE project = ?1 AND closed_at IS NULL
+		 ORDER BY number DESC",
+	)?;
+	let rows = asked.query_map([project], |row| row.get(0))?;
 	Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 

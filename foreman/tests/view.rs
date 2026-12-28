@@ -1093,6 +1093,41 @@ fn agents_stay_known_when_the_plugin_is_loaded_again() {
 	assert!(page().contains("no agents at work"), "{}", page());
 }
 
+/// The plan has a screen, each of its rows too, and beads are seen there.
+#[test]
+fn the_plan_is_a_screen_of_the_view() {
+	let project = Project::at_work();
+	project.tool(
+		"plan",
+		json!({"action": "create", "name": "Shop", "about": "Till by till.",
+			"rows": [
+				{"label": "A", "title": "Refunds", "waits_for": ["D-7KQ2"]},
+				{"label": "B", "title": "Search", "target": "first release"},
+				{"label": "C", "title": "Later", "after": ["B"]}]}),
+	);
+	project.tool(
+		"piece",
+		json!({"action": "change", "piece": "W-05", "rows": ["B"]}),
+	);
+	let mut shown = Shown::new(&project, (128, 44));
+	shown.see("Plan P-1 Shop: 0 of 3 done · now B");
+	shown.see("[All 5]");
+	shown.see("Beads 0");
+	shown.press("g");
+	shown.see("Till by till.");
+	shown.see("? A  Refunds");
+	shown.see("waits for the person's answer, D-7KQ2");
+	shown.see("▶ B  Search");
+	shown.see("W-05 open · first release");
+	shown.see("after B");
+	shown.press(DOWN);
+	shown.press(ENTER);
+	shown.see("W-05  Search index");
+	shown.press(ENTER);
+	shown.see("Search index");
+	shown.quit();
+}
+
 /// The limits are the account's: told by one session, known to all.
 #[test]
 fn the_subscriptions_limits_are_shown_and_told_of_once() {

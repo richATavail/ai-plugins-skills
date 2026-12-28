@@ -26,6 +26,8 @@ pub(crate) enum Key {
 	Flag(PieceId),
 	/// A piece.
 	Piece(PieceId),
+	/// A row of the plan, by its number.
+	PlanRow(u32),
 	/// A wave.
 	Wave(String),
 	/// A job that runs or waits.

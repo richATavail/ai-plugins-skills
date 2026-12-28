@@ -9,7 +9,7 @@ use std::{
 };
 
 use foreman::{
-	ask, project,
+	ask, plan_page, project,
 	runner::{self, Order},
 	settings::Settings,
 	view,
@@ -24,6 +24,9 @@ Usage:
   foreman run [--piece <W-12> | --wave <name>] --as <kind> [options] -- <command>
   foreman view           show the work of this project in this terminal
   foreman view --looks   print the view's looks, to change them
+  foreman plan           print the plan of this project's work
+  foreman plan --markdown  the same as a table for a document
+  foreman plan --export    the same as a file, to make it again from
   foreman settings       print the settings in force in this project
   foreman --version
   foreman --help
@@ -145,6 +148,45 @@ fn show() -> Result<String, String> {
 		.map_err(|error| error.to_string())
 }
 
+/// The latest plan of the project's work, in words or in the form asked for.
+fn plan(form: &str) -> Result<String, String> {
+	let words = |why: foreman::trouble::Trouble| why.to_string();
+	let here = env::current_dir()
+		.map_err(|error| format!("this folder cannot be read: {error}"))?;
+	let (home, project) = (home()?, project::of(&here).map_err(words)?);
+	let path = foreman::ask::record(&home);
+	if !path.exists() {
+		return Err("there is no plan in this project".into());
+	}
+	let store = foreman::store::Store::open(&path).map_err(words)?;
+	let keepers =
+		foreman::plan::keepers(store.read(), &project).map_err(words)?;
+	let found = plan_page::look(
+		store.read(),
+		(&home, &project),
+		&keepers,
+		foreman::text::Moment::now(),
+		&mut plan_page::Kept::default(),
+	);
+	let Some((look, troubles)) = found.map_err(words)? else {
+		return Err("there is no plan in this project".into());
+	};
+	for trouble in troubles {
+		let _ = writeln!(io::stderr(), "foreman: {trouble}");
+	}
+	Ok(match form {
+		"--markdown" => plan_page::markdown(&look),
+		"--export" => foreman::plan::export(&look.plan),
+		_ => plan_page::rows(
+			&look,
+			&plan_page::Wanted {
+				all: true,
+				target: None,
+			},
+		),
+	})
+}
+
 /// The settings that are in force here, with what in them was not understood.
 fn settings() -> Result<String, String> {
 	let here = env::current_dir()
@@ -175,6 +217,8 @@ fn run(arguments: &[String]) -> Result<String, String> {
 		["view"] => show(),
 		["view", "--looks"] => looks(),
 		["settings"] => settings(),
+		["plan"] => plan(""),
+		["plan", form @ ("--markdown" | "--export")] => plan(form),
 		_ => Err("this was not understood; see --help".into()),
 	}
 }

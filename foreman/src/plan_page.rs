@@ -17,6 +17,35 @@ use crate::{
 /// The most rows that the line on the state page names of one sort.
 const NAMED: usize = 5;
 
+/// The beads as they were last asked for, for whoever looks again and again:
+/// `bd` goes through all of a project's.
+#[derive(Debug, Default)]
+pub struct Kept(Option<(String, Moment, Vec<tickets::Bead>)>);
+
+impl Kept {
+	/// For how many seconds they are gone by.
+	const SECONDS: u64 = 15;
+
+	/// The beads of a project.
+	fn beads(
+		&mut self,
+		project: &str,
+		now: Moment,
+	) -> Link<Vec<tickets::Bead>> {
+		if let Some((of, at, beads)) = &self.0
+			&& of == project
+			&& now.seconds_since(*at) < Self::SECONDS
+		{
+			return Link::Read(beads.clone());
+		}
+		let read = tickets::all(Path::new(project));
+		if let Link::Read(beads) = &read {
+			self.0 = Some((project.to_owned(), now, beads.clone()));
+		}
+		read
+	}
+}
+
 /// A session's plan with all that git, the tracker and the ledger show of it.
 /// What could not be asked is told as it.
 ///
@@ -27,6 +56,7 @@ pub fn look(
 	(home, project): (&Path, &str),
 	sessions: &[String],
 	now: Moment,
+	kept: &mut Kept,
 ) -> Result<Option<(Look, Vec<String>)>> {
 	let Some(plan) = plan::of(read, project, sessions)? else {
 		return Ok(None);
@@ -34,7 +64,7 @@ pub fn look(
 	let mut troubles = Vec::new();
 	let has_tickets = plan.rows.iter().any(|row| !row.tickets.is_empty());
 	let beads = if has_tickets {
-		match tickets::all(Path::new(project)) {
+		match kept.beads(project, now) {
 			Link::Read(beads) => beads,
 			Link::Failed(why) => {
 				troubles.push(format!("bd did not answer: {}", line(&why)));
@@ -392,4 +422,78 @@ pub fn row(
 		add(&at.label(now), format!("{what}{why}"));
 	}
 	Ok(lines.join("\n"))
+}
+
+/// A cell of a table in Markdown.
+fn cell(text: &str) -> String {
+	line(text).replace('|', "\\|")
+}
+
+/// The plan as a table in Markdown, for a document of the project. The same
+/// plan gives the same text: it says nothing of when it was made.
+#[must_use]
+pub fn markdown(look: &Look) -> String {
+	let (done, all) = progress(look);
+	let mut lines = vec![format!(
+		"**{}:** {done} of {all} done, {} open",
+		cell(&look.plan.name),
+		counted(open_tickets(look), "ticket")
+	)];
+	if !look.plan.about.is_empty() {
+		lines.extend([String::new(), look.plan.about.clone()]);
+	}
+	lines.extend([
+		String::new(),
+		"| Row | Subject | State | Tickets closed | For | Note |".into(),
+		"|---|---|---|---|---|---|".into(),
+	]);
+	let mut add = |it: &RowLook| {
+		let row = &it.row;
+		let mut state = match (&it.standing, row.done_at) {
+			(Standing::Done, Some(at)) => format!("done {}", at.day()),
+			_ => standing_words(look, it),
+		};
+		let brought: Vec<String> = row
+			.pointers
+			.iter()
+			.filter(|it| it.kind == "pr")
+			.map(|it| format!("#{}", it.to))
+			.collect();
+		if !brought.is_empty() {
+			state += &format!(" ({})", brought.join(", "));
+		}
+		if it.parts.1 > 0 && it.standing != Standing::Done {
+			state += &format!(", {} of {} parts", it.parts.0, it.parts.1);
+		}
+		if let (Some(left), Standing::Done) = (&row.left_open, &it.standing) {
+			state += &format!(", left open: {left}");
+		}
+		let tickets = if it.tickets > 0 {
+			format!("{} of {}", it.tickets - it.open_tickets.len(), it.tickets)
+		} else {
+			String::new()
+		};
+		let inner = if row.group.is_some() {
+			"&nbsp;&nbsp;"
+		} else {
+			""
+		};
+		lines.push(format!(
+			"| {inner}{} | {} | {} | {tickets} | {} | {} |",
+			cell(&row.called()),
+			cell(&row.title),
+			cell(&state),
+			cell(row.target.as_deref().unwrap_or_default()),
+			cell(row.note.as_deref().unwrap_or_default())
+		));
+	};
+	for top in look.rows.iter().filter(|it| it.row.group.is_none()) {
+		add(top);
+		let number = Some(top.row.number);
+		look.rows
+			.iter()
+			.filter(|it| it.row.group == number)
+			.for_each(&mut add);
+	}
+	lines.join("\n")
 }

@@ -85,6 +85,8 @@ pub(crate) struct Found {
 	pub(crate) shows: Option<PieceId>,
 	/// Titles of the tickets of the piece that is shown.
 	pub(crate) tickets: Vec<Ticket>,
+	/// Everything on each row of the plan, by its number.
+	pub(crate) plan_rows: HashMap<u32, String>,
 	/// How much memory the jobs may share, in bytes.
 	pub(crate) share: u64,
 	/// How large the record is, and all logs, in bytes.
@@ -201,6 +203,20 @@ fn look(
 			ended.extend(job::ended(read, project, &Subject::Wave(wave))?);
 		}
 	}
+	let mut plan_rows = HashMap::new();
+	if let Some(look) = &state.plan {
+		for it in &look.rows {
+			let number = it.row.number;
+			let text = crate::plan_page::row(
+				read,
+				(project, look.plan.id),
+				look,
+				&number.to_string(),
+				state.now,
+			)?;
+			plan_rows.insert(number, text);
+		}
+	}
 	let logs = record.with_file_name("logs");
 	Ok(Found {
 		retired,
@@ -212,6 +228,7 @@ fn look(
 		ended,
 		shows: wanted.piece,
 		tickets,
+		plan_rows,
 		share: state.settings.share.unwrap_or(memory),
 		sizes: (
 			fs::metadata(record).map_or(0, |it| it.len()),

@@ -22,6 +22,8 @@ use crate::{
 	},
 	outcome::{StepLine, StepState},
 	piece::{Piece, PieceId, Subject},
+	plan::{Look, RowLook, Standing},
+	plan_page,
 	settings::GB,
 	stage::{Stage, Unseen},
 	state::{PieceLook, Question, State, WaveLook},
@@ -436,7 +438,10 @@ fn tickets(state: &State, has_all: bool) -> Vec<&Ticket> {
 		})
 	};
 	let all = state.tickets.iter();
+	// With a plan, beads are seen there: here is what waits for the person.
+	let is_here = |it: &&Ticket| has_all || state.plan.is_none() || !it.is_bead;
 	all.filter(|it| is_all || state.scope.has_ticket(it) || is_of_piece(it))
+		.filter(is_here)
 		.collect()
 }
 
@@ -479,6 +484,7 @@ fn left_out(state: &State, has_all: bool) -> Option<Row> {
 			state
 				.tickets
 				.iter()
+				.filter(|it| state.plan.is_none() || !it.is_bead)
 				.filter(|it| !shown.iter().any(|one| one.name == it.name))
 				.map(|it| it.topic.as_ref()),
 		);
@@ -551,7 +557,7 @@ const IN_LEDGER: usize = 6;
 /// How much is open of what is shown: the ledger's own count without what is
 /// left out.
 fn counts(state: &State, all: Open, has_all: bool) -> Open {
-	if has_all || !state.scope.is_known() {
+	if has_all || (!state.scope.is_known() && state.plan.is_none()) {
 		return all;
 	}
 	let left = tickets(state, true).len() - tickets(state, false).len();
@@ -560,7 +566,12 @@ fn counts(state: &State, all: Open, has_all: bool) -> Open {
 	let asked = state.questions.len() - questions(state, false).len();
 	Open {
 		decisions: all.decisions.saturating_sub(asked),
-		beads: all.beads.saturating_sub(beads),
+		// The ledger counts more than it lists, and with a plan none is here.
+		beads: if state.plan.is_some() {
+			0
+		} else {
+			all.beads.saturating_sub(beads)
+		},
 		tickets: all.tickets.saturating_sub(left - beads),
 	}
 }
@@ -850,6 +861,170 @@ fn limits(state: &State) -> Option<Row> {
 	Some(Row::plain(parts))
 }
 
+/// The plan in one line of the board.
+fn plan_in_line(state: &State) -> Option<Row> {
+	let look = state.plan.as_ref()?;
+	let words = format!("  Plan {}", plan_page::in_line(look));
+	Some(Row {
+		left: vec![muted(words)],
+		right: vec![muted("g opens it")],
+		key: None,
+	})
+}
+
+/// The sign of a row of the plan, and how it is drawn.
+const fn plan_mark(standing: &Standing) -> (&'static str, Tag) {
+	match standing {
+		Standing::Done => ("✓", Tag::Passed),
+		Standing::InProgress => ("▶", Tag::Running),
+		Standing::Ready => ("○", Tag::Developing),
+		Standing::Waits(_) => ("?", Tag::Waiting),
+		Standing::Held => ("‖", Tag::Older),
+		Standing::Planned(_) => ("·", Tag::Muted),
+		Standing::Dropped => ("✗", Tag::Muted),
+	}
+}
+
+/// A row of the plan in the table.
+fn plan_row(look: &Look, it: &RowLook, wide: usize, now: Moment) -> Row {
+	let (sign, tag) = plan_mark(&it.standing);
+	let inner = if it.row.group.is_some() { "  " } else { "" };
+	let called = line(&it.row.called());
+	let name = format!("{inner}{called:<wide$}  ");
+	let mut left = vec![part(format!("{inner}{sign} "), &[tag])];
+	left.push(part(name.trim_start(), &[Tag::Heading]));
+	let title = line(&it.row.title);
+	left.push(if it.row.is_over() {
+		muted(title)
+	} else {
+		bare(title)
+	});
+	let mut right = Vec::new();
+	let pr: Vec<String> = it
+		.row
+		.pointers
+		.iter()
+		.filter(|it| it.kind == "pr")
+		.map(|it| format!("#{}", line(&it.to)))
+		.collect();
+	let state = match (&it.standing, it.row.done_at) {
+		(Standing::Done, Some(at)) => {
+			let by = if pr.is_empty() {
+				String::new()
+			} else {
+				format!(" · {}", pr.join(", "))
+			};
+			format!("done {}{by}", at.label(now))
+		}
+		_ => plan_page::standing_words(look, it),
+	};
+	right.push(part(state, &[tag]));
+	let mut more = plan_page::progress_words(it);
+	more.extend(it.row.target.as_ref().map(|it| line(it)));
+	if look.plan.is_since_approval(&it.row) {
+		more.push("added since you approved".into());
+	}
+	if !more.is_empty() {
+		right.push(muted(format!(" · {}", more.join(" · "))));
+	}
+	Row::of(&Key::PlanRow(it.row.number), left, right)
+}
+
+/// The plan: what it is about, and all its rows.
+fn plan(found: &Found) -> Vec<Band> {
+	let Some(look) = &found.state.plan else {
+		let words = "There is no plan yet. The session that coordinates the \
+		             work can keep one here, with foreman's tool plan.";
+		return vec![Band::Bare(Row::plain(vec![muted(words)]))];
+	};
+	let wide = look
+		.rows
+		.iter()
+		.map(|it| line(&it.row.called()).chars().count())
+		.max()
+		.unwrap_or(0);
+	let mut rows: Vec<Row> = Vec::new();
+	for top in look.rows.iter().filter(|it| it.row.group.is_none()) {
+		rows.push(plan_row(look, top, wide, found.state.now));
+		let number = Some(top.row.number);
+		let parts = look.rows.iter().filter(|it| it.row.group == number);
+		rows.extend(parts.map(|it| plan_row(look, it, wide, found.state.now)));
+	}
+	let mut bands: Vec<Band> = look
+		.plan
+		.about
+		.lines()
+		.take(4)
+		.map(|it| {
+			Band::Bare(Row::plain(vec![muted(format!("  {}", line(it)))]))
+		})
+		.collect();
+	let (done, all) = plan_page::progress(look);
+	let mut hint = format!(
+		"{done} of {all} done · {} open",
+		counted(plan_page::open_tickets(look), "ticket")
+	);
+	if let Some((decision, _)) = &look.plan.approved {
+		hint += &format!(" · approved {}", line(decision));
+	}
+	let title = format!("{} {}", look.plan.id, line(&look.plan.name));
+	bands.push(Band::Boxes(vec![Panel {
+		grows: true,
+		..panel(&title, Tag::Heading, hint, rows)
+	}]));
+	if !look.loose.is_empty() {
+		let words = format!(
+			"  {} under the same epics in no row",
+			counted(look.loose.len(), "open ticket")
+		);
+		bands.push(Band::Bare(Row::plain(vec![muted(words)])));
+	}
+	bands
+}
+
+/// Everything on one row of the plan. Its pieces and the decisions that it
+/// waits for can be opened.
+fn whole_row(number: u32, found: &Found) -> Vec<Band> {
+	let text = found.plan_rows.get(&number);
+	let its =
+		found.state.plan.as_ref().and_then(|look| {
+			look.rows.iter().find(|it| it.row.number == number)
+		});
+	let (Some(text), Some(it)) = (text, its) else {
+		let words = "The plan has no such row any more.";
+		return vec![Band::Bare(Row::plain(vec![muted(words)]))];
+	};
+	let mut links = Vec::new();
+	for id in it.open.iter().chain(&it.landed) {
+		let all = found.state.open.iter().chain(&found.state.finished);
+		let name = all
+			.filter(|look| look.piece.id == *id)
+			.map(|look| line(&look.piece.name))
+			.next();
+		let left = vec![bare(format!("{id}  {}", name.unwrap_or_default()))];
+		links.push(Row::of(&Key::Piece(*id), left, Vec::new()));
+	}
+	for id in &it.row.waits_for {
+		let left = vec![part(format!("? {}", line(id)), &[Tag::Waiting])];
+		let key = Key::Question(id.clone());
+		links.push(Row::of(&key, left, vec![muted("Enter answers it")]));
+	}
+	let mut bands = Vec::new();
+	if !links.is_empty() {
+		let one = panel("Its work", Tag::Heading, "Enter opens", links);
+		bands.push(Band::Boxes(vec![one]));
+	}
+	let rows = text
+		.lines()
+		.enumerate()
+		.map(|(at, it)| Row::of(&Key::Line(at), vec![bare(it)], Vec::new()));
+	bands.push(Band::Boxes(vec![Panel {
+		grows: true,
+		..panel("All of it", Tag::Heading, "", rows.collect())
+	}]));
+	bands
+}
+
 /// The board.
 fn board(found: &Found, room: Room, (tab, has_all): (Tab, bool)) -> Vec<Band> {
 	let state = &found.state;
@@ -858,6 +1033,7 @@ fn board(found: &Found, room: Room, (tab, has_all): (Tab, bool)) -> Vec<Band> {
 	let waits = waiting(found, room, has_all);
 	if !is_low {
 		bands.extend(limits(state).map(Band::Bare));
+		bands.extend(plan_in_line(state).map(Band::Bare));
 	}
 	if is_low {
 		let more = waits.len().saturating_sub(3);
@@ -1670,7 +1846,7 @@ fn projects(found: &Found) -> Vec<Band> {
 
 /// Every key and what it does.
 fn help() -> Vec<Band> {
-	let keys: [(&str, &str); 21] = [
+	let keys: [(&str, &str); 22] = [
 		("← → ↑ ↓", "move; Tab goes to the next box"),
 		("Enter", "opens a piece, a log, a review or a question"),
 		("Esc, Backspace", "goes back"),
@@ -1701,6 +1877,7 @@ fn help() -> Vec<Band> {
 		),
 		("d", "calls off a follow-up"),
 		("l, L", "the ledger's next tab, or the one before"),
+		("g", "the plan of the work, and back"),
 		("T", "the ledger of every topic, or only of the work here"),
 		("v", "boxes side by side, or one above the other"),
 		("q", "quits"),
@@ -1729,12 +1906,16 @@ fn help() -> Vec<Band> {
 const fn keys(screen: &Screen) -> &'static str {
 	match screen {
 		Screen::Board => {
-			"Enter open   f flag   a acknowledge   k stop a job   h history   s \
-			 what happened   p sessions   ? help   q quit"
+			"Enter open   f flag   a acknowledge   k stop a job   g plan   h \
+			 history   s what happened   p sessions   ? help   q quit"
 		}
 		Screen::Piece(_) => {
 			"Esc back   Tab next box   Enter open   f flag   a acknowledge   c \
 			 close a flag   ? help   q quit"
+		}
+		Screen::Plan => "g back   Enter open a row   ? help   q quit",
+		Screen::PlanRow(_) => {
+			"Esc back   Tab next box   Enter open   ? help   q quit"
 		}
 		Screen::History => {
 			"h back   Enter open   u bring back   f flag   / search   ? help   q \
@@ -1907,6 +2088,8 @@ pub(crate) fn sheet(
 	let place = match &control.screen {
 		Screen::Board => "",
 		Screen::Piece(_) => "piece",
+		Screen::Plan => "Plan",
+		Screen::PlanRow(_) => "row of the plan",
 		Screen::History => "History",
 		Screen::Sessions => "Sessions",
 		Screen::Happened => "What happened",
@@ -1937,6 +2120,7 @@ pub(crate) fn sheet(
 				|| !state.waves.is_empty()
 				|| !found.retired.is_empty()
 				|| !state.questions.is_empty()
+				|| state.plan.is_some()
 				|| !state.jobs.is_empty();
 			if has_any {
 				board(found, room, (control.tab, control.has_all_topics))
@@ -1950,6 +2134,8 @@ pub(crate) fn sheet(
 			place = name;
 			bands
 		}
+		(Screen::Plan, Some(found)) => plan(found),
+		(Screen::PlanRow(number), Some(found)) => whole_row(*number, found),
 		(Screen::History, Some(found)) => history(control, found),
 		(Screen::Sessions, Some(found)) => sessions(found),
 		(Screen::Happened, Some(found)) => happened(control, found, room),

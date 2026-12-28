@@ -41,6 +41,10 @@ pub(crate) enum Screen {
 	Board,
 	/// A piece.
 	Piece(PieceId),
+	/// The plan.
+	Plan,
+	/// A row of it, by its number.
+	PlanRow(u32),
 	/// What was retired.
 	History,
 	/// The sessions.
@@ -468,6 +472,7 @@ impl Control {
 				return Some(Act::Answer(name));
 			}
 			Key::Piece(id) | Key::Flag(id) => self.go(Screen::Piece(id)),
+			Key::PlanRow(number) => self.go(Screen::PlanRow(number)),
 			Key::Job(id) => {
 				let jobs = &found.state.jobs;
 				let job = jobs.iter().find(|job| job.id == id)?;
@@ -694,6 +699,7 @@ impl Control {
 			KeyCode::BackTab => self.next_box(true),
 			KeyCode::Esc | KeyCode::Backspace => self.go_back(),
 			KeyCode::Char('?') => self.toggle(Screen::Help),
+			KeyCode::Char('g') => self.toggle(Screen::Plan),
 			KeyCode::Char('h') => self.toggle(Screen::History),
 			KeyCode::Char('s') => self.toggle(Screen::Happened),
 			KeyCode::Char('p') => self.toggle(Screen::Sessions),

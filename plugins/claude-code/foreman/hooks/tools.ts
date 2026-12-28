@@ -112,7 +112,7 @@ export const TOOLS: readonly Tool[] = [
       'Say done when foreman asks and nothing more is to come. Rulings and long reasons stay in your documents; link them.',
     inputSchema: object(
       {
-        action: oneOf(['show', 'create', 'add', 'change', 'tickets', 'done', 'hold', 'free', 'drop', 'approve', 'close'], 'tickets moves tickets into row, or out of all; free ends hold, done or drop'),
+        action: oneOf(['show', 'create', 'add', 'change', 'tickets', 'done', 'hold', 'free', 'drop', 'approve', 'import', 'close'], 'tickets moves tickets into row, or out of all; free ends hold, done or drop'),
         row: text('one row, by its ID P-1.7 or its label; with show everything on it'),
         rows: {
           type: 'array',
@@ -144,6 +144,7 @@ export const TOOLS: readonly Tool[] = [
         decision: text("create, approve: the ledger's decision with which the person approved it"),
         all: { type: 'boolean', description: 'show: finished rows too' },
         target: text('show: only rows needed for this'),
+        file: text('import: a file that foreman plan --export wrote'),
       },
       ['action'],
     ),

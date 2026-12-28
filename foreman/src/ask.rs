@@ -65,6 +65,8 @@ struct PlanCall {
 	all: bool,
 	/// Only rows needed for this are shown.
 	target: Option<String>,
+	/// The file of an exported plan.
+	file: Option<String>,
 }
 
 /// What a session is told that takes over the work of another.
@@ -1333,8 +1335,13 @@ impl Asking {
 	/// The session's plan with all that is known of it.
 	fn plan_look(&self, sessions: &[String]) -> Result<plan::Look> {
 		let whose = (&*self.home, &*self.project);
-		let found =
-			plan_page::look(self.store.read(), whose, sessions, self.now)?;
+		let found = plan_page::look(
+			self.store.read(),
+			whose,
+			sessions,
+			self.now,
+			&mut plan_page::Kept::default(),
+		)?;
 		match found {
 			Some((look, _)) => Ok(look),
 			None => refused(
@@ -1449,6 +1456,21 @@ impl Asking {
 				write.commit()?;
 				said
 			}
+			"import" => {
+				let file = wanted(call.file, "the file, as file")?;
+				let path = Path::new(&project).join(&file);
+				let Ok(text) = std::fs::read_to_string(&path) else {
+					return refused(format!(
+						"{} cannot be read",
+						path.display()
+					));
+				};
+				let whose = (&*project, &*session);
+				let write = self.store.write()?;
+				let id = plan::import(&write, whose, &sessions, &text, now)?;
+				write.commit()?;
+				format!("{id} is there as it was exported")
+			}
 			"approve" => {
 				let decision = wanted(call.decision, "the ledger's decision")?;
 				let write = self.store.write()?;
@@ -1486,7 +1508,7 @@ impl Asking {
 			other => {
 				return refused(format!(
 					"action is create, add, change, tickets, done, hold, free, \
-					 drop, approve, close or show, not {}",
+					 drop, approve, import, close or show, not {}",
 					line(other)
 				));
 			}
