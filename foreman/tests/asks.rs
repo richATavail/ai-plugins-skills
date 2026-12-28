@@ -690,6 +690,7 @@ fn what_the_person_turned_off_is_left_out_of_all() {
 	assert!(turn("foreman", false).is_err());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_link_that_cannot_be_read_hides_only_its_part() {
 	let desk = Desk::new();

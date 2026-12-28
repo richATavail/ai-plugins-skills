@@ -394,6 +394,7 @@ fn an_editor_that_the_project_chose_gets_the_file_alone() {
 }
 
 /// What lies in the project may have come with a clone, in any worktree of it.
+#[cfg(unix)]
 #[test]
 fn an_editor_of_the_projects_is_not_used() {
 	let (held, root, places) = computer(false);
