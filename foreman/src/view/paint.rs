@@ -7,6 +7,7 @@
 
 use ratatui::{
 	buffer::Buffer,
+	crossterm::event::KeyEvent,
 	layout::{Position, Rect},
 	style::Style,
 };
@@ -125,6 +126,8 @@ pub(crate) struct Part {
 	pub(crate) text: String,
 	/// What it is.
 	pub(crate) marks: Vec<Tag>,
+	/// The key that a click on it stands for.
+	pub(crate) press: Option<KeyEvent>,
 }
 
 /// Text with these marks. It may be anybody's.
@@ -134,6 +137,7 @@ pub(crate) fn part(text: impl AsRef<str>, marks: &[Tag]) -> Part {
 	Part {
 		text,
 		marks: marks.to_vec(),
+		press: None,
 	}
 }
 
@@ -219,6 +223,8 @@ pub(crate) type Grid = Vec<Vec<Vec<Key>>>;
 pub(crate) struct Drawn {
 	/// Each row that can be selected.
 	pub(crate) places: Vec<(Rect, Key)>,
+	/// Each text that a click presses a key on, and which.
+	pub(crate) presses: Vec<(Rect, KeyEvent)>,
 	/// How the keys stand to each other.
 	pub(crate) grid: Grid,
 	/// How far the whole is scrolled.
@@ -307,6 +313,8 @@ struct Painter<'a> {
 	selected: Option<&'a Key>,
 	/// Where the rows went.
 	places: Vec<(Rect, Key)>,
+	/// Where the texts went that stand for a key.
+	presses: Vec<(Rect, KeyEvent)>,
 }
 
 impl Painter<'_> {
@@ -343,6 +351,11 @@ impl Painter<'_> {
 				left,
 				style(&one.marks),
 			);
+			if let Some(key) = one.press {
+				let wide = rows(width(&text).min(left));
+				let place = Rect::new(x + rows(taken), y, wide, 1);
+				self.presses.push((place, key));
+			}
 			taken += width(&text);
 			if !is_whole {
 				break;
@@ -526,6 +539,7 @@ pub(crate) fn draw(
 		buffer: &mut page,
 		selected,
 		places: Vec::new(),
+		presses: Vec::new(),
 	};
 	let mut y = 0;
 	for (band, height) in bands.iter().zip(&heights) {
@@ -587,6 +601,7 @@ pub(crate) fn draw(
 		buffer,
 		selected: None,
 		places: Vec::new(),
+		presses: Vec::new(),
 	};
 	let line = |y| Rect::new(all.x, y, all.width, 1);
 	let within = |y| Rect::new(1, y, all.width.saturating_sub(2), 1);
@@ -606,6 +621,7 @@ pub(crate) fn draw(
 	});
 	Drawn {
 		places,
+		presses: painter.presses,
 		grid: grid(&bands),
 		scroll,
 		cursor,
@@ -632,6 +648,8 @@ fn grid(bands: &[Band]) -> Grid {
 
 #[cfg(test)]
 mod tests {
+	use ratatui::crossterm::event::KeyCode;
+
 	use super::*;
 
 	/// A box with so many rows, each of its own.
@@ -757,6 +775,25 @@ mod tests {
 		let (lines, _) = shown(&sheet, (30, 6), None);
 		let line = lines[1].trim_end();
 		assert!(line.contains('…') && line.ends_with("W-12"), "{line}");
+	}
+
+	#[test]
+	fn a_key_that_is_cut_is_clicked_only_where_it_shows() {
+		let [first, second] = ['f', 'g'].map(|key| Part {
+			press: Some(KeyEvent::from(KeyCode::Char(key))),
+			..part(format!("{key} does this"), &[])
+		});
+		let foot = vec![first, part("   ", &[]), second];
+		let sheet = Sheet {
+			foot: vec![(Tag::Keys, Row::plain(foot))],
+			..sheet(false)
+		};
+		let (_, drawn) = shown(&sheet, (90, 8), None);
+		let places: Vec<Rect> = drawn.presses.iter().map(|it| it.0).collect();
+		assert_eq!(places, [Rect::new(1, 7, 11, 1), Rect::new(15, 7, 11, 1)]);
+		let (_, drawn) = shown(&sheet, (20, 8), None);
+		let places: Vec<Rect> = drawn.presses.iter().map(|it| it.0).collect();
+		assert_eq!(places, [Rect::new(1, 7, 11, 1), Rect::new(15, 7, 4, 1)]);
 	}
 
 	#[test]

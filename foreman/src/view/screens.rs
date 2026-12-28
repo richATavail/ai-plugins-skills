@@ -5,6 +5,8 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
 use super::{
 	control::{Control, Over, Screen},
 	found::{Found, Working},
@@ -1933,10 +1935,14 @@ fn projects(found: &Found) -> Vec<Band> {
 
 /// Every key and what it does.
 fn help() -> Vec<Band> {
-	let keys: [(&str, &str); 23] = [
+	let keys: [(&str, &str); 24] = [
 		("← → ↑ ↓", "move; Tab goes to the next box"),
 		("Enter", "opens a piece, a log, a review or a question"),
 		("Esc, Backspace", "goes back"),
+		(
+			"a click",
+			"on a key named at the foot does what the key does",
+		),
 		(
 			"o",
 			"opens a file that the selected row or the screen names, in your \
@@ -1994,37 +2000,123 @@ fn help() -> Vec<Band> {
 	}])]
 }
 
+/// A key as the foot names it, with what it does, and the key itself; `None`
+/// for words that stand for no single one.
+type Named = (&'static str, Option<KeyEvent>);
+
+/// A key without any other held down.
+const fn plain(code: KeyCode) -> Option<KeyEvent> {
+	Some(KeyEvent::new(code, KeyModifiers::NONE))
+}
+
+/// A letter as the foot names it.
+const fn letter(words: &'static str, letter: char) -> Named {
+	(words, plain(KeyCode::Char(letter)))
+}
+
+/// The way back.
+const BACK: Named = ("Esc back", plain(KeyCode::Esc));
+/// To what is selected.
+const OPEN: Named = ("Enter open", plain(KeyCode::Enter));
+/// To the next box.
+const NEXT: Named = ("Tab next box", plain(KeyCode::Tab));
+/// To a file that is named.
+const FILE: Named = letter("o open a file", 'o');
+/// To a flag.
+const FLAG: Named = letter("f flag", 'f');
+/// To acknowledge what is finished.
+const DONE: Named = letter("a acknowledge", 'a');
+/// To all keys.
+const HELP: Named = letter("? help", '?');
+/// To the end.
+const QUIT: Named = letter("q quit", 'q');
+/// Through a long text.
+const MOVES: [Named; 4] = [
+	("↑", plain(KeyCode::Up)),
+	("↓", plain(KeyCode::Down)),
+	("PgUp", plain(KeyCode::PageUp)),
+	("PgDn", plain(KeyCode::PageDown)),
+];
+
 /// The keys that do something on a screen, in the order they matter.
-const fn keys(screen: &Screen) -> &'static str {
+fn keys(screen: &Screen) -> Vec<Named> {
+	let [up, down, page_up, page_down] = MOVES;
 	match screen {
-		Screen::Board => {
-			"Enter open   f flag   a acknowledge   k stop a job   g plan   h \
-			 history   s what happened   p sessions   ? help   q quit"
+		Screen::Board => vec![
+			OPEN,
+			FLAG,
+			DONE,
+			letter("k stop a job", 'k'),
+			letter("g plan", 'g'),
+			letter("h history", 'h'),
+			letter("s what happened", 's'),
+			letter("p sessions", 'p'),
+			HELP,
+			QUIT,
+		],
+		Screen::Piece(_) => vec![
+			BACK,
+			NEXT,
+			OPEN,
+			FILE,
+			FLAG,
+			DONE,
+			letter("c close a flag", 'c'),
+			HELP,
+			QUIT,
+		],
+		Screen::Plan => {
+			vec![BACK, ("Enter open a row", OPEN.1), HELP, QUIT]
 		}
-		Screen::Piece(_) => {
-			"Esc back   Tab next box   Enter open   o open a file   f flag   a \
-			 acknowledge   c close a flag   ? help   q quit"
-		}
-		Screen::Plan => "Esc back   Enter open a row   ? help   q quit",
-		Screen::PlanRow(_) => {
-			"Esc back   Tab next box   Enter open   o open a file   ? help   q quit"
-		}
-		Screen::History => {
-			"Esc back   Enter open   u bring back   f flag   / search   ? help   q \
-			 quit"
-		}
+		Screen::PlanRow(_) => vec![BACK, NEXT, OPEN, FILE, HELP, QUIT],
+		Screen::History => vec![
+			BACK,
+			OPEN,
+			letter("u bring back", 'u'),
+			FLAG,
+			letter("/ search", '/'),
+			HELP,
+			QUIT,
+		],
 		Screen::Sessions => {
-			"Esc back   t give its work to another   ? help   q quit"
+			vec![BACK, letter("t give its work to another", 't'), HELP, QUIT]
 		}
 		Screen::Happened => {
-			"Esc back   Enter open   e end an approval   ? help   q quit"
+			vec![BACK, OPEN, letter("e end an approval", 'e'), HELP, QUIT]
 		}
-		Screen::Projects => "Esc back   Enter open   ? help   q quit",
+		Screen::Projects => vec![BACK, OPEN, HELP, QUIT],
 		Screen::Log { .. } | Screen::Bead { .. } => {
-			"Esc back   ↑ ↓ PgUp PgDn   o open a file   ? help   q quit"
+			vec![BACK, up, down, page_up, page_down, FILE, HELP, QUIT]
 		}
-		Screen::Help => "Esc back   ↑ ↓ PgUp PgDn   q quit",
+		Screen::Help => vec![BACK, up, down, page_up, page_down, QUIT],
 	}
+}
+
+/// Keys as a line of the foot, on each of which a click presses it.
+fn named(keys: &[Named]) -> (Tag, Row) {
+	let mut parts = Vec::new();
+	for (words, key) in keys {
+		if !parts.is_empty() {
+			parts.push(bare("   "));
+		}
+		parts.push(Part {
+			press: *key,
+			..bare(words)
+		});
+	}
+	(Tag::Keys, Row::plain(parts))
+}
+
+/// A line of the foot that is one of several to pick from, by its digit or by
+/// a click.
+fn pick(at: usize, words: &str) -> (Tag, Row) {
+	let digit = u32::try_from(at + 1).ok();
+	let digit = digit.and_then(|it| char::from_digit(it, 10));
+	let part = Part {
+		press: digit.map(|it| KeyEvent::from(KeyCode::Char(it))),
+		..bare(format!("{}  {words}", at + 1))
+	};
+	(Tag::Field, Row::plain(vec![part]))
 }
 
 /// Lines with their areas, and where the cursor is among them, as a row and a
@@ -2046,8 +2138,10 @@ fn foot(
 			for line in wrap(question, wide) {
 				lines.push((Tag::Field, Row::plain(vec![bare(line)])));
 			}
-			let keys = "y yes   any other key: no";
-			lines.push((Tag::Keys, Row::plain(vec![bare(keys)])));
+			lines.push(named(&[
+				letter("y yes", 'y'),
+				("any other key: no", plain(KeyCode::Esc)),
+			]));
 			return (lines, None);
 		}
 		Some(Over::Give { targets, .. }) => {
@@ -2057,8 +2151,7 @@ fn foot(
 				Row::plain(vec![part(title, &[Tag::Heading])]),
 			));
 			for (at, (_, name)) in targets.iter().enumerate() {
-				let words = format!("{}  {name}", at + 1);
-				lines.push((Tag::Field, Row::plain(vec![bare(words)])));
+				lines.push(pick(at, name));
 			}
 			let words = "Or type /foreman take in the session that is to have \
 			             it. Everything goes over: pieces, follow-ups, notes, \
@@ -2066,8 +2159,10 @@ fn foot(
 			for line in wrap(words, wide) {
 				lines.push((Tag::Field, Row::plain(vec![muted(line)])));
 			}
-			let keys = "1-9 give   Esc leave it";
-			lines.push((Tag::Keys, Row::plain(vec![bare(keys)])));
+			lines.push(named(&[
+				("1-9 give", None),
+				("Esc leave it", plain(KeyCode::Esc)),
+			]));
 			return (lines, None);
 		}
 		Some(Over::Files(places)) => {
@@ -2077,8 +2172,7 @@ fn foot(
 				Row::plain(vec![part(title, &[Tag::Heading])]),
 			));
 			for (at, place) in places.iter().take(9).enumerate() {
-				let words = format!("{}  {}", at + 1, place.shown());
-				lines.push((Tag::Field, Row::plain(vec![bare(words)])));
+				lines.push(pick(at, &place.shown()));
 			}
 			if places.len() > 9 {
 				let words = format!(
@@ -2087,8 +2181,10 @@ fn foot(
 				);
 				lines.push((Tag::Field, Row::plain(vec![muted(words)])));
 			}
-			let keys = "1-9 open   Esc leave it";
-			lines.push((Tag::Keys, Row::plain(vec![bare(keys)])));
+			lines.push(named(&[
+				("1-9 open", None),
+				("Esc leave it", plain(KeyCode::Esc)),
+			]));
 			return (lines, None);
 		}
 		Some(Over::Write { piece, field }) => {
@@ -2103,29 +2199,37 @@ fn foot(
 					Row::plain(vec![part(line, &[Tag::Flagged])]),
 				));
 			}
-			let (before, _) = field.parts();
-			let above = super::wrap::flow(before, wide);
-			let row = lines.len() + above.len() - 1;
-			let column = above.last().map_or(0, |line| width(line)) + 1;
-			for line in super::wrap::flow(field.text(), wide) {
+			let (typed, (row, column)) =
+				super::wrap::typed(field.parts(), wide);
+			let (row, column) = (lines.len() + row, column + 1);
+			for line in typed {
 				lines.push((
 					Tag::Field,
 					Row::plain(vec![Part {
 						text: format!(" {line}"),
 						marks: Vec::new(),
+						press: None,
 					}]),
 				));
 			}
-			let keys = "Enter send   Alt-Enter new line   Esc put aside";
-			lines.push((Tag::Keys, Row::plain(vec![bare(keys)])));
+			lines.push(named(&[
+				("Enter send", plain(KeyCode::Enter)),
+				(
+					"Alt-Enter new line",
+					Some(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+				),
+				("Esc put aside", plain(KeyCode::Esc)),
+			]));
 			return (lines, Some((row, column)));
 		}
 		Some(Over::Search) => {
 			let text = format!("Search: {}", control.search);
 			let column = width(&text);
 			lines.push((Tag::Field, Row::plain(vec![bare(text)])));
-			let keys = "Enter keep   Esc show all";
-			lines.push((Tag::Keys, Row::plain(vec![bare(keys)])));
+			lines.push(named(&[
+				("Enter keep", plain(KeyCode::Enter)),
+				("Esc show all", plain(KeyCode::Esc)),
+			]));
 			return (lines, Some((0, column)));
 		}
 		None => {}
@@ -2153,8 +2257,7 @@ fn foot(
 		let words = part(format!("{first}{more}"), &[Tag::Failed]);
 		lines.push((Tag::Keys, Row::plain(vec![words])));
 	}
-	let keys = bare(keys(&control.screen));
-	lines.push((Tag::Keys, Row::plain(vec![keys])));
+	lines.push(named(&keys(&control.screen)));
 	(lines, None)
 }
 

@@ -109,6 +109,7 @@ should have had, or with one that failed, the session is asked once why, and its
 | `✓` `◑` `▸` | Done, done on older code, under way |
 | `✗` `·` `–` | Failed, no result, left out with a reason |
 
+- **The keys named at the bottom can be clicked** as well, and so can the answers to a question there.
 - **Enter** opens a piece, a log, its reviews, or a question in the ledger's own view.
 - **Esc goes back a step**, in the ledger's and the reviews' views too, and from those back to foreman.
 - **`o` opens a file that is named** where you are, [in your editor](#opening-files).

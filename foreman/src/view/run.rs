@@ -680,6 +680,14 @@ impl Running {
 			}
 			Event::Mouse(mouse) => match mouse.kind {
 				MouseEventKind::Down(MouseButton::Left)
+					if self.control.press((mouse.column, mouse.row)) =>
+				{
+					None
+				}
+				MouseEventKind::Up(MouseButton::Left) => self
+					.control
+					.release((mouse.column, mouse.row), self.found.as_ref()),
+				MouseEventKind::Down(MouseButton::Left)
 					if self.click_file((mouse.column, mouse.row)) =>
 				{
 					None

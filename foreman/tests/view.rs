@@ -284,18 +284,36 @@ impl Shown {
 		self.until(&format!("without {words}"), |text| !text.contains(words))
 	}
 
-	/// Clicks on some words that are shown.
-	fn click(&mut self, words: &str) {
+	/// Where some words begin on the screen, as a terminal counts: the column,
+	/// and the row.
+	fn place_of(&self, words: &str) -> (usize, usize) {
 		let screen = self.screen.screen();
 		let mut lines = screen.rows(0, screen.size().1).zip(1..);
 		let at = lines.find_map(|(line, row): (String, usize)| {
 			let before = &line[..line.find(words)?];
-			Some((row, before.chars().count() + 1))
+			Some((before.chars().count() + 1, row))
 		});
-		drop(lines);
-		let (row, column) = at.expect("they are shown");
+		at.expect("they are shown")
+	}
+
+	/// Clicks on some words that are shown.
+	fn click(&mut self, words: &str) {
+		let (column, row) = self.place_of(words);
 		let at = format!("{column};{row}");
 		self.press(&format!("\x1b[<0;{at}M\x1b[<0;{at}m"));
+	}
+
+	/// Waits until the keys at the foot have stood long enough to be clicked.
+	fn rest(&mut self) {
+		thread::sleep(Duration::from_millis(700));
+		self.settle();
+	}
+
+	/// Clicks on a key at the foot, and waits for what comes of it.
+	fn click_key(&mut self, key: &str, wanted: &str) -> String {
+		self.rest();
+		self.click(key);
+		self.see(wanted)
 	}
 
 	/// Presses a key that acts on what is selected until something is there. On a
@@ -329,10 +347,14 @@ impl Shown {
 		}
 	}
 
-	/// Quits, and says whether the program ended well and gave the terminal
-	/// back.
+	/// Quits, and has the program end well and give the terminal back.
 	fn quit(&mut self) {
 		self.press("q");
+		self.ends();
+	}
+
+	/// Waits for the program's end, which is to be a good one.
+	fn ends(&mut self) {
 		let begun = Instant::now();
 		while begun.elapsed() < PATIENCE {
 			self.take();
@@ -549,6 +571,64 @@ impl Shown {
 		self.see("Put aside");
 		self.quit();
 	}
+}
+
+#[test]
+fn the_keys_at_the_foot_are_clicked() {
+	let project = Project::at_work();
+	let mut shown = Shown::new(&project, (140, 40));
+	shown.see("Login limits");
+	shown.click_key("g plan", "Enter open a row");
+	shown.click_key("Esc back", "f flag");
+	shown.press(RIGHT);
+	shown.press(RIGHT);
+	shown.click_key("f flag", "Enter send");
+	shown.press("one");
+	shown.see("one");
+	shown.click_key("Alt-Enter new line", "Enter send");
+	shown.press("two");
+	shown.see("two");
+	shown.click_key("Esc put aside", "Put aside");
+	shown.click_key("f flag", "Enter send");
+	// The break shows.
+	shown.see("  two");
+	let ((x, above), (same, below)) =
+		(shown.place_of("  one "), shown.place_of("  two "));
+	assert_eq!((same, below), (x, above + 1));
+	shown.click_key("Enter send", "1 flagged");
+	shown.click_key("h history", "/ search");
+	shown.click_key("/ search", "Esc show all");
+	shown.click_key("Esc show all", "u bring back");
+	shown.rest();
+	shown.click("q quit");
+	shown.ends();
+}
+
+#[test]
+fn a_question_is_answered_by_a_click_and_not_by_the_one_before_it() {
+	let project = Project::at_work();
+	let mut shown = Shown::new(&project, (140, 40));
+	shown.see("Login limits");
+	shown.press("A");
+	shown.see("y yes");
+	// The second click of a double one, made for what stood there before.
+	shown.click("y yes");
+	shown.rest();
+	let text = shown.see("y yes");
+	assert!(text.contains("2 to acknowledge"), "{text}");
+	shown.click_key("any other key: no", "Left as it is.");
+	// Let go somewhere else, it is not meant.
+	shown.press("A");
+	shown.see("y yes");
+	shown.rest();
+	let (column, row) = shown.place_of("y yes");
+	shown.press(&format!("\x1b[<0;{column};{row}M\x1b[<0;{column};3m"));
+	shown.rest();
+	let text = shown.see("y yes");
+	assert!(text.contains("2 to acknowledge"), "{text}");
+	shown.click("y yes");
+	shown.lose("to acknowledge");
+	shown.quit();
 }
 
 #[test]

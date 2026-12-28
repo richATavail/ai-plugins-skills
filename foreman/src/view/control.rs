@@ -32,6 +32,9 @@ use crate::{
 /// beneath the person.
 const SURPRISE: Duration = Duration::from_millis(600);
 
+/// The most time between the two clicks of a double one.
+const DOUBLE: Duration = Duration::from_millis(500);
+
 /// How far a page goes.
 const PAGE: usize = 12;
 
@@ -154,6 +157,19 @@ pub(crate) enum Act {
 	Go(String),
 }
 
+/// A key named at the foot, with the mouse's button down on it.
+#[derive(Debug, Clone)]
+struct HeldKey {
+	/// The key.
+	key: KeyEvent,
+	/// When the button was pressed.
+	when: Instant,
+	/// In which column.
+	column: u16,
+	/// What was selected then, which the key is for.
+	selected: Option<Key>,
+}
+
 /// Where the person is.
 #[derive(Debug, Clone)]
 pub(crate) struct Control {
@@ -189,6 +205,10 @@ pub(crate) struct Control {
 	project: String,
 	/// When the selection was last moved by other than the person.
 	surprised: Option<Instant>,
+	/// The key at the foot that the button was pressed on, until it is let go.
+	held: Option<HeldKey>,
+	/// Since when the keys at the foot have been as they are.
+	keys_still: Instant,
 }
 
 impl Control {
@@ -211,6 +231,8 @@ impl Control {
 			drafts: HashMap::new(),
 			project: project.to_owned(),
 			surprised: None,
+			held: None,
+			keys_still: Instant::now(),
 		}
 	}
 
@@ -313,6 +335,9 @@ impl Control {
 	/// near it is selected.
 	pub(crate) fn saw(&mut self, drawn: Drawn) -> bool {
 		let before = self.place();
+		if drawn.presses != self.drawn.presses {
+			self.keys_still = Instant::now();
+		}
 		self.drawn = drawn;
 		if std::mem::take(&mut self.has_picked) {
 			let mut keys = self.drawn.grid.iter().flatten().flatten();
@@ -892,6 +917,54 @@ impl Control {
 			return;
 		}
 		(self.tab, self.has_picked) = (tab, true);
+	}
+
+	/// The key named at this place of the foot.
+	fn key_at(&self, (x, y): (u16, u16)) -> Option<KeyEvent> {
+		let at = ratatui::layout::Position::new(x, y);
+		let mut presses = self.drawn.presses.iter();
+		let hit = presses.find(|(place, _)| place.contains(at));
+		hit.map(|(_, key)| *key)
+	}
+
+	/// Takes the button pressed here, where the foot names a key: it is done
+	/// once the button is let go. Says whether one is named here.
+	pub(crate) fn press(&mut self, at: (u16, u16)) -> bool {
+		self.held = None;
+		let Some(key) = self.key_at(at) else {
+			return false;
+		};
+		// Another key may have taken the place of the one clicked first, even
+		// the one that says yes to what that one asks: the second click of a
+		// double one is not for it.
+		if self.keys_still.elapsed() >= DOUBLE {
+			self.held = Some(HeldKey {
+				key,
+				when: Instant::now(),
+				column: at.0,
+				selected: self.selected.clone(),
+			});
+		}
+		true
+	}
+
+	/// Takes the button let go here, and does what the key does that it was
+	/// pressed on: not when it was dragged, nor when the keys or what is
+	/// selected changed while it was down.
+	pub(crate) fn release(
+		&mut self,
+		at: (u16, u16),
+		found: Option<&Found>,
+	) -> Option<Act> {
+		let held = self.held.take()?;
+		if self.keys_still > held.when
+			|| held.column.abs_diff(at.0) > 1
+			|| self.key_at(at) != Some(held.key)
+			|| self.selected != held.selected
+		{
+			return None;
+		}
+		self.key(held.key, found)
 	}
 
 	/// Selects what was clicked on; a second click opens it.
