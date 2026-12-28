@@ -1,0 +1,7 @@
+# Stable settings only, so that any toolchain formats alike.
+edition = "2024"
+# A target: rustfmt goes past it where no good break is left.
+max_width = 80
+use_field_init_shorthand = true
+use_try_shorthand = true
+hard_tabs = true

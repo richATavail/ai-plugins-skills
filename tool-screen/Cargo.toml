@@ -1,0 +1,22 @@
+[package]
+name = "tool-screen"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+description = "What a tool's screen has to do to be shown alone or as one of several in another program"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/richATavail/ai-plugins-skills"
+publish = false
+
+[dependencies]
+# Gives the events that a screen takes and the frame that it draws into.
+ratatui = "0.30.2"
+
+[target.'cfg(unix)'.dependencies]
+# Named only to have it wait for keys in its other way: the usual one leaves a
+# key lying that comes together with a change of the window's size.
+crossterm = { version = "0.29", features = ["use-dev-tty"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
