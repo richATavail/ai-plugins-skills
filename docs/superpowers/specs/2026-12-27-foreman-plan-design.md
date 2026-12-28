@@ -24,7 +24,7 @@ Status: approved by the person, 2026-12-27 (D-TSZW, D-RZ5R, D-BASC). Revised wit
 - A row can own beads or whole epics. foreman reads their state from `bd` itself, whatever topic of the ledger they are in, or if they are in none.
 - Without beads the plan works the same: rows, pieces and landings need no ticket. Tickets of other trackers can be named too.
 - What holds up a group (after, held, waits for) holds up its parts.
-- Open beads that belong to no row are one line, "12 beads in no row", so that nothing gets lost.
+- Open beads that belong to no row are one line, "12 beads in no row", so that nothing gets lost. Those are the ones under the same topmost epics as the plan's own; how many there are elsewhere is said with the rows.
 - Once a project has a plan, the ledger box in foreman's view shows what waits for you: decisions, and tickets without a row. Beads are seen in the plan.
 - The ledger itself stays as it is, for you and for people without foreman.
 

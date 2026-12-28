@@ -259,8 +259,11 @@ pub struct Look {
 	pub plan: Plan,
 	/// Its rows, in the order of work.
 	pub rows: Vec<RowLook>,
-	/// Open tickets that no row has.
+	/// Open tickets that no row has, under the same topmost epics as others of
+	/// the plan.
 	pub loose: Vec<String>,
+	/// How many more there are elsewhere in the tracker.
+	pub elsewhere: usize,
 	/// The session's open pieces that no row has.
 	pub untagged: Vec<PieceId>,
 	/// Every piece that had landed when this was looked at.
@@ -448,22 +451,38 @@ pub fn by_epic<'a>(look: &'a Look, ticket: &str) -> Option<&'a Row> {
 	look.plan.row(number)
 }
 
-/// The open tickets that no row has. An epic is not one beside what lies below
-/// it.
-fn loose(owners: &HashMap<String, u32>, beads: &[Bead]) -> Vec<String> {
-	let holds: BTreeSet<&str> = beads
+/// The open tickets that no row has: those that lie under a topmost epic which
+/// others of the plan lie under too, and how many there are elsewhere. An epic
+/// is not one beside what lies below it.
+fn loose(
+	owners: &HashMap<String, u32>,
+	beads: &[Bead],
+) -> (Vec<String>, usize) {
+	let above: HashMap<&str, &str> = beads
 		.iter()
-		.filter_map(|bead| bead.parent.as_deref())
+		.filter_map(|bead| Some((&*bead.id, bead.parent.as_deref()?)))
 		.collect();
-	beads
+	let top = |id: &str| {
+		let mut at = id.to_owned();
+		for _ in 0..16 {
+			let Some(next) = above.get(&*at) else {
+				break;
+			};
+			at = (*next).to_owned();
+		}
+		at
+	};
+	let tops: BTreeSet<String> = owners.keys().map(|id| top(id)).collect();
+	let holds: BTreeSet<&str> = above.values().copied().collect();
+	let (near, far): (Vec<&Bead>, Vec<&Bead>) = beads
 		.iter()
 		.filter(|bead| {
 			bead.is_open()
 				&& !owners.contains_key(&bead.id)
 				&& !holds.contains(&*bead.id)
 		})
-		.map(|bead| bead.id.clone())
-		.collect()
+		.partition(|bead| tops.contains(&top(&bead.id)));
+	(near.iter().map(|bead| bead.id.clone()).collect(), far.len())
 }
 
 /// What a plan is looked at with.
@@ -637,8 +656,10 @@ pub fn look(plan: Plan, known: Known<'_>) -> Look {
 			look.standing = Standing::InProgress;
 		}
 	}
+	let (loose, elsewhere) = loose(&owners, beads);
 	Look {
-		loose: loose(&owners, beads),
+		loose,
+		elsewhere,
 		plan,
 		rows,
 		untagged,
@@ -1898,7 +1919,7 @@ mod tests {
 		assert_eq!(its(0), (1, String::new()));
 		assert_eq!(its(1), (2, "p.g.2.1 p.7".into()));
 		// Nothing that is open gets lost.
-		assert_eq!(look.loose, ["p.8", "else"]);
+		assert_eq!((look.loose, look.elsewhere), (vec!["p.8".into()], 1));
 	}
 
 	#[test]

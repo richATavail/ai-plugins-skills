@@ -413,6 +413,12 @@ pub fn rows(look: &Look, wanted: &Wanted) -> String {
 		};
 		lines.push(format!("in no row: {}{more}", line(&ids.join(", "))));
 	}
+	if look.elsewhere > 0 {
+		lines.push(format!(
+			"elsewhere in the tracker: {} in no row",
+			counted(look.elsewhere, "open ticket")
+		));
+	}
 	lines.join("\n")
 }
 

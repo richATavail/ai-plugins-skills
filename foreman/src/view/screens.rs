@@ -977,9 +977,12 @@ fn plan(found: &Found) -> Vec<Band> {
 		grows: true,
 		..panel(&title, Tag::Heading, hint, rows)
 	}]));
-	if !look.loose.is_empty() {
-		let words =
-			format!("  {} in no row", counted(look.loose.len(), "open ticket"));
+	if !look.loose.is_empty() || look.elsewhere > 0 {
+		let words = format!(
+			"  {} in no row, and {} elsewhere in the tracker",
+			counted(look.loose.len(), "open ticket"),
+			look.elsewhere
+		);
 		bands.push(Band::Bare(Row::plain(vec![muted(words)])));
 	}
 	bands
