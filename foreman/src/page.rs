@@ -224,7 +224,26 @@ fn wave_line(look: &WaveLook, state: &State) -> String {
 		.filter(|piece| piece.piece.wave.as_ref() == Some(&look.wave.name))
 		.map(|piece| piece.piece.id.to_string())
 		.collect();
-	let mut parts = vec![stage_words(&look.standing.stage)];
+	// Its branch is no further than the pieces that are to come into it.
+	let still = state
+		.open
+		.iter()
+		.filter(|piece| {
+			piece.piece.wave.as_ref() == Some(&look.wave.name)
+				&& (piece.standing.stage == Stage::InDevelopment
+					|| piece.not_in_wave > 0)
+		})
+		.count();
+	let is_open =
+		matches!(look.standing.stage, Stage::InDevelopment | Stage::Committed);
+	let mut parts = vec![if is_open && still > 0 {
+		format!(
+			"{still} of {} not all in it yet",
+			counted(its.len(), "piece")
+		)
+	} else {
+		stage_words(&look.standing.stage)
+	}];
 	if !its.is_empty() {
 		parts.push(its.join(", "));
 	}
@@ -307,6 +326,9 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 		state.agents.iter().filter(|it| mine(&it.session)).collect();
 	let mut first = Vec::new();
 	first.extend(me.and_then(|me| me.context).map(|it| it.words()));
+	if !knows_answers && me.is_some_and(|me| me.context.is_none()) {
+		first.push("its size is known after your next answer".into());
+	}
 	first.push(match agents.len() {
 		0 if !state.is_followed => "agents not followed yet: they are from \
 		                            this session's first piece on"
@@ -567,6 +589,21 @@ pub fn piece(
 	page.add("read", list(&piece.read));
 	page.add("waits", list(&piece.waits_for));
 	let steps = look.steps.iter().map(|step| match &step.state {
+		// A review is done, whatever it found.
+		StepState::Passed
+			if matches!(
+				step.step,
+				crate::kind::Step::Review | crate::kind::Step::SecondReview
+			) =>
+		{
+			let open: usize =
+				look.reviews.iter().map(|it| it.findings.open).sum();
+			let open = match open {
+				0 => "nothing open".to_owned(),
+				open => format!("{} open", counted(open, "finding")),
+			};
+			format!("{}: done, {open}", step.step.title())
+		}
 		StepState::Passed => format!("{}: passed", step.step.title()),
 		StepState::LeftOut(why) => {
 			format!("{}: left out: {}", step.step.title(), said(why))

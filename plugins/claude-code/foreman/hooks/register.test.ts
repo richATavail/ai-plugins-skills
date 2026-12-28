@@ -216,6 +216,16 @@ test('what waits to be told goes with whatever prompt comes first, and in no tur
   expect(it.prompts.length).toBe(1)
 })
 
+test('after a reload the agents at work are named at once, and followed', async ($, on) => {
+  const it = world({ agents: [{ id: 'a1', tokenCount: 9, taskStatus: 'running', status: 'running' }, { id: 'a2', tokenCount: 9, taskStatus: 'completed', status: 'completed' }] })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(1)
+  const first = it.asks.find(({ what }) => what === 'tick')
+  expect(first?.given).toMatchObject({ is_start: true, agents: ['a1'] })
+  expect(told(it)).toMatchObject([{ what: 'began', id: 'a1' }])
+})
+
 test('what is known of the limits of the subscription is told', async ($, on) => {
   const limits = [{ kind: 'five_hour', percentUsed: 62.5, resetsAt: '2026-12-27T18:40:00Z' }]
   const it = world({ limits })

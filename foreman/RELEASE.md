@@ -2,6 +2,12 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.1.10**
+
+- **Files that the quick checks do not cover:** name them with `ignore` under `[quick]` in your own settings, such as `ignore = ["specs/"]`. If only such files changed since a result, it still holds, and the page says why. A project's tracked file cannot set it, since it asks for less care.
+- **Agents stay known when plugins are reloaded.** For up to half a minute after `/reload-plugins`, foreman took all agents for ended, and a second one might have been started on the same work.
+- A wave is not called committed while some of its pieces are not all in it, a review with open findings not "passed" but "done", and the message on your subscription names the agents that have files not committed.
+
 **New in 0.1.9**
 
 Mended after a second report from a real wave:

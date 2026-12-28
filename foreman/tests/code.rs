@@ -167,7 +167,7 @@ fn a_result_of_earlier_code_is_older_until_it_is_said_to_hold() {
 		tree: tree.into(),
 		why: "only a comment".into(),
 	};
-	let look = |code: &Code, holds: &[Hold]| {
+	let seen = |code: &Code, holds: &[Hold], ignore: &[String]| {
 		Evidence {
 			root: &ground.root,
 			code: Some(code),
@@ -177,10 +177,12 @@ fn a_result_of_earlier_code_is_older_until_it_is_said_to_hold() {
 			open: &[],
 			reviews: &[],
 			holds,
+			quick_ignore: ignore,
 		}
 		.step(Step::Quick, &[])
 		.state
 	};
+	let look = |code: &Code, holds: &[Hold]| seen(code, holds, &[]);
 	assert_eq!(look(&then, &[]), StepState::Passed);
 	let older = |holds| StepState::Older {
 		files: vec!["a.txt".into()],
@@ -189,6 +191,10 @@ fn a_result_of_earlier_code_is_older_until_it_is_said_to_hold() {
 	assert_eq!(look(&now, &[]), older(None));
 	let held = older(Some("only a comment".into()));
 	assert_eq!(look(&now, &[hold(&now.tree)]), held);
+	// The person's settings may say it for good, of the files they name.
+	let let_out = seen(&now, &[], &["*.txt".to_owned()]);
+	assert!(matches!(let_out, StepState::Older { holds: Some(_), .. }));
+	assert_eq!(seen(&now, &[], &["docs/".to_owned()]), older(None));
 	// Said for other code, it says nothing of this.
 	assert_eq!(look(&now, &[hold("other")]), older(None));
 }
@@ -208,6 +214,7 @@ fn a_job_does_a_step_only_when_it_passed_on_known_code() {
 			open: &[],
 			reviews: &[],
 			holds: &[],
+			quick_ignore: &[],
 		}
 		.step(Step::Quick, &[])
 		.state
@@ -251,6 +258,7 @@ fn full_checks_may_be_done_part_by_part() {
 			open: &[],
 			reviews: &[],
 			holds: &[],
+			quick_ignore: &[],
 		}
 		.step(Step::Full, &parts)
 	};
@@ -284,6 +292,7 @@ fn a_review_does_the_step_by_what_it_looked_at() {
 			open: &[],
 			reviews,
 			holds: &[],
+			quick_ignore: &[],
 		}
 		.step(step, &[])
 		.state
@@ -384,6 +393,7 @@ fn a_piece_in_a_wave_has_the_waves_full_checks() {
 		open: &[],
 		reviews: &[],
 		holds: &[],
+		quick_ignore: &[],
 	};
 	let piece = Piece {
 		id: PieceId(1),

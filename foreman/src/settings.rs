@@ -58,6 +58,9 @@ pub struct Settings {
 	pub full_percent: u64,
 	/// At how many percent of a limit of the subscription a session is told.
 	pub limits_percent: u64,
+	/// Files whose change does not make a result of the quick checks older, by
+	/// patterns.
+	pub quick_ignore: Vec<String>,
 	/// The sizes in thousands of tokens at which the workers compact that a
 	/// session is offered; none for no workers.
 	pub workers: Vec<u64>,
@@ -91,6 +94,7 @@ impl Default for Settings {
 			waiting_minutes: 45,
 			full_percent: 70,
 			limits_percent: 85,
+			quick_ignore: Vec::new(),
 			workers: vec![120, 250],
 			reads_ledger: true,
 			reads_reviews: true,
@@ -249,6 +253,11 @@ impl Reading<'_> {
 					}
 				}
 			}
+			("quick", "ignore") if self.may(&name) => {
+				if let Some(patterns) = self.texts(&name, value) {
+					self.into.quick_ignore = patterns;
+				}
+			}
 			("handoff", "read") => {
 				for path in self.texts(&name, value).unwrap_or_default() {
 					let is_inside = Path::new(&path).components().all(|part| {
@@ -349,10 +358,10 @@ impl Reading<'_> {
 			},
 			(
 				"machine" | "context" | "agents" | "links" | "after_landing"
-				| "subscription",
+				| "subscription" | "quick",
 				"share_gb" | "cores" | "tell_at_percent" | "silent_minutes"
 				| "waiting_minutes" | "full_percent" | "workers" | "ledger"
-				| "reviews" | "do",
+				| "ignore" | "reviews" | "do",
 			) if self.is_tracked => {}
 			_ => self.wrong(&format!("there is no {name}")),
 		}
@@ -468,6 +477,8 @@ impl Settings {
 		lines.extend([
 			"\n[full]".into(),
 			format!("parts = {}", list(&self.full_parts)),
+			"\n[quick]".into(),
+			format!("ignore = {}", list(&self.quick_ignore)),
 			"\n[handoff]".into(),
 			format!("read = {}", list(&self.read)),
 			"\n[context]".into(),
@@ -529,7 +540,7 @@ mod tests {
 			[limits.break]\ngb = 3\n[full]\nparts = [\"a \\\"b\\\"\"]\n\
 			[kinds]\nchore = [\"quick\"]\n[handoff]\nread = [\"r.md\"]\n\
 			[context]\ntell_at_percent = [30]\n[agents]\nsilent_minutes = 5\n\
-			full_percent = 60\nworkers = [90]\n[subscription]\ntell_at_percent = 50\n[links]\nledger = false\n[after_landing]\ndo = [\"Say so\"]\n";
+			full_percent = 60\nworkers = [90]\n[subscription]\ntell_at_percent = 50\n[quick]\nignore = [\"**/*.md\"]\n[links]\nledger = false\n[after_landing]\ndo = [\"Say so\"]\n";
 		let settings = from(set, "", "");
 		let again = from(&settings.to_toml(), "", "");
 		assert_eq!(again.to_toml(), settings.to_toml());

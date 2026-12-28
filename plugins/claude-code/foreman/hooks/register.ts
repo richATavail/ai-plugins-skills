@@ -228,6 +228,10 @@ const limits = (kept: number | null): { reserve?: number; window?: number } => (
   ...(ownWindow?.isSet === true ? { window: ownWindow.tokens } : {}),
 })
 
+/** The agents that are at work: after a reload of the plugin all go on, and none after Claude Code was started. */
+const atWork = async ($: EngineInterface): Promise<string[]> =>
+  (await $.agent.list()).filter(({ status }) => status === 'running' || status === 'waiting' || status === 'pending').map(({ id }) => id)
+
 /** Asks what is new, for a session that coordinates work. */
 async function tick($: EngineInterface, isStart = false): Promise<void> {
   if (isTicking) return
@@ -239,13 +243,15 @@ async function tick($: EngineInterface, isStart = false): Promise<void> {
       await followThose($)
       await tell($, watch.look(await $.agent.list(), await $.clock.now()))
     }
-    const { orchestrates, is_known, news, size: words, workers } = (await ask($, 'tick', { is_start: isStart })) as { orchestrates: boolean; is_known?: boolean; news: string[]; size?: string | null; workers?: number[] | null }
+    const { orchestrates, is_known, news, size: words, workers } = (await ask($, 'tick', { is_start: isStart, ...(isStart ? { agents: await atWork($) } : {}) })) as { orchestrates: boolean; is_known?: boolean; news: string[]; size?: string | null; workers?: number[] | null }
     if (whose !== mine) return
     isOn = orchestrates
     isKnown = is_known === true
     if (Array.isArray(workers)) void haveWorkers($, workers)
     if (typeof words === 'string') size = words
     untold.push(...news)
+    // At once: until then the page would not have them.
+    if (isStart && isOn) await followThose($)
   } catch (error) {
     note($, 'looking for what is new', error)
   } finally {

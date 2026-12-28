@@ -90,6 +90,48 @@ pub struct Evidence<'a> {
 	pub reviews: &'a [Review],
 	/// What was said to hold.
 	pub holds: &'a [Hold],
+	/// Files that do not make the quick checks older, by patterns.
+	pub quick_ignore: &'a [String],
+}
+
+/// Whether a file's path is like a pattern: `*` stands for any part of a name,
+/// `**` for any folders, and a pattern that ends in `/` for all in that folder.
+/// Everything else is taken as written.
+fn is_like(pattern: &str, file: &str) -> bool {
+	/// Whether one name is like one part of a pattern.
+	fn is_name(pattern: &str, name: &str) -> bool {
+		let Some((first, rest)) = pattern.split_once('*') else {
+			return pattern == name;
+		};
+		let Some(name) = name.strip_prefix(first) else {
+			return false;
+		};
+		name.char_indices()
+			.map(|(at, _)| at)
+			.chain([name.len()])
+			.any(|at| is_name(rest, &name[at..]))
+	}
+	/// Whether the names of a path are like the parts of a pattern.
+	fn is_path(pattern: &[&str], names: &[&str]) -> bool {
+		match (pattern.split_first(), names.split_first()) {
+			(None, None) => true,
+			(Some((&"**", rest)), _) => {
+				(0..=names.len()).any(|at| is_path(rest, &names[at..]))
+			}
+			(Some((part, rest)), Some((name, names))) => {
+				is_name(part, name) && is_path(rest, names)
+			}
+			_ => false,
+		}
+	}
+	let whole = if pattern.ends_with('/') {
+		format!("{pattern}**")
+	} else {
+		pattern.to_owned()
+	};
+	let parts: Vec<&str> = whole.split('/').collect();
+	let names: Vec<&str> = file.split('/').collect();
+	is_path(&parts, &names)
 }
 
 /// That an older result still counts, as the orchestrator said.
@@ -190,6 +232,22 @@ impl Evidence<'_> {
 		};
 		match code::compare(self.root, then, now) {
 			Compared::Same => StepState::Passed,
+			Compared::Older(files)
+				if step == Step::Quick
+					&& !files.is_empty()
+					&& files.iter().all(|file| {
+						self.quick_ignore
+							.iter()
+							.any(|pattern| is_like(pattern, file))
+					}) =>
+			{
+				StepState::Older {
+					files,
+					holds: Some(
+						"the person's settings let such files out".into(),
+					),
+				}
+			}
 			Compared::Older(files) => StepState::Older {
 				files,
 				holds: self
@@ -469,4 +527,33 @@ pub fn may_hold_a_fault(
 		.and_then(|commit| code::of_commit(Path::new(folder), commit));
 	let is_clean = committed.is_some_and(|it| it.tree == code.tree);
 	Ok(!is_clean)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::is_like;
+
+	#[test]
+	fn a_pattern_names_files_and_no_more() {
+		for (pattern, file) in [
+			("**/*.md", "README.md"),
+			("**/*.md", "specs/a/b.md"),
+			("specs/", "specs/a/b.txt"),
+			("specs/*.md", "specs/a.md"),
+			("a*b*c", "axxbyyc"),
+			("docs/**/é*.txt", "docs/é1.txt"),
+		] {
+			assert!(is_like(pattern, file), "{pattern} {file}");
+		}
+		for (pattern, file) in [
+			("*.md", "specs/a.md"),
+			("**/*.md", "a.mdx"),
+			("specs/*.md", "specs/a/b.md"),
+			("specs/", "src/specs/a.md"),
+			("specs", "specs/a.md"),
+			("", "a.md"),
+		] {
+			assert!(!is_like(pattern, file), "{pattern} {file}");
+		}
+	}
 }

@@ -1075,6 +1075,24 @@ fn an_agent_that_handed_in_is_not_called_unfinished() {
 	assert!(!page().contains("unfinished"), "{}", page());
 }
 
+/// A reload of the plugin is no end of the session: who still works is known
+/// all the while, and a second is not started on the same work.
+#[test]
+fn agents_stay_known_when_the_plugin_is_loaded_again() {
+	let project = Project::at_work();
+	let start = |agents: &[&str]| {
+		project.ask("one", "tick", &json!({"is_start": true, "agents": agents}))
+	};
+	let page = || project.tool("state", json!({})).to_string();
+	assert!(page().contains("2 agents at work"), "{}", page());
+	start(&["a1", "a2"]);
+	assert!(page().contains("2 agents at work"), "{}", page());
+	start(&["a1"]);
+	assert!(page().contains("1 agent at work"), "{}", page());
+	start(&[]);
+	assert!(page().contains("no agents at work"), "{}", page());
+}
+
 /// The limits are the account's: told by one session, known to all.
 #[test]
 fn the_subscriptions_limits_are_shown_and_told_of_once() {
@@ -1093,7 +1111,9 @@ fn the_subscriptions_limits_are_shown_and_told_of_once() {
 	let page = project.tool("state", json!({})).to_string();
 	assert!(page.contains("used: 5 h 62%, resets "), "{page}");
 	assert!(page.contains(" · week 31%"), "{page}");
-	assert!(tell(91.0).contains("nearly used up: 5 h 91%"));
+	let news = tell(91.0);
+	assert!(news.contains("nearly used up: 5 h 91%"), "{news}");
+	assert!(news.contains("on W-04 (a1)"), "{news}");
 	assert!(!tell(93.0).contains("nearly"));
 }
 

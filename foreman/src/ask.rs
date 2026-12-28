@@ -168,9 +168,13 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 				/// Whether Claude Code was just started with this session.
 				#[serde(default)]
 				is_start: bool,
+				/// Which agents are at work then: all go on when only the
+				/// plugin was loaded again.
+				#[serde(default)]
+				agents: Vec<String>,
 			}
-			let Tick { is_start } = read(given)?;
-			asking.tick(context, is_start)
+			let Tick { is_start, agents } = read(given)?;
+			asking.tick(context, is_start.then_some(&*agents))
 		}
 		"compacting" => asking.compacting(given),
 		"compacted" => asking.compacted(given),
@@ -1000,19 +1004,19 @@ impl Asking {
 	fn tick(
 		&mut self,
 		context: Option<Context>,
-		is_start: bool,
+		started: Option<&[String]>,
 	) -> Result<Value> {
 		let me = session::find(self.store.read(), &self.session)?;
 		let settings = Settings::of(&self.home, Path::new(&self.project));
-		let workers = is_start.then(|| settings.workers.clone());
+		let workers = started.map(|_| settings.workers.clone());
 		if me.is_none() {
 			return Ok(json!({
 				"orchestrates": false, "news": [], "workers": workers,
 			}));
 		}
 		// Whatever was at work when Claude Code ended is no more.
-		if is_start {
-			self.end_agents()?;
+		if let Some(at_work) = started {
+			self.end_agents(at_work)?;
 		}
 		let whose = (&*self.project, &*self.session);
 		let mut news: Vec<String> = Vec::new();
@@ -1066,11 +1070,18 @@ impl Asking {
 		for limit in
 			limits::untold(&self.home, &self.session, percent, self.now)
 		{
+			let left = with_files_left(&write, whose, self.now)?;
+			let left = if left.is_empty() {
+				"none has files that are not committed".to_owned()
+			} else {
+				format!("with files not committed: {}", left.join(", "))
+			};
 			news.push(format!(
 				"A limit of the person's subscription is nearly used up: {}. \
 				 It is for all their sessions. Once it is reached, everything \
-				 stops until it resets: start nothing large before that, and \
-				 have the agents at work commit or write down what they have.",
+				 stops until it resets: start nothing large that would not be \
+				 done by then, and have the agents at work commit or write \
+				 down what they have ({left}).",
 				limit.words(self.now)
 			));
 		}
@@ -1605,9 +1616,9 @@ impl Asking {
 	}
 
 	/// Ends the agents that were at work for the session.
-	fn end_agents(&mut self) -> Result<()> {
+	fn end_agents(&mut self, but: &[String]) -> Result<()> {
 		for agent in agent::left_by(self.store.read(), &self.session)? {
-			if agent.ended_at.is_some() {
+			if agent.ended_at.is_some() || but.contains(&agent.id) {
 				continue;
 			}
 			let has_left =
@@ -1628,7 +1639,7 @@ impl Asking {
 
 	/// The session ended.
 	fn ended(&mut self) -> Result<Value> {
-		self.end_agents()?;
+		self.end_agents(&[])?;
 		let write = self.store.write()?;
 		session::ended(&write, &self.session, self.now)?;
 		happened::note(
@@ -1642,6 +1653,31 @@ impl Asking {
 		write.commit()?;
 		Ok(Value::Null)
 	}
+}
+
+/// The session's agents at work whose piece has files that are not
+/// committed: `"Write" on W-04 (a1)`.
+fn with_files_left(
+	read: &rusqlite::Connection,
+	(project, session): (&str, &str),
+	now: Moment,
+) -> Result<Vec<String>> {
+	let grounds = Grounds::of(project);
+	let mut named = Vec::new();
+	for agent in agent::left_by(read, session)? {
+		let Some(id) = agent.piece.filter(|_| agent.ended_at.is_none()) else {
+			continue;
+		};
+		let piece = piece::find(read, project, id)?;
+		if grounds.piece(&piece, false, now).changes > 0 {
+			named.push(format!(
+				"\"{}\" on {id} ({})",
+				line(&agent.title),
+				agent.id
+			));
+		}
+	}
+	Ok(named)
 }
 
 /// What came to a piece since an agent began on it, `are 2 commits and 1 file

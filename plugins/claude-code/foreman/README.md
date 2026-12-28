@@ -190,7 +190,7 @@ You need none to begin. There are three files; `foreman settings` prints what is
 
 In a linked worktree the files of the main checkout count, so a change to the project's file takes effect once it is there, and can't
 be tried on a branch. What only you may set is ignored in the project's file, with a note: `[machine]`, `[context]`, `[agents]`,
-`[links]` and `[after_landing]`, whose words would come before Claude as things to do.
+`[subscription]`, `[quick]`, `[links]` and `[after_landing]`, whose words would come before Claude as things to do.
 
 ```toml
 [machine]                       # only in ~/.claude/foreman.toml
@@ -210,6 +210,9 @@ data = ["quick", "review", "second_review", "full"]
 
 [full]
 parts = ["docs", "tests"]       # full checks that run in parts: --part docs
+
+[quick]
+ignore = ["specs/", "**/*.md"] # files whose change does not make the quick checks older
 
 [handoff]
 read = ["process/rules.md"]     # named on the page, for a session after a compaction
