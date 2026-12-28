@@ -596,7 +596,19 @@ impl Asking {
 			"state" => self.state(&input, is_agent)?,
 			"piece" => self.piece(read(&input)?)?,
 			"follow_up" => self.follow_up(read(&input)?)?,
-			"plan" => self.plan(read(&input)?)?,
+			"plan" => {
+				let said = self.plan(read(&input)?)?;
+				let whose = (&*self.home, &*self.project);
+				if Settings::of(whose.0, Path::new(whose.1)).reads_ledger {
+					plan_page::show_on_questions(
+						self.store.read(),
+						whose,
+						self.now,
+						&mut plan_page::Kept::default(),
+					);
+				}
+				said
+			}
 			_ => return refused(format!("there is no tool {tool}")),
 		};
 		Ok(json!({"text": text}))

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use jiff::Timestamp;
 use ledger_pane::{
 	read::{Wanted, decisions_as_it_is, project_named},
+	store::Ledger,
 	telling,
 };
 use serde::{Deserialize, Deserializer, de::Error as _};
@@ -246,6 +247,28 @@ pub fn take_questions(
 	let project = project_named(project);
 	let taken = telling::take(&database(home), &project, chat).ok()?;
 	(!taken.is_empty()).then(|| telling::words(&taken))
+}
+
+/// Has the person's questions that became beads show the row of the plan each
+/// is in: `rows` gives, for these beads, what each row is called, or `None`
+/// where that is not known now, and then all is left as it is. So it is where
+/// the ledger cannot be reached: the next look tries again.
+pub fn show_plan_rows(
+	home: &Path,
+	project: &str,
+	rows: impl FnOnce(&[String]) -> Option<Vec<(String, String)>>,
+) {
+	let project = project_named(project);
+	let Ok(Some(mut ledger)) = Ledger::open_as_it_is(&database(home)) else {
+		return;
+	};
+	let beads = ledger.question_beads(&project).unwrap_or_default();
+	if beads.is_empty() {
+		return;
+	}
+	if let Some(rows) = rows(&beads) {
+		let _ = ledger.set_plan_rows(&project, &rows);
+	}
 }
 
 /// Reads a project's open decisions, those settled since a moment, and those

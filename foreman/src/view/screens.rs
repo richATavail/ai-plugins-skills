@@ -1981,7 +1981,7 @@ fn projects(found: &Found) -> Vec<Band> {
 
 /// Every key and what it does.
 fn help() -> Vec<Band> {
-	let keys: [(&str, &str); 25] = [
+	let keys: [(&str, &str); 26] = [
 		("← → ↑ ↓", "move; Tab goes to the next box"),
 		("Enter", "opens a piece, a log, a review or a question"),
 		("Esc, Backspace", "goes back"),
@@ -2005,6 +2005,11 @@ fn help() -> Vec<Band> {
 		       more on a flag",
 		),
 		("c", "closes a flag"),
+		(
+			"n",
+			"puts a question to the agent, about what is selected; it is kept in \
+		       the ledger",
+		),
 		("k", "stops a job with all it started"),
 		(
 			"h",
@@ -2077,6 +2082,8 @@ const FILE: Named = letter("o open a file", 'o');
 const FLAG: Named = letter("f flag", 'f');
 /// To acknowledge what is finished.
 const DONE: Named = letter("a acknowledge", 'a');
+/// To a question to the agent.
+const ASK: Named = letter("n ask", 'n');
 /// To all keys.
 const HELP: Named = letter("? help", '?');
 /// To the end.
@@ -2097,10 +2104,11 @@ fn keys(screen: &Screen) -> Vec<Named> {
 			OPEN,
 			FLAG,
 			DONE,
-			letter("k stop a job", 'k'),
+			letter("k stop job", 'k'),
 			letter("g plan", 'g'),
+			ASK,
 			letter("h history", 'h'),
-			letter("s what happened", 's'),
+			letter("s happened", 's'),
 			letter("p sessions", 'p'),
 			HELP,
 			QUIT,
@@ -2113,13 +2121,14 @@ fn keys(screen: &Screen) -> Vec<Named> {
 			FLAG,
 			DONE,
 			letter("c close a flag", 'c'),
+			ASK,
 			HELP,
 			QUIT,
 		],
 		Screen::Plan => {
-			vec![BACK, ("Enter open a row", OPEN.1), HELP, QUIT]
+			vec![BACK, ("Enter open a row", OPEN.1), ASK, HELP, QUIT]
 		}
-		Screen::PlanRow(_) => vec![BACK, NEXT, OPEN, FILE, HELP, QUIT],
+		Screen::PlanRow(_) => vec![BACK, NEXT, OPEN, FILE, ASK, HELP, QUIT],
 		Screen::History => vec![
 			BACK,
 			OPEN,

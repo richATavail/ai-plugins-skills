@@ -53,7 +53,7 @@ use crate::{
 	session,
 	settings::{Program, Settings},
 	store::Store,
-	text::{Moment, counted},
+	text::{Moment, counted, line},
 	trouble::Result,
 };
 
@@ -760,6 +760,25 @@ impl Running {
 				}
 				return Ok(true);
 			}
+			Act::Ask(about) => {
+				if !self.tabs.has(At::Ledger) {
+					let why = "There is no ledger here that could keep a \
+					           question for the agent";
+					self.control.say(why, true);
+					return Ok(true);
+				}
+				let topics = self.found.as_ref().and_then(|found| {
+					Some(found.state.scope.topics.as_ref()?.as_slice())
+				});
+				// With several the ledger says where, and Tab changes it.
+				let topic = match topics {
+					Some([one]) => Some(one.clone()),
+					_ => None,
+				};
+				let to = To::Ask { about, topic };
+				self.tabs.come(At::Ledger, &to);
+				return Ok(true);
+			}
 			Act::Reviews { ids, folder } => {
 				let to = To::Reviews { ids, folder };
 				self.tabs.come(At::Reviews, &to);
@@ -956,7 +975,11 @@ impl Running {
 		if self.tabs.at() == At::Foreman {
 			return self.take_own(event, terminal);
 		}
-		Ok(match self.tabs.take(event) {
+		let asks = self.tabs.take(event);
+		if let Some(name) = self.tabs.plan_row() {
+			return self.go_to_row(&name, terminal);
+		}
+		Ok(match asks {
 			Asks::Of(Want::Stay) => Next::Go,
 			Asks::Of(Want::Pause) => Next::Draw,
 			Asks::Of(Want::Leave) => {
@@ -973,6 +996,32 @@ impl Running {
 				Next::Draw
 			}
 		})
+	}
+
+	/// Shows a row of the plan by its name in the ledger, or says why not.
+	fn go_to_row(
+		&mut self,
+		name: &str,
+		terminal: &mut DefaultTerminal,
+	) -> io::Result<Next> {
+		let plan = self.found.as_ref().and_then(|it| it.state.plan.as_ref());
+		let number = plan.and_then(|look| {
+			let mut rows = look.plan.rows.iter();
+			let row = rows.find(|row| look.plan.named(row) == name)?;
+			Some(row.number)
+		});
+		let next = self.change_tab(|it| it.go(At::Foreman), terminal)?;
+		if let Some(number) = number {
+			self.control.go(Screen::PlanRow(number));
+		} else {
+			let words = format!(
+				"The plan that is shown here has no row {}: it may be another \
+				 session's, or have changed just now",
+				line(name)
+			);
+			self.control.say(words, true);
+		}
+		Ok(next)
 	}
 
 	/// Takes one event for this program's own screen.

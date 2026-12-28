@@ -172,6 +172,10 @@ A question goes in the topic the person is at. In the terminal view's list of a 
 first row is selected by itself, it goes in the topic of the open chats when that is one other
 topic, and Tab in the field changes it. Each question says who gets it.
 
+**The plan's row.** foreman tells the ledger which row of a plan has the bead of a question, through the ledger's own code,
+and takes it away again when the plan has it no longer. The ledger keeps the text and calls nobody. In foreman's tab of the
+ledger Enter on an open question leads to that row, and `n` on foreman's board begins a question that says what was selected.
+
 **When the agent gets them.** Nothing is sent when one is put down.
 
 - An urgent one goes to the agent at the next look, two seconds at most, in the middle of a turn too

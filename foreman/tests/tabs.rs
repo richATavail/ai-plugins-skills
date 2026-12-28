@@ -613,3 +613,60 @@ fn it_ends_with_its_terminal_though_nobody_tells_it() {
 	}
 	let _ = child.wait();
 }
+
+/// On the board one asks the agent about what is selected, and a question that
+/// became a bead leads back to the row of the plan that has it.
+#[test]
+fn a_question_is_asked_from_the_board_and_leads_to_the_plan() {
+	let (ground, _) = with_reviews();
+	tool(
+		&ground,
+		"plan",
+		&json!({"action": "create", "name": "All of it",
+			"rows": [{"label": "D", "title": "Clearer retries"}]}),
+	);
+	let project = project_of(&ground.project()).expect("it is a project");
+	let open = || {
+		Ledger::open(&ledger::database(&home(&ground)))
+			.expect("the ledger opens")
+	};
+	open();
+	let mut shown = Shown::of(&ground, (140, 40), None);
+	shown.see("Retry it");
+	shown.click("Retry it");
+	shown.settle();
+	shown.press("n");
+	shown.see("[Ledger]");
+	shown.see("Ask the agent, in no topic, about W-01 (Retry it)");
+	shown.press("Why three times?\r");
+	shown.see("is put down");
+	let mut ledger = open();
+	let asked = ledger.contents(&project.root).expect("it reads").questions;
+	assert_eq!(
+		asked[0].said[0].words,
+		"About W-01 (Retry it): Why three times?"
+	);
+	let rows = [("b-1".to_owned(), "P-1 D".to_owned())];
+	ledger
+		.give_question_bead(&project.root, &asked[0].id, "b-1")
+		.expect("it is written");
+	tool(
+		&ground,
+		"plan",
+		&json!({"action": "change", "rows": [{"row": "D", "tickets": ["b-1"]}]}),
+	);
+	ledger
+		.set_plan_rows(&project.root, &rows)
+		.expect("it is written");
+	shown.see("plan P-1 D");
+	settle(&mut shown);
+	shown.press("\r");
+	shown.see("enter to the plan");
+	shown.press("\r");
+	shown.see("[foreman]");
+	shown.see("Clearer retries");
+	shown.see("row of the plan");
+	shown.press(ESC);
+	shown.see("Retry it");
+	shown.quit();
+}

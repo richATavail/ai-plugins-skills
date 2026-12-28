@@ -94,6 +94,29 @@ A chat keeps the plugin it began with. After you update it, run `/reload-plugins
 chat that is open, or close it and open it again; until then it does not see answers
 given here.
 
+### Ask the agent something for later
+
+A question that is not urgent need not break into what the agent is doing. On the tab **For the agent**, `n` puts one
+down, from any other tab of a project too. It is answered at a pause in the agent's work, and stays here with the answer
+until you close it.
+
+```
+ ? Q-4KD2  Why do we keep two copies of the settings reader?   waits · 2 h
+ ! Q-8MW1  Is the Windows build signed?                        urgent · now
+ ✓ Q-1TR7  Could the export take a date?                       answered · ps-c1x, open
+```
+
+- **When Claude gets it:** once its chat has been idle for two minutes with none of its agents at work, all in one
+  message. An urgent one goes to it within seconds, also while it works: begin the question with `!`, or press `!` on it.
+- **Which chat:** one that is open in the question's topic. Of several, the one whose agents work for it, else the one you
+  used last. With none open, the next one there. The field and each question say who gets it; Tab in the field changes the topic.
+- **Enter** shows all that was said. `a` writes more, by which it waits again; `c` closes it, which only you can do.
+- **`p`** makes a bead of it with `bd`, after a `y`. The question then shows the bead and how it stands, and with
+  foreman the row of the plan that has it.
+- An answer is no approval of anything, and says `new` until you have opened it.
+
+This takes the Claude Code plugin. Other agents do not get these questions.
+
 **A ticket shows its full text** when you open it, or stay on it with the details beside
 the list. For a bead that is what `bd show` prints. For any other tracker, name the
 command that prints a ticket in `~/.claude/ledger-pane/trackers.json`, the file the

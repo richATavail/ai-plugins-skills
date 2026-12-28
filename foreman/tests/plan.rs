@@ -1415,3 +1415,57 @@ fn a_landing_brings_the_persons_questions_along() {
 		"{news}"
 	);
 }
+
+/// The ledger's questions show the row of the plan that has their bead, by an
+/// epic too, as long as it has: it comes, changes and goes with the plan.
+#[cfg(unix)]
+#[test]
+fn a_question_shows_the_row_that_has_its_bead() {
+	let it = Planned::new(&json!([
+		{"label": "A", "title": "Storage", "tickets": ["e"]},
+		{"title": "Names", "tickets": ["n"]}]));
+	it.beads(Some(&[
+		("e", "", "open"),
+		("e.1", "e", "open"),
+		("n", "", "open"),
+		("z", "", "open"),
+	]));
+	let of = it.ground.project();
+	let project = ledger_pane::project::project_of(&of).expect("a project");
+	let path = foreman::link::ledger::database(&it.home());
+	let open =
+		|| ledger_pane::store::Ledger::open(&path).expect("the ledger opens");
+	for bead in ["e.1", "n", "z"] {
+		let mut ledger = open();
+		let id = ledger.put_question(&project, None, bead, false);
+		let id = id.expect("it is written");
+		let is_given = ledger.give_question_bead(&project.root, &id, bead);
+		assert!(is_given.expect("it is written"));
+	}
+	let rows = || {
+		let mut ledger = open();
+		let all = ledger.contents(&project.root).expect("it reads").questions;
+		let mut all: Vec<(String, Option<String>)> = all
+			.into_iter()
+			.map(|one| (one.bead.expect("it has one"), one.plan_row))
+			.collect();
+		all.sort();
+		all.into_iter().map(|(_, row)| row).collect::<Vec<_>>()
+	};
+	let plan = |input: Value| {
+		it.built("tool", &json!({"tool": "plan", "input": input}));
+	};
+	assert_eq!(rows(), [None, None, None]);
+	plan(json!({"action": "show"}));
+	let of = |name: &str| Some(name.to_owned());
+	assert_eq!(rows(), [of("P-1 A"), of("P-1.2"), None]);
+	plan(json!({"action": "change", "rows": [{"row": "A", "label": "S"}]}));
+	assert_eq!(rows()[0], of("P-1 S"));
+	// While bd tells nothing, what is there stays.
+	it.beads(None);
+	plan(json!({"action": "show"}));
+	assert_eq!(rows(), [of("P-1 S"), of("P-1.2"), None]);
+	it.beads(Some(&[("e", "", "open"), ("e.1", "e", "open")]));
+	plan(json!({"action": "drop", "row": "S", "why": "not now"}));
+	assert_eq!(rows(), [None, of("P-1.2"), None]);
+}

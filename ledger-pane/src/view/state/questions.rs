@@ -28,13 +28,21 @@ pub(crate) struct Asking {
 	pub(crate) topic: Option<String>,
 	/// The question that more is written on; `None` for a new one.
 	pub(crate) of: Option<String>,
+	/// What a new one is about, where the person came with something selected in
+	/// the view that this one is a part of. It goes in the question.
+	pub(crate) about: Option<String>,
 }
 
 impl Asking {
 	/// What it is written for, as it is named to the person. There is one new
-	/// question of a project's at a time, whichever topic it was begun in.
-	pub(crate) fn name(&self) -> &str {
-		self.of.as_deref().unwrap_or(NEW)
+	/// question of a project's at a time on one thing, whichever topic it was
+	/// begun in.
+	pub(crate) fn name(&self) -> String {
+		match (&self.of, &self.about) {
+			(Some(id), _) => id.clone(),
+			(None, Some(about)) => format!("{NEW} about {about}"),
+			(None, None) => NEW.to_owned(),
+		}
 	}
 }
 
@@ -291,7 +299,49 @@ impl State {
 			root,
 			topic,
 			of: None,
+			about: None,
 		});
+	}
+
+	/// Begins a question on what the person had selected in the view that this
+	/// one is a part of, if anything: beside the project's others, and in the
+	/// topic of this name where there is one.
+	pub(crate) fn ask_about(
+		&mut self,
+		about: Option<&str>,
+		topic: Option<&str>,
+	) {
+		self.put_aside();
+		self.came_to = None;
+		self.tab = Tab::Questions;
+		if let Some(root) = self.project().map(str::to_owned) {
+			self.go(Place::Project(root));
+		}
+		self.ask();
+		let topics = self.contents().map_or(&[][..], |it| &it.topics);
+		let named = topics.iter().find(|it| Some(&*it.name) == topic);
+		let named = named.map(|it| it.id.clone());
+		let Mode::Asking(asking, _) = &self.mode else {
+			return;
+		};
+		let mut asking = (**asking).clone();
+		asking.topic = named.or(asking.topic);
+		asking.about = about.map(plain_line);
+		self.begin(asking);
+	}
+
+	/// Enter on a question that is open: to the row of the plan that has its
+	/// bead, in a view that has the plan. Says whether it leads there.
+	pub(super) fn follow_plan(&mut self) -> bool {
+		self.to_plan_row = self.plan_row_here().map(str::to_owned);
+		self.to_plan_row.is_some()
+	}
+
+	/// The row of the plan that Enter leads to now.
+	pub(crate) fn plan_row_here(&self) -> Option<&str> {
+		let is_there = self.is_built_in && self.is_open;
+		let question = self.question().filter(|it| is_there && !it.is_new)?;
+		question.plan_row.as_deref()
 	}
 
 	/// `a`: writes more on the selected question.
@@ -303,12 +353,13 @@ impl State {
 			root: root.to_owned(),
 			topic: question.topic.clone(),
 			of: Some(question.id.clone()),
+			about: None,
 		});
 	}
 
 	/// Opens the field for this, with what was typed for it before.
 	fn begin(&mut self, asking: Asking) {
-		let text = self.draft(&asking.root, asking.name(), None);
+		let text = self.draft(&asking.root, &asking.name(), None);
 		self.mode = Mode::Asking(Box::new(asking), Field::new(text));
 	}
 
@@ -413,7 +464,11 @@ impl State {
 			self.say(words, true);
 			return None;
 		}
-		let (root, text) = (asking.root.clone(), text.to_owned());
+		let text = asking.about.as_ref().map_or_else(
+			|| text.to_owned(),
+			|about| format!("About {about}: {text}"),
+		);
+		let root = asking.root.clone();
 		Some(if let Some(id) = &asking.of {
 			let found = self
 				.contents()
@@ -792,5 +847,36 @@ mod tests {
 		assert!(!is_late(&one, Some(LATE)) && is_late(&one, Some(LATE + 1)));
 		one.waits = false;
 		assert!(!is_late(&one, Some(LATE + 1)));
+	}
+
+	/// From another view one asks on what was selected there, and Enter on a
+	/// question that is in the plan leads to its row.
+	#[test]
+	fn a_view_with_the_plan_asks_and_is_led_there() {
+		let mut planned = question("Q-0001", Some("T-1"));
+		planned.plan_row = Some("P-2 D".to_owned());
+		let enter = KeyEvent::from(KeyCode::Enter);
+		// By itself the ledger has no plan to go to.
+		let mut alone = State::new(Some(ROOT.to_owned()));
+		alone.take(held(vec![planned.clone()]));
+		alone.show("Q-0001", None);
+		alone.key(enter);
+		assert!(alone.to_plan_row.is_none() && !alone.is_open);
+		let mut state = State::new(Some(ROOT.to_owned()));
+		state.build_in();
+		state.take(held(vec![planned]));
+		state.show("Q-0001", None);
+		state.key(enter);
+		assert_eq!(state.to_plan_row.take().as_deref(), Some("P-2 D"));
+		assert!(state.is_open);
+		state.ask_about(Some("W-05 (One place)"), Some("import"));
+		assert!(state.typed().is_empty(), "nothing is typed yet");
+		state.paste("! Why?");
+		let sent = state.key(enter);
+		let Some(Act::Ask(_, topic, (text, is_urgent), _)) = sent else {
+			panic!("it is asked: {sent:?}");
+		};
+		assert_eq!(text, "About W-05 (One place): Why?");
+		assert!(is_urgent && topic.as_deref() == Some("T-2"));
 	}
 }

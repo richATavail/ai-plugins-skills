@@ -510,6 +510,8 @@ pub(crate) struct State {
 	pub(crate) is_side: Option<bool>,
 	/// Whether a project shows its topics only.
 	pub(crate) is_folded: bool,
+	/// The row of the plan that the person goes to, in a view that has it.
+	pub(crate) to_plan_row: Option<String>,
 	/// What the last drawing showed.
 	seen: Seen,
 	/// What was typed and put aside.
@@ -698,6 +700,7 @@ impl State {
 			moving: None,
 			moved: None,
 			is_awaited: true,
+			to_plan_row: None,
 			switched: None,
 			standing: Vec::new(),
 			chats: Vec::new(),
@@ -1267,6 +1270,9 @@ impl State {
 			// Beside the list it is read already, and Enter only says so. One
 			// that came while it was open has been read when it is left.
 			Some(Row::Question(_)) => {
+				if self.follow_plan() {
+					return None;
+				}
 				self.is_open = !self.is_open;
 				self.scroll = 0;
 				return self.see();
@@ -1314,12 +1320,9 @@ impl State {
 				Some(*writing),
 				field.text(),
 			)),
-			Mode::Asking(asking, field) => Some((
-				asking.root.clone(),
-				asking.name().to_owned(),
-				None,
-				field.text(),
-			)),
+			Mode::Asking(asking, field) => {
+				Some((asking.root.clone(), asking.name(), None, field.text()))
+			}
 			_ => None,
 		}
 	}

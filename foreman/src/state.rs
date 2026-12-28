@@ -1180,6 +1180,10 @@ pub fn look(
 			&mut memory.kept,
 		)?
 	};
+	if whole != Whole::Landings && settings.reads_ledger {
+		let kept = &mut memory.kept;
+		crate::plan_page::show_on_questions(store.read(), whose, now, kept);
+	}
 	let (plan, mut plan_troubles) = planned.unzip();
 	if let (Some(plan), Some(all)) = (&plan, &mut plan_troubles) {
 		let id = plan.plan.id;

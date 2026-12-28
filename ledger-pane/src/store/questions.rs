@@ -488,6 +488,22 @@ impl Ledger {
 		Ok(told)
 	}
 
+	/// The beads that the questions of a project became: where there are none,
+	/// [`set_plan_rows`](Self::set_plan_rows) has nothing to do.
+	///
+	/// # Errors
+	/// When the file cannot be read.
+	pub fn question_beads(&self, project: &str) -> Result<Vec<String>> {
+		Ok(self
+			.connection
+			.prepare(
+				"SELECT DISTINCT bead FROM questions
+				 WHERE project = ?1 AND bead IS NOT NULL ORDER BY bead",
+			)?
+			.query_map([project], |row| row.get(0))?
+			.collect::<rusqlite::Result<_>>()?)
+	}
+
 	/// Has each question show the row of the plan that has its bead, given as
 	/// all beads that have one with what the row is called. One whose bead is
 	/// not among them shows none.

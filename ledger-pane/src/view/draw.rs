@@ -740,6 +740,9 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 				};
 				keys.extend(act);
 			} else if let Some(question) = state.question() {
+				if state.plan_row_here().is_some() {
+					keys.push("enter to the plan");
+				}
 				keys.push("a write more");
 				if question.closed_at.is_none() {
 					keys.push("c close");
@@ -1232,8 +1235,12 @@ fn field_box(state: &State, names: &[String], room: usize) -> Option<Typed> {
 			let topic = asking.topic.as_deref();
 			let head = asking.of.as_ref().map_or_else(
 				|| {
+					let about = asking.about.as_ref();
+					let about = about
+						.map(|it| format!(", about {it}"))
+						.unwrap_or_default();
 					format!(
-						"Ask the agent, in {} (! first: urgent)",
+						"Ask the agent, in {}{about} (! first: urgent)",
 						state.topic_words(topic)
 					)
 				},

@@ -253,6 +253,16 @@ it, it is reminded once. After you stop Claude with Esc, an answer you give in t
 the terminal waits: Claude Code takes nothing from a plugin then until you do something in the chat, and the answer
 goes with the next you give in the pane, or once Claude's next turn has ended.
 
+### Asking Claude something for later
+
+`l` shows your questions for Claude, and `n` there puts one down. Claude is told nothing at that moment. It gets what waits
+once the chat has been idle for two minutes with none of its agents at work, answers in the ledger, and you find it there
+after a compaction and in another session too. A question that begins with `!` goes to it at once, also while it works.
+
+On a question, `a` writes more, `c` closes it, `!` makes it urgent or takes that back, and `p` makes a bead of it after a
+`y`. Only you can close one. In a project's view `n` makes a topic, so press `l` first there.
+[Which chat gets it](../../../ledger-pane/README.md#ask-the-agent-something-for-later), and the same list in a terminal.
+
 ### Answering several questions in a batch
 
 Claude acts on your first answer while you are still at the third. Press `b` to hold what you
@@ -285,6 +295,8 @@ in the pane instead of filling the prompt box.
 | `o` | settled decision, or closed ticket of any tracker but `bd` | Reopen it in the ledger |
 | `p` | decision | Promote to a `bd` decision bead, after a `y` to confirm |
 | `n` | project (its topics listed) | New topic |
+| `l` | anywhere in a project | Your questions for Claude, and back to the items |
+| `n`, `a`, `c`, `!`, `p` | your questions for Claude | Ask, write more, close, urgent or not, make a bead |
 | `t` | session row, or the session shown | `add to topic` for an Unsorted session; `move to topic` for one in a topic, to another or back to Unsorted. Typing a name makes a new topic |
 | `e` | topic or session | Rename |
 | `m` | item | Hold it to move; then `m` on a session (or an item in one) moves it there, on a topic or Unsorted into a new session there; `x` lets it go |
@@ -537,7 +549,7 @@ options, which I set in /plugin.
 
 When all is in place, have me open the pane, and tell me of every line that begins with "Tracker settings:". Then propose
 two or three lines for CLAUDE.md: which tracker's tickets to record, with their links, and that open questions go into
-the ledger. They too are written only after my yes.
+the ledger. Say too how I put a question down for you there, with l and n, and when you get it. The lines too are written only after my yes.
 ```
 
 It reads your project and asks a few questions. It costs what any such chat costs. A

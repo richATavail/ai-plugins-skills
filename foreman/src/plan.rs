@@ -176,6 +176,16 @@ impl Plan {
 		format!("{}.{}", self.id, row.number)
 	}
 
+	/// How a row is named outside its plan: by the plan and the person's name for
+	/// it, `P-2 D`, or as [`fixed`](Self::fixed) where it has none.
+	#[must_use]
+	pub fn named(&self, row: &Row) -> String {
+		row.label.as_ref().map_or_else(
+			|| self.fixed(row),
+			|label| format!("{} {label}", self.id),
+		)
+	}
+
 	/// Whether two rows are not to be worked on at the same time, by themselves
 	/// or by the groups they are parts of.
 	#[must_use]
@@ -650,6 +660,22 @@ fn owners(plan: &Plan, beads: &[Bead]) -> HashMap<String, u32> {
 		}
 	}
 	owners
+}
+
+/// The rows, by their numbers, that these beads belong to, each with its bead.
+#[must_use]
+pub fn rows_of(
+	plan: &Plan,
+	beads: &[Bead],
+	wanted: &[String],
+) -> Vec<(String, u32)> {
+	let owners = owners(plan, beads);
+	let mut rows: Vec<(String, u32)> = wanted
+		.iter()
+		.filter_map(|bead| Some((bead.clone(), *owners.get(bead)?)))
+		.collect();
+	rows.sort();
+	rows
 }
 
 /// The row that has a ticket by an epic above it, whatever names the ticket

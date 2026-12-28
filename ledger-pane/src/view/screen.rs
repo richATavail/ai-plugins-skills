@@ -535,6 +535,22 @@ impl LedgerScreen {
 		self.state.come_to(item, topic);
 	}
 
+	/// Begins a question of the person's to the agent, on what they had selected
+	/// in the view that this one is a part of, and in the topic of this name.
+	/// Text that was being typed is put aside, for the item that it was typed
+	/// for.
+	pub fn ask_about(&mut self, about: Option<&str>, topic: Option<&str>) {
+		self.look_at_ledger();
+		self.state.ask_about(about, topic);
+	}
+
+	/// The row of the plan that the person went to from its question, once, as
+	/// [`Ledger::set_plan_rows`](crate::store::Ledger::set_plan_rows) was given
+	/// it.
+	pub fn plan_row(&mut self) -> Option<String> {
+		self.state.to_plan_row.take()
+	}
+
 	/// Whether the ledger has another form than this program uses, and only
 	/// its own program can show it. What was typed is still here.
 	#[must_use]

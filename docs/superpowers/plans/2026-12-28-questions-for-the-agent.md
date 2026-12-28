@@ -1,6 +1,6 @@
 # Questions from the person to the agent: implementation plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** The person puts a question for the agent into the ledger, the agent answers it when it suits the work, and both find it again.
 
@@ -66,9 +66,19 @@ An urgent one goes in by `$.prompt.submit`. The others go in after two minutes w
 
 ### Task 5: The plan's row (A4; after Task 5 of the screens)
 
-- [ ] Tests: foreman writes the row for a bead in its plan and changes it when the plan does; dropped, it goes; Enter on it in the Ledger tab is at that row, and in the ledger alone it is text; `n` on the board begins one with the selected piece in it.
-- [ ] They fail; implement in foreman with `set_plan_rows`; they pass. Commit.
+- [x] Tests: foreman writes the row for a bead in its plan and changes it when the plan does; dropped, it goes; Enter on it in the Ledger tab is at that row, and in the ledger alone it is text; `n` on the board begins one with the selected piece in it.
+- [x] They fail; implement in foreman with `set_plan_rows`; they pass. Commit.
 
 ### Task 6: To the end
 
-- [ ] The design's "What has to be shown to work", line by line, with the test beside each. READMEs and the texts for an agent.
+- [x] The design's "What has to be shown to work", line by line, with the test beside each. READMEs and the texts for an agent.
+
+| What has to be shown to work | By |
+|---|---|
+| Nothing reaches the chat when one is put down | `register.test.tsx`: nothing is sent when one is put down |
+| An urgent one does at once, also during a turn | `register.test.tsx`: an urgent one goes in during a turn, alone. That Claude Code lets it into the running turn no test sees: by hand before the release |
+| After a compaction, and in a new chat, what waited is told once | `register.test.tsx`: after a compaction …, after a /clear … |
+| Of two chats one gets it | `telling.test.ts`, `register.test.tsx`: of two chats …; `questions.rs`: a_chat_takes_what_waits_for_it_once |
+| An older program leaves the questions as they are | 3.6.0 run by hand on a file of the new form (A1) |
+| A bead only after a yes; without `bd` the question stays | `register.test.tsx`: one becomes a bead after a y, one stays as it is …; `view.rs` |
+| The row comes, changes and goes; without foreman nothing is missing | `plan.rs`: a_question_shows_the_row_that_has_its_bead; `tabs.rs`: a_question_is_asked_from_the_board …; the ledger's own tests run without foreman |

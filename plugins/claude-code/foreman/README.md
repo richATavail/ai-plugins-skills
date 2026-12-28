@@ -116,6 +116,9 @@ should have had, or with one that failed, the session is asked once why, and its
 - **`a`** acknowledges finished work: it leaves the board and stays in the history (`h`). `A` does so with all of it. **Nothing is
   ever deleted.**
 - **`f`** flags finished work with a line of yours. The session gets it when it is free, and answers there and in the chat.
+- **`n`** puts a question to the agent, about the piece, ticket or row that is selected. It is kept in
+  [the ledger](../../../ledger-pane/README.md#ask-the-agent-something-for-later), and answered there when something has landed or
+  the session is idle, not at once. Begin it with `!` if it is urgent.
 - **`k`** stops a job with all it started, after you say yes.
 - **Each agent's line says how full its context is,**
   and from 70% on in another color.
@@ -158,6 +161,8 @@ Enter opens a row: its pieces, its tickets, what it links to, and what happened 
 - **Tickets of GitHub, Jira and other trackers count too,** as the ledger has them; this takes ledger-pane 3.6.0. foreman does not ask
   those trackers itself. The row says when the ledger last heard of them. One that was closed when it was last looked at more than a
   day ago does not end a row by itself: the session is asked.
+- **A question of yours that became a bead shows its row.** In the ledger's tab it says `plan P-1 B`. Enter opens the question, and
+  Enter again goes to the row.
 - **If the main branch is moved back,** the session is told which rows that concerns.
 
 The plan is in foreman's record on this computer. For anyone else, and for safety, it goes into a file:

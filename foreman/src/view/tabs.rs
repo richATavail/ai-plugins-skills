@@ -62,6 +62,13 @@ pub(crate) enum To {
 		/// The topic to show it in.
 		topic: Option<String>,
 	},
+	/// A new question to the agent.
+	Ask {
+		/// What is selected here, which it is about.
+		about: Option<String>,
+		/// The topic of the work here.
+		topic: Option<String>,
+	},
 	/// Some reviews and no others.
 	Reviews {
 		/// Their IDs.
@@ -81,6 +88,11 @@ pub(crate) trait Shown {
 
 	/// Goes to what the person came for.
 	fn come(&mut self, to: &To);
+
+	/// The row of the plan that the person went to from there, once.
+	fn plan_row(&mut self) -> Option<String> {
+		None
+	}
 
 	/// Whether its record has a form that only the tool's own program knows.
 	fn has_other_form(&self) -> bool {
@@ -113,9 +125,17 @@ impl Shown for LedgerScreen {
 	}
 
 	fn come(&mut self, to: &To) {
-		if let To::Item { name, topic } = to {
-			self.show(name, topic.as_deref());
+		match to {
+			To::Item { name, topic } => self.show(name, topic.as_deref()),
+			To::Ask { about, topic } => {
+				self.ask_about(about.as_deref(), topic.as_deref());
+			}
+			To::Reviews { .. } => {}
 		}
+	}
+
+	fn plan_row(&mut self) -> Option<String> {
+		self.plan_row()
 	}
 
 	fn has_other_form(&self) -> bool {
@@ -276,7 +296,7 @@ impl Tabs {
 	}
 
 	/// Whether there is such a tab.
-	fn has(&self, at: At) -> bool {
+	pub(crate) fn has(&self, at: At) -> bool {
 		self.all().any(|it| it == at)
 	}
 
@@ -530,6 +550,11 @@ impl Tabs {
 			_ => {}
 		}
 		Asks::Of(Want::Pause)
+	}
+
+	/// The row of the plan that the person went to from the shown tab, once.
+	pub(crate) fn plan_row(&mut self) -> Option<String> {
+		self.act(&self.key(), |it| it.plan_row())?
 	}
 
 	/// Tells the shown screen that it has the terminal again.

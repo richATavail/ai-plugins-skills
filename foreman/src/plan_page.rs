@@ -139,6 +139,40 @@ pub fn look_at(
 	Ok((plan::look(plan, known), troubles))
 }
 
+/// Has the ledger show on each of the person's questions that became a bead
+/// which row of a plan has it: of every open plan of the project, whichever
+/// session's, the latest first. Nothing is asked where no question became one.
+pub fn show_on_questions(
+	read: &Connection,
+	(home, project): (&Path, &str),
+	now: Moment,
+	kept: &mut Kept,
+) {
+	ledger::show_plan_rows(home, project, |wanted| {
+		let mut rows: BTreeMap<String, String> = BTreeMap::new();
+		for one in plan::all_open(read).ok()? {
+			if one.project != project {
+				continue;
+			}
+			let plan = plan::load(read, project, one.id).ok()??;
+			if !plan.has_tickets() {
+				continue;
+			}
+			let beads = match kept.beads(project, now) {
+				Link::Read(beads) => beads,
+				// Which bead is below which epic cannot be told now.
+				Link::Failed(_) | Link::NeedsUpdate => return None,
+				_ => Arc::default(),
+			};
+			for (bead, number) in plan::rows_of(&plan, &beads, wanted) {
+				let name = plan.named(plan.row(number)?);
+				rows.entry(bead).or_insert(name);
+			}
+		}
+		Some(rows.into_iter().collect())
+	});
+}
+
 /// Says of the session's other open plans that they are not shown.
 ///
 /// # Errors

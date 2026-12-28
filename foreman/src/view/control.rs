@@ -25,7 +25,7 @@ use crate::{
 	named::Place,
 	piece::{PieceId, Subject},
 	stage::Stage,
-	text::counted,
+	text::{clip, counted, line},
 };
 
 /// How long a key that changes something is not taken after the list changed
@@ -145,6 +145,8 @@ pub(crate) enum Act {
 	},
 	/// To open the ledger at an item, by its name there.
 	Answer(String),
+	/// To put a question to the agent, about what is selected.
+	Ask(Option<String>),
 	/// To open the reviews of a piece.
 	Reviews {
 		/// Their IDs.
@@ -575,6 +577,50 @@ impl Control {
 		self.drafts.remove(&(self.project.clone(), piece));
 	}
 
+	/// What is selected, or shown, as a question to the agent names it; `None`
+	/// where that is nothing one asks about.
+	fn about_words(&self, found: &Found) -> Option<String> {
+		let state = &found.state;
+		let with = |id: String, title: &str| {
+			format!("{id} ({})", clip(&line(title), 60))
+		};
+		let of_row = |number: u32| {
+			let look = state.plan.as_ref()?;
+			let row = look.plan.row(number)?;
+			Some(with(look.plan.named(row), &row.title))
+		};
+		match &self.selected {
+			Some(Key::PlanRow(number)) => return of_row(*number),
+			Some(Key::Question(id)) => {
+				let mut all = state.questions.iter();
+				let one = all.find(|it| it.decision.id == *id)?;
+				return Some(with(id.clone(), &one.decision.title));
+			}
+			Some(Key::Ticket(name)) => {
+				let one = state.tickets.iter().find(|it| it.name == *name)?;
+				return Some(with(name.clone(), &one.title));
+			}
+			Some(Key::Bead(id)) => return Some(line(id)),
+			Some(Key::Wave(name)) => {
+				return Some(format!("wave {}", line(name)));
+			}
+			_ => {}
+		}
+		if let Some(id) = self.about() {
+			let open = state.open.iter().map(|it| &it.piece);
+			let mut all = open.chain(state.finished.iter().map(|it| &it.piece));
+			let name = all.find(|it| it.id == id).map(|it| &*it.name);
+			return Some(name.map_or_else(
+				|| id.to_string(),
+				|name| with(id.to_string(), name),
+			));
+		}
+		if let Screen::PlanRow(number) = self.screen {
+			return of_row(number);
+		}
+		None
+	}
+
 	/// Opens what is selected.
 	fn open(&mut self, found: &Found) -> Option<Act> {
 		let selected = self.selected.clone()?;
@@ -869,7 +915,16 @@ impl Control {
 			code,
 			KeyCode::Enter
 				| KeyCode::Char(
-					'a' | 'A' | 'f' | 'c' | 'k' | 'u' | 't' | 'e' | 'd' | 'o'
+					'a' | 'A'
+						| 'f'
+						| 'c'
+						| 'k'
+						| 'u'
+						| 't'
+						| 'e'
+						| 'd'
+						| 'o'
+						| 'n'
 				)
 		) || self.is_surprised()
 		{
@@ -878,6 +933,9 @@ impl Control {
 		match (code, self.selected.clone()) {
 			(KeyCode::Enter, _) => return self.open(found),
 			(KeyCode::Char('o'), _) => return Some(Act::Named),
+			(KeyCode::Char('n'), _) => {
+				return Some(Act::Ask(self.about_words(found)));
+			}
 			(KeyCode::Char('a'), _) => return self.acknowledge(found),
 			(KeyCode::Char('A'), _) => {
 				let all = to_acknowledge(found);
