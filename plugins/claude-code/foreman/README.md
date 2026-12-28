@@ -119,6 +119,28 @@ how many files. foreman shows what is missing; it does not stop anybody from lan
 
 It fits a window of 40 by 8 and up; `v` puts the boxes side by side or one above the other.
 
+### The plan
+
+For work of many waves, the session that coordinates it can keep its plan in foreman in place of a table by hand. `g` opens it:
+
+```
+╭─ P-1 Harbor release ────────────────────────────────────────────── 1 of 5 done · 9 tickets open · approved D-1WY4 ─╮
+│ ✓ A  Accounts                                                                                   done Dec 26 · #516 │
+│ ▶ B  Refunds                                                        in progress · W-12 open · 11 of 14 tickets closed │
+│ ○ C  Reports                                                                    ready · 0 of 6 tickets closed · 1.0 │
+│ · D  Export                                                                                                after C │
+│ ? E  Old orders                                                               waits for the person's answer, D-7KQ2 │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+```
+
+- **It updates by itself when work reaches the main branch.** A merge into a wave's branch does not count. The session then gets
+  one message: what landed, what is done, and what can begin.
+- **A row is done by itself only if** its scope was called complete and no ticket of it is open. Otherwise foreman asks the session once.
+- **Beads are optional.** Name a bead or an epic in a row, and foreman counts what is closed as `bd` has it, and says which open
+  ones are in no row. With a plan, the ledger's box on the board leaves beads out.
+- **`foreman plan --markdown`** prints it as a table for a document. The same plan gives the same text.
+- **`foreman plan --export`** prints all of it; the session can make it again from that file.
+
 ### Colors
 
 Set them in `~/.claude/foreman/view.toml`, by the same words as for the ledger and the reviews. A change shows at once.
@@ -299,8 +321,8 @@ It reads your project and asks a few questions. It costs what any such chat cost
 
 ## What Claude gets
 
-Four tools: `state` (the page, one piece, or a search in what is done), `piece` (start, change, drop), `follow_up` (what
-to do later, and approvals that stand) and `compact`. An agent can only read the state. No tool can retire work, answer
+Five tools: `state` (the page, one piece, or a search in what is done), `piece` (start, change, drop), `follow_up` (what
+to do later, and approvals that stand), `plan` and `compact`. An agent can only read the state. No tool can retire work, answer
 a question for you, end an approval or take over a session's work.
 
 Your answers are on the page in full after each compaction, and always where they stand for good or a piece waits for them. In

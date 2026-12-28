@@ -295,6 +295,17 @@ flag for whatever may outlive its starter. So it is written, and checked by the 
 A line of `--each` is run by `cmd` there and by `sh` elsewhere, and is passed on as it is, since `cmd` does not read
 quotation marks as other programs do.
 
+### What outlives its starter must not inherit the starter's handles
+
+A program started from Rust on Windows gets every handle that can be inherited, also when its own input and output are
+set to nothing. Among them is the pipe that Claude Code reads the starter's output from. The starter ends, the pipe stays
+open, and Claude Code's command returns only when the *started* program is over. `foreman run --then` was so waited for
+until its build ended.
+
+foreman therefore starts it by PowerShell's `Start-Process`, which passes no handles on, and gives it the words in
+environment variables, so that nothing has to be quoted. It passes on GitHub's Windows, on Intel and ARM. Not tried:
+whether such a program outlives Claude Code itself there. *For the others:* the same, for whatever is to go on by itself.
+
 ### A path that begins with `/` is not a whole one
 
 `/some/folder` has no drive on Windows, so Rust's `Path::is_absolute` says no. `adversarial-review`
