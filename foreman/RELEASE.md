@@ -10,6 +10,7 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 - **Tickets of GitHub, Jira and other trackers count in the plan** as beads do, as the ledger has them. It takes ledger-pane 3.6.0.
 - **Why something landed without a check:** the session is asked once, and its line stays with the piece. The landing goes on.
 - **A test that breaks something only in a copy** can say so, with `--in-copy`. The folder is then not said to perhaps hold the fault.
+- **More texts to paste** with which Claude helps you set things up: foreman, the ledger and the reviews together; notes you keep elsewhere; and the looks and editors of the views.
 - **Esc goes back a step everywhere,** and from the ledger and the reviews back to foreman, with ledger-pane 3.6.0 and adversarial-review 0.21.0.
 
 Mended after the reports of a real wave and of a plan that was moved in:

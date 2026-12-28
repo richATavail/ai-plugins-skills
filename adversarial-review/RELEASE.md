@@ -3,6 +3,7 @@ adversarial-review has an independent agent review a change, or existing code, i
 **New in 0.21.0**
 
 - **Esc goes back a step in the terminal view,** and back to foreman where that opened it, as in foreman's and the ledger's views.
+- **The README has a text to paste** with which Claude helps you write a checklist for what goes wrong in your project.
 
 **New in 0.20.0**
 

@@ -333,7 +333,13 @@ do = ["Close its tickets"]
 
 ### Let Claude help you decide
 
-Two texts to paste into a Claude session in your project. This one is for the settings that are worth it for you:
+Texts to paste into a Claude session in your project: for the [settings](#settings-that-are-worth-it), for
+[a plan](#a-plan-you-keep-in-a-document) or [notes](#notes-you-keep-elsewhere) that you keep elsewhere, and for the
+[views](#views-and-editors-as-you-like-them). To set up foreman, the ledger and the reviews together, or to see why
+something does not work, there is [another](../README.md#let-claude-help-you-set-them-up).
+
+#### Settings that are worth it
+
 
 ```text
 Help me decide how to configure the foreman plugin for this project and for me. Change nothing until I say
@@ -390,8 +396,9 @@ Start no job and no piece of work.
 
 It reads your project and asks a few questions. It costs what any such chat costs.
 
-And this one moves a plan that you keep in a document into foreman. Paste it into the session that coordinates the work, as the
-plan goes with that session:
+#### A plan you keep in a document
+
+This one moves it into foreman. Paste it into the session that coordinates the work, as the plan goes with that session:
 
 ```text
 Help me move the plan of this work from its document into foreman. Enter nothing and change no file until I
@@ -427,6 +434,65 @@ After my yes:
   that, so that the plan can be read without foreman and is not lost with this computer.
 - Leave the old document as it is. Propose what to take out of it once the plan has gone through a landing and I
   am content, and do that only when I say so.
+```
+
+#### Notes you keep elsewhere
+
+For a session that wrote down in a document what it must not forget. Paste it into the session that coordinates the work:
+
+```text
+Help me move the notes of this work into foreman. Enter nothing and change no file until I say yes to what you
+show me.
+
+First read, without asking me: "Notes that outlast a compaction" in the foreman plugin's README.md, in the newest
+version's folder under ~/.claude/plugins/cache/plugins-skills/foreman/; what your tool `follow_up` takes; the state
+page; and the document with the notes. If you are not sure which one it is, ask me.
+
+Then sort what it holds, and show me each with its words:
+- what a pull request still to come has to say, with its piece or wave: action pr_point;
+- what is still owed, a promise or a gap left on purpose: action owe, with its piece or wave where it has one;
+- what is to be done after a landing or once a question is answered: action add, with when;
+- what is over, by git, the tracker or the ledger, and by which of them you know it;
+- what is a rule or a reason and belongs in a document of the project, and what is a question for me, which goes into
+  the ledger.
+Where something could be two of these, say so and ask me. Leave nothing out without telling me.
+
+After my yes enter them, run `~/.claude/foreman/bin/foreman notes`, and compare it with the document: how many there are
+of each kind, and what is missing. Leave the document as it is until I say otherwise.
+```
+
+#### Views and editors as you like them
+
+For the looks of foreman's, the ledger's and the reviews' terminal views, and the programs that files open with:
+
+```text
+Help me make the terminal views of foreman, ledger-pane and adversarial-review look and work the way I like. Change
+nothing until I say yes to the exact lines.
+
+First find out, without asking me:
+- Read "Colors" and "Opening files" in the foreman plugin's README.md, in the newest version's folder under
+  ~/.claude/plugins/cache/plugins-skills/foreman/.
+- Print what is in force with --looks, for each program that is there: `~/.claude/foreman/bin/foreman view --looks`,
+  `~/.claude/ledger-pane/bin/ledger-pane view --looks` and
+  `~/.claude/adversarial-review/bin/adversarial-review view --looks`. Use only the names that are in there.
+- Run `~/.claude/foreman/bin/foreman settings` for the editors, and see which editors are installed and which kinds of
+  files this project has.
+
+Then ask me only this, one at a time:
+- whether my terminal is light or dark, and whether its own colors should be kept;
+- what is hard to read or to find in the views today;
+- whether the details should be beside the list or beneath it;
+- which program I want for documents, for code and for anything else, and whether for all projects or only this one.
+
+Then show me the lines for each file, the same choice in all three where they have the same name:
+~/.claude/foreman/view.toml, ~/.claude/ledger-pane/view.toml and ~/.claude/adversarial-review/view.toml for the looks;
+[open] in ~/.claude/foreman.toml for the editors, which the ledger's view goes by too, and [pane] editor in
+~/.claude/adversarial-review.toml for the reviews. Keep text readable on its background, and let what waits for me stand
+out from the rest.
+
+Write them after my yes, and keep what is in the files already. A change of the looks shows at once in an open view, so
+have me look, and go on until I am content. Then have me press o on a row that names a file, to see that the right
+program opens.
 ```
 
 ## Notes that outlast a compaction

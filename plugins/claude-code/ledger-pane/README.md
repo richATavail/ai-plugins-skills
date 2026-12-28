@@ -494,6 +494,55 @@ pane. When that chat is closed the view says so, and `g` gives the question to o
   profile run. `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` allows it, along with
   every other script of your own.
 
+## Let Claude help you set it up
+
+The ledger needs no settings for decisions and beads. For tickets of another tracker, and to have the view as you like it, paste
+this into a Claude session in your project:
+
+```text
+Help me set up the ledger-pane plugin for this project and for me. Change nothing until I say yes to the exact text.
+
+First find out, without asking me:
+- Read the plugin's README.md, in the newest version's folder under
+  ~/.claude/plugins/cache/plugins-skills/ledger-pane/, above all "Asking your trackers" with "What keeps this safe".
+  Suggest only settings that are named there.
+- Look at this project: where its tickets are, by its remote, its documents and its commit messages; whether it uses
+  beads; and whether it works with others.
+- See which command-line tools for trackers are installed, such as gh, glab, acli and jq, and whether each is logged
+  in. Only look: do not log in, and print no token.
+- Read ~/.claude/ledger-pane/trackers.json and ~/.claude/ledger-pane/view.toml, if they are there, and list the
+  ledger's open tickets of this project with its tool query_ledger.
+- See which terminal I use, how wide its windows are likely to be, and which editors are installed.
+
+Then tell me in a few lines what you found, and ask me only what you cannot know, such as:
+- which trackers I want kept up to date, and whether any of them is a server of our own;
+- whether I read the ledger in the pane, in a terminal, or both;
+- how long I want to see what is settled;
+- with which program I want each kind of file opened that a question names.
+
+Then go through what matters here, one at a time, the most useful first, and leave out the rest. For each say in plain
+words what it changes for me, what it costs or risks, and what you recommend. Say so where the default is right.
+
+For a tracker:
+- Take the README's example if there is one. Prefer {url} to {id}, and keep the addresses in "links" as narrow as my
+  work allows. Use only commands that read. Never put {id} or {url} into the text of a shell command.
+- Show me the command with one real ticket of mine, and run it once I say yes. Compare the fields it prints with the
+  entry: which one holds the state, and which states mean closed. Do not guess these.
+- The commands run with my logins. Say what they could do at worst.
+
+At the end show me the exact text of each file: ~/.claude/ledger-pane/trackers.json for the trackers, and
+~/.claude/ledger-pane/view.toml for the view's colors, its layout and the editors under [open]. Write them only after my
+yes, and keep what is in them already. The days a settled item is kept, and the pane's background, are the plugin's
+options, which I set in /plugin.
+
+When all is in place, have me open the pane, and tell me of every line that begins with "Tracker settings:". Then propose
+two or three lines for CLAUDE.md: which tracker's tickets to record, with their links, and that open questions go into
+the ledger. They too are written only after my yes.
+```
+
+It reads your project and asks a few questions. It costs what any such chat costs. A
+[text for all plugins together](../README.md#let-claude-help-you-set-them-up) is there too.
+
 ## Where it keeps things
 
 One SQLite database, `~/.claude/ledger-pane/ledger.db`, shared by every session

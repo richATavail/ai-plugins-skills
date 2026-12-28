@@ -428,6 +428,34 @@ Do not start a review.
 
 It reads your project and asks a few questions. It costs what any such chat costs, and starts no review.
 
+A **checklist of your own** has the reviewer look for what goes wrong in your project in particular. This helps you write one:
+
+```text
+Help me write a checklist and a profile for the adversarial-review plugin, for what goes wrong in this project in
+particular. Change nothing until I say yes to the exact text, and start no review.
+
+First find out, without asking me:
+- Read "Configure" in the plugin's README.md, and skills/adversarial-review/ with its README.md and config.toml, for what a
+  review looks for already. They are in the newest version's folder under
+  ~/.claude/plugins/cache/plugins-skills/adversarial-review/.
+- Load mcp__adversarial-review__review_run with ToolSearch, and call it with {"action": "settings"} and
+  {"action": "list"}, and with "find" and a run's ID for the findings of past reviews here: which were real, and which
+  kinds came more than once.
+- Look at the commits that mended something in the last months, and at the documents that say how the code has to be.
+
+Then show me what went wrong here more than once or would cost the most, each with where you saw it. Ask me what I am
+most afraid of that is not in there.
+
+From that propose a checklist of at most eight lines. Each is one thing that a reviewer can check in the code, in words
+that name this project's own parts. Leave out what a review looks for already or our own tools and tests find already, and say
+which those are. Propose a profile that uses it, with the documents to read, and with a model and an effort only where the
+default is not right. Say what a review with it would cost more, if you can tell from past ones, and else that you cannot.
+
+Show me the exact lines and whether they belong into .claude/adversarial-review.toml, for everybody in this project, or
+~/.claude/adversarial-review.toml, for me. Write them after my yes, and keep what is in the file. Then call settings again,
+tell me of each key in "unknown", and give me the command that starts a review with the new profile.
+```
+
 ## The pane
 
 Type `/review-pane`. With no review in the project it offers a new one;

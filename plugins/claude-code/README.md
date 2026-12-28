@@ -78,6 +78,51 @@ claude plugin update ledger-pane@plugins-skills
 A plugin changes only when its `version` in `plugin.json` does, so an
 update brings nothing until a new version is pushed.
 
+## Let Claude help you set them up
+
+Texts to paste into a Claude session in your project. In each, Claude first looks, then asks only what it cannot know, and
+changes nothing until you say yes.
+
+| For | Text |
+|---|---|
+| All of them together, and to see that they work | Below |
+| The settings of `foreman`; moving a plan or notes into it; the looks and editors of all terminal views | [`foreman`](foreman/README.md#let-claude-help-you-decide) |
+| The settings of `adversarial-review`; a checklist of your own | [`adversarial-review`](adversarial-review/README.md#let-claude-help-you-decide) |
+| Your trackers and the view of `ledger-pane` | [`ledger-pane`](ledger-pane/README.md#let-claude-help-you-set-it-up) |
+
+This one is for a computer on which some or none of them are set up, and for when something seems not to work:
+
+```text
+Help me set up the plugins ledger-pane, adversarial-review and foreman of the marketplace plugins-skills so that
+they work together, and see that they do. Install, change and start nothing until I say yes to it.
+
+First find out, without asking me:
+- Run `claude --version` and `claude plugin list`: which of the three are installed and enabled, and their versions.
+- Read the README.md of each that is installed, in the newest version's folder under
+  ~/.claude/plugins/cache/plugins-skills/<plugin>/. Go by what is written there, not by what you remember. Compare the
+  versions with those that their README files ask for.
+- See whether each one's program is in place and starts, with --version: ~/.claude/ledger-pane/bin/ledger-pane,
+  ~/.claude/adversarial-review/bin/adversarial-review and ~/.claude/foreman/bin/foreman. On Windows they end in .exe.
+- If foreman's is there, run `~/.claude/foreman/bin/foreman settings` in this project, and look for a NOTE.
+- See whether this project uses beads (a folder .beads, and the command bd) or another tracker.
+
+Then tell me in a small table what is there, what is missing or too old, and what each missing part would give me.
+Say so if I do not need one of them: they work alone too.
+
+Then ask me which of it I want, and go through that one step at a time:
+- What I have to do myself, give me to type, one line at a time, and wait: `claude plugin install …` or
+  `claude plugin update …` in a terminal, then /reload-plugins, /ledger-terminal, /review-terminal and
+  /foreman-terminal in this chat.
+- After each step look again whether it worked, before you go on.
+- For the settings of each plugin, tell me which text of its README to paste next. Do not set them here.
+
+At the end:
+- Name the three commands that open the views, and offer short names for them for my shell. Show me the lines; do
+  not write into my shell's profile.
+- Say in three sentences how I would use them together on this project tomorrow.
+- List what is still open.
+```
+
 ## Developing from a checkout
 
 To change a plugin, add the marketplace from a checkout of this repository

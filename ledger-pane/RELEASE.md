@@ -5,6 +5,7 @@ ledger-pane keeps the decisions and tickets waiting on you when you work with AI
 - **Open files from the terminal view.** `o`, or a click on its name in the details, opens a file that a question or a ticket names, in your editor and at its line. You can set a program for each kind of file, under `[open]` in `view.toml`, or once for this and foreman.
 - **Esc goes back a step,** out of the details and then up, and at last back to foreman where that opened the view. `u` goes up at once, as before.
 - `ledger-pane read --ticket <name>` tells of single tickets, open or not, by which foreman 0.4.0 counts those of GitHub, Jira and others in its plan.
+- **The README has a text to paste** with which Claude helps you connect your trackers and set up the view.
 
 After the update, type `/reload-plugins` in every open chat. The ledger is the same as in 3.5.0.
 
