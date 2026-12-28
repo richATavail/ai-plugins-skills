@@ -1,6 +1,6 @@
 {
   "name": "foreman",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "For a session that coordinates agents: a record of each piece of work and where it stands, builds and checks that take turns, compaction by its own wish, and a terminal view of all of it for the person",
   "engines": { "claude-code": ">=2.1.348" }
 }

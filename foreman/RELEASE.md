@@ -2,6 +2,16 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.3.0**
+
+- **A plan for work of many waves,** kept in foreman in place of a table by hand. Rows have an order, groups, what they come after, what they are not worked on beside, and decisions of yours that they wait for. `g` opens it in the view.
+- **It updates by itself when work reaches the main branch:** the session gets one message with what landed, what is done and what can begin. A merge into a wave's branch does not count, and what is not known is never taken for done.
+- **Beads are optional in it.** Name a bead or an epic in a row, and foreman counts what is closed, and says which open ones no row has. With a plan, the ledger's box on the board leaves beads out.
+- `foreman plan --markdown` prints it as a table for a document, and `foreman plan --export` all of it, to be made again from that file.
+- The worktrees of agents that lie in the project's folder no longer count as files that are not committed.
+
+After the update, type `/reload-plugins` in every open chat. Chats that have 0.2.1 keep foreman's tools until then; those with an older version lose them.
+
 **New in 0.2.1**
 
 Mended after an independent review of handing jobs over, and three reports from a real wave:
