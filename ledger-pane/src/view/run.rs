@@ -620,7 +620,7 @@ impl Running {
 			return false;
 		}
 		let folders = Folders::of(Path::new(root), &[]);
-		let places = named::places(&[word], &folders);
+		let places = named::meant(&word, &self.state.texts(), &folders);
 		if places.is_empty() {
 			return false;
 		}

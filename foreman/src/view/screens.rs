@@ -558,6 +558,9 @@ fn waiting(found: &Found, room: Room, has_all: bool) -> Vec<Row> {
 /// board its room.
 const IN_LEDGER: usize = 6;
 
+/// The same for the work of a row of the plan, above what else is told of it.
+const IN_ROW: usize = 12;
+
 /// How much is open of what is shown: the ledger's own count without what is
 /// left out.
 fn counts(state: &State, all: Open, has_all: bool) -> Open {
@@ -1018,7 +1021,10 @@ fn whole_row(number: u32, found: &Found) -> Vec<Band> {
 		let key = Key::Question(id.clone());
 		links.push(Row::of(&key, left, vec![muted("Enter answers it")]));
 	}
-	for id in &it.row.tickets {
+	// Those it names, and what is open below its epics.
+	let below = it.open_tickets.iter();
+	let below = below.filter(|id| !it.row.tickets.contains(id));
+	for id in it.row.tickets.iter().chain(below) {
 		// Another tracker's has no text here: the ledger leads to it.
 		let known = found.state.tickets.iter().find(|it| it.name == *id);
 		let is_bead =
@@ -1033,7 +1039,10 @@ fn whole_row(number: u32, found: &Found) -> Vec<Band> {
 	}
 	let mut bands = Vec::new();
 	if !links.is_empty() {
-		let one = panel("Its work", Tag::Heading, "Enter opens", links);
+		let one = Panel {
+			most: Some(IN_ROW),
+			..panel("Its work", Tag::Heading, "Enter opens", links)
+		};
 		bands.push(Band::Boxes(vec![one]));
 	}
 	let rows = text
@@ -2302,7 +2311,17 @@ pub(crate) fn texts(
 		control.screen,
 		Screen::Piece(_) | Screen::PlanRow(_) | Screen::Bead { .. }
 	);
-	let all = rows().filter(|_| is_of_one).map(text_of).collect();
+	let mut all: Vec<String> =
+		rows().filter(|_| is_of_one).map(text_of).collect();
+	if let Screen::Bead { text, .. } = &control.screen {
+		// As it is, and not as it was wrapped for this window.
+		let line = match control.selected {
+			Some(Key::Line(at)) => text.lines().nth(at),
+			_ => None,
+		};
+		own = line.into_iter().map(str::to_owned).collect();
+		all = vec![text.clone()];
+	}
 	(own, all)
 }
 

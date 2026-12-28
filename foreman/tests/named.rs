@@ -64,6 +64,27 @@ fn a_file_is_found_however_it_is_written() {
 	}
 }
 
+/// Whoever wraps a text may cut a path in two, and each half is then on the
+/// screen by itself.
+#[test]
+fn a_path_that_was_cut_at_a_lines_end_is_whole_again() {
+	let (_ground, root, _) = project();
+	fs::create_dir_all(root.join("docs/long-name")).expect("made");
+	commit(&root, "docs/long-name/a-b.md", "x");
+	let text = "It is in (docs/long-\n    name/a-b.md). And so\non.";
+	assert_eq!(named(&root, &[], text), ["docs/long-name/a-b.md"]);
+	let folders = Folders::of(&root, &[]);
+	for (half, count) in [
+		("(docs/long-", 1),
+		("name/a-b.md).", 1),
+		("and/or", 0),
+		("so", 0),
+	] {
+		let found = foreman::named::meant(half, &[text], &folders);
+		assert_eq!(found.len(), count, "{half}");
+	}
+}
+
 /// Of a word that is no file nothing is made, and nothing outside is found.
 #[test]
 fn what_is_not_there_or_outside_is_no_file() {

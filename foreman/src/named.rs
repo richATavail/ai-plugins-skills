@@ -255,6 +255,40 @@ impl Looking<'_> {
 	}
 }
 
+/// The words that a line's end has cut in two: whoever wraps a text breaks a
+/// long path after a hyphen or a slash.
+fn mended(text: &str) -> Vec<String> {
+	let lines: Vec<&str> = text.lines().collect();
+	let halves = lines.windows(2).filter_map(|two| {
+		let first = two[0].split_whitespace().last()?;
+		let second = two[1].split_whitespace().next()?;
+		(first.contains('/') && first.ends_with(['-', '/']))
+			.then(|| format!("{first}{second}"))
+	});
+	halves.collect()
+}
+
+/// The places that a word on the screen names. Of a path that was cut in two at
+/// a line's end it may be a half: then it is the one that `texts` name whole.
+#[must_use]
+pub fn meant<T: AsRef<str>>(
+	word: &str,
+	texts: &[T],
+	folders: &Folders,
+) -> Vec<Place> {
+	if !may_be_one(word) {
+		return Vec::new();
+	}
+	let mut found = places(&[word], folders);
+	if found.is_empty() {
+		let half = with_line(word.trim_matches(AROUND)).0;
+		let half = half.trim_end_matches(AFTER).trim_end_matches(AROUND);
+		found = places(texts, folders);
+		found.retain(|it| half.contains('/') && it.shown().contains(half));
+	}
+	found
+}
+
 /// The places that some texts name, in their order, each once.
 #[must_use]
 pub fn places<T: AsRef<str>>(texts: &[T], folders: &Folders) -> Vec<Place> {
@@ -283,6 +317,9 @@ pub fn places<T: AsRef<str>>(texts: &[T], folders: &Folders) -> Vec<Place> {
 			for word in words.take(left).collect::<Vec<_>>() {
 				left -= 1;
 				its.extend(looking.of(word));
+			}
+			for word in mended(text) {
+				its.extend(looking.of(&word));
 			}
 		}
 		for place in its {

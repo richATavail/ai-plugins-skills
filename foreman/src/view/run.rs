@@ -277,16 +277,20 @@ impl Running {
 		found.map_or_else(Vec::new, |it| folders(&self.control, it))
 	}
 
-	/// Looks beside the view for the files that are named where the person is.
-	fn find_named(&mut self) {
-		let room = self.control.stands_stacked;
+	/// The texts in which files may be named: see [`texts`].
+	fn texts(&self) -> (Vec<String>, Vec<String>) {
 		let room = Room {
 			wide: self.screen.area.width,
 			high: self.screen.area.height,
-			is_stacked: room,
+			is_stacked: self.control.stands_stacked,
 		};
 		let sheet = sheet(&self.control, self.found.as_ref(), room, &[]);
-		let (own, all) = texts(&self.control, self.found.as_ref(), &sheet);
+		texts(&self.control, self.found.as_ref(), &sheet)
+	}
+
+	/// Looks beside the view for the files that are named where the person is.
+	fn find_named(&mut self) {
+		let (own, all) = self.texts();
 		let (about, from) = (self.folders(), self.control.screen.clone());
 		let root = PathBuf::from(&self.wanted.project);
 		let tell = self.tell.clone();
@@ -313,9 +317,11 @@ impl Running {
 		if !named::may_be_one(&word) {
 			return false;
 		}
+		let (mut texts, all) = self.texts();
+		texts.extend(all);
 		let root = Path::new(&self.wanted.project);
 		let folders = Folders::of(root, &self.folders());
-		let places = named::places(&[word], &folders);
+		let places = named::meant(&word, &texts, &folders);
 		if places.is_empty() {
 			return false;
 		}
