@@ -53,20 +53,23 @@ The install may say two things that need nothing of you:
 Update it with:
 
 ```bash
-claude plugin marketplace update plugins-skills
-claude plugin update ledger-pane@plugins-skills
+claude plugin marketplace update richatavail
+claude plugin update ledger-pane@richatavail
 ```
+
+On a computer that had it before December 30, 2026 the marketplace has
+[its former name](../README.md#its-former-name): write `plugins-skills` for `richatavail` there.
 
 Then run `/reload-plugins` in each chat that is open. In a chat where Claude used the plugin's tools before the
 update, type `/compact` after that: Claude Code keeps a tool's description until then, so Claude would not know of
 new options. A new chat has them at once.
 
-To remove it, `claude plugin uninstall ledger-pane@plugins-skills`. Your ledger stays, and so
+To remove it, `claude plugin uninstall ledger-pane@richatavail`. Your ledger stays, and so
 does the program, if you ran `/ledger-terminal`. Delete `~/.claude/ledger-pane/bin` for the
 program alone, or `~/.claude/ledger-pane` for everything the ledger ever held.
 
-The install name is `ledger-pane@plugins-skills`: the marketplace is
-`plugins-skills`, not the repository's name. [`../README.md`](../README.md)
+The install name is `ledger-pane@richatavail`: the marketplace is
+`richatavail`, not the repository's name. [`../README.md`](../README.md)
 covers older Claude Code, updating, the `No marketplace by that name` error,
 and working from a checkout. `DESIGN.md` is the plan it is built to;
 `DEVELOPMENT.md` covers checking a change.
@@ -339,7 +342,7 @@ goes with the next you give in the pane, or once Claude's next turn has ended.
 
 ### Asking Claude something for later
 
-`l` shows your questions for Claude, and `n` there puts one down. Claude is told nothing at that moment. It gets what waits
+`l` shows your threads with Claude: the questions you put down for it, with all that was said on each. `n` there begins one. Claude is told nothing at that moment. It gets what waits
 once the chat has been idle for two minutes with none of its agents at work, answers in the ledger, and you find it there
 after a compaction and in another session too. A question that begins with `!` goes to it at once, also while it works.
 
@@ -600,7 +603,7 @@ Help me set up the ledger-pane plugin for this project and for me. Change nothin
 
 First find out, without asking me:
 - Read the plugin's README.md, in the newest version's folder under
-  ~/.claude/plugins/cache/plugins-skills/ledger-pane/, above all "Asking your trackers" with "What keeps this safe".
+  ~/.claude/plugins/cache/*/ledger-pane/, above all "Asking your trackers" with "What keeps this safe".
   Suggest only settings that are named there.
 - Look at this project: where its tickets are, by its remote, its documents and its commit messages; whether it uses
   beads; and whether it works with others.
@@ -668,8 +671,8 @@ work on Windows. Install it from a checkout of its commit, and keep the folder, 
 Claude Code reads the plugin from there:
 
 ```bash
-claude plugin uninstall ledger-pane@plugins-skills
-claude plugin marketplace remove plugins-skills
+claude plugin uninstall ledger-pane@richatavail
+claude plugin marketplace remove richatavail
 git clone https://github.com/richATavail/ai-plugins-skills ledger-2.5.1
 cd ledger-2.5.1
 git checkout 5aa5381
@@ -736,8 +739,8 @@ Anything recorded since the upgrade is not in the copy and is lost.
    marketplace lets you add it from a checkout:
 
    ```bash
-   claude plugin uninstall ledger-pane@plugins-skills
-   claude plugin marketplace remove plugins-skills
+   claude plugin uninstall ledger-pane@richatavail
+   claude plugin marketplace remove richatavail
    ```
 
 3. Install 1.0.0 from a checkout of this repository at `91cd529`, the last

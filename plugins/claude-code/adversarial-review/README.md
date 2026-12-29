@@ -51,16 +51,19 @@ It loads in the next session, or after `/reload-plugins`. It needs Claude Code
 2.1.348 or later and nothing else. To update it:
 
 ```bash
-claude plugin marketplace update plugins-skills
-claude plugin update adversarial-review@plugins-skills
+claude plugin marketplace update richatavail
+claude plugin update adversarial-review@richatavail
 ```
+
+On a computer that had it before December 30, 2026 the marketplace has
+[its former name](../README.md#its-former-name): write `plugins-skills` for `richatavail` there.
 
 Then run `/reload-plugins` in each chat that is open. In a chat where Claude used the plugin's tools before the
 update, type `/compact` after that: Claude Code keeps a tool's description until then, so Claude would not know of
 new options. A new chat has them at once.
 
-The install name is `adversarial-review@plugins-skills`: the marketplace is
-`plugins-skills`, not the repository's name. [`../README.md`](../README.md)
+The install name is `adversarial-review@richatavail`: the marketplace is
+`richatavail`, not the repository's name. [`../README.md`](../README.md)
 covers older Claude Code, updating, the `No marketplace by that name` error,
 and working from a checkout.
 
@@ -358,6 +361,8 @@ Settings are read in layers, each overriding the one before it key by key:
 5. The command's arguments.
 
 To learn why a value is as it is, ask Claude for the review settings: they name the file behind each one that you or the project changed.
+In a terminal, `~/.claude/adversarial-review/bin/adversarial-review settings` prints the same, and foreman's view
+[shows and changes them](../foreman/README.md#seeing-what-is-set) with `,`.
 
 A wrong value is refused with its file and key, and a key that does nothing is named at the
 start of a review. If you do not know where to begin, [let Claude help you decide](#let-claude-help-you-decide).
@@ -402,7 +407,7 @@ Change nothing until I say yes to the exact text.
 
 First find out, without asking me:
 - Read the plugin's README.md and skills/adversarial-review/config.toml, the shipped defaults. They are in
-  the newest version's folder under ~/.claude/plugins/cache/plugins-skills/adversarial-review/. Suggest
+  the newest version's folder under ~/.claude/plugins/cache/*/adversarial-review/. Suggest
   only options that are named there.
 - Load mcp__adversarial-review__review_run with ToolSearch and call it with {"action": "settings"}, and with
   {"action": "list"}. They say what is set, in which file, and which reviews there were.
@@ -441,7 +446,7 @@ particular. Change nothing until I say yes to the exact text, and start no revie
 First find out, without asking me:
 - Read "Configure" in the plugin's README.md, and skills/adversarial-review/ with its README.md and config.toml, for what a
   review looks for already. They are in the newest version's folder under
-  ~/.claude/plugins/cache/plugins-skills/adversarial-review/.
+  ~/.claude/plugins/cache/*/adversarial-review/.
 - Load mcp__adversarial-review__review_run with ToolSearch, and call it with {"action": "settings"} and
   {"action": "list"}, and with "find" and a run's ID for the findings of past reviews here: which were real, and which
   kinds came more than once.
@@ -738,7 +743,7 @@ Version 0.7.1 was the last with Python scripts, and works on macOS and Linux wit
 Python 3.12. It and this one read each other's runs. To go back:
 
 ```bash
-claude plugin marketplace remove plugins-skills
+claude plugin marketplace remove richatavail
 git clone https://github.com/richATavail/ai-plugins-skills && cd ai-plugins-skills
 git checkout f462f93
 claude plugin marketplace add "$(pwd)"

@@ -1,5 +1,15 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.24.0**
+
+- **`adversarial-review settings`** prints what is set, which file it comes from, and what does not count. foreman 0.7.0 shows and changes it on a page.
+- `?` in the terminal view says which version runs.
+- The README begins with how to get your first review.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew.
+
+The marketplace is now named `richatavail`; it was `plugins-skills`. If you have it already, nothing changes for you and updates go on under the old name. [How to change it](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/README.md#its-former-name) without losing your options.
+
 **New in 0.23.1**
 
 Mended after an independent review, in the text fields of the terminal view:

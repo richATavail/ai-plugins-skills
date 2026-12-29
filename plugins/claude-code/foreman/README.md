@@ -48,11 +48,14 @@ it says so when that is needed.
 A new version comes with:
 
 ```bash
-claude plugin marketplace update plugins-skills
-claude plugin update foreman@plugins-skills
-claude plugin update ledger-pane@plugins-skills
-claude plugin update adversarial-review@plugins-skills
+claude plugin marketplace update richatavail
+claude plugin update foreman@richatavail
+claude plugin update ledger-pane@richatavail
+claude plugin update adversarial-review@richatavail
 ```
+
+On a computer that had it before December 30, 2026 the marketplace has
+[its former name](../README.md#its-former-name): write `plugins-skills` for `richatavail` there.
 
 Then type `/reload-plugins` in every open chat, and open foreman's views anew. The programs in `~/.claude/foreman/bin/` and in
 the folders of the other two are replaced by that; `/foreman-terminal` is needed only the first time.
@@ -545,7 +548,7 @@ yes to the exact text.
 
 First find out, without asking me:
 - Read the plugin's README.md: it is in the folder this plugin was started from, or in the newest version's
-  folder under ~/.claude/plugins/cache/plugins-skills/foreman/. Suggest only settings that are named there.
+  folder under ~/.claude/plugins/cache/*/foreman/. Suggest only settings that are named there.
 - Run `~/.claude/foreman/bin/foreman settings` in this project. It prints what is in force, and a NOTE for
   each setting that was not understood or not allowed. If the program is not there, ask me to type
   /foreman-terminal first.
@@ -608,7 +611,7 @@ say yes to what you show me.
 
 First read, without asking me:
 - the sections "The plan" and "Notes that outlast a compaction" in the foreman plugin's README.md, in the folder it was started from or in the newest
-  version's folder under ~/.claude/plugins/cache/plugins-skills/foreman/, and what your tools `plan`
+  version's folder under ~/.claude/plugins/cache/*/foreman/, and what your tools `plan`
   and `follow_up` take;
 - the document that holds the plan. If you are not sure which one it is, ask me;
 - what git, the tracker and the ledger say of the same work. Where the document disagrees with them, tell me
@@ -647,7 +650,7 @@ Help me move the notes of this work into foreman. Enter nothing and change no fi
 show me.
 
 First read, without asking me: "Notes that outlast a compaction" in the foreman plugin's README.md, in the newest
-version's folder under ~/.claude/plugins/cache/plugins-skills/foreman/; what your tool `follow_up` takes; the state
+version's folder under ~/.claude/plugins/cache/*/foreman/; what your tool `follow_up` takes; the state
 page; and the document with the notes. If you are not sure which one it is, ask me.
 
 Then sort what it holds, and show me each with its words:
@@ -673,7 +676,7 @@ nothing until I say yes to the exact lines.
 
 First find out, without asking me:
 - Read "Colors" and "Opening files" in the foreman plugin's README.md, in the newest version's folder under
-  ~/.claude/plugins/cache/plugins-skills/foreman/.
+  ~/.claude/plugins/cache/*/foreman/.
 - Print what is in force with --looks, for each program that is there: `~/.claude/foreman/bin/foreman view --looks`,
   `~/.claude/ledger-pane/bin/ledger-pane view --looks` and
   `~/.claude/adversarial-review/bin/adversarial-review view --looks`. Use only the names that are in there.

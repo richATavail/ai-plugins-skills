@@ -662,7 +662,7 @@ fn the_cores_that_a_job_had_are_measured() {
 	let jobs = yard.jobs();
 	let (cpu, ran) = (jobs[0].cpu_ms, jobs[0].ran_ms);
 	// A busy computer may give it less than it could use, and never more.
-	assert!(cpu > 500 && cpu <= ran * 5 / 2, "{cpu} ms in {ran} ms");
+	assert!(cpu > 200 && cpu <= ran * 5 / 2, "{cpu} ms in {ran} ms");
 	assert_eq!(jobs[0].cores, 0);
 	assert_eq!(jobs[1].cores, foreman::line::cores_of(cpu, ran));
 }

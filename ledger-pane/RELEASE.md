@@ -1,5 +1,16 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.9.0**
+
+- **Threads.** The questions you put down for the agent, with all that was said on each, are now called that: on the tab in the terminal view, and behind `l` in the pane. The keys are the same.
+- **A reply costs less.** The chat that still has a thread gets only what is new on it. After a compaction, or in another chat, Claude gets the whole.
+- **`ledger-pane settings`** prints what is set, which file it comes from, and what does not count. foreman 0.7.0 shows and changes it on a page.
+- `?` in the terminal view says which version runs.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew. The ledger is the same as in 3.8.1.
+
+The marketplace is now named `richatavail`; it was `plugins-skills`. If you have it already, nothing changes for you and updates go on under the old name. [How to change it](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/README.md#its-former-name) without losing your options.
+
 **New in 3.8.1**
 
 Mended after an independent review, in the text fields of the terminal view:

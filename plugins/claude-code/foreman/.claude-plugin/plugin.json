@@ -1,7 +1,7 @@
 {
   "name": "foreman",
-  "version": "0.6.1",
-  "description": "For a session that coordinates agents: a record of each piece of work and where it stands, a plan that updates as work lands, builds and checks that take turns, compaction by its own wish, and a terminal view of all of it for the person",
+  "version": "0.7.0",
+  "description": "For work with many agents: see in a terminal where each piece stands, keep a plan that updates as work lands, and have builds and tests take turns within your computer's memory. Brings ledger-pane and adversarial-review with it.",
   "dependencies": ["ledger-pane", "adversarial-review"],
   "engines": { "claude-code": ">=2.1.348" }
 }

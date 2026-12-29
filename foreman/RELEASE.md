@@ -2,6 +2,30 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.7.0**
+
+**Some keys have changed.** `x` now ends whatever is selected: a job, something that is still to be done, or a standing approval. It was `k` for a job. `p` shows the plan (it was `g`), `s` the sessions (it was `p`), and `e` what happened (it was `s`). `j` and `k` move, as in the other two tabs. In the sessions `g` gives a chat's work to another. The keys of the ledger and the reviews are as before. `?` lists all.
+
+- **See what the computer is busy with:** `m` shows the memory and cores that each Claude session, each job and every other program uses. It is for you alone; no session gets it.
+- **A job waits while something else fills the computer,** such as a build that was started without foreman, but for 10 minutes at most. `wait_minutes` under `[machine]` sets another time.
+- **See the project's worktrees:** `w` lists which are in use, which hold work that has not landed, and which are free, with their sizes. On a free one `d` deletes the build folders, and `D` the worktree. Both ask first and say what would go. Only you can do that, not an agent.
+- **See and change the settings** of foreman, the ledger and the reviews on one page, with `,`. It says which file each comes from. Enter changes one: you see the lines first, and only your `y` writes them.
+- **Give your settings to the project,** with `g` on that page, or to another computer, with `foreman settings --export` and `--import`. Programs, paths outside the project, costs and what agents may do by themselves always stay with you.
+- **When memory runs short on a Mac,** foreman goes by macOS's own warning, stops one job at a time, and gives the computer ten seconds before another one goes.
+- `?` says what each screen is good for, which version runs, and whether a newer one was installed since you opened the view. There is [a tour with pictures](https://github.com/richATavail/ai-plugins-skills/blob/main/docs/tour/README.md).
+
+Mended after reports from use:
+
+- An agent whose second report was refused no longer counts as at work for good.
+- What a piece's agents left for the next one is kept from the reviewers of a review, so that they judge for themselves.
+- That the session failed is said only once a second failure shows it.
+
+New here and not tried by hand on Windows or Linux: the pages behind `m`, `w` and `,`. Their tests run there.
+
+After the update, type `/reload-plugins` in every open chat, and open the views anew: one that is still open has the old keys. The record gets a new column; chats that still run 0.4.0 or later can go on using it.
+
+The marketplace is now named `richatavail`; it was `plugins-skills`. If you have it already, nothing changes for you and updates go on under the old name. [How to change it](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/README.md#its-former-name) without losing your options.
+
 **New in 0.6.1**
 
 Mended after an independent review of 0.6.0:

@@ -1,7 +1,7 @@
 {
   "name": "adversarial-review",
-  "version": "0.23.1",
-  "description": "An independent reviewer for a change or for existing code (/adversarial-review), working through its findings (/adversarial-review-resolve), and a pane to start a review and watch its findings (/review-pane)",
+  "version": "0.24.0",
+  "description": "Has an independent agent review your change, or code you already have, and keeps each finding until it is dealt with.",
   "engines": { "claude-code": ">=2.1.348" },
   "types": "./types/index.d.ts"
 }
