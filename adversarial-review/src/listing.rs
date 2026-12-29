@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use tool_screen::settings::{
-	Given, Listing, Origin, Setting,
+	Given, Goes, Listing, Origin, Setting,
 	change::{Form, IN_ITS_FILE},
 	flat, looks,
 };
@@ -96,6 +96,38 @@ fn about(path: &[&str]) -> Option<&'static str> {
 	})
 }
 
+/// Whether a setting may go to others; one that is not named here stays.
+#[must_use]
+pub fn goes(path: &[&str]) -> Goes {
+	match path {
+		["models", _, "agent_model"]
+		| [
+			"defaults",
+			"ask" | "scope" | "reviewer_model" | "reviewer_effort"
+			| "verifier_model" | "verifier_effort",
+		]
+		| [
+			"profiles",
+			_,
+			"model" | "effort" | "checklist" | "documents",
+		]
+		| ["runs", "place"]
+		| ["deep", "max_dimensions" | "verifier_batch" | "dimensions"]
+		| ["cleanup", "stale_days"]
+		| ["ignore", "paths"]
+		| ["governing", "extra_documents"]
+		| ["wovenspec", "no_wovenspec"]
+		| ["path", "build_folders"] => Goes::Along,
+		["models", _, "label" | "note"]
+		| ["checklists", _, _]
+		| ["deep", "focus", _] => Goes::Words,
+		["agents", _] => Goes::PERMISSION,
+		["pane", "editor"] | ["programs" | "building"] => Goes::PROGRAM,
+		["prices"] => Goes::COSTS,
+		_ => Goes::UNKNOWN,
+	}
+}
+
 /// Who a file is by.
 fn origin_of(layer: &Layer) -> Origin {
 	match () {
@@ -136,6 +168,7 @@ pub fn listing(root: &Path, home: &Path) -> Listing {
 			given: vec![given],
 			about,
 			form: form(&names).unwrap_or(Form::Elsewhere(IN_ITS_FILE)),
+			goes: goes(&names),
 			path,
 		});
 	};

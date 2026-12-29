@@ -11,7 +11,7 @@ use std::{
 
 use serde_json::Value;
 use tool_screen::settings::{
-	Given, Listing, Origin, Setting,
+	Given, Goes, Listing, Origin, Setting,
 	change::{Form, IN_ITS_FILE},
 	looks,
 };
@@ -79,6 +79,12 @@ pub fn listing(home: &Path) -> Listing {
 		file: Some(file),
 	};
 	let setting = |path: &[&str], given: Vec<Given>, about, how| Setting {
+		// The trackers name programs, and the options are Claude Code's.
+		goes: if path == ["trackers"] {
+			Goes::PROGRAM
+		} else {
+			Goes::Stays("Claude Code keeps it")
+		},
 		path: path.iter().map(|&it| it.to_owned()).collect(),
 		value: given.last().map(|it| it.value.clone()).unwrap_or_default(),
 		given,

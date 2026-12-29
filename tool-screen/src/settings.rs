@@ -89,6 +89,60 @@ impl Given {
 	}
 }
 
+/// Whether a setting may go to others, or to another computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Goes {
+	/// It may.
+	Along,
+	/// It may once the person has looked at it, as it is in their own words.
+	Words,
+	/// It stays, and why.
+	Stays(&'static str),
+}
+
+impl Goes {
+	/// What concerns one computer.
+	pub const COMPUTER: Self = Self::Stays("it is for this computer");
+	/// What has to do with money.
+	pub const COSTS: Self = Self::Stays("costs are each person's own");
+	/// What starts a program.
+	pub const PROGRAM: Self = Self::Stays("it names a program to run");
+	/// How a screen looks.
+	pub const LOOKS: Self = Self::Stays("looks are each person's own");
+	/// What an agent is allowed.
+	pub const PERMISSION: Self =
+		Self::Stays("what agents may do is said on each computer");
+	/// One that nobody has said it of.
+	pub const UNKNOWN: Self = Self::Stays("it is not known whether it may go");
+}
+
+/// Whether a value names a place that others do not have: a whole path, one
+/// from the home folder, or one that leads out of the project.
+#[must_use]
+pub fn holds_path(value: &Value) -> bool {
+	let is_path = |word: &str| {
+		let word = word.trim_matches(|it: char| "\"'`()[]<>,;".contains(it));
+		let mut letters = word.chars();
+		let is_drive =
+			letters.next().is_some_and(|it| it.is_ascii_alphabetic())
+				&& letters.next() == Some(':')
+				&& matches!(letters.next(), Some('/' | '\\'));
+		is_drive
+			|| word.starts_with(['/', '\\', '~', '$', '%'])
+			|| word.starts_with("file:")
+			|| word.split(['/', '\\']).any(|part| part == "..")
+	};
+	match value {
+		Value::String(text) => text
+			.split(|it: char| it.is_whitespace() || "=:".contains(it))
+			.chain(text.split_whitespace())
+			.any(is_path),
+		Value::Array(all) => all.iter().any(holds_path),
+		Value::Table(all) => all.values().any(holds_path),
+		_ => false,
+	}
+}
+
 /// A setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Setting {
@@ -103,6 +157,8 @@ pub struct Setting {
 	pub about: &'static str,
 	/// How a person gives it.
 	pub form: Form,
+	/// Whether it may go to others.
+	pub goes: Goes,
 }
 
 impl Setting {
@@ -304,6 +360,7 @@ pub fn looks(file: PathBuf) -> Setting {
 		given,
 		about: "The colors and the layout of the view in the terminal.",
 		form: Form::Elsewhere(IN_ITS_FILE),
+		goes: Goes::LOOKS,
 	}
 }
 
@@ -332,6 +389,30 @@ mod tests {
 			("nowhere/at", 1),
 		] {
 			assert_eq!(line_of(text, &path(name)), line, "{name}");
+		}
+	}
+
+	#[test]
+	fn a_place_that_others_do_not_have_is_known() {
+		for text in [
+			"/etc/x",
+			"~/notes.md",
+			"../other",
+			"a/../../b",
+			"C:\\x",
+			"run /opt/x now",
+			"read `~/x`",
+			"PATH=/opt/x",
+			"file:///x",
+			"$HOME/x",
+			"\\\\server\\share",
+		] {
+			assert!(holds_path(&Value::from(text)), "{text}");
+			let list = Value::Array(vec!["a".into(), text.into()]);
+			assert!(holds_path(&list), "{text}");
+		}
+		for text in ["docs/a.md", "*.rs", "a..b", "Close its tickets.", "1/2"] {
+			assert!(!holds_path(&Value::from(text)), "{text}");
 		}
 	}
 

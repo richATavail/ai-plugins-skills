@@ -1915,6 +1915,45 @@ fn a_setting_is_changed_from_its_page() {
 	shown.quit();
 }
 
+/// What the person set for themselves goes into the project's files once they
+/// ticked it and said yes.
+#[test]
+fn a_project_is_given_what_the_person_ticks() {
+	let project = Project::new();
+	let own = project.home().join(".claude/foreman.toml");
+	let text = format!(
+		"{}\n[limits]\nminutes = 90\n[full]\nparts = [\"unit\"]\n",
+		common::ALONE
+	);
+	fs::write(&own, &text).expect("it is written");
+	let shared = project.ground.root.join(".claude/foreman.toml");
+	let mut shown = Shown::of(&project.ground, (100, 40), None);
+	shown.see("no orchestrator");
+	shown.press_for(",", "limits.minutes");
+	shown.press("g");
+	let text = shown.see("May go into the project");
+	assert!(
+		text.contains("machine.wait_minutes  it is for this"),
+		"{text}"
+	);
+	shown.press("g");
+	shown.see("Tick what is to go");
+	shown.press(" ");
+	shown.see("[x] foreman limits.minutes");
+	shown.press("g");
+	let text = shown.see("Write this into .claude/foreman.toml");
+	assert!(text.contains("+ minutes = 90"), "{text}");
+	assert!(!text.contains("+ parts"), "{text}");
+	assert!(!shared.exists());
+	shown.press("y");
+	shown.see("Written into .claude/foreman.toml");
+	let written = fs::read_to_string(&shared).expect("it is there");
+	assert_eq!(written, "[limits]\nminutes = 90\n");
+	let text = shown.see("[ ] foreman full.parts");
+	assert!(!text.contains("foreman limits.minutes"), "{text}");
+	shown.quit();
+}
+
 /// The settings of all three tools are on one page, each with whose word it
 /// is, and lead to the line of their file.
 #[test]

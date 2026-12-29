@@ -501,6 +501,28 @@ is written you see the lines that go and those that come, and only a `y` writes 
 At the end stands what does not count: a name that no setting has, or what a project's file may not set. The page is for you; no
 session or agent gets it from foreman. `ledger-pane settings` and `adversarial-review settings` print the same for each alone.
 
+### Giving your settings to a project, or to another computer
+
+**To the project:** press `g` on the page with the settings. It lists what you set for yourself and the project does not say yet. Tick
+with Space what everybody in the project should have, and press `g` again. You see the lines first, and after your `y` they stand in the
+project's `.claude/foreman.toml` and `.claude/adversarial-review.toml`. Nothing is committed: look at them, and commit them as any
+other file.
+
+**To another computer:**
+
+```sh
+foreman settings --export settings.toml   # here: what you set for all your projects
+foreman settings --import settings.toml   # there: shows what would change, and writes it after your y
+```
+
+- **What always stays with you:** programs and commands, places outside the project, what agents may do by themselves, costs, looks,
+  what is for one computer, and all that Claude Code or the ledger keeps. The list says of each why.
+- **What is in your own words,** such as a checklist or a reminder, could hold anything. In the page you read it before you tick it; the
+  file gets it only with `--with-words`.
+- Whether a setting may go is decided for each one in the program, and not by looking for what seems private. A new one stays until
+  somebody has decided that.
+- A file that you import can set no more than that either, whoever made it. One that exists is never overwritten by an export.
+
 ### Let Claude help you decide
 
 Texts to paste into a Claude session in your project: for the [settings](#settings-that-are-worth-it), for

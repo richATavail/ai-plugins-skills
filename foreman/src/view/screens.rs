@@ -12,6 +12,7 @@ use super::{
 	control::{Control, Over, Screen},
 	field::{Field, Laid},
 	found::{Found, Working},
+	giving,
 	load::{Load, Share, Whose},
 	looks::Tag,
 	paint::{Band, Key, Panel, Part, Row, Sheet, Tab, Tabs, part},
@@ -2431,7 +2432,7 @@ const SCREENS: [(&str, &str); 12] = [
 	(
 		",",
 		"the settings of all three tools, and which file each comes from; there \
-		 e changes one",
+		 e changes one, and g gives the project what is yours",
 	),
 ];
 
@@ -2679,8 +2680,16 @@ fn keys(screen: &Screen) -> Vec<Named> {
 			let others = letter("s all, or what is set", 's');
 			let change = letter("e change", 'e');
 			let search = letter("/ search", '/');
-			vec![BACK, open, change, others, search, HELP, QUIT]
+			let give = letter("g give to the project", 'g');
+			vec![BACK, open, change, give, others, search, HELP, QUIT]
 		}
+		Screen::Giving => vec![
+			BACK,
+			("Space tick", plain(KeyCode::Char(' '))),
+			letter("g give the ticked ones", 'g'),
+			HELP,
+			QUIT,
+		],
 		Screen::Log { .. } | Screen::Text { .. } => {
 			vec![BACK, up, down, page_up, page_down, FILE, HELP, QUIT]
 		}
@@ -3048,6 +3057,7 @@ pub(crate) fn sheet(
 		Screen::Worktrees => "Worktrees",
 		Screen::Worktree(_) => "worktree",
 		Screen::Settings => "Settings",
+		Screen::Giving => "Settings for the project",
 		Screen::Log { title, .. } | Screen::Text { title, .. } => title,
 		Screen::Help => "Help",
 	};
@@ -3101,6 +3111,10 @@ pub(crate) fn sheet(
 		(Screen::Programs(whose), Some(found)) => programs(found, whose),
 		(Screen::Settings, Some(found)) => {
 			sets::all(&found.settings, control, room.wide)
+		}
+		(Screen::Giving, _) => {
+			let giving = control.giving.as_ref();
+			giving.map_or_else(Vec::new, |it| giving::all(it, control))
 		}
 		(Screen::Worktrees, Some(found)) => {
 			let deleting = control.deleting.as_deref();

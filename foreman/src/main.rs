@@ -10,11 +10,12 @@ use std::{
 
 use foreman::{
 	agent_notes::{self, NoteKind, Writer},
-	ask,
+	ask, listing,
 	piece::Subject,
 	plan_page, project,
 	runner::{self, Order},
 	settings::Settings,
+	sharing::{self, Left},
 	view, watcher,
 };
 use serde_json::Value;
@@ -62,6 +63,14 @@ Usage:
                          also on another computer; not where foreman has work of
                          the project already
   foreman settings       print the settings in force in this project
+  foreman settings --export <file> [--with-words]
+                         write what you set for all your projects, in foreman and
+                         for the reviews, for another computer. Paths, programs,
+                         costs, looks and what is for one computer stay; what is
+                         in your own words goes only with --with-words
+  foreman settings --import <file>
+                         take such a file in: it shows what would change, and
+                         writes it after your y
   foreman --version
   foreman --help
 
@@ -511,6 +520,74 @@ fn settings() -> Result<String, String> {
 	Ok(Settings::of(&home()?, Path::new(&project)).to_toml())
 }
 
+/// What stays behind, a line each.
+fn staying(left: &[Left]) -> String {
+	let lines = left.iter().map(|it| format!("  {}: {}", it.name, it.why));
+	let lines: Vec<String> = lines.collect();
+	if lines.is_empty() {
+		String::new()
+	} else {
+		format!("\nLeft out:\n{}", lines.join("\n"))
+	}
+}
+
+/// Writes the person's settings for another computer.
+fn export_settings(file: &str, has_words: bool) -> Result<String, String> {
+	let (text, count, left) = sharing::export(&home()?, has_words);
+	if count == 0 {
+		return Err(format!(
+			"nothing that you set can go along{}",
+			staying(&left)
+		));
+	}
+	// What is there may be somebody's only copy.
+	let mut into = std::fs::File::create_new(file)
+		.map_err(|why| format!("{file}: {why}"))?;
+	into.write_all(text.as_bytes())
+		.map_err(|why| format!("{file}: {why}"))?;
+	Ok(format!(
+		"{} written into {file}{}",
+		foreman::text::counted(count, "setting"),
+		staying(&left)
+	))
+}
+
+/// Takes in settings from another computer, once the person said yes.
+fn import_settings(file: &str) -> Result<String, String> {
+	let home = home()?;
+	let text = std::fs::read_to_string(file)
+		.map_err(|why| format!("{file}: {why}"))?;
+	let (changes, left) = sharing::import(&home, &text)
+		.map_err(|why| format!("{file} is not understood: {why}"))?;
+	let left = staying(&left);
+	if changes.is_empty() {
+		return Ok(format!("Nothing to change.{left}"));
+	}
+	let mut shown = Vec::new();
+	for change in &changes {
+		shown.push(listing::named(&change.file, &home, &home));
+		let lines = listing::lines_of(change);
+		shown.extend(lines.iter().map(|it| format!("  {it}")));
+	}
+	let shown = shown.join("\n");
+	if !io::stdin().is_terminal() {
+		return Ok(format!(
+			"{shown}{left}\nNothing is written: only you say yes to that, in a \
+			 terminal."
+		));
+	}
+	println!("{shown}{left}\n\nWrite this? y writes it, all else leaves it.");
+	let mut said = String::new();
+	io::stdin()
+		.read_line(&mut said)
+		.map_err(|why| format!("nothing could be read: {why}"))?;
+	if said.trim() == "y" {
+		listing::make(&changes, &home, &home)
+	} else {
+		Ok("Left as it is.".into())
+	}
+}
+
 /// What work cost, by project and by day.
 fn cost() -> Result<String, String> {
 	let words = |why: foreman::trouble::Trouble| why.to_string();
@@ -611,6 +688,12 @@ fn run(arguments: &[String]) -> Result<String, String> {
 		["stop", id] => stop(id),
 		["view", "--looks"] => looks(),
 		["settings"] => settings(),
+		["settings", "--export", file] => export_settings(file, false),
+		["settings", "--export", file, "--with-words"]
+		| ["settings", "--with-words", "--export", file] => {
+			export_settings(file, true)
+		}
+		["settings", "--import", file] => import_settings(file),
 		["cost"] => cost(),
 		["clean"] => clean(),
 		["export", ref rest @ ..] => export(rest),

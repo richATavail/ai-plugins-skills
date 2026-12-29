@@ -19,6 +19,7 @@ use super::{
 	changing::{Changing, Input},
 	field::Field,
 	found::Found,
+	giving::Giving,
 	load::Whose,
 	paint::{Drawn, Key, Tab},
 	screens::{job_of, targets, to_acknowledge},
@@ -77,6 +78,8 @@ pub(crate) enum Screen {
 	Worktree(String),
 	/// The settings of the three tools.
 	Settings,
+	/// What of the person's own settings the project could have.
+	Giving,
 	/// The end of a job's log.
 	Log {
 		/// What it is of.
@@ -200,7 +203,11 @@ pub(crate) enum Act {
 	/// To look over the change of the setting that is being given, and ask.
 	LookOver,
 	/// To make it.
-	Change(Box<Change>),
+	Change(Vec<Change>),
+	/// To look what of the person's own settings the project could have.
+	Offer,
+	/// To look over what giving it the ticked ones comes to, and ask.
+	LookOverAll,
 	/// To look whether this is to go of the worktree in this folder, and ask.
 	Weigh(String, What),
 	/// To delete it, as the question had it.
@@ -321,6 +328,8 @@ pub(crate) struct Control {
 	pub(crate) round: Round,
 	/// The worktree of which something is being deleted, by its folder.
 	pub(crate) deleting: Option<String>,
+	/// What the project could have of the person's own settings.
+	pub(crate) giving: Option<Giving>,
 	/// Whether the settings are shown that nobody set.
 	pub(crate) has_defaults: bool,
 	/// How the person wants the boxes, where they said.
@@ -360,6 +369,7 @@ impl Control {
 			picked: Picked::default(),
 			round: Round::default(),
 			deleting: None,
+			giving: None,
 			has_defaults: false,
 			is_stacked: None,
 			stands_stacked: false,
@@ -854,6 +864,7 @@ impl Control {
 			| Key::Tree(_)
 			| Key::Tab(_)
 			| Key::Clean(_)
+			| Key::Offer(_)
 			| Key::Line(_)
 			| Key::FollowUp(_)
 			| Key::Approval(_)
@@ -1094,6 +1105,21 @@ impl Control {
 			return act;
 		}
 		match key.code {
+			KeyCode::Enter | KeyCode::Char(' ')
+				if self.screen == Screen::Giving =>
+			{
+				if let (Some(Key::Offer(at)), Some(giving)) =
+					(&self.selected, &mut self.giving)
+				{
+					giving.toggle(*at);
+				}
+			}
+			KeyCode::Char('g') if self.screen == Screen::Settings => {
+				return Some(Act::Offer);
+			}
+			KeyCode::Char('g') if self.screen == Screen::Giving => {
+				return Some(Act::LookOverAll);
+			}
 			KeyCode::Char('q') => return Some(Act::Quit),
 			KeyCode::Up => self.step(-1),
 			KeyCode::Down => self.step(1),

@@ -96,6 +96,11 @@ one computer (memory, cores), costs, and looks. Not by searching for what looks 
 each setting carries in the code whether it may go along, and a new one that does not say
 so does not. What stays behind is listed with the reason.
 
+**What building it showed.** The key is `g`, as in giving, and not `x`: `x` ends something elsewhere, and is proposed for just that in
+foreman. A checklist, a reminder and the like are in the person's own words and may hold anything, a key too. In the page
+they are marked, and the file gets them only with `--with-words`. What agents may do by themselves stays too. An
+import goes by the same list, since such a file can come from anybody.
+
 ## Ways to do it
 
 1. **One page in foreman, in three steps** (recommended). It is where all three meet.

@@ -4,10 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
-use tool_screen::settings::{
-	Origin, Setting,
-	change::{Change, difference},
-};
+use tool_screen::settings::{Origin, Setting, change::Change};
 
 use super::{
 	field::{Field, Laid},
@@ -15,10 +12,14 @@ use super::{
 	paint::{Part, part},
 	screens::{bare, muted},
 };
-use crate::{git, project::written, text::line};
+use crate::{
+	git,
+	listing::{lines_of, named},
+	text::line,
+};
 
-/// How many lines that go, and how many that come, are shown.
-const LINES: usize = 8;
+/// How many of the lines that go and come in a file are shown.
+const LINES: usize = 14;
 
 /// How the new value is given.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -185,61 +186,43 @@ fn row<'a>(all: impl Iterator<Item = &'a str>, picked: usize) -> Vec<Part> {
 	all.enumerate().map(of).collect()
 }
 
-/// A file as the person knows it: from the project's folder on, else from their
-/// own.
-fn named(file: &Path, home: &Path, root: &Path) -> String {
-	if let Ok(rest) = file.strip_prefix(root) {
-		written(rest)
-	} else if let Ok(rest) = file.strip_prefix(home) {
-		format!("~/{}", written(rest))
-	} else {
-		written(file)
-	}
-}
-
-/// What the person is asked before a change is made.
-pub(crate) fn question(change: &Change, home: &Path, root: &Path) -> String {
-	let before = change.before.as_deref().unwrap_or_default();
-	let (went, came) = difference(before, &change.after);
-	let mut lines = vec![format!(
-		"Write this into {} ({})?",
-		named(&change.file, home, root),
-		change.origin.words()
-	)];
-	for (sign, all) in [('-', went), ('+', came)] {
-		let count = all.len();
-		let shown = all.iter().take(LINES);
-		lines.extend(shown.map(|it| format!("{sign} {}", line(it))));
-		if count > LINES {
-			lines.push(format!("{sign} … {} more lines", count - LINES));
-		}
-	}
-	if let Some((value, origin)) = &change.instead {
+/// What the person is asked before changes are made.
+pub(crate) fn question(changes: &[Change], home: &Path, root: &Path) -> String {
+	let mut lines = Vec::new();
+	for change in changes {
 		lines.push(format!(
-			"In this project it stays {}, by the word of: {}.",
-			line(value),
-			origin.words()
+			"Write this into {} ({})?",
+			named(&change.file, home, root),
+			change.origin.words()
 		));
-	}
-	match change.origin {
-		Origin::Project => lines.push(
-			"The file is for everybody in the project. It is not committed by \
-			 this."
-				.into(),
-		),
-		Origin::Local if git::ignored(root, &[&change.file]).is_empty() => {
-			lines.push(
-				"git is not told to leave this file out: keep it out of \
-				 commits, or it counts as the project's."
-					.into(),
-			);
+		let own = lines_of(change);
+		lines.extend(own.iter().take(LINES).cloned());
+		if own.len() > LINES {
+			lines.push(format!("… and {} more lines", own.len() - LINES));
 		}
-		_ => {}
+		if let Some((value, origin)) = &change.instead {
+			lines.push(format!(
+				"In this project it stays {}, by the word of: {}.",
+				line(value),
+				origin.words()
+			));
+		}
+	}
+	let of = |origin| changes.iter().find(|it| it.origin == origin);
+	if of(Origin::Project).is_some() {
+		lines.push(
+			"That is for everybody in the project. It is not committed by this."
+				.into(),
+		);
+	}
+	if of(Origin::Local)
+		.is_some_and(|it| git::ignored(root, &[&it.file]).is_empty())
+	{
+		lines.push(
+			"git is not told to leave this file out: keep it out of commits, \
+			 or it counts as the project's."
+				.into(),
+		);
 	}
 	lines.join("\n")
-}
-
-/// What is said once it is written.
-pub(crate) fn done(change: &Change, home: &Path, root: &Path) -> String {
-	format!("Written into {}", named(&change.file, home, root))
 }

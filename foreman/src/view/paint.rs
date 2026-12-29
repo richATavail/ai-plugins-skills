@@ -67,6 +67,8 @@ pub(crate) enum Key {
 	Tree(String),
 	/// A setting, by its tool and its name.
 	Setting(&'static str, String),
+	/// A setting that may go into the project, by its place.
+	Offer(usize),
 	/// A tab, which is clicked and never selected.
 	Tab(Tab),
 }

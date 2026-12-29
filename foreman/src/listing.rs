@@ -7,15 +7,17 @@ use std::path::Path;
 
 use toml::Table;
 use tool_screen::settings::{
-	Given, Listing, Origin, Setting,
-	change::{self, Change, Form, IN_ITS_FILE},
+	Given, Goes, Listing, Origin, Setting,
+	change::{self, Change, Form, IN_ITS_FILE, difference},
 	flat, looks, words,
 };
 
 use crate::{
 	editor::is_known,
+	project::written,
 	settings::{LOCAL, Settings, TRACKED},
 	switch::Tool,
+	text::line,
 };
 
 /// Those that nothing is set for to begin with, each with what that means.
@@ -36,6 +38,43 @@ const UNSET: [(&str, &str, Form); 7] = [
 	("screens", "none", Form::Elsewhere(IN_ITS_FILE)),
 	("open.with", "none", Form::Elsewhere(IN_ITS_FILE)),
 ];
+
+/// What this program's settings are listed under.
+pub const FOREMAN: &str = "foreman";
+
+/// The same of the reviews.
+pub const REVIEWS: &str = "Reviews";
+
+/// Whether a setting of the tool that is called so may go to others; one that is
+/// not named stays.
+#[must_use]
+pub fn goes(tool: &str, path: &[&str]) -> Goes {
+	if tool == REVIEWS {
+		return adversarial_review::listing::goes(path);
+	}
+	match path {
+		["limits", "minutes"]
+		| ["limits", "break", "gb" | "minutes"]
+		| ["kinds", _]
+		| ["full", "parts"]
+		| ["quick", "parts" | "ignore"]
+		| ["handoff", "read"]
+		| ["context", "tell_at_percent"]
+		| [
+			"agents",
+			"silent_minutes" | "waiting_minutes" | "watch_seconds"
+			| "full_percent" | "workers",
+		]
+		| ["subscription", "tell_at_percent"]
+		| ["links", "ledger" | "reviews"]
+		| ["worktrees", "build_folders"] => Goes::Along,
+		["after_landing", "do"] => Goes::Words,
+		["machine", _] => Goes::COMPUTER,
+		["cost", _] => Goes::COSTS,
+		["open", ..] | ["screens"] => Goes::PROGRAM,
+		_ => Goes::UNKNOWN,
+	}
+}
 
 /// What a setting does; `None` for one that is not described, which a test
 /// allows none to be.
@@ -127,6 +166,7 @@ pub fn own(home: &Path, root: &Path) -> Listing {
 		let names: Vec<&str> = path.iter().map(String::as_str).collect();
 		if let Some(about) = about(&names) {
 			settings.push(Setting {
+				goes: goes(FOREMAN, &names),
 				path,
 				value: given.value.clone(),
 				given: vec![given],
@@ -153,6 +193,7 @@ pub fn own(home: &Path, root: &Path) -> Listing {
 				value: given.value.clone(),
 				given: Vec::new(),
 				about,
+				goes: goes(FOREMAN, &names),
 				// What the files alone name is a program for some files.
 				form: Form::Text,
 			});
@@ -215,7 +256,7 @@ pub fn own(home: &Path, root: &Path) -> Listing {
 	// Of a person whose home folder is the project it is one file.
 	files.retain(|(origin, file)| *origin == Origin::Own || *file != own);
 	Listing {
-		tool: "foreman",
+		tool: FOREMAN,
 		settings,
 		mistakes,
 		broken: None,
@@ -260,13 +301,64 @@ pub fn weigh(
 	origin: Origin,
 	typed: &str,
 ) -> Result<Change, String> {
-	let list = || {
-		all(home, root)
-			.into_iter()
-			.find(|it| it.tool == tool)
-			.expect("each tool is listed")
-	};
+	let list = || one(home, root, tool);
 	change::weigh(&list, path, origin, typed)
+}
+
+/// Lists those of the tool that is called so.
+#[must_use]
+pub fn one(home: &Path, root: &Path, tool: &str) -> Listing {
+	let mut all = all(home, root).into_iter();
+	all.find(|it| it.tool == tool).expect("each tool is listed")
+}
+
+/// A file as the person knows it: from the project's folder on, else from their
+/// own.
+#[must_use]
+pub fn named(file: &Path, home: &Path, root: &Path) -> String {
+	let project = file.strip_prefix(root).ok().filter(|_| root != home);
+	if let Some(rest) = project {
+		written(rest)
+	} else if let Ok(rest) = file.strip_prefix(home) {
+		format!("~/{}", written(rest))
+	} else {
+		written(file)
+	}
+}
+
+/// The lines that go from a file and those that come, each with its sign.
+#[must_use]
+pub fn lines_of(change: &Change) -> Vec<String> {
+	let before = change.before.as_deref().unwrap_or_default();
+	let (went, came) = difference(before, &change.after);
+	let signed = |sign: char, all: Vec<&str>| -> Vec<String> {
+		all.iter()
+			.map(|it| format!("{sign} {}", line(it)))
+			.collect()
+	};
+	[signed('-', went), signed('+', came)].concat()
+}
+
+/// Makes the changes, and gives what to say of it.
+///
+/// # Errors
+/// Why one was not made, and which were.
+pub fn make(
+	changes: &[Change],
+	home: &Path,
+	root: &Path,
+) -> Result<String, String> {
+	let mut done: Vec<String> = Vec::new();
+	for change in changes {
+		if let Err(why) = change.write() {
+			return Err(match &*done {
+				[] => why,
+				all => format!("{why}. Written into {}", all.join(" and ")),
+			});
+		}
+		done.push(named(&change.file, home, root));
+	}
+	Ok(format!("Written into {}", done.join(" and ")))
 }
 
 #[cfg(test)]

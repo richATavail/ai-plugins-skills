@@ -75,6 +75,7 @@ pub mod runner;
 pub mod running;
 pub mod session;
 pub mod settings;
+pub mod sharing;
 pub mod stage;
 pub mod state;
 pub mod stop;

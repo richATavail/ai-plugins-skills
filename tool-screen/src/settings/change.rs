@@ -451,7 +451,7 @@ pub fn write(
 /// A change of one setting, looked over and not made yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Change {
-	/// The names of the setting.
+	/// The names of the setting; none where it is several.
 	pub path: Vec<String>,
 	/// The file that is changed.
 	pub file: PathBuf,
@@ -538,6 +538,82 @@ pub fn weigh(
 		after,
 		instead,
 	})
+}
+
+/// Those that were refused, by their names, each with why.
+pub type Refused = Vec<(Vec<String>, String)>;
+
+/// Looks over the change of several settings in one file, as [`weigh`] does
+/// with one: together, since one may count only with another. Those that the tool
+/// does not take there are left out and told. There is no change where the file
+/// says all of it already.
+///
+/// # Errors
+/// That none can be changed there, in words for the person.
+pub fn weigh_all(
+	list: &dyn Fn() -> Listing,
+	origin: Origin,
+	all: &[(Vec<String>, Value)],
+) -> Result<(Option<Change>, Refused), String> {
+	let now = list();
+	let mut files = now.files.iter();
+	let file = files.find(|(of, _)| *of == origin).map(|(_, file)| file);
+	let file = file.ok_or("There is no file for that")?.clone();
+	let before = match fs::read_to_string(&file) {
+		Ok(text) => Some(text),
+		Err(why) if why.kind() == io::ErrorKind::NotFound => None,
+		Err(why) => return Err(format!("{}: {why}", file.display())),
+	};
+	let mut wanted: Vec<&(Vec<String>, Value)> = all.iter().collect();
+	let mut refused = Refused::new();
+	loop {
+		let mut after = before.clone().unwrap_or_default();
+		wanted.retain(|(path, value)| {
+			match changed(&after, path, Some(value)) {
+				Ok(text) => {
+					after = text;
+					true
+				}
+				Err(why) => {
+					refused.push((path.clone(), why));
+					false
+				}
+			}
+		});
+		let then = supposing(&file, &after, list);
+		if let Some(why) = then.broken.filter(|_| now.broken.is_none()) {
+			return Err(why);
+		}
+		let count = wanted.len();
+		wanted.retain(|(path, _)| {
+			let mut settings = then.settings.iter();
+			let its = settings.find(|it| it.path == *path);
+			let given = its.map_or(&[][..], |it| &it.given);
+			let counts = given.iter().any(|it| it.file.as_ref() == Some(&file));
+			if !counts {
+				let name = path.join(".");
+				let mut why = then.mistakes.iter();
+				let why = why.find(|it| it.contains(&name)).cloned();
+				let why =
+					why.unwrap_or_else(|| "it does not count there".into());
+				refused.push((path.clone(), why));
+			}
+			counts
+		});
+		if wanted.len() < count {
+			continue;
+		}
+		let change = Change {
+			path: Vec::new(),
+			file,
+			origin,
+			instead: None,
+			after,
+			before,
+		};
+		let is_new = change.after != change.before.as_deref().unwrap_or("");
+		return Ok((is_new.then_some(change), refused));
+	}
 }
 
 #[cfg(test)]

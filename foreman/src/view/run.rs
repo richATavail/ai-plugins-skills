@@ -39,6 +39,7 @@ use super::{
 	changing,
 	control::{Act, Control, Over, Screen},
 	found::{self, Found, Told, Wanted},
+	giving::Giving,
 	looks::{Layout, Looks, as_text},
 	paint,
 	screens::{Room, SMALLEST, folders, sheet, texts},
@@ -56,6 +57,7 @@ use crate::{
 	project::{self, name as project_name},
 	session,
 	settings::{Program, Settings},
+	sharing,
 	store::Store,
 	text::{Moment, counted, line},
 	trouble::{Result, Trouble},
@@ -542,10 +544,29 @@ impl Running {
 			listing::weigh(places, it.tool, &it.path, it.origin(), it.typed());
 		match weighed {
 			Ok(change) => {
-				let question = changing::question(&change, &self.home, root);
-				self.control.ask(question, Act::Change(Box::new(change)));
+				let changes = vec![change];
+				let question = changing::question(&changes, &self.home, root);
+				self.control.ask(question, Act::Change(changes));
 			}
 			Err(why) => it.wrong = Some(why),
+		}
+	}
+
+	/// The same of all that the person ticked to give it to the project.
+	fn look_over_all(&mut self) {
+		let ticked = self.control.giving.as_ref().map(Giving::ticked);
+		let ticked = ticked.unwrap_or_default();
+		if ticked.is_empty() {
+			self.control.say("Tick what is to go, with Space.", true);
+			return;
+		}
+		let root = Path::new(&self.wanted.project);
+		match sharing::give(&self.home, root, &ticked) {
+			Ok(changes) => {
+				let question = changing::question(&changes, &self.home, root);
+				self.control.ask(question, Act::Change(changes));
+			}
+			Err(why) => self.control.say(why, true),
 		}
 	}
 
@@ -1033,12 +1054,26 @@ impl Running {
 				self.look_over();
 				return Ok(true);
 			}
-			Act::Change(change) => {
+			Act::Change(changes) => {
 				let root = Path::new(&self.wanted.project);
-				change
-					.write()
-					.map(|()| changing::done(&change, &self.home, root))
-					.map_err(Trouble::Refused)
+				let done = listing::make(&changes, &self.home, root);
+				// What is given already is not to be offered again.
+				if self.control.screen == Screen::Giving {
+					let offers = sharing::for_project(&self.home, root);
+					self.control.giving = Some(offers.into());
+				}
+				done.map_err(Trouble::Refused)
+			}
+			Act::Offer => {
+				let root = Path::new(&self.wanted.project);
+				let offers = sharing::for_project(&self.home, root);
+				self.control.giving = Some(offers.into());
+				self.control.go(Screen::Giving);
+				return Ok(true);
+			}
+			Act::LookOverAll => {
+				self.look_over_all();
+				return Ok(true);
 			}
 			Act::Weigh(folder, what) => {
 				self.weigh(folder, what);
