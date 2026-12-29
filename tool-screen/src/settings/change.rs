@@ -406,6 +406,36 @@ pub fn is_there(file: &Path) -> bool {
 	is_supposed || file.is_file()
 }
 
+/// The file that is written for this one: where a link leads, the file there.
+///
+/// # Errors
+/// That a link leads to nothing, or a project's file out of the project: a
+/// clone may bring such a link, and what is said of it would be of another file.
+fn meant(file: &Path, origin: Origin) -> Result<PathBuf, String> {
+	let Ok(real) = fs::canonicalize(file) else {
+		return if fs::symlink_metadata(file).is_ok_and(|it| it.is_symlink()) {
+			Err(format!(
+				"{} is a link to a file that is not there",
+				file.display()
+			))
+		} else {
+			Ok(file.to_owned())
+		};
+	};
+	// It lies in the folder `.claude` of the project.
+	let root = file.parent().and_then(Path::parent);
+	let root = root.and_then(|it| fs::canonicalize(it).ok());
+	let is_inside = root.is_some_and(|it| real.starts_with(it));
+	if origin != Origin::Own && !is_inside {
+		return Err(format!(
+			"{} is a link that leads out of the project, to {}",
+			file.display(),
+			real.display()
+		));
+	}
+	Ok(real)
+}
+
 /// Writes a file, unless it holds anything else by now than `before`; `None`
 /// where there was none.
 ///
@@ -413,9 +443,11 @@ pub fn is_there(file: &Path) -> bool {
 /// That it was changed meanwhile, or could not be written.
 pub fn write(
 	file: &Path,
+	origin: Origin,
 	before: Option<&str>,
 	after: &str,
 ) -> Result<(), String> {
+	let real = meant(file, origin)?;
 	let failed = |why: io::Error| format!("{}: {why}", file.display());
 	let now = match fs::read_to_string(file) {
 		Ok(text) => Some(text),
@@ -428,8 +460,6 @@ pub fn write(
 			file.display()
 		));
 	}
-	// One that a link leads to is written itself, and the link stays.
-	let real = fs::canonicalize(file).unwrap_or_else(|_| file.to_owned());
 	if let Some(folder) = real.parent() {
 		fs::create_dir_all(folder).map_err(failed)?;
 	}
@@ -471,7 +501,7 @@ impl Change {
 	/// # Errors
 	/// Those of [`write()`].
 	pub fn write(&self) -> Result<(), String> {
-		write(&self.file, self.before.as_deref(), &self.after)
+		write(&self.file, self.origin, self.before.as_deref(), &self.after)
 	}
 }
 
@@ -495,6 +525,7 @@ pub fn weigh(
 	let mut files = now.files.iter();
 	let file = files.find(|(of, _)| *of == origin).map(|(_, file)| file);
 	let file = file.ok_or("There is no file for that")?.clone();
+	meant(&file, origin)?;
 	let before = match fs::read_to_string(&file) {
 		Ok(text) => Some(text),
 		Err(why) if why.kind() == io::ErrorKind::NotFound => None,
@@ -540,6 +571,44 @@ pub fn weigh(
 	})
 }
 
+/// Of several settings those with which the tool still works, each tried beside
+/// those before it, and as often as another one of them makes a difference. With
+/// them come the others, with why.
+fn that_hold<'a>(
+	list: &dyn Fn() -> Listing,
+	file: &Path,
+	text: &str,
+	all: &[&'a (Vec<String>, Value)],
+) -> (Vec<&'a (Vec<String>, Value)>, Refused) {
+	let mut kept: Vec<&'a (Vec<String>, Value)> = Vec::new();
+	let mut left = all.to_vec();
+	let mut text = text.to_owned();
+	loop {
+		let mut refused = Refused::new();
+		let count = left.len();
+		left.retain(|&it| {
+			let (path, value) = it;
+			let tried = changed(&text, path, Some(value)).and_then(|new| {
+				supposing(file, &new, list).broken.map_or(Ok(new), Err)
+			});
+			match tried {
+				Ok(new) => {
+					text = new;
+					kept.push(it);
+					false
+				}
+				Err(why) => {
+					refused.push((path.clone(), why));
+					true
+				}
+			}
+		});
+		if left.len() == count || left.is_empty() {
+			return (kept, refused);
+		}
+	}
+}
+
 /// Those that were refused, by their names, each with why.
 pub type Refused = Vec<(Vec<String>, String)>;
 
@@ -559,6 +628,7 @@ pub fn weigh_all(
 	let mut files = now.files.iter();
 	let file = files.find(|(of, _)| *of == origin).map(|(_, file)| file);
 	let file = file.ok_or("There is no file for that")?.clone();
+	meant(&file, origin)?;
 	let before = match fs::read_to_string(&file) {
 		Ok(text) => Some(text),
 		Err(why) if why.kind() == io::ErrorKind::NotFound => None,
@@ -566,8 +636,9 @@ pub fn weigh_all(
 	};
 	let mut wanted: Vec<&(Vec<String>, Value)> = all.iter().collect();
 	let mut refused = Refused::new();
+	let text = before.clone().unwrap_or_default();
 	loop {
-		let mut after = before.clone().unwrap_or_default();
+		let mut after = text.clone();
 		wanted.retain(|(path, value)| {
 			match changed(&after, path, Some(value)) {
 				Ok(text) => {
@@ -581,8 +652,12 @@ pub fn weigh_all(
 			}
 		});
 		let then = supposing(&file, &after, list);
-		if let Some(why) = then.broken.filter(|_| now.broken.is_none()) {
-			return Err(why);
+		if then.broken.is_some() && now.broken.is_none() {
+			// Those that a review could not go by are found one by one.
+			let (kept, broken) = that_hold(list, &file, &text, &wanted);
+			wanted = kept;
+			refused.extend(broken);
+			continue;
 		}
 		let count = wanted.len();
 		wanted.retain(|(path, _)| {
@@ -762,15 +837,43 @@ mod tests {
 		}
 	}
 
+	/// What a link leads to is written, but nothing that is not there, and
+	/// nothing out of a project.
+	#[cfg(unix)]
+	#[test]
+	fn a_link_leads_nowhere_unsaid() {
+		use std::os::unix::fs::symlink;
+		let held = std::env::temp_dir()
+			.join(format!("tool-screen-links-{}", std::process::id()));
+		let folder = held.join("app/.claude");
+		fs::create_dir_all(&folder).expect("it is made");
+		let (file, away) = (folder.join("x.toml"), held.join("mine.toml"));
+		symlink(&away, &file).expect("it is linked");
+		for origin in [Origin::Own, Origin::Project] {
+			let why = write(&file, origin, None, "a = 1\n");
+			assert!(why.expect_err("it is gone").contains("not there"));
+		}
+		fs::write(&away, "a = 1\n").expect("it is written");
+		let before = Some("a = 1\n");
+		let why = write(&file, Origin::Project, before, "a = 2\n");
+		assert!(why.expect_err("it is away").contains("out of the project"));
+		write(&file, Origin::Own, before, "a = 2\n").expect("it is theirs");
+		assert_eq!(fs::read_to_string(&away).expect("it reads"), "a = 2\n");
+		let left = fs::symlink_metadata(&file).expect("it is there");
+		assert!(left.is_symlink());
+		fs::remove_dir_all(&held).expect("it goes");
+	}
+
 	#[test]
 	fn a_file_that_changed_meanwhile_is_left_alone() {
 		let held = std::env::temp_dir()
 			.join(format!("tool-screen-write-{}", std::process::id()));
 		let file = held.join("deep/one.toml");
-		write(&file, None, "a = 1\n").expect("it is made");
-		assert!(write(&file, None, "a = 2\n").is_err());
-		assert!(write(&file, Some("a = 3\n"), "a = 2\n").is_err());
-		write(&file, Some("a = 1\n"), "a = 2\n").expect("it is written");
+		write(&file, Origin::Own, None, "a = 1\n").expect("it is made");
+		assert!(write(&file, Origin::Own, None, "a = 2\n").is_err());
+		assert!(write(&file, Origin::Own, Some("a = 3\n"), "a = 2\n").is_err());
+		write(&file, Origin::Own, Some("a = 1\n"), "a = 2\n")
+			.expect("it is written");
 		assert_eq!(read(&file).expect("it reads"), "a = 2\n");
 		let said = supposing(&file, "a = 9\n", || {
 			(read(&file).expect("it reads"), is_there(&file))

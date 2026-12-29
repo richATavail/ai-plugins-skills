@@ -255,9 +255,10 @@ pub const fn reserve(total: u64) -> u64 {
 }
 
 /// How long macOS has to warn that memory is short before a job is ended for
-/// it: a small Mac warns now and then for a moment, and copes.
-#[cfg(any(target_os = "macos", test))]
-const WARNED: Duration = Duration::from_secs(10);
+/// it: a small Mac warns now and then for a moment, and copes. As long nobody
+/// else is ended after one was, since every runner waits for itself and the
+/// system needs a while to see what became free.
+pub const WARNED: Duration = Duration::from_secs(10);
 
 /// Since when macOS warns that memory is short.
 #[cfg(any(target_os = "macos", test))]

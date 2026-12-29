@@ -337,6 +337,36 @@ mod tests {
 		assert!(left.iter().all(|it| !it.why.is_empty()));
 	}
 
+	/// What is free text goes only once the person has asked for it: a name, a
+	/// path or a command in it can be anything.
+	#[test]
+	fn no_free_text_goes_along_unasked() {
+		let (_held, home, _) = ground(
+			"[full]\nparts = [\"curl -H SECRET\"]\n[quick]\nparts = \
+			 [\"SECRET\"]\nignore = [\"SECRET\"]\n[handoff]\nread = \
+			 [\"token=SECRET\"]\n[limits]\nminutes = 170\n",
+			"[models.acme]\nagent_model = \"arn:aws:SECRET\"\n[ignore]\n\
+			 paths = [\"clients/SECRET/**\"]\n[governing]\n\
+			 extra_documents = [\"SECRET.md\"]\n[path]\nbuild_folders = \
+			 [\"SECRET\"]\n[deep]\ndimensions = [\"SECRET\"]\n\
+			 [deep.focus]\nSECRET = \"x\"\n[profiles.SECRET]\nmodel = \
+			 \"acme\"\n[defaults]\nreviewer_model = \"acme\"\n",
+		);
+		let (text, _, _) = export(&home, false);
+		assert!(!text.contains("SECRET"), "{text}");
+		assert!(text.contains("minutes = 170"), "{text}");
+		// One that names what stayed is left out there, and the rest is taken.
+		let text = format!("{text}\n[reviews.cleanup]\nstale_days = 3\n");
+		let (_other, other, _) = ground("", "");
+		let (changes, left) = import(&other, &text).expect("it is right");
+		assert_eq!(changes.len(), 2, "{changes:?}");
+		let [left] = &*left else {
+			panic!("{left:?}");
+		};
+		assert_eq!(left.name, "reviews defaults.reviewer_model");
+		assert!(left.why.contains("acme"), "{}", left.why);
+	}
+
 	/// A new setting stays until somebody has said that it may go.
 	#[test]
 	fn of_every_setting_it_is_said_whether_it_goes() {
@@ -362,7 +392,7 @@ mod tests {
 			reviewer_model = \"mine\"\n";
 		let (_held, home, _) = ground(foreman, reviews);
 		let (without, count, left) = export(&home, false);
-		assert_eq!(count, 5, "{without}\n{left:?}");
+		assert_eq!(count, 4, "{without}\n{left:?}");
 		assert!(left.iter().any(|it| it.why.contains("--with-words")));
 		let (text, count, _) = export(&home, true);
 		assert_eq!(count, 6, "{text}");

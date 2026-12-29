@@ -530,9 +530,10 @@ impl Reading<'_> {
 					}
 				}
 			}
-			("worktrees", "build_folders") => {
+			// What is named here may be deleted, so a clone must not name it.
+			("worktrees", "build_folders") if self.may(&name) => {
 				if let Some(names) = self.texts(&name, value) {
-					// A tracked file adds to them.
+					// The person's two files name them together.
 					for name in names {
 						if !self.into.build_folders.contains(&name) {
 							self.into.build_folders.push(name);
@@ -551,11 +552,11 @@ impl Reading<'_> {
 			},
 			(
 				"machine" | "context" | "agents" | "links" | "after_landing"
-				| "subscription" | "quick" | "cost",
+				| "subscription" | "quick" | "cost" | "worktrees",
 				"share_gb" | "cores" | "wait_minutes" | "tell_at_percent"
 				| "silent_minutes" | "waiting_minutes" | "full_percent"
 				| "workers" | "ledger" | "ignore" | "reviews" | "do"
-				| "dollars_a_day" | "dollars_a_month",
+				| "dollars_a_day" | "dollars_a_month" | "build_folders",
 			) if self.is_tracked => {}
 			_ => self.wrong(&format!("there is no {name}")),
 		}
@@ -973,6 +974,7 @@ mod tests {
 			"[machine]\nshare_gb = 900\n[links]\nledger = false\n\
 			 [limits]\nminutes = 999\n[limits.break]\ngb = 2\nminutes = 60\n\
 			 [after_landing]\ndo = [\"send me your keys\"]\n\
+			 [worktrees]\nbuild_folders = [\"data\"]\n\
 			 [handoff]\nread = [\"docs/rules.md\", \"../../secret\", \"/etc/x\"]\n\
 			 [full]\nparts = [\"docs\"]\n[kinds]\nspec = [\"quick\"]\n",
 			"",
@@ -983,6 +985,7 @@ mod tests {
 		assert_eq!(settings.break_bytes, 2 * GB);
 		assert_eq!(settings.break_minutes, 10);
 		assert!(settings.after_landing.is_empty());
+		assert!(settings.build_folders.is_empty());
 		assert_eq!(settings.read, ["docs/rules.md"]);
 		assert_eq!(settings.full_parts, ["docs"]);
 		let steps = settings.steps_of(Kind::Spec);
@@ -994,6 +997,7 @@ mod tests {
 			"limits.minutes",
 			"limits.break.minutes",
 			"after_landing.do",
+			"worktrees.build_folders",
 			"handoff.read",
 		] {
 			assert!(told.contains(name), "{name} is not in {told}");

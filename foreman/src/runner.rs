@@ -1717,9 +1717,14 @@ impl Running {
 
 	/// Whether this job is the one to end when the computer has almost no
 	/// memory left: one that breaks something always, and else the one that is
-	/// furthest over what it expected. Where the record does not tell which
+	/// furthest over what it expected; but none that holds next to nothing, and
+	/// none right after another was. Where the record does not tell which
 	/// that is, every one that is over.
 	fn gives_way(&mut self, held: u64) -> bool {
+		if held < WORTH || has_just_given_way(self.store.read(), Moment::now())
+		{
+			return false;
+		}
 		if self.kind == JobKind::Break {
 			return true;
 		}
@@ -2004,9 +2009,44 @@ pub(crate) fn last_lines(log: &Path) -> String {
 	lines[lines.len().saturating_sub(LAST_LINES)..].join("\n")
 }
 
+/// How much a job has to hold for its end to help a computer without memory.
+const WORTH: u64 = GB / 4;
+
+/// Whether a job was ended just now since the computer had almost no memory
+/// left: whether that was enough shows only after a while.
+fn has_just_given_way(read: &rusqlite::Connection, now: Moment) -> bool {
+	let since =
+		now.0 - i64::try_from(processes::WARNED.as_millis()).unwrap_or(0);
+	let asked = "SELECT EXISTS (SELECT 1 FROM jobs WHERE ended_by = ?1
+		AND ended_at BETWEEN ?2 AND ?3)";
+	let low = EndedBy::Low.name();
+	read.query_row(asked, params![low, since, now.0], |row| row.get(0))
+		.unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// Every runner sees the same warning, and only one job is to end for it.
+	#[test]
+	fn after_one_gave_way_the_others_have_time() {
+		let held = tempfile::tempdir().expect("a folder is made");
+		let mut store = Store::open(&held.path().join("x.db")).expect("opens");
+		let write = store.write().expect("it is written");
+		let insert =
+			"INSERT INTO jobs (project, kind, command, folder, expects,
+			is_alone, most_seconds, asked_at, ended_at, ended_by)
+			VALUES ('p', 'build', 'x', '/', 1, 0, 1, 1, ?1, ?2)";
+		for (at, by) in [(50_000, "low"), (90_000, "time")] {
+			write.execute(insert, params![at, by]).expect("it is there");
+		}
+		write.commit().expect("it is kept");
+		let has = |now| has_just_given_way(store.read(), Moment(now));
+		assert!(!has(49_000));
+		assert!(has(50_500) && has(59_900));
+		assert!(!has(60_100) && !has(90_500));
+	}
 
 	/// A program that is always there must not hold up a job for good.
 	#[test]

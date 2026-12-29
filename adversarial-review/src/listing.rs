@@ -100,25 +100,26 @@ fn about(path: &[&str]) -> Option<&'static str> {
 #[must_use]
 pub fn goes(path: &[&str]) -> Goes {
 	match path {
-		["models", _, "agent_model"]
-		| [
+		[
 			"defaults",
 			"ask" | "scope" | "reviewer_model" | "reviewer_effort"
 			| "verifier_model" | "verifier_effort",
 		]
+		| ["runs", "place"]
+		| ["deep", "max_dimensions" | "verifier_batch"]
+		| ["cleanup", "stale_days"]
+		| ["wovenspec", "no_wovenspec"] => Goes::Along,
+		// Names and paths are words too: of a client, or of an account.
+		["models", _, "agent_model" | "label" | "note"]
 		| [
 			"profiles",
 			_,
 			"model" | "effort" | "checklist" | "documents",
 		]
-		| ["runs", "place"]
-		| ["deep", "max_dimensions" | "verifier_batch" | "dimensions"]
-		| ["cleanup", "stale_days"]
+		| ["deep", "dimensions"]
 		| ["ignore", "paths"]
 		| ["governing", "extra_documents"]
-		| ["wovenspec", "no_wovenspec"]
-		| ["path", "build_folders"] => Goes::Along,
-		["models", _, "label" | "note"]
+		| ["path", "build_folders"]
 		| ["checklists", _, _]
 		| ["deep", "focus", _] => Goes::Words,
 		["agents", _] => Goes::PERMISSION,

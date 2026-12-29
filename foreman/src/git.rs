@@ -3,6 +3,7 @@
 
 use std::{
 	collections::HashSet,
+	fs,
 	path::{Path, PathBuf},
 	process::{Command, Output, Stdio},
 };
@@ -572,6 +573,58 @@ pub fn aside(worktree: &Path) -> Result<Aside> {
 		}
 	}
 	Ok(aside)
+}
+
+/// The files that differ from their commit though git was told to pass over
+/// them, as people do with a configuration of their own: it says nothing of
+/// them, and would not keep them either.
+///
+/// # Errors
+/// That git could not look.
+pub fn passed_over(worktree: &Path) -> Result<Vec<String>> {
+	let asked = ["ls-files", "-v", "-z"];
+	let said = printed("ls-files", command(worktree, &asked).output())?;
+	let entries = said.split(|&byte| byte == 0).filter(|it| it.len() > 2);
+	let passed = entries
+		.filter(|it| it[0] == b'S' || it[0].is_ascii_lowercase())
+		.map(|it| String::from_utf8_lossy(&it[2..]).into_owned());
+	let differs = |name: &String| {
+		// One that is not there is so in a checkout of some folders only.
+		let path = worktree.join(name);
+		if fs::symlink_metadata(&path).is_err() {
+			return false;
+		}
+		let kept = text(worktree, &["rev-parse", &format!(":{name}")]);
+		let there = text(worktree, &["hash-object", "--", name]);
+		// Where that cannot be told, it is taken for somebody's work.
+		!matches!((kept, there), (Ok(kept), Ok(there)) if kept == there)
+	};
+	Ok(passed.filter(differs).collect())
+}
+
+/// Whether a repository has something that is nowhere else, as far as it knows
+/// itself: files that differ, or commits that no server and no tag has. One of
+/// which that cannot be told has.
+#[must_use]
+pub fn has_work(repository: &Path) -> bool {
+	// Its own settings are not to start a program here.
+	let quiet = ["-c", "core.fsmonitor=false"];
+	let is_empty = |asked: &[&str]| {
+		let asked = [&quiet[..], asked].concat();
+		text(repository, &asked).is_ok_and(|it| it.is_empty())
+	};
+	let own = [
+		"rev-list",
+		"-n1",
+		"HEAD",
+		"--all",
+		"--not",
+		"--remotes",
+		"--tags",
+	];
+	!(is_empty(&["status", "--porcelain"])
+		&& is_empty(&own)
+		&& passed_over(repository).is_ok_and(|it| it.is_empty()))
 }
 
 /// Whether a branch has a commit, here or on a server.

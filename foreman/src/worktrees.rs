@@ -299,6 +299,21 @@ fn stand(
 			tree.why.push(line(&why.to_string()));
 		}
 	}
+	match git::passed_over(Path::new(folder)) {
+		Ok(files) if files.is_empty() => {}
+		Ok(files) => {
+			let count = counted(files.len(), "changed file");
+			tree.why
+				.push(format!("{count} that git was told to pass over"));
+			tree.loose += files.len();
+			let room = FILES.saturating_sub(tree.files.len());
+			tree.files.extend(files.into_iter().take(room));
+		}
+		Err(why) => {
+			is_unclear = true;
+			tree.why.push(line(&why.to_string()));
+		}
+	}
 	if let Some(what) = git::under_way(Path::new(folder)) {
 		tree.why.push(format!("a {what} is under way"));
 	}

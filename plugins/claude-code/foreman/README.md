@@ -224,7 +224,9 @@ that build folders take. `o` opens the folder in your editor, and Enter shows it
 - After your `y` the worktree is looked at once more. If somebody began to work there, or something else changed, nothing is deleted.
 - Only you can do that, and only in the view: no agent has a tool for it. What was deleted stands in what happened (`e`).
 - A build folder is one that git ignores and that a build tool made: those of Cargo, Gradle and Swift, `node_modules` and Python's
-  environments. `build_folders` under `[worktrees]` names more.
+  environments. `build_folders` under `[worktrees]` names more. Only your own files may do that, and the question says which folders
+  are build folders by that alone, since anything could be in them.
+- A repository of its own in such a folder keeps it from being deleted while it has commits or files that are nowhere else.
 - Agents are never sent any of it. They can ask with foreman's tool `state`, for this project only.
 - Clones of the project that are not its worktrees are not in the list, since git does not connect them.
 
@@ -399,6 +401,7 @@ how = "Run every build and test like this, and change into your copy first, not 
   for a moment before it is stopped. When less than a twelfth of
   all memory is left, foreman stops a job whatever its limit. On a Mac it goes by macOS's own warning that memory is short: once that
   has lasted for ten seconds, or at once when macOS calls it critical.
+  It ends one job and then gives the computer ten seconds to recover before another one goes. One that holds next to nothing is left alone.
 - A program that makes itself a service of the system gets away.
 - `--on <computer>` only takes turns for that computer. What runs there is not measured.
 
@@ -517,7 +520,7 @@ foreman settings --import settings.toml   # there: shows what would change, and 
 
 - **What always stays with you:** programs and commands, places outside the project, what agents may do by themselves, costs, looks,
   what is for one computer, and all that Claude Code or the ledger keeps. The list says of each why.
-- **What is in your own words,** such as a checklist or a reminder, could hold anything. In the page you read it before you tick it; the
+- **What is in your own words,** such as a checklist, a reminder, a name or a path, could hold anything. In the page you read it before you tick it; the
   file gets it only with `--with-words`.
 - Whether a setting may go is decided for each one in the program, and not by looking for what seems private. A new one stays until
   somebody has decided that.

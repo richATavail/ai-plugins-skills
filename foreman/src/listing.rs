@@ -56,9 +56,6 @@ pub fn goes(tool: &str, path: &[&str]) -> Goes {
 		["limits", "minutes"]
 		| ["limits", "break", "gb" | "minutes"]
 		| ["kinds", _]
-		| ["full", "parts"]
-		| ["quick", "parts" | "ignore"]
-		| ["handoff", "read"]
 		| ["context", "tell_at_percent"]
 		| [
 			"agents",
@@ -66,9 +63,14 @@ pub fn goes(tool: &str, path: &[&str]) -> Goes {
 			| "full_percent" | "workers",
 		]
 		| ["subscription", "tell_at_percent"]
-		| ["links", "ledger" | "reviews"]
-		| ["worktrees", "build_folders"] => Goes::Along,
-		["after_landing", "do"] => Goes::Words,
+		| ["links", "ledger" | "reviews"] => Goes::Along,
+		["after_landing", "do"]
+		| ["full", "parts"]
+		| ["quick", "parts" | "ignore"]
+		| ["handoff", "read"] => Goes::Words,
+		["worktrees", "build_folders"] => {
+			Goes::Stays("what it names can be deleted, so each says it here")
+		}
 		["machine", _] => Goes::COMPUTER,
 		["cost", _] => Goes::COSTS,
 		["open", ..] | ["screens"] => Goes::PROGRAM,

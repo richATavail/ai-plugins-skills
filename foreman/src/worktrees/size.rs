@@ -139,15 +139,42 @@ fn taken(file: &fs::Metadata, _: &mut HashSet<(u64, u64)>) -> Option<u64> {
 /// and others mark theirs so, and Python its environments.
 pub(super) const MARKS: [&str; 2] = ["CACHEDIR.TAG", "pyvenv.cfg"];
 
-/// Whether a build tool made a folder, by what it holds.
+/// What Python puts into an environment, on every system, and pip after it.
+const OF_PYTHON: [&str; 12] = [
+	"pyvenv.cfg",
+	".gitignore",
+	"bin",
+	"include",
+	"Include",
+	"lib",
+	"Lib",
+	"lib64",
+	"Scripts",
+	"share",
+	"etc",
+	"src",
+];
+
+/// Whether a build tool made a folder, by what it holds. An environment that
+/// was made in a folder with other things in it leaves that folder a person's.
 fn is_marked(entries: &[fs::DirEntry]) -> bool {
-	entries
-		.iter()
-		.any(|it| MARKS.iter().any(|mark| it.file_name() == *mark))
+	let has = |name: &str| entries.iter().any(|it| it.file_name() == name);
+	let [by_any, by_python] = MARKS;
+	has(by_any)
+		|| (has(by_python)
+			&& entries
+				.iter()
+				.all(|it| OF_PYTHON.iter().any(|name| it.file_name() == *name)))
 }
 
 /// Whether a build tool made this folder, or the settings name it as one.
 pub(super) fn is_build(folder: &Path, named: &[String]) -> bool {
+	let name = folder.file_name().unwrap_or_default().to_string_lossy();
+	named.iter().any(|it| *it == name) || is_by_a_tool(folder)
+}
+
+/// Whether a build tool made this folder.
+pub(super) fn is_by_a_tool(folder: &Path) -> bool {
 	let entries = |folder: &Path| -> Vec<fs::DirEntry> {
 		let entries = fs::read_dir(folder).into_iter().flatten().flatten();
 		entries.collect()
@@ -157,9 +184,7 @@ pub(super) fn is_build(folder: &Path, named: &[String]) -> bool {
 		return false;
 	};
 	let name = name.to_string_lossy();
-	named.iter().any(|it| *it == name)
-		|| is_marked(&entries(folder))
-		|| is_beside_its_tool(&name, &entries(above))
+	is_marked(&entries(folder)) || is_beside_its_tool(&name, &entries(above))
 }
 
 /// Those of some files and folders that are no build folder, nor in one.

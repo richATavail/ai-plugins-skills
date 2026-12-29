@@ -249,6 +249,102 @@ fn a_repository_or_worktree_within_is_not_deleted_with_it() {
 	assert!(it.is_whole() && Path::new(&inner).join("first.txt").exists());
 }
 
+/// An environment of Python can hold a clone that somebody works in, and so can
+/// any folder that a build made.
+#[test]
+fn a_repository_in_a_build_folder_stays_while_it_has_work() {
+	for name in [".venv", "target"] {
+		let it = Project::new();
+		let ignored = format!("target/\n.env\n{name}/\n");
+		commit(&it.ground.root, ".gitignore", &ignored);
+		git(&it.tree, &["merge", "-q", "--ff-only", "main"]);
+		let built = it.tree.join(name);
+		fs::create_dir_all(built.join("src")).expect("it is made");
+		if name == ".venv" {
+			fs::write(built.join("pyvenv.cfg"), "").expect("it is written");
+		}
+		// A clone without anything of its own: a build fetches it again.
+		let from = it.ground.folder.join("package");
+		fs::create_dir(&from).expect("it is made");
+		git(&from, &["init", "-q", "-b", "main", "--template="]);
+		commit(&from, "code.txt", "x");
+		let own = built.join("src/package");
+		let (from, to) = (written(&from), written(&own));
+		git(&it.tree, &["clone", "-q", &from, &to]);
+		it.prepare(&it.tree, What::Builds).expect("it is no work");
+		let asked = it.prepare(&it.tree, What::Whole).expect("no work");
+
+		fs::write(own.join("mine.txt"), "work").expect("it is written");
+		for what in BOTH {
+			let why = it.prepare(&it.tree, what).expect_err("it is work");
+			assert!(why.contains("repository of its own"), "{name}: {why}");
+		}
+		let why = it.run(&asked).expect_err("it came meanwhile");
+		assert!(why.contains("repository of its own"), "{name}: {why}");
+		git(&own, &["add", "-A"]);
+		git(&own, &["commit", "-q", "-m", "mine"]);
+		for what in BOTH {
+			it.prepare(&it.tree, what).expect_err("it is a commit");
+		}
+		assert!(own.join("mine.txt").exists());
+	}
+}
+
+/// What only the settings call a build folder can hold anything, so it is
+/// named; and a project's file, which comes with a clone, has no say in it.
+#[test]
+fn a_folder_that_only_the_settings_name_is_told() {
+	let it = Project::new();
+	let kept = it.tree.join("keep");
+	fs::create_dir(&kept).expect("it is made");
+	fs::write(kept.join("results.db"), "x").expect("it is written");
+	let names = "[worktrees]\nbuild_folders = [\"keep\"]\n";
+	let shared = it.ground.root.join(".claude");
+	fs::create_dir_all(&shared).expect("it is made");
+	fs::write(shared.join("foreman.toml"), names).expect("it is written");
+	let asked = it.prepare(&it.tree, What::Builds).expect("it is free");
+	assert!(!asked.question().contains("keep"), "{}", asked.question());
+
+	let own = it.home().join(".claude/foreman.toml");
+	fs::write(own, names).expect("it is written");
+	let question = it.prepare(&it.tree, What::Builds).expect("free").question();
+	assert!(question.contains("Only by your settings"), "{question}");
+	let question = it.prepare(&it.tree, What::Whole).expect("free").question();
+	let (_, lost) = question.split_once("NO copy").expect("it is said");
+	assert!(lost.contains("keep") && lost.contains(".env"), "{question}");
+	assert!(!lost.contains("target"), "{question}");
+}
+
+/// An environment that was made in a folder with other things does not make them
+/// a build's.
+#[test]
+fn an_environment_among_other_files_is_no_build_folder() {
+	let it = Project::new();
+	let kept = it.tree.join("keep");
+	fs::create_dir(&kept).expect("it is made");
+	fs::write(kept.join("pyvenv.cfg"), "").expect("it is written");
+	fs::write(kept.join("notes.md"), "work").expect("it is written");
+	let question = it.prepare(&it.tree, What::Builds).expect("free").question();
+	assert!(!question.contains("keep"), "{question}");
+}
+
+/// git says nothing of an edited file that it was told to pass over.
+#[test]
+fn an_edit_that_git_passes_over_is_work() {
+	for flag in ["--skip-worktree", "--assume-unchanged"] {
+		let it = Project::new();
+		git(&it.tree, &["update-index", flag, "first.txt"]);
+		let asked = it.prepare(&it.tree, What::Whole).expect("unchanged");
+		fs::write(it.tree.join("first.txt"), "mine").expect("it is written");
+		for what in BOTH {
+			let why = it.prepare(&it.tree, what).expect_err("it is work");
+			assert!(why.contains("told to pass over"), "{flag}: {why}");
+		}
+		it.run(&asked).expect_err("it was edited meanwhile");
+		assert!(it.is_whole());
+	}
+}
+
 #[test]
 fn what_git_keeps_in_a_build_folder_stays() {
 	let it = Project::new();

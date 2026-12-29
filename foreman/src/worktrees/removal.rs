@@ -66,6 +66,8 @@ pub struct Removal {
 	sight: Sight,
 	/// Its build folders.
 	builds: Vec<Build>,
+	/// Those of them that only the settings call so.
+	only_named: Vec<String>,
 	/// What else would go that git has no copy of.
 	left_out: Vec<String>,
 	/// How much goes, in bytes.
@@ -160,9 +162,17 @@ fn why_not(tree: &Tree) -> String {
 	}
 }
 
+/// Whether a folder is a repository: one with files, or one without.
+fn is_repository(folder: &Path) -> bool {
+	folder.join(".git").exists()
+		|| ["HEAD", "objects", "refs"]
+			.iter()
+			.all(|it| folder.join(it).exists())
+}
+
 /// The folders of a worktree, among these and in them, that are repositories of
 /// their own.
-fn repositories(folder: &Path, within: &[String]) -> Vec<String> {
+fn repositories(folder: &Path, within: &[String]) -> Vec<PathBuf> {
 	let mut left: Vec<PathBuf> =
 		within.iter().map(|it| folder.join(it)).collect();
 	let mut found = Vec::new();
@@ -171,24 +181,45 @@ fn repositories(folder: &Path, within: &[String]) -> Vec<String> {
 		if !fs::symlink_metadata(&here).is_ok_and(|it| it.is_dir()) {
 			continue;
 		}
-		if here.join(".git").exists() {
-			found.push(written(&here));
+		if is_repository(&here) {
+			found.push(here);
 			continue;
 		}
 		let entries = fs::read_dir(&here).into_iter().flatten().flatten();
-		left.extend(entries.map(|it| it.path()));
+		let folders =
+			entries.filter(|it| it.file_type().is_ok_and(|kind| kind.is_dir()));
+		left.extend(folders.map(|it| it.path()));
 	}
 	found
 }
 
-/// Refuses where a repository of its own would go too: git says nothing of it
-/// where it is told to leave the folder out.
-fn without_repositories(folder: &str, within: &[String]) -> Result<()> {
-	match repositories(Path::new(folder), within).first() {
+/// Whether Swift's build put a repository there: it keeps what it fetched.
+fn is_swifts(repository: &Path) -> bool {
+	let mut above = repository.ancestors().skip(1);
+	above
+		.next()
+		.is_some_and(|it| it.ends_with(".build/repositories"))
+}
+
+/// Refuses where a repository of its own would go too, of which git says
+/// nothing. In a build folder one may go that has nothing of its own: a build
+/// fetches it again.
+fn without_repositories(
+	folder: &str,
+	builds: &[Build],
+	left_out: &[String],
+) -> Result<()> {
+	let path = Path::new(folder);
+	let names: Vec<String> = builds.iter().map(|it| it.name.clone()).collect();
+	let mut in_builds = repositories(path, &names).into_iter();
+	let in_build = in_builds.find(|it| !is_swifts(it) && git::has_work(it));
+	let first =
+		in_build.or_else(|| repositories(path, left_out).into_iter().next());
+	match first {
 		Some(one) => refused(format!(
 			"{} holds a repository of its own, {}: move that first",
 			name_of(folder),
-			line(one)
+			line(&written(&one))
 		)),
 		None => Ok(()),
 	}
@@ -216,7 +247,18 @@ pub fn prepare(
 		What::Builds => size.built(),
 		What::Whole => size.all,
 	};
-	let left_out = size::beside_builds(&sight.ignored, &size.builds);
+	let mut left_out = size::beside_builds(&sight.ignored, &size.builds);
+	// That a folder is a build's is only said by the settings: its files may be
+	// anybody's, and are named.
+	let only_named: Vec<String> = size
+		.builds
+		.iter()
+		.filter(|it| !size::is_by_a_tool(&path.join(&it.name)))
+		.map(|it| it.name.clone())
+		.collect();
+	if what == What::Whole {
+		left_out.splice(0..0, only_named.iter().cloned());
+	}
 	size::keep(home, folder, size.clone());
 	let names: Vec<String> =
 		size.builds.iter().map(|it| it.name.clone()).collect();
@@ -228,8 +270,9 @@ pub fn prepare(
 			for name in &names {
 				may_go(path, name, &others, &named)?;
 			}
+			without_repositories(folder, &size.builds, &[])?;
 		}
-		What::Whole => without_repositories(folder, &left_out)?,
+		What::Whole => without_repositories(folder, &size.builds, &left_out)?,
 	}
 	Ok(Removal {
 		what,
@@ -237,6 +280,7 @@ pub fn prepare(
 		folder: folder.to_owned(),
 		sight,
 		builds: size.builds,
+		only_named,
 		left_out,
 		bytes,
 	})
@@ -328,12 +372,21 @@ impl Removal {
 					.iter()
 					.map(|it| format!("{} ({})", it.name, on_disk(it.bytes)))
 					.collect();
-				format!(
+				let mut text = format!(
 					"Delete the build folders of {name}, {size}: {}? The \
 					 worktree and its branch stay, and the next build makes \
 					 them anew.",
 					some(&builds)
-				)
+				);
+				if !self.only_named.is_empty() {
+					let _ = write!(
+						text,
+						" Only by your settings, and by no mark of a tool, are \
+						 these build folders: {}.",
+						some(&self.only_named)
+					);
+				}
+				text
 			}
 			What::Whole => {
 				let branch =
@@ -414,6 +467,7 @@ impl Removal {
 			What::Builds => {
 				let root = Path::new(&self.project);
 				let named = Settings::of(home, root).build_folders;
+				without_repositories(&self.folder, &self.builds, &[])?;
 				// All are looked at before the first one goes.
 				for it in &self.builds {
 					may_go(folder, &it.name, &others, &named)?;
@@ -431,7 +485,11 @@ impl Removal {
 				format!("the build folders of {name}, {size}")
 			}
 			What::Whole => {
-				without_repositories(&self.folder, &self.left_out)?;
+				without_repositories(
+					&self.folder,
+					&self.builds,
+					&self.left_out,
+				)?;
 				let root = Path::new(&self.project);
 				// Without force: git looks for itself whether work would go.
 				let ran = git::command(root, &["worktree", "remove", "--"])
