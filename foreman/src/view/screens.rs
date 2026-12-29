@@ -2589,13 +2589,11 @@ fn help(newer: Option<&str>) -> Vec<Band> {
 		),
 		(
 			"y, dragging",
-			"copies the texts of what is selected, or what you drag over with \
-		       the mouse; Ctrl-C copies that once more",
+			"copies the texts of what is selected; what you drag over is copied",
 		),
 		(
 			"in a text",
-			"Alt or Ctrl with ← → goes a word, with Backspace deletes one; \
-		       Shift marks, Ctrl-C copies, Ctrl-X cuts, Ctrl-Z undoes",
+			"Alt or Ctrl with ← → goes a word; Shift marks; Ctrl-C, X, Z copy, cut, undo",
 		),
 		("c", "closes a flag"),
 		(

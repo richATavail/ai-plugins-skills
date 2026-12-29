@@ -1,6 +1,6 @@
 {
   "name": "adversarial-review",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "description": "Has an independent agent review your change, or code you already have, and keeps each finding until it is dealt with.",
   "engines": { "claude-code": ">=2.1.348" },
   "types": "./types/index.d.ts"

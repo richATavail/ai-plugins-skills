@@ -2,6 +2,25 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.8.0**
+
+- **Run jobs on another computer.** `foreman computer add windows <its SSH name>`, typed by you in a terminal, puts foreman there after your `y`. A session then adds `--on windows` to a job: the files go there as they are, uncommitted ones too, and the result counts for exactly those files. The job goes on when the connection is cut, and `x` stops it as any other. `--bring <path>` fetches what it left. It works with Windows, macOS and Linux, needs SSH with a key, and installs nothing else. [How it works, and what an agent could do with it](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#jobs-on-another-computer).
+- **Pick colors and layout from a list:** `,` and then `c`, for foreman, the ledger or the reviews, or all three at once. You see them before anything is written, and only your `y` writes.
+- **Copy text with the mouse:** drag over it, and it is copied when you let go, over SSH too where your terminal allows it. In a text field Shift with an arrow marks, Ctrl-C copies and Ctrl-X cuts. Only what is in view can be marked; `y` copies the whole of what is selected.
+- **Edit your last message on a question,** with `e`, until an agent has it.
+- **The board shows work without a branch of its own:** rows of the plan that are begun or built stand in the lanes too. Where a project has many topics, the top says how many and not all their names.
+
+Mended after reports from use:
+
+- **A chat that still runs is not called gone.** The view offered its work to others when only its plugin had lost touch. It now says that nothing is heard of it, and what brings it back.
+- **After an update a chat says what to do.** Where it can no longer start its program, since the update took the old version's folder away, it names `/reload-plugins`. Before, it gave the system's bare error.
+- Several chats that start together after an update no longer delete each other's copy of the program.
+- On a very busy Mac a job could be refused, or taken for ended, because the system did not tell of its process at once.
+
+To know about jobs on another computer: each takes about 7 seconds longer, one runs there at a time, Git LFS files arrive as pointers, and submodules stay empty. It was tried by hand from a Mac on a Windows PC; macOS and Linux as the other computer only by tests on one machine.
+
+After the update, type `/reload-plugins` in every open chat, and open the views anew. The record gets new columns; chats that still run 0.4.0 or later can go on using it.
+
 **New in 0.7.0**
 
 **Some keys have changed.** `x` now ends whatever is selected: a job, something that is still to be done, or a standing approval. It was `k` for a job. `p` shows the plan (it was `g`), `s` the sessions (it was `p`), and `e` what happened (it was `s`). `j` and `k` move, as in the other two tabs. In the sessions `g` gives a chat's work to another. The keys of the ledger and the reviews are as before. `?` lists all.

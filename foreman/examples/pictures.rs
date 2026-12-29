@@ -123,7 +123,7 @@ const PICTURES: [Picture; 15] = [
 		],
 	),
 	("sessions", 12, &[("", "In development"), ("s", "Sessions")]),
-	("help", 46, &[("", "In development"), ("?", "Keys")]),
+	("help", 48, &[("", "In development"), ("?", "Keys")]),
 	(
 		"history",
 		14,

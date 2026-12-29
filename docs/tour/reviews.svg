@@ -24,15 +24,15 @@
 <rect x="12.0" y="84.0" width="445.2" height="18" fill="#56b6c2"/>
 <text x="45.6" y="97.0" textLength="25.2" fill="#14161a" font-weight="bold">Dec</text>
 <text x="79.2" y="97.0" textLength="25.2" fill="#14161a" font-weight="bold">29,</text>
-<text x="112.8" y="97.0" textLength="33.6" fill="#14161a" font-weight="bold">8:33</text>
-<text x="154.8" y="97.0" textLength="16.8" fill="#14161a" font-weight="bold">AM</text>
-<text x="180.0" y="97.0" textLength="8.4" fill="#14161a" font-weight="bold">·</text>
-<text x="196.8" y="97.0" textLength="50.4" fill="#14161a" font-weight="bold">refund</text>
-<text x="255.6" y="97.0" textLength="8.4" fill="#14161a" font-weight="bold">·</text>
-<text x="272.4" y="97.0" textLength="8.4" fill="#14161a" font-weight="bold">1</text>
-<text x="289.2" y="97.0" textLength="42.0" fill="#14161a" font-weight="bold">open,</text>
-<text x="339.6" y="97.0" textLength="8.4" fill="#14161a" font-weight="bold">2</text>
-<text x="356.4" y="97.0" textLength="33.6" fill="#14161a" font-weight="bold">done</text>
+<text x="112.8" y="97.0" textLength="42.0" fill="#14161a" font-weight="bold">12:54</text>
+<text x="163.2" y="97.0" textLength="16.8" fill="#14161a" font-weight="bold">PM</text>
+<text x="188.4" y="97.0" textLength="8.4" fill="#14161a" font-weight="bold">·</text>
+<text x="205.2" y="97.0" textLength="50.4" fill="#14161a" font-weight="bold">refund</text>
+<text x="264.0" y="97.0" textLength="8.4" fill="#14161a" font-weight="bold">·</text>
+<text x="280.8" y="97.0" textLength="8.4" fill="#14161a" font-weight="bold">1</text>
+<text x="297.6" y="97.0" textLength="42.0" fill="#14161a" font-weight="bold">open,</text>
+<text x="348.0" y="97.0" textLength="8.4" fill="#14161a" font-weight="bold">2</text>
+<text x="364.8" y="97.0" textLength="33.6" fill="#14161a" font-weight="bold">done</text>
 <path transform="translate(457.2 84.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(457.2 102.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <text x="482.4" y="115.0" textLength="58.8" fill="#d4d7dd" font-weight="bold">Refunds</text>
@@ -49,18 +49,18 @@
 <path transform="translate(457.2 120.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <text x="482.4" y="133.0" textLength="25.2" fill="#d4d7dd" opacity=".6">Dec</text>
 <text x="516.0" y="133.0" textLength="25.2" fill="#d4d7dd" opacity=".6">29,</text>
-<text x="549.6" y="133.0" textLength="33.6" fill="#d4d7dd" opacity=".6">8:33</text>
-<text x="591.6" y="133.0" textLength="16.8" fill="#d4d7dd" opacity=".6">AM</text>
+<text x="549.6" y="133.0" textLength="42.0" fill="#d4d7dd" opacity=".6">12:54</text>
+<text x="600.0" y="133.0" textLength="16.8" fill="#d4d7dd" opacity=".6">PM</text>
 <text x="45.6" y="151.0" textLength="25.2" fill="#d4d7dd" opacity=".6">Dec</text>
 <text x="79.2" y="151.0" textLength="25.2" fill="#d4d7dd" opacity=".6">29,</text>
-<text x="112.8" y="151.0" textLength="33.6" fill="#d4d7dd" opacity=".6">8:33</text>
-<text x="154.8" y="151.0" textLength="16.8" fill="#d4d7dd" opacity=".6">AM</text>
-<text x="180.0" y="151.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
-<text x="196.8" y="151.0" textLength="50.4" fill="#d4d7dd" opacity=".6">totals</text>
-<text x="255.6" y="151.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
-<text x="272.4" y="151.0" textLength="25.2" fill="#d4d7dd" opacity=".6">all</text>
-<text x="306.0" y="151.0" textLength="42.0" fill="#d4d7dd" opacity=".6">dealt</text>
-<text x="356.4" y="151.0" textLength="33.6" fill="#d4d7dd" opacity=".6">with</text>
+<text x="112.8" y="151.0" textLength="42.0" fill="#d4d7dd" opacity=".6">12:54</text>
+<text x="163.2" y="151.0" textLength="16.8" fill="#d4d7dd" opacity=".6">PM</text>
+<text x="188.4" y="151.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
+<text x="205.2" y="151.0" textLength="50.4" fill="#d4d7dd" opacity=".6">totals</text>
+<text x="264.0" y="151.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
+<text x="280.8" y="151.0" textLength="25.2" fill="#d4d7dd" opacity=".6">all</text>
+<text x="314.4" y="151.0" textLength="42.0" fill="#d4d7dd" opacity=".6">dealt</text>
+<text x="364.8" y="151.0" textLength="33.6" fill="#d4d7dd" opacity=".6">with</text>
 <path transform="translate(457.2 138.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <text x="482.4" y="151.0" textLength="33.6" fill="#d4d7dd" opacity=".6">opus</text>
 <text x="524.4" y="151.0" textLength="16.8" fill="#d4d7dd" opacity=".6">at</text>
@@ -76,7 +76,7 @@
 <text x="549.6" y="169.0" textLength="16.8" fill="#d4d7dd" opacity=".6">at</text>
 <text x="574.8" y="169.0" textLength="25.2" fill="#d4d7dd" opacity=".6">its</text>
 <text x="608.4" y="169.0" textLength="33.6" fill="#d4d7dd" opacity=".6">end:</text>
-<text x="650.4" y="169.0" textLength="33.6" fill="#d4d7dd" opacity=".6">12.2</text>
+<text x="650.4" y="169.0" textLength="33.6" fill="#d4d7dd" opacity=".6">12.3</text>
 <text x="692.4" y="169.0" textLength="25.2" fill="#d4d7dd" opacity=".6">KB:</text>
 <text x="726.0" y="169.0" textLength="33.6" fill="#d4d7dd" opacity=".6">12.1</text>
 <text x="768.0" y="169.0" textLength="16.8" fill="#d4d7dd" opacity=".6">KB</text>
@@ -84,7 +84,7 @@
 <text x="818.4" y="169.0" textLength="25.2" fill="#d4d7dd" opacity=".6">the</text>
 <text x="852.0" y="169.0" textLength="42.0" fill="#d4d7dd" opacity=".6">run's</text>
 <text x="902.4" y="169.0" textLength="58.8" fill="#d4d7dd" opacity=".6">folder,</text>
-<text x="969.6" y="169.0" textLength="25.2" fill="#d4d7dd" opacity=".6">172</text>
+<text x="969.6" y="169.0" textLength="25.2" fill="#d4d7dd" opacity=".6">194</text>
 <text x="28.8" y="187.0" textLength="8.4" fill="#d4d7dd" opacity=".6">✓</text>
 <text x="45.6" y="187.0" textLength="42.0" fill="#d4d7dd">Limit</text>
 <text x="96.0" y="187.0" textLength="25.2" fill="#d4d7dd">how</text>
@@ -100,16 +100,14 @@
 <text x="591.6" y="187.0" textLength="33.6" fill="#d4d7dd" opacity=".6">copy</text>
 <text x="45.6" y="205.0" textLength="25.2" fill="#d4d7dd" opacity=".6">Dec</text>
 <text x="79.2" y="205.0" textLength="25.2" fill="#d4d7dd" opacity=".6">29,</text>
-<text x="112.8" y="205.0" textLength="33.6" fill="#d4d7dd" opacity=".6">8:33</text>
-<text x="154.8" y="205.0" textLength="16.8" fill="#d4d7dd" opacity=".6">AM</text>
-<text x="180.0" y="205.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
-<text x="196.8" y="205.0" textLength="42.0" fill="#d4d7dd" opacity=".6">login</text>
-<text x="247.2" y="205.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
-<text x="264.0" y="205.0" textLength="25.2" fill="#d4d7dd" opacity=".6">all</text>
-<text x="297.6" y="205.0" textLength="42.0" fill="#d4d7dd" opacity=".6">dealt</text>
-<text x="348.0" y="205.0" textLength="42.0" fill="#d4d7dd" opacity=".6">with,</text>
-<text x="398.4" y="205.0" textLength="8.4" fill="#d4d7dd" opacity=".6">2</text>
-<text x="415.2" y="205.0" textLength="33.6" fill="#d4d7dd" opacity=".6">done</text>
+<text x="112.8" y="205.0" textLength="42.0" fill="#d4d7dd" opacity=".6">12:54</text>
+<text x="163.2" y="205.0" textLength="16.8" fill="#d4d7dd" opacity=".6">PM</text>
+<text x="188.4" y="205.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
+<text x="205.2" y="205.0" textLength="42.0" fill="#d4d7dd" opacity=".6">login</text>
+<text x="255.6" y="205.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
+<text x="272.4" y="205.0" textLength="25.2" fill="#d4d7dd" opacity=".6">all</text>
+<text x="306.0" y="205.0" textLength="42.0" fill="#d4d7dd" opacity=".6">dealt</text>
+<text x="356.4" y="205.0" textLength="33.6" fill="#d4d7dd" opacity=".6">with</text>
 <path transform="translate(457.2 192.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <text x="482.4" y="205.0" textLength="75.6" fill="#d4d7dd" opacity=".6">Worktree:</text>
 <text x="566.4" y="205.0" textLength="50.4" fill="#d4d7dd" opacity=".6">refund</text>

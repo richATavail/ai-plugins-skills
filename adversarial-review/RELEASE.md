@@ -1,5 +1,14 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.25.0**
+
+- **Copy text with the mouse:** drag over it, and it is copied when you let go, over SSH too where your terminal allows it. In a text field Shift with an arrow marks, Ctrl-C copies and Ctrl-X cuts. Only what is in view can be marked; `y` copies the whole of what is selected.
+- `background` in the view's settings takes any color. foreman 0.8.0 lets you pick all colors from a list.
+- **After an update a chat says what to do.** Where it can no longer start its program, since the update took the old version's folder away, it names `/reload-plugins`. Before, it gave the system's bare error.
+- Several chats that start together after an update no longer delete each other's copy of the program.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew.
+
 **New in 0.24.0**
 
 - **`adversarial-review settings`** prints what is set, which file it comes from, and what does not count. foreman 0.7.0 shows and changes it on a page.

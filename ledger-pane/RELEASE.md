@@ -1,5 +1,15 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.10.0**
+
+- **Edit your last message on a question** in the terminal view, with `e`, until an agent has it. While you do, it is held back.
+- **Copy text with the mouse:** drag over it, and it is copied when you let go, over SSH too where your terminal allows it. In a text field Shift with an arrow marks, Ctrl-C copies and Ctrl-X cuts. Only what is in view can be marked; `y` copies the whole of what is selected.
+- `background` in the view's settings takes any color. foreman 0.8.0 lets you pick all colors from a list.
+- **After an update a chat says what to do.** Where it can no longer start its program, since the update took the old version's folder away, it names `/reload-plugins`. Before, it gave the system's bare error.
+- Several chats that start together after an update no longer delete each other's copy of the program.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew. The ledger gets a new form; versions that could use it before still can.
+
 **New in 3.9.0**
 
 - **Threads.** The questions you put down for the agent, with all that was said on each, are now called that: on the tab in the terminal view, and behind `l` in the pane. The keys are the same.
