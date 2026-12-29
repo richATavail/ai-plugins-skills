@@ -136,7 +136,7 @@ should have had, or with one that failed, the session is asked once why, and its
 - **It shows the topic of the work at hand**: the one that the coordinating session is in, and what a piece waits for. A line says how
   much is left out, by topic, and `T` shows all.
 - **What work costs** is shown where [Claude is billed by use](#what-work-costs).
-- `g` shows [the plan](#the-plan), `s` what happened and your standing approvals, `p` the sessions, `P` other projects, `m` [this computer](#what-the-computer-is-busy-with), `w` [the worktrees](#the-projects-worktrees), `?` every key and the versions, also whether a newer foreman was installed since you opened the view.
+- `g` shows [the plan](#the-plan), `s` what happened and your standing approvals, `p` the sessions, `P` other projects, `m` [this computer](#what-the-computer-is-busy-with), `w` [the worktrees](#the-projects-worktrees), `,` [the settings](#seeing-what-is-set), `?` every key and the versions, also whether a newer foreman was installed since you opened the view.
 
 It fits a window of 40 by 8 and up; `v` puts the boxes side by side or one above the other.
 
@@ -397,7 +397,8 @@ how = "Run every build and test like this, and change into your copy first, not 
 
 ## Settings
 
-You need none to begin. There are three files; `foreman settings` prints what is in force and what was not understood.
+You need none to begin. There are three files; `foreman settings` prints what is in force and what was not understood,
+and `,` in the view [shows it with where each value comes from](#seeing-what-is-set).
 
 | File | For |
 |---|---|
@@ -473,6 +474,15 @@ build_folders = ["out"]
 [after_landing]                 # what the session is reminded of after every landing
 do = ["Close its tickets"]
 ```
+
+### Seeing what is set
+
+`,` in foreman's view shows the settings of foreman, the ledger and the reviews on one page. It begins with what somebody set, each with
+whose word it is: **you, everywhere**, **this project, for all**, or **you, in this project**. The selected one says what it does and what it
+takes the place of. `s` adds all that is as it comes, `/` searches, and Enter opens the file at that line.
+
+At the end stands what does not count: a name that no setting has, or what a project's file may not set. The page is for you; no
+session or agent gets it from foreman. `ledger-pane settings` and `adversarial-review settings` print the same for each alone.
 
 ### Let Claude help you decide
 

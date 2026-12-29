@@ -11,6 +11,7 @@ use std::{
 };
 
 use rusqlite::{Connection, OptionalExtension, params};
+use tool_screen::settings::Listing;
 
 use super::{
 	load::{Load, Scale},
@@ -27,6 +28,7 @@ use crate::{
 		Link,
 		tickets::{self, Ticket},
 	},
+	listing,
 	piece::{self, Piece, PieceId, Subject, Which},
 	plan::{self, Listed, Look, Plan, PlanId},
 	plan_page,
@@ -123,6 +125,8 @@ pub(crate) struct Found {
 	pub(crate) newer: Option<String>,
 	/// The worktrees, once they are asked for.
 	pub(crate) trees: Seen,
+	/// The settings of the three tools, while they are shown.
+	pub(crate) settings: Vec<Listing>,
 }
 
 /// A plan in the list of the project's.
@@ -156,6 +160,8 @@ pub(crate) struct Wanted {
 	/// How often the worktrees were asked for anew; `None` where they are not
 	/// shown.
 	pub(crate) trees: Option<u32>,
+	/// Whether the settings are shown.
+	pub(crate) sets: bool,
 }
 
 /// What looking came to: of what was wanted, or why there is nothing.
@@ -349,6 +355,11 @@ fn look(
 		load: None,
 		newer: None,
 		trees: Seen::default(),
+		settings: if wanted.sets {
+			listing::all(home, Path::new(project))
+		} else {
+			Vec::new()
+		},
 		retired,
 		events: happened::last(read, project, None, EVENTS)?,
 		sessions,

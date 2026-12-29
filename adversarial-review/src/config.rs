@@ -83,6 +83,15 @@ pub(crate) struct Layer {
 	pub(crate) is_project: bool,
 }
 
+/// The defaults alone.
+pub(crate) fn shipped() -> Vec<Layer> {
+	vec![Layer {
+		name: "the defaults".to_owned(),
+		table: SHIPPED.parse().unwrap_or_default(),
+		is_project: false,
+	}]
+}
+
 /// Reads each file that is there, over the defaults.
 pub(crate) fn layers(
 	root: &Path,

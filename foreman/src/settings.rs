@@ -10,6 +10,7 @@
 use std::{collections::BTreeMap, fs, io, path::Path};
 
 use toml::{Table, Value};
+use tool_screen::settings::{Given, Origin, flat, words};
 
 use crate::{
 	editor::{Wish, Wishes, is_known},
@@ -111,6 +112,8 @@ pub struct Settings {
 	pub screens: Vec<Program>,
 	/// What was not understood or not allowed, each naming its file.
 	pub mistakes: Vec<String>,
+	/// What each file said that counts, in the order in which they are read.
+	pub given: Vec<(Vec<String>, Given)>,
 }
 
 impl Default for Settings {
@@ -147,6 +150,7 @@ impl Default for Settings {
 			open: Wishes::default(),
 			screens: Vec::new(),
 			mistakes: Vec::new(),
+			given: Vec::new(),
 		}
 	}
 }
@@ -165,6 +169,13 @@ impl Reading<'_> {
 	/// Notes that something in the file does not count.
 	fn wrong(&mut self, what: &str) {
 		self.into.mistakes.push(format!("{}: {what}", self.file));
+	}
+
+	/// Reads something, and gives what of it was wrong.
+	fn counts(&mut self, read: impl FnOnce(&mut Self)) -> Vec<String> {
+		let before = self.into.mistakes.len();
+		read(self);
+		self.into.mistakes[before..].to_vec()
 	}
 
 	/// A whole number from one on.
@@ -579,18 +590,73 @@ impl Settings {
 				return;
 			}
 		};
+		let origin = match file {
+			TRACKED => Origin::Project,
+			_ if is_tracked => Origin::Project,
+			LOCAL => Origin::Local,
+			_ => Origin::Own,
+		};
 		let mut reading = Reading {
 			into: self,
 			file,
 			is_tracked,
 		};
+		let said = |names: &[&str], value: &Value| {
+			let given = Given {
+				value: words(value),
+				origin,
+				file: Some(path.to_owned()),
+			};
+			(names.iter().map(|&it| it.to_owned()).collect(), given)
+		};
 		for (table, values) in &tables {
 			match values.as_table() {
-				_ if table == "screens" => reading.screens(values),
-				Some(values) if table == "open" => reading.open(values),
+				_ if table == "screens" => {
+					if reading.counts(|it| it.screens(values)).is_empty() {
+						let said = said(&["screens"], values);
+						reading.into.given.push(said);
+					}
+				}
+				Some(values) if table == "open" => {
+					let wrong = reading.counts(|it| it.open(values));
+					for (path, value) in flat(values) {
+						let own = path.last().map_or("", String::as_str);
+						if !wrong.iter().any(|it| it.contains(own)) {
+							let names = path.iter().map(String::as_str);
+							let names: Vec<&str> =
+								std::iter::once("open").chain(names).collect();
+							reading.into.given.push(said(&names, &value));
+						}
+					}
+				}
 				Some(values) => {
 					for (key, value) in values {
-						reading.set(table, key, value);
+						// One within another is set by itself, so that it is
+						// known of each whether it counts.
+						let parts = match value.as_table() {
+							Some(more) if !more.is_empty() => more
+								.iter()
+								.map(|(part, value)| {
+									let mut one = Table::new();
+									one.insert(part.clone(), value.clone());
+									let whole = Value::Table(one);
+									(Some(part.as_str()), value, whole)
+								})
+								.collect(),
+							_ => vec![(None, value, value.clone())],
+						};
+						for (part, value, whole) in parts {
+							let wrong =
+								reading.counts(|it| it.set(table, key, &whole));
+							if wrong.is_empty() {
+								let names: Vec<&str> = [table, key]
+									.into_iter()
+									.map(String::as_str)
+									.chain(part)
+									.collect();
+								reading.into.given.push(said(&names, value));
+							}
+						}
 					}
 				}
 				None => reading.wrong(&format!("there is no {table}")),

@@ -1802,3 +1802,52 @@ fn the_worktrees_are_counted_once_their_page_is_open() {
 	shown.see("Free: landed");
 	shown.quit();
 }
+
+/// The settings of all three tools are on one page, each with whose word it
+/// is, and lead to the line of their file.
+#[test]
+fn the_settings_say_which_file_each_comes_from() {
+	let project = Project::new();
+	project.piece("Side", "side", 1);
+	let own = project.home().join(".claude");
+	let text = format!("{}\n[limits]\nminutes = 240\n", common::ALONE);
+	fs::write(own.join("foreman.toml"), text).expect("it is written");
+	let shared = project.ground.root.join(".claude");
+	fs::create_dir_all(&shared).expect("it is made");
+	fs::write(shared.join("foreman.toml"), "[limits]\nminutes = 100\n")
+		.expect("it is written");
+	fs::write(
+		shared.join("adversarial-review.toml"),
+		"[defaults]\nreviewer_effort = \"max\"\n[agents]\nmay_start = true\n",
+	)
+	.expect("it is written");
+	let mut shown = Shown::of(&project.ground, (120, 44), None);
+	shown.see("In development");
+	let text = shown.press_for(",", "reviewer_effort");
+	let line = |text: &str, words: &str| -> String {
+		let mut lines = text.lines().filter(|it| it.contains(words));
+		lines.next().unwrap_or_default().to_owned()
+	};
+	let minutes = line(&text, "limits.minutes");
+	assert!(minutes.contains("100"), "{minutes}");
+	assert!(minutes.contains("this project, for all"), "{minutes}");
+	let wrong = ".claude/adversarial-review.toml: agents, which only counts";
+	assert!(text.contains(&format!("│ {wrong}")), "{text}");
+	assert!(
+		!text.contains("agents.silent_minutes"),
+		"nobody set it: {text}"
+	);
+	shown.keep("settings");
+	// The first that is set is `machine.wait_minutes`.
+	shown.press(DOWN);
+	shown.see("in place of 240 (you, everywhere), 180 (default)");
+	shown.press("s");
+	shown.see("All settings");
+	shown.see("machine.leaves_running");
+	shown.press("/");
+	shown.press("silent");
+	shown.press("\r");
+	let text = shown.see("agents.silent_minutes");
+	assert!(!text.contains("leaves_running"), "{text}");
+	shown.quit();
+}

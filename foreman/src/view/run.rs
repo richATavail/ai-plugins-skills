@@ -620,6 +620,7 @@ impl Running {
 				Screen::Worktrees | Screen::Worktree(_)
 			)
 			.then_some(self.control.round),
+			sets: self.control.screen == Screen::Settings,
 		};
 		if wanted != self.wanted {
 			self.wanted = wanted;
@@ -971,6 +972,7 @@ impl Running {
 					weighs: false,
 					helps: false,
 					trees: None,
+					sets: false,
 				};
 				self.found = None;
 				self.control.at_project(&self.wanted.project);
@@ -1383,6 +1385,7 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 		weighs: false,
 		helps: false,
 		trees: None,
+		sets: false,
 	};
 	let (ask, told) =
 		found::follow(home.to_owned(), record.clone(), wanted.clone());

@@ -15,6 +15,7 @@
 //! - `server` is the thin MCP layer over all of these.
 //! - [`plugin`] does for the plugin what it cannot do by itself.
 //! - [`named`] finds the files that a text names, and [`editor`] opens them.
+//! - [`listing`] shows a person what is set, and where.
 //! - [`view`] shows the ledger to the person, in a terminal.
 //!
 //! The rules are shared with the plugin as JSON cases, in
@@ -25,6 +26,7 @@ pub mod chats;
 pub mod editor;
 pub mod input;
 pub mod item;
+pub mod listing;
 pub mod named;
 pub mod plugin;
 pub mod project;

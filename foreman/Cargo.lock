@@ -2275,6 +2275,7 @@ dependencies = [
  "crossterm",
  "ratatui",
  "rustix",
+ "toml",
 ]
 
 [[package]]

@@ -195,7 +195,8 @@ muted    = { dim = false, text = "#8f97a5" }
 ```
 
 [`view.example.toml`](view.example.toml) has every setting, with what each colors: copy it
-there to start from. `ledger-pane view --looks` prints the settings in force, complete.
+there to start from. `ledger-pane view --looks` prints the settings in force, complete. `ledger-pane settings` prints
+everything that is set for the ledger, and by which file.
 
 | Tag | What it is on |
 |---|---|

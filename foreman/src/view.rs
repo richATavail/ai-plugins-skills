@@ -13,6 +13,7 @@ mod looks;
 mod paint;
 mod run;
 mod screens;
+mod sets;
 mod tabs;
 mod trees;
 mod wrap;

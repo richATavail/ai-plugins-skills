@@ -25,6 +25,7 @@ Usage:
   ledger-pane view --tab <tab>          show decisions, beads, tickets or threads
   ledger-pane view --topic <name>       show one topic of this project
   ledger-pane view --looks              print the view's looks, to change them
+  ledger-pane settings                  print what is set, and by which file
   ledger-pane read --project <folder> [--since <time>] [--id <id>]...
               [--ticket <name>]...      print its decisions as JSON: those that
                                         are open, settled since, or named; and
@@ -49,6 +50,8 @@ enum Asked {
 	Read(Option<PathBuf>, Wanted),
 	/// The view's looks.
 	Looks,
+	/// What is set, and by which file.
+	Settings,
 	/// To do this job for the Claude Code plugin. It is no part of how people
 	/// use the program, so [`USAGE`] says nothing of it.
 	Plugin(String),
@@ -71,6 +74,7 @@ fn asked(
 			let job = arguments.next().unwrap_or_default();
 			return Ok(Asked::Plugin(job.to_string_lossy().into_owned()));
 		}
+		Some("settings") => return Ok(Asked::Settings),
 		Some("read") => return reading(arguments),
 		Some("mcp") => false,
 		Some("view") => true,
@@ -212,6 +216,12 @@ fn run(asked: Asked) -> Result<(), String> {
 			io::stdin().lock(),
 			io::stdout().lock(),
 		),
+		Asked::Settings => {
+			let home = env::home_dir().filter(|it| !it.as_os_str().is_empty());
+			let home = home.ok_or("Your home folder is not known.")?;
+			print!("{}", ledger_pane::listing::listing(&home).page());
+			Ok(())
+		}
 		Asked::Looks => {
 			let settings = settings_at()?;
 			let (looks, mistakes) = ledger_pane::view::looks_in_force(

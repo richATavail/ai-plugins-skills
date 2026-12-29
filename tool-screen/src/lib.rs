@@ -7,6 +7,8 @@
 //! program can arrange for only once. So a [`Screen`] never touches the
 //! terminal, and asks for what it needs with a [`Want`].
 
+pub mod settings;
+
 use std::{collections::VecDeque, io, process::Command, time::Duration};
 
 use ratatui::{

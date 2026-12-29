@@ -8,7 +8,7 @@ use std::{
 	time::SystemTime,
 };
 
-use adversarial_review::{job, read, view};
+use adversarial_review::{git, job, listing, read, view};
 
 /// How the program is used, as `--help` gives it.
 const USAGE: &str = "\
@@ -17,6 +17,7 @@ adversarial-review: keeps the runs of an adversarial review
 Usage:
   adversarial-review view          show this project's reviews in this terminal
   adversarial-review view --looks  print the view's looks, to change them
+  adversarial-review settings      print what is set here, and by which file
   adversarial-review read --project <folder>
                                    print the project's reviews as JSON
   adversarial-review --version
@@ -75,6 +76,15 @@ fn run(arguments: &[String]) -> Result<Option<String>, String> {
 		["view"] => return show(false).map(|()| None),
 		["view", "--from-foreman"] => return show(true).map(|()| None),
 		["view", "--looks"] => return looks().map(|()| None),
+		["settings"] => {
+			let (home, _) = settings()?;
+			let here = env::current_dir().map_err(|error| {
+				format!("this folder cannot be read: {error}")
+			})?;
+			let root = git::root(&here)?.unwrap_or(here);
+			let page = listing::listing(&root, &home).page();
+			return Ok(Some(page.trim_end().to_owned()));
+		}
 		["read", "--project", project] => {
 			let (home, _) = settings()?;
 			let project = Path::new(project);

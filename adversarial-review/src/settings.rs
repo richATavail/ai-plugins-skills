@@ -164,6 +164,11 @@ fn kind(place: &[&str]) -> Option<Kind> {
 	})
 }
 
+/// Whether there is a setting at a place, which is no table of more.
+pub(crate) fn is_known(place: &[&str]) -> bool {
+	kind(place).is_some_and(|it| !matches!(it, Kind::More))
+}
+
 /// A list of texts, if it is one.
 fn texts(value: &Value) -> Option<Vec<&str>> {
 	value.as_array()?.iter().map(Value::as_str).collect()
@@ -306,10 +311,14 @@ fn text<'a>(table: &'a Table, place: &[&str]) -> Option<&'a str> {
 	at(table, place)?.as_str()
 }
 
-/// The names of what a table holds, for a refusal.
+/// The names of what a table holds, for a refusal: by the alphabet, since a
+/// table is in the order of its file or not, by which program this is part of.
 fn names(table: &Table, key: &str) -> Vec<String> {
 	let held = table.get(key).and_then(Value::as_table);
-	held.map_or_else(Vec::new, |held| held.keys().cloned().collect())
+	let mut names: Vec<String> =
+		held.map_or_else(Vec::new, |held| held.keys().cloned().collect());
+	names.sort();
+	names
 }
 
 /// A model as it is told: a project's file may have one's name stand for
@@ -385,7 +394,9 @@ fn checklist(table: &Table, name: &str) -> Result<Checklist, String> {
 	let lines = own.iter().filter_map(|(name, focus)| {
 		focus.as_str().map(|focus| (name.clone(), focus.to_owned()))
 	});
-	Ok(Checklist::Own(lines.collect()))
+	let mut lines: Vec<(String, String)> = lines.collect();
+	lines.sort();
+	Ok(Checklist::Own(lines))
 }
 
 /// What tells a project from others: its repository, which all its worktrees
@@ -583,6 +594,11 @@ impl Settings {
 			program,
 			building,
 		})
+	}
+
+	/// Each key that does nothing, with its file.
+	pub(crate) fn unknown(&self) -> &[String] {
+		&self.unknown
 	}
 
 	/// What the person set to be run in a review of this project.

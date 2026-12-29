@@ -30,7 +30,7 @@
 //! - `launch` starts a review and says whom to launch for it.
 //! - [`target`] works out which files a review is to read.
 //! - [`config`] is what a person set for it, and [`settings`] what a review
-//!   is done with by that.
+//!   is done with by that; [`listing`] shows a person what holds and why.
 //! - [`view`] shows the runs of a project in a terminal.
 //! - [`git`] asks git where a project begins.
 //!
@@ -57,6 +57,7 @@ pub mod job;
 pub mod json;
 mod launch;
 pub mod left;
+pub mod listing;
 pub mod look;
 pub mod note;
 pub mod pair;

@@ -37,7 +37,7 @@ review to a Claude chat that is open. The plugin's README tells
 
 To change its colors and layout, copy [`view.example.toml`](view.example.toml) to
 `~/.claude/adversarial-review/view.toml`. `adversarial-review view --looks` prints the
-settings in force.
+looks in force, and `adversarial-review settings` everything else that is set here, and by which file.
 
 ## For other programs
 

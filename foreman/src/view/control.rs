@@ -72,6 +72,8 @@ pub(crate) enum Screen {
 	Worktrees,
 	/// One of them, by its folder.
 	Worktree(String),
+	/// The settings of the three tools.
+	Settings,
 	/// The end of a job's log.
 	Log {
 		/// What it is of.
@@ -286,6 +288,8 @@ pub(crate) struct Control {
 	/// How often the worktrees were to be counted anew since their page was
 	/// opened.
 	pub(crate) round: u32,
+	/// Whether the settings are shown that nobody set.
+	pub(crate) has_defaults: bool,
 	/// How the person wants the boxes, where they said.
 	pub(crate) is_stacked: Option<bool>,
 	/// How the boxes stand now.
@@ -322,6 +326,7 @@ impl Control {
 			search: String::new(),
 			picked: Picked::default(),
 			round: 0,
+			has_defaults: false,
 			is_stacked: None,
 			stands_stacked: false,
 			is_first: true,
@@ -789,6 +794,9 @@ impl Control {
 					self.go(Screen::Piece(id));
 				}
 			}
+			Key::Setting(tool, name) => {
+				return self.open_setting(found, tool, &name);
+			}
 			Key::Wave(_)
 			| Key::Tree(_)
 			| Key::Tab(_)
@@ -799,6 +807,35 @@ impl Control {
 			| Key::Session(_) => {}
 		}
 		None
+	}
+
+	/// Opens the file with the last word on a setting, where that stands.
+	fn open_setting(
+		&mut self,
+		found: &Found,
+		tool: &str,
+		name: &str,
+	) -> Option<Act> {
+		let listing = found.settings.iter().find(|it| it.tool == tool)?;
+		let mut all = listing.settings.iter();
+		let setting = all.find(|it| it.name() == name)?;
+		let Some(file) = setting.file() else {
+			self.say("No file sets it: it is as it comes.", false);
+			return None;
+		};
+		let text = std::fs::read_to_string(file).unwrap_or_default();
+		// One of the person's own is in no project that an editor is to open.
+		let root = PathBuf::from(&self.project);
+		let folder = if file.starts_with(&root) {
+			root
+		} else {
+			std::env::home_dir().unwrap_or(root)
+		};
+		Some(Act::File(Place {
+			folder,
+			file: file.to_owned(),
+			line: tool_screen::settings::line_of(&text, &setting.path),
+		}))
 	}
 
 	/// Opens the reviews of the piece that is shown.
@@ -985,10 +1022,14 @@ impl Control {
 			KeyCode::Char('?') => self.toggle(Screen::Help),
 			KeyCode::Char('g') => self.toggle(Screen::Plan),
 			KeyCode::Char('h') => self.toggle(Screen::History),
+			KeyCode::Char('s') if self.screen == Screen::Settings => {
+				self.has_defaults = !self.has_defaults;
+			}
 			KeyCode::Char('s') => self.toggle(Screen::Happened),
 			KeyCode::Char('p') => self.toggle(Screen::Sessions),
 			KeyCode::Char('P') => self.toggle(Screen::Projects),
 			KeyCode::Char('m') => self.toggle(Screen::Load),
+			KeyCode::Char(',') => self.toggle(Screen::Settings),
 			KeyCode::Char('w') => {
 				self.round = 0;
 				self.toggle(Screen::Worktrees);
@@ -1019,7 +1060,12 @@ impl Control {
 				self.picked = Picked::default();
 				self.selected = Some(Key::Clean(0));
 			}
-			KeyCode::Char('/') if self.screen == Screen::History => {
+			KeyCode::Char('/')
+				if matches!(
+					self.screen,
+					Screen::History | Screen::Settings
+				) =>
+			{
 				self.over = Some(Over::Search);
 			}
 			code => return found.and_then(|found| self.act_key(code, found)),
@@ -1133,6 +1179,9 @@ impl Control {
 		}
 		match (code, self.selected.clone()) {
 			(KeyCode::Enter, _) => return self.open(found),
+			(KeyCode::Char('o'), Some(Key::Setting(tool, name))) => {
+				return self.open_setting(found, tool, &name);
+			}
 			(KeyCode::Char('o'), Some(Key::Tree(folder))) => {
 				let folder = PathBuf::from(folder);
 				return Some(Act::File(Place {

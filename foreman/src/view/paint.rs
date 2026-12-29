@@ -65,6 +65,8 @@ pub(crate) enum Key {
 	Share(Whose),
 	/// A worktree, by its folder.
 	Tree(String),
+	/// A setting, by its tool and its name.
+	Setting(&'static str, String),
 	/// A tab, which is clicked and never selected.
 	Tab(Tab),
 }

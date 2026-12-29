@@ -14,7 +14,7 @@ use super::{
 	load::{Load, Share, Whose},
 	looks::Tag,
 	paint::{Band, Key, Panel, Part, Row, Sheet, Tab, Tabs, part},
-	trees,
+	sets, trees,
 	wrap::{width, wrap},
 };
 use crate::{
@@ -2394,7 +2394,7 @@ fn projects(found: &Found) -> Vec<Band> {
 
 /// The screens by the key that leads there, each with what it is good for:
 /// whoever asks for help may not know that there is one for what they look for.
-const SCREENS: [(&str, &str); 11] = [
+const SCREENS: [(&str, &str); 12] = [
 	(
 		"Esc",
 		"back, up to the board: what is under way, and what waits for you",
@@ -2426,6 +2426,10 @@ const SCREENS: [(&str, &str); 11] = [
 	(
 		"w",
 		"the worktrees: which are in use or free, and how much disk they take",
+	),
+	(
+		",",
+		"the settings of all three tools, and which file each comes from",
 	),
 ];
 
@@ -2658,6 +2662,11 @@ fn keys(screen: &Screen) -> Vec<Named> {
 			vec![BACK, NEXT, OPEN, open, COUNT, HELP, QUIT]
 		}
 		Screen::Worktree(_) => vec![BACK, NEXT, FILE, COUNT, HELP, QUIT],
+		Screen::Settings => {
+			let open = ("Enter open its file", OPEN.1);
+			let others = letter("s with the defaults, or without", 's');
+			vec![BACK, open, others, letter("/ search", '/'), HELP, QUIT]
+		}
 		Screen::Log { .. } | Screen::Text { .. } => {
 			vec![BACK, up, down, page_up, page_down, FILE, HELP, QUIT]
 		}
@@ -2948,6 +2957,7 @@ pub(crate) fn sheet(
 		Screen::Programs(_) => "programs",
 		Screen::Worktrees => "Worktrees",
 		Screen::Worktree(_) => "worktree",
+		Screen::Settings => "Settings",
 		Screen::Log { title, .. } | Screen::Text { title, .. } => title,
 		Screen::Help => "Help",
 	};
@@ -2999,6 +3009,9 @@ pub(crate) fn sheet(
 		(Screen::Projects, Some(found)) => projects(found),
 		(Screen::Load, Some(found)) => computer(found, room),
 		(Screen::Programs(whose), Some(found)) => programs(found, whose),
+		(Screen::Settings, Some(found)) => {
+			sets::all(&found.settings, control, room.wide)
+		}
 		(Screen::Worktrees, Some(found)) => {
 			trees::all(&found.trees, found.state.now, room.wide)
 		}

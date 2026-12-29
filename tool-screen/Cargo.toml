@@ -11,6 +11,8 @@ publish = false
 [dependencies]
 # Gives the events that a screen takes and the frame that it draws into.
 ratatui = "0.30.2"
+# The files in which people set something.
+toml = { version = "1", features = ["preserve_order"] }
 
 [target.'cfg(unix)'.dependencies]
 # Named only to have it wait for keys in its other way: the usual one leaves a
