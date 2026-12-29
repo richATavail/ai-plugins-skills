@@ -68,7 +68,8 @@ fn project(at: &Path) -> Outcome<()> {
 	Ok(())
 }
 
-/// Has a session use the plugins, and looks at what came of it.
+/// Has a session use the plugins, and looks at what came of it. Whether the
+/// person's own records were touched is the last.
 pub(crate) fn check(work: &Path, plugins: &Path) -> Outcome<Vec<Finding>> {
 	let at = work.join("harbor-app");
 	project(&at)?;
@@ -108,6 +109,7 @@ pub(crate) fn check(work: &Path, plugins: &Path) -> Outcome<Vec<Finding>> {
 	));
 	match ran {
 		Ok(said) => {
+			fs::write(work.join("session.jsonl"), &said)?;
 			found.extend(tools(&said));
 			found.extend(records(&home_in(work)));
 		}

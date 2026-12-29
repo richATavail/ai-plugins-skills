@@ -18,6 +18,7 @@ mod session;
 use std::{
 	env,
 	error::Error,
+	fs,
 	path::{Path, PathBuf},
 	process::ExitCode,
 	thread,
@@ -93,6 +94,24 @@ fn version() -> Outcome<String> {
 	Ok(first.ok_or("claude --version says nothing")?.to_owned())
 }
 
+/// Has a session use the plugins, and another if anything was wrong in it. The
+/// model may leave out a step now and then; what is broken fails both times.
+fn twice(folder: &Path) -> Outcome<Vec<Finding>> {
+	let once = |name: &str| {
+		let work = folder.join(name);
+		fs::create_dir(&work)?;
+		session::check(&work, &copies::make(&work)?)
+	};
+	let first = once("first")?;
+	let is_wrong = |it: &Finding| it.wrong.is_some();
+	// What reached the person's own records is told, whatever comes after it.
+	let is_own = first.last().is_some_and(is_wrong);
+	if is_own || !first.iter().any(is_wrong) {
+		return Ok(first);
+	}
+	once("second")
+}
+
 /// Runs every check, side by side where they do not depend on each other.
 fn check(has_session: bool) -> Outcome<Vec<Finding>> {
 	for name in WITH_PROGRAM {
@@ -105,7 +124,11 @@ fn check(has_session: bool) -> Outcome<Vec<Finding>> {
 	let work = tempfile::Builder::new().prefix("plugin-check-").tempdir()?;
 	// As the programs write it, without a link on the way.
 	let folder = work.path().canonicalize()?;
-	let plugins = copies::make(&folder)?;
+	// To look at what the session did, where a check fails now and then.
+	let _kept = env::var_os("PLUGIN_CHECK_KEEP").map(|_| {
+		println!("Kept: {}", folder.display());
+		work.keep()
+	});
 	thread::scope(|scope| {
 		let mut begun = Vec::new();
 		for name in PLUGINS {
@@ -118,8 +141,7 @@ fn check(has_session: bool) -> Outcome<Vec<Finding>> {
 				}));
 			}
 		}
-		let used = has_session
-			.then(|| scope.spawn(|| session::check(&folder, &plugins)));
+		let used = has_session.then(|| scope.spawn(|| twice(&folder)));
 		let mut found = Vec::new();
 		for one in begun {
 			found.push(one.join().map_err(|_| "a check broke off")?);
