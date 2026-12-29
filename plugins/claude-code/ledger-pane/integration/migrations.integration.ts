@@ -132,6 +132,14 @@ test('opens racing over the third schema all succeed', async () => {
   assert.equal((await run('SELECT seq FROM events;')).length, 6)
 })
 
+/**
+ * Whether these are the versions that several opens at once may have copied of
+ * a ledger of schema `first`: that one, and for an open that comes between two
+ * steps of another, what it then finds.
+ */
+const areCopiesOf = (copied: readonly number[], first: number): boolean =>
+  copied.includes(first) && copied.every(version => version >= first && version < SCHEMA_VERSION)
+
 // The steps after the fourth schema only add, and an older version goes on
 // using the ledger: nothing that was there may change, in any row.
 test('the fourth schema migrates, every row as it was', async () => {
@@ -148,8 +156,7 @@ test('the fourth schema migrates, every row as it was', async () => {
   const copied: number[] = []
   await Promise.all(Array.from({ length: 6 }, () => open(run, async version => void copied.push(version))))
   assert.equal(await versionOf(run), SCHEMA_VERSION)
-  // One that comes between the two steps copies what it then finds.
-  assert.ok(copied.includes(4) && copied.every(version => version === 4 || version === 5))
+  assert.ok(areCopiesOf(copied, 4), String(copied))
   const events = (before.events as object[]).map(row => ({ ...row, is_from_pane: 0 }))
   assert.deepEqual(await all(), { ...before, events })
   assert.deepEqual((await load(run)).batch, { isOn: false, held: 0 })
@@ -162,7 +169,7 @@ test('the fifth schema migrates, once, after a copy', async () => {
   const copied: number[] = []
   await Promise.all(Array.from({ length: 4 }, () => open(run, async version => void copied.push(version))))
   assert.equal(await versionOf(run), SCHEMA_VERSION)
-  assert.ok(copied.length > 0 && copied.every(version => version === 5))
+  assert.ok(areCopiesOf(copied, 5), String(copied))
   const { batch, questions } = await load(run)
   assert.deepEqual([batch.isOn, questions], [true, []])
 })
@@ -175,7 +182,7 @@ test('the sixth schema migrates, once, after a copy', async () => {
   const copied: number[] = []
   await Promise.all(Array.from({ length: 4 }, () => open(run, async version => void copied.push(version))))
   assert.equal(await versionOf(run), SCHEMA_VERSION)
-  assert.ok(copied.length > 0 && copied.every(version => version === 6))
+  assert.ok(areCopiesOf(copied, 6), String(copied))
   assert.deepEqual((await load(run)).questions.map(one => [one.id, one.isHeld]), [[id, false]])
 })
 
