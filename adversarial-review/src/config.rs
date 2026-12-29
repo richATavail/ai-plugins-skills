@@ -7,6 +7,7 @@ use std::{
 };
 
 use toml::{Table, Value};
+use tool_screen::settings::change;
 
 use crate::{
 	path::{as_stored, real},
@@ -26,14 +27,14 @@ pub struct Settings {
 }
 
 /// A settings file in a folder; `ending` is what its name has at the end.
-fn file_in(folder: &Path, ending: &str) -> PathBuf {
+pub(crate) fn file_in(folder: &Path, ending: &str) -> PathBuf {
 	folder
 		.join(".claude")
 		.join(format!("adversarial-review{ending}"))
 }
 
 /// The person's own file for every project.
-fn own_file(home: &Path) -> PathBuf {
+pub(crate) fn own_file(home: &Path) -> PathBuf {
 	file_in(home, ".toml")
 }
 
@@ -113,12 +114,12 @@ pub(crate) fn layers(
 	let all = own.clone().into_iter().chain(project);
 	for path in all {
 		let is_project = !is_own(&path);
-		if !path.is_file() {
+		if !change::is_there(&path) {
 			continue;
 		}
 		let name = path.display().to_string();
-		let text = fs::read_to_string(&path)
-			.map_err(|error| format!("{name}: {error}"))?;
+		let text =
+			change::read(&path).map_err(|error| format!("{name}: {error}"))?;
 		let table = text.parse().map_err(|error: toml::de::Error| {
 			// All of it, with the place in the file drawn, is many lines.
 			let line = error.span().map_or(1, |at| {
@@ -218,7 +219,7 @@ pub(crate) fn text(
 	key: &str,
 ) -> Set {
 	let read = |path: &PathBuf| {
-		let config: Table = fs::read_to_string(path).ok()?.parse().ok()?;
+		let config: Table = change::read(path).ok()?.parse().ok()?;
 		let value: &Value = config.get(table)?.get(key)?;
 		let text = value.as_str()?;
 		(!text.trim().is_empty()).then(|| text.to_owned())

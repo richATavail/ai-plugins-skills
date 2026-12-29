@@ -74,6 +74,10 @@ y writes it   Esc leaves it
 - The ledger's three options are Claude Code's. They are shown with the command that
   changes them, `/plugin`, and not written by foreman.
 
+**What building it showed.** The value is typed or picked first, and then for whom. Whether a file may set it can depend on the value:
+a project's file may lower a limit and not raise it. So all are offered, and one that does not count is
+refused in the tool's own words. To know that, the tool reads its settings as if the file held the new text already.
+
 ## Step 3: giving settings to a project, or another computer
 
 Most of an export is there already: `.claude/foreman.toml` and

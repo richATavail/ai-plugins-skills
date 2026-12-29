@@ -488,6 +488,16 @@ do = ["Close its tickets"]
 whose word it is: **you, everywhere**, **this project, for all**, or **you, in this project**. The selected one says what it does and what it
 takes the place of. `s` adds all that is as it comes, `/` searches, and Enter opens the file at that line.
 
+`e` changes the selected one. You type or pick the value, and Tab says for whom it is to count: that picks the file. Before anything
+is written you see the lines that go and those that come, and only a `y` writes them.
+
+- Nothing else in the file changes: comments, order and spaces stay.
+- What the tool would not take is refused there, in its own words, such as a program that a project's file names.
+- A file that was changed meanwhile is left as it is.
+- An empty value, or `not set`, takes the setting out of that file.
+- Some are more than a line, such as the tabs of other programs: write those in their file, which `o` opens. The ledger's own three
+  options are kept by Claude Code, and `/plugin` there changes them.
+
 At the end stands what does not count: a name that no setting has, or what a project's file may not set. The page is for you; no
 session or agent gets it from foreman. `ledger-pane settings` and `adversarial-review settings` print the same for each alone.
 

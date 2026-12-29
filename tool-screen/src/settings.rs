@@ -11,6 +11,10 @@ use std::{
 
 use toml::{Table, Value};
 
+pub mod change;
+
+use change::{Form, IN_ITS_FILE, typed};
+
 /// Who said something, the least weight first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Origin {
@@ -42,10 +46,47 @@ impl Origin {
 pub struct Given {
 	/// It, in words.
 	pub value: String,
+	/// It, as a person types it; empty where nothing is set.
+	pub typed: String,
 	/// Who says it.
 	pub origin: Origin,
 	/// The file; `None` for a default.
 	pub file: Option<PathBuf>,
+}
+
+impl Given {
+	/// What a tool begins with.
+	#[must_use]
+	pub fn default(value: &Value) -> Self {
+		Self {
+			value: words(value),
+			typed: typed(value),
+			origin: Origin::Default,
+			file: None,
+		}
+	}
+
+	/// That nothing is set to begin with, and what that means.
+	#[must_use]
+	pub fn unset(means: &str) -> Self {
+		Self {
+			value: means.to_owned(),
+			typed: String::new(),
+			origin: Origin::Default,
+			file: None,
+		}
+	}
+
+	/// What a file says.
+	#[must_use]
+	pub fn by(value: &Value, origin: Origin, file: PathBuf) -> Self {
+		Self {
+			value: words(value),
+			typed: typed(value),
+			origin,
+			file: Some(file),
+		}
+	}
 }
 
 /// A setting.
@@ -60,6 +101,8 @@ pub struct Setting {
 	pub given: Vec<Given>,
 	/// What it does, in a sentence.
 	pub about: &'static str,
+	/// How a person gives it.
+	pub form: Form,
 }
 
 impl Setting {
@@ -91,6 +134,11 @@ pub struct Listing {
 	pub settings: Vec<Setting>,
 	/// What in the files does not count, each naming its file.
 	pub mistakes: Vec<String>,
+	/// Why none of them counts, as the tool does nothing until that is right.
+	pub broken: Option<String>,
+	/// The files that can set something, by whose word they are, also those that
+	/// are not there; none where the page does not change any.
+	pub files: Vec<(Origin, PathBuf)>,
 }
 
 impl Listing {
@@ -236,11 +284,7 @@ pub fn line_of(text: &str, path: &[String]) -> u64 {
 /// How a tool's screen looks, as one setting: how much its file sets.
 #[must_use]
 pub fn looks(file: PathBuf) -> Setting {
-	let begins = Given {
-		value: "as it comes".into(),
-		origin: Origin::Default,
-		file: None,
-	};
+	let begins = Given::unset("as it comes");
 	let mut given = vec![begins];
 	let text = fs::read_to_string(&file).unwrap_or_default();
 	if let Ok(table) = text.parse::<Table>() {
@@ -248,6 +292,7 @@ pub fn looks(file: PathBuf) -> Setting {
 		if count > 0 {
 			given.push(Given {
 				value: format!("{count} set in view.toml"),
+				typed: String::new(),
 				origin: Origin::Own,
 				file: Some(file),
 			});
@@ -258,6 +303,7 @@ pub fn looks(file: PathBuf) -> Setting {
 		value: given.last().map(|it| it.value.clone()).unwrap_or_default(),
 		given,
 		about: "The colors and the layout of the view in the terminal.",
+		form: Form::Elsewhere(IN_ITS_FILE),
 	}
 }
 

@@ -1855,6 +1855,66 @@ fn a_free_worktree_is_cleared_and_removed_after_a_yes() {
 	shown.quit();
 }
 
+/// A setting is changed from the page: what is written is shown first, and the
+/// rest of the file stays.
+#[test]
+fn a_setting_is_changed_from_its_page() {
+	let project = Project::new();
+	let own = project.home().join(".claude/foreman.toml");
+	let before = "# Mine.\n[machine]\nwait_minutes = 0 # at once\n\
+	              \n[links]\nreviews = true\n";
+	fs::write(&own, before).expect("it is written");
+	let mut shown = Shown::of(&project.ground, (100, 40), None);
+	shown.see("no orchestrator");
+	shown.press(",");
+	shown.see("links.reviews");
+	shown.press("/");
+	shown.press("wait_minutes");
+	shown.press("\r");
+	shown.see("How long a job waits");
+	shown.press("e");
+	shown.see("counts for: [you, everywhere]");
+	shown.press("\x7f");
+	shown.press("x");
+	shown.press("\r");
+	shown.see("x is no whole number");
+	shown.press("\x7f");
+	shown.press("15");
+	shown.press("\t");
+	shown.press("\r");
+	shown.see("[this project, for all]");
+	shown.see("is ignored in a tracked file");
+	shown.press("\x1b[Z");
+	shown.press("\r");
+	let text = shown.see("Write this into ~/.claude/foreman.toml");
+	assert!(text.contains("- wait_minutes = 0 # at once"), "{text}");
+	assert!(text.contains("+ wait_minutes = 15 # at once"), "{text}");
+	assert_eq!(fs::read_to_string(&own).expect("it reads"), before);
+	shown.press("y");
+	shown.see("Written into");
+	let after = before.replace("= 0", "= 15");
+	assert_eq!(fs::read_to_string(&own).expect("it reads"), after);
+
+	// One to pick, and a file that is changed while the person is asked.
+	shown.press_for("\x1b", "no orchestrator");
+	shown.press_for(",", "links.reviews");
+	shown.press("/");
+	shown.press("links.reviews");
+	shown.press("\r");
+	shown.see("Whether foreman reads the reviews");
+	shown.press("e");
+	shown.see("[true]");
+	shown.press("\x1b[C");
+	shown.see("[false]");
+	shown.press("\r");
+	shown.see("+ reviews = false");
+	fs::write(&own, before).expect("it is written");
+	shown.press("y");
+	shown.see("was changed meanwhile");
+	assert_eq!(fs::read_to_string(&own).expect("it reads"), before);
+	shown.quit();
+}
+
 /// The settings of all three tools are on one page, each with whose word it
 /// is, and lead to the line of their file.
 #[test]

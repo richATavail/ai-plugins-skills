@@ -8,8 +8,9 @@ use ratatui::{
 };
 
 use super::{
+	changing::{Changing, Input},
 	control::{Control, Over, Screen},
-	field::Laid,
+	field::{Field, Laid},
 	found::{Found, Working},
 	load::{Load, Share, Whose},
 	looks::Tag,
@@ -2429,7 +2430,8 @@ const SCREENS: [(&str, &str); 12] = [
 	),
 	(
 		",",
-		"the settings of all three tools, and which file each comes from",
+		"the settings of all three tools, and which file each comes from; there \
+		 e changes one",
 	),
 ];
 
@@ -2674,8 +2676,10 @@ fn keys(screen: &Screen) -> Vec<Named> {
 		}
 		Screen::Settings => {
 			let open = ("Enter open its file", OPEN.1);
-			let others = letter("s with the defaults, or without", 's');
-			vec![BACK, open, others, letter("/ search", '/'), HELP, QUIT]
+			let others = letter("s all, or what is set", 's');
+			let change = letter("e change", 'e');
+			let search = letter("/ search", '/');
+			vec![BACK, open, change, others, search, HELP, QUIT]
 		}
 		Screen::Log { .. } | Screen::Text { .. } => {
 			vec![BACK, up, down, page_up, page_down, FILE, HELP, QUIT]
@@ -2729,6 +2733,105 @@ impl From<Vec<(Tag, Row)>> for Foot {
 			lines,
 			..Self::default()
 		}
+	}
+}
+
+/// Puts the text of a field among the lines at the foot. Gives where the cursor
+/// is among them, and where the text.
+fn typed(
+	field: &Field,
+	room: Room,
+	lines: &mut Vec<(Tag, Row)>,
+) -> ((usize, usize), Laid) {
+	let wide = usize::from(room.wide).saturating_sub(4);
+	let (typed, (line, column)) = field.lines(wide);
+	// Of a long text there is the part that is being written.
+	let fits = (usize::from(room.high) * 2 / 3)
+		.saturating_sub(lines.len() + 1)
+		.max(1);
+	let top = (line + 1).saturating_sub(fits);
+	let first = lines.len();
+	for line in typed.into_iter().skip(top).take(fits) {
+		lines.push((Tag::Field, Row::plain(vec![bare(format!(" {line}"))])));
+	}
+	let rows = |it: usize| u16::try_from(it).unwrap_or(u16::MAX);
+	let typing = Laid {
+		area: Rect {
+			x: 0,
+			y: rows(first),
+			width: room.wide,
+			height: rows(lines.len() - first),
+		},
+		left: 2,
+		top,
+		room: wide.max(1),
+	};
+	((first + line - top, column + 1), typing)
+}
+
+/// Parts on one line, or on as many as they need.
+fn in_rows(parts: Vec<Part>, wide: usize) -> Vec<(Tag, Row)> {
+	let mut rows: Vec<Vec<Part>> = vec![Vec::new()];
+	let mut taken = 0;
+	for part in parts {
+		let its = width(part.text.trim_end());
+		if taken > 0 && taken + its > wide {
+			rows.push(Vec::new());
+			taken = 0;
+		}
+		taken += width(&part.text);
+		if let Some(row) = rows.last_mut() {
+			row.push(part);
+		}
+	}
+	let rows = rows.into_iter();
+	rows.map(|it| (Tag::Field, Row::plain(it))).collect()
+}
+
+/// The lines at the foot while a setting is changed.
+fn change(it: &Changing, room: Room) -> Foot {
+	let wide = usize::from(room.wide).saturating_sub(4);
+	let mut lines = Vec::new();
+	let title = format!("{}: {}", it.path.join("."), it.about);
+	for line in wrap(&title, wide) {
+		let words = vec![part(line, &[Tag::Heading])];
+		lines.push((Tag::Field, Row::plain(words)));
+	}
+	let (cursor, typing) = match &it.input {
+		Input::Typed(field) => {
+			let (cursor, typing) = typed(field, room, &mut lines);
+			(Some(cursor), typing)
+		}
+		Input::Picked(..) => {
+			lines.extend(in_rows(it.picks().unwrap_or_default(), wide));
+			(None, Laid::default())
+		}
+	};
+	lines.extend(in_rows(it.whom(), wide));
+	if let Some(why) = &it.wrong {
+		for line in wrap(why, wide) {
+			let words = vec![part(line, &[Tag::Failed])];
+			lines.push((Tag::Field, Row::plain(words)));
+		}
+	}
+	let mut keys = vec![
+		("Enter go on", plain(KeyCode::Enter)),
+		("Tab for whom", plain(KeyCode::Tab)),
+		("Esc leave it", plain(KeyCode::Esc)),
+	];
+	match &it.input {
+		Input::Typed(_) => {
+			keys.push(("empty: take it out of the file", None));
+		}
+		Input::Picked(..) => {
+			keys.insert(1, ("→ next value", plain(KeyCode::Right)));
+		}
+	}
+	lines.push(named(&keys));
+	Foot {
+		lines,
+		cursor,
+		typing,
 	}
 }
 
@@ -2826,31 +2929,7 @@ fn foot(
 					Row::plain(vec![part(line, &[Tag::Flagged])]),
 				));
 			}
-			let (typed, (line, column)) = field.lines(wide);
-			// Of a long text there is the part that is being written.
-			let fits = (usize::from(room.high) * 2 / 3)
-				.saturating_sub(lines.len() + 1)
-				.max(1);
-			let top = (line + 1).saturating_sub(fits);
-			let first = lines.len();
-			for line in typed.into_iter().skip(top).take(fits) {
-				lines.push((
-					Tag::Field,
-					Row::plain(vec![bare(format!(" {line}"))]),
-				));
-			}
-			let rows = |it: usize| u16::try_from(it).unwrap_or(u16::MAX);
-			let typing = Laid {
-				area: Rect {
-					x: 0,
-					y: rows(first),
-					width: room.wide,
-					height: rows(lines.len() - first),
-				},
-				left: 2,
-				top,
-				room: wide.max(1),
-			};
+			let (cursor, typing) = typed(field, room, &mut lines);
 			lines.push(named(&[
 				("Enter send", plain(KeyCode::Enter)),
 				(
@@ -2861,10 +2940,11 @@ fn foot(
 			]));
 			return Foot {
 				lines,
-				cursor: Some((first + line - top, column + 1)),
+				cursor: Some(cursor),
 				typing,
 			};
 		}
+		Some(Over::Change(it)) => return change(it, room),
 		Some(Over::Search) => {
 			let text = format!("Search: {}", control.search);
 			let column = width(&text);

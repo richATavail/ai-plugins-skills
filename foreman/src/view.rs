@@ -5,6 +5,7 @@
 //! draws it, `control` knows what each key does, and `run` has the
 //! terminal. `tabs` has the screens of the tools that are a part of this view.
 
+mod changing;
 mod control;
 mod field;
 mod found;

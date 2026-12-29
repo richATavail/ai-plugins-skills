@@ -7,10 +7,10 @@
 //! care, and what else it says is ignored. A linked worktree goes by the files
 //! of the main checkout, since git copies no untracked one.
 
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{collections::BTreeMap, io, path::Path};
 
 use toml::{Table, Value};
-use tool_screen::settings::{Given, Origin, flat, words};
+use tool_screen::settings::{Given, Origin, change, flat};
 
 use crate::{
 	editor::{Wish, Wishes, is_known},
@@ -24,10 +24,10 @@ use crate::{
 pub const GB: u64 = 1 << 30;
 
 /// Where a file of settings lies in a project.
-const TRACKED: &str = ".claude/foreman.toml";
+pub(crate) const TRACKED: &str = ".claude/foreman.toml";
 
 /// Where the person's own for a project lies.
-const LOCAL: &str = ".claude/foreman.local.toml";
+pub(crate) const LOCAL: &str = ".claude/foreman.local.toml";
 
 /// The names that the tabs of this program's own have.
 const TAKEN: [&str; 3] = ["foreman", "ledger", "reviews"];
@@ -565,7 +565,7 @@ impl Reading<'_> {
 impl Settings {
 	/// Reads one file into these; one that is not there changes nothing.
 	fn take(&mut self, path: &Path, file: &str, is_tracked: bool) {
-		let text = match fs::read_to_string(path) {
+		let text = match change::read(path) {
 			Ok(text) => text,
 			Err(error) if error.kind() == io::ErrorKind::NotFound => return,
 			Err(error) => {
@@ -602,11 +602,7 @@ impl Settings {
 			is_tracked,
 		};
 		let said = |names: &[&str], value: &Value| {
-			let given = Given {
-				value: words(value),
-				origin,
-				file: Some(path.to_owned()),
-			};
+			let given = Given::by(value, origin, path.to_owned());
 			(names.iter().map(|&it| it.to_owned()).collect(), given)
 		};
 		for (table, values) in &tables {
@@ -856,6 +852,8 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+	use std::fs;
+
 	use tempfile::TempDir;
 
 	use super::*;

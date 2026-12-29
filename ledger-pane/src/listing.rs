@@ -10,7 +10,11 @@ use std::{
 };
 
 use serde_json::Value;
-use tool_screen::settings::{Given, Listing, Origin, Setting, looks};
+use tool_screen::settings::{
+	Given, Listing, Origin, Setting,
+	change::{Form, IN_ITS_FILE},
+	looks,
+};
 
 /// Where Claude Code keeps what a person set, from their folder on.
 const OPTIONS: &str = ".claude/settings.json";
@@ -68,28 +72,27 @@ pub fn listing(home: &Path) -> Listing {
 		Value::String(text) => Some(text.clone()),
 		other => Some(other.to_string()),
 	};
-	let begins = |value: &str| Given {
-		value: value.to_owned(),
-		origin: Origin::Default,
-		file: None,
-	};
 	let by_person = |value: String, file: PathBuf| Given {
+		typed: value.clone(),
 		value,
 		origin: Origin::Own,
 		file: Some(file),
 	};
-	let setting = |path: &[&str], given: Vec<Given>, about| Setting {
+	let setting = |path: &[&str], given: Vec<Given>, about, how| Setting {
 		path: path.iter().map(|&it| it.to_owned()).collect(),
 		value: given.last().map(|it| it.value.clone()).unwrap_or_default(),
 		given,
 		about,
+		form: Form::Elsewhere(how),
 	};
 	let mut settings: Vec<Setting> = ABOUT
 		.iter()
 		.map(|&(name, value, about)| {
-			let mut given = vec![begins(value)];
+			let mut given = vec![Given::unset(value)];
 			given.extend(set(name).map(|it| by_person(it, file.clone())));
-			setting(&["options", name], given, about)
+			let how = "Claude Code keeps this one: type /plugin there to change \
+			           it.";
+			setting(&["options", name], given, about, how)
 		})
 		.collect();
 	let trackers =
@@ -99,7 +102,7 @@ pub fn listing(home: &Path) -> Listing {
 		.as_object()
 		.map(|all| all.keys().map(String::as_str).collect())
 		.unwrap_or_default();
-	let mut given = vec![begins("bd alone")];
+	let mut given = vec![Given::unset("bd alone")];
 	if !names.is_empty() {
 		given.push(by_person(names.join(", "), trackers));
 	}
@@ -107,12 +110,15 @@ pub fn listing(home: &Path) -> Listing {
 		&["trackers"],
 		given,
 		"The trackers that are asked how a ticket stands, and what it says.",
+		IN_ITS_FILE,
 	));
 	settings.push(looks(home.join(".claude/ledger-pane/view.toml")));
 	Listing {
 		tool: "Ledger",
 		settings,
 		mistakes,
+		broken: None,
+		files: Vec::new(),
 	}
 }
 

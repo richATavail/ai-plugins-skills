@@ -13,8 +13,10 @@ use std::{
 use ratatui::crossterm::event::{
 	KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
 };
+use tool_screen::settings::change::{Change, Form};
 
 use super::{
+	changing::{Changing, Input},
 	field::Field,
 	found::Found,
 	load::Whose,
@@ -129,6 +131,8 @@ pub(crate) enum Over {
 	Files(Vec<Place>),
 	/// Words to look for being typed.
 	Search,
+	/// A setting that is being changed.
+	Change(Box<Changing>),
 }
 
 /// Something that a key has done.
@@ -193,6 +197,10 @@ pub(crate) enum Act {
 	Copy(bool),
 	/// To delete these parts of finished work.
 	Clean(Vec<Part>, Age),
+	/// To look over the change of the setting that is being given, and ask.
+	LookOver,
+	/// To make it.
+	Change(Box<Change>),
 	/// To look whether this is to go of the worktree in this folder, and ask.
 	Weigh(String, What),
 	/// To delete it, as the question had it.
@@ -610,8 +618,12 @@ impl Control {
 	}
 
 	/// Whether the person is typing.
-	pub(crate) const fn is_writing(&self) -> bool {
-		matches!(self.over, Some(Over::Write { .. } | Over::Search))
+	pub(crate) fn is_writing(&self) -> bool {
+		match &self.over {
+			Some(Over::Write { .. } | Over::Search) => true,
+			Some(Over::Change(it)) => matches!(it.input, Input::Typed(_)),
+			_ => false,
+		}
 	}
 
 	/// Keeps what is being typed on a flag, and leaves the field.
@@ -850,6 +862,23 @@ impl Control {
 		None
 	}
 
+	/// Begins to change a setting.
+	fn change(&mut self, found: &Found, tool: &'static str, name: &str) {
+		let listing = found.settings.iter().find(|it| it.tool == tool);
+		let Some((listing, setting)) = listing.and_then(|it| {
+			let mut all = it.settings.iter();
+			Some((it, all.find(|one| one.name() == name)?))
+		}) else {
+			return;
+		};
+		if let Form::Elsewhere(how) = setting.form {
+			self.say(how, false);
+			return;
+		}
+		let new = Changing::new(tool, setting, &listing.files);
+		self.over = Some(Over::Change(Box::new(new)));
+	}
+
 	/// Opens the file with the last word on a setting, where that stands.
 	fn open_setting(
 		&mut self,
@@ -962,7 +991,8 @@ impl Control {
 			}
 			Over::Search => match key.code {
 				KeyCode::Esc => self.search.clear(),
-				KeyCode::Enter => {}
+				// What changed the list were the person's own words.
+				KeyCode::Enter => self.surprised = None,
 				code => {
 					match code {
 						KeyCode::Char(letter) => self.search.push(letter),
@@ -972,6 +1002,17 @@ impl Control {
 						_ => {}
 					}
 					self.over = Some(Over::Search);
+				}
+			},
+			Over::Change(mut changing) => match key.code {
+				KeyCode::Esc => self.say("Left as it is.", false),
+				KeyCode::Enter => {
+					self.over = Some(Over::Change(changing));
+					return Some(Act::LookOver);
+				}
+				_ => {
+					changing.key(key, self.drawn.typing);
+					self.over = Some(Over::Change(changing));
 				}
 			},
 			Over::Write { piece, mut field } => {
@@ -1012,6 +1053,11 @@ impl Control {
 			Some(Over::Write { field, .. }) => field.insert(text),
 			Some(Over::Search) => {
 				self.search.push_str(&crate::text::line(text))
+			}
+			Some(Over::Change(it)) => {
+				if let Input::Typed(field) = &mut it.input {
+					field.insert(&crate::text::line(text));
+				}
 			}
 			_ => {}
 		}
@@ -1304,6 +1350,9 @@ impl Control {
 					self.say("That session has no work to give.", true);
 				}
 			}
+			(KeyCode::Char('e'), Some(Key::Setting(tool, name))) => {
+				self.change(found, tool, &name);
+			}
 			(KeyCode::Char('e'), Some(Key::Approval(id))) => {
 				let question = format!(
 					"End your standing approval {id}? From then on it counts \
@@ -1390,8 +1439,16 @@ impl Control {
 	) -> Option<Act> {
 		let at = ratatui::layout::Position::new(x, y);
 		if let Some(over) = &mut self.over {
-			if let Over::Write { field, .. } = over {
-				field.click(at, self.drawn.typing);
+			match over {
+				Over::Write { field, .. } => {
+					field.click(at, self.drawn.typing);
+				}
+				Over::Change(it) => {
+					if let Input::Typed(field) = &mut it.input {
+						field.click(at, self.drawn.typing);
+					}
+				}
+				_ => {}
 			}
 			return None;
 		}

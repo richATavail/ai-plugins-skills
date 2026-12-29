@@ -36,6 +36,7 @@ use ratatui::{
 use tool_screen::{NOW, Waiting, Want, is_seen};
 
 use super::{
+	changing,
 	control::{Act, Control, Over, Screen},
 	found::{self, Found, Told, Wanted},
 	looks::{Layout, Looks, as_text},
@@ -47,7 +48,7 @@ use crate::{
 	approval, ask,
 	cleanup::{self, Age, Part},
 	editor::{self, Places, Wishes},
-	export, fault, flag, follow, link,
+	export, fault, flag, follow, link, listing,
 	named::{self, Folders, Place},
 	notes,
 	piece::{self, Subject, Which},
@@ -57,7 +58,7 @@ use crate::{
 	settings::{Program, Settings},
 	store::Store,
 	text::{Moment, counted, line},
-	trouble::Result,
+	trouble::{Result, Trouble},
 	worktrees::removal::{self, Removal, What},
 };
 
@@ -527,6 +528,25 @@ impl Running {
 			};
 			let _ = tell.send(came);
 		});
+	}
+
+	/// Looks over the change of a setting that the person gave, and asks
+	/// whether it is to be made, or says there why it cannot.
+	fn look_over(&mut self) {
+		let Some(Over::Change(it)) = &mut self.control.over else {
+			return;
+		};
+		let root = Path::new(&self.wanted.project);
+		let places = (&*self.home, root);
+		let weighed =
+			listing::weigh(places, it.tool, &it.path, it.origin(), it.typed());
+		match weighed {
+			Ok(change) => {
+				let question = changing::question(&change, &self.home, root);
+				self.control.ask(question, Act::Change(Box::new(change)));
+			}
+			Err(why) => it.wrong = Some(why),
+		}
 	}
 
 	/// Looks beside the view whether this can go of a worktree, to ask the
@@ -1008,6 +1028,17 @@ impl Running {
 			Act::File(place) => {
 				self.open_file(place);
 				return Ok(true);
+			}
+			Act::LookOver => {
+				self.look_over();
+				return Ok(true);
+			}
+			Act::Change(change) => {
+				let root = Path::new(&self.wanted.project);
+				change
+					.write()
+					.map(|()| changing::done(&change, &self.home, root))
+					.map_err(Trouble::Refused)
 			}
 			Act::Weigh(folder, what) => {
 				self.weigh(folder, what);

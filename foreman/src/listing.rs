@@ -7,23 +7,34 @@ use std::path::Path;
 
 use toml::Table;
 use tool_screen::settings::{
-	Given, Listing, Origin, Setting, flat, looks, words,
+	Given, Listing, Origin, Setting,
+	change::{self, Change, Form, IN_ITS_FILE},
+	flat, looks, words,
 };
 
-use crate::{editor::is_known, settings::Settings, switch::Tool};
+use crate::{
+	editor::is_known,
+	settings::{LOCAL, Settings, TRACKED},
+	switch::Tool,
+};
 
 /// Those that nothing is set for to begin with, each with what that means.
-const UNSET: [(&str, &str); 7] = [
-	("machine.share_gb", "three quarters of the memory"),
-	("machine.cores", "all there are"),
-	("cost.dollars_a_day", "no budget"),
-	("cost.dollars_a_month", "no budget"),
+const UNSET: [(&str, &str, Form); 7] = [
+	(
+		"machine.share_gb",
+		"three quarters of the memory",
+		Form::Number,
+	),
+	("machine.cores", "all there are", Form::Number),
+	("cost.dollars_a_day", "no budget", Form::Number),
+	("cost.dollars_a_month", "no budget", Form::Number),
 	(
 		"open.editor",
 		"the reviews' one, else Zed, IntelliJ IDEA or VS Code",
+		Form::Text,
 	),
-	("screens", "none"),
-	("open.with", "none"),
+	("screens", "none", Form::Elsewhere(IN_ITS_FILE)),
+	("open.with", "none", Form::Elsewhere(IN_ITS_FILE)),
 ];
 
 /// What a setting does; `None` for one that is not described, which a test
@@ -107,34 +118,29 @@ fn about(path: &[&str]) -> Option<&'static str> {
 pub fn own(home: &Path, root: &Path) -> Listing {
 	let holds = Settings::of(home, root);
 	let mut mistakes = holds.mistakes.clone();
-	let table = |settings: &Settings| -> Vec<(Vec<String>, String)> {
+	let table = |settings: &Settings| {
 		let table: Table = settings.to_toml().parse().unwrap_or_default();
-		let all = flat(&table).into_iter();
-		all.map(|(path, value)| (path, words(&value))).collect()
-	};
-	let begins = |value: &str| Given {
-		value: value.to_owned(),
-		origin: Origin::Default,
-		file: None,
+		flat(&table)
 	};
 	let mut settings: Vec<Setting> = Vec::new();
-	let mut add = |path: Vec<String>, value: String, given: Vec<Given>| {
+	let mut add = |path: Vec<String>, given: Given, form: Form| {
 		let names: Vec<&str> = path.iter().map(String::as_str).collect();
 		if let Some(about) = about(&names) {
 			settings.push(Setting {
 				path,
-				value,
-				given,
+				value: given.value.clone(),
+				given: vec![given],
 				about,
+				form,
 			});
 		}
 	};
 	for (path, value) in table(&Settings::default()) {
-		add(path, value.clone(), vec![begins(&value)]);
+		add(path, Given::default(&value), Form::of(&value));
 	}
-	for (name, value) in UNSET {
+	for (name, means, form) in UNSET {
 		let path = name.split('.').map(str::to_owned).collect();
-		add(path, value.to_owned(), vec![begins(value)]);
+		add(path, Given::unset(means), form);
 	}
 	for (path, given) in &holds.given {
 		if !settings.iter().any(|it| it.path == *path) {
@@ -147,6 +153,8 @@ pub fn own(home: &Path, root: &Path) -> Listing {
 				value: given.value.clone(),
 				given: Vec::new(),
 				about,
+				// What the files alone name is a program for some files.
+				form: Form::Text,
 			});
 		}
 		let its = settings.iter_mut().find(|it| it.path == *path);
@@ -178,7 +186,7 @@ pub fn own(home: &Path, root: &Path) -> Listing {
 	for it in &mut settings {
 		if let Some((_, value)) = now.iter().find(|(path, _)| *path == it.path)
 		{
-			it.value.clone_from(value);
+			it.value = words(value);
 		} else if let Some(given) = it.given.last() {
 			it.value.clone_from(&given.value);
 		}
@@ -198,10 +206,20 @@ pub fn own(home: &Path, root: &Path) -> Listing {
 		first.unwrap_or(usize::MAX)
 	});
 	settings.push(looks(home.join(".claude/foreman/view.toml")));
+	let own = home.join(".claude/foreman.toml");
+	let mut files = vec![
+		(Origin::Own, own.clone()),
+		(Origin::Project, root.join(TRACKED)),
+		(Origin::Local, root.join(LOCAL)),
+	];
+	// Of a person whose home folder is the project it is one file.
+	files.retain(|(origin, file)| *origin == Origin::Own || *file != own);
 	Listing {
 		tool: "foreman",
 		settings,
 		mistakes,
+		broken: None,
+		files,
 	}
 }
 
@@ -223,10 +241,32 @@ pub fn all(home: &Path, root: &Path) -> Vec<Listing> {
 		format!("{}{}", folder.display(), std::path::MAIN_SEPARATOR)
 	};
 	let (project, person) = (begins(root), begins(home));
-	for it in all.iter_mut().flat_map(|it| &mut it.mistakes) {
+	let told = all.iter_mut();
+	for it in told.flat_map(|it| it.mistakes.iter_mut().chain(&mut it.broken)) {
 		*it = it.replace(&project, "").replace(&person, "~/");
 	}
 	all
+}
+
+/// Looks over the change of a setting of the tool that is called so: see
+/// [`change::weigh`].
+///
+/// # Errors
+/// Why it is not to be made, in words for the person.
+pub fn weigh(
+	(home, root): (&Path, &Path),
+	tool: &str,
+	path: &[String],
+	origin: Origin,
+	typed: &str,
+) -> Result<Change, String> {
+	let list = || {
+		all(home, root)
+			.into_iter()
+			.find(|it| it.tool == tool)
+			.expect("each tool is listed")
+	};
+	change::weigh(&list, path, origin, typed)
 }
 
 #[cfg(test)]
@@ -328,7 +368,7 @@ mod tests {
 		}
 		assert!(all.settings.iter().all(|it| it.about.ends_with('.')));
 		// And what it says as a remark, as nothing is set.
-		for (name, value) in UNSET {
+		for (name, value, _) in UNSET {
 			assert_eq!(of(&all, name).value, value);
 		}
 		let remarks = Settings::default().to_toml();
@@ -340,6 +380,123 @@ mod tests {
 					.any(|it| it.path.last().is_some_and(|own| own == name)),
 				"{line}"
 			);
+		}
+	}
+
+	/// Changes a setting as from the page, and gives what the page then says of
+	/// it.
+	fn change(
+		(home, root): (&Path, &Path),
+		(tool, name): (&str, &[&str]),
+		origin: Origin,
+		typed: &str,
+	) -> Result<(String, Origin), String> {
+		let path: Vec<String> = name.iter().map(|&it| it.to_owned()).collect();
+		weigh((home, root), tool, &path, origin, typed)?.write()?;
+		let all = all(home, root);
+		let its = all.iter().find(|it| it.tool == tool).expect("listed");
+		let its = its.settings.iter().find(|it| it.path == path);
+		let its = its.expect("it is there");
+		Ok((its.value.clone(), its.origin()))
+	}
+
+	#[test]
+	fn a_setting_is_changed_by_the_rules_of_its_tool() {
+		let (_held, home, root) = ground(["# mine\n", "", ""]);
+		let to = |tool: (&str, &[&str]), origin, typed: &str| {
+			change((&home, &root), tool, origin, typed)
+		};
+		let minutes = ("foreman", &["limits", "minutes"][..]);
+		let done = to(minutes, Origin::Own, "240");
+		assert_eq!(done, Ok(("240".into(), Origin::Own)));
+		let text = fs::read_to_string(home.join(".claude/foreman.toml"));
+		let text = text.expect("it reads");
+		assert_eq!(text, "# mine\n\n[limits]\nminutes = 240\n");
+		// A project's file may only lower it.
+		let why = to(minutes, Origin::Project, "300").expect_err("refused");
+		assert!(why.contains("may only lower"), "{why}");
+		let done = to(minutes, Origin::Project, "100");
+		assert_eq!(done, Ok(("100".into(), Origin::Project)));
+		let done = to(minutes, Origin::Local, "500");
+		assert_eq!(done, Ok(("500".into(), Origin::Local)));
+		let done = to(minutes, Origin::Local, "");
+		assert_eq!(done, Ok(("100".into(), Origin::Project)));
+		assert!(to(minutes, Origin::Local, "").is_err(), "it is out already");
+
+		let cores = ("foreman", &["machine", "cores"][..]);
+		for origin in [Origin::Project, Origin::Local] {
+			assert!(to(cores, origin, "4").is_err(), "{origin:?}");
+		}
+		assert_eq!(to(cores, Origin::Own, "4"), Ok(("4".into(), Origin::Own)));
+		let editor = ("foreman", &["open", "editor"][..]);
+		let why = to(editor, Origin::Project, "./evil").expect_err("refused");
+		assert!(why.contains("only you may name"), "{why}");
+
+		let effort = ("Reviews", &["defaults", "reviewer_effort"][..]);
+		let done = to(effort, Origin::Own, "max");
+		assert_eq!(done, Ok(("max".into(), Origin::Own)));
+		assert!(to(effort, Origin::Own, "most").is_err());
+		let may = ("Reviews", &["agents", "may_start"][..]);
+		let why = to(may, Origin::Project, "true").expect_err("refused");
+		assert!(why.contains("your own settings"), "{why}");
+		let done = to(may, Origin::Own, "true");
+		assert_eq!(done, Ok(("true".into(), Origin::Own)));
+		let days = ("Ledger", &["options", "retention_days"][..]);
+		let why = to(days, Origin::Own, "9").expect_err("not here");
+		assert!(why.contains("/plugin"), "{why}");
+		// What another file says over it is told.
+		let path = ["limits".to_owned(), "minutes".to_owned()];
+		let own = weigh((&home, &root), "foreman", &path, Origin::Own, "90");
+		let own = own.expect("it may be");
+		// The project may only lower it, so its 100 counts no more.
+		assert_eq!(own.instead, None, "{own:?}");
+		let path = ["defaults".to_owned(), "scope".to_owned()];
+		let places = (&*home, &*root);
+		let here = weigh(places, "Reviews", &path, Origin::Local, "unit");
+		here.expect("it may be").write().expect("it is written");
+		let own = weigh(places, "Reviews", &path, Origin::Own, "branch");
+		let instead = own.expect("it may be").instead;
+		assert_eq!(instead, Some(("unit".into(), Origin::Local)));
+	}
+
+	/// Whatever can be given on a line can be given as it stands, and reads
+	/// back as the same.
+	#[test]
+	fn every_setting_can_be_written_as_it_is() {
+		let (_held, home, root) = ground(["", "", ""]);
+		let mut count = 0;
+		for listing in all(&home, &root) {
+			for it in &listing.settings {
+				let given = it.given.last().expect("it has a default");
+				if matches!(it.form, Form::Elsewhere(_)) {
+					continue;
+				}
+				// Of these nothing is set, or they are lists without any.
+				let typed = match (&*given.typed, &it.form) {
+					("", Form::Number) => "7",
+					("", Form::Flag) => "true",
+					("", Form::Texts) => "[]",
+					("", _) => "code",
+					(typed, _) => typed,
+				};
+				let name = it.name();
+				let places = (&*home, &*root);
+				let own = Origin::Own;
+				let change = weigh(places, listing.tool, &it.path, own, typed);
+				let change = change.unwrap_or_else(|why| {
+					panic!("{} {name} = {typed}: {why}", listing.tool)
+				});
+				change.write().expect("it is written");
+				count += 1;
+			}
+		}
+		assert!(count > 60, "{count}");
+		for listing in all(&home, &root) {
+			assert!(listing.mistakes.is_empty(), "{:?}", listing.mistakes);
+			for it in &listing.settings {
+				let is_here = !matches!(it.form, Form::Elsewhere(_));
+				assert_eq!(it.origin() == Origin::Own, is_here, "{it:?}");
+			}
 		}
 	}
 }

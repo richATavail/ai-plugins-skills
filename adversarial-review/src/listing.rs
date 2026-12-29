@@ -4,12 +4,14 @@
 use std::path::{Path, PathBuf};
 
 use tool_screen::settings::{
-	Given, Listing, Origin, Setting, flat, looks, words,
+	Given, Listing, Origin, Setting,
+	change::{Form, IN_ITS_FILE},
+	flat, looks,
 };
 
 use crate::{
 	config::{self, Layer},
-	settings::{Settings, is_known},
+	settings::{Settings, form, is_known},
 };
 
 /// Those that nothing is set for to begin with, each with what that means.
@@ -133,13 +135,9 @@ pub fn listing(root: &Path, home: &Path) -> Listing {
 			value: given.value.clone(),
 			given: vec![given],
 			about,
+			form: form(&names).unwrap_or(Form::Elsewhere(IN_ITS_FILE)),
 			path,
 		});
-	};
-	let by_default = |value: String| Given {
-		value,
-		origin: Origin::Default,
-		file: None,
 	};
 	for (at, layer) in layers.iter().enumerate() {
 		for (path, value) in flat(&layer.table) {
@@ -153,36 +151,44 @@ pub fn listing(root: &Path, home: &Path) -> Listing {
 			if !counts {
 				continue;
 			}
-			let value = words(&value);
 			let given = if at == 0 {
-				by_default(value)
+				Given::default(&value)
 			} else {
-				Given {
-					value,
-					origin: origin_of(layer),
-					file: Some(PathBuf::from(&layer.name)),
-				}
+				let file = PathBuf::from(&layer.name);
+				Given::by(&value, origin_of(layer), file)
 			};
 			add(path, given);
 		}
 		if at == 0 {
 			for (name, value) in UNSET {
 				let path = name.split('.').map(str::to_owned).collect();
-				add(path, by_default(value.to_owned()));
+				add(path, Given::unset(value));
 			}
 		}
 	}
 	settings.push(looks(home.join(".claude/adversarial-review/view.toml")));
+	let own = config::own_file(home);
+	let mut files = vec![
+		(Origin::Own, own.clone()),
+		(Origin::Project, config::file_in(root, ".toml")),
+		(Origin::Local, config::file_in(root, ".local.toml")),
+	];
+	// Of a person whose home folder is the project it is one file.
+	files.retain(|(origin, file)| *origin == Origin::Own || *file != own);
 	Listing {
 		tool: "Reviews",
 		settings,
 		mistakes,
+		broken: read.err(),
+		files,
 	}
 }
 
 #[cfg(test)]
 mod tests {
 	use std::fs;
+
+	use tool_screen::settings::words;
 
 	use super::*;
 

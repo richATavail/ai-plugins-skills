@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value as Json, json};
 use toml::{Table, Value};
+use tool_screen::settings::change::Form;
 
 use crate::{
 	brief,
@@ -161,6 +162,23 @@ fn kind(place: &[&str]) -> Option<Kind> {
 		| ["models" | "profiles" | "checklists", _]
 		| ["deep", "focus"] => Kind::More,
 		_ => return None,
+	})
+}
+
+/// How a person gives the setting at a place; `None` where there is none that a
+/// line is enough for.
+pub(crate) fn form(place: &[&str]) -> Option<Form> {
+	let some = |all: &[&str]| {
+		Form::OneOf(all.iter().map(|&it| it.to_owned()).collect())
+	};
+	Some(match kind(place)? {
+		Kind::Text => Form::Text,
+		Kind::Flag => Form::Flag,
+		Kind::Number => Form::Number,
+		Kind::Texts | Kind::Efforts | Kind::Folders => Form::Texts,
+		Kind::Place => some(&WORDS),
+		Kind::Effort => some(&EFFORTS),
+		Kind::More => return None,
 	})
 }
 
