@@ -23,6 +23,9 @@ toml = { version = "1", features = ["preserve_order"] }
 # How many columns a character takes, as Ratatui counts it.
 unicode-segmentation = "1"
 unicode-width = "0.2"
+# A project in one file, for a backup or another computer. Of the ways to press
+# it only the one that every system can open.
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # The two siblings, whose records and screens are a part of this program. The
 # ledger's without what serves it to agents.

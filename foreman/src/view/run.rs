@@ -45,8 +45,9 @@ use super::{
 };
 use crate::{
 	approval, ask,
+	cleanup::{self, Age, Part},
 	editor::{self, Places, Wishes},
-	fault, flag, follow, link,
+	export, fault, flag, follow, link,
 	named::{self, Folders, Place},
 	notes,
 	piece::{self, Subject, Which},
@@ -607,6 +608,8 @@ impl Running {
 			piece: self.control.piece(),
 			plan: self.control.plan,
 			lists_plans: self.control.screen == Screen::Plans,
+			cleans: (self.control.screen == Screen::Cleanup)
+				.then_some(self.control.picked.age),
 		};
 		if wanted != self.wanted {
 			self.wanted = wanted;
@@ -647,6 +650,39 @@ impl Running {
 		let said = act(&write, &self.wanted.project, Moment::now())?;
 		write.commit()?;
 		Ok(said)
+	}
+
+	/// Saves a copy of the project in the person's own folder.
+	fn copy(&mut self, has_logs: bool) -> Result<String> {
+		let mut store = Store::open(&self.record)?;
+		let (project, now) = (&self.wanted.project, Moment::now());
+		let file = export::usual_file(&self.home, project, now);
+		let to = (&*file, has_logs);
+		let done = export::export(&mut store, &self.home, project, to, now)?;
+		let said = format!(
+			"Saved as {}, {}. It may hold a key: keep it out of git",
+			file.display(),
+			cleanup::size(done.bytes)
+		);
+		self.control.picked.copy = Some(file);
+		Ok(said)
+	}
+
+	/// Deletes what the person picked and said yes to.
+	fn clean(&mut self, parts: &[Part], age: Age) -> Result<String> {
+		let mut store = Store::open(&self.record)?;
+		let (project, now) = (&self.wanted.project, Moment::now());
+		let what = (parts, age);
+		let (sum, is_smaller) =
+			cleanup::clean(&mut store, &self.home, project, what, now)?;
+		self.control.picked.copy = None;
+		let left = if is_smaller {
+			""
+		} else {
+			". The record's file gets smaller at the next cleanup, as another \
+			 program was using it"
+		};
+		Ok(format!("{} deleted{left}", cleanup::size(sum.bytes)))
 	}
 
 	/// Runs the ledger's own program in this terminal until it is over: at an
@@ -833,6 +869,8 @@ impl Running {
 				}
 				Ok("It is called off".into())
 			}),
+			Act::Copy(has_logs) => self.copy(has_logs),
+			Act::Clean(parts, age) => self.clean(&parts, age),
 			Act::Give { from, to } => self.change(|write, project, now| {
 				session::give(write, project, (&from, &to), now)?;
 				Ok("Its work is the other session's now, which is told within \
@@ -913,6 +951,7 @@ impl Running {
 					piece: None,
 					plan: None,
 					lists_plans: false,
+					cleans: None,
 				};
 				self.found = None;
 				self.control.at_project(&self.wanted.project);
@@ -1321,6 +1360,7 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 		piece: None,
 		plan: None,
 		lists_plans: false,
+		cleans: None,
 	};
 	let (ask, told) =
 		found::follow(home.to_owned(), record.clone(), wanted.clone());

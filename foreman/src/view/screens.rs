@@ -18,6 +18,7 @@ use super::{
 use crate::{
 	agent::Agent,
 	agent_notes::{AgentNote, NoteKind},
+	cleanup::{self, Age},
 	flag::Flag,
 	follow::{Due, FollowUp},
 	happened::Event,
@@ -351,11 +352,12 @@ fn card(look: &PieceLook, found: &Found, is_low: bool) -> Vec<Row> {
 /// The line of a wave above its pieces.
 fn wave_row(look: &WaveLook) -> Row {
 	let (sign, tag) = mark(&look.full.state);
-	let mut left = vec![
-		part(format!("Wave {}  ", look.wave.name), &[Tag::Heading]),
-		muted("full "),
-		part(sign, &[tag]),
-	];
+	let name = part(format!("Wave {}  ", look.wave.name), &[Tag::Heading]);
+	let mut left = if look.wave.cleaned_at.is_some() {
+		vec![name, muted("cleaned up")]
+	} else {
+		vec![name, muted("full "), part(sign, &[tag])]
+	};
 	if let StepState::Failed(why) = &look.full.state {
 		left.push(part(format!("  {why}"), &[Tag::Failed]));
 	}
@@ -1441,6 +1443,13 @@ fn steps_panel(look: &PieceLook, found: &Found) -> Panel {
 			));
 		}
 	}
+	if let Some(at) = look.piece.cleaned_at {
+		let words = format!(
+			"You had its details deleted, {}",
+			at.label(found.state.now)
+		);
+		rows.push(Row::plain(vec![muted(words)]));
+	}
 	panel("Steps", Tag::Heading, "Enter shows a log", rows)
 }
 
@@ -1911,6 +1920,77 @@ fn history(control: &Control, found: &Found) -> Vec<Band> {
 	}])]
 }
 
+/// What can be deleted of finished work, each with how much it is.
+fn cleaning(control: &Control, found: &Found) -> Vec<Band> {
+	let picked = &control.picked;
+	let look = found.cleanup.as_ref().filter(|it| it.age == picked.age);
+	let mut rows: Vec<Row> = cleanup::Part::ALL
+		.iter()
+		.enumerate()
+		.map(|(at, part)| {
+			let sign = if picked.parts.contains(part) {
+				"[x] "
+			} else {
+				"[ ] "
+			};
+			let amount = look.map(|it| it.of(*part));
+			let why_not = look
+				.and_then(|it| it.why_not_whole.as_ref())
+				.filter(|_| *part == cleanup::Part::Whole);
+			let right = match (why_not, amount) {
+				(Some(why), _) => format!("not now: {why}"),
+				(None, Some(it)) => {
+					format!("{:>6}   {:>9}", it.count, cleanup::size(it.bytes))
+				}
+				(None, None) => "…".to_owned(),
+			};
+			let left = vec![bare(sign), bare(part.title())];
+			Row::of(&Key::Clean(at), left, vec![muted(right)])
+		})
+		.collect();
+	rows.push(Row::default());
+	let mut ages = vec![bare("Finished   ")];
+	for age in Age::ALL {
+		let title = age.title();
+		ages.push(if age == picked.age {
+			bare(format!("[{title}]  "))
+		} else {
+			muted(format!(" {title}   "))
+		});
+	}
+	rows.push(Row::of(
+		&Key::Clean(cleanup::Part::ALL.len()),
+		ages,
+		Vec::new(),
+	));
+	rows.push(Row::default());
+	let copy = picked.copy.as_ref().map_or_else(
+		|| "No copy is saved yet: s writes the project into one file".into(),
+		|file| format!("Saved: {}", file.display()),
+	);
+	for words in [
+		"Of each finished piece one line stays: name, tickets, branch, commit.",
+		"Open work is never touched, nor anything in git or your trackers.",
+		&copy,
+	] {
+		rows.push(Row::plain(vec![muted(words)]));
+	}
+	let hint = look.map_or_else(String::new, |it| {
+		let pieces = usize::try_from(it.pieces).unwrap_or(0);
+		let sum = cleanup::size(it.sum(&picked.parts).bytes);
+		format!("{} · picked {sum}", counted(pieces, "finished piece"))
+	});
+	vec![Band::Boxes(vec![Panel {
+		grows: true,
+		..panel(
+			"Delete what finished work left behind",
+			Tag::Heading,
+			hint,
+			rows,
+		)
+	}])]
+}
+
 /// What a session has, in two rows.
 fn session_rows(working: &Working, found: &Found) -> Vec<Row> {
 	let (session, state) = (&working.session, &found.state);
@@ -2157,7 +2237,8 @@ fn help() -> Vec<Band> {
 		("k", "stops a job with all it started"),
 		(
 			"h",
-			"shows what you retired; there u brings one back, / searches",
+			"shows what you retired; there u brings one back, / searches, D \
+		       deletes what finished work left behind",
 		),
 		(
 			"p",
@@ -2275,12 +2356,21 @@ fn keys(screen: &Screen) -> Vec<Named> {
 		}
 		Screen::Plans => vec![BACK, OPEN, HELP, QUIT],
 		Screen::PlanRow(_) => vec![BACK, NEXT, OPEN, FILE, ASK, HELP, QUIT],
+		Screen::Cleanup => vec![
+			BACK,
+			("Space pick", plain(KeyCode::Char(' '))),
+			letter("s save a copy", 's'),
+			letter("d delete", 'd'),
+			HELP,
+			QUIT,
+		],
 		Screen::History => vec![
 			BACK,
 			OPEN,
 			letter("u bring back", 'u'),
 			FLAG,
 			letter("/ search", '/'),
+			letter("D clean up", 'D'),
 			HELP,
 			QUIT,
 		],
@@ -2573,6 +2663,7 @@ pub(crate) fn sheet(
 		Screen::Plans => "Plans",
 		Screen::PlanRow(_) => "row of the plan",
 		Screen::History => "History",
+		Screen::Cleanup => "Clean up",
 		Screen::Sessions => "Sessions",
 		Screen::Happened => "What happened",
 		Screen::Projects => "Projects",
@@ -2621,6 +2712,7 @@ pub(crate) fn sheet(
 		(Screen::Plans, Some(found)) => plans(found),
 		(Screen::PlanRow(number), Some(found)) => whole_row(*number, found),
 		(Screen::History, Some(found)) => history(control, found),
+		(Screen::Cleanup, Some(found)) => cleaning(control, found),
 		(Screen::Sessions, Some(found)) => sessions(found),
 		(Screen::Happened, Some(found)) => happened(control, found, room),
 		(Screen::Projects, Some(found)) => projects(found),

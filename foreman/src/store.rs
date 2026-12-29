@@ -20,7 +20,7 @@ use crate::trouble::{Result, Trouble};
 
 /// The schema this program reads and writes, kept as the file's
 /// `user_version`.
-const SCHEMA_VERSION: i64 = 9;
+pub(crate) const SCHEMA_VERSION: i64 = 9;
 
 /// How long to wait for another program's transaction.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -436,6 +436,8 @@ CREATE TABLE agent_notes (
 CREATE INDEX agent_notes_on ON agent_notes (project, piece, wave);
 ALTER TABLE handoffs ADD COLUMN agent TEXT;
 ALTER TABLE handoffs ADD COLUMN name TEXT;
+ALTER TABLE pieces ADD COLUMN cleaned_at INTEGER;
+ALTER TABLE waves ADD COLUMN cleaned_at INTEGER;
 PRAGMA user_version = 9;
 ",
 ];
@@ -561,6 +563,19 @@ impl Store {
 		Ok(self
 			.connection
 			.transaction_with_behavior(TransactionBehavior::Immediate)?)
+	}
+
+	/// Gives the disk back what was deleted. Says whether that could be done:
+	/// not while another program reads or writes.
+	pub fn shrink(&self) -> bool {
+		let checkpoint = || {
+			self.connection
+				.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+					row.get::<_, i64>(0)
+				})
+				.is_ok_and(|is_busy| is_busy == 0)
+		};
+		self.connection.execute_batch("VACUUM").is_ok() && checkpoint()
 	}
 
 	/// The record, to read from.

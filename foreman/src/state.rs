@@ -722,6 +722,10 @@ impl Judge<'_> {
 			&self.settings.full_parts,
 			None,
 		);
+		// What it passed is known no more, which is not that it did not.
+		if piece.cleaned_at.is_some() {
+			steps.clear();
+		}
 		let wave = piece
 			.wave
 			.as_ref()

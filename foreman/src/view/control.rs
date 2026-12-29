@@ -21,6 +21,7 @@ use super::{
 	screens::{job_of, targets, to_acknowledge},
 };
 use crate::{
+	cleanup::{self, Age, Part},
 	kind::Step,
 	named::Place,
 	piece::{PieceId, Subject},
@@ -54,6 +55,8 @@ pub(crate) enum Screen {
 	Plans,
 	/// What was retired.
 	History,
+	/// What can be deleted of finished work.
+	Cleanup,
 	/// The sessions.
 	Sessions,
 	/// What happened.
@@ -174,6 +177,10 @@ pub(crate) enum Act {
 	File(Place),
 	/// To show the text of a bead, by its ID.
 	Bead(String),
+	/// To save a copy of the project, with the logs or without.
+	Copy(bool),
+	/// To delete these parts of finished work.
+	Clean(Vec<Part>, Age),
 	/// To show another project.
 	Go(String),
 }
@@ -189,6 +196,47 @@ struct HeldKey {
 	column: u16,
 	/// What was selected then, which the key is for.
 	selected: Option<Key>,
+}
+
+/// What the person picked to be deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Picked {
+	/// The parts.
+	pub(crate) parts: Vec<Part>,
+	/// Of work finished how long ago.
+	pub(crate) age: Age,
+	/// The copy that was saved since this screen was opened.
+	pub(crate) copy: Option<PathBuf>,
+}
+
+impl Default for Picked {
+	/// What takes the room, of work that is a while ago.
+	fn default() -> Self {
+		Self {
+			parts: vec![Part::Output, Part::Notes, Part::Results],
+			age: Age::Week,
+			copy: None,
+		}
+	}
+}
+
+impl Picked {
+	/// Picks a part, or leaves it. The output of a job goes with its result,
+	/// and whoever picks the whole project picks everything.
+	fn toggle(&mut self, part: Part) {
+		let has = |all: &[Part], part| all.contains(&part);
+		if has(&self.parts, part) {
+			self.parts.retain(|one| {
+				*one != part && (part != Part::Output || *one != Part::Results)
+			});
+		} else if part == Part::Whole {
+			self.parts = vec![part];
+		} else {
+			self.parts.retain(|one| *one != Part::Whole);
+			self.parts.push(part);
+		}
+		self.parts = cleanup::with_theirs(&self.parts);
+	}
 }
 
 /// Where the person is.
@@ -215,6 +263,8 @@ pub(crate) struct Control {
 	pub(crate) notice: Option<(String, bool)>,
 	/// The words that the history is searched for.
 	pub(crate) search: String,
+	/// What was picked to be deleted.
+	pub(crate) picked: Picked,
 	/// How the person wants the boxes, where they said.
 	pub(crate) is_stacked: Option<bool>,
 	/// How the boxes stand now.
@@ -249,6 +299,7 @@ impl Control {
 			over: None,
 			notice: None,
 			search: String::new(),
+			picked: Picked::default(),
 			is_stacked: None,
 			stands_stacked: false,
 			is_first: true,
@@ -714,6 +765,7 @@ impl Control {
 			}
 			Key::Wave(_)
 			| Key::Tab(_)
+			| Key::Clean(_)
 			| Key::Line(_)
 			| Key::FollowUp(_)
 			| Key::Approval(_)
@@ -885,6 +937,11 @@ impl Control {
 		if self.screen == Screen::Board {
 			self.plan = None;
 		}
+		if self.screen == Screen::Cleanup
+			&& let Some(act) = self.clean_key(key.code, found)
+		{
+			return act;
+		}
 		match key.code {
 			KeyCode::Char('q') => return Some(Act::Quit),
 			KeyCode::Up => self.step(-1),
@@ -917,12 +974,91 @@ impl Control {
 			KeyCode::Char('v') => {
 				self.is_stacked = Some(!self.stands_stacked);
 			}
+			KeyCode::Char('D') if self.screen == Screen::History => {
+				self.go(Screen::Cleanup);
+				self.picked = Picked::default();
+				self.selected = Some(Key::Clean(0));
+			}
 			KeyCode::Char('/') if self.screen == Screen::History => {
 				self.over = Some(Over::Search);
 			}
 			code => return found.and_then(|found| self.act_key(code, found)),
 		}
 		None
+	}
+
+	/// Does what a key does where it is picked what to delete. `None` for one
+	/// that does there what it does everywhere.
+	fn clean_key(
+		&mut self,
+		code: KeyCode,
+		found: Option<&Found>,
+	) -> Option<Option<Act>> {
+		match code {
+			KeyCode::Enter | KeyCode::Char(' ') => {
+				let Some(Key::Clean(at)) = self.selected else {
+					return Some(None);
+				};
+				match Part::ALL.get(at) {
+					Some(part) => self.picked.toggle(*part),
+					None => self.picked.age = self.picked.age.next(),
+				}
+				Some(None)
+			}
+			KeyCode::Char('s') => {
+				let parts = &self.picked.parts;
+				let has_logs = parts.contains(&Part::Output)
+					|| parts.contains(&Part::Whole);
+				Some(Some(Act::Copy(has_logs)))
+			}
+			KeyCode::Char('d') => {
+				let look = found.and_then(|it| it.cleanup.as_ref());
+				let Some(look) = look.filter(|it| it.age == self.picked.age)
+				else {
+					self.say("Still looking; press it again.", true);
+					return Some(None);
+				};
+				self.ask_to_clean(look);
+				Some(None)
+			}
+			_ => None,
+		}
+	}
+
+	/// Asks whether what was picked is to be deleted.
+	fn ask_to_clean(&mut self, look: &cleanup::Look) {
+		let parts = self.picked.parts.clone();
+		let is_whole = parts.contains(&Part::Whole);
+		if let (true, Some(why)) = (is_whole, &look.why_not_whole) {
+			let words = format!("The project cannot go whole: {why}.");
+			self.say(words, true);
+			return;
+		}
+		let sum = look.sum(&parts);
+		if sum.count == 0 {
+			self.say("There is nothing of that to delete.", false);
+			return;
+		}
+		let what = if is_whole {
+			"Delete all that foreman has of this project".to_owned()
+		} else {
+			let names: Vec<String> =
+				parts.iter().map(|it| it.title().to_lowercase()).collect();
+			let of = match look.age {
+				Age::Any => "finished work".to_owned(),
+				age => format!("work finished {}", age.title()),
+			};
+			format!("Delete of {of}: {}", names.join("; "))
+		};
+		let copy = self.picked.copy.as_ref().map_or_else(
+			|| "You saved no copy; s does that.".to_owned(),
+			|file| format!("The copy is {}.", file.display()),
+		);
+		let question = format!(
+			"{what}? That is {}, and it does not come back. {copy}",
+			cleanup::size(sum.bytes)
+		);
+		self.ask(question, Act::Clean(parts, look.age));
 	}
 
 	/// Does what a key does that opens or changes something.

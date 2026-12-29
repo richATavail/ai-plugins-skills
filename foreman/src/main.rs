@@ -47,6 +47,15 @@ Usage:
   foreman notes --import <file>  take such a text in; what is there stays
   foreman cost           print what work cost, by project and by day, where
                          Claude is billed by use
+  foreman clean          say what could be deleted of finished work, and how much
+                         it is; only the person deletes, in the view: h, then D
+  foreman export [<file>] [--logs]  write all that foreman has of this project
+                         into one zip, with the jobs' output if wanted; into the
+                         home folder where no file is named. Not for git: it may
+                         hold a key
+  foreman import <file>  take such a file in, for the project of this folder,
+                         also on another computer; not where foreman has work of
+                         the project already
   foreman settings       print the settings in force in this project
   foreman --version
   foreman --help
@@ -475,6 +484,63 @@ fn cost() -> Result<String, String> {
 	foreman::costs::page(store.read(), &settings, now).map_err(words)
 }
 
+/// The record, where there is one, with the project of this folder.
+fn record_here() -> Result<(PathBuf, foreman::store::Store, String), String> {
+	let here = env::current_dir()
+		.map_err(|error| format!("this folder cannot be read: {error}"))?;
+	let project = project::of(&here).map_err(|why| why.to_string())?;
+	let home = home()?;
+	let store = foreman::store::Store::open(&ask::record(&home))
+		.map_err(|why| why.to_string())?;
+	Ok((home, store, project))
+}
+
+/// What could be deleted of finished work. It deletes nothing.
+fn clean() -> Result<String, String> {
+	let (home, store, project) = record_here()?;
+	let now = foreman::text::Moment::now();
+	foreman::cleanup::page(store.read(), &home, &project, now)
+		.map_err(|why| why.to_string())
+}
+
+/// Writes the project into one file.
+fn export(rest: &[&str]) -> Result<String, String> {
+	let has_logs = rest.contains(&"--logs");
+	let files: Vec<&&str> = rest.iter().filter(|it| **it != "--logs").collect();
+	let (home, mut store, project) = record_here()?;
+	let now = foreman::text::Moment::now();
+	let file = match *files {
+		[] => foreman::export::usual_file(&home, &project, now),
+		[file] if !file.starts_with("--") => PathBuf::from(file),
+		_ => return Err("give one file, and --logs if you want them".into()),
+	};
+	let to = (&*file, has_logs);
+	let done = foreman::export::export(&mut store, &home, &project, to, now)
+		.map_err(|why| why.to_string())?;
+	Ok(format!(
+		"{}: {}, {}, {}.\nIt holds what agents wrote and ran, and so perhaps a \
+		 key: keep it out of git, and do not send it to others unread.",
+		file.display(),
+		foreman::text::counted(done.pieces, "piece"),
+		foreman::text::counted(done.logs, "log"),
+		foreman::cleanup::size(done.bytes)
+	))
+}
+
+/// Takes a project in from a file, for this folder.
+fn import(file: &str) -> Result<String, String> {
+	let (home, mut store, project) = record_here()?;
+	let file = Path::new(file);
+	let done = foreman::export::import(&mut store, &home, &project, file)
+		.map_err(|why| why.to_string())?;
+	Ok(format!(
+		"{} has {} and {} now",
+		foreman::text::line(&project),
+		foreman::text::counted(done.pieces, "piece"),
+		foreman::text::counted(done.logs, "log")
+	))
+}
+
 /// The looks of the view that are in force.
 fn looks() -> Result<String, String> {
 	let (looks, mistakes) = view::looks_in_force(&home()?)
@@ -505,6 +571,9 @@ fn run(arguments: &[String]) -> Result<String, String> {
 		["view", "--looks"] => looks(),
 		["settings"] => settings(),
 		["cost"] => cost(),
+		["clean"] => clean(),
+		["export", ref rest @ ..] => export(rest),
+		["import", file] => import(file),
 		["plan", ref rest @ ..] => plan(rest),
 		["note", ref rest @ ..] => note(rest),
 		["notes", ref rest @ ..] => notes(rest),

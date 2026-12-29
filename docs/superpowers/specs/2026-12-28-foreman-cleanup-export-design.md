@@ -1,6 +1,6 @@
 # Foreman: cleaning up, and a project in one file
 
-Proposed on 2026-12-28; not approved yet. It follows D-EV8B (clean up only when
+Approved by the person on 2026-12-28 (D-MNG9). It follows D-EV8B (clean up only when
 the person says so, with a copy offered first) and D-PEDR (both now) of the
 ledger.
 

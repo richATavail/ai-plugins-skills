@@ -1657,3 +1657,44 @@ fn the_notes_of_agents_are_read_on_their_piece() {
 	assert!(!text.contains("limits.rs"), "{text}");
 	assert!(beside.contains("its agents left 2 notes too"), "{beside}");
 }
+
+/// Nothing goes without a yes, and a copy can be taken back.
+#[test]
+fn finished_work_is_cleaned_up_after_a_copy_and_a_yes() {
+	let project = Project::at_work();
+	let mut shown = Shown::new(&project, (128, 40));
+	shown.see("Login limits");
+	shown.press("A");
+	shown.press_for("y", "You have seen all that landed");
+	shown.press_for("h", "D clean up");
+	shown.press_for("D", "The whole project");
+	let text = shown.see("not now: ");
+	assert!(text.contains("[x] Output of finished jobs"), "{text}");
+	assert!(text.contains("[ ] The whole project"), "{text}");
+	// What was finished just now is not a week old.
+	shown.press_for("d", "nothing of that to delete");
+	// To the age, and around to any time.
+	shown.press("\x1b[F");
+	shown.press_for(" ", "[more than 30 days ago]");
+	shown.press_for(" ", "[any time]");
+	shown.see("2 finished pieces");
+	shown.keep("cleanup");
+	shown.press_for("d", "You saved no copy");
+	shown.press("n");
+	shown.press_for("s", "Saved as");
+	let text = shown.press_for("d", "The copy is");
+	shown.keep("cleanup-asked");
+	assert!(text.contains("it does not come back"), "{text}");
+	let count = |table: &str| -> i64 {
+		let store = project.ground.store();
+		let script = format!("SELECT COUNT(*) FROM {table}");
+		let count = store.read().query_row(&script, [], |row| row.get(0));
+		count.expect("it counts")
+	};
+	let (pieces, events) = (count("pieces"), count("happened"));
+	shown.press_for("y", "deleted");
+	assert_eq!(count("pieces"), pieces);
+	assert!(count("happened") < events);
+	shown.press_for("\x1b", "Retired by you");
+	shown.quit();
+}

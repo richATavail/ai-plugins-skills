@@ -70,7 +70,9 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 	let eighth = "DROP TABLE session_runs; DROP TABLE agent_notes;
 		 ALTER TABLE sessions DROP COLUMN is_working;
 		 ALTER TABLE sessions DROP COLUMN turned_at;
-		 ALTER TABLE agents DROP COLUMN left_since;";
+		 ALTER TABLE agents DROP COLUMN left_since;
+		 ALTER TABLE pieces DROP COLUMN cleaned_at;
+		 ALTER TABLE waves DROP COLUMN cleaned_at;";
 	let seventh = format!("{eighth}{seventh}");
 	// The tables of the plans came with the fifth, that of handing over with the
 	// fourth.

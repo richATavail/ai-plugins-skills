@@ -485,6 +485,7 @@ fn a_piece_in_a_wave_has_the_waves_full_checks() {
 		last_commit: None,
 		landed: None,
 		retired_at: None,
+		cleaned_at: None,
 		tickets: Vec::new(),
 		sections: Vec::new(),
 		read: Vec::new(),

@@ -58,6 +58,8 @@ pub(crate) enum Key {
 	Bead(String),
 	/// A note of an agent, by its kind and its number.
 	Note(NoteKind, i64),
+	/// Something to delete, by its place, or after them the age.
+	Clean(usize),
 	/// A tab, which is clicked and never selected.
 	Tab(Tab),
 }

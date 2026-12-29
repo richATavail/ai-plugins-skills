@@ -769,6 +769,16 @@ pub fn piece(
 			standing_words(look)
 		)],
 	);
+	page.add(
+		"cleaned",
+		piece.cleaned_at.map(|at| {
+			format!(
+				"{}: the person had its results, reviews and events deleted; \
+				 that none are here says nothing about it",
+				at.label(state.now)
+			)
+		}),
+	);
 	let folder = look.standing.worktree.as_deref().map_or_else(
 		|| "no worktree".to_owned(),
 		|folder| folder.display().to_string(),

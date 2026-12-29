@@ -97,6 +97,8 @@ pub struct Piece {
 	pub landed: Option<Landing>,
 	/// When the person retired it.
 	pub retired_at: Option<Moment>,
+	/// When its results, reviews and events were deleted, as the person wanted.
+	pub cleaned_at: Option<Moment>,
 	/// Its tickets, by their trackers' IDs.
 	pub tickets: Vec<String>,
 	/// The sections of specifications it implements.
@@ -140,6 +142,8 @@ pub struct Wave {
 	pub landed: Option<Landing>,
 	/// When the person retired it.
 	pub retired_at: Option<Moment>,
+	/// When its results and events were deleted, as the person wanted.
+	pub cleaned_at: Option<Moment>,
 }
 
 /// What a piece is started or changed with. In a change, what is `None` stays.
@@ -174,7 +178,7 @@ pub struct Given {
 /// The columns that [`piece_of`] reads.
 const PIECE: &str = "number, session, name, kind, branch, worktree, base, wave,
 	rank, created_at, dropped_at, dropped_why, last_commit, landed_at,
-	landed_commit, is_told, retired_at";
+	landed_commit, is_told, retired_at, cleaned_at";
 
 /// A landing from three columns that are set together.
 fn landing_of(row: &Row<'_>, from: usize) -> rusqlite::Result<Option<Landing>> {
@@ -216,6 +220,7 @@ fn piece_of(row: &Row<'_>) -> rusqlite::Result<Piece> {
 		last_commit: row.get(12)?,
 		landed: landing_of(row, 13)?,
 		retired_at: row.get::<_, Option<i64>>(16)?.map(Moment),
+		cleaned_at: row.get::<_, Option<i64>>(17)?.map(Moment),
 		tickets: Vec::new(),
 		sections: Vec::new(),
 		read: Vec::new(),
@@ -320,7 +325,8 @@ pub fn find(read: &Connection, project: &str, id: PieceId) -> Result<Piece> {
 
 /// The columns that [`wave_of`] reads.
 const WAVE: &str = "name, session, branch, worktree, base, dropped_at,
-	dropped_why, landed_at, landed_commit, is_told, retired_at, last_commit";
+	dropped_why, landed_at, landed_commit, is_told, retired_at, last_commit,
+	cleaned_at";
 
 /// A wave from a row of [`WAVE`].
 fn wave_of(row: &Row<'_>) -> rusqlite::Result<Wave> {
@@ -334,6 +340,7 @@ fn wave_of(row: &Row<'_>) -> rusqlite::Result<Wave> {
 		landed: landing_of(row, 7)?,
 		retired_at: row.get::<_, Option<i64>>(10)?.map(Moment),
 		last_commit: row.get(11)?,
+		cleaned_at: row.get::<_, Option<i64>>(12)?.map(Moment),
 	})
 }
 

@@ -131,8 +131,8 @@ should have had, or with one that failed, the session is asked once why, and its
 - **Enter** opens a piece, a log, its reviews in the Reviews tab, or a question in the Ledger tab.
 - **Esc goes back a step**, in the other tabs too, and from those back to foreman. `q` there goes to foreman at once.
 - **`o` opens a file that is named** where you are, [in your editor](#opening-files).
-- **`a`** acknowledges finished work: it leaves the board and stays in the history (`h`). `A` does so with all of it. **Nothing is
-  ever deleted.**
+- **`a`** acknowledges finished work: it leaves the board and stays in the history (`h`). `A` does so with all of it. Nothing
+  is deleted by that; [that is a step of its own](#cleaning-up).
 - **`f`** flags finished work with a line of yours. The session gets it when it is free, and answers there and in the chat.
   While you type, a click puts the cursor somewhere else, Option or Ctrl with ← → goes a word, and Ctrl-Z takes back a change:
   [the same keys as in the ledger](../../../ledger-pane/README.md).
@@ -661,7 +661,8 @@ So that agents are not refused, you can allow both in Claude Code's permissions.
 `Bash(~/.claude/foreman/bin/foreman note *)` and `Bash(~/.claude/foreman/bin/foreman notes *)`.
 
 A command does not know which agent runs it. A note is said to be by the agent at work on the piece, and where several are, by one of them.
-All of it is in foreman's record on your computer, and nothing in your project. foreman deletes no note.
+All of it is in foreman's record on your computer, and nothing in your project. foreman deletes no note by itself;
+[you can](#cleaning-up).
 
 ## What Claude gets
 
@@ -697,6 +698,34 @@ had at its end stays in what happened (`s`).
 All on your computer, in `~/.claude/foreman/`: the record (`foreman.db`), logs, the program and the view's colors. Nothing is
 sent anywhere. The record also has what agents wrote and said last, so whatever they
 quoted, such as a key in a command, is in it. foreman never fetches, commits, or touches your files, index or branches.
+
+### Cleaning up
+
+What Claude reads stays small by itself, as finished work is not on its page. The files grow, most of all by what jobs
+print: a few MB on a busy day. **foreman deletes none of it by itself.** Press `h` in the view and then `D`:
+
+- It lists what finished work left behind, with how much it is. Space picks a line or leaves it, and on the last line it changes
+  how long ago the work has to be finished; at first that is more than 7 days.
+- `s` saves a copy of the project in your home folder, and `d` deletes what is picked, after you say yes.
+- **Of each piece one line stays:** its name, tickets, branch and commit. So does what its agents cost, and how long and
+  with how much memory each command ran last, by which foreman judges the next one.
+- **Work that is not over is never touched**, nor a finished piece that you have not acknowledged or that has an open flag or
+  something still to be done. Nothing in git, in your tickets or among the reviews changes.
+- `The whole project` deletes all that foreman has of it, once nothing in it is open and no chat is.
+
+Only you can delete, and only there. `foreman clean` prints the same list, for a script or for Claude, and deletes nothing.
+
+### A project in one file
+
+| Command | What it does |
+|---|---|
+| `foreman export` | Writes all that foreman has of this project into one zip in your home folder, or into the file you name. `--logs` adds what jobs printed |
+| `foreman import <file>` | Takes such a file in, for the project whose folder you are in, also on another computer |
+
+It is a backup, and a way to another computer. An import is refused where foreman has work of the project already: two histories are
+not put together. What was at work comes in as ended. The ledger, the reviews and your settings are not in it.
+
+**Keep the file out of git.** It holds what agents wrote and which commands ran, and so perhaps a key.
 
 To remove it: `claude plugin uninstall foreman`, and delete that folder if you do not want its history.
 

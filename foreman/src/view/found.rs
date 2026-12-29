@@ -14,6 +14,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{
 	agent_notes::{self, AgentNote},
+	cleanup::{self, Age},
 	happened::{self, Event},
 	job::{self, Job},
 	line,
@@ -100,6 +101,8 @@ pub(crate) struct Found {
 	pub(crate) plan_rows: HashMap<u32, String>,
 	/// How much memory the jobs may share, in bytes.
 	pub(crate) share: u64,
+	/// What can be deleted of finished work, once that is asked for.
+	pub(crate) cleanup: Option<cleanup::Look>,
 	/// How large the record is, and all logs, in bytes.
 	pub(crate) sizes: (u64, u64),
 }
@@ -126,6 +129,8 @@ pub(crate) struct Wanted {
 	pub(crate) plan: Option<PlanId>,
 	/// Whether the list of the project's plans is shown.
 	pub(crate) lists_plans: bool,
+	/// For work finished how long ago it is wanted what can be deleted.
+	pub(crate) cleans: Option<Age>,
 }
 
 /// What looking came to: of what was wanted, or why there is nothing.
@@ -310,7 +315,12 @@ fn look(
 		}
 	}
 	let logs = record.with_file_name("logs");
+	let cleanup = wanted
+		.cleans
+		.map(|age| cleanup::look(read, home, project, age, now))
+		.transpose()?;
 	Ok(Found {
+		cleanup,
 		retired,
 		events: happened::last(read, project, None, EVENTS)?,
 		sessions,
