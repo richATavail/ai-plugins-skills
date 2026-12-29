@@ -76,7 +76,7 @@ impl Hidden {
 			.map(|(count, noun)| counted(*count, noun))
 			.collect();
 		if all.is_empty() && self.is_at_work {
-			"Other chats have work, but nothing the board would show".to_owned()
+			"What other chats have is hidden".to_owned()
 		} else if all.is_empty() {
 			"Other chats have no work under way".to_owned()
 		} else {
@@ -166,11 +166,13 @@ pub(crate) fn alone(
 		.chain(&state.finished)
 		.filter_map(|look| look.piece.wave.clone())
 		.collect();
-	let count = state.waves.len();
 	state.waves.retain(|look| {
-		is_its(&look.wave.session) || waves.contains(&look.wave.name)
+		let is_own =
+			is_its(&look.wave.session) || waves.contains(&look.wave.name);
+		let is_shown = look.wave.retired_at.is_none();
+		hidden.waves += usize::from(!is_own && is_shown);
+		is_own
 	});
-	hidden.waves = count - state.waves.len();
 	waves.extend(state.waves.iter().map(|look| look.wave.name.clone()));
 
 	let count = state.agents.len();

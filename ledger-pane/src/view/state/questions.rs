@@ -324,6 +324,22 @@ impl State {
 			let ranks = rank(one).cmp(&rank(other));
 			ranks.then_with(|| other.id.cmp(&one.id))
 		});
+		// The plugin before 3.11 does not say whether its chat works, nor does it
+		// know that a thread may be for one chat.
+		let is_old = |it: &&Chat| {
+			let own = self.topic_of_chat(&it.id).flatten();
+			it.works.is_none()
+				&& it.is_used
+				&& chat.is_some_and(|id| !it.gets_for(id))
+				&& (topic.is_none() || own.as_deref() == topic)
+		};
+		if let Some(old) = self.chats.iter().find(is_old) {
+			let name = self.chat_name(old.session.as_deref());
+			return format!(
+				"{name} runs an older ledger-pane and may take this, though it \
+				 is for another chat. Type /reload-plugins there first."
+			);
+		}
 		if first.is_none() && chat.is_some() {
 			return "The chat it is for is not open: it gets it once it is. g \
 			        has it go by its topic instead."
@@ -865,7 +881,7 @@ mod tests {
 			is_used: true,
 			used_at: 1,
 			leads: false,
-			works: None,
+			works: Some(false),
 			since: None,
 		}
 	}
@@ -1296,6 +1312,15 @@ mod tests {
 		let mut state = view(vec![one.clone()]);
 		state.chats = vec![self::chat("S-1")];
 		assert!(state.whose_turn(&one).contains("is not open"));
+		// One with an older plugin may take it, which the person is to know.
+		if let Some(old) = state.chats.last_mut() {
+			old.works = None;
+		}
+		let words = state.whose_turn(&one);
+		assert!(words.contains("older ledger-pane"), "{words}");
+		if let Some(old) = state.chats.last_mut() {
+			old.works = Some(false);
+		}
 		state.show("Q-1", None);
 		let act = press(&mut state, KeyCode::Char('g'));
 		assert!(matches!(act, Some(Act::Free(_, id, gets))

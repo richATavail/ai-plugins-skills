@@ -213,7 +213,10 @@ pub fn find(read: &Connection, id: &str) -> Result<Option<Session>> {
 }
 
 /// A project's sessions as the record has them, those heard of last first.
-fn recorded(read: &Connection, project: &str) -> Result<Vec<Session>> {
+pub(crate) fn recorded(
+	read: &Connection,
+	project: &str,
+) -> Result<Vec<Session>> {
 	let mut asked = read.prepare_cached(&format!(
 		"SELECT {SESSION} FROM sessions WHERE project = ?1
 		 ORDER BY seen_at DESC, id"

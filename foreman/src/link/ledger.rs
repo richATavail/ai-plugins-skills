@@ -21,6 +21,16 @@ fn moment<'de, D: Deserializer<'de>>(from: D) -> Result<Moment, D::Error> {
 	Ok(Moment(at.as_millisecond()))
 }
 
+/// The same where an older ledger does not tell it.
+fn moment_if_told<'de, D: Deserializer<'de>>(
+	from: D,
+) -> Result<Option<Moment>, D::Error> {
+	let text = Option::<String>::deserialize(from)?;
+	let at = text.map(|it| it.parse::<Timestamp>()).transpose();
+	let at = at.map_err(D::Error::custom)?;
+	Ok(at.map(|at| Moment(at.as_millisecond())))
+}
+
 /// Who gave an answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -168,6 +178,9 @@ pub struct Ticket {
 	/// The session that tracked it.
 	#[serde(default)]
 	pub raised_by_session: Option<String>,
+	/// When.
+	#[serde(default, deserialize_with = "moment_if_told")]
+	pub tracked_at: Option<Moment>,
 }
 
 /// A ticket that was asked for by a name, open or not.

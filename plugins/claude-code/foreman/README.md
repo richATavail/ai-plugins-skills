@@ -496,6 +496,7 @@ foreman worker says 3 "waiting for the review"
 foreman worker forget 3                       # watch it no longer
 ```
 
+- **Name its piece,** or have the chat call a tool of foreman first: without either foreman does not know whom to tell, and says so.
 - **You see it** on the board and with its piece, and the session on its state page: whether it works or waits, for how long, its
   last sign of life and the latest known of it. A sign is a change of its transcript, its log, or a file of the piece's worktree
   that is not committed. The latest is what `worker says` or `foreman note` last said, else what it said itself, else the last

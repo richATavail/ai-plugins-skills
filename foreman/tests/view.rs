@@ -1259,6 +1259,40 @@ fn what_a_chat_began_after_it_gave_its_work_away_is_its_own() {
 	shown.quit();
 }
 
+/// So is a ticket, while those of before went along; and neither what is long
+/// done and off the board nor a plan is told wrongly.
+#[test]
+fn what_is_hidden_of_a_chat_is_told_as_it_is() {
+	let project = of_two_chats();
+	let path = project.home().join(".claude/ledger-pane/bin/answer.json");
+	let text = fs::read_to_string(&path).expect("it reads");
+	let mut answer: Value = serde_json::from_str(&text).expect("it is JSON");
+	let ticket = |name: &str, at: &str| {
+		json!({"name": name, "title": name, "status": "open",
+			"is_bead": false, "topic": "shop", "raised_by_session": "one",
+			"tracked_at": at})
+	};
+	answer["tickets"] = json!([
+		ticket("gh old#1", "2020-01-01T00:00:00Z"),
+		ticket("gh new#2", "2999-01-01T00:00:00Z")
+	]);
+	fs::write(&path, answer.to_string()).expect("it is written");
+	project.ask("two", "take", &json!({"which": "one yes"}));
+	let plan = json!({"tool": "plan", "input": {"action": "create",
+		"name": "One", "rows": [{"label": "A", "title": "Words"}]}});
+	project.ask("one", "tool", &plan);
+	let mut shown = Shown::new(&project, (150, 50));
+	shown.see("gh new#2");
+	shown.press("T");
+	shown.see("What the board shows");
+	shown.click("Zed trial");
+	shown.press_for(ENTER, " › Zed trial");
+	let text = shown.lose("gh new#2");
+	assert!(text.contains("gh old#1"), "{text}");
+	assert!(text.contains("What other chats have is hidden"), "{text}");
+	shown.quit();
+}
+
 /// A row of another's plan that has no piece stood on the board, and is said to
 /// be hidden.
 #[test]

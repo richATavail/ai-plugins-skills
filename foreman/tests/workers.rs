@@ -254,6 +254,33 @@ fn one_that_outlives_the_work_is_told_of_all_the_same() {
 	assert_eq!(told["orchestrates"], json!(false));
 }
 
+/// A chat that foreman knows nothing of would never be told, so it is not
+/// promised.
+#[test]
+fn an_unknown_chat_is_not_promised_to_be_told() {
+	let site = Site::new();
+	let works = Works::new();
+	let add = |session: &str| {
+		let pid = works.pid();
+		let ran = Command::new(env!("CARGO_BIN_EXE_foreman"))
+			.args(["worker", "add", "--pid", &pid, "--name", "x"])
+			.current_dir(&site.ground.root)
+			.env("HOME", site.home())
+			.env("CLAUDE_CODE_SESSION_ID", session)
+			.stdin(Stdio::null())
+			.output()
+			.expect("it runs");
+		let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+		(ran.status.success(), said)
+	};
+	let (is_done, said) = add("nobody");
+	assert!(
+		!is_done && said.contains("does not know this chat"),
+		"{said}"
+	);
+	assert!(add("one").0);
+}
+
 /// What was noted after something was said for it is the latest.
 #[test]
 fn a_later_note_takes_the_place_of_what_was_said() {

@@ -22,6 +22,7 @@ use crate::{
 	git, happened,
 	piece::{self, PieceId, Subject},
 	runner::processes,
+	session,
 	settings::Settings,
 	store::Store,
 	text::{Moment, clip, counted, lasting, line},
@@ -228,7 +229,7 @@ impl Worker {
 				.filter(|it| it.at >= self.began_at)
 				.filter(|it| since.is_none_or(|at| it.at > at))
 				.max_by_key(|it| it.at)
-				.map(agent_notes::AgentNote::gist);
+				.map(|it| it.text.clone());
 			words = noted.or(words);
 		}
 		let waits = words.as_ref().is_some_and(|it| {
@@ -350,6 +351,18 @@ pub fn add(
 	let Some(owner) = owner else {
 		return refused("say which piece it works on, with --piece");
 	};
+	// One that foreman has not heard of would not be told: nothing looks for it.
+	if of.is_none()
+		&& !session::recorded(write, project)?
+			.iter()
+			.any(|it| it.id == owner)
+	{
+		return refused(
+			"foreman does not know this chat yet, and could not tell it how the \
+			 worker ends: say with --piece which piece it works on, or have the \
+			 chat call foreman's tool state first",
+		);
+	}
 	let folder = of
 		.as_ref()
 		.and_then(|it| it.worktree.clone())

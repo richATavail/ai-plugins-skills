@@ -388,25 +388,29 @@ impl Scope {
 			})
 	}
 
+	/// Whether a chat whose work was taken over raised something at this time for
+	/// itself: it had given its work away by then, and goes on.
+	fn is_later(&self, by: &str, at: Moment) -> bool {
+		self.until.iter().any(|(id, until)| id == by && at > *until)
+	}
+
 	/// Whether a question is of the work here, or holds a piece of it up.
 	#[must_use]
 	pub fn has_question(&self, question: &Question) -> bool {
 		let decision = &question.decision;
 		let topic = decision.topic.as_ref().filter(|_| !self.is_one_chat);
-		// One that gave its work away and goes on asks for itself since.
-		let is_later = self.until.iter().any(|(id, until)| {
-			*id == decision.raised_by_session && decision.raised_at > *until
-		});
-		let by = (!is_later).then_some(&decision.raised_by_session);
+		let by = &decision.raised_by_session;
+		let by = (!self.is_later(by, decision.raised_at)).then_some(by);
 		!question.holds.is_empty() || self.has(topic, by)
 	}
 
 	/// The same of a ticket; all are where the ledger does not tell.
 	#[must_use]
 	pub fn has_ticket(&self, ticket: &ledger::Ticket) -> bool {
-		!self.has_tickets
-			|| self
-				.has(ticket.topic.as_ref(), ticket.raised_by_session.as_ref())
+		let by = ticket.raised_by_session.as_ref().filter(|by| {
+			!ticket.tracked_at.is_some_and(|at| self.is_later(by, at))
+		});
+		!self.has_tickets || self.has(ticket.topic.as_ref(), by)
 	}
 
 	/// Finds the topics of these sessions. A ledger that does not tell them has

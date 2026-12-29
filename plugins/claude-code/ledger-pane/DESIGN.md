@@ -204,8 +204,12 @@ ledger Enter on an open question leads to that row, and `n` on foreman's board b
 - One that the person wrote to a certain chat goes to that one alone, whatever topic either is in.
   Only foreman's view puts such a thread down, where the person has it show the work of one chat. While
   that chat is closed it waits, as the chat may be opened again; the person can have it go by its topic
-  (`g` in the program's view), and foreman passes it on with the chat's work. A plugin from before
-  schema 8 does not know of this and gives it by the topic.
+  (`g` in the program's view), and foreman passes it on with the chat's work. One that a chat was
+  given already stays with that one while it is open, though it is another's by then: both would
+  answer it else. What the person adds after that goes to the one that has the work. After a `/clear`
+  and under a new ID it follows its chat as answers do (§5.6). A plugin from before
+  schema 8 does not know of any of this and gives it by the topic; the view warns of an open chat
+  that has one, by a sign that does not say whether it works.
 - What Claude Code does not take waits for the end of the next turn, as an answer does. Where a
   message that was to bring one is not taken, it waits again.
 
