@@ -1347,6 +1347,15 @@ fn jobs_take_turns_and_a_place_is_kept_for_who_comes_back() {
 	let mut two = wait();
 	let jobs = yard.until("waits", |jobs| jobs.len() == 2);
 	assert_eq!(jobs[1].began_at, None);
+	// Who ordered it stands for its runner until that has it.
+	let has_runner = |job: &Job, ordered: &Child| {
+		let ordered = format!("{}:", ordered.id());
+		job.runner
+			.as_ref()
+			.is_some_and(|it| !it.starts_with(&ordered))
+	};
+	let jobs = yard.until("has its runner", |jobs| has_runner(&jobs[1], &two));
+	let first_runner = jobs[1].runner.clone();
 	kill(&mut two);
 	let page = yard.tool("state", json!({}));
 	assert!(page.contains("but its command has ended"), "{page}");
@@ -1364,7 +1373,8 @@ fn jobs_take_turns_and_a_place_is_kept_for_who_comes_back() {
 		.expect("starts");
 	yard.until("is back", |jobs| {
 		jobs.len() == 3
-			&& jobs[1].runner.is_some()
+			&& jobs[1].runner != first_runner
+			&& has_runner(&jobs[1], &again)
 			&& jobs[1].ended_at.is_none()
 	});
 	thread::sleep(Duration::from_secs(2));
@@ -1372,8 +1382,8 @@ fn jobs_take_turns_and_a_place_is_kept_for_who_comes_back() {
 	yard.sql("UPDATE jobs SET stop_asked_at = 1 WHERE id = 1");
 	one.wait().expect("it ends");
 	let again = again.wait_with_output().expect("it ends");
-	assert_eq!(again.status.code(), Some(0));
 	let said = String::from_utf8_lossy(&again.stderr);
+	assert_eq!(again.status.code(), Some(0), "{said}");
 	assert_eq!(said.matches("foreman: job 2 waits ").count(), 1, "{said}");
 	assert_eq!(three.wait().expect("it ends").code(), Some(0));
 	let jobs = yard.jobs();

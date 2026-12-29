@@ -61,7 +61,8 @@ signal-hook = "0.3"
 # Putting a terminal back that another program left in a mode of its own, which
 # crossterm would take for the ordinary one. crossterm brings it already. And how
 # much of a disk is free.
-rustix = { version = "1", features = ["fs", "termios"] }
+# And whether a process is there at all, where a busy system does not tell more.
+rustix = { version = "1", features = ["fs", "process", "termios"] }
 
 [dev-dependencies]
 # A terminal for the tests, and what is on its screen.

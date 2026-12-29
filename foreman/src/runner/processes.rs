@@ -130,16 +130,62 @@ pub(crate) fn is_live(process: &Process) -> bool {
 	)
 }
 
+/// How often a system is asked again that does not tell of a process, though it
+/// is there.
+const ASKED: usize = 10;
+
+/// How long to wait before that.
+const ASKED_AFTER: Duration = Duration::from_millis(50);
+
+/// Whether there is a process of this number, by whether it could be sent a
+/// signal. A busy macOS says so when it tells no more of it at first; and of
+/// one that ended, until whoever started it takes note.
+#[cfg(unix)]
+fn exists(pid: u32) -> bool {
+	let pid = i32::try_from(pid)
+		.ok()
+		.and_then(rustix::process::Pid::from_raw);
+	pid.is_some_and(|pid| {
+		!matches!(
+			rustix::process::test_kill_process(pid),
+			Err(rustix::io::Errno::SRCH)
+		)
+	})
+}
+
+/// The same on Windows, which tells of all that are there.
+#[cfg(windows)]
+const fn exists(_: u32) -> bool {
+	false
+}
+
+/// Looks at these processes, for a while again where the system does not tell of
+/// one that is there. What it does not tell of then has ended.
+fn look_at(system: &mut System, pids: &[Pid]) {
+	for turn in 0..ASKED {
+		if turn > 0 {
+			std::thread::sleep(ASKED_AFTER);
+		}
+		system.refresh_processes_specifics(
+			ProcessesToUpdate::Some(pids),
+			true,
+			ProcessRefreshKind::nothing().without_tasks(),
+		);
+		let is_untold = |pid: &&Pid| {
+			system.process(**pid).is_none() && exists(pid.as_u32())
+		};
+		if !pids.iter().any(|pid| is_untold(&pid)) {
+			break;
+		}
+	}
+}
+
 /// The name of a process that is there.
 #[must_use]
 pub fn name(pid: u32) -> Option<String> {
 	let pid = Pid::from_u32(pid);
 	let mut system = system()?;
-	system.refresh_processes_specifics(
-		ProcessesToUpdate::Some(&[pid]),
-		true,
-		ProcessRefreshKind::nothing().without_tasks(),
-	);
+	look_at(&mut system, &[pid]);
 	system.process(pid).map(name_of)
 }
 
@@ -200,11 +246,8 @@ pub fn alive(names: &[&str]) -> HashSet<String> {
 		// Taken for gone, a job at work would be ended.
 		return names.iter().map(|&name| name.to_owned()).collect();
 	};
-	system.refresh_processes_specifics(
-		ProcessesToUpdate::Some(&pids),
-		true,
-		ProcessRefreshKind::nothing().without_tasks(),
-	);
+	// Taken for gone, one that is there would have its job ended.
+	look_at(&mut system, &pids);
 	let there: HashSet<String> = system
 		.processes()
 		.values()
