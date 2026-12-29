@@ -293,7 +293,7 @@ fn look(
 	let mut retired = piece::all(read, project, Which::Finished)?;
 	retired.retain(|piece| piece.retired_at.is_some());
 	let mut sessions = Vec::new();
-	for session in session::all(read, project)? {
+	for session in session::all(read, home, project, now)? {
 		sessions.push(Working {
 			open: session::open_work(read, &session.id)?,
 			has_work: session::orchestrates(read, &session.id)?,

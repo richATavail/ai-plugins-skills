@@ -213,7 +213,7 @@ pub fn all(
 ) -> Result<Vec<Now>> {
 	let left = crate::agent::with_left(read, project)?;
 	let mut all = Vec::new();
-	for session in sessions.iter().filter(|it| !it.is_gone(now)) {
+	for session in sessions.iter().filter(|it| it.hears(now)) {
 		if !crate::session::orchestrates(read, &session.id)? {
 			continue;
 		}

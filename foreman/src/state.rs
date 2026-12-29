@@ -259,6 +259,13 @@ impl State {
 			.find(|session| session.id == id)
 			.is_none_or(|session| session.is_gone(self.now))
 	}
+
+	/// Whether a session's Claude Code runs, but nothing is heard of it.
+	#[must_use]
+	pub fn is_silent(&self, id: &str) -> bool {
+		let mut all = self.sessions.iter();
+		all.any(|session| session.id == id && session.is_silent(self.now))
+	}
 }
 
 /// The reviews that are of this branch, folder or code.
@@ -1066,7 +1073,7 @@ pub fn look(
 		.unwrap_or(now);
 	let named = referred(store.read(), project)?;
 	let grounds = Grounds::of(project);
-	let sessions = session::all(store.read(), project)?;
+	let sessions = session::all(store.read(), &asker.home, project, now)?;
 	let agents = agent::open(store.read(), project)?;
 	let is_there = |agent: &&Agent| {
 		sessions

@@ -800,9 +800,18 @@ fn in_use(found: &Found) -> String {
 fn orchestrator(found: &Found, room: Room) -> Row {
 	let state = &found.state;
 	let with_work = || found.sessions.iter().filter(|it| it.has_work);
-	let there = with_work().find(|it| !it.session.is_gone(state.now));
+	let there = with_work().find(|it| it.session.hears(state.now));
+	let silent = || with_work().find(|it| it.session.is_silent(state.now));
 	let mut parts = Vec::new();
-	match (there, with_work().next()) {
+	match (there.or_else(silent), with_work().next()) {
+		(Some(silent), _) if silent.session.is_silent(state.now) => {
+			let words = format!(
+				"nothing heard of the orchestrator since {}, but it still runs \
+				 · type /reload-plugins there",
+				silent.session.seen_at.label(state.now)
+			);
+			parts.push(part(words, &[Tag::Waiting]));
+		}
 		(Some(working), _) => {
 			let size = working.session.context.map_or_else(
 				|| "size not known yet".to_owned(),
@@ -2076,7 +2085,10 @@ fn session_rows(working: &Working, found: &Found) -> Vec<Row> {
 	let size = session
 		.context
 		.map(|it| format!(" · {} of {}", tokens(it.tokens), tokens(it.window)));
-	let right = if is_gone {
+	let is_silent = session.is_silent(state.now);
+	let right = if is_silent {
+		format!("runs, not heard for {seen} · /reload-plugins there")
+	} else if is_gone {
 		format!("last seen {seen} ago")
 	} else {
 		format!("here{}", size.unwrap_or_default())
@@ -2106,6 +2118,8 @@ fn session_rows(working: &Working, found: &Found) -> Vec<Row> {
 	};
 	let tag = if is_gone && working.has_work {
 		Tag::Failed
+	} else if is_silent {
+		Tag::Waiting
 	} else {
 		Tag::Heading
 	};
@@ -3130,7 +3144,7 @@ fn foot(
 /// their IDs, and what they are called.
 pub(crate) fn targets(found: &Found, from: &str) -> Vec<(String, String)> {
 	let is_there = |it: &&Working| {
-		it.session.id != from && !it.session.is_gone(found.state.now)
+		it.session.id != from && it.session.hears(found.state.now)
 	};
 	let mut there: Vec<&Working> =
 		found.sessions.iter().filter(is_there).collect();

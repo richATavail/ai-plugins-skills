@@ -189,6 +189,16 @@ pub fn name(pid: u32) -> Option<String> {
 	system.process(pid).map(name_of)
 }
 
+/// When a process that is there started, in seconds since 1970.
+#[must_use]
+pub fn started(pid: u32) -> Option<u64> {
+	let pid = Pid::from_u32(pid);
+	let mut system = system()?;
+	look_at(&mut system, &[pid]);
+	let process = system.process(pid).filter(|it| is_live(it))?;
+	Some(process.start_time())
+}
+
 /// The programs that work in a folder or beneath it, `zsh (812)`: as far as the
 /// system tells, which it does of the person's own.
 #[must_use]

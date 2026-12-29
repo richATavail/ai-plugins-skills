@@ -28,9 +28,6 @@ const NAMED: usize = 5;
 /// How many parents of a program are looked at.
 const DEEP: usize = 64;
 
-/// How many seconds a session may take from its start until it says so.
-const SAID_WITHIN: u64 = 60;
-
 /// Whose a program is.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Whose {
@@ -217,6 +214,7 @@ impl Scale {
 			let folder = self.system.process(pid).and_then(|it| it.cwd());
 			Running {
 				pid: pid.as_u32(),
+				session_id: String::new(),
 				cwd: folder
 					.map(|it| it.to_string_lossy().into_owned())
 					.unwrap_or_default(),
@@ -257,9 +255,7 @@ fn owners(
 	let by_pid: HashMap<u32, &Program> =
 		programs.iter().map(|it| (it.pid, it)).collect();
 	for session in sessions {
-		// A number is given anew; one that began after the session said that it
-		// runs is another's.
-		let until = (session.started_at / 1000).saturating_add(SAID_WITHIN);
+		let until = session.started_until();
 		if by_pid.get(&session.pid).is_some_and(|it| it.start <= until) {
 			own.insert(session.pid, Whose::Session(session.pid));
 		}
@@ -392,6 +388,7 @@ mod tests {
 	fn session(pid: u32, at: u64, cwd: &str) -> Running {
 		Running {
 			pid,
+			session_id: String::new(),
 			cwd: cwd.into(),
 			started_at: at * 1000,
 			name: format!("chat {pid}"),

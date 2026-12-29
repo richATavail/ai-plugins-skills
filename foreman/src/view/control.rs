@@ -1055,10 +1055,13 @@ impl Control {
 				let to =
 					at.and_then(|at| targets.get(usize::try_from(at).ok()?));
 				if let Some((to, name)) = to {
-					let is_gone =
-						found.is_some_and(|found| found.state.is_gone(&from));
-					let warning = if is_gone {
+					let state = found.map(|found| &found.state);
+					let is_silent = state.is_some_and(|it| it.is_silent(&from));
+					let warning = if state.is_some_and(|it| it.is_gone(&from)) {
 						""
+					} else if is_silent {
+						" The one that has it still runs: /reload-plugins there \
+						 most likely brings it back."
 					} else {
 						" The one that has it is still here, and would be told \
 						 that its work is another's now."

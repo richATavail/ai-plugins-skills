@@ -527,10 +527,11 @@ fn ended_jobs() -> String {
 /// Why a project cannot be deleted whole; `None` where it can.
 fn why_not_whole(
 	read: &Connection,
+	home: &Path,
 	project: &str,
 	now: Moment,
 ) -> Result<Option<String>> {
-	let sessions = session::all(read, project)?;
+	let sessions = session::all(read, home, project, now)?;
 	if sessions.iter().any(|one| !one.is_gone(now)) {
 		return Ok(Some("a chat is open in it".to_owned()));
 	}
@@ -602,7 +603,7 @@ pub fn look(
 		)?
 		.count,
 		parts,
-		why_not_whole: why_not_whole(read, project, now)?,
+		why_not_whole: why_not_whole(read, home, project, now)?,
 	})
 }
 
@@ -647,7 +648,7 @@ pub fn clean(
 		Ok(())
 	};
 	let files = if parts.contains(&Part::Whole) {
-		if let Some(why) = why_not_whole(&write, project, now)? {
+		if let Some(why) = why_not_whole(&write, home, project, now)? {
 			return refused(format!(
 				"the project cannot be deleted whole: {why}"
 			));

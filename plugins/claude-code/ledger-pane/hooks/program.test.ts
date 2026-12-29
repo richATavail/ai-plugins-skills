@@ -51,7 +51,8 @@ describe('the program', () => {
       [async () => ran({ exitCode: 134, stdout: '' }), /^the ledger’s program exited 134$/],
       [async () => ran({ stdout: '[{"a":', isStdoutTruncated: true }), /^the answer of the ledger’s program was too long$/],
       [async () => ran({ stdout: 'Hello' }), /^the ledger’s program gave no answer it could be read as$/],
-      [() => Promise.reject(new Error('ENOENT')), /^could not run the ledger’s program: Error: ENOENT$/],
+      [() => Promise.reject(new Error("failed to start: ENOENT: no such file or directory, posix_spawn '/x'")), /^the ledger’s program is no longer where .* \/reload-plugins in this chat/],
+      [() => Promise.reject(new Error('EACCES')), /^could not run the ledger’s program: Error: EACCES$/],
       [() => Promise.reject(new Error('aborted: still running after 15000ms')), /^the ledger’s program took longer than 15 seconds$/],
     ] as const) {
       const failed = await programOf(answer)('sql', {}).then(() => 'it worked', (error: unknown) => (error as Error).message)

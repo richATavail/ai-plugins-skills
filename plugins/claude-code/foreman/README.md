@@ -57,7 +57,8 @@ claude plugin update adversarial-review@richatavail
 On a computer that had it before December 30, 2026 the marketplace has
 [its former name](../README.md#its-former-name): write `plugins-skills` for `richatavail` there.
 
-Then type `/reload-plugins` in every open chat, and open foreman's views anew. The programs in `~/.claude/foreman/bin/` and in
+Then type `/reload-plugins` in every open chat, and open foreman's views anew. Until then a chat may no longer
+reach foreman; the view then says that nothing is heard of it though it still runs, and does not take it for gone. The programs in `~/.claude/foreman/bin/` and in
 the folders of the other two are replaced by that; `/foreman-terminal` is needed only the first time.
 
 To see what it looks like, take [the tour](../../../docs/tour/README.md). To try the view first, with made-up work and without touching anything of yours, run `foreman/demo.sh` in a checkout of the

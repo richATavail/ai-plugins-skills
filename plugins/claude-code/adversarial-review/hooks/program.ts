@@ -71,6 +71,12 @@ const failure = (error: unknown): string => {
   return limit === undefined ? `could not run ${PROGRAM}: ${String(error)}` : `${PROGRAM} took longer than ${Number(limit) / 1000} seconds`
 }
 
+/**
+ * What is said where the program is not there: an update takes away the folder
+ * of the version that an open chat still runs with.
+ */
+const GONE = `${PROGRAM} is no longer where this chat looks for it, as after an update. Typing /reload-plugins in this chat brings it back; only the person can do that.`
+
 /** The program as `start` runs it, given a job's words and its input. */
 export const programOf =
   (start: (job: Job, input: string) => Promise<CommandResult>): Program =>
@@ -79,7 +85,7 @@ export const programOf =
     try {
       ran = await start(job, JSON.stringify(input))
     } catch (error) {
-      throw new Error(failure(error))
+      throw new Error(String(error).includes('ENOENT') ? GONE : failure(error))
     }
     if (ran.exitCode !== 0) throw new Error(ran.stderr.trim() || `${PROGRAM} exited ${ran.exitCode}`)
     if (ran.isStdoutTruncated === true) throw new Error(`the answer of ${PROGRAM} was too long`)

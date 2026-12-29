@@ -370,6 +370,23 @@ fn a_silent_agent_is_told_of_once_and_one_that_waits_later() {
 }
 
 #[test]
+fn the_work_of_a_session_that_runs_unheard_is_not_taken_at_once() {
+	let mut desk = Desk::new();
+	desk.start("side");
+	common::unheard(&desk.home(), &mut desk.ground.store(), "one");
+	desk.session = "two";
+	for which in [json!({}), json!({"which": "one"})] {
+		let said = desk.ask("take", &which).expect("it is answered");
+		let text = said["text"].as_str().expect("text");
+		assert!(text.contains("/reload-plugins there"), "{text}");
+		assert!(text.contains("still runs"), "{text}");
+		assert_eq!(said.get("prompt"), None);
+	}
+	let taken = desk.ask("take", &json!({"which": "one yes"}));
+	assert!(taken.expect("it is taken")["prompt"].is_string());
+}
+
+#[test]
 fn the_work_of_a_lost_session_goes_to_another_whole() {
 	let mut desk = Desk::new();
 	let tree = desk.start("side");

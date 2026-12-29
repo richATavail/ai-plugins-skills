@@ -577,6 +577,26 @@ fn the_work_of_a_lost_session_is_given_to_another() {
 	assert!(page.contains("W-04 Refund window"), "{page}");
 }
 
+/// Its plugin could not start foreman any more, after an update that took its
+/// folder away; the view said that it was gone and offered its work to others.
+#[test]
+fn a_session_that_runs_unheard_is_not_taken_for_gone() {
+	let project = Project::at_work();
+	common::unheard(&project.home(), &mut project.ground.store(), "one");
+	let mut shown = Shown::new(&project, (128, 40));
+	let text = shown.see("nothing heard of the orchestrator since");
+	assert!(text.contains("type /reload-plugins there"), "{text}");
+	assert!(!text.contains("orchestrator gone"), "{text}");
+	shown.press("s");
+	let text = shown.see("/reload-plugins there");
+	assert!(!text.contains("Gone, with open work"), "{text}");
+	// Once Claude Code has ended, it is gone.
+	let folder = project.home().join(".claude/sessions");
+	fs::remove_dir_all(folder).expect("it is deleted");
+	shown.see("Gone, with open work");
+	shown.quit();
+}
+
 #[test]
 fn a_session_that_is_given_work_in_the_view_is_told_of_it() {
 	let project = Project::at_work();
@@ -2009,8 +2029,8 @@ fn colors_are_picked_and_seen_before_they_are_written() {
 
 	// All three at once: only what each of them has.
 	shown.press("\x1b[Z");
-	let text = shown.see("[all three]");
-	assert!(!text.contains("landed"), "{text}");
+	shown.see("[all three]");
+	shown.lose("landed");
 	// A key right after a list has changed is not taken.
 	thread::sleep(Duration::from_secs(1));
 	shown.click("heading ");

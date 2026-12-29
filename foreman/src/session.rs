@@ -1,9 +1,11 @@
 //! The Claude sessions that coordinate work.
 
+use std::path::Path;
+
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{
-	happened,
+	happened, running,
 	text::{Moment, tokens},
 	trouble::{Result, refused},
 };
@@ -66,6 +68,9 @@ pub struct Session {
 	pub given_to: Option<String>,
 	/// The session whose work it took over.
 	pub taken_from: Option<String>,
+	/// Whether its Claude Code still runs, which is asked only of one that has
+	/// not been heard for long: see [`all`].
+	pub still_runs: bool,
 }
 
 impl Session {
@@ -81,10 +86,29 @@ impl Session {
 		self.began_at.full()
 	}
 
+	/// Whether nothing was heard of it for long, though it did not end.
+	fn is_unheard(&self, now: Moment) -> bool {
+		self.ended_at.is_none() && now.seconds_since(self.seen_at) > GONE_AFTER
+	}
+
 	/// Whether nobody is there any more.
 	#[must_use]
 	pub fn is_gone(&self, now: Moment) -> bool {
-		self.ended_at.is_some() || now.seconds_since(self.seen_at) > GONE_AFTER
+		self.ended_at.is_some() || (self.is_unheard(now) && !self.still_runs)
+	}
+
+	/// Whether its Claude Code runs, but nothing is heard of it. Its plugin
+	/// cannot start foreman then, as after an update that took away the folder
+	/// it was in.
+	#[must_use]
+	pub fn is_silent(&self, now: Moment) -> bool {
+		self.is_unheard(now) && self.still_runs
+	}
+
+	/// Whether it is there and hears what it is told.
+	#[must_use]
+	pub fn hears(&self, now: Moment) -> bool {
+		!self.is_gone(now) && !self.is_silent(now)
 	}
 }
 
@@ -115,6 +139,7 @@ fn session_of(row: &Row<'_>) -> rusqlite::Result<Session> {
 		kept: kept.zip(kept_at.map(Moment)),
 		given_to: row.get(10)?,
 		taken_from: row.get(11)?,
+		still_runs: false,
 	})
 }
 
@@ -161,17 +186,37 @@ pub fn find(read: &Connection, id: &str) -> Result<Option<Session>> {
 		.optional()?)
 }
 
-/// A project's sessions, those heard of last first.
-///
-/// # Errors
-/// That they could not be read.
-pub fn all(read: &Connection, project: &str) -> Result<Vec<Session>> {
+/// A project's sessions as the record has them, those heard of last first.
+fn recorded(read: &Connection, project: &str) -> Result<Vec<Session>> {
 	let mut asked = read.prepare_cached(&format!(
 		"SELECT {SESSION} FROM sessions WHERE project = ?1
 		 ORDER BY seen_at DESC, id"
 	))?;
 	let rows = asked.query_map([project], session_of)?;
 	Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// A project's sessions, those heard of last first. Of those not heard for long
+/// it is looked up whether their Claude Code still runs.
+///
+/// # Errors
+/// That they could not be read.
+pub fn all(
+	read: &Connection,
+	home: &Path,
+	project: &str,
+	now: Moment,
+) -> Result<Vec<Session>> {
+	let mut all = recorded(read, project)?;
+	if all.iter().any(|it| it.is_unheard(now)) {
+		let running = running::all(home);
+		for session in all.iter_mut().filter(|it| it.is_unheard(now)) {
+			session.still_runs = running
+				.iter()
+				.any(|it| it.session_id == session.id && it.is_there());
+		}
+	}
+	Ok(all)
 }
 
 /// How many open pieces and waves a session has.
@@ -368,7 +413,7 @@ pub fn give(
 	if from == to {
 		return refused("that session has the work already");
 	}
-	let known = all(write, project)?;
+	let known = recorded(write, project)?;
 	let find = |id: &str| known.iter().find(|session| session.id == id);
 	let (Some(giver), Some(_)) = (find(from), find(to)) else {
 		return refused("this project has no such session");

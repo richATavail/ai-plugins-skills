@@ -7,12 +7,20 @@ use std::{fs, path::Path};
 
 use serde::Deserialize;
 
+use crate::runner::processes;
+
+/// How many seconds a session may take from its start until it says so.
+pub const SAID_WITHIN: u64 = 60;
+
 /// A session that runs.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Running {
 	/// The number of its process.
 	pub pid: u32,
+	/// Claude's own ID of the session.
+	#[serde(default)]
+	pub session_id: String,
 	/// The folder that it was started in.
 	#[serde(default)]
 	pub cwd: String,
@@ -25,6 +33,23 @@ pub struct Running {
 	/// `busy` or `idle`.
 	#[serde(default)]
 	pub status: String,
+}
+
+impl Running {
+	/// Until when its process has to have started, in seconds since 1970. A
+	/// number is given anew: one that began after the session said that it runs
+	/// is another's.
+	#[must_use]
+	pub const fn started_until(&self) -> u64 {
+		(self.started_at / 1000).saturating_add(SAID_WITHIN)
+	}
+
+	/// Whether its process is still there.
+	#[must_use]
+	pub fn is_there(&self) -> bool {
+		processes::started(self.pid)
+			.is_some_and(|start| start <= self.started_until())
+	}
 }
 
 /// Those that Claude Code says run. One that ended without a word is still

@@ -2349,7 +2349,12 @@ impl Asking {
 			which: String,
 		}
 		let Take { which } = read(given)?;
-		let sessions = session::all(self.store.read(), &self.project)?;
+		let sessions = session::all(
+			self.store.read(),
+			&self.home,
+			&self.project,
+			self.now,
+		)?;
 		let mut with_work = Vec::new();
 		for session in sessions {
 			if session.id != self.session
@@ -2377,6 +2382,9 @@ impl Asking {
 				let count = session::open_work(self.store.read(), &session.id)?;
 				let state = if session.is_gone(self.now) {
 					"gone"
+				} else if session.is_silent(self.now) {
+					"still runs, but foreman hears nothing of it: type \
+					 /reload-plugins there"
 				} else {
 					"still there"
 				};
@@ -2396,9 +2404,16 @@ impl Asking {
 			return Ok(json!({"text": lines.join("\n")}));
 		};
 		if !chosen.is_gone(self.now) && !is_sure {
-			return Ok(json!({"text": format!(
+			let state = if chosen.is_silent(self.now) {
+				"That session still runs, but foreman hears nothing of it. \
+				 Typing /reload-plugins there most likely mends that, and it \
+				 goes on with its work."
+			} else {
 				"That session is still there. It would be told that its work is \
-				 yours now. To take it all the same, type /foreman take {} yes",
+				 yours now."
+			};
+			return Ok(json!({"text": format!(
+				"{state} To take it all the same, type /foreman take {} yes",
 				chosen.short()
 			)}));
 		}

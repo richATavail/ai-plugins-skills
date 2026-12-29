@@ -62,6 +62,27 @@ pub fn ledger_of_other_form(home: &Path) {
 		.expect("its form can be changed");
 }
 
+/// Has this very test stand for the Claude Code of a session, which was last
+/// heard an hour ago.
+pub fn unheard(home: &Path, store: &mut Store, session: &str) {
+	let folder = home.join(".claude/sessions");
+	fs::create_dir_all(&folder).expect("it is made");
+	let own = std::process::id();
+	let now = std::time::UNIX_EPOCH.elapsed().expect("it is after 1970");
+	let text = serde_json::json!({"pid": own, "sessionId": session,
+		"startedAt": u64::try_from(now.as_millis()).expect("it fits")});
+	fs::write(folder.join(format!("{own}.json")), text.to_string())
+		.expect("it is written");
+	let write = store.write().expect("it writes");
+	write
+		.execute(
+			"UPDATE sessions SET seen_at = seen_at - 3600000 WHERE id = ?1",
+			[session],
+		)
+		.expect("it is set back");
+	write.commit().expect("it is kept");
+}
+
 /// Has a job not wait for what else runs on this computer.
 pub const ALONE: &str = "[machine]\nwait_minutes = 0\n";
 
