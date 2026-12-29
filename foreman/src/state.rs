@@ -368,6 +368,9 @@ pub struct Scope {
 	/// Whether it is the work of one chat alone: what another asked is not of
 	/// it then, though it were in the same topic.
 	pub is_one_chat: bool,
+	/// Until when what the chats raised whose work it took over is of it, by
+	/// their IDs.
+	pub until: Vec<(String, Moment)>,
 }
 
 impl Scope {
@@ -390,8 +393,12 @@ impl Scope {
 	pub fn has_question(&self, question: &Question) -> bool {
 		let decision = &question.decision;
 		let topic = decision.topic.as_ref().filter(|_| !self.is_one_chat);
-		!question.holds.is_empty()
-			|| self.has(topic, Some(&decision.raised_by_session))
+		// One that gave its work away and goes on asks for itself since.
+		let is_later = self.until.iter().any(|(id, until)| {
+			*id == decision.raised_by_session && decision.raised_at > *until
+		});
+		let by = (!is_later).then_some(&decision.raised_by_session);
+		!question.holds.is_empty() || self.has(topic, by)
 	}
 
 	/// The same of a ticket; all are where the ledger does not tell.
@@ -443,6 +450,7 @@ impl Scope {
 			sessions,
 			topics,
 			has_tickets,
+			until: Vec::new(),
 		}
 	}
 }

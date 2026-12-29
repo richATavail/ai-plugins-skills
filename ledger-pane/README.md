@@ -142,7 +142,9 @@ until you close it.
   whether that chat works now; Tab in the field changes the topic.
 - **To write to one chat,** pick that chat in [foreman's view](../plugins/claude-code/foreman/README.md#several-chats-in-one-project)
   (`T`) and press `n`: it goes to that one, whatever topic it is in. If that chat is closed, the thread waits until it is open again,
-  or `g` on the thread has it go by its topic. When the chat's work goes to another in foreman, so do its threads.
+  or `g` on the thread has it go by its topic. When the chat's work goes to another in foreman, so do its threads, but one that it
+  was given already it still answers while it is open. A chat with a ledger-pane before 3.11 does not know of this, and may take a
+  thread that is for another: type `/reload-plugins` in it first.
 - **Enter** shows all that was said. `r` replies, and so does a click on
   `r reply` beneath the answer: the question waits again, and all that is said stays together as one thread. A long one
   opens at its newest message. `c` closes it, which only you can do.

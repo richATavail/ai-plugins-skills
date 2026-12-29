@@ -258,6 +258,43 @@ fn one_written_to_a_chat_goes_to_that_chat_alone() {
 	assert_eq!(take("three").last(), Some(&last));
 }
 
+/// One that a chat was given is answered by it while it is open, whoever has
+/// its work by then; what the person adds goes to who has that.
+#[test]
+fn one_that_was_given_is_not_given_twice_as_the_work_goes_on() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	let to = (None, Some("one"));
+	let id = ledger
+		.put_question_for(&project(), to, "Why?", false)
+		.expect("it is written");
+	let take = |chat: &str| {
+		let taken = telling::take(&held.path, ROOT, chat).expect("it reads");
+		taken.len()
+	};
+	assert_eq!(take("one"), 1);
+	sign(&held, "one");
+	sign(&held, "two");
+	ledger.pass_questions(ROOT, "one", "two").expect("written");
+	assert_eq!((take("one"), take("two")), (0, 0));
+	ledger
+		.write_on_question(ROOT, &id, "And now?")
+		.expect("it is written");
+	assert_eq!((take("one"), take("two")), (0, 1));
+}
+
+/// A chat's sign of being open, as its plugin leaves it beside the ledger.
+fn sign(held: &Held, chat: &str) {
+	let chats = held.path.with_file_name("chats");
+	fs::create_dir_all(&chats).expect("it is made");
+	let now = SystemTime::now()
+		.duration_since(SystemTime::UNIX_EPOCH)
+		.expect("a clock")
+		.as_millis();
+	let text = format!(r#"{{"project":"{ROOT}","at":{now}}}"#);
+	fs::write(chats.join(format!("{chat}.json")), text).expect("written");
+}
+
 /// The questions that wait for a chat, by ID, and are given to it now.
 fn given(ledger: &mut Ledger, chat: &str) -> Vec<String> {
 	let waiting = ledger.questions_waiting(ROOT, None).expect("it reads");

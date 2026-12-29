@@ -9,14 +9,14 @@ use super::{
 	found::{Found, Working},
 	looks::Tag,
 	paint::{Band, Key, Panel, Row, part},
-	screens::{bare, muted, panel},
+	screens::{bare, muted, panel, without_piece},
 };
 use crate::{
 	job::Job,
 	piece::{PieceId, Subject},
-	plan::Look,
+	plan::{Look, Standing},
 	state::{Scope, State},
-	text::{clip, counted, line},
+	text::{Moment, clip, counted, line},
 };
 
 /// How long a chat's name is shown at most beside what it coordinates.
@@ -42,12 +42,20 @@ pub(crate) enum Pick {
 pub(crate) struct Hidden {
 	/// Their pieces.
 	pieces: usize,
+	/// Their waves.
+	waves: usize,
+	/// The begun rows of their plan that have no piece.
+	rows: usize,
 	/// Their agents.
 	agents: usize,
 	/// Their workers from outside a chat.
 	workers: usize,
 	/// Their jobs.
 	jobs: usize,
+	/// What is due or comes due of theirs.
+	follow_ups: usize,
+	/// Whether any of them coordinates work.
+	is_at_work: bool,
 }
 
 impl Hidden {
@@ -55,16 +63,21 @@ impl Hidden {
 	pub(crate) fn words(self) -> String {
 		let all = [
 			(self.pieces, "piece"),
+			(self.waves, "wave"),
+			(self.rows, "plan row"),
 			(self.agents, "agent"),
 			(self.workers, "worker"),
 			(self.jobs, "job"),
+			(self.follow_ups, "follow-up"),
 		];
 		let all: Vec<String> = all
 			.iter()
 			.filter(|(count, _)| *count > 0)
 			.map(|(count, noun)| counted(*count, noun))
 			.collect();
-		if all.is_empty() {
+		if all.is_empty() && self.is_at_work {
+			"Other chats have work, but nothing the board would show".to_owned()
+		} else if all.is_empty() {
 			"Other chats have no work under way".to_owned()
 		} else {
 			format!("Hidden of other chats: {}", all.join(", "))
@@ -107,15 +120,23 @@ pub(crate) fn names(sessions: &[Working]) -> HashMap<String, String> {
 }
 
 /// What there is of the work of one chat alone. `sessions` are its ID and those
-/// of the chats whose work it took over, and `plan` is its own.
+/// of the chats whose work it took over, `until` when they gave it, and `plan` is
+/// its own. All open work is written to who took it over, so what is still
+/// another's was begun since; only what was asked goes by who asked it.
 pub(crate) fn alone(
 	found: &Found,
-	(chat, sessions): (&str, Vec<String>),
+	(chat, sessions, until): (&str, Vec<String>, Vec<(String, Moment)>),
 	plan: Option<Look>,
 ) -> Found {
 	let mut new = found.clone();
-	let is_its = |session: &String| sessions.contains(session);
-	let mut hidden = Hidden::default();
+	let is_its = |session: &String| session == chat;
+	let mut hidden = Hidden {
+		is_at_work: found
+			.sessions
+			.iter()
+			.any(|it| it.has_work && it.session.id != chat),
+		..Hidden::default()
+	};
 	let state = &mut new.state;
 	let all = state.open.iter().chain(&state.finished);
 	let retired = found.retired.iter();
@@ -145,21 +166,29 @@ pub(crate) fn alone(
 		.chain(&state.finished)
 		.filter_map(|look| look.piece.wave.clone())
 		.collect();
+	let count = state.waves.len();
 	state.waves.retain(|look| {
 		is_its(&look.wave.session) || waves.contains(&look.wave.name)
 	});
+	hidden.waves = count - state.waves.len();
 	waves.extend(state.waves.iter().map(|look| look.wave.name.clone()));
 
 	let count = state.agents.len();
-	state.agents.retain(|it| is_its(&it.session));
+	// One that was started before the work was given goes with its piece.
+	let has = |session: &String, piece: &Option<PieceId>| {
+		piece.map_or_else(|| is_its(session), |id| own.contains(&id))
+	};
+	state.agents.retain(|it| has(&it.session, &it.piece));
 	hidden.agents = count - state.agents.len();
 	let count = state.workers.len();
 	state.workers.retain(|it| is_its(&it.worker.session));
 	hidden.workers = count - state.workers.len();
-	state.unfinished.retain(|it| is_its(&it.session));
+	state.unfinished.retain(|it| has(&it.session, &it.piece));
 	state.now_on.retain(|it| is_its(&it.session));
+	let count = state.due.len() + state.later.len();
 	state.due.retain(|it| is_its(&it.session));
 	state.later.retain(|it| is_its(&it.session));
+	hidden.follow_ups = count - state.due.len() - state.later.len();
 	state.flags.retain(|it| own.contains(&it.piece));
 	state.owed.retain(|it| of(&it.piece));
 	state.left.retain(|(id, _)| own.contains(id));
@@ -185,8 +214,18 @@ pub(crate) fn alone(
 		topics: Some(state.topics.get(chat).cloned().into_iter().collect()),
 		has_tickets: state.scope.has_tickets,
 		is_one_chat: true,
+		until,
 		sessions,
 	};
+	let is_same = |look: &Look| {
+		plan.as_ref().is_some_and(|it| it.plan.id == look.plan.id)
+	};
+	if state.plan.as_ref().is_some_and(|look| !is_same(look)) {
+		hidden.rows = [Standing::InProgress, Standing::Built]
+			.iter()
+			.map(|is| without_piece(state, is).len())
+			.sum();
+	}
 	state.plan = plan;
 
 	new.sessions.retain(|it| it.session.id == chat);

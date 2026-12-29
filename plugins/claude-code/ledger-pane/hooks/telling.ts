@@ -90,10 +90,13 @@ export const isAnothers = (me: ChatSign, others: readonly ChatSign[], question: 
 export const dueFor = (questions: readonly Question[], me: ChatSign, others: readonly ChatSign[], again: ReadonlySet<string>): Question[] =>
   questions
     .filter(question => {
-      if (!question.waits || !isFor(me, question)) return false
       const { toldTo } = question
-      if (toldTo !== null && has(me, toldTo)) return !question.isTold || again.has(question.id)
-      if (toldTo !== null && others.some(other => has(other, toldTo) && isFor(other, question))) return false
+      // One that was passed on after a chat had it is still that one's to answer.
+      const isWith = (chat: ChatSign): boolean =>
+        toldTo !== null && has(chat, toldTo) && (isFor(chat, question) || (question.chat !== null && question.isTold))
+      if (!question.waits || !(isFor(me, question) || isWith(me))) return false
+      if (isWith(me)) return !question.isTold || again.has(question.id)
+      if (others.some(isWith)) return false
 
       return !isAnothers(me, others, question)
     })

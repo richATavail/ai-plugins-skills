@@ -573,9 +573,9 @@ async function topicCarried($: EngineInterface, project: string, id: string) {
 const claudeFolder = async ($: EngineInterface): Promise<string> => (await $.env.get('CLAUDE_CONFIG_DIR')) || `${homeFolder}/.claude`
 
 /**
- * Which of the chats `awaited`, that answers wait for, are this one: itself, or
+ * Which of the chats `awaited`, that answers or questions wait for, are this one: itself, or
  * those that ended by going on under its ID, by way of others or not. Those are
- * looked for only when an answer waits for some other chat, since that reads
+ * looked for only when one waits for some other chat, since that reads
  * transcripts, and again after a turn when none is found, since one may not
  * have been written yet.
  */
@@ -1963,7 +1963,10 @@ async function sendWaiting($: EngineInterface, files: string, consent?: string):
   if (isTurnAwaited || isHeldBack || (sought?.id === id && sought.files === files)) return
   const run = runner($)
   const complete = await store.completeFor(run)
-  const chats = await ownAmong($, id, [...new Set([...complete, ...(await store.awaitedChats(run))])])
+  const answered = new Set([...complete, ...(await store.awaitedChats(run))])
+  // By this it is known too under which names a question may be written to it.
+  const own = await ownAmong($, id, [...new Set([...answered, ...(await store.askedChats(run))])])
+  const chats = own.filter(chat => answered.has(chat))
   const isStillIdle = async (): Promise<boolean> => !isTurnRunning && (await $.session.id()) === id
   if (chats.length > 0) {
     if (complete.some(chat => chats.includes(chat)) && (await isStillIdle())) await store.sendComplete(run, chats, now())
@@ -2885,12 +2888,12 @@ async function giveSign($: EngineInterface): Promise<void> {
   const isNew = signed?.id !== id
   keepsSince ??= new Date(at).toISOString()
   const about = { topic: ownTopic, used: usedAt, leads: hasLed, since: keepsSince, works: isTurnRunning }
-  const more = JSON.stringify(about)
+  const carries = carried?.id === id ? carried.from : []
+  const more = JSON.stringify({ ...about, carries })
   if (!isNew && signed?.more === more && at - (signed?.at ?? 0) < SIGN_MS) return
   const root = await rootOf($)
   const project = signed !== null && signed.root === root ? signed.project : (await projectAt($, root)).root
   signed = { id, root, project, at, more }
-  const carries = carried?.id === id ? carried.from : []
   await $.fs.write(`${signs(dbPath)}/${id}.json`, JSON.stringify({ project, at, carries, ...about }))
   if (!isNew) return
   // Those of chats that ended without a word, as when the computer went off.

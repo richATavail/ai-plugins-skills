@@ -156,7 +156,7 @@ fn worker(agent: &Agent, now: Moment) -> String {
 /// A worker from outside a chat, and for how long, in a few words for a card.
 fn outside(look: &WorkerLook, now: Moment) -> String {
 	let it = &look.worker;
-	let waits = if it.waits() { ", waits" } else { "" };
+	let waits = if look.waits { ", waits" } else { "" };
 	format!("{}, {}{waits}", clip(&it.name, 40), since(it.began_at, now))
 }
 
@@ -448,7 +448,10 @@ fn lane<'a>(
 /// The rows of the plan that the session began and named no piece for, which
 /// the board would else know nothing of. What a row is a part of is left out
 /// where the part is there itself.
-fn without_piece<'a>(state: &'a State, is: &Standing) -> Vec<&'a RowLook> {
+pub(crate) fn without_piece<'a>(
+	state: &'a State,
+	is: &Standing,
+) -> Vec<&'a RowLook> {
 	let all = || state.plan.iter().flat_map(|look| &look.rows);
 	let is_on = |it: &&RowLook| {
 		matches!(it.standing, Standing::InProgress | Standing::Built)
@@ -1810,13 +1813,27 @@ fn now_panel(look: &PieceLook, found: &Found) -> Panel {
 		]);
 	}
 	for worker in found.state.workers_on(Some(look.piece.id)) {
-		add(worker_line(worker, now));
-		worker_more(worker).into_iter().for_each(&mut add);
+		rows.push(Row::plain(worker_line(worker, now)));
+		let [latest, what] = worker_more(worker);
+		let whole = worker.whole.clone().unwrap_or_default();
+		let key = Key::Whole("The latest of the worker", whole);
+		rows.push(if worker.whole.is_some() {
+			Row::of(&key, latest, Vec::new())
+		} else {
+			Row::plain(latest)
+		});
+		rows.push(Row::plain(what));
 	}
 	let known = worth_knowing(look, &found.state);
 	if !known.is_empty() {
-		add(known);
+		let words = known.iter().map(|it| &*it.text).collect::<String>();
+		rows.push(Row::of(
+			&Key::Whole("How it stands", words),
+			known,
+			Vec::new(),
+		));
 	}
+	let mut add = |parts: Vec<Part>| rows.push(Row::plain(parts));
 	if let Some(name) = found.chat_of(&look.piece.session) {
 		add(vec![muted(format!("coordinated by {name}"))]);
 	}
@@ -1835,14 +1852,16 @@ fn now_panel(look: &PieceLook, found: &Found) -> Panel {
 	);
 	let key = Key::Whole("Its folder", folder.clone());
 	rows.push(Row::of(&key, vec![muted(folder)], Vec::new()));
-	let mut add = |parts: Vec<Part>| rows.push(Row::plain(parts));
-	add(vec![muted(format!(
+	let words = format!(
 		"{} · {} · {} not committed · {} behind",
 		look.piece.branch,
 		counted(look.standing.commits, "commit"),
 		counted(look.standing.changes, "file"),
 		look.standing.behind
-	))]);
+	);
+	let key = Key::Whole("Its branch", words.clone());
+	rows.push(Row::of(&key, vec![muted(words)], Vec::new()));
+	let mut add = |parts: Vec<Part>| rows.push(Row::plain(parts));
 	if let Stage::Landed(landing) = &look.standing.stage {
 		let commit = landing.commit.get(..12).unwrap_or(&landing.commit);
 		let mut parts = vec![muted(format!("git show {commit}"))];

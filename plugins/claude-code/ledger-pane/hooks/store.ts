@@ -1518,7 +1518,8 @@ COMMIT;`)
 
 /**
  * Gives the answers from a pane whose chat went on as another, as after
- * `/clear`, to that one, held or waiting. Those from elsewhere stay as they are.
+ * `/clear`, to that one, held or waiting, and the open questions written to it.
+ * Answers from elsewhere stay as they are.
  */
 export async function readdress(run: Runner, from: string, to: string): Promise<void> {
   const v = literal({ from, to })
@@ -1526,6 +1527,7 @@ export async function readdress(run: Runner, from: string, to: string): Promise<
 UPDATE held_answers SET receiver = json_extract(${v}, '$.to') WHERE receiver = json_extract(${v}, '$.from') AND is_from_pane = 1;
 UPDATE events AS w SET session_id = json_extract(${v}, '$.to')
 WHERE ${WAITS} AND w.session_id = json_extract(${v}, '$.from') AND w.is_from_pane = 1;
+UPDATE questions SET chat = json_extract(${v}, '$.to') WHERE chat = json_extract(${v}, '$.from') AND closed_at IS NULL;
 COMMIT;`)
 }
 
@@ -2028,6 +2030,11 @@ const WAITS = `w.actor = 'person' AND w.delivered = 0 AND w.action IN ('answered
 /** The Claude chats that an answer waits for, standing or not. It only reads: every session looks at each write. */
 export async function awaitedChats(run: Runner): Promise<string[]> {
   return (await run(`SELECT DISTINCT w.session_id FROM events AS w WHERE ${WAITS} ORDER BY w.session_id;`)).map(row => String(row.session_id))
+}
+
+/** The Claude chats that a question was written to which still waits. */
+export async function askedChats(run: Runner): Promise<string[]> {
+  return (await run(`SELECT DISTINCT chat FROM questions WHERE chat IS NOT NULL AND ${QUESTION_WAITS} ORDER BY chat;`)).map(row => String(row.chat))
 }
 
 /**

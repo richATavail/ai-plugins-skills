@@ -62,7 +62,13 @@ pub fn take(
 		let is_free = match one.told_to.as_deref() {
 			None => true,
 			Some(told) if told == chat => !one.is_told,
-			Some(told) => !open.iter().any(|other| other.gets_for(told)),
+			// What is new on one that was passed on is for its chat by now.
+			Some(told) => {
+				let is_passed_on =
+					one.chat.as_deref().is_some_and(|to| to != told);
+				is_passed_on && !one.is_told
+					|| !open.iter().any(|other| other.gets_for(told))
+			}
 		};
 		is_ours && is_free
 	});

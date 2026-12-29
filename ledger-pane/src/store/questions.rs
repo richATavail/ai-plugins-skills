@@ -545,7 +545,8 @@ impl Ledger {
 	}
 
 	/// Has the open questions that were written to a chat go to the one that
-	/// went on with its work. Returns how many.
+	/// went on with its work. One that it was given already it goes on to
+	/// answer while it is open. Returns how many.
 	///
 	/// # Errors
 	/// When the file cannot be written.

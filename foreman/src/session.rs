@@ -285,12 +285,14 @@ pub fn open_work(read: &Connection, id: &str) -> Result<usize> {
 /// # Errors
 /// That it could not be read.
 pub fn other_work(read: &Connection, id: &str) -> Result<Vec<String>> {
-	let (is_on, flags, results, landings): (bool, i64, i64, i64) = read
-		.query_row(
+	let (is_on, flags, workers, results, landings): (bool, i64, i64, i64, i64) =
+		read.query_row(
 			"SELECT EXISTS (SELECT 1 FROM sessions WHERE id = ?1 AND is_on),
 				(SELECT COUNT(*) FROM flags JOIN pieces
 					ON pieces.project = flags.project AND number = piece
 					WHERE session = ?1 AND closed_at IS NULL),
+				(SELECT COUNT(*) FROM workers WHERE session = ?1
+					AND (ended_at IS NULL OR told_at IS NULL)),
 				(SELECT COUNT(*) FROM handoffs AS h
 					LEFT JOIN pieces ON pieces.project = h.project
 						AND pieces.number = h.piece
@@ -306,7 +308,15 @@ pub fn other_work(read: &Connection, id: &str) -> Result<Vec<String>> {
 					WHERE l.asked_at IS NULL AND l.why IS NULL AND l.lacks != ''
 						AND COALESCE(pieces.session, waves.session) = ?1)",
 			[id],
-			|row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+			|row| {
+				Ok((
+					row.get(0)?,
+					row.get(1)?,
+					row.get(2)?,
+					row.get(3)?,
+					row.get(4)?,
+				))
+			},
 		)?;
 	let plans = crate::plan::all_open(read)?;
 	let plans = plans.into_iter().filter(|it| it.owner == id);
@@ -314,6 +324,7 @@ pub fn other_work(read: &Connection, id: &str) -> Result<Vec<String>> {
 		plans.map(|it| format!("its plan {}", it.id)).collect();
 	for (count, noun) in [
 		(flags, "flag"),
+		(workers, "worker outside a chat"),
 		(results, "result it was not told of"),
 		(landings, "landing without a reason for what it lacked"),
 	] {
@@ -333,7 +344,8 @@ pub fn other_work(read: &Connection, id: &str) -> Result<Vec<String>> {
 }
 
 /// Whether a session coordinates work: it has open work, or an open flag or
-/// follow-up of work that is finished, or is still to be asked or told something
+/// follow-up of work that is finished, or a worker outside a chat that is
+/// watched or whose end it was not told of, or is still to be asked or told something
 /// of it, or the person turned it on.
 ///
 /// # Errors
@@ -351,6 +363,8 @@ pub fn orchestrates(read: &Connection, id: &str) -> Result<bool> {
 			OR EXISTS (SELECT 1 FROM flags JOIN pieces
 				ON pieces.project = flags.project AND number = piece
 				WHERE session = ?1 AND closed_at IS NULL)
+			OR EXISTS (SELECT 1 FROM workers WHERE session = ?1
+				AND (ended_at IS NULL OR told_at IS NULL))
 			OR EXISTS (SELECT 1 FROM handoffs AS h
 				LEFT JOIN pieces ON pieces.project = h.project
 					AND pieces.number = h.piece
@@ -372,7 +386,8 @@ pub fn orchestrates(read: &Connection, id: &str) -> Result<bool> {
 }
 
 /// The sessions whose work a session has by now: those that gave it theirs, and
-/// those that had given theirs to these before.
+/// those that had given theirs to these before. One that goes on has work of its
+/// own since: see [`given_at`].
 ///
 /// # Errors
 /// That they could not be read.
@@ -495,6 +510,24 @@ pub fn ended(write: &Connection, id: &str, now: Moment) -> Result<()> {
 		params![id, now.0],
 	)?;
 	Ok(())
+}
+
+/// Until when what a session began went to another with its work; `None` where
+/// it gave none away. What it began since is its own.
+///
+/// # Errors
+/// That it could not be read.
+pub fn given_at(read: &Connection, id: &str) -> Result<Option<Moment>> {
+	Ok(read
+		.query_row(
+			"SELECT given_at FROM sessions WHERE id = ?1
+				AND given_to IS NOT NULL",
+			[id],
+			|row| row.get::<_, Option<i64>>(0),
+		)
+		.optional()?
+		.flatten()
+		.map(Moment))
 }
 
 /// Gives all the open work of one session to another, in one step.

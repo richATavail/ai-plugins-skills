@@ -475,6 +475,7 @@ CREATE TABLE workers (
   log TEXT,
   done TEXT,
   said TEXT,
+  said_at INTEGER,
   began_at INTEGER NOT NULL,
   seen_at INTEGER NOT NULL,
   silence_told_at INTEGER,

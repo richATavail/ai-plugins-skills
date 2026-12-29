@@ -353,10 +353,16 @@ fn look(
 			_ => plan_page::look(read, whose, own, now, &mut known.kept)?
 				.map(|it| it.0),
 		};
-		of_one = Some((its, plan));
+		let mut until = Vec::new();
+		for id in &its[1..] {
+			until.extend(
+				session::given_at(read, id)?.map(|at| (id.clone(), at)),
+			);
+		}
+		of_one = Some((its, until, plan));
 	}
 	let at_hand = match &of_one {
-		Some((_, plan)) => plan,
+		Some((_, _, plan)) => plan,
 		None => &state.plan,
 	};
 	let picked = match wanted.plan {
@@ -440,8 +446,8 @@ fn look(
 		),
 		state,
 	};
-	if let (Some(chat), Some((its, plan))) = (&wanted.chat, of_one) {
-		let of_chat = shown::alone(&found, (chat, its), plan);
+	if let (Some(chat), Some((its, until, plan))) = (&wanted.chat, of_one) {
+		let of_chat = shown::alone(&found, (chat, its, until), plan);
 		found.of_chat = Some(Box::new(of_chat));
 	}
 	Ok(found)

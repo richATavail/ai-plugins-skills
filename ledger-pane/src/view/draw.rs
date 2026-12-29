@@ -761,6 +761,9 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 				if question.closed_at.is_none() {
 					keys.push("c close");
 				}
+				if question.waits && question.chat.is_some() {
+					keys.push("g by topic");
+				}
 				if question.waits {
 					keys.push(if question.is_urgent {
 						"! stop urgent"
@@ -937,7 +940,7 @@ const HELP: [(&str, &str); 20] = [
 	("m", "take up an item, or put it here; x lets go"),
 	("b", "hold your answers in a batch, or send them all"),
 	("w", "take back an answer held, or all in that place"),
-	("g", "give a closed chat's decision to an open chat"),
+	("g", "pass on a closed chat's decision, or a thread"),
 	("n", "begin a thread with the agent, from any tab"),
 	("r, e, c", "a thread: reply, edit what is unread, close"),
 	("!, p", "make it urgent or not; make a bead of it"),

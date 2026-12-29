@@ -34,6 +34,9 @@ const TAIL: u64 = 256 * 1024;
 /// How much of the latest words is shown.
 const SHOWN: usize = 160;
 
+/// How much of them is kept to be read whole.
+const WHOLE: usize = 4000;
+
 /// A worker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Worker {
@@ -58,6 +61,8 @@ pub struct Worker {
 	pub done: Option<String>,
 	/// What was last said for it by hand, such as what it waits for.
 	pub said: Option<String>,
+	/// When that was said.
+	said_at: Option<Moment>,
 	/// When it began.
 	pub began_at: Moment,
 	/// When it last changed or wrote something, as far as is known.
@@ -70,7 +75,7 @@ pub struct Worker {
 
 /// The columns that [`worker_of`] reads.
 const WORKER: &str = "id, session, piece, name, process, folder, claude, log,
-	done, said, began_at, seen_at, ended_at, is_done";
+	done, said, began_at, seen_at, ended_at, is_done, said_at";
 
 /// A worker from a row of [`WORKER`].
 fn worker_of(row: &Row<'_>) -> rusqlite::Result<Worker> {
@@ -89,6 +94,7 @@ fn worker_of(row: &Row<'_>) -> rusqlite::Result<Worker> {
 		seen_at: Moment(row.get(11)?),
 		ended_at: row.get::<_, Option<i64>>(12)?.map(Moment),
 		is_done: row.get(13)?,
+		said_at: row.get::<_, Option<i64>>(14)?.map(Moment),
 	})
 }
 
@@ -169,13 +175,6 @@ impl Worker {
 		processes::read_name(name).map(|(pid, _)| pid)
 	}
 
-	/// Whether it was said to wait for something.
-	#[must_use]
-	pub fn waits(&self) -> bool {
-		let said = self.said.as_deref().unwrap_or_default();
-		said.trim_start().to_lowercase().starts_with("wait")
-	}
-
 	/// Whether the file is there that it writes once it is done. One that was
 	/// there before it began is of an earlier one.
 	fn has_finished(&self) -> bool {
@@ -209,26 +208,32 @@ impl Worker {
 			.max()
 	}
 
-	/// The latest that is known of what it is at: what was said for it, or
-	/// noted on its piece since it began; else the last it said itself, or the
-	/// last line of its log.
+	/// The latest that is known of what it is at: what was said for it or noted
+	/// on its piece since it began, whichever came last; else the last it said
+	/// itself, or the last line of its log.
 	fn latest(
 		&self,
 		read: &Connection,
 		project: &str,
 		home: &Path,
-	) -> Result<Option<String>> {
+	) -> Result<Latest> {
 		let mut words = self.said.clone();
-		if let (None, Some(piece)) = (&words, self.piece) {
+		if let Some(piece) = self.piece {
 			let subject = Subject::Piece(piece);
+			let since = self.said_at.filter(|_| words.is_some());
 			let notes = agent_notes::on(read, project, &subject)?;
-			words = notes
+			let noted = notes
 				.iter()
 				.filter(|it| it.kind == NoteKind::Status)
 				.filter(|it| it.at >= self.began_at)
+				.filter(|it| since.is_none_or(|at| it.at > at))
 				.max_by_key(|it| it.at)
 				.map(agent_notes::AgentNote::gist);
+			words = noted.or(words);
 		}
+		let waits = words.as_ref().is_some_and(|it| {
+			it.trim_start().to_lowercase().starts_with("wait")
+		});
 		let words = words
 			.or_else(|| {
 				let file = transcript_of(home, self.claude.as_deref()?)?;
@@ -239,8 +244,19 @@ impl Worker {
 				let mut lines = log.lines().rev().map(line);
 				lines.find(|it| !it.is_empty())
 			});
-		Ok(words.map(|it| clip(&line(&it), SHOWN)))
+		Ok(Latest {
+			words: words.map(|it| clip(&line(&it), WHOLE)),
+			waits,
+		})
 	}
+}
+
+/// The latest that is known of a worker.
+struct Latest {
+	/// What it is at, whole.
+	words: Option<String>,
+	/// Whether it was said to wait for something.
+	waits: bool,
 }
 
 /// A worker that is watched, with the latest that is known of it.
@@ -250,6 +266,10 @@ pub struct WorkerLook {
 	pub worker: Worker,
 	/// What it is at, in its words or somebody's for it.
 	pub latest: Option<String>,
+	/// The same whole.
+	pub whole: Option<String>,
+	/// Whether it was said to wait for something.
+	pub waits: bool,
 }
 
 impl WorkerLook {
@@ -257,7 +277,7 @@ impl WorkerLook {
 	#[must_use]
 	pub fn standing(&self, now: Moment) -> String {
 		let it = &self.worker;
-		let does = if it.waits() { "waits" } else { "works" };
+		let does = if self.waits { "waits" } else { "works" };
 		format!(
 			"{does}, {}, last sign {} ago",
 			lasting(now.seconds_since(it.began_at)),
@@ -411,7 +431,7 @@ pub fn say(
 		});
 	};
 	write.execute(
-		"UPDATE workers SET said = NULLIF(?2, ''), seen_at = ?3,
+		"UPDATE workers SET said = NULLIF(?2, ''), said_at = ?3, seen_at = ?3,
 			silence_told_at = NULL WHERE id = ?1",
 		params![worker.id, words, now.0],
 	)?;
@@ -514,7 +534,12 @@ pub fn with_latest(
 	all.into_iter()
 		.map(|worker| {
 			let latest = worker.latest(read, project, home)?;
-			Ok(WorkerLook { worker, latest })
+			Ok(WorkerLook {
+				worker,
+				latest: latest.words.as_ref().map(|it| clip(it, SHOWN)),
+				whole: latest.words,
+				waits: latest.waits,
+			})
 		})
 		.collect()
 }
@@ -547,8 +572,9 @@ pub fn news(
 	for it in all {
 		let on = it.piece.map(|id| format!(" on {id}")).unwrap_or_default();
 		let who = format!("The worker {} \"{}\"{on}", it.id, it.name);
-		let latest = it.latest(write, project, home)?;
-		let latest = latest
+		let Latest { words, waits } = it.latest(write, project, home)?;
+		let latest = words
+			.map(|words| clip(&words, SHOWN))
 			.map(|words| format!(" The latest known of it: \"{words}\"."))
 			.unwrap_or_default();
 		let log = it.log.as_ref();
@@ -575,7 +601,7 @@ pub fn news(
 			)?;
 			continue;
 		}
-		let most = if it.waits() {
+		let most = if waits {
 			settings.waiting_minutes
 		} else {
 			settings.silent_minutes

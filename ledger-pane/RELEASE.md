@@ -6,7 +6,9 @@ ledger-pane keeps the decisions and tickets waiting on you when you work with AI
 - **What you put down for Claude arrives sooner:** along with the next message its chat gets, or once that has been idle for two minutes, also while its agents work.
 - **`>` and `<` move between the tabs** of the terminal view. `l` and `L` still do, too.
 
-The ledger gets a new column. Chats that still run an older version can go on using it.
+**Type `/reload-plugins` in every open chat before you write to one of them.** A chat that still runs an older version can go on using the ledger, but does not know that a question is for another chat, and may take it.
+
+The ledger gets a new column.
 
 **New in 3.10.0**
 

@@ -5151,7 +5151,7 @@ describe('the questions for the agent in the pane', () => {
 describe('the questions for the agent, given to it', () => {
   /** Where a chat's sign is. */
   const signOf = (id: string): string => `/home/pat/.claude/ledger-pane/chats/${id}.json`
-  type Row = { id: string; topic?: string | null; isUrgent?: number; toldTo?: string | null; told?: number; isTold?: number; words?: string; said?: object[]; heldUntil?: number }
+  type Row = { id: string; topic?: string | null; chat?: string; isUrgent?: number; toldTo?: string | null; told?: number; isTold?: number; words?: string; said?: object[]; heldUntil?: number }
 
   /**
    * A chat with these questions waiting, a clock, and what was submitted of
@@ -5159,7 +5159,7 @@ describe('the questions for the agent, given to it', () => {
    * enter a running turn no hook is shown, so no test here sees it. `drop` is
    * why Claude Code takes none.
    */
-  const waiting = async ($: Engine, on: On, rows: Row[], drop?: string, env: Record<string, string> = {}) => {
+  const waiting = async ($: Engine, on: On, rows: Row[], drop?: string, env: Record<string, string> = {}, went: object = {}) => {
     const clock = mock.clock(on)
     on('turn.start', (_$, e) => ({ turnId: e.turnId }))
     on('turn.complete', (_$, e) => ({ text: e.answer }))
@@ -5187,6 +5187,7 @@ describe('the questions for the agent, given to it', () => {
     const calls = world(
       on,
       sql => {
+        if (sql.startsWith('SELECT DISTINCT chat')) return JSON.stringify(chat.rows.flatMap(one => (one.chat === undefined ? [] : [{ chat: one.chat }])))
         if (sql.includes('AS waiting;')) {
           const isHeld = ({ heldUntil = 0 }: Row): boolean => heldUntil > clock.now()
           const held = chat.rows.filter(isHeld).map(one => new Date(one.heldUntil ?? 0).toISOString())
@@ -5209,7 +5210,7 @@ describe('the questions for the agent, given to it', () => {
       undefined,
       undefined,
       undefined,
-      { env, files: chat.files, stat: name => (name === 'ledger.db' ? { size: 4096, mtimeMs: chat.wrote } : null), id: () => chat.id },
+      { ...went, env, files: chat.files, stat: name => (name === 'ledger.db' ? { size: 4096, mtimeMs: chat.wrote } : null), id: () => chat.id },
     )
     const sign = (id: string, more: object) => {
       chat.files[signOf(id)] = JSON.stringify({ project: ROOT, at: clock.now(), carries: [], topic: null, used: 1, leads: false, ...more })
@@ -5254,6 +5255,25 @@ describe('the questions for the agent, given to it', () => {
     expect(submitted).toHaveLength(2)
     expect(submitted[1]).toContain('And now?')
     expect(submitted[1]).not.toContain('Q-0002')
+  })
+
+  // It is written to the ID that the chat had, which Claude Code gives anew as it goes on.
+  test('one written to a chat follows it to its next ID, though no answer waits for it', async ($, on) => {
+    const went = {
+      forkedFrom: '{"type":"derived-from","v":1,"sessionId":"s1","sessions":[{"type":"claude_code_session","id":"s0","via":"fork"}]}\n',
+      wentOn: () => '{"type":"continued-in","timestamp":"2026-12-22T12:00:00Z","sessionId":"s0","continuedInSessionId":"s1"}\n',
+    }
+    const rows = [
+      { id: 'Q-0001', chat: 's0' },
+      { id: 'Q-0002', chat: 'another' },
+    ]
+    const { submitted, turn, wait } = await waiting($, on, rows, undefined, {}, went)
+    await turn.begins()
+    await turn.ends()
+    await wait(140)
+    expect(submitted).toHaveLength(1)
+    expect(submitted[0]).toContain('Q-0001')
+    expect(submitted[0]).not.toContain('Q-0002')
   })
 
   test('where the app does not show what woke Claude, it is asked to say so', async ($, on) => {

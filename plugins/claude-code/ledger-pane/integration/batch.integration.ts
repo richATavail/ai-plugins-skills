@@ -7,6 +7,7 @@
 import { assert, test } from 'testing'
 
 import {
+  askedChats,
   beginBatch,
   clearTier,
   completeFor,
@@ -18,6 +19,7 @@ import {
   load,
   openDecision,
   prune,
+  putQuestion,
   readdress,
   returnAnswers,
   sendComplete,
@@ -114,6 +116,18 @@ test('answers given in a pane follow it to its next chat', async () => {
   assert.equal(await leaveBatch(run, LATER), 2)
   assert.deepEqual(await wordsFor(run, 's9'), ['sent in the pane', 'let go', 'pane'])
   assert.deepEqual(await wordsFor(run, 's1'), ['sent in the view', 'view'])
+})
+
+// One is written to a chat only outside of the pane, in foreman's view.
+test('a question written to a chat follows it to its next, and one that is closed waits for none', async () => {
+  const run = await ready()
+  const ids: string[] = []
+  for (const words of ['Why?', 'When?', 'Who?']) ids.push(await putQuestion(run, { project: ROOT, topic: null, words, isUrgent: false }, NOW))
+  await run(`UPDATE questions SET chat = 's1' WHERE id <> '${ids[2]}';
+UPDATE questions SET chat = 's2', closed_at = '${LATER}' WHERE id = '${ids[1]}';`)
+  assert.deepEqual(await askedChats(run), ['s1'])
+  await readdress(run, 's1', 's9')
+  assert.deepEqual(await askedChats(run), ['s9'])
 })
 
 // A prompt that is refused, or a session that ends, must lose none of several.

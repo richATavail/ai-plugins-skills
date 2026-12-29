@@ -12,6 +12,8 @@ use std::{
 	fs,
 	path::{Path, PathBuf},
 	process::{Child, Command, Stdio},
+	thread,
+	time::Duration,
 };
 
 use common::Ground;
@@ -218,7 +220,11 @@ fn one_that_is_quiet_is_told_of_once() {
 	// A file in its folder is a sign.
 	fs::write(site.tree.join("new.rs"), "").expect("it is written");
 	assert_eq!(site.news("one"), "");
-	assert!(site.page().contains("last sign 0 s ago"), "{}", site.page());
+	// Some seconds on a busy computer, but not the half hour.
+	let page = site.page();
+	let sign = page.split_once("last sign ").expect("it is there").1;
+	let sign = sign.split(" ago").next().unwrap_or_default();
+	assert!(sign.ends_with(" s"), "{page}");
 	fs::remove_file(site.tree.join("new.rs")).expect("it is gone");
 	let words = ["worker", "says", "1", "Waiting for the build"];
 	site.run(&site.tree, &words).expect("it is kept");
@@ -226,6 +232,47 @@ fn one_that_is_quiet_is_told_of_once() {
 	assert_eq!(site.news("one"), "");
 	quiet(30);
 	assert!(site.news("one").contains("no sign for 60 minutes"));
+}
+
+/// A session is told of the end of one also where it has nothing else to do any
+/// more, and only then is it done coordinating.
+#[test]
+fn one_that_outlives_the_work_is_told_of_all_the_same() {
+	let site = Site::new();
+	let mut works = Works::new();
+	site.add(&works, &[]);
+	site.tool(
+		"piece",
+		&json!({"action": "drop", "piece": "W-01", "why": "not needed"}),
+	);
+	assert_eq!(site.news("one"), "");
+	let told = site.ask("one", "tick", &json!({}));
+	assert_eq!(told["orchestrates"], json!(true));
+	works.end();
+	assert!(site.news("one").contains("The worker 1"));
+	let told = site.ask("one", "tick", &json!({}));
+	assert_eq!(told["orchestrates"], json!(false));
+}
+
+/// What was noted after something was said for it is the latest.
+#[test]
+fn a_later_note_takes_the_place_of_what_was_said() {
+	let site = Site::new();
+	let works = Works::new();
+	site.add(&works, &[]);
+	let words = ["worker", "says", "1", "waiting for the review"];
+	site.run(&site.tree, &words).expect("it is kept");
+	thread::sleep(Duration::from_millis(20));
+	let words = ["note", "--piece", "W-01", "The mends are under way"];
+	site.run(&site.tree, &words).expect("it is kept");
+	let list = site.run(&site.ground.root, &["worker"]).expect("a list");
+	assert!(list.contains("on W-01: works, "), "{list}");
+	assert!(list.contains("The mends are under way"), "{list}");
+	thread::sleep(Duration::from_millis(20));
+	let words = ["worker", "says", "1", "waiting again"];
+	site.run(&site.tree, &words).expect("it is kept");
+	let list = site.run(&site.ground.root, &["worker"]).expect("a list");
+	assert!(list.contains("on W-01: waits, "), "{list}");
 }
 
 /// It goes to another session with the rest of the work.
@@ -283,4 +330,11 @@ fn the_view_shows_one_with_its_piece() {
 	shown.press("\r");
 	shown.see("outside the chat, process");
 	shown.see("Draws the board");
+	// More than its line has room for is read over the whole window.
+	let long = format!("Draws {}to THE END", "the board anew ".repeat(20));
+	let words = ["worker", "says", "1", &long];
+	site.run(&site.tree, &words).expect("it is kept");
+	shown.see("the board anew the");
+	shown.click("Draws the board");
+	shown.press_for("\r", "to THE END");
 }

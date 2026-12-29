@@ -55,6 +55,12 @@ describe('which chat gets a question', () => {
 
   test('is the one that it was written to, and no other', () => {
     expect(isDue({ chat: 'me', topic: 'T-0002' }, [chat('other', { used: 9, topic: 'T-0002', leads: true })])).toBe(true)
+    // Passed on with the work, it stays with the one that has it, while that is there, and what is new on it goes on.
+    const given = { chat: 'me', toldTo: 'other', isTold: true, topic: 'T-0002' }
+    expect(isDue(given, [chat('other')])).toBe(false)
+    expect(isDue(given)).toBe(true)
+    expect(isDue({ ...given, isTold: false }, [chat('other')])).toBe(true)
+    expect(isDue({ chat: 'other', toldTo: 'me', isTold: true }, [chat('other')], me, ['Q-4KD2'])).toBe(true)
     // Also under a name it had before.
     expect(isDue({ chat: 'old' }, [], chat('me', { carries: ['old'] }))).toBe(true)
     expect(isDue({ chat: 'other' }, [chat('other')])).toBe(false)

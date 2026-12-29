@@ -22,7 +22,7 @@ Mended after reports from use:
 
 To know: the compaction in Zed was tried through Claude Code's SDK, not in Zed itself, and workers were not tried by hand on Windows.
 
-After the update, type `/reload-plugins` in every open chat, and open the views anew. The record and the ledger get new columns; chats that still run foreman 0.4.0 or later can go on using the record.
+After the update, type `/reload-plugins` in every open chat, and open the views anew. Until then a chat with an older version may take a question that you wrote to another one. The record and the ledger get new columns; chats that still run foreman 0.4.0 or later can go on using the record.
 
 **New in 0.8.0**
 

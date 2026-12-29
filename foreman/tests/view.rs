@@ -1234,6 +1234,67 @@ fn the_work_of_one_chat_is_shown_alone() {
 	shown.quit();
 }
 
+/// A chat whose work another took over, and that goes on, has what it began
+/// since for itself; and what else it does is not denied.
+#[test]
+fn what_a_chat_began_after_it_gave_its_work_away_is_its_own() {
+	let project = of_two_chats();
+	project.ask("two", "take", &json!({"which": "one yes"}));
+	let tree = project.ground.worktree("own-new");
+	project.ask(
+		"one",
+		"tool",
+		&json!({"tool": "piece", "input":
+		{"action": "start", "name": "Own new thing", "worktree": tree}}),
+	);
+	let mut shown = Shown::new(&project, (150, 50));
+	shown.see("Own new thing");
+	shown.press("T");
+	shown.see("What the board shows");
+	shown.click("Zed trial");
+	shown.press_for(ENTER, " › Zed trial");
+	let text = shown.lose("Own new thing");
+	assert!(text.contains("Refund window"), "it was taken over: {text}");
+	assert!(text.contains("Hidden of other chats: 1 piece"), "{text}");
+	shown.quit();
+}
+
+/// A row of another's plan that has no piece stood on the board, and is said to
+/// be hidden.
+#[test]
+fn a_hidden_row_of_a_plan_is_told() {
+	let project = of_two_chats();
+	project.ask(
+		"two",
+		"tool",
+		&json!({"tool": "piece", "input":
+		{"action": "drop", "piece": "W-06", "why": "not needed"}}),
+	);
+	project.ask(
+		"two",
+		"tool",
+		&json!({"tool": "plan", "input":
+		{"action": "create", "name": "Two", "rows":
+			[{"label": "A", "title": "Words of two"}]}}),
+	);
+	project.ask(
+		"two",
+		"tool",
+		&json!({"tool": "plan", "input":
+		{"action": "begin", "row": "A"}}),
+	);
+	let mut shown = Shown::new(&project, (150, 50));
+	shown.see("Words of two");
+	shown.press("T");
+	shown.see("What the board shows");
+	shown.click("Checkout rewrite");
+	shown.press_for(ENTER, " › Checkout rewrite");
+	let text = shown.lose("Words of two");
+	assert!(text.contains("Hidden of other chats: "), "{text}");
+	assert!(text.contains("1 plan row"), "{text}");
+	shown.quit();
+}
+
 /// A topic is of the ledger alone: what is at work stays in view.
 #[test]
 fn one_topic_changes_only_what_is_shown_of_the_ledger() {
