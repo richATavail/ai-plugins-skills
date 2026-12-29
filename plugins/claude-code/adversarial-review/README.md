@@ -78,18 +78,22 @@ program of its own for each system, which keeps the runs. It sends
 nothing anywhere. For a project on a Windows shared folder (`\\server\share`) the pane
 shows no reviews, since Claude Code lets no plugin read one.
 
-### Going back
+## Begin
 
-Version 0.7.1 was the last with Python scripts, and works on macOS and Linux with
-Python 3.12. It and this one read each other's runs. To go back:
+After some work of yours or of Claude's, type:
 
-```bash
-claude plugin marketplace remove plugins-skills
-git clone https://github.com/richATavail/ai-plugins-skills && cd ai-plugins-skills
-git checkout f462f93
-claude plugin marketplace add "$(pwd)"
-claude plugin install adversarial-review@plugins-skills
 ```
+/adversarial-review
+```
+
+It asks a few questions: what to review, what must be true if you have such a goal, and which model reviews. Then a reviewer
+reads the change, which takes some minutes, and you get its findings.
+
+- **Follow it** in [the pane](#the-pane) with `/review-pane`, or [in a terminal](#in-a-terminal).
+- **Then settle the findings,** in the terminal or with `/adversarial-review-resolve`, which goes through them with you.
+- **Existing code** is reviewed with `/adversarial-review --path src/billing`, without any change.
+
+[All its options](skills/adversarial-review/README.md#use) are in the skill's own README.
 
 ## Let a session start reviews
 
@@ -592,6 +596,7 @@ confirmed, with the code across the bottom.
 | `c` | Close a review in which nothing is open, or open it again |
 | `x` | Delete a closed review, or end one whose chat was closed (asks first) |
 | `n` | A new review |
+| `a` | All reviews again, where foreman opened the view at those of one piece |
 | `$` | What the reviews [cost](#what-reviews-cost), beside what they found |
 | `s`, `v` | Show what is done; put the details beside the list or beneath the row |
 | Esc | Go back a step; back to foreman where that opened the view |
@@ -726,6 +731,19 @@ findings is shown from it. So that this does not fill your disk:
   one from before 0.18.0. A review that is still running keeps all of it, but
   one that you ended yourself counts as over, even if its reviewer is still at work.
 - **Closing a review** removes its copy whole.
+
+## Going back
+
+Version 0.7.1 was the last with Python scripts, and works on macOS and Linux with
+Python 3.12. It and this one read each other's runs. To go back:
+
+```bash
+claude plugin marketplace remove plugins-skills
+git clone https://github.com/richATavail/ai-plugins-skills && cd ai-plugins-skills
+git checkout f462f93
+claude plugin marketplace add "$(pwd)"
+claude plugin install adversarial-review@plugins-skills
+```
 
 ## Files
 

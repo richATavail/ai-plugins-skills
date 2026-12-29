@@ -7,6 +7,9 @@
 | [`foreman`](foreman/README.md) | **In development.** Shows where the work of a session that coordinates agents stands, in a terminal view, keeps its plan up to date as work lands, and has builds and tests take turns within your computer's memory |
 | [`ledger-pane`](ledger-pane/README.md) | A pane of outstanding decisions and tickets from any tracker, kept across sessions and organized by project, topic and session |
 
+`foreman` shows the other two in one terminal view with its own: [a tour of the views](../../docs/tour/README.md) has a
+picture of each screen.
+
 ## Systems
 
 All are made on macOS.
@@ -15,7 +18,7 @@ All are made on macOS.
 |---|---|---|---|
 | `adversarial-review` | Works | Its tests pass; not tried by hand | Works: see [its README](adversarial-review/README.md#systems) |
 | `email-guard` | Works | Its tests pass; not tried by hand | Works: see [its README](email-guard/README.md#systems) |
-| `foreman` | Works; in development | Its tests pass; not tried by hand | Its tests pass; not tried by hand |
+| `foreman` | Works; in development | Its tests pass; not tried by hand | Its tests pass; its jobs were tried by hand, its view not yet |
 | `ledger-pane` | Works | Its tests pass; not tried by hand | Works: see [its README](ledger-pane/README.md#systems) |
 
 WSL counts as Linux: untested.
@@ -165,8 +168,8 @@ claude plugin install email-guard@plugins-skills
 
 That is for `email-guard`. The others are delivered as zips with a program
 inside, which a checkout does not have: the `DEVELOPMENT.md` of
-[`ledger-pane`](ledger-pane/DEVELOPMENT.md) and of
-[`adversarial-review`](adversarial-review/DEVELOPMENT.md) say how to run them from one.
+[`ledger-pane`](ledger-pane/DEVELOPMENT.md), of
+[`adversarial-review`](adversarial-review/DEVELOPMENT.md) and of [`foreman`](foreman/DEVELOPMENT.md) say how to run them from one.
 
 Because that marketplace is a local folder and the source of `email-guard` is a
 path relative to it, Claude Code reads the plugin from the checkout
@@ -186,7 +189,7 @@ change pushed: installs from GitHub see a new version only when that
 string changes. A new plugin is added by listing it in
 `.claude-plugin/marketplace.json`.
 
-For `adversarial-review` and `ledger-pane` that is not enough: a version reaches people
+For `adversarial-review`, `foreman` and `ledger-pane` that is not enough: a version reaches people
 when it is released and the marketplace names its zip, as each `DEVELOPMENT.md` tells.
 
 The `.claude-plugin/types/` folder is written by Claude Code when it loads the

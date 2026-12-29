@@ -36,6 +36,9 @@ wait for it. [Its README](plugins/claude-code/foreman/README.md) tells how.
 `ledger-pane` keeps the decisions Claude asks you for and the tickets of any tracker, across
 sessions, in a pane and in any terminal. [Its README](plugins/claude-code/ledger-pane/README.md)
 tells how. The three work alone, and show each other's work where they are together.
+[A tour of the views](docs/tour/README.md) has a picture of each screen, with what it is good for:
+
+![foreman's view: a question that waits, then the work in development, committed and landed, then the jobs](docs/tour/board.svg)
 
 **You need not work out the settings by yourself:** there are
 [texts to paste](plugins/claude-code/README.md#let-claude-help-you-set-them-up) with which Claude looks at your project

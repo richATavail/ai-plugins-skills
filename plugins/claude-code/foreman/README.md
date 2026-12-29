@@ -20,8 +20,8 @@ It brings [ledger-pane](../ledger-pane/README.md), which shows what you were ask
 [adversarial-review](../adversarial-review/README.md) with the reviews of each piece. All three are in one view, and you can
 [turn off](#turning-the-ledger-or-the-reviews-off) either of the two.
 
-> **In development.** It is made on macOS. On Linux and Windows its automated tests pass, but nobody
-> has tried it by hand there. Expect changes from version to version, and please
+> **In development.** It is made on macOS. On Windows 11 its jobs were tried by hand, but not yet its view or a Claude
+> session with it. On Linux only its automated tests have run. Expect changes from version to version, and please
 > [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong or gets in your way.
 >
 > **It stops programs.** A build or test started with `foreman run` is stopped at its limits, with all it started; and what it leaves
@@ -57,7 +57,7 @@ claude plugin update adversarial-review@plugins-skills
 Then type `/reload-plugins` in every open chat, and open foreman's views anew. The programs in `~/.claude/foreman/bin/` and in
 the folders of the other two are replaced by that; `/foreman-terminal` is needed only the first time.
 
-To look at the view first, with made-up work and without touching anything of yours, run `foreman/demo.sh` in a checkout of the
+To see what it looks like, take [the tour](../../../docs/tour/README.md). To try the view first, with made-up work and without touching anything of yours, run `foreman/demo.sh` in a checkout of the
 repository; it takes Rust. `foreman/demo.sh --colors` shows it in other colors.
 
 ## Begin
@@ -447,7 +447,6 @@ Texts to paste into a Claude session in your project: for the [settings](#settin
 something does not work, there is [another](../README.md#let-claude-help-you-set-them-up).
 
 #### Settings that are worth it
-
 
 ```text
 Help me decide how to configure the foreman plugin for this project and for me. Change nothing until I say

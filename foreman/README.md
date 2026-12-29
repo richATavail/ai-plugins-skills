@@ -18,6 +18,8 @@ foreman notes --export    all notes as text, which --import <file> takes in
 foreman settings       print the settings in force in this project
 ```
 
+Those are the ones used most: `foreman --help` has all, also for notes, costs, cleaning up, and a project in one file.
+
 [`view.example.toml`](view.example.toml) has every look there is to set.
 
 ## Building it

@@ -17,7 +17,84 @@ to use the ledger.
 [Systems](#systems).
 
 Coming from 1.0.0? Read [Upgrading from 1.0.0](#upgrading-from-100) before you
-load this version.
+load this version. New to it? [Install](#install) it, and [begin](#begin).
+
+## Install
+
+**It needs Claude Code 2.1.348 or later.** From 2.1.323 an older one leaves this
+plugin off; one older still may load it, or refuse it, and it was never tried there.
+An editor may bring a Claude Code of its own, older than the one in your terminal: Zed
+does. If the ledger is missing there, that one may be too old. Beads are
+tracked only where [`bd`](https://github.com/gastownhall/beads) is installed;
+without it the pane holds decisions and the tickets of other trackers. Install
+from GitHub, no clone needed:
+
+```bash
+claude plugin install ledger-pane --marketplace richATavail/ai-plugins-skills
+```
+
+or, inside Claude Code,
+`/plugin install ledger-pane --marketplace richATavail/ai-plugins-skills`.
+It loads in the next session, or after `/reload-plugins`.
+
+The install may say two things that need nothing of you:
+
+- **"3 userConfig options not yet set."** `retention_days`, `background` and
+  `trackers_file` need not be set. They default to 30 (see
+  [Where it keeps things](#where-it-keeps-things)), `opaque` (see
+  [The pane](#the-pane)) and `~/.claude/ledger-pane/trackers.json` (see
+  [Asking your trackers](#asking-your-trackers)).
+- **"A hook may approve or rewrite every tool call before you're asked."** Claude Code
+  says so of any plugin whose code it cannot check. This one does neither. It lets
+  Claude's shell commands and question dialogs run as they are, with the permissions you
+  gave, and reads what came of them, to record beads and your answers. Only its own three
+  tools are answered by it.
+
+Update it with:
+
+```bash
+claude plugin marketplace update plugins-skills
+claude plugin update ledger-pane@plugins-skills
+```
+
+Then run `/reload-plugins` in each chat that is open. In a chat where Claude used the plugin's tools before the
+update, type `/compact` after that: Claude Code keeps a tool's description until then, so Claude would not know of
+new options. A new chat has them at once.
+
+To remove it, `claude plugin uninstall ledger-pane@plugins-skills`. Your ledger stays, and so
+does the program, if you ran `/ledger-terminal`. Delete `~/.claude/ledger-pane/bin` for the
+program alone, or `~/.claude/ledger-pane` for everything the ledger ever held.
+
+The install name is `ledger-pane@plugins-skills`: the marketplace is
+`plugins-skills`, not the repository's name. [`../README.md`](../README.md)
+covers older Claude Code, updating, the `No marketplace by that name` error,
+and working from a checkout. `DESIGN.md` is the plan it is built to;
+`DEVELOPMENT.md` covers checking a change.
+
+### Systems
+
+| System | |
+|---|---|
+| macOS | Works. It is made and used on a current version, and built for 11 and later |
+| Windows 11 | Works. Tried by hand on an Intel or AMD computer; on ARM only its tests have run |
+| Linux | Its tests pass, on Intel or AMD and on ARM. It has not been tried by hand |
+
+There is nothing else to install: the plugin carries a small program of its own,
+[`ledger-pane`](../../../ledger-pane), built for each of these systems, and runs the
+one for yours. It is not signed. If something on your computer keeps it from
+running, the pane says so. On any other system the pane says that there is no build,
+and the rest of Claude Code is not affected.
+
+On Windows, the commands you configure for a tracker have to be real programs (`.exe`):
+one that is a `.cmd` or `.bat` file, as many tools installed with `npm` are, may not start, and is never given an ID or a link.
+
+## Begin
+
+Work with Claude as you do. What it asks you and the beads it creates go into the ledger by themselves.
+
+- `/ledger` opens [the pane](#the-pane) beside the chat, and closes it. Press `h` in it for what each key does.
+- `/ledger-terminal`, once, gives you the same [in any terminal](#in-any-terminal).
+- "Add my open GitHub issues in this repository to the ledger" has Claude [add tickets](#adding-tickets).
 
 ## What it tracks
 
@@ -583,6 +660,27 @@ ledger is a working list, not a record: a decision worth keeping is promoted to
 `bd`, and clearing a tier or a settled item deletes the ledger's rows from the
 database; tickets in their trackers are untouched.
 
+## Going back to 2.5.1
+
+Version 3 changes nothing in the database, so nothing in it is lost, and the two can
+use it side by side. 2.5.1 needs the `sqlite3` command-line shell and does not
+work on Windows. Install it from a checkout of its commit, and keep the folder, as
+Claude Code reads the plugin from there:
+
+```bash
+claude plugin uninstall ledger-pane@plugins-skills
+claude plugin marketplace remove plugins-skills
+git clone https://github.com/richATavail/ai-plugins-skills ledger-2.5.1
+cd ledger-2.5.1
+git checkout 5aa5381
+claude plugin marketplace add "$(pwd)"
+claude plugin install ledger-pane@plugins-skills
+```
+
+This forgets the plugin's options, so set them again, `retention_days` above all:
+without it the first session deletes items settled more than 30 days ago. Install any
+other plugin you use from this repository again too.
+
 ## Upgrading from 1.0.0
 
 The first session to load version 2 upgrades the database in place and keeps
@@ -675,93 +773,3 @@ Anything recorded since the upgrade is not in the copy and is lost.
    Each part runs only if the one before it worked, so a mistyped name restores
    nothing. If it says the output file already exists, you saved a ledger there
    before: rename that file and try again. It is yours to delete.
-
-## Going back to 2.5.1
-
-Version 3 changes nothing in the database, so nothing in it is lost, and the two can
-use it side by side. 2.5.1 needs the `sqlite3` command-line shell and does not
-work on Windows. Install it from a checkout of its commit, and keep the folder, as
-Claude Code reads the plugin from there:
-
-```bash
-claude plugin uninstall ledger-pane@plugins-skills
-claude plugin marketplace remove plugins-skills
-git clone https://github.com/richATavail/ai-plugins-skills ledger-2.5.1
-cd ledger-2.5.1
-git checkout 5aa5381
-claude plugin marketplace add "$(pwd)"
-claude plugin install ledger-pane@plugins-skills
-```
-
-This forgets the plugin's options, so set them again, `retention_days` above all:
-without it the first session deletes items settled more than 30 days ago. Install any
-other plugin you use from this repository again too.
-
-## Systems
-
-| System | |
-|---|---|
-| macOS | Works. It is made and used on a current version, and built for 11 and later |
-| Windows 11 | Works. Tried by hand on an Intel or AMD computer; on ARM only its tests have run |
-| Linux | Its tests pass, on Intel or AMD and on ARM. It has not been tried by hand |
-
-There is nothing else to install: the plugin carries a small program of its own,
-[`ledger-pane`](../../../ledger-pane), built for each of these systems, and runs the
-one for yours. It is not signed. If something on your computer keeps it from
-running, the pane says so. On any other system the pane says that there is no build,
-and the rest of Claude Code is not affected.
-
-On Windows, the commands you configure for a tracker have to be real programs (`.exe`):
-one that is a `.cmd` or `.bat` file, as many tools installed with `npm` are, may not start, and is never given an ID or a link.
-
-## Install
-
-**It needs Claude Code 2.1.348 or later.** From 2.1.323 an older one leaves this
-plugin off; one older still may load it, or refuse it, and it was never tried there.
-An editor may bring a Claude Code of its own, older than the one in your terminal: Zed
-does. If the ledger is missing there, that one may be too old. Beads are
-tracked only where [`bd`](https://github.com/gastownhall/beads) is installed;
-without it the pane holds decisions and the tickets of other trackers. Install
-from GitHub, no clone needed:
-
-```bash
-claude plugin install ledger-pane --marketplace richATavail/ai-plugins-skills
-```
-
-or, inside Claude Code,
-`/plugin install ledger-pane --marketplace richATavail/ai-plugins-skills`.
-It loads in the next session, or after `/reload-plugins`.
-
-The install may say two things that need nothing of you:
-
-- **"3 userConfig options not yet set."** `retention_days`, `background` and
-  `trackers_file` need not be set. They default to 30 (see
-  [Where it keeps things](#where-it-keeps-things)), `opaque` (see
-  [The pane](#the-pane)) and `~/.claude/ledger-pane/trackers.json` (see
-  [Asking your trackers](#asking-your-trackers)).
-- **"A hook may approve or rewrite every tool call before you're asked."** Claude Code
-  says so of any plugin whose code it cannot check. This one does neither. It lets
-  Claude's shell commands and question dialogs run as they are, with the permissions you
-  gave, and reads what came of them, to record beads and your answers. Only its own three
-  tools are answered by it.
-
-Update it with:
-
-```bash
-claude plugin marketplace update plugins-skills
-claude plugin update ledger-pane@plugins-skills
-```
-
-Then run `/reload-plugins` in each chat that is open. In a chat where Claude used the plugin's tools before the
-update, type `/compact` after that: Claude Code keeps a tool's description until then, so Claude would not know of
-new options. A new chat has them at once.
-
-To remove it, `claude plugin uninstall ledger-pane@plugins-skills`. Your ledger stays, and so
-does the program, if you ran `/ledger-terminal`. Delete `~/.claude/ledger-pane/bin` for the
-program alone, or `~/.claude/ledger-pane` for everything the ledger ever held.
-
-The install name is `ledger-pane@plugins-skills`: the marketplace is
-`plugins-skills`, not the repository's name. [`../README.md`](../README.md)
-covers older Claude Code, updating, the `No marketplace by that name` error,
-and working from a checkout. `DESIGN.md` is the plan it is built to;
-`DEVELOPMENT.md` covers checking a change.
