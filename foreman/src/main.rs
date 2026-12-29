@@ -15,7 +15,7 @@ use foreman::{
 	plan_page, project,
 	runner::{self, Order},
 	settings::Settings,
-	view,
+	view, watcher,
 };
 use serde_json::Value;
 
@@ -25,6 +25,9 @@ foreman: where the work of a coordinating AI session stands
 
 Usage:
   foreman run [--piece <W-12> | --wave <name>] --as <kind> [options] -- <command>
+  foreman wait <number>  watch a job that runs already, for its result
+  foreman hand <number> --then <file> | --if-failed <file>
+                         hand over a job that runs already, as foreman run does
   foreman stop <number>  a session stops a job of its own work, or takes it out
                          of the line
   foreman view           show the work of this project in this terminal
@@ -61,7 +64,9 @@ Usage:
   foreman --help
 
 foreman run runs a command for a piece of work once it is its turn, and gives
-its exit code; 124 at its time limit, and 137 at its memory limit. Without
+its exit code; 124 at its time limit, and 137 at its memory limit. An agent gets
+75 after 4 minutes where the job is not over: it goes on by itself, and the agent
+hands it over or waits on. That is no result. Without
 --piece and --wave it is for the open piece whose code is in the folder that
 foreman is started in, or, in a reviewer's copy, for what the review is of. That
 the command itself changes into another folder does not count.
@@ -165,8 +170,8 @@ fn order(words: &[&str]) -> Result<Order, String> {
 			"--each" => order.each = Some(value()?.into()),
 			"--then" => order.then = Some(value()?.into()),
 			"--if-failed" => order.if_failed = Some(value()?.into()),
-			"--handed" => {
-				order.handed = i64::try_from(number()?).ok();
+			"--job" => {
+				order.job = i64::try_from(number()?).ok();
 			}
 			_ => {
 				return Err(format!(
@@ -190,8 +195,8 @@ fn run_job(words: &[&str]) -> Result<i32, String> {
 	runner::run(&home()?, &here, &order(words)?).map_err(|why| why.to_string())
 }
 
-/// Stops a job for the session that this runs in.
-fn stop(id: &str) -> Result<String, String> {
+/// The number of a job as it was given, and the record.
+fn job_named(id: &str) -> Result<(i64, foreman::store::Store), String> {
 	let id: i64 = id
 		.parse()
 		.map_err(|_| "give the number of a job, such as 197".to_owned())?;
@@ -199,9 +204,38 @@ fn stop(id: &str) -> Result<String, String> {
 	if !path.exists() {
 		return Err("nothing is recorded yet".into());
 	}
+	let store = foreman::store::Store::open(&path);
+	Ok((id, store.map_err(|why| why.to_string())?))
+}
+
+/// Watches a job that runs already, and gives its exit code.
+fn wait(id: &str) -> Result<i32, String> {
+	let (id, mut store) = job_named(id)?;
+	watcher::wait(&home()?, &mut store, id).map_err(|why| why.to_string())
+}
+
+/// Hands over a job that runs already.
+fn hand(id: &str, rest: &[&str]) -> Result<i32, String> {
+	let (mut then, mut if_failed) = (None, None);
+	for pair in rest.chunks(2) {
+		match *pair {
+			["--then", file] => then = Some(Path::new(file)),
+			["--if-failed", file] => if_failed = Some(Path::new(file)),
+			_ => return Err("give --then <file> or --if-failed <file>".into()),
+		}
+	}
+	let here = env::current_dir()
+		.map_err(|error| format!("this folder cannot be read: {error}"))?;
+	let (id, mut store) = job_named(id)?;
+	foreman::handover::hand(&mut store, &here, id, (then, if_failed))
+		.map_err(|why| why.to_string())
+}
+
+/// Stops a job for the session that this runs in.
+fn stop(id: &str) -> Result<String, String> {
+	let (id, mut store) = job_named(id)?;
 	let session = env::var("CLAUDE_CODE_SESSION_ID").ok();
 	let words = |why: foreman::trouble::Trouble| why.to_string();
-	let mut store = foreman::store::Store::open(&path).map_err(words)?;
 	let write = store.write().map_err(words)?;
 	let now = foreman::text::Moment::now();
 	let said = foreman::stop::ask(&write, id, session.as_deref(), now)
@@ -600,8 +634,14 @@ fn main() -> ExitCode {
 	}
 	foreman::fault::watch();
 	let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
-	if let ["run", rest @ ..] = &*words {
-		let code = run_job(rest).unwrap_or_else(|why| {
+	let ran = match *words {
+		["run", ref rest @ ..] => Some(run_job(rest)),
+		["wait", id] => Some(wait(id)),
+		["hand", id, ref rest @ ..] => Some(hand(id, rest)),
+		_ => None,
+	};
+	if let Some(ran) = ran {
+		let code = ran.unwrap_or_else(|why| {
 			let _ = writeln!(io::stderr(), "foreman: {why}");
 			2
 		});

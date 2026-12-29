@@ -346,7 +346,20 @@ foreman run --piece W-12 --as full --then notes.md -- ./gates.sh        # who co
 foreman run --piece W-12 --as full --if-failed notes.md -- ./gates.sh   # one line if it passed, the notes if not
 ```
 
-foreman does the job by itself, in the same line and with the same limits, also when Claude Code is closed. You can stop it in the view.
+**A job that takes longer than expected is no trap.** Every job runs on its own from the start, and `foreman run` only watches it. To an
+agent it comes back after 4 minutes, with exit code 75 and the words that this is no result. The job goes on, and the agent chooses:
+
+```sh
+foreman hand 197 --then notes.md   # hand it over as it runs, and end
+foreman wait 197                   # watch on, for the result or another 4 minutes; what a reviewer does
+```
+
+If an agent ends without either, the job goes on, and the coordinating session is told of its result and that there are no notes. If the
+agent is stopped while `foreman run` still watches, the job is stopped with it. Your own terminal waits to the end. Put `foreman run` around a
+script and not into it: the script would take the 75 for a failure. `watch_seconds` under `[agents]` sets another time, and 0 has agents
+wait to the end.
+
+foreman does a job that was handed over by itself, in the same line and with the same limits, also when Claude Code is closed. You can stop it in the view.
 The coordinating session gets one message once all that was handed over for a piece is done. It says too when the result counts for
 no code, as when files changed meanwhile, and comes again until the session has it. An agent in the middle of writing should
 rather wait: a fresh one would have to read everything again.
@@ -362,8 +375,7 @@ how = "Run every build and test like this, and change into your copy first, not 
 
 ### What it cannot do
 
-- A job does not go on under a `foreman run` that was paused, as with Ctrl-Z: nobody would measure it, so it is stopped after
-  some seconds.
+- A job goes on when its `foreman run` is paused, as with Ctrl-Z, and ends when that is closed.
 - What is started without `foreman run` is neither in line nor limited.
 - It looks several times a second, and once a second at a job that has done nothing for half a minute, so a job can pass its limit
   for a moment before it is stopped. When less than a twelfth of
@@ -418,6 +430,7 @@ tell_at_percent = [40, 50]      # when the session is told how full its context 
 [agents]                        # after how long without a sign of life the session is told
 silent_minutes = 20
 waiting_minutes = 45
+watch_seconds = 240             # how long an agent watches a job before it is let go; 0 for to the end
 workers = [120, 250]            # thousands of tokens at which the workers compact, each 67 or more; [] for none
 full_percent = 70               # how full an agent's context may get before the session is told
 
@@ -492,7 +505,7 @@ Say so where the default is right. Consider at least: the memory and the cores f
 the background after one, the limits for tests that break something on purpose, the parts of the quick and
 of the full checks, the files whose change does not make the quick checks older, the results that each kind of work needs, the
 files on the state page, the marks at which the session is told its context's size and that of an agent, the
-sizes at which worker agents compact, the mark for my subscription's limit or a budget, the editors to open files with, and
+sizes at which worker agents compact, how long an agent watches a job before it is let go, the mark for my subscription's limit or a budget, the editors to open files with, and
 the follow-ups after a landing.
 
 At the end show me the exact lines for each file, and why they go there: ~/.claude/foreman.toml for me in every
@@ -501,7 +514,7 @@ project, .claude/foreman.toml for everybody in this project (it can only ask for
 - Write them only after my yes. Keep what is in the files already.
 - Propose the lines for CLAUDE.md that tell a coordinating session to use foreman here: this project's own build
   and test commands behind `foreman run`; which of them take more than five minutes and are handed over with
-  --then and notes; that what a pull request has to say, and what stays owed, is kept with foreman's tool
+  --then and notes; that exit code 75 means the job still runs, and is no result; that what a pull request has to say, and what stays owed, is kept with foreman's tool
   follow_up when it comes up; and, where the work takes many waves, that its plan is kept with foreman's tool
   plan, with begin said of a row when it is taken up and built once it has only to land. They too are written only after my yes.
 - Permissions in Claude Code's settings.json are for me to add by hand. Show me the two lines that let agents keep and read

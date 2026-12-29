@@ -147,6 +147,9 @@ impl Yard {
 		command
 			// These tests may run in a job of foreman's themselves.
 			.env_remove("FOREMAN_JOB")
+			// And be started by an agent, who may only watch for a while.
+			.env_remove("CLAUDECODE")
+			.env_remove("CLAUDE_CODE_SESSION_ID")
 			.arg("run")
 			.args(words)
 			.current_dir(folder)
@@ -167,6 +170,27 @@ impl Yard {
 		words.push("--");
 		words.extend(naughty.iter().map(String::as_str));
 		self.runner(&self.tree, act, &words)
+	}
+
+	/// The runner, asked for something by an agent.
+	fn by_agent(&self, words: &[&str]) -> (i32, String) {
+		let mut command = Command::new(env!("CARGO_BIN_EXE_foreman"));
+		command
+			.env_remove("FOREMAN_JOB")
+			.env("CLAUDECODE", "1")
+			.env("HOME", self.home())
+			.env("USERPROFILE", self.home())
+			.current_dir(&self.tree)
+			.args(words);
+		done(&mut command)
+	}
+
+	/// The number of the process that runs a job, which is not the one that
+	/// ordered it.
+	fn runs(&self, job: usize) -> u32 {
+		let runner = self.jobs()[job].runner.clone().expect("it has one");
+		let pid = runner.split(':').next().and_then(|it| it.parse().ok());
+		pid.expect("it is a number")
 	}
 
 	/// What the session is told when it is asked what is new.
@@ -459,10 +483,27 @@ fn a_job_does_not_outlive_a_runner_that_was_killed() {
 		jobs.first().is_some_and(|job| job.process.is_some())
 	});
 	begins(act);
-	kill(&mut run);
-	// The guard does so at once, and the next use of the program says it.
+	signal("-KILL", yard.runs(0));
+	// The guard does so at once, and who watched says it.
 	assert!(is_gone(act));
-	yard.tool("state", json!({}));
+	assert_eq!(run.wait().expect("it ends").code(), Some(143));
+	assert_eq!(yard.jobs()[0].ended_by, Some(EndedBy::CutOff));
+}
+
+/// Nor whoever ordered it, unless it was let go: an agent that is stopped leaves
+/// nothing running.
+#[test]
+fn a_job_does_not_outlive_who_watches_it() {
+	let yard = Yard::new();
+	let act = "stay watched";
+	let mut run = yard
+		.act(act, &["--as", "build"])
+		.spawn()
+		.expect("it starts");
+	begins(act);
+	kill(&mut run);
+	assert!(is_gone(act));
+	yard.until("is over", |jobs| jobs[0].ended_at.is_some());
 	assert_eq!(yard.jobs()[0].ended_by, Some(EndedBy::CutOff));
 }
 
@@ -478,16 +519,20 @@ fn a_runner_that_is_told_to_end_ends_its_job() {
 	yard.until("runs", |jobs| {
 		jobs.first().is_some_and(|job| job.process.is_some())
 	});
-	git_kill(run.id());
+	signal("-TERM", run.id());
 	assert_eq!(run.wait().expect("it ends").code(), Some(143));
 	assert!(is_gone(act));
 	assert_eq!(yard.jobs()[0].ended_by, Some(EndedBy::CutOff));
 }
 
-/// Asks a process to end.
-#[cfg(unix)]
-fn git_kill(pid: u32) {
-	let sent = Command::new("kill").arg(pid.to_string()).status();
+/// Sends a process a signal; on Windows it is ended, whatever the signal.
+fn signal(name: &str, pid: u32) {
+	let pid = pid.to_string();
+	let sent = if cfg!(windows) {
+		Command::new("taskkill").args(["/F", "/PID", &pid]).status()
+	} else {
+		Command::new("kill").args([name, &pid]).status()
+	};
 	assert!(sent.expect("it runs").success());
 }
 
@@ -666,21 +711,25 @@ fn a_job_is_ended_by_the_record_where_its_guard_is_gone_as_well() {
 			.as_ref()
 			.is_some_and(|it| it.split(' ').count() > 3)
 	});
-	let parent = run.id().to_string();
+	let runner = yard.runs(0);
+	let parent = runner.to_string();
 	let found = Command::new("pgrep")
 		.args(["-P", &parent, "-f", "foreman guard"])
 		.output()
 		.expect("it runs");
 	let guard = String::from_utf8_lossy(&found.stdout).trim().to_owned();
-	let sent = Command::new("kill").args(["-KILL", &guard]).status();
-	assert!(sent.expect("it runs").success(), "the guard {guard:?}");
-	kill(&mut run);
+	signal("-KILL", guard.parse().expect("the guard's number"));
+	// Who watches would see to it as well.
+	signal("-STOP", run.id());
+	signal("-KILL", runner);
 	assert!(still_there(act) > 0);
 	yard.tool("state", json!({}));
 	assert!(is_gone(act));
+	kill(&mut run);
 }
 
-/// Stopped and not ended, it measures nothing, and nobody sees it gone.
+/// Stopped and not ended, a runner measures nothing, and nobody sees it gone.
+/// Who only watches may be stopped, as with Ctrl-Z.
 #[cfg(unix)]
 #[test]
 fn a_job_does_not_go_on_under_a_runner_that_was_stopped() {
@@ -691,18 +740,18 @@ fn a_job_does_not_go_on_under_a_runner_that_was_stopped() {
 		.spawn()
 		.expect("it starts");
 	yard.until("runs", |jobs| jobs.first().is_some_and(|job| job.held > 0));
-	let signal = |name: &str| {
-		let id = run.id().to_string();
-		let sent = Command::new("kill").args([name, &id]).status();
-		assert!(sent.expect("it runs").success());
-	};
-	signal("-STOP");
+	signal("-STOP", run.id());
+	thread::sleep(Duration::from_secs(3));
+	assert!(yard.jobs()[0].ended_at.is_none() && still_there(act) > 0);
+	let runner = yard.runs(0);
+	signal("-STOP", runner);
 	let until = Instant::now() + Duration::from_secs(20);
 	while still_there(act) > 0 {
 		assert!(Instant::now() < until, "it goes on");
 		thread::sleep(Duration::from_millis(200));
 	}
-	signal("-CONT");
+	signal("-CONT", runner);
+	signal("-CONT", run.id());
 	assert_ne!(run.wait().expect("it ends").code(), Some(0));
 }
 
@@ -1461,15 +1510,117 @@ fn a_fault_that_is_caught_asks_for_nobody() {
 #[test]
 fn a_runner_that_comes_too_late_is_turned_away() {
 	let yard = Yard::new();
-	yard.sql(
-		"INSERT INTO handoffs (id, project, piece, notes, only_failed, code,
-			created_at, told_at)
-		 SELECT 1, project, 1, 'x', 0, 'y', 1, 2 FROM pieces",
-	);
+	yard.sql(&format!(
+		"INSERT INTO jobs (project, piece, kind, command, folder, expects,
+			is_alone, most_seconds, asked_at, ended_at)
+		 VALUES ('{}', 1, 'quick', 'x', '/', 1, 0, 60, 1, 2)",
+		yard.ground.project()
+	));
 	let (code, said) =
-		done(&mut yard.act("burn 1", &["--handed", "1", "--as", "quick"]));
+		done(&mut yard.act("burn 1", &["--job", "1", "--as", "quick"]));
 	assert!(code == 2 && said.contains("no longer waits"), "{said}");
-	assert!(yard.jobs().is_empty());
+	assert!(yard.jobs()[0].began_at.is_none());
+}
+
+/// An agent is let go before all it knows would have to be loaded again. The job
+/// goes on, and it asks for the result, or hands the job over.
+#[test]
+fn an_agent_is_let_go_of_a_job_that_takes_long() {
+	let yard = Yard::new();
+	watch_for(&yard, 2);
+	let run = |act: &str| {
+		let mut command = yard.act(act, &["--as", "quick"]);
+		done(command.env("CLAUDECODE", "1"))
+	};
+	// One that is over in time is as ever.
+	assert_eq!(run("burn 0").0, 0);
+	let act = "stay let go";
+	let (code, said) = run(act);
+	assert!(code == 75 && said.contains("This is no result"), "{said}");
+	assert!(said.contains("foreman wait 2"), "{said}");
+	assert!(still_there(act) > 0);
+	// Nobody handed it over, and it is not said that somebody did.
+	let page = || yard.tool("state", json!({}));
+	assert!(!page().contains("handed over"), "{}", page());
+	let (code, said) = yard.by_agent(&["wait", "2"]);
+	assert!(code == 75 && said.contains("has run for"), "{said}");
+	assert!(!yard.news().contains("nobody waited"), "it is not over");
+	let (code, said) = yard.by_agent(&["hand", "2"]);
+	assert!(code == 2 && said.contains("say what comes next"), "{said}");
+	fs::write(yard.ground.folder.join("notes.md"), "Judge it.").expect("so");
+	let hand = ["hand", "2", "--then", "../notes.md"];
+	let (code, said) = yard.by_agent(&hand);
+	assert!(code == 0 && said.contains("as job 2 of W-01"), "{said}");
+	assert!(page().contains("1 job handed over"), "{}", page());
+	yard.sql("UPDATE jobs SET stop_asked_at = 1 WHERE id = 2");
+	yard.until("is over", |jobs| jobs[1].ended_at.is_some());
+	let news = yard.news();
+	assert!(news.contains("Judge it."), "{news}");
+	assert!(!news.contains("There are no notes"), "{news}");
+	let (code, said) = yard.by_agent(&hand);
+	assert!(code == 2 && said.contains("is over already"), "{said}");
+	assert!(yard.by_agent(&["wait", "9"]).0 == 2);
+}
+
+/// The result of a job that was let go comes to who asks for it, and else to who
+/// coordinates: once the agent that ran it is gone.
+#[test]
+fn the_end_of_a_job_that_was_let_go_is_heard_by_somebody() {
+	let yard = Yard::new();
+	watch_for(&yard, 1);
+	yard.sql(
+		"INSERT INTO agents (id, project, session, piece, title, task,
+			began_at, seen_at)
+		 SELECT 'a1', project, 'one', 1, 'Mend it', 'x', 1, 1 FROM pieces",
+	);
+	let run = |over: usize| {
+		let mut command = yard.act("burn 1", &["--as", "quick"]);
+		let (code, said) = done(command.env("CLAUDECODE", "1"));
+		assert_eq!(code, 75, "{said}");
+		yard.until("is over", |jobs| jobs[over].ended_at.is_some());
+	};
+	run(0);
+	assert!(!yard.news().contains("nobody waited"), "its agent may ask");
+	let (code, said) = yard.by_agent(&["wait", "1"]);
+	assert!(code == 0 && said.contains("quick checks of W-01 passed"));
+	run(1);
+	assert!(!yard.news().contains("nobody waited"), "its agent may ask");
+	yard.sql("UPDATE agents SET ended_at = 9999999999999");
+	let news = yard.news();
+	assert!(news.contains("nobody waited for"), "{news}");
+	assert!(news.contains("no notes on job 2: Mend it"), "{news}");
+	assert!(!news.contains("job 1"), "somebody had its result: {news}");
+	assert!(!yard.news().contains("nobody waited"), "it is told once");
+}
+
+/// A session that watches a job in the background may hand it over from beside
+/// that.
+#[test]
+fn a_job_that_is_watched_can_be_handed_over() {
+	let yard = Yard::new();
+	let act = "stay beside";
+	let mut run = yard
+		.act(act, &["--as", "build"])
+		.spawn()
+		.expect("it starts");
+	begins(act);
+	fs::write(yard.ground.folder.join("notes.md"), "Judge it.").expect("so");
+	let (code, said) =
+		yard.by_agent(&["hand", "1", "--if-failed", "../notes.md"]);
+	assert_eq!(code, 0, "{said}");
+	assert_eq!(run.wait().expect("it ends").code(), Some(75));
+	thread::sleep(Duration::from_secs(2));
+	assert!(yard.jobs()[0].ended_at.is_none(), "it goes on");
+	yard.sql("UPDATE jobs SET stop_asked_at = 1 WHERE id = 1");
+	assert!(is_gone(act));
+}
+
+/// Writes for how long an agent may watch a job.
+fn watch_for(yard: &Yard, seconds: u64) {
+	fs::create_dir_all(yard.home().join(".claude")).expect("it is made");
+	let text = format!("[agents]\nwatch_seconds = {seconds}\n");
+	fs::write(yard.home().join(".claude/foreman.toml"), text)
+		.expect("it is written");
 }
 
 /// A record that is busy for a while does not cost a waiting job its place.

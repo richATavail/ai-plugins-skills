@@ -79,3 +79,4 @@ pub mod switch;
 pub mod text;
 pub mod trouble;
 pub mod view;
+pub mod watcher;

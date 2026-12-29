@@ -71,6 +71,8 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		 ALTER TABLE sessions DROP COLUMN is_working;
 		 ALTER TABLE sessions DROP COLUMN turned_at;
 		 ALTER TABLE agents DROP COLUMN left_since;
+		 ALTER TABLE jobs DROP COLUMN watcher;
+		 ALTER TABLE jobs DROP COLUMN said;
 		 ALTER TABLE pieces DROP COLUMN cleaned_at;
 		 ALTER TABLE waves DROP COLUMN cleaned_at;";
 	let seventh = format!("{eighth}{seventh}");

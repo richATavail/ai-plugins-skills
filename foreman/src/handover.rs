@@ -6,13 +6,9 @@
 //! foreman do the job, and ends; who coordinates is told once the job is over.
 
 use std::{
-	env,
 	fs::{self, File},
 	io::{BufRead, BufReader},
 	path::Path,
-	process::{Command, Stdio},
-	thread,
-	time::{Duration, Instant},
 };
 
 use rusqlite::{Connection, params};
@@ -25,7 +21,6 @@ use crate::{
 	git,
 	job::{self, JobKind, RanOn},
 	piece::{self, PieceId, Subject},
-	runner::Order,
 	store::Store,
 	text::{Moment, counted, lasting, line},
 	trouble::{Result, refused},
@@ -34,10 +29,6 @@ use crate::{
 /// For how many seconds an agent may wait before all it knows has to be loaded
 /// again.
 pub const COLD_AFTER: u64 = 5 * 60;
-
-/// How long the runner that takes a job may need until it is in line. A busy
-/// computer may be slow to start it.
-const TAKEN_WITHIN: Duration = Duration::from_secs(60);
 
 /// How a command tells which code another computer has, after "the code that".
 pub(crate) const SAYS_CODE: &str = "its command names in a line of its output, \
@@ -89,271 +80,180 @@ fn code_words(folder: &Path) -> String {
 	)
 }
 
-/// The words of a run without those that hand it over, for the runner that
-/// takes it.
-fn words_for(words: &[String], id: i64) -> Vec<String> {
-	let mut all = vec!["run".to_owned(), "--handed".into(), id.to_string()];
-	let mut words = words.iter();
-	while let Some(word) = words.next() {
-		match word.as_str() {
-			"--" => {
-				all.push(word.clone());
-				all.extend(words.by_ref().cloned());
-			}
-			"--then" | "--if-failed" => {
-				words.next();
-			}
-			_ => all.push(word.clone()),
-		}
-	}
-	all
+/// The notes with which a job is handed over, and whether they are for a failure
+/// alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Given {
+	/// What they say.
+	notes: String,
+	/// Whether another agent is wanted only where the job failed.
+	is_for_failure: bool,
 }
 
-/// A runner that was started, as far as it can be followed.
-struct Started {
-	/// Its process; `None` on Windows, which starts it for foreman.
-	#[cfg(unix)]
-	child: Box<dyn process_wrap::std::ChildWrapper>,
-}
-
-impl Started {
-	/// Whether it is known to be over.
-	fn is_over(&mut self) -> bool {
-		#[cfg(unix)]
-		return self.child.try_wait().is_ok_and(|it| it.is_some());
-		#[cfg(windows)]
-		false
-	}
-}
-
-/// Starts a runner that belongs to nobody: it goes on when the agent, the
-/// terminal or Claude Code that it was started from ends.
-#[cfg(unix)]
-fn detached(here: &Path, words: &[String]) -> std::io::Result<Started> {
-	let mut command = Command::new(env::current_exe()?);
-	command
-		.args(words)
-		.current_dir(here)
-		.stdin(Stdio::null())
-		.stdout(Stdio::null())
-		.stderr(Stdio::null());
-	let child = process_wrap::std::CommandWrap::from(command)
-		.wrap(process_wrap::std::ProcessSession)
-		.spawn()?;
-	Ok(Started { child })
-}
-
-/// The same on Windows, where a process gets every handle that its starter
-/// could pass on. The output that an agent reads is one, so that its command
-/// would only seem to end with the job. One that the shell starts gets none.
-#[cfg(windows)]
-fn detached(here: &Path, words: &[String]) -> std::io::Result<Started> {
-	use std::os::windows::process::CommandExt;
-	/// `CREATE_NO_WINDOW`: a console of its own, which is not shown.
-	const OWN_CONSOLE: u32 = 0x0800_0000;
-	// By variables, so that nothing in them is read as a script.
-	let script = "$ErrorActionPreference = 'Stop'; Start-Process \
-		-WindowStyle Hidden -FilePath $env:FOREMAN_HANDS_TO \
-		-ArgumentList $env:FOREMAN_HANDS_WORDS";
-	let words: Vec<String> = words.iter().map(|it| quoted(it)).collect();
-	let done = Command::new("powershell.exe")
-		.args(["-NoProfile", "-NonInteractive", "-Command", script])
-		.env("FOREMAN_HANDS_TO", env::current_exe()?)
-		.env("FOREMAN_HANDS_WORDS", words.join(" "))
-		// It passes its own folder on. Given as -WorkingDirectory, one with
-		// brackets in its name would be read as a pattern.
-		.current_dir(here)
-		.stdin(Stdio::null())
-		.creation_flags(OWN_CONSOLE)
-		.output()?;
-	if done.status.success() {
-		Ok(Started {})
-	} else {
-		let said = String::from_utf8_lossy(&done.stderr);
-		Err(std::io::Error::other(line(&said)))
-	}
-}
-
-/// A word as Windows programs read it from a line of several: in quotes, with
-/// those within it and the backslashes before one written so that they stay.
-#[cfg(any(windows, test))]
-fn quoted(word: &str) -> String {
-	let mut all = String::from("\"");
-	let mut slashes = 0;
-	for letter in word.chars() {
-		if letter == '\\' {
-			slashes += 1;
-			continue;
-		}
-		let before = if letter == '"' {
-			slashes * 2 + 1
-		} else {
-			slashes
+impl Given {
+	/// Reads those that are named, if any are.
+	///
+	/// # Errors
+	/// That two are named, or that one cannot be read or says nothing.
+	pub fn read(
+		here: &Path,
+		then: Option<&Path>,
+		if_failed: Option<&Path>,
+	) -> Result<Option<Self>> {
+		let (file, is_for_failure) = match (then, if_failed) {
+			(None, None) => return Ok(None),
+			(Some(file), None) => (file, false),
+			(None, Some(file)) => (file, true),
+			_ => return refused("give --then or --if-failed, not both"),
 		};
-		all.extend(std::iter::repeat_n('\\', before));
-		slashes = 0;
-		all.push(letter);
+		Ok(Some(Self {
+			notes: notes(here, file)?,
+			is_for_failure,
+		}))
 	}
-	all.extend(std::iter::repeat_n('\\', slashes * 2));
-	all.push('"');
-	all
+
+	/// What whoever hands a job over reads.
+	#[must_use]
+	pub fn words(&self, job: &job::Job) -> String {
+		let next = if self.is_for_failure {
+			"with your notes only if it fails"
+		} else {
+			"with your notes"
+		};
+		let code = if job.host.is_empty() {
+			"Change nothing in this folder: the result would count for no code"
+				.into()
+		} else {
+			format!("The result counts for the code that {SAYS_CODE}")
+		};
+		let of = job
+			.subject
+			.as_ref()
+			.map_or_else(String::new, |it| format!(" of {it}"));
+		format!(
+			"foreman has this job now, as job {}{of}. Who coordinates is told \
+			 once it is over, {next}.\nHand over whatever else is to run, and \
+			 do not wait for it: an agent ends with its report now, and who \
+			 coordinates goes on with other work or ends the turn. {code}.",
+			job.id
+		)
+	}
 }
 
-/// The file in which a runner says why it did not take a job.
-fn refusal(home: &Path, handed: i64) -> std::path::PathBuf {
-	home.join(format!(".claude/foreman/logs/handed-{handed}.txt"))
-}
-
-/// Says why a job was not taken over, for who handed it over and waits for
-/// that.
-pub fn refuse(home: &Path, handed: i64, why: &str) {
-	let _ = fs::write(refusal(home, handed), why);
-}
-
-/// Hands a job over to a runner of its own, and returns once that is in line.
+/// Keeps for a job that who coordinates is to be told of its end: with notes, or
+/// without, where whoever ran it only stopped watching. Such a one gets its
+/// notes later, if any come.
 ///
 /// # Errors
-/// That there are no notes, or that the job was refused.
-pub fn give(
-	home: &Path,
-	here: &Path,
-	order: &Order,
-	(project, subject, folder): (&str, &Subject, &str),
-) -> Result<i32> {
-	let (file, only_failed) = match (&order.then, &order.if_failed) {
-		(Some(file), None) => (file, false),
-		(None, Some(file)) => (file, true),
-		_ => return refused("give --then or --if-failed, not both"),
+/// That it could not be written.
+pub fn keep(
+	write: &Connection,
+	job: &job::Job,
+	given: Option<&Given>,
+	now: Moment,
+) -> Result<()> {
+	let Some(subject) = &job.subject else {
+		return Ok(());
 	};
-	let notes = notes(here, file)?;
-	let mut store = Store::open(&crate::ask::record(home))?;
+	let by = Writer::at_work(write, &job.project, subject)?;
 	let (piece, wave) = subject.parts();
-	let by = Writer::at_work(store.read(), project, subject)?;
-	let write = store.write()?;
+	let (notes, is_for_failure) =
+		given.map_or(("", false), |it| (it.notes.as_str(), it.is_for_failure));
+	let filled = write.execute(
+		"UPDATE handoffs SET notes = ?2, only_failed = ?3, created_at = ?4,
+			agent = ?5, name = ?6
+		 WHERE job = ?1 AND notes = '' AND told_at IS NULL",
+		params![job.id, notes, is_for_failure, now.0, by.agent, by.name],
+	)?;
+	if filled > 0 {
+		return Ok(());
+	}
 	write.execute(
-		"INSERT INTO handoffs (project, piece, wave, notes, only_failed, code,
-			created_at, agent, name)
-		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+		"INSERT INTO handoffs (project, piece, wave, job, notes, only_failed,
+			code, created_at, agent, name)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
 		params![
-			project,
+			job.project,
 			piece.map(|it| it.0),
 			wave,
+			job.id,
 			notes,
-			only_failed,
-			code_words(Path::new(folder)),
-			Moment::now().0,
+			is_for_failure,
+			code_words(Path::new(&job.folder)),
+			now.0,
 			by.agent,
 			by.name
 		],
 	)?;
-	let id = write.last_insert_rowid();
+	Ok(())
+}
+
+/// Hands over a job that runs already, or waits in line: whoever watches it is
+/// let go. Gives the exit code.
+///
+/// # Errors
+/// That there are no notes, or no such job, or that it is over.
+pub fn hand(
+	store: &mut Store,
+	here: &Path,
+	id: i64,
+	(then, if_failed): (Option<&Path>, Option<&Path>),
+) -> Result<i32> {
+	let Some(given) = Given::read(here, then, if_failed)? else {
+		return refused(format!(
+			"say what comes next: foreman hand {id} --then <file>, or \
+			 --if-failed <file> where nothing follows if it passes"
+		));
+	};
+	let write = store.write()?;
+	let job = job::find(&write, id)?;
+	if job.ended_at.is_some() {
+		drop(write);
+		let how = job.how();
+		return refused(format!(
+			"job {id} is over already, and nothing was handed over: {how}. \
+			 foreman wait {id} gives its result"
+		));
+	}
+	keep(&write, &job, Some(&given), Moment::now())?;
+	write.execute("UPDATE jobs SET watcher = NULL WHERE id = ?1", [id])?;
 	write.commit()?;
-	let said = refusal(home, id);
-	let _ = fs::remove_file(&said);
-	let started = fs::create_dir_all(home.join(".claude/foreman/logs"))
-		.and_then(|()| detached(here, &words_for(&order.words, id)));
-	let mut why = String::new();
-	let mut job: Option<i64> = None;
-	match started {
-		Err(error) => why = error.to_string(),
-		Ok(mut runner) => {
-			let begun = Instant::now();
-			while begun.elapsed() < TAKEN_WITHIN {
-				// First: a short job may be over by now.
-				let is_over = runner.is_over();
-				job = store.read().query_row(
-					"SELECT job FROM handoffs WHERE id = ?1",
-					[id],
-					|row| row.get(0),
-				)?;
-				why = fs::read_to_string(&said).unwrap_or_default();
-				if job.is_some() || is_over || !why.is_empty() {
-					break;
-				}
-				thread::sleep(Duration::from_millis(100));
-			}
-		}
-	}
-	let _ = fs::remove_file(&said);
-	if job.is_none() {
-		// From here on a runner that comes late is turned away; one that came
-		// just now has it. The number is not given again.
-		let write = store.write()?;
-		write.execute(
-			"UPDATE handoffs SET told_at = ?2 WHERE id = ?1 AND job IS NULL",
-			[id, Moment::now().0],
-		)?;
-		job = write.query_row(
-			"SELECT job FROM handoffs WHERE id = ?1",
-			[id],
-			|row| row.get(0),
-		)?;
-		write.commit()?;
-	}
-	let Some(job) = job else {
-		let why = if why.is_empty() {
-			"its runner did not begin"
-		} else {
-			&why
-		};
-		return refused(format!("the job was not taken over: {why}"));
-	};
-	let next = if only_failed {
-		"with your notes only if it fails"
-	} else {
-		"with your notes"
-	};
-	let code = if order.host.is_some() {
-		format!("The result counts for the code that {SAYS_CODE}")
-	} else {
-		"Change nothing in this folder: the result would count for no code"
-			.into()
-	};
-	println!(
-		"foreman has this job now, as job {job} of {subject}. Who coordinates \
-		 is told once it is over, {next}.\nHand over whatever else is to run, \
-		 and do not wait for it: an agent ends with its report now, and who \
-		 coordinates goes on with other work or ends the turn. {code}."
-	);
+	println!("{}", given.words(&job));
 	Ok(0)
 }
 
-/// Whether a runner may still take over what was handed: who did so may have
-/// given up by now, and said so to its agent.
-///
-/// # Errors
-/// That it could not be read.
-pub fn is_wanted(read: &Connection, handed: i64) -> Result<bool> {
-	Ok(read.query_row(
-		"SELECT EXISTS (SELECT 1 FROM handoffs WHERE id = ?1
-			AND job IS NULL AND told_at IS NULL)",
-		[handed],
-		|row| row.get(0),
-	)?)
-}
-
-/// Notes which job a runner has that took one over. Says whether it may: see
-/// [`is_wanted`].
+/// Notes that somebody has the result of a job that nobody left notes for: who
+/// coordinates need not be told of it.
 ///
 /// # Errors
 /// That it could not be written.
-pub fn taken(write: &Connection, handed: i64, job: i64) -> Result<bool> {
-	let count = write.execute(
-		"UPDATE handoffs SET job = ?2
-		 WHERE id = ?1 AND job IS NULL AND told_at IS NULL",
-		[handed, job],
+pub fn is_heard(store: &mut Store, job: i64, now: Moment) -> Result<()> {
+	let is_open: bool = store.read().query_row(
+		"SELECT EXISTS (SELECT 1 FROM handoffs
+			WHERE job = ?1 AND notes = '' AND told_at IS NULL)",
+		[job],
+		|row| row.get(0),
 	)?;
-	Ok(count > 0)
+	if is_open {
+		let write = store.write()?;
+		write.execute(
+			"UPDATE handoffs SET told_at = ?2
+			 WHERE job = ?1 AND notes = '' AND told_at IS NULL",
+			[job, now.0],
+		)?;
+		write.commit()?;
+	}
+	Ok(())
 }
 
-/// The jobs under way that nobody waits for, by their numbers.
+/// The jobs under way that were handed over, by their numbers.
 ///
 /// # Errors
 /// That they could not be read.
 pub fn under_way(read: &Connection) -> Result<Vec<i64>> {
 	let mut asked = read.prepare_cached(
 		"SELECT job FROM handoffs JOIN jobs ON jobs.id = job
-		 WHERE ended_at IS NULL",
+		 WHERE ended_at IS NULL AND notes <> ''",
 	)?;
 	let rows = asked.query_map([], |row| row.get(0))?;
 	Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -367,8 +267,12 @@ struct Handed {
 	subject: Subject,
 	/// Its job.
 	job: i64,
-	/// What the agent wrote.
+	/// What the agent wrote; empty where it only stopped watching.
 	notes: String,
+	/// The agent that ran it, where it can only be the one.
+	agent: Option<String>,
+	/// The same in words.
+	name: Option<String>,
 	/// Whether it wants another agent only where the job failed.
 	only_failed: bool,
 	/// The code it was handed over with.
@@ -387,7 +291,7 @@ fn untold(
 ) -> Result<Vec<Handed>> {
 	let mut asked = read.prepare_cached(
 		"SELECT id, piece, wave, job, notes, only_failed, code, created_at,
-			warned_at IS NOT NULL
+			warned_at IS NOT NULL, agent, name
 		 FROM handoffs WHERE project = ?1 AND told_at IS NULL
 			AND job IS NOT NULL ORDER BY id",
 	)?;
@@ -406,6 +310,8 @@ fn untold(
 			code: row.get(6)?,
 			created_at: Moment(row.get(7)?),
 			is_warned: row.get(8)?,
+			agent: row.get(9)?,
+			name: row.get(10)?,
 		})
 	})?;
 	let mut all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
@@ -460,7 +366,15 @@ pub fn news(
 	whose @ (project, session): (&str, &str),
 	now: Moment,
 ) -> Result<(Vec<String>, Vec<Over>)> {
-	let all = untold(write, project, session)?;
+	let mut all = untold(write, project, session)?;
+	let open = agent::open(write, project)?;
+	let mut nobodys = Vec::new();
+	for it in all.iter().filter(|it| it.notes.is_empty()) {
+		if is_left(it, &job::find(write, it.job)?, &open, now) {
+			nobodys.push(it.id);
+		}
+	}
+	all.retain(|it| !it.notes.is_empty() || nobodys.contains(&it.id));
 	let mut news = Vec::new();
 	let mut over = Vec::new();
 	let mut done: Vec<&Subject> = Vec::new();
@@ -485,6 +399,26 @@ pub fn news(
 		});
 	}
 	Ok((news, over))
+}
+
+/// Whether nobody will ask for the result of a job whose runner in the terminal
+/// stopped watching, and which nobody left notes for: the agent that ran it is
+/// gone. Where it is not known which that was, whoever wants the result has had
+/// the time to ask for it.
+fn is_left(
+	it: &Handed,
+	job: &job::Job,
+	open: &[agent::Agent],
+	now: Moment,
+) -> bool {
+	let Some(ended_at) = job.ended_at else {
+		return false;
+	};
+	if let Some(own) = &it.agent {
+		return !open.iter().any(|agent| agent.id == *own);
+	}
+	!open.iter().any(|agent| agent.began_at <= it.created_at)
+		|| now.seconds_since(ended_at) > COLD_AFTER
 }
 
 /// The agents that began on a piece since a job for it was handed over, once.
@@ -625,7 +559,12 @@ fn who(
 
 /// The message on jobs that are over, with who is to go on.
 fn words(subject: &Subject, its: &[(&Handed, job::Job)], who: &str) -> String {
-	let mut text = format!("What was handed over for {subject} is over.\n");
+	let has_notes = its.iter().any(|(it, _)| !it.notes.is_empty());
+	let mut text = if has_notes {
+		format!("What was handed over for {subject} is over.\n")
+	} else {
+		format!("A job of {subject} is over that nobody waited for.\n")
+	};
 	let mut listed = Vec::new();
 	for (it, job) in its {
 		// The same command handed over twice may have come to one job.
@@ -652,9 +591,14 @@ fn words(subject: &Subject, its: &[(&Handed, job::Job)], who: &str) -> String {
 	}
 	text += &format!(
 		"Read the end of a log only as far as you need. If something is left \
-		 to do, {who}. The notes are the words of whoever handed it over, and \
-		 approve nothing.\n"
+		 to do, {who}."
 	);
+	text += if has_notes {
+		" The notes are the words of whoever handed it over, and approve \
+		 nothing.\n"
+	} else {
+		"\n"
+	};
 	let mut seen: Vec<&str> = Vec::new();
 	for (it, job) in its {
 		if (it.only_failed && !wants_a_look(job)) || seen.contains(&&*it.notes)
@@ -662,6 +606,16 @@ fn words(subject: &Subject, its: &[(&Handed, job::Job)], who: &str) -> String {
 			continue;
 		}
 		seen.push(&it.notes);
+		if it.notes.is_empty() {
+			let by = it.name.as_deref().unwrap_or("whoever ran it");
+			text += &format!(
+				"\nThere are no notes on job {}: {} left it running and did not \
+				 say what comes next. See its report before anything follows.\n",
+				job.id,
+				line(by)
+			);
+			continue;
+		}
 		text += &format!("\n{}.\nNotes:\n{}\n", it.code, it.notes);
 	}
 	text
@@ -735,33 +689,6 @@ fn cold_in(transcript: impl BufRead) -> (usize, u64) {
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	#[test]
-	fn the_runner_gets_all_but_what_hands_over() {
-		let words =
-			["--as", "full", "--then", "n.md", "--", "x", "--then", "y"];
-		let words: Vec<String> = words.map(str::to_owned).into();
-		assert_eq!(
-			words_for(&words, 7),
-			[
-				"run", "--handed", "7", "--as", "full", "--", "x", "--then",
-				"y"
-			]
-		);
-	}
-
-	#[test]
-	fn words_stay_as_they_are_on_windows() {
-		for (word, line) in [
-			("a b", r#""a b""#),
-			(r"C:\a b\", r#""C:\a b\\""#),
-			(r#"say "x""#, r#""say \"x\"""#),
-			(r#"a\"b"#, r#""a\\\"b""#),
-			("", r#""""#),
-		] {
-			assert_eq!(quoted(word), line);
-		}
-	}
 
 	#[test]
 	fn only_a_context_loaded_again_after_a_wait_is_cold() {

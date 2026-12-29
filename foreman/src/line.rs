@@ -5,6 +5,8 @@
 //! the same rule from the same record. Whoever may, marks itself as running in
 //! the same transaction, so two never take the same room.
 
+use std::collections::HashSet;
+
 use rusqlite::{Connection, params};
 
 use crate::{
@@ -219,16 +221,28 @@ pub fn room(settings: &Settings) -> Room {
 pub fn left(jobs: &[Job]) -> Vec<i64> {
 	let waiting: Vec<&Job> =
 		jobs.iter().filter(|it| it.began_at.is_none()).collect();
-	let runners: Vec<&str> = waiting
-		.iter()
-		.filter_map(|it| it.runner.as_deref())
-		.collect();
-	let alive = processes::alive(&runners);
+	let alive = processes::alive(&its_processes(waiting.iter().copied()));
 	waiting
 		.iter()
-		.filter(|it| !it.runner.as_ref().is_some_and(|it| alive.contains(it)))
+		.filter(|it| !is_waited_at(it, &alive))
 		.map(|it| it.id)
 		.collect()
+}
+
+/// The runners of jobs, and the processes that watch them.
+pub(crate) fn its_processes<'a>(
+	jobs: impl Iterator<Item = &'a Job>,
+) -> Vec<&'a str> {
+	jobs.flat_map(|it| [it.runner.as_deref(), it.watcher.as_deref()])
+		.flatten()
+		.collect()
+}
+
+/// Whether anybody waits at a place in line, by which of its processes are
+/// there: its runner, and whoever watches it, unless it goes on by itself.
+pub(crate) fn is_waited_at(job: &Job, alive: &HashSet<String>) -> bool {
+	job.runner.as_ref().is_some_and(|it| alive.contains(it))
+		&& job.watcher.as_ref().is_none_or(|it| alive.contains(it))
 }
 
 /// What a waiting job waits for, in words: `for 3 cores, 1 is free`.
@@ -286,13 +300,13 @@ pub fn waits_for(job: &Job, all: &[Job], settings: &Settings) -> String {
 	}
 }
 
-/// Starts a job, if it is its turn, and says whether it was.
+/// Starts a job for its runner, if it is its turn, and says whether it was.
 ///
 /// # Errors
 /// That the record could not be read or written.
 pub fn take_turn(
 	store: &mut Store,
-	id: i64,
+	(id, runner): (i64, &str),
 	room: Room,
 	now: Moment,
 ) -> Result<bool> {
@@ -300,30 +314,26 @@ pub fn take_turn(
 	let open = job::open(&write)?;
 	let (running, waiting): (Vec<_>, Vec<_>) =
 		open.into_iter().partition(|job| job.began_at.is_some());
-	let runners: Vec<&str> = waiting
-		.iter()
-		.filter(|job| job.id != id)
-		.filter_map(|job| job.runner.as_deref())
-		.collect();
-	let alive = processes::alive(&runners);
+	let others = waiting.iter().filter(|job| job.id != id);
+	let alive = processes::alive(&its_processes(others));
 	let mut claims = [Vec::new(), Vec::new()];
 	for job in &running {
 		claims[0].push(claim_of(&write, job, room)?);
 	}
 	for job in &waiting {
 		// At a kept place nobody waits, who could start or hold others up.
-		let is_there = job.id == id
-			|| job.runner.as_ref().is_some_and(|it| alive.contains(it));
+		let is_there = job.id == id || is_waited_at(job, &alive);
 		if is_there {
 			claims[1].push(claim_of(&write, job, room)?);
 		}
 	}
-	let is_mine = next(&claims[1], &claims[0], room).contains(&id);
+	let mut is_mine = next(&claims[1], &claims[0], room).contains(&id);
 	if is_mine {
-		write.execute(
-			"UPDATE jobs SET began_at = ?2 WHERE id = ?1",
-			params![id, now.0],
-		)?;
+		// Whoever came back for the place has another runner do it.
+		is_mine = write.execute(
+			"UPDATE jobs SET began_at = ?2 WHERE id = ?1 AND runner IS ?3",
+			params![id, now.0, runner],
+		)? > 0;
 	}
 	write.commit()?;
 	Ok(is_mine)

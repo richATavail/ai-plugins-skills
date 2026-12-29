@@ -1,7 +1,9 @@
 //! Running a command for a piece of work: in turn, measured, and held to its
 //! limits, with a result that names the code it ran on.
 //!
-//! The runner stays with its job until that is over. A second, small process
+//! Whoever orders a job only puts it in line and watches it, as [`watcher`]
+//! says. The runner is a process of its own, which stays with its job until that
+//! is over. A second, small process
 //! guards the job meanwhile: should the runner be ended with no chance to do
 //! anything, the guard ends the job with all it started.
 
@@ -14,10 +16,7 @@ use std::{
 	io::{self, BufRead, Read, Seek, SeekFrom, Write},
 	path::{Path, PathBuf},
 	process::{Child, ChildStdin, Command, Stdio},
-	sync::{
-		atomic::{AtomicBool, Ordering},
-		mpsc::RecvTimeoutError,
-	},
+	sync::mpsc::RecvTimeoutError,
 	thread,
 	time::{Duration, Instant},
 };
@@ -36,6 +35,7 @@ use crate::{
 	store::Store,
 	text::{Moment, counted, lasting},
 	trouble::{Result, Trouble, refused},
+	watcher::{self, Watching},
 };
 use processes::{Family, MARK};
 
@@ -57,6 +57,9 @@ const BEAT: Duration = Duration::from_secs(2);
 
 /// See [`BEAT`].
 const MISSED: u32 = 4;
+
+/// How long a runner tries to take the job that it was started for.
+const TAKEN_WITHIN: Duration = Duration::from_secs(45);
 
 /// How long it is tried to make a job known, and to write what came of it,
 /// while the record is out of reach.
@@ -114,8 +117,8 @@ pub struct Order {
 	pub then: Option<PathBuf>,
 	/// The same, where a fresh agent is wanted only if it fails.
 	pub if_failed: Option<PathBuf>,
-	/// Which handover this runner takes.
-	pub handed: Option<i64>,
+	/// The job in line that this runner does, where one was ordered before.
+	pub job: Option<i64>,
 	/// All words of it as they were given.
 	pub words: Vec<String>,
 }
@@ -182,8 +185,6 @@ struct Running {
 	most_bytes: Option<u64>,
 	/// The longest each command may run.
 	most: Duration,
-	/// Whether nobody waits for it.
-	is_handed: bool,
 	/// How much all jobs together may hold.
 	share: u64,
 	/// The most it held.
@@ -201,9 +202,6 @@ struct Running {
 	/// The process that ends the job if this one is ended.
 	guard: Option<(Child, ChildStdin)>,
 }
-
-/// Set once somebody told the runner to end.
-static IS_TOLD: AtomicBool = AtomicBool::new(false);
 
 /// What a job was asked for, checked.
 struct Plan {
@@ -579,6 +577,35 @@ fn lacks_quick(store: &Store, plan: &Plan) -> Option<String> {
 	crate::page::step_words(&line)
 }
 
+/// What an order is for: that of the job it is to do, or what it names.
+fn subject_of(
+	home: &Path,
+	store: &Store,
+	here: &Path,
+	order: &Order,
+) -> Result<(String, Subject)> {
+	let Some(id) = order.job else {
+		return find_subject(home, store, here, order);
+	};
+	let job = job::find(store.read(), id)?;
+	match job.subject {
+		Some(subject) => Ok((job.project, subject)),
+		None => refused(format!("job {id} is for no piece and no wave")),
+	}
+}
+
+/// The top of the folder that an order is given in; that of the job it is to do
+/// is known.
+fn folder_of(store: &Store, here: &Path, order: &Order) -> Result<String> {
+	if let Some(id) = order.job {
+		return Ok(job::find(store.read(), id)?.folder);
+	}
+	match git::text(here, &["rev-parse", "--show-toplevel"]) {
+		Ok(top) if !top.is_empty() => project::real(Path::new(&top)),
+		_ => project::real(here),
+	}
+}
+
 /// Checks what was asked for.
 fn plan(
 	home: &Path,
@@ -597,7 +624,7 @@ fn plan(
 			"give --as build, quick, full, system, break or measure",
 		);
 	};
-	let (project, subject) = find_subject(home, store, here, order)?;
+	let (project, subject) = subject_of(home, store, here, order)?;
 	let settings = Settings::of(home, Path::new(&project));
 	match (&order.part, kind) {
 		(Some(part), JobKind::Quick) => {
@@ -654,20 +681,13 @@ fn plan(
 	} else {
 		settings.other_minutes
 	});
-	let top = git::text(here, &["rev-parse", "--show-toplevel"]);
-	let folder = match top {
-		Ok(top) if !top.is_empty() => project::real(Path::new(&top))?,
-		_ => project::real(here)?,
-	};
+	let folder = folder_of(store, here, order)?;
 	let counts = matches!(
 		kind,
 		JobKind::Build | JobKind::Quick | JobKind::Full | JobKind::System
 	);
-	// The runner that takes over what was handed need not look again.
-	if counts
-		&& !order.is_anyway
-		&& order.host.is_none()
-		&& order.handed.is_none()
+	// The runner that does what was ordered need not look again.
+	if counts && !order.is_anyway && order.host.is_none() && order.job.is_none()
 	{
 		assert_has_code(home, store, here, (&project, &subject), &folder)?;
 	}
@@ -688,14 +708,18 @@ fn signed(number: u64) -> i64 {
 	i64::try_from(number).unwrap_or(i64::MAX)
 }
 
-/// Runs what was ordered, and gives the exit code for whoever ordered it.
+/// Has what was ordered done by a runner of its own, and gives the exit code for
+/// whoever ordered it; or, as that runner, does it.
 ///
 /// # Errors
 /// That it was not started, and why.
 pub fn run(home: &Path, here: &Path, order: &Order) -> Result<i32> {
-	let done = run_it(home, here, order);
-	if let (Some(handed), Err(why)) = (order.handed, &done) {
-		handover::refuse(home, handed, &why.to_string());
+	let Some(id) = order.job else {
+		return give_order(home, here, order);
+	};
+	let done = do_job(home, here, order, id);
+	if let Err(why) = &done {
+		watcher::refuse(home, id, &why.to_string());
 	}
 	done
 }
@@ -723,38 +747,32 @@ fn advise(store: &Store, plan: &Plan, order: &Order) {
 	}
 }
 
-/// See [`run`].
-fn run_it(home: &Path, here: &Path, order: &Order) -> Result<i32> {
+/// Puts a job in line, starts its runner, and watches it unless it is handed
+/// over.
+fn give_order(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	let mut store = Store::open(&ask::record(home))?;
 	line::tidy(&mut store, Moment::now())?;
 	let plan = plan(home, &store, here, order)?;
-	if let Some(handed) = order.handed
-		&& !handover::is_wanted(store.read(), handed)?
-	{
-		return refused("who handed this over no longer waits for it");
-	}
-	if order.handed.is_none() && order.host.is_none() {
+	if order.host.is_none() {
 		advise(&store, &plan, order);
 	}
-	if order.then.is_some() || order.if_failed.is_some() {
-		drop(store);
-		let whose = (&*plan.project, &plan.subject, &*plan.folder);
-		return handover::give(home, here, order, whose);
-	}
-	// Without it, being told to end ends the runner, and the guard the job.
-	let _ = ctrlc::set_handler(|| IS_TOLD.store(true, Ordering::Relaxed));
-	let room = line::room(&plan.settings);
-	let share = room.memory;
+	let (then, if_failed) = (order.then.as_deref(), order.if_failed.as_deref());
+	let given = handover::Given::read(here, then, if_failed)?;
+	let most = watcher::may_watch(&plan.settings);
+	watcher::heed();
 	let host = order.host.clone().unwrap_or_default();
 	let usual = line::usual(store.read(), &plan.project, &plan.command, &host)?;
 	if let Some(it) = usual.filter(|it| it.seconds > handover::COLD_AFTER)
-		&& order.handed.is_none()
+		&& let Some(most) = most
+		&& given.is_none()
 	{
 		eprintln!(
-			"foreman: this took {} the last time. An agent that waits longer \
-			 than 5 minutes has all it knows loaded again: hand it over with \
-			 --then <notes>, or have other checks run in this same job.",
-			lasting(it.seconds)
+			"foreman: this took {} the last time. An agent watches a job for \
+			 {} at a time, since after 5 minutes all it knows is loaded again: \
+			 hand it over with --then <notes>, or have other checks run in \
+			 this same job.",
+			lasting(it.seconds),
+			lasting(most.as_secs())
 		);
 	}
 	let last = usual.map(|it| it.peak).filter(|&peak| peak > 0);
@@ -781,25 +799,68 @@ fn run_it(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 			signed(cores),
 		],
 	)?;
-	if let Some(handed) = order.handed {
+	if let Some(given) = &given {
 		let write = store.write()?;
-		let is_ours = handover::taken(&write, handed, id)?;
-		if !is_ours {
-			write.execute(
-				"UPDATE jobs SET ended_at = ?2, ended_by = 'given up'
-				 WHERE id = ?1 AND began_at IS NULL AND ended_at IS NULL
-					AND NOT EXISTS (SELECT 1 FROM handoffs WHERE job = ?1)",
-				params![id, Moment::now().0],
-			)?;
-		}
+		let job = job::find(&write, id)?;
+		handover::keep(&write, &job, Some(given), Moment::now())?;
 		write.commit()?;
-		if !is_ours {
-			return refused("who handed this over no longer waits for it");
-		}
 	}
-	let settings = &plan.settings;
-	if let Some(code) = wait(&mut store, id, room, settings)? {
-		return Ok(code);
+	watcher::start((home, here), &mut store, id, &order.words)?;
+	if let Some(given) = &given {
+		println!("{}", given.words(&job::find(store.read(), id)?));
+		return Ok(0);
+	}
+	watcher::watch(
+		&mut store,
+		&Watching {
+			home,
+			id,
+			is_own: true,
+			most,
+			settings: &plan.settings,
+		},
+	)
+}
+
+/// Notes in the record which process does a job. Says whether it still may.
+fn take(store: &mut Store, id: i64, runner: &str) -> Result<bool> {
+	let write = store.write()?;
+	let count = write.execute(
+		"UPDATE jobs SET runner = ?2, waits_seen_at = ?3
+		 WHERE id = ?1 AND began_at IS NULL AND ended_at IS NULL",
+		params![id, runner, Moment::now().0],
+	)?;
+	write.commit()?;
+	Ok(count > 0)
+}
+
+/// Does a job that is in line, as its runner.
+fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
+	let mut store = Store::open(&ask::record(home))?;
+	let plan = plan(home, &store, here, order)?;
+	watcher::heed();
+	let Some(runner) = processes::own() else {
+		return refused("this system does not tell of its processes");
+	};
+	let begun = Instant::now();
+	let is_taken = loop {
+		match take(&mut store, id, &runner) {
+			// Whoever ordered it waits a little longer than this.
+			Err(Trouble::Record(_)) if begun.elapsed() < TAKEN_WITHIN => {
+				thread::sleep(LOOK);
+			}
+			done => break done?,
+		}
+	};
+	if !is_taken {
+		return refused("whoever ordered this no longer waits for it");
+	}
+	let job = job::find(store.read(), id)?;
+	let (expects, most_bytes) = (job.expects, job.most_bytes);
+	let room = line::room(&plan.settings);
+	let share = room.memory;
+	if !wait(&mut store, (id, &runner), room)? {
+		return Ok(143);
 	}
 	let logs = home.join(".claude/foreman/logs");
 	let log = logs.join(format!("{id}.log"));
@@ -821,8 +882,7 @@ fn run_it(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 		id,
 		mark,
 		kind: plan.kind,
-		is_elsewhere: !host.is_empty(),
-		is_handed: order.handed.is_some(),
+		is_elsewhere: !job.host.is_empty(),
 		expects,
 		most_bytes,
 		most: Duration::from_secs(plan.seconds),
@@ -846,22 +906,24 @@ fn run_it(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 		.and_then(|file| running.go(&plan, here, file, &log));
 	if let Err(why) = &done {
 		// It must not stay in the record as one that runs.
+		let said = format!("foreman: the job did not run: {why}");
 		running.close(
 			Ended {
 				exit: 1,
 				by: Some(EndedBy::CutOff),
 			},
 			&RanOn::None,
-			&[],
+			(&[], &said),
 			&log,
 		)?;
-		return refused(format!("the job did not run: {why}"));
+		return refused(said);
 	}
 	done
 }
 
 /// Takes a place in line: the one that was kept for the same command of the
-/// same piece, or a new one at the end.
+/// same piece, or a new one at the end. This process stands for its runner until
+/// that is started.
 fn join(
 	store: &mut Store,
 	plan: &Plan,
@@ -877,12 +939,12 @@ fn join(
 	let piece = piece.map(|it| it.0);
 	let write = store.write()?;
 	let mut asked = write.prepare(
-		"SELECT id, runner FROM jobs WHERE project = ?1 AND piece IS ?2
+		"SELECT id FROM jobs WHERE project = ?1 AND piece IS ?2
 			AND wave IS ?3 AND kind = ?4 AND part IS ?5 AND command = ?6
 			AND host = ?7 AND began_at IS NULL AND ended_at IS NULL
 		 ORDER BY asked_at, id",
 	)?;
-	let same: Vec<(i64, Option<String>)> = asked
+	let same: Vec<i64> = asked
 		.query_map(
 			params![
 				plan.project,
@@ -893,19 +955,15 @@ fn join(
 				plan.command,
 				host
 			],
-			|row| Ok((row.get(0)?, row.get(1)?)),
+			|row| row.get(0),
 		)?
 		.collect::<rusqlite::Result<_>>()?;
 	drop(asked);
-	let runners: Vec<&str> = same
-		.iter()
-		.filter_map(|(_, runner)| runner.as_deref())
-		.collect();
-	let alive = processes::alive(&runners);
-	let kept = same
-		.iter()
-		.find(|(_, it)| !it.as_ref().is_some_and(|it| alive.contains(it)))
-		.map(|(id, _)| *id);
+	let same: Vec<job::Job> = same
+		.into_iter()
+		.map(|id| job::find(&write, id))
+		.collect::<Result<_>>()?;
+	let kept = line::left(&same).first().copied();
 	let id = if let Some(id) = kept {
 		write.execute(
 			"UPDATE jobs SET runner = ?2, folder = ?3, expects = ?4,
@@ -953,46 +1011,26 @@ fn join(
 		)?;
 		write.last_insert_rowid()
 	};
+	// One that is handed over has nobody to end with.
+	let is_watched = order.then.is_none() && order.if_failed.is_none();
 	write.execute(
-		"UPDATE jobs SET is_in_copy = ?2 WHERE id = ?1",
-		params![id, order.is_in_copy],
+		"UPDATE jobs SET is_in_copy = ?2, watcher = ?3 WHERE id = ?1",
+		params![id, order.is_in_copy, is_watched.then_some(&runner)],
 	)?;
 	write.commit()?;
 	Ok(id)
 }
 
-/// Waits until it is the job's turn. Gives an exit code where that never comes.
-/// A record that is out of reach for a while costs nobody the place in line:
-/// of a job that was handed over nobody would hear it.
-fn wait(
-	store: &mut Store,
-	id: i64,
-	room: line::Room,
-	settings: &Settings,
-) -> Result<Option<i32>> {
+/// Waits until it is the job's turn; `false` where that never comes. A record
+/// that is out of reach for a while costs nobody the place in line: of a job
+/// that was handed over nobody would hear it.
+fn wait(store: &mut Store, of: (i64, &str), room: line::Room) -> Result<bool> {
 	/// For how long it is tried again.
 	const TRIED: Duration = Duration::from_secs(15 * 60);
 	let mut told = Instant::now();
 	let mut failing: Option<Instant> = None;
-	// Whoever ordered it could else not tell waiting from hanging.
-	let mut say = Some(|store: &Store| {
-		let jobs = job::open(store.read()).unwrap_or_default();
-		if let Some(job) = jobs.iter().find(|it| it.id == id) {
-			eprintln!(
-				"foreman: job {id} waits {}. It begins by itself; foreman \
-				 stop {id} takes it back.{}",
-				line::waits_for(job, &jobs, settings),
-				if job.is_alone {
-					""
-				} else {
-					" One that is known to be short, by --minutes or by its \
-					 last run, goes ahead where that delays nobody."
-				}
-			);
-		}
-	});
 	loop {
-		match wait_on(store, id, room, (&mut told, &mut say), &mut failing) {
+		match wait_on(store, of, room, &mut told, &mut failing) {
 			Err(Trouble::Record(_))
 				if failing.get_or_insert_with(Instant::now).elapsed()
 					< TRIED =>
@@ -1005,29 +1043,22 @@ fn wait(
 }
 
 /// What [`wait`] does while the record can be read and written. `failing` is
-/// cleared once that is so again. `say` is done once, if it has to wait.
+/// cleared once that is so again.
 fn wait_on(
 	store: &mut Store,
-	id: i64,
+	(id, runner): (i64, &str),
 	room: line::Room,
-	(told, say): (&mut Instant, &mut Option<impl FnOnce(&Store)>),
+	told: &mut Instant,
 	failing: &mut Option<Instant>,
-) -> Result<Option<i32>> {
+) -> Result<bool> {
 	loop {
 		let now = Moment::now();
-		if IS_TOLD.load(Ordering::Relaxed) {
-			// Its place is kept for whoever asks for the same again.
-			touch(store, id, now)?;
-			println!("told to end while it waited; its place in line is kept");
-			return Ok(Some(143));
+		let job = job::find(store.read(), id)?;
+		if job.runner.as_deref() != Some(runner) {
+			// Whoever ordered it came back, and has another runner do it.
+			return Ok(false);
 		}
-		let is_stopped: bool = store.read().query_row(
-			"SELECT stop_asked_at IS NOT NULL OR ended_at IS NOT NULL
-			 FROM jobs WHERE id = ?1",
-			[id],
-			|row| row.get(0),
-		)?;
-		if is_stopped {
+		if job.stop_asked_at.is_some() || job.ended_at.is_some() {
 			let write = store.write()?;
 			write.execute(
 				"UPDATE jobs SET ended_at = ?2,
@@ -1036,18 +1067,17 @@ fn wait_on(
 				params![id, now.0],
 			)?;
 			write.commit()?;
-			println!("stopped while it waited");
-			return Ok(Some(143));
+			return Ok(false);
 		}
-		if line::take_turn(store, id, room, now)? {
-			return Ok(None);
+		if watcher::is_told() || watcher::is_gone(job.watcher.as_deref()) {
+			// Its place is kept for whoever asks for the same again.
+			touch(store, id, now)?;
+			return Ok(false);
+		}
+		if line::take_turn(store, (id, runner), room, now)? {
+			return Ok(true);
 		}
 		*failing = None;
-		if told.elapsed() >= TELL
-			&& let Some(say) = say.take()
-		{
-			say(store);
-		}
 		if told.elapsed() > Duration::from_secs(30) {
 			*told = Instant::now();
 			touch(store, id, now)?;
@@ -1280,8 +1310,8 @@ impl Running {
 		let ran_on = self.ran_on(plan, here, before, log);
 		let several = plan.steps.len() > 1;
 		let named = if several { failed.as_slice() } else { &[] };
-		self.close(all, &ran_on, named, log)?;
-		self.tell((all, &ran_on), plan, named, log);
+		let said = self.words((all, &ran_on), plan, named, log);
+		self.close(all, &ran_on, (named, &said), log)?;
 		Ok(all.exit)
 	}
 
@@ -1382,7 +1412,7 @@ impl Running {
 		family.look();
 		let begun = Instant::now();
 		while !self.name(&family) {
-			let is_told = IS_TOLD.load(Ordering::Relaxed);
+			let is_told = watcher::is_told();
 			if is_told || begun.elapsed() > KNOWN_WITHIN {
 				family.end(false, &[]);
 				let _ = child.start_kill();
@@ -1483,7 +1513,7 @@ impl Running {
 			} else if took >= self.most {
 				by = by.or(Some(EndedBy::Time));
 			}
-			if IS_TOLD.load(Ordering::Relaxed) {
+			if watcher::is_told() {
 				by = by.or(Some(EndedBy::CutOff));
 			}
 			if let Some(by) = by {
@@ -1627,14 +1657,16 @@ impl Running {
 				params![id, signed(held), peak, ran],
 			)
 			.ok()?;
-		let (is_stopped, by, together): (bool, Option<String>, i64) = write
+		type Asked = (bool, Option<String>, i64, Option<String>);
+		let (is_stopped, by, together, who): Asked = write
 			.query_row(
 				"SELECT stop_asked_at IS NOT NULL, ended_by, (SELECT
 					COALESCE(SUM(held), 0) FROM jobs
-					WHERE began_at IS NOT NULL AND ended_at IS NULL)
+					WHERE began_at IS NOT NULL AND ended_at IS NULL),
+					watcher
 				 FROM jobs WHERE id = ?1",
 				[id],
-				|row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+				|row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
 			)
 			.ok()?;
 		write.commit().ok()?;
@@ -1646,6 +1678,9 @@ impl Running {
 				EndedBy::Person
 			});
 		}
+		if watcher::is_gone(who.as_deref()) {
+			return Some(EndedBy::CutOff);
+		}
 		if u64::try_from(together).unwrap_or(0) <= share {
 			return None;
 		}
@@ -1653,21 +1688,22 @@ impl Running {
 		(together > share && furthest == id).then_some(EndedBy::Share)
 	}
 
-	/// Records that the job is over, however long the record is out of reach: it
+	/// Records that the job is over, with which of its commands failed and what
+	/// whoever ordered it is told, however long the record is out of reach: it
 	/// may have run for hours.
 	fn close(
 		&mut self,
 		ended: Ended,
 		ran_on: &RanOn,
-		failed: &[String],
+		words: (&[String], &str),
 		log: &Path,
 	) -> Result<()> {
 		let begun = Instant::now();
 		loop {
-			let kept = self.keep(ended, ran_on, failed, log);
+			let kept = self.keep(ended, ran_on, words, log);
 			if kept.is_ok()
 				|| begun.elapsed() > KEPT_WITHIN
-				|| IS_TOLD.load(Ordering::Relaxed)
+				|| watcher::is_told()
 			{
 				return kept;
 			}
@@ -1680,7 +1716,7 @@ impl Running {
 		&mut self,
 		ended: Ended,
 		ran_on: &RanOn,
-		failed: &[String],
+		(failed, said): (&[String], &str),
 		log: &Path,
 	) -> Result<()> {
 		let (code, word) = match ran_on {
@@ -1695,7 +1731,7 @@ impl Running {
 			"UPDATE jobs SET ended_at = ?2, exit = ?3, ended_by = ?4, tree = ?5,
 				commit_id = ?6, untracked = ?7, code = ?8, failed = ?9,
 				log = ?10, held = 0, peak = ?11, ran_ms = ?12,
-				cpu_ms = ?13
+				cpu_ms = ?13, said = ?14
 			 WHERE id = ?1 AND ended_at IS NULL",
 			params![
 				self.id,
@@ -1712,7 +1748,8 @@ impl Running {
 				project::written(log),
 				signed(self.peak),
 				i64::try_from(self.ran.as_millis()).unwrap_or(i64::MAX),
-				signed(self.cpu_ms)
+				signed(self.cpu_ms),
+				said
 			],
 		)?;
 		let job = crate::job::find(&write, self.id)?;
@@ -1737,23 +1774,20 @@ impl Running {
 		Ok(())
 	}
 
-	/// Prints the result: one line, and the end of the log where it failed.
-	fn tell(
+	/// The result for whoever ordered it: one line, after those of the commands
+	/// that failed.
+	fn words(
 		&self,
 		(ended, ran_on): (Ended, &RanOn),
 		plan: &Plan,
 		failed: &[String],
 		log: &Path,
-	) {
+	) -> String {
 		let has_passed = ended.exit == 0 && ended.by.is_none();
-		// Whoever reads it may be gone.
-		let mut out = io::stdout().lock();
-		if !has_passed {
-			let _ = writeln!(out, "{}", last_lines(log));
-			for one in failed {
-				let _ = writeln!(out, "failed: {one}");
-			}
-		}
+		let failures: String = failed
+			.iter()
+			.map(|one| format!("failed: {one}\n"))
+			.collect();
 		let how = match (ended.by, has_passed) {
 			(Some(by), _) => by.words().to_owned(),
 			// Whether what it broke was noticed, only its own words say.
@@ -1804,26 +1838,19 @@ impl Running {
 		} else {
 			String::new()
 		};
-		let is_long = self.ran.as_secs() > handover::COLD_AFTER;
-		let long = if is_long && !self.is_handed {
-			" · next time hand it over with --then, so that no agent waits"
-		} else {
-			""
-		};
 		let ran = u64::try_from(self.ran.as_millis()).unwrap_or(u64::MAX);
 		let cores = match line::cores_of(self.cpu_ms, ran) {
 			0 | 1 => String::new(),
 			cores => format!(" · used {cores} cores on average"),
 		};
-		let _ = writeln!(
-			out,
-			"foreman: {} of {} {how} · {} · at most {}{cores} · log {}{left}{code}{long}",
+		format!(
+			"{failures}foreman: {} of {} {how} · {} · at most {}{cores} · log {}{left}{code}",
 			plan.kind.title_in(&plan.folder),
 			plan.subject,
 			lasting(self.ran.as_secs()),
 			each::size(self.peak),
 			log.display()
-		);
+		)
 	}
 }
 
@@ -1838,7 +1865,7 @@ impl Drop for Running {
 }
 
 /// The last lines of a log.
-fn last_lines(log: &Path) -> String {
+pub(crate) fn last_lines(log: &Path) -> String {
 	/// How much of its end is read, in bytes.
 	const MOST: u64 = 64 * 1024;
 	let read = || -> io::Result<String> {

@@ -436,6 +436,8 @@ CREATE TABLE agent_notes (
 CREATE INDEX agent_notes_on ON agent_notes (project, piece, wave);
 ALTER TABLE handoffs ADD COLUMN agent TEXT;
 ALTER TABLE handoffs ADD COLUMN name TEXT;
+ALTER TABLE jobs ADD COLUMN watcher TEXT;
+ALTER TABLE jobs ADD COLUMN said TEXT;
 ALTER TABLE pieces ADD COLUMN cleaned_at INTEGER;
 ALTER TABLE waves ADD COLUMN cleaned_at INTEGER;
 PRAGMA user_version = 9;

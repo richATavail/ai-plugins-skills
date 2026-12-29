@@ -67,6 +67,9 @@ pub struct Settings {
 	pub silent_minutes: u64,
 	/// The same for one that said it waits.
 	pub waiting_minutes: u64,
+	/// For how many seconds an agent may watch a job before it is let go; 0 for
+	/// to the end.
+	pub watch_seconds: u64,
 	/// From which part of its context window on, in percent, an agent is nearly
 	/// full, and the orchestrator told so.
 	pub full_percent: u64,
@@ -121,6 +124,7 @@ impl Default for Settings {
 			tell_at: vec![40, 50],
 			silent_minutes: 20,
 			waiting_minutes: 45,
+			watch_seconds: 240,
 			full_percent: 70,
 			limits_percent: 85,
 			day_dollars: None,
@@ -446,6 +450,13 @@ impl Reading<'_> {
 					self.into.waiting_minutes = number;
 				}
 			}
+			("agents", "watch_seconds") if self.may(&name) => {
+				if value.as_integer() == Some(0) {
+					self.into.watch_seconds = 0;
+				} else if let Some(number) = self.number(&name, value) {
+					self.into.watch_seconds = number;
+				}
+			}
 			("agents" | "subscription", "full_percent" | "tell_at_percent")
 				if (table == "agents") == (key == "full_percent")
 					&& self.may(&name) =>
@@ -665,6 +676,7 @@ impl Settings {
 			"\n[agents]".into(),
 			format!("silent_minutes = {}", self.silent_minutes),
 			format!("waiting_minutes = {}", self.waiting_minutes),
+			format!("watch_seconds = {}", self.watch_seconds),
 			format!("full_percent = {}", self.full_percent),
 			format!("workers = {:?}", self.workers),
 			"\n[subscription]".into(),

@@ -37,6 +37,7 @@ fn passed(kind: JobKind, part: Option<&str>, code: &Code) -> Job {
 		began_at: Some(Moment(1)),
 		ended_at: Some(Moment(2)),
 		runner: None,
+		watcher: None,
 		process: None,
 		held: 0,
 		peak: 0,

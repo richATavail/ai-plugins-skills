@@ -6,6 +6,8 @@ each system, and tells how it is used.
 
 ```
 foreman run [--piece <W-12> | --wave <name>] --as <kind> [options] -- <command>
+foreman wait <number>  watch a job that runs already, for its result
+foreman hand <number> --then <file>   hand over a job that runs already
 foreman view           show the work of this project in this terminal
 foreman view --looks   print the view's looks, to change them
 foreman plan [P-1]     print the plan of this project's work

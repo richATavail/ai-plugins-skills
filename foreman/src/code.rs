@@ -11,6 +11,7 @@ use std::{
 	path::{Path, PathBuf},
 	process::Stdio,
 	sync::atomic::{AtomicU32, Ordering},
+	thread,
 };
 
 use serde::{Deserialize, Serialize};
@@ -92,11 +93,15 @@ fn hashes(folder: &Path, paths: &[String]) -> Result<BTreeMap<String, String>> {
 /// That git could not tell, as where the folder is in no repository or has a
 /// merge that is not settled.
 pub fn tree(folder: &Path) -> Result<Code> {
-	let top =
-		PathBuf::from(git::text(folder, &["rev-parse", "--show-toplevel"])?);
-	let own = git::text(&top, &["rev-parse", "--git-path", "index"])?;
+	// At once, for on Windows every call of git takes its time.
+	let asked = ["rev-parse", "--show-toplevel", "--git-path", "index"];
+	let said = git::text(folder, &asked)?;
+	let Some((top, own)) = said.split_once('\n') else {
+		return Err(Trouble::Git("git did not name its index".into()));
+	};
+	let top = PathBuf::from(top.trim_end());
 	let index = passing();
-	let own = top.join(own);
+	let own = folder.join(own);
 	if own.exists() {
 		fs::copy(&own, &index.0).map_err(|error| {
 			Trouble::File("git's index could not be copied".into(), error)
@@ -116,7 +121,12 @@ pub fn tree(folder: &Path) -> Result<Code> {
 			.output();
 		git::printed(arguments.first().copied().unwrap_or_default(), ran)
 	};
-	with_index(&["add", "--update", "--", "."])?;
+	let (added, commit) = thread::scope(|scope| {
+		let commit = scope.spawn(|| git::commit(&top, "HEAD"));
+		let added = with_index(&["add", "--update", "--", "."]);
+		(added, commit.join().ok().flatten())
+	});
+	added?;
 	let tree = String::from_utf8_lossy(&with_index(&["write-tree"])?)
 		.trim()
 		.to_owned();
@@ -139,7 +149,7 @@ pub fn tree(folder: &Path) -> Result<Code> {
 		.collect();
 	Ok(Code {
 		tree,
-		commit: git::commit(&top, "HEAD"),
+		commit,
 		untracked: hashes(&top, &unknown).unwrap_or_default(),
 	})
 }
