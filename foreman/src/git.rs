@@ -9,6 +9,7 @@ use std::{
 
 use crate::{
 	project::written,
+	text::Moment,
 	trouble::{Result, Trouble},
 };
 
@@ -310,7 +311,7 @@ fn is_beside_build(worktree: &Path, name: &str, unknown: &[String]) -> bool {
 }
 
 /// The files that a Gradle build is known by.
-const GRADLE: [&str; 4] = [
+pub(crate) const GRADLE: [&str; 4] = [
 	"settings.gradle.kts",
 	"settings.gradle",
 	"build.gradle.kts",
@@ -403,7 +404,7 @@ pub fn differing(
 /// How many files that are not committed were changed in a worktree since a
 /// moment; one that was deleted counts, as nobody can tell when.
 #[must_use]
-pub fn changed_since(worktree: &Path, since: crate::text::Moment) -> usize {
+pub fn changed_since(worktree: &Path, since: Moment) -> usize {
 	let is_since = |file: &Loose| {
 		let at = std::fs::metadata(worktree.join(&file.name))
 			.and_then(|it| it.modified())
@@ -444,4 +445,90 @@ pub fn worktrees(root: &Path) -> Vec<Worktree> {
 		})
 	};
 	said.split("\n\n").filter_map(read).collect()
+}
+
+/// A worktree as git lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+	/// Its folder, as the record holds paths.
+	pub folder: String,
+	/// The commit it is at.
+	pub head: Option<String>,
+	/// The branch it has checked out; `None` for a detached commit.
+	pub branch: Option<String>,
+	/// Whether it has no files, being the repository alone.
+	pub is_bare: bool,
+	/// Whether somebody had git keep it.
+	pub is_locked: bool,
+	/// Whether its folder is not there.
+	pub is_gone: bool,
+}
+
+/// All worktrees that git knows of, the main checkout first.
+///
+/// # Errors
+/// That git could not tell.
+pub fn listed(root: &Path) -> Result<Vec<Listed>> {
+	let said = text(root, &["worktree", "list", "--porcelain"])?;
+	let read = |entry: &str| {
+		let folder = entry.lines().next()?.strip_prefix("worktree ")?;
+		let folder = PathBuf::from(folder);
+		let after = |start: &str| {
+			let found = entry.lines().find_map(|it| it.strip_prefix(start));
+			found.map(str::to_owned)
+		};
+		Some(Listed {
+			folder: std::fs::canonicalize(&folder)
+				.map_or_else(|_| written(&folder), |it| written(&it)),
+			head: after("HEAD ").filter(|it| it.contains(|it| it != '0')),
+			branch: after("branch refs/heads/"),
+			is_bare: entry.lines().any(|it| it == "bare"),
+			is_locked: after("locked").is_some(),
+			is_gone: !folder.is_dir(),
+		})
+	};
+	Ok(said.split("\n\n").filter_map(read).collect())
+}
+
+/// When a commit was made.
+#[must_use]
+pub fn committed_at(folder: &Path, commit: &str) -> Option<Moment> {
+	let asked = ["log", "-1", "--format=%ct", "--end-of-options", commit];
+	let seconds: i64 = text(folder, &asked).ok()?.parse().ok()?;
+	Some(Moment(seconds * 1000))
+}
+
+/// What git is in the middle of in a worktree, `rebase`.
+#[must_use]
+pub fn under_way(worktree: &Path) -> Option<&'static str> {
+	let own = text(worktree, &["rev-parse", "--absolute-git-dir"]).ok()?;
+	let own = Path::new(&own);
+	[
+		("rebase-merge", "rebase"),
+		("rebase-apply", "rebase"),
+		("MERGE_HEAD", "merge"),
+		("CHERRY_PICK_HEAD", "cherry-pick"),
+		("REVERT_HEAD", "revert"),
+		("BISECT_LOG", "bisect"),
+	]
+	.into_iter()
+	.find_map(|(file, what)| own.join(file).exists().then_some(what))
+}
+
+/// Those of some folders of a worktree that git leaves out of everything.
+#[must_use]
+pub fn ignored(worktree: &Path, folders: &[&Path]) -> Vec<PathBuf> {
+	// One command each time, whose answer is no more than what it was asked.
+	let is_ignored = |folder: &&&Path| {
+		command(worktree, &["check-ignore", "--quiet", "--"])
+			.arg(folder)
+			// This one command refuses it, and takes paths as names anyway.
+			.env_remove("GIT_LITERAL_PATHSPECS")
+			.stdout(Stdio::null())
+			.stderr(Stdio::null())
+			.status()
+			.is_ok_and(|it| it.success())
+	};
+	let found = folders.iter().filter(is_ignored);
+	found.map(|it| it.to_path_buf()).collect()
 }

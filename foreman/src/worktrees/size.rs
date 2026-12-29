@@ -1,0 +1,239 @@
+//! How large a worktree is, and how much of that build tools made.
+//!
+//! Counting goes through every file, so it is done only when somebody asks. What
+//! came of it is kept beside the record, with when it was, for whoever asks
+//! next.
+
+use std::{
+	collections::{BTreeMap, HashSet},
+	fs,
+	path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Serialize};
+use sysinfo::Disks;
+
+use super::on_disk;
+use crate::{git, text::Moment};
+
+/// The file with the sizes, from the person's folder on.
+const FILE: &str = ".claude/foreman/sizes.json";
+
+/// A build folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Build {
+	/// It, from the worktree's folder on.
+	pub name: String,
+	/// How large it is, in bytes.
+	pub bytes: u64,
+}
+
+/// How large a worktree is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Size {
+	/// When it was counted, in milliseconds since 1970.
+	at: i64,
+	/// All of it, in bytes, as the disk counts.
+	pub all: u64,
+	/// The build folders in it, the largest first.
+	pub builds: Vec<Build>,
+}
+
+impl Size {
+	/// When it was counted.
+	#[must_use]
+	pub const fn at(&self) -> Moment {
+		Moment(self.at)
+	}
+
+	/// How much of it is build folders, in bytes.
+	#[must_use]
+	pub fn built(&self) -> u64 {
+		self.builds.iter().map(|it| it.bytes).sum()
+	}
+}
+
+/// The sizes that were counted, by the worktree's folder.
+#[must_use]
+pub fn kept(home: &Path) -> BTreeMap<String, Size> {
+	fs::read_to_string(home.join(FILE))
+		.ok()
+		.and_then(|text| serde_json::from_str(&text).ok())
+		.unwrap_or_default()
+}
+
+/// Keeps one, and lets go of those whose folder is gone. It is no loss where
+/// that fails: it is counted again.
+pub fn keep(home: &Path, folder: &str, size: Size) {
+	let mut all = kept(home);
+	all.retain(|folder, _| Path::new(folder).is_dir());
+	all.insert(folder.to_owned(), size);
+	let path = home.join(FILE);
+	let passing = path.with_extension(format!("{}", std::process::id()));
+	let text = serde_json::to_string(&all).unwrap_or_default();
+	if fs::write(&passing, text).is_err()
+		|| fs::rename(&passing, &path).is_err()
+	{
+		let _ = fs::remove_file(&passing);
+	}
+}
+
+/// How much is free on the disk that a folder is on, in words.
+#[must_use]
+pub fn free(folder: &Path) -> Option<String> {
+	let disks = Disks::new_with_refreshed_list().ok()?;
+	let on = disks
+		.iter()
+		.filter(|it| folder.starts_with(it.mount_point()))
+		.max_by_key(|it| it.mount_point().components().count());
+	let told = on.map(sysinfo::Disk::available_space);
+	Some(free_words(unused(folder).or(told)?, told))
+}
+
+/// Says how much is unused, and how much the system tells of where that is much
+/// more: macOS counts what it would clear for whoever needs the room.
+fn free_words(unused: u64, told: Option<u64>) -> String {
+	let words = format!("{} free", on_disk(unused));
+	match told {
+		Some(told) if told / 10 * 9 > unused => {
+			format!("{words}, {} with what the system can clear", on_disk(told))
+		}
+		_ => words,
+	}
+}
+
+/// How much of a disk nothing uses, in bytes.
+#[cfg(unix)]
+fn unused(folder: &Path) -> Option<u64> {
+	let disk = rustix::fs::statvfs(folder).ok()?;
+	Some(disk.f_bavail * disk.f_frsize)
+}
+
+/// How much of a disk nothing uses, in bytes: what sysinfo tells is just that.
+#[cfg(not(unix))]
+const fn unused(_: &Path) -> Option<u64> {
+	None
+}
+
+/// What a file takes on the disk, once for all the names it has; `None` where
+/// it was counted by another of them.
+#[cfg(unix)]
+fn taken(file: &fs::Metadata, seen: &mut HashSet<(u64, u64)>) -> Option<u64> {
+	use std::os::unix::fs::MetadataExt;
+	let is_first = file.nlink() < 2 || seen.insert((file.dev(), file.ino()));
+	is_first.then(|| file.blocks() * 512)
+}
+
+/// What a file holds: Windows does not tell in few words what it takes.
+#[cfg(not(unix))]
+#[expect(clippy::unnecessary_wraps, reason = "the other can have seen it")]
+fn taken(file: &fs::Metadata, _: &mut HashSet<(u64, u64)>) -> Option<u64> {
+	Some(file.len())
+}
+
+/// Whether a build tool made a folder, by what it holds: Cargo and others mark
+/// theirs so, and Python its environments.
+fn is_marked(entries: &[fs::DirEntry]) -> bool {
+	entries.iter().any(|it| {
+		let name = it.file_name();
+		name == "CACHEDIR.TAG" || name == "pyvenv.cfg"
+	})
+}
+
+/// Whether a build tool made the folder of this name, by what lies beside it.
+fn is_beside_its_tool(name: &str, beside: &[fs::DirEntry]) -> bool {
+	let has = |file: &str| beside.iter().any(|it| it.file_name() == file);
+	match name {
+		"node_modules" => has("package.json"),
+		"build" | ".gradle" | ".kotlin" => {
+			git::GRADLE.iter().any(|file| has(file))
+		}
+		".build" => has("Package.swift"),
+		_ => false,
+	}
+}
+
+/// Counts a worktree. `others` are folders in it that are worktrees of their
+/// own, and `named` the names of more build folders. `None` once it is not
+/// wanted any more, and where the folder cannot be read.
+#[must_use]
+pub fn count(
+	folder: &Path,
+	others: &[PathBuf],
+	named: &[String],
+	now: Moment,
+	is_wanted: &dyn Fn() -> bool,
+) -> Option<Size> {
+	let mut seen = HashSet::new();
+	let mut rest = 0;
+	let mut builds: Vec<(PathBuf, u64)> = Vec::new();
+	// Each folder that is left, and the build folder it is in.
+	let mut left: Vec<(PathBuf, Option<usize>)> =
+		vec![(folder.to_owned(), None)];
+	fs::read_dir(folder).ok()?;
+	while let Some((here, mut within)) = left.pop() {
+		if !is_wanted() {
+			return None;
+		}
+		// What cannot be read, or went meanwhile, counts for nothing.
+		let entries = fs::read_dir(&here).into_iter().flatten().flatten();
+		let entries: Vec<fs::DirEntry> = entries.collect();
+		if within.is_none() && here != folder && is_marked(&entries) {
+			within = Some(builds.len());
+			builds.push((here, 0));
+		}
+		for entry in &entries {
+			let Ok(kind) = entry.file_type() else {
+				continue;
+			};
+			if kind.is_dir() {
+				let path = entry.path();
+				if others.contains(&path) {
+					continue;
+				}
+				let name = entry.file_name();
+				let name = name.to_string_lossy();
+				let is_build = within.is_none()
+					&& (is_beside_its_tool(&name, &entries)
+						|| named.iter().any(|it| *it == name));
+				let its = if is_build {
+					builds.push((path.clone(), 0));
+					Some(builds.len() - 1)
+				} else {
+					within
+				};
+				left.push((path, its));
+			} else if let Ok(file) = entry.metadata() {
+				let bytes = taken(&file, &mut seen).unwrap_or(0);
+				match within {
+					Some(at) => builds[at].1 += bytes,
+					None => rest += bytes,
+				}
+			}
+		}
+	}
+	let all = rest + builds.iter().map(|it| it.1).sum::<u64>();
+	let paths: Vec<&Path> = builds.iter().map(|it| it.0.as_path()).collect();
+	// One that git keeps, or would keep, may be somebody's work.
+	let ignored = git::ignored(folder, &paths);
+	let mut builds: Vec<Build> = builds
+		.iter()
+		.filter(|(path, _)| ignored.contains(path))
+		.map(|(path, bytes)| Build {
+			name: path
+				.strip_prefix(folder)
+				.unwrap_or(path)
+				.to_string_lossy()
+				.replace('\\', "/"),
+			bytes: *bytes,
+		})
+		.collect();
+	builds.sort_by(|one, other| {
+		other.bytes.cmp(&one.bytes).then(one.name.cmp(&other.name))
+	});
+	Some(Size {
+		at: now.0,
+		all,
+		builds,
+	})
+}

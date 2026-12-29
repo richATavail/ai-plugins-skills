@@ -36,8 +36,8 @@ tool-screen = { path = "../tool-screen" }
 # The terminal view.
 ratatui = "0.30.2"
 # What a job started, and how much memory that holds. Of all it can tell only
-# processes and memory are asked.
-sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+# processes, memory and what is free on the disks are asked.
+sysinfo = { version = "0.40", default-features = false, features = ["disk", "system"] }
 # Being told to stop, on every system.
 ctrlc = { version = "3", features = ["termination"] }
 # A job in a session of its own, or on Windows in a job object: it is ended
@@ -55,8 +55,9 @@ sysctl = "0.7"
 [target.'cfg(unix)'.dependencies]
 signal-hook = "0.3"
 # Putting a terminal back that another program left in a mode of its own, which
-# crossterm would take for the ordinary one. crossterm brings it already.
-rustix = { version = "1", features = ["termios"] }
+# crossterm would take for the ordinary one. crossterm brings it already. And how
+# much of a disk is free.
+rustix = { version = "1", features = ["fs", "termios"] }
 
 [dev-dependencies]
 # A terminal for the tests, and what is on its screen.

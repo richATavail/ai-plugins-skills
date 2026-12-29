@@ -1760,3 +1760,45 @@ fn what_the_computer_is_busy_with_is_for_the_person_alone() {
 	}
 	shown.quit();
 }
+
+/// The worktrees are looked at while their page is open, and one of them whole.
+#[test]
+fn the_worktrees_are_counted_once_their_page_is_open() {
+	let project = Project::new();
+	project.piece("Side", "side", 1);
+	let done = project.piece("Done", "done", 1);
+	project.merge("done");
+	project.tool("state", json!({}));
+	let built = done.join("target");
+	fs::create_dir(&built).expect("it is made");
+	fs::write(built.join("CACHEDIR.TAG"), "x").expect("it is written");
+	fs::write(built.join("big"), vec![7; 3_000_000]).expect("it is written");
+	fs::write(done.join(".gitignore"), "target/\n").expect("it is written");
+	let sizes = project.home().join(".claude/foreman/sizes.json");
+	let mut shown = Shown::of(&project.ground, (120, 40), None);
+	shown.see("In development");
+	assert!(!sizes.exists(), "nothing is counted by itself");
+	shown.press("w");
+	shown.see("counted just now");
+	let text = shown.see("1 file not committed");
+	for words in [
+		"In use",
+		"Has work that has not landed",
+		"The main checkout",
+	] {
+		assert!(text.contains(words), "{words}: {text}");
+	}
+	shown.keep("worktrees");
+	shown.press(DOWN);
+	shown.press("\r");
+	let text = shown.see("everything else");
+	for words in [".gitignore", "target", "1 build folder"] {
+		assert!(text.contains(words), "{words}: {text}");
+	}
+	shown.press_for("\x1b", "The main checkout");
+	// What is there now is seen when it is asked for.
+	fs::remove_file(done.join(".gitignore")).expect("it goes");
+	shown.press("r");
+	shown.see("Free: landed");
+	shown.quit();
+}

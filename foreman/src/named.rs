@@ -47,7 +47,10 @@ impl Place {
 	#[must_use]
 	pub fn shown(&self) -> String {
 		let path = self.file.strip_prefix(&self.folder);
-		let path = written(path.unwrap_or(&self.file));
+		let mut path = written(path.unwrap_or(&self.file));
+		if path.is_empty() {
+			path = written(&self.folder);
+		}
 		match self.line {
 			0 => path,
 			line => format!("{path}:{line}"),

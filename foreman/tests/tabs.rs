@@ -198,7 +198,7 @@ fn what_is_typed_survives_all_the_tabs_and_is_asked_about_at_the_end() {
 fn the_mouse_is_for_the_tab_that_is_shown() {
 	let (ground, _) = with_reviews();
 	let [_, second] = questions(&ground, ["Which port?", "Which store?"]);
-	let mut shown = Shown::of(&ground, (120, 40), None);
+	let mut shown = Shown::of(&ground, (120, 44), None);
 	shown.see("Retry it");
 	shown.click("Reviews 2");
 	shown.see("[Reviews 2]");
@@ -557,6 +557,9 @@ fn a_projects_folder_may_go_while_it_is_shown() {
 	shown.see("The reviews cannot be shown");
 	thread::sleep(Duration::from_secs(3));
 	shown.press(ENTER);
+	// The words are the same before and after: the key has to be done with.
+	thread::sleep(Duration::from_secs(1));
+	shown.settle();
 	shown.see("The reviews cannot be shown");
 	fs::rename(ground.folder.join("elsewhere"), &ground.root)
 		.expect("it can be moved");

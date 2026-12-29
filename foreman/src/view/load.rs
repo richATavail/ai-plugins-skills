@@ -8,18 +8,17 @@
 use std::{
 	cmp::Reverse,
 	collections::{BTreeMap, HashMap},
-	fs,
 	path::Path,
 	time::{Duration, Instant},
 };
 
-use serde::Deserialize;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use crate::{
 	job::Job,
 	project,
 	runner::processes::{self, Gauge, Used},
+	running::{self, Running},
 	text::line,
 };
 
@@ -64,26 +63,6 @@ pub(crate) struct Program {
 	pub(crate) cores: u64,
 	/// Whether the system tells of it: not always of another user's.
 	is_told: bool,
-}
-
-/// A session that runs, as Claude Code says it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Running {
-	/// The number of its process.
-	pid: u32,
-	/// The folder that it was started in.
-	#[serde(default)]
-	cwd: String,
-	/// When it said so, in milliseconds since 1970.
-	#[serde(default)]
-	started_at: u64,
-	/// What it is called.
-	#[serde(default)]
-	name: String,
-	/// `busy` or `idle`.
-	#[serde(default)]
-	status: String,
 }
 
 /// What somebody's programs use together.
@@ -201,7 +180,7 @@ impl Scale {
 			});
 		}
 		self.before = Some((at, had));
-		let mut sessions = sessions(home);
+		let mut sessions = running::all(home);
 		let lacks_names = sessions.is_empty() && {
 			sessions = self.by_name(&programs);
 			!sessions.is_empty()
@@ -258,20 +237,6 @@ fn called(file: Option<&Path>, name: &str) -> String {
 			.find_map(|part| part.as_os_str().to_str()?.strip_suffix(".app"))
 	});
 	line(app.unwrap_or(name))
-}
-
-/// The sessions that Claude Code says run. It keeps a file of each, which is not
-/// documented: one that is not understood is passed over.
-fn sessions(home: &Path) -> Vec<Running> {
-	let folder = home.join(".claude/sessions");
-	let files = fs::read_dir(folder).into_iter().flatten().flatten();
-	files
-		.map(|it| it.path())
-		// Beside each is a key, which is never read.
-		.filter(|it| it.extension().is_some_and(|it| it == "json"))
-		.filter_map(|it| fs::read_to_string(it).ok())
-		.filter_map(|text| serde_json::from_str(&text).ok())
-		.collect()
 }
 
 /// The programs of a job, by the number and the start of each, as its record
@@ -513,24 +478,5 @@ mod tests {
 		assert_eq!(called(Some(Path::new(file)), "Helper"), "My Tool");
 		assert_eq!(called(Some(Path::new("/bin/zsh")), "zsh"), "zsh");
 		assert_eq!(called(None, "kernel\u{7}"), line("kernel\u{7}"));
-	}
-
-	#[test]
-	fn files_of_another_form_are_passed_over_and_keys_not_read() {
-		let home = tempfile::tempdir().expect("it is made");
-		let folder = home.path().join(".claude/sessions");
-		assert_eq!(sessions(home.path()), []);
-		fs::create_dir_all(&folder).expect("it is made");
-		for (name, text) in [
-			("1.json", r#"{"pid": 1, "cwd": "/a", "new": [1]}"#),
-			("2.json", r#"{"pid": "two"}"#),
-			("3.json", "no JSON"),
-			("4.key", r#"{"pid": 4}"#),
-		] {
-			fs::write(folder.join(name), text).expect("it is written");
-		}
-		let found = sessions(home.path());
-		assert_eq!(found.len(), 1);
-		assert_eq!((found[0].pid, &*found[0].cwd), (1, "/a"));
 	}
 }

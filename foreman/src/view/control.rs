@@ -68,6 +68,10 @@ pub(crate) enum Screen {
 	Load,
 	/// The programs of one of those there.
 	Programs(Whose),
+	/// The project's worktrees.
+	Worktrees,
+	/// One of them, by its folder.
+	Worktree(String),
 	/// The end of a job's log.
 	Log {
 		/// What it is of.
@@ -279,6 +283,9 @@ pub(crate) struct Control {
 	pub(crate) search: String,
 	/// What was picked to be deleted.
 	pub(crate) picked: Picked,
+	/// How often the worktrees were to be counted anew since their page was
+	/// opened.
+	pub(crate) round: u32,
 	/// How the person wants the boxes, where they said.
 	pub(crate) is_stacked: Option<bool>,
 	/// How the boxes stand now.
@@ -314,6 +321,7 @@ impl Control {
 			notice: None,
 			search: String::new(),
 			picked: Picked::default(),
+			round: 0,
 			is_stacked: None,
 			stands_stacked: false,
 			is_first: true,
@@ -748,6 +756,9 @@ impl Control {
 			Key::Review(_) => return self.reviews(found),
 			Key::Project(root) => return Some(Act::Go(root)),
 			Key::Share(whose) => self.go(Screen::Programs(whose)),
+			Key::Tree(folder) if self.screen == Screen::Worktrees => {
+				self.go(Screen::Worktree(folder));
+			}
 			Key::Plan(id) => {
 				self.plan = Some(id);
 				self.go_back();
@@ -779,6 +790,7 @@ impl Control {
 				}
 			}
 			Key::Wave(_)
+			| Key::Tree(_)
 			| Key::Tab(_)
 			| Key::Clean(_)
 			| Key::Line(_)
@@ -977,6 +989,18 @@ impl Control {
 			KeyCode::Char('p') => self.toggle(Screen::Sessions),
 			KeyCode::Char('P') => self.toggle(Screen::Projects),
 			KeyCode::Char('m') => self.toggle(Screen::Load),
+			KeyCode::Char('w') => {
+				self.round = 0;
+				self.toggle(Screen::Worktrees);
+			}
+			KeyCode::Char('r')
+				if matches!(
+					self.screen,
+					Screen::Worktrees | Screen::Worktree(_)
+				) =>
+			{
+				self.round += 1;
+			}
 			KeyCode::Char('l')
 				if matches!(self.screen, Screen::Plan | Screen::Plans) =>
 			{
@@ -1109,6 +1133,14 @@ impl Control {
 		}
 		match (code, self.selected.clone()) {
 			(KeyCode::Enter, _) => return self.open(found),
+			(KeyCode::Char('o'), Some(Key::Tree(folder))) => {
+				let folder = PathBuf::from(folder);
+				return Some(Act::File(Place {
+					file: folder.clone(),
+					folder,
+					line: 0,
+				}));
+			}
 			(KeyCode::Char('o'), _) => return Some(Act::Named),
 			(KeyCode::Char('n'), _) => {
 				return Some(Act::Ask(self.about_words(found)));

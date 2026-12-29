@@ -49,6 +49,11 @@ The main checkout                        main          7 h ago      33 GB   22 G
 - Enter opens one: its pieces, its uncommitted files, and each build folder with its
   size. `o` opens the folder in the editor.
 
+**What building it showed.** The second group is called "Has work that has not landed", since commits stay on their
+branch when a worktree goes. A bisect, merge or rebase that is under way counts as work too, and a worktree that git was
+told to lock as in use. macOS says that far more is free than nothing uses, as it can clear some when it is
+needed: the page gives both numbers.
+
 ## When it is measured
 
 Only when the person opens the page or presses `r`, or when an agent asks. Never by

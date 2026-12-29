@@ -39,11 +39,12 @@ export const TOOLS: readonly Tool[] = [
     inputSchema: object(
       {
         piece: text('one piece, such as W-12: everything on it, with its files, results, logs, reviews and the notes of its agents'),
-        only: oneOf(['context', 'done'], 'context: only the size of your context. done: search the finished pieces, with the fields below'),
+        only: oneOf(['context', 'done', 'worktrees'], 'context: only the size of your context. done: search the finished pieces, with the fields below. worktrees: which are in use, hold work that has not landed, or are free, and how large'),
         words: text('done: words in the name, tickets, sections or branch'),
         wave: text('done: its wave'),
         day: text('done: the day it was finished, 2026-12-26'),
         from: { type: 'integer', description: 'done: how many to pass over' },
+        measure: { type: 'boolean', description: 'worktrees: count the sizes anew where they are older than 10 minutes; takes up to 40 s' },
       },
       [],
     ),

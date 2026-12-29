@@ -136,7 +136,7 @@ should have had, or with one that failed, the session is asked once why, and its
 - **It shows the topic of the work at hand**: the one that the coordinating session is in, and what a piece waits for. A line says how
   much is left out, by topic, and `T` shows all.
 - **What work costs** is shown where [Claude is billed by use](#what-work-costs).
-- `g` shows [the plan](#the-plan), `s` what happened and your standing approvals, `p` the sessions, `P` other projects, `m` [this computer](#what-the-computer-is-busy-with), `?` every key and the versions, also whether a newer foreman was installed since you opened the view.
+- `g` shows [the plan](#the-plan), `s` what happened and your standing approvals, `p` the sessions, `P` other projects, `m` [this computer](#what-the-computer-is-busy-with), `w` [the worktrees](#the-projects-worktrees), `?` every key and the versions, also whether a newer foreman was installed since you opened the view.
 
 It fits a window of 40 by 8 and up; `v` puts the boxes side by side or one above the other.
 
@@ -206,6 +206,20 @@ jobs, and everything else. Enter lists the programs of a line. [The tour has an 
 - What a session started counts for that session, but jobs stand by themselves. What still runs after its session has ended stands under
   everything else.
 - The system does not tell what every program of another user uses. The page says of how many.
+
+### The project's worktrees
+
+`w` lists them: which are in use, which hold work that has not landed, and which are free, with the size of each and how much of
+that build folders take. `o` opens the folder in your editor, and Enter shows its files that are not committed and each build folder.
+
+- **It is counted when you open the page, or an agent asks,** and never by itself. The sizes are kept with when they were counted;
+  `r` counts them anew. Leaving the page ends the counting.
+- **Free** means that all its commits landed, also by a squash that foreman knows of, that nothing is uncommitted, and that no piece, job
+  or Claude session is there. Where that cannot be told, it says so.
+- A build folder is one that git ignores and that a build tool made: those of Cargo, Gradle and Swift, `node_modules` and Python's
+  environments. `build_folders` under `[worktrees]` names more.
+- Agents are never sent any of it. They can ask with foreman's tool `state`, for this project only.
+- Clones of the project that are not its worktrees are not in the list, since git does not connect them.
 
 ### Other programs as tabs
 
@@ -452,6 +466,9 @@ command = ["lazygit"]
 editor = "zed"
 [open.with]
 "*.md" = "code"
+
+[worktrees]                     # names of more folders that build tools make and git ignores
+build_folders = ["out"]
 
 [after_landing]                 # what the session is reminded of after every landing
 do = ["Close its tickets"]

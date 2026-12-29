@@ -536,9 +536,14 @@ pub fn open(
 	// a project says as soon as its folder is open: it gets the file alone.
 	let is_own = wishes.of(&written(within)).is_none_or(|(_, is_own)| is_own);
 	let project = Some(&*project).filter(|it| is_own && !is_home(it));
+	let arguments = if file == folder {
+		vec![file.as_os_str().to_owned()]
+	} else {
+		arguments(&editor, project, (file, line))
+	};
 	let mut command = Command::new(&editor);
 	command
-		.args(arguments(&editor, project, (file, line)))
+		.args(arguments)
 		.current_dir(folder)
 		// Set inside VS Code's own programs, it would make another of its
 		// kind run the file instead of showing it.

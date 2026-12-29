@@ -31,6 +31,8 @@
 //! - [`agent_notes`] keeps what agents leave for whoever goes on after them.
 //! - [`handover`] has a job go on without the agent that asked for it.
 //! - [`stop`] takes a job back.
+//! - [`worktrees`] says whose each worktree is and how large, and [`running`]
+//!   which Claude sessions run.
 //! - [`limits`] keeps how much of the subscription is used, and [`costs`] what
 //!   was spent where Claude is billed by use.
 //! - [`link`] reads the ledger, the reviews and the tracker, and [`fault`] keeps
@@ -69,6 +71,7 @@ pub mod plan;
 pub mod plan_page;
 pub mod project;
 pub mod runner;
+pub mod running;
 pub mod session;
 pub mod settings;
 pub mod stage;
@@ -80,3 +83,4 @@ pub mod text;
 pub mod trouble;
 pub mod view;
 pub mod watcher;
+pub mod worktrees;

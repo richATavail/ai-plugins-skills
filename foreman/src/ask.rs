@@ -36,6 +36,7 @@ use crate::{
 	switch::Tool,
 	text::{Moment, counted, line},
 	trouble::{Result, Trouble, refused},
+	worktrees,
 };
 
 /// A call of the tool `plan`.
@@ -362,8 +363,10 @@ struct FollowCall {
 struct StateCall {
 	/// The one piece to tell of.
 	piece: Option<String>,
-	/// `context` or `done`.
+	/// `context`, `done` or `worktrees`.
 	only: Option<String>,
+	/// Whether the worktrees are to be counted.
+	measure: Option<bool>,
 	/// Words to look for among what is done.
 	words: Option<String>,
 	/// Its wave.
@@ -682,9 +685,16 @@ impl Asking {
 				},
 				self.now,
 			),
-			Some(other) => {
-				refused(format!("only is context or done, not {}", line(other)))
-			}
+			Some("worktrees") => worktrees::page(
+				self.store.read(),
+				&self.home,
+				&self.project,
+				call.measure.unwrap_or(false),
+			),
+			Some(other) => refused(format!(
+				"only is context, done or worktrees, not {}",
+				line(other)
+			)),
 			None => self.page(is_agent, false),
 		}
 	}

@@ -12,7 +12,10 @@ use std::{
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::load::{Load, Scale};
+use super::{
+	load::{Load, Scale},
+	trees::{Looking, Seen},
+};
 use crate::{
 	agent_notes::{self, AgentNote},
 	cleanup::{self, Age},
@@ -38,6 +41,9 @@ use crate::{
 
 /// How often it is looked by itself.
 const EVERY: Duration = Duration::from_secs(2);
+
+/// When it is looked again while somebody waits for what is asked beside it.
+const SOON: Duration = Duration::from_millis(300);
 
 /// For how long the titles of tickets are taken as they were.
 const TICKETS_FOR: Duration = Duration::from_secs(60);
@@ -115,6 +121,8 @@ pub(crate) struct Found {
 	/// The version of a newer foreman that stands in this one's place, once
 	/// the help is open.
 	pub(crate) newer: Option<String>,
+	/// The worktrees, once they are asked for.
+	pub(crate) trees: Seen,
 }
 
 /// A plan in the list of the project's.
@@ -145,6 +153,9 @@ pub(crate) struct Wanted {
 	pub(crate) weighs: bool,
 	/// Whether it is wanted if a newer foreman stands in this one's place.
 	pub(crate) helps: bool,
+	/// How often the worktrees were asked for anew; `None` where they are not
+	/// shown.
+	pub(crate) trees: Option<u32>,
 }
 
 /// What looking came to: of what was wanted, or why there is nothing.
@@ -337,6 +348,7 @@ fn look(
 		cleanup,
 		load: None,
 		newer: None,
+		trees: Seen::default(),
 		retired,
 		events: happened::last(read, project, None, EVENTS)?,
 		sessions,
@@ -415,6 +427,7 @@ pub(crate) fn follow(
 		let mut known = Memory::default();
 		let mut scale: Option<Scale> = None;
 		let mut newer: Option<Option<String>> = None;
+		let mut looking: Option<Looking> = None;
 		loop {
 			let begun = Instant::now();
 			let titles = tickets.of(&record, &wanted);
@@ -443,11 +456,29 @@ pub(crate) fn follow(
 					.newer
 					.clone_from(newer.get_or_insert_with(install::newer));
 			}
+			// To let go of one ends it.
+			looking = looking.filter(|it| {
+				wanted.trees.is_some_and(|at| it.is_of(&wanted.project, at))
+			});
+			if let Some(round) = wanted.trees {
+				let looking = looking.get_or_insert_with(|| {
+					let project = wanted.project.clone();
+					Looking::new(home.clone(), record.clone(), project, round)
+				});
+				if let Ok(found) = &mut found {
+					found.trees = looking.seen();
+				}
+			}
 			if tell.send((wanted.clone(), found)).is_err() {
 				return;
 			}
 			// Where looking takes long, it is done less often.
-			let pause = EVERY.max(begun.elapsed() * 5);
+			let is_asking = looking.as_ref().is_some_and(Looking::is_asking);
+			let pause = if is_asking {
+				SOON
+			} else {
+				EVERY.max(begun.elapsed() * 5)
+			};
 			match asked.recv_timeout(pause) {
 				Ok(next) => {
 					let next = asked.try_iter().last().unwrap_or(next);

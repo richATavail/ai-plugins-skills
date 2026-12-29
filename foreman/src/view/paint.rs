@@ -63,6 +63,8 @@ pub(crate) enum Key {
 	Clean(usize),
 	/// What somebody's programs use of the computer.
 	Share(Whose),
+	/// A worktree, by its folder.
+	Tree(String),
 	/// A tab, which is clicked and never selected.
 	Tab(Tab),
 }

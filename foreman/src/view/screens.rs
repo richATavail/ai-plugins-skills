@@ -14,6 +14,7 @@ use super::{
 	load::{Load, Share, Whose},
 	looks::Tag,
 	paint::{Band, Key, Panel, Part, Row, Sheet, Tab, Tabs, part},
+	trees,
 	wrap::{width, wrap},
 };
 use crate::{
@@ -86,17 +87,17 @@ impl Room {
 }
 
 /// Small print.
-fn muted(text: impl AsRef<str>) -> Part {
+pub(super) fn muted(text: impl AsRef<str>) -> Part {
 	part(text, &[Tag::Muted])
 }
 
 /// Text of the area's own look.
-fn bare(text: impl AsRef<str>) -> Part {
+pub(super) fn bare(text: impl AsRef<str>) -> Part {
 	part(text, &[])
 }
 
 /// A box.
-fn panel(
+pub(super) fn panel(
 	title: &str,
 	tag: Tag,
 	hint: impl AsRef<str>,
@@ -2393,7 +2394,7 @@ fn projects(found: &Found) -> Vec<Band> {
 
 /// The screens by the key that leads there, each with what it is good for:
 /// whoever asks for help may not know that there is one for what they look for.
-const SCREENS: [(&str, &str); 10] = [
+const SCREENS: [(&str, &str); 11] = [
 	(
 		"Esc",
 		"back, up to the board: what is under way, and what waits for you",
@@ -2421,6 +2422,10 @@ const SCREENS: [(&str, &str); 10] = [
 	(
 		"m",
 		"this computer: which session, job or program uses its memory and cores",
+	),
+	(
+		"w",
+		"the worktrees: which are in use or free, and how much disk they take",
 	),
 ];
 
@@ -2559,6 +2564,8 @@ const OPEN: Named = ("Enter open", plain(KeyCode::Enter));
 const NEXT: Named = ("Tab next box", plain(KeyCode::Tab));
 /// To a file that is named.
 const FILE: Named = letter("o open a file", 'o');
+/// To new sizes of the worktrees.
+const COUNT: Named = letter("r count anew", 'r');
 /// To a flag.
 const FLAG: Named = letter("f flag", 'f');
 /// To acknowledge what is finished.
@@ -2646,6 +2653,11 @@ fn keys(screen: &Screen) -> Vec<Named> {
 			QUIT,
 		],
 		Screen::Programs(_) => vec![BACK, HELP, QUIT],
+		Screen::Worktrees => {
+			let open = letter("o open its folder", 'o');
+			vec![BACK, NEXT, OPEN, open, COUNT, HELP, QUIT]
+		}
+		Screen::Worktree(_) => vec![BACK, NEXT, FILE, COUNT, HELP, QUIT],
 		Screen::Log { .. } | Screen::Text { .. } => {
 			vec![BACK, up, down, page_up, page_down, FILE, HELP, QUIT]
 		}
@@ -2934,6 +2946,8 @@ pub(crate) fn sheet(
 		Screen::Projects => "Projects",
 		Screen::Load => "This computer",
 		Screen::Programs(_) => "programs",
+		Screen::Worktrees => "Worktrees",
+		Screen::Worktree(_) => "worktree",
 		Screen::Log { title, .. } | Screen::Text { title, .. } => title,
 		Screen::Help => "Help",
 	};
@@ -2985,6 +2999,12 @@ pub(crate) fn sheet(
 		(Screen::Projects, Some(found)) => projects(found),
 		(Screen::Load, Some(found)) => computer(found, room),
 		(Screen::Programs(whose), Some(found)) => programs(found, whose),
+		(Screen::Worktrees, Some(found)) => {
+			trees::all(&found.trees, found.state.now, room.wide)
+		}
+		(Screen::Worktree(folder), Some(found)) => {
+			trees::one(&found.trees, folder, found.state.now)
+		}
 	};
 	if let Some(found) = found {
 		sheet.top = top(control, found, room, &place);
@@ -3073,6 +3093,9 @@ pub(crate) fn folders(control: &Control, found: &Found) -> Vec<PathBuf> {
 	let mut folders = Vec::new();
 	if let Screen::Log { folder, .. } = &control.screen {
 		folders.push(folder.clone());
+	}
+	if let Screen::Worktree(folder) = &control.screen {
+		folders.push(folder.into());
 	}
 	let state = &found.state;
 	let mut pieces: Vec<PieceId> = Vec::new();

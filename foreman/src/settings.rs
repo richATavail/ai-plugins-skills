@@ -98,6 +98,8 @@ pub struct Settings {
 	/// The tools that the person turned off altogether, by the switch of each:
 	/// neither is read then, whatever the files say.
 	pub turned_off: Vec<Tool>,
+	/// The names of more folders that build tools make.
+	pub build_folders: Vec<String>,
 	/// What is to be done after every landing.
 	pub after_landing: Vec<String>,
 	/// The steps of the kinds for which others were set.
@@ -139,6 +141,7 @@ impl Default for Settings {
 			reads_ledger: true,
 			reads_reviews: true,
 			turned_off: Vec::new(),
+			build_folders: Vec::new(),
 			after_landing: Vec::new(),
 			steps: BTreeMap::new(),
 			open: Wishes::default(),
@@ -516,6 +519,16 @@ impl Reading<'_> {
 					}
 				}
 			}
+			("worktrees", "build_folders") => {
+				if let Some(names) = self.texts(&name, value) {
+					// A tracked file adds to them.
+					for name in names {
+						if !self.into.build_folders.contains(&name) {
+							self.into.build_folders.push(name);
+						}
+					}
+				}
+			}
 			("after_landing", "do") if self.may(&name) => {
 				if let Some(texts) = self.texts(&name, value) {
 					self.into.after_landing = texts;
@@ -699,6 +712,8 @@ impl Settings {
 			"\n[links]".into(),
 			format!("ledger = {}", self.reads_ledger),
 			format!("reviews = {}", self.reads_reviews),
+			"\n[worktrees]".into(),
+			format!("build_folders = {}", list(&self.build_folders)),
 			"\n[after_landing]".into(),
 			format!("do = {}", list(&self.after_landing)),
 		]);
