@@ -1642,6 +1642,47 @@ fn the_end_of_a_job_that_was_let_go_is_heard_by_somebody() {
 	assert!(!yard.news().contains("nobody waited"), "it is told once");
 }
 
+/// What a reviewer left running is not the writer's, and went into its findings;
+/// and once the piece landed, only what failed since is worth a word.
+#[test]
+fn a_job_that_nothing_can_follow_from_is_not_told_of() {
+	let yard = Yard::new();
+	watch_for(&yard, 1);
+	yard.sql(
+		"INSERT INTO agents (id, project, session, piece, title, task,
+			began_at, seen_at)
+		 SELECT 'a1', project, 'one', 1, 'Mend it', 'x', 1, 1 FROM pieces",
+	);
+	let left = |over: usize| {
+		let mut command = yard.act("burn 1", &["--as", "quick"]);
+		assert_eq!(done(command.env("CLAUDECODE", "1")).0, 75);
+		yard.until("is over", |jobs| jobs[over].ended_at.is_some());
+	};
+	left(0);
+	yard.sql("UPDATE agents SET ended_at = 9999999999999");
+	yard.sql("UPDATE jobs SET folder = '/h/.cache/adversarial-review/r/app'");
+	assert!(!yard.news().contains("nobody waited"), "it is a review's");
+
+	left(1);
+	let land = |at: i64| {
+		yard.sql(&format!(
+			"UPDATE pieces SET landed_at = {at}, landed_commit = 'abc'"
+		));
+	};
+	land(9_999_999_999_999);
+	assert!(!yard.news().contains("nobody waited"), "it landed since");
+	left(2);
+	land(1);
+	assert!(!yard.news().contains("nobody waited"), "it passed");
+	left(3);
+	yard.sql("UPDATE jobs SET exit = 1 WHERE id = 4");
+	let log = yard.jobs()[3].log.clone().expect("it has one");
+	fs::write(log, "").expect("it is emptied");
+	let news = yard.news();
+	assert!(news.contains("nobody waited for"), "{news}");
+	assert!(news.contains("it printed nothing"), "{news}");
+}
+
 /// A session that watches a job in the background may hand it over from beside
 /// that.
 #[test]

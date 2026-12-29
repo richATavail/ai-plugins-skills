@@ -21,6 +21,7 @@ use crate::{
 	agent_notes::{self, Writer},
 	git,
 	job::{self, JobKind, RanOn},
+	link::reviews,
 	piece::{self, PieceId, Subject},
 	runner,
 	store::Store,
@@ -158,7 +159,15 @@ pub fn keep(
 	let Some(subject) = &job.subject else {
 		return Ok(());
 	};
-	let by = Writer::at_work(write, &job.project, subject)?;
+	// A reviewer's job is for the piece as well, and is not the writer's.
+	let by = if reviews::is_in_copy(Path::new(&job.folder)) {
+		Writer {
+			agent: None,
+			name: Some("the review".into()),
+		}
+	} else {
+		Writer::at_work(write, &job.project, subject)?
+	};
 	let (piece, wave) = subject.parts();
 	let (notes, is_for_failure) =
 		given.map_or(("", false), |it| (it.notes.as_str(), it.is_for_failure));
@@ -401,11 +410,16 @@ pub fn news(
 	all.retain(|it| !gone.contains(&it.id));
 	let open = agent::open(write, project)?;
 	let mut nobodys = Vec::new();
+	let mut idle = Vec::new();
 	for it in all.iter().filter(|it| it.notes.is_empty()) {
-		if is_left(it, &job::find(write, it.job)?, &open, now) {
+		let job = job::find(write, it.job)?;
+		if is_settled(write, project, it, &job)? {
+			idle.push(it.id);
+		} else if is_left(it, &job, &open, now) {
 			nobodys.push(it.id);
 		}
 	}
+	has_told(write, &idle, now)?;
 	all.retain(|it| !it.notes.is_empty() || nobodys.contains(&it.id));
 	let mut news = Vec::new();
 	let mut over = Vec::new();
@@ -431,6 +445,41 @@ pub fn news(
 		});
 	}
 	Ok((news, over))
+}
+
+/// Whether nothing can follow from a job that nobody left notes for, so that
+/// word of it would only have an agent started for nothing. What a reviewer ran
+/// went into its findings. And once the piece landed, only a failure that nobody
+/// could know of by then still matters.
+fn is_settled(
+	read: &Connection,
+	project: &str,
+	it: &Handed,
+	job: &job::Job,
+) -> Result<bool> {
+	let Some(ended_at) = job.ended_at else {
+		return Ok(false);
+	};
+	if reviews::is_in_copy(Path::new(&job.folder)) {
+		return Ok(true);
+	}
+	let landed = match &it.subject {
+		Subject::Piece(id) => piece::find(read, project, *id)?.landed,
+		Subject::Wave(name) => piece::find_wave(read, project, name)?.landed,
+	};
+	Ok(landed.is_some_and(|it| ended_at <= it.at || !wants_a_look(job)))
+}
+
+/// Where the output of a job is, in words.
+fn log_words(job: &job::Job) -> String {
+	let Some(log) = &job.log else {
+		return "it has no log".into();
+	};
+	if fs::metadata(log).is_ok_and(|it| it.len() == 0) {
+		"it printed nothing".into()
+	} else {
+		format!("log {log}")
+	}
 }
 
 /// Whether nobody will ask for the result of a job whose runner in the terminal
@@ -605,12 +654,12 @@ fn words(subject: &Subject, its: &[(&Handed, job::Job)], who: &str) -> String {
 		}
 		listed.push(job.id);
 		text += &format!(
-			"- {}: {}, {}{} · log {}\n",
+			"- {}: {}, {}{} · {}\n",
 			job.kind.title_in(&job.folder),
 			job.how(),
 			lasting(job.ran_ms / 1000),
 			of_code(it, job),
-			job.log.as_deref().unwrap_or("none")
+			log_words(job)
 		);
 	}
 	let is_wanted = its
