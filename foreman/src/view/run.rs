@@ -46,6 +46,7 @@ use super::{
 	looks::{Layout, Looks, as_text, has_color},
 	paint, painting,
 	screens::{Room, SMALLEST, folders, sheet, texts},
+	shown::Pick,
 	tabs::{self, Asks, At, Tabs, To},
 };
 use crate::{
@@ -794,6 +795,7 @@ impl Running {
 		let wanted = Wanted {
 			project: self.wanted.project.clone(),
 			piece: self.control.piece(),
+			chat: self.control.chat(),
 			plan: self.control.plan,
 			lists_plans: self.control.screen == Screen::Plans,
 			cleans: (self.control.screen == Screen::Cleanup)
@@ -940,11 +942,15 @@ impl Running {
 	/// The topic to show an item of the ledger in; none where the board shows
 	/// every topic.
 	fn topic(&self, item: &str) -> Option<String> {
-		let found = self.found.as_ref();
-		found
-			.filter(|_| !self.control.has_all_topics)
-			.and_then(|it| topic_of(&it.state, item))
-			.map(str::to_owned)
+		match &self.control.shown {
+			Pick::EveryTopic | Pick::Topic(None) => None,
+			Pick::Topic(topic) => topic.clone(),
+			Pick::All | Pick::Chat(_) => {
+				let found = self.found.as_ref();
+				let state = found.map(|it| &it.on_board().state);
+				state.and_then(|it| topic_of(it, item)).map(str::to_owned)
+			}
+		}
 	}
 
 	/// Asks what has to be asked before the view ends. Says whether it goes on.
@@ -1116,11 +1122,14 @@ impl Running {
 					return Ok(true);
 				}
 				let topics = self.found.as_ref().and_then(|found| {
-					Some(found.state.scope.topics.as_ref()?.as_slice())
+					let state = &found.on_board().state;
+					Some(state.scope.topics.as_ref()?.as_slice())
 				});
 				// With several the ledger says where, and Tab changes it.
-				let topic = match topics {
-					Some([one]) => Some(one.clone()),
+				let topic = match (&self.control.shown, topics) {
+					(Pick::Topic(Some(one)), _) | (_, Some([one])) => {
+						Some(one.clone())
+					}
 					_ => None,
 				};
 				let to = To::Ask { about, topic };
@@ -1216,6 +1225,7 @@ impl Running {
 				self.wanted = Wanted {
 					project: root,
 					piece: None,
+					chat: None,
 					plan: None,
 					lists_plans: false,
 					cleans: None,
@@ -1666,6 +1676,7 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 	let wanted = Wanted {
 		project: own,
 		piece: None,
+		chat: None,
 		plan: None,
 		lists_plans: false,
 		cleans: None,

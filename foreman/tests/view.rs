@@ -970,12 +970,14 @@ fn the_ledger_is_shown_for_the_topic_of_the_work_at_hand() {
 	shown.press(ENTER);
 	shown.see("[Beads 1]");
 	shown.press("T");
-	shown.see("[Beads 2]");
+	shown.see("What the board shows");
+	shown.click("Every topic");
+	shown.press_for(ENTER, "[Beads 2]");
 	shown.see("Shown is every topic's");
 	shown.see(" › every topic");
 	shown.press("L");
 	shown.see("Old question");
-	shown.press("T");
+	shown.press("\x1b");
 	shown.lose("Old question");
 	// A piece that waits for one brings that one back.
 	project.tool(
@@ -992,6 +994,175 @@ fn the_ledger_is_shown_for_the_topic_of_the_work_at_hand() {
 		"{page}"
 	);
 	assert!(page.contains("15 questions of other sessions"), "{page}");
+}
+
+/// Has Claude Code say what these sessions are called.
+fn call(project: &Project, names: &[(&str, &str)]) {
+	let folder = project.home().join(".claude/sessions");
+	fs::create_dir_all(&folder).expect("it is made");
+	for (at, (session, name)) in names.iter().enumerate() {
+		let text = json!({"pid": at + 1, "sessionId": session, "name": name});
+		fs::write(folder.join(format!("{at}.json")), text.to_string())
+			.expect("it is written");
+	}
+}
+
+/// A project in which two chats coordinate work, each in a topic of its own,
+/// with a question each.
+fn of_two_chats() -> Project {
+	let project = Project::at_work();
+	call(
+		&project,
+		&[("one", "Checkout rewrite"), ("two", "Zed trial")],
+	);
+	let tree = project.ground.worktree("zed");
+	let call = json!({"tool": "piece", "input": {"action": "start",
+		"name": "Editor window", "worktree": tree}});
+	project.ask("two", "tool", &call);
+	project.ask(
+		"two",
+		"agents",
+		&json!({"told": [
+		{"what": "began", "id": "b1", "title": "Draw it", "task": "W-06",
+			"model": "opus"}]}),
+	);
+	// One coordinates by nothing but the person's word.
+	project.tool("state", json!({}));
+	let path = project.home().join(".claude/ledger-pane/bin/answer.json");
+	let text = fs::read_to_string(&path).expect("it reads");
+	let mut answer: Value = serde_json::from_str(&text).expect("it is JSON");
+	let mut other = answer["decisions"][0].clone();
+	answer["decisions"][0]["topic"] = json!("shop");
+	other["id"] = json!("D-ZED");
+	other["title"] = json!("Which editor first?");
+	other["raised_by_session"] = json!("two");
+	other["topic"] = json!("editors");
+	let mut old = other.clone();
+	old["id"] = json!("D-OLD");
+	old["title"] = json!("What of the old site?");
+	old["raised_by_session"] = json!("gone");
+	old["topic"] = json!("old-site");
+	let all = answer["decisions"].as_array_mut().expect("a list");
+	all.extend([other, old]);
+	answer["tickets"] = json!([]);
+	answer["open"] = json!({"decisions": 3, "beads": 0, "tickets": 0});
+	answer["chats"] = json!([{"id": "gone", "topic": "old-site"},
+		{"id": "one", "topic": "shop"}, {"id": "two", "topic": "editors"}]);
+	fs::write(&path, answer.to_string()).expect("it is written");
+	project
+}
+
+/// With two of them it was not to be told whose a piece was, and sessions were
+/// named by nothing but when they began.
+#[test]
+fn work_is_named_by_its_chat_where_there_are_several() {
+	let project = of_two_chats();
+	let mut shown = Shown::new(&project, (150, 50));
+	let text = shown.see("Editor window");
+	assert!(text.contains("Zed trial"), "{text}");
+	// Below the board each has its own context and its own agents.
+	assert!(
+		text.contains("Checkout rewrite 358k of 1M · 2 agents"),
+		"{text}"
+	);
+	assert!(text.contains("Zed trial 358k of 1M · 1 agent"), "{text}");
+	shown.press("s");
+	let text = shown.see("Sessions");
+	assert!(text.contains("Zed trial"), "{text}");
+	assert!(text.contains("editors · 1 open piece"), "{text}");
+	shown.press("s");
+	shown.see("Editor window");
+	shown.click("Editor window");
+	shown.press_for(ENTER, "coordinated by Zed trial");
+	// What it was called is known also once it is gone.
+	project.ask("two", "tick", &json!({}));
+	fs::remove_dir_all(project.home().join(".claude/sessions"))
+		.expect("it is deleted");
+	thread::sleep(Duration::from_secs(3));
+	shown.see("coordinated by Zed trial");
+	shown.quit();
+}
+
+/// Where there is one, its name says nothing that is not known.
+#[test]
+fn the_only_chat_is_not_named_with_its_work() {
+	let project = Project::at_work();
+	call(&project, &[("one", "Checkout rewrite")]);
+	let mut shown = Shown::new(&project, (150, 50));
+	let text = shown.see("orchestrator 358k of 1M · 2 agents");
+	assert!(!text.contains("Checkout rewrite"), "{text}");
+	shown.quit();
+}
+
+#[test]
+fn the_work_of_one_chat_is_shown_alone() {
+	let project = of_two_chats();
+	let mut shown = Shown::new(&project, (150, 50));
+	shown.see("Editor window");
+	shown.see("Refund window");
+	shown.press("T");
+	let text = shown.see("What the board shows");
+	for words in [
+		"All chats",
+		"Checkout rewrite",
+		"Zed trial",
+		"topic old-site",
+		"Every topic",
+	] {
+		assert!(text.contains(words), "no {words}:\n{text}");
+	}
+	shown.click("Zed trial");
+	shown.press_for(ENTER, " › Zed trial");
+	let text = shown.lose("Refund window");
+	assert!(text.contains("Editor window"), "{text}");
+	assert!(text.contains("Which editor first?"), "{text}");
+	assert!(!text.contains("May a refund go past"), "{text}");
+	assert!(text.contains("1 waiting"), "{text}");
+	assert!(
+		text.contains("Hidden of other chats: 5 pieces, 2 agents"),
+		"{text}"
+	);
+	assert!(text.contains("Esc shows all"), "{text}");
+	// What is there of others can still be come to where all of it is told.
+	shown.press("e");
+	shown.see("What happened");
+	shown.press("e");
+	shown.see("Editor window");
+	// One key goes back.
+	shown.press("\x1b");
+	shown.see("Refund window");
+	shown.see("Editor window");
+	// The page of the sessions leads there as well.
+	shown.press("s");
+	shown.see("Sessions");
+	// It was heard of last, and so is the first and selected.
+	shown.press_for(ENTER, " › Checkout rewrite");
+	let text = shown.lose("Editor window");
+	assert!(text.contains("Hidden of other chats: 1 piece, 1 agent"));
+	shown.quit();
+}
+
+/// A topic is of the ledger alone: what is at work stays in view.
+#[test]
+fn one_topic_changes_only_what_is_shown_of_the_ledger() {
+	let project = of_two_chats();
+	let mut shown = Shown::new(&project, (150, 50));
+	shown.see("Editor window");
+	// A click on what is shown opens the list too.
+	shown.rest();
+	shown.click("editors, shop");
+	shown.see("What the board shows");
+	shown.click("topic old-site");
+	shown.press_for(ENTER, "What of the old site?");
+	let text = shown.see(" › topic old-site");
+	assert!(!text.contains("Which editor first?"), "{text}");
+	assert!(text.contains("Editor window"), "{text}");
+	assert!(text.contains("Refund window"), "{text}");
+	assert!(text.contains("[All 1]"), "{text}");
+	shown.press("\x1b");
+	shown.lose("What of the old site?");
+	shown.see("Which editor first?");
+	shown.quit();
 }
 
 /// A project of many topics does not fill the head of the board with them, nor

@@ -16,6 +16,7 @@ use super::{
 	field::Laid,
 	load::Whose,
 	looks::{Looks, Tag},
+	shown::Pick,
 	wrap::{cut, width},
 };
 use crate::{agent_notes::NoteKind, piece::PieceId, plan::PlanId};
@@ -71,6 +72,8 @@ pub(crate) enum Key {
 	Setting(&'static str, String),
 	/// A setting that may go into the project, by its place.
 	Offer(usize),
+	/// What the board can show.
+	Pick(Pick),
 	/// A tab, which is clicked and never selected.
 	Tab(Tab),
 }

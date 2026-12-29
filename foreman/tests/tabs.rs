@@ -221,7 +221,9 @@ fn the_mouse_is_for_the_tab_that_is_shown() {
 	shown.press(ESC);
 	shown.see("Retry it");
 	shown.press("T");
-	shown.see("Which port?");
+	shown.see("What the board shows");
+	shown.click("Every topic");
+	shown.press_for("\r", "Which port?");
 	shown.click("Which port?");
 	shown.settle();
 	shown.click("Which port?");

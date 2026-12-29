@@ -27,7 +27,7 @@ use crate::{
 	link::{Link, ledger, reviews::Review},
 	notes, outcome, page,
 	piece::{self, Given, Landing, PieceId, Subject, Which},
-	plan, plan_page, project,
+	plan, plan_page, project, running,
 	session::{self, Context},
 	settings::Settings,
 	stage::{Grounds, Stage},
@@ -224,6 +224,11 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 			context,
 			asking.now,
 		)?;
+		let running = running::all(home);
+		let its = running.iter().find(|it| it.session_id == asking.session);
+		if let Some(name) = its.and_then(running::Running::named) {
+			session::name(&write, &asking.session, name)?;
+		}
 		if let Some(doing) = whose.doing.filter(|_| what != "ended") {
 			crate::now::take(&write, &asking.session, &doing)?;
 		}
@@ -1411,11 +1416,11 @@ impl Asking {
 			rows.next()?.map(|row| row.get(0)).transpose()?
 		};
 		if let Some(to) = was_given {
-			let label = session::find(&write, &to)?
-				.map_or_else(|| "?".into(), |it| it.label());
+			let whose = session::find(&write, &to)?
+				.map_or_else(|| "next one".into(), |it| it.in_words());
 			news.push(format!(
 				"The person gave the work you coordinated to another session, \
-				 that of {label}. Stop coordinating it: start nothing and change \
+				 the {whose}. Stop coordinating it: start nothing and change \
 				 nothing of it."
 			));
 			write.commit()?;
@@ -2396,7 +2401,7 @@ impl Asking {
 				lines.push(format!(
 					"  {} · {} · {state}, last seen {} · {}",
 					session.short(),
-					session.label(),
+					session.called(),
 					session.seen_at.full(),
 					crate::text::counted(count, "open piece")
 				));
@@ -2423,13 +2428,13 @@ impl Asking {
 			)}));
 		}
 		let from = chosen.id.clone();
-		let label = chosen.label();
+		let whose = chosen.in_words();
 		let write = self.store.write()?;
 		session::give(&write, &self.project, (&from, &self.session), self.now)?;
 		write.commit()?;
 		let page = self.page(false, true)?;
 		Ok(json!({
-			"text": format!("This session has the work of the session of {label} now."),
+			"text": format!("This session has the work of the {whose} now."),
 			"prompt": format!("{TAKEN}\n\n{page}"),
 		}))
 	}

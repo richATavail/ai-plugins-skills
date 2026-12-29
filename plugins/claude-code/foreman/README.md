@@ -143,11 +143,29 @@ should have had, or with one that failed, the session is asked once why, and its
   the next, and Enter opens the item in the ledger. It takes ledger-pane 3.4.0 or later, and shows the beads that are recorded there,
   not all that `bd` has.
 - **It shows the topic of the work at hand**: the one that the coordinating session is in, and what a piece waits for. A line says how
-  much is left out, by topic, and `T` shows all.
+  much is left out, by topic.
+- **`T`, or a click on the topic at the top, picks what the board shows**: [all chats, one chat, or another topic](#several-chats-in-one-project).
+  Esc on the board goes back to all.
 - **What work costs** is shown where [Claude is billed by use](#what-work-costs).
 - `p` shows [the plan](#the-plan), `e` the events, with what is still to be done and your standing approvals, `s` the sessions, `P` other projects, `m` [this computer](#what-the-computer-is-busy-with), `w` [the worktrees](#the-projects-worktrees), `,` [the settings](#seeing-what-is-set), `?` every key and the versions, also whether a newer foreman was installed since you opened the view.
 
 It fits a window of 40 by 8 and up; `v` puts the boxes side by side or one above the other.
+
+### Several chats in one project
+
+Two chats can coordinate work in one project at the same time, for example one in the terminal and one in another editor. The view
+belongs to the project, so it shows the work of both. Once there is more than one, each piece, plan and line of "Now" says whose
+it is, by the name the chat has in Claude Code, and the line at the bottom gives each its own context and agents.
+
+`T` opens a list to pick from:
+
+- **All chats,** as it is at first.
+- **One chat:** its pieces, jobs, agents, workers, plan and decisions, and the tickets of its topic. A line says how much of other
+  chats is hidden. Enter on a chat in the sessions (`s`) does the same.
+- **A topic of the ledger:** this changes only the ledger's box and how much waits on you. The work of all chats stays in view.
+
+Picking changes only what you see. Nothing is moved, no chat is told, and the events and the history still have everything.
+**An answer to a decision goes to the chat that asked it,** whatever you picked.
 
 ### The plan
 
@@ -158,7 +176,7 @@ For work of many waves, the session that coordinates it can keep its plan in for
 Enter opens a row: its pieces, its tickets, what it links to, and what happened to it.
 
 **A session keeps one open plan, and a project can have several,** one for each session that coordinates work there. The view shows
-that of the work at hand. `l` lists all plans of the project, also the closed ones, and Enter opens one. For separate strands
+that of the work at hand, and with several the one made last. `l` lists all plans of the project, also the closed ones, and Enter opens one. For separate strands
 of one session's work, group the rows of its plan.
 
 - **To begin,** tell the session: "Keep the plan of this work in foreman". It can take the rows from a document you have. What was

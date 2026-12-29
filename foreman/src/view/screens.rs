@@ -16,7 +16,9 @@ use super::{
 	load::{Load, Share, Whose},
 	looks::Tag,
 	paint::{Band, Key, Panel, Part, Row, Sheet, Tab, Tabs, part},
-	painting, sets, trees,
+	painting, sets,
+	shown::{self, Pick, brief, topic_words},
+	trees,
 	wrap::{width, wrap},
 };
 use crate::{
@@ -377,7 +379,9 @@ fn card(look: &PieceLook, found: &Found, is_low: bool) -> Vec<Row> {
 			}
 		}
 	}
-	rows.push(row(second, Vec::new()));
+	let whose = found.chat_of(&piece.session);
+	let whose = whose.map(|name| muted(brief(name))).into_iter().collect();
+	rows.push(row(second, whose));
 	if !look.steps.is_empty() {
 		rows.push(row(steps(&look.steps), Vec::new()));
 	}
@@ -508,17 +512,19 @@ fn holds(found: &Found, holds: &[PieceId]) -> String {
 	format!("holds {}", names.join(", "))
 }
 
-/// The questions to show: of the work at hand, or `has_all`.
-fn questions(state: &State, has_all: bool) -> Vec<&Question> {
-	let is_all = has_all || !state.scope.is_known();
-	let all = state.questions.iter();
-	all.filter(|it| is_all || state.scope.has_question(it))
-		.collect()
+/// The questions to show, by what the person picked.
+fn questions<'a>(state: &'a State, pick: &Pick) -> Vec<&'a Question> {
+	let is_shown = |it: &&Question| match pick {
+		Pick::EveryTopic => true,
+		Pick::Topic(topic) => it.decision.topic == *topic,
+		_ => !state.scope.is_known() || state.scope.has_question(it),
+	};
+	state.questions.iter().filter(is_shown).collect()
 }
 
 /// The open tickets to show, likewise.
-fn tickets(state: &State, has_all: bool) -> Vec<&Ticket> {
-	let is_all = has_all || !state.scope.is_known();
+fn tickets<'a>(state: &'a State, pick: &Pick) -> Vec<&'a Ticket> {
+	let is_known = state.scope.is_known();
 	// What a piece is for is of the work, whichever topic it is in.
 	let is_of_piece = |ticket: &Ticket| {
 		state.open.iter().any(|look| {
@@ -528,12 +534,16 @@ fn tickets(state: &State, has_all: bool) -> Vec<&Ticket> {
 			})
 		})
 	};
-	let all = state.tickets.iter();
-	// With a plan, beads are seen there: here is what waits for the person.
-	let is_here = |it: &&Ticket| has_all || state.plan.is_none() || !it.is_bead;
-	all.filter(|it| is_all || state.scope.has_ticket(it) || is_of_piece(it))
-		.filter(is_here)
-		.collect()
+	let is_shown = |it: &&Ticket| match pick {
+		Pick::EveryTopic => true,
+		Pick::Topic(topic) => it.topic == *topic,
+		// With a plan, beads are seen there: here is what waits for the person.
+		_ => {
+			(state.plan.is_none() || !it.is_bead)
+				&& (!is_known || state.scope.has_ticket(it) || is_of_piece(it))
+		}
+	};
+	state.tickets.iter().filter(is_shown).collect()
 }
 
 /// How many other topics the board names, those with the most first.
@@ -552,8 +562,11 @@ fn in_topics<'a>(
 
 /// What of the ledger the board leaves out, by topic, in one line; or that it
 /// leaves out nothing, and why.
-fn left_out(state: &State, has_all: bool) -> Option<Row> {
-	let words = if !state.scope.is_known() {
+fn left_out(state: &State, pick: &Pick) -> Option<Row> {
+	let words = if let Pick::Topic(topic) = pick {
+		let topic = topic_words(topic.as_deref());
+		format!("  Shown of the ledger is only {topic} · Esc goes back")
+	} else if !state.scope.is_known() {
 		let topics = state.questions.iter();
 		let topics = topics.map(|it| it.decision.topic.as_ref());
 		// With one topic there is nothing to mistake.
@@ -564,7 +577,7 @@ fn left_out(state: &State, has_all: bool) -> Option<Row> {
 		 every topic's"
 			.to_owned()
 	} else {
-		let shown = questions(state, false);
+		let shown = questions(state, &Pick::All);
 		let mut rest: Vec<_> = state
 			.questions
 			.iter()
@@ -573,7 +586,7 @@ fn left_out(state: &State, has_all: bool) -> Option<Row> {
 			})
 			.map(|it| it.decision.topic.as_ref())
 			.collect();
-		let shown = tickets(state, false);
+		let shown = tickets(state, &Pick::All);
 		rest.extend(
 			state
 				.tickets
@@ -586,8 +599,8 @@ fn left_out(state: &State, has_all: bool) -> Option<Row> {
 			return None;
 		}
 		let left = rest.len();
-		if has_all {
-			"  Shown is every topic's · T only those of the work here"
+		if *pick == Pick::EveryTopic {
+			"  Shown is every topic's · Esc only those of the work here"
 				.to_owned()
 		} else {
 			let mut all: Vec<_> = in_topics(rest).into_iter().collect();
@@ -610,20 +623,22 @@ fn left_out(state: &State, has_all: bool) -> Option<Row> {
 				let count: usize = others.iter().map(|it| it.1).sum();
 				named.push(format!("{count} in {} others", others.len()));
 			}
-			format!(
-				"  T shows {left} more, of other topics: {}",
-				named.join(", ")
-			)
+			let whose = if state.scope.is_one_chat {
+				"other chats and topics"
+			} else {
+				"other topics"
+			};
+			format!("  T shows {left} more, of {whose}: {}", named.join(", "))
 		}
 	};
 	Some(Row::plain(vec![muted(words)]))
 }
 
 /// What waits on the person, and what is flagged.
-fn waiting(found: &Found, room: Room, has_all: bool) -> Vec<Row> {
+fn waiting(found: &Found, room: Room, pick: &Pick) -> Vec<Row> {
 	let mut rows = Vec::new();
 	let now = found.state.now;
-	let mut questions = questions(&found.state, has_all);
+	let mut questions = questions(&found.state, pick);
 	questions.sort_by_key(|it| !it.decision.waits());
 	for question in questions {
 		let decision = &question.decision;
@@ -666,14 +681,26 @@ const IN_ROW: usize = 12;
 
 /// How much is open of what is shown: the ledger's own count without what is
 /// left out.
-fn counts(state: &State, all: Open, has_all: bool) -> Open {
-	if has_all || (!state.scope.is_known() && state.plan.is_none()) {
-		return all;
+fn counts(state: &State, all: Open, pick: &Pick) -> Open {
+	let beads = |all: &[&Ticket]| all.iter().filter(|it| it.is_bead).count();
+	let shown = tickets(state, pick);
+	match pick {
+		Pick::EveryTopic => return all,
+		Pick::Topic(_) => {
+			let beads = beads(&shown);
+			return Open {
+				decisions: questions(state, pick).len(),
+				beads,
+				tickets: shown.len() - beads,
+			};
+		}
+		_ if !state.scope.is_known() && state.plan.is_none() => return all,
+		_ => {}
 	}
-	let left = tickets(state, true).len() - tickets(state, false).len();
-	let beads = |all: Vec<&Ticket>| all.iter().filter(|it| it.is_bead).count();
-	let beads = beads(tickets(state, true)) - beads(tickets(state, false));
-	let asked = state.questions.len() - questions(state, false).len();
+	let every = tickets(state, &Pick::EveryTopic);
+	let left = every.len() - shown.len();
+	let beads = beads(&every) - beads(&shown);
+	let asked = state.questions.len() - questions(state, pick).len();
 	Open {
 		decisions: all.decisions.saturating_sub(asked),
 		// The ledger counts more than it lists, and with a plan none is here.
@@ -693,7 +720,7 @@ fn ledger_box(
 	open: Open,
 	picked: Tab,
 	waits: Vec<Row>,
-	has_all: bool,
+	pick: &Pick,
 ) -> Panel {
 	let (mut rows, mut flags) = (Vec::new(), Vec::new());
 	for row in waits {
@@ -714,7 +741,7 @@ fn ledger_box(
 		Tab::Beads => ticket.is_bead,
 		Tab::Tickets => !ticket.is_bead,
 	};
-	let tickets = tickets(&found.state, has_all).into_iter();
+	let tickets = tickets(&found.state, pick).into_iter();
 	rows.extend(tickets.filter(is_on).map(|ticket| {
 		let status = ticket.status.as_deref().unwrap_or_default();
 		let about = match (ticket.is_bead, status) {
@@ -830,6 +857,50 @@ fn in_use(found: &Found) -> String {
 	format!("{} of {} in use", held.div_ceil(GB), gigabytes(found.share))
 }
 
+/// How many chats are named in one line at most.
+const CHATS_NAMED: usize = 3;
+
+/// Each of several that coordinate work, with its own context and its own
+/// agents: one number for all would be nobody's.
+fn each_of(several: &[&Working], state: &State) -> Vec<Part> {
+	let mut parts = Vec::new();
+	for working in several.iter().take(CHATS_NAMED) {
+		if !parts.is_empty() {
+			parts.push(bare("   "));
+		}
+		let session = &working.session;
+		let name = brief(&session.called());
+		if session.is_silent(state.now) {
+			let words = format!("{name} runs, but is not heard");
+			parts.push(part(words, &[Tag::Waiting]));
+			continue;
+		}
+		let size = session.context.map_or_else(
+			|| "size not known yet".to_owned(),
+			|it| format!("{} of {}", tokens(it.tokens), tokens(it.window)),
+		);
+		let agents = state.agents.iter();
+		let agents = agents.filter(|it| it.session == session.id).count();
+		let workers = state.workers.iter();
+		let workers = workers.filter(|it| it.worker.session == session.id);
+		let mut words = vec![format!("{name} {size}")];
+		let costs = state.costs.as_ref();
+		let own = costs.and_then(|it| it.sessions.get(&session.id));
+		words.extend(own.map(|it| format!("{it} with its agents")));
+		words.push(counted(agents, "agent"));
+		let workers = workers.count();
+		if workers > 0 {
+			words.push(counted(workers, "worker"));
+		}
+		parts.push(muted(words.join(" · ")));
+	}
+	if several.len() > CHATS_NAMED {
+		let more = several.len() - CHATS_NAMED;
+		parts.push(muted(format!("   and {more} more, s shows them")));
+	}
+	parts
+}
+
 /// The line of whoever coordinates the work.
 fn orchestrator(found: &Found, room: Room) -> Row {
 	let state = &found.state;
@@ -837,7 +908,13 @@ fn orchestrator(found: &Found, room: Room) -> Row {
 	let there = with_work().find(|it| it.session.hears(state.now));
 	let silent = || with_work().find(|it| it.session.is_silent(state.now));
 	let mut parts = Vec::new();
+	let several: Vec<&Working> = with_work()
+		.filter(|it| !it.session.is_gone(state.now))
+		.collect();
 	match (there.or_else(silent), with_work().next()) {
+		(Some(_), _) if several.len() > 1 => {
+			parts.extend(each_of(&several, state));
+		}
 		(Some(silent), _) if silent.session.is_silent(state.now) => {
 			let words = format!(
 				"nothing heard of the orchestrator since {}, but it still runs \
@@ -905,12 +982,18 @@ pub(crate) fn to_acknowledge(found: &Found) -> Vec<Subject> {
 
 /// Whose questions and tickets the board shows, by the ledger's topics; `None`
 /// where that is not known.
-fn topic(state: &State, has_all: bool) -> Option<String> {
-	if !state.scope.is_known() {
-		return None;
+fn topic(found: &Found, pick: &Pick) -> Option<String> {
+	let state = &found.state;
+	match pick {
+		Pick::EveryTopic => return Some("every topic".into()),
+		Pick::Topic(topic) => return Some(topic_words(topic.as_deref())),
+		_ => {}
 	}
-	if has_all {
-		return Some("every topic".into());
+	if let Some(alone) = &found.alone {
+		return Some(alone.name.clone());
+	}
+	if !state.scope.is_known() {
+		return (!found.names.is_empty()).then(|| "all chats".into());
 	}
 	let mut topics: Vec<String> = state
 		.scope
@@ -931,6 +1014,7 @@ fn topic(state: &State, has_all: bool) -> Option<String> {
 
 /// The line at the top.
 fn top(control: &Control, found: &Found, room: Room, place: &str) -> Row {
+	let found = found.on_board();
 	let state = &found.state;
 	let mut left = vec![bare(project_name(&state.project))];
 	if !room.has_tabs {
@@ -939,8 +1023,13 @@ fn top(control: &Control, found: &Found, room: Room, place: &str) -> Row {
 	if !place.is_empty() {
 		left.push(bare(format!(" › {place}")));
 	} else {
-		if let Some(topic) = topic(state, control.has_all_topics) {
-			left.push(bare(format!(" › {topic}")));
+		if let Some(topic) = topic(found, &control.shown) {
+			let press = plain(KeyCode::Char('T'));
+			let mut add = |part: Part| left.push(Part { press, ..part });
+			add(bare(format!(" › {topic}")));
+			if !found.names.is_empty() && control.shown == Pick::All {
+				add(muted("  T picks a chat"));
+			}
 		}
 		if let Some(at) = found.left_at.filter(|_| control.is_first) {
 			let words =
@@ -954,7 +1043,7 @@ fn top(control: &Control, found: &Found, room: Room, place: &str) -> Row {
 			right.push(part(format!("   {count} {words}"), &[tag]));
 		}
 	};
-	let waits = questions(state, control.has_all_topics)
+	let waits = questions(state, &control.shown)
 		.into_iter()
 		.filter(|it| it.decision.waits())
 		.count();
@@ -1022,7 +1111,8 @@ fn costs(state: &State) -> Option<Row> {
 
 /// What each session does now, of which there may be several; in a low window
 /// only the first line.
-fn now_on(state: &State, is_low: bool) -> Vec<Row> {
+fn now_on(found: &Found, is_low: bool) -> Vec<Row> {
+	let state = &found.state;
 	let mut rows = Vec::new();
 	for it in state.now_on.iter().filter(|it| it.is_known()) {
 		let label = if rows.is_empty() {
@@ -1031,13 +1121,17 @@ fn now_on(state: &State, is_low: bool) -> Vec<Row> {
 			"       "
 		};
 		let mut left = vec![muted(label)];
+		if let Some(name) = found.chat_of(&it.session) {
+			left.push(muted(format!("{}: ", brief(name))));
+		}
+		let without = left.len();
 		left.extend(it.on.as_ref().map(bare));
 		let asks = |one: &&Question| {
 			one.decision.waits() && one.decision.raised_by_session == it.session
 		};
 		let asked = state.questions.iter().filter(asks).count();
 		if let Some(words) = it.doing(asked, state.now) {
-			if left.len() > 1 {
+			if left.len() > without {
 				left.push(muted(" · "));
 			}
 			let is_working = it.turn.is_some_and(|(is_working, _)| is_working);
@@ -1047,7 +1141,7 @@ fn now_on(state: &State, is_low: bool) -> Vec<Row> {
 				(false, _) => part(words, &[Tag::Waiting]),
 			});
 		}
-		if left.len() > 1 {
+		if left.len() > without {
 			rows.push(Row::plain(left));
 		}
 		for words in it.left_in_words(state.now) {
@@ -1073,13 +1167,22 @@ fn now_on(state: &State, is_low: bool) -> Vec<Row> {
 	rows
 }
 
-/// The plan in one line of the board.
-fn plan_in_line(state: &State) -> Option<Row> {
-	let look = state.plan.as_ref()?;
-	let words = format!("  Plan {}", plan_page::in_line(look));
+/// The plan in one line of the board; of several chats' the one made last.
+fn plan_in_line(found: &Found) -> Option<Row> {
+	let look = found.state.plan.as_ref()?;
+	let mut hint = String::new();
+	let whose = found.planner.as_deref().and_then(|it| found.chat_of(it));
+	if let Some(name) = whose {
+		hint = format!("of {}", brief(name));
+		if found.other_plans > 0 {
+			let more = counted(found.other_plans, "more plan");
+			hint += &format!(", and {more}");
+		}
+		hint += " · ";
+	}
 	Some(Row {
-		left: vec![muted(words)],
-		right: vec![muted("p opens it")],
+		left: vec![muted(format!("  Plan {}", plan_page::in_line(look)))],
+		right: vec![muted(format!("{hint}p opens it"))],
 		key: None,
 	})
 }
@@ -1184,6 +1287,10 @@ fn plan(control: &Control, found: &Found) -> Vec<Band> {
 		plan_page::progress_in_words(look),
 		counted(plan_page::open_tickets(look), "ticket")
 	);
+	let whose = found.planner.as_deref().and_then(|it| found.chat_of(it));
+	if let Some(name) = whose {
+		hint += &format!(" · of {}", brief(name));
+	}
 	if let Some((decision, _)) = &look.plan.approved {
 		hint += &format!(" · approved {}", line(decision));
 	}
@@ -1229,7 +1336,7 @@ fn plans(found: &Found) -> Vec<Band> {
 				done.map(|(done, all)| format!("{done} of {all} done")),
 			);
 			let session = one.session.as_ref();
-			right.extend(session.map(|it| format!("session of {}", line(it))));
+			right.extend(session.map(|it| line(it)));
 			right.push(it.closed_at.map_or_else(
 				|| format!("made {}", it.made_at.label(now)),
 				|at| format!("closed {}", at.label(now)),
@@ -1331,16 +1438,17 @@ fn text_whole(what: &str, text: &str, room: Room) -> Vec<Band> {
 }
 
 /// The board.
-fn board(found: &Found, room: Room, (tab, has_all): (Tab, bool)) -> Vec<Band> {
+fn board(found: &Found, room: Room, (tab, pick): (Tab, &Pick)) -> Vec<Band> {
 	let state = &found.state;
 	let is_low = room.is_low();
 	let mut bands = Vec::new();
-	let waits = waiting(found, room, has_all);
-	bands.extend(now_on(state, is_low).into_iter().map(Band::Bare));
+	let waits = waiting(found, room, pick);
+	bands.extend(shown::left_out(found).map(Band::Bare));
+	bands.extend(now_on(found, is_low).into_iter().map(Band::Bare));
 	if !is_low {
 		bands.extend(limits(state).map(Band::Bare));
 		bands.extend(costs(state).map(Band::Bare));
-		bands.extend(plan_in_line(state).map(Band::Bare));
+		bands.extend(plan_in_line(found).map(Band::Bare));
 	}
 	if is_low {
 		let more = waits.len().saturating_sub(3);
@@ -1350,13 +1458,13 @@ fn board(found: &Found, room: Room, (tab, has_all): (Tab, bool)) -> Vec<Band> {
 			bands.push(Band::Bare(Row::plain(vec![muted(words)])));
 		}
 	} else if let Some(all) = state.counts {
-		let open = counts(state, all, has_all);
+		let open = counts(state, all, pick);
 		let is_empty = open == Open::default() && waits.is_empty();
 		bands.push(if is_empty {
 			let words = "Ledger: nothing is open";
 			Band::Bare(Row::plain(vec![muted(words)]))
 		} else {
-			Band::Boxes(vec![ledger_box(found, open, tab, waits, has_all)])
+			Band::Boxes(vec![ledger_box(found, open, tab, waits, pick)])
 		});
 	} else if !waits.is_empty() {
 		let hint = "Enter answers in the ledger";
@@ -1364,7 +1472,7 @@ fn board(found: &Found, room: Room, (tab, has_all): (Tab, bool)) -> Vec<Band> {
 		let one = panel(title, Tag::Waiting, hint, waits);
 		bands.push(Band::Boxes(vec![one]));
 	}
-	bands.extend(left_out(state, has_all).map(Band::Bare));
+	bands.extend(left_out(state, pick).map(Band::Bare));
 	let is_stage =
 		|look: &&PieceLook, is: fn(&Stage) -> bool| is(&look.standing.stage);
 	let waves = |is: fn(&Stage) -> bool| -> Vec<&WaveLook> {
@@ -1441,6 +1549,7 @@ fn board(found: &Found, room: Room, (tab, has_all): (Tab, bool)) -> Vec<Band> {
 	let jobs: Vec<Row> = state
 		.jobs
 		.iter()
+		.filter(|job| !found.alone.as_ref().is_some_and(|it| it.hides(job)))
 		.map(|job| job_row(job, found, room))
 		.collect();
 	if is_low {
@@ -1609,6 +1718,9 @@ fn now_panel(look: &PieceLook, found: &Found) -> Panel {
 	let known = worth_knowing(look, &found.state);
 	if !known.is_empty() {
 		add(known);
+	}
+	if let Some(name) = found.chat_of(&look.piece.session) {
+		add(vec![muted(format!("coordinated by {name}"))]);
 	}
 	let costs = found.state.costs.as_ref();
 	if let Some(cost) = costs.and_then(|it| it.pieces.get(&look.piece.id)) {
@@ -2146,7 +2258,9 @@ fn session_rows(working: &Working, found: &Found) -> Vec<Row> {
 		format!("here{}", size.unwrap_or_default())
 	};
 	let of = |session_of: &str| session_of == session.id;
-	let mut has = vec![counted(working.open, "open piece")];
+	let topic = state.topics.get(&session.id);
+	let mut has: Vec<String> = topic.map(|it| line(it)).into_iter().collect();
+	has.push(counted(working.open, "open piece"));
 	let due = state.due.iter().chain(&state.later);
 	for (count, noun) in [
 		(due.filter(|it| of(&it.session)).count(), "follow-up"),
@@ -2168,6 +2282,10 @@ fn session_rows(working: &Working, found: &Found) -> Vec<Row> {
 		_ if !working.has_work => "no work".to_owned(),
 		_ => has.join(" · "),
 	};
+	// Without a name it is called by that.
+	let began = session.name.as_ref();
+	let began = began.map(|_| format!(" · since {}", session.label()));
+	let began = began.unwrap_or_default();
 	let tag = if is_gone && working.has_work {
 		Tag::Failed
 	} else if is_silent {
@@ -2179,8 +2297,8 @@ fn session_rows(working: &Working, found: &Found) -> Vec<Row> {
 		Row::of(
 			&key,
 			vec![
-				part(format!("Session of {}", session.label()), &[tag]),
-				muted(format!("  {}", session.short())),
+				part(session.called(), &[tag]),
+				muted(format!("  {}{began}", session.short())),
 			],
 			vec![muted(right)],
 		),
@@ -2665,7 +2783,8 @@ fn help(newer: Option<&str>) -> Vec<Band> {
 		),
 		(
 			"s",
-			"shows the sessions; there g gives the work of one to another",
+			"shows the sessions; there Enter shows the work of one alone, and g \
+		       gives it to another",
 		),
 		("P", "shows the projects"),
 		(
@@ -2680,7 +2799,11 @@ fn help(newer: Option<&str>) -> Vec<Band> {
 		),
 		("l, L", "the ledger's next tab, or the one before"),
 		("p", "the plan of the work, and back; l there has all plans"),
-		("T", "the ledger of every topic, or only of the work here"),
+		(
+			"T",
+			"picks what the board shows: all chats, one of them, or another \
+		       topic of the ledger; Esc on the board goes back to all",
+		),
 		("v", "boxes side by side, or one above the other"),
 		(
 			"], [",
@@ -2825,7 +2948,13 @@ fn keys(screen: &Screen) -> Vec<Named> {
 			QUIT,
 		],
 		Screen::Sessions => {
-			vec![BACK, letter("g give its work to another", 'g'), HELP, QUIT]
+			let show = ("Enter show its work alone", OPEN.1);
+			let give = letter("g give its work to another", 'g');
+			vec![BACK, show, give, HELP, QUIT]
+		}
+		Screen::Shown => {
+			let show = ("Enter show it", OPEN.1);
+			vec![BACK, show, NEXT, HELP, QUIT]
 		}
 		Screen::Happened => {
 			vec![BACK, OPEN, letter("x end or call off", 'x'), HELP, QUIT]
@@ -3166,7 +3295,7 @@ fn foot(
 	if let Some(found) = found
 		&& matches!(control.screen, Screen::Board)
 	{
-		lines.push((Tag::Keys, orchestrator(found, room)));
+		lines.push((Tag::Keys, orchestrator(found.on_board(), room)));
 	}
 	let troubles = found.map(|it| it.state.troubles.as_slice());
 	let all: Vec<&String> = mistakes
@@ -3205,8 +3334,8 @@ pub(crate) fn targets(found: &Found, from: &str) -> Vec<(String, String)> {
 		} else {
 			counted(it.open, "open piece")
 		};
-		let (label, id) = (it.session.label(), it.session.short());
-		format!("the session of {label} ({id}), {has}")
+		let (whose, id) = (it.session.in_words(), it.session.short());
+		format!("the {whose} ({id}), {has}")
 	};
 	there
 		.into_iter()
@@ -3244,6 +3373,7 @@ pub(crate) fn sheet(
 		Screen::History => "History",
 		Screen::Cleanup => "Clean up",
 		Screen::Sessions => "Sessions",
+		Screen::Shown => "What the board shows",
 		Screen::Happened => "What happened",
 		Screen::Projects => "Projects",
 		Screen::Load => "This computer",
@@ -3283,7 +3413,8 @@ pub(crate) fn sheet(
 				|| state.plan.is_some()
 				|| !state.jobs.is_empty();
 			if has_any {
-				board(found, room, (control.tab, control.has_all_topics))
+				let found = found.on_board();
+				board(found, room, (control.tab, &control.shown))
 			} else {
 				empty()
 			}
@@ -3300,6 +3431,7 @@ pub(crate) fn sheet(
 		(Screen::History, Some(found)) => history(control, found),
 		(Screen::Cleanup, Some(found)) => cleaning(control, found),
 		(Screen::Sessions, Some(found)) => sessions(found),
+		(Screen::Shown, Some(found)) => shown::all(found, control),
 		(Screen::Happened, Some(found)) => happened(control, found, room),
 		(Screen::Projects, Some(found)) => projects(found),
 		(Screen::Load, Some(found)) => computer(found, room),

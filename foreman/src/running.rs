@@ -44,6 +44,12 @@ impl Running {
 		(self.started_at / 1000).saturating_add(SAID_WITHIN)
 	}
 
+	/// What it is called; `None` where Claude Code does not say.
+	#[must_use]
+	pub fn named(&self) -> Option<&str> {
+		Some(self.name.trim()).filter(|name| !name.is_empty())
+	}
+
 	/// Whether its process is still there.
 	#[must_use]
 	pub fn is_there(&self) -> bool {

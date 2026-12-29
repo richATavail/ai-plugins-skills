@@ -17,6 +17,7 @@ use super::{
 	control::Round,
 	load::{Load, Scale},
 	painting,
+	shown::{self, Alone},
 	trees::{Looking, Seen},
 };
 use crate::{
@@ -85,6 +86,17 @@ pub(crate) struct Project {
 pub(crate) struct Found {
 	/// The state of the project's work.
 	pub(crate) state: State,
+	/// The same of one chat alone, once that is wanted.
+	pub(crate) of_chat: Option<Box<Self>>,
+	/// The chat that this is of alone; `None` where it is of all.
+	pub(crate) alone: Option<Alone>,
+	/// The names of the chats that coordinate work, by ID, where there are
+	/// several.
+	pub(crate) names: HashMap<String, String>,
+	/// How many more open plans the project has than the one at hand.
+	pub(crate) other_plans: usize,
+	/// The session whose plan is looked at.
+	pub(crate) planner: Option<String>,
 	/// What the person retired, the newest first.
 	pub(crate) retired: Vec<Piece>,
 	/// What happened, the newest first.
@@ -151,6 +163,8 @@ pub(crate) struct Wanted {
 	pub(crate) project: String,
 	/// The piece that is shown whole.
 	pub(crate) piece: Option<PieceId>,
+	/// The chat whose work is to be shown alone.
+	pub(crate) chat: Option<String>,
 	/// The plan that the person picked.
 	pub(crate) plan: Option<PlanId>,
 	/// Whether the list of the project's plans is shown.
@@ -261,7 +275,7 @@ fn all_plans(
 		}
 		let session = session::find(read, &plan.owner)?;
 		all.push(OnePlan {
-			session: session.map(|it| it.label()),
+			session: session.map(|it| it.called()),
 			progress,
 			plan,
 		});
@@ -323,8 +337,27 @@ fn look(
 			ended.extend(job::ended(read, project, &Subject::Wave(wave))?);
 		}
 	}
+	let whose = (home, &**project);
+	let mut of_one = None;
+	if let Some(chat) = &wanted.chat {
+		let mut its = vec![chat.clone()];
+		its.extend(session::formers(read, chat)?);
+		let own = &its[..1];
+		let plan = match &state.plan {
+			Some(look) if owner_of(read, project, look)? == its[0] => {
+				Some(look.clone())
+			}
+			_ => plan_page::look(read, whose, own, now, &mut known.kept)?
+				.map(|it| it.0),
+		};
+		of_one = Some((its, plan));
+	}
+	let at_hand = match &of_one {
+		Some((_, plan)) => plan,
+		None => &state.plan,
+	};
 	let picked = match wanted.plan {
-		Some(id) if state.plan.as_ref().is_none_or(|it| it.plan.id != id) => {
+		Some(id) if at_hand.as_ref().is_none_or(|it| it.plan.id != id) => {
 			plan::load(read, project, id)?
 		}
 		_ => None,
@@ -332,7 +365,11 @@ fn look(
 	let picked = picked
 		.map(|it| look_at(read, (home, project), it, now, known))
 		.transpose()?;
-	let shown = picked.or_else(|| state.plan.clone());
+	let shown = picked.or_else(|| at_hand.clone());
+	let planner = shown
+		.as_ref()
+		.map(|look| owner_of(read, project, look))
+		.transpose()?;
 	let mut plans = None;
 	if wanted.lists_plans {
 		plans = Some(all_plans(read, (home, project), &state, now, known)?);
@@ -356,7 +393,16 @@ fn look(
 		.cleans
 		.map(|age| cleanup::look(read, home, project, age, now))
 		.transpose()?;
-	Ok(Found {
+	let mut found = Found {
+		of_chat: None,
+		alone: None,
+		names: shown::names(&sessions),
+		planner,
+		other_plans: plan::all_open(read)?
+			.iter()
+			.filter(|it| it.project == *project)
+			.count()
+			.saturating_sub(1),
 		cleanup,
 		load: None,
 		newer: None,
@@ -390,7 +436,34 @@ fn look(
 			size_of(&logs),
 		),
 		state,
-	})
+	};
+	if let (Some(chat), Some((its, plan))) = (&wanted.chat, of_one) {
+		let of_chat = shown::alone(&found, (chat, its), plan);
+		found.of_chat = Some(Box::new(of_chat));
+	}
+	Ok(found)
+}
+
+/// The session that has the plan now; none where it is closed.
+fn owner_of(read: &Connection, project: &str, look: &Look) -> Result<String> {
+	let all = plan::all_open(read)?;
+	let its = all
+		.into_iter()
+		.find(|it| it.project == project && it.id == look.plan.id);
+	Ok(its.map(|it| it.owner).unwrap_or_default())
+}
+
+impl Found {
+	/// What the board shows: the work of one chat, where the person picked one
+	/// and it is known, or else that of all.
+	pub(crate) fn on_board(&self) -> &Self {
+		self.of_chat.as_deref().unwrap_or(self)
+	}
+
+	/// The name of the chat that coordinates something, where there are several.
+	pub(crate) fn chat_of(&self, session: &str) -> Option<&str> {
+		self.names.get(session).map(String::as_str)
+	}
 }
 
 /// The titles of a piece's tickets, asked for anew now and then.

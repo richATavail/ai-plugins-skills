@@ -1142,12 +1142,12 @@ pub fn for_successor(
 		return Ok(String::new());
 	};
 	let mut page = Page::default();
-	let label = session::find(read, former)?
-		.map_or_else(|| "?".into(), |it| it.label());
+	let whose = session::find(read, former)?
+		.map_or_else(|| "session before".into(), |it| it.in_words());
 	page.add(
 		"from",
 		[format!(
-			"you go on with the work of the session of {label}. Its agents ended \
+			"you go on with the work of the {whose}. Its agents ended \
 			 with it, unless it still runs"
 		)],
 	);

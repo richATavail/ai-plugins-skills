@@ -25,6 +25,7 @@ use super::{
 	paint::{Drawn, Key, Tab},
 	painting::{self, Painting},
 	screens::{job_of, targets, to_acknowledge},
+	shown::Pick,
 };
 use crate::{
 	cleanup::{self, Age, Part},
@@ -66,6 +67,8 @@ pub(crate) enum Screen {
 	Cleanup,
 	/// The sessions.
 	Sessions,
+	/// What the board can show.
+	Shown,
 	/// What happened.
 	Happened,
 	/// The projects.
@@ -324,8 +327,8 @@ pub(crate) struct Control {
 	pub(crate) plan: Option<PlanId>,
 	/// Which of the ledger's items the board shows.
 	pub(crate) tab: Tab,
-	/// Whether the board shows what the ledger has in every topic.
-	pub(crate) has_all_topics: bool,
+	/// What the board shows.
+	pub(crate) shown: Pick,
 	/// Whose looks are shown: the place of a tool, or the one after them for
 	/// all.
 	pub(crate) paints: usize,
@@ -371,7 +374,7 @@ impl Control {
 	/// At the board.
 	pub(crate) fn new(project: &str) -> Self {
 		Self {
-			has_all_topics: false,
+			shown: Pick::All,
 			paints: 0,
 			plan: None,
 			screen: Screen::Board,
@@ -405,6 +408,24 @@ impl Control {
 			Screen::Piece(id) => Some(id),
 			_ => None,
 		}
+	}
+
+	/// The chat whose work the board shows alone.
+	pub(crate) fn chat(&self) -> Option<String> {
+		match &self.shown {
+			Pick::Chat(id) => Some(id.clone()),
+			_ => None,
+		}
+	}
+
+	/// Has the board show this, and goes there.
+	fn show(&mut self, pick: Pick) {
+		self.shown = pick;
+		self.screen = Screen::Board;
+		self.back.clear();
+		self.selected = None;
+		self.surprised = None;
+		self.drawn.scroll = 0;
 	}
 
 	/// The piece that is shown, or from which this screen was come to.
@@ -908,6 +929,16 @@ impl Control {
 			Key::Tree(folder) if self.screen == Screen::Worktrees => {
 				self.go(Screen::Worktree(folder));
 			}
+			Key::Pick(pick) => self.show(pick),
+			Key::Session(id) => {
+				let mut all = found.sessions.iter();
+				if all.any(|it| it.session.id == id && it.has_work) {
+					self.show(Pick::Chat(id));
+				} else {
+					let words = "It coordinates no work that could be shown.";
+					self.say(words, false);
+				}
+			}
 			Key::Plan(id) => {
 				self.plan = Some(id);
 				self.go_back();
@@ -956,8 +987,7 @@ impl Control {
 			| Key::Offer(_)
 			| Key::Line(_)
 			| Key::FollowUp(_)
-			| Key::Approval(_)
-			| Key::Session(_) => {}
+			| Key::Approval(_) => {}
 		}
 		None
 	}
@@ -1248,6 +1278,13 @@ impl Control {
 			}
 			KeyCode::Tab => self.next_box(false),
 			KeyCode::BackTab => self.next_box(true),
+			KeyCode::Esc | KeyCode::Backspace
+				if self.screen == Screen::Board =>
+			{
+				if self.shown != Pick::All {
+					self.show(Pick::All);
+				}
+			}
 			KeyCode::Esc | KeyCode::Backspace => self.go_back(),
 			KeyCode::Char('?') => self.toggle(Screen::Help),
 			KeyCode::Char('p') => self.toggle(Screen::Plan),
@@ -1279,8 +1316,13 @@ impl Control {
 			}
 			KeyCode::Char('l') => self.pick(self.tab.next(false), found),
 			KeyCode::Char('L') => self.pick(self.tab.next(true), found),
-			KeyCode::Char('T') if self.screen == Screen::Board => {
-				self.has_all_topics = !self.has_all_topics;
+			KeyCode::Char('T')
+				if matches!(self.screen, Screen::Board | Screen::Shown) =>
+			{
+				self.toggle(Screen::Shown);
+				if self.screen == Screen::Shown {
+					self.selected = Some(Key::Pick(self.shown.clone()));
+				}
 			}
 			KeyCode::Char('v') => {
 				self.is_stacked = Some(!self.stands_stacked);
@@ -1426,7 +1468,7 @@ impl Control {
 			}
 			(KeyCode::Char('a'), _) => return self.acknowledge(found),
 			(KeyCode::Char('A'), _) => {
-				let all = to_acknowledge(found);
+				let all = to_acknowledge(found.on_board());
 				if all.is_empty() {
 					self.say("Nothing finished is left to acknowledge.", false);
 					return None;
@@ -1434,8 +1476,8 @@ impl Control {
 				let is_dropped = |look: &&crate::state::PieceLook| {
 					matches!(look.standing.stage, Stage::Dropped(_))
 				};
-				let dropped =
-					found.state.finished.iter().filter(is_dropped).count();
+				let dropped = found.on_board().state.finished.iter();
+				let dropped = dropped.filter(is_dropped).count();
 				let dropped = if dropped > 0 {
 					format!(", {dropped} of them dropped")
 				} else {

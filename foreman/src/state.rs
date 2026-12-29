@@ -192,6 +192,8 @@ pub struct State {
 	pub asked: Vec<ledger::Asked>,
 	/// Which of the questions and tickets are of the work here.
 	pub scope: Scope,
+	/// The ledger's topic of each session that is in one, where that tells.
+	pub topics: HashMap<String, String>,
 	/// Why a part is missing, a line for each.
 	pub troubles: Vec<String>,
 	/// Whether the reviews could not be read this time.
@@ -363,6 +365,9 @@ pub struct Scope {
 	pub topics: Option<Vec<String>>,
 	/// Whether the ledger tells the topics of tickets.
 	pub has_tickets: bool,
+	/// Whether it is the work of one chat alone: what another asked is not of
+	/// it then, though it were in the same topic.
+	pub is_one_chat: bool,
 }
 
 impl Scope {
@@ -384,9 +389,9 @@ impl Scope {
 	#[must_use]
 	pub fn has_question(&self, question: &Question) -> bool {
 		let decision = &question.decision;
+		let topic = decision.topic.as_ref().filter(|_| !self.is_one_chat);
 		!question.holds.is_empty()
-			|| self
-				.has(decision.topic.as_ref(), Some(&decision.raised_by_session))
+			|| self.has(topic, Some(&decision.raised_by_session))
 	}
 
 	/// The same of a ticket; all are where the ledger does not tell.
@@ -434,6 +439,7 @@ impl Scope {
 			})
 		};
 		Self {
+			is_one_chat: false,
 			sessions,
 			topics,
 			has_tickets,
@@ -1264,11 +1270,22 @@ pub fn look(
 	let whose = (&*asker.home, &*asker.project);
 	// Not of those whose work went on: what they began since is their own. Who
 	// asks for nothing whole does not go by it, and it takes the tracker.
-	let mine: Vec<String> = at_hand
+	let mut mine: Vec<String> = at_hand
 		.iter()
 		.filter(|id| !formers.contains(id) || me.is_none())
 		.cloned()
 		.collect();
+	// The person's view shows the plan that was made last, and not that of
+	// whichever chat was heard of last, which changes with every sign of life.
+	if me.is_none() {
+		let plans = crate::plan::all_open(store.read())?;
+		mine.sort_by_key(|id| {
+			let is_its = |it: &crate::plan::Kept| {
+				it.owner == *id && it.project == asker.project
+			};
+			plans.iter().position(is_its).unwrap_or(usize::MAX)
+		});
+	}
 	let planned = if whole == Whole::Landings {
 		None
 	} else {
@@ -1291,6 +1308,10 @@ pub fn look(
 	}
 	let from_ledger = links.ledger.read().cloned().unwrap_or_default();
 	let scope = Scope::of(asker, at_hand, &from_ledger, now);
+	let topics = from_ledger.chats.iter().flatten();
+	let topics = topics
+		.filter_map(|it| Some((it.id.clone(), it.topic.clone()?)))
+		.collect();
 	let ledger::Found {
 		decisions,
 		tickets,
@@ -1382,6 +1403,7 @@ pub fn look(
 		tickets,
 		asked,
 		scope,
+		topics,
 		troubles,
 		are_reviews_failing: matches!(links.reviews, Link::Failed(_)),
 		open_reviews: links

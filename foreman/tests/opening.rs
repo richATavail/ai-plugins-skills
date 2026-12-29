@@ -75,8 +75,10 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		 ALTER TABLE jobs DROP COLUMN said;
 		 ALTER TABLE pieces DROP COLUMN cleaned_at;
 		 ALTER TABLE waves DROP COLUMN cleaned_at;";
-	let eleventh = "DROP TABLE workers;";
+	let eleventh = "DROP TABLE workers;
+		 ALTER TABLE sessions DROP COLUMN name;";
 	let tenth = "DROP TABLE workers;
+		 ALTER TABLE sessions DROP COLUMN name;
 		 ALTER TABLE jobs DROP COLUMN token; DROP TABLE computers;
 		 ALTER TABLE jobs DROP COLUMN bring;";
 	let ninth = format!("{tenth}ALTER TABLE jobs DROP COLUMN busy;");

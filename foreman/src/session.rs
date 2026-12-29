@@ -6,13 +6,16 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{
 	happened, running,
-	text::{Moment, tokens},
+	text::{Moment, clip, line, tokens},
 	trouble::{Result, refused},
 };
 
 /// After how many seconds without a sign of life a session counts as gone.
 /// The plugin gives one at least every minute.
 pub const GONE_AFTER: u64 = 10 * 60;
+
+/// How long the name of a session is shown at most.
+const LONGEST_NAME: usize = 40;
 
 /// How much of its context a session has used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +53,9 @@ impl Context {
 pub struct Session {
 	/// Claude's own ID of it.
 	pub id: String,
+	/// What Claude Code calls it, or called it last; `None` where that was never
+	/// known.
+	pub name: Option<String>,
 	/// When it was first heard of.
 	pub began_at: Moment,
 	/// When it last gave a sign of life.
@@ -80,10 +86,29 @@ impl Session {
 		self.id.get(..8).unwrap_or(&self.id)
 	}
 
-	/// What a person knows it by: when it began.
+	/// When it began, by which a person knows one without a name.
 	#[must_use]
 	pub fn label(&self) -> String {
 		self.began_at.full()
+	}
+
+	/// What a person knows it by, for a line of its own: its name, or else when
+	/// it began.
+	#[must_use]
+	pub fn called(&self) -> String {
+		self.name.as_deref().map_or_else(
+			|| format!("Session of {}", self.label()),
+			|name| clip(&line(name), LONGEST_NAME),
+		)
+	}
+
+	/// The same within a sentence, after `the`.
+	#[must_use]
+	pub fn in_words(&self) -> String {
+		self.name.as_ref().map_or_else(
+			|| format!("session of {}", self.label()),
+			|_| format!("session \"{}\"", self.called()),
+		)
 	}
 
 	/// Whether nothing was heard of it for long, though it did not end.
@@ -114,7 +139,7 @@ impl Session {
 
 /// The columns that [`session_of`] reads.
 const SESSION: &str = "id, began_at, seen_at, ended_at, is_on, tokens, window,
-	compacted_at, kept, kept_at, given_to, taken_from";
+	compacted_at, kept, kept_at, given_to, taken_from, name";
 
 /// A session from a row of [`SESSION`].
 fn session_of(row: &Row<'_>) -> rusqlite::Result<Session> {
@@ -139,6 +164,7 @@ fn session_of(row: &Row<'_>) -> rusqlite::Result<Session> {
 		kept: kept.zip(kept_at.map(Moment)),
 		given_to: row.get(10)?,
 		taken_from: row.get(11)?,
+		name: row.get(12)?,
 		still_runs: false,
 	})
 }
@@ -196,8 +222,22 @@ fn recorded(read: &Connection, project: &str) -> Result<Vec<Session>> {
 	Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// A project's sessions, those heard of last first. Of those not heard for long
-/// it is looked up whether their Claude Code still runs.
+/// Keeps what Claude Code calls a session, which it does not say of one that
+/// has ended.
+///
+/// # Errors
+/// That it could not be written.
+pub fn name(write: &Connection, id: &str, name: &str) -> Result<()> {
+	write.execute(
+		"UPDATE sessions SET name = ?2 WHERE id = ?1 AND name IS NOT ?2",
+		params![id, name],
+	)?;
+	Ok(())
+}
+
+/// A project's sessions, those heard of last first, as Claude Code calls them
+/// now. Of those not heard for long it is looked up whether their Claude Code
+/// still runs.
 ///
 /// # Errors
 /// That they could not be read.
@@ -208,13 +248,17 @@ pub fn all(
 	now: Moment,
 ) -> Result<Vec<Session>> {
 	let mut all = recorded(read, project)?;
-	if all.iter().any(|it| it.is_unheard(now)) {
-		let running = running::all(home);
-		for session in all.iter_mut().filter(|it| it.is_unheard(now)) {
-			session.still_runs = running
-				.iter()
-				.any(|it| it.session_id == session.id && it.is_there());
+	if all.is_empty() {
+		return Ok(all);
+	}
+	let running = running::all(home);
+	for session in &mut all {
+		let mut its = running.iter().filter(|it| it.session_id == session.id);
+		if let Some(name) = its.clone().find_map(running::Running::named) {
+			session.name = Some(name.to_owned());
 		}
+		session.still_runs =
+			session.is_unheard(now) && its.any(running::Running::is_there);
 	}
 	Ok(all)
 }

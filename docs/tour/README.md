@@ -123,7 +123,7 @@ The work that you acknowledged. Nothing is deleted when it leaves the board.
 ![The sessions: one chat, with its open pieces, follow-ups and agents](sessions.svg)
 
 The chats that coordinate work in this project, with how full each one's context is. When a chat is gone for good, give its work to another
-with `g`. `P` shows your other projects.
+with `g`. Enter shows the work of one chat alone on the board; Esc there goes back to all. `P` shows your other projects.
 
 ## This computer
 

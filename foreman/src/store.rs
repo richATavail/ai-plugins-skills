@@ -483,6 +483,7 @@ CREATE TABLE workers (
   told_at INTEGER
 );
 CREATE INDEX workers_of ON workers (project, ended_at);
+ALTER TABLE sessions ADD COLUMN name TEXT;
 PRAGMA user_version = 12;
 ",
 ];
