@@ -11,6 +11,7 @@
 
 use std::{
 	collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
+	path::Path,
 	process::{Command, Stdio},
 	thread,
 	time::{Duration, Instant},
@@ -140,6 +141,35 @@ pub fn name(pid: u32) -> Option<String> {
 		ProcessRefreshKind::nothing().without_tasks(),
 	);
 	system.process(pid).map(name_of)
+}
+
+/// The programs that work in a folder or beneath it, `zsh (812)`: as far as the
+/// system tells, which it does of the person's own.
+#[must_use]
+pub fn within(folder: &Path) -> Vec<String> {
+	let Some(mut system) = system() else {
+		return Vec::new();
+	};
+	system.refresh_processes_specifics(
+		ProcessesToUpdate::All,
+		true,
+		ProcessRefreshKind::nothing()
+			.without_tasks()
+			.with_cwd(UpdateKind::Always),
+	);
+	let mut found: Vec<(u32, String)> = system
+		.processes()
+		.values()
+		.filter(|it| is_live(it))
+		.filter(|it| it.cwd().is_some_and(|at| at.starts_with(folder)))
+		.map(|it| {
+			let name = crate::text::line(&it.name().to_string_lossy());
+			(it.pid().as_u32(), name)
+		})
+		.collect();
+	found.sort_unstable();
+	let named = found.into_iter();
+	named.map(|(pid, name)| format!("{name} ({pid})")).collect()
 }
 
 /// The name of this very process, with the start of the computer it is of.

@@ -107,6 +107,12 @@ that the page judges right. It is for the person alone; an agent cannot do it.
 - Neither is offered for one that is in use or has work that is only there, nor for the
   main checkout. All of it is looked at again right before deleting.
 
+**What building it showed.** `git worktree remove` without force refuses for files that are not committed, but it deletes
+what git ignores without a word: a `.env`, data, even a whole repository in an ignored folder. So the question names
+those, and a repository or another worktree within has it refused. The same goes for a commit that no branch has, which can be where
+the work landed by a squash. Programs that are at work in the folder are named and do not stop it, since an idle
+shell would; one that comes after the question does.
+
 ## Ways to do it
 
 1. **A page that counts when asked** (recommended). Costs nothing otherwise. The

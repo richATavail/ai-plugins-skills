@@ -4,6 +4,7 @@
 //! It is looked at when somebody asks, and never by itself. Where it cannot be
 //! told whether work would be lost with one, it is not called free.
 
+pub mod removal;
 pub mod size;
 
 use std::{
@@ -330,6 +331,30 @@ fn stand(
 	tree
 }
 
+/// Says how the worktrees of a project stand, or `only` the one in this folder.
+/// With them come the folders of all.
+fn stands(
+	read: &Connection,
+	home: &Path,
+	project: &str,
+	only: Option<&str>,
+) -> Result<(Vec<Tree>, Vec<String>)> {
+	let root = Path::new(project);
+	let listed = git::listed(root)?;
+	let known = Known::look(read, home, project)?;
+	let folders: Vec<String> =
+		listed.iter().map(|it| it.folder.clone()).collect();
+	let trees: Vec<Tree> = listed
+		.iter()
+		.enumerate()
+		// A bare repository stands first and has no files.
+		.filter(|(_, one)| !one.is_bare)
+		.filter(|(_, one)| only.is_none_or(|it| it == one.folder))
+		.map(|(at, one)| stand(root, one, at == 0, &folders, &known))
+		.collect();
+	Ok((trees, folders))
+}
+
 /// Looks at every worktree of a project, with the sizes that are kept: how each
 /// stands, those that stand alike the largest first.
 ///
@@ -340,18 +365,7 @@ pub fn look(
 	home: &Path,
 	project: &str,
 ) -> Result<Vec<Tree>> {
-	let root = Path::new(project);
-	let listed = git::listed(root)?;
-	let known = Known::look(read, home, project)?;
-	let folders: Vec<String> =
-		listed.iter().map(|it| it.folder.clone()).collect();
-	let mut trees: Vec<Tree> = listed
-		.iter()
-		.enumerate()
-		// A bare repository stands first and has no files.
-		.filter(|(_, one)| !one.is_bare)
-		.map(|(at, one)| stand(root, one, at == 0, &folders, &known))
-		.collect();
+	let (mut trees, _) = stands(read, home, project, None)?;
 	with_sizes(&mut trees, home);
 	Ok(trees)
 }

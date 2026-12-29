@@ -1803,6 +1803,58 @@ fn the_worktrees_are_counted_once_their_page_is_open() {
 	shown.quit();
 }
 
+/// What a free worktree takes can be deleted there, after a yes to what is
+/// named; and of one that is in use nothing.
+#[test]
+fn a_free_worktree_is_cleared_and_removed_after_a_yes() {
+	let project = Project::new();
+	let side = project.piece("Side", "side", 1);
+	let done = project.piece("Done", "done", 1);
+	project.merge("done");
+	project.tool("state", json!({}));
+	let exclude = project.ground.root.join(".git/info");
+	fs::create_dir_all(&exclude).expect("it is made");
+	fs::write(exclude.join("exclude"), "target/\n.env\n").expect("written");
+	for tree in [&side, &done] {
+		let built = tree.join("target");
+		fs::create_dir(&built).expect("it is made");
+		fs::write(built.join("CACHEDIR.TAG"), "x").expect("it is written");
+		fs::write(built.join("big"), vec![7; 3_000_000]).expect("written");
+	}
+	fs::write(done.join(".env"), "KEY=1").expect("it is written");
+	let mut shown = Shown::of(&project.ground, (120, 40), None);
+	shown.see("In development");
+	shown.press("w");
+	shown.see("counted just now");
+	shown.press("d");
+	shown.see("is left as it is, in use");
+	shown.press("D");
+	shown.see("is left as it is, in use");
+	shown.press(DOWN);
+	shown.press("d");
+	let text = shown.see("Delete the build folders of tree done");
+	assert!(text.contains("target (3"), "{text}");
+	shown.press("n");
+	shown.see("Left as it is");
+	assert!(done.join("target/big").exists());
+	shown.press("d");
+	shown.see("Delete the build folders of tree done");
+	shown.press("y");
+	shown.see("Deleted: the build folders of tree done");
+	assert!(!done.join("target").exists());
+	assert!(done.join(".env").exists() && side.join("target/big").exists());
+
+	shown.press("D");
+	let text = shown.see("Remove the worktree tree done");
+	assert!(text.contains("Its branch done stays"), "{text}");
+	assert!(text.contains("NO copy of these"), "{text}");
+	assert!(text.contains(".env"), "{text}");
+	shown.press("y");
+	shown.see("Deleted: the worktree tree done");
+	assert!(!done.exists() && side.exists());
+	shown.quit();
+}
+
 /// The settings of all three tools are on one page, each with whose word it
 /// is, and lead to the line of their file.
 #[test]

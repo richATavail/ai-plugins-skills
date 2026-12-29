@@ -14,6 +14,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use tool_screen::settings::Listing;
 
 use super::{
+	control::Round,
 	load::{Load, Scale},
 	trees::{Looking, Seen},
 };
@@ -157,9 +158,9 @@ pub(crate) struct Wanted {
 	pub(crate) weighs: bool,
 	/// Whether it is wanted if a newer foreman stands in this one's place.
 	pub(crate) helps: bool,
-	/// How often the worktrees were asked for anew; `None` where they are not
+	/// Which look at the worktrees is wanted; `None` where they are not
 	/// shown.
-	pub(crate) trees: Option<u32>,
+	pub(crate) trees: Option<Round>,
 	/// Whether the settings are shown.
 	pub(crate) sets: bool,
 }

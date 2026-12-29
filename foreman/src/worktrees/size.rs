@@ -37,6 +37,10 @@ pub struct Size {
 	pub all: u64,
 	/// The build folders in it, the largest first.
 	pub builds: Vec<Build>,
+	/// What else git leaves out of everything, from the worktree's folder on: of
+	/// that it has no copy.
+	#[serde(default)]
+	pub left_out: Vec<String>,
 }
 
 impl Size {
@@ -131,13 +135,38 @@ fn taken(file: &fs::Metadata, _: &mut HashSet<(u64, u64)>) -> Option<u64> {
 	Some(file.len())
 }
 
-/// Whether a build tool made a folder, by what it holds: Cargo and others mark
-/// theirs so, and Python its environments.
+/// The files by which a folder is known for one that a build tool made: Cargo
+/// and others mark theirs so, and Python its environments.
+pub(super) const MARKS: [&str; 2] = ["CACHEDIR.TAG", "pyvenv.cfg"];
+
+/// Whether a build tool made a folder, by what it holds.
 fn is_marked(entries: &[fs::DirEntry]) -> bool {
-	entries.iter().any(|it| {
-		let name = it.file_name();
-		name == "CACHEDIR.TAG" || name == "pyvenv.cfg"
-	})
+	entries
+		.iter()
+		.any(|it| MARKS.iter().any(|mark| it.file_name() == *mark))
+}
+
+/// Whether a build tool made this folder, or the settings name it as one.
+pub(super) fn is_build(folder: &Path, named: &[String]) -> bool {
+	let entries = |folder: &Path| -> Vec<fs::DirEntry> {
+		let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+		entries.collect()
+	};
+	let (Some(name), Some(above)) = (folder.file_name(), folder.parent())
+	else {
+		return false;
+	};
+	let name = name.to_string_lossy();
+	named.iter().any(|it| *it == name)
+		|| is_marked(&entries(folder))
+		|| is_beside_its_tool(&name, &entries(above))
+}
+
+/// Those of some files and folders that are no build folder, nor in one.
+pub(super) fn beside_builds(all: &[String], builds: &[Build]) -> Vec<String> {
+	let is_built =
+		|name: &str| builds.iter().any(|it| super::is_within(&it.name, name));
+	all.iter().filter(|it| !is_built(it)).cloned().collect()
 }
 
 /// Whether a build tool made the folder of this name, by what lies beside it.
@@ -231,9 +260,12 @@ pub fn count(
 	builds.sort_by(|one, other| {
 		other.bytes.cmp(&one.bytes).then(one.name.cmp(&other.name))
 	});
+	let aside = git::aside(folder).map(|it| it.ignored).unwrap_or_default();
+	let left_out = beside_builds(&aside, &builds);
 	Some(Size {
 		at: now.0,
 		all,
 		builds,
+		left_out,
 	})
 }

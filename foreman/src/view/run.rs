@@ -58,6 +58,7 @@ use crate::{
 	store::Store,
 	text::{Moment, counted, line},
 	trouble::Result,
+	worktrees::removal::{self, Removal, What},
 };
 
 /// How long is waited for a key before looking whether anything is new.
@@ -121,6 +122,10 @@ enum Came {
 	Files(Asked, Vec<Place>),
 	/// This is to be said of it, and whether it is bad.
 	Said(String, bool),
+	/// This can go of a worktree, or why it cannot.
+	Weighed(Asked, Result<Removal>),
+	/// It was deleted, or why not.
+	Deleted(Result<String>),
 	/// The text of a bead.
 	Bead {
 		/// Where it was asked for.
@@ -370,7 +375,28 @@ impl Running {
 						text,
 					});
 				}
-				Came::Files(..) | Came::Bead { .. } => {}
+				Came::Weighed(from, weighed)
+					if from == here && self.control.over.is_none() =>
+				{
+					self.control.notice = None;
+					match weighed {
+						Ok(it) => {
+							let question = it.question();
+							let act = Act::Delete(Box::new(it));
+							self.control.ask(question, act);
+						}
+						Err(why) => self.control.say(why.to_string(), true),
+					}
+				}
+				Came::Deleted(done) => {
+					self.control.deleting = None;
+					self.control.look_at_trees_again();
+					match done {
+						Ok(said) => self.control.say(said, false),
+						Err(why) => self.control.say(why.to_string(), true),
+					}
+				}
+				Came::Files(..) | Came::Bead { .. } | Came::Weighed(..) => {}
 			}
 		}
 		has_any
@@ -500,6 +526,38 @@ impl Running {
 				Err(why) => Came::Said(format!("{id} not read: {why}"), true),
 			};
 			let _ = tell.send(came);
+		});
+	}
+
+	/// Looks beside the view whether this can go of a worktree, to ask the
+	/// person.
+	fn weigh(&mut self, folder: String, what: What) {
+		if self.control.deleting.is_some() {
+			self.control.say("One is being deleted: wait for it.", true);
+			return;
+		}
+		let (home, record) = (self.home.clone(), self.record.clone());
+		let project = self.wanted.project.clone();
+		let (tell, from) = (self.tell.clone(), self.here());
+		self.control.say("Looking at it once more …", false);
+		thread::spawn(move || {
+			let weighed = Store::open(&record).and_then(|store| {
+				let of = (&*folder, what);
+				removal::prepare(store.read(), &home, &project, of)
+			});
+			let _ = tell.send(Came::Weighed(from, weighed));
+		});
+	}
+
+	/// Deletes beside the view what the person said yes to: that can take
+	/// minutes.
+	fn delete(&mut self, removal: Removal) {
+		self.control.deleting = Some(removal.folder.clone());
+		self.control.say("Deleting …", false);
+		let (home, record) = (self.home.clone(), self.record.clone());
+		let tell = self.tell.clone();
+		thread::spawn(move || {
+			let _ = tell.send(Came::Deleted(removal.run(&home, &record)));
 		});
 	}
 
@@ -774,15 +832,26 @@ impl Running {
 		all.extend(flags.map(|(project, piece)| {
 			named(&format!("the flag on {piece}"), project)
 		}));
-		if all.is_empty() {
+		let deletes = self.control.deleting.is_some();
+		if all.is_empty() && !deletes {
 			return self.lose();
 		}
 		all.sort();
-		let question = format!(
-			"You typed something and did not send it, for {}. Quit, and lose \
-			 that?",
-			all.join(", ")
-		);
+		let mut question = String::new();
+		if deletes {
+			question.push_str(
+				"Something of a worktree is still being deleted. If you quit, \
+				 the rest of it may stay. ",
+			);
+		}
+		question.push_str(&match &*all {
+			[] => "Quit?".to_owned(),
+			all => format!(
+				"You typed something and did not send it, for {}. Quit, and \
+				 lose that?",
+				all.join(", ")
+			),
+		});
 		self.tabs.go(At::Foreman);
 		self.control.ask(question, Act::Lose);
 		true
@@ -938,6 +1007,14 @@ impl Running {
 			}
 			Act::File(place) => {
 				self.open_file(place);
+				return Ok(true);
+			}
+			Act::Weigh(folder, what) => {
+				self.weigh(folder, what);
+				return Ok(true);
+			}
+			Act::Delete(removal) => {
+				self.delete(*removal);
 				return Ok(true);
 			}
 			Act::Bead(id) => {

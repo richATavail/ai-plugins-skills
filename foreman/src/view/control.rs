@@ -29,6 +29,7 @@ use crate::{
 	plan::PlanId,
 	stage::Stage,
 	text::{clip, counted, line},
+	worktrees::removal::{Removal, What},
 };
 
 /// How long a key that changes something is not taken after the list changed
@@ -192,6 +193,10 @@ pub(crate) enum Act {
 	Copy(bool),
 	/// To delete these parts of finished work.
 	Clean(Vec<Part>, Age),
+	/// To look whether this is to go of the worktree in this folder, and ask.
+	Weigh(String, What),
+	/// To delete it, as the question had it.
+	Delete(Box<Removal>),
 	/// To show another project.
 	Go(String),
 }
@@ -259,6 +264,25 @@ impl Picked {
 	}
 }
 
+/// A look at the worktrees.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Round {
+	/// Its number since their page was opened.
+	number: u32,
+	/// Whether all are counted in it, and not only those that never were.
+	pub(crate) counts_all: bool,
+}
+
+impl Round {
+	/// The one after it.
+	const fn next(self, counts_all: bool) -> Self {
+		Self {
+			number: self.number + 1,
+			counts_all,
+		}
+	}
+}
+
 /// Where the person is.
 #[derive(Debug, Clone)]
 pub(crate) struct Control {
@@ -285,9 +309,10 @@ pub(crate) struct Control {
 	pub(crate) search: String,
 	/// What was picked to be deleted.
 	pub(crate) picked: Picked,
-	/// How often the worktrees were to be counted anew since their page was
-	/// opened.
-	pub(crate) round: u32,
+	/// Which look at the worktrees is wanted.
+	pub(crate) round: Round,
+	/// The worktree of which something is being deleted, by its folder.
+	pub(crate) deleting: Option<String>,
 	/// Whether the settings are shown that nobody set.
 	pub(crate) has_defaults: bool,
 	/// How the person wants the boxes, where they said.
@@ -325,7 +350,8 @@ impl Control {
 			notice: None,
 			search: String::new(),
 			picked: Picked::default(),
-			round: 0,
+			round: Round::default(),
+			deleting: None,
 			has_defaults: false,
 			is_stacked: None,
 			stands_stacked: false,
@@ -416,6 +442,7 @@ impl Control {
 			drafts: std::mem::take(&mut self.drafts),
 			is_first: false,
 			is_stacked: self.is_stacked,
+			deleting: self.deleting.take(),
 			..Self::new(project)
 		};
 	}
@@ -566,6 +593,20 @@ impl Control {
 			Some(Key::Piece(id) | Key::Flag(id)) => Some(*id),
 			_ => self.piece(),
 		}
+	}
+
+	/// The worktree that is shown whole or selected, by its folder.
+	fn tree(&self) -> Option<String> {
+		match (&self.screen, &self.selected) {
+			(Screen::Worktree(folder), _)
+			| (Screen::Worktrees, Some(Key::Tree(folder))) => Some(folder.clone()),
+			_ => None,
+		}
+	}
+
+	/// Has the worktrees looked at once more, as something of one is gone.
+	pub(crate) fn look_at_trees_again(&mut self) {
+		self.round = self.round.next(false);
 	}
 
 	/// Whether the person is typing.
@@ -1031,7 +1072,7 @@ impl Control {
 			KeyCode::Char('m') => self.toggle(Screen::Load),
 			KeyCode::Char(',') => self.toggle(Screen::Settings),
 			KeyCode::Char('w') => {
-				self.round = 0;
+				self.round = Round::default();
 				self.toggle(Screen::Worktrees);
 			}
 			KeyCode::Char('r')
@@ -1040,7 +1081,7 @@ impl Control {
 					Screen::Worktrees | Screen::Worktree(_)
 				) =>
 			{
-				self.round += 1;
+				self.round = self.round.next(true);
 			}
 			KeyCode::Char('l')
 				if matches!(self.screen, Screen::Plan | Screen::Plans) =>
@@ -1170,6 +1211,7 @@ impl Control {
 						| 't'
 						| 'e'
 						| 'd'
+						| 'D'
 						| 'o'
 						| 'n'
 				)
@@ -1268,6 +1310,12 @@ impl Control {
 					 for nothing, and the orchestrator has to ask again."
 				);
 				self.ask(question, Act::End(id));
+			}
+			(KeyCode::Char('d'), _) if self.tree().is_some() => {
+				return self.tree().map(|it| Act::Weigh(it, What::Builds));
+			}
+			(KeyCode::Char('D'), _) if self.tree().is_some() => {
+				return self.tree().map(|it| Act::Weigh(it, What::Whole));
 			}
 			(KeyCode::Char('d'), Some(Key::FollowUp(id))) => {
 				self.ask("Call this follow-up off?", Act::CallOff(id));

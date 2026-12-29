@@ -2494,7 +2494,11 @@ fn help(newer: Option<&str>) -> Vec<Band> {
 			"s",
 			"shows what happened, and your standing approvals; e ends one",
 		),
-		("d", "calls off a follow-up"),
+		(
+			"d, D",
+			"d calls off a follow-up; at a free worktree d deletes its build \
+		       folders, and D the whole of it",
+		),
 		("l, L", "the ledger's next tab, or the one before"),
 		("g", "the plan of the work, and back; l there has all plans"),
 		("T", "the ledger of every topic, or only of the work here"),
@@ -2570,6 +2574,10 @@ const NEXT: Named = ("Tab next box", plain(KeyCode::Tab));
 const FILE: Named = letter("o open a file", 'o');
 /// To new sizes of the worktrees.
 const COUNT: Named = letter("r count anew", 'r');
+/// To less on the disk.
+const CLEAR: Named = letter("d delete builds", 'd');
+/// To one worktree less.
+const REMOVE: Named = letter("D remove it", 'D');
 /// To a flag.
 const FLAG: Named = letter("f flag", 'f');
 /// To acknowledge what is finished.
@@ -2658,10 +2666,12 @@ fn keys(screen: &Screen) -> Vec<Named> {
 		],
 		Screen::Programs(_) => vec![BACK, HELP, QUIT],
 		Screen::Worktrees => {
-			let open = letter("o open its folder", 'o');
-			vec![BACK, NEXT, OPEN, open, COUNT, HELP, QUIT]
+			let open = letter("o open folder", 'o');
+			vec![BACK, NEXT, OPEN, open, COUNT, CLEAR, REMOVE, HELP, QUIT]
 		}
-		Screen::Worktree(_) => vec![BACK, NEXT, FILE, COUNT, HELP, QUIT],
+		Screen::Worktree(_) => {
+			vec![BACK, NEXT, FILE, COUNT, CLEAR, REMOVE, HELP, QUIT]
+		}
 		Screen::Settings => {
 			let open = ("Enter open its file", OPEN.1);
 			let others = letter("s with the defaults, or without", 's');
@@ -3013,7 +3023,8 @@ pub(crate) fn sheet(
 			sets::all(&found.settings, control, room.wide)
 		}
 		(Screen::Worktrees, Some(found)) => {
-			trees::all(&found.trees, found.state.now, room.wide)
+			let deleting = control.deleting.as_deref();
+			trees::all(&found.trees, deleting, found.state.now, room.wide)
 		}
 		(Screen::Worktree(folder), Some(found)) => {
 			trees::one(&found.trees, folder, found.state.now)

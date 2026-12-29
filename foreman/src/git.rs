@@ -532,3 +532,58 @@ pub fn ignored(worktree: &Path, folders: &[&Path]) -> Vec<PathBuf> {
 	let found = folders.iter().filter(is_ignored);
 	found.map(|it| it.to_path_buf()).collect()
 }
+
+/// What lies in a worktree beside what git keeps.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Aside {
+	/// What it is told to leave out: files, and folders as a whole.
+	pub ignored: Vec<String>,
+	/// What it does not know.
+	pub unknown: Vec<String>,
+}
+
+/// Looks for what lies in a worktree that git has no copy of, from its folder
+/// on.
+///
+/// # Errors
+/// That git could not look.
+pub fn aside(worktree: &Path) -> Result<Aside> {
+	let asked = [
+		"status",
+		"--porcelain",
+		"-z",
+		"--ignored=matching",
+		"--untracked-files=normal",
+	];
+	let said = printed("status", command(worktree, &asked).output())?;
+	let mut aside = Aside::default();
+	let mut entries = said.split(|&byte| byte == 0);
+	while let Some(entry) = entries.next().filter(|one| one.len() > 3) {
+		// A renamed file's earlier name follows as an entry of its own.
+		if matches!(entry.first(), Some(b'R' | b'C')) {
+			entries.next();
+		}
+		let name = String::from_utf8_lossy(&entry[3..]);
+		let name = name.trim_end_matches('/').to_owned();
+		match &entry[..2] {
+			b"!!" => aside.ignored.push(name),
+			b"??" => aside.unknown.push(name),
+			_ => {}
+		}
+	}
+	Ok(aside)
+}
+
+/// Whether a branch has a commit, here or on a server.
+#[must_use]
+pub fn is_in_a_branch(root: &Path, commit: &str) -> bool {
+	let asked = [
+		"for-each-ref",
+		"--count=1",
+		"--contains",
+		commit,
+		"refs/heads",
+		"refs/remotes",
+	];
+	text(root, &asked).is_ok_and(|it| !it.is_empty())
+}

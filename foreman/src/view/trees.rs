@@ -11,6 +11,7 @@ use std::{
 };
 
 use super::{
+	control::Round,
 	looks::Tag,
 	paint::{Band, Key, Panel, Part, Row, part},
 	screens::{bare, muted, panel},
@@ -54,8 +55,8 @@ impl Seen {
 /// with this.
 #[derive(Debug)]
 pub(crate) struct Looking {
-	/// The project, and how often the person had asked for it anew.
-	of: (String, u32),
+	/// The project, and which look at it this is.
+	of: (String, Round),
 	/// What it found so far.
 	seen: Arc<Mutex<Seen>>,
 	/// Whether nobody wants it any more.
@@ -74,13 +75,12 @@ fn held(seen: &Mutex<Seen>) -> MutexGuard<'_, Seen> {
 }
 
 impl Looking {
-	/// Begins. `round` is how often the person asked for it anew; all are
-	/// counted then.
+	/// Begins.
 	pub(crate) fn new(
 		home: PathBuf,
 		record: PathBuf,
 		project: String,
-		round: u32,
+		round: Round,
 	) -> Self {
 		let seen = Arc::new(Mutex::new(Seen::default()));
 		let is_over = Arc::new(AtomicBool::new(false));
@@ -111,7 +111,7 @@ impl Looking {
 			};
 			// It is asked of each when its turn has come.
 			let is_due = |tree: &Tree| {
-				let is_due = round > 0 || tree.size.is_none();
+				let is_due = round.counts_all || tree.size.is_none();
 				if is_due {
 					show(Some(tree));
 				}
@@ -125,7 +125,7 @@ impl Looking {
 	}
 
 	/// Whether this is the look that is wanted.
-	pub(crate) fn is_of(&self, project: &str, round: u32) -> bool {
+	pub(crate) fn is_of(&self, project: &str, round: Round) -> bool {
 		self.of.0 == project && self.of.1 == round
 	}
 
@@ -152,12 +152,19 @@ fn ago(at: Moment, now: Moment) -> String {
 }
 
 /// The columns at the right of a worktree: its last commit, and its sizes.
-fn columns(tree: &Tree, seen: &Seen, now: Moment) -> Vec<Part> {
+fn columns(
+	tree: &Tree,
+	seen: &Seen,
+	deleting: Option<&str>,
+	now: Moment,
+) -> Vec<Part> {
 	let at = tree
 		.committed_at
 		.map_or_else(String::new, |at| ago(at, now));
 	let mut parts = vec![muted(format!("{at:>16}"))];
-	if seen.counting.as_ref() == Some(&tree.folder) {
+	if deleting == Some(&*tree.folder) {
+		parts.push(part(format!("{:>20}", "deleting …"), &[Tag::Running]));
+	} else if seen.counting.as_ref() == Some(&tree.folder) {
 		parts.push(part(format!("{:>20}", "counting …"), &[Tag::Running]));
 	} else if let Some(size) = &tree.size {
 		parts.push(bare(format!("{:>10}", on_disk(size.all))));
@@ -187,8 +194,14 @@ fn none(seen: &Seen) -> Vec<Band> {
 	vec![Band::Bare(Row::plain(vec![words]))]
 }
 
-/// The page with all of them.
-pub(crate) fn all(seen: &Seen, now: Moment, wide: u16) -> Vec<Band> {
+/// The page with all of them; `deleting` is the folder of the one of which
+/// something is being deleted.
+pub(crate) fn all(
+	seen: &Seen,
+	deleting: Option<&str>,
+	now: Moment,
+	wide: u16,
+) -> Vec<Band> {
 	let Some(trees) = &seen.trees else {
 		return none(seen);
 	};
@@ -244,7 +257,7 @@ pub(crate) fn all(seen: &Seen, now: Moment, wide: u16) -> Vec<Band> {
 				left.push(bare(whose));
 			}
 			let key = Key::Tree(tree.folder.clone());
-			rows.push(Row::of(&key, left, columns(tree, seen, now)));
+			rows.push(Row::of(&key, left, columns(tree, seen, deleting, now)));
 			if !tree.why.is_empty() {
 				let why = format!("  {}", tree.why.join(" · "));
 				rows.push(Row::plain(vec![part(why, &[Tag::Waiting])]));
@@ -317,8 +330,20 @@ pub(crate) fn one(seen: &Seen, folder: &str, now: Moment) -> Vec<Band> {
 		bands.push(Band::Bare(Row::plain(words)));
 		return bands;
 	};
+	if !size.left_out.is_empty() {
+		let row = |(at, name): (usize, &String)| {
+			let key = Key::Line(tree.files.len() + at);
+			Row::of(&key, vec![bare(line(name))], Vec::new())
+		};
+		let rows = size.left_out.iter().enumerate().map(row).collect();
+		let title = "Git leaves these out, and has no copy";
+		bands.push(Band::Boxes(vec![Panel {
+			most: Some(12),
+			..panel(title, Tag::Heading, "D would delete them too", rows)
+		}]));
+	}
 	let row = |at: usize, name: &str, bytes: u64| {
-		let key = Key::Line(tree.files.len() + at);
+		let key = Key::Line(tree.files.len() + size.left_out.len() + at);
 		Row::of(&key, vec![bare(line(name))], vec![bare(on_disk(bytes))])
 	};
 	let builds = size.builds.iter().enumerate();

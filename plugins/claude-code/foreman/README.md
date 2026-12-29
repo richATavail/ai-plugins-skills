@@ -216,6 +216,13 @@ that build folders take. `o` opens the folder in your editor, and Enter shows it
   `r` counts them anew. Leaving the page ends the counting.
 - **Free** means that all its commits landed, also by a squash that foreman knows of, that nothing is uncommitted, and that no piece, job
   or Claude session is there. Where that cannot be told, it says so.
+- **`d` on a free one deletes its build folders.** The worktree stays, and the next build makes them anew.
+- **`D` on a free one removes the worktree,** and its branch stays. git does so without force, so it refuses where something is not
+  committed.
+- Both first ask, with what would go and how large it is. What git leaves out and has no copy of, such as a `.env`, is named there, and
+  the programs that are at work in the folder.
+- After your `y` the worktree is looked at once more. If somebody began to work there, or something else changed, nothing is deleted.
+- Only you can do that, and only in the view: no agent has a tool for it. What was deleted stands in what happened (`s`).
 - A build folder is one that git ignores and that a build tool made: those of Cargo, Gradle and Swift, `node_modules` and Python's
   environments. `build_folders` under `[worktrees]` names more.
 - Agents are never sent any of it. They can ask with foreman's tool `state`, for this project only.
