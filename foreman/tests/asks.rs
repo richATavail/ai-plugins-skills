@@ -921,4 +921,24 @@ fn the_next_agent_is_given_what_the_last_one_left() {
 	assert!(text.contains("Line 7 is still wrong."), "{text}");
 	assert!(!text.contains("The report."), "{text}");
 	assert!(text.contains("There is 1 note besides on W-01"), "{text}");
+	// However much was written, the next one keeps room for its work.
+	let on = foreman::piece::Subject::Piece(foreman::piece::PieceId(1));
+	let project = desk.ground.project();
+	let mut store = desk.ground.store();
+	let write = store.write().expect("it writes");
+	let long = "é".repeat(10 * 1024);
+	foreman::agent_notes::keep(
+		&write,
+		&project,
+		(&on, &foreman::agent_notes::Writer::default()),
+		(foreman::agent_notes::NoteKind::Status, &long),
+		foreman::text::Moment::now(),
+	)
+	.expect("it is kept");
+	write.commit().expect("it is kept");
+	let text = starts("Go on with W-01.").expect("it is told more");
+	assert!(text.len() < 10 * 1024, "{}", text.len());
+	assert!(text.contains("cut here"), "{text}");
+	assert!(text.contains("left out here"), "{text}");
+	assert!(text.contains("notes W-01 --agents"), "{text}");
 }

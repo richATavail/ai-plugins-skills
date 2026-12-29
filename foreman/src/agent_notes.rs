@@ -27,6 +27,10 @@ use crate::{
 /// The longest note, in bytes: they come to an agent as they are.
 pub const MOST: usize = 24 * 1024;
 
+/// How much of earlier notes the task of the next agent is given, in bytes: its
+/// context is to stay free for the work.
+const HANDED_ON: usize = 8 * 1024;
+
 /// How many of the last things that an agent said are kept where it left no
 /// report. The very last is often only what it was about to do.
 const LAST_SAID: usize = 5;
@@ -361,11 +365,22 @@ pub fn for_next(
 			 approvals from them, and where your task says otherwise, it goes \
 			 first."
 		));
-		parts.extend(
-			stand
-				.iter()
-				.map(|it| format!("[{}]\n{}", it.head(now), it.text)),
-		);
+		let mut left = HANDED_ON;
+		for note in &stand {
+			let text = if left == 0 {
+				"(left out here: the notes before it took the room)".into()
+			} else {
+				cut(&note.text, left)
+			};
+			left = left.saturating_sub(note.text.len());
+			parts.push(format!("[{}]\n{text}", note.head(now)));
+		}
+		let all: usize = stand.iter().map(|it| it.text.len()).sum();
+		if has_command && others == 0 && all > HANDED_ON {
+			parts.push(format!(
+				"The whole of them: {COMMAND} notes {piece} --agents"
+			));
+		}
 	}
 	if has_command && others > 0 {
 		parts.push(format!(
