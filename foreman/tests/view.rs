@@ -974,6 +974,39 @@ fn the_ledger_is_shown_for_the_topic_of_the_work_at_hand() {
 	assert!(page.contains("15 questions of other sessions"), "{page}");
 }
 
+/// A project of many topics does not fill the head of the board with them, nor
+/// the line of what is left out.
+#[test]
+fn many_topics_are_counted_and_not_all_named() {
+	let project = Project::at_work();
+	old_questions(&project, true, false);
+	let path = project.home().join(".claude/ledger-pane/bin/answer.json");
+	let text = fs::read_to_string(&path).expect("it reads");
+	let mut answer: Value = serde_json::from_str(&text).expect("it is JSON");
+	for number in 0..8 {
+		answer["decisions"][number]["topic"] =
+			json!(format!("old-{}", number / 2));
+	}
+	let with = |own: usize| {
+		let mut all = answer.clone();
+		let chats = (0..own)
+			.map(|it| json!({"id": "one", "topic": format!("topic-{it}")}));
+		all["chats"] = chats.collect();
+		fs::write(&path, all.to_string()).expect("it is written");
+	};
+	with(2);
+	let mut shown = Shown::new(&project, (128, 44));
+	shown.see(" › topic-0, topic-1 ");
+	shown.see(
+		"of other topics: 9 in bulk-bead-review, 2 in old-0, 2 in old-1, \
+		 5 in 3 others",
+	);
+	with(9);
+	shown.see(" › 9 topics");
+	assert!(!shown.text().contains("topic-0"), "{}", shown.text());
+	shown.quit();
+}
+
 /// A ledger that does not tell a session's topic yet has it by what that asked.
 #[test]
 fn an_older_ledger_tells_the_topic_by_what_the_session_asked() {
@@ -1590,6 +1623,16 @@ fn the_board_says_what_the_session_does_now() {
 	does(json!({"is_working": true, "since": at}));
 	let mut shown = Shown::new(&project, (128, 44));
 	shown.see("Now  B Search · working, 8 min");
+	shown.see("0 of 2 done, 1 built");
+	// No piece is there for either, and the board shows them all the same.
+	shown.see("begun, by the plan");
+	shown.see("built, by the plan");
+	let text = shown.text();
+	assert!(!text.contains("Nothing waits to land"), "{text}");
+	shown.click("begun, by the plan");
+	shown.press(ENTER);
+	shown.see("B Search");
+	shown.press("\x1b");
 	shown.see("0 of 2 done, 1 built");
 	let runs = json!([{"id": "b1", "what": "Watch GitHub's tests"}]);
 	does(json!({"is_working": false, "since": at + 1, "runs": runs}));

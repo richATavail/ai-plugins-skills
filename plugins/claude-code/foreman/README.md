@@ -93,6 +93,9 @@ Nobody ticks anything off. foreman works it out each time:
 | Landed | All its commits are in the main branch, by git. After a squash the session says which commit it became, and it is marked `told` |
 | Dropped | The session gave it up, and said why |
 
+A row of the plan that the session began or built without naming a branch for it stands on the board as well, marked "by the
+plan": foreman can then say no more of it than the session did.
+
 What a piece needs before it lands goes by its kind: quick checks, a review, perhaps a second, blind one, a run on another
 system, and the full checks. **Each result belongs to the exact code it was about.** Once files change, it shows as older, with
 how many files. foreman shows what is missing; it does not stop anybody from landing. When something lands without a check that it

@@ -1,6 +1,6 @@
 //! What each screen shows, told as rows and boxes.
 
-use std::{collections::BTreeMap, iter, path::PathBuf};
+use std::{cmp::Reverse, collections::BTreeMap, iter, path::PathBuf};
 
 use ratatui::{
 	crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
@@ -406,6 +406,41 @@ fn lane<'a>(
 	rows
 }
 
+/// The rows of the plan that the session began and named no piece for, which
+/// the board would else know nothing of. What a row is a part of is left out
+/// where the part is there itself.
+fn without_piece<'a>(state: &'a State, is: &Standing) -> Vec<&'a RowLook> {
+	let all = || state.plan.iter().flat_map(|look| &look.rows);
+	let is_on = |it: &&RowLook| {
+		matches!(it.standing, Standing::InProgress | Standing::Built)
+			&& (it.row.begun_at.is_some() || it.row.built_at.is_some())
+	};
+	all()
+		.filter(is_on)
+		.filter(|it| it.standing == *is && it.open.is_empty())
+		.filter(|it| {
+			let mut on = all().filter(is_on);
+			!on.any(|part| part.row.group == Some(it.row.number))
+		})
+		.collect()
+}
+
+/// Such a row on the board.
+fn row_card(look: &Look, it: &RowLook) -> Vec<Row> {
+	let key = Key::PlanRow(it.row.number);
+	let name = vec![part(line(&it.row.title), &[Tag::Heading])];
+	let words = if it.standing == Standing::Built {
+		"built, by the plan · no branch named"
+	} else {
+		"begun, by the plan · no branch named"
+	};
+	let id = vec![muted(look.plan.named(&it.row))];
+	vec![
+		Row::of(&key, name, id),
+		Row::of(&key, vec![muted(words)], Vec::new()),
+	]
+}
+
 /// What a flag says last, and who did.
 fn flag_words(flag: &Flag) -> (String, &'static str) {
 	let last = flag.lines.last();
@@ -466,6 +501,9 @@ fn tickets(state: &State, has_all: bool) -> Vec<&Ticket> {
 		.collect()
 }
 
+/// How many other topics the board names, those with the most first.
+const TOPICS_NAMED: usize = 3;
+
 /// How many there are of each topic.
 fn in_topics<'a>(
 	all: impl IntoIterator<Item = Option<&'a String>>,
@@ -517,13 +555,26 @@ fn left_out(state: &State, has_all: bool) -> Option<Row> {
 			"  Shown is every topic's · T only those of the work here"
 				.to_owned()
 		} else {
-			let named: Vec<String> = in_topics(rest)
+			let mut all: Vec<_> = in_topics(rest).into_iter().collect();
+			all.sort_by_key(|(_, count)| Reverse(*count));
+			// One more is named rather than counted.
+			let most = if all.len() == TOPICS_NAMED + 1 {
+				all.len()
+			} else {
+				TOPICS_NAMED
+			};
+			let others = all.split_off(most.min(all.len()));
+			let mut named: Vec<String> = all
 				.into_iter()
 				.map(|(topic, count)| match topic {
 					Some(topic) => format!("{count} in {}", line(topic)),
 					None => format!("{count} in no topic"),
 				})
 				.collect();
+			if !others.is_empty() {
+				let count: usize = others.iter().map(|it| it.1).sum();
+				named.push(format!("{count} in {} others", others.len()));
+			}
 			format!(
 				"  T shows {left} more, of other topics: {}",
 				named.join(", ")
@@ -820,10 +871,11 @@ fn topic(state: &State, has_all: bool) -> Option<String> {
 		.collect();
 	topics.sort();
 	topics.dedup();
-	Some(if topics.is_empty() {
-		"no topic".into()
-	} else {
-		topics.join(", ")
+	Some(match &*topics {
+		[] => "no topic".into(),
+		// Two still tell where one is; more would push out what waits.
+		[_] | [_, _] => topics.join(", "),
+		_ => format!("{} topics", topics.len()),
 	})
 }
 
@@ -1270,25 +1322,35 @@ fn board(found: &Found, room: Room, (tab, has_all): (Tab, bool)) -> Vec<Band> {
 			"In development",
 			Tag::Developing,
 			developing,
+			Standing::InProgress,
 			"Nothing is under way.",
 		),
 		(
 			"Committed",
 			Tag::Committed,
 			committed,
+			Standing::Built,
 			"Nothing waits to land.",
 		),
 	];
 	let mut boxes = Vec::new();
-	for (title, tag, is, nothing) in lanes {
+	for (title, tag, is, standing, nothing) in lanes {
 		let its = || state.open.iter().filter(move |it| is_stage(it, is));
 		let mut rows = lane(its(), &waves(is), found, is_low);
+		let planned = without_piece(state, &standing);
+		for it in &planned {
+			if !rows.is_empty() {
+				rows.push(Row::default());
+			}
+			rows.extend(state.plan.iter().flat_map(|look| row_card(look, it)));
+		}
 		if rows.is_empty() {
 			rows.push(Row::plain(vec![muted(nothing)]));
 		}
+		let count = its().count() + planned.len();
 		boxes.push(Panel {
 			grows: true,
-			..panel(title, tag, its().count().to_string(), rows)
+			..panel(title, tag, count.to_string(), rows)
 		});
 	}
 	let shown = || {
