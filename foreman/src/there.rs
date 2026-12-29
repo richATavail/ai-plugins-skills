@@ -27,7 +27,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
 	ask, code, git,
-	job::{self, EndedBy, RanOn},
+	job::{self, EndedBy, Job, RanOn},
 	line,
 	runner::{self, Order, processes},
 	store::Store,
@@ -100,6 +100,10 @@ pub struct Start {
 	pub token: String,
 	/// The project.
 	pub project: String,
+	/// The commit whose files it is to run with.
+	pub commit: String,
+	/// The folder that it runs in, from the project's on; empty for that.
+	pub folder: String,
 	/// What it is for, as a person reads it.
 	pub subject: String,
 	/// The kind's name.
@@ -203,6 +207,16 @@ pub enum Said<T> {
 	Ok(T),
 	/// Why not.
 	No(String),
+	/// Why not now, where the same may be done in a moment.
+	Later(String),
+}
+
+/// Whether a path stays in the folder it is taken from, on every system.
+#[must_use]
+pub fn is_within(path: &str) -> bool {
+	!path.contains(['\\', ':'])
+		&& !path.is_empty()
+		&& path.split('/').all(|it| !["", ".", ".."].contains(&it))
 }
 
 /// A project's name on another computer: that of its folder, and a sum of the
@@ -299,6 +313,8 @@ fn made(own: &Path, project: &str) -> Result<PathBuf> {
 	for (name, value) in [
 		// The files are to be those that were sent, to the byte.
 		("core.autocrlf", "false"),
+		// Else what a project calls text gets the line ends of this system.
+		("core.eol", "lf"),
 		("core.longpaths", "true"),
 		("core.hooksPath", ".git/none"),
 		("gc.auto", "0"),
@@ -334,13 +350,16 @@ fn put_code(own: &Path, project: &str, commit: &str) -> Result<String> {
 		return refused("that is no commit");
 	}
 	let folder = folder_of(own, project)?;
-	let store = Store::open(&ask::record(own))?;
+	let mut store = Store::open(&ask::record(own))?;
+	// What is left of a runner that is gone keeps nobody out.
+	line::tidy(&mut store, Moment::now())?;
 	let root = crate::project::of(&folder)?;
-	let has_job = job::open(store.read())?
-		.iter()
-		.any(|it| it.project == root && it.began_at.is_some());
+	let open = job::open(store.read())?;
+	let has_job = open.iter().any(|it| {
+		it.project == root && (it.began_at.is_some() || has_runner(it))
+	});
 	if has_job {
-		return refused("a job runs in that folder still");
+		return refused("a job runs in that folder still, or is about to");
 	}
 	let steps: [&[&str]; 2] = [
 		&["checkout", "--quiet", "--force", "--detach", commit],
@@ -358,6 +377,12 @@ fn put_code(own: &Path, project: &str, commit: &str) -> Result<String> {
 	Ok(code::tree(&folder)?.tree)
 }
 
+/// Whether the process that is to do a job is there.
+fn has_runner(job: &Job) -> bool {
+	let runner = job.runner.as_deref();
+	runner.is_some_and(|it| processes::alive(&[it]).contains(it))
+}
+
 /// The number of the job that is known by a word.
 fn numbered(store: &Store, token: &str) -> Result<Option<i64>> {
 	Ok(store
@@ -368,6 +393,55 @@ fn numbered(store: &Store, token: &str) -> Result<Option<i64>> {
 		.optional()?)
 }
 
+/// Whether a job that was asked for before is to be left as it is: it runs, is
+/// about to, or is over. One that nothing came of, since the connection was cut
+/// between its place in line and its runner, is given up here, and its word is
+/// free again.
+fn is_seen_to(store: &mut Store, id: i64) -> Result<bool> {
+	let job = job::find(store.read(), id)?;
+	if job.began_at.is_some() || job.ended_at.is_some() || has_runner(&job) {
+		return Ok(true);
+	}
+	let write = store.write()?;
+	// A runner that came just now has it.
+	let count = write.execute(
+		"UPDATE jobs SET ended_at = ?2, ended_by = ?3, token = NULL
+		 WHERE id = ?1 AND began_at IS NULL AND ended_at IS NULL
+			AND runner IS ?4",
+		params![id, Moment::now().0, EndedBy::GivenUp.name(), job.runner],
+	)?;
+	write.commit()?;
+	Ok(count == 0)
+}
+
+/// The folder of a project's code that a job runs in.
+fn folder_in(root: &Path, folder: &str) -> Result<PathBuf> {
+	if folder.is_empty() {
+		return Ok(root.to_owned());
+	}
+	let name = crate::text::line(folder);
+	let own = fs::canonicalize(root)
+		.map_err(|error| Trouble::File(root.display().to_string(), error))?;
+	let at = is_within(folder)
+		.then(|| fs::canonicalize(own.join(folder)).ok())
+		.flatten()
+		.filter(|it| it.is_dir());
+	match at {
+		// Not the whole path as it is known now: on Windows that has a form
+		// which not every program takes.
+		Some(at)
+			if at.starts_with(&own) && !at.starts_with(own.join(".git")) =>
+		{
+			Ok(root.join(folder))
+		}
+		Some(_) => refused("that leads out of the project's folder"),
+		None => refused(format!(
+			"the folder {name} is not there: git sends no folder without files \
+			 that it knows"
+		)),
+	}
+}
+
 /// Has a job run, unless it was asked for before.
 fn start(own: &Path, given: &Start) -> Result<()> {
 	if !is_token(&given.token) {
@@ -375,9 +449,18 @@ fn start(own: &Path, given: &Start) -> Result<()> {
 	}
 	let folder = folder_of(own, &given.project)?;
 	let mut store = Store::open(&ask::record(own))?;
-	if numbered(&store, &given.token)?.is_some() {
+	if let Some(id) = numbered(&store, &given.token)?
+		&& is_seen_to(&mut store, id)?
+	{
 		return Ok(());
 	}
+	if git::text(&folder, &["rev-parse", "HEAD"])? != given.commit {
+		return refused(
+			"what is there is no longer the code that was sent for this job: \
+			 other code came meanwhile. Run it again",
+		);
+	}
+	let folder = folder_in(&folder, &given.folder)?;
 	let mut words: Vec<String> = Vec::new();
 	let mut say = |name: &str, value: &str| {
 		words.extend([name.to_owned(), value.to_owned()]);
@@ -605,6 +688,8 @@ pub fn serve() -> Result<()> {
 		};
 		let said = match answer(&own, &asked, room) {
 			Ok(it) => Said::Ok(it),
+			// Another program held it for too long.
+			Err(why @ Trouble::Record(_)) => Said::Later(why.to_string()),
 			Err(why) => Said::No(why.to_string()),
 		};
 		let said = serde_json::to_string(&said).unwrap_or_default();

@@ -5151,7 +5151,7 @@ describe('the questions for the agent in the pane', () => {
 describe('the questions for the agent, given to it', () => {
   /** Where a chat's sign is. */
   const signOf = (id: string): string => `/home/pat/.claude/ledger-pane/chats/${id}.json`
-  type Row = { id: string; topic?: string | null; isUrgent?: number; toldTo?: string | null; told?: number; isTold?: number; words?: string; said?: object[] }
+  type Row = { id: string; topic?: string | null; isUrgent?: number; toldTo?: string | null; told?: number; isTold?: number; words?: string; said?: object[]; heldUntil?: number }
 
   /**
    * A chat with these questions waiting, a clock, and what was submitted of
@@ -5180,7 +5180,11 @@ describe('the questions for the agent, given to it', () => {
     const calls = world(
       on,
       sql => {
-        if (sql.includes('AS waiting;')) return JSON.stringify([{ own_topic: null, waiting: JSON.stringify(chat.rows.map(whole)) }])
+        if (sql.includes('AS waiting;')) {
+          const isHeld = ({ heldUntil = 0 }: Row): boolean => heldUntil > clock.now()
+          const held = chat.rows.filter(isHeld).map(one => new Date(one.heldUntil ?? 0).toISOString())
+          return JSON.stringify([{ own_topic: null, held_until: held.sort()[0] ?? null, waiting: JSON.stringify(chat.rows.filter(one => !isHeld(one)).map(whole)) }])
+        }
         if (sql.startsWith('UPDATE questions SET told =')) {
           const going = chat.rows.filter(one => sql.includes(`"${one.id}"`) && !(one.isTold === 1 && one.toldTo === chat.id))
           for (const one of going) Object.assign(one, { toldTo: chat.id, isTold: 1 })
@@ -5265,6 +5269,18 @@ describe('the questions for the agent, given to it', () => {
     await wait(140)
     expect(submitted).toHaveLength(2)
     expect(submitted[1]).toContain('Q-0001: Why?\n(You: So.)\nAnd then?')
+  })
+
+  test('one that was held back goes once that is over, though nothing is written then', async ($, on) => {
+    const { chat, clock, submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001' }])
+    Object.assign(chat.rows[0] ?? {}, { heldUntil: clock.now() + 200_000 })
+    await turn.begins()
+    await turn.ends()
+    await wait(180)
+    expect(submitted).toEqual([])
+    await wait(60)
+    expect(submitted).toHaveLength(1)
+    expect(submitted[0]).toContain('Why Q-0001?')
   })
 
   test('an urgent one goes in during a turn, alone', async ($, on) => {

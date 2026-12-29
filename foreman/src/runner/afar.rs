@@ -18,13 +18,13 @@ use super::{Ended, Order, Plan, Running, Step, signed};
 use crate::{
 	code::{self, Code},
 	computer::{Computer, Line, Lost, SOON},
-	git,
+	git, handover,
 	job::{self, EndedBy, RanOn},
 	moving_in,
 	settings::Settings,
 	store::Store,
 	text::{Moment, plain},
-	there::{self, Ask, Piece, Room, Stands, Start},
+	there::{self, Ask, Piece, Room, Stands, Start, is_within},
 	trouble::{Result, Trouble, refused},
 	watcher,
 };
@@ -42,6 +42,10 @@ const MOST_PAUSE: Duration = Duration::from_secs(60);
 /// How long a job that is about to begin tries to reach it.
 const REACHED_WITHIN: Duration = Duration::from_secs(90);
 
+/// For how long a job that was begun there is asked after while each answer is
+/// that it cannot be told.
+const REFUSED_FOR: Duration = Duration::from_secs(10 * 60);
+
 /// The most that is brought back of one job, in bytes.
 const MOST_BROUGHT: u64 = 1 << 30;
 
@@ -52,13 +56,6 @@ const MOST_FILES: usize = 5000;
 #[must_use]
 pub fn brought_at(home: &Path, id: i64) -> PathBuf {
 	home.join(format!(".claude/foreman/logs/{id}-files"))
-}
-
-/// Whether a path stays in the folder it is taken from, on every system.
-fn is_within(path: &str) -> bool {
-	!path.contains(['\\', ':'])
-		&& !path.is_empty()
-		&& path.split('/').all(|it| !["", ".", ".."].contains(&it))
 }
 
 /// Refuses a path that leads out of the project.
@@ -191,7 +188,7 @@ impl Running {
 				Err(Lost::No(why)) => {
 					return refused(format!("{}: {why}", computer.name));
 				}
-				Err(Lost::Silent(why)) => {
+				Err(Lost::Silent(why) | Lost::Later(why)) => {
 					note(&mut self.store, &computer.name, Err(&why));
 					if begun.elapsed() > REACHED_WITHIN {
 						return refused(format!(
@@ -290,6 +287,15 @@ impl Running {
 			}
 		};
 		let project = there::key(&plan.project);
+		let folder = git::text(here, &["rev-parse", "--show-prefix"])?;
+		let folder = folder.trim_end_matches('/').to_owned();
+		if !folder.is_empty() && !is_within(&folder) {
+			return refused(format!(
+				"no other computer may have a folder of the name {}: run it \
+				 from the project's own",
+				crate::text::line(&folder)
+			));
+		}
 		let sent = bare(here, &code.tree)?;
 		if !self.send(computer, here, (&project, &sent))? {
 			let by = self.is_to_stop().unwrap_or(EndedBy::CutOff);
@@ -297,7 +303,7 @@ impl Running {
 		}
 		let asked = Ask::Code {
 			project: project.clone(),
-			commit: sent,
+			commit: sent.clone(),
 		};
 		let put: std::result::Result<String, Lost> =
 			line.ask(&asked, PUT_WITHIN, || self.goes_on());
@@ -339,6 +345,8 @@ impl Running {
 		let start = Start {
 			token: token.clone(),
 			project,
+			commit: sent,
+			folder,
 			subject: plan.subject.to_string(),
 			kind: plan.kind.name().to_owned(),
 			why: order.why.clone(),
@@ -376,7 +384,10 @@ impl Running {
 			let name = crate::text::line(path);
 			// The connection may be cut in the middle: then once more.
 			let mut done = Err(String::new());
+			let before = left;
 			for _ in 0..3 {
+				// What came of it before the cut comes again.
+				left = before;
 				done = Line::open(computer)
 					.map_err(|why| why.to_string())
 					.and_then(|mut line| {
@@ -422,6 +433,7 @@ impl Running {
 		let mut pause = PAUSES.0;
 		let mut silent = Duration::from_secs(1);
 		let mut is_told = false;
+		let mut refused_since: Option<Instant> = None;
 		loop {
 			if watcher::is_told() {
 				return Ok(Came::Left);
@@ -436,6 +448,7 @@ impl Running {
 			match asked {
 				Ok(None) => return Ok(Came::Never),
 				Ok(Some(it)) => {
+					refused_since = None;
 					is_told = stops.is_some();
 					silent = Duration::from_secs(1);
 					note(&mut self.store, &computer.name, Ok(it.room));
@@ -463,11 +476,27 @@ impl Running {
 					};
 					self.rest(pause);
 				}
-				Err(Lost::No(why)) => {
+				// It will not begin it.
+				Err(Lost::No(why)) if start.is_some() && stops.is_none() => {
 					return refused(format!("{}: {why}", computer.name));
 				}
-				Err(Lost::Silent(why)) => {
+				Err(why) => {
 					line = None;
+					if matches!(why, Lost::Silent(_)) {
+						refused_since = None;
+					} else if refused_since
+						.get_or_insert_with(Instant::now)
+						.elapsed()
+						> REFUSED_FOR
+					{
+						return refused(format!(
+							"{} does not say how the job stands, which may \
+							 still run there: {}",
+							computer.name,
+							why.words()
+						));
+					}
+					let why = why.words().to_owned();
 					note(&mut self.store, &computer.name, Err(&why));
 					// The person may have given it up.
 					let name = &computer.name;
@@ -541,6 +570,7 @@ impl Running {
 				open.ask::<()>(&asked, SOON * 2, on)?;
 			}
 			*start = None;
+			self.is_begun_there = true;
 		}
 		if is_to_stop {
 			let token = token.to_owned();
@@ -704,9 +734,18 @@ pub fn take_up(home: &Path, id: i64) -> Result<i32> {
 	let mut store = Store::open(&crate::ask::record(home))?;
 	watcher::heed();
 	let job = job::find(store.read(), id)?;
+	// Another one of those that try has it already.
+	if let Some(it) = job.runner.as_deref()
+		&& super::processes::alive(&[it]).contains(it)
+	{
+		return Ok(0);
+	}
 	let Some(runner) = super::processes::own() else {
 		return refused("this system does not tell of its processes");
 	};
+	// Whoever watched it ended with the runner, as when this computer is started
+	// again: that stops nothing, and who coordinates is told of the result.
+	let is_left = watcher::is_gone(job.watcher.as_deref());
 	let write = store.write()?;
 	let count = write.execute(
 		"UPDATE jobs SET runner = ?2 WHERE id = ?1 AND runner IS ?3
@@ -714,6 +753,10 @@ pub fn take_up(home: &Path, id: i64) -> Result<i32> {
 			AND token IS NOT NULL",
 		params![id, runner, job.runner],
 	)?;
+	if count > 0 && is_left && job.stop_asked_at.is_none() {
+		handover::keep(&write, &job, None, Moment::now())?;
+		write.execute("UPDATE jobs SET watcher = NULL WHERE id = ?1", [id])?;
+	}
 	let token: Option<String> = write.query_row(
 		"SELECT token FROM jobs WHERE id = ?1",
 		[id],
@@ -794,6 +837,7 @@ impl Running {
 			mark,
 			kind: job.kind,
 			is_elsewhere: true,
+			is_begun_there: true,
 			elsewhere: None,
 			brought: Vec::new(),
 			expects: job.expects,

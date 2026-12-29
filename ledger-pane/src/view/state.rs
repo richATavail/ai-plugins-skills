@@ -336,6 +336,8 @@ struct Draft {
 	name: String,
 	/// What it was for; `None` for a question's own words.
 	writing: Option<Writing>,
+	/// The message that it was typed to change; `None` for all else.
+	before: Option<String>,
 	/// The text.
 	text: String,
 }
@@ -1363,12 +1365,17 @@ impl State {
 	fn put_aside(&mut self) {
 		if let Some((root, name, writing, text)) = self.typing() {
 			let text = text.to_owned();
+			let before = match &self.mode {
+				Mode::Asking(asking, _) => asking.before.clone(),
+				_ => None,
+			};
 			self.drafts.retain(|one| !one.is_for(&root, &name, writing));
 			if !text.is_empty() {
 				self.drafts.push(Draft {
 					root,
 					name,
 					writing,
+					before,
 					text,
 				});
 			}

@@ -187,6 +187,12 @@ impl Yard {
 		let _ = fs::remove_file(self.mark("cut"));
 	}
 
+	/// The record there.
+	fn far_record(&self) -> rusqlite::Connection {
+		let file = self.mark("own/.claude/foreman/foreman.db");
+		rusqlite::Connection::open(file).expect("it opens")
+	}
+
 	/// A file of the test's on the other computer.
 	fn mark(&self, name: &str) -> PathBuf {
 		self.far.path().join(name)
@@ -392,6 +398,169 @@ fn a_job_there_is_found_again_after_a_restart_here() {
 	assert!(log.contains("one\ntwo\n"), "{log}");
 }
 
+/// One that somebody watched goes on as well when all of foreman here is gone:
+/// its result is had, and who coordinates is told of it.
+#[test]
+fn a_job_there_that_was_watched_is_not_stopped_by_a_restart_here() {
+	let yard = Yard::new();
+	let line = format!(
+		"touch {}; while [ ! -e {} ]; do sleep 0.1; done; echo two",
+		yard.mark("began").display(),
+		yard.mark("go").display()
+	);
+	let mut child = yard.there(&line, &[]).spawn().expect("it starts");
+	until("it began", || yard.mark("began").exists());
+	let runner = yard.jobs()[0].runner.clone().expect("it has one");
+	// While that lives nobody else takes the job over.
+	let (code, text) = done(&mut yard.foreman(&yard.tree, &["take-up", "1"]));
+	assert_eq!(code, 0, "{text}");
+	assert_eq!(yard.jobs()[0].runner.as_ref(), Some(&runner));
+	// First who watches is held, so that the runner's end is not told by it.
+	let watcher = child.id().to_string();
+	let pid = runner.split(':').next().expect("it is a number");
+	for words in [["-STOP", &watcher], ["-9", pid], ["-9", &watcher]] {
+		let sent = Command::new("kill").args(words).status();
+		assert!(sent.is_ok_and(|it| it.success()));
+	}
+	child.wait().expect("it ends");
+	let wait = yard
+		.foreman(&yard.tree, &["wait", "1"])
+		.spawn()
+		.expect("it starts");
+	until("another runner has it", || {
+		yard.jobs()[0].runner.as_ref() != Some(&runner)
+	});
+	thread::sleep(Duration::from_secs(2));
+	fs::write(yard.mark("go"), "").expect("it is written");
+	let (code, text) = ends(wait);
+	assert_eq!(code, 0, "{text}");
+	let job = &yard.jobs()[0];
+	assert_eq!((job.exit, job.ended_by), (Some(0), None), "{job:?}");
+	let store = yard.ground.store();
+	let asked = "SELECT COUNT(*) FROM handoffs WHERE job = 1";
+	let count: i64 = store
+		.read()
+		.query_row(asked, [], |row| row.get(0))
+		.expect("it reads");
+	assert_eq!(count, 1, "who coordinates is told");
+}
+
+/// It runs in the folder that it was ordered in, as it does here. One that git
+/// knows no file of is not there, which is said.
+#[test]
+fn a_job_there_runs_in_the_same_folder_of_the_project() {
+	let yard = Yard::new();
+	let deep = yard.tree.join("sub/deep er");
+	fs::create_dir_all(&deep).expect("it is made");
+	commit(&yard.tree, "sub/deep er/b.txt", "b\n");
+	let words = ["run", "--piece", "W-01", "--as", "system", "--on", "pc"];
+	let mut words = words.to_vec();
+	words.extend(["--bring", "sub/deep er/c", "--", "sh", "-c"]);
+	words.push("cat b.txt; cat ../../a.txt; echo c > c");
+	let (code, text) = done(&mut yard.foreman(&deep, &words));
+	assert_eq!(code, 0, "{text}");
+	assert!(yard.log(0).contains("b\na\n"), "{}", yard.log(0));
+	assert!(text.contains("sub/deep er/c in "), "{text}");
+	let empty = yard.tree.join("empty");
+	fs::create_dir(&empty).expect("it is made");
+	let (code, text) = done(&mut yard.foreman(&empty, &words));
+	assert_ne!(code, 0, "{text}");
+	assert!(text.contains("git sends no folder without files"), "{text}");
+}
+
+/// A system whose own line ends are others gets the files to the byte all the
+/// same.
+#[test]
+fn the_files_there_have_the_line_ends_of_here() {
+	let yard = Yard::new();
+	commit(&yard.tree, ".gitattributes", "* text=auto\n");
+	fs::write(yard.mark("home/.gitconfig"), "[core]\n\teol = crlf\n")
+		.expect("it is written");
+	let line = "test \"$(od -An -c a.txt | tr -d ' ')\" = 'a\\n'";
+	let (code, text) = done(&mut yard.there(line, &[]));
+	assert_eq!(code, 0, "{text}");
+}
+
+/// A record that is in use there for longer than anybody waits for it ends no
+/// job.
+#[test]
+fn a_busy_record_there_ends_no_job() {
+	let yard = Yard::new();
+	let (code, text) = done(&mut yard.there("true", &[]));
+	assert_eq!(code, 0, "{text}");
+	let store = yard.far_record();
+	store.execute_batch("BEGIN EXCLUSIVE").expect("it is held");
+	let child = yard.there("cat a.txt", &[]).spawn().expect("it starts");
+	thread::sleep(Duration::from_secs(25));
+	assert!(yard.jobs()[1].ended_at.is_none(), "{:?}", yard.jobs()[1]);
+	store.execute_batch("COMMIT").expect("it is let go");
+	let (code, text) = ends(child);
+	assert_eq!(code, 0, "{text}");
+}
+
+/// What the program there answers to these questions, one after the other.
+fn answers(yard: &Yard, asked: &[Value]) -> Vec<String> {
+	use std::io::Write;
+	let mut child = Command::new(yard.mark("own/foreman"))
+		.arg("there")
+		.env("HOME", yard.mark("home"))
+		.stdin(Stdio::piped())
+		.stdout(Stdio::piped())
+		.spawn()
+		.expect("it starts");
+	let mut stdin = child.stdin.take().expect("it is written to");
+	for it in asked {
+		writeln!(stdin, "{it}").expect("it is written");
+	}
+	drop(stdin);
+	let (_, text) = ends(child);
+	text.lines().map(str::to_owned).collect()
+}
+
+/// A job runs with the code that was sent for it or not at all, and one whose
+/// runner never came about is begun by the next that asks for it.
+#[test]
+fn a_job_is_begun_there_with_its_own_code_and_begun_again() {
+	let yard = Yard::new();
+	let (code, text) = done(&mut yard.there("true", &[]));
+	assert_eq!(code, 0, "{text}");
+	let folders = fs::read_dir(yard.mark("own/code")).expect("it reads");
+	let folder = folders.flatten().next().expect("it is there").path();
+	let project = folder.file_name().expect("it has one").to_string_lossy();
+	let commit = git(&folder, &["rev-parse", "HEAD"]);
+	let start = |token: &str, commit: &str| {
+		json!({"ask": "start", "token": token, "project": project,
+			"commit": commit, "folder": "", "subject": "x", "kind": "system",
+			"minutes": 5, "command": ["touch", yard.mark(token)],
+			"each": []})
+	};
+	let said = answers(&yard, &[start("one", &"0".repeat(40))]);
+	assert!(said[0].contains("no longer the code"), "{said:?}");
+	for (wrong, folder) in [("two", "../.."), ("three", ".git")] {
+		let mut asked = start(wrong, &commit);
+		asked["folder"] = folder.into();
+		let said = answers(&yard, &[asked]);
+		assert!(said[0].contains("\"no\""), "{said:?}");
+	}
+	// As a connection leaves it that is cut in the middle of the question.
+	let record = yard.far_record();
+	record
+		.execute(
+			"INSERT INTO jobs (project, wave, kind, command, folder, host,
+				expects, is_alone, most_seconds, asked_at, waits_seen_at,
+				runner, cores, token)
+			 SELECT project, wave, kind, 'touch', folder, host, expects,
+				is_alone, most_seconds, asked_at, waits_seen_at,
+				'999999:1', cores, 'four' FROM jobs LIMIT 1",
+			[],
+		)
+		.expect("it is written");
+	let code = json!({"ask": "code", "project": project, "commit": commit});
+	let said = answers(&yard, &[start("four", &commit), code]);
+	assert!(said[0].contains("\"ok\""), "{said:?}");
+	until("it is done", || yard.mark("four").exists());
+}
+
 /// Several commands are one job there, and those that failed are named.
 #[test]
 fn a_list_of_commands_runs_there() {
@@ -536,5 +705,9 @@ fn a_computer_is_added_and_removed_by_the_person_alone() {
 	let text = in_terminal(&yard, &remove, "y");
 	assert!(text.contains("pc is not used any more"), "{text}");
 	assert!(!there.exists(), "all of it is gone there");
+	assert!(
+		is_bare(),
+		"the folders above it too, which held nothing else"
+	);
 	assert_eq!(fs::read_to_string(&own).expect("it reads"), before);
 }

@@ -428,8 +428,38 @@ impl State {
 		self.say(words, true);
 	}
 
+	/// Has what was typed to change an earlier message on a question lie aside
+	/// as a reply, after one that was begun before: it is no change of the
+	/// message that is the last now.
+	fn keep_as_reply(&mut self, asking: &Asking) {
+		let (Some(id), Some(before)) = (&asking.of, &asking.before) else {
+			return;
+		};
+		let (root, name) = (&asking.root, asking.name());
+		let Some(at) = self.drafts.iter().position(|one| {
+			one.is_for(root, &name, None) && one.before.as_ref() != Some(before)
+		}) else {
+			return;
+		};
+		let mut kept = self.drafts.remove(at);
+		let begun = self.draft(root, id, None);
+		if !begun.is_empty() {
+			self.drafts.retain(|one| !one.is_for(root, id, None));
+			kept.text = format!("{begun}\n{}", kept.text);
+		}
+		kept.name.clone_from(id);
+		kept.before = None;
+		self.drafts.push(kept);
+		let words = format!(
+			"This is what you wrote last on {id}. What you typed to change the \
+			 message before it is kept: r has it, as a reply."
+		);
+		self.say(words, false);
+	}
+
 	/// Opens the field for this, with what was typed for it before.
 	fn begin(&mut self, asking: Asking) {
+		self.keep_as_reply(&asking);
 		let mut text = self.draft(&asking.root, &asking.name(), None);
 		if text.is_empty() {
 			text = asking.before.clone().unwrap_or_default();
@@ -886,6 +916,35 @@ mod tests {
 			assert_eq!(state.mode, Mode::List);
 			assert!(state.notice.is_some());
 		}
+	}
+
+	/// What was typed to change one message is no change of a later one: it is
+	/// kept as a reply.
+	#[test]
+	fn what_was_typed_to_change_a_message_changes_no_later_one() {
+		let mut state = view(vec![question("Q-1", None)]);
+		enter(&mut state, "e Now?");
+		press(&mut state, KeyCode::Esc);
+		enter(&mut state, "rSo");
+		press(&mut state, KeyCode::Esc);
+		let mut later = question("Q-1", None);
+		later.told = 1;
+		later.said.push(Word {
+			words: "And how?".to_owned(),
+			..later.said[0].clone()
+		});
+		state.take(held(vec![later]));
+		state.surprised = None;
+		enter(&mut state, "e");
+		let is_its = |mode: &Mode| {
+			matches!(mode, Mode::Asking(_, field)
+				if field.text() == "And how?")
+		};
+		assert!(is_its(&state.mode), "{:?}", state.mode);
+		assert!(state.notice.is_some(), "it is said where the other went");
+		press(&mut state, KeyCode::Esc);
+		let typed = ("Q-1".to_owned(), "So\nWhy? Now?".to_owned());
+		assert_eq!(state.typed(), [typed]);
 	}
 
 	#[test]

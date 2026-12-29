@@ -196,6 +196,8 @@ struct Running {
 	kind: JobKind,
 	/// Whether it uses another computer.
 	is_elsewhere: bool,
+	/// Whether the foreman on another computer has begun it.
+	is_begun_there: bool,
 	/// The computer that it ran on by foreman's own doing.
 	elsewhere: Option<String>,
 	/// What was brought back from there, in words for the result.
@@ -1048,6 +1050,7 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 		mark,
 		kind: plan.kind,
 		is_elsewhere: !job.host.is_empty(),
+		is_begun_there: false,
 		elsewhere: None,
 		brought: Vec::new(),
 		expects,
@@ -1076,7 +1079,12 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 		});
 	if let Err(why) = &done {
 		// It must not stay in the record as one that runs.
-		let said = format!("foreman: the job did not run: {why}");
+		let what = if running.is_begun_there {
+			"what came of the job is not known"
+		} else {
+			"the job did not run"
+		};
+		let said = format!("foreman: {what}: {why}");
 		running.close(
 			Ended {
 				exit: 1,

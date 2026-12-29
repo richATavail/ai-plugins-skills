@@ -2263,15 +2263,23 @@ export const markUrgent = (run: Runner, key: QuestionKey, isUrgent: boolean): Pr
     v => `is_urgent = json_extract(${v}, '$.given')${isUrgent ? ', told_to = NULL' : ''} WHERE is_urgent <> json_extract(${v}, '$.given')`,
   )
 
-/** The questions of a ledger session's project that wait for the agent, but for one the person is changing, and the topic, by ID, that the session is in. */
-export async function waitingQuestions(run: Runner, key: SessionKey): Promise<{ topic: string | null; questions: Question[] }> {
+/**
+ * The questions of a ledger session's project that wait for the agent, but for
+ * one the person is changing, and the topic, by ID, that the session is in.
+ * `heldUntil` is when the first of those held back is let go at the latest, as
+ * where the program they were changed in has ended: nothing is written then.
+ */
+export async function waitingQuestions(run: Runner, key: SessionKey): Promise<{ topic: string | null; questions: Question[]; heldUntil: string | null }> {
   const v = literal(key)
+  const ofProject = `project = json_extract(${v}, '$.project') AND ${QUESTION_WAITS}`
   const [found] = await run(`SELECT (SELECT topic FROM sessions
     WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.session')) AS own_topic,
-  (${questionsWhere(`project = json_extract(${v}, '$.project') AND ${QUESTION_WAITS} AND NOT ${QUESTION_IS_HELD}`)}) AS waiting;`)
+  (SELECT MIN(held_until) FROM questions WHERE ${ofProject} AND ${QUESTION_IS_HELD}) AS held_until,
+  (${questionsWhere(`${ofProject} AND NOT ${QUESTION_IS_HELD}`)}) AS waiting;`)
 
   return {
     topic: textOrNull(found?.own_topic),
+    heldUntil: textOrNull(found?.held_until),
     questions: (JSON.parse(String(found?.waiting ?? '[]')) as Record<string, unknown>[]).map(toQuestion),
   }
 }

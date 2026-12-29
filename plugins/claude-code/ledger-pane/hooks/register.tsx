@@ -297,8 +297,9 @@ let ownTopic: string | null = null
 // Since when the chat still has all it was told: its beginning here, or its last compaction.
 let keepsSince: string | null = null
 // The questions that wait in its project, as of the ledger's files then; null
-// to read them again.
-let asked: { id: string; files: string; key: SessionKey; questions: readonly Question[] } | null = null
+// to read them again. `until` is when one more may wait, though nothing is
+// written: it is held back until then.
+let asked: { id: string; files: string; key: SessionKey; questions: readonly Question[]; until: number } | null = null
 // When it is next looked whether one of them may go.
 let askedNextAt = 0
 // Those the chat was given and does not have, by ID; and whether it was
@@ -2932,11 +2933,11 @@ const hasAgentAtWork = async ($: EngineInterface): Promise<boolean> =>
 async function giveAsked($: EngineInterface, files: string): Promise<void> {
   if (dbPath === null || !isInteractive || usedAt === null) return
   const [at, id] = [await $.clock.now(), await $.session.id()]
-  if (asked?.id !== id || asked.files !== files) {
+  if (asked?.id !== id || asked.files !== files || at > asked.until) {
     // Used, it is linked, but for a plugin that was loaded again since. The pane is left as it is.
     const { key } = linkFor(id, await rootOf($)) ?? (await inTurn(() => makeLink($)))
-    const { topic, questions } = await store.waitingQuestions(runner($), key)
-    asked = { id, files, key, questions: questions.map(plainQuestion) }
+    const { topic, questions, heldUntil } = await store.waitingQuestions(runner($), key)
+    asked = { id, files, key, questions: questions.map(plainQuestion), until: heldUntil === null ? Infinity : Date.parse(heldUntil) }
     ownTopic = topic
     askedNextAt = 0
     if (isCompacted) for (const one of questions) if (one.toldTo === id && one.isTold) lost.add(one.id)

@@ -328,6 +328,12 @@ with a `foreman run` that is ended.
 *For the others:* say "a whole path", and have tests make one from a temporary folder rather than
 write it out. The cross-check from a Mac does not see this, since it runs nothing.
 
+### Say which line ends git writes
+
+`core.autocrlf=false` alone does not keep files as they are sent. Where a project says `* text=auto`, git on Windows still
+writes `\r\n`, and calls the folder unchanged. foreman sets `core.eol=lf` too in the folders it fills on another computer.
+*For the others:* set both wherever files have to be the same to the byte.
+
 ## Not possible
 
 - **A project on a shared folder** (`\\server\share`). Claude Code lets no plugin read

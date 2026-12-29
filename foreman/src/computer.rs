@@ -180,6 +180,8 @@ pub enum Lost {
 	Silent(String),
 	/// It answered that it will not.
 	No(String),
+	/// It answered that it cannot now, and did so for as long as it was asked.
+	Later(String),
 }
 
 impl Lost {
@@ -187,7 +189,7 @@ impl Lost {
 	#[must_use]
 	pub fn words(&self) -> &str {
 		match self {
-			Self::Silent(why) | Self::No(why) => why,
+			Self::Silent(why) | Self::No(why) | Self::Later(why) => why,
 		}
 	}
 }
@@ -263,8 +265,8 @@ impl Line {
 		})
 	}
 
-	/// Asks something, and waits for the answer. `goes_on` is asked meanwhile
-	/// whether to wait any longer.
+	/// Asks something, and waits for the answer; once more where it cannot be
+	/// given just now. `goes_on` is asked meanwhile whether to wait any longer.
 	///
 	/// # Errors
 	/// That there is no answer, or that it is no. After no answer the
@@ -276,12 +278,22 @@ impl Line {
 		mut goes_on: impl FnMut() -> bool,
 	) -> std::result::Result<T, Lost> {
 		let text = serde_json::to_string(asked).unwrap_or_default();
-		let sent = writeln!(self.stdin, "{text}");
-		let _ = sent.and_then(|()| self.stdin.flush());
+		let say = |line: &mut ChildStdin| {
+			let sent = writeln!(line, "{text}");
+			let _ = sent.and_then(|()| line.flush());
+		};
+		say(&mut self.stdin);
 		let begun = Instant::now();
 		loop {
 			match self.heard.recv_timeout(Duration::from_millis(200)) {
 				Ok(Said::No(why)) => return Err(Lost::No(line(&why))),
+				Ok(Said::Later(why)) => {
+					if begun.elapsed() > within || !goes_on() {
+						return Err(Lost::Later(line(&why)));
+					}
+					thread::sleep(Duration::from_millis(500));
+					say(&mut self.stdin);
+				}
 				Ok(Said::Ok(it)) => {
 					return serde_json::from_value(it).map_err(|why| {
 						Lost::No(format!("its answer is not understood: {why}"))

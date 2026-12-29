@@ -436,6 +436,7 @@ foreman run --on windows --piece W-09 --as system -- cargo test
   git does not know is not sent, and foreman says which files those are. The folder there is kept, so what a build left out of git
   stays, and the next one is quicker. Only the files are sent, not the history. What git keeps elsewhere is not: files of Git LFS come as
   their pointers, and submodules stay empty.
+- **The command runs in the same folder of the project** as the one you order it in.
 - **The job goes on when the connection is cut,** or when your Mac sleeps or restarts. The view says since when there is no answer, and foreman asks again until
   there is one. A stop that you ask for meanwhile is carried out then.
 - **The limits of time and memory are kept there,** and a job there waits for its turn there. One job at a time is sent to a computer.

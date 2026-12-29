@@ -188,6 +188,37 @@ fn word_of_a_clear_reaches_the_agent() {
 	assert!(detail.contains(&opened.id), "{detail}");
 }
 
+/// A question whose message is held back is given to no chat, and the plugin
+/// knows until when, since nothing is written once that is over.
+#[test]
+fn a_question_held_back_is_known_with_its_time() {
+	let held = Held::new();
+	let taken = plugin(
+		&held.path,
+		"const key = { project: ROOT, session: 's1', kind: 'chat' }
+const of = async () => {
+  const { questions, heldUntil } = await store.waitingQuestions(run, key)
+  const left = heldUntil === null ? null : Date.parse(heldUntil) - Date.now()
+  return [questions.length, left]
+}
+const id = await store.putQuestion(run, { project: ROOT, topic: null,
+  words: 'Why?', isUrgent: false }, NOW)
+const before = await of()
+await store.holdQuestion(run, { project: ROOT, id }, 'Why?')
+const during = await of()
+await store.releaseQuestion(run, { project: ROOT, id })
+export default [before, during, await of()]",
+		"",
+	);
+	assert_eq!(
+		(&taken[0], &taken[2]),
+		(&json!([1, null]), &json!([1, null]))
+	);
+	assert_eq!(taken[1][0], json!(0));
+	let left = taken[1][1].as_i64().expect("it is a time");
+	assert!((90_000..=120_000).contains(&left), "{left}");
+}
+
 /// Both programs run all day beside each other. Nothing either writes may be
 /// lost, and both must read all of it.
 #[test]
