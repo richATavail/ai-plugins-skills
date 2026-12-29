@@ -376,7 +376,8 @@ how = "Run every build and test like this, and change into your copy first, not 
 - What is started without `foreman run` is neither in line nor limited. Jobs only [wait for it](#running-builds-and-tests) for a while.
 - It looks several times a second, and once a second at a job that has done nothing for half a minute, so a job can pass its limit
   for a moment before it is stopped. When less than a twelfth of
-  all memory is left, foreman stops a job whatever its limit.
+  all memory is left, foreman stops a job whatever its limit. On a Mac it goes by macOS's own warning that memory is short: once that
+  has lasted for ten seconds, or at once when macOS calls it critical.
 - A program that makes itself a service of the system gets away.
 - `--on <computer>` only takes turns for that computer. What runs there is not measured.
 

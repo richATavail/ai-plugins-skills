@@ -47,6 +47,8 @@ process-wrap = { version = "11", default-features = false, features = ["std", "p
 # What a process holds with what macOS compressed, which sysinfo leaves out.
 [target.'cfg(target_os = "macos")'.dependencies]
 libproc = "0.15"
+# Whether macOS itself says that memory is short.
+sysctl = "0.7"
 
 # Telling an interrupt by the terminal from being told to stop, which ctrlc does
 # not. crossterm brings it already.

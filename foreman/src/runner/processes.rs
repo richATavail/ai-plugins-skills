@@ -224,6 +224,44 @@ pub const fn reserve(total: u64) -> u64 {
 	total / 12
 }
 
+/// How long macOS has to warn that memory is short before a job is ended for
+/// it: a small Mac warns now and then for a moment, and copes.
+#[cfg(any(target_os = "macos", test))]
+const WARNED: Duration = Duration::from_secs(10);
+
+/// Since when macOS warns that memory is short.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Default)]
+struct Warning(Option<Instant>);
+
+#[cfg(any(target_os = "macos", test))]
+impl Warning {
+	/// Whether memory is so short now that a job has to end, by what macOS
+	/// calls it: 1 is as usual, 2 a warning, and 4 that it is critical, which
+	/// is not waited out.
+	fn is_low(&mut self, level: i32, now: Instant) -> bool {
+		if level < 2 {
+			self.0 = None;
+			return false;
+		}
+		let since = *self.0.get_or_insert(now);
+		level >= 4 || now.duration_since(since) >= WARNED
+	}
+}
+
+/// What macOS says of how short memory is; `None` where it does not.
+#[cfg(target_os = "macos")]
+fn level() -> Option<i32> {
+	use sysctl::{Ctl, CtlValue, Sysctl};
+
+	let told = Ctl::new("kern.memorystatus_vm_pressure_level").ok()?;
+	match told.value().ok()? {
+		CtlValue::Int(level) => Some(level),
+		CtlValue::U32(level) => i32::try_from(level).ok(),
+		_ => None,
+	}
+}
+
 /// Over how long the use of the cores is averaged, so that a short peak holds
 /// nobody up.
 const AVERAGED: Duration = Duration::from_secs(15);
@@ -337,6 +375,9 @@ pub struct Family {
 	others: BTreeSet<(u32, u64)>,
 	/// Whether the computer has almost no memory left.
 	pub is_low: bool,
+	/// Since when the system itself says so.
+	#[cfg(target_os = "macos")]
+	warning: Warning,
 	/// How long each of its processes had a core as last seen, in
 	/// milliseconds, also of those that are over; by number and start.
 	had_core: BTreeMap<(u32, u64), u64>,
@@ -366,8 +407,27 @@ impl Family {
 			mark: format!("{MARK}={mark}"),
 			others: BTreeSet::new(),
 			is_low: false,
+			#[cfg(target_os = "macos")]
+			warning: Warning::default(),
 			had_core: BTreeMap::new(),
 		})
+	}
+
+	/// Whether memory is short, by the system's own word: how much is free says
+	/// little on a Mac, which copes for long by compressing what is held.
+	#[cfg(target_os = "macos")]
+	fn is_short(&mut self) -> bool {
+		level().map_or_else(
+			|| free(&self.system) < reserve(self.system.total_memory()),
+			|level| self.warning.is_low(level, Instant::now()),
+		)
+	}
+
+	/// Whether less of the memory is left than what keeps all of the computer
+	/// from suffering.
+	#[cfg(not(target_os = "macos"))]
+	fn is_short(&self) -> bool {
+		free(&self.system) < reserve(self.system.total_memory())
 	}
 
 	/// Looks which are there now, and gives how much memory they hold, in
@@ -382,9 +442,7 @@ impl Family {
 				.without_tasks(),
 		);
 		self.system.refresh_memory();
-		// The least part of the memory that is left before all of it suffers.
-		self.is_low = self.system.available_memory()
-			< reserve(self.system.total_memory());
+		self.is_low = self.is_short();
 		self.ask_strays();
 		let all = self.system.processes();
 		let mut members: BTreeMap<u32, Member> = BTreeMap::new();
@@ -626,6 +684,30 @@ pub fn end_left(told: &str) {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_short_warning_ends_no_job() {
+		let begun = Instant::now();
+		let at = |seconds| begun + Duration::from_secs(seconds);
+		let mut warning = Warning::default();
+		assert!(!warning.is_low(1, at(0)));
+		assert!(!warning.is_low(2, at(1)));
+		assert!(!warning.is_low(2, at(10)));
+		// It is over, and the next one counts from its own beginning.
+		assert!(!warning.is_low(1, at(11)));
+		assert!(!warning.is_low(2, at(12)));
+		assert!(!warning.is_low(2, at(21)));
+		assert!(warning.is_low(2, at(22)));
+		assert!(!warning.is_low(1, at(23)));
+		assert!(warning.is_low(4, at(24)), "that is not waited out");
+	}
+
+	/// The name and the kind of the number are macOS's, and may change.
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn macos_says_how_short_memory_is() {
+		assert!(matches!(level(), Some(1 | 2 | 4)), "{:?}", level());
+	}
 
 	#[test]
 	fn a_short_peak_is_averaged_away() {
