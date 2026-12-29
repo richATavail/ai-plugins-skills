@@ -344,8 +344,8 @@ impl State {
 		question.plan_row.as_deref()
 	}
 
-	/// `a`: writes more on the selected question.
-	pub(super) fn write_on(&mut self) {
+	/// `r`: replies on the selected question.
+	pub(super) fn reply(&mut self) {
 		let Some((question, root)) = self.question().zip(self.project()) else {
 			return;
 		};
@@ -368,7 +368,7 @@ impl State {
 		let question = self.question()?;
 		if question.closed_at.is_some() {
 			let words = format!(
-				"{} is closed already. a writes more on it and opens it again.",
+				"{} is closed already. r replies on it and opens it again.",
 				question.id
 			);
 			self.say(words, true);
@@ -698,7 +698,7 @@ mod tests {
 		enter(&mut state, "nHow");
 		press(&mut state, KeyCode::Esc);
 		assert_eq!(state.typed(), [(NEW.to_owned(), "How".to_owned())]);
-		enter(&mut state, "aMore");
+		enter(&mut state, "rMore");
 		assert_eq!(state.unsent().len(), 2);
 		press(&mut state, KeyCode::Esc);
 		enter(&mut state, "n");
@@ -729,7 +729,7 @@ mod tests {
 		let act = enter(&mut state, "!");
 		assert!(matches!(act, Some(Act::Urgent(_, _, true, words))
 			if words.contains("at once")));
-		enter(&mut state, "aAnd?");
+		enter(&mut state, "rAnd?");
 		let act = press(&mut state, KeyCode::Enter);
 		assert!(matches!(act, Some(Act::WriteOn(_, one, words, _))
 			if one == id && words == "And?"));
@@ -811,7 +811,7 @@ mod tests {
 		assert_eq!(topic(&["S-2"], 2), first);
 		// More on one that is there goes where that is.
 		let mut state = view(vec![question("Q-1", Some("T-1"))]);
-		enter(&mut state, "aSo");
+		enter(&mut state, "rSo");
 		press(&mut state, KeyCode::Tab);
 		assert!(matches!(&state.mode, Mode::Asking(asking, _)
 			if asking.topic.as_deref() == Some("T-1")));

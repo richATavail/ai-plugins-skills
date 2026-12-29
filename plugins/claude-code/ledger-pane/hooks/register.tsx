@@ -2264,9 +2264,9 @@ async function askAgent($: EngineInterface): Promise<void> {
   await beginAsking($, { project: path.project, topic, of: null, draft: '', isSaving: false })
 }
 
-/** a: begins to write more on the selected question. */
-async function writeMore($: EngineInterface): Promise<void> {
-  const question = await selectedQuestion($)
+/** r: begins a reply on the selected question, or on the one it is pressed beneath. */
+async function replyOn($: EngineInterface, key?: QuestionKey): Promise<void> {
+  const question = key === undefined ? await selectedQuestion($) : await questionOf($, key)
   if (question === undefined) return
   await beginAsking($, { project: question.project, topic: question.topic, of: question.id, draft: '', isSaving: false })
 }
@@ -3406,7 +3406,7 @@ export const register: Register = (on, options) => {
     const questionKeys: ShownKey[] = [
       ...askKey,
       ...(chosenQuestion !== undefined && Input !== undefined
-        ? [{ key: 'write-more', hotkey: 'a', label: 'write more', about: 'adds to this question, which then waits for the agent again', onPress: () => writeMore($) }]
+        ? [{ key: 'reply', hotkey: 'r', label: 'reply', about: 'adds to this question, as in a thread, and it waits for the agent again', onPress: () => replyOn($) }]
         : []),
       ...(chosenQuestion !== undefined && chosenQuestion.closedAt === null
         ? [{ key: 'close-question', hotkey: 'c', label: 'close', about: 'closes this question; writing more on it opens it again', onPress: () => closeSelected($) }]
@@ -3637,7 +3637,7 @@ export const register: Register = (on, options) => {
           <Box flexDirection="column">
             <Text bold>
               {asking.of !== null
-                ? `Write more on ${asking.of}`
+                ? `Reply on ${asking.of}`
                 : `Ask the agent, in ${topicName(asking) === null ? 'no topic' : `topic ${topicName(asking)}`}; ! first makes it urgent`}
             </Text>
             <Input
@@ -3760,6 +3760,9 @@ export const register: Register = (on, options) => {
                 {part}
               </Text>
             ))}
+            {question.said.at(-1)?.who === 'agent' && Input !== undefined && (
+              <Button plain key={`reply-${question.id}`} label="    reply" onPress={() => replyOn($, question)} />
+            )}
           </Box>
         )
       }),

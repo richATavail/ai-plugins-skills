@@ -122,7 +122,9 @@ until you close it.
   message. An urgent one goes to it within seconds, also while it works: begin the question with `!`, or press `!` on it.
 - **Which chat:** one that is open in the question's topic. Of several, the one whose agents work for it, else the one you
   used last. With none open, the next one there. The field and each question say who gets it; Tab in the field changes the topic.
-- **Enter** shows all that was said. `a` writes more, by which it waits again; `c` closes it, which only you can do.
+- **Enter** shows all that was said. `r` replies, and so does a click on
+  `r reply` beneath the answer: the question waits again, and all that is said stays together as one thread. A long one
+  opens at its newest message. `c` closes it, which only you can do.
 - **`p`** makes a bead of it with `bd`, after a `y`. The question then shows the bead and how it stands, and with
   foreman the row of the plan that has it.
 - An answer is no approval of anything, and says `new` until you have opened it.

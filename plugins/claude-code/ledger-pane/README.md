@@ -266,7 +266,7 @@ goes with the next you give in the pane, or once Claude's next turn has ended.
 once the chat has been idle for two minutes with none of its agents at work, answers in the ledger, and you find it there
 after a compaction and in another session too. A question that begins with `!` goes to it at once, also while it works.
 
-On a question, `a` writes more, `c` closes it, `!` makes it urgent or takes that back, and `p` makes a bead of it after a
+On a question, `r` replies to the answer, as in a thread, `c` closes it, `!` makes it urgent or takes that back, and `p` makes a bead of it after a
 `y`. Only you can close one. In a project's view `n` makes a topic, so press `l` first there.
 [Which chat gets it](../../../ledger-pane/README.md#ask-the-agent-something-for-later), and the same list in a terminal.
 
@@ -303,7 +303,7 @@ in the pane instead of filling the prompt box.
 | `p` | decision | Promote to a `bd` decision bead, after a `y` to confirm |
 | `n` | project (its topics listed) | New topic |
 | `l` | anywhere in a project | Your questions for Claude, and back to the items |
-| `n`, `a`, `c`, `!`, `p` | your questions for Claude | Ask, write more, close, urgent or not, make a bead |
+| `n`, `r`, `c`, `!`, `p` | your questions for Claude | Ask, reply, close, urgent or not, make a bead |
 | `t` | session row, or the session shown | `add to topic` for an Unsorted session; `move to topic` for one in a topic, to another or back to Unsorted. Typing a name makes a new topic |
 | `e` | topic or session | Rename |
 | `m` | item | Hold it to move; then `m` on a session (or an item in one) moves it there, on a topic or Unsorted into a new session there; `x` lets it go |

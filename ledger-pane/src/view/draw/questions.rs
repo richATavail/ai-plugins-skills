@@ -105,6 +105,9 @@ pub(super) fn known(question: &Question, room: usize) -> usize {
 	}
 }
 
+/// The key that answers back, as it is named beneath an answer and below.
+pub(super) const REPLY: &str = "r reply";
+
 /// All that was said on a question, and what became of it.
 pub(super) fn details(
 	question: &Question,
@@ -119,7 +122,9 @@ pub(super) fn details(
 	lines.push(Vec::new());
 	lines.extend(lines_of(&plain(first(question)), None, room));
 	lines.push(Vec::new());
+	let mut newest = None;
 	for one in question.said.iter().skip(1) {
+		newest = Some(lines.len());
 		let (who, mark) = match (one.who, one.is_asking) {
 			(Speaker::Person, _) => ("You", Tag::Muted),
 			(Speaker::Agent, true) => ("The agent asks", Tag::Decision),
@@ -130,6 +135,13 @@ pub(super) fn details(
 		lines.extend(lines_of(&plain(&one.words), None, room));
 		lines.push(Vec::new());
 	}
+	// Where one has just read an answer, it is said how to answer back.
+	let last = question.said.last();
+	let reply = last.filter(|it| it.who == Speaker::Agent).map(|_| {
+		lines.push(vec![piece(REPLY, Some(Tag::Heading))]);
+		lines.push(Vec::new());
+		lines.len() - 2
+	});
 	let muted = |text: &str| lines_of(text, Some(Tag::Muted), room);
 	let topic = question.topic.as_deref();
 	if question.waits {
@@ -155,6 +167,8 @@ pub(super) fn details(
 	)));
 	Details {
 		lines,
+		newest,
+		reply,
 		..Details::default()
 	}
 }

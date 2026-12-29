@@ -82,6 +82,10 @@ struct Details {
 	first: usize,
 	/// The option that each line from there on is of.
 	options: Vec<usize>,
+	/// The line that the newest of what was said on a question begins at.
+	newest: Option<usize>,
+	/// The line that names the key to reply with.
+	reply: Option<usize>,
 }
 
 impl Details {
@@ -609,6 +613,7 @@ fn detail_lines(
 		lines,
 		first,
 		options: chosen,
+		..Details::default()
 	}
 }
 
@@ -743,7 +748,7 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 				if state.plan_row_here().is_some() {
 					keys.push("enter to the plan");
 				}
-				keys.push("a write more");
+				keys.push(questions::REPLY);
 				if question.closed_at.is_none() {
 					keys.push("c close");
 				}
@@ -925,7 +930,7 @@ const HELP: [(&str, &str); 20] = [
 	("w", "take back an answer held, or all in that place"),
 	("g", "give a closed chat's decision to an open chat"),
 	("n", "put down a question for the agent, from any tab"),
-	("a, c", "write more on such a question, or close it"),
+	("r, c", "on such a question: reply, or close it"),
 	("!, p", "make it urgent or not; make a bead of it"),
 	("l, L", "the next tab, or the one before"),
 	("s, i", "show or hide what is done; fold a project"),
@@ -1058,7 +1063,15 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 			{
 				let room = room.saturating_sub(7);
 				let known = questions::known(question, room);
-				let own = questions::details(question, state, room).lines;
+				let own = questions::details(question, state, room);
+				let among = lines.len();
+				let moved = |line: usize| {
+					line.checked_sub(known).map(|line| among + line)
+				};
+				details.reply = own.reply.and_then(moved);
+				let newest = own.newest.and_then(moved);
+				places.seen.newest = newest.map_or(0, |line| line - start);
+				let own = own.lines;
 				lines.extend(own.into_iter().skip(known).map(|mut line| {
 					line.insert(0, piece("   │  ", Some(Tag::Border)));
 					(line, Some(at), true)
@@ -1098,11 +1111,24 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 			let at = part.text_at(y, 6, &text);
 			places.options.extend(at.map(|at| (at, option)));
 		}
+		if details.reply == Some(top + y) {
+			let text = line[1..].to_vec();
+			note_reply(part.text_at(y, 6, &text), state, places);
+		}
 		// A click on the details is not one on their row, which closes them.
 		places.rows[y] = row.filter(|_| !is_detail);
 	}
 	if let Some(item) = state.item() {
 		places.note_asked(item);
+	}
+}
+
+/// Notes where the key to reply with is named beneath an answer, so that a
+/// click there presses it: not while a field has the keys, which would type it.
+fn note_reply(at: Option<Rect>, state: &State, places: &mut Places) {
+	if state.mode == Mode::List {
+		let key = KeyEvent::from(KeyCode::Char('r'));
+		places.keys.extend(at.map(|at| (at, questions::REPLY, key)));
 	}
 }
 
@@ -1122,12 +1148,16 @@ fn draw_detail(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 	};
 	let lines = mem::take(&mut details.lines);
 	places.seen.further = lines.len().saturating_sub(height);
+	places.seen.newest = details.newest.unwrap_or(0);
 	let scroll = state.scroll.min(places.seen.further);
 	for (y, mut line) in lines.into_iter().skip(scroll).take(height).enumerate()
 	{
 		if let Some(option) = details.option_at(scroll + y) {
 			let at = part.text_at(y + 1, 2, &line);
 			places.options.extend(at.map(|at| (at, option)));
+		}
+		if details.reply == Some(scroll + y) {
+			note_reply(part.text_at(y + 1, 2, &line), state, places);
 		}
 		line.insert(0, piece("  ", None));
 		part.line(y + 1, &line, &[]);
@@ -1247,7 +1277,7 @@ fn field_box(state: &State, names: &[String], room: usize) -> Option<Typed> {
 						state.topic_words(topic)
 					)
 				},
-				|id| format!("Write more on {}", plain_line(id)),
+				|id| format!("Reply on {}", plain_line(id)),
 			);
 			Some(typed(head, field, room))
 		}
@@ -2610,7 +2640,7 @@ mod tests {
 			assert!(line.starts_with(from) && line.ends_with(to), "{line}");
 		}
 		let keys = all.last().expect("there are lines");
-		let expected = " a write more   c close   ! urgent   p make a bead   \
+		let expected = " r reply   c close   ! urgent   p make a bead   \
 		                n ask";
 		assert!(keys.starts_with(expected), "{keys}");
 	}
@@ -2652,6 +2682,62 @@ mod tests {
 			let all = read("Q-0LD5");
 			assert!(all.contains("It has waited for 2 days."), "{all}");
 			assert!(all.contains("No chat is open in topic"), "{all}");
+		}
+	}
+
+	/// Of a long thread the newest is read first, and beneath an answer a click
+	/// begins the reply, once: while a field is open it would type the key.
+	#[test]
+	fn an_answer_is_replied_to_where_it_is_read() {
+		use Speaker::{Agent, Person};
+		let long = "a line of it\n".repeat(40) + "its end";
+		for wide in [60, 150] {
+			let mut state = view(Contents {
+				questions: vec![asked(
+					"Q-L0NG",
+					"T-1",
+					&[
+						(Person, "Is it long?", 900),
+						(Agent, &long, 800),
+						(Person, "And now?", 700),
+						(Agent, "Now it is short.", 600),
+					],
+				)],
+				..contents()
+			});
+			state.pick(Tab::Questions);
+			state.selected = state
+				.rows
+				.iter()
+				.position(|row| matches!(row, Row::Question(_)))
+				.expect("it is listed");
+			state.is_open = true;
+			let (screen, places) =
+				show(&mut state, &Looks::default(), (wide, 24));
+			let all = text(&screen).join("\n");
+			assert!(all.contains("Now it is short."), "{wide}:\n{all}");
+			let replies = |places: &Places| -> Vec<Rect> {
+				let keys = places.keys.iter();
+				let own = keys.filter(|it| it.1 == questions::REPLY);
+				own.map(|it| it.0).collect()
+			};
+			// On the line of keys, and beneath the answer.
+			let found = replies(&places);
+			assert_eq!(found.len(), 2, "{wide}: {found:?}\n{all}");
+			for at in found {
+				let cells =
+					(at.x..at.right()).map(|x| screen[(x, at.y)].symbol());
+				assert_eq!(cells.collect::<String>(), questions::REPLY);
+			}
+			// What the person then scrolls to stays.
+			state.scroll = 1;
+			show(&mut state, &Looks::default(), (wide, 24));
+			assert_eq!(state.scroll, 1);
+			press(&mut state, KeyCode::Char('r'));
+			assert!(matches!(&state.mode, Mode::Asking(asking, _)
+				if asking.of.as_deref() == Some("Q-L0NG")));
+			let (_, places) = show(&mut state, &Looks::default(), (wide, 24));
+			assert_eq!(replies(&places), []);
 		}
 	}
 

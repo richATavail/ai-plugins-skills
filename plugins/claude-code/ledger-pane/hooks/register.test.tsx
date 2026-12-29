@@ -5027,14 +5027,18 @@ describe('the questions for the agent in the pane', () => {
     expect(written('SET seen')[0]).toContain('"given":2')
     expect((await ui.find({ key: `${QUESTION}+detail` }))?.text).toContain('One is old.')
     expect(await ui.find({ key: 'urgent' })).toBeUndefined()
+    // Beneath the answer it is replied to.
+    await ui.press({ key: 'reply-Q-4KD2' })
+    await type($, 'and the other?')
+    expect(written('SET closed_at = NULL')[0]).toContain('"words":"and the other?"')
     await ui.unmount()
   })
 
   test('one is written on, marked urgent and closed', async ($, on) => {
     const { toasts, ui, written } = await listed($, on)
-    expect(await ui.find({ key: 'write-more' })).toBeUndefined()
+    expect(await ui.find({ key: 'reply' })).toBeUndefined()
     await ui.press({ key: QUESTION })
-    await ui.press({ key: 'write-more' })
+    await ui.press({ key: 'reply' })
     await type($, '! and why?')
     // The mark is for a new one only.
     expect(written('SET closed_at = NULL')[0]).toContain('"words":"! and why?"')

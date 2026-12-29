@@ -4,6 +4,7 @@
 
 use std::{
 	cmp::Ordering,
+	mem,
 	rc::Rc,
 	time::{Duration, Instant},
 };
@@ -462,6 +463,8 @@ pub(crate) struct Seen {
 	pub(crate) top: usize,
 	/// How far the details can be scrolled.
 	pub(crate) further: usize,
+	/// How far down in them the newest of what was said on a question begins.
+	pub(crate) newest: usize,
 	/// Where the text of a field is.
 	pub(crate) field: Laid,
 }
@@ -1000,11 +1003,18 @@ impl State {
 	pub(crate) fn saw(&mut self, seen: Seen) -> bool {
 		let is_other = self.seen.is_side != seen.is_side;
 		self.seen = seen;
-		self.drawn = (seen.is_side || self.is_open)
+		let shown = (seen.is_side || self.is_open)
 			.then(|| self.selected_key())
 			.flatten();
+		// Of a long thread the person reads what came last, once it comes up.
+		let comes_up = shown.is_some() && shown != self.drawn;
+		let is_moved = comes_up && self.question().is_some() && {
+			let newest = seen.newest.min(seen.further);
+			mem::replace(&mut self.scroll, newest) != newest
+		};
+		self.drawn = shown;
 		self.scroll = self.scroll.min(seen.further);
-		is_other
+		is_other || is_moved
 	}
 
 	/// The first line of the list that was shown last.
@@ -1280,7 +1290,9 @@ impl State {
 					return None;
 				}
 				self.is_open = !self.is_open;
-				self.scroll = 0;
+				if !self.seen.is_side {
+					self.scroll = 0;
+				}
 				return self.see();
 			}
 			Some(Row::Project(_)) | None => {}
@@ -1813,7 +1825,6 @@ impl State {
 			KeyCode::Char('w') => return self.take_back(),
 			KeyCode::Char('g') => self.give(),
 			KeyCode::Char('n') => self.ask(),
-			KeyCode::Char('a') => self.write_on(),
 			KeyCode::Char('c') => return self.close_question(),
 			KeyCode::Char('!') => return self.turn_urgent(),
 			KeyCode::Char('p') => self.ask_promotion(),
@@ -1832,6 +1843,9 @@ impl State {
 				self.regather();
 			}
 			KeyCode::Char('v') => self.switch_layout(),
+			KeyCode::Char('r') if self.question().is_some() => {
+				self.reply();
+			}
 			KeyCode::Char('r') => return self.resolve(),
 			KeyCode::Char('d') => self.drop_it(),
 			KeyCode::Char('o') => return self.reopen(),
