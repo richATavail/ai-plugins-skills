@@ -54,7 +54,8 @@ claude plugin update ledger-pane@plugins-skills
 claude plugin update adversarial-review@plugins-skills
 ```
 
-Then type `/reload-plugins` in every open chat, and open foreman's views anew.
+Then type `/reload-plugins` in every open chat, and open foreman's views anew. The programs in `~/.claude/foreman/bin/` and in
+the folders of the other two are replaced by that; `/foreman-terminal` is needed only the first time.
 
 To look at the view first, with made-up work and without touching anything of yours, run `foreman/demo.sh` in a checkout of the
 repository; it takes Rust. `foreman/demo.sh --colors` shows it in other colors.

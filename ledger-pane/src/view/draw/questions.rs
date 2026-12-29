@@ -125,13 +125,14 @@ pub(super) fn details(
 	let mut newest = None;
 	for one in question.said.iter().skip(1) {
 		newest = Some(lines.len());
-		let (who, mark) = match (one.who, one.is_asking) {
-			(Speaker::Person, _) => ("You", Tag::Muted),
-			(Speaker::Agent, true) => ("The agent asks", Tag::Decision),
-			(Speaker::Agent, false) => ("The agent", Tag::Answered),
+		let who = match (one.who, one.is_asking) {
+			(Speaker::Person, _) => "You",
+			(Speaker::Agent, true) => "The agent asks",
+			(Speaker::Agent, false) => "The agent",
 		};
+		// All in one color, by which one sees where each message begins.
 		let head = format!("{who}, {}:", day_label(&one.at));
-		lines.extend(lines_of(&head, Some(mark), room));
+		lines.extend(lines_of(&head, Some(Tag::Answered), room));
 		lines.extend(lines_of(&plain(&one.words), None, room));
 		lines.push(Vec::new());
 	}

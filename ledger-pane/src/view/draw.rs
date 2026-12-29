@@ -2658,6 +2658,28 @@ mod tests {
 		assert_eq!(color_of(&screen, "new · "), color("heading"));
 	}
 
+	/// Whoever wrote it, each message of a thread begins in the same color.
+	#[test]
+	fn the_messages_of_a_thread_begin_alike() {
+		use Speaker::{Agent, Person};
+		let said = [
+			(Person, "Why?", 90),
+			(Agent, "So.", 80),
+			(Person, "Ah.", 70),
+		];
+		let mut state = view(Contents {
+			questions: vec![asked("Q-THRD", "T-1", &said)],
+			..contents()
+		});
+		state.pick(Tab::Questions);
+		let row = |row: &Row| matches!(row, Row::Question(_));
+		state.selected = state.rows.iter().position(row).expect("it is there");
+		let (looks, color) = told_apart();
+		let (screen, _) = show(&mut state, &looks, (150, 24));
+		assert_eq!(color_of(&screen, "The agent, "), color("answered"));
+		assert_eq!(color_of(&screen, "You, "), color("answered"));
+	}
+
 	/// Opened, it is whole: all that was said, and who will get what waits.
 	#[test]
 	fn a_question_is_read_whole_in_both_layouts() {
