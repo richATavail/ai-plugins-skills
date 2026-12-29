@@ -38,7 +38,7 @@ use crate::{
 	notes::Kept,
 	outcome::{StepLine, StepState},
 	piece::{Piece, PieceId, Subject},
-	plan::{Look, RowLook, Standing},
+	plan::{Look, PlanId, RowLook, Standing},
 	plan_page,
 	project::name as project_name,
 	settings::GB,
@@ -1820,6 +1820,8 @@ fn now_panel(look: &PieceLook, found: &Found) -> Panel {
 	if let Some(name) = found.chat_of(&look.piece.session) {
 		add(vec![muted(format!("coordinated by {name}"))]);
 	}
+	rows.extend(plan_lines(look, found));
+	let mut add = |parts: Vec<Part>| rows.push(Row::plain(parts));
 	let costs = found.state.costs.as_ref();
 	if let Some(cost) = costs.and_then(|it| it.pieces.get(&look.piece.id)) {
 		add(vec![muted(format!(
@@ -1881,6 +1883,77 @@ fn now_panel(look: &PieceLook, found: &Found) -> Panel {
 		}
 	}
 	panel("Now", Tag::Heading, "", rows)
+}
+
+/// What a piece is in the plan that is looked at: a line for each of its rows,
+/// one for each of another plan, or that it has none. Nothing where the project
+/// has no plan.
+fn plan_lines(look: &PieceLook, found: &Found) -> Vec<Row> {
+	let piece = &look.piece;
+	// `P-2.3`, as a row is written on a piece.
+	let named: Vec<(PlanId, u32, &str)> = piece
+		.rows
+		.iter()
+		.filter_map(|name| {
+			let (plan, row) = name.strip_prefix("P-")?.split_once('.')?;
+			Some((PlanId(plan.parse().ok()?), row.parse().ok()?, &**name))
+		})
+		.collect();
+	let mut lines = Vec::new();
+	let shown = found.plan.as_ref();
+	for it in shown.iter().flat_map(|plan| &plan.rows) {
+		let number = it.row.number;
+		let is_its = it.open.contains(&piece.id)
+			|| it.landed.contains(&piece.id)
+			|| shown.is_some_and(|plan| {
+				let mut all = named.iter();
+				all.any(|(id, row, _)| (*id, *row) == (plan.plan.id, number))
+			});
+		let Some(plan) = shown.filter(|_| is_its) else {
+			continue;
+		};
+		let title = line(&it.row.title);
+		let name = if found.other_plans > 0 {
+			format!("{}  {title}", plan.plan.named(&it.row))
+		} else if it.row.label.is_some() {
+			format!("{}  {title}", line(&it.row.called()))
+		} else {
+			title
+		};
+		let standing = plan_page::standing_words(plan, it);
+		let (_, tag) = plan_mark(&it.standing);
+		let left = vec![
+			muted("plan  "),
+			bare(name),
+			muted(" · "),
+			part(standing, &[tag]),
+		];
+		lines.push(Row::of(&Key::PlanRow(number), left, Vec::new()));
+	}
+	for (id, _, name) in named {
+		if shown.is_none_or(|plan| plan.plan.id != id) {
+			let left = vec![
+				muted("plan  "),
+				bare(name),
+				muted(" · of another plan, Enter opens that"),
+			];
+			lines.push(Row::of(&Key::Plan(id), left, Vec::new()));
+		}
+	}
+	if let Some(plan) = shown
+		&& lines.is_empty()
+		&& piece.dropped.is_none()
+	{
+		let words = if plan.is_blind() {
+			"not known: the tickets of the plan could not be read".to_owned()
+		} else if found.other_plans > 0 {
+			format!("not in {} {}", plan.plan.id, line(&plan.plan.name))
+		} else {
+			"not in the plan".to_owned()
+		};
+		lines.push(Row::plain(vec![muted(format!("plan  {words}"))]));
+	}
+	lines
 }
 
 /// A decision with all it says, over as many rows as it takes.

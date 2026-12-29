@@ -1443,6 +1443,48 @@ fn the_plan_is_a_screen_of_the_view() {
 	shown.quit();
 }
 
+/// A piece says which row of the plan it is of, and leads there and back; one
+/// of none says so, and nothing is said where there is no plan.
+#[test]
+fn a_piece_names_its_row_of_the_plan() {
+	let project = Project::at_work();
+	let open = |piece: &str, wanted: &str| {
+		let mut shown = Shown::new(&project, (128, 44));
+		shown.see("In development");
+		shown.click(piece);
+		shown.press_for(ENTER, "What happened");
+		shown.see(wanted);
+		shown
+	};
+	let mut shown = open("Search index", "Steps");
+	assert!(!shown.see("Now").contains("plan  "), "there is none");
+	shown.quit();
+	let plan = |session: &str, name: &str, title: &str| {
+		let input = json!({"action": "create", "name": name,
+			"rows": [{"label": "B", "title": title}]});
+		let given = json!({"tool": "plan", "input": input});
+		project.ask(session, "tool", &given);
+	};
+	plan("one", "Shop", "Better words");
+	open("Search index", "plan  not in the plan").quit();
+	project.tool(
+		"piece",
+		json!({"action": "change", "piece": "W-05", "rows": ["B"]}),
+	);
+	let mut shown = open("Search index", "plan  B  Better words · in progress");
+	shown.click("plan  B");
+	shown.press_for(ENTER, "Its work");
+	shown.press_for("\x1b", "plan  B  Better words");
+	shown.quit();
+	// Another session's plan, made last, is the one that is shown then.
+	plan("two", "Papers", "A guide");
+	let mut shown = open("Search index", "plan  P-1.1 · of another plan");
+	shown.click("plan  P-1.1");
+	shown.press_for(ENTER, "Better words");
+	shown.press_for("\x1b", "plan  P-1 B  Better words");
+	shown.quit();
+}
+
 /// Two sessions may each keep a plan here, and one that is closed can still be
 /// read.
 #[test]

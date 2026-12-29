@@ -57,7 +57,7 @@ only what you see. With one chat picked, `n` puts a question to that chat.
 ![A piece: its steps, who works on it, the question it waits for, its reviews, the notes of its agents, and what happened](piece.svg)
 
 Everything about one piece of work. Look here when something takes long: "Steps" says what it still lacks, and "Now" who is at it and what
-holds it up. "Notes of its agents" has what earlier agents left for the next one.
+holds it up; its line "plan" names the row of the plan that it belongs to, and Enter there opens that row. "Notes of its agents" has what earlier agents left for the next one.
 
 **Keys:** Tab goes to the next box, and Enter opens what is selected there: a log, the question, a review, a whole note. `o` opens a
 file that is named, in your editor.

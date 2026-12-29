@@ -949,7 +949,10 @@ impl Control {
 			}
 			Key::Plan(id) => {
 				self.plan = Some(id);
-				self.go_back();
+				// It takes the place of the list it was picked from.
+				if self.screen == Screen::Plans {
+					self.go_back();
+				}
 				self.go(Screen::Plan);
 				self.selected = None;
 			}
