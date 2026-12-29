@@ -48,6 +48,9 @@ pub struct Settings {
 	pub share: Option<u64>,
 	/// How many cores all jobs together may take; `None` for all there are.
 	pub cores: Option<u64>,
+	/// How long a job waits for memory and cores that something else than
+	/// foreman's jobs uses, in minutes; 0 for not at all.
+	pub wait_minutes: u64,
 	/// The most a `break` job may hold, in bytes.
 	pub break_bytes: u64,
 	/// The longest a `break` job may run, in minutes.
@@ -113,6 +116,7 @@ impl Default for Settings {
 		Self {
 			share: None,
 			cores: None,
+			wait_minutes: 10,
 			break_bytes: 6 * GB,
 			break_minutes: 10,
 			other_minutes: 180,
@@ -345,6 +349,13 @@ impl Reading<'_> {
 			("machine", "cores") if !self.is_tracked => {
 				self.into.cores = self.number(&name, value).or(self.into.cores);
 			}
+			("machine", "wait_minutes") if !self.is_tracked => {
+				if value.as_integer() == Some(0) {
+					self.into.wait_minutes = 0;
+				} else if let Some(number) = self.number(&name, value) {
+					self.into.wait_minutes = number;
+				}
+			}
 			("machine", "share_gb") if !self.is_tracked => {
 				if let Some(number) = self.number(&name, value) {
 					self.into.share = Some(number * GB);
@@ -517,10 +528,10 @@ impl Reading<'_> {
 			(
 				"machine" | "context" | "agents" | "links" | "after_landing"
 				| "subscription" | "quick" | "cost",
-				"share_gb" | "cores" | "tell_at_percent" | "silent_minutes"
-				| "waiting_minutes" | "full_percent" | "workers" | "ledger"
-				| "ignore" | "reviews" | "do" | "dollars_a_day"
-				| "dollars_a_month",
+				"share_gb" | "cores" | "wait_minutes" | "tell_at_percent"
+				| "silent_minutes" | "waiting_minutes" | "full_percent"
+				| "workers" | "ledger" | "ignore" | "reviews" | "do"
+				| "dollars_a_day" | "dollars_a_month",
 			) if self.is_tracked => {}
 			_ => self.wrong(&format!("there is no {name}")),
 		}
@@ -647,6 +658,7 @@ impl Settings {
 			|cores| format!("cores = {cores}"),
 		));
 		lines.extend([
+			format!("wait_minutes = {}", self.wait_minutes),
 			format!("leaves_running = {}", list(&self.leaves_running)),
 			"\n[limits]".into(),
 			format!("minutes = {}", self.other_minutes),

@@ -75,6 +75,8 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		 ALTER TABLE jobs DROP COLUMN said;
 		 ALTER TABLE pieces DROP COLUMN cleaned_at;
 		 ALTER TABLE waves DROP COLUMN cleaned_at;";
+	let ninth = "ALTER TABLE jobs DROP COLUMN busy;";
+	let eighth = format!("{ninth}{eighth}");
 	let seventh = format!("{eighth}{seventh}");
 	// The tables of the plans came with the fifth, that of handing over with the
 	// fourth.
@@ -94,6 +96,7 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		(6, format!("{seventh}{sixth}{rows}{hands}")),
 		(7, format!("{seventh}{rows}{hands}")),
 		(8, format!("{eighth}{rows}{hands}")),
+		(9, ninth.to_owned()),
 	] {
 		let ground = Ground::new();
 		drop(ground.store());

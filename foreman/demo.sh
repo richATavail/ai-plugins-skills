@@ -46,6 +46,8 @@ foreman="$HOME/.claude/foreman/bin/foreman"
 ledger="$HOME/.claude/ledger-pane/bin/ledger-pane"
 review="$HOME/.claude/adversarial-review/bin/adversarial-review"
 cat >"$HOME/.claude/foreman.toml" <<'T'
+[machine]
+wait_minutes = 0
 [after_landing]
 do = ["Close its tickets"]
 T

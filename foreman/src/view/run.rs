@@ -610,6 +610,10 @@ impl Running {
 			lists_plans: self.control.screen == Screen::Plans,
 			cleans: (self.control.screen == Screen::Cleanup)
 				.then_some(self.control.picked.age),
+			weighs: matches!(
+				self.control.screen,
+				Screen::Load | Screen::Programs(_)
+			),
 		};
 		if wanted != self.wanted {
 			self.wanted = wanted;
@@ -958,6 +962,7 @@ impl Running {
 					plan: None,
 					lists_plans: false,
 					cleans: None,
+					weighs: false,
 				};
 				self.found = None;
 				self.control.at_project(&self.wanted.project);
@@ -1367,6 +1372,7 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 		plan: None,
 		lists_plans: false,
 		cleans: None,
+		weighs: false,
 	};
 	let (ask, told) =
 		found::follow(home.to_owned(), record.clone(), wanted.clone());

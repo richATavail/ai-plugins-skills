@@ -14,6 +14,7 @@ use ratatui::{
 
 use super::{
 	field::Laid,
+	load::Whose,
 	looks::{Looks, Tag},
 	wrap::{cut, width},
 };
@@ -60,6 +61,8 @@ pub(crate) enum Key {
 	Note(NoteKind, i64),
 	/// Something to delete, by its place, or after them the age.
 	Clean(usize),
+	/// What somebody's programs use of the computer.
+	Share(Whose),
 	/// A tab, which is clicked and never selected.
 	Tab(Tab),
 }

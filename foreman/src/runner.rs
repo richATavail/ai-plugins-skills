@@ -37,10 +37,10 @@ use crate::{
 	trouble::{Result, Trouble, refused},
 	watcher::{self, Watching},
 };
-use processes::{Family, MARK};
+use processes::{Family, Gauge, MARK, Used};
 
 /// How much a job is reckoned with that says nothing and never ran before.
-const USUAL_BYTES: u64 = 8 * GB;
+pub(crate) const USUAL_BYTES: u64 = 8 * GB;
 
 /// How often a job's processes are looked at.
 const LOOK: Duration = Duration::from_millis(250);
@@ -73,6 +73,9 @@ const MOST_PRINTED: u64 = 2 * GB;
 
 /// How often the record is told of it, and asked whether it is to stop.
 const TELL: Duration = Duration::from_secs(1);
+
+/// How long the use of the cores is measured before a job may start.
+const MEASURED: Duration = Duration::from_millis(300);
 
 /// The most that one look counts as time that the job ran. More has passed only
 /// where the computer slept.
@@ -917,7 +920,12 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 	let (expects, most_bytes) = (job.expects, job.most_bytes);
 	let room = line::room(&plan.settings);
 	let share = room.memory;
-	if !wait(&mut store, (id, &runner), room)? {
+	// One that wants no cores need not wait until their use is measured.
+	let mut patience = Patience::new(
+		(job.host.is_empty()).then_some(plan.settings.wait_minutes),
+		job.cores > 0,
+	);
+	if !wait(&mut store, (id, &runner), room, &mut patience)? {
 		return Ok(143);
 	}
 	let logs = home.join(".claude/foreman/logs");
@@ -1079,16 +1087,70 @@ fn join(
 	Ok(id)
 }
 
+/// How long a job still waits for what others than foreman's jobs use.
+struct Patience {
+	/// Measures that use; `None` where it does not count.
+	gauge: Option<Gauge>,
+	/// How long it waits for that at most.
+	most: Duration,
+	/// How long it has.
+	waited: Duration,
+	/// Since when it does now, as far as `waited` does not have it.
+	since: Option<Instant>,
+}
+
+impl Patience {
+	/// That of a job that waits so many minutes at most. Where it `wants_cores`,
+	/// their use is measured for a moment, or it would not be known at first.
+	fn new(minutes: Option<u64>, wants_cores: bool) -> Self {
+		let minutes = minutes.unwrap_or(0);
+		let gauge = (minutes > 0).then(Gauge::new).flatten();
+		if gauge.is_some() && wants_cores {
+			thread::sleep(MEASURED);
+		}
+		Self {
+			gauge,
+			most: Duration::from_secs(minutes.saturating_mul(60)),
+			waited: Duration::ZERO,
+			since: None,
+		}
+	}
+
+	/// How much of the computer is in use; `None` where that does not count, or
+	/// no longer.
+	fn used(&mut self) -> Option<Used> {
+		if self.waited >= self.most {
+			return None;
+		}
+		self.gauge.as_mut().map(Gauge::look)
+	}
+
+	/// Counts the time that it waits for others, and no other.
+	fn count(&mut self, turn: line::Turn) {
+		let now = Instant::now();
+		if let Some(since) = self.since.take() {
+			// Not while the computer sleeps.
+			self.waited += (now - since).min(MOST_PASSED);
+		}
+		self.since = (turn == line::Turn::Busy).then_some(now);
+	}
+}
+
 /// Waits until it is the job's turn; `false` where that never comes. A record
 /// that is out of reach for a while costs nobody the place in line: of a job
 /// that was handed over nobody would hear it.
-fn wait(store: &mut Store, of: (i64, &str), room: line::Room) -> Result<bool> {
+fn wait(
+	store: &mut Store,
+	of: (i64, &str),
+	room: line::Room,
+	patience: &mut Patience,
+) -> Result<bool> {
 	/// For how long it is tried again.
 	const TRIED: Duration = Duration::from_secs(15 * 60);
 	let mut told = Instant::now();
 	let mut failing: Option<Instant> = None;
 	loop {
-		match wait_on(store, of, room, &mut told, &mut failing) {
+		match wait_on(store, of, room, patience, (&mut told, &mut failing)) {
 			Err(Trouble::Record(_))
 				if failing.get_or_insert_with(Instant::now).elapsed()
 					< TRIED =>
@@ -1106,8 +1168,8 @@ fn wait_on(
 	store: &mut Store,
 	(id, runner): (i64, &str),
 	room: line::Room,
-	told: &mut Instant,
-	failing: &mut Option<Instant>,
+	patience: &mut Patience,
+	(told, failing): (&mut Instant, &mut Option<Instant>),
 ) -> Result<bool> {
 	loop {
 		let now = Moment::now();
@@ -1132,9 +1194,12 @@ fn wait_on(
 			touch(store, id, now)?;
 			return Ok(false);
 		}
-		if line::take_turn(store, (id, runner), room, now)? {
+		let used = patience.used();
+		let turn = line::take_turn(store, (id, runner), room, used, now)?;
+		if turn == line::Turn::Its {
 			return Ok(true);
 		}
+		patience.count(turn);
 		*failing = None;
 		if told.elapsed() > Duration::from_secs(30) {
 			*told = Instant::now();
@@ -1937,4 +2002,29 @@ pub(crate) fn last_lines(log: &Path) -> String {
 	let end = read().unwrap_or_default();
 	let lines: Vec<&str> = end.trim_end().lines().collect();
 	lines[lines.len().saturating_sub(LAST_LINES)..].join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A program that is always there must not hold up a job for good.
+	#[test]
+	fn a_job_waits_for_others_only_so_long() {
+		let mut patience = Patience::new(Some(1), false);
+		assert!(patience.used().is_some());
+		patience.count(line::Turn::Busy);
+		thread::sleep(Duration::from_millis(20));
+		// Waiting for foreman's own jobs is not counted.
+		patience.count(line::Turn::Waits);
+		let waited = patience.waited;
+		assert!(waited >= Duration::from_millis(20), "{waited:?}");
+		thread::sleep(Duration::from_millis(20));
+		patience.count(line::Turn::Busy);
+		assert_eq!(patience.waited, waited);
+		patience.waited = patience.most;
+		assert_eq!(patience.used(), None);
+		assert_eq!(Patience::new(Some(0), true).used(), None);
+		assert_eq!(Patience::new(None, true).used(), None);
+	}
 }

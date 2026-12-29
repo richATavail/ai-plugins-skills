@@ -1,9 +1,8 @@
 # Foreman: what this computer is busy with
 
-Proposed on 2026-12-29; not approved yet. D-B8GN of the ledger settled that the
+Proposed and approved on 2026-12-29 (D-9E1Z). D-B8GN of the ledger settled that the
 page is for the person only, that sessions hear no more than that the computer
-is busy, and that a job also waits while the computer really is full. Nothing is
-built before the person approves this design.
+is busy, and that a job also waits while the computer really is full.
 
 ## Why
 
@@ -72,6 +71,13 @@ Today: when it fits beside foreman's other jobs. New, on top of it:
 - **Cores:** what others than foreman's jobs used on average over the last 15
   seconds counts as taken. A short peak holds nobody up. A job whose cores nobody
   knows does not wait for them, as today.
+- **Three things that building it showed.** Others' use of the cores counts in whole
+  cores, and no job waits for more than three quarters of all to be free: something
+  always runs, and one that wants all would always wait. Where foreman only guesses
+  that a job needs 8 GB, the guess counts for an eighth of the memory at most, or
+  each new command would wait on a small computer. And what is free is on a Mac all
+  but what the Activity Monitor calls used; the library's own number has memory in
+  it that programs are using.
 - **It starts anyway after 10 minutes** if it is only the use by others that
   holds it up, and its first lines say so. Otherwise a program that is always
   there would hold up all work. The guards of today go on watching it.

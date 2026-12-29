@@ -17,6 +17,7 @@ use ratatui::crossterm::event::{
 use super::{
 	field::Field,
 	found::Found,
+	load::Whose,
 	paint::{Drawn, Key, Tab},
 	screens::{job_of, targets, to_acknowledge},
 };
@@ -63,6 +64,10 @@ pub(crate) enum Screen {
 	Happened,
 	/// The projects.
 	Projects,
+	/// What the computer is busy with.
+	Load,
+	/// The programs of one of those there.
+	Programs(Whose),
 	/// The end of a job's log.
 	Log {
 		/// What it is of.
@@ -742,6 +747,7 @@ impl Control {
 			}
 			Key::Review(_) => return self.reviews(found),
 			Key::Project(root) => return Some(Act::Go(root)),
+			Key::Share(whose) => self.go(Screen::Programs(whose)),
 			Key::Plan(id) => {
 				self.plan = Some(id);
 				self.go_back();
@@ -970,6 +976,7 @@ impl Control {
 			KeyCode::Char('s') => self.toggle(Screen::Happened),
 			KeyCode::Char('p') => self.toggle(Screen::Sessions),
 			KeyCode::Char('P') => self.toggle(Screen::Projects),
+			KeyCode::Char('m') => self.toggle(Screen::Load),
 			KeyCode::Char('l')
 				if matches!(self.screen, Screen::Plan | Screen::Plans) =>
 			{

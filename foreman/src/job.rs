@@ -229,6 +229,9 @@ pub struct Job {
 	pub ran_ms: u64,
 	/// How long its processes had a core, all together, in milliseconds.
 	pub cpu_ms: u64,
+	/// What it waits for, or waited for to the end of its patience, because
+	/// something that is not foreman's uses it: `memory`, `cores`.
+	pub busy: Option<String>,
 	/// How many commands it has, one after another.
 	pub steps: u64,
 	/// How many of them are over.
@@ -342,7 +345,7 @@ pub(crate) const JOB: &str =
 	folder, host, expects, is_alone, most_bytes, most_seconds, asked_at,
 	waits_seen_at, began_at, ended_at, runner, process, held, peak, ran_ms,
 	stop_asked_at, exit, ended_by, tree, commit_id, untracked, code, failed, log,
-	cores, cpu_ms, steps, steps_done, is_in_copy, watcher";
+	cores, cpu_ms, steps, steps_done, is_in_copy, watcher, busy";
 
 /// A count that the record holds as a signed number.
 fn count(row: &Row<'_>, at: usize) -> rusqlite::Result<u64> {
@@ -417,6 +420,7 @@ pub(crate) fn job_of(row: &Row<'_>) -> rusqlite::Result<Job> {
 		steps_done: count(row, 35)?,
 		is_in_copy: row.get(36)?,
 		watcher: row.get(37)?,
+		busy: row.get(38)?,
 	})
 }
 

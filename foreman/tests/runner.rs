@@ -562,7 +562,7 @@ fn a_server_is_ended_with_its_job_unless_the_person_lets_it() {
 	assert!(!text.contains("still runs"), "{text}");
 	fs::write(
 		yard.home().join(".claude/foreman.toml"),
-		"[machine]\nleaves_running = [\"perl\", \"perl5.34\"]\n",
+		"[machine]\nwait_minutes = 0\nleaves_running = [\"perl\", \"perl5.34\"]\n",
 	)
 	.expect("it is written");
 	let (_, text) = run(&words("build", &[]));
@@ -580,7 +580,7 @@ fn a_server_is_ended_with_its_job_unless_the_person_lets_it() {
 fn a_job_waits_until_the_cores_it_takes_are_free() {
 	let yard = Yard::new();
 	fs::create_dir_all(yard.home().join(".claude")).expect("it is made");
-	let text = "[machine]\ncores = 4\n";
+	let text = "[machine]\nwait_minutes = 0\ncores = 4\n";
 	fs::write(yard.home().join(".claude/foreman.toml"), text)
 		.expect("it is written");
 	let mut one = yard
@@ -613,6 +613,42 @@ fn a_job_waits_until_the_cores_it_takes_are_free() {
 	assert_eq!(waits.wait().expect("it ends").code(), Some(0));
 }
 
+/// It waits for what something else uses, says so without a name, and holds
+/// nobody up.
+#[test]
+fn a_job_waits_while_the_computer_is_really_full() {
+	let yard = Yard::new();
+	// More than any computer has free, though foreman's share would allow it.
+	let text = "[machine]\nwait_minutes = 9\nshare_gb = 200000\n";
+	fs::write(yard.home().join(".claude/foreman.toml"), text)
+		.expect("it is written");
+	let run = |gb: &str| {
+		let words = [
+			"--piece", "W-1", "--as", "quick", "--gb", gb, "--", "git",
+			"status",
+		];
+		let mut ran = yard.runner(&yard.tree, "", &words);
+		ran.stderr(Stdio::piped()).stdout(Stdio::piped());
+		ran.spawn().expect("it starts")
+	};
+	let large = run("100000");
+	yard.until("waits for others", |jobs| {
+		jobs.first().is_some_and(|job| job.busy.is_some())
+	});
+	assert_eq!(yard.jobs()[0].busy.as_deref(), Some("memory"));
+	let small = run("1").wait_with_output().expect("it ends");
+	assert_eq!(small.status.code(), Some(0), "{}", said(&small));
+	let page = yard.tool("state", json!({}));
+	let words = "for memory: the computer is busy with something else \
+	             (needs 100000 GB)";
+	assert!(page.contains(words), "{page}");
+	thread::sleep(Duration::from_millis(1500));
+	assert_eq!(yard.jobs()[0].began_at, None);
+	yard.sql("UPDATE jobs SET stop_asked_at = 1 WHERE id = 1");
+	let large = large.wait_with_output().expect("it ends");
+	assert!(said(&large).contains(words), "{}", said(&large));
+}
+
 /// What a job used is what the same command is taken to need the next time.
 #[test]
 fn the_cores_that_a_job_had_are_measured() {
@@ -634,7 +670,7 @@ fn the_cores_that_a_job_had_are_measured() {
 /// Writes the person's share of memory.
 fn share(yard: &Yard, gb: u32) {
 	fs::create_dir_all(yard.home().join(".claude")).expect("it is made");
-	let text = format!("[machine]\nshare_gb = {gb}\n");
+	let text = format!("[machine]\nwait_minutes = 0\nshare_gb = {gb}\n");
 	fs::write(yard.home().join(".claude/foreman.toml"), text)
 		.expect("it is written");
 }
@@ -1193,7 +1229,7 @@ fn a_part_that_failed_since_is_not_hidden_by_a_run_of_everything() {
 	assert_eq!(run(&["--", "git", "status"]).0, 0);
 	fs::write(
 		yard.home().join(".claude/foreman.toml"),
-		"[full]\nparts = [\"docs\", \"unit\"]\n",
+		"[machine]\nwait_minutes = 0\n[full]\nparts = [\"docs\", \"unit\"]\n",
 	)
 	.expect("it is written");
 	let page = || yard.tool("state", json!({}));
@@ -1427,8 +1463,11 @@ fn full_checks_say_which_quick_ones_are_lacking() {
 	assert_eq!(run(&["quick", "--part", "lint"]).0, 2);
 	let settings = yard.home().join(".claude/foreman.toml");
 	fs::create_dir_all(settings.parent().expect("so")).expect("it is made");
-	fs::write(settings, "[quick]\nparts = [\"lint\", \"scans\"]\n")
-		.expect("it is written");
+	fs::write(
+		settings,
+		"[machine]\nwait_minutes = 0\n[quick]\nparts = [\"lint\", \"scans\"]\n",
+	)
+	.expect("it is written");
 	let (code, said) = run(&["quick"]);
 	assert!(code == 0 && said.contains("this names no part"), "{said}");
 	assert_eq!(run(&["quick", "--part", "lint"]).0, 0);
@@ -1460,7 +1499,7 @@ fn together_over_the_share_the_one_furthest_over_is_ended() {
 	fs::create_dir_all(yard.home().join(".claude")).expect("it is made");
 	fs::write(
 		yard.home().join(".claude/foreman.toml"),
-		"[machine]\nshare_gb = 1\n",
+		"[machine]\nwait_minutes = 0\nshare_gb = 1\n",
 	)
 	.expect("it is written");
 	// Said to hold little, and to be over soon enough to go first.
@@ -1724,7 +1763,9 @@ fn a_list_of_commands_may_be_read_only_once() {
 /// Writes for how long an agent may watch a job.
 fn watch_for(yard: &Yard, seconds: u64) {
 	fs::create_dir_all(yard.home().join(".claude")).expect("it is made");
-	let text = format!("[agents]\nwatch_seconds = {seconds}\n");
+	let text = format!(
+		"[machine]\nwait_minutes = 0\n[agents]\nwatch_seconds = {seconds}\n"
+	);
 	fs::write(yard.home().join(".claude/foreman.toml"), text)
 		.expect("it is written");
 }

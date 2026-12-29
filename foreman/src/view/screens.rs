@@ -11,6 +11,7 @@ use super::{
 	control::{Control, Over, Screen},
 	field::Laid,
 	found::{Found, Working},
+	load::{Load, Share, Whose},
 	looks::Tag,
 	paint::{Band, Key, Panel, Part, Row, Sheet, Tab, Tabs, part},
 	wrap::{width, wrap},
@@ -2168,6 +2169,191 @@ fn happened(control: &Control, found: &Found, room: Room) -> Vec<Band> {
 	bands
 }
 
+/// How much memory, to a tenth: `3.7 GB`, or `120 MB`.
+fn memory(bytes: u64) -> String {
+	let tenths = (bytes.saturating_mul(10) + GB / 2) / GB;
+	if tenths < 10 {
+		return format!("{} MB", bytes >> 20);
+	}
+	format!("{}.{} GB", tenths / 10, tenths % 10)
+}
+
+/// Thousandths of a core as cores: `1.3`.
+fn cores(thousandths: u64) -> String {
+	let tenths = (thousandths + 50) / 100;
+	format!("{}.{}", tenths / 10, tenths % 10)
+}
+
+/// What something uses, in two columns.
+fn uses(bytes: u64, thousandths: u64) -> Vec<Part> {
+	vec![
+		bare(format!("{:>9}", memory(bytes))),
+		muted(format!("{:>7}", cores(thousandths))),
+	]
+}
+
+/// How much of something is in use, as a bar with its words.
+fn gauge(what: &str, (used, all): (u64, u64), words: &str, wide: u16) -> Row {
+	let columns = u64::from((wide / 3).clamp(8, 40));
+	let full = (used.min(all) * columns).checked_div(all).unwrap_or(0);
+	// Where so much is in use, what comes next has to wait or is slow.
+	let is_full = used.saturating_mul(100) >= all.saturating_mul(85);
+	let tag = if is_full { Tag::Older } else { Tag::Running };
+	let line = |count: u64| "━".repeat(usize::try_from(count).unwrap_or(0));
+	Row::plain(vec![
+		muted(format!("  {what:<8}")),
+		part(line(full), &[tag]),
+		muted(line(columns - full)),
+		bare(format!("  {words}")),
+	])
+}
+
+/// What one session, or another program, uses.
+fn share_row(it: &Share, column: usize) -> Row {
+	let mut left = Vec::new();
+	match &it.whose {
+		Whose::Rest => {
+			let count = counted(it.programs.len(), "more program");
+			left.push(muted(count));
+		}
+		Whose::Other(name) => {
+			left.push(bare(name));
+			if it.programs.len() > 1 {
+				let count = counted(it.programs.len(), "program");
+				left.push(muted(format!("  {count}")));
+			}
+		}
+		_ => {
+			let project = format!("{:<column$}  ", it.project);
+			left.push(part(project, &[Tag::Heading]));
+			left.push(bare(&it.name));
+			let tag = match &*it.state {
+				"working" => Tag::Running,
+				_ => Tag::Muted,
+			};
+			left.push(part(format!("  {}", it.state), &[tag]));
+		}
+	}
+	let key = Key::Share(it.whose.clone());
+	Row::of(&key, left, uses(it.memory, it.cores))
+}
+
+/// A job of any project, with what it really uses.
+fn job_here(job: &Job, state: &State, load: &Load, column: usize) -> Row {
+	let project = line(&project_name(&job.project));
+	let mut left = vec![
+		part(format!("{project:<column$}  "), &[Tag::Heading]),
+		bare(line(&job.title())),
+	];
+	let key = Key::Job(job.id);
+	if job.began_at.is_none() {
+		let since = lasting(state.now.seconds_since(job.asked_at));
+		let what = state.waits_for(job);
+		left.push(muted(format!("  waits {since}, {what}")));
+		return Row::of(&key, left, Vec::new());
+	}
+	left.push(muted(format!("  {}", lasting(job.ran_ms / 1000))));
+	if !job.host.is_empty() {
+		left.push(muted(format!("  on {}", job.host)));
+	}
+	let its = load.of(|it| *it == Whose::Job(job.id)).next();
+	let used = its.map_or((0, 0), |it| (it.memory, it.cores));
+	Row::of(&key, left, uses(used.0, used.1))
+}
+
+/// What the computer is busy with, and whose it is.
+fn computer(found: &Found, room: Room) -> Vec<Band> {
+	let Some(load) = &found.load else {
+		let words = vec![muted("  Measuring …")];
+		return vec![Band::Bare(Row::plain(words))];
+	};
+	let used = load.used.total.saturating_sub(load.used.free);
+	let words = format!(
+		"{} of {}, {} free",
+		memory(used),
+		gigabytes(load.used.total),
+		memory(load.used.free)
+	);
+	let all = load.cores * 1000;
+	let busy = load.used.cores.unwrap_or(0).min(all);
+	let mut bands = vec![
+		Band::Bare(gauge("Memory", (used, load.used.total), &words, room.wide)),
+		Band::Bare(gauge(
+			"Cores",
+			(busy, all),
+			&format!("{} of {}", cores(busy), load.cores),
+			room.wide,
+		)),
+	];
+	// As wide as the longest name, where there is room for it.
+	let names = load.shares.iter().map(|it| width(&it.project));
+	let column = names.max().unwrap_or(0).min(usize::from(room.wide) / 4);
+	let sessions = load.of(|it| matches!(it, Whose::Session(_)));
+	let mut sessions: Vec<Row> =
+		sessions.map(|it| share_row(it, column)).collect();
+	if sessions.is_empty() {
+		sessions.push(Row::plain(vec![muted("None runs.")]));
+	}
+	if load.lacks_names {
+		let words = "Claude Code no longer says in a way known here what they \
+		             are called.";
+		sessions.push(Row::plain(vec![muted(words)]));
+	}
+	let columns = "memory  cores";
+	let mut add = |title: &str, rows: Vec<Row>| {
+		let one = panel(title, Tag::Heading, columns, rows);
+		bands.push(Band::Boxes(vec![one]));
+	};
+	add("Claude sessions, with all they started", sessions);
+	let jobs = found.state.jobs.iter();
+	let jobs: Vec<Row> = jobs
+		.map(|it| job_here(it, &found.state, load, column))
+		.collect();
+	if !jobs.is_empty() {
+		add("foreman's jobs", jobs);
+	}
+	let others = load.of(|it| matches!(it, Whose::Other(_) | Whose::Rest));
+	let mut others: Vec<Row> = others.map(|it| share_row(it, column)).collect();
+	if load.untold > 0 {
+		let words = format!(
+			"The system does not tell what {} here use.",
+			counted(load.untold, "program")
+		);
+		others.push(Row::plain(vec![muted(words)]));
+	}
+	bands.push(Band::Boxes(vec![Panel {
+		grows: true,
+		..panel("Everything else", Tag::Heading, columns, others)
+	}]));
+	bands
+}
+
+/// The programs of a session, or of what else uses the computer.
+fn programs(found: &Found, whose: &Whose) -> Vec<Band> {
+	let share = found
+		.load
+		.as_ref()
+		.and_then(|load| load.of(|it| it == whose).next());
+	let Some(share) = share else {
+		let words = vec![muted("  Nothing of it runs any more.")];
+		return vec![Band::Bare(Row::plain(words))];
+	};
+	let title = match &share.whose {
+		Whose::Rest => "Everything else".to_owned(),
+		Whose::Other(name) => name.clone(),
+		_ => format!("{}  {}", share.project, share.name),
+	};
+	let rows = share.programs.iter().enumerate().map(|(at, it)| {
+		let left =
+			vec![muted(format!("{:>7}  ", it.pid)), bare(line(&it.name))];
+		Row::of(&Key::Line(at), left, uses(it.memory, it.cores))
+	});
+	vec![Band::Boxes(vec![Panel {
+		grows: true,
+		..panel(&title, Tag::Heading, "memory  cores", rows.collect())
+	}])]
+}
+
 /// The projects with a record.
 fn projects(found: &Found) -> Vec<Band> {
 	let mut rows: Vec<Row> = found
@@ -2207,7 +2393,7 @@ fn projects(found: &Found) -> Vec<Band> {
 
 /// The screens by the key that leads there, each with what it is good for:
 /// whoever asks for help may not know that there is one for what they look for.
-const SCREENS: [(&str, &str); 9] = [
+const SCREENS: [(&str, &str); 10] = [
 	(
 		"Esc",
 		"back, up to the board: what is under way, and what waits for you",
@@ -2232,6 +2418,10 @@ const SCREENS: [(&str, &str); 9] = [
 	("h", "the history: the work that you acknowledged"),
 	("p", "the sessions: which chat coordinates what"),
 	("P", "your other projects"),
+	(
+		"m",
+		"this computer: which session, job or program uses its memory and cores",
+	),
 ];
 
 /// What each screen is good for, and every key with what it does.
@@ -2427,6 +2617,15 @@ fn keys(screen: &Screen) -> Vec<Named> {
 			vec![BACK, OPEN, letter("e end an approval", 'e'), HELP, QUIT]
 		}
 		Screen::Projects => vec![BACK, OPEN, HELP, QUIT],
+		Screen::Load => vec![
+			BACK,
+			NEXT,
+			("Enter its programs", OPEN.1),
+			letter("k stop job", 'k'),
+			HELP,
+			QUIT,
+		],
+		Screen::Programs(_) => vec![BACK, HELP, QUIT],
 		Screen::Log { .. } | Screen::Text { .. } => {
 			vec![BACK, up, down, page_up, page_down, FILE, HELP, QUIT]
 		}
@@ -2713,6 +2912,8 @@ pub(crate) fn sheet(
 		Screen::Sessions => "Sessions",
 		Screen::Happened => "What happened",
 		Screen::Projects => "Projects",
+		Screen::Load => "This computer",
+		Screen::Programs(_) => "programs",
 		Screen::Log { title, .. } | Screen::Text { title, .. } => title,
 		Screen::Help => "Help",
 	};
@@ -2762,6 +2963,8 @@ pub(crate) fn sheet(
 		(Screen::Sessions, Some(found)) => sessions(found),
 		(Screen::Happened, Some(found)) => happened(control, found, room),
 		(Screen::Projects, Some(found)) => projects(found),
+		(Screen::Load, Some(found)) => computer(found, room),
+		(Screen::Programs(whose), Some(found)) => programs(found, whose),
 	};
 	if let Some(found) = found {
 		sheet.top = top(control, found, room, &place);

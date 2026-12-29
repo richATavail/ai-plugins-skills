@@ -10,7 +10,7 @@
 //! given anew.
 
 use std::{
-	collections::{BTreeMap, BTreeSet, HashSet},
+	collections::{BTreeMap, BTreeSet, HashSet, VecDeque},
 	process::{Command, Stdio},
 	thread,
 	time::{Duration, Instant},
@@ -41,7 +41,7 @@ fn system() -> Option<System> {
 /// When a process started. Linux counts from the start of the computer; the
 /// time of day made of that shifts as the clock is set right.
 #[cfg(target_os = "linux")]
-fn start_of(process: &Process) -> u64 {
+pub(crate) fn start_of(process: &Process) -> u64 {
 	let path = format!("/proc/{}/stat", process.pid().as_u32());
 	let told = std::fs::read_to_string(path).unwrap_or_default();
 	// The name before may have spaces and parentheses in it.
@@ -52,13 +52,13 @@ fn start_of(process: &Process) -> u64 {
 
 /// When a process started, in seconds since 1970.
 #[cfg(not(target_os = "linux"))]
-fn start_of(process: &Process) -> u64 {
+pub(crate) fn start_of(process: &Process) -> u64 {
 	process.start_time()
 }
 
 /// How much memory a process holds: on Linux with what was written out to disk.
 #[cfg(target_os = "linux")]
-fn held_by(process: &Process) -> u64 {
+pub(crate) fn held_by(process: &Process) -> u64 {
 	let path = format!("/proc/{}/status", process.pid().as_u32());
 	let told = std::fs::read_to_string(path).unwrap_or_default();
 	let swapped = told.lines().find_map(|line| {
@@ -72,7 +72,7 @@ fn held_by(process: &Process) -> u64 {
 /// written out to disk, as the Activity Monitor counts it. Of a process that
 /// the system does not tell this of, what it has in RAM.
 #[cfg(target_os = "macos")]
-fn held_by(process: &Process) -> u64 {
+pub(crate) fn held_by(process: &Process) -> u64 {
 	use libproc::pid_rusage::{RUsageInfoV2, pidrusage};
 
 	i32::try_from(process.pid().as_u32())
@@ -84,13 +84,13 @@ fn held_by(process: &Process) -> u64 {
 /// How much memory a process holds: on Windows all that it claimed for itself,
 /// in RAM or not, which is what sysinfo calls virtual there.
 #[cfg(windows)]
-fn held_by(process: &Process) -> u64 {
+pub(crate) fn held_by(process: &Process) -> u64 {
 	process.memory().max(process.virtual_memory())
 }
 
 /// How much memory a process holds.
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn held_by(process: &Process) -> u64 {
+pub(crate) fn held_by(process: &Process) -> u64 {
 	process.memory()
 }
 
@@ -122,7 +122,7 @@ fn name_of(process: &Process) -> String {
 
 /// Whether a process still does anything. One that ended may still be listed
 /// until whoever started it takes note.
-fn is_live(process: &Process) -> bool {
+pub(crate) fn is_live(process: &Process) -> bool {
 	!matches!(
 		process.status(),
 		ProcessStatus::Zombie | ProcessStatus::Dead
@@ -203,6 +203,112 @@ pub fn memory() -> Option<u64> {
 	Some(system.total_memory()).filter(|&total| total > 0)
 }
 
+/// How much memory no program holds, in bytes: with what only keeps files at
+/// hand, which the system gives up for a program. sysinfo's own number has on a
+/// Mac also what programs use at this moment.
+#[cfg(target_os = "macos")]
+fn free(system: &System) -> u64 {
+	system.total_memory().saturating_sub(system.used_memory())
+}
+
+/// How much memory no program holds, in bytes: with what only keeps files at
+/// hand, which the system gives up for a program.
+#[cfg(not(target_os = "macos"))]
+fn free(system: &System) -> u64 {
+	system.available_memory()
+}
+
+/// How much of so much memory is to stay free, or all of the computer suffers.
+#[must_use]
+pub const fn reserve(total: u64) -> u64 {
+	total / 12
+}
+
+/// Over how long the use of the cores is averaged, so that a short peak holds
+/// nobody up.
+const AVERAGED: Duration = Duration::from_secs(15);
+
+/// How much of the computer is in use, by whatever.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Used {
+	/// All the memory there is, in bytes.
+	pub total: u64,
+	/// How much of it is free, in bytes.
+	pub free: u64,
+	/// How many thousandths of a core are in use; `None` until that was measured
+	/// over some time.
+	pub cores: Option<u64>,
+}
+
+/// Measures how much of the computer is in use.
+#[derive(Debug)]
+pub struct Gauge {
+	/// The system, as last looked at.
+	system: System,
+	/// When that was.
+	at: Instant,
+	/// Over how long the use of the cores is averaged.
+	averaged: Duration,
+	/// For how long how many thousandths of a core were in use, the last first.
+	seen: VecDeque<(Duration, u64)>,
+}
+
+impl Gauge {
+	/// One that begins to measure, for a job that may have to wait.
+	#[must_use]
+	pub fn new() -> Option<Self> {
+		Self::over(AVERAGED)
+	}
+
+	/// One that averages the use of the cores over so long, and at least over the
+	/// time between two looks; `None` where the system does not tell.
+	#[must_use]
+	pub fn over(averaged: Duration) -> Option<Self> {
+		let mut system = system()?;
+		system.refresh_cpu_usage();
+		Some(Self {
+			system,
+			at: Instant::now(),
+			averaged,
+			seen: VecDeque::new(),
+		})
+	}
+
+	/// Looks how much is in use now.
+	pub fn look(&mut self) -> Used {
+		self.system.refresh_memory();
+		let span = self.at.elapsed();
+		if span >= sysinfo::MINIMUM_CPU_UPDATE_INTERVAL {
+			self.system.refresh_cpu_usage();
+			self.at = Instant::now();
+			let all = self.system.cpus().iter();
+			let percent: f32 = all.map(sysinfo::Cpu::usage).sum();
+			// Never below 0, nor near what a number of 64 bits holds.
+			#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+			self.seen.push_front((span, (percent * 10.0) as u64));
+			let mut whole = Duration::ZERO;
+			self.seen.retain(|(span, _)| {
+				let is_wanted = whole.is_zero() || whole < self.averaged;
+				whole += *span;
+				is_wanted
+			});
+		}
+		Used {
+			total: self.system.total_memory(),
+			free: free(&self.system),
+			cores: average(&self.seen),
+		}
+	}
+}
+
+/// The average of what was seen, each for how long it was so.
+fn average(seen: &VecDeque<(Duration, u64)>) -> Option<u64> {
+	let millis = |span: &Duration| u64::try_from(span.as_millis()).unwrap_or(0);
+	let whole: u64 = seen.iter().map(|(span, _)| millis(span)).sum();
+	let sum: u64 = seen.iter().map(|(span, it)| millis(span) * it).sum();
+	sum.checked_div(whole)
+}
+
 /// One of a job's processes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
@@ -277,8 +383,8 @@ impl Family {
 		);
 		self.system.refresh_memory();
 		// The least part of the memory that is left before all of it suffers.
-		self.is_low =
-			self.system.available_memory() < self.system.total_memory() / 12;
+		self.is_low = self.system.available_memory()
+			< reserve(self.system.total_memory());
 		self.ask_strays();
 		let all = self.system.processes();
 		let mut members: BTreeMap<u32, Member> = BTreeMap::new();
@@ -515,4 +621,40 @@ pub fn end_left(told: &str) {
 		family.root = None;
 	}
 	family.end(false, &[]);
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_short_peak_is_averaged_away() {
+		let seconds = Duration::from_secs;
+		let seen = [(seconds(1), 12_000), (seconds(11), 0)].into();
+		assert_eq!(average(&seen), Some(1000));
+		assert_eq!(average(&VecDeque::new()), None);
+	}
+
+	/// What this very test holds cannot be free.
+	#[test]
+	fn memory_that_a_program_uses_is_not_free() {
+		const MUCH: usize = 1 << 29;
+		let mut gauge = Gauge::new().expect("it tells");
+		let before = gauge.look();
+		assert!(before.free < before.total, "{before:?}");
+		let mut held = vec![1_u8; MUCH];
+		// In use, and of a kind that cannot be compressed.
+		let mut number = 1_u64;
+		for some in held.as_chunks_mut::<8>().0 {
+			number = number
+				.wrapping_mul(6_364_136_223_846_793_005)
+				.wrapping_add(1_442_695_040_888_963_407);
+			*some = number.to_be_bytes();
+		}
+		let after = gauge.look();
+		assert!(std::hint::black_box(&held).len() == MUCH);
+		// Others come and go meanwhile.
+		let less = before.free.saturating_sub(after.free);
+		assert!(less > 1 << 27, "{before:?} {after:?}");
+	}
 }

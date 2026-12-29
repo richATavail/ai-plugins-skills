@@ -1718,3 +1718,42 @@ fn finished_work_is_cleaned_up_after_a_copy_and_a_yes() {
 	shown.press_for("\x1b", "Retired by you");
 	shown.quit();
 }
+
+/// The person sees the sessions of every project. A session of one hears
+/// nothing of the others.
+#[test]
+fn what_the_computer_is_busy_with_is_for_the_person_alone() {
+	let project = Project::new();
+	project.piece("Side", "side", 1);
+	let folder = project.home().join(".claude/sessions");
+	fs::create_dir_all(&folder).expect("it is made");
+	// This very test stands for a session of Claude Code.
+	let now = std::time::UNIX_EPOCH.elapsed().expect("it is after 1970");
+	let own = std::process::id();
+	let text = json!({"pid": own, "cwd": "/elsewhere/harbor-secret",
+		"name": "quiet chat", "status": "busy",
+		"startedAt": u64::try_from(now.as_millis()).expect("it fits")});
+	fs::write(folder.join(format!("{own}.json")), text.to_string())
+		.expect("it is written");
+	let mut shown = Shown::of(&project.ground, (120, 40), None);
+	shown.see("In development");
+	shown.press("m");
+	let text = shown.see("Everything else");
+	assert!(
+		text.contains("harbor-secret  quiet chat  working"),
+		"{text}"
+	);
+	assert!(text.contains(" free"), "{text}");
+	shown.keep("computer");
+	// The view is a program that this session started.
+	let text = shown.press_for("\r", &format!("{own}"));
+	assert!(text.contains("harbor-secret"), "{text}");
+	shown.press_for("\x1b", "Everything else");
+	let page = project.tool("state", json!({}));
+	let tick = project.ask("one", "tick", &json!({"is_start": true}));
+	for told in [page, tick.to_string()] {
+		assert!(!told.contains("harbor"), "{told}");
+		assert!(!told.contains("quiet"), "{told}");
+	}
+	shown.quit();
+}

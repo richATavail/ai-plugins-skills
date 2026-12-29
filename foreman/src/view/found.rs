@@ -12,6 +12,7 @@ use std::{
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use super::load::{Load, Scale};
 use crate::{
 	agent_notes::{self, AgentNote},
 	cleanup::{self, Age},
@@ -39,6 +40,9 @@ const EVERY: Duration = Duration::from_secs(2);
 
 /// For how long the titles of tickets are taken as they were.
 const TICKETS_FOR: Duration = Duration::from_secs(60);
+
+/// How long the use of the cores is measured before it is first shown.
+const MEASURED: Duration = Duration::from_millis(300);
 
 /// How many events are shown.
 const EVENTS: usize = 300;
@@ -105,6 +109,8 @@ pub(crate) struct Found {
 	pub(crate) cleanup: Option<cleanup::Look>,
 	/// How large the record is, and all logs, in bytes.
 	pub(crate) sizes: (u64, u64),
+	/// What the computer is busy with, once that is asked for and measured.
+	pub(crate) load: Option<Load>,
 }
 
 /// A plan in the list of the project's.
@@ -131,6 +137,8 @@ pub(crate) struct Wanted {
 	pub(crate) lists_plans: bool,
 	/// For work finished how long ago it is wanted what can be deleted.
 	pub(crate) cleans: Option<Age>,
+	/// Whether it is wanted what the computer is busy with.
+	pub(crate) weighs: bool,
 }
 
 /// What looking came to: of what was wanted, or why there is nothing.
@@ -321,6 +329,7 @@ fn look(
 		.transpose()?;
 	Ok(Found {
 		cleanup,
+		load: None,
 		retired,
 		events: happened::last(read, project, None, EVENTS)?,
 		sessions,
@@ -397,12 +406,27 @@ pub(crate) fn follow(
 		let mut wanted = first;
 		let mut tickets = Tickets::default();
 		let mut known = Memory::default();
+		let mut scale: Option<Scale> = None;
 		loop {
 			let begun = Instant::now();
 			let titles = tickets.of(&record, &wanted);
-			let found =
+			let mut found =
 				look(&home, &record, &wanted, titles, memory, &mut known)
 					.map_err(|why| why.to_string());
+			if !wanted.weighs {
+				scale = None;
+			} else if let Ok(found) = &mut found {
+				let jobs = &found.state.jobs;
+				if scale.is_none() {
+					scale = Scale::new();
+					if let Some(scale) = &mut scale {
+						// What uses the cores shows only over some time.
+						scale.look(&home, jobs);
+						thread::sleep(MEASURED);
+					}
+				}
+				found.load = scale.as_mut().map(|it| it.look(&home, jobs));
+			}
 			if tell.send((wanted.clone(), found)).is_err() {
 				return;
 			}

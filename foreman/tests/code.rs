@@ -18,6 +18,7 @@ use foreman::{
 /// A job of a kind that ended well on some code.
 fn passed(kind: JobKind, part: Option<&str>, code: &Code) -> Job {
 	Job {
+		busy: None,
 		id: 1,
 		project: String::new(),
 		subject: None,

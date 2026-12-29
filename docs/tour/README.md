@@ -17,6 +17,7 @@ named at the bottom can be clicked.
 | What happened while I was away | [What happened](#what-happened) |
 | What was finished before | [The history](#the-history) |
 | Which chat does what | [The sessions](#the-sessions) |
+| Why the computer is slow | [This computer](#this-computer) |
 
 ## The board
 
@@ -121,6 +122,31 @@ The work that you acknowledged. Nothing is deleted when it leaves the board.
 
 The chats that coordinate work in this project, with how full each one's context is. When a chat is gone for good, give its work to another
 with `t`. `P` shows your other projects.
+
+## This computer
+
+**From anywhere in foreman:** `m`.
+
+```
+  Memory  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━  58.0 GB of 96 GB, 38.0 GB free
+  Cores   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━  7.4 of 12
+╭─ Claude sessions, with all they started ─────────────── memory  cores ─╮
+│ harbor-app  Refunds and exports  working                 3.7 GB    1.3 │
+│ web-shop    Checkout  idle                               1.2 GB    0.1 │
+╰────────────────────────────────────────────────────────────────────────╯
+╭─ foreman's jobs ─────────────────────────────────────── memory  cores ─╮
+│ harbor-app  full checks, W-03  12 min                    9.1 GB    4.8 │
+╰────────────────────────────────────────────────────────────────────────╯
+╭─ Everything else ────────────────────────────────────── memory  cores ─╮
+│ Docker  6 programs                                       8.2 GB    0.2 │
+│ 183 more programs                                       21.4 GB    1.0 │
+╰────────────────────────────────────────────────────────────────────────╯
+```
+
+What the memory and the cores are used for, in every project, the largest first. Good for when everything is slow, or a job waits because
+the computer is busy. Only you see it. It is drawn here and not a picture, since a picture would show the programs of whoever took it.
+
+**Keys:** Enter lists the programs of a line, `k` stops a job.
 
 ## All keys
 

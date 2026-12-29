@@ -421,6 +421,7 @@ pub fn watch(store: &mut Store, how: &Watching) -> Result<i32> {
 		tidied: Instant::now(),
 		told: None,
 		has_said: false,
+		has_begun: false,
 		pause: Duration::from_millis(10),
 	};
 	let mut failing: Option<Instant> = None;
@@ -448,6 +449,8 @@ struct Watch {
 	told: Option<Instant>,
 	/// Whether it was said that the job waits.
 	has_said: bool,
+	/// Whether it was seen that it began.
+	has_begun: bool,
 	/// How long until the next look.
 	pause: Duration,
 }
@@ -500,6 +503,15 @@ impl Watch {
 			line::tidy(store, Moment::now())?;
 			if job.began_at.is_none() && is_gone(job.runner.as_deref()) {
 				return self.unmanned(store, how);
+			}
+		}
+		if job.began_at.is_some() && !self.has_begun {
+			self.has_begun = true;
+			if let Some(lack) = &job.busy {
+				eprintln!(
+					"foreman: the computer is still busy with something else. \
+					 Job {id} waited long enough for {lack}, and began anyway."
+				);
 			}
 		}
 		if !self.has_said

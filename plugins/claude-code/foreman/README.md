@@ -136,7 +136,7 @@ should have had, or with one that failed, the session is asked once why, and its
 - **It shows the topic of the work at hand**: the one that the coordinating session is in, and what a piece waits for. A line says how
   much is left out, by topic, and `T` shows all.
 - **What work costs** is shown where [Claude is billed by use](#what-work-costs).
-- `g` shows [the plan](#the-plan), `s` what happened and your standing approvals, `p` the sessions, `P` other projects, `?` every key.
+- `g` shows [the plan](#the-plan), `s` what happened and your standing approvals, `p` the sessions, `P` other projects, `m` [this computer](#what-the-computer-is-busy-with), `?` every key.
 
 It fits a window of 40 by 8 and up; `v` puts the boxes side by side or one above the other.
 
@@ -195,6 +195,17 @@ no charge.
   the one that coordinates work is told. **Nothing is stopped.**
 - Every session counts, also one that coordinates nothing. Of that one foreman keeps its ID, project, day and dollars, and only where foreman
   has a record at all.
+
+### What the computer is busy with
+
+`m` shows how much memory and how many cores are in use, and by what: each Claude session of any project with all that it started, foreman's
+jobs, and everything else. Enter lists the programs of a line. [The tour has an example](../../../docs/tour/README.md#this-computer).
+
+- **It is for you alone.** No session or agent gets any of it from foreman. It is measured while you look at it, and is not kept.
+- `k` stops a job there, as on the board. Sessions and other programs you end where they run.
+- What a session started counts for that session, but jobs stand by themselves. What still runs after its session has ended stands under
+  everything else.
+- The system does not tell what every program of another user uses. The page says of how many.
 
 ### Other programs as tabs
 
@@ -294,6 +305,10 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
   the same command used on average the last time; the first time it holds nothing back for cores. It does not stop a job from using more
   than it said, so give your build tool the same number, such as `cargo build -j 4`.
 - **All jobs together may hold three quarters of your memory.** Beyond that, the one furthest over what it expected is stopped.
+- **A job also waits while something else fills the computer,** such as a build that was started without foreman: until the memory it needs is
+  really free, with a twelfth of all to spare, and the cores that others leave are enough. The session hears only that the computer is
+  busy. After 10 minutes the job begins anyway, so that a program that always runs cannot hold it up for good; `wait_minutes` under
+  `[machine]` sets another time, and 0 has it not wait. `m` in the view shows you what is in the way.
 - **`break` is for tests that break something on purpose.** They are stopped at 6 GB and 10 minutes, and need `--why`, which
   you see while they run. Until all is checked again, the folder is said to perhaps still hold the fault. Where a test breaks things only
   in a copy, the session can say so with `--in-copy`, and the view shows that it was said.
@@ -358,7 +373,7 @@ how = "Run every build and test like this, and change into your copy first, not 
 ### What it cannot do
 
 - A job goes on when its `foreman run` is paused, as with Ctrl-Z, and ends when that is closed.
-- What is started without `foreman run` is neither in line nor limited.
+- What is started without `foreman run` is neither in line nor limited. Jobs only [wait for it](#running-builds-and-tests) for a while.
 - It looks several times a second, and once a second at a job that has done nothing for half a minute, so a job can pass its limit
   for a moment before it is stopped. When less than a twelfth of
   all memory is left, foreman stops a job whatever its limit.
@@ -384,6 +399,7 @@ project's file may choose among Zed, VS Code and its like, the JetBrains IDEs an
 [machine]                       # only in ~/.claude/foreman.toml
 share_gb = 72                   # for all jobs together; without it, three quarters
 cores = 12                      # for all jobs together; without it, all there are
+wait_minutes = 10               # how long a job waits for memory and cores that something else uses; 0 for not at all
 leaves_running = ["sccache"]    # may go on in the background after a job
 
 [limits]

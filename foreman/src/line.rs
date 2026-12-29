@@ -12,7 +12,10 @@ use rusqlite::{Connection, params};
 use crate::{
 	happened,
 	job::{self, EndedBy, Job},
-	runner::processes,
+	runner::{
+		self,
+		processes::{self, Used},
+	},
 	settings::Settings,
 	store::Store,
 	text::{Moment, line},
@@ -35,9 +38,16 @@ pub struct Claim {
 	pub host: String,
 	/// How much memory it takes: what it expects, or holds where that is more.
 	pub needs: u64,
+	/// How much it needs of memory that is really free, which is less where its
+	/// need is only guessed.
+	pub sure: u64,
+	/// How much memory it holds now.
+	pub held: u64,
 	/// How many cores it takes; 0 where nobody knows, and then none is kept
 	/// free for it.
 	pub cores: u64,
+	/// How many cores it has had on average, where it runs.
+	pub had: u64,
 	/// Whether it wants the computer to itself.
 	pub is_alone: bool,
 	/// How long it should take, in seconds: its limit, or what it took the last
@@ -79,16 +89,95 @@ fn taken_by<'a>(jobs: impl Iterator<Item = &'a Claim>) -> (u64, u64) {
 	})
 }
 
+/// What foreman's jobs may take of the computer as it really is: what is free,
+/// and what they have of it already.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Real {
+	/// Memory, in bytes.
+	memory: u64,
+	/// Cores; all where their use is not known.
+	cores: u64,
+	/// The most cores that one waits for.
+	most_cores: u64,
+}
+
+impl Real {
+	/// What it is while so much is in use and these jobs run.
+	fn of(used: Used, room: Room, running: &[Claim]) -> Self {
+		let here = || running.iter().filter(|it| it.host.is_empty());
+		let held = here().fold(0, |all: u64, it| all.saturating_add(it.held));
+		let own = here().map(|it| it.cores.max(it.had)).sum::<u64>();
+		let others = used.cores.unwrap_or(0) / 1000;
+		Self {
+			// Whole cores: something always runs, and is no reason to wait.
+			cores: room.cores.saturating_sub(others.saturating_sub(own)),
+			memory: used
+				.free
+				.saturating_add(held)
+				.saturating_sub(processes::reserve(used.total)),
+			most_cores: room.cores - room.cores / 4,
+		}
+	}
+
+	/// What a job lacks beside what these take.
+	fn lacks(self, taken: (u64, u64), claim: &Claim) -> Option<Lack> {
+		let wants = claim.cores.min(self.most_cores);
+		let lack = Lack {
+			memory: taken.0.saturating_add(claim.sure) > self.memory,
+			cores: wants > 0 && taken.1.saturating_add(wants) > self.cores,
+		};
+		(lack.memory || lack.cores).then_some(lack)
+	}
+}
+
+/// What a job cannot have because something else than foreman's jobs uses it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lack {
+	/// Whether it is memory.
+	pub memory: bool,
+	/// Whether it is cores.
+	pub cores: bool,
+}
+
+impl Lack {
+	/// In words, as the record has it.
+	#[must_use]
+	pub const fn words(self) -> &'static str {
+		match (self.memory, self.cores) {
+			(true, true) => "memory and cores",
+			(false, true) => "cores",
+			_ => "memory",
+		}
+	}
+}
+
+/// What the rule says of the jobs that wait.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Turns {
+	/// Those that may start now.
+	may: Vec<i64>,
+	/// Those that could, were it not for something that is not foreman's.
+	lack: Vec<(i64, Lack)>,
+}
+
 /// Which of the waiting jobs may start now. `waiting` is in the order they came.
 ///
 /// They start in that order. One may go ahead of another that waits, if it should
 /// be over before that one could start anyway. Where nobody knows when a running
 /// job ends, its limit stands for that, and only a short one goes ahead: what
 /// runs may be over sooner, and the other then waits no longer than that.
-#[must_use]
-pub fn next(waiting: &[Claim], running: &[Claim], room: Room) -> Vec<i64> {
+///
+/// One that waits only for what others than these jobs use holds nobody up:
+/// nobody knows when that ends.
+fn turns(
+	waiting: &[Claim],
+	running: &[Claim],
+	room: Room,
+	used: Option<Used>,
+) -> Turns {
+	let real = used.map(|used| Real::of(used, room, running));
 	let mut running: Vec<Claim> = running.to_vec();
-	let mut may = Vec::new();
+	let mut turns = Turns::default();
 	// For each computer, in how many seconds the first that waits could start.
 	let mut held_up: Vec<(&str, (u64, bool))> = Vec::new();
 	for claim in waiting {
@@ -111,15 +200,22 @@ pub fn next(waiting: &[Claim], running: &[Claim], room: Room) -> Vec<i64> {
 		let may_pass = ahead.iter().all(|&(starts_in, is_known)| {
 			claim.takes <= starts_in && (is_known || claim.takes <= SHORT)
 		});
-		if fits && may_pass {
-			may.push(claim.id);
+		let lack = real
+			.filter(|_| claim.host.is_empty())
+			.and_then(|real| real.lacks(taken, claim));
+		if fits && let Some(lack) = lack {
+			if may_pass {
+				turns.lack.push((claim.id, lack));
+			}
+		} else if fits && may_pass {
+			turns.may.push(claim.id);
 			running.push(claim.clone());
 		} else {
 			let starts_in = starts_in(claim, &there, room);
 			held_up.push((claim.host.as_str(), starts_in));
 		}
 	}
-	may
+	turns
 }
 
 /// In how many seconds a job could start, as the running ones end one after
@@ -191,10 +287,20 @@ pub fn usual(
 /// What the rule sees of a job.
 fn claim_of(read: &Connection, job: &Job, room: Room) -> Result<Claim> {
 	let usual = usual(read, &job.project, &job.command, &job.host)?;
+	let needs = job.expects.min(room.memory).max(job.held);
+	let is_guess = usual.is_none() && job.expects == runner::USUAL_BYTES;
 	Ok(Claim {
 		id: job.id,
 		host: job.host.clone(),
-		needs: job.expects.min(room.memory).max(job.held),
+		needs,
+		// On a small computer a guess would hold up every new command.
+		sure: if is_guess {
+			needs.min(room.memory / 6).max(job.held)
+		} else {
+			needs
+		},
+		held: job.held,
+		had: cores_of(job.cpu_ms, job.ran_ms),
 		cores: job.cores.min(room.cores),
 		is_alone: job.is_alone,
 		takes: usual.map_or(job.most_seconds, |it| {
@@ -253,6 +359,18 @@ pub fn waits_for(job: &Job, all: &[Job], settings: &Settings) -> String {
 		.iter()
 		.filter(|it| it.began_at.is_some() && it.host == job.host)
 		.collect();
+	if let Some(lack) = &job.busy {
+		// Not by whom: that is the person's to see.
+		let needs = if lack.starts_with("memory") {
+			let needs = job.expects.min(room.memory).div_ceil(1 << 30);
+			format!(" (needs {needs} GB)")
+		} else {
+			String::new()
+		};
+		return format!(
+			"for {lack}: the computer is busy with something else{needs}"
+		);
+	}
 	if there.is_empty() {
 		return "for its turn".into();
 	}
@@ -305,7 +423,20 @@ pub fn waits_for(job: &Job, all: &[Job], settings: &Settings) -> String {
 	}
 }
 
+/// Whether a job may start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+	/// It is marked as running.
+	Its,
+	/// It is not its turn yet.
+	Waits,
+	/// It would be, but something that is not foreman's uses what it needs.
+	Busy,
+}
+
 /// Starts a job for its runner, if it is its turn, and says whether it was.
+/// `used` is how much of the computer is in use, by whatever; `None` where that
+/// is not to count, or no longer.
 ///
 /// # Errors
 /// That the record could not be read or written.
@@ -313,8 +444,9 @@ pub fn take_turn(
 	store: &mut Store,
 	(id, runner): (i64, &str),
 	room: Room,
+	used: Option<Used>,
 	now: Moment,
-) -> Result<bool> {
+) -> Result<Turn> {
 	let write = store.write()?;
 	let open = job::open(&write)?;
 	let (running, waiting): (Vec<_>, Vec<_>) =
@@ -332,7 +464,19 @@ pub fn take_turn(
 			claims[1].push(claim_of(&write, job, room)?);
 		}
 	}
-	let mut is_mine = next(&claims[1], &claims[0], room).contains(&id);
+	let turns = turns(&claims[1], &claims[0], room, used);
+	let lack = turns.lack.iter().find(|it| it.0 == id).map(|it| it.1);
+	let mut is_mine = turns.may.contains(&id);
+	// One that starts though the computer is busy still says for what it waited.
+	let was = waiting.iter().find(|it| it.id == id);
+	let was = was.and_then(|it| it.busy.as_deref());
+	let is = lack.map(Lack::words);
+	if was != is && !(is_mine && used.is_none()) {
+		write.execute(
+			"UPDATE jobs SET busy = ?2 WHERE id = ?1 AND runner IS ?3",
+			params![id, is, runner],
+		)?;
+	}
 	if is_mine {
 		// Whoever came back for the place has another runner do it.
 		is_mine = write.execute(
@@ -341,7 +485,11 @@ pub fn take_turn(
 		)? > 0;
 	}
 	write.commit()?;
-	Ok(is_mine)
+	Ok(match lack {
+		_ if is_mine => Turn::Its,
+		Some(_) => Turn::Busy,
+		None => Turn::Waits,
+	})
 }
 
 /// Ends what is left of jobs whose runner is gone, and gives up places in line
@@ -418,12 +566,20 @@ mod tests {
 		cores: 8,
 	};
 
+	/// Which may start, where nothing else uses the computer.
+	fn next(waiting: &[Claim], running: &[Claim], room: Room) -> Vec<i64> {
+		turns(waiting, running, room, None).may
+	}
+
 	/// A job on this computer that needs so much of 100.
 	fn claim(id: i64, needs: u64) -> Claim {
 		Claim {
 			id,
 			host: String::new(),
 			needs,
+			sure: needs,
+			held: 0,
+			had: 0,
 			cores: 0,
 			is_alone: false,
 			takes: 100,
@@ -523,6 +679,93 @@ mod tests {
 		let running = [ending(8, 50, 60), ending(9, 40, 500)];
 		let waiting = [claim(1, 50), claim(2, 10)];
 		assert_eq!(next(&waiting, &running, ROOM), [0_i64; 0]);
+	}
+
+	/// So much of 120 is free, and so many cores are in use.
+	fn used(free: u64, cores: u64) -> Option<Used> {
+		Some(Used {
+			total: 120,
+			free,
+			cores: Some(cores * 1000 + 900),
+		})
+	}
+
+	/// Which may start, and which would but for others.
+	fn with(
+		waiting: &[Claim],
+		running: &[Claim],
+		used: Option<Used>,
+	) -> (Vec<i64>, Vec<(i64, &'static str)>) {
+		let turns = turns(waiting, running, ROOM, used);
+		let lack = turns.lack.iter().map(|it| (it.0, it.1.words()));
+		(turns.may, lack.collect())
+	}
+
+	#[test]
+	fn a_job_waits_for_memory_that_is_really_free() {
+		// 10 of it stay free.
+		assert_eq!(with(&[claim(1, 40)], &[], used(50, 0)), (vec![1], vec![]));
+		let lacks = (vec![], vec![(1, "memory")]);
+		assert_eq!(with(&[claim(1, 40)], &[], used(49, 0)), lacks);
+		// What a running one still grows by is not free either, and what it has
+		// is not counted twice.
+		let running = |held| Claim {
+			held,
+			..claim(9, 30)
+		};
+		assert_eq!(with(&[claim(1, 40)], &[running(0)], used(79, 0)), lacks);
+		let may = (vec![1], vec![]);
+		assert_eq!(with(&[claim(1, 40)], &[running(0)], used(80, 0)), may);
+		assert_eq!(with(&[claim(1, 40)], &[running(30)], used(50, 0)), may);
+		// Two that start at once share what there is.
+		let two = [claim(1, 20), claim(2, 25)];
+		let first = (vec![1], vec![(2, "memory")]);
+		assert_eq!(with(&two, &[], used(50, 0)), first);
+	}
+
+	#[test]
+	fn a_job_waits_for_cores_that_others_leave() {
+		let cores = |id, cores| Claim {
+			cores,
+			..claim(id, 1)
+		};
+		let may = (vec![1], vec![]);
+		let lacks = (vec![], vec![(1, "cores")]);
+		assert_eq!(with(&[cores(1, 4)], &[], used(100, 4)), may);
+		assert_eq!(with(&[cores(1, 4)], &[], used(100, 5)), lacks);
+		// One that wants all does not wait until nothing at all runs.
+		assert_eq!(with(&[cores(1, 8)], &[], used(100, 2)), may);
+		assert_eq!(with(&[cores(1, 8)], &[], used(100, 3)), lacks);
+		// What foreman's jobs use is no use by others.
+		assert_eq!(with(&[cores(1, 4)], &[cores(9, 4)], used(100, 4)), may);
+		let busy = Claim {
+			had: 7,
+			..claim(9, 1)
+		};
+		assert_eq!(with(&[cores(1, 4)], &[busy], used(100, 7)), may);
+		// Nobody knows what it wants, or what is in use.
+		assert_eq!(with(&[cores(1, 0)], &[], used(100, 8)), may);
+		let unknown = used(100, 8).map(|it| Used { cores: None, ..it });
+		assert_eq!(with(&[cores(1, 8)], &[], unknown), may);
+	}
+
+	#[test]
+	fn one_that_waits_for_others_use_holds_nobody_up() {
+		let waiting = [claim(1, 60), claim(2, 10)];
+		let some = (vec![2], vec![(1, "memory")]);
+		assert_eq!(with(&waiting, &[], used(30, 0)), some);
+		// It is told of only where there is room among foreman's own.
+		let running = [ending(9, 50, 500)];
+		assert_eq!(
+			with(&waiting[..1], &running, used(30, 0)),
+			(vec![], vec![])
+		);
+		// On another computer none of it matters.
+		let there = Claim {
+			host: "winbox".into(),
+			..claim(1, 60)
+		};
+		assert_eq!(with(&[there], &[], used(0, 8)), (vec![1], vec![]));
 	}
 
 	#[test]

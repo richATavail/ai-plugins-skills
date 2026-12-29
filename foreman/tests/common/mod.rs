@@ -62,6 +62,9 @@ pub fn ledger_of_other_form(home: &Path) {
 		.expect("its form can be changed");
 }
 
+/// Has a job not wait for what else runs on this computer.
+pub const ALONE: &str = "[machine]\nwait_minutes = 0\n";
+
 impl Ground {
 	/// A repository with one commit on `main`, in a folder whose name has a
 	/// space and a letter outside ASCII.
@@ -77,6 +80,10 @@ impl Ground {
 		fs::create_dir(&root).expect("the repository's folder is made");
 		git(&root, &["init", "-q", "-b", "main", "--template="]);
 		commit(&root, "first.txt", "1\n");
+		// What else runs on this computer must not decide how a test goes.
+		let own = folder.join("home/.claude");
+		fs::create_dir_all(&own).expect("the settings' folder is made");
+		fs::write(own.join("foreman.toml"), ALONE).expect("they are written");
 		Self {
 			_held: held,
 			folder,
