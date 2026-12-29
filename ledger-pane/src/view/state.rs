@@ -168,7 +168,7 @@ impl Tab {
 			Self::Decisions => "Decisions",
 			Self::Beads => "Beads",
 			Self::Tickets => "Tickets",
-			Self::Questions => "For the agent",
+			Self::Questions => "Threads",
 		}
 	}
 
@@ -176,7 +176,7 @@ impl Tab {
 	#[must_use]
 	pub const fn word(self) -> &'static str {
 		match self {
-			Self::Questions => "questions",
+			Self::Questions => "threads",
 			_ => self.name(),
 		}
 	}

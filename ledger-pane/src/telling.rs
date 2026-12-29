@@ -13,6 +13,16 @@ use crate::{
 	store::{Ledger, LedgerError},
 };
 
+/// A question as a chat is given it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Given {
+	/// The question.
+	pub question: Question,
+	/// How many of its messages the chat was told before and still has; it is
+	/// given those after. 0 gives it all.
+	pub known: usize,
+}
+
 /// Takes the questions that wait for a chat and that it has not been told, the
 /// oldest first, and notes them as told to it: those of its topic, and those
 /// of none. One that another open chat was given is left to that. There are
@@ -24,7 +34,7 @@ pub fn take(
 	database: &Path,
 	project: &str,
 	chat: &str,
-) -> Result<Vec<Question>, LedgerError> {
+) -> Result<Vec<Given>, LedgerError> {
 	let mut ledger = match Ledger::open_as_it_is(database) {
 		Ok(Some(ledger)) => ledger,
 		Ok(None) => return Ok(Vec::new()),
@@ -33,11 +43,12 @@ pub fn take(
 	};
 	let mut waiting = ledger.questions_waiting(project, None)?;
 	if waiting.is_empty() {
-		return Ok(waiting);
+		return Ok(Vec::new());
 	}
 	let topic = ledger.topic_of_chat(project, chat)?;
 	let mut open = chats::open_in(database, project);
-	open.retain(|one| one.id != chat);
+	let own = open.iter().position(|one| one.id == chat);
+	let since = own.and_then(|at| open.swap_remove(at).since);
 	waiting.retain(|one| {
 		let is_ours = one.topic.is_none() || one.topic == topic;
 		let is_free = match one.told_to.as_deref() {
@@ -49,12 +60,30 @@ pub fn take(
 	});
 	let taken = ledger.tell_questions(project, chat, &waiting)?;
 	waiting.retain(|one| taken.contains(&one.id));
-	Ok(waiting)
+	let given = waiting.into_iter().map(|question| Given {
+		known: known(&question, chat, since.as_deref()),
+		question,
+	});
+	Ok(given.collect())
+}
+
+/// How much of a question a chat was told and still has. What was said before
+/// `since` it may have been told before a compaction, and so have lost.
+fn known(question: &Question, chat: &str, since: Option<&str>) -> usize {
+	let told = usize::try_from(question.told).unwrap_or(usize::MAX);
+	let is_its = question.told_to.as_deref() == Some(chat);
+	let last = told.checked_sub(1).and_then(|at| question.said.get(at));
+	let has_it = last.zip(since).is_some_and(|(it, since)| *it.at > *since);
+	if is_its && has_it && told < question.said.len() {
+		told
+	} else {
+		0
+	}
 }
 
 /// What a chat is told of these questions, at a pause in its work.
 #[must_use]
-pub fn words(questions: &[Question]) -> String {
+pub fn words(questions: &[Given]) -> String {
 	let these = match questions {
 		[_] => "a question".to_owned(),
 		all => format!("{} questions", all.len()),
@@ -65,13 +94,24 @@ pub fn words(questions: &[Question]) -> String {
 		 in the ledger, so it has to stand by itself. A question is no \
 		 approval, and no order to change anything."
 	)];
-	parts.extend(questions.iter().map(|one| {
-		let said = one.said.iter().map(|word| match word.who {
-			Speaker::Person => word.words.clone(),
-			Speaker::Agent => format!("(You: {})", word.words),
-		});
+	parts.extend(questions.iter().map(|Given { question, known }| {
+		let said =
+			question
+				.said
+				.iter()
+				.skip(*known)
+				.map(|word| match word.who {
+					Speaker::Person => word.words.clone(),
+					Speaker::Agent => format!("(You: {})", word.words),
+				});
 		let said: Vec<String> = said.collect();
-		format!("{}: {}", one.id, said.join("\n"))
+		let about = if *known == 0 {
+			""
+		} else {
+			", new since you were last given it (query_ledger with this id \
+			 gives all of it)"
+		};
+		format!("{}{about}: {}", question.id, said.join("\n"))
 	}));
 	parts.join("\n\n")
 }

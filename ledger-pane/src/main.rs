@@ -22,7 +22,7 @@ Usage:
   ledger-pane view --decision <id>      show it at one decision of this project
   ledger-pane view --item <name>        the same with a ticket, as the ledger
                                         names it, such as 'jira SHOP-118'
-  ledger-pane view --tab <tab>          show decisions, beads, tickets or questions
+  ledger-pane view --tab <tab>          show decisions, beads, tickets or threads
   ledger-pane view --topic <name>       show one topic of this project
   ledger-pane view --looks              print the view's looks, to change them
   ledger-pane read --project <folder> [--since <time>] [--id <id>]...
@@ -94,12 +94,13 @@ fn asked(
 		}
 		if is_view && argument == "--tab" {
 			let name = arguments.next().unwrap_or_default();
+			// The last was called so before.
+			let is_old = name.eq_ignore_ascii_case("questions");
 			at.tab = Tab::ALL
 				.into_iter()
 				.find(|tab| name.eq_ignore_ascii_case(tab.word()))
-				.ok_or(
-					"--tab is all, decisions, beads, tickets or questions.",
-				)?;
+				.or(is_old.then_some(Tab::Questions))
+				.ok_or("--tab is all, decisions, beads, tickets or threads.")?;
 			continue;
 		}
 		if is_view && argument == "--topic" {

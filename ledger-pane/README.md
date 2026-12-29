@@ -108,7 +108,7 @@ given here.
 
 ### Ask the agent something for later
 
-A question that is not urgent need not break into what the agent is doing. On the tab **For the agent**, `n` puts one
+A question that is not urgent need not break into what the agent is doing. On the tab **Threads**, `n` puts one
 down, from any other tab of a project too. It is answered at a pause in the agent's work, and stays here with the answer
 until you close it.
 
@@ -128,6 +128,8 @@ until you close it.
 - **`p`** makes a bead of it with `bd`, after a `y`. The question then shows the bead and how it stands, and with
   foreman the row of the plan that has it.
 - An answer is no approval of anything, and says `new` until you have opened it.
+- **What Claude gets when you reply:** the new messages only, as long as its chat still has the rest. After a compaction,
+  or in another chat, it gets the whole thread.
 
 This takes the Claude Code plugin. Other agents do not get these questions.
 

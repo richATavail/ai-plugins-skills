@@ -168,19 +168,29 @@ impl Part<'_, '_> {
 	}
 }
 
+/// How many threads a row of the list has: `3 threads`.
+fn threads(count: usize) -> String {
+	format!("{count} thread{}", if count == 1 { "" } else { "s" })
+}
+
 /// How much is outstanding, in the signs of the list: `3 ?  1 ●`.
 fn counted(count: Count) -> String {
 	format!("{} ?  {} ●", count.decisions, count.tickets)
 }
 
 /// The tabs with how much is open on each, for as much room as there is beside
-/// the path: in words, by their first letters, or only the one that is picked.
+/// the path: in words, by their first letters (Threads by two, as Tickets has
+/// the T), or only the one that is picked.
 /// The last says besides how many answers are new.
 /// Each takes as much room picked or not, so that none moves under the mouse.
 fn tabs(state: &State, path: usize, room: usize) -> Vec<(Tab, String)> {
 	let count = state.waiting();
 	let all = |letters: usize| -> Vec<(Tab, String)> {
 		let one = |tab: Tab| {
+			let letters = match tab {
+				Tab::Questions => letters.max(2),
+				_ => letters,
+			};
 			let name = tab.name().get(..letters).unwrap_or(tab.name());
 			let new = match count.answers {
 				answers @ 1.. if tab == Tab::Questions => {
@@ -204,14 +214,7 @@ fn tabs(state: &State, path: usize, room: usize) -> Vec<(Tab, String)> {
 	let wide = |tabs: &[(Tab, String)]| -> usize {
 		tabs.iter().map(|(_, text)| width(text)).sum()
 	};
-	let mut words = all(usize::MAX);
-	if path + wide(&words) + 3 <= room {
-		return words;
-	}
-	// The one with the longest name gives way first.
-	if let Some((tab, text)) = words.last_mut() {
-		*text = text.replace(tab.name(), "Agent");
-	}
+	let words = all(usize::MAX);
 	if path + wide(&words) + 3 <= room {
 		return words;
 	}
@@ -373,7 +376,7 @@ fn row_lines(
 ) -> Vec<Pieces> {
 	let counted = |count: Count| {
 		if state.tab == Tab::Questions {
-			format!("{} for the agent", count.questions)
+			threads(count.questions)
 		} else {
 			counted(count)
 		}
@@ -929,8 +932,8 @@ const HELP: [(&str, &str); 20] = [
 	("b", "hold your answers in a batch, or send them all"),
 	("w", "take back an answer held, or all in that place"),
 	("g", "give a closed chat's decision to an open chat"),
-	("n", "put down a question for the agent, from any tab"),
-	("r, c", "on such a question: reply, or close it"),
+	("n", "begin a thread with the agent, from any tab"),
+	("r, c", "in a thread: reply, or close it"),
 	("!, p", "make it urgent or not; make a bead of it"),
 	("l, L", "the next tab, or the one before"),
 	("s, i", "show or hide what is done; fold a project"),
@@ -976,8 +979,8 @@ fn empty_words(state: &State) -> (String, Option<Tag>) {
 		),
 		Held::Unusable(why) => (plain(why), Some(Tag::Error)),
 		Held::Ledger(..) if state.tab == Tab::Questions => (
-			"No questions for the agent here. n puts one down, and the agent \
-			 answers when its work allows."
+			"No threads here. n begins one with a question for the agent, \
+			 which answers when its work allows."
 				.to_owned(),
 			None,
 		),
@@ -1681,6 +1684,7 @@ mod tests {
 			session: None,
 			carries: Vec::new(),
 			is_used: true,
+			since: None,
 		}];
 		state
 	}
@@ -1777,7 +1781,7 @@ mod tests {
 		let (screen, places) = show(&mut state, &Looks::default(), (112, 14));
 		let day = day_label("2026-12-21T12:00:00.000Z");
 		let expected = [
-			" Ledger  All › harbor-app                         [All 5]  Decisions 3   Beads 1   Tickets 1   For the agent 0",
+			" Ledger  All › harbor-app                               [All 5]  Decisions 3   Beads 1   Tickets 1   Threads 0",
 			" checkout                                                 2 ?  1 ● │",
 			"  S-4KT2  Dec 22                                                   │  D-7QX1  open",
 			"   ? D-7QX1  Which payment provider should we integrate first?     │",
@@ -1835,7 +1839,7 @@ mod tests {
 			let top = text(&screen).swap_remove(0);
 			let words = format!(
 				"[All {all}]  Decisions {decisions}   Beads {beads}   \
-				 Tickets {tickets}   For the agent 0"
+				 Tickets {tickets}   Threads 0"
 			);
 			assert!(top.trim_end().ends_with(&words), "{top}");
 		}
@@ -1852,12 +1856,13 @@ mod tests {
 				show(&mut state, &Looks::default(), (columns, 14));
 			text(&screen).swap_remove(0).trim_end().to_owned()
 		};
-		let words =
-			"[All 5]  Decisions 3   Beads 1   Tickets 1   For the agent 0";
+		let words = "[All 5]  Decisions 3   Beads 1   Tickets 1   Threads 0";
 		assert!(top(90).ends_with(words), "{}", top(90));
-		let words = "[All 5]  Decisions 3   Beads 1   Tickets 1   Agent 0";
-		assert!(top(84).ends_with(words), "{}", top(84));
-		assert!(top(60).ends_with("[A 5] D 3  B 1  T 1  F 0"), "{}", top(60));
+		assert!(
+			top(60).ends_with("[A 5] D 3  B 1  T 1  Th 0"),
+			"{}",
+			top(60)
+		);
 		assert!(top(60).contains("All › harbor-app"));
 		assert!(top(24).ends_with("[A 5]"), "{}", top(24));
 	}
@@ -2062,7 +2067,7 @@ mod tests {
 		};
 		let all = ["All", "harbor-app", "checkout", "S-4KT2 Dec 22"];
 		assert_eq!(trail(&mut state, 112), all);
-		assert_eq!(trail(&mut state, 45), ["All", "ha…", "", ""]);
+		assert_eq!(trail(&mut state, 45), ["All", "h…", "", ""]);
 		state.place = Place::Session(ROOT.to_owned(), "S-0RPC".to_owned());
 		assert_eq!(trail(&mut state, 112)[2], "Unsorted");
 		state.place = Place::All;
@@ -2103,7 +2108,7 @@ mod tests {
 		assert_eq!(
 			text(&screen)[..13],
 			[
-				" Ledger  All… [A 5] D 3  B 1  T 1  F 0",
+				" Ledger  Al… [A 5] D 3  B 1  T 1  Th 0",
 				" checkout                      2 ?  1 ●",
 				"  S-4KT2  Dec 22",
 				"   ? D-7QX1  Which payment provider",
@@ -2561,6 +2566,7 @@ mod tests {
 			bead: None,
 			plan_row: None,
 			told_to: None,
+			told: 0,
 			is_told: false,
 			created_at: at(said[0].2),
 			closed_at: None,
@@ -2622,9 +2628,9 @@ mod tests {
 			line.split('│').next().unwrap_or_default().trim_end().into()
 		};
 		let all: Vec<String> = text(&screen).into_iter().map(half).collect();
-		assert!(all[0].ends_with("[For the agent 5, 1 new]"), "{}", all[0]);
+		assert!(all[0].ends_with("[Threads 5, 1 new]"), "{}", all[0]);
 		assert!(all[1].starts_with(" checkout"), "{all:#?}");
-		assert!(all[1].ends_with("5 for the agent"), "{all:#?}");
+		assert!(all[1].ends_with("5 threads"), "{all:#?}");
 		for (line, from, to) in [
 			(2, "   ? Q-4KD2  Why do we keep two copies?", "waits · 2 h"),
 			(3, "   ! Q-8MW1  Is the Windows build", "urgent · 1 min"),

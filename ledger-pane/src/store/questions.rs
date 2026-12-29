@@ -130,6 +130,7 @@ fn question(row: &Row<'_>) -> rusqlite::Result<Question> {
 		bead: row.get("bead")?,
 		plan_row: row.get("plan_row")?,
 		told_to: row.get("told_to")?,
+		told: row.get("told")?,
 		is_told: row.get("is_told")?,
 		created_at: row.get("created_at")?,
 		closed_at: row.get("closed_at")?,
@@ -149,7 +150,7 @@ pub(super) fn all(
 			     AND topics.id = questions.topic) AS topic,
 			   is_urgent, bead, plan_row, told_to, created_at, closed_at,
 			   {WAITS} AS waits, {IS_NEW} AS is_new,
-			   told >= {LAST} AS is_told
+			   told, told >= {LAST} AS is_told
 			 FROM questions WHERE project = ?1
 			 ORDER BY created_at DESC, id"
 		))?

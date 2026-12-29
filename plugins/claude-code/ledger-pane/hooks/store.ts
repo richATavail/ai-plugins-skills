@@ -701,7 +701,7 @@ const QUESTION_IS_NEW = `EXISTS (SELECT 1 FROM question_words AS w
 const questionsWhere = (where: string): string => `SELECT json_group_array(json(one)) FROM (SELECT json_object('project', project, 'id', id,
     'topic', (SELECT topics.id FROM topics WHERE topics.project = questions.project AND topics.id = questions.topic),
     'isUrgent', is_urgent, 'waits', ${QUESTION_WAITS}, 'isNew', ${QUESTION_IS_NEW}, 'bead', bead, 'planRow', plan_row,
-    'toldTo', told_to, 'isTold', told >= ${LAST_WORDS}, 'createdAt', created_at, 'closedAt', closed_at,
+    'toldTo', told_to, 'told', told, 'isTold', told >= ${LAST_WORDS}, 'createdAt', created_at, 'closedAt', closed_at,
     'said', json((SELECT json_group_array(json_object('who', who, 'words', words, 'isAsking', is_asking, 'at', at)) FROM (
       SELECT who, words, is_asking, at FROM question_words AS w
       WHERE w.project = questions.project AND w.question = questions.id ORDER BY w.place)))) AS one
@@ -817,6 +817,7 @@ const toQuestion = (row: Record<string, unknown>): Question => ({
   bead: textOrNull(row.bead),
   planRow: textOrNull(row.planRow),
   toldTo: textOrNull(row.toldTo),
+  told: Number(row.told),
   isTold: row.isTold === 1,
   createdAt: String(row.createdAt),
   closedAt: textOrNull(row.closedAt),

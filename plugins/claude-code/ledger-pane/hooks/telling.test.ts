@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { Question } from '../types'
-import { dueFor, readSign, toldText } from './telling.ts'
+import { dueFor, newFrom, readSign, toldText } from './telling.ts'
 import type { ChatSign } from './telling.ts'
 
 const AT = '2026-10-22T12:00:00.000Z'
@@ -16,12 +16,13 @@ const question = (overrides: Partial<Question> = {}): Question => ({
   bead: null,
   planRow: null,
   toldTo: null,
+  told: 0,
   isTold: false,
   createdAt: AT,
   closedAt: null,
   ...overrides,
 })
-const chat = (id: string, overrides: Partial<ChatSign> = {}): ChatSign => ({ id, project: '/work/app', at: 0, carries: [], topic: 'T-0001', used: 5, leads: false, ...overrides })
+const chat = (id: string, overrides: Partial<ChatSign> = {}): ChatSign => ({ id, project: '/work/app', at: 0, carries: [], topic: 'T-0001', used: 5, leads: false, since: null, ...overrides })
 
 describe('which chat gets a question', () => {
   const me = chat('me')
@@ -62,12 +63,12 @@ describe('which chat gets a question', () => {
   })
 
   test('is told by its sign, while that is new and whole', () => {
-    const text = JSON.stringify({ project: '/work/app', at: 1_000, carries: ['x'], topic: 'T-0001', used: 5, leads: true })
-    expect(readSign('a', text, 50_000)).toEqual({ id: 'a', project: '/work/app', at: 1_000, carries: ['x'], topic: 'T-0001', used: 5, leads: true })
+    const text = JSON.stringify({ project: '/work/app', at: 1_000, carries: ['x'], topic: 'T-0001', used: 5, leads: true, since: AT })
+    expect(readSign('a', text, 50_000)).toEqual({ id: 'a', project: '/work/app', at: 1_000, carries: ['x'], topic: 'T-0001', used: 5, leads: true, since: AT })
     expect(readSign('a', text, 101_000)).toBeNull()
     expect(readSign('a', '{', 1_000)).toBeNull()
     // From a plugin that tells no more than that it is open.
-    expect(readSign('a', '{"project":"/work/app","at":1000}', 1_000)).toMatchObject({ used: null, leads: false, topic: null })
+    expect(readSign('a', '{"project":"/work/app","at":1000}', 1_000)).toMatchObject({ used: null, leads: false, topic: null, since: null })
   })
 })
 
@@ -79,4 +80,34 @@ test('what Claude is told has every word, and says that it is no order', () => {
   expect(text).toContain('Q-8MW1: Why?')
   expect(text).toContain('no order')
   expect(toldText([question()], true)).toContain('a question down for you in the ledger as urgent')
+})
+
+describe('a question that goes on', () => {
+  const at = (hour: number): string => `2026-10-22T${hour}:00:00.000Z`
+  const said = [
+    { who: 'person' as const, words: 'Why?', isAsking: false, at: at(12) },
+    { who: 'agent' as const, words: 'So.', isAsking: false, at: at(13) },
+    { who: 'person' as const, words: 'And then?', isAsking: false, at: at(15) },
+  ]
+  const goes = question({ said, toldTo: 'me', told: 2 })
+  const from = (own: Partial<ChatSign>, one: Question = goes, again: readonly string[] = []): number => newFrom(one, chat('me', own), new Set(again))
+
+  test('is given from where the chat was told it, while it still has that', () => {
+    expect(from({ since: at(11) })).toBe(2)
+    // Compacted since, or it does not say.
+    expect(from({ since: at(14) })).toBe(0)
+    expect(from({})).toBe(0)
+    // It was told more than went in, or another was told.
+    expect(from({ since: at(11) }, goes, ['Q-4KD2'])).toBe(0)
+    expect(from({ since: at(11) }, { ...goes, toldTo: 'other' })).toBe(0)
+    expect(from({ since: at(11) }, { ...goes, told: 0 })).toBe(0)
+    // Nothing is new: given again, it is given whole.
+    expect(from({ since: at(11) }, { ...goes, told: 3 })).toBe(0)
+  })
+
+  test('says which it is and where the rest is', () => {
+    const text = toldText([goes], false, () => 2)
+    expect(text).toContain('Q-4KD2, new since you were last given it (query_ledger with this id gives all of it): And then?')
+    expect(text).not.toContain('Why?')
+  })
 })

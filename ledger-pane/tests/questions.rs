@@ -162,7 +162,7 @@ fn a_chat_takes_what_waits_for_it_once() {
 		let taken = telling::take(&held.path, ROOT, chat).expect("it reads");
 		let words = telling::words(&taken);
 		let mut taken: Vec<String> =
-			taken.into_iter().map(|one| one.id).collect();
+			taken.into_iter().map(|one| one.question.id).collect();
 		taken.sort_unstable();
 		(taken, words)
 	};
@@ -184,11 +184,39 @@ fn a_chat_takes_what_waits_for_it_once() {
 	fs::remove_file(signs.join("one.json")).expect("it is gone");
 	assert_eq!(take("two").0, [ids[1].clone()]);
 	fs::write(signs.join("two.json"), sign).expect("it is written");
-	// Written on, it is told again, whole.
+	// Written on, it is told again: whole, as the chat does not say what it
+	// still has.
 	held.ledger()
 		.write_on_question(ROOT, &ids[0], "Well?")
 		.expect("it is written");
 	let (taken, words) = take("one");
 	assert_eq!(taken, [ids[0].clone()]);
 	assert!(words.contains("Why?\nWell?"), "{words}");
+	// Where the chat says that it still has all of it, it gets what is new.
+	let write = |words: &str| {
+		let mut ledger = held.ledger();
+		let is_written = ledger.write_on_question(ROOT, &ids[0], words);
+		is_written.expect("it is written")
+	};
+	let keeps_since = |since: &str| {
+		let sign =
+			format!(r#"{{"project":"{ROOT}","at":{now},"since":"{since}"}}"#);
+		fs::write(signs.join("one.json"), sign).expect("it is written");
+	};
+	keeps_since("2000-01-01T00:00:00.000Z");
+	write("And then?");
+	let words = take("one").1;
+	assert!(words.contains("all of it): And then?"), "{words}");
+	assert!(!words.contains("Well?"), "{words}");
+	// It was compacted since it was told: it gets the whole again.
+	keeps_since("2999-01-01T00:00:00.000Z");
+	write("Hm?");
+	let words = take("one").1;
+	assert!(words.contains("Why?\nWell?\nAnd then?\nHm?"), "{words}");
+	// And so does another chat, once this one is closed.
+	fs::remove_file(signs.join("one.json")).expect("it is gone");
+	write("Now?");
+	let mut ledger = held.ledger();
+	let moved = ledger.contents(ROOT).expect("it reads").questions;
+	assert!(moved.iter().any(|one| one.id == ids[0] && !one.is_told));
 }

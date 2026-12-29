@@ -1668,7 +1668,7 @@ fn a_question_for_the_agent_is_put_down_answered_and_closed() {
 	assert_eq!(all().len(), 1);
 	let id = all()[0].id.clone();
 	shown.press("L");
-	shown.see("[For the agent 1]");
+	shown.see("[Threads 1]");
 	shown.see("waits · now");
 	shown.see("c close");
 	shown.press("!");
@@ -1677,11 +1677,11 @@ fn a_question_for_the_agent_is_put_down_answered_and_closed() {
 	held.ledger()
 		.answer_question(ROOT, &id, "chat", ("One is old.", false))
 		.expect("it is written");
-	shown.see("[For the agent 1, 1 new]");
+	shown.see("[Threads 1, 1 new]");
 	shown.see("One is old.");
 	assert!(all()[0].is_new);
 	shown.press("\r");
-	shown.see("[For the agent 1]");
+	shown.see("[Threads 1]");
 	assert!(!all()[0].is_new);
 	thread::sleep(Duration::from_secs(1));
 	shown.press("aDrop it?\r");
@@ -1705,9 +1705,9 @@ fn a_question_becomes_one_bead() {
 		.put_question(&project, None, "Could it\ntake a date?", false)
 		.expect("it is written");
 	bd(folder.path(), "sleep 1; echo ab-7");
-	let options = ["--tab", "questions"];
+	let options = ["--tab", "threads"];
 	let mut shown = Shown::with_path(&held.path, &options, folder.path());
-	shown.see("1 for the agent");
+	shown.see("1 thread");
 	shown.press("\r");
 	shown.see("Could it take a date?");
 	shown.see("p make a bead");
@@ -1738,7 +1738,7 @@ fn a_question_becomes_one_bead() {
 	let bead = contents.items.iter().find(|item| item.id == "ab-7");
 	assert!(bead.is_some_and(ledger_pane::item::Item::is_bead));
 	let mut shown = Shown::with_path(&held.path, &options, folder.path());
-	shown.see("1 for the agent");
+	shown.see("1 thread");
 	shown.press("\r");
 	shown.see("a bead · ab-7, open");
 }
@@ -1754,7 +1754,7 @@ fn a_bead_that_cannot_be_made_is_said() {
 	bd(folder.path(), "echo 'no beads database found' >&2; exit 1");
 	let options = ["--tab", "questions"];
 	let mut shown = Shown::with_path(&held.path, &options, folder.path());
-	shown.see("1 for the agent");
+	shown.see("1 thread");
 	shown.press("\r");
 	shown.see("Could it?");
 	shown.press("py");

@@ -148,7 +148,9 @@ export type Question = {
   planRow: string | null
   // The Claude chat that was last given it; null when none was.
   toldTo: string | null
-  // Whether that chat was given all that was said.
+  // How much of what was said that chat was given, from the first on.
+  told: number
+  // Whether that was all.
   isTold: boolean
   createdAt: string
   // When the person closed it, who alone may; null while it is open.

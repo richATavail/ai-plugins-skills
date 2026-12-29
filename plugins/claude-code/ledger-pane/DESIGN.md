@@ -145,7 +145,7 @@ An older `bd`, such as 1.2.2, does not know `--include-ephemeral`. It is asked
 again without it, and then with one `bd show <ids> --json` for the beads its list
 left out, since an ephemeral one is not gone.
 
-### 3.3 Questions for the agent
+### 3.3 Threads: questions for the agent
 
 A question goes the other way: the person puts it down for the agent, to be answered when it
 suits the work, and finds it again outside the transcript. It is in a topic and not in a
@@ -157,8 +157,8 @@ with the answer's result. One that became a bead waits no more until the person 
 again. The agent answers or asks back with `answer_question`, and cannot close a question;
 an answer is no approval of anything.
 
-The person finds them apart from what waits on them: in the terminal view on a tab, **For the
-agent**, and in the pane behind `l`. The same keys work in both: `n` puts one down, `a` writes
+The person finds them apart from what waits on them: in the terminal view on a tab,
+**Threads**, and in the pane behind `l`. A question with all that was said on it is a thread. The same keys work in both: `n` puts one down, `a` writes
 more, `c` closes, `!` marks it urgent or takes that back, and `p` makes a bead of it with `bd`
 after a yes, once. The bead is tracked in the newest ledger session of the question's topic. A new
 question that begins with an exclamation mark is urgent from the start. In a project's view in the
@@ -186,6 +186,10 @@ ledger Enter on an open question leads to that row, and `n` on foreman's board b
 - Each is told once: whoever is first notes the chat and how much was said, in one step. It is told
   again when the person writes more, when the chat was compacted since, or when the chat that had it
   is no longer open.
+- A chat that was told of a thread and still has that gets only the messages that are new, with the
+  word that `query_ledger` gives all of it. Any other gets the whole thread. For this a chat's sign
+  says since when it still has all it was told: its beginning, or its last compaction. What was said
+  before that counts as lost.
 - Of several open chats one gets a question: one in its very topic before others, for a question in
   no topic any of the project; then one that has had agents work for it, as it coordinates; then the
   one used last. A chat that nobody has used yet gets none. For this a chat's sign (§5.6) also says

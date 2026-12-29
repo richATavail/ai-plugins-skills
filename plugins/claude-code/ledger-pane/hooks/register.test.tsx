@@ -5096,7 +5096,7 @@ describe('the questions for the agent in the pane', () => {
 describe('the questions for the agent, given to it', () => {
   /** Where a chat's sign is. */
   const signOf = (id: string): string => `/home/pat/.claude/ledger-pane/chats/${id}.json`
-  type Row = { id: string; topic?: string | null; isUrgent?: number; toldTo?: string | null; isTold?: number; words?: string }
+  type Row = { id: string; topic?: string | null; isUrgent?: number; toldTo?: string | null; told?: number; isTold?: number; words?: string; said?: object[] }
 
   /**
    * A chat with these questions waiting, a clock, and what was submitted of
@@ -5120,7 +5120,7 @@ describe('the questions for the agent, given to it', () => {
     on('ui.toast', () => ({ value: undefined }))
     const whole = ({ id, words = `Why ${id}?`, ...more }: Row) => ({
       project: ROOT, id, topic: null, said: [{ who: 'person', words, isAsking: 0, at: '2026-10-25T12:00:00.000Z' }], isUrgent: 0, waits: 1, isNew: 0,
-      bead: null, planRow: null, toldTo: null, isTold: 0, createdAt: '2026-10-25T12:00:00.000Z', closedAt: null, ...more,
+      bead: null, planRow: null, toldTo: null, told: 0, isTold: 0, createdAt: '2026-10-25T12:00:00.000Z', closedAt: null, ...more,
     })
     const calls = world(
       on,
@@ -5187,6 +5187,29 @@ describe('the questions for the agent, given to it', () => {
     expect(submitted).toHaveLength(2)
     expect(submitted[1]).toContain('And now?')
     expect(submitted[1]).not.toContain('Q-0002')
+  })
+
+  test('a thread that goes on is given from its new message, and whole after a compaction', async ($, on) => {
+    const word = (who: string, words: string, at: string) => ({ who, words, isAsking: 0, at })
+    const said = [word('person', 'Why?', '2000-01-01T00:00:00.000Z'), word('agent', 'So.', '2999-01-01T00:00:00.000Z'), word('person', 'And then?', '2999-01-01T00:01:00.000Z')]
+    const { chat, clock, submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001', toldTo: 's1', told: 2, said }])
+    await turn.begins()
+    await turn.ends()
+    await wait(140)
+    expect(submitted).toHaveLength(1)
+    expect(submitted[0]).toContain('gives all of it): And then?')
+    expect(submitted[0]).not.toContain('So.')
+    await turn.begins()
+    await turn.ends()
+    // Told before it was compacted, and written on since.
+    said[1] = word('agent', 'So.', new Date(clock.now()).toISOString())
+    await wait(4)
+    await $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'Hello', toolUses: [] }] } as never)
+    Object.assign(chat.rows[0] ?? {}, { isTold: 0 })
+    chat.wrote += 1
+    await wait(140)
+    expect(submitted).toHaveLength(2)
+    expect(submitted[1]).toContain('Q-0001: Why?\n(You: So.)\nAnd then?')
   })
 
   test('an urgent one goes in during a turn, alone', async ($, on) => {

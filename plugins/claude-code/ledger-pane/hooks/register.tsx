@@ -114,7 +114,7 @@ import type { MoveTarget } from './tiers.ts'
 import { OFF_WORDS, SWITCH_FILE, switchIn, switchedWords } from './switch.ts'
 import { COPY_FOLDER, terminalWords } from './terminal.ts'
 import { ANSWER_SCHEMA, answerRequest, beadOf, isLate, questionDetail, questionRow, replyWords, typedQuestion, whoGets } from './questions.ts'
-import { PAUSE_MS, dueFor, isAnothers, readSign, toldText } from './telling.ts'
+import { PAUSE_MS, dueFor, isAnothers, newFrom, readSign, toldText } from './telling.ts'
 import type { ChatSign } from './telling.ts'
 import { TICKET_SCHEMA, ticketDetail, ticketRequest } from './tickets.ts'
 import type { TicketRequest } from './tickets.ts'
@@ -289,6 +289,8 @@ let usedAt: number | null = null
 let quietSince: number | null = null
 let hasLed = false
 let ownTopic: string | null = null
+// Since when the chat still has all it was told: its beginning here, or its last compaction.
+let keepsSince: string | null = null
 // The questions that wait in its project, as of the ledger's files then; null
 // to read them again.
 let asked: { id: string; files: string; key: SessionKey; questions: readonly Question[] } | null = null
@@ -2734,7 +2736,8 @@ async function giveSign($: EngineInterface): Promise<void> {
   const at = await $.clock.now()
   const id = await $.session.id()
   const isNew = signed?.id !== id
-  const about = { topic: ownTopic, used: usedAt, leads: hasLed }
+  keepsSince ??= new Date(at).toISOString()
+  const about = { topic: ownTopic, used: usedAt, leads: hasLed, since: keepsSince }
   const more = JSON.stringify(about)
   if (!isNew && signed?.more === more && at - (signed?.at ?? 0) < SIGN_MS) return
   const root = await rootOf($)
@@ -2751,7 +2754,7 @@ async function giveSign($: EngineInterface): Promise<void> {
 
 /** Forgets what was known of the chat the pane was beside: another begins, or the plugin was loaded again. */
 function leaveChat(): void {
-  usedAt = quietSince = ownTopic = asked = null
+  usedAt = quietSince = ownTopic = keepsSince = asked = null
   hasLed = isCompacted = false
   lost.clear()
 }
@@ -2767,6 +2770,7 @@ async function recallChat($: EngineInterface): Promise<void> {
   if (sign === null || sign.used === null) return
   usedAt ??= sign.used
   hasLed ||= sign.leads
+  keepsSince = sign.since ?? keepsSince
   if (!isTurnRunning) quietSince ??= at
 }
 
@@ -2779,6 +2783,7 @@ const ownSign = (id: string, project: string, at: number): ChatSign => ({
   topic: ownTopic,
   used: usedAt,
   leads: hasLed,
+  since: keepsSince,
 })
 
 /** The other chats that are open, by the signs they give. */
@@ -2823,7 +2828,8 @@ async function giveAsked($: EngineInterface, files: string): Promise<void> {
   // An answer to what Claude asked goes first.
   if (!isTurnRunning && (sending !== null || presses > 0)) return
   askedNextAt = at + ASK_AGAIN_MS
-  let due = dueFor(questions, ownSign(id, key.project, at), await otherChats($, id, at), lost)
+  const me = ownSign(id, key.project, at)
+  let due = dueFor(questions, me, await otherChats($, id, at), lost)
   if (!due.every(one => one.isUrgent) && (!isPause || (await hasAgentAtWork($)) || isTurnRunning)) due = due.filter(one => one.isUrgent)
   if (due.length === 0) return
   const told = new Set([...(await store.tellQuestions(runner($), key.project, due, id)), ...lost])
@@ -2831,11 +2837,12 @@ async function giveAsked($: EngineInterface, files: string): Promise<void> {
   const going = due.filter(one => told.has(one.id))
   asked = null
   if (going.length === 0) return
+  const begins = new Map(going.map(one => [one.id, newFrom(one, me, lost)]))
   for (const { id: one } of going) lost.delete(one)
   $.ui.toast(going.length === 1 ? `Giving Claude your question ${going[0]?.id}.` : `Giving Claude ${going.length} of your questions.`)
   const isEntering = isTurnRunning || isTurnAwaited
   try {
-    const text = toldText(going, going.every(one => one.isUrgent))
+    const text = toldText(going, going.every(one => one.isUrgent), one => begins.get(one.id) ?? 0)
     const sent = await $.prompt.submit({ text, ...(isEntering ? { wait: false } : {}) })
     if (sent.drop === undefined) {
       if (!isEntering) isTurnAwaited = true
@@ -3165,6 +3172,7 @@ export const register: Register = (on, options) => {
     if (e.agentId === undefined && done.skip === undefined && e.trigger !== 'precompute') {
       isCompacted = true
       asked = null
+      keepsSince = new Date(await $.clock.now()).toISOString()
       if (!isTurnRunning && usedAt !== null) quietSince = await $.clock.now()
     }
 
@@ -3342,12 +3350,12 @@ export const register: Register = (on, options) => {
         <Text dimColor>
           {counts.decisions} open decision{counts.decisions === 1 ? '' : 's'} · {counts.tickets} ticket
           {counts.tickets === 1 ? '' : 's'}
-          {openQuestions.length === 0 ? '' : ` · ${openQuestions.length} for the agent`}
+          {openQuestions.length === 0 ? '' : ` · ${openQuestions.length} thread${openQuestions.length === 1 ? '' : 's'}`}
           {newAnswers === 0 ? '' : `, ${newAnswers} new answer${newAnswers === 1 ? '' : 's'}`}
         </Text>
         {isAskingShown && (
           <Text key="asking-shown" bold>
-            For the agent
+            Threads
           </Text>
         )}
         {batchWords !== null && (
@@ -3391,8 +3399,8 @@ export const register: Register = (on, options) => {
     const switchKey: ShownKey = {
       key: 'switch-questions',
       hotkey: 'l',
-      label: isAskingShown ? 'decisions and tickets' : 'for the agent',
-      about: isAskingShown ? 'goes back to the decisions and tickets' : 'lists the questions you put down for the agent, with its answers',
+      label: isAskingShown ? 'decisions and tickets' : 'threads',
+      about: isAskingShown ? 'goes back to the decisions and tickets' : 'lists your threads with the agent: the questions you put down for it, and its answers',
       onPress: () => switchQuestions($),
     }
     const askKey: ShownKey[] =
@@ -3642,7 +3650,7 @@ export const register: Register = (on, options) => {
             </Text>
             <Input
               key="asking"
-              label="For the agent"
+              label="To the agent"
               placeholder="answered when its work allows"
               value={asking.draft === '' ? undefined : typedAsking}
               onInput={(value: string) => {
@@ -3766,7 +3774,7 @@ export const register: Register = (on, options) => {
           </Box>
         )
       }),
-      ...(listed.length === 0 ? [<Text key="no-questions" dimColor>No questions for the agent here.</Text>] : []),
+      ...(listed.length === 0 ? [<Text key="no-questions" dimColor>No threads here.</Text>] : []),
       ...(closed > 0 && !isShowingSettled ? [<Text key="closed-questions" dimColor>{closed} closed; s shows them</Text>] : []),
     ]
 

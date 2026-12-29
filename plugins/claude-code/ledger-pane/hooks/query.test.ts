@@ -457,6 +457,7 @@ describe('the person’s questions', () => {
     bead: null,
     planRow: null,
     toldTo: null,
+    told: 0,
     isTold: false,
     createdAt: AT,
     closedAt: null,
