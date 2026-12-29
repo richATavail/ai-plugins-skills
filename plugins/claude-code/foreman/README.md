@@ -665,8 +665,12 @@ You read them on the piece's page in the view, where Enter shows one whole, or w
 full the notes that no later report has settled, marked as an agent's words that it has to check and that approve nothing.
 At most 8 KB are added, so that its context stays free for the work. Older ones and
 reports are only named. The added part says that it is from foreman. An agent whose task names no piece, nor its
-folder, gets nothing, and none of its notes are kept. The agents of a workflow get nothing either: Claude Code does not let their tasks be
-changed.
+folder, gets nothing, and none of its notes are kept. The agents of a workflow get
+nothing either: Claude Code does not let their tasks be changed.
+
+**A reviewer gets none of it.** The agents of an adversarial-review, and those that they start, are given no notes and are not told that
+there are any, even where their task or folder names the piece: a review is worth something because it does not know what the writer
+thinks. Their reports are not kept as notes either, so a second reviewer does not learn of the first.
 
 | Command | |
 |---|---|

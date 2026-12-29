@@ -880,6 +880,56 @@ fn an_agent_that_is_lost_with_its_session_leaves_its_last_words() {
 	assert!(notes[0].text.ends_with("Half of it is done."));
 }
 
+/// Whoever reviews a piece is to judge it by itself: it is given nothing of what
+/// the piece's agents left, and what it reports is no note for the next one.
+#[test]
+fn a_reviewer_is_given_nothing_and_leaves_nothing() {
+	let desk = Desk::new();
+	desk.start("side");
+	let bin = desk.home().join(".claude/foreman/bin");
+	fs::create_dir_all(&bin).expect("it is made");
+	fs::write(bin.join("foreman"), "").expect("it is written");
+	let starts = |title: &str, task: &str, parent: Option<&str>| {
+		let given = json!({"title": title, "task": task, "parent": parent});
+		let answer = desk.ask("starting", &given).expect("it is answered");
+		answer["text"].as_str().map(str::to_owned)
+	};
+	let run = "/p/W-01/.adversarial-review/20261229T021405Z-8db32b2";
+	let review = format!("Read `{run}/brief.md` and follow it.");
+	let deep =
+		format!("Read {run}/brief.md and follow it, with these changes.");
+	let verify = format!(
+		"You are a verifier.\nThe findings are of the review in `{run}`.\nW-01"
+	);
+	let told = json!({"told": [
+		{"what": "began", "id": "a0", "title": "Write", "task": "W-01"},
+		{"what": "began", "id": "r0", "title": "Review W-01", "task": review,
+			"parent": "a0"},
+		{"what": "ended", "id": "r0", "how": "completed",
+			"has_reported": true, "report": "Not ready."},
+	]});
+	desk.ask("agents", &told).expect("it is told");
+	for task in [&review, &deep, &verify] {
+		assert_eq!(starts("Review W-01", task, None), None, "{task}");
+		assert_eq!(starts("Review", task, Some("a0")), None, "{task}");
+	}
+	// What a reviewer starts is of the review too.
+	assert_eq!(starts("Look", "Read W-01's tests", Some("r0")), None);
+	let on = foreman::piece::Subject::Piece(foreman::piece::PieceId(1));
+	let store = desk.ground.store();
+	let notes =
+		foreman::agent_notes::on(store.read(), &desk.ground.project(), &on)
+			.expect("they are read");
+	assert!(
+		notes.is_empty(),
+		"a review's report is no note on the piece"
+	);
+	// Whoever mends what a review found works on the piece.
+	let mend =
+		format!("Mend W-01 by {run}/findings.jsonl. Read {run}/brief.md");
+	assert!(starts("Mend", &mend, None).is_some());
+}
+
 /// Whoever goes on with a piece starts with what the last one left, and one that
 /// works on none is left alone.
 #[test]

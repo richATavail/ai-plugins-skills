@@ -348,8 +348,30 @@ fn names(text: &str, folder: &str) -> bool {
 	})
 }
 
+/// Whether an agent with this task reviews, or checks what a review found. It
+/// is known by the words that adversarial-review gives it, which nobody else
+/// tells an agent.
+fn is_of_review(task: &str) -> bool {
+	task.lines().any(|line| {
+		let told = line
+			.strip_prefix("Read ")
+			.and_then(|it| it.split_once("/brief.md"))
+			.filter(|(_, after)| {
+				let after = after.strip_prefix('`').unwrap_or(after);
+				after.starts_with(" and follow it")
+			})
+			.map(|(run, _)| run)
+			.or_else(|| {
+				line.strip_prefix("The findings are of the review in `")
+			});
+		told.is_some_and(|run| run.contains("/.adversarial-review/"))
+	})
+}
+
 /// The piece that an agent works on, or is about to: the one named in its task, else the one
-/// whose folder is named there, else its parent's.
+/// whose folder is named there, else its parent's. A reviewer, and whom it
+/// starts, works on none, whatever is named: it is to judge the piece without
+/// what its agents left, and its report settles none of their notes.
 ///
 /// # Errors
 /// That the record could not be read.
@@ -358,6 +380,21 @@ pub fn piece_for(
 	project: &str,
 	began: &Began,
 ) -> Result<Option<PieceId>> {
+	let parent: Option<(Option<u32>, String)> = match &began.parent {
+		Some(parent) => read
+			.query_row(
+				"SELECT piece, task FROM agents WHERE id = ?1",
+				[parent],
+				|row| Ok((row.get(0)?, row.get(1)?)),
+			)
+			.optional()?,
+		None => None,
+	};
+	if is_of_review(&began.task)
+		|| parent.as_ref().is_some_and(|(_, task)| is_of_review(task))
+	{
+		return Ok(None);
+	}
 	let open = piece::all(read, project, Which::Open)?;
 	// A finished one may be named too, as what the work comes after.
 	let named = PieceId::all_in(&began.title)
@@ -387,15 +424,7 @@ pub fn piece_for(
 	if let Some(piece) = in_folder {
 		return Ok(Some(piece.id));
 	}
-	let Some(parent) = &began.parent else {
-		return Ok(None);
-	};
-	let parents: Option<Option<u32>> = read
-		.query_row("SELECT piece FROM agents WHERE id = ?1", [parent], |row| {
-			row.get(0)
-		})
-		.optional()?;
-	Ok(parents.flatten().map(PieceId))
+	Ok(parent.and_then(|(piece, _)| piece).map(PieceId))
 }
 
 /// Records that an agent began.
