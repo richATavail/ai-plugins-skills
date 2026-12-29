@@ -80,6 +80,14 @@ minutes = 5
 [handoff]
 read = ["docs/refunds-brief.md"]
 T
+# One's own for this project alone, which git does not get.
+echo '/.claude/*.local.toml' >>"$app/.gitignore"
+cat >"$app/.claude/foreman.local.toml" <<'T'
+[limits.break]
+minutes = 10
+[context]
+tell_at_percent = [50, 70]
+T
 git_ "$app" add -A && git_ "$app" commit -qm "Begin"
 # Asks the program as the plugin does: <what> <more fields>.
 ask() {

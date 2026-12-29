@@ -169,7 +169,8 @@ files and build folders, `o` opens the folder, `r` counts anew.
 ![The settings: those of foreman, the ledger and the reviews that somebody set, each with whose word it is](settings.svg)
 
 What is set for foreman, the ledger and the reviews, and by whom: by you everywhere, by the project for all, or by you in this project.
-The selected one says what it does and what it takes the place of.
+The selected one says what it does and what it takes the place of. Colors and layout are one line for each tool, `looks`, once you set any;
+you change them [in a file](../../plugins/claude-code/foreman/README.md#colors).
 
 Enter changes it. You see the lines before they are written, and only `y` writes them:
 

@@ -505,7 +505,9 @@ is written you see the lines that go and those that come, and only a `y` writes 
 - What the tool would not take is refused there, in its own words, such as a program that a project's file names.
 - A file that was changed meanwhile is left as it is.
 - An empty value, or `not set`, takes the setting out of that file.
-- Some are more than a line, such as the tabs of other programs: write those in their file, which `o` opens. The ledger's own three
+- **Colors and layout** are one line for each tool, `looks`, which says how many are set. You change them in the tool's
+  `view.toml`: see [Colors](#colors).
+- Some others are more than a line too, such as the tabs of other programs: write those in their file, which `o` opens. The ledger's own three
   options are kept by Claude Code, and `/plugin` there changes them.
 
 At the end stands what does not count: a name that no setting has, or what a project's file may not set. The page is for you; no
