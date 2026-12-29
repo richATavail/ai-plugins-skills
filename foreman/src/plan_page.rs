@@ -16,6 +16,7 @@ use crate::{
 	},
 	piece::{self, Which},
 	plan::{self, Look, Plan, PlanId, RowLook, Standing},
+	session,
 	settings::Settings,
 	text::{Moment, clip, counted, line},
 	trouble::Result,
@@ -137,6 +138,39 @@ pub fn look_at(
 		gone: &plan::gone(read, project, plan.id)?,
 	};
 	Ok((plan::look(plan, known), troubles))
+}
+
+/// The open plans of a project that other sessions keep than this one, each
+/// with whose it is, in words; `None` where there are none. One that has no
+/// plan itself may otherwise begin a second for the same work.
+///
+/// # Errors
+/// That the record could not be read.
+pub fn of_others(
+	read: &Connection,
+	project: &str,
+	session: &str,
+) -> Result<Option<String>> {
+	let mut all = Vec::new();
+	for it in plan::all_open(read)? {
+		if it.project == project && it.owner != session {
+			let name = line(&it.name);
+			let whose = kept_by(read, &it.owner)?;
+			all.push(format!("{} {name}, kept by {whose}", it.id));
+		}
+	}
+	Ok((!all.is_empty()).then(|| all.join("; ")))
+}
+
+/// The session that keeps a plan, in words.
+///
+/// # Errors
+/// That the record could not be read.
+pub fn kept_by(read: &Connection, owner: &str) -> Result<String> {
+	Ok(session::find(read, owner)?.map_or_else(
+		|| "a session that is not known any more".into(),
+		|it| format!("the {}", it.in_words()),
+	))
 }
 
 /// Has the ledger show on each of the person's questions that became a bead

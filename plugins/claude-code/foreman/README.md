@@ -203,7 +203,7 @@ The plan is in foreman's record on this computer. For anyone else, and for safet
 
 | Command | Prints |
 |---|---|
-| `foreman plan` | The plan in the terminal. With more than one, name it: `foreman plan P-1` |
+| `foreman plan` | The plan in the terminal, and which session keeps it. With more than one, name it: `foreman plan P-1` |
 | `foreman plan --markdown` | A table for a document of your project, and beneath it the open tickets of each row. The same plan gives the same text |
 | `foreman plan --export` | All of it, for a session to make it again from |
 

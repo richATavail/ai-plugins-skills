@@ -402,9 +402,14 @@ fn plan(rest: &[&str]) -> Result<String, String> {
 	for trouble in troubles {
 		let _ = writeln!(io::stderr(), "foreman: {trouble}");
 	}
-	if owner.is_empty() {
-		let _ = writeln!(io::stderr(), "foreman: {id} is closed");
-	}
+	let whose = match owner.first() {
+		Some(owner) => {
+			let whose = plan_page::kept_by(read, owner).map_err(words)?;
+			format!("is kept by {whose}")
+		}
+		None => "is closed".to_owned(),
+	};
+	let _ = writeln!(io::stderr(), "foreman: {id} {whose}");
 	Ok(match form {
 		"--markdown" => plan_page::markdown(&look),
 		"--export" => foreman::plan::export(&look.plan),

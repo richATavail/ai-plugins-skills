@@ -1761,9 +1761,23 @@ impl Asking {
 			&mut plan_page::Kept::default(),
 		)?;
 		let Some((look, mut troubles)) = found else {
-			return refused(
-				"this session has no plan: begin one with action create",
-			);
+			let read = self.store.read();
+			let others =
+				plan_page::of_others(read, &self.project, &self.session)?;
+			return refused(others.map_or_else(
+				|| {
+					"this session has no plan: begin one with action create"
+						.to_owned()
+				},
+				|others| {
+					format!(
+						"this session has no plan, but the project has: \
+						 {others}. Read one with the command foreman plan and \
+						 its number. For work that is in none of them begin \
+						 one with action create"
+					)
+				},
+			));
 		};
 		let id = look.plan.id;
 		let read = self.store.read();
@@ -1817,12 +1831,20 @@ impl Asking {
 					plan::approve(&write, &project, id, decision, now)?;
 				}
 				let plan = plan::current(&write, &project, &sessions)?;
+				let others = plan_page::of_others(&write, &project, &session)?;
 				write.commit()?;
 				let rows = named(&plan, &added);
+				let others = others.map(|others| {
+					format!(
+						". The project also has {others}: where that is the \
+						 same work, ask the person which of the two is to stay"
+					)
+				});
 				format!(
 					"{id} is begun with {}: {rows}. Tag pieces with rows, or \
-					 name their tickets in the rows",
-					counted(added.len(), "row")
+					 name their tickets in the rows{}",
+					counted(added.len(), "row"),
+					others.unwrap_or_default()
 				)
 			}
 			"add" | "change" => {

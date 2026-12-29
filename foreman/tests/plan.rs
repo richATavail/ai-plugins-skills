@@ -572,6 +572,46 @@ fn a_row_keeps_its_pieces_whatever_it_is_called() {
 	assert!(it.row("Storage").contains("in progress · W-01 open"));
 }
 
+/// A second chat in the project was told that there was no plan, and would have
+/// begun one for the same work.
+#[test]
+fn a_session_without_a_plan_hears_of_the_projects() {
+	let it = Planned::new(&json!([{"label": "A", "title": "Storage"}]));
+	let folder = it.home().join(".claude/sessions");
+	fs::create_dir_all(&folder).expect("it is made");
+	let text = r#"{"pid": 1, "sessionId": "one", "name": "Checkout"}"#;
+	fs::write(folder.join("1.json"), text).expect("it is written");
+	it.show();
+	let show = json!({"tool": "plan", "input": {"action": "show"}});
+	let said = it.ask_as("two", "tool", &show).expect_err("it has none");
+	let whose = "P-1 Code follow-up, kept by the session \"Checkout\"";
+	assert!(said.contains(whose), "{said}");
+	assert!(said.contains("foreman plan"), "{said}");
+	let create = json!({"tool": "plan", "input": {"action": "create",
+		"name": "Else", "rows": [{"label": "A", "title": "Other"}]}});
+	let said = it.ask_as("two", "tool", &create).expect("it is begun");
+	let said = said["text"].as_str().expect("it is text");
+	assert!(
+		said.contains("P-2 is begun") && said.contains(whose),
+		"{said}"
+	);
+	// The command says it beside the plan, and not in it.
+	let ran = std::process::Command::new(env!("CARGO_BIN_EXE_foreman"))
+		.env_remove("FOREMAN_JOB")
+		.args(["plan", "P-1"])
+		.current_dir(&it.ground.root)
+		.env("HOME", it.home())
+		.env("USERPROFILE", it.home())
+		.output()
+		.expect("it runs");
+	let (plan, beside) = (
+		String::from_utf8_lossy(&ran.stdout),
+		String::from_utf8_lossy(&ran.stderr),
+	);
+	let words = "P-1 is kept by the session \"Checkout\"";
+	assert!(beside.contains(words) && !plan.contains(words), "{beside}");
+}
+
 /// What holds up or ends a group does so for its parts, and a part that is added
 /// later opens it again.
 #[test]
