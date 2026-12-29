@@ -1,6 +1,6 @@
 # Foreman: the project's worktrees
 
-Proposed on 2026-12-29, for the person to approve. Nothing of it is built.
+Proposed and approved on 2026-12-29 (D-25DC): the page first, then deleting as a second step.
 
 ## Why
 

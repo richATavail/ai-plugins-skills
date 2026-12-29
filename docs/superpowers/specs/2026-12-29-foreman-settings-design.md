@@ -1,6 +1,6 @@
 # Foreman: the settings of all three tools on one page
 
-Proposed on 2026-12-29, for the person to approve. Nothing of it is built.
+Proposed and approved on 2026-12-29 (D-MKRN): all three steps, one after the other, showing first.
 
 ## Why
 
