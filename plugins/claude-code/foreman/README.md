@@ -99,22 +99,9 @@ should have had, or with one that failed, the session is asked once why, and its
 
 `foreman view`, in any terminal, in the project's folder:
 
-```
- Foreman   harbor-app   since you last looked, 4 h 10 min                    1 waiting   1 flagged   2 to acknowledge
-   Now  B Refunds · waits for: 1 agent, Watch GitHub's tests (8 min), 1 question waits on you
-╭─ Ledger [All 4]  Decisions 1   Beads 2   Tickets 1 ──────────────────────────────────── l next tab · Enter opens ─╮
-│ ? May a refund go past 90 days?                                                D-7KQ2 · holds Refund window   2 h │
-│ ● Close the old endpoint                                                                   bd ha-41 · in_progress │
-│ ● Say it in the help                                                                              bd ha-44 · open │
-│ ● Refund rounding is off by a cent                                                   github harbor/app#212 · open │
-╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ In development ─────────────── 2 ─╮ ╭─ Committed ──────────────────── 1 ─╮ ╭─ Landed ──────────────────── 2 new ─╮
-│ Refund window                 W-12 │ │ Order totals                  W-11 │ │ Login limits                   W-08 │
-│ Opus, 22 min · 3 commits           │ │ 4 commits · in wave 12             │ │ a91c3e0 · 3 commits                 │
-│ quick ✓  review ◑  full ·          │ │ quick ✓  review ▸  full ▸          │ │ quick ✓  review ✓  full ✓           │
-│ 1 open finding, review older by 3… │ │ review running, 6 min              │ │ 2 found, 2 fixed                    │
-╰────────────────────────────────────╯ ╰────────────────────────────────────╯ ╰─────────────────────────────────────╯
-```
+![The board: a question that waits, then three boxes with work in development, committed and landed, then the jobs](../../../docs/tour/board.svg)
+
+**[A tour of the views](../../../docs/tour/README.md)** shows each screen with a picture, what it is good for and its keys.
 
 | Mark | |
 |---|---|
@@ -157,15 +144,7 @@ It fits a window of 40 by 8 and up; `v` puts the boxes side by side or one above
 
 For work of many waves, the session that coordinates it can keep its plan in foreman in place of a table by hand. `g` opens it:
 
-```
-╭─ P-1 Harbor release ────────────────────────────────────────────── 1 of 5 done · 9 tickets open · approved D-1WY4 ─╮
-│ ✓ A  Accounts                                                                                   done Dec 26 · #516 │
-│ ▶ B  Refunds                                                        in progress · W-12 open · 11 of 14 tickets closed │
-│ ○ C  Reports                                                                    ready · 0 of 6 tickets closed · 1.0 │
-│ · D  Export                                                                                                after C │
-│ ? E  Old orders                                                               waits for the person's answer, D-7KQ2 │
-╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-```
+![The plan: five rows, of which one is done, two are in progress and two come later](../../../docs/tour/plan.svg)
 
 Enter opens a row: its pieces, its tickets, what it links to, and what happened to it.
 

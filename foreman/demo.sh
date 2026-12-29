@@ -4,14 +4,26 @@
 #
 #   demo.sh            builds what it needs, and opens the view
 #   demo.sh --colors   the same with other colors, from a view.toml
+#   demo.sh --pictures <folder>   saves the screens there as pictures instead,
+#                      for the tour; names after the folder choose some
 set -euo pipefail
+pictures=
+if [ "${1-}" = --pictures ]; then
+	mkdir -p "$2"
+	pictures="$(cd "$2" && pwd)"
+	shift 2
+fi
 cd "$(dirname "$0")"
 top="$(cd .. && pwd)"
 for one in foreman ledger-pane adversarial-review; do
 	echo "Building $one …"
 	(cd "$top/$one" && cargo build --release --quiet)
 done
-demo="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/foreman-demo.XXXXXX")" && pwd -P)"
+[ -z "$pictures" ] || cargo build --release --quiet --example pictures
+# A picture shows the folder, so there it is a short one.
+room="${TMPDIR:-/tmp}"
+[ -z "$pictures" ] || room=/tmp
+demo="$(cd "$(mktemp -d "$room/foreman-demo.XXXXXX")" && pwd -P)"
 own_home="$HOME"
 export HOME="$demo/home"
 # The compiler's folders are not needed any more, but git's settings are not
@@ -72,18 +84,22 @@ piece() {
 	done
 }
 run() { (cd "$demo/$1" && "$foreman" run "${@:2}" >/dev/null || true); }
-# A review of a branch: <branch> <open findings> <fixed findings>.
+# What the tests of the made-up project would print.
+tests='for one in totals_are_whole refund_within_90_days refund_after_90_days; do echo "test $one ... ok"; done; echo; echo "test result: ok. 3 passed; 0 failed"'
+cases=("A refund on day 90 is refused" "Two refunds at once are both paid" "An order paid in two parts is refunded once")
+# A review of a branch: <branch> <open findings> <fixed findings> <what it is of>.
 reviewed() {
 	local cwd="$demo/$1" began at id
-	began="$(printf '{"cwd":"%s","change":{"scope":"commit","commit":"HEAD","base":"main"},"described":"it"}' "$cwd" | "$review" tool start)"
+	began="$(printf '{"cwd":"%s","change":{"scope":"commit","commit":"HEAD","base":"main"},"described":"%s"}' "$cwd" "$4" | "$review" tool start)"
 	id="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["run"])' "$began")"
 	for ((at = 1; at <= $2 + $3; at++)); do
-		printf '{"cwd":"%s","run":"%s","finding":{"id":"F%s","severity":"medium","dimension":"d","file":"%s-1.txt","line":1,"summary":"A case is missing","failure_scenario":"It fails","verdict":"confirmed"}}' \
-			"$cwd" "$id" "$at" "$1" | "$review" tool note >/dev/null
+		printf '{"cwd":"%s","run":"%s","finding":{"id":"F%s","severity":"medium","dimension":"behavior","file":"%s-1.txt","line":1,"summary":"%s","failure_scenario":"A customer does not get the money back","verdict":"confirmed"}}' \
+			"$cwd" "$id" "$at" "$1" "${cases[at - 1]}" | "$review" tool note >/dev/null
 	done
-	printf '{"cwd":"%s","run":"%s","check":{"name":"all","covered":"all"}}' "$cwd" "$id" | "$review" tool note >/dev/null
-	printf '{"cwd":"%s","run":"%s","conclusion":{"says":"%s","why":"It does what was asked","after":[]}}' \
-		"$cwd" "$id" "$([ "$2" = 0 ] && echo ready || echo not_yet)" | "$review" tool note >/dev/null
+	printf '{"cwd":"%s","run":"%s","check":{"name":"Behavior","covered":"Every path that moves money"}}' "$cwd" "$id" | "$review" tool note >/dev/null
+	printf '{"cwd":"%s","run":"%s","conclusion":{"says":"%s","why":"%s","after":[]}}' \
+		"$cwd" "$id" "$([ "$2" = 0 ] && echo ready || echo not_yet)" \
+		"$([ "$2" = 0 ] && echo "It does what was asked" || echo "Money can go out twice")" | "$review" tool note >/dev/null
 	printf '{"cwd":"%s","action":"finish","run":"%s"}' "$cwd" "$id" | "$review" tool run >/dev/null
 	for ((at = 1; at <= $3; at++)); do
 		printf '{"cwd":"%s","action":"set","run":"%s","findings":["F%s"],"status":"fixed","resolution":"done"}' "$cwd" "$id" "$at" |
@@ -94,7 +110,7 @@ reviewed() {
 echo "Making some work …"
 piece "Login limits" login 3
 run login --piece W-01 --as quick -- true
-reviewed login 0 2
+reviewed login 0 2 "Limit how often a login may fail"
 run login --piece W-01 --as full -- true
 piece "Guest checkout" guest 5
 run guest --piece W-02 --as quick -- true
@@ -104,11 +120,11 @@ git -C "$app" branch wave-12
 tool piece '{"action":"start_wave","name":"12","branch":"wave-12"}'
 piece "Order totals" totals 4 ',"wave":"12"'
 run totals --piece W-03 --as quick -- true
-reviewed totals 0 0
+reviewed totals 0 0 "Add up orders in whole cents"
 git -C "$app" branch -qf wave-12 totals
-piece "Refund window" refund 3 ',"kind":"data","tickets":["ha-212"],"read":["docs/refunds-brief.md"]'
-run refund --piece W-04 --as quick -- true
-reviewed refund 1 2
+piece "Refund window" refund 3 ',"kind":"data","tickets":["harbor/app#212"],"read":["docs/refunds-brief.md"]'
+run refund --piece W-04 --as quick -- bash -c "$tests"
+reviewed refund 1 2 "Refunds within 90 days"
 echo more >"$demo/refund/more.txt"
 git_ "$demo/refund" add -A && git_ "$demo/refund" commit -qm "Say why a refund is refused"
 echo half >"$demo/refund/half.txt"
@@ -133,9 +149,22 @@ question="$(grep -oE 'D-[A-Z0-9]{4}' <<<"$asked" | head -1 || true)"
 if [ -n "$question" ]; then
 	tool piece "{\"action\":\"change\",\"piece\":\"W-04\",\"waits_for\":[\"$question\"]}"
 fi
-tool follow_up '{"action":"add","piece":"W-04","what":"close ha-212","when":{"lands":"W-04"}}'
+tool plan '{"action":"create","name":"Harbor release","about":"All that customers need to order without an account and to get their money back.","rows":[
+	{"label":"A","title":"Accounts","done_on":"2026-12-20","links":{"pr":["#198"]}},
+	{"label":"B","title":"Refunds","after":["A"],"tickets":["harbor/app#212"],"links":{"design":["docs/refunds-brief.md"]},"target":"1.0","note":"First: customers wait for it"},
+	{"label":"C","title":"Search","after":["A"],"target":"1.0"},
+	{"label":"D","title":"Reports","after":["B"]},
+	{"label":"E","title":"Old orders","after":["B"],"note":"Put off: nobody asked for it yet"}]}'
+tool plan '{"action":"begin","row":"B"}'
+tool piece '{"action":"change","piece":"W-04","rows":["B"]}'
+tool piece '{"action":"change","piece":"W-05","rows":["C"]}'
+tool follow_up '{"action":"add","piece":"W-04","what":"close harbor/app#212","when":{"lands":"W-04"}}'
 tool follow_up '{"action":"note","piece":"W-04","what":"The lock is per order, not per customer."}'
+# One that ended before, and what it left to the next.
+ask agents '"told":[{"what":"began","id":"a0","title":"Write the refund window","task":"W-04","model":"opus"},{"what":"ended","id":"a0","how":"completed","has_reported":true,"report":"The window is checked in one place, refund.rs. Not done: orders paid in two parts."}]'
 ask agents '"told":[{"what":"began","id":"a1","title":"Fix 3 findings","task":"W-04","model":"opus"},{"what":"began","id":"a2","title":"Write the index","task":"W-05","model":"sonnet","kind":"foreman:worker-120k","reserve":33000},{"what":"sizes","sizes":[{"id":"a1","tokens":144000,"window":200000},{"id":"a2","tokens":61000,"window":1000000}]}]'
+
+(cd "$demo/refund" && "$foreman" note "2 of 3 findings are fixed; the lock is next." >/dev/null)
 
 # Two jobs, of which one waits, and a session that is still there.
 (cd "$demo/search" && exec "$foreman" run --piece W-05 --as build --alone --minutes 30 -- sleep 1500 >/dev/null) &
@@ -147,5 +176,9 @@ started+=($!)
 started+=($!)
 export HOME
 cd "$app"
-"$foreman" view
+if [ -n "$pictures" ]; then
+	"$top/foreman/target/release/examples/pictures" "$foreman" "$app" "$pictures" "$@"
+else
+	"$foreman" view
+fi
 HOME="$own_home"

@@ -1,0 +1,134 @@
+# A tour of the views
+
+What each screen of `foreman view` shows, what it is good for, and the keys that matter there. The project in the pictures is made
+up. Open yours with `foreman view` in the project's folder; [how to install it](../../plugins/claude-code/foreman/README.md#install).
+
+On every screen `?` lists the keys and Esc goes back a step. `q` quits, or, in the Ledger and Reviews tabs, goes back to foreman. The keys
+named at the bottom can be clicked.
+
+| You want to know | Go to |
+|---|---|
+| What is going on, and whether anything waits for me | [The board](#the-board) |
+| Why one piece of work is not done yet | [A piece](#a-piece) |
+| What a check printed | [A log](#a-log) |
+| How far the whole project is | [The plan](#the-plan) |
+| What Claude wants me to decide | [A question](#a-question) |
+| What the reviewers found | [The reviews](#the-reviews) |
+| What happened while I was away | [What happened](#what-happened) |
+| What was finished before | [The history](#the-history) |
+| Which chat does what | [The sessions](#the-sessions) |
+
+## The board
+
+![The board: a question that waits, then three boxes with work in development, committed and landed, then the jobs](board.svg)
+
+The screen it opens with. From left to right work gets closer to done: in development, committed, landed on the main branch. Each piece says
+who works on it, how full that agent's context is, and which checks it has: `✓` done, `◑` done on older code, `▸` under way,
+`·` no result, `✗` failed, `–` left out for a reason.
+
+Above are the questions that wait for you, and below the builds and tests that run or wait for their turn. The top right says how
+much needs you.
+
+**Keys:** arrows and Tab move, Enter opens what is selected, `a` acknowledges finished work so that it leaves the board, `f` sends
+finished work back with a line of yours, `k` stops a job, `n` puts a question to the agent.
+
+## A piece
+
+**From the board:** Enter on a piece.
+
+![A piece: its steps, who works on it, the question it waits for, its reviews, the notes of its agents, and what happened](piece.svg)
+
+Everything about one piece of work. Look here when something takes long: "Steps" says what it still lacks, and "Now" who is at it and what
+holds it up. "Notes of its agents" has what earlier agents left for the next one.
+
+**Keys:** Tab goes to the next box, and Enter opens what is selected there: a log, the question, a review, a whole note. `o` opens a
+file that is named, in your editor.
+
+## A log
+
+**From a piece:** Enter on one of its steps. **From the board:** Enter on a job.
+
+![A log: the last lines that the tests printed](log.svg)
+
+What a check printed, its last lines first in view. Use it to see for yourself what passed or failed.
+
+**Keys:** arrows and PgUp, PgDn move, `o` opens the file that a line names.
+
+## The plan
+
+**From anywhere in foreman:** `g`.
+
+![The plan: five rows, of which one is done, two are in progress and two come later](plan.svg)
+
+The whole of the work in its order: what is done, what is in progress, and what comes after what. It is there once you ask the session to
+keep its plan in foreman, and it updates by itself when work lands.
+
+Enter opens a row, with its pieces, tickets, documents and history:
+
+![A row of the plan: its piece and ticket, its design document, and when it was begun](plan-row.svg)
+
+**Keys:** `l` lists all plans of the project, `n` asks the agent about a row.
+
+## A question
+
+**From the board or a piece:** Enter on a question. **From anywhere in foreman:** `]` goes to the Ledger tab.
+
+![A question in the ledger, with its answers numbered](question.svg)
+
+The Ledger tab keeps what Claude asked you to decide, the tickets, and what you asked Claude. A question stays there until it is
+settled, however long the chat becomes. More in [ledger-pane's README](../../plugins/claude-code/ledger-pane/README.md).
+
+**Keys:** `1` to `9` choose an answer, `b` answers several questions in a batch, `l` goes to the next of the tabs, Esc goes back.
+
+## The reviews
+
+**From anywhere in foreman:** `]` twice.
+
+![The reviews: on the left the reviews of the project, on the right the findings of one](reviews.svg)
+
+What independent reviewers said about the work: on the left each review, on the right what the selected one found, what of it is
+still open, and what was checked. More in [adversarial-review's README](../../plugins/claude-code/adversarial-review/README.md).
+
+**Keys:** Enter opens a review, `n` starts a new one, `$` shows what reviews cost, `s` hides those that are closed.
+
+## What happened
+
+**From anywhere in foreman:** `s`.
+
+![What happened: what is to be done, and below it each event with its time, the newest first](happened.svg)
+
+What was begun, landed and changed, the newest first. Good for the first look in the morning. Above it is what the session still has
+to do later, and your approvals that stand.
+
+**Keys:** `d` calls off something that is to be done, `e` ends an approval.
+
+## The history
+
+**From anywhere in foreman:** `h`.
+
+![The history: two pieces that were acknowledged](history.svg)
+
+The work that you acknowledged. Nothing is deleted when it leaves the board.
+
+**Keys:** Enter opens a piece as it was, `/` searches, `u` brings one back to the board, `D` goes to where you can
+[clean up](../../plugins/claude-code/foreman/README.md#cleaning-up).
+
+## The sessions
+
+**From anywhere in foreman:** `p`.
+
+![The sessions: one chat, with its open pieces, follow-ups and agents](sessions.svg)
+
+The chats that coordinate work in this project, with how full each one's context is. When a chat is gone for good, give its work to another
+with `t`. `P` shows your other projects.
+
+## All keys
+
+**From anywhere in foreman:** `?`.
+
+![The help: every key with what it does](help.svg)
+
+---
+
+The pictures are made by `foreman/demo.sh --pictures docs/tour`, from the repository's folder. It makes the project up in a folder of its own,
+reads nothing of yours, and deletes it at the end. To try the views on that project yourself, run `foreman/demo.sh`.

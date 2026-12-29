@@ -1,0 +1,364 @@
+//! Saves the view's screens as pictures for the tour in the documentation.
+//!
+//! `demo.sh --pictures <folder>` starts it on made-up work. It types to the view
+//! as a person does, and writes what the terminal then shows as SVG: that stays
+//! sharp at any size, and needs no other program.
+
+use std::{
+	env,
+	error::Error,
+	fmt::Write as _,
+	fs,
+	io::{Read, Write as _},
+	path::Path,
+	sync::mpsc::{Receiver, channel},
+	thread,
+	time::{Duration, Instant},
+};
+
+use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+use vt100::{Cell, Color, Parser, Screen};
+
+/// What goes wrong is told as it is: this is run by hand.
+type Outcome<T> = Result<T, Box<dyn Error>>;
+
+/// How wide the terminal is.
+const COLS: u16 = 118;
+/// How wide a character is drawn, in pixels.
+const WIDE: f32 = 8.4;
+/// How high a line is drawn.
+const HIGH: f32 = 18.0;
+/// The room around the screen.
+const EDGE: f32 = 12.0;
+/// The longest that a screen may take to come.
+const PATIENCE: Duration = Duration::from_secs(20);
+/// The terminal's colors, the bright ones last.
+const COLORS: [&str; 16] = [
+	"#14161a", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd",
+	"#56b6c2", "#c8ccd4", "#7f848e", "#ff7b86", "#a9dc83", "#ffd585",
+	"#7cc4ff", "#de8cf5", "#6fd3df", "#ffffff",
+];
+/// What is written in no color of its own.
+const TEXT: &str = "#d4d7dd";
+/// What it stands on.
+const GROUND: &str = "#1e2127";
+
+/// One picture: its name, how many lines the terminal has, and what is done to
+/// get there: keys to press, and words to wait for after them.
+type Picture = (&'static str, u16, &'static [(&'static str, &'static str)]);
+
+/// All pictures of the tour. That of the history comes last: it acknowledges
+/// what is finished, which then leaves the board.
+const PICTURES: [Picture; 11] = [
+	("board", 30, &[("", "In development")]),
+	(
+		"piece",
+		34,
+		&[("", "Refund window"), ("\r", "Notes of its agents")],
+	),
+	(
+		"log",
+		14,
+		&[
+			("", "Refund window"),
+			("\r", "Steps"),
+			("\r", "test result"),
+		],
+	),
+	("plan", 12, &[("", "In development"), ("g", "Old orders")]),
+	(
+		"plan-row",
+		16,
+		&[
+			("", "In development"),
+			("g", "Old orders"),
+			("\x1b[B\r", "Its work"),
+		],
+	),
+	(
+		"question",
+		22,
+		&[
+			("", "Refund window"),
+			("\r", "Waiting on you"),
+			("\t\r", "Up to a year"),
+		],
+	),
+	(
+		"reviews",
+		26,
+		&[("", "In development"), ("]", "Unsorted"), ("]", "Found")],
+	),
+	(
+		"happened",
+		24,
+		&[("", "In development"), ("s", "What happened")],
+	),
+	("sessions", 12, &[("", "In development"), ("p", "Sessions")]),
+	("help", 34, &[("", "In development"), ("?", "Keys")]),
+	(
+		"history",
+		14,
+		&[
+			("", "In development"),
+			("A", "y yes"),
+			("y", "In development"),
+			("h", "Login limits"),
+		],
+	),
+];
+
+/// Takes in what the program writes until nothing came for this long.
+fn settle(output: &Receiver<Vec<u8>>, screen: &mut Parser, quiet: u64) {
+	while let Ok(bytes) = output.recv_timeout(Duration::from_millis(quiet)) {
+		screen.process(&bytes);
+	}
+}
+
+/// Starts the view, does what the picture asks for, and gives its screen.
+fn taken(
+	program: &str,
+	folder: &str,
+	(name, rows, steps): Picture,
+) -> Outcome<Parser> {
+	let size = PtySize {
+		rows,
+		cols: COLS,
+		..PtySize::default()
+	};
+	let pair = native_pty_system().openpty(size)?;
+	let mut command = CommandBuilder::new(program);
+	command.arg("view");
+	command.cwd(folder);
+	command.env("TERM", "xterm-256color");
+	command.env_remove("NO_COLOR");
+	let mut child = pair.slave.spawn_command(command)?;
+	drop(pair.slave);
+	let mut reader = pair.master.try_clone_reader()?;
+	let (sender, output) = channel();
+	thread::spawn(move || {
+		let mut buffer = [0; 8192];
+		while let Ok(count @ 1..) = reader.read(&mut buffer) {
+			if sender.send(buffer[..count].to_vec()).is_err() {
+				break;
+			}
+		}
+	});
+	let mut keys = pair.master.take_writer()?;
+	let mut screen = Parser::new(rows, COLS, 0);
+	for (typed, wanted) in steps {
+		for key in typed.split_inclusive(['\t', '\r', 'B']) {
+			keys.write_all(key.as_bytes())?;
+			keys.flush()?;
+			settle(&output, &mut screen, 400);
+		}
+		let begun = Instant::now();
+		while !screen.screen().contents().contains(wanted) {
+			if begun.elapsed() > PATIENCE {
+				let shown = screen.screen().contents();
+				child.kill()?;
+				return Err(format!("{name}: no {wanted}:\n{shown}").into());
+			}
+			settle(&output, &mut screen, 100);
+		}
+		// What is read in the background comes a little later.
+		thread::sleep(Duration::from_millis(1500));
+		settle(&output, &mut screen, 300);
+	}
+	child.kill()?;
+	child.wait()?;
+	Ok(screen)
+}
+
+/// A color as SVG has it; `None` for the terminal's own.
+fn color(color: Color) -> Option<String> {
+	match color {
+		Color::Default => None,
+		Color::Rgb(red, green, blue) => {
+			Some(format!("#{red:02x}{green:02x}{blue:02x}"))
+		}
+		Color::Idx(at @ 0..=15) => Some(COLORS[usize::from(at)].to_owned()),
+		Color::Idx(at @ 16..=231) => {
+			let at = at - 16;
+			let part = |it: u8| if it == 0 { 0 } else { 55 + it * 40 };
+			let (red, green, blue) =
+				(part(at / 36), part(at / 6 % 6), part(at % 6));
+			Some(format!("#{red:02x}{green:02x}{blue:02x}"))
+		}
+		Color::Idx(at) => {
+			let gray = 8 + (at - 232) * 10;
+			Some(format!("#{gray:02x}{gray:02x}{gray:02x}"))
+		}
+	}
+}
+
+/// What a cell is written in and what it stands on, `None` for the ground.
+fn colors(cell: &Cell) -> (String, Option<String>) {
+	let text = color(cell.fgcolor()).unwrap_or_else(|| TEXT.into());
+	let ground = color(cell.bgcolor());
+	if cell.inverse() {
+		(ground.unwrap_or_else(|| GROUND.into()), Some(text))
+	} else {
+		(text, ground)
+	}
+}
+
+/// The line that a character of a box is, within its cell; `None` for any
+/// other. Fonts leave gaps between those, so they are drawn.
+fn line_of(sign: &str) -> Option<String> {
+	let (w, h) = (WIDE, HIGH);
+	let (x, y) = (w / 2.0, h / 2.0);
+	Some(match sign {
+		"─" => format!("M0 {y}H{w}"),
+		"│" => format!("M{x} 0V{h}"),
+		"╭" | "┌" => format!("M{x} {h}Q{x} {y} {w} {y}"),
+		"╮" | "┐" => format!("M{x} {h}Q{x} {y} 0 {y}"),
+		"╰" | "└" => format!("M{x} 0Q{x} {y} {w} {y}"),
+		"╯" | "┘" => format!("M{x} 0Q{x} {y} 0 {y}"),
+		"├" => format!("M{x} 0V{h}M{x} {y}H{w}"),
+		"┤" => format!("M{x} 0V{h}M{x} {y}H0"),
+		_ => return None,
+	})
+}
+
+/// A screen as SVG.
+fn svg(screen: &Screen) -> Outcome<String> {
+	let (rows, cols) = screen.size();
+	let width = f32::from(cols).mul_add(WIDE, 2.0 * EDGE);
+	let height = f32::from(rows).mul_add(HIGH, 2.0 * EDGE);
+	let mut svg = format!(
+		"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width:.0} \
+		 {height:.0}\" width=\"{width:.0}\" height=\"{height:.0}\" \
+		 font-family=\"ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans \
+		 Mono',monospace\" font-size=\"14\">\n<rect width=\"100%\" \
+		 height=\"100%\" rx=\"8\" fill=\"{GROUND}\"/>\n"
+	);
+	for row in 0..rows {
+		let top = f32::from(row).mul_add(HIGH, EDGE);
+		let mut col = 0;
+		while col < cols {
+			let left = f32::from(col).mul_add(WIDE, EDGE);
+			let Some(cell) = screen.cell(row, col) else {
+				break;
+			};
+			let (text, ground) = colors(cell);
+			let look = |it: &Cell| (colors(it), it.bold(), it.dim());
+			// All that follows in the same colors goes with it.
+			let mut words = String::new();
+			let begun = col;
+			let line = line_of(cell.contents());
+			while let Some(next) = screen.cell(row, col) {
+				let is_next = look(next) == look(cell)
+					&& line_of(next.contents()) == line;
+				if !is_next {
+					break;
+				}
+				words.push_str(match next.contents() {
+					"" if next.is_wide_continuation() => "",
+					"" => " ",
+					it => it,
+				});
+				col += 1;
+			}
+			let wide = f32::from(col - begun) * WIDE;
+			if let Some(ground) = ground {
+				writeln!(
+					svg,
+					"<rect x=\"{left:.1}\" y=\"{top:.1}\" width=\"{wide:.1}\" \
+					 height=\"{HIGH}\" fill=\"{ground}\"/>"
+				)?;
+			}
+			let faint = if cell.dim() { " opacity=\".6\"" } else { "" };
+			if let Some(line) = line {
+				for at in 0..col - begun {
+					let left = f32::from(at).mul_add(WIDE, left);
+					writeln!(
+						svg,
+						"<path transform=\"translate({left:.1} {top:.1})\" \
+						 d=\"{line}\" fill=\"none\" stroke=\"{text}\"{faint}/>"
+					)?;
+				}
+				continue;
+			}
+			let bold = if cell.bold() {
+				" font-weight=\"bold\""
+			} else {
+				""
+			};
+			put_words(
+				&mut svg,
+				&words,
+				(left, top),
+				&format!("fill=\"{text}\"{bold}{faint}"),
+			)?;
+		}
+	}
+	svg.push_str("</svg>\n");
+	Ok(svg)
+}
+
+/// Writes words where they stand. Each is placed by itself: a font of another
+/// width then moves none of them out of its column.
+fn put_words(
+	svg: &mut String,
+	words: &str,
+	(left, top): (f32, f32),
+	look: &str,
+) -> Outcome<()> {
+	let base = top + HIGH * 0.72;
+	let mut at = 0_u16;
+	for word in words.split_inclusive(' ') {
+		let count = u16::try_from(word.chars().count())?;
+		let shown = word.trim_end();
+		let long = u16::try_from(shown.chars().count())?;
+		if long > 0 {
+			let x = f32::from(at).mul_add(WIDE, left);
+			let safe = shown
+				.replace('&', "&amp;")
+				.replace('<', "&lt;")
+				.replace('>', "&gt;");
+			writeln!(
+				svg,
+				"<text x=\"{x:.1}\" y=\"{base:.1}\" textLength=\"{:.1}\" \
+				 {look}>{safe}</text>",
+				f32::from(long) * WIDE
+			)?;
+		}
+		at += count;
+	}
+	Ok(())
+}
+
+/// Takes all pictures: `pictures <foreman> <project's folder> <where to>`, or
+/// those alone that are named after it.
+fn main() -> Outcome<()> {
+	let given: Vec<String> = env::args().skip(1).collect();
+	let [program, folder, to, only @ ..] = given.as_slice() else {
+		return Err("pictures <foreman> <project> <folder> [name…]".into());
+	};
+	fs::create_dir_all(to)?;
+	let mut missing = 0;
+	for picture in PICTURES {
+		let name = picture.0;
+		if !only.is_empty() && !only.iter().any(|it| it == name) {
+			continue;
+		}
+		let screen = match taken(program, folder, picture) {
+			Ok(screen) => screen,
+			Err(error) => {
+				eprintln!("{error}");
+				missing += 1;
+				continue;
+			}
+		};
+		fs::write(
+			Path::new(to).join(format!("{name}.svg")),
+			svg(screen.screen())?,
+		)?;
+		println!("{name}\n{}", screen.screen().contents());
+	}
+	if missing > 0 {
+		return Err(format!("{missing} could not be taken").into());
+	}
+	Ok(())
+}

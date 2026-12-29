@@ -27,3 +27,6 @@ It takes [Rust](https://rustup.rs) 1.90 or later and a C compiler, which SQLite 
 
 Some tests have a process grow, hang or start others on purpose. Each of them ends itself after 90 seconds and at 1.6 GB at
 the most, whatever foreman does.
+
+`./demo.sh` opens the view on a made-up project, in a folder of its own that it deletes at the end. Where a screen changed, make the pictures of
+[the tour](../docs/tour/README.md) anew before a release, which takes about a minute: `./demo.sh --pictures ../docs/tour`.
