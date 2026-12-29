@@ -1323,8 +1323,9 @@ impl Control {
 			{
 				self.toggle(Screen::Plans);
 			}
-			KeyCode::Char('l') => self.pick(self.tab.next(false), found),
-			KeyCode::Char('L') => self.pick(self.tab.next(true), found),
+			// By their old names too, which nothing tells of any more.
+			KeyCode::Char('>' | 'l') => self.pick(self.tab.next(false), found),
+			KeyCode::Char('<' | 'L') => self.pick(self.tab.next(true), found),
 			KeyCode::Char('T')
 				if matches!(self.screen, Screen::Board | Screen::Shown) =>
 			{

@@ -768,7 +768,7 @@ fn ledger_box(
 			counts: [all, open.decisions, open.beads, open.tickets],
 		}),
 		most: Some(IN_LEDGER),
-		..panel("Ledger", Tag::Waiting, "l next tab · Enter opens", rows)
+		..panel("Ledger", Tag::Waiting, "> next tab · Enter opens", rows)
 	}
 }
 
@@ -2986,7 +2986,7 @@ fn help(newer: Option<&str>) -> Vec<Band> {
 			"at a free worktree d deletes its build folders, and D the whole \
 		       of it",
 		),
-		("l, L", "the ledger's next tab, or the one before"),
+		(">, <", "the ledger's next tab, or the one before"),
 		("p", "the plan of the work, and back; l there has all plans"),
 		(
 			"T",

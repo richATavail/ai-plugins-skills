@@ -99,7 +99,7 @@ Enter opens a row, with its pieces, tickets, documents and history:
 The Ledger tab keeps what Claude asked you to decide, the tickets, and what you asked Claude. A question stays there until it is
 settled, however long the chat becomes. More in [ledger-pane's README](../../plugins/claude-code/ledger-pane/README.md).
 
-**Keys:** `1` to `9` choose an answer, `b` answers several questions in a batch, `l` goes to the next of the tabs, Esc goes back.
+**Keys:** `1` to `9` choose an answer, `b` answers several questions in a batch, `>` and `<` go to the next of the tabs and the one before, Esc goes back.
 
 ## The reviews
 

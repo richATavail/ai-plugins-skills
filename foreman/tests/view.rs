@@ -844,10 +844,10 @@ fn the_ledgers_box_has_a_tab_for_each_kind() {
 	shown.see("Close the old endpoint");
 	// Six rows at most, and the rest is said to be there.
 	shown.see("▾ 2");
-	shown.press("l");
+	shown.press(">");
 	shown.see("[Decisions 4]");
 	shown.lose("Close the old endpoint");
-	shown.press("l");
+	shown.press(">");
 	shown.see("[Beads 12]");
 	shown.lose("May a refund");
 	shown.see("bd ps-a41 · in_progress");
@@ -855,9 +855,9 @@ fn the_ledgers_box_has_a_tab_for_each_kind() {
 	shown.see("LEDGER OPEN AT ps-a41 ON beads");
 	shown.press(ENTER);
 	shown.see("[Beads 12]");
-	shown.press("l");
+	shown.press(">");
 	shown.see("github o/r#212 · open");
-	shown.press("L");
+	shown.press("<");
 	shown.see("[Beads 12]");
 	shown.click("Decisions 4");
 	shown.see("[Decisions 4]");
@@ -1051,7 +1051,7 @@ fn the_ledger_is_shown_for_the_topic_of_the_work_at_hand() {
 	assert!(!text.contains("Old question"), "{text}");
 	assert!(!text.contains("16 waiting"), "{text}");
 	// It opens in that topic, and not where all are listed.
-	shown.press("l");
+	shown.press(">");
 	shown.see("[Decisions 0]");
 	shown.press("l");
 	shown.see("[Beads 1]");

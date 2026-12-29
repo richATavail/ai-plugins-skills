@@ -8,6 +8,7 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 - **Write to one chat:** with a chat picked, `n` puts a question to that one, whatever topic it is in.
 - **Enter shows all of a text that its row has no room for,** over the whole window, to scroll through: what happened, notes, what is to be done, approvals, reasons, and what a plan is about. Long lines of logs wrap.
 - **A piece says which row of the plan it belongs to,** or that it is not in the plan. Enter on that line opens the row.
+- **`>` and `<` move between the tabs of the ledger,** on the board and in the Ledger tab. `l` and `L` still do, too.
 - **Watch workers that no chat started,** such as a `claude -p` that a session left running: `foreman worker add` names one, and it stands on the board with its last sign of life. The session is told when it ends or falls silent. [How to name one](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#workers-outside-a-chat).
 - **A session can compact itself in Zed too,** and in other programs that run Claude Code through its SDK. Where that fails, it asks you to type `/compact`.
 - **A session without a plan hears whose plans the project has,** so that it does not begin a second one by mistake.

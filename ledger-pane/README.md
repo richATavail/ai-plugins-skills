@@ -64,7 +64,7 @@ your editor's own terminal: Zed, VS Code and the JetBrains IDEs each have one.
 | `g` | Gives the selected decision, or all of its chat's, to an open chat of the project, with the answers that wait. It is there when the Claude chat that asked is closed |
 | Esc | Goes back a step: out of the details, then up; back to foreman where that opened the view |
 | `u`, Backspace | Goes up at once |
-| `l`, `L` | Goes to the next tab, or the one before: all, decisions, beads, or other tickets |
+| `>`, `<` | Goes to the next tab, or the one before: all, decisions, beads, or other tickets |
 | `s` | Shows or hides what is done |
 | `i` | Shows a project's topics only, or what is in them too |
 | `v` | Puts the details beside the list, or beneath the row, until you quit or change `layout` in `view.toml` |

@@ -1912,8 +1912,9 @@ impl State {
 				self.shows_done = !self.shows_done;
 				self.regather();
 			}
-			KeyCode::Char('l') => self.pick(self.tab.next(false)),
-			KeyCode::Char('L') => self.pick(self.tab.next(true)),
+			// By their old names too, which nothing tells of any more.
+			KeyCode::Char('>' | 'l') => self.pick(self.tab.next(false)),
+			KeyCode::Char('<' | 'L') => self.pick(self.tab.next(true)),
 			KeyCode::Char('i')
 				if matches!(self.place, Place::Project(_))
 					&& self.tab == Tab::All =>

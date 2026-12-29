@@ -807,7 +807,7 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 				keys.push("esc back");
 			}
 			if state.moving.is_none() {
-				keys.push("l tab");
+				keys.push("> next tab");
 			}
 			if state.tab != Tab::Questions && state.project().is_some() {
 				keys.push("n ask");
@@ -941,7 +941,7 @@ const HELP: [(&str, &str); 20] = [
 	("n", "begin a thread with the agent, from any tab"),
 	("r, e, c", "a thread: reply, edit what is unread, close"),
 	("!, p", "make it urgent or not; make a bead of it"),
-	("l, L", "the next tab, or the one before"),
+	(">, <", "the next tab, or the one before"),
 	("s, i", "show or hide what is done; fold a project"),
 	("v", "details beside the list, or beneath the row"),
 	("in a field", "shift-← marks, ctrl-c, ctrl-x; ctrl-z undo"),
@@ -1826,7 +1826,7 @@ mod tests {
 			"                                                                   │   4  Something else…",
 			" Unsorted                                                 1 ?  0 ● │",
 			"  S-0RPC  Dec 22                                                   │  Raised by Claude in S-4KT2 \"Dec 22\", Dec",
-			" 1-9 answer   r resolve   d drop   b batch   m move   esc back   l tab   n ask   s show done   ? help   q quit",
+			" 1-9 answer   r resolve   d drop   b batch   m move   esc back   > next tab   n ask   i fold   ? help   q quit",
 		];
 		assert_eq!(text(&screen), expected);
 		assert!(places.seen.is_side);
@@ -1915,7 +1915,7 @@ mod tests {
 			(Tab::Beads, vec!["hb-3fa"]),
 			(Tab::Tickets, vec!["jira SHOP-118"]),
 		] {
-			press(&mut state, KeyCode::Char('l'));
+			press(&mut state, KeyCode::Char('>'));
 			assert_eq!(state.tab, tab);
 			// Folded or not, and without the topics that have none.
 			assert_eq!(items(&state).len(), shown.len(), "{:?}", items(&state));
@@ -1996,7 +1996,7 @@ mod tests {
 			is("b batch", KeyCode::Char('b')),
 			is("m move", KeyCode::Char('m')),
 			is("esc back", KeyCode::Esc),
-			is("l tab", KeyCode::Char('l')),
+			is("> next tab", KeyCode::Char('>')),
 			is("n ask", KeyCode::Char('n')),
 			is("s show done", KeyCode::Char('s')),
 			is("i fold", KeyCode::Char('i')),
@@ -2168,7 +2168,7 @@ mod tests {
 		let mut state = view(contents());
 		assert_eq!(shown(&mut state, "", 130), (true, false));
 		press(&mut state, KeyCode::Char('v'));
-		assert_eq!(shown(&mut state, "layout = \"side\"", 140), (false, true));
+		assert_eq!(shown(&mut state, "layout = \"side\"", 150), (false, true));
 		press(&mut state, KeyCode::Char('v'));
 		assert_eq!(shown(&mut state, "", 80), (true, false));
 	}

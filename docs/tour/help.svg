@@ -807,8 +807,8 @@
 <text x="726.0" y="655.0" textLength="16.8" fill="#d4d7dd">it</text>
 <path transform="translate(994.8 642.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 660.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="28.8" y="673.0" textLength="16.8" fill="#d4d7dd" font-weight="bold">l,</text>
-<text x="54.0" y="673.0" textLength="8.4" fill="#d4d7dd" font-weight="bold">L</text>
+<text x="28.8" y="673.0" textLength="16.8" fill="#d4d7dd" font-weight="bold">&gt;,</text>
+<text x="54.0" y="673.0" textLength="8.4" fill="#d4d7dd" font-weight="bold">&lt;</text>
 <text x="163.2" y="673.0" textLength="25.2" fill="#d4d7dd">the</text>
 <text x="196.8" y="673.0" textLength="67.2" fill="#d4d7dd">ledger's</text>
 <text x="272.4" y="673.0" textLength="33.6" fill="#d4d7dd">next</text>

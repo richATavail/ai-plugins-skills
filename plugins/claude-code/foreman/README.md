@@ -141,8 +141,8 @@ should have had, or with one that failed, the session is asked once why, and its
 - **`x`** ends what is selected, after you say yes: a job with all it started, something that is still to be done, or a standing approval.
 - **Each agent's line says how full its context is,**
   and from 70% on in another color.
-- **The ledger's box** has a tab each for all that is open, decisions, beads and other tickets, with how many there are. `l` goes to
-  the next, and Enter opens the item in the ledger. It takes ledger-pane 3.4.0 or later, and shows the beads that are recorded there,
+- **The ledger's box** has a tab each for all that is open, decisions, beads and other tickets, with how many there are. `>` goes to
+  the next, `<` to the one before, and Enter opens the item in the ledger. It takes ledger-pane 3.4.0 or later, and shows the beads that are recorded there,
   not all that `bd` has.
 - **It shows the topic of the work at hand**: the one that the coordinating session is in, and what a piece waits for. A line says how
   much is left out, by topic.
