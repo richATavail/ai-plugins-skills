@@ -1,7 +1,7 @@
 # Foreman: jobs on another computer
 
-Proposed on 2026-12-28; not approved yet. The person asked for the design on
-Q-ZR9C of the ledger. Nothing of it is built before they approve it.
+Proposed on 2026-12-28 and approved the same day. The person asked for the
+design on Q-ZR9C of the ledger.
 
 ## Why
 
