@@ -53,6 +53,38 @@ test('an agent that ended wakes only by working anew', () => {
   expect(watch.look([listed('a', 70)], 5 * SEEN_EVERY_MS)).toEqual([{ what: 'seen', ids: ['a'] }])
 })
 
+test('an agent that ends again without a report is told of, and not at once', () => {
+  const watch = new Watch()
+  watch.began('a', 0)
+  watch.ended('a')
+  watch.began('a', 1)
+  const done = [listed('a', 10, 'completed')]
+  // The first look sees its last tokens; the report may still come.
+  for (const at of [2, 3, 4]) expect(watch.look(done, at)).toEqual([])
+  expect(watch.look(done, 5)).toEqual([{ what: 'ended', id: 'a', how: 'completed', has_reported: false }])
+  expect(watch.look(done, 6)).toEqual([])
+})
+
+test('an agent whose own work still runs has not ended', () => {
+  const watch = new Watch()
+  watch.began('a', 0)
+  const waiting = [{ ...listed('a', 10, 'completed'), status: 'waiting' }]
+  for (let at = 1; at < 9; at++) expect(watch.look(waiting, at)).toEqual([])
+})
+
+test('an agent that is listed no more has ended', () => {
+  const watch = new Watch()
+  watch.began('a', 0)
+  watch.look([listed('a', 10)], 1)
+  expect(watch.look([], 2)).toEqual([])
+  // Once missing says nothing.
+  expect(watch.look([listed('a', 10)], 3)).toEqual([])
+  expect(watch.look([], 4)).toEqual([])
+  expect(watch.look([], 5)).toEqual([])
+  expect(watch.look([], 6)).toEqual([{ what: 'ended', id: 'a', how: 'gone', has_reported: false }])
+  expect(watch.look([], 7)).toEqual([])
+})
+
 test('the size of a context is told as it changes by a part of the window, and at the end', () => {
   const watch = new Watch()
   watch.began('a', 0)

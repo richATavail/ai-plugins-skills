@@ -328,8 +328,11 @@ fn a_command_gets_its_words_as_they_are_and_gives_its_code_back() {
 	let words = [&words[..], &["-1", format]].concat();
 	let (code, text) = done(&mut yard.runner(&yard.tree, "", &words));
 	assert_eq!(code, 0, "{text}");
-	assert_eq!(text.lines().count(), 1, "{text}");
-	assert!(text.starts_with("foreman: quick checks of W-01 passed"));
+	let lines: Vec<&str> = text.lines().collect();
+	assert_eq!(lines.len(), 2, "{text}");
+	assert!(text.contains("foreman: quick checks of W-01 passed"));
+	// Which one it is, for whoever has several beside each other.
+	assert!(lines.contains(&"foreman: job 1, quick checks, W-01."));
 	let job = yard.jobs().remove(0);
 	assert!(job.has_passed());
 	let log = fs::read_to_string(job.log.as_ref().expect("a log"));
@@ -1069,8 +1072,14 @@ fn a_job_in_a_reviewers_copy_is_for_what_is_reviewed() {
 		(ran.status.code(), said)
 	};
 	let its = copy("r-side");
-	assert_eq!(run(&its, &[]), (Some(0), String::new()));
-	assert_eq!(run(&its, &["--piece", "W-1"]), (Some(0), String::new()));
+	let its_line = |id: u32| {
+		(
+			Some(0),
+			format!("foreman: job {id}, review's build, W-01.\n"),
+		)
+	};
+	assert_eq!(run(&its, &[]), its_line(1));
+	assert_eq!(run(&its, &["--piece", "W-1"]), its_line(2));
 	let jobs = yard.jobs();
 	assert_eq!(jobs.len(), 2);
 	assert!(jobs.iter().all(|job| {

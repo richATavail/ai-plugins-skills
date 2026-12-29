@@ -523,7 +523,8 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 		.collect();
 	if !due.is_empty() {
 		due.push(
-			"take off what is done: follow_up, action done, with its number"
+			"take off what is done: follow_up, action done, with its number; \
+			 or action drop with why, where it is not needed this time"
 				.into(),
 		);
 	}

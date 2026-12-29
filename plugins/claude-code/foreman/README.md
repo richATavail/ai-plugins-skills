@@ -309,7 +309,8 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
   clones, and jobs on another computer.
 - At a limit, everything the job started is stopped. When a job is over, what it left running is stopped too, except
   build servers you name.
-- It prints one line, and the end of the log where a job failed. The logs are in `~/.claude/foreman/logs/`.
+- It says first which job it is, `job 197, quick checks, W-12`, and at the end what came of it, with the end of the log where it
+  failed. Put no pipe after it, such as `| tail`: the exit code would be lost. The logs are in `~/.claude/foreman/logs/`.
 
 `foreman --help` has the other options, such as many commands from a file, or a job on another computer, whose result counts once its command prints which commit that computer has.
 

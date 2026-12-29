@@ -12,8 +12,8 @@ use foreman::ask;
 use serde_json::{Value, json};
 
 /// What stands below the things that are due.
-const TAKES_OFF: &str =
-	"take off what is done: follow_up, action done, with its number";
+const TAKES_OFF: &str = "take off what is done: follow_up, action done, with its number; or action \
+	 drop with why, where it is not needed this time";
 
 /// A project, a home, and a session that asks.
 struct Desk {

@@ -319,7 +319,12 @@ pub fn find(read: &Connection, project: &str, id: PieceId) -> Result<Piece> {
 		.optional()?;
 	match found {
 		Some(piece) => with_refs(read, project, piece),
-		None => refused(format!("this project has no piece {id}")),
+		// Asked from elsewhere, it is another project's that is meant.
+		None => refused(format!(
+			"the project of this folder, {project}, has no piece {id}. If it \
+			 is another project's, do this in that one's folder, or in the \
+			 piece's worktree"
+		)),
 	}
 }
 

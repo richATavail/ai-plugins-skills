@@ -403,6 +403,19 @@ pub struct Watching<'a> {
 /// That the job is not there, or was not done.
 pub fn watch(store: &mut Store, how: &Watching) -> Result<i32> {
 	heed();
+	if let Ok(job) = job::find(store.read(), how.id) {
+		// Several may be at work, and each is to know its own.
+		eprintln!(
+			"foreman: job {}, {}.{}",
+			how.id,
+			line(&job.title()),
+			if how.most.is_some() {
+				" With a pipe after this command its exit code is lost."
+			} else {
+				""
+			}
+		);
+	}
 	let mut watch = Watch {
 		begun: Instant::now(),
 		tidied: Instant::now(),

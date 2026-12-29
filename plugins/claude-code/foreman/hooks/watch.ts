@@ -24,13 +24,16 @@ export type Told =
   | { what: 'transcript'; id: string; path: string }
 
 /** What is remembered of an agent between two looks. */
-type Known = { tokens: number; toldTokens: number; toldAt: number; isOver: boolean; isSettled: boolean; hasLeft: boolean }
+type Known = { tokens: number; toldTokens: number; toldAt: number; isOver: boolean; isSettled: boolean; hasLeft: boolean; quiet: number }
 
 /** By which part of its window an agent's context has to change before that is passed on. */
 const SIZE_STEP = 0.02
 
 /** How often a sign of life is passed on at most. */
 export const SEEN_EVERY_MS = 60_000
+
+/** After how many looks an agent that works no longer counts as ended, though nothing told of it. Its report may come a little later than its end shows. */
+const LOOKS_TO_END = 3
 
 /** The one report that says only that an agent waits: Claude Code's fixed words, and nothing of the agent's own. */
 const EMPTY_WAIT = /^This agent has not reported yet: it is waiting on its own background work and will deliver its report through SubagentHandback when that finishes\.\s*$/
@@ -62,7 +65,7 @@ export class Watch {
 
   /** An agent began, or was woken again. */
   began(id: string, now: number): void {
-    this.#known.set(id, { tokens: this.#known.get(id)?.tokens ?? 0, toldTokens: this.#known.get(id)?.toldTokens ?? 0, toldAt: now, isOver: false, isSettled: false, hasLeft: false })
+    this.#known.set(id, { tokens: this.#known.get(id)?.tokens ?? 0, toldTokens: this.#known.get(id)?.toldTokens ?? 0, toldAt: now, isOver: false, isSettled: false, hasLeft: false, quiet: 0 })
   }
 
   /** An agent ended, as the program was told already. */
@@ -104,6 +107,8 @@ export class Watch {
       const known = this.#known.get(id)
       if (known === undefined) continue
       const isActive = tokenCount !== known.tokens
+      // One that was woken may end without a word: Claude Code takes only one report of an agent.
+      known.quiet = taskStatus === 'completed' && status === 'completed' && !isActive ? known.quiet + 1 : 0
       known.tokens = tokenCount
       const isOver = taskStatus === 'killed' || taskStatus === 'failed'
       const step = Math.abs(tokenCount - known.toldTokens)
@@ -133,7 +138,18 @@ export class Watch {
       if (isOver) {
         known.isOver = true
         told.push({ what: 'ended', id, how: taskStatus === 'killed' ? 'stopped' : 'failed', has_reported: false })
+      } else if (known.quiet >= LOOKS_TO_END) {
+        Object.assign(known, { isOver: true, isSettled: true, quiet: 0 })
+        told.push({ what: 'ended', id, how: 'completed', has_reported: false })
       }
+    }
+    const isListed = new Set(listed.map(({ id }) => id))
+    for (const [id, known] of this.#known) {
+      if (known.isOver || isListed.has(id)) continue
+      known.quiet += 1
+      if (known.quiet < LOOKS_TO_END) continue
+      Object.assign(known, { isOver: true, isSettled: true, quiet: 0 })
+      told.push({ what: 'ended', id, how: 'gone', has_reported: false })
     }
 
     if (seen.length > 0) told.unshift({ what: 'seen', ids: seen })
