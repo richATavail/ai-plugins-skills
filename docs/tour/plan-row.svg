@@ -375,44 +375,48 @@
 <text x="877.2" y="133.0" textLength="25.2" fill="#d4d7dd">for</text>
 <text x="910.8" y="133.0" textLength="25.2" fill="#d4d7dd">1.0</text>
 <text x="944.4" y="133.0" textLength="8.4" fill="#d4d7dd">·</text>
-<text x="961.2" y="133.0" textLength="25.2" fill="#d4d7dd">Fi…</text>
 <path transform="translate(994.8 120.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 138.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="28.8" y="151.0" textLength="67.2" fill="#d4d7dd">tickets:</text>
-<text x="104.4" y="151.0" textLength="117.6" fill="#d4d7dd">harbor/app#212</text>
+<text x="28.8" y="151.0" textLength="50.4" fill="#d4d7dd">First:</text>
+<text x="87.6" y="151.0" textLength="75.6" fill="#d4d7dd">customers</text>
+<text x="171.6" y="151.0" textLength="33.6" fill="#d4d7dd">wait</text>
+<text x="213.6" y="151.0" textLength="25.2" fill="#d4d7dd">for</text>
+<text x="247.2" y="151.0" textLength="16.8" fill="#d4d7dd">it</text>
 <path transform="translate(994.8 138.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 156.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="28.8" y="169.0" textLength="33.6" fill="#d4d7dd">open</text>
-<text x="70.8" y="169.0" textLength="67.2" fill="#d4d7dd">tickets:</text>
-<text x="146.4" y="169.0" textLength="117.6" fill="#d4d7dd">harbor/app#212</text>
+<text x="28.8" y="169.0" textLength="67.2" fill="#d4d7dd">tickets:</text>
+<text x="104.4" y="169.0" textLength="117.6" fill="#d4d7dd">harbor/app#212</text>
 <path transform="translate(994.8 156.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 174.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="28.8" y="187.0" textLength="42.0" fill="#d4d7dd">other</text>
-<text x="79.2" y="187.0" textLength="75.6" fill="#d4d7dd">trackers:</text>
-<text x="163.2" y="187.0" textLength="100.8" fill="#d4d7dd">query_ledger</text>
-<text x="272.4" y="187.0" textLength="25.2" fill="#d4d7dd">has</text>
-<text x="306.0" y="187.0" textLength="25.2" fill="#d4d7dd">the</text>
-<text x="339.6" y="187.0" textLength="50.4" fill="#d4d7dd">ledger</text>
-<text x="398.4" y="187.0" textLength="33.6" fill="#d4d7dd">look</text>
-<text x="440.4" y="187.0" textLength="16.8" fill="#d4d7dd">at</text>
-<text x="465.6" y="187.0" textLength="33.6" fill="#d4d7dd">open</text>
-<text x="507.6" y="187.0" textLength="33.6" fill="#d4d7dd">ones</text>
-<text x="549.6" y="187.0" textLength="42.0" fill="#d4d7dd">again</text>
+<text x="28.8" y="187.0" textLength="33.6" fill="#d4d7dd">open</text>
+<text x="70.8" y="187.0" textLength="67.2" fill="#d4d7dd">tickets:</text>
+<text x="146.4" y="187.0" textLength="117.6" fill="#d4d7dd">harbor/app#212</text>
 <path transform="translate(994.8 174.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 192.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="28.8" y="205.0" textLength="58.8" fill="#d4d7dd">design:</text>
-<text x="96.0" y="205.0" textLength="176.4" fill="#d4d7dd">docs/refunds-brief.md</text>
+<text x="28.8" y="205.0" textLength="42.0" fill="#d4d7dd">other</text>
+<text x="79.2" y="205.0" textLength="75.6" fill="#d4d7dd">trackers:</text>
+<text x="163.2" y="205.0" textLength="100.8" fill="#d4d7dd">query_ledger</text>
+<text x="272.4" y="205.0" textLength="25.2" fill="#d4d7dd">has</text>
+<text x="306.0" y="205.0" textLength="25.2" fill="#d4d7dd">the</text>
+<text x="339.6" y="205.0" textLength="50.4" fill="#d4d7dd">ledger</text>
+<text x="398.4" y="205.0" textLength="33.6" fill="#d4d7dd">look</text>
+<text x="440.4" y="205.0" textLength="16.8" fill="#d4d7dd">at</text>
+<text x="465.6" y="205.0" textLength="33.6" fill="#d4d7dd">open</text>
+<text x="507.6" y="205.0" textLength="33.6" fill="#d4d7dd">ones</text>
+<text x="549.6" y="205.0" textLength="42.0" fill="#d4d7dd">again</text>
 <path transform="translate(994.8 192.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 210.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="28.8" y="223.0" textLength="50.4" fill="#d4d7dd">12:54:</text>
-<text x="87.6" y="223.0" textLength="42.0" fill="#d4d7dd">begun</text>
+<text x="28.8" y="223.0" textLength="58.8" fill="#d4d7dd">design:</text>
+<text x="96.0" y="223.0" textLength="176.4" fill="#d4d7dd">docs/refunds-brief.md</text>
 <path transform="translate(994.8 210.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 228.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="28.8" y="241.0" textLength="50.4" fill="#d4d7dd">12:54:</text>
-<text x="87.6" y="241.0" textLength="50.4" fill="#d4d7dd">added:</text>
-<text x="146.4" y="241.0" textLength="58.8" fill="#d4d7dd">Refunds</text>
+<text x="28.8" y="241.0" textLength="50.4" fill="#d4d7dd">16:53:</text>
+<text x="87.6" y="241.0" textLength="42.0" fill="#d4d7dd">begun</text>
 <path transform="translate(994.8 228.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 246.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
+<text x="28.8" y="259.0" textLength="50.4" fill="#d4d7dd">16:53:</text>
+<text x="87.6" y="259.0" textLength="50.4" fill="#d4d7dd">added:</text>
+<text x="146.4" y="259.0" textLength="58.8" fill="#d4d7dd">Refunds</text>
 <path transform="translate(994.8 246.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 264.0)" d="M4.2 0Q4.2 9 8.4 9" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(20.4 264.0)" d="M0 9H8.4" fill="none" stroke="#d4d7dd" opacity=".6"/>

@@ -16,6 +16,7 @@ named at the bottom can be clicked.
 | What the reviewers found | [The reviews](#the-reviews) |
 | What happened while I was away | [What happened](#what-happened) |
 | What was finished before | [The history](#the-history) |
+| What one chat does, where there are several | [The board](#with-several-chats) |
 | Which chat does what | [The sessions](#the-sessions) |
 | Why the computer is slow | [This computer](#this-computer) |
 | Which copies of the code can go, and what they take | [The worktrees](#the-worktrees) |
@@ -35,6 +36,20 @@ much needs you.
 **Keys:** arrows and Tab move, Enter opens what is selected, `a` acknowledges finished work so that it leaves the board, `f` sends
 finished work back with a line of yours, `x` stops a job, `n` puts a question to the agent.
 
+### With several chats
+
+When two chats coordinate work in the project, the board has the work of both. Each piece then says whose it is, and the line at the
+bottom has each chat's own context and agents:
+
+![The board with two chats, Refunds and Guides: each piece has the name of its chat](chats.svg)
+
+`T`, or a click on the topic at the top, opens a list to pick from: all chats, one chat alone, or another topic of the ledger. It changes
+only what you see. With one chat picked, `n` puts a question to that chat.
+
+![The list: all chats, each chat with its open pieces, and beneath them the topics of the ledger](pick.svg)
+
+**Keys:** Enter shows what is selected, and Esc on the board goes back to all.
+
 ## A piece
 
 **From the board:** Enter on a piece.
@@ -46,6 +61,9 @@ holds it up. "Notes of its agents" has what earlier agents left for the next one
 
 **Keys:** Tab goes to the next box, and Enter opens what is selected there: a log, the question, a review, a whole note. `o` opens a
 file that is named, in your editor.
+
+Where a row has no room for its text, Enter shows all of it over the whole window. The same goes for what happened, what is to be done,
+and your approvals.
 
 ## A log
 

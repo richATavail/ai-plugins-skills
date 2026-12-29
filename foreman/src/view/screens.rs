@@ -599,6 +599,10 @@ fn left_out(state: &State, pick: &Pick) -> Option<Row> {
 			return None;
 		}
 		let left = rest.len();
+		// What is in no topic is left out for the chat that put it down, also
+		// where the work here is in none.
+		let has_others = state.scope.is_one_chat
+			|| *pick == Pick::All && rest.contains(&None);
 		if *pick == Pick::EveryTopic {
 			"  Shown is every topic's · Esc only those of the work here"
 				.to_owned()
@@ -623,7 +627,7 @@ fn left_out(state: &State, pick: &Pick) -> Option<Row> {
 				let count: usize = others.iter().map(|it| it.1).sum();
 				named.push(format!("{count} in {} others", others.len()));
 			}
-			let whose = if state.scope.is_one_chat {
+			let whose = if has_others {
 				"other chats and topics"
 			} else {
 				"other topics"
@@ -2845,7 +2849,11 @@ fn versions() -> String {
 fn help(newer: Option<&str>) -> Vec<Band> {
 	let keys: [(&str, &str); 28] = [
 		("← → ↑ ↓", "move, as j and k do; Tab goes to the next box"),
-		("Enter", "opens a piece, a log, a review or a question"),
+		(
+			"Enter",
+			"opens a piece, a log, a review, a question, or the whole of a \
+			 text that is cut",
+		),
 		("Esc, Backspace", "goes back"),
 		(
 			"a click",
@@ -2909,8 +2917,8 @@ fn help(newer: Option<&str>) -> Vec<Band> {
 		("p", "the plan of the work, and back; l there has all plans"),
 		(
 			"T",
-			"picks what the board shows: all chats, one of them, or another \
-		       topic of the ledger; Esc on the board goes back to all",
+			"picks what the board shows: all chats, one, or a topic of the \
+			 ledger; Esc shows all",
 		),
 		("v", "boxes side by side, or one above the other"),
 		(

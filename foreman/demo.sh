@@ -33,6 +33,9 @@ app="$demo/harbor-app"
 started=()
 finish() {
 	for one in "${started[@]}"; do kill "$one" 2>/dev/null || true; done
+	# A job outlives its watcher after some minutes. The folder has a name of
+	# its own, so this finds none but those of this run.
+	case "$demo" in */foreman-demo.*) pkill -f "$demo/home/" 2>/dev/null || true ;; esac
 	wait 2>/dev/null || true
 	# Its own folder alone, made above.
 	case "$demo" in */foreman-demo.*) rm -rf "$demo" ;; esac
@@ -89,9 +92,12 @@ minutes = 10
 tell_at_percent = [50, 70]
 T
 git_ "$app" add -A && git_ "$app" commit -qm "Begin"
-# Asks the program as the plugin does: <what> <more fields>.
+# Asks the program as the plugin does: <what> <more fields>. `chat` says for
+# which chat, and `tokens` how much that holds.
+chat=demo
+tokens=358000
 ask() {
-	printf '{"session":"demo","folder":"%s","tokens":358000,"window":1000000,%s}' "$app" "$2" |
+	printf '{"session":"%s","folder":"%s","tokens":%s,"window":1000000,%s}' "$chat" "$app" "$tokens" "$2" |
 		"$foreman" plugin "$1" >/dev/null
 }
 tool() { ask tool "\"tool\":\"$1\",\"input\":$2"; }
@@ -208,11 +214,42 @@ sleep 1
 started+=($!)
 (while sleep 60; do ask tick '"is_start":false'; done) &
 started+=($!)
+# A second chat with work of its own; both have names from here on.
+second_chat() {
+	mkdir -p "$HOME/.claude/sessions"
+	local one name
+	for one in "demo|Refunds" "docs|Guides"; do
+		IFS='|' read -r chat name <<<"$one"
+		# Claude Code's own file of a chat; this script stands for its process.
+		printf '{"pid":%s,"sessionId":"%s","cwd":"%s","startedAt":%s000,"name":"%s","status":"idle"}' \
+			"$$" "$chat" "$app" "$(date +%s)" "$name" >"$HOME/.claude/sessions/$chat.json"
+	done
+	tokens=122000
+	piece "Setup guide" setup 2 ',"leave_out":{"review":"only words"}'
+	piece "Refund guide" guide 1
+	echo half >"$demo/guide/half.txt"
+	ask agents '"told":[{"what":"began","id":"b1","title":"Write the guide","task":"W-07","model":"sonnet"},{"what":"sizes","sizes":[{"id":"b1","tokens":38000,"window":200000}]}]'
+	chat=demo tokens=358000
+	tool state '{}'
+}
+
 export HOME
 cd "$app"
 if [ -n "$pictures" ]; then
-	"$top/foreman/target/release/examples/pictures" "$foreman" "$app" "$pictures" "$@"
+	# Those with two chats come after the others, which have one.
+	of_one=() of_two=()
+	for one in "$@"; do
+		case "$one" in chats | pick) of_two+=("$one") ;; *) of_one+=("$one") ;; esac
+	done
+	[ $# -gt 0 ] || of_two=(chats pick)
+	take() { "$top/foreman/target/release/examples/pictures" "$foreman" "$app" "$pictures" "$@"; }
+	if [ $# = 0 ] || [ ${#of_one[@]} -gt 0 ]; then take ${of_one[@]+"${of_one[@]}"}; fi
+	if [ ${#of_two[@]} -gt 0 ]; then
+		second_chat
+		take "${of_two[@]}"
+	fi
 else
+	second_chat
 	"$foreman" view
 fi
 HOME="$own_home"

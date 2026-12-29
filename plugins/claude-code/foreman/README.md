@@ -682,6 +682,7 @@ Then tell me in a few lines what you found, and ask me only what you cannot know
 - with which program I want each kind of file opened from the view, such as documents and each language of code;
 - whether I use both the ledger and the reviews, or want one of them turned off or only left out of foreman;
 - whether there is another terminal program that I would like as a tab in foreman's view;
+- whether I run several chats in this project at once: then have me name each with /rename, as the view goes by that name;
 - whether I work with others here, who would get the project's file too.
 
 Then go through the settings that matter here, one at a time, the most useful first, and leave out the rest.
@@ -700,7 +701,8 @@ project, .claude/foreman.toml for everybody in this project (it can only ask for
 - Propose the lines for CLAUDE.md that tell a coordinating session to use foreman here: this project's own build
   and test commands behind `foreman run`; which of them take more than five minutes and are handed over with
   --then and notes; that exit code 75 means the job still runs, and is no result; that what a pull request has to say, and what stays owed, is kept with foreman's tool
-  follow_up when it comes up; and, where the work takes many waves, that its plan is kept with foreman's tool
+  follow_up when it comes up; that a `claude -p` or another program that is left running for a piece is named with
+  `foreman worker add`; and, where the work takes many waves, that its plan is kept with foreman's tool
   plan, with begin said of a row when it is taken up and built once it has only to land. They too are written only after my yes.
 - Permissions in Claude Code's settings.json are for me to add by hand. Show me the two lines that let agents keep and read
   notes, from the part "What agents leave behind" of the README. Never propose a rule for `foreman run`

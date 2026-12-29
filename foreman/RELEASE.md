@@ -2,6 +2,26 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.9.0**
+
+- **Several chats in one project are told apart.** Once more than one coordinates work, each piece, plan and line of "Now" says whose it is, by the chat's name in Claude Code, and the line at the bottom gives each its own context and agents. `T`, or a click on the topic at the top, picks what the board shows: all chats, one chat alone, or another topic of the ledger. It changes only what you see. [More on it](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#several-chats-in-one-project).
+- **Write to one chat:** with a chat picked, `n` puts a question to that one, whatever topic it is in.
+- **Enter shows all of a text that its row has no room for,** over the whole window, to scroll through: what happened, notes, what is to be done, approvals, reasons, and what a plan is about. Long lines of logs wrap.
+- **Watch workers that no chat started,** such as a `claude -p` that a session left running: `foreman worker add` names one, and it stands on the board with its last sign of life. The session is told when it ends or falls silent. [How to name one](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#workers-outside-a-chat).
+- **A session can compact itself in Zed too,** and in other programs that run Claude Code through its SDK. Where that fails, it asks you to type `/compact`.
+- **A session without a plan hears whose plans the project has,** so that it does not begin a second one by mistake.
+
+Mended after reports from use:
+
+- The number of a usage limit says how old it is, and when the limit starts anew.
+- What a job that is handed over prints says that its exit code means neither passed nor failed.
+- A review counts for a piece only where it is of the piece's own work, not of a commit the piece began on.
+- The events page lists everything that is wrong, and not the first alone.
+
+To know: the compaction in Zed was tried through Claude Code's SDK, not in Zed itself, and workers were not tried by hand on Windows.
+
+After the update, type `/reload-plugins` in every open chat, and open the views anew. The record and the ledger get new columns; chats that still run foreman 0.4.0 or later can go on using the record.
+
 **New in 0.8.0**
 
 - **Run jobs on another computer.** `foreman computer add windows <its SSH name>`, typed by you in a terminal, puts foreman there after your `y`. A session then adds `--on windows` to a job: the files go there as they are, uncommitted ones too, and the result counts for exactly those files. The job goes on when the connection is cut, and `x` stops it as any other. `--bring <path>` fetches what it left. It works with Windows, macOS and Linux, needs SSH with a key, and installs nothing else. [How it works, and what an agent could do with it](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#jobs-on-another-computer).

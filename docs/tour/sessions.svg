@@ -129,7 +129,7 @@
 <text x="96.0" y="79.0" textLength="16.8" fill="#14161a" font-weight="bold">of</text>
 <text x="121.2" y="79.0" textLength="25.2" fill="#14161a" font-weight="bold">Dec</text>
 <text x="154.8" y="79.0" textLength="25.2" fill="#14161a" font-weight="bold">29,</text>
-<text x="188.4" y="79.0" textLength="42.0" fill="#14161a" font-weight="bold">12:54</text>
+<text x="188.4" y="79.0" textLength="42.0" fill="#14161a" font-weight="bold">16:53</text>
 <text x="247.2" y="79.0" textLength="33.6" fill="#14161a" font-weight="bold">demo</text>
 <text x="843.6" y="79.0" textLength="33.6" fill="#14161a" font-weight="bold">here</text>
 <text x="885.6" y="79.0" textLength="8.4" fill="#14161a" font-weight="bold">·</text>
@@ -279,14 +279,19 @@
 <path transform="translate(994.8 192.0)" d="M4.2 0Q4.2 9 0 9" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <text x="20.4" y="223.0" textLength="25.2" fill="#d4d7dd" opacity=".6">Esc</text>
 <text x="54.0" y="223.0" textLength="33.6" fill="#d4d7dd" opacity=".6">back</text>
-<text x="112.8" y="223.0" textLength="8.4" fill="#d4d7dd" opacity=".6">g</text>
-<text x="129.6" y="223.0" textLength="33.6" fill="#d4d7dd" opacity=".6">give</text>
-<text x="171.6" y="223.0" textLength="25.2" fill="#d4d7dd" opacity=".6">its</text>
-<text x="205.2" y="223.0" textLength="33.6" fill="#d4d7dd" opacity=".6">work</text>
-<text x="247.2" y="223.0" textLength="16.8" fill="#d4d7dd" opacity=".6">to</text>
-<text x="272.4" y="223.0" textLength="58.8" fill="#d4d7dd" opacity=".6">another</text>
-<text x="356.4" y="223.0" textLength="8.4" fill="#d4d7dd" opacity=".6">?</text>
-<text x="373.2" y="223.0" textLength="33.6" fill="#d4d7dd" opacity=".6">help</text>
-<text x="432.0" y="223.0" textLength="8.4" fill="#d4d7dd" opacity=".6">q</text>
-<text x="448.8" y="223.0" textLength="33.6" fill="#d4d7dd" opacity=".6">quit</text>
+<text x="112.8" y="223.0" textLength="42.0" fill="#d4d7dd" opacity=".6">Enter</text>
+<text x="163.2" y="223.0" textLength="33.6" fill="#d4d7dd" opacity=".6">show</text>
+<text x="205.2" y="223.0" textLength="25.2" fill="#d4d7dd" opacity=".6">its</text>
+<text x="238.8" y="223.0" textLength="33.6" fill="#d4d7dd" opacity=".6">work</text>
+<text x="280.8" y="223.0" textLength="42.0" fill="#d4d7dd" opacity=".6">alone</text>
+<text x="348.0" y="223.0" textLength="8.4" fill="#d4d7dd" opacity=".6">g</text>
+<text x="364.8" y="223.0" textLength="33.6" fill="#d4d7dd" opacity=".6">give</text>
+<text x="406.8" y="223.0" textLength="25.2" fill="#d4d7dd" opacity=".6">its</text>
+<text x="440.4" y="223.0" textLength="33.6" fill="#d4d7dd" opacity=".6">work</text>
+<text x="482.4" y="223.0" textLength="16.8" fill="#d4d7dd" opacity=".6">to</text>
+<text x="507.6" y="223.0" textLength="58.8" fill="#d4d7dd" opacity=".6">another</text>
+<text x="591.6" y="223.0" textLength="8.4" fill="#d4d7dd" opacity=".6">?</text>
+<text x="608.4" y="223.0" textLength="33.6" fill="#d4d7dd" opacity=".6">help</text>
+<text x="667.2" y="223.0" textLength="8.4" fill="#d4d7dd" opacity=".6">q</text>
+<text x="684.0" y="223.0" textLength="33.6" fill="#d4d7dd" opacity=".6">quit</text>
 </svg>

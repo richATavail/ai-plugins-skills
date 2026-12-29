@@ -1,5 +1,12 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.11.0**
+
+- **A question for one chat:** pick a chat in foreman's view (`T`, foreman 0.9.0) and press `n`, and the question goes to that chat, whatever topic it is in. If the chat is closed, the question waits until it is open again, or `g` on it has it go by its topic.
+- **What you put down for Claude arrives sooner:** along with the next message its chat gets, or once that has been idle for two minutes, also while its agents work.
+
+The ledger gets a new column. Chats that still run an older version can go on using it.
+
 **New in 3.10.0**
 
 - **Edit your last message on a question** in the terminal view, with `e`, until an agent has it. While you do, it is held back.
