@@ -126,7 +126,7 @@ foreman's view and the one of the reviews do all of this the same way.
 ### Ask the agent something for later
 
 A question that is not urgent need not break into what the agent is doing. On the tab **Threads**, `n` puts one
-down, from any other tab of a project too. It is answered at a pause in the agent's work, and stays here with the answer
+down, from any other tab of a project too. It goes to the agent with the next message its chat gets, and stays here with the answer
 until you close it.
 
 ```
@@ -135,10 +135,11 @@ until you close it.
  ✓ Q-1TR7  Could the export take a date?                       answered · ps-c1x, open
 ```
 
-- **When Claude gets it:** once its chat has been idle for two minutes with none of its agents at work, all in one
-  message. An urgent one goes to it within seconds, also while it works: begin the question with `!`, or press `!` on it.
+- **When Claude gets it:** along with the next message its chat gets, or once that has been idle for two minutes,
+  whether or not its agents work. An urgent one goes to it within seconds, also while it works: begin the question with `!`, or press `!` on it.
 - **Which chat:** one that is open in the question's topic. Of several, the one whose agents work for it, else the one you
-  used last. With none open, the next one there. The field and each question say who gets it; Tab in the field changes the topic.
+  used last. With none open, the next one there. The field and each question say who gets it, and
+  whether that chat works now; Tab in the field changes the topic.
 - **Enter** shows all that was said. `r` replies, and so does a click on
   `r reply` beneath the answer: the question waits again, and all that is said stays together as one thread. A long one
   opens at its newest message. `c` closes it, which only you can do.

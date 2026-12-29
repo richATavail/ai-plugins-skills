@@ -114,8 +114,8 @@ import type { MoveTarget } from './tiers.ts'
 import { OFF_WORDS, SWITCH_FILE, switchIn, switchedWords } from './switch.ts'
 import { COPY_FOLDER, terminalWords } from './terminal.ts'
 import { ANSWER_SCHEMA, answerRequest, beadOf, changeable, isLate, questionDetail, questionRow, replyWords, typedQuestion, whoGets } from './questions.ts'
-import { PAUSE_MS, dueFor, isAnothers, newFrom, readSign, toldText } from './telling.ts'
-import type { ChatSign } from './telling.ts'
+import { PAUSE_MS, dueFor, isAnothers, newFrom, readSign, toldText, waitsFor } from './telling.ts'
+import type { ChatSign, Coming } from './telling.ts'
 import { TICKET_SCHEMA, ticketDetail, ticketRequest } from './tickets.ts'
 import type { TicketRequest } from './tickets.ts'
 import { NO_SETTINGS, commandFor, isCheckable, liveTrackersOf, parseTrackers, plainContent, plainLine, plainReason, plainText, readContent, readStatus, ticketsToCheck } from './trackers.ts'
@@ -299,7 +299,14 @@ let keepsSince: string | null = null
 // The questions that wait in its project, as of the ledger's files then; null
 // to read them again. `until` is when one more may wait, though nothing is
 // written: it is held back until then.
-let asked: { id: string; files: string; key: SessionKey; questions: readonly Question[]; until: number } | null = null
+let asked: {
+  id: string
+  files: string
+  key: SessionKey
+  names: ReadonlyMap<string, string>
+  questions: readonly Question[]
+  until: number
+} | null = null
 // When it is next looked whether one of them may go.
 let askedNextAt = 0
 // Those the chat was given and does not have, by ID; and whether it was
@@ -308,6 +315,8 @@ const lost = new Set<string>()
 let isCompacted = false
 // The giving of questions that is under way.
 let telling: Promise<void> | null = null
+// Whether the prompt under way is the one that gives them.
+let isGiving = false
 // The chat's ID and the ledger's files as answers were last sought; null to
 // seek them whatever these are.
 let sought: { id: string; files: string } | null = null
@@ -1388,6 +1397,16 @@ async function serveAnswer(
 /** What Claude is told when a decision it would change is settled. */
 const HOW_TO_REOPEN = 'Only the person can reopen it, with o in the pane.'
 
+/** For whom a question waits that this chat looks up, in words for Claude; null where it is for this chat. */
+async function waitsForOther($: EngineInterface, ledger: Ledger, current: SessionKey, question: Question): Promise<string | null> {
+  const [at, id] = [await $.clock.now(), await $.session.id()]
+  const { project } = current
+  const me = { ...ownSign(id, project, at), topic: topicAt(ledger, { tier: 'session', ...current }), used: usedAt ?? at }
+  const names = new Map(ledger.topics.filter(one => one.project === project).map(one => [one.id, one.name]))
+
+  return waitsFor(question, me, await otherChats($, id, at), names)
+}
+
 /**
  * Serves one call of the `query_ledger` tool: its answer, or a refusal.
  * It is answered from the ledger as it stands, so a refusal never waits
@@ -1415,7 +1434,10 @@ async function serveQuery(
   const unread = async () => ({ deny: `The ledger could not be read: ${(await read($, readErrorAtom)) ?? 'the database did not answer'}.` })
   if (!(await reload($))) return unread()
   const ledger = await ledgerOf($)
-  let answer = 'id' in query ? lookupAnswer(ledger, current, query.id, liveTrackers) : queryAnswer(ledger, current, query, null, liveTrackers)
+  const { project } = current
+  const looked = 'id' in query ? ledger.questions.find(one => one.project === project && one.id === query.id && one.waits) : undefined
+  const whose = looked === undefined ? null : await waitsForOther($, ledger, current, looked)
+  let answer = 'id' in query ? lookupAnswer(ledger, current, query.id, liveTrackers, whose) : queryAnswer(ledger, current, query, null, liveTrackers)
   if (!('id' in query) && query.kind !== 'decision' && query.kind !== 'question' && !('refusal' in answer)) {
     const staleBecause = await (query.kind === 'bead' ? refreshBeads($, current.project) : refreshAll($, current.project))
     if (!(await reload($))) return unread()
@@ -1423,13 +1445,16 @@ async function serveQuery(
   }
 
   if ('refusal' in answer) return { deny: answer.refusal }
-  if ('id' in query) {
-    // Read whole, it has been told, and what is answered is this.
-    const read = ledger.questions.filter(one => one.project === current.project && one.id === query.id && one.waits)
-    // Where that cannot be noted, it is only told once more.
-    await store.tellQuestions(runner($), current.project, read, sessionId).catch((error: unknown) => {
+  // Read whole by the chat it is for, it has been told, and what is answered
+  // is this. Read by another, it still waits for that one.
+  if (looked !== undefined && whose === null) {
+    try {
+      await store.tellQuestions(runner($), project, [looked], sessionId)
+      lost.delete(looked.id)
+    } catch (error) {
+      // It is only told once more.
       $.ui.log(`ledger-pane: noting that a question was read: ${String(error)}`, { to: 'debug' })
-    })
+    }
   }
 
   return { result: answer.text }
@@ -2858,7 +2883,7 @@ async function giveSign($: EngineInterface): Promise<void> {
   const id = await $.session.id()
   const isNew = signed?.id !== id
   keepsSince ??= new Date(at).toISOString()
-  const about = { topic: ownTopic, used: usedAt, leads: hasLed, since: keepsSince }
+  const about = { topic: ownTopic, used: usedAt, leads: hasLed, since: keepsSince, works: isTurnRunning }
   const more = JSON.stringify(about)
   if (!isNew && signed?.more === more && at - (signed?.at ?? 0) < SIGN_MS) return
   const root = await rootOf($)
@@ -2920,30 +2945,62 @@ async function otherChats($: EngineInterface, id: string, at: number): Promise<C
   return found.filter(sign => sign !== null)
 }
 
-/** Whether an agent of this chat is at work. */
-const hasAgentAtWork = async ($: EngineInterface): Promise<boolean> =>
-  (await $.agent.list()).some(({ status }) => status === 'running' || status === 'waiting' || status === 'pending')
+/** The person's questions that wait in the project, as they are now, and what is known with them. `files` is what the ledger's are like. */
+async function readAsked($: EngineInterface, id: string, files: string): Promise<NonNullable<typeof asked>> {
+  // Used, it is linked, but for a plugin that was loaded again since. The pane is left as it is.
+  const { key } = linkFor(id, await rootOf($)) ?? (await inTurn(() => makeLink($)))
+  const { topic, names, questions, heldUntil } = await store.waitingQuestions(runner($), key)
+  const found = { id, files, key, names, questions: questions.map(plainQuestion), until: heldUntil === null ? Infinity : Date.parse(heldUntil) }
+  asked = found
+  ownTopic = topic
+  askedNextAt = 0
+  if (isCompacted) for (const one of questions) if (one.toldTo === id && one.isTold) lost.add(one.id)
+  isCompacted = false
+
+  return found
+}
+
+/**
+ * Notes these questions as told to this chat, but for those that another was
+ * given first, and gives the words it is told them with; null for none.
+ */
+async function takeAsked($: EngineInterface, due: readonly Question[], me: ChatSign, names: ReadonlyMap<string, string>, coming: Coming) {
+  if (due.length === 0) return null
+  const told = new Set([...(await store.tellQuestions(runner($), me.project, due, me.id)), ...lost])
+  const going = due.filter(one => told.has(one.id))
+  asked = null
+  if (going.length === 0) return null
+  const begins = new Map(going.map(one => [one.id, newFrom(one, me, lost)]))
+  for (const { id } of going) lost.delete(id)
+  $.ui.toast(going.length === 1 ? `Giving Claude your question ${going[0]?.id}.` : `Giving Claude ${going.length} of your questions.`)
+  const how = going.every(one => one.isUrgent) ? 'at once' : coming
+
+  return { ids: going.map(one => one.id), text: toldText(going, how, one => begins.get(one.id) ?? 0, names) }
+}
+
+/** Has questions wait again that were noted as told to this chat and did not reach it: in the ledger, as this process may end. */
+async function putBackAsked($: EngineInterface, project: string, ids: readonly string[], id: string): Promise<void> {
+  asked = null
+  try {
+    await store.untellQuestions(runner($), project, ids, id)
+  } catch (error) {
+    for (const one of ids) lost.add(one)
+    throw error
+  }
+}
 
 /**
  * Gives Claude those of the person's questions that wait for this chat, once:
  * an urgent one now, in the middle of a turn too, and the rest once the chat
- * has been idle for a while with no agent at work. `files` is what the
+ * has been idle for a while, whether or not agents work for it. A message that
+ * comes before brings them along: see {@link askedAlong}. `files` is what the
  * ledger's files are like, by which the questions are read again.
  */
 async function giveAsked($: EngineInterface, files: string): Promise<void> {
   if (dbPath === null || !isInteractive || usedAt === null) return
   const [at, id] = [await $.clock.now(), await $.session.id()]
-  if (asked?.id !== id || asked.files !== files || at > asked.until) {
-    // Used, it is linked, but for a plugin that was loaded again since. The pane is left as it is.
-    const { key } = linkFor(id, await rootOf($)) ?? (await inTurn(() => makeLink($)))
-    const { topic, questions, heldUntil } = await store.waitingQuestions(runner($), key)
-    asked = { id, files, key, questions: questions.map(plainQuestion), until: heldUntil === null ? Infinity : Date.parse(heldUntil) }
-    ownTopic = topic
-    askedNextAt = 0
-    if (isCompacted) for (const one of questions) if (one.toldTo === id && one.isTold) lost.add(one.id)
-    isCompacted = false
-  }
-  const { key, questions } = asked
+  const isKnown = asked !== null && asked.id === id && asked.files === files && at <= asked.until
+  const { key, names, questions } = isKnown && asked !== null ? asked : await readAsked($, id, files)
   const isPause = !isTurnRunning && !isTurnAwaited && quietSince !== null && at - quietSince >= PAUSE_MS
   if (isHeldBack || at < askedNextAt || !questions.some(one => isPause || one.isUrgent)) return
   // An answer to what Claude asked goes first.
@@ -2951,37 +3008,43 @@ async function giveAsked($: EngineInterface, files: string): Promise<void> {
   askedNextAt = at + ASK_AGAIN_MS
   const me = ownSign(id, key.project, at)
   let due = dueFor(questions, me, await otherChats($, id, at), lost)
-  if (!due.every(one => one.isUrgent) && (!isPause || (await hasAgentAtWork($)) || isTurnRunning)) due = due.filter(one => one.isUrgent)
-  if (due.length === 0) return
-  const told = new Set([...(await store.tellQuestions(runner($), key.project, due, id)), ...lost])
-  // Another chat may have been first.
-  const going = due.filter(one => told.has(one.id))
-  asked = null
-  if (going.length === 0) return
-  const begins = new Map(going.map(one => [one.id, newFrom(one, me, lost)]))
-  for (const { id: one } of going) lost.delete(one)
-  $.ui.toast(going.length === 1 ? `Giving Claude your question ${going[0]?.id}.` : `Giving Claude ${going.length} of your questions.`)
+  // A turn may have begun meanwhile.
+  if (!isPause || isTurnRunning) due = due.filter(one => one.isUrgent)
+  const given = await takeAsked($, due, me, names, 'at a pause')
+  if (given === null) return
   const isEntering = isTurnRunning || isTurnAwaited
+  isGiving = true
   try {
-    const text = toldText(going, going.every(one => one.isUrgent), one => begins.get(one.id) ?? 0)
-    const sent = await $.prompt.submit({ text, ...(isEntering ? { wait: false } : {}) })
+    const sent = await $.prompt.submit({ text: given.text, ...(isEntering ? { wait: false } : {}) })
     if (sent.drop === undefined) {
       if (!isEntering) isTurnAwaited = true
       return
     }
   } catch (error) {
     $.ui.log(`ledger-pane: giving Claude a question: ${String(error)}`, { to: 'debug' })
+  } finally {
+    isGiving = false
   }
   // As with an answer that is not taken: after the next turn.
   isHeldBack = true
-  const ids = going.map(one => one.id)
-  try {
-    // In the ledger, as this process may end before that.
-    await store.untellQuestions(runner($), key.project, ids, id)
-  } catch (error) {
-    for (const one of ids) lost.add(one)
-    throw error
-  }
+  await putBackAsked($, key.project, given.ids, id)
+}
+
+/**
+ * Those of the person's questions that go to Claude along with a message this
+ * chat gets now, whoever sent it: noted as told to it, with the words, and
+ * how to have them wait again where the message is not taken. Null for none.
+ */
+async function askedAlong($: EngineInterface): Promise<{ text: string; putBack: () => Promise<void> } | null> {
+  if (dbPath === null || !isInteractive || isGiving) return null
+  const [at, id] = [await $.clock.now(), await $.session.id()]
+  const { key, names, questions } = await readAsked($, id, '')
+  if (questions.length === 0) return null
+  // By this message it is the chat used last.
+  const me = { ...ownSign(id, key.project, at), used: at }
+  const given = await takeAsked($, dueFor(questions, me, await otherChats($, id, at), lost), me, names, 'with a message')
+
+  return given === null ? null : { text: given.text, putBack: () => putBackAsked($, key.project, given.ids, id) }
 }
 
 /** Has the questions seen to that wait for this chat, unless that is under way. Not waited for: a prompt may go in late. */
@@ -3327,7 +3390,24 @@ export const register: Register = (on, options) => {
       await fail($, 'recording a reply to a decision', error)
     }
 
-    return next(context.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...context] })
+    // What a slash command is to do has no room for it.
+    const along =
+      e.command !== undefined
+        ? null
+        : await askedAlong($).catch((error: unknown) => {
+            $.ui.log(`ledger-pane: giving Claude a question with a message: ${String(error)}`, { to: 'debug' })
+            return null
+          })
+    if (along !== null) context.push(along.text)
+    let isTaken = false
+    try {
+      const entered = await next(context.length === 0 ? e : { ...e, context: [...(e.context ?? []), ...context] })
+      isTaken = entered.drop === undefined
+
+      return entered
+    } finally {
+      if (!isTaken) await along?.putBack().catch((error: unknown) => $.ui.log(`ledger-pane: having a question wait again: ${String(error)}`, { to: 'debug' }))
+    }
   })
 
   on('tool.call', { tool: SHELL_PATTERN }, async ($, e, next) => {

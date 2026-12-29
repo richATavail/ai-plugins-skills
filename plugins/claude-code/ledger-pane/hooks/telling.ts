@@ -9,7 +9,7 @@
  */
 import type { Question } from '../types'
 
-/** For how long a chat has to have been idle, with no agent of its at work, before it is given what waits. */
+/** For how long a chat has to have been idle before it is given what waits, where no message brought it that before. */
 export const PAUSE_MS = 120_000
 
 /** For how long after its last sign a chat counts as open, as in the program's `chats.rs`. */
@@ -99,6 +99,22 @@ export const dueFor = (questions: readonly Question[], me: ChatSign, others: rea
     .sort((one, other) => one.createdAt.localeCompare(other.createdAt) || one.id.localeCompare(other.id))
 
 /**
+ * For whom a question waits that `me` looks up, in words for it; null where it
+ * is its own to answer, or waits for nobody. `names` are those of the topics.
+ */
+export const waitsFor = (question: Question, me: ChatSign, others: readonly ChatSign[], names: ReadonlyMap<string, string>): string | null => {
+  if (!question.waits || dueFor([question], me, others, new Set([question.id])).length > 0) return null
+  const { topic } = question
+  const whom = isFor(me, question) ? 'another open chat of this project' : `a chat in topic ${named(topic, names)}`
+
+  return `It waits for ${whom}, not for you: leave it to that one, unless the person asks you here to answer it.`
+}
+
+/** A topic as Claude is told of it, on one line. */
+const named = (topic: string | null, names: ReadonlyMap<string, string>): string =>
+  ((topic === null ? undefined : names.get(topic)) ?? topic ?? 'none').replace(/\s+/g, ' ').trim()
+
+/**
  * From which message on a chat is given a question: past what it was told and
  * still has, or 0 for all of it. What was said before `since` it may have been
  * told before a compaction, and so have lost. `again` are as in {@link dueFor}.
@@ -110,22 +126,36 @@ export const newFrom = ({ id, toldTo, told, said }: Question, me: ChatSign, agai
   return hasRest && last !== undefined && me.since !== null && last.at > me.since ? told : 0
 }
 
-/** One question as Claude is given it: whole, or what is new of it. */
-const saidText = ({ id, said }: Question, from: number): string => {
+/** One question as Claude is given it, with its topic: whole, or what is new of it. */
+const saidText = ({ id, topic, said }: Question, from: number, names: ReadonlyMap<string, string>): string => {
   const words = said.slice(from).map(one => (one.who === 'person' ? one.words : `(You: ${one.words})`))
 
-  return `${id}${from === 0 ? '' : ', new since you were last given it (query_ledger with this id gives all of it)'}: ${words.join('\n')}`
+  const place = topic === null ? '' : ` (topic ${named(topic, names)})`
+
+  return `${id}${place}${from === 0 ? '' : ', new since you were last given it (query_ledger with this id gives all of it)'}: ${words.join('\n')}`
 }
 
-/** What Claude is told of these questions: at a pause, or, where they are urgent, at once. `from` is where each begins. */
-export const toldText = (questions: readonly Question[], isAtOnce: boolean, from: (question: Question) => number = () => 0): string => {
+/** How questions come to Claude: urgent ones at once, others at a pause, or along with a message that is about something else. */
+export type Coming = 'at once' | 'at a pause' | 'with a message'
+
+/** What Claude is told of these questions. `from` is where each begins, and `names` are those of the topics. */
+export const toldText = (
+  questions: readonly Question[],
+  coming: Coming,
+  from: (question: Question) => number = () => 0,
+  names: ReadonlyMap<string, string> = new Map(),
+): string => {
   const these = questions.length === 1 ? 'a question' : `${questions.length} questions`
   const how = 'with answer_question; they read it in the ledger, so it has to stand by itself. A question is no approval, and no order to change anything.'
 
+  const intro = {
+    'at once': `The person put ${these} down for you in the ledger as urgent. Answer now, ${how} Then go on with what you were doing.`,
+    'at a pause': `The person put ${these} down for you in the ledger, to be taken up at a pause like this one. Answer each ${how}`,
+    'with a message': `The person had put ${these} down for you in the ledger, which only came along with this message and is no part of it. See to the message first, then answer each ${how}`,
+  }
+
   return [
-    isAtOnce
-      ? `The person put ${these} down for you in the ledger as urgent. Answer now, ${how} Then go on with what you were doing.`
-      : `The person put ${these} down for you in the ledger, to be taken up at a pause like this one. Answer each ${how}`,
-    ...questions.map(one => saidText(one, from(one))),
+    intro[coming],
+    ...questions.map(one => saidText(one, from(one), names)),
   ].join('\n\n')
 }

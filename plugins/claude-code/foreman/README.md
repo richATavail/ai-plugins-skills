@@ -134,8 +134,8 @@ should have had, or with one that failed, the session is asked once why, and its
 - **Drag over text to copy it**, on every tab; `y` copies the texts of what is selected.
   [How copying works](../../../ledger-pane/README.md#copy-text), also over SSH.
 - **`n`** puts a question to the agent, about the piece, ticket or row that is selected. It is kept in
-  [the ledger](../../../ledger-pane/README.md#ask-the-agent-something-for-later), and answered there when something has landed or
-  the session is idle, not at once. Begin it with `!` if it is urgent.
+  [the ledger](../../../ledger-pane/README.md#ask-the-agent-something-for-later), and goes to the session with
+  its next message or once it is idle, not at once; it is answered there. Begin it with `!` if it is urgent.
 - **`x`** ends what is selected, after you say yes: a job with all it started, something that is still to be done, or a standing approval.
 - **Each agent's line says how full its context is,**
   and from 70% on in another color.

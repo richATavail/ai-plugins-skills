@@ -170,7 +170,10 @@ fn a_chat_takes_what_waits_for_it_once() {
 	both.sort_unstable();
 	let (taken, words) = take("one");
 	assert_eq!(taken, both);
-	assert!(words.contains(&format!("{}: Why?", ids[0])), "{words}");
+	assert!(
+		words.contains(&format!("{} (topic Parser): Why?", ids[0])),
+		"{words}"
+	);
 	assert!(words.contains("2 questions") && !words.contains(&other));
 	assert_eq!(take("one").0, Vec::<String>::new());
 	// Another chat gets the one in no topic once the first is closed.

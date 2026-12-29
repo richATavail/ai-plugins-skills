@@ -988,7 +988,7 @@ fn empty_words(state: &State) -> (String, Option<Tag>) {
 		Held::Unusable(why) => (plain(why), Some(Tag::Error)),
 		Held::Ledger(..) if state.tab == Tab::Questions => (
 			"No threads here. n begins one with a question for the agent, \
-			 which answers when its work allows."
+			 which gets it with its next message."
 				.to_owned(),
 			None,
 		),
@@ -1701,6 +1701,9 @@ mod tests {
 			session: None,
 			carries: Vec::new(),
 			is_used: true,
+			used_at: 1,
+			leads: false,
+			works: None,
 			since: None,
 		}];
 		state

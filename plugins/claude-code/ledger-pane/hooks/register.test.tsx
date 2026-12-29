@@ -5164,10 +5164,17 @@ describe('the questions for the agent, given to it', () => {
     on('turn.start', (_$, e) => ({ turnId: e.turnId }))
     on('turn.complete', (_$, e) => ({ text: e.answer }))
     on('session.compact', (_$, e) => ({ messages: [...e.messages] }) as never)
-    const chat = { id: 's1', wrote: 1, rows, agents: [] as object[], drop, files: { [signOf('s9')]: '{}' } as Record<string, string> }
+    const chat = { id: 's1', wrote: 1, rows, agents: [] as object[], topic: null as string | null, topics: {}, refuses: false, drop, files: { [signOf('s9')]: '{}' } as Record<string, string> }
     on('agent.list', () => ({ value: chat.agents as never }))
     const submitted: string[] = []
+    // What came along with messages of others.
+    const came: string[] = []
     on('prompt.submit', (_$, e) => {
+      const given = (e.context ?? []).filter(text => text.includes('put'))
+      if (given.length > 0) {
+        if (chat.refuses) return { drop: 'a hook of theirs' }
+        came.push(...given)
+      }
       if (e.origin?.kind !== 'plugin') return { text: e.text }
       submitted.push(e.text)
       return chat.drop === undefined ? { text: e.text } : { drop: chat.drop }
@@ -5183,8 +5190,9 @@ describe('the questions for the agent, given to it', () => {
         if (sql.includes('AS waiting;')) {
           const isHeld = ({ heldUntil = 0 }: Row): boolean => heldUntil > clock.now()
           const held = chat.rows.filter(isHeld).map(one => new Date(one.heldUntil ?? 0).toISOString())
-          return JSON.stringify([{ own_topic: null, held_until: held.sort()[0] ?? null, waiting: JSON.stringify(chat.rows.filter(one => !isHeld(one)).map(whole)) }])
+          return JSON.stringify([{ own_topic: chat.topic, topics: JSON.stringify(chat.topics), held_until: held.sort()[0] ?? null, waiting: JSON.stringify(chat.rows.filter(one => !isHeld(one)).map(whole)) }])
         }
+        if (sql.includes('AS questions;')) return JSON.stringify([{ is_on: 0, held: 0, questions: JSON.stringify(chat.rows.map(whole)) }])
         if (sql.startsWith('UPDATE questions SET told =')) {
           const going = chat.rows.filter(one => sql.includes(`"${one.id}"`) && !(one.isTold === 1 && one.toldTo === chat.id))
           for (const one of going) Object.assign(one, { toldTo: chat.id, isTold: 1 })
@@ -5218,7 +5226,7 @@ describe('the questions for the agent, given to it', () => {
         await clock.settle()
       }
     }
-    return { calls, chat, clock, sign, submitted, turn, wait }
+    return { calls, came, chat, clock, sign, submitted, turn, wait }
   }
 
   test('nothing is sent when one is put down, and all in one after two idle minutes, once', async ($, on) => {
@@ -5297,22 +5305,72 @@ describe('the questions for the agent, given to it', () => {
     expect(submitted).toHaveLength(1)
   })
 
-  test('none goes while an agent works, but an urgent one', async ($, on) => {
+  test('agents at work hold none back', async ($, on) => {
     const { chat, submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001' }])
-    chat.agents = [{ id: 'a1', status: 'running' }]
+    // One that has handed in may hang on a command for hours.
+    chat.agents = [{ id: 'a1', status: 'waiting' }, { id: 'a2', status: 'running' }]
     await turn.begins()
     await turn.ends()
-    await wait(200)
+    await wait(100)
     expect(submitted).toEqual([])
-    chat.rows.push({ id: 'Q-0002', isUrgent: 1 })
-    chat.wrote += 1
-    await wait(4)
-    expect(submitted.map(text => text.includes('Q-0001'))).toEqual([false])
+    await wait(40)
+    expect(submitted).toHaveLength(1)
+  })
+
+  test('it comes with the next message, during a turn too, once', async ($, on) => {
+    const { chat, came, submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001', topic: 'T-0001' }, { id: 'Q-0002', topic: 'T-0002' }])
+    Object.assign(chat, { topic: 'T-0001', topics: { 'T-0001': 'export' } })
     await turn.begins()
+    await wait(20)
+    await $.prompt.submit({ text: 'Go on.' } as never)
+    expect(came).toHaveLength(1)
+    expect(came[0]).toContain('Q-0001 (topic export): Why Q-0001?')
+    expect(came[0]).not.toContain('Q-0002')
+    expect(chat.rows.map(one => one.toldTo ?? null)).toEqual(['s1', null])
+    await $.prompt.submit({ text: 'And on.' } as never)
     await turn.ends()
-    chat.agents = [{ id: 'a1', status: 'completed' }]
-    await wait(140)
-    expect(submitted.map(text => text.includes('Q-0001'))).toEqual([false, true])
+    await wait(300)
+    expect(came).toHaveLength(1)
+    expect(submitted).toEqual([])
+  })
+
+  test('the first message of a chat brings it, unless one that coordinates is open', async ($, on) => {
+    const { came, chat, sign } = await waiting($, on, [{ id: 'Q-0001' }])
+    sign('s9', { leads: true })
+    await $.prompt.submit({ text: 'Hello.' } as never)
+    expect(came).toEqual([])
+    delete chat.files[signOf('s9')]
+    await $.prompt.submit({ text: 'Hello again.' } as never)
+    expect(came).toHaveLength(1)
+  })
+
+  test('looked up by a chat it is not for, it still waits for the other', async ($, on) => {
+    const rows = [{ id: 'Q-0001' }]
+    const { calls, chat, sign } = await waiting($, on, rows)
+    sign('s9', { leads: true })
+    expect((await callQuery($, { id: 'Q-0001' })).result).toContain('not for you')
+    expect(calls.sql.some(sql => sql.startsWith('UPDATE questions SET told ='))).toBe(false)
+    delete chat.files[signOf('s9')]
+    expect((await callQuery($, { id: 'Q-0001' })).result).toContain('It waits for you')
+    expect(calls.sql.some(sql => sql.startsWith('UPDATE questions SET told ='))).toBe(true)
+  })
+
+  test('it does not come with a slash command', async ($, on) => {
+    const { came, chat } = await waiting($, on, [{ id: 'Q-0001' }])
+    await $.prompt.submit({ text: '/review', command: { name: 'review', args: '' } } as never)
+    expect(came).toEqual([])
+    expect(chat.rows[0]?.toldTo ?? null).toBeNull()
+  })
+
+  test('where the message is not taken, it still waits', async ($, on) => {
+    const { came, chat } = await waiting($, on, [{ id: 'Q-0001' }])
+    chat.refuses = true
+    await $.prompt.submit({ text: 'Go on.' } as never)
+    expect(chat.rows[0]?.toldTo).toBeNull()
+    chat.refuses = false
+    await $.prompt.submit({ text: 'Go on.' } as never)
+    expect(came).toHaveLength(1)
+    expect(chat.rows[0]?.toldTo).toBe('s1')
   })
 
   test('of two chats one gets it: the one that coordinates, until it closes', async ($, on) => {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { Question } from '../types'
-import { dueFor, newFrom, readSign, toldText } from './telling.ts'
+import { dueFor, newFrom, readSign, toldText, waitsFor } from './telling.ts'
 import type { ChatSign } from './telling.ts'
 
 const AT = '2026-10-22T12:00:00.000Z'
@@ -63,6 +63,17 @@ describe('which chat gets a question', () => {
     expect(isDue({ toldTo: 'other', isTold: true })).toBe(true)
   })
 
+  test('may look one up and have it, or is told for whom it waits', () => {
+    const names = new Map([['T-0001', 'export']])
+    const whose = (overrides: Partial<Question>, others: readonly ChatSign[] = [], own: ChatSign = me) => waitsFor(question(overrides), own, others, names)
+    expect(whose({})).toBeNull()
+    expect(whose({ toldTo: 'me', isTold: true })).toBeNull()
+    expect(whose({}, [], chat('me', { topic: null }))).toContain('a chat in topic export')
+    expect(whose({ topic: null }, [chat('other', { used: 9, topic: null })])).toContain('another open chat')
+    expect(whose({ toldTo: 'other', isTold: true }, [chat('other', { used: 1 })])).toContain('another open chat')
+    expect(whose({ waits: false }, [chat('other', { used: 9 })])).toBeNull()
+  })
+
   test('is told by its sign, while that is new and whole', () => {
     const text = JSON.stringify({ project: '/work/app', at: 1_000, carries: ['x'], topic: 'T-0001', used: 5, leads: true, since: AT })
     expect(readSign('a', text, 50_000)).toEqual({ id: 'a', project: '/work/app', at: 1_000, carries: ['x'], topic: 'T-0001', used: 5, leads: true, since: AT })
@@ -75,12 +86,12 @@ describe('which chat gets a question', () => {
 
 test('what Claude is told has every word, and says that it is no order', () => {
   const said = [...question().said, { who: 'agent' as const, words: 'Which?', isAsking: true, at: AT }, { who: 'person' as const, words: 'The old.', isAsking: false, at: AT }]
-  const text = toldText([question({ said }), question({ id: 'Q-8MW1' })], false)
+  const text = toldText([question({ said }), question({ id: 'Q-8MW1', topic: null })], 'at a pause', () => 0, new Map([['T-0001', 'export']]))
   expect(text).toContain('2 questions')
-  expect(text).toContain('Q-4KD2: Why?\n(You: Which?)\nThe old.')
+  expect(text).toContain('Q-4KD2 (topic export): Why?\n(You: Which?)\nThe old.')
   expect(text).toContain('Q-8MW1: Why?')
   expect(text).toContain('no order')
-  expect(toldText([question()], true)).toContain('a question down for you in the ledger as urgent')
+  expect(toldText([question()], 'at once')).toContain('a question down for you in the ledger as urgent')
 })
 
 describe('a question that goes on', () => {
@@ -107,8 +118,8 @@ describe('a question that goes on', () => {
   })
 
   test('says which it is and where the rest is', () => {
-    const text = toldText([goes], false, () => 2)
-    expect(text).toContain('Q-4KD2, new since you were last given it (query_ledger with this id gives all of it): And then?')
+    const text = toldText([goes], 'at a pause', () => 2)
+    expect(text).toContain('Q-4KD2 (topic T-0001), new since you were last given it (query_ledger with this id gives all of it): And then?')
     expect(text).not.toContain('Why?')
   })
 })

@@ -343,7 +343,7 @@ goes with the next you give in the pane, or once Claude's next turn has ended.
 ### Asking Claude something for later
 
 `l` shows your threads with Claude: the questions you put down for it, with all that was said on each. `n` there begins one. Claude is told nothing at that moment. It gets what waits
-once the chat has been idle for two minutes with none of its agents at work, answers in the ledger, and you find it there
+along with the next message in the chat, or once the chat has been idle for two minutes, answers in the ledger, and you find it there
 after a compaction and in another session too. A question that begins with `!` goes to it at once, also while it works.
 
 On a question, `r` replies to the answer, as in a thread, `e` edits your last message as long as no agent has it (it is held back meanwhile), `c` closes it, `!` makes it urgent or takes that back, and `p` makes a bead of it after a

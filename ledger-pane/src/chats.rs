@@ -33,6 +33,13 @@ pub struct Chat {
 	/// Whether it has had a turn. One that nobody used yet is given no
 	/// question, nor is one whose plugin is too old to say.
 	pub is_used: bool,
+	/// When its last turn began, in milliseconds since 1970; 0 where
+	/// [`Chat::is_used`] is not so.
+	pub used_at: u64,
+	/// Whether it has had agents work for it, as one that coordinates has.
+	pub leads: bool,
+	/// Whether a turn of its is running; `None` where its plugin does not say.
+	pub works: Option<bool>,
 	/// Since when it still has all it was told, as [`Item::created_at`] is
 	/// written; `None` where its plugin does not say.
 	///
@@ -58,7 +65,13 @@ struct Sign {
 	carries: Vec<String>,
 	/// When its last turn began.
 	#[serde(default)]
-	used: Option<f64>,
+	used: Option<u64>,
+	/// See [`Chat::leads`].
+	#[serde(default)]
+	leads: bool,
+	/// See [`Chat::works`].
+	#[serde(default)]
+	works: Option<bool>,
 	/// See [`Chat::since`].
 	#[serde(default)]
 	since: Option<String>,
@@ -93,6 +106,9 @@ pub fn open_in(database: &Path, project: &str) -> Vec<Chat> {
 				session: None,
 				carries: sign.carries,
 				is_used: sign.used.is_some(),
+				used_at: sign.used.unwrap_or(0),
+				leads: sign.leads,
+				works: sign.works,
 				since: sign.since,
 			})
 		})

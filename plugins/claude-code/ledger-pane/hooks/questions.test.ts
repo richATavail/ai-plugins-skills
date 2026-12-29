@@ -115,7 +115,7 @@ describe('a question in the pane', () => {
 
   test('is told whole, with who gets it while it waits', () => {
     const gets = whoGets(true, null, false)
-    expect(gets).toBe('This chat gets it, when its work allows.')
+    expect(gets).toBe('This chat gets it, with its next message or once it is idle for 2 minutes.')
     expect(whoGets(false, 'export', true)).toContain('topic export gets it, at once')
     const waiting = questionDetail(question({ said: [said('person', 'Why?'), said('agent', 'Which?', true), said('person', 'That.')] }), '', gets)
     expect(waiting).toContain('The agent asks, Oct 22:\nWhich?')

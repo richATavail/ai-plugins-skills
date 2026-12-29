@@ -341,15 +341,18 @@ const ticketText = (item: TicketItem, ledger: Ledger, liveTrackers: ReadonlySet<
  * Link: https://example.atlassian.net/browse/PROJ-41
  * Recorded in S-3PZ8 "Oct 22", Oct 22
  * ```
+ *
+ * `whose` says for whom a question waits, where that is not this chat.
  */
 export const lookupAnswer = (
   ledger: Ledger,
   current: SessionKey,
   id: string,
   liveTrackers: ReadonlySet<string>,
+  whose: string | null = null,
 ): { text: string } | { refusal: string } => {
   const question = ledger.questions.find(one => one.project === current.project && one.id === id)
-  if (question !== undefined) return { text: questionText(question) }
+  if (question !== undefined) return { text: questionText(question, whose) }
   const named = ledger.items.filter(item => item.project === current.project && (item.id === id || itemName(item) === id))
   if (named.length === 0) return { refusal: `No decision, ticket or question ${id} in this project.` }
   if (named.every(item => isBead(item) && !isGone(item))) return { refusal: beadPointer(id) }

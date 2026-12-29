@@ -104,7 +104,7 @@ export const questionDetail = (question: Question, beadStatus: string, gets: str
  * itself, and that it is there.
  */
 export const whoGets = (isHere: boolean, topic: string | null, isUrgent: boolean): string => {
-  const when = isUrgent ? 'at once' : 'when its work allows'
+  const when = isUrgent ? 'at once' : 'with its next message or once it is idle for 2 minutes'
   if (isHere) return `This chat gets it, ${when}.`
 
   return topic === null
@@ -151,8 +151,11 @@ export const questionLine = (question: Question): string => {
   return `${question.id}  question  ${questionState(question)}  ${clip(text, LINE_WIDTH)}${now === '' ? '' : ` (${now})`}`
 }
 
-/** All that was said on a question, each with who said it and when, for an agent. */
-export const questionText = (question: Question): string => {
+/**
+ * All that was said on a question, each with who said it and when, for an
+ * agent. `whose` says for whom it waits, where that is not this agent.
+ */
+export const questionText = (question: Question, whose: string | null = null): string => {
   const now = became(question)
   const last = question.said.length - 1
   const words = (one: Question['said'][number], at: number): string => (question.isHeld && at === last ? REWRITTEN : one.words)
@@ -163,7 +166,7 @@ export const questionText = (question: Question): string => {
       (one, at) => `${one.who === 'person' ? 'The person' : one.isAsking ? 'Asked back' : 'Answered'}, ${dayLabel(one.at)}: ${words(one, at)}`,
     ),
     ...(now === '' ? [] : [`Became ${now}`]),
-    ...(question.waits && (!question.isHeld || question.told > 0) ? [`It waits for you: answer it with answer_question, id ${question.id}.`] : []),
+    ...(question.waits && (!question.isHeld || question.told > 0) ? [whose ?? `It waits for you: answer it with answer_question, id ${question.id}.`] : []),
   ].join('\n')
 }
 

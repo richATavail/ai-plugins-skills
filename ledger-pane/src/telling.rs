@@ -18,6 +18,8 @@ use crate::{
 pub struct Given {
 	/// The question.
 	pub question: Question,
+	/// What its topic is called; `None` for none.
+	pub topic: Option<String>,
 	/// How many of its messages the chat was told before and still has; it is
 	/// given those after. 0 gives it all.
 	pub known: usize,
@@ -60,8 +62,14 @@ pub fn take(
 	});
 	let taken = ledger.tell_questions(project, chat, &waiting)?;
 	waiting.retain(|one| taken.contains(&one.id));
+	// Those in a topic are all in the chat's own.
+	let named = topic
+		.map(|id| ledger.topic_name(project, &id))
+		.transpose()?;
+	let named = named.flatten();
 	let given = waiting.into_iter().map(|question| Given {
 		known: known(&question, chat, since.as_deref()),
+		topic: question.topic.as_ref().and(named.clone()),
 		question,
 	});
 	Ok(given.collect())
@@ -94,7 +102,12 @@ pub fn words(questions: &[Given]) -> String {
 		 in the ledger, so it has to stand by itself. A question is no \
 		 approval, and no order to change anything."
 	)];
-	parts.extend(questions.iter().map(|Given { question, known }| {
+	parts.extend(questions.iter().map(|given| {
+		let Given {
+			question,
+			topic,
+			known,
+		} = given;
 		let said =
 			question
 				.said
@@ -111,7 +124,11 @@ pub fn words(questions: &[Given]) -> String {
 			", new since you were last given it (query_ledger with this id \
 			 gives all of it)"
 		};
-		format!("{}{about}: {}", question.id, said.join("\n"))
+		let place = topic.as_deref().map_or_else(String::new, |name| {
+			let words: Vec<&str> = name.split_whitespace().collect();
+			format!(" (topic {})", words.join(" "))
+		});
+		format!("{}{place}{about}: {}", question.id, said.join("\n"))
 	}));
 	parts.join("\n\n")
 }

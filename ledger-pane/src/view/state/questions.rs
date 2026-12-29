@@ -266,35 +266,54 @@ impl State {
 		own
 	}
 
-	/// Who gets a question of this topic, and when, in a sentence.
+	/// Who gets a question of this topic, and when, in words for the person.
+	/// Of several chats it is the one that coordinates, else the one used last,
+	/// as the plugin's `telling.ts` has it.
 	pub(crate) fn who_gets(
 		&self,
 		topic: Option<&str>,
 		is_urgent: bool,
 	) -> String {
-		let when = if is_urgent {
-			"at once"
-		} else {
-			"when its work allows"
+		let takers = self.takers(topic);
+		let first = takers.into_iter().max_by(|one, other| {
+			let rank = |chat: &Chat| (chat.leads, chat.used_at);
+			let ranks = rank(one).cmp(&rank(other));
+			ranks.then_with(|| other.id.cmp(&one.id))
+		});
+		let Some(chat) = first else {
+			let of = topic.map_or_else(
+				|| "in this project".to_owned(),
+				|_| format!("in {}", self.topic_words(topic)),
+			);
+			return format!(
+				"No chat is open {of}: the next one there gets it."
+			);
 		};
-		match &*self.takers(topic) {
-			[] => {
-				let of = topic.map_or_else(
-					|| "in this project".to_owned(),
-					|_| format!("in {}", self.topic_words(topic)),
-				);
-				format!("No chat is open {of}: the next one there gets it.")
-			}
-			[one] => {
-				let name = self.chat_name(one.session.as_deref());
-				format!("Goes to {name}, {when}.")
-			}
-			all => format!(
-				"Goes to one of the {} chats open for {}, {when}.",
-				all.len(),
-				self.topic_words(topic)
-			),
+		let name = self.chat_name(chat.session.as_deref());
+		if is_urgent {
+			return format!("Goes to {name}, at once.");
 		}
+		let now = match chat.works {
+			Some(true) => " It works now.",
+			Some(false) => " It is idle now.",
+			None => "",
+		};
+		format!(
+			"Goes to {name}, with its next message or once it is idle for 2 \
+			 minutes.{now}"
+		)
+	}
+
+	/// Whose turn it is with a question that waits, and what for, in words for
+	/// the person.
+	pub(crate) fn whose_turn(&self, question: &Question) -> String {
+		let told = question.told_to.as_deref();
+		let has = |told| self.chats.iter().find(|it| it.gets_for(told));
+		if let Some(chat) = told.filter(|_| question.is_told).and_then(has) {
+			let name = self.chat_name(chat.session.as_deref());
+			return format!("{name} has it, and has yet to answer.");
+		}
+		self.who_gets(question.topic.as_deref(), question.is_urgent)
 	}
 
 	/// `n`: begins a question to the agent, or goes on with the one begun.
@@ -753,6 +772,9 @@ mod tests {
 			session: Some(session.to_owned()),
 			carries: Vec::new(),
 			is_used: true,
+			used_at: 1,
+			leads: false,
+			works: None,
 			since: None,
 		}
 	}
@@ -1069,8 +1091,31 @@ mod tests {
 		assert!(gets(&state, None).contains("S-2"));
 		state.chats.push(chat("S-3"));
 		assert!(gets(&state, None).contains("S-3"));
-		state.chats.push(chat("S-3"));
-		assert!(gets(&state, None).contains("one of the 2 chats"));
+		// Of several it is the one used last, but for one that coordinates.
+		let mut later = chat("S-4");
+		later.used_at = 2;
+		later.works = Some(true);
+		state.chats.push(later);
+		let words = gets(&state, None);
+		assert!(words.contains("S-4") && words.contains("works now"));
+		state.chats[1].leads = true;
+		assert!(gets(&state, None).contains("S-3"));
+	}
+
+	#[test]
+	fn it_is_said_which_chat_has_one() {
+		let mut state = view(Vec::new());
+		state.chats = vec![chat("S-2"), chat("S-3")];
+		let mut one = question("Q-1", None);
+		one.told_to = Some("chat of S-3".to_owned());
+		one.is_told = false;
+		assert!(state.whose_turn(&one).starts_with("Goes to"));
+		one.is_told = true;
+		let words = state.whose_turn(&one);
+		assert!(words.contains("S-3") && words.contains("has it"), "{words}");
+		// It is closed: another gets it.
+		state.chats.pop();
+		assert!(state.whose_turn(&one).starts_with("Goes to"));
 	}
 
 	#[test]

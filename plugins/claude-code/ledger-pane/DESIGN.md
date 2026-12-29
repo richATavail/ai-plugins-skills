@@ -180,9 +180,15 @@ ledger Enter on an open question leads to that row, and `n` on foreman's board b
 
 - An urgent one goes to the agent at the next look, two seconds at most, in the middle of a turn too
   (`$.prompt.submit` with `wait: false`). One that is marked urgent after it was told goes again.
-- The rest go in one prompt once the chat has been idle for two minutes with no agent of its at
-  work. Where foreman has a landing to tell its session of, it adds them to that message
+- The rest go along with the next message the chat gets, whoever sent it: as context of that
+  prompt (`prompt.submit`), with the word that they are no part of it and come after it. A slash
+  command brings none. Where no message comes, they go in one prompt once the chat has been idle
+  for two minutes. Neither waits for the chat's agents: one that has handed in may hang on a
+  command for hours, and would hold everything back. Where foreman has a landing to tell its session of, it adds them to that message
   (the program's `telling.rs`).
+- Each is given with the name of its topic.
+- A chat that looks one up (`query_ledger`) counts as told only where it would be given it. Another
+  is told for whom it waits, and it goes on waiting for that one.
 - Each is told once: whoever is first notes the chat and how much was said, in one step. It is told
   again when the person writes more, when the chat was compacted since, or when the chat that had it
   is no longer open.
@@ -193,8 +199,10 @@ ledger Enter on an open question leads to that row, and `n` on foreman's board b
 - Of several open chats one gets a question: one in its very topic before others, for a question in
   no topic any of the project; then one that has had agents work for it, as it coordinates; then the
   one used last. A chat that nobody has used yet gets none. For this a chat's sign (§5.6) also says
-  its topic, when its last turn began, and whether agents worked for it.
-- What Claude Code does not take waits for the end of the next turn, as an answer does.
+  its topic, when its last turn began, whether agents worked for it, and whether a turn is running,
+  by which the terminal view says whose turn it is.
+- What Claude Code does not take waits for the end of the next turn, as an answer does. Where a
+  message that was to bring one is not taken, it waits again.
 
 The prompt says that a question is no approval and no order. It goes in as the plugin's, not as the
 person's own words.

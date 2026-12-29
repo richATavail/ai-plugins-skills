@@ -149,7 +149,7 @@ pub(super) fn details(
 		let gets = if question.is_held {
 			"You are editing your last message: it goes out after that.".into()
 		} else {
-			state.who_gets(topic, question.is_urgent)
+			state.whose_turn(question)
 		};
 		lines.extend(muted(&gets));
 		let seconds = crate::text::seconds_since(since(question));

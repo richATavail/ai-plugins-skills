@@ -2265,20 +2265,26 @@ export const markUrgent = (run: Runner, key: QuestionKey, isUrgent: boolean): Pr
 
 /**
  * The questions of a ledger session's project that wait for the agent, but for
- * one the person is changing, and the topic, by ID, that the session is in.
+ * one the person is changing, the topic, by ID, that the session is in, and
+ * the names of the project's topics by ID.
  * `heldUntil` is when the first of those held back is let go at the latest, as
  * where the program they were changed in has ended: nothing is written then.
  */
-export async function waitingQuestions(run: Runner, key: SessionKey): Promise<{ topic: string | null; questions: Question[]; heldUntil: string | null }> {
+export async function waitingQuestions(
+  run: Runner,
+  key: SessionKey,
+): Promise<{ topic: string | null; names: ReadonlyMap<string, string>; questions: Question[]; heldUntil: string | null }> {
   const v = literal(key)
   const ofProject = `project = json_extract(${v}, '$.project') AND ${QUESTION_WAITS}`
   const [found] = await run(`SELECT (SELECT topic FROM sessions
     WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.session')) AS own_topic,
+  (SELECT json_group_object(id, name) FROM topics WHERE project = json_extract(${v}, '$.project')) AS topics,
   (SELECT MIN(held_until) FROM questions WHERE ${ofProject} AND ${QUESTION_IS_HELD}) AS held_until,
   (${questionsWhere(`${ofProject} AND NOT ${QUESTION_IS_HELD}`)}) AS waiting;`)
 
   return {
     topic: textOrNull(found?.own_topic),
+    names: new Map(Object.entries(JSON.parse(String(found?.topics ?? '{}')) as Record<string, string>)),
     heldUntil: textOrNull(found?.held_until),
     questions: (JSON.parse(String(found?.waiting ?? '[]')) as Record<string, unknown>[]).map(toQuestion),
   }
