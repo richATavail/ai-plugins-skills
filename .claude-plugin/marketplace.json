@@ -1,12 +1,13 @@
 {
-  "name": "plugins-skills",
+  "name": "richatavail",
   "owner": {
     "name": "Rich"
   },
-  "description": "Rich's general-purpose Claude Code plugins",
+  "description": "Plugins for Claude Code: independent reviews, a ledger of decisions and tickets, a foreman for work with many agents, and a guard for your email address",
   "plugins": [
     {
       "name": "adversarial-review",
+      "description": "Has an independent agent review your change, or code you already have, and keeps each finding until it is dealt with.",
       "source": {
         "source": "archive",
         "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/adversarial-review-0.23.1/adversarial-review.zip",
@@ -15,10 +16,12 @@
     },
     {
       "name": "email-guard",
+      "description": "Keeps Claude from sending your email address to an outside web address without your permission.",
       "source": "./plugins/claude-code/email-guard"
     },
     {
       "name": "foreman",
+      "description": "For work with many agents: see in a terminal where each piece stands, keep a plan that updates as work lands, and have builds and tests take turns within your computer's memory. Brings ledger-pane and adversarial-review with it.",
       "source": {
         "source": "archive",
         "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/foreman-0.6.1/foreman.zip",
@@ -27,6 +30,7 @@
     },
     {
       "name": "ledger-pane",
+      "description": "Keeps the decisions Claude asks you for, and your tickets from any tracker, across sessions: in a pane beside the chat and in any terminal.",
       "source": {
         "source": "archive",
         "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/ledger-pane-3.8.1/ledger-pane.zip",

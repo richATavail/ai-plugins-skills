@@ -1,4 +1,4 @@
-# plugins-skills
+# ai-plugins-skills
 
 Skills and plugins for AI coding agents, kept in one place. Today that is
 Claude Code, with an independent code-review workflow, a ledger of decisions and

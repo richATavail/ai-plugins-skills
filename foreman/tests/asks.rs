@@ -100,9 +100,13 @@ fn a_project_without_work_has_a_page_that_says_so() {
 		page.starts_with(start) && page.lines().count() == 1,
 		"{page}"
 	);
-	for name in ["ledger-pane", "adversarial-review"] {
-		let cache = ".claude/plugins/cache/plugins-skills";
-		fs::create_dir_all(desk.home().join(cache).join(name)).expect("made");
+	// Under either name that their marketplace has had.
+	for folder in [
+		"plugins-skills/ledger-pane",
+		"richatavail/adversarial-review",
+	] {
+		let cache = ".claude/plugins/cache";
+		fs::create_dir_all(desk.home().join(cache).join(folder)).expect("made");
 	}
 	// Nor that their programs are, which are not needed to read them.
 	assert!(under(&desk.page(), "trouble").is_empty());

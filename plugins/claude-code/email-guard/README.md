@@ -70,7 +70,7 @@ options. Claude Code saves what you enter in your user settings,
 
 ```json
 "pluginConfigs": {
-  "email-guard@plugins-skills": {
+  "email-guard@richatavail": {
     "options": { "extra_emails": "a@example.org, b@example.net" }
   }
 }
@@ -89,7 +89,7 @@ addresses but can't remove any that another layer names.
 
 Claude Code keys a plugin's options by how it is loaded:
 `email-guard@<marketplace>` when installed from a marketplace (as
-above, from this repository's `plugins-skills` marketplace), and
+above, from this repository's `richatavail` marketplace), and
 `email-guard` when loaded from a plugin folder. Addresses under either
 key are guarded.
 
@@ -118,9 +118,10 @@ claude plugin install email-guard --marketplace richATavail/ai-plugins-skills
 or, inside Claude Code,
 `/plugin install email-guard --marketplace richATavail/ai-plugins-skills`.
 It loads in the next session, or after `/reload-plugins`. Update it with
-`claude plugin update email-guard@plugins-skills`.
+`claude plugin update email-guard@richatavail`; the marketplace may have
+[its former name](../README.md#its-former-name) on your computer.
 
-The install name is `email-guard@plugins-skills`: the marketplace is
-`plugins-skills`, not the repository's name. [`../README.md`](../README.md)
+The install name is `email-guard@richatavail`: the marketplace is
+`richatavail`, not the repository's name. [`../README.md`](../README.md)
 covers older Claude Code, updating, the `No marketplace by that name` error,
 and working from a checkout.

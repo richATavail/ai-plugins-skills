@@ -13,7 +13,7 @@ first round of user testing and the report changes that followed.
 | 3 | Resolve skill and listing flags | the resolve skill's `SKILL.md`, the program |
 | 4 | `deep` | `deep-review.workflow.js`, `SKILL.md` §6b |
 | 5 | Fixing findings | **not built**, by decision |
-| 6 | Pane | `hooks/` of the `adversarial-review` plugin, which also holds both skills (installed from the repository's `plugins-skills` marketplace) |
+| 6 | Pane | `hooks/` of the `adversarial-review` plugin, which also holds both skills (installed from the repository's `richatavail` marketplace) |
 
 ## Checked
 

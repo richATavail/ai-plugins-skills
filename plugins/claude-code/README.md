@@ -27,7 +27,7 @@ WSL counts as Linux: untested.
 
 The plugins are published from the GitHub repository
 `richATavail/ai-plugins-skills`, whose root is a marketplace named
-`plugins-skills`. No clone is needed. Install a plugin with one command,
+`richatavail`. No clone is needed. Install a plugin with one command,
 which adds the marketplace the first time:
 
 ```bash
@@ -48,7 +48,7 @@ add the marketplace first and install by name:
 
 ```bash
 claude plugin marketplace add richATavail/ai-plugins-skills
-claude plugin install ledger-pane@plugins-skills
+claude plugin install ledger-pane@richatavail
 ```
 
 A plugin is installed for your user (every project) unless `-s project` or
@@ -59,10 +59,9 @@ beyond Claude Code.
 
 ### The marketplace's name
 
-A plugin's install name is `<plugin>@plugins-skills`. `plugins-skills` is
+A plugin's install name is `<plugin>@richatavail`. `richatavail` is
 the `name` in `.claude-plugin/marketplace.json`, not the repository's name
-(`ai-plugins-skills`), and it is plural: `plugin-skills` names no
-marketplace.
+(`ai-plugins-skills`).
 
 `No marketplace by that name has been added` means the name after the `@`
 is not a marketplace this machine knows. Check its spelling; if it is
@@ -70,39 +69,58 @@ right, the marketplace has not been added here yet: install with
 `--marketplace richATavail/ai-plugins-skills`, or run
 `claude plugin marketplace add richATavail/ai-plugins-skills` first.
 
-`Cannot add marketplace "plugins-skills": its source doesn't match its
+`Cannot add marketplace "richatavail": its source doesn't match its
 extraKnownMarketplaces entry` means this machine's settings already have a
-marketplace named `plugins-skills` that comes from somewhere else, such as a
+marketplace named `richatavail` that comes from somewhere else, such as a
 checkout or an older address of this repository. Claude Code does not replace
 it. See where it comes from:
 
 ```bash
-grep -A 8 '"plugins-skills"' ~/.claude/settings.json
+grep -A 8 '"richatavail"' ~/.claude/settings.json
 ```
 
 Then remove it and install again. Removing it also uninstalls the plugins
 that came from it and deletes their saved options and data where it can:
 
 ```bash
-claude plugin marketplace remove plugins-skills
+claude plugin marketplace remove richatavail
 ```
 
-If that says `Marketplace 'plugins-skills' not found`, the entry is only in
-the settings file: delete the `plugins-skills` block under
+If that says `Marketplace 'richatavail' not found`, the entry is only in
+the settings file: delete the `richatavail` block under
 `extraKnownMarketplaces` in `~/.claude/settings.json`, and install again. If
 the file has no such block, the entry may be in settings your organization
 manages, which only its administrator can change.
+
+### Its former name
+
+Until December 29, 2026 the marketplace was named `plugins-skills`. If you added it before, **your computer keeps that name, and everything
+goes on working**, updates too. Only write `plugins-skills` for `richatavail` in the commands here. `claude plugin list` shows which you have.
+
+You need not change it. If you want to, know that removing the marketplace uninstalls its plugins and deletes the options you set
+for them. The ledger, the reviews and foreman's record are not touched, but **without your `retention_days` the ledger deletes
+items settled more than 30 days ago.** So:
+
+1. Note what stands under `pluginConfigs` in `~/.claude/settings.json` for these plugins, and end all sessions.
+2. Remove the marketplace, and install again:
+
+   ```bash
+   claude plugin marketplace remove plugins-skills
+   claude plugin install foreman --marketplace richATavail/ai-plugins-skills
+   ```
+
+3. Before you start a session, put what you noted back under `pluginConfigs`, with the new name: `ledger-pane@richatavail`.
 
 ### Updating
 
 Claude Code does not update this marketplace's plugins on its own unless
 you turn that on: in `/plugin`, open the Marketplaces tab, select
-`plugins-skills`, and turn on auto-update. Otherwise update a plugin when
+`richatavail`, and turn on auto-update. Otherwise update a plugin when
 you choose, then run `/reload-plugins` in each chat that is open:
 
 ```bash
-claude plugin marketplace update plugins-skills
-claude plugin update ledger-pane@plugins-skills
+claude plugin marketplace update richatavail
+claude plugin update ledger-pane@richatavail
 ```
 
 A plugin changes only when its `version` in `plugin.json` does, so an
@@ -123,13 +141,13 @@ changes nothing until you say yes.
 This one is for a computer on which some or none of them are set up, and for when something seems not to work:
 
 ```text
-Help me set up the plugins ledger-pane, adversarial-review and foreman of the marketplace plugins-skills so that
+Help me set up the plugins ledger-pane, adversarial-review and foreman of the marketplace richatavail so that
 they work together, and see that they do. Install, change and start nothing until I say yes to it.
 
 First find out, without asking me:
 - Run `claude --version` and `claude plugin list`: which of the three are installed and enabled, and their versions.
 - Read the README.md of each that is installed, in the newest version's folder under
-  ~/.claude/plugins/cache/plugins-skills/<plugin>/. Go by what is written there, not by what you remember. Compare the
+  ~/.claude/plugins/cache/*/<plugin>/. Go by what is written there, not by what you remember. Compare the
   versions with those that their README files ask for.
 - See whether each one's program is in place and starts, with --version: ~/.claude/ledger-pane/bin/ledger-pane,
   ~/.claude/adversarial-review/bin/adversarial-review and ~/.claude/foreman/bin/foreman. On Windows they end in .exe.
@@ -163,7 +181,7 @@ instead of from GitHub:
 
 ```bash
 claude plugin marketplace add "$(pwd)"
-claude plugin install email-guard@plugins-skills
+claude plugin install email-guard@richatavail
 ```
 
 That is for `email-guard`. The others are delivered as zips with a program
@@ -177,9 +195,9 @@ itself, not from a cached copy: an edit takes effect at the next session
 start or after `/reload-plugins`, with no `claude plugin update`. Each
 plugin's `DEVELOPMENT.md` gives its checks.
 
-A machine knows one marketplace named `plugins-skills`, from GitHub or
+A machine knows one marketplace named `richatavail`, from GitHub or
 from a checkout. To switch, remove it first with
-`claude plugin marketplace remove plugins-skills`, then add the other and
+`claude plugin marketplace remove richatavail`, then add the other and
 install again.
 
 ## Changing a plugin

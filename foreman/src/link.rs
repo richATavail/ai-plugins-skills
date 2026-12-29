@@ -12,6 +12,7 @@ pub mod tickets;
 
 use std::{
 	env::consts::EXE_SUFFIX,
+	fs,
 	io::Read,
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
@@ -96,10 +97,14 @@ pub fn program(home: &Path, name: &str) -> PathBuf {
 /// Whether the person has a sibling's plugin, by the folders that it or its
 /// installing leaves.
 pub(crate) fn has_plugin(home: &Path, name: &str) -> bool {
-	home.join(format!(".claude/{name}")).is_dir()
-		|| home
-			.join(format!(".claude/plugins/cache/plugins-skills/{name}"))
-			.is_dir()
+	// By any marketplace: a person's computer keeps the name under which the
+	// marketplace was added, and that has changed since.
+	let of_any = || {
+		let marketplaces = fs::read_dir(home.join(".claude/plugins/cache"));
+		let mut folders = marketplaces.into_iter().flatten().flatten();
+		folders.any(|it| it.path().join(name).is_dir())
+	};
+	home.join(format!(".claude/{name}")).is_dir() || of_any()
 }
 
 /// What a command prints, given `patience` to do it.
