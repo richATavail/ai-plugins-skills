@@ -82,12 +82,14 @@ test('sessions starting at once leave one copy of each schema between them', asy
   const { folder, run, start } = await older(THIRD_SCHEMA)
   await Promise.all([start(), start(), start(), start()])
   assert.equal(await schemaVersion(run), SCHEMA_VERSION)
-  const [first, ...others] = besideLedger(folder)
-  assert.equal(first, 'ledger-v3-2026-12-21.db')
-  assert.deepEqual(others.filter(name => name !== 'ledger-v4-2026-12-21.db'), [])
-  for (const [at, name] of [first, ...others].entries()) {
+  const names = besideLedger(folder)
+  assert.equal(names[0], 'ledger-v3-2026-12-21.db')
+  const between = Array.from({ length: SCHEMA_VERSION - 3 }, (_, at) => 3 + at)
+  for (const name of names) {
+    const version = between.find(one => name === `ledger-v${one}-2026-12-21.db`)
+    assert.ok(version !== undefined, name)
     const copy = runnerOf(join(folder, name))
-    assert.deepEqual([await schemaVersion(copy), await ledgerFile(copy).isSound()], [3 + at, true])
+    assert.deepEqual([await schemaVersion(copy), await ledgerFile(copy).isSound()], [version, true])
   }
 })
 
