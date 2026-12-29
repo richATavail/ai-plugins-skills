@@ -748,26 +748,28 @@ mod tests {
 		assert_eq!(average(&VecDeque::new()), None);
 	}
 
-	/// What this very test holds cannot be free.
+	/// What this very test holds cannot be free. Others give memory back
+	/// meanwhile, and as much as this takes, so one look in some has to show it.
 	#[test]
 	fn memory_that_a_program_uses_is_not_free() {
 		const MUCH: usize = 1 << 29;
 		let mut gauge = Gauge::new().expect("it tells");
-		let before = gauge.look();
-		assert!(before.free < before.total, "{before:?}");
-		let mut held = vec![1_u8; MUCH];
-		// In use, and of a kind that cannot be compressed.
 		let mut number = 1_u64;
-		for some in held.as_chunks_mut::<8>().0 {
-			number = number
-				.wrapping_mul(6_364_136_223_846_793_005)
-				.wrapping_add(1_442_695_040_888_963_407);
-			*some = number.to_be_bytes();
-		}
-		let after = gauge.look();
-		assert!(std::hint::black_box(&held).len() == MUCH);
-		// Others come and go meanwhile.
-		let less = before.free.saturating_sub(after.free);
-		assert!(less > 1 << 27, "{before:?} {after:?}");
+		let mut is_seen = || {
+			let before = gauge.look();
+			assert!(before.free < before.total, "{before:?}");
+			let mut held = vec![1_u8; MUCH];
+			// In use, and of a kind that cannot be compressed.
+			for some in held.as_chunks_mut::<8>().0 {
+				number = number
+					.wrapping_mul(6_364_136_223_846_793_005)
+					.wrapping_add(1_442_695_040_888_963_407);
+				*some = number.to_be_bytes();
+			}
+			let after = gauge.look();
+			assert!(std::hint::black_box(&held).len() == MUCH);
+			before.free.saturating_sub(after.free) > 1 << 27
+		};
+		assert!((0..5).any(|_| is_seen()));
 	}
 }
