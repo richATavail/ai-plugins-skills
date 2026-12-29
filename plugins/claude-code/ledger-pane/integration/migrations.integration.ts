@@ -178,12 +178,24 @@ test('the fifth schema migrates, once, after a copy', async () => {
 test('the sixth schema migrates, once, after a copy', async () => {
   const run = await ready()
   const id = await putQuestion(run, { project: '/work/app', topic: null, words: 'Why?', isUrgent: false }, NOW)
-  await run('ALTER TABLE questions DROP COLUMN held_until; PRAGMA user_version = 6;')
+  await run('ALTER TABLE questions DROP COLUMN chat; ALTER TABLE questions DROP COLUMN held_until; PRAGMA user_version = 6;')
   const copied: number[] = []
   await Promise.all(Array.from({ length: 4 }, () => open(run, async version => void copied.push(version))))
   assert.equal(await versionOf(run), SCHEMA_VERSION)
   assert.ok(areCopiesOf(copied, 6), String(copied))
   assert.deepEqual((await load(run)).questions.map(one => [one.id, one.isHeld]), [[id, false]])
+})
+
+// What waited goes on going by its topic.
+test('the seventh schema migrates, once, after a copy', async () => {
+  const run = await ready()
+  const id = await putQuestion(run, { project: '/work/app', topic: null, words: 'Why?', isUrgent: false }, NOW)
+  await run('ALTER TABLE questions DROP COLUMN chat; PRAGMA user_version = 7;')
+  const copied: number[] = []
+  await Promise.all(Array.from({ length: 4 }, () => open(run, async version => void copied.push(version))))
+  assert.equal(await versionOf(run), SCHEMA_VERSION)
+  assert.ok(areCopiesOf(copied, 7), String(copied))
+  assert.deepEqual((await load(run)).questions.map(one => [one.id, one.chat]), [[id, null]])
 })
 
 // A step that fails with no other session having made it is a real failure:
@@ -212,7 +224,7 @@ test('a newer database is opened only if it says this version can', async () => 
   await open(run)
   assert.equal(await versionOf(run), SCHEMA_VERSION + 1)
   await run(`UPDATE compatibility SET oldest_reader = ${SCHEMA_VERSION + 1};`)
-  await assert.rejects(open(run), /the database has schema 8; this plugin reads 7/)
+  await assert.rejects(open(run), /the database has schema 9; this plugin reads 8/)
 })
 
 // A newer tool may record a kind this version does not know; shown as a

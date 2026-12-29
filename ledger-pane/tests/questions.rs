@@ -224,6 +224,40 @@ fn a_chat_takes_what_waits_for_it_once() {
 	assert!(moved.iter().any(|one| one.id == ids[0] && !one.is_told));
 }
 
+/// The person picked the chat it is for, which says more than the topic.
+#[test]
+fn one_written_to_a_chat_goes_to_that_chat_alone() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	let to = |ledger: &mut Ledger, chat: &str| {
+		ledger
+			.put_question_for(&project(), (None, Some(chat)), "Why?", false)
+			.expect("it is written")
+	};
+	let id = to(&mut ledger, "one");
+	let take = |chat: &str| {
+		let taken = telling::take(&held.path, ROOT, chat).expect("it reads");
+		taken
+			.into_iter()
+			.map(|it| it.question.id)
+			.collect::<Vec<_>>()
+	};
+	// Not even where that one is closed: it may be opened again.
+	assert_eq!(take("two"), Vec::<String>::new());
+	assert_eq!(take("one"), [id]);
+	// What a chat has yet to be told goes on with its work.
+	let next = to(&mut ledger, "one");
+	let count = ledger.pass_questions(ROOT, "one", "two").expect("written");
+	assert_eq!(count, 2);
+	assert_eq!(take("one"), Vec::<String>::new());
+	assert!(take("two").contains(&next));
+	// And the person can have it go by its topic after all.
+	let last = to(&mut ledger, "gone");
+	assert!(ledger.free_question(ROOT, &last).expect("it is written"));
+	assert!(!ledger.free_question(ROOT, &last).expect("it is written"));
+	assert_eq!(take("three").last(), Some(&last));
+}
+
 /// The questions that wait for a chat, by ID, and are given to it now.
 fn given(ledger: &mut Ledger, chat: &str) -> Vec<String> {
 	let waiting = ledger.questions_waiting(ROOT, None).expect("it reads");

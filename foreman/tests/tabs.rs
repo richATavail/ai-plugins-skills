@@ -110,6 +110,74 @@ fn with_reviews() -> (Ground, PathBuf) {
 	(ground, tree)
 }
 
+/// The words of each question of the person's, and the chat it is for.
+fn asked(ground: &Ground) -> Vec<(String, Option<String>)> {
+	let project = project_of(&ground.project()).expect("it is a project");
+	let ledger = Ledger::open(&ledger::database(&home(ground)))
+		.expect("the ledger opens");
+	let all = ledger.questions_waiting(&project.root, None);
+	all.expect("it reads")
+		.into_iter()
+		.map(|it| {
+			// Before it stands what was selected, which it is about.
+			let words = it.said[0].words.rsplit(": ").next();
+			(words.unwrap_or_default().to_owned(), it.chat)
+		})
+		.collect()
+}
+
+/// With one chat picked the person speaks to that one; with all it goes by the
+/// topic. What was written to a chat goes on with its work.
+#[test]
+fn a_question_is_for_the_chat_that_is_picked() {
+	let (ground, _) = with_reviews();
+	questions(&ground, ["Which port?"]);
+	let given = json!({"session": "two", "folder": ground.root,
+		"is_on": true});
+	ask::answer(&home(&ground), "turn", &given).expect("it is done");
+	let mut shown = Shown::of(&ground, (140, 44), None);
+	shown.see("Retry it");
+	let ask = |shown: &mut Shown, head: &str, words: &str| {
+		shown.press("n");
+		shown.see(head);
+		shown.press(words);
+		shown.see(words);
+		shown.press("\r");
+		shown.see("is put down");
+		shown.press("[");
+		shown.see("Retry it");
+	};
+	ask(&mut shown, "Ask the agent, in", "For all?");
+	shown.press("T");
+	shown.see("What the board shows");
+	shown.press("\x1b[B");
+	// Both were heard of just now, and which is first may change.
+	let text = shown.press_for("\r", "Esc shows all");
+	let is_one = text.contains("Retry it");
+	assert!(text.contains("Session of"), "{text}");
+	// A key right after the list has changed is not taken.
+	shown.rest();
+	shown.press("n");
+	shown.see("Ask Session of");
+	shown.press("For you?\r");
+	shown.see("is put down");
+	shown.press("[");
+	shown.see("Esc shows all");
+	shown.quit();
+	let all = asked(&ground);
+	assert_eq!(all[0], ("For all?".to_owned(), None));
+	let (picked, other) = if is_one {
+		("one", "two")
+	} else {
+		("two", "one")
+	};
+	assert_eq!(all[1], ("For you?".to_owned(), Some(picked.to_owned())));
+	let take = json!({"session": other, "folder": ground.root,
+		"which": format!("{picked} yes")});
+	ask::answer(&home(&ground), "take", &take).expect("it is done");
+	assert_eq!(asked(&ground)[1].1.as_deref(), Some(other));
+}
+
 /// Makes a program for the tests that is a shell script.
 fn script(path: &Path, text: &str) {
 	fs::create_dir_all(path.parent().expect("a folder")).expect("made");

@@ -1094,12 +1094,23 @@ impl Running {
 			}),
 			Act::Copy(has_logs) => self.copy(has_logs),
 			Act::Clean(parts, age) => self.clean(&parts, age),
-			Act::Give { from, to } => self.change(|write, project, now| {
-				session::give(write, project, (&from, &to), now)?;
-				Ok("Its work is the other session's now, which is told within \
-				    a minute"
-					.into())
-			}),
+			Act::Give { from, to } => {
+				let said = self.change(|write, project, now| {
+					session::give(write, project, (&from, &to), now)?;
+					Ok("Its work is the other session's now, which is told \
+					    within a minute"
+						.into())
+				});
+				if said.is_ok() {
+					let project = &self.wanted.project;
+					link::ledger::pass_questions(
+						&self.home,
+						project,
+						(&from, &to),
+					);
+				}
+				said
+			}
 			Act::Answer(id) => {
 				let to = To::Item {
 					topic: self.topic(&id),
@@ -1132,7 +1143,12 @@ impl Running {
 					}
 					_ => None,
 				};
-				let to = To::Ask { about, topic };
+				let sessions = self.found.iter().flat_map(|it| &it.sessions);
+				let picked = self.control.chat();
+				let chat = sessions
+					.map(|it| (it.session.id.clone(), it.session.called()))
+					.find(|(id, _)| Some(id) == picked.as_ref());
+				let to = To::Ask { about, topic, chat };
 				self.tabs.come(At::Ledger, &to);
 				return Ok(true);
 			}

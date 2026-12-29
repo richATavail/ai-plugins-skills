@@ -37,7 +37,7 @@ fn a_ledger_is_made_where_there_is_none() {
 		.expect("the ledger answers")
 	};
 	assert_eq!(one("PRAGMA journal_mode"), "wal");
-	assert_eq!(one("PRAGMA user_version"), "7");
+	assert_eq!(one("PRAGMA user_version"), "8");
 	assert_eq!(one("SELECT oldest_reader FROM compatibility"), "4");
 }
 
@@ -60,26 +60,26 @@ fn an_older_ledger_is_refused_and_untouched() {
 #[test]
 fn a_newer_ledger_is_used_only_when_it_allows() {
 	let held = Held::new();
-	pretend(&held, 8, 4);
+	pretend(&held, 9, 4);
 	assert!(Ledger::open(&held.path).is_ok());
 	pretend_newer_only(&held);
 	assert!(matches!(
 		Ledger::open(&held.path),
-		Err(LedgerError::Newer(8))
+		Err(LedgerError::Newer(9))
 	));
 	held.raw()
 		.execute_batch("DROP TABLE compatibility")
 		.expect("the table can go");
 	assert!(matches!(
 		Ledger::open(&held.path),
-		Err(LedgerError::Newer(8))
+		Err(LedgerError::Newer(9))
 	));
 }
 
-/// Raises the oldest version that may use a ledger already at the eighth.
+/// Raises the oldest version that may use a ledger already at the ninth.
 fn pretend_newer_only(held: &Held) {
 	held.raw()
-		.execute_batch("UPDATE compatibility SET oldest_reader = 8")
+		.execute_batch("UPDATE compatibility SET oldest_reader = 9")
 		.expect("the version can be set");
 }
 
@@ -155,7 +155,7 @@ fn a_ledger_of_the_fourth_schema_is_taken_on_after_a_copy() {
 				|row| Ok((row.get(0)?, row.get(1)?)),
 			)
 			.expect("the ledger answers");
-		assert_eq!(kept, (7, 4));
+		assert_eq!(kept, (8, 4));
 	}
 }
 
@@ -346,8 +346,8 @@ fn a_ledger_of_another_form_can_be_left_as_it_is() {
 	let older = Held::new();
 	fourth(&older);
 	let newer = Held::new();
-	pretend(&newer, 8, 8);
-	for (held, version) in [(older, 4), (newer, 8)] {
+	pretend(&newer, 9, 9);
+	for (held, version) in [(older, 4), (newer, 9)] {
 		let before = whole_folder(&held);
 		let opened = Ledger::open_as_it_is(&held.path);
 		let error = opened.expect_err("it is refused");

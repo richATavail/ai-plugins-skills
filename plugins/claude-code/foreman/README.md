@@ -165,7 +165,8 @@ it is, by the name the chat has in Claude Code, and the line at the bottom gives
 - **A topic of the ledger:** this changes only the ledger's box and how much waits on you. The work of all chats stays in view.
 
 Picking changes only what you see. Nothing is moved, no chat is told, and the events and the history still have everything.
-**An answer to a decision goes to the chat that asked it,** whatever you picked.
+**An answer to a decision goes to the chat that asked it,** whatever you picked. **A question of yours (`n`) goes to the chat you
+picked;** with all chats shown it goes [by its topic](../../../ledger-pane/README.md#ask-the-agent-something-for-later).
 
 ### The plan
 

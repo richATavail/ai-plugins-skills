@@ -26,8 +26,8 @@ pub struct Given {
 }
 
 /// Takes the questions that wait for a chat and that it has not been told, the
-/// oldest first, and notes them as told to it: those of its topic, and those
-/// of none. One that another open chat was given is left to that. There are
+/// oldest first, and notes them as told to it: those written to it, and of the
+/// others those of its topic, and those of none. One that another open chat was given is left to that. There are
 /// none where the ledger has another form than this program's.
 ///
 /// # Errors
@@ -50,9 +50,15 @@ pub fn take(
 	let topic = ledger.topic_of_chat(project, chat)?;
 	let mut open = chats::open_in(database, project);
 	let own = open.iter().position(|one| one.id == chat);
-	let since = own.and_then(|at| open.swap_remove(at).since);
+	let own = own.map(|at| open.swap_remove(at));
+	let gets_for = |id: &str| {
+		id == chat || own.as_ref().is_some_and(|own| own.gets_for(id))
+	};
 	waiting.retain(|one| {
-		let is_ours = one.topic.is_none() || one.topic == topic;
+		let is_ours = match &one.chat {
+			Some(id) => gets_for(id),
+			None => one.topic.is_none() || one.topic == topic,
+		};
 		let is_free = match one.told_to.as_deref() {
 			None => true,
 			Some(told) if told == chat => !one.is_told,
@@ -62,17 +68,18 @@ pub fn take(
 	});
 	let taken = ledger.tell_questions(project, chat, &waiting)?;
 	waiting.retain(|one| taken.contains(&one.id));
-	// Those in a topic are all in the chat's own.
-	let named = topic
-		.map(|id| ledger.topic_name(project, &id))
-		.transpose()?;
-	let named = named.flatten();
-	let given = waiting.into_iter().map(|question| Given {
-		known: known(&question, chat, since.as_deref()),
-		topic: question.topic.as_ref().and(named.clone()),
-		question,
-	});
-	Ok(given.collect())
+	let since = own.as_ref().and_then(|own| own.since.as_deref());
+	let mut given = Vec::new();
+	for question in waiting {
+		let topic = question.topic.as_deref();
+		let topic = topic.map(|id| ledger.topic_name(project, id));
+		given.push(Given {
+			known: known(&question, chat, since),
+			topic: topic.transpose()?.flatten(),
+			question,
+		});
+	}
+	Ok(given)
 }
 
 /// How much of a question a chat was told and still has. What was said before

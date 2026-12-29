@@ -454,6 +454,7 @@ describe('the person’s questions', () => {
     isUrgent: false,
     waits: true,
     isNew: false,
+    chat: null,
     bead: null,
     planRow: null,
     toldTo: null,

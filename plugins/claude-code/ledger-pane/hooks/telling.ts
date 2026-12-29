@@ -33,8 +33,8 @@ export type ChatSign = {
   since: string | null
 }
 
-/** Where a question is: its project, and its topic, null for none. */
-type Place = Pick<Question, 'project' | 'topic'>
+/** Where a question goes: its project and topic, null for none, or the chat it was written to, null where the topic says it. */
+export type Place = Pick<Question, 'project' | 'topic' | 'chat'>
 
 /** Reads a chat's sign; null for one that is torn, or too old for the chat to be open. */
 export const readSign = (id: string, text: string, now: number): ChatSign | null => {
@@ -60,9 +60,10 @@ export const readSign = (id: string, text: string, now: number): ChatSign | null
 /** Whether what was told to the chat `told` is known to this one. */
 const has = (chat: ChatSign, told: string): boolean => chat.id === told || chat.carries.includes(told)
 
-/** Whether a question may go to a chat: one of its topic, and one of none to any in the project. */
+/** Whether a question may go to a chat: one written to it, or else one of its topic, and one of none to any in the project. */
 const isFor = (chat: ChatSign, question: Place): boolean =>
-  chat.project === question.project && (question.topic === null || question.topic === chat.topic)
+  chat.project === question.project &&
+  (question.chat === null ? question.topic === null || question.topic === chat.topic : has(chat, question.chat))
 
 /**
  * Whether `one` gets a question rather than `other`: the chat in the very
@@ -104,8 +105,13 @@ export const dueFor = (questions: readonly Question[], me: ChatSign, others: rea
  */
 export const waitsFor = (question: Question, me: ChatSign, others: readonly ChatSign[], names: ReadonlyMap<string, string>): string | null => {
   if (!question.waits || dueFor([question], me, others, new Set([question.id])).length > 0) return null
-  const { topic } = question
-  const whom = isFor(me, question) ? 'another open chat of this project' : `a chat in topic ${named(topic, names)}`
+  const { topic, chat } = question
+  const whom =
+    chat !== null && !has(me, chat)
+      ? 'the chat that the person wrote it to'
+      : isFor(me, question)
+        ? 'another open chat of this project'
+        : `a chat in topic ${named(topic, names)}`
 
   return `It waits for ${whom}, not for you: leave it to that one, unless the person asks you here to answer it.`
 }

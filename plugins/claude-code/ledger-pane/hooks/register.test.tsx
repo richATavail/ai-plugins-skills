@@ -5182,7 +5182,7 @@ describe('the questions for the agent, given to it', () => {
     on('ui.toast', () => ({ value: undefined }))
     const whole = ({ id, words = `Why ${id}?`, ...more }: Row) => ({
       project: ROOT, id, topic: null, said: [{ who: 'person', words, isAsking: 0, at: '2026-10-25T12:00:00.000Z' }], isUrgent: 0, waits: 1, isNew: 0,
-      bead: null, planRow: null, toldTo: null, told: 0, isTold: 0, createdAt: '2026-10-25T12:00:00.000Z', closedAt: null, ...more,
+      chat: null, bead: null, planRow: null, toldTo: null, told: 0, isTold: 0, createdAt: '2026-10-25T12:00:00.000Z', closedAt: null, ...more,
     })
     const calls = world(
       on,

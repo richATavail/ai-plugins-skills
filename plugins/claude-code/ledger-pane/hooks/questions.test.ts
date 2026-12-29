@@ -13,6 +13,7 @@ const question = (overrides: Partial<Question> = {}): Question => ({
   isUrgent: false,
   waits: true,
   isNew: false,
+  chat: null,
   bead: null,
   planRow: null,
   toldTo: null,
@@ -117,6 +118,7 @@ describe('a question in the pane', () => {
     const gets = whoGets(true, null, false)
     expect(gets).toBe('This chat gets it, with its next message or once it is idle for 2 minutes.')
     expect(whoGets(false, 'export', true)).toContain('topic export gets it, at once')
+    expect(whoGets(false, 'export', false, true)).toContain('or once that is open again')
     const waiting = questionDetail(question({ said: [said('person', 'Why?'), said('agent', 'Which?', true), said('person', 'That.')] }), '', gets)
     expect(waiting).toContain('The agent asks, Oct 22:\nWhich?')
     expect(waiting).toContain('You, Oct 22:\nThat.')

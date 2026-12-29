@@ -1283,10 +1283,18 @@ fn field_box(state: &State, names: &[String], room: usize) -> Option<Typed> {
 					let about = about
 						.map(|it| format!(", about {it}"))
 						.unwrap_or_default();
-					format!(
-						"Ask the agent, in {}{about} (! first: urgent)",
-						state.topic_words(topic)
-					)
+					let picked = asking.picked.as_ref();
+					let picked = picked.filter(|_| asking.chat.is_some());
+					let whom = picked.map_or_else(
+						|| {
+							format!(
+								"the agent, in {}",
+								state.topic_words(topic)
+							)
+						},
+						|(_, name)| name.clone(),
+					);
+					format!("Ask {whom}{about} (! first: urgent)")
 				},
 				|id| {
 					let id = plain_line(id);
@@ -2571,6 +2579,7 @@ mod tests {
 		Question {
 			id: id.to_owned(),
 			topic: Some(topic.to_owned()),
+			chat: None,
 			said: said
 				.iter()
 				.map(|(who, words, ago)| Word {

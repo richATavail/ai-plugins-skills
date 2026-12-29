@@ -31,6 +31,11 @@ pub(crate) struct Asking {
 	pub(crate) root: String,
 	/// The topic a new one goes in; `None` for none.
 	pub(crate) topic: Option<String>,
+	/// The chat that it is for, by its ID; `None` where it goes by its topic.
+	pub(crate) chat: Option<String>,
+	/// What the person picked it for in the view that this one is a part of: that
+	/// chat, by its ID and what it is called there.
+	pub(crate) picked: Option<(String, String)>,
 	/// The question that more is written on; `None` for a new one.
 	pub(crate) of: Option<String>,
 	/// What a new one is about, where the person came with something selected in
@@ -39,6 +44,15 @@ pub(crate) struct Asking {
 	/// The last message on `of` as the person read it, where they are changing
 	/// that and write no more on it.
 	pub(crate) before: Option<String>,
+}
+
+/// Where a new question goes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Goes {
+	/// The topic it is in, by ID; `None` for none.
+	pub(crate) topic: Option<String>,
+	/// The chat it is written to, by ID; `None` where the topic says it.
+	pub(crate) chat: Option<String>,
 }
 
 /// The message that the person is changing: the project's folder, the
@@ -202,7 +216,8 @@ impl State {
 	}
 
 	/// Tab in the field of a new question: has it go in the next topic, those put
-	/// away left out, and after the last in none.
+	/// away left out, and after the last in none. One that was begun for a chat
+	/// goes to that again after these.
 	pub(super) fn next_topic(&mut self) {
 		let topics = self.contents().map_or(&[][..], |it| &it.topics);
 		let all: Vec<Option<String>> = topics
@@ -211,11 +226,34 @@ impl State {
 			.map(|topic| Some(topic.id.clone()))
 			.chain([None])
 			.collect();
-		if let Mode::Asking(asking, _) = &mut self.mode {
+		let Mode::Asking(asking, _) = &self.mode else {
+			return;
+		};
+		let next = if asking.chat.is_some() {
+			0
+		} else {
 			let at = all.iter().position(|one| *one == asking.topic);
-			let next = at.map_or(0, |at| (at + 1) % all.len());
-			asking.topic.clone_from(&all[next]);
+			at.map_or(0, |at| at + 1)
+		};
+		let picked = asking.picked.as_ref().map(|(id, _)| id.clone());
+		let is_past = next == all.len();
+		let chat = picked.filter(|_| is_past);
+		let topic = match &chat {
+			Some(id) => self.topic_of_chat(id).flatten(),
+			None => all[next % all.len()].clone(),
+		};
+		if let Mode::Asking(asking, _) = &mut self.mode {
+			(asking.topic, asking.chat) = (topic, chat);
 		}
+	}
+
+	/// The topic that an open chat is in, `None` within for none; `None` where
+	/// that is not known here.
+	fn topic_of_chat(&self, id: &str) -> Option<Option<String>> {
+		let chat = self.chats.iter().find(|it| it.gets_for(id))?;
+		let session = chat.session.as_ref()?;
+		let mut sessions = self.contents()?.sessions.iter();
+		Some(sessions.find(|it| it.id == *session)?.topic.clone())
 	}
 
 	/// The topic the person is at: that of the place, or in a project that of
@@ -266,20 +304,31 @@ impl State {
 		own
 	}
 
-	/// Who gets a question of this topic, and when, in words for the person.
-	/// Of several chats it is the one that coordinates, else the one used last,
-	/// as the plugin's `telling.ts` has it.
+	/// Who gets a question of this topic or written to this chat, and when, in
+	/// words for the person. Of several chats it is the one that coordinates,
+	/// else the one used last, as the plugin's `telling.ts` has it.
 	pub(crate) fn who_gets(
 		&self,
-		topic: Option<&str>,
+		(topic, chat): (Option<&str>, Option<&str>),
 		is_urgent: bool,
 	) -> String {
-		let takers = self.takers(topic);
+		let takers = match chat {
+			Some(id) => {
+				let own = self.chats.iter().filter(|it| it.gets_for(id));
+				own.collect()
+			}
+			None => self.takers(topic),
+		};
 		let first = takers.into_iter().max_by(|one, other| {
 			let rank = |chat: &Chat| (chat.leads, chat.used_at);
 			let ranks = rank(one).cmp(&rank(other));
 			ranks.then_with(|| other.id.cmp(&one.id))
 		});
+		if first.is_none() && chat.is_some() {
+			return "The chat it is for is not open: it gets it once it is. g \
+			        has it go by its topic instead."
+				.into();
+		}
 		let Some(chat) = first else {
 			let of = topic.map_or_else(
 				|| "in this project".to_owned(),
@@ -313,7 +362,8 @@ impl State {
 			let name = self.chat_name(chat.session.as_deref());
 			return format!("{name} has it, and has yet to answer.");
 		}
-		self.who_gets(question.topic.as_deref(), question.is_urgent)
+		let to = (question.topic.as_deref(), question.chat.as_deref());
+		self.who_gets(to, question.is_urgent)
 	}
 
 	/// `n`: begins a question to the agent, or goes on with the one begun.
@@ -330,6 +380,8 @@ impl State {
 		self.begin(Asking {
 			root,
 			topic,
+			chat: None,
+			picked: None,
 			of: None,
 			about: None,
 			before: None,
@@ -338,11 +390,13 @@ impl State {
 
 	/// Begins a question on what the person had selected in the view that this
 	/// one is a part of, if anything: beside the project's others, and in the
-	/// topic of this name where there is one.
+	/// topic of this name where there is one. With a chat, by its ID and what it
+	/// is called, it goes to that one, whichever topic that is in.
 	pub(crate) fn ask_about(
 		&mut self,
 		about: Option<&str>,
 		topic: Option<&str>,
+		chat: Option<(&str, &str)>,
 	) {
 		self.put_aside();
 		self.came_to = None;
@@ -354,11 +408,19 @@ impl State {
 		let topics = self.contents().map_or(&[][..], |it| &it.topics);
 		let named = topics.iter().find(|it| Some(&*it.name) == topic);
 		let named = named.map(|it| it.id.clone());
+		let of_chat = chat.map(|(id, _)| self.topic_of_chat(id).flatten());
 		let Mode::Asking(asking, _) = &self.mode else {
 			return;
 		};
 		let mut asking = (**asking).clone();
-		asking.topic = named.or(asking.topic);
+		asking.topic = match of_chat {
+			// Where it has none here, the question has none either.
+			Some(of_chat) => named.or(of_chat),
+			None => named.or(asking.topic),
+		};
+		asking.chat = chat.map(|(id, _)| id.to_owned());
+		asking.picked =
+			chat.map(|(id, name)| (id.to_owned(), plain_line(name)));
 		asking.about = about.map(plain_line);
 		self.begin(asking);
 	}
@@ -386,6 +448,8 @@ impl State {
 		self.begin(Asking {
 			root: root.to_owned(),
 			topic: question.topic.clone(),
+			chat: question.chat.clone(),
+			picked: None,
 			of: Some(question.id.clone()),
 			about: None,
 			before: None,
@@ -411,6 +475,8 @@ impl State {
 		self.begin(Asking {
 			root: root.to_owned(),
 			topic: question.topic.clone(),
+			chat: question.chat.clone(),
+			picked: None,
 			of: Some(question.id.clone()),
 			about: None,
 			before: Some(last.words.clone()),
@@ -513,6 +579,24 @@ impl State {
 		Some(Act::Close(self.project()?.to_owned(), id))
 	}
 
+	/// `g` on a question: has one that was written to a chat go by its topic,
+	/// as where that chat is not opened any more.
+	pub(super) fn free_question(&mut self) -> Option<Act> {
+		let question = self.question()?;
+		let id = question.id.clone();
+		if question.chat.is_none() || !question.waits {
+			let words = if question.waits {
+				format!("{id} goes by its topic already.")
+			} else {
+				format!("{id} does not wait for the agent.")
+			};
+			self.say(words, true);
+			return None;
+		}
+		let gets = self.who_gets((question.topic.as_deref(), None), false);
+		Some(Act::Free(self.project()?.to_owned(), id, gets))
+	}
+
 	/// `!`: marks the selected question urgent, or takes that back.
 	pub(super) fn turn_urgent(&mut self) -> Option<Act> {
 		let question = self.question()?;
@@ -521,7 +605,8 @@ impl State {
 			self.say(words, true);
 			return None;
 		}
-		let gets = self.who_gets(question.topic.as_deref(), true);
+		let to = (question.topic.as_deref(), question.chat.as_deref());
+		let gets = self.who_gets(to, true);
 		let (id, is_urgent) = (question.id.clone(), !question.is_urgent);
 		let words = if is_urgent {
 			format!("{id} is urgent. {gets}")
@@ -616,7 +701,8 @@ impl State {
 				.contents()
 				.and_then(|all| all.questions.iter().find(|it| it.id == *id));
 			let is_urgent = found.is_some_and(|it| it.is_urgent);
-			let gets = self.who_gets(asking.topic.as_deref(), is_urgent);
+			let to = (asking.topic.as_deref(), asking.chat.as_deref());
+			let gets = self.who_gets(to, is_urgent);
 			match asking.before.clone() {
 				Some(before) => {
 					Act::Change((root, id.clone(), before), text, gets)
@@ -624,9 +710,13 @@ impl State {
 				None => Act::WriteOn(root, id.clone(), text, gets),
 			}
 		} else {
-			let topic = asking.topic.clone();
-			let gets = self.who_gets(topic.as_deref(), is_urgent);
-			Act::Ask(root, topic, (text, is_urgent), gets)
+			let goes = Goes {
+				topic: asking.topic.clone(),
+				chat: asking.chat.clone(),
+			};
+			let to = (goes.topic.as_deref(), goes.chat.as_deref());
+			let gets = self.who_gets(to, is_urgent);
+			Act::Ask(root, goes, (text, is_urgent), gets)
 		})
 	}
 
@@ -669,6 +759,7 @@ mod tests {
 		Question {
 			id: id.to_owned(),
 			topic: topic.map(str::to_owned),
+			chat: None,
 			said: vec![word(Speaker::Person, "Why?", "2026-12-28T10:00:00Z")],
 			is_urgent: false,
 			waits: true,
@@ -825,10 +916,10 @@ mod tests {
 			enter(&mut state, "nHow long?");
 			assert!(state.is_writing());
 			let act = press(&mut state, KeyCode::Enter);
-			let Some(Act::Ask(root, topic, said, gets)) = act else {
+			let Some(Act::Ask(root, goes, said, gets)) = act else {
 				panic!("it is put down");
 			};
-			assert_eq!((&*root, topic.as_deref()), (ROOT, Some("T-1")));
+			assert_eq!((&*root, goes.topic.as_deref()), (ROOT, Some("T-1")));
 			assert_eq!(said, ("How long?".to_owned(), false));
 			assert!(gets.contains("S-1 \"Dec 28\" in export"), "{gets}");
 		}
@@ -837,8 +928,8 @@ mod tests {
 		enter(&mut state, "n! Now?");
 		let act = press(&mut state, KeyCode::Enter);
 		let said = ("Now?".to_owned(), true);
-		assert!(matches!(act, Some(Act::Ask(_, Some(topic), one, _))
-			if topic == "T-2" && one == said));
+		assert!(matches!(act, Some(Act::Ask(_, goes, one, _))
+			if goes.topic.as_deref() == Some("T-2") && one == said));
 		let mut state = State::new(None);
 		enter(&mut state, "n");
 		assert!(!state.is_writing() && state.notice.is_some());
@@ -1051,13 +1142,13 @@ mod tests {
 			for _ in 0..tabs {
 				press(&mut state, KeyCode::Tab);
 			}
-			let Some(Act::Ask(_, topic, (words, _), _)) =
+			let Some(Act::Ask(_, goes, (words, _), _)) =
 				press(&mut state, KeyCode::Enter)
 			else {
 				panic!("it is put down");
 			};
 			assert_eq!(words, "How?");
-			topic
+			goes.topic
 		};
 		let first = Some("T-1".to_owned());
 		let second = Some("T-2".to_owned());
@@ -1080,7 +1171,7 @@ mod tests {
 	#[test]
 	fn it_is_said_who_gets_one() {
 		let mut state = view(Vec::new());
-		let gets = |state: &State, topic| state.who_gets(topic, false);
+		let gets = |state: &State, topic| state.who_gets((topic, None), false);
 		assert_eq!(
 			gets(&state, Some("T-1")),
 			"No chat is open in topic export: the next one there gets it."
@@ -1153,14 +1244,61 @@ mod tests {
 		state.key(enter);
 		assert_eq!(state.to_plan_row.take().as_deref(), Some("P-2 D"));
 		assert!(state.is_open);
-		state.ask_about(Some("W-05 (One place)"), Some("import"));
+		state.ask_about(Some("W-05 (One place)"), Some("import"), None);
 		assert!(state.typed().is_empty(), "nothing is typed yet");
 		state.paste("! Why?");
 		let sent = state.key(enter);
-		let Some(Act::Ask(_, topic, (text, is_urgent), _)) = sent else {
+		let Some(Act::Ask(_, goes, (text, is_urgent), _)) = sent else {
 			panic!("it is asked: {sent:?}");
 		};
 		assert_eq!(text, "About W-05 (One place): Why?");
-		assert!(is_urgent && topic.as_deref() == Some("T-2"));
+		assert!(is_urgent && goes.topic.as_deref() == Some("T-2"));
+		assert_eq!(goes.chat, None);
+	}
+
+	/// Where the person looks at the work of one chat, that one gets it.
+	#[test]
+	fn one_for_a_chat_goes_there_whatever_its_topic() {
+		let begin = || {
+			let mut state = view(Vec::new());
+			state.chats = vec![chat("S-1"), chat("S-2")];
+			state.ask_about(None, None, Some(("chat of S-2", "Zed trial")));
+			state.paste("Why?");
+			state
+		};
+		let send = |state: &mut State| {
+			let sent = state.key(KeyEvent::from(KeyCode::Enter));
+			let Some(Act::Ask(_, goes, _, gets)) = sent else {
+				panic!("it is asked: {sent:?}");
+			};
+			(goes.topic, goes.chat, gets)
+		};
+		let to = Some("chat of S-2".to_owned());
+		let second = Some("T-2".to_owned());
+		let mut state = begin();
+		let (topic, chat, gets) = send(&mut state);
+		assert_eq!((topic, chat), (second.clone(), to.clone()));
+		assert!(gets.contains("S-2"), "{gets}");
+		// Tab has it go by the topic, on through all, and back to the chat.
+		let mut state = begin();
+		press(&mut state, KeyCode::Tab);
+		let (topic, chat, _) = send(&mut state);
+		assert_eq!((topic, chat), (Some("T-1".to_owned()), None));
+		let mut state = begin();
+		for _ in 0..4 {
+			press(&mut state, KeyCode::Tab);
+		}
+		let (topic, chat, _) = send(&mut state);
+		assert_eq!((topic, chat), (second, to.clone()));
+		// One that is closed gets it later, unless the person says otherwise.
+		let mut one = question("Q-1", Some("T-1"));
+		one.chat = Some("gone".to_owned());
+		let mut state = view(vec![one.clone()]);
+		state.chats = vec![self::chat("S-1")];
+		assert!(state.whose_turn(&one).contains("is not open"));
+		state.show("Q-1", None);
+		let act = press(&mut state, KeyCode::Char('g'));
+		assert!(matches!(act, Some(Act::Free(_, id, gets))
+			if id == "Q-1" && gets.contains("S-1")));
 	}
 }

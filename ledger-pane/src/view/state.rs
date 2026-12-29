@@ -17,7 +17,7 @@ use ratatui::{
 
 use tool_screen::Unsent;
 
-use self::questions::{Asking, Changing};
+use self::questions::{Asking, Changing, Goes};
 use super::{
 	ask::Told,
 	field::{Field, Laid},
@@ -423,9 +423,9 @@ pub(crate) enum Act {
 	Named(String, Vec<String>),
 	/// To open this one.
 	File(FilePlace),
-	/// To put down a question in a topic of the project's: its words, and
+	/// To put down a question of the project's: where it goes, its words, and
 	/// whether it is urgent. Then comes who gets it, in a sentence.
-	Ask(String, Option<String>, (String, bool), String),
+	Ask(String, Goes, (String, bool), String),
 	/// To write these words on a question of the project's; then comes who gets
 	/// them.
 	WriteOn(String, String, String, String),
@@ -434,6 +434,9 @@ pub(crate) enum Act {
 	Change(Changing, String, String),
 	/// To close a question of the project's.
 	Close(String, String),
+	/// To have a question that was written to one chat go by its topic; then
+	/// comes who gets it.
+	Free(String, String, String),
 	/// To mark a question of the project's as urgent or not, and what to say
 	/// then.
 	Urgent(String, String, bool, String),
@@ -1894,6 +1897,9 @@ impl State {
 				return Some(Act::Batch(is_on));
 			}
 			KeyCode::Char('w') => return self.take_back(),
+			KeyCode::Char('g') if self.question().is_some() => {
+				return self.free_question();
+			}
 			KeyCode::Char('g') => self.give(),
 			KeyCode::Char('n') => self.ask(),
 			KeyCode::Char('c') => return self.close_question(),

@@ -68,6 +68,9 @@ pub(crate) enum To {
 		about: Option<String>,
 		/// The topic of the work here.
 		topic: Option<String>,
+		/// The chat that it is for, by its ID and name, where the work of one
+		/// is shown alone.
+		chat: Option<(String, String)>,
 	},
 	/// Some reviews and no others.
 	Reviews {
@@ -127,8 +130,9 @@ impl Shown for LedgerScreen {
 	fn come(&mut self, to: &To) {
 		match to {
 			To::Item { name, topic } => self.show(name, topic.as_deref()),
-			To::Ask { about, topic } => {
-				self.ask_about(about.as_deref(), topic.as_deref());
+			To::Ask { about, topic, chat } => {
+				let chat = chat.as_ref().map(|(id, name)| (&**id, &**name));
+				self.ask_about(about.as_deref(), topic.as_deref(), chat);
 			}
 			To::Reviews { .. } => {}
 		}

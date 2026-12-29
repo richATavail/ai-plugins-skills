@@ -276,6 +276,9 @@ pub struct Question {
 	pub id: String,
 	/// The topic it is in, by ID; `None` for none.
 	pub topic: Option<String>,
+	/// The Claude chat that the person wrote it to, by its ID; `None` where it
+	/// goes by its topic.
+	pub chat: Option<String>,
 	/// All that was said, the question itself first.
 	pub said: Vec<Word>,
 	/// Whether it goes to the agent at once.

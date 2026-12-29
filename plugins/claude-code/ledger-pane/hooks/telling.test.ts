@@ -9,6 +9,7 @@ const question = (overrides: Partial<Question> = {}): Question => ({
   project: '/work/app',
   id: 'Q-4KD2',
   topic: 'T-0001',
+  chat: null,
   said: [{ who: 'person', words: 'Why?', isAsking: false, at: AT }],
   isUrgent: false,
   waits: true,
@@ -50,6 +51,18 @@ describe('which chat gets a question', () => {
     // At one moment it is still only one of the two.
     expect(isDue({}, [chat('other')])).toBe(true)
     expect(isDue({}, [me], chat('other'))).toBe(false)
+  })
+
+  test('is the one that it was written to, and no other', () => {
+    expect(isDue({ chat: 'me', topic: 'T-0002' }, [chat('other', { used: 9, topic: 'T-0002', leads: true })])).toBe(true)
+    // Also under a name it had before.
+    expect(isDue({ chat: 'old' }, [], chat('me', { carries: ['old'] }))).toBe(true)
+    expect(isDue({ chat: 'other' }, [chat('other')])).toBe(false)
+    // Closed, it may be opened again.
+    expect(isDue({ chat: 'other', topic: null })).toBe(false)
+    expect(isDue({ chat: 'me', project: '/work/other' })).toBe(false)
+    expect(waitsFor(question({ chat: 'other' }), me, [], new Map())).toContain('the chat that the person wrote it to')
+    expect(waitsFor(question({ chat: 'me' }), me, [], new Map())).toBe(null)
   })
 
   test('is told once, and again when it lost it or the person wrote more', () => {

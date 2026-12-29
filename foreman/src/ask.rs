@@ -2432,6 +2432,8 @@ impl Asking {
 		let write = self.store.write()?;
 		session::give(&write, &self.project, (&from, &self.session), self.now)?;
 		write.commit()?;
+		let chats = (&*from, &*self.session);
+		ledger::pass_questions(&self.home, &self.project, chats);
 		let page = self.page(false, true)?;
 		Ok(json!({
 			"text": format!("This session has the work of the {whose} now."),

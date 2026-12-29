@@ -273,9 +273,11 @@ fn perform(
 		| Act::Named(..)
 		| Act::File(_)
 		| Act::Promote(..) => Done::Quietly,
-		Act::Ask(root, topic, (words, is_urgent), gets) => {
-			let (project, topic) = (project_at(root), topic.as_deref());
-			let id = ledger.put_question(&project, topic, words, *is_urgent)?;
+		Act::Ask(root, goes, (words, is_urgent), gets) => {
+			let to = (goes.topic.as_deref(), goes.chat.as_deref());
+			let project = project_at(root);
+			let id =
+				ledger.put_question_for(&project, to, words, *is_urgent)?;
 			Done::Yes(format!("{id} is put down. {gets}"))
 		}
 		Act::WriteOn(root, id, words, gets) => {
@@ -290,6 +292,13 @@ fn perform(
 				Done::Yes(format!("Changed {id}. {gets}"))
 			} else {
 				Done::Given
+			}
+		}
+		Act::Free(root, id, gets) => {
+			if ledger.free_question(root, id)? {
+				Done::Yes(format!("{id} goes by its topic now. {gets}"))
+			} else {
+				gone(id)
 			}
 		}
 		Act::Close(root, id) => {
@@ -576,12 +585,17 @@ impl LedgerScreen {
 	}
 
 	/// Begins a question of the person's to the agent, on what they had selected
-	/// in the view that this one is a part of, and in the topic of this name.
-	/// Text that was being typed is put aside, for the item that it was typed
+	/// in the view that this one is a part of: for this chat, by its ID and what
+	/// it is called, or else in the topic of this name. Text that was being typed is put aside, for the item that it was typed
 	/// for.
-	pub fn ask_about(&mut self, about: Option<&str>, topic: Option<&str>) {
+	pub fn ask_about(
+		&mut self,
+		about: Option<&str>,
+		topic: Option<&str>,
+		chat: Option<(&str, &str)>,
+	) {
 		self.look_at_ledger();
-		self.state.ask_about(about, topic);
+		self.state.ask_about(about, topic, chat);
 	}
 
 	/// The row of the plan that the person went to from its question, once, as

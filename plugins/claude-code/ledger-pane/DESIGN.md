@@ -201,6 +201,11 @@ ledger Enter on an open question leads to that row, and `n` on foreman's board b
   one used last. A chat that nobody has used yet gets none. For this a chat's sign (§5.6) also says
   its topic, when its last turn began, whether agents worked for it, and whether a turn is running,
   by which the terminal view says whose turn it is.
+- One that the person wrote to a certain chat goes to that one alone, whatever topic either is in.
+  Only foreman's view puts such a thread down, where the person has it show the work of one chat. While
+  that chat is closed it waits, as the chat may be opened again; the person can have it go by its topic
+  (`g` in the program's view), and foreman passes it on with the chat's work. A plugin from before
+  schema 8 does not know of this and gives it by the topic.
 - What Claude Code does not take waits for the end of the next turn, as an answer does. Where a
   message that was to bring one is not taken, it waits again.
 
@@ -1175,7 +1180,7 @@ project would be two. The rule is a shared case (`contract/ledger-pane/paths`).
 The home folder is `HOME`, but on Windows `USERPROFILE` before it, as for the
 program run by itself: a Unix shell there may set `HOME` to a folder of its own.
 
-**Schema (v6).**
+**Schema (v8).**
 
 ```sql
 CREATE TABLE compatibility (      -- one row
@@ -1274,6 +1279,7 @@ CREATE TABLE questions (           -- what the person asks the agent (§3.3)
   project    TEXT NOT NULL,
   id         TEXT NOT NULL,        -- Q-XXXX
   topic      TEXT,                 -- null: none; a topic that is gone counts as none
+  chat       TEXT,                 -- the Claude chat it was written to; null: by its topic
   is_urgent  INTEGER NOT NULL,
   bead       TEXT,                 -- the bead it became
   plan_row   TEXT,                 -- the row of foreman's plan with that bead, in foreman's words

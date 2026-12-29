@@ -101,11 +101,12 @@ export const questionDetail = (question: Question, beadStatus: string, gets: str
 
 /**
  * Who gets a question, and when, as far as this chat can tell: it knows of
- * itself, and that it is there.
+ * itself, and that it is there. `isForOne` says that it was written to one chat.
  */
-export const whoGets = (isHere: boolean, topic: string | null, isUrgent: boolean): string => {
+export const whoGets = (isHere: boolean, topic: string | null, isUrgent: boolean, isForOne = false): string => {
   const when = isUrgent ? 'at once' : 'with its next message or once it is idle for 2 minutes'
   if (isHere) return `This chat gets it, ${when}.`
+  if (isForOne) return `The chat you wrote it to gets it, ${when}, or once that is open again.`
 
   return topic === null
     ? `A chat of this project gets it, ${when}, or the next one if none is open.`

@@ -43,7 +43,7 @@ pub use questions::Reply;
 
 /// The schema this program reads and writes, which the file keeps as its
 /// `user_version`.
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 
 /// How long to wait for another program's transaction.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -137,8 +137,12 @@ PRAGMA user_version = 4;
 const FIRST_STEP: i64 = 4;
 
 /// What each later schema added to the one before it, from [`FIRST_STEP`] on.
-const STEPS: [&str; 3] =
-	[BATCH_TABLES, questions::QUESTION_TABLES, questions::HOLDING];
+const STEPS: [&str; 4] = [
+	BATCH_TABLES,
+	questions::QUESTION_TABLES,
+	questions::HOLDING,
+	questions::RECEIVER,
+];
 
 /// What the fifth schema added to the fourth. `held_answers` has the answers
 /// of a batch, apart from the events so that nothing an agent reads, and no

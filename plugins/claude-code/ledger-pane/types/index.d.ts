@@ -135,6 +135,8 @@ export type Question = {
   id: string
   // The topic's ID; null for none, and where that topic is gone.
   topic: string | null
+  // The Claude chat that the person wrote it to, which alone gets it; null where it goes by its topic.
+  chat: string | null
   // All that was said, the question itself first.
   said: QuestionWords[]
   isUrgent: boolean

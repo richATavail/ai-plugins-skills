@@ -70,7 +70,7 @@ export const runnerOn =
   }
 
 /** The schema this module reads and writes, kept as the database's `user_version`. */
-export const SCHEMA_VERSION = 7
+export const SCHEMA_VERSION = 8
 
 /**
  * The oldest schema whose tools can use a database of {@link SCHEMA_VERSION},
@@ -288,6 +288,15 @@ ALTER TABLE questions ADD COLUMN held_until TEXT;
 `
 
 /**
+ * What the eighth schema added: the Claude chat that the person wrote a
+ * question to, null where it goes by its topic. Only foreman's view puts it
+ * down. A tool from before does not know of that and gives it by the topic.
+ */
+const RECEIVER = `
+ALTER TABLE questions ADD COLUMN chat TEXT;
+`
+
+/**
  * Every table, for a database new to this module. `projects` names each
  * project once; `items` holds both kinds, a ticket's row caching what its
  * tracker last said of it; `events` records every change with who made it, and
@@ -307,7 +316,7 @@ ${EVENTS_INDEX}
 ${COMPATIBILITY}
 ${BATCH_TABLES}
 ${QUESTION_TABLES}
-${HOLDING}
+${HOLDING}${RECEIVER}
 `
 
 /**
@@ -524,6 +533,9 @@ COMMIT;`)
     case 6:
       await run(`BEGIN IMMEDIATE;${HOLDING}PRAGMA user_version = 7;COMMIT;`)
       return
+    case 7:
+      await run(`BEGIN IMMEDIATE;${RECEIVER}PRAGMA user_version = 8;COMMIT;`)
+      return
     default:
       throw new LedgerDbError(`the database has schema ${version}, which no version of this plugin wrote`)
   }
@@ -727,7 +739,7 @@ const isChangeable = (v: string): string => `questions.closed_at IS NULL AND EXI
  */
 const questionsWhere = (where: string): string => `SELECT json_group_array(json(one)) FROM (SELECT json_object('project', project, 'id', id,
     'topic', (SELECT topics.id FROM topics WHERE topics.project = questions.project AND topics.id = questions.topic),
-    'isUrgent', is_urgent, 'waits', ${QUESTION_WAITS}, 'isNew', ${QUESTION_IS_NEW}, 'bead', bead, 'planRow', plan_row,
+    'chat', chat, 'isUrgent', is_urgent, 'waits', ${QUESTION_WAITS}, 'isNew', ${QUESTION_IS_NEW}, 'bead', bead, 'planRow', plan_row,
     'toldTo', told_to, 'told', told, 'isTold', told >= ${LAST_WORDS}, 'isHeld', ${QUESTION_IS_HELD}, 'createdAt', created_at, 'closedAt', closed_at,
     'said', json((SELECT json_group_array(json_object('who', who, 'words', words, 'isAsking', is_asking, 'at', at)) FROM (
       SELECT who, words, is_asking, at FROM question_words AS w
@@ -830,6 +842,7 @@ const toQuestion = (row: Record<string, unknown>): Question => ({
   project: String(row.project),
   id: String(row.id),
   topic: textOrNull(row.topic),
+  chat: textOrNull(row.chat),
   said: (row.said as Record<string, unknown>[]).map(
     (one): QuestionWords => ({
       who: one.who === 'person' ? 'person' : 'agent',

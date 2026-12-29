@@ -257,12 +257,12 @@ fn nothing_is_written_to_a_ledger_upgraded_meanwhile() {
 	let mut ledger = held.ledger();
 	held.raw()
 		.execute_batch(
-			"UPDATE compatibility SET oldest_reader = 8;
-			 PRAGMA user_version = 8;",
+			"UPDATE compatibility SET oldest_reader = 9;
+			 PRAGMA user_version = 9;",
 		)
 		.expect("the version can be set");
 	let refused = ledger.open_decision(&project(), None, "Which?", &[]);
-	assert!(matches!(refused, Err(LedgerError::Newer(8))));
+	assert!(matches!(refused, Err(LedgerError::Newer(9))));
 	assert_eq!(count(&held, "items"), 0);
 }
 

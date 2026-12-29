@@ -140,6 +140,9 @@ until you close it.
 - **Which chat:** one that is open in the question's topic. Of several, the one whose agents work for it, else the one you
   used last. With none open, the next one there. The field and each question say who gets it, and
   whether that chat works now; Tab in the field changes the topic.
+- **To write to one chat,** pick that chat in [foreman's view](../plugins/claude-code/foreman/README.md#several-chats-in-one-project)
+  (`T`) and press `n`: it goes to that one, whatever topic it is in. If that chat is closed, the thread waits until it is open again,
+  or `g` on the thread has it go by its topic. When the chat's work goes to another in foreman, so do its threads.
 - **Enter** shows all that was said. `r` replies, and so does a click on
   `r reply` beneath the answer: the question waits again, and all that is said stays together as one thread. A long one
   opens at its newest message. `c` closes it, which only you can do.

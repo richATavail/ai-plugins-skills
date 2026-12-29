@@ -249,6 +249,16 @@ pub fn take_questions(
 	(!taken.is_empty()).then(|| telling::words(&taken))
 }
 
+/// Has the person's questions that were written to one chat go to the one that
+/// has its work now. Where the ledger cannot be reached they stay with the
+/// first, and the person can have them go by their topic.
+pub fn pass_questions(home: &Path, project: &str, (from, to): (&str, &str)) {
+	let project = project_named(project);
+	if let Ok(Some(mut ledger)) = Ledger::open_as_it_is(&database(home)) {
+		let _ = ledger.pass_questions(&project, from, to);
+	}
+}
+
 /// Has the person's questions that became beads show the row of the plan each
 /// is in: `rows` gives, for these beads, what each row is called, or `None`
 /// where that is not known now, and then all is left as it is. So it is where

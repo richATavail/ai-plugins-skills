@@ -65,6 +65,14 @@ ALTER TABLE questions ADD COLUMN held_until TEXT;
 PRAGMA user_version = 7;
 ";
 
+/// What the eighth schema added to the seventh: the Claude chat that the person
+/// wrote a question to, by its ID; null where it goes by its topic. A program
+/// from before does not know of that and gives it by the topic.
+pub(super) const RECEIVER: &str = "
+ALTER TABLE questions ADD COLUMN chat TEXT;
+PRAGMA user_version = 8;
+";
+
 /// The last place of what was said on the row of `questions` around it.
 const LAST: &str = "(SELECT MAX(w.place) FROM question_words AS w
   WHERE w.project = questions.project AND w.question = questions.id)";
@@ -146,6 +154,7 @@ fn question(row: &Row<'_>) -> rusqlite::Result<Question> {
 	Ok(Question {
 		id: row.get("id")?,
 		topic: row.get("topic")?,
+		chat: row.get("chat")?,
 		said: Vec::new(),
 		is_urgent: row.get("is_urgent")?,
 		waits: row.get("waits")?,
@@ -172,7 +181,7 @@ pub(super) fn all(
 			"SELECT id, (SELECT topics.id FROM topics
 			   WHERE topics.project = questions.project
 			     AND topics.id = questions.topic) AS topic,
-			   is_urgent, bead, plan_row, told_to, created_at, closed_at,
+			   chat, is_urgent, bead, plan_row, told_to, created_at, closed_at,
 			   {WAITS} AS waits, {IS_NEW} AS is_new,
 			   told, told >= {LAST} AS is_told,
 			   {IS_HELD} AS is_held
@@ -213,6 +222,21 @@ impl Ledger {
 		words: &str,
 		is_urgent: bool,
 	) -> Result<String> {
+		self.put_question_for(project, (topic, None), words, is_urgent)
+	}
+
+	/// The same with the chat that it is for, whichever topic that is in; `None`
+	/// where it goes by its topic.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn put_question_for(
+		&mut self,
+		project: &Project,
+		(topic, chat): (Option<&str>, Option<&str>),
+		words: &str,
+		is_urgent: bool,
+	) -> Result<String> {
 		let at = now();
 		let transaction = self.write()?;
 		transaction.execute(
@@ -224,9 +248,9 @@ impl Ledger {
 			let id = short_id('Q');
 			let made = transaction.execute(
 				"INSERT INTO questions (project, id, topic, is_urgent,
-				   created_at)
-				 VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT DO NOTHING",
-				(&project.root, &id, topic, is_urgent, &at),
+				   created_at, chat)
+				 VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT DO NOTHING",
+				(&project.root, &id, topic, is_urgent, &at, chat),
 			)?;
 			if made == 1 {
 				break id;
@@ -508,6 +532,37 @@ impl Ledger {
 		let read = i64::try_from(read).unwrap_or(i64::MAX);
 		let set = format!("seen = :given WHERE seen < :given AND {IS_NEW}");
 		self.change_question((project, id), &set, &[(":given", &read)])
+	}
+
+	/// Has a question that was written to one chat go by its topic. Returns
+	/// whether it was.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn free_question(&mut self, project: &str, id: &str) -> Result<bool> {
+		let set = "chat = NULL WHERE chat IS NOT NULL";
+		self.change_question((project, id), set, &[])
+	}
+
+	/// Has the open questions that were written to a chat go to the one that
+	/// went on with its work. Returns how many.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn pass_questions(
+		&mut self,
+		project: &str,
+		from: &str,
+		to: &str,
+	) -> Result<usize> {
+		let transaction = self.write()?;
+		let count = transaction.execute(
+			"UPDATE questions SET chat = ?3
+			 WHERE project = ?1 AND chat = ?2 AND closed_at IS NULL",
+			(project, from, to),
+		)?;
+		transaction.commit()?;
+		Ok(count)
 	}
 
 	/// The questions of a project that wait for the agent, the oldest first; of

@@ -115,7 +115,7 @@ import { OFF_WORDS, SWITCH_FILE, switchIn, switchedWords } from './switch.ts'
 import { COPY_FOLDER, terminalWords } from './terminal.ts'
 import { ANSWER_SCHEMA, answerRequest, beadOf, changeable, isLate, questionDetail, questionRow, replyWords, typedQuestion, whoGets } from './questions.ts'
 import { PAUSE_MS, dueFor, isAnothers, newFrom, readSign, toldText, waitsFor } from './telling.ts'
-import type { ChatSign, Coming } from './telling.ts'
+import type { ChatSign, Coming, Place } from './telling.ts'
 import { TICKET_SCHEMA, ticketDetail, ticketRequest } from './tickets.ts'
 import type { TicketRequest } from './tickets.ts'
 import { NO_SETTINGS, commandFor, isCheckable, liveTrackersOf, parseTrackers, plainContent, plainLine, plainReason, plainText, readContent, readStatus, ticketsToCheck } from './trackers.ts'
@@ -2398,22 +2398,23 @@ async function cancelAsking($: EngineInterface): Promise<void> {
   await holdBack($)
 }
 
-/** Whether a question of this topic goes to this chat, as far as it can tell. */
-const isForThisChat = (ledger: Ledger, current: SessionKey | null, project: string, topic: string | null): boolean =>
-  current !== null && current.project === project && topicAt(ledger, { tier: 'session', ...current }) === topic
+/** Whether a question that goes there comes to this chat, as far as it can tell. */
+async function isForThisChat($: EngineInterface, ledger: Ledger, to: Place): Promise<boolean> {
+  const current = await read($, currentAtom)
+  if (current === null || current.project !== to.project) return false
+  const [at, id] = [await $.clock.now(), await $.session.id()]
+  const me = ownSign(id, to.project, at)
+  if (to.chat !== null) return id === to.chat || me.carries.includes(to.chat)
+  if (topicAt(ledger, { tier: 'session', ...current }) !== to.topic) return false
 
-/** Who gets a question of this topic, in a sentence. */
-async function getsWords($: EngineInterface, project: string, topic: string | null, isUrgent: boolean): Promise<string> {
-  const ledger = await ledgerOf($)
-  const name = ledger.topics.find(one => one.project === project && one.id === topic)?.name ?? null
-  const isHere = isForThisChat(ledger, await read($, currentAtom), project, topic) && !(await isForAnother($, project, topic))
-  return whoGets(isHere, name, isUrgent)
+  return !isAnothers({ ...me, topic: to.topic }, await otherChats($, id, at), to)
 }
 
-/** Whether another chat that is open gets a question of this topic, and not this one. */
-async function isForAnother($: EngineInterface, project: string, topic: string | null): Promise<boolean> {
-  const [at, id] = [await $.clock.now(), await $.session.id()]
-  return isAnothers({ ...ownSign(id, project, at), topic }, await otherChats($, id, at), { project, topic })
+/** Who gets a question that goes there, in a sentence. */
+async function getsWords($: EngineInterface, to: Place, isUrgent: boolean): Promise<string> {
+  const ledger = await ledgerOf($)
+  const name = ledger.topics.find(one => one.project === to.project && one.id === to.topic)?.name ?? null
+  return whoGets(await isForThisChat($, ledger, to), name, isUrgent, to.chat !== null)
 }
 
 /**
@@ -2441,17 +2442,19 @@ async function submitAsking($: EngineInterface, asking: Asking, text: string): P
     const run = runner($)
     if (asking.of === null) {
       const id = await store.putQuestion(run, { project: asking.project, topic: asking.topic, ...typed }, now())
-      said = `${id} is put down. ${await getsWords($, asking.project, asking.topic, typed.isUrgent)}`
+      said = `${id} is put down. ${await getsWords($, { ...asking, chat: null }, typed.isUrgent)}`
     } else {
       const key = { project: asking.project, id: asking.of }
-      const isUrgent = (await questionOf($, key))?.isUrgent === true
+      const known = await questionOf($, key)
+      const isUrgent = known?.isUrgent === true
+      const to = { ...asking, chat: known?.chat ?? null }
       if (asking.before !== undefined) {
         isGiven = !(await store.changeQuestionWords(run, key, asking.before, typed.words, now()))
         // It is held back no more either way.
         heldMessage = null
-        if (!isGiven) said = `Changed ${asking.of}. ${await getsWords($, asking.project, asking.topic, isUrgent)}`
+        if (!isGiven) said = `Changed ${asking.of}. ${await getsWords($, to, isUrgent)}`
       } else said = (await store.writeOnQuestion(run, key, typed.words, now()))
-        ? `Written on ${asking.of}. ${await getsWords($, asking.project, asking.topic, isUrgent)}`
+        ? `Written on ${asking.of}. ${await getsWords($, to, isUrgent)}`
         : `${asking.of} is not in the ledger any more.`
     }
   } catch (error) {
@@ -2505,7 +2508,7 @@ const turnUrgent = ($: EngineInterface): Promise<void> =>
     if (!(await store.markUrgent(run, question, !question.isUrgent))) return null
     return question.isUrgent
       ? `${question.id} is not urgent any more.`
-      : `${question.id} is urgent. ${await getsWords($, question.project, question.topic, true)}`
+      : `${question.id} is urgent. ${await getsWords($, question, true)}`
   })
 
 /** p: asks whether to make a bead of the selected question. */
@@ -3496,7 +3499,7 @@ export const register: Register = (on, options) => {
     const beading = await read($, beadingAtom)
     const opened = await read($, openedAtom)
     const openedQuestion = opened === null ? undefined : ledger.questions.find(one => isSameQuestion(opened, one))
-    const isOpenedAnothers = openedQuestion?.waits === true && (await isForAnother($, openedQuestion.project, openedQuestion.topic))
+    const isOpenedOurs = openedQuestion?.waits === true && (await isForThisChat($, ledger, openedQuestion))
     const isAskingShown = await read($, askingShownAtom)
     const isPromptOpen = await read($, promptOpenAtom)
     const path = (await read($, pathAtom)) ?? homePath(ledger, current)
@@ -3983,7 +3986,7 @@ export const register: Register = (on, options) => {
         const key: RowKey = { row: 'question', project: question.project, id: question.id }
         const row = <Button plain key={JSON.stringify(key)} label={`${mark(key)}${questionRow(question, beadStatus(question), askedAt)}`} onPress={() => press($, key)} />
         if (opened === null || !isSameQuestion(opened, question)) return row
-        const gets = whoGets(isForThisChat(ledger, current, question.project, question.topic) && !isOpenedAnothers, topicName(question), question.isUrgent)
+        const gets = whoGets(isOpenedOurs, topicName(question), question.isUrgent, question.chat !== null)
         return (
           <Box key={`${JSON.stringify(key)}+detail`} flexDirection="column">
             {row}
