@@ -1,4 +1,4 @@
-import { expect, mock, test } from 'claude-code/testing'
+import { describe, expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
@@ -504,6 +504,71 @@ test('after a compaction the page comes first, in one turn with the news that wa
   await clock.advance(TICK_MS)
   expect(it.prompts.length).toBe(1)
   expect(it.prompts[0]).toMatch(/^You asked to be compacted[^]*THE PAGE[^]*An agent is filling up\.$/)
+})
+
+describe('where Claude Code compacts no session for a plugin', () => {
+  /** A session that asked to be compacted, and whose turn is over. `command` is what `/compact` does there. */
+  const asked = async ($: Engine, on: On, command: (it: World, words: string) => Promise<void>, answer: World['answer'] = world().answer) => {
+    const it = world({
+      answer,
+      compact: () => {
+        // The first is the plugin's own.
+        if (it.compacted.length === 1) throw new Error('not available in a headless session yet')
+        return { messages: [SUMMARY] }
+      },
+    })
+    const clock = stand(on, it)
+    const ran: string[] = []
+    on('command.run', { command: 'compact' }, async (_$, e) => {
+      ran.push(e.args)
+      await command(it, e.args)
+      return {}
+    })
+    await start($)
+    const end = await turn($)
+    await $.tool.call({ tool: 'mcp__foreman__compact', keep: 'my rules' } as never)
+    await end()
+    await clock.advance(1000)
+    return { clock, it, ran }
+  }
+  const compacts = ($: Engine) => async (_it: World, words: string) => {
+    await $.session.compact({ trigger: 'manual', instructions: words, messages: [SUMMARY] } as never)
+  }
+
+  test('its command does it, the page comes once, and the session goes on', async ($, on) => {
+    const { clock, it, ran } = await asked($, on, compacts($))
+    expect(ran).toEqual(['my rules'])
+    expect(it.asks.filter(({ what }) => what === 'compacted').length).toBe(1)
+    expect(it.prompts.length).toBe(1)
+    expect(it.prompts[0]).toContain('Go on with what you said comes next.')
+    expect(it.prompts[0]).not.toContain('THE PAGE')
+    await clock.advance(10 * TICK_MS)
+    expect(ran.length).toBe(1)
+    expect(it.prompts.length).toBe(1)
+  })
+
+  test('where that does not either, the person is to be asked to type it', async ($, on) => {
+    const { it } = await asked($, on, async () => {})
+    expect(it.prompts.length).toBe(1)
+    expect(it.prompts[0]).toContain('You could not be compacted:')
+    expect(it.prompts[0]).toContain('Ask the person to type this')
+    expect(it.prompts[0]).toContain('/compact my rules')
+  })
+
+  test('and where it fails', async ($, on) => {
+    const { it } = await asked($, on, async () => {
+      throw new Error('no such command')
+    })
+    expect(it.prompts[0]).toContain('/compact my rules')
+  })
+
+  test('a compaction that a hook refused is told as that', async ($, on) => {
+    const { it } = await asked($, on, async its => {
+      its.compact = () => ({ skip: 'a hook of theirs' })
+      await compacts($)(its, 'my rules')
+    })
+    expect(it.prompts[0]).toContain('You were not compacted: a hook of theirs')
+  })
 })
 
 test('the size of before a compaction is not passed on after it', async ($, on) => {

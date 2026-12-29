@@ -45,7 +45,9 @@ After a change to the program, `./check.sh` in `foreman/`.
 ## Things to know
 
 - A message added in `session.compact` needs `toolUses: []`. Without it Claude Code leaves it out, without a word.
-- A plugin's own `session.compact` hook does not hear a compaction that the plugin asked for.
+- A plugin's own `session.compact` hook does not hear a compaction that the plugin asked for with `$.session.compact`. That
+  call is refused in SDK sessions, as in Zed. `$.command.run` with `compact` works there, and the hook hears that one, with
+  the trigger `manual`. Its answer is empty, so only the hook knows whether the session was compacted.
 - After a compaction, Claude Code gives the old size until the next answer comes.
 - After `/clear`, or a resume within the process, no `session.start` comes. `isAnother` sees it by the session's ID.
 - `agent.report` comes when an agent stops, also when it only waits. Its text is the fixed notice or its own words.

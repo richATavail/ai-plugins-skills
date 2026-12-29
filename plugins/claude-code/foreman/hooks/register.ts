@@ -55,6 +55,8 @@ let toKeep: string | null = null
 let isCompacting = false
 // The words on the context's size that go with the next prompt.
 let size: string | null = null
+// What was heard of the last compaction; null for nothing since one was asked for by the command.
+let heard: Heard | null = null
 // The size of before the last compaction. Claude Code gives it until the next answer comes.
 let staleTokens: number | undefined
 // What the session is to be told and could not be yet.
@@ -420,6 +422,26 @@ async function pageAfter($: EngineInterface, trigger: string): Promise<string> {
   }
 }
 
+/** What the session's own hook heard of a compaction: why there was none, and whether the state page went in with it. */
+type Heard = { skip?: string; hasPage: boolean }
+
+/**
+ * Compacts the session with Claude Code's own command, which works where a
+ * plugin's call is refused, as in Zed. Its answer does not say what came of
+ * it: the session's own hook hears that, and adds the state page. Null where it
+ * heard nothing.
+ */
+async function compactByCommand($: EngineInterface, instructions: string): Promise<Heard | null> {
+  heard = null
+  try {
+    await $.command.run({ command: 'compact', args: instructions })
+  } catch (error) {
+    note($, 'compacting by the command', error)
+  }
+
+  return heard
+}
+
 /** Compacts the session as it asked, and has it go on. A turn that began meanwhile is let end first. */
 async function compactNow($: EngineInterface): Promise<void> {
   if (toKeep === null || isTurnRunning || isCompacting) return
@@ -427,11 +449,26 @@ async function compactNow($: EngineInterface): Promise<void> {
   isCompacting = true
   try {
     const { tokens } = (await $.session.usage()).context
-    const { skip } = await $.session.compact({ instructions })
+    let skip: string | undefined
+    let byCommand: Heard | null = null
+    try {
+      skip = (await $.session.compact({ instructions })).skip
+    } catch (error) {
+      // Refused while a turn runs: the end of that one tries again.
+      if (isTurnRunning) return
+      // The command is a turn of its own, whose end is not to begin another.
+      toKeep = null
+      byCommand = await compactByCommand($, instructions)
+      if (byCommand === null) throw error
+      skip = byCommand.skip
+    }
     toKeep = null
     if (await isAnother($)) return
     if (skip !== undefined) {
       untold.push(`You were not compacted: ${skip}. Your context is as it was.`)
+    } else if (byCommand !== null) {
+      const page = byCommand.hasPage ? " Foreman's state page came with it: go by that." : ''
+      untold.unshift(`You asked to be compacted, and it is done.${page} Go on with what you said comes next.`)
     } else {
       staleTokens = tokens
       size = null
@@ -439,11 +476,10 @@ async function compactNow($: EngineInterface): Promise<void> {
       untold.unshift(`You asked to be compacted, and it is done. ${await pageAfter($, 'plugin')}\n\nGo on with what you said comes next.`)
     }
   } catch (error) {
-    // Refused while a turn runs: the end of that one tries again.
-    if (!isTurnRunning) {
-      toKeep = null
-      untold.push(`You could not be compacted: ${reason(error)}. Your context is as it was.`)
-    }
+    toKeep = null
+    untold.push(
+      `You could not be compacted: ${reason(error)}. Your context is as it was. Ask the person to type this, which keeps what you wanted kept, at a moment that suits them:\n\n/compact ${instructions}`,
+    )
   } finally {
     isCompacting = false
   }
@@ -644,10 +680,12 @@ export const register: Register = on => {
     }
     const { tokens } = (await $.session.usage()).context
     const done = await next(e)
+    if (e.trigger !== 'precompute') heard = { hasPage: false, ...(done.skip === undefined ? {} : { skip: done.skip }) }
     if (!isOn || done.skip !== undefined || e.trigger === 'precompute') return done
     staleTokens = tokens
     size = null
     const text = await pageAfter($, e.trigger)
+    heard = { hasPage: text !== '' }
 
     return text === '' ? done : { ...done, messages: [...done.messages, { role: 'user', text, toolUses: [] }] }
   })

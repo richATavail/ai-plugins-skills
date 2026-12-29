@@ -315,8 +315,6 @@ const lost = new Set<string>()
 let isCompacted = false
 // The giving of questions that is under way.
 let telling: Promise<void> | null = null
-// Whether the prompt under way is the one that gives them.
-let isGiving = false
 // The chat's ID and the ledger's files as answers were last sought; null to
 // seek them whatever these are.
 let sought: { id: string; files: string } | null = null
@@ -3013,7 +3011,6 @@ async function giveAsked($: EngineInterface, files: string): Promise<void> {
   const given = await takeAsked($, due, me, names, 'at a pause')
   if (given === null) return
   const isEntering = isTurnRunning || isTurnAwaited
-  isGiving = true
   try {
     const sent = await $.prompt.submit({ text: given.text, ...(isEntering ? { wait: false } : {}) })
     if (sent.drop === undefined) {
@@ -3022,8 +3019,6 @@ async function giveAsked($: EngineInterface, files: string): Promise<void> {
     }
   } catch (error) {
     $.ui.log(`ledger-pane: giving Claude a question: ${String(error)}`, { to: 'debug' })
-  } finally {
-    isGiving = false
   }
   // As with an answer that is not taken: after the next turn.
   isHeldBack = true
@@ -3034,9 +3029,11 @@ async function giveAsked($: EngineInterface, files: string): Promise<void> {
  * Those of the person's questions that go to Claude along with a message this
  * chat gets now, whoever sent it: noted as told to it, with the words, and
  * how to have them wait again where the message is not taken. Null for none.
+ * The plugin's own prompts do not come here: Claude Code keeps them from its
+ * own hook.
  */
 async function askedAlong($: EngineInterface): Promise<{ text: string; putBack: () => Promise<void> } | null> {
-  if (dbPath === null || !isInteractive || isGiving) return null
+  if (dbPath === null || !isInteractive) return null
   const [at, id] = [await $.clock.now(), await $.session.id()]
   const { key, names, questions } = await readAsked($, id, '')
   if (questions.length === 0) return null
