@@ -205,5 +205,14 @@ It checks each plugin's manifest, tests and types against the API of that versio
 Haiku uses them on a made-up project, which costs a little of your subscription; `--no-session` leaves that out. Your own ledger, reviews and
 foreman's record are not touched. For what is broken it prints what Claude Code said.
 
+**It can run by itself,** if you want that. It is off until you turn it on for your checkout:
+
+```bash
+plugins/claude-code/check-claude-code.py --by-itself on     # or off
+```
+
+A chat that starts in this project then tries a version that has not passed yet, in the background. You hear of it only if something
+broke, from Claude with your next message, and at most once a day. The entry goes into `.claude/settings.local.json`, which is yours and not in git.
+
 The `.claude-plugin/types/` folder is written by Claude Code when it loads the
 plugin; git ignores it.

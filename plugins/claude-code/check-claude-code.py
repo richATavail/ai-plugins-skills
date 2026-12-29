@@ -4,19 +4,24 @@
 Claude Code may change what it gives to plugins, and a plugin then fails only
 where somebody uses it. Run this after an update of Claude Code:
 
-    check-claude-code.py             every check, about a minute
-    check-claude-code.py --if-new    only if this version was not checked yet
-    check-claude-code.py --no-session   without the session, which uses a
-                                     little of your subscription (Haiku)
+    check-claude-code.py                  every check, in about 20 seconds
+    check-claude-code.py --if-new         only if this version has not passed yet
+    check-claude-code.py --no-session     without the session, which uses a
+                                          little of your subscription (Haiku)
+    check-claude-code.py --by-itself on   from now on by itself, when a chat
+                                          starts in this project, or off again
+
+It never starts by itself until you turn that on, for your own checkout.
 
 The session uses copies of the plugins, in a folder of its own that is deleted
 at the end, and which are told that your home folder is there. So your ledger,
 your reviews and foreman's record are not touched; that is looked at too, at
-the end. Of your own it writes only the version
-that passed, to ~/.cache/plugins-skills/claude-code-checked.
+the end. Of your own it writes which version passed or failed, to
+~/.cache/plugins-skills, and with --by-itself your settings for this project.
 """
 
 import argparse
+import fcntl
 import json
 import os
 import platform
@@ -27,13 +32,27 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TOP = HERE.parent.parent
-CHECKED = Path.home() / ".cache/plugins-skills/claude-code-checked"
+CACHE = Path.home() / ".cache/plugins-skills"
+CHECKED = CACHE / "claude-code-checked"
+FAILED = CACHE / "claude-code-failed"
+"""The version that failed when it was tried by itself. It is not tried again by itself for a day."""
+OWN_SETTINGS = TOP / ".claude/settings.local.json"
+"""Claude Code's settings of this person for this project, which git ignores."""
+HOOK = {
+    "type": "command",
+    "command": str(HERE / "check-claude-code.py"),
+    "args": ["--at-start"],
+    "async": True,
+    "timeout": 600,
+}
+"""Runs beside the chat, which gets what it says with the person's next message."""
 WITH_PROGRAM = ("ledger-pane", "adversarial-review", "foreman")
 PLUGINS = (*WITH_PROGRAM, "email-guard")
 PATIENCE = 240
@@ -313,26 +332,100 @@ def checks(work: Path, has_session: bool) -> list[Result]:
         return results + (used.result() if used else [])
 
 
-def main() -> int:
-    """Runs the checks and says what came of them; 1 if anything is wrong."""
-    parser = argparse.ArgumentParser(description="Tries the plugins with the Claude Code that is installed here.")
-    parser.add_argument("--if-new", action="store_true", help="only if this version was not checked yet")
-    parser.add_argument("--no-session", action="store_true", help="without the session, and so without the types")
-    parser.add_argument("--keep", action="store_true", help="keep the folder, to look at what the session did")
-    given = parser.parse_args()
-    version = subprocess.check_output(["claude", "--version"], text=True).split()[0]
-    before = CHECKED.read_text().strip() if CHECKED.exists() else None
-    if given.if_new and version == before:
+def start_by_itself(is_on: bool) -> str:
+    """Has every new chat in this project start the check, or no longer. Says what it is now."""
+    settings = json.loads(OWN_SETTINGS.read_text()) if OWN_SETTINGS.exists() else {}
+    events = settings.setdefault("hooks", {})
+    others = [
+        entry
+        for entry in events.get("SessionStart", [])
+        if not any(Path(it.get("command", "")).name == Path(__file__).name for it in entry.get("hooks", []))
+    ]
+    events["SessionStart"] = [*others, {"matcher": "startup|resume", "hooks": [HOOK]}] if is_on else others
+    if not events["SessionStart"]:
+        del events["SessionStart"]
+    if not events:
+        del settings["hooks"]
+    OWN_SETTINGS.parent.mkdir(exist_ok=True)
+    OWN_SETTINGS.write_text(json.dumps(settings, indent=2) + "\n")
+    if is_on:
+        return "On: a chat that starts in this project checks a version of Claude Code that has not passed yet."
+    return "Off: it runs only when you start it."
+
+
+def is_due(version: str) -> bool:
+    """Whether a chat that starts is to try this version: not one that passed, nor one that failed today."""
+    if CHECKED.exists() and CHECKED.read_text().strip() == version:
+        return False
+    if not FAILED.exists() or FAILED.read_text().strip() != version:
+        return True
+    return time.time() - FAILED.stat().st_mtime > 24 * 60 * 60
+
+
+def at_start() -> int:
+    """The check as a chat starts it. It says nothing, but for what broke, as Claude Code takes it from a hook."""
+    version = version_here()
+    if not is_due(version):
         return 0
-    print(f"Claude Code {version}, last checked: {before or 'none'}", flush=True)
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with (CACHE / "claude-code-check.lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return 0  # Another chat does it.
+        broken = [(what, wrong) for what, wrong in tried(True, False) if wrong is not None]
+        if not broken:
+            CHECKED.write_text(version + "\n")
+            return 0
+        FAILED.write_text(version + "\n")
+    told = "\n".join(f"- {what}: {wrong[:500]}" for what, wrong in broken[:8])
+    words = (
+        f"The plugins of this project were tried with Claude Code {version}, which is new here. Checks that failed: "
+        f"{len(broken)}. Tell the person so in plain words, with what it means for them. It may also be the network or a "
+        f"used up limit, so run {HERE / 'check-claude-code.py'} once more before you call a plugin broken. Mend nothing "
+        f"unasked.\n{told}"
+    )
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": words}}))
+    return 0
+
+
+def version_here() -> str:
+    """The version of Claude Code that is installed."""
+    return subprocess.check_output(["claude", "--version"], text=True, env=surroundings()).split()[0]
+
+
+def tried(has_session: bool, is_kept: bool) -> list[Result]:
+    """Runs the checks in a folder of their own."""
     work = Path(tempfile.mkdtemp(prefix="claude-code-check-")).resolve()
     try:
-        results = checks(work, not given.no_session)
+        return checks(work, has_session)
     finally:
-        if given.keep:
+        if is_kept:
             print(f"Kept: {work}")
         else:
             shutil.rmtree(work, ignore_errors=True)
+
+
+def main() -> int:
+    """Runs the checks and says what came of them; 1 if anything is wrong."""
+    parser = argparse.ArgumentParser(description="Tries the plugins with the Claude Code that is installed here.")
+    parser.add_argument("--if-new", action="store_true", help="only if this version has not passed yet")
+    parser.add_argument("--no-session", action="store_true", help="without the session, and so without the types")
+    parser.add_argument("--keep", action="store_true", help="keep the folder, to look at what the session did")
+    parser.add_argument("--by-itself", choices=["on", "off"], help="whether a chat that starts in this project runs it")
+    parser.add_argument("--at-start", action="store_true", help=argparse.SUPPRESS)
+    given = parser.parse_args()
+    if given.by_itself:
+        print(start_by_itself(given.by_itself == "on"))
+        return 0
+    if given.at_start:
+        return at_start()
+    version = version_here()
+    before = CHECKED.read_text().strip() if CHECKED.exists() else None
+    if given.if_new and version == before:
+        return 0
+    print(f"Claude Code {version}, last passed: {before or 'none'}", flush=True)
+    results = tried(not given.no_session, given.keep)
     for what, wrong in results:
         print(f"ok      {what}" if wrong is None else f"BROKEN  {what}\n{wrong}\n")
     broken = sum(wrong is not None for _, wrong in results)
@@ -342,7 +435,7 @@ def main() -> int:
     if given.no_session:
         print("All passed. Without the session this version does not count as checked.")
         return 0
-    CHECKED.parent.mkdir(parents=True, exist_ok=True)
+    CACHE.mkdir(parents=True, exist_ok=True)
     CHECKED.write_text(version + "\n")
     print(f"All {len(results)} checks passed with Claude Code {version}.")
     return 0

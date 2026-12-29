@@ -4,3 +4,4 @@ plugins/claude-code/*/.claude-plugin/types/
 plugins/claude-code/ledger-pane/programs/
 plugins/claude-code/adversarial-review/programs/
 .ruff_cache/
+.claude/settings.local.json
