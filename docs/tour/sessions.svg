@@ -128,8 +128,8 @@
 <text x="28.8" y="79.0" textLength="58.8" fill="#14161a" font-weight="bold">Session</text>
 <text x="96.0" y="79.0" textLength="16.8" fill="#14161a" font-weight="bold">of</text>
 <text x="121.2" y="79.0" textLength="25.2" fill="#14161a" font-weight="bold">Dec</text>
-<text x="154.8" y="79.0" textLength="25.2" fill="#14161a" font-weight="bold">28,</text>
-<text x="188.4" y="79.0" textLength="42.0" fill="#14161a" font-weight="bold">21:59</text>
+<text x="154.8" y="79.0" textLength="25.2" fill="#14161a" font-weight="bold">29,</text>
+<text x="188.4" y="79.0" textLength="42.0" fill="#14161a" font-weight="bold">08:33</text>
 <text x="247.2" y="79.0" textLength="33.6" fill="#14161a" font-weight="bold">demo</text>
 <text x="843.6" y="79.0" textLength="33.6" fill="#14161a" font-weight="bold">here</text>
 <text x="885.6" y="79.0" textLength="8.4" fill="#14161a" font-weight="bold">·</text>
@@ -279,7 +279,7 @@
 <path transform="translate(994.8 192.0)" d="M4.2 0Q4.2 9 0 9" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <text x="20.4" y="223.0" textLength="25.2" fill="#d4d7dd" opacity=".6">Esc</text>
 <text x="54.0" y="223.0" textLength="33.6" fill="#d4d7dd" opacity=".6">back</text>
-<text x="112.8" y="223.0" textLength="8.4" fill="#d4d7dd" opacity=".6">t</text>
+<text x="112.8" y="223.0" textLength="8.4" fill="#d4d7dd" opacity=".6">g</text>
 <text x="129.6" y="223.0" textLength="33.6" fill="#d4d7dd" opacity=".6">give</text>
 <text x="171.6" y="223.0" textLength="25.2" fill="#d4d7dd" opacity=".6">its</text>
 <text x="205.2" y="223.0" textLength="33.6" fill="#d4d7dd" opacity=".6">work</text>

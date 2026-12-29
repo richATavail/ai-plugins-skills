@@ -212,6 +212,8 @@ jobs, and everything else. Enter lists the programs of a line. [The tour has an 
 `w` lists them: which are in use, which hold work that has not landed, and which are free, with the size of each and how much of
 that build folders take. `o` opens the folder in your editor, and Enter shows its files that are not committed and each build folder.
 
+![The worktrees: two in use with work that has not landed, two that are free, and the main checkout, each with its size](../../../docs/tour/worktrees.svg)
+
 - **It is counted when you open the page, or an agent asks,** and never by itself. The sizes are kept with when they were counted;
   `r` counts them anew. Leaving the page ends the counting.
 - **Free** means that all its commits landed, also by a squash that foreman knows of, that nothing is uncommitted, and that no piece, job
@@ -219,7 +221,7 @@ that build folders take. `o` opens the folder in your editor, and Enter shows it
 - **`d` on a free one deletes its build folders.** The worktree stays, and the next build makes them anew.
 - **`D` on a free one removes the worktree,** and its branch stays. git does so without force, so it refuses where something is not
   committed.
-- Both first ask, with what would go and how large it is. What git leaves out and has no copy of, such as a `.env`, is named there, and
+- Both first ask, with what would go and how large it is. What git ignores and so has no copy of, such as a `.env`, is named there, and
   the programs that are at work in the folder.
 - After your `y` the worktree is looked at once more. If somebody began to work there, or something else changed, nothing is deleted.
 - Only you can do that, and only in the view: no agent has a tool for it. What was deleted stands in what happened (`e`).
@@ -493,6 +495,8 @@ takes the place of. `a` adds all that is as it comes, `/` searches, and `o` open
 
 Enter changes the selected one. You type or pick the value, and Tab says for whom it is to count: that picks the file. Before anything
 is written you see the lines that go and those that come, and only a `y` writes them.
+
+![Changing a setting: the line that goes, the line that comes, and the question whether to write it](../../../docs/tour/settings-change.svg)
 
 - Nothing else in the file changes: comments, order and spaces stay.
 - What the tool would not take is refused there, in its own words, such as a program that a project's file names.

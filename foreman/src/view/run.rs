@@ -107,6 +107,9 @@ fn settings_at(home: &Path) -> PathBuf {
 	home.join(".claude/foreman/view.toml")
 }
 
+/// What is said while a worktree is looked at once more, before the question.
+const WEIGHING: &str = "Looking at it once more …";
+
 /// Where the person was when they asked for something that takes a while: once
 /// they have gone on, what comes of it is no more what they look at.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -399,7 +402,8 @@ impl Running {
 						Err(why) => self.control.say(why.to_string(), true),
 					}
 				}
-				Came::Files(..) | Came::Bead { .. } | Came::Weighed(..) => {}
+				Came::Weighed(..) => self.control.unsay(WEIGHING),
+				Came::Files(..) | Came::Bead { .. } => {}
 			}
 		}
 		has_any
@@ -580,7 +584,7 @@ impl Running {
 		let (home, record) = (self.home.clone(), self.record.clone());
 		let project = self.wanted.project.clone();
 		let (tell, from) = (self.tell.clone(), self.here());
-		self.control.say("Looking at it once more …", false);
+		self.control.say(WEIGHING, false);
 		thread::spawn(move || {
 			let weighed = Store::open(&record).and_then(|store| {
 				let of = (&*folder, what);

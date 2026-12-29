@@ -424,6 +424,11 @@ impl Control {
 		self.notice = Some((words.into(), is_bad));
 	}
 
+	/// Takes back what was said, where it still stands there.
+	pub(crate) fn unsay(&mut self, words: &str) {
+		self.notice.take_if(|(said, _)| said == words);
+	}
+
 	/// Goes to a screen, from which one can come back.
 	pub(crate) fn go(&mut self, screen: Screen) {
 		if self.screen == screen {

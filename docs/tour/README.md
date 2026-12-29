@@ -18,6 +18,8 @@ named at the bottom can be clicked.
 | What was finished before | [The history](#the-history) |
 | Which chat does what | [The sessions](#the-sessions) |
 | Why the computer is slow | [This computer](#this-computer) |
+| Which copies of the code can go, and what they take | [The worktrees](#the-worktrees) |
+| What is set, and by whom | [The settings](#the-settings) |
 
 ## The board
 
@@ -147,6 +149,33 @@ What the memory and the cores are used for, in every project, the largest first.
 the computer is busy. Only you see it. It is drawn here and not a picture, since a picture would show the programs of whoever took it.
 
 **Keys:** Enter lists the programs of a line, `x` stops a job.
+
+## The worktrees
+
+**From anywhere in foreman:** `w`.
+
+![The worktrees: two in use with work that has not landed, two that are free, and the main checkout, each with its size and that of its build folders](worktrees.svg)
+
+Every copy of the code that git keeps for the project: which are in use, which hold work that has not landed, and which are free. Good for
+when the disk is full, since build folders are often most of it.
+
+**Keys:** `d` deletes the build folders of a free one, `D` the whole worktree; both say first what would go, and ask. Enter shows its
+files and build folders, `o` opens the folder, `r` counts anew.
+
+## The settings
+
+**From anywhere in foreman:** `,`.
+
+![The settings: those of foreman, the ledger and the reviews that somebody set, each with whose word it is](settings.svg)
+
+What is set for foreman, the ledger and the reviews, and by whom: by you everywhere, by the project for all, or by you in this project.
+The selected one says what it does and what it takes the place of.
+
+Enter changes it. You see the lines before they are written, and only `y` writes them:
+
+![Changing a setting: the line that goes, the line that comes, and the question whether to write it](settings-change.svg)
+
+**Keys:** `a` adds all that is as it comes, `/` searches, `o` opens the file, `g` gives settings of yours to the project.
 
 ## All keys
 

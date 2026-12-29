@@ -551,6 +551,7 @@ fn the_work_of_a_lost_session_is_given_to_another() {
 	let text = shown.see("Gone, with open work");
 	shown.keep("sessions");
 	assert!(text.contains("3 open pieces"), "{text}");
+	assert!(text.contains("g gives its work to another"), "{text}");
 	shown.press("g");
 	shown.see("Give the work of the session to which other?");
 	shown.keep("give");
@@ -632,6 +633,7 @@ fn what_is_to_be_done_is_shown_and_called_off() {
 	shown.press("e");
 	shown.see("W-05  Measure it again");
 	shown.see("due  Tell the support team");
+	shown.see("x calls one off");
 	shown.press("x");
 	shown.see("Call this follow-up off?");
 	shown.press("y");

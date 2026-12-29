@@ -766,7 +766,7 @@ fn orchestrator(found: &Found, room: Room) -> Row {
 		}
 		(None, Some(gone)) => {
 			let words = format!(
-				"orchestrator gone since {} · p gives its work to another",
+				"orchestrator gone since {} · s, then g gives its work to another",
 				gone.session.seen_at.label(state.now)
 			);
 			parts.push(part(words, &[Tag::Failed]));
@@ -1721,7 +1721,7 @@ fn next_panel(look: &PieceLook, found: &Found) -> Panel {
 	if rows.is_empty() {
 		rows.push(Row::plain(vec![muted("Nothing is noted for later.")]));
 	}
-	panel("Next", Tag::Heading, "d calls one off", rows)
+	panel("Next", Tag::Heading, "x calls one off", rows)
 }
 
 /// The box with the talk on a flag.
@@ -2073,7 +2073,7 @@ fn sessions(found: &Found) -> Vec<Band> {
 	}
 	let mut bands = Vec::new();
 	if !lost.is_empty() {
-		let hint = "t gives its work to another";
+		let hint = "g gives its work to another";
 		let one = panel("Gone, with open work", Tag::Failed, hint, lost);
 		bands.push(Band::Boxes(vec![one]));
 	}
@@ -2147,13 +2147,13 @@ fn happened(control: &Control, found: &Found, room: Room) -> Vec<Band> {
 		.collect();
 	if !approvals.is_empty() {
 		let title = "Your standing approvals";
-		let one = panel(title, Tag::Heading, "e ends one", approvals);
+		let one = panel(title, Tag::Heading, "x ends one", approvals);
 		bands.push(Band::Boxes(vec![one]));
 	}
 	let follow_ups = to_do(found);
 	if !follow_ups.is_empty() {
 		let title = "To be done";
-		let hint = "d calls one off";
+		let hint = "x calls one off";
 		let one = panel(title, Tag::Heading, hint, follow_ups);
 		bands.push(Band::Boxes(vec![one]));
 	}
@@ -2431,8 +2431,8 @@ const SCREENS: [(&str, &str); 12] = [
 	),
 	(
 		",",
-		"the settings of all three tools, and which file each comes from; there \
-		 Enter changes one, and g gives the project what is yours",
+		"the settings of all three tools: Enter changes one, g gives yours to \
+		 the project",
 	),
 ];
 

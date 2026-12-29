@@ -69,6 +69,17 @@ git_() { git -C "$1" -c user.name=Pat -c user.email=pat@example.invalid "${@:2}"
 mkdir -p "$app"
 git -C "$app" init -q -b main
 echo '# harbor-app' >"$app/README.md"
+echo /target >"$app/.gitignore"
+mkdir -p "$app/.claude"
+cat >"$app/.claude/foreman.toml" <<'T'
+# How everybody works on harbor-app.
+[limits]
+minutes = 60
+[limits.break]
+minutes = 5
+[handoff]
+read = ["docs/refunds-brief.md"]
+T
 git_ "$app" add -A && git_ "$app" commit -qm "Begin"
 # Asks the program as the plugin does: <what> <more fields>.
 ask() {
@@ -133,6 +144,17 @@ echo more >"$demo/refund/more.txt"
 git_ "$demo/refund" add -A && git_ "$demo/refund" commit -qm "Say why a refund is refused"
 echo half >"$demo/refund/half.txt"
 piece "Search index" search 1 ',"leave_out":{"review":"only a list of words"}'
+
+# What builds left in the worktrees: <branch> <megabytes>.
+built() {
+	mkdir -p "$demo/$1/target/debug"
+	# By this file cargo marks a folder as one that it can make anew.
+	echo 'Signature: 8a477f597d28d172789f06886806bc55' >"$demo/$1/target/CACHEDIR.TAG"
+	dd if=/dev/zero of="$demo/$1/target/debug/app" bs=1048576 count="$2" 2>/dev/null
+}
+built login 64
+built guest 41
+built refund 52
 
 # One question, asked by any agent over MCP.
 asked="$({

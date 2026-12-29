@@ -39,7 +39,7 @@
 <text x="642.0" y="79.0" textLength="25.2" fill="#d4d7dd" opacity=".6">the</text>
 <text x="675.6" y="79.0" textLength="42.0" fill="#d4d7dd" opacity=".6">plan:</text>
 <text x="726.0" y="79.0" textLength="33.6" fill="#d4d7dd" opacity=".6">W-03</text>
-<text x="910.8" y="79.0" textLength="8.4" fill="#d4d7dd" opacity=".6">g</text>
+<text x="910.8" y="79.0" textLength="8.4" fill="#d4d7dd" opacity=".6">p</text>
 <text x="927.6" y="79.0" textLength="42.0" fill="#d4d7dd" opacity=".6">opens</text>
 <text x="978.0" y="79.0" textLength="16.8" fill="#d4d7dd" opacity=".6">it</text>
 <path transform="translate(12.0 84.0)" d="M4.2 18Q4.2 9 8.4 9" fill="none" stroke="#d4d7dd" opacity=".6"/>
@@ -106,7 +106,7 @@
 <text x="180.0" y="115.0" textLength="33.6" fill="#d4d7dd">past</text>
 <text x="222.0" y="115.0" textLength="16.8" fill="#d4d7dd">90</text>
 <text x="247.2" y="115.0" textLength="42.0" fill="#d4d7dd">days?</text>
-<text x="700.8" y="115.0" textLength="50.4" fill="#d4d7dd" opacity=".6">D-ZTEP</text>
+<text x="700.8" y="115.0" textLength="50.4" fill="#d4d7dd" opacity=".6">D-BWDZ</text>
 <text x="759.6" y="115.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
 <text x="776.4" y="115.0" textLength="42.0" fill="#d4d7dd" opacity=".6">holds</text>
 <text x="826.8" y="115.0" textLength="50.4" fill="#d4d7dd" opacity=".6">Refund</text>
@@ -364,7 +364,7 @@
 <path transform="translate(339.6 210.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(650.4 210.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(667.2 210.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="684.0" y="223.0" textLength="58.8" fill="#d4d7dd" opacity=".6">cc40d98</text>
+<text x="684.0" y="223.0" textLength="58.8" fill="#d4d7dd" opacity=".6">03eed80</text>
 <text x="751.2" y="223.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
 <text x="768.0" y="223.0" textLength="8.4" fill="#d4d7dd" opacity=".6">5</text>
 <text x="784.8" y="223.0" textLength="58.8" fill="#d4d7dd" opacity=".6">commits</text>
@@ -397,7 +397,7 @@
 <rect x="28.8" y="246.0" width="285.6" height="18" fill="#56b6c2"/>
 <text x="28.8" y="259.0" textLength="42.0" fill="#14161a" font-weight="bold">waits</text>
 <text x="79.2" y="259.0" textLength="25.2" fill="#14161a" font-weight="bold">for</text>
-<text x="112.8" y="259.0" textLength="50.4" fill="#14161a" font-weight="bold">D-ZTEP</text>
+<text x="112.8" y="259.0" textLength="50.4" fill="#14161a" font-weight="bold">D-BWDZ</text>
 <path transform="translate(322.8 246.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(339.6 246.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <text x="356.4" y="259.0" textLength="8.4" fill="#d4d7dd" opacity=".6">4</text>
@@ -432,7 +432,7 @@
 <path transform="translate(339.6 282.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(650.4 282.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(667.2 282.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="684.0" y="295.0" textLength="58.8" fill="#d4d7dd" opacity=".6">0716eb1</text>
+<text x="684.0" y="295.0" textLength="58.8" fill="#d4d7dd" opacity=".6">60897db</text>
 <text x="751.2" y="295.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
 <text x="768.0" y="295.0" textLength="8.4" fill="#d4d7dd" opacity=".6">3</text>
 <text x="784.8" y="295.0" textLength="58.8" fill="#d4d7dd" opacity=".6">commits</text>
@@ -724,7 +724,7 @@
 <text x="28.8" y="475.0" textLength="8.4" fill="#98c379">▶</text>
 <text x="45.6" y="475.0" textLength="50.4" fill="#d4d7dd">build,</text>
 <text x="104.4" y="475.0" textLength="33.6" fill="#d4d7dd">W-05</text>
-<text x="154.8" y="475.0" textLength="8.4" fill="#d4d7dd" opacity=".6">1</text>
+<text x="154.8" y="475.0" textLength="8.4" fill="#d4d7dd" opacity=".6">0</text>
 <text x="171.6" y="475.0" textLength="8.4" fill="#d4d7dd" opacity=".6">s</text>
 <text x="902.4" y="475.0" textLength="8.4" fill="#d4d7dd" opacity=".6">0</text>
 <text x="919.2" y="475.0" textLength="16.8" fill="#d4d7dd" opacity=".6">GB</text>
@@ -753,8 +753,8 @@
 <text x="818.4" y="493.0" textLength="8.4" fill="#d4d7dd" opacity=".6">6</text>
 <text x="835.2" y="493.0" textLength="16.8" fill="#d4d7dd" opacity=".6">GB</text>
 <text x="860.4" y="493.0" textLength="25.2" fill="#d4d7dd" opacity=".6">and</text>
-<text x="894.0" y="493.0" textLength="16.8" fill="#d4d7dd" opacity=".6">10</text>
-<text x="919.2" y="493.0" textLength="25.2" fill="#d4d7dd" opacity=".6">min</text>
+<text x="894.0" y="493.0" textLength="8.4" fill="#d4d7dd" opacity=".6">5</text>
+<text x="910.8" y="493.0" textLength="25.2" fill="#d4d7dd" opacity=".6">min</text>
 <text x="952.8" y="493.0" textLength="8.4" fill="#d4d7dd" opacity=".6">6</text>
 <text x="969.6" y="493.0" textLength="16.8" fill="#d4d7dd" opacity=".6">GB</text>
 <path transform="translate(994.8 480.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
@@ -886,7 +886,7 @@
 <text x="314.4" y="529.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
 <text x="331.2" y="529.0" textLength="8.4" fill="#d4d7dd" opacity=".6">2</text>
 <text x="348.0" y="529.0" textLength="33.6" fill="#d4d7dd" opacity=".6">due,</text>
-<text x="390.0" y="529.0" textLength="8.4" fill="#d4d7dd" opacity=".6">s</text>
+<text x="390.0" y="529.0" textLength="8.4" fill="#d4d7dd" opacity=".6">e</text>
 <text x="406.8" y="529.0" textLength="42.0" fill="#d4d7dd" opacity=".6">shows</text>
 <text x="457.2" y="529.0" textLength="33.6" fill="#d4d7dd" opacity=".6">them</text>
 <text x="20.4" y="547.0" textLength="42.0" fill="#d4d7dd" opacity=".6">Enter</text>
@@ -895,20 +895,21 @@
 <text x="146.4" y="547.0" textLength="33.6" fill="#d4d7dd" opacity=".6">flag</text>
 <text x="205.2" y="547.0" textLength="8.4" fill="#d4d7dd" opacity=".6">a</text>
 <text x="222.0" y="547.0" textLength="92.4" fill="#d4d7dd" opacity=".6">acknowledge</text>
-<text x="339.6" y="547.0" textLength="8.4" fill="#d4d7dd" opacity=".6">k</text>
+<text x="339.6" y="547.0" textLength="8.4" fill="#d4d7dd" opacity=".6">x</text>
 <text x="356.4" y="547.0" textLength="33.6" fill="#d4d7dd" opacity=".6">stop</text>
 <text x="398.4" y="547.0" textLength="25.2" fill="#d4d7dd" opacity=".6">job</text>
-<text x="448.8" y="547.0" textLength="8.4" fill="#d4d7dd" opacity=".6">g</text>
+<text x="448.8" y="547.0" textLength="8.4" fill="#d4d7dd" opacity=".6">p</text>
 <text x="465.6" y="547.0" textLength="33.6" fill="#d4d7dd" opacity=".6">plan</text>
 <text x="524.4" y="547.0" textLength="8.4" fill="#d4d7dd" opacity=".6">n</text>
 <text x="541.2" y="547.0" textLength="25.2" fill="#d4d7dd" opacity=".6">ask</text>
 <text x="591.6" y="547.0" textLength="8.4" fill="#d4d7dd" opacity=".6">h</text>
 <text x="608.4" y="547.0" textLength="58.8" fill="#d4d7dd" opacity=".6">history</text>
-<text x="692.4" y="547.0" textLength="8.4" fill="#d4d7dd" opacity=".6">s</text>
-<text x="709.2" y="547.0" textLength="67.2" fill="#d4d7dd" opacity=".6">happened</text>
-<text x="801.6" y="547.0" textLength="8.4" fill="#d4d7dd" opacity=".6">p</text>
-<text x="818.4" y="547.0" textLength="67.2" fill="#d4d7dd" opacity=".6">sessions</text>
-<text x="910.8" y="547.0" textLength="8.4" fill="#d4d7dd" opacity=".6">?</text>
-<text x="927.6" y="547.0" textLength="33.6" fill="#d4d7dd" opacity=".6">help</text>
+<text x="692.4" y="547.0" textLength="8.4" fill="#d4d7dd" opacity=".6">e</text>
+<text x="709.2" y="547.0" textLength="50.4" fill="#d4d7dd" opacity=".6">events</text>
+<text x="784.8" y="547.0" textLength="8.4" fill="#d4d7dd" opacity=".6">s</text>
+<text x="801.6" y="547.0" textLength="67.2" fill="#d4d7dd" opacity=".6">sessions</text>
+<text x="894.0" y="547.0" textLength="8.4" fill="#d4d7dd" opacity=".6">?</text>
+<text x="910.8" y="547.0" textLength="33.6" fill="#d4d7dd" opacity=".6">help</text>
+<text x="969.6" y="547.0" textLength="8.4" fill="#d4d7dd" opacity=".6">q</text>
 <text x="986.4" y="547.0" textLength="8.4" fill="#d4d7dd" opacity=".6">…</text>
 </svg>

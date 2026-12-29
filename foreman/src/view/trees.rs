@@ -59,6 +59,9 @@ pub(crate) struct Looking {
 	of: (String, Round),
 	/// What it found so far.
 	seen: Arc<Mutex<Seen>>,
+	/// What the look before this one had, shown until git has answered: without
+	/// a list the person would lose the row they are on.
+	before: Seen,
 	/// Whether nobody wants it any more.
 	is_over: Arc<AtomicBool>,
 }
@@ -75,12 +78,13 @@ fn held(seen: &Mutex<Seen>) -> MutexGuard<'_, Seen> {
 }
 
 impl Looking {
-	/// Begins.
+	/// Begins, `before` being what is shown now.
 	pub(crate) fn new(
 		home: PathBuf,
 		record: PathBuf,
 		project: String,
 		round: Round,
+		before: Seen,
 	) -> Self {
 		let seen = Arc::new(Mutex::new(Seen::default()));
 		let is_over = Arc::new(AtomicBool::new(false));
@@ -121,7 +125,12 @@ impl Looking {
 			worktrees::count(&trees, (&home, &project), &is_due, &is_wanted);
 			show(None);
 		});
-		Self { of, seen, is_over }
+		Self {
+			of,
+			seen,
+			before,
+			is_over,
+		}
 	}
 
 	/// Whether this is the look that is wanted.
@@ -135,9 +144,23 @@ impl Looking {
 		seen.trees.is_none() && seen.trouble.is_none()
 	}
 
-	/// What it found so far.
+	/// Whether it looks at this project.
+	fn is_at(&self, project: &str) -> bool {
+		self.of.0 == project
+	}
+
+	/// What it found so far, and before that what was found last.
 	pub(crate) fn seen(&self) -> Seen {
-		held(&self.seen).clone()
+		if self.is_asking() {
+			self.before.clone()
+		} else {
+			held(&self.seen).clone()
+		}
+	}
+
+	/// What another look at this project can begin with.
+	pub(crate) fn shown_at(&self, project: &str) -> Option<Seen> {
+		self.is_at(project).then(|| self.seen())
 	}
 }
 
@@ -358,4 +381,32 @@ pub(crate) fn one(seen: &Seen, folder: &str, now: Moment) -> Vec<Band> {
 		..panel(&title, Tag::Heading, ago(size.at(), now), rows)
 	}]));
 	bands
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// The list stays while git is asked anew: a row that goes for a moment
+	/// would take the selection, and a key pressed then, with it.
+	#[test]
+	fn the_list_stays_until_there_is_another() {
+		let known = |folder: &str| Seen {
+			counting: Some(folder.into()),
+			trees: Some(Vec::new()),
+			..Seen::default()
+		};
+		let looking = Looking {
+			of: ("app".into(), Round::default()),
+			seen: Arc::default(),
+			before: known("last"),
+			is_over: Arc::default(),
+		};
+		assert!(looking.is_asking());
+		assert_eq!(looking.seen(), known("last"));
+		assert_eq!(looking.shown_at("app"), Some(known("last")));
+		assert_eq!(looking.shown_at("other"), None);
+		*held(&looking.seen) = known("new");
+		assert_eq!(looking.seen(), known("new"));
+	}
 }

@@ -469,13 +469,18 @@ pub(crate) fn follow(
 					.clone_from(newer.get_or_insert_with(install::newer));
 			}
 			// To let go of one ends it.
+			let before = looking
+				.as_ref()
+				.and_then(|it| it.shown_at(&wanted.project))
+				.unwrap_or_default();
 			looking = looking.filter(|it| {
 				wanted.trees.is_some_and(|at| it.is_of(&wanted.project, at))
 			});
 			if let Some(round) = wanted.trees {
 				let looking = looking.get_or_insert_with(|| {
 					let project = wanted.project.clone();
-					Looking::new(home.clone(), record.clone(), project, round)
+					let record = record.clone();
+					Looking::new(home.clone(), record, project, round, before)
 				});
 				if let Ok(found) = &mut found {
 					found.trees = looking.seen();

@@ -49,7 +49,7 @@ type Picture = (&'static str, u16, &'static [(&'static str, &'static str)]);
 
 /// All pictures of the tour. That of the history comes last: it acknowledges
 /// what is finished, which then leaves the board.
-const PICTURES: [Picture; 11] = [
+const PICTURES: [Picture; 14] = [
 	("board", 30, &[("", "In development")]),
 	(
 		"piece",
@@ -93,6 +93,22 @@ const PICTURES: [Picture; 11] = [
 		"happened",
 		24,
 		&[("", "In development"), ("e", "What happened")],
+	),
+	(
+		"worktrees",
+		20,
+		&[("", "In development"), ("w", "free"), ("", "MB")],
+	),
+	("settings", 22, &[("", "In development"), (",", "for all")]),
+	(
+		"settings-change",
+		24,
+		&[
+			("", "In development"),
+			(",", "for all"),
+			("\r", "Tab"),
+			("\x7f5\r", "wait_minutes = 5"),
+		],
 	),
 	("sessions", 12, &[("", "In development"), ("s", "Sessions")]),
 	("help", 46, &[("", "In development"), ("?", "Keys")]),
@@ -297,6 +313,50 @@ fn svg(screen: &Screen) -> Outcome<String> {
 	Ok(svg)
 }
 
+/// Puts made-up numbers where the page with the worktrees says how much of the
+/// disk is free: all else in a picture is of the made-up project, and that is of
+/// the computer it was taken on.
+fn without_own_disk(svg: &str) -> String {
+	let lines: Vec<&str> = svg.lines().collect();
+	let has = |at: usize, word: &str| {
+		lines
+			.get(at)
+			.is_some_and(|it| it.contains(&format!(">{word}<")))
+	};
+	let mut made_up = String::new();
+	for (at, line) in lines.iter().enumerate() {
+		let is_disk = (has(at + 1, "GB") || has(at + 1, "TB"))
+			&& (has(at + 2, "free,") || has(at + 2, "with"));
+		let number = line
+			.split_once("</text>")
+			.and_then(|(rest, _)| rest.rsplit_once('>'));
+		match number.filter(|_| is_disk) {
+			Some((before, number)) => {
+				// With what the system could clear away there is more.
+				let digits = if has(at + 2, "with") { "468" } else { "246" };
+				let mut digits = digits.chars().cycle();
+				let number: String = number
+					.chars()
+					.map(|it| {
+						if it.is_ascii_digit() {
+							digits.next().unwrap_or(it)
+						} else {
+							it
+						}
+					})
+					.collect();
+				made_up.push_str(before);
+				made_up.push('>');
+				made_up.push_str(&number);
+				made_up.push_str("</text>");
+			}
+			None => made_up.push_str(line),
+		}
+		made_up.push('\n');
+	}
+	made_up
+}
+
 /// Writes words where they stand. Each is placed by itself: a font of another
 /// width then moves none of them out of its column.
 fn put_words(
@@ -341,7 +401,7 @@ fn main() -> Outcome<()> {
 		let name = picture.0;
 		let kept = taken(program, folder, picture).and_then(|screen| {
 			let file = Path::new(to).join(format!("{name}.svg"));
-			fs::write(file, svg(screen.screen())?)?;
+			fs::write(file, without_own_disk(&svg(screen.screen())?))?;
 			Ok(screen.screen().contents())
 		});
 		match kept {
