@@ -152,17 +152,19 @@ fn detached(here: &Path, words: &[String]) -> std::io::Result<Started> {
 	use std::os::windows::process::CommandExt;
 	/// `CREATE_NO_WINDOW`: a console of its own, which is not shown.
 	const OWN_CONSOLE: u32 = 0x0800_0000;
-	// By variables, so that nothing in them is read as a script.
-	// What the shell adds to the variables is taken out again: the job gets
-	// them as they are here.
+	// By variables, so that nothing in them is read as a script; and the job is
+	// not to find them, nor what the shell adds to its own. Without a command of
+	// the shell's: to load its modules takes as long as all the rest.
 	let script = "$ErrorActionPreference = 'Stop'; \
-		Import-Module Microsoft.PowerShell.Management; \
-		$to = $env:FOREMAN_HANDS_TO; $words = $env:FOREMAN_HANDS_WORDS; \
+		$it = [Diagnostics.ProcessStartInfo]::new(); \
+		$it.FileName = $env:FOREMAN_HANDS_TO; \
+		$it.Arguments = $env:FOREMAN_HANDS_WORDS; \
+		$it.WorkingDirectory = [Environment]::CurrentDirectory; \
+		$it.UseShellExecute = $true; $it.WindowStyle = 'Hidden'; \
 		$env:PSModulePath = $env:FOREMAN_HANDS_MODULES; \
 		$env:FOREMAN_HANDS_TO = $null; $env:FOREMAN_HANDS_WORDS = $null; \
 		$env:FOREMAN_HANDS_MODULES = $null; \
-		Start-Process \
-		-WindowStyle Hidden -FilePath $to -ArgumentList $words";
+		[void][Diagnostics.Process]::Start($it)";
 	let words: Vec<String> = words.iter().map(|it| quoted(it)).collect();
 	let done = Command::new("powershell.exe")
 		.args(["-NoProfile", "-NonInteractive", "-Command", script])
@@ -172,8 +174,6 @@ fn detached(here: &Path, words: &[String]) -> std::io::Result<Started> {
 			"FOREMAN_HANDS_MODULES",
 			env::var_os("PSModulePath").unwrap_or_default(),
 		)
-		// It passes its own folder on. Given as -WorkingDirectory, one with
-		// brackets in its name would be read as a pattern.
 		.current_dir(here)
 		.stdin(Stdio::null())
 		.creation_flags(OWN_CONSOLE)

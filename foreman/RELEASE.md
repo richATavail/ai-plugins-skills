@@ -2,6 +2,21 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.6.0**
+
+- **See what the session does now.** The board and the state page say what the session is working on, what of it still runs in the background, and which rows of the plan are begun or built and have only to land.
+- **Agents leave notes, and the next one gets them.** `foreman note` keeps what is done, what is left and what was found. foreman adds the notes that still stand to the task of the next agent on the piece, marked as another agent's. If one ends without a report, its last words are kept. You read all of it on the piece's page, or with `foreman notes W-12 --agents`.
+- **No agent sits waiting on a long job.** Every job runs on its own from the start, and `foreman run` only watches it. An agent gets it back after 4 minutes, with exit code 75 and the words that this is no result. It hands the job over as it runs, with `foreman hand`, or watches on, with `foreman wait`. If it does neither, the session is told of the result. If the agent is stopped while it watches, its job is stopped too. Your own terminal waits to the end. `watch_seconds` under `[agents]` sets another time.
+- **Clean up what finished work left behind:** `h`, then `D` in the view shows how much there is of output, notes, results and closed plans, and deletes what you pick, after a copy if you like. One line for each piece stays, open work is not touched, and only you can delete, not an agent.
+- **A project in one file:** `foreman export` writes all that foreman has of a project into a zip, and `foreman import` takes it in on another computer. It may hold a key, so keep it out of git.
+- **Text fields can be edited:** clicks, moves by words, and Ctrl-Z. `r` replies on a question you put down for the agent.
+
+If a script of yours calls `foreman run` and an agent runs that script, it takes the 75 for a failure after 4 minutes. Put `foreman run` around the script, or set `watch_seconds = 0`.
+
+On Windows a job takes about 0.7 seconds longer to start than in 0.5.0. That is to be mended.
+
+After the update, type `/reload-plugins` in every open chat, and open the views anew. Chats that still run 0.4.0 or later can go on using the record.
+
 **New in 0.5.0**
 
 - **One view for all.** foreman's view has tabs for the ledger and the reviews; `]` and `[` go between them, or a click. What you typed, selected and scrolled stays.

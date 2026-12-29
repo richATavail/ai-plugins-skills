@@ -1,5 +1,13 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.8.0**
+
+- **Reply to an answer, as in a thread.** `r`, or a click on `r reply` beneath the answer, writes back on a question that you put down for the agent. It waits again, all that was said stays together, and a long thread opens at its newest message in the terminal view. Before, the key was `a`.
+- **Text fields can be edited** in the terminal view: a click puts the cursor somewhere else, Option, Alt or Ctrl with an arrow goes a word, the same with Backspace deletes one, and Ctrl-Z takes back a change. The README lists the keys.
+- The headings of a thread all have one color.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew. The ledger is the same as in 3.7.0.
+
 **New in 3.7.0**
 
 - **Ask the agent something for later.** Put down a question that is not urgent, in the pane with `l` and `n`, or in the terminal view on the tab **For the agent**. Claude gets it at a pause in its work, answers in the ledger, and it stays there until you close it. One that begins with `!` goes to it at once, and `p` makes a bead of one. `ledger-pane view --tab questions` opens the list.
