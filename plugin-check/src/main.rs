@@ -121,14 +121,17 @@ fn check(has_session: bool) -> Outcome<Vec<Finding>> {
 			return Ok(vec![Finding::new(format!("building {name}"), wrong)]);
 		}
 	}
-	let work = tempfile::Builder::new().prefix("plugin-check-").tempdir()?;
+	// Kept, to look at what the session did, where a check fails now and then.
+	let is_kept = env::var_os("PLUGIN_CHECK_KEEP").is_some();
+	let work = tempfile::Builder::new()
+		.prefix("plugin-check-")
+		.disable_cleanup(is_kept)
+		.tempdir()?;
+	if is_kept {
+		println!("Kept: {}", work.path().display());
+	}
 	// As the programs write it, without a link on the way.
 	let folder = work.path().canonicalize()?;
-	// To look at what the session did, where a check fails now and then.
-	let _kept = env::var_os("PLUGIN_CHECK_KEEP").map(|_| {
-		println!("Kept: {}", folder.display());
-		work.keep()
-	});
 	thread::scope(|scope| {
 		let mut begun = Vec::new();
 		for name in PLUGINS {
