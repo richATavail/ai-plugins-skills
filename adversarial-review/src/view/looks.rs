@@ -12,6 +12,7 @@ use toml::{
 	Spanned,
 	de::{DeTable, DeValue},
 };
+use tool_screen::palette::{Palette, Shade, WAYS, color, color_name};
 
 /// What a part of the view is. The first five are areas, which color all that
 /// is in them. The others are marks: each lies over its area and over the
@@ -115,62 +116,38 @@ impl Tag {
 		}
 	}
 
+	/// What it is, for the person who sets it.
+	const fn about(self) -> &'static str {
+		match self {
+			Self::Top => "The line at the top.",
+			Self::List => "The list.",
+			Self::Detail => "The details of what is selected.",
+			Self::Field => "Where you type, and what you are asked.",
+			Self::Keys => "The line of keys at the foot.",
+			Self::Border => "The lines between parts.",
+			Self::Heading => "What a review was asked, and names of groups.",
+			Self::Muted => "Days, counts and other small print.",
+			Self::Code => "The code around a finding's line.",
+			Self::Cited => "That line itself.",
+			Self::Place => "A file and line that can be opened.",
+			Self::High => "A finding that is high.",
+			Self::Medium => "A finding that is medium.",
+			Self::Low => "A finding that is low.",
+			Self::Running => "A review at work.",
+			Self::Done => "What is dealt with or closed.",
+			Self::Answered => "What went well, such as a fixed finding.",
+			Self::Picked => "What a new review is to read.",
+			Self::Excluded => "What it is to leave out.",
+			Self::Error => "What went wrong.",
+			Self::Selected => "The row that is selected.",
+		}
+	}
+
 	/// Whether it is an area.
 	const fn is_area(self) -> bool {
 		(self as usize) <= Self::Keys as usize
 	}
 }
-
-/// The terminal's sixteen colors, by the names the settings give them.
-const COLORS: [(&str, Color); 16] = [
-	("black", Color::Black),
-	("red", Color::Red),
-	("green", Color::Green),
-	("yellow", Color::Yellow),
-	("blue", Color::Blue),
-	("magenta", Color::Magenta),
-	("cyan", Color::Cyan),
-	("white", Color::Gray),
-	("bright-black", Color::DarkGray),
-	("bright-red", Color::LightRed),
-	("bright-green", Color::LightGreen),
-	("bright-yellow", Color::LightYellow),
-	("bright-blue", Color::LightBlue),
-	("bright-magenta", Color::LightMagenta),
-	("bright-cyan", Color::LightCyan),
-	("bright-white", Color::White),
-];
-
-/// A color as the settings give it: one of [`COLORS`], or `#rrggbb`.
-fn color(given: &str) -> Option<Color> {
-	if let Some((_, color)) = COLORS.iter().find(|(name, _)| *name == given) {
-		return Some(*color);
-	}
-	let digits = given.strip_prefix('#')?;
-	if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-		return None;
-	}
-	u32::from_str_radix(digits, 16).ok().map(Color::from_u32)
-}
-
-/// A color as the settings would give it.
-fn color_name(color: Color) -> String {
-	if let Color::Rgb(red, green, blue) = color {
-		return format!("#{red:02x}{green:02x}{blue:02x}");
-	}
-	let found = COLORS.iter().find(|(_, one)| *one == color);
-	found.map_or("white", |(name, _)| name).to_owned()
-}
-
-/// The ways of setting text besides its color, by the names the settings give
-/// them.
-const WAYS: [(&str, Modifier); 5] = [
-	("bold", Modifier::BOLD),
-	("dim", Modifier::DIM),
-	("italic", Modifier::ITALIC),
-	("underline", Modifier::UNDERLINED),
-	("reverse", Modifier::REVERSED),
-];
 
 /// What one tag sets. What it does not set shows from beneath.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -242,6 +219,17 @@ const fn built_in(tag: Tag) -> Look {
 	}
 }
 
+/// What is behind all that is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ground {
+	/// The terminal's own background shows.
+	Transparent,
+	/// Black, with the terminal's usual text on it.
+	Opaque,
+	/// This color.
+	Of(Color),
+}
+
 /// Where the details are.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum Layout {
@@ -282,8 +270,8 @@ impl fmt::Display for Mistake {
 pub(crate) struct Looks {
 	/// Each tag's, at the tag's place in [`Tag::ALL`].
 	tags: [Look; Tag::ALL.len()],
-	/// Whether the terminal's own background is covered.
-	is_opaque: bool,
+	/// What covers the terminal's own background.
+	ground: Ground,
 	/// Where the details are.
 	pub(crate) layout: Layout,
 }
@@ -388,7 +376,7 @@ impl Default for Looks {
 	fn default() -> Self {
 		Self {
 			tags: Tag::ALL.map(built_in),
-			is_opaque: false,
+			ground: Ground::Transparent,
 			layout: Layout::Auto,
 		}
 	}
@@ -414,7 +402,7 @@ impl Looks {
 		}
 		if !has_color {
 			looks.tags = looks.tags.map(Look::without_color);
-			looks.is_opaque = false;
+			looks.ground = Ground::Transparent;
 			// Nothing else would show which row it is.
 			looks.tags[Tag::Selected as usize].set(Modifier::REVERSED, true);
 		}
@@ -428,9 +416,19 @@ impl Looks {
 		for (key, value) in table {
 			match key.get_ref().as_ref() {
 				"background" => {
-					let words = [("transparent", false), ("opaque", true)];
-					let said = reader.word("background", value, &words);
-					self.is_opaque = said.unwrap_or(self.is_opaque);
+					let said = value.get_ref().as_str();
+					let ground = match said {
+						Some("transparent") => Some(Ground::Transparent),
+						Some("opaque") => Some(Ground::Opaque),
+						said => said.and_then(color).map(Ground::Of),
+					};
+					if ground.is_none() {
+						let what = "background must be \"transparent\", \
+						            \"opaque\", or a color such as \"blue\" \
+						            or \"#16181d\"";
+						reader.note(value.span().start, what.to_owned());
+					}
+					self.ground = ground.unwrap_or(self.ground);
 				}
 				"layout" => {
 					let said = reader.word("layout", value, &LAYOUTS);
@@ -469,8 +467,10 @@ impl Looks {
 	pub(crate) fn style(&self, area: Tag, marks: &[Tag]) -> Style {
 		debug_assert!(area.is_area() && !marks.iter().any(|tag| tag.is_area()));
 		let mut style = Style::new();
-		if self.is_opaque {
-			style = style.fg(Color::Gray).bg(Color::Black);
+		match self.ground {
+			Ground::Transparent => {}
+			Ground::Opaque => style = style.fg(Color::Gray).bg(Color::Black),
+			Ground::Of(color) => style = style.bg(color),
 		}
 		for tag in Tag::ALL {
 			if tag == area || marks.contains(&tag) {
@@ -490,10 +490,10 @@ impl Looks {
 	/// The settings that give these looks, complete, for the person to start
 	/// a file from.
 	pub(crate) fn to_toml(&self) -> String {
-		let ground = if self.is_opaque {
-			"opaque"
-		} else {
-			"transparent"
+		let ground = match self.ground {
+			Ground::Transparent => "transparent".to_owned(),
+			Ground::Opaque => "opaque".to_owned(),
+			Ground::Of(color) => color_name(color),
 		};
 		let layout = LAYOUTS.iter().find(|(_, one)| *one == self.layout);
 		let layout = layout.map_or("auto", |(name, _)| name);
@@ -524,8 +524,31 @@ impl Looks {
 	}
 }
 
+/// How the whole screen looks by these settings, for a page on which a person
+/// changes them.
+#[must_use]
+pub fn palette(source: &str, has_color: bool) -> Palette {
+	let (looks, mistakes) = Looks::read(source, has_color);
+	let shades = Tag::ALL.into_iter().map(|tag| Shade {
+		name: tag.name(),
+		about: tag.about(),
+		style: if tag.is_area() {
+			looks.style(tag, &[])
+		} else {
+			looks.style(Tag::List, &[tag])
+		},
+	});
+	Palette {
+		shades: shades.collect(),
+		mistakes: mistakes.iter().map(ToString::to_string).collect(),
+		built_in: Looks::default().to_toml(),
+	}
+}
+
 #[cfg(test)]
 mod tests {
+	use tool_screen::palette::COLORS;
+
 	use super::*;
 
 	/// The looks some settings give, which must hold no mistake.

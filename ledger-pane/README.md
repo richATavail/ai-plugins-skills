@@ -203,9 +203,11 @@ If you use the plugin foreman, set it in `~/.claude/foreman.toml` instead, where
 
 Every part has a tag, and you give tags their colors in
 `~/.claude/ledger-pane/view.toml`. A change shows at once in an open view.
+With the plugin foreman you [pick them from a list](../plugins/claude-code/foreman/README.md#colors) instead, and see each before
+it is written.
 
 ```toml
-background = "transparent"   # or "opaque"
+background = "transparent"   # or "opaque", or any color: "blue", "#16181d"
 layout = "auto"              # or "side" or "stacked"
 
 [colors]

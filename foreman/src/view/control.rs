@@ -23,6 +23,7 @@ use super::{
 	giving::Giving,
 	load::Whose,
 	paint::{Drawn, Key, Tab},
+	painting::{self, Painting},
 	screens::{job_of, targets, to_acknowledge},
 };
 use crate::{
@@ -79,6 +80,8 @@ pub(crate) enum Screen {
 	Worktree(String),
 	/// The settings of the three tools.
 	Settings,
+	/// The colors and the layout of the three tools.
+	Looks,
 	/// What of the person's own settings the project could have.
 	Giving,
 	/// The end of a job's log.
@@ -137,6 +140,8 @@ pub(crate) enum Over {
 	Search,
 	/// A setting that is being changed.
 	Change(Box<Changing>),
+	/// A part of the screens whose looks are being changed.
+	Paint(Box<Painting>),
 }
 
 /// Something that a key has done.
@@ -207,6 +212,8 @@ pub(crate) enum Act {
 	Clean(Vec<Part>, Age),
 	/// To look over the change of the setting that is being given, and ask.
 	LookOver,
+	/// The same of looks.
+	LookOverLooks,
 	/// To make it.
 	Change(Vec<Change>),
 	/// To look what of the person's own settings the project could have.
@@ -319,6 +326,9 @@ pub(crate) struct Control {
 	pub(crate) tab: Tab,
 	/// Whether the board shows what the ledger has in every topic.
 	pub(crate) has_all_topics: bool,
+	/// Whose looks are shown: the place of a tool, or the one after them for
+	/// all.
+	pub(crate) paints: usize,
 	/// Whether that was just picked, and its first item is to be selected.
 	has_picked: bool,
 	/// What lies over the screen.
@@ -362,6 +372,7 @@ impl Control {
 	pub(crate) fn new(project: &str) -> Self {
 		Self {
 			has_all_topics: false,
+			paints: 0,
 			plan: None,
 			screen: Screen::Board,
 			back: Vec::new(),
@@ -927,7 +938,17 @@ impl Control {
 					self.go(Screen::Piece(id));
 				}
 			}
+			Key::Setting(tool, name) if name == "looks" => {
+				self.paints = painting::place(tool);
+				self.go(Screen::Looks);
+			}
 			Key::Setting(tool, name) => self.change(found, tool, &name),
+			Key::Look(name) => {
+				match Painting::new(&found.looks, self.paints, &name) {
+					Ok(new) => self.over = Some(Over::Paint(Box::new(new))),
+					Err(why) => self.say(why, true),
+				}
+			}
 			Key::Wave(_)
 			| Key::Tree(_)
 			| Key::Tab(_)
@@ -1095,6 +1116,17 @@ impl Control {
 					return copied.map(Act::Clip);
 				}
 			},
+			Over::Paint(mut painting) => match key.code {
+				KeyCode::Esc => self.say("Left as it is.", false),
+				KeyCode::Enter => {
+					self.over = Some(Over::Paint(painting));
+					return Some(Act::LookOverLooks);
+				}
+				_ => {
+					painting.key(key);
+					self.over = Some(Over::Paint(painting));
+				}
+			},
 			Over::Write { piece, mut field } => {
 				let is_break = key
 					.modifiers
@@ -1188,6 +1220,9 @@ impl Control {
 					giving.toggle(*at);
 				}
 			}
+			KeyCode::Char('c') if self.screen == Screen::Settings => {
+				self.go(Screen::Looks);
+			}
 			KeyCode::Char('g') if self.screen == Screen::Settings => {
 				return Some(Act::Offer);
 			}
@@ -1204,6 +1239,10 @@ impl Control {
 			KeyCode::Right => self.aside(true),
 			KeyCode::Home => self.end(false),
 			KeyCode::End => self.end(true),
+			KeyCode::Tab | KeyCode::BackTab if self.screen == Screen::Looks => {
+				let is_back = key.code == KeyCode::BackTab;
+				self.paints = painting::next(self.paints, is_back);
+			}
 			KeyCode::Tab => self.next_box(false),
 			KeyCode::BackTab => self.next_box(true),
 			KeyCode::Esc | KeyCode::Backspace => self.go_back(),

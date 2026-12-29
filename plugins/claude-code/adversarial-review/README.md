@@ -642,7 +642,8 @@ starts the file from what is in force:
 reviews view --looks > ~/.claude/adversarial-review/view.toml
 ```
 
-`layout` is `auto`, `side` or `stacked`, and `background` is `transparent` or `opaque`.
+`layout` is `auto`, `side` or `stacked`, and `background` is `transparent`, `opaque` or a color.
+With the plugin foreman you [pick them from a list](../foreman/README.md#colors) instead.
 Under `[colors]` each part has a tag: `top`, `list`, `detail`, `field`, `keys`, `border`,
 `heading`, `muted`, `selected` and `error` mean the same as in
 [`ledger-pane`](../ledger-pane/README.md), so you can copy those from there. `high`,

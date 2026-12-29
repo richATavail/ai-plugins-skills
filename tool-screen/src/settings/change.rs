@@ -204,6 +204,7 @@ fn with(
 ) -> String {
 	let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
 	let (key, tables) = path.split_last().expect("a setting has a name");
+	let is_outside = tables.is_empty();
 	let own = format!("{} = {value}", quoted(key));
 	let within = |table: &DeTable<'_>| {
 		// The last one that is written there by its name alone.
@@ -218,6 +219,7 @@ fn with(
 			.max_by_key(|(_, it)| it.end)
 	};
 	let last = match find(table, tables).map(|it| it.value) {
+		_ if is_outside => within(table),
 		Some(DeValue::Table(its)) => within(its),
 		_ => None,
 	};
@@ -230,6 +232,11 @@ fn with(
 		let above = &text[..next];
 		let gap = if above.ends_with('\n') { "" } else { end };
 		return format!("{above}{gap}{before}{own}{end}{}", &text[next..]);
+	}
+	if is_outside {
+		// What stands beneath a table's title is in that table.
+		let gap = if text.is_empty() { "" } else { end };
+		return format!("{own}{end}{gap}{text}");
 	}
 	// A table without anything in it yet, else none.
 	let header = usize::try_from(line_of(text, path)).unwrap_or(1);
@@ -306,14 +313,22 @@ pub fn changed(
 	let table = DeTable::parse(text)
 		.map_err(|why| format!("The file is not right: {}", why.message()))?;
 	let table = table.get_ref();
+	// One in braces is a value like any other, for another one or for none.
+	let is_in_braces = |at: &Range<usize>| {
+		let own = &text[at.clone()];
+		own.starts_with('{')
+			&& !own.contains('\n')
+			&& value.is_none_or(Value::is_table)
+	};
 	let new = match (find(table, path), value) {
 		(
 			Some(Found {
 				value: DeValue::Table(_),
+				at,
 				..
 			}),
 			_,
-		) => {
+		) if !is_in_braces(&at) => {
 			return Err(too_much());
 		}
 		(Some(it), Some(value)) => {
@@ -768,6 +783,22 @@ mod tests {
 		assert_eq!(new.as_deref(), Ok("[a]\nb = 1\n"));
 		let new = changed("[c]", &path("a/b"), Some(&Value::from(1)));
 		assert_eq!(new.as_deref(), Ok("[c]\n\n[a]\nb = 1\n"));
+	}
+
+	#[test]
+	fn one_outside_of_all_tables_stands_before_them() {
+		let side = Value::from("side");
+		for (before, after) in [
+			("", "layout = \"side\"\n"),
+			("[a]\nb = 1\n", "layout = \"side\"\n\n[a]\nb = 1\n"),
+			(
+				"# Mine.\nc = 1 # one\n\n[a]\nb = 1\n",
+				"# Mine.\nc = 1 # one\nlayout = \"side\"\n\n[a]\nb = 1\n",
+			),
+		] {
+			let new = changed(before, &["layout".into()], Some(&side));
+			assert_eq!(new.as_deref(), Ok(after), "{before}");
+		}
 	}
 
 	#[test]

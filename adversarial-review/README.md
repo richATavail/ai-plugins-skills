@@ -38,6 +38,7 @@ review to a Claude chat that is open. The plugin's README tells
 To change its colors and layout, copy [`view.example.toml`](view.example.toml) to
 `~/.claude/adversarial-review/view.toml`. `adversarial-review view --looks` prints the
 looks in force, and `adversarial-review settings` everything else that is set here, and by which file.
+With foreman you [pick them from a list](../plugins/claude-code/foreman/README.md#colors) instead.
 
 ## For other programs
 

@@ -169,14 +169,22 @@ files and build folders, `o` opens the folder, `r` counts anew.
 ![The settings: those of foreman, the ledger and the reviews that somebody set, each with whose word it is](settings.svg)
 
 What is set for foreman, the ledger and the reviews, and by whom: by you everywhere, by the project for all, or by you in this project.
-The selected one says what it does and what it takes the place of. Colors and layout are one line for each tool, `looks`, once you set any;
-you change them [in a file](../../plugins/claude-code/foreman/README.md#colors).
-
+The selected one says what it does and what it takes the place of. 
 Enter changes it. You see the lines before they are written, and only `y` writes them:
 
 ![Changing a setting: the line that goes, the line that comes, and the question whether to write it](settings-change.svg)
 
-**Keys:** `a` adds all that is as it comes, `/` searches, `o` opens the file, `g` gives settings of yours to the project.
+**Keys:** `a` adds all that is as it comes, `/` searches, `o` opens the file, `g` gives settings of yours to the project, `c` shows the colors.
+
+### Colors and layout
+
+**From the settings:** `c`.
+
+![Every part of the screen in its colors, and beneath them the colors to pick from](colors.svg)
+
+Every part of a tool's screen, in the colors it has now. Enter changes one, with the arrow keys, and you see it before it is written.
+
+**Keys:** Tab goes to the next tool, and after the last to all three at once.
 
 ## All keys
 

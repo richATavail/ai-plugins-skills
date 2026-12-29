@@ -1,7 +1,7 @@
 //! The view in a terminal: its loop, and doing what a key asks for.
 
 use std::{
-	env, fs,
+	fs,
 	io::{self, IsTerminal, stdout},
 	mem,
 	path::{Path, PathBuf},
@@ -43,8 +43,8 @@ use super::{
 	control::{Act, Control, Over, Screen},
 	found::{self, Found, Told, Wanted},
 	giving::Giving,
-	looks::{Layout, Looks, as_text},
-	paint,
+	looks::{Layout, Looks, as_text, has_color},
+	paint, painting,
 	screens::{Room, SMALLEST, folders, sheet, texts},
 	tabs::{self, Asks, At, Tabs, To},
 };
@@ -75,11 +75,6 @@ const SETTINGS: Duration = Duration::from_secs(1);
 
 /// How much of a log's end is shown, in bytes and in lines.
 const LOG: (u64, usize) = (512 * 1024, 2000);
-
-/// Whether colors may be used: not where `NO_COLOR` says otherwise.
-fn has_color() -> bool {
-	env::var_os("NO_COLOR").is_none_or(|it| it.is_empty())
-}
 
 /// The person's settings; empty where they have none.
 fn settings(path: &Path) -> io::Result<String> {
@@ -615,6 +610,21 @@ impl Running {
 		}
 	}
 
+	/// The same of the looks that the person picked.
+	fn look_over_looks(&mut self) {
+		let Some(Over::Paint(it)) = &mut self.control.over else {
+			return;
+		};
+		match it.changes() {
+			Ok(changes) => {
+				let root = Path::new(&self.wanted.project);
+				let question = changing::question(&changes, &self.home, root);
+				self.control.ask(question, Act::Change(changes));
+			}
+			Err(why) => it.wrong = Some(why),
+		}
+	}
+
 	/// The same of all that the person ticked to give it to the project.
 	fn look_over_all(&mut self) {
 		let ticked = self.control.giving.as_ref().map(Giving::ticked);
@@ -687,9 +697,20 @@ impl Running {
 		true
 	}
 
-	/// How the room of a window is used.
-	fn room(&self, (wide, high): (u16, u16)) -> Room {
-		let said = self.control.is_stacked.or(match self.looks.layout {
+	/// The looks in force, or those that the person tries.
+	fn looks_now(&self) -> Looks {
+		let own = settings_at(&self.home);
+		let trying = painting::trying(&self.control).into_iter();
+		let mut its = trying.filter(|(file, _)| *file == own);
+		its.next().map_or_else(
+			|| self.looks.clone(),
+			|(_, text)| Looks::read(&text, has_color()).0,
+		)
+	}
+
+	/// How the room of a window is used, laid out like this.
+	fn room(&self, (wide, high): (u16, u16), layout: Layout) -> Room {
+		let said = self.control.is_stacked.or(match layout {
 			Layout::Auto => None,
 			Layout::Side => Some(false),
 			Layout::Stacked => Some(true),
@@ -711,7 +732,8 @@ impl Running {
 				return;
 			}
 			if !self.tabs.is_alone() {
-				self.tabs.draw_line(frame, &self.looks);
+				let looks = self.looks_now();
+				self.tabs.draw_line(frame, &looks);
 				(area.y, area.height) = (area.y + 1, area.height - 1);
 			}
 			if self.tabs.at() == At::Foreman {
@@ -725,7 +747,8 @@ impl Running {
 
 	/// Draws this program's own screen into a part of the window.
 	fn draw_own(&mut self, frame: &mut Frame<'_>, area: Rect) {
-		let room = self.room((area.width, area.height));
+		let looks = self.looks_now();
+		let room = self.room((area.width, area.height), looks.layout);
 		self.control.stands_stacked = room.is_stacked;
 		// Twice at the most: what is selected first is known once it is drawn.
 		for _ in 0..2 {
@@ -737,7 +760,7 @@ impl Running {
 			self.screen = Buffer::empty(own);
 			let drawn = paint::draw(
 				&sheet,
-				&self.looks,
+				&looks,
 				self.control.selected.as_ref(),
 				self.control.drawn.scroll,
 				&mut self.screen,
@@ -786,6 +809,7 @@ impl Running {
 			)
 			.then_some(self.control.round),
 			sets: self.control.screen == Screen::Settings,
+			paints: self.control.screen == Screen::Looks,
 		};
 		if wanted != self.wanted {
 			self.wanted = wanted;
@@ -1139,6 +1163,8 @@ impl Running {
 					let offers = sharing::for_project(&self.home, root);
 					self.control.giving = Some(offers.into());
 				}
+				// Not as before until the next look at the file.
+				self.look_at_settings();
 				done.map_err(Trouble::Refused)
 			}
 			Act::Offer => {
@@ -1146,6 +1172,10 @@ impl Running {
 				let offers = sharing::for_project(&self.home, root);
 				self.control.giving = Some(offers.into());
 				self.control.go(Screen::Giving);
+				return Ok(true);
+			}
+			Act::LookOverLooks => {
+				self.look_over_looks();
 				return Ok(true);
 			}
 			Act::LookOverAll => {
@@ -1193,6 +1223,7 @@ impl Running {
 					helps: false,
 					trees: None,
 					sets: false,
+					paints: false,
 				};
 				self.found = None;
 				self.control.at_project(&self.wanted.project);
@@ -1642,6 +1673,7 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 		helps: false,
 		trees: None,
 		sets: false,
+		paints: false,
 	};
 	let (ask, told) =
 		found::follow(home.to_owned(), record.clone(), wanted.clone());

@@ -16,7 +16,7 @@ use super::{
 	load::{Load, Share, Whose},
 	looks::Tag,
 	paint::{Band, Key, Panel, Part, Row, Sheet, Tab, Tabs, part},
-	sets, trees,
+	painting, sets, trees,
 	wrap::{width, wrap},
 };
 use crate::{
@@ -2587,11 +2587,7 @@ fn help(newer: Option<&str>) -> Vec<Band> {
 		("", ""),
 		("✓ ◑ ▸", "a step is done, done on older code, under way"),
 		("✗ · –", "it failed, has no result, is left out"),
-		(
-			"colors",
-			"are set in ~/.claude/foreman/view.toml; foreman view \
-		            --looks prints them all",
-		),
+		("colors", "are changed from the settings: , then c"),
 	];
 	// Each row can be selected, so that a low window can be gone through.
 	let rows = |of: &[(&str, &str)], first: usize| -> Vec<Row> {
@@ -2753,8 +2749,16 @@ fn keys(screen: &Screen) -> Vec<Named> {
 			let file = letter("o open its file", 'o');
 			let search = letter("/ search", '/');
 			let give = letter("g give to the project", 'g');
-			vec![BACK, open, file, give, others, search, HELP, QUIT]
+			let looks = letter("c colors", 'c');
+			vec![BACK, open, file, looks, give, others, search, HELP, QUIT]
 		}
+		Screen::Looks => vec![
+			BACK,
+			("Enter change", OPEN.1),
+			("Tab one tool, or all three", plain(KeyCode::Tab)),
+			HELP,
+			QUIT,
+		],
 		Screen::Giving => vec![
 			BACK,
 			("Space tick", plain(KeyCode::Char(' '))),
@@ -2934,6 +2938,20 @@ fn foot(
 			lines.push(named(&[
 				letter("y yes", 'y'),
 				("any other key: no", plain(KeyCode::Esc)),
+			]));
+			return lines.into();
+		}
+		Some(Over::Paint(it)) => {
+			for row in it.rows(wide, room.is_low()) {
+				lines.push((Tag::Field, Row::plain(row)));
+			}
+			lines.push(named(&[
+				("Enter go on", plain(KeyCode::Enter)),
+				("→ next", plain(KeyCode::Right)),
+				("↓ next line", plain(KeyCode::Down)),
+				("# a color of your own", plain(KeyCode::Char('#'))),
+				("r all as it comes", plain(KeyCode::Char('r'))),
+				("Esc leave it", plain(KeyCode::Esc)),
 			]));
 			return lines.into();
 		}
@@ -3129,6 +3147,7 @@ pub(crate) fn sheet(
 		Screen::Worktrees => "Worktrees",
 		Screen::Worktree(_) => "worktree",
 		Screen::Settings => "Settings",
+		Screen::Looks => "Colors and layout",
 		Screen::Giving => "Settings for the project",
 		Screen::Log { title, .. } | Screen::Text { title, .. } => title,
 		Screen::Help => "Help",
@@ -3184,6 +3203,7 @@ pub(crate) fn sheet(
 		(Screen::Settings, Some(found)) => {
 			sets::all(&found.settings, control, room.wide)
 		}
+		(Screen::Looks, Some(found)) => painting::all(&found.looks, control),
 		(Screen::Giving, _) => {
 			let giving = control.giving.as_ref();
 			giving.map_or_else(Vec::new, |it| giving::all(it, control))

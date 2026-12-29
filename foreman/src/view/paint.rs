@@ -65,6 +65,8 @@ pub(crate) enum Key {
 	Share(Whose),
 	/// A worktree, by its folder.
 	Tree(String),
+	/// A part of the screens, by its name in the looks.
+	Look(String),
 	/// A setting, by its tool and its name.
 	Setting(&'static str, String),
 	/// A setting that may go into the project, by its place.
@@ -142,6 +144,8 @@ pub(crate) struct Part {
 	pub(crate) text: String,
 	/// What it is.
 	pub(crate) marks: Vec<Tag>,
+	/// How it looks, whatever it is and wherever it stands: a sample.
+	pub(crate) style: Option<Style>,
 	/// The key that a click on it stands for.
 	pub(crate) press: Option<KeyEvent>,
 }
@@ -153,6 +157,7 @@ pub(crate) fn part(text: impl AsRef<str>, marks: &[Tag]) -> Part {
 	Part {
 		text,
 		marks: marks.to_vec(),
+		style: None,
 		press: None,
 	}
 }
@@ -373,7 +378,7 @@ impl Painter<'_> {
 				y,
 				&text,
 				left,
-				style(&one.marks),
+				one.style.unwrap_or_else(|| style(&one.marks)),
 			);
 			if let Some(key) = one.press {
 				let wide = rows(width(&text).min(left));

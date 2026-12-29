@@ -5,13 +5,17 @@
 //! the built-in look, which keeps to the terminal's own sixteen colors so that
 //! it suits a light theme and a dark one.
 
-use std::fmt::{self, Write};
+use std::{
+	env,
+	fmt::{self, Write},
+};
 
 use ratatui::style::{Color, Modifier, Style};
 use toml::{
 	Spanned,
 	de::{DeTable, DeValue},
 };
+use tool_screen::palette::{Palette, Shade, WAYS, color, color_name};
 
 /// What a part of the view is. The first five are areas, which color all that
 /// is in them. The others are marks: each lies over its area and over the
@@ -115,62 +119,38 @@ impl Tag {
 		}
 	}
 
+	/// What it is, for the person who sets it.
+	const fn about(self) -> &'static str {
+		match self {
+			Self::Top => "The line at the top.",
+			Self::Board => "The boxes, and what is in them.",
+			Self::Detail => "A piece that is opened.",
+			Self::Field => "Where you type, and what you are asked.",
+			Self::Keys => "The line of keys at the foot.",
+			Self::Border => "The lines of boxes.",
+			Self::Heading => "Titles, and names of pieces.",
+			Self::Muted => "Times, counts and other small print.",
+			Self::Told => "What a session said and git does not show.",
+			Self::Developing => "The box of what is in development.",
+			Self::Committed => "The box of what waits to land.",
+			Self::Landed => "The box of what landed.",
+			Self::Passed => "A check that passed.",
+			Self::Older => "A result of other code than there is now.",
+			Self::Missing => "A check without a result yet.",
+			Self::Running => "A job or an agent at work.",
+			Self::Breaking => "A job that breaks something on purpose.",
+			Self::Waiting => "What waits on you.",
+			Self::Flagged => "A flag, and the talk on it.",
+			Self::Failed => "What went wrong.",
+			Self::Selected => "The row that is selected.",
+		}
+	}
+
 	/// Whether it is an area.
 	const fn is_area(self) -> bool {
 		(self as usize) <= Self::Keys as usize
 	}
 }
-
-/// The terminal's sixteen colors, by the names the settings give them.
-const COLORS: [(&str, Color); 16] = [
-	("black", Color::Black),
-	("red", Color::Red),
-	("green", Color::Green),
-	("yellow", Color::Yellow),
-	("blue", Color::Blue),
-	("magenta", Color::Magenta),
-	("cyan", Color::Cyan),
-	("white", Color::Gray),
-	("bright-black", Color::DarkGray),
-	("bright-red", Color::LightRed),
-	("bright-green", Color::LightGreen),
-	("bright-yellow", Color::LightYellow),
-	("bright-blue", Color::LightBlue),
-	("bright-magenta", Color::LightMagenta),
-	("bright-cyan", Color::LightCyan),
-	("bright-white", Color::White),
-];
-
-/// A color as the settings give it: one of [`COLORS`], or `#rrggbb`.
-fn color(given: &str) -> Option<Color> {
-	if let Some((_, color)) = COLORS.iter().find(|(name, _)| *name == given) {
-		return Some(*color);
-	}
-	let digits = given.strip_prefix('#')?;
-	if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-		return None;
-	}
-	u32::from_str_radix(digits, 16).ok().map(Color::from_u32)
-}
-
-/// A color as the settings would give it.
-fn color_name(color: Color) -> String {
-	if let Color::Rgb(red, green, blue) = color {
-		return format!("#{red:02x}{green:02x}{blue:02x}");
-	}
-	let found = COLORS.iter().find(|(_, one)| *one == color);
-	found.map_or("white", |(name, _)| name).to_owned()
-}
-
-/// The ways of setting text besides its color, by the names the settings give
-/// them.
-const WAYS: [(&str, Modifier); 5] = [
-	("bold", Modifier::BOLD),
-	("dim", Modifier::DIM),
-	("italic", Modifier::ITALIC),
-	("underline", Modifier::UNDERLINED),
-	("reverse", Modifier::REVERSED),
-];
 
 /// What one tag sets. What it does not set shows from beneath.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -548,8 +528,36 @@ impl Looks {
 	}
 }
 
+/// Whether colors are wanted at all.
+pub(crate) fn has_color() -> bool {
+	env::var_os("NO_COLOR").is_none_or(|it| it.is_empty())
+}
+
+/// How the whole screen looks by these settings, for a page on which a person
+/// changes them.
+#[must_use]
+pub(crate) fn palette(source: &str, has_color: bool) -> Palette {
+	let (looks, mistakes) = Looks::read(source, has_color);
+	let shades = Tag::ALL.into_iter().map(|tag| Shade {
+		name: tag.name(),
+		about: tag.about(),
+		style: if tag.is_area() {
+			looks.style(tag, &[])
+		} else {
+			looks.style(Tag::Board, &[tag])
+		},
+	});
+	Palette {
+		shades: shades.collect(),
+		mistakes: mistakes.iter().map(ToString::to_string).collect(),
+		built_in: Looks::default().to_toml(),
+	}
+}
+
 #[cfg(test)]
 mod tests {
+	use tool_screen::palette::COLORS;
+
 	use super::*;
 
 	/// The looks some settings give, which must hold no mistake.

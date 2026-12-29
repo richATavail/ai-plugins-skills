@@ -16,6 +16,7 @@ use tool_screen::settings::Listing;
 use super::{
 	control::Round,
 	load::{Load, Scale},
+	painting,
 	trees::{Looking, Seen},
 };
 use crate::{
@@ -128,6 +129,8 @@ pub(crate) struct Found {
 	pub(crate) trees: Seen,
 	/// The settings of the three tools, while they are shown.
 	pub(crate) settings: Vec<Listing>,
+	/// The files with the looks of the three tools, where those are shown.
+	pub(crate) looks: Vec<painting::Look>,
 }
 
 /// A plan in the list of the project's.
@@ -163,6 +166,8 @@ pub(crate) struct Wanted {
 	pub(crate) trees: Option<Round>,
 	/// Whether the settings are shown.
 	pub(crate) sets: bool,
+	/// Whether the looks are.
+	pub(crate) paints: bool,
 }
 
 /// What looking came to: of what was wanted, or why there is nothing.
@@ -358,6 +363,11 @@ fn look(
 		trees: Seen::default(),
 		settings: if wanted.sets {
 			listing::all(home, Path::new(project))
+		} else {
+			Vec::new()
+		},
+		looks: if wanted.paints {
+			painting::read(home)
 		} else {
 			Vec::new()
 		},

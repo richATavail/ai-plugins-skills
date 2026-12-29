@@ -13,6 +13,7 @@ mod giving;
 mod load;
 mod looks;
 mod paint;
+mod painting;
 mod run;
 mod screens;
 mod sets;

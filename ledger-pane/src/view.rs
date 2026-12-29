@@ -13,6 +13,7 @@ mod screen;
 mod state;
 mod wrap;
 
+pub use looks::palette;
 pub use run::{Opening, run};
 pub(crate) use screen::settings as settings_text;
 pub use screen::{LedgerScreen, looks_in_force};

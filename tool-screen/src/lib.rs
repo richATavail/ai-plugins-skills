@@ -8,6 +8,7 @@
 //! terminal, and asks for what it needs with a [`Want`].
 
 pub mod clip;
+pub mod palette;
 pub mod select;
 pub mod settings;
 

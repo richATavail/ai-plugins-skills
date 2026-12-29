@@ -17,5 +17,6 @@ mod sums;
 mod tree;
 mod wrap;
 
+pub use looks::palette;
 pub use run::run;
 pub use screen::{ReviewsScreen, looks_in_force};

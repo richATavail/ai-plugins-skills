@@ -308,7 +308,17 @@ Enter on a bead in a row of the plan shows its whole text, and `o` there opens t
 
 ### Colors
 
-Set them in `~/.claude/foreman/view.toml`, by the same words as for the ledger and the reviews. A change shows at once.
+`,` and then `c` shows every part of the screen in the colors it has now. Tab goes from foreman to the ledger, to the reviews, and to
+all three at once, which then get the same for the parts that each of them has.
+
+![Every part of the screen in its colors, and beneath them the colors to pick from](../../../docs/tour/colors.svg)
+
+Enter on a part changes it: `↑` and `↓` go from the text's color to the background and to bold, dim, italic, underline and reverse, and
+`←` and `→` pick. `#` begins a color of your own, such as `#16181d`, and `r` puts the part back as it comes. What you pick is seen at once,
+of foreman on its whole screen, of the other two on this page. Nothing is written before you saw the lines and said `y`, and all else in the
+file stays, also your comments.
+
+To write them yourself, use `~/.claude/foreman/view.toml`, with the same words as for the ledger and the reviews. A change shows at once.
 `foreman view --looks` prints all there is, to start a file from:
 
 ```toml

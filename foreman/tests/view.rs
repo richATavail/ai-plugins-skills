@@ -287,7 +287,7 @@ fn the_help_begins_with_what_the_screens_are_good_for() {
 		for _ in 0..45 {
 			shown.press(DOWN);
 		}
-		shown.see("view.toml");
+		shown.see("are changed from the settings");
 		shown.quit();
 	}
 }
@@ -1959,6 +1959,75 @@ fn a_setting_is_changed_from_its_page() {
 	shown.press("y");
 	shown.see("was changed meanwhile");
 	assert_eq!(fs::read_to_string(&own).expect("it reads"), before);
+	shown.quit();
+}
+
+/// Colors are picked on a page of their own, seen before they are written, and
+/// written into the file of each tool that is meant.
+#[test]
+fn colors_are_picked_and_seen_before_they_are_written() {
+	let project = Project::new();
+	let own = |tool: &str| {
+		project.home().join(".claude").join(tool).join("view.toml")
+	};
+	let foreman = "# Mine.\n[colors]\nfailed = \"blue\" # calm\n";
+	let folder = project.home().join(".claude/foreman");
+	fs::create_dir_all(folder).expect("it is made");
+	fs::write(own("foreman"), foreman).expect("it is written");
+	let mut shown = Shown::of(&project.ground, (110, 44), None);
+	shown.see("no orchestrator");
+	shown.press_for(",", "c colors");
+	shown.press("c");
+	shown.see("For  [foreman]");
+	let text = shown.see("What went wrong.");
+	assert!(text.contains("The box of what landed."), "{text}");
+	shown.click("failed ");
+	shown.press(ENTER);
+	shown.see("[■ blue]");
+	shown.see("# a color of your own");
+	// The page itself shows it before anything is written.
+	shown.press("#12345");
+	shown.press(ENTER);
+	shown.see("#12345 is no color");
+	shown.press("6");
+	shown.see("[■ #123456]");
+	shown.press(DOWN);
+	shown.press(DOWN);
+	shown.press("\x1b[C");
+	let text = shown.see("#123456, bold · set");
+	assert!(text.contains("As it comes: red, bold."), "{text}");
+	assert!(text.contains("[on]"), "{text}");
+	assert_eq!(fs::read_to_string(own("foreman")).expect("reads"), foreman);
+	shown.press(ENTER);
+	let text = shown.see("Write this into ~/.claude/foreman/view.toml");
+	assert!(text.contains("- failed = \"blue\" # calm"), "{text}");
+	shown.press("y");
+	shown.see("Written into");
+	let after = "# Mine.\n[colors]\n\
+	             failed = { text = \"#123456\", bold = true } # calm\n";
+	assert_eq!(fs::read_to_string(own("foreman")).expect("reads"), after);
+
+	// All three at once: only what each of them has.
+	shown.press("\x1b[Z");
+	let text = shown.see("[all three]");
+	assert!(!text.contains("landed"), "{text}");
+	// A key right after a list has changed is not taken.
+	thread::sleep(Duration::from_secs(1));
+	shown.click("heading ");
+	shown.press(ENTER);
+	shown.see("▸ text");
+	shown.press("\x1b[D");
+	shown.see("[■ bright-white]");
+	shown.press(ENTER);
+	shown.see("Write this into ~/.claude/ledger-pane/view.toml");
+	shown.see("Write this into ~/.claude/adversarial-review/view.toml");
+	shown.press("y");
+	shown.see("Written into");
+	for tool in ["foreman", "ledger-pane", "adversarial-review"] {
+		let text = fs::read_to_string(own(tool)).expect("reads");
+		let line = "heading = { text = \"bright-white\" }\n";
+		assert!(text.contains(line), "{tool}: {text}");
+	}
 	shown.quit();
 }
 
