@@ -114,8 +114,8 @@ The work is recorded in Claude Code, by the plugin of the same name.
 /// The person's own folder.
 fn home() -> Result<PathBuf, String> {
 	// One that works for another computer has all in a folder of its own.
-	env::var_os(there::HOME)
-		.map(PathBuf::from)
+	there::served()
+		.map(Path::to_owned)
 		.or_else(env::home_dir)
 		.filter(|home| !home.as_os_str().is_empty())
 		.ok_or_else(|| "your home folder is not known".into())
@@ -741,6 +741,11 @@ fn main() -> ExitCode {
 		["wait", id] => Some(wait(id)),
 		["hand", id, ref rest @ ..] => Some(hand(id, rest)),
 		["take-up", id] => Some(take_up(id)),
+		["there", "run", ref rest @ ..] => Some(
+			there::settle()
+				.map_err(|why| why.to_string())
+				.and_then(|_| run_job(rest)),
+		),
 		["there"] => {
 			Some(there::serve().map(|()| 0).map_err(|why| why.to_string()))
 		}

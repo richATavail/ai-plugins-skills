@@ -1600,8 +1600,6 @@ impl Running {
 		command
 			.current_dir(here)
 			.env(MARK, &self.mark)
-			// What it runs is no part of what this one does for another.
-			.env_remove(there::HOME)
 			.stdin(if cfg!(unix) {
 				Stdio::piped()
 			} else {

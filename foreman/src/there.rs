@@ -43,8 +43,9 @@ pub const FORM: u32 = 1;
 /// shell's greeting, and no answer.
 pub const MARK: &str = "foreman-says:";
 
-/// The variable by which a program that this one starts knows its folder.
-pub const HOME: &str = "FOREMAN_THERE";
+/// What the words of a program begin with that has all it does in the folder it
+/// stands in.
+pub const WORD: &str = "there";
 
 /// Where the code lies there that was sent last.
 pub const REF: &str = "refs/foreman/code";
@@ -252,22 +253,27 @@ pub fn sum_of(file: &Path) -> io::Result<String> {
 	Ok(hex(&sum.finalize()))
 }
 
-/// The folder of the program, once this one answers another computer.
+/// The folder of the program, where this one works for another computer.
 static SERVED: OnceLock<PathBuf> = OnceLock::new();
 
-/// The folder that a runner started by this program is to have for all it does;
-/// `None` for the person's own.
+/// The folder for all that this program does, where it works for another
+/// computer; `None` for one that does it for the person here.
 #[must_use]
 pub fn served() -> Option<&'static Path> {
 	SERVED.get().map(PathBuf::as_path)
 }
 
-/// The folder of the program that runs, for all that it does.
-fn own_folder() -> Result<PathBuf> {
+/// Has this program do all in the folder that it stands in, and gives that.
+///
+/// # Errors
+/// That it is not known where it stands.
+pub fn settle() -> Result<PathBuf> {
 	let failed = |error| Trouble::File("this program".into(), error);
 	let program = env::current_exe().map_err(failed)?;
-	let folder = program.parent().map(Path::to_owned);
-	folder.ok_or_else(|| Trouble::Refused("it stands in no folder".into()))
+	let Some(folder) = program.parent() else {
+		return refused("it stands in no folder");
+	};
+	Ok(SERVED.get_or_init(|| folder.to_owned()).clone())
 }
 
 /// The folder with the code of a project.
@@ -307,7 +313,7 @@ fn made(own: &Path, project: &str) -> Result<PathBuf> {
 /// That git could not be started, or that it is no project.
 pub fn receive(asked: &str) -> Result<i32> {
 	let project = asked.trim_matches(['\'', '"', '/']);
-	let folder = made(&own_folder()?, project)?;
+	let folder = made(&settle()?, project)?;
 	let done = git::command(&folder, &["receive-pack", "."])
 		.env_remove("GIT_OPTIONAL_LOCKS")
 		.stdin(Stdio::inherit())
@@ -558,8 +564,7 @@ fn answer(own: &Path, asked: &str, room: Room) -> Result<serde_json::Value> {
 /// # Errors
 /// That this program stands in no folder.
 pub fn serve() -> Result<()> {
-	let own = own_folder()?;
-	let _ = SERVED.set(own.clone());
+	let own = settle()?;
 	let mut gauge = processes::Gauge::over(Duration::ZERO);
 	for asked in io::stdin().lock().lines() {
 		let Ok(asked) = asked else {

@@ -141,8 +141,8 @@ pub(crate) fn detached(
 	words: &[String],
 ) -> std::io::Result<Started> {
 	let mut command = Command::new(env::current_exe()?);
-	if let Some(home) = there::served() {
-		command.env(there::HOME, home);
+	if there::served().is_some() {
+		command.arg(there::WORD);
 	}
 	command
 		.args(words)
@@ -167,6 +167,17 @@ pub(crate) fn detached(
 	use std::os::windows::process::CommandExt;
 	/// `CREATE_NO_WINDOW`: a console of its own, which is not shown.
 	const OWN_CONSOLE: u32 = 0x0800_0000;
+	// SSH ends all that was started from it once the connection is cut, however
+	// it was started. What Windows starts itself, for whoever asks, is none of
+	// that; it has the variables that the person has when they sign in.
+	let by_windows = "$ErrorActionPreference = 'Stop'; \
+		$it = @{ CommandLine = '\"' + $env:FOREMAN_HANDS_TO + '\" ' + \
+		$env:FOREMAN_HANDS_WORDS; \
+		CurrentDirectory = [Environment]::CurrentDirectory }; \
+		$done = Invoke-CimMethod -ClassName Win32_Process \
+		-MethodName Create -Arguments $it; \
+		if ($done.ReturnValue -ne 0) \
+		{ throw \"Windows did not start it: $($done.ReturnValue)\" }";
 	// By variables, so that nothing in them is read as a script; and the job is
 	// not to find them, nor what the shell adds to its own. Without a command of
 	// the shell's: to load its modules takes as long as all the rest.
@@ -180,12 +191,13 @@ pub(crate) fn detached(
 		$env:FOREMAN_HANDS_TO = $null; $env:FOREMAN_HANDS_WORDS = $null; \
 		$env:FOREMAN_HANDS_MODULES = $null; \
 		[void][Diagnostics.Process]::Start($it)";
-	let words: Vec<String> = words.iter().map(|it| quoted(it)).collect();
-	let mut shell = Command::new("powershell.exe");
-	if let Some(home) = there::served() {
-		shell.env(there::HOME, home);
+	let mut words: Vec<String> = words.iter().map(|it| quoted(it)).collect();
+	let mut script = script;
+	if there::served().is_some() {
+		words.insert(0, there::WORD.to_owned());
+		script = by_windows;
 	}
-	let done = shell
+	let done = Command::new("powershell.exe")
 		.args(["-NoProfile", "-NonInteractive", "-Command", script])
 		.env("FOREMAN_HANDS_TO", env::current_exe()?)
 		.env("FOREMAN_HANDS_WORDS", words.join(" "))
