@@ -774,7 +774,7 @@ fn orchestrator(found: &Found, room: Room) -> Row {
 		(None, None) => parts.push(muted("no orchestrator")),
 	}
 	if !state.due.is_empty() {
-		parts.push(muted(format!(" · {} due, s shows them", state.due.len())));
+		parts.push(muted(format!(" · {} due, e shows them", state.due.len())));
 	}
 	let right = if !state.jobs.is_empty() && room.is_low() {
 		vec![muted(in_use(found))]
@@ -967,7 +967,7 @@ fn plan_in_line(state: &State) -> Option<Row> {
 	let words = format!("  Plan {}", plan_page::in_line(look));
 	Some(Row {
 		left: vec![muted(words)],
-		right: vec![muted("g opens it")],
+		right: vec![muted("p opens it")],
 		key: None,
 	})
 }
@@ -2406,7 +2406,7 @@ const SCREENS: [(&str, &str); 12] = [
 		"on a piece: what it still lacks, who is at it, what holds it up",
 	),
 	(
-		"g",
+		"p",
 		"the plan: how far all of the work is, and what comes next",
 	),
 	(
@@ -2417,9 +2417,9 @@ const SCREENS: [(&str, &str); 12] = [
 		"] twice",
 		"the reviews: what reviewers found, and what is open",
 	),
-	("s", "what happened while you were away"),
+	("e", "events: what happened while you were away"),
 	("h", "the history: the work that you acknowledged"),
-	("p", "the sessions: which chat coordinates what"),
+	("s", "the sessions: which chat coordinates what"),
 	("P", "your other projects"),
 	(
 		"m",
@@ -2432,7 +2432,7 @@ const SCREENS: [(&str, &str); 12] = [
 	(
 		",",
 		"the settings of all three tools, and which file each comes from; there \
-		 e changes one, and g gives the project what is yours",
+		 Enter changes one, and g gives the project what is yours",
 	),
 ];
 
@@ -2450,7 +2450,7 @@ fn versions() -> String {
 /// this is; `newer` is one that was installed since this one was started.
 fn help(newer: Option<&str>) -> Vec<Band> {
 	let keys: [(&str, &str); 27] = [
-		("← → ↑ ↓", "move; Tab goes to the next box"),
+		("← → ↑ ↓", "move, as j and k do; Tab goes to the next box"),
 		("Enter", "opens a piece, a log, a review or a question"),
 		("Esc, Backspace", "goes back"),
 		(
@@ -2482,28 +2482,33 @@ fn help(newer: Option<&str>) -> Vec<Band> {
 			"puts a question to the agent, about what is selected; it is kept in \
 		       the ledger",
 		),
-		("k", "stops a job with all it started"),
+		(
+			"x",
+			"ends what is selected: a job with all it started, a follow-up, or a \
+		       standing approval",
+		),
 		(
 			"h",
 			"shows what you acknowledged; there u brings one back, / searches, \
 		       D cleans up",
 		),
 		(
-			"p",
-			"shows the sessions; there t gives the work of one to another",
+			"s",
+			"shows the sessions; there g gives the work of one to another",
 		),
 		("P", "shows the projects"),
 		(
-			"s",
-			"shows what happened, and your standing approvals; e ends one",
+			"e",
+			"shows what happened, what is still to be done, and your standing \
+		       approvals",
 		),
 		(
 			"d, D",
-			"d calls off a follow-up; at a free worktree d deletes its build \
-		       folders, and D the whole of it",
+			"at a free worktree d deletes its build folders, and D the whole \
+		       of it",
 		),
 		("l, L", "the ledger's next tab, or the one before"),
-		("g", "the plan of the work, and back; l there has all plans"),
+		("p", "the plan of the work, and back; l there has all plans"),
 		("T", "the ledger of every topic, or only of the work here"),
 		("v", "boxes side by side, or one above the other"),
 		(
@@ -2607,12 +2612,12 @@ fn keys(screen: &Screen) -> Vec<Named> {
 			OPEN,
 			FLAG,
 			DONE,
-			letter("k stop job", 'k'),
-			letter("g plan", 'g'),
+			letter("x stop job", 'x'),
+			letter("p plan", 'p'),
 			ASK,
 			letter("h history", 'h'),
-			letter("s happened", 's'),
-			letter("p sessions", 'p'),
+			letter("e events", 'e'),
+			letter("s sessions", 's'),
 			HELP,
 			QUIT,
 		],
@@ -2653,17 +2658,17 @@ fn keys(screen: &Screen) -> Vec<Named> {
 			QUIT,
 		],
 		Screen::Sessions => {
-			vec![BACK, letter("t give its work to another", 't'), HELP, QUIT]
+			vec![BACK, letter("g give its work to another", 'g'), HELP, QUIT]
 		}
 		Screen::Happened => {
-			vec![BACK, OPEN, letter("e end an approval", 'e'), HELP, QUIT]
+			vec![BACK, OPEN, letter("x end or call off", 'x'), HELP, QUIT]
 		}
 		Screen::Projects => vec![BACK, OPEN, HELP, QUIT],
 		Screen::Load => vec![
 			BACK,
 			NEXT,
 			("Enter its programs", OPEN.1),
-			letter("k stop job", 'k'),
+			letter("x stop job", 'x'),
 			HELP,
 			QUIT,
 		],
@@ -2676,12 +2681,12 @@ fn keys(screen: &Screen) -> Vec<Named> {
 			vec![BACK, NEXT, FILE, COUNT, CLEAR, REMOVE, HELP, QUIT]
 		}
 		Screen::Settings => {
-			let open = ("Enter open its file", OPEN.1);
-			let others = letter("s all, or what is set", 's');
-			let change = letter("e change", 'e');
+			let open = ("Enter change", OPEN.1);
+			let others = letter("a all, or what is set", 'a');
+			let file = letter("o open its file", 'o');
 			let search = letter("/ search", '/');
 			let give = letter("g give to the project", 'g');
-			vec![BACK, open, change, give, others, search, HELP, QUIT]
+			vec![BACK, open, file, give, others, search, HELP, QUIT]
 		}
 		Screen::Giving => vec![
 			BACK,

@@ -443,7 +443,7 @@ fn the_keys_at_the_foot_are_clicked() {
 	let project = Project::at_work();
 	let mut shown = Shown::new(&project, (140, 40));
 	shown.see("Login limits");
-	shown.click_key("g plan", "Enter open a row");
+	shown.click_key("p plan", "Enter open a row");
 	shown.click_key("Esc back", "f flag");
 	shown.press(RIGHT);
 	shown.press(RIGHT);
@@ -527,13 +527,13 @@ fn a_job_is_stopped_after_a_yes() {
 	for _ in 0..3 {
 		shown.press(DOWN);
 	}
-	shown.press("k");
+	shown.press("x");
 	shown.see("with all it started?");
 	shown.press("y");
 	shown.see("It is being stopped");
 	assert_eq!(run.wait().expect("it ends").code(), Some(143));
 	shown.lose("breaking: the index");
-	shown.press("s");
+	shown.press("e");
 	let text = shown.see("stopped by the person");
 	shown.keep("happened");
 	assert!(text.contains("job ended"), "{text}");
@@ -547,11 +547,11 @@ fn the_work_of_a_lost_session_is_given_to_another() {
 	project.ask("one", "ended", &json!({}));
 	let mut shown = Shown::new(&project, (128, 40));
 	shown.see("orchestrator");
-	shown.press("p");
+	shown.press("s");
 	let text = shown.see("Gone, with open work");
 	shown.keep("sessions");
 	assert!(text.contains("3 open pieces"), "{text}");
-	shown.press("t");
+	shown.press("g");
 	shown.see("Give the work of the session to which other?");
 	shown.keep("give");
 	// A digit stays whose it was, whatever signs of life come meanwhile.
@@ -628,11 +628,11 @@ fn what_is_to_be_done_is_shown_and_called_off() {
 		"what": "Measure it again"});
 	project.tool("follow_up", of_piece);
 	let mut shown = Shown::new(&project, (128, 40));
-	shown.see("2 due, s shows them");
-	shown.press("s");
+	shown.see("2 due, e shows them");
+	shown.press("e");
 	shown.see("W-05  Measure it again");
 	shown.see("due  Tell the support team");
-	shown.press("d");
+	shown.press("x");
 	shown.see("Call this follow-up off?");
 	shown.press("y");
 	shown.lose("due  Tell the support team");
@@ -651,10 +651,10 @@ fn what_is_to_be_done_is_shown_and_called_off() {
 	);
 	shown.see("owed  W-05  Tell the shop");
 	shown.press(DOWN);
-	shown.press_for("d", "Call this follow-up off?");
+	shown.press_for("x", "Call this follow-up off?");
 	shown.press("y");
 	shown.lose("owed  W-05");
-	shown.press("s");
+	shown.press("e");
 	shown.see("Search index");
 	shown.click("Search index");
 	shown.press_for(ENTER, "for the PR  The index is new");
@@ -797,7 +797,7 @@ fn how_full_an_agent_is_is_shown_where_it_helps() {
 		"how": "completed", "has_reported": true}]});
 	project.ask("one", "agents", &ended);
 	let mut shown = Shown::new(&project, (128, 40));
-	shown.press("s");
+	shown.press("e");
 	shown.see("Write it: completed, 700k of 1M, compacted 1×");
 	shown.quit();
 }
@@ -1110,7 +1110,7 @@ fn the_plan_is_a_screen_of_the_view() {
 	shown.see("Plan P-1 Shop: 0 of 3 done · now B");
 	shown.see("[All 5]");
 	shown.see("Beads 0");
-	shown.press("g");
+	shown.press("p");
 	shown.see("Till by till.");
 	shown.see("? A  Refunds");
 	shown.see("waits for the person's answer, D-7KQ2");
@@ -1147,7 +1147,7 @@ fn every_plan_of_the_project_can_be_looked_at() {
 	make("one", "Shop", "Refunds");
 	let mut shown = Shown::new(&project, (128, 44));
 	shown.see("Plan P-3 Shop");
-	shown.press("g");
+	shown.press("p");
 	shown.see("A  Refunds");
 	shown.press("l");
 	let text = shown.see("closed ");
@@ -1163,7 +1163,7 @@ fn every_plan_of_the_project_can_be_looked_at() {
 	shown.press_for(ENTER, "Old refunds");
 	// The board is of the work at hand, and so is its plan again.
 	shown.press_for("\x1b", "Plan P-3 Shop");
-	shown.press_for("g", "A  Refunds");
+	shown.press_for("p", "A  Refunds");
 	shown.quit();
 }
 
@@ -1391,8 +1391,8 @@ fn every_screen_opens_and_goes_back() {
 	for (key, words) in [
 		("?", "acknowledges a finished piece"),
 		("P", "Enter opens one"),
-		("s", "newest first"),
-		("p", "Session of"),
+		("e", "newest first"),
+		("s", "Session of"),
 		("h", "Nothing yet. a on the board"),
 	] {
 		shown.press(key);
@@ -1400,6 +1400,8 @@ fn every_screen_opens_and_goes_back() {
 		shown.press(key);
 		shown.see("Committed");
 	}
+	shown.press("x");
+	shown.see("Select a job, a follow-up or an approval");
 	shown.press(UP);
 	shown.press("v");
 	shown.until("stacked", |text| {
@@ -1493,7 +1495,7 @@ fn a_bead_of_the_plan_is_read_and_its_files_open() {
 	);
 	let mut shown = Shown::with(&project, (128, 44), Some(&bin));
 	shown.see("Plan P-1 Shop");
-	shown.press("g");
+	shown.press("p");
 	shown.see("A  Refunds");
 	shown.press(ENTER);
 	shown.see("Enter reads it");
@@ -1603,7 +1605,7 @@ fn the_board_says_what_the_session_does_now() {
 	does(json!({"is_working": false, "since": at + 2, "runs": []}));
 	shown.see("Now  B Search · stopped ");
 	shown.see("Write it · handed in, something of its still runs, ");
-	shown.press("g");
+	shown.press("p");
 	shown.see("● A  Refunds");
 	shown.see("built, not landed");
 	shown.quit();
@@ -1872,7 +1874,7 @@ fn a_setting_is_changed_from_its_page() {
 	shown.press("wait_minutes");
 	shown.press("\r");
 	shown.see("How long a job waits");
-	shown.press("e");
+	shown.press("\r");
 	shown.see("counts for: [you, everywhere]");
 	shown.press("\x7f");
 	shown.press("x");
@@ -1902,7 +1904,7 @@ fn a_setting_is_changed_from_its_page() {
 	shown.press("links.reviews");
 	shown.press("\r");
 	shown.see("Whether foreman reads the reviews");
-	shown.press("e");
+	shown.press("\r");
 	shown.see("[true]");
 	shown.press("\x1b[C");
 	shown.see("[false]");
@@ -1992,7 +1994,7 @@ fn the_settings_say_which_file_each_comes_from() {
 	// The first that is set is `machine.wait_minutes`.
 	shown.press(DOWN);
 	shown.see("in place of 240 (you, everywhere), 180 (default)");
-	shown.press("s");
+	shown.press("a");
 	shown.see("All settings");
 	shown.see("machine.leaves_running");
 	shown.press("/");

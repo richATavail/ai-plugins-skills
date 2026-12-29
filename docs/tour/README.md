@@ -31,7 +31,7 @@ Above are the questions that wait for you, and below the builds and tests that r
 much needs you.
 
 **Keys:** arrows and Tab move, Enter opens what is selected, `a` acknowledges finished work so that it leaves the board, `f` sends
-finished work back with a line of yours, `k` stops a job, `n` puts a question to the agent.
+finished work back with a line of yours, `x` stops a job, `n` puts a question to the agent.
 
 ## A piece
 
@@ -57,7 +57,7 @@ What a check printed, its last lines first in view. Use it to see for yourself w
 
 ## The plan
 
-**From anywhere in foreman:** `g`.
+**From anywhere in foreman:** `p`.
 
 ![The plan: five rows, of which one is done, two are in progress and two come later](plan.svg)
 
@@ -94,14 +94,14 @@ still open, and what was checked. More in [adversarial-review's README](../../pl
 
 ## What happened
 
-**From anywhere in foreman:** `s`.
+**From anywhere in foreman:** `e`.
 
 ![What happened: what is to be done, and below it each event with its time, the newest first](happened.svg)
 
 What was begun, landed and changed, the newest first. Good for the first look in the morning. Above it is what the session still has
 to do later, and your approvals that stand.
 
-**Keys:** `d` calls off something that is to be done, `e` ends an approval.
+**Keys:** `x` calls off something that is to be done, or ends an approval.
 
 ## The history
 
@@ -116,12 +116,12 @@ The work that you acknowledged. Nothing is deleted when it leaves the board.
 
 ## The sessions
 
-**From anywhere in foreman:** `p`.
+**From anywhere in foreman:** `s`.
 
 ![The sessions: one chat, with its open pieces, follow-ups and agents](sessions.svg)
 
 The chats that coordinate work in this project, with how full each one's context is. When a chat is gone for good, give its work to another
-with `t`. `P` shows your other projects.
+with `g`. `P` shows your other projects.
 
 ## This computer
 
@@ -146,7 +146,7 @@ with `t`. `P` shows your other projects.
 What the memory and the cores are used for, in every project, the largest first. Good for when everything is slow, or a job waits because
 the computer is busy. Only you see it. It is drawn here and not a picture, since a picture would show the programs of whoever took it.
 
-**Keys:** Enter lists the programs of a line, `k` stops a job.
+**Keys:** Enter lists the programs of a line, `x` stops a job.
 
 ## All keys
 

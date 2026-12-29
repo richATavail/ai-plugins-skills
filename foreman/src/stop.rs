@@ -40,7 +40,7 @@ pub fn ask(
 	let job = job::find(write, id)?;
 	let Some(session) = session else {
 		return refused(
-			"only a Claude session stops a job this way. In the view, k stops \
+			"only a Claude session stops a job this way. In the view, x stops \
 			 the selected one",
 		);
 	};

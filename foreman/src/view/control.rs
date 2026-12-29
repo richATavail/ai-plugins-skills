@@ -857,9 +857,7 @@ impl Control {
 					self.go(Screen::Piece(id));
 				}
 			}
-			Key::Setting(tool, name) => {
-				return self.open_setting(found, tool, &name);
-			}
+			Key::Setting(tool, name) => self.change(found, tool, &name),
 			Key::Wave(_)
 			| Key::Tree(_)
 			| Key::Tab(_)
@@ -1121,8 +1119,8 @@ impl Control {
 				return Some(Act::LookOverAll);
 			}
 			KeyCode::Char('q') => return Some(Act::Quit),
-			KeyCode::Up => self.step(-1),
-			KeyCode::Down => self.step(1),
+			KeyCode::Up | KeyCode::Char('k') => self.step(-1),
+			KeyCode::Down | KeyCode::Char('j') => self.step(1),
 			KeyCode::PageUp => self.step(-PAGE.cast_signed()),
 			KeyCode::PageDown => self.step(PAGE.cast_signed()),
 			KeyCode::Left => self.aside(false),
@@ -1133,13 +1131,13 @@ impl Control {
 			KeyCode::BackTab => self.next_box(true),
 			KeyCode::Esc | KeyCode::Backspace => self.go_back(),
 			KeyCode::Char('?') => self.toggle(Screen::Help),
-			KeyCode::Char('g') => self.toggle(Screen::Plan),
+			KeyCode::Char('p') => self.toggle(Screen::Plan),
 			KeyCode::Char('h') => self.toggle(Screen::History),
-			KeyCode::Char('s') if self.screen == Screen::Settings => {
+			KeyCode::Char('a') if self.screen == Screen::Settings => {
 				self.has_defaults = !self.has_defaults;
 			}
-			KeyCode::Char('s') => self.toggle(Screen::Happened),
-			KeyCode::Char('p') => self.toggle(Screen::Sessions),
+			KeyCode::Char('e') => self.toggle(Screen::Happened),
+			KeyCode::Char('s') => self.toggle(Screen::Sessions),
 			KeyCode::Char('P') => self.toggle(Screen::Projects),
 			KeyCode::Char('m') => self.toggle(Screen::Load),
 			KeyCode::Char(',') => self.toggle(Screen::Settings),
@@ -1278,10 +1276,9 @@ impl Control {
 					'a' | 'A'
 						| 'f'
 						| 'c'
-						| 'k'
+						| 'x'
 						| 'u'
-						| 't'
-						| 'e'
+						| 'g'
 						| 'd'
 						| 'D'
 						| 'o'
@@ -1341,7 +1338,7 @@ impl Control {
 				}
 				self.say(format!("There is no open flag on {id}."), true);
 			}
-			(KeyCode::Char('k'), Some(Key::Job(id))) => {
+			(KeyCode::Char('x'), Some(Key::Job(id))) => {
 				let job = found.state.jobs.iter().find(|job| job.id == id)?;
 				let question = format!(
 					"Stop \"{}\" with all it started? The orchestrator is told \
@@ -1349,9 +1346,6 @@ impl Control {
 					job.title()
 				);
 				self.ask(question, Act::Stop(id));
-			}
-			(KeyCode::Char('k'), _) => {
-				self.say("Select a job to stop it.", true);
 			}
 			(KeyCode::Char('u'), Some(Key::Piece(id)))
 				if self.screen == Screen::History =>
@@ -1364,7 +1358,7 @@ impl Control {
 				return Some(Act::BringBack(Subject::Wave(name)));
 			}
 			(KeyCode::Char('u'), _) if self.piece().is_some() => self.go_back(),
-			(KeyCode::Char('t'), Some(Key::Session(from))) => {
+			(KeyCode::Char('g'), Some(Key::Session(from))) => {
 				let has_work = found
 					.sessions
 					.iter()
@@ -1376,10 +1370,7 @@ impl Control {
 					self.say("That session has no work to give.", true);
 				}
 			}
-			(KeyCode::Char('e'), Some(Key::Setting(tool, name))) => {
-				self.change(found, tool, &name);
-			}
-			(KeyCode::Char('e'), Some(Key::Approval(id))) => {
+			(KeyCode::Char('x'), Some(Key::Approval(id))) => {
 				let question = format!(
 					"End your standing approval {id}? From then on it counts \
 					 for nothing, and the orchestrator has to ask again."
@@ -1392,8 +1383,13 @@ impl Control {
 			(KeyCode::Char('D'), _) if self.tree().is_some() => {
 				return self.tree().map(|it| Act::Weigh(it, What::Whole));
 			}
-			(KeyCode::Char('d'), Some(Key::FollowUp(id))) => {
+			(KeyCode::Char('x'), Some(Key::FollowUp(id))) => {
 				self.ask("Call this follow-up off?", Act::CallOff(id));
+			}
+			(KeyCode::Char('x'), _) => {
+				let words =
+					"Select a job, a follow-up or an approval to end it.";
+				self.say(words, true);
 			}
 			_ => {}
 		}

@@ -127,7 +127,7 @@ should have had, or with one that failed, the session is asked once why, and its
 - **`n`** puts a question to the agent, about the piece, ticket or row that is selected. It is kept in
   [the ledger](../../../ledger-pane/README.md#ask-the-agent-something-for-later), and answered there when something has landed or
   the session is idle, not at once. Begin it with `!` if it is urgent.
-- **`k`** stops a job with all it started, after you say yes.
+- **`x`** ends what is selected, after you say yes: a job with all it started, something that is still to be done, or a standing approval.
 - **Each agent's line says how full its context is,**
   and from 70% on in another color.
 - **The ledger's box** has a tab each for all that is open, decisions, beads and other tickets, with how many there are. `l` goes to
@@ -136,13 +136,13 @@ should have had, or with one that failed, the session is asked once why, and its
 - **It shows the topic of the work at hand**: the one that the coordinating session is in, and what a piece waits for. A line says how
   much is left out, by topic, and `T` shows all.
 - **What work costs** is shown where [Claude is billed by use](#what-work-costs).
-- `g` shows [the plan](#the-plan), `s` what happened and your standing approvals, `p` the sessions, `P` other projects, `m` [this computer](#what-the-computer-is-busy-with), `w` [the worktrees](#the-projects-worktrees), `,` [the settings](#seeing-what-is-set), `?` every key and the versions, also whether a newer foreman was installed since you opened the view.
+- `p` shows [the plan](#the-plan), `e` the events, with what is still to be done and your standing approvals, `s` the sessions, `P` other projects, `m` [this computer](#what-the-computer-is-busy-with), `w` [the worktrees](#the-projects-worktrees), `,` [the settings](#seeing-what-is-set), `?` every key and the versions, also whether a newer foreman was installed since you opened the view.
 
 It fits a window of 40 by 8 and up; `v` puts the boxes side by side or one above the other.
 
 ### The plan
 
-For work of many waves, the session that coordinates it can keep its plan in foreman in place of a table by hand. `g` opens it:
+For work of many waves, the session that coordinates it can keep its plan in foreman in place of a table by hand. `p` opens it:
 
 ![The plan: five rows, of which one is done, two are in progress and two come later](../../../docs/tour/plan.svg)
 
@@ -202,7 +202,7 @@ no charge.
 jobs, and everything else. Enter lists the programs of a line. [The tour has an example](../../../docs/tour/README.md#this-computer).
 
 - **It is for you alone.** No session or agent gets any of it from foreman. It is measured while you look at it, and is not kept.
-- `k` stops a job there, as on the board. Sessions and other programs you end where they run.
+- `x` stops a job there, as on the board. Sessions and other programs you end where they run.
 - What a session started counts for that session, but jobs stand by themselves. What still runs after its session has ended stands under
   everything else.
 - The system does not tell what every program of another user uses. The page says of how many.
@@ -222,7 +222,7 @@ that build folders take. `o` opens the folder in your editor, and Enter shows it
 - Both first ask, with what would go and how large it is. What git leaves out and has no copy of, such as a `.env`, is named there, and
   the programs that are at work in the folder.
 - After your `y` the worktree is looked at once more. If somebody began to work there, or something else changed, nothing is deleted.
-- Only you can do that, and only in the view: no agent has a tool for it. What was deleted stands in what happened (`s`).
+- Only you can do that, and only in the view: no agent has a tool for it. What was deleted stands in what happened (`e`).
 - A build folder is one that git ignores and that a build tool made: those of Cargo, Gradle and Swift, `node_modules` and Python's
   environments. `build_folders` under `[worktrees]` names more.
 - Agents are never sent any of it. They can ask with foreman's tool `state`, for this project only.
@@ -335,7 +335,7 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
   in a copy, the session can say so with `--in-copy`, and the view shows that it was said.
 - Any other job has 3 hours, or `--minutes`, which counts what the command builds first, and not the time in line.
 - **`foreman stop 197`** has a session take back a job of its own work, in line or running. It is told when a full run still waits though
-  its branch has newer commits. You stop any job with `k` in the view.
+  its branch has newer commits. You stop any job with `x` in the view.
 - **Before full checks foreman says which quick ones this code lacks.** It refuses nothing. If your project has several quick checks,
   name them under `[quick] parts`, and run each with `--part`: a quick check without a name, such as the tests of one repair, then does for
   none of them.
@@ -486,9 +486,9 @@ do = ["Close its tickets"]
 
 `,` in foreman's view shows the settings of foreman, the ledger and the reviews on one page. It begins with what somebody set, each with
 whose word it is: **you, everywhere**, **this project, for all**, or **you, in this project**. The selected one says what it does and what it
-takes the place of. `s` adds all that is as it comes, `/` searches, and Enter opens the file at that line.
+takes the place of. `a` adds all that is as it comes, `/` searches, and `o` opens the file at that line.
 
-`e` changes the selected one. You type or pick the value, and Tab says for whom it is to count: that picks the file. Before anything
+Enter changes the selected one. You type or pick the value, and Tab says for whom it is to count: that picks the file. Before anything
 is written you see the lines that go and those that come, and only a `y` writes them.
 
 - Nothing else in the file changes: comments, order and spaces stay.
@@ -765,7 +765,7 @@ stays silent too long, the session is told.
 **Agents that run out of room.** Each agent's line on the state page says how full its context is and at which size it
 compacts, where that is less than its model's window, and how often it did: `context 88k, compacts at 117k (75%), compacted 2×`. The
 session gets one message when an agent passes 70% of that, and no other until it was compacted and fills up again. What each
-had at its end stays in what happened (`s`).
+had at its end stays in what happened (`e`).
 
 - **Workers that compact at a size of your choice.** A session that coordinates work can start agents of the types
   `foreman:worker-120k` and `foreman:worker-250k`, or of the sizes you set. The Agent tool itself takes no such size.

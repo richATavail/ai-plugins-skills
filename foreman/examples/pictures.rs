@@ -65,13 +65,13 @@ const PICTURES: [Picture; 11] = [
 			("\r", "test result"),
 		],
 	),
-	("plan", 12, &[("", "In development"), ("g", "Old orders")]),
+	("plan", 12, &[("", "In development"), ("p", "Old orders")]),
 	(
 		"plan-row",
 		16,
 		&[
 			("", "In development"),
-			("g", "Old orders"),
+			("p", "Old orders"),
 			("\x1b[B\r", "Its work"),
 		],
 	),
@@ -92,9 +92,9 @@ const PICTURES: [Picture; 11] = [
 	(
 		"happened",
 		24,
-		&[("", "In development"), ("s", "What happened")],
+		&[("", "In development"), ("e", "What happened")],
 	),
-	("sessions", 12, &[("", "In development"), ("p", "Sessions")]),
+	("sessions", 12, &[("", "In development"), ("s", "Sessions")]),
 	("help", 46, &[("", "In development"), ("?", "Keys")]),
 	(
 		"history",
