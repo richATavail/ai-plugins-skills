@@ -311,7 +311,12 @@ stopped from the next one.
 
 It costs about a third of a second. On a Windows 11 machine with 4 cores (2026-12-28, 14 runs each, medians) a command
 that does nothing took 1.4 s through `foreman run` and 1.75 s when handed over, and PowerShell doing nothing 0.54 s.
-On a Mac the first two are 0.10 and 0.15 s. Why a plain run takes 1.4 s on Windows was not looked into.
+On a Mac the first two are 0.10 and 0.15 s.
+
+Since 0.6.0 every job is started so, and `foreman run` only watches it. A run called git 18 times, each a program that
+Windows takes its time to start; it does so 15 times now. PowerShell's own `PSModulePath` is taken out again, so that a job
+gets the variables that its starter had. *Not yet tried on Windows:* that, how long a run takes now, and that a job ends
+with a `foreman run` that is ended.
 
 ### A path that begins with `/` is not a whole one
 
