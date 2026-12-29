@@ -73,18 +73,30 @@ Jobs  windows  tests of W-09     1 h 04 min of about 1 h 10   9.1 of 32 GB
   allow nothing but foreman on the PC; the README says how. Commands still run
   there as that user.
 
-## To be tried first
+## Tried on 2026-12-28
 
-None of these is known, and the first two could change the design. All need the
-PC, and so the person's yes:
+On the Windows PC, with the person's yes (D-WRWB), in a temporary folder:
 
-1. Does a job started over SSH on Windows go on when the connection is cut?
-2. Does the foreman there stop it, with everything it started, on a later
-   connection?
-3. Does git send a tree without a past, and how long does a second time take?
+1. **A job that runs on its own goes on when the connection is cut**, with all
+   it started. The SSH on the Mac was killed for that, not ended.
+2. **A later connection stops it.** The command and the two it had started were
+   gone within half a second, and foreman's own processes with them.
+3. **Git sends the files without their past.** 2,000 files of 5 KB took 1.9 s,
+   and again with one changed 2.7 s; most of that is the connection. The tree
+   there is the one here, a changed file that was not committed included. One
+   that git does not know was not sent. Checking them out took 3 s.
+
+What the trial changes in the design:
+
+- A job is always started there on its own. One that was only waiting in line,
+  with its starter tied to the connection, stayed there too after the cut and
+  ran when its turn came, with nobody told.
+- `foreman stop` asks which Claude session wants it, and there is none on the
+  other computer. The foreman there gets a word of its own for the one here.
+- Git for Windows has only `git` on its path, so it is asked for as
+  `git receive-pack`.
 
 ## Order
 
-The trial, then this design settled, then H, on which it builds, then this in
-two steps: running and stopping first, then `computer add` and updates.
+This design settled, then H, on which it builds, then this in two steps: running and stopping first, then `computer add` and updates.
 A Mac or Linux computer would work the same way, but only Windows is tried.
