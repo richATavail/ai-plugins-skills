@@ -90,6 +90,8 @@ cases=("A refund on day 90 is refused" "Two refunds at once are both paid" "An o
 # A review of a branch: <branch> <open findings> <fixed findings> <what it is of>.
 reviewed() {
 	local cwd="$demo/$1" began at id
+	# They are listed by the second they began in.
+	sleep 1
 	began="$(printf '{"cwd":"%s","change":{"scope":"commit","commit":"HEAD","base":"main"},"described":"%s"}' "$cwd" "$4" | "$review" tool start)"
 	id="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["run"])' "$began")"
 	for ((at = 1; at <= $2 + $3; at++)); do

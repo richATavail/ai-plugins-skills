@@ -269,6 +269,26 @@ fn it_fits_a_narrow_window_and_a_low_one() {
 	shown.quit();
 }
 
+/// The help says first where to look for what, and all of it can be reached in
+/// a window that has no room for it.
+#[test]
+fn the_help_begins_with_what_the_screens_are_good_for() {
+	let project = Project::at_work();
+	for size in [(100, 24), (60, 20)] {
+		let mut shown = Shown::new(&project, size);
+		shown.see("Refund window");
+		shown.press("?");
+		let text = shown.see("Where to look");
+		shown.keep(&format!("help-{}", size.0));
+		assert!(text.contains("the plan: how far all"), "{text}");
+		for _ in 0..45 {
+			shown.press(DOWN);
+		}
+		shown.see("view.toml");
+		shown.quit();
+	}
+}
+
 #[test]
 fn a_piece_opens_and_what_it_waits_for_is_answered_in_the_ledger() {
 	let project = Project::at_work();

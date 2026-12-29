@@ -126,7 +126,9 @@ with `t`. `P` shows your other projects.
 
 **From anywhere in foreman:** `?`.
 
-![The help: every key with what it does](help.svg)
+Where to look for what, and below it every key.
+
+![The help: first the screens with what each is good for, then every key with what it does](help.svg)
 
 ---
 

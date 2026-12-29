@@ -95,7 +95,7 @@ const PICTURES: [Picture; 11] = [
 		&[("", "In development"), ("s", "What happened")],
 	),
 	("sessions", 12, &[("", "In development"), ("p", "Sessions")]),
-	("help", 34, &[("", "In development"), ("?", "Keys")]),
+	("help", 46, &[("", "In development"), ("?", "Keys")]),
 	(
 		"history",
 		14,
@@ -337,25 +337,36 @@ fn main() -> Outcome<()> {
 		return Err("pictures <foreman> <project> <folder> [name…]".into());
 	};
 	fs::create_dir_all(to)?;
-	let mut missing = 0;
-	for picture in PICTURES {
+	let take = |picture: Picture| -> bool {
 		let name = picture.0;
-		if !only.is_empty() && !only.iter().any(|it| it == name) {
-			continue;
+		let kept = taken(program, folder, picture).and_then(|screen| {
+			let file = Path::new(to).join(format!("{name}.svg"));
+			fs::write(file, svg(screen.screen())?)?;
+			Ok(screen.screen().contents())
+		});
+		match kept {
+			Ok(ref text) => println!("{name}\n{text}"),
+			Err(ref error) => eprintln!("{error}"),
 		}
-		let screen = match taken(program, folder, picture) {
-			Ok(screen) => screen,
-			Err(error) => {
-				eprintln!("{error}");
-				missing += 1;
-				continue;
-			}
-		};
-		fs::write(
-			Path::new(to).join(format!("{name}.svg")),
-			svg(screen.screen())?,
-		)?;
-		println!("{name}\n{}", screen.screen().contents());
+		kept.is_ok()
+	};
+	let wanted: Vec<Picture> = PICTURES
+		.into_iter()
+		.filter(|it| only.is_empty() || only.iter().any(|name| name == it.0))
+		.collect();
+	// Some at a time; that of the history changes the board, so it is alone.
+	let (last, others): (Vec<Picture>, Vec<Picture>) =
+		wanted.into_iter().partition(|it| it.0 == "history");
+	let mut missing = 0;
+	for some in others.chunks(4).chain(last.chunks(1)) {
+		missing += thread::scope(|scope| {
+			let begun: Vec<_> =
+				some.iter().map(|it| scope.spawn(|| take(*it))).collect();
+			let has_failed = |it: thread::ScopedJoinHandle<'_, bool>| {
+				!it.join().unwrap_or(false)
+			};
+			begun.into_iter().map(has_failed).filter(|it| *it).count()
+		});
 	}
 	if missing > 0 {
 		return Err(format!("{missing} could not be taken").into());

@@ -2205,7 +2205,36 @@ fn projects(found: &Found) -> Vec<Band> {
 	}])]
 }
 
-/// Every key and what it does.
+/// The screens by the key that leads there, each with what it is good for:
+/// whoever asks for help may not know that there is one for what they look for.
+const SCREENS: [(&str, &str); 9] = [
+	(
+		"Esc",
+		"back, up to the board: what is under way, and what waits for you",
+	),
+	(
+		"Enter",
+		"on a piece: what it still lacks, who is at it, what holds it up",
+	),
+	(
+		"g",
+		"the plan: how far all of the work is, and what comes next",
+	),
+	(
+		"]",
+		"the ledger: what you are asked to decide, and the tickets",
+	),
+	(
+		"] twice",
+		"the reviews: what reviewers found, and what is open",
+	),
+	("s", "what happened while you were away"),
+	("h", "the history: the work that you acknowledged"),
+	("p", "the sessions: which chat coordinates what"),
+	("P", "your other projects"),
+];
+
+/// What each screen is good for, and every key with what it does.
 fn help() -> Vec<Band> {
 	let keys: [(&str, &str); 27] = [
 		("← → ↑ ↓", "move; Tab goes to the next box"),
@@ -2217,8 +2246,7 @@ fn help() -> Vec<Band> {
 		),
 		(
 			"o",
-			"opens a file that the selected row or the screen names, in your \
-		       editor; so does a click on its name",
+			"opens the file that is named there in your editor, as a click on it does",
 		),
 		(
 			"a",
@@ -2233,7 +2261,7 @@ fn help() -> Vec<Band> {
 		(
 			"in a text",
 			"Alt or Ctrl with ← → goes a word, with Backspace deletes one; \
-		       Ctrl-Z undoes; a click goes to where it is",
+		       Ctrl-Z undoes",
 		),
 		("c", "closes a flag"),
 		(
@@ -2244,8 +2272,8 @@ fn help() -> Vec<Band> {
 		("k", "stops a job with all it started"),
 		(
 			"h",
-			"shows what you retired; there u brings one back, / searches, D \
-		       deletes what finished work left behind",
+			"shows what you acknowledged; there u brings one back, / searches, \
+		       D cleans up",
 		),
 		(
 			"p",
@@ -2276,16 +2304,27 @@ fn help() -> Vec<Band> {
 		            --looks prints them all",
 		),
 	];
-	let rows = keys.iter().map(|(key, does)| {
-		Row::plain(vec![
-			part(format!("{key:<16}"), &[Tag::Heading]),
-			bare(*does),
-		])
-	});
-	vec![Band::Boxes(vec![Panel {
-		grows: true,
-		..panel("Keys", Tag::Heading, "", rows.collect())
-	}])]
+	// Each row can be selected, so that a low window can be gone through.
+	let rows = |of: &[(&str, &str)], first: usize| -> Vec<Row> {
+		let row = |(at, (key, does)): (usize, &(&str, &str))| {
+			let words =
+				vec![part(format!("{key:<16}"), &[Tag::Heading]), bare(*does)];
+			Row::of(&Key::Line(first + at), words, Vec::new())
+		};
+		of.iter().enumerate().map(row).collect()
+	};
+	vec![
+		Band::Boxes(vec![panel(
+			"Where to look",
+			Tag::Heading,
+			"",
+			rows(&SCREENS, 0),
+		)]),
+		Band::Boxes(vec![Panel {
+			grows: true,
+			..panel("Keys", Tag::Heading, "", rows(&keys, SCREENS.len()))
+		}]),
+	]
 }
 
 /// A key as the foot names it, with what it does, and the key itself; `None`
