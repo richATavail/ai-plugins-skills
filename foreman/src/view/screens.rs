@@ -1275,13 +1275,14 @@ fn plan(control: &Control, found: &Found) -> Vec<Band> {
 		let parts = look.rows.iter().filter(|it| it.row.group == number);
 		rows.extend(parts.map(|it| plan_row(look, it, wide, found.state.now)));
 	}
-	let mut bands: Vec<Band> = look
-		.plan
-		.about
+	let about = &look.plan.about;
+	let key = Key::Whole("What the plan is about", about.clone());
+	let mut bands: Vec<Band> = about
 		.lines()
 		.take(4)
 		.map(|it| {
-			Band::Bare(Row::plain(vec![muted(format!("  {}", line(it)))]))
+			let left = vec![muted(format!("  {}", line(it)))];
+			Band::Bare(Row::of(&key, left, Vec::new()))
 		})
 		.collect();
 	let mut hint = format!(
@@ -1359,7 +1360,7 @@ fn plans(found: &Found) -> Vec<Band> {
 
 /// Everything on one row of the plan. Its pieces and the decisions that it
 /// waits for can be opened.
-fn whole_row(number: u32, found: &Found) -> Vec<Band> {
+fn whole_row(number: u32, found: &Found, room: Room) -> Vec<Band> {
 	let text = found.plan_rows.get(&number);
 	let its = found
 		.plan
@@ -1408,34 +1409,125 @@ fn whole_row(number: u32, found: &Found) -> Vec<Band> {
 		};
 		bands.push(Band::Boxes(vec![one]));
 	}
-	let rows = text
-		.lines()
-		.enumerate()
-		.map(|(at, it)| Row::of(&Key::Line(at), vec![bare(it)], Vec::new()));
+	let rows = wrapped(text.lines(), room);
 	bands.push(Band::Boxes(vec![Panel {
 		grows: true,
-		..panel("All of it", Tag::Heading, "", rows.collect())
+		..panel("All of it", Tag::Heading, "", rows)
 	}]));
 	bands
 }
 
-/// A text that somebody wrote, wrapped into the room there is.
-fn text_whole(what: &str, text: &str, room: Room) -> Vec<Band> {
+/// How much of one line is shown, in characters: a log may have one of
+/// megabytes.
+const LONGEST_LINE: usize = 8_000;
+
+/// Lines wrapped into the room there is, each selected as a whole.
+fn wrapped<'a>(
+	lines: impl IntoIterator<Item = &'a str>,
+	room: Room,
+) -> Vec<Row> {
 	let wide = usize::from(room.wide).saturating_sub(6).max(20);
-	let rows = text.lines().enumerate().flat_map(|(at, text)| {
+	let lines = lines.into_iter().enumerate();
+	let rows = lines.flat_map(|(at, text)| {
 		let text = crate::text::plain(text).replace('\t', "    ");
+		let text = clip(&text, LONGEST_LINE);
 		wrap(&text, wide).into_iter().map(move |line| {
 			Row::of(&Key::Line(at), vec![bare(line)], Vec::new())
 		})
 	});
+	rows.collect()
+}
+
+/// All of what a row has no room for: what it is, its title, and the text.
+/// `None` for a row that leads elsewhere, or where there is no more to it.
+pub(crate) fn all_of(
+	key: &Key,
+	control: &Control,
+	found: &Found,
+) -> Option<(&'static str, String, String)> {
+	let state = &found.state;
+	let own = control.piece();
+	match key {
+		Key::Whole(what, text) => {
+			let title = own.map(|id| name_of(found, id)).unwrap_or_default();
+			Some((what, title, text.clone()))
+		}
+		Key::Event(id) => {
+			let event = found.events.iter().find(|it| it.id == *id)?;
+			// Among those of all pieces it leads to its own.
+			if event.piece.is_some() && control.screen == Screen::Happened {
+				return None;
+			}
+			let at = event.at.label(state.now);
+			let title = format!("{}, {at}", line(&event.what));
+			Some(("What happened", title, event.detail.clone()))
+		}
+		Key::FollowUp(id) => {
+			let mut all = state.due.iter().chain(&state.later);
+			let noted = all.find(|it| it.id == *id);
+			let owed = || state.owed.iter().find(|it| it.id == *id);
+			let (title, text) = match noted {
+				Some(it) => (due_words(&it.due), &it.what),
+				None => ("owed".to_owned(), &owed()?.text),
+			};
+			Some(("To be done", title, text.clone()))
+		}
+		Key::Approval(id) => {
+			let mut all = state.approvals.iter();
+			let it = all.find(|it| it.decision == *id)?;
+			let text = format!("{}\n\nyou: {}", it.question, it.answer);
+			Some(("Your standing approval", id.clone(), text))
+		}
+		Key::Flag(id) if own == Some(*id) => {
+			let flag = state.flags.iter().find(|it| it.piece == *id)?;
+			let said = flag.lines.iter().map(|it| {
+				let who = if it.is_persons { "you" } else { "orchestrator" };
+				format!("{who}, {}:\n{}", it.at.label(state.now), it.text)
+			});
+			let text = said.collect::<Vec<_>>().join("\n\n");
+			Some(("Flag", name_of(found, *id), text))
+		}
+		Key::Piece(id) if own == Some(*id) => {
+			let piece = found.retired.iter().find(|it| it.id == *id)?;
+			let why = piece.dropped.as_ref()?.why.clone();
+			Some(("Why it was dropped", piece.name.clone(), why))
+		}
+		Key::Wave(name) => {
+			let look = state.wave(name)?;
+			let mut text = match &look.full.state {
+				StepState::Failed(why) => format!("Full checks: {why}\n"),
+				_ => String::new(),
+			};
+			if let Some(it) = &look.lacking {
+				text += &format!("Landed with {}\n{}", it.what, why_so(it));
+			}
+			(!text.is_empty()).then(|| ("Wave", line(name), text))
+		}
+		Key::Step(at, None) => {
+			let mut looks = state.open.iter().chain(&state.finished);
+			let look = looks.find(|it| Some(it.piece.id) == own)?;
+			let step = look.steps.get(*at)?;
+			let StepState::LeftOut(why) = &step.state else {
+				return None;
+			};
+			Some(("Left out", step.step.title().to_owned(), why.clone()))
+		}
+		_ => None,
+	}
+}
+
+/// Why something landed without all of its checks.
+fn why_so(it: &crate::landing::Lacking) -> String {
+	let why = it.why.as_deref().unwrap_or("no reason was given");
+	format!("why: {}", line(why))
+}
+
+/// A text that somebody wrote, wrapped into the room there is.
+fn text_whole(what: &str, text: &str, room: Room) -> Vec<Band> {
+	let rows = wrapped(text.lines(), room);
 	vec![Band::Boxes(vec![Panel {
 		grows: true,
-		..panel(
-			what,
-			Tag::Heading,
-			"o opens a file it names",
-			rows.collect(),
-		)
+		..panel(what, Tag::Heading, "o opens a file it names", rows)
 	}])]
 }
 
@@ -1735,7 +1827,9 @@ fn now_panel(look: &PieceLook, found: &Found) -> Panel {
 		|| "no worktree".to_owned(),
 		|folder| crate::project::written(folder),
 	);
-	add(vec![muted(folder)]);
+	let key = Key::Whole("Its folder", folder.clone());
+	rows.push(Row::of(&key, vec![muted(folder)], Vec::new()));
+	let mut add = |parts: Vec<Part>| rows.push(Row::plain(parts));
 	add(vec![muted(format!(
 		"{} · {} · {} not committed · {} behind",
 		look.piece.branch,
@@ -1756,9 +1850,11 @@ fn now_panel(look: &PieceLook, found: &Found) -> Panel {
 			format!("landed with {}", it.what),
 			&[Tag::Older],
 		)]);
-		let why = it.why.as_deref().unwrap_or("no reason was given");
-		add(vec![muted(format!("why: {}", line(why)))]);
+		let words = why_so(it);
+		let key = Key::Whole("Why it landed so", words.clone());
+		rows.push(Row::of(&key, vec![muted(words)], Vec::new()));
 	}
+	let mut add = |parts: Vec<Part>| rows.push(Row::plain(parts));
 	for id in &look.piece.tickets {
 		let title = found.tickets.iter().find(|it| it.id == *id);
 		let title = title.map(|it| format!("  {} ({})", it.title, it.status));
@@ -1770,7 +1866,14 @@ fn now_panel(look: &PieceLook, found: &Found) -> Panel {
 		("read", &look.piece.read),
 	] {
 		if !values.is_empty() {
-			add(vec![muted(format!("{label}: {}", values.join(", ")))]);
+			let words = format!("{label}: {}", values.join(", "));
+			let what = if label == "read" {
+				"What its agents read"
+			} else {
+				"Its sections"
+			};
+			let key = Key::Whole(what, values.join("\n"));
+			rows.push(Row::of(&key, vec![muted(words)], Vec::new()));
 		}
 	}
 	panel("Now", Tag::Heading, "", rows)
@@ -1946,17 +2049,16 @@ fn next_panel(look: &PieceLook, found: &Found) -> Panel {
 		rows.push(Row::of(&Key::FollowUp(it.id), left, Vec::new()));
 	}
 	for it in state.pr_points.iter().filter(is_on) {
-		rows.push(Row::plain(vec![muted("for the PR  "), bare(&it.text)]));
+		let key = Key::Whole("For the pull request", it.text.clone());
+		let left = vec![muted("for the PR  "), bare(&it.text)];
+		rows.push(Row::of(&key, left, Vec::new()));
 	}
 	let notes = state.notes.iter().filter(|note| note.piece == Some(id));
 	for note in notes {
 		let left = vec![part("told  ", &[Tag::Told]), bare(&note.text)];
 		let right = vec![muted(note.at.label(state.now))];
-		rows.push(Row {
-			left,
-			right,
-			key: None,
-		});
+		let key = Key::Whole("Told by the session", note.text.clone());
+		rows.push(Row::of(&key, left, right));
 	}
 	if rows.is_empty() {
 		rows.push(Row::plain(vec![muted("Nothing is noted for later.")]));
@@ -3316,7 +3418,7 @@ fn foot(
 	} else if let Some(first) = all.first() {
 		let more = match all.len() {
 			1 => String::new(),
-			count => format!(" (and {} more)", count - 1),
+			count => format!(" (and {} more, e shows them)", count - 1),
 		};
 		let words = part(format!("{first}{more}"), &[Tag::Failed]);
 		lines.push((Tag::Keys, Row::plain(vec![words])));
@@ -3396,12 +3498,10 @@ pub(crate) fn sheet(
 	sheet.bands = match (&control.screen, found) {
 		(Screen::Help, found) => help(found.and_then(|it| it.newer.as_deref())),
 		(Screen::Log { lines, .. }, _) => {
-			let rows = lines.iter().enumerate().map(|(at, line)| {
-				Row::of(&Key::Line(at), vec![bare(line)], Vec::new())
-			});
+			let rows = wrapped(lines.iter().map(String::as_str), room);
 			vec![Band::Boxes(vec![Panel {
 				grows: true,
-				..panel("Log", Tag::Heading, "its last lines", rows.collect())
+				..panel("Log", Tag::Heading, "its last lines", rows)
 			}])]
 		}
 		(Screen::Text { what, text, .. }, _) => text_whole(what, text, room),
@@ -3433,12 +3533,30 @@ pub(crate) fn sheet(
 		}
 		(Screen::Plan, Some(found)) => plan(control, found),
 		(Screen::Plans, Some(found)) => plans(found),
-		(Screen::PlanRow(number), Some(found)) => whole_row(*number, found),
+		(Screen::PlanRow(number), Some(found)) => {
+			whole_row(*number, found, room)
+		}
 		(Screen::History, Some(found)) => history(control, found),
 		(Screen::Cleanup, Some(found)) => cleaning(control, found),
 		(Screen::Sessions, Some(found)) => sessions(found),
 		(Screen::Shown, Some(found)) => shown::all(found, control),
-		(Screen::Happened, Some(found)) => happened(control, found, room),
+		(Screen::Happened, Some(found)) => {
+			let mut bands = happened(control, found, room);
+			let troubles = mistakes.iter().chain(&found.state.troubles);
+			let rows: Vec<Row> = troubles
+				.map(|it| {
+					let key = Key::Whole("What is wrong", it.clone());
+					let left = vec![part(line(it), &[Tag::Failed])];
+					Row::of(&key, left, Vec::new())
+				})
+				.collect();
+			if !rows.is_empty() {
+				let hint = "Enter shows all of one";
+				let one = panel("What is wrong", Tag::Failed, hint, rows);
+				bands.insert(0, Band::Boxes(vec![one]));
+			}
+			bands
+		}
 		(Screen::Projects, Some(found)) => projects(found),
 		(Screen::Load, Some(found)) => computer(found, room),
 		(Screen::Programs(whose), Some(found)) => programs(found, whose),
@@ -3518,6 +3636,7 @@ pub(crate) fn texts(
 			Some(Key::PlanRow(number)) => {
 				found.plan_rows.get(number).cloned().into_iter().collect()
 			}
+			Some(Key::Whole(_, text)) => vec![text.clone()],
 			_ => Vec::new(),
 		});
 	}
@@ -3527,13 +3646,21 @@ pub(crate) fn texts(
 	);
 	let mut all: Vec<String> =
 		rows().filter(|_| is_of_one).map(text_of).collect();
-	if let Screen::Text { text, .. } = &control.screen {
-		// As it is, and not as it was wrapped for this window.
-		let line = match control.selected {
-			Some(Key::Line(at)) => text.lines().nth(at),
+	// A line as it is, and not as it was wrapped for this window.
+	if let Some(Key::Line(at)) = control.selected {
+		let line = match &control.screen {
+			Screen::Text { text, .. } => text.lines().nth(at),
+			Screen::Log { lines, .. } => lines.get(at).map(String::as_str),
+			Screen::PlanRow(number) => found
+				.and_then(|it| it.plan_rows.get(number))
+				.and_then(|text| text.lines().nth(at)),
 			_ => None,
 		};
-		own = line.into_iter().map(str::to_owned).collect();
+		if let Some(line) = line {
+			own = vec![line.to_owned()];
+		}
+	}
+	if let Screen::Text { text, .. } = &control.screen {
 		all = vec![text.clone()];
 	}
 	(own, all)

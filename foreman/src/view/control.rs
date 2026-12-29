@@ -24,7 +24,7 @@ use super::{
 	load::Whose,
 	paint::{Drawn, Key, Tab},
 	painting::{self, Painting},
-	screens::{job_of, targets, to_acknowledge},
+	screens::{all_of, job_of, targets, to_acknowledge},
 	shown::Pick,
 };
 use crate::{
@@ -551,7 +551,11 @@ impl Control {
 		let mut all = grid.iter().flatten().flatten();
 		let piece = all.clone().find(|key| matches!(key, Key::Piece(_)));
 		let is_board = self.screen == Screen::Board;
-		let first = piece.filter(|_| is_board).or_else(|| all.next());
+		// Nor is it a text about the whole page.
+		let mut others = all.clone();
+		let other = others.find(|key| !matches!(key, Key::Whole(..)));
+		let first = piece.filter(|_| is_board).or(other);
+		let first = first.or_else(|| all.next());
 		let new = near.or(first).cloned();
 		if before.is_some() || self.selected.is_some() {
 			self.surprised = Some(Instant::now());
@@ -876,6 +880,10 @@ impl Control {
 	/// Opens what is selected.
 	fn open(&mut self, found: &Found) -> Option<Act> {
 		let selected = self.selected.clone()?;
+		if let Some((what, title, text)) = all_of(&selected, self, found) {
+			self.go(Screen::Text { what, title, text });
+			return None;
+		}
 		match selected {
 			Key::Question(name) | Key::Ticket(name) => {
 				return Some(Act::Answer(name));
@@ -962,20 +970,8 @@ impl Control {
 			Key::Event(id) => {
 				let mut events = found.events.iter();
 				let event = events.find(|event| event.id == id)?;
-				match event.piece {
-					Some(id) if self.screen == Screen::Happened => {
-						self.go(Screen::Piece(id));
-					}
-					// All of it in the whole window: its box may be too low.
-					_ => self.go(Screen::Text {
-						what: "What happened",
-						title: format!(
-							"{}, {}",
-							line(&event.what),
-							event.at.label(found.state.now)
-						),
-						text: event.detail.clone(),
-					}),
+				if let Some(id) = event.piece {
+					self.go(Screen::Piece(id));
 				}
 			}
 			Key::Setting(tool, name) if name == "looks" => {
@@ -996,6 +992,7 @@ impl Control {
 			| Key::Offer(_)
 			| Key::Line(_)
 			| Key::FollowUp(_)
+			| Key::Whole(..)
 			| Key::Approval(_) => {}
 		}
 		None

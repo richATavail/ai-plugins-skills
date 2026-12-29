@@ -74,6 +74,8 @@ pub(crate) enum Key {
 	Offer(usize),
 	/// What the board can show.
 	Pick(Pick),
+	/// A text that has no number of its own: what it is, and all of it.
+	Whole(&'static str, String),
 	/// A tab, which is clicked and never selected.
 	Tab(Tab),
 }

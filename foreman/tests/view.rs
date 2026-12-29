@@ -311,6 +311,8 @@ fn a_piece_opens_and_what_it_waits_for_is_answered_in_the_ledger() {
 	] {
 		assert!(text.contains(words), "{words}:\n{text}");
 	}
+	// Beside the steps is what there is of it now, and then the question.
+	shown.press("\t");
 	shown.press("\t");
 	shown.press(ENTER);
 	shown.see("LEDGER OPEN AT D-7KQ2");
@@ -620,6 +622,50 @@ fn what_happened_is_read_whole() {
 	shown.press_for(ENTER, "the very end.");
 	shown.press("\x1b");
 	shown.see("Steps");
+	shown.quit();
+}
+
+/// Everywhere a row had no room for its text, that was not to be read.
+#[test]
+fn whatever_is_cut_opens_whole() {
+	let project = Project::at_work();
+	let long = |what: &str| format!("{what} {}THE END", "word ".repeat(50));
+	let follow_up = |more: Value| project.tool("follow_up", more);
+	follow_up(json!({"action": "add", "piece": "W-05",
+		"what": long("Measure")}));
+	follow_up(json!({"action": "pr_point", "piece": "W-05",
+		"what": long("The index")}));
+	let step = long("a plain change");
+	project.tool(
+		"piece",
+		json!({"action": "change", "piece": "W-05",
+			"leave_out": {"review": step}}),
+	);
+	let plan = json!({"action": "create", "name": "Search",
+		"about": long("All of the search"),
+		"rows": [{"label": "A", "title": "Words"}]});
+	project.tool("plan", plan);
+	let mut shown = Shown::new(&project, (100, 40));
+	shown.see("Search index");
+	shown.click("Search index");
+	shown.press_for(ENTER, "Measure");
+	for (row, title) in [
+		("due  Measure", "─ To be done ─"),
+		("for the PR", "─ For the pull request ─"),
+		("left out", "─ Left out ─"),
+	] {
+		shown.click(row);
+		let text = shown.press_for(ENTER, title);
+		assert!(text.contains("THE END"), "{text}");
+		shown.press("\x1b");
+		shown.see("Steps");
+	}
+	shown.press("\x1b");
+	shown.see("p opens it");
+	shown.press("p");
+	shown.see("All of the search");
+	shown.click("All of the search");
+	shown.press_for(ENTER, "THE END");
 	shown.quit();
 }
 

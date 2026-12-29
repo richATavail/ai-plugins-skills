@@ -123,8 +123,9 @@ should have had, or with one that failed, the session is asked once why, and its
   still runs. Claude Code tells foreman of these, and at times goes on listing a command that is over: a very high age is a sign
   of that. With several sessions there is a line for each.
 - **The keys named at the bottom can be clicked** as well, and so can the answers to a question there.
-- **Enter** opens a piece, a log, its reviews in the Reviews tab, or a question in the Ledger tab. On an entry under "What happened"
-  in a piece it shows the whole text over the whole window, to scroll through.
+- **Enter** opens a piece, a log, its reviews in the Reviews tab, or a question in the Ledger tab. On a text that
+  its row has no room for, it shows all of it over the whole window, to scroll through: what happened, a note, something to be done,
+  an approval, a reason. Esc goes back.
 - **Esc goes back a step**, in the other tabs too, and from those back to foreman. `q` there goes to foreman at once.
 - **`o` opens a file that is named** where you are, [in your editor](#opening-files).
 - **`a`** acknowledges finished work: it leaves the board and stays in the history (`h`). `A` does so with all of it. Nothing
