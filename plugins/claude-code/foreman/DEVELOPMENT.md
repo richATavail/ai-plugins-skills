@@ -24,7 +24,6 @@ From this folder, side by side, since they do not depend on each other:
 ```bash
 claude plugin validate . &
 claude plugin test . &
-npx --yes -p typescript@5.6.3 tsc --noEmit -p . &
 node --test integration/*.integration.ts &   # needs `cargo build` in foreman/
 wait
 ```

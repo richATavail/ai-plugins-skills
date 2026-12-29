@@ -1,0 +1,20 @@
+[package]
+name = "plugin-check"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+description = "Tries this repository's plugins with the Claude Code that is installed"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/richATavail/ai-plugins-skills"
+publish = false
+
+[dependencies]
+# Looks into the records that the plugins' programs keep.
+rusqlite = { version = "0.44", features = ["bundled"] }
+# Keeps the order of a settings file that it changes.
+serde_json = { version = "1", features = ["preserve_order"] }
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"

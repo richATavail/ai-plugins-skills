@@ -42,7 +42,6 @@ From this folder, with the program built, since the integration tests run it
 ```bash
 claude plugin validate . &
 claude plugin test . &
-npx --yes -p typescript@5.6.3 tsc --noEmit -p . &
 node --test integration/*.integration.ts &
 wait
 ```

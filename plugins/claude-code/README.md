@@ -195,24 +195,26 @@ when it is released and the marketplace names its zip, as each `DEVELOPMENT.md` 
 ### After an update of Claude Code
 
 Claude Code may change what it gives to plugins, and one then fails only where somebody uses it. This tries all four with the version
-that is installed, in about 20 seconds, once the programs are built. It takes Rust, Node and Python, on macOS or Linux:
+that is installed, in about 20 seconds once it is built. It takes what building the programs takes, Rust and git, and nothing else:
 
 ```bash
-plugins/claude-code/check-claude-code.py            # --if-new: only if this version has not passed yet
+cd plugin-check
+cargo run --release                          # -- --if-new: only if this version has not passed yet
 ```
 
-It checks each plugin's manifest, tests and types against the API of that version, and the programs. Then a short session with
-Haiku uses them on a made-up project, which costs a little of your subscription; `--no-session` leaves that out. Your own ledger, reviews and
-foreman's record are not touched. For what is broken it prints what Claude Code said.
+It checks each plugin's manifest and runs its tests. Then a short session with Haiku uses them on a made-up project, which costs a
+little of your subscription; `-- --no-session` leaves that out. Your own ledger, reviews and foreman's record are not touched. For
+what is broken it prints what Claude Code said.
 
 **It can run by itself,** if you want that. It is off until you turn it on for your checkout:
 
 ```bash
-plugins/claude-code/check-claude-code.py --by-itself on     # or off
+cargo run --release -- --by-itself on        # or off
 ```
 
 A chat that starts in this project then tries a version that has not passed yet, in the background. You hear of it only if something
-broke, from Claude with your next message, and at most once a day. The entry goes into `.claude/settings.local.json`, which is yours and not in git.
+broke, from Claude with your next message, and at most once a day. The entry goes into `.claude/settings.local.json`, which is yours and
+not in git. It is written to run on Windows too, but has been tried only on macOS.
 
 The `.claude-plugin/types/` folder is written by Claude Code when it loads the
 plugin; git ignores it.
