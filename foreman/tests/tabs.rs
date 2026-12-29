@@ -275,9 +275,10 @@ fn a_question_leads_to_the_ledger_and_a_review_to_the_pieces_own() {
 	assert!(text.contains(&id) && !text.contains("has no"), "{text}");
 	// Back a step at a time, and to where one came from.
 	while shown.text().contains("[Ledger 2]") {
+		let before = shown.text();
 		shown.press(ESC);
-		shown.settle();
-		thread::sleep(Duration::from_millis(200));
+		// A second one too early would go a step too far.
+		shown.until("a step back", |text| text != before);
 	}
 	shown.see("What happened");
 	shown.click("1 open");

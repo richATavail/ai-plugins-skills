@@ -52,7 +52,6 @@ impl Shown {
 		command.arg("view");
 		command.cwd(&ground.root);
 		command.env("HOME", ground.folder.join("home"));
-		command.env("TZ", "UTC");
 		command.env("TERM", "xterm-256color");
 		command.env_remove("NO_COLOR");
 		if let Some(programs) = programs {
