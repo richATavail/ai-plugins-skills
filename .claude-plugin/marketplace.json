@@ -10,8 +10,8 @@
       "description": "Has an independent agent review your change, or code you already have, and keeps each finding until it is dealt with.",
       "source": {
         "source": "archive",
-        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/adversarial-review-0.24.0/adversarial-review.zip",
-        "sha256": "bf59afff04a8f4037bec611710600e5a648176be198f8d175db42272577554f0"
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/adversarial-review-0.25.0/adversarial-review.zip",
+        "sha256": "5b4fe460fe51ef42558ea5e92a0c16b42bd713142e1ba4c912f4ec66e514ab7a"
       }
     },
     {
@@ -24,8 +24,8 @@
       "description": "For work with many agents: see in a terminal where each piece stands, keep a plan that updates as work lands, and have builds and tests take turns within your computer's memory. Brings ledger-pane and adversarial-review with it.",
       "source": {
         "source": "archive",
-        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/foreman-0.7.0/foreman.zip",
-        "sha256": "7a9022271c097f206f7a2ea43d1765d71a309ecad577b35ac519548f4c6a93c3"
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/foreman-0.8.0/foreman.zip",
+        "sha256": "a591b6b588ddd0d6e1fbbd4ceff4ec288ba9518fee1243a9f57d260c8228901f"
       }
     },
     {
@@ -33,8 +33,8 @@
       "description": "Keeps the decisions Claude asks you for, and your tickets from any tracker, across sessions: in a pane beside the chat and in any terminal.",
       "source": {
         "source": "archive",
-        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/ledger-pane-3.9.0/ledger-pane.zip",
-        "sha256": "29aa098af90ea65b83bd5b56cd177743494e535b991261aca2b10952361f09d1"
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/ledger-pane-3.10.0/ledger-pane.zip",
+        "sha256": "39690b0108dd7abe384a71d9c61fe162d6fe4bcbea4e3b0ed1c67e23bfe7016f"
       }
     }
   ]
