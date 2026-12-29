@@ -35,9 +35,9 @@ Space pick   s save a copy   d delete   Esc back
   job that runs or waits, or an agent at work.
 - **Stays of each piece:** ID, name, tickets, branch, when and with which commit
   it landed, or why it was dropped. IDs are never given again.
-- **Stays of jobs:** how long they took and how much memory and how many cores
-  they needed, for the last ones of each kind. foreman judges by them whether a
-  new job has room. Costs per day stay too.
+- **Stays of jobs:** for each command the last one that passed, with how long it
+  took and how much memory and how many cores it needed. foreman judges by it
+  whether the next one has room. Costs per day stay too.
 - **The whole project** takes all of it, and is refused while a session is on, a
   piece is open or a plan is not closed. Its folder and git are not touched.
 - The file of the record is made smaller afterwards, so that nothing deleted is
