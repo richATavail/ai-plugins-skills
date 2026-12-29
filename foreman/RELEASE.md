@@ -2,6 +2,23 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.6.1**
+
+Mended after an independent review of 0.6.0:
+
+- **Cleaning up no longer deletes a result that the session was not told yet.** In 0.6.0 that lost the result, and the session got no news from foreman any more. If it happened to you, this version mends that session too.
+- **Projects stay apart.** `foreman wait` and `foreman hand` take only jobs of the project whose folder they run in. Of other projects a session hears only how many jobs there are, and no names, pieces or commands. You still see them all in the view.
+- **A result that you look at yourself with `foreman wait` is told to the session too.**
+- **An agent's report reaches the next agent** also when the record was busy as it came in.
+- A command that itself ends with 75 gives 1, so that 75 always means that the job still runs.
+- `--each` takes a list from a pipe again.
+- Importing a project leaves a chat alone that you turned foreman on in.
+- Before output is deleted, the view says so if the copy you saved does not have it. The question and the history say how much is deleted, and `foreman clean` lists the whole project too.
+- **Ctrl-Z takes back only what you typed last,** also after Ctrl-A, Ctrl-E, Alt-B or Alt-F. Before, it took what was typed before that as well.
+- A pasted line that begins with an invisible character and many spaces no longer ends the view.
+
+After the update, type `/reload-plugins` in every open chat, and open the views anew. The record is the same as in 0.6.0.
+
 **New in 0.6.0**
 
 - **See what the session does now.** The board and the state page say what the session is working on, what of it still runs in the background, and which rows of the plan are begun or built and have only to land.

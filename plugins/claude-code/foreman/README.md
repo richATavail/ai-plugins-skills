@@ -306,7 +306,7 @@ foreman run --wave 12 --as full --alone -- ./gates.sh
 foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
 ```
 
-- **All projects share one line.** A job waits until there is memory for it. It says how much with `--gb`; without that, foreman takes
+- **All projects share one line,** but a session hears of other projects only how many jobs they have. You see all of them in the view. A job waits until there is memory for it. It says how much with `--gb`; without that, foreman takes
   what the same command used the last time, or 8 GB. `--alone` waits for the computer to itself.
 - **A short job may go ahead of one that waits**, if it should be over before that one could start: by its `--minutes`, or by how long the
   same command took the last time. If nobody knows when the running jobs end, only one of 10 minutes or less goes ahead. So
@@ -354,7 +354,9 @@ foreman hand 197 --then notes.md   # hand it over as it runs, and end
 foreman wait 197                   # watch on, for the result or another 4 minutes; what a reviewer does
 ```
 
-If an agent ends without either, the job goes on, and the coordinating session is told of its result and that there are no notes. If the
+If an agent ends without either, the job goes on, and the coordinating session is told of its result and that there are no notes. That is
+so too if you looked at the result with `foreman wait` yourself. Both commands take only jobs of the project whose folder they run in. For a
+command that itself ends with 75, `foreman run` gives 1. If the
 agent is stopped while `foreman run` still watches, the job is stopped with it. Your own terminal waits to the end. Put `foreman run` around a
 script and not into it: the script would take the 75 for a failure. `watch_seconds` under `[agents]` sets another time, and 0 has agents
 wait to the end.

@@ -379,16 +379,13 @@ fn not_there(store: &Store, projects: &[String], named: &Subject) -> String {
 	}
 }
 
-/// The project that has the piece or wave: that of the folder, or, in a clone,
-/// that of the folder it was cloned from.
-fn find_subject(
-	home: &Path,
-	store: &Store,
+/// The projects whose work a folder may be of: its own, that whose copy it is
+/// for a reviewer, and that which it was cloned from.
+fn projects_of(
 	here: &Path,
-	order: &Order,
-) -> Result<(String, Subject)> {
-	let copy = crate::link::reviews::copy_of(home, here);
-	let own = match &copy {
+	copy: Option<&(String, String)>,
+) -> Result<Vec<String>> {
+	let own = match copy {
 		Some((of, _)) => of.clone(),
 		None => project::of(here)?,
 	};
@@ -399,6 +396,37 @@ fn find_subject(
 	{
 		projects.push(from);
 	}
+	Ok(projects)
+}
+
+/// Refuses a job that is of another project than this folder: a number that was
+/// mistaken would else show what is not for whoever asks, or tell the wrong
+/// session.
+///
+/// # Errors
+/// That it is of another, without a word on what it is.
+pub fn assert_of_here(home: &Path, here: &Path, job: &job::Job) -> Result<()> {
+	let copy = crate::link::reviews::copy_of(home, here);
+	if projects_of(here, copy.as_ref())?.contains(&job.project) {
+		return Ok(());
+	}
+	refused(format!(
+		"job {} is of another project than this folder. See that the number is \
+		 right, and run this in a folder of its project",
+		job.id
+	))
+}
+
+/// The project that has the piece or wave: that of the folder, or, in a clone,
+/// that of the folder it was cloned from.
+fn find_subject(
+	home: &Path,
+	store: &Store,
+	here: &Path,
+	order: &Order,
+) -> Result<(String, Subject)> {
+	let copy = crate::link::reviews::copy_of(home, here);
+	let projects = projects_of(here, copy.as_ref())?;
 	let mut why = None;
 	for project in projects.clone() {
 		let found = match (&order.piece, &order.wave) {
@@ -594,6 +622,35 @@ fn subject_of(
 	}
 }
 
+/// The commands in the list of an order. A runner has a list of its own, which it
+/// reads once.
+fn commands_of(home: &Path, file: &Path, order: &Order) -> Result<Vec<String>> {
+	let Some(id) = order.job else {
+		return each::read(file);
+	};
+	let list = watcher::list_of(home, id);
+	let commands = each::read(&list);
+	let _ = fs::remove_file(list);
+	commands
+}
+
+/// Leaves the runner of a job the commands of its list, if it has one.
+fn leave_list(home: &Path, id: i64, plan: &Plan, order: &Order) -> Result<()> {
+	if order.each.is_none() {
+		return Ok(());
+	}
+	let list = watcher::list_of(home, id);
+	let lines: Vec<String> = plan.steps.iter().map(Step::text).collect();
+	fs::create_dir_all(list.parent().unwrap_or(home))
+		.and_then(|()| fs::write(&list, lines.join("\n")))
+		.map_err(|error| {
+			Trouble::File(
+				format!("{} cannot be written", list.display()),
+				error,
+			)
+		})
+}
+
 /// The top of the folder that an order is given in; that of the job it is to do
 /// is known.
 fn folder_of(store: &Store, here: &Path, order: &Order) -> Result<String> {
@@ -663,7 +720,7 @@ fn plan(
 		Some(_) if !order.command.is_empty() => {
 			return refused("give --each or a command, not both");
 		}
-		Some(file) => each::read(&here.join(file))?
+		Some(file) => commands_of(home, &here.join(file), order)?
 			.into_iter()
 			.map(Step::Line)
 			.collect(),
@@ -805,6 +862,7 @@ fn give_order(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 		handover::keep(&write, &job, Some(given), Moment::now())?;
 		write.commit()?;
 	}
+	leave_list(home, id, &plan, order)?;
 	watcher::start((home, here), &mut store, id, &order.words)?;
 	if let Some(given) = &given {
 		println!("{}", given.words(&job::find(store.read(), id)?));

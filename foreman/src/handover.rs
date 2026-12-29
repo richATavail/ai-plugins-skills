@@ -6,6 +6,7 @@
 //! foreman do the job, and ends; who coordinates is told once the job is over.
 
 use std::{
+	env,
 	fs::{self, File},
 	io::{BufRead, BufReader},
 	path::Path,
@@ -21,9 +22,11 @@ use crate::{
 	git,
 	job::{self, JobKind, RanOn},
 	piece::{self, PieceId, Subject},
+	runner,
 	store::Store,
 	text::{Moment, counted, lasting, line},
 	trouble::{Result, refused},
+	watcher,
 };
 
 /// For how many seconds an agent may wait before all it knows has to be loaded
@@ -192,10 +195,10 @@ pub fn keep(
 /// let go. Gives the exit code.
 ///
 /// # Errors
-/// That there are no notes, or no such job, or that it is over.
+/// That there are no notes, or no such job of this project, or that it is over.
 pub fn hand(
 	store: &mut Store,
-	here: &Path,
+	(home, here): (&Path, &Path),
 	id: i64,
 	(then, if_failed): (Option<&Path>, Option<&Path>),
 ) -> Result<i32> {
@@ -207,6 +210,7 @@ pub fn hand(
 	};
 	let write = store.write()?;
 	let job = job::find(&write, id)?;
+	runner::assert_of_here(home, here, &job)?;
 	if job.ended_at.is_some() {
 		drop(write);
 		let how = job.how();
@@ -222,12 +226,25 @@ pub fn hand(
 	Ok(0)
 }
 
-/// Notes that somebody has the result of a job that nobody left notes for: who
-/// coordinates need not be told of it.
+/// Notes that the session whose work a job is for has its result, or an agent of
+/// it, where nobody left notes: it need not be told of that any more.
 ///
 /// # Errors
 /// That it could not be written.
-pub fn is_heard(store: &mut Store, job: i64, now: Moment) -> Result<()> {
+pub fn is_heard(store: &mut Store, job: &job::Job, now: Moment) -> Result<()> {
+	// The person, or an agent of another session, keeps it from nobody.
+	let session = env::var("CLAUDE_CODE_SESSION_ID").ok();
+	let is_theirs = match session.filter(|it| !it.is_empty()) {
+		Some(session) => {
+			let owner = crate::stop::owner(store.read(), job);
+			owner.is_some_and(|(_, own)| own == session)
+		}
+		None => watcher::is_agent(),
+	};
+	if !is_theirs {
+		return Ok(());
+	}
+	let job = job.id;
 	let is_open: bool = store.read().query_row(
 		"SELECT EXISTS (SELECT 1 FROM handoffs
 			WHERE job = ?1 AND notes = '' AND told_at IS NULL)",
@@ -367,6 +384,21 @@ pub fn news(
 	now: Moment,
 ) -> Result<(Vec<String>, Vec<Over>)> {
 	let mut all = untold(write, project, session)?;
+	// Of a job that is gone nothing can be told, and it is not to cost the
+	// session all its other news.
+	let mut gone = Vec::new();
+	for it in &all {
+		let is_there: bool = write.query_row(
+			"SELECT EXISTS (SELECT 1 FROM jobs WHERE id = ?1)",
+			[it.job],
+			|row| row.get(0),
+		)?;
+		if !is_there {
+			gone.push(it.id);
+		}
+	}
+	has_told(write, &gone, now)?;
+	all.retain(|it| !gone.contains(&it.id));
 	let open = agent::open(write, project)?;
 	let mut nobodys = Vec::new();
 	for it in all.iter().filter(|it| it.notes.is_empty()) {
@@ -513,7 +545,7 @@ fn who(
 	now: Moment,
 ) -> Result<String> {
 	const FRESH: &str = "start a fresh agent for it, of a small size where it \
-		only has to judge a result, and give it these notes";
+		only has to judge a result, and give it what stands below";
 	let mut had_agent = false;
 	let mut had_any = false;
 	for (it, _) in its {
@@ -539,7 +571,7 @@ fn who(
 			return Ok(format!(
 				"at work on {id}, by what foreman knows: {}. While it is, start \
 				 no other agent beside it: see whether it has this in hand, \
-				 and else send it these notes. If it has ended since, {FRESH}",
+				 and else send it what stands below. If it has ended since, {FRESH}",
 				at_work.join(", ")
 			));
 		}
@@ -601,11 +633,6 @@ fn words(subject: &Subject, its: &[(&Handed, job::Job)], who: &str) -> String {
 	};
 	let mut seen: Vec<&str> = Vec::new();
 	for (it, job) in its {
-		if (it.only_failed && !wants_a_look(job)) || seen.contains(&&*it.notes)
-		{
-			continue;
-		}
-		seen.push(&it.notes);
 		if it.notes.is_empty() {
 			let by = it.name.as_deref().unwrap_or("whoever ran it");
 			text += &format!(
@@ -616,6 +643,11 @@ fn words(subject: &Subject, its: &[(&Handed, job::Job)], who: &str) -> String {
 			);
 			continue;
 		}
+		if (it.only_failed && !wants_a_look(job)) || seen.contains(&&*it.notes)
+		{
+			continue;
+		}
+		seen.push(&it.notes);
 		text += &format!("\n{}.\nNotes:\n{}\n", it.code, it.notes);
 	}
 	text

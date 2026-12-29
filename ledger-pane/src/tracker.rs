@@ -754,9 +754,18 @@ mod tests {
 			assert!(begun.elapsed() < Duration::from_secs(3));
 			let started = fs::read_to_string(home.path().join("started"));
 			let started = started.expect("it began");
-			let find = ["-0", started.trim()];
-			let found = Command::new("kill").args(find).output();
-			!found.expect("it runs").status.success()
+			let is_there = || {
+				let find = ["-0", started.trim()];
+				let found = Command::new("kill").args(find).output();
+				found.expect("it runs").status.success()
+			};
+			// One that was ended is listed until the system takes note of it,
+			// which takes a moment on a busy computer.
+			let until = Instant::now() + Duration::from_secs(5);
+			while is_there() && Instant::now() < until {
+				thread::sleep(Duration::from_millis(20));
+			}
+			!is_there()
 		};
 		assert!(ends(Duration::from_secs(1)));
 		assert!(ends(PATIENCE));

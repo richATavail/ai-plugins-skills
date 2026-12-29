@@ -25,9 +25,11 @@ foreman: where the work of a coordinating AI session stands
 
 Usage:
   foreman run [--piece <W-12> | --wave <name>] --as <kind> [options] -- <command>
-  foreman wait <number>  watch a job that runs already, for its result
+  foreman wait <number>  watch a job of this project that runs already, for its
+                         result
   foreman hand <number> --then <file> | --if-failed <file>
-                         hand over a job that runs already, as foreman run does
+                         hand over a job of this project that runs already, as
+                         foreman run does
   foreman stop <number>  a session stops a job of its own work, or takes it out
                          of the line
   foreman view           show the work of this project in this terminal
@@ -66,7 +68,8 @@ Usage:
 foreman run runs a command for a piece of work once it is its turn, and gives
 its exit code; 124 at its time limit, and 137 at its memory limit. An agent gets
 75 after 4 minutes where the job is not over: it goes on by itself, and the agent
-hands it over or waits on. That is no result. Without
+hands it over or waits on. That is no result; for a command that itself ends with
+75 it gives 1. Without
 --piece and --wave it is for the open piece whose code is in the folder that
 foreman is started in, or, in a reviewer's copy, for what the review is of. That
 the command itself changes into another folder does not count.
@@ -210,8 +213,11 @@ fn job_named(id: &str) -> Result<(i64, foreman::store::Store), String> {
 
 /// Watches a job that runs already, and gives its exit code.
 fn wait(id: &str) -> Result<i32, String> {
+	let here = env::current_dir()
+		.map_err(|error| format!("this folder cannot be read: {error}"))?;
 	let (id, mut store) = job_named(id)?;
-	watcher::wait(&home()?, &mut store, id).map_err(|why| why.to_string())
+	watcher::wait((&home()?, &here), &mut store, id)
+		.map_err(|why| why.to_string())
 }
 
 /// Hands over a job that runs already.
@@ -227,7 +233,8 @@ fn hand(id: &str, rest: &[&str]) -> Result<i32, String> {
 	let here = env::current_dir()
 		.map_err(|error| format!("this folder cannot be read: {error}"))?;
 	let (id, mut store) = job_named(id)?;
-	foreman::handover::hand(&mut store, &here, id, (then, if_failed))
+	let at = (&*home()?, &*here);
+	foreman::handover::hand(&mut store, at, id, (then, if_failed))
 		.map_err(|why| why.to_string())
 }
 

@@ -306,6 +306,28 @@ test('a report gets through though the program fails', async ($, on) => {
   expect((await report($, 'completed', 'REPORT')).text).toBe('REPORT')
 })
 
+test('the end of an agent is told again until the program takes it, and in its order', async ($, on) => {
+  let isBusy = false
+  const it = world({
+    answer: what => {
+      if (what === 'agents' && isBusy) throw new Error('the record is locked')
+      return what === 'agents' || what === 'tick' ? { orchestrates: true, news: [] } : { text: '' }
+    },
+  })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  isBusy = true
+  await report($, 'completed', 'All is mended.')
+  isBusy = false
+  it.asks.length = 0
+  await clock.advance(TICK_MS)
+  expect(told(it)).toEqual([expect.objectContaining({ what: 'ended', id: 'a1', report: 'All is mended.' })])
+  it.asks.length = 0
+  await clock.advance(TICK_MS)
+  expect(told(it)).toEqual([])
+})
+
 test('an agent is told of with its folder, and when it is stopped', async ($, on) => {
   const it = world({ agents: [{ id: 'a1', tokenCount: 0, taskStatus: 'running' }] })
   const clock = stand(on, it)

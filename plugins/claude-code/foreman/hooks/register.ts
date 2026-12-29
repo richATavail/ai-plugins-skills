@@ -19,6 +19,8 @@ const SLOWLY = 12
 
 /** How long the program may take: git is asked several times for each piece, and Windows looks a new program over. */
 const PROGRAM_TIMEOUT_MS = 60_000
+// How often the program is told something of an agent that it does not take.
+const MOST_TRIES = 20
 
 /** How often it is asked anew how large a context may get. */
 const WINDOW_EVERY_MS = 300_000
@@ -57,6 +59,9 @@ let size: string | null = null
 let staleTokens: number | undefined
 // What the session is to be told and could not be yet.
 let untold: string[] = []
+// What the program is still to be told of agents, and whether that goes on now.
+let toTell: { told: Told[]; tries: number }[] = []
+let telling: Promise<void> | undefined
 // The messages on jobs that were handed over, by what they are of. The program gives each again until it hears that the
 // session has it: the notes in it stand nowhere else.
 let over = new Map<string, { ids: number[]; text: string; isTold: boolean }>()
@@ -98,6 +103,7 @@ async function isAnother($: EngineInterface): Promise<boolean> {
   size = null
   staleTokens = undefined
   untold = []
+  toTell = []
   over = new Map()
   watch = new Watch()
   meter = new Meter()
@@ -194,13 +200,37 @@ async function haveWorkers($: EngineInterface, sizes: readonly number[]): Promis
   }
 }
 
-/** Tells the program of agents. */
+/**
+ * Tells the program of agents, in the order it came. What it could not take, as while its record is busy, is told
+ * again with whatever comes next: that an agent ended, and its report, come only once.
+ */
 async function tell($: EngineInterface, told: Told[]): Promise<void> {
-  if (!isOn || told.length === 0) return
+  if (!isOn) return
+  if (told.length > 0) toTell.push({ told, tries: 0 })
+  if (toTell.length === 0) return
+  telling ??= tellAll($)
+  await telling
+}
+
+/** Tells what waits to be told, until the program does not take something. */
+async function tellAll($: EngineInterface): Promise<void> {
+  const whose = mine
   try {
-    isOn = ((await ask($, 'agents', { told })) as { orchestrates: boolean }).orchestrates
-  } catch (error) {
-    note($, 'telling of an agent', error)
+    for (let batch = toTell[0]; batch !== undefined && whose === mine; batch = toTell[0]) {
+      try {
+        const { orchestrates } = (await ask($, 'agents', { told: batch.told })) as { orchestrates: boolean }
+        if (whose !== mine) return
+        isOn = orchestrates
+      } catch (error) {
+        note($, 'telling of an agent', error)
+        batch.tries += 1
+        // Something that it never takes is not to hold up all that follows.
+        if (batch.tries < MOST_TRIES) return
+      }
+      if (toTell[0] === batch) toTell.shift()
+    }
+  } finally {
+    telling = undefined
   }
 }
 

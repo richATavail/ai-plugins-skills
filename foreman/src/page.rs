@@ -3,8 +3,6 @@
 //! One line for one thing, and nothing on it that is done. Text of others is
 //! on its line and nowhere else, so that a name cannot pass for an approval.
 
-use std::path::Path;
-
 use std::collections::BTreeMap;
 
 use crate::{
@@ -309,14 +307,27 @@ fn wave_line(look: &WaveLook, state: &State) -> String {
 	format!("{}  {}", said(&look.wave.name), parts.join(" · "))
 }
 
+/// The jobs that run or wait: those of this project, and of all others only how
+/// many there are. What they are is not for this session, which might take a
+/// piece of theirs for one of its own.
+fn job_lines(state: &State) -> Vec<String> {
+	let (own, others): (Vec<&Job>, Vec<&Job>) = state
+		.jobs
+		.iter()
+		.partition(|it| it.project == state.project);
+	let mut lines: Vec<String> =
+		own.iter().map(|job| job_line(job, state)).collect();
+	if !others.is_empty() {
+		lines.push(format!(
+			"{} of other projects on this computer",
+			counted(others.len(), "job")
+		));
+	}
+	lines
+}
+
 /// The line of a job that runs or waits.
 fn job_line(job: &Job, state: &State) -> String {
-	let elsewhere = if job.project == state.project {
-		String::new()
-	} else {
-		let name = Path::new(&job.project).file_name();
-		format!(" of {}", said(&name.unwrap_or_default().to_string_lossy()))
-	};
 	let host = if job.host.is_empty() {
 		String::new()
 	} else {
@@ -345,7 +356,7 @@ fn job_line(job: &Job, state: &State) -> String {
 		""
 	};
 	format!(
-		"job {}, {}{elsewhere}{host}: {how}{handed}",
+		"job {}, {}{host}: {how}{handed}",
 		job.id,
 		said(&job.title())
 	)
@@ -453,7 +464,7 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 	page.add("limits", limits(state));
 	page.add("cost", costs(state));
 	page.add("plan", state.plan.as_ref().map(crate::plan_page::in_line));
-	page.add("jobs", state.jobs.iter().map(|job| job_line(job, state)));
+	page.add("jobs", job_lines(state));
 	page.add(
 		"read",
 		(!state.settings.read.is_empty())

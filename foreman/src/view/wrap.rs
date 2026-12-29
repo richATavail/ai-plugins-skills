@@ -87,7 +87,8 @@ pub(crate) fn flow(text: &str, room: usize) -> Vec<String> {
 				line.push_str(word);
 			}
 		} else {
-			if taken == 0 {
+			// Not by its width: some characters have none.
+			if lines.last().is_some_and(String::is_empty) {
 				lines.pop();
 			}
 			lines.append(&mut chop(word, room));
@@ -139,8 +140,15 @@ mod tests {
 	/// Where the next character goes is found by counting those before it.
 	#[test]
 	fn what_is_typed_keeps_every_character() {
-		for text in ["one two  three ", "  a longest", "支払い é", "", "   "]
-		{
+		for text in [
+			"one two  three ",
+			"  a longest",
+			"支払い é",
+			"",
+			"   ",
+			"\u{ad}   a",
+			"\u{200d}      \u{200d}",
+		] {
 			for room in 1..12 {
 				assert_eq!(flow(text, room).concat(), text, "{room}");
 			}

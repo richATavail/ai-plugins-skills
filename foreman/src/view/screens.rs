@@ -1966,7 +1966,14 @@ fn cleaning(control: &Control, found: &Found) -> Vec<Band> {
 	rows.push(Row::default());
 	let copy = picked.copy.as_ref().map_or_else(
 		|| "No copy is saved yet: s writes the project into one file".into(),
-		|file| format!("Saved: {}", file.display()),
+		|file| {
+			let lacks = if picked.has_logs {
+				""
+			} else {
+				", without the jobs' output"
+			};
+			format!("Saved: {}{lacks}", file.display())
+		},
 	);
 	for words in [
 		"Of each finished piece one line stays: name, tickets, branch, commit.",

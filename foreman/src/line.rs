@@ -260,7 +260,12 @@ pub fn waits_for(job: &Job, all: &[Job], settings: &Settings) -> String {
 		return "for the job that is there".into();
 	}
 	if let Some(alone) = there.iter().find(|it| it.is_alone) {
-		return format!("for {}, which runs alone", line(&alone.title()));
+		// A piece of another project may have the name of one here.
+		return if alone.project == job.project {
+			format!("for {}, which runs alone", line(&alone.title()))
+		} else {
+			"for a job of another project, which runs alone".into()
+		};
 	}
 	if job.is_alone {
 		let count = crate::text::counted(there.len(), "job");

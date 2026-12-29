@@ -660,11 +660,17 @@ impl Running {
 		let to = (&*file, has_logs);
 		let done = export::export(&mut store, &self.home, project, to, now)?;
 		let said = format!(
-			"Saved as {}, {}. It may hold a key: keep it out of git",
+			"Saved as {}{}, {}. It may hold a key: keep it out of git",
 			file.display(),
+			if has_logs {
+				""
+			} else {
+				" without the jobs' output"
+			},
 			cleanup::size(done.bytes)
 		);
 		self.control.picked.copy = Some(file);
+		self.control.picked.has_logs = has_logs;
 		Ok(said)
 	}
 

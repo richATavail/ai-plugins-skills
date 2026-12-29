@@ -417,6 +417,65 @@ fn what_was_deleted_is_not_left_in_the_file() {
 	drop(Store::open(&yard.ground.record()).expect("it is whole"));
 }
 
+/// What a session was not told yet stands nowhere else. And should a job of such
+/// a message be gone, the session gets all else that is new.
+#[test]
+fn a_result_that_the_session_was_not_told_stays() {
+	let yard = Yard::new();
+	let has = |id: i64| {
+		let store = yard.ground.store();
+		foreman::job::find(store.read(), id).is_ok()
+	};
+	yard.sql("UPDATE handoffs SET told_at = NULL WHERE piece = 1");
+	let all = [Part::Output, Part::Notes, Part::Results];
+	yard.clean(&all, Age::Any).expect("it is done");
+	assert!(has(10) && yard.log(10).exists());
+	let tick = || {
+		let given = serde_json::json!({"session": "s",
+			"folder": yard.ground.root});
+		foreman::ask::answer(&yard.home(), "tick", &given)
+	};
+	yard.sql("DELETE FROM jobs WHERE id = 10");
+	let news = tick().expect("it is told what is new");
+	assert_eq!(news["over"].as_array().map(Vec::len), Some(0), "{news}");
+	yard.clean(&all, Age::Any).expect("it is done");
+	assert!(!has(11), "nothing holds it any more");
+	let store = yard.ground.store();
+	let said: String = store
+		.read()
+		.query_row(
+			"SELECT detail FROM happened WHERE what = 'cleaned'
+			 ORDER BY id DESC LIMIT 1",
+			[],
+			|row| row.get(0),
+		)
+		.expect("it is kept");
+	assert!(said.contains(" items"), "{said}");
+}
+
+/// The person may have turned foreman on in a chat before they take the project
+/// in.
+#[test]
+fn a_chat_that_coordinates_goes_on_after_an_import() {
+	let (here, there) = (Yard::new(), Yard::new());
+	let file = here.ground.folder.join("copy.zip");
+	export(&here, &file, false).expect("it is written");
+	there.sql(
+		"UPDATE agents SET id = 'there-' || id, session = 't';
+		 UPDATE sessions SET id = 't'; UPDATE costs SET session = 't';
+		 INSERT INTO sessions (id, project, began_at, seen_at, is_on) VALUES
+			('mine', '/new/place', 1, 1, 1), ('gone', '/new/place', 1, 1, 0);",
+	);
+	import(&there, "/new/place", &file).expect("it comes");
+	let store = there.ground.store();
+	let has = |id: &str| -> bool {
+		let asked = "SELECT EXISTS (SELECT 1 FROM sessions WHERE id = ?1)";
+		let read = store.read();
+		read.query_row(asked, [id], |row| row.get(0)).expect("so")
+	};
+	assert!(has("mine") && has("s") && !has("gone"));
+}
+
 /// Writes a project into a file.
 fn export(yard: &Yard, file: &Path, has_logs: bool) -> Result<Moved, String> {
 	let mut store = yard.ground.store();

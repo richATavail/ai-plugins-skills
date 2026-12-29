@@ -87,7 +87,8 @@ pub(crate) fn flow(text: &str, room: usize) -> Vec<String> {
 				line.push_str(word);
 			}
 		} else {
-			if taken == 0 {
+			// Not by its width: some characters have none.
+			if lines.last().is_some_and(String::is_empty) {
 				lines.pop();
 			}
 			lines.append(&mut chop(word, room));

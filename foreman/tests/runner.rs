@@ -178,6 +178,7 @@ impl Yard {
 		command
 			.env_remove("FOREMAN_JOB")
 			.env("CLAUDECODE", "1")
+			.env("CLAUDE_CODE_SESSION_ID", "one")
 			.env("HOME", self.home())
 			.env("USERPROFILE", self.home())
 			.current_dir(&self.tree)
@@ -1613,6 +1614,102 @@ fn a_job_that_is_watched_can_be_handed_over() {
 	assert!(yard.jobs()[0].ended_at.is_none(), "it goes on");
 	yard.sql("UPDATE jobs SET stop_asked_at = 1 WHERE id = 1");
 	assert!(is_gone(act));
+}
+
+/// What the person looks at in their own terminal is not taken for heard by the
+/// session, nor what another session's agent looks at.
+#[test]
+fn a_result_that_the_person_saw_is_told_to_the_session_too() {
+	let yard = Yard::new();
+	watch_for(&yard, 1);
+	let mut run = yard.act("burn 1", &["--as", "quick"]);
+	assert_eq!(done(run.env("CLAUDECODE", "1")).0, 75);
+	yard.until("is over", |jobs| jobs[0].ended_at.is_some());
+	let wait = |session: Option<&str>| {
+		let mut command = Command::new(env!("CARGO_BIN_EXE_foreman"));
+		command
+			.env_remove("CLAUDECODE")
+			.env_remove("CLAUDE_CODE_SESSION_ID")
+			.env("HOME", yard.home())
+			.env("USERPROFILE", yard.home())
+			.current_dir(&yard.tree)
+			.args(["wait", "1"]);
+		if let Some(session) = session {
+			command.env("CLAUDE_CODE_SESSION_ID", session);
+		}
+		done(&mut command)
+	};
+	assert_eq!(wait(None).0, 0);
+	assert_eq!(wait(Some("other")).0, 0);
+	assert!(yard.news().contains("nobody waited for"));
+}
+
+/// A number that was mistaken shows nothing of another project, and tells no
+/// other session; nor is a job of one named to a session.
+#[test]
+fn a_job_of_another_project_stays_with_that() {
+	let yard = Yard::new();
+	yard.sql(
+		"INSERT INTO jobs (project, piece, kind, command, folder, expects,
+			is_alone, most_seconds, asked_at, began_at, ended_at, exit, said)
+		 VALUES ('/else', 1, 'quick', 'secret', '/', 1, 0, 60, 1, 1, 2, 0,
+			'secret')",
+	);
+	fs::write(yard.ground.folder.join("notes.md"), "Judge it.").expect("so");
+	for words in [&["wait", "1"][..], &["hand", "1", "--then", "../notes.md"]] {
+		let (code, said) = yard.by_agent(words);
+		assert_eq!(code, 2, "{said}");
+		assert!(said.contains("job 1 is of another project"), "{said}");
+		assert!(!said.contains("secret") && !said.contains("else"), "{said}");
+	}
+	let own = processes::own().expect("it is named");
+	yard.sql(&format!(
+		"UPDATE jobs SET ended_at = NULL, runner = '{own}', is_alone = 1"
+	));
+	let page = yard.tool("state", json!({}));
+	assert!(page.contains("1 job of other projects"), "{page}");
+	assert!(!page.contains("else") && !page.contains("job 1,"), "{page}");
+	let mut run = yard.act("burn 0", &["--as", "quick"]);
+	let run = run.spawn().expect("it starts");
+	yard.until("waits", |jobs| jobs.len() == 2);
+	thread::sleep(Duration::from_secs(2));
+	yard.sql("UPDATE jobs SET ended_at = 3 WHERE id = 1");
+	let said = said(&run.wait_with_output().expect("it ends"));
+	assert!(said.contains("for a job of another project"), "{said}");
+	assert!(!said.contains("W-01, which runs alone"), "{said}");
+}
+
+/// The code that says that a job is not over is never that of one that is.
+#[test]
+fn a_command_that_ends_with_75_is_over() {
+	let yard = Yard::new();
+	let (code, said) = done(&mut yard.act("fail 75", &["--as", "quick"]));
+	assert_eq!(code, 1, "{said}");
+	assert!(said.contains("failed with exit code 75"), "{said}");
+	assert_eq!(yard.jobs()[0].exit, Some(75));
+}
+
+/// Whoever orders a job reads its list, and the runner is another process.
+#[cfg(unix)]
+#[test]
+fn a_list_of_commands_may_be_read_only_once() {
+	use std::io::Write;
+	let yard = Yard::new();
+	let words = ["--piece", "W-1", "--as", "quick", "--each", "/dev/stdin"];
+	let mut run = yard
+		.runner(&yard.tree, "", &words)
+		.stdin(Stdio::piped())
+		.spawn()
+		.expect("it starts");
+	let mut to = run.stdin.take().expect("it is piped");
+	to.write_all(b"true\necho two\n").expect("it is written");
+	drop(to);
+	let done = run.wait_with_output().expect("it ends");
+	assert_eq!(done.status.code(), Some(0), "{}", said(&done));
+	assert_eq!(yard.jobs()[0].steps, 2);
+	let logs = yard.home().join(".claude/foreman/logs");
+	let left = fs::read_dir(logs).expect("it is there").count();
+	assert_eq!(left, 1, "only the log");
 }
 
 /// Writes for how long an agent may watch a job.

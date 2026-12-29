@@ -79,14 +79,19 @@ pub fn is_gone(watcher: Option<&str>) -> bool {
 	watcher.is_some_and(|it| !processes::alive(&[it]).contains(it))
 }
 
+/// Whether Claude Code runs this command: it says so in its variables.
+#[must_use]
+pub fn is_agent() -> bool {
+	["CLAUDECODE", "CLAUDE_CODE_SESSION_ID"]
+		.iter()
+		.any(|name| env::var_os(name).is_some_and(|it| !it.is_empty()))
+}
+
 /// For how long whoever runs this may watch a job; `None` for a person, who may
-/// to the end. Claude Code says in the variables of a command that it runs it.
+/// to the end.
 #[must_use]
 pub fn may_watch(settings: &Settings) -> Option<Duration> {
-	let is_agent = ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID"]
-		.iter()
-		.any(|name| env::var_os(name).is_some_and(|it| !it.is_empty()));
-	(is_agent && settings.watch_seconds > 0)
+	(is_agent() && settings.watch_seconds > 0)
 		.then(|| Duration::from_secs(settings.watch_seconds))
 }
 
@@ -216,6 +221,13 @@ fn refusal(home: &Path, id: i64) -> std::path::PathBuf {
 	home.join(format!(".claude/foreman/logs/refused-{id}.txt"))
 }
 
+/// The file with the commands of a job, one on each line, for its runner: the
+/// list that whoever ordered it gave may be one that is read only once.
+#[must_use]
+pub fn list_of(home: &Path, id: i64) -> std::path::PathBuf {
+	home.join(format!(".claude/foreman/logs/commands-{id}.txt"))
+}
+
 /// Says why a job is not done, for who ordered it.
 pub fn refuse(home: &Path, id: i64, why: &str) {
 	let _ = fs::write(refusal(home, id), why);
@@ -260,6 +272,7 @@ pub fn start(
 		}
 	}
 	let _ = fs::remove_file(&said);
+	let _ = fs::remove_file(list_of(home, id));
 	// From here on a runner that comes late is turned away; one that came just
 	// now has it.
 	let write = store.write()?;
@@ -309,9 +322,11 @@ fn result(read: &Connection, job: &Job) -> Result<String> {
 		}))
 }
 
-/// The exit code that a job which is over gives whoever ordered it.
+/// The exit code that a job which is over gives whoever ordered it: its own,
+/// but never the one that says that it is not over.
 const fn code_of(job: &Job) -> i32 {
 	match (job.exit, job.ended_by) {
+		(Some(NOT_OVER), _) => 1,
 		(Some(exit), _) => exit,
 		(None, Some(_)) => 143,
 		(None, None) => 1,
@@ -534,19 +549,25 @@ impl Watch {
 /// Prints what came of a job that is over, and gives its exit code.
 fn finish(store: &mut Store, job: &Job) -> Result<i32> {
 	let text = result(store.read(), job)?;
-	handover::is_heard(store, job.id, Moment::now())?;
+	handover::is_heard(store, job, Moment::now())?;
 	// Whoever reads it may be gone.
 	let mut out = std::io::stdout().lock();
 	let _ = std::io::Write::write_all(&mut out, format!("{text}\n").as_bytes());
 	Ok(code_of(job))
 }
 
-/// Watches a job that somebody ordered before, for its result.
+/// Watches a job of this folder's project that somebody ordered before, for its
+/// result.
 ///
 /// # Errors
 /// That there is none such.
-pub fn wait(home: &Path, store: &mut Store, id: i64) -> Result<i32> {
+pub fn wait(
+	(home, here): (&Path, &Path),
+	store: &mut Store,
+	id: i64,
+) -> Result<i32> {
 	let job = job::find(store.read(), id)?;
+	runner::assert_of_here(home, here, &job)?;
 	let settings = Settings::of(home, Path::new(&job.project));
 	line::tidy(store, Moment::now())?;
 	watch(

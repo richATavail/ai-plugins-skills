@@ -458,7 +458,17 @@ pub fn import(
 	}
 	// What chats left that only opened here gives way.
 	write.execute("DELETE FROM looks WHERE project = ?1", [project])?;
-	write.execute("DELETE FROM sessions WHERE project = ?1", [project])?;
+	// One that the person has coordinate work stays: its chat may be open.
+	let mut came = write.prepare(
+		"DELETE FROM sessions WHERE project = ?1 AND (NOT is_on OR id = ?2)",
+	)?;
+	came.execute([project, ""])?;
+	let ids = of("sessions").columns.iter().position(|it| it == "id");
+	for row in &of("sessions").rows {
+		let id = ids.and_then(|at| row.get(at)?.as_str()).unwrap_or("");
+		came.execute([project, id])?;
+	}
+	drop(came);
 	let mut raised = HashMap::new();
 	for table in NUMBERED {
 		raised.insert(table, raise(&write, table, of(table))?);

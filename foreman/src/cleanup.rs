@@ -174,6 +174,8 @@ const PIECES: &str = "SELECT p.number FROM pieces AS p WHERE p.project = ?1
 		AND piece = p.number AND ended_at IS NULL)
 	AND NOT EXISTS (SELECT 1 FROM agents WHERE project = ?1
 		AND piece = p.number AND ended_at IS NULL AND seen_at > ?3)
+	AND NOT EXISTS (SELECT 1 FROM handoffs WHERE project = ?1
+		AND piece = p.number AND told_at IS NULL AND job IS NOT NULL)
 	AND NOT EXISTS (SELECT 1 FROM landings WHERE project = ?1
 		AND piece = p.number AND lacks IS NULL)";
 
@@ -190,6 +192,8 @@ fn waves() -> String {
 				AND (wave = w.name OR (due = 'wave' AND due_on = w.name)))
 			AND NOT EXISTS (SELECT 1 FROM jobs WHERE project = ?1
 				AND wave = w.name AND ended_at IS NULL)
+			AND NOT EXISTS (SELECT 1 FROM handoffs WHERE project = ?1
+				AND wave = w.name AND told_at IS NULL AND job IS NOT NULL)
 			AND NOT EXISTS (SELECT 1 FROM landings WHERE project = ?1
 				AND wave = w.name AND piece IS NULL AND lacks IS NULL)"
 	)
@@ -377,6 +381,14 @@ pub fn page(
 		.map(|age| look(read, home, project, age, now))
 		.into_iter()
 		.collect::<Result<Vec<_>>>()?;
+	let row = |part: Part, amount: Amount| {
+		format!(
+			"  {:<36} {:>6}   {}",
+			part.title(),
+			amount.count,
+			size(amount.bytes)
+		)
+	};
 	let mut lines = vec![format!(
 		"What foreman keeps of finished work in {}",
 		crate::text::line(project)
@@ -393,13 +405,16 @@ pub fn page(
 		));
 		for (part, amount) in Part::ALL.iter().zip(look.parts) {
 			if *part != Part::Whole {
-				lines.push(format!(
-					"  {:<36} {:>6}   {}",
-					part.title(),
-					amount.count,
-					size(amount.bytes)
-				));
+				lines.push(row(*part, amount));
 			}
+		}
+	}
+	// The same whatever the age.
+	if let Some(look) = looks.first() {
+		lines.push(String::new());
+		lines.push(row(Part::Whole, look.parts[4]));
+		if let Some(why) = &look.why_not_whole {
+			lines.push(format!("  It cannot go now: {why}."));
 		}
 	}
 	lines.push(String::new());
@@ -668,9 +683,14 @@ pub fn clean(
 		}
 		let what: Vec<&str> = parts.iter().map(|part| part.title()).collect();
 		let detail = format!(
-			"{}, finished {}",
+			"{}, finished {}: {} in {}",
 			what.join(" · ").to_lowercase(),
-			age.title()
+			age.title(),
+			size(sum.bytes),
+			crate::text::counted(
+				usize::try_from(sum.count).unwrap_or(0),
+				"item"
+			)
 		);
 		happened::note(&write, project, (None, None), now, "cleaned", &detail)?;
 		files

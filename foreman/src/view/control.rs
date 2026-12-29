@@ -207,6 +207,8 @@ pub(crate) struct Picked {
 	pub(crate) age: Age,
 	/// The copy that was saved since this screen was opened.
 	pub(crate) copy: Option<PathBuf>,
+	/// Whether the jobs' output is in that.
+	pub(crate) has_logs: bool,
 }
 
 impl Default for Picked {
@@ -216,11 +218,18 @@ impl Default for Picked {
 			parts: vec![Part::Output, Part::Notes, Part::Results],
 			age: Age::Week,
 			copy: None,
+			has_logs: false,
 		}
 	}
 }
 
 impl Picked {
+	/// Whether what is picked goes with output that the saved copy lacks.
+	pub(crate) fn lacks_output(&self) -> bool {
+		let has = |part| self.parts.contains(&part);
+		!self.has_logs && (has(Part::Output) || has(Part::Whole))
+	}
+
 	/// Picks a part, or leaves it. The output of a job goes with its result,
 	/// and whoever picks the whole project picks everything.
 	fn toggle(&mut self, part: Part) {
@@ -1052,11 +1061,19 @@ impl Control {
 		};
 		let copy = self.picked.copy.as_ref().map_or_else(
 			|| "You saved no copy; s does that.".to_owned(),
-			|file| format!("The copy is {}.", file.display()),
+			|file| {
+				let lacks = if self.picked.lacks_output() {
+					" It does NOT have the jobs' output; s saves one that does."
+				} else {
+					""
+				};
+				format!("The copy is {}.{lacks}", file.display())
+			},
 		);
 		let question = format!(
-			"{what}? That is {}, and it does not come back. {copy}",
-			cleanup::size(sum.bytes)
+			"{what}? That is {} in {}, and it does not come back. {copy}",
+			cleanup::size(sum.bytes),
+			counted(usize::try_from(sum.count).unwrap_or(0), "item")
 		);
 		self.ask(question, Act::Clean(parts, look.age));
 	}

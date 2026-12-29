@@ -15,7 +15,7 @@ use crate::{
 
 /// The branch of what a job is for, and the session that coordinates it;
 /// `None` where it is not known any more.
-fn owner(read: &Connection, job: &Job) -> Option<(String, String)> {
+pub(crate) fn owner(read: &Connection, job: &Job) -> Option<(String, String)> {
 	match job.subject.as_ref()? {
 		Subject::Piece(id) => piece::find(read, &job.project, *id)
 			.ok()
@@ -38,10 +38,6 @@ pub fn ask(
 	now: Moment,
 ) -> Result<String> {
 	let job = job::find(write, id)?;
-	let title = format!("job {id}, {}", line(&job.title()));
-	if job.ended_at.is_some() {
-		return refused(format!("{title}, is over already: {}", job.how()));
-	}
 	let Some(session) = session else {
 		return refused(
 			"only a Claude session stops a job this way. In the view, k stops \
@@ -49,10 +45,15 @@ pub fn ask(
 		);
 	};
 	if owner(write, &job).is_none_or(|(_, own)| own != session) {
+		// What it is stays with that session.
 		return refused(format!(
-			"{title}, is of another session's work. The person can stop it in \
+			"job {id} is of another session's work. The person can stop it in \
 			 the view"
 		));
+	}
+	let title = format!("job {id}, {}", line(&job.title()));
+	if job.ended_at.is_some() {
+		return refused(format!("{title}, is over already: {}", job.how()));
 	}
 	// Who asked is kept where the end is written, which the runner takes over.
 	write.execute(

@@ -1,5 +1,14 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.8.1**
+
+Mended after an independent review, in the text fields of the terminal view:
+
+- **Ctrl-Z takes back only what you typed last,** also after Ctrl-A, Ctrl-E, Alt-B or Alt-F. Before, it took what was typed before that as well.
+- A pasted line that begins with an invisible character and many spaces no longer ends the view.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew.
+
 **New in 3.8.0**
 
 - **Reply to an answer, as in a thread.** `r`, or a click on `r reply` beneath the answer, writes back on a question that you put down for the agent. It waits again, all that was said stays together, and a long thread opens at its newest message in the terminal view. Before, the key was `a`.

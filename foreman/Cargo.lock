@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "adversarial-review"
-version = "0.23.0"
+version = "0.23.1"
 dependencies = [
  "crossterm",
  "ctrlc",
@@ -550,7 +550,7 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
 name = "foreman"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "adversarial-review",
  "ctrlc",
@@ -928,7 +928,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "ledger-pane"
-version = "3.8.0"
+version = "3.8.1"
 dependencies = [
  "crossterm",
  "ctrlc",

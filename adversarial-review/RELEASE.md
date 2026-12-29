@@ -1,5 +1,14 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.23.1**
+
+Mended after an independent review, in the text fields of the terminal view:
+
+- **Ctrl-Z takes back only what you typed last,** also after Ctrl-A, Ctrl-E, Alt-B or Alt-F. Before, it took what was typed before that as well.
+- A pasted line that begins with an invisible character and many spaces no longer ends the view.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew.
+
 **New in 0.23.0**
 
 - **Text fields can be edited** in the terminal view: a click puts the cursor somewhere else, Option, Alt or Ctrl with an arrow goes a word, the same with Backspace deletes one, and Ctrl-Z takes back a change.

@@ -357,16 +357,21 @@ impl Field {
 	}
 }
 
-/// Whether a key can change the text, and not only go elsewhere in it.
+/// Whether a key can change the text, and not only go elsewhere in it, as some
+/// letters do with Ctrl or Alt.
 const fn is_change(key: KeyEvent) -> bool {
-	matches!(
-		key.code,
+	let control = key.modifiers.contains(KeyModifiers::CONTROL);
+	let alt = key.modifiers.contains(KeyModifiers::ALT);
+	match key.code {
+		KeyCode::Char('a' | 'A' | 'e' | 'E') => !control || alt,
+		KeyCode::Char('b' | 'B' | 'f' | 'F') => !alt || control,
 		KeyCode::Char(_)
-			| KeyCode::Backspace
-			| KeyCode::Delete
-			| KeyCode::Enter
-			| KeyCode::Tab
-	)
+		| KeyCode::Backspace
+		| KeyCode::Delete
+		| KeyCode::Enter
+		| KeyCode::Tab => true,
+		_ => false,
+	}
 }
 
 #[cfg(test)]
@@ -463,6 +468,25 @@ mod tests {
 			assert_eq!(after(&mut field, &[key]), then, "{letter}");
 			// There is nothing more on the line to do it to.
 			assert_eq!(after(&mut field, &[key]), then, "{letter}");
+		}
+	}
+
+	/// What is typed after going elsewhere is taken back by itself, whichever
+	/// key went there.
+	#[test]
+	fn what_is_typed_elsewhere_is_taken_back_alone() {
+		for go in [
+			(KeyCode::Home, PLAIN),
+			(KeyCode::Char('a'), CONTROL),
+			(KeyCode::Char('A'), CONTROL),
+			(KeyCode::Char('b'), ALT),
+			(KeyCode::Left, ALT),
+		] {
+			let mut field = Field::default();
+			let typed = |letter| (KeyCode::Char(letter), PLAIN);
+			after(&mut field, &[typed('i'), typed('t'), go, typed('x')]);
+			let undo = [(KeyCode::Char('z'), CONTROL)];
+			assert_eq!(after(&mut field, &undo), "|it", "{go:?}");
 		}
 	}
 
