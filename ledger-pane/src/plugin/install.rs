@@ -86,7 +86,7 @@ pub(super) fn keep(
 			fs::create_dir_all(folder).map_err(failed)?;
 			let new = part.insert(Part(beside(folder, ".part")));
 			env::current_exe()
-				.and_then(|this| fs::copy(this, &new.0))
+				.and_then(|this| copy_of(&this, &new.0))
 				.and_then(|_| let_run(&new.0))
 				.map_err(failed)?;
 			continue;
@@ -104,6 +104,15 @@ impl Drop for Part {
 	fn drop(&mut self) {
 		let _ = fs::remove_file(&self.0);
 	}
+}
+
+/// Makes a file with what another has, and with the date of now. A copy by the
+/// system may keep the date of the one copied: unfinished, it would then pass
+/// for abandoned, and go while it is made, once somebody else clears up.
+fn copy_of(from: &Path, to: &Path) -> io::Result<()> {
+	let mut from = fs::File::open(from)?;
+	io::copy(&mut from, &mut fs::File::create_new(to)?)?;
+	Ok(())
 }
 
 /// A path in the folder that nobody else will use, ending in `ending`.
@@ -252,6 +261,25 @@ fn leftover(name: &str) -> Option<Leftover> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// A program is older than any copy that is being made of it; two chats
+	/// that started together took each other's away.
+	#[test]
+	fn a_copy_of_an_old_program_is_not_abandoned() {
+		let folder = tempfile::tempdir().expect("a folder can be made");
+		let old = folder.path().join("old");
+		fs::write(&old, "a program").expect("it is written");
+		let long_ago = std::time::SystemTime::now() - ABANDONED * 2;
+		fs::File::options()
+			.write(true)
+			.open(&old)
+			.and_then(|file| file.set_modified(long_ago))
+			.expect("it is made old");
+		let part = beside(folder.path(), ".part");
+		copy_of(&old, &part).expect("it is copied");
+		clear(folder.path(), &folder.path().join(NAME));
+		assert_eq!(fs::read(&part).expect("it is there"), b"a program");
+	}
 
 	/// As text, 3.10.0 would come before 3.9.0.
 	#[test]
