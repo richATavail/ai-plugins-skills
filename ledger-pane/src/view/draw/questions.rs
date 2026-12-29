@@ -146,7 +146,11 @@ pub(super) fn details(
 	let muted = |text: &str| lines_of(text, Some(Tag::Muted), room);
 	let topic = question.topic.as_deref();
 	if question.waits {
-		let gets = state.who_gets(topic, question.is_urgent);
+		let gets = if question.is_held {
+			"You are editing your last message: it goes out after that.".into()
+		} else {
+			state.who_gets(topic, question.is_urgent)
+		};
 		lines.extend(muted(&gets));
 		let seconds = crate::text::seconds_since(since(question));
 		if is_late(question, seconds) {

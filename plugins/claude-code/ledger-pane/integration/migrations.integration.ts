@@ -14,6 +14,7 @@ import {
   keepFirstPrompt,
   open,
   openDecision,
+  putQuestion,
   takeNotes,
 } from '../hooks/store.ts'
 import type { Runner } from '../hooks/store.ts'
@@ -166,6 +167,18 @@ test('the fifth schema migrates, once, after a copy', async () => {
   assert.deepEqual([batch.isOn, questions], [true, []])
 })
 
+// What the person had put down stays, and is held back from nobody.
+test('the sixth schema migrates, once, after a copy', async () => {
+  const run = await ready()
+  const id = await putQuestion(run, { project: '/work/app', topic: null, words: 'Why?', isUrgent: false }, NOW)
+  await run('ALTER TABLE questions DROP COLUMN held_until; PRAGMA user_version = 6;')
+  const copied: number[] = []
+  await Promise.all(Array.from({ length: 4 }, () => open(run, async version => void copied.push(version))))
+  assert.equal(await versionOf(run), SCHEMA_VERSION)
+  assert.ok(copied.length > 0 && copied.every(version => version === 6))
+  assert.deepEqual((await load(run)).questions.map(one => [one.id, one.isHeld]), [[id, false]])
+})
+
 // A step that fails with no other session having made it is a real failure:
 // it must be reported, and leave the older database whole.
 test('a migration that fails is reported and changes nothing', async () => {
@@ -192,7 +205,7 @@ test('a newer database is opened only if it says this version can', async () => 
   await open(run)
   assert.equal(await versionOf(run), SCHEMA_VERSION + 1)
   await run(`UPDATE compatibility SET oldest_reader = ${SCHEMA_VERSION + 1};`)
-  await assert.rejects(open(run), /the database has schema 7; this plugin reads 6/)
+  await assert.rejects(open(run), /the database has schema 8; this plugin reads 7/)
 })
 
 // A newer tool may record a kind this version does not know; shown as a

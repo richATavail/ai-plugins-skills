@@ -11,10 +11,12 @@ import { dayLabel, namedAfter, toolRequest } from '../hooks/model.ts'
 import {
   answerQuestion,
   beginBatch,
+  changeQuestionWords,
   closeQuestion,
   editDecision,
   giveAnswer,
   giveQuestionBead,
+  holdQuestion,
   leaveBatch,
   literal,
   load,
@@ -25,6 +27,7 @@ import {
   openDecision,
   putQuestion,
   reopenDecision,
+  releaseQuestion,
   seeQuestion,
   settleDecision,
   takeBack,
@@ -117,6 +120,12 @@ async function act(
     }
     case 'write':
       return { kind: (await writeOnQuestion(run, question, text('words'), LATER)) ? 'written' : 'missing' }
+    case 'hold':
+      return changed(await holdQuestion(run, question, text('before')))
+    case 'release':
+      return changed(await releaseQuestion(run, question))
+    case 'change':
+      return changed(await changeQuestionWords(run, question, text('before'), text('words'), LATER))
     case 'respond':
       return answerQuestion(run, question, { words: text('words'), isAsking: step.is_asking === true }, raiser, LATER)
     case 'read_questions':
@@ -288,6 +297,7 @@ for (const name of names('written/')) {
         bead: one.bead,
         told_to: one.toldTo,
         is_told: one.isTold,
+        is_held: one.isHeld,
         said: one.said.map(({ who, words, isAsking }) => [who, words, isAsking]),
       }))
       assert.equal(questions.length, end.questions.length)

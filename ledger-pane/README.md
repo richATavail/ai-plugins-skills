@@ -125,6 +125,10 @@ until you close it.
 - **Enter** shows all that was said. `r` replies, and so does a click on
   `r reply` beneath the answer: the question waits again, and all that is said stays together as one thread. A long one
   opens at its newest message. `c` closes it, which only you can do.
+- **`e`** edits your last message, as long as no agent has it. It is held back from the moment you press `e`; Enter sends
+  the new text, and Esc leaves it as it was. If an agent got it just before, it stays as it is, and what you typed becomes
+  a reply. If the window closes meanwhile, the message goes out as it was after two minutes at most.
+- **`!`** makes it urgent, or stops that. The line of keys says which of the two it does.
 - **`p`** makes a bead of it with `bd`, after a `y`. The question then shows the bead and how it stands, and with
   foreman the row of the plan that has it.
 - An answer is no approval of anything, and says `new` until you have opened it.

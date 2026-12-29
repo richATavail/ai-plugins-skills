@@ -152,6 +152,8 @@ export type Question = {
   told: number
   // Whether that was all.
   isTold: boolean
+  // Whether its last message is held back, as the person is changing it.
+  isHeld: boolean
   createdAt: string
   // When the person closed it, who alone may; null while it is open.
   closedAt: string | null
@@ -245,11 +247,12 @@ export type QuestionKey = { project: string; id: string }
 
 /**
  * What the person is writing to the agent: a new question in a topic, null
- * for none, or, with `of`, more on the question of that ID. `draft` is what
+ * for none, or, with `of`, more on the question of that ID, or, with `before`
+ * too, its last message anew, which was that. `draft` is what
  * one said that could not be saved, to begin again from; while `isSaving`, it
  * has been entered and is on its way.
  */
-export type Asking = { project: string; topic: string | null; of: string | null; draft: string; isSaving: boolean }
+export type Asking = { project: string; topic: string | null; of: string | null; before?: string; draft: string; isSaving: boolean }
 
 /** A tier the person may clear: everything beneath it is deleted. */
 export type ClearTarget =

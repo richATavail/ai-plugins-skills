@@ -4969,7 +4969,9 @@ describe('the questions for the agent in the pane', () => {
     bead: null as string | null,
     planRow: null,
     toldTo: null as string | null,
+    told: 0,
     isTold: 0,
+    isHeld: 0,
     createdAt: '2026-10-25T12:00:00.000Z',
     closedAt: null,
   }
@@ -5049,6 +5051,38 @@ describe('the questions for the agent in the pane', () => {
     expect(toasts.at(-1)).toContain('at once')
     await ui.press({ key: 'close-question' })
     expect(written('SET closed_at = json_extract')).toHaveLength(1)
+    await ui.unmount()
+  })
+
+  test('a message is held back while it is edited, and let go when it is left', async ($, on) => {
+    const { toasts, ui, written } = await listed($, on)
+    await ui.press({ key: QUESTION })
+    await ui.press({ key: 'edit-message' })
+    expect(written('SET held_until = strftime')[0]).toContain('"before":"Why two copies?"')
+    expect((await ui.find({ key: 'asking' }))?.props?.value).toBe('Why two copies?')
+    await ui.press({ key: 'cancel-asking' })
+    expect(written('SET held_until = NULL WHERE held_until')).toHaveLength(1)
+    expect(await ui.find({ key: 'asking' })).toBeUndefined()
+    // Sent as it was, nothing is changed either.
+    await ui.press({ key: 'edit-message' })
+    await type($, 'Why two copies? ')
+    expect(written('CREATE TEMP TABLE changing')).toEqual([])
+    expect(written('SET held_until = NULL WHERE held_until')).toHaveLength(2)
+    await ui.press({ key: 'edit-message' })
+    await type($, 'Why three?')
+    expect(written('CREATE TEMP TABLE changing')[0]).toContain('"words":"Why three?"')
+    expect(toasts.at(-1)).toContain('went to an agent')
+    // The ledger here changes nothing, as where a chat was first: it is a reply now.
+    await type($, 'Why three?')
+    expect(written('SET closed_at = NULL')[0]).toContain('"words":"Why three?"')
+    await ui.unmount()
+  })
+
+  test('what an agent has is not edited', async ($, on) => {
+    const { ui } = await listed($, on, { ...waiting, told: 1, isTold: 1 })
+    await ui.press({ key: QUESTION })
+    expect(await ui.find({ key: 'reply' })).toBeDefined()
+    expect(await ui.find({ key: 'edit-message' })).toBeUndefined()
     await ui.unmount()
   })
 

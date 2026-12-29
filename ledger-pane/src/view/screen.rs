@@ -29,7 +29,9 @@ use super::{
 	draw::{Places, draw},
 	looks::{Looks, Mistake, as_text},
 	making::make_bead,
-	state::{Act, Done, Held, Key, Mode, SURPRISE, State, Tab},
+	state::{
+		Act, Done, Held, Key, Mode, SURPRISE, State, Tab, questions::Changing,
+	},
 };
 use crate::{
 	chats::Chat,
@@ -51,6 +53,10 @@ const SOON: Duration = Duration::from_millis(50);
 
 /// How soon the second click of a double one follows the first.
 const DOUBLE: Duration = Duration::from_millis(500);
+
+/// How long a message that the person is changing is held back before that is
+/// said again, well before it lapses.
+const HOLD: Duration = Duration::from_secs(30);
 
 /// What to say when the ledger the view showed is there no longer.
 const NO_LEDGER: &str = "The ledger is not there any more.";
@@ -273,6 +279,13 @@ fn perform(
 				Done::No(format!("{id} is not in the ledger any more."))
 			}
 		}
+		Act::Change((root, id, before), words, gets) => {
+			if ledger.change_question_words(root, id, before, words)? {
+				Done::Yes(format!("Changed {id}. {gets}"))
+			} else {
+				Done::Given
+			}
+		}
 		Act::Close(root, id) => {
 			if ledger.close_question(root, id)? {
 				Done::Yes(format!("{id} is closed. s shows what is done."))
@@ -442,11 +455,17 @@ pub struct LedgerScreen {
 	is_ended: Arc<AtomicBool>,
 	/// The threads in which beads are made.
 	making: Vec<JoinHandle<()>>,
+	/// The message that is held back, as the person is changing it, and since
+	/// when.
+	held: Option<(Changing, Instant)>,
 }
 
 impl Drop for LedgerScreen {
-	/// A bead that is being made is noted on its question first.
+	/// A bead that is being made is noted on its question first, and a message
+	/// that was being changed goes out as it was.
 	fn drop(&mut self) {
+		self.state.mode = Mode::List;
+		self.hold_back();
 		for thread in self.making.drain(..) {
 			let _ = thread.join();
 		}
@@ -495,6 +514,7 @@ impl LedgerScreen {
 			looked: Instant::now(),
 			is_ended,
 			making: Vec::new(),
+			held: None,
 		};
 		if is_built_in {
 			screen.state.build_in();
@@ -830,6 +850,45 @@ impl LedgerScreen {
 		true
 	}
 
+	/// Has no chat given the message that the person is changing, for as long as
+	/// they do, and one that they left go out. Returns whether what is shown
+	/// changed.
+	fn hold_back(&mut self) -> bool {
+		let now = self.state.changing();
+		let is_other = self.held.as_ref().map(|it| &it.0) != now.as_ref();
+		let is_due = self.held.as_ref().is_none_or(|it| it.1.elapsed() >= HOLD);
+		if !is_other && (now.is_none() || !is_due) {
+			return false;
+		}
+		let left = self.held.take().filter(|_| is_other);
+		let done = open(&self.database, self.state.is_built_in)
+			.and_then(|ledger| {
+				let Some(mut ledger) = ledger else {
+					return Ok(Done::Quietly);
+				};
+				if let Some(((root, id, _), _)) = left {
+					ledger.release_question(&root, &id)?;
+				}
+				let is_held = match &now {
+					None => true,
+					Some((root, id, before)) => {
+						ledger.hold_question(root, id, before)?
+					}
+				};
+				Ok(if is_held { Done::Quietly } else { Done::Given })
+			})
+			// It is tried again. Whether it was given meanwhile is found out
+			// at the latest when it is sent.
+			.unwrap_or(Done::Quietly);
+		let is_new = done != Done::Quietly;
+		if is_new {
+			self.state.done(done);
+		} else {
+			self.held = now.map(|now| (now, Instant::now()));
+		}
+		is_new
+	}
+
 	/// Takes what the mouse did, on what is under it, and returns what is to be
 	/// done with the ledger.
 	fn mouse(&mut self, event: MouseEvent) -> Option<Act> {
@@ -958,7 +1017,7 @@ impl LedgerScreen {
 
 impl Screen for LedgerScreen {
 	fn turn(&mut self, is_shown: bool) -> bool {
-		let mut is_new = false;
+		let mut is_new = self.hold_back();
 		if self.looked.elapsed() >= LOOK {
 			self.looked = Instant::now();
 			is_new |= self.look_at_ledger();
@@ -1004,6 +1063,7 @@ impl Screen for LedgerScreen {
 			self.ledger_seen = None;
 			self.look_at_ledger();
 		}
+		self.hold_back();
 		// What an act came to is drawn before the next key can take it away.
 		if self.state.notice == told {
 			Want::Stay

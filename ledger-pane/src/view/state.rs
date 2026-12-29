@@ -16,7 +16,7 @@ use ratatui::{
 
 use tool_screen::Unsent;
 
-use self::questions::Asking;
+use self::questions::{Asking, Changing};
 use super::{
 	ask::Told,
 	field::{Field, Laid},
@@ -424,6 +424,9 @@ pub(crate) enum Act {
 	/// To write these words on a question of the project's; then comes who gets
 	/// them.
 	WriteOn(String, String, String, String),
+	/// To change the last message on a question to these words; then comes who
+	/// gets them.
+	Change(Changing, String, String),
 	/// To close a question of the project's.
 	Close(String, String),
 	/// To mark a question of the project's as urgent or not, and what to say
@@ -448,6 +451,9 @@ pub(crate) enum Done {
 	Moved(String, String),
 	/// It was not, and what they typed for it is kept.
 	No(String),
+	/// The message that was being changed can be changed no more: an agent was
+	/// given it.
+	Given,
 	/// It was done, and there is nothing to say of it.
 	Quietly,
 }
@@ -1079,6 +1085,7 @@ impl State {
 				self.say(words, false);
 			}
 			Done::No(words) => self.say(words, true),
+			Done::Given => self.given_meanwhile(),
 			Done::Quietly => {}
 		}
 	}
@@ -1339,7 +1346,11 @@ impl State {
 				field.text(),
 			)),
 			Mode::Asking(asking, field) => {
-				Some((asking.root.clone(), asking.name(), None, field.text()))
+				// A message that is not changed yet is nothing typed.
+				let is_as_it_was =
+					asking.before.as_deref() == Some(field.text());
+				let text = if is_as_it_was { "" } else { field.text() };
+				Some((asking.root.clone(), asking.name(), None, text))
 			}
 			_ => None,
 		}
@@ -1827,6 +1838,7 @@ impl State {
 			KeyCode::Char('n') => self.ask(),
 			KeyCode::Char('c') => return self.close_question(),
 			KeyCode::Char('!') => return self.turn_urgent(),
+			KeyCode::Char('e') => self.edit(),
 			KeyCode::Char('p') => self.ask_promotion(),
 			KeyCode::Char('?') => self.mode = Mode::Help,
 			KeyCode::Char('s') => {
@@ -1986,6 +1998,7 @@ impl State {
 							| 'g'
 							| 'a'
 							| 'c'
+							| 'e'
 							| '!'
 							| 'p'
 					)

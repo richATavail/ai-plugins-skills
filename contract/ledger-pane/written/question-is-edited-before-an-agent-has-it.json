@@ -1,0 +1,132 @@
+{
+  "why": "While the person changes a message that no agent was given, no chat is given it, nor one that read it before, which would give the old words; then it goes with the new ones, and can be changed no more",
+  "start": {
+    "topics": [
+      {
+        "id": "T-0001",
+        "name": "Parser"
+      }
+    ],
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "one",
+        "topic": "T-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "two",
+        "topic": "T-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "ask",
+      "topic": "T-0001",
+      "words": "Wyh two copies?",
+      "as": "$q",
+      "gives": {
+        "kind": "asked"
+      }
+    },
+    {
+      "do": "read_questions",
+      "gives": {
+        "kind": "read"
+      }
+    },
+    {
+      "do": "hold",
+      "id": "$q",
+      "before": "Other words",
+      "gives": {
+        "kind": "same"
+      }
+    },
+    {
+      "do": "hold",
+      "id": "$q",
+      "before": "Wyh two copies?",
+      "gives": {
+        "kind": "changed"
+      }
+    },
+    {
+      "do": "tell",
+      "ids": [
+        "$q"
+      ],
+      "gives": {
+        "kind": "told",
+        "count": 0
+      }
+    },
+    {
+      "do": "change",
+      "id": "$q",
+      "before": "Wyh two copies?",
+      "words": "Why two copies?\nOf the reader.",
+      "gives": {
+        "kind": "changed"
+      }
+    },
+    {
+      "do": "tell",
+      "ids": [
+        "$q"
+      ],
+      "is_read_before": true,
+      "gives": {
+        "kind": "told",
+        "count": 0
+      }
+    },
+    {
+      "do": "tell",
+      "ids": [
+        "$q"
+      ],
+      "gives": {
+        "kind": "told",
+        "count": 1
+      }
+    },
+    {
+      "do": "hold",
+      "id": "$q",
+      "before": "Why two copies?\nOf the reader.",
+      "gives": {
+        "kind": "same"
+      }
+    },
+    {
+      "do": "change",
+      "id": "$q",
+      "before": "Why two copies?\nOf the reader.",
+      "words": "Late",
+      "gives": {
+        "kind": "same"
+      }
+    }
+  ],
+  "end": {
+    "items": [],
+    "events": [],
+    "questions": [
+      {
+        "id": "$q",
+        "waits": true,
+        "is_told": true,
+        "is_held": false,
+        "said": [
+          [
+            "person",
+            "Why two copies?\nOf the reader.",
+            false
+          ]
+        ]
+      }
+    ]
+  }
+}

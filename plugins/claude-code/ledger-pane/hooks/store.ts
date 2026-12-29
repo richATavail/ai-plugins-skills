@@ -70,7 +70,7 @@ export const runnerOn =
   }
 
 /** The schema this module reads and writes, kept as the database's `user_version`. */
-export const SCHEMA_VERSION = 6
+export const SCHEMA_VERSION = 7
 
 /**
  * The oldest schema whose tools can use a database of {@link SCHEMA_VERSION},
@@ -278,6 +278,16 @@ CREATE TABLE question_words (
 `
 
 /**
+ * What the seventh schema added: until when the last message of a question is
+ * held back from every chat, as the person is changing it. A tool from before
+ * does not know of that and may give it to its chat, by which the person can
+ * change it no more, but loses nothing.
+ */
+const HOLDING = `
+ALTER TABLE questions ADD COLUMN held_until TEXT;
+`
+
+/**
  * Every table, for a database new to this module. `projects` names each
  * project once; `items` holds both kinds, a ticket's row caching what its
  * tracker last said of it; `events` records every change with who made it, and
@@ -297,6 +307,7 @@ ${EVENTS_INDEX}
 ${COMPATIBILITY}
 ${BATCH_TABLES}
 ${QUESTION_TABLES}
+${HOLDING}
 `
 
 /**
@@ -510,6 +521,9 @@ COMMIT;`)
     case 5:
       await run(`BEGIN IMMEDIATE;${QUESTION_TABLES}PRAGMA user_version = 6;COMMIT;`)
       return
+    case 6:
+      await run(`BEGIN IMMEDIATE;${HOLDING}PRAGMA user_version = 7;COMMIT;`)
+      return
     default:
       throw new LedgerDbError(`the database has schema ${version}, which no version of this plugin wrote`)
   }
@@ -694,6 +708,19 @@ const QUESTION_WAITS = `(questions.closed_at IS NULL AND EXISTS (SELECT 1 FROM q
 const QUESTION_IS_NEW = `EXISTS (SELECT 1 FROM question_words AS w
     WHERE w.project = questions.project AND w.question = questions.id AND w.who = 'agent' AND w.place > questions.seen)`
 
+/** Whether the last message of the row of `questions` around it is held back. */
+const QUESTION_IS_HELD = `COALESCE(questions.held_until > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 0)`
+
+/**
+ * Whether the last message on the row of `questions` around it is the one that
+ * `v` holds as `before`, the person's, and was given to no agent yet, so that
+ * they can change it.
+ */
+const isChangeable = (v: string): string => `questions.closed_at IS NULL AND EXISTS (SELECT 1 FROM question_words AS w
+    WHERE w.project = questions.project AND w.question = questions.id AND w.who = 'person' AND w.words = json_extract(${v}, '$.before')
+    AND w.place > MAX(questions.told, questions.answered) AND NOT EXISTS (SELECT 1 FROM question_words AS later
+      WHERE later.project = w.project AND later.question = w.question AND later.place > w.place))`
+
 /**
  * Every question for which `where` holds, with all that was said on it,
  * newest first, as one JSON text. One whose topic is gone is in none.
@@ -701,7 +728,7 @@ const QUESTION_IS_NEW = `EXISTS (SELECT 1 FROM question_words AS w
 const questionsWhere = (where: string): string => `SELECT json_group_array(json(one)) FROM (SELECT json_object('project', project, 'id', id,
     'topic', (SELECT topics.id FROM topics WHERE topics.project = questions.project AND topics.id = questions.topic),
     'isUrgent', is_urgent, 'waits', ${QUESTION_WAITS}, 'isNew', ${QUESTION_IS_NEW}, 'bead', bead, 'planRow', plan_row,
-    'toldTo', told_to, 'told', told, 'isTold', told >= ${LAST_WORDS}, 'createdAt', created_at, 'closedAt', closed_at,
+    'toldTo', told_to, 'told', told, 'isTold', told >= ${LAST_WORDS}, 'isHeld', ${QUESTION_IS_HELD}, 'createdAt', created_at, 'closedAt', closed_at,
     'said', json((SELECT json_group_array(json_object('who', who, 'words', words, 'isAsking', is_asking, 'at', at)) FROM (
       SELECT who, words, is_asking, at FROM question_words AS w
       WHERE w.project = questions.project AND w.question = questions.id ORDER BY w.place)))) AS one
@@ -819,6 +846,7 @@ const toQuestion = (row: Record<string, unknown>): Question => ({
   toldTo: textOrNull(row.toldTo),
   told: Number(row.told),
   isTold: row.isTold === 1,
+  isHeld: row.isHeld === 1,
   createdAt: String(row.createdAt),
   closedAt: textOrNull(row.closedAt),
 })
@@ -2134,7 +2162,8 @@ export type QuestionReply = { kind: 'taken' } | { kind: 'more'; words: string[] 
  * Has the agent of the chat `sessionId` answer a question, or ask back. It
  * answers what was told of it; where nobody was told, all that is there. What
  * is given back counts as told, since the chat gets it with this answer's
- * result.
+ * result. A message that the person is changing stays theirs, and goes after
+ * the answer.
  */
 export async function answerQuestion(
   run: Runner,
@@ -2145,12 +2174,22 @@ export async function answerQuestion(
 ): Promise<QuestionReply> {
   const v = literal({ ...key, ...answer, sessionId, now })
   const isOpen = 'questions.closed_at IS NULL'
+  // The place of the message that is being changed; 0 where none is.
+  const kept = '(SELECT place FROM kept)'
+  const move = (from: string, to: string) => `UPDATE question_words SET place = ${to}
+WHERE project = json_extract(${v}, '$.project') AND question = json_extract(${v}, '$.id') AND place = ${from} AND ${kept} > 0;`
   const [found] = await run(`BEGIN IMMEDIATE;
+CREATE TEMP TABLE kept AS SELECT COALESCE((SELECT ${LAST_WORDS} FROM questions
+  WHERE ${isQuestion(v)} AND ${isOpen} AND ${QUESTION_IS_HELD} AND told > 0 AND ${LAST_WORDS} > told), 0) AS place;
 UPDATE questions SET answered = MAX(answered, CASE told WHEN 0 THEN ${LAST_WORDS} ELSE told END) WHERE ${isQuestion(v)} AND ${isOpen};
 CREATE TEMP TABLE more AS SELECT w.place, w.words FROM question_words AS w JOIN questions ON w.project = questions.project AND w.question = questions.id
-WHERE ${isQuestion(v)} AND ${isOpen} AND w.who = 'person' AND w.place > questions.answered;
+WHERE ${isQuestion(v)} AND ${isOpen} AND w.who = 'person' AND w.place > questions.answered AND w.place <> ${kept};
 ${addWords(v, 'agent', isOpen)}
-UPDATE questions SET told = ${LAST_WORDS}, told_to = json_extract(${v}, '$.sessionId') WHERE ${isQuestion(v)} AND ${isOpen};
+${move(kept, '0')}
+${move(`${kept} + 1`, kept)}
+${move('0', `${kept} + 1`)}
+UPDATE questions SET told = CASE ${kept} WHEN 0 THEN ${LAST_WORDS} ELSE ${kept} END,
+  seen = CASE ${kept} WHEN 0 THEN seen ELSE MIN(seen, ${kept} - 1) END, told_to = json_extract(${v}, '$.sessionId') WHERE ${isQuestion(v)} AND ${isOpen};
 SELECT ${isOpen} AS is_open, (SELECT json_group_array(words) FROM (SELECT words FROM more ORDER BY place)) AS more
 FROM questions WHERE ${isQuestion(v)};
 COMMIT;`)
@@ -2159,6 +2198,43 @@ COMMIT;`)
   const words = JSON.parse(String(found.more)) as string[]
 
   return words.length === 0 ? { kind: 'taken' } : { kind: 'more', words }
+}
+
+/**
+ * Holds back the last message on a question for two minutes, as the person is
+ * changing it: whoever does so holds it again before that is over, and it goes
+ * out as it is where they are gone. `before` is the message as they read it.
+ * Returns whether it can be changed: it is still that, and no agent was given
+ * it.
+ */
+export async function holdQuestion(run: Runner, key: QuestionKey, before: string): Promise<boolean> {
+  const v = literal({ ...key, before })
+  const found = await run(`UPDATE questions SET held_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+2 minutes')
+WHERE ${isQuestion(v)} AND ${isChangeable(v)} RETURNING id;`)
+
+  return found.length > 0
+}
+
+/** Holds a question back no more. Returns whether it was. */
+export const releaseQuestion = (run: Runner, key: QuestionKey): Promise<boolean> =>
+  changeQuestion(run, key, null, () => 'held_until = NULL WHERE held_until IS NOT NULL')
+
+/**
+ * Changes the last message on a question from what it was `before` to other
+ * words, as if the person had written them now, and holds it back no more.
+ * Returns whether it could be changed, as {@link holdQuestion} does.
+ */
+export async function changeQuestionWords(run: Runner, key: QuestionKey, before: string, words: string, now: string): Promise<boolean> {
+  const v = literal({ ...key, before, words, now })
+  const [found] = await run(`BEGIN IMMEDIATE;
+CREATE TEMP TABLE changing AS SELECT ${LAST_WORDS} AS place FROM questions WHERE ${isQuestion(v)} AND ${isChangeable(v)};
+UPDATE questions SET held_until = NULL WHERE ${isQuestion(v)} AND EXISTS (SELECT 1 FROM changing);
+UPDATE question_words SET words = json_extract(${v}, '$.words'), at = json_extract(${v}, '$.now')
+WHERE project = json_extract(${v}, '$.project') AND question = json_extract(${v}, '$.id') AND place = (SELECT place FROM changing);
+SELECT count(*) AS changed FROM changing;
+COMMIT;`)
+
+  return Number(found?.changed) > 0
 }
 
 /**
@@ -2187,12 +2263,12 @@ export const markUrgent = (run: Runner, key: QuestionKey, isUrgent: boolean): Pr
     v => `is_urgent = json_extract(${v}, '$.given')${isUrgent ? ', told_to = NULL' : ''} WHERE is_urgent <> json_extract(${v}, '$.given')`,
   )
 
-/** The questions of a ledger session's project that wait for the agent, and the topic, by ID, that the session is in. */
+/** The questions of a ledger session's project that wait for the agent, but for one the person is changing, and the topic, by ID, that the session is in. */
 export async function waitingQuestions(run: Runner, key: SessionKey): Promise<{ topic: string | null; questions: Question[] }> {
   const v = literal(key)
   const [found] = await run(`SELECT (SELECT topic FROM sessions
     WHERE project = json_extract(${v}, '$.project') AND id = json_extract(${v}, '$.session')) AS own_topic,
-  (${questionsWhere(`project = json_extract(${v}, '$.project') AND ${QUESTION_WAITS}`)}) AS waiting;`)
+  (${questionsWhere(`project = json_extract(${v}, '$.project') AND ${QUESTION_WAITS} AND NOT ${QUESTION_IS_HELD}`)}) AS waiting;`)
 
   return {
     topic: textOrNull(found?.own_topic),
@@ -2219,7 +2295,8 @@ export const seeQuestion = (run: Runner, key: QuestionKey, read: number): Promis
  * Gives the chat `sessionId` those of these questions, as they were read, that
  * wait and of which it was not told yet as they were read, and counts what was
  * read as told. One that was given to a chat since it was read is left to that: of
- * several that ask at once, one gets each. Returns their IDs.
+ * several that ask at once, one gets each. So is one that the person is
+ * changing, or has changed since. Returns their IDs.
  */
 export async function tellQuestions(
   run: Runner,
@@ -2228,11 +2305,13 @@ export async function tellQuestions(
   sessionId: string,
 ): Promise<string[]> {
   if (read.length === 0) return []
-  const v = literal({ project, read: read.map(({ id, toldTo, said }) => ({ id, toldTo, place: said.length })), sessionId })
+  const v = literal({ project, read: read.map(({ id, toldTo, said }) => ({ id, toldTo, place: said.length, last: said.at(-1)?.words ?? null })), sessionId })
   const found = await run(`UPDATE questions SET told = json_extract(r.value, '$.place'), told_to = json_extract(${v}, '$.sessionId')
 FROM json_each(${v}, '$.read') AS r
 WHERE questions.project = json_extract(${v}, '$.project') AND questions.id = json_extract(r.value, '$.id')
   AND json_extract(r.value, '$.toldTo') IS questions.told_to AND ${QUESTION_WAITS}
+  AND NOT ${QUESTION_IS_HELD} AND json_extract(r.value, '$.last') IS (SELECT w.words FROM question_words AS w
+    WHERE w.project = questions.project AND w.question = questions.id AND w.place = json_extract(r.value, '$.place'))
   AND (told < json_extract(r.value, '$.place') OR told_to IS NOT json_extract(${v}, '$.sessionId'))
 RETURNING questions.id AS id;`)
   const told = new Set(found.map(row => String(row.id)))

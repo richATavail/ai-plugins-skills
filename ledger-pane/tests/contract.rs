@@ -189,6 +189,20 @@ fn act(
 				.expect("it is written");
 			json!({"kind": if is_there { "written" } else { "missing" }})
 		}
+		"hold" => changed(
+			ledger
+				.hold_question(ROOT, &id, text(step, "before"))
+				.expect("it is written"),
+		),
+		"release" => {
+			changed(ledger.release_question(ROOT, &id).expect("it is written"))
+		}
+		"change" => {
+			let (before, words) = (text(step, "before"), text(step, "words"));
+			let is_changed =
+				ledger.change_question_words(ROOT, &id, before, words);
+			changed(is_changed.expect("it is written"))
+		}
 		"respond" => {
 			let words = (text(step, "words"), step["is_asking"] == true);
 			let reply = ledger
@@ -568,6 +582,7 @@ fn hold(name: &str, case: &Value) {
 					"is_new": one.is_new, "asks_again": one.asks_again(),
 					"is_closed": one.closed_at.is_some(), "bead": one.bead,
 					"told_to": one.told_to, "is_told": one.is_told,
+					"is_held": one.is_held,
 					"said": said
 						.map(|it| {
 							json!([it.who.as_str(), it.words, it.is_asking])

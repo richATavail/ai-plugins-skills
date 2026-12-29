@@ -294,6 +294,8 @@ pub struct Question {
 	pub told: u32,
 	/// Whether that was all.
 	pub is_told: bool,
+	/// Whether its last message is held back, as the person is changing it.
+	pub is_held: bool,
 	/// When it was put down, as [`Item::created_at`] is written.
 	pub created_at: String,
 	/// When the person closed it, who alone may; `None` while it is open.
@@ -305,6 +307,16 @@ impl Question {
 	#[must_use]
 	pub fn asks_again(&self) -> bool {
 		self.said.last().is_some_and(|last| last.is_asking)
+	}
+
+	/// The last message, where the person can still change it: it is theirs, and
+	/// no agent was given it.
+	#[must_use]
+	pub fn changeable(&self) -> Option<&Word> {
+		let told = usize::try_from(self.told).unwrap_or(usize::MAX);
+		let is_unread = self.waits && self.said.len() > told;
+		let last = self.said.last();
+		last.filter(|last| is_unread && last.who == Speaker::Person)
 	}
 }
 

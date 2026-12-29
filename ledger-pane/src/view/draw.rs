@@ -702,6 +702,9 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 				"esc put aside",
 			]
 		}
+		Mode::Asking(asking, _) if asking.before.is_some() => {
+			vec!["enter send", "alt-enter new line", "esc leave it as it was"]
+		}
 		Mode::Writing(..) | Mode::Asking(..) => {
 			vec!["enter send", "alt-enter new line", "esc put aside"]
 		}
@@ -752,14 +755,17 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 					keys.push("enter to the plan");
 				}
 				keys.push(questions::REPLY);
+				if question.changeable().is_some() {
+					keys.push("e edit");
+				}
 				if question.closed_at.is_none() {
 					keys.push("c close");
 				}
 				if question.waits {
 					keys.push(if question.is_urgent {
-						"! not urgent"
+						"! stop urgent"
 					} else {
-						"! urgent"
+						"! make urgent"
 					});
 				}
 				if question.bead.is_none() {
@@ -933,7 +939,7 @@ const HELP: [(&str, &str); 20] = [
 	("w", "take back an answer held, or all in that place"),
 	("g", "give a closed chat's decision to an open chat"),
 	("n", "begin a thread with the agent, from any tab"),
-	("r, c", "in a thread: reply, or close it"),
+	("r, e, c", "a thread: reply, edit what is unread, close"),
 	("!, p", "make it urgent or not; make a bead of it"),
 	("l, L", "the next tab, or the one before"),
 	("s, i", "show or hide what is done; fold a project"),
@@ -1282,7 +1288,16 @@ fn field_box(state: &State, names: &[String], room: usize) -> Option<Typed> {
 						state.topic_words(topic)
 					)
 				},
-				|id| format!("Reply on {}", plain_line(id)),
+				|id| {
+					let id = plain_line(id);
+					if asking.before.is_some() {
+						format!(
+							"Edit your message on {id} (held back meanwhile)"
+						)
+					} else {
+						format!("Reply on {id}")
+					}
+				},
 			);
 			Some(typed(head, field, room))
 		}
@@ -2570,6 +2585,7 @@ mod tests {
 			told_to: None,
 			told: 0,
 			is_told: false,
+			is_held: false,
 			created_at: at(said[0].2),
 			closed_at: None,
 		}
@@ -2648,7 +2664,7 @@ mod tests {
 			assert!(line.starts_with(from) && line.ends_with(to), "{line}");
 		}
 		let keys = all.last().expect("there are lines");
-		let expected = " r reply   c close   ! urgent   p make a bead   \
+		let expected = " r reply   e edit   c close   ! make urgent   p make a bead   \
 		                n ask";
 		assert!(keys.starts_with(expected), "{keys}");
 	}

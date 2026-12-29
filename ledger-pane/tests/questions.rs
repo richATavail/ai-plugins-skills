@@ -220,3 +220,123 @@ fn a_chat_takes_what_waits_for_it_once() {
 	let moved = ledger.contents(ROOT).expect("it reads").questions;
 	assert!(moved.iter().any(|one| one.id == ids[0] && !one.is_told));
 }
+
+/// The questions that wait for a chat, by ID, and are given to it now.
+fn given(ledger: &mut Ledger, chat: &str) -> Vec<String> {
+	let waiting = ledger.questions_waiting(ROOT, None).expect("it reads");
+	ledger
+		.tell_questions(ROOT, chat, &waiting)
+		.expect("it is written")
+}
+
+/// What was said on the only question, as who said it and the words.
+fn said(ledger: &mut Ledger) -> Vec<(Speaker, String)> {
+	let one = all(ledger).remove(0);
+	one.said.into_iter().map(|it| (it.who, it.words)).collect()
+}
+
+/// While the person changes what they wrote, no chat gets it; then it gets the
+/// new words alone.
+#[test]
+fn what_is_being_changed_is_held_back() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	let id = put(&mut ledger, "Wyh?");
+	let read = ledger.questions_waiting(ROOT, None).expect("it reads");
+	assert!(ledger.hold_question(ROOT, &id, "Wyh?").expect("written"));
+	let one = all(&mut ledger).remove(0);
+	assert!(one.is_held && one.waits && one.changeable().is_some());
+	assert!(given(&mut ledger, "one").is_empty());
+	// Nor one that read it before that.
+	let told = ledger.tell_questions(ROOT, "one", &read);
+	assert!(told.expect("it is written").is_empty());
+	let changed = ledger.change_question_words(ROOT, &id, "Wyh?", "Why?");
+	assert!(changed.expect("it is written"));
+	assert!(!all(&mut ledger).remove(0).is_held);
+	// Nor does such a one get the old words now, and count as told the new.
+	let told = ledger.tell_questions(ROOT, "one", &read);
+	assert!(told.expect("it is written").is_empty());
+	assert_eq!(said(&mut ledger), [(Speaker::Person, "Why?".to_owned())]);
+	assert_eq!(given(&mut ledger, "one"), [id]);
+}
+
+/// Left as it was, or by a window that is gone, it goes out as it was.
+#[test]
+fn what_is_held_back_no_more_goes_out() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	let id = put(&mut ledger, "Why?");
+	assert!(ledger.hold_question(ROOT, &id, "Why?").expect("written"));
+	ledger.release_question(ROOT, &id).expect("it is written");
+	assert_eq!(given(&mut ledger, "one"), [id]);
+	let id = put(&mut ledger, "How?");
+	assert!(ledger.hold_question(ROOT, &id, "How?").expect("written"));
+	held.raw()
+		.execute(
+			"UPDATE questions SET held_until = '2026-01-01T00:00:00.000Z'
+			 WHERE held_until IS NOT NULL",
+			[],
+		)
+		.expect("it is written");
+	assert_eq!(given(&mut ledger, "one"), [id]);
+}
+
+/// What a chat was given, or was answered, or was changed elsewhere meanwhile,
+/// stays as it is.
+#[test]
+fn nothing_that_an_agent_was_given_can_be_changed() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	let id = put(&mut ledger, "Why?");
+	let refuses = |ledger: &mut Ledger, before: &str| {
+		let is_held = ledger.hold_question(ROOT, &id, before);
+		let is_changed =
+			ledger.change_question_words(ROOT, &id, before, "Other");
+		assert!(!is_held.expect("it reads"), "{before}");
+		assert!(!is_changed.expect("it reads"), "{before}");
+	};
+	refuses(&mut ledger, "What the person had read before");
+	given(&mut ledger, "one");
+	refuses(&mut ledger, "Why?");
+	assert!(all(&mut ledger).remove(0).changeable().is_none());
+	// Made urgent it is to be given again, yet a chat has it.
+	ledger.mark_urgent(ROOT, &id, true).expect("it is written");
+	refuses(&mut ledger, "Why?");
+	let answer = ledger.answer_question(ROOT, &id, "one", ("So.", false));
+	answer.expect("it is written");
+	refuses(&mut ledger, "So.");
+	// What is written after that can be, until it is closed.
+	let written = ledger.write_on_question(ROOT, &id, "And?");
+	assert!(written.expect("it is written"));
+	assert!(ledger.hold_question(ROOT, &id, "And?").expect("written"));
+	ledger.close_question(ROOT, &id).expect("it is written");
+	refuses(&mut ledger, "And?");
+}
+
+/// The agent answers what it was given while the person changes what they
+/// wrote since: it is not given that, and it stays the last.
+#[test]
+fn an_answer_goes_before_what_is_being_changed() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	let id = put(&mut ledger, "Why?");
+	given(&mut ledger, "one");
+	for words in ["Also this.", "And taht?"] {
+		let written = ledger.write_on_question(ROOT, &id, words);
+		assert!(written.expect("it is written"));
+	}
+	ledger.see_question(ROOT, &id, 3).expect("it is written");
+	assert!(ledger.hold_question(ROOT, &id, "And taht?").expect("ok"));
+	let reply = ledger.answer_question(ROOT, &id, "one", ("So.", false));
+	let more = Reply::More(vec!["Also this.".to_owned()]);
+	assert_eq!(reply.expect("it is written"), more);
+	let one = all(&mut ledger).remove(0);
+	assert!(one.is_new && one.waits && !one.is_told, "{one:?}");
+	let changed =
+		ledger.change_question_words(ROOT, &id, "And taht?", "And that?");
+	assert!(changed.expect("it is written"));
+	let words: Vec<String> =
+		said(&mut ledger).into_iter().map(|it| it.1).collect();
+	assert_eq!(words, ["Why?", "Also this.", "So.", "And that?"]);
+	assert_eq!(given(&mut ledger, "one"), [id]);
+}

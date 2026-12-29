@@ -1,0 +1,134 @@
+{
+  "why": "What the person left as it was goes out as it was; one that is closed or answered cannot be changed",
+  "start": {
+    "topics": [
+      {
+        "id": "T-0001",
+        "name": "Parser"
+      }
+    ],
+    "sessions": [
+      {
+        "id": "S-0001",
+        "raiser": "one",
+        "topic": "T-0001"
+      },
+      {
+        "id": "S-0002",
+        "raiser": "two",
+        "topic": "T-0001"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "do": "ask",
+      "topic": "T-0001",
+      "words": "Wyh two copies?",
+      "as": "$q",
+      "gives": {
+        "kind": "asked"
+      }
+    },
+    {
+      "do": "release",
+      "id": "$q",
+      "gives": {
+        "kind": "same"
+      }
+    },
+    {
+      "do": "hold",
+      "id": "$q",
+      "before": "Wyh two copies?",
+      "gives": {
+        "kind": "changed"
+      }
+    },
+    {
+      "do": "release",
+      "id": "$q",
+      "gives": {
+        "kind": "changed"
+      }
+    },
+    {
+      "do": "tell",
+      "ids": [
+        "$q"
+      ],
+      "gives": {
+        "kind": "told",
+        "count": 1
+      }
+    },
+    {
+      "do": "respond",
+      "id": "$q",
+      "words": "One is old.",
+      "gives": {
+        "kind": "taken"
+      }
+    },
+    {
+      "do": "change",
+      "id": "$q",
+      "before": "One is old.",
+      "words": "Mine",
+      "gives": {
+        "kind": "same"
+      }
+    },
+    {
+      "do": "write",
+      "id": "$q",
+      "words": "And now?",
+      "gives": {
+        "kind": "written"
+      }
+    },
+    {
+      "do": "close",
+      "id": "$q",
+      "gives": {
+        "kind": "changed"
+      }
+    },
+    {
+      "do": "hold",
+      "id": "$q",
+      "before": "And now?",
+      "gives": {
+        "kind": "same"
+      }
+    }
+  ],
+  "end": {
+    "items": [],
+    "events": [],
+    "questions": [
+      {
+        "id": "$q",
+        "waits": false,
+        "is_held": false,
+        "said": [
+          [
+            "person",
+            "Wyh two copies?",
+            false
+          ],
+          [
+            "agent",
+            "One is old.",
+            false
+          ],
+          [
+            "person",
+            "And now?",
+            false
+          ]
+        ]
+      }
+    ]
+  }
+}

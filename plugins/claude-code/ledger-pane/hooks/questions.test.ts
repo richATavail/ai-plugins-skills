@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { Question, QuestionWords } from '../types'
-import { ageLabel, answerRequest, beadOf, isLate, questionDetail, questionLine, questionRow, questionState, questionText, replyWords, secondsSince, typedQuestion, whoGets } from './questions.ts'
+import { ageLabel, answerRequest, beadOf, changeable, isLate, questionDetail, questionLine, questionRow, questionState, questionText, replyWords, secondsSince, typedQuestion, whoGets } from './questions.ts'
 
 const AT = '2026-10-22T12:00:00.000Z'
 const said = (who: 'person' | 'agent', words: string, isAsking = false): QuestionWords => ({ who, words, isAsking, at: AT })
@@ -18,6 +18,7 @@ const question = (overrides: Partial<Question> = {}): Question => ({
   toldTo: null,
   told: 0,
   isTold: false,
+  isHeld: false,
   createdAt: AT,
   closedAt: null,
   ...overrides,
@@ -135,5 +136,19 @@ describe('a question in the pane', () => {
       title: 'Could it take a date?',
       description: 'Could it\ntake a date?\n\nThe agent: Yes.\n\nAsked in the session ledger as Q-4KD2.',
     })
+  })
+
+  test('an agent is not shown what the person is rewriting', () => {
+    const one = question({ isHeld: true, told: 0, said: [said('person', 'Wyh?')] })
+    expect(questionLine(one)).not.toContain('Wyh?')
+    expect(questionText(one)).not.toContain('Wyh?')
+    expect(questionText(one)).not.toContain('answer it with')
+    const more = question({ isHeld: true, told: 1, said: [said('person', 'Why?'), said('person', 'And taht?')] })
+    expect(questionText(more)).toContain('Why?')
+    expect(questionText(more)).not.toContain('taht')
+    expect(questionText(more)).toContain('answer it with')
+    expect(questionDetail(more, '', 'gets')).toContain('And taht?')
+    expect(changeable(more)).toBe('And taht?')
+    expect(changeable({ ...more, told: 2 })).toBeNull()
   })
 })

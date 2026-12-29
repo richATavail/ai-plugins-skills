@@ -113,7 +113,7 @@ import {
 import type { MoveTarget } from './tiers.ts'
 import { OFF_WORDS, SWITCH_FILE, switchIn, switchedWords } from './switch.ts'
 import { COPY_FOLDER, terminalWords } from './terminal.ts'
-import { ANSWER_SCHEMA, answerRequest, beadOf, isLate, questionDetail, questionRow, replyWords, typedQuestion, whoGets } from './questions.ts'
+import { ANSWER_SCHEMA, answerRequest, beadOf, changeable, isLate, questionDetail, questionRow, replyWords, typedQuestion, whoGets } from './questions.ts'
 import { PAUSE_MS, dueFor, isAnothers, newFrom, readSign, toldText } from './telling.ts'
 import type { ChatSign } from './telling.ts'
 import { TICKET_SCHEMA, ticketDetail, ticketRequest } from './tickets.ts'
@@ -151,6 +151,9 @@ const CHECKS_AT_ONCE = 4
 const DAY_MS = 86_400_000
 /** How long a session goes between two looks for what other sessions and tools wrote. */
 const LOOK_MS = 2_000
+
+/** How long a message that the person is changing is held back before that is said again, well before it lapses. */
+const HOLD_AGAIN_MS = 30_000
 
 /** How often a chat says that it is open; the program counts one as closed after 100 seconds. */
 const SIGN_MS = 30_000
@@ -336,6 +339,10 @@ let foundNone: string | null = null
 const beingMade = new Set<string>()
 // What is typed in the field of a question, as `typedReply` is for a reply.
 let typedAsking = ''
+// The message that is held back, as the person is changing it, and since when;
+// and the end of what was last done about that.
+let heldMessage: { key: QuestionKey; before: string; at: number } | null = null
+let holding: Promise<void> = Promise.resolve()
 // Each project's issue prefix, or null where the tracker gave none.
 const prefixes = new Map<string, string | null>()
 
@@ -1502,6 +1509,7 @@ async function closePrompts($: EngineInterface): Promise<void> {
   await update($, takingBackAtom, () => null)
   await update($, askingAtom, () => null)
   await update($, beadingAtom, () => null)
+  await holdBack($)
 }
 
 /** Shows another tier, with nothing selected. */
@@ -1521,6 +1529,9 @@ async function select($: EngineInterface, key: RowKey): Promise<void> {
   await update($, openedAtom, () => null)
   await closePrompts($)
 }
+
+/** The most lines that the field shows of a message that is edited, which may have more. */
+const EDIT_ROWS = 8
 
 /** The longest the ring waits for the pane to be drawn: it may not be at all. */
 const DRAWN_WITHIN_MS = 500
@@ -2287,11 +2298,80 @@ async function replyOn($: EngineInterface, key?: QuestionKey): Promise<void> {
   await beginAsking($, { project: question.project, topic: question.topic, of: question.id, draft: '', isSaving: false })
 }
 
+/** e: changes the last message on the selected question, which no agent was given yet and is given none meanwhile. */
+async function editMessage($: EngineInterface): Promise<void> {
+  const question = await selectedQuestion($)
+  const before = question === undefined ? null : changeable(question)
+  if (question === undefined || before === null) return
+  await beginAsking($, { project: question.project, topic: question.topic, of: question.id, before, draft: before, isSaving: false })
+  await holdBack($)
+}
+
+/** What is said where a message went to an agent, or was changed, while the person was changing it. */
+const givenWords = (id: string, next: string): string =>
+  `What you wrote on ${id} went to an agent or was changed elsewhere meanwhile, so it stays as it is. ${next}`
+
+/**
+ * Has no chat given the message that the person is changing, for as long as
+ * they do, and one that they left go out as it was. Each look says so again,
+ * before the last time lapses. Where it was given already, what they typed
+ * becomes a reply.
+ */
+function holdBack($: EngineInterface): Promise<void> {
+  holding = holding
+    .then(() => holdNow($))
+    .catch((error: unknown) => $.ui.log(`ledger-pane: holding a message back: ${String(error)}`, { to: 'debug' }))
+
+  return holding
+}
+
+/** See {@link holdBack}. */
+async function holdNow($: EngineInterface): Promise<void> {
+  const asking = await read($, askingAtom)
+  const { of = null, before } = asking ?? {}
+  if (heldMessage === null && before === undefined) return
+  const isEditing = asking !== null && of !== null && before !== undefined && (await isPaneOpen($))
+  const wanted = isEditing ? { key: { project: asking.project, id: of }, before } : null
+  const at = await $.clock.now()
+  const isSame = wanted !== null && heldMessage !== null && isSameQuestion(wanted.key, heldMessage.key) && wanted.before === heldMessage.before
+  if (isSame && at - (heldMessage?.at ?? 0) < HOLD_AGAIN_MS) return
+  if (heldMessage !== null && !isSame) {
+    const { key } = heldMessage
+    heldMessage = null
+    await store.releaseQuestion(runner($), key)
+  }
+  if (wanted === null) return
+  if (await store.holdQuestion(runner($), wanted.key, wanted.before)) {
+    heldMessage = { ...wanted, at }
+    return
+  }
+  heldMessage = null
+  let next: string | null = null
+  await update($, askingAtom, now => {
+    // One that is on its way finds out by itself.
+    if (now === null || now.isSaving || now.before !== wanted.before || now.of !== of) return now
+    if (typedAsking === wanted.before) {
+      next = 'r replies on it.'
+      return null
+    }
+    next = 'Enter puts down what you typed as a reply.'
+    return { ...now, before: undefined, draft: typedAsking }
+  })
+  if (next !== null) $.ui.toast(givenWords(wanted.key.id, next))
+}
+
 /** Opens the field for what the person writes to the agent. */
 async function beginAsking($: EngineInterface, asking: Asking): Promise<void> {
   await closePrompts($)
+  typedAsking = asking.draft
   await update($, askingAtom, () => asking)
   focusField($, 'asking')
+}
+
+/** x: leaves the field; a message that was being changed goes out as it was. */
+async function cancelAsking($: EngineInterface): Promise<void> {
+  await update($, askingAtom, () => null)
+  await holdBack($)
 }
 
 /** Whether a question of this topic goes to this chat, as far as it can tell. */
@@ -2319,14 +2399,19 @@ async function isForAnother($: EngineInterface, project: string, topic: string |
  */
 async function submitAsking($: EngineInterface, asking: Asking, text: string): Promise<void> {
   const typed = asking.of === null ? typedQuestion(text) : text.trim() === '' ? null : { words: text.trim(), isUrgent: false }
-  const isSame = (now: Asking): boolean => now.project === asking.project && now.of === asking.of
+  const isSame = (now: Asking): boolean => now.project === asking.project && now.of === asking.of && now.before === asking.before
+  if (typed !== null && typed.words === asking.before?.trim()) {
+    await update($, askingAtom, now => (now !== null && !now.isSaving && isSame(now) ? null : now))
+    return holdBack($)
+  }
   let isTaken = false
+  let isGiven = false
   await update($, askingAtom, now => {
     isTaken = now !== null && !now.isSaving && isSame(now)
     if (now === null || !isTaken) return now
     return typed === null ? null : { ...now, isSaving: true }
   })
-  if (!isTaken || typed === null) return
+  if (!isTaken || typed === null) return holdBack($)
   let said: string | null = null
   try {
     const run = runner($)
@@ -2336,7 +2421,12 @@ async function submitAsking($: EngineInterface, asking: Asking, text: string): P
     } else {
       const key = { project: asking.project, id: asking.of }
       const isUrgent = (await questionOf($, key))?.isUrgent === true
-      said = (await store.writeOnQuestion(run, key, typed.words, now()))
+      if (asking.before !== undefined) {
+        isGiven = !(await store.changeQuestionWords(run, key, asking.before, typed.words, now()))
+        // It is held back no more either way.
+        heldMessage = null
+        if (!isGiven) said = `Changed ${asking.of}. ${await getsWords($, asking.project, asking.topic, isUrgent)}`
+      } else said = (await store.writeOnQuestion(run, key, typed.words, now()))
         ? `Written on ${asking.of}. ${await getsWords($, asking.project, asking.topic, isUrgent)}`
         : `${asking.of} is not in the ledger any more.`
     }
@@ -2344,12 +2434,14 @@ async function submitAsking($: EngineInterface, asking: Asking, text: string): P
     await fail($, 'saving a question', error)
   }
   if (said !== null) $.ui.toast(said)
+  if (isGiven) $.ui.toast(givenWords(asking.of ?? '', 'Enter puts down what you typed as a reply.'))
   await update($, askingAtom, now => {
     if (now === null || !now.isSaving || !isSame(now)) return now
     if (said !== null) return null
     typedAsking = text
-    return { ...now, draft: text, isSaving: false }
+    return { ...now, ...(isGiven ? { before: undefined } : {}), draft: text, isSaving: false }
   })
+  await holdBack($)
   await reload($)
 }
 
@@ -2916,6 +3008,7 @@ async function look($: EngineInterface, timer: Timer): Promise<void> {
     if (isShown && files !== shownFiles) await reload($)
     // An open pane is kept current meanwhile.
     seeToWaiting($, files)
+    await holdBack($)
     seeToAsked($, files)
     await giveSign($)
   } catch (error) {
@@ -3126,6 +3219,11 @@ export const register: Register = (on, options) => {
       // What it was given is not for the next chat to be reminded of.
       toSettle = null
       if (e.reason !== 'clear' && e.reason !== 'resume') await leaveWaiting($)
+      if (heldMessage !== null) {
+        const { key } = heldMessage
+        heldMessage = null
+        await store.releaseQuestion(runner($), key).catch(() => false)
+      }
       leaveChat()
       if (e.reason === 'clear') clearedChats = [...clearedChats, e.sessionId]
       else await followPane($, e.sessionId)
@@ -3430,14 +3528,17 @@ export const register: Register = (on, options) => {
       ...(chosenQuestion !== undefined && Input !== undefined
         ? [{ key: 'reply', hotkey: 'r', label: 'reply', about: 'adds to this question, as in a thread, and it waits for the agent again', onPress: () => replyOn($) }]
         : []),
+      ...(chosenQuestion !== undefined && Input !== undefined && changeable(chosenQuestion) !== null
+        ? [{ key: 'edit-message', hotkey: 'e', label: 'edit', about: 'changes your last message, which no agent has yet; it is held back meanwhile', onPress: () => editMessage($) }]
+        : []),
       ...(chosenQuestion !== undefined && chosenQuestion.closedAt === null
         ? [{ key: 'close-question', hotkey: 'c', label: 'close', about: 'closes this question; writing more on it opens it again', onPress: () => closeSelected($) }]
         : []),
       ...(chosenQuestion?.waits === true
         ? [
             chosenQuestion.isUrgent
-              ? { key: 'urgent', hotkey: '!', label: 'not urgent', about: 'lets this question wait until the work allows again', onPress: () => turnUrgent($) }
-              : { key: 'urgent', hotkey: '!', label: 'urgent', about: 'sends this question to the agent at once', onPress: () => turnUrgent($) },
+              ? { key: 'urgent', hotkey: '!', label: 'stop urgent', about: 'lets this question wait until the work allows again', onPress: () => turnUrgent($) }
+              : { key: 'urgent', hotkey: '!', label: 'make urgent', about: 'sends this question to the agent at once', onPress: () => turnUrgent($) },
           ]
         : []),
       ...(chosenQuestion !== undefined && chosenQuestion.bead === null
@@ -3660,7 +3761,9 @@ export const register: Register = (on, options) => {
           <Box flexDirection="column">
             <Text bold>
               {asking.of !== null
-                ? `Reply on ${asking.of}`
+                ? asking.before === undefined
+                  ? `Reply on ${asking.of}`
+                  : `Edit your message on ${asking.of} (held back meanwhile)`
                 : `Ask the agent, in ${topicName(asking) === null ? 'no topic' : `topic ${topicName(asking)}`}; ! first makes it urgent`}
             </Text>
             <Input
@@ -3671,11 +3774,12 @@ export const register: Register = (on, options) => {
               onInput={(value: string) => {
                 typedAsking = value
               }}
-              submitLabel="put down"
+              submitLabel={asking.before === undefined ? 'put down' : 'send'}
+              rows={Math.min(EDIT_ROWS, (asking.before ?? '').split('\n').length)}
               autoFocus
               onSubmit={(value: string) => submitAsking($, asking, value)}
             />
-            <Button plain key="cancel-asking" hotkey="x" label="cancel" onPress={() => update($, askingAtom, () => null)} />
+            <Button plain key="cancel-asking" hotkey="x" label={asking.before === undefined ? 'cancel' : 'leave it as it was'} onPress={() => cancelAsking($)} />
           </Box>
         )}
         {beading !== null && (

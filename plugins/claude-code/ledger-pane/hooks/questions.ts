@@ -11,6 +11,13 @@ import { isPlainId } from './tickets.ts'
 /** Whether the agent asked back, and the person has not written since. */
 export const isAskingBack = (question: Question): boolean => question.said.at(-1)?.isAsking === true
 
+/** The last message, where the person can still change it: it is theirs, and no agent was given it. Null where they cannot. */
+export const changeable = ({ closedAt, waits, said, told }: Question): string | null => {
+  const last = said.at(-1)
+
+  return closedAt === null && waits && said.length > told && last?.who === 'person' ? last.words : null
+}
+
 /** How a question stands, in a word or two. */
 export const questionState = (question: Question): string => {
   if (question.closedAt !== null) return 'closed'
@@ -85,7 +92,7 @@ export const questionDetail = (question: Question, beadStatus: string, gets: str
     first?.words ?? '',
     ...more.map(one => `${one.who === 'person' ? 'You' : one.isAsking ? 'The agent asks' : 'The agent'}, ${dayLabel(one.at)}:\n${one.words}`),
     [
-      ...(question.waits ? [gets] : []),
+      ...(question.waits ? [question.isHeld ? 'You are editing your last message: it goes out after that.' : gets] : []),
       ...(became.length === 0 ? [] : [`Became ${became.join(' · ')}`]),
       `Put down in ${projectName(question.project)}, ${dayLabel(question.createdAt)}`,
     ].join('\n'),
@@ -132,23 +139,31 @@ const became = (question: Question): string =>
 /** How much of a question a line in a list carries; by its ID it is given whole. */
 const LINE_WIDTH = 160
 
+/** What an agent that asks is shown of a message that the person is changing. */
+const REWRITTEN = '(The person is rewriting this message: you are given it when they are done.)'
+
 /** A question's line in a list. */
 export const questionLine = (question: Question): string => {
-  const text = (question.said[0]?.words ?? '').replace(/\s+/g, ' ').trim()
+  const isRewritten = question.isHeld && question.said.length === 1
+  const text = isRewritten ? REWRITTEN : (question.said[0]?.words ?? '').replace(/\s+/g, ' ').trim()
   const now = became(question)
 
   return `${question.id}  question  ${questionState(question)}  ${clip(text, LINE_WIDTH)}${now === '' ? '' : ` (${now})`}`
 }
 
-/** All that was said on a question, each with who said it and when. */
+/** All that was said on a question, each with who said it and when, for an agent. */
 export const questionText = (question: Question): string => {
   const now = became(question)
+  const last = question.said.length - 1
+  const words = (one: Question['said'][number], at: number): string => (question.isHeld && at === last ? REWRITTEN : one.words)
 
   return [
     `${question.id}  question  ${questionState(question)}`,
-    ...question.said.map(one => `${one.who === 'person' ? 'The person' : one.isAsking ? 'Asked back' : 'Answered'}, ${dayLabel(one.at)}: ${one.words}`),
+    ...question.said.map(
+      (one, at) => `${one.who === 'person' ? 'The person' : one.isAsking ? 'Asked back' : 'Answered'}, ${dayLabel(one.at)}: ${words(one, at)}`,
+    ),
     ...(now === '' ? [] : [`Became ${now}`]),
-    ...(question.waits ? [`It waits for you: answer it with answer_question, id ${question.id}.`] : []),
+    ...(question.waits && (!question.isHeld || question.told > 0) ? [`It waits for you: answer it with answer_question, id ${question.id}.`] : []),
   ].join('\n')
 }
 

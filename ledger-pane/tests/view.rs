@@ -1684,7 +1684,7 @@ fn a_question_for_the_agent_is_put_down_answered_and_closed() {
 	shown.see("[Threads 1]");
 	assert!(!all()[0].is_new);
 	thread::sleep(Duration::from_secs(1));
-	shown.press("aDrop it?\r");
+	shown.press("rDrop it?\r");
 	shown.see(&format!("Written on {id}"));
 	assert!(all()[0].waits);
 	shown.press("c");
@@ -1692,6 +1692,63 @@ fn a_question_for_the_agent_is_put_down_answered_and_closed() {
 	assert!(all()[0].closed_at.is_some());
 	shown.press("q");
 	assert!(shown.end());
+}
+
+/// While the person edits what no agent has yet, no chat gets it; left with
+/// Esc it goes out as it was, and what a chat was given stays.
+#[test]
+fn a_message_is_edited_until_an_agent_has_it() {
+	let held = Held::new();
+	asked(&held, "Which provider?");
+	let mut ledger = held.ledger();
+	let id = ledger
+		.put_question(&common::project(), None, "Wyh?", false)
+		.expect("it is written");
+	let mut all = || ledger.contents(ROOT).expect("it reads").questions;
+	let give = || {
+		let mut ledger = held.ledger();
+		let waiting = ledger.questions_waiting(ROOT, None).expect("it reads");
+		let given = ledger.tell_questions(ROOT, "chat", &waiting);
+		given.expect("it is written").len()
+	};
+	let mut shown = Shown::new(&held.path);
+	shown.see("1 ?  0 ●");
+	shown.press("\r");
+	shown.press("L");
+	shown.see("e edit");
+	shown.press("e");
+	shown.see(&format!("Edit your message on {id}"));
+	assert!(all()[0].is_held);
+	assert_eq!(give(), 0);
+	shown.press("\u{7f}\u{7f}\u{7f}\u{7f}Why?\r");
+	shown.see(&format!("Changed {id}."));
+	let now = all().remove(0);
+	assert_eq!((&*now.said[0].words, now.is_held), ("Why?", false));
+	thread::sleep(Duration::from_secs(1));
+	shown.press("e");
+	shown.see("Edit your message");
+	shown.press("\u{1b}");
+	shown.see("n ask");
+	assert!(!all()[0].is_held);
+	thread::sleep(Duration::from_secs(1));
+	shown.press("e and how?");
+	shown.see("Why? and how?");
+	// A program from before knows of no holding back.
+	held.raw()
+		.execute("UPDATE questions SET told = 1, told_to = 'chat'", [])
+		.expect("it is written");
+	shown.press("\r");
+	shown.see("so it stays as it is.");
+	shown.press("\r");
+	shown.see(&format!("Written on {id}"));
+	assert_eq!(all()[0].said.len(), 2);
+	thread::sleep(Duration::from_secs(1));
+	shown.press("e");
+	shown.see("Edit your message");
+	shown.press("\u{3}");
+	assert!(shown.end());
+	assert!(!all()[0].is_held);
+	assert_eq!(give(), 1);
 }
 
 /// A bead is made once and only after a yes, and the question says how it

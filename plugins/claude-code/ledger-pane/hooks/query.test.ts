@@ -459,6 +459,7 @@ describe('the person’s questions', () => {
     toldTo: null,
     told: 0,
     isTold: false,
+    isHeld: false,
     createdAt: AT,
     closedAt: null,
     ...overrides,

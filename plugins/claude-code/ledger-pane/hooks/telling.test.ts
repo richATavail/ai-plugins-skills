@@ -18,6 +18,7 @@ const question = (overrides: Partial<Question> = {}): Question => ({
   toldTo: null,
   told: 0,
   isTold: false,
+  isHeld: false,
   createdAt: AT,
   closedAt: null,
   ...overrides,

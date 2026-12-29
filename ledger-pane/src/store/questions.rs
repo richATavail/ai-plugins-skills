@@ -56,6 +56,15 @@ CREATE TABLE question_words (
 PRAGMA user_version = 6;
 ";
 
+/// What the seventh schema added to the sixth: until when the last message of
+/// a question is held back from every chat, as the person is changing it. A
+/// program from before does not know of that and may give it to its chat, by
+/// which the person can change it no more, but loses nothing.
+pub(super) const HOLDING: &str = "
+ALTER TABLE questions ADD COLUMN held_until TEXT;
+PRAGMA user_version = 7;
+";
+
 /// The last place of what was said on the row of `questions` around it.
 const LAST: &str = "(SELECT MAX(w.place) FROM question_words AS w
   WHERE w.project = questions.project AND w.question = questions.id)";
@@ -72,6 +81,20 @@ pub(super) const IS_NEW: &str = "EXISTS (
   SELECT 1 FROM question_words AS w WHERE w.project = questions.project
     AND w.question = questions.id AND w.who = 'agent'
     AND w.place > questions.seen)";
+
+/// Whether the last message of the row of `questions` around it is held back.
+const IS_HELD: &str = "COALESCE(questions.held_until
+  > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), 0)";
+
+/// Whether the last message on the row of `questions` around it is `:before`,
+/// the person's, and was given to no agent yet, so that they can change it.
+const IS_CHANGEABLE: &str = "questions.closed_at IS NULL AND EXISTS (
+  SELECT 1 FROM question_words AS w WHERE w.project = questions.project
+    AND w.question = questions.id AND w.who = 'person' AND w.words = :before
+    AND w.place > MAX(questions.told, questions.answered)
+    AND NOT EXISTS (SELECT 1 FROM question_words AS later
+      WHERE later.project = w.project AND later.question = w.question
+        AND later.place > w.place))";
 
 /// The one question that `:project` and `:id` name.
 const NAMED: &str = "project = :project AND id = :id";
@@ -132,6 +155,7 @@ fn question(row: &Row<'_>) -> rusqlite::Result<Question> {
 		told_to: row.get("told_to")?,
 		told: row.get("told")?,
 		is_told: row.get("is_told")?,
+		is_held: row.get("is_held")?,
 		created_at: row.get("created_at")?,
 		closed_at: row.get("closed_at")?,
 	})
@@ -150,7 +174,8 @@ pub(super) fn all(
 			     AND topics.id = questions.topic) AS topic,
 			   is_urgent, bead, plan_row, told_to, created_at, closed_at,
 			   {WAITS} AS waits, {IS_NEW} AS is_new,
-			   told, told >= {LAST} AS is_told
+			   told, told >= {LAST} AS is_told,
+			   {IS_HELD} AS is_held
 			 FROM questions WHERE project = ?1
 			 ORDER BY created_at DESC, id"
 		))?
@@ -238,7 +263,8 @@ impl Ledger {
 	}
 
 	/// Has the agent of a chat answer a question, or ask back. It answers what
-	/// was told of it; where nobody was told, all that is there.
+	/// was told of it; where nobody was told, all that is there. A message that
+	/// the person is changing stays theirs, and goes after the answer.
 	///
 	/// # Errors
 	/// When the file cannot be written.
@@ -251,20 +277,24 @@ impl Ledger {
 	) -> Result<Reply> {
 		let transaction = self.write()?;
 		let named = named_params! {":project": project, ":id": id};
-		let is_closed: Option<bool> = transaction
+		// The place of the message that is being changed; 0 where none is.
+		let found: Option<(bool, i64)> = transaction
 			.query_row(
 				&format!(
-					"SELECT closed_at IS NOT NULL FROM questions WHERE {NAMED}"
+					"SELECT closed_at IS NOT NULL, CASE
+					   WHEN {IS_HELD} AND told > 0 AND {LAST} > told
+					   THEN {LAST} ELSE 0 END
+					 FROM questions WHERE {NAMED}"
 				),
 				named,
-				|row| row.get(0),
+				|row| Ok((row.get(0)?, row.get(1)?)),
 			)
 			.optional()?;
-		match is_closed {
+		let kept = match found {
 			None => return Ok(Reply::Missing),
-			Some(true) => return Ok(Reply::Closed),
-			Some(false) => {}
-		}
+			Some((true, _)) => return Ok(Reply::Closed),
+			Some((false, kept)) => kept,
+		};
 		transaction.execute(
 			&format!(
 				"UPDATE questions SET answered = MAX(answered,
@@ -276,11 +306,17 @@ impl Ledger {
 			.prepare(
 				"SELECT words FROM question_words
 				 WHERE project = :project AND question = :id
-				   AND who = 'person' AND place > (SELECT answered
+				   AND who = 'person' AND place <> :kept
+				   AND place > (SELECT answered
 				     FROM questions WHERE project = :project AND id = :id)
 				 ORDER BY place",
 			)?
-			.query_map(named, |row| row.get(0))?
+			.query_map(
+				named_params! {
+					":project": project, ":id": id, ":kept": kept,
+				},
+				|row| row.get(0),
+			)?
 			.collect::<rusqlite::Result<_>>()?;
 		add(
 			&transaction,
@@ -289,13 +325,29 @@ impl Ledger {
 			words,
 			is_asking,
 		)?;
-		// It is given those with this answer's result.
+		if kept > 0 {
+			// Over the place 0, as no two may have one at a time.
+			for (from, to) in [(kept, 0), (kept + 1, kept), (0, kept + 1)] {
+				transaction.execute(
+					"UPDATE question_words SET place = ?4
+					 WHERE project = ?1 AND question = ?2 AND place = ?3",
+					(project, id, from, to),
+				)?;
+			}
+		}
+		// It is given those with this answer's result. An answer that took the
+		// place of a message is not seen as that was.
 		transaction.execute(
 			&format!(
-				"UPDATE questions SET told = {LAST}, told_to = :chat
+				"UPDATE questions SET told_to = :chat,
+				   told = CASE :kept WHEN 0 THEN {LAST} ELSE :kept END,
+				   seen = CASE :kept WHEN 0 THEN seen
+				     ELSE MIN(seen, :kept - 1) END
 				 WHERE {NAMED}"
 			),
-			named_params! {":project": project, ":id": id, ":chat": chat},
+			named_params! {
+				":project": project, ":id": id, ":chat": chat, ":kept": kept,
+			},
 		)?;
 		transaction.commit()?;
 		Ok(if more.is_empty() {
@@ -321,6 +373,78 @@ impl Ledger {
 			&*all,
 		)?;
 		transaction.commit()?;
+		Ok(changed == 1)
+	}
+
+	/// Holds back the last message on a question for two minutes, as the person
+	/// is changing it: whoever does so holds it again before that is over, and
+	/// it goes out as it is where they are gone. `before` is the message as they
+	/// read it. Returns whether it can be changed: it is still that, and no
+	/// agent was given it.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn hold_question(
+		&mut self,
+		project: &str,
+		id: &str,
+		before: &str,
+	) -> Result<bool> {
+		let set = format!(
+			"held_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+2 minutes')
+			 WHERE {IS_CHANGEABLE}"
+		);
+		self.change_question((project, id), &set, &[(":before", &before)])
+	}
+
+	/// Holds a question back no more. Returns whether it was.
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn release_question(
+		&mut self,
+		project: &str,
+		id: &str,
+	) -> Result<bool> {
+		let set = "held_until = NULL WHERE held_until IS NOT NULL";
+		self.change_question((project, id), set, &[])
+	}
+
+	/// Changes the last message on a question from what it was `before` to other
+	/// words, as if the person had written them now, and holds it back no more.
+	/// Returns whether it could be changed, as [`hold_question`] does.
+	///
+	/// [`hold_question`]: Self::hold_question
+	///
+	/// # Errors
+	/// When the file cannot be written.
+	pub fn change_question_words(
+		&mut self,
+		project: &str,
+		id: &str,
+		before: &str,
+		words: &str,
+	) -> Result<bool> {
+		let transaction = self.write()?;
+		let changed = transaction.execute(
+			&format!(
+				"UPDATE questions SET held_until = NULL
+				 WHERE {NAMED} AND {IS_CHANGEABLE}"
+			),
+			named_params! {
+				":project": project, ":id": id, ":before": before,
+			},
+		)?;
+		if changed == 1 {
+			transaction.execute(
+				"UPDATE question_words SET words = ?3, at = ?4
+				 WHERE project = ?1 AND question = ?2 AND place = (
+				   SELECT MAX(place) FROM question_words
+				   WHERE project = ?1 AND question = ?2)",
+				(project, id, storable(words), now()),
+			)?;
+			transaction.commit()?;
+		}
 		Ok(changed == 1)
 	}
 
@@ -387,7 +511,8 @@ impl Ledger {
 	}
 
 	/// The questions of a project that wait for the agent, the oldest first; of
-	/// one topic alone, where one is given.
+	/// one topic alone, where one is given. One whose last message the person is
+	/// changing is not among them.
 	///
 	/// # Errors
 	/// When the file cannot be read.
@@ -398,7 +523,9 @@ impl Ledger {
 	) -> Result<Vec<Question>> {
 		let mut found = all(&self.connection, project)?;
 		found.retain(|one| {
-			one.waits && (topic.is_none() || one.topic.as_deref() == topic)
+			one.waits
+				&& !one.is_held
+				&& (topic.is_none() || one.topic.as_deref() == topic)
 		});
 		found.reverse();
 		Ok(found)
@@ -447,7 +574,8 @@ impl Ledger {
 	/// Gives a chat those of these questions, as they were read, that wait and
 	/// of which it was not told yet as they were read, and counts what was
 	/// read as told. One that was given to a chat since it was read is left to that:
-	/// of several that ask at once, one gets each. Returns their IDs.
+	/// of several that ask at once, one gets each. So is one that the person is
+	/// changing, or has changed since. Returns their IDs.
 	///
 	/// # Errors
 	/// When the file cannot be written.
@@ -464,10 +592,15 @@ impl Ledger {
 		let mut told = Vec::new();
 		for one in read {
 			let place = i64::try_from(one.said.len()).unwrap_or(i64::MAX);
+			let last = one.said.last().map(|last| &*last.words);
 			let changed = transaction.execute(
 				&format!(
 					"UPDATE questions SET told = :place, told_to = :chat
 					 WHERE {NAMED} AND {WAITS} AND told_to IS :told_to
+					   AND NOT {IS_HELD} AND (SELECT w.words
+					     FROM question_words AS w
+					     WHERE w.project = :project AND w.question = :id
+					       AND w.place = :place) IS :last
 					   AND (told < :place OR told_to IS NOT :chat)"
 				),
 				named_params! {
@@ -476,6 +609,7 @@ impl Ledger {
 					":chat": chat,
 					":told_to": one.told_to,
 					":place": place,
+					":last": last,
 				},
 			)?;
 			if changed == 1 {

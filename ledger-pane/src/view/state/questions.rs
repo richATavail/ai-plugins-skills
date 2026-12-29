@@ -31,7 +31,14 @@ pub(crate) struct Asking {
 	/// What a new one is about, where the person came with something selected in
 	/// the view that this one is a part of. It goes in the question.
 	pub(crate) about: Option<String>,
+	/// The last message on `of` as the person read it, where they are changing
+	/// that and write no more on it.
+	pub(crate) before: Option<String>,
 }
+
+/// The message that the person is changing: the project's folder, the
+/// question's ID and how it was.
+pub(crate) type Changing = (String, String, String);
 
 impl Asking {
 	/// What it is written for, as it is named to the person. There is one new
@@ -39,6 +46,7 @@ impl Asking {
 	/// begun in.
 	pub(crate) fn name(&self) -> String {
 		match (&self.of, &self.about) {
+			(Some(id), _) if self.before.is_some() => format!("{id}, edited"),
 			(Some(id), _) => id.clone(),
 			(None, Some(about)) => format!("{NEW} about {about}"),
 			(None, None) => NEW.to_owned(),
@@ -300,6 +308,7 @@ impl State {
 			topic,
 			of: None,
 			about: None,
+			before: None,
 		});
 	}
 
@@ -354,12 +363,77 @@ impl State {
 			topic: question.topic.clone(),
 			of: Some(question.id.clone()),
 			about: None,
+			before: None,
 		});
+	}
+
+	/// `e`: changes the last message on the selected question, which no agent
+	/// was given yet.
+	pub(super) fn edit(&mut self) {
+		let Some((question, root)) = self.question().zip(self.project()) else {
+			return;
+		};
+		let Some(last) = question.changeable() else {
+			let words = format!(
+				"The agent has all you wrote on {}, so nothing of it can be \
+				 changed. r replies on it.",
+				question.id
+			);
+			self.say(words, true);
+			return;
+		};
+		self.begin(Asking {
+			root: root.to_owned(),
+			topic: question.topic.clone(),
+			of: Some(question.id.clone()),
+			about: None,
+			before: Some(last.words.clone()),
+		});
+	}
+
+	/// The message that is being changed, which no chat is to be given
+	/// meanwhile; `None` where none is.
+	pub(crate) fn changing(&self) -> Option<Changing> {
+		let Mode::Asking(asking, _) = &self.mode else {
+			return None;
+		};
+		let (id, before) = (asking.of.clone()?, asking.before.clone()?);
+		Some((asking.root.clone(), id, before))
+	}
+
+	/// Takes that the message being changed can be changed no more. What was
+	/// typed becomes a reply, after one that was begun before.
+	pub(super) fn given_meanwhile(&mut self) {
+		let Some((root, id, before)) = self.changing() else {
+			return;
+		};
+		let begun = self.draft(&root, &id, None);
+		let Mode::Asking(asking, field) = &mut self.mode else {
+			return;
+		};
+		let next = if field.text() == before {
+			self.mode = Mode::List;
+			"r replies on it."
+		} else {
+			asking.before = None;
+			if !begun.is_empty() {
+				*field = Field::new(format!("{begun}\n{}", field.text()));
+			}
+			"Enter sends what you typed as a reply."
+		};
+		let words = format!(
+			"What you wrote on {id} went to an agent or was changed elsewhere \
+			 meanwhile, so it stays as it is. {next}"
+		);
+		self.say(words, true);
 	}
 
 	/// Opens the field for this, with what was typed for it before.
 	fn begin(&mut self, asking: Asking) {
-		let text = self.draft(&asking.root, &asking.name(), None);
+		let mut text = self.draft(&asking.root, &asking.name(), None);
+		if text.is_empty() {
+			text = asking.before.clone().unwrap_or_default();
+		}
 		self.mode = Mode::Asking(Box::new(asking), Field::new(text));
 	}
 
@@ -469,13 +543,25 @@ impl State {
 			|about| format!("About {about}: {text}"),
 		);
 		let root = asking.root.clone();
+		if asking.before.as_deref().map(trim) == Some(&*text) {
+			let id = asking.of.as_deref().unwrap_or_default();
+			let words = format!("{id} is as it was.");
+			self.put_aside();
+			self.say(words, false);
+			return None;
+		}
 		Some(if let Some(id) = &asking.of {
 			let found = self
 				.contents()
 				.and_then(|all| all.questions.iter().find(|it| it.id == *id));
 			let is_urgent = found.is_some_and(|it| it.is_urgent);
 			let gets = self.who_gets(asking.topic.as_deref(), is_urgent);
-			Act::WriteOn(root, id.clone(), text, gets)
+			match asking.before.clone() {
+				Some(before) => {
+					Act::Change((root, id.clone(), before), text, gets)
+				}
+				None => Act::WriteOn(root, id.clone(), text, gets),
+			}
 		} else {
 			let topic = asking.topic.clone();
 			let gets = self.who_gets(topic.as_deref(), is_urgent);
@@ -499,7 +585,7 @@ impl State {
 				// Nobody waits for it at the keyboard, as for what a key does.
 				self.noticed = Some(Instant::now());
 			}
-			Done::Moved(..) | Done::Quietly => {}
+			Done::Moved(..) | Done::Given | Done::Quietly => {}
 		}
 	}
 }
@@ -531,6 +617,7 @@ mod tests {
 			told_to: None,
 			told: 0,
 			is_told: false,
+			is_held: false,
 			created_at: "2026-12-28T10:00:00Z".to_owned(),
 			closed_at: None,
 		}
@@ -752,6 +839,53 @@ mod tests {
 		state.made(&root, &id, Done::No("bd was not found".to_owned()));
 		enter(&mut state, "p");
 		assert!(matches!(state.mode, Mode::Promoting(..)));
+	}
+
+	/// What no agent has can be changed; what one has cannot, and what was
+	/// typed for it is then a reply.
+	#[test]
+	fn the_last_message_is_changed_while_no_agent_has_it() {
+		let mut state = view(vec![question("Q-1", None)]);
+		let changing = (ROOT.to_owned(), "Q-1".to_owned(), "Why?".to_owned());
+		enter(&mut state, "e");
+		assert_eq!(state.changing(), Some(changing.clone()));
+		assert!(state.typed().is_empty(), "nothing is typed yet");
+		// Left as it was, nothing is sent.
+		assert_eq!(press(&mut state, KeyCode::Enter), None);
+		assert_eq!((&state.mode, state.changing()), (&Mode::List, None));
+		enter(&mut state, "e Now?");
+		press(&mut state, KeyCode::Esc);
+		assert_eq!(state.changing(), None);
+		let typed = ("Q-1, edited".to_owned(), "Why? Now?".to_owned());
+		assert_eq!(state.typed(), [typed]);
+		// What is typed as a reply is another text.
+		enter(&mut state, "rSo");
+		press(&mut state, KeyCode::Esc);
+		enter(&mut state, "e");
+		let act = press(&mut state, KeyCode::Enter);
+		assert!(matches!(act, Some(Act::Change(one, words, _))
+			if one == changing && words == "Why? Now?"));
+		state.done(Done::Given);
+		assert_eq!(state.changing(), None);
+		let act = press(&mut state, KeyCode::Enter);
+		assert!(matches!(act, Some(Act::WriteOn(_, _, words, _))
+			if words == "So\nWhy? Now?"));
+		state.done(Done::Yes("Written.".to_owned()));
+		// Given before anything was typed, the field goes.
+		enter(&mut state, "e");
+		press(&mut state, KeyCode::Esc);
+		let mut state = view(vec![question("Q-1", None)]);
+		enter(&mut state, "e");
+		state.done(Done::Given);
+		assert_eq!(state.mode, Mode::List);
+		let mut told = question("Q-1", None);
+		told.told = 1;
+		for one in [told, answered(question("Q-1", None))] {
+			let mut state = view(vec![one]);
+			enter(&mut state, "e");
+			assert_eq!(state.mode, Mode::List);
+			assert!(state.notice.is_some());
+		}
 	}
 
 	#[test]
