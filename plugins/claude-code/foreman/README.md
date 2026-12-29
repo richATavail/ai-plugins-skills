@@ -454,8 +454,9 @@ foreman run --on windows --piece W-09 --as system -- cargo test
 ```
 
 - **The files of the folder here are sent by themselves,** also those that are not committed, and the result counts for exactly them. What
-  git does not know is not sent, and foreman says which files those are. The folder there is kept, so what a build left out of git
-  stays, and the next one is quicker. Only the files are sent, not the history. What git keeps elsewhere is not: files of Git LFS come as
+  git does not know is not sent, and foreman says which files those are. There is one folder there for each project, which all
+  its worktrees share. It is kept, so what a build left out of git stays, and the next one is quicker. Removing a worktree here changes
+  nothing there. foreman does not look at the disk space there: the first build needs as much as a whole one does here. Only the files are sent, not the history. What git keeps elsewhere is not: files of Git LFS come as
   their pointers, and submodules stay empty.
 - **The command runs in the same folder of the project** as the one you order it in.
 - **The job goes on when the connection is cut,** or when your Mac sleeps or restarts. The view says since when there is no answer, and foreman asks again until
