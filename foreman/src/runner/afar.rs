@@ -46,6 +46,11 @@ const REACHED_WITHIN: Duration = Duration::from_secs(90);
 /// that it cannot be told.
 const REFUSED_FOR: Duration = Duration::from_secs(10 * 60);
 
+/// For how long a job there goes on after whoever watched it is gone. That may
+/// be since this computer shuts down, which ends the runner soon after, and
+/// stops no job there.
+const LEFT_FOR: Duration = Duration::from_secs(20);
+
 /// The most that is brought back of one job, in bytes.
 const MOST_BROUGHT: u64 = 1 << 30;
 
@@ -140,6 +145,12 @@ impl Running {
 			return Some(job.ended_by.unwrap_or(EndedBy::Person));
 		}
 		if watcher::is_gone(job.watcher.as_deref()) {
+			let since = self.gone_since.get_or_insert_with(Instant::now);
+			let is_wish = watcher::is_interrupted(job.watcher.as_deref())
+				|| since.elapsed() > LEFT_FOR;
+			if watcher::is_told() || !is_wish {
+				return None;
+			}
 			// Kept, for a runner that comes after this one.
 			let write = self.store.write().ok()?;
 			let set = "UPDATE jobs SET stop_asked_at = ?2, ended_by = ?3
@@ -838,6 +849,7 @@ impl Running {
 			kind: job.kind,
 			is_elsewhere: true,
 			is_begun_there: true,
+			gone_since: None,
 			elsewhere: None,
 			brought: Vec::new(),
 			expects: job.expects,

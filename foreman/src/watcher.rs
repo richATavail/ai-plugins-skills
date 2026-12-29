@@ -12,7 +12,7 @@ use std::{
 	path::Path,
 	process::{Command, Stdio},
 	sync::{
-		OnceLock,
+		Arc, OnceLock,
 		atomic::{AtomicBool, Ordering},
 	},
 	thread,
@@ -56,6 +56,13 @@ const TRIED: Duration = Duration::from_secs(15 * 60);
 /// Written in place of whoever watches, by who was told to end.
 const GONE: &str = "gone";
 
+/// The same, where it was an interrupt: the person wants the job to end.
+const INTERRUPTED: &str = "interrupted";
+
+/// Whether this process was interrupted, as by ctrl-c in a terminal. Windows
+/// does not tell that from the end of the terminal, so there it stays unset.
+static IS_INTERRUPTED: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+
 /// Set once somebody told this process to end.
 static IS_TOLD: AtomicBool = AtomicBool::new(false);
 
@@ -65,7 +72,20 @@ pub fn heed() {
 	SET.get_or_init(|| {
 		// Without it, being told to end ends the runner, and the guard the job.
 		let _ = ctrlc::set_handler(|| IS_TOLD.store(true, Ordering::Relaxed));
+		// After that, which it goes on to call.
+		#[cfg(unix)]
+		{
+			use signal_hook::{consts::SIGINT, flag};
+			let is_set = IS_INTERRUPTED.get_or_init(Arc::default);
+			let _ = flag::register(SIGINT, Arc::clone(is_set));
+		}
 	});
+}
+
+/// Whether whoever watched a job was interrupted.
+#[must_use]
+pub fn is_interrupted(watcher: Option<&str>) -> bool {
+	watcher == Some(INTERRUPTED)
 }
 
 /// Whether this process was told to end.
@@ -497,12 +517,18 @@ impl Watch {
 			if !how.is_own {
 				return Ok(Some(143));
 			}
+			let is_set = IS_INTERRUPTED.get();
+			let word = if is_set.is_some_and(|it| it.load(Ordering::Relaxed)) {
+				INTERRUPTED
+			} else {
+				GONE
+			};
 			// Where it cannot be written, the runner sees it by the end of this
 			// process.
 			let _ = store.write().map(|write| {
 				let set = "UPDATE jobs SET watcher = ?2
 					WHERE id = ?1 AND watcher IS NOT NULL";
-				let _ = write.execute(set, params![id, GONE]);
+				let _ = write.execute(set, params![id, word]);
 				let _ = write.commit();
 			});
 			self.told = Some(Instant::now());

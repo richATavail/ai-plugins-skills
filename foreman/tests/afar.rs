@@ -445,6 +445,55 @@ fn a_job_there_that_was_watched_is_not_stopped_by_a_restart_here() {
 	assert_eq!(count, 1, "who coordinates is told");
 }
 
+/// As this computer shuts down it tells all that runs here to end, each when it
+/// comes to that: the job there goes on. An interrupt by the person ends it at
+/// once.
+#[test]
+fn a_job_there_goes_on_when_all_here_is_told_to_end() {
+	let yard = Yard::new();
+	let line = format!(
+		"touch {}; while [ ! -e {} ]; do sleep 0.1; done; echo two",
+		yard.mark("began").display(),
+		yard.mark("go").display()
+	);
+	let mut child = yard.there(&line, &[]).spawn().expect("it starts");
+	until("it began", || yard.mark("began").exists());
+	let runner = yard.jobs()[0].runner.clone().expect("it has one");
+	let pid = runner.split(':').next().expect("it is a number");
+	let watcher = child.id().to_string();
+	for pid in [&*watcher, pid] {
+		let sent = Command::new("kill").args(["-TERM", pid]).status();
+		assert!(sent.is_ok_and(|it| it.success()));
+		thread::sleep(Duration::from_millis(1500));
+	}
+	let _ = child.kill();
+	child.wait().expect("it ends");
+	assert_eq!(yard.jobs()[0].stop_asked_at, None);
+	let wait = yard
+		.foreman(&yard.tree, &["wait", "1"])
+		.spawn()
+		.expect("it starts");
+	until("another runner has it", || {
+		yard.jobs()[0].runner.as_ref() != Some(&runner)
+	});
+	thread::sleep(Duration::from_secs(1));
+	fs::write(yard.mark("go"), "").expect("it is written");
+	let (code, text) = ends(wait);
+	assert_eq!(code, 0, "{text}");
+
+	fs::remove_file(yard.mark("go")).expect("it is there");
+	fs::remove_file(yard.mark("began")).expect("it is there");
+	let child = yard.there(&line, &[]).spawn().expect("it starts");
+	until("it began", || yard.mark("began").exists());
+	let begun = Instant::now();
+	let pid = child.id().to_string();
+	let sent = Command::new("kill").args(["-INT", &pid]).status();
+	assert!(sent.is_ok_and(|it| it.success()));
+	let (code, text) = ends(child);
+	assert_eq!(code, 143, "{text}");
+	assert!(begun.elapsed() < Duration::from_secs(15), "at once");
+}
+
 /// It runs in the folder that it was ordered in, as it does here. One that git
 /// knows no file of is not there, which is said.
 #[test]
@@ -479,6 +528,16 @@ fn the_files_there_have_the_line_ends_of_here() {
 	let line = "test \"$(od -An -c a.txt | tr -d ' ')\" = 'a\\n'";
 	let (code, text) = done(&mut yard.there(line, &[]));
 	assert_eq!(code, 0, "{text}");
+	// Also in a folder that was made without that, or not to the end.
+	let folders = fs::read_dir(yard.mark("own/code")).expect("it reads");
+	let folder = folders.flatten().next().expect("it is there").path();
+	for set in ["core.eol", "foreman.made"] {
+		git(&folder, &["config", "--unset", set]);
+	}
+	fs::write(folder.join("a.txt"), "a\r\n").expect("it is written");
+	git(&folder, &["add", "a.txt"]);
+	let (code, text) = done(&mut yard.there(line, &[]));
+	assert_eq!(code, 0, "{text}");
 }
 
 /// A record that is in use there for longer than anybody waits for it ends no
@@ -500,6 +559,15 @@ fn a_busy_record_there_ends_no_job() {
 
 /// What the program there answers to these questions, one after the other.
 fn answers(yard: &Yard, asked: &[Value]) -> Vec<String> {
+	answers_after(yard, asked, |_| ())
+}
+
+/// The same, where something is done first that needs its process.
+fn answers_after(
+	yard: &Yard,
+	asked: &[Value],
+	first: impl FnOnce(u32),
+) -> Vec<String> {
 	use std::io::Write;
 	let mut child = Command::new(yard.mark("own/foreman"))
 		.arg("there")
@@ -508,6 +576,7 @@ fn answers(yard: &Yard, asked: &[Value]) -> Vec<String> {
 		.stdout(Stdio::piped())
 		.spawn()
 		.expect("it starts");
+	first(child.id());
 	let mut stdin = child.stdin.take().expect("it is written to");
 	for it in asked {
 		writeln!(stdin, "{it}").expect("it is written");
@@ -544,21 +613,30 @@ fn a_job_is_begun_there_with_its_own_code_and_begun_again() {
 	}
 	// As a connection leaves it that is cut in the middle of the question.
 	let record = yard.far_record();
-	record
-		.execute(
+	let place = |token: &str, runner: &str| {
+		let asked =
 			"INSERT INTO jobs (project, wave, kind, command, folder, host,
 				expects, is_alone, most_seconds, asked_at, waits_seen_at,
 				runner, cores, token)
 			 SELECT project, wave, kind, 'touch', folder, host, expects,
 				is_alone, most_seconds, asked_at, waits_seen_at,
-				'999999:1', cores, 'four' FROM jobs LIMIT 1",
-			[],
-		)
-		.expect("it is written");
+				?1, cores, ?2 FROM jobs LIMIT 1";
+		let done = record.execute(asked, [runner, token]);
+		done.expect("it is written");
+	};
+	place("four", "999999:1");
 	let code = json!({"ask": "code", "project": project, "commit": commit});
 	let said = answers(&yard, &[start("four", &commit), code]);
 	assert!(said[0].contains("\"ok\""), "{said:?}");
 	until("it is done", || yard.mark("four").exists());
+	// As the program there leaves it itself, where the record was busy.
+	let said = answers_after(&yard, &[start("five", &commit)], |pid| {
+		use foreman::runner::processes;
+		let name = processes::name(pid).expect("it runs");
+		place("five", &format!("{name} {}", processes::boot()));
+	});
+	assert!(said[0].contains("\"ok\""), "{said:?}");
+	until("it is done", || yard.mark("five").exists());
 }
 
 /// Several commands are one job there, and those that failed are named.

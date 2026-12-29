@@ -198,6 +198,8 @@ struct Running {
 	is_elsewhere: bool,
 	/// Whether the foreman on another computer has begun it.
 	is_begun_there: bool,
+	/// Since when nobody watches a job on another computer that was watched.
+	gone_since: Option<Instant>,
 	/// The computer that it ran on by foreman's own doing.
 	elsewhere: Option<String>,
 	/// What was brought back from there, in words for the result.
@@ -1051,6 +1053,7 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 		kind: plan.kind,
 		is_elsewhere: !job.host.is_empty(),
 		is_begun_there: false,
+		gone_since: None,
 		elsewhere: None,
 		brought: Vec::new(),
 		expects,

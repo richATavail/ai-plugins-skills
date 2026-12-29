@@ -19,6 +19,11 @@ const NEW: &str = "a new question";
 /// How long one may wait until that is marked, in seconds.
 const LATE: i64 = 24 * 60 * 60;
 
+/// What a change of the last message on a question is called.
+fn edited(id: &str) -> String {
+	format!("{id}, edited")
+}
+
 /// Whom a question is written by, and to what.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Asking {
@@ -46,7 +51,7 @@ impl Asking {
 	/// begun in.
 	pub(crate) fn name(&self) -> String {
 		match (&self.of, &self.about) {
-			(Some(id), _) if self.before.is_some() => format!("{id}, edited"),
+			(Some(id), _) if self.before.is_some() => edited(id),
 			(Some(id), _) => id.clone(),
 			(None, Some(about)) => format!("{NEW} about {about}"),
 			(None, None) => NEW.to_owned(),
@@ -355,6 +360,7 @@ impl State {
 
 	/// `r`: replies on the selected question.
 	pub(super) fn reply(&mut self) {
+		self.keep_as_reply();
 		let Some((question, root)) = self.question().zip(self.project()) else {
 			return;
 		};
@@ -370,6 +376,7 @@ impl State {
 	/// `e`: changes the last message on the selected question, which no agent
 	/// was given yet.
 	pub(super) fn edit(&mut self) {
+		let is_kept = self.keep_as_reply();
 		let Some((question, root)) = self.question().zip(self.project()) else {
 			return;
 		};
@@ -389,6 +396,11 @@ impl State {
 			about: None,
 			before: Some(last.words.clone()),
 		});
+		if is_kept {
+			let words = "This is what you wrote last. What you typed to change \
+			             the message before it is kept: r has it, as a reply.";
+			self.say(words.to_owned(), false);
+		}
 	}
 
 	/// The message that is being changed, which no chat is to be given
@@ -416,6 +428,8 @@ impl State {
 			"r replies on it."
 		} else {
 			asking.before = None;
+			let name = edited(&id);
+			self.drafts.retain(|one| !one.is_for(&root, &name, None));
 			if !begun.is_empty() {
 				*field = Field::new(format!("{begun}\n{}", field.text()));
 			}
@@ -428,38 +442,36 @@ impl State {
 		self.say(words, true);
 	}
 
-	/// Has what was typed to change an earlier message on a question lie aside
-	/// as a reply, after one that was begun before: it is no change of the
-	/// message that is the last now.
-	fn keep_as_reply(&mut self, asking: &Asking) {
-		let (Some(id), Some(before)) = (&asking.of, &asking.before) else {
-			return;
+	/// Has what was typed to change a message of a question that can be changed
+	/// no more lie aside as a reply, after one that was begun before. Says
+	/// whether there was such a text.
+	fn keep_as_reply(&mut self) -> bool {
+		let Some((question, root)) = self.question().zip(self.project()) else {
+			return false;
 		};
-		let (root, name) = (&asking.root, asking.name());
+		let (root, id) = (root.to_owned(), question.id.clone());
+		let last = question.changeable().map(|it| it.words.clone());
 		let Some(at) = self.drafts.iter().position(|one| {
-			one.is_for(root, &name, None) && one.before.as_ref() != Some(before)
+			one.before.is_some()
+				&& one.before != last
+				&& one.is_for(&root, &edited(&id), None)
 		}) else {
-			return;
+			return false;
 		};
 		let mut kept = self.drafts.remove(at);
-		let begun = self.draft(root, id, None);
+		let begun = self.draft(&root, &id, None);
 		if !begun.is_empty() {
-			self.drafts.retain(|one| !one.is_for(root, id, None));
+			self.drafts.retain(|one| !one.is_for(&root, &id, None));
 			kept.text = format!("{begun}\n{}", kept.text);
 		}
-		kept.name.clone_from(id);
+		kept.name = id;
 		kept.before = None;
 		self.drafts.push(kept);
-		let words = format!(
-			"This is what you wrote last on {id}. What you typed to change the \
-			 message before it is kept: r has it, as a reply."
-		);
-		self.say(words, false);
+		true
 	}
 
 	/// Opens the field for this, with what was typed for it before.
 	fn begin(&mut self, asking: Asking) {
-		self.keep_as_reply(&asking);
 		let mut text = self.draft(&asking.root, &asking.name(), None);
 		if text.is_empty() {
 			text = asking.before.clone().unwrap_or_default();
@@ -945,6 +957,37 @@ mod tests {
 		press(&mut state, KeyCode::Esc);
 		let typed = ("Q-1".to_owned(), "So\nWhy? Now?".to_owned());
 		assert_eq!(state.typed(), [typed]);
+	}
+
+	/// What was typed to change a message that an agent has by now is what r
+	/// opens, once: sent, nothing of it is left.
+	#[test]
+	fn a_change_that_comes_too_late_is_a_reply_once() {
+		let mut state = view(vec![question("Q-1", None)]);
+		enter(&mut state, "e Now?");
+		press(&mut state, KeyCode::Esc);
+		enter(&mut state, "e");
+		state.done(Done::Given);
+		let act = press(&mut state, KeyCode::Enter);
+		assert!(matches!(act, Some(Act::WriteOn(_, _, words, _))
+			if words == "Why? Now?"));
+		state.done(Done::Yes("Written.".to_owned()));
+		assert!(state.typed().is_empty(), "{:?}", state.typed());
+
+		for keys in ["r", "er"] {
+			let mut state = view(vec![question("Q-1", None)]);
+			enter(&mut state, "e Now?");
+			press(&mut state, KeyCode::Esc);
+			let mut told = question("Q-1", None);
+			told.told = 1;
+			state.take(held(vec![told]));
+			state.surprised = None;
+			enter(&mut state, keys);
+			let is_its = matches!(&state.mode, Mode::Asking(_, field)
+				if field.text() == "Why? Now?");
+			assert!(is_its, "{keys}: {:?}", state.mode);
+			assert_eq!(state.typed().len(), 1);
+		}
 	}
 
 	#[test]

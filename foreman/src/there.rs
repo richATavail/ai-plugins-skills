@@ -300,10 +300,17 @@ fn folder_of(own: &Path, project: &str) -> Result<PathBuf> {
 	Ok(own.join("code").join(project))
 }
 
-/// Sees to it that a project has a folder for its code, and gives that.
+/// Sees to it that a project has a folder for its code, and gives that. One that
+/// was not made to the end is, and so is one of a foreman that set less.
 fn made(own: &Path, project: &str) -> Result<PathBuf> {
+	/// Set last, so that it says that all else is.
+	const LAST: (&str, &str) = ("foreman.made", "1");
 	let folder = folder_of(own, project)?;
-	if folder.join(".git").exists() {
+	let is_there = folder.join(".git").exists();
+	if is_there
+		&& git::text(&folder, &["config", "--local", "--get", LAST.0])
+			.is_ok_and(|it| it == LAST.1)
+	{
 		return Ok(folder);
 	}
 	fs::create_dir_all(&folder).map_err(|error| {
@@ -321,6 +328,16 @@ fn made(own: &Path, project: &str) -> Result<PathBuf> {
 	] {
 		git::text(&folder, &["config", name, value])?;
 	}
+	if is_there {
+		// Without it git writes every file anew, by these settings.
+		match fs::remove_file(folder.join(".git/index")) {
+			Err(error) if error.kind() != io::ErrorKind::NotFound => {
+				return Err(Trouble::File("git's index".into(), error));
+			}
+			_ => {}
+		}
+	}
+	git::text(&folder, &["config", LAST.0, LAST.1])?;
 	Ok(folder)
 }
 
@@ -399,7 +416,11 @@ fn numbered(store: &Store, token: &str) -> Result<Option<i64>> {
 /// free again.
 fn is_seen_to(store: &mut Store, id: i64) -> Result<bool> {
 	let job = job::find(store.read(), id)?;
-	if job.began_at.is_some() || job.ended_at.is_some() || has_runner(&job) {
+	// Until its runner has it, whoever put it in line stands for that. Where it
+	// is this very process, it was asked once more after it failed.
+	let is_own = job.runner.is_some() && job.runner == processes::own();
+	let has_runner = has_runner(&job) && !is_own;
+	if job.began_at.is_some() || job.ended_at.is_some() || has_runner {
 		return Ok(true);
 	}
 	let write = store.write()?;
