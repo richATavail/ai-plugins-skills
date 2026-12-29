@@ -231,6 +231,39 @@ fn the_mouse_is_for_the_tab_that_is_shown() {
 	shown.quit();
 }
 
+/// Marked text is copied on every tab, and Ctrl-C ends the view only where none
+/// is.
+#[test]
+fn text_is_marked_and_copied_on_every_tab() {
+	let (ground, _) = with_reviews();
+	questions(&ground, ["Which port?"]);
+	let mut shown = Shown::of(&ground, (120, 44), None);
+	let copies = |shown: &mut Shown, count: usize, text: &str| {
+		let begun = Instant::now();
+		while shown.copied().0 < count {
+			assert!(begun.elapsed() < PATIENCE, "{}", shown.text());
+			shown.take();
+		}
+		assert_eq!(shown.copied(), (count, text.to_owned()));
+		shown.settle();
+	};
+	shown.see("Retry it");
+	shown.drag("Retry it");
+	copies(&mut shown, 1, "UmV0cnkgaXQ=");
+	assert!(shown.text().contains("Given to your terminal to copy."));
+	shown.press("\x03");
+	copies(&mut shown, 2, "UmV0cnkgaXQ=");
+	shown.click("Ledger 1");
+	shown.see("[Ledger 1]");
+	shown.drag("Unsorted");
+	copies(&mut shown, 3, "VW5zb3J0ZWQ=");
+	shown.press("\x03");
+	copies(&mut shown, 4, "VW5zb3J0ZWQ=");
+	assert!(shown.text().contains("[Ledger 1]"));
+	shown.press("\x03");
+	shown.ends();
+}
+
 #[test]
 fn the_board_keeps_its_lanes_in_a_small_window() {
 	let (ground, _) = with_reviews();

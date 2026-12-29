@@ -31,6 +31,8 @@ pub struct Shown {
 	pub output: Receiver<Vec<u8>>,
 	/// The terminal as all of that has left it.
 	pub screen: vt100::Parser,
+	/// All that it wrote.
+	written: Vec<u8>,
 }
 
 impl Shown {
@@ -53,6 +55,9 @@ impl Shown {
 		command.cwd(&ground.root);
 		command.env("HOME", ground.folder.join("home"));
 		command.env("TERM", "xterm-256color");
+		// As over a network, where the terminal is asked to copy: the clipboard
+		// is the person's.
+		command.env("SSH_CONNECTION", "10.0.0.2 50000 10.0.0.1 22");
 		command.env_remove("NO_COLOR");
 		if let Some(programs) = programs {
 			let path = env::var("PATH").unwrap_or_default();
@@ -76,6 +81,7 @@ impl Shown {
 			master: pair.master,
 			output,
 			screen: vt100::Parser::new(rows, cols, 0),
+			written: Vec::new(),
 		}
 	}
 
@@ -83,6 +89,7 @@ impl Shown {
 	pub fn take(&mut self) {
 		if let Ok(bytes) = self.output.recv_timeout(Duration::from_millis(40)) {
 			self.screen.process(&bytes);
+			self.written.extend(&bytes);
 		}
 	}
 
@@ -92,6 +99,7 @@ impl Shown {
 			self.output.recv_timeout(Duration::from_millis(60))
 		{
 			self.screen.process(&bytes);
+			self.written.extend(&bytes);
 		}
 	}
 
@@ -149,6 +157,23 @@ impl Shown {
 		let (column, row) = self.place_of(words);
 		let at = format!("{column};{row}");
 		self.press(&format!("\x1b[<0;{at}M\x1b[<0;{at}m"));
+	}
+
+	/// Drags over some words that are shown.
+	pub fn drag(&mut self, words: &str) {
+		let (from, row) = self.place_of(words);
+		let to = from + words.chars().count() - 1;
+		self.press(&format!("\x1b[<0;{from};{row}M\x1b[<32;{to};{row}M"));
+		self.press(&format!("\x1b[<0;{to};{row}m"));
+	}
+
+	/// How often the terminal was asked to copy, and what last, in the 64
+	/// characters in which it is told.
+	pub fn copied(&self) -> (usize, String) {
+		let written = String::from_utf8_lossy(&self.written);
+		let all: Vec<&str> = written.split("\x1b]52;c;").skip(1).collect();
+		let last = all.last().and_then(|it| it.split('\x07').next());
+		(all.len(), last.unwrap_or_default().to_owned())
 	}
 
 	/// Waits until the keys at the foot have stood long enough to be clicked.

@@ -5078,6 +5078,25 @@ describe('the questions for the agent in the pane', () => {
     await ui.unmount()
   })
 
+  test('its newest message is copied', async ($, on) => {
+    const copied: string[] = []
+    on('ui.copy', (_$, e) => {
+      copied.push(e.text)
+      return { value: { isCopied: true } }
+    })
+    const { toasts, ui } = await listed($, on, { ...waiting, said: [...waiting.said, said('agent', 'One is old.')] })
+    expect(await ui.find({ key: 'copy' })).toBeUndefined()
+    await ui.press({ key: QUESTION })
+    await ui.press({ key: 'copy' })
+    expect(copied).toEqual(['One is old.'])
+    expect(toasts.at(-1)).toBe('Copied.')
+    // Where y says yes to what is asked it does not copy too.
+    await ui.press({ key: 'make-bead' })
+    expect(await ui.find({ key: 'confirm-bead' })).toBeDefined()
+    expect(await ui.find({ key: 'copy' })).toBeUndefined()
+    await ui.unmount()
+  })
+
   test('what an agent has is not edited', async ($, on) => {
     const { ui } = await listed($, on, { ...waiting, told: 1, isTold: 1 })
     await ui.press({ key: QUESTION })

@@ -68,8 +68,9 @@ your editor's own terminal: Zed, VS Code and the JetBrains IDEs each have one.
 | `s` | Shows or hides what is done |
 | `i` | Shows a project's topics only, or what is in them too |
 | `v` | Puts the details beside the list, or beneath the row, until you quit or change `layout` in `view.toml` |
+| Dragging, `y` | Copies [what you mark](#copy-text), or the whole message |
 | `?` | Lists the keys |
-| `q`, Ctrl-C | Quits |
+| `q`, Ctrl-C | Quits. With text marked, Ctrl-C copies that and does not quit |
 
 **Some things are done only in the Claude Code plugin's pane:** moving a whole session to
 another topic, making, renaming, merging, archiving and clearing topics, and promoting a decision to a
@@ -87,7 +88,11 @@ is open, only it and the keys in the line at the bottom take clicks.
 | ↑ ↓ | Goes a line up or down, as the lines are shown |
 | Ctrl-A, Ctrl-E, Home, End | Goes to the start or the end of the line |
 | Ctrl-U, Ctrl-K | Deletes to the start or the end of the line |
+| Shift with any of the arrow keys, Home or End; dragging | Marks text. What you type or paste next replaces it |
+| Ctrl-C, Ctrl-X | Copies what is marked, or cuts it out. With nothing marked, Ctrl-C quits |
 | Ctrl-Z | Takes back the last change, and then the one before it |
+
+Pasting is your terminal's own: Cmd-V on a Mac, mostly Ctrl-Shift-V or Ctrl-V elsewhere.
 
 Your terminal may keep some of these for itself: macOS, for one, uses Ctrl with an arrow to change spaces, so use Option there.
 
@@ -105,6 +110,18 @@ when you next open it. Any other agent gets it the next time it uses the ledger.
 A chat keeps the plugin it began with. After you update it, run `/reload-plugins` in a
 chat that is open, or close it and open it again; until then it does not see answers
 given here.
+
+### Copy text
+
+Drag over text to mark it: it is copied when you let go. Only what is in that part of the window is marked, not the list
+beside it. In the details a double click copies a word, and a third click the line. `y` copies the newest message of a
+thread, or all of a decision or ticket, also what has no room in the window. A line that was only broken to fit is one line
+again when you paste it.
+
+It works over SSH as well: there the view asks your terminal to copy. Not every terminal does, and none says whether it
+did, so the view does not claim it. In iTerm2, for one, allow it in the settings under General, Selection.
+
+foreman's view and the one of the reviews do all of this the same way.
 
 ### Ask the agent something for later
 

@@ -10,6 +10,7 @@ use std::{
 };
 
 use ratatui::{
+	buffer::Buffer,
 	crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
 	layout::Position,
 };
@@ -29,7 +30,7 @@ use crate::{
 	},
 	named::Place as FilePlace,
 	store::Target,
-	text::{named_after, now, plain_line, trim},
+	text::{named_after, now, plain, plain_line, trim},
 	tracker::Ticket,
 };
 
@@ -414,6 +415,8 @@ pub(crate) enum Act {
 	/// To give these decisions of the project's from one chat to another; then
 	/// comes that one's name for the person.
 	Give(String, Vec<String>, String, Chat, String),
+	/// To put this text on the clipboard.
+	Copy(String),
 	/// To open a file that these texts of the project's name, or to ask which.
 	Named(String, Vec<String>),
 	/// To open this one.
@@ -1517,6 +1520,56 @@ impl State {
 		texts
 	}
 
+	/// `y`: copies the newest message of a question, or all texts of an item.
+	fn copy(&self) -> Option<Act> {
+		let mut texts = self.texts();
+		if self.question().is_some() {
+			texts = texts.pop().into_iter().collect();
+		}
+		(!texts.is_empty()).then(|| Act::Copy(texts.join("\n")))
+	}
+
+	/// The field that is typed in, if one is open.
+	const fn field(&self) -> Option<&Field> {
+		match &self.mode {
+			Mode::Writing(_, _, field) | Mode::Asking(_, field) => Some(field),
+			_ => None,
+		}
+	}
+
+	/// Where the last drawing put the text of a field.
+	#[cfg(test)]
+	pub(crate) const fn seen_field(&self) -> Laid {
+		self.seen.field
+	}
+
+	/// The text that is marked in a field.
+	pub(crate) fn marked_text(&self) -> Option<&str> {
+		self.field()?.marked_text()
+	}
+
+	/// Shows on the screen what is marked in a field.
+	pub(crate) fn show_marked(&self, screen: &mut Buffer) {
+		if let Some(field) = self.field() {
+			field.show_marked(screen, self.seen.field);
+		}
+	}
+
+	/// Marks in a field up to where the mouse was dragged.
+	pub(crate) fn drag_field(&mut self, at: Position) {
+		if let Mode::Writing(_, _, field) | Mode::Asking(_, field) =
+			&mut self.mode
+		{
+			field.drag(at, self.seen.field);
+		}
+	}
+
+	/// The same texts as the screen shows them, but for how their lines are
+	/// broken to fit.
+	pub(crate) fn plain_texts(&self) -> Vec<String> {
+		self.texts().iter().map(|text| plain(text)).collect()
+	}
+
 	/// Whether the selected item may name a file, by how its words are written.
 	pub(crate) fn may_name_one(&self) -> bool {
 		let texts = self.texts();
@@ -1839,6 +1892,7 @@ impl State {
 			KeyCode::Char('c') => return self.close_question(),
 			KeyCode::Char('!') => return self.turn_urgent(),
 			KeyCode::Char('e') => self.edit(),
+			KeyCode::Char('y') => return self.copy(),
 			KeyCode::Char('p') => self.ask_promotion(),
 			KeyCode::Char('?') => self.mode = Mode::Help,
 			KeyCode::Char('s') => {
@@ -1932,7 +1986,7 @@ impl State {
 				return self.send();
 			}
 			KeyCode::Esc => self.put_aside(),
-			_ => field.key(key, self.seen.field),
+			_ => return field.key(key, self.seen.field).map(Act::Copy),
 		}
 		None
 	}
@@ -1962,7 +2016,8 @@ impl State {
 	/// Does what a key does, and returns what is to be done with the ledger.
 	pub(crate) fn key(&mut self, key: KeyEvent) -> Option<Act> {
 		let is_control = key.modifiers.contains(KeyModifiers::CONTROL);
-		if is_control && key.code == KeyCode::Char('c') {
+		let is_marked = self.marked_text().is_some();
+		if is_control && key.code == KeyCode::Char('c') && !is_marked {
 			return Some(Act::Quit);
 		}
 		// Pressed once too often, or held down, it would take up what is

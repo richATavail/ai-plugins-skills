@@ -610,7 +610,8 @@ confirmed, with the code across the bottom.
 While you type a word on a finding, a click puts the cursor somewhere else, Option or Ctrl with ← → goes a word, and
 Ctrl-Z takes back a change: [the same keys as in the ledger](../../../ledger-pane/README.md).
 
-The mouse works too: click a row, a number, a key, or the finding's place.
+The mouse works too: click a row, a number, a key, or the finding's place. Drag over text to copy it, code without the
+numbers beside it; `y` copies all of a finding. [How copying works](../../../ledger-pane/README.md#copy-text), also over SSH.
 
 ### Handing a review to a chat
 

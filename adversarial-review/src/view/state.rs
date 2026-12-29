@@ -11,6 +11,7 @@ use std::{
 
 use jiff::tz::TimeZone;
 use ratatui::{
+	buffer::Buffer,
 	crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
 	layout::Position,
 };
@@ -31,7 +32,7 @@ use crate::{
 	report::order,
 	run::{Finding, SEVERITIES},
 	start::Touched,
-	text::trim,
+	text::{plain, trim},
 };
 
 /// Where the person is.
@@ -258,6 +259,8 @@ pub(crate) enum Act {
 	TakeBack,
 	/// To start Claude Code with it, or to copy its command.
 	Command(Other, What, bool),
+	/// To put this text on the clipboard.
+	Copy(String),
 	/// To end the view.
 	Quit,
 }
@@ -756,7 +759,7 @@ impl State {
 
 	/// Whether the person may change what is picked: not while it waits for a
 	/// chat, or that has it.
-	fn is_picking(&self) -> bool {
+	pub(crate) fn is_picking(&self) -> bool {
 		self.place == Place::Picking
 			&& matches!(self.new.hand, Hand::Choosing | Hand::Other)
 	}
@@ -1305,6 +1308,11 @@ impl State {
 			}
 			KeyCode::Char('c') => return self.close_review(),
 			KeyCode::Char('x') => self.put_away(),
+			KeyCode::Char('y') => {
+				let texts = self.texts();
+				return (!texts.is_empty())
+					.then(|| Act::Copy(texts.join("\n")));
+			}
 			KeyCode::Char(digit @ '1'..='4') => {
 				return self.answer(digit as usize - '0' as usize);
 			}
@@ -1337,7 +1345,7 @@ impl State {
 				return self.send();
 			}
 			KeyCode::Esc => self.put_aside(),
-			_ => field.key(key, self.seen.field),
+			_ => return field.key(key, self.seen.field).map(Act::Copy),
 		}
 		None
 	}
@@ -1366,7 +1374,8 @@ impl State {
 	/// Does what a key does, and returns what is to be done.
 	pub(crate) fn key(&mut self, key: KeyEvent) -> Option<Act> {
 		let is_control = key.modifiers.contains(KeyModifiers::CONTROL);
-		if is_control && key.code == KeyCode::Char('c') {
+		let is_marked = self.marked_text().is_some();
+		if is_control && key.code == KeyCode::Char('c') && !is_marked {
 			return Some(Act::Quit);
 		}
 		let is_kept =
@@ -1414,6 +1423,49 @@ impl State {
 		match &mut self.mode {
 			Mode::Writing(_, _, field) => field.click(at, self.seen.field),
 			_ => false,
+		}
+	}
+
+	/// The texts of the selected finding as the screen shows them, but for how
+	/// their lines are broken to fit.
+	pub(crate) fn texts(&self) -> Vec<String> {
+		let Some(finding) = self.finding() else {
+			return Vec::new();
+		};
+		let place = super::draw::place(finding);
+		let texts = [
+			finding.summary.as_str(),
+			place.as_deref().unwrap_or_default(),
+			&finding.failure_scenario,
+			&finding.evidence,
+			&finding.resolution,
+			&finding.settled_command,
+			&finding.settled_showed,
+		];
+		let also = finding.also_at.iter().map(String::as_str);
+		let texts = texts.into_iter().chain(also).map(str::trim);
+		texts.filter(|it| !it.is_empty()).map(plain).collect()
+	}
+
+	/// The text that is marked in a field.
+	pub(crate) fn marked_text(&self) -> Option<&str> {
+		match &self.mode {
+			Mode::Writing(_, _, field) => field.marked_text(),
+			_ => None,
+		}
+	}
+
+	/// Shows on the screen what is marked in a field.
+	pub(crate) fn show_marked(&self, screen: &mut Buffer) {
+		if let Mode::Writing(_, _, field) = &self.mode {
+			field.show_marked(screen, self.seen.field);
+		}
+	}
+
+	/// Marks in a field up to where the mouse was dragged.
+	pub(crate) fn drag_field(&mut self, at: Position) {
+		if let Mode::Writing(_, _, field) = &mut self.mode {
+			field.drag(at, self.seen.field);
 		}
 	}
 

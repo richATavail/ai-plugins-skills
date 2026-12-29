@@ -7,6 +7,8 @@
 //! program can arrange for only once. So a [`Screen`] never touches the
 //! terminal, and asks for what it needs with a [`Want`].
 
+pub mod clip;
+pub mod select;
 pub mod settings;
 
 use std::{collections::VecDeque, io, process::Command, time::Duration};
@@ -14,8 +16,8 @@ use std::{collections::VecDeque, io, process::Command, time::Duration};
 use ratatui::{
 	Frame,
 	crossterm::event::{
-		self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseEvent,
-		MouseEventKind,
+		self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton,
+		MouseEvent, MouseEventKind,
 	},
 	layout::Rect,
 };
@@ -54,6 +56,10 @@ pub trait Screen {
 	/// text.
 	fn is_writing(&self) -> bool;
 
+	/// Whether text is marked, which Ctrl-C then copies: whoever runs it does
+	/// not end by that key meanwhile.
+	fn has_marked(&self) -> bool;
+
 	/// What was typed and is neither sent nor thrown away.
 	fn unsent(&self) -> Vec<Unsent>;
 
@@ -89,13 +95,17 @@ pub enum Want {
 }
 
 /// Whether something may be drawn otherwise after this. The terminal reports
-/// every movement of the mouse, which no screen goes by.
+/// every movement of the mouse, which screens go by only while the left button
+/// is down, to mark text.
 #[must_use]
 pub const fn is_seen(event: &Event) -> bool {
 	!matches!(
 		event,
 		Event::Mouse(MouseEvent {
-			kind: MouseEventKind::Moved | MouseEventKind::Drag(_),
+			kind: MouseEventKind::Moved
+				| MouseEventKind::Drag(
+					MouseButton::Right | MouseButton::Middle
+				),
 			..
 		})
 	)
@@ -108,7 +118,11 @@ pub fn is_begun(event: &Event) -> bool {
 	match event {
 		Event::Key(key) => key.kind != KeyEventKind::Release,
 		Event::Mouse(mouse) => {
-			is_seen(event) && !matches!(mouse.kind, MouseEventKind::Up(_))
+			is_seen(event)
+				&& !matches!(
+					mouse.kind,
+					MouseEventKind::Up(_) | MouseEventKind::Drag(_)
+				)
 		}
 		_ => false,
 	}
@@ -244,7 +258,7 @@ impl Waiting {
 
 #[cfg(test)]
 mod tests {
-	use ratatui::crossterm::event::{KeyEvent, MouseButton};
+	use ratatui::crossterm::event::KeyEvent;
 
 	use super::*;
 
@@ -337,6 +351,8 @@ mod tests {
 		assert!(!is_seen(&moved) && !is_begun(&moved));
 		let up = mouse(MouseEventKind::Up(MouseButton::Left));
 		assert!(is_seen(&up) && !is_begun(&up));
+		let drag = mouse(MouseEventKind::Drag(MouseButton::Left));
+		assert!(is_seen(&drag) && !is_begun(&drag));
 		let down = mouse(MouseEventKind::Down(MouseButton::Left));
 		assert!(is_begun(&down) && is_begun(&key(KeyCode::Enter)));
 		assert!(is_seen(&Event::Resize(80, 24)));

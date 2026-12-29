@@ -93,6 +93,9 @@ impl Shown {
 		}
 		command.env("PATH", path);
 		command.env("TERM", "xterm-256color");
+		// As over a network, where the terminal is asked to copy: the clipboard
+		// is the person's.
+		command.env("SSH_CONNECTION", "10.0.0.2 50000 10.0.0.1 22");
 		command.env_remove("NO_COLOR");
 		let child = pair.slave.spawn_command(command).expect("it starts");
 		drop(pair.slave);
@@ -601,6 +604,35 @@ fn the_code_is_scrolled_with_the_wheel() {
 	shown.see(" 1 line 1;");
 	shown.press("j");
 	shown.see("▸30 line 30;");
+}
+
+/// Code is copied without the numbers beside it, and a finding whole.
+#[test]
+fn code_and_a_finding_are_copied() {
+	/// What the terminal was last asked to copy.
+	fn copied(shown: &mut Shown) -> String {
+		shown.see("Given to your terminal to copy.");
+		let written = String::from_utf8_lossy(&shown.written).into_owned();
+		let start = written.rfind("\u{1b}]52;c;").expect("it is asked");
+		let text = &written[start + 7..];
+		text[..text.find('\u{7}').expect("it ends")].to_owned()
+	}
+	let project = Project::new("complete");
+	let mut shown = project.shown();
+	let (line, column) = shown.place_of("line 30;");
+	let (x, y) = (column + 1, line + 1);
+	// From the numbers of one line to past the end of the next.
+	shown.press(&format!("\u{1b}[<0;{x};{y}M"));
+	shown.press(&format!("\u{1b}[<32;{};{}M", x + 20, y + 1));
+	shown.press(&format!("\u{1b}[<0;{};{}m", x + 20, y + 1));
+	// `line 30;` and `line 31;`, in the 64 characters.
+	assert_eq!(copied(&mut shown), "bGluZSAzMDsKbGluZSAzMTs=");
+	shown.press("j");
+	shown.until("the notice gone", |it| !it.contents().contains("Given to"));
+	shown.press("y");
+	assert!(copied(&mut shown).len() > 30);
+	shown.press("q");
+	assert!(shown.end());
 }
 
 /// Whatever ends it, the next command finds its terminal as before.

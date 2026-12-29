@@ -18,11 +18,15 @@ use ratatui::{
 	Frame,
 	buffer::Buffer,
 	crossterm::event::{
-		Event, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
+		Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton,
+		MouseEvent, MouseEventKind,
 	},
 	layout::{Position, Rect},
 };
-use tool_screen::{NOW, Screen, Unsent, Want, is_begun};
+use tool_screen::{
+	NOW, Screen, Unsent, Want, clip, is_begun,
+	select::{Marked, Marking, set_in},
+};
 
 use super::{
 	ask::Asker,
@@ -264,9 +268,11 @@ fn perform(
 	let gone = |name: &str| Done::No(format!("{name} has changed meanwhile."));
 	Ok(match act {
 		// None is for the ledger, or not at once.
-		Act::Quit | Act::Named(..) | Act::File(_) | Act::Promote(..) => {
-			Done::Quietly
-		}
+		Act::Quit
+		| Act::Copy(_)
+		| Act::Named(..)
+		| Act::File(_)
+		| Act::Promote(..) => Done::Quietly,
 		Act::Ask(root, topic, (words, is_urgent), gets) => {
 			let (project, topic) = (project_at(root), topic.as_deref());
 			let id = ledger.put_question(&project, topic, words, *is_urgent)?;
@@ -458,6 +464,16 @@ pub struct LedgerScreen {
 	/// The message that is held back, as the person is changing it, and since
 	/// when.
 	held: Option<(Changing, Instant)>,
+	/// Where the button was pressed on what a click opens, and what was selected
+	/// then: it may be the start of marking its text.
+	opening: Option<(Position, Option<Key>)>,
+	/// The text that is marked, but for what is in a field.
+	marking: Marking,
+	/// Whether the button is down on the text of a field.
+	is_in_field: bool,
+	/// Puts text on the clipboard, and says whether it is sure to be there.
+	/// The tests leave the person's alone.
+	clip: fn(&str) -> bool,
 }
 
 impl Drop for LedgerScreen {
@@ -515,6 +531,10 @@ impl LedgerScreen {
 			is_ended,
 			making: Vec::new(),
 			held: None,
+			opening: None,
+			marking: Marking::default(),
+			is_in_field: false,
+			clip: clip::copy,
 		};
 		if is_built_in {
 			screen.state.build_in();
@@ -824,6 +844,10 @@ impl LedgerScreen {
 				self.open_file(place.clone());
 				return true;
 			}
+			Act::Copy(text) => {
+				self.copy(text);
+				return true;
+			}
 			Act::Promote(root, question) => {
 				self.promote(root, &question.id);
 				return true;
@@ -889,9 +913,67 @@ impl LedgerScreen {
 		is_new
 	}
 
+	/// Copies a text, and says so.
+	fn copy(&mut self, text: &str) {
+		let words = clip::said((self.clip)(text));
+		self.state.notice = Some((words.to_owned(), false));
+	}
+
+	/// Whether a second click here marks a word: where a click does nothing
+	/// else.
+	fn has_words(&self, at: Position) -> bool {
+		let line = usize::from(at.y.saturating_sub(self.places.list.y));
+		let is_beneath = self.places.list.contains(at)
+			&& self.places.rows.get(line) == Some(&None);
+		let is_beside = self.places.detail.is_some_and(|it| it.contains(at));
+		(is_beneath || is_beside)
+			&& self.option_at(at).is_none()
+			&& self.key_at(at).is_none()
+	}
+
+	/// Takes what the mouse did where it marks text. Returns whether that was
+	/// all it did.
+	fn mark(&mut self, event: MouseEvent) -> bool {
+		let at = Position::new(event.column, event.row);
+		match event.kind {
+			MouseEventKind::Down(MouseButton::Left) => {
+				self.is_in_field = self.state.click_field(at);
+				if self.is_in_field {
+					self.marking.clear();
+					return true;
+				}
+			}
+			MouseEventKind::Drag(MouseButton::Left) if self.is_in_field => {
+				self.state.drag_field(at);
+				return true;
+			}
+			MouseEventKind::Up(MouseButton::Left) if self.is_in_field => {
+				self.is_in_field = false;
+				return true;
+			}
+			_ => {}
+		}
+		let has_words = self.has_words(at);
+		let state = &self.state;
+		let done = self.marking.mouse(event, has_words, || state.plain_texts());
+		if done == Marked::Nothing {
+			return false;
+		}
+		// It is no click on what was there.
+		(self.pressed, self.pressed_key) = (None, None);
+		self.opening = None;
+		if let Marked::Copy(text) = done {
+			self.copy(&text);
+		}
+		true
+	}
+
 	/// Takes what the mouse did, on what is under it, and returns what is to be
 	/// done with the ledger.
 	fn mouse(&mut self, event: MouseEvent) -> Option<Act> {
+		if self.mark(event) {
+			return None;
+		}
 		let at = Position::new(event.column, event.row);
 		let is_detail = self.places.detail.is_some_and(|one| one.contains(at));
 		match event.kind {
@@ -937,9 +1019,6 @@ impl LedgerScreen {
 	/// what is to be done with the ledger at once.
 	fn press(&mut self, at: Position) -> Option<Act> {
 		self.pressed = None;
-		if self.state.click_field(at) {
-			return None;
-		}
 		// Another key may have taken the place of the one clicked first, even
 		// the one that says yes to what that one asks: the second click of a
 		// double one is not for it.
@@ -951,9 +1030,7 @@ impl LedgerScreen {
 			at,
 			selected: self.state.selected_key(),
 		});
-		if self.option_at(at).is_none() && self.click_file(at) {
-			return None;
-		}
+		self.opening = None;
 		let mut trail = self.places.trail.iter();
 		let mut tabs = self.places.tabs.iter();
 		if let Some(option) = self.option_at(at) {
@@ -971,12 +1048,36 @@ impl LedgerScreen {
 		} else if let Some(tier) = trail.position(|one| one.contains(at)) {
 			self.state.click_trail(tier);
 		} else if self.places.list.contains(at) {
-			let line = usize::from(at.y - self.places.list.y);
-			if let Some(Some(row)) = self.places.rows.get(line) {
-				return self.state.click(*row);
+			self.opening = Some((at, self.state.selected_key()));
+			let row = self.row_at(at);
+			if let Some(row) = row.filter(|row| *row != self.state.selected) {
+				return self.state.click(row);
 			}
+		} else {
+			self.opening = Some((at, self.state.selected_key()));
 		}
 		None
+	}
+
+	/// The row at this place of the list.
+	fn row_at(&self, at: Position) -> Option<usize> {
+		let list = self.places.list;
+		let line = usize::from(at.y.checked_sub(list.y)?);
+		let row = self.places.rows.get(line).filter(|_| list.contains(at));
+		row.copied().flatten()
+	}
+
+	/// Takes the button let go where it was pressed on what a click opens: a file
+	/// that is named there, or else the row, if it was selected before.
+	fn open(&mut self, at: Position) -> Option<Act> {
+		let (from, before) = self.opening.take()?;
+		if from.y != at.y || from.x.abs_diff(at.x) > 1 || self.click_file(at) {
+			return None;
+		}
+		let row = self.row_at(at)?;
+		let is_it =
+			row == self.state.selected && self.state.selected_key() == before;
+		is_it.then(|| self.state.click(row)).flatten()
 	}
 
 	/// Takes the button let go here, and answers with the option it was pressed
@@ -986,7 +1087,9 @@ impl LedgerScreen {
 		if let Some(key) = self.pressed_key.take() {
 			return self.release_key(at, &key);
 		}
-		let (when, from, option) = self.pressed.take()?;
+		let Some((when, from, option)) = self.pressed.take() else {
+			return self.open(at);
+		};
 		if self.still > when {
 			self.state.is_refused = true;
 			return None;
@@ -1047,7 +1150,14 @@ impl Screen for LedgerScreen {
 		let act = match event {
 			// Windows reports a key's release as well.
 			Event::Key(key) if key.kind != KeyEventKind::Release => {
-				self.state.key(key)
+				let text = self.marking.text(&self.state.plain_texts());
+				let is_copy = key.code == KeyCode::Char('c')
+					&& key.modifiers.contains(KeyModifiers::CONTROL);
+				if self.marking.clear() && is_copy {
+					Some(Act::Copy(text))
+				} else {
+					self.state.key(key)
+				}
 			}
 			Event::Mouse(event) => self.mouse(event),
 			Event::Paste(text) => {
@@ -1076,7 +1186,12 @@ impl Screen for LedgerScreen {
 		let places =
 			draw(frame, area, &self.state, &self.looks, &self.mistakes);
 		self.screen.clone_from(frame.buffer_mut());
+		let parts = [Some(places.list), places.detail.map(|it| set_in(it, 2))]
+			.into_iter();
+		let parts = parts.flatten().filter(|_| self.state.mode != Mode::Help);
+		self.marking.draw(frame.buffer_mut(), parts.collect());
 		let is_other = self.state.saw(places.seen);
+		self.state.show_marked(frame.buffer_mut());
 		if (&places.options, &places.asked)
 			!= (&self.places.options, &self.places.asked)
 		{
@@ -1098,6 +1213,10 @@ impl Screen for LedgerScreen {
 
 	fn is_writing(&self) -> bool {
 		self.state.is_writing()
+	}
+
+	fn has_marked(&self) -> bool {
+		self.marking.is_any() || self.state.marked_text().is_some()
 	}
 
 	fn unsent(&self) -> Vec<Unsent> {
@@ -1126,15 +1245,14 @@ pub fn looks_in_force(settings_at: &Path) -> io::Result<(String, Vec<String>)> {
 
 #[cfg(test)]
 mod tests {
-	use ratatui::{
-		Terminal,
-		backend::TestBackend,
-		crossterm::event::{KeyCode, KeyModifiers},
-	};
+	use ratatui::{Terminal, backend::TestBackend, style::Modifier};
 	use tempfile::TempDir;
 
 	use super::*;
-	use crate::{item::Raiser, project::Project};
+	use crate::{
+		item::{ItemKind, Raiser},
+		project::Project,
+	};
 
 	/// The project that the screens here are of.
 	const ROOT: &str = "/work/harbor-app";
@@ -1396,5 +1514,102 @@ mod tests {
 		assert_eq!(screen.typed(), [(id, text)]);
 		press(&mut screen, KeyCode::Enter);
 		assert_eq!(screen.unsent(), []);
+	}
+
+	/// What the tests put on the clipboard: nothing, as it is the person's.
+	const fn no_clip(_: &str) -> bool {
+		true
+	}
+
+	/// Does something with the left button at a place.
+	fn mouse(
+		screen: &mut LedgerScreen,
+		kind: fn(MouseButton) -> MouseEventKind,
+		(column, row): (u16, u16),
+	) {
+		screen.take(Event::Mouse(MouseEvent {
+			kind: kind(MouseButton::Left),
+			column,
+			row,
+			modifiers: KeyModifiers::NONE,
+		}));
+	}
+
+	/// Dragging over an option copies it and gives no answer; Ctrl-C copies
+	/// what is marked, and ends the view only where nothing is.
+	#[test]
+	fn text_is_marked_and_copied() {
+		let (_folder, mut screen) = screen(false);
+		screen.clip = no_clip;
+		screen.show(&an_id(&screen), None);
+		let area = Rect::new(0, 0, 120, 24);
+		let window = show(&mut screen, (120, 24), area);
+		let (at, _) = *screen.places.options.first().expect("it has options");
+		thread::sleep(SURPRISE);
+		mouse(&mut screen, MouseEventKind::Down, (at.x + 4, at.y));
+		mouse(&mut screen, MouseEventKind::Drag, (at.x + 6, at.y));
+		let marked = show(&mut screen, (120, 24), area);
+		assert_ne!(marked, window);
+		assert_eq!(lines(&marked), lines(&window));
+		mouse(&mut screen, MouseEventKind::Up, (at.x + 6, at.y));
+		let is_answered = |screen: &LedgerScreen| {
+			let all = &screen.state.contents().expect("a ledger").items;
+			all.iter().any(|item| {
+				matches!(
+					&item.kind,
+					ItemKind::Decision {
+						answer: Some(_),
+						..
+					}
+				)
+			})
+		};
+		assert!(!is_answered(&screen));
+		let said = |screen: &LedgerScreen| {
+			let notice = screen.state.notice.as_ref();
+			notice.map(|it| it.0.clone()).unwrap_or_default()
+		};
+		assert_eq!(said(&screen), "Copied.");
+		assert!(screen.has_marked());
+		screen.state.notice = None;
+		let control_c = || {
+			let key = KeyCode::Char('c');
+			Event::Key(KeyEvent::new(key, KeyModifiers::CONTROL))
+		};
+		assert!(!matches!(screen.take(control_c()), Want::Leave));
+		assert_eq!(said(&screen), "Copied.");
+		assert!(!screen.has_marked());
+		assert!(matches!(screen.take(control_c()), Want::Leave));
+		// A click there is an answer still.
+		show(&mut screen, (120, 24), area);
+		mouse(&mut screen, MouseEventKind::Down, (at.x + 4, at.y));
+		mouse(&mut screen, MouseEventKind::Up, (at.x + 4, at.y));
+		assert!(is_answered(&screen));
+	}
+
+	/// In a field dragging only marks: what is on the clipboard may be what is
+	/// to be there instead.
+	#[test]
+	fn text_is_marked_in_a_field() {
+		let (_folder, mut screen) = screen(false);
+		screen.clip = no_clip;
+		screen.show(&an_id(&screen), None);
+		press(&mut screen, KeyCode::Char('r'));
+		screen.take(Event::Paste("one two".to_owned()));
+		let area = Rect::new(0, 0, 120, 24);
+		show(&mut screen, (120, 24), area);
+		let laid = screen.state.seen_field();
+		let from = (laid.left + 4, laid.area.y);
+		mouse(&mut screen, MouseEventKind::Down, from);
+		mouse(&mut screen, MouseEventKind::Drag, (from.0 + 3, from.1));
+		mouse(&mut screen, MouseEventKind::Up, (from.0 + 3, from.1));
+		assert_eq!(screen.state.marked_text(), Some("two"));
+		assert!(screen.has_marked() && screen.state.notice.is_none());
+		let window = show(&mut screen, (120, 24), area);
+		let look = |x| window[(x, from.1)].modifier;
+		assert!(look(from.0).contains(Modifier::REVERSED));
+		assert!(!look(from.0 - 1).contains(Modifier::REVERSED));
+		press(&mut screen, KeyCode::Char('x'));
+		assert_eq!(screen.state.typed()[0].1, "one x");
 	}
 }

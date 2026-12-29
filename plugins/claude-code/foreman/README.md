@@ -127,6 +127,8 @@ should have had, or with one that failed, the session is asked once why, and its
 - **`f`** flags finished work with a line of yours. The session gets it when it is free, and answers there and in the chat.
   While you type, a click puts the cursor somewhere else, Option or Ctrl with ← → goes a word, and Ctrl-Z takes back a change:
   [the same keys as in the ledger](../../../ledger-pane/README.md).
+- **Drag over text to copy it**, on every tab; `y` copies the texts of what is selected.
+  [How copying works](../../../ledger-pane/README.md#copy-text), also over SSH.
 - **`n`** puts a question to the agent, about the piece, ticket or row that is selected. It is kept in
   [the ledger](../../../ledger-pane/README.md#ask-the-agent-something-for-later), and answered there when something has landed or
   the session is idle, not at once. Begin it with `!` if it is urgent.

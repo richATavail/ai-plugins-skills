@@ -101,6 +101,9 @@ impl Shown {
 		command.env("HOME", home.path());
 		command.env("TERM", "xterm-256color");
 		command.env_remove("NO_COLOR");
+		// As over a network, where the terminal is asked to copy: the clipboard
+		// is the person's.
+		command.env("SSH_CONNECTION", "10.0.0.2 50000 10.0.0.1 22");
 		if let Some(first) = first {
 			let path = std::env::var("PATH").unwrap_or_default();
 			command.env("PATH", format!("{}:{path}", first.display()));
@@ -350,7 +353,7 @@ fn a_double_click_answers_nothing() {
 	shown.see("Something else");
 	assert_eq!(shown.place_of("Adyen").0, place.0);
 	shown.press("?");
-	shown.see("the wheel scrolls");
+	shown.see("y copies all of it");
 	assert_eq!(answers(&held), [""; 0]);
 }
 
@@ -455,7 +458,7 @@ fn a_double_click_on_an_option_answers_once() {
 	busy.execute_batch("COMMIT").expect("it is let go");
 	shown.see("answered: Adyen");
 	shown.press("?");
-	shown.see("the wheel scrolls");
+	shown.see("y copies all of it");
 	assert_eq!(answers(&held), ["Adyen"]);
 	shown.press("?");
 	shown.see("Stripe");
@@ -490,7 +493,7 @@ fn a_double_click_is_one_answer_where_nothing_moves() {
 	busy.execute_batch("COMMIT").expect("it is let go");
 	shown.see("answered: Adyen");
 	shown.press("?");
-	shown.see("the wheel scrolls");
+	shown.see("y copies all of it");
 	assert_eq!(answers(&held), ["Adyen"]);
 }
 
@@ -523,7 +526,7 @@ fn a_drag_over_an_option_answers_nothing() {
 	shown.press(&format!("\x1b[<32;{};{y}M\x1b[<0;{};{y}m", x + 4, x + 4));
 	shown.press(&format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{}m", y + 1));
 	shown.press("?");
-	shown.see("the wheel scrolls");
+	shown.see("y copies all of it");
 	assert_eq!(answers(&held), [""; 0]);
 }
 
@@ -549,7 +552,7 @@ fn the_keys_at_the_bottom_can_be_clicked() {
 	shown.press(&format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{}m", y - 1));
 	thread::sleep(STILL);
 	shown.click(shown.place_of("? help"));
-	shown.see("the wheel scrolls");
+	shown.see("y copies all of it");
 	shown.see("any key back");
 	thread::sleep(STILL);
 	shown.click(shown.place_of("any key back"));
@@ -644,7 +647,7 @@ fn a_key_let_go_after_a_change_does_nothing() {
 	thread::sleep(STILL);
 	shown.press(&button(place, false));
 	shown.press("?");
-	shown.see("the wheel scrolls");
+	shown.see("y copies all of it");
 	let items = held.ledger().contents(ROOT).expect("it reads").items;
 	let open = items.iter().filter(|item| item.is_outstanding()).count();
 	assert_eq!(open, 1);
@@ -735,7 +738,7 @@ fn a_ticket_shows_what_its_tracker_says() {
 	shown.press(INTO);
 	shown.see("Asking jira…");
 	shown.press("?");
-	shown.see("the wheel scrolls");
+	shown.see("y copies all of it");
 	shown.press("?");
 	shown.see("  * more");
 	let first = asked_about(&shown);
@@ -1749,6 +1752,65 @@ fn a_message_is_edited_until_an_agent_has_it() {
 	assert!(shown.end());
 	assert!(!all()[0].is_held);
 	assert_eq!(give(), 1);
+}
+
+/// Over a network the terminal is asked to copy, and it is not said that it
+/// did. A message that was broken to fit is whole again.
+#[test]
+fn a_message_is_copied_whole() {
+	let held = Held::new();
+	asked(&held, "Which provider?");
+	let words = "It is long and so it is broken to fit in the details, where \
+	             /tmp/a/very/long/path/that/has/no/room/on/one/line.rs is.";
+	held.ledger()
+		.put_question(&common::project(), None, words, false)
+		.expect("it is written");
+	let mut shown = Shown::new(&held.path);
+	shown.see("1 ?  0 ●");
+	shown.press("\r");
+	shown.press("L");
+	shown.see("It is long and so");
+	let copied = |shown: &mut Shown| {
+		shown.see("Given to your terminal to copy.");
+		let written = String::from_utf8_lossy(&shown.written).into_owned();
+		let start = written.rfind("\u{1b}]52;c;").expect("it is asked");
+		let text = &written[start + 7..];
+		shown.written.clear();
+		text[..text.find('\u{7}').expect("it ends")].to_owned()
+	};
+	shown.press("y");
+	let whole = copied(&mut shown);
+	shown.press("j");
+	shown.until("the notice gone", |it| !it.contents().contains("Given to"));
+	let screen = shown.screen.screen();
+	let detail = screen
+		.rows(0, 112)
+		.zip(1..)
+		.filter_map(|(line, row)| {
+			let (list, detail) = line.split_once('│')?;
+			let wide = list.chars().count() + 1;
+			let start = detail.len() - detail.trim_start().len();
+			let end = detail.trim_end().chars().count();
+			(!detail.trim().is_empty()).then_some((
+				row,
+				wide + start + 1,
+				wide + end,
+			))
+		})
+		.collect::<Vec<_>>();
+	let (first, x, _) = detail[1];
+	let after = detail.iter().rposition(|it| it.0 < first + 9);
+	let last = detail[..=after.expect("some")]
+		.windows(2)
+		.find(|two| two[0].0 >= first && two[1].0 > two[0].0 + 1)
+		.expect("an empty line follows")[0];
+	shown.press(&format!(
+		"\u{1b}[<0;{x};{first}M\u{1b}[<32;{};{}M\u{1b}[<0;{};{}m",
+		last.2, last.0, last.2, last.0
+	));
+	assert_eq!(copied(&mut shown), whole);
+	shown.press("q");
+	assert!(shown.end());
 }
 
 /// A bead is made once and only after a yes, and the question says how it

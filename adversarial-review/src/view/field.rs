@@ -2,8 +2,10 @@
 //! adversarial-review, so that a hand used to one of them knows the others.
 
 use ratatui::{
+	buffer::Buffer,
 	crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
 	layout::{Position, Rect},
+	style::Modifier,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -53,6 +55,8 @@ pub(crate) struct Field {
 	text: String,
 	/// Where the next character goes, in bytes. Always between two characters.
 	at: usize,
+	/// Where what is marked begins or ends, the place being its other end.
+	mark: Option<usize>,
 	/// What the text and the place were before each change, the last one last.
 	past: Vec<(String, usize)>,
 	/// The last change, while the next may be undone together with it.
@@ -66,6 +70,7 @@ impl Field {
 		Self {
 			text,
 			at,
+			mark: None,
 			past: Vec::new(),
 			last: None,
 		}
@@ -74,6 +79,17 @@ impl Field {
 	/// What is typed so far.
 	pub(crate) fn text(&self) -> &str {
 		&self.text
+	}
+
+	/// What is marked, from where to where; `None` where nothing is.
+	fn marked(&self) -> Option<(usize, usize)> {
+		let mark = self.mark.filter(|mark| *mark != self.at)?;
+		Some((mark.min(self.at), mark.max(self.at)))
+	}
+
+	/// The text that is marked; `None` where none is.
+	pub(crate) fn marked_text(&self) -> Option<&str> {
+		self.marked().map(|(from, to)| &self.text[from..to])
 	}
 
 	/// What stands before the place, and after it.
@@ -104,12 +120,13 @@ impl Field {
 	/// Takes the last change back.
 	fn undo(&mut self) {
 		self.last = None;
+		self.mark = None;
 		if let Some((text, at)) = self.past.pop() {
 			(self.text, self.at) = (text, at);
 		}
 	}
 
-	/// Puts text in at the place, and goes past it. Tabs become spaces and
+	/// Puts text in at the place, instead of what is marked, and goes past it. Tabs become spaces and
 	/// other characters a terminal acts on are left out: a paste may hold any.
 	pub(crate) fn insert(&mut self, text: &str) {
 		self.put(text, None);
@@ -122,13 +139,23 @@ impl Field {
 		if text.is_empty() {
 			return;
 		}
-		self.keep(change);
+		if let Some((from, to)) = self.marked() {
+			self.keep(None);
+			self.text.replace_range(from..to, "");
+			self.at = from;
+			// What is typed after it is undone with it.
+			self.last = change;
+		} else {
+			self.keep(change);
+		}
+		self.mark = None;
 		self.text.insert_str(self.at, &text);
 		self.at += text.len();
 	}
 
 	/// Takes out what is between two places, and goes there.
 	fn take_out(&mut self, from: usize, to: usize, change: Option<Change>) {
+		self.mark = None;
 		if from < to {
 			self.keep(change);
 			self.text.replace_range(from..to, "");
@@ -243,15 +270,60 @@ impl Field {
 		self.at = at;
 	}
 
-	/// Goes to where a click was, and says whether it was on the field.
+	/// Goes to where a click was, and says whether it was on the field. What is
+	/// marked by [`drag`](Self::drag) after that begins there.
 	pub(crate) fn click(&mut self, at: Position, laid: Laid) -> bool {
 		if !laid.area.contains(at) {
 			return false;
 		}
+		self.go_to_position(at, laid);
+		self.mark = Some(self.at);
+		true
+	}
+
+	/// Marks up to where the mouse was dragged, beside the field to its end
+	/// there.
+	pub(crate) fn drag(&mut self, at: Position, laid: Laid) {
+		let last = laid.area.bottom().saturating_sub(1).max(laid.area.y);
+		let at = Position::new(at.x, at.y.clamp(laid.area.y, last));
+		self.go_to_position(at, laid);
+	}
+
+	/// Goes to what is shown at this position.
+	fn go_to_position(&mut self, at: Position, laid: Laid) {
 		let line = laid.top + usize::from(at.y - laid.area.y);
 		let column = usize::from(at.x.saturating_sub(laid.left));
 		self.go_to(line, column, laid.room());
-		true
+	}
+
+	/// Shows what is marked, where the last drawing put the text.
+	pub(crate) fn show_marked(&self, screen: &mut Buffer, laid: Laid) {
+		let Some((from, to)) = self.marked() else {
+			return;
+		};
+		let (shown, _) = self.laid(laid.room());
+		let rows = usize::from(laid.area.height);
+		let lines = shown.iter().skip(laid.top).take(rows);
+		for ((start, text), y) in lines.zip(laid.area.y..) {
+			let mut taken = 0;
+			let mut at = *start;
+			for character in text.graphemes(true) {
+				let wide = width(character);
+				for column in taken..taken + wide {
+					let x = u16::try_from(column).unwrap_or(u16::MAX);
+					let x = laid.left.saturating_add(x);
+					let place = Position::new(x, y);
+					if (from..to).contains(&at)
+						&& laid.area.contains(place)
+						&& let Some(cell) = screen.cell_mut(place)
+					{
+						cell.modifier.toggle(Modifier::REVERSED);
+					}
+				}
+				taken += wide;
+				at += character.len();
+			}
+		}
 	}
 
 	/// Goes up a line as they are shown, or to the start from the first.
@@ -270,19 +342,60 @@ impl Field {
 	}
 
 	/// Does what a key does in any field, by where the last drawing put its
-	/// text. What sends the text or leaves it is for the caller.
+	/// text. What sends the text or leaves it is for the caller. Returns text
+	/// that is to be copied: with Shift the keys that go elsewhere mark what is
+	/// between, and Ctrl with `c` or `x` copies that or cuts it out.
 	///
 	/// Terminals keep some keys for themselves and send others as something
 	/// else: Option with an arrow comes from many on a Mac as Alt with `b` or
 	/// `f`, and Command with one as Ctrl with `a` or `e`. So there is more than
 	/// one key for most.
-	pub(crate) fn key(&mut self, key: KeyEvent, laid: Laid) {
+	pub(crate) fn key(&mut self, key: KeyEvent, laid: Laid) -> Option<String> {
 		let has = |modifier| key.modifiers.contains(modifier);
 		let (control, alt) =
 			(has(KeyModifiers::CONTROL), has(KeyModifiers::ALT));
 		let by_word = control || alt;
+		if control
+			&& !alt
+			&& let KeyCode::Char(letter @ ('c' | 'C' | 'x' | 'X')) = key.code
+		{
+			let (from, to) = self.marked()?;
+			let text = self.text[from..to].to_owned();
+			if letter.eq_ignore_ascii_case(&'x') {
+				self.take_out(from, to, None);
+			}
+			return Some(text);
+		}
+		if let KeyCode::Backspace | KeyCode::Delete = key.code
+			&& let Some((from, to)) = self.marked()
+		{
+			self.take_out(from, to, None);
+			return None;
+		}
 		let at = self.at;
+		let marked = self.marked();
+		let goes = matches!(
+			key.code,
+			KeyCode::Left
+				| KeyCode::Right
+				| KeyCode::Up
+				| KeyCode::Down
+				| KeyCode::Home
+				| KeyCode::End
+		);
+		if goes && has(KeyModifiers::SHIFT) {
+			self.mark = self.mark.or(Some(at));
+		} else if goes || !is_change(key) {
+			self.mark = None;
+		}
 		match key.code {
+			// To the end of what was marked, and not past it.
+			KeyCode::Left if self.mark.is_none() && marked.is_some() => {
+				self.at = marked.map_or(at, |(from, _)| from);
+			}
+			KeyCode::Right if self.mark.is_none() && marked.is_some() => {
+				self.at = marked.map_or(at, |(_, to)| to);
+			}
 			KeyCode::Enter => self.insert("\n"),
 			KeyCode::Tab => self.insert("\t"),
 			// AltGr, which types characters on many keyboards, comes as both.
@@ -329,6 +442,7 @@ impl Field {
 		if self.at != at && !is_change(key) {
 			self.last = None;
 		}
+		None
 	}
 
 	/// Takes out the character before the place.
@@ -407,6 +521,62 @@ mod tests {
 	const CONTROL: KeyModifiers = KeyModifiers::CONTROL;
 	/// See [`PLAIN`].
 	const ALT: KeyModifiers = KeyModifiers::ALT;
+
+	/// See [`PLAIN`].
+	const SHIFT: KeyModifiers = KeyModifiers::SHIFT;
+
+	#[test]
+	fn what_is_marked_is_copied_cut_or_replaced() {
+		let mut field = field_of("one |two\nthree");
+		let right = (KeyCode::Right, SHIFT);
+		after(&mut field, &[right, right]);
+		assert_eq!(field.marked_text(), Some("tw"));
+		let mut key = |code, modifiers| {
+			let key = KeyEvent::new(code, modifiers);
+			let copied = field.key(key, Laid::default());
+			(copied, shown(&field), field.marked_text().is_some())
+		};
+		let text = |text: &str| text.to_owned();
+		let copied = key(KeyCode::Char('c'), CONTROL);
+		assert_eq!(copied, (Some(text("tw")), text("one tw|o\nthree"), true));
+		// Going elsewhere leaves it at its end, and marks nothing.
+		let left = key(KeyCode::Left, PLAIN);
+		assert_eq!(left, (None, text("one |two\nthree"), false));
+		assert_eq!(key(KeyCode::Char('c'), CONTROL).0, None);
+		key(KeyCode::Right, SHIFT | ALT);
+		let cut = key(KeyCode::Char('x'), CONTROL);
+		assert_eq!(cut, (Some(text("two")), text("one |\nthree"), false));
+		assert_eq!(key(KeyCode::Char('z'), CONTROL).1, "one two|\nthree");
+		key(KeyCode::Down, SHIFT);
+		// What is typed is there instead, and all of it is undone at once.
+		key(KeyCode::Char('a'), PLAIN);
+		assert_eq!(key(KeyCode::Char('b'), PLAIN).1, "one twoab|");
+		assert_eq!(key(KeyCode::Char('z'), CONTROL).1, "one two\nthree|");
+		key(KeyCode::Home, SHIFT);
+		assert_eq!(key(KeyCode::Backspace, PLAIN).1, "one two\n|");
+	}
+
+	#[test]
+	fn dragging_marks_and_shows_it() {
+		let mut field = Field::new("支払い one two".to_owned());
+		let laid = Laid {
+			area: Rect::new(0, 1, 12, 2),
+			left: 1,
+			top: 0,
+			room: 11,
+		};
+		assert!(field.click(Position::new(3, 1), laid));
+		assert_eq!(field.marked_text(), None);
+		field.drag(Position::new(3, 9), laid);
+		assert_eq!(field.marked_text(), Some("払い one tw"));
+		let mut screen = Buffer::empty(Rect::new(0, 0, 14, 4));
+		field.show_marked(&mut screen, laid);
+		let is_marked = |x, y| screen[(x, y)].modifier == Modifier::REVERSED;
+		assert!(!is_marked(2, 1) && is_marked(3, 1) && is_marked(10, 1));
+		assert!(is_marked(1, 2) && is_marked(2, 2) && !is_marked(3, 2));
+		field.insert("x");
+		assert_eq!(shown(&field), "支x|o");
+	}
 
 	/// Each terminal has its own keys for the same.
 	#[test]

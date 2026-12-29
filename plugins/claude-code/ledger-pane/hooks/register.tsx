@@ -2461,6 +2461,20 @@ async function changeSelected($: EngineInterface, where: string, act: (question:
 const closeSelected = ($: EngineInterface): Promise<void> =>
   changeSelected($, 'closing a question', async (question, run) => ((await store.closeQuestion(run, question, now(), question.said.length)) ? `${question.id} is closed.` : null))
 
+/** y: copies the newest message of the selected question, or all of the selected item. */
+async function copySelected($: EngineInterface, item: Item | undefined): Promise<void> {
+  const question = await selectedQuestion($)
+  const texts = item === undefined ? [question?.said.at(-1)?.words] : [item.title, ...(item.kind === 'decision' ? [...item.options, item.resolution] : [item.url])]
+  const text = texts.filter(one => typeof one === 'string' && one !== '').join('\n')
+  if (text === '') return
+  try {
+    const { isCopied } = await $.ui.copy({ text })
+    $.ui.toast(isCopied ? 'Copied.' : 'Your terminal took no text to copy.')
+  } catch (error) {
+    await fail($, 'copying a text', error)
+  }
+}
+
 /** !: marks the selected question urgent, or takes that back. */
 const turnUrgent = ($: EngineInterface): Promise<void> =>
   changeSelected($, 'marking a question urgent', async (question, run) => {
@@ -3519,6 +3533,31 @@ export const register: Register = (on, options) => {
       path.tier === 'all' || Input === undefined
         ? []
         : [{ key: 'ask-agent', hotkey: 'n', label: 'ask the agent', about: 'puts down a question that the agent answers when its work allows', onPress: () => askAgent($) }]
+    const isPrompting =
+      resolving !== null ||
+      replying !== null ||
+      promoting !== null ||
+      naming !== null ||
+      picking !== null ||
+      merging !== null ||
+      clearing !== null ||
+      clearingItem !== null ||
+      takingBack !== null ||
+      asking !== null ||
+      beading !== null
+    // While something is asked, y says yes to that.
+    const copyKey: ShownKey[] =
+      isPrompting || (chosenQuestion === undefined && chosenItem === undefined)
+        ? []
+        : [
+            {
+              key: 'copy',
+              hotkey: 'y',
+              label: 'copy',
+              about: chosenItem === undefined ? 'copies the newest message' : 'copies the text of this item',
+              onPress: () => copySelected($, chosenItem),
+            },
+          ]
     const helpKey: ShownKey = isShowingHelp
       ? { hotkey: 'h', label: 'hide help', about: 'hides the list of what each key does', onPress: () => update($, helpAtom, isOn => !isOn) }
       : { hotkey: 'h', label: 'help', about: 'lists what each key shown does', onPress: () => update($, helpAtom, isOn => !isOn) }
@@ -3548,6 +3587,7 @@ export const register: Register = (on, options) => {
       isShowingSettled
         ? { hotkey: 's', label: 'hide done', about: 'hides closed questions again', onPress: () => update($, settledAtom, isOn => !isOn) }
         : { hotkey: 's', label: 'show done', about: 'shows closed questions', onPress: () => update($, settledAtom, isOn => !isOn) },
+      ...copyKey,
       ...upKey,
       helpKey,
     ]
@@ -3653,6 +3693,7 @@ export const register: Register = (on, options) => {
       // In a project that key makes a topic; there the questions' list has it.
       ...(path.tier === 'project' ? [] : askKey),
       switchKey,
+      ...copyKey,
       ...upKey,
       helpKey,
     ]
@@ -3692,18 +3733,6 @@ export const register: Register = (on, options) => {
       ledger.topics.filter(topic => topic.project === project && topic.archivedAt === null && topic.id !== except).slice(0, PICKABLE)
 
     const isReplyToClaude = replying !== null && !replying.raiser.startsWith(store.OTHER_AGENT)
-    const isPrompting =
-      resolving !== null ||
-      replying !== null ||
-      promoting !== null ||
-      naming !== null ||
-      picking !== null ||
-      merging !== null ||
-      clearing !== null ||
-      clearingItem !== null ||
-      takingBack !== null ||
-      asking !== null ||
-      beading !== null
     const prompts = (
       <Box flexDirection="column">
         {heldItem !== undefined && (

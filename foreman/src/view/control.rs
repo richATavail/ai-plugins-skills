@@ -10,6 +10,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{
 	KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
 };
@@ -145,6 +146,10 @@ pub(crate) enum Act {
 	Quit,
 	/// The same, though what was typed and not sent is lost.
 	Lose,
+	/// To put this text on the clipboard.
+	Clip(String),
+	/// The same with the texts of what is selected.
+	ClipSelected,
 	/// To send the answers that the ledger holds, and end the view.
 	SendAndLeave,
 	/// To end the view as things are.
@@ -641,6 +646,66 @@ impl Control {
 		}
 	}
 
+	/// The field that is typed in, if one is open.
+	const fn field(&self) -> Option<&Field> {
+		match &self.over {
+			Some(Over::Write { field, .. }) => Some(field),
+			Some(Over::Change(it)) => match &it.input {
+				Input::Typed(field) => Some(field),
+				Input::Picked(..) => None,
+			},
+			_ => None,
+		}
+	}
+
+	/// The same, to be changed.
+	const fn field_mut(&mut self) -> Option<&mut Field> {
+		match &mut self.over {
+			Some(Over::Write { field, .. }) => Some(field),
+			Some(Over::Change(it)) => match &mut it.input {
+				Input::Typed(field) => Some(field),
+				Input::Picked(..) => None,
+			},
+			_ => None,
+		}
+	}
+
+	/// The text that is marked in a field.
+	pub(crate) fn marked_text(&self) -> Option<&str> {
+		self.field()?.marked_text()
+	}
+
+	/// Shows on the screen what is marked in a field.
+	pub(crate) fn show_marked(&self, screen: &mut Buffer) {
+		if let Some(field) = self.field() {
+			field.show_marked(screen, self.drawn.typing);
+		}
+	}
+
+	/// Takes a click where a field may be, and says whether one is there.
+	pub(crate) fn click_field(&mut self, (x, y): (u16, u16)) -> bool {
+		let laid = self.drawn.typing;
+		let at = ratatui::layout::Position::new(x, y);
+		self.field_mut().is_some_and(|field| field.click(at, laid))
+	}
+
+	/// Marks in a field up to where the mouse was dragged.
+	pub(crate) fn drag_field(&mut self, (x, y): (u16, u16)) {
+		let laid = self.drawn.typing;
+		let at = ratatui::layout::Position::new(x, y);
+		if let Some(field) = self.field_mut() {
+			field.drag(at, laid);
+		}
+	}
+
+	/// Whether a second click here marks a word: where a click does nothing.
+	pub(crate) fn has_words(&self, (x, y): (u16, u16)) -> bool {
+		let at = ratatui::layout::Position::new(x, y);
+		self.over.is_none()
+			&& !self.drawn.places.iter().any(|(it, _)| it.contains(at))
+			&& self.key_at((x, y)).is_none()
+	}
+
 	/// Keeps what is being typed on a flag, and leaves the field.
 	pub(crate) fn leave_field(&mut self) {
 		if let Some(Over::Write { piece, field }) = &self.over {
@@ -1025,8 +1090,9 @@ impl Control {
 					return Some(Act::LookOver);
 				}
 				_ => {
-					changing.key(key, self.drawn.typing);
+					let copied = changing.key(key, self.drawn.typing);
 					self.over = Some(Over::Change(changing));
+					return copied.map(Act::Clip);
 				}
 			},
 			Over::Write { piece, mut field } => {
@@ -1053,7 +1119,11 @@ impl Control {
 							return Some(Act::Say(piece, text));
 						}
 					}
-					_ => field.key(key, self.drawn.typing),
+					_ => {
+						let copied = field.key(key, self.drawn.typing);
+						self.over = Some(Over::Write { piece, field });
+						return copied.map(Act::Clip);
+					}
 				}
 				self.over = Some(Over::Write { piece, field });
 			}
@@ -1087,7 +1157,8 @@ impl Control {
 			return None;
 		}
 		let is_control = key.modifiers.contains(KeyModifiers::CONTROL);
-		if is_control && key.code == KeyCode::Char('c') {
+		let is_marked = self.marked_text().is_some();
+		if is_control && key.code == KeyCode::Char('c') && !is_marked {
 			// Pressed again at what it asked, it is meant.
 			let is_asked = matches!(
 				self.over,
@@ -1124,6 +1195,7 @@ impl Control {
 				return Some(Act::LookOverAll);
 			}
 			KeyCode::Char('q') => return Some(Act::Quit),
+			KeyCode::Char('y') => return Some(Act::ClipSelected),
 			KeyCode::Up | KeyCode::Char('k') => self.step(-1),
 			KeyCode::Down | KeyCode::Char('j') => self.step(1),
 			KeyCode::PageUp => self.step(-PAGE.cast_signed()),
@@ -1458,6 +1530,14 @@ impl Control {
 		self.key(held.key, found)
 	}
 
+	/// Whether what is selected is at this place, where a click opens it.
+	pub(crate) fn is_selected_at(&self, (x, y): (u16, u16)) -> bool {
+		let at = ratatui::layout::Position::new(x, y);
+		let hit = self.drawn.places.iter().find(|(it, _)| it.contains(at));
+		self.over.is_none()
+			&& hit.is_some_and(|(_, key)| self.selected.as_ref() == Some(key))
+	}
+
 	/// Selects what was clicked on; a second click opens it.
 	pub(crate) fn click(
 		&mut self,
@@ -1465,18 +1545,7 @@ impl Control {
 		found: Option<&Found>,
 	) -> Option<Act> {
 		let at = ratatui::layout::Position::new(x, y);
-		if let Some(over) = &mut self.over {
-			match over {
-				Over::Write { field, .. } => {
-					field.click(at, self.drawn.typing);
-				}
-				Over::Change(it) => {
-					if let Input::Typed(field) = &mut it.input {
-						field.click(at, self.drawn.typing);
-					}
-				}
-				_ => {}
-			}
+		if self.over.is_some() {
 			return None;
 		}
 		let hit = self.drawn.places.iter().find(|(it, _)| it.contains(at));

@@ -2449,7 +2449,7 @@ fn versions() -> String {
 /// What each screen is good for, every key with what it does, and which version
 /// this is; `newer` is one that was installed since this one was started.
 fn help(newer: Option<&str>) -> Vec<Band> {
-	let keys: [(&str, &str); 27] = [
+	let keys: [(&str, &str); 28] = [
 		("← → ↑ ↓", "move, as j and k do; Tab goes to the next box"),
 		("Enter", "opens a piece, a log, a review or a question"),
 		("Esc, Backspace", "goes back"),
@@ -2472,9 +2472,14 @@ fn help(newer: Option<&str>) -> Vec<Band> {
 		       more on a flag",
 		),
 		(
+			"y, dragging",
+			"copies the texts of what is selected, or what you drag over with \
+		       the mouse; Ctrl-C copies that once more",
+		),
+		(
 			"in a text",
 			"Alt or Ctrl with ← → goes a word, with Backspace deletes one; \
-		       Ctrl-Z undoes",
+		       Shift marks, Ctrl-C copies, Ctrl-X cuts, Ctrl-Z undoes",
 		),
 		("c", "closes a flag"),
 		(

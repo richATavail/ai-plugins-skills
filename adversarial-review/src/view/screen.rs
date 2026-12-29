@@ -17,11 +17,15 @@ use jiff::tz::TimeZone;
 use ratatui::{
 	Frame,
 	crossterm::event::{
-		Event, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind,
+		Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton,
+		MouseEvent, MouseEventKind,
 	},
 	layout::{Position, Rect},
 };
-use tool_screen::{NOW, Screen, Unsent, Want, is_begun};
+use tool_screen::{
+	NOW, Screen, Unsent, Want, clip, is_begun,
+	select::{Marked, Marking, set_in},
+};
 
 use super::{
 	code::Code,
@@ -30,7 +34,9 @@ use super::{
 	looks::{Looks, Mistake, as_text},
 	new::{self, Changes, Kind, Other, Picked, Size},
 	reviews::Reader,
-	state::{About, Act, Done, Key, Over, Place, SURPRISE, State, Verdict},
+	state::{
+		About, Act, Done, Key, Mode, Over, Place, SURPRISE, State, Verdict,
+	},
 	tree,
 };
 use crate::{
@@ -142,6 +148,7 @@ fn perform(run: &Path, act: &Act) -> Result<Done, String> {
 	Ok(match act {
 		// These are done elsewhere.
 		Act::Quit
+		| Act::Copy(_)
 		| Act::Open(_)
 		| Act::Give(..)
 		| Act::TakeBack
@@ -259,6 +266,16 @@ pub struct ReviewsScreen {
 	pressed: Option<(Instant, Position, usize)>,
 	/// The key of the line of keys that the button was pressed on, likewise.
 	pressed_key: Option<HeldKey>,
+	/// Where the button was pressed on what a click opens, and what was selected
+	/// then: it may be the start of marking its text.
+	opening: Option<(Position, Option<Key>)>,
+	/// The text that is marked, but for what is in a field.
+	marking: Marking,
+	/// Whether the button is down on the text of a field.
+	is_in_field: bool,
+	/// Puts text on the clipboard, and says whether it is sure to be there.
+	/// The tests leave the person's alone.
+	clip: fn(&str) -> bool,
 	/// Since when the line of keys has been as it is.
 	keys_still: Instant,
 	/// When which option was last clicked.
@@ -324,6 +341,10 @@ impl ReviewsScreen {
 			still: Instant::now(),
 			pressed: None,
 			pressed_key: None,
+			opening: None,
+			marking: Marking::default(),
+			is_in_field: false,
+			clip: clip::copy,
 			keys_still: Instant::now(),
 			chosen: None,
 			looked: Instant::now(),
@@ -658,7 +679,7 @@ impl ReviewsScreen {
 			(Other::Start, None) => {
 				Done::No("Claude Code is not there any more.".to_owned())
 			}
-			(Other::Copy, _) if command::copy(&line) => {
+			(Other::Copy, _) if (self.clip)(&line) => {
 				Done::Yes("Copied. Paste it in a Claude chat.".to_owned())
 			}
 			(Other::Copy, _) => Done::Yes(
@@ -727,6 +748,10 @@ impl ReviewsScreen {
 	fn act(&mut self, act: &Act) -> bool {
 		match act {
 			Act::Quit => return false,
+			Act::Copy(text) => {
+				self.copy(text);
+				return true;
+			}
 			Act::Open(finding) => {
 				self.open(finding.file.clone(), finding.line);
 				return true;
@@ -776,9 +801,68 @@ impl ReviewsScreen {
 		true
 	}
 
+	/// Copies a text, and says so.
+	fn copy(&mut self, text: &str) {
+		let words = clip::said((self.clip)(text));
+		self.state.notice = Some((words.to_owned(), false));
+	}
+
+	/// Whether a second click here marks a word: where a click does nothing
+	/// else.
+	fn has_words(&self, at: Position) -> bool {
+		let line = usize::from(at.y.saturating_sub(self.places.list.y));
+		let is_beneath = self.places.list.contains(at)
+			&& self.places.rows.get(line) == Some(&None);
+		let beside = [self.places.detail, self.places.code_text];
+		let is_beside = beside.iter().flatten().any(|it| it.contains(at));
+		(is_beneath || is_beside)
+			&& self.option_at(at).is_none()
+			&& self.key_at(at).is_none()
+	}
+
+	/// Takes what the mouse did where it marks text. Returns whether that was
+	/// all it did.
+	fn mark(&mut self, event: MouseEvent) -> bool {
+		let at = Position::new(event.column, event.row);
+		match event.kind {
+			MouseEventKind::Down(MouseButton::Left) => {
+				self.is_in_field = self.state.click_field(at);
+				if self.is_in_field {
+					self.marking.clear();
+					return true;
+				}
+			}
+			MouseEventKind::Drag(MouseButton::Left) if self.is_in_field => {
+				self.state.drag_field(at);
+				return true;
+			}
+			MouseEventKind::Up(MouseButton::Left) if self.is_in_field => {
+				self.is_in_field = false;
+				return true;
+			}
+			_ => {}
+		}
+		let has_words = self.has_words(at);
+		let state = &self.state;
+		let done = self.marking.mouse(event, has_words, || state.texts());
+		if done == Marked::Nothing {
+			return false;
+		}
+		// It is no click on what was there.
+		(self.pressed, self.pressed_key) = (None, None);
+		self.opening = None;
+		if let Marked::Copy(text) = done {
+			self.copy(&text);
+		}
+		true
+	}
+
 	/// Takes what the mouse did, on what is under it, and returns what is to be
 	/// done.
 	fn mouse(&mut self, event: MouseEvent) -> Option<Act> {
+		if self.mark(event) {
+			return None;
+		}
 		let at = Position::new(event.column, event.row);
 		let is_at =
 			|place: Option<Rect>| place.is_some_and(|place| place.contains(at));
@@ -831,9 +915,7 @@ impl ReviewsScreen {
 	/// key of the line of keys pressed, only when it is let go there.
 	fn press(&mut self, at: Position) {
 		self.pressed = None;
-		if self.state.click_field(at) {
-			return;
-		}
+		self.opening = None;
 		// Another key may have taken the place of the one clicked first, even
 		// the one that says yes to what that one asks: the second click of a
 		// double one is not for it.
@@ -859,10 +941,42 @@ impl ReviewsScreen {
 		} else if let Some(tier) = trail.position(|one| one.contains(at)) {
 			self.state.click_trail(tier);
 		} else if self.places.list.contains(at) {
-			let line = usize::from(at.y - self.places.list.y);
-			if let Some(Some(row)) = self.places.rows.get(line) {
-				self.state.click(*row);
+			let selected = self.state.selected;
+			let is_picking = self.state.is_picking();
+			match self.row_at(at) {
+				Some(row) if row != selected || is_picking => {
+					self.state.click(row);
+				}
+				Some(_) => {
+					self.opening = Some((at, self.state.selected_key()));
+				}
+				None => {}
 			}
+		}
+	}
+
+	/// The row at this place of the list.
+	fn row_at(&self, at: Position) -> Option<usize> {
+		let list = self.places.list;
+		let line = usize::from(at.y.checked_sub(list.y)?);
+		let row = self.places.rows.get(line).filter(|_| list.contains(at));
+		row.copied().flatten()
+	}
+
+	/// Takes the button let go on the row that it was pressed on, which was
+	/// selected then: a click goes into it.
+	fn go_in(&mut self, at: Position) {
+		let Some((from, before)) = self.opening.take() else {
+			return;
+		};
+		let row = self.row_at(at);
+		let is_it = from.y == at.y
+			&& from.x.abs_diff(at.x) <= 1
+			&& self.state.selected_key() == before;
+		if let Some(row) =
+			row.filter(|row| is_it && *row == self.state.selected)
+		{
+			self.state.click(row);
 		}
 	}
 
@@ -873,7 +987,10 @@ impl ReviewsScreen {
 		if let Some(key) = self.pressed_key.take() {
 			return self.release_key(at, &key);
 		}
-		let (when, from, option) = self.pressed.take()?;
+		let Some((when, from, option)) = self.pressed.take() else {
+			self.go_in(at);
+			return None;
+		};
 		if self.still > when {
 			self.state.is_refused = true;
 			return None;
@@ -942,7 +1059,14 @@ impl Screen for ReviewsScreen {
 		let act = match event {
 			// Windows reports a key's release as well.
 			Event::Key(key) if key.kind != KeyEventKind::Release => {
-				self.state.key(key)
+				let text = self.marking.text(&self.state.texts());
+				let is_copy = key.code == KeyCode::Char('c')
+					&& key.modifiers.contains(KeyModifiers::CONTROL);
+				if self.marking.clear() && is_copy {
+					Some(Act::Copy(text))
+				} else {
+					self.state.key(key)
+				}
 			}
 			Event::Mouse(event) => self.mouse(event),
 			Event::Paste(text) => {
@@ -969,7 +1093,16 @@ impl Screen for ReviewsScreen {
 		self.look_at_code();
 		let places =
 			draw(frame, area, &self.state, &self.looks, &self.mistakes);
+		let parts = [
+			Some(places.list),
+			places.detail.map(|it| set_in(it, 2)),
+			places.code_text,
+		];
+		let is_there = !matches!(self.state.mode, Mode::Help | Mode::Sums);
+		let parts = parts.into_iter().flatten().filter(|_| is_there);
+		self.marking.draw(frame.buffer_mut(), parts.collect());
 		let is_other = self.state.saw(places.seen);
+		self.state.show_marked(frame.buffer_mut());
 		if (&places.options, &places.asked)
 			!= (&self.places.options, &self.places.asked)
 		{
@@ -992,6 +1125,10 @@ impl Screen for ReviewsScreen {
 
 	fn is_writing(&self) -> bool {
 		self.state.is_writing()
+	}
+
+	fn has_marked(&self) -> bool {
+		self.marking.is_any() || self.state.marked_text().is_some()
 	}
 
 	fn unsent(&self) -> Vec<Unsent> {

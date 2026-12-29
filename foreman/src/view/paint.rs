@@ -247,6 +247,8 @@ pub(crate) struct Drawn {
 	pub(crate) grid: Grid,
 	/// How far the whole is scrolled.
 	pub(crate) scroll: u16,
+	/// What is within each box, where text can be marked.
+	pub(crate) parts: Vec<Rect>,
 	/// Where the cursor is.
 	pub(crate) cursor: Option<Position>,
 	/// Where the text of a field is.
@@ -335,6 +337,8 @@ struct Painter<'a> {
 	places: Vec<(Rect, Key)>,
 	/// Where the texts went that stand for a key.
 	presses: Vec<(Rect, KeyEvent)>,
+	/// What is within each box.
+	parts: Vec<Rect>,
 }
 
 impl Painter<'_> {
@@ -459,6 +463,12 @@ impl Painter<'_> {
 			let hint = part(hint, &panel.hint.marks);
 			self.parts((x, at.y), inner, &[hint], style);
 		}
+		self.parts.push(Rect::new(
+			at.x + 2,
+			at.y + 1,
+			at.width - 4,
+			at.height - 2,
+		));
 		let room = usize::from(at.height) - 2;
 		let from = self.first_row(panel, room);
 		let shown = panel.rows.iter().skip(from).take(room);
@@ -547,6 +557,7 @@ pub(crate) fn line(
 		selected: None,
 		places: Vec::new(),
 		presses: Vec::new(),
+		parts: Vec::new(),
 	};
 	painter.line(at, area, row);
 }
@@ -586,6 +597,7 @@ pub(crate) fn draw(
 		selected,
 		places: Vec::new(),
 		presses: Vec::new(),
+		parts: Vec::new(),
 	};
 	let mut y = 0;
 	for (band, height) in bands.iter().zip(&heights) {
@@ -615,7 +627,7 @@ pub(crate) fn draw(
 		}
 		y += height;
 	}
-	let mut places = painter.places;
+	let (mut places, mut parts) = (painter.places, painter.parts);
 	let of_selected = places
 		.iter()
 		.filter(|(_, key)| Some(key) == selected)
@@ -642,12 +654,19 @@ pub(crate) fn draw(
 	for (at, _) in &mut places {
 		at.y = at.y - scroll + 1;
 	}
+	let seen = Rect::new(0, scroll, all.width, room);
+	for at in &mut parts {
+		*at = at.intersection(seen);
+		at.y = at.y.saturating_sub(scroll) + 1;
+	}
+	parts.retain(|at| !at.is_empty());
 	let mut painter = Painter {
 		looks,
 		buffer,
 		selected: None,
 		places: Vec::new(),
 		presses: Vec::new(),
+		parts: Vec::new(),
 	};
 	let line = |y| Rect::new(all.x, y, all.width, 1);
 	painter.line(line(0), Tag::Top, &sheet.top);
@@ -665,6 +684,7 @@ pub(crate) fn draw(
 	Drawn {
 		places,
 		presses: painter.presses,
+		parts,
 		grid: grid(&bands),
 		scroll,
 		cursor,

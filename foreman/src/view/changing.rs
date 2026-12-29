@@ -137,13 +137,13 @@ impl Changing {
 		}
 	}
 
-	/// Does what a key does but Enter and Esc.
-	pub(crate) fn key(&mut self, key: KeyEvent, laid: Laid) {
+	/// Does what a key does but Enter and Esc. Returns text to be copied.
+	pub(crate) fn key(&mut self, key: KeyEvent, laid: Laid) -> Option<String> {
 		self.wrong = None;
 		match (key.code, &mut self.input) {
 			(KeyCode::Tab, _) => self.turn(false),
 			(KeyCode::BackTab, _) => self.turn(true),
-			(_, Input::Typed(field)) => field.key(key, laid),
+			(_, Input::Typed(field)) => return field.key(key, laid),
 			(KeyCode::Right, Input::Picked(all, at)) => {
 				*at = (*at + 1) % all.len();
 			}
@@ -152,6 +152,7 @@ impl Changing {
 			}
 			_ => {}
 		}
+		None
 	}
 
 	/// Those to pick from, that which is picked in brackets.

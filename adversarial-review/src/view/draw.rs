@@ -10,6 +10,7 @@ use ratatui::{
 	style::Style,
 	text::{Line, Span},
 };
+use tool_screen::select::set_in as set_in_part;
 
 use super::{
 	code::Code,
@@ -73,6 +74,8 @@ pub(crate) struct Places {
 	pub(crate) detail: Option<Rect>,
 	/// Where the code is, when it is across the bottom.
 	pub(crate) code: Option<Rect>,
+	/// Where its text is, without the numbers of its lines.
+	pub(crate) code_text: Option<Rect>,
 	/// Where what a number does is said, each with its number.
 	pub(crate) options: Vec<(Rect, usize)>,
 	/// What the numbers are for: the finding as it is shown, or the chats.
@@ -383,7 +386,7 @@ fn group(finding: &Finding) -> (&'static str, Tag) {
 }
 
 /// Where a finding is, as `file:line`; `None` when it is in no one place.
-fn place(finding: &Finding) -> Option<String> {
+pub(super) fn place(finding: &Finding) -> Option<String> {
 	let file = plain_line(&finding.file);
 	if file.is_empty() {
 		return None;
@@ -1226,13 +1229,10 @@ const HELP: [(&str, &str); 20] = [
 	("s", "show or hide what is done"),
 	("v", "put the details beside the list, or beneath the row"),
 	("esc", "go back a step; what is typed is kept"),
+	("in a field", "shift-← marks, ctrl-c, ctrl-x; ctrl-z undo"),
 	(
-		"in a field",
-		"alt-enter new line, alt-← by words, ctrl-z undo",
-	),
-	(
-		"mouse",
-		"click to select, open, decide or go up; the wheel scrolls",
+		"mouse, y",
+		"drag to copy what is marked; y copies all of a finding",
 	),
 	("$", "what the reviews cost, beside what they found"),
 	("?", "this list"),
@@ -2109,6 +2109,16 @@ fn draw_code(
 	let rows = usize::from(part.at.height).saturating_sub(2);
 	places.seen.code = code.from(rows, state.code_from);
 	let lines = code_lines(code, rows, state.code_from, room);
+	let number = lines.last().and_then(|line| line.first());
+	let number = number.filter(|_| code.lines.is_ok());
+	let number = 1 + number.map_or(0, |(text, _)| width(text));
+	let below = Rect {
+		y: part.at.y + 2.min(part.at.height),
+		height: part.at.height.saturating_sub(2),
+		..part.at
+	};
+	let number = u16::try_from(number).unwrap_or(u16::MAX);
+	places.code_text = Some(set_in_part(below, number));
 	for (y, line) in lines.into_iter().take(rows).enumerate() {
 		// The mark stands out to the left of the numbers.
 		part.line(y + 2, &set_in(line, " "), &[]);

@@ -24,7 +24,7 @@ use ratatui::{
 		event::{
 			DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste,
 			EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
-			MouseButton, MouseEventKind,
+			MouseButton, MouseEvent, MouseEventKind,
 		},
 		execute,
 		style::Print,
@@ -33,7 +33,10 @@ use ratatui::{
 	layout::Rect,
 	widgets::Paragraph,
 };
-use tool_screen::{NOW, Waiting, Want, is_seen};
+use tool_screen::{
+	NOW, Waiting, Want, clip, is_seen,
+	select::{Marked, Marking},
+};
 
 use super::{
 	changing,
@@ -199,6 +202,13 @@ struct Running {
 	tabs: Tabs,
 	/// Whether the mouse's button was last pressed on the line of tabs.
 	is_on_line: bool,
+	/// Where the button was pressed on what a click opens, and what was selected
+	/// then: it may be the start of marking its text.
+	opening: Option<((u16, u16), Option<paint::Key>)>,
+	/// The text that is marked, but for what is in a field.
+	marking: Marking,
+	/// Whether the button is down on the text of a field.
+	is_in_field: bool,
 	/// Whether another program has the terminal.
 	is_away: Arc<AtomicBool>,
 	/// Whether one had it since the last event.
@@ -477,6 +487,55 @@ impl Running {
 		texts(&self.control, self.found.as_ref(), &sheet)
 	}
 
+	/// Copies a text, and says so.
+	fn clip(&mut self, text: &str) {
+		self.control.say(clip::said(clip::copy(text)), false);
+	}
+
+	/// The texts of what is shown, by which lines broken to fit are whole again
+	/// when they are copied.
+	fn whole_texts(&self) -> Vec<String> {
+		let (mut texts, all) = self.texts();
+		texts.extend(all);
+		texts.iter().map(|text| crate::text::plain(text)).collect()
+	}
+
+	/// Takes what the mouse did where it marks text. Returns whether that was
+	/// all it did.
+	fn mark(&mut self, event: MouseEvent) -> bool {
+		let at = (event.column, event.row);
+		match event.kind {
+			MouseEventKind::Down(MouseButton::Left) => {
+				self.is_in_field = self.control.click_field(at);
+				if self.is_in_field {
+					self.marking.clear();
+					return true;
+				}
+			}
+			MouseEventKind::Drag(MouseButton::Left) if self.is_in_field => {
+				self.control.drag_field(at);
+				return true;
+			}
+			MouseEventKind::Up(MouseButton::Left) if self.is_in_field => {
+				self.is_in_field = false;
+				return true;
+			}
+			_ => {}
+		}
+		let has_words = self.control.has_words(at);
+		let mut marking = mem::take(&mut self.marking);
+		let done = marking.mouse(event, has_words, || self.whole_texts());
+		self.marking = marking;
+		if done == Marked::Nothing {
+			return false;
+		}
+		self.opening = None;
+		if let Marked::Copy(text) = &done {
+			self.clip(text);
+		}
+		true
+	}
+
 	/// Looks beside the view for the files that are named where the person is.
 	fn find_named(&mut self) {
 		let (own, all) = self.texts();
@@ -692,6 +751,9 @@ impl Running {
 			}
 			break;
 		}
+		let parts = self.control.drawn.parts.clone();
+		self.marking.draw(&mut self.screen, parts);
+		self.control.show_marked(&mut self.screen);
 		for (row, from) in area.rows().zip(own_rows(&self.screen)) {
 			for (at, cell) in row.columns().zip(from) {
 				frame.buffer_mut()[(at.x, at.y)].clone_from(cell);
@@ -1054,6 +1116,17 @@ impl Running {
 				self.open_file(place);
 				return Ok(true);
 			}
+			Act::Clip(text) => {
+				self.clip(&text);
+				return Ok(true);
+			}
+			Act::ClipSelected => {
+				let (texts, _) = self.texts();
+				if !texts.is_empty() {
+					self.clip(&texts.join("\n"));
+				}
+				return Ok(true);
+			}
 			Act::LookOver => {
 				self.look_over();
 				return Ok(true);
@@ -1231,7 +1304,9 @@ impl Running {
 				let is_own = self.tabs.at() == At::Foreman;
 				match key.code {
 					// The end of all of it, whatever is shown.
-					KeyCode::Char('c') if is_control && !is_own => {
+					KeyCode::Char('c')
+						if is_control && !is_own && !self.tabs.has_marked() =>
+					{
 						let goes_on = self.act(Act::Quit, terminal)?;
 						return Ok(if goes_on {
 							Next::Draw
@@ -1324,6 +1399,24 @@ impl Running {
 		Ok(next)
 	}
 
+	/// Takes the button let go here: on a key at the foot, or where it was
+	/// pressed on a file that is named, or on the row that was selected then.
+	fn let_go(&mut self, at: (u16, u16)) -> Option<Act> {
+		let found = self.found.as_ref();
+		let Some((from, before)) = self.opening.take() else {
+			return self.control.release(at, found);
+		};
+		if from.1 != at.1
+			|| from.0.abs_diff(at.0) > 1
+			|| self.click_file(at)
+			|| self.control.selected != before
+			|| !self.control.is_selected_at(at)
+		{
+			return None;
+		}
+		self.control.click(at, self.found.as_ref())
+	}
+
 	/// Takes one event for this program's own screen.
 	fn take_own(
 		&mut self,
@@ -1332,28 +1425,44 @@ impl Running {
 	) -> io::Result<Next> {
 		let is_seen = is_seen(&event);
 		let act = match event {
-			Event::Key(key) => self.control.key(key, self.found.as_ref()),
+			Event::Key(key) if key.kind != KeyEventKind::Release => {
+				let is_copy = key.code == KeyCode::Char('c')
+					&& key.modifiers.contains(KeyModifiers::CONTROL);
+				let text = if is_copy && self.marking.is_any() {
+					self.marking.text(&self.whole_texts())
+				} else {
+					String::new()
+				};
+				if self.marking.clear() && is_copy {
+					Some(Act::Clip(text))
+				} else {
+					self.control.key(key, self.found.as_ref())
+				}
+			}
 			Event::Paste(text) => {
 				self.control.paste(&text);
 				None
 			}
+			Event::Mouse(mouse) if self.mark(mouse) => None,
 			Event::Mouse(mouse) => match mouse.kind {
 				MouseEventKind::Down(MouseButton::Left)
 					if self.control.press((mouse.column, mouse.row)) =>
 				{
+					self.opening = None;
 					None
 				}
-				MouseEventKind::Up(MouseButton::Left) => self
-					.control
-					.release((mouse.column, mouse.row), self.found.as_ref()),
-				MouseEventKind::Down(MouseButton::Left)
-					if self.click_file((mouse.column, mouse.row)) =>
-				{
-					None
+				MouseEventKind::Up(MouseButton::Left) => {
+					self.let_go((mouse.column, mouse.row))
 				}
-				MouseEventKind::Down(MouseButton::Left) => self
-					.control
-					.click((mouse.column, mouse.row), self.found.as_ref()),
+				MouseEventKind::Down(MouseButton::Left) => {
+					let at = (mouse.column, mouse.row);
+					self.opening = Some((at, self.control.selected.clone()));
+					if self.control.is_selected_at(at) {
+						None
+					} else {
+						self.control.click(at, self.found.as_ref())
+					}
+				}
 				MouseEventKind::ScrollDown => {
 					self.control.wheel(true);
 					None
@@ -1558,6 +1667,9 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 		screen: Buffer::default(),
 		tabs,
 		is_on_line: false,
+		opening: None,
+		marking: Marking::default(),
+		is_in_field: false,
 		is_away: Arc::clone(&is_away),
 		has_lent: false,
 		looks: Looks::default(),

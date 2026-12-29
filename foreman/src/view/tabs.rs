@@ -521,6 +521,12 @@ impl Tabs {
 				.unwrap_or(false)
 	}
 
+	/// Whether text is marked in the tab that is shown.
+	pub(crate) fn has_marked(&self) -> bool {
+		let has = |kept| Self::ask(kept, |it| it.screen().has_marked());
+		self.is_seen() && self.shown().and_then(has).unwrap_or(false)
+	}
+
 	/// Gives the shown tool an event, and says what it wants.
 	pub(crate) fn take(&mut self, event: Event) -> Asks {
 		if self.is_seen() {
@@ -819,6 +825,10 @@ mod tests {
 
 		fn is_writing(&self) -> bool {
 			!self.text.is_empty()
+		}
+
+		fn has_marked(&self) -> bool {
+			false
 		}
 
 		fn unsent(&self) -> Vec<Unsent> {

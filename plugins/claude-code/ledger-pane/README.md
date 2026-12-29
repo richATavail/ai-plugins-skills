@@ -383,6 +383,7 @@ in the pane instead of filling the prompt box.
 | `p` | decision | Promote to a `bd` decision bead, after a `y` to confirm |
 | `n` | project (its topics listed) | New topic |
 | `l` | anywhere in a project | Your questions for Claude, and back to the items |
+| `y` | item or question | Copy its text; of a question the newest message |
 | `n`, `r`, `e`, `c`, `!`, `p` | your questions for Claude | Ask, reply, edit your last message while no agent has it, close, urgent or not, make a bead |
 | `t` | session row, or the session shown | `add to topic` for an Unsorted session; `move to topic` for one in a topic, to another or back to Unsorted. Typing a name makes a new topic |
 | `e` | topic or session | Rename |

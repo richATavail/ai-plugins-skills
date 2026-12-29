@@ -944,11 +944,11 @@ const HELP: [(&str, &str); 20] = [
 	("l, L", "the next tab, or the one before"),
 	("s, i", "show or hide what is done; fold a project"),
 	("v", "details beside the list, or beneath the row"),
+	("in a field", "shift-← marks, ctrl-c, ctrl-x; ctrl-z undo"),
 	(
-		"in a field",
-		"alt-enter new line, alt-← by words, ctrl-z undo",
+		"mouse, y",
+		"drag to copy what is marked; y copies all of it",
 	),
-	("mouse", "a click opens or answers; the wheel scrolls"),
 	("q, ctrl-c", "quit"),
 ];
 
