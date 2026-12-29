@@ -17,6 +17,7 @@ use crate::{
 	agent_notes::{self, AgentNote},
 	cleanup::{self, Age},
 	happened::{self, Event},
+	install,
 	job::{self, Job},
 	line,
 	link::{
@@ -111,6 +112,9 @@ pub(crate) struct Found {
 	pub(crate) sizes: (u64, u64),
 	/// What the computer is busy with, once that is asked for and measured.
 	pub(crate) load: Option<Load>,
+	/// The version of a newer foreman that stands in this one's place, once
+	/// the help is open.
+	pub(crate) newer: Option<String>,
 }
 
 /// A plan in the list of the project's.
@@ -139,6 +143,8 @@ pub(crate) struct Wanted {
 	pub(crate) cleans: Option<Age>,
 	/// Whether it is wanted what the computer is busy with.
 	pub(crate) weighs: bool,
+	/// Whether it is wanted if a newer foreman stands in this one's place.
+	pub(crate) helps: bool,
 }
 
 /// What looking came to: of what was wanted, or why there is nothing.
@@ -330,6 +336,7 @@ fn look(
 	Ok(Found {
 		cleanup,
 		load: None,
+		newer: None,
 		retired,
 		events: happened::last(read, project, None, EVENTS)?,
 		sessions,
@@ -407,6 +414,7 @@ pub(crate) fn follow(
 		let mut tickets = Tickets::default();
 		let mut known = Memory::default();
 		let mut scale: Option<Scale> = None;
+		let mut newer: Option<Option<String>> = None;
 		loop {
 			let begun = Instant::now();
 			let titles = tickets.of(&record, &wanted);
@@ -426,6 +434,14 @@ pub(crate) fn follow(
 					}
 				}
 				found.load = scale.as_mut().map(|it| it.look(&home, jobs));
+			}
+			if !wanted.helps {
+				newer = None;
+			} else if let Ok(found) = &mut found {
+				// Asked once each time that the help is opened.
+				found
+					.newer
+					.clone_from(newer.get_or_insert_with(install::newer));
 			}
 			if tell.send((wanted.clone(), found)).is_err() {
 				return;

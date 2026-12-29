@@ -1,6 +1,6 @@
 //! What each screen shows, told as rows and boxes.
 
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, iter, path::PathBuf};
 
 use ratatui::{
 	crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
@@ -2424,8 +2424,19 @@ const SCREENS: [(&str, &str); 10] = [
 	),
 ];
 
-/// What each screen is good for, and every key with what it does.
-fn help() -> Vec<Band> {
+/// The versions of the programs in this one, as the help names them.
+fn versions() -> String {
+	format!(
+		" foreman {} · ledger {} · reviews {}",
+		env!("CARGO_PKG_VERSION"),
+		ledger_pane::VERSION,
+		adversarial_review::VERSION
+	)
+}
+
+/// What each screen is good for, every key with what it does, and which version
+/// this is; `newer` is one that was installed since this one was started.
+fn help(newer: Option<&str>) -> Vec<Band> {
 	let keys: [(&str, &str); 27] = [
 		("← → ↑ ↓", "move; Tab goes to the next box"),
 		("Enter", "opens a piece, a log, a review or a question"),
@@ -2503,7 +2514,15 @@ fn help() -> Vec<Band> {
 		};
 		of.iter().enumerate().map(row).collect()
 	};
-	vec![
+	let newer = newer.map(|version| {
+		let words = format!(
+			" foreman {version} is installed, and this view is still the one \
+			 before. Close it and open it again."
+		);
+		Band::Bare(Row::plain(vec![part(words, &[Tag::Waiting])]))
+	});
+	let version = Band::Bare(Row::plain(vec![muted(versions())]));
+	let all = vec![
 		Band::Boxes(vec![panel(
 			"Where to look",
 			Tag::Heading,
@@ -2514,7 +2533,8 @@ fn help() -> Vec<Band> {
 			grows: true,
 			..panel("Keys", Tag::Heading, "", rows(&keys, SCREENS.len()))
 		}]),
-	]
+	];
+	iter::once(version).chain(newer).chain(all).collect()
 }
 
 /// A key as the foot names it, with what it does, and the key itself; `None`
@@ -2919,7 +2939,7 @@ pub(crate) fn sheet(
 	};
 	let mut place = place.to_owned();
 	sheet.bands = match (&control.screen, found) {
-		(Screen::Help, _) => help(),
+		(Screen::Help, found) => help(found.and_then(|it| it.newer.as_deref())),
 		(Screen::Log { lines, .. }, _) => {
 			let rows = lines.iter().enumerate().map(|(at, line)| {
 				Row::of(&Key::Line(at), vec![bare(line)], Vec::new())

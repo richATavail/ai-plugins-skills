@@ -136,7 +136,7 @@ should have had, or with one that failed, the session is asked once why, and its
 - **It shows the topic of the work at hand**: the one that the coordinating session is in, and what a piece waits for. A line says how
   much is left out, by topic, and `T` shows all.
 - **What work costs** is shown where [Claude is billed by use](#what-work-costs).
-- `g` shows [the plan](#the-plan), `s` what happened and your standing approvals, `p` the sessions, `P` other projects, `m` [this computer](#what-the-computer-is-busy-with), `?` every key.
+- `g` shows [the plan](#the-plan), `s` what happened and your standing approvals, `p` the sessions, `P` other projects, `m` [this computer](#what-the-computer-is-busy-with), `?` every key and the versions, also whether a newer foreman was installed since you opened the view.
 
 It fits a window of 40 by 8 and up; `v` puts the boxes side by side or one above the other.
 

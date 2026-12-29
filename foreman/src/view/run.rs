@@ -614,6 +614,7 @@ impl Running {
 				self.control.screen,
 				Screen::Load | Screen::Programs(_)
 			),
+			helps: self.control.screen == Screen::Help,
 		};
 		if wanted != self.wanted {
 			self.wanted = wanted;
@@ -963,6 +964,7 @@ impl Running {
 					lists_plans: false,
 					cleans: None,
 					weighs: false,
+					helps: false,
 				};
 				self.found = None;
 				self.control.at_project(&self.wanted.project);
@@ -1373,6 +1375,7 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 		lists_plans: false,
 		cleans: None,
 		weighs: false,
+		helps: false,
 	};
 	let (ask, told) =
 		found::follow(home.to_owned(), record.clone(), wanted.clone());

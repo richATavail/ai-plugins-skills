@@ -273,6 +273,8 @@ let shownFiles: string | null = null
 let applying: Promise<unknown> = Promise.resolve()
 // The session's looks for what others wrote, and whether one is under way.
 let looks: Timer | null = null
+// The plugin's version, for the help; empty while it is not known.
+let ownVersion = ''
 // The row the focus ring waits to move onto, and what tells it that the pane
 // is being drawn with that row selected.
 let awaitedRow: { key: RowKey; tell: () => void } | null = null
@@ -363,6 +365,17 @@ function runner($: EngineInterface): Runner {
 
 /** A folder's path as the ledger writes it, however the host or git gave it. */
 const written = (path: string): string => (onWindows ? windowsPath(path) : path)
+
+/** The version of this plugin, by its own manifest; empty where that cannot be read. */
+const versionOf = async ($: EngineInterface): Promise<string> => {
+  try {
+    const { version } = JSON.parse(String(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`))) as { version?: unknown }
+
+    return typeof version === 'string' ? version : ''
+  } catch {
+    return ''
+  }
+}
 
 /** The session's root, as the ledger writes it. */
 const rootOf = async ($: EngineInterface): Promise<string> => written(await $.session.root())
@@ -715,6 +728,7 @@ async function start($: EngineInterface, retentionDays: number): Promise<void> {
     return
   }
   programPath = `${$.plugin.root}/${build}`
+  ownVersion = await versionOf($)
   onWindows = isWindows(machine)
   const home = await personsHome($, onWindows)
   if (home === undefined) {
@@ -3551,6 +3565,7 @@ export const register: Register = (on, options) => {
             </Box>
           ))}
         </Box>
+        {isShowingHelp && ownVersion !== '' && <Text dimColor>{`ledger-pane ${ownVersion}`}</Text>}
         {isShowingHelp
           ? shownKeys.map(shown => (
               <Box key={`help-${shown.hotkey}`}>

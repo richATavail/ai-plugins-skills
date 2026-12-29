@@ -188,6 +188,24 @@ fn version_of(program: &Path, folder: &Path) -> Option<String> {
 	Some(String::from_utf8_lossy(&said[..count]).into_owned())
 }
 
+/// The version of the program that stands where this one was started from, once
+/// that is a newer one, as after an update of the plugin: this one goes on as
+/// it is until it is started again.
+pub(crate) fn newer() -> Option<String> {
+	let path = env::current_exe().ok()?;
+	newer_at(&path)
+}
+
+/// The version of the program at `path`, where it is newer than this one.
+fn newer_at(path: &Path) -> Option<String> {
+	// Linux says so of a program whose file was replaced.
+	let path = path.to_str()?;
+	let path = Path::new(path.strip_suffix(" (deleted)").unwrap_or(path));
+	let told = version_of(path, path.parent()?)?;
+	let version = told.strip_prefix(NAME)?.trim();
+	(parts(version)? > parts(VERSION)?).then(|| version.to_owned())
+}
+
 /// A version's three numbers, by which two are compared.
 fn parts(version: &str) -> Option<[u64; 3]> {
 	let numbers: Result<Vec<u64>, _> =
@@ -314,6 +332,28 @@ mod tests {
 		] {
 			assert!(leftover(other).is_none(), "{other}");
 		}
+	}
+
+	/// A view that stayed open over an update tells of it.
+	#[cfg(unix)]
+	#[test]
+	fn a_newer_program_in_its_place_is_known() {
+		let held = tempfile::tempdir().expect("a folder can be made");
+		let copy = held.path().join("foreman");
+		let says = |version: &str| {
+			let text = format!("#!/bin/sh\necho {version}\n");
+			fs::write(&copy, text).expect("it is written");
+			let_run(&copy).expect("it may run");
+			newer_at(&copy)
+		};
+		assert_eq!(says("foreman 99.0.0"), Some("99.0.0".to_owned()));
+		assert_eq!(says(&format!("foreman {VERSION}")), None);
+		assert_eq!(says("foreman 0.1.0"), None);
+		assert_eq!(says("other 99.0.0"), None);
+		assert_eq!(newer_at(&held.path().join("gone")), None);
+		let gone = format!("{} (deleted)", copy.display());
+		says("foreman 99.0.0");
+		assert!(newer_at(Path::new(&gone)).is_some(), "Linux says it so");
 	}
 
 	/// Someone's view may be open from the copy while it is replaced.

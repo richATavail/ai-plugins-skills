@@ -208,6 +208,8 @@ let pickerOpen = false
 // The build of the program for this computer, or why there is none.
 let programPath: string | null = null
 let noProgram = 'the plugin has not started'
+// The plugin's version, for the pane; empty while it is not known.
+let ownVersion = ''
 let onWindows = false
 let homeFolder: string | undefined
 // Whether the person had turned the reviews off when the session started: then
@@ -245,6 +247,17 @@ const ask = ($: EngineInterface, job: Job, input: unknown, timeoutMs = PROGRAM_T
 /** What is wrong, without the word `Error` before it. */
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
+/** The version of this plugin, by its own manifest; empty where that cannot be read. */
+const versionOf = async ($: EngineInterface): Promise<string> => {
+  try {
+    const { version } = JSON.parse(String(await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`))) as { version?: unknown }
+
+    return typeof version === 'string' ? version : ''
+  } catch {
+    return ''
+  }
+}
+
 // Which build runs here, and where the person's folder is.
 async function findProgram($: EngineInterface): Promise<void> {
   let machine: Machine
@@ -254,6 +267,7 @@ async function findProgram($: EngineInterface): Promise<void> {
     noProgram = `Claude Code does not say what it runs on: ${reason(error)}`
     return
   }
+  ownVersion = await versionOf($)
   const build = buildFor(machine)
   onWindows = isWindows(machine)
   homeFolder = homeFrom(onWindows, { HOME: await $.env.get('HOME'), USERPROFILE: await $.env.get('USERPROFILE') })
@@ -1134,6 +1148,7 @@ export const register: Register = on => {
           )}
           {focusHint}
           {builder.message !== '' && <Text bold>{builder.message}</Text>}
+          {ownVersion !== '' && <Text dimColor>{`adversarial-review ${ownVersion}`}</Text>}
         </Box>
       )
     }

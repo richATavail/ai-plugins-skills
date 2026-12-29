@@ -177,6 +177,7 @@ function stand(on: On, world: World) {
     if (asGiven(e.path, world).endsWith('/skills/adversarial-review/config.toml')) {
       return { value: '[path]\nbuild_folders = ["node_modules"]\n' }
     }
+    if (e.path.endsWith('/.claude-plugin/plugin.json')) return { value: '{"version":"1.2.3"}' }
     const text = world.files[asGiven(e.path, world)]
     return text === undefined ? { deny: `ENOENT ${e.path}` } : { value: text }
   })
@@ -500,6 +501,7 @@ test('a move to a folder without a review shows none', async ($, on) => {
   world.cwd = '/work/other'
   await clock.advance(POLL_MS)
   expect(await shows(ui, 'No review has been run here yet.')).toBe(true)
+  expect(await shows(ui, 'adversarial-review 1.2.3')).toBe(true)
 })
 
 test('a refused review of changes is reported over an old run too', async ($, on) => {

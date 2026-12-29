@@ -949,6 +949,8 @@ const HELP: [(&str, &str); 20] = [
 /// Draws the list of keys in place of everything else.
 fn draw_help(part: &mut Part<'_, '_>) {
 	part.clear();
+	let version = format!(" ledger-pane {}", crate::VERSION);
+	part.line(0, &vec![piece(version, Some(Tag::Muted))], &[]);
 	let room = usize::from(part.at.width);
 	let beside = room >= 80;
 	let mut y = 1;

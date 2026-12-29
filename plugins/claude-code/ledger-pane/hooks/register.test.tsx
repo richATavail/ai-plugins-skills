@@ -197,6 +197,7 @@ function world(
     return { value: undefined }
   })
   on('fs.read', (_$, e) => {
+    if (e.path.endsWith('/.claude-plugin/plugin.json')) return { value: '{"version":"1.2.3"}' }
     calls.read.push(e.path)
     const text = machine.files[e.path] ?? null
     if (text === null) return { deny: `fs.read of ${e.path} failed` }
@@ -1447,6 +1448,7 @@ describe('the pane', () => {
     expect(await ui.find({ key: 'help-u' })).toBeUndefined()
     await ui.press({ key: 'help' })
     expect(await ui.find({ key: 'help-s' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: 'ledger-pane 1.2.3' })).toBeDefined()
     expect((await ui.find({ key: 'help-u' }))?.text).toBe('u up: goes up one tier')
     expect((await ui.find({ key: 'help-n' }))?.text).toMatch(/^n ask the agent: /)
     await ui.press({ key: 'up' })

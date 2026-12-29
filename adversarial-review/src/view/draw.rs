@@ -1361,6 +1361,8 @@ fn draw_sums(part: &mut Part<'_, '_>, state: &State) -> usize {
 /// Draws the list of keys in place of everything else.
 fn draw_help(part: &mut Part<'_, '_>, state: &State) {
 	part.clear();
+	let version = format!(" adversarial-review {}", crate::VERSION);
+	part.line(0, &vec![piece(version, Some(Tag::Muted))], &[]);
 	let room = usize::from(part.at.width);
 	let beside = room >= 80;
 	let mut y = 1;

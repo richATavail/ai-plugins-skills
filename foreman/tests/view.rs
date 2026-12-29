@@ -281,6 +281,9 @@ fn the_help_begins_with_what_the_screens_are_good_for() {
 		let text = shown.see("Where to look");
 		shown.keep(&format!("help-{}", size.0));
 		assert!(text.contains("the plan: how far all"), "{text}");
+		let version = concat!("foreman ", env!("CARGO_PKG_VERSION"));
+		assert!(text.contains(version), "{text}");
+		assert!(!text.contains("is installed"), "{text}");
 		for _ in 0..45 {
 			shown.press(DOWN);
 		}
