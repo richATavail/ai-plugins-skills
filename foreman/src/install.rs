@@ -196,6 +196,11 @@ pub(crate) fn newer() -> Option<String> {
 	newer_at(&path)
 }
 
+/// Whether a version is newer than another.
+pub(crate) fn is_newer(one: &str, other: &str) -> bool {
+	matches!((parts(one), parts(other)), (Some(one), Some(other)) if one > other)
+}
+
 /// The version of the program at `path`, where it is newer than this one.
 fn newer_at(path: &Path) -> Option<String> {
 	// Linux says so of a program whose file was replaced.

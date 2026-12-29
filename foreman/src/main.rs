@@ -10,7 +10,7 @@ use std::{
 
 use foreman::{
 	agent_notes::{self, NoteKind, Writer},
-	ask, listing,
+	ask, listing, moving_in,
 	piece::Subject,
 	plan_page, project,
 	runner::{self, Order},
@@ -62,6 +62,13 @@ Usage:
   foreman import <file>  take such a file in, for the project of this folder,
                          also on another computer; not where foreman has work of
                          the project already
+  foreman computer       the other computers that jobs may run on, and whether
+                         each answers
+  foreman computer add <name> <ssh name>
+                         put foreman on another computer that SSH reaches, after
+                         your y, so that jobs can run there: foreman run --on
+  foreman computer remove <name>
+                         take it away from there again
   foreman settings       print the settings in force in this project
   foreman settings --export <file> [--with-words]
                          write what you set for all your projects, in foreman and
@@ -98,9 +105,13 @@ the command itself changes into another folder does not count.
   --anyway          run it though this folder does not have the code of the
                     piece or wave; build, quick, full and system are refused
                     there otherwise, since the result would not count
-  --on <name>       it uses another computer, by that name; the result counts
-                    once the command prints which commit that has, whole, in a
-                    line of its own: foreman-code: <commit>
+  --on <name>       it runs on another computer. One that foreman computer
+                    lists gets the files of this folder as git knows them, also
+                    those not committed, and runs the command there, in a folder
+                    with just them; the log and the result come back. Any other
+                    name only takes turns for that computer: the command runs
+                    here, and the result counts once it prints which commit was
+                    there, whole, in a line of its own: foreman-code: <commit>
   --each <file>     in place of a command: one on each line of a file
   --then <file>     hand the job over and end: once it is over, who coordinates
                     gets the result with the notes in this file, which
@@ -600,6 +611,69 @@ fn import_settings(file: &str) -> Result<String, String> {
 	}
 }
 
+/// Has the person say yes to something in the terminal. Nobody else can: an
+/// agent has none.
+fn says_yes(question: &str) -> Result<bool, String> {
+	if !(io::stdin().is_terminal() && io::stdout().is_terminal()) {
+		return Err(format!(
+			"{question}\n\nNothing is done: only the person says yes to that, in \
+			 a terminal of their own"
+		));
+	}
+	println!("{question}\n\nDo it? y does it, all else leaves it.");
+	let mut said = String::new();
+	io::stdin()
+		.read_line(&mut said)
+		.map_err(|why| format!("nothing could be read: {why}"))?;
+	Ok(said.trim() == "y")
+}
+
+/// The person's other computers: which there are, one more, or one less.
+fn computer(rest: &[&str]) -> Result<String, String> {
+	let words = |why: foreman::trouble::Trouble| why.to_string();
+	let home = home()?;
+	match *rest {
+		[] => Ok(moving_in::list(&home)),
+		["add", name, address, ref rest @ ..] => {
+			let (mut folder, mut program) = (None, None);
+			for pair in rest.chunks(2) {
+				match *pair {
+					["--folder", it] => folder = Some(it),
+					["--program", it] => program = Some(it),
+					_ => return Err("give --folder <path>, if anything".into()),
+				}
+			}
+			let all = (folder, program);
+			let it =
+				moving_in::look(&home, name, address, all).map_err(words)?;
+			if !says_yes(&it.question())? {
+				return Ok("Left as it is.".into());
+			}
+			let hello = it.go(&home).map_err(words)?;
+			Ok(format!(
+				"{name} answers: {} of memory, {}. Agents use it with foreman \
+				 run --on {name}",
+				foreman::cleanup::size(hello.room.memory),
+				foreman::text::counted(
+					usize::try_from(hello.room.cores).unwrap_or(0),
+					"core"
+				)
+			))
+		}
+		["remove", name] => {
+			let it = moving_in::Leaving::look(&home, name).map_err(words)?;
+			if !says_yes(&it.question())? {
+				return Ok("Left as it is.".into());
+			}
+			it.go(&home).map_err(words)?;
+			Ok(format!("{name} is not used any more"))
+		}
+		_ => Err("give foreman computer, foreman computer add <name> <ssh \
+		          name>, or foreman computer remove <name>"
+			.into()),
+	}
+}
+
 /// What work cost, by project and by day.
 fn cost() -> Result<String, String> {
 	let words = |why: foreman::trouble::Trouble| why.to_string();
@@ -707,6 +781,7 @@ fn run(arguments: &[String]) -> Result<String, String> {
 		}
 		["settings", "--import", file] => import_settings(file),
 		["cost"] => cost(),
+		["computer", ref rest @ ..] => computer(rest),
 		["clean"] => clean(),
 		["export", ref rest @ ..] => export(rest),
 		["import", file] => import(file),

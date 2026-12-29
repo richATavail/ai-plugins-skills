@@ -1,0 +1,568 @@
+//! Putting foreman on another computer of the person's, and taking it away: one
+//! folder there, and one entry in the person's own settings here. Only the
+//! person does either, in a terminal; what is there is only brought up to date
+//! by itself.
+
+use std::{
+	env, fs,
+	io::Write,
+	path::{Path, PathBuf},
+	process::{Command, Output, Stdio},
+};
+
+use tool_screen::settings::{Origin, change};
+
+use crate::{
+	computer::{Computer, Line, Lost},
+	install,
+	settings::Settings,
+	text::line,
+	there::{self, Ask, Hello},
+	trouble::{Result, Trouble, refused},
+};
+
+/// Where foreman goes, from the person's folder there on.
+const FOLDER: &str = ".claude/foreman/there";
+
+/// The systems that there is a program for, by what the folders of the plugin
+/// call them.
+const SYSTEMS: [&str; 6] = [
+	"windows-x86_64",
+	"windows-arm64",
+	"macos-arm64",
+	"macos-x86_64",
+	"linux-x86_64",
+	"linux-arm64",
+];
+
+/// A computer that is about to get foreman.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moving {
+	/// How it will be known.
+	pub computer: Computer,
+	/// The folder there, from the person's own on.
+	folder: String,
+	/// Its system.
+	system: &'static str,
+	/// The program for it, here.
+	program: PathBuf,
+}
+
+/// What a command printed, or why it did not do what it was asked.
+fn printed(what: &str, ran: std::io::Result<Output>) -> Result<String> {
+	let ran = ran.map_err(|error| {
+		Trouble::File(format!("{what} could not be run"), error)
+	})?;
+	if ran.status.success() {
+		return Ok(String::from_utf8_lossy(&ran.stdout).into_owned());
+	}
+	let why = String::from_utf8_lossy(&ran.stderr);
+	let why: Vec<&str> =
+		why.lines().filter(|it| !it.starts_with("**")).collect();
+	refused(format!("{what}: {}", line(&why.join("; "))))
+}
+
+/// Has SFTP do these, one after another. One that begins with `-` may fail.
+fn sftp(address: &str, steps: &[String]) -> Result<String> {
+	let words = Computer::words("sftp");
+	let mut command = Command::new(&words[0]);
+	command
+		.args(&words[1..])
+		.args(["-q", "-b", "-", "--", address])
+		.stdin(Stdio::piped())
+		.stdout(Stdio::piped())
+		.stderr(Stdio::piped());
+	let mut child = command.spawn().map_err(|error| {
+		Trouble::File("sftp could not be started".into(), error)
+	})?;
+	if let Some(mut stdin) = child.stdin.take() {
+		let _ = writeln!(stdin, "{}", steps.join("\n"));
+	}
+	printed("sftp", child.wait_with_output())
+}
+
+/// What a line of its shell prints there.
+fn shell(address: &str, what: &str) -> Result<String> {
+	let words = Computer::words("ssh");
+	let ran = Command::new(&words[0])
+		.args(&words[1..])
+		.args(["-T", "--", address, what])
+		.stdin(Stdio::null())
+		.output();
+	printed("ssh", ran)
+}
+
+/// Which of the systems a computer has.
+fn system_of(address: &str) -> Result<&'static str> {
+	// SFTP names a folder of Windows with its drive, whatever its shell is.
+	let at = sftp(address, &["pwd".to_owned()])?;
+	let said = if at.contains(":/") {
+		let asked = "cmd /c echo %PROCESSOR_ARCHITECTURE%";
+		format!("windows {}", shell(address, asked)?)
+	} else {
+		shell(address, "uname -sm")?
+	};
+	let said = said.to_lowercase();
+	let name = match &said {
+		it if it.starts_with("windows") => "windows",
+		it if it.contains("darwin") => "macos",
+		it if it.contains("linux") => "linux",
+		_ => {
+			return refused(format!(
+				"its system is not known: {}",
+				line(&said)
+			));
+		}
+	};
+	let is_arm = said.contains("arm64") || said.contains("aarch64");
+	let is_intel = said.contains("amd64") || said.contains("x86_64");
+	let processor = match (is_arm, is_intel) {
+		(true, _) => "arm64",
+		(_, true) => "x86_64",
+		_ => {
+			return refused(format!(
+				"there is no foreman for its processor: {}",
+				line(&said)
+			));
+		}
+	};
+	let name = format!("{name}-{processor}");
+	let found = SYSTEMS.into_iter().find(|it| *it == name);
+	found.ok_or_else(|| {
+		Trouble::Refused(format!("there is no foreman for {name}"))
+	})
+}
+
+/// The program for a system, of this very version: beside this one, where the
+/// plugin brought both, or in the plugin's folder.
+fn program_for(home: &Path, system: &str) -> Option<PathBuf> {
+	let name = if system.starts_with("windows") {
+		"foreman.exe"
+	} else {
+		"foreman"
+	};
+	let mut all = Vec::new();
+	if let Ok(own) = env::current_exe()
+		&& let Some(beside) = own.parent().and_then(Path::parent)
+		&& beside.file_name().is_some_and(|it| it == "programs")
+	{
+		all.push(beside.to_owned());
+	}
+	let markets = fs::read_dir(home.join(".claude/plugins/cache"));
+	for market in markets.into_iter().flatten().flatten() {
+		let version = env!("CARGO_PKG_VERSION");
+		all.push(market.path().join("foreman").join(version).join("programs"));
+	}
+	let mut files = all.iter().map(|it| it.join(system).join(name));
+	files.find(|it| it.is_file())
+}
+
+/// The system of a program by what it says of itself, as [`SYSTEMS`] has it.
+fn system_named(said: &str) -> Option<&'static str> {
+	let said = said.replace("aarch64", "arm64");
+	SYSTEMS.into_iter().find(|it| *it == said)
+}
+
+/// Looks at a computer that is to get foreman: whether it can be reached, and
+/// which program it needs. Nothing is changed.
+///
+/// # Errors
+/// Why it cannot.
+pub fn look(
+	home: &Path,
+	name: &str,
+	address: &str,
+	(folder, program): (Option<&str>, Option<&str>),
+) -> Result<Moving> {
+	let is_name = !name.is_empty()
+		&& !name.starts_with('-')
+		&& name
+			.chars()
+			.all(|it| it.is_ascii_alphanumeric() || "-_".contains(it));
+	if !is_name {
+		return refused(
+			"give it a name of letters and digits, such as windows",
+		);
+	}
+	if !Computer::is_address(address) {
+		return refused("give the name that ssh knows it by, such as winbox");
+	}
+	let settings = Settings::of(home, home);
+	if settings.computers.iter().any(|it| it.name == name) {
+		return refused(format!(
+			"there is a computer {name} already; foreman computer remove {name} \
+			 takes it away"
+		));
+	}
+	let folder = folder.unwrap_or(FOLDER).trim_matches('/');
+	let is_folder = Computer::is_program(folder)
+		&& !folder.contains(['\\', ':'])
+		&& folder.split('/').all(|it| !["", ".", ".."].contains(&it));
+	if !is_folder {
+		return refused(
+			"give a folder from your own there on, without spaces, such as \
+			 .claude/foreman/there",
+		);
+	}
+	let system = system_of(address).map_err(|why| {
+		Trouble::Refused(format!(
+			"{address} cannot be used yet. `ssh {address}` has to work without \
+			 asking anything, and once by hand, so that it is known: {why}"
+		))
+	})?;
+	let program = match program {
+		Some(file) => PathBuf::from(file),
+		None => program_for(home, system).ok_or_else(|| {
+			Trouble::Refused(format!(
+				"the program for {system} is not here: it comes with the \
+				 plugin, foreman {}",
+				env!("CARGO_PKG_VERSION")
+			))
+		})?,
+	};
+	let is_windows = system.starts_with("windows");
+	let there = if is_windows {
+		format!("{}\\foreman.exe", folder.replace('/', "\\"))
+	} else {
+		format!("{folder}/foreman")
+	};
+	Ok(Moving {
+		computer: Computer {
+			name: name.to_owned(),
+			ssh: address.to_owned(),
+			program: there,
+		},
+		folder: folder.to_owned(),
+		system,
+		program,
+	})
+}
+
+impl Moving {
+	/// What the person says yes to.
+	#[must_use]
+	pub fn question(&self) -> String {
+		let size = fs::metadata(&self.program).map_or(0, |it| it.len());
+		format!(
+			"This puts foreman {} ({}) on {}, which runs {}:\n\
+			 \x20 {} in your own folder there. Its record, its logs and copies \
+			 of the code of your projects go there too, and nothing else.\n\
+			 It adds the computer to ~/.claude/foreman.toml, as {}.\n\
+			 From then on every agent that may run commands here can have \
+			 foreman run them there, as you. With SSH set up it could already.",
+			env!("CARGO_PKG_VERSION"),
+			crate::cleanup::size(size),
+			self.computer.ssh,
+			self.system,
+			self.folder,
+			self.computer.name
+		)
+	}
+
+	/// Puts it there, sees that it answers, and names it in the settings.
+	///
+	/// # Errors
+	/// Why it could not be done, and what is left of it.
+	pub fn go(&self, home: &Path) -> Result<Hello> {
+		let mut steps = Vec::new();
+		let mut path = String::new();
+		for part in self.folder.split('/') {
+			path = if path.is_empty() {
+				part.to_owned()
+			} else {
+				format!("{path}/{part}")
+			};
+			// It may be there.
+			steps.push(format!("-mkdir {path}"));
+		}
+		sftp(&self.computer.ssh, &steps)?;
+		put(&self.computer, &self.program)?;
+		let hello = answers(&self.computer)?;
+		let sum = there::sum_of(&self.program).map_err(|error| {
+			Trouble::File(self.program.display().to_string(), error)
+		})?;
+		if hello.sum != sum {
+			return refused("the program there is not the one that was sent");
+		}
+		let file = home.join(".claude/foreman.toml");
+		let before = match change::read(&file) {
+			Ok(text) => Some(text),
+			Err(why) if why.kind() == std::io::ErrorKind::NotFound => None,
+			Err(why) => {
+				return Err(Trouble::File(file.display().to_string(), why));
+			}
+		};
+		let mut after = before.clone().unwrap_or_default();
+		for (key, value) in [
+			("ssh", &self.computer.ssh),
+			("program", &self.computer.program),
+		] {
+			let path = ["computers", &self.computer.name, key];
+			let path = path.map(str::to_owned);
+			let value = toml::Value::from(value.as_str());
+			after = change::changed(&after, &path, Some(&value))
+				.map_err(Trouble::Refused)?;
+		}
+		change::write(&file, Origin::Own, before.as_deref(), &after)
+			.map_err(Trouble::Refused)?;
+		Ok(hello)
+	}
+}
+
+/// Puts the program there in place of the one that is. One that runs goes on as
+/// it is, under another name.
+fn put(computer: &Computer, program: &Path) -> Result<()> {
+	let file = computer.program.replace('\\', "/");
+	let from = program.to_string_lossy().replace('"', "");
+	let mut steps = vec![
+		format!("-rm {file}.old"),
+		format!("-rm {file}.new"),
+		format!("put \"{from}\" {file}.new"),
+	];
+	if !file.ends_with(".exe") {
+		steps.push(format!("chmod 700 {file}.new"));
+	}
+	steps.extend([
+		format!("-rename {file} {file}.old"),
+		format!("rename {file}.new {file}"),
+	]);
+	sftp(&computer.ssh, &steps).map(|_| ())
+}
+
+/// What the program there says of itself.
+fn answers(computer: &Computer) -> Result<Hello> {
+	let mut line = Line::open(computer)?;
+	line.hello(|| true).map_err(|why: Lost| {
+		Trouble::Refused(format!(
+			"foreman does not answer on {}: {}",
+			computer.name,
+			why.words()
+		))
+	})
+}
+
+/// Whether the program there has to be replaced before a job is run by it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Wants {
+	/// It will do.
+	Nothing,
+	/// This one is to go there.
+	This(PathBuf),
+	/// It cannot be used, and why.
+	Refusal(String),
+}
+
+/// What a program there wants, by what it says of itself.
+fn wants(home: &Path, hello: &Hello) -> Wants {
+	let own = env!("CARGO_PKG_VERSION");
+	let its = line(&hello.version);
+	let is_newer = install::is_newer(&hello.version, own);
+	let file = system_named(&hello.system)
+		.and_then(|system| program_for(home, system));
+	if is_newer && hello.form == there::FORM {
+		return Wants::Nothing;
+	}
+	if is_newer {
+		return Wants::Refusal(format!(
+			"foreman {its} is there, which foreman {own} does not understand: \
+			 update the plugin here"
+		));
+	}
+	let Some(file) = file else {
+		return if hello.form == there::FORM {
+			Wants::Nothing
+		} else {
+			Wants::Refusal(format!(
+				"foreman {its} is there, which is too old, and the program for \
+				 it is not here"
+			))
+		};
+	};
+	match there::sum_of(&file) {
+		Ok(sum) if sum != hello.sum => Wants::This(file),
+		_ => Wants::Nothing,
+	}
+}
+
+/// Brings the program there up to date where it is another than that of this
+/// version. Says whether it did: the connection leads to the old one then.
+///
+/// # Errors
+/// That the one there cannot be used.
+pub fn keep_up(
+	home: &Path,
+	computer: &Computer,
+	hello: &Hello,
+) -> Result<bool> {
+	match wants(home, hello) {
+		Wants::Nothing => Ok(false),
+		Wants::Refusal(why) => refused(format!("{}: {why}", computer.name)),
+		Wants::This(file) => {
+			put(computer, &file)?;
+			Ok(true)
+		}
+	}
+}
+
+/// The computers that the person named, each with whether it answers.
+#[must_use]
+pub fn list(home: &Path) -> String {
+	let all = Settings::of(home, home).computers;
+	if all.is_empty() {
+		return "No other computer is set up. foreman computer add <name> <ssh \
+		        name> does it."
+			.into();
+	}
+	let one = |it: &Computer| {
+		let how = if it.is_whole() {
+			match answers(it) {
+				Ok(hello) => format!(
+					"foreman {} answers, {} of {} free",
+					line(&hello.version),
+					crate::cleanup::size(hello.room.free),
+					crate::cleanup::size(hello.room.memory)
+				),
+				Err(why) => why.to_string(),
+			}
+		} else {
+			"is not set up whole".to_owned()
+		};
+		format!("{} ({}): {how}", it.name, it.ssh)
+	};
+	all.iter().map(one).collect::<Vec<_>>().join("\n")
+}
+
+/// A computer that foreman is to be taken from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leaving {
+	/// Which.
+	computer: Computer,
+	/// Why it does not answer, where it does not.
+	silent: Option<String>,
+}
+
+impl Leaving {
+	/// Looks at one of the person's.
+	///
+	/// # Errors
+	/// That there is none of this name, or that a job runs there.
+	pub fn look(home: &Path, name: &str) -> Result<Self> {
+		let settings = Settings::of(home, home);
+		let mut all = settings.computers.into_iter();
+		let Some(computer) = all.find(|it| it.name == name) else {
+			return refused(format!("there is no computer {}", line(name)));
+		};
+		let silent = answers(&computer).err().map(|why| why.to_string());
+		Ok(Self { computer, silent })
+	}
+
+	/// The folder there, as SFTP takes it.
+	fn folder(&self) -> String {
+		let file = self.computer.program.replace('\\', "/");
+		let at = file.rfind('/').unwrap_or(0);
+		file[..at].to_owned()
+	}
+
+	/// What the person says yes to.
+	#[must_use]
+	pub fn question(&self) -> String {
+		let Computer { name, ssh, .. } = &self.computer;
+		let folder = self.folder();
+		self.silent.as_ref().map_or_else(
+			|| {
+				format!(
+					"This deletes {folder} on {ssh}, with foreman, its record, \
+					 its logs and its copies of your code there, and takes \
+					 {name} out of ~/.claude/foreman.toml."
+				)
+			},
+			|why| {
+				format!(
+					"{why}\nThis takes {name} out of ~/.claude/foreman.toml, and \
+					 leaves {folder} on {ssh}: delete that there yourself."
+				)
+			},
+		)
+	}
+
+	/// Does it.
+	///
+	/// # Errors
+	/// Why it could not be done.
+	pub fn go(&self, home: &Path) -> Result<()> {
+		if self.silent.is_none() {
+			let mut open = Line::open(&self.computer)?;
+			open.ask::<()>(&Ask::Clear, crate::computer::SOON * 10, || true)
+				.map_err(|why| Trouble::Refused(why.words().to_owned()))?;
+			drop(open);
+			let file = self.computer.program.replace('\\', "/");
+			let mut steps = vec![
+				format!("-rm {file}.old"),
+				format!("rm {file}"),
+				format!("rmdir {}", self.folder()),
+			];
+			// Windows may hold the program for a moment after it ended.
+			let done = sftp(&self.computer.ssh, &steps);
+			if done.is_err() {
+				std::thread::sleep(std::time::Duration::from_secs(2));
+				steps[1].insert(0, '-');
+				sftp(&self.computer.ssh, &steps)?;
+			}
+		}
+		let file = home.join(".claude/foreman.toml");
+		let failed = |why| Trouble::File(file.display().to_string(), why);
+		let before = change::read(&file).map_err(failed)?;
+		let after = without(&before, &self.computer.name)?;
+		change::write(&file, Origin::Own, Some(&before), &after)
+			.map_err(Trouble::Refused)
+	}
+}
+
+/// The settings without a computer.
+fn without(text: &str, name: &str) -> Result<String> {
+	let mut after = text.to_owned();
+	for key in ["ssh", "program"] {
+		let path = ["computers", name, key].map(str::to_owned);
+		let has = after.parse::<toml::Table>().is_ok_and(|all| {
+			let its = all.get("computers").and_then(|it| it.get(name));
+			its.is_some_and(|it| it.get(key).is_some())
+		});
+		if has {
+			after = change::changed(&after, &path, None)
+				.map_err(Trouble::Refused)?;
+		}
+	}
+	// An empty table would still name it.
+	let title = format!("[computers.{name}]");
+	let lines: Vec<&str> = after.split_inclusive('\n').collect();
+	let Some(at) = lines.iter().position(|it| it.trim() == title) else {
+		return Ok(after);
+	};
+	let is_empty = lines[at + 1..]
+		.iter()
+		.map(|it| it.trim())
+		.find(|it| !it.is_empty())
+		.is_none_or(|it| it.starts_with('['));
+	if !is_empty {
+		return Ok(after);
+	}
+	let has_gap = at > 0 && lines[at - 1].trim().is_empty();
+	let from = at - usize::from(has_gap);
+	Ok([&lines[..from], &lines[at + 1..]].concat().concat())
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_computer_is_taken_out_whole() {
+		let before = "# Mine.\n[machine]\ncores = 4\n\n[computers.pc]\n\
+		              ssh = \"pc\"\nprogram = \"x\"\n\n[links]\nledger = true\n";
+		let after = "# Mine.\n[machine]\ncores = 4\n\n[links]\nledger = true\n";
+		assert_eq!(without(before, "pc").expect("it can be done"), after);
+		let kept = "[computers.pc]\n# My own words.\nssh = \"pc\"\n";
+		let after = without(kept, "pc").expect("it can be done");
+		assert!(after.contains("# My own words."), "{after}");
+	}
+}

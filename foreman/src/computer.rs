@@ -14,11 +14,12 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use rusqlite::Connection;
 use serde::de::DeserializeOwned;
 
 use crate::{
 	git,
-	text::line,
+	text::{Moment, line},
 	there::{self, Ask, Hello, Said},
 	trouble::{Result, Trouble},
 };
@@ -75,13 +76,16 @@ impl Computer {
 		!self.ssh.is_empty() && !self.program.is_empty()
 	}
 
-	/// The words that begin a call of SSH.
-	fn ssh_words() -> Vec<String> {
-		// The tests have one that goes nowhere.
-		let program = cfg!(debug_assertions)
-			.then(|| env::var("FOREMAN_TEST_SSH").ok())
+	/// The words that begin a call of `ssh` or `sftp`.
+	pub(crate) fn words(program: &str) -> Vec<String> {
+		// The tests have ones that go nowhere.
+		let own = cfg!(debug_assertions)
+			.then(|| {
+				let name = format!("FOREMAN_TEST_{}", program.to_uppercase());
+				env::var(name).ok()
+			})
 			.flatten();
-		let mut words = vec![program.unwrap_or_else(|| "ssh".into())];
+		let mut words = vec![own.unwrap_or_else(|| program.to_owned())];
 		for option in OPTIONS {
 			words.extend(["-o".to_owned(), option.to_owned()]);
 		}
@@ -90,7 +94,7 @@ impl Computer {
 
 	/// SSH, about to run the program there.
 	fn command(&self) -> Command {
-		let words = Self::ssh_words();
+		let words = Self::words("ssh");
 		let mut command = Command::new(&words[0]);
 		command
 			.args(&words[1..])
@@ -116,13 +120,57 @@ impl Computer {
 			["push", "--quiet", "--no-verify", &program, &to, &what];
 		let mut command = git::command(root, &arguments);
 		let quoted = |word: &String| format!("'{}'", word.replace('\'', ""));
-		let ssh: Vec<String> = Self::ssh_words().iter().map(quoted).collect();
+		let ssh: Vec<String> = Self::words("ssh").iter().map(quoted).collect();
 		command
 			.env("GIT_SSH_COMMAND", ssh.join(" "))
 			.env("GIT_SSH_VARIANT", "ssh")
 			.env("GIT_TERMINAL_PROMPT", "0");
 		command
 	}
+}
+
+/// What is known of a computer since foreman last used it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen {
+	/// What it is called here.
+	pub name: String,
+	/// When it last answered.
+	pub at: Option<Moment>,
+	/// Since when it does not, and why.
+	pub silent: Option<(Moment, String)>,
+	/// What there was of it then.
+	pub room: there::Room,
+}
+
+/// What is known of each computer that was used.
+///
+/// # Errors
+/// That it could not be read.
+pub fn seen(read: &Connection) -> Result<Vec<Seen>> {
+	let mut asked = read.prepare_cached(
+		"SELECT name, seen_at, silent_since, why, memory, free, cores
+		 FROM computers ORDER BY name",
+	)?;
+	let rows = asked.query_map([], |row| {
+		let count = |at| {
+			let it: i64 = row.get(at)?;
+			Ok::<_, rusqlite::Error>(u64::try_from(it).unwrap_or(0))
+		};
+		let why: Option<String> = row.get(3)?;
+		Ok(Seen {
+			name: row.get(0)?,
+			at: row.get::<_, Option<i64>>(1)?.map(Moment),
+			silent: row
+				.get::<_, Option<i64>>(2)?
+				.map(|at| (Moment(at), why.unwrap_or_default())),
+			room: there::Room {
+				memory: count(4)?,
+				free: count(5)?,
+				cores: count(6)?,
+			},
+		})
+	})?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Why nothing came of a question.
@@ -254,22 +302,12 @@ impl Line {
 	/// Asks which program it is.
 	///
 	/// # Errors
-	/// See [`Self::ask`]; also that it is one that this one does not
-	/// understand.
+	/// See [`Self::ask`].
 	pub fn hello(
 		&mut self,
 		goes_on: impl FnMut() -> bool,
 	) -> std::result::Result<Hello, Lost> {
-		let hello: Hello = self.ask(&Ask::Hello, SOON, goes_on)?;
-		if hello.form == there::FORM {
-			Ok(hello)
-		} else {
-			Err(Lost::No(format!(
-				"foreman {} is there, which does not understand foreman {}",
-				line(&hello.version),
-				env!("CARGO_PKG_VERSION")
-			)))
-		}
+		self.ask(&Ask::Hello, SOON, goes_on)
 	}
 
 	/// Why it ended, by what was said beside.

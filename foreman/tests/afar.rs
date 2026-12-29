@@ -31,9 +31,31 @@ fi
 for last; do :; done
 unset CLAUDECODE FOREMAN_JOB
 export HOME='FAR/home'
+cd 'FAR/home'
 echo \"$$\" >> 'FAR/lines'
 case \"$last\" in *receive*) ;; *) echo Welcome;; esac
 exec sh -c \"exec $last\"
+";
+
+/// The same in place of SFTP, for the few things that are asked of it.
+const SFTP: &str = "#!/bin/sh
+cd 'FAR/home' || exit 1
+while read -r what one other; do
+	may=
+	case $what in -*) may=1; what=${what#-};; esac
+	eval \"set -- $one $other\"
+	case $what in
+		'') continue;;
+		pwd) echo \"Remote working directory: $PWD\";;
+		mkdir) mkdir \"$1\";;
+		rmdir) rmdir \"$1\";;
+		rm) rm \"$1\";;
+		rename) mv \"$1\" \"$2\";;
+		put) cp \"$1\" \"$2\";;
+		chmod) chmod \"$1\" \"$2\";;
+		*) echo \"no $what\" >&2; exit 1;;
+	esac 2>&1 || [ -n \"$may\" ] || exit 1
+done
 ";
 
 /// A project with a piece, and another computer.
@@ -67,11 +89,13 @@ impl Yard {
 		// What else runs here must not decide how a test goes.
 		fs::create_dir(there.join(".claude")).expect("it is made");
 		fs::write(there.join(".claude/foreman.toml"), ALONE).expect("written");
-		let ssh = far.path().join("ssh");
 		let place = far.path().to_str().expect("it is text");
-		fs::write(&ssh, SSH.replace("FAR", place)).expect("it is written");
-		fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755))
-			.expect("it may be run");
+		for (name, script) in [("ssh", SSH), ("sftp", SFTP)] {
+			let file = far.path().join(name);
+			fs::write(&file, script.replace("FAR", place)).expect("written");
+			fs::set_permissions(&file, fs::Permissions::from_mode(0o755))
+				.expect("it may be run");
+		}
 		let yard = Self { ground, tree, far };
 		let settings = format!(
 			"{ALONE}\n[computers.pc]\nssh = \"pc\"\nprogram = \"{}\"\n",
@@ -108,7 +132,8 @@ impl Yard {
 			.env_remove("CLAUDECODE")
 			.env_remove("CLAUDE_CODE_SESSION_ID")
 			.env("HOME", self.home())
-			.env("FOREMAN_TEST_SSH", self.far.path().join("ssh"))
+			.env("FOREMAN_TEST_SSH", self.mark("ssh"))
+			.env("FOREMAN_TEST_SFTP", self.mark("sftp"))
 			.current_dir(folder)
 			.args(words)
 			.stdin(Stdio::null())
@@ -270,6 +295,8 @@ fn a_job_there_outlives_the_connection() {
 	until("it is known why", || {
 		silent().is_some_and(|it| it.contains("Host is down"))
 	});
+	let page = yard.tool("state", json!({}));
+	assert!(page.contains("no answer from there since"), "{page}");
 	fs::write(yard.mark("go"), "").expect("it is written");
 	until("it is over there", || yard.mark("over").exists());
 	assert!(yard.jobs()[0].ended_at.is_none());
@@ -396,4 +423,81 @@ fn only_the_person_names_a_computer() {
 	assert!(!yard.mark("lines").exists(), "nobody connected");
 	let (_, text) = done(&mut yard.foreman(&yard.ground.root, &["settings"]));
 	assert!(text.contains("a project may not name computers"), "{text}");
+}
+
+/// Does something in a terminal, where the person says this, and gives what
+/// was shown.
+fn in_terminal(yard: &Yard, words: &[&str], says: &str) -> String {
+	use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+	use std::io::{Read, Write};
+	let size = PtySize {
+		rows: 50,
+		cols: 100,
+		..PtySize::default()
+	};
+	let pair = native_pty_system().openpty(size).expect("it opens");
+	let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_foreman"));
+	command.args(words);
+	command.cwd(&yard.tree);
+	command.env("HOME", yard.home());
+	command.env("FOREMAN_TEST_SSH", yard.mark("ssh"));
+	command.env("FOREMAN_TEST_SFTP", yard.mark("sftp"));
+	let mut child = pair.slave.spawn_command(command).expect("it starts");
+	drop(pair.slave);
+	let mut reader = pair.master.try_clone_reader().expect("it reads");
+	let mut keys = pair.master.take_writer().expect("it is written to");
+	writeln!(keys, "{says}").expect("it is written");
+	let mut shown = Vec::new();
+	let mut some = [0; 4096];
+	while let Ok(count @ 1..) = reader.read(&mut some) {
+		shown.extend_from_slice(&some[..count]);
+	}
+	child.wait().expect("it ends");
+	String::from_utf8_lossy(&shown).into_owned()
+}
+
+/// The person puts foreman on another computer, a job runs there, and the
+/// person takes it away again. An agent can do neither.
+#[test]
+fn a_computer_is_added_and_removed_by_the_person_alone() {
+	let yard = Yard::new();
+	let own = yard.home().join(".claude/foreman.toml");
+	let before = format!("# Mine.\n{ALONE}");
+	fs::write(&own, &before).expect("it is written");
+	let program = env!("CARGO_BIN_EXE_foreman");
+	let add = ["computer", "add", "pc", "pc", "--program", program];
+	let home = yard.mark("home");
+	let is_bare = || fs::read_dir(&home).expect("it reads").count() == 0;
+
+	let (code, text) = done(&mut yard.foreman(&yard.tree, &add));
+	assert_eq!(code, 1, "{text}");
+	assert!(text.contains("only the person says yes to that"), "{text}");
+	let text = in_terminal(&yard, &add, "no");
+	assert!(text.contains("Left as it is"), "{text}");
+	assert!(is_bare() && fs::read_to_string(&own).expect("reads") == before);
+
+	let text = in_terminal(&yard, &add, "y");
+	assert!(text.contains("pc answers: "), "{text}");
+	let set = fs::read_to_string(&own).expect("it reads");
+	assert!(set.starts_with(&before), "{set}");
+	assert!(set.contains("[computers.pc]\nssh = \"pc\"\n"), "{set}");
+	assert!(set.contains(".claude/foreman/there/foreman"), "{set}");
+	let (code, text) = done(&mut yard.foreman(&yard.tree, &["computer"]));
+	assert_eq!(code, 0, "{text}");
+	assert!(text.contains("pc (pc): foreman "), "{text}");
+	// What else runs here must not decide how this goes.
+	let there = home.join(".claude/foreman/there");
+	fs::create_dir_all(there.join(".claude")).expect("it is made");
+	fs::write(there.join(".claude/foreman.toml"), ALONE).expect("written");
+	let (code, text) = done(&mut yard.there("cat a.txt; pwd", &[]));
+	assert_eq!(code, 0, "{text}");
+	assert!(yard.log(0).contains("/home/.claude/foreman/there/code/"));
+
+	let remove = ["computer", "remove", "pc"];
+	let (code, _) = done(&mut yard.foreman(&yard.tree, &remove));
+	assert_eq!(code, 1);
+	let text = in_terminal(&yard, &remove, "y");
+	assert!(text.contains("pc is not used any more"), "{text}");
+	assert!(!there.exists(), "all of it is gone there");
+	assert_eq!(fs::read_to_string(&own).expect("it reads"), before);
 }

@@ -23,6 +23,7 @@ use crate::{
 	agent::Agent,
 	agent_notes::{AgentNote, NoteKind},
 	cleanup::{self, Age},
+	computer::Seen,
 	flag::Flag,
 	follow::{Due, FollowUp},
 	happened::Event,
@@ -789,7 +790,9 @@ fn job_row(job: &Job, found: &Found, room: Room) -> Row {
 
 /// The memory that all jobs hold, of what there is to share.
 fn in_use(found: &Found) -> String {
-	let held: u64 = found.state.jobs.iter().map(|job| job.held).sum();
+	// What another computer has is none of this one's.
+	let here = found.state.jobs.iter().filter(|job| job.host.is_empty());
+	let held: u64 = here.map(|job| job.held).sum();
 	format!("{} of {} in use", held.div_ceil(GB), gigabytes(found.share))
 }
 
@@ -2322,8 +2325,35 @@ fn job_here(job: &Job, state: &State, load: &Load, column: usize) -> Row {
 		left.push(muted(format!("  on {}", job.host)));
 	}
 	let its = load.of(|it| *it == Whose::Job(job.id)).next();
-	let used = its.map_or((0, 0), |it| (it.memory, it.cores));
+	let mut used = its.map_or((0, 0), |it| (it.memory, it.cores));
+	if !job.host.is_empty() {
+		used.0 = job.held;
+		let words = state.silence(job).map(|it| format!("  {it}"));
+		left.extend(words.map(|it| part(it, &[Tag::Waiting])));
+	}
 	Row::of(&key, left, uses(used.0, used.1))
+}
+
+/// Another computer: what there was of it when it last answered, or that it does
+/// not.
+fn other_computer(it: &Seen, now: Moment) -> Row {
+	let name = part(format!("{}  ", line(&it.name)), &[Tag::Heading]);
+	if let Some((since, why)) = &it.silent {
+		let words =
+			format!("no answer since {}: {}", since.label(now), line(why));
+		return Row::plain(vec![name, part(words, &[Tag::Waiting])]);
+	}
+	let at = it
+		.at
+		.map_or_else(String::new, |at| format!("  as of {}", at.label(now)));
+	let cores = usize::try_from(it.room.cores).unwrap_or(0);
+	let words = format!(
+		"{} of {} free, {}",
+		memory(it.room.free),
+		gigabytes(it.room.memory),
+		counted(cores, "core")
+	);
+	Row::plain(vec![name, bare(words), muted(at)])
 }
 
 /// What the computer is busy with, and whose it is.
@@ -2376,6 +2406,16 @@ fn computer(found: &Found, room: Room) -> Vec<Band> {
 		.collect();
 	if !jobs.is_empty() {
 		add("foreman's jobs", jobs);
+	}
+	let named = &found.state.settings.computers;
+	let others = found.state.computers.iter();
+	let others =
+		others.filter(|it| named.iter().any(|one| one.name == it.name));
+	let others: Vec<Row> = others
+		.map(|it| other_computer(it, found.state.now))
+		.collect();
+	if !others.is_empty() {
+		add("Your other computers", others);
 	}
 	let others = load.of(|it| matches!(it, Whose::Other(_) | Whose::Rest));
 	let mut others: Vec<Row> = others.map(|it| share_row(it, column)).collect();

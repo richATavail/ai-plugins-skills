@@ -20,6 +20,7 @@ use crate::{
 	computer::{Computer, Line, Lost, SOON},
 	git,
 	job::{self, EndedBy, RanOn},
+	moving_in,
 	settings::Settings,
 	store::Store,
 	text::{Moment, plain},
@@ -133,6 +134,7 @@ impl Running {
 		computer: &Computer,
 	) -> Result<std::result::Result<Line, EndedBy>> {
 		let begun = Instant::now();
+		let mut is_kept_up = false;
 		loop {
 			if let Some(by) = self.is_to_stop() {
 				return Ok(Err(by));
@@ -144,6 +146,12 @@ impl Running {
 			match line.hello(|| self.goes_on()) {
 				Ok(hello) => {
 					note(&mut self.store, &computer.name, Ok(hello.room));
+					if !is_kept_up {
+						is_kept_up = true;
+						if moving_in::keep_up(&self.home, computer, &hello)? {
+							continue;
+						}
+					}
 					return Ok(Ok(line));
 				}
 				Err(Lost::No(why)) => {

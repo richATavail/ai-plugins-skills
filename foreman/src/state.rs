@@ -126,6 +126,8 @@ pub struct State {
 	pub left_line: Vec<i64>,
 	/// When each job that runs last printed something, by its number.
 	pub printed: HashMap<i64, Moment>,
+	/// What is known of the other computers that jobs ran on.
+	pub computers: Vec<crate::computer::Seen>,
 	/// How much of the limits of the subscription is used.
 	pub limits: Vec<crate::limits::Limit>,
 	/// What work cost, where Claude is billed by use.
@@ -214,6 +216,19 @@ impl State {
 	/// quiet for long and well; whoever knows the command can judge it.
 	#[must_use]
 	pub fn silence(&self, job: &Job) -> Option<String> {
+		let mut there = self.computers.iter();
+		if job.began_at.is_some()
+			&& let Some(it) = there.find(|it| it.name == job.host)
+			&& let Some((since, _)) = &it.silent
+		{
+			let stops = if job.stop_asked_at.is_some() {
+				", is stopped once it does"
+			} else {
+				""
+			};
+			let since = since.label(self.now);
+			return Some(format!("no answer from there since {since}{stops}"));
+		}
 		let since = self.now.seconds_since(*self.printed.get(&job.id)?);
 		(since >= SILENT_AFTER)
 			.then(|| format!("no output for {}", lasting(since)))
@@ -1248,6 +1263,7 @@ pub fn look(
 		project: project.clone(),
 		handed: crate::handover::under_way(store.read())?,
 		left_line: crate::line::left(&jobs),
+		computers: crate::computer::seen(store.read())?,
 		printed: jobs
 			.iter()
 			.filter_map(|job| Some((job.id, job.printed_at()?)))

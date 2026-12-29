@@ -80,6 +80,8 @@ pub enum Ask {
 		/// Its word.
 		token: String,
 	},
+	/// To delete all that it made there but its program, where no job runs.
+	Clear,
 	/// What is in a folder, or a part of a file, of a project's code there.
 	File {
 		/// The project.
@@ -527,6 +529,27 @@ fn file(own: &Path, project: &str, path: &str, from: u64) -> Result<Piece> {
 	Ok(Piece::Bytes(bytes, has_more))
 }
 
+/// Deletes all in the folder but the program itself, which runs.
+fn clear(own: &Path) -> Result<()> {
+	let record = ask::record(own);
+	if record.exists() {
+		let mut store = Store::open(&record)?;
+		line::tidy(&mut store, Moment::now())?;
+		if !job::open(store.read())?.is_empty() {
+			return refused("a job runs there still, or waits: stop it first");
+		}
+	}
+	for folder in ["code", ".claude"] {
+		let folder = own.join(folder);
+		if folder.exists() {
+			fs::remove_dir_all(&folder).map_err(|error| {
+				Trouble::File(folder.display().to_string(), error)
+			})?;
+		}
+	}
+	Ok(())
+}
+
 /// Answers one line.
 fn answer(own: &Path, asked: &str, room: Room) -> Result<serde_json::Value> {
 	fn told(it: impl Serialize) -> serde_json::Value {
@@ -551,6 +574,7 @@ fn answer(own: &Path, asked: &str, room: Room) -> Result<serde_json::Value> {
 		Ask::Start(given) => told(start(own, &given)?),
 		Ask::Look { token, from } => told(look(own, &token, from, room)?),
 		Ask::Stop { token } => told(stop(own, &token)?),
+		Ask::Clear => told(clear(own)?),
 		Ask::File {
 			project,
 			path,
