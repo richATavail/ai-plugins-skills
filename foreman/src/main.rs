@@ -112,6 +112,9 @@ the command itself changes into another folder does not count.
                     name only takes turns for that computer: the command runs
                     here, and the result counts once it prints which commit was
                     there, whole, in a line of its own: foreman-code: <commit>
+  --bring <path>    with --on: a file or a folder that the command leaves there,
+                    from the project's folder on, is brought here beside the
+                    log; the result says where. May be given several times
   --each <file>     in place of a command: one on each line of a file
   --then <file>     hand the job over and end: once it is over, who coordinates
                     gets the result with the notes in this file, which
@@ -193,6 +196,7 @@ fn order(words: &[&str]) -> Result<Order, String> {
 			"--minutes" => order.minutes = Some(number()?),
 			"--why" => order.why = Some(value()?),
 			"--on" => order.host = Some(value()?),
+			"--bring" => order.bring.push(value()?),
 			"--each" => order.each = Some(value()?.into()),
 			"--then" => order.then = Some(value()?.into()),
 			"--if-failed" => order.if_failed = Some(value()?.into()),
@@ -242,6 +246,15 @@ fn wait(id: &str) -> Result<i32, String> {
 	let (id, mut store) = job_named(id)?;
 	watcher::wait((&home()?, &here), &mut store, id)
 		.map_err(|why| why.to_string())
+}
+
+/// Does what a key may that is held to this program: see [`there::allowed`].
+fn only() -> foreman::trouble::Result<i32> {
+	let asked = env::var("SSH_ORIGINAL_COMMAND").unwrap_or_default();
+	match there::allowed(&asked)? {
+		there::Allowed::Serve => there::serve().map(|()| 0),
+		there::Allowed::Receive(project) => there::receive(&project),
+	}
 }
 
 /// Follows a job on another computer on, whose runner here is gone.
@@ -821,6 +834,7 @@ fn main() -> ExitCode {
 				.map_err(|why| why.to_string())
 				.and_then(|_| run_job(rest)),
 		),
+		["there", "only"] => Some(only().map_err(|why| why.to_string())),
 		["there"] => {
 			Some(there::serve().map(|()| 0).map_err(|why| why.to_string()))
 		}

@@ -96,6 +96,24 @@ What the trial changes in the design:
 - Git for Windows has only `git` on its path, so it is asked for as
   `git receive-pack`.
 
+## Built on 2026-12-29
+
+Running, stopping, `computer add` and `remove`, updates and `--bring`, tried on
+the Windows PC (D-1NEK). What came out otherwise than designed:
+
+- **Windows' SSH ends all that was started from it when the connection is cut**
+  while its command still runs, however detached. The first trial did not show
+  it, as its command had ended before. The runner there is now started by
+  Windows itself (WMI), and outlives the cut.
+- One connection stays open for as long as a job runs, in place of one for each
+  question. It costs a job about 7 seconds in all.
+- The foreman there has all it does in the folder of its program, and nothing in
+  that of the person: neither their record nor their settings are read.
+- What `--bring` fetches goes beside the log, and not into the project: nothing
+  from there is to overwrite anything here.
+- When foreman here is gone, as after a restart, the next use of it has another
+  runner ask after the job.
+
 ## Order
 
 This design settled, then H, on which it builds, then this in two steps: running and stopping first, then `computer add` and updates.

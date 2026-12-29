@@ -307,7 +307,10 @@ environment variables, so that nothing has to be quoted. It passes on GitHub's W
 whether such a program outlives Claude Code itself there. *For the others:* the same, for whatever is to go on by itself.
 
 Tried over SSH on Windows 11 (2026-12-28): it also outlives a connection that is cut, with all it started, and can be
-stopped from the next one.
+stopped from the next one. **That holds only where the command that SSH ran is over by then** (2026-12-29). If it still runs when the
+connection is cut, Windows' SSH server ends it with all that was ever started from it, `Start-Process` or not. What is to go on has to be started by
+Windows itself: PowerShell's `Invoke-CimMethod -ClassName Win32_Process -MethodName Create`. It passes no handles on
+either, and the program gets the variables that the person has when they sign in, not those of the starter.
 
 It costs about a third of a second. On a Windows 11 machine with 4 cores (2026-12-28, 14 runs each, medians) a command
 that does nothing took 1.4 s through `foreman run` and 1.75 s when handed over, and PowerShell doing nothing 0.54 s.

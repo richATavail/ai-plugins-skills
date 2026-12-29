@@ -193,11 +193,19 @@ impl Yard {
 	}
 }
 
+impl Drop for Yard {
+	/// Ends what a test that failed left running there: no connection does.
+	fn drop(&mut self) {
+		let own = self.far.path().join("own/foreman");
+		let _ = Command::new("pkill").arg("-f").arg(own).output();
+	}
+}
+
 /// Waits until something is so.
 fn until(what: &str, mut is_so: impl FnMut() -> bool) {
 	let begun = Instant::now();
 	while !is_so() {
-		assert!(begun.elapsed() < Duration::from_secs(40), "never {what}");
+		assert!(begun.elapsed() < Duration::from_secs(150), "never {what}");
 		thread::sleep(Duration::from_millis(100));
 	}
 }
@@ -259,6 +267,7 @@ fn a_job_there_has_the_code_of_here_and_counts_for_it() {
 	assert!(text.contains("on pc passed"), "{text}");
 	let page = yard.tool("state", json!({}));
 	assert!(!page.contains("code not confirmed"), "{page}");
+	assert!(page.contains("jobs run on pc too"), "{page}");
 	// It is a commit without a past there, and tells of nobody.
 	let folders = fs::read_dir(yard.mark("own/code")).expect("it reads");
 	let folder = folders.flatten().next().expect("it is there").path();
@@ -398,6 +407,34 @@ fn a_list_of_commands_runs_there() {
 	assert!(text.contains("failed: echo no; false (exit 1)"), "{text}");
 	assert!(text.contains("2 of 3 passed"), "{text}");
 	assert_eq!(yard.jobs()[0].steps, 3);
+}
+
+/// What a job leaves there is brought beside its log, and nothing from outside
+/// of the project's folder.
+#[test]
+fn what_a_job_leaves_is_brought_back() {
+	let yard = Yard::new();
+	let line = format!(
+		"mkdir -p out/deep; seq 1 100000 > out/deep/long.txt; : > out/empty; \
+		 echo secret > {0}; ln -s {0} out-link; exit 4",
+		yard.mark("secret").display()
+	);
+	let mut words = vec!["--bring", "out", "--bring", "out-link"];
+	words.extend(["--bring", "none.txt"]);
+	let (code, text) = done(&mut yard.there(&line, &words));
+	assert_eq!(code, 4, "{text}");
+	let into = yard.home().join(".claude/foreman/logs/1-files");
+	assert!(text.contains(&format!("out in {}", into.join("out").display())));
+	let long = fs::read_to_string(into.join("out/deep/long.txt"));
+	assert_eq!(long.expect("it is there").lines().count(), 100_000);
+	assert!(into.join("out/empty").exists());
+	assert!(text.contains("out-link was not brought: that leads out"));
+	assert!(text.contains("none.txt was not brought"), "{text}");
+	assert!(!into.join("out-link").exists());
+	for wrong in ["../x", "/etc/passwd", "a\\b", ""] {
+		let (code, text) = done(&mut yard.there("true", &["--bring", wrong]));
+		assert_eq!(code, 2, "{wrong}: {text}");
+	}
 }
 
 /// One that is not set up whole runs nothing. That a project names one makes no

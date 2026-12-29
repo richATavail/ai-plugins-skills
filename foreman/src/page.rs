@@ -465,6 +465,7 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 	page.add("cost", costs(state));
 	page.add("plan", state.plan.as_ref().map(crate::plan_page::in_line));
 	page.add("jobs", job_lines(state));
+	page.add("elsewhere", elsewhere_line(state));
 	page.add(
 		"read",
 		(!state.settings.read.is_empty())
@@ -573,6 +574,32 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 		page.add("done", [format!("not shown: {}", state.done)]);
 	}
 	page.0.join("\n")
+}
+
+/// The other computers that jobs may run on, and how.
+fn elsewhere_line(state: &State) -> Option<String> {
+	let all = state.settings.computers.iter().filter(|it| it.is_whole());
+	let names: Vec<String> = all
+		.map(|it| {
+			let mut seen = state.computers.iter();
+			let seen = seen.find(|one| one.name == it.name);
+			match seen.and_then(|it| it.silent.as_ref()) {
+				Some((since, _)) => format!(
+					"{} (no answer since {})",
+					said(&it.name),
+					since.label(state.now)
+				),
+				None => said(&it.name),
+			}
+		})
+		.collect();
+	(!names.is_empty()).then(|| {
+		format!(
+			"jobs run on {} too: foreman run --on <name> sends the files of \
+			 the folder there by itself, and the result counts for them",
+			names.join(", ")
+		)
+	})
 }
 
 /// What the person asked the agent and has no answer to yet.

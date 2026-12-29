@@ -448,6 +448,7 @@ PRAGMA user_version = 10;
 ",
 	"
 ALTER TABLE jobs ADD COLUMN token TEXT;
+ALTER TABLE jobs ADD COLUMN bring TEXT;
 CREATE TABLE computers (
   name TEXT PRIMARY KEY,
   seen_at INTEGER,

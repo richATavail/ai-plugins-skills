@@ -619,6 +619,34 @@ pub fn serve() -> Result<()> {
 	Ok(())
 }
 
+/// What a key may ask for that allows nothing but this: to be asked, or to take
+/// in a project's code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Allowed {
+	/// See [`serve`].
+	Serve,
+	/// See [`receive`], of this project.
+	Receive(String),
+}
+
+/// Reads what SSH was asked to run, for a key that is held to this program.
+///
+/// # Errors
+/// That it is anything else.
+pub fn allowed(asked: &str) -> Result<Allowed> {
+	let words: Vec<&str> = asked.split_whitespace().collect();
+	match *words {
+		// Whichever program was named, it is this one that runs.
+		[_, WORD] => Ok(Allowed::Serve),
+		[_, WORD, "receive", project]
+			if is_key(project.trim_matches(['\'', '"', '/'])) =>
+		{
+			Ok(Allowed::Receive(project.to_owned()))
+		}
+		_ => refused("this key allows nothing but foreman"),
+	}
+}
+
 /// Reads an answer from a line; `None` for one that is none.
 #[must_use]
 pub fn read_answer(line: &str) -> Option<Said<serde_json::Value>> {
@@ -661,6 +689,25 @@ mod tests {
 		assert!(is_key(&key("/")) && is_key(&key("/a/---")));
 		for wrong in ["", "..", "a/b", "a b", "-x", "A", "a;b", "a\\b"] {
 			assert!(!is_key(wrong), "{wrong}");
+		}
+	}
+
+	#[test]
+	fn a_key_that_allows_only_foreman_allows_nothing_else() {
+		let serve = allowed(r"foreman\foreman.exe there");
+		assert_eq!(serve.ok(), Some(Allowed::Serve));
+		let receive = allowed("foreman there receive 'app-1'");
+		assert_eq!(receive.ok(), Some(Allowed::Receive("'app-1'".into())));
+		for wrong in [
+			"",
+			"sh",
+			"foreman",
+			"foreman there; sh",
+			"foreman there run -- sh",
+			"foreman there receive '../x'",
+			"foreman there receive 'app-1' x",
+		] {
+			assert!(allowed(wrong).is_err(), "{wrong}");
 		}
 	}
 

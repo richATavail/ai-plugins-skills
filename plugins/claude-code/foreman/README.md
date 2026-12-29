@@ -370,7 +370,7 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
 - It says first which job it is, `job 197, quick checks, W-12`, and at the end what came of it, with the end of the log where it
   failed. Put no pipe after it, such as `| tail`: the exit code would be lost. The logs are in `~/.claude/foreman/logs/`.
 
-`foreman --help` has the other options, such as many commands from a file, or a job on another computer, whose result counts once its command prints which commit that computer has.
+`foreman --help` has the other options, such as many commands from a file, or a job on [another computer](#jobs-on-another-computer).
 
 **Do not allow `foreman run` with a `*` before the command in Claude Code's permissions.** The `*` could hold a `--` and any
 command of its own. A rule is as narrow as it looks only when all before the command is written out, such as
@@ -413,6 +413,50 @@ line does for all in the `[[building]]` settings of adversarial-review:
 how = "Run every build and test like this, and change into your copy first, not in a script: cd <your copy> && ~/.claude/foreman/bin/foreman run --as build -- <command>"
 ```
 
+### Jobs on another computer
+
+A job can run on another computer of yours, such as a Windows PC for the tests of that system, and stands on the board like any other: with
+its time, its memory, its output, and `x` to stop it.
+
+Set it up once, in a terminal of your own. `ssh winbox` has to work from there without asking anything:
+
+```bash
+foreman computer add windows winbox
+```
+
+It says what it would put there, and where, and does it after your `y`: foreman's program, in one folder, `.claude/foreman/there` in your
+home folder there. `--folder` names another. That computer also needs git. Then a session runs a job there like this:
+
+```bash
+foreman run --on windows --piece W-09 --as system -- cargo test
+```
+
+- **The files of the folder here are sent by themselves,** also those that are not committed, and the result counts for exactly them. What
+  git does not know is not sent, and foreman says which files those are. The folder there is kept, so what a build left out of git
+  stays, and the next one is quicker. Only the files are sent, not the history. What git keeps elsewhere is not: files of Git LFS come as
+  their pointers, and submodules stay empty.
+- **The job goes on when the connection is cut,** or when your Mac sleeps or restarts. The view says since when there is no answer, and foreman asks again until
+  there is one. A stop that you ask for meanwhile is carried out then.
+- **The limits of time and memory are kept there,** and a job there waits for its turn there. One job at a time is sent to a computer.
+- **`--bring target/report`** fetches a file or a folder that the job left there. It goes beside the job's log, never into your project.
+- `foreman computer` lists your computers and whether each answers. `m` in the view shows them too. `foreman computer remove windows` takes
+  foreman away from there again, with all that it made. After an update of the plugin, foreman brings the program there up to
+  date before the next job.
+
+**What it is safe from, and what not.** It uses only the SSH that you have: it opens no port, keeps no key, and connects only to a computer
+that SSH knows already. Only your own `~/.claude/foreman.toml` can name one; a project cannot, and an agent cannot add one, since that asks
+for a `y` in a terminal. What comes back is taken for text and never run. But **an agent that may run commands here can run them there,
+as you.** With SSH set up it could before. If you want the key to open nothing but foreman, put this before it in `authorized_keys`
+there, with the path of the program:
+
+```
+restrict,command="/home/you/.claude/foreman/there/foreman there only" ssh-ed25519 AAAA…
+```
+
+Jobs still run any command, and foreman can no longer update itself there: remove it and add it again with a key that may.
+
+It is tried from a Mac with Windows 11. Linux and macOS as the other computer have only been tried in tests on one and the same machine.
+
 ### What it cannot do
 
 - A job goes on when its `foreman run` is paused, as with Ctrl-Z, and ends when that is closed.
@@ -423,7 +467,8 @@ how = "Run every build and test like this, and change into your copy first, not 
   has lasted for ten seconds, or at once when macOS calls it critical.
   It ends one job and then gives the computer ten seconds to recover before another one goes. One that holds next to nothing is left alone.
 - A program that makes itself a service of the system gets away.
-- `--on <computer>` only takes turns for that computer. What runs there is not measured.
+- `--on` with a name that is not one of [your other computers](#jobs-on-another-computer) only takes turns for it. What runs there is
+  not measured then.
 
 ## Settings
 
@@ -438,7 +483,7 @@ and `,` in the view [shows it with where each value comes from](#seeing-what-is-
 
 In a linked worktree the files of the main checkout count, so a change to the project's file takes effect once it is there, and can't
 be tried on a branch. What only you may set is ignored in the project's file, with a note: `[machine]`, `[context]`, `[agents]`,
-`[subscription]`, `[cost]`, `[[screens]]`, `ignore` under `[quick]`, `[links]` and `[after_landing]`, whose words would come before Claude as things to do. Under `[open]` the
+`[subscription]`, `[cost]`, `[computers]`, `[[screens]]`, `ignore` under `[quick]`, `[links]` and `[after_landing]`, whose words would come before Claude as things to do. Under `[open]` the
 project's file may choose among Zed, VS Code and its like, the JetBrains IDEs and Android Studio, and counts only where you set nothing.
 
 ```toml

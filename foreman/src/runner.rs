@@ -124,6 +124,9 @@ pub struct Order {
 	pub then: Option<PathBuf>,
 	/// The same, where a fresh agent is wanted only if it fails.
 	pub if_failed: Option<PathBuf>,
+	/// What it is to bring back of what it leaves on another computer, by paths
+	/// from the project's folder on.
+	pub bring: Vec<String>,
 	/// What it is for, by the word of the foreman on another computer, which
 	/// asks for it: nothing is looked up here then.
 	pub there: Option<String>,
@@ -195,6 +198,8 @@ struct Running {
 	is_elsewhere: bool,
 	/// The computer that it ran on by foreman's own doing.
 	elsewhere: Option<String>,
+	/// What was brought back from there, in words for the result.
+	brought: Vec<String>,
 	/// How much it expects to hold.
 	expects: u64,
 	/// The most it may hold, where it is held to that.
@@ -777,6 +782,15 @@ fn plan(
 		.host
 		.as_ref()
 		.and_then(|name| computers.find(|it| it.name == *name));
+	if !order.bring.is_empty() {
+		if computer.is_none() {
+			return refused(
+				"--bring is for a job on another computer that foreman computer \
+				 lists: give --on",
+			);
+		}
+		afar::assert_within(&order.bring)?;
+	}
 	if let Some(it) = computer
 		&& !it.is_whole()
 	{
@@ -897,7 +911,8 @@ fn give_order(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	leave_list(home, id, &plan, order)?;
 	watcher::start((home, here), &mut store, id, &order.words)?;
 	if let Some(given) = &given {
-		println!("{}", given.words(&job::find(store.read(), id)?));
+		let job = job::find(store.read(), id)?;
+		println!("{}", given.words(&job, &plan.settings));
 		return Ok(0);
 	}
 	watcher::watch(
@@ -1034,6 +1049,7 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 		kind: plan.kind,
 		is_elsewhere: !job.host.is_empty(),
 		elsewhere: None,
+		brought: Vec::new(),
 		expects,
 		most_bytes,
 		most: Duration::from_secs(plan.seconds),
@@ -1169,14 +1185,18 @@ fn join(
 	let is_watched = order.then.is_none()
 		&& order.if_failed.is_none()
 		&& order.there.is_none();
+	let bring = (!order.bring.is_empty())
+		.then(|| serde_json::to_string(&order.bring).unwrap_or_default());
 	write.execute(
-		"UPDATE jobs SET is_in_copy = ?2, watcher = ?3, token = ?4
+		"UPDATE jobs SET is_in_copy = ?2, watcher = ?3, token = ?4,
+			bring = ?5
 		 WHERE id = ?1",
 		params![
 			id,
 			order.is_in_copy,
 			is_watched.then_some(&runner),
-			order.token
+			order.token,
+			bring
 		],
 	)?;
 	write.commit()?;
@@ -2066,6 +2086,8 @@ impl Running {
 		} else {
 			String::new()
 		};
+		let brought: String =
+			self.brought.iter().map(|it| format!(" · {it}")).collect();
 		let on = self.elsewhere.as_ref();
 		let on = on.map_or_else(String::new, |it| format!(" on {it}"));
 		let ran = u64::try_from(self.ran.as_millis()).unwrap_or(u64::MAX);
@@ -2074,7 +2096,7 @@ impl Running {
 			cores => format!(" · used {cores} cores on average"),
 		};
 		format!(
-			"{failures}foreman: {} of {}{on} {how} · {} · at most {}{cores} · log {}{left}{code}",
+			"{failures}foreman: {} of {}{on} {how} · {} · at most {}{cores} · log {}{left}{brought}{code}",
 			plan.kind.title_in(&plan.folder),
 			plan.subject,
 			lasting(self.ran.as_secs()),

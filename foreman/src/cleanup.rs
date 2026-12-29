@@ -469,7 +469,18 @@ fn weigh(
 	)?)
 }
 
-/// The logs of some jobs. Only a file that foreman made for a job is one,
+/// Adds the files of a folder, those of folders in it too.
+fn add_all(folder: &Path, files: &mut Vec<PathBuf>) {
+	for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+		if entry.file_type().is_ok_and(|it| it.is_dir()) {
+			add_all(&entry.path(), files);
+		} else {
+			files.push(entry.path());
+		}
+	}
+}
+
+/// The logs of some jobs, and what was brought from other computers. Only a file that foreman made for a job is one,
 /// whatever the record says.
 fn logs_of(
 	read: &Connection,
@@ -487,7 +498,9 @@ fn logs_of(
 	})?;
 	let mut files = Vec::new();
 	for id in rows {
-		files.push(folder.join(format!("{}.log", id?)));
+		let id = id?;
+		files.push(folder.join(format!("{id}.log")));
+		add_all(&crate::runner::afar::brought_at(home, id), &mut files);
 	}
 	Ok(files)
 }
@@ -707,6 +720,12 @@ pub fn clean(
 				));
 			}
 			_ => {}
+		}
+		// What was brought is in folders, which are empty by now.
+		for folder in file.ancestors().skip(1) {
+			if folder.ends_with("logs") || fs::remove_dir(folder).is_err() {
+				break;
+			}
 		}
 	}
 	write.commit()?;

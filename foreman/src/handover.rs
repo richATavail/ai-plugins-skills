@@ -118,15 +118,27 @@ impl Given {
 
 	/// What whoever hands a job over reads.
 	#[must_use]
-	pub fn words(&self, job: &job::Job) -> String {
+	pub fn words(
+		&self,
+		job: &job::Job,
+		settings: &crate::settings::Settings,
+	) -> String {
 		let next = if self.is_for_failure {
 			"with your notes only if it fails"
 		} else {
 			"with your notes"
 		};
+		let mut computers = settings.computers.iter();
 		let code = if job.host.is_empty() {
 			"Change nothing in this folder: the result would count for no code"
 				.into()
+		} else if computers.any(|it| it.name == job.host) {
+			// It is sent once it is the job's turn.
+			format!(
+				"Its files go to {} once it is its turn there: change nothing \
+				 in this folder before it runs",
+				job.host
+			)
 		} else {
 			format!("The result counts for the code that {SAYS_CODE}")
 		};
@@ -231,7 +243,8 @@ pub fn hand(
 	keep(&write, &job, Some(&given), Moment::now())?;
 	write.execute("UPDATE jobs SET watcher = NULL WHERE id = ?1", [id])?;
 	write.commit()?;
-	println!("{}", given.words(&job));
+	let settings = crate::settings::Settings::of(home, Path::new(&job.project));
+	println!("{}", given.words(&job, &settings));
 	Ok(0)
 }
 

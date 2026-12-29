@@ -4,9 +4,9 @@
 //! job there goes on, and is asked after until it answers again.
 
 use std::{
-	fs::File,
+	fs::{self, File},
 	io::Write,
-	path::Path,
+	path::{Path, PathBuf},
 	process::Stdio,
 	thread,
 	time::{Duration, Instant},
@@ -24,7 +24,7 @@ use crate::{
 	settings::Settings,
 	store::Store,
 	text::{Moment, plain},
-	there::{self, Ask, Room, Stands, Start},
+	there::{self, Ask, Piece, Room, Stands, Start},
 	trouble::{Result, Trouble, refused},
 	watcher,
 };
@@ -41,6 +41,40 @@ const MOST_PAUSE: Duration = Duration::from_secs(60);
 
 /// How long a job that is about to begin tries to reach it.
 const REACHED_WITHIN: Duration = Duration::from_secs(90);
+
+/// The most that is brought back of one job, in bytes.
+const MOST_BROUGHT: u64 = 1 << 30;
+
+/// The most files that are.
+const MOST_FILES: usize = 5000;
+
+/// Where that goes which is brought back of a job.
+#[must_use]
+pub fn brought_at(home: &Path, id: i64) -> PathBuf {
+	home.join(format!(".claude/foreman/logs/{id}-files"))
+}
+
+/// Whether a path stays in the folder it is taken from, on every system.
+fn is_within(path: &str) -> bool {
+	!path.contains(['\\', ':'])
+		&& !path.is_empty()
+		&& path.split('/').all(|it| !["", ".", ".."].contains(&it))
+}
+
+/// Refuses a path that leads out of the project.
+///
+/// # Errors
+/// That one does.
+pub(super) fn assert_within(paths: &[String]) -> Result<()> {
+	match paths.iter().find(|it| !is_within(it.trim_end_matches('/'))) {
+		Some(it) => refused(format!(
+			"--bring takes a path from the project's folder on, such as \
+			 target/report: not {}",
+			crate::text::line(it)
+		)),
+		None => Ok(()),
+	}
+}
 
 /// What came of a job there.
 enum Came {
@@ -323,6 +357,43 @@ impl Running {
 		self.came(computer, came, plan, code, log)
 	}
 
+	/// Brings back what was asked for of what the job left there, beside its
+	/// log. What cannot be had is said in the result, which stays what it is.
+	fn bring(&mut self, computer: &Computer, project: &str) {
+		let asked = "SELECT bring FROM jobs WHERE id = ?1";
+		let asked: Option<String> = self
+			.store
+			.read()
+			.query_row(asked, [self.id], |row| row.get(0))
+			.unwrap_or_default();
+		let paths: Vec<String> = asked
+			.and_then(|it| serde_json::from_str(&it).ok())
+			.unwrap_or_default();
+		let into = brought_at(&self.home, self.id);
+		let mut left = (MOST_FILES, MOST_BROUGHT);
+		for path in paths {
+			let path = path.trim_end_matches('/');
+			let name = crate::text::line(path);
+			// The connection may be cut in the middle: then once more.
+			let mut done = Err(String::new());
+			for _ in 0..3 {
+				done = Line::open(computer)
+					.map_err(|why| why.to_string())
+					.and_then(|mut line| {
+						fetch(&mut line, (project, path), &into, &mut left)
+					});
+				if done.is_ok() || !self.goes_on() {
+					break;
+				}
+				thread::sleep(Duration::from_secs(1));
+			}
+			self.brought.push(match done {
+				Ok(()) => format!("{name} in {}", into.join(path).display()),
+				Err(why) => format!("{name} was not brought: {why}"),
+			});
+		}
+	}
+
 	/// Keeps by what the job is known there, and which code it has, before it is
 	/// begun: whatever happens here, it is found again.
 	fn keep_token(&mut self, token: &str, code: &Code) -> Result<()> {
@@ -532,6 +603,7 @@ impl Running {
 					RanOn::Known(code)
 				};
 				self.elsewhere = Some(computer.name.clone());
+				self.bring(computer, &there::key(&plan.project));
 				let failed: Vec<String> =
 					it.failed.iter().map(|it| crate::text::line(it)).collect();
 				let exit = it.exit.unwrap_or(143);
@@ -552,6 +624,73 @@ impl Running {
 		let said = self.words((ended, ran_on), plan, failed, log);
 		self.close(ended, ran_on, (failed, &said), log)?;
 		Ok(ended.exit)
+	}
+}
+
+/// Writes a file or a folder from there into a folder here. What comes is data:
+/// a name that leads elsewhere is refused, and nothing gets the right to run.
+fn fetch(
+	line: &mut Line,
+	(project, path): (&str, &str),
+	into: &Path,
+	left: &mut (usize, u64),
+) -> std::result::Result<(), String> {
+	use base64::Engine;
+	let failed = |why: std::io::Error| why.to_string();
+	let to = into.join(path);
+	let mut file: Option<File> = None;
+	let mut from = 0;
+	loop {
+		let asked = Ask::File {
+			project: project.to_owned(),
+			path: path.to_owned(),
+			from,
+		};
+		let on = || !watcher::is_told();
+		let it: Piece = line
+			.ask(&asked, SOON, on)
+			.map_err(|it| it.words().to_owned())?;
+		match it {
+			Piece::Folder(names) => {
+				for name in names {
+					let is_one = is_within(&name) && !name.contains('/');
+					if !is_one {
+						return Err("a name in it cannot be used here".into());
+					}
+					let path = format!("{path}/{name}");
+					fetch(line, (project, &path), into, left)?;
+				}
+				return Ok(());
+			}
+			Piece::Bytes(bytes, has_more) => {
+				let bytes = base64::engine::general_purpose::STANDARD
+					.decode(bytes)
+					.map_err(|_| "its answer is not understood".to_owned())?;
+				let count = bytes.len() as u64;
+				if file.is_none() {
+					left.0 = left.0.saturating_sub(1);
+				}
+				if left.0 == 0 || count > left.1 {
+					return Err("it is more than 1 GB or 5000 files".into());
+				}
+				left.1 -= count;
+				from += count;
+				if file.is_none() {
+					let folder = to.parent().unwrap_or(into);
+					fs::create_dir_all(folder).map_err(failed)?;
+					file = Some(File::create(&to).map_err(failed)?);
+				}
+				if let Some(file) = &mut file {
+					file.write_all(&bytes).map_err(failed)?;
+				}
+				if !has_more {
+					return Ok(());
+				}
+				if count == 0 {
+					return Err("it ended too early".into());
+				}
+			}
+		}
 	}
 }
 
@@ -656,6 +795,7 @@ impl Running {
 			kind: job.kind,
 			is_elsewhere: true,
 			elsewhere: None,
+			brought: Vec::new(),
 			expects: job.expects,
 			most_bytes: job.most_bytes,
 			most: Duration::from_secs(job.most_seconds),

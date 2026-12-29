@@ -689,7 +689,9 @@ fn no_table_of_the_record_is_forgotten() {
 		serde_json::from_reader(held).expect("it is JSON");
 	let tables = held["tables"].as_object().expect("tables");
 	for table in yard.rows().keys() {
-		let is_left_out = ["told", "session_runs"].contains(&&**table);
+		// The last is of no project.
+		let left_out = ["told", "session_runs", "computers"];
+		let is_left_out = left_out.contains(&&**table);
 		assert_eq!(tables.contains_key(table), !is_left_out, "{table}");
 	}
 }
