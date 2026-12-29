@@ -37,6 +37,7 @@ use crate::{
 	store::Store,
 	text::{Moment, lasting},
 	trouble::Result,
+	worker::{self, WorkerLook},
 };
 
 /// Who looks, and at what.
@@ -152,6 +153,8 @@ pub struct State {
 	pub jobs: Vec<Job>,
 	/// All agents that have not ended.
 	pub agents: Vec<Agent>,
+	/// The workers that were started outside a chat and are watched.
+	pub workers: Vec<WorkerLook>,
 	/// Those that ended with work left lying.
 	pub unfinished: Vec<Agent>,
 	/// The open pieces on which nobody is at work, though an agent left notes
@@ -250,6 +253,17 @@ impl State {
 	#[must_use]
 	pub fn wave(&self, name: &str) -> Option<&WaveLook> {
 		self.waves.iter().find(|look| look.wave.name == name)
+	}
+
+	/// The workers from outside a chat that are watched on a piece, or, for
+	/// `None`, on none.
+	pub fn workers_on(
+		&self,
+		piece: Option<PieceId>,
+	) -> impl Iterator<Item = &WorkerLook> {
+		self.workers
+			.iter()
+			.filter(move |it| it.worker.piece == piece)
 	}
 
 	/// Whether a session is gone, or not known.
@@ -1120,6 +1134,7 @@ pub fn look(
 	let grounds = Grounds::of(project);
 	let sessions = session::all(store.read(), &asker.home, project, now)?;
 	let agents = agent::open(store.read(), project)?;
+	let workers = worker::look(store, (&asker.home, project), now)?;
 	let is_there = |agent: &&Agent| {
 		sessions
 			.iter()
@@ -1129,6 +1144,7 @@ pub fn look(
 		.iter()
 		.filter(is_there)
 		.filter_map(|agent| agent.piece)
+		.chain(workers.iter().filter_map(|it| it.piece))
 		.collect();
 	let flags = flag::open(store.read(), project)?;
 	let open_waves = |store: &Store| -> Result<Vec<Wave>> {
@@ -1166,6 +1182,8 @@ pub fn look(
 		let waves = open_waves(store)?;
 		(stood_pieces, stood_waves) = stand_all(pieces, waves);
 	}
+	let whose = (&*asker.home, &**project);
+	let workers = worker::with_latest(store.read(), whose, workers)?;
 	let jobs = job::open(store.read())?;
 	let open_pieces: Vec<Piece> = stood_pieces
 		.iter()
@@ -1301,7 +1319,7 @@ pub fn look(
 	let now_on = if whole == Whole::Landings {
 		Vec::new()
 	} else {
-		let known = (plan.as_ref(), &*agents);
+		let known = (plan.as_ref(), &*agents, &*workers);
 		crate::now::all(store.read(), project, &sessions, known, now)?
 	};
 	let mut left = Vec::new();
@@ -1348,6 +1366,7 @@ pub fn look(
 		waves,
 		jobs,
 		agents,
+		workers,
 		unfinished: agent::unfinished(store.read(), project)?,
 		due,
 		later,

@@ -19,6 +19,7 @@ use crate::{
 	switch::Tool,
 	text::{Moment, clip, counted, lasting, line},
 	trouble::Result,
+	worker::WorkerLook,
 };
 
 /// How many notes of its agents a piece's page names.
@@ -185,10 +186,25 @@ fn agent_words(agent: &Agent, state: &State) -> String {
 	format!("{} {time}{waits}{full} ({})", said(model), agent.id)
 }
 
+/// A worker from outside a chat, with what is known of it.
+fn worker_words(look: &WorkerLook, state: &State) -> String {
+	let it = &look.worker;
+	let latest = look.latest.as_ref().map(|it| format!(": {}", quoted(it)));
+	format!(
+		"worker {} {} {}{}",
+		it.id,
+		quoted(&it.name),
+		look.standing(state.now),
+		latest.unwrap_or_default()
+	)
+}
+
 /// The line of a piece.
 fn piece_line(look: &PieceLook, state: &State) -> String {
 	let mut parts = vec![standing_words(look)];
 	parts.extend(look.agents.iter().map(|it| agent_words(it, state)));
+	let workers = state.workers_on(Some(look.piece.id));
+	parts.extend(workers.map(|it| worker_words(it, state)));
 	let left = state
 		.unfinished
 		.iter()
@@ -450,6 +466,11 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 	if !knows_answers && me.is_some_and(|me| me.context.is_none()) {
 		first.push("its size is known after your next answer".into());
 	}
+	let workers: Vec<_> = state
+		.workers
+		.iter()
+		.filter(|it| mine(&it.worker.session))
+		.collect();
 	first.push(match agents.len() {
 		0 if !state.is_followed => "agents not followed yet: they are from \
 		                            this session's first piece on"
@@ -457,6 +478,10 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 		0 => "no agents at work".into(),
 		count => format!("{} at work", counted(count, "agent")),
 	});
+	if !workers.is_empty() {
+		let count = counted(workers.len(), "worker");
+		first.push(format!("{count} from outside the chat"));
+	}
 	// Several of these may be in one context.
 	first.push(format!("as of {}", state.now.full()));
 	page.add("context", [first.join(" · ")]);
@@ -515,6 +540,11 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 				said(&agent.title)
 			)
 		}),
+	);
+	let homeless = workers.iter().filter(|it| it.worker.piece.is_none());
+	page.add(
+		"workers",
+		homeless.map(|it| format!("{}, on no piece", worker_words(it, state))),
 	);
 	let mut due: Vec<String> = state
 		.due

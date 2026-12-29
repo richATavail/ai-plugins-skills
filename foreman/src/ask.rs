@@ -1394,7 +1394,9 @@ impl Asking {
 		}
 		let whose = (&*self.project, &*self.session);
 		let mut news: Vec<String> = Vec::new();
-		// This asks git, and no other session is to wait for that.
+		// These ask git, and no other session is to wait for that.
+		let at = (&*self.home, &*self.project);
+		crate::worker::look(&mut self.store, at, self.now)?;
 		let outdated = crate::stop::outdated(self.store.read(), whose)?;
 		// Told once that its work went to another.
 		let write = self.store.write()?;
@@ -1499,6 +1501,9 @@ impl Asking {
 				agent.title, agent.id
 			));
 		}
+		news.extend(crate::worker::news(
+			&write, whose, &self.home, &settings, self.now,
+		)?);
 		for agent in agent::filled(&write, whose, &settings, self.now)? {
 			let piece = agent
 				.piece

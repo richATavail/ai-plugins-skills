@@ -10,6 +10,7 @@ use crate::{
 	session::Session,
 	text::{Moment, clip, counted, lasting, line},
 	trouble::Result,
+	worker::WorkerLook,
 };
 
 /// The most rows, pieces or commands that are named in one line.
@@ -57,6 +58,8 @@ pub struct Now {
 	pub runs: Vec<Run>,
 	/// How many agents of its are at work.
 	pub agents: usize,
+	/// How many workers of its are watched that were started outside a chat.
+	pub workers: usize,
 	/// Its agents that handed in while something of theirs still runs.
 	pub left: Vec<Agent>,
 }
@@ -208,7 +211,7 @@ pub fn all(
 	read: &Connection,
 	project: &str,
 	sessions: &[Session],
-	(look, agents): (Option<&Look>, &[Agent]),
+	(look, agents, workers): (Option<&Look>, &[Agent], &[WorkerLook]),
 	now: Moment,
 ) -> Result<Vec<Now>> {
 	let left = crate::agent::with_left(read, project)?;
@@ -244,6 +247,10 @@ pub fn all(
 				.and_then(|(is_working, at)| is_working.zip(at.map(Moment))),
 			runs,
 			agents: agents.iter().filter(is_its).count(),
+			workers: workers
+				.iter()
+				.filter(|it| it.worker.session == session.id)
+				.count(),
 			left: left.iter().filter(is_its).cloned().collect(),
 		});
 	}
@@ -288,6 +295,9 @@ impl Now {
 		let mut waits = Vec::new();
 		if self.agents > 0 {
 			waits.push(counted(self.agents, "agent"));
+		}
+		if self.workers > 0 {
+			waits.push(counted(self.workers, "worker"));
 		}
 		waits.extend(self.runs_in_words(now));
 		if !waits.is_empty() {

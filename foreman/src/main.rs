@@ -16,7 +16,7 @@ use foreman::{
 	runner::{self, Order},
 	settings::Settings,
 	sharing::{self, Left},
-	there, view, watcher,
+	there, view, watcher, worker,
 };
 use serde_json::Value;
 
@@ -43,6 +43,16 @@ Usage:
                          what is done, what is left, what you found
   foreman note [...] --file <file>   the same from a file; without either, what
                          comes in is taken: foreman note <<'END'
+  foreman worker add --pid <n> --piece <W-12> --name <what it does> [options]
+                         have foreman watch a program that works for you outside
+                         of a chat, such as a claude -p that you left running
+  foreman worker         print the workers that are watched, each with how long,
+                         its last sign of life and the latest known of it
+  foreman worker says [<number>] <text>
+                         say what a worker is at. One whose text begins with
+                         waiting, as in: waiting for the review, is given longer
+                         before it counts as silent
+  foreman worker forget <number>  watch it no longer; its process is left alone
   foreman notes          print what is owed, the points for pull requests still
                          to come, and the lines for you
   foreman notes <W-12 or wave>  the points for the pull request of that
@@ -121,6 +131,19 @@ the command itself changes into another folder does not count.
                     is best written outside the worktree
   --if-failed <file> the same, and the notes come only if it failed; if it
                     passed, who coordinates gets one line that says so
+
+foreman worker add watches a program that no chat tells of: who coordinates is
+told when it ends, when it is gone, and when it gave no sign of life for as long
+as an agent may. foreman does not limit it, have it wait in line or stop it, and
+a program's exit code is known only to whoever started it.
+  --pid <n>         its process, which has to run
+  --name <text>     what it does, in a few words
+  --piece <W-12>    the piece it works on; its folder is then the piece's
+  --session <id>    its Claude session: its transcript is a sign of life, and
+                    says what it said last
+  --log <file>      the file with its output, likewise
+  --done <file>     a file that it writes at its very end; once it is there, the
+                    worker finished, and gone without it, it did not
 
 The work is recorded in Claude Code, by the plugin of the same name.
 ";
@@ -758,6 +781,83 @@ fn import(file: &str) -> Result<String, String> {
 	))
 }
 
+/// Watches workers that were started outside of a chat, or says how they do.
+fn worker(rest: &[&str]) -> Result<String, String> {
+	let words = |why: foreman::trouble::Trouble| why.to_string();
+	let number = |text: &str| {
+		text.parse::<i64>()
+			.map_err(|_| "give the number of a worker, such as 3".to_owned())
+	};
+	let (home, mut store, project) = record_here()?;
+	let here = env::current_dir()
+		.map_err(|error| format!("this folder cannot be read: {error}"))?;
+	let now = foreman::text::Moment::now();
+	if rest.is_empty() {
+		let at = (&*home, &*project);
+		let all = worker::look(&mut store, at, now).map_err(words)?;
+		let all = worker::with_latest(store.read(), at, all).map_err(words)?;
+		return Ok(worker::listed(&all, now));
+	}
+	let write = store.write().map_err(words)?;
+	let at = (&*project, &*here);
+	let said = match *rest {
+		["add", ref options @ ..] => {
+			let session = env::var("CLAUDE_CODE_SESSION_ID").ok();
+			let named = named_worker(options)?;
+			worker::add(&write, at, session.as_deref(), &named, now)
+		}
+		["says", id, ref said @ ..]
+			if !said.is_empty() && id.parse::<i64>().is_ok() =>
+		{
+			worker::say(&write, at, Some(number(id)?), &said.join(" "), now)
+		}
+		["says", ref said @ ..] if !said.is_empty() => {
+			worker::say(&write, at, None, &said.join(" "), now)
+		}
+		["forget", id] => worker::forget(&write, &project, number(id)?, now),
+		_ => {
+			return Err(
+				"give add, says or forget, or nothing for a list; see \
+			            --help"
+					.into(),
+			);
+		}
+	}
+	.map_err(words)?;
+	write
+		.commit()
+		.map_err(|why| format!("it could not be recorded: {why}"))?;
+	Ok(said)
+}
+
+/// Reads which worker is to be watched.
+fn named_worker(options: &[&str]) -> Result<worker::Named, String> {
+	let mut named = worker::Named::default();
+	for pair in options.chunks(2) {
+		let [option, value] = *pair else {
+			return Err(format!("{} needs a value", pair[0]));
+		};
+		match option {
+			"--pid" => {
+				let pid = value.parse().ok().filter(|&pid: &u32| pid > 0);
+				named.pid = Some(pid.ok_or("--pid needs a process's number")?);
+			}
+			"--piece" => named.piece = Some(value.to_owned()),
+			"--name" => named.name = Some(value.to_owned()),
+			"--session" => named.claude = Some(value.to_owned()),
+			"--log" => named.log = Some(value.into()),
+			"--done" => named.done = Some(value.into()),
+			_ => {
+				return Err(format!(
+					"there is no option {}; see --help",
+					foreman::text::line(option)
+				));
+			}
+		}
+	}
+	Ok(named)
+}
+
 /// The looks of the view that are in force.
 fn looks() -> Result<String, String> {
 	let (looks, mistakes) = view::looks_in_force(&home()?)
@@ -796,6 +896,7 @@ fn run(arguments: &[String]) -> Result<String, String> {
 		["cost"] => cost(),
 		["computer", ref rest @ ..] => computer(rest),
 		["clean"] => clean(),
+		["worker", ref rest @ ..] => worker(rest),
 		["export", ref rest @ ..] => export(rest),
 		["import", file] => import(file),
 		["plan", ref rest @ ..] => plan(rest),

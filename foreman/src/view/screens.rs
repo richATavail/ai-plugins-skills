@@ -42,7 +42,8 @@ use crate::{
 	settings::GB,
 	stage::{Stage, Unseen},
 	state::{PieceLook, Question, State, WaveLook},
-	text::{Moment, counted, lasting, line, tokens},
+	text::{Moment, clip, counted, lasting, line, tokens},
+	worker::WorkerLook,
 };
 
 /// The columns from which on boxes stand side by side by themselves.
@@ -148,6 +149,34 @@ fn worker(agent: &Agent, now: Moment) -> String {
 	};
 	let who = model(agent.model.as_deref());
 	format!("{who}, {}{waits}", since(agent.began_at, now))
+}
+
+/// A worker from outside a chat, and for how long, in a few words for a card.
+fn outside(look: &WorkerLook, now: Moment) -> String {
+	let it = &look.worker;
+	let waits = if it.waits() { ", waits" } else { "" };
+	format!("{}, {}{waits}", clip(&it.name, 40), since(it.began_at, now))
+}
+
+/// A worker from outside a chat, in a line of its own.
+fn worker_line(look: &WorkerLook, now: Moment) -> Vec<Part> {
+	let who = format!("▸ {}", outside(look, now));
+	let seen = since(look.worker.seen_at, now);
+	vec![
+		part(who, &[Tag::Running]),
+		muted(format!(" · seen {seen} ago")),
+	]
+}
+
+/// The lines beneath that: the latest that is known of it, and what it is.
+fn worker_more(look: &WorkerLook) -> [Vec<Part>; 2] {
+	let words = look.latest.as_deref().unwrap_or("it said nothing yet");
+	let pid = look.worker.pid();
+	let pid = pid.map_or_else(String::new, |it| format!(", process {it}"));
+	[
+		vec![muted(format!("  {words}"))],
+		vec![muted(format!("  outside the chat{pid}"))],
+	]
 }
 
 /// How full an agent's context is, in a few words for a card.
@@ -335,6 +364,11 @@ fn card(look: &PieceLook, found: &Found, is_low: bool) -> Vec<Row> {
 					let more = look.agents.len() - 1;
 					second.push(muted(format!(" and {more} more")));
 				}
+				second.push(muted(" · "));
+			} else if let Some(worker) = state.workers_on(Some(piece.id)).next()
+			{
+				let words = outside(worker, state.now);
+				second.push(part(words, &[Tag::Running]));
 				second.push(muted(" · "));
 			}
 			second.push(muted(commits));
@@ -826,6 +860,10 @@ fn orchestrator(found: &Found, room: Room) -> Row {
 			let is_there = |agent: &&Agent| !state.is_gone(&agent.session);
 			let agents = state.agents.iter().filter(is_there).count();
 			parts.push(muted(format!(" · {}", counted(agents, "agent"))));
+			if !state.workers.is_empty() {
+				let count = counted(state.workers.len(), "worker");
+				parts.push(muted(format!(" · {count}")));
+			}
 		}
 		(None, Some(gone)) => {
 			let words = format!(
@@ -1020,6 +1058,16 @@ fn now_on(state: &State, is_low: bool) -> Vec<Row> {
 			};
 			rows.push(Row::plain(vec![muted(label), muted(words)]));
 		}
+	}
+	// One on a piece stands with that.
+	for worker in state.workers_on(None) {
+		let mut line = vec![muted(if rows.is_empty() {
+			"  Now  "
+		} else {
+			"       "
+		})];
+		line.extend(worker_line(worker, state.now));
+		rows.push(Row::plain(line));
 	}
 	rows.truncate(if is_low { 1 } else { rows.len() });
 	rows
@@ -1553,6 +1601,10 @@ fn now_panel(look: &PieceLook, found: &Found) -> Panel {
 			part(size, &[tag]),
 			muted(format!(" · {} · seen {seen} ago", agent.title)),
 		]);
+	}
+	for worker in found.state.workers_on(Some(look.piece.id)) {
+		add(worker_line(worker, now));
+		worker_more(worker).into_iter().for_each(&mut add);
 	}
 	let known = worth_knowing(look, &found.state);
 	if !known.is_empty() {

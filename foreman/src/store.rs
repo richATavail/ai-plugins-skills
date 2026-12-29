@@ -20,7 +20,7 @@ use crate::trouble::{Result, Trouble};
 
 /// The schema this program reads and writes, kept as the file's
 /// `user_version`.
-pub(crate) const SCHEMA_VERSION: i64 = 11;
+pub(crate) const SCHEMA_VERSION: i64 = 12;
 
 /// How long to wait for another program's transaction.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -40,6 +40,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 ///   session was told that it is nearly full, `compacts_at` the size at which
 ///   it compacts where that is less than its model's window, and `keep` what
 ///   its session wants kept then.
+/// - `workers` are programs that were started outside of a chat and named to
+///   foreman, which only watches them.
 /// - `jobs` are the runner's commands, each its own result once it ended;
 ///   `holds` says why an older result still counts.
 /// - `landings` has what each landing lacked: null until somebody looked, and
@@ -263,7 +265,7 @@ PRAGMA user_version = 1;
 /// using the record: that of the last upgrade that did more than add. One that
 /// does more has to name its own, or older programs would write what no longer
 /// fits.
-const UPGRADES: [&str; 10] = [
+const UPGRADES: [&str; 11] = [
 	"
 ALTER TABLE agents ADD COLUMN tokens INTEGER;
 ALTER TABLE agents ADD COLUMN window INTEGER;
@@ -459,6 +461,29 @@ CREATE TABLE computers (
   cores INTEGER NOT NULL DEFAULT 0
 );
 PRAGMA user_version = 11;
+",
+	"
+CREATE TABLE workers (
+  id INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  session TEXT NOT NULL,
+  piece INTEGER,
+  name TEXT NOT NULL,
+  process TEXT NOT NULL,
+  folder TEXT,
+  claude TEXT,
+  log TEXT,
+  done TEXT,
+  said TEXT,
+  began_at INTEGER NOT NULL,
+  seen_at INTEGER NOT NULL,
+  silence_told_at INTEGER,
+  ended_at INTEGER,
+  is_done INTEGER NOT NULL DEFAULT 0,
+  told_at INTEGER
+);
+CREATE INDEX workers_of ON workers (project, ended_at);
+PRAGMA user_version = 12;
 ",
 ];
 

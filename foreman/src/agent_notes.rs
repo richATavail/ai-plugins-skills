@@ -97,6 +97,17 @@ impl Writer {
 		subject: &Subject,
 	) -> Result<Self> {
 		let open = agent::open(read, project)?;
+		// A worker outside of a chat is named only with its piece.
+		let piece = subject.parts().0;
+		if let Some(piece) = piece
+			&& !open.iter().any(|it| it.piece == Some(piece))
+			&& let Some(name) = crate::worker::only_on(read, project, piece)?
+		{
+			return Ok(Self {
+				agent: None,
+				name: Some(line(&name)),
+			});
+		}
 		if open.is_empty() {
 			return Ok(Self {
 				agent: None,

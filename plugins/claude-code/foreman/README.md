@@ -459,6 +459,32 @@ Jobs still run any command, and foreman can no longer update itself there: remov
 
 It is tried from a Mac with Windows 11. Linux and macOS as the other computer have only been tried in tests on one and the same machine.
 
+### Workers outside a chat
+
+Claude Code tells foreman of the agents that a chat starts. It tells nothing of a `claude -p` that a session leaves running by
+itself, or of a program that is no Claude at all: foreman would say "no agents at work" while they are busy. Name such a worker,
+and foreman watches it:
+
+```sh
+foreman worker add --pid 4711 --piece W-12 --name "Build the view" \
+  --session <Claude's ID of it> --log build.log --done build.done
+foreman worker                                # who is watched, and how they do
+foreman worker says 3 "waiting for the review"
+foreman worker forget 3                       # watch it no longer
+```
+
+- **You see it** on the board and with its piece, and the session on its state page: whether it works or waits, for how long, its
+  last sign of life and the latest known of it. A sign is a change of its transcript, its log, or a file of the piece's worktree
+  that is not committed. The latest is what `worker says` or `foreman note` last said, else what it said itself, else the last
+  line of its log.
+- **The session is told** when it ends, when it is gone, and when it was silent for as long as an agent may be
+  (`silent_minutes`, and `waiting_minutes` for one that waits).
+- **Whether it finished** only the file of `--done` says, which the worker writes at its very end: as in
+  `claude -p … && touch build.done`. Gone without it, it counts as not finished. A program tells its exit code to nobody but
+  who started it.
+- **It is only watched.** foreman does not have it wait in line, limit or stop it. What is to have a limit is a job: `foreman run`.
+- It stays known over a compaction and a reload, and goes along when another session takes the work over.
+
 ### What it cannot do
 
 - A job goes on when its `foreman run` is paused, as with Ctrl-Z, and ends when that is closed.

@@ -75,7 +75,9 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		 ALTER TABLE jobs DROP COLUMN said;
 		 ALTER TABLE pieces DROP COLUMN cleaned_at;
 		 ALTER TABLE waves DROP COLUMN cleaned_at;";
-	let tenth = "ALTER TABLE jobs DROP COLUMN token; DROP TABLE computers;
+	let eleventh = "DROP TABLE workers;";
+	let tenth = "DROP TABLE workers;
+		 ALTER TABLE jobs DROP COLUMN token; DROP TABLE computers;
 		 ALTER TABLE jobs DROP COLUMN bring;";
 	let ninth = format!("{tenth}ALTER TABLE jobs DROP COLUMN busy;");
 	let eighth = format!("{ninth}{eighth}");
@@ -100,6 +102,7 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		(8, format!("{eighth}{rows}{hands}")),
 		(9, ninth),
 		(10, tenth.to_owned()),
+		(11, eleventh.to_owned()),
 	] {
 		let ground = Ground::new();
 		drop(ground.store());

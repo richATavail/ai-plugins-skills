@@ -40,7 +40,8 @@ const MOST_LOG: u64 = 3 << 30;
 
 /// The tables whose rows have a number of their own that is given by the
 /// record, and is therefore perhaps another's where they come to.
-const NUMBERED: [&str; 10] = [
+const NUMBERED: [&str; 11] = [
+	"workers",
 	"follow_ups",
 	"notes",
 	"flags",
@@ -515,6 +516,8 @@ fn settle(write: &Connection, project: &str, at: Moment) -> Result<()> {
 		 WHERE project = ?1",
 		"UPDATE agents SET ended_at = COALESCE(ended_at, ?2), left_since = NULL
 		 WHERE project = ?1",
+		"UPDATE workers SET ended_at = COALESCE(ended_at, ?2),
+			told_at = COALESCE(told_at, ?2) WHERE project = ?1",
 		"UPDATE jobs SET ended_by = 'cut off', ended_at = ?2, runner = NULL,
 			process = NULL, held = 0
 		 WHERE project = ?1 AND ended_at IS NULL",

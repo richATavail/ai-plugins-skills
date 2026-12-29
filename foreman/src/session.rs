@@ -442,7 +442,7 @@ pub fn give(
 			params![from, to, project],
 		)?;
 	}
-	for table in ["follow_ups", "notes", "approvals"] {
+	for table in ["follow_ups", "notes", "approvals", "workers"] {
 		write.execute(
 			&format!("UPDATE {table} SET session = ?2 WHERE session = ?1"),
 			[from, to],

@@ -32,7 +32,8 @@
 //! - [`handover`] has a job go on without the agent that asked for it.
 //! - [`stop`] takes a job back.
 //! - [`worktrees`] says whose each worktree is and how large, and [`running`]
-//!   which Claude sessions run.
+//!   which Claude sessions run. [`worker`] watches what works outside of a
+//!   chat.
 //! - [`limits`] keeps how much of the subscription is used, and [`costs`] what
 //!   was spent where Claude is billed by use.
 //! - [`link`] reads the ledger, the reviews and the tracker, and [`fault`] keeps
@@ -88,4 +89,5 @@ pub mod there;
 pub mod trouble;
 pub mod view;
 pub mod watcher;
+pub mod worker;
 pub mod worktrees;

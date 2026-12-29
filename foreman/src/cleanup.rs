@@ -174,6 +174,8 @@ const PIECES: &str = "SELECT p.number FROM pieces AS p WHERE p.project = ?1
 		AND piece = p.number AND ended_at IS NULL)
 	AND NOT EXISTS (SELECT 1 FROM agents WHERE project = ?1
 		AND piece = p.number AND ended_at IS NULL AND seen_at > ?3)
+	AND NOT EXISTS (SELECT 1 FROM workers WHERE project = ?1
+		AND piece = p.number AND ended_at IS NULL)
 	AND NOT EXISTS (SELECT 1 FROM handoffs WHERE project = ?1
 		AND piece = p.number AND told_at IS NULL AND job IS NOT NULL)
 	AND NOT EXISTS (SELECT 1 FROM landings WHERE project = ?1
@@ -279,6 +281,14 @@ fn cuts() -> Vec<(Part, &'static str, String)> {
 		),
 		(
 			Part::Results,
+			"workers",
+			format!(
+				"project = ?1 AND ended_at IS NOT NULL AND (piece IN ({PIECES})
+					OR (piece IS NULL AND ended_at <= ?2))"
+			),
+		),
+		(
+			Part::Results,
 			"flag_lines",
 			format!("flag IN (SELECT id FROM flags WHERE {by_piece})"),
 		),
@@ -317,7 +327,7 @@ fn cuts() -> Vec<(Part, &'static str, String)> {
 }
 
 /// Every table of the record, with the rows of a project in it.
-pub(crate) const TABLES: [(&str, &str); 27] = [
+pub(crate) const TABLES: [(&str, &str); 28] = [
 	("told", OF_SESSIONS),
 	("session_runs", OF_SESSIONS),
 	("cost_seen", OF_SESSIONS),
@@ -334,6 +344,7 @@ pub(crate) const TABLES: [(&str, &str); 27] = [
 	("notes", OF_PROJECT),
 	("flags", OF_PROJECT),
 	("agents", OF_PROJECT),
+	("workers", OF_PROJECT),
 	("jobs", OF_PROJECT),
 	("holds", OF_PROJECT),
 	("reviews_kept", OF_PROJECT),

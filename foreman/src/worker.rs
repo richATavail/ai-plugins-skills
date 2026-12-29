@@ -1,0 +1,671 @@
+//! Workers that were started outside of a chat, and only named to foreman.
+//!
+//! A session may have work done by a program of its own that no chat tells of:
+//! a `claude -p` that it left running, or something that is no Claude at all.
+//! foreman only watches such a worker. It knows whether its process is there,
+//! what it touched last and what it said last. It does not know how it ended,
+//! since a program tells that only to whoever started it: so a file that the
+//! worker writes at its very end says that it finished.
+
+use std::{
+	fs::{self, File},
+	io::{Read, Seek, SeekFrom},
+	path::{Path, PathBuf},
+	time::UNIX_EPOCH,
+};
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde_json::Value;
+
+use crate::{
+	agent_notes::{self, NoteKind},
+	git, happened,
+	piece::{self, PieceId, Subject},
+	runner::processes,
+	settings::Settings,
+	store::Store,
+	text::{Moment, clip, counted, lasting, line},
+	trouble::{Result, refused},
+};
+
+/// How much of the end of a transcript or a log is read for the last words.
+const TAIL: u64 = 256 * 1024;
+
+/// How much of the latest words is shown.
+const SHOWN: usize = 160;
+
+/// A worker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Worker {
+	/// Its number, by which a command names it.
+	pub id: i64,
+	/// The session that is told of it.
+	pub session: String,
+	/// The piece it works on.
+	pub piece: Option<PieceId>,
+	/// What it is called.
+	pub name: String,
+	/// Its process, with its start and that of the computer: a number is given
+	/// anew.
+	process: String,
+	/// The folder that it works in.
+	pub folder: Option<String>,
+	/// Claude's ID of its session, where it is one.
+	claude: Option<String>,
+	/// The file that its output goes to.
+	pub log: Option<String>,
+	/// The file that it writes once it is done.
+	pub done: Option<String>,
+	/// What was last said for it by hand, such as what it waits for.
+	pub said: Option<String>,
+	/// When it began.
+	pub began_at: Moment,
+	/// When it last changed or wrote something, as far as is known.
+	pub seen_at: Moment,
+	/// When it was seen to have ended.
+	pub ended_at: Option<Moment>,
+	/// Whether it ended with its file written, and so finished.
+	pub is_done: bool,
+}
+
+/// The columns that [`worker_of`] reads.
+const WORKER: &str = "id, session, piece, name, process, folder, claude, log,
+	done, said, began_at, seen_at, ended_at, is_done";
+
+/// A worker from a row of [`WORKER`].
+fn worker_of(row: &Row<'_>) -> rusqlite::Result<Worker> {
+	Ok(Worker {
+		id: row.get(0)?,
+		session: row.get(1)?,
+		piece: row.get::<_, Option<u32>>(2)?.map(PieceId),
+		name: row.get(3)?,
+		process: row.get(4)?,
+		folder: row.get(5)?,
+		claude: row.get(6)?,
+		log: row.get(7)?,
+		done: row.get(8)?,
+		said: row.get(9)?,
+		began_at: Moment(row.get(10)?),
+		seen_at: Moment(row.get(11)?),
+		ended_at: row.get::<_, Option<i64>>(12)?.map(Moment),
+		is_done: row.get(13)?,
+	})
+}
+
+/// A worker that is to be watched, as it was named.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Named {
+	/// The number of its process.
+	pub pid: Option<u32>,
+	/// The piece it works on.
+	pub piece: Option<String>,
+	/// What it is called.
+	pub name: Option<String>,
+	/// Claude's ID of its session.
+	pub claude: Option<String>,
+	/// The file that its output goes to.
+	pub log: Option<PathBuf>,
+	/// The file that it writes once it is done.
+	pub done: Option<PathBuf>,
+}
+
+/// When a file was last changed.
+fn changed_at(file: &Path) -> Option<Moment> {
+	let at = fs::metadata(file).ok()?.modified().ok()?;
+	let since = at.duration_since(UNIX_EPOCH).ok()?;
+	i64::try_from(since.as_millis()).ok().map(Moment)
+}
+
+/// The end of a file as text, without the line that it begins within.
+fn tail(file: &Path) -> Option<String> {
+	let mut file = File::open(file).ok()?;
+	let size = file.metadata().ok()?.len();
+	let from = size.saturating_sub(TAIL);
+	file.seek(SeekFrom::Start(from)).ok()?;
+	let mut bytes = Vec::new();
+	file.take(TAIL).read_to_end(&mut bytes).ok()?;
+	let text = String::from_utf8_lossy(&bytes);
+	let whole = match text.split_once('\n') {
+		Some((_, rest)) if from > 0 => rest,
+		_ => &text,
+	};
+	Some(whole.to_owned())
+}
+
+/// The last that a Claude session said, by the end of its transcript.
+fn last_said(transcript: &str) -> Option<String> {
+	transcript.lines().rev().find_map(|text| {
+		let entry: Value = serde_json::from_str(text).ok()?;
+		if entry["type"] != "assistant" {
+			return None;
+		}
+		let parts = entry["message"]["content"].as_array()?;
+		let texts = parts.iter().rev().filter_map(|it| it["text"].as_str());
+		texts.map(line).find(|it| !it.is_empty())
+	})
+}
+
+/// Where Claude Code keeps what a session said and did.
+fn transcript_of(home: &Path, session: &str) -> Option<PathBuf> {
+	// It becomes part of a path.
+	let is_plain = !session.is_empty()
+		&& session
+			.chars()
+			.all(|it| it.is_ascii_alphanumeric() || it == '-');
+	let own = format!("{session}.jsonl");
+	fs::read_dir(home.join(".claude/projects"))
+		.ok()
+		.filter(|_| is_plain)?
+		.flatten()
+		.map(|project| project.path().join(&own))
+		.find(|file| file.is_file())
+}
+
+impl Worker {
+	/// The number of its process.
+	#[must_use]
+	pub fn pid(&self) -> Option<u32> {
+		let (name, _) = self.process.split_once(' ')?;
+		processes::read_name(name).map(|(pid, _)| pid)
+	}
+
+	/// Whether it was said to wait for something.
+	#[must_use]
+	pub fn waits(&self) -> bool {
+		let said = self.said.as_deref().unwrap_or_default();
+		said.trim_start().to_lowercase().starts_with("wait")
+	}
+
+	/// Whether the file is there that it writes once it is done. One that was
+	/// there before it began is of an earlier one.
+	fn has_finished(&self) -> bool {
+		let at = self
+			.done
+			.as_deref()
+			.and_then(|it| changed_at(Path::new(it)));
+		at.is_some_and(|at| at >= self.began_at)
+	}
+
+	/// When it last changed or wrote something: its transcript, its log, or a
+	/// file of its folder that is not committed.
+	fn last_sign(&self, home: &Path) -> Option<Moment> {
+		let transcript = self
+			.claude
+			.as_deref()
+			.and_then(|it| transcript_of(home, it));
+		let log = self.log.as_ref().map(PathBuf::from);
+		let folder = self.folder.as_ref().map(Path::new);
+		let loose = folder
+			.and_then(|folder| Some((folder, git::loose(folder).ok()?)))
+			.into_iter()
+			.flat_map(|(folder, all)| {
+				all.into_iter().map(move |it| folder.join(it.name))
+			});
+		transcript
+			.into_iter()
+			.chain(log)
+			.chain(loose)
+			.filter_map(|file| changed_at(&file))
+			.max()
+	}
+
+	/// The latest that is known of what it is at: what was said for it, or
+	/// noted on its piece since it began; else the last it said itself, or the
+	/// last line of its log.
+	fn latest(
+		&self,
+		read: &Connection,
+		project: &str,
+		home: &Path,
+	) -> Result<Option<String>> {
+		let mut words = self.said.clone();
+		if let (None, Some(piece)) = (&words, self.piece) {
+			let subject = Subject::Piece(piece);
+			let notes = agent_notes::on(read, project, &subject)?;
+			words = notes
+				.iter()
+				.filter(|it| it.kind == NoteKind::Status)
+				.filter(|it| it.at >= self.began_at)
+				.max_by_key(|it| it.at)
+				.map(agent_notes::AgentNote::gist);
+		}
+		let words = words
+			.or_else(|| {
+				let file = transcript_of(home, self.claude.as_deref()?)?;
+				last_said(&tail(&file)?)
+			})
+			.or_else(|| {
+				let log = tail(Path::new(self.log.as_ref()?))?;
+				let mut lines = log.lines().rev().map(line);
+				lines.find(|it| !it.is_empty())
+			});
+		Ok(words.map(|it| clip(&line(&it), SHOWN)))
+	}
+}
+
+/// A worker that is watched, with the latest that is known of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerLook {
+	/// The worker.
+	pub worker: Worker,
+	/// What it is at, in its words or somebody's for it.
+	pub latest: Option<String>,
+}
+
+impl WorkerLook {
+	/// How it stands: `works, 2 h, last sign 3 min ago`.
+	#[must_use]
+	pub fn standing(&self, now: Moment) -> String {
+		let it = &self.worker;
+		let does = if it.waits() { "waits" } else { "works" };
+		format!(
+			"{does}, {}, last sign {} ago",
+			lasting(now.seconds_since(it.began_at)),
+			lasting(now.seconds_since(it.seen_at))
+		)
+	}
+}
+
+/// The workers of a project that are watched, the oldest first.
+///
+/// # Errors
+/// That they could not be read.
+pub fn open(read: &Connection, project: &str) -> Result<Vec<Worker>> {
+	let mut asked = read.prepare_cached(&format!(
+		"SELECT {WORKER} FROM workers WHERE project = ?1
+			AND ended_at IS NULL ORDER BY id"
+	))?;
+	let rows = asked.query_map([project], worker_of)?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Has a worker watched from now on, and gives what whoever named it is told.
+///
+/// # Errors
+/// That something needed is missing, that its process is not there or is
+/// watched already, or that it could not be written.
+pub fn add(
+	write: &Connection,
+	(project, here): (&str, &Path),
+	session: Option<&str>,
+	named: &Named,
+	now: Moment,
+) -> Result<String> {
+	let Some(pid) = named.pid else {
+		return refused("say which process it is, with --pid");
+	};
+	let name = line(named.name.as_deref().unwrap_or_default());
+	if name.is_empty() {
+		return refused("say what it does, in a few words, with --name");
+	}
+	let Some(process) = processes::name(pid) else {
+		return refused(format!(
+			"there is no process {pid}: name a worker while it runs"
+		));
+	};
+	let process = format!("{process} {}", processes::boot());
+	if let Some(known) = open(write, project)?
+		.iter()
+		.find(|it| it.process == process)
+	{
+		return refused(format!(
+			"process {pid} is watched already, as worker {} \"{}\"",
+			known.id, known.name
+		));
+	}
+	let of = match &named.piece {
+		Some(text) => {
+			let Some(id) = PieceId::read(text) else {
+				return refused(format!("{} is no piece", line(text)));
+			};
+			let piece = piece::find(write, project, id)?;
+			if piece.is_finished() {
+				return refused(format!("{id} is finished"));
+			}
+			Some(piece)
+		}
+		None => None,
+	};
+	let owner = of.as_ref().map(|it| it.session.as_str()).or(session);
+	let Some(owner) = owner else {
+		return refused("say which piece it works on, with --piece");
+	};
+	let folder = of
+		.as_ref()
+		.and_then(|it| it.worktree.clone())
+		.or_else(|| of.is_none().then(|| crate::project::written(here)));
+	let path = |file: &Option<PathBuf>| {
+		file.as_ref()
+			.map(|file| crate::project::written(&here.join(file)))
+	};
+	let began_at = processes::started(pid)
+		.and_then(|at| i64::try_from(at).ok())
+		.map_or(now, |at| Moment((at * 1000).min(now.0)));
+	write.execute(
+		"INSERT INTO workers (project, session, piece, name, process, folder,
+			claude, log, done, began_at, seen_at)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+		params![
+			project,
+			owner,
+			of.as_ref().map(|it| it.id.0),
+			name,
+			process,
+			folder,
+			named.claude,
+			path(&named.log),
+			path(&named.done),
+			began_at.0,
+			now.0
+		],
+	)?;
+	let id = write.last_insert_rowid();
+	let piece = of.as_ref().map(|it| it.id);
+	happened::note(
+		write,
+		project,
+		(piece, None),
+		now,
+		"worker named",
+		&format!("{name}, process {pid}"),
+	)?;
+	let ends = if named.done.is_some() {
+		"Once it writes its file, it counts as finished"
+	} else {
+		"How it ends is not known: with --done and a file that it writes at \
+		 its very end, foreman could say that it finished"
+	};
+	Ok(format!(
+		"foreman watches it as worker {id}. Who coordinates is told when it \
+		 ends, is gone or is quiet for too long. {ends}. It is only watched: \
+		 foreman does not limit it, have it wait or stop it."
+	))
+}
+
+/// Keeps what a worker is at, or waits for, in words for it. Without a number
+/// it is the one that is watched in this folder.
+///
+/// # Errors
+/// That there is no such worker, or that it could not be written.
+pub fn say(
+	write: &Connection,
+	(project, here): (&str, &Path),
+	id: Option<i64>,
+	words: &str,
+	now: Moment,
+) -> Result<String> {
+	let words = line(words);
+	let all = open(write, project)?;
+	let folder = crate::project::written(here);
+	let is_it = |it: &&Worker| match id {
+		Some(id) => it.id == id,
+		None => it.folder.as_ref().is_some_and(|at| {
+			Path::new(&folder).starts_with(Path::new(at.as_str()))
+		}),
+	};
+	let found: Vec<&Worker> = all.iter().filter(is_it).collect();
+	let [worker] = *found else {
+		return refused(match id {
+			Some(id) => format!("no worker {id} is watched here"),
+			None => "say which worker, by its number: foreman worker".into(),
+		});
+	};
+	write.execute(
+		"UPDATE workers SET said = NULLIF(?2, ''), seen_at = ?3,
+			silence_told_at = NULL WHERE id = ?1",
+		params![worker.id, words, now.0],
+	)?;
+	Ok(format!("worker {} \"{}\": {words}", worker.id, worker.name))
+}
+
+/// Watches a worker no longer: it was named by mistake, or matters no more.
+///
+/// # Errors
+/// That there is none, or that it could not be written.
+pub fn forget(
+	write: &Connection,
+	project: &str,
+	id: i64,
+	now: Moment,
+) -> Result<String> {
+	// Its row stays, so that no other is given its number.
+	let gone = write.execute(
+		"UPDATE workers SET ended_at = ?3, told_at = ?3
+		 WHERE project = ?1 AND id = ?2 AND ended_at IS NULL",
+		params![project, id, now.0],
+	)?;
+	if gone == 0 {
+		return refused(format!("no worker {id} is watched here"));
+	}
+	Ok(format!(
+		"worker {id} is not watched any more. Its process was left alone"
+	))
+}
+
+/// Looks how a project's workers do, notes which ended and when the others last
+/// gave a sign, and gives those that are still at work.
+///
+/// # Errors
+/// That the record could not be read or written.
+pub fn look(
+	store: &mut Store,
+	(home, project): (&Path, &str),
+	now: Moment,
+) -> Result<Vec<Worker>> {
+	let mut all = open(store.read(), project)?;
+	if all.is_empty() {
+		return Ok(all);
+	}
+	let names: Vec<&str> = all.iter().map(|it| it.process.as_str()).collect();
+	// Before its file, which it writes last of all.
+	let alive = processes::alive(&names);
+	let before = all.clone();
+	for worker in &mut all {
+		worker.is_done = worker.has_finished();
+		if worker.is_done || !alive.contains(&worker.process) {
+			worker.ended_at = Some(now);
+		} else if let Some(at) = worker.last_sign(home) {
+			// Not of a file that says it is of tomorrow.
+			worker.seen_at = worker.seen_at.max(at.min(now));
+		}
+	}
+	if all != before {
+		let write = store.write()?;
+		for (it, before) in all.iter().zip(&before).filter(|(a, b)| a != b) {
+			let changed = write.execute(
+				"UPDATE workers SET ended_at = ?2, is_done = ?3, seen_at = ?4,
+					silence_told_at = CASE WHEN seen_at < ?4 THEN NULL
+						ELSE silence_told_at END
+				 WHERE id = ?1 AND ended_at IS NULL",
+				params![
+					it.id,
+					it.ended_at.map(|at| at.0),
+					it.is_done,
+					it.seen_at.0
+				],
+			)?;
+			if changed > 0 && it.ended_at != before.ended_at {
+				let how = if it.is_done { "finished" } else { "gone" };
+				happened::note(
+					&write,
+					project,
+					(it.piece, None),
+					now,
+					"worker ended",
+					&format!("{}: {how}", it.name),
+				)?;
+			}
+		}
+		write.commit()?;
+	}
+	all.retain(|it| it.ended_at.is_none());
+	Ok(all)
+}
+
+/// The same workers with the latest that is known of each.
+///
+/// # Errors
+/// That the notes could not be read.
+pub fn with_latest(
+	read: &Connection,
+	(home, project): (&Path, &str),
+	all: Vec<Worker>,
+) -> Result<Vec<WorkerLook>> {
+	all.into_iter()
+		.map(|worker| {
+			let latest = worker.latest(read, project, home)?;
+			Ok(WorkerLook { worker, latest })
+		})
+		.collect()
+}
+
+/// What a session is told of its workers: which ended since, and which gave no
+/// sign for too long. It counts as told by this.
+///
+/// # Errors
+/// That the record could not be read or written.
+pub fn news(
+	write: &Connection,
+	(project, session): (&str, &str),
+	home: &Path,
+	settings: &Settings,
+	now: Moment,
+) -> Result<Vec<String>> {
+	let mut asked = write.prepare(&format!(
+		"SELECT {WORKER} FROM workers AS it WHERE project = ?1 AND session = ?2
+			AND ((ended_at IS NOT NULL AND told_at IS NULL)
+				OR (ended_at IS NULL AND silence_told_at IS NULL
+					AND NOT EXISTS (SELECT 1 FROM jobs
+						WHERE jobs.project = it.project
+						AND jobs.piece = it.piece
+						AND jobs.ended_at IS NULL)))
+		 ORDER BY id"
+	))?;
+	let rows = asked.query_map([project, session], worker_of)?;
+	let all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+	let mut news = Vec::new();
+	for it in all {
+		let on = it.piece.map(|id| format!(" on {id}")).unwrap_or_default();
+		let who = format!("The worker {} \"{}\"{on}", it.id, it.name);
+		let latest = it.latest(write, project, home)?;
+		let latest = latest
+			.map(|words| format!(" The latest known of it: \"{words}\"."))
+			.unwrap_or_default();
+		let log = it.log.as_ref();
+		let log = log.map(|at| format!(" Log: {at}.")).unwrap_or_default();
+		if let Some(at) = it.ended_at {
+			let ran = lasting(at.seconds_since(it.began_at));
+			let how = match (it.is_done, &it.done) {
+				(true, _) => format!("finished after {ran}: it wrote its file"),
+				(false, Some(file)) => format!(
+					"is gone after {ran} without its file {file}, so it did \
+					 not finish: see what it left"
+				),
+				(false, None) => format!(
+					"ended after {ran}. Whether it finished is not known: see \
+					 what it left"
+				),
+			};
+			news.push(format!(
+				"{who}, started outside this chat, {how}.{latest}{log}"
+			));
+			write.execute(
+				"UPDATE workers SET told_at = ?2 WHERE id = ?1",
+				params![it.id, now.0],
+			)?;
+			continue;
+		}
+		let most = if it.waits() {
+			settings.waiting_minutes
+		} else {
+			settings.silent_minutes
+		};
+		let quiet = now.seconds_since(it.seen_at) / 60;
+		if quiet >= most {
+			let process =
+				it.pid().map_or_else(String::new, |it| format!(" {it}"));
+			news.push(format!(
+				"{who} has given no sign for {}, though its process{process} is \
+				 there. See whether it still works.{latest}{log}",
+				counted(usize::try_from(quiet).unwrap_or(0), "minute")
+			));
+			write.execute(
+				"UPDATE workers SET silence_told_at = ?2 WHERE id = ?1",
+				params![it.id, now.0],
+			)?;
+		}
+	}
+	Ok(news)
+}
+
+/// The one worker that is watched on a piece, where there is only one.
+///
+/// # Errors
+/// That it could not be read.
+pub fn only_on(
+	read: &Connection,
+	project: &str,
+	piece: PieceId,
+) -> Result<Option<String>> {
+	Ok(read
+		.query_row(
+			"SELECT MIN(name) FROM workers WHERE project = ?1 AND piece = ?2
+				AND ended_at IS NULL HAVING COUNT(*) = 1",
+			params![project, piece.0],
+			|row| row.get(0),
+		)
+		.optional()?)
+}
+
+/// The workers of a project, a line each, for whoever asks on the command line.
+#[must_use]
+pub fn listed(all: &[WorkerLook], now: Moment) -> String {
+	if all.is_empty() {
+		return "no worker is watched here; see foreman worker add in --help"
+			.into();
+	}
+	let lines = all.iter().map(|look| {
+		let it = &look.worker;
+		let on = it.piece.map_or_else(String::new, |id| format!(" on {id}"));
+		let latest = look.latest.as_ref();
+		let latest = latest.map_or_else(String::new, |it| format!("\n   {it}"));
+		format!("{}  {}{on}: {}{latest}", it.id, it.name, look.standing(now))
+	});
+	lines.collect::<Vec<_>>().join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_last_words_of_a_session_are_found_past_its_tools() {
+		let said = |part: Value| {
+			serde_json::json!({"type": "assistant",
+				"message": {"content": [part]}})
+			.to_string()
+		};
+		let text = [
+			said(serde_json::json!({"type": "text", "text": "First."})),
+			said(serde_json::json!({"type": "text", "text": "Now\nthe view."})),
+			said(serde_json::json!({"type": "tool_use", "name": "Read"})),
+			r#"{"type":"user","message":{"content":"No."}}"#.to_owned(),
+			r#"{"type":"assistant","mess"#.to_owned(),
+		];
+		let last = last_said(&text.join("\n"));
+		assert_eq!(last.as_deref(), Some("Now the view."));
+		assert_eq!(last_said("x"), None);
+	}
+
+	#[test]
+	fn the_end_of_a_long_file_begins_with_a_whole_line() {
+		let held = tempfile::tempdir().expect("it is made");
+		let file = held.path().join("log");
+		let size = usize::try_from(TAIL).expect("it fits");
+		fs::write(&file, format!("{}\nlast\n", "é".repeat(size)))
+			.expect("it is written");
+		assert_eq!(tail(&file).as_deref(), Some("last\n"));
+		fs::write(&file, "one\ntwo").expect("it is written");
+		assert_eq!(tail(&file).as_deref(), Some("one\ntwo"));
+	}
+}
