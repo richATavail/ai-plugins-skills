@@ -1,15 +1,10 @@
-//! One ledger used by this program and by the Claude Code plugin's own code,
-//! which `node` runs over this program as the plugin does. Where there is no
-//! `node` the tests say so and pass: they can show nothing there.
+//! One ledger used by the ledger's program and by the Claude Code plugin's own
+//! code, which runs here over that program as it does in Claude Code.
 
+#[path = "../../ledger-pane/tests/common/mod.rs"]
 mod common;
 
-use std::{
-	io::Write,
-	path::Path,
-	process::{Command, Stdio},
-	thread,
-};
+use std::{path::Path, thread};
 
 use common::{Held, ROOT, project};
 use ledger_pane::item::{By, ItemKind, Outcome, Raiser, Said, Settlement};
@@ -18,13 +13,12 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 /// What every script begins with: the plugin's store, and a runner over the
-/// ledger named by the first argument, through the program named by the third.
+/// ledger at `given.db`, through the program at `given.build`.
 const PLUGIN: &str = "
-import { execFile } from 'node:child_process'
-import { pathToFileURL } from 'node:url'
-const [db, hooks, build, ...rest] = process.argv.slice(2)
-const [store, { programOf }] = await Promise.all(
-  ['store', 'program'].map(name => import(pathToFileURL(hooks + '/' + name + '.ts'))))
+import { execFile } from 'testing'
+import * as store from 'HOOKS/store.ts'
+import { programOf } from 'HOOKS/program.ts'
+const { db, build, argument } = given
 const program = programOf((job, input) => new Promise(resolve => {
   const child = execFile(build, ['plugin', job], (error, stdout, stderr) =>
     resolve({ exitCode: error?.code ?? 0, stdout, stderr }))
@@ -35,49 +29,24 @@ const ROOT = '/work/project', NOW = new Date().toISOString()
 await store.open(run)
 ";
 
-/// Whether the plugin's code can be run here.
-fn has_plugin() -> bool {
-	let has = Command::new("node")
-		.arg("--version")
-		.output()
-		.is_ok_and(|output| output.status.success());
-	if !has {
-		eprintln!("skipped: it takes node");
-	}
-	has
-}
-
-/// Runs a script on the plugin's store, and returns what it printed as JSON.
+/// Runs a script on the plugin's store, and gives what it exports.
 fn plugin(db: &Path, script: &str, argument: &str) -> Value {
-	let hooks = Path::new(env!("CARGO_MANIFEST_DIR"))
-		.join("../plugins/claude-code/ledger-pane/hooks")
-		.canonicalize()
-		.expect("the plugin is in the same repository");
+	let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+	let hooks = here.join("../plugins/claude-code/ledger-pane/hooks");
+	// Such a path is whole on Windows too, and needs nothing escaped.
+	let hooks = hooks.to_string_lossy().replace('\\', "/");
 	std::fs::create_dir_all(db.parent().expect("it is in a folder"))
 		.expect("a folder can be made");
-	let mut child = Command::new("node")
-		.args(["--input-type=module", "-"])
-		.args([db, hooks.as_path()])
-		.arg(env!("CARGO_BIN_EXE_ledger-pane"))
-		.arg(argument)
-		.stdin(Stdio::piped())
-		.stdout(Stdio::piped())
-		.stderr(Stdio::piped())
-		.spawn()
-		.expect("node starts");
-	child
-		.stdin
-		.take()
-		.expect("it has an input")
-		.write_all(format!("{PLUGIN}{script}").as_bytes())
-		.expect("node reads the script");
-	let output = child.wait_with_output().expect("node ends");
-	assert!(
-		output.status.success(),
-		"{}",
-		String::from_utf8_lossy(&output.stderr)
+	let build = std::env::var_os("LEDGER_PANE_PROGRAM").map_or_else(
+		|| {
+			let file = format!("ledger-pane{}", std::env::consts::EXE_SUFFIX);
+			here.join("../ledger-pane/target/debug").join(file)
+		},
+		Into::into,
 	);
-	serde_json::from_slice(&output.stdout).unwrap_or(Value::Null)
+	let given = json!({ "db": db, "build": build, "argument": argument });
+	let source = format!("{}{script}", PLUGIN.replace("HOOKS", &hooks));
+	plugin_tests::script(source, given).unwrap_or_else(|why| panic!("{why}"))
 }
 
 /// Every table and index of a ledger, white space aside.
@@ -99,9 +68,6 @@ fn schema(raw: &Connection) -> Vec<(String, String)> {
 /// Whichever program is first makes the ledger, and the other goes on with it.
 #[test]
 fn both_make_the_same_ledger() {
-	if !has_plugin() {
-		return;
-	}
 	let (ours, theirs) = (Held::new(), Held::new());
 	drop(ours.ledger());
 	plugin(&theirs.path, "", "");
@@ -113,9 +79,6 @@ fn both_make_the_same_ledger() {
 /// agent is told and settles it, and the pane sees that it has.
 #[test]
 fn an_answer_in_the_pane_reaches_the_agent() {
-	if !has_plugin() {
-		return;
-	}
 	let held = Held::new();
 	let options = ["SQLite".to_owned(), "it's \"JSON\"\n✓".to_owned()];
 	let opened = held
@@ -130,7 +93,7 @@ fn an_answer_in_the_pane_reaches_the_agent() {
 		const isSaved = await store.logAnswer(run, key,
 		  { kind: 'option', option: item.options[1] }, item.sessionId, NOW,
 		  { editedAt: item.editedAt })
-		console.log(JSON.stringify({ item, isSaved }))",
+		export default { item, isSaved }",
 		"",
 	);
 	assert_eq!(seen["isSaved"], true);
@@ -151,9 +114,9 @@ fn an_answer_in_the_pane_reaches_the_agent() {
 		.expect("it is written");
 	let seen = plugin(
 		&held.path,
-		"const key = { project: ROOT, tracker: '', id: rest[0] }
-		console.log(JSON.stringify(await store.settleDecision(run, key,
-		  { status: 'dropped', resolution: null }, 'person', 's1', NOW)))",
+		"const key = { project: ROOT, tracker: '', id: argument }
+		export default await store.settleDecision(run, key,
+		  { status: 'dropped', resolution: null }, 'person', 's1', NOW)",
 		&opened.id,
 	);
 	assert_eq!(
@@ -168,18 +131,15 @@ fn an_answer_in_the_pane_reaches_the_agent() {
 /// it as this program left it: for the chat that asked, whole, and once.
 #[test]
 fn an_answer_to_claude_is_the_plugins_to_send() {
-	if !has_plugin() {
-		return;
-	}
 	let held = Held::new();
 	let begun = "await store.ensureProject(run, ROOT, null, NOW)
 		const s = await store.linkSession(run, { project: ROOT,
 		  claudeSession: 'chat-1', name: 'x', topic: null,
 		  topicAskedAt: null }, NOW)
-		console.log(JSON.stringify(await store.openDecision(run,
+		export default await store.openDecision(run,
 		  { project: ROOT, ledgerSession: s, title: 'Which store?',
 		    options: ['SQLite'], source: 'tool', sessionId: 'chat-1',
-		    status: 'open', resolution: null }, 'agent', NOW)))";
+		    status: 'open', resolution: null }, 'agent', NOW)";
 	std::fs::create_dir_all(held.path.parent().expect("it has a folder"))
 		.expect("a folder can be made");
 	let id = plugin(&held.path, begun, "");
@@ -194,8 +154,8 @@ fn an_answer_to_claude_is_the_plugins_to_send() {
 		&held.path,
 		"const chats = await store.awaitedChats(run)
 		const [first] = await store.takeAnswers(run, chats)
-		console.log(JSON.stringify([chats, first.key.id, first.said,
-		  await store.takeAnswers(run, chats)]))",
+		export default [chats, first.key.id, first.said,
+		  await store.takeAnswers(run, chats)]",
 		"",
 	);
 	let said = json!({"kind": "reply", "text": words});
@@ -206,9 +166,6 @@ fn an_answer_to_claude_is_the_plugins_to_send() {
 /// found by the agent's name, whose ledger session is gone.
 #[test]
 fn word_of_a_clear_reaches_the_agent() {
-	if !has_plugin() {
-		return;
-	}
 	let held = Held::new();
 	let opened = held
 		.ledger()
@@ -218,7 +175,7 @@ fn word_of_a_clear_reaches_the_agent() {
 	plugin(
 		&held.path,
 		"await store.clearTier(run, { tier: 'session', project: ROOT,
-		  session: rest[0] }, 'Oct 22', 's1', NOW)",
+		  session: argument }, 'Oct 22', 's1', NOW)",
 		&session,
 	);
 	let mut ledger = held.ledger();
@@ -235,9 +192,6 @@ fn word_of_a_clear_reaches_the_agent() {
 /// lost, and both must read all of it.
 #[test]
 fn both_write_one_ledger_at_once() {
-	if !has_plugin() {
-		return;
-	}
 	/// How many of each program write.
 	const WRITERS: usize = 3;
 	/// How many decisions each writes.
@@ -253,11 +207,11 @@ fn both_write_one_ledger_at_once() {
 					&held.path,
 					"await store.ensureProject(run, ROOT, null, NOW)
 					const s = await store.linkSession(run, { project: ROOT,
-					  claudeSession: 'c' + rest[0], name: 'x', topic: null,
+					  claudeSession: 'c' + argument, name: 'x', topic: null,
 					  topicAskedAt: null }, NOW)
 					for (let i = 0; i < 4; i++) await store.openDecision(run,
 					  { project: ROOT, ledgerSession: s, title: 'theirs',
-					    options: [], source: 'tool', sessionId: 'c' + rest[0],
+					    options: [], source: 'tool', sessionId: 'c' + argument,
 					    status: 'open', resolution: null }, 'agent', NOW)",
 					&n.to_string(),
 				)
@@ -295,7 +249,7 @@ fn both_write_one_ledger_at_once() {
 	assert_eq!(sound, "ok");
 	let seen = plugin(
 		&held.path,
-		"console.log((await store.load(run)).items.length)",
+		"export default (await store.load(run)).items.length",
 		"",
 	);
 	assert_eq!(seen, json!(2 * WRITERS * EACH));

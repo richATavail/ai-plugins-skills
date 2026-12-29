@@ -3,10 +3,7 @@
  * own shell, after the real program copied itself to a home folder with a
  * space in its name. Run with `node --test integration/terminal.integration.ts`.
  */
-import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { join } from 'node:path'
-import { test } from 'node:test'
+import { assert, execFileSync, join, test } from 'testing'
 
 import { COPY_FOLDER, terminalWords } from '../hooks/terminal.ts'
 import { freshFolder, program } from './harness.ts'

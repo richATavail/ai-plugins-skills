@@ -5,13 +5,7 @@
  * `foreman/` at the top of the repository; `FOREMAN_PROGRAM` names another
  * build.
  */
-import assert from 'node:assert/strict'
-import { execFile, execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { after, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { after, assert, execFile, execFileSync, existsSync, fileURLToPath, join, mkdtempSync, realpathSync, rmSync, test, tmpdir, writeFileSync } from 'testing'
 
 import { programOf } from '../hooks/program.ts'
 import type { Ask, CommandResult } from '../hooks/program.ts'

@@ -13,6 +13,7 @@ on:
       - contract/ledger-pane/**
       - ledger-pane/**
       - tool-screen/**
+      - plugin-tests/**
       - plugins/claude-code/ledger-pane/**
 
 permissions:
@@ -52,10 +53,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          package-manager-cache: false
       - name: Install musl's C compiler
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -qy musl-tools
@@ -80,10 +77,13 @@ jobs:
         run: cargo test --locked --target "$TARGET"
       - name: Test the plugin with this build
         if: ${{ !cancelled() }}
-        working-directory: plugins/claude-code/ledger-pane
+        working-directory: plugin-tests
+        # Built for the runner itself, whatever the program is built for.
         run: |
-          export LEDGER_PANE_PROGRAM="$(node -p 'require("path").resolve(process.argv[1])' "$(ls ../../../build/*/ledger-pane*)")"
-          node --test 'integration/*.integration.ts'
+          here="$(cygpath -m "$PWD" 2>/dev/null || echo "$PWD")"
+          export LEDGER_PANE_PROGRAM="$here/$(ls ../build/*/ledger-pane*)"
+          cargo test --locked --no-fail-fast --lib --test harness --test shared
+          cargo test --locked --no-fail-fast --test plugins ledger
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.build }}

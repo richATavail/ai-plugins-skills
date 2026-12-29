@@ -860,8 +860,6 @@ skills/adversarial-review/
   reviewer-brief.md          the §5.1 brief, and the sections that fill it for a
                              change, for existing code and for wovenspec
   deep-review.workflow.js    the `deep` workflow (§5.5)
-  scripts/deep_review_test.mjs  tests the workflow without starting agents
-  scripts/words_test.mjs     holds the skills' text to §9.1
 skills/adversarial-review-resolve/
   SKILL.md
 programs/<system>/           the program (§9.1), one build for each system
@@ -873,7 +871,8 @@ hooks/paths.ts               paths as Windows and others write them; tested
 hooks/summary.ts             parsing, counting, config file order; tested
 hooks/tree.ts                the new-review tree and its command (§8.1); tested
 hooks/*.test.ts, register.test.tsx
-integration/                 whole reviews through the real program
+integration/                 whole reviews through the real program, the deep workflow
+                             without agents, and the skills' text held to §9.1
 types/index.d.ts
 ```
 

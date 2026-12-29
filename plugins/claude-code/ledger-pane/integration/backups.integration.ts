@@ -4,10 +4,7 @@
  * deleted when its time is up and never otherwise. Run with
  * `node --test integration/backups.integration.ts`.
  */
-import assert from 'node:assert/strict'
-import { copyFileSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { test } from 'node:test'
+import { assert, copyFileSync, join, mkdirSync, readdirSync, rmSync, statSync, test, unlinkSync, writeFileSync } from 'testing'
 
 import { type BackupTools, copyOfToday, deleteExpired, keepCopy, listCopies } from '../hooks/backups.ts'
 import { SCHEMA_VERSION, ensureProject, ledgerFile, open, } from '../hooks/store.ts'

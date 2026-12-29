@@ -4,8 +4,7 @@
  * only the plugin sends to Claude Code sessions and gives answers in a pane.
  * Run with `node --test integration/batch.integration.ts`.
  */
-import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { assert, test } from 'testing'
 
 import {
   beginBatch,

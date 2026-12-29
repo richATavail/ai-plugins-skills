@@ -42,7 +42,8 @@ From this folder, with the program built, since the integration tests run it
 ```bash
 claude plugin validate . &
 claude plugin test . &
-node --test integration/*.integration.ts &
+(cd ../../../plugin-tests && cargo test ledger) &
+(cd ../../../plugin-tests && cargo test --test shared) &
 wait
 ```
 
@@ -64,16 +65,14 @@ so try the limit with an installed plugin.
   `whereabouts` `git` on real repositories and the search of transcripts, `tiers`
   topics and ledger sessions, `store` items and hostile text, `contract` the
   shared cases.
-  `node --test` runs the files side by side and the tests of one file in turn,
-  so keep the files about as long as each other; `harness.ts` is what they
-  share, and `schemas.ts` holds databases as older versions wrote them. They
-  need Node 23.6 or later, which runs TypeScript directly.
+  [`plugin-tests/`](../../../plugin-tests/README.md) runs them, with a JavaScript
+  engine of its own: the files side by side and the tests of one file in turn,
+  so keep the files about as long as each other. `harness.ts` is what they
+  share, and `schemas.ts` holds databases as older versions wrote them.
   The folder sits outside the plugin's tsconfig, whose types are the hooks
   runtime's.
-- `tsc` needs `.claude-plugin/types/`, which Claude Code writes when it loads
-  the plugin. Without it, type-check from a `tsconfig.json` kept outside the
-  folder that includes the API's `claude-code.d.ts` with `hooks/` and `types/`
-  (the recipe is at the top of that file).
+- An editor that knows TypeScript shows mistakes in types once there is a
+  `.claude-plugin/types/`, which Claude Code writes when it loads the plugin.
 
 ## The shared cases
 

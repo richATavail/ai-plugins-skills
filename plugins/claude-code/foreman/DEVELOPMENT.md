@@ -24,9 +24,12 @@ From this folder, side by side, since they do not depend on each other:
 ```bash
 claude plugin validate . &
 claude plugin test . &
-node --test integration/*.integration.ts &   # needs `cargo build` in foreman/
+(cd ../../../plugin-tests && cargo test --test plugins foreman) &   # needs `cargo build` in foreman/
 wait
 ```
+
+The last runs `integration/`: the plugin's own code with the real program, which `claude plugin test` cannot start. See
+[`plugin-tests/`](../../../plugin-tests/README.md).
 
 After a change to the program, `./check.sh` in `foreman/`.
 

@@ -4,10 +4,7 @@
  * accept, which a stand-in cannot tell. Run with
  * `node --test integration/whereabouts.integration.ts`.
  */
-import assert from 'node:assert/strict'
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
-import { posix } from 'node:path'
-import { test } from 'node:test'
+import { assert, mkdirSync, posix, realpathSync, symlinkSync, test, writeFileSync } from 'testing'
 
 import { windowsPath } from '../hooks/paths.ts'
 import { earlierSessions, endedAs, repositoryAt } from '../hooks/whereabouts.ts'

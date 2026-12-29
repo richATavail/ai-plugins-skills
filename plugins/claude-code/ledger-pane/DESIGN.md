@@ -1554,7 +1554,7 @@ ledger-pane/
   hooks/trackers.ts       pure: the person's tracker commands, filling them in, reading their output
   hooks/model.ts          pure: row labels, the texts Claude is given, tool input checking
   hooks/*.test.ts(x)      the plugin's own tests, every command stood in for
-  integration/            store.ts through the real program, under node --test, in files that run side by side
+  integration/            store.ts through the real program, run by plugin-tests/, in files that run side by side
   types/index.d.ts        items, topics, ledger sessions, the Tracker interface, the $.state contract
   README.md, DEVELOPMENT.md
 ```

@@ -46,9 +46,7 @@ From this folder, with the program built, since the integration tests run it
 ```bash
 claude plugin validate . &
 claude plugin test . &
-node --test integration/*.integration.ts &
-node skills/adversarial-review/scripts/deep_review_test.mjs &
-node skills/adversarial-review/scripts/words_test.mjs &
+(cd ../../../plugin-tests && cargo test --test plugins reviews) &
 wait
 ```
 
@@ -58,15 +56,12 @@ own checks too, from its folder: `cargo fmt -- --check`, `cargo clippy --all-tar
 
 - `claude plugin test` runs the `hooks/*.test.ts` files: the pane and the tools, with
   the program stood in for.
-- `integration/` runs whole reviews through the real program, by what the tools' schemas
-  allow, and holds the skills' examples to those schemas.
-- `words_test.mjs` finds a step in the skills' text that needs Python or a Unix shell.
-- `deep_review_test.mjs` runs the deep workflow with stand-ins for the agents, so
-  it costs nothing.
-- `tsc` needs `.claude-plugin/types/`, which Claude Code writes when it loads
-  the plugin. Without it, type-check from a `tsconfig.json` kept outside the
-  folder that includes the API's `claude-code.d.ts` with `hooks/` and `types/`
-  (the recipe is at the top of that file).
+- `integration/` has what `claude plugin test` cannot do. [`plugin-tests/`](../../../plugin-tests/README.md)
+  runs it, with a JavaScript engine of its own. `review` runs whole reviews through the real program, by what the
+  tools' schemas allow, and holds the skills' examples to those schemas. `words` finds a step in the skills' text
+  that needs Python or a Unix shell. `workflow` runs the deep workflow with stand-ins for the agents, so it costs nothing.
+- An editor that knows TypeScript shows mistakes in types once there is a
+  `.claude-plugin/types/`, which Claude Code writes when it loads the plugin.
 
 ## Notes
 

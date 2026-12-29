@@ -1,13 +1,13 @@
-// Tests deep-review.workflow.js without starting any agent: the workflow's
-// host functions are replaced by ones that record the prompts it sends.
-//
-// Usage: node deep_review_test.mjs [WORKFLOW_FILE]
+/**
+ * Runs the skill's deep-review.workflow.js without starting any agent: the
+ * workflow's host functions are replaced by ones that record the prompts it
+ * sends. The folder is outside the plugin's tsconfig, so the values here have no
+ * types.
+ */
+import { assert, readFileSync, test } from 'testing'
 
-import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-
-const file = process.argv[2] ?? new URL('../deep-review.workflow.js', import.meta.url)
-const source = readFileSync(file, 'utf8').replace(/^export const meta/, 'const meta')
+const file = new URL('../skills/adversarial-review/deep-review.workflow.js', import.meta.url)
+const source = readFileSync(file).replace(/^export const meta/, 'const meta')
 const AsyncFunction = (async () => {}).constructor
 const workflow = new AsyncFunction('args', 'agent', 'pipeline', 'parallel', 'log', source)
 
@@ -23,20 +23,20 @@ const { brief: _, ...PATH } = { ...CHANGE, isGit: true }
 
 // Runs the workflow. Each reviewer reports one finding, numbered by the
 // prefix its prompt gives it, unless `fails` names that prefix.
-async function run(args, fails = [], unanswered = []) {
-  const calls = []
-  const agent = async (prompt, options) => {
+async function run(args: any, fails: string[] = [], unanswered: string[] = []) {
+  const calls: any[] = []
+  const agent = async (prompt: string, options: any) => {
     calls.push({ prompt, ...options })
     if (options.phase === 'Verify') {
-      const id = /"id": "([^"]+)"/.exec(prompt)[1]
+      const id = /"id": "([^"]+)"/.exec(prompt)![1]!
       if (unanswered.includes(id)) return null
       return { verdicts: [{ id, refuted: false, verdict: 'confirmed', reason: 'r', located: true }] }
     }
-    const prefix = /Number your findings (\S+)-F1/.exec(prompt)[1]
+    const prefix = /Number your findings (\S+)-F1/.exec(prompt)![1]!
     return fails.includes(prefix) ? null : { findings: [{ id: `${prefix}-F1` }] }
   }
-  const parallel = thunks => Promise.all(thunks.map(thunk => thunk()))
-  const pipeline = (items, ...stages) =>
+  const parallel = (thunks: any[]) => Promise.all(thunks.map(thunk => thunk()))
+  const pipeline = (items: any[], ...stages: any[]) =>
     Promise.all(items.map(async (item, i) => {
       let value = item
       for (const stage of stages) value = await stage(value, item, i)
@@ -133,12 +133,4 @@ const tests = {
   },
 }
 
-for (const [name, test] of Object.entries(tests)) {
-  try {
-    await test()
-  } catch (error) {
-    process.stderr.write(`FAILED: ${name}\n${error.message}\n`)
-    process.exitCode = 1
-  }
-}
-if (!process.exitCode) process.stdout.write('self-test passed\n')
+for (const [name, work] of Object.entries(tests)) test(name, work)

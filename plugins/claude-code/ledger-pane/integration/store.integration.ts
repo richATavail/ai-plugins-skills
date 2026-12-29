@@ -4,11 +4,7 @@
  * stand-ins. Run with `node --test integration/store.integration.ts` (Node
  * 23.6 or later, which runs TypeScript directly).
  */
-import assert from 'node:assert/strict'
-import { existsSync, statSync } from 'node:fs'
-import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
-import { test } from 'node:test'
+import { assert, existsSync, holdDatabase, join, statSync, test } from 'testing'
 
 import {
   awaitedChats,
@@ -752,8 +748,7 @@ test('writes show on the ledger’s files, and reads do not', async () => {
   }
   await check()
 
-  const other = new DatabaseSync(db)
-  other.exec('BEGIN; SELECT COUNT(*) FROM items;')
+  const other = holdDatabase(db, 'BEGIN; SELECT COUNT(*) FROM items;')
   await check()
   other.close()
 })

@@ -5,13 +5,7 @@
  * `adversarial-review/` at the top of the repository; `REVIEW_PROGRAM` names
  * another build.
  */
-import assert from 'node:assert/strict'
-import { execFile, execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { after, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { after, assert, execFile, execFileSync, existsSync, fileURLToPath, join, mkdirSync, mkdtempSync, readFileSync, rmSync, test, tmpdir, writeFileSync } from 'testing'
 
 import { partOf } from '../hooks/costs.ts'
 import { argsFor } from '../hooks/handoff.ts'

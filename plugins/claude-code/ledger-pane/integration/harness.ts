@@ -1,17 +1,12 @@
 /**
  * What the integration tests share: a runner over the ledger's own program with a
  * fresh database in a temporary directory for each test, and the project,
- * times and rows the tests are written in. Each `*.integration.ts` file is a
- * process of its own under `node --test`, so the files run side by side.
+ * times and rows the tests are written in. `plugin-tests/` runs each
+ * `*.integration.ts` file in an engine of its own, so they run side by side.
  * The folder is outside the plugin's tsconfig, whose types are the hooks
- * runtime's, not Node's.
+ * runtime's and know nothing of `testing`.
  */
-import { execFile } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { after } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { after, execFile, existsSync, fileURLToPath, join, mkdtempSync, rmSync, tmpdir } from 'testing'
 
 import { programOf } from '../hooks/program.ts'
 import { ensureProject, linkSession, load, open, runnerOn } from '../hooks/store.ts'

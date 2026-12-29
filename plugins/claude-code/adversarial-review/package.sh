@@ -27,8 +27,7 @@ mkdir -p "$work/plugin/programs/licenses"
 cp "$licenses/LIBRARIES.txt" "$licenses/RUST.html" "$work/plugin/programs/licenses/"
 
 # What git tracks, but for what only a developer runs.
-git ls-files -z -- . ':!integration' ':!hooks/*.test.ts' ':!hooks/*.test.tsx' ':!package.sh' \
-	':!skills/adversarial-review/scripts' |
+git ls-files -z -- . ':!integration' ':!hooks/*.test.ts' ':!hooks/*.test.tsx' ':!package.sh' |
 	tar --null --files-from=- --create --file=- | tar --extract --file=- --directory="$work/plugin"
 
 for build in macos-arm64 macos-x86_64 linux-arm64 linux-x86_64 windows-arm64 windows-x86_64; do

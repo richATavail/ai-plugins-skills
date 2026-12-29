@@ -5,9 +5,7 @@
  * takes. The ledger's other program runs the same cases, which is what keeps
  * the two alike.
  */
-import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
-import { test } from 'node:test'
+import { assert, readdirSync, readFileSync, test } from 'testing'
 
 import { dayLabel, namedAfter, toolRequest } from '../hooks/model.ts'
 import {

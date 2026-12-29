@@ -1,7 +1,7 @@
 {
   "extends": "./.claude-plugin/types/tsconfig.json",
   "compilerOptions": {
-    // Node runs the pure modules for the integration tests, and finds an
+    // plugin-tests/ runs the modules for the integration tests, and finds an
     // import only by the file's whole name.
     "allowImportingTsExtensions": true
   }

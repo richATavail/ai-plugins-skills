@@ -13,6 +13,7 @@ on:
       - contract/adversarial-review/**
       - adversarial-review/**
       - tool-screen/**
+      - plugin-tests/**
       - plugins/claude-code/adversarial-review/**
 
 permissions:
@@ -52,10 +53,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          package-manager-cache: false
       - name: Install Rust
         run: |
           rustup toolchain install stable --profile minimal --target "$TARGET"
@@ -78,11 +75,12 @@ jobs:
         run: cargo test --locked --no-fail-fast --target "$TARGET"
       - name: Test the plugin with this build
         if: ${{ !cancelled() }}
-        working-directory: plugins/claude-code/adversarial-review
+        working-directory: plugin-tests
+        # Built for the runner itself, whatever the program is built for.
         run: |
-          export REVIEW_PROGRAM="$(node -p 'require("path").resolve(process.argv[1])' "$(ls ../../../build/*/adversarial-review*)")"
-          node --test 'integration/*.integration.ts'
-          for test in skills/adversarial-review/scripts/*_test.mjs; do node "$test"; done
+          here="$(cygpath -m "$PWD" 2>/dev/null || echo "$PWD")"
+          export REVIEW_PROGRAM="$here/$(ls ../build/*/adversarial-review*)"
+          cargo test --locked --no-fail-fast --test plugins reviews
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.build }}

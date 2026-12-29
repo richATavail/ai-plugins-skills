@@ -4,10 +4,7 @@
  * tool wrote it, and written by several sessions at once. Run with
  * `node --test integration/migrations.integration.ts`.
  */
-import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { join } from 'node:path'
-import { test } from 'node:test'
+import { assert, join, spawnSync, test } from 'testing'
 
 import {
   LedgerDbError,

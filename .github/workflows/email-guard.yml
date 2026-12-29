@@ -39,14 +39,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          package-manager-cache: false
       - name: Install Claude Code
+        # By its own installer, which has one script for Windows and one for the
+        # others.
+        env:
+          VERSION: ${{ matrix.claude }}
         run: |
-          npm install --global --no-fund --no-audit "@anthropic-ai/claude-code@${{ matrix.claude }}"
-          claude --version
+          if [ "$RUNNER_OS" = Windows ]; then
+            powershell -NoProfile -Command '& ([scriptblock]::Create((irm https://claude.ai/install.ps1))) $env:VERSION'
+          else
+            curl -fsSL https://claude.ai/install.sh | bash -s "$VERSION"
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/claude" --version | grep -F "$VERSION"
       - name: Check the plugin
         run: claude plugin validate plugins/claude-code/email-guard
       - name: Test the plugin

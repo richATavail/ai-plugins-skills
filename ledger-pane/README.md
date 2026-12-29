@@ -312,5 +312,5 @@ cargo doc --no-deps
 
 The rules for what is written, and for what a tool takes, are shared with the
 plugin as [cases](../contract/ledger-pane) that both programs' tests run: change
-the case first. Some tests run the plugin's own code beside this program, and
-need `node`; without it they say so and are skipped.
+the case first. That the plugin's own code and this program can use one ledger is
+tried in [`plugin-tests/`](../plugin-tests/README.md).

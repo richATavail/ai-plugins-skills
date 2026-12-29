@@ -3,8 +3,7 @@
  * program: linking, filing, merging, clearing and pruning. Run with
  * `node --test integration/tiers.integration.ts`.
  */
-import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { assert, test } from 'testing'
 
 import {
   archiveTopic,
