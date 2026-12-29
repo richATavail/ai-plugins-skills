@@ -463,18 +463,32 @@ impl Leaving {
 		file[..at].to_owned()
 	}
 
+	/// The two folders above that, the inner one first, where it was put into
+	/// foreman's usual place. What else is above it is the person's.
+	fn above(&self) -> Option<[String; 2]> {
+		let folder = self.folder();
+		let outer = folder.strip_suffix("/foreman/there")?;
+		outer
+			.ends_with(".claude")
+			.then(|| [format!("{outer}/foreman"), outer.to_owned()])
+	}
+
 	/// What the person says yes to.
 	#[must_use]
 	pub fn question(&self) -> String {
 		let Computer { name, ssh, .. } = &self.computer;
 		let folder = self.folder();
+		let above = self.above().map_or_else(String::new, |[inner, outer]| {
+			format!(
+				" {inner} and {outer} there go too, if nothing else is in them."
+			)
+		});
 		self.silent.as_ref().map_or_else(
 			|| {
 				format!(
 					"This deletes {folder} on {ssh}, with foreman, its record, \
-					 its logs and its copies of your code there, and the \
-					 folders above it that foreman made, if nothing else is in \
-					 them. It takes {name} out of ~/.claude/foreman.toml."
+					 its logs and its copies of your code there, and takes \
+					 {name} out of ~/.claude/foreman.toml.{above}"
 				)
 			},
 			|why| {
@@ -503,13 +517,8 @@ impl Leaving {
 				format!("rmdir {}", self.folder()),
 			];
 			// Those that it was put in; SFTP deletes none that holds anything.
-			let folder = self.folder();
-			if let Some(it) = folder.strip_suffix("/foreman/there")
-				&& it.ends_with(".claude")
-			{
-				steps.push(format!("-rmdir {it}/foreman"));
-				steps.push(format!("-rmdir {it}"));
-			}
+			let above = self.above().into_iter().flatten();
+			steps.extend(above.map(|it| format!("-rmdir {it}")));
 			// Windows may hold the program for a moment after it ended.
 			let done = sftp(&self.computer.ssh, &steps);
 			if done.is_err() {

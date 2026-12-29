@@ -704,6 +704,8 @@ fn a_computer_is_added_and_removed_by_the_person_alone() {
 	assert_eq!(code, 1);
 	let text = in_terminal(&yard, &remove, "y");
 	assert!(text.contains("pc is not used any more"), "{text}");
+	let text: Vec<&str> = text.split_whitespace().collect();
+	assert!(text.join(" ").contains(".claude there go too"), "{text:?}");
 	assert!(!there.exists(), "all of it is gone there");
 	assert!(
 		is_bare(),
