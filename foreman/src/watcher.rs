@@ -29,6 +29,7 @@ use crate::{
 	settings::Settings,
 	store::Store,
 	text::{Moment, lasting, line},
+	there,
 	trouble::{Result, Trouble, refused},
 };
 
@@ -116,7 +117,7 @@ fn words_for(words: &[String], id: i64) -> Vec<String> {
 }
 
 /// A runner that was started, as far as it can be followed.
-struct Started {
+pub(crate) struct Started {
 	/// Its process; `None` on Windows, which starts it for foreman.
 	#[cfg(unix)]
 	child: Box<dyn process_wrap::std::ChildWrapper>,
@@ -135,8 +136,14 @@ impl Started {
 /// Starts a runner that belongs to nobody: it goes on when the agent, the
 /// terminal or Claude Code that it was started from ends.
 #[cfg(unix)]
-fn detached(here: &Path, words: &[String]) -> std::io::Result<Started> {
+pub(crate) fn detached(
+	here: &Path,
+	words: &[String],
+) -> std::io::Result<Started> {
 	let mut command = Command::new(env::current_exe()?);
+	if let Some(home) = there::served() {
+		command.env(there::HOME, home);
+	}
 	command
 		.args(words)
 		.current_dir(here)
@@ -153,7 +160,10 @@ fn detached(here: &Path, words: &[String]) -> std::io::Result<Started> {
 /// could pass on. The output that an agent reads is one, so that its command
 /// would only seem to end with the job. One that the shell starts gets none.
 #[cfg(windows)]
-fn detached(here: &Path, words: &[String]) -> std::io::Result<Started> {
+pub(crate) fn detached(
+	here: &Path,
+	words: &[String],
+) -> std::io::Result<Started> {
 	use std::os::windows::process::CommandExt;
 	/// `CREATE_NO_WINDOW`: a console of its own, which is not shown.
 	const OWN_CONSOLE: u32 = 0x0800_0000;
@@ -171,7 +181,11 @@ fn detached(here: &Path, words: &[String]) -> std::io::Result<Started> {
 		$env:FOREMAN_HANDS_MODULES = $null; \
 		[void][Diagnostics.Process]::Start($it)";
 	let words: Vec<String> = words.iter().map(|it| quoted(it)).collect();
-	let done = Command::new("powershell.exe")
+	let mut shell = Command::new("powershell.exe");
+	if let Some(home) = there::served() {
+		shell.env(there::HOME, home);
+	}
+	let done = shell
 		.args(["-NoProfile", "-NonInteractive", "-Command", script])
 		.env("FOREMAN_HANDS_TO", env::current_exe()?)
 		.env("FOREMAN_HANDS_WORDS", words.join(" "))

@@ -20,6 +20,7 @@ use crate::{
 	store::Store,
 	text::{Moment, line},
 	trouble::Result,
+	watcher,
 };
 
 /// For how long a place in line is kept once nobody waits at it.
@@ -512,6 +513,13 @@ pub fn tidy(store: &mut Store, now: Moment) -> Result<()> {
 			continue;
 		}
 		if job.began_at.is_some() {
+			if !job.host.is_empty() && has_token(store.read(), job.id)? {
+				// It goes on there: another runner asks after it, of those
+				// that are started now the first.
+				let words = ["take-up".to_owned(), job.id.to_string()];
+				let _ = watcher::detached(&std::env::temp_dir(), &words);
+				continue;
+			}
 			if let Some(process) = &job.process {
 				processes::end_left(process);
 			}
@@ -530,6 +538,12 @@ pub fn tidy(store: &mut Store, now: Moment) -> Result<()> {
 		}
 	}
 	Ok(())
+}
+
+/// Whether the foreman on another computer has a job.
+fn has_token(read: &Connection, id: i64) -> Result<bool> {
+	let asked = "SELECT token IS NOT NULL FROM jobs WHERE id = ?1";
+	Ok(read.query_row(asked, [id], |row| row.get(0))?)
 }
 
 /// Ends a job in the record that no runner ends.

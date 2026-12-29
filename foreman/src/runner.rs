@@ -7,6 +7,7 @@
 //! guards the job meanwhile: should the runner be ended with no chance to do
 //! anything, the guard ends the job with all it started.
 
+pub mod afar;
 mod each;
 pub mod processes;
 
@@ -25,7 +26,9 @@ use process_wrap::std::{ChildWrapper, CommandWrap};
 use rusqlite::params;
 
 use crate::{
-	ask, code, git, handover, happened,
+	ask, code,
+	computer::Computer,
+	git, handover, happened,
 	job::{self, EndedBy, JobKind, RanOn},
 	line,
 	outcome::{self, Evidence},
@@ -34,6 +37,7 @@ use crate::{
 	settings::{GB, Settings},
 	store::Store,
 	text::{Moment, counted, lasting},
+	there,
 	trouble::{Result, Trouble, refused},
 	watcher::{self, Watching},
 };
@@ -120,6 +124,11 @@ pub struct Order {
 	pub then: Option<PathBuf>,
 	/// The same, where a fresh agent is wanted only if it fails.
 	pub if_failed: Option<PathBuf>,
+	/// What it is for, by the word of the foreman on another computer, which
+	/// asks for it: nothing is looked up here then.
+	pub there: Option<String>,
+	/// The word by which that one knows it.
+	pub token: Option<String>,
 	/// The job in line that this runner does, where one was ordered before.
 	pub job: Option<i64>,
 	/// All words of it as they were given.
@@ -174,6 +183,8 @@ struct Ended {
 struct Running {
 	/// The record.
 	store: Store,
+	/// The person's folder.
+	home: PathBuf,
 	/// Its number.
 	id: i64,
 	/// What marks its processes.
@@ -182,6 +193,8 @@ struct Running {
 	kind: JobKind,
 	/// Whether it uses another computer.
 	is_elsewhere: bool,
+	/// The computer that it ran on by foreman's own doing.
+	elsewhere: Option<String>,
 	/// How much it expects to hold.
 	expects: u64,
 	/// The most it may hold, where it is held to that.
@@ -224,6 +237,14 @@ struct Plan {
 	settings: Settings,
 	/// The longest each command may take, in seconds.
 	seconds: u64,
+}
+
+impl Plan {
+	/// The computer of the person's by this name, where they set it up.
+	fn computer(&self, name: &str) -> Option<Computer> {
+		let mut all = self.settings.computers.iter();
+		all.find(|it| it.name == name).cloned()
+	}
 }
 
 /// The piece or the wave that a review is of, for a job in its reviewer's copy.
@@ -616,6 +637,9 @@ fn subject_of(
 	order: &Order,
 ) -> Result<(String, Subject)> {
 	let Some(id) = order.job else {
+		if let Some(name) = &order.there {
+			return Ok((project::of(here)?, Subject::Wave(name.clone())));
+		}
 		return find_subject(home, store, here, order);
 	};
 	let job = job::find(store.read(), id)?;
@@ -687,6 +711,8 @@ fn plan(
 	let (project, subject) = subject_of(home, store, here, order)?;
 	let settings = Settings::of(home, Path::new(&project));
 	match (&order.part, kind) {
+		// Whoever asks for it looked.
+		_ if order.there.is_some() => {}
 		(Some(part), JobKind::Quick) => {
 			if !settings.quick_parts.contains(part) {
 				return refused(no_part(part, "quick", &settings.quick_parts));
@@ -746,8 +772,27 @@ fn plan(
 		kind,
 		JobKind::Build | JobKind::Quick | JobKind::Full | JobKind::System
 	);
-	// The runner that does what was ordered need not look again.
-	if counts && !order.is_anyway && order.host.is_none() && order.job.is_none()
+	let mut computers = settings.computers.iter();
+	let computer = order
+		.host
+		.as_ref()
+		.and_then(|name| computers.find(|it| it.name == *name));
+	if let Some(it) = computer
+		&& !it.is_whole()
+	{
+		return refused(format!(
+			"{} is not set up whole: foreman computer add {0} does that, in \
+			 the person's terminal",
+			it.name
+		));
+	}
+	// The runner that does what was ordered need not look again, and code that
+	// is there already is not known here.
+	if counts
+		&& !order.is_anyway
+		&& (order.host.is_none() || computer.is_some())
+		&& order.job.is_none()
+		&& order.there.is_none()
 	{
 		assert_has_code(home, store, here, (&project, &subject), &folder)?;
 	}
@@ -816,6 +861,13 @@ fn give_order(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	if order.host.is_none() {
 		advise(&store, &plan, order);
 	}
+	if let Some(name) = &order.host
+		&& plan.computer(name).is_some()
+		&& let Ok(code) = code::tree(here)
+		&& let Some(words) = there::not_sent(&code.untracked)
+	{
+		eprintln!("foreman: {words}");
+	}
 	let (then, if_failed) = (order.then.as_deref(), order.if_failed.as_deref());
 	let given = handover::Given::read(here, then, if_failed)?;
 	let most = watcher::may_watch(&plan.settings);
@@ -835,30 +887,7 @@ fn give_order(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 			lasting(most.as_secs())
 		);
 	}
-	let last = usual.map(|it| it.peak).filter(|&peak| peak > 0);
-	let cores = order.cores.or(usual.map(|it| it.cores)).unwrap_or(0);
-	let most_bytes = (plan.kind == JobKind::Break).then(|| {
-		order
-			.gb
-			.map_or(plan.settings.break_bytes, |gb| gb.saturating_mul(GB))
-	});
-	let expects = most_bytes
-		.or_else(|| order.gb.map(|gb| gb.saturating_mul(GB)))
-		.or(last)
-		.unwrap_or(USUAL_BYTES);
-	let count = u64::try_from(plan.steps.len()).unwrap_or(1);
-	let id = join(
-		&mut store,
-		&plan,
-		order,
-		&host,
-		[
-			signed(expects),
-			most_bytes.map_or(-1, signed),
-			signed(plan.seconds.saturating_mul(count)),
-			signed(cores),
-		],
-	)?;
+	let id = place(&mut store, &plan, order, usual)?;
 	if let Some(given) = &given {
 		let write = store.write()?;
 		let job = job::find(&write, id)?;
@@ -880,6 +909,60 @@ fn give_order(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 			most,
 			settings: &plan.settings,
 		},
+	)
+}
+
+/// Has a job done for the foreman on another computer: it takes its place in
+/// line, and its runner is started. Nobody watches it.
+///
+/// # Errors
+/// That it was refused, and why.
+pub fn enlist(
+	home: &Path,
+	here: &Path,
+	store: &mut Store,
+	order: &Order,
+) -> Result<i64> {
+	let plan = plan(home, store, here, order)?;
+	let usual = line::usual(store.read(), &plan.project, &plan.command, "")?;
+	let id = place(store, &plan, order, usual)?;
+	leave_list(home, id, &plan, order)?;
+	watcher::start((home, here), store, id, &order.words)?;
+	Ok(id)
+}
+
+/// Gives a job its place in line, with what it may take by what was asked for
+/// and by what the same took the last time.
+fn place(
+	store: &mut Store,
+	plan: &Plan,
+	order: &Order,
+	usual: Option<line::Usual>,
+) -> Result<i64> {
+	let host = order.host.clone().unwrap_or_default();
+	let last = usual.map(|it| it.peak).filter(|&peak| peak > 0);
+	let cores = order.cores.or(usual.map(|it| it.cores)).unwrap_or(0);
+	let most_bytes = (plan.kind == JobKind::Break).then(|| {
+		order
+			.gb
+			.map_or(plan.settings.break_bytes, |gb| gb.saturating_mul(GB))
+	});
+	let expects = most_bytes
+		.or_else(|| order.gb.map(|gb| gb.saturating_mul(GB)))
+		.or(last)
+		.unwrap_or(USUAL_BYTES);
+	let count = u64::try_from(plan.steps.len()).unwrap_or(1);
+	join(
+		store,
+		plan,
+		order,
+		&host,
+		[
+			signed(expects),
+			most_bytes.map_or(-1, signed),
+			signed(plan.seconds.saturating_mul(count)),
+			signed(cores),
+		],
 	)
 }
 
@@ -945,10 +1028,12 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 	let has_guard = guard.is_some();
 	let mut running = Running {
 		store,
+		home: home.to_owned(),
 		id,
 		mark,
 		kind: plan.kind,
 		is_elsewhere: !job.host.is_empty(),
+		elsewhere: None,
 		expects,
 		most_bytes,
 		most: Duration::from_secs(plan.seconds),
@@ -969,7 +1054,10 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 		.map_err(|error| {
 			Trouble::File(format!("{} cannot be written", log.display()), error)
 		})
-		.and_then(|file| running.go(&plan, here, file, &log));
+		.and_then(|file| match plan.computer(&job.host) {
+			Some(it) => running.go_afar(&it, (&plan, order), here, file, &log),
+			None => running.go(&plan, here, file, &log),
+		});
 	if let Err(why) = &done {
 		// It must not stay in the record as one that runs.
 		let said = format!("foreman: the job did not run: {why}");
@@ -1078,10 +1166,18 @@ fn join(
 		write.last_insert_rowid()
 	};
 	// One that is handed over has nobody to end with.
-	let is_watched = order.then.is_none() && order.if_failed.is_none();
+	let is_watched = order.then.is_none()
+		&& order.if_failed.is_none()
+		&& order.there.is_none();
 	write.execute(
-		"UPDATE jobs SET is_in_copy = ?2, watcher = ?3 WHERE id = ?1",
-		params![id, order.is_in_copy, is_watched.then_some(&runner)],
+		"UPDATE jobs SET is_in_copy = ?2, watcher = ?3, token = ?4
+		 WHERE id = ?1",
+		params![
+			id,
+			order.is_in_copy,
+			is_watched.then_some(&runner),
+			order.token
+		],
 	)?;
 	write.commit()?;
 	Ok(id)
@@ -1504,6 +1600,8 @@ impl Running {
 		command
 			.current_dir(here)
 			.env(MARK, &self.mark)
+			// What it runs is no part of what this one does for another.
+			.env_remove(there::HOME)
 			.stdin(if cfg!(unix) {
 				Stdio::piped()
 			} else {
@@ -1738,8 +1836,11 @@ impl Running {
 	/// much all of them hold. One whose runner is gone holds nothing any more.
 	fn furthest(&self) -> Option<(i64, u64)> {
 		let jobs = crate::job::open(self.store.read()).ok()?;
-		let running: Vec<_> =
-			jobs.iter().filter(|job| job.began_at.is_some()).collect();
+		let running: Vec<_> = jobs.iter()
+				.filter(|job| job.began_at.is_some())
+				// What another computer has is not taken from this one.
+				.filter(|job| job.host.is_empty() || job.id == self.id)
+				.collect();
 		let runners: Vec<&str> = running
 			.iter()
 			.filter_map(|job| job.runner.as_deref())
@@ -1790,7 +1891,8 @@ impl Running {
 			.query_row(
 				"SELECT stop_asked_at IS NOT NULL, ended_by, (SELECT
 					COALESCE(SUM(held), 0) FROM jobs
-					WHERE began_at IS NOT NULL AND ended_at IS NULL),
+					WHERE began_at IS NOT NULL AND ended_at IS NULL
+						AND host = ''),
 					watcher
 				 FROM jobs WHERE id = ?1",
 				[id],
@@ -1966,13 +2068,15 @@ impl Running {
 		} else {
 			String::new()
 		};
+		let on = self.elsewhere.as_ref();
+		let on = on.map_or_else(String::new, |it| format!(" on {it}"));
 		let ran = u64::try_from(self.ran.as_millis()).unwrap_or(u64::MAX);
 		let cores = match line::cores_of(self.cpu_ms, ran) {
 			0 | 1 => String::new(),
 			cores => format!(" · used {cores} cores on average"),
 		};
 		format!(
-			"{failures}foreman: {} of {} {how} · {} · at most {}{cores} · log {}{left}{code}",
+			"{failures}foreman: {} of {}{on} {how} · {} · at most {}{cores} · log {}{left}{code}",
 			plan.kind.title_in(&plan.folder),
 			plan.subject,
 			lasting(self.ran.as_secs()),

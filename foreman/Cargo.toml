@@ -13,6 +13,10 @@ publish = false
 jiff = "0.2"
 # Unicode classes, for the characters a terminal acts on.
 regex = "1"
+# The bytes of a file from another computer, on lines of text.
+base64 = "0.22"
+# That a program there is the one that was put there.
+sha2 = "0.10"
 # With its own SQLite: a machine's may lack the fix for two programs
 # writing at once.
 rusqlite = { version = "0.44", features = ["bundled"] }

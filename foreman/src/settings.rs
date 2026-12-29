@@ -13,6 +13,7 @@ use toml::{Table, Value};
 use tool_screen::settings::{Given, Origin, change, flat};
 
 use crate::{
+	computer::Computer,
 	editor::{Wish, Wishes, is_known},
 	git,
 	kind::{Kind, Step},
@@ -107,6 +108,9 @@ pub struct Settings {
 	pub steps: BTreeMap<&'static str, Vec<Step>>,
 	/// With which programs files are opened from the view.
 	pub open: Wishes,
+	/// The other computers that jobs may run on. Only the person's own file
+	/// names any, whose key would open them.
+	pub computers: Vec<Computer>,
 	/// The other programs that have a tab. Only the person's own file names
 	/// any: each of a project's could come with a clone.
 	pub screens: Vec<Program>,
@@ -148,6 +152,7 @@ impl Default for Settings {
 			after_landing: Vec::new(),
 			steps: BTreeMap::new(),
 			open: Wishes::default(),
+			computers: Vec::new(),
 			screens: Vec::new(),
 			mistakes: Vec::new(),
 			given: Vec::new(),
@@ -342,10 +347,62 @@ impl Reading<'_> {
 		Ok(Program { name, command })
 	}
 
+	/// What is said of another computer.
+	fn computer(&mut self, name: &str, value: &Value) {
+		if self.is_tracked || self.file == LOCAL {
+			self.wrong(&format!(
+				"computers.{name} is ignored, since a project may not name \
+				 computers to run on; foreman computer add does it"
+			));
+			return;
+		}
+		let is_name = !name.is_empty()
+			&& !name.starts_with('-')
+			&& name
+				.chars()
+				.all(|it| it.is_ascii_alphanumeric() || it == '-' || it == '_');
+		if !is_name {
+			self.wrong(&format!(
+				"computers.{name}: its name has to be of letters and digits"
+			));
+			return;
+		}
+		let Some(table) = value.as_table() else {
+			self.wrong(&format!("[computers.{name}] has to be a table"));
+			return;
+		};
+		let all = &mut self.into.computers;
+		let at = all.iter().position(|it| it.name == name);
+		let mut one = at.map(|at| all.remove(at)).unwrap_or_default();
+		name.clone_into(&mut one.name);
+		let mut wrong = Vec::new();
+		for (key, value) in table {
+			let text = value.as_str().map(str::to_owned);
+			match (key.as_str(), text) {
+				("ssh", Some(it)) if Computer::is_address(&it) => one.ssh = it,
+				("ssh", _) => wrong.push(format!(
+					"computers.{name}.ssh has to be a name that ssh knows"
+				)),
+				("program", Some(it)) if Computer::is_program(&it) => {
+					one.program = it;
+				}
+				("program", _) => wrong.push(format!(
+					"computers.{name}.program has to be a path without spaces"
+				)),
+				_ => wrong.push(format!("there is no computers.{name}.{key}")),
+			}
+		}
+		self.into.computers.push(one);
+		for what in wrong {
+			self.wrong(&what);
+		}
+	}
+
 	/// One setting, by the table it is in and its own name.
 	fn set(&mut self, table: &str, key: &str, value: &Value) {
 		let name = format!("{table}.{key}");
 		match (table, key) {
+			("computers", _) => self.computer(key, value),
 			("machine" | "cost", _)
 				if self.may(&name) && self.file == LOCAL =>
 			{
@@ -781,6 +838,14 @@ impl Settings {
 			format!("do = {}", list(&self.after_landing)),
 		]);
 		lines.extend(self.open_toml());
+		lines.extend(self.computers.iter().map(|it| {
+			let (ssh, program) = (
+				Value::from(it.ssh.as_str()),
+				Value::from(it.program.as_str()),
+			);
+			let name = &it.name;
+			format!("\n[computers.{name}]\nssh = {ssh}\nprogram = {program}")
+		}));
 		lines.extend(self.screens.iter().map(|it| {
 			let name = Value::from(it.name.as_str());
 			let command = Value::from(it.command.clone());

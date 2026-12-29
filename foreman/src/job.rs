@@ -123,6 +123,12 @@ impl EndedBy {
 		Self::Log,
 	];
 
+	/// The one that is stored so.
+	#[must_use]
+	pub fn named(name: &str) -> Option<Self> {
+		Self::ALL.into_iter().find(|it| it.name() == name)
+	}
+
 	/// Its name, as it is stored.
 	#[must_use]
 	pub const fn name(self) -> &'static str {
@@ -406,9 +412,7 @@ pub(crate) fn job_of(row: &Row<'_>) -> rusqlite::Result<Job> {
 		ran_ms: count(row, 22)?,
 		stop_asked_at: moment(23)?,
 		exit: row.get(24)?,
-		ended_by: ended_by.and_then(|name| {
-			EndedBy::ALL.into_iter().find(|it| it.name() == name)
-		}),
+		ended_by: ended_by.and_then(|name| EndedBy::named(&name)),
 		code,
 		failed: failed
 			.and_then(|text| serde_json::from_str(&text).ok())

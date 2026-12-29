@@ -16,7 +16,7 @@ use foreman::{
 	runner::{self, Order},
 	settings::Settings,
 	sharing::{self, Left},
-	view, watcher,
+	there, view, watcher,
 };
 use serde_json::Value;
 
@@ -113,7 +113,10 @@ The work is recorded in Claude Code, by the plugin of the same name.
 
 /// The person's own folder.
 fn home() -> Result<PathBuf, String> {
-	env::home_dir()
+	// One that works for another computer has all in a folder of its own.
+	env::var_os(there::HOME)
+		.map(PathBuf::from)
+		.or_else(env::home_dir)
 		.filter(|home| !home.as_os_str().is_empty())
 		.ok_or_else(|| "your home folder is not known".into())
 }
@@ -182,6 +185,7 @@ fn order(words: &[&str]) -> Result<Order, String> {
 			"--each" => order.each = Some(value()?.into()),
 			"--then" => order.then = Some(value()?.into()),
 			"--if-failed" => order.if_failed = Some(value()?.into()),
+			"--there" => order.there = Some(value()?),
 			"--job" => {
 				order.job = i64::try_from(number()?).ok();
 			}
@@ -227,6 +231,14 @@ fn wait(id: &str) -> Result<i32, String> {
 	let (id, mut store) = job_named(id)?;
 	watcher::wait((&home()?, &here), &mut store, id)
 		.map_err(|why| why.to_string())
+}
+
+/// Follows a job on another computer on, whose runner here is gone.
+fn take_up(id: &str) -> Result<i32, String> {
+	let id = id
+		.parse()
+		.map_err(|_| "give the number of a job".to_owned())?;
+	runner::afar::take_up(&home()?, id).map_err(|why| why.to_string())
 }
 
 /// Hands over a job that runs already.
@@ -728,6 +740,13 @@ fn main() -> ExitCode {
 		["run", ref rest @ ..] => Some(run_job(rest)),
 		["wait", id] => Some(wait(id)),
 		["hand", id, ref rest @ ..] => Some(hand(id, rest)),
+		["take-up", id] => Some(take_up(id)),
+		["there"] => {
+			Some(there::serve().map(|()| 0).map_err(|why| why.to_string()))
+		}
+		["there", "receive", project] => {
+			Some(there::receive(project).map_err(|why| why.to_string()))
+		}
 		_ => None,
 	};
 	if let Some(ran) = ran {

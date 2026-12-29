@@ -1,0 +1,664 @@
+//! A job on another computer. Here it is a job like any other, whose runner
+//! starts nothing: it sends the code there, has the foreman there run the
+//! command, and follows that until it is over. When the connection is cut, the
+//! job there goes on, and is asked after until it answers again.
+
+use std::{
+	fs::File,
+	io::Write,
+	path::Path,
+	process::Stdio,
+	thread,
+	time::{Duration, Instant},
+};
+
+use rusqlite::params;
+
+use super::{Ended, Order, Plan, Running, Step, signed};
+use crate::{
+	code::{self, Code},
+	computer::{Computer, Line, Lost, SOON},
+	git,
+	job::{self, EndedBy, RanOn},
+	settings::Settings,
+	store::Store,
+	text::{Moment, plain},
+	there::{self, Ask, Room, Stands, Start},
+	trouble::{Result, Trouble, refused},
+	watcher,
+};
+
+/// How long the code may take to be put into the folder there.
+const PUT_WITHIN: Duration = Duration::from_secs(30 * 60);
+
+/// How often it is asked how a job stands, first and later.
+const PAUSES: (Duration, Duration) =
+	(Duration::from_millis(500), Duration::from_secs(3));
+
+/// The longest pause between two tries to reach it.
+const MOST_PAUSE: Duration = Duration::from_secs(60);
+
+/// How long a job that is about to begin tries to reach it.
+const REACHED_WITHIN: Duration = Duration::from_secs(90);
+
+/// What came of a job there.
+enum Came {
+	/// It is over.
+	Over(Box<Stands>),
+	/// It was stopped before it began there.
+	Never,
+	/// This runner is to end, and the job there goes on: another runner asks
+	/// after it.
+	Left,
+}
+
+/// Notes what is known of a computer: what there is of it, or that it does not
+/// answer, with why.
+fn note(store: &mut Store, name: &str, is: std::result::Result<Room, &str>) {
+	let now = Moment::now().0;
+	let _ = store.wait(false);
+	if let Ok(write) = store.write() {
+		let _ = match is {
+			Ok(room) => write.execute(
+				"INSERT INTO computers (name, seen_at, memory, free, cores)
+				 VALUES (?1, ?2, ?3, ?4, ?5)
+				 ON CONFLICT (name) DO UPDATE SET seen_at = ?2, memory = ?3,
+					free = ?4, cores = ?5, silent_since = NULL, why = NULL",
+				params![
+					name,
+					now,
+					signed(room.memory),
+					signed(room.free),
+					signed(room.cores)
+				],
+			),
+			Err(why) => write.execute(
+				"INSERT INTO computers (name, silent_since, why)
+				 VALUES (?1, ?2, ?3)
+				 ON CONFLICT (name) DO UPDATE SET why = ?3,
+					silent_since = COALESCE(silent_since, ?2)",
+				params![name, now, why],
+			),
+		};
+		let _ = write.commit();
+	}
+	let _ = store.wait(true);
+}
+
+/// The commit without a past that has just this tree. It is the same each time,
+/// and tells of nobody.
+fn bare(folder: &Path, tree: &str) -> Result<String> {
+	let mut command =
+		git::command(folder, &["commit-tree", "-m", "foreman", tree]);
+	for who in ["AUTHOR", "COMMITTER"] {
+		command
+			.env(format!("GIT_{who}_NAME"), "foreman")
+			.env(format!("GIT_{who}_EMAIL"), "foreman@localhost")
+			.env(format!("GIT_{who}_DATE"), "1000000000 +0000");
+	}
+	let said = git::printed("commit-tree", command.output())?;
+	Ok(String::from_utf8_lossy(&said).trim().to_owned())
+}
+
+impl Running {
+	/// Whether the job is to be stopped, and by whose word.
+	fn is_to_stop(&mut self) -> Option<EndedBy> {
+		let job = job::find(self.store.read(), self.id).ok()?;
+		if job.stop_asked_at.is_some() {
+			return Some(job.ended_by.unwrap_or(EndedBy::Person));
+		}
+		if watcher::is_gone(job.watcher.as_deref()) {
+			// Kept, for a runner that comes after this one.
+			let write = self.store.write().ok()?;
+			let set = "UPDATE jobs SET stop_asked_at = ?2, ended_by = ?3
+				WHERE id = ?1 AND ended_at IS NULL";
+			let by = EndedBy::CutOff.name();
+			write
+				.execute(set, params![self.id, Moment::now().0, by])
+				.ok()?;
+			write.commit().ok()?;
+			return Some(EndedBy::CutOff);
+		}
+		None
+	}
+
+	/// Whether to go on with what comes before the job there begins.
+	fn goes_on(&mut self) -> bool {
+		!watcher::is_told() && self.is_to_stop().is_none()
+	}
+
+	/// Connects, trying for a while.
+	fn reach(
+		&mut self,
+		computer: &Computer,
+	) -> Result<std::result::Result<Line, EndedBy>> {
+		let begun = Instant::now();
+		loop {
+			if let Some(by) = self.is_to_stop() {
+				return Ok(Err(by));
+			}
+			if watcher::is_told() {
+				return Ok(Err(EndedBy::CutOff));
+			}
+			let mut line = Line::open(computer)?;
+			match line.hello(|| self.goes_on()) {
+				Ok(hello) => {
+					note(&mut self.store, &computer.name, Ok(hello.room));
+					return Ok(Ok(line));
+				}
+				Err(Lost::No(why)) => {
+					return refused(format!("{}: {why}", computer.name));
+				}
+				Err(Lost::Silent(why)) => {
+					note(&mut self.store, &computer.name, Err(&why));
+					if begun.elapsed() > REACHED_WITHIN {
+						return refused(format!(
+							"{} does not answer: {why}",
+							computer.name
+						));
+					}
+				}
+			}
+			thread::sleep(Duration::from_secs(2));
+		}
+	}
+
+	/// Sends a commit there. Says whether it was sent, and not stopped.
+	fn send(
+		&mut self,
+		computer: &Computer,
+		folder: &Path,
+		(project, commit): (&str, &str),
+	) -> Result<bool> {
+		let failed = |error| Trouble::File("git push".into(), error);
+		let mut sending = computer
+			.sending(folder, project, commit)
+			.stdin(Stdio::null())
+			.stdout(Stdio::null())
+			.stderr(Stdio::piped())
+			.spawn()
+			.map_err(failed)?;
+		let said = sending.stderr.take();
+		let said = thread::spawn(move || {
+			let mut text = Vec::new();
+			let read = said
+				.map(|mut it| std::io::Read::read_to_end(&mut it, &mut text));
+			drop(read);
+			String::from_utf8_lossy(&text).into_owned()
+		});
+		loop {
+			if let Some(status) = sending.try_wait().map_err(failed)? {
+				let said = said.join().unwrap_or_default();
+				let said: Vec<&str> =
+					said.lines().filter(|it| !it.starts_with("**")).collect();
+				return if status.success() {
+					Ok(true)
+				} else {
+					refused(format!(
+						"the code could not be sent to {}: {}",
+						computer.name,
+						crate::text::line(&said.join("; "))
+					))
+				};
+			}
+			if !self.goes_on() {
+				let _ = sending.kill();
+				let _ = sending.wait();
+				return Ok(false);
+			}
+			thread::sleep(Duration::from_millis(200));
+		}
+	}
+
+	/// Runs the job there, and records what came of it.
+	pub(super) fn go_afar(
+		&mut self,
+		computer: &Computer,
+		(plan, order): (&Plan, &Order),
+		here: &Path,
+		mut file: File,
+		log: &Path,
+	) -> Result<i32> {
+		let Ok(Code {
+			tree,
+			commit,
+			untracked,
+		}) = code::tree(here)
+		else {
+			return refused(format!(
+				"this folder is in no repository of git's, by which its files \
+				 are sent to {}",
+				computer.name
+			));
+		};
+		let code = Code {
+			tree,
+			commit,
+			// They were not there.
+			untracked: std::collections::BTreeMap::new(),
+		};
+		let is_over = |by| Ended {
+			exit: 143,
+			by: Some(by),
+		};
+		let mut line = match self.reach(computer)? {
+			Ok(line) => line,
+			Err(by) => {
+				return self.end(is_over(by), &RanOn::None, plan, &[], log);
+			}
+		};
+		let project = there::key(&plan.project);
+		let sent = bare(here, &code.tree)?;
+		if !self.send(computer, here, (&project, &sent))? {
+			let by = self.is_to_stop().unwrap_or(EndedBy::CutOff);
+			return self.end(is_over(by), &RanOn::None, plan, &[], log);
+		}
+		let asked = Ask::Code {
+			project: project.clone(),
+			commit: sent,
+		};
+		let put: std::result::Result<String, Lost> =
+			line.ask(&asked, PUT_WITHIN, || self.goes_on());
+		let tree = match put {
+			Ok(tree) => tree,
+			Err(why) => {
+				if let Some(by) = self.is_to_stop() {
+					return self.end(is_over(by), &RanOn::None, plan, &[], log);
+				}
+				return refused(format!(
+					"the code could not be put in place on {}: {}",
+					computer.name,
+					why.words()
+				));
+			}
+		};
+		if tree != code.tree {
+			return refused(format!(
+				"the files on {} are not those that were sent, so the result \
+				 would count for no code",
+				computer.name
+			));
+		}
+		let head = format!(
+			"foreman: on {}, with the files of {}\n",
+			computer.name,
+			&code.tree[..code.tree.len().min(8)]
+		);
+		let not_sent = there::not_sent(&untracked);
+		let not_sent =
+			not_sent.map_or_else(String::new, |it| format!("foreman: {it}\n"));
+		let _ = writeln!(file, "{head}{not_sent}");
+		let token = self.mark.clone();
+		self.keep_token(&token, &code)?;
+		let (command, each) = match &*plan.steps {
+			[Step::Program(words)] => (words.clone(), Vec::new()),
+			steps => (Vec::new(), steps.iter().map(Step::text).collect()),
+		};
+		let start = Start {
+			token: token.clone(),
+			project,
+			subject: plan.subject.to_string(),
+			kind: plan.kind.name().to_owned(),
+			why: order.why.clone(),
+			gb: self.most_bytes.map(|it| it >> 30).or(order.gb),
+			cores: order.cores,
+			minutes: plan.seconds.div_ceil(60),
+			command,
+			each,
+		};
+		let came = self.follow(
+			computer,
+			Some(line),
+			(&token, Some(start)),
+			&mut file,
+		)?;
+		self.came(computer, came, plan, code, log)
+	}
+
+	/// Keeps by what the job is known there, and which code it has, before it is
+	/// begun: whatever happens here, it is found again.
+	fn keep_token(&mut self, token: &str, code: &Code) -> Result<()> {
+		let write = self.store.write()?;
+		write.execute(
+			"UPDATE jobs SET token = ?2, tree = ?3, commit_id = ?4
+			 WHERE id = ?1",
+			params![self.id, token, code.tree, code.commit],
+		)?;
+		write.commit()?;
+		Ok(())
+	}
+
+	/// Asks how the job there stands until it is over, and writes what it prints
+	/// into the log here. `start` is what begins it, where that is still to be
+	/// done.
+	fn follow(
+		&mut self,
+		computer: &Computer,
+		mut line: Option<Line>,
+		(token, mut start): (&str, Option<Start>),
+		file: &mut File,
+	) -> Result<Came> {
+		let token = token.to_owned();
+		let mut from = 0;
+		let mut pause = PAUSES.0;
+		let mut silent = Duration::from_secs(1);
+		let mut is_told = false;
+		loop {
+			if watcher::is_told() {
+				return Ok(Came::Left);
+			}
+			let stops = self.is_to_stop();
+			let asked = self.ask_after(
+				computer,
+				&mut line,
+				(&token, &mut start),
+				(stops.is_some() && !is_told, from),
+			);
+			match asked {
+				Ok(None) => return Ok(Came::Never),
+				Ok(Some(it)) => {
+					is_told = stops.is_some();
+					silent = Duration::from_secs(1);
+					note(&mut self.store, &computer.name, Ok(it.room));
+					if !it.is_known {
+						return refused(format!(
+							"{} does not know this job any more",
+							computer.name
+						));
+					}
+					let text = it.printed.replace("\r\n", "\n");
+					let _ = file.write_all(plain(&text).as_bytes());
+					let has_news = !it.printed.is_empty();
+					from = it.at;
+					self.take_in(&it);
+					if it.is_over && !it.has_more {
+						return Ok(Came::Over(Box::new(it)));
+					}
+					if it.has_more {
+						continue;
+					}
+					pause = if has_news {
+						PAUSES.0
+					} else {
+						(pause * 2).min(PAUSES.1)
+					};
+					self.rest(pause);
+				}
+				Err(Lost::No(why)) => {
+					return refused(format!("{}: {why}", computer.name));
+				}
+				Err(Lost::Silent(why)) => {
+					line = None;
+					note(&mut self.store, &computer.name, Err(&why));
+					// The person may have given it up.
+					let name = &computer.name;
+					if !self.is_named(name) {
+						return refused(format!(
+							"{name} does not answer, and is not in your \
+							 settings any more"
+						));
+					}
+					self.rest(silent);
+					silent = (silent * 2).min(MOST_PAUSE);
+				}
+			}
+		}
+	}
+
+	/// Waits, but not when the job is to be stopped or this runner to end.
+	fn rest(&mut self, most: Duration) {
+		let was = self.is_to_stop().is_some();
+		let begun = Instant::now();
+		while begun.elapsed() < most
+			&& !watcher::is_told()
+			&& (was || self.is_to_stop().is_none())
+		{
+			let left = most.saturating_sub(begun.elapsed());
+			thread::sleep(left.min(Duration::from_millis(250)));
+		}
+	}
+
+	/// Whether the person still names this computer.
+	fn is_named(&self, name: &str) -> bool {
+		let job = job::find(self.store.read(), self.id);
+		job.is_ok_and(|job| {
+			let root = Path::new(&job.project).to_owned();
+			let settings = Settings::of(&self.home, &root);
+			settings.computers.iter().any(|it| it.name == *name)
+		})
+	}
+
+	/// Says once what is to be said, and asks how the job stands. `None` where
+	/// it is to be stopped and was never begun.
+	fn ask_after(
+		&mut self,
+		computer: &Computer,
+		line: &mut Option<Line>,
+		(token, start): (&str, &mut Option<Start>),
+		(is_to_stop, from): (bool, u64),
+	) -> std::result::Result<Option<Stands>, Lost> {
+		let on = || !watcher::is_told();
+		if line.is_none() {
+			let new = Line::open(computer)
+				.map_err(|why| Lost::Silent(why.to_string()))?;
+			line.insert(new).hello(on)?;
+		}
+		let Some(open) = line else {
+			return Err(Lost::Silent("it does not answer".into()));
+		};
+		let look = Ask::Look {
+			token: token.to_owned(),
+			from,
+		};
+		if let Some(given) = start.as_ref() {
+			if is_to_stop {
+				// It may have been begun by an answer that never came.
+				let it: Stands = open.ask(&look, SOON, on)?;
+				if !it.is_known {
+					return Ok(None);
+				}
+			} else {
+				let asked = Ask::Start(Box::new(given.clone()));
+				open.ask::<()>(&asked, SOON * 2, on)?;
+			}
+			*start = None;
+		}
+		if is_to_stop {
+			let token = token.to_owned();
+			open.ask::<()>(&Ask::Stop { token }, SOON, on)?;
+		}
+		open.ask(&look, SOON, on).map(Some)
+	}
+
+	/// Takes over how much the job there holds and how far it is.
+	fn take_in(&mut self, it: &Stands) {
+		self.peak = self.peak.max(it.peak);
+		self.cpu_ms = it.cpu_ms;
+		self.ran = Duration::from_millis(it.ran_ms);
+		let _ = self.store.wait(false);
+		if let Ok(write) = self.store.write() {
+			let _ = write.execute(
+				"UPDATE jobs SET held = ?2, peak = ?3, ran_ms = ?4, steps = ?5,
+					steps_done = ?6 WHERE id = ?1",
+				params![
+					self.id,
+					signed(it.held),
+					signed(self.peak),
+					signed(it.ran_ms),
+					signed(it.steps.max(1)),
+					signed(it.steps_done)
+				],
+			);
+			let _ = write.commit();
+		}
+		let _ = self.store.wait(true);
+	}
+
+	/// Records what came of the job there, and gives its exit code.
+	fn came(
+		&mut self,
+		computer: &Computer,
+		came: Came,
+		plan: &Plan,
+		code: Code,
+		log: &Path,
+	) -> Result<i32> {
+		let stops = self.is_to_stop();
+		match came {
+			Came::Left => Ok(143),
+			Came::Never => {
+				let by = Some(stops.unwrap_or(EndedBy::CutOff));
+				let ended = Ended { exit: 143, by };
+				self.end(ended, &RanOn::None, plan, &[], log)
+			}
+			Came::Over(it) => {
+				let by = it.ended_by.as_deref().and_then(EndedBy::named);
+				// Whoever stopped it did so here.
+				let by = match by {
+					Some(EndedBy::Session | EndedBy::Person) => stops.or(by),
+					by => by,
+				};
+				let ran_on = if it.has_changed {
+					RanOn::Changed
+				} else {
+					RanOn::Known(code)
+				};
+				self.elsewhere = Some(computer.name.clone());
+				let failed: Vec<String> =
+					it.failed.iter().map(|it| crate::text::line(it)).collect();
+				let exit = it.exit.unwrap_or(143);
+				self.end(Ended { exit, by }, &ran_on, plan, &failed, log)
+			}
+		}
+	}
+
+	/// Records that the job is over.
+	fn end(
+		&mut self,
+		ended: Ended,
+		ran_on: &RanOn,
+		plan: &Plan,
+		failed: &[String],
+		log: &Path,
+	) -> Result<i32> {
+		let said = self.words((ended, ran_on), plan, failed, log);
+		self.close(ended, ran_on, (failed, &said), log)?;
+		Ok(ended.exit)
+	}
+}
+
+/// Takes over a job on another computer whose runner here is gone, as after
+/// this computer was started again: it went on there. Several may try, and one
+/// has it.
+///
+/// # Errors
+/// That it could not be taken over, or was not known there any more.
+pub fn take_up(home: &Path, id: i64) -> Result<i32> {
+	let mut store = Store::open(&crate::ask::record(home))?;
+	watcher::heed();
+	let job = job::find(store.read(), id)?;
+	let Some(runner) = super::processes::own() else {
+		return refused("this system does not tell of its processes");
+	};
+	let write = store.write()?;
+	let count = write.execute(
+		"UPDATE jobs SET runner = ?2 WHERE id = ?1 AND runner IS ?3
+			AND began_at IS NOT NULL AND ended_at IS NULL
+			AND token IS NOT NULL",
+		params![id, runner, job.runner],
+	)?;
+	let token: Option<String> = write.query_row(
+		"SELECT token FROM jobs WHERE id = ?1",
+		[id],
+		|row| row.get(0),
+	)?;
+	let (tree, commit): (Option<String>, Option<String>) = write.query_row(
+		"SELECT tree, commit_id FROM jobs WHERE id = ?1",
+		[id],
+		|row| Ok((row.get(0)?, row.get(1)?)),
+	)?;
+	write.commit()?;
+	let (Some(token), 1..) = (token, count) else {
+		return Ok(0);
+	};
+	let settings = Settings::of(home, Path::new(&job.project));
+	let mut computers = settings.computers.iter();
+	let computer = computers.find(|it| it.name == job.host).cloned();
+	let log = home.join(format!(".claude/foreman/logs/{id}.log"));
+	let Some(subject) = job.subject.clone() else {
+		return refused("the job is for no piece and no wave");
+	};
+	let count = usize::try_from(job.steps.max(1)).unwrap_or(1);
+	let plan = Plan {
+		project: job.project.clone(),
+		subject,
+		kind: job.kind,
+		// Only how many they are is of use now.
+		steps: vec![Step::Line(job.command.clone()); count],
+		command: job.command.clone(),
+		folder: job.folder.clone(),
+		settings,
+		seconds: job.most_seconds,
+	};
+	let mut running = Running::afar(home, store, &job, token.clone());
+	let code = Code {
+		tree: tree.unwrap_or_default(),
+		commit,
+		untracked: std::collections::BTreeMap::new(),
+	};
+	let done = computer
+		.ok_or_else(|| {
+			Trouble::Refused(format!(
+				"{} is not in your settings any more",
+				crate::text::line(&job.host)
+			))
+		})
+		.and_then(|computer| {
+			// All that it printed is there still, and comes once more.
+			let mut file = File::create(&log).map_err(|error| {
+				Trouble::File(log.display().to_string(), error)
+			})?;
+			let came =
+				running.follow(&computer, None, (&token, None), &mut file)?;
+			running.came(&computer, came, &plan, code, &log)
+		});
+	if let Err(why) = &done {
+		let said = format!("foreman: what came of the job is not known: {why}");
+		running.close(
+			Ended {
+				exit: 1,
+				by: Some(EndedBy::CutOff),
+			},
+			&RanOn::None,
+			(&[], &said),
+			&log,
+		)?;
+	}
+	done
+}
+
+impl Running {
+	/// One that only follows a job on another computer.
+	fn afar(home: &Path, store: Store, job: &job::Job, mark: String) -> Self {
+		Self {
+			store,
+			home: home.to_owned(),
+			id: job.id,
+			mark,
+			kind: job.kind,
+			is_elsewhere: true,
+			elsewhere: None,
+			expects: job.expects,
+			most_bytes: job.most_bytes,
+			most: Duration::from_secs(job.most_seconds),
+			share: 0,
+			peak: job.peak,
+			cpu_before: 0,
+			cpu_ms: 0,
+			ran: Duration::ZERO,
+			spared: Vec::new(),
+			left: Vec::new(),
+			guard: None,
+		}
+	}
+}

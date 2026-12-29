@@ -71,7 +71,7 @@ pub fn goes(tool: &str, path: &[&str]) -> Goes {
 		["worktrees", "build_folders"] => {
 			Goes::Stays("what it names can be deleted, so each says it here")
 		}
-		["machine", _] => Goes::COMPUTER,
+		["machine", _] | ["computers", ..] => Goes::COMPUTER,
 		["cost", _] => Goes::COSTS,
 		["open", ..] | ["screens"] => Goes::PROGRAM,
 		_ => Goes::UNKNOWN,
@@ -145,6 +145,10 @@ fn about(path: &[&str]) -> Option<&'static str> {
 		["after_landing", "do"] => {
 			"What a session is reminded of after every landing."
 		}
+		["computers", _, "ssh"] => {
+			"By what name SSH reaches another computer of yours."
+		}
+		["computers", _, "program"] => "Where foreman stands there.",
 		["open", "editor"] => "The program that files are opened with.",
 		["open", "with"] => "Programs for some files only.",
 		["open", "with", _] => "The program that such files are opened with.",

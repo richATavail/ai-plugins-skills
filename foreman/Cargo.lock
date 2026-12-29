@@ -571,6 +571,7 @@ name = "foreman"
 version = "0.7.0"
 dependencies = [
  "adversarial-review",
+ "base64",
  "ctrlc",
  "jiff",
  "ledger-pane",
@@ -583,6 +584,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sha2",
  "signal-hook",
  "sysctl",
  "sysinfo",

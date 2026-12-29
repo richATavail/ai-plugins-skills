@@ -20,7 +20,7 @@ use crate::trouble::{Result, Trouble};
 
 /// The schema this program reads and writes, kept as the file's
 /// `user_version`.
-pub(crate) const SCHEMA_VERSION: i64 = 10;
+pub(crate) const SCHEMA_VERSION: i64 = 11;
 
 /// How long to wait for another program's transaction.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -263,7 +263,7 @@ PRAGMA user_version = 1;
 /// using the record: that of the last upgrade that did more than add. One that
 /// does more has to name its own, or older programs would write what no longer
 /// fits.
-const UPGRADES: [&str; 9] = [
+const UPGRADES: [&str; 10] = [
 	"
 ALTER TABLE agents ADD COLUMN tokens INTEGER;
 ALTER TABLE agents ADD COLUMN window INTEGER;
@@ -445,6 +445,19 @@ PRAGMA user_version = 9;
 	"
 ALTER TABLE jobs ADD COLUMN busy TEXT;
 PRAGMA user_version = 10;
+",
+	"
+ALTER TABLE jobs ADD COLUMN token TEXT;
+CREATE TABLE computers (
+  name TEXT PRIMARY KEY,
+  seen_at INTEGER,
+  silent_since INTEGER,
+  why TEXT,
+  memory INTEGER NOT NULL DEFAULT 0,
+  free INTEGER NOT NULL DEFAULT 0,
+  cores INTEGER NOT NULL DEFAULT 0
+);
+PRAGMA user_version = 11;
 ",
 ];
 
