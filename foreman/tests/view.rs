@@ -380,6 +380,41 @@ fn a_draft_is_put_aside_and_keys_typed_into_it_do_nothing_else() {
 	shown.ends();
 }
 
+/// With the bytes that terminals send, and not what they are read as.
+#[test]
+fn what_is_typed_is_edited_by_words_and_clicks() {
+	let project = Project::at_work();
+	let mut shown = Shown::new(&project, (128, 40));
+	shown.see("Login limits");
+	shown.press(RIGHT);
+	shown.press(RIGHT);
+	shown.press_for("f", "Enter send");
+	shown.press("cards and stamps");
+	shown.see("cards and stamps");
+	// Option with an arrow, as Macs send it and as others do.
+	shown.press("\x1bb");
+	shown.press("\x1b[1;3D");
+	shown.press("gifts ");
+	shown.see("cards gifts and stamps");
+	// Ctrl-W, and Ctrl-Z.
+	shown.press("\x17");
+	shown.see("cards and stamps");
+	shown.press("\x1a");
+	shown.see("cards gifts and stamps");
+	shown.click("stamps");
+	shown.press("old ");
+	shown.see("cards gifts and old stamps");
+	// A long text shows the part that is being written, and is clicked there.
+	for number in 0..40 {
+		shown.press(&format!("\x1b\rline {number}"));
+	}
+	shown.see("line 39");
+	shown.click("line 30");
+	shown.press("this is ");
+	shown.see("this is line 30");
+	shown.press_for("\x1b", "Put aside");
+}
+
 #[test]
 fn the_keys_at_the_foot_are_clicked() {
 	let project = Project::at_work();

@@ -76,7 +76,7 @@ fn chop(text: &str, room: usize) -> Vec<String> {
 /// What a field shows of the text typed in it: lines broken as [`wrap`] breaks
 /// them, but with every character kept on one, so that each has a place. The
 /// spaces a line is broken at stay at its end, past its room if need be.
-fn flow(text: &str, room: usize) -> Vec<String> {
+pub(crate) fn flow(text: &str, room: usize) -> Vec<String> {
 	let room = room.max(1);
 	let mut lines = vec![String::new()];
 	for word in runs(text) {
@@ -94,39 +94,6 @@ fn flow(text: &str, room: usize) -> Vec<String> {
 		}
 	}
 	lines
-}
-
-/// The lines of the text typed in a field, before the place in it and after,
-/// broken at its own breaks too; and where among them the place is, as a line
-/// and a column.
-pub(crate) fn typed(
-	(before, after): (&str, &str),
-	room: usize,
-) -> (Vec<String>, (usize, usize)) {
-	// The lines are those of the whole text, so that they do not move with the
-	// place, which is found by counting through them.
-	let mut lines = Vec::new();
-	let (mut at, mut left) = ((0, 0), Some(before.len()));
-	for given in format!("{before}{after}").split('\n') {
-		let shown = flow(given, room);
-		let last = shown.len() - 1;
-		for (n, line) in shown.into_iter().enumerate() {
-			if let Some(past) = left {
-				// At the end of a broken line the place is on the next.
-				let is_last_here = n == last && past == line.len();
-				if past < line.len() || is_last_here {
-					at = (lines.len(), width(&line[..past]).min(room));
-					left = None;
-				} else {
-					left = Some(past - line.len());
-				}
-			}
-			lines.push(line);
-		}
-		// The break itself is a character too.
-		left = left.map(|left| left.saturating_sub(1));
-	}
-	(lines, at)
 }
 
 /// Text cut to `room` columns, a cut one ending in an ellipsis.
@@ -180,25 +147,6 @@ mod tests {
 		}
 		assert_eq!(flow("one two three", 8), ["one two ", "three"]);
 		assert_eq!(flow("one two  three", 7), ["one two  ", "three"]);
-	}
-
-	/// What is typed shows its own breaks, and the place is where the next
-	/// character will stand.
-	#[test]
-	fn typed_text_breaks_where_it_was_broken() {
-		let lines = |all: &[&str]| -> Vec<String> {
-			all.iter().map(|&it| it.to_owned()).collect()
-		};
-		let two = lines(&["one", "two"]);
-		assert_eq!(typed(("one\ntwo", ""), 9), (two.clone(), (1, 3)));
-		assert_eq!(typed(("one\n", "two"), 9), (two.clone(), (1, 0)));
-		assert_eq!(typed(("one", "\ntwo"), 9), (two, (0, 3)));
-		assert_eq!(typed(("one\n", ""), 9), (lines(&["one", ""]), (1, 0)));
-		assert_eq!(typed(("\n\na", ""), 9), (lines(&["", "", "a"]), (2, 1)));
-		// Broken for want of room, it goes on beneath.
-		let broken = lines(&["one two ", "three"]);
-		assert_eq!(typed(("one two ", "three"), 8), (broken, (1, 0)));
-		assert_eq!(typed(("", ""), 8), (lines(&[""]), (0, 0)));
 	}
 
 	/// Words are kept whole where they can be, and the text's breaks are its

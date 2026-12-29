@@ -77,7 +77,19 @@ bead.
 
 In a field, Enter sends, and Alt-Enter or Ctrl-J begins a new line. Esc puts what you
 typed aside, and it is there again when you come back to that field. While a field
-is open, only the keys in the line at the bottom take clicks.
+is open, only it and the keys in the line at the bottom take clicks.
+
+| Key in a field | What it does |
+|---|---|
+| A click | Puts the cursor there |
+| Option, Alt or Ctrl with ← → | Goes a word back or on |
+| The same with Backspace, or Ctrl-W | Deletes the word before the cursor; with Delete, the one after it |
+| ↑ ↓ | Goes a line up or down, as the lines are shown |
+| Ctrl-A, Ctrl-E, Home, End | Goes to the start or the end of the line |
+| Ctrl-U, Ctrl-K | Deletes to the start or the end of the line |
+| Ctrl-Z | Takes back the last change, and then the one before it |
+
+Your terminal may keep some of these for itself: macOS, for one, uses Ctrl with an arrow to change spaces, so use Option there.
 
 **Answer several questions in a batch.** An agent acts on your first answer while you are
 still at the third. Press `b`, and answer as usual: the line at the top counts what is

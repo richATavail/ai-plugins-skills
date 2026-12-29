@@ -1,6 +1,49 @@
-//! A field the person types in.
+//! A field the person types in. It is the same in foreman, ledger-pane and
+//! adversarial-review, so that a hand used to one of them knows the others.
 
+use ratatui::{
+	crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+	layout::{Position, Rect},
+};
 use unicode_segmentation::UnicodeSegmentation;
+
+use super::wrap::{flow, width};
+
+/// How many changes can be undone.
+const UNDONE: usize = 200;
+
+/// What the last change was, as far as the next may be one with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Change {
+	/// A character was typed; whether it was a space.
+	Typed(bool),
+	/// One character was taken out.
+	TakenOut,
+}
+
+/// Where the last drawing put a field's text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Laid {
+	/// The rows it is on, over their whole width.
+	pub(crate) area: Rect,
+	/// The column its lines begin at.
+	pub(crate) left: u16,
+	/// Which of its lines is on the first row.
+	pub(crate) top: usize,
+	/// How many columns its lines are broken at; 0 before it was drawn.
+	pub(crate) room: usize,
+}
+
+impl Laid {
+	/// How many columns lines are broken at, none of them before a drawing.
+	const fn room(self) -> usize {
+		if self.room == 0 {
+			usize::MAX
+		} else {
+			self.room
+		}
+	}
+}
 
 /// Text being typed, of one line or several, and the place in it. Everything
 /// moves by what a person sees as one character, whatever it is made of.
@@ -10,13 +53,22 @@ pub(crate) struct Field {
 	text: String,
 	/// Where the next character goes, in bytes. Always between two characters.
 	at: usize,
+	/// What the text and the place were before each change, the last one last.
+	past: Vec<(String, usize)>,
+	/// The last change, while the next may be undone together with it.
+	last: Option<Change>,
 }
 
 impl Field {
 	/// A field that holds this text, with the place at its end.
 	pub(crate) const fn new(text: String) -> Self {
 		let at = text.len();
-		Self { text, at }
+		Self {
+			text,
+			at,
+			past: Vec::new(),
+			last: None,
+		}
 	}
 
 	/// What is typed so far.
@@ -25,17 +77,63 @@ impl Field {
 	}
 
 	/// What stands before the place, and after it.
-	pub(crate) fn parts(&self) -> (&str, &str) {
+	fn parts(&self) -> (&str, &str) {
 		self.text.split_at(self.at)
+	}
+
+	/// Keeps what there is before it is changed. What is typed is undone word
+	/// by word, and characters taken out one after another at once.
+	fn keep(&mut self, change: Option<Change>) {
+		let goes_on = match (self.last, change) {
+			(Some(Change::Typed(was_space)), Some(Change::Typed(is_space))) => {
+				is_space || !was_space
+			}
+			(last, Some(Change::TakenOut)) => last == Some(Change::TakenOut),
+			_ => false,
+		};
+		self.last = change;
+		if goes_on {
+			return;
+		}
+		if self.past.len() == UNDONE {
+			self.past.remove(0);
+		}
+		self.past.push((self.text.clone(), self.at));
+	}
+
+	/// Takes the last change back.
+	fn undo(&mut self) {
+		self.last = None;
+		if let Some((text, at)) = self.past.pop() {
+			(self.text, self.at) = (text, at);
+		}
 	}
 
 	/// Puts text in at the place, and goes past it. Tabs become spaces and
 	/// other characters a terminal acts on are left out: a paste may hold any.
 	pub(crate) fn insert(&mut self, text: &str) {
+		self.put(text, None);
+	}
+
+	/// The same for a change that may be one with the last.
+	fn put(&mut self, text: &str, change: Option<Change>) {
 		let text = text.replace("\r\n", "\n").replace('\r', "\n");
 		let text = crate::text::plain(&text).replace('\t', "    ");
+		if text.is_empty() {
+			return;
+		}
+		self.keep(change);
 		self.text.insert_str(self.at, &text);
 		self.at += text.len();
+	}
+
+	/// Takes out what is between two places, and goes there.
+	fn take_out(&mut self, from: usize, to: usize, change: Option<Change>) {
+		if from < to {
+			self.keep(change);
+			self.text.replace_range(from..to, "");
+			self.at = from;
+		}
 	}
 
 	/// How many bytes the character before the place takes; 0 at the start.
@@ -52,27 +150,28 @@ impl Field {
 		self.parts().1.graphemes(true).next().map_or(0, str::len)
 	}
 
-	/// Takes out the character before the place.
-	pub(crate) fn backspace(&mut self) {
-		let start = self.at - self.before();
-		self.text.replace_range(start..self.at, "");
-		self.at = start;
+	/// Where the word before the place starts, past what is no word.
+	fn word_start(&self) -> usize {
+		let mut start = self.at;
+		for piece in self.parts().0.split_word_bounds().rev() {
+			start -= piece.len();
+			if piece.chars().any(char::is_alphanumeric) {
+				break;
+			}
+		}
+		start
 	}
 
-	/// Takes out the character after the place.
-	pub(crate) fn delete(&mut self) {
-		let end = self.at + self.after();
-		self.text.replace_range(self.at..end, "");
-	}
-
-	/// Goes one character back.
-	pub(crate) fn left(&mut self) {
-		self.at -= self.before();
-	}
-
-	/// Goes one character on.
-	pub(crate) fn right(&mut self) {
-		self.at += self.after();
+	/// Where the word after the place ends, past what is no word.
+	fn word_end(&self) -> usize {
+		let mut end = self.at;
+		for piece in self.parts().1.split_word_bounds() {
+			end += piece.len();
+			if piece.chars().any(char::is_alphanumeric) {
+				break;
+			}
+		}
+		end
 	}
 
 	/// Where the place's line starts.
@@ -87,48 +186,187 @@ impl Field {
 			.map_or(self.text.len(), |at| start + at)
 	}
 
-	/// Goes to the start of the line.
-	pub(crate) fn home(&mut self) {
-		self.at = self.line_start();
+	/// The lines in which the text is shown in so many columns, broken at its
+	/// own breaks too, and where among them the place is, as a line and a
+	/// column.
+	pub(crate) fn lines(&self, room: usize) -> (Vec<String>, (usize, usize)) {
+		let (shown, line) = self.laid(room);
+		let (start, text) = &shown[line];
+		let column = width(&text[..self.at - start]).min(room);
+		let lines = shown.into_iter().map(|(_, text)| text).collect();
+		(lines, (line, column))
 	}
 
-	/// Goes to the end of the line.
-	pub(crate) fn end(&mut self) {
-		self.at = self.line_end(self.at);
+	/// The same lines, each with where it starts in the text, and which of them
+	/// the place is on. They are those of the whole text, so that they do not
+	/// move with the place.
+	fn laid(&self, room: usize) -> (Vec<(usize, String)>, usize) {
+		let mut shown = Vec::new();
+		let mut start = 0;
+		for given in self.text.split('\n') {
+			for line in flow(given, room) {
+				let next = start + line.len();
+				shown.push((start, line));
+				start = next;
+			}
+			// The break itself is a character too.
+			start += 1;
+		}
+		// At the end of a broken line the place is on the next.
+		let line = shown.iter().rposition(|(start, _)| *start <= self.at);
+		(shown, line.unwrap_or(0))
 	}
 
-	/// Goes to the line that starts at `start`, as far along it as `along`
-	/// characters.
-	fn go_along(&mut self, start: usize, along: usize) {
-		let line = &self.text[start..self.line_end(start)];
-		let past: usize = line.graphemes(true).take(along).map(str::len).sum();
-		self.at = start + past;
+	/// Goes to what is shown at this line and column where there are `room`
+	/// columns: before the character there, or to the end of a line that is
+	/// shorter.
+	fn go_to(&mut self, line: usize, column: usize, room: usize) {
+		self.last = None;
+		let (shown, _) = self.laid(room);
+		let Some((start, text)) = shown.get(line) else {
+			self.at = self.text.len();
+			return;
+		};
+		let (mut at, mut taken) = (*start, 0);
+		// The end of a broken line is the start of the next.
+		let is_broken = shown
+			.get(line + 1)
+			.is_some_and(|(next, _)| *next == start + text.len());
+		let end = start + text.len();
+		for character in text.graphemes(true) {
+			taken += width(character);
+			if taken > column || (is_broken && at + character.len() == end) {
+				break;
+			}
+			at += character.len();
+		}
+		self.at = at;
 	}
 
-	/// Goes up a line, or to the start of the first.
-	pub(crate) fn up(&mut self) {
-		let start = self.line_start();
-		let along = self.text[start..self.at].graphemes(true).count();
-		if start == 0 {
-			self.at = 0;
-		} else {
-			let above =
-				self.text[..start - 1].rfind('\n').map_or(0, |at| at + 1);
-			self.go_along(above, along);
+	/// Goes to where a click was, and says whether it was on the field.
+	pub(crate) fn click(&mut self, at: Position, laid: Laid) -> bool {
+		if !laid.area.contains(at) {
+			return false;
+		}
+		let line = laid.top + usize::from(at.y - laid.area.y);
+		let column = usize::from(at.x.saturating_sub(laid.left));
+		self.go_to(line, column, laid.room());
+		true
+	}
+
+	/// Goes up a line as they are shown, or to the start from the first.
+	fn up(&mut self, room: usize) {
+		let (_, (line, column)) = self.lines(room);
+		match line.checked_sub(1) {
+			Some(above) => self.go_to(above, column, room),
+			None => self.at = 0,
 		}
 	}
 
-	/// Goes down a line, or to the end of the last.
-	pub(crate) fn down(&mut self) {
-		let start = self.line_start();
-		let along = self.text[start..self.at].graphemes(true).count();
-		let end = self.line_end(start);
-		if end == self.text.len() {
-			self.at = end;
-		} else {
-			self.go_along(end + 1, along);
+	/// Goes down a line as they are shown, or to the end from the last.
+	fn down(&mut self, room: usize) {
+		let (_, (line, column)) = self.lines(room);
+		self.go_to(line + 1, column, room);
+	}
+
+	/// Does what a key does in any field, by where the last drawing put its
+	/// text. What sends the text or leaves it is for the caller.
+	///
+	/// Terminals keep some keys for themselves and send others as something
+	/// else: Option with an arrow comes from many on a Mac as Alt with `b` or
+	/// `f`, and Command with one as Ctrl with `a` or `e`. So there is more than
+	/// one key for most.
+	pub(crate) fn key(&mut self, key: KeyEvent, laid: Laid) {
+		let has = |modifier| key.modifiers.contains(modifier);
+		let (control, alt) =
+			(has(KeyModifiers::CONTROL), has(KeyModifiers::ALT));
+		let by_word = control || alt;
+		let at = self.at;
+		match key.code {
+			KeyCode::Enter => self.insert("\n"),
+			KeyCode::Tab => self.insert("\t"),
+			// AltGr, which types characters on many keyboards, comes as both.
+			KeyCode::Char(letter) if control == alt => {
+				let change = Change::Typed(letter.is_whitespace());
+				self.put(letter.encode_utf8(&mut [0; 4]), Some(change));
+			}
+			KeyCode::Char(letter) => {
+				// With Shift or Caps Lock some terminals send the capital.
+				let letter = letter.to_ascii_lowercase();
+				if control {
+					self.control(letter);
+				} else {
+					match letter {
+						'b' => self.at = self.word_start(),
+						'f' => self.at = self.word_end(),
+						'd' => self.take_out(at, self.word_end(), None),
+						_ => {}
+					}
+				}
+			}
+			KeyCode::Backspace if by_word => {
+				self.take_out(self.word_start(), at, None);
+			}
+			KeyCode::Backspace => self.backspace(),
+			KeyCode::Delete if by_word => {
+				self.take_out(at, self.word_end(), None);
+			}
+			KeyCode::Delete => {
+				let change = Some(Change::TakenOut);
+				self.take_out(at, at + self.after(), change);
+			}
+			KeyCode::Left if by_word => self.at = self.word_start(),
+			KeyCode::Right if by_word => self.at = self.word_end(),
+			KeyCode::Left => self.at -= self.before(),
+			KeyCode::Right => self.at += self.after(),
+			KeyCode::Up => self.up(laid.room()),
+			KeyCode::Down => self.down(laid.room()),
+			KeyCode::Home => self.at = self.line_start(),
+			KeyCode::End => self.at = self.line_end(at),
+			_ => {}
+		}
+		// What is typed elsewhere is a change of its own.
+		if self.at != at && !is_change(key) {
+			self.last = None;
 		}
 	}
+
+	/// Takes out the character before the place.
+	fn backspace(&mut self) {
+		let start = self.at - self.before();
+		self.take_out(start, self.at, Some(Change::TakenOut));
+	}
+
+	/// Does what Ctrl with a letter does.
+	fn control(&mut self, letter: char) {
+		let at = self.at;
+		match letter {
+			'a' => self.at = self.line_start(),
+			'e' => self.at = self.line_end(at),
+			'j' => self.insert("\n"),
+			// What some terminals send for Backspace.
+			'h' => self.backspace(),
+			'k' => self.take_out(at, self.line_end(at), None),
+			'u' => self.take_out(self.line_start(), at, None),
+			'w' => self.take_out(self.word_start(), at, None),
+			// The second is how Ctrl with an underscore arrives, which undoes
+			// in a shell.
+			'z' | '7' | '_' => self.undo(),
+			_ => {}
+		}
+	}
+}
+
+/// Whether a key can change the text, and not only go elsewhere in it.
+const fn is_change(key: KeyEvent) -> bool {
+	matches!(
+		key.code,
+		KeyCode::Char(_)
+			| KeyCode::Backspace
+			| KeyCode::Delete
+			| KeyCode::Enter
+			| KeyCode::Tab
+	)
 }
 
 #[cfg(test)]
@@ -141,24 +379,235 @@ mod tests {
 		format!("{before}|{after}")
 	}
 
+	/// The text of this field after these keys, with a bar at the place.
+	fn after(field: &mut Field, keys: &[(KeyCode, KeyModifiers)]) -> String {
+		for (code, modifiers) in keys {
+			field.key(KeyEvent::new(*code, *modifiers), Laid::default());
+		}
+		shown(field)
+	}
+
+	/// A field with the place where the bar is in this text.
+	fn field_of(text: &str) -> Field {
+		let (before, after) = text.split_once('|').expect("it has a bar");
+		Field {
+			at: before.len(),
+			..Field::new(format!("{before}{after}"))
+		}
+	}
+
+	/// No modifier, Ctrl and Alt, for short.
+	const PLAIN: KeyModifiers = KeyModifiers::NONE;
+	/// See [`PLAIN`].
+	const CONTROL: KeyModifiers = KeyModifiers::CONTROL;
+	/// See [`PLAIN`].
+	const ALT: KeyModifiers = KeyModifiers::ALT;
+
+	/// Each terminal has its own keys for the same.
+	#[test]
+	fn it_goes_and_takes_out_by_words() {
+		let back = [
+			(KeyCode::Left, ALT),
+			(KeyCode::Left, CONTROL),
+			(KeyCode::Char('b'), ALT),
+		];
+		for key in back {
+			let mut field = field_of("it doesn't, 支払い é|t\nx");
+			assert_eq!(after(&mut field, &[key]), "it doesn't, 支払い |ét\nx");
+			let mut field = field_of("it doesn't, |so");
+			assert_eq!(after(&mut field, &[key]), "it |doesn't, so");
+			assert_eq!(after(&mut field, &[key, key]), "|it doesn't, so");
+		}
+		let on = [
+			(KeyCode::Right, ALT),
+			(KeyCode::Right, CONTROL),
+			(KeyCode::Char('f'), ALT),
+		];
+		for key in on {
+			let mut field = field_of("on|e, two!");
+			assert_eq!(after(&mut field, &[key]), "one|, two!");
+			assert_eq!(after(&mut field, &[key]), "one, two|!");
+			assert_eq!(after(&mut field, &[key, key]), "one, two!|");
+		}
+		let out = [
+			(KeyCode::Backspace, ALT),
+			(KeyCode::Backspace, CONTROL),
+			(KeyCode::Char('w'), CONTROL),
+		];
+		for key in out {
+			let mut field = field_of("one two, |three");
+			assert_eq!(after(&mut field, &[key]), "one |three");
+			assert_eq!(after(&mut field, &[key, key]), "|three");
+		}
+		let out_on = [
+			(KeyCode::Delete, ALT),
+			(KeyCode::Delete, CONTROL),
+			(KeyCode::Char('d'), ALT),
+		];
+		for key in out_on {
+			assert_eq!(after(&mut field_of("one| two."), &[key]), "one|.");
+		}
+	}
+
+	/// As in a shell, and only within the line.
+	#[test]
+	fn it_goes_and_takes_out_by_lines() {
+		for (letter, then) in [
+			('a', "one\n|two\nthree"),
+			('e', "one\ntwo|\nthree"),
+			('u', "one\n|o\nthree"),
+			('k', "one\ntw|\nthree"),
+		] {
+			let mut field = field_of("one\ntw|o\nthree");
+			let key = (KeyCode::Char(letter), CONTROL);
+			assert_eq!(after(&mut field, &[key]), then, "{letter}");
+			// There is nothing more on the line to do it to.
+			assert_eq!(after(&mut field, &[key]), then, "{letter}");
+		}
+	}
+
+	/// Letters with a modifier are commands, but for AltGr's.
+	#[test]
+	fn only_what_types_a_character_types_one() {
+		let mut field = Field::default();
+		let both = CONTROL | ALT;
+		let keys = [
+			(KeyCode::Char('@'), both),
+			(KeyCode::Char('A'), KeyModifiers::SHIFT),
+			(KeyCode::Char('x'), CONTROL),
+			(KeyCode::Char('x'), ALT),
+			(KeyCode::F(1), PLAIN),
+		];
+		assert_eq!(after(&mut field, &keys), "@A|");
+	}
+
+	/// A word at a time comes back, not a letter, and never more than was lost.
+	#[test]
+	fn a_change_can_be_undone() {
+		let undo = (KeyCode::Char('z'), CONTROL);
+		let mut field = Field::new("so ".to_owned());
+		for letter in "one two".chars() {
+			after(&mut field, &[(KeyCode::Char(letter), PLAIN)]);
+		}
+		assert_eq!(after(&mut field, &[undo]), "so one |");
+		assert_eq!(after(&mut field, &[undo]), "so |");
+		assert_eq!(after(&mut field, &[undo]), "so |");
+		field.insert("a paste of words");
+		let back = (KeyCode::Backspace, PLAIN);
+		after(&mut field, &[back, back, back]);
+		assert_eq!(after(&mut field, &[undo]), "so a paste of words|");
+		after(&mut field, &[(KeyCode::Char('u'), CONTROL)]);
+		assert_eq!(shown(&field), "|");
+		assert_eq!(after(&mut field, &[undo]), "so a paste of words|");
+		assert_eq!(after(&mut field, &[undo]), "so |");
+		// What is typed elsewhere is not one with it.
+		let typed = |letter| (KeyCode::Char(letter), PLAIN);
+		let left = (KeyCode::Left, PLAIN);
+		after(&mut field, &[typed('b'), left, typed('a')]);
+		assert_eq!(shown(&field), "so a|b");
+		assert_eq!(after(&mut field, &[undo]), "so |b");
+	}
+
+	/// What is typed shows its own breaks, and the place is where the next
+	/// character will stand.
+	#[test]
+	fn its_lines_say_where_the_place_is() {
+		let lines = |text: &str, room| field_of(text).lines(room);
+		let all = |all: &[&str]| -> Vec<String> {
+			all.iter().map(|&it| it.to_owned()).collect()
+		};
+		let two = all(&["one", "two"]);
+		assert_eq!(lines("one\ntwo|", 9), (two.clone(), (1, 3)));
+		assert_eq!(lines("one\n|two", 9), (two.clone(), (1, 0)));
+		assert_eq!(lines("one|\ntwo", 9), (two, (0, 3)));
+		assert_eq!(lines("one\n|", 9), (all(&["one", ""]), (1, 0)));
+		assert_eq!(lines("\n\na|", 9), (all(&["", "", "a"]), (2, 1)));
+		// Broken for want of room, it goes on beneath.
+		let broken = all(&["one two ", "three"]);
+		assert_eq!(lines("one two |three", 8), (broken, (1, 0)));
+		assert_eq!(lines("|", 8), (all(&[""]), (0, 0)));
+	}
+
+	/// A click on any character leads to just before it, and one past a line to
+	/// its end.
+	#[test]
+	fn a_click_leads_to_what_is_shown_there() {
+		// Shown as "one two ", "支払い", "é" and "end".
+		let mut field = Field::new("one two 支払いé\nend".to_owned());
+		let laid = Laid {
+			area: Rect::new(0, 5, 20, 3),
+			left: 2,
+			top: 0,
+			room: 8,
+		};
+		for (x, y, then) in [
+			(2, 5, "|one two 支払いé\nend"),
+			(6, 5, "one |two 支払いé\nend"),
+			// In the margin before a line, and past a broken one.
+			(0, 5, "|one two 支払いé\nend"),
+			(19, 5, "one two| 支払いé\nend"),
+			// The second half of a wide character is that character too.
+			(4, 6, "one two 支|払いé\nend"),
+			(5, 6, "one two 支|払いé\nend"),
+			(19, 6, "one two 支払いé|\nend"),
+			(3, 7, "one two 支払いé\ne|nd"),
+			(19, 7, "one two 支払いé\nend|"),
+		] {
+			assert!(field.click(Position::new(x, y), laid));
+			assert_eq!(shown(&field), then, "{x} {y}");
+		}
+		assert!(!field.click(Position::new(3, 4), laid));
+		assert!(!field.click(Position::new(3, 8), laid));
+		// Of a long text the first lines may be out of sight.
+		let laid = Laid { top: 1, ..laid };
+		assert!(field.click(Position::new(2, 5), laid));
+		assert_eq!(shown(&field), "one two |支払いé\nend");
+	}
+
+	/// A long question is one line to the program and several to a person.
+	#[test]
+	fn up_and_down_go_by_the_lines_as_they_are_shown() {
+		let laid = Laid {
+			room: 8,
+			..Laid::default()
+		};
+		let mut field = field_of("one two three fo|ur");
+		let mut go = |code| {
+			field.key(KeyEvent::from(code), laid);
+			shown(&field)
+		};
+		// Shown as "one two ", "three " and "four".
+		assert_eq!(go(KeyCode::Up), "one two th|ree four");
+		assert_eq!(go(KeyCode::Up), "on|e two three four");
+		assert_eq!(go(KeyCode::Up), "|one two three four");
+		assert_eq!(go(KeyCode::Down), "one two |three four");
+		assert_eq!(go(KeyCode::Down), "one two three |four");
+		assert_eq!(go(KeyCode::Down), "one two three four|");
+	}
+
+	/// Presses a key by itself.
+	fn press(field: &mut Field, code: KeyCode) {
+		field.key(KeyEvent::from(code), Laid::default());
+	}
+
 	/// A family, a flag and an accent are each one character to a person, and
 	/// half of one left behind could not be read.
 	#[test]
 	fn it_goes_by_what_a_person_sees_as_a_character() {
 		let mut field = Field::new("a👨‍👩‍👧e\u{301}".to_owned());
-		field.backspace();
+		press(&mut field, KeyCode::Backspace);
 		assert_eq!(shown(&field), "a👨‍👩‍👧|");
-		field.left();
+		press(&mut field, KeyCode::Left);
 		assert_eq!(shown(&field), "a|👨‍👩‍👧");
-		field.delete();
-		field.delete();
+		press(&mut field, KeyCode::Delete);
+		press(&mut field, KeyCode::Delete);
 		assert_eq!(shown(&field), "a|");
-		field.left();
-		field.left();
-		field.backspace();
+		press(&mut field, KeyCode::Left);
+		press(&mut field, KeyCode::Left);
+		press(&mut field, KeyCode::Backspace);
 		assert_eq!(shown(&field), "|a");
-		field.right();
-		field.right();
+		press(&mut field, KeyCode::Right);
+		press(&mut field, KeyCode::Right);
 		assert_eq!(shown(&field), "a|");
 	}
 
@@ -166,18 +615,18 @@ mod tests {
 	#[test]
 	fn it_moves_between_lines() {
 		let mut field = Field::new("first\nab\nthird".to_owned());
-		field.up();
+		press(&mut field, KeyCode::Up);
 		assert_eq!(shown(&field), "first\nab|\nthird");
-		field.up();
+		press(&mut field, KeyCode::Up);
 		assert_eq!(shown(&field), "fi|rst\nab\nthird");
-		field.up();
+		press(&mut field, KeyCode::Up);
 		assert_eq!(shown(&field), "|first\nab\nthird");
-		field.end();
-		field.down();
+		press(&mut field, KeyCode::End);
+		press(&mut field, KeyCode::Down);
 		assert_eq!(shown(&field), "first\nab|\nthird");
-		field.home();
-		field.down();
-		field.down();
+		press(&mut field, KeyCode::Home);
+		press(&mut field, KeyCode::Down);
+		press(&mut field, KeyCode::Down);
 		assert_eq!(shown(&field), "first\nab\nthird|");
 	}
 
@@ -185,7 +634,7 @@ mod tests {
 	#[test]
 	fn a_paste_goes_in_at_the_place_as_plain_text() {
 		let mut field = Field::new("ad".to_owned());
-		field.left();
+		press(&mut field, KeyCode::Left);
 		field.insert("b\r\n\x1b[31mc\t\x07");
 		assert_eq!(shown(&field), "ab\nc    |d");
 	}

@@ -13,6 +13,7 @@ use ratatui::{
 };
 
 use super::{
+	field::Laid,
 	looks::{Looks, Tag},
 	wrap::{cut, width},
 };
@@ -214,6 +215,8 @@ pub(crate) struct Sheet {
 	pub(crate) foot: Vec<(Tag, Row)>,
 	/// Where in the foot the cursor is, as a row of it and a column.
 	pub(crate) cursor: Option<(usize, usize)>,
+	/// Where in the foot the text of a field is, by the first row as 0.
+	pub(crate) typing: Laid,
 	/// Whether boxes stand one above the other.
 	pub(crate) is_stacked: bool,
 }
@@ -235,6 +238,8 @@ pub(crate) struct Drawn {
 	pub(crate) scroll: u16,
 	/// Where the cursor is.
 	pub(crate) cursor: Option<Position>,
+	/// Where the text of a field is.
+	pub(crate) typing: Laid,
 }
 
 /// The fewest rows that a box keeps where there is little room.
@@ -643,12 +648,16 @@ pub(crate) fn draw(
 		let x = (rows(column) + 1).min(all.width.saturating_sub(1));
 		Position::new(x, (begins + rows(row)).min(all.height - 1))
 	});
+	let mut typing = sheet.typing;
+	typing.area.y = typing.area.y.saturating_add(begins);
+	typing.area = typing.area.intersection(all);
 	Drawn {
 		places,
 		presses: painter.presses,
 		grid: grid(&bands),
 		scroll,
 		cursor,
+		typing,
 	}
 }
 
@@ -711,6 +720,7 @@ mod tests {
 			],
 			foot: vec![(Tag::Keys, Row::plain(vec![part("keys", &[])]))],
 			cursor: None,
+			typing: Laid::default(),
 			is_stacked,
 		}
 	}

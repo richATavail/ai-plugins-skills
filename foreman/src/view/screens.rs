@@ -2,10 +2,14 @@
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::{
+	crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+	layout::Rect,
+};
 
 use super::{
 	control::{Control, Over, Screen},
+	field::Laid,
 	found::{Found, Working},
 	looks::Tag,
 	paint::{Band, Key, Panel, Part, Row, Sheet, Tab, Tabs, part},
@@ -2116,7 +2120,7 @@ fn projects(found: &Found) -> Vec<Band> {
 
 /// Every key and what it does.
 fn help() -> Vec<Band> {
-	let keys: [(&str, &str); 26] = [
+	let keys: [(&str, &str); 27] = [
 		("← → ↑ ↓", "move; Tab goes to the next box"),
 		("Enter", "opens a piece, a log, a review or a question"),
 		("Esc, Backspace", "goes back"),
@@ -2138,6 +2142,11 @@ fn help() -> Vec<Band> {
 			"f",
 			"flags a finished piece with a line to the orchestrator, or says \
 		       more on a flag",
+		),
+		(
+			"in a text",
+			"Alt or Ctrl with ← → goes a word, with Backspace deletes one; \
+		       Ctrl-Z undoes; a click goes to where it is",
 		),
 		("c", "closes a flag"),
 		(
@@ -2316,9 +2325,26 @@ fn pick(at: usize, words: &str) -> (Tag, Row) {
 	(Tag::Field, Row::plain(vec![part]))
 }
 
-/// Lines with their areas, and where the cursor is among them, as a row and a
-/// column.
-type Foot = (Vec<(Tag, Row)>, Option<(usize, usize)>);
+/// The lines at the foot.
+#[derive(Default)]
+struct Foot {
+	/// Each with its area.
+	lines: Vec<(Tag, Row)>,
+	/// Where the cursor is among them, as a row and a column.
+	cursor: Option<(usize, usize)>,
+	/// Where among them the text of a field is, by the first as row 0.
+	typing: Laid,
+}
+
+impl From<Vec<(Tag, Row)>> for Foot {
+	/// Lines without a cursor.
+	fn from(lines: Vec<(Tag, Row)>) -> Self {
+		Self {
+			lines,
+			..Self::default()
+		}
+	}
+}
 
 /// The lines at the foot: what is asked or typed, else what was said last, and
 /// the keys. With them comes where the cursor is.
@@ -2339,7 +2365,7 @@ fn foot(
 				letter("y yes", 'y'),
 				("any other key: no", plain(KeyCode::Esc)),
 			]));
-			return (lines, None);
+			return lines.into();
 		}
 		Some(Over::Leaving(held)) => {
 			let question = format!(
@@ -2357,7 +2383,7 @@ fn foot(
 				letter("q quit, they stay held", 'q'),
 				("Esc stay", plain(KeyCode::Esc)),
 			]));
-			return (lines, None);
+			return lines.into();
 		}
 		Some(Over::Give { targets, .. }) => {
 			let title = "Give the work of the session to which other?";
@@ -2378,7 +2404,7 @@ fn foot(
 				("1-9 give", None),
 				("Esc leave it", plain(KeyCode::Esc)),
 			]));
-			return (lines, None);
+			return lines.into();
 		}
 		Some(Over::Files(places)) => {
 			let title = "Which file?";
@@ -2400,7 +2426,7 @@ fn foot(
 				("1-9 open", None),
 				("Esc leave it", plain(KeyCode::Esc)),
 			]));
-			return (lines, None);
+			return lines.into();
 		}
 		Some(Over::Write { piece, field }) => {
 			let name = found.map(|it| name_of(it, *piece)).unwrap_or_default();
@@ -2414,19 +2440,31 @@ fn foot(
 					Row::plain(vec![part(line, &[Tag::Flagged])]),
 				));
 			}
-			let (typed, (row, column)) =
-				super::wrap::typed(field.parts(), wide);
-			let (row, column) = (lines.len() + row, column + 1);
-			for line in typed {
+			let (typed, (line, column)) = field.lines(wide);
+			// Of a long text there is the part that is being written.
+			let fits = (usize::from(room.high) * 2 / 3)
+				.saturating_sub(lines.len() + 1)
+				.max(1);
+			let top = (line + 1).saturating_sub(fits);
+			let first = lines.len();
+			for line in typed.into_iter().skip(top).take(fits) {
 				lines.push((
 					Tag::Field,
-					Row::plain(vec![Part {
-						text: format!(" {line}"),
-						marks: Vec::new(),
-						press: None,
-					}]),
+					Row::plain(vec![bare(format!(" {line}"))]),
 				));
 			}
+			let rows = |it: usize| u16::try_from(it).unwrap_or(u16::MAX);
+			let typing = Laid {
+				area: Rect {
+					x: 0,
+					y: rows(first),
+					width: room.wide,
+					height: rows(lines.len() - first),
+				},
+				left: 2,
+				top,
+				room: wide.max(1),
+			};
 			lines.push(named(&[
 				("Enter send", plain(KeyCode::Enter)),
 				(
@@ -2435,7 +2473,11 @@ fn foot(
 				),
 				("Esc put aside", plain(KeyCode::Esc)),
 			]));
-			return (lines, Some((row, column)));
+			return Foot {
+				lines,
+				cursor: Some((first + line - top, column + 1)),
+				typing,
+			};
 		}
 		Some(Over::Search) => {
 			let text = format!("Search: {}", control.search);
@@ -2445,7 +2487,10 @@ fn foot(
 				("Enter keep", plain(KeyCode::Enter)),
 				("Esc show all", plain(KeyCode::Esc)),
 			]));
-			return (lines, Some((0, column)));
+			return Foot {
+				cursor: Some((0, column)),
+				..lines.into()
+			};
 		}
 		None => {}
 	}
@@ -2473,7 +2518,7 @@ fn foot(
 		lines.push((Tag::Keys, Row::plain(vec![words])));
 	}
 	lines.push(named(&keys(&control.screen)));
-	(lines, None)
+	lines.into()
 }
 
 /// The sessions that could be given the work of another, those that are there:
@@ -2508,7 +2553,7 @@ pub(crate) fn sheet(
 	room: Room,
 	mistakes: &[String],
 ) -> Sheet {
-	let (foot, cursor) = foot(control, found, room, mistakes);
+	let foot = foot(control, found, room, mistakes);
 	let mut sheet = Sheet {
 		area: Tag::Board,
 		top: Row::plain(match room.has_tabs {
@@ -2516,8 +2561,9 @@ pub(crate) fn sheet(
 			false => vec![bare("Foreman")],
 		}),
 		bands: Vec::new(),
-		foot,
-		cursor,
+		foot: foot.lines,
+		cursor: foot.cursor,
+		typing: foot.typing,
 		is_stacked: room.is_stacked,
 	};
 	let place = match &control.screen {

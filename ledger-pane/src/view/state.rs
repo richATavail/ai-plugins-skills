@@ -8,14 +8,18 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use ratatui::crossterm::event::{
-	KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
+use ratatui::{
+	crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
+	layout::Position,
 };
 
 use tool_screen::Unsent;
 
 use self::questions::Asking;
-use super::{ask::Told, field::Field};
+use super::{
+	ask::Told,
+	field::{Field, Laid},
+};
 use crate::{
 	chats::Chat,
 	item::{
@@ -458,6 +462,8 @@ pub(crate) struct Seen {
 	pub(crate) top: usize,
 	/// How far the details can be scrolled.
 	pub(crate) further: usize,
+	/// Where the text of a field is.
+	pub(crate) field: Laid,
 }
 
 /// The view, but for how it looks.
@@ -1894,33 +1900,13 @@ impl State {
 		else {
 			return None;
 		};
-		let has = |modifier| key.modifiers.contains(modifier);
 		let breaks = KeyModifiers::ALT | KeyModifiers::SHIFT;
 		match key.code {
-			KeyCode::Enter if key.modifiers.intersects(breaks) => {
-				field.insert("\n");
+			KeyCode::Enter if !key.modifiers.intersects(breaks) => {
+				return self.send();
 			}
-			KeyCode::Char('j') if has(KeyModifiers::CONTROL) => {
-				field.insert("\n");
-			}
-			KeyCode::Enter => return self.send(),
 			KeyCode::Esc => self.put_aside(),
-			// AltGr, which types characters on many keyboards, comes as both.
-			KeyCode::Char(c)
-				if has(KeyModifiers::CONTROL) == has(KeyModifiers::ALT) =>
-			{
-				field.insert(c.encode_utf8(&mut [0; 4]));
-			}
-			KeyCode::Tab => field.insert("\t"),
-			KeyCode::Backspace => field.backspace(),
-			KeyCode::Delete => field.delete(),
-			KeyCode::Left => field.left(),
-			KeyCode::Right => field.right(),
-			KeyCode::Up => field.up(),
-			KeyCode::Down => field.down(),
-			KeyCode::Home => field.home(),
-			KeyCode::End => field.end(),
-			_ => {}
+			_ => field.key(key, self.seen.field),
 		}
 		None
 	}
@@ -2061,6 +2047,17 @@ impl State {
 					_ => None,
 				}
 			}
+		}
+	}
+
+	/// Takes a click where a field may be, and says whether one is there: the
+	/// next character goes where it was.
+	pub(crate) fn click_field(&mut self, at: Position) -> bool {
+		match &mut self.mode {
+			Mode::Writing(_, _, field) | Mode::Asking(_, field) => {
+				field.click(at, self.seen.field)
+			}
+			_ => false,
 		}
 	}
 
@@ -3179,7 +3176,7 @@ mod tests {
 		tap(&mut state, 'r');
 		let both = KeyModifiers::CONTROL | KeyModifiers::ALT;
 		state.key(KeyEvent::new(KeyCode::Char('@'), both));
-		state.key(KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL));
+		state.key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL));
 		state.key(KeyEvent::new(KeyCode::Char('É'), KeyModifiers::SHIFT));
 		let Mode::Writing(_, _, field) = &state.mode else {
 			panic!("the field is open");

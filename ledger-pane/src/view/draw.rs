@@ -13,13 +13,13 @@ use ratatui::{
 
 use super::{
 	ask::Told,
-	field::Field,
+	field::{Field, Laid},
 	looks::{Layout, Looks, Mistake, Tag},
 	state::{
 		Count, Held, Mode, NUMBERED, Place, Row, Seen, State, Tab, Writing,
 		count_of, is_held, project_name, reply_number,
 	},
-	wrap::{cut, flow, width, wrap},
+	wrap::{cut, width, wrap},
 };
 use crate::{
 	item::{Batch, Contents, GONE, Item, ItemKind},
@@ -930,7 +930,10 @@ const HELP: [(&str, &str); 20] = [
 	("l, L", "the next tab, or the one before"),
 	("s, i", "show or hide what is done; fold a project"),
 	("v", "details beside the list, or beneath the row"),
-	("alt-enter, ctrl-j", "in a field, a new line"),
+	(
+		"in a field",
+		"alt-enter new line, alt-← by words, ctrl-z undo",
+	),
 	("mouse", "a click opens or answers; the wheel scrolls"),
 	("q, ctrl-c", "quit"),
 ];
@@ -1265,29 +1268,7 @@ fn field_box(state: &State, names: &[String], room: usize) -> Option<Typed> {
 
 /// What a field with this head shows.
 fn typed(head: String, field: &Field, room: usize) -> Typed {
-	let (before, after) = field.parts();
-	// The lines are those of the whole text, so that they do not move
-	// with the place, which is found by counting through them.
-	let mut lines = Vec::new();
-	let (mut at, mut left) = ((0, 0), Some(before.len()));
-	for given in format!("{before}{after}").split('\n') {
-		let shown = flow(given, room);
-		let last = shown.len() - 1;
-		for (n, line) in shown.into_iter().enumerate() {
-			// At the end of a broken line the place is on the next.
-			let is_here = |left| left < line.len() || n == last;
-			if let Some(past) = left.filter(|left| *left <= line.len())
-				&& is_here(past)
-			{
-				at = (lines.len(), width(&line[..past]).min(room));
-				left = None;
-			}
-			left = left.map(|left| left - line.len());
-			lines.push(line);
-		}
-		// The break itself is a character too.
-		left = left.map(|left| left - 1);
-	}
+	let (lines, at) = field.lines(room);
 	Typed {
 		head,
 		lines,
@@ -1302,6 +1283,7 @@ fn draw_field(
 	looks: &Looks,
 	state: &State,
 	at: Rect,
+	laid: &mut Laid,
 ) -> Rect {
 	let room = usize::from(at.width).saturating_sub(2).max(1);
 	let names: Vec<String> = match &state.mode {
@@ -1351,6 +1333,19 @@ fn draw_field(
 	for (y, text) in shown.lines.iter().skip(top).take(fits).enumerate() {
 		let line = vec![piece(" ", None), piece(text.as_str(), None)];
 		part.line(y + head, &line, &[]);
+	}
+	if is_typed {
+		let head = u16::try_from(head).unwrap_or(0).min(height);
+		*laid = Laid {
+			area: Rect {
+				y: below.y + head,
+				height: height - head,
+				..below
+			},
+			left: below.x + 1,
+			top,
+			room,
+		};
 	}
 	if let Some((line, column)) = shown.at
 		&& let Some(row) = part.row((line + head).saturating_sub(top))
@@ -1475,7 +1470,8 @@ pub(crate) fn draw(
 		return places;
 	}
 	if !places.seen.is_side {
-		let body = draw_field(frame, looks, state, body);
+		let body =
+			draw_field(frame, looks, state, body, &mut places.seen.field);
 		let mut part = Part {
 			frame,
 			looks,
@@ -1508,7 +1504,8 @@ pub(crate) fn draw(
 			part.line(y, &vec![piece("│", Some(Tag::Border))], &[]);
 		}
 	});
-	let beside = draw_field(frame, looks, state, beside);
+	let beside =
+		draw_field(frame, looks, state, beside, &mut places.seen.field);
 	let mut part = Part {
 		frame,
 		looks,

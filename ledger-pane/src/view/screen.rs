@@ -878,6 +878,9 @@ impl LedgerScreen {
 	/// what is to be done with the ledger at once.
 	fn press(&mut self, at: Position) -> Option<Act> {
 		self.pressed = None;
+		if self.state.click_field(at) {
+			return None;
+		}
 		// Another key may have taken the place of the one clicked first, even
 		// the one that says yes to what that one asks: the second click of a
 		// double one is not for it.
@@ -1212,6 +1215,29 @@ mod tests {
 		press(&mut screen, KeyCode::Char('!'));
 		let again = lines(&show(&mut screen, (100, 30), large)).join("\n");
 		assert!(again.contains("as we did before!"), "{again}");
+	}
+
+	/// The next character goes where the click was, also in a view that begins
+	/// further down in its window.
+	#[test]
+	fn a_click_in_a_field_goes_there() {
+		let (_folder, mut screen) = screen(true);
+		let id = an_id(&screen);
+		screen.show(&id, None);
+		let area = Rect::new(4, 2, 60, 26);
+		show(&mut screen, (70, 30), area);
+		press(&mut screen, KeyCode::Char('3'));
+		let text = "a first line that is too long for the room there is here";
+		screen.take(Event::Paste(format!("{text}\nand another")));
+		let window = show(&mut screen, (70, 30), area);
+		click(&mut screen, &window, "and another");
+		press(&mut screen, KeyCode::Char('1'));
+		let window = show(&mut screen, (70, 30), area);
+		click(&mut screen, &window, "too long");
+		press(&mut screen, KeyCode::Char('2'));
+		let window = lines(&show(&mut screen, (70, 30), area)).join("\n");
+		assert!(window.contains("1and another"), "{window}");
+		assert!(window.contains("that is 2too long"), "{window}");
 	}
 
 	#[test]

@@ -841,26 +841,7 @@ impl Control {
 							return Some(Act::Say(piece, text));
 						}
 					}
-					KeyCode::Enter => field.insert("\n"),
-					KeyCode::Char('j')
-						if key.modifiers.contains(KeyModifiers::CONTROL) =>
-					{
-						field.insert("\n");
-					}
-					KeyCode::Char(letter)
-						if !key.modifiers.contains(KeyModifiers::CONTROL) =>
-					{
-						field.insert(letter.encode_utf8(&mut [0; 4]));
-					}
-					KeyCode::Backspace => field.backspace(),
-					KeyCode::Delete => field.delete(),
-					KeyCode::Left => field.left(),
-					KeyCode::Right => field.right(),
-					KeyCode::Up => field.up(),
-					KeyCode::Down => field.down(),
-					KeyCode::Home => field.home(),
-					KeyCode::End => field.end(),
-					_ => {}
+					_ => field.key(key, self.drawn.typing),
 				}
 				self.over = Some(Over::Write { piece, field });
 			}
@@ -1118,10 +1099,13 @@ impl Control {
 		(x, y): (u16, u16),
 		found: Option<&Found>,
 	) -> Option<Act> {
-		if self.over.is_some() {
+		let at = ratatui::layout::Position::new(x, y);
+		if let Some(over) = &mut self.over {
+			if let Over::Write { field, .. } = over {
+				field.click(at, self.drawn.typing);
+			}
 			return None;
 		}
-		let at = ratatui::layout::Position::new(x, y);
 		let hit = self.drawn.places.iter().find(|(it, _)| it.contains(at));
 		let key = hit.map(|(_, key)| key.clone())?;
 		self.notice = None;

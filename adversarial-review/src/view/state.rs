@@ -10,8 +10,9 @@ use std::{
 };
 
 use jiff::tz::TimeZone;
-use ratatui::crossterm::event::{
-	KeyCode, KeyEvent, KeyEventKind, KeyModifiers,
+use ratatui::{
+	crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
+	layout::Position,
 };
 
 use tool_screen::Unsent;
@@ -19,7 +20,7 @@ use tool_screen::Unsent;
 use super::{
 	code::Code,
 	command,
-	field::Field,
+	field::{Field, Laid},
 	new::{self, Hand, Kind, New, Other},
 	reviews::{Review, Standing},
 	tree::Branch,
@@ -296,6 +297,8 @@ pub(crate) struct Seen {
 	pub(crate) code: (usize, usize),
 	/// How far the table of costs can be scrolled.
 	pub(crate) sums: usize,
+	/// Where the text of a field is.
+	pub(crate) field: Laid,
 }
 
 /// The view, but for how it looks.
@@ -1328,33 +1331,13 @@ impl State {
 		let Mode::Writing(_, _, field) = &mut self.mode else {
 			return None;
 		};
-		let has = |modifier| key.modifiers.contains(modifier);
 		let breaks = KeyModifiers::ALT | KeyModifiers::SHIFT;
 		match key.code {
-			KeyCode::Enter if key.modifiers.intersects(breaks) => {
-				field.insert("\n");
+			KeyCode::Enter if !key.modifiers.intersects(breaks) => {
+				return self.send();
 			}
-			KeyCode::Char('j') if has(KeyModifiers::CONTROL) => {
-				field.insert("\n");
-			}
-			KeyCode::Enter => return self.send(),
 			KeyCode::Esc => self.put_aside(),
-			// AltGr, which types characters on many keyboards, comes as both.
-			KeyCode::Char(c)
-				if has(KeyModifiers::CONTROL) == has(KeyModifiers::ALT) =>
-			{
-				field.insert(c.encode_utf8(&mut [0; 4]));
-			}
-			KeyCode::Tab => field.insert("\t"),
-			KeyCode::Backspace => field.backspace(),
-			KeyCode::Delete => field.delete(),
-			KeyCode::Left => field.left(),
-			KeyCode::Right => field.right(),
-			KeyCode::Up => field.up(),
-			KeyCode::Down => field.down(),
-			KeyCode::Home => field.home(),
-			KeyCode::End => field.end(),
-			_ => {}
+			_ => field.key(key, self.seen.field),
 		}
 		None
 	}
@@ -1422,6 +1405,15 @@ impl State {
 				self.mode = Mode::List;
 				(key.code == KeyCode::Char('y')).then_some(act)
 			}
+		}
+	}
+
+	/// Takes a click where a field may be, and says whether one is there: the
+	/// next character goes where it was.
+	pub(crate) fn click_field(&mut self, at: Position) -> bool {
+		match &mut self.mode {
+			Mode::Writing(_, _, field) => field.click(at, self.seen.field),
+			_ => false,
 		}
 	}
 

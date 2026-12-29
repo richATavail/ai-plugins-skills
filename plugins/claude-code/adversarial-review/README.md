@@ -597,6 +597,9 @@ confirmed, with the code across the bottom.
 | Esc | Go back a step; back to foreman where that opened the view |
 | `?`, `q` | List the keys; quit |
 
+While you type a word on a finding, a click puts the cursor somewhere else, Option or Ctrl with ← → goes a word, and
+Ctrl-Z takes back a change: [the same keys as in the ledger](../../../ledger-pane/README.md).
+
 The mouse works too: click a row, a number, a key, or the finding's place.
 
 ### Handing a review to a chat

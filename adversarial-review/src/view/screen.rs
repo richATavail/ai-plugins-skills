@@ -831,6 +831,9 @@ impl ReviewsScreen {
 	/// key of the line of keys pressed, only when it is let go there.
 	fn press(&mut self, at: Position) {
 		self.pressed = None;
+		if self.state.click_field(at) {
+			return;
+		}
 		// Another key may have taken the place of the one clicked first, even
 		// the one that says yes to what that one asks: the second click of a
 		// double one is not for it.
@@ -1195,6 +1198,35 @@ mod tests {
 		screen.show_only(None, None);
 		assert!(!screen.is_writing());
 		assert_eq!(screen.unsent(), of_it);
+	}
+
+	/// The next character goes where the click was, also in a view that begins
+	/// further down in its window.
+	#[test]
+	fn a_click_in_a_field_goes_there() {
+		let (_folder, project) = project();
+		let mut screen = screen(&project, true);
+		let area = Rect::new(4, 2, 100, 36);
+		show(&mut screen, (110, 40), area);
+		press(&mut screen, KeyCode::Enter);
+		show(&mut screen, (110, 40), area);
+		press(&mut screen, KeyCode::Char('2'));
+		screen.take(Event::Paste("it cannot happen\nat all".to_owned()));
+		let window = lines(&show(&mut screen, (110, 40), area));
+		let found = window.iter().enumerate().find_map(|(y, line)| {
+			let before = line.split_once("cannot happen")?.0;
+			Some((before.chars().count(), y))
+		});
+		let (x, y) = found.expect("it is shown");
+		screen.take(Event::Mouse(MouseEvent {
+			kind: MouseEventKind::Down(MouseButton::Left),
+			column: u16::try_from(x).expect("small"),
+			row: u16::try_from(y).expect("small"),
+			modifiers: KeyModifiers::NONE,
+		}));
+		press(&mut screen, KeyCode::Char('!'));
+		let window = lines(&show(&mut screen, (110, 40), area)).join("\n");
+		assert!(window.contains("it !cannot happen"), "{window}");
 	}
 
 	/// Alone it shows those of the checkout it is started in, as that keeps its
