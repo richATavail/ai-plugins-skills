@@ -306,6 +306,10 @@ foreman therefore starts it by PowerShell's `Start-Process`, which passes no han
 environment variables, so that nothing has to be quoted. It passes on GitHub's Windows, on Intel and ARM. Not tried:
 whether such a program outlives Claude Code itself there. *For the others:* the same, for whatever is to go on by itself.
 
+It costs about a third of a second. On a Windows 11 machine with 4 cores (2026-12-28, 14 runs each, medians) a command
+that does nothing took 1.4 s through `foreman run` and 1.75 s when handed over, and PowerShell doing nothing 0.54 s.
+On a Mac the first two are 0.10 and 0.15 s. Why a plain run takes 1.4 s on Windows was not looked into.
+
 ### A path that begins with `/` is not a whole one
 
 `/some/folder` has no drive on Windows, so Rust's `Path::is_absolute` says no. `adversarial-review`
