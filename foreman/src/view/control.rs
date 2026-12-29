@@ -961,12 +961,21 @@ impl Control {
 			}
 			Key::Event(id) => {
 				let mut events = found.events.iter();
-				let event = events.find(|event| event.id == id);
-				let id = event.and_then(|event| event.piece);
-				if let Some(id) = id
-					&& matches!(self.screen, Screen::Happened)
-				{
-					self.go(Screen::Piece(id));
+				let event = events.find(|event| event.id == id)?;
+				match event.piece {
+					Some(id) if self.screen == Screen::Happened => {
+						self.go(Screen::Piece(id));
+					}
+					// All of it in the whole window: its box may be too low.
+					_ => self.go(Screen::Text {
+						what: "What happened",
+						title: format!(
+							"{}, {}",
+							line(&event.what),
+							event.at.label(found.state.now)
+						),
+						text: event.detail.clone(),
+					}),
 				}
 			}
 			Key::Setting(tool, name) if name == "looks" => {

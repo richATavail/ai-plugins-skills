@@ -236,6 +236,22 @@ async function tellAll($: EngineInterface): Promise<void> {
   }
 }
 
+/**
+ * Asks Claude to name what woke it, in a chat whose app does not show it: Zed's
+ * leaves out the prompts of plugins, and Claude seems to begin by itself.
+ * Known as in the ledger's plugin, by variables that are not documented.
+ */
+const WOKEN = 'This app does not show the person this message. Begin your reply with one short sentence on what woke you.'
+
+/** Whether an app runs this chat through the adapter that Zed has, and not Claude Code's own screen. */
+async function isAdapterChat($: EngineInterface): Promise<boolean> {
+  return (
+    (await $.env.get('CLAUDE_CODE_ENTRYPOINT')) === 'sdk-ts' &&
+    (await $.env.get('CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS')) === '1' &&
+    (await $.env.get('CLAUDE_CODE_CHILD_SESSION')) === undefined
+  )
+}
+
 /** Has the session told what waits for it, one prompt each. What does not go in waits for the next look. */
 async function deliver($: EngineInterface): Promise<void> {
   // It would come a whole turn late. It goes with the next prompt, or in when this turn is over.
@@ -254,7 +270,9 @@ async function deliver($: EngineInterface): Promise<void> {
   }
   // All in one: each by itself would be a turn, and the last one late.
   try {
-    const sent = await $.prompt.submit({ text: [...waiting, ...jobs.map(({ text }) => text)].join('\n\n') })
+    const news = [...waiting, ...jobs.map(({ text }) => text)]
+    if (await isAdapterChat($)) news.push(WOKEN)
+    const sent = await $.prompt.submit({ text: news.join('\n\n') })
     if (sent.drop === undefined) await confirm($)
     else again()
   } catch (error) {

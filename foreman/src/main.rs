@@ -128,9 +128,12 @@ the command itself changes into another folder does not count.
   --each <file>     in place of a command: one on each line of a file
   --then <file>     hand the job over and end: once it is over, who coordinates
                     gets the result with the notes in this file, which
-                    is best written outside the worktree
+                    is best written outside the worktree. The exit code 0 says
+                    that it was handed over, not that it passed
   --if-failed <file> the same, and the notes come only if it failed; if it
-                    passed, who coordinates gets one line that says so
+                    passed, who coordinates gets one line that says so. A
+                    measurement has no wrong end: its notes come only if it is
+                    ended before it is over, or its code is not known
 
 foreman worker add watches a program that no chat tells of: who coordinates is
 told when it ends, when it is gone, and when it gave no sign of life for as long

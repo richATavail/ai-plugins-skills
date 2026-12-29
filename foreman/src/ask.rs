@@ -203,7 +203,11 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 	};
 	turns::tidy(&mut asking.store, asking.now)?;
 	if !whose.limits.is_empty() {
-		limits::take(home, &whose.limits, asking.now);
+		let known = session::find(asking.store.read(), &asking.session)?;
+		let known = known.and_then(|it| it.context).map(|it| it.tokens);
+		// Its context has another size with each answer of Claude's.
+		let is_fresh = whose.tokens.is_some() && whose.tokens != known;
+		limits::take(home, &whose.limits, is_fresh, asking.now);
 	}
 	asking.take_cost(!whose.limits.iter().all(limits::Limit::is_spending))?;
 	// A session is recorded once it has work, or asks for some. One that never
@@ -1472,7 +1476,7 @@ impl Asking {
 			news.push(format!(
 				"{which} is nearly used up: {}. \
 				 It is for all their sessions. Once it is reached, everything \
-				 stops until it resets: start nothing large that would not be \
+				 stops until it starts anew: start nothing large that would not be \
 				 done by then, and have the agents that work now commit or \
 				 write down what they have ({left}). Leave those that wait \
 				 alone: a message has all they know loaded again.",

@@ -402,8 +402,9 @@ fn approval_line(decision: &Decision, now: Moment) -> Option<String> {
 /// How much of the limits of the subscription is used, in one line; none where
 /// nobody told of them.
 fn limits(state: &State) -> Option<String> {
-	let all: Vec<String> =
+	let mut all: Vec<String> =
 		state.limits.iter().map(|it| it.words(state.now)).collect();
+	all.extend(crate::limits::heard(&state.limits, state.now));
 	let is_plans = !state.limits.iter().any(crate::limits::Limit::is_spending);
 	let whose = if is_plans { "subscription" } else { "limits" };
 	(!all.is_empty())

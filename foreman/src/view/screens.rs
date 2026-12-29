@@ -1080,6 +1080,8 @@ fn limits(state: &State) -> Option<Row> {
 			muted(words)
 		});
 	}
+	let heard = crate::limits::heard(&state.limits, state.now);
+	parts.extend(heard.map(|it| muted(format!(" · {it}"))));
 	Some(Row::plain(parts))
 }
 
@@ -2277,6 +2279,10 @@ fn session_rows(working: &Working, found: &Found) -> Vec<Row> {
 		.given_to
 		.as_ref()
 		.map(|_| "its work went to another");
+	if working.open == 0 && working.has_work {
+		has.retain(|it| !it.starts_with("0 "));
+		has.extend(working.other.iter().cloned());
+	}
 	let has = match given {
 		Some(words) if !working.has_work => words.to_owned(),
 		_ if !working.has_work => "no work".to_owned(),

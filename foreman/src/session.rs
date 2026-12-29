@@ -279,6 +279,59 @@ pub fn open_work(read: &Connection, id: &str) -> Result<usize> {
 	Ok(usize::try_from(count).unwrap_or(0))
 }
 
+/// What besides pieces, waves and follow-ups has a session coordinate work, by
+/// what [`orchestrates`] goes by, in words for the person.
+///
+/// # Errors
+/// That it could not be read.
+pub fn other_work(read: &Connection, id: &str) -> Result<Vec<String>> {
+	let (is_on, flags, results, landings): (bool, i64, i64, i64) = read
+		.query_row(
+			"SELECT EXISTS (SELECT 1 FROM sessions WHERE id = ?1 AND is_on),
+				(SELECT COUNT(*) FROM flags JOIN pieces
+					ON pieces.project = flags.project AND number = piece
+					WHERE session = ?1 AND closed_at IS NULL),
+				(SELECT COUNT(*) FROM handoffs AS h
+					LEFT JOIN pieces ON pieces.project = h.project
+						AND pieces.number = h.piece
+					LEFT JOIN waves ON waves.project = h.project
+						AND waves.name = h.wave
+					WHERE h.told_at IS NULL AND h.job IS NOT NULL
+						AND COALESCE(pieces.session, waves.session) = ?1),
+				(SELECT COUNT(*) FROM landings AS l
+					LEFT JOIN pieces ON pieces.project = l.project
+						AND pieces.number = l.piece
+					LEFT JOIN waves ON waves.project = l.project
+						AND waves.name = l.wave
+					WHERE l.asked_at IS NULL AND l.why IS NULL AND l.lacks != ''
+						AND COALESCE(pieces.session, waves.session) = ?1)",
+			[id],
+			|row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+		)?;
+	let plans = crate::plan::all_open(read)?;
+	let plans = plans.into_iter().filter(|it| it.owner == id);
+	let mut all: Vec<String> =
+		plans.map(|it| format!("its plan {}", it.id)).collect();
+	for (count, noun) in [
+		(flags, "flag"),
+		(results, "result it was not told of"),
+		(landings, "landing without a reason for what it lacked"),
+	] {
+		match count {
+			0 => {}
+			1 => all.push(format!("1 {noun}")),
+			_ => {
+				let (first, rest) = noun.split_once(' ').unwrap_or((noun, ""));
+				all.push(format!("{count} {first}s {rest}").trim_end().into());
+			}
+		}
+	}
+	if all.is_empty() && is_on {
+		all.push("turned on by you, without a piece".into());
+	}
+	Ok(all)
+}
+
 /// Whether a session coordinates work: it has open work, or an open flag or
 /// follow-up of work that is finished, or is still to be asked or told something
 /// of it, or the person turned it on.

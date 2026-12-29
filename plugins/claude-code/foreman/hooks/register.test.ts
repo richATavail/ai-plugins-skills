@@ -15,6 +15,8 @@ const SUMMARY = { role: 'user' as const, text: 'the summary', toolUses: [] }
 
 /** The session, and what the plugin did to it. */
 type World = {
+  // What its environment says besides.
+  env?: Record<string, string>
   machine: { sysname: string; machine: string }
   // What the program was asked, and how it answers; a thrown error is its refusal.
   asks: { what: string; given: Record<string, unknown> }[]
@@ -65,7 +67,7 @@ const world = (part: Partial<World> = {}): World => ({
 /** Stands in the session and the program. */
 function stand(on: On, it: World) {
   const clock = mock.clock(on)
-  mock.env(on, { HOME: '/home/pat' })
+  mock.env(on, { HOME: '/home/pat', ...it.env })
   on('session.machine', () => ({ value: { ...it.machine, release: '1', packageManagers: [], runtimes: [] } }))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
@@ -402,6 +404,16 @@ test('the size goes with the next prompt that is no command, once', async ($, on
   await say('one')
   await say('two')
   expect(it.prompts).toEqual(['one + Your context holds 410k.', 'two'])
+})
+
+test('where the app does not show what woke Claude, it is asked to say so', async ($, on) => {
+  const env = { CLAUDE_CODE_ENTRYPOINT: 'sdk-ts', CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' }
+  const it = world({ env, answer: () => ({ orchestrates: true, news: ['It has landed'] }) })
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(3 * TICK_MS)
+  expect(it.prompts[0]).toContain('It has landed')
+  expect(it.prompts[0]).toContain('what woke you')
 })
 
 test('news that does not go in is told later, and only once', async ($, on) => {

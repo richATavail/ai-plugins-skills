@@ -597,6 +597,52 @@ fn a_session_that_runs_unheard_is_not_taken_for_gone() {
 	shown.quit();
 }
 
+/// In a low window the box shows a few lines of it, and Enter did nothing though
+/// the foot named it.
+#[test]
+fn what_happened_is_read_whole() {
+	let project = Project::at_work();
+	let why = format!(
+		"Its checks ran elsewhere: {}the very end.",
+		"and so on ".repeat(60)
+	);
+	project.tool(
+		"piece",
+		json!({"action": "explain", "piece": "W-01", "why": why}),
+	);
+	let mut shown = Shown::new(&project, (100, 26));
+	shown.see("Login limits");
+	shown.click("Login limits");
+	shown.press_for(ENTER, "explained");
+	let text = shown.text();
+	assert!(!text.contains("the very end"), "{text}");
+	shown.click("explained");
+	shown.press_for(ENTER, "the very end.");
+	shown.press("\x1b");
+	shown.see("Steps");
+	shown.quit();
+}
+
+/// It said "0 open pieces" of one that had something else open, and not what.
+#[test]
+fn what_a_session_without_a_piece_has_open_is_said() {
+	let project = Project::at_work();
+	project.ask("two", "turn", &json!({"is_on": true}));
+	project.ask("two", "ended", &json!({}));
+	let create = json!({"tool": "plan", "input": {"action": "create",
+		"name": "Search", "rows": [{"label": "A", "title": "Words"}]}});
+	project.ask("three", "tool", &create);
+	project.ask("three", "ended", &json!({}));
+	let mut shown = Shown::new(&project, (128, 40));
+	shown.see("Login limits");
+	shown.press("s");
+	let text = shown.see("Gone, with open work");
+	assert!(text.contains("turned on by you, without a piece"), "{text}");
+	assert!(text.contains("its plan P-1"), "{text}");
+	assert!(!text.contains("0 open pieces"), "{text}");
+	shown.quit();
+}
+
 #[test]
 fn a_session_that_is_given_work_in_the_view_is_told_of_it() {
 	let project = Project::at_work();
@@ -1409,7 +1455,7 @@ fn the_subscriptions_limits_are_shown_and_told_of_once() {
 	};
 	assert!(!tell(62.0).contains("subscription"));
 	let page = project.tool("state", json!({})).to_string();
-	assert!(page.contains("used: 5 h 62%, resets "), "{page}");
+	assert!(page.contains("used: 5 h 62%, starts anew "), "{page}");
 	assert!(page.contains(" · week 31%"), "{page}");
 	let news = tell(91.0);
 	assert!(news.contains("nearly used up: 5 h 91%"), "{news}");

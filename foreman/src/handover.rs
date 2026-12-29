@@ -123,7 +123,11 @@ impl Given {
 		job: &job::Job,
 		settings: &crate::settings::Settings,
 	) -> String {
-		let next = if self.is_for_failure {
+		let next = if self.is_for_failure && job.kind == JobKind::Measure {
+			"with your notes only if it is ended before it is over or its code \
+			 is not known: a measurement has no wrong end, so an exit code \
+			 other than 0 brings none"
+		} else if self.is_for_failure {
 			"with your notes only if it fails"
 		} else {
 			"with your notes"
@@ -148,7 +152,8 @@ impl Given {
 			.map_or_else(String::new, |it| format!(" of {it}"));
 		format!(
 			"foreman has this job now, as job {}{of}. Who coordinates is told \
-			 once it is over, {next}.\nHand over whatever else is to run, and \
+			 once it is over, {next}. The exit code 0 says only that it was \
+			 handed over, and not that it passed.\nHand over whatever else is to run, and \
 			 do not wait for it: an agent ends with its report now, and who \
 			 coordinates goes on with other work or ends the turn. {code}.",
 			job.id

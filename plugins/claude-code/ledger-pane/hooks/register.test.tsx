@@ -5159,7 +5159,7 @@ describe('the questions for the agent, given to it', () => {
    * enter a running turn no hook is shown, so no test here sees it. `drop` is
    * why Claude Code takes none.
    */
-  const waiting = async ($: Engine, on: On, rows: Row[], drop?: string) => {
+  const waiting = async ($: Engine, on: On, rows: Row[], drop?: string, env: Record<string, string> = {}) => {
     const clock = mock.clock(on)
     on('turn.start', (_$, e) => ({ turnId: e.turnId }))
     on('turn.complete', (_$, e) => ({ text: e.answer }))
@@ -5209,7 +5209,7 @@ describe('the questions for the agent, given to it', () => {
       undefined,
       undefined,
       undefined,
-      { files: chat.files, stat: name => (name === 'ledger.db' ? { size: 4096, mtimeMs: chat.wrote } : null), id: () => chat.id },
+      { env, files: chat.files, stat: name => (name === 'ledger.db' ? { size: 4096, mtimeMs: chat.wrote } : null), id: () => chat.id },
     )
     const sign = (id: string, more: object) => {
       chat.files[signOf(id)] = JSON.stringify({ project: ROOT, at: clock.now(), carries: [], topic: null, used: 1, leads: false, ...more })
@@ -5254,6 +5254,16 @@ describe('the questions for the agent, given to it', () => {
     expect(submitted).toHaveLength(2)
     expect(submitted[1]).toContain('And now?')
     expect(submitted[1]).not.toContain('Q-0002')
+  })
+
+  test('where the app does not show what woke Claude, it is asked to say so', async ($, on) => {
+    const env = { CLAUDE_CODE_ENTRYPOINT: 'sdk-ts', CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' }
+    const { submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env)
+    await turn.begins()
+    await turn.ends()
+    await wait(140)
+    expect(submitted).toHaveLength(1)
+    expect(submitted[0]).toContain('what woke you')
   })
 
   test('a thread that goes on is given from its new message, and whole after a compaction', async ($, on) => {

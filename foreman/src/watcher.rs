@@ -387,7 +387,11 @@ fn not_yet(read: &Connection, job: &Job, most: Duration) -> Result<String> {
 		let usual = usual.map_or_else(String::new, |it| {
 			format!(" (the last time it took {})", lasting(it.seconds))
 		});
-		format!("has run for {}{usual}", lasting(job.ran_ms / 1000))
+		// Rounded: after the four minutes that were waited it ran for a moment
+		// less, and is not to be said to have run for three.
+		let ran = job.ran_ms / 1000;
+		let ran = if ran >= 60 { ran + 30 } else { ran };
+		format!("has run for {}{usual}", lasting(ran))
 	} else {
 		"still waits in line".to_owned()
 	};

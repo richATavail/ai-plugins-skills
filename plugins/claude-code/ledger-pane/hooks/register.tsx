@@ -114,7 +114,7 @@ import type { MoveTarget } from './tiers.ts'
 import { OFF_WORDS, SWITCH_FILE, switchIn, switchedWords } from './switch.ts'
 import { COPY_FOLDER, terminalWords } from './terminal.ts'
 import { ANSWER_SCHEMA, answerRequest, beadOf, changeable, isLate, questionDetail, questionRow, replyWords, typedQuestion, whoGets } from './questions.ts'
-import { PAUSE_MS, dueFor, isAnothers, newFrom, readSign, toldText, waitsFor } from './telling.ts'
+import { PAUSE_MS, WOKEN, dueFor, isAnothers, newFrom, readSign, toldText, waitsFor } from './telling.ts'
 import type { ChatSign, Coming, Place } from './telling.ts'
 import { TICKET_SCHEMA, ticketDetail, ticketRequest } from './tickets.ts'
 import type { TicketRequest } from './tickets.ts'
@@ -3015,7 +3015,10 @@ async function giveAsked($: EngineInterface, files: string): Promise<void> {
   if (given === null) return
   const isEntering = isTurnRunning || isTurnAwaited
   try {
-    const sent = await $.prompt.submit({ text: given.text, ...(isEntering ? { wait: false } : {}) })
+    // In the middle of a turn it wakes nobody.
+    const isUnseen = !isEntering && (await isAdapterChat($))
+    const text = isUnseen ? `${given.text}\n\n${WOKEN}` : given.text
+    const sent = await $.prompt.submit({ text, ...(isEntering ? { wait: false } : {}) })
     if (sent.drop === undefined) {
       if (!isEntering) isTurnAwaited = true
       return

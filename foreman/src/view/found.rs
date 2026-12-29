@@ -68,6 +68,8 @@ pub(crate) struct Working {
 	pub(crate) open: usize,
 	/// Whether it coordinates work.
 	pub(crate) has_work: bool,
+	/// What else of its is open, by which it does though it has no piece.
+	pub(crate) other: Vec<String>,
 }
 
 /// Another project with a record.
@@ -311,6 +313,7 @@ fn look(
 		sessions.push(Working {
 			open: session::open_work(read, &session.id)?,
 			has_work: session::orchestrates(read, &session.id)?,
+			other: session::other_work(read, &session.id)?,
 			session,
 		});
 	}

@@ -30,6 +30,10 @@ pub struct Limit {
 	/// When it starts anew, as ISO 8601.
 	#[serde(default, alias = "resets_at")]
 	pub resets_at: Option<String>,
+	/// When Claude last answered with this, in milliseconds since 1970, as far
+	/// as that is known.
+	#[serde(default, alias = "heard_at")]
+	pub heard_at: Option<i64>,
 }
 
 impl Limit {
@@ -55,7 +59,7 @@ impl Limit {
 			.unwrap_or(0)
 	}
 
-	/// It in words: `5 h 62%, resets 18:40`.
+	/// It in words: `5 h 62%, starts anew 18:40`.
 	#[must_use]
 	pub fn words(&self, now: Moment) -> String {
 		let name = match &*self.kind {
@@ -66,7 +70,7 @@ impl Limit {
 		let resets = self.resets().map_or_else(String::new, |at| {
 			let today = at.day() == now.day();
 			let at = if today { at.label(now) } else { at.full() };
-			format!(", resets {at}")
+			format!(", starts anew {at}")
 		});
 		format!("{name} {}%{resets}", self.percent())
 	}
@@ -115,10 +119,20 @@ impl Kept {
 	}
 }
 
-/// The newer of two readings of one limit. A session that has been still for
+/// Since when these may be out of date, in words: when the one was last heard
+/// that was not heard of for longest. Without it the time of a reset was taken
+/// for that of the reading.
+#[must_use]
+pub fn heard(limits: &[Limit], now: Moment) -> Option<String> {
+	let at = limits.iter().map(|it| it.heard_at).min()??;
+	Some(format!("as of {}", Moment(at).label(now)))
+}
+
+/// The newer of two readings of one limit, heard `now` where it is new, or where
+/// `is_fresh` says that Claude answered just before. A session that has been still for
 /// long tells an old one, so the time does not say it: of one window more is
 /// used later, and a later window counts for more than an earlier.
-fn newer(old: &Limit, new: &Limit) -> Limit {
+fn newer(old: &Limit, new: &Limit, is_fresh: bool, now: Moment) -> Limit {
 	let is_new = match (old.resets(), new.resets()) {
 		(Some(old_at), Some(new_at)) => {
 			let later = new_at.0 - old_at.0;
@@ -126,9 +140,26 @@ fn newer(old: &Limit, new: &Limit) -> Limit {
 				|| (later >= -SAME_MS && new.percent_used > old.percent_used)
 		}
 		(Some(_), None) => false,
-		(None, _) => true,
+		(None, Some(_)) => true,
+		(None, None) => new.percent() != old.percent(),
 	};
-	if is_new { new.clone() } else { old.clone() }
+	let is_same = new.percent() == old.percent()
+		&& match (old.resets(), new.resets()) {
+			(Some(old_at), Some(new_at)) => {
+				old_at.0.abs_diff(new_at.0) <= SAME_MS.unsigned_abs()
+			}
+			(None, None) => true,
+			_ => false,
+		};
+	// To the minute, or each answer would write the file anew.
+	let is_later = old.heard_at.is_none_or(|at| now.0 - at >= 60_000);
+	let mut limit = if is_new { new.clone() } else { old.clone() };
+	limit.heard_at = if is_new || (is_same && is_fresh && is_later) {
+		Some(now.0)
+	} else {
+		old.heard_at
+	};
+	limit
 }
 
 /// The limits that are known and still run, the one that ends first before.
@@ -137,16 +168,19 @@ pub fn known(home: &Path, now: Moment) -> Vec<Limit> {
 	Kept::read(home).running(now)
 }
 
-/// Takes what a session tells of them. Those of a window that is over are
-/// forgotten.
-pub fn take(home: &Path, told: &[Limit], now: Moment) {
+/// Takes what a session tells of them; `is_fresh` is whether Claude answered it
+/// since it last told. Those of a window that is over are forgotten.
+pub fn take(home: &Path, told: &[Limit], is_fresh: bool, now: Moment) {
 	let mut kept = Kept::read(home);
 	let before = kept.running(now);
 	let mut limits = before.clone();
 	for new in told {
 		match limits.iter_mut().find(|it| it.kind == new.kind) {
-			Some(old) => *old = newer(old, new),
-			None => limits.push(new.clone()),
+			Some(old) => *old = newer(old, new, is_fresh, now),
+			None => limits.push(Limit {
+				heard_at: Some(now.0),
+				..new.clone()
+			}),
 		}
 	}
 	kept.limits = limits;
@@ -200,6 +234,7 @@ mod tests {
 			kind: kind.into(),
 			percent_used,
 			resets_at: Some(at.to_string()),
+			heard_at: None,
 		}
 	}
 
@@ -219,17 +254,41 @@ mod tests {
 				limit("seven_day", 30.6, 9000),
 				limit("five_hour", 60.0, 200),
 			],
+			true,
 			now,
 		);
 		assert_eq!(used(now), [60, 31]);
 		// A session that was still tells what was so an hour ago.
-		take(home, &[limit("five_hour", 20.0, 200)], now);
+		take(home, &[limit("five_hour", 20.0, 200)], true, now);
 		assert_eq!(used(now), [60, 31]);
-		take(home, &[limit("five_hour", 5.0, 500)], now);
-		take(home, &[limit("five_hour", 90.0, 200)], now);
+		take(home, &[limit("five_hour", 5.0, 500)], true, now);
+		take(home, &[limit("five_hour", 90.0, 200)], true, now);
 		assert_eq!(used(now), [5, 31]);
 		// Over, it says nothing any more.
 		assert_eq!(used(Moment(600 * 60_000)), [31]);
+	}
+
+	/// The person took the time of the reset for that of the reading.
+	#[test]
+	fn it_is_known_when_a_limit_was_last_heard() {
+		let home = tempfile::TempDir::new().expect("a folder");
+		let home = home.path();
+		fs::create_dir_all(home.join(".claude/foreman")).expect("it is made");
+		let at = |minutes: i64| Moment(minutes * 60_000);
+		let heard = |now| known(home, now)[0].heard_at;
+		take(home, &[limit("seven_day", 30.0, 9000)], true, at(1));
+		assert_eq!(heard(at(1)), Some(at(1).0));
+		// The same said again by a session that got no answer since is old.
+		take(home, &[limit("seven_day", 30.0, 9000)], false, at(5));
+		assert_eq!(heard(at(5)), Some(at(1).0));
+		take(home, &[limit("seven_day", 30.0, 9000)], true, at(7));
+		assert_eq!(heard(at(7)), Some(at(7).0));
+		// And so is less than is known.
+		take(home, &[limit("seven_day", 20.0, 9000)], true, at(9));
+		assert_eq!(heard(at(9)), Some(at(7).0));
+		let all = known(home, at(9));
+		let words = format!("as of {}", at(7).label(at(9)));
+		assert_eq!(super::heard(&all, at(9)), Some(words));
 	}
 
 	#[test]
@@ -238,14 +297,14 @@ mod tests {
 		let home = home.path();
 		fs::create_dir_all(home.join(".claude/foreman")).expect("it is made");
 		let now = Moment(0);
-		take(home, &[limit("five_hour", 84.0, 200)], now);
+		take(home, &[limit("five_hour", 84.0, 200)], true, now);
 		assert!(untold(home, "a", 85, now).is_empty());
-		take(home, &[limit("five_hour", 86.0, 200)], now);
+		take(home, &[limit("five_hour", 86.0, 200)], true, now);
 		assert_eq!(untold(home, "a", 85, now).len(), 1);
 		assert!(untold(home, "a", 85, now).is_empty());
 		assert_eq!(untold(home, "b", 85, now).len(), 1);
 		let later = Moment(201 * 60_000);
-		take(home, &[limit("five_hour", 99.0, 500)], later);
+		take(home, &[limit("five_hour", 99.0, 500)], true, later);
 		assert_eq!(untold(home, "a", 85, later).len(), 1);
 	}
 }

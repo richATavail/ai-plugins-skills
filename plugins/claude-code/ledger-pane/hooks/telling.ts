@@ -144,6 +144,12 @@ const saidText = ({ id, topic, said }: Question, from: number, names: ReadonlyMa
 /** How questions come to Claude: urgent ones at once, others at a pause, or along with a message that is about something else. */
 export type Coming = 'at once' | 'at a pause' | 'with a message'
 
+/**
+ * Asks Claude to name what woke it, in a chat whose app does not show it: Zed's
+ * leaves out the prompts of plugins, and Claude seems to begin by itself.
+ */
+export const WOKEN = 'This app does not show the person this message. Begin your reply with one short sentence on what woke you.'
+
 /** What Claude is told of these questions. `from` is where each begins, and `names` are those of the topics. */
 export const toldText = (
   questions: readonly Question[],
