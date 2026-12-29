@@ -192,5 +192,18 @@ string changes. A new plugin is added by listing it in
 For `adversarial-review`, `foreman` and `ledger-pane` that is not enough: a version reaches people
 when it is released and the marketplace names its zip, as each `DEVELOPMENT.md` tells.
 
+### After an update of Claude Code
+
+Claude Code may change what it gives to plugins, and one then fails only where somebody uses it. This tries all four with the version
+that is installed, in about 20 seconds, once the programs are built. It takes Rust, Node and Python, on macOS or Linux:
+
+```bash
+plugins/claude-code/check-claude-code.py            # --if-new: only if this version has not passed yet
+```
+
+It checks each plugin's manifest, tests and types against the API of that version, and the programs. Then a short session with
+Haiku uses them on a made-up project, which costs a little of your subscription; `--no-session` leaves that out. Your own ledger, reviews and
+foreman's record are not touched. For what is broken it prints what Claude Code said.
+
 The `.claude-plugin/types/` folder is written by Claude Code when it loads the
 plugin; git ignores it.
