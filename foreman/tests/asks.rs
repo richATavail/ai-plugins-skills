@@ -755,6 +755,53 @@ fn a_link_that_cannot_be_read_hides_only_its_part() {
 	assert!(one.contains("r1 complete, ready · 3 found"), "{one}");
 }
 
+/// A review counts for a piece by its code alone only where that is the
+/// piece's own work: not where it began on code that was reviewed, nor where
+/// it stands on the branch of another piece.
+#[cfg(unix)]
+#[test]
+fn a_piece_has_no_findings_of_anothers_review() {
+	let desk = Desk::new();
+	let root = &desk.ground.root;
+	let tree_of = |folder: &Path| git(folder, &["rev-parse", "HEAD^{tree}"]);
+	let reviewed = |branch: Option<&str>, tree: &str| {
+		let folder = root.join("elsewhere");
+		let found = json!({"format": 1,
+			"reviews": [{"id": "r1", "worktree": folder, "branch": branch,
+			"tree": tree, "base": "main", "paths": [], "since": null,
+			"pair": null, "state": "complete", "conclusion": "ready",
+			"findings": {"open": 3, "fixed": 0, "deferred": 0, "invalid": 0},
+			"model": "opus", "effort": "high", "cost_usd": 1.14,
+			"began_at": 1, "ended_at": 2}]});
+		stand_in(&desk.home(), "adversarial-review", &found);
+	};
+	let with_findings = || {
+		let page = desk.page();
+		let lines = under(&page, "pieces");
+		let its = lines.iter().filter(|it| it.contains("3 open findings"));
+		its.filter_map(|line| line.split_whitespace().next())
+			.map(str::to_owned)
+			.collect::<Vec<_>>()
+	};
+	// It has nothing of its own, and a file that git does not know is none.
+	let one = desk.start("one");
+	reviewed(None, &tree_of(root));
+	assert_eq!(with_findings(), Vec::<String>::new());
+	fs::write(one.join("notes.txt"), "x").expect("it is written");
+	assert_eq!(with_findings(), Vec::<String>::new());
+	// Its own work, looked at in a copy or in a wave.
+	commit(&one, "a.txt", "a");
+	reviewed(None, &tree_of(&one));
+	assert_eq!(with_findings(), ["W-01"]);
+	reviewed(Some("wave"), &tree_of(&one));
+	assert_eq!(with_findings(), ["W-01"]);
+	// Another piece stands on it.
+	let two = desk.start("two");
+	git(&two, &["merge", "-q", "--ff-only", "one"]);
+	reviewed(Some("one"), &tree_of(&one));
+	assert_eq!(with_findings(), ["W-01"]);
+}
+
 /// What the session works on, what it waited for and which of its agents left
 /// something running: on its page, and gone once it is over.
 #[test]

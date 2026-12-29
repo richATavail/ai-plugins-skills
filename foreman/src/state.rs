@@ -5,6 +5,7 @@
 //! and what is to be done after a landing becomes due.
 
 use std::{
+	cell::LazyCell,
 	collections::{BTreeSet, HashMap},
 	path::{Path, PathBuf},
 	thread,
@@ -268,17 +269,52 @@ impl State {
 	}
 }
 
-/// The reviews that are of this branch, folder or code.
-fn reviews_of(
-	all: &[Review],
-	branch: &str,
+/// Whether the code of a piece is its own work, and not only what it began at
+/// or was brought up to date with. A new file that git does not know is no
+/// part of the code, and so makes it nobody's own.
+fn has_own_code(
+	grounds: &Grounds,
+	piece: &Piece,
 	standing: &Standing,
-	code: Option<&Code>,
+	code: &Code,
+) -> bool {
+	matches!(standing.stage, Stage::Landed(_))
+		|| !grounds
+			.main
+			.iter()
+			.chain([&piece.base])
+			.filter_map(|commit| code::of_commit(&grounds.root, commit))
+			.any(|other| other.tree == code.tree)
+}
+
+/// The reviews that are of a piece: of its branch or folder, or of the same
+/// code, where that is its own work and was not reviewed on the branch of
+/// another of the `open` pieces, as when it stands on that.
+fn reviews_of<'a>(
+	all: &[Review],
+	grounds: &Grounds,
+	(piece, standing, code): (&Piece, &Standing, Option<&Code>),
+	open: impl IntoIterator<Item = &'a Piece>,
 ) -> Vec<Review> {
 	let folder = standing.worktree.as_deref().map(crate::project::written);
+	let others: Vec<&str> = open
+		.into_iter()
+		.filter(|other| other.id != piece.id && !other.is_finished())
+		.map(|other| other.branch.as_str())
+		.collect();
+	// Asked of git only where a review has that code.
+	let is_own = LazyCell::new(|| {
+		code.is_some_and(|code| has_own_code(grounds, piece, standing, code))
+	});
+	let branch = piece.branch.as_str();
 	let is_its = |review: &&Review| {
 		let is_same_code = review.tree.is_some()
-			&& review.tree.as_deref() == code.map(|code| code.tree.as_str());
+			&& review.tree.as_deref() == code.map(|code| code.tree.as_str())
+			&& review
+				.branch
+				.as_deref()
+				.is_none_or(|of| !others.contains(&of))
+			&& *is_own;
 		// Where the branch is known, it says more than the folder, in which
 		// another may have been checked out since.
 		match &review.branch {
@@ -475,6 +511,7 @@ fn record_landings(
 	store: &mut Store,
 	asker: &Asker,
 	settings: &Settings,
+	grounds: &Grounds,
 	pieces: &[Stood<Piece>],
 	waves: &[Stood<Wave>],
 	reviews: &[Review],
@@ -483,8 +520,12 @@ fn record_landings(
 	for (piece, standing, code) in pieces {
 		if let (Stage::Landed(landing), None) = (&standing.stage, &piece.landed)
 		{
-			let its =
-				reviews_of(reviews, &piece.branch, standing, code.as_ref());
+			let its = reviews_of(
+				reviews,
+				grounds,
+				(piece, standing, code.as_ref()),
+				pieces.iter().map(|(piece, ..)| piece),
+			);
 			landings.push((
 				Subject::Piece(piece.id),
 				piece.session.as_str(),
@@ -656,12 +697,12 @@ struct Judge<'a> {
 	read: &'a Connection,
 	/// The project.
 	project: &'a str,
-	/// The main checkout.
-	root: &'a Path,
+	/// The main checkout, with the tips of the main branch.
+	grounds: &'a Grounds,
 	/// What is in force.
 	settings: &'a Settings,
-	/// The tips of the main branch.
-	main: &'a [String],
+	/// The pieces that are open.
+	pieces: &'a [Piece],
 	/// All reviews there are.
 	reviews: &'a [Review],
 	/// All jobs that run or wait.
@@ -685,10 +726,10 @@ impl Judge<'_> {
 	fn wave(&self, (wave, standing, code): Stood<Wave>) -> Result<WaveLook> {
 		let subject = Subject::Wave(wave.name.clone());
 		let evidence = Evidence {
-			root: self.root,
+			root: &self.grounds.root,
 			code: code.as_ref(),
 			base: &wave.base,
-			main: self.main,
+			main: &self.grounds.main,
 			ended: &job::ended(self.read, self.project, &subject)?,
 			open: &self.open_of(&subject),
 			reviews: &[],
@@ -718,18 +759,22 @@ impl Judge<'_> {
 		waves: &[WaveLook],
 	) -> Result<PieceLook> {
 		let subject = Subject::Piece(piece.id);
-		let mut its =
-			reviews_of(self.reviews, &piece.branch, &standing, code.as_ref());
+		let mut its = reviews_of(
+			self.reviews,
+			self.grounds,
+			(&piece, &standing, code.as_ref()),
+			self.pieces,
+		);
 		for kept in kept_reviews(self.read, self.project, piece.id)? {
 			if !its.iter().any(|review| review.id == kept.id) {
 				its.push(kept);
 			}
 		}
 		let evidence = Evidence {
-			root: self.root,
+			root: &self.grounds.root,
 			code: code.as_ref(),
 			base: &piece.base,
-			main: self.main,
+			main: &self.grounds.main,
 			ended: &job::ended(self.read, self.project, &subject)?,
 			open: &self.open_of(&subject),
 			reviews: &its,
@@ -757,7 +802,7 @@ impl Judge<'_> {
 				.standing
 				.tip
 				.as_ref()
-				.map_or(0, |wave| git::ahead(self.root, wave, tip)),
+				.map_or(0, |wave| git::ahead(&self.grounds.root, wave, tip)),
 			_ => 0,
 		};
 		if let Some(wave) = wave {
@@ -877,7 +922,7 @@ impl Judge<'_> {
 			return Ok(look.clone());
 		}
 		let standing = grounds.wave(&wave, Moment::now());
-		let code = code_of(self.root, &standing);
+		let code = code_of(&self.grounds.root, &standing);
 		let look = self.wave((wave, standing, code))?;
 		memory
 			.waves
@@ -949,7 +994,7 @@ impl Judge<'_> {
 			}
 		}
 		let stands = |piece: &Piece| grounds.piece(piece, false, Moment::now());
-		for stood in stood(self.root, anew, stands) {
+		for stood in stood(&self.grounds.root, anew, stands) {
 			let id = stood.0.id;
 			let look = self.piece(stood, Vec::new(), waves)?;
 			let from = made_from.remove(&id).unwrap_or_default();
@@ -1112,6 +1157,7 @@ pub fn look(
 		store,
 		asker,
 		&settings,
+		&grounds,
 		&stood_pieces,
 		&stood_waves,
 		&reviews,
@@ -1121,12 +1167,16 @@ pub fn look(
 		(stood_pieces, stood_waves) = stand_all(pieces, waves);
 	}
 	let jobs = job::open(store.read())?;
+	let open_pieces: Vec<Piece> = stood_pieces
+		.iter()
+		.map(|(piece, ..)| piece.clone())
+		.collect();
 	let judge = Judge {
 		read: store.read(),
 		project,
-		root,
+		grounds: &grounds,
 		settings: &settings,
-		main: &grounds.main,
+		pieces: &open_pieces,
 		reviews: &reviews,
 		open: &jobs,
 	};
