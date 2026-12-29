@@ -9,8 +9,8 @@
       "name": "adversarial-review",
       "source": {
         "source": "archive",
-        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/adversarial-review-0.22.0/adversarial-review.zip",
-        "sha256": "aeb133c9347da83a3fdaace8cf90c69ec8964a21859428c5122b002e8b69d61a"
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/adversarial-review-0.23.0/adversarial-review.zip",
+        "sha256": "b03747fab4eebc815393cb8317ea24f38326b967ed7851d9281c4ee46f339b9b"
       }
     },
     {
@@ -21,16 +21,16 @@
       "name": "foreman",
       "source": {
         "source": "archive",
-        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/foreman-0.5.0/foreman.zip",
-        "sha256": "2d91ccfd5664f04318725d910be5e89f42ed41522c89955be7146495ec820698"
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/foreman-0.6.0/foreman.zip",
+        "sha256": "6f1ce8d3351c79202c1e0c87e7843c2744a8e518bff396a30c8052de27dcdede"
       }
     },
     {
       "name": "ledger-pane",
       "source": {
         "source": "archive",
-        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/ledger-pane-3.7.0/ledger-pane.zip",
-        "sha256": "c1a340c1e4325dab17b9768a33f72453be8049a99fa3d44d2325284483c23089"
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/ledger-pane-3.8.0/ledger-pane.zip",
+        "sha256": "d296a4c208f4f1741698b1472faeeb2aa0bc337fe9710c755edab53783c5a7c4"
       }
     }
   ]
