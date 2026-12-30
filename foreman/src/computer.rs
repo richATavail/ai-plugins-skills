@@ -50,6 +50,9 @@ pub struct Computer {
 	/// How much of its disk has to be free for a job to start there, in GB,
 	/// where the person said so; 0 for no matter how much.
 	pub free_disk_gb: Option<u64>,
+	/// Whether each worktree has a folder of its own there, and not all of a
+	/// project one.
+	pub worktree_folders: bool,
 }
 
 /// How much of the disk there has to be free where nobody said, in GB.

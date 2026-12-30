@@ -4,23 +4,29 @@
 //! by itself.
 
 use std::{
+	collections::BTreeMap,
 	env, fs,
 	io::Write,
 	path::{Path, PathBuf},
 	process::{Command, Output, Stdio},
+	time::Duration,
 };
 
 use tool_screen::settings::{Origin, change};
 
 use crate::{
 	computer::{Computer, Line, Lost},
-	install,
+	git, install,
 	settings::Settings,
+	store::Store,
 	text::line,
-	there::{self, Ask, Hello},
+	there::{self, Ask, Held, Hello},
 	trouble::{Result, Trouble, refused},
 	worktrees::on_disk,
 };
+
+/// How long it may take to count or delete the folders there.
+const COUNTED_WITHIN: Duration = Duration::from_secs(30 * 60);
 
 /// Where foreman goes, from the person's folder there on.
 const FOLDER: &str = ".claude/foreman/there";
@@ -232,7 +238,7 @@ pub fn look(
 			name: name.to_owned(),
 			ssh: address.to_owned(),
 			program: there,
-			free_disk_gb: None,
+			..Computer::default()
 		},
 		folder: folder.to_owned(),
 		system,
@@ -440,6 +446,154 @@ pub fn list(home: &Path) -> String {
 	all.iter().map(one).collect::<Vec<_>>().join("\n")
 }
 
+/// The folders with code that foreman has on another computer.
+#[derive(Debug)]
+pub struct Folders {
+	/// Which.
+	computer: Computer,
+	/// The connection to it.
+	open: Line,
+	/// They, with the sizes.
+	held: Vec<Held>,
+	/// The folder here that each is a copy of, as far as it is known.
+	known: BTreeMap<String, String>,
+}
+
+impl Folders {
+	/// Has them counted on one of the person's.
+	///
+	/// # Errors
+	/// That there is none of this name, or that it does not answer.
+	pub fn look(home: &Path, name: &str) -> Result<Self> {
+		let mut all = Settings::of(home, home).computers.into_iter();
+		let Some(computer) =
+			all.find(|it| it.name == name).filter(Computer::is_whole)
+		else {
+			return refused(format!("there is no computer {}", line(name)));
+		};
+		let refusal = |why: Lost| {
+			Trouble::Refused(format!("{}: {}", computer.name, why.words()))
+		};
+		let mut open = Line::open(&computer)?;
+		let hello = open.hello(|| true).map_err(refusal)?;
+		if keep_up(home, &computer, &hello)? {
+			open = Line::open(&computer)?;
+			open.hello(|| true).map_err(refusal)?;
+		}
+		let held = open.ask(&Ask::Folders, COUNTED_WITHIN, || true);
+		let held = held.map_err(refusal)?;
+		let known = known_here(home, name)?;
+		Ok(Self {
+			computer,
+			open,
+			held,
+			known,
+		})
+	}
+
+	/// Of which folder here one is, in words.
+	fn of(&self, name: &str) -> String {
+		match self.known.get(name) {
+			Some(folder) if Path::new(folder).is_dir() => folder.clone(),
+			Some(folder) => format!("{folder}, which is gone here"),
+			None => "of no folder that foreman knows here".to_owned(),
+		}
+	}
+
+	/// A line for each of some.
+	fn lines<'a>(&self, some: impl Iterator<Item = &'a Held>) -> String {
+		some.map(|it| {
+			let size = on_disk(it.bytes);
+			format!("\n  {:<54} {size:>8}  {}", it.name, self.of(&it.name))
+		})
+		.collect()
+	}
+
+	/// All of them, and how one is deleted.
+	#[must_use]
+	pub fn page(&self) -> String {
+		let name = &self.computer.name;
+		if self.held.is_empty() {
+			return format!("foreman has no code on {name}.");
+		}
+		format!(
+			"foreman's folders with code on {name}:{}\n\nforeman computer clean \
+			 {name} <folder>... deletes those that you name, after your y.",
+			self.lines(self.held.iter())
+		)
+	}
+
+	/// What the person says yes to, for these.
+	///
+	/// # Errors
+	/// That one of them is not there.
+	pub fn question(&self, names: &[&str]) -> Result<String> {
+		let is_there =
+			|name: &&&str| self.held.iter().any(|it| it.name == **name);
+		if let Some(none) = names.iter().find(|it| !is_there(it)) {
+			return refused(format!(
+				"foreman has no folder {} on {}",
+				line(none),
+				self.computer.name
+			));
+		}
+		let some = self.held.iter();
+		let some = some.filter(|it| names.contains(&it.name.as_str()));
+		Ok(format!(
+			"This deletes on {}, with all that was built in them:{}\nThey are \
+			 foreman's copies of your code. What you have here stays, and the \
+			 next job there builds from the start.",
+			self.computer.name,
+			self.lines(some)
+		))
+	}
+
+	/// Deletes these.
+	///
+	/// # Errors
+	/// Which could not be, and why; those before it are gone.
+	pub fn go(&mut self, names: &[&str]) -> Result<()> {
+		for name in names {
+			let folder = (*name).to_owned();
+			self.open
+				.ask::<()>(&Ask::Drop { folder }, COUNTED_WITHIN, || true)
+				.map_err(|why| {
+					Trouble::Refused(format!("{name}: {}", why.words()))
+				})?;
+		}
+		Ok(())
+	}
+}
+
+/// Which folder here each folder on another computer is a copy of, by the
+/// projects that foreman knows and the jobs that ran there.
+fn known_here(home: &Path, computer: &str) -> Result<BTreeMap<String, String>> {
+	let record = crate::ask::record(home);
+	let mut known = BTreeMap::new();
+	if !record.exists() {
+		return Ok(known);
+	}
+	let store = Store::open(&record)?;
+	let mut asked = store.read().prepare(
+		"SELECT DISTINCT project, folder FROM jobs WHERE host = ?1
+		 UNION SELECT DISTINCT project, project FROM pieces",
+	)?;
+	let pairs = asked
+		.query_map([computer], |row| Ok((row.get(0)?, row.get(1)?)))?
+		.collect::<rusqlite::Result<Vec<(String, String)>>>()?;
+	for (project, folder) in pairs {
+		known.insert(there::key(&project), project.clone());
+		known.insert(there::key_of(&project, &folder), folder);
+		if Path::new(&project).is_dir() {
+			for tree in git::worktrees(Path::new(&project)) {
+				let name = there::key_of(&project, &tree.folder);
+				known.insert(name, tree.folder);
+			}
+		}
+	}
+	Ok(known)
+}
+
 /// A computer that foreman is to be taken from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Leaving {
@@ -547,7 +701,7 @@ impl Leaving {
 /// The settings without a computer.
 fn without(text: &str, name: &str) -> Result<String> {
 	let mut after = text.to_owned();
-	for key in ["ssh", "program", "free_disk_gb"] {
+	for key in ["ssh", "program", "free_disk_gb", "worktree_folders"] {
 		let path = ["computers", name, key].map(str::to_owned);
 		let has = after.parse::<toml::Table>().is_ok_and(|all| {
 			let its = all.get("computers").and_then(|it| it.get(name));

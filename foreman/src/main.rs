@@ -77,6 +77,9 @@ Usage:
   foreman computer add <name> <ssh name>
                          put foreman on another computer that SSH reaches, after
                          your y, so that jobs can run there: foreman run --on
+  foreman computer clean <name> [<folder>...]
+                         the folders with your code that foreman has there, with
+                         their sizes; deletes those that you name, after your y
   foreman computer remove <name>
                          take it away from there again
   foreman settings       print the settings in force in this project
@@ -672,7 +675,8 @@ fn says_yes(question: &str) -> Result<bool, String> {
 	Ok(said.trim() == "y")
 }
 
-/// The person's other computers: which there are, one more, or one less.
+/// The person's other computers: which there are, one more, one less, or
+/// what foreman holds there.
 fn computer(rest: &[&str]) -> Result<String, String> {
 	let words = |why: foreman::trouble::Trouble| why.to_string();
 	let home = home()?;
@@ -712,8 +716,21 @@ fn computer(rest: &[&str]) -> Result<String, String> {
 			it.go(&home).map_err(words)?;
 			Ok(format!("{name} is not used any more"))
 		}
+		["clean", name, ref folders @ ..] => {
+			let mut it =
+				moving_in::Folders::look(&home, name).map_err(words)?;
+			if folders.is_empty() {
+				return Ok(it.page());
+			}
+			if !says_yes(&it.question(folders).map_err(words)?)? {
+				return Ok("Left as it is.".into());
+			}
+			it.go(folders).map_err(words)?;
+			Ok("Deleted.".into())
+		}
 		_ => Err("give foreman computer, foreman computer add <name> <ssh \
-		          name>, or foreman computer remove <name>"
+		          name>, foreman computer clean <name>, or foreman computer \
+		          remove <name>"
 			.into()),
 	}
 }

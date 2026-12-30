@@ -81,6 +81,13 @@ pub enum Ask {
 		/// Its word.
 		token: String,
 	},
+	/// Which folders it holds code in, and how large each is.
+	Folders,
+	/// To delete one of them, with all that was built in it.
+	Drop {
+		/// It, by [`key`] or [`key_of`].
+		folder: String,
+	},
 	/// To delete all that it made there but its program, where no job runs.
 	Clear,
 	/// What is in a folder, or a part of a file, of a project's code there.
@@ -155,6 +162,15 @@ pub struct Room {
 	pub disk: Option<u64>,
 }
 
+/// A folder with code there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Held {
+	/// Its name.
+	pub name: String,
+	/// How much it takes on the disk, in bytes.
+	pub bytes: u64,
+}
+
 /// How a job stands.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stands {
@@ -192,6 +208,10 @@ pub struct Stands {
 	pub has_more: bool,
 	/// What there is of the computer.
 	pub room: Room,
+	/// The folder with its code, by its name; empty from a foreman before
+	/// 0.10.0.
+	#[serde(default)]
+	pub code: String,
 }
 
 /// What is at a path of a project's code there.
@@ -224,23 +244,45 @@ pub fn is_within(path: &str) -> bool {
 		&& path.split('/').all(|it| !["", ".", ".."].contains(&it))
 }
 
-/// A project's name on another computer: that of its folder, and a sum of the
-/// whole path, since two may have one name. It is made of nothing that any
-/// shell or file system reads as more than a letter.
-#[must_use]
-pub fn key(project: &str) -> String {
-	let name = Path::new(project).file_name().unwrap_or_default();
+/// The name of a path's last folder, so many letters of it at the most, made of
+/// nothing that any shell or file system reads as more than a letter.
+fn plain_name(path: &str, most: usize) -> String {
+	let name = Path::new(path).file_name().unwrap_or_default();
 	let name = name.to_string_lossy().to_lowercase();
-	let mut own: String = name
+	let own: String = name
 		.chars()
 		.filter(|it| it.is_ascii_alphanumeric() || *it == '-')
-		.take(40)
+		.take(most)
 		.collect();
-	own = own.trim_matches('-').to_owned();
-	if own.is_empty() {
-		own.push('p');
+	let own = own.trim_matches('-');
+	if own.is_empty() { "p" } else { own }.to_owned()
+}
+
+/// A few digits that tell a path from others whose last folder has its name.
+fn sum_of_path(path: &str) -> String {
+	hex(&Sha256::digest(path.as_bytes()))[..8].to_owned()
+}
+
+/// A project's name on another computer: that of its folder, and a sum of the
+/// whole path, since two may have one name.
+#[must_use]
+pub fn key(project: &str) -> String {
+	format!("{}-{}", plain_name(project, 40), sum_of_path(project))
+}
+
+/// The same for a worktree that has a folder of its own there: it begins with
+/// the project's name, by which the person finds it.
+#[must_use]
+pub fn key_of(project: &str, worktree: &str) -> String {
+	if project == worktree {
+		return key(project);
 	}
-	format!("{own}-{}", &hex(&Sha256::digest(project.as_bytes()))[..8])
+	format!(
+		"{}-{}-{}",
+		plain_name(project, 20),
+		plain_name(worktree, 24),
+		sum_of_path(worktree)
+	)
 }
 
 /// Whether this is a name as [`key`] makes them.
@@ -592,6 +634,7 @@ fn look(own: &Path, token: &str, from: u64, room: Room) -> Result<Stands> {
 		printed: String::from_utf8_lossy(&bytes).into_owned(),
 		has_more,
 		room,
+		code: crate::project::name(&job.project),
 	})
 }
 
@@ -636,6 +679,50 @@ fn file(own: &Path, project: &str, path: &str, from: u64) -> Result<Piece> {
 	let (bytes, has_more) = bytes_of(&file, from).map_err(failed)?;
 	let bytes = base64::engine::general_purpose::STANDARD.encode(bytes);
 	Ok(Piece::Bytes(bytes, has_more))
+}
+
+/// What the name of a folder ends with that is being deleted. What is left of
+/// one is no code any more, and goes with the next try.
+const GONE: &str = ".gone";
+
+/// The folders with code, each with its size.
+fn folders(own: &Path) -> Vec<Held> {
+	let entries = fs::read_dir(own.join("code")).into_iter().flatten();
+	let mut all: BTreeMap<String, u64> = BTreeMap::new();
+	for entry in entries.flatten() {
+		let name = entry.file_name().to_string_lossy().into_owned();
+		let name = name.strip_suffix(GONE).unwrap_or(&name);
+		if is_key(name) {
+			*all.entry(name.to_owned()).or_default() +=
+				size::sum(&entry.path());
+		}
+	}
+	let all = all.into_iter();
+	all.map(|(name, bytes)| Held { name, bytes }).collect()
+}
+
+/// Deletes one of them, where no job is to run in it.
+fn drop_folder(own: &Path, name: &str) -> Result<()> {
+	let folder = folder_of(own, name)?;
+	let gone = own.join("code").join(format!("{name}{GONE}"));
+	let failed =
+		|error| Trouble::File(format!("{name} cannot be deleted"), error);
+	if gone.exists() {
+		fs::remove_dir_all(&gone).map_err(failed)?;
+	}
+	if !folder.exists() {
+		return Ok(());
+	}
+	let mut store = Store::open(&ask::record(own))?;
+	line::tidy(&mut store, Moment::now())?;
+	let root = crate::project::of(&folder)?;
+	if job::open(store.read())?.iter().any(|it| it.project == root) {
+		return refused(format!("a job runs in {name} still, or waits"));
+	}
+	// Away at once, or not at all: git would take one that is half there for
+	// whole.
+	fs::rename(&folder, &gone).map_err(failed)?;
+	fs::remove_dir_all(&gone).map_err(failed)
 }
 
 /// Deletes all in the folder but the program itself, which runs.
@@ -686,6 +773,8 @@ fn answer(own: &Path, asked: &str, room: Room) -> Result<serde_json::Value> {
 		Ask::Start(given) => told(start(own, &given)?),
 		Ask::Look { token, from } => told(look(own, &token, from, room)?),
 		Ask::Stop { token } => told(stop(own, &token)?),
+		Ask::Folders => told(folders(own)),
+		Ask::Drop { folder } => told(drop_folder(own, &folder)?),
 		Ask::Clear => told(clear(own)?),
 		Ask::File {
 			project,
@@ -801,6 +890,11 @@ mod tests {
 		let one = key("/Users/x/My App é");
 		assert!(is_key(&one) && one.starts_with("myapp-"), "{one}");
 		assert_ne!(one, key("/Users/y/My App é"));
+		let of = |tree: &str| key_of("/x/app", tree);
+		assert_eq!(of("/x/app"), key("/x/app"));
+		let long = of(&format!("/trees/{}", "Fix-".repeat(30)));
+		assert!(is_key(&long) && long.starts_with("app-fix-fix-"), "{long}");
+		assert_ne!(of("/one/side"), of("/other/side"));
 		assert!(is_key(&key("/")) && is_key(&key("/a/---")));
 		for wrong in ["", "..", "a/b", "a b", "-x", "A", "a;b", "a\\b"] {
 			assert!(!is_key(wrong), "{wrong}");

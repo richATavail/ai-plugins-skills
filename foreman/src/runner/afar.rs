@@ -20,7 +20,7 @@ use crate::{
 	computer::{Computer, Line, Lost, SOON},
 	git, handover,
 	job::{self, EndedBy, RanOn},
-	moving_in,
+	moving_in, project,
 	settings::Settings,
 	store::Store,
 	text::{Moment, plain},
@@ -135,6 +135,24 @@ fn bare(folder: &Path, tree: &str) -> Result<String> {
 	}
 	let said = git::printed("commit-tree", command.output())?;
 	Ok(String::from_utf8_lossy(&said).trim().to_owned())
+}
+
+/// The name of the folder there that the code of a repository here goes to: one
+/// for the project, or where the person set that, one for each of its
+/// worktrees.
+///
+/// # Errors
+/// That git did not say whose worktree it is.
+fn folder_there(computer: &Computer, plan: &Plan) -> Result<String> {
+	// A copy that a reviewer has is no worktree. It is there for one review, and
+	// would leave a folder there each time.
+	let is_own = computer.worktree_folders
+		&& project::of(Path::new(&plan.folder))? == plan.project;
+	Ok(if is_own {
+		there::key_of(&plan.project, &plan.folder)
+	} else {
+		there::key(&plan.project)
+	})
 }
 
 impl Running {
@@ -298,7 +316,7 @@ impl Running {
 				return self.end(is_over(by), &RanOn::None, plan, &[], log);
 			}
 		};
-		let project = there::key(&plan.project);
+		let project = folder_there(computer, plan)?;
 		let folder = git::text(here, &["rev-parse", "--show-prefix"])?;
 		let folder = folder.trim_end_matches('/').to_owned();
 		if !folder.is_empty() && !is_within(&folder) {
@@ -645,7 +663,13 @@ impl Running {
 					RanOn::Known(code)
 				};
 				self.elsewhere = Some(computer.name.clone());
-				self.bring(computer, &there::key(&plan.project));
+				// What it says, for the settings may be others by now.
+				let project = if it.code.is_empty() {
+					there::key(&plan.project)
+				} else {
+					it.code
+				};
+				self.bring(computer, &project);
 				let failed: Vec<String> =
 					it.failed.iter().map(|it| crate::text::line(it)).collect();
 				let exit = it.exit.unwrap_or(143);

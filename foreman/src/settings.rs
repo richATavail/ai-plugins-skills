@@ -389,6 +389,16 @@ impl Reading<'_> {
 				}
 				continue;
 			}
+			if key == "worktree_folders" {
+				match value.as_bool() {
+					Some(it) => one.worktree_folders = it,
+					None => wrong.push(format!(
+						"computers.{name}.worktree_folders has to be true or \
+						 false"
+					)),
+				}
+				continue;
+			}
 			match (key.as_str(), text) {
 				("ssh", Some(it)) if Computer::is_address(&it) => one.ssh = it,
 				("ssh", _) => wrong.push(format!(
@@ -858,7 +868,8 @@ impl Settings {
 			let least = it.free_disk_gb.unwrap_or(FREE_DISK_GB);
 			format!(
 				"\n[computers.{name}]\nssh = {ssh}\nprogram = {program}\n\
-				 free_disk_gb = {least}"
+				 free_disk_gb = {least}\nworktree_folders = {}",
+				it.worktree_folders
 			)
 		}));
 		lines.extend(self.screens.iter().map(|it| {

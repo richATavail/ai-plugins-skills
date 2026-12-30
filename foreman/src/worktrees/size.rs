@@ -219,6 +219,28 @@ fn is_beside_its_tool(name: &str, beside: &[fs::DirEntry]) -> bool {
 	}
 }
 
+/// How much a folder takes on the disk, in bytes. What cannot be read counts
+/// for nothing.
+#[must_use]
+pub fn sum(folder: &Path) -> u64 {
+	let mut seen = HashSet::new();
+	let mut sum = 0;
+	let mut left = vec![folder.to_owned()];
+	while let Some(here) = left.pop() {
+		for entry in fs::read_dir(&here).into_iter().flatten().flatten() {
+			let Ok(kind) = entry.file_type() else {
+				continue;
+			};
+			if kind.is_dir() {
+				left.push(entry.path());
+			} else if let Ok(file) = entry.metadata() {
+				sum += taken(&file, &mut seen).unwrap_or(0);
+			}
+		}
+	}
+	sum
+}
+
 /// Counts a worktree. `others` are folders in it that are worktrees of their
 /// own, and `named` the names of more build folders. `None` once it is not
 /// wanted any more, and where the folder cannot be read.

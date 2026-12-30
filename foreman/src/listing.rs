@@ -153,6 +153,10 @@ fn about(path: &[&str]) -> Option<&'static str> {
 			"How much of its disk has to be free for a job to start there, in \
 			 GB; 0 for no matter how much."
 		}
+		["computers", _, "worktree_folders"] => {
+			"Whether each worktree has a folder of its own there. Off, all of a \
+			 project share one."
+		}
 		["open", "editor"] => "The program that files are opened with.",
 		["open", "with"] => "Programs for some files only.",
 		["open", "with", _] => "The program that such files are opened with.",

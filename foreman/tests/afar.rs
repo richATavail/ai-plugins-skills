@@ -670,6 +670,98 @@ fn a_job_needs_room_on_the_disk_there() {
 	assert!(text.contains(" free on its disk"), "{text}");
 }
 
+/// Where the person set it, each worktree has a folder of its own there, so that
+/// none undoes what another built, and the person deletes one when it is of no
+/// use any more.
+#[test]
+fn a_worktree_has_a_folder_of_its_own_there() {
+	let yard = Yard::new();
+	let own = yard.home().join(".claude/foreman.toml");
+	let set = fs::read_to_string(&own).expect("it reads");
+	let (code, text) = done(&mut yard.there("echo shared > built", &[]));
+	assert_eq!(code, 0, "{text}");
+	fs::write(&own, format!("{set}worktree_folders = true\n"))
+		.expect("it is written");
+	let other = yard.ground.worktree("other");
+	commit(&other, ".gitignore", "built\n");
+	commit(&yard.tree, ".gitignore", "built\n");
+	let run = |tree: &Path, line: &str| {
+		let words = ["run", "--anyway", "--piece", "W-01", "--as", "system"];
+		let mut words = words.to_vec();
+		words.extend(["--on", "pc", "--bring", "built", "--", "sh", "-c"]);
+		words.push(line);
+		done(&mut yard.foreman(tree, &words))
+	};
+	let build = "test ! -e built && pwd > built";
+	for tree in [&yard.tree, &other, &yard.ground.root] {
+		let (code, text) = run(tree, build);
+		assert_eq!(code, 0, "{text}");
+		assert!(text.contains("/built"), "{text}");
+	}
+	// Each finds its own again, and brings that.
+	let (code, text) = run(&yard.tree, "grep -q side built");
+	assert_eq!(code, 0, "{text}");
+	assert!(!text.contains("was not brought"), "{text}");
+	let folders = || {
+		let all = fs::read_dir(yard.mark("own/code")).expect("it reads");
+		let names = all.flatten().map(|it| it.file_name());
+		let mut names: Vec<String> =
+			names.filter_map(|it| it.into_string().ok()).collect();
+		names.sort();
+		names
+	};
+	let all = folders();
+	assert_eq!(all.len(), 3, "{all:?}");
+	let its = all
+		.iter()
+		.find(|it| it.contains("-treeside-"))
+		.expect("one is");
+
+	git(
+		&yard.ground.root,
+		&["worktree", "remove", "--force", "tree other"],
+	);
+	let clean = ["computer", "clean", "pc"];
+	let (code, text) = done(&mut yard.foreman(&yard.tree, &clean));
+	assert_eq!(code, 0, "{text}");
+	for name in &all {
+		assert!(text.contains(name.as_str()), "{text}");
+	}
+	assert_eq!(text.matches("which is gone here").count(), 1, "{text}");
+	assert!(!text.contains("no folder that foreman knows"), "{text}");
+	let one = ["computer", "clean", "pc", its];
+	let (code, text) = done(&mut yard.foreman(&yard.tree, &one));
+	assert_eq!(code, 1, "{text}");
+	assert!(text.contains("only the person says yes to that"), "{text}");
+	let text = in_terminal(&yard, &one, "no");
+	assert!(text.contains("Left as it is"), "{text}");
+	assert_eq!(folders(), all);
+	let text = in_terminal(&yard, &["computer", "clean", "pc", "x"], "y");
+	assert!(text.contains("no folder x on pc"), "{text}");
+
+	// Not while a job is in it.
+	let line = format!(
+		"touch {}; while [ ! -e {} ]; do sleep 0.1; done",
+		yard.mark("began").display(),
+		yard.mark("go").display()
+	);
+	let child = yard.there(&line, &[]).spawn().expect("it starts");
+	until("it began", || yard.mark("began").exists());
+	let text = in_terminal(&yard, &one, "y");
+	assert!(text.contains("still, or waits"), "{text}");
+	assert_eq!(folders(), all);
+	fs::write(yard.mark("go"), "").expect("it is written");
+	let (code, text) = ends(child);
+	assert_eq!(code, 0, "{text}");
+	let text = in_terminal(&yard, &one, "y");
+	assert!(text.contains("Deleted."), "{text}");
+	assert_eq!(folders().len(), 2);
+	// The next job makes it anew.
+	let (code, text) = run(&yard.tree, build);
+	assert_eq!(code, 0, "{text}");
+	assert_eq!(folders(), all);
+}
+
 /// Several commands are one job there, and those that failed are named.
 #[test]
 fn a_list_of_commands_runs_there() {
@@ -801,7 +893,8 @@ fn a_computer_is_added_and_removed_by_the_person_alone() {
 	assert_eq!(code, 0, "{text}");
 	assert!(text.contains("pc (pc): foreman "), "{text}");
 	// However full the disk is; it goes with the rest at the end.
-	fs::write(&own, format!("{}\nfree_disk_gb = 0\n", set.trim_end()))
+	let more = "free_disk_gb = 0\nworktree_folders = true";
+	fs::write(&own, format!("{}\n{more}\n", set.trim_end()))
 		.expect("it is written");
 	// What else runs here must not decide how this goes.
 	let there = home.join(".claude/foreman/there");
