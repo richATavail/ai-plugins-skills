@@ -227,6 +227,10 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 		session::find(asking.store.read(), &asking.session)?.is_some();
 	if (is_known && what != "ended") || matches!(what, "tool" | "turn" | "take")
 	{
+		let doing = whose.doing.filter(|_| what != "ended");
+		let seen = doing
+			.as_ref()
+			.and_then(|it| it.look(home, &asking.session, asking.now));
 		let write = asking.store.write()?;
 		session::seen(
 			&write,
@@ -240,8 +244,8 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 		if let Some(name) = its.and_then(running::Running::named) {
 			session::name(&write, &asking.session, name)?;
 		}
-		if let Some(doing) = whose.doing.filter(|_| what != "ended") {
-			crate::now::take(&write, &asking.session, &doing)?;
+		if let Some(doing) = doing {
+			crate::now::take(&write, &asking.session, &doing, seen.as_ref())?;
 		}
 		write.commit()?;
 	}

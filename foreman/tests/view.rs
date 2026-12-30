@@ -2256,6 +2256,32 @@ fn the_board_says_what_the_session_does_now() {
 	let runs = json!([{"id": "b1", "what": "Watch GitHub's tests"}]);
 	does(json!({"is_working": false, "since": at + 1, "runs": runs}));
 	shown.see("waits for: 2 agents, Watch GitHub's tests (8 min)");
+	// A turn that is open and only waits: what it started in this turn stands in
+	// the file that Claude Code keeps of the chat.
+	let now = jiff::Timestamp::now();
+	let chats = project.home().join(".claude/projects/app");
+	fs::create_dir_all(&chats).expect("it is made");
+	let rows = [
+		json!({"type": "assistant", "message": {"content": [
+			{"type": "tool_use", "id": "c1", "name": "Bash", "input":
+				{"command": "gh run watch", "description": "Release 0.12.0",
+				"run_in_background": true}}]}}),
+		json!({"type": "user", "timestamp": now.to_string(),
+			"message": {"content": [
+				{"type": "tool_result", "tool_use_id": "c1"}]},
+			"toolUseResult": {"backgroundTaskId": "b2"}}),
+	];
+	let rows = rows.map(|it| it.to_string()).join("\n");
+	fs::write(chats.join("one.jsonl"), rows).expect("it is written");
+	let now = now.as_millisecond();
+	does(
+		json!({"is_working": true, "since": now - 9000, "began": now - 9000,
+		"waits_since": now}),
+	);
+	shown.see("tests (8 min), Release 0.12.0 (");
+	does(json!({"is_working": true, "since": now - 9000,
+		"began": now - 9000}));
+	shown.see("Now  B Search · working, ");
 	project.ask(
 		"one",
 		"agents",

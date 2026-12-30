@@ -779,6 +779,40 @@ test('the program is told whether the session works, and what still runs when it
   expect((it.asks.at(-1)?.given['doing'] as { runs?: unknown }).runs).toBeUndefined()
 })
 
+test('a turn that only waits is told as such, and as work again once something came', async ($, on) => {
+  const it = world()
+  const clock = stand(on, it)
+  let comes = (): void => undefined
+  on('tool.call', { tool: 'Yield' }, async () => {
+    await new Promise<void>(resolve => {
+      comes = resolve
+    })
+    return { result: { content: '', eventCount: 1, remainingWakeCount: 0 } } as never
+  })
+  await start($)
+  const doing = async () => {
+    await clock.advance(TICK_MS)
+    return it.asks.at(-1)?.given['doing'] as { is_working: boolean; since: number; waits_since?: number }
+  }
+  const end = await turn($)
+  const before = await doing()
+  expect(before.waits_since).toBeUndefined()
+  // An agent's wait is not the session's.
+  const its = $.tool.call({ tool: 'Yield', agentId: 'a1' } as never)
+  expect((await doing()).waits_since).toBeUndefined()
+  comes()
+  await its
+  const waits = $.tool.call({ tool: 'Yield' } as never)
+  const waiting = await doing()
+  expect(waiting).toMatchObject({ is_working: true, since: before.since })
+  expect(waiting.waits_since! > before.since).toBe(true)
+  comes()
+  await waits
+  expect((await doing()).waits_since).toBeUndefined()
+  await end()
+  expect(await doing()).toMatchObject({ is_working: false })
+})
+
 test('a turn that a usage limit ends is told to the program, and one that begins after it', async ($, on) => {
   let orchestrates = false
   const it = world({ answer: what => (what === 'tick' ? { orchestrates, news: [] } : null) })

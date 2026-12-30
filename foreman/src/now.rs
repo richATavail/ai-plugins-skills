@@ -1,11 +1,14 @@
 //! What a session does now: the row it works on, whether it works or stopped,
 //! and what goes on without it.
 
+use std::path::Path;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 
 use crate::{
 	agent::Agent,
+	background::{self, Seen},
 	plan::{self, Look, RowLook},
 	session::Session,
 	text::{Moment, clip, counted, lasting, line},
@@ -36,6 +39,28 @@ pub struct Doing {
 	runs: Option<Vec<Told>>,
 	/// When the last turn began, as far as that is known.
 	began: Option<i64>,
+	/// Since when a turn that is open only waits for what runs in the
+	/// background.
+	waits_since: Option<i64>,
+}
+
+/// How long after a wait began it is looked up what runs, in milliseconds: what
+/// was started with it may be written down a moment later.
+const LOOKS_MS: i64 = 20_000;
+
+impl Doing {
+	/// What runs in the background of a turn that waits, where it is to be
+	/// looked up now. By itself, before the record is held: it reads a file.
+	#[must_use]
+	pub fn look(
+		&self,
+		home: &Path,
+		session: &str,
+		now: Moment,
+	) -> Option<Seen> {
+		let since = self.waits_since.filter(|_| self.is_working)?;
+		(now.0 - since < LOOKS_MS).then(|| background::look(home, session))
+	}
 }
 
 /// Something that ran when the session last stopped.
@@ -56,7 +81,9 @@ pub struct Now {
 	pub on: Option<String>,
 	/// Whether it works, and since when it does or does not.
 	pub turn: Option<(bool, Moment)>,
-	/// What ran in the background when it last stopped.
+	/// Since when its open turn only waits.
+	pub waits: Option<Moment>,
+	/// What ran in the background when it last stopped or waited.
 	pub runs: Vec<Run>,
 	/// How many agents of its are at work.
 	pub agents: usize,
@@ -69,26 +96,52 @@ pub struct Now {
 }
 
 /// Records what a session says it does. What still ran when it last stopped is
-/// kept while it works: it is told anew at the end of the turn.
+/// kept while it works: it is told anew at the end of the turn, or `seen` where
+/// it waits before that.
 ///
 /// # Errors
 /// That it could not be written.
-pub fn take(write: &Connection, session: &str, doing: &Doing) -> Result<()> {
+pub fn take(
+	write: &Connection,
+	session: &str,
+	doing: &Doing,
+	seen: Option<&Seen>,
+) -> Result<()> {
 	if let Some(began) = doing.began {
 		crate::waking::went_on(write, session, Moment(began))?;
 	}
+	for id in seen.into_iter().flat_map(|it| &it.ended) {
+		write.execute(
+			"DELETE FROM session_runs WHERE session = ?1 AND id = ?2",
+			[session, id],
+		)?;
+	}
+	for run in seen.into_iter().flat_map(|it| &it.runs) {
+		let at = run.at.map(|it| it.0);
+		// What was there before this turn is known by the end of the last one.
+		if at.zip(doing.began).is_some_and(|(at, began)| at < began) {
+			continue;
+		}
+		let at = at.or(doing.waits_since);
+		write.execute(
+			"INSERT OR IGNORE INTO session_runs (session, id, what, since)
+			 VALUES (?1, ?2, ?3, ?4)",
+			params![session, run.id, run.what, at.unwrap_or(doing.since)],
+		)?;
+	}
 	let is_known: bool = write.query_row(
 		"SELECT EXISTS (SELECT 1 FROM sessions WHERE id = ?1
-			AND is_working = ?2 AND turned_at = ?3)",
-		params![session, doing.is_working, doing.since],
+			AND is_working = ?2 AND turned_at = ?3 AND waits_since IS ?4)",
+		params![session, doing.is_working, doing.since, doing.waits_since],
 		|row| row.get(0),
 	)?;
 	if is_known {
 		return Ok(());
 	}
 	write.execute(
-		"UPDATE sessions SET is_working = ?2, turned_at = ?3 WHERE id = ?1",
-		params![session, doing.is_working, doing.since],
+		"UPDATE sessions SET is_working = ?2, turned_at = ?3, waits_since = ?4
+		 WHERE id = ?1",
+		params![session, doing.is_working, doing.since, doing.waits_since],
 	)?;
 	if doing.is_working {
 		return Ok(());
@@ -123,8 +176,8 @@ pub fn take(write: &Connection, session: &str, doing: &Doing) -> Result<()> {
 /// That it could not be written.
 pub fn forget(write: &Connection, session: &str) -> Result<()> {
 	write.execute(
-		"UPDATE sessions SET is_working = NULL, turned_at = NULL
-		 WHERE id = ?1",
+		"UPDATE sessions SET is_working = NULL, turned_at = NULL,
+			waits_since = NULL WHERE id = ?1",
 		[session],
 	)?;
 	write.execute("DELETE FROM session_runs WHERE session = ?1", [session])?;
@@ -138,8 +191,8 @@ pub fn forget(write: &Connection, session: &str) -> Result<()> {
 /// That it could not be written.
 pub fn forget_turn(write: &Connection, session: &str) -> Result<()> {
 	write.execute(
-		"UPDATE sessions SET is_working = NULL, turned_at = NULL
-		 WHERE id = ?1 AND is_working",
+		"UPDATE sessions SET is_working = NULL, turned_at = NULL,
+			waits_since = NULL WHERE id = ?1 AND is_working",
 		[session],
 	)?;
 	Ok(())
@@ -228,11 +281,12 @@ pub fn all(
 		if !crate::session::orchestrates(read, &session.id)? {
 			continue;
 		}
-		let turn: Option<(Option<bool>, Option<i64>)> = read
+		let turn: Option<(Option<bool>, Option<i64>, Option<i64>)> = read
 			.query_row(
-				"SELECT is_working, turned_at FROM sessions WHERE id = ?1",
+				"SELECT is_working, turned_at, waits_since FROM sessions
+				 WHERE id = ?1",
 				[&session.id],
-				|row| Ok((row.get(0)?, row.get(1)?)),
+				|row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
 			)
 			.optional()?;
 		let mut asked = read.prepare_cached(
@@ -252,7 +306,8 @@ pub fn all(
 			session: session.id.clone(),
 			on: on(read, project, &session.id, look)?,
 			turn: turn
-				.and_then(|(is_working, at)| is_working.zip(at.map(Moment))),
+				.and_then(|(is_working, at, _)| is_working.zip(at.map(Moment))),
+			waits: turn.and_then(|(.., waits)| waits).map(Moment),
 			runs,
 			agents: agents.iter().filter(is_its).count(),
 			workers: workers
@@ -278,7 +333,14 @@ impl Now {
 		self.on.is_some() || self.turn.is_some() || !self.left.is_empty()
 	}
 
-	/// What ran when it last stopped, each with how long it has been there.
+	/// Whether it works itself, and does not only wait.
+	#[must_use]
+	pub fn is_working(&self) -> bool {
+		self.waits.is_none()
+			&& self.turn.is_some_and(|(is_working, _)| is_working)
+	}
+
+	/// What ran when it last stopped or waited, each with how long it has been there.
 	#[must_use]
 	pub fn runs_in_words(&self, now: Moment) -> Option<String> {
 		let runs: Vec<String> = self
@@ -297,7 +359,7 @@ impl Now {
 	#[must_use]
 	pub fn doing(&self, questions: usize, now: Moment) -> Option<String> {
 		let (is_working, since) = self.turn?;
-		if is_working {
+		if is_working && self.waits.is_none() {
 			let since = lasting(now.seconds_since(since));
 			return Some(format!("working, {since}"));
 		}
@@ -316,6 +378,11 @@ impl Now {
 		waits.extend(self.runs_in_words(now));
 		if !waits.is_empty() {
 			return Some(format!("waits for: {}{asks}", waits.join(", ")));
+		}
+		// What for is not known, but that it does nothing meanwhile is.
+		if let Some(since) = self.waits {
+			let since = lasting(now.seconds_since(since));
+			return Some(format!("waits, {since}{asks}"));
 		}
 		let wakes = self
 			.wakes

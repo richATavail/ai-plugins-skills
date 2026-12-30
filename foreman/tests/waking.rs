@@ -292,6 +292,7 @@ fn the_board_says_when_a_session_wakes() {
 		session: "one".into(),
 		on: None,
 		turn: Some((false, at(0))),
+		waits: None,
 		runs: Vec::new(),
 		agents: 0,
 		workers: 0,
@@ -303,4 +304,11 @@ fn the_board_says_when_a_session_wakes() {
 	assert_eq!(now.doing(0, at(1)), Some(words));
 	now.turn = Some((true, at(0)));
 	assert_eq!(now.doing(0, at(1)).as_deref(), Some("working, 1 min"));
+	assert!(now.is_working());
+	// It waits, and nothing is known that it waits for.
+	now.waits = Some(at(3));
+	assert_eq!(now.doing(0, at(5)).as_deref(), Some("waits, 2 min"));
+	now.agents = 1;
+	assert_eq!(now.doing(0, at(5)).as_deref(), Some("waits for: 1 agent"));
+	assert!(!now.is_working());
 }

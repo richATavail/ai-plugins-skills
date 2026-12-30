@@ -833,7 +833,7 @@ fn the_page_says_what_the_session_is_at() {
 		{"what": "ended", "id": "a1", "how": "completed", "has_reported": true},
 	]});
 	desk.ask("agents", &told).expect("it is told");
-	let ran = "A Refunds · ran when you last stopped: \
+	let ran = "A Refunds · ran when you last stopped or waited: \
 	           Watch the tests W-09 landed (8 min)";
 	// One at work leaves nothing behind.
 	assert_eq!(under(&desk.page(), "now"), [ran]);

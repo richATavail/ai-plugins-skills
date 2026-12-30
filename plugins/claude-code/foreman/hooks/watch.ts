@@ -43,8 +43,8 @@ export const isEmptyWait = (status: string, text: string): boolean => status ===
 /** Whether an agent handed in while something that it started in the background still runs. */
 export const hasLeft = ({ status, taskStatus }: Pick<Listed, 'status' | 'taskStatus'>): boolean => status === 'waiting' && taskStatus === 'completed'
 
-/** What a session does: whether a turn of it runs, since when, and what still ran when it stopped. */
-export type Doing = { is_working: boolean; since: number; began?: number; runs?: { id: string; what: string }[] }
+/** What a session does: whether a turn of it runs, since when, since when that only waits, and what still ran when it stopped. */
+export type Doing = { is_working: boolean; since: number; began?: number; waits_since?: number; runs?: { id: string; what: string }[] }
 
 /** The most of what still runs that is passed on. */
 const MOST_RUNS = 20

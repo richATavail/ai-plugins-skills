@@ -118,7 +118,7 @@ should have had, or with one that failed, the session is asked once why, and its
 - **The tabs at the top** are foreman, the ledger, the reviews, and [programs of your own](#other-programs-as-tabs): `]` goes to
   the next and `[` to the one before, or click one. What you typed, selected and scrolled is kept in each.
 - **The line "Now"** says what the coordinating session is at: the [row of the plan](#the-plan) it works on, and whether it is
-  working, waits for something, or stopped. It waits for its agents and for commands that run in the background, such as one that
+  working, waits for something, or stopped. It may wait with its turn still open. It waits for its agents and for commands that run in the background, such as one that
   watches GitHub's tests, each with how long it has been there. Below it stands an agent that handed in while something of its
   still runs. Claude Code tells foreman of these, and at times goes on listing a command that is over: a very high age is a sign
   of that. With several sessions there is a line for each.

@@ -472,7 +472,8 @@ fn now_lines(state: &State) -> Vec<String> {
 		return Vec::new();
 	};
 	let runs = own.runs_in_words(state.now);
-	let runs = runs.map(|it| format!("ran when you last stopped: {it}"));
+	let runs =
+		runs.map(|it| format!("ran when you last stopped or waited: {it}"));
 	let first: Vec<String> = own.on.iter().cloned().chain(runs).collect();
 	let first = (!first.is_empty()).then(|| first.join(" · "));
 	first

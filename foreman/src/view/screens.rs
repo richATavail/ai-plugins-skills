@@ -1187,8 +1187,7 @@ fn now_on(found: &Found, is_low: bool) -> Vec<Row> {
 			if left.len() > without {
 				left.push(muted(" · "));
 			}
-			let is_working = it.turn.is_some_and(|(is_working, _)| is_working);
-			left.push(match (is_working, asked) {
+			left.push(match (it.is_working(), asked) {
 				(true, _) => part(words, &[Tag::Running]),
 				(false, 0) => muted(words),
 				(false, _) => part(words, &[Tag::Waiting]),

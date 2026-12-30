@@ -130,6 +130,7 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		(12, "ALTER TABLE jobs DROP COLUMN session;".to_owned()),
 		(13, String::new()),
 		(14, String::new()),
+		(15, String::new()),
 	] {
 		let ground = Ground::new();
 		drop(ground.store());
@@ -141,9 +142,15 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		} else {
 			""
 		};
-		raw.execute_batch(&format!(
+		let fifteenth = if version < 15 {
 			"DROP TABLE step_reports; DROP INDEX agents_on;
-			 ALTER TABLE agents DROP COLUMN began_tree; {fourteenth} {without}
+			 ALTER TABLE agents DROP COLUMN began_tree;"
+		} else {
+			""
+		};
+		raw.execute_batch(&format!(
+			"ALTER TABLE sessions DROP COLUMN waits_since;
+			 {fifteenth} {fourteenth} {without}
 			 INSERT INTO agents (id, project, session, title, task, began_at,
 				seen_at) VALUES ('a', 'p', 's', 'Do it', 'It', 1, 1);
 			 PRAGMA user_version = {version};"

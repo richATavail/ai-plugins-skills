@@ -770,6 +770,19 @@ export const register: Register = on => {
   on('tool.call', { tool: /^mcp__foreman__follow_up$/ }, async ($, e) => serve($, 'follow_up', e))
   on('tool.call', { tool: /^mcp__foreman__plan$/ }, async ($, e) => serve($, 'plan', e))
   on('tool.call', { tool: /^mcp__foreman__compact$/ }, async ($, e) => serve($, 'compact', e))
+  // The session waits for what runs in the background, with its turn open. Only listened to.
+  on('tool.call', { tool: 'Yield' }, async ($, e, next) => {
+    if (e.agentId !== undefined || doing?.is_working !== true) return next(e)
+    const { waits_since: _before, ...working } = doing
+    const waiting: Doing = { ...working, waits_since: await $.clock.now() }
+    doing = waiting
+    try {
+      return await next(e)
+    } finally {
+      // Its turn may have ended meanwhile, and another begun.
+      if (doing === waiting) doing = working
+    }
+  })
   // This one is only listened to: the call goes through as it is.
   on('tool.call', { tool: /^mcp__adversarial-review__review_run$/ }, async ($, e, next) => {
     const done = await next(e)

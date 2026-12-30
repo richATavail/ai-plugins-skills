@@ -45,6 +45,7 @@ pub mod agent;
 pub mod agent_notes;
 pub mod approval;
 pub mod ask;
+pub mod background;
 pub mod cleanup;
 pub mod code;
 pub mod computer;

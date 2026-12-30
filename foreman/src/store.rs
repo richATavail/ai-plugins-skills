@@ -271,7 +271,7 @@ PRAGMA user_version = 1;
 /// using the record: that of the last upgrade that did more than add. One that
 /// does more has to name its own, or older programs would write what no longer
 /// fits.
-const UPGRADES: [&str; 14] = [
+const UPGRADES: [&str; 15] = [
 	"
 ALTER TABLE agents ADD COLUMN tokens INTEGER;
 ALTER TABLE agents ADD COLUMN window INTEGER;
@@ -518,6 +518,10 @@ CREATE INDEX step_reports_of ON step_reports (project, piece);
 ALTER TABLE agents ADD COLUMN began_tree TEXT;
 CREATE INDEX agents_on ON agents (project, piece);
 PRAGMA user_version = 15;
+",
+	"
+ALTER TABLE sessions ADD COLUMN waits_since INTEGER;
+PRAGMA user_version = 16;
 ",
 ];
 
