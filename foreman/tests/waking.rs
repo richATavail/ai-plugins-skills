@@ -6,7 +6,7 @@ mod common;
 use std::fs;
 
 use common::Ground;
-use foreman::ask;
+use foreman::{ask, now::Now, text::Moment};
 use serde_json::{Value, json};
 
 /// A minute, in milliseconds.
@@ -239,4 +239,25 @@ fn it_goes_to_whoever_takes_over_the_work() {
 	let news = desk.news("two");
 	assert!(news.contains("Look at the queue"), "{news}");
 	assert!(!news.contains("cut you off"), "{news}");
+}
+
+/// The person sees on the board when it goes on, but not while it works.
+#[test]
+fn the_board_says_when_a_session_wakes() {
+	let at = |minutes: i64| Moment(1_798_000_000_000 + minutes * MINUTE);
+	let mut now = Now {
+		session: "one".into(),
+		on: None,
+		turn: Some((false, at(0))),
+		runs: Vec::new(),
+		agents: 0,
+		workers: 0,
+		left: Vec::new(),
+		wakes: Some(at(300)),
+	};
+	let words =
+		format!("stopped {}, wakes {}", at(0).label(at(1)), at(300).full());
+	assert_eq!(now.doing(0, at(1)), Some(words));
+	now.turn = Some((true, at(0)));
+	assert_eq!(now.doing(0, at(1)).as_deref(), Some("working, 1 min"));
 }
