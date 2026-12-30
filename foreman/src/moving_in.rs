@@ -19,6 +19,7 @@ use crate::{
 	text::line,
 	there::{self, Ask, Hello},
 	trouble::{Result, Trouble, refused},
+	worktrees::on_disk,
 };
 
 /// Where foreman goes, from the person's folder there on.
@@ -231,6 +232,7 @@ pub fn look(
 			name: name.to_owned(),
 			ssh: address.to_owned(),
 			program: there,
+			free_disk_gb: None,
 		},
 		folder: folder.to_owned(),
 		system,
@@ -416,12 +418,18 @@ pub fn list(home: &Path) -> String {
 	let one = |it: &Computer| {
 		let how = if it.is_whole() {
 			match answers(it) {
-				Ok(hello) => format!(
-					"foreman {} answers, {} of {} free",
-					line(&hello.version),
-					crate::cleanup::size(hello.room.free),
-					crate::cleanup::size(hello.room.memory)
-				),
+				Ok(hello) => {
+					let disk = hello.room.disk.map(|it| {
+						format!(", {} free on its disk", on_disk(it))
+					});
+					format!(
+						"foreman {} answers, {} of {} memory free{}",
+						line(&hello.version),
+						crate::cleanup::size(hello.room.free),
+						crate::cleanup::size(hello.room.memory),
+						disk.unwrap_or_default()
+					)
+				}
 				Err(why) => why.to_string(),
 			}
 		} else {
@@ -539,7 +547,7 @@ impl Leaving {
 /// The settings without a computer.
 fn without(text: &str, name: &str) -> Result<String> {
 	let mut after = text.to_owned();
-	for key in ["ssh", "program"] {
+	for key in ["ssh", "program", "free_disk_gb"] {
 		let path = ["computers", name, key].map(str::to_owned);
 		let has = after.parse::<toml::Table>().is_ok_and(|all| {
 			let its = all.get("computers").and_then(|it| it.get(name));

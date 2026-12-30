@@ -33,6 +33,7 @@ use crate::{
 	store::Store,
 	text::Moment,
 	trouble::{Result, Trouble, refused},
+	worktrees::size,
 };
 
 /// The form of what is asked and answered. Two programs that differ in it do
@@ -148,6 +149,10 @@ pub struct Room {
 	pub free: u64,
 	/// Its cores.
 	pub cores: u64,
+	/// How much is free on the disk that the code goes to, in bytes. It is told
+	/// only with [`Hello`], and by no foreman before 0.10.0.
+	#[serde(default)]
+	pub disk: Option<u64>,
 }
 
 /// How a job stands.
@@ -669,7 +674,10 @@ fn answer(own: &Path, asked: &str, room: Room) -> Result<serde_json::Value> {
 				version: env!("CARGO_PKG_VERSION").to_owned(),
 				sum: program.unwrap_or_default(),
 				system: format!("{}-{}", env::consts::OS, env::consts::ARCH),
-				room,
+				room: Room {
+					disk: size::left(own),
+					..room
+				},
 			})
 		}
 		Ask::Code { project, commit } => {
@@ -706,6 +714,7 @@ pub fn serve() -> Result<()> {
 			memory: used.map_or(0, |it| it.total),
 			free: used.map_or(0, |it| it.free),
 			cores: processes::cores(),
+			disk: None,
 		};
 		let said = match answer(&own, &asked, room) {
 			Ok(it) => Said::Ok(it),

@@ -85,13 +85,25 @@ pub fn keep(home: &Path, folder: &str, size: Size) {
 /// How much is free on the disk that a folder is on, in words.
 #[must_use]
 pub fn free(folder: &Path) -> Option<String> {
+	let told = available(folder);
+	Some(free_words(unused(folder).or(told)?, told))
+}
+
+/// How much of the disk that a folder is on nothing uses, in bytes; `None`
+/// where the system does not tell.
+#[must_use]
+pub fn left(folder: &Path) -> Option<u64> {
+	unused(folder).or_else(|| available(folder))
+}
+
+/// What the system tells of the room on the disk that a folder is on, in bytes.
+fn available(folder: &Path) -> Option<u64> {
 	let disks = Disks::new_with_refreshed_list().ok()?;
 	let on = disks
 		.iter()
 		.filter(|it| folder.starts_with(it.mount_point()))
 		.max_by_key(|it| it.mount_point().components().count());
-	let told = on.map(sysinfo::Disk::available_space);
-	Some(free_words(unused(folder).or(told)?, told))
+	on.map(sysinfo::Disk::available_space)
 }
 
 /// Says how much is unused, and how much the system tells of where that is much

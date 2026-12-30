@@ -461,8 +461,14 @@ foreman run --on windows --piece W-09 --as system -- cargo test
 - **The files of the folder here are sent by themselves,** also those that are not committed, and the result counts for exactly them. What
   git does not know is not sent, and foreman says which files those are. There is one folder there for each project, which all
   its worktrees share. It is kept, so what a build left out of git stays, and the next one is quicker. Removing a worktree here changes
-  nothing there. foreman does not look at the disk space there: the first build needs as much as a whole one does here. Only the files are sent, not the history. What git keeps elsewhere is not: files of Git LFS come as
+  nothing there. Only the files are sent, not the history. What git keeps elsewhere is not: files of Git LFS come as
   their pointers, and submodules stay empty.
+- **Git is used there only in foreman's own folder,** `code` beside its program. There it makes an empty repository for each project, takes in
+  the files that are sent, puts them in place and removes those that no longer belong there. It makes no commit there, knows no remote and
+  pushes nothing. foreman has git do nothing in a repository of yours there, and changes none of your git settings. Your git here makes one commit without a
+  past of the files that are sent, on no branch.
+- **A job needs room on the disk there:** where less than 10 GB are free, nothing is sent, and foreman says so. It deletes nothing by itself. `free_disk_gb` under the computer
+  in `~/.claude/foreman.toml` sets another number, 0 for no matter how much. The first build needs as much as a whole one does here.
 - **The command runs in the same folder of the project** as the one you order it in.
 - **The job goes on when the connection is cut,** or when your Mac sleeps or restarts. The view says since when there is no answer, and foreman asks again until
   there is one. A stop that you ask for meanwhile is carried out then.

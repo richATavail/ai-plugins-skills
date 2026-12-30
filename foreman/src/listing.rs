@@ -149,6 +149,10 @@ fn about(path: &[&str]) -> Option<&'static str> {
 			"By what name SSH reaches another computer of yours."
 		}
 		["computers", _, "program"] => "Where foreman stands there.",
+		["computers", _, "free_disk_gb"] => {
+			"How much of its disk has to be free for a job to start there, in \
+			 GB; 0 for no matter how much."
+		}
 		["open", "editor"] => "The program that files are opened with.",
 		["open", "with"] => "Programs for some files only.",
 		["open", "with", _] => "The program that such files are opened with.",

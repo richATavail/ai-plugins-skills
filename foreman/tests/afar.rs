@@ -98,7 +98,8 @@ impl Yard {
 		}
 		let yard = Self { ground, tree, far };
 		let settings = format!(
-			"{ALONE}\n[computers.pc]\nssh = \"pc\"\nprogram = \"{}\"\n",
+			"{ALONE}\n[computers.pc]\nssh = \"pc\"\nprogram = \"{}\"\n\
+			 free_disk_gb = 0\n",
 			program.display()
 		);
 		fs::write(yard.home().join(".claude/foreman.toml"), settings)
@@ -639,6 +640,36 @@ fn a_job_is_begun_there_with_its_own_code_and_begun_again() {
 	until("it is done", || yard.mark("five").exists());
 }
 
+/// Where the disk there is too full nothing is sent, and it is said why.
+#[test]
+fn a_job_needs_room_on_the_disk_there() {
+	let yard = Yard::new();
+	let own = yard.home().join(".claude/foreman.toml");
+	let set = fs::read_to_string(&own).expect("it reads");
+	let least = |gb: &str| {
+		let set = set.replace("free_disk_gb = 0", gb);
+		fs::write(&own, set).expect("it is written");
+	};
+	least("free_disk_gb = 9000000");
+	let (code, text) = done(&mut yard.there("true", &[]));
+	assert_ne!(code, 0, "{text}");
+	let text: Vec<&str> = text.split_whitespace().collect();
+	let text = text.join(" ");
+	assert!(text.contains("a job there needs 9000000 GB"), "{text}");
+	assert!(text.contains("free_disk_gb under [computers.pc]"), "{text}");
+	assert!(!yard.mark("own/code").exists(), "nothing was sent");
+	least("free_disk_gb = -1");
+	let settings = ["settings"];
+	let (_, text) = done(&mut yard.foreman(&yard.tree, &settings));
+	assert!(text.contains("free_disk_gb = 10\n"), "{text}");
+	assert!(text.contains("has to be a whole number"), "{text}");
+	least("free_disk_gb = 0");
+	let (code, text) = done(&mut yard.there("true", &[]));
+	assert_eq!(code, 0, "{text}");
+	let (_, text) = done(&mut yard.foreman(&yard.tree, &["computer"]));
+	assert!(text.contains(" free on its disk"), "{text}");
+}
+
 /// Several commands are one job there, and those that failed are named.
 #[test]
 fn a_list_of_commands_runs_there() {
@@ -769,6 +800,9 @@ fn a_computer_is_added_and_removed_by_the_person_alone() {
 	let (code, text) = done(&mut yard.foreman(&yard.tree, &["computer"]));
 	assert_eq!(code, 0, "{text}");
 	assert!(text.contains("pc (pc): foreman "), "{text}");
+	// However full the disk is; it goes with the rest at the end.
+	fs::write(&own, format!("{}\nfree_disk_gb = 0\n", set.trim_end()))
+		.expect("it is written");
 	// What else runs here must not decide how this goes.
 	let there = home.join(".claude/foreman/there");
 	fs::create_dir_all(there.join(".claude")).expect("it is made");

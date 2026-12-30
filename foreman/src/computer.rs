@@ -21,7 +21,8 @@ use crate::{
 	git,
 	text::{Moment, line},
 	there::{self, Ask, Hello, Said},
-	trouble::{Result, Trouble},
+	trouble::{Result, Trouble, refused},
+	worktrees::on_disk,
 };
 
 /// What SSH is told each time: to ask nobody anything, to end by itself when
@@ -46,7 +47,13 @@ pub struct Computer {
 	pub ssh: String,
 	/// The program there, as its shell takes it.
 	pub program: String,
+	/// How much of its disk has to be free for a job to start there, in GB,
+	/// where the person said so; 0 for no matter how much.
+	pub free_disk_gb: Option<u64>,
 }
+
+/// How much of the disk there has to be free where nobody said, in GB.
+pub const FREE_DISK_GB: u64 = 10;
 
 impl Computer {
 	/// Whether a word may be handed to SSH as a computer: it must be read as
@@ -74,6 +81,27 @@ impl Computer {
 	#[must_use]
 	pub const fn is_whole(&self) -> bool {
 		!self.ssh.is_empty() && !self.program.is_empty()
+	}
+
+	/// Refuses a job where too little is free on the disk there.
+	///
+	/// # Errors
+	/// That it is so. One that does not tell is not held up.
+	pub fn assert_has_disk(&self, room: there::Room) -> Result<()> {
+		let least = self.free_disk_gb.unwrap_or(FREE_DISK_GB);
+		match room.disk {
+			Some(free) if free < least.saturating_mul(1_000_000_000) => {
+				refused(format!(
+					"{name} has {} free on its disk, and a job there needs {least} \
+					 GB: nothing was sent, and nothing deleted. The person can make \
+					 room there, or set another free_disk_gb under \
+					 [computers.{name}] in ~/.claude/foreman.toml",
+					on_disk(free),
+					name = self.name,
+				))
+			}
+			_ => Ok(()),
+		}
 	}
 
 	/// The words that begin a call of `ssh` or `sftp`.
@@ -167,6 +195,7 @@ pub fn seen(read: &Connection) -> Result<Vec<Seen>> {
 				memory: count(4)?,
 				free: count(5)?,
 				cores: count(6)?,
+				disk: None,
 			},
 		})
 	})?;

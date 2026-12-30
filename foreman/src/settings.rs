@@ -13,7 +13,7 @@ use toml::{Table, Value};
 use tool_screen::settings::{Given, Origin, change, flat};
 
 use crate::{
-	computer::Computer,
+	computer::{Computer, FREE_DISK_GB},
 	editor::{Wish, Wishes, is_known},
 	git,
 	kind::{Kind, Step},
@@ -378,6 +378,17 @@ impl Reading<'_> {
 		let mut wrong = Vec::new();
 		for (key, value) in table {
 			let text = value.as_str().map(str::to_owned);
+			if key == "free_disk_gb" {
+				let count = value.as_integer();
+				match count.and_then(|it| u64::try_from(it).ok()) {
+					Some(it) => one.free_disk_gb = Some(it),
+					None => wrong.push(format!(
+						"computers.{name}.free_disk_gb has to be a whole number, \
+						 0 for no matter how much"
+					)),
+				}
+				continue;
+			}
 			match (key.as_str(), text) {
 				("ssh", Some(it)) if Computer::is_address(&it) => one.ssh = it,
 				("ssh", _) => wrong.push(format!(
@@ -844,7 +855,11 @@ impl Settings {
 				Value::from(it.program.as_str()),
 			);
 			let name = &it.name;
-			format!("\n[computers.{name}]\nssh = {ssh}\nprogram = {program}")
+			let least = it.free_disk_gb.unwrap_or(FREE_DISK_GB);
+			format!(
+				"\n[computers.{name}]\nssh = {ssh}\nprogram = {program}\n\
+				 free_disk_gb = {least}"
+			)
 		}));
 		lines.extend(self.screens.iter().map(|it| {
 			let name = Value::from(it.name.as_str());

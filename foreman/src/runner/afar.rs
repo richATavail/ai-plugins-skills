@@ -194,6 +194,7 @@ impl Running {
 							continue;
 						}
 					}
+					computer.assert_has_disk(hello.room)?;
 					return Ok(Ok(line));
 				}
 				Err(Lost::No(why)) => {
