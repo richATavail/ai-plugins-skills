@@ -243,6 +243,27 @@ fn many_branches_of_one_chat_are_worked_out_at_once() {
 	assert!(begun.elapsed() < std::time::Duration::from_secs(20));
 }
 
+/// Each went on the one before it, and so on all of them, with a compaction of
+/// its own.
+#[test]
+fn a_long_chain_of_branches_is_worked_out_at_once() {
+	let desk = Desk::new("");
+	let mut before = String::new();
+	for at in 0..25_u32 {
+		std::thread::sleep(std::time::Duration::from_millis(2));
+		let next = desk.chat(&format!("link-{at}"));
+		next.write(&before);
+		let line = next.line(&format!("m{at}"), OPUS, &today(), 50);
+		next.write(&line);
+		before += &line;
+		let count = f64::from(at + 1);
+		next.ends(3.0 * count, OPUS, (150, 3.0));
+	}
+	let begun = std::time::Instant::now();
+	assert_eq!(desk.month(), "$76.00");
+	assert!(begun.elapsed() < std::time::Duration::from_secs(20));
+}
+
 /// A branch that is open says what it cost since it was opened, which has
 /// nothing of the chat that it went on.
 #[test]

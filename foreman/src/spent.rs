@@ -603,66 +603,97 @@ struct Shared {
 	rest: i64,
 }
 
-/// What a chat shares with others, but for those that are looked at already: the
-/// last of `path` is the chat.
-fn shared(write: &Connection, path: &[&str]) -> Result<Shared> {
-	let chat = path.last().copied().unwrap_or_default();
-	let mut asked = write.prepare_cached(
-		"SELECT of, is_back, COALESCE((SELECT MIN(at) - 1 FROM answers
-				JOIN spent ON spent = spent.id
-				WHERE chat = of AND agent = '' AND at > until), ?2)
-		 FROM copies WHERE chat = ?1",
-	)?;
-	// Until its next answer: its agents may have answered later than it did.
-	let others = asked
-		.query_map(params![chat, OPEN], |row| {
-			Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-		})?
-		.collect::<rusqlite::Result<Vec<(String, bool, i64)>>>()?;
-	let mut all = Shared::default();
-	for (of, is_back, at) in others {
-		if path.contains(&&*of) {
-			continue;
-		}
-		let on = [path, &[&*of]].concat();
-		all.answers = all.answers.saturating_add(until(write, &of, at)?);
-		let mut rest = rest_of(write, &on, at)?;
-		// Where it said no total by then, it is not known how much of its rest
-		// is from before: better too little than twice.
-		if rest.is_none() && !is_back {
-			rest = rest_of(write, &on, OPEN)?;
-		}
-		all.rest = all.rest.saturating_add(rest.unwrap_or(0));
-	}
-	Ok(all)
+/// Works out what chats have in no answer. Each may have gone on several others,
+/// which did so themselves: what was worked out once is kept.
+struct Weigher<'a> {
+	/// The sums.
+	write: &'a Connection,
+	/// What chats share with those that they went on.
+	shared: HashMap<String, Shared>,
+	/// What they had in no answer by a moment.
+	rests: HashMap<(String, i64), Option<i64>>,
 }
 
-/// What a chat cost until a moment that is in no answer; `None` where it said no
-/// total by then. The chat is the last of `path`; see [`shared`].
-///
-/// The total of a chat that went on another has what that cost, with its rest.
-/// One that began to count anew has less, which says nothing. So the most that
-/// there ever was counts.
-fn rest_of(write: &Connection, path: &[&str], by: i64) -> Result<Option<i64>> {
-	let chat = path.last().copied().unwrap_or_default();
-	let mut asked = write.prepare_cached(
-		"SELECT at, amount FROM totals WHERE chat = ?1 AND since <= ?2",
-	)?;
-	let totals = asked
-		.query_map(params![chat, by], |row| Ok((row.get(0)?, row.get(1)?)))?
-		.collect::<rusqlite::Result<Vec<(i64, i64)>>>()?;
-	if totals.is_empty() {
-		return Ok(None);
+impl Weigher<'_> {
+	/// What a chat shares with others. For the one that is asked for this counts
+	/// also what others have that went on it, of whom some may be older in
+	/// truth; for one on the way to it, only those that it went on itself.
+	fn shared(&mut self, chat: &str, is_asked_for: bool) -> Result<Shared> {
+		if !is_asked_for {
+			if let Some(known) = self.shared.get(chat) {
+				return Ok(*known);
+			}
+			// Two may each have a part of the other: that ends here.
+			self.shared.insert(chat.to_owned(), Shared::default());
+		}
+		let mut asked = self.write.prepare_cached(
+			"SELECT of, is_back, COALESCE((SELECT MIN(at) - 1 FROM answers
+					JOIN spent ON spent = spent.id
+					WHERE chat = of AND agent = '' AND at > until), ?2)
+			 FROM copies WHERE chat = ?1",
+		)?;
+		// Until its next answer: its agents may have answered later than it did.
+		let others = asked
+			.query_map(params![chat, OPEN], |row| {
+				Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+			})?
+			.collect::<rusqlite::Result<Vec<(String, bool, i64)>>>()?;
+		let mut all = Shared::default();
+		for (of, is_back, at) in others {
+			let answers = until(self.write, &of, at)?;
+			all.answers = all.answers.saturating_add(answers);
+			if is_back && !is_asked_for {
+				continue;
+			}
+			let mut rest = self.rest_by(&of, at)?;
+			// Where it said no total by then, it is not known how much of its
+			// rest is from before: better too little than twice.
+			if rest.is_none() && !is_back {
+				rest = self.rest_by(&of, OPEN)?;
+			}
+			all.rest = all.rest.saturating_add(rest.unwrap_or(0));
+		}
+		if !is_asked_for {
+			self.shared.insert(chat.to_owned(), all);
+		}
+		Ok(all)
 	}
-	let shared = shared(write, path)?;
-	let mut most = 0;
-	for (at, amount) in totals {
-		let known = until(write, chat, at)?
-			.saturating_add(shared.answers)
-			.saturating_add(shared.rest);
-		most = most.max(amount.saturating_sub(known));
+
+	/// What a chat on the way had in no answer by a moment; `None` where it said
+	/// no total by then.
+	fn rest_by(&mut self, chat: &str, by: i64) -> Result<Option<i64>> {
+		let key = (chat.to_owned(), by);
+		if let Some(known) = self.rests.get(&key) {
+			return Ok(*known);
+		}
+		let shared = self.shared(chat, false)?;
+		let rest = self.rest(chat, by, shared)?;
+		self.rests.insert(key, rest);
+		Ok(rest)
 	}
-	Ok(Some(most))
+
+	/// What a chat cost until a moment that is in no answer, by what it shares
+	/// with others; `None` where it said no total by then.
+	///
+	/// The total of a chat that went on another has what that cost, with its
+	/// rest. One that began to count anew has less, which says nothing. So the
+	/// most that there ever was counts.
+	fn rest(&self, chat: &str, by: i64, shared: Shared) -> Result<Option<i64>> {
+		let mut asked = self.write.prepare_cached(
+			"SELECT at, amount FROM totals WHERE chat = ?1 AND since <= ?2",
+		)?;
+		let totals = asked
+			.query_map(params![chat, by], |row| Ok((row.get(0)?, row.get(1)?)))?
+			.collect::<rusqlite::Result<Vec<(i64, i64)>>>()?;
+		let mut most = None;
+		for (at, amount) in totals {
+			let known = until(self.write, chat, at)?
+				.saturating_add(shared.answers)
+				.saturating_add(shared.rest);
+			most = most.max(Some(amount.saturating_sub(known).max(0)));
+		}
+		Ok(most)
+	}
 }
 
 /// Works out what the totals of chats have more than their answers, once all
@@ -677,12 +708,17 @@ fn weigh(write: &Connection) -> Result<()> {
 	let chats = asked
 		.query_map([], |row| row.get(0))?
 		.collect::<rusqlite::Result<Vec<String>>>()?;
+	let mut weigher = Weigher {
+		write,
+		shared: HashMap::new(),
+		rests: HashMap::new(),
+	};
 	for chat in chats {
-		let rest = rest_of(write, &[&chat], OPEN)?.unwrap_or(0);
-		let elsewhere = shared(write, &[&chat])?.answers;
+		let shared = weigher.shared(&chat, true)?;
+		let rest = weigher.rest(&chat, OPEN, shared)?.unwrap_or(0);
 		write.execute(
 			"UPDATE chats SET rest = ?2, elsewhere = ?3 WHERE id = ?1",
-			params![chat, rest, elsewhere],
+			params![chat, rest, shared.answers],
 		)?;
 	}
 	write.execute("UPDATE totals SET is_new = 0 WHERE is_new", [])?;

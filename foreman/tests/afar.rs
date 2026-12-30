@@ -1265,13 +1265,13 @@ fn a_program_of_the_same_name_is_not_replaced() {
 	fs::write(yard.home().join(".claude/foreman.toml"), ALONE)
 		.expect("it is written");
 	let program = env!("CARGO_BIN_EXE_foreman");
-	let own = yard.mark("home").join("bin/foreman");
+	let own = yard.mark("home").join("bin/Foreman");
 	fs::create_dir_all(own.parent().expect("it is in one")).expect("made");
 	fs::write(&own, "mine").expect("it is written");
 	let add = ["computer", "add", "pc", "pc", "--program", program];
 	let into = [&add[..], &["--folder", "bin"]].concat();
 	let text = in_terminal(&yard, &into, "y");
-	assert!(text.contains("holds foreman already"), "{text}");
+	assert!(text.contains("holds Foreman already"), "{text}");
 	assert_eq!(fs::read_to_string(&own).expect("it reads"), "mine");
 }
 

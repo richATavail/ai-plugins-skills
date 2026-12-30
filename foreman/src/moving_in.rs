@@ -239,6 +239,8 @@ pub fn look(
 		let listed = sftp(address, &[format!("-ls -1a {folder}")])?;
 		let own = ["foreman", "foreman.exe"];
 		let lies_there = |it: &String| {
+			// Many disks take Foreman for foreman.
+			let it = it.to_lowercase();
 			own.iter().any(|own| {
 				it.strip_prefix(own)
 					.is_some_and(|it| ["", ".old", ".new"].contains(&it))
