@@ -494,6 +494,7 @@ PRAGMA user_version = 13;
 	"
 ALTER TABLE agents ADD COLUMN kind TEXT;
 ALTER TABLE agents ADD COLUMN parent TEXT;
+ALTER TABLE cost_seen ADD COLUMN since INTEGER;
 PRAGMA user_version = 14;
 ",
 ];

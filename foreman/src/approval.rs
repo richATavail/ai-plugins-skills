@@ -82,12 +82,26 @@ impl Approval {
 				}
 			}
 		}
-		// A piece or a ticket that is not known may be open.
-		let is_unknown = words.iter().any(|it| {
-			is_like_a_name(it)
-				&& **it != self.decision
-				&& found.iter().all(|(name, _)| name != it)
-		});
+		// A piece or a ticket that is not known may be open. A tracker's own form,
+		// `#12`, is not looked up here.
+		let has_number = text
+			.split('#')
+			.skip(1)
+			.any(|it| it.starts_with(|first: char| first.is_ascii_digit()));
+		let rows = plan.iter().flat_map(|it| &it.rows);
+		let tickets = rows.flat_map(|it| &it.row.tickets);
+		let tickets = tickets.chain(pieces.iter().flat_map(|it| &it.tickets));
+		let trackers: Vec<&str> = tickets
+			.filter_map(|it| it.split_once('-').map(|(before, _)| before))
+			.collect();
+		let is_unknown = has_number
+			|| words.iter().any(|it| {
+				let before = it.split_once('-').map(|(before, _)| before);
+				(is_like_a_name(it)
+					|| before.is_some_and(|it| trackers.contains(&it)))
+					&& **it != self.decision
+					&& found.iter().all(|(name, _)| name != it)
+			});
 		if !is_unknown && found.iter().all(|(_, is_over)| *is_over) {
 			self.is_done = found.into_iter().map(|(name, _)| name).collect();
 			self.is_done.dedup();

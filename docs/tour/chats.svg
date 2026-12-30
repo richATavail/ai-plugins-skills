@@ -57,8 +57,8 @@
 <path transform="translate(12.0 84.0)" d="M4.2 18Q4.2 9 8.4 9" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(20.4 84.0)" d="M0 9H8.4" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <text x="37.2" y="97.0" textLength="50.4" fill="#e5c07b" font-weight="bold">Ledger</text>
-<text x="96.0" y="97.0" textLength="33.6" fill="#d4d7dd" font-weight="bold">[All</text>
-<text x="138.0" y="97.0" textLength="16.8" fill="#d4d7dd" font-weight="bold">2]</text>
+<text x="96.0" y="97.0" textLength="33.6" fill="#d4d7dd" opacity=".6">[All</text>
+<text x="138.0" y="97.0" textLength="16.8" fill="#d4d7dd" opacity=".6">2]</text>
 <text x="171.6" y="97.0" textLength="75.6" fill="#d4d7dd" opacity=".6">Decisions</text>
 <text x="255.6" y="97.0" textLength="8.4" fill="#d4d7dd" opacity=".6">1</text>
 <text x="289.2" y="97.0" textLength="42.0" fill="#d4d7dd" opacity=".6">Beads</text>
@@ -118,7 +118,7 @@
 <text x="180.0" y="115.0" textLength="33.6" fill="#d4d7dd">past</text>
 <text x="222.0" y="115.0" textLength="16.8" fill="#d4d7dd">90</text>
 <text x="247.2" y="115.0" textLength="42.0" fill="#d4d7dd">days?</text>
-<text x="692.4" y="115.0" textLength="50.4" fill="#d4d7dd" opacity=".6">D-01D5</text>
+<text x="692.4" y="115.0" textLength="50.4" fill="#d4d7dd" opacity=".6">D-GE0G</text>
 <text x="751.2" y="115.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
 <text x="768.0" y="115.0" textLength="42.0" fill="#d4d7dd" opacity=".6">holds</text>
 <text x="818.4" y="115.0" textLength="50.4" fill="#d4d7dd" opacity=".6">Refund</text>
@@ -409,7 +409,7 @@
 <rect x="28.8" y="246.0" width="285.6" height="18" fill="#56b6c2"/>
 <text x="28.8" y="259.0" textLength="42.0" fill="#14161a" font-weight="bold">waits</text>
 <text x="79.2" y="259.0" textLength="25.2" fill="#14161a" font-weight="bold">for</text>
-<text x="112.8" y="259.0" textLength="50.4" fill="#14161a" font-weight="bold">D-01D5</text>
+<text x="112.8" y="259.0" textLength="50.4" fill="#14161a" font-weight="bold">D-GE0G</text>
 <path transform="translate(322.8 246.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(339.6 246.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <text x="356.4" y="259.0" textLength="8.4" fill="#d4d7dd" opacity=".6">4</text>

@@ -1,5 +1,12 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.12.0**
+
+- **Copy a thread:** `Y` on a question in the terminal view copies all of it, and a click on `copy` beside a message copies that one alone.
+- **Text you mark with the mouse** no longer has the line at its left in it.
+
+After the update, open the view anew.
+
 **New in 3.11.0**
 
 - **A question for one chat:** pick a chat in foreman's view (`T`, foreman 0.9.0) and press `n`, and the question goes to that chat, whatever topic it is in. If the chat is closed, the question waits until it is open again, or `g` on it has it go by its topic.

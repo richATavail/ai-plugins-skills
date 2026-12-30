@@ -172,6 +172,13 @@ fn all_parts(read: &Connection, home: &Path) -> Result<Vec<Part>> {
 		}
 		*wholes.entry(part.chat.clone()).or_default() += part.amount;
 	}
+	let mut asked = read.prepare_cached(
+		"SELECT session, MIN(COALESCE(since, 0)) * 1000 FROM cost_seen
+		 GROUP BY session",
+	)?;
+	let begun = asked
+		.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+		.collect::<rusqlite::Result<HashMap<String, i64>>>()?;
 	let told = told(read)?;
 	let mut sums: HashMap<&str, i64> = HashMap::new();
 	for it in &told {
@@ -179,8 +186,12 @@ fn all_parts(read: &Connection, home: &Path) -> Result<Vec<Part>> {
 	}
 	for it in &told {
 		let whole = sums[&*it.chat];
+		// What it took over from another chat is in what it said only where it
+		// was counted from before that on.
+		let before = begun.get(&it.chat).copied().unwrap_or(0);
+		let taken_over = elsewhere.get(&it.chat).copied().unwrap_or(0);
 		let known = wholes.get(&it.chat).copied().unwrap_or(0)
-			+ elsewhere.get(&it.chat).copied().unwrap_or(0);
+			+ (taken_over - before).max(0);
 		let more = share(whole - known, it.amount, whole);
 		if more > 0 {
 			let (chat, project) = (it.chat.clone(), it.project.clone());

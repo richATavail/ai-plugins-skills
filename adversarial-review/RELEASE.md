@@ -1,5 +1,9 @@
 adversarial-review has an independent agent review a change, or existing code, in Claude Code, and keeps what it finds until each finding is dealt with.
 
+**New in 0.25.1**
+
+Nothing changes in how you use it. It is built anew with the part of the terminal view that it shares with foreman 0.11.0, so that both have the same.
+
 **New in 0.25.0**
 
 - **Copy text with the mouse:** drag over it, and it is copied when you let go, over SSH too where your terminal allows it. In a text field Shift with an arrow marks, Ctrl-C copies and Ctrl-X cuts. Only what is in view can be marked; `y` copies the whole of what is selected.

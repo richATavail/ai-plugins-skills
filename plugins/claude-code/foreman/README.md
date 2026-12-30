@@ -649,7 +649,7 @@ silent_minutes = 20
 waiting_minutes = 45
 watch_seconds = 240             # how long an agent watches a job before it is let go; 0 for to the end
 workers = [120, 250]            # thousands of tokens at which the workers compact, each 67 or more; [] for none
-without_notes = ["newcomer"]    # types of agent that get none of what earlier ones left on their piece, and leave nothing; without it, none
+without_notes = ["newcomer"]    # types of agent that get none of what earlier ones left on their piece, and are not asked to leave anything; without it, none
 full_percent = 70               # how full an agent's context may get before the session is told
 
 [subscription]

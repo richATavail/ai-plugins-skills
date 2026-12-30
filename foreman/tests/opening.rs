@@ -113,6 +113,7 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		let raw = Connection::open(ground.record()).expect("it opens");
 		raw.execute_batch(&format!(
 			"ALTER TABLE agents DROP COLUMN kind;
+			 ALTER TABLE cost_seen DROP COLUMN since;
 			 ALTER TABLE agents DROP COLUMN parent; {without}
 			 INSERT INTO agents (id, project, session, title, task, began_at,
 				seen_at) VALUES ('a', 'p', 's', 'Do it', 'It', 1, 1);

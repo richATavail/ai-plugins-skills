@@ -74,8 +74,9 @@ const VERSION: i64 = 1;
 /// for `rest` and `elsewhere`, which are what was paid.
 ///
 /// A chat that goes on another begins with a copy of that. Its answers count for
-/// one of the two, and `copies` says until when the other has them too;
-/// `elsewhere` is what those cost. A total is from after the answer of `since`,
+/// one of the two, and `copies` says until when the other has them too, and with
+/// `is_back` the same of the one that they count for; `elsewhere` is what those
+/// cost. A total is from after the answer of `since`,
 /// and holds until `at`: the next answer, or [`OPEN`] while there is none.
 const SCHEMA: &str = "
 CREATE TABLE looked (at INTEGER NOT NULL);
@@ -97,6 +98,7 @@ CREATE TABLE copies (
   chat TEXT NOT NULL,
   of TEXT NOT NULL,
   until INTEGER NOT NULL,
+  is_back INTEGER NOT NULL,
   PRIMARY KEY (chat, of)
 );
 CREATE TABLE agents (
@@ -129,6 +131,7 @@ CREATE TABLE totals (
   since INTEGER NOT NULL,
   at INTEGER NOT NULL,
   amount INTEGER NOT NULL,
+  is_new INTEGER NOT NULL DEFAULT 1,
   UNIQUE (chat, at)
 );
 CREATE TABLE ratios (
@@ -590,66 +593,99 @@ fn until(write: &Connection, chat: &str, at: i64) -> Result<i64> {
 	Ok(asked.query_row(params![chat, at], |row| row.get(0))?)
 }
 
-/// Works out what the totals of chats have more than their answers, once all
-/// files were read: an agent's part is in a file of its own.
+/// What a chat shares with others until where they went apart.
+#[derive(Debug, Clone, Copy, Default)]
+struct Shared {
+	/// What of its beginning counts for another chat, and what agents did there
+	/// for that.
+	answers: i64,
+	/// What the others had then that is in no answer.
+	rest: i64,
+}
+
+/// What a chat shares with others, but for those that are looked at already: the
+/// last of `path` is the chat.
+fn shared(write: &Connection, path: &[&str]) -> Result<Shared> {
+	let chat = path.last().copied().unwrap_or_default();
+	let mut asked = write.prepare_cached(
+		"SELECT of, is_back, COALESCE((SELECT MIN(at) - 1 FROM answers
+				JOIN spent ON spent = spent.id
+				WHERE chat = of AND agent = '' AND at > until), ?2)
+		 FROM copies WHERE chat = ?1",
+	)?;
+	// Until its next answer: its agents may have answered later than it did.
+	let others = asked
+		.query_map(params![chat, OPEN], |row| {
+			Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+		})?
+		.collect::<rusqlite::Result<Vec<(String, bool, i64)>>>()?;
+	let mut all = Shared::default();
+	for (of, is_back, at) in others {
+		if path.contains(&&*of) {
+			continue;
+		}
+		let on = [path, &[&*of]].concat();
+		all.answers = all.answers.saturating_add(until(write, &of, at)?);
+		let mut rest = rest_of(write, &on, at)?;
+		// Where it said no total by then, it is not known how much of its rest
+		// is from before: better too little than twice.
+		if rest.is_none() && !is_back {
+			rest = rest_of(write, &on, OPEN)?;
+		}
+		all.rest = all.rest.saturating_add(rest.unwrap_or(0));
+	}
+	Ok(all)
+}
+
+/// What a chat cost until a moment that is in no answer; `None` where it said no
+/// total by then. The chat is the last of `path`; see [`shared`].
 ///
 /// The total of a chat that went on another has what that cost, with its rest.
 /// One that began to count anew has less, which says nothing. So the most that
-/// there ever was is kept.
-fn weigh(write: &Connection) -> Result<()> {
-	let mut asked = write.prepare("SELECT chat, of, until FROM copies")?;
-	let copies = asked
-		.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-		.collect::<rusqlite::Result<Vec<(String, String, i64)>>>()?;
-	let mut others: BTreeMap<&str, (i64, Vec<&str>)> = BTreeMap::new();
-	for (chat, of, at) in &copies {
-		// Its agents may have answered later than it did itself.
-		let next: Option<i64> = write.query_row(
-			"SELECT MIN(at) - 1 FROM answers JOIN spent ON spent = spent.id
-			 WHERE chat = ?1 AND agent = '' AND at > ?2",
-			params![of, at],
-			|row| row.get(0),
-		)?;
-		let its = others.entry(chat).or_default();
-		let more = until(write, of, next.unwrap_or(OPEN))?;
-		its.0 = its.0.saturating_add(more);
-		its.1.push(of);
-	}
-	for (chat, (elsewhere, _)) in &others {
-		write.execute(
-			"UPDATE chats SET elsewhere = ?2 WHERE id = ?1",
-			params![chat, elsewhere],
-		)?;
-	}
-	// The one that another went on comes before that.
-	let mut asked = write.prepare(
-		"SELECT chat, at, amount FROM totals JOIN chats ON chats.id = chat
-		 ORDER BY amount",
+/// there ever was counts.
+fn rest_of(write: &Connection, path: &[&str], by: i64) -> Result<Option<i64>> {
+	let chat = path.last().copied().unwrap_or_default();
+	let mut asked = write.prepare_cached(
+		"SELECT at, amount FROM totals WHERE chat = ?1 AND since <= ?2",
 	)?;
 	let totals = asked
-		.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
-		.collect::<rusqlite::Result<Vec<(String, i64, i64)>>>()?;
-	for (chat, at, amount) in totals {
-		let mut known = until(write, &chat, at)?;
-		if let Some((elsewhere, all)) = others.get(&*chat) {
-			known = known.saturating_add(*elsewhere);
-			for of in all {
-				let rest: Option<i64> = write
-					.query_row(
-						"SELECT rest FROM chats WHERE id = ?1",
-						[of],
-						|row| row.get(0),
-					)
-					.optional()?;
-				known = known.saturating_add(rest.unwrap_or(0));
-			}
-		}
+		.query_map(params![chat, by], |row| Ok((row.get(0)?, row.get(1)?)))?
+		.collect::<rusqlite::Result<Vec<(i64, i64)>>>()?;
+	if totals.is_empty() {
+		return Ok(None);
+	}
+	let shared = shared(write, path)?;
+	let mut most = 0;
+	for (at, amount) in totals {
+		let known = until(write, chat, at)?
+			.saturating_add(shared.answers)
+			.saturating_add(shared.rest);
+		most = most.max(amount.saturating_sub(known));
+	}
+	Ok(Some(most))
+}
+
+/// Works out what the totals of chats have more than their answers, once all
+/// files were read: an agent's part is in a file of its own.
+fn weigh(write: &Connection) -> Result<()> {
+	let mut asked = write.prepare(
+		"SELECT chat FROM totals WHERE is_new
+		 UNION SELECT copies.chat FROM copies JOIN totals ON totals.chat = of
+			WHERE is_new
+		 UNION SELECT chat FROM copies WHERE NOT is_back",
+	)?;
+	let chats = asked
+		.query_map([], |row| row.get(0))?
+		.collect::<rusqlite::Result<Vec<String>>>()?;
+	for chat in chats {
+		let rest = rest_of(write, &[&chat], OPEN)?.unwrap_or(0);
+		let elsewhere = shared(write, &[&chat])?.answers;
 		write.execute(
-			"UPDATE chats SET rest = MAX(rest, ?2) WHERE id = ?1",
-			params![chat, amount.saturating_sub(known)],
+			"UPDATE chats SET rest = ?2, elsewhere = ?3 WHERE id = ?1",
+			params![chat, rest, elsewhere],
 		)?;
 	}
-	write.execute("DELETE FROM totals", [])?;
+	write.execute("UPDATE totals SET is_new = 0 WHERE is_new", [])?;
 	Ok(())
 }
 
@@ -838,8 +874,10 @@ impl Reader {
 		if let Some((spent, old, old_tokens, of)) = before {
 			if of != source.chat {
 				let mut added = write.prepare_cached(
-					"INSERT INTO copies (chat, of, until) VALUES (?1, ?2, ?3)
-					 ON CONFLICT DO UPDATE SET until = MAX(until, ?3)",
+					"INSERT INTO copies (chat, of, until, is_back)
+					 VALUES (?1, ?2, ?3, 0), (?2, ?1, ?3, 1)
+					 ON CONFLICT DO UPDATE SET until = MAX(until, ?3),
+						is_back = MIN(is_back, excluded.is_back)",
 				)?;
 				added.execute(params![source.chat, of, at.0])?;
 			}
@@ -930,7 +968,8 @@ fn take_total(write: &Connection, source: &Source, line: &Line) -> Result<()> {
 	};
 	let (is_dearer, at): (bool, i64) = write.query_row(
 		"SELECT EXISTS (SELECT 1 FROM chats WHERE is_dearer AND (id = ?1
-				OR id IN (SELECT of FROM copies WHERE chat = ?1))),
+				OR id IN (SELECT of FROM copies WHERE chat = ?1
+					AND NOT is_back))),
 			COALESCE((SELECT MAX(at) FROM answers JOIN spent ON spent = spent.id
 				WHERE chat = ?1), 0)",
 		[&source.chat],
@@ -941,6 +980,7 @@ fn take_total(write: &Connection, source: &Source, line: &Line) -> Result<()> {
 		"INSERT INTO totals (chat, since, at, amount)
 		 VALUES (?1, ?4, ?2, ?3)
 		 ON CONFLICT DO UPDATE SET amount = MAX(amount, ?3),
+			is_new = 1,
 			since = ?4",
 		params![source.chat, OPEN, billionths(total), at],
 	)?;

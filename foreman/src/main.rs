@@ -584,17 +584,6 @@ fn note(rest: &[&str]) -> Result<String, String> {
 		runner::subject_here(&home, &store, &here, (piece, wave))
 			.map_err(words)?;
 	let by = Writer::at_work(store.read(), &project, &on).map_err(words)?;
-	let apart = Settings::of(&home, Path::new(&project)).without_notes;
-	if let Some(agent) = &by.agent
-		&& foreman::agent::is_apart(store.read(), agent, &apart)
-			.map_err(words)?
-	{
-		return Err(
-			"the settings have agents of this type leave no notes: say \
-		            it in your report instead"
-				.into(),
-		);
-	}
 	let write = store.write().map_err(words)?;
 	let now = foreman::text::Moment::now();
 	let it = (NoteKind::Status, &*text);

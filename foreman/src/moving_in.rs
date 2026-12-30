@@ -233,6 +233,26 @@ pub fn look(
 	} else {
 		format!("{folder}/foreman")
 	};
+	if folder != FOLDER {
+		// foreman's usual place holds nothing else. Here it may be another tool
+		// of this name, which is not to be replaced.
+		let listed = sftp(address, &[format!("-ls -1a {folder}")])?;
+		let own = ["foreman", "foreman.exe"];
+		let lies_there = |it: &String| {
+			own.iter().any(|own| {
+				it.strip_prefix(own)
+					.is_some_and(|it| ["", ".old", ".new"].contains(&it))
+			})
+		};
+		if let Some(it) =
+			names_in(&listed, folder).iter().find(|it| lies_there(it))
+		{
+			return refused(format!(
+				"{folder} on {address} holds {it} already: give another folder. \
+				 If it is left of an earlier foreman, delete it there first"
+			));
+		}
+	}
 	Ok(Moving {
 		computer: Computer {
 			name: name.to_owned(),
@@ -604,6 +624,9 @@ fn known_here(home: &Path, computer: &str) -> Result<BTreeMap<String, String>> {
 	Ok(known)
 }
 
+/// The first version whose program deletes there only what foreman made.
+const CAREFUL: &str = "0.11.0";
+
 /// A computer that foreman is to be taken from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Leaving {
@@ -685,10 +708,8 @@ impl Leaving {
 		// Else foreman would be gone there, and the settings name it still.
 		without(&change::read(&file).map_err(failed)?, &self.computer.name)?;
 		if let Ok(hello) = &self.hello {
-			// One before 0.11.0 deletes more than what is foreman's.
-			let own = env!("CARGO_PKG_VERSION");
 			if !keep_up(home, &self.computer, hello)?
-				&& install::is_newer(own, &hello.version)
+				&& install::is_newer(CAREFUL, &hello.version)
 			{
 				return refused(format!(
 					"foreman {} is on {}, which may delete there what is not \

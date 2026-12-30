@@ -2,6 +2,40 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.11.0**
+
+**Before you take foreman off another computer, update.** Up to 0.10.0 `foreman computer remove` deleted the folders `code` and `.claude` beside foreman's program there with all that was in them. In foreman's usual place only its own files are there. If you gave `--folder` a folder that you had already, yours could be among them. Now it deletes only what foreman made.
+
+What Claude costs or uses, by `$` in the view:
+
+- **Where the month went:** the budget with where the month would end at this pace, what the chats took themselves and what their agents did, by type, and all of it by model, project, piece, chat and day. `←` and `→` go to other months.
+- **All chats on this computer count,** also those from before foreman and those that it does not watch: it reads the token counts in the files that Claude Code keeps. So `foreman cost`, the board and your budget show more than before. Nothing that was said is kept, and nothing is sent anywhere. Claude Code deletes those files after 30 days, unless you set `cleanupPeriodDays`; what foreman read by then stays.
+- **Your company's own prices** are learned from what Claude Code writes at the end of a chat.
+- **With a subscription** it shows each limit beside how much of its time is gone, and tokens in place of dollars.
+
+[What it counts, and what it does not](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#what-work-costs).
+
+For sessions:
+
+- **Lacking quick checks are named** as a review of a piece begins, and after a merge into a wave.
+- **`without_notes` under `[agents]`** keeps types of agent apart that are to judge with fresh eyes: they get no notes of earlier agents, and none are taken from their reports.
+
+In the view:
+
+- **A standing approval says when all it names is done,** so that you can end it with `x`. foreman ends none by itself.
+- **The settings show how to add a computer for jobs,** with the command to copy by `C`. The README now says too that there may be several, each with its own line of jobs.
+- The titles of boxes are bold, as they were meant to be.
+- In the ledger's tab, copy a whole thread or one message: see ledger-pane 3.12.0.
+
+Mended:
+
+- **A healthy job on a busy computer was ended,** and told as failed with exit code 1, where its runner got no turn for some seconds. That was seen on Windows, in all versions up to 0.10.0. If a job of yours failed so without a reason in its log, run it again.
+- `foreman computer add` refuses a folder in which a program `foreman` lies already, such as another tool of that name. Before, it put that aside, and `remove` deleted it.
+- `foreman computer remove` works where files of others lie in the folder there, and leaves them.
+- After one slow look the view stood still for up to minutes.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew. The record gets two new columns, and beside it comes a file `spent.db`.
+
 **New in 0.10.0**
 
 What work costs, where Claude is billed by use:

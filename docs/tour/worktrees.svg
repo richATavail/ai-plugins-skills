@@ -41,8 +41,8 @@
 <text x="969.6" y="61.0" textLength="25.2" fill="#d4d7dd" opacity=".6">now</text>
 <path transform="translate(12.0 66.0)" d="M4.2 18Q4.2 9 8.4 9" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(20.4 66.0)" d="M0 9H8.4" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="37.2" y="79.0" textLength="16.8" fill="#98c379" opacity=".6">In</text>
-<text x="62.4" y="79.0" textLength="25.2" fill="#98c379" opacity=".6">use</text>
+<text x="37.2" y="79.0" textLength="16.8" fill="#98c379">In</text>
+<text x="62.4" y="79.0" textLength="25.2" fill="#98c379">use</text>
 <path transform="translate(96.0 66.0)" d="M0 9H8.4" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(104.4 66.0)" d="M0 9H8.4" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(112.8 66.0)" d="M0 9H8.4" fill="none" stroke="#d4d7dd" opacity=".6"/>
@@ -311,11 +311,11 @@
 <path transform="translate(994.8 192.0)" d="M4.2 0Q4.2 9 0 9" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 210.0)" d="M4.2 18Q4.2 9 8.4 9" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(20.4 210.0)" d="M0 9H8.4" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="37.2" y="223.0" textLength="42.0" fill="#98c379" opacity=".6">Free:</text>
-<text x="87.6" y="223.0" textLength="58.8" fill="#98c379" opacity=".6">landed,</text>
-<text x="154.8" y="223.0" textLength="25.2" fill="#98c379" opacity=".6">and</text>
-<text x="188.4" y="223.0" textLength="58.8" fill="#98c379" opacity=".6">nothing</text>
-<text x="255.6" y="223.0" textLength="92.4" fill="#98c379" opacity=".6">uncommitted</text>
+<text x="37.2" y="223.0" textLength="42.0" fill="#98c379">Free:</text>
+<text x="87.6" y="223.0" textLength="58.8" fill="#98c379">landed,</text>
+<text x="154.8" y="223.0" textLength="25.2" fill="#98c379">and</text>
+<text x="188.4" y="223.0" textLength="58.8" fill="#98c379">nothing</text>
+<text x="255.6" y="223.0" textLength="92.4" fill="#98c379">uncommitted</text>
 <path transform="translate(356.4 210.0)" d="M0 9H8.4" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(364.8 210.0)" d="M0 9H8.4" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(373.2 210.0)" d="M0 9H8.4" fill="none" stroke="#d4d7dd" opacity=".6"/>

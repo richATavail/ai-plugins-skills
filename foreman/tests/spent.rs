@@ -186,6 +186,88 @@ fn a_chat_that_went_on_another_does_not_count_that_again() {
 	assert_eq!(desk.month(), "$1.00");
 }
 
+/// Each has compactions of its own, before and after the two went apart. The
+/// order in which their files were made says nothing where they were copied.
+#[test]
+fn what_is_in_no_answer_counts_for_the_chat_that_it_was_in() {
+	for is_branch_first in [false, true] {
+		let desk = Desk::new("");
+		let make = |id: &str| {
+			let chat = desk.chat(id);
+			chat.answers("m1", OPUS, &today(), 100);
+			std::thread::sleep(std::time::Duration::from_millis(20));
+			chat
+		};
+		let (first, next) = if is_branch_first {
+			let next = make("three");
+			(make("two"), next)
+		} else {
+			let first = make("two");
+			(first, make("three"))
+		};
+		first.ends(3.0, OPUS, (150, 3.0));
+		next.answers("m2", OPUS, &today(), 100);
+		next.ends(10.0, OPUS, (500, 10.0));
+		first.answers("m3", OPUS, &today(), 100);
+		first.ends(9.0, OPUS, (450, 9.0));
+		// 1 of the watched one, 9 of the first, and 7 of the branch.
+		let month = desk.month();
+		if is_branch_first {
+			// It is not known then what was before: rather less than twice.
+			let cost = desk.known().month.0;
+			assert!((7_000_000..=17_000_000).contains(&cost), "{month}");
+		} else {
+			assert_eq!(month, "$17.00");
+			assert_eq!(desk.known().sessions["three"].to_string(), "$7.00");
+		}
+		assert_eq!(desk.month(), month);
+	}
+}
+
+/// One chat may be gone on from many times, as by a program that tries things.
+#[test]
+fn many_branches_of_one_chat_are_worked_out_at_once() {
+	let desk = Desk::new("");
+	let first = desk.chat("two");
+	first.answers("m1", OPUS, &today(), 100);
+	first.ends(2.0, OPUS, (100, 2.0));
+	for at in 0..40 {
+		std::thread::sleep(std::time::Duration::from_millis(2));
+		let next = desk.chat(&format!("branch-{at}"));
+		next.answers("m1", OPUS, &today(), 100);
+		next.answers(&format!("b{at}"), OPUS, &today(), 50);
+		next.ends(3.0, OPUS, (150, 3.0));
+	}
+	let begun = std::time::Instant::now();
+	assert_eq!(desk.month(), "$43.00");
+	assert!(begun.elapsed() < std::time::Duration::from_secs(20));
+}
+
+/// A branch that is open says what it cost since it was opened, which has
+/// nothing of the chat that it went on.
+#[test]
+fn an_open_branch_that_is_watched_keeps_its_compactions() {
+	let desk = Desk::new("");
+	desk.chat("two").answers("m1", OPUS, &today(), 100);
+	std::thread::sleep(std::time::Duration::from_millis(20));
+	let next = desk.chat("three");
+	next.answers("m1", OPUS, &today(), 100);
+	next.answers("m2", OPUS, &today(), 100);
+	let says = |session: &str, since: f64, usd: f64| {
+		let given = json!({"session": session, "folder": desk.ground.root,
+			"cost": {"usd": usd, "since": since, "run": 1}});
+		ask::answer(&desk.home(), "tick", &given).expect("it is done");
+	};
+	says("three", 2.0, 7.0);
+	assert_eq!(desk.month(), "$8.00");
+	// One within the same program counted the other too.
+	let last = desk.chat("four");
+	last.answers("m1", OPUS, &today(), 100);
+	last.answers("m4", OPUS, &today(), 100);
+	says("four", 0.0, 5.0);
+	assert_eq!(desk.month(), "$11.00");
+}
+
 /// A chat that moved to another folder has a file in each, the later one with
 /// all that the first had.
 #[test]

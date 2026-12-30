@@ -1,6 +1,6 @@
 [package]
 name = "foreman"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 rust-version = "1.90"
 description = "Keeps the record of the work that a coordinating AI session has under way, runs its builds and checks in turn, and shows it all in a terminal"

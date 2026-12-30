@@ -138,9 +138,10 @@ pub fn take(
 		return Ok(());
 	}
 	write.execute(
-		"INSERT OR REPLACE INTO cost_seen (session, run, total)
-		 VALUES (?1, ?2, ?3)",
-		params![session, told.run, usd.0],
+		"INSERT INTO cost_seen (session, run, total, since)
+		 VALUES (?1, ?2, ?3, ?4)
+		 ON CONFLICT (session, run) DO UPDATE SET total = ?3",
+		params![session, told.run, usd.0, Cost::of(told.since).0],
 	)?;
 	write.execute(
 		"INSERT INTO costs (session, project, day, amount, is_unsure)

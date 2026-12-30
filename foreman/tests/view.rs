@@ -2666,11 +2666,8 @@ fn a_project_is_given_what_the_person_ticks() {
 	shown.see("no orchestrator");
 	shown.press_for(",", "limits.minutes");
 	shown.press("g");
-	let text = shown.see("May go into the project");
-	assert!(
-		text.contains("machine.wait_minutes  it is for this"),
-		"{text}"
-	);
+	shown.see("May go into the project");
+	shown.see("machine.wait_minutes  it is for this");
 	shown.press("g");
 	shown.see("Tick what is to go");
 	shown.press(" ");

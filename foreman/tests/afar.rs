@@ -1258,6 +1258,23 @@ fn a_computer_is_added_and_removed_by_the_person_alone() {
 	assert_eq!(fs::read_to_string(&own).expect("it reads"), before);
 }
 
+/// Another tool may have the name of foreman, and is not put aside for it.
+#[test]
+fn a_program_of_the_same_name_is_not_replaced() {
+	let yard = Yard::new();
+	fs::write(yard.home().join(".claude/foreman.toml"), ALONE)
+		.expect("it is written");
+	let program = env!("CARGO_BIN_EXE_foreman");
+	let own = yard.mark("home").join("bin/foreman");
+	fs::create_dir_all(own.parent().expect("it is in one")).expect("made");
+	fs::write(&own, "mine").expect("it is written");
+	let add = ["computer", "add", "pc", "pc", "--program", program];
+	let into = [&add[..], &["--folder", "bin"]].concat();
+	let text = in_terminal(&yard, &into, "y");
+	assert!(text.contains("holds foreman already"), "{text}");
+	assert_eq!(fs::read_to_string(&own).expect("it reads"), "mine");
+}
+
 /// What is not foreman's stays there, and does not keep the computer in the
 /// settings; a program that is still there does.
 #[test]
