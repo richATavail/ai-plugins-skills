@@ -49,6 +49,17 @@ use crate::{
 /// How often it is looked by itself.
 const EVERY: Duration = Duration::from_secs(2);
 
+/// The longest pause after a look that took long, unless that took longer
+/// itself: a computer that was busy for a moment is not to leave the person with
+/// an old page.
+const AT_MOST: Duration = Duration::from_secs(6);
+
+/// How long to pause after a look that took so long: where looking takes long, it
+/// is done less often.
+fn pause_after(took: Duration) -> Duration {
+	EVERY.max((took * 5).min(AT_MOST)).max(took)
+}
+
 /// When it is looked again while somebody waits for what is asked beside it.
 const SOON: Duration = Duration::from_millis(300);
 
@@ -600,12 +611,11 @@ pub(crate) fn follow(
 			if tell.send((wanted.clone(), found)).is_err() {
 				return;
 			}
-			// Where looking takes long, it is done less often.
 			let is_asking = looking.as_ref().is_some_and(Looking::is_asking);
 			let pause = if is_asking {
 				SOON
 			} else {
-				EVERY.max(begun.elapsed() * 5)
+				pause_after(begun.elapsed())
 			};
 			match asked.recv_timeout(pause) {
 				Ok(next) => {
@@ -626,6 +636,16 @@ pub(crate) fn follow(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// One slow look does not have the page stand still for minutes.
+	#[test]
+	fn a_slow_look_is_followed_by_a_longer_pause_within_bounds() {
+		let after = |ms| pause_after(Duration::from_millis(ms));
+		assert_eq!(after(0), EVERY);
+		assert_eq!(after(800), Duration::from_secs(4));
+		assert_eq!(after(4_000), AT_MOST);
+		assert_eq!(after(20_000), Duration::from_secs(20));
+	}
 
 	/// What was found for the board, or for a piece, does not take the place of
 	/// the page that was opened meanwhile.
