@@ -727,8 +727,9 @@ fn computer(rest: &[&str]) -> Result<String, String> {
 			if !says_yes(&it.question())? {
 				return Ok("Left as it is.".into());
 			}
-			it.go(&home).map_err(words)?;
-			Ok(format!("{name} is not used any more"))
+			let left = it.go(&home).map_err(words)?;
+			let left = left.map_or_else(String::new, |it| format!(". {it}"));
+			Ok(format!("{name} is not used any more{left}"))
 		}
 		["clean", name, ref folders @ ..] => {
 			let mut it =

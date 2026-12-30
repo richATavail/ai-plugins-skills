@@ -660,7 +660,8 @@ impl Leaving {
 				format!(
 					"This deletes {folder} on {ssh}, with foreman, its record, \
 					 its logs and its copies of your code there, and takes \
-					 {name} out of ~/.claude/foreman.toml.{above}"
+					 {name} out of ~/.claude/foreman.toml. Files that are not \
+					 foreman's stay, and the folder with them.{above}"
 				)
 			},
 			|why| {
@@ -672,11 +673,13 @@ impl Leaving {
 		)
 	}
 
-	/// Does it.
+	/// Does it, and says what is left there that is not foreman's, if anything
+	/// is.
 	///
 	/// # Errors
 	/// Why it could not be done.
-	pub fn go(&self, home: &Path) -> Result<()> {
+	pub fn go(&self, home: &Path) -> Result<Option<String>> {
+		let mut left = Vec::new();
 		let file = home.join(".claude/foreman.toml");
 		let failed = |why| Trouble::File(file.display().to_string(), why);
 		// Else foreman would be gone there, and the settings name it still.
@@ -686,28 +689,72 @@ impl Leaving {
 			open.ask::<()>(&Ask::Clear, crate::computer::SOON * 10, || true)
 				.map_err(|why| Trouble::Refused(why.words().to_owned()))?;
 			drop(open);
-			let file = self.computer.program.replace('\\', "/");
-			let mut steps = vec![
-				format!("-rm {file}.old"),
-				format!("rm {file}"),
-				format!("rmdir {}", self.folder()),
-			];
-			// Those that it was put in; SFTP deletes none that holds anything.
-			let above = self.above().into_iter().flatten();
-			steps.extend(above.map(|it| format!("-rmdir {it}")));
-			// Windows may hold the program for a moment after it ended.
-			let done = sftp(&self.computer.ssh, &steps);
-			if done.is_err() {
-				std::thread::sleep(std::time::Duration::from_secs(2));
-				steps[1].insert(0, '-');
-				sftp(&self.computer.ssh, &steps)?;
-			}
+			left = self.empty()?;
 		}
 		let before = change::read(&file).map_err(failed)?;
 		let after = without(&before, &self.computer.name)?;
 		change::write(&file, Origin::Own, Some(&before), &after)
-			.map_err(Trouble::Refused)
+			.map_err(Trouble::Refused)?;
+		Ok((!left.is_empty()).then(|| {
+			let some: Vec<String> =
+				left.iter().take(5).map(|it| line(it)).collect();
+			let more = match left.len().saturating_sub(5) {
+				0 => String::new(),
+				more => format!(" and {more} more"),
+			};
+			format!(
+				"{} on {} still holds {}{more}, which foreman left alone",
+				self.folder(),
+				self.computer.ssh,
+				some.join(", ")
+			)
+		}))
 	}
+
+	/// Deletes the program there and the folders that are empty without it, and
+	/// gives what else is in its folder.
+	fn empty(&self) -> Result<Vec<String>> {
+		let program = self.computer.program.replace('\\', "/");
+		let folder = self.folder();
+		let mut steps =
+			vec![format!("-rm {program}.old"), format!("rm {program}")];
+		let mut last = vec![format!("rmdir {folder}")];
+		// Those that it was put in; SFTP deletes none that holds anything.
+		let above = self.above().into_iter().flatten();
+		last.extend(above.map(|it| format!("-rmdir {it}")));
+		let all = [steps.clone(), last.clone()].concat();
+		if sftp(&self.computer.ssh, &all).is_ok() {
+			return Ok(Vec::new());
+		}
+		// Windows may hold the program for a moment after it ended.
+		std::thread::sleep(std::time::Duration::from_secs(2));
+		steps[1].insert(0, '-');
+		steps.push(format!("-ls -1a {folder}"));
+		let listed = sftp(&self.computer.ssh, &steps)?;
+		let left = names_in(&listed, &folder);
+		let own = program.rsplit('/').next().unwrap_or_default();
+		if left.iter().any(|it| it == own) {
+			return refused(format!(
+				"{program} on {} could not be deleted, so {} stays in the \
+				 settings. Try it again",
+				self.computer.ssh, self.computer.name
+			));
+		}
+		if left.is_empty() {
+			sftp(&self.computer.ssh, &last)?;
+		}
+		Ok(left)
+	}
+}
+
+/// What is in a folder, by what SFTP lists of it: a path on each line, among
+/// the commands that it repeats.
+fn names_in(listed: &str, folder: &str) -> Vec<String> {
+	let names = listed.lines().filter_map(|it| {
+		let name = it.trim_end().strip_prefix(folder)?.strip_prefix('/')?;
+		(!matches!(name, "." | "..")).then(|| name.to_owned())
+	});
+	names.collect()
 }
 
 /// The settings without a computer.
@@ -749,6 +796,13 @@ fn without(text: &str, name: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn names_are_read_from_among_the_commands() {
+		let listed = "sftp> -rm a/b/foreman\nsftp> -ls -1a a/b\na/b/.\n\
+		              a/b/..\na/b/my notes.txt\r\na/b/.x\n";
+		assert_eq!(names_in(listed, "a/b"), ["my notes.txt", ".x"]);
+	}
 
 	#[test]
 	fn a_computer_is_taken_out_whole() {

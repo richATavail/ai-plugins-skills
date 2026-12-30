@@ -47,6 +47,7 @@ while read -r what one other; do
 	case $what in
 		'') continue;;
 		pwd) echo \"Remote working directory: $PWD\";;
+		ls) ls \"$1\" \"$2\" | while read -r it; do echo \"$2/$it\"; done;;
 		mkdir) mkdir \"$1\";;
 		rmdir) rmdir \"$1\";;
 		rm) rm \"$1\";;
@@ -1251,4 +1252,42 @@ fn a_computer_is_added_and_removed_by_the_person_alone() {
 		"the folders above it too, which held nothing else"
 	);
 	assert_eq!(fs::read_to_string(&own).expect("it reads"), before);
+}
+
+/// What is not foreman's stays there, and does not keep the computer in the
+/// settings; a program that is still there does.
+#[test]
+fn a_computer_is_removed_though_its_folder_holds_files_of_others() {
+	let yard = Yard::new();
+	let own = yard.home().join(".claude/foreman.toml");
+	fs::write(&own, ALONE).expect("it is written");
+	let program = env!("CARGO_BIN_EXE_foreman");
+	let add = ["computer", "add", "pc", "pc", "--program", program];
+	let text = in_terminal(&yard, &add, "y");
+	assert!(text.contains("pc answers: "), "{text}");
+	let set = fs::read_to_string(&own).expect("it reads");
+	let there = yard.mark("home").join(".claude/foreman/there");
+	fs::write(there.join("my notes.txt"), "mine").expect("it is written");
+	fs::write(there.join("b.sh"), "mine").expect("it is written");
+
+	// No file can be deleted from a folder that may not be changed.
+	let may = |mode| {
+		fs::set_permissions(&there, fs::Permissions::from_mode(mode))
+			.expect("it is set");
+	};
+	let remove = ["computer", "remove", "pc"];
+	may(0o555);
+	let text = in_terminal(&yard, &remove, "y");
+	may(0o755);
+	assert!(!text.contains("not used any more"), "{text}");
+	assert_eq!(fs::read_to_string(&own).expect("it reads"), set, "{text}");
+
+	let text = in_terminal(&yard, &remove, "y");
+	let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+	assert!(text.contains("Files that are not foreman's stay"), "{text}");
+	assert!(text.contains("pc is not used any more"), "{text}");
+	assert!(text.contains("still holds b.sh, my notes.txt"), "{text}");
+	assert!(!there.join("foreman").exists());
+	assert!(there.join("my notes.txt").exists() && there.join("b.sh").exists());
+	assert_eq!(fs::read_to_string(&own).expect("it reads"), ALONE);
 }

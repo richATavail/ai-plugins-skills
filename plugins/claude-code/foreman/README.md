@@ -460,6 +460,9 @@ home folder there. `--folder` names another. That computer also needs git. Then 
 foreman run --on windows --piece W-09 --as system -- cargo test
 ```
 
+You can add as many computers as you like, each under a name that you choose: `foreman computer add linux mini-linux`, and a session says
+`--on linux`. Each has its own part in `~/.claude/foreman.toml`, with settings of its own, and its own line of jobs, so jobs on two of them run at the same time.
+
 - **The files of the folder here are sent by themselves,** also those that are not committed, and the result counts for exactly them. What
   git does not know is not sent, and foreman says which files those are. There is one folder there for each project, which all
   its worktrees share. It is kept, so what a build left out of git stays, and the next one is quicker. Only the files are sent, not the history. What git keeps elsewhere is not: files of Git LFS come as
@@ -487,7 +490,7 @@ foreman run --on windows --piece W-09 --as system -- cargo test
 - **The limits of time and memory are kept there,** and a job there waits for its turn there. One job at a time is sent to a computer.
 - **`--bring target/report`** fetches a file or a folder that the job left there. It goes beside the job's log, never into your project.
 - `foreman computer` lists your computers and whether each answers. `m` in the view shows them too. `foreman computer remove windows` takes
-  foreman away from there again, with all that it made. After an update of the plugin, foreman brings the program there up to
+  foreman away from there again, with all that it made. Other files in its folder stay, and it names them. After an update of the plugin, foreman brings the program there up to
   date before the next job.
 
 #### Jobs in a container there
