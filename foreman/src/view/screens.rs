@@ -1837,8 +1837,6 @@ fn now_panel(look: &PieceLook, found: &Found) -> Panel {
 	if let Some(name) = found.chat_of(&look.piece.session) {
 		add(vec![muted(format!("coordinated by {name}"))]);
 	}
-	rows.extend(plan_lines(look, found));
-	let mut add = |parts: Vec<Part>| rows.push(Row::plain(parts));
 	let costs = found.state.costs.as_ref();
 	if let Some(cost) = costs.and_then(|it| it.pieces.get(&look.piece.id)) {
 		add(vec![muted(format!(
@@ -1932,28 +1930,30 @@ fn plan_lines(look: &PieceLook, found: &Found) -> Vec<Row> {
 			continue;
 		};
 		let title = line(&it.row.title);
-		let name = if found.other_plans > 0 {
-			plan.plan.named(&it.row)
-		} else {
-			line(&it.row.called())
-		};
+		// The ID is what others name it by, and the label what the person does.
+		let mut name = plan.plan.fixed(&it.row);
+		if let Some(label) = &it.row.label {
+			name = format!("{name}  {}", line(label));
+		}
 		let standing = plan_page::standing_words(plan, it);
 		let (_, tag) = plan_mark(&it.standing);
 		let left = vec![
-			part(format!("plan  {name}"), &[Tag::Planned]),
+			part(format!("  Plan  {name}"), &[Tag::Planned]),
 			bare(format!("  {title}")),
 			muted(" · "),
 			part(standing, &[tag]),
 		];
-		lines.push(Row::of(&Key::PlanRow(number), left, Vec::new()));
+		let right = vec![muted("Enter opens it")];
+		lines.push(Row::of(&Key::PlanRow(number), left, right));
 	}
 	for (id, _, name) in named {
 		if shown.is_none_or(|plan| plan.plan.id != id) {
 			let left = vec![
-				part(format!("plan  {name}"), &[Tag::Planned]),
-				muted(" · of another plan, Enter opens that"),
+				part(format!("  Plan  {name}"), &[Tag::Planned]),
+				muted(" · of another plan"),
 			];
-			lines.push(Row::of(&Key::Plan(id), left, Vec::new()));
+			let right = vec![muted("Enter opens that")];
+			lines.push(Row::of(&Key::Plan(id), left, right));
 		}
 	}
 	if let Some(plan) = shown
@@ -1967,7 +1967,7 @@ fn plan_lines(look: &PieceLook, found: &Found) -> Vec<Row> {
 		} else {
 			"not in the plan".to_owned()
 		};
-		lines.push(Row::plain(vec![muted(format!("plan  {words}"))]));
+		lines.push(Row::plain(vec![muted(format!("  Plan  {words}"))]));
 	}
 	lines
 }
@@ -2233,10 +2233,12 @@ fn whole(
 		bands.push(Band::Boxes(vec![happened]));
 		return (name_of(found, id), bands);
 	};
-	let mut bands = vec![Band::Boxes(vec![
+	let plan = plan_lines(look, found).into_iter();
+	let mut bands: Vec<Band> = plan.map(Band::Bare).collect();
+	bands.push(Band::Boxes(vec![
 		steps_panel(look, found),
 		now_panel(look, found),
-	])];
+	]));
 	let questions = state.questions.iter().filter(|it| it.holds.contains(&id));
 	let questions: Vec<Row> = questions
 		.flat_map(|it| decision_rows(&it.decision, state.now, full))

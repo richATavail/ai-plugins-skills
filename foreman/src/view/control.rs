@@ -553,9 +553,15 @@ impl Control {
 		let mut all = grid.iter().flatten().flatten();
 		let piece = all.clone().find(|key| matches!(key, Key::Piece(_)));
 		let is_board = self.screen == Screen::Board;
-		// Nor is it a text about the whole page.
+		// Nor is it a text about the whole page, or the way from a piece to the
+		// plan.
+		let is_piece = matches!(self.screen, Screen::Piece(_));
 		let mut others = all.clone();
-		let other = others.find(|key| !matches!(key, Key::Whole(..)));
+		let other = others.find(|key| match key {
+			Key::Whole(..) => false,
+			Key::PlanRow(_) | Key::Plan(_) => !is_piece,
+			_ => true,
+		});
 		let first = piece.filter(|_| is_board).or(other);
 		let first = first.or_else(|| all.next());
 		let new = near.or(first).cloned();

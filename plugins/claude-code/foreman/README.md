@@ -177,8 +177,8 @@ For work of many waves, the session that coordinates it can keep its plan in for
 
 ![The plan: five rows, of which one is done, two are in progress and two come later](../../../docs/tour/plan.svg)
 
-Enter opens a row: its pieces, its tickets, what it links to, and what happened to it. The page of a piece names its row in the
-box "Now", or says that it is not in the plan, and Enter there opens the row.
+Enter opens a row: its pieces, its tickets, what it links to, and what happened to it. The page of a piece names its row right under
+the title, by its ID and its name, or says that it is not in the plan. Enter on that line opens the row.
 
 **A session keeps one open plan, and a project can have several,** one for each session that coordinates work there. The view shows
 that of the work at hand, and with several the one made last. `l` lists all plans of the project, also the closed ones, and Enter opens one. For separate strands

@@ -1649,7 +1649,7 @@ fn a_piece_names_its_row_of_the_plan() {
 		shown
 	};
 	let mut shown = open("Search index", "Steps");
-	assert!(!shown.see("Now").contains("plan  "), "there is none");
+	assert!(!shown.see("Now").contains("Plan  "), "there is none");
 	shown.quit();
 	let plan = |session: &str, name: &str, title: &str| {
 		let input = json!({"action": "create", "name": name,
@@ -1658,31 +1658,36 @@ fn a_piece_names_its_row_of_the_plan() {
 		project.ask(session, "tool", &given);
 	};
 	plan("one", "Shop", "Better words");
-	open("Search index", "plan  not in the plan").quit();
+	open("Search index", "Plan  not in the plan").quit();
 	project.tool(
 		"piece",
 		json!({"action": "change", "piece": "W-05", "rows": ["B"]}),
 	);
-	let mut shown = open("Search index", "plan  B  Better words · in progress");
-	// It stands out among the small print about folders and branches.
+	let mut shown =
+		open("Search index", "Plan  P-1.1  B  Better words · in progress");
+	// It stands out in its own color, and so is not what is selected at first:
+	// Enter pressed at once is not to lead away from the piece.
 	let screen = shown.screen.screen();
 	let color = (0..screen.size().0).find_map(|row| {
 		let text = screen.contents_between(row, 0, row, screen.size().1);
-		let at = text.find("plan  B").map(|it| text[..it].chars().count())?;
+		let at = text
+			.find("Plan  P-1.1")
+			.map(|it| text[..it].chars().count())?;
 		let cell = screen.cell(row, u16::try_from(at).ok()?)?;
 		Some((cell.fgcolor(), cell.bold()))
 	});
 	assert_eq!(color, Some((vt100::Color::Idx(6), true)));
-	shown.click("plan  B");
+	shown.see("Enter opens it");
+	shown.click("Plan  P-1.1");
 	shown.press_for(ENTER, "Its work");
-	shown.press_for("\x1b", "plan  B  Better words");
+	shown.press_for("\x1b", "Plan  P-1.1  B  Better words");
 	shown.quit();
 	// Another session's plan, made last, is the one that is shown then.
 	plan("two", "Papers", "A guide");
-	let mut shown = open("Search index", "plan  P-1.1 · of another plan");
-	shown.click("plan  P-1.1");
+	let mut shown = open("Search index", "Plan  P-1.1 · of another plan");
+	shown.click("Plan  P-1.1");
 	shown.press_for(ENTER, "Better words");
-	shown.press_for("\x1b", "plan  P-1 B  Better words");
+	shown.press_for("\x1b", "Plan  P-1.1  B  Better words");
 	shown.quit();
 }
 
