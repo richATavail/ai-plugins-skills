@@ -830,12 +830,17 @@ fn plan(
 		.host
 		.as_ref()
 		.and_then(|name| computers.find(|it| it.name == *name));
-	if order.host.is_some() && computer.is_none() && settings.is_own_unread {
-		// It may name that computer, and the job would run here instead.
-		return refused(
-			"~/.claude/foreman.toml cannot be read, so it is not known which \
-			 computers the person has: foreman settings says what is wrong in it",
-		);
+	if let Some(name) = &order.host
+		&& computer.is_none()
+		&& !settings.unsure.is_empty()
+	{
+		// The job would run here instead of there.
+		return refused(format!(
+			"foreman knows no computer {}, and the person's settings are not \
+			 right where they may name it: {}. The person mends that",
+			crate::text::line(name),
+			crate::text::line(&settings.unsure.join("; "))
+		));
 	}
 	if order.is_try && computer.is_none() {
 		return refused(

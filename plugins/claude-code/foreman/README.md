@@ -565,8 +565,8 @@ foreman worker forget 3                       # watch it no longer
   has lasted for ten seconds, or at once when macOS calls it critical.
   It ends one job and then gives the computer ten seconds to recover before another one goes. One that holds next to nothing is left alone.
 - A program that makes itself a service of the system gets away.
-- `--on` with a name that is not one of [your other computers](#jobs-on-another-computer) only takes turns for it. What runs there is
-  not measured then.
+- `--on` with a name that is not one of [your other computers](#jobs-on-another-computer) runs the command here, says so, and counts it
+  as run there: for a script that goes there by itself. What runs there is not measured then.
 
 ## Settings
 

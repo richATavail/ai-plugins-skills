@@ -677,6 +677,10 @@ impl Leaving {
 	/// # Errors
 	/// Why it could not be done.
 	pub fn go(&self, home: &Path) -> Result<()> {
+		let file = home.join(".claude/foreman.toml");
+		let failed = |why| Trouble::File(file.display().to_string(), why);
+		// Else foreman would be gone there, and the settings name it still.
+		without(&change::read(&file).map_err(failed)?, &self.computer.name)?;
 		if self.silent.is_none() {
 			let mut open = Line::open(&self.computer)?;
 			open.ask::<()>(&Ask::Clear, crate::computer::SOON * 10, || true)
@@ -699,8 +703,6 @@ impl Leaving {
 				sftp(&self.computer.ssh, &steps)?;
 			}
 		}
-		let file = home.join(".claude/foreman.toml");
-		let failed = |why| Trouble::File(file.display().to_string(), why);
 		let before = change::read(&file).map_err(failed)?;
 		let after = without(&before, &self.computer.name)?;
 		change::write(&file, Origin::Own, Some(&before), &after)
@@ -717,27 +719,28 @@ fn without(text: &str, name: &str) -> Result<String> {
 	let its = its.and_then(toml::Value::as_table);
 	for key in its.into_iter().flat_map(toml::Table::keys) {
 		let path = ["computers", name, key].map(str::to_owned);
-		after =
-			change::changed(&after, &path, None).map_err(Trouble::Refused)?;
+		let Ok(less) = change::changed(&after, &path, None) else {
+			return refused(format!(
+				"computers.{name}.{} in ~/.claude/foreman.toml is written in a \
+				 way that foreman does not take out: do that by hand, and then \
+				 again foreman computer remove {name}. Nothing was changed",
+				line(key)
+			));
+		};
+		after = less;
 	}
 	// An empty table would still name it, whatever is said beside its title.
 	let title = format!("[computers.{name}]");
 	let is_title = |it: &&str| {
 		let own = it.split('#').next().unwrap_or_default();
-		own.split_whitespace().collect::<String>() == title
+		let own: String = own.split_whitespace().collect();
+		own.replace(['"', '\''], "") == title
 	};
 	let lines: Vec<&str> = after.split_inclusive('\n').collect();
 	let Some(at) = lines.iter().position(is_title) else {
 		return Ok(after);
 	};
-	let is_empty = lines[at + 1..]
-		.iter()
-		.map(|it| it.trim())
-		.find(|it| !it.is_empty())
-		.is_none_or(|it| it.starts_with('['));
-	if !is_empty {
-		return Ok(after);
-	}
+	// Words of the person's under it stay; they may belong to what follows.
 	let has_gap = at > 0 && lines[at - 1].trim().is_empty();
 	let from = at - usize::from(has_gap);
 	Ok([&lines[..from], &lines[at + 1..]].concat().concat())
@@ -760,6 +763,15 @@ mod tests {
 		assert_eq!(without(&other, "pc").expect("it can be done"), after);
 		let kept = "[computers.pc]\n# My own words.\nssh = \"pc\"\n";
 		let after = without(kept, "pc").expect("it can be done");
-		assert!(after.contains("# My own words."), "{after}");
+		assert_eq!(after, "# My own words.\n");
+		let followed = before.replace("[links]", "# Of the links.\n[links]");
+		let after = without(&followed, "pc").expect("it can be done");
+		assert!(after.contains("cores = 4\n\n# Of the links.\n[links]"));
+		let quoted = before.replace("computers.pc", "computers.\"pc\"");
+		let after = without(&quoted, "pc").expect("it can be done");
+		assert!(!after.contains("computers"), "{after}");
+		let deep = format!("{before}[computers.pc.env]\na = 1\n");
+		let why = without(&deep, "pc").expect_err("that is left to them");
+		assert!(why.to_string().contains("by hand"), "{why}");
 	}
 }

@@ -116,9 +116,10 @@ pub struct Settings {
 	pub screens: Vec<Program>,
 	/// What was not understood or not allowed, each naming its file.
 	pub mistakes: Vec<String>,
-	/// Whether nothing of the person's own file could be read, so that it is
-	/// not known what they set.
-	pub is_own_unread: bool,
+	/// What the person's own files have on other computers that was not
+	/// understood, or that such a file could not be read at all: one may be
+	/// meant that is not among [`Self::computers`].
+	pub unsure: Vec<String>,
 	/// What each file said that counts, in the order in which they are read.
 	pub given: Vec<(Vec<String>, Given)>,
 }
@@ -158,7 +159,7 @@ impl Default for Settings {
 			computers: Vec::new(),
 			screens: Vec::new(),
 			mistakes: Vec::new(),
-			is_own_unread: false,
+			unsure: Vec::new(),
 			given: Vec::new(),
 		}
 	}
@@ -354,10 +355,19 @@ impl Reading<'_> {
 	/// What is said of another computer.
 	fn computer(&mut self, name: &str, value: &Value) {
 		if self.is_tracked || self.file == LOCAL {
-			self.wrong(&format!(
+			let what = format!(
 				"computers.{name} is ignored, since a project may not name \
 				 computers to run on; foreman computer add does it"
-			));
+			);
+			// In a file of the person's own it is what they meant to have; a
+			// project holds up no job by it.
+			if !self.is_tracked {
+				let mut all = self.into.computers.iter_mut();
+				if let Some(one) = all.find(|it| it.name == name) {
+					one.mistakes.push(format!("{}: {what}", self.file));
+				}
+			}
+			self.wrong(&what);
 			return;
 		}
 		let is_name = !name.is_empty()
@@ -670,14 +680,26 @@ impl Reading<'_> {
 impl Settings {
 	/// Reads one file into these; one that is not there changes nothing.
 	fn take(&mut self, path: &Path, file: &str, is_tracked: bool) {
-		let is_own = !is_tracked && file != LOCAL;
+		let before = self.mistakes.len();
+		let is_read = self.take_in(path, file, is_tracked);
+		if !is_tracked {
+			let of_computers = self.mistakes[before..].iter().filter(|it| {
+				!is_read || it.contains("computers") || it.contains("computer.")
+			});
+			self.unsure.extend(of_computers.cloned());
+		}
+	}
+
+	/// Does it, and says whether the file could be read, or is not there.
+	fn take_in(&mut self, path: &Path, file: &str, is_tracked: bool) -> bool {
 		let text = match change::read(path) {
 			Ok(text) => text,
-			Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+			Err(error) if error.kind() == io::ErrorKind::NotFound => {
+				return true;
+			}
 			Err(error) => {
 				self.mistakes.push(format!("{file}: {error}"));
-				self.is_own_unread |= is_own;
-				return;
+				return false;
 			}
 		};
 		let tables = match text.parse::<Table>() {
@@ -694,8 +716,7 @@ impl Settings {
 					"{file} is not understood, near line {line}: {}",
 					error.message()
 				));
-				self.is_own_unread |= is_own;
-				return;
+				return false;
 			}
 		};
 		let origin = match file {
@@ -766,6 +787,7 @@ impl Settings {
 				None => reading.wrong(&format!("there is no {table}")),
 			}
 		}
+		true
 	}
 
 	/// What is in force for the project with this main checkout. `home` is the

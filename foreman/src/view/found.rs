@@ -5,7 +5,9 @@ use std::{
 	collections::HashMap,
 	fs,
 	path::{Path, PathBuf},
-	sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel, sync_channel},
+	sync::mpsc::{
+		Receiver, RecvTimeoutError, Sender, TryRecvError, channel, sync_channel,
+	},
 	thread,
 	time::{Duration, Instant},
 };
@@ -188,6 +190,23 @@ pub(crate) struct Wanted {
 
 /// What looking came to: of what was wanted, or why there is nothing.
 pub(crate) type Told = (Wanted, std::result::Result<Found, String>);
+
+/// The next answer that is of what is wanted now; none where there is none yet.
+///
+/// Another came late, for what was shown before: it may have nothing for the
+/// page that is open now, which would be empty until the next one comes, and
+/// what is pressed meanwhile would do nothing.
+pub(crate) fn next_of(
+	told: &Receiver<Told>,
+	wanted: &Wanted,
+) -> std::result::Result<std::result::Result<Found, String>, TryRecvError> {
+	loop {
+		let (of, found) = told.try_recv()?;
+		if of == *wanted {
+			return Ok(found);
+		}
+	}
+}
 
 /// The projects of the record.
 pub(crate) fn projects(read: &Connection) -> Result<Vec<Project>> {
@@ -602,4 +621,48 @@ pub(crate) fn follow(
 		}
 	});
 	(ask, told)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// What was found for the board, or for a piece, does not take the place of
+	/// the page that was opened meanwhile.
+	#[test]
+	fn a_late_answer_does_not_empty_the_page_that_is_open() {
+		let board = Wanted {
+			project: "/app".to_owned(),
+			piece: None,
+			chat: None,
+			plan: None,
+			lists_plans: false,
+			cleans: None,
+			weighs: false,
+			helps: false,
+			trees: None,
+			sets: false,
+			paints: false,
+		};
+		let piece = Wanted {
+			piece: Some(PieceId(4)),
+			..board.clone()
+		};
+		let settings = Wanted {
+			sets: true,
+			..board.clone()
+		};
+		let (tell, told) = channel();
+		for (wanted, is) in
+			[(&board, "board"), (&settings, "sets"), (&piece, "piece")]
+		{
+			tell.send((wanted.clone(), Err(is.to_owned())))
+				.expect("it is heard");
+		}
+		let next = |wanted| next_of(&told, wanted).map(|it| it.err());
+		assert_eq!(next(&settings), Ok(Some("sets".to_owned())));
+		assert_eq!(next(&board), Err(TryRecvError::Empty));
+		drop(tell);
+		assert_eq!(next(&board), Err(TryRecvError::Disconnected));
+	}
 }

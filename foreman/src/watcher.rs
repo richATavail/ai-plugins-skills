@@ -454,6 +454,14 @@ pub struct Watching<'a> {
 pub fn watch(store: &mut Store, how: &Watching) -> Result<i32> {
 	heed();
 	if let Ok(job) = job::find(store.read(), how.id) {
+		let mut computers = how.settings.computers.iter();
+		if !job.host.is_empty() && !computers.any(|it| it.name == job.host) {
+			eprintln!(
+				"foreman: foreman knows no computer {}, so this runs here, and \
+				 counts as run there.",
+				line(&job.host)
+			);
+		}
 		// Several may be at work, and each is to know its own.
 		eprintln!(
 			"foreman: job {}, {}.{}",

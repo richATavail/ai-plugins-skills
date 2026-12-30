@@ -329,31 +329,22 @@ impl Running {
 	fn hear(&mut self) -> io::Result<bool> {
 		let mut has_any = false;
 		loop {
-			match self.told.try_recv() {
-				Ok((wanted, found)) => {
-					// It came late, for what was shown before: it may have
-					// nothing for the page that is open now, which would be
-					// empty until the next one comes, and what is pressed
-					// meanwhile would do nothing.
-					if wanted != self.wanted {
-						continue;
+			match found::next_of(&self.told, &self.wanted) {
+				Ok(found) => match found {
+					Ok(found) => {
+						let tools =
+							tabs::tools(&self.home, &found.state.settings);
+						self.tabs.hear(&found.state, tools);
+						self.tabs.has_others(&found.state.settings.screens);
+						self.found = Some(found);
+						self.come_to_row();
+						has_any = true;
 					}
-					match found {
-						Ok(found) => {
-							let tools =
-								tabs::tools(&self.home, &found.state.settings);
-							self.tabs.hear(&found.state, tools);
-							self.tabs.has_others(&found.state.settings.screens);
-							self.found = Some(found);
-							self.come_to_row();
-							has_any = true;
-						}
-						Err(why) => {
-							self.control.say(why, true);
-							has_any = true;
-						}
+					Err(why) => {
+						self.control.say(why, true);
+						has_any = true;
 					}
-				}
+				},
 				Err(TryRecvError::Empty) => return Ok(has_any),
 				Err(TryRecvError::Disconnected) => {
 					let why = fault::elsewhere();

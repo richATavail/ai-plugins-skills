@@ -928,7 +928,7 @@ fn no_job_goes_where_the_settings_are_not_right() {
 	for (more, why) in [
 		("run_in = \"box run\"", "run_in has to be a list of texts"),
 		("run-in = [\"box\"]", "there is no computers.pc.run-in"),
-		("free_disk_gb", "foreman settings says what is wrong"),
+		("free_disk_gb", "is not understood, near line"),
 	] {
 		fs::write(&own, format!("{set}{more}\n")).expect("it is written");
 		let (code, text) = done(&mut yard.there("true", &[]));
@@ -936,8 +936,38 @@ fn no_job_goes_where_the_settings_are_not_right() {
 		let text: Vec<&str> = text.split_whitespace().collect();
 		assert!(text.join(" ").contains(why), "{more}: {text:?}");
 	}
+	// Nor where the whole of a computer is not understood, or stands in the
+	// project's folder.
+	for wrong in ["[[computers.pc]]", "[computer.pc]", "[computers.\"p c\"]"] {
+		let set = set.replace("[computers.pc]", wrong);
+		fs::write(&own, set).expect("it is written");
+		let (code, text) = done(&mut yard.there("true", &[]));
+		assert_eq!(code, 2, "{wrong}: {text}");
+		assert!(text.contains("foreman knows no computer pc"), "{text}");
+	}
+	fs::write(&own, &set).expect("it is written");
+	let folder = yard.ground.root.join(".claude");
+	fs::create_dir_all(&folder).expect("it is made");
+	let local = folder.join("foreman.local.toml");
+	fs::write(&local, "[computers.pc]\nrun_in = [\"box\"]\n")
+		.expect("it is written");
+	let (code, text) = done(&mut yard.there("true", &[]));
+	assert_eq!(code, 2, "{text}");
+	assert!(text.contains("a project may not name"), "{text}");
+	fs::remove_file(&local).expect("it is deleted");
 	assert!(yard.jobs().is_empty());
 	assert!(!yard.mark("own/code").exists(), "nothing was sent");
+	// A mere name is one that the person gave to no computer, and it is said
+	// where the job runs.
+	let words = ["run", "--piece", "W-01", "--as", "system", "--on", "mac"];
+	let mut words = words.to_vec();
+	words.extend(["--", "true"]);
+	let (code, text) = done(&mut yard.foreman(&yard.tree, &words));
+	assert_eq!(code, 0, "{text}");
+	assert!(
+		text.contains("no computer mac, so this runs here"),
+		"{text}"
+	);
 }
 
 /// A foreman there that is older does what it can, and what it does not know is
