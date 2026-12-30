@@ -331,8 +331,11 @@ impl Running {
 		loop {
 			match self.told.try_recv() {
 				Ok((wanted, found)) => {
-					// It is of what was wanted before, and the next one comes.
-					if !wanted.serves(&self.wanted) {
+					// It came late, for what was shown before: it may have
+					// nothing for the page that is open now, which would be
+					// empty until the next one comes, and what is pressed
+					// meanwhile would do nothing.
+					if wanted != self.wanted {
 						continue;
 					}
 					match found {

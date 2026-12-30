@@ -391,8 +391,7 @@ mod tests {
 		}
 	}
 
-	/// A view that stayed open over an update tells of it.
-	#[cfg(unix)]
+	/// A chat that goes on over an update is told of it.
 	#[test]
 	fn a_newer_version_of_the_plugin_beside_this_one_is_known() {
 		let cache = tempfile::tempdir().expect("a folder is made");
@@ -423,6 +422,8 @@ mod tests {
 		assert_eq!(newer_beside(&other), None);
 	}
 
+	/// A view that stayed open over an update tells of it.
+	#[cfg(unix)]
 	#[test]
 	fn a_newer_program_in_its_place_is_known() {
 		let held = tempfile::tempdir().expect("a folder can be made");

@@ -186,24 +186,6 @@ pub(crate) struct Wanted {
 	pub(crate) paints: bool,
 }
 
-impl Wanted {
-	/// Whether what was found for this serves a view that wants `now`.
-	///
-	/// An answer may come late, when the person has gone on to a page that it
-	/// has nothing for. Shown, it would empty that page until the next one
-	/// comes, and what they press meanwhile would do nothing.
-	pub(crate) fn serves(&self, now: &Self) -> bool {
-		self.project == now.project
-			&& (self.lists_plans || !now.lists_plans)
-			&& (self.cleans.is_some() || now.cleans.is_none())
-			&& (self.weighs || !now.weighs)
-			&& (self.helps || !now.helps)
-			&& (self.trees.is_some() || now.trees.is_none())
-			&& (self.sets || !now.sets)
-			&& (self.paints || !now.paints)
-	}
-}
-
 /// What looking came to: of what was wanted, or why there is nothing.
 pub(crate) type Told = (Wanted, std::result::Result<Found, String>);
 
@@ -620,65 +602,4 @@ pub(crate) fn follow(
 		}
 	});
 	(ask, told)
-}
-
-#[cfg(test)]
-mod tests {
-	use super::*;
-
-	/// What the board wants.
-	fn board() -> Wanted {
-		Wanted {
-			project: "/app".to_owned(),
-			piece: None,
-			chat: None,
-			plan: None,
-			lists_plans: false,
-			cleans: None,
-			weighs: false,
-			helps: false,
-			trees: None,
-			sets: false,
-			paints: false,
-		}
-	}
-
-	/// What was found for the board does not take the place of a page that was
-	/// opened meanwhile, and what was found for a page is good for the board.
-	#[test]
-	fn a_late_answer_does_not_empty_the_page_that_is_open() {
-		let board = board();
-		let pages = [
-			Wanted {
-				sets: true,
-				..board.clone()
-			},
-			Wanted {
-				paints: true,
-				..board.clone()
-			},
-			Wanted {
-				lists_plans: true,
-				..board.clone()
-			},
-			Wanted {
-				weighs: true,
-				..board.clone()
-			},
-			Wanted {
-				helps: true,
-				..board.clone()
-			},
-		];
-		for page in &pages {
-			assert!(!board.serves(page), "{page:?}");
-			assert!(page.serves(page), "{page:?}");
-			assert!(page.serves(&board), "{page:?}");
-		}
-		let elsewhere = Wanted {
-			project: "/other".to_owned(),
-			..board.clone()
-		};
-		assert!(!board.serves(&elsewhere));
-	}
 }

@@ -246,8 +246,12 @@ struct Running {
 	left: Vec<String>,
 	/// The process that ends the job if this one is ended.
 	guard: Option<(Child, ChildStdin)>,
-	/// What its commands are run with.
+	/// What its commands are run with, as it was ordered.
+	ordered: Wrap,
+	/// The same for the command that runs now.
 	wrap: Wrap,
+	/// How much memory it is reckoned with, in whole GB, and how many cores.
+	reckoned: (u64, u64),
 }
 
 /// What a job was asked for, checked.
@@ -826,6 +830,13 @@ fn plan(
 		.host
 		.as_ref()
 		.and_then(|name| computers.find(|it| it.name == *name));
+	if order.host.is_some() && computer.is_none() && settings.is_own_unread {
+		// It may name that computer, and the job would run here instead.
+		return refused(
+			"~/.claude/foreman.toml cannot be read, so it is not known which \
+			 computers the person has: foreman settings says what is wrong in it",
+		);
+	}
 	if order.is_try && computer.is_none() {
 		return refused(
 			"--try is for a computer that foreman computer lists: give that \
@@ -840,6 +851,9 @@ fn plan(
 			);
 		}
 		afar::assert_within(&order.bring)?;
+	}
+	if let Some(it) = computer {
+		it.assert_understood()?;
 	}
 	if let Some(it) = computer
 		&& !it.is_whole()
@@ -1115,17 +1129,16 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 		spared: plan.settings.leaves_running.clone(),
 		left: Vec::new(),
 		guard,
-		wrap: order.wrap.filled(wrap::Of {
-			mark: &mark,
-			folder: &plan.folder,
-			here,
-			gb: expects.div_ceil(GB).max(1),
-			cores: if job.cores > 0 {
+		ordered: order.wrap.clone(),
+		wrap: Wrap::default(),
+		reckoned: (
+			expects.div_ceil(GB).max(1),
+			if job.cores > 0 {
 				job.cores
 			} else {
 				processes::cores()
 			},
-		}),
+		),
 		mark,
 	};
 	let done = has_guard
@@ -1598,6 +1611,15 @@ impl Running {
 			if !is_one {
 				let _ = writeln!(file, "\n== {}", step.text());
 			}
+			// Each has a name of its own: the box of the one before may take a
+			// moment to go.
+			self.wrap = self.ordered.filled(wrap::Of {
+				mark: &format!("{}-{}", self.mark, over + 1),
+				folder: &plan.folder,
+				here,
+				gb: self.reckoned.0,
+				cores: self.reckoned.1,
+			});
 			let ended = self.step(step, here, &file, log)?;
 			if ended.exit != 0 || ended.by.is_some() {
 				let how = ended.by.map_or_else(
@@ -1685,6 +1707,16 @@ impl Running {
 		}
 	}
 
+	/// Ends what a command that is given up before it is watched may have left
+	/// in its box. On Unix it waits for a word before it begins, and so left
+	/// nothing.
+	fn give_up(&mut self) {
+		if cfg!(windows) {
+			let stop_with = self.wrap.stop_with.clone();
+			wrap::end_with(&stop_with, || self.tell_guard("beat"));
+		}
+	}
+
 	/// Runs one command to its end.
 	fn step(
 		&mut self,
@@ -1735,6 +1767,7 @@ impl Running {
 		self.tell_guard(&format!("job {mark} {root}"));
 		let Some(mut family) = Family::of(root, &mark, &[]) else {
 			let _ = child.start_kill();
+			self.give_up();
 			return refused("this system does not tell of its processes");
 		};
 		// Before it does anything it is known to all who might have to end it.
@@ -1746,6 +1779,7 @@ impl Running {
 				family.end(false, &[]);
 				let _ = child.start_kill();
 				let _ = child.inner_mut().try_wait();
+				self.give_up();
 				self.tell_guard("over");
 				return refused(
 					"the record is out of reach, and no job runs that nobody \

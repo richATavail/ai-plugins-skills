@@ -785,6 +785,7 @@ if [ \"$what\" = kill ]; then
 fi
 printf '%s' \"$3\" > \"$id.folder\"
 echo \"$4 $5\" >> limits
+echo \"$id\" >> names
 shift 5
 {
 	printf 'exec env IN_BOX=yes'
@@ -873,6 +874,10 @@ fn a_job_runs_there_in_what_the_person_set() {
 	assert!(yard.log(1).contains("cat one\nyes\n"), "{}", yard.log(1));
 	let limits = fs::read_to_string(yard.mark("box/limits")).expect("reads");
 	assert!(limits.lines().skip(1).all(|it| it.starts_with("8 ")));
+	// Each command's box has a name of its own.
+	let names = fs::read_to_string(yard.mark("box/names")).expect("reads");
+	let each: std::collections::BTreeSet<&str> = names.lines().collect();
+	assert_eq!((each.len(), names.lines().count()), (3, 3), "{names}");
 	let page = yard.tool("state", json!({}));
 	assert!(page.contains("within the person's"), "{page}");
 
@@ -911,6 +916,82 @@ fn a_job_runs_there_in_what_the_person_set() {
 	let _ = ends(child);
 	fs::write(yard.mark("box/over"), "").expect("it is written");
 	boxes.wait().expect("it ends");
+}
+
+/// What the person wrote and foreman does not understand may be what they meant
+/// to put around each job, so none goes there without it, nor here instead.
+#[test]
+fn no_job_goes_where_the_settings_are_not_right() {
+	let yard = Yard::new();
+	let own = yard.home().join(".claude/foreman.toml");
+	let set = fs::read_to_string(&own).expect("it reads");
+	for (more, why) in [
+		("run_in = \"box run\"", "run_in has to be a list of texts"),
+		("run-in = [\"box\"]", "there is no computers.pc.run-in"),
+		("free_disk_gb", "foreman settings says what is wrong"),
+	] {
+		fs::write(&own, format!("{set}{more}\n")).expect("it is written");
+		let (code, text) = done(&mut yard.there("true", &[]));
+		assert_eq!(code, 2, "{more}: {text}");
+		let text: Vec<&str> = text.split_whitespace().collect();
+		assert!(text.join(" ").contains(why), "{more}: {text:?}");
+	}
+	assert!(yard.jobs().is_empty());
+	assert!(!yard.mark("own/code").exists(), "nothing was sent");
+}
+
+/// A foreman there that is older does what it can, and what it does not know is
+/// not left out without a word.
+#[test]
+fn an_older_foreman_there_is_told_nothing_that_it_would_leave_out() {
+	let yard = Yard::new();
+	let own = yard.home().join(".claude/foreman.toml");
+	// It says of itself what one before 0.10.0 did.
+	let real = yard.mark("own/foreman");
+	let older = yard.mark("older");
+	let script = format!(
+		"#!/bin/sh\n[ $# = 1 ] || exec '{0}' \"$@\"\n'{0}' \"$@\" | \
+		 while IFS= read -r line; do printf '%s\\n' \"$line\" | \
+		 sed 's/,\"has_wraps\":true//; s/,\"code\":\"[^\"]*\"//'; done\n",
+		real.display()
+	);
+	fs::write(&older, script).expect("it is written");
+	fs::set_permissions(&older, fs::Permissions::from_mode(0o755))
+		.expect("it may be run");
+	let set = fs::read_to_string(&own).expect("it reads");
+	let set = set.replace(
+		real.to_str().expect("it is text"),
+		older.to_str().expect("it is text"),
+	);
+	fs::write(&own, &set).expect("it is written");
+	let line = "echo x > built";
+	let (code, text) = done(&mut yard.there(line, &["--bring", "built"]));
+	assert_eq!(code, 0, "{text}");
+	assert!(!text.contains("was not brought"), "{text}");
+	for (more, what) in [
+		("low_priority = true", "low_priority"),
+		("worktree_folders = true", "worktree_folders"),
+		("stop_with = [\"true\"]", "stop_with"),
+		("run_in = [\"env\"]", "run_in"),
+		("", "free_disk_gb"),
+	] {
+		let set = if more.is_empty() {
+			set.replace("free_disk_gb = 0", "free_disk_gb = 1")
+		} else {
+			format!("{set}{more}\n")
+		};
+		fs::write(&own, set).expect("it is written");
+		let (code, text) = done(&mut yard.there("true", &[]));
+		assert_ne!(code, 0, "{what}: {text}");
+		let text: Vec<&str> = text.split_whitespace().collect();
+		let told = format!("which does not know {what}, as set");
+		assert!(text.join(" ").contains(&told), "{text:?}");
+	}
+	fs::write(&own, &set).expect("it is written");
+	let clean = ["computer", "clean", "pc"];
+	let (code, text) = done(&mut yard.foreman(&yard.tree, &clean));
+	assert_ne!(code, 0, "{text}");
+	assert!(text.contains("cannot list its folders"), "{text}");
 }
 
 /// Jobs give way there to all else where the person set that.

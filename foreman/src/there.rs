@@ -144,8 +144,9 @@ pub struct Hello {
 	pub sum: String,
 	/// Its system and processor, `windows-x86_64`.
 	pub system: String,
-	/// Whether it heeds [`Start::wrap`]: a foreman before 0.10.0 would run the
-	/// job without what is to contain it, and not say so.
+	/// Whether it heeds [`Start::wrap`], and knows all else that the person may
+	/// set for a computer: a foreman before 0.10.0 would run the job without
+	/// what is to contain it, and not say so.
 	#[serde(default)]
 	pub has_wraps: bool,
 	/// What there is of the computer.

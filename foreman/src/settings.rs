@@ -116,6 +116,9 @@ pub struct Settings {
 	pub screens: Vec<Program>,
 	/// What was not understood or not allowed, each naming its file.
 	pub mistakes: Vec<String>,
+	/// Whether nothing of the person's own file could be read, so that it is
+	/// not known what they set.
+	pub is_own_unread: bool,
 	/// What each file said that counts, in the order in which they are read.
 	pub given: Vec<(Vec<String>, Given)>,
 }
@@ -155,6 +158,7 @@ impl Default for Settings {
 			computers: Vec::new(),
 			screens: Vec::new(),
 			mistakes: Vec::new(),
+			is_own_unread: false,
 			given: Vec::new(),
 		}
 	}
@@ -434,6 +438,7 @@ impl Reading<'_> {
 				_ => wrong.push(format!("there is no computers.{name}.{key}")),
 			}
 		}
+		one.mistakes.extend(wrong.iter().cloned());
 		self.into.computers.push(one);
 		for what in wrong {
 			self.wrong(&what);
@@ -665,11 +670,13 @@ impl Reading<'_> {
 impl Settings {
 	/// Reads one file into these; one that is not there changes nothing.
 	fn take(&mut self, path: &Path, file: &str, is_tracked: bool) {
+		let is_own = !is_tracked && file != LOCAL;
 		let text = match change::read(path) {
 			Ok(text) => text,
 			Err(error) if error.kind() == io::ErrorKind::NotFound => return,
 			Err(error) => {
 				self.mistakes.push(format!("{file}: {error}"));
+				self.is_own_unread |= is_own;
 				return;
 			}
 		};
@@ -687,6 +694,7 @@ impl Settings {
 					"{file} is not understood, near line {line}: {}",
 					error.message()
 				));
+				self.is_own_unread |= is_own;
 				return;
 			}
 		};

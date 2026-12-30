@@ -212,16 +212,8 @@ impl Running {
 							continue;
 						}
 					}
+					computer.assert_heeded(&hello)?;
 					computer.assert_has_disk(hello.room)?;
-					if !computer.run_in.is_empty() && !hello.has_wraps {
-						return refused(format!(
-							"foreman {} is on {}, which would run this without \
-							 your run_in: nothing was sent. foreman computer \
-							 remove and add put this one there",
-							crate::text::line(&hello.version),
-							computer.name
-						));
-					}
 					return Ok(Ok(line));
 				}
 				Err(Lost::No(why)) => {
@@ -902,7 +894,9 @@ impl Running {
 			spared: Vec::new(),
 			left: Vec::new(),
 			guard: None,
+			ordered: Wrap::default(),
 			wrap: Wrap::default(),
+			reckoned: (0, 0),
 		}
 	}
 }

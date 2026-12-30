@@ -15,7 +15,7 @@ use std::{
 use tool_screen::settings::{Origin, change};
 
 use crate::{
-	computer::{Computer, KEYS, Line, Lost},
+	computer::{Computer, Line, Lost},
 	git, install,
 	settings::Settings,
 	store::Store,
@@ -476,9 +476,19 @@ impl Folders {
 		};
 		let mut open = Line::open(&computer)?;
 		let hello = open.hello(|| true).map_err(refusal)?;
-		if keep_up(home, &computer, &hello)? {
+		let hello = if keep_up(home, &computer, &hello)? {
 			open = Line::open(&computer)?;
-			open.hello(|| true).map_err(refusal)?;
+			open.hello(|| true).map_err(refusal)?
+		} else {
+			hello
+		};
+		if !hello.has_wraps {
+			return refused(format!(
+				"foreman {} is on {name}, which cannot list its folders: foreman \
+				 computer remove {name} takes all of them away, and add puts this \
+				 one there",
+				line(&hello.version)
+			));
 		}
 		let held = open.ask(&Ask::Folders, COUNTED_WITHIN, || true);
 		let held = held.map_err(refusal)?;
@@ -701,21 +711,23 @@ impl Leaving {
 /// The settings without a computer.
 fn without(text: &str, name: &str) -> Result<String> {
 	let mut after = text.to_owned();
-	for key in KEYS {
+	let all = after.parse::<toml::Table>().unwrap_or_default();
+	let its = all.get("computers").and_then(|it| it.get(name));
+	// Also what foreman does not know, such as a mistyped one.
+	let its = its.and_then(toml::Value::as_table);
+	for key in its.into_iter().flat_map(toml::Table::keys) {
 		let path = ["computers", name, key].map(str::to_owned);
-		let has = after.parse::<toml::Table>().is_ok_and(|all| {
-			let its = all.get("computers").and_then(|it| it.get(name));
-			its.is_some_and(|it| it.get(key).is_some())
-		});
-		if has {
-			after = change::changed(&after, &path, None)
-				.map_err(Trouble::Refused)?;
-		}
+		after =
+			change::changed(&after, &path, None).map_err(Trouble::Refused)?;
 	}
-	// An empty table would still name it.
+	// An empty table would still name it, whatever is said beside its title.
 	let title = format!("[computers.{name}]");
+	let is_title = |it: &&str| {
+		let own = it.split('#').next().unwrap_or_default();
+		own.split_whitespace().collect::<String>() == title
+	};
 	let lines: Vec<&str> = after.split_inclusive('\n').collect();
-	let Some(at) = lines.iter().position(|it| it.trim() == title) else {
+	let Some(at) = lines.iter().position(is_title) else {
 		return Ok(after);
 	};
 	let is_empty = lines[at + 1..]
@@ -741,6 +753,11 @@ mod tests {
 		              ssh = \"pc\"\nprogram = \"x\"\n\n[links]\nledger = true\n";
 		let after = "# Mine.\n[machine]\ncores = 4\n\n[links]\nledger = true\n";
 		assert_eq!(without(before, "pc").expect("it can be done"), after);
+		// Also with words beside its title, and what foreman does not know.
+		let other = before
+			.replace("[computers.pc]", "[computers.pc]   # the big one")
+			.replace("program = ", "run-in = 1\nprogram = ");
+		assert_eq!(without(&other, "pc").expect("it can be done"), after);
 		let kept = "[computers.pc]\n# My own words.\nssh = \"pc\"\n";
 		let after = without(kept, "pc").expect("it can be done");
 		assert!(after.contains("# My own words."), "{after}");

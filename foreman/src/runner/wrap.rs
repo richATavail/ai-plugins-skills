@@ -33,7 +33,7 @@ pub struct Wrap {
 /// What stands for something of the job in the words of a [`Wrap`].
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Of<'a> {
-	/// What marks the job, and no other: `{id}`.
+	/// What marks this command of the job, and no other: `{id}`.
 	pub(super) mark: &'a str,
 	/// The top of the folder with its code: `{folder}`.
 	pub(super) folder: &'a str,

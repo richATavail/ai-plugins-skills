@@ -327,6 +327,8 @@ fn all_keys_of_a_screen_are_shown_over_it() {
 	shown.keep("keys-80");
 	for words in [
 		"m   ",
+		"next tab above",
+		"box beside",
 		"this computer",
 		"pick what is shown",
 		"the whole help",

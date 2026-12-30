@@ -479,6 +479,8 @@ foreman run --on windows --piece W-09 --as system -- cargo test
   nothing.
 - **Giving way:** with `low_priority = true` under the computer, jobs there leave the processor to whatever else runs.
 - **In a container,** or whatever else you want around each job: see [below](#jobs-in-a-container-there).
+- **What you set there counts, or no job goes:** where foreman does not understand something under the computer, such as a mistyped name, or the foreman there
+  is too old to know it, nothing is sent, and it says what is wrong.
 - **The command runs in the same folder of the project** as the one you order it in.
 - **The job goes on when the connection is cut,** or when your Mac sleeps or restarts. The view says since when there is no answer, and foreman asks again until
   there is one. A stop that you ask for meanwhile is carried out then.
@@ -500,14 +502,15 @@ run_in = ["docker", "run", "--rm", "--init", "--name", "{id}", "--network", "non
 stop_with = ["docker", "kill", "{id}"]
 ```
 
-- **What foreman puts in:** `{id}` is a name for the job that no other has, `{folder}` the folder with its code, `{here}` the one it runs in,
+- **What foreman puts in:** `{id}` is a name that no other command has, `{folder}` the folder with its code, `{here}` the one it runs in,
   `{gb}` and `{cores}` what was said with `--gb` and `--cores`. Without those it is 8 GB, or what a `break` may take, and all cores.
 - **`stop_with` is needed for a container,** since that is no child of the command that starts it: foreman runs it after each command, however that ended, so
   that nothing goes on once a job is stopped or over its time.
 - **The limit of memory is the container's to keep.** foreman sees only the command that starts it, so what it says of memory and cores is that command's.
+- **So is giving way:** `low_priority` does not reach into a container. Give its command a small share instead, such as Docker's `"--cpu-shares", "128"`.
 - **Files have to stay yours:** give your own user and group, or a job's files belong to root, and the next code cannot be put in place.
 - **It keeps accidents in, not an agent that means to get out:** one that may use SSH here can run anything there without foreman.
-- The commands of `--each` are run by the `sh` in the container. foreman sends no job where the foreman there is too old to heed this.
+- The commands of `--each` are run by the `sh` in the container.
 
 It is tried in tests with a program that stands for a container, and not with Docker itself.
 

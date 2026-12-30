@@ -15,6 +15,7 @@ Jobs on another computer:
 - **A folder there for each worktree,** with `worktree_folders = true`, so that pieces on very different branches do not undo each other's build. It takes more of the disk. `foreman computer clean <name>` lists the folders there with their sizes, and deletes those you name after your `y`.
 - **In a container,** or whatever else you want around each job: `run_in` names the command that it is run with, and `stop_with` the one that ends it. [An example with Docker](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#jobs-in-a-container-there).
 - **Giving way:** with `low_priority = true`, jobs there leave the processor to whatever else runs.
+- **What you set for a computer counts, or no job goes there:** foreman refuses, and says why, where it does not understand a setting or the foreman there is too old to know it.
 - **A try for no piece:** `foreman run --try --on <name> -- <command>` shows how that computer does, and counts for nothing.
 - The README now says [what git does there](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#jobs-on-another-computer), and what it does not.
 

@@ -61,18 +61,10 @@ pub struct Computer {
 	pub stop_with: Vec<String>,
 	/// Whether jobs there give way to all else that runs.
 	pub low_priority: bool,
+	/// What the person wrote of it that was not understood. No job goes there
+	/// with that: it may be what they meant to put around each.
+	pub mistakes: Vec<String>,
 }
-
-/// The settings that a computer has.
-pub const KEYS: [&str; 7] = [
-	"ssh",
-	"program",
-	"free_disk_gb",
-	"worktree_folders",
-	"run_in",
-	"stop_with",
-	"low_priority",
-];
 
 /// How much of the disk there has to be free where nobody said, in GB.
 pub const FREE_DISK_GB: u64 = 10;
@@ -103,6 +95,53 @@ impl Computer {
 	#[must_use]
 	pub const fn is_whole(&self) -> bool {
 		!self.ssh.is_empty() && !self.program.is_empty()
+	}
+
+	/// Refuses a job where something set for it was not understood.
+	///
+	/// # Errors
+	/// That it is so, and what.
+	pub fn assert_understood(&self) -> Result<()> {
+		if self.mistakes.is_empty() {
+			return Ok(());
+		}
+		refused(format!(
+			"~/.claude/foreman.toml is not right about {}, so no job goes there: \
+			 {}. The person mends that",
+			self.name,
+			line(&self.mistakes.join("; "))
+		))
+	}
+
+	/// Refuses a job where the foreman there does not know what the person set:
+	/// it would leave that out and not say so.
+	///
+	/// # Errors
+	/// That it is so, and what it does not know.
+	pub fn assert_heeded(&self, hello: &Hello) -> Result<()> {
+		if hello.has_wraps {
+			return Ok(());
+		}
+		let set = [
+			("run_in", !self.run_in.is_empty()),
+			("stop_with", !self.stop_with.is_empty()),
+			("low_priority", self.low_priority),
+			("worktree_folders", self.worktree_folders),
+			("free_disk_gb", self.free_disk_gb.is_some_and(|it| it > 0)),
+		];
+		let set: Vec<&str> =
+			set.iter().filter(|it| it.1).map(|it| it.0).collect();
+		if set.is_empty() {
+			return Ok(());
+		}
+		refused(format!(
+			"foreman {} is on {name}, which does not know {}, as set under \
+			 [computers.{name}] in ~/.claude/foreman.toml: nothing was sent. \
+			 foreman computer remove {name} and add put this one there",
+			line(&hello.version),
+			set.join(", "),
+			name = self.name,
+		))
 	}
 
 	/// Refuses a job where too little is free on the disk there.

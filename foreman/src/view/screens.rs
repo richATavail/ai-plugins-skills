@@ -3228,8 +3228,11 @@ fn keys(screen: &Screen) -> Vec<Named> {
 
 /// What does something on every screen, or on most, and is not named at the
 /// foot of each.
-const EVERYWHERE: [Named; 16] = [
+const EVERYWHERE: [Named; 19] = [
 	("↑↓ move", None),
+	("←→ box beside", None),
+	("Home first", plain(KeyCode::Home)),
+	("End last", plain(KeyCode::End)),
 	("PgUp page up", MOVES[2].1),
 	("PgDn page down", MOVES[3].1),
 	NEXT,
@@ -3283,8 +3286,15 @@ pub(crate) fn names(screen: &Screen, code: KeyCode) -> bool {
 fn keys_window(screen: &Screen, room: Room) -> Panel {
 	/// The columns between two keys.
 	const GAP: usize = 3;
+	// Those go to the tabs, which are above every screen.
+	let tabs: &[Named] = if room.has_tabs {
+		&[("] next tab above", None), ("[ tab before", None)]
+	} else {
+		&[]
+	};
 	let all: Vec<(&str, &str, Option<KeyEvent>)> = every_key(screen)
 		.into_iter()
+		.chain(tabs.iter().copied())
 		.map(|(words, key)| {
 			let (name, does) = words.split_once(' ').unwrap_or((words, ""));
 			(name, does, key)
