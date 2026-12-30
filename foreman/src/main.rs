@@ -61,8 +61,8 @@ Usage:
                          of one that was cut off
   foreman notes --export   all notes of this project as text
   foreman notes --import <file>  take such a text in; what is there stays
-  foreman cost           print what work cost, by project and by day, where
-                         Claude is billed by use
+  foreman cost           print what work cost, by month, by project and by
+                         day, where Claude is billed by use
   foreman clean          say what could be deleted of finished work, and how much
                          it is; only the person deletes, in the view: h, then D
   foreman export [<file>] [--logs]  write all that foreman has of this project
@@ -718,7 +718,7 @@ fn computer(rest: &[&str]) -> Result<String, String> {
 	}
 }
 
-/// What work cost, by project and by day.
+/// What work cost, by month, by project and by day.
 fn cost() -> Result<String, String> {
 	let words = |why: foreman::trouble::Trouble| why.to_string();
 	let home = home()?;

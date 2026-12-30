@@ -1092,10 +1092,11 @@ fn limits(state: &State) -> Option<Row> {
 	Some(Row::plain(parts))
 }
 
-/// What work costs, in one line; none where Claude is not billed by use.
+/// What work costs, in one line; none where Claude is not billed by use. What
+/// matters least comes last, where a narrow window cuts it.
 fn costs(state: &State) -> Option<Row> {
 	let costs = state.costs.as_ref()?;
-	let mut parts = vec![muted(format!("  Cost, {}: ", costs.kind()))];
+	let mut parts = vec![muted("  Cost, estimated: ")];
 	for (at, spent) in costs
 		.spent(&state.settings, state.now)
 		.into_iter()
@@ -1114,6 +1115,12 @@ fn costs(state: &State) -> Option<Row> {
 		&& costs.projects.len() > 1
 	{
 		parts.push(muted(format!(", {here} of it here")));
+	}
+	if let Some((month, cost)) = &costs.earlier {
+		parts.push(muted(format!(" · {month} {cost}")));
+	}
+	if costs.is_unsure {
+		parts.push(muted(" · a model without a known price is in it"));
 	}
 	Some(Row::plain(parts))
 }
@@ -1548,7 +1555,9 @@ fn board(found: &Found, room: Room, (tab, pick): (Tab, &Pick)) -> Vec<Band> {
 	bands.extend(now_on(found, is_low).into_iter().map(Band::Bare));
 	if !is_low {
 		bands.extend(limits(state).map(Band::Bare));
-		bands.extend(costs(state).map(Band::Bare));
+	}
+	bands.extend(costs(state).map(Band::Bare));
+	if !is_low {
 		bands.extend(plan_in_line(found).map(Band::Bare));
 	}
 	if is_low {

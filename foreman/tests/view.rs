@@ -1783,6 +1783,13 @@ fn what_work_costs_is_on_the_board_and_in_the_piece() {
 	shown.press("P");
 	shown.see("$12.50 in ");
 	shown.quit();
+	// The month is there in a low window too, and in a narrow one.
+	for size in [(128, 20), (80, 40)] {
+		let mut shown = Shown::new(&project, size);
+		let month = foreman::text::Moment::now().month_name();
+		shown.see(&format!("today $12.50 of $5.00 · {month} $12.50"));
+		shown.quit();
+	}
 }
 
 /// A worker says by its name when it compacts, an agent of the person's in its

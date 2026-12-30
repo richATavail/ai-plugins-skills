@@ -558,6 +558,8 @@ export const register: Register = on => {
   })
 
   on('session.end', async ($, e, next) => {
+    // An agent that is at work still has cost what no end of a turn told.
+    if (!isOn || e.reason === 'unload') await count($)
     if (isOn && e.reason !== 'unload') {
       try {
         await ask($, 'ended', { session: e.sessionId })
@@ -588,10 +590,11 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       isTurnRunning = false
       doing = { is_working: false, since: await $.clock.now(), ...(runs === undefined ? {} : { runs }) }
-      if (!isOn) void count($)
       if (toKeep !== null) $.clock.after(SETTLE_MS, () => void compactNow($))
       else if (hasNews()) $.clock.after(SETTLE_MS, () => void deliver($))
     }
+    // After an agent's turn too: it may go on when the chat has long answered.
+    if (!isOn) void count($)
 
     return done
   })

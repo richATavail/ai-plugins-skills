@@ -274,6 +274,24 @@ test('what a session costs is counted at the end of a turn though it coordinates
   expect(it.asks.length).toBe(before)
 })
 
+test('what an agent costs after the last answer is counted, and what is at work when the chat ends', async ($, on) => {
+  const it = world({ usd: 0, answer: () => ({ orchestrates: false, news: [] }) })
+  const clock = stand(on, it)
+  const costs = () => it.asks.filter(({ what }) => what === 'cost').map(({ given }) => (given['cost'] as { usd: number }).usd)
+  await start($)
+  await clock.advance(1)
+  it.usd = 1
+  await (await turn($))()
+  await clock.advance(1)
+  it.usd = 2.5
+  await (await turn($, 'a1'))()
+  await clock.advance(1)
+  expect(costs()).toEqual([1, 2.5])
+  it.usd = 3
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: 's1', resume: {} } as never)
+  expect(costs()).toEqual([1, 2.5, 3])
+})
+
 test('what agents cost is told only where somebody pays it', async ($, on) => {
   const it = world({ usd: 0, agents: [{ id: 'a1', tokenCount: 10, taskStatus: 'running', status: 'running', cost: { usd: 0.25 } }] })
   const clock = stand(on, it)

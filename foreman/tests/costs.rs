@@ -143,6 +143,51 @@ fn costs_are_shown_on_the_first_of_a_month_too() {
 	assert!(page(40).contains("Nothing was billed"), "{}", page(40));
 }
 
+/// Has an amount recorded for a day.
+fn on(desk: &Desk, day: &str, usd: i64) {
+	let record = rusqlite::Connection::open(ask::record(&desk.home()))
+		.expect("it opens");
+	record
+		.execute(
+			"INSERT INTO costs (session, project, day, amount, is_unsure)
+			 VALUES ('old', 'elsewhere', ?1, ?2, 0)",
+			rusqlite::params![day, usd * 1_000_000],
+		)
+		.expect("it is written");
+}
+
+#[test]
+fn earlier_months_are_shown() {
+	let desk = Desk::new("");
+	let now = foreman::text::Moment::now();
+	let year: i32 = now.day()[..4].parse().expect("a year");
+	on(&desk, &format!("{}-03-31", year - 1), 70);
+	on(&desk, &format!("{}-03-01", year - 1), 5);
+	let settings =
+		foreman::settings::Settings::of(&desk.home(), &desk.ground.root);
+	let page = || {
+		let store = foreman::store::Store::open(&ask::record(&desk.home()))
+			.expect("it opens");
+		let page = foreman::costs::page(store.read(), &settings, now);
+		let known = foreman::costs::known(store.read(), "", now);
+		(page.expect("it is read"), known.expect("it is read"))
+	};
+	let old = format!("  March {}       $75.00", year - 1);
+	// Also where nothing is billed any more.
+	let (text, known) = page();
+	assert!(text.contains("Nothing was billed by use lately"), "{text}");
+	assert!(text.contains(&old), "{text}");
+	assert_eq!(known, None);
+	desk.tick("one", 5.0);
+	let (text, known) = page();
+	let table = text.split("By month").nth(1).expect("there is one");
+	assert!(table.contains(&format!("  {}", now.month_name())), "{text}");
+	assert!(table.contains(&format!("March {}", year - 1)), "{text}");
+	let (name, cost) = known.and_then(|it| it.earlier).expect("there is one");
+	assert_eq!(name, format!("March {}", year - 1));
+	assert_eq!(cost.to_string(), "$75.00");
+}
+
 #[test]
 fn what_a_subscription_pays_for_is_taken_out_again() {
 	let desk = Desk::new("");

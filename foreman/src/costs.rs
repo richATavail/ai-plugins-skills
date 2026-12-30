@@ -22,6 +22,25 @@ const MOST: f64 = 1e9;
 /// milliseconds.
 const LATELY: i64 = 31 * 24 * 60 * 60 * 1000;
 
+/// How many months `foreman cost` lists.
+const MONTHS: i64 = 12;
+
+/// The months by name.
+const NAMES: [&str; 12] = [
+	"January",
+	"February",
+	"March",
+	"April",
+	"May",
+	"June",
+	"July",
+	"August",
+	"September",
+	"October",
+	"November",
+	"December",
+];
+
 /// An amount of money, in millionths of a dollar, so that sums are exact.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Cost(pub i64);
@@ -200,6 +219,9 @@ pub struct Costs {
 	pub day: Cost,
 	/// Of this month, likewise.
 	pub month: Cost,
+	/// Of the last month before this one that anything was billed in, with its
+	/// name.
+	pub earlier: Option<(String, Cost)>,
 	/// Of this month, by project.
 	pub projects: BTreeMap<String, Cost>,
 	/// Of each session so far.
@@ -219,6 +241,37 @@ fn sums(
 	let mut asked = read.prepare_cached(asked)?;
 	let rows =
 		asked.query_map([of], |row| Ok((row.get(0)?, Cost(row.get(1)?))))?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// A month such as `2026-11` by its name, with the year where that is another
+/// than now.
+fn name_of(month: &str, now: Moment) -> String {
+	let (year, number) = month.split_once('-').unwrap_or((month, ""));
+	let at = number
+		.parse::<usize>()
+		.ok()
+		.and_then(|it| it.checked_sub(1));
+	let Some(name) = at.and_then(|at| NAMES.get(at)) else {
+		return month.to_owned();
+	};
+	if now.month().starts_with(year) {
+		(*name).to_owned()
+	} else {
+		format!("{name} {year}")
+	}
+}
+
+/// The last months in which anything was billed, the newest first, by their
+/// names.
+fn months(read: &Connection, now: Moment) -> Result<Vec<(String, Cost)>> {
+	let mut asked = read.prepare_cached(
+		"SELECT substr(day, 1, 7) AS month, SUM(amount) FROM costs
+		 GROUP BY month ORDER BY month DESC LIMIT ?1",
+	)?;
+	let rows = asked.query_map([MONTHS], |row| {
+		Ok((name_of(&row.get::<_, String>(0)?, now), Cost(row.get(1)?)))
+	})?;
 	Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -275,7 +328,10 @@ pub fn known(
 		[&month],
 		|row| row.get(0),
 	)?;
+	let this = now.month_name();
+	let mut all = months(read, now)?.into_iter();
 	Ok(Some(Costs {
+		earlier: all.find(|(name, _)| *name != this),
 		day: day.into_values().sum(),
 		month: projects.values().copied().sum(),
 		projects,
@@ -366,7 +422,21 @@ pub fn reached(
 	Ok(news)
 }
 
-/// What was spent on the last days and by project this month, for the person.
+/// A table of amounts under its title, with an empty line before it.
+fn table(title: &str, rows: Vec<(String, Cost)>) -> Vec<String> {
+	let wide = rows.iter().map(|(name, _)| crate::text::width(name));
+	let wide = wide.max().unwrap_or(0);
+	let mut lines = vec![String::new(), title.to_owned()];
+	for (name, cost) in rows {
+		let gap = " ".repeat(wide - crate::text::width(&name));
+		let cost = cost.to_string();
+		lines.push(format!("  {name}{gap}  {cost:>11}"));
+	}
+	lines
+}
+
+/// What was spent in the last months, on the last days and by project this
+/// month, for the person.
 ///
 /// # Errors
 /// That it could not be read.
@@ -375,10 +445,18 @@ pub fn page(
 	settings: &Settings,
 	now: Moment,
 ) -> Result<String> {
+	let months = months(read, now)?;
+	let by_month = "By month, the last 12 with any";
 	let Some(costs) = known(read, "", now)? else {
-		return Ok("Nothing was billed by use lately, as far as foreman \
-		           knows. With a subscription there is nothing to show."
-			.into());
+		let mut lines = vec![
+			"Nothing was billed by use lately, as far as foreman knows. With \
+			 a subscription there is nothing to show."
+				.to_owned(),
+		];
+		if !months.is_empty() {
+			lines.extend(table(by_month, months));
+		}
+		return Ok(lines.join("\n"));
 	};
 	let unsure = if costs.is_unsure {
 		"; a model without a known price is in it"
@@ -393,24 +471,17 @@ pub fn page(
 			.spent(settings, now)
 			.map(|it| format!("  {}", it.words)),
 	);
-	let table = |title: String, rows: Vec<(String, Cost)>| {
-		let wide = rows.iter().map(|(name, _)| crate::text::width(name));
-		let wide = wide.max().unwrap_or(0);
-		let mut lines = vec![String::new(), title];
-		for (name, cost) in rows {
-			let gap = " ".repeat(wide - crate::text::width(&name));
-			let cost = cost.to_string();
-			lines.push(format!("  {name}{gap}  {cost:>11}"));
-		}
-		lines
-	};
+	lines.extend(table(by_month, months));
 	let mut projects: Vec<(String, Cost)> = costs
 		.projects
 		.iter()
 		.map(|(root, cost)| (project_name(root), *cost))
 		.collect();
 	projects.sort_by_key(|(_, cost)| std::cmp::Reverse(*cost));
-	lines.extend(table(format!("By project, {}", now.month_name()), projects));
+	lines.extend(table(
+		&format!("By project, {}", now.month_name()),
+		projects,
+	));
 	let mut asked = read.prepare(
 		"SELECT day, SUM(amount) FROM costs GROUP BY day
 		 ORDER BY day DESC LIMIT 14",
@@ -418,7 +489,7 @@ pub fn page(
 	let days = asked
 		.query_map([], |row| Ok((row.get(0)?, Cost(row.get(1)?))))?
 		.collect::<rusqlite::Result<_>>()?;
-	lines.extend(table("By day, the last 14 with any".into(), days));
+	lines.extend(table("By day, the last 14 with any", days));
 	Ok(lines.join("\n"))
 }
 

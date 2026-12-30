@@ -217,15 +217,18 @@ Nothing is written into your project by itself: `foreman plan --markdown > docs/
 
 Where Claude is billed by API use, as in many companies, and not by a subscription, the view and the session's page say what it comes
 to: today and this month over all projects, each project's month, the coordinating session with its agents, each agent, and each piece
-by the agents that worked on it. `foreman cost` prints it by project and by day. With a subscription nothing is shown, since the amounts would be
+by the agents that worked on it. The board's line on it also names the last month before this one. `foreman cost` prints the last twelve
+months, this month by project, and the last days. With a subscription nothing is shown, since the amounts would be
 no charge.
 
 - **It is an estimate, never the bill.** Claude Code makes it, at list prices or at those your company has set for it, and foreman adds it up.
-- **It begins with foreman 0.5.0,** and with this computer's sessions: earlier work, other computers and other programs are not in it. A review's
-  own cost stands beside the review, where it is known.
+- **It begins with foreman 0.5.0,** and with this computer's sessions: earlier work, other computers and other programs are not in it.
+- **Reviews are in it.** Their reviewers are agents of the chat that started them, so what they cost is part of that chat's amount. What
+  stands beside a review is its share, not something to add.
+- **Days and months are those of your computer's clock.** Billing pages often count by UTC, so a single day may differ.
 - **A budget** for a day or a month is set in `~/.claude/foreman.toml`. Once it is reached, each open session shows you a line, once, and
   the one that coordinates work is told. **Nothing is stopped.**
-- Every session counts, also one that coordinates nothing. Of that one foreman keeps its ID, project, day and dollars, and only where foreman
+- Every session counts, also one that coordinates nothing, and so do agents that go on after its last answer. Of that one foreman keeps its ID, project, day and dollars, and only where foreman
   has a record at all.
 
 ### What the computer is busy with
