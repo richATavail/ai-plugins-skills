@@ -582,6 +582,8 @@ fn answers_after(
 	use std::io::Write;
 	let mut child = Command::new(yard.mark("own/foreman"))
 		.arg("there")
+		// These tests may run in a job of foreman's themselves.
+		.env_remove("FOREMAN_JOB")
 		.env("HOME", yard.mark("home"))
 		.stdin(Stdio::piped())
 		.stdout(Stdio::piped())
