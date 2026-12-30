@@ -1933,17 +1933,15 @@ fn plan_lines(look: &PieceLook, found: &Found) -> Vec<Row> {
 		};
 		let title = line(&it.row.title);
 		let name = if found.other_plans > 0 {
-			format!("{}  {title}", plan.plan.named(&it.row))
-		} else if it.row.label.is_some() {
-			format!("{}  {title}", line(&it.row.called()))
+			plan.plan.named(&it.row)
 		} else {
-			title
+			line(&it.row.called())
 		};
 		let standing = plan_page::standing_words(plan, it);
 		let (_, tag) = plan_mark(&it.standing);
 		let left = vec![
-			muted("plan  "),
-			bare(name),
+			part(format!("plan  {name}"), &[Tag::Planned]),
+			bare(format!("  {title}")),
 			muted(" · "),
 			part(standing, &[tag]),
 		];
@@ -1952,8 +1950,7 @@ fn plan_lines(look: &PieceLook, found: &Found) -> Vec<Row> {
 	for (id, _, name) in named {
 		if shown.is_none_or(|plan| plan.plan.id != id) {
 			let left = vec![
-				muted("plan  "),
-				bare(name),
+				part(format!("plan  {name}"), &[Tag::Planned]),
 				muted(" · of another plan, Enter opens that"),
 			];
 			lines.push(Row::of(&Key::Plan(id), left, Vec::new()));

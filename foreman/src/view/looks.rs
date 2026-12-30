@@ -40,6 +40,8 @@ pub(crate) enum Tag {
 	Muted,
 	/// What was said by the orchestrator, and not seen in git.
 	Told,
+	/// The row of the plan that a piece belongs to.
+	Planned,
 	/// The lane of what is in development.
 	Developing,
 	/// The lane of what waits to land.
@@ -68,7 +70,7 @@ pub(crate) enum Tag {
 
 impl Tag {
 	/// Every tag, areas first, each at the place its number gives.
-	const ALL: [Self; 21] = [
+	const ALL: [Self; 22] = [
 		Self::Top,
 		Self::Board,
 		Self::Detail,
@@ -78,6 +80,7 @@ impl Tag {
 		Self::Heading,
 		Self::Muted,
 		Self::Told,
+		Self::Planned,
 		Self::Developing,
 		Self::Committed,
 		Self::Landed,
@@ -104,6 +107,7 @@ impl Tag {
 			Self::Heading => "heading",
 			Self::Muted => "muted",
 			Self::Told => "told",
+			Self::Planned => "planned",
 			Self::Developing => "developing",
 			Self::Committed => "committed",
 			Self::Landed => "landed",
@@ -131,6 +135,7 @@ impl Tag {
 			Self::Heading => "Titles, and names of pieces.",
 			Self::Muted => "Times, counts and other small print.",
 			Self::Told => "What a session said and git does not show.",
+			Self::Planned => "The row of the plan, on a piece.",
 			Self::Developing => "The box of what is in development.",
 			Self::Committed => "The box of what waits to land.",
 			Self::Landed => "The box of what landed.",
@@ -211,6 +216,7 @@ const fn built_in(tag: Tag) -> Look {
 		Tag::Passed | Tag::Running => {
 			Look::new(Some(Color::Green), Modifier::empty())
 		}
+		Tag::Planned => Look::new(Some(Color::Cyan), Modifier::BOLD),
 		Tag::Flagged => Look::new(Some(Color::Magenta), Modifier::BOLD),
 		Tag::Failed => Look::new(Some(Color::Red), Modifier::BOLD),
 		Tag::Selected => Look {

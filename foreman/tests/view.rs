@@ -1664,6 +1664,15 @@ fn a_piece_names_its_row_of_the_plan() {
 		json!({"action": "change", "piece": "W-05", "rows": ["B"]}),
 	);
 	let mut shown = open("Search index", "plan  B  Better words · in progress");
+	// It stands out among the small print about folders and branches.
+	let screen = shown.screen.screen();
+	let color = (0..screen.size().0).find_map(|row| {
+		let text = screen.contents_between(row, 0, row, screen.size().1);
+		let at = text.find("plan  B").map(|it| text[..it].chars().count())?;
+		let cell = screen.cell(row, u16::try_from(at).ok()?)?;
+		Some((cell.fgcolor(), cell.bold()))
+	});
+	assert_eq!(color, Some((vt100::Color::Idx(6), true)));
 	shown.click("plan  B");
 	shown.press_for(ENTER, "Its work");
 	shown.press_for("\x1b", "plan  B  Better words");

@@ -11,6 +11,7 @@ border     = { dim = true }
 heading    = { bold = true }
 muted      = { dim = true }
 told       = { dim = true }
+planned    = { text = "cyan", bold = true }
 developing = { text = "yellow", bold = true }
 committed  = { text = "blue", bold = true }
 landed     = { text = "green", bold = true }
