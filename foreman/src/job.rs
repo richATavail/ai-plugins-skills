@@ -157,7 +157,9 @@ impl EndedBy {
 			}
 			Self::Person => "stopped by the person",
 			Self::Session => "stopped by the session that it was for",
-			Self::CutOff => "cut off: its runner was ended, by no limit",
+			Self::CutOff => {
+				"cut off: its runner was ended or stood still, by no limit"
+			}
 			Self::GivenUp => "given up while it waited",
 			Self::Low => "ended, since the computer had almost no memory left",
 			Self::Log => "ended, since it printed more than 2 GB",

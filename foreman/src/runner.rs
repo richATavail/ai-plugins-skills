@@ -18,7 +18,11 @@ use std::{
 	io::{self, BufRead, Read, Seek, SeekFrom, Write},
 	path::{Path, PathBuf},
 	process::{Child, ChildStdin, Command, Stdio},
-	sync::mpsc::RecvTimeoutError,
+	sync::{
+		Arc, Mutex, PoisonError,
+		atomic::{AtomicBool, Ordering},
+		mpsc::RecvTimeoutError,
+	},
 	thread,
 	time::{Duration, Instant},
 };
@@ -57,12 +61,19 @@ const CALM: Duration = Duration::from_secs(1);
 /// For how long a job must have done nothing to be looked at less often.
 const CALM_AFTER: Duration = Duration::from_secs(30);
 
-/// How long the guard waits for a sign of the runner, which gives one with
-/// each look; and how often in a row it does so in vain before it ends the job.
+/// How long the guard waits for a sign of the runner, and how often in a row it
+/// does so in vain before it ends the job.
 const BEAT: Duration = Duration::from_secs(2);
 
 /// See [`BEAT`].
 const MISSED: u32 = 4;
+
+/// How often the runner gives a sign.
+const SIGN: Duration = Duration::from_millis(500);
+
+/// How long the runner may be at one thing and still gives signs. On a busy
+/// computer with Windows it took over 10 seconds to list the processes.
+const STUCK: Duration = Duration::from_secs(60);
 
 /// How long a runner tries to take the job that it was started for.
 const TAKEN_WITHIN: Duration = Duration::from_secs(45);
@@ -245,7 +256,7 @@ struct Running {
 	/// Which of its processes it left running, by what they are called.
 	left: Vec<String>,
 	/// The process that ends the job if this one is ended.
-	guard: Option<(Child, ChildStdin)>,
+	guard: Option<Guard>,
 	/// What its commands are run with, as it was ordered.
 	ordered: Wrap,
 	/// The same for the command that runs now.
@@ -1111,7 +1122,7 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 	// With the number of this process: two records may each start their job 1 in
 	// one moment, and a job is ended by its mark.
 	let mark = format!("{id}-{:x}-{:x}", Moment::now().0, std::process::id());
-	let guard = guard();
+	let guard = Guard::start();
 	let has_guard = guard.is_some();
 	let mut running = Running {
 		store,
@@ -1491,25 +1502,83 @@ fn ended(child: &mut dyn ChildWrapper) -> io::Result<Option<i32>> {
 	}))
 }
 
-/// Starts the guard. Without one the job runs all the same: whatever uses the
-/// program next would end it.
-fn guard() -> Option<(Child, ChildStdin)> {
-	let mut command = Command::new(env::current_exe().ok()?);
-	command
-		.arg("guard")
-		.stdin(Stdio::piped())
-		.stdout(Stdio::null())
-		.stderr(Stdio::null());
-	#[cfg(unix)]
-	std::os::unix::process::CommandExt::process_group(&mut command, 0);
-	#[cfg(windows)]
-	std::os::windows::process::CommandExt::creation_flags(
-		&mut command,
-		0x0800_0000,
-	);
-	let mut child = command.spawn().ok()?;
-	let stdin = child.stdin.take()?;
-	Some((child, stdin))
+/// The process that ends a job if its runner is gone or stands still, as the
+/// runner has it.
+struct Guard {
+	/// The process.
+	child: Child,
+	/// What it reads.
+	told: Arc<Mutex<ChildStdin>>,
+	/// When the runner last did something.
+	seen: Arc<Mutex<Instant>>,
+	/// Whether it ended the job.
+	has_ended: Arc<AtomicBool>,
+}
+
+impl Guard {
+	/// Starts it. Without one the job runs all the same: whatever uses the
+	/// program next would end it.
+	fn start() -> Option<Self> {
+		let mut command = Command::new(env::current_exe().ok()?);
+		command
+			.arg("guard")
+			.stdin(Stdio::piped())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::null());
+		#[cfg(unix)]
+		std::os::unix::process::CommandExt::process_group(&mut command, 0);
+		#[cfg(windows)]
+		std::os::windows::process::CommandExt::creation_flags(
+			&mut command,
+			0x0800_0000,
+		);
+		let mut child = command.spawn().ok()?;
+		let told = Arc::new(Mutex::new(child.stdin.take()?));
+		let says = child.stdout.take()?;
+		let seen = Arc::new(Mutex::new(Instant::now()));
+		let has_ended = Arc::new(AtomicBool::new(false));
+		let ended = Arc::clone(&has_ended);
+		thread::spawn(move || {
+			if io::BufReader::new(says).lines().next().is_some() {
+				ended.store(true, Ordering::Release);
+			}
+		});
+		// By itself, since the runner may take long for one thing. If this
+		// process is stopped, so is this.
+		let (line, last) = (Arc::downgrade(&told), Arc::clone(&seen));
+		thread::spawn(move || {
+			loop {
+				thread::sleep(SIGN);
+				let Some(line) = line.upgrade() else {
+					return;
+				};
+				let last = *last.lock().unwrap_or_else(PoisonError::into_inner);
+				if last.elapsed() < STUCK && say(&line, "beat").is_err() {
+					return;
+				}
+			}
+		});
+		Some(Self {
+			child,
+			told,
+			seen,
+			has_ended,
+		})
+	}
+
+	/// Tells it something, which shows that the runner goes on.
+	fn tell(&self, line: &str) {
+		*self.seen.lock().unwrap_or_else(PoisonError::into_inner) =
+			Instant::now();
+		let _ = say(&self.told, line);
+	}
+}
+
+/// Writes the guard a line.
+fn say(told: &Mutex<ChildStdin>, line: &str) -> io::Result<()> {
+	let mut told = told.lock().unwrap_or_else(PoisonError::into_inner);
+	writeln!(told, "{line}")?;
+	told.flush()
 }
 
 /// Begins a job on behalf of its runner: waits until the runner says that the
@@ -1539,8 +1608,9 @@ pub fn begin(words: &[std::ffi::OsString], is_low: bool) -> i32 {
 }
 
 /// Guards a job: reads which processes it has, and ends them when the runner is
-/// gone without having said that the job is over.
-pub fn stand_guard(told: impl Read + Send + 'static) {
+/// gone without having said that the job is over, or stands still. It says so
+/// before, for a runner that goes on after all.
+pub fn stand_guard(told: impl Read + Send + 'static, mut says: impl Write) {
 	let (mut mark, mut root) = (String::new(), 0);
 	let mut known = Vec::new();
 	let mut stop_with: Vec<String> = Vec::new();
@@ -1594,6 +1664,7 @@ pub fn stand_guard(told: impl Read + Send + 'static) {
 		}
 	}
 	if root != 0 {
+		let _ = writeln!(says, "ended").and_then(|()| says.flush());
 		if let Some(mut family) = Family::of(root, &mark, &known) {
 			family.end(false, &[]);
 		}
@@ -1724,9 +1795,9 @@ impl Running {
 	}
 
 	/// Tells the guard something.
-	fn tell_guard(&mut self, line: &str) {
-		if let Some((_, stdin)) = &mut self.guard {
-			let _ = writeln!(stdin, "{line}").and_then(|()| stdin.flush());
+	fn tell_guard(&self, line: &str) {
+		if let Some(guard) = &self.guard {
+			guard.tell(line);
 		}
 	}
 
@@ -1853,10 +1924,18 @@ impl Running {
 		let mut pause = Duration::from_millis(5);
 		let mut names = String::new();
 		let mut worked = (Instant::now(), 0);
+		// The tests have one look take as long as on a busy computer.
+		let mut slow = cfg!(debug_assertions)
+			.then(|| env::var("FOREMAN_TEST_SLOW").ok()?.parse().ok())
+			.flatten()
+			.map(Duration::from_millis);
 		loop {
 			let exit = ended(child).map_err(|error| {
 				Trouble::File("the job cannot be followed".into(), error)
 			})?;
+			if let Some(slow) = slow.take() {
+				thread::sleep(slow);
+			}
 			let held = family.look();
 			let passed = looked.elapsed().min(MOST_PASSED);
 			looked = Instant::now();
@@ -1867,7 +1946,18 @@ impl Running {
 			if let Some(exit) = exit {
 				self.end_rest(family);
 				self.progress(0);
-				return Ok(Ended { exit, by: None });
+				let is_guard_s = self
+					.guard
+					.as_ref()
+					.is_some_and(|it| it.has_ended.load(Ordering::Acquire));
+				return Ok(if is_guard_s {
+					Ended {
+						exit: 143,
+						by: Some(EndedBy::CutOff),
+					}
+				} else {
+					Ended { exit, by: None }
+				});
 			}
 			let now = family.names();
 			if now == names {
@@ -2261,9 +2351,12 @@ impl Running {
 
 impl Drop for Running {
 	fn drop(&mut self) {
-		if let Some((mut child, stdin)) = self.guard.take() {
+		if let Some(Guard {
+			mut child, told, ..
+		}) = self.guard.take()
+		{
 			// Without anything to end, it ends itself.
-			drop(stdin);
+			drop(told);
 			let _ = child.wait();
 		}
 	}

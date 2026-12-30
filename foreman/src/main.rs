@@ -994,7 +994,7 @@ fn main() -> ExitCode {
 		return u8::try_from(code).map_or(ExitCode::FAILURE, ExitCode::from);
 	}
 	if *words == ["guard"] {
-		runner::stand_guard(io::stdin());
+		runner::stand_guard(io::stdin(), io::stdout());
 		return ExitCode::SUCCESS;
 	}
 	match run(&arguments) {

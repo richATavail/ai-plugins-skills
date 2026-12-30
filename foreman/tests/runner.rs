@@ -5,6 +5,7 @@ mod common;
 
 use std::{
 	env, fs,
+	io::{BufRead, BufReader, Read},
 	path::{Path, PathBuf},
 	process::{Child, Command, Output, Stdio},
 	thread,
@@ -63,6 +64,8 @@ fn naughty() {
 				}
 			});
 		}
+		// Does nothing for so many seconds.
+		"rest" => thread::sleep(Duration::from_secs(number as u64)),
 		// Starts another that does the same with one less, and waits.
 		"nest" => {
 			let act = if number > 0 {
@@ -792,7 +795,21 @@ fn a_job_does_not_go_on_under_a_runner_that_was_stopped() {
 	}
 	signal("-CONT", runner);
 	signal("-CONT", run.id());
-	assert_ne!(run.wait().expect("it ends").code(), Some(0));
+	assert_eq!(run.wait().expect("it ends").code(), Some(143));
+	assert_eq!(yard.jobs()[0].ended_by, Some(EndedBy::CutOff));
+}
+
+/// A busy computer may take long to tell of its processes. That is no reason to
+/// end what runs well, and to call it failed.
+#[test]
+fn a_job_goes_on_while_its_runner_is_slow() {
+	let yard = Yard::new();
+	let mut run = yard.act("rest 11", &["--as", "build"]);
+	let (code, said) = done(run.env("FOREMAN_TEST_SLOW", "10000"));
+	let job = yard.jobs().remove(0);
+	assert_eq!((code, job.ended_by), (0, None), "{said}");
+	// Only a few seconds of so long a look are counted.
+	assert!(job.ran_ms < 9_000, "{job:#?}");
 }
 
 #[test]
@@ -1789,12 +1806,17 @@ fn a_job_of_another_project_stays_with_that() {
 	assert!(page.contains("1 job of other projects"), "{page}");
 	assert!(!page.contains("else") && !page.contains("job 1,"), "{page}");
 	let mut run = yard.act("burn 0", &["--as", "quick"]);
-	let run = run.spawn().expect("it starts");
-	yard.until("waits", |jobs| jobs.len() == 2);
-	thread::sleep(Duration::from_secs(2));
+	let mut run = run.spawn().expect("it starts");
+	// However long the computer takes to begin.
+	let mut said = String::new();
+	let mut lines = BufReader::new(run.stderr.take().expect("it is there"));
+	while !said.contains("for a job of another project") {
+		let count = lines.read_line(&mut said).expect("it reads");
+		assert!(count > 0, "it never waited: {said}");
+	}
 	yard.sql("UPDATE jobs SET ended_at = 3 WHERE id = 1");
-	let said = said(&run.wait_with_output().expect("it ends"));
-	assert!(said.contains("for a job of another project"), "{said}");
+	lines.read_to_string(&mut said).expect("it reads");
+	assert!(run.wait().expect("it ends").success(), "{said}");
 	assert!(!said.contains("W-01, which runs alone"), "{said}");
 }
 
