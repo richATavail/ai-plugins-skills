@@ -629,6 +629,14 @@ dollars_a_month = 800
 ledger = true
 reviews = true
 
+[computers.windows]             # only in ~/.claude/foreman.toml; foreman computer add writes the first two lines
+ssh = "winbox"
+program = ".claude/foreman/there/foreman.exe"
+free_disk_gb = 10               # how much of its disk has to be free for a job to go there; 0 for no matter how much
+worktree_folders = false        # true gives each worktree a folder of its own there
+low_priority = false            # true has jobs there give way to whatever else runs
+# run_in and stop_with: see "Jobs in a container there"
+
 [[screens]]                     # only in ~/.claude/foreman.toml: a tab for a program of yours
 name = "Git"
 command = ["lazygit"]
@@ -728,6 +736,7 @@ Then tell me in a few lines what you found, and ask me only what you cannot know
 - with which program I want each kind of file opened from the view, such as documents and each language of code;
 - whether I use both the ledger and the reviews, or want one of them turned off or only left out of foreman;
 - whether there is another terminal program that I would like as a tab in foreman's view;
+- whether jobs should run on another computer of mine, such as for the tests of another system, and what else it is used for;
 - whether I run several chats in this project at once: then have me name each with /rename, as the view goes by that name;
 - whether I work with others here, who would get the project's file too.
 
@@ -738,7 +747,9 @@ the background after one, the limits for tests that break something on purpose, 
 of the full checks, the files whose change does not make the quick checks older, the results that each kind of work needs, the
 files on the state page, the marks at which the session is told its context's size and that of an agent, the
 sizes at which worker agents compact, how long an agent watches a job before it is let go, the mark for my subscription's limit or a budget, the editors to open files with, and
-the follow-ups after a landing.
+the follow-ups after a landing. For another computer also: how much of its disk has to stay free, whether each worktree
+gets its own folder there, whether jobs there give way to other work or run in a container. Adding the computer is
+mine to do: give me the line with `foreman computer add` to type in a terminal.
 
 At the end show me the exact lines for each file, and why they go there: ~/.claude/foreman.toml for me in every
 project, .claude/foreman.toml for everybody in this project (it can only ask for more care), or
@@ -923,6 +934,9 @@ a question for you, end an approval or take over a session's work.
 
 Your answers are on the page in full after each compaction, and always where they stand for good or a piece waits for them. In
 between only their questions are named, since the session knows them.
+
+The page also says when a newer foreman is installed than the one that this chat runs, so that the session can ask you to type
+`/reload-plugins`.
 
 **What counts as your approval** comes only from the ledger, word for word, and says who answered: you, Claude recording it from
 the chat, or nobody, when the question closed by itself.

@@ -2,6 +2,39 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.10.0**
+
+What work costs, where Claude is billed by use:
+
+- **Earlier months are shown:** the board names the last month before this one, and `foreman cost` prints the last twelve. The month also shows in low and narrow windows.
+- **More of the work is counted:** agents that go on after a chat's last answer, and what a chat used at its very end. So amounts rise a little, and a budget is reached sooner. Reviews were in the amounts already.
+
+Jobs on another computer:
+
+- **None starts there while its disk is nearly full:** under 10 GB free, nothing is sent, and foreman says so. `free_disk_gb` sets another number.
+- **A folder there for each worktree,** with `worktree_folders = true`, so that pieces on very different branches do not undo each other's build. It takes more of the disk. `foreman computer clean <name>` lists the folders there with their sizes, and deletes those you name after your `y`.
+- **In a container,** or whatever else you want around each job: `run_in` names the command that it is run with, and `stop_with` the one that ends it. [An example with Docker](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#jobs-in-a-container-there).
+- **Giving way:** with `low_priority = true`, jobs there leave the processor to whatever else runs.
+- **A try for no piece:** `foreman run --try --on <name> -- <command>` shows how that computer does, and counts for nothing.
+- The README now says [what git does there](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#jobs-on-another-computer), and what it does not.
+
+In the view:
+
+- **`?` opens a window with every key of the screen you are on,** to press or to click. `?` once more shows the whole help. The keys at the bottom take a second line where one is too short, and `? all keys` and `q quit` are always there.
+- **Open chats keep their order,** the one in which they began. Before, the lines of "Now" changed places as the chats worked.
+- **The row of the plan stands right under a piece's title,** by its ID and its name, in a color of its own: `planned` in `view.toml`.
+
+For sessions:
+
+- A test that breaks something on purpose can say itself whether that was caught: its script prints `foreman-break: caught` or `foreman-break: missed`, and the result goes by it.
+- The state page says when a newer foreman is installed than the chat runs, so that the session can ask you for `/reload-plugins`.
+
+Mended: right after you opened a page, such as the settings, it could be empty for a moment, and a key pressed then did nothing.
+
+To know: the new settings for another computer were tried by hand on Windows 11, from a Mac. `run_in` and `stop_with` were not tried with Docker itself, and nothing here with a real Linux computer. Only your own `~/.claude/foreman.toml` can set them.
+
+After the update, type `/reload-plugins` in every open chat, and open the views anew. The record stays as it is.
+
 **New in 0.9.0**
 
 - **Several chats in one project are told apart.** Once more than one coordinates work, each piece, plan and line of "Now" says whose it is, by the chat's name in Claude Code, and the line at the bottom gives each its own context and agents. `T`, or a click on the topic at the top, picks what the board shows: all chats, one chat alone, or another topic of the ledger. It changes only what you see. [More on it](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#several-chats-in-one-project).
@@ -280,9 +313,11 @@ claude plugin install foreman --marketplace richATavail/ai-plugins-skills
 If you have it already:
 
 ```
-claude plugin marketplace update plugins-skills
-claude plugin update foreman@plugins-skills
+claude plugin marketplace update richatavail
+claude plugin update foreman@richatavail
 ```
+
+On a computer that had it before December 30, 2026 the marketplace has its former name: write `plugins-skills` for `richatavail` there.
 
 Then run `/reload-plugins` in each chat that is open.
 
@@ -327,4 +362,4 @@ The programs are not signed. Downloaded with a browser instead, macOS or Windows
 
 `foreman.zip` is the Claude Code plugin with the program for all six kinds of computer. Claude Code downloads it by itself; you don't need it.
 
-It works on macOS. On Linux and Windows its tests pass, but it has not been tried by hand.
+It is made on macOS. On Windows 11 its jobs were tried by hand, but not yet its view or a Claude session with it. On Linux only its automated tests have run.
