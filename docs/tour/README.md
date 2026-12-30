@@ -3,7 +3,7 @@
 What each screen of `foreman view` shows, what it is good for, and the keys that matter there. The project in the pictures is made
 up. Open yours with `foreman view` in the project's folder; [how to install it](../../plugins/claude-code/foreman/README.md#install).
 
-On every screen `?` lists the keys and Esc goes back a step. `q` quits, or, in the Ledger and Reviews tabs, goes back to foreman. The keys
+On every screen `?` shows all its keys and Esc goes back a step. `q` quits, or, in the Ledger and Reviews tabs, goes back to foreman. The keys
 named at the bottom can be clicked.
 
 | You want to know | Go to |
@@ -206,9 +206,13 @@ Every part of a tool's screen, in the colors it has now. Enter changes one, with
 
 ## All keys
 
-**From anywhere in foreman:** `?`.
+**From anywhere in foreman:** `?`, and `?` once more for the whole help.
 
-Where to look for what, and below it every key.
+![A small window over the board with every key that does something there](keys.svg)
+
+Every key of the screen you are on, also those that the bottom has no room for. Press one, or click it. Esc puts the window away.
+
+Pressed once more, `?` says where to look for what, and below it every key there is.
 
 ![The help: first the screens with what each is good for, then every key with what it does](help.svg)
 

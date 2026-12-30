@@ -24,7 +24,7 @@ use super::{
 	load::Whose,
 	paint::{Drawn, Key, Tab},
 	painting::{self, Painting},
-	screens::{all_of, job_of, targets, to_acknowledge},
+	screens::{all_of, job_of, names, targets, to_acknowledge},
 	shown::Pick,
 };
 use crate::{
@@ -141,6 +141,8 @@ pub(crate) enum Over {
 	Files(Vec<Place>),
 	/// Words to look for being typed.
 	Search,
+	/// All keys of the screen beneath.
+	Keys,
 	/// A setting that is being changed.
 	Change(Box<Changing>),
 	/// A part of the screens whose looks are being changed.
@@ -1131,6 +1133,14 @@ impl Control {
 					self.over = Some(Over::Files(places));
 				}
 			}
+			Over::Keys => match key.code {
+				KeyCode::Esc | KeyCode::Backspace => {}
+				KeyCode::Char('?') => self.toggle(Screen::Help),
+				code if names(&self.screen, code) => {
+					return self.key(key, found);
+				}
+				_ => self.over = Some(Over::Keys),
+			},
 			Over::Search => match key.code {
 				KeyCode::Esc => self.search.clear(),
 				// What changed the list were the person's own words.
@@ -1295,7 +1305,10 @@ impl Control {
 				}
 			}
 			KeyCode::Esc | KeyCode::Backspace => self.go_back(),
-			KeyCode::Char('?') => self.toggle(Screen::Help),
+			KeyCode::Char('?') if self.screen != Screen::Help => {
+				self.over = Some(Over::Keys);
+			}
+			KeyCode::Char('?') => self.go_back(),
 			KeyCode::Char('p') => self.toggle(Screen::Plan),
 			KeyCode::Char('h') => self.toggle(Screen::History),
 			KeyCode::Char('a') if self.screen == Screen::Settings => {
@@ -1639,9 +1652,21 @@ impl Control {
 		found: Option<&Found>,
 	) -> Option<Act> {
 		let at = ratatui::layout::Position::new(x, y);
-		if self.over.is_some() {
-			return None;
+		if self.over == Some(Over::Keys) {
+			// Beside what it names, a click puts the window away.
+			self.over = None;
+		} else if self.over.is_none() {
+			return self.click_row(at, found);
 		}
+		None
+	}
+
+	/// Selects the row that was clicked on; a second click opens it.
+	fn click_row(
+		&mut self,
+		at: ratatui::layout::Position,
+		found: Option<&Found>,
+	) -> Option<Act> {
 		let hit = self.drawn.places.iter().find(|(it, _)| it.contains(at));
 		let key = hit.map(|(_, key)| key.clone())?;
 		self.notice = None;

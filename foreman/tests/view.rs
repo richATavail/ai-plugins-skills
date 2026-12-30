@@ -188,6 +188,8 @@ impl Shown {
 const DOWN: &str = "\x1b[B";
 const RIGHT: &str = "\x1b[C";
 const UP: &str = "\x1b[A";
+/// Goes back.
+const ESC: &str = "\x1b";
 const ENTER: &str = "\r";
 
 #[test]
@@ -278,6 +280,8 @@ fn the_help_begins_with_what_the_screens_are_good_for() {
 		let mut shown = Shown::new(&project, size);
 		shown.see("Refund window");
 		shown.press("?");
+		shown.see("Keys here");
+		shown.press("?");
 		let text = shown.see("Where to look");
 		shown.keep(&format!("help-{}", size.0));
 		assert!(text.contains("the plan: how far all"), "{text}");
@@ -290,6 +294,74 @@ fn the_help_begins_with_what_the_screens_are_good_for() {
 		shown.see("are changed from the settings");
 		shown.quit();
 	}
+}
+
+/// The way out and the way to all keys stood last in one line, and were the
+/// first to be cut.
+#[test]
+fn no_important_key_is_cut_at_the_foot() {
+	let project = Project::at_work();
+	// Two lines where one is too short, and one where rows are few.
+	for (size, is_all) in [
+		((150, 40), true),
+		((80, 40), true),
+		((80, 20), false),
+		((40, 12), false),
+	] {
+		let mut shown = Shown::new(&project, size);
+		let text = shown.see("q quit");
+		assert!(text.contains("? all keys"), "{size:?}: {text}");
+		assert_eq!(text.contains("s sessions"), is_all, "{size:?}: {text}");
+		shown.quit();
+	}
+}
+
+/// Every key of a screen is in a window over it, to press or to click.
+#[test]
+fn all_keys_of_a_screen_are_shown_over_it() {
+	let project = Project::at_work();
+	let mut shown = Shown::new(&project, (80, 40));
+	shown.see("Refund window");
+	shown.press("?");
+	let text = shown.see("Keys here");
+	shown.keep("keys-80");
+	for words in [
+		"m   ",
+		"this computer",
+		"pick what is shown",
+		"the whole help",
+	] {
+		assert!(text.contains(words), "{words}: {text}");
+	}
+	assert!(!text.contains("more"), "{text}");
+	// One that it does not name leaves it there, and Esc puts it away.
+	shown.press("z");
+	shown.see("Keys here");
+	shown.press(ESC);
+	shown.until("put away", |text| !text.contains("Keys here"));
+	shown.press("?");
+	shown.see("Keys here");
+	shown.press("P");
+	shown.see("Enter opens one");
+	shown.press(ESC);
+	shown.see("Refund window");
+	shown.press("?");
+	shown.see("Keys here");
+	shown.rest();
+	shown.click_key("this computer", "This computer");
+	shown.until("put away", |text| !text.contains("Keys here"));
+	shown.quit();
+	// In a small window it says how many it has no room for.
+	let mut shown = Shown::new(&project, (40, 12));
+	shown.see("q quit");
+	shown.press("?");
+	let text = shown.see("Keys here");
+	shown.keep("keys-40");
+	assert!(
+		text.contains("? help, ") && text.contains("Esc close"),
+		"{text}"
+	);
+	shown.quit();
 }
 
 #[test]
@@ -1869,7 +1941,6 @@ fn every_screen_opens_and_goes_back() {
 	let mut shown = Shown::new(&project, (128, 40));
 	shown.see("Refund window");
 	for (key, words) in [
-		("?", "acknowledges a finished piece"),
 		("P", "Enter opens one"),
 		("e", "newest first"),
 		("s", "Session of"),

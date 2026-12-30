@@ -284,7 +284,9 @@ fn the_mouse_is_for_the_tab_that_is_shown() {
 	shown.see("[foreman]");
 	// Its own rows are one lower than where it has them.
 	shown.rest();
-	shown.click_key("? help", "acknowledges a finished piece");
+	shown.click_key("? all keys", "Keys here");
+	shown.press("?");
+	shown.see("acknowledges a finished piece");
 	shown.see("the next of the tabs at the top");
 	shown.press(ESC);
 	shown.see("Retry it");
@@ -346,7 +348,7 @@ fn the_board_keeps_its_lanes_in_a_small_window() {
 	);
 	assert!(text.contains("In development"), "{text}");
 	assert!(
-		text.contains("? help") || text.contains("Enter open"),
+		text.contains("? all keys") || text.contains("Enter open"),
 		"{text}"
 	);
 	shown.quit();

@@ -50,7 +50,7 @@ type Picture = (&'static str, u16, &'static [(&'static str, &'static str)]);
 /// All pictures of the tour. That of the history comes last: it acknowledges
 /// what is finished, which then leaves the board. Those of [`OF_TWO`] are taken
 /// only where they are named.
-const PICTURES: [Picture; 17] = [
+const PICTURES: [Picture; 18] = [
 	("board", 30, &[("", "In development")]),
 	(
 		"piece",
@@ -124,7 +124,16 @@ const PICTURES: [Picture; 17] = [
 		],
 	),
 	("sessions", 12, &[("", "In development"), ("s", "Sessions")]),
-	("help", 48, &[("", "In development"), ("?", "Keys")]),
+	("keys", 40, &[("", "In development"), ("?", "Keys here")]),
+	(
+		"help",
+		48,
+		&[
+			("", "In development"),
+			("?", "Keys here"),
+			("?", "Where to look"),
+		],
+	),
 	("chats", 33, &[("", "Setup guide")]),
 	("pick", 16, &[("", "Guides"), ("T", "All chats")]),
 	(

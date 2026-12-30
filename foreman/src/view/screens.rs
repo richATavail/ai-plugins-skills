@@ -2939,7 +2939,7 @@ fn versions() -> String {
 /// What each screen is good for, every key with what it does, and which version
 /// this is; `newer` is one that was installed since this one was started.
 fn help(newer: Option<&str>) -> Vec<Band> {
-	let keys: [(&str, &str); 28] = [
+	let keys: [(&str, &str); 29] = [
 		("← → ↑ ↓", "move, as j and k do; Tab goes to the next box"),
 		(
 			"Enter",
@@ -2947,6 +2947,10 @@ fn help(newer: Option<&str>) -> Vec<Band> {
 			 text that is cut",
 		),
 		("Esc, Backspace", "goes back"),
+		(
+			"?",
+			"shows every key of the screen you are on; pressed again, this",
+		),
 		(
 			"a click",
 			"on a key named at the foot does what the key does",
@@ -3090,8 +3094,8 @@ const FLAG: Named = letter("f flag", 'f');
 const DONE: Named = letter("a acknowledge", 'a');
 /// To a question to the agent.
 const ASK: Named = letter("n ask", 'n');
-/// To all keys.
-const HELP: Named = letter("? help", '?');
+/// To all keys of the screen.
+const HELP: Named = letter("? all keys", '?');
 /// To the end.
 const QUIT: Named = letter("q quit", 'q');
 /// Through a long text.
@@ -3214,19 +3218,172 @@ fn keys(screen: &Screen) -> Vec<Named> {
 	}
 }
 
-/// Keys as a line of the foot, on each of which a click presses it.
-fn named(keys: &[Named]) -> (Tag, Row) {
-	let mut parts = Vec::new();
-	for (words, key) in keys {
-		if !parts.is_empty() {
-			parts.push(bare("   "));
+/// What does something on every screen, or on most, and is not named at the
+/// foot of each.
+const EVERYWHERE: [Named; 16] = [
+	("↑↓ move", None),
+	("PgUp page up", MOVES[2].1),
+	("PgDn page down", MOVES[3].1),
+	NEXT,
+	FILE,
+	ASK,
+	letter("y copy", 'y'),
+	letter("p plan", 'p'),
+	letter("h history", 'h'),
+	letter("e events", 'e'),
+	letter("s sessions", 's'),
+	letter("w worktrees", 'w'),
+	letter("m this computer", 'm'),
+	letter("P projects", 'P'),
+	letter(", settings", ','),
+	letter("v side by side or not", 'v'),
+];
+
+/// Every key that does something on a screen, those of its foot first; without
+/// the one that shows them.
+fn every_key(screen: &Screen) -> Vec<Named> {
+	let mut all = keys(screen);
+	// Arrows without a word say something only in a row of them.
+	all.retain(|it| it.0.contains(' '));
+	let its_own: &[Named] = match screen {
+		Screen::Board => &[
+			letter("A acknowledge all", 'A'),
+			letter("c close a flag", 'c'),
+			letter("> next ledger tab", '>'),
+			letter("< ledger tab before", '<'),
+			letter("T pick what is shown", 'T'),
+		],
+		_ => &[],
+	};
+	for one in its_own.iter().chain(&EVERYWHERE) {
+		if one.1.is_none() || all.iter().all(|it| it.1 != one.1) {
+			all.push(*one);
 		}
-		parts.push(Part {
+	}
+	all.retain(|it| *it != HELP);
+	all
+}
+
+/// Whether the window with all keys of a screen names this one.
+pub(crate) fn names(screen: &Screen, code: KeyCode) -> bool {
+	let is_it = |it: &Named| it.1.is_some_and(|key| key.code == code);
+	every_key(screen).iter().any(is_it)
+}
+
+/// The window with all keys of a screen, in as many columns as it takes and
+/// there is room for. What is left out in a small window is counted.
+fn keys_window(screen: &Screen, room: Room) -> Panel {
+	/// The columns between two keys.
+	const GAP: usize = 3;
+	let all: Vec<(&str, &str, Option<KeyEvent>)> = every_key(screen)
+		.into_iter()
+		.map(|(words, key)| {
+			let (name, does) = words.split_once(' ').unwrap_or((words, ""));
+			(name, does, key)
+		})
+		.collect();
+	let widest = |of: fn(&(&str, &str, Option<KeyEvent>)) -> usize| {
+		all.iter().map(of).max().unwrap_or(0)
+	};
+	let name = widest(|it| width(it.0));
+	let one = name + 2 + widest(|it| width(it.1));
+	// Without its borders and the space within them.
+	let wide = usize::from(room.wide).saturating_sub(4);
+	// Nor the top and the foot of the screen, its own borders, and what it
+	// says at its end.
+	let high = usize::from(room.high).saturating_sub(8).max(1);
+	let fitting = ((wide + GAP) / (one + GAP)).max(1);
+	let columns = all.len().div_ceil(high).max(2).min(fitting);
+	let each = all.len().div_ceil(columns).min(high);
+	let mut rows = Vec::new();
+	for at in 0..each {
+		let mut left = Vec::new();
+		for (name_of, does, key) in
+			all.iter().skip(at).step_by(each).take(columns)
+		{
+			if !left.is_empty() {
+				left.push(bare(" ".repeat(GAP)));
+			}
+			let gap = " ".repeat(name + 2 - width(name_of));
+			let fill = " ".repeat(one - name - 2 - width(does));
+			left.push(Part {
+				press: *key,
+				..part(format!("{name_of}{gap}"), &[Tag::Heading])
+			});
+			left.push(Part {
+				press: *key,
+				..bare(format!("{does}{fill}"))
+			});
+		}
+		rows.push(Row::plain(left));
+	}
+	let more = all.len().saturating_sub(each * columns);
+	let whole = match more {
+		0 => "? the whole help".to_owned(),
+		_ => format!("? help, {more} more"),
+	};
+	rows.push(Row::plain(Vec::new()));
+	rows.push(Row::plain(vec![
+		Part {
+			press: HELP.1,
+			..bare(whole)
+		},
+		bare("   "),
+		Part {
+			press: BACK.1,
+			..bare("Esc close")
+		},
+	]));
+	panel("Keys here", Tag::Heading, "", rows)
+}
+
+/// The columns between two keys of the foot.
+const APART: &str = "   ";
+
+/// Keys in lines of the foot, as many as they take, on each of which a click
+/// presses it.
+fn named(keys: &[Named], room: Room) -> Vec<(Tag, Row)> {
+	// A line has a space on either side.
+	let wide = usize::from(room.wide).saturating_sub(2);
+	let mut rows: Vec<Vec<Part>> = Vec::new();
+	let mut taken = 0;
+	for (words, key) in keys {
+		let one = Part {
 			press: *key,
 			..bare(words)
-		});
+		};
+		let its = width(&one.text);
+		match rows.last_mut() {
+			Some(row) if taken + APART.len() + its <= wide => {
+				row.extend([bare(APART), one]);
+				taken += APART.len() + its;
+			}
+			_ => {
+				rows.push(vec![one]);
+				taken = its;
+			}
+		}
 	}
-	(Tag::Keys, Row::plain(parts))
+	let rows = rows.into_iter();
+	rows.map(|it| (Tag::Keys, Row::plain(it))).collect()
+}
+
+/// The keys of a screen at its foot: in two lines at most, and in a low window
+/// in one. What has no room there gives way, the least important first, but
+/// never the way to all keys, nor the way out.
+fn keys_at_foot(screen: &Screen, room: Room) -> Vec<(Tag, Row)> {
+	let most = if room.high < HIGH { 1 } else { 2 };
+	let mut all = keys(screen);
+	loop {
+		let rows = named(&all, room);
+		let last = all.iter().rposition(|it| ![HELP, QUIT].contains(it));
+		match last {
+			Some(at) if rows.len() > most => {
+				all.remove(at);
+			}
+			_ => return rows,
+		}
+	}
 }
 
 /// A line of the foot that is one of several to pick from, by its digit or by
@@ -3353,7 +3510,7 @@ fn change(it: &Changing, room: Room) -> Foot {
 			keys.insert(1, ("→ next value", plain(KeyCode::Right)));
 		}
 	}
-	lines.push(named(&keys));
+	lines.extend(named(&keys, room));
 	Foot {
 		lines,
 		cursor,
@@ -3376,24 +3533,30 @@ fn foot(
 			for line in wrap(question, wide) {
 				lines.push((Tag::Field, Row::plain(vec![bare(line)])));
 			}
-			lines.push(named(&[
-				letter("y yes", 'y'),
-				("any other key: no", plain(KeyCode::Esc)),
-			]));
+			lines.extend(named(
+				&[
+					letter("y yes", 'y'),
+					("any other key: no", plain(KeyCode::Esc)),
+				],
+				room,
+			));
 			return lines.into();
 		}
 		Some(Over::Paint(it)) => {
 			for row in it.rows(wide, room.is_low()) {
 				lines.push((Tag::Field, Row::plain(row)));
 			}
-			lines.push(named(&[
-				("Enter go on", plain(KeyCode::Enter)),
-				("→ next", plain(KeyCode::Right)),
-				("↓ next line", plain(KeyCode::Down)),
-				("# a color of your own", plain(KeyCode::Char('#'))),
-				("r all as it comes", plain(KeyCode::Char('r'))),
-				("Esc leave it", plain(KeyCode::Esc)),
-			]));
+			lines.extend(named(
+				&[
+					("Enter go on", plain(KeyCode::Enter)),
+					("→ next", plain(KeyCode::Right)),
+					("↓ next line", plain(KeyCode::Down)),
+					("# a color of your own", plain(KeyCode::Char('#'))),
+					("r all as it comes", plain(KeyCode::Char('r'))),
+					("Esc leave it", plain(KeyCode::Esc)),
+				],
+				room,
+			));
 			return lines.into();
 		}
 		Some(Over::Leaving(held)) => {
@@ -3407,11 +3570,14 @@ fn foot(
 			for line in wrap(&question, wide) {
 				lines.push((Tag::Field, Row::plain(vec![bare(line)])));
 			}
-			lines.push(named(&[
-				letter("y send and quit", 'y'),
-				letter("q quit, they stay held", 'q'),
-				("Esc stay", plain(KeyCode::Esc)),
-			]));
+			lines.extend(named(
+				&[
+					letter("y send and quit", 'y'),
+					letter("q quit, they stay held", 'q'),
+					("Esc stay", plain(KeyCode::Esc)),
+				],
+				room,
+			));
 			return lines.into();
 		}
 		Some(Over::Give { targets, .. }) => {
@@ -3429,10 +3595,10 @@ fn foot(
 			for line in wrap(words, wide) {
 				lines.push((Tag::Field, Row::plain(vec![muted(line)])));
 			}
-			lines.push(named(&[
-				("1-9 give", None),
-				("Esc leave it", plain(KeyCode::Esc)),
-			]));
+			lines.extend(named(
+				&[("1-9 give", None), ("Esc leave it", plain(KeyCode::Esc))],
+				room,
+			));
 			return lines.into();
 		}
 		Some(Over::Files(places)) => {
@@ -3451,10 +3617,10 @@ fn foot(
 				);
 				lines.push((Tag::Field, Row::plain(vec![muted(words)])));
 			}
-			lines.push(named(&[
-				("1-9 open", None),
-				("Esc leave it", plain(KeyCode::Esc)),
-			]));
+			lines.extend(named(
+				&[("1-9 open", None), ("Esc leave it", plain(KeyCode::Esc))],
+				room,
+			));
 			return lines.into();
 		}
 		Some(Over::Write { piece, field }) => {
@@ -3470,14 +3636,17 @@ fn foot(
 				));
 			}
 			let (cursor, typing) = typed(field, room, &mut lines);
-			lines.push(named(&[
-				("Enter send", plain(KeyCode::Enter)),
-				(
-					"Alt-Enter new line",
-					Some(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
-				),
-				("Esc put aside", plain(KeyCode::Esc)),
-			]));
+			lines.extend(named(
+				&[
+					("Enter send", plain(KeyCode::Enter)),
+					(
+						"Alt-Enter new line",
+						Some(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT)),
+					),
+					("Esc put aside", plain(KeyCode::Esc)),
+				],
+				room,
+			));
 			return Foot {
 				lines,
 				cursor: Some(cursor),
@@ -3489,16 +3658,20 @@ fn foot(
 			let text = format!("Search: {}", control.search);
 			let column = width(&text);
 			lines.push((Tag::Field, Row::plain(vec![bare(text)])));
-			lines.push(named(&[
-				("Enter keep", plain(KeyCode::Enter)),
-				("Esc show all", plain(KeyCode::Esc)),
-			]));
+			lines.extend(named(
+				&[
+					("Enter keep", plain(KeyCode::Enter)),
+					("Esc show all", plain(KeyCode::Esc)),
+				],
+				room,
+			));
 			return Foot {
 				cursor: Some((0, column)),
 				..lines.into()
 			};
 		}
-		None => {}
+		// The screen beneath goes on naming its own.
+		Some(Over::Keys) | None => {}
 	}
 	if let Some(found) = found
 		&& matches!(control.screen, Screen::Board)
@@ -3523,7 +3696,7 @@ fn foot(
 		let words = part(format!("{first}{more}"), &[Tag::Failed]);
 		lines.push((Tag::Keys, Row::plain(vec![words])));
 	}
-	lines.push(named(&keys(&control.screen)));
+	lines.extend(keys_at_foot(&control.screen, room));
 	lines.into()
 }
 
@@ -3571,6 +3744,8 @@ pub(crate) fn sheet(
 		cursor: foot.cursor,
 		typing: foot.typing,
 		is_stacked: room.is_stacked,
+		over: matches!(control.over, Some(Over::Keys))
+			.then(|| keys_window(&control.screen, room)),
 	};
 	let place = match &control.screen {
 		Screen::Board => "",

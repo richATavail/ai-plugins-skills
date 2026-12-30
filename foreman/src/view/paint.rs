@@ -240,6 +240,8 @@ pub(crate) struct Sheet {
 	pub(crate) typing: Laid,
 	/// Whether boxes stand one above the other.
 	pub(crate) is_stacked: bool,
+	/// A window over the bands, in the middle of them.
+	pub(crate) over: Option<Panel>,
 }
 
 /// The rows' keys as they stand to each other: bands from above, in each its
@@ -500,6 +502,29 @@ impl Painter<'_> {
 		}
 	}
 
+	/// Draws a box as wide and high as what is in it, over the middle of some
+	/// room.
+	fn window(&mut self, room: Rect, panel: &Panel) {
+		let wide = |row: &Row| -> usize {
+			row.left.iter().map(|it| width(&it.text)).sum()
+		};
+		let widest = panel.rows.iter().map(wide).max().unwrap_or(0);
+		let size = (rows(widest + 4), panel.height());
+		let (wide, high) = (size.0.min(room.width), size.1.min(room.height));
+		let at = Rect::new(
+			room.x + (room.width - wide) / 2,
+			room.y + (room.height - high) / 2,
+			wide,
+			high,
+		);
+		for place in at.positions() {
+			if let Some(cell) = self.buffer.cell_mut(place) {
+				cell.reset();
+			}
+		}
+		self.panel(at, Tag::Detail, panel);
+	}
+
 	/// Draws a box's tabs from a column on, where there are any, and gives how
 	/// many columns they took.
 	fn tabs(
@@ -684,6 +709,12 @@ pub(crate) fn draw(
 	for (at, (area, row)) in sheet.foot.iter().take(foot.into()).enumerate() {
 		painter.line(line(begins + rows(at)), *area, row);
 	}
+	if let Some(panel) = &sheet.over {
+		painter.window(Rect::new(all.x, all.y + 1, all.width, room), panel);
+		// What is beneath takes neither a click nor a mark.
+		places.clear();
+		parts.clear();
+	}
 	let cursor = sheet.cursor.map(|(row, column)| {
 		let x = (rows(column) + 1).min(all.width.saturating_sub(1));
 		Position::new(x, (begins + rows(row)).min(all.height - 1))
@@ -763,6 +794,7 @@ mod tests {
 			cursor: None,
 			typing: Laid::default(),
 			is_stacked,
+			over: None,
 		}
 	}
 
