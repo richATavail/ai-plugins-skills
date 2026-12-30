@@ -152,8 +152,9 @@ impl Shown {
 		at.unwrap_or_else(|| panic!("no {words}:\n{}", self.text()))
 	}
 
-	/// Clicks on some words that are shown.
+	/// Clicks on some words, once they are shown.
 	pub fn click(&mut self, words: &str) {
+		self.see(words);
 		let (column, row) = self.place_of(words);
 		let at = format!("{column};{row}");
 		self.press(&format!("\x1b[<0;{at}M\x1b[<0;{at}m"));
