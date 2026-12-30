@@ -1354,7 +1354,11 @@ impl Asking {
 				continue;
 			}
 			let began = match &told {
-				Told::Began { id, .. } => Some(id.clone()),
+				// Of one that is only found at work nobody knows what it began
+				// with.
+				Told::Began { id, is_there, .. } if !is_there => {
+					Some(id.clone())
+				}
 				_ => None,
 			};
 			let whose = (&*self.project, &*self.session);

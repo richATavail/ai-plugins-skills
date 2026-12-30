@@ -271,6 +271,16 @@ fn an_agents_step_is_of_what_it_saw_to_the_end() {
 	ends("a3", "completed", true);
 	let step = &desk.steps()[4];
 	assert!(step.starts_with("new eyes older by 1 file"), "{step}");
+	// Nor what one began with that was only found at work.
+	let told = json!({"told": [{"what": "began", "id": "a5", "title": "Try it",
+		"task": "Work on W-01.", "kind": "newcomer", "is_there": true}]});
+	desk.ask("agents", &told).expect("it is told");
+	ends("a5", "completed", true);
+	let step = &desk.steps()[4];
+	assert!(step.contains("of code not recorded"), "{step}");
+	desk.agent("a6", "newcomer");
+	ends("a6", "completed", true);
+	commit(&desk.tree, "c.txt", "c");
 	// It is not known what a second look saw.
 	desk.ask("agents", &json!({"told": [{"what": "woke", "id": "a3"}]}))
 		.expect("it is told");

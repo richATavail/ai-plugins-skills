@@ -296,12 +296,6 @@ impl Reading<'_> {
 			));
 			return;
 		}
-		if self.is_tracked && self.into.own_steps.contains_key(step) {
-			self.wrong(&format!(
-				"{name} is ignored, since you have a step of this name yourself"
-			));
-			return;
-		}
 		let Some(table) = value.as_table() else {
 			self.wrong(&format!("[{name}] has to be a table"));
 			return;
@@ -340,8 +334,18 @@ impl Reading<'_> {
 				false
 			}
 		};
-		let step = step.to_owned();
-		self.into.own_steps.insert(step, OwnStep { done_by, lasts });
+		let new = OwnStep { done_by, lasts };
+		// One that is the same is no matter: the person may have given it.
+		if self.is_tracked
+			&& self.into.own_steps.get(step).is_some_and(|it| *it != new)
+		{
+			self.wrong(&format!(
+				"{name} is ignored, since you have another step of this name \
+				 yourself"
+			));
+			return;
+		}
+		self.into.own_steps.insert(step.to_owned(), new);
 	}
 
 	/// The editors to open files with. Those of a tracked file are kept apart,
@@ -1299,7 +1303,9 @@ mod tests {
 		assert_eq!(settings.own_steps["design"].done_by, DoneBy::Report);
 		assert!(settings.own_steps["design"].lasts);
 		assert_eq!(settings.mistakes.len(), 1, "{:?}", settings.mistakes);
-		assert!(settings.mistakes[0].contains("you have a step of this name"));
+		assert!(
+			settings.mistakes[0].contains("you have another step of this name")
+		);
 		// What is printed reads as the same again.
 		let again = from(&settings.to_toml(), "", "");
 		assert_eq!(again.steps_of(&Kind::Code), settings.steps_of(&Kind::Code));

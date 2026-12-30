@@ -13,7 +13,10 @@ use tool_screen::settings::{
 	flat, holds_path, words,
 };
 
-use crate::listing::{self, REVIEWS};
+use crate::{
+	kind::Step,
+	listing::{self, REVIEWS},
+};
 
 /// What the file begins with.
 const HEAD: &str = "\
@@ -179,6 +182,38 @@ pub fn for_project(home: &Path, root: &Path) -> Sorted {
 	(offers, left)
 }
 
+/// What is wrong where a kind would go to a project without a step of the
+/// person's own that it names: they would not see it, since they have the step.
+fn lacks_step(
+	all: &[Listing],
+	values: &[(&'static str, Vec<String>, Value)],
+) -> Option<String> {
+	let has = |step: &str| {
+		let is_it = |path: &[String]| {
+			matches!(path, [first, name, key] if first == "steps"
+				&& name == step && key == "done_by")
+		};
+		let mut settings = all.iter().flat_map(|it| &it.settings);
+		values.iter().any(|(_, path, _)| is_it(path))
+			|| settings.any(|it| {
+				is_it(&it.path)
+					&& it.given.iter().any(|it| it.origin == Origin::Project)
+			})
+	};
+	values.iter().find_map(|(tool, path, value)| {
+		if *tool != listing::FOREMAN || path[0] != "kinds" {
+			return None;
+		}
+		let mut steps =
+			value.as_array()?.iter().filter_map(|step| step.as_str());
+		let step = steps.find(|it| Step::named(it).is_none() && !has(it))?;
+		Some(format!(
+			"{} names your step {step}, which has to go with it",
+			named(tool, path)
+		))
+	})
+}
+
 /// Looks over what giving these to a project comes to, a change for each file.
 ///
 /// # Errors
@@ -189,8 +224,11 @@ pub fn give(
 	offers: &[Offer],
 ) -> Result<Vec<Change>, String> {
 	let all = listing::all(home, root);
-	let (changes, left) =
-		weighed((home, root), Origin::Project, &values(offers, &all));
+	let values = values(offers, &all);
+	if let Some(why) = lacks_step(&all, &values) {
+		return Err(why);
+	}
+	let (changes, left) = weighed((home, root), Origin::Project, &values);
 	match left.first() {
 		Some(it) => Err(format!("{}: {}", it.name, it.why)),
 		None => Ok(changes),
@@ -436,6 +474,45 @@ mod tests {
 			assert!(settings.own_steps["design"].lasts);
 			assert_eq!(settings.own_steps.len(), 2);
 		}
+	}
+
+	/// Whoever else has the project gets the steps with the kinds.
+	#[test]
+	fn a_kind_is_given_to_a_project_with_its_steps() {
+		let foreman = "[steps.design]\ndone_by = \"report\"\nlasts = true\n\
+			[steps.eyes]\ndone_by = \"agent\"\nagent = \"newcomer\"\n\
+			[kinds]\ncode = [\"eyes\", \"quick\"]\n\
+			format = [\"design\", \"quick\"]\n";
+		let (_held, home, root) = ground(foreman, "");
+		let (offers, left) = for_project(&home, &root);
+		assert!(left.is_empty(), "{left:?}");
+		let kinds: Vec<Offer> = offers
+			.iter()
+			.filter(|it| it.path[0] == "kinds")
+			.cloned()
+			.collect();
+		let refused = give(&home, &root, &kinds).expect_err("it lacks one");
+		assert!(refused.contains("which has to go with it"), "{refused}");
+		let changes = give(&home, &root, &offers).expect("all may go");
+		listing::make(&changes, &home, &root).expect("they are written");
+		let (_other, other, _) = ground("", "");
+		let own = crate::settings::Settings::of(&home, &root);
+		let theirs = crate::settings::Settings::of(&other, &root);
+		for settings in [&own, &theirs] {
+			assert!(settings.mistakes.is_empty(), "{:?}", settings.mistakes);
+			assert_eq!(settings.own_steps.len(), 2);
+			assert_eq!(settings.kinds().len(), 6);
+		}
+		assert_eq!(own.own_steps, theirs.own_steps);
+		// Now that the steps are there, a kind may go by itself.
+		give(&home, &root, &kinds).expect("the project has the steps");
+		// Another one of the same name does not take the person's place.
+		let file = root.join(".claude/foreman.toml");
+		let text = fs::read_to_string(&file).expect("it is there");
+		fs::write(&file, text.replace("newcomer", "stranger"))
+			.expect("written");
+		let own = crate::settings::Settings::of(&home, &root);
+		assert!(own.mistakes[0].contains("another step"), "{own:?}");
 	}
 
 	/// Such a file may come from anybody.

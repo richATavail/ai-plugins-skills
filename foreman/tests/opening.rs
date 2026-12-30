@@ -142,7 +142,7 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 			""
 		};
 		raw.execute_batch(&format!(
-			"DROP TABLE step_reports;
+			"DROP TABLE step_reports; DROP INDEX agents_on;
 			 ALTER TABLE agents DROP COLUMN began_tree; {fourteenth} {without}
 			 INSERT INTO agents (id, project, session, title, task, began_at,
 				seen_at) VALUES ('a', 'p', 's', 'Do it', 'It', 1, 1);

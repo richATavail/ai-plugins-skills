@@ -516,6 +516,7 @@ CREATE TABLE step_reports (
 );
 CREATE INDEX step_reports_of ON step_reports (project, piece);
 ALTER TABLE agents ADD COLUMN began_tree TEXT;
+CREATE INDEX agents_on ON agents (project, piece);
 PRAGMA user_version = 15;
 ",
 ];
