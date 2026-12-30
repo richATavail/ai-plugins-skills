@@ -1934,6 +1934,30 @@ mod tests {
 		);
 	}
 
+	/// What the person wrote in a thread shows its links by their words, and is
+	/// there to be edited as it was written.
+	#[test]
+	fn a_message_has_its_links_and_is_edited_as_it_was_written() {
+		let (folder, mut screen, area) = with_links(true);
+		let root = screen.state.project().expect("one").to_owned();
+		let words = "Is [the design](docs/plan.md:40) done?";
+		let id = Ledger::open(&folder.path().join("ledger.db"))
+			.expect("it opens")
+			.put_question_for(&project_at(&root), (None, None), words, false)
+			.expect("it is put down");
+		screen.show(&id, None);
+		let size = (area.width, area.height);
+		let window = lines(&show(&mut screen, size, area)).join("\n");
+		assert!(window.contains("Is the design⧉ done?"), "{window}");
+		assert!(!window.contains("](docs"), "{window}");
+		press(&mut screen, KeyCode::Char('e'));
+		let window = lines(&show(&mut screen, size, area)).join("\n");
+		assert!(window.contains("[the design](docs/plan.md:40)"), "{window}");
+		press(&mut screen, KeyCode::Esc);
+		let window = lines(&show(&mut screen, size, area)).join("\n");
+		assert!(!window.contains("](docs"), "{window}");
+	}
+
 	/// A name with a space or a bracket is one name, and no word of it another
 	/// file's; a ticket's own address is opened by the key too.
 	#[test]
