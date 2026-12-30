@@ -9,7 +9,10 @@ use std::{collections::BTreeMap, fs, path::Path};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::text::{Moment, line};
+use crate::{
+	text::{Moment, line},
+	trouble::{Result, refused},
+};
 
 /// The file, in the person's folder.
 const FILE: &str = ".claude/foreman/limits.json";
@@ -45,7 +48,7 @@ impl Limit {
 	}
 
 	/// When it starts anew.
-	fn resets(&self) -> Option<Moment> {
+	pub(crate) fn resets(&self) -> Option<Moment> {
 		let at: Timestamp = self.resets_at.as_ref()?.parse().ok()?;
 		Some(Moment(at.as_millisecond()))
 	}
@@ -88,6 +91,73 @@ impl Limit {
 		});
 		format!("{name} {}%{resets}", self.percent())
 	}
+}
+
+/// For how long a limit runs, in words, by which a session names it too.
+#[must_use]
+pub fn span(kind: &str) -> String {
+	match kind {
+		"five_hour" => "5 hours".into(),
+		"seven_day" => "the week".into(),
+		other => line(&other.replace('_', " ")),
+	}
+}
+
+/// The limit that a session means, of those that are known and say when they
+/// start anew.
+///
+/// # Errors
+/// That there is none, and which there are.
+pub fn meant(known: &[Limit], word: &str) -> Result<(String, Moment)> {
+	let plain = |it: &str| it.trim().trim_start_matches("the ").to_lowercase();
+	let word = plain(word);
+	let mut names = Vec::new();
+	for limit in known {
+		let Some(at) = limit.resets() else { continue };
+		let name = plain(&span(&limit.kind));
+		if word == name || word == limit.kind {
+			return Ok((limit.kind.clone(), at));
+		}
+		names.push(name);
+	}
+	refused(if names.is_empty() {
+		"foreman does not know yet when a limit starts anew: give the time, as \
+		 when {at: \"2026-12-31T13:00\"}"
+			.to_owned()
+	} else {
+		format!("reset is one of these now: {}", names.join(", "))
+	})
+}
+
+/// From how much of a limit on, in percent, it may be the one that cut a
+/// session off, where none is said to be used up.
+const NEARLY: f64 = 80.0;
+
+/// The limit that has cut a session off, with when it starts anew: of those
+/// that are used up the last to do so, for all of them hold it up. The last
+/// answer may have come just before; then the fullest are taken, and of these
+/// the first, since a try too early is only one more that is cut off. `None`
+/// where nothing is near its end: then it was something that passes.
+#[must_use]
+pub fn that_cut(known: &[Limit]) -> Option<(String, Moment)> {
+	let from = |least: f64| {
+		known
+			.iter()
+			.filter(move |it| it.percent_used >= least)
+			.filter_map(|it| Some((it.kind.clone(), it.resets()?)))
+	};
+	from(100.0)
+		.max_by_key(|(_, at)| *at)
+		.or_else(|| from(NEARLY).min_by_key(|(_, at)| *at))
+}
+
+/// Whether one of these is used up still, so that whoever is told something
+/// now is only cut off again.
+#[must_use]
+pub fn is_any_full(known: &[Limit]) -> bool {
+	known
+		.iter()
+		.any(|it| it.percent_used >= 100.0 && it.resets().is_some())
 }
 
 /// What the file holds.

@@ -257,6 +257,27 @@ each chat and of each agent, and foreman reads how many tokens each answer took.
 - The first time, all files are read, which takes seconds for a few gigabytes. The page says how far it is. Later only what is
   new is read. Where Claude is billed by use, the board and the sessions read on by themselves, so that a budget counts everything.
 
+### When a usage limit is reached
+
+With a subscription, everything stops once a limit of 5 hours or of the week is used up. foreman brings the coordinating session over that:
+
+- **Before it:** once 85% of a limit is used, the session is told, once. It is to begin nothing large, have its agents write down what they have, and
+  leave its next steps with foreman for when the limit starts anew.
+- **After it:** two minutes after the limit has started anew, the session gets a prompt: what it left, which of its agents failed when the limit was
+  reached, and to look at the state page first. Then it goes on.
+- **Also when it left nothing:** a session that the limit cut off in the middle is woken all the same.
+
+The board says it in the line of the session, `stopped 14:10, wakes Dec 31, 13:02`, and under "To be done", where `x` calls it off.
+
+- **The chat has to be open,** and the computer awake. A closed chat gets it when you open it with `claude --resume`, and a sleeping computer once it wakes.
+  If another session took over the work, that one gets what was left.
+- **It does not get in the way of Claude Code,** which may go on by itself after a limit: a session that has gone on since is not woken.
+- **While another limit is still used up,** foreman waits for that too.
+- `wake = false` under `[subscription]` in your own settings turns off that sessions are woken which left nothing. What a session left for a time
+  is given to it all the same.
+
+You can also ask a session for something at a time: "look at the queue again at 6 pm". It leaves that with foreman in the same way.
+
 ### What the computer is busy with
 
 `m` shows how much memory and how many cores are in use, and by what: each Claude session of any project with all that it started, foreman's
@@ -660,6 +681,7 @@ full_percent = 70               # how full an agent's context may get before the
 
 [subscription]
 tell_at_percent = 85            # how much of a limit of yours may be used before a session is told
+wake = true                     # whether a session that a limit cut off goes on once the limit has started anew
 
 [cost]                          # only in ~/.claude/foreman.toml, where Claude is billed by use
 dollars_a_day = 50              # you and the session are told once this is reached; without it, no budget
@@ -786,7 +808,7 @@ Say so where the default is right. Consider at least: the memory and the cores f
 the background after one, the limits for tests that break something on purpose, the parts of the quick and
 of the full checks, the files whose change does not make the quick checks older, the results that each kind of work needs, the
 files on the state page, the marks at which the session is told its context's size and that of an agent, the
-sizes at which worker agents compact, how long an agent watches a job before it is let go, the mark for my subscription's limit or a budget, the editors to open files with, and
+sizes at which worker agents compact, how long an agent watches a job before it is let go, the mark for my subscription's limit and whether a session that it cut off goes on by itself afterwards, or a budget, the editors to open files with, and
 the follow-ups after a landing. For another computer also: how much of its disk has to stay free, whether each worktree
 gets its own folder there, whether jobs there give way to other work or run in a container. Adding the computer is
 mine to do: give me the line with `foreman computer add` to type in a terminal.

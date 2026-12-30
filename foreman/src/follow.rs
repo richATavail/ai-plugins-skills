@@ -18,6 +18,52 @@ pub enum Due {
 	Landed(Subject),
 	/// Once this decision in the ledger is settled.
 	Settled(String),
+	/// At this time.
+	At(Moment),
+	/// Once a limit of the subscription starts anew.
+	Reset {
+		/// Which, as Claude Code names it.
+		limit: String,
+		/// When that is.
+		at: Moment,
+		/// Whether nobody asked for it: the limit cut the session off, which
+		/// is to be woken then.
+		is_cut: bool,
+	},
+}
+
+/// How long after a limit starts anew a session is told: Claude Code may go on
+/// by itself then, and is not to be got in the way of.
+const AFTER_RESET_MS: i64 = 2 * 60 * 1000;
+
+impl Due {
+	/// When the session gets it as a prompt; `None` for what no clock tells.
+	#[must_use]
+	pub const fn wakes_at(&self) -> Option<Moment> {
+		match self {
+			Self::At(at) => Some(*at),
+			Self::Reset { at, .. } => Some(Moment(at.0 + AFTER_RESET_MS)),
+			Self::Now | Self::Landed(_) | Self::Settled(_) => None,
+		}
+	}
+
+	/// When it is due, in words that come before what is to be done.
+	#[must_use]
+	pub fn words(&self) -> String {
+		match self {
+			Self::Now => "due".into(),
+			Self::Landed(subject) => {
+				format!("when {} lands", line(&subject.to_string()))
+			}
+			Self::Settled(id) => format!("when {} is settled", line(id)),
+			Self::At(at) => format!("on {}", at.full()),
+			Self::Reset { limit, at, .. } => format!(
+				"when the limit of {} starts anew, {}",
+				crate::limits::span(limit),
+				at.full()
+			),
+		}
+	}
 }
 
 /// Something that is to be done.
@@ -50,6 +96,15 @@ fn follow_up_of(row: &Row<'_>) -> rusqlite::Result<FollowUp> {
 			))),
 			"wave" => Due::Landed(Subject::Wave(on)),
 			"decision" => Due::Settled(on),
+			"at" => Due::At(Moment(on.parse().unwrap_or_default())),
+			"reset" | "cut" => {
+				let (limit, at) = on.rsplit_once(' ').unwrap_or_default();
+				Due::Reset {
+					limit: limit.to_owned(),
+					at: Moment(at.parse().unwrap_or_default()),
+					is_cut: due == "cut",
+				}
+			}
 			_ => Due::Now,
 		},
 	})
@@ -85,6 +140,11 @@ pub fn add(
 			("wave", Some(name.clone()))
 		}
 		Due::Settled(decision) => ("decision", Some(line(decision))),
+		Due::At(at) => ("at", Some(at.0.to_string())),
+		Due::Reset { limit, at, is_cut } => (
+			if *is_cut { "cut" } else { "reset" },
+			Some(format!("{limit} {}", at.0)),
+		),
 	};
 	write.execute(
 		"INSERT INTO follow_ups (project, session, piece, what, due, due_on,
@@ -153,10 +213,11 @@ pub fn end(
 	Ok(it.what)
 }
 
-/// Whether something is to be done now. `has_landed` says it of a piece or a
+/// Whether something is to be done `now`. `has_landed` says it of a piece or a
 /// wave, and `is_settled` of a decision.
 pub fn is_due(
 	due: &Due,
+	now: Moment,
 	has_landed: impl Fn(&Subject) -> bool,
 	is_settled: impl Fn(&str) -> bool,
 ) -> bool {
@@ -164,6 +225,9 @@ pub fn is_due(
 		Due::Now => true,
 		Due::Landed(subject) => has_landed(subject),
 		Due::Settled(decision) => is_settled(decision),
+		Due::At(_) | Due::Reset { .. } => {
+			due.wakes_at().is_some_and(|at| at <= now)
+		}
 	}
 }
 

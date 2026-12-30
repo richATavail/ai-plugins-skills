@@ -34,6 +34,8 @@ pub struct Doing {
 	since: i64,
 	/// What still ran when it stopped; `None` where Claude Code did not say.
 	runs: Option<Vec<Told>>,
+	/// When the last turn began, as far as that is known.
+	began: Option<i64>,
 }
 
 /// Something that ran when the session last stopped.
@@ -62,6 +64,8 @@ pub struct Now {
 	pub workers: usize,
 	/// Its agents that handed in while something of theirs still runs.
 	pub left: Vec<Agent>,
+	/// When foreman gives it a prompt by the clock next.
+	pub wakes: Option<Moment>,
 }
 
 /// Records what a session says it does. What still ran when it last stopped is
@@ -70,6 +74,9 @@ pub struct Now {
 /// # Errors
 /// That it could not be written.
 pub fn take(write: &Connection, session: &str, doing: &Doing) -> Result<()> {
+	if let Some(began) = doing.began {
+		crate::waking::went_on(write, session, Moment(began))?;
+	}
 	let is_known: bool = write.query_row(
 		"SELECT EXISTS (SELECT 1 FROM sessions WHERE id = ?1
 			AND is_working = ?2 AND turned_at = ?3)",
@@ -215,6 +222,7 @@ pub fn all(
 	now: Moment,
 ) -> Result<Vec<Now>> {
 	let left = crate::agent::with_left(read, project)?;
+	let to_do = crate::follow::open(read, project)?;
 	let mut all = Vec::new();
 	for session in sessions.iter().filter(|it| it.hears(now)) {
 		if !crate::session::orchestrates(read, &session.id)? {
@@ -252,6 +260,12 @@ pub fn all(
 				.filter(|it| it.worker.session == session.id)
 				.count(),
 			left: left.iter().filter(is_its).cloned().collect(),
+			wakes: to_do
+				.iter()
+				.filter(|it| it.session == session.id)
+				.filter_map(|it| it.due.wakes_at())
+				.filter(|at| *at > now)
+				.min(),
 		});
 	}
 	Ok(all)
@@ -303,7 +317,10 @@ impl Now {
 		if !waits.is_empty() {
 			return Some(format!("waits for: {}{asks}", waits.join(", ")));
 		}
-		Some(format!("stopped {}{asks}", since.label(now)))
+		let wakes = self
+			.wakes
+			.map_or_else(String::new, |at| format!(", wakes {}", at.full()));
+		Some(format!("stopped {}{wakes}{asks}", since.label(now)))
 	}
 
 	/// Its agents that handed in and left something running, a line each.

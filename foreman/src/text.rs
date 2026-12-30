@@ -91,6 +91,19 @@ impl Moment {
 		Some(Self(noon.ok()?.timestamp().as_millisecond()))
 	}
 
+	/// The moment that is written so, `2026-12-31T13:00`: where the person is,
+	/// unless it says how far that is from UTC.
+	#[must_use]
+	pub fn written(text: &str) -> Option<Self> {
+		let text = text.trim();
+		if let Ok(at) = text.parse::<Timestamp>() {
+			return Some(Self(at.as_millisecond()));
+		}
+		let at: jiff::civil::DateTime = text.parse().ok()?;
+		let at = at.to_zoned(TimeZone::system()).ok()?;
+		Some(Self(at.timestamp().as_millisecond()))
+	}
+
 	/// The moment where the person is, by a pattern of `strftime`.
 	fn by(self, pattern: &str) -> String {
 		Timestamp::from_millisecond(self.0).map_or_else(

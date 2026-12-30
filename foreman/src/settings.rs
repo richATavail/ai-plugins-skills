@@ -80,6 +80,8 @@ pub struct Settings {
 	pub full_percent: u64,
 	/// At how many percent of a limit of the subscription a session is told.
 	pub limits_percent: u64,
+	/// Whether a session that a limit cut off is woken once that starts anew.
+	pub wakes: bool,
 	/// What all work may cost a day, in dollars, before the person and the
 	/// sessions are told, where Claude is billed by use.
 	pub day_dollars: Option<u64>,
@@ -147,6 +149,7 @@ impl Default for Settings {
 			watch_seconds: 240,
 			full_percent: 70,
 			limits_percent: 85,
+			wakes: true,
 			day_dollars: None,
 			month_dollars: None,
 			quick_ignore: Vec::new(),
@@ -615,6 +618,14 @@ impl Reading<'_> {
 					None => {}
 				}
 			}
+			("subscription", "wake") if self.may(&name) => {
+				match value.as_bool() {
+					Some(is_on) => self.into.wakes = is_on,
+					None => {
+						self.wrong(&format!("{name} has to be true or false"));
+					}
+				}
+			}
 			("agents", "workers") if self.may(&name) => {
 				let sizes = value.as_array().and_then(|all| {
 					all.iter()
@@ -688,7 +699,8 @@ impl Reading<'_> {
 				"share_gb" | "cores" | "wait_minutes" | "tell_at_percent"
 				| "silent_minutes" | "waiting_minutes" | "full_percent"
 				| "workers" | "ledger" | "ignore" | "reviews" | "do"
-				| "dollars_a_day" | "dollars_a_month" | "build_folders",
+				| "dollars_a_day" | "dollars_a_month" | "build_folders"
+				| "wake",
 			) if self.is_tracked => {}
 			_ => self.wrong(&format!("there is no {name}")),
 		}
@@ -917,6 +929,7 @@ impl Settings {
 			format!("without_notes = {}", list(&self.without_notes)),
 			"\n[subscription]".into(),
 			format!("tell_at_percent = {}", self.limits_percent),
+			format!("wake = {}", self.wakes),
 			"\n[cost]".into(),
 			budget("dollars_a_day", self.day_dollars),
 			budget("dollars_a_month", self.month_dollars),

@@ -1482,7 +1482,7 @@ pub(crate) fn all_of(
 			let noted = all.find(|it| it.id == *id);
 			let owed = || state.owed.iter().find(|it| it.id == *id);
 			let (title, text) = match noted {
-				Some(it) => (due_words(&it.due), &it.what),
+				Some(it) => (it.due.words(), &it.what),
 				None => ("owed".to_owned(), &owed()?.text),
 			};
 			Some(("To be done", title, text.clone()))
@@ -2117,15 +2117,6 @@ fn event_rows(
 	rows
 }
 
-/// When a follow-up is due, in words.
-fn due_words(due: &Due) -> String {
-	match due {
-		Due::Now => "due".into(),
-		Due::Landed(subject) => format!("when {subject} lands"),
-		Due::Settled(id) => format!("when {id} is settled"),
-	}
-}
-
 /// The box with a piece's follow-ups and notes.
 fn next_panel(look: &PieceLook, found: &Found) -> Panel {
 	let (state, id) = (&found.state, look.piece.id);
@@ -2138,7 +2129,7 @@ fn next_panel(look: &PieceLook, found: &Found) -> Panel {
 	for it in state.due.iter().chain(&state.later) {
 		let is_for = matches!(&it.due, Due::Landed(subject) if is_its(subject));
 		if it.piece == Some(id) || is_for {
-			let when = format!("{}  ", due_words(&it.due));
+			let when = format!("{}  ", it.due.words());
 			rows.push(Row::of(
 				&Key::FollowUp(it.id),
 				vec![muted(when), bare(&it.what)],
@@ -2569,8 +2560,7 @@ fn to_do(found: &Found) -> Vec<Row> {
 		let is_for_piece = matches!(&it.due, Due::Landed(Subject::Piece(_)));
 		it.piece.is_none() && !is_for_piece
 	});
-	let later =
-		later.map(|it| row(it, muted(format!("{}  ", due_words(&it.due)))));
+	let later = later.map(|it| row(it, muted(format!("{}  ", it.due.words()))));
 	let owed = state.owed.iter().map(|it| {
 		let on = it.on().map(|on| format!("{on}  ")).unwrap_or_default();
 		let when = part("owed  ", &[Tag::Waiting]);

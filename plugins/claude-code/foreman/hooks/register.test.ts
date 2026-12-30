@@ -92,6 +92,7 @@ function stand(on: On, it: World) {
   on('turn.start', (_$, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_$, e) => ({ text: e.answer }))
   on('classic.Stop', () => ({}) as never)
+  on('classic.StopFailure', () => ({}) as never)
   on('agent.spawn', (_$, e) => {
     it.spawned.push(e.prompt)
     return { model: 'claude-opus-5-6', agentId: 'a1' }
@@ -776,6 +777,33 @@ test('the program is told whether the session works, and what still runs when it
   await clock.advance(TICK_MS)
   expect(it.asks.at(-1)?.given['doing']).toMatchObject({ is_working: false })
   expect((it.asks.at(-1)?.given['doing'] as { runs?: unknown }).runs).toBeUndefined()
+})
+
+test('a turn that a usage limit ends is told to the program, and one that begins after it', async ($, on) => {
+  let orchestrates = false
+  const it = world({ answer: what => (what === 'tick' ? { orchestrates, news: [] } : null) })
+  const clock = stand(on, it)
+  await start($)
+  const cuts = () => it.asks.filter(({ what }) => what === 'cut_off').length
+  const fails = async (error: string, agent_id?: string) => $.classic.StopFailure({ error, ...(agent_id === undefined ? {} : { agent_id }) } as never)
+  await fails('rate_limit')
+  expect(cuts()).toBe(0)
+  orchestrates = true
+  await $.command.run({ command: 'foreman', args: 'on' } as never)
+  await clock.advance(TICK_MS)
+  const end = await turn($)
+  await fails('server_error')
+  await fails('rate_limit', 'a1')
+  expect(cuts()).toBe(0)
+  await fails('rate_limit')
+  expect(cuts()).toBe(1)
+  await end()
+  await clock.advance(TICK_MS)
+  const began = () => (it.asks.at(-1)?.given['doing'] as { began: number }).began
+  const first = began()
+  await (await turn($))()
+  await clock.advance(TICK_MS)
+  expect(began() > first).toBe(true)
 })
 
 test('an agent starts with what the program adds to its task, and without it where there is nothing', async ($, on) => {

@@ -583,6 +583,8 @@ pub fn give(
 			params![from, to, project],
 		)?;
 	}
+	// Whoever takes it goes on by that, and was not cut off itself.
+	crate::waking::went_on(write, from, Moment(now.0 + 1))?;
 	for table in ["follow_ups", "notes", "approvals", "workers"] {
 		write.execute(
 			&format!("UPDATE {table} SET session = ?2 WHERE session = ?1"),

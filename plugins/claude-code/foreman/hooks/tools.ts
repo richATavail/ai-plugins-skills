@@ -90,7 +90,7 @@ export const TOOLS: readonly Tool[] = [
     name: 'follow_up',
     isDeferred: true,
     description:
-      'Keeps what would be lost at a compaction. add: something to do later, shown when it is due: at once, when a piece or wave lands, or when a decision is settled. ' +
+      'Keeps what would be lost at a compaction. add: something to do later, shown when it is due: at once, when a piece or wave lands, or when a decision is settled; or given to you as a prompt, at a time or once a usage limit has started anew. ' +
       'done and drop: takes one off, by its number. pr_point: something that the pull request of a piece or wave has to say; keep it when you learn it. pr_points: all of a wave or piece, ' +
       'to write the pull request from. owe: something still owed that outlives its piece, such as a promise or a gap left on purpose; it ends only by done or drop with why. note: a line for the person; never needed. approve: keeps a decision that the person answered themselves in the ledger as ' +
       'standing approval, for as long as the work goes on. An approval that the person gives in the chat is lost at a compaction unless you put it into the ledger, settled with their words quoted.',
@@ -103,7 +103,7 @@ export const TOOLS: readonly Tool[] = [
         wave: text('pr_point, pr_points, owe: the wave, in place of a piece'),
         corrects: { type: 'integer', description: 'pr_point, owe: the number of the one that this takes the place of' },
         why: text('done and drop, of what is owed: how it was settled, or why it is not owed'),
-        when: object({ lands: text('a piece or wave'), settled: text('a decision, D-7KQ2') }, [], 'add: when it is due, one of these; at once where it is left out'),
+        when: object({ lands: text('a piece or wave'), settled: text('a decision, D-7KQ2'), at: text('a time where the person is, 2026-12-31T13:00'), reset: text('a usage limit that starts anew: week, or 5 hours') }, [], 'add: when it is due, one of these; at once where it is left out'),
         id: { type: 'integer', description: 'done and drop: its number' },
         decision: text('approve: the decision, D-7KQ2'),
       },

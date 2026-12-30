@@ -566,15 +566,7 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 	page.add(
 		"later",
 		later.map(|it| {
-			let when = match &it.due {
-				crate::follow::Due::Landed(subject) => {
-					format!("when {} lands", said(&subject.to_string()))
-				}
-				crate::follow::Due::Settled(id) => {
-					format!("when {} is settled", said(id))
-				}
-				crate::follow::Due::Now => "now".into(),
-			};
+			let when = said(&it.due.words());
 			format!("{}. {when}: {}", it.id, said(&it.what))
 		}),
 	);

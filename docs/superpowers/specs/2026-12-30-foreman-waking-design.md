@@ -37,9 +37,20 @@ that nothing is lost on the way over it.
 - **Only the session itself:** a prompt goes to the chat that left it. A closed
   chat gets it when it is opened, and one that took over its work gets it.
 - **The computer asleep:** it is given when it wakes.
-- **`[limits] wake = false`** in one's own settings turns the waking of sessions
+- **`[subscription] wake = false`** in one's own settings turns the waking of sessions
   that were cut off off. What a session left for a time is told all the same.
   A tracked file cannot set it.
+
+## How it is kept
+
+Being cut off is a follow-up like any other, which foreman adds by itself, due when
+the limit starts anew. So the board, the key that calls it off, a handover and the
+export work as they are, and the record gets no new column. A turn that begins
+after it ends it.
+
+`rate_limit` is also what Claude Code says where too much was asked at once, which
+passes by itself. Only where a limit is known to be 80% used or more is it taken for
+that limit.
 
 ## Not in it
 

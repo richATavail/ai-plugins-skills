@@ -62,7 +62,7 @@ pub fn goes(tool: &str, path: &[&str]) -> Goes {
 			"silent_minutes" | "waiting_minutes" | "watch_seconds"
 			| "full_percent" | "workers",
 		]
-		| ["subscription", "tell_at_percent"]
+		| ["subscription", "tell_at_percent" | "wake"]
 		| ["links", "ledger" | "reviews"] => Goes::Along,
 		["after_landing", "do"]
 		| ["full", "parts"]
@@ -135,6 +135,9 @@ fn about(path: &[&str]) -> Option<&'static str> {
 		}
 		["subscription", "tell_at_percent"] => {
 			"How much of a limit is used when a session is told."
+		}
+		["subscription", "wake"] => {
+			"Whether a session that a limit cut off goes on once that starts anew."
 		}
 		["cost", "dollars_a_day"] => {
 			"What all work may cost a day before you are told."

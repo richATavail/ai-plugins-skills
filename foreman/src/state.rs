@@ -1335,7 +1335,7 @@ pub fn look(
 		let topic = one.topic.as_ref();
 		!scope.is_known() || topic.is_none() || scope.has(topic, None)
 	});
-	let (due, later) = follow_ups(store.read(), project, &decisions)?;
+	let (due, later) = follow_ups(store.read(), project, &decisions, now)?;
 	let holds = |id: &str| -> Vec<PieceId> {
 		open.iter()
 			.filter(|look| look.piece.waits_for.iter().any(|it| it == id))
@@ -1451,6 +1451,7 @@ fn follow_ups(
 	read: &Connection,
 	project: &str,
 	decisions: &[Decision],
+	now: Moment,
 ) -> Result<(Vec<FollowUp>, Vec<FollowUp>)> {
 	let mut landed: HashMap<String, bool> = HashMap::new();
 	for piece in piece::all(read, project, Which::Finished)? {
@@ -1468,5 +1469,5 @@ fn follow_ups(
 	let all = follow::open(read, project)?;
 	Ok(all
 		.into_iter()
-		.partition(|it| follow::is_due(&it.due, has_landed, is_settled)))
+		.partition(|it| follow::is_due(&it.due, now, has_landed, is_settled)))
 }

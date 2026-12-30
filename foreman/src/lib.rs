@@ -90,6 +90,7 @@ pub mod text;
 pub mod there;
 pub mod trouble;
 pub mod view;
+pub mod waking;
 pub mod watcher;
 pub mod worker;
 pub mod worktrees;

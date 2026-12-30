@@ -48,6 +48,8 @@ let ticks = 0
 let isTurnRunning = false
 // What the program is told that the session does; undefined until a turn of it begins or ends.
 let doing: Doing | undefined
+// When its last turn began: whoever goes on need not be woken.
+let began: number | undefined
 // What still runs, as Claude Code said last in the turn that ends.
 let runs: Doing['runs']
 // What the session's next compaction is to keep, once it asked for one.
@@ -100,6 +102,7 @@ async function isAnother($: EngineInterface): Promise<boolean> {
   isKnown = false
   isTurnRunning = false
   doing = undefined
+  began = undefined
   runs = undefined
   toKeep = null
   size = null
@@ -592,7 +595,9 @@ export const register: Register = on => {
     // An agent in the background starts turns while the session is idle too.
     if (e.agentId === undefined) {
       isTurnRunning = true
-      doing = { is_working: true, since: await $.clock.now() }
+      const now = await $.clock.now()
+      began = now
+      doing = { is_working: true, since: now, began }
       runs = undefined
     }
 
@@ -603,7 +608,7 @@ export const register: Register = on => {
     const done = await next(e)
     if (e.agentId === undefined) {
       isTurnRunning = false
-      doing = { is_working: false, since: await $.clock.now(), ...(runs === undefined ? {} : { runs }) }
+      doing = { is_working: false, since: await $.clock.now(), ...(began === undefined ? {} : { began }), ...(runs === undefined ? {} : { runs }) }
       if (toKeep !== null) $.clock.after(SETTLE_MS, () => void compactNow($))
       else if (hasNews()) $.clock.after(SETTLE_MS, () => void deliver($))
     }
@@ -691,6 +696,19 @@ export const register: Register = on => {
   // Comes before the end of the turn, and not where the person broke it off.
   on('classic.Stop', async (_$, e, next) => {
     runs = e.background_tasks === undefined ? undefined : runsOf(e.background_tasks)
+
+    return next(e)
+  })
+
+  // A usage limit ended the turn: foreman wakes the session once that starts anew.
+  on('classic.StopFailure', async ($, e, next) => {
+    if (isOn && e.agent_id === undefined && e.error === 'rate_limit') {
+      try {
+        await ask($, 'cut_off', {})
+      } catch (error) {
+        note($, 'that a limit cut the session off', error)
+      }
+    }
 
     return next(e)
   })

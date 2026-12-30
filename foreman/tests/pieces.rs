@@ -266,7 +266,9 @@ fn a_follow_up_is_due_once_what_it_waits_for_has_happened() {
 	assert_eq!(open[1].due, landed);
 	let due = |has: bool| -> Vec<bool> {
 		open.iter()
-			.map(|it| follow::is_due(&it.due, |_| has, |_| false))
+			.map(|it| {
+				follow::is_due(&it.due, Moment::now(), |_| has, |_| false)
+			})
 			.collect()
 	};
 	assert_eq!(due(false), [true, false, false]);

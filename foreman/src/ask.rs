@@ -291,6 +291,16 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 		"turn" => asking.turn(given),
 		"take" => asking.take(given),
 		"ended" => asking.ended(),
+		"cut_off" => {
+			let settings = Settings::of(home, Path::new(&asking.project));
+			if settings.wakes {
+				let whose = (&*asking.project, &*asking.session);
+				let write = asking.store.write()?;
+				crate::waking::cut_off(&write, whose, home, asking.now)?;
+				write.commit()?;
+			}
+			Ok(Value::Null)
+		}
 		_ => refused(format!("there is no ask {what}")),
 	}
 }
@@ -347,6 +357,10 @@ struct When {
 	lands: Option<String>,
 	/// Once this decision is settled.
 	settled: Option<String>,
+	/// At this time.
+	at: Option<String>,
+	/// Once this limit starts anew.
+	reset: Option<String>,
 }
 
 /// What the tool `follow_up` is called with.
@@ -1040,16 +1054,60 @@ impl Asking {
 			"add" => {
 				let what = wanted(call.what, "what is to be done, as what")?;
 				let when = call.when.unwrap_or_default();
-				let due = match (when.lands, when.settled) {
-					(Some(subject), None) => Due::Landed(subject_of(&subject)),
-					(None, Some(decision)) => Due::Settled(decision),
-					(None, None) => Due::Now,
-					_ => return refused("when is lands or settled, not both"),
+				let due = match (when.lands, when.settled, when.at, when.reset)
+				{
+					(Some(subject), None, None, None) => {
+						Due::Landed(subject_of(&subject))
+					}
+					(None, Some(decision), None, None) => {
+						Due::Settled(decision)
+					}
+					(None, None, Some(at), None) => {
+						let Some(at) = Moment::written(&at) else {
+							return refused(
+								"at is a time where the person is, such as \
+								 2026-12-31T13:00",
+							);
+						};
+						if at <= now {
+							return refused(format!(
+								"{} is over: it is {} now",
+								at.full(),
+								now.full()
+							));
+						}
+						Due::At(at)
+					}
+					(None, None, None, Some(limit)) => {
+						let known = limits::known(&self.home, now);
+						let (limit, at) = limits::meant(&known, &limit)?;
+						Due::Reset {
+							limit,
+							at,
+							is_cut: false,
+						}
+					}
+					(None, None, None, None) => Due::Now,
+					_ => {
+						return refused(
+							"when is one of lands, settled, at and reset",
+						);
+					}
 				};
 				let write = self.store.write()?;
 				let id = follow::add(&write, whose, piece, &what, &due, now)?;
 				write.commit()?;
-				Ok(format!("follow-up {id} is kept"))
+				Ok(due.wakes_at().map_or_else(
+					|| format!("follow-up {id} is kept"),
+					|at| {
+						format!(
+							"follow-up {id} is kept: you get it as a prompt on \
+							 {}, if this chat is open then, and else once it is \
+							 opened",
+							at.full()
+						)
+					},
+				))
 			}
 			"done" | "drop" => {
 				let Some(id) = call.id else {
@@ -1620,16 +1678,26 @@ impl Asking {
 			} else {
 				"A limit of the person's subscription"
 			};
+			let leave = limit.resets().map_or_else(String::new, |_| {
+				let span = limits::span(&limit.kind);
+				format!(
+					" Then leave what comes next with foreman's tool follow_up: \
+					 action add, what, and when {{reset: \"{}\"}}. You get it \
+					 as a prompt once the limit has started anew.",
+					span.trim_start_matches("the ")
+				)
+			});
 			news.push(format!(
 				"{which} is nearly used up: {}. \
 				 It is for all their sessions. Once it is reached, everything \
 				 stops until it starts anew: start nothing large that would not be \
 				 done by then, and have the agents that work now commit or \
 				 write down what they have ({left}). Leave those that wait \
-				 alone: a message has all they know loaded again.",
+				 alone: a message has all they know loaded again.{leave}",
 				limit.words(self.now)
 			));
 		}
+		news.extend(crate::waking::news(&write, whose, &self.home, self.now)?);
 		let reached = if self.cost.is_some() {
 			costs::reached(
 				&write, &self.home, whose, "session", &settings, self.now,
