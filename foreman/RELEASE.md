@@ -30,7 +30,11 @@ For sessions:
 - A test that breaks something on purpose can say itself whether that was caught: its script prints `foreman-break: caught` or `foreman-break: missed`, and the result goes by it.
 - The state page says when a newer foreman is installed than the chat runs, so that the session can ask you for `/reload-plugins`.
 
-Mended: right after you opened a page, such as the settings, it could be empty for a moment, and a key pressed then did nothing.
+Mended:
+
+- The log of a job with several commands (`--each`) lost the beginning of what each printed. The results were right.
+- Right after you opened a page, such as the settings, it could be empty for a moment, and a key pressed then did nothing.
+- `foreman computer remove` left a computer named in your settings where a comment stood beside its title.
 
 To know: the new settings for another computer were tried by hand on Windows 11, from a Mac. `run_in` and `stop_with` were not tried with Docker itself, and nothing here with a real Linux computer. Only your own `~/.claude/foreman.toml` can set them.
 

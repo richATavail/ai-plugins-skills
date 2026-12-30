@@ -1045,7 +1045,8 @@ fn a_computer_is_tried_without_a_piece() {
 fn a_list_of_commands_runs_there() {
 	let yard = Yard::new();
 	let list = yard.ground.folder.join("list");
-	fs::write(&list, "true\necho no; false\ncat a.txt\n").expect("written");
+	let lines = "echo of the first\necho no; false\ncat a.txt\n";
+	fs::write(&list, lines).expect("written");
 	let list = list.to_str().expect("it is text");
 	let (code, text) = done(&mut yard.foreman(
 		&yard.tree,
@@ -1055,6 +1056,11 @@ fn a_list_of_commands_runs_there() {
 	assert!(text.contains("failed: echo no; false (exit 1)"), "{text}");
 	assert!(text.contains("2 of 3 passed"), "{text}");
 	assert_eq!(yard.jobs()[0].steps, 3);
+	// What one printed stays whole when the next is named.
+	let log = yard.log(0);
+	let whole = "== echo of the first\nof the first\n\n== echo no; false\nno\n\n\
+	             == cat a.txt\na\n";
+	assert!(log.contains(whole), "{log}");
 }
 
 /// What a job leaves there is brought beside its log, and nothing from outside

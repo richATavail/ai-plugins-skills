@@ -1146,6 +1146,9 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 		.ok_or_else(|| io::Error::other("its guard could not be started"))
 		.and_then(|()| fs::create_dir_all(&logs))
 		.and_then(|()| File::create(&log))
+		// What the commands print goes to its end, and so does what is said here:
+		// else that would be written over theirs.
+		.and_then(|_| OpenOptions::new().append(true).open(&log))
 		.map_err(|error| {
 			Trouble::File(format!("{} cannot be written", log.display()), error)
 		})
