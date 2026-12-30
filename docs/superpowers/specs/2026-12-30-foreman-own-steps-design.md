@@ -1,6 +1,7 @@
 # foreman: kinds and steps of your own
 
-A proposal, not approved. Nothing of it is built.
+Approved on December 30, 2026: the first of the three ways, and a tracked file may add kinds and steps. To be built after the release that
+follows 0.10.0. Nothing of it is built yet.
 
 ## What it is for
 
@@ -85,8 +86,3 @@ As the review begins without the design, the session is told: "W-14 has no desig
 The settings and their screen, the state page, the view's rows of steps, the tool `piece` (an action `did` with step and report), the
 record (one new table, in the version of it that is not released yet), the export, the cleanup and the readme. An agent's type is recorded
 since today's change, which the step by an agent needs.
-
-## For you to decide
-
-1. Which of the three ways?
-2. With 1: may a tracked file define own steps, or only your own files? I propose tracked files too, as they only ever add.
