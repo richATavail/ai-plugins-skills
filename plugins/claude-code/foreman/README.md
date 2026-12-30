@@ -480,7 +480,8 @@ foreman computer add windows winbox
 ```
 
 It says what it would put there, and where, and does it after your `y`: foreman's program, in one folder, `.claude/foreman/there` in your
-home folder there. `--folder` names another. That computer also needs git. Then a session runs a job there like this:
+home folder there. `--folder` names another. That computer also needs git. Which login shell you have there does not matter: foreman is tried
+with sh, bash, zsh, tcsh, fish and nushell, and on Windows with PowerShell. Then a session runs a job there like this:
 
 ```bash
 foreman run --on windows --piece W-09 --as system -- cargo test
@@ -514,6 +515,10 @@ You can add as many computers as you like, each under a name that you choose: `f
 - **The job goes on when the connection is cut,** or when your Mac sleeps or restarts. The view says since when there is no answer, and foreman asks again until
   there is one. A stop that you ask for meanwhile is carried out then.
 - **The limits of time and memory are kept there,** and a job there waits for its turn there. One job at a time is sent to a computer.
+- **Two lines of jobs on one computer:** add it twice, under two names and with two folders, such as
+  `foreman computer add small my-linux-pc --folder foreman-small`. A long job and small ones then run beside each other. Say with `--gb` and `--cores` what
+  each takes: a job waits there while the memory or the cores that it needs are in use, by the other line too, though not for longer than `wait_minutes`. Neither
+  number is a wall; only a [container](#jobs-in-a-container-there) is. Each line has its own copies of the code and its own builds, so both take room on the disk.
 - **`--bring target/report`** fetches a file or a folder that the job left there. It goes beside the job's log, never into your project.
 - `foreman computer` lists your computers and whether each answers. `m` in the view shows them too. `foreman computer remove windows` takes
   foreman away from there again, with all that it made. Other files in its folder stay, and it names them. After an update of the plugin, foreman brings the program there up to

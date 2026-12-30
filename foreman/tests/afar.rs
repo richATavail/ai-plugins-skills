@@ -22,7 +22,8 @@ use serde_json::{Value, json};
 
 /// The script in place of SSH. The last word is what the other computer's shell
 /// is to run; git reads all that comes as its own, and the program is not to
-/// mind a greeting.
+/// mind a greeting. `FOREMAN_TEST_LOGIN` names another shell to try all of this
+/// with, such as nushell's; like that one, none here takes a bare `uname -s`.
 const SSH: &str = "#!/bin/sh
 if [ -e 'FAR/cut' ]; then
 	echo 'ssh: connect to host pc: Host is down' >&2
@@ -34,6 +35,12 @@ export HOME='FAR/home'
 cd 'FAR/home'
 echo \"$$\" >> 'FAR/lines'
 case \"$last\" in *receive*) ;; *) echo Welcome;; esac
+case \"$last\" in
+	uname*) echo 'The `uname` command does not have flag `-s`.' >&2; exit 1;;
+esac
+if [ -n \"$FOREMAN_TEST_LOGIN\" ]; then
+	exec \"$FOREMAN_TEST_LOGIN\" -c \"$last\"
+fi
 exec sh -c \"exec $last\"
 ";
 
@@ -190,6 +197,9 @@ impl Yard {
 		for pid in lines.unwrap_or_default().lines() {
 			let _ = Command::new("kill").args(["-9", pid]).output();
 		}
+		// Some shells stay beside what they run, which has the connection then.
+		let served = format!("{} there$", self.mark("own/foreman").display());
+		let _ = Command::new("pkill").args(["-9", "-f", &served]).output();
 		let _ = fs::remove_file(self.mark("lines"));
 	}
 
@@ -202,6 +212,14 @@ impl Yard {
 	fn far_record(&self) -> rusqlite::Connection {
 		let file = self.mark("own/.claude/foreman/foreman.db");
 		rusqlite::Connection::open(file).expect("it opens")
+	}
+
+	/// Whether nothing is in the home folder there but what some shells put
+	/// there themselves.
+	fn is_home_bare(&self) -> bool {
+		let home = fs::read_dir(self.mark("home")).expect("it reads");
+		let mut names = home.flatten().map(|it| it.file_name());
+		names.all(|it| it == ".config" || it == ".local" || it == ".cache")
 	}
 
 	/// A file of the test's on the other computer.
@@ -290,9 +308,10 @@ fn a_job_there_has_the_code_of_here_and_counts_for_it() {
 	let folder = folders.flatten().next().expect("it is there").path();
 	let all = git(&folder, &["log", "--all", "--format=%an: %s"]);
 	assert_eq!(all, "foreman: foreman");
-	// Nothing was written into the home folder there.
-	let home = fs::read_dir(yard.mark("home")).expect("it reads");
-	assert_eq!(home.count(), 0);
+	assert!(
+		yard.is_home_bare(),
+		"nothing goes into the home folder there"
+	);
 }
 
 /// A job goes on while the connection is cut, and what it printed meanwhile is
@@ -1169,6 +1188,55 @@ fn only_the_person_names_a_computer() {
 	assert!(text.contains("a project may not name computers"), "{text}");
 }
 
+/// One computer has two lines of jobs where it is added under two names, each
+/// with a folder of its own there, and one is taken away without the other.
+#[test]
+fn a_computer_of_two_names_has_two_lines_of_jobs() {
+	let yard = Yard::new();
+	let own = yard.home().join(".claude/foreman.toml");
+	let program = env!("CARGO_BIN_EXE_foreman");
+	let mut add = vec!["computer", "add", "small", "pc", "--folder", "small"];
+	add.extend(["--program", program]);
+	let text = in_terminal(&yard, &add, "y");
+	assert!(text.contains("small answers: "), "{text}");
+	let set = fs::read_to_string(&own).expect("it reads");
+	fs::write(&own, format!("{}\nfree_disk_gb = 0\n", set.trim_end()))
+		.expect("it is written");
+	// What else runs here must not decide how this goes.
+	let there = yard.mark("home/small");
+	fs::create_dir(there.join(".claude")).expect("it is made");
+	fs::write(there.join(".claude/foreman.toml"), ALONE).expect("written");
+
+	let on = |name: &str, line: &str| {
+		let words = ["run", "--piece", "W-01", "--as", "system", "--on", name];
+		let mut words = words.to_vec();
+		words.extend(["--gb", "1", "--cores", "1", "--", "sh", "-c", line]);
+		yard.foreman(&yard.tree, &words)
+	};
+	// Each ends only once the other has begun.
+	let line = |own: &str, other: &str| {
+		let [own, other] = [own, other].map(|it| yard.mark(it));
+		format!(
+			"touch {}; i=0; while [ ! -e {} ]; do sleep 0.1; i=$((i+1)); \
+			 [ $i -lt 600 ] || exit 9; done",
+			own.display(),
+			other.display()
+		)
+	};
+	let one = on("pc", &line("one", "two")).spawn().expect("it starts");
+	let two = on("small", &line("two", "one")).spawn().expect("it starts");
+	for child in [one, two] {
+		let (code, text) = ends(child);
+		assert_eq!(code, 0, "{text}");
+	}
+
+	let text = in_terminal(&yard, &["computer", "remove", "small"], "y");
+	assert!(text.contains("small is not used any more"), "{text}");
+	assert!(!there.join("foreman").exists() && !there.join("code").exists());
+	let (code, text) = done(&mut on("pc", "cat a.txt"));
+	assert_eq!(code, 0, "{text}");
+}
+
 /// Does something in a terminal, where the person says this, and gives what
 /// was shown.
 fn in_terminal(yard: &Yard, words: &[&str], says: &str) -> String {
@@ -1211,7 +1279,7 @@ fn a_computer_is_added_and_removed_by_the_person_alone() {
 	let program = env!("CARGO_BIN_EXE_foreman");
 	let add = ["computer", "add", "pc", "pc", "--program", program];
 	let home = yard.mark("home");
-	let is_bare = || fs::read_dir(&home).expect("it reads").count() == 0;
+	let is_bare = || yard.is_home_bare();
 
 	let (code, text) = done(&mut yard.foreman(&yard.tree, &add));
 	assert_eq!(code, 1, "{text}");

@@ -107,7 +107,9 @@ fn system_of(address: &str) -> Result<&'static str> {
 		let asked = "cmd /c echo %PROCESSOR_ARCHITECTURE%";
 		format!("windows {}", shell(address, asked)?)
 	} else {
-		shell(address, "uname -sm")?
+		// By a shell that is the same everywhere: the person's own may have a
+		// `uname` that is another, as nushell has.
+		shell(address, "sh -c 'uname -sm'")?
 	};
 	let said = said.to_lowercase();
 	let name = match &said {
