@@ -1217,6 +1217,12 @@ fn tickets_of_other_trackers_count_too() {
 	let shown = show();
 	assert!(shown.contains("2 of 3 tickets closed"), "{shown}");
 	assert!(shown.contains("other trackers as of 2026-01-05"), "{shown}");
+	// How to have them looked at again is said of the row alone.
+	assert!(!shown.contains("query_ledger"), "{shown}");
+	let given = json!({"tool": "plan",
+		"input": {"action": "show", "row": "A"}});
+	let row = it.built("tool", &given)["text"].to_string();
+	assert!(row.contains("query_ledger has the ledger look"), "{row}");
 	// A piece may name one otherwise than the row does.
 	it.piece("one", &json!({"tickets": ["P-1"]}));
 	assert!(show().contains("now A"), "{}", show());

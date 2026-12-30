@@ -804,12 +804,6 @@ pub fn row(
 	add("landed", ids(&it.landed));
 	add("tickets", line(&it.row.tickets.join(", ")));
 	add("open tickets", line(&it.open_tickets.join(", ")));
-	if it.as_of.is_some() {
-		add(
-			"other trackers",
-			"query_ledger has the ledger look at open ones again".into(),
-		);
-	}
 	for pointer in &it.row.pointers {
 		let sign = if pointer.kind == "pr" { "#" } else { "" };
 		add(&pointer.kind, format!("{sign}{}", line(&pointer.to)));

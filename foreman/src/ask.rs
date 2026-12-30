@@ -1980,13 +1980,25 @@ impl Asking {
 			"show" => {
 				let (look, troubles) = self.plan_look(&sessions)?;
 				let mut said = match call.row {
-					Some(row) => plan_page::row(
-						self.store.read(),
-						(&project, look.plan.id),
-						&look,
-						&row,
-						now,
-					)?,
+					Some(row) => {
+						let mut said = plan_page::row(
+							self.store.read(),
+							(&project, look.plan.id),
+							&look,
+							&row,
+							now,
+						)?;
+						let number = look.plan.meant(&row)?.number;
+						let mut all = look.rows.iter();
+						// The person reads the same text, without this.
+						if all.any(|it| {
+							it.row.number == number && it.as_of.is_some()
+						}) {
+							said += "\nother trackers: query_ledger has the \
+							         ledger look at open ones again";
+						}
+						said
+					}
 					None => plan_page::rows(
 						&look,
 						&plan_page::Wanted {
