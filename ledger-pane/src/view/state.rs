@@ -1539,6 +1539,25 @@ impl State {
 		(!texts.is_empty()).then(|| Act::Copy(texts.join("\n")))
 	}
 
+	/// Copies one message of a thread, by its place among them.
+	pub(crate) fn copy_message(&self, which: usize) -> Option<Act> {
+		let one = self.question()?.said.get(which)?;
+		Some(Act::Copy(one.words.clone()))
+	}
+
+	/// `Y`: copies a thread, each message under who said it and when; of
+	/// anything else the same as `y`.
+	fn copy_all(&self) -> Option<Act> {
+		let Some(question) = self.question() else {
+			return self.copy();
+		};
+		let said = question.said.iter();
+		let said = said.map(|one| {
+			format!("{}\n{}", questions::heading(one), one.words.trim_end())
+		});
+		Some(Act::Copy(said.collect::<Vec<_>>().join("\n\n")))
+	}
+
 	/// The field that is typed in, if one is open.
 	const fn field(&self) -> Option<&Field> {
 		match &self.mode {
@@ -1906,6 +1925,7 @@ impl State {
 			KeyCode::Char('!') => return self.turn_urgent(),
 			KeyCode::Char('e') => self.edit(),
 			KeyCode::Char('y') => return self.copy(),
+			KeyCode::Char('Y') => return self.copy_all(),
 			KeyCode::Char('p') => self.ask_promotion(),
 			KeyCode::Char('?') => self.mode = Mode::Help,
 			KeyCode::Char('s') => {

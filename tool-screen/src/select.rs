@@ -49,7 +49,10 @@ struct Clicks {
 pub struct Marking {
 	/// The parts of the screen in which text can be marked, as last drawn.
 	parts: Vec<Rect>,
-	/// What stood on the screen then, but for what is marked.
+	/// Where a line is drawn within those before the text, which is no part of
+	/// it.
+	guides: Vec<Rect>,
+	/// What stood on the screen then, but for what is marked and for the guides.
 	screen: Buffer,
 	/// Where the button was pressed, and in which part, until it is let go.
 	pressed: Option<(Rect, Spot)>,
@@ -127,9 +130,45 @@ fn between<'a>(above: &str, below: &str, texts: &'a [String]) -> &'a str {
 }
 
 impl Marking {
+	/// Says where a line is drawn before the text of a part, as beside what
+	/// belongs to a row: it is neither marked nor copied. It counts for what is
+	/// drawn next, and until it is said anew.
+	pub fn leave_out(&mut self, guides: Vec<Rect>) {
+		self.guides = guides;
+	}
+
+	/// The screen without the guides.
+	fn without_guides(&self, screen: &Buffer) -> Buffer {
+		let mut screen = screen.clone();
+		for guide in &self.guides {
+			for at in guide.intersection(screen.area).positions() {
+				screen[at].set_symbol(" ");
+			}
+		}
+		screen
+	}
+
+	/// Which columns of a line are marked, both included: none where the first
+	/// is past the last.
+	fn columns(
+		&self,
+		part: Rect,
+		(first, last): (Spot, Spot),
+		y: u16,
+	) -> (u16, u16) {
+		let row = Position::new(part.x, part.y + y);
+		let guide = self.guides.iter().find(|guide| guide.contains(row));
+		let start = guide.map_or(0, |guide| guide.right() - part.x);
+		let from = if y == first.0 { first.1 } else { 0 };
+		let end = part.width.saturating_sub(1);
+		let to = if y == last.0 { last.1 } else { end };
+		(from.max(start), to)
+	}
+
 	/// Takes what was just drawn: in which `parts` text can be marked, and shows
 	/// what is. Where other text stands there by now nothing is marked any more.
 	pub fn draw(&mut self, screen: &mut Buffer, parts: Vec<Rect>) {
+		let clean = self.without_guides(screen);
 		// A part may grow or shrink at its lower end, as where something is said
 		// beneath it.
 		let now = |part: Rect, first: u16, last: u16| -> Option<Rect> {
@@ -138,7 +177,7 @@ impl Marking {
 					&& last < it.height
 			};
 			let line = |of: &Buffer, y| text_of(of, part, y, 0, part.width);
-			let is_same = |y| line(&self.screen, y) == line(screen, y);
+			let is_same = |y| line(&self.screen, y) == line(&clean, y);
 			let found = parts.iter().find(is_it)?;
 			(first..=last).all(is_same).then_some(*found)
 		};
@@ -149,12 +188,12 @@ impl Marking {
 			.pressed
 			.and_then(|(part, from)| Some((now(part, from.0, from.0)?, from)));
 		self.parts = parts;
-		self.screen.clone_from(screen);
+		self.screen = clean;
 		let Some((part, first, last)) = self.marked else {
 			return;
 		};
 		for y in first.0..=last.0 {
-			let (from, to) = columns(part, first, last, y);
+			let (from, to) = self.columns(part, (first, last), y);
 			// Not the empty rest of a line, which is not copied either.
 			let line = text_of(&self.screen, part, y, 0, part.width);
 			let wide = Span::raw(line.trim_end()).width();
@@ -282,7 +321,7 @@ impl Marking {
 		let mut text = String::new();
 		let whole = |y| text_of(&self.screen, part, y, 0, part.width);
 		for y in first.0..=last.0 {
-			let (from, to) = columns(part, first, last, y);
+			let (from, to) = self.columns(part, (first, last), y);
 			let line = text_of(&self.screen, part, y, from, to);
 			let mut line = line.trim_end();
 			if y > first.0 {
@@ -296,14 +335,6 @@ impl Marking {
 		}
 		text
 	}
-}
-
-/// Which columns of a line are marked, both included.
-const fn columns(part: Rect, first: Spot, last: Spot, y: u16) -> (u16, u16) {
-	let from = if y == first.0 { first.1 } else { 0 };
-	let end = part.width.saturating_sub(1);
-	let to = if y == last.0 { last.1 } else { end };
-	(from, to)
 }
 
 /// The first and the last column of the word at this column of a line: what
@@ -386,6 +417,33 @@ mod tests {
 	/// This, copied.
 	fn copy(text: &str) -> Marked {
 		Marked::Copy(text.to_owned())
+	}
+
+	/// Wherever the button is pressed and let go, and a line that was broken
+	/// to fit is one again.
+	#[test]
+	fn a_guide_before_the_text_is_not_copied() {
+		let lines = ["a row ", " │ one", " │ two", " │   x"];
+		let screen = Buffer::with_lines(lines);
+		let area = screen.area;
+		let guide = Rect {
+			y: 1,
+			width: 3,
+			height: 3,
+			..area
+		};
+		let mut marking = Marking::default();
+		marking.leave_out(vec![guide]);
+		marking.draw(&mut screen.clone(), vec![area]);
+		let all = drag(&mut marking, (0, 0), (5, 3), &["one two"]);
+		assert_eq!(all, copy("a row\none two\n  x"));
+		let from_guide = drag(&mut marking, (1, 1), (1, 3), &["one two"]);
+		assert_eq!(from_guide, copy("one two\n"));
+		let mut shown = screen.clone();
+		marking.draw(&mut shown, vec![area]);
+		let is_marked = |x, y| shown[(x, y)].modifier == Modifier::REVERSED;
+		assert!(is_marked(3, 1) && is_marked(5, 2));
+		assert!(!is_marked(1, 1) && !is_marked(1, 2) && !is_marked(1, 3));
 	}
 
 	#[test]

@@ -69,6 +69,7 @@ your editor's own terminal: Zed, VS Code and the JetBrains IDEs each have one.
 | `i` | Shows a project's topics only, or what is in them too |
 | `v` | Puts the details beside the list, or beneath the row, until you quit or change `layout` in `view.toml` |
 | Dragging, `y` | Copies [what you mark](#copy-text), or the whole message |
+| `Y` | Copies a whole thread |
 | `?` | Lists the keys |
 | `q`, Ctrl-C | Quits. With text marked, Ctrl-C copies that and does not quit |
 
@@ -114,8 +115,9 @@ given here.
 ### Copy text
 
 Drag over text to mark it: it is copied when you let go. Only what is in that part of the window is marked, not the list
-beside it. In the details a double click copies a word, and a third click the line. `y` copies the newest message of a
-thread, or all of a decision or ticket, also what has no room in the window. A line that was only broken to fit is one line
+beside it, nor the line drawn at the left of the details beneath a row. In the details a double click copies a word, and a third click the line. `y` copies the newest message of a
+thread, or all of a decision or ticket, also what has no room in the window. `Y` copies the whole thread, each message
+under who wrote it and when, and a click on `copy` beside a message copies that one. A line that was only broken to fit is one line
 again when you paste it.
 
 It works over SSH as well: there the view asks your terminal to copy. Not every terminal does, and none says whether it

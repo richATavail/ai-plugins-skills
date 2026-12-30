@@ -59,6 +59,10 @@ pub(crate) struct Places {
 	pub(crate) options: Vec<(Rect, usize)>,
 	/// The decision they are of: its ID, its title and all its options.
 	pub(crate) asked: Option<(String, String, Vec<String>)>,
+	/// Where a click copies one message of a thread, by its place among them.
+	pub(crate) copies: Vec<(Rect, usize)>,
+	/// Where a line is drawn before the details beneath a row.
+	pub(crate) guide: Option<Rect>,
 }
 
 impl Places {
@@ -84,8 +88,29 @@ struct Details {
 	options: Vec<usize>,
 	/// The line that the newest of what was said on a question begins at.
 	newest: Option<usize>,
-	/// The line that names the key to reply with.
-	reply: Option<usize>,
+	/// What is named among them for a click.
+	named: Vec<Named>,
+}
+
+/// What a click on words among the details does.
+#[derive(Clone, Copy)]
+enum Click {
+	/// It presses this key.
+	Key(KeyEvent),
+	/// It copies one message of the thread, by its place among them.
+	Copy(usize),
+}
+
+/// Words among the details that take a click.
+struct Named {
+	/// Which line they are on.
+	line: usize,
+	/// How many columns are before them.
+	column: usize,
+	/// The words.
+	words: &'static str,
+	/// What a click on them does.
+	click: Click,
 }
 
 impl Details {
@@ -949,8 +974,8 @@ const HELP: [(&str, &str); 20] = [
 	("v", "details beside the list, or beneath the row"),
 	("in a field", "shift-← marks, ctrl-c, ctrl-x; ctrl-z undo"),
 	(
-		"mouse, y",
-		"drag to copy what is marked; y copies all of it",
+		"mouse, y, Y",
+		"drag to copy; y newest or all, Y whole thread",
 	),
 	("q, ctrl-c", "quit"),
 ];
@@ -1082,7 +1107,12 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 				let moved = |line: usize| {
 					line.checked_sub(known).map(|line| among + line)
 				};
-				details.reply = own.reply.and_then(moved);
+				details.named = own.named;
+				details.named.retain_mut(|one| {
+					let line = moved(one.line);
+					one.line = line.unwrap_or_default();
+					line.is_some()
+				});
 				let newest = own.newest.and_then(moved);
 				places.seen.newest = newest.map_or(0, |line| line - start);
 				let own = own.lines;
@@ -1125,10 +1155,16 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 			let at = part.text_at(y, 6, &text);
 			places.options.extend(at.map(|at| (at, option)));
 		}
-		if details.reply == Some(top + y) {
-			let text = line[1..].to_vec();
-			note_reply(part.text_at(y, 6, &text), state, places);
+		if *is_detail {
+			let own = part.row(y).map(|row| Rect {
+				width: row.width.min(6),
+				..row
+			});
+			places.guide = places
+				.guide
+				.map_or(own, |it| Some(own.map_or(it, |own| it.union(own))));
 		}
+		note_named(part, (y, top + y, 6), &details.named, state, places);
 		// A click on the details is not one on their row, which closes them.
 		places.rows[y] = row.filter(|_| !is_detail);
 	}
@@ -1137,12 +1173,29 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 	}
 }
 
-/// Notes where the key to reply with is named beneath an answer, so that a
-/// click there presses it: not while a field has the keys, which would type it.
-fn note_reply(at: Option<Rect>, state: &State, places: &mut Places) {
-	if state.mode == Mode::List {
-		let key = KeyEvent::from(KeyCode::Char('r'));
-		places.keys.extend(at.map(|at| (at, questions::REPLY, key)));
+/// Notes where a line names something for a click: not while a field has the
+/// keys, which would type them. The line is the `y`th of the part and the
+/// `line`th of all, and its text is set in by `indent`.
+fn note_named(
+	part: &Part<'_, '_>,
+	(y, line, indent): (usize, usize, usize),
+	named: &[Named],
+	state: &State,
+	places: &mut Places,
+) {
+	if state.mode != Mode::List {
+		return;
+	}
+	for one in named.iter().filter(|one| one.line == line) {
+		let column = u16::try_from(indent + one.column).unwrap_or(u16::MAX);
+		let Some(at) = part.text_at(y, column, &vec![piece(one.words, None)])
+		else {
+			continue;
+		};
+		match one.click {
+			Click::Key(key) => places.keys.push((at, one.words, key)),
+			Click::Copy(which) => places.copies.push((at, which)),
+		}
 	}
 }
 
@@ -1170,9 +1223,7 @@ fn draw_detail(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 			let at = part.text_at(y + 1, 2, &line);
 			places.options.extend(at.map(|at| (at, option)));
 		}
-		if details.reply == Some(scroll + y) {
-			note_reply(part.text_at(y + 1, 2, &line), state, places);
-		}
+		note_named(part, (y + 1, scroll + y, 2), &details.named, state, places);
 		line.insert(0, piece("  ", None));
 		part.line(y + 1, &line, &[]);
 	}
@@ -1584,9 +1635,12 @@ mod tests {
 	};
 
 	use super::*;
-	use crate::item::{
-		Answer, BEADS, HeldAnswer, Outcome, ProjectSummary, Question, Raiser,
-		Said, Session, Settlement, Speaker, Topic, Word,
+	use crate::{
+		item::{
+			Answer, BEADS, HeldAnswer, Outcome, ProjectSummary, Question,
+			Raiser, Said, Session, Settlement, Speaker, Topic, Word,
+		},
+		view::state::Act,
 	};
 
 	/// The project of the tests.
@@ -2799,6 +2853,67 @@ mod tests {
 				if asking.of.as_deref() == Some("Q-L0NG")));
 			let (_, places) = show(&mut state, &Looks::default(), (wide, 24));
 			assert_eq!(replies(&places), []);
+		}
+	}
+
+	/// By a click on what is named there: each message, and all of them. While a
+	/// field is open that does nothing.
+	#[test]
+	fn a_message_or_a_whole_thread_is_copied() {
+		use Speaker::{Agent, Person};
+		let said = [
+			(Person, "Is it long?", 900),
+			(Agent, "It is\nof two lines.", 800),
+			(Person, "Thanks.", 700),
+		];
+		for wide in [60, 150] {
+			let mut state = view(Contents {
+				questions: vec![asked("Q-L0NG", "T-1", &said)],
+				..contents()
+			});
+			state.pick(Tab::Questions);
+			state.selected = state
+				.rows
+				.iter()
+				.position(|row| matches!(row, Row::Question(_)))
+				.expect("it is listed");
+			state.is_open = true;
+			let (screen, places) =
+				show(&mut state, &Looks::default(), (wide, 30));
+			let all = text(&screen).join("\n");
+			let words = |at: Rect| -> String {
+				(at.x..at.right())
+					.map(|x| screen[(x, at.y)].symbol())
+					.collect()
+			};
+			let which: Vec<usize> =
+				places.copies.iter().map(|it| it.1).collect();
+			assert_eq!(which, [0, 1, 2], "{wide}:\n{all}");
+			for (at, which) in &places.copies {
+				assert_eq!(words(*at), questions::COPY, "{wide}:\n{all}");
+				let act = Act::Copy(said[*which].1.to_owned());
+				assert_eq!(state.copy_message(*which), Some(act));
+			}
+			let mut keys = places.keys.iter();
+			let whole = keys.find(|it| it.1 == questions::COPY_ALL);
+			let (at, _, key) = whole.expect("it is named");
+			assert_eq!(words(*at), questions::COPY_ALL, "{wide}:\n{all}");
+			assert_eq!(places.guide.is_some(), wide == 60);
+			let Some(Act::Copy(copied)) = state.key(*key) else {
+				panic!("it is copied");
+			};
+			let blocks: Vec<&str> = copied.split("\n\n").collect();
+			assert_eq!(blocks.len(), 3, "{copied}");
+			let is_of = |at: usize, who: &str, words: &str| {
+				blocks[at].starts_with(who)
+					&& blocks[at].ends_with(&format!(":\n{words}"))
+			};
+			assert!(is_of(0, "You, ", said[0].1), "{copied}");
+			assert!(is_of(1, "The agent, ", said[1].1), "{copied}");
+			assert!(is_of(2, "You, ", said[2].1), "{copied}");
+			press(&mut state, KeyCode::Char('r'));
+			let (_, places) = show(&mut state, &Looks::default(), (wide, 30));
+			assert_eq!(places.copies, []);
 		}
 	}
 

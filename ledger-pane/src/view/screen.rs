@@ -943,6 +943,7 @@ impl LedgerScreen {
 		(is_beneath || is_beside)
 			&& self.option_at(at).is_none()
 			&& self.key_at(at).is_none()
+			&& self.copy_at(at).is_none()
 	}
 
 	/// Takes what the mouse did where it marks text. Returns whether that was
@@ -1005,6 +1006,14 @@ impl LedgerScreen {
 		let mut options = self.places.options.iter();
 		let found = options.find(|(place, _)| place.contains(at));
 		found.map(|(_, option)| *option)
+	}
+
+	/// The message of a thread that a click at this place copies, by its place
+	/// among them.
+	fn copy_at(&self, at: Position) -> Option<usize> {
+		let mut copies = self.places.copies.iter();
+		let found = copies.find(|(place, _)| place.contains(at));
+		found.map(|(_, which)| *which)
 	}
 
 	/// The key named at this place of the line of keys.
@@ -1082,10 +1091,18 @@ impl LedgerScreen {
 	}
 
 	/// Takes the button let go where it was pressed on what a click opens: a file
-	/// that is named there, or else the row, if it was selected before.
+	/// that is named there, or else the row, if it was selected before. A message
+	/// of a thread is copied by the same click.
 	fn open(&mut self, at: Position) -> Option<Act> {
 		let (from, before) = self.opening.take()?;
-		if from.y != at.y || from.x.abs_diff(at.x) > 1 || self.click_file(at) {
+		if from.y != at.y || from.x.abs_diff(at.x) > 1 {
+			return None;
+		}
+		if let Some(which) = self.copy_at(at) {
+			let is_it = self.state.selected_key() == before;
+			return is_it.then(|| self.state.copy_message(which)).flatten();
+		}
+		if self.click_file(at) {
 			return None;
 		}
 		let row = self.row_at(at)?;
@@ -1203,6 +1220,7 @@ impl Screen for LedgerScreen {
 		let parts = [Some(places.list), places.detail.map(|it| set_in(it, 2))]
 			.into_iter();
 		let parts = parts.flatten().filter(|_| self.state.mode != Mode::Help);
+		self.marking.leave_out(places.guide.into_iter().collect());
 		self.marking.draw(frame.buffer_mut(), parts.collect());
 		let is_other = self.state.saw(places.seen);
 		self.state.show_marked(frame.buffer_mut());

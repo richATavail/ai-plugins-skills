@@ -353,7 +353,7 @@ fn a_double_click_answers_nothing() {
 	shown.see("Something else");
 	assert_eq!(shown.place_of("Adyen").0, place.0);
 	shown.press("?");
-	shown.see("y copies all of it");
+	shown.see("Y whole thread");
 	assert_eq!(answers(&held), [""; 0]);
 }
 
@@ -458,7 +458,7 @@ fn a_double_click_on_an_option_answers_once() {
 	busy.execute_batch("COMMIT").expect("it is let go");
 	shown.see("answered: Adyen");
 	shown.press("?");
-	shown.see("y copies all of it");
+	shown.see("Y whole thread");
 	assert_eq!(answers(&held), ["Adyen"]);
 	shown.press("?");
 	shown.see("Stripe");
@@ -493,7 +493,7 @@ fn a_double_click_is_one_answer_where_nothing_moves() {
 	busy.execute_batch("COMMIT").expect("it is let go");
 	shown.see("answered: Adyen");
 	shown.press("?");
-	shown.see("y copies all of it");
+	shown.see("Y whole thread");
 	assert_eq!(answers(&held), ["Adyen"]);
 }
 
@@ -526,7 +526,7 @@ fn a_drag_over_an_option_answers_nothing() {
 	shown.press(&format!("\x1b[<32;{};{y}M\x1b[<0;{};{y}m", x + 4, x + 4));
 	shown.press(&format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{}m", y + 1));
 	shown.press("?");
-	shown.see("y copies all of it");
+	shown.see("Y whole thread");
 	assert_eq!(answers(&held), [""; 0]);
 }
 
@@ -552,7 +552,7 @@ fn the_keys_at_the_bottom_can_be_clicked() {
 	shown.press(&format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{}m", y - 1));
 	thread::sleep(STILL);
 	shown.click(shown.place_of("? help"));
-	shown.see("y copies all of it");
+	shown.see("Y whole thread");
 	shown.see("any key back");
 	thread::sleep(STILL);
 	shown.click(shown.place_of("any key back"));
@@ -647,7 +647,7 @@ fn a_key_let_go_after_a_change_does_nothing() {
 	thread::sleep(STILL);
 	shown.press(&button(place, false));
 	shown.press("?");
-	shown.see("y copies all of it");
+	shown.see("Y whole thread");
 	let items = held.ledger().contents(ROOT).expect("it reads").items;
 	let open = items.iter().filter(|item| item.is_outstanding()).count();
 	assert_eq!(open, 1);
@@ -738,7 +738,7 @@ fn a_ticket_shows_what_its_tracker_says() {
 	shown.press(INTO);
 	shown.see("Asking jira…");
 	shown.press("?");
-	shown.see("y copies all of it");
+	shown.see("Y whole thread");
 	shown.press("?");
 	shown.see("  * more");
 	let first = asked_about(&shown);

@@ -9,7 +9,7 @@ use super::{
 use crate::{
 	chats::Chat,
 	item::{Question, Speaker, Word},
-	text::{plain_line, trim},
+	text::{day_label, plain_line, trim},
 	view::field::Field,
 };
 
@@ -18,6 +18,16 @@ const NEW: &str = "a new question";
 
 /// How long one may wait until that is marked, in seconds.
 const LATE: i64 = 24 * 60 * 60;
+
+/// Who said a message of a thread, and when: `The agent, Dec 30:`.
+pub(crate) fn heading(one: &Word) -> String {
+	let who = match (one.who, one.is_asking) {
+		(Speaker::Person, _) => "You",
+		(Speaker::Agent, true) => "The agent asks",
+		(Speaker::Agent, false) => "The agent",
+	};
+	format!("{who}, {}:", day_label(&one.at))
+}
 
 /// What a change of the last message on a question is called.
 fn edited(id: &str) -> String {
