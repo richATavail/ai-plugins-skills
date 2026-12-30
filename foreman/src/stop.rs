@@ -26,8 +26,8 @@ pub(crate) fn owner(read: &Connection, job: &Job) -> Option<(String, String)> {
 	}
 }
 
-/// Has a job stopped for the session whose work it is for, and says what comes
-/// of it. The person can stop any in the view.
+/// Has a job stopped for the session whose work it is for, or that ordered it
+/// for none, and says what comes of it. The person can stop any in the view.
 ///
 /// # Errors
 /// That there is none such, that it is over, or that it is not the session's.
@@ -44,7 +44,14 @@ pub fn ask(
 			 the selected one",
 		);
 	};
-	if owner(write, &job).is_none_or(|(_, own)| own != session) {
+	// What is for no work of anybody's, as a try, is of whoever ordered it.
+	let by: Option<String> = write.query_row(
+		"SELECT session FROM jobs WHERE id = ?1",
+		[id],
+		|row| row.get(0),
+	)?;
+	let own = owner(write, &job).map(|(_, own)| own).or(by);
+	if own.is_none_or(|own| own != session) {
 		// What it is stays with that session.
 		return refused(format!(
 			"job {id} is of another session's work. The person can stop it in \

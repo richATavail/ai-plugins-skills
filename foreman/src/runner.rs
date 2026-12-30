@@ -1150,10 +1150,7 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 		.then_some(())
 		.ok_or_else(|| io::Error::other("its guard could not be started"))
 		.and_then(|()| fs::create_dir_all(&logs))
-		.and_then(|()| File::create(&log))
-		// What the commands print goes to its end, and so does what is said here:
-		// else that would be written over theirs.
-		.and_then(|_| OpenOptions::new().append(true).open(&log))
+		.and_then(|()| new_log(&log))
 		.map_err(|error| {
 			Trouble::File(format!("{} cannot be written", log.display()), error)
 		})
@@ -1226,11 +1223,14 @@ fn join(
 		.map(|id| job::find(&write, id))
 		.collect::<Result<_>>()?;
 	let kept = line::left(&same).first().copied();
+	// Else nobody but the person could take a try back.
+	let session = env::var("CLAUDE_CODE_SESSION_ID").ok();
 	let id = if let Some(id) = kept {
 		write.execute(
 			"UPDATE jobs SET runner = ?2, folder = ?3, expects = ?4,
 				is_alone = ?5, most_bytes = NULLIF(?6, -1), most_seconds = ?7,
-				why = ?8, waits_seen_at = ?9, cores = ?10 WHERE id = ?1",
+				why = ?8, waits_seen_at = ?9, cores = ?10, session = ?11
+			 WHERE id = ?1",
 			params![
 				id,
 				runner,
@@ -1241,7 +1241,8 @@ fn join(
 				most_seconds,
 				order.why.as_deref().map(crate::text::line),
 				now.0,
-				cores
+				cores,
+				session
 			],
 		)?;
 		id
@@ -1249,9 +1250,9 @@ fn join(
 		write.execute(
 			"INSERT INTO jobs (project, piece, wave, kind, part, why, command,
 				folder, host, expects, is_alone, most_bytes, most_seconds,
-				asked_at, waits_seen_at, runner, cores)
+				asked_at, waits_seen_at, runner, cores, session)
 			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
-				NULLIF(?12, -1), ?13, ?14, ?14, ?15, ?16)",
+				NULLIF(?12, -1), ?13, ?14, ?14, ?15, ?16, ?17)",
 			params![
 				plan.project,
 				piece,
@@ -1268,7 +1269,8 @@ fn join(
 				most_seconds,
 				now.0,
 				runner,
-				cores
+				cores,
+				session
 			],
 		)?;
 		write.last_insert_rowid()
@@ -1599,6 +1601,19 @@ pub fn stand_guard(told: impl Read + Send + 'static) {
 	}
 }
 
+/// A log, empty. What the commands print and what is said here are written
+/// through this one open file, so that each goes on where the last one ended
+/// and none is written over another.
+fn new_log(log: &Path) -> io::Result<File> {
+	let made = File::create(log)?;
+	if cfg!(windows) {
+		// The shell that comes with git takes one that may only be appended to
+		// for one that cannot be written, and what it prints is lost.
+		return Ok(made);
+	}
+	OpenOptions::new().append(true).open(log)
+}
+
 impl Running {
 	/// Runs the commands, one after another, and records what came of it.
 	fn go(
@@ -1734,13 +1749,7 @@ impl Running {
 		log: &Path,
 	) -> Result<Ended> {
 		let failed = |error| Trouble::File(log.display().to_string(), error);
-		let output = || {
-			OpenOptions::new()
-				.append(true)
-				.open(log)
-				.map(Stdio::from)
-				.map_err(failed)
-		};
+		let output = || file.try_clone().map(Stdio::from).map_err(failed);
 		let is_low = self.wrap.is_low;
 		let mut command = gated(step.command(&self.wrap.run_in), is_low);
 		command

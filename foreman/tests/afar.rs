@@ -1059,6 +1059,26 @@ fn a_computer_is_tried_without_a_piece() {
 	assert!(yard.log(0).contains("a\n"), "{}", yard.log(0));
 	let page = yard.tool("state", json!({}));
 	assert!(!page.contains("a try"), "{page}");
+	// Whoever ordered it takes it back, and no other session.
+	let words = ["run", "--try", "--on", "pc", "--", "sleep", "60"];
+	let child = yard
+		.foreman(&yard.tree, &words)
+		.env("CLAUDE_CODE_SESSION_ID", "two")
+		.spawn()
+		.expect("it starts");
+	until("it runs there", || {
+		yard.jobs().get(1).is_some_and(|it| it.began_at.is_some())
+	});
+	let stop = |session| {
+		let mut stop = yard.foreman(&yard.tree, &["stop", "2"]);
+		done(stop.env("CLAUDE_CODE_SESSION_ID", session))
+	};
+	let (code, text) = stop("one");
+	assert_ne!(code, 0, "{text}");
+	assert!(text.contains("another session's work"), "{text}");
+	let (code, text) = stop("two");
+	assert_eq!(code, 0, "{text}");
+	assert_eq!(ends(child).0, 143);
 	for wrong in [
 		&["--try"][..],
 		&["--try", "--on", "elsewhere"],

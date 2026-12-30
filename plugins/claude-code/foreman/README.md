@@ -21,7 +21,7 @@ It brings [ledger-pane](../ledger-pane/README.md), which shows what you were ask
 [turn off](#turning-the-ledger-or-the-reviews-off) either of the two.
 
 > **In development.** It is made on macOS. On Windows 11 its jobs were tried by hand, but not yet its view or a Claude
-> session with it. On Linux only its automated tests have run. Expect changes from version to version, and please
+> session with it. On Linux jobs were tried from another computer, and all else only by its automated tests. Expect changes from version to version, and please
 > [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong or gets in your way.
 >
 > **It stops programs.** A build or test started with `foreman run` is stopped at its limits, with all it started; and what it leaves
@@ -499,7 +499,7 @@ foreman runs a job there as you, with your files and the network. Where you want
 [computers.linux]               # beside its ssh and program
 run_in = ["docker", "run", "--rm", "--init", "--name", "{id}", "--network", "none", "--memory", "{gb}g", "--cpus", "{cores}",
           "--user", "1000:1000", "--volume", "{folder}:{folder}", "--workdir", "{here}", "my-build-image"]
-stop_with = ["docker", "kill", "{id}"]
+stop_with = ["docker", "rm", "--force", "{id}"]
 ```
 
 - **What foreman puts in:** `{id}` is a name that no other command has, `{folder}` the folder with its code, `{here}` the one it runs in,
@@ -512,7 +512,8 @@ stop_with = ["docker", "kill", "{id}"]
 - **It keeps accidents in, not an agent that means to get out:** one that may use SSH here can run anything there without foreman.
 - The commands of `--each` are run by the `sh` in the container.
 
-It is tried in tests with a program that stands for a container, and not with Docker itself.
+It is tried with these very lines, Docker 29 and Ubuntu 26.04: jobs that end, are stopped, pass their time, or whose runner is killed, also while the
+container is still being made. Nothing was left of any.
 
 **What it is safe from, and what not.** It uses only the SSH that you have: it opens no port, keeps no key, and connects only to a computer
 that SSH knows already. Only your own `~/.claude/foreman.toml` can name one; a project cannot, and an agent cannot add one, since that asks
@@ -526,7 +527,7 @@ restrict,command="/home/you/.claude/foreman/there/foreman there only" ssh-ed2551
 
 Jobs still run any command, and foreman can no longer update itself there: remove it and add it again with a key that may.
 
-It is tried from a Mac with Windows 11. Linux and macOS as the other computer have only been tried in tests on one and the same machine.
+It is tried from a Mac with Windows 11 and with Ubuntu 26.04. macOS as the other computer has only been tried in tests on one and the same machine.
 
 ### Workers outside a chat
 

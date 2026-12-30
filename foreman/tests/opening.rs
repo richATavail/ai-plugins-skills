@@ -105,12 +105,13 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		(9, ninth),
 		(10, tenth.to_owned()),
 		(11, eleventh.to_owned()),
+		(12, String::new()),
 	] {
 		let ground = Ground::new();
 		drop(ground.store());
 		let raw = Connection::open(ground.record()).expect("it opens");
 		raw.execute_batch(&format!(
-			"{without}
+			"ALTER TABLE jobs DROP COLUMN session; {without}
 			 INSERT INTO agents (id, project, session, title, task, began_at,
 				seen_at) VALUES ('a', 'p', 's', 'Do it', 'It', 1, 1);
 			 PRAGMA user_version = {version};"

@@ -32,13 +32,14 @@ For sessions:
 
 Mended:
 
+- **On Windows the log of a job was empty where Git's own shell ran it,** as with a script. Whether the job passed was right.
 - The log of a job with several commands (`--each`) lost the beginning of what each printed. The results were right.
 - Right after you opened a page, such as the settings, it could be empty for a moment, and a key pressed then did nothing.
 - `foreman computer remove` left a computer named in your settings where a comment stood beside its title.
 
-To know: the new settings for another computer were tried by hand on Windows 11, from a Mac. `run_in` and `stop_with` were not tried with Docker itself, and nothing here with a real Linux computer. Only your own `~/.claude/foreman.toml` can set them.
+To know: the new settings for another computer were tried by hand on Windows 11 and on Ubuntu 26.04, from a Mac, and those for a container with Docker on Ubuntu alone. Only your own `~/.claude/foreman.toml` can set them.
 
-After the update, type `/reload-plugins` in every open chat, and open the views anew. The record stays as it is.
+After the update, type `/reload-plugins` in every open chat, and open the views anew. The record gets a new column; chats that still run 0.4.0 or later can go on using it.
 
 **New in 0.9.0**
 
@@ -367,4 +368,4 @@ The programs are not signed. Downloaded with a browser instead, macOS or Windows
 
 `foreman.zip` is the Claude Code plugin with the program for all six kinds of computer. Claude Code downloads it by itself; you don't need it.
 
-It is made on macOS. On Windows 11 its jobs were tried by hand, but not yet its view or a Claude session with it. On Linux only its automated tests have run.
+It is made on macOS. On Windows 11 its jobs were tried by hand, but not yet its view or a Claude session with it. On Linux jobs were tried from another computer, and all else only by its automated tests.

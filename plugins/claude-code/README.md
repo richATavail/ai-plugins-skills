@@ -18,7 +18,7 @@ All are made on macOS.
 |---|---|---|---|
 | `adversarial-review` | Works | Its tests pass; not tried by hand | Works: see [its README](adversarial-review/README.md#systems) |
 | `email-guard` | Works | Its tests pass; not tried by hand | Works: see [its README](email-guard/README.md#systems) |
-| `foreman` | Works; in development | Its tests pass; not tried by hand | Its tests pass; its jobs were tried by hand, its view not yet |
+| `foreman` | Works; in development | Its tests pass; its jobs were tried by hand from another computer, all else not | Its tests pass; its jobs were tried by hand, its view not yet |
 | `ledger-pane` | Works | Its tests pass; not tried by hand | Works: see [its README](ledger-pane/README.md#systems) |
 
 WSL counts as Linux: untested.
