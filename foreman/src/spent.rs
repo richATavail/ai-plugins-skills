@@ -64,11 +64,19 @@ const GLANCE: Duration = Duration::from_millis(150);
 /// How long the sums are taken as they are by such a look, in milliseconds.
 const FRESH: i64 = 60_000;
 
+/// Until when a total holds after which nothing came yet.
+const OPEN: i64 = i64::MAX;
+
 /// The form of the file.
 const VERSION: i64 = 1;
 
 /// The tables. Amounts are in billionths of a dollar, by the public prices but
-/// for `rest`, which is what was paid.
+/// for `rest` and `elsewhere`, which are what was paid.
+///
+/// A chat that goes on another begins with a copy of that. Its answers count for
+/// one of the two, and `copies` says until when the other has them too;
+/// `elsewhere` is what those cost. A total is from after the answer of `since`,
+/// and holds until `at`: the next answer, or [`OPEN`] while there is none.
 const SCHEMA: &str = "
 CREATE TABLE looked (at INTEGER NOT NULL);
 CREATE TABLE files (
@@ -82,7 +90,14 @@ CREATE TABLE chats (
   is_own INTEGER NOT NULL,
   began_at INTEGER NOT NULL,
   rest INTEGER NOT NULL DEFAULT 0,
-  is_dearer INTEGER NOT NULL DEFAULT 0
+  is_dearer INTEGER NOT NULL DEFAULT 0,
+  elsewhere INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE copies (
+  chat TEXT NOT NULL,
+  of TEXT NOT NULL,
+  until INTEGER NOT NULL,
+  PRIMARY KEY (chat, of)
 );
 CREATE TABLE agents (
   id TEXT PRIMARY KEY,
@@ -111,6 +126,7 @@ CREATE TABLE answers (
 CREATE INDEX answers_of ON answers (spent);
 CREATE TABLE totals (
   chat TEXT NOT NULL,
+  since INTEGER NOT NULL,
   at INTEGER NOT NULL,
   amount INTEGER NOT NULL,
   UNIQUE (chat, at)
@@ -141,8 +157,8 @@ struct Source {
 	path: PathBuf,
 	/// How large it is.
 	size: u64,
-	/// When it was last written to.
-	changed: SystemTime,
+	/// When it was made, or last written to where that is not known.
+	made: SystemTime,
 	/// Claude Code's ID of the chat.
 	chat: String,
 	/// That of the agent; empty where it is the chat's own.
@@ -166,6 +182,9 @@ struct Line {
 	/// What the chat cost all in all, in dollars.
 	#[serde(rename = "totalCostUSD")]
 	total: Option<f64>,
+	/// Whether Claude Code itself did not know what a model costs.
+	#[serde(default)]
+	has_unknown_model_cost: bool,
 	/// The same by model.
 	model_usage: Option<BTreeMap<String, OfModel>>,
 }
@@ -320,15 +339,18 @@ fn add(
 		all.push(Source {
 			path,
 			size: about.len(),
-			changed: about.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+			made: about
+				.created()
+				.or_else(|_| about.modified())
+				.unwrap_or(SystemTime::UNIX_EPOCH),
 			chat: chat.to_owned(),
 			agent: agent.to_owned(),
 		});
 	}
 }
 
-/// All files of chats and their agents, those first that were written to
-/// longest ago: a chat that goes on another begins with a copy of that, which
+/// All files of chats and their agents, those first that were made longest
+/// ago: a chat that goes on another begins with a copy of that, which
 /// is to count for the first.
 fn sources(home: &Path) -> Vec<Source> {
 	let mut all = Vec::new();
@@ -346,7 +368,7 @@ fn sources(home: &Path) -> Vec<Source> {
 			}
 		}
 	}
-	all.sort_by(|a, b| (a.changed, &a.path).cmp(&(b.changed, &b.path)));
+	all.sort_by(|a, b| (a.made, &a.path).cmp(&(b.made, &b.path)));
 	all
 }
 
@@ -402,6 +424,41 @@ fn is_busy(why: &Trouble) -> bool {
 	))
 }
 
+/// Whether the file with the sums is damaged, or is something else.
+fn is_damaged(why: &Trouble) -> bool {
+	matches!(why, Trouble::Record(error) if matches!(
+		error.sqlite_error_code(),
+		Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
+	))
+}
+
+/// Puts a damaged file with the sums out of the way, under another name: they
+/// are made again from the files that are still there.
+fn set_aside(home: &Path) -> Result<()> {
+	// What was written last lies beside it, and would go into the new one.
+	for ending in ["", "-wal", "-shm"] {
+		let path = home.join(format!("{FILE}{ending}"));
+		let aside = home.join(format!("{FILE}.damaged{ending}"));
+		match fs::rename(&path, aside) {
+			Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+				return Err(Trouble::File(path.display().to_string(), error));
+			}
+			_ => {}
+		}
+	}
+	Ok(())
+}
+
+/// The same trouble, by the name of this file: it is not the record's.
+fn of_sums(why: Trouble) -> Trouble {
+	match why {
+		Trouble::Record(error) => {
+			Trouble::Refused(format!("~/{FILE} could not be used: {error}"))
+		}
+		other => other,
+	}
+}
+
 /// Reads what is new in the files, for so long at most, or to the end. What is
 /// left is read by the next look. Where another program is at it, it is left to
 /// that one.
@@ -420,7 +477,11 @@ pub fn read_on(home: &Path, most: Option<Duration>) -> Result<Progress> {
 	}
 	let done = match read_until(home, &all, until) {
 		Err(why) if is_busy(&why) => false,
-		done => done?,
+		Err(why) if is_damaged(&why) => {
+			set_aside(home)?;
+			read_until(home, &all, until).map_err(of_sums)?
+		}
+		done => done.map_err(of_sums)?,
 	};
 	let sizes = match open(home, false)? {
 		Some(file) => known(&file)?,
@@ -516,24 +577,79 @@ fn read_until(
 	Ok(true)
 }
 
+/// What the answers of a chat and of its agents cost until a moment, at the
+/// prices that are paid.
+fn until(write: &Connection, chat: &str, at: i64) -> Result<i64> {
+	let mut asked = write.prepare_cached(
+		"SELECT CAST(ROUND(COALESCE(SUM(answers.amount
+			* COALESCE(ratio, 1.0)), 0)) AS INTEGER)
+		 FROM spent JOIN answers ON answers.spent = spent.id
+		 LEFT JOIN ratios ON ratios.model = spent.model
+		 WHERE chat = ?1 AND answers.at <= ?2",
+	)?;
+	Ok(asked.query_row(params![chat, at], |row| row.get(0))?)
+}
+
 /// Works out what the totals of chats have more than their answers, once all
 /// files were read: an agent's part is in a file of its own.
 ///
-/// A chat that began to count anew has less, which says nothing. So the most
-/// that there ever was is kept.
+/// The total of a chat that went on another has what that cost, with its rest.
+/// One that began to count anew has less, which says nothing. So the most that
+/// there ever was is kept.
 fn weigh(write: &Connection) -> Result<()> {
-	write.execute_batch(
-		"UPDATE chats SET rest = MAX(rest, COALESCE((
-			SELECT MAX(totals.amount - (
-				SELECT COALESCE(SUM(answers.amount
-					* COALESCE(ratios.ratio, 1.0)), 0)
-				FROM spent JOIN answers ON answers.spent = spent.id
-				LEFT JOIN ratios ON ratios.model = spent.model
-				WHERE spent.chat = chats.id AND answers.at <= totals.at))
-			FROM totals WHERE totals.chat = chats.id), 0))
-		 WHERE id IN (SELECT chat FROM totals);
-		 DELETE FROM totals;",
+	let mut asked = write.prepare("SELECT chat, of, until FROM copies")?;
+	let copies = asked
+		.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+		.collect::<rusqlite::Result<Vec<(String, String, i64)>>>()?;
+	let mut others: BTreeMap<&str, (i64, Vec<&str>)> = BTreeMap::new();
+	for (chat, of, at) in &copies {
+		// Its agents may have answered later than it did itself.
+		let next: Option<i64> = write.query_row(
+			"SELECT MIN(at) - 1 FROM answers JOIN spent ON spent = spent.id
+			 WHERE chat = ?1 AND agent = '' AND at > ?2",
+			params![of, at],
+			|row| row.get(0),
+		)?;
+		let its = others.entry(chat).or_default();
+		let more = until(write, of, next.unwrap_or(OPEN))?;
+		its.0 = its.0.saturating_add(more);
+		its.1.push(of);
+	}
+	for (chat, (elsewhere, _)) in &others {
+		write.execute(
+			"UPDATE chats SET elsewhere = ?2 WHERE id = ?1",
+			params![chat, elsewhere],
+		)?;
+	}
+	// The one that another went on comes before that.
+	let mut asked = write.prepare(
+		"SELECT chat, at, amount FROM totals JOIN chats ON chats.id = chat
+		 ORDER BY amount",
 	)?;
+	let totals = asked
+		.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+		.collect::<rusqlite::Result<Vec<(String, i64, i64)>>>()?;
+	for (chat, at, amount) in totals {
+		let mut known = until(write, &chat, at)?;
+		if let Some((elsewhere, all)) = others.get(&*chat) {
+			known = known.saturating_add(*elsewhere);
+			for of in all {
+				let rest: Option<i64> = write
+					.query_row(
+						"SELECT rest FROM chats WHERE id = ?1",
+						[of],
+						|row| row.get(0),
+					)
+					.optional()?;
+				known = known.saturating_add(rest.unwrap_or(0));
+			}
+		}
+		write.execute(
+			"UPDATE chats SET rest = MAX(rest, ?2) WHERE id = ?1",
+			params![chat, amount.saturating_sub(known)],
+		)?;
+	}
+	write.execute("DELETE FROM totals", [])?;
 	Ok(())
 }
 
@@ -583,7 +699,6 @@ impl Reader {
 		}
 		let mut file = BufReader::with_capacity(1 << 18, file);
 		let mut at = begin;
-		let mut last = None;
 		let mut is_at_end = false;
 		while at - begin < AT_ONCE {
 			self.line.clear();
@@ -598,7 +713,7 @@ impl Reader {
 			if at == 0 && !source.agent.is_empty() {
 				self.meet(write, source)?;
 			}
-			self.take(write, source, &mut last)?;
+			self.take(write, source)?;
 			at = at.saturating_add(u64::try_from(count).unwrap_or(0));
 		}
 		// What is written meanwhile makes it larger than this, and has it read
@@ -650,12 +765,7 @@ impl Reader {
 
 	/// Takes the line at hand, if it is one that counts. One of a form that is
 	/// not known is passed over.
-	fn take(
-		&mut self,
-		write: &Connection,
-		source: &Source,
-		last: &mut Option<Moment>,
-	) -> Result<()> {
+	fn take(&mut self, write: &Connection, source: &Source) -> Result<()> {
 		let is_total = self.total.find(&self.line).is_some();
 		if !is_total && self.usage.find(&self.line).is_none() {
 			return Ok(());
@@ -664,9 +774,8 @@ impl Reader {
 			return Ok(());
 		};
 		let at = moment(line.timestamp.as_deref());
-		*last = at.or(*last);
 		match line.kind.as_deref() {
-			Some("cost-state") => take_total(write, source, &line, *last),
+			Some("cost-state") => take_total(write, source, &line),
 			Some("assistant") => {
 				let Some(at) = at else {
 					return Ok(());
@@ -677,7 +786,7 @@ impl Reader {
 		}
 	}
 
-	/// Counts an answer. Of several lines with one, the last counts; and one that
+	/// Counts an answer. Of several lines with one, the dearest counts; and one that
 	/// is in several files, as where a chat went on in another, counts once.
 	fn take_answer(
 		&mut self,
@@ -698,20 +807,44 @@ impl Reader {
 		if model.starts_with('<') {
 			return Ok(());
 		}
+		self.meet_chat(write, source, line.cwd.as_deref(), at)?;
+		if source.agent.is_empty() {
+			let mut closed = write.prepare_cached(
+				"UPDATE OR REPLACE totals SET at = ?2
+				 WHERE chat = ?1 AND at = ?3 AND since < ?2",
+			)?;
+			closed.execute(params![source.chat, at.0 - 1, OPEN])?;
+		}
+		if used.is_dearer() {
+			// Its model's price cannot be told from the sum of this chat.
+			write.execute(
+				"UPDATE chats SET is_dearer = 1 WHERE id = ?1",
+				[&source.chat],
+			)?;
+		}
 		let name = prices::name_of(model);
 		let (amount, is_guess) = prices::of(name, used);
 		let tokens = i64::try_from(used.tokens()).unwrap_or(i64::MAX);
 		let number = number(id);
 		let mut asked = write.prepare_cached(
-			"SELECT spent, amount, tokens FROM answers WHERE id = ?1",
+			"SELECT spent, answers.amount, answers.tokens, chat
+			 FROM answers JOIN spent ON spent.id = spent WHERE answers.id = ?1",
 		)?;
-		let before: Option<(i64, i64, i64)> = asked
+		let before: Option<(i64, i64, i64, String)> = asked
 			.query_row([number], |row| {
-				Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+				Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
 			})
 			.optional()?;
-		if let Some((spent, old, old_tokens)) = before {
-			if (old, old_tokens) != (amount, tokens) {
+		if let Some((spent, old, old_tokens, of)) = before {
+			if of != source.chat {
+				let mut added = write.prepare_cached(
+					"INSERT INTO copies (chat, of, until) VALUES (?1, ?2, ?3)
+					 ON CONFLICT DO UPDATE SET until = MAX(until, ?3)",
+				)?;
+				added.execute(params![source.chat, of, at.0])?;
+			}
+			// One that was cut off may end with a line that has none.
+			if amount > old {
 				write.execute(
 					"UPDATE spent SET amount = amount + ?2, tokens = tokens + ?3
 					 WHERE id = ?1",
@@ -724,7 +857,6 @@ impl Reader {
 			}
 			return Ok(());
 		}
-		self.meet_chat(write, source, line.cwd.as_deref(), at)?;
 		let mut added = write.prepare_cached(
 			"INSERT INTO spent (chat, agent, day, model, amount, tokens, is_guess)
 			 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
@@ -749,13 +881,6 @@ impl Reader {
 			 VALUES (?1, ?2, ?3, ?4, ?5)",
 		)?;
 		added.execute(params![number, spent, at.0, amount, tokens])?;
-		if used.is_dearer() {
-			// Its model's price cannot be told from the sum of this chat.
-			write.execute(
-				"UPDATE chats SET is_dearer = 1 WHERE id = ?1",
-				[&source.chat],
-			)?;
-		}
 		Ok(())
 	}
 
@@ -799,44 +924,35 @@ impl Reader {
 }
 
 /// Takes the total of a chat as it ended, and what it tells of the prices.
-fn take_total(
-	write: &Connection,
-	source: &Source,
-	line: &Line,
-	last: Option<Moment>,
-) -> Result<()> {
-	// The time is that of the answer before it, for it has none. Read alone,
-	// it is known from the look before.
-	let at = match last {
-		Some(at) => Some(at.0),
-		None => write
-			.query_row(
-				"SELECT MAX(at) FROM answers JOIN spent ON spent = spent.id
-				 WHERE chat = ?1 AND agent = ''",
-				[&source.chat],
-				|row| row.get(0),
-			)
-			.optional()?
-			.flatten(),
-	};
-	let (Some(at), Some(total)) = (at, line.total) else {
+fn take_total(write: &Connection, source: &Source, line: &Line) -> Result<()> {
+	let Some(total) = line.total else {
 		return Ok(());
 	};
-	write.execute(
-		"INSERT OR REPLACE INTO totals (chat, at, amount) VALUES (?1, ?2, ?3)",
-		params![source.chat, at, billionths(total)],
-	)?;
-	let is_dearer: bool = write.query_row(
-		"SELECT EXISTS (SELECT 1 FROM chats WHERE id = ?1 AND is_dearer)",
+	let (is_dearer, at): (bool, i64) = write.query_row(
+		"SELECT EXISTS (SELECT 1 FROM chats WHERE is_dearer AND (id = ?1
+				OR id IN (SELECT of FROM copies WHERE chat = ?1))),
+			COALESCE((SELECT MAX(at) FROM answers JOIN spent ON spent = spent.id
+				WHERE chat = ?1), 0)",
 		[&source.chat],
-		|row| row.get(0),
+		|row| Ok((row.get(0)?, row.get(1)?)),
 	)?;
+	// It has no time of its own: it holds until the chat goes on.
+	write.execute(
+		"INSERT INTO totals (chat, since, at, amount)
+		 VALUES (?1, ?4, ?2, ?3)
+		 ON CONFLICT DO UPDATE SET amount = MAX(amount, ?3),
+			since = ?4",
+		params![source.chat, OPEN, billionths(total), at],
+	)?;
+	if is_dearer || line.has_unknown_model_cost {
+		return Ok(());
+	}
 	for (model, used) in line.model_usage.iter().flatten() {
 		let name = prices::name_of(model);
 		let Some(hour) = used.cache_creation_ephemeral1h_input_tokens else {
 			continue;
 		};
-		if is_dearer || prices::is_by_length(name) {
+		if prices::is_by_length(name) {
 			continue;
 		}
 		let of_all = Usage::of_all([

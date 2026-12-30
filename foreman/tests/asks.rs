@@ -1145,6 +1145,9 @@ fn an_approval_is_marked_once_all_that_it_names_is_done() {
 	assert!(!marked("D-1"), "W-02 is open");
 	drop("W-02");
 	assert!(marked("D-1") && !marked("D-2"));
+	// Whether a ticket is open that is in no plan is not known.
+	keep("D-3", "Build W-01 and ha-212?");
+	assert!(!marked("D-3"));
 }
 
 /// Whoever goes on with a piece starts with what the last one left, and one that

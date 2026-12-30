@@ -82,10 +82,11 @@ fn share(amount: i64, part: i64, all: i64) -> i64 {
 }
 
 /// What the files say, at the prices that are paid, and the rest of each chat
-/// spread over its days.
-fn from_files(home: &Path) -> Result<Vec<Part>> {
+/// spread over its days. With it comes, by chat, what of it counts for another
+/// chat, of which it has a copy.
+fn from_files(home: &Path) -> Result<(Vec<Part>, HashMap<String, i64>)> {
 	let Some(file) = super::open(home, false)? else {
-		return Ok(Vec::new());
+		return Ok((Vec::new(), HashMap::new()));
 	};
 	let mut asked = file.prepare(
 		"SELECT chat, chats.project, day, agent, spent.model,
@@ -129,7 +130,12 @@ fn from_files(home: &Path) -> Result<Vec<Part>> {
 		let of_day = share(rests[&chat], amount, wholes[&chat]);
 		parts.push(rest(chat, project, day, of_day));
 	}
-	Ok(parts)
+	let mut asked =
+		file.prepare("SELECT id, elsewhere FROM chats WHERE elsewhere > 0")?;
+	let elsewhere = asked
+		.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+		.collect::<rusqlite::Result<_>>()?;
+	Ok((parts, elsewhere))
 }
 
 /// A part that is not told apart.
@@ -151,7 +157,9 @@ const fn rest(chat: String, project: String, day: String, amount: i64) -> Part {
 /// # Errors
 /// That it could not be read.
 fn all_parts(read: &Connection, home: &Path) -> Result<Vec<Part>> {
-	let mut parts = from_files(home)?;
+	// Without them what the chats said of themselves counts, and nothing that
+	// asks for costs may fail by it: reading on says what is wrong with them.
+	let (mut parts, elsewhere) = from_files(home).unwrap_or_default();
 	// The record says which project a chat is of, as all else here has it.
 	let mut asked = read.prepare_cached("SELECT id, project FROM sessions")?;
 	let projects = asked
@@ -171,7 +179,8 @@ fn all_parts(read: &Connection, home: &Path) -> Result<Vec<Part>> {
 	}
 	for it in &told {
 		let whole = sums[&*it.chat];
-		let known = wholes.get(&it.chat).copied().unwrap_or(0);
+		let known = wholes.get(&it.chat).copied().unwrap_or(0)
+			+ elsewhere.get(&it.chat).copied().unwrap_or(0);
 		let more = share(whole - known, it.amount, whole);
 		if more > 0 {
 			let (chat, project) = (it.chat.clone(), it.project.clone());
@@ -488,22 +497,25 @@ pub(crate) fn spending(
 			one.count += 1;
 		}
 	}
-	let mut chats: Vec<Chat> = by(parts
-		.iter()
-		.map(|it| ((it.chat.clone(), it.project.clone()), it)))
-	.into_iter()
-	.map(|it| Chat {
-		agents: amount(
-			of_agents()
-				.map(|(_, part)| part)
-				.filter(|part| part.chat == it.what.0),
-		),
-		id: it.what.0,
-		name: String::new(),
-		project: it.what.1,
-		all: it.amount,
-	})
-	.collect();
+	let mut chats: Vec<Chat> = by(parts.iter().map(|it| (it.chat.clone(), it)))
+		.into_iter()
+		.map(|it| Chat {
+			agents: amount(
+				of_agents()
+					.map(|(_, part)| part)
+					.filter(|part| part.chat == it.what),
+			),
+			// The first says it: the rest of it may name another.
+			project: parts
+				.iter()
+				.find(|part| part.chat == it.what)
+				.map(|part| part.project.clone())
+				.unwrap_or_default(),
+			id: it.what,
+			name: String::new(),
+			all: it.amount,
+		})
+		.collect();
 	names(read, home, &mut chats)?;
 	let mut days = by(parts.iter().map(|it| (it.day.clone(), it)));
 	days.sort_by(|a, b| b.what.cmp(&a.what));

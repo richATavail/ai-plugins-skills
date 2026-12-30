@@ -609,8 +609,8 @@ fn known_here(home: &Path, computer: &str) -> Result<BTreeMap<String, String>> {
 pub struct Leaving {
 	/// Which.
 	computer: Computer,
-	/// Why it does not answer, where it does not.
-	silent: Option<String>,
+	/// What the program there says of itself, or why it does not answer.
+	hello: std::result::Result<Hello, String>,
 }
 
 impl Leaving {
@@ -624,8 +624,8 @@ impl Leaving {
 		let Some(computer) = all.find(|it| it.name == name) else {
 			return refused(format!("there is no computer {}", line(name)));
 		};
-		let silent = answers(&computer).err().map(|why| why.to_string());
-		Ok(Self { computer, silent })
+		let hello = answers(&computer).map_err(|why| why.to_string());
+		Ok(Self { computer, hello })
 	}
 
 	/// The folder there, as SFTP takes it.
@@ -655,19 +655,19 @@ impl Leaving {
 				" {inner} and {outer} there go too, if nothing else is in them."
 			)
 		});
-		self.silent.as_ref().map_or_else(
-			|| {
+		self.hello.as_ref().map_or_else(
+			|why| {
+				format!(
+					"{why}\nThis takes {name} out of ~/.claude/foreman.toml, and \
+					 leaves {folder} on {ssh}: delete that there yourself."
+				)
+			},
+			|_| {
 				format!(
 					"This deletes {folder} on {ssh}, with foreman, its record, \
 					 its logs and its copies of your code there, and takes \
 					 {name} out of ~/.claude/foreman.toml. Files that are not \
 					 foreman's stay, and the folder with them.{above}"
-				)
-			},
-			|why| {
-				format!(
-					"{why}\nThis takes {name} out of ~/.claude/foreman.toml, and \
-					 leaves {folder} on {ssh}: delete that there yourself."
 				)
 			},
 		)
@@ -684,7 +684,20 @@ impl Leaving {
 		let failed = |why| Trouble::File(file.display().to_string(), why);
 		// Else foreman would be gone there, and the settings name it still.
 		without(&change::read(&file).map_err(failed)?, &self.computer.name)?;
-		if self.silent.is_none() {
+		if let Ok(hello) = &self.hello {
+			// One before 0.11.0 deletes more than what is foreman's.
+			let own = env!("CARGO_PKG_VERSION");
+			if !keep_up(home, &self.computer, hello)?
+				&& install::is_newer(own, &hello.version)
+			{
+				return refused(format!(
+					"foreman {} is on {}, which may delete there what is not \
+					 foreman's, and the program to put in its place is not \
+					 here. Nothing was changed",
+					line(&hello.version),
+					self.computer.name
+				));
+			}
 			let mut open = Line::open(&self.computer)?;
 			open.ask::<()>(&Ask::Clear, crate::computer::SOON * 10, || true)
 				.map_err(|why| Trouble::Refused(why.words().to_owned()))?;

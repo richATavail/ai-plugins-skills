@@ -266,9 +266,12 @@ fn plain_name(path: &str, most: usize) -> String {
 	if own.is_empty() { "p" } else { own }.to_owned()
 }
 
+/// How many digits a sum of a path has.
+const SUM: usize = 8;
+
 /// A few digits that tell a path from others whose last folder has its name.
 fn sum_of_path(path: &str) -> String {
-	hex(&Sha256::digest(path.as_bytes()))[..8].to_owned()
+	hex(&Sha256::digest(path.as_bytes()))[..SUM].to_owned()
 }
 
 /// A project's name on another computer: that of its folder, and a sum of the
@@ -355,17 +358,24 @@ fn folder_of(own: &Path, project: &str) -> Result<PathBuf> {
 	Ok(own.join("code").join(project))
 }
 
+/// What foreman sets in a repository that it made. It is set last, so that it
+/// says that all else is.
+const MADE: (&str, &str) = ("foreman.made", "1");
+
+/// Whether a folder is a repository that foreman made to the end.
+fn is_marked(folder: &Path) -> bool {
+	// Else git would look in the folders above it.
+	folder.join(".git").exists()
+		&& git::text(folder, &["config", "--local", "--get", MADE.0])
+			.is_ok_and(|it| it == MADE.1)
+}
+
 /// Sees to it that a project has a folder for its code, and gives that. One that
 /// was not made to the end is, and so is one of a foreman that set less.
 fn made(own: &Path, project: &str) -> Result<PathBuf> {
-	/// Set last, so that it says that all else is.
-	const LAST: (&str, &str) = ("foreman.made", "1");
 	let folder = folder_of(own, project)?;
 	let is_there = folder.join(".git").exists();
-	if is_there
-		&& git::text(&folder, &["config", "--local", "--get", LAST.0])
-			.is_ok_and(|it| it == LAST.1)
-	{
+	if is_marked(&folder) {
 		return Ok(folder);
 	}
 	fs::create_dir_all(&folder).map_err(|error| {
@@ -392,7 +402,7 @@ fn made(own: &Path, project: &str) -> Result<PathBuf> {
 			_ => {}
 		}
 	}
-	git::text(&folder, &["config", LAST.0, LAST.1])?;
+	git::text(&folder, &["config", MADE.0, MADE.1])?;
 	Ok(folder)
 }
 
@@ -698,6 +708,20 @@ fn file(own: &Path, project: &str, path: &str, from: u64) -> Result<Piece> {
 /// one is no code any more, and goes with the next try.
 const GONE: &str = ".gone";
 
+/// Whether foreman made a folder among those with code: its name ends as
+/// [`key`] has it end, and it has the mark, or is what is left of one.
+fn is_own(folder: &Path) -> bool {
+	let name = folder.file_name().unwrap_or_default().to_string_lossy();
+	let (name, is_gone) = name
+		.strip_suffix(GONE)
+		.map_or((&*name, false), |it| (it, true));
+	let sum = name.rsplit('-').next().unwrap_or_default();
+	is_key(name)
+		&& sum.len() == SUM
+		&& sum.bytes().all(|it| it.is_ascii_hexdigit())
+		&& (is_gone || is_marked(folder))
+}
+
 /// The folders with code, each with its size.
 fn folders(own: &Path) -> Vec<Held> {
 	let entries = fs::read_dir(own.join("code")).into_iter().flatten();
@@ -705,7 +729,7 @@ fn folders(own: &Path) -> Vec<Held> {
 	for entry in entries.flatten() {
 		let name = entry.file_name().to_string_lossy().into_owned();
 		let name = name.strip_suffix(GONE).unwrap_or(&name);
-		if is_key(name) {
+		if is_own(&entry.path()) {
 			*all.entry(name.to_owned()).or_default() +=
 				size::sum(&entry.path());
 		}
@@ -738,8 +762,29 @@ fn drop_folder(own: &Path, name: &str) -> Result<()> {
 	fs::remove_dir_all(&gone).map_err(failed)
 }
 
-/// Deletes all in the folder but the program itself, which runs.
+/// Deletes a folder if nothing is in it.
+fn drop_empty(folder: &Path) -> Result<()> {
+	let is_empty = fs::read_dir(folder).is_ok_and(|mut it| it.next().is_none());
+	if is_empty {
+		fs::remove_dir(folder).map_err(|error| {
+			Trouble::File(folder.display().to_string(), error)
+		})?;
+	}
+	Ok(())
+}
+
+/// Deletes all that foreman put into the folder but the program itself, which
+/// runs. The person may have chosen a folder that they had already, so what
+/// foreman did not make is left alone, even in a folder of the same name.
 fn clear(own: &Path) -> Result<()> {
+	let home = env::home_dir().and_then(|it| fs::canonicalize(it).ok());
+	if home.is_some() && home == fs::canonicalize(own).ok() {
+		return refused(
+			"foreman stands in your own folder there, beside what is yours, so \
+			 nothing is deleted: take the computer out of the settings, and \
+			 delete the program by hand",
+		);
+	}
 	let record = ask::record(own);
 	if record.exists() {
 		let mut store = Store::open(&record)?;
@@ -748,15 +793,24 @@ fn clear(own: &Path) -> Result<()> {
 			return refused("a job runs there still, or waits: stop it first");
 		}
 	}
-	for folder in ["code", ".claude"] {
-		let folder = own.join(folder);
+	let code = own.join("code");
+	let mut its: Vec<PathBuf> = fs::read_dir(&code)
+		.into_iter()
+		.flatten()
+		.flatten()
+		.map(|it| it.path())
+		.filter(|it| is_own(it))
+		.collect();
+	its.push(own.join(".claude/foreman"));
+	for folder in its {
 		if folder.exists() {
 			fs::remove_dir_all(&folder).map_err(|error| {
 				Trouble::File(folder.display().to_string(), error)
 			})?;
 		}
 	}
-	Ok(())
+	drop_empty(&code)?;
+	drop_empty(&own.join(".claude"))
 }
 
 /// Answers one line.

@@ -1241,6 +1241,8 @@ fn a_computer_is_added_and_removed_by_the_person_alone() {
 	assert_eq!(code, 0, "{text}");
 	assert!(yard.log(0).contains("/home/.claude/foreman/there/code/"));
 
+	// That is not foreman's, and would stay.
+	fs::remove_file(there.join(".claude/foreman.toml")).expect("it is there");
 	let remove = ["computer", "remove", "pc"];
 	let (code, _) = done(&mut yard.foreman(&yard.tree, &remove));
 	assert_eq!(code, 1);
@@ -1271,6 +1273,13 @@ fn a_computer_is_removed_though_its_folder_holds_files_of_others() {
 	let there = yard.mark("home").join(".claude/foreman/there");
 	fs::write(there.join("my notes.txt"), "mine").expect("it is written");
 	fs::write(there.join("b.sh"), "mine").expect("it is written");
+	// Folders of the names that foreman's have there, one of them a repository.
+	let others = ["code/my-own-repo", "code/app-20261230", ".claude"];
+	for folder in others {
+		fs::create_dir_all(there.join(folder)).expect("it is made");
+		fs::write(there.join(folder).join("a.txt"), "mine").expect("written");
+	}
+	git(&there.join(others[1]), &["init", "-q"]);
 
 	// No file can be deleted from a folder that may not be changed.
 	let may = |mode| {
@@ -1288,7 +1297,14 @@ fn a_computer_is_removed_though_its_folder_holds_files_of_others() {
 	let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
 	assert!(text.contains("Files that are not foreman's stay"), "{text}");
 	assert!(text.contains("pc is not used any more"), "{text}");
-	assert!(text.contains("still holds b.sh, my notes.txt"), "{text}");
+	assert!(
+		text.contains("still holds .claude, b.sh, code, my"),
+		"{text}"
+	);
+	for folder in others {
+		assert!(there.join(folder).join("a.txt").exists(), "{folder}");
+	}
+	assert!(!there.join(".claude/foreman").exists());
 	assert!(!there.join("foreman").exists());
 	assert!(there.join("my notes.txt").exists() && there.join("b.sh").exists());
 	assert_eq!(fs::read_to_string(&own).expect("it reads"), ALONE);

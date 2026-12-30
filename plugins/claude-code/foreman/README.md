@@ -238,8 +238,8 @@ each chat and of each agent, and foreman reads how many tokens each answer took.
 
 - **Claude Code deletes those files after 30 days** unless its setting `cleanupPeriodDays` says otherwise. What foreman read by then stays.
   So open the page, or work with foreman on, once a month at least.
-- **Nothing that was said is kept.** foreman keeps the ID, project and start of a chat, the type of an agent, and by day and model the
-  tokens and dollars. An agent's name and task are only looked at for whether it is a reviewer, and Claude's answers not at all.
+- **Nothing that was said is kept.** foreman keeps the ID, project and start of a chat, the type of an agent, by day and model the
+  tokens and dollars, of each answer its time and amount under a number, so that none counts twice, and the paths of the files. An agent's name and task are only looked at for whether it is a reviewer, and Claude's answers not at all.
   All of it stays on this computer, in `~/.claude/foreman/spent.db`.
 - **It is an estimate, never the bill.** It goes by Anthropic's public prices. As a chat ends, Claude Code writes down its own total
   with what each model cost: from that foreman learns the prices of a company that has others, and what compactions took. Of a

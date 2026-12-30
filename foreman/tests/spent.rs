@@ -155,6 +155,132 @@ fn a_chats_own_total_has_what_its_answers_lack() {
 	assert_eq!(desk.month(), "$7.50");
 }
 
+/// The total of a chat that went on another has all that this one cost.
+#[test]
+fn a_chat_that_went_on_another_does_not_count_that_again() {
+	let desk = Desk::new("");
+	let first = desk.chat("two");
+	first.answers("m1", OPUS, &today(), 100);
+	first.agent("a1", ["Plan", "Think", "Think"]).answers(
+		"m2",
+		OPUS,
+		&today(),
+		100,
+	);
+	first.ends(5.0, OPUS, (250, 5.0));
+	std::thread::sleep(std::time::Duration::from_millis(20));
+	let next = desk.chat("three");
+	next.answers("m1", OPUS, &today(), 100);
+	next.answers("m3", OPUS, &today(), 100);
+	next.ends(7.5, OPUS, (375, 7.5));
+	// The first goes on too, and is written to last.
+	first.answers("m4", OPUS, &today(), 50);
+	// 5 of the first, 2.50 more of the second, and 1 of the first again.
+	assert_eq!(desk.month(), "$9.50");
+	assert_eq!(desk.known().sessions["three"].to_string(), "$2.50");
+	// So too where the first is watched, and said itself what it cost.
+	let desk = Desk::new("");
+	let next = desk.chat("other");
+	next.answers("m1", OPUS, &today(), 50);
+	desk.chat("one").answers("m1", OPUS, &today(), 50);
+	assert_eq!(desk.month(), "$1.00");
+}
+
+/// A chat that moved to another folder has a file in each, the later one with
+/// all that the first had.
+#[test]
+fn a_chat_with_two_files_counts_once() {
+	let desk = Desk::new("");
+	let first = desk.chat("two");
+	first.answers("m1", OPUS, &today(), 100);
+	first.answers("m2", OPUS, &today(), 100);
+	first.ends(4.0, OPUS, (200, 4.0));
+	std::thread::sleep(std::time::Duration::from_millis(20));
+	let home = desk.home();
+	let from = home.join(".claude/projects/some/two.jsonl");
+	let to = home.join(".claude/projects/other/two.jsonl");
+	fs::create_dir_all(to.parent().expect("it is in one")).expect("made");
+	fs::write(&to, fs::read(from).expect("it is read")).expect("written");
+	assert_eq!(desk.month(), "$5.00");
+}
+
+/// A chat's total has no time. An agent may have answered after the chat did.
+#[test]
+fn an_agent_that_answers_last_is_in_the_total_already() {
+	let desk = Desk::new("");
+	let now = Moment::now();
+	let before = format!("{}-15", now.months_before(1));
+	let chat = desk.chat("two");
+	chat.answers("m1", OPUS, &before, 100);
+	chat.agent("a1", ["Plan", "Think", "Think"]).answers(
+		"m2",
+		OPUS,
+		&today(),
+		500,
+	);
+	chat.ends(12.0, OPUS, (600, 12.0));
+	desk.month();
+	assert_eq!(desk.known().sessions["two"].to_string(), "$12.00");
+}
+
+/// An answer that was cut off may end with a line that has no tokens.
+#[test]
+fn a_last_line_without_tokens_takes_nothing_away() {
+	let desk = Desk::new("");
+	let chat = desk.chat("two");
+	chat.answers("m1", OPUS, &today(), 100);
+	chat.answers("m1", OPUS, &today(), 0);
+	assert_eq!(desk.month(), "$3.00");
+}
+
+/// Prices are seldom a half: amounts stay whole numbers all the same.
+#[test]
+fn a_price_may_be_any_part_of_the_public_one() {
+	let desk = Desk::new("");
+	let chat = desk.chat("two");
+	chat.write(
+		&chat
+			.line("m1", OPUS, &today(), 137)
+			.replace("137000", "137013"),
+	);
+	chat.ends(2.4, OPUS, (137, 2.328_345_67));
+	assert_eq!(desk.month(), "$3.40");
+	desk.chat("three").answers("m2", OPUS, &today(), 100);
+	assert_eq!(desk.month(), "$5.10");
+}
+
+/// What was answered faster costs more, which is no price of the model.
+#[test]
+fn fast_answers_teach_no_price_not_even_as_a_copy() {
+	let desk = Desk::new("");
+	let chat = desk.chat("two");
+	let fast = chat
+		.line("m1", OPUS, &today(), 100)
+		.replace("\"input_tokens\"", "\"speed\":\"fast\",\"input_tokens\"");
+	chat.write(&fast);
+	assert_eq!(desk.month(), "$5.00");
+	let next = desk.chat("three");
+	next.write(&fast);
+	next.answers("m2", OPUS, &today(), 100);
+	next.ends(6.0, OPUS, (200, 6.0));
+	assert_eq!(desk.month(), "$7.00");
+}
+
+/// The sums can be made again, and nothing else may fail by them.
+#[test]
+fn a_damaged_file_of_sums_is_made_anew() {
+	let desk = Desk::new("");
+	desk.chat("two").answers("m1", OPUS, &today(), 100);
+	assert_eq!(desk.month(), "$3.00");
+	let file = desk.home().join(".claude/foreman/spent.db");
+	fs::write(&file, "no database, and long enough to be read as one")
+		.expect("it is written");
+	assert_eq!(desk.known().month.to_string(), "$1.00");
+	desk.tick(1.5);
+	assert_eq!(desk.month(), "$3.50");
+	assert!(file.with_extension("db.damaged").exists());
+}
+
 #[test]
 fn a_companys_own_prices_are_learned() {
 	let desk = Desk::new("");

@@ -187,8 +187,8 @@ impl Chat {
 		file.write_all(text.as_bytes()).expect("it is written");
 	}
 
-	/// The line of an answer with so many thousand tokens of output, on a day at
-	/// noon.
+	/// The line of an answer with so many thousand tokens of output, on a day soon
+	/// after noon.
 	pub fn line(
 		&self,
 		id: &str,
@@ -197,6 +197,9 @@ impl Chat {
 		thousand: u64,
 	) -> String {
 		let at = foreman::text::Moment::noon_of(day).expect("it is a day").0;
+		// A while after what is there: no two have the same time.
+		let there = fs::metadata(&self.file).map_or(0, |it| it.len());
+		let at = at + i64::try_from(there).expect("it is short");
 		let at = jiff::Timestamp::from_millisecond(at).expect("it is a time");
 		let line = serde_json::json!({"type": "assistant",
 			"timestamp": at.to_string(), "cwd": self.folder,

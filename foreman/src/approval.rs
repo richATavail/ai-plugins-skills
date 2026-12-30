@@ -82,11 +82,29 @@ impl Approval {
 				}
 			}
 		}
-		if found.iter().all(|(_, is_over)| *is_over) {
+		// A piece or a ticket that is not known may be open.
+		let is_unknown = words.iter().any(|it| {
+			is_like_a_name(it)
+				&& **it != self.decision
+				&& found.iter().all(|(name, _)| name != it)
+		});
+		if !is_unknown && found.iter().all(|(_, is_over)| *is_over) {
 			self.is_done = found.into_iter().map(|(name, _)| name).collect();
 			self.is_done.dedup();
 		}
 	}
+}
+
+/// Whether a word looks like the name of a piece, a row or a ticket: `W-12`,
+/// `ps-4uu`, and not another decision of the ledger.
+fn is_like_a_name(word: &str) -> bool {
+	let Some((before, after)) = word.split_once('-') else {
+		return false;
+	};
+	(1..=10).contains(&before.len())
+		&& before.bytes().all(|it| it.is_ascii_alphanumeric())
+		&& !matches!(before, "D" | "Q")
+		&& after.bytes().any(|it| it.is_ascii_digit())
 }
 
 /// Keeps a decision's answer as a standing approval.
