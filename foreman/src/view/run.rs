@@ -331,8 +331,8 @@ impl Running {
 		loop {
 			match self.told.try_recv() {
 				Ok((wanted, found)) => {
-					// Of what was wanted before nothing is shown any more.
-					if wanted.project != self.wanted.project {
+					// It is of what was wanted before, and the next one comes.
+					if !wanted.serves(&self.wanted) {
 						continue;
 					}
 					match found {
