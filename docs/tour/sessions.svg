@@ -129,7 +129,7 @@
 <text x="96.0" y="79.0" textLength="16.8" fill="#14161a" font-weight="bold">of</text>
 <text x="121.2" y="79.0" textLength="25.2" fill="#14161a" font-weight="bold">Dec</text>
 <text x="154.8" y="79.0" textLength="25.2" fill="#14161a" font-weight="bold">29,</text>
-<text x="188.4" y="79.0" textLength="42.0" fill="#14161a" font-weight="bold">16:53</text>
+<text x="188.4" y="79.0" textLength="42.0" fill="#14161a" font-weight="bold">20:26</text>
 <text x="247.2" y="79.0" textLength="33.6" fill="#14161a" font-weight="bold">demo</text>
 <text x="843.6" y="79.0" textLength="33.6" fill="#14161a" font-weight="bold">here</text>
 <text x="885.6" y="79.0" textLength="8.4" fill="#14161a" font-weight="bold">·</text>
@@ -291,7 +291,8 @@
 <text x="482.4" y="223.0" textLength="16.8" fill="#d4d7dd" opacity=".6">to</text>
 <text x="507.6" y="223.0" textLength="58.8" fill="#d4d7dd" opacity=".6">another</text>
 <text x="591.6" y="223.0" textLength="8.4" fill="#d4d7dd" opacity=".6">?</text>
-<text x="608.4" y="223.0" textLength="33.6" fill="#d4d7dd" opacity=".6">help</text>
-<text x="667.2" y="223.0" textLength="8.4" fill="#d4d7dd" opacity=".6">q</text>
-<text x="684.0" y="223.0" textLength="33.6" fill="#d4d7dd" opacity=".6">quit</text>
+<text x="608.4" y="223.0" textLength="25.2" fill="#d4d7dd" opacity=".6">all</text>
+<text x="642.0" y="223.0" textLength="33.6" fill="#d4d7dd" opacity=".6">keys</text>
+<text x="700.8" y="223.0" textLength="8.4" fill="#d4d7dd" opacity=".6">q</text>
+<text x="717.6" y="223.0" textLength="33.6" fill="#d4d7dd" opacity=".6">quit</text>
 </svg>

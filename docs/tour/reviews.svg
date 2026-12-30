@@ -24,7 +24,7 @@
 <rect x="12.0" y="84.0" width="445.2" height="18" fill="#56b6c2"/>
 <text x="45.6" y="97.0" textLength="25.2" fill="#14161a" font-weight="bold">Dec</text>
 <text x="79.2" y="97.0" textLength="25.2" fill="#14161a" font-weight="bold">29,</text>
-<text x="112.8" y="97.0" textLength="33.6" fill="#14161a" font-weight="bold">4:53</text>
+<text x="112.8" y="97.0" textLength="33.6" fill="#14161a" font-weight="bold">8:27</text>
 <text x="154.8" y="97.0" textLength="16.8" fill="#14161a" font-weight="bold">PM</text>
 <text x="180.0" y="97.0" textLength="8.4" fill="#14161a" font-weight="bold">·</text>
 <text x="196.8" y="97.0" textLength="50.4" fill="#14161a" font-weight="bold">refund</text>
@@ -49,11 +49,11 @@
 <path transform="translate(457.2 120.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <text x="482.4" y="133.0" textLength="25.2" fill="#d4d7dd" opacity=".6">Dec</text>
 <text x="516.0" y="133.0" textLength="25.2" fill="#d4d7dd" opacity=".6">29,</text>
-<text x="549.6" y="133.0" textLength="33.6" fill="#d4d7dd" opacity=".6">4:53</text>
+<text x="549.6" y="133.0" textLength="33.6" fill="#d4d7dd" opacity=".6">8:27</text>
 <text x="591.6" y="133.0" textLength="16.8" fill="#d4d7dd" opacity=".6">PM</text>
 <text x="45.6" y="151.0" textLength="25.2" fill="#d4d7dd" opacity=".6">Dec</text>
 <text x="79.2" y="151.0" textLength="25.2" fill="#d4d7dd" opacity=".6">29,</text>
-<text x="112.8" y="151.0" textLength="33.6" fill="#d4d7dd" opacity=".6">4:53</text>
+<text x="112.8" y="151.0" textLength="33.6" fill="#d4d7dd" opacity=".6">8:26</text>
 <text x="154.8" y="151.0" textLength="16.8" fill="#d4d7dd" opacity=".6">PM</text>
 <text x="180.0" y="151.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
 <text x="196.8" y="151.0" textLength="50.4" fill="#d4d7dd" opacity=".6">totals</text>
@@ -100,7 +100,7 @@
 <text x="591.6" y="187.0" textLength="33.6" fill="#d4d7dd" opacity=".6">copy</text>
 <text x="45.6" y="205.0" textLength="25.2" fill="#d4d7dd" opacity=".6">Dec</text>
 <text x="79.2" y="205.0" textLength="25.2" fill="#d4d7dd" opacity=".6">29,</text>
-<text x="112.8" y="205.0" textLength="33.6" fill="#d4d7dd" opacity=".6">4:53</text>
+<text x="112.8" y="205.0" textLength="33.6" fill="#d4d7dd" opacity=".6">8:26</text>
 <text x="154.8" y="205.0" textLength="16.8" fill="#d4d7dd" opacity=".6">PM</text>
 <text x="180.0" y="205.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
 <text x="196.8" y="205.0" textLength="42.0" fill="#d4d7dd" opacity=".6">login</text>

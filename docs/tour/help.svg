@@ -15,13 +15,13 @@
 <text x="877.2" y="43.0" textLength="16.8" fill="#98c379" font-weight="bold">to</text>
 <text x="902.4" y="43.0" textLength="92.4" fill="#98c379" font-weight="bold">acknowledge</text>
 <text x="28.8" y="61.0" textLength="58.8" fill="#d4d7dd" opacity=".6">foreman</text>
-<text x="96.0" y="61.0" textLength="42.0" fill="#d4d7dd" opacity=".6">0.9.0</text>
-<text x="146.4" y="61.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
-<text x="163.2" y="61.0" textLength="50.4" fill="#d4d7dd" opacity=".6">ledger</text>
-<text x="222.0" y="61.0" textLength="50.4" fill="#d4d7dd" opacity=".6">3.11.0</text>
-<text x="280.8" y="61.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
-<text x="297.6" y="61.0" textLength="58.8" fill="#d4d7dd" opacity=".6">reviews</text>
-<text x="364.8" y="61.0" textLength="50.4" fill="#d4d7dd" opacity=".6">0.25.0</text>
+<text x="96.0" y="61.0" textLength="50.4" fill="#d4d7dd" opacity=".6">0.10.0</text>
+<text x="154.8" y="61.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
+<text x="171.6" y="61.0" textLength="50.4" fill="#d4d7dd" opacity=".6">ledger</text>
+<text x="230.4" y="61.0" textLength="50.4" fill="#d4d7dd" opacity=".6">3.11.0</text>
+<text x="289.2" y="61.0" textLength="8.4" fill="#d4d7dd" opacity=".6">·</text>
+<text x="306.0" y="61.0" textLength="58.8" fill="#d4d7dd" opacity=".6">reviews</text>
+<text x="373.2" y="61.0" textLength="50.4" fill="#d4d7dd" opacity=".6">0.25.0</text>
 <path transform="translate(12.0 66.0)" d="M4.2 18Q4.2 9 8.4 9" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(20.4 66.0)" d="M0 9H8.4" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <text x="37.2" y="79.0" textLength="42.0" fill="#d4d7dd" font-weight="bold">Where</text>

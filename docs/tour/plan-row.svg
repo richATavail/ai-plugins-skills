@@ -393,30 +393,19 @@
 <text x="146.4" y="187.0" textLength="117.6" fill="#d4d7dd">harbor/app#212</text>
 <path transform="translate(994.8 174.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 192.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="28.8" y="205.0" textLength="42.0" fill="#d4d7dd">other</text>
-<text x="79.2" y="205.0" textLength="75.6" fill="#d4d7dd">trackers:</text>
-<text x="163.2" y="205.0" textLength="100.8" fill="#d4d7dd">query_ledger</text>
-<text x="272.4" y="205.0" textLength="25.2" fill="#d4d7dd">has</text>
-<text x="306.0" y="205.0" textLength="25.2" fill="#d4d7dd">the</text>
-<text x="339.6" y="205.0" textLength="50.4" fill="#d4d7dd">ledger</text>
-<text x="398.4" y="205.0" textLength="33.6" fill="#d4d7dd">look</text>
-<text x="440.4" y="205.0" textLength="16.8" fill="#d4d7dd">at</text>
-<text x="465.6" y="205.0" textLength="33.6" fill="#d4d7dd">open</text>
-<text x="507.6" y="205.0" textLength="33.6" fill="#d4d7dd">ones</text>
-<text x="549.6" y="205.0" textLength="42.0" fill="#d4d7dd">again</text>
+<text x="28.8" y="205.0" textLength="58.8" fill="#d4d7dd">design:</text>
+<text x="96.0" y="205.0" textLength="176.4" fill="#d4d7dd">docs/refunds-brief.md</text>
 <path transform="translate(994.8 192.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 210.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="28.8" y="223.0" textLength="58.8" fill="#d4d7dd">design:</text>
-<text x="96.0" y="223.0" textLength="176.4" fill="#d4d7dd">docs/refunds-brief.md</text>
+<text x="28.8" y="223.0" textLength="50.4" fill="#d4d7dd">20:32:</text>
+<text x="87.6" y="223.0" textLength="42.0" fill="#d4d7dd">begun</text>
 <path transform="translate(994.8 210.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 228.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="28.8" y="241.0" textLength="50.4" fill="#d4d7dd">16:53:</text>
-<text x="87.6" y="241.0" textLength="42.0" fill="#d4d7dd">begun</text>
+<text x="28.8" y="241.0" textLength="50.4" fill="#d4d7dd">20:32:</text>
+<text x="87.6" y="241.0" textLength="50.4" fill="#d4d7dd">added:</text>
+<text x="146.4" y="241.0" textLength="58.8" fill="#d4d7dd">Refunds</text>
 <path transform="translate(994.8 228.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 246.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
-<text x="28.8" y="259.0" textLength="50.4" fill="#d4d7dd">16:53:</text>
-<text x="87.6" y="259.0" textLength="50.4" fill="#d4d7dd">added:</text>
-<text x="146.4" y="259.0" textLength="58.8" fill="#d4d7dd">Refunds</text>
 <path transform="translate(994.8 246.0)" d="M4.2 0V18" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(12.0 264.0)" d="M4.2 0Q4.2 9 8.4 9" fill="none" stroke="#d4d7dd" opacity=".6"/>
 <path transform="translate(20.4 264.0)" d="M0 9H8.4" fill="none" stroke="#d4d7dd" opacity=".6"/>
@@ -550,7 +539,8 @@
 <text x="482.4" y="295.0" textLength="8.4" fill="#d4d7dd" opacity=".6">n</text>
 <text x="499.2" y="295.0" textLength="25.2" fill="#d4d7dd" opacity=".6">ask</text>
 <text x="549.6" y="295.0" textLength="8.4" fill="#d4d7dd" opacity=".6">?</text>
-<text x="566.4" y="295.0" textLength="33.6" fill="#d4d7dd" opacity=".6">help</text>
-<text x="625.2" y="295.0" textLength="8.4" fill="#d4d7dd" opacity=".6">q</text>
-<text x="642.0" y="295.0" textLength="33.6" fill="#d4d7dd" opacity=".6">quit</text>
+<text x="566.4" y="295.0" textLength="25.2" fill="#d4d7dd" opacity=".6">all</text>
+<text x="600.0" y="295.0" textLength="33.6" fill="#d4d7dd" opacity=".6">keys</text>
+<text x="658.8" y="295.0" textLength="8.4" fill="#d4d7dd" opacity=".6">q</text>
+<text x="675.6" y="295.0" textLength="33.6" fill="#d4d7dd" opacity=".6">quit</text>
 </svg>

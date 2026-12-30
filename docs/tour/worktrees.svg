@@ -742,11 +742,9 @@
 <text x="608.4" y="367.0" textLength="8.4" fill="#d4d7dd" opacity=".6">d</text>
 <text x="625.2" y="367.0" textLength="50.4" fill="#d4d7dd" opacity=".6">delete</text>
 <text x="684.0" y="367.0" textLength="50.4" fill="#d4d7dd" opacity=".6">builds</text>
-<text x="759.6" y="367.0" textLength="8.4" fill="#d4d7dd" opacity=".6">D</text>
-<text x="776.4" y="367.0" textLength="50.4" fill="#d4d7dd" opacity=".6">remove</text>
-<text x="835.2" y="367.0" textLength="16.8" fill="#d4d7dd" opacity=".6">it</text>
-<text x="877.2" y="367.0" textLength="8.4" fill="#d4d7dd" opacity=".6">?</text>
-<text x="894.0" y="367.0" textLength="33.6" fill="#d4d7dd" opacity=".6">help</text>
-<text x="952.8" y="367.0" textLength="8.4" fill="#d4d7dd" opacity=".6">q</text>
-<text x="969.6" y="367.0" textLength="25.2" fill="#d4d7dd" opacity=".6">qu…</text>
+<text x="759.6" y="367.0" textLength="8.4" fill="#d4d7dd" opacity=".6">?</text>
+<text x="776.4" y="367.0" textLength="25.2" fill="#d4d7dd" opacity=".6">all</text>
+<text x="810.0" y="367.0" textLength="33.6" fill="#d4d7dd" opacity=".6">keys</text>
+<text x="868.8" y="367.0" textLength="8.4" fill="#d4d7dd" opacity=".6">q</text>
+<text x="885.6" y="367.0" textLength="33.6" fill="#d4d7dd" opacity=".6">quit</text>
 </svg>
