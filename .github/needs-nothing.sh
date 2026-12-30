@@ -43,8 +43,10 @@ Linux)
 	fi
 	;;
 *)
-	# The names of the libraries it asks for are in it as they are.
-	names="$(grep -aoiE '[a-z0-9_.-]+\.dll' "$program" | tr '[:upper:]' '[:lower:]' | sort -u)"
+	# The names of the libraries it asks for are in it as they are, each with
+	# nothing after it. One with a comma is told to rundll32, and what stands
+	# before it in the program may read as a part of its name.
+	names="$(grep -aoiE '[a-z0-9_.-]+\.dll,?' "$program" | grep -v ',$' | tr '[:upper:]' '[:lower:]' | sort -u)"
 	echo "$names"
 	# Those every Windows has. Microsoft's C library is not one.
 	system='^(advapi32|api-ms-win-core-[a-z0-9-]+|bcryptprimitives|dbghelp|kernel32|ntdll|oleaut32|pdh|powrprof|psapi|shell32|user32|userenv)\.dll$'
