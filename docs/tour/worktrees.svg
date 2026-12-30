@@ -14,7 +14,7 @@
 <text x="860.4" y="43.0" textLength="8.4" fill="#98c379" font-weight="bold">2</text>
 <text x="877.2" y="43.0" textLength="16.8" fill="#98c379" font-weight="bold">to</text>
 <text x="902.4" y="43.0" textLength="92.4" fill="#98c379" font-weight="bold">acknowledge</text>
-<text x="37.2" y="61.0" textLength="42.0" fill="#d4d7dd">165.6</text>
+<text x="37.2" y="61.0" textLength="42.0" fill="#d4d7dd">165.7</text>
 <text x="87.6" y="61.0" textLength="16.8" fill="#d4d7dd">MB</text>
 <text x="112.8" y="61.0" textLength="16.8" fill="#d4d7dd">on</text>
 <text x="138.0" y="61.0" textLength="33.6" fill="#d4d7dd">this</text>
@@ -158,7 +158,7 @@
 <text x="289.2" y="133.0" textLength="50.4" fill="#d4d7dd">totals</text>
 <text x="751.2" y="133.0" textLength="33.6" fill="#d4d7dd" opacity=".6">just</text>
 <text x="793.2" y="133.0" textLength="25.2" fill="#d4d7dd" opacity=".6">now</text>
-<text x="852.0" y="133.0" textLength="25.2" fill="#d4d7dd">107</text>
+<text x="852.0" y="133.0" textLength="25.2" fill="#d4d7dd">111</text>
 <text x="885.6" y="133.0" textLength="16.8" fill="#d4d7dd">KB</text>
 <text x="927.6" y="133.0" textLength="8.4" fill="#d4d7dd" opacity=".6">0</text>
 <text x="944.4" y="133.0" textLength="42.0" fill="#d4d7dd" opacity=".6">bytes</text>
@@ -180,7 +180,7 @@
 <text x="448.8" y="169.0" textLength="33.6" fill="#d4d7dd">W-05</text>
 <text x="751.2" y="169.0" textLength="33.6" fill="#d4d7dd" opacity=".6">just</text>
 <text x="793.2" y="169.0" textLength="25.2" fill="#d4d7dd" opacity=".6">now</text>
-<text x="860.4" y="169.0" textLength="16.8" fill="#d4d7dd">54</text>
+<text x="860.4" y="169.0" textLength="16.8" fill="#d4d7dd">58</text>
 <text x="885.6" y="169.0" textLength="16.8" fill="#d4d7dd">KB</text>
 <text x="927.6" y="169.0" textLength="8.4" fill="#d4d7dd" opacity=".6">0</text>
 <text x="944.4" y="169.0" textLength="42.0" fill="#d4d7dd" opacity=".6">bytes</text>
@@ -586,7 +586,7 @@
 <text x="129.6" y="313.0" textLength="33.6" fill="#d4d7dd" opacity=".6">main</text>
 <text x="751.2" y="313.0" textLength="33.6" fill="#d4d7dd" opacity=".6">just</text>
 <text x="793.2" y="313.0" textLength="25.2" fill="#d4d7dd" opacity=".6">now</text>
-<text x="852.0" y="313.0" textLength="25.2" fill="#d4d7dd">549</text>
+<text x="852.0" y="313.0" textLength="25.2" fill="#d4d7dd">562</text>
 <text x="885.6" y="313.0" textLength="16.8" fill="#d4d7dd">KB</text>
 <text x="927.6" y="313.0" textLength="8.4" fill="#d4d7dd" opacity=".6">0</text>
 <text x="944.4" y="313.0" textLength="42.0" fill="#d4d7dd" opacity=".6">bytes</text>
