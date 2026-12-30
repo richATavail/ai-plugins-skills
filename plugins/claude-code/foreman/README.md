@@ -127,7 +127,8 @@ should have had, or with one that failed, the session is asked once why, and its
   its row has no room for, it shows all of it over the whole window, to scroll through: what happened, a note, something to be done,
   an approval, a reason. Esc goes back.
 - **Esc goes back a step**, in the other tabs too, and from those back to foreman. `q` there goes to foreman at once.
-- **`o` opens a file that is named** where you are, [in your editor](#opening-files).
+- **`o` opens a file that is named** where you are, [in your editor](#opening-files). In the Ledger tab a text can have
+  [links](../../../ledger-pane/README.md#links-to-files-and-web-pages) to files and web pages, to click and to copy.
 - **`a`** acknowledges finished work: it leaves the board and stays in the history (`h`). `A` does so with all of it. Nothing
   is deleted by that; [that is a step of its own](#cleaning-up).
 - **`f`** flags finished work with a line of yours. The session gets it when it is free, and answers there and in the chat.

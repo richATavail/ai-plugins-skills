@@ -45,13 +45,15 @@ pub(crate) enum Tag {
 	Answered,
 	/// What went wrong.
 	Error,
+	/// A link.
+	Link,
 	/// The selected row.
 	Selected,
 }
 
 impl Tag {
 	/// Every tag, areas first, each at the place its number gives.
-	const ALL: [Self; 14] = [
+	const ALL: [Self; 15] = [
 		Self::Top,
 		Self::List,
 		Self::Detail,
@@ -65,6 +67,7 @@ impl Tag {
 		Self::Done,
 		Self::Answered,
 		Self::Error,
+		Self::Link,
 		Self::Selected,
 	];
 
@@ -84,6 +87,7 @@ impl Tag {
 			Self::Done => "done",
 			Self::Answered => "answered",
 			Self::Error => "error",
+			Self::Link => "link",
 			Self::Selected => "selected",
 		}
 	}
@@ -104,6 +108,7 @@ impl Tag {
 			Self::Done => "What is settled.",
 			Self::Answered => "An answer that waits for its agent.",
 			Self::Error => "What went wrong.",
+			Self::Link => "A link that a click opens.",
 			Self::Selected => "The row that is selected.",
 		}
 	}
@@ -168,6 +173,7 @@ const fn built_in(tag: Tag) -> Look {
 		Tag::Ticket => Look::new(Some(Color::Cyan), Modifier::empty()),
 		Tag::Answered => Look::new(Some(Color::Green), Modifier::empty()),
 		Tag::Error => Look::new(Some(Color::Red), Modifier::BOLD),
+		Tag::Link => Look::new(Some(Color::Blue), Modifier::UNDERLINED),
 		Tag::Selected => Look {
 			text: Some(Color::Black),
 			background: Some(Color::Cyan),

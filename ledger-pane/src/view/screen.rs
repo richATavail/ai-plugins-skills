@@ -30,17 +30,20 @@ use tool_screen::{
 
 use super::{
 	ask::Asker,
-	draw::{Places, draw},
+	draw::{LinkAt, Places, draw, draw_card},
 	looks::{Looks, Mistake, as_text},
 	making::make_bead,
 	state::{
-		Act, Done, Held, Key, Mode, SURPRISE, State, Tab, questions::Changing,
+		Act, Done, End, Held, Key, Mode, SURPRISE, State, Tab,
+		questions::Changing,
 	},
 };
 use crate::{
+	browser,
 	chats::Chat,
 	editor::{self, Places as Installed, Wishes},
 	item::{Contents, Item, Outcome, Settlement, name},
+	links::{self, Files, Found as FoundFile, Goal},
 	named::{self, Folders, Place},
 	project::{Project, project_of},
 	store::{AnswerOutcome, Ledger, LedgerError, SettleOutcome, Standing},
@@ -217,8 +220,12 @@ fn settled(id: &str, asked: &Settlement, outcome: SettleOutcome) -> Done {
 
 /// What came of looking for a file or opening it, which is done beside the view.
 enum Came {
-	/// These are named by the item that was selected.
-	Files(Option<Key>, Vec<Place>),
+	/// The item that was selected leads to these.
+	Ends(Option<Key>, Vec<End>),
+	/// These files are named by the texts of this project.
+	Found((String, Vec<String>), Files),
+	/// This address was not opened, for this reason.
+	NotOpened(String, String),
 	/// This is to be said of it, and whether something went wrong.
 	Said(String, bool),
 	/// A bead was to be made of a question of this project's, by its folder and
@@ -271,7 +278,7 @@ fn perform(
 		Act::Quit
 		| Act::Copy(_)
 		| Act::Named(..)
-		| Act::File(_)
+		| Act::Open(_)
 		| Act::Promote(..) => Done::Quietly,
 		Act::Ask(root, goes, (words, is_urgent), gets) => {
 			let to = (goes.topic.as_deref(), goes.chat.as_deref());
@@ -483,6 +490,19 @@ pub struct LedgerScreen {
 	/// Puts text on the clipboard, and says whether it is sure to be there.
 	/// The tests leave the person's alone.
 	clip: fn(&str) -> bool,
+	/// Opens an address in the person's browser, which the tests leave alone too.
+	browse: fn(&str) -> Result<(), String>,
+	/// The project and the texts whose files were last looked for.
+	looked_for: Option<(String, Vec<String>)>,
+	/// Where the mouse is, until a key is pressed.
+	pointer: Option<Position>,
+	/// The link that it was on at the last drawing.
+	hovered: Option<LinkAt>,
+	/// Whether it is on another one since, or on none.
+	is_pointed_anew: bool,
+	/// The link that was last opened, and when: the second click of a double
+	/// one does not open it again.
+	followed: Option<(Instant, Goal)>,
 }
 
 impl Drop for LedgerScreen {
@@ -544,6 +564,12 @@ impl LedgerScreen {
 			marking: Marking::default(),
 			is_in_field: false,
 			clip: clip::copy,
+			browse: browser::open,
+			looked_for: None,
+			pointer: None,
+			hovered: None,
+			is_pointed_anew: false,
+			followed: None,
 		};
 		if is_built_in {
 			screen.state.build_in();
@@ -745,10 +771,25 @@ impl LedgerScreen {
 					self.state.notice = Some((words, is_error));
 				}
 				// The person may have gone on meanwhile.
-				Came::Files(of, places) if of == self.state.selected_key() => {
-					self.open_one(places);
+				Came::Ends(of, ends) if of == self.state.selected_key() => {
+					self.open_one(ends);
 				}
-				Came::Files(..) => {}
+				Came::Ends(..) => {}
+				// Others may be shown by now, whose own come later.
+				Came::Found(of, files) => {
+					if self.looked_for.as_ref() == Some(&of) {
+						self.state.files = files;
+					}
+				}
+				Came::NotOpened(address, why) => {
+					let words = if (self.clip)(&address) {
+						"The address is copied instead."
+					} else {
+						"The address is given to your terminal to copy."
+					};
+					let words = format!("Not opened: {why}. {words}");
+					self.state.notice = Some((words, false));
+				}
 				Came::Made(root, id, done) => {
 					self.ledger_seen = None;
 					self.look_at_ledger();
@@ -759,16 +800,81 @@ impl LedgerScreen {
 		has_any
 	}
 
-	/// Opens the one file there is, or asks which.
-	fn open_one(&mut self, mut places: Vec<Place>) {
-		match places.len() {
+	/// Opens the one file or page there is, or asks which.
+	fn open_one(&mut self, mut ends: Vec<End>) {
+		match ends.len() {
 			0 => {
 				let words = "No file of the project is named here.";
 				self.state.notice = Some((words.to_owned(), true));
 			}
-			1 => self.open_file(places.remove(0)),
-			_ => self.state.choose_file(places),
+			1 => self.open_end(ends.remove(0)),
+			_ => self.state.choose_end(ends),
 		}
+	}
+
+	/// Opens what a link leads to.
+	fn open_end(&mut self, end: End) {
+		match end {
+			End::File(place) => self.open_file(place),
+			End::Web(address) => self.open_page(address),
+		}
+	}
+
+	/// Opens a web page in the person's browser, beside the view.
+	fn open_page(&mut self, address: String) {
+		let shown = crate::text::plain_line(&Goal::address(&address));
+		self.state.notice = Some((format!("Opening {shown} …"), false));
+		let (browse, tell) = (self.browse, self.tell.clone());
+		thread::spawn(move || {
+			let came = match browse(&address) {
+				Ok(()) => Came::Said(format!("Opened {shown}"), false),
+				Err(why) => Came::NotOpened(address, why),
+			};
+			let _ = tell.send(came);
+		});
+	}
+
+	/// Looks beside the view for the files that the selected item names, so
+	/// that they are drawn as links, once for each text.
+	fn look_for_files(&mut self) {
+		let Some(root) = self.state.project() else {
+			return;
+		};
+		let now = (root.to_owned(), self.state.plain_whole());
+		if self.looked_for.as_ref() == Some(&now) {
+			return;
+		}
+		let is_elsewhere =
+			self.looked_for.as_ref().is_none_or(|it| it.0 != now.0);
+		let goals = links::goals(&now.1);
+		let names = [goals.names, goals.words].concat();
+		self.looked_for = Some(now.clone());
+		if is_elsewhere || names.is_empty() {
+			self.state.files.clear();
+		}
+		if names.is_empty() {
+			return;
+		}
+		let settings = self.settings.clone();
+		let tell = self.tell.clone();
+		thread::spawn(move || {
+			let home = env::home_dir().filter(|it| !it.as_os_str().is_empty());
+			let folder = Path::new(&now.0);
+			let wishes = Wishes::of_project(&settings, home.as_deref(), folder);
+			let installed = Installed::here(home);
+			let found = named::each(names, &Folders::of(folder, &[]));
+			let files = found.into_iter().map(|(name, places)| {
+				let opens_in = places.first().and_then(|one| {
+					let within = one.file.strip_prefix(&one.folder).ok()?;
+					let within = named::written(within);
+					let editor =
+						editor::find(&one.folder, &within, &wishes, &installed);
+					Some(editor::name(&editor.ok()?))
+				});
+				(name, FoundFile { places, opens_in })
+			});
+			let _ = tell.send(Came::Found(now.clone(), files.collect()));
+		});
 	}
 
 	/// Opens a file in the person's editor, beside the view.
@@ -792,14 +898,40 @@ impl LedgerScreen {
 		});
 	}
 
-	/// Looks beside the view for the files that these texts name.
+	/// Looks beside the view for what these texts lead to, and opens it.
 	fn find_named(&mut self, root: String, texts: Vec<String>) {
-		let words = "Looking for the file …".to_owned();
+		let words = "Looking for it …".to_owned();
 		self.state.notice = Some((words, false));
 		let (tell, of) = (self.tell.clone(), self.state.selected_key());
 		thread::spawn(move || {
 			let folders = Folders::of(Path::new(&root), &[]);
-			let _ = tell.send(Came::Files(of, named::places(&texts, &folders)));
+			let goals = links::goals(&texts);
+			// A link's name is taken as it is, and the rest word by word.
+			let its = named::each(goals.names, &folders).into_iter();
+			let mut places: Vec<Place> = Vec::new();
+			let rest: Vec<String> =
+				texts.iter().map(|text| links::without(text)).collect();
+			let its = its.flat_map(|(_, its)| its);
+			for place in its.chain(named::places(&rest, &folders)) {
+				if !places.contains(&place) {
+					places.push(place);
+				}
+			}
+			let ends = goals.addresses.into_iter().map(End::Web);
+			let ends = ends.chain(places.into_iter().map(End::File));
+			let _ = tell.send(Came::Ends(of, ends.collect()));
+		});
+	}
+
+	/// Looks beside the view for the file of this very name, and opens it.
+	fn find_file(&mut self, root: String, name: String) {
+		self.state.notice = Some(("Looking for it …".to_owned(), false));
+		let (tell, of) = (self.tell.clone(), self.state.selected_key());
+		thread::spawn(move || {
+			let folders = Folders::of(Path::new(&root), &[]);
+			let found = named::each(vec![name], &folders).into_iter();
+			let ends = found.flat_map(|(_, places)| places).map(End::File);
+			let _ = tell.send(Came::Ends(of, ends.collect()));
 		});
 	}
 
@@ -840,8 +972,65 @@ impl LedgerScreen {
 		if places.is_empty() {
 			return false;
 		}
-		self.open_one(places);
+		self.open_one(places.into_iter().map(End::File).collect());
 		true
+	}
+
+	/// The link at this place, or the sign behind one.
+	fn link_at(&self, at: Position) -> Option<&LinkAt> {
+		self.places.links.iter().find(|one| one.at.contains(at))
+	}
+
+	/// Opens a link that was clicked on, or copies where it leads.
+	fn follow(&mut self, link: &LinkAt) {
+		if link.is_sign {
+			let target = match &*link.goal {
+				Goal::Web(address) => address.clone(),
+				Goal::File(name) => {
+					let found = self.state.files.get(name);
+					match found.map(|it| &*it.places) {
+						Some([one]) => named::written(&one.file),
+						_ => name.clone(),
+					}
+				}
+			};
+			self.copy(&target);
+			return;
+		}
+		let is_again = self.followed.as_ref().is_some_and(|(when, goal)| {
+			when.elapsed() < DOUBLE && *goal == *link.goal
+		});
+		self.followed = Some((Instant::now(), (*link.goal).clone()));
+		if is_again {
+			return;
+		}
+		match &*link.goal {
+			Goal::Web(address) => self.open_page(address.clone()),
+			Goal::File(name) => {
+				let Some(root) = self.state.project() else {
+					return;
+				};
+				self.find_file(root.to_owned(), name.clone());
+			}
+		}
+	}
+
+	/// Shows a box at the link that the mouse is on.
+	fn show_card(&mut self, frame: &mut Frame<'_>, area: Rect) {
+		self.is_pointed_anew = false;
+		let on = self.pointer.and_then(|at| self.link_at(at)).cloned();
+		if let Some(link) = on.as_ref().filter(|_| !self.has_marked()) {
+			let same = |it: &&LinkAt| Arc::ptr_eq(&it.goal, &link.goal);
+			let last = self.places.links.iter().rfind(same);
+			let last = last.map_or(link.at, |it| it.at);
+			let at = Rect {
+				x: link.at.x,
+				..last
+			};
+			let (target, does) = links::about(&link.goal, &self.state.files);
+			draw_card(frame, area, &self.looks, at, (&target, &does));
+		}
+		self.hovered = on;
 	}
 
 	/// Does an act, and reads what it changed. Returns whether to go on.
@@ -854,8 +1043,8 @@ impl LedgerScreen {
 				self.find_named(root.clone(), texts.clone());
 				return true;
 			}
-			Act::File(place) => {
-				self.open_file(place.clone());
+			Act::Open(end) => {
+				self.open_end(end.clone());
 				return true;
 			}
 			Act::Copy(text) => {
@@ -944,6 +1133,7 @@ impl LedgerScreen {
 			&& self.option_at(at).is_none()
 			&& self.key_at(at).is_none()
 			&& self.copy_at(at).is_none()
+			&& self.link_at(at).is_none()
 	}
 
 	/// Takes what the mouse did where it marks text. Returns whether that was
@@ -978,14 +1168,29 @@ impl LedgerScreen {
 		(self.pressed, self.pressed_key) = (None, None);
 		self.opening = None;
 		if let Marked::Copy(text) = done {
-			self.copy(&text);
+			self.copy(&self.without_signs(&text));
 		}
 		true
+	}
+
+	/// Text of the screen without the signs that the view put behind links.
+	fn without_signs(&self, text: &str) -> String {
+		if self.places.links.is_empty() {
+			text.to_owned()
+		} else {
+			text.replace(links::SIGN, "")
+		}
 	}
 
 	/// Takes what the mouse did, on what is under it, and returns what is to be
 	/// done with the ledger.
 	fn mouse(&mut self, event: MouseEvent) -> Option<Act> {
+		self.pointer = Some(Position::new(event.column, event.row));
+		if event.kind == MouseEventKind::Moved {
+			let on = self.pointer.and_then(|at| self.link_at(at));
+			self.is_pointed_anew = on != self.hovered.as_ref();
+			return None;
+		}
 		if self.mark(event) {
 			return None;
 		}
@@ -1056,7 +1261,10 @@ impl LedgerScreen {
 		self.opening = None;
 		let mut trail = self.places.trail.iter();
 		let mut tabs = self.places.tabs.iter();
-		if let Some(option) = self.option_at(at) {
+		if self.link_at(at).is_some() {
+			// Also one in an option, which is not answered with by it.
+			self.opening = Some((at, self.state.selected_key()));
+		} else if let Some(option) = self.option_at(at) {
 			// What moved the option here may be the first click of a double
 			// one, a turn of the wheel or an agent: the person aimed at what
 			// was here before.
@@ -1101,6 +1309,12 @@ impl LedgerScreen {
 		if let Some(which) = self.copy_at(at) {
 			let is_it = self.state.selected_key() == before;
 			return is_it.then(|| self.state.copy_message(which)).flatten();
+		}
+		if let Some(link) = self.link_at(at).cloned() {
+			if self.state.selected_key() == before {
+				self.follow(&link);
+			}
+			return None;
 		}
 		if self.click_file(at) {
 			return None;
@@ -1168,8 +1382,9 @@ impl Screen for LedgerScreen {
 				self.state.told = told;
 				is_new = true;
 			}
+			self.look_for_files();
 		}
-		is_new | self.hear()
+		is_new | self.hear() | self.is_pointed_anew
 	}
 
 	fn take(&mut self, event: Event) -> Want {
@@ -1181,7 +1396,9 @@ impl Screen for LedgerScreen {
 		let act = match event {
 			// Windows reports a key's release as well.
 			Event::Key(key) if key.kind != KeyEventKind::Release => {
+				self.pointer = None;
 				let text = self.marking.text(&self.state.plain_texts());
+				let text = self.without_signs(&text);
 				let is_copy = key.code == KeyCode::Char('c')
 					&& key.modifiers.contains(KeyModifiers::CONTROL);
 				if self.marking.clear() && is_copy {
@@ -1233,6 +1450,7 @@ impl Screen for LedgerScreen {
 			self.keys_still = Instant::now();
 		}
 		self.places = places;
+		self.show_card(frame, area);
 		is_other
 	}
 
@@ -1565,6 +1783,218 @@ mod tests {
 			row,
 			modifiers: KeyModifiers::NONE,
 		}));
+	}
+
+	/// Moves the mouse to a place, with no button down.
+	fn point(screen: &mut LedgerScreen, (column, row): (u16, u16)) {
+		screen.take(Event::Mouse(MouseEvent {
+			kind: MouseEventKind::Moved,
+			column,
+			row,
+			modifiers: KeyModifiers::NONE,
+		}));
+	}
+
+	/// What the screen says when what it does beside itself has ended.
+	fn said(screen: &mut LedgerScreen) -> String {
+		let until = Instant::now() + Duration::from_secs(10);
+		loop {
+			screen.turn(true);
+			let notice = screen.state.notice.clone().unwrap_or_default().0;
+			if !notice.ends_with('…') || Instant::now() > until {
+				return notice;
+			}
+			thread::sleep(Duration::from_millis(5));
+		}
+	}
+
+	/// A screen with a decision that has links in its title and in an option,
+	/// in a project with a file.
+	fn with_links(is_beside: bool) -> (TempDir, LedgerScreen, Rect) {
+		let folder = tempfile::tempdir().expect("a folder can be made");
+		let root = folder.path().join("app");
+		fs::create_dir_all(root.join("docs")).expect("it is made");
+		fs::write(root.join("docs/plan.md"), "a\n").expect("it is written");
+		let root = root.canonicalize().expect("it is there");
+		let root = named::written(&root);
+		let database = folder.path().join("ledger.db");
+		let project = Project {
+			root: root.clone(),
+			remote: None,
+		};
+		let options = ["As [shop](https://bank.test/a) has it".to_owned()];
+		let title = "Go by [the plan](docs/plan.md:7), and docs/plan.md?";
+		Ledger::open(&database)
+			.expect("it opens")
+			.open_decision(&project, None, title, &options)
+			.expect("it is recorded");
+		let mut screen = LedgerScreen::new(
+			database,
+			folder.path().join("view.toml"),
+			Some(root),
+			false,
+		);
+		screen.clip = no_clip;
+		screen.browse = |_| Ok(());
+		screen.show(&an_id(&screen), None);
+		let size = if is_beside { (120, 24) } else { (80, 24) };
+		let area = Rect::new(0, 0, size.0, size.1);
+		let until = Instant::now() + Duration::from_secs(10);
+		while screen.state.files.is_empty() && Instant::now() < until {
+			screen.turn(true);
+			thread::sleep(Duration::from_millis(5));
+		}
+		show(&mut screen, size, area);
+		(folder, screen, area)
+	}
+
+	/// The first place of the link or the sign with this target.
+	fn place_of(
+		screen: &LedgerScreen,
+		target: &str,
+		is_sign: bool,
+	) -> (u16, u16) {
+		let mut links = screen.places.links.iter();
+		let one = links.find(|it| {
+			let (Goal::Web(to) | Goal::File(to)) = &*it.goal;
+			to == target && it.is_sign == is_sign
+		});
+		let at = one.expect("it is there").at;
+		(at.x, at.y)
+	}
+
+	/// The link shows its words, says where it leads while the mouse is on it,
+	/// and moves nothing by that.
+	#[test]
+	fn a_link_says_where_it_leads() {
+		for is_beside in [true, false] {
+			let (_folder, mut screen, area) = with_links(is_beside);
+			let size = (area.width, area.height);
+			let before = lines(&show(&mut screen, size, area));
+			let window = before.join("\n");
+			assert!(window.contains("the plan⧉, and"), "{window}");
+			assert!(window.contains("As shop⧉ has it"), "{window}");
+			assert!(!window.contains("]("), "{window}");
+			let web = place_of(&screen, "https://bank.test/a", false);
+			point(&mut screen, web);
+			assert!(screen.turn(true), "it is drawn anew");
+			let on = lines(&show(&mut screen, size, area));
+			let beneath = usize::from(web.1) + 1;
+			assert_eq!(on[..beneath], before[..beneath]);
+			let window = on.join("\n");
+			assert!(on[beneath].contains('┌'), "{window}");
+			assert!(on[beneath + 1].contains("https://bank.test/a"));
+			assert!(window.contains("opens in your browser · ⧉ copies it"));
+			let file = place_of(&screen, "docs/plan.md:7", false);
+			point(&mut screen, file);
+			let window = lines(&show(&mut screen, size, area)).join("\n");
+			assert!(window.contains("│ docs/plan.md:7 "), "{window}");
+			point(&mut screen, (0, 0));
+			assert!(screen.turn(true), "the box goes");
+			assert_eq!(lines(&show(&mut screen, size, area)), before);
+			point(&mut screen, (1, 0));
+			assert!(!screen.turn(true), "nothing changed");
+		}
+	}
+
+	/// A click on a link opens it and one on its sign copies where it leads;
+	/// neither answers with the option that they are in.
+	#[test]
+	fn a_link_is_opened_and_copied_by_a_click() {
+		let (_folder, mut screen, _) = with_links(true);
+		let click = |screen: &mut LedgerScreen, at| {
+			mouse(screen, MouseEventKind::Down, at);
+			mouse(screen, MouseEventKind::Up, at);
+		};
+		thread::sleep(SURPRISE);
+		let web = place_of(&screen, "https://bank.test/a", false);
+		click(&mut screen, web);
+		assert_eq!(said(&mut screen), "Opened https://bank.test/a");
+		screen.state.notice = None;
+		click(&mut screen, web);
+		assert_eq!(said(&mut screen), "", "the second of a double click");
+		let sign = place_of(&screen, "https://bank.test/a", true);
+		click(&mut screen, sign);
+		assert_eq!(said(&mut screen), "Copied.");
+		let contents = screen.state.contents().expect("a ledger");
+		assert!(contents.items.iter().all(|item| item.is_outstanding()
+			&& !matches!(
+				&item.kind,
+				ItemKind::Decision {
+					answer: Some(_),
+					..
+				}
+			)));
+		screen.followed = None;
+		screen.browse = |_| Err("there is no browser".to_owned());
+		click(&mut screen, web);
+		assert_eq!(
+			said(&mut screen),
+			"Not opened: there is no browser. The address is copied instead."
+		);
+	}
+
+	/// A name with a space or a bracket is one name, and no word of it another
+	/// file's; a ticket's own address is opened by the key too.
+	#[test]
+	fn a_link_opens_the_file_of_its_very_name() {
+		let (folder, mut screen, area) = with_links(true);
+		let root = PathBuf::from(screen.state.project().expect("one"));
+		for name in ["my notes.md", "notes.md", "[slug].tsx"] {
+			fs::write(root.join(name), "a\n").expect("it is written");
+		}
+		fs::write(root.join("own"), "").expect("it is written");
+		// An editor that is not there: which file it is, is said all the same.
+		let none = "[open]\neditor = \"/nowhere/editor\"\n";
+		fs::write(folder.path().join("view.toml"), none).expect("written");
+		for (name, shown) in [
+			("my notes.md", "my notes.md not opened"),
+			("[slug].tsx", "[slug].tsx not opened"),
+			("gone.md", "No file of the project is named here."),
+		] {
+			screen.find_file(
+				root.to_string_lossy().into_owned(),
+				name.to_owned(),
+			);
+			let words = said(&mut screen);
+			assert!(words.starts_with(shown), "{name}: {words}");
+		}
+		let project = Project {
+			root: root.to_string_lossy().into_owned(),
+			remote: None,
+		};
+		let ticket = crate::store::NewTicket {
+			tracker: "jira".to_owned(),
+			id: "A-1".to_owned(),
+			title: "One".to_owned(),
+			url: Some("https://x.test/7".to_owned()),
+			status: String::new(),
+			is_open: true,
+		};
+		Ledger::open(&folder.path().join("ledger.db"))
+			.expect("it opens")
+			.track_ticket(&project, None, &ticket)
+			.expect("it is recorded");
+		screen.show("jira A-1", None);
+		show(&mut screen, (area.width, area.height), area);
+		press(&mut screen, KeyCode::Char('o'));
+		assert_eq!(said(&mut screen), "Opened https://x.test/7");
+	}
+
+	/// By a key one is asked which, and what is copied has no signs.
+	#[test]
+	fn links_are_opened_by_a_key_and_copied_without_signs() {
+		let (_folder, mut screen, area) = with_links(true);
+		press(&mut screen, KeyCode::Char('o'));
+		assert_eq!(said(&mut screen), "");
+		let size = (area.width, area.height);
+		let window = lines(&show(&mut screen, size, area)).join("\n");
+		assert!(window.contains("Which one?"), "{window}");
+		assert!(window.contains("1 https://bank.test/a"), "{window}");
+		assert!(window.contains("2 docs/plan.md:7"), "{window}");
+		press(&mut screen, KeyCode::Char('1'));
+		assert_eq!(said(&mut screen), "Opened https://bank.test/a");
+		assert_eq!(screen.without_signs("the plan⧉, and"), "the plan, and");
 	}
 
 	/// Dragging over an option copies it and gives no answer; Ctrl-C copies

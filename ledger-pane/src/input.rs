@@ -204,15 +204,24 @@ pub struct TicketRequest {
 }
 
 /// Whether text is an `https` address that leads to the host it reads as
-/// leading to. Nothing may stand before an `@` there, and a backslash is
+/// leading to; see [`is_plain_web`].
+pub(crate) fn is_plain_https(address: &str) -> bool {
+	let scheme = address.split_once("://").map_or("", |(scheme, _)| scheme);
+	scheme.eq_ignore_ascii_case("https") && is_plain_web(address)
+}
+
+/// Whether text is an `http` or `https` address that leads to the host it reads
+/// as leading to. Nothing may stand before an `@` there, and a backslash is
 /// refused because programs differ on whether it ends the host. The parser
 /// alone is not enough: it finds a host in `https:///x.test`.
-pub(crate) fn is_plain_https(address: &str) -> bool {
+pub(crate) fn is_plain_web(address: &str) -> bool {
 	let Some((scheme, rest)) = address.split_once("://") else {
 		return false;
 	};
 	let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-	scheme.eq_ignore_ascii_case("https")
+	["http", "https"]
+		.iter()
+		.any(|it| scheme.eq_ignore_ascii_case(it))
 		&& !authority.is_empty()
 		&& !authority.contains('@')
 		&& !address.contains('\\')

@@ -4,9 +4,13 @@ use std::mem;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
-use super::{Click, Details, Named, Pieces, item_row, lines_of, piece, width};
+use super::{
+	Click, Details, Named, Pieces, item_row, lines_of, linked, piece, titled,
+	width,
+};
 use crate::{
 	item::{Contents, GONE, ItemKind, Question, Speaker},
+	links::{Files, has_any},
 	text::{age, day_label, plain, plain_line},
 	view::{
 		looks::Tag,
@@ -89,7 +93,7 @@ pub(super) fn row(
 	}
 	let mark = if is_late { Tag::Error } else { tag };
 	note.push(piece(said.join(" · "), Some(mark)));
-	let title = plain_line(first(question));
+	let title = titled(first(question));
 	item_row((sign, tag), &question.id, &title, note, room)
 }
 
@@ -100,9 +104,9 @@ fn first(question: &Question) -> &str {
 
 /// How many of the first lines of [`details`] the row of a question gives
 /// already.
-pub(super) fn known(question: &Question, room: usize) -> usize {
+pub(super) fn known(question: &Question, files: &Files, room: usize) -> usize {
 	let title = plain(first(question));
-	if title.contains('\n') {
+	if title.contains('\n') || has_any(&title, files) {
 		return 2;
 	}
 	// What copies the question stands before the empty line after it.
@@ -131,7 +135,7 @@ pub(super) fn details(
 		piece(format!("  {stands}"), Some(Tag::Muted)),
 	]];
 	lines.push(Vec::new());
-	lines.extend(lines_of(&plain(first(question)), None, room));
+	lines.extend(linked(&plain(first(question)), None, room, &state.files));
 	lines.push(Vec::new());
 	let mut newest = None;
 	let mut named = Vec::new();
@@ -164,7 +168,7 @@ pub(super) fn details(
 				click: Click::Copy(at),
 			});
 		}
-		lines.extend(lines_of(&plain(&one.words), None, room));
+		lines.extend(linked(&plain(&one.words), None, room, &state.files));
 		lines.push(Vec::new());
 	}
 	// Where one has just read an answer, it is said how to answer back.

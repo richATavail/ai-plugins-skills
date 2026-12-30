@@ -28,6 +28,7 @@ use crate::{
 		Batch, Contents, Item, ItemKind, Outcome, ProjectSummary, Question,
 		Said, Settlement,
 	},
+	links::{self, Files},
 	named::Place as FilePlace,
 	store::Target,
 	text::{named_after, now, plain, plain_line, trim},
@@ -369,8 +370,8 @@ pub(crate) enum Mode {
 	TakingBack(String, Vec<String>),
 	/// It is asked which open chat gets decisions of one that is closed.
 	Giving(Box<Giving>),
-	/// It is asked which of these files is to be opened.
-	Choosing(Vec<FilePlace>),
+	/// It is asked which of these is to be opened.
+	Choosing(Vec<End>),
 	/// It is asked what to do with the answers held, before the view ends.
 	Leaving,
 }
@@ -390,6 +391,25 @@ pub(crate) struct Giving {
 	pub(crate) is_all: bool,
 	/// The chats that are open, by the digits that choose them.
 	pub(crate) chats: Vec<Chat>,
+}
+
+/// What a link leads to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum End {
+	/// A web page, by its address.
+	Web(String),
+	/// A place in a file.
+	File(FilePlace),
+}
+
+impl End {
+	/// Its name for the person.
+	pub(crate) fn shown(&self) -> String {
+		match self {
+			Self::Web(address) => links::Goal::address(address),
+			Self::File(place) => place.shown(),
+		}
+	}
 }
 
 /// Something to be done to the ledger, or with the view.
@@ -419,10 +439,10 @@ pub(crate) enum Act {
 	Give(String, Vec<String>, String, Chat, String),
 	/// To put this text on the clipboard.
 	Copy(String),
-	/// To open a file that these texts of the project's name, or to ask which.
+	/// To open what these texts of the project's lead to, or to ask which.
 	Named(String, Vec<String>),
-	/// To open this one.
-	File(FilePlace),
+	/// To open this.
+	Open(End),
 	/// To put down a question of the project's: where it goes, its words, and
 	/// whether it is urgent. Then comes who gets it, in a sentence.
 	Ask(String, Goes, (String, bool), String),
@@ -528,6 +548,8 @@ pub(crate) struct State {
 	drawn: Option<Key>,
 	/// What the tracker said of the selected ticket.
 	pub(crate) told: Option<Rc<Told>>,
+	/// The files that the selected item names, as far as they were found by now.
+	pub(crate) files: Files,
 	/// Whether the details are beside the list, where the person said so with a
 	/// key; else the settings and the width decide.
 	pub(crate) is_side: Option<bool>,
@@ -715,6 +737,7 @@ impl State {
 			surprised: None,
 			is_refused: false,
 			told: None,
+			files: Files::new(),
 			drawn: None,
 			is_side: None,
 			is_folded: true,
@@ -1530,6 +1553,20 @@ impl State {
 		texts
 	}
 
+	/// The same, with what else the details show of what somebody wrote: a
+	/// ticket's address, and an answer that is held.
+	fn all_texts(&self) -> Vec<String> {
+		let mut texts = self.texts();
+		match self.item().map(|item| &item.kind) {
+			Some(ItemKind::Ticket { url, .. }) => texts.extend(url.clone()),
+			Some(ItemKind::Decision {
+				held: Some(held), ..
+			}) => texts.push(held.said.text().to_owned()),
+			_ => {}
+		}
+		texts
+	}
+
 	/// `y`: copies the newest message of a question, or all texts of an item.
 	fn copy(&self) -> Option<Act> {
 		let mut texts = self.texts();
@@ -1596,22 +1633,39 @@ impl State {
 	/// The same texts as the screen shows them, but for how their lines are
 	/// broken to fit.
 	pub(crate) fn plain_texts(&self) -> Vec<String> {
-		self.texts().iter().map(|text| plain(text)).collect()
+		let texts = self.plain_whole().into_iter();
+		texts.map(|it| links::laid(&it, &self.files).0).collect()
 	}
 
-	/// Whether the selected item may name a file, by how its words are written.
-	pub(crate) fn may_name_one(&self) -> bool {
-		let texts = self.texts();
+	/// The same texts, without the signs behind links.
+	pub(crate) fn plain_whole(&self) -> Vec<String> {
+		self.all_texts().iter().map(|text| plain(text)).collect()
+	}
+
+	/// The key that opens what the selected item leads to, as it is named, if
+	/// it may lead to anything by how its words are written.
+	pub(crate) fn may_open(&self) -> Option<&'static str> {
+		let texts = self.all_texts();
+		let none = Files::new();
+		if texts.iter().any(|text| links::has_any(text, &none)) {
+			return Some("o open a link");
+		}
 		let mut words = texts.iter().flat_map(|it| it.split_whitespace());
-		words.any(crate::named::may_be_one)
+		words
+			.any(crate::named::may_be_one)
+			.then_some("o open a file")
 	}
 
-	/// Asks which of these files is to be opened, unless something else has the
-	/// keyboard by now.
-	pub(crate) fn choose_file(&mut self, places: Vec<FilePlace>) {
+	/// Asks which of these is to be opened, unless something else has the
+	/// keyboard.
+	pub(crate) fn choose_end(&mut self, ends: Vec<End>) {
 		if self.mode == Mode::List {
 			self.notice = None;
-			self.mode = Mode::Choosing(places);
+			self.mode = Mode::Choosing(ends);
+		} else {
+			let words = "It leads to several files: click on it again once \
+			             you are done here, to pick one.";
+			self.notice = Some((words.to_owned(), true));
 		}
 	}
 
@@ -1619,12 +1673,12 @@ impl State {
 	fn reopen(&mut self) -> Option<Act> {
 		if self.question().is_some() {
 			let root = self.project()?.to_owned();
-			return Some(Act::Named(root, self.texts()));
+			return Some(Act::Named(root, self.all_texts()));
 		}
 		let item = self.item()?.clone();
 		let root = self.project()?.to_owned();
 		if item.is_outstanding() {
-			return Some(Act::Named(root, self.texts()));
+			return Some(Act::Named(root, self.all_texts()));
 		}
 		let Some(key) = ticket_key(&item) else {
 			return Some(Act::Reopen(root, item.id));
@@ -2142,14 +2196,14 @@ impl State {
 				};
 				Some(Act::Give(giving.root, ids, giving.from, chat, name))
 			}
-			Mode::Choosing(places) => {
-				let place = match key.code {
+			Mode::Choosing(ends) => {
+				let end = match key.code {
 					KeyCode::Char(digit @ '1'..='9') => {
-						places.get(digit as usize - '1' as usize)
+						ends.get(digit as usize - '1' as usize)
 					}
 					_ => None,
 				};
-				let act = place.map(|place| Act::File(place.clone()));
+				let act = end.map(|end| Act::Open(end.clone()));
 				if act.is_some() || key.code == KeyCode::Esc {
 					self.mode = Mode::List;
 				}

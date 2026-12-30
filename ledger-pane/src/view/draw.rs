@@ -1,7 +1,7 @@
 //! Drawing the view. It only shows what the state holds, and says where on
 //! the screen it put what, for the mouse and the next key to go by.
 
-use std::mem;
+use std::{mem, sync::Arc};
 
 use ratatui::{
 	Frame,
@@ -9,6 +9,7 @@ use ratatui::{
 	layout::{Position, Rect},
 	style::Style,
 	text::{Line, Span},
+	widgets::Clear,
 };
 
 use super::{
@@ -16,13 +17,14 @@ use super::{
 	field::{Field, Laid},
 	looks::{Layout, Looks, Mistake, Tag},
 	state::{
-		Count, Held, Mode, NUMBERED, Place, Row, Seen, State, Tab, Writing,
-		count_of, is_held, project_name, reply_number,
+		Count, End, Held, Mode, NUMBERED, Place, Row, Seen, State, Tab,
+		Writing, count_of, is_held, project_name, reply_number,
 	},
-	wrap::{cut, width, wrap},
+	wrap::{cut, width, wrap, wrap_at},
 };
 use crate::{
 	item::{Batch, Contents, GONE, Item, ItemKind},
+	links::{self, Files, Goal, has_any, labels},
 	text::{day_label, plain, plain_line},
 };
 
@@ -63,6 +65,20 @@ pub(crate) struct Places {
 	pub(crate) copies: Vec<(Rect, usize)>,
 	/// Where a line is drawn before the details beneath a row.
 	pub(crate) guide: Option<Rect>,
+	/// Where links are, and the signs that copy them. One that goes on over a
+	/// line's end has several places.
+	pub(crate) links: Vec<LinkAt>,
+}
+
+/// Where a link is on the screen, or the sign behind it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinkAt {
+	/// The place.
+	pub(crate) at: Rect,
+	/// Where it leads. All places of one link share it.
+	pub(crate) goal: Arc<Goal>,
+	/// Whether this is the sign, which copies.
+	pub(crate) is_sign: bool,
 }
 
 impl Places {
@@ -121,16 +137,31 @@ impl Details {
 }
 
 /// A line being put together, of texts each with its marks.
-type Pieces = Vec<(String, Vec<Tag>)>;
+type Pieces = Vec<Piece>;
+
+/// A part of a line.
+#[derive(Debug, Clone, Default)]
+struct Piece {
+	/// Its text.
+	text: String,
+	/// Its marks.
+	marks: Vec<Tag>,
+	/// Where it leads as a link, and whether it is the sign behind one.
+	link: Option<(Arc<Goal>, bool)>,
+}
 
 /// A piece with one mark, or none.
-fn piece(text: impl Into<String>, mark: Option<Tag>) -> (String, Vec<Tag>) {
-	(text.into(), mark.into_iter().collect())
+fn piece(text: impl Into<String>, mark: Option<Tag>) -> Piece {
+	Piece {
+		text: text.into(),
+		marks: mark.into_iter().collect(),
+		link: None,
+	}
 }
 
 /// How many columns pieces take.
 fn pieces_width(pieces: &Pieces) -> usize {
-	pieces.iter().map(|(text, _)| width(text)).sum()
+	pieces.iter().map(|one| width(&one.text)).sum()
 }
 
 /// A part of the screen, drawn on line by line.
@@ -143,6 +174,8 @@ struct Part<'a, 'f> {
 	area: Tag,
 	/// Where it is.
 	at: Rect,
+	/// The links that were drawn on it.
+	links: Vec<LinkAt>,
 }
 
 impl Part<'_, '_> {
@@ -160,11 +193,29 @@ impl Part<'_, '_> {
 		let ground = self.looks.style(self.area, marks);
 		let spans: Vec<Span<'_>> = pieces
 			.iter()
-			.map(|(text, own)| {
-				let all: Vec<Tag> = own.iter().chain(marks).copied().collect();
-				Span::styled(text, self.looks.style(self.area, &all))
+			.map(|one| {
+				let own = one.marks.iter().chain(marks);
+				let all: Vec<Tag> = own.copied().collect();
+				Span::styled(&*one.text, self.looks.style(self.area, &all))
 			})
 			.collect();
+		let mut from = at.x;
+		for one in pieces {
+			let wide = u16::try_from(width(&one.text)).unwrap_or(u16::MAX);
+			if let Some((goal, is_sign)) = &one.link {
+				let place = Rect {
+					x: from,
+					width: wide,
+					..at
+				};
+				self.links.push(LinkAt {
+					at: place.intersection(at),
+					goal: Arc::clone(goal),
+					is_sign: *is_sign,
+				});
+			}
+			from = from.saturating_add(wide);
+		}
 		self.frame.buffer_mut().set_style(at, ground);
 		self.frame
 			.render_widget(Line::from(spans).style(Style::new()), at);
@@ -296,7 +347,7 @@ fn item_note(item: &Item, room: usize) -> Pieces {
 			settlement: Some(settled),
 			..
 		} => {
-			let words = settled.words.as_deref().map(plain_line);
+			let words = settled.words.as_deref().map(titled);
 			let words = words.filter(|words| !words.is_empty());
 			let word = settled.outcome.as_str().to_owned();
 			(words.unwrap_or(word), Tag::Done)
@@ -304,7 +355,7 @@ fn item_note(item: &Item, room: usize) -> Pieces {
 		ItemKind::Decision {
 			held: Some(held), ..
 		} => {
-			let words = plain_line(held.said.text());
+			let words = titled(held.said.text());
 			if held.stands {
 				(format!("→ {words}"), Tag::Answered)
 			} else {
@@ -315,7 +366,7 @@ fn item_note(item: &Item, room: usize) -> Pieces {
 			answer: Some(answer),
 			..
 		} => {
-			let words = plain_line(answer.said.text());
+			let words = titled(answer.said.text());
 			(format!("answered: {words}"), Tag::Answered)
 		}
 		ItemKind::Decision { .. } => return Vec::new(),
@@ -358,7 +409,7 @@ fn item_mark(item: &Item) -> (&'static str, Tag) {
 
 /// An item's row, on as many lines as its title takes.
 fn item_lines(item: &Item, room: usize) -> Vec<Pieces> {
-	let title = plain_line(&item.title);
+	let title = titled(&item.title);
 	let note = item_note(item, room);
 	item_row(item_mark(item), &item.name(), &title, note, room)
 }
@@ -471,9 +522,60 @@ fn lines_of(text: &str, mark: Option<Tag>, room: usize) -> Vec<Pieces> {
 		.collect()
 }
 
+/// Text in as many lines as it takes, all with one mark, and its links with
+/// theirs.
+fn linked(
+	text: &str,
+	mark: Option<Tag>,
+	room: usize,
+	files: &Files,
+) -> Vec<Pieces> {
+	let (text, links) = links::laid(text, files);
+	let lines = wrap_at(&text, room).into_iter();
+	lines
+		.map(|line| {
+			let mut pieces = Pieces::new();
+			let mut from = line.start;
+			for link in &links {
+				let (start, end) =
+					(link.range.start.max(from), link.range.end.min(line.end));
+				if start >= end {
+					continue;
+				}
+				if from < start {
+					pieces.push(piece(&text[from..start], mark));
+				}
+				let mut own = piece(&text[start..end], mark);
+				own.marks.push(if link.is_sign {
+					Tag::Muted
+				} else {
+					Tag::Link
+				});
+				own.link = Some((Arc::clone(&link.goal), link.is_sign));
+				pieces.push(own);
+				from = end;
+			}
+			if from < line.end || pieces.is_empty() {
+				pieces.push(piece(&text[from..line.end], mark));
+			}
+			pieces
+		})
+		.collect()
+}
+
+/// A title as a row of the list has it: on one line, and its links by their
+/// words, since a click there selects.
+fn titled(text: &str) -> String {
+	labels(&plain_line(text))
+}
+
 /// A decision's options, each at the digit that answers with it, and each line
 /// with the place of its option among them.
-fn option_lines(options: &[String], room: usize) -> Vec<(Pieces, usize)> {
+fn option_lines(
+	options: &[String],
+	room: usize,
+	files: &Files,
+) -> Vec<(Pieces, usize)> {
 	let mut lines = Vec::new();
 	let more = (String::from("Something else…"), Some(reply_number(options)));
 	let numbered = options.iter().enumerate().map(|(at, option)| {
@@ -482,8 +584,9 @@ fn option_lines(options: &[String], room: usize) -> Vec<(Pieces, usize)> {
 	for (at, (text, number)) in numbered.chain([more]).enumerate() {
 		let digit = number.map_or_else(|| "·".to_owned(), |n| n.to_string());
 		let mut lead = piece(format!(" {digit}  "), Some(Tag::Heading));
-		for text in wrap(&text, room.saturating_sub(4)) {
-			lines.push((vec![lead, piece(text, None)], at));
+		for mut line in linked(&text, None, room.saturating_sub(4), files) {
+			line.insert(0, lead);
+			lines.push((line, at));
 			lead = piece("    ", None);
 		}
 	}
@@ -491,7 +594,12 @@ fn option_lines(options: &[String], room: usize) -> Vec<(Pieces, usize)> {
 }
 
 /// What a tracker said of a ticket, or why it did not.
-fn told_lines(tracker: &str, told: &Told, room: usize) -> Vec<Pieces> {
+fn told_lines(
+	tracker: &str,
+	told: &Told,
+	room: usize,
+	files: &Files,
+) -> Vec<Pieces> {
 	let tracker = plain_line(tracker);
 	match told {
 		Told::Asking => {
@@ -501,7 +609,7 @@ fn told_lines(tracker: &str, told: &Told, room: usize) -> Vec<Pieces> {
 			lines_of(&format!("{tracker}: {why}"), Some(Tag::Error), room)
 		}
 		Told::Text(printed) => {
-			let mut lines = lines_of(&printed.text, None, room);
+			let mut lines = linked(&printed.text, None, room, files);
 			let is_long = lines.len() > TOLD_MOST;
 			lines.truncate(TOLD_MOST);
 			if is_long || printed.is_cut {
@@ -519,6 +627,7 @@ fn detail_lines(
 	item: &Item,
 	contents: &Contents,
 	(told, is_left): (Option<&Told>, bool),
+	files: &Files,
 	room: usize,
 ) -> Details {
 	let (_, tag) = item_mark(item);
@@ -535,7 +644,7 @@ fn detail_lines(
 	};
 	lines[0].push(piece(format!("  {standing}"), Some(Tag::Muted)));
 	lines.push(Vec::new());
-	lines.extend(lines_of(&plain(&item.title), None, room));
+	lines.extend(linked(&plain(&item.title), None, room, files));
 	lines.push(Vec::new());
 	let muted = |text: &str| lines_of(text, Some(Tag::Muted), room);
 	let who = if item.raiser.is_claude() {
@@ -554,12 +663,12 @@ fn detail_lines(
 		} => {
 			if let Some(settled) = settlement {
 				if let Some(words) = &settled.words {
-					lines.extend(lines_of(&plain(words), None, room));
+					lines.extend(linked(&plain(words), None, room, files));
 					lines.push(Vec::new());
 				}
 			} else {
 				first = lines.len();
-				for (line, at) in option_lines(options, room) {
+				for (line, at) in option_lines(options, room, files) {
 					lines.push(line);
 					chosen.push(at);
 				}
@@ -576,7 +685,8 @@ fn detail_lines(
 					)
 				};
 				lines.extend(lines_of(head, Some(mark), room));
-				lines.extend(lines_of(&plain(held.said.text()), None, room));
+				let words = plain(held.said.text());
+				lines.extend(linked(&words, None, room, files));
 				lines.push(Vec::new());
 			}
 			if let Some(answer) = answer {
@@ -585,7 +695,8 @@ fn detail_lines(
 					"You answered, {day}, and {who} has yet to settle it:"
 				);
 				lines.extend(lines_of(&head, Some(Tag::Answered), room));
-				lines.extend(lines_of(&plain(answer.said.text()), None, room));
+				let words = plain(answer.said.text());
+				lines.extend(linked(&words, None, room, files));
 				lines.push(Vec::new());
 			}
 			if is_left {
@@ -616,7 +727,7 @@ fn detail_lines(
 				lines.extend(muted(&format!("Last heard: {}", plain(&said))));
 			}
 			if let Some(url) = url {
-				lines.extend(lines_of(&plain_line(url), None, room));
+				lines.extend(linked(&plain_line(url), None, room, files));
 			}
 		}
 	}
@@ -635,7 +746,7 @@ fn detail_lines(
 		&& let Some(told) = told
 	{
 		lines.push(Vec::new());
-		lines.extend(told_lines(tracker, told, room));
+		lines.extend(told_lines(tracker, told, room, files));
 	}
 	Details {
 		lines,
@@ -799,9 +910,7 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 				if question.bead.is_none() {
 					keys.push("p make a bead");
 				}
-				if state.may_name_one() {
-					keys.push("o open a file");
-				}
+				keys.extend(state.may_open());
 			} else {
 				keys.push("enter open");
 			}
@@ -821,10 +930,8 @@ fn keys(state: &State, is_side: bool) -> Vec<&'static str> {
 			if state.item().is_some() && state.moving.is_none() {
 				keys.push("m move");
 			}
-			if state.item().is_some_and(Item::is_outstanding)
-				&& state.may_name_one()
-			{
-				keys.push("o open a file");
+			if state.item().is_some_and(Item::is_outstanding) {
+				keys.extend(state.may_open());
 			}
 			if state.tab == Tab::Questions && state.project().is_some() {
 				// What the tab is for comes before all that every tab has.
@@ -961,7 +1068,7 @@ const HELP: [(&str, &str); 20] = [
 	("1 to 9", "answer the decision with that option"),
 	("r", "resolve the decision, or mark the ticket done"),
 	("d", "drop the decision, or stop tracking the ticket"),
-	("o", "open a file it names, or again what is done"),
+	("o", "open its link or file, or again what is done"),
 	("m", "take up an item, or put it here; x lets go"),
 	("b", "hold your answers in a batch, or send them all"),
 	("w", "take back an answer held, or all in that place"),
@@ -1077,16 +1184,18 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 					item,
 					contents,
 					(told, state.is_left(item)),
+					&state.files,
 					room,
 				);
 				// The row gives its name already, and its title when that has
-				// no lines of its own.
+				// no lines of its own, and no link to click on.
 				let title = plain(&item.title);
-				let known = if title.contains('\n') {
-					2
-				} else {
-					3 + lines_of(&title, None, room).len()
-				};
+				let known =
+					if title.contains('\n') || has_any(&title, &state.files) {
+						2
+					} else {
+						3 + lines_of(&title, None, room).len()
+					};
 				let own = details.lines.drain(..).skip(known);
 				// Where the options are among the list's lines instead.
 				// Without any, there may be fewer lines before them than known.
@@ -1101,7 +1210,7 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 				(row, state.is_open && !places.seen.is_side)
 			{
 				let room = room.saturating_sub(7);
-				let known = questions::known(question, room);
+				let known = questions::known(question, &state.files, room);
 				let own = questions::details(question, state, room);
 				let among = lines.len();
 				let moved = |line: usize| {
@@ -1155,6 +1264,7 @@ fn draw_list(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 			let at = part.text_at(y, 6, &text);
 			places.options.extend(at.map(|at| (at, option)));
 		}
+		places.links.append(&mut part.links);
 		if *is_detail {
 			let own = part.row(y).map(|row| Rect {
 				width: row.width.min(6),
@@ -1209,7 +1319,13 @@ fn draw_detail(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 		questions::details(question, state, room)
 	} else if let Some((item, contents)) = state.item().zip(state.contents()) {
 		let told = state.told.as_deref();
-		detail_lines(item, contents, (told, state.is_left(item)), room)
+		detail_lines(
+			item,
+			contents,
+			(told, state.is_left(item)),
+			&state.files,
+			room,
+		)
 	} else {
 		return;
 	};
@@ -1227,6 +1343,7 @@ fn draw_detail(part: &mut Part<'_, '_>, state: &State, places: &mut Places) {
 		line.insert(0, piece("  ", None));
 		part.line(y + 1, &line, &[]);
 	}
+	places.links.append(&mut part.links);
 	if let Some(item) = state.item() {
 		places.note_asked(item);
 	}
@@ -1281,14 +1398,19 @@ fn field_box(state: &State, names: &[String], room: usize) -> Option<Typed> {
 				at: None,
 			})
 		}
-		Mode::Choosing(places) => {
-			let mut lines = vec!["Which file?".to_owned()];
-			for (at, place) in places.iter().take(9).enumerate() {
-				let words =
-					format!("{} {}", at + 1, plain_line(&place.shown()));
+		Mode::Choosing(ends) => {
+			let is_file = |end: &End| matches!(end, End::File(_));
+			let asks = if ends.iter().all(is_file) {
+				"Which file?"
+			} else {
+				"Which one?"
+			};
+			let mut lines = vec![asks.to_owned()];
+			for (at, end) in ends.iter().take(9).enumerate() {
+				let words = format!("{} {}", at + 1, plain_line(&end.shown()));
 				lines.push(cut(&words, room));
 			}
-			if places.len() > 9 {
+			if ends.len() > 9 {
 				let words = "There are more: click on the name of one.";
 				lines.extend(wrap(words, room));
 			}
@@ -1433,6 +1555,7 @@ fn draw_field(
 		looks,
 		area: Tag::Field,
 		at: below,
+		links: Vec::new(),
 	};
 	part.clear();
 	if is_typed {
@@ -1540,6 +1663,7 @@ pub(crate) fn draw(
 				looks,
 				area,
 				at,
+				links: Vec::new(),
 			});
 		};
 	places.seen.is_side = state.is_side.unwrap_or(match looks.layout {
@@ -1589,6 +1713,7 @@ pub(crate) fn draw(
 			looks,
 			area: Tag::List,
 			at: body,
+			links: Vec::new(),
 		};
 		draw_list(&mut part, state, &mut places);
 		return places;
@@ -1623,9 +1748,84 @@ pub(crate) fn draw(
 		looks,
 		area: Tag::Detail,
 		at: beside,
+		links: Vec::new(),
 	};
 	draw_detail(&mut part, state, &mut places);
 	places
+}
+
+/// The most lines of a target that the box at a link shows.
+const CARD_MOST: usize = 5;
+
+/// Draws a box beneath a link that says where it leads, or above it where
+/// there is no room beneath: over the view, so that nothing moves.
+pub(crate) fn draw_card(
+	frame: &mut Frame<'_>,
+	all: Rect,
+	looks: &Looks,
+	link: Rect,
+	(target, does): (&str, &str),
+) {
+	let widest = usize::from(all.width).saturating_sub(4).min(76);
+	if widest < 10 {
+		return;
+	}
+	let mut lines = wrap(&plain_line(target), widest);
+	if lines.len() > CARD_MOST {
+		lines.truncate(CARD_MOST);
+		if let Some(last) = lines.last_mut() {
+			// It ends so by itself where it takes the whole line.
+			let whole = format!("{last} …");
+			*last = cut(&whole, widest);
+		}
+	}
+	let rest = wrap(&format!("{does} · {} copies it", links::SIGN), widest);
+	let wide = lines.iter().chain(&rest).map(|line| width(line)).max();
+	let size = |count: usize| u16::try_from(count).unwrap_or(u16::MAX);
+	let wide = size(wide.unwrap_or(0) + 4);
+	let high = size(lines.len() + rest.len() + 2);
+	let y = if link.bottom() + high <= all.bottom() {
+		link.bottom()
+	} else if link.y >= all.y + high {
+		link.y - high
+	} else {
+		return;
+	};
+	let at = Rect {
+		x: link.x.min(all.right() - wide).max(all.x),
+		y,
+		width: wide,
+		height: high,
+	};
+	frame.render_widget(Clear, at);
+	let mut part = Part {
+		frame,
+		looks,
+		area: Tag::Field,
+		at,
+		links: Vec::new(),
+	};
+	part.clear();
+	let border = |text: String| piece(text, Some(Tag::Border));
+	let room = usize::from(wide) - 4;
+	let edge = "─".repeat(room + 2);
+	part.line(0, &vec![border(format!("┌{edge}┐"))], &[]);
+	let own = lines.into_iter().map(|line| (line, None));
+	let rest = rest.into_iter().map(|line| (line, Some(Tag::Muted)));
+	for (y, (line, mark)) in own.chain(rest).enumerate() {
+		let gap = " ".repeat(room - width(&line));
+		let line = vec![
+			border("│ ".to_owned()),
+			piece(line, mark),
+			border(format!("{gap} │")),
+		];
+		part.line(y + 1, &line, &[]);
+	}
+	part.line(
+		usize::from(high) - 1,
+		&vec![border(format!("└{edge}┘"))],
+		&[],
+	);
 }
 
 #[cfg(test)]

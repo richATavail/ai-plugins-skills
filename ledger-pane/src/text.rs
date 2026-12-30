@@ -115,6 +115,24 @@ pub(crate) fn is_unfit(text: &str) -> bool {
 	UNFIT.is_match(text)
 }
 
+/// What is not seen in a text, or orders it otherwise.
+static HIDDEN: LazyLock<Regex> =
+	LazyLock::new(|| pattern(r"[\p{Cc}\p{Cf}\u{2028}\u{2029}]"));
+
+/// The same, with the marks that may lie on or beside a letter.
+static UNSEEN: LazyLock<Regex> =
+	LazyLock::new(|| pattern(r"[\p{Cc}\p{Cf}\p{Mn}\p{Me}\u{2028}\u{2029}]"));
+
+/// Whether text holds a character that may not be noticed.
+pub(crate) fn is_unseen(text: &str) -> bool {
+	UNSEEN.is_match(text)
+}
+
+/// Whether text holds a character that is not seen.
+pub(crate) fn is_hidden(text: &str) -> bool {
+	HIDDEN.is_match(text)
+}
+
 /// Now, as every time in the ledger is written: UTC to the millisecond,
 /// `2026-12-22T15:00:00.000Z`, which sorts as text.
 pub(crate) fn now() -> String {

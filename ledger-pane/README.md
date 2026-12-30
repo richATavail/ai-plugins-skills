@@ -56,7 +56,7 @@ your editor's own terminal: Zed, VS Code and the JetBrains IDEs each have one.
 | Click | Selects a row, and opens it when it is selected already. On one of a decision's options, answers with that option, once the options have been still for a moment. On a name in the line at the top, goes up to it. On a key in the line at the bottom, does what the key does; `1-9 answer` shows the options where they are not on the screen, and they are clicked themselves |
 | `r` | Resolves the decision, or marks the ticket done |
 | `d` | Drops the decision, or stops tracking the ticket after a `y` |
-| `o` | Opens a file that the decision or ticket names, [in your editor](#open-the-files-that-are-named). Of what is done, opens the item itself again |
+| `o` | Opens [a link](#links-to-files-and-web-pages) of the decision or ticket, or a file that it names. Of what is done, opens the item itself again |
 | `m` | Takes up the selected decision or ticket, to be moved. Go to where it belongs, and `m` puts it there: into the session you are on, or the session of the item you are on; on a topic or Unsorted, into a new session made for it. It stays in its project |
 | `x` | Lets go of what `m` took up, which then stays where it was |
 | `b` | Begins a batch: what you answer is held, and no agent sees it. Pressed again, it sends all of it, in every project |
@@ -181,11 +181,33 @@ ID. The command runs in your home folder, without a shell. Without one, a ticket
 what the ledger holds. The view only reads: `Last heard` is what the plugin or an agent
 last recorded, and beads are closed and reopened with `bd`. It never makes a ledger.
 
-### Open the files that are named
+### Links to files and web pages
 
-`o` opens a file that the selected question or ticket names, at its line where it says one, as in `src/pay.rs:42`. A
-click on the name in the details does the same, but on an option it answers. A word is a file only if it is there, in the project or a worktree
-of it; if a short name fits several, you are asked which.
+Write `[the design](docs/links.md:40)` or `[the issue](https://example.com/7)`, and only the words show, as a link in
+their sentence. Claude writes them this way too. Web addresses, and names of files that are there, are links by themselves.
+
+```
+ The new page follows the design⧉ and settles what
+                      ┌────────────────────────────────┐
+                      │ docs/links.md:40               │
+                      │ opens in zed · ⧉ copies it     │
+                      └────────────────────────────────┘
+```
+
+- **A click** opens a file in your editor, at its line, and a web page in your browser. Over SSH, away from your browser,
+  the address is copied instead.
+- **A click on `⧉`** copies the address, or the file's whole path.
+- **The mouse on a link** shows where it leads, in a box beneath it. Your terminal has to report the mouse's movements.
+- **`o`** opens a link of what is selected, and asks which if there are several.
+- **In an option** a click on a link opens it; one beside it answers. In the list, where a click selects, a link is only its words.
+
+What `y` copies and what an agent reads is the text as it was written.
+
+**Where a link leads is not hidden.** Only `http` and `https` addresses and files of the project or a worktree of it are
+links; anything else stays as it was written. If the words read like an address of another site, the true one is shown
+behind them.
+
+A word is a file only if it is there; if a short name fits several, you are asked which.
 
 Without a setting it opens in Zed, IntelliJ IDEA or VS Code, whichever is there. To choose, also by kind of file, write
 into `~/.claude/ledger-pane/view.toml`:
@@ -239,6 +261,7 @@ everything that is set for the ledger, and by which file.
 | `answered` | An answer that waits for its agent |
 | `muted` | Days, counts and other small print |
 | `error` | What went wrong |
+| `link` | A link that a click opens |
 | `selected` | The selected row, over all the others |
 
 A color is one of your terminal's sixteen (`black`, `red`, `green`, `yellow`, `blue`,

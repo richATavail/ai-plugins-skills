@@ -88,6 +88,7 @@ import {
 import type { PlacedAnswer } from './model.ts'
 import { isWholePath, windowsPath } from './paths.ts'
 import { buildFor, homeFrom, isWindows, noBuildFor, programOf } from './program.ts'
+import { goalsOf, labels } from './links.ts'
 import type { Program } from './program.ts'
 import { QUERY_SCHEMA, lookupAnswer, queryAnswer, queryRequest } from './query.ts'
 import * as store from './store.ts'
@@ -2491,17 +2492,35 @@ async function changeSelected($: EngineInterface, where: string, act: (question:
 const closeSelected = ($: EngineInterface): Promise<void> =>
   changeSelected($, 'closing a question', async (question, run) => ((await store.closeQuestion(run, question, now(), question.said.length)) ? `${question.id} is closed.` : null))
 
+/** The most links that are listed beneath what is opened. */
+const LINKS_MOST = 9
+
 /** y: copies the newest message of the selected question, or all of the selected item. */
 async function copySelected($: EngineInterface, item: Item | undefined): Promise<void> {
   const question = await selectedQuestion($)
   const texts = item === undefined ? [question?.said.at(-1)?.words] : [item.title, ...(item.kind === 'decision' ? [...item.options, item.resolution] : [item.url])]
   const text = texts.filter(one => typeof one === 'string' && one !== '').join('\n')
-  if (text === '') return
+  if (text !== '') await copyText($, text)
+}
+
+/** Puts a text on the clipboard, and says so. */
+async function copyText($: EngineInterface, text: string): Promise<void> {
   try {
     const { isCopied } = await $.ui.copy({ text })
     $.ui.toast(isCopied ? 'Copied.' : 'Your terminal took no text to copy.')
   } catch (error) {
     await fail($, 'copying a text', error)
+  }
+}
+
+/** Opens what a link leads to: a page in the browser, a file of the project in the person's editor. */
+async function openLink($: EngineInterface, root: string, target: string): Promise<void> {
+  try {
+    const { said } = (await programIn($)('open', { root, target })) as { said: string }
+    $.ui.toast(said)
+  } catch (error) {
+    // It is no failure of the ledger's.
+    $.ui.toast(`Not opened: ${error instanceof Error ? error.message : String(error)}. ⧉ copies it.`)
   }
 }
 
@@ -3237,7 +3256,8 @@ export const register: Register = (on, options) => {
       description:
         'Records a decision the person is asked to make, so it is tracked in their ledger pane: open it before ' +
         'asking, edit its title or options while it is open, resolve or drop it once they answer. ' +
-        'Not for AskUserQuestion questions, which are recorded on their own.',
+        'Not for AskUserQuestion questions, which are recorded on their own. ' +
+        'In a title and options a file or a page may be a link, [the design](docs/a.md:40): the person sees the words, and a click opens it.',
       inputSchema: TOOL_SCHEMA,
       isDeferred: false,
     })
@@ -3467,7 +3487,7 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const elements = $.ui.resolve(e)
-    const { Box, Button, Text } = elements
+    const { Box, Button, Link, Text } = elements
     // Mobile has no text field: a resolution is then recorded without
     // words, a topic is picked from those there are, and naming is off.
     const Input = 'Input' in elements ? elements.Input : undefined
@@ -3529,6 +3549,28 @@ export const register: Register = (on, options) => {
     const chosenQuestion = selected?.row === 'question' ? questionsHere.find(one => isSameQuestion(one, selected)) : undefined
     const topicName = (question: { project: string; topic: string | null }) =>
       ledger.topics.find(topic => topic.project === question.project && topic.id === question.topic)?.name ?? null
+    // A row and an option are buttons, which hold no link of their own: what a
+    // text leads to is listed beneath what is opened. A surface that is not the
+    // terminal opens an address by itself, and may be away from the files.
+    const linkRows = (project: string, texts: readonly string[], pad: string) =>
+      goalsOf(texts)
+        .slice(0, LINKS_MOST)
+        .map(({ words, goal }, at) => (
+          <Box key={`links-${project}-${at}`} flexWrap="wrap">
+            <Text dimColor>
+              {pad}↗ {words === goal.target ? '' : `${words}  `}
+            </Text>
+            {e.surface === 'terminal' ? (
+              <Button plain key={`link-${at}`} label={goal.target} onPress={() => openLink($, project, goal.target)} />
+            ) : goal.kind === 'web' ? (
+              <Link href={goal.target} />
+            ) : (
+              <Text>{goal.target}</Text>
+            )}
+            <Text> </Text>
+            <Button plain key={`copy-link-${at}`} label="⧉" onPress={() => copyText($, goal.target)} />
+          </Box>
+        ))
     const beadStatus = (question: Question): string =>
       ledger.items.find(item => isBead(item) && item.project === question.project && item.id === question.bead)?.status ?? ''
     // A session's opening prompt, collapsed to the start of its first line
@@ -3990,19 +4032,20 @@ export const register: Register = (on, options) => {
     const questionBody = [
       ...listed.map(question => {
         const key: RowKey = { row: 'question', project: question.project, id: question.id }
-        const row = <Button plain key={JSON.stringify(key)} label={`${mark(key)}${questionRow(question, beadStatus(question), askedAt)}`} onPress={() => press($, key)} />
+        const row = <Button plain key={JSON.stringify(key)} label={`${mark(key)}${labels(questionRow(question, beadStatus(question), askedAt))}`} onPress={() => press($, key)} />
         if (opened === null || !isSameQuestion(opened, question)) return row
         const gets = whoGets(isOpenedOurs, topicName(question), question.isUrgent, question.chat !== null)
         return (
           <Box key={`${JSON.stringify(key)}+detail`} flexDirection="column">
             {row}
             {isLate(question, askedAt) && <Text color="yellow">{'    '}It has waited for more than a day.</Text>}
-            {detailLines(questionDetail(question, beadStatus(question), gets), width - 4, false).map((part, at) => (
+            {detailLines(labels(questionDetail(question, beadStatus(question), gets)), width - 4, false).map((part, at) => (
               <Text key={`q${at}`}>
                 {'    '}
                 {part}
               </Text>
             ))}
+            {linkRows(question.project, question.said.map(one => one.words), '    ')}
             {question.said.at(-1)?.who === 'agent' && Input !== undefined && (
               <Button plain key={`reply-${question.id}`} label="    reply" onPress={() => replyOn($, question)} />
             )}
@@ -4036,7 +4079,7 @@ export const register: Register = (on, options) => {
             <Button
               plain
               key={JSON.stringify(key)}
-              label={`${mark(key)}${indent}${rowLabel(line.item, isCarriedOver(line.item, sessionId), liveNames)}`}
+              label={`${mark(key)}${indent}${labels(rowLabel(line.item, isCarriedOver(line.item, sessionId), liveNames))}`}
               onPress={() => press($, key)}
             />
           )
@@ -4054,14 +4097,14 @@ export const register: Register = (on, options) => {
             decision?.status !== 'open' ? null : (
               <Box key={`${JSON.stringify(key)}+options`} flexDirection="column" paddingLeft={pad.length}>
                 {held !== null &&
-                  detailLines(held, width - pad.length - 2, false).map((part, at) => (
+                  detailLines(labels(held), width - pad.length - 2, false).map((part, at) => (
                     <Text key={`w${at}`} color={decision.held?.stands === true ? 'green' : 'yellow'}>
                       {part}
                     </Text>
                   ))}
                 {awaiting !== null && <Text dimColor>{awaiting}</Text>}
                 {reply !== null &&
-                  detailLines(reply, width - pad.length - 2, false).map((part, at) => (
+                  detailLines(labels(reply), width - pad.length - 2, false).map((part, at) => (
                     <Text key={`r${at}`} dimColor>
                       {'  '}
                       {part}
@@ -4072,7 +4115,7 @@ export const register: Register = (on, options) => {
                     plain
                     key={`option ${decision.project} ${decision.id} ${at}`}
                     hotkey={!isPrompting && at < PICKABLE ? String(at + 1) : undefined}
-                    label={!isPrompting && at < PICKABLE ? option : `${at + 1}. ${option}`}
+                    label={!isPrompting && at < PICKABLE ? labels(option) : `${at + 1}. ${labels(option)}`}
                     onPress={() => answerWith($, decision, option)}
                   />
                 ))}
@@ -4091,7 +4134,7 @@ export const register: Register = (on, options) => {
             <Box key={`${JSON.stringify(key)}+detail`} flexDirection="column">
               {row}
               {optionRows}
-              {detailLines(text, width - pad.length, detail.shows === 'answer' && detail.isCut).map((part, at) =>
+              {detailLines(labels(text), width - pad.length, detail.shows === 'answer' && detail.isCut).map((part, at) =>
                 detail.shows === 'failure' && at === 0 ? (
                   <Text key={`d${at}`} color="red">
                     {pad}
@@ -4104,6 +4147,7 @@ export const register: Register = (on, options) => {
                   </Text>
                 ),
               )}
+              {linkRows(line.item.project, decision === undefined ? [line.item.title, text] : [decision.title, ...decision.options, text], pad)}
             </Box>
           )
         }

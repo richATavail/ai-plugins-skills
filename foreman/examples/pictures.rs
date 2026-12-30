@@ -44,7 +44,8 @@ const TEXT: &str = "#d4d7dd";
 const GROUND: &str = "#1e2127";
 
 /// One picture: its name, how many lines the terminal has, and what is done to
-/// get there: keys to press, and words to wait for after them.
+/// get there: keys to press, or after an `@` words to put the mouse on, and words
+/// to wait for after them.
 type Picture = (&'static str, u16, &'static [(&'static str, &'static str)]);
 
 /// All pictures of the tour. That of the history comes last: it acknowledges
@@ -83,6 +84,7 @@ const PICTURES: [Picture; 19] = [
 			("", "Refund window"),
 			("\r", "Waiting on you"),
 			("\t\t\r", "Up to a year"),
+			("@brief", "copies it"),
 		],
 	),
 	(
@@ -192,6 +194,22 @@ fn taken(
 	let mut keys = pair.master.take_writer()?;
 	let mut screen = Parser::new(rows, COLS, 0);
 	for (typed, wanted) in steps {
+		let on = typed.strip_prefix('@');
+		if let Some(words) = on {
+			// The last one: the list has the same words above the details.
+			let sought = format!("{words}⧉");
+			let rows: Vec<String> = screen.screen().rows(0, COLS).collect();
+			let mut found =
+				rows.iter().enumerate().filter_map(|(row, text)| {
+					let at = text.rfind(&sought)?;
+					Some((text[..at].chars().count() + 2, row + 1))
+				});
+			let (col, row) = found.next_back().ok_or("no such link")?;
+			keys.write_all(format!("\x1b[<35;{col};{row}M").as_bytes())?;
+			keys.flush()?;
+			settle(&output, &mut screen, 400);
+		}
+		let typed = if on.is_some() { "" } else { typed };
 		for key in typed.split_inclusive(['\t', '\r', 'B']) {
 			keys.write_all(key.as_bytes())?;
 			keys.flush()?;
@@ -287,7 +305,8 @@ fn svg(screen: &Screen) -> Outcome<String> {
 				break;
 			};
 			let (text, ground) = colors(cell);
-			let look = |it: &Cell| (colors(it), it.bold(), it.dim());
+			let look =
+				|it: &Cell| (colors(it), it.bold(), it.dim(), it.underline());
 			// All that follows in the same colors goes with it.
 			let mut words = String::new();
 			let begun = col;
@@ -325,6 +344,11 @@ fn svg(screen: &Screen) -> Outcome<String> {
 				}
 				continue;
 			}
+			let under = if cell.underline() {
+				" text-decoration=\"underline\""
+			} else {
+				""
+			};
 			let bold = if cell.bold() {
 				" font-weight=\"bold\""
 			} else {
@@ -334,7 +358,7 @@ fn svg(screen: &Screen) -> Outcome<String> {
 				&mut svg,
 				&words,
 				(left, top),
-				&format!("fill=\"{text}\"{bold}{faint}"),
+				&format!("fill=\"{text}\"{bold}{under}{faint}"),
 			)?;
 		}
 	}

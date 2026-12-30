@@ -28,7 +28,10 @@ use rusqlite::{
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 
-use crate::project::{Project, project_of};
+use crate::{
+	links,
+	project::{Project, project_of},
+};
 
 /// How long a script waits for another program's write to end.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -83,6 +86,15 @@ struct ToInstall {
 	is_update: bool,
 }
 
+/// What the `open` job is given.
+#[derive(Deserialize)]
+struct ToOpen {
+	/// The project's folder.
+	root: PathBuf,
+	/// Where a link leads: an address, or a file's name.
+	target: String,
+}
+
 /// Does the job named, reading what it needs from `input` and writing what it
 /// gives to `output` once it is whole.
 ///
@@ -128,6 +140,10 @@ pub fn run(
 				Value::Null,
 				|copy| json!({"path": copy.path, "version": copy.version}),
 			)
+		}
+		"open" => {
+			let ToOpen { root, target } = read(input)?;
+			json!({"said": links::open(&root, &target)?})
 		}
 		_ => return Err(format!("there is no job {job}")),
 	};

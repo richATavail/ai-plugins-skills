@@ -95,10 +95,11 @@ Enter opens a row, with its pieces, tickets, documents and history:
 
 **From the board or a piece:** Enter on a question. **From anywhere in foreman:** `]` goes to the Ledger tab.
 
-![A question in the ledger, with its answers numbered](question.svg)
+![A question in the ledger, with a link to a file in it: the mouse is on it, and a box beneath it shows where it leads](question.svg)
 
 The Ledger tab keeps what Claude asked you to decide, the tickets, and what you asked Claude. A question stays there until it is
-settled, however long the chat becomes. More in [ledger-pane's README](../../plugins/claude-code/ledger-pane/README.md).
+settled, however long the chat becomes. A file or a web page can be a link in
+its text: a click opens it, `⧉` copies it, and the box shows where it leads. More in [ledger-pane's README](../../plugins/claude-code/ledger-pane/README.md).
 
 **Keys:** `1` to `9` choose an answer, `b` answers several questions in a batch, `>` and `<` go to the next of the tabs and the one before, Esc goes back.
 

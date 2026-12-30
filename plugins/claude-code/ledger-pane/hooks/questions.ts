@@ -185,7 +185,7 @@ export const ANSWER_SCHEMA = {
   type: 'object',
   properties: {
     id: { type: 'string', description: 'the question, Q-XXXX' },
-    answer: { type: 'string', description: 'your answer, in words for the person: they read it in the ledger, apart from this chat' },
+    answer: { type: 'string', description: 'your answer, in words for the person: they read it in the ledger, apart from this chat. A file or a page may be a link, [the design](docs/a.md:40): they see the words, and a click opens it' },
     ask_back: { type: 'string', description: 'in place of answer: what you need to know from the person before you can answer' },
     bead: { type: 'string', description: 'the ID of the bead that you made of the question because the person asked you to; alone, or with an answer' },
   },

@@ -650,7 +650,8 @@ fn waiting(found: &Found, room: Room, pick: &Pick) -> Vec<Row> {
 	for question in questions {
 		let decision = &question.decision;
 		let key = Key::Question(decision.id.clone());
-		let left = vec![part("? ", &[Tag::Waiting]), bare(&decision.title)];
+		let title = ledger_pane::links::labels(&decision.title);
+		let left = vec![part("? ", &[Tag::Waiting]), bare(&title)];
 		let about = if decision.answer.is_some() {
 			"you answered; not settled yet".to_owned()
 		} else {
@@ -1985,7 +1986,9 @@ fn plan_lines(look: &PieceLook, found: &Found) -> Vec<Row> {
 fn decision_rows(decision: &Decision, now: Moment, room: usize) -> Vec<Row> {
 	let key = Key::Question(decision.id.clone());
 	let mut rows = Vec::new();
-	let lines = wrap(&crate::text::line(&decision.title), room.max(20));
+	// Its links are to be clicked on in the ledger's tab.
+	let title = ledger_pane::links::labels(&decision.title);
+	let lines = wrap(&crate::text::line(&title), room.max(20));
 	for (at, line) in lines.iter().enumerate() {
 		let right = if at == 0 {
 			let time = since(decision.raised_at, now);
@@ -1999,7 +2002,9 @@ fn decision_rows(decision: &Decision, now: Moment, room: usize) -> Vec<Row> {
 		.options
 		.iter()
 		.enumerate()
-		.map(|(at, option)| format!("{} {option}", at + 1))
+		.map(|(at, option)| {
+			format!("{} {}", at + 1, ledger_pane::links::labels(option))
+		})
 		.collect();
 	if !options.is_empty() {
 		let options = muted(options.join("   "));

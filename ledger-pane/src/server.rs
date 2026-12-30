@@ -113,7 +113,10 @@ impl Which {
 					"title": {
 						"type": "string",
 						"description": "open: the decision, in a short line; \
-							edit: its new wording",
+							edit: its new wording. Here and in the options a \
+							file or a page may be a link, \
+							[the design](docs/a.md:40): the person sees the \
+							words, and a click opens it",
 					},
 					"options": {
 						"type": "array",

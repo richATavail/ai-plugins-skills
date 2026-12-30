@@ -7,6 +7,7 @@
  */
 import { assert, readdirSync, readFileSync, test } from 'testing'
 
+import { goalsOf, labels } from '../hooks/links.ts'
 import { dayLabel, namedAfter, toolRequest } from '../hooks/model.ts'
 import {
   answerQuestion,
@@ -314,6 +315,13 @@ for (const name of names('written/')) {
 test('names: sessions', () => {
   for (const { title, named } of readCase<{ title: string; named: string }[]>('names/sessions.json')) {
     assert.equal(namedAfter(LATER, title), named.replace('DAY', dayLabel(LATER)))
+  }
+})
+
+test('links: links', () => {
+  for (const { text, shown, goals } of readCase<{ text: string; shown: string; goals: string[][] }[]>('links/links.json')) {
+    assert.equal(labels(text), shown)
+    assert.deepEqual(goalsOf([text]).map(({ goal }) => [goal.kind, goal.target]), goals)
   }
 })
 

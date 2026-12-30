@@ -340,6 +340,14 @@ it, it is reminded once. After you stop Claude with Esc, an answer you give in t
 the terminal waits: Claude Code takes nothing from a plugin then until you do something in the chat, and the answer
 goes with the next you give in the pane, or once Claude's next turn has ended.
 
+### Links
+
+A file or a web page may be a link in what you or Claude write: `[the design](docs/design.md:40)`,
+`[the issue](https://example.com/7)`. A row and an option show its words alone. Expand the item or the thread, and
+each link is listed beneath it with where it leads: press it to open it, a page in your browser and a file of the
+project in your editor, or press `⧉` to copy it. The [terminal view](../../../ledger-pane/README.md#links-to-files-and-web-pages)
+has the links in their sentences, and shows under the mouse where each leads.
+
 ### Asking Claude something for later
 
 `l` shows your threads with Claude: the questions you put down for it, with all that was said on each. `n` there begins one. Claude is told nothing at that moment. It gets what waits

@@ -55,7 +55,7 @@ type Ran = { argv: readonly string[]; cwd: string | undefined }
  * transcripts, how many times the database's own file was looked at, and each
  * command and tool given to the session.
  */
-type Calls = { sql: string[]; programs: Set<string>; databases: Set<string>; copied: Record<string, unknown>[]; bd: Ran[]; trk: Ran[]; read: string[]; deleted: string[]; searched: string[]; looked: number; offered: string[] }
+type Calls = { sql: string[]; programs: Set<string>; databases: Set<string>; copied: Record<string, unknown>[]; bd: Ran[]; trk: Ran[]; read: string[]; deleted: string[]; searched: string[]; looked: number; offered: string[]; opened: Record<string, unknown>[] }
 
 /**
  * The person's machine as tracker commands see it: the files on it, by path,
@@ -120,7 +120,7 @@ function world(
   pane: PaneSurface = { isUp: false, painted: [] },
   machine: Machine = { files: {} },
 ): Calls {
-  const calls: Calls = { sql: [], programs: new Set(), databases: new Set(), copied: [], bd: [], trk: [], read: [], deleted: [], searched: [], looked: 0, offered: [] }
+  const calls: Calls = { sql: [], programs: new Set(), databases: new Set(), copied: [], bd: [], trk: [], read: [], deleted: [], searched: [], looked: 0, offered: [], opened: [] }
   // The files there are now: copies of the ledger come, are renamed and go.
   const files = new Set(Object.keys(machine.files))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
@@ -227,6 +227,10 @@ function world(
         return project === null
           ? { value: { exitCode: 1, stdout: '', stderr: 'git cannot be run', isStdoutTruncated: false, isStderrTruncated: false } }
           : ok(JSON.stringify(project))
+      }
+      if (e.argv[2] === 'open') {
+        calls.opened.push(input)
+        return ok(JSON.stringify({ said: `Opened ${String(input.target)}` }))
       }
       if (e.argv[2] === 'install') {
         const copy = (await machine.install?.(input)) ?? null
@@ -5094,6 +5098,26 @@ describe('the questions for the agent in the pane', () => {
     await ui.press({ key: 'make-bead' })
     expect(await ui.find({ key: 'confirm-bead' })).toBeDefined()
     expect(await ui.find({ key: 'copy' })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('its links are listed beneath it, to be opened and copied', async ($, on) => {
+    const copied: string[] = []
+    on('ui.copy', (_$, e) => {
+      copied.push(e.text)
+      return { value: { isCopied: true } }
+    })
+    const words = 'See [the design](docs/a.md:40), or https://x.test/a.'
+    const { calls, toasts, ui } = await listed($, on, { ...waiting, said: [...waiting.said, said('agent', words)] })
+    await ui.press({ key: QUESTION })
+    await ui.press({ key: QUESTION })
+    expect(await ui.find({ type: 'Text', text: /See the design, or/ })).toBeDefined()
+    expect((await ui.find({ key: 'link-0' }))?.props?.label).toBe('docs/a.md:40')
+    await ui.press({ key: 'link-0' })
+    expect(calls.opened).toEqual([expect.objectContaining({ target: 'docs/a.md:40' })])
+    expect(toasts.at(-1)).toBe('Opened docs/a.md:40')
+    await ui.press({ key: 'copy-link-1' })
+    expect(copied).toEqual(['https://x.test/a'])
     await ui.unmount()
   })
 

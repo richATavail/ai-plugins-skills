@@ -184,7 +184,9 @@ fn with_line(word: &str) -> (&str, u64) {
 		return (path, line.unwrap_or(0));
 	}
 	// The colon of `C:/` is part of the path.
-	let from = usize::from(word.get(1..2) == Some(":")) * 2;
+	let has_drive = word.get(1..2) == Some(":")
+		&& word.starts_with(|c: char| c.is_ascii_alphabetic());
+	let from = usize::from(has_drive) * 2;
 	let colon = word[from.min(word.len())..].find(':').map(|at| at + from);
 	colon.map_or((word, 0), |at| {
 		(&word[..at], number(&word[at + 1..]).unwrap_or(0))
@@ -204,11 +206,22 @@ fn is_like_path(word: &str) -> bool {
 		})
 }
 
+/// A word without the marks that a sentence has around it.
+pub(crate) fn bare(word: &str) -> &str {
+	let word = word.trim_matches(AROUND).trim_end_matches(AFTER);
+	word.trim_end_matches(AROUND)
+}
+
 /// Whether a word may name a file, by how it is written.
 #[must_use]
 pub fn may_be_one(word: &str) -> bool {
 	word.split(AROUND)
 		.any(|part| is_like_path(with_line(part.trim_end_matches(AFTER)).0))
+}
+
+/// Whether all of a name, maybe with a line, is written as a file's is.
+pub(crate) fn is_one(name: &str) -> bool {
+	is_like_path(with_line(name).0)
 }
 
 /// The files that git knows in a folder, and new ones that it does not pass
@@ -293,8 +306,7 @@ impl Looking<'_> {
 	/// The places that a word names, with what stands around it or without, or
 	/// that its parts do.
 	fn of(&mut self, word: &str) -> Vec<Place> {
-		let trimmed = word.trim_matches(AROUND).trim_end_matches(AFTER);
-		let trimmed = trimmed.trim_end_matches(AROUND);
+		let trimmed = bare(word);
 		if let Some(found) = self.whole(word).or_else(|| self.whole(trimmed)) {
 			return found;
 		}
@@ -354,6 +366,24 @@ pub fn meant<T: AsRef<str>>(
 		found.retain(|it| is_half(half, it));
 	}
 	found
+}
+
+/// The places that each of these names is of, taken as it is.
+pub(crate) fn each(
+	names: Vec<String>,
+	folders: &Folders,
+) -> Vec<(String, Vec<Place>)> {
+	let mut looking = Looking {
+		folders,
+		files: vec![None; folders.near.len()],
+	};
+	let names = names.into_iter().take(WORDS);
+	names
+		.map(|name| {
+			let places = looking.whole(&name).unwrap_or_default();
+			(name, places)
+		})
+		.collect()
 }
 
 /// The places that some texts name, in their order, each once.

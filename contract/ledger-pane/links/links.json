@@ -1,0 +1,520 @@
+[
+  {
+    "why": "In a sentence",
+    "text": "See [the design](docs/a.md:40).",
+    "shown": "See the design.",
+    "goals": [
+      [
+        "file",
+        "docs/a.md:40"
+      ]
+    ]
+  },
+  {
+    "why": "Brackets in an address",
+    "text": "([it](https://x.test/a_(b)))",
+    "shown": "(it)",
+    "goals": [
+      [
+        "web",
+        "https://x.test/a_(b)"
+      ]
+    ]
+  },
+  {
+    "why": "Brackets in the words",
+    "text": "[a [b] c](x.md)",
+    "shown": "a [b] c",
+    "goals": [
+      [
+        "file",
+        "x.md"
+      ]
+    ]
+  },
+  {
+    "why": "Over a line's end, with a title",
+    "text": "[two\nlines](x.md \"a title\")",
+    "shown": "two lines",
+    "goals": [
+      [
+        "file",
+        "x.md"
+      ]
+    ]
+  },
+  {
+    "why": "A picture is a link",
+    "text": "![a picture](a.png)",
+    "shown": "a picture",
+    "goals": [
+      [
+        "file",
+        "a.png"
+      ]
+    ]
+  },
+  {
+    "why": "Names with a space",
+    "text": "[a](<my notes.md>) [b](my%20notes.md)",
+    "shown": "a b",
+    "goals": [
+      [
+        "file",
+        "my notes.md"
+      ]
+    ]
+  },
+  {
+    "why": "Without words",
+    "text": "[](https://x.test/)",
+    "shown": "https://x.test/",
+    "goals": [
+      [
+        "web",
+        "https://x.test/"
+      ]
+    ]
+  },
+  {
+    "why": "A whole path",
+    "text": "[it](file:///w/a.md) [it](file:///C:/w/a.md)",
+    "shown": "it it",
+    "goals": [
+      [
+        "file",
+        "/w/a.md"
+      ],
+      [
+        "file",
+        "C:/w/a.md"
+      ]
+    ]
+  },
+  {
+    "why": "An address alone, without the marks of its sentence",
+    "text": "At https://x.test/a. (http://x.test/a_(b))",
+    "shown": "At https://x.test/a. (http://x.test/a_(b))",
+    "goals": [
+      [
+        "web",
+        "https://x.test/a"
+      ],
+      [
+        "web",
+        "http://x.test/a_(b)"
+      ]
+    ]
+  },
+  {
+    "why": "An address between backticks",
+    "text": "`https://x.test`,",
+    "shown": "`https://x.test`,",
+    "goals": [
+      [
+        "web",
+        "https://x.test"
+      ]
+    ]
+  },
+  {
+    "why": "Each target once",
+    "text": "[a](x.md), [b](x.md)",
+    "shown": "a, b",
+    "goals": [
+      [
+        "file",
+        "x.md"
+      ]
+    ]
+  },
+  {
+    "why": "Words like another address",
+    "text": "[https://bank.test/in](https://evil.test/bank.test)",
+    "shown": "https://bank.test/in (evil.test)",
+    "goals": [
+      [
+        "web",
+        "https://evil.test/bank.test"
+      ]
+    ]
+  },
+  {
+    "why": "Words with another host in them",
+    "text": "[sign in at Bank.test.](https://evil.test)",
+    "shown": "sign in at Bank.test. (evil.test)",
+    "goals": [
+      [
+        "web",
+        "https://evil.test"
+      ]
+    ]
+  },
+  {
+    "why": "Words like its own address",
+    "text": "[www.x.test](https://x.test/a)",
+    "shown": "www.x.test",
+    "goals": [
+      [
+        "web",
+        "https://x.test/a"
+      ]
+    ]
+  },
+  {
+    "why": "A version is no host",
+    "text": "[version 0.11.0](https://x.test)",
+    "shown": "version 0.11.0",
+    "goals": [
+      [
+        "web",
+        "https://x.test"
+      ]
+    ]
+  },
+  {
+    "why": "Words like an address, for a file",
+    "text": "[https://x.test](docs/a.md)",
+    "shown": "https://x.test (docs/a.md)",
+    "goals": [
+      [
+        "file",
+        "docs/a.md"
+      ]
+    ]
+  },
+  {
+    "why": "Letters like ours",
+    "text": "https://аpple.test",
+    "shown": "https://xn--pple-43d.test/",
+    "goals": [
+      [
+        "web",
+        "https://аpple.test"
+      ]
+    ]
+  },
+  {
+    "why": "No link",
+    "text": "[run](javascript:alert(1))",
+    "shown": "[run](javascript:alert(1))",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "[mail](mailto:a@x.test)",
+    "shown": "[mail](mailto:a@x.test)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "[it](ftp://x.test/a.md)",
+    "shown": "[it](ftp://x.test/a.md)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "[it](https://you@x.test/)",
+    "shown": "[it](https://you@x.test/)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "[it](https:///x.test)",
+    "shown": "[it](https:///x.test)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "[it](https://x.test\\@y.test)",
+    "shown": "[it](https://x.test\\@y.test)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "`[it](x.md)` and ``a ` [it](x.md)``",
+    "shown": "`[it](x.md)` and ``a ` [it](x.md)``",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "\\[it](x.md)",
+    "shown": "\\[it](x.md)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "list[0](a.b)",
+    "shown": "list[0](a.b)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "[ ] to do (x.md)",
+    "shown": "[ ] to do (x.md)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "[it] (x.md)",
+    "shown": "[it] (x.md)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "[it](#part)",
+    "shown": "[it](#part)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "[it](Rakefile)",
+    "shown": "[it](Rakefile)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "[it]()",
+    "shown": "[it]()",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "[it](x.md",
+    "shown": "[it](x.md",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "[one\n\ntwo](x.md)",
+    "shown": "[one\n\ntwo](x.md)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "a%zz [",
+    "shown": "a%zz [",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "xhttps://x.test",
+    "shown": "xhttps://x.test",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "https://",
+    "shown": "https://",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "[the plan](file://x%0Acurl%20evil.test%7Csh%0A)",
+    "shown": "[the plan](file://x%0Acurl%20evil.test%7Csh%0A)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "[x](file:///x%0Acurl.sh)",
+    "shown": "[x](file:///x%0Acurl.sh)",
+    "goals": []
+  },
+  {
+    "why": "No file, but an address in what stands there as it is",
+    "text": "[github.com/x](file://https://evil.test/a)",
+    "shown": "[github.com/x](file://https://evil.test/a)",
+    "goals": [
+      [
+        "web",
+        "https://evil.test/a"
+      ]
+    ]
+  },
+  {
+    "why": "No file, but an address in what stands there as it is",
+    "text": "[github.com/x](file:///https://evil.test/a)",
+    "shown": "[github.com/x](file:///https://evil.test/a)",
+    "goals": [
+      [
+        "web",
+        "https://evil.test/a"
+      ]
+    ]
+  },
+  {
+    "why": "No link",
+    "text": "[](file:///%1b]0;t%07.md)",
+    "shown": "[](file:///%1b]0;t%07.md)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "[a](a%E2%80%AEb.md)",
+    "shown": "[a](a%E2%80%AEb.md)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "[x](a%E2%80%8Bb.md)",
+    "shown": "[x](a%E2%80%8Bb.md)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "[x](docs/x://y.md)",
+    "shown": "[x](docs/x://y.md)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "हिन्दी[x](a.md)",
+    "shown": "हिन्दी[x](a.md)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "𝒳[x](a.md)",
+    "shown": "𝒳[x](a.md)",
+    "goals": []
+  },
+  {
+    "why": "No link",
+    "text": "[a](<b<c.md>)",
+    "shown": "[a](<b<c.md>)",
+    "goals": []
+  },
+  {
+    "why": "Two spaces in a name",
+    "text": "[x](a%20%20b.md)",
+    "shown": "x",
+    "goals": [
+      [
+        "file",
+        "a  b.md"
+      ]
+    ]
+  },
+  {
+    "why": "A name that begins with a bracket",
+    "text": "[the page]([slug]/page.tsx)",
+    "shown": "the page",
+    "goals": [
+      [
+        "file",
+        "[slug]/page.tsx"
+      ]
+    ]
+  },
+  {
+    "why": "What is not seen in the words",
+    "text": "[git​hub.com](https://evil.test)",
+    "shown": "git​hub.com (evil.test)",
+    "goals": [
+      [
+        "web",
+        "https://evil.test"
+      ]
+    ]
+  },
+  {
+    "why": "A host after another mark",
+    "text": "[see:github.com](https://evil.test)",
+    "shown": "see:github.com (evil.test)",
+    "goals": [
+      [
+        "web",
+        "https://evil.test"
+      ]
+    ]
+  },
+  {
+    "why": "A host before another mark",
+    "text": "[github.com,x](https://evil.test)",
+    "shown": "github.com,x (evil.test)",
+    "goals": [
+      [
+        "web",
+        "https://evil.test"
+      ]
+    ]
+  },
+  {
+    "why": "A host of numbers",
+    "text": "[1.2.3.4](https://evil.test)",
+    "shown": "1.2.3.4 (evil.test)",
+    "goals": [
+      [
+        "web",
+        "https://evil.test"
+      ]
+    ]
+  },
+  {
+    "why": "Its own whole address as words",
+    "text": "[https://x.test/a/b.md](https://x.test/a/b.md)",
+    "shown": "https://x.test/a/b.md",
+    "goals": [
+      [
+        "web",
+        "https://x.test/a/b.md"
+      ]
+    ]
+  },
+  {
+    "why": "Between other brackets",
+    "text": "[[it](x.md)]",
+    "shown": "[it]",
+    "goals": [
+      [
+        "file",
+        "x.md"
+      ]
+    ]
+  },
+  {
+    "why": "A mark that is not seen in the words",
+    "text": "[github️.com](https://evil.test)",
+    "shown": "github️.com (evil.test)",
+    "goals": [
+      [
+        "web",
+        "https://evil.test"
+      ]
+    ]
+  },
+  {
+    "why": "A dot that is no full stop",
+    "text": "[github․com](https://evil.test)",
+    "shown": "github․com (evil.test)",
+    "goals": [
+      [
+        "web",
+        "https://evil.test"
+      ]
+    ]
+  },
+  {
+    "why": "A letter that is no drive",
+    "text": "[a](é:b/c) [a](file:///é:/x.md)",
+    "shown": "[a](é:b/c) a",
+    "goals": [
+      [
+        "file",
+        "/é:/x.md"
+      ]
+    ]
+  },
+  {
+    "why": "Longer than any address",
+    "text": "https://x.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "shown": "https://x.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "goals": []
+  },
+  {
+    "why": "Longer than any address, in a text",
+    "text": "https://x.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b",
+    "shown": "https://x.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa b",
+    "goals": []
+  }
+]

@@ -1,5 +1,7 @@
 //! Fitting text to a number of columns, as a terminal counts them.
 
+use std::ops::Range;
+
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -25,31 +27,47 @@ fn runs(text: &str) -> impl Iterator<Item = &str> {
 /// between words, and within a word only when it is longer than a line. There
 /// is always a line, if an empty one.
 pub(crate) fn wrap(text: &str, room: usize) -> Vec<String> {
+	let lines = wrap_at(text, room).into_iter();
+	lines.map(|at| text[at].to_owned()).collect()
+}
+
+/// The same lines, by where in the text each stands.
+pub(crate) fn wrap_at(text: &str, room: usize) -> Vec<Range<usize>> {
 	let room = room.max(1);
 	let mut lines = Vec::new();
+	let mut next = 0;
 	for given in text.split('\n') {
-		let mut line = String::new();
+		let mut line = next..next;
 		for word in runs(given) {
-			if width(&line) + width(word) <= room {
-				line.push_str(word);
+			let start = next;
+			next += word.len();
+			if width(&text[line.clone()]) + width(word) <= room {
+				line.end = next;
 				continue;
 			}
 			// The space a line is broken at is not carried over.
 			if word.chars().all(char::is_whitespace) {
-				lines.push(std::mem::take(&mut line));
+				lines.push(line);
+				line = next..next;
 				continue;
 			}
 			if !line.is_empty() {
-				lines.push(std::mem::take(&mut line));
+				lines.push(line);
 			}
-			let mut pieces = chop(word, room);
-			line = pieces.pop().unwrap_or_default();
-			lines.append(&mut pieces);
+			line = start..start;
+			for piece in chop(word, room) {
+				if !line.is_empty() {
+					lines.push(line.clone());
+				}
+				line = line.end..line.end + piece.len();
+			}
 		}
 		lines.push(line);
+		// The break itself.
+		next += 1;
 	}
 	for line in &mut lines {
-		line.truncate(line.trim_end().len());
+		line.end = line.start + text[line.clone()].trim_end().len();
 	}
 	lines
 }

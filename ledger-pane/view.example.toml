@@ -50,11 +50,12 @@ ticket   = { text = "cyan" }                  # likewise
 done     = { dim = true }                     # what is settled
 answered = { text = "green" }                 # an answer its agent has not seen
 error    = { text = "red", bold = true }      # what went wrong
+link     = { text = "blue", underline = true } # what a click opens
 
 # The selected row, over all the others. dim = false keeps small print legible.
 selected = { text = "black", background = "cyan", bold = true, dim = false }
 
-# With which programs `o` opens the files that a question or ticket names. Without
+# With which programs the files open that a question or ticket names. Without
 # this it goes by foreman's settings, then by adversarial-review's, and else takes
 # Zed, IntelliJ IDEA or VS Code.
 #

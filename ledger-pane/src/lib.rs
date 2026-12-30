@@ -14,6 +14,7 @@
 //! - `reply` words the answer an agent reads.
 //! - `server` is the thin MCP layer over all of these.
 //! - [`plugin`] does for the plugin what it cannot do by itself.
+//! - [`links`] finds the links in a text.
 //! - [`named`] finds the files that a text names, and [`editor`] opens them.
 //! - [`listing`] shows a person what is set, and where.
 //! - [`view`] shows the ledger to the person, in a terminal.
@@ -22,10 +23,12 @@
 //! `contract/ledger-pane` at the top of the repository, which both programs'
 //! tests run.
 
+mod browser;
 pub mod chats;
 pub mod editor;
 pub mod input;
 pub mod item;
+pub mod links;
 pub mod listing;
 pub mod named;
 pub mod plugin;

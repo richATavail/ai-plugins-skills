@@ -73,6 +73,8 @@ mkdir -p "$app"
 git -C "$app" init -q -b main
 echo '# harbor-app' >"$app/README.md"
 echo /target >"$app/.gitignore"
+mkdir -p "$app/docs"
+echo 'A refund is possible for 90 days after the order.' >"$app/docs/refunds-brief.md"
 mkdir -p "$app/.claude"
 cat >"$app/.claude/foreman.toml" <<'T'
 # How everybody works on harbor-app.
@@ -174,7 +176,7 @@ built refund 52
 asked="$({
 	printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"demo","version":"1"}}}' \
 		'{"jsonrpc":"2.0","method":"notifications/initialized"}'
-	printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"record_decision","arguments":{"action":"open","folder":"%s","title":"May a refund go past 90 days?","options":["Never","With a reason","Up to a year"]}}}\n' "$app"
+	printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"record_decision","arguments":{"action":"open","folder":"%s","title":"May a refund go past the 90 days of [the brief](docs/refunds-brief.md:1)?","options":["Never","With a reason","Up to a year"]}}}\n' "$app"
 	at=3
 	while IFS='|' read -r tracker id title status; do
 		printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":"record_ticket","arguments":{"folder":"%s","tracker":"%s","id":"%s","title":"%s","status":"%s"}}}\n' \

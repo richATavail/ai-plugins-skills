@@ -54,6 +54,12 @@ is complete (DESIGN.md §5.7) only the plugin can tell, so that is no case here.
 `sessions.json` has the name of a session made for an item's `title`, with `DAY` for the
 day it is made. Its length counts as JavaScript's does.
 
+## `links/`: what is a link
+
+`links.json` has texts, what is `shown` of each in a row, where a link has its words
+alone, and its `goals`: every target once, `web` for an address and `file` for a name.
+The names of files that stand in a text by themselves are the program's own matter.
+
 ## `accepted/`: what a tool takes
 
 One file for each tool: an `input` as an agent sent it, with what it `reads` as,
