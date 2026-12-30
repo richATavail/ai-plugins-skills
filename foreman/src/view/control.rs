@@ -948,7 +948,11 @@ impl Control {
 				if is_review && !look.reviews.is_empty() {
 					return self.reviews(found);
 				}
-				self.say("There is no result to show yet.", false);
+				let words = match &line.said {
+					Some(report) => format!("Its session says so: {report}"),
+					None => "There is no result to show yet.".to_owned(),
+				};
+				self.say(&words, false);
 			}
 			Key::Review(_) => return self.reviews(found),
 			Key::Project(root) => return Some(Act::Go(root)),

@@ -201,22 +201,58 @@ const fn mark(state: &StepState) -> (&'static str, Tag) {
 }
 
 /// A step's name on a card.
-const fn short(step: Step) -> &'static str {
-	match step {
+fn short(step: &Step) -> String {
+	let known = match step {
 		Step::Quick => "quick",
 		Step::Review => "review",
 		Step::SecondReview => "2nd",
 		Step::System => "system",
 		Step::Full => "full",
+		Step::Own(_) => return clip(&step.title(), 10),
+	};
+	known.to_owned()
+}
+
+/// The mark of a whole step: one that was only said to be done looks other than
+/// what was seen.
+const fn mark_of(line: &StepLine) -> (&'static str, Tag) {
+	match (&line.state, &line.said) {
+		(StepState::Passed, Some(_)) => ("✓", Tag::Told),
+		(state, _) => mark(state),
 	}
 }
 
-/// The steps of a card in one line.
+/// How many steps a card has room to name.
+const NAMED: usize = 4;
+
+/// The steps of a card in one line. Of more than it has room for, only the
+/// first is named that is still lacking.
 fn steps(lines: &[StepLine]) -> Vec<Part> {
 	let mut parts = Vec::new();
+	if lines.len() > NAMED {
+		for line in lines {
+			let (sign, tag) = mark_of(line);
+			parts.push(part(format!("{sign} "), &[tag]));
+		}
+		let is_done = |it: &&StepLine| {
+			matches!(
+				it.state,
+				StepState::Passed
+					| StepState::LeftOut(_)
+					| StepState::Older { holds: Some(_), .. }
+			)
+		};
+		let next = lines.iter().find(|it| !is_done(it));
+		parts.extend(
+			next.map(|it| {
+				muted(format!(" next: {}", clip(&it.step.title(), 24)))
+			}),
+		);
+		return parts;
+	}
 	for line in lines {
-		let (sign, tag) = mark(&line.state);
-		parts.push(muted(format!("{} ", short(line.step))));
+		let (sign, tag) = mark_of(line);
+		parts.push(muted(format!("{} ", short(&line.step))));
 		parts.push(part(format!("{sign}  "), &[tag]));
 	}
 	parts
@@ -299,7 +335,7 @@ fn worth_knowing(look: &PieceLook, state: &State) -> Vec<Part> {
 			files, holds: None, ..
 		} => Some(format!(
 			"{} older by {}",
-			short(line.step),
+			short(&line.step),
 			counted(files.len(), "file")
 		)),
 		_ => None,
@@ -320,7 +356,7 @@ fn worth_knowing(look: &PieceLook, state: &State) -> Vec<Part> {
 	let running = look.steps.iter().find_map(|line| match &line.state {
 		StepState::Running(at) => Some(format!(
 			"{} running, {}",
-			short(line.step),
+			short(&line.step),
 			since(*at, state.now)
 		)),
 		_ => None,
@@ -1525,7 +1561,7 @@ pub(crate) fn all_of(
 			let StepState::LeftOut(why) = &step.state else {
 				return None;
 			};
-			Some(("Left out", step.step.title().to_owned(), why.clone()))
+			Some(("Left out", step.step.title().into_owned(), why.clone()))
 		}
 		_ => None,
 	}
@@ -1702,11 +1738,19 @@ pub(crate) fn job_of<'a>(
 	line: &StepLine,
 	part: Option<&str>,
 ) -> Option<&'a Job> {
-	let kind = match line.step {
+	let kind = match &line.step {
 		Step::Quick => JobKind::Quick,
 		Step::Full => JobKind::Full,
 		Step::System => JobKind::System,
 		Step::Review | Step::SecondReview => return None,
+		Step::Own(name) => {
+			let has_failed = matches!(line.state, StepState::Failed(_));
+			return ended.iter().find(|job| {
+				job.kind == JobKind::Step
+					&& job.part.as_ref() == Some(name)
+					&& job.has_passed() != has_failed
+			});
+		}
 	};
 	let state = part.and_then(|part| {
 		line.parts
@@ -1740,7 +1784,10 @@ fn step_words(line: &StepLine, found: &Found) -> String {
 	});
 	let of_job = of_job.unwrap_or_default();
 	match &line.state {
-		StepState::Passed => format!("passed{of_job}"),
+		StepState::Passed => match &line.said {
+			Some(report) => format!("said to be done: {report}"),
+			None => format!("passed{of_job}"),
+		},
 		StepState::Missing => "no result yet".into(),
 		StepState::LeftOut(why) => format!("left out: {why}"),
 		StepState::Running(at) => format!("since {}", since(*at, now)),
@@ -1769,13 +1816,13 @@ fn steps_panel(look: &PieceLook, found: &Found) -> Panel {
 	let mut rows = Vec::new();
 	for (at, line) in look.steps.iter().enumerate() {
 		let key = Key::Step(at, None);
-		let (sign, tag) = mark(&line.state);
+		let (sign, tag) = mark_of(line);
 		let words = step_words(line, found);
 		rows.push(Row::of(
 			&key,
 			vec![
 				part(format!("{sign} "), &[tag]),
-				bare(format!("{:<15}", line.step.title())),
+				bare(format!("{:<14} ", line.step.title())),
 				muted(words),
 			],
 			Vec::new(),
@@ -2274,7 +2321,7 @@ fn whole(
 	let name = format!(
 		"{}   {id} · {} · {stage}",
 		look.piece.name,
-		look.piece.kind.name()
+		found.state.settings.kind_in_words(&look.piece.kind)
 	);
 	(name, bands)
 }

@@ -57,16 +57,15 @@ export const TOOLS: readonly Tool[] = [
       'stages and steps are worked out, never ticked. start: once its branch exists. Then name its ID, W-12, in the task of each agent on it: foreman adds to that ' +
       'task what earlier agents left there, and how to keep notes. ' +
       'start_wave: name and branch. change: any field; wave "" takes it out of one. drop: with why. landed: only where git cannot show it, as after a squash, with commit. ' +
-      'holds: why the result of step still counts though the code changed since. explain: why it landed without a check, when foreman asks. answer_flag: text for the person, who flagged a finished piece.',
+      'holds: why the result of step still counts though the code changed since. did: a step of the project\'s own was done that nothing shows, with its report. explain: why it landed without a check, when foreman asks. answer_flag: text for the person, who flagged a finished piece.',
     inputSchema: object(
       {
-        action: oneOf(['start', 'start_wave', 'change', 'drop', 'landed', 'holds', 'explain', 'answer_flag'], 'what to do'),
+        action: oneOf(['start', 'start_wave', 'change', 'drop', 'landed', 'holds', 'did', 'explain', 'answer_flag'], 'what to do'),
         piece: text('which piece, W-12; for all but start and start_wave'),
         wave: text('the wave it lands with; or, without piece, the wave that is meant'),
         name: text('a few words that the person will recognize'),
-        kind: oneOf(
-          ['code', 'data', 'platform', 'spec', 'chore'],
-          'which results it needs. data: stored data and file formats, with a second blind review. platform: with a run on another system. spec: a specification alone. chore: small and fully specified',
+        kind: text(
+          'which results it needs: code, data, platform, spec, chore, or one of the project\'s own, which the state page names. data: stored data and file formats, with a second blind review. platform: with a run on another system. spec: a specification alone. chore: small and fully specified',
         ),
         branch: text('its branch; can be left out with worktree'),
         worktree: text('its folder, whole path'),
@@ -76,9 +75,10 @@ export const TOOLS: readonly Tool[] = [
         read: texts('files to read about it, such as its brief, plan and rulings'),
         rows: texts('rows of the plan that it works on, where its tickets do not say it'),
         waits_for: texts('decisions in the ledger that hold it up, D-7KQ2; an empty list once none does'),
-        leave_out: { type: 'object', additionalProperties: { type: 'string' }, description: `steps it does without, each with the reason, which the person sees: ${STEPS.join(', ')}` },
+        leave_out: { type: 'object', additionalProperties: { type: 'string' }, description: `steps it does without, each with the reason, which the person sees: ${STEPS.join(', ')}, or one of the project's own` },
         why: text('drop, holds and explain: the reason, in one line'),
-        step: oneOf(STEPS, 'holds: which step'),
+        step: text('holds and did: which step'),
+        report: text('did: a file of the project, a review or a decision of the ledger'),
         part: text('holds: which part of the full checks'),
         commit: text('landed: the commit on the main branch'),
         text: text('answer_flag: your answer, one line'),

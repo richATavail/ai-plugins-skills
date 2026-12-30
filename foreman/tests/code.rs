@@ -246,8 +246,11 @@ fn a_result_of_earlier_code_is_older_until_it_is_said_to_hold() {
 			folder: None,
 			quick_ignore: ignore,
 			quick_parts: &[],
+			own_steps: &std::collections::BTreeMap::new(),
+			reports: &[],
+			agents: &[],
 		}
-		.step(Step::Quick, &[])
+		.step(&Step::Quick, &[])
 		.state
 	};
 	let look = |code: &Code, holds: &[Hold]| seen(code, holds, &[]);
@@ -286,8 +289,11 @@ fn a_job_does_a_step_only_when_it_passed_on_known_code() {
 			folder: None,
 			quick_ignore: &[],
 			quick_parts: &[],
+			own_steps: &std::collections::BTreeMap::new(),
+			reports: &[],
+			agents: &[],
 		}
-		.step(Step::Quick, &[])
+		.step(&Step::Quick, &[])
 		.state
 	};
 	assert_eq!(look(good.clone()), StepState::Passed);
@@ -332,8 +338,11 @@ fn full_checks_may_be_done_part_by_part() {
 			folder: None,
 			quick_ignore: &[],
 			quick_parts: &[],
+			own_steps: &std::collections::BTreeMap::new(),
+			reports: &[],
+			agents: &[],
 		}
-		.step(Step::Full, &parts)
+		.step(&Step::Full, &parts)
 	};
 	assert_eq!(look(&[]).state, StepState::Missing);
 	let docs = passed(JobKind::Full, Some("docs"), &now);
@@ -355,7 +364,7 @@ fn full_checks_may_be_done_part_by_part() {
 fn a_review_does_the_step_by_what_it_looked_at() {
 	let ground = Ground::new();
 	let (then, now) = two_states(&ground);
-	let look = |reviews: &[Review], step| {
+	let look = |reviews: &[Review], step: Step| {
 		Evidence {
 			root: &ground.root,
 			code: Some(&now),
@@ -368,8 +377,11 @@ fn a_review_does_the_step_by_what_it_looked_at() {
 			folder: None,
 			quick_ignore: &[],
 			quick_parts: &[],
+			own_steps: &std::collections::BTreeMap::new(),
+			reports: &[],
+			agents: &[],
 		}
-		.step(step, &[])
+		.step(&step, &[])
 		.state
 	};
 	let first = review("1", Some(&now.tree));
@@ -459,6 +471,7 @@ fn a_piece_in_a_wave_has_the_waves_full_checks() {
 	let (then, now) = two_states(&ground);
 	let own = [passed(JobKind::Quick, None, &now)];
 	let waves = [passed(JobKind::Full, None, &then)];
+	let own_steps = std::collections::BTreeMap::new();
 	let evidence = |code, ended| Evidence {
 		root: &ground.root,
 		code: Some(code),
@@ -471,6 +484,9 @@ fn a_piece_in_a_wave_has_the_waves_full_checks() {
 		folder: None,
 		quick_ignore: &[],
 		quick_parts: &[],
+		own_steps: &own_steps,
+		reports: &[],
+		agents: &[],
 	};
 	let piece = Piece {
 		id: PieceId(1),

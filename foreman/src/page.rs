@@ -9,6 +9,7 @@ use crate::{
 	agent::{self, Agent},
 	happened,
 	job::Job,
+	kind::{Kind, Step},
 	link::ledger::Decision,
 	notes::Kept,
 	outcome::{StepLine, StepState},
@@ -72,6 +73,9 @@ pub(crate) fn step_words(line: &StepLine) -> Option<String> {
 	} else {
 		format!(" ({})", lacking.join(", "))
 	};
+	let by = line.said.as_ref();
+	let by = by.map(|it| format!(" (said: {})", said(it)));
+	let of = of + &by.unwrap_or_default();
 	Some(match &line.state {
 		StepState::Passed | StepState::LeftOut(_) => return None,
 		StepState::Missing => format!("no {title}{of} yet"),
@@ -101,6 +105,31 @@ pub(crate) fn step_words(line: &StepLine) -> Option<String> {
 		}
 		StepState::Unknown(why) => format!("{title}{of}: {why}"),
 		StepState::Failed(why) => format!("{title}{of} failed: {}", said(why)),
+	})
+}
+
+/// The kinds that the settings add, and those with steps that they add, each
+/// with its steps in their order: nobody knows them otherwise.
+fn kinds_line(state: &State) -> Option<String> {
+	let settings = &state.settings;
+	let is_own = |it: &Kind| {
+		matches!(it, Kind::Own(_)) || crate::early::has_order(settings, it)
+	};
+	let kinds: Vec<String> = settings
+		.kinds()
+		.iter()
+		.filter(|it| is_own(it))
+		.map(|it| {
+			let steps: Vec<&str> =
+				settings.steps_of(it).iter().map(Step::name).collect();
+			format!("{} ({})", it.name(), steps.join(", "))
+		})
+		.collect();
+	(!kinds.is_empty()).then(|| {
+		format!(
+			"a piece may also be of the project's own: {}",
+			kinds.join(" · ")
+		)
 	})
 }
 
@@ -490,6 +519,7 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 	page.add("limits", limits(state));
 	page.add("cost", costs(state));
 	page.add("plan", state.plan.as_ref().map(crate::plan_page::in_line));
+	page.add("kinds", kinds_line(state));
 	page.add("jobs", job_lines(state));
 	page.add("elsewhere", elsewhere_line(state));
 	page.add("update", crate::install::newer_plugin().map(update_line));
@@ -856,7 +886,7 @@ pub fn piece(
 			"{} {} · {} · {}",
 			piece.id,
 			said(&piece.name),
-			piece.kind.name(),
+			state.settings.kind_in_words(&piece.kind),
 			standing_words(look)
 		)],
 	);
@@ -908,6 +938,11 @@ pub fn piece(
 		points.map(|it| format!("{}. {}", it.id, said(&it.text))),
 	);
 	let steps = look.steps.iter().map(|step| match &step.state {
+		StepState::Passed if step.said.is_some() => format!(
+			"{}: said to be done: {}",
+			step.step.title(),
+			said(step.said.as_deref().unwrap_or_default())
+		),
 		// A review is done, whatever it found.
 		StepState::Passed
 			if matches!(
@@ -984,7 +1019,7 @@ pub fn piece(
 			};
 			format!(
 				"{}{copy}{host}: {}, {}, {} · {}",
-				job.kind.title_in(&job.folder),
+				job.what(),
 				job.how(),
 				lasting(job.ran_ms / 1000),
 				job.ended_at

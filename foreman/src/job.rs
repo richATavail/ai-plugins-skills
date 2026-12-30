@@ -6,6 +6,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{
 	code::Code,
+	kind::Step,
 	link::reviews,
 	piece::{PieceId, Subject},
 	text::Moment,
@@ -28,17 +29,20 @@ pub enum JobKind {
 	/// Something that is measured. It counts for no step, and whatever it ends
 	/// with is no failure.
 	Measure,
+	/// A step that the settings add, whose name is the job's part.
+	Step,
 }
 
 impl JobKind {
 	/// Every kind.
-	pub const ALL: [Self; 6] = [
+	pub const ALL: [Self; 7] = [
 		Self::Build,
 		Self::Quick,
 		Self::Full,
 		Self::System,
 		Self::Break,
 		Self::Measure,
+		Self::Step,
 	];
 
 	/// Its name, as it is given and stored.
@@ -51,6 +55,7 @@ impl JobKind {
 			Self::System => "system",
 			Self::Break => "break",
 			Self::Measure => "measure",
+			Self::Step => "step",
 		}
 	}
 
@@ -64,17 +69,23 @@ impl JobKind {
 			Self::System => "other system",
 			Self::Break => "breaking",
 			Self::Measure => "measurement",
+			Self::Step => "own step",
 		}
 	}
 
-	/// The same of one that runs in this folder: a reviewer's job is for the
+	/// The same of one with this part that runs in this folder: a reviewer's job is for the
 	/// piece as well, and is not to be taken for the writer's.
 	#[must_use]
-	pub fn title_in(self, folder: &str) -> String {
+	pub fn title_with(self, part: Option<&str>, folder: &str) -> String {
+		let own = part.filter(|_| self == Self::Step);
+		let title = own.map_or_else(
+			|| self.title().to_owned(),
+			|own| Step::stored(own).title().into_owned(),
+		);
 		if reviews::is_in_copy(Path::new(folder)) {
-			format!("review's {}", self.title())
+			format!("review's {title}")
 		} else {
-			self.title().to_owned()
+			title
 		}
 	}
 
@@ -329,10 +340,17 @@ impl Job {
 		}
 	}
 
+	/// What it was run for, without its part: an own step by its name.
+	#[must_use]
+	pub fn what(&self) -> String {
+		self.kind.title_with(self.part.as_deref(), &self.folder)
+	}
+
 	/// How it is called in a line: `full checks (docs), 1226-4`.
 	#[must_use]
 	pub fn title(&self) -> String {
-		let part = self.part.as_ref().map(|part| format!(" ({part})"));
+		let part = self.part.as_ref().filter(|_| self.kind != JobKind::Step);
+		let part = part.map(|part| format!(" ({part})"));
 		let part = part.or_else(|| {
 			self.is_in_copy
 				.then(|| " (in a copy, by its session's word)".to_owned())
@@ -340,7 +358,7 @@ impl Job {
 		let subject = self.subject.as_ref().map(|it| format!(", {it}"));
 		format!(
 			"{}{}{}",
-			self.kind.title_in(&self.folder),
+			self.what(),
 			part.unwrap_or_default(),
 			subject.unwrap_or_default()
 		)

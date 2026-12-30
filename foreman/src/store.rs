@@ -44,6 +44,9 @@ const PATIENCE: Duration = Duration::from_secs(5);
 ///   foreman, which only watches them.
 /// - `jobs` are the runner's commands, each its own result once it ended;
 ///   `holds` says why an older result still counts.
+/// - `step_reports` are of the steps that the settings add: what the session
+///   named as the report of one, or, where `agent` is set, what the agent was
+///   called that did it; and the code that was there then.
 /// - `landings` has what each landing lacked: null until somebody looked, and
 ///   empty where all was there.
 /// - `told` has what a session was told once of what it took over.
@@ -265,7 +268,7 @@ PRAGMA user_version = 1;
 /// using the record: that of the last upgrade that did more than add. One that
 /// does more has to name its own, or older programs would write what no longer
 /// fits.
-const UPGRADES: [&str; 13] = [
+const UPGRADES: [&str; 14] = [
 	"
 ALTER TABLE agents ADD COLUMN tokens INTEGER;
 ALTER TABLE agents ADD COLUMN window INTEGER;
@@ -496,6 +499,20 @@ ALTER TABLE agents ADD COLUMN kind TEXT;
 ALTER TABLE agents ADD COLUMN parent TEXT;
 ALTER TABLE cost_seen ADD COLUMN since INTEGER;
 PRAGMA user_version = 14;
+",
+	"
+CREATE TABLE step_reports (
+  id INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  piece INTEGER NOT NULL,
+  step TEXT NOT NULL,
+  agent TEXT,
+  report TEXT NOT NULL,
+  tree TEXT,
+  at INTEGER NOT NULL
+);
+CREATE INDEX step_reports_of ON step_reports (project, piece);
+PRAGMA user_version = 15;
 ",
 ];
 

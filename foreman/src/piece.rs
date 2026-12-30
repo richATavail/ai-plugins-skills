@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::{
 	git, happened,
-	kind::{Kind, Step, any_of},
+	kind::{Kind, Step},
 	text::{Moment, line},
 	trouble::{Result, refused},
 };
@@ -151,7 +151,9 @@ pub struct Wave {
 pub struct Given {
 	/// Its name.
 	pub name: Option<String>,
-	/// The kind's name.
+	/// The kind's name, which [`Settings::assert_known`] has checked.
+	///
+	/// [`Settings::assert_known`]: crate::settings::Settings::assert_known
 	pub kind: Option<String>,
 	/// Its branch.
 	pub branch: Option<String>,
@@ -209,7 +211,7 @@ fn piece_of(row: &Row<'_>) -> rusqlite::Result<Piece> {
 		id: PieceId(row.get(0)?),
 		session: row.get(1)?,
 		name: row.get(2)?,
-		kind: Kind::named(&kind).unwrap_or(Kind::Code),
+		kind: Kind::stored(&kind),
 		branch: row.get(4)?,
 		worktree: row.get(5)?,
 		base: row.get(6)?,
@@ -256,9 +258,8 @@ fn with_refs(
 			"waits_for" => piece.waits_for.push(value),
 			"row" => piece.rows.push(value),
 			_ => {
-				if let Some(step) = Step::named(&value) {
-					piece.left_out.push((step, note.unwrap_or_default()));
-				}
+				let step = Step::stored(&value);
+				piece.left_out.push((step, note.unwrap_or_default()));
 			}
 		}
 	}
@@ -480,13 +481,6 @@ fn write_refs(
 	if let Some(left_out) = &given.left_out {
 		let mut values = Vec::new();
 		for (step, why) in left_out {
-			if Step::named(step).is_none() {
-				return refused(format!(
-					"there is no step {}: leave out {}",
-					line(step),
-					any_of(Step::ALL.iter().map(|step| step.name()))
-				));
-			}
 			let why = line(why);
 			if why.is_empty() {
 				return refused(format!(
@@ -498,20 +492,6 @@ fn write_refs(
 		set_refs(write, project, id, "left_out", &values)?;
 	}
 	Ok(())
-}
-
-/// The kind with a name that was given.
-fn kind_of(name: &str) -> Result<Kind> {
-	Kind::named(name).map_or_else(
-		|| {
-			refused(format!(
-				"there is no kind {}: give {}",
-				line(name),
-				any_of(Kind::ALL.iter().map(|kind| kind.name()))
-			))
-		},
-		Ok,
-	)
 }
 
 /// Puts a piece before another in the order of work.
@@ -567,7 +547,7 @@ pub fn start(
 	if name.is_empty() {
 		return refused("give the piece a name, of a few words");
 	}
-	let kind = kind_of(given.kind.as_deref().unwrap_or("code"))?;
+	let kind = given.kind.as_deref().unwrap_or(Kind::Code.name());
 	let worktree = given.worktree.as_deref().map(folder_of).transpose()?;
 	let branch = match (&given.branch, &worktree) {
 		(Some(branch), _) => branch.clone(),
@@ -601,15 +581,7 @@ pub fn start(
 			COALESCE(MAX(rank), 0) + 1, ?9
 		 FROM pieces WHERE project = ?1 RETURNING number",
 		params![
-			project,
-			session,
-			name,
-			kind.name(),
-			branch,
-			worktree,
-			base,
-			wave,
-			now.0
+			project, session, name, kind, branch, worktree, base, wave, now.0
 		],
 		|row| row.get(0).map(PieceId),
 	)?;
@@ -637,7 +609,7 @@ pub fn change(
 	if name.as_deref() == Some("") {
 		return refused("a piece needs a name");
 	}
-	let kind = given.kind.as_deref().map(kind_of).transpose()?;
+	let kind = given.kind.as_deref();
 	let worktree = given.worktree.as_deref().map(folder_of).transpose()?;
 	let base = match &given.branch {
 		Some(branch) if *branch != piece.branch => {
@@ -661,7 +633,7 @@ pub fn change(
 			project,
 			id.0,
 			name,
-			kind.map(Kind::name),
+			kind,
 			given.branch,
 			worktree,
 			base,

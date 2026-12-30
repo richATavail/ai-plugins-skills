@@ -657,6 +657,7 @@ minutes = 10
 [kinds]                         # which results a kind of work needs
 code = ["quick", "review", "full"]
 data = ["quick", "review", "second_review", "full"]
+# kinds and steps of your own: see "Kinds and steps of your own"
 
 [full]
 parts = ["docs", "tests"]       # full checks that run in parts: --part docs
@@ -767,6 +768,38 @@ Texts to paste into a Claude session in your project: for the [settings](#settin
 [views](#views-and-editors-as-you-like-them). To set up foreman, the ledger and the reviews together, or to see why
 something does not work, there is [another](../README.md#let-claude-help-you-set-them-up).
 
+#### Kinds and steps of your own
+
+How many steps a piece of work needs follows from what a mistake would cost. foreman knows five kinds of work (`code`, `data`, `platform`,
+`spec`, `chore`) and five steps (`quick`, `review`, `second_review`, `system`, `full`). You can add both:
+
+```toml
+[steps.design]
+done_by = "report"              # the session says that it is done and names the report, which has to exist
+lasts = true                    # still counts once the code changes; without it, it gets older with the code
+
+[steps.newcomer]
+done_by = "agent"               # an agent of this type worked on the piece and reported
+agent = "newcomer"
+
+[steps.fuzz]
+done_by = "job"                 # foreman run --as fuzz passed
+
+[kinds]
+format = ["design", "quick", "review", "second_review", "newcomer", "full"]
+```
+
+A piece is then started with the kind `format`, and its page and the view show what it still lacks, in this order.
+
+- **What was only said never looks like what was seen.** A step by report reads "said to be done", with its report: a file of the project, a
+  review, or a decision in the ledger.
+- **When a later step begins while an earlier one is lacking,** or the piece is merged into its wave without it, the session is told once. Nothing is
+  held up by it. A step can be left out for one piece, with the reason, which you see.
+- **The project's file may add kinds and steps, and never take one away** or change one of yours. To put one in between, it names all steps
+  of the kind in their order.
+- **An own step belongs to a piece,** not to a wave.
+- An agent that a step asks for may also be under `without_notes`, as someone new to the project should be.
+
 #### Settings that are worth it
 
 ```text
@@ -806,7 +839,8 @@ Then go through the settings that matter here, one at a time, the most useful fi
 For each say in plain words what it changes for me, what it costs or risks, and what you recommend and why.
 Say so where the default is right. Consider at least: the memory and the cores for all jobs, what may go on in
 the background after one, the limits for tests that break something on purpose, the parts of the quick and
-of the full checks, the files whose change does not make the quick checks older, the results that each kind of work needs, the
+of the full checks, the files whose change does not make the quick checks older, the results that each kind of work needs,
+whether this project has kinds of work or steps of its own (see "Kinds and steps of your own"), the
 files on the state page, the marks at which the session is told its context's size and that of an agent, the
 sizes at which worker agents compact, how long an agent watches a job before it is let go, the mark for my subscription's limit and whether a session that it cut off goes on by itself afterwards, or a budget, the editors to open files with, and
 the follow-ups after a landing. For another computer also: how much of its disk has to stay free, whether each worktree

@@ -18,22 +18,26 @@ use serde_json::{Value, json};
 use crate::{
 	agent::{self, Began},
 	agent_notes::{self, NoteKind, Writer},
-	approval, code, costs, flag,
+	approval,
+	code::{self, Code},
+	costs,
+	early::{self, Begun},
+	flag,
 	follow::{self, Due, End},
 	git, happened, install,
 	job::JobKind,
-	kind::{Step, any_of},
+	kind::{DoneBy, OwnStep, Step, any_of},
 	limits, line as turns,
 	link::{Link, ledger, reviews::Review},
 	notes, outcome,
-	outcome::StepState,
+	outcome::{StepReport, StepState},
 	page,
 	piece::{self, Given, Landing, PieceId, Subject, Which},
 	plan, plan_page, project, running,
 	session::{self, Context},
 	settings::Settings,
 	spent,
-	stage::{Grounds, Stage},
+	stage::{Grounds, Stage, Standing},
 	state::{self, Asker, Memory, PieceLook, State, Whole},
 	store::Store,
 	switch::Tool,
@@ -249,7 +253,11 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 		// By itself, since it may ask git, the tracker and the ledger: what else
 		// there is to tell does not wait for these.
 		"landed" => {
-			let news = [asking.plan_news()?, asking.merged_news()?];
+			let news = [
+				asking.plan_news()?,
+				asking.merged_news()?,
+				asking.begun_news()?,
+			];
 			let news: Vec<String> = news.into_iter().flatten().collect();
 			let news = (!news.is_empty()).then(|| news.join("\n\n"));
 			Ok(json!({"news": news}))
@@ -347,6 +355,8 @@ struct PieceCall {
 	commit: Option<String>,
 	/// What to answer on a flag.
 	text: Option<String>,
+	/// The report on a step that was done.
+	report: Option<String>,
 }
 
 /// When a follow-up is due, as the tool `follow_up` is told.
@@ -750,6 +760,9 @@ impl Asking {
 			rows: call.rows.map(|rows| self.fixed_rows(&rows)).transpose()?,
 			left_out: call.leave_out.map(|it| it.into_iter().collect()),
 		};
+		let settings = Settings::of(&self.home, Path::new(&self.project));
+		let left = given.left_out.iter().flatten().map(|(step, _)| step);
+		settings.assert_known(given.kind.as_deref(), left)?;
 		let subject = match (&call.piece, &call.wave) {
 			(Some(id), _) => Some(Subject::Piece(id_of(id)?)),
 			(None, Some(name)) => Some(Subject::Wave(line(name))),
@@ -831,6 +844,11 @@ impl Asking {
 				&wanted(call.step, "the step")?,
 				call.part.as_deref().unwrap_or_default(),
 				call.why.as_deref().unwrap_or_default(),
+			)?,
+			"did" => self.did(
+				id_of(&wanted(call.piece, "the piece")?)?,
+				&wanted(call.step, "the step")?,
+				&wanted(call.report, "the report")?,
 			)?,
 			"explain" => {
 				let subject = wanted_subject()?;
@@ -954,6 +972,103 @@ impl Asking {
 		))
 	}
 
+	/// Records that a step was done which nothing shows, with its report.
+	fn did(&mut self, id: PieceId, step: &str, report: &str) -> Result<String> {
+		let settings = Settings::of(&self.home, Path::new(&self.project));
+		let own = settings.own_steps.get(step);
+		if own.is_none_or(|it| it.done_by != DoneBy::Report) {
+			let all = settings.own_steps.iter();
+			let all = all.filter(|(_, it)| it.done_by == DoneBy::Report);
+			let all = any_of(all.map(|(name, _)| name.as_str()));
+			let which = if all.is_empty() {
+				"the settings name none that a report shows".to_owned()
+			} else {
+				format!("give {all}")
+			};
+			return refused(format!(
+				"foreman sees by itself whether {} was done, or there is no \
+				 such step: {which}",
+				line(step)
+			));
+		}
+		let grounds = Grounds::of(&self.project);
+		let piece = piece::find(self.store.read(), &self.project, id)?;
+		if !settings
+			.steps_of(&piece.kind)
+			.iter()
+			.any(|it| it.name() == step)
+		{
+			return refused(format!(
+				"{id} is of the kind {}, which has no step {step}",
+				settings.kind_in_words(&piece.kind)
+			));
+		}
+		let standing = grounds.piece(&piece, false, self.now);
+		let report = self.report_named(standing.worktree.as_deref(), report)?;
+		let said = StepReport {
+			step: step.to_owned(),
+			agent: None,
+			report: report.clone(),
+			tree: code_now(&grounds, &standing)?.map(|it| it.tree),
+			at: self.now,
+		};
+		let write = self.store.write()?;
+		outcome::report(&write, &self.project, id, &said)?;
+		write.commit()?;
+		Ok(format!(
+			"Kept with {id}: {} is done by your word, with {report} as its \
+			 report",
+			Step::stored(step).title()
+		))
+	}
+
+	/// A report by what it was named: a decision, a review, or a file of the
+	/// piece's worktree or of the project, as the path from there on.
+	fn report_named(&self, tree: Option<&Path>, name: &str) -> Result<String> {
+		let name = name.trim();
+		if name.starts_with("D-") {
+			let settings = Settings::of(&self.home, Path::new(&self.project));
+			if settings.reads_ledger {
+				let ids = [name.to_owned()];
+				let read =
+					ledger::read(&self.home, &self.project, self.now, &ids);
+				let found = read.read();
+				if found.is_some_and(|it| {
+					it.decisions.iter().any(|one| one.id == name)
+				}) {
+					return Ok(name.to_owned());
+				}
+			}
+		}
+		for folder in tree.into_iter().chain([Path::new(&self.project)]) {
+			let path = folder.join(name);
+			// Neither by a link nor by its name may it lead out of there.
+			let Ok(whole) = path.canonicalize() else {
+				continue;
+			};
+			let Ok(folder) = folder.canonicalize() else {
+				continue;
+			};
+			if whole.is_file()
+				&& let Ok(within) = whole.strip_prefix(&folder)
+			{
+				return Ok(line(&crate::project::written(within)));
+			}
+		}
+		let reviews = crate::link::reviews::read(&self.home, &self.project);
+		if reviews
+			.read()
+			.is_some_and(|all| all.iter().any(|it| it.id == name))
+		{
+			return Ok(name.to_owned());
+		}
+		refused(format!(
+			"there is no {}: a report is a file of the project, a review or a \
+			 decision in the ledger",
+			line(name)
+		))
+	}
+
 	/// Records that an older result still holds.
 	fn holds(
 		&mut self,
@@ -962,11 +1077,12 @@ impl Asking {
 		part: &str,
 		why: &str,
 	) -> Result<String> {
-		let Some(step) = Step::named(step) else {
+		let settings = Settings::of(&self.home, Path::new(&self.project));
+		let Some(step) = settings.step(step) else {
 			return refused(format!(
 				"there is no step {}: give {}",
 				line(step),
-				any_of(Step::ALL.iter().map(|step| step.name()))
+				settings.steps_in_words()
 			));
 		};
 		let grounds = Grounds::of(&self.project);
@@ -987,19 +1103,13 @@ impl Asking {
 				grounds.wave(&wave, self.now)
 			}
 		};
-		let code = match (&standing.worktree, &standing.tip) {
-			(Some(folder), _) if standing.changes > 0 => {
-				Some(code::tree(folder)?)
-			}
-			(_, Some(tip)) => code::of_commit(&grounds.root, tip),
-			_ => None,
-		};
+		let code = code_now(&grounds, &standing)?;
 		let write = self.store.write()?;
 		outcome::hold(
 			&write,
 			&self.project,
 			subject,
-			(step, part),
+			(&step, part),
 			code.as_ref(),
 			why,
 			self.now,
@@ -1348,6 +1458,14 @@ impl Asking {
 		};
 		let look = state.open.iter().find(is_here);
 		let lacks = look.and_then(|it| Some((it.piece.id, lacks_quick(it)?)));
+		let early = match look {
+			Some(look) => self.untold_early(look, Begun::Review)?,
+			None => Vec::new(),
+		};
+		let (whats, early): (Vec<_>, Vec<_>) = early.into_iter().unzip();
+		if !whats.is_empty() {
+			self.note_told(&whats)?;
+		}
 		let text = lacks.map(|(id, words)| {
 			format!(
 				"foreman: {id} has {words}. They find in a minute what a review \
@@ -1355,6 +1473,9 @@ impl Asking {
 				 for them."
 			)
 		});
+		let early = early_words(early).map(|it| format!("foreman: {it}"));
+		let all: Vec<String> = text.into_iter().chain(early).collect();
+		let text = (!all.is_empty()).then(|| all.join("\n"));
 		Ok(json!({"text": text}))
 	}
 
@@ -1387,6 +1508,7 @@ impl Asking {
 		}
 		let state = self.look(Whole::Landings)?;
 		let mut lacking = Vec::new();
+		let mut early = Vec::new();
 		let mut whats = Vec::new();
 		for look in &state.open {
 			let wave = look.piece.wave.as_ref();
@@ -1397,6 +1519,7 @@ impl Asking {
 			let Some(tip) = look.standing.tip.as_ref().filter(|_| is_in) else {
 				continue;
 			};
+			early.extend(self.untold_early(look, Begun::Merge)?);
 			let what = format!("{} unchecked at {tip}", look.piece.id);
 			if let Some(words) = lacks_quick(look)
 				&& !self.has_told(&what)?
@@ -1406,15 +1529,10 @@ impl Asking {
 			}
 		}
 		whats.extend(moved.into_iter().map(|(_, what)| what));
-		let write = self.store.write()?;
-		for what in &whats {
-			write.execute(
-				"INSERT OR IGNORE INTO told (session, what) VALUES (?1, ?2)",
-				[&self.session, what],
-			)?;
-		}
-		write.commit()?;
-		Ok((!lacking.is_empty()).then(|| {
+		let (early, more) = early.into_iter().unzip();
+		whats.extend::<Vec<String>>(early);
+		self.note_told(&whats)?;
+		let unchecked = (!lacking.is_empty()).then(|| {
 			format!(
 				"Merged into its wave without quick checks that count: {}. They \
 				 find in a minute what the long checks of the wave find late: \
@@ -1422,7 +1540,88 @@ impl Asking {
 				 is held up for them.",
 				lacking.join("; ")
 			)
-		}))
+		});
+		let all: Vec<String> =
+			unchecked.into_iter().chain(early_words(more)).collect();
+		Ok((!all.is_empty()).then(|| all.join(" ")))
+	}
+
+	/// Notes what the session is told once.
+	fn note_told(&mut self, whats: &[String]) -> Result<()> {
+		let write = self.store.write()?;
+		for what in whats {
+			write.execute(
+				"INSERT OR IGNORE INTO told (session, what) VALUES (?1, ?2)",
+				[&self.session, what],
+			)?;
+		}
+		write.commit().map_err(Into::into)
+	}
+
+	/// The steps that a piece lacks though a later one was begun, of which the
+	/// session was not told: under which name that is noted, and the words.
+	fn untold_early(
+		&self,
+		look: &PieceLook,
+		begun: Begun,
+	) -> Result<Vec<(String, String)>> {
+		let mut all = Vec::new();
+		for (step, words) in early::lacking(look, begun) {
+			let what = format!("{} early without {step}", look.piece.id);
+			if !self.has_told(&what)? {
+				all.push((what, words));
+			}
+		}
+		Ok(all)
+	}
+
+	/// What was begun on a piece while a step before it is lacking, told once
+	/// for each such step. Looked at once a job or an agent has begun on a piece
+	/// whose steps have an order.
+	fn begun_news(&mut self) -> Result<Option<String>> {
+		let settings = Settings::of(&self.home, Path::new(&self.project));
+		if settings.own_steps.is_empty()
+			|| !session::orchestrates(self.store.read(), &self.session)?
+		{
+			return Ok(None);
+		}
+		let mut its =
+			piece::all(self.store.read(), &self.project, Which::Open)?;
+		its.retain(|it| {
+			it.session == self.session && early::has_order(&settings, &it.kind)
+		});
+		let mut whats = Vec::new();
+		let mut moved = Vec::new();
+		for piece in its {
+			let begun: String = self.store.read().query_row(
+				"SELECT (SELECT COALESCE(MAX(id), 0) FROM jobs
+						WHERE project = ?1 AND piece = ?2) || ' '
+					|| (SELECT COUNT(*) FROM agents
+						WHERE project = ?1 AND piece = ?2)",
+				rusqlite::params![self.project, piece.id.0],
+				|row| row.get(0),
+			)?;
+			let what = format!("{} begun {begun}", piece.id);
+			if begun != "0 0" && !self.has_told(&what)? {
+				whats.push(what);
+				moved.push(piece.id);
+			}
+		}
+		if moved.is_empty() {
+			return Ok(None);
+		}
+		let state = self.look(Whole::Landings)?;
+		let mut words = Vec::new();
+		for look in &state.open {
+			if moved.contains(&look.piece.id) {
+				for (what, it) in self.untold_early(look, Begun::Nothing)? {
+					whats.push(what);
+					words.push(it);
+				}
+			}
+		}
+		self.note_told(&whats)?;
+		Ok(early_words(words))
 	}
 
 	/// The waves that the session has open.
@@ -1514,6 +1713,12 @@ impl Asking {
 			agent::is_apart(self.store.read(), id, &settings.without_notes)?;
 		let on = agent.as_ref().filter(|_| !is_apart);
 		let on = on.and_then(|it| Some((it, it.piece?)));
+		// One that works without notes may be just whom a step asks for.
+		let its = agent.as_ref().filter(|_| has_reported);
+		let done = match its.and_then(|it| Some((it, it.piece?))) {
+			Some(its) => steps_done(&self.store, &settings, project, its)?,
+			None => Vec::new(),
+		};
 		let left = on.and_then(|(agent, piece)| {
 			let note = if has_reported {
 				(NoteKind::Report, report?)
@@ -1533,6 +1738,10 @@ impl Asking {
 		let write = self.store.write()?;
 		let told = (how, has_reported);
 		agent::ended(&write, project, id, told, has_left, self.now)?;
+		for (piece, mut it) in done {
+			it.at = self.now;
+			outcome::report(&write, project, piece, &it)?;
+		}
 		if let Some((subject, by, (kind, text))) = &left {
 			let whose = (subject, by);
 			agent_notes::keep(&write, project, whose, (*kind, text), self.now)?;
@@ -1771,7 +1980,7 @@ impl Asking {
 			));
 		}
 		let mut asked = write.prepare(
-			"SELECT id, kind, piece, wave FROM jobs WHERE project = ?1
+			"SELECT id, kind, piece, wave, part FROM jobs WHERE project = ?1
 				AND ended_by = 'person' AND stop_told_at IS NULL
 				AND NOT EXISTS (SELECT 1 FROM handoffs WHERE job = jobs.id
 					AND (notes <> '' OR told_at IS NULL))
@@ -1786,7 +1995,11 @@ impl Asking {
 			.query_map([whose.0, whose.1], |row| {
 				let kind: String = row.get(1)?;
 				let piece: Option<u32> = row.get(2)?;
-				let kind = JobKind::named(&kind).map_or("job", JobKind::title);
+				let part: Option<String> = row.get(4)?;
+				let kind = JobKind::named(&kind).map_or_else(
+					|| "job".to_owned(),
+					|it| it.title_with(part.as_deref(), ""),
+				);
 				let wave: Option<String> = row.get(3)?;
 				let piece = piece
 					.map(|id| format!(" of {}", PieceId(id)))
@@ -1897,7 +2110,8 @@ impl Asking {
 		}
 		let jobs: Vec<(i64, String)> = {
 			let mut asked = self.store.read().prepare(
-				"SELECT jobs.id, jobs.kind || ' of ' || COALESCE(jobs.wave,
+				"SELECT jobs.id, CASE WHEN jobs.kind = 'step' THEN jobs.part
+						ELSE jobs.kind END || ' of ' || COALESCE(jobs.wave,
 						printf('W-%02d', jobs.piece)) || ': '
 						|| CASE WHEN jobs.exit = 0 AND jobs.ended_by IS NULL
 							THEN 'passed' ELSE 'did not pass' END
@@ -2801,6 +3015,56 @@ fn what_is_begun(
 	.collect();
 	let is = if commits + files == 1 { "is" } else { "are" };
 	Ok((!all.is_empty()).then(|| format!("{is} {}", all.join(" and "))))
+}
+
+/// The words on steps that were passed over; `None` where there are none.
+fn early_words(all: Vec<String>) -> Option<String> {
+	(!all.is_empty()).then(|| {
+		format!(
+			"{}. Nothing is held up by it: have it done now, or leave it out \
+			 with why (piece, action change, leave_out).",
+			all.join("; ")
+		)
+	})
+}
+
+/// The code of a piece or a wave as it is now; `None` where git cannot tell.
+fn code_now(grounds: &Grounds, standing: &Standing) -> Result<Option<Code>> {
+	Ok(match (&standing.worktree, &standing.tip) {
+		(Some(folder), _) if standing.changes > 0 => Some(code::tree(folder)?),
+		(_, Some(tip)) => code::of_commit(&grounds.root, tip),
+		_ => None,
+	})
+}
+
+/// The steps of its piece that an agent did which now reported, by its type.
+fn steps_done(
+	store: &Store,
+	settings: &Settings,
+	project: &str,
+	(agent, id): (&agent::Agent, PieceId),
+) -> Result<Vec<(PieceId, StepReport)>> {
+	let is_its = |own: &OwnStep| matches!(&own.done_by, DoneBy::Agent(kind) if agent.is_a(kind));
+	let own = settings.own_steps.iter().filter(|(_, own)| is_its(own));
+	let names: Vec<&String> = own.map(|(name, _)| name).collect();
+	if names.is_empty() {
+		return Ok(Vec::new());
+	}
+	let Ok(piece) = piece::find(store.read(), project, id) else {
+		return Ok(Vec::new());
+	};
+	let grounds = Grounds::of(project);
+	let standing = grounds.piece(&piece, false, Moment::now());
+	let code = code_now(&grounds, &standing).ok().flatten();
+	let title = line(&agent.title);
+	let report = |name: &String| StepReport {
+		step: name.clone(),
+		agent: Some(title.clone()),
+		report: title.clone(),
+		tree: code.as_ref().map(|it| it.tree.clone()),
+		at: Moment::now(),
+	};
+	Ok(names.into_iter().map(|name| (id, report(name))).collect())
 }
 
 /// What a piece lacks of its quick checks, in words; `None` where nothing is

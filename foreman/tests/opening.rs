@@ -110,14 +110,20 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		(11, eleventh.to_owned()),
 		(12, "ALTER TABLE jobs DROP COLUMN session;".to_owned()),
 		(13, String::new()),
+		(14, String::new()),
 	] {
 		let ground = Ground::new();
 		drop(ground.store());
 		let raw = Connection::open(ground.record()).expect("it opens");
-		raw.execute_batch(&format!(
+		let fourteenth = if version < 14 {
 			"ALTER TABLE agents DROP COLUMN kind;
 			 ALTER TABLE cost_seen DROP COLUMN since;
-			 ALTER TABLE agents DROP COLUMN parent; {without}
+			 ALTER TABLE agents DROP COLUMN parent;"
+		} else {
+			""
+		};
+		raw.execute_batch(&format!(
+			"DROP TABLE step_reports; {fourteenth} {without}
 			 INSERT INTO agents (id, project, session, title, task, began_at,
 				seen_at) VALUES ('a', 'p', 's', 'Do it', 'It', 1, 1);
 			 PRAGMA user_version = {version};"

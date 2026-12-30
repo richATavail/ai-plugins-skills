@@ -769,10 +769,13 @@ impl Judge<'_> {
 			folder: standing.worktree.as_deref(),
 			quick_ignore: &self.settings.quick_ignore,
 			quick_parts: &self.settings.quick_parts,
+			own_steps: &self.settings.own_steps,
+			reports: &[],
+			agents: &[],
 		};
 		let full =
-			evidence.step(crate::kind::Step::Full, &self.settings.full_parts);
-		let quick = evidence.step(crate::kind::Step::Quick, &[]);
+			evidence.step(&crate::kind::Step::Full, &self.settings.full_parts);
+		let quick = evidence.step(&crate::kind::Step::Quick, &[]);
 		Ok(WaveLook {
 			wave,
 			standing,
@@ -814,10 +817,13 @@ impl Judge<'_> {
 			folder: standing.worktree.as_deref(),
 			quick_ignore: &self.settings.quick_ignore,
 			quick_parts: &self.settings.quick_parts,
+			own_steps: &self.settings.own_steps,
+			reports: &outcome::reports(self.read, self.project, piece.id)?,
+			agents: &agents,
 		};
 		let mut steps = evidence.steps(
 			&piece,
-			self.settings.steps_of(piece.kind),
+			self.settings.steps_of(&piece.kind),
 			&self.settings.full_parts,
 			None,
 		);
@@ -917,9 +923,16 @@ impl Judge<'_> {
 			&self.settings.steps,
 			&self.settings.full_parts,
 			&self.settings.quick_parts,
+			&self.settings.own_steps,
 		);
+		let reports = match subject {
+			Subject::Piece(id) => {
+				outcome::reports(self.read, self.project, *id)?
+			}
+			Subject::Wave(_) => Vec::new(),
+		};
 		let lacks = landing::of(self.read, self.project, subject)?;
-		Ok(format!("{ended:?} {holds:?} {set:?} {lacks:?}"))
+		Ok(format!("{ended:?} {holds:?} {set:?} {lacks:?} {reports:?}"))
 	}
 
 	/// A wave that is finished. It is looked up whole too where a piece in it is
@@ -936,11 +949,10 @@ impl Judge<'_> {
 			let known = (&wave.landed, &wave.dropped, &wave.last_commit);
 			return Ok(WaveLook {
 				standing: Standing::finished(known),
-				full: StepLine {
-					step: crate::kind::Step::Full,
-					state: outcome::StepState::Missing,
-					parts: Vec::new(),
-				},
+				full: StepLine::whole(
+					crate::kind::Step::Full,
+					outcome::StepState::Missing,
+				),
 				quick: None,
 				lacking: None,
 				wave,

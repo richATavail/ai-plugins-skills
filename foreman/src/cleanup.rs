@@ -264,6 +264,7 @@ fn cuts() -> Vec<(Part, &'static str, String)> {
 			format!("{} {}", of_finished("at"), keep_last("happened")),
 		),
 		(Part::Results, "reviews_kept", by_piece.clone()),
+		(Part::Results, "step_reports", by_piece.clone()),
 		(
 			Part::Results,
 			"holds",
@@ -327,7 +328,7 @@ fn cuts() -> Vec<(Part, &'static str, String)> {
 }
 
 /// Every table of the record, with the rows of a project in it.
-pub(crate) const TABLES: [(&str, &str); 28] = [
+pub(crate) const TABLES: [(&str, &str); 29] = [
 	("told", OF_SESSIONS),
 	("session_runs", OF_SESSIONS),
 	("cost_seen", OF_SESSIONS),
@@ -348,6 +349,7 @@ pub(crate) const TABLES: [(&str, &str); 28] = [
 	("jobs", OF_PROJECT),
 	("holds", OF_PROJECT),
 	("reviews_kept", OF_PROJECT),
+	("step_reports", OF_PROJECT),
 	("happened", OF_PROJECT),
 	("looks", OF_PROJECT),
 	("handoffs", OF_PROJECT),

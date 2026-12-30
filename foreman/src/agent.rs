@@ -58,12 +58,14 @@ pub struct Agent {
 	pub keep: Option<String>,
 	/// What it has cost so far, where Claude is billed by use.
 	pub cost: Option<crate::costs::Cost>,
+	/// Its type, by the name that it was started with.
+	pub kind: Option<String>,
 }
 
 /// The columns that [`agent_of`] reads.
 const AGENT: &str = "id, session, piece, title, task, model, began_at, seen_at,
 	waits_since, ended_at, reported_at, is_unfinished, transcript, tokens,
-	window, compactions, compacts_at, keep, cost, left_since";
+	window, compactions, compacts_at, keep, cost, left_since, kind";
 
 /// An agent from a row of [`AGENT`].
 fn agent_of(row: &Row<'_>) -> rusqlite::Result<Agent> {
@@ -96,10 +98,23 @@ fn agent_of(row: &Row<'_>) -> rusqlite::Result<Agent> {
 		keep: row.get(17)?,
 		cost: row.get::<_, Option<i64>>(18)?.map(crate::costs::Cost),
 		left_since: moment(19)?,
+		kind: row.get(20)?,
 	})
 }
 
+/// Whether a type of agent is the one meant. One that a plugin brings is named
+/// with the plugin or without.
+fn is_type(kind: &str, meant: &str) -> bool {
+	kind == meant || kind.rsplit(':').next() == Some(meant)
+}
+
 impl Agent {
+	/// Whether it is of this type.
+	#[must_use]
+	pub fn is_a(&self, kind: &str) -> bool {
+		self.kind.as_ref().is_some_and(|it| is_type(it, kind))
+	}
+
 	/// That it waits, in words: once it did so for five minutes, all it knows
 	/// has to be loaded again when it goes on.
 	#[must_use]
@@ -342,7 +357,6 @@ pub fn is_apart(read: &Connection, id: &str, kinds: &[String]) -> Result<bool> {
 }
 
 /// Whether an agent is of one of these types, or was started by one that is.
-/// One that a plugin brings is named with the plugin or without.
 ///
 /// # Errors
 /// That the record could not be read.
@@ -351,10 +365,7 @@ pub fn is_of(
 	(kind, parent): (Option<&str>, Option<&str>),
 	kinds: &[String],
 ) -> Result<bool> {
-	let is_one = |kind: &str| {
-		let short = kind.rsplit(':').next();
-		kinds.iter().any(|it| it == kind || Some(&**it) == short)
-	};
+	let is_one = |kind: &str| kinds.iter().any(|it| is_type(kind, it));
 	if kinds.is_empty() {
 		return Ok(false);
 	}

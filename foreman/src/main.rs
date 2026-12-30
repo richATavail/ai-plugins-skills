@@ -103,6 +103,7 @@ hands it over or waits on. That is no result; for a command that itself ends wit
 foreman is started in, or, in a reviewer's copy, for what the review is of. That
 the command itself changes into another folder does not count.
   --as build|quick|full|system|break|measure
+                    or a step of your own from the settings that a job does
   --part <name>     which part of the quick or the full checks it is, by the
                     names in the settings
   --gb <n>          how much memory it takes; for break the most it may take

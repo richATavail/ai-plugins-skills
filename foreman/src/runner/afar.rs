@@ -19,6 +19,7 @@ use crate::{
 	code::{self, Code},
 	computer::{Computer, Line, Lost, SOON},
 	git, handover,
+	job::JobKind,
 	job::{self, EndedBy, RanOn},
 	moving_in, project,
 	settings::Settings,
@@ -379,7 +380,14 @@ impl Running {
 			commit: sent,
 			folder,
 			subject: plan.subject.to_string(),
-			kind: plan.kind.name().to_owned(),
+			// An own step is known only here, and to an older foreman there not
+			// even that there are any.
+			kind: match plan.kind {
+				JobKind::Step => JobKind::Build,
+				kind => kind,
+			}
+			.name()
+			.to_owned(),
 			why: order.why.clone(),
 			gb: self.most_bytes.map(|it| it >> 30).or(order.gb),
 			cores: order.cores,
@@ -825,6 +833,7 @@ pub fn take_up(home: &Path, id: i64) -> Result<i32> {
 		project: job.project.clone(),
 		subject,
 		kind: job.kind,
+		part: job.part.clone(),
 		// Only how many they are is of use now.
 		steps: vec![Step::Line(job.command.clone()); count],
 		command: job.command.clone(),

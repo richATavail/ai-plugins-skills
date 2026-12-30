@@ -1,20 +1,22 @@
 //! Which of a piece's steps are done, by the results there are.
 //!
-//! Nobody says that a step is done. It is, when there is a result for the
+//! Nobody says that a step is done, but for those of the settings that nothing
+//! shows, which are told apart. It is, when there is a result for the
 //! code as it is now; when the code has changed since, the result is older by
 //! the files that differ, and what that means is for the orchestrator to say.
 
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{
+	agent::Agent,
 	code::{self, Code, Compared},
 	git,
 	job::{Job, JobKind, RanOn},
-	kind::Step,
+	kind::{DoneBy, OwnStep, Step},
 	link::reviews::Review,
-	piece::{Piece, Subject},
+	piece::{Piece, PieceId, Subject},
 	text::{Moment, line},
 	trouble::{Result, refused},
 };
@@ -72,6 +74,87 @@ pub struct StepLine {
 	pub state: StepState,
 	/// Its parts by name, where it has any.
 	pub parts: Vec<(String, StepState)>,
+	/// The report by which its session said that it is done: nobody saw it.
+	pub said: Option<String>,
+}
+
+impl StepLine {
+	/// A step without parts, which stands so.
+	#[must_use]
+	pub const fn whole(step: Step, state: StepState) -> Self {
+		Self {
+			step,
+			state,
+			parts: Vec::new(),
+			said: None,
+		}
+	}
+}
+
+/// That an own step of a piece was done, which no job shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepReport {
+	/// The step, by name.
+	pub step: String,
+	/// What the agent was called that did it; `None` where the session said it.
+	pub agent: Option<String>,
+	/// The report that the session named.
+	pub report: String,
+	/// The code that was there then, where git could tell it.
+	pub tree: Option<String>,
+	/// When.
+	pub at: Moment,
+}
+
+/// The reports on own steps of a piece, the newest first.
+///
+/// # Errors
+/// That they could not be read.
+pub fn reports(
+	read: &Connection,
+	project: &str,
+	piece: PieceId,
+) -> Result<Vec<StepReport>> {
+	let mut asked = read.prepare_cached(
+		"SELECT step, agent, report, tree, at FROM step_reports
+		 WHERE project = ?1 AND piece = ?2 ORDER BY id DESC",
+	)?;
+	let rows = asked.query_map(params![project, piece.0], |row| {
+		Ok(StepReport {
+			step: row.get(0)?,
+			agent: row.get(1)?,
+			report: row.get(2)?,
+			tree: row.get(3)?,
+			at: Moment(row.get(4)?),
+		})
+	})?;
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Records that an own step of a piece was done.
+///
+/// # Errors
+/// That it could not be written.
+pub fn report(
+	write: &Connection,
+	project: &str,
+	piece: PieceId,
+	it: &StepReport,
+) -> Result<()> {
+	write.execute(
+		"INSERT INTO step_reports (project, piece, step, agent, report, tree, at)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+		params![
+			project, piece.0, it.step, it.agent, it.report, it.tree, it.at.0
+		],
+	)?;
+	let by = it.agent.as_ref().map_or_else(
+		|| format!("said: {}", it.report),
+		|agent| format!("by the agent {agent}"),
+	);
+	let what = format!("{}, {by}", Step::stored(&it.step).title());
+	let whose = (Some(piece), None);
+	crate::happened::note(write, project, whose, it.at, "step done", &what)
 }
 
 /// What the results of a piece or a wave are judged by.
@@ -99,6 +182,12 @@ pub struct Evidence<'a> {
 	pub quick_ignore: &'a [String],
 	/// The parts of the quick checks, where the settings name any.
 	pub quick_parts: &'a [String],
+	/// The steps that the settings add.
+	pub own_steps: &'a BTreeMap<String, OwnStep>,
+	/// The reports on those, the newest first.
+	pub reports: &'a [StepReport],
+	/// The agents at work on it.
+	pub agents: &'a [Agent],
 }
 
 /// Whether a file's path is like a pattern: `*` stands for any part of a name,
@@ -187,6 +276,7 @@ fn in_parts(step: Step, parts: Vec<(String, StepState)>) -> StepLine {
 		step,
 		state: worst,
 		parts,
+		said: None,
 	}
 }
 
@@ -206,23 +296,15 @@ pub fn holds(
 	let rows =
 		asked.query_map(params![project, subject.to_string()], |row| {
 			let step: String = row.get(0)?;
-			Ok(Step::named(&step).map(|step| {
-				(step, row.get(1), row.get(2), row.get(3), row.get(4))
-			}))
+			Ok(Hold {
+				step: Step::stored(&step),
+				part: row.get(1)?,
+				tree: row.get(2)?,
+				why: row.get(3)?,
+				at: Moment(row.get(4)?),
+			})
 		})?;
-	let mut holds = Vec::new();
-	for row in rows {
-		if let Some((step, part, tree, why, at)) = row? {
-			holds.push(Hold {
-				step,
-				part: part?,
-				tree: tree?,
-				why: why?,
-				at: Moment(at?),
-			});
-		}
-	}
-	Ok(holds)
+	Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// Records why an older result still holds for the code as it is now.
@@ -233,7 +315,7 @@ pub fn hold(
 	write: &Connection,
 	project: &str,
 	subject: &Subject,
-	(step, part): (Step, &str),
+	(step, part): (&Step, &str),
 	code: Option<&Code>,
 	why: &str,
 	now: Moment,
@@ -271,14 +353,14 @@ pub fn hold(
 
 impl Evidence<'_> {
 	/// How something stands that passed on `then`.
-	fn passed_on(&self, then: &Code, step: Step, part: &str) -> StepState {
+	fn passed_on(&self, then: &Code, step: &Step, part: &str) -> StepState {
 		let Some(now) = self.code else {
 			return StepState::Unknown("git cannot tell the code there is now");
 		};
 		match code::compare(self.root, then, now) {
 			Compared::Same => StepState::Passed,
 			Compared::Older(files)
-				if step == Step::Quick
+				if *step == Step::Quick
 					&& !files.is_empty()
 					&& files.iter().all(|file| {
 						self.quick_ignore
@@ -300,7 +382,7 @@ impl Evidence<'_> {
 					.holds
 					.iter()
 					.find(|it| {
-						it.step == step
+						it.step == *step
 							&& it.part == part
 							&& it.tree == now.tree
 					})
@@ -316,9 +398,9 @@ impl Evidence<'_> {
 	/// What was said of a failed job, in words to go after it. It stays failed,
 	/// and what was said of it stays in sight when the code changes, or it
 	/// would look like one that nobody has judged.
-	fn judged(&self, step: Step, part: &str, job: &Job) -> String {
+	fn judged(&self, step: &Step, part: &str, job: &Job) -> String {
 		let said = self.holds.iter().find(|it| {
-			it.step == step
+			it.step == *step
 				&& it.part == part
 				&& job.ended_at.is_none_or(|ended| ended <= it.at)
 		});
@@ -332,12 +414,14 @@ impl Evidence<'_> {
 	/// How a step stands by the jobs run for it.
 	fn by_jobs(
 		&self,
-		step: Step,
+		step: &Step,
 		kind: JobKind,
 		part: Option<&str>,
 	) -> StepState {
 		let is_it =
 			|job: &&Job| job.kind == kind && job.part.as_deref() == part;
+		// What is said of an own step is said of the whole of it.
+		let of_step = part.filter(|_| !step.is_own()).unwrap_or_default();
 		if let Some(job) = self.open.iter().find(is_it) {
 			return StepState::Running(job.began_at.unwrap_or(job.asked_at));
 		}
@@ -363,13 +447,12 @@ impl Evidence<'_> {
 					crate::text::counted(files.len(), "file")
 				);
 			}
-			why += &self.judged(step, part.unwrap_or_default(), job);
+			why += &self.judged(step, of_step, job);
 			return StepState::Failed(why);
 		}
 		match &job.code {
 			RanOn::Known(code) => {
-				let mut state =
-					self.passed_on(code, step, part.unwrap_or_default());
+				let mut state = self.passed_on(code, step, of_step);
 				if let StepState::Older { ran_in, .. } = &mut state
 					&& job.host.is_empty()
 				{
@@ -452,8 +535,8 @@ impl Evidence<'_> {
 	}
 
 	/// How the review stands, and how the second one does.
-	fn by_reviews(&self, step: Step) -> StepState {
-		let is_second = step == Step::SecondReview;
+	fn by_reviews(&self, step: &Step) -> StepState {
+		let is_second = *step == Step::SecondReview;
 		// Of a pair, the later is the second.
 		let is_it = |review: &&Review| {
 			!is_second
@@ -484,6 +567,48 @@ impl Evidence<'_> {
 		other
 	}
 
+	/// How an own step stands, by whatever shows that it was done.
+	fn by_own(&self, step: &Step, name: &str) -> StepLine {
+		let Some(own) = self.own_steps.get(name) else {
+			return StepLine::whole(step.clone(), StepState::Missing);
+		};
+		let is_said = own.done_by == DoneBy::Report;
+		let mut line = StepLine::whole(step.clone(), StepState::Missing);
+		if own.done_by == DoneBy::Job {
+			line.state = self.by_jobs(step, JobKind::Step, Some(name));
+		} else {
+			let mut reports = self.reports.iter();
+			let report = reports
+				.find(|it| it.step == name && it.agent.is_none() == is_said);
+			line.said = report.filter(|_| is_said).map(|it| it.report.clone());
+			if let Some(it) = report {
+				line.state = it.tree.as_ref().map_or(
+					StepState::Unknown("of code not recorded"),
+					|tree| {
+						let then = Code {
+							tree: tree.clone(),
+							..Code::default()
+						};
+						self.passed_on(&then, step, "")
+					},
+				);
+			}
+			if let DoneBy::Agent(kind) = &own.done_by
+				&& let Some(agent) = self.agents.iter().find(|it| it.is_a(kind))
+			{
+				line.state = StepState::Running(agent.began_at);
+			}
+		}
+		let is_older = matches!(
+			line.state,
+			StepState::Older { .. } | StepState::Unknown(_)
+		);
+		if own.lasts && is_older {
+			line.state = StepState::Passed;
+		}
+		line
+	}
+
 	/// When the full checks, or a part of them, were last run.
 	fn last_full(&self, part: Option<&str>) -> Option<Moment> {
 		let is_it = |job: &&Job| {
@@ -496,13 +621,10 @@ impl Evidence<'_> {
 
 	/// How one step stands. `parts` are those of the full checks.
 	#[must_use]
-	pub fn step(&self, step: Step, parts: &[String]) -> StepLine {
-		let whole = |state| StepLine {
-			step,
-			state,
-			parts: Vec::new(),
-		};
+	pub fn step(&self, step: &Step, parts: &[String]) -> StepLine {
+		let whole = |state| StepLine::whole(step.clone(), state);
 		match step {
+			Step::Own(name) => self.by_own(step, name),
 			Step::Quick if !self.quick_parts.is_empty() => {
 				// One that names no part, as the checks of a mend alone, does
 				// for none of them.
@@ -510,7 +632,10 @@ impl Evidence<'_> {
 					let state = self.by_jobs(step, JobKind::Quick, Some(part));
 					(part.clone(), state)
 				};
-				in_parts(step, self.quick_parts.iter().map(part).collect())
+				in_parts(
+					step.clone(),
+					self.quick_parts.iter().map(part).collect(),
+				)
 			}
 			Step::Quick => whole(self.by_jobs(step, JobKind::Quick, None)),
 			Step::System => whole(self.by_jobs(step, JobKind::System, None)),
@@ -540,7 +665,7 @@ impl Evidence<'_> {
 						(part.clone(), state)
 					})
 					.collect();
-				in_parts(step, parts)
+				in_parts(step.clone(), parts)
 			}
 		}
 	}
@@ -557,15 +682,12 @@ impl Evidence<'_> {
 	) -> Vec<StepLine> {
 		steps
 			.iter()
-			.map(|&step| {
+			.map(|step| {
 				let left_out =
-					piece.left_out.iter().find(|(left, _)| *left == step);
+					piece.left_out.iter().find(|(left, _)| left == step);
 				if let Some((_, why)) = left_out {
-					return StepLine {
-						step,
-						state: StepState::LeftOut(why.clone()),
-						parts: Vec::new(),
-					};
+					let state = StepState::LeftOut(why.clone());
+					return StepLine::whole(step.clone(), state);
 				}
 				match (step, wave) {
 					(Step::Full, Some(wave)) => wave.step(step, parts),

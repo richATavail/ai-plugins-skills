@@ -55,7 +55,8 @@ pub fn goes(tool: &str, path: &[&str]) -> Goes {
 	match path {
 		["limits", "minutes"]
 		| ["limits", "break", "gb" | "minutes"]
-		| ["kinds", _]
+		| ["kinds", "code" | "data" | "platform" | "spec" | "chore"]
+		| ["steps", _, "done_by" | "lasts"]
 		| ["context", "tell_at_percent"]
 		| [
 			"agents",
@@ -68,6 +69,8 @@ pub fn goes(tool: &str, path: &[&str]) -> Goes {
 		| ["full", "parts"]
 		| ["quick", "parts" | "ignore"]
 		| ["agents", "without_notes"]
+		| ["kinds", _]
+		| ["steps", _, "agent"]
 		| ["handoff", "read"] => Goes::Words,
 		["worktrees", "build_folders"] => {
 			Goes::Stays("what it names can be deleted, so each says it here")
@@ -102,6 +105,14 @@ fn about(path: &[&str]) -> Option<&'static str> {
 			"The longest that a job may run that breaks something on purpose."
 		}
 		["kinds", _] => "Which results this kind of work needs.",
+		["steps", _, "done_by"] => {
+			"How it is seen that this step was done: by a report that the \
+			 session names, by an agent, or by a job."
+		}
+		["steps", _, "agent"] => "The type of agent that does this step.",
+		["steps", _, "lasts"] => {
+			"Whether this step still counts once the code has changed."
+		}
 		["full", "parts"] => "The parts of the full checks.",
 		["quick", "parts"] => "The parts of the quick checks.",
 		["quick", "ignore"] => {

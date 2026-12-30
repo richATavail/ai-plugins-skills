@@ -16,9 +16,11 @@ use crate::{
 	computer::{Computer, FREE_DISK_GB},
 	editor::{Wish, Wishes, is_known},
 	git,
-	kind::{Kind, Step},
+	job::JobKind,
+	kind::{DoneBy, Kind, OwnStep, Step, any_of, is_name},
 	switch::Tool,
 	text::line,
+	trouble::refused,
 };
 
 /// A gigabyte, as memory is counted here.
@@ -109,8 +111,11 @@ pub struct Settings {
 	pub build_folders: Vec<String>,
 	/// What is to be done after every landing.
 	pub after_landing: Vec<String>,
-	/// The steps of the kinds for which others were set.
-	pub steps: BTreeMap<&'static str, Vec<Step>>,
+	/// The steps of the kinds for which others were set, and of the kinds that
+	/// the settings add.
+	pub steps: BTreeMap<String, Vec<Step>>,
+	/// The steps that the settings add, by name.
+	pub own_steps: BTreeMap<String, OwnStep>,
 	/// With which programs files are opened from the view.
 	pub open: Wishes,
 	/// The other computers that jobs may run on. Only the person's own file
@@ -162,6 +167,7 @@ impl Default for Settings {
 			build_folders: Vec::new(),
 			after_landing: Vec::new(),
 			steps: BTreeMap::new(),
+			own_steps: BTreeMap::new(),
 			open: Wishes::default(),
 			computers: Vec::new(),
 			screens: Vec::new(),
@@ -244,25 +250,98 @@ impl Reading<'_> {
 		!self.is_tracked
 	}
 
-	/// The steps of a kind. A tracked file adds to them.
-	fn steps(&mut self, name: &str, kind: Kind, value: &Value) {
+	/// The steps of a kind, in their order. A tracked file adds to them.
+	fn steps(&mut self, name: &str, kind: &Kind, value: &Value) {
 		let Some(given) = self.texts(name, value) else {
 			return;
 		};
-		let mut steps = if self.is_tracked {
-			self.into.steps_of(kind).to_vec()
-		} else {
-			Vec::new()
-		};
+		let mut steps: Vec<Step> = Vec::new();
 		for step in given {
-			match Step::named(&step) {
+			match self.into.step(&step) {
 				Some(step) if !steps.contains(&step) => steps.push(step),
 				Some(_) => {}
 				None => self.wrong(&format!("{name} has no step {step}")),
 			}
 		}
-		steps.sort();
-		self.into.steps.insert(kind.name(), steps);
+		if self.is_tracked {
+			let is_known = self.into.knows(kind);
+			let before = if is_known {
+				self.into.steps_of(kind)
+			} else {
+				&[]
+			};
+			with_all(&mut steps, before);
+		}
+		// Of those that foreman knows, one order is as good as another.
+		if !steps.iter().any(Step::is_own) {
+			steps.sort();
+		}
+		self.into.steps.insert(kind.name().to_owned(), steps);
+	}
+
+	/// A step that the file adds. One of the person's own stays as it is,
+	/// whatever a tracked file has under its name.
+	fn own_step(&mut self, step: &str, value: &Value) {
+		let name = format!("steps.{step}");
+		if Step::named(step).is_some() || JobKind::named(step).is_some() {
+			self.wrong(&format!(
+				"{name} is ignored, since foreman has a {step} of its own: \
+				 give it another name"
+			));
+			return;
+		}
+		if !is_name(step) {
+			self.wrong(&format!(
+				"{name}: its name has to be of at most 24 letters and digits"
+			));
+			return;
+		}
+		if self.is_tracked && self.into.own_steps.contains_key(step) {
+			self.wrong(&format!(
+				"{name} is ignored, since you have a step of this name yourself"
+			));
+			return;
+		}
+		let Some(table) = value.as_table() else {
+			self.wrong(&format!("[{name}] has to be a table"));
+			return;
+		};
+		let known = ["done_by", "agent", "lasts"];
+		for key in table.keys().filter(|it| !known.contains(&it.as_str())) {
+			self.wrong(&format!("there is no {name}.{key}"));
+		}
+		let agent = table.get("agent").and_then(Value::as_str).map(line);
+		let agent = agent.filter(|it| !it.is_empty());
+		let done_by = match table.get("done_by").and_then(Value::as_str) {
+			Some("report") => DoneBy::Report,
+			Some("job") => DoneBy::Job,
+			Some("agent") => {
+				let Some(agent) = agent else {
+					self.wrong(&format!(
+						"{name}.agent has to be the type of the agent that does \
+						 it"
+					));
+					return;
+				};
+				DoneBy::Agent(agent)
+			}
+			_ => {
+				self.wrong(&format!(
+					"{name}.done_by has to be report, agent or job"
+				));
+				return;
+			}
+		};
+		let lasts = match table.get("lasts").map(Value::as_bool) {
+			Some(Some(lasts)) => lasts,
+			None => false,
+			Some(None) => {
+				self.wrong(&format!("{name}.lasts has to be true or false"));
+				false
+			}
+		};
+		let step = step.to_owned();
+		self.into.own_steps.insert(step, OwnStep { done_by, lasts });
 	}
 
 	/// The editors to open files with. Those of a tracked file are kept apart,
@@ -689,10 +768,14 @@ impl Reading<'_> {
 					self.into.after_landing = texts;
 				}
 			}
-			("kinds", kind) => match Kind::named(kind) {
-				Some(kind) => self.steps(&name, kind, value),
-				None => self.wrong(&format!("there is no kind {kind}")),
-			},
+			("steps", step) => self.own_step(step, value),
+			("kinds", kind) if Kind::named(kind).is_some() || is_name(kind) => {
+				self.steps(&name, &Kind::stored(kind), value);
+			}
+			("kinds", _) => self.wrong(&format!(
+				"{name}: the name of a kind has to be of at most 24 letters \
+				 and digits"
+			)),
 			(
 				"machine" | "context" | "agents" | "links" | "after_landing"
 				| "subscription" | "quick" | "cost" | "worktrees",
@@ -764,8 +847,26 @@ impl Settings {
 			let given = Given::by(value, origin, path.to_owned());
 			(names.iter().map(|&it| it.to_owned()).collect(), given)
 		};
-		for (table, values) in &tables {
+		// The kinds name the steps.
+		let (first, others): (Vec<_>, Vec<_>) =
+			tables.iter().partition(|(table, _)| *table == "steps");
+		for (table, values) in first.into_iter().chain(others) {
 			match values.as_table() {
+				Some(steps) if table == "steps" => {
+					for (step, value) in steps {
+						let wrong =
+							reading.counts(|it| it.set(table, step, value));
+						if !wrong.is_empty() {
+							continue;
+						}
+						for (key, value) in
+							value.as_table().into_iter().flatten()
+						{
+							let said = said(&["steps", step, key], value);
+							reading.into.given.push(said);
+						}
+					}
+				}
 				_ if table == "screens" => {
 					if reading.counts(|it| it.screens(values)).is_empty() {
 						let said = said(&["screens"], values);
@@ -857,12 +958,12 @@ impl Settings {
 		}
 		if self.turned_off.contains(&Tool::Reviews) {
 			self.reads_reviews = false;
-			for kind in Kind::ALL {
-				let mut steps = self.steps_of(kind).to_vec();
+			for kind in self.kinds() {
+				let mut steps = self.steps_of(&kind).to_vec();
 				steps.retain(|step| {
 					!matches!(step, Step::Review | Step::SecondReview)
 				});
-				self.steps.insert(kind.name(), steps);
+				self.steps.insert(kind.name().to_owned(), steps);
 			}
 		}
 	}
@@ -900,11 +1001,27 @@ impl Settings {
 			"\n[limits.break]".into(),
 			format!("gb = {}", self.break_bytes / GB),
 			format!("minutes = {}", self.break_minutes),
-			"\n[kinds]".into(),
 		]);
-		for kind in Kind::ALL {
+		for (name, step) in &self.own_steps {
+			let done_by = match &step.done_by {
+				DoneBy::Report => "\"report\"".to_owned(),
+				DoneBy::Job => "\"job\"".to_owned(),
+				DoneBy::Agent(agent) => {
+					format!(
+						"\"agent\"\nagent = {}",
+						Value::from(agent.as_str())
+					)
+				}
+			};
+			lines.push(format!(
+				"\n[steps.{name}]\ndone_by = {done_by}\nlasts = {}",
+				step.lasts
+			));
+		}
+		lines.push("\n[kinds]".into());
+		for kind in self.kinds() {
 			let steps: Vec<String> = self
-				.steps_of(kind)
+				.steps_of(&kind)
 				.iter()
 				.map(|step| step.name().to_owned())
 				.collect();
@@ -1020,12 +1137,97 @@ impl Settings {
 		lines
 	}
 
+	/// Every kind there is, those that the settings add last.
+	#[must_use]
+	pub fn kinds(&self) -> Vec<Kind> {
+		let own = self.steps.keys().filter(|it| Kind::named(it).is_none());
+		let own = own.map(|it| Kind::Own(it.clone()));
+		Kind::ALL.into_iter().chain(own).collect()
+	}
+
+	/// Whether there is this kind.
+	#[must_use]
+	pub fn knows(&self, kind: &Kind) -> bool {
+		!matches!(kind, Kind::Own(name) if !self.steps.contains_key(name))
+	}
+
+	/// A kind's name, for a person or a session to read.
+	#[must_use]
+	pub fn kind_in_words(&self, kind: &Kind) -> String {
+		if self.knows(kind) {
+			kind.name().to_owned()
+		} else {
+			format!("{} (kind not known here)", line(kind.name()))
+		}
+	}
+
+	/// The step with this name, where there is one.
+	#[must_use]
+	pub fn step(&self, name: &str) -> Option<Step> {
+		let own = || self.own_steps.contains_key(name);
+		Step::named(name).or_else(|| own().then(|| Step::Own(name.to_owned())))
+	}
+
+	/// Refuses a kind and steps that there are not, by the names that were
+	/// given.
+	///
+	/// # Errors
+	/// Which there is not, and which there are.
+	pub fn assert_known<'a>(
+		&self,
+		kind: Option<&str>,
+		steps: impl Iterator<Item = &'a String>,
+	) -> crate::trouble::Result<()> {
+		if let Some(name) = kind
+			&& !self.kinds().iter().any(|it| it.name() == name)
+		{
+			let all = self.kinds();
+			return refused(format!(
+				"there is no kind {}: give {}",
+				line(name),
+				any_of(all.iter().map(Kind::name))
+			));
+		}
+		for step in steps {
+			if self.step(step).is_none() {
+				return refused(format!(
+					"there is no step {}: leave out {}",
+					line(step),
+					self.steps_in_words()
+				));
+			}
+		}
+		Ok(())
+	}
+
+	/// The names of all steps, as a refusal gives them.
+	#[must_use]
+	pub fn steps_in_words(&self) -> String {
+		let known = Step::ALL.iter().map(Step::name);
+		any_of(known.chain(self.own_steps.keys().map(String::as_str)))
+	}
+
 	/// The steps that a piece of this kind should have.
 	#[must_use]
-	pub fn steps_of(&self, kind: Kind) -> &[Step] {
+	pub fn steps_of(&self, kind: &Kind) -> &[Step] {
 		self.steps
 			.get(kind.name())
 			.map_or_else(|| kind.usual_steps(), Vec::as_slice)
+	}
+}
+
+/// Adds those of `before` that are not among the steps, each after the one that
+/// it came after there: a list of a tracked file takes none away.
+fn with_all(steps: &mut Vec<Step>, before: &[Step]) {
+	for (at, step) in before.iter().enumerate() {
+		if steps.contains(step) {
+			continue;
+		}
+		let earlier = at.checked_sub(1).map(|at| &before[at]);
+		let place = earlier
+			.and_then(|it| steps.iter().position(|other| other == it))
+			.map_or(0, |at| at + 1);
+		steps.insert(place, step.clone());
 	}
 }
 
@@ -1066,6 +1268,77 @@ mod tests {
 		Settings::of(&home, &root)
 	}
 
+	/// The names of the steps of a kind.
+	fn names(settings: &Settings, kind: &str) -> Vec<String> {
+		let steps = settings.steps_of(&Kind::stored(kind)).iter();
+		steps.map(|it| it.name().to_owned()).collect()
+	}
+
+	#[test]
+	fn a_project_adds_kinds_and_steps_and_takes_none_away() {
+		let own = "[steps.design]\ndone_by = \"report\"\nlasts = true\n\
+			[kinds]\ncode = [\"design\", \"quick\", \"review\", \"full\"]\n\
+			note = [\"design\"]\n";
+		let tracked = "[steps.design]\ndone_by = \"job\"\n\
+			[steps.fuzz]\ndone_by = \"job\"\n\
+			[kinds]\ncode = [\"quick\", \"fuzz\"]\nnote = [\"fuzz\"]\n\
+			format = [\"full\", \"fuzz\"]\n";
+		let settings = from(own, tracked, "");
+		// Each that it does not name comes after the one it came after.
+		let code = ["design", "quick", "review", "full", "fuzz"];
+		assert_eq!(names(&settings, "code"), code);
+		assert_eq!(names(&settings, "note"), ["design", "fuzz"]);
+		assert_eq!(names(&settings, "format"), ["full", "fuzz"]);
+		assert_eq!(settings.own_steps["design"].done_by, DoneBy::Report);
+		assert!(settings.own_steps["design"].lasts);
+		assert_eq!(settings.mistakes.len(), 1, "{:?}", settings.mistakes);
+		assert!(settings.mistakes[0].contains("you have a step of this name"));
+		// What is printed reads as the same again.
+		let again = from(&settings.to_toml(), "", "");
+		assert_eq!(again.steps_of(&Kind::Code), settings.steps_of(&Kind::Code));
+		assert_eq!(again.own_steps, settings.own_steps);
+		assert_eq!(names(&again, "format"), ["full", "fuzz"]);
+		// The person's own for this project may do all that.
+		let local = "[steps.design]\ndone_by = \"job\"\n\
+			[kinds]\ncode = [\"quick\"]\n";
+		let settings = from(own, tracked, local);
+		assert_eq!(names(&settings, "code"), ["quick"]);
+		assert_eq!(settings.own_steps["design"].done_by, DoneBy::Job);
+	}
+
+	#[test]
+	fn a_step_that_is_not_right_is_named_and_the_rest_holds() {
+		for (text, why) in [
+			("[steps.quick]\ndone_by = \"job\"", "a quick of its own"),
+			("[steps.build]\ndone_by = \"job\"", "a build of its own"),
+			(
+				"[steps.\"a b\"]\ndone_by = \"job\"",
+				"24 letters and digits",
+			),
+			("[steps.a]\ndone_by = \"magic\"", "report, agent or job"),
+			("[steps.a]\ndone_by = \"agent\"", "steps.a.agent has to be"),
+			("[steps.a]\ndone_by = \"job\"\nlasts = 3", "true or false"),
+			(
+				"[steps.a]\ndone_by = \"job\"\nlast = true",
+				"no steps.a.last",
+			),
+			("[steps]\na = 1", "[steps.a] has to be a table"),
+			("steps = 1", "there is no steps"),
+			("[kinds]\n\"a b\" = []", "24 letters and digits"),
+			("[kinds]\nformat = [\"dance\"]", "has no step dance"),
+		] {
+			let settings =
+				from(&format!("{text}\n[full]\nparts = [\"x\"]"), "", "");
+			assert_eq!(settings.mistakes.len(), 1, "{:?}", settings.mistakes);
+			assert!(
+				settings.mistakes[0].contains(why),
+				"{:?}",
+				settings.mistakes
+			);
+			assert_eq!(settings.full_parts, ["x"]);
+		}
+	}
+
 	#[test]
 	fn what_the_person_turned_off_is_left_out_whatever_is_set() {
 		let folder = TempDir::new().expect("a folder is made");
@@ -1081,7 +1354,7 @@ mod tests {
 		)
 		.expect("it is written");
 		let before = Settings::of(&home, &root);
-		assert!(before.steps_of(Kind::Data).contains(&Step::SecondReview));
+		assert!(before.steps_of(&Kind::Data).contains(&Step::SecondReview));
 		for tool in [Tool::Ledger, Tool::Reviews] {
 			tool.turn(&home, false).expect("it is turned off");
 		}
@@ -1091,7 +1364,7 @@ mod tests {
 			(Kind::Data, &[Step::Quick, Step::Full][..]),
 			(Kind::Spec, &[]),
 		] {
-			assert_eq!(settings.steps_of(kind), left);
+			assert_eq!(settings.steps_of(&kind), left);
 		}
 		let told = settings.to_toml();
 		assert!(told.contains("# NOTE the person turned the reviews off"));
@@ -1176,7 +1449,7 @@ mod tests {
 		assert!(settings.build_folders.is_empty());
 		assert_eq!(settings.read, ["docs/rules.md"]);
 		assert_eq!(settings.full_parts, ["docs"]);
-		let steps = settings.steps_of(Kind::Spec);
+		let steps = settings.steps_of(&Kind::Spec);
 		assert_eq!(steps, [Step::Quick, Step::Review]);
 		let told = settings.mistakes.join("\n");
 		for name in [
@@ -1292,7 +1565,7 @@ mod tests {
 		);
 		assert_eq!(settings.other_minutes, 180);
 		assert_eq!(settings.silent_minutes, 5);
-		assert_eq!(settings.steps_of(Kind::Code), [Step::Quick]);
+		assert_eq!(settings.steps_of(&Kind::Code), [Step::Quick]);
 		assert_eq!(settings.mistakes.len(), 4, "{:?}", settings.mistakes);
 	}
 }

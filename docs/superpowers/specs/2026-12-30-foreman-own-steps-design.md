@@ -1,7 +1,7 @@
 # foreman: kinds and steps of your own
 
-Approved on December 30, 2026: the first of the three ways, and a tracked file may add kinds and steps. To be built after the release that
-follows 0.10.0. Nothing of it is built yet.
+Approved on December 30, 2026: the first of the three ways, and a tracked file may add kinds and steps. Built on
+December 30, for the release after 0.11.1.
 
 ## What it is for
 

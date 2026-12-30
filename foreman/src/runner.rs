@@ -35,6 +35,7 @@ use crate::{
 	computer::Computer,
 	git, handover, happened,
 	job::{self, EndedBy, JobKind, RanOn},
+	kind::{DoneBy, any_of},
 	line,
 	outcome::{self, Evidence},
 	piece::{self, PieceId, Subject},
@@ -273,6 +274,8 @@ struct Plan {
 	subject: Subject,
 	/// Which kind of job.
 	kind: JobKind,
+	/// Which part of the checks it is, or the own step that it is.
+	part: Option<String>,
 	/// Its commands.
 	steps: Vec<Step>,
 	/// Its command as one text.
@@ -670,8 +673,11 @@ fn lacks_quick(store: &Store, plan: &Plan) -> Option<String> {
 		folder: Some(folder),
 		quick_ignore: &plan.settings.quick_ignore,
 		quick_parts: &plan.settings.quick_parts,
+		own_steps: &plan.settings.own_steps,
+		reports: &[],
+		agents: &[],
 	}
-	.step(crate::kind::Step::Quick, &[]);
+	.step(&crate::kind::Step::Quick, &[]);
 	crate::page::step_words(&line)
 }
 
@@ -739,6 +745,45 @@ fn folder_of(store: &Store, here: &Path, order: &Order) -> Result<String> {
 	}
 }
 
+/// The refusal of a kind of job that there is not, with those that there are.
+fn no_kind(settings: &Settings) -> String {
+	let own = settings.own_steps.iter();
+	let own = own.filter(|(_, it)| it.done_by == DoneBy::Job);
+	let known = JobKind::ALL.iter().map(|it| it.name());
+	let known = known.filter(|it| *it != JobKind::Step.name());
+	let all = known.chain(own.map(|(name, _)| name.as_str()));
+	format!("give --as {}", any_of(all))
+}
+
+/// The step of the settings that a job is to be run as.
+fn own_step(
+	settings: &Settings,
+	subject: &Subject,
+	order: &Order,
+) -> Result<(JobKind, Option<String>)> {
+	let name = order.kind.clone();
+	let how = settings.own_steps.get(&name).map(|it| &it.done_by);
+	if how.is_some_and(|it| *it != DoneBy::Job) {
+		return refused(format!(
+			"{name} is no step that a job is run as: the settings say how it is \
+			 done"
+		));
+	}
+	if how.is_none() {
+		return refused(no_kind(settings));
+	}
+	if matches!(subject, Subject::Wave(_)) {
+		return refused(format!(
+			"{name} is a step of a piece, and would count for none in a wave: \
+			 give --piece"
+		));
+	}
+	if order.part.is_some() {
+		return refused("only the quick and the full checks have parts");
+	}
+	Ok((JobKind::Step, Some(name)))
+}
+
 /// Checks what was asked for.
 fn plan(
 	home: &Path,
@@ -767,13 +812,17 @@ fn plan(
 	} else {
 		&order.kind
 	};
-	let Some(kind) = JobKind::named(kind) else {
-		return refused(
-			"give --as build, quick, full, system, break or measure",
-		);
-	};
+	// What was asked for there is known already.
+	let known = JobKind::named(kind).filter(|it| *it != JobKind::Step);
+	if known.is_none() && !crate::kind::is_name(kind) {
+		return refused(no_kind(&Settings::default()));
+	}
 	let (project, subject) = subject_of(home, store, here, order)?;
 	let settings = Settings::of(home, Path::new(&project));
+	let (kind, part) = match known {
+		Some(kind) => (kind, order.part.clone()),
+		None => own_step(&settings, &subject, order)?,
+	};
 	match (&order.part, kind) {
 		// Whoever asks for it looked.
 		_ if order.there.is_some() => {}
@@ -834,7 +883,11 @@ fn plan(
 	let folder = folder_of(store, here, order)?;
 	let counts = matches!(
 		kind,
-		JobKind::Build | JobKind::Quick | JobKind::Full | JobKind::System
+		JobKind::Build
+			| JobKind::Quick
+			| JobKind::Full
+			| JobKind::System
+			| JobKind::Step
 	);
 	let mut computers = settings.computers.iter();
 	let computer = order
@@ -895,6 +948,7 @@ fn plan(
 		project,
 		subject,
 		kind,
+		part,
 		steps,
 		command,
 		folder,
@@ -1226,7 +1280,7 @@ fn join(
 				piece,
 				wave,
 				plan.kind.name(),
-				order.part,
+				plan.part,
 				plan.command,
 				host
 			],
@@ -1274,7 +1328,7 @@ fn join(
 				piece,
 				wave,
 				plan.kind.name(),
-				order.part,
+				plan.part,
 				order.why.as_deref().map(crate::text::line),
 				plan.command,
 				plan.folder,
@@ -2345,7 +2399,7 @@ impl Running {
 		};
 		format!(
 			"{failures}foreman: {} of {}{on} {how} · {} · at most {}{cores} · log {}{left}{brought}{code}",
-			plan.kind.title_in(&plan.folder),
+			plan.kind.title_with(plan.part.as_deref(), &plan.folder),
 			plan.subject,
 			lasting(self.ran.as_secs()),
 			each::size(self.peak),

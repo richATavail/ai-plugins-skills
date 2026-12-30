@@ -213,13 +213,6 @@ fn a_piece_that_cannot_be_is_refused_with_what_to_give() {
 		),
 		(
 			Given {
-				kind: Some("art".into()),
-				..on("side")
-			},
-			"code, data, platform, spec or chore",
-		),
-		(
-			Given {
 				wave: Some("9".into()),
 				..on("side")
 			},
