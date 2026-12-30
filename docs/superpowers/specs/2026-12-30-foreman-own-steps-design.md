@@ -64,7 +64,8 @@ As the review begins without the design, the session is told: "W-14 has no desig
 
 - **What was only said never looks like what was seen.** It has the word "said" and names its report. A report is a file of the project, a
   review, or a decision in the ledger. One that is not there is refused.
-- **A result gets old as those of today do:** once the code changes, unless the step has `lasts = true`.
+- **A result gets old as those of today do:** once the code changes, unless the step has `lasts = true`. That of an agent is of the code that it began
+  with, and only one that ended well and reported has done its step. A second look by the same agent is not seen: Claude Code passes on one report.
 - **The order is that of the list.** When a job, a review, an agent of such a type or a merge into the wave begins a step while an earlier one is
   lacking, the session is told once. Nothing is refused or held up, as everywhere in foreman.
 - **A tracked file can add kinds and steps, and never take one away** from what you set yourself. That is so today, and a clone could

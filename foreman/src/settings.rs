@@ -1210,8 +1210,15 @@ impl Settings {
 	/// The steps that a piece of this kind should have.
 	#[must_use]
 	pub fn steps_of(&self, kind: &Kind) -> &[Step] {
+		// One that is no longer known needs what code does by these settings.
+		let of_code = || {
+			self.steps
+				.get(Kind::Code.name())
+				.filter(|_| matches!(kind, Kind::Own(_)))
+		};
 		self.steps
 			.get(kind.name())
+			.or_else(of_code)
 			.map_or_else(|| kind.usual_steps(), Vec::as_slice)
 	}
 }

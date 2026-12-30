@@ -538,6 +538,33 @@ pub fn began(
 	)
 }
 
+/// Keeps the code that an agent began with, unless some is kept: one that is
+/// woken has seen that first.
+///
+/// # Errors
+/// That it could not be written.
+pub fn begins_with(write: &Connection, id: &str, tree: &str) -> Result<()> {
+	write.execute(
+		"UPDATE agents SET began_tree = COALESCE(began_tree, ?2)
+		 WHERE id = ?1",
+		[id, tree],
+	)?;
+	Ok(())
+}
+
+/// The code that an agent began with, where that was kept.
+///
+/// # Errors
+/// That it could not be read.
+pub fn began_with(read: &Connection, id: &str) -> Result<Option<String>> {
+	Ok(read
+		.query_row("SELECT began_tree FROM agents WHERE id = ?1", [id], |row| {
+			row.get(0)
+		})
+		.optional()?
+		.flatten())
+}
+
 /// Records that an agent that had ended works again.
 ///
 /// # Errors

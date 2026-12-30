@@ -2,11 +2,27 @@
 
 mod common;
 
-use std::thread;
+use std::{collections::BTreeSet, path::Path, thread};
 
 use common::{Ground, commit, git};
 use foreman::{git as asked, project, store::Store, trouble::Trouble};
 use rusqlite::Connection;
+
+/// The version of a record, and every table with its columns.
+fn made_of(path: &Path) -> (i64, BTreeSet<String>) {
+	let raw = Connection::open(path).expect("it opens");
+	let version = raw
+		.query_row("PRAGMA user_version", [], |row| row.get(0))
+		.expect("it has one");
+	let mut asked = raw
+		.prepare(
+			"SELECT t.name || '.' || c.name FROM sqlite_master AS t,
+				pragma_table_info(t.name) AS c WHERE t.type = 'table'",
+		)
+		.expect("it is understood");
+	let rows = asked.query_map([], |row| row.get(0)).expect("it is asked");
+	(version, rows.collect::<Result<_, _>>().expect("it reads"))
+}
 
 #[test]
 fn many_programs_open_and_write_a_new_record_at_once() {
@@ -93,6 +109,9 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		 ALTER TABLE handoffs DROP COLUMN name;";
 	let rows = "ALTER TABLE plan_rows DROP COLUMN begun_at;
 		 ALTER TABLE plan_rows DROP COLUMN built_at;";
+	let ground = Ground::new();
+	drop(ground.store());
+	let new = made_of(&ground.record());
 	for (version, without) in [
 		(
 			1,
@@ -123,7 +142,8 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 			""
 		};
 		raw.execute_batch(&format!(
-			"DROP TABLE step_reports; {fourteenth} {without}
+			"DROP TABLE step_reports;
+			 ALTER TABLE agents DROP COLUMN began_tree; {fourteenth} {without}
 			 INSERT INTO agents (id, project, session, title, task, began_at,
 				seen_at) VALUES ('a', 'p', 's', 'Do it', 'It', 1, 1);
 			 PRAGMA user_version = {version};"
@@ -142,6 +162,7 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 				});
 			}
 		});
+		assert_eq!(made_of(&path), new, "from version {version}");
 	}
 }
 

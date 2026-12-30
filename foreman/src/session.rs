@@ -591,6 +591,12 @@ pub fn give(
 			[from, to],
 		)?;
 	}
+	// What it was given of these is not given anew: the page shows them.
+	write.execute(
+		"INSERT OR IGNORE INTO told (session, what)
+			SELECT ?2, what FROM told WHERE session = ?1 AND what LIKE 'due %'",
+		[from, to],
+	)?;
 	write.execute(
 		"UPDATE sessions SET given_to = ?2, given_at = ?3, given_told_at = NULL,
 			is_on = 0 WHERE id = ?1",

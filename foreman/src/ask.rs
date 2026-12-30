@@ -253,14 +253,14 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 		// By itself, since it may ask git, the tracker and the ledger: what else
 		// there is to tell does not wait for these.
 		"landed" => {
-			let news = [
-				asking.plan_news()?,
-				asking.merged_news()?,
-				asking.begun_news()?,
-			];
-			let news: Vec<String> = news.into_iter().flatten().collect();
-			let news = (!news.is_empty()).then(|| news.join("\n\n"));
-			Ok(json!({"news": news}))
+			// What one of them found is noted as told, so that no other may lose
+			// it by failing.
+			let (news, failed) = apart([
+				asking.plan_news(),
+				asking.merged_news(),
+				asking.begun_news(),
+			])?;
+			Ok(json!({"news": news, "failed": failed}))
 		}
 		"told" => {
 			#[derive(Deserialize)]
@@ -1353,6 +1353,10 @@ impl Asking {
 				self.end_agent(&id, (&how, has_reported), report)?;
 				continue;
 			}
+			let began = match &told {
+				Told::Began { id, .. } => Some(id.clone()),
+				_ => None,
+			};
 			let whose = (&*self.project, &*self.session);
 			let write = self.store.write()?;
 			match told {
@@ -1432,6 +1436,9 @@ impl Asking {
 				Told::Ended { .. } => {}
 			}
 			write.commit()?;
+			if let Some(id) = began {
+				self.note_code(&id)?;
+			}
 		}
 		Ok(json!({"orchestrates": true}))
 	}
@@ -1575,22 +1582,23 @@ impl Asking {
 		Ok(all)
 	}
 
-	/// What was begun on a piece while a step before it is lacking, told once
-	/// for each such step. Looked at once a job or an agent has begun on a piece
-	/// whose steps have an order.
-	fn begun_news(&mut self) -> Result<Option<String>> {
-		let settings = Settings::of(&self.home, Path::new(&self.project));
+	/// The session's pieces whose steps have an order, and on which a job or an
+	/// agent has begun since they were last looked at: under which name that is
+	/// noted, and the piece.
+	fn begun_since(
+		&self,
+		settings: &Settings,
+	) -> Result<Vec<(String, PieceId)>> {
 		if settings.own_steps.is_empty()
 			|| !session::orchestrates(self.store.read(), &self.session)?
 		{
-			return Ok(None);
+			return Ok(Vec::new());
 		}
 		let mut its =
 			piece::all(self.store.read(), &self.project, Which::Open)?;
 		its.retain(|it| {
-			it.session == self.session && early::has_order(&settings, &it.kind)
+			it.session == self.session && early::has_order(settings, &it.kind)
 		});
-		let mut whats = Vec::new();
 		let mut moved = Vec::new();
 		for piece in its {
 			let begun: String = self.store.read().query_row(
@@ -1603,13 +1611,21 @@ impl Asking {
 			)?;
 			let what = format!("{} begun {begun}", piece.id);
 			if begun != "0 0" && !self.has_told(&what)? {
-				whats.push(what);
-				moved.push(piece.id);
+				moved.push((what, piece.id));
 			}
 		}
-		if moved.is_empty() {
+		Ok(moved)
+	}
+
+	/// What was begun on a piece while a step before it is lacking, told once
+	/// for each such step.
+	fn begun_news(&mut self) -> Result<Option<String>> {
+		let settings = Settings::of(&self.home, Path::new(&self.project));
+		let begun = self.begun_since(&settings)?;
+		if begun.is_empty() {
 			return Ok(None);
 		}
+		let (mut whats, moved): (Vec<_>, Vec<_>) = begun.into_iter().unzip();
 		let state = self.look(Whole::Landings)?;
 		let mut words = Vec::new();
 		for look in &state.open {
@@ -1696,6 +1712,31 @@ impl Asking {
 		Ok(json!({"text": text}))
 	}
 
+	/// Keeps which code an agent begins with that does a step of its piece: what
+	/// changes while it works it may not have seen. By itself, since it asks git.
+	fn note_code(&mut self, id: &str) -> Result<()> {
+		let settings = Settings::of(&self.home, Path::new(&self.project));
+		let Some(agent) = agent::find(self.store.read(), id)? else {
+			return Ok(());
+		};
+		let Some(piece) = agent.piece else {
+			return Ok(());
+		};
+		if own_steps_of(&settings, &agent).next().is_none() {
+			return Ok(());
+		}
+		let piece = piece::find(self.store.read(), &self.project, piece)?;
+		let grounds = Grounds::of(&self.project);
+		let standing = grounds.piece(&piece, false, self.now);
+		// Without it the step is shown as one of code not recorded.
+		if let Ok(Some(code)) = code_now(&grounds, &standing) {
+			let write = self.store.write()?;
+			agent::begins_with(&write, id, &code.tree)?;
+			write.commit()?;
+		}
+		Ok(())
+	}
+
 	/// Records that an agent ended, and what it leaves behind on its piece: its
 	/// report, or, where it was cut off, the last it said.
 	fn end_agent(
@@ -1713,8 +1754,10 @@ impl Asking {
 			agent::is_apart(self.store.read(), id, &settings.without_notes)?;
 		let on = agent.as_ref().filter(|_| !is_apart);
 		let on = on.and_then(|it| Some((it, it.piece?)));
-		// One that works without notes may be just whom a step asks for.
-		let its = agent.as_ref().filter(|_| has_reported);
+		// One that works without notes may be just whom a step asks for. One that
+		// was cut off may leave words too, and has done nothing by them.
+		let is_done = has_reported && how == "completed";
+		let its = agent.as_ref().filter(|_| is_done);
 		let done = match its.and_then(|it| Some((it, it.piece?))) {
 			Some(its) => steps_done(&self.store, &settings, project, its)?,
 			None => Vec::new(),
@@ -1906,7 +1949,9 @@ impl Asking {
 				limit.words(self.now)
 			));
 		}
-		news.extend(crate::waking::news(&write, whose, &self.home, self.now)?);
+		let wakes = settings.wakes;
+		let at = (&*self.home, self.now);
+		news.extend(crate::waking::news(&write, whose, at, wakes)?);
 		let reached = if self.cost.is_some() {
 			costs::reached(
 				&write, &self.home, whose, "session", &settings, self.now,
@@ -2053,9 +2098,11 @@ impl Asking {
 			"orchestrates": true, "is_known": true, "news": news, "size": size,
 			"over": over,
 			// Whether to ask what landed, which asks git: of waves too, whose
-			// merges are looked at with it.
+			// merges are looked at with it, and of pieces on which something
+			// has begun.
 			"has_plan": plan::is_open_in(self.store.read(), &self.session)?
-				|| !self.own_waves()?.is_empty(),
+				|| !self.own_waves()?.is_empty()
+				|| !self.begun_since(&settings)?.is_empty(),
 			"workers": settings.workers,
 		}))
 	}
@@ -3037,31 +3084,60 @@ fn code_now(grounds: &Grounds, standing: &Standing) -> Result<Option<Code>> {
 	})
 }
 
-/// The steps of its piece that an agent did which now reported, by its type.
+/// The news of several looks as one text, and why one of them failed.
+///
+/// # Errors
+/// The first error, where there is no news to lose by it.
+fn apart<const N: usize>(
+	looks: [Result<Option<String>>; N],
+) -> Result<(Option<String>, Option<String>)> {
+	let mut news = Vec::new();
+	let mut failed = None;
+	for look in looks {
+		match look {
+			Ok(words) => news.extend(words),
+			Err(why) => failed = failed.or(Some(why)),
+		}
+	}
+	match failed {
+		Some(why) if news.is_empty() => Err(why),
+		failed => Ok((
+			(!news.is_empty()).then(|| news.join("\n\n")),
+			failed.map(|why| why.to_string()),
+		)),
+	}
+}
+
+/// The steps that the settings have done by agents of this one's type, by name.
+fn own_steps_of<'a>(
+	settings: &'a Settings,
+	agent: &'a agent::Agent,
+) -> impl Iterator<Item = &'a String> {
+	let is_its = |own: &OwnStep| matches!(&own.done_by, DoneBy::Agent(kind) if agent.is_a(kind));
+	let own = settings.own_steps.iter();
+	own.filter(move |(_, own)| is_its(own))
+		.map(|(name, _)| name)
+}
+
+/// The steps of its piece that an agent did which now reported, by its type, for
+/// the code that it began with.
 fn steps_done(
 	store: &Store,
 	settings: &Settings,
 	project: &str,
 	(agent, id): (&agent::Agent, PieceId),
 ) -> Result<Vec<(PieceId, StepReport)>> {
-	let is_its = |own: &OwnStep| matches!(&own.done_by, DoneBy::Agent(kind) if agent.is_a(kind));
-	let own = settings.own_steps.iter().filter(|(_, own)| is_its(own));
-	let names: Vec<&String> = own.map(|(name, _)| name).collect();
-	if names.is_empty() {
+	let names: Vec<&String> = own_steps_of(settings, agent).collect();
+	if names.is_empty() || piece::find(store.read(), project, id).is_err() {
 		return Ok(Vec::new());
 	}
-	let Ok(piece) = piece::find(store.read(), project, id) else {
-		return Ok(Vec::new());
-	};
-	let grounds = Grounds::of(project);
-	let standing = grounds.piece(&piece, false, Moment::now());
-	let code = code_now(&grounds, &standing).ok().flatten();
+	let tree = agent::began_with(store.read(), &agent.id)?;
 	let title = line(&agent.title);
 	let report = |name: &String| StepReport {
 		step: name.clone(),
 		agent: Some(title.clone()),
 		report: title.clone(),
-		tree: code.as_ref().map(|it| it.tree.clone()),
+		tree: tree.clone(),
 		at: Moment::now(),
 	};
 	Ok(names.into_iter().map(|name| (id, report(name))).collect())
@@ -3087,4 +3163,24 @@ fn has_left_work(store: &Store, project: &str, id: &str) -> Result<bool> {
 	};
 	let standing = Grounds::of(project).piece(&piece, false, Moment::now());
 	Ok(!piece.is_finished() && standing.changes > 0)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// What was noted as told would else never be told.
+	#[test]
+	fn a_look_that_fails_takes_no_news_of_the_others_along() {
+		let news = |text: &str| Ok(Some(text.to_owned()));
+		let said = apart([news("one"), Ok(None), refused("busy")]);
+		let said = said.expect("there is news");
+		assert_eq!(said, (Some("one".into()), Some("busy".into())));
+		let said = apart([refused("busy"), news("one"), news("two")]);
+		let (text, failed) = said.expect("there is news");
+		assert_eq!(text.as_deref(), Some("one\n\ntwo"));
+		assert!(failed.is_some());
+		assert!(apart([Ok(None), refused("busy")]).is_err());
+		assert_eq!(apart([Ok(None)]).expect("it is well"), (None, None));
+	}
 }

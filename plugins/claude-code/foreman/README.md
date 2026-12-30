@@ -273,7 +273,7 @@ The board says it in the line of the session, `stopped 14:10, wakes Dec 31, 13:0
   If another session took over the work, that one gets what was left.
 - **It does not get in the way of Claude Code,** which may go on by itself after a limit: a session that has gone on since is not woken.
 - **While another limit is still used up,** foreman waits for that too.
-- `wake = false` under `[subscription]` in your own settings turns off that sessions are woken which left nothing. What a session left for a time
+- `wake = false` under `[subscription]` in your own settings turns off that sessions are woken which left nothing, also for one that was cut off before. What a session left for a time
   is given to it all the same.
 
 You can also ask a session for something at a time: "look at the queue again at 6 pm". It leaves that with foreman in the same way.
@@ -798,6 +798,10 @@ A piece is then started with the kind `format`, and its page and the view show w
 - **The project's file may add kinds and steps, and never take one away** or change one of yours. To put one in between, it names all steps
   of the kind in their order.
 - **An own step belongs to a piece,** not to a wave.
+- **An agent's step counts for the code that the agent began with.** What changed while it worked makes the step older, also what the agent wrote
+  itself; for an agent that writes, `lasts = true` may be right. One that failed or was stopped has not done it. An agent that is woken for
+  a second look does not renew its step, since Claude Code passes on only one report of an agent: start another, or have the session say why the step
+  still holds.
 - An agent that a step asks for may also be under `without_notes`, as someone new to the project should be.
 
 #### Settings that are worth it

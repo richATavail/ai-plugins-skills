@@ -56,7 +56,7 @@ pub fn goes(tool: &str, path: &[&str]) -> Goes {
 		["limits", "minutes"]
 		| ["limits", "break", "gb" | "minutes"]
 		| ["kinds", "code" | "data" | "platform" | "spec" | "chore"]
-		| ["steps", _, "done_by" | "lasts"]
+		| ["steps", _, "done_by" | "agent" | "lasts"]
 		| ["context", "tell_at_percent"]
 		| [
 			"agents",
@@ -70,7 +70,6 @@ pub fn goes(tool: &str, path: &[&str]) -> Goes {
 		| ["quick", "parts" | "ignore"]
 		| ["agents", "without_notes"]
 		| ["kinds", _]
-		| ["steps", _, "agent"]
 		| ["handoff", "read"] => Goes::Words,
 		["worktrees", "build_folders"] => {
 			Goes::Stays("what it names can be deleted, so each says it here")
@@ -230,14 +229,23 @@ pub fn own(home: &Path, root: &Path) -> Listing {
 			let Some(about) = about(&names) else {
 				continue;
 			};
+			// What the files alone name: a kind or a step of the person's own,
+			// or a program for some files.
+			let form = match *names {
+				["kinds", _] => Form::Texts,
+				["steps", _, "lasts"] => Form::Flag,
+				["steps", _, "done_by"] => Form::OneOf(
+					["report", "agent", "job"].map(str::to_owned).into(),
+				),
+				_ => Form::Text,
+			};
 			settings.push(Setting {
 				path: path.clone(),
 				value: given.value.clone(),
 				given: Vec::new(),
 				about,
 				goes: goes(FOREMAN, &names),
-				// What the files alone name is a program for some files.
-				form: Form::Text,
+				form,
 			});
 		}
 		let its = settings.iter_mut().find(|it| it.path == *path);

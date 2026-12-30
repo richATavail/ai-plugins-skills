@@ -120,8 +120,13 @@ impl Desk {
 		self.ask("agents", &told).expect("it is told");
 	}
 
-	/// What the session is told between its turns.
+	/// What the session is told between its turns. The plugin asks for it only
+	/// where the look of every few seconds says so.
 	fn news(&self) -> Option<String> {
+		let tick = self.ask("tick", &json!({})).expect("it is answered");
+		if tick["has_plan"] != true {
+			return None;
+		}
 		let said = self.ask("landed", &json!({})).expect("it is answered");
 		said["news"].as_str().map(str::to_owned)
 	}
@@ -240,6 +245,41 @@ fn a_kind_is_known_by_the_settings_and_kept_without_them() {
 		desk.steps(),
 		["no quick checks yet", "no review yet", "no full checks yet"]
 	);
+	let own = desk.home().join(".claude/foreman.toml");
+	let before = fs::read_to_string(&own).unwrap_or_default();
+	fs::write(&own, format!("{before}\n[kinds]\ncode = [\"quick\"]\n"))
+		.expect("it is written");
+	assert_eq!(desk.steps(), ["no quick checks yet"], "as code does here");
+}
+
+/// What an agent has not seen, or did not finish, is not shown as its step.
+#[test]
+fn an_agents_step_is_of_what_it_saw_to_the_end() {
+	let desk = Desk::new();
+	let ends = |id: &str, how: &str, has_reported: bool| {
+		let told = json!({"told": [{"what": "ended", "id": id, "how": how,
+			"has_reported": has_reported, "report": "Said."}]});
+		desk.ask("agents", &told).expect("it is told");
+	};
+	for (id, how) in [("a1", "failed"), ("a2", "stopped")] {
+		desk.agent(id, "newcomer");
+		ends(id, how, true);
+		assert_eq!(desk.steps()[4], "no new eyes yet", "{how}");
+	}
+	desk.agent("a3", "newcomer");
+	commit(&desk.tree, "b.txt", "b");
+	ends("a3", "completed", true);
+	let step = &desk.steps()[4];
+	assert!(step.starts_with("new eyes older by 1 file"), "{step}");
+	// It is not known what a second look saw.
+	desk.ask("agents", &json!({"told": [{"what": "woke", "id": "a3"}]}))
+		.expect("it is told");
+	ends("a3", "completed", false);
+	let step = &desk.steps()[4];
+	assert!(step.starts_with("new eyes older by 1 file"), "{step}");
+	desk.agent("a4", "newcomer");
+	ends("a4", "completed", true);
+	assert_eq!(desk.steps()[4], "new eyes: passed");
 }
 
 #[test]

@@ -19,8 +19,10 @@ use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior};
 use crate::trouble::{Result, Trouble};
 
 /// The schema this program reads and writes, kept as the file's
-/// `user_version`.
-pub(crate) const SCHEMA_VERSION: i64 = 14;
+/// `user_version`: the first one and an upgrade for each after it, so that none
+/// can be added and never made.
+#[expect(clippy::cast_possible_wrap, reason = "there are a few")]
+pub(crate) const SCHEMA_VERSION: i64 = 1 + UPGRADES.len() as i64;
 
 /// How long to wait for another program's transaction.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -46,7 +48,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 ///   `holds` says why an older result still counts.
 /// - `step_reports` are of the steps that the settings add: what the session
 ///   named as the report of one, or, where `agent` is set, what the agent was
-///   called that did it; and the code that was there then.
+///   called that did it; and the code that was there then, or that the agent
+///   began with, which `agents` has as `began_tree`.
 /// - `landings` has what each landing lacked: null until somebody looked, and
 ///   empty where all was there.
 /// - `told` has what a session was told once of what it took over.
@@ -512,6 +515,7 @@ CREATE TABLE step_reports (
   at INTEGER NOT NULL
 );
 CREATE INDEX step_reports_of ON step_reports (project, piece);
+ALTER TABLE agents ADD COLUMN began_tree TEXT;
 PRAGMA user_version = 15;
 ",
 ];

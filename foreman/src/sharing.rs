@@ -416,6 +416,28 @@ mod tests {
 		assert!(changes.is_empty() && left.is_empty(), "all is there");
 	}
 
+	/// A kind of one's own arrives whole, with the steps that it names.
+	#[test]
+	fn kinds_and_steps_of_ones_own_arrive_as_they_were() {
+		let foreman = "[steps.design]\ndone_by = \"report\"\nlasts = true\n\
+			[steps.eyes]\ndone_by = \"agent\"\nagent = \"newcomer\"\n\
+			[kinds]\ncode = [\"eyes\", \"quick\"]\n\
+			format = [\"design\", \"quick\"]\n";
+		let (_held, home, _) = ground(foreman, "");
+		for (with_words, kinds) in [(false, 5), (true, 6)] {
+			let (text, _, _) = export(&home, with_words);
+			let (_other, other, root) = ground("", "");
+			let (changes, left) = import(&other, &text).expect("it is right");
+			assert!(left.is_empty(), "{left:?}\n{text}");
+			listing::make(&changes, &other, &other).expect("they are written");
+			let settings = crate::settings::Settings::of(&other, &root);
+			assert!(settings.mistakes.is_empty(), "{:?}", settings.mistakes);
+			assert_eq!(settings.kinds().len(), kinds, "{text}");
+			assert!(settings.own_steps["design"].lasts);
+			assert_eq!(settings.own_steps.len(), 2);
+		}
+	}
+
 	/// Such a file may come from anybody.
 	#[test]
 	fn a_file_from_elsewhere_sets_no_more_than_may_go() {

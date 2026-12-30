@@ -224,6 +224,49 @@ fn not_everything_is_a_limit_and_not_everybody_is_woken() {
 	assert!(!desk.has("Go on where a usage limit"));
 }
 
+/// What was given before is not given again beside it, nor its limit named.
+#[test]
+fn each_thing_is_given_once_and_with_its_own_reason() {
+	let desk = Desk::new();
+	desk.ask(
+		"one",
+		"tick",
+		&desk.used(&[("seven_day", 50.0, 600), ("five_hour", 9.0, 60)]),
+	);
+	desk.leave("Go on with W-01", &json!({"reset": "week"}))
+		.expect("it is kept");
+	desk.pass(603);
+	assert!(desk.news("one").contains("Go on with W-01"));
+	let in_an_hour = jiff::Zoned::now() + jiff::Span::new().hours(1);
+	let at = in_an_hour.strftime("%Y-%m-%dT%H:%M").to_string();
+	desk.leave("Look at the queue", &json!({"at": at}))
+		.expect("it is kept");
+	desk.pass(61);
+	let news = desk.news("one");
+	assert!(news.contains("Look at the queue"), "{news}");
+	assert!(!news.contains("W-01"), "{news}");
+	assert!(!news.contains("limit"), "{news}");
+	// Whoever takes over has them on the page, and not as a prompt anew.
+	desk.ask("two", "take", &json!({"which": "one yes"}));
+	let news = desk.news("two");
+	assert!(!news.contains("You left this for now"), "{news}");
+}
+
+#[test]
+fn who_turns_the_waking_off_is_not_woken_by_an_earlier_cut() {
+	let desk = Desk::new();
+	desk.cut(&[("five_hour", 100.0, 60)]);
+	let own = desk.0.folder.join("home/.claude/foreman.toml");
+	let before = fs::read_to_string(&own).unwrap_or_default();
+	fs::write(&own, format!("{before}\n[subscription]\nwake = false\n"))
+		.expect("it is written");
+	assert!(desk.news("one").contains("nearly used up"));
+	assert!(!desk.has("Go on where a usage limit"), "nor is it said so");
+	desk.pass(63);
+	desk.anew();
+	assert_eq!(desk.news("one"), "");
+}
+
 /// Whoever has the work now gets what the one before left, and is not taken for
 /// the one that was cut off.
 #[test]

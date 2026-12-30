@@ -95,18 +95,22 @@ fn cut_agents(
 }
 
 /// What a session is told now that it left for this time, or since a limit
-/// that cut it off has started anew; all in one, and once. While a limit is
-/// used up it waits: the session would only be cut off again.
+/// that cut it off has started anew; all that is new in one, and once. While a
+/// limit is used up it waits: the session would only be cut off again. Where the
+/// settings have it that nobody `wakes`, what cut it off is forgotten.
 ///
 /// # Errors
 /// That it could not be read or written.
 pub fn news(
 	write: &Connection,
 	whose: (&str, &str),
-	home: &Path,
-	now: Moment,
+	(home, now): (&Path, Moment),
+	wakes: bool,
 ) -> Result<Option<String>> {
 	let (project, session) = whose;
+	if !wakes {
+		end_cuts(write, session, Moment(now.0 + 1))?;
+	}
 	let is_ready = |it: &FollowUp| {
 		it.session == session && it.due.wakes_at().is_some_and(|at| at <= now)
 	};
@@ -115,21 +119,23 @@ pub fn news(
 	if ready.is_empty() || limits::is_any_full(&limits::known(home, now)) {
 		return Ok(None);
 	}
-	let mut is_new = false;
-	for it in &ready {
+	let mut new = Vec::new();
+	for it in ready {
 		let count = write.execute(
 			"INSERT OR IGNORE INTO told (session, what) VALUES (?1, ?2)",
 			params![session, format!("due {}", it.id)],
 		)?;
-		is_new |= count > 0;
+		if count > 0 {
+			new.push(it);
+		}
 	}
-	if !is_new {
+	if new.is_empty() {
 		return Ok(None);
 	}
 	let is_cut =
 		|it: &&FollowUp| matches!(it.due, Due::Reset { is_cut, .. } if is_cut);
-	let cut = ready.iter().find(is_cut);
-	let reset = ready.iter().find_map(|it| match &it.due {
+	let cut = new.iter().find(is_cut);
+	let reset = new.iter().find_map(|it| match &it.due {
 		Due::Reset { limit, .. } => Some(limits::span(limit)),
 		_ => None,
 	});
@@ -160,7 +166,7 @@ pub fn news(
 		// It is said by this.
 		end_cuts(write, session, now)?;
 	}
-	let left: Vec<String> = ready
+	let left: Vec<String> = new
 		.iter()
 		.filter(|it| !is_cut(it))
 		.map(|it| format!("\n{}. {}", it.id, line(&it.what)))

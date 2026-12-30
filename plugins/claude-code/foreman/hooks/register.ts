@@ -380,8 +380,9 @@ async function count($: EngineInterface): Promise<void> {
 /** Asks what landed as far as the plan goes. By itself: it may take long, and nothing else is to be lost with it. */
 async function askPlan($: EngineInterface, whose: string): Promise<void> {
   if (untold.length > 0) void deliver($)
-  const { news } = (await ask($, 'landed', {})) as { news: string | null }
+  const { news, failed } = (await ask($, 'landed', {})) as { news: string | null; failed?: string | null }
   if (whose === mine && typeof news === 'string') untold.push(news)
+  if (typeof failed === 'string') note($, 'looking for what landed or began', failed)
 }
 
 /** Passes a call of one of Claude's tools on. */
