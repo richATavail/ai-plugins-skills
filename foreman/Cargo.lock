@@ -576,6 +576,7 @@ dependencies = [
  "jiff",
  "ledger-pane",
  "libproc",
+ "memchr",
  "portable-pty",
  "process-wrap",
  "ratatui",

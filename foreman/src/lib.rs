@@ -35,7 +35,8 @@
 //!   which Claude sessions run. [`worker`] watches what works outside of a
 //!   chat.
 //! - [`limits`] keeps how much of the subscription is used, and [`costs`] what
-//!   was spent where Claude is billed by use.
+//!   was spent where Claude is billed by use. [`spent`] reads what every chat
+//!   on this computer used.
 //! - [`link`] reads the ledger, the reviews and the tracker, and [`fault`] keeps
 //!   a fault in the first two from taking the rest down. [`switch`] says whether
 //!   the person turned one of those off.
@@ -79,6 +80,7 @@ pub mod running;
 pub mod session;
 pub mod settings;
 pub mod sharing;
+pub mod spent;
 pub mod stage;
 pub mod state;
 pub mod stop;

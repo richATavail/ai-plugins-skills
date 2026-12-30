@@ -233,20 +233,64 @@ second_chat() {
 	tool state '{}'
 }
 
+# An answer in a file of Claude Code's: <file> <ID> <folder> <model> <day of this
+# month> <thousands of tokens that came out>.
+answered() {
+	printf '{"type":"assistant","timestamp":"%s-%02dT12:00:00Z","cwd":"%s","message":{"id":"%s","model":"claude-%s","usage":{"input_tokens":900,"output_tokens":%s000,"cache_read_input_tokens":%s000}}}\n' \
+		"$(date +%Y-%m)" "$5" "$3" "$2" "$4" "$6" "$(($6 * 20))" >>"$1"
+}
+# What this month's chats cost, in the files that Claude Code would have, for
+# somebody who is billed by use.
+spending() {
+	printf '\n[cost]\ndollars_a_month = 400\ndollars_a_day = 20\n' >>"$HOME/.claude/foreman.toml"
+	local site="$demo/docs-site" files="$HOME/.claude/projects/some" day at=0 one chat folder id kind name part
+	mkdir -p "$site" "$files"
+	for ((day = 1; day <= 10#$(date +%d); day++)); do
+		# Some rest at the end of the week.
+		case $((day % 7)) in 5 | 6) continue ;; esac
+		for one in "demo|$app|90" "docs|$app|35" "site|$site|50"; do
+			IFS='|' read -r chat folder part <<<"$one"
+			part=$((part + day * 37 % 60))
+			answered "$files/$chat.jsonl" "m$((at++))" "$folder" opus-5-6 "$day" "$part"
+			mkdir -p "$files/$chat/subagents"
+			for one in "r$day|general-purpose|Review of the day|opus-5-6|2" "e$day|Explore|Look around|haiku-5-5|3" \
+				"w$day|foreman:worker-120k|Write it|sonnet-5-6|3"; do
+				IFS='|' read -r id kind name model times <<<"$one"
+				id="$chat-$id"
+				# Those whose pieces are known by the record.
+				[ "$chat-$kind-$((day % 2))" != demo-foreman:worker-120k-0 ] || id=a1
+				[ "$chat-$kind-$((day % 2))" != demo-foreman:worker-120k-1 ] || id=a2
+				answered "$files/$chat/subagents/agent-$id.jsonl" "m$((at++))" "$folder" "$model" "$day" $((part * times / 2))
+				printf '{"agentType":"%s","description":"%s"}' "$kind" "$name" >"$files/$chat/subagents/agent-$id.meta.json"
+			done
+		done
+	done
+	ask cost '"cost":{"usd":0.01,"since":0,"run":1}'
+}
+
 export HOME
 cd "$app"
 if [ -n "$pictures" ]; then
 	# Those with two chats come after the others, which have one.
-	of_one=() of_two=()
+	# That with costs is the last: the others have none.
+	of_one=() of_two=() of_cost=()
 	for one in "$@"; do
-		case "$one" in chats | pick) of_two+=("$one") ;; *) of_one+=("$one") ;; esac
+		case "$one" in
+		chats | pick) of_two+=("$one") ;;
+		spending) of_cost=("$one") ;;
+		*) of_one+=("$one") ;;
+		esac
 	done
-	[ $# -gt 0 ] || of_two=(chats pick)
+	[ $# -gt 0 ] || of_two=(chats pick) of_cost=(spending)
 	take() { "$top/foreman/target/release/examples/pictures" "$foreman" "$app" "$pictures" "$@"; }
 	if [ $# = 0 ] || [ ${#of_one[@]} -gt 0 ]; then take ${of_one[@]+"${of_one[@]}"}; fi
-	if [ ${#of_two[@]} -gt 0 ]; then
+	if [ ${#of_two[@]} -gt 0 ] || [ ${#of_cost[@]} -gt 0 ]; then
 		second_chat
-		take "${of_two[@]}"
+	fi
+	if [ ${#of_two[@]} -gt 0 ]; then take "${of_two[@]}"; fi
+	if [ ${#of_cost[@]} -gt 0 ]; then
+		spending
+		take "${of_cost[@]}"
 	fi
 else
 	second_chat

@@ -1383,7 +1383,7 @@ pub fn look(
 			.collect(),
 		plan,
 		limits: crate::limits::known(&asker.home, now),
-		costs: crate::costs::known(store.read(), project, now)?,
+		costs: crate::costs::known(store.read(), &asker.home, project, now)?,
 		is_followed: match &me {
 			Some(me) => session::orchestrates(store.read(), &me.id)?,
 			None => true,

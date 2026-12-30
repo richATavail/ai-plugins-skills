@@ -150,7 +150,7 @@ should have had, or with one that failed, the session is asked once why, and its
 - **`T`, or a click on the topic at the top, picks what the board shows**: [all chats, one chat, or another topic](#several-chats-in-one-project).
   Esc on the board goes back to all.
 - **What work costs** is shown where [Claude is billed by use](#what-work-costs).
-- `p` shows [the plan](#the-plan), `e` the events, with what is still to be done and your standing approvals, `s` the sessions, `P` other projects, `m` [this computer](#what-the-computer-is-busy-with), `w` [the worktrees](#the-projects-worktrees), `,` [the settings](#seeing-what-is-set), `?` every key of the screen you are on, to press or to click. `?` once more shows the whole help and the versions, also whether a newer foreman was installed since you opened the view.
+- `p` shows [the plan](#the-plan), `e` the events, with what is still to be done and your standing approvals, `s` the sessions, `P` other projects, `m` [this computer](#what-the-computer-is-busy-with), `$` [cost and use](#what-work-costs), `w` [the worktrees](#the-projects-worktrees), `,` [the settings](#seeing-what-is-set), `?` every key of the screen you are on, to press or to click. `?` once more shows the whole help and the versions, also whether a newer foreman was installed since you opened the view.
 - **The keys at the bottom take a second line** where one is too short; in a window of fewer than 24 rows they stay on one. `? all keys` and `q quit` are always there.
 
 It fits a window of 40 by 8 and up; `v` puts the boxes side by side or one above the other.
@@ -218,19 +218,43 @@ Nothing is written into your project by itself: `foreman plan --markdown > docs/
 
 Where Claude is billed by API use, as in many companies, and not by a subscription, the view and the session's page say what it comes
 to: today and this month over all projects, each project's month, the coordinating session with its agents, each agent, and each piece
-by the agents that worked on it. The board's line on it also names the last month before this one. `foreman cost` prints the last twelve
-months, this month by project, and the last days. With a subscription nothing is shown, since the amounts would be
-no charge.
+by the agents that worked on it. The board's line on it also names the last month before this one.
 
-- **It is an estimate, never the bill.** Claude Code makes it, at list prices or at those your company has set for it, and foreman adds it up.
-- **It begins with foreman 0.5.0,** and with this computer's sessions: earlier work, other computers and other programs are not in it.
+`$` in the view shows where it went:
+
+![The page on cost: how much of the month's budget is spent and where that would end, who spent it, and by model, project, piece, chat and day](../../../docs/tour/spending.svg)
+
+- **Against your budget:** this month and today, and what the month comes to at this pace. `←` and `→` go to other months.
+- **Who used it:** the chats themselves, or their agents: reviewers, workers on pieces, and every other type by its name.
+- **By model, project, piece, chat and day.** Enter opens a project or a piece.
+- **With a subscription there are no dollars.** The page then shows each limit beside how much of its time is gone, and the same tables in
+  tokens. A share there goes by what the tokens would cost, since one that is read from the cache counts for far less than one that is
+  written. How Anthropic counts them for the limits is not public.
+
+`foreman cost` prints the last twelve months, this month by project, and the last days, where Claude is billed by use.
+
+**All chats on this computer count,** also those from before foreman and those that it does not watch. Claude Code keeps a file of
+each chat and of each agent, and foreman reads how many tokens each answer took. This is what to know about it:
+
+- **Claude Code deletes those files after 30 days** unless its setting `cleanupPeriodDays` says otherwise. What foreman read by then stays.
+  So open the page, or work with foreman on, once a month at least.
+- **Nothing that was said is kept.** foreman keeps the ID, project and start of a chat, the type of an agent, and by day and model the
+  tokens and dollars. An agent's name and task are only looked at for whether it is a reviewer, and Claude's answers not at all.
+  All of it stays on this computer, in `~/.claude/foreman/spent.db`.
+- **It is an estimate, never the bill.** It goes by Anthropic's public prices. As a chat ends, Claude Code writes down its own total
+  with what each model cost: from that foreman learns the prices of a company that has others, and what compactions took. Of a
+  chat that is still open, or that ended without a word, they may be missing for a while.
+- **What is not in it:** other computers, Claude in the browser or in other programs, and chats whose files were gone before foreman
+  read them. The dashboard of your company or your provider has those.
+- **The price of a new model** is guessed by the newest one of its kind until a chat with it has ended. The page says so.
+- **With a subscription and a billed account on one computer,** only those chats count in dollars that foreman saw being billed.
 - **Reviews are in it.** Their reviewers are agents of the chat that started them, so what they cost is part of that chat's amount. What
   stands beside a review is its share, not something to add.
 - **Days and months are those of your computer's clock.** Billing pages often count by UTC, so a single day may differ.
 - **A budget** for a day or a month is set in `~/.claude/foreman.toml`. Once it is reached, each open session shows you a line, once, and
   the one that coordinates work is told. **Nothing is stopped.**
-- Every session counts, also one that coordinates nothing, and so do agents that go on after its last answer. Of that one foreman keeps its ID, project, day and dollars, and only where foreman
-  has a record at all.
+- The first time, all files are read, which takes seconds for a few gigabytes. The page says how far it is. Later only what is
+  new is read. Where Claude is billed by use, the board and the sessions read on by themselves, so that a budget counts everything.
 
 ### What the computer is busy with
 
@@ -970,8 +994,8 @@ had at its end stays in what happened (`e`).
 
 ## What is kept, and where
 
-All on your computer, in `~/.claude/foreman/`: the record (`foreman.db`), logs, the program and the view's colors. Nothing is
-sent anywhere. The record also has what agents wrote and said last, so whatever they
+All on your computer, in `~/.claude/foreman/`: the record (`foreman.db`), the sums of [what work costs](#what-work-costs) (`spent.db`), logs, the program
+and the view's colors. Nothing is sent anywhere. The record also has what agents wrote and said last, so whatever they
 quoted, such as a key in a command, is in it. foreman never fetches, commits, or touches your files, index or branches.
 
 ### Cleaning up
@@ -986,7 +1010,8 @@ print: a few MB on a busy day. **foreman deletes none of it by itself.** Press `
   with how much memory each command ran last, by which foreman judges the next one.
 - **Work that is not over is never touched**, nor a finished piece that you have not acknowledged or that has an open flag or
   something still to be done. Nothing in git, in your tickets or among the reviews changes.
-- `The whole project` deletes all that foreman has of it, once nothing in it is open and no chat is.
+- `The whole project` deletes all that foreman has of it, once nothing in it is open and no chat is. The sums of what it cost stay,
+  since your budget is for all projects.
 
 Only you can delete, and only there. `foreman clean` prints the same list, for a script or for Claude, and deletes nothing.
 
@@ -998,7 +1023,7 @@ Only you can delete, and only there. `foreman clean` prints the same list, for a
 | `foreman import <file>` | Takes such a file in, for the project whose folder you are in, also on another computer |
 
 It is a backup, and a way to another computer. An import is refused where foreman has work of the project already: two histories are
-not put together. What was at work comes in as ended. The ledger, the reviews and your settings are not in it.
+not put together. What was at work comes in as ended. The ledger, the reviews, your settings and the sums of what work costs are not in it.
 
 **Keep the file out of git.** It holds what agents wrote and which commands ran, and so perhaps a key.
 

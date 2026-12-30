@@ -287,6 +287,8 @@ fn the_mouse_is_for_the_tab_that_is_shown() {
 	shown.click_key("? all keys", "Keys here");
 	shown.press("?");
 	shown.see("acknowledges a finished piece");
+	// It is further down than the window goes.
+	shown.press("\t\x1b[F");
 	shown.see("the next of the tabs at the top");
 	shown.press(ESC);
 	shown.see("Retry it");

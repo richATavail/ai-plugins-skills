@@ -25,6 +25,7 @@ use super::{
 use crate::{
 	agent_notes::{self, AgentNote},
 	cleanup::{self, Age},
+	costs,
 	happened::{self, Event},
 	install,
 	job::{self, Job},
@@ -40,11 +41,20 @@ use crate::{
 	runner::processes,
 	session::{self, Session},
 	settings::GB,
+	spent::{
+		self, Progress,
+		sums::{self, Spending},
+	},
 	state::{self, Asker, Memory, State, Whole},
 	store::Store,
 	text::Moment,
 	trouble::Result,
 };
+
+/// For how long the files of chats are read at once while their cost is shown,
+/// and for how long while the board is.
+const READS: [Duration; 2] =
+	[Duration::from_secs(1), Duration::from_millis(200)];
 
 /// How often it is looked by itself.
 const EVERY: Duration = Duration::from_secs(2);
@@ -149,6 +159,9 @@ pub(crate) struct Found {
 	pub(crate) sizes: (u64, u64),
 	/// What the computer is busy with, once that is asked for and measured.
 	pub(crate) load: Option<Load>,
+	/// What was used in the month that is wanted, or why that is not known;
+	/// `None` until it is asked for.
+	pub(crate) spending: Option<std::result::Result<Spending, String>>,
 	/// The version of a newer foreman that stands in this one's place, once
 	/// the help is open.
 	pub(crate) newer: Option<String>,
@@ -188,6 +201,9 @@ pub(crate) struct Wanted {
 	pub(crate) cleans: Option<Age>,
 	/// Whether it is wanted what the computer is busy with.
 	pub(crate) weighs: bool,
+	/// What was used in which month is wanted, by how many that lies before
+	/// this one; `None` where it is not shown.
+	pub(crate) spends: Option<u32>,
 	/// Whether it is wanted if a newer foreman stands in this one's place.
 	pub(crate) helps: bool,
 	/// Which look at the worktrees is wanted; `None` where they are not
@@ -444,6 +460,7 @@ fn look(
 			.saturating_sub(1),
 		cleanup,
 		load: None,
+		spending: None,
 		newer: None,
 		trees: Seen::default(),
 		settings: if wanted.sets {
@@ -542,6 +559,38 @@ impl Tickets {
 	}
 }
 
+/// Reads on in the files of chats where what they cost is shown: on its own
+/// screen, and on the board where Claude is billed by use.
+fn read_chats(home: &Path, record: &Path, wanted: &Wanted) -> Result<Progress> {
+	let most = if wanted.spends.is_some() {
+		READS[0]
+	} else {
+		let store = Store::open(record)?;
+		if !costs::is_billed(store.read(), Moment::now())? {
+			return Ok(Progress {
+				is_done: true,
+				..Progress::default()
+			});
+		}
+		READS[1]
+	};
+	spent::read_on(home, Some(most))
+}
+
+/// What was used in the month that is wanted.
+fn spending(
+	home: &Path,
+	record: &Path,
+	wanted: &Wanted,
+	progress: Progress,
+) -> Option<Result<Spending>> {
+	let at = (wanted.spends?, Moment::now());
+	let of = |store: Store| {
+		sums::spending(store.read(), home, &wanted.project, at, progress)
+	};
+	Some(Store::open(record).and_then(of))
+}
+
 /// Looks again and again until nobody listens. What is sent to it is what to
 /// look at from then on, and has it look at once.
 ///
@@ -565,6 +614,7 @@ pub(crate) fn follow(
 		loop {
 			let begun = Instant::now();
 			let titles = tickets.of(&record, &wanted);
+			let chats = read_chats(&home, &record, &wanted);
 			let mut found =
 				look(&home, &record, &wanted, titles, memory, &mut known)
 					.map_err(|why| why.to_string());
@@ -581,6 +631,14 @@ pub(crate) fn follow(
 					}
 				}
 				found.load = scale.as_mut().map(|it| it.look(&home, jobs));
+			}
+			let is_reading = chats.as_ref().is_ok_and(|it| !it.is_done);
+			if let Ok(found) = &mut found {
+				found.spending = match chats {
+					Ok(at) => spending(&home, &record, &wanted, at),
+					Err(why) => wanted.spends.map(|_| Err(why)),
+				}
+				.map(|it| it.map_err(|why| why.to_string()));
 			}
 			if !wanted.helps {
 				newer = None;
@@ -612,7 +670,7 @@ pub(crate) fn follow(
 				return;
 			}
 			let is_asking = looking.as_ref().is_some_and(Looking::is_asking);
-			let pause = if is_asking {
+			let pause = if is_asking || is_reading {
 				SOON
 			} else {
 				pause_after(begun.elapsed())
@@ -659,6 +717,7 @@ mod tests {
 			lists_plans: false,
 			cleans: None,
 			weighs: false,
+			spends: None,
 			helps: false,
 			trees: None,
 			sets: false,

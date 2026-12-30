@@ -798,6 +798,8 @@ impl Running {
 				self.control.screen,
 				Screen::Load | Screen::Programs(_)
 			),
+			spends: (self.control.screen == Screen::Spending)
+				.then_some(self.control.months_back),
 			helps: self.control.screen == Screen::Help,
 			trees: matches!(
 				self.control.screen,
@@ -1240,6 +1242,7 @@ impl Running {
 					lists_plans: false,
 					cleans: None,
 					weighs: false,
+					spends: None,
 					helps: false,
 					trees: None,
 					sets: false,
@@ -1691,6 +1694,7 @@ pub fn run(home: &Path, here: &Path) -> io::Result<()> {
 		lists_plans: false,
 		cleans: None,
 		weighs: false,
+		spends: None,
 		helps: false,
 		trees: None,
 		sets: false,

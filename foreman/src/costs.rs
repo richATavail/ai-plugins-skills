@@ -3,15 +3,22 @@
 //! Claude Code gives each session an estimate of what it has cost so far, its
 //! agents' part included. Here what each reading adds is kept by session,
 //! project and day. It is never the bill.
+//!
+//! What was spent before foreman was there, and in chats that it does not watch,
+//! comes from the files of Claude Code: see [`crate::spent`].
 
-use std::{collections::BTreeMap, fmt};
+use std::{collections::BTreeMap, fmt, path::Path};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Deserialize;
 
 use crate::{
-	piece::PieceId, project::name as project_name, settings::Settings,
-	text::Moment, trouble::Result,
+	piece::PieceId,
+	project::name as project_name,
+	settings::Settings,
+	spent::sums::{self, Part},
+	text::Moment,
+	trouble::Result,
 };
 
 /// The most that one reading may say, in dollars: more is a mistake, and would
@@ -23,7 +30,10 @@ const MOST: f64 = 1e9;
 const LATELY: i64 = 31 * 24 * 60 * 60 * 1000;
 
 /// How many months `foreman cost` lists.
-const MONTHS: i64 = 12;
+const MONTHS: usize = 12;
+
+/// How many days it lists.
+const DAYS: usize = 14;
 
 /// The months by name.
 const NAMES: [&str; 12] = [
@@ -57,7 +67,7 @@ impl Cost {
 	}
 
 	/// So many whole dollars.
-	fn whole(dollars: u64) -> Self {
+	pub(crate) fn whole(dollars: u64) -> Self {
 		let dollars = i64::try_from(dollars).unwrap_or(i64::MAX);
 		Self(dollars.saturating_mul(1_000_000))
 	}
@@ -232,21 +242,9 @@ pub struct Costs {
 	pub is_unsure: bool,
 }
 
-/// Sums by a text.
-fn sums(
-	read: &Connection,
-	asked: &str,
-	of: &str,
-) -> Result<BTreeMap<String, Cost>> {
-	let mut asked = read.prepare_cached(asked)?;
-	let rows =
-		asked.query_map([of], |row| Ok((row.get(0)?, Cost(row.get(1)?))))?;
-	Ok(rows.collect::<rusqlite::Result<_>>()?)
-}
-
 /// A month such as `2026-11` by its name, with the year where that is another
 /// than now.
-fn name_of(month: &str, now: Moment) -> String {
+pub(crate) fn name_of(month: &str, now: Moment) -> String {
 	let (year, number) = month.split_once('-').unwrap_or((month, ""));
 	let at = number
 		.parse::<usize>()
@@ -264,15 +262,32 @@ fn name_of(month: &str, now: Moment) -> String {
 
 /// The last months in which anything was billed, the newest first, by their
 /// names.
-fn months(read: &Connection, now: Moment) -> Result<Vec<(String, Cost)>> {
-	let mut asked = read.prepare_cached(
-		"SELECT substr(day, 1, 7) AS month, SUM(amount) FROM costs
-		 GROUP BY month ORDER BY month DESC LIMIT ?1",
-	)?;
-	let rows = asked.query_map([MONTHS], |row| {
-		Ok((name_of(&row.get::<_, String>(0)?, now), Cost(row.get(1)?)))
-	})?;
-	Ok(rows.collect::<rusqlite::Result<_>>()?)
+fn months(parts: &[Part], now: Moment) -> Vec<(String, Cost)> {
+	let mut all: BTreeMap<&str, Vec<&Part>> = BTreeMap::new();
+	for part in parts {
+		all.entry(part.day.get(..7).unwrap_or(&part.day))
+			.or_default()
+			.push(part);
+	}
+	all.into_iter()
+		.rev()
+		.take(MONTHS)
+		.map(|(month, parts)| (name_of(month, now), sums::sum(parts)))
+		.collect()
+}
+
+/// Whether Claude is billed by use here: a session said lately what it cost.
+/// Of one that a subscription pays for nothing is kept.
+///
+/// # Errors
+/// That it could not be read.
+pub fn is_billed(read: &Connection, now: Moment) -> Result<bool> {
+	let lately = Moment(now.0 - LATELY).day();
+	Ok(read.query_row(
+		"SELECT EXISTS (SELECT 1 FROM costs WHERE day >= ?1)",
+		[lately],
+		|row| row.get(0),
+	)?)
 }
 
 /// What is known for somebody who looks at a project; `None` where nothing was
@@ -282,37 +297,32 @@ fn months(read: &Connection, now: Moment) -> Result<Vec<(String, Cost)>> {
 /// That it could not be read.
 pub fn known(
 	read: &Connection,
+	home: &Path,
 	project: &str,
 	now: Moment,
 ) -> Result<Option<Costs>> {
-	let month = now.month();
-	let projects = sums(
-		read,
-		"SELECT project, SUM(amount) FROM costs
-		 WHERE substr(day, 1, 7) = ?1 GROUP BY project",
-		&month,
-	)?;
 	// On the first of a month there is nothing of it yet.
-	let lately = Moment(now.0 - LATELY).day();
-	let has_any: bool = read.query_row(
-		"SELECT EXISTS (SELECT 1 FROM costs WHERE day >= ?1)",
-		[lately],
-		|row| row.get(0),
-	)?;
-	if !has_any {
+	if !is_billed(read, now)? {
 		return Ok(None);
 	}
-	let day = sums(
-		read,
-		"SELECT day, SUM(amount) FROM costs WHERE day = ?1 GROUP BY day",
-		&now.day(),
-	)?;
-	let sessions = sums(
-		read,
-		"SELECT session, SUM(amount) FROM costs WHERE project = ?1
-		 GROUP BY session",
-		project,
-	)?;
+	let parts = sums::billed(read, home, now)?;
+	let (day, month) = (now.day(), now.month());
+	let of_month: Vec<&Part> = parts
+		.iter()
+		.filter(|it| it.day.starts_with(&month))
+		.collect();
+	let mut projects: BTreeMap<String, Vec<&Part>> = BTreeMap::new();
+	for part in &of_month {
+		projects.entry(part.project.clone()).or_default().push(part);
+	}
+	let mut sessions: BTreeMap<String, Vec<&Part>> = BTreeMap::new();
+	for part in parts.iter().filter(|it| it.project == project) {
+		sessions.entry(part.chat.clone()).or_default().push(part);
+	}
+	let added = |all: BTreeMap<String, Vec<&Part>>| {
+		let each = all.into_iter();
+		each.map(|(of, parts)| (of, sums::sum(parts))).collect()
+	};
 	let mut asked = read.prepare_cached(
 		"SELECT piece, SUM(cost) FROM agents WHERE project = ?1
 			AND piece IS NOT NULL AND cost IS NOT NULL GROUP BY piece",
@@ -322,22 +332,16 @@ pub fn known(
 			Ok((PieceId(row.get(0)?), Cost(row.get(1)?)))
 		})?
 		.collect::<rusqlite::Result<_>>()?;
-	let is_unsure = read.query_row(
-		"SELECT COALESCE(MAX(is_unsure), 0) FROM costs
-		 WHERE substr(day, 1, 7) = ?1",
-		[&month],
-		|row| row.get(0),
-	)?;
 	let this = now.month_name();
-	let mut all = months(read, now)?.into_iter();
+	let mut all = months(&parts, now).into_iter();
 	Ok(Some(Costs {
 		earlier: all.find(|(name, _)| *name != this),
-		day: day.into_values().sum(),
-		month: projects.values().copied().sum(),
-		projects,
-		sessions,
+		day: sums::sum(parts.iter().filter(|it| it.day == day)),
+		month: sums::sum(of_month.iter().copied()),
+		is_unsure: of_month.iter().any(|it| it.is_unsure),
+		projects: added(projects),
+		sessions: added(sessions),
 		pieces,
-		is_unsure,
 	}))
 }
 
@@ -389,6 +393,7 @@ impl Costs {
 /// That it could not be read or written.
 pub fn reached(
 	write: &Connection,
+	home: &Path,
 	(project, session): (&str, &str),
 	whom: &str,
 	settings: &Settings,
@@ -398,7 +403,7 @@ pub fn reached(
 	if settings.day_dollars.is_none() && settings.month_dollars.is_none() {
 		return Ok(news);
 	}
-	let Some(costs) = known(write, project, now)? else {
+	let Some(costs) = known(write, home, project, now)? else {
 		return Ok(news);
 	};
 	let periods = [
@@ -442,15 +447,18 @@ fn table(title: &str, rows: Vec<(String, Cost)>) -> Vec<String> {
 /// That it could not be read.
 pub fn page(
 	read: &Connection,
+	home: &Path,
 	settings: &Settings,
 	now: Moment,
 ) -> Result<String> {
-	let months = months(read, now)?;
+	let parts = sums::billed(read, home, now)?;
+	let months = months(&parts, now);
 	let by_month = "By month, the last 12 with any";
-	let Some(costs) = known(read, "", now)? else {
+	let Some(costs) = known(read, home, "", now)? else {
 		let mut lines = vec![
 			"Nothing was billed by use lately, as far as foreman knows. With \
-			 a subscription there is nothing to show."
+			 a subscription there are no dollars: foreman view shows with $ \
+			 what took how much of it."
 				.to_owned(),
 		];
 		if !months.is_empty() {
@@ -482,13 +490,14 @@ pub fn page(
 		&format!("By project, {}", now.month_name()),
 		projects,
 	));
-	let mut asked = read.prepare(
-		"SELECT day, SUM(amount) FROM costs GROUP BY day
-		 ORDER BY day DESC LIMIT 14",
-	)?;
-	let days = asked
-		.query_map([], |row| Ok((row.get(0)?, Cost(row.get(1)?))))?
-		.collect::<rusqlite::Result<_>>()?;
+	let mut days: BTreeMap<&str, Vec<&Part>> = BTreeMap::new();
+	for part in &parts {
+		days.entry(&part.day).or_default().push(part);
+	}
+	let days = days.into_iter().rev().take(DAYS);
+	let days = days
+		.map(|(day, parts)| (day.to_owned(), sums::sum(parts)))
+		.collect();
 	lines.extend(table("By day, the last 14 with any", days));
 	Ok(lines.join("\n"))
 }

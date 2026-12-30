@@ -78,6 +78,8 @@ pub(crate) enum Screen {
 	Load,
 	/// The programs of one of those there.
 	Programs(Whose),
+	/// What work costs, or takes of the limits.
+	Spending,
 	/// The project's worktrees.
 	Worktrees,
 	/// One of them, by its folder.
@@ -347,6 +349,8 @@ pub(crate) struct Control {
 	pub(crate) picked: Picked,
 	/// Which look at the worktrees is wanted.
 	pub(crate) round: Round,
+	/// How many months before this one it is whose cost is shown.
+	pub(crate) months_back: u32,
 	/// The worktree of which something is being deleted, by its folder.
 	pub(crate) deleting: Option<String>,
 	/// What the project could have of the person's own settings.
@@ -390,6 +394,7 @@ impl Control {
 			search: String::new(),
 			picked: Picked::default(),
 			round: Round::default(),
+			months_back: 0,
 			deleting: None,
 			giving: None,
 			has_defaults: false,
@@ -1302,6 +1307,16 @@ impl Control {
 			KeyCode::Down | KeyCode::Char('j') => self.step(1),
 			KeyCode::PageUp => self.step(-PAGE.cast_signed()),
 			KeyCode::PageDown => self.step(PAGE.cast_signed()),
+			KeyCode::Left if self.screen == Screen::Spending => {
+				let its = found.and_then(|it| it.spending.as_ref());
+				let has_earlier = its.is_some_and(|it| {
+					it.as_ref().is_ok_and(|it| it.has_earlier)
+				});
+				self.months_back += u32::from(has_earlier);
+			}
+			KeyCode::Right if self.screen == Screen::Spending => {
+				self.months_back = self.months_back.saturating_sub(1);
+			}
 			KeyCode::Left => self.aside(false),
 			KeyCode::Right => self.aside(true),
 			KeyCode::Home => self.end(false),
@@ -1334,6 +1349,10 @@ impl Control {
 			KeyCode::Char('P') => self.toggle(Screen::Projects),
 			KeyCode::Char('m') => self.toggle(Screen::Load),
 			KeyCode::Char(',') => self.toggle(Screen::Settings),
+			KeyCode::Char('$') => {
+				self.months_back = 0;
+				self.toggle(Screen::Spending);
+			}
 			KeyCode::Char('w') => {
 				self.round = Round::default();
 				self.toggle(Screen::Worktrees);

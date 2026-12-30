@@ -18,7 +18,7 @@ use super::{
 	paint::{Band, Key, Panel, Part, Row, Sheet, Tab, Tabs, part},
 	painting, sets,
 	shown::{self, Pick, brief, topic_words},
-	trees,
+	spending, trees,
 	wrap::{width, wrap},
 };
 use crate::{
@@ -2664,7 +2664,12 @@ fn uses(bytes: u64, thousandths: u64) -> Vec<Part> {
 }
 
 /// How much of something is in use, as a bar with its words.
-fn gauge(what: &str, (used, all): (u64, u64), words: &str, wide: u16) -> Row {
+pub(super) fn gauge(
+	what: &str,
+	(used, all): (u64, u64),
+	words: &str,
+	wide: u16,
+) -> Row {
 	let columns = u64::from((wide / 3).clamp(8, 40));
 	let full = (used.min(all) * columns).checked_div(all).unwrap_or(0);
 	// Where so much is in use, what comes next has to wait or is slow.
@@ -2901,7 +2906,7 @@ fn projects(found: &Found) -> Vec<Band> {
 
 /// The screens by the key that leads there, each with what it is good for:
 /// whoever asks for help may not know that there is one for what they look for.
-const SCREENS: [(&str, &str); 12] = [
+const SCREENS: [(&str, &str); 13] = [
 	(
 		"Esc",
 		"back, up to the board: what is under way, and what waits for you",
@@ -2929,6 +2934,10 @@ const SCREENS: [(&str, &str); 12] = [
 	(
 		"m",
 		"this computer: which session, job or program uses its memory and cores",
+	),
+	(
+		"$",
+		"cost and use: how much of your budget or limits is gone, and what took it",
 	),
 	(
 		"w",
@@ -3196,6 +3205,15 @@ fn keys(screen: &Screen) -> Vec<Named> {
 			QUIT,
 		],
 		Screen::Programs(_) => vec![BACK, HELP, QUIT],
+		Screen::Spending => vec![
+			BACK,
+			("← month before", plain(KeyCode::Left)),
+			("→ month after", plain(KeyCode::Right)),
+			NEXT,
+			OPEN,
+			HELP,
+			QUIT,
+		],
 		Screen::Worktrees => {
 			let open = letter("o open folder", 'o');
 			vec![BACK, NEXT, OPEN, open, COUNT, CLEAR, REMOVE, HELP, QUIT]
@@ -3238,7 +3256,7 @@ fn keys(screen: &Screen) -> Vec<Named> {
 
 /// What does something on every screen, or on most, and is not named at the
 /// foot of each.
-const EVERYWHERE: [Named; 19] = [
+const EVERYWHERE: [Named; 20] = [
 	("↑↓ move", None),
 	("←→ box beside", None),
 	("Home first", plain(KeyCode::Home)),
@@ -3255,6 +3273,7 @@ const EVERYWHERE: [Named; 19] = [
 	letter("s sessions", 's'),
 	letter("w worktrees", 'w'),
 	letter("m this computer", 'm'),
+	letter("$ cost and use", '$'),
 	letter("P projects", 'P'),
 	letter(", settings", ','),
 	letter("v side by side or not", 'v'),
@@ -3789,6 +3808,7 @@ pub(crate) fn sheet(
 		Screen::Projects => "Projects",
 		Screen::Load => "This computer",
 		Screen::Programs(_) => "programs",
+		Screen::Spending => "Cost and use",
 		Screen::Worktrees => "Worktrees",
 		Screen::Worktree(_) => "worktree",
 		Screen::Settings => "Settings",
@@ -3863,6 +3883,7 @@ pub(crate) fn sheet(
 		(Screen::Projects, Some(found)) => projects(found),
 		(Screen::Load, Some(found)) => computer(found, room),
 		(Screen::Programs(whose), Some(found)) => programs(found, whose),
+		(Screen::Spending, Some(found)) => spending::all(found, room),
 		(Screen::Settings, Some(found)) => {
 			sets::all(&found.settings, control, room.wide)
 		}

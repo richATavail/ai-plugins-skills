@@ -50,7 +50,7 @@ type Picture = (&'static str, u16, &'static [(&'static str, &'static str)]);
 /// All pictures of the tour. That of the history comes last: it acknowledges
 /// what is finished, which then leaves the board. Those of [`OF_TWO`] are taken
 /// only where they are named.
-const PICTURES: [Picture; 18] = [
+const PICTURES: [Picture; 19] = [
 	("board", 30, &[("", "In development")]),
 	(
 		"piece",
@@ -135,6 +135,7 @@ const PICTURES: [Picture; 18] = [
 		],
 	),
 	("chats", 33, &[("", "Setup guide")]),
+	("spending", 44, &[("", "Cost, estimated"), ("$", "By chat")]),
 	("pick", 16, &[("", "Guides"), ("T", "All chats")]),
 	(
 		"history",
@@ -148,9 +149,9 @@ const PICTURES: [Picture; 18] = [
 	),
 ];
 
-/// The pictures that need a second chat, which `demo.sh` adds after the others
-/// are taken.
-const OF_TWO: [&str; 2] = ["chats", "pick"];
+/// The pictures that need a second chat or what chats cost, which `demo.sh` adds
+/// after the others are taken.
+const OF_TWO: [&str; 3] = ["chats", "pick", "spending"];
 
 /// Takes in what the program writes until nothing came for this long.
 fn settle(output: &Receiver<Vec<u8>>, screen: &mut Parser, quiet: u64) {

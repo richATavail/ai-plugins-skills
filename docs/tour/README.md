@@ -19,6 +19,7 @@ named at the bottom can be clicked.
 | What one chat does, where there are several | [The board](#with-several-chats) |
 | Which chat does what | [The sessions](#the-sessions) |
 | Why the computer is slow | [This computer](#this-computer) |
+| Where the money or the limits went | [Cost and use](#cost-and-use) |
 | Which copies of the code can go, and what they take | [The worktrees](#the-worktrees) |
 | What is set, and by whom | [The settings](#the-settings) |
 
@@ -167,6 +168,18 @@ What the memory and the cores are used for, in every project, the largest first.
 the computer is busy. Only you see it. It is drawn here and not a picture, since a picture would show the programs of whoever took it.
 
 **Keys:** Enter lists the programs of a line, `x` stops a job.
+
+## Cost and use
+
+![Cost and use: the month against its budget with where it would end, who used it, and by model, project, piece, chat and day](spending.svg)
+
+**From anywhere in foreman:** `$`.
+
+How much of your budget is spent, where the month would end at this pace, and what took it: the chats themselves or their agents, by
+type, by model, by project, by piece, by chat and by day. All chats on this computer count, also those from before foreman was there.
+With a subscription it shows how much of each limit is used beside how much of its time is gone, and tokens in place of dollars.
+
+**Keys:** `←` and `→` go to other months, Tab to the next box, Enter opens a project or a piece.
 
 ## The worktrees
 

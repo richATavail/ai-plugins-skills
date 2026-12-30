@@ -761,7 +761,10 @@ fn cost() -> Result<String, String> {
 	let store = foreman::store::Store::open(&path).map_err(words)?;
 	let settings = Settings::of(&home, Path::new(""));
 	let now = foreman::text::Moment::now();
-	foreman::costs::page(store.read(), &settings, now).map_err(words)
+	if foreman::costs::is_billed(store.read(), now).map_err(words)? {
+		foreman::spent::read_on(&home, None).map_err(words)?;
+	}
+	foreman::costs::page(store.read(), &home, &settings, now).map_err(words)
 }
 
 /// The record, where there is one, with the project of this folder.

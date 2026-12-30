@@ -18,6 +18,7 @@ mod run;
 mod screens;
 mod sets;
 mod shown;
+mod spending;
 mod tabs;
 mod trees;
 mod wrap;

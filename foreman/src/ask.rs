@@ -32,6 +32,7 @@ use crate::{
 	plan, plan_page, project, running,
 	session::{self, Context},
 	settings::Settings,
+	spent,
 	stage::{Grounds, Stage},
 	state::{self, Asker, Memory, PieceLook, State, Whole},
 	store::Store,
@@ -1497,6 +1498,9 @@ impl Asking {
 			let write = self.store.write()?;
 			costs::take(&write, whose, told, self.now)?;
 			write.commit()?;
+			// What was not read yet, or cannot be, is read by the next look:
+			// what this session said of itself counts without it.
+			let _ = spent::glance(&self.home, self.now);
 		}
 		Ok(())
 	}
@@ -1510,8 +1514,9 @@ impl Asking {
 		let settings = Settings::of(&self.home, Path::new(&self.project));
 		let whose = (&*self.project, &*self.session);
 		let write = self.store.write()?;
-		let news =
-			costs::reached(&write, whose, "person", &settings, self.now)?;
+		let news = costs::reached(
+			&write, &self.home, whose, "person", &settings, self.now,
+		)?;
 		write.commit()?;
 		Ok((!news.is_empty()).then(|| {
 			format!(
@@ -1626,7 +1631,9 @@ impl Asking {
 			));
 		}
 		let reached = if self.cost.is_some() {
-			costs::reached(&write, whose, "session", &settings, self.now)?
+			costs::reached(
+				&write, &self.home, whose, "session", &settings, self.now,
+			)?
 		} else {
 			Vec::new()
 		};

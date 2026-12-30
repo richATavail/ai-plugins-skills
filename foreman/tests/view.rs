@@ -184,10 +184,11 @@ impl Shown {
 	}
 }
 
-/// Down, right, up, Enter and Escape, as a terminal sends them.
+/// Down, right, up, left, Enter and Escape, as a terminal sends them.
 const DOWN: &str = "\x1b[B";
 const RIGHT: &str = "\x1b[C";
 const UP: &str = "\x1b[A";
+const LEFT: &str = "\x1b[D";
 /// Goes back.
 const ESC: &str = "\x1b";
 const ENTER: &str = "\r";
@@ -1792,6 +1793,85 @@ fn what_work_costs_is_on_the_board_and_in_the_piece() {
 		shown.see(&format!("today $12.50 of $5.00 · {month} $12.50"));
 		shown.quit();
 	}
+}
+
+/// The page on cost has every chat on this computer, by whom, by project, by
+/// piece and by day, and the months before this one.
+#[test]
+fn the_page_on_cost_says_where_it_went() {
+	let project = Project::at_work();
+	fs::write(
+		project.home().join(".claude/foreman.toml"),
+		"[cost]\ndollars_a_month = 40\n",
+	)
+	.expect("it is written");
+	let opus = "claude-opus-5-6";
+	let now = foreman::text::Moment::now();
+	let chat = common::Chat::new(&project.home(), "two", &project.ground.root);
+	chat.answers("m1", opus, &now.day(), 100);
+	chat.agent("r1", ["general-purpose", "Review the refunds", "Look"])
+		.answers("m2", opus, &now.day(), 300);
+	chat.agent("a1", ["general-purpose", "Fix 3 findings", "W-04"])
+		.answers("m3", "claude-sonnet-5-6", &now.day(), 200);
+	let before = format!("{}-15", now.months_before(1));
+	chat.answers("m0", opus, &before, 1000);
+	let cost = json!({"usd": 0.5, "since": 0, "run": 1});
+	project.ask("one", "cost", &json!({"cost": cost}));
+
+	let mut shown = Shown::new(&project, (128, 50));
+	shown.see("Cost, estimated");
+	shown.press("$");
+	let text = shown.see("$10.50 of $40.00  26%");
+	shown.keep("spending");
+	let has = |name: &str, ends: &str| {
+		assert!(
+			text.lines()
+				.any(|it| it.contains(name) && it.contains(ends)),
+			"{name} {ends}: {text}"
+		);
+	};
+	has("today", "$10.50");
+	has("the chats themselves", "$2.00   19%");
+	has("their agents", "$8.00   76%");
+	has("reviewers", "$6.00   57%");
+	has("workers on pieces", "$2.00   19%");
+	has("not told apart", "$0.50    5%");
+	has("sonnet-5-6", "$2.00   19%");
+	has("W-04  Refund window", "$2.00   19%");
+	has("chat of ", "$10.00   95%");
+	shown.press(LEFT);
+	shown.see("$20.00 of $40.00  50%");
+	// There is none before that.
+	shown.press(LEFT);
+	shown.press(RIGHT);
+	shown.see("$10.50 of $40.00  26%");
+	shown.press(ESC);
+	shown.see("Committed");
+	shown.quit();
+}
+
+/// With a subscription it is the limits and the shares, and no dollars.
+#[test]
+fn the_page_on_use_has_no_dollars_with_a_subscription() {
+	let project = Project::at_work();
+	let now = foreman::text::Moment::now();
+	let half = jiff::Timestamp::from_millisecond(now.0 + 302_400_000)
+		.expect("a time")
+		.to_string();
+	let limits = json!([{"kind": "seven_day", "percentUsed": 60,
+		"resetsAt": half}]);
+	project.ask("one", "tick", &json!({"limits": limits}));
+	let chat = common::Chat::new(&project.home(), "two", &project.ground.root);
+	chat.answers("m1", "claude-opus-5-6", &now.day(), 1200);
+	let mut shown = Shown::new(&project, (128, 50));
+	shown.see("Subscription used");
+	shown.press("$");
+	let text = shown.see("the chats themselves");
+	shown.keep("use");
+	assert!(text.contains("60% used, 50% of its time gone"), "{text}");
+	assert!(text.contains("1.2M  100%"), "{text}");
+	assert!(!text.contains('$'), "{text}");
+	shown.quit();
 }
 
 /// A worker says by its name when it compacts, an agent of the person's in its

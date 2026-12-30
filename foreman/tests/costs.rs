@@ -136,7 +136,8 @@ fn costs_are_shown_on_the_first_of_a_month_too() {
 	let page = |days: i64| {
 		let now =
 			foreman::text::Moment(foreman::text::Moment::now().0 + days * day);
-		foreman::costs::page(store.read(), &settings, now).expect("it is read")
+		foreman::costs::page(store.read(), &desk.home(), &settings, now)
+			.expect("it is read")
 	};
 	assert!(page(30).contains("By day"), "{}", page(30));
 	assert!(page(30).contains("today $0.00"), "{}", page(30));
@@ -168,8 +169,9 @@ fn earlier_months_are_shown() {
 	let page = || {
 		let store = foreman::store::Store::open(&ask::record(&desk.home()))
 			.expect("it opens");
-		let page = foreman::costs::page(store.read(), &settings, now);
-		let known = foreman::costs::known(store.read(), "", now);
+		let page =
+			foreman::costs::page(store.read(), &desk.home(), &settings, now);
+		let known = foreman::costs::known(store.read(), &desk.home(), "", now);
 		(page.expect("it is read"), known.expect("it is read"))
 	};
 	let old = format!("  March {}       $75.00", year - 1);

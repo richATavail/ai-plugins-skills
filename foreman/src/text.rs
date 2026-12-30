@@ -115,6 +115,32 @@ impl Moment {
 		self.by("%Y-%m")
 	}
 
+	/// The month so many before its own, likewise.
+	#[must_use]
+	pub fn months_before(self, count: u32) -> String {
+		let own = self.month();
+		let first: Option<jiff::civil::Date> = format!("{own}-01").parse().ok();
+		let before = first.and_then(|it| {
+			it.checked_sub(jiff::Span::new().try_months(count).ok()?)
+				.ok()
+		});
+		before.map_or(own, |it| it.strftime("%Y-%m").to_string())
+	}
+
+	/// Which day of its month it is, how many that has, and how many of a
+	/// thousand parts of the month are over.
+	#[must_use]
+	pub fn in_month(self) -> (u32, u32, u32) {
+		let Ok(at) = Timestamp::from_millisecond(self.0) else {
+			return (1, 31, 0);
+		};
+		let at = at.to_zoned(TimeZone::system());
+		let day = at.day().unsigned_abs().into();
+		let days: u32 = at.days_in_month().unsigned_abs().into();
+		let hour: u32 = at.hour().unsigned_abs().into();
+		(day, days, ((day - 1) * 24 + hour) * 1000 / (days * 24))
+	}
+
 	/// Its month by name, `December`.
 	#[must_use]
 	pub fn month_name(self) -> String {

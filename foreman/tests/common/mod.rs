@@ -135,3 +135,102 @@ impl Ground {
 		Store::open(&self.record()).expect("the record opens")
 	}
 }
+
+/// Writes a chat of Claude Code's into its files in a home folder, one answer
+/// after the other.
+pub struct Chat {
+	/// Its file, or that of one of its agents.
+	file: PathBuf,
+	/// The folder it is in.
+	folder: PathBuf,
+}
+
+impl Chat {
+	/// One of this ID, in a folder.
+	pub fn new(home: &Path, id: &str, folder: &Path) -> Self {
+		Self {
+			file: home.join(format!(".claude/projects/some/{id}.jsonl")),
+			folder: folder.to_owned(),
+		}
+	}
+
+	/// An agent of it, of a type and with a name and a task.
+	pub fn agent(&self, id: &str, about: [&str; 3]) -> Self {
+		let folder = self.file.with_extension("").join("subagents");
+		let agent = Self {
+			file: folder.join(format!("agent-{id}.jsonl")),
+			folder: self.folder.clone(),
+		};
+		let [kind, name, task] = about;
+		agent.write(&format!(
+			"{}\n",
+			serde_json::json!({"type": "user",
+				"message": {"role": "user", "content": task}})
+		));
+		let beside =
+			serde_json::json!({"agentType": kind, "description": name});
+		fs::write(agent.file.with_extension("meta.json"), beside.to_string())
+			.expect("it is written");
+		agent
+	}
+
+	/// Adds to the file.
+	pub fn write(&self, text: &str) {
+		use std::io::Write;
+		fs::create_dir_all(self.file.parent().expect("it is in a folder"))
+			.expect("it is made");
+		let mut file = fs::OpenOptions::new()
+			.create(true)
+			.append(true)
+			.open(&self.file)
+			.expect("it opens");
+		file.write_all(text.as_bytes()).expect("it is written");
+	}
+
+	/// The line of an answer with so many thousand tokens of output, on a day at
+	/// noon.
+	pub fn line(
+		&self,
+		id: &str,
+		model: &str,
+		day: &str,
+		thousand: u64,
+	) -> String {
+		let at = foreman::text::Moment::noon_of(day).expect("it is a day").0;
+		let at = jiff::Timestamp::from_millisecond(at).expect("it is a time");
+		let line = serde_json::json!({"type": "assistant",
+			"timestamp": at.to_string(), "cwd": self.folder,
+			"message": {"id": id, "model": model,
+				"content": [{"type": "text", "text": "a \"usage\" of words"}],
+				"usage": {"input_tokens": 0, "output_tokens": thousand * 1000,
+					"cache_read_input_tokens": null}}});
+		format!("{line}\n")
+	}
+
+	/// Adds such an answer.
+	pub fn answers(&self, id: &str, model: &str, day: &str, thousand: u64) {
+		self.write(&self.line(id, model, day, thousand));
+	}
+
+	/// Ends it with what it cost all in all, as Claude Code does, and what it
+	/// used of a model: thousands of tokens of output, and dollars.
+	pub fn ends(
+		&self,
+		dollars: f64,
+		model: &str,
+		(thousand, paid): (u64, f64),
+	) {
+		let line = serde_json::json!({"type": "cost-state",
+			"totalCostUSD": dollars, "modelUsage": {model: {
+				"inputTokens": 0, "outputTokens": thousand * 1000,
+				"cacheReadInputTokens": 0, "cacheCreationInputTokens": 0,
+				"cacheCreationEphemeral1hInputTokens": 0,
+				"webSearchRequests": 0, "costUSD": paid}}});
+		self.write(&format!("{line}\n"));
+	}
+
+	/// Deletes its file, as Claude Code does after some weeks.
+	pub fn goes(&self) {
+		fs::remove_file(&self.file).expect("it was there");
+	}
+}

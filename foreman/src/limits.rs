@@ -59,6 +59,20 @@ impl Limit {
 			.unwrap_or(0)
 	}
 
+	/// How much of its time is over, in percent; `None` where it is not known
+	/// how long it runs.
+	#[must_use]
+	pub fn time_gone(&self, now: Moment) -> Option<u64> {
+		let hours: u64 = match &*self.kind {
+			"five_hour" => 5,
+			kind if kind.starts_with("seven_day") => 7 * 24,
+			_ => return None,
+		};
+		let left = self.resets()?.seconds_since(now);
+		let all = hours * 3600;
+		Some(all.saturating_sub(left) * 100 / all)
+	}
+
 	/// It in words: `5 h 62%, starts anew 18:40`.
 	#[must_use]
 	pub fn words(&self, now: Moment) -> String {

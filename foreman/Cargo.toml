@@ -11,6 +11,8 @@ publish = false
 [dependencies]
 # The person's own time zone, for when something happened.
 jiff = "0.2"
+# The few lines that count in gigabytes of chats.
+memchr = "2"
 # Unicode classes, for the characters a terminal acts on.
 regex = "1"
 # The bytes of a file from another computer, on lines of text.

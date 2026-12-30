@@ -401,7 +401,7 @@ fn names(text: &str, folder: &str) -> bool {
 /// Whether an agent with this task reviews, or checks what a review found. It
 /// is known by the words that adversarial-review gives it, which nobody else
 /// tells an agent.
-fn is_of_review(task: &str) -> bool {
+pub(crate) fn is_of_review(task: &str) -> bool {
 	task.lines().any(|line| {
 		let told = line
 			.strip_prefix("Read ")
