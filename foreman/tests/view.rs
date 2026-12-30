@@ -2655,5 +2655,39 @@ fn the_settings_say_which_file_each_comes_from() {
 	shown.press("\r");
 	let text = shown.see("agents.silent_minutes");
 	assert!(!text.contains("leaves_running"), "{text}");
+	assert!(!text.contains("Add a computer for jobs"), "{text}");
+	shown.quit();
+}
+
+/// How to have jobs run on another computer stands there, to be copied.
+#[test]
+fn the_settings_say_how_to_add_a_computer() {
+	let project = Project::new();
+	project.piece("Side", "side", 1);
+	let mut shown = Shown::of(&project.ground, (120, 44), None);
+	shown.see("In development");
+	shown.press_for(",", "Add a computer for jobs");
+	let command = "~/.claude/foreman/bin/foreman computer add NAME SSH-NAME";
+	shown.see(command);
+	let same = "fi8uY2xhdWRlL2ZvcmVtYW4vYmluL2ZvcmVtYW4gY29tcHV0ZXIgYWRkIE5BTUUgU1NILU5BTUU=";
+	shown.press("C");
+	shown.rest();
+	assert_eq!(shown.copied(), (1, same.to_owned()));
+	shown.click("C copy");
+	shown.rest();
+	assert_eq!(shown.copied(), (2, same.to_owned()));
+	// The row does it too, by Enter or a second click.
+	shown.click(command);
+	shown.press("\r");
+	shown.rest();
+	assert_eq!(shown.copied(), (3, same.to_owned()));
+	shown.see("Given to your terminal to copy");
+	// It is found by words, as a setting is.
+	shown.press("/");
+	shown.press("another computer");
+	shown.press("\r");
+	let text = shown.see("What has these words");
+	assert!(text.contains(command), "{text}");
+	shown.keep("settings-computer");
 	shown.quit();
 }

@@ -9,7 +9,7 @@ use ratatui::{
 	buffer::Buffer,
 	crossterm::event::KeyEvent,
 	layout::{Position, Rect},
-	style::Style,
+	style::{Modifier, Style},
 };
 
 use super::{
@@ -385,7 +385,10 @@ impl Painter<'_> {
 				y,
 				&text,
 				left,
-				one.style.unwrap_or_else(|| style(&one.marks)),
+				// As it is by itself, whatever was drawn there before it.
+				Style::new()
+					.remove_modifier(Modifier::all())
+					.patch(one.style.unwrap_or_else(|| style(&one.marks))),
 			);
 			if let Some(key) = one.press {
 				let wide = rows(width(&text).min(left));
@@ -663,6 +666,7 @@ pub(crate) fn draw(
 		y += height;
 	}
 	let (mut places, mut parts) = (painter.places, painter.parts);
+	let mut presses = painter.presses;
 	let of_selected = places
 		.iter()
 		.filter(|(_, key)| Some(key) == selected)
@@ -687,6 +691,10 @@ pub(crate) fn draw(
 	}
 	places.retain(|(at, _)| (scroll..scroll + room).contains(&at.y));
 	for (at, _) in &mut places {
+		at.y = at.y - scroll + 1;
+	}
+	presses.retain(|(at, _)| (scroll..scroll + room).contains(&at.y));
+	for (at, _) in &mut presses {
 		at.y = at.y - scroll + 1;
 	}
 	let seen = Rect::new(0, scroll, all.width, room);
@@ -714,7 +722,9 @@ pub(crate) fn draw(
 		// What is beneath takes neither a click nor a mark.
 		places.clear();
 		parts.clear();
+		presses.clear();
 	}
+	presses.extend(painter.presses);
 	let cursor = sheet.cursor.map(|(row, column)| {
 		let x = (rows(column) + 1).min(all.width.saturating_sub(1));
 		Position::new(x, (begins + rows(row)).min(all.height - 1))
@@ -724,7 +734,7 @@ pub(crate) fn draw(
 	typing.area = typing.area.intersection(all);
 	Drawn {
 		places,
-		presses: painter.presses,
+		presses,
 		parts,
 		grid: grid(&bands),
 		scroll,
@@ -882,6 +892,23 @@ mod tests {
 		let (lines, _) = shown(&sheet, (30, 6), None);
 		let line = lines[1].trim_end();
 		assert!(line.contains('…') && line.ends_with("W-12"), "{line}");
+	}
+
+	/// It stands on the box's line, which is faint, and is not to be so too.
+	#[test]
+	fn a_title_is_bold_and_not_faint() {
+		let mut buffer = Buffer::empty(Rect::new(0, 0, 60, 12));
+		draw(&sheet(true), &Looks::default(), None, 0, &mut buffer);
+		let (area, mut seen) = (buffer.area, 0);
+		for at in area.positions().filter(|at| at.x == 3) {
+			if ["a", "b", "c", "d"].contains(&buffer[at].symbol())
+				&& buffer[Position::new(5, at.y)].symbol() == "─"
+			{
+				assert_eq!(buffer[at].modifier, Modifier::BOLD, "{at}");
+				seen += 1;
+			}
+		}
+		assert!(seen > 0, "{buffer:?}");
 	}
 
 	#[test]

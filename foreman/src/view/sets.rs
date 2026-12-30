@@ -1,15 +1,21 @@
 //! Drawing the settings of the three tools, with where each comes from.
 
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use tool_screen::settings::{Given, Listing, Origin, Setting};
 
 use super::{
 	control::Control,
 	looks::Tag,
-	paint::{Band, Key, Panel, Row, part},
+	paint::{Band, Key, Panel, Part, Row, part},
 	screens::{bare, muted, panel},
 	wrap::wrap,
 };
 use crate::text::{clip, line, width};
+
+/// What puts foreman on another computer, for the person to complete: a shell
+/// takes nothing in it for its own.
+pub(super) const ADD_COMPUTER: &str =
+	"~/.claude/foreman/bin/foreman computer add NAME SSH-NAME";
 
 /// The most columns that a setting's name takes.
 const NAMES: usize = 34;
@@ -81,6 +87,30 @@ fn rows(
 	rows
 }
 
+/// How to have jobs run on another computer, or on one more, unless other
+/// words are sought.
+fn adding(control: &Control, room: usize) -> Option<Band> {
+	let about = "In a terminal of your own, puts foreman on another computer, so \
+	             that jobs can run there. NAME is yours to choose, SSH-NAME is \
+	             what ssh reaches it by, without asking anything. You can add \
+	             several.";
+	let all = format!("{ADD_COMPUTER} {about}").to_lowercase();
+	let sought = control.search.to_lowercase();
+	if !sought.split_whitespace().all(|word| all.contains(word)) {
+		return None;
+	}
+	let key = Key::Whole("The command", ADD_COMPUTER.to_owned());
+	let press = Part {
+		press: Some(KeyEvent::from(KeyCode::Char('C'))),
+		..part("C copy", &[Tag::Heading])
+	};
+	let mut rows = vec![Row::of(&key, vec![bare(ADD_COMPUTER)], vec![press])];
+	let lines = wrap(about, room).into_iter();
+	rows.extend(lines.map(|it| Row::plain(vec![muted(it)])));
+	let title = "Add a computer for jobs";
+	Some(Band::Boxes(vec![panel(title, Tag::Heading, "", rows)]))
+}
+
 /// The page.
 pub(super) fn all(
 	listings: &[Listing],
@@ -108,6 +138,7 @@ pub(super) fn all(
 	})];
 	let names = every().map(|it| width(&it.name())).max().unwrap_or(0);
 	let names = names.min(NAMES);
+	let room = usize::from(wide).saturating_sub(6);
 	for listing in listings {
 		let mut all: Vec<Row> = listing
 			.settings
@@ -129,9 +160,11 @@ pub(super) fn all(
 			"",
 			all,
 		)]));
+		if listing.tool == "foreman" {
+			bands.extend(adding(control, room));
+		}
 	}
 	let mistakes = listings.iter().flat_map(|it| &it.mistakes);
-	let room = usize::from(wide).saturating_sub(6);
 	let mistakes: Vec<Row> = mistakes
 		.enumerate()
 		.flat_map(|(at, it)| {

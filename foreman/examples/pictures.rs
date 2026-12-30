@@ -100,10 +100,10 @@ const PICTURES: [Picture; 18] = [
 		20,
 		&[("", "In development"), ("w", "free"), ("", "MB")],
 	),
-	("settings", 22, &[("", "In development"), (",", "for all")]),
+	("settings", 26, &[("", "In development"), (",", "for all")]),
 	(
 		"settings-change",
-		24,
+		28,
 		&[
 			("", "In development"),
 			(",", "for all"),

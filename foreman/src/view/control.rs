@@ -25,6 +25,7 @@ use super::{
 	paint::{Drawn, Key, Tab},
 	painting::{self, Painting},
 	screens::{all_of, job_of, names, targets, to_acknowledge},
+	sets,
 	shown::Pick,
 };
 use crate::{
@@ -888,6 +889,11 @@ impl Control {
 	/// Opens what is selected.
 	fn open(&mut self, found: &Found) -> Option<Act> {
 		let selected = self.selected.clone()?;
+		if self.screen == Screen::Settings
+			&& let Key::Whole(_, text) = selected
+		{
+			return Some(Act::Clip(text));
+		}
 		if let Some((what, title, text)) = all_of(&selected, self, found) {
 			self.go(Screen::Text { what, title, text });
 			return None;
@@ -1280,6 +1286,9 @@ impl Control {
 			}
 			KeyCode::Char('c') if self.screen == Screen::Settings => {
 				self.go(Screen::Looks);
+			}
+			KeyCode::Char('C') if self.screen == Screen::Settings => {
+				return Some(Act::Clip(sets::ADD_COMPUTER.to_owned()));
 			}
 			KeyCode::Char('g') if self.screen == Screen::Settings => {
 				return Some(Act::Offer);

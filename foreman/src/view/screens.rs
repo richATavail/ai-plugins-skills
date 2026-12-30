@@ -3203,7 +3203,10 @@ fn keys(screen: &Screen) -> Vec<Named> {
 			let search = letter("/ search", '/');
 			let give = letter("g give to the project", 'g');
 			let looks = letter("c colors", 'c');
-			vec![BACK, open, file, looks, give, others, search, HELP, QUIT]
+			let add = letter("C copy how to add a computer", 'C');
+			vec![
+				BACK, open, file, looks, give, others, search, add, HELP, QUIT,
+			]
 		}
 		Screen::Looks => vec![
 			BACK,
