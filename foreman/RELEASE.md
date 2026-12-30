@@ -2,6 +2,15 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.12.0**
+
+- **Work goes on after a usage limit.** Near a limit, foreman asks the coordinating session to leave its next steps, and gives them back to it as a prompt two minutes after the limit has started anew. A session that the limit cut off is woken even if it left nothing, unless it has gone on by itself. The board says when, `stopped 14:10, wakes Dec 31, 13:02`, and `x` under "To be done" calls it off. The chat has to be open and the computer awake. `wake = false` under `[subscription]` in your own settings turns off that sessions are woken which left nothing. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#when-a-usage-limit-is-reached).
+- **A session can leave itself something for a time,** and gets it as a prompt then: ask it to.
+- **Kinds of work and steps of your own:** a project names the steps that its work needs, such as a design, a try by a newcomer or a fuzz run, and foreman shows which are lacking. What an agent or a job did it sees by itself; what a session only says is shown as said, with its report. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#kinds-and-steps-of-your-own).
+- **Links in the ledger's text,** to files and web pages: see ledger-pane 3.13.0.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew. The record gets a new table.
+
 **New in 0.11.1**
 
 - **`foreman computer add` works where the login shell on the other computer is nushell.** It failed there with ``The `uname` command doesn't have flag `-s` ``, since nushell has a `uname` of its own. Jobs on other computers are now tested with sh, bash, zsh, tcsh, fish and nushell as the login shell.

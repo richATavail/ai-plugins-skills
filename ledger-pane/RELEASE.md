@@ -1,5 +1,12 @@
 ledger-pane keeps the decisions and tickets waiting on you when you work with AI agents: in a pane inside Claude Code, or in any terminal.
 
+**New in 3.13.0**
+
+- **Links in the text:** write `[the design](docs/links.md:40)`, or `[the page](https://example.com)`, in a question, an answer or a decision, and only "the design" shows, as a link. A click opens the file at its line in your editor, or the page in your browser. A box beneath the link says where it leads, and `⧉` in it copies that. While you edit a message, you see it as you wrote it.
+- This works in the pane inside Claude Code and in the terminal view.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew.
+
 **New in 3.12.0**
 
 - **Copy a thread:** `Y` on a question in the terminal view copies all of it, and a click on `copy` beside a message copies that one alone.
