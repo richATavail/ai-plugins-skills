@@ -926,13 +926,18 @@ pub fn run(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 
 /// Says what whoever orders a job may want to know before it takes its minutes.
 fn advise(store: &Store, plan: &Plan, order: &Order) {
-	if plan.kind == JobKind::Full
+	if matches!(plan.kind, JobKind::Full | JobKind::System)
 		&& let Some(lacks) = lacks_quick(store, plan)
 	{
 		eprintln!(
-			"foreman: before these full checks of {}: {lacks}. A quick check \
+			"foreman: before {} of {}: {lacks}. A quick check \
 			 finds in a minute what these may find late. They go on all the \
 			 same.",
+			if plan.kind == JobKind::Full {
+				"these full checks"
+			} else {
+				"these checks on another system"
+			},
 			plan.subject
 		);
 	}
@@ -953,7 +958,7 @@ fn give_order(home: &Path, here: &Path, order: &Order) -> Result<i32> {
 	let mut store = Store::open(&ask::record(home))?;
 	line::tidy(&mut store, Moment::now())?;
 	let plan = plan(home, &store, here, order)?;
-	if order.host.is_none() {
+	if order.host.is_none() || plan.kind == JobKind::System {
 		advise(&store, &plan, order);
 	}
 	if let Some(name) = &order.host

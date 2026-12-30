@@ -93,6 +93,9 @@ pub struct Settings {
 	/// The sizes in thousands of tokens at which the workers compact that a
 	/// session is offered; none for no workers.
 	pub workers: Vec<u64>,
+	/// The types of agent that get nothing of what earlier ones left on their
+	/// piece, and leave nothing there.
+	pub without_notes: Vec<String>,
 	/// Whether the ledger is read.
 	pub reads_ledger: bool,
 	/// Whether the reviews are read.
@@ -149,6 +152,7 @@ impl Default for Settings {
 			quick_ignore: Vec::new(),
 			quick_parts: Vec::new(),
 			workers: vec![120, 250],
+			without_notes: Vec::new(),
 			reads_ledger: true,
 			reads_reviews: true,
 			turned_off: Vec::new(),
@@ -633,6 +637,20 @@ impl Reading<'_> {
 					)),
 				}
 			}
+			("agents", "without_notes") => {
+				if let Some(kinds) = self.texts(&name, value) {
+					let into = &mut self.into.without_notes;
+					// A tracked file adds to them.
+					if !self.is_tracked {
+						into.clear();
+					}
+					for kind in kinds {
+						if !into.contains(&kind) {
+							into.push(kind);
+						}
+					}
+				}
+			}
 			("links", "ledger" | "reviews") if self.may(&name) => {
 				match value.as_bool() {
 					Some(is_on) if key == "ledger" => {
@@ -896,6 +914,7 @@ impl Settings {
 			format!("watch_seconds = {}", self.watch_seconds),
 			format!("full_percent = {}", self.full_percent),
 			format!("workers = {:?}", self.workers),
+			format!("without_notes = {}", list(&self.without_notes)),
 			"\n[subscription]".into(),
 			format!("tell_at_percent = {}", self.limits_percent),
 			"\n[cost]".into(),

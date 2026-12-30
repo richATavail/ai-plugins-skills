@@ -796,6 +796,23 @@ test('an agent starts with what the program adds to its task, and without it whe
   expect(asked.slice(-3)).toEqual(['ended', 'starting', 'began'])
 })
 
+test('a review that starts names the quick checks that are lacking', async ($, on) => {
+  let text: string | null = 'W-1: none yet'
+  const it = world({ answer: what => (what === 'unchecked' ? { text } : { orchestrates: true, news: [] }) })
+  on('tool.call', () => ({ result: 'done', context: ['of its own'] }) as never)
+  const clock = stand(on, it)
+  await start($)
+  await clock.advance(TICK_MS)
+  const review = { tool: 'mcp__adversarial-review__review_run', action: 'start', cwd: '/w/side' }
+  expect((await $.tool.call(review as never)).context).toEqual(['of its own', 'W-1: none yet'])
+  text = null
+  expect((await $.tool.call(review as never)).context).toEqual(['of its own'])
+  // Nothing is asked for what else is done with one.
+  await $.tool.call({ ...review, action: 'finish' } as never)
+  const asked = it.asks.filter(({ what }) => what === 'unchecked')
+  expect(asked.map(({ given }) => given['at'])).toEqual(['/w/side', '/w/side'])
+})
+
 test('an agent starts though the program fails', async ($, on) => {
   const it = world({
     answer: what => {

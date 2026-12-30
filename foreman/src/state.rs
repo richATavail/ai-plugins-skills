@@ -1355,6 +1355,11 @@ pub fn look(
 		let known = (plan.as_ref(), &*agents, &*workers);
 		crate::now::all(store.read(), project, &sessions, known, now)?
 	};
+	let every = piece::all(store.read(), project, Which::All)?;
+	let mut approvals = approval::standing(store.read(), project)?;
+	for one in &mut approvals {
+		one.weigh(&every, plan.as_ref());
+	}
 	let mut left = Vec::new();
 	for look in open.iter().filter(|it| it.agents.is_empty()) {
 		let id = look.piece.id;
@@ -1404,7 +1409,7 @@ pub fn look(
 		due,
 		later,
 		settled,
-		approvals: approval::standing(store.read(), project)?,
+		approvals,
 		ended: approval::ended(store.read(), project)?,
 		flags,
 		notes: follow::notes(store.read(), project)?,

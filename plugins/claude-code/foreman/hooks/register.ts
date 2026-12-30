@@ -404,17 +404,31 @@ async function serve($: EngineInterface, tool: ToolName, call: unknown): Promise
 }
 
 /** What an agent that starts is told besides its task: the notes of those before it on its piece. Empty where nothing is, or can be. */
-async function addedTo($: EngineInterface, { description, prompt, parentAgentId, cwd }: { description: string; prompt: string; parentAgentId?: string; cwd?: string }): Promise<string> {
+async function addedTo($: EngineInterface, { description, prompt, subagentType, parentAgentId, cwd }: { description: string; prompt: string; subagentType?: string; parentAgentId?: string; cwd?: string }): Promise<string> {
   try {
     // One that was stopped just now is to be known as ended: it may be the one whose work this one goes on with.
     await tell($, watch.look(await $.agent.list(), await $.clock.now()))
-    const given = { title: description, task: prompt, ...(parentAgentId === undefined ? {} : { parent: parentAgentId }), ...(cwd === undefined ? {} : { folder: written(cwd) }) }
+    const given = { title: description, task: prompt, ...(subagentType === undefined ? {} : { kind: subagentType }), ...(parentAgentId === undefined ? {} : { parent: parentAgentId }), ...(cwd === undefined ? {} : { folder: written(cwd) }) }
 
     return ((await ask($, 'starting', given)) as { text?: string | null } | null)?.text ?? ''
   } catch (error) {
     note($, 'what an agent is told that starts', error)
 
     return ''
+  }
+}
+
+/** Adds to a call's result what the piece worked on in a folder lacks of its quick checks. Whatever goes wrong here, the result stands. */
+async function withUnchecked<T extends { deny?: string; isError?: true; context?: readonly string[] }>($: EngineInterface, done: T, folder: string): Promise<T> {
+  if (!isOn || done.deny !== undefined || done.isError === true) return done
+  try {
+    const text = ((await ask($, 'unchecked', { at: folder })) as { text?: string | null } | null)?.text ?? null
+
+    return text === null ? done : { ...done, context: [...(done.context ?? []), text] }
+  } catch (error) {
+    note($, 'which quick checks are lacking', error)
+
+    return done
   }
 }
 
@@ -737,4 +751,12 @@ export const register: Register = on => {
   on('tool.call', { tool: /^mcp__foreman__follow_up$/ }, async ($, e) => serve($, 'follow_up', e))
   on('tool.call', { tool: /^mcp__foreman__plan$/ }, async ($, e) => serve($, 'plan', e))
   on('tool.call', { tool: /^mcp__foreman__compact$/ }, async ($, e) => serve($, 'compact', e))
+  // This one is only listened to: the call goes through as it is.
+  on('tool.call', { tool: /^mcp__adversarial-review__review_run$/ }, async ($, e, next) => {
+    const done = await next(e)
+    const { action, cwd } = e as { action?: unknown; cwd?: unknown }
+    if (action !== 'start') return done
+
+    return withUnchecked($, done, typeof cwd === 'string' ? cwd : written(await $.session.root()))
+  })
 }

@@ -67,6 +67,7 @@ pub fn goes(tool: &str, path: &[&str]) -> Goes {
 		["after_landing", "do"]
 		| ["full", "parts"]
 		| ["quick", "parts" | "ignore"]
+		| ["agents", "without_notes"]
 		| ["handoff", "read"] => Goes::Words,
 		["worktrees", "build_folders"] => {
 			Goes::Stays("what it names can be deleted, so each says it here")
@@ -124,6 +125,10 @@ fn about(path: &[&str]) -> Option<&'static str> {
 		}
 		["agents", "full_percent"] => {
 			"How full an agent's context is when its session is told."
+		}
+		["agents", "without_notes"] => {
+			"The types of agent that get no notes of earlier ones on their \
+			 piece, and leave none."
 		}
 		["agents", "workers"] => {
 			"The sizes of worker that are offered, in thousands of tokens."

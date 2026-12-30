@@ -139,6 +139,7 @@ should have had, or with one that failed, the session is asked once why, and its
   [the ledger](../../../ledger-pane/README.md#ask-the-agent-something-for-later), and goes to the session with
   its next message or once it is idle, not at once; it is answered there. Begin it with `!` if it is urgent.
 - **`x`** ends what is selected, after you say yes: a job with all it started, something that is still to be done, or a standing approval.
+  Where all the pieces, plan rows and tickets that an approval names are done, that stands beneath it, and on the state page too: foreman ends none by itself.
 - **Each agent's line says how full its context is,**
   and from 70% on in another color.
 - **The ledger's box** has a tab each for all that is open, decisions, beads and other tickets, with how many there are. `>` goes to
@@ -387,7 +388,8 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
 - Any other job has 3 hours, or `--minutes`, which counts what the command builds first, and not the time in line.
 - **`foreman stop 197`** has a session take back a job of its own work, in line or running. It is told when a full run still waits though
   its branch has newer commits. You stop any job with `x` in the view.
-- **Before full checks foreman says which quick ones this code lacks.** It refuses nothing. If your project has several quick checks,
+- **foreman says early which quick checks the code lacks:** before full checks and those on another system, as a review of the piece
+  begins, and once the piece was merged into its wave, which the session hears at the end of its turn. It refuses nothing. If your project has several quick checks,
   name them under `[quick] parts`, and run each with `--part`: a quick check without a name, such as the tests of one repair, then does for
   none of them.
 - **A job runs on the code of the folder it is started in.** For a piece or wave whose code is not there, foreman refuses a build or a
@@ -623,6 +625,7 @@ silent_minutes = 20
 waiting_minutes = 45
 watch_seconds = 240             # how long an agent watches a job before it is let go; 0 for to the end
 workers = [120, 250]            # thousands of tokens at which the workers compact, each 67 or more; [] for none
+without_notes = ["newcomer"]    # types of agent that get none of what earlier ones left on their piece, and leave nothing; without it, none
 full_percent = 70               # how full an agent's context may get before the session is told
 
 [subscription]

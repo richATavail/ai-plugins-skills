@@ -25,13 +25,15 @@ use crate::{
 	kind::{Step, any_of},
 	limits, line as turns,
 	link::{Link, ledger, reviews::Review},
-	notes, outcome, page,
+	notes, outcome,
+	outcome::StepState,
+	page,
 	piece::{self, Given, Landing, PieceId, Subject, Which},
 	plan, plan_page, project, running,
 	session::{self, Context},
 	settings::Settings,
 	stage::{Grounds, Stage},
-	state::{self, Asker, Memory, State, Whole},
+	state::{self, Asker, Memory, PieceLook, State, Whole},
 	store::Store,
 	switch::Tool,
 	text::{Moment, counted, line},
@@ -242,9 +244,15 @@ pub fn answer(home: &Path, what: &str, given: &Value) -> Result<Value> {
 		"tool" => asking.tool(given),
 		"agents" => asking.agents(given),
 		"starting" => asking.starting(given),
+		"unchecked" => asking.unchecked(given),
 		// By itself, since it may ask git, the tracker and the ledger: what else
 		// there is to tell does not wait for these.
-		"landed" => Ok(json!({"news": asking.plan_news()?})),
+		"landed" => {
+			let news = [asking.plan_news()?, asking.merged_news()?];
+			let news: Vec<String> = news.into_iter().flatten().collect();
+			let news = (!news.is_empty()).then(|| news.join("\n\n"));
+			Ok(json!({"news": news}))
+		}
 		"told" => {
 			#[derive(Deserialize)]
 			struct Told {
@@ -1208,8 +1216,8 @@ impl Asking {
 					}
 					let folders = [Path::new(&self.project), &self.home]
 						.map(|it| it.join(".claude/agents"));
-					let own = kind.and_then(|kind| {
-						agent::limit_of(&kind, &folders, reserve)
+					let own = kind.as_ref().and_then(|kind| {
+						agent::limit_of(kind, &folders, reserve)
 					});
 					let all = window.zip(reserve);
 					let all = all.map(|(it, kept)| it.saturating_sub(kept));
@@ -1222,6 +1230,7 @@ impl Asking {
 						parent,
 						folder,
 						compacts_at,
+						kind,
 					};
 					agent::began(&write, whose, &began, self.now)?;
 				}
@@ -1258,6 +1267,126 @@ impl Asking {
 		Ok(json!({"orchestrates": true}))
 	}
 
+	/// What the piece that is worked on in a folder lacks of its quick checks,
+	/// for whoever has just begun a review of it.
+	fn unchecked(&mut self, given: &Value) -> Result<Value> {
+		#[derive(Deserialize)]
+		struct Unchecked {
+			/// The folder whose code is reviewed.
+			at: PathBuf,
+		}
+		let Unchecked { at } = read(given)?;
+		if !session::orchestrates(self.store.read(), &self.session)? {
+			return Ok(json!({"text": null}));
+		}
+		let Ok(at) = crate::project::real(&at) else {
+			return Ok(json!({"text": null}));
+		};
+		let state = self.look(Whole::Landings)?;
+		let is_here = |look: &&PieceLook| {
+			let folder = look.standing.worktree.as_ref();
+			folder.is_some_and(|it| Path::new(&at).starts_with(it))
+		};
+		let look = state.open.iter().find(is_here);
+		let lacks = look.and_then(|it| Some((it.piece.id, lacks_quick(it)?)));
+		let text = lacks.map(|(id, words)| {
+			format!(
+				"foreman: {id} has {words}. They find in a minute what a review \
+				 finds late: have them run now, beside it. Nothing is held up \
+				 for them."
+			)
+		});
+		Ok(json!({"text": text}))
+	}
+
+	/// What was merged into its wave without quick checks that count, told once
+	/// for each state of it: the long checks of the wave would find it late.
+	/// Seen by looking at git once the wave has another commit.
+	fn merged_news(&mut self) -> Result<Option<String>> {
+		if !session::orchestrates(self.store.read(), &self.session)? {
+			return Ok(None);
+		}
+		let waves = self.own_waves()?;
+		if waves.is_empty() {
+			return Ok(None);
+		}
+		let root = Path::new(&self.project);
+		let mut moved = Vec::new();
+		for wave in waves {
+			let branch = format!("refs/heads/{}", wave.branch);
+			let Ok(tip) = git::text(root, &["rev-parse", "--verify", &branch])
+			else {
+				continue;
+			};
+			let what = format!("wave {} at {tip}", wave.name);
+			if !self.has_told(&what)? {
+				moved.push((wave.name, what));
+			}
+		}
+		if moved.is_empty() {
+			return Ok(None);
+		}
+		let state = self.look(Whole::Landings)?;
+		let mut lacking = Vec::new();
+		let mut whats = Vec::new();
+		for look in &state.open {
+			let wave = look.piece.wave.as_ref();
+			let is_in = wave
+				.is_some_and(|it| moved.iter().any(|(name, _)| name == it))
+				&& look.not_in_wave == 0
+				&& look.standing.own_tip.is_some();
+			let Some(tip) = look.standing.tip.as_ref().filter(|_| is_in) else {
+				continue;
+			};
+			let what = format!("{} unchecked at {tip}", look.piece.id);
+			if let Some(words) = lacks_quick(look)
+				&& !self.has_told(&what)?
+			{
+				lacking.push(format!("{} has {words}", look.piece.id));
+				whats.push(what);
+			}
+		}
+		whats.extend(moved.into_iter().map(|(_, what)| what));
+		let write = self.store.write()?;
+		for what in &whats {
+			write.execute(
+				"INSERT OR IGNORE INTO told (session, what) VALUES (?1, ?2)",
+				[&self.session, what],
+			)?;
+		}
+		write.commit()?;
+		Ok((!lacking.is_empty()).then(|| {
+			format!(
+				"Merged into its wave without quick checks that count: {}. They \
+				 find in a minute what the long checks of the wave find late: \
+				 have them run before those, on the wave if you like. Nothing \
+				 is held up for them.",
+				lacking.join("; ")
+			)
+		}))
+	}
+
+	/// The waves that the session has open.
+	fn own_waves(&self) -> Result<Vec<piece::Wave>> {
+		let mut waves = piece::waves(self.store.read(), &self.project)?;
+		waves.retain(|it| {
+			it.session == self.session
+				&& it.landed.is_none()
+				&& it.dropped.is_none()
+		});
+		Ok(waves)
+	}
+
+	/// Whether the session was told this.
+	fn has_told(&self, what: &str) -> Result<bool> {
+		Ok(self.store.read().query_row(
+			"SELECT EXISTS (SELECT 1 FROM told
+				WHERE session = ?1 AND what = ?2)",
+			[&*self.session, what],
+			|row| row.get(0),
+		)?)
+	}
+
 	/// An agent is about to start: what is added to its task, if it is to work
 	/// on a piece.
 	fn starting(&self, given: &Value) -> Result<Value> {
@@ -1271,13 +1400,21 @@ impl Asking {
 			parent: Option<String>,
 			/// The folder it is to work in, where one was given.
 			folder: Option<String>,
+			/// Its type.
+			kind: Option<String>,
 		}
 		let Starting {
 			title,
 			task,
 			parent,
 			folder,
+			kind,
 		} = read(given)?;
+		let settings = Settings::of(&self.home, Path::new(&self.project));
+		let its = (kind.as_deref(), parent.as_deref());
+		if agent::is_of(self.store.read(), its, &settings.without_notes)? {
+			return Ok(json!({"text": null}));
+		}
 		let began = Began {
 			title,
 			task,
@@ -1312,7 +1449,12 @@ impl Asking {
 		let project = &*self.project;
 		let has_left = has_left_work(&self.store, project, id)?;
 		let agent = agent::find(self.store.read(), id)?;
-		let on = agent.as_ref().and_then(|it| Some((it, it.piece?)));
+		let settings = Settings::of(&self.home, Path::new(project));
+		// Its report would put an end to notes that it was not given.
+		let is_apart =
+			agent::is_apart(self.store.read(), id, &settings.without_notes)?;
+		let on = agent.as_ref().filter(|_| !is_apart);
+		let on = on.and_then(|it| Some((it, it.piece?)));
 		let left = on.and_then(|(agent, piece)| {
 			let note = if has_reported {
 				(NoteKind::Report, report?)
@@ -1622,7 +1764,10 @@ impl Asking {
 		Ok(json!({
 			"orchestrates": true, "is_known": true, "news": news, "size": size,
 			"over": over,
-			"has_plan": plan::is_open_in(self.store.read(), &self.session)?,
+			// Whether to ask what landed, which asks git: of waves too, whose
+			// merges are looked at with it.
+			"has_plan": plan::is_open_in(self.store.read(), &self.session)?
+				|| !self.own_waves()?.is_empty(),
 			"workers": settings.workers,
 		}))
 	}
@@ -2581,6 +2726,14 @@ fn what_is_begun(
 	.collect();
 	let is = if commits + files == 1 { "is" } else { "are" };
 	Ok((!all.is_empty()).then(|| format!("{is} {}", all.join(" and "))))
+}
+
+/// What a piece lacks of its quick checks, in words; `None` where nothing is
+/// lacking, it does without them, or they run.
+fn lacks_quick(look: &PieceLook) -> Option<String> {
+	let quick = look.steps.iter().find(|it| it.step == Step::Quick)?;
+	let runs = matches!(quick.state, StepState::Running(_));
+	page::step_words(quick).filter(|_| !runs)
 }
 
 /// Whether an agent that ends leaves its piece with changes that nobody

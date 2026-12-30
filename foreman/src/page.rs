@@ -746,8 +746,22 @@ fn add_decisions(page: &mut Page, state: &State, knows_answers: bool) {
 		return;
 	}
 	let standing = state.approvals.iter().map(|it| {
+		let done = if it.is_done.is_empty() {
+			String::new()
+		} else {
+			format!(
+				" · all that it names is done ({}): before you go by it \
+				 again, ask the person whether it still stands; they end it \
+				 in the view",
+				it.is_done
+					.iter()
+					.map(|it| said(it))
+					.collect::<Vec<_>>()
+					.join(", ")
+			)
+		};
 		format!(
-			"standing: {} {} by the person, {}: {}",
+			"standing: {} {} by the person, {}: {}{done}",
 			it.decision,
 			quoted(&it.question),
 			it.given_at.label(state.now),

@@ -75,9 +75,9 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		 ALTER TABLE jobs DROP COLUMN said;
 		 ALTER TABLE pieces DROP COLUMN cleaned_at;
 		 ALTER TABLE waves DROP COLUMN cleaned_at;";
-	let eleventh = "DROP TABLE workers;
+	let eleventh = "ALTER TABLE jobs DROP COLUMN session; DROP TABLE workers;
 		 ALTER TABLE sessions DROP COLUMN name;";
-	let tenth = "DROP TABLE workers;
+	let tenth = "ALTER TABLE jobs DROP COLUMN session; DROP TABLE workers;
 		 ALTER TABLE sessions DROP COLUMN name;
 		 ALTER TABLE jobs DROP COLUMN token; DROP TABLE computers;
 		 ALTER TABLE jobs DROP COLUMN bring;";
@@ -105,13 +105,15 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		(9, ninth),
 		(10, tenth.to_owned()),
 		(11, eleventh.to_owned()),
-		(12, String::new()),
+		(12, "ALTER TABLE jobs DROP COLUMN session;".to_owned()),
+		(13, String::new()),
 	] {
 		let ground = Ground::new();
 		drop(ground.store());
 		let raw = Connection::open(ground.record()).expect("it opens");
 		raw.execute_batch(&format!(
-			"ALTER TABLE jobs DROP COLUMN session; {without}
+			"ALTER TABLE agents DROP COLUMN kind;
+			 ALTER TABLE agents DROP COLUMN parent; {without}
 			 INSERT INTO agents (id, project, session, title, task, began_at,
 				seen_at) VALUES ('a', 'p', 's', 'Do it', 'It', 1, 1);
 			 PRAGMA user_version = {version};"

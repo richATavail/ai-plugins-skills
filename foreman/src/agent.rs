@@ -320,6 +320,56 @@ pub struct Began {
 	pub folder: Option<String>,
 	/// The size at which one of its type compacts, where its type says.
 	pub compacts_at: Option<u64>,
+	/// Its type, by the name that it was started with.
+	pub kind: Option<String>,
+}
+
+/// The same as [`is_of`], of an agent that is known.
+///
+/// # Errors
+/// That the record could not be read.
+pub fn is_apart(read: &Connection, id: &str, kinds: &[String]) -> Result<bool> {
+	let known = read
+		.query_row(
+			"SELECT kind, parent FROM agents WHERE id = ?1",
+			[id],
+			|row| Ok((row.get(0)?, row.get(1)?)),
+		)
+		.optional()?;
+	let (kind, parent): (Option<String>, Option<String>) =
+		known.unwrap_or_default();
+	is_of(read, (kind.as_deref(), parent.as_deref()), kinds)
+}
+
+/// Whether an agent is of one of these types, or was started by one that is.
+/// One that a plugin brings is named with the plugin or without.
+///
+/// # Errors
+/// That the record could not be read.
+pub fn is_of(
+	read: &Connection,
+	(kind, parent): (Option<&str>, Option<&str>),
+	kinds: &[String],
+) -> Result<bool> {
+	let is_one = |kind: &str| {
+		let short = kind.rsplit(':').next();
+		kinds.iter().any(|it| it == kind || Some(&**it) == short)
+	};
+	if kinds.is_empty() {
+		return Ok(false);
+	}
+	if kind.is_some_and(is_one) {
+		return Ok(true);
+	}
+	let Some(parent) = parent else {
+		return Ok(false);
+	};
+	let above = read
+		.query_row("SELECT kind FROM agents WHERE id = ?1", [parent], |row| {
+			row.get::<_, Option<String>>(0)
+		})
+		.optional()?;
+	Ok(above.flatten().as_deref().is_some_and(is_one))
 }
 
 /// A text as paths in it are compared: on Windows either stroke parts the names
@@ -443,8 +493,8 @@ pub fn began(
 	// One that is woken again after its end begins anew.
 	write.execute(
 		"INSERT INTO agents (id, project, session, piece, title, task, model,
-			began_at, seen_at, compacts_at)
-		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9)
+			began_at, seen_at, compacts_at, kind, parent)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9, ?10, ?11)
 		 ON CONFLICT (id) DO UPDATE SET seen_at = ?8, waits_since = NULL,
 			ended_at = NULL, silence_told_at = NULL, is_unfinished = 0,
 			left_since = NULL",
@@ -457,7 +507,9 @@ pub fn began(
 			began.task,
 			began.model,
 			now.0,
-			began.compacts_at.map(signed)
+			began.compacts_at.map(signed),
+			began.kind.as_deref().map(line),
+			began.parent
 		],
 	)?;
 	let model = began.model.as_deref().unwrap_or("an agent");

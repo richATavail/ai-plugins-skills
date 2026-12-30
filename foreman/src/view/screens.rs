@@ -2586,7 +2586,12 @@ fn happened(control: &Control, found: &Found, room: Room) -> Vec<Band> {
 		.flat_map(|it| {
 			let key = Key::Approval(it.decision.clone());
 			let time = it.given_at.label(state.now);
-			vec![
+			let done = (!it.is_done.is_empty()).then(|| {
+				let names = it.is_done.join(", ");
+				let words = format!("        all it names is done: {names}");
+				Row::of(&key, vec![part(words, &[Tag::Waiting])], Vec::new())
+			});
+			let mut rows = vec![
 				Row::of(
 					&key,
 					vec![
@@ -2603,7 +2608,9 @@ fn happened(control: &Control, found: &Found, room: Room) -> Vec<Band> {
 					],
 					Vec::new(),
 				),
-			]
+			];
+			rows.extend(done);
+			rows
 		})
 		.collect();
 	if !approvals.is_empty() {

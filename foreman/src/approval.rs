@@ -10,6 +10,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::{
 	happened,
 	link::ledger::{Decision, Source},
+	piece::Piece,
+	plan::{Look, Standing},
 	text::{Moment, line},
 	trouble::{Result, refused},
 };
@@ -25,6 +27,66 @@ pub struct Approval {
 	pub answer: String,
 	/// When they gave it.
 	pub given_at: Moment,
+	/// What it names or was given for, where all of that is done: it may stand
+	/// for nothing any more, which only the person can say. Empty where
+	/// something is open, or it names nothing that is known.
+	pub is_done: Vec<String>,
+}
+
+impl Approval {
+	/// Finds out whether all is done that it was given for: the pieces, the
+	/// rows of the plan and their tickets that its question or its answer names,
+	/// and the pieces and rows that waited for it.
+	pub(crate) fn weigh(&mut self, pieces: &[Piece], plan: Option<&Look>) {
+		let text = format!("{} {}", self.question, self.answer);
+		let is_part =
+			|c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_');
+		let words: Vec<&str> = text
+			.split(|c| !is_part(c))
+			.map(|it| it.trim_end_matches('.'))
+			.collect();
+		let mut found: Vec<(String, bool)> = Vec::new();
+		for piece in pieces {
+			let id = piece.id.to_string();
+			if words.contains(&&*id) || piece.waits_for.contains(&self.decision)
+			{
+				found.push((id, piece.is_finished()));
+			}
+		}
+		for look in plan.iter().flat_map(|it| &it.rows) {
+			let row = &look.row;
+			let name = plan.map(|it| it.plan.fixed(row)).unwrap_or_default();
+			let is_for = row.waits_for.contains(&self.decision)
+				|| row
+					.pointers
+					.iter()
+					.any(|it| it.kind == "decision" && it.to == self.decision);
+			if is_for || words.contains(&&*name) {
+				let is_over = matches!(
+					look.standing,
+					Standing::Done | Standing::Dropped(_)
+				);
+				found.push((name, is_over));
+			}
+			for ticket in &row.tickets {
+				if words.contains(&&**ticket) {
+					let is_open = [
+						&look.open_tickets,
+						&look.named_open,
+						&look.unseen_tickets,
+					]
+					.iter()
+					.any(|all| all.contains(ticket))
+						|| look.unsure.iter().any(|(id, _)| id == ticket);
+					found.push((ticket.clone(), !is_open));
+				}
+			}
+		}
+		if found.iter().all(|(_, is_over)| *is_over) {
+			self.is_done = found.into_iter().map(|(name, _)| name).collect();
+			self.is_done.dedup();
+		}
+	}
 }
 
 /// Keeps a decision's answer as a standing approval.
@@ -105,6 +167,7 @@ pub fn standing(read: &Connection, project: &str) -> Result<Vec<Approval>> {
 			question: row.get(1)?,
 			answer: row.get(2)?,
 			given_at: Moment(row.get(3)?),
+			is_done: Vec::new(),
 		})
 	})?;
 	Ok(rows.collect::<rusqlite::Result<_>>()?)

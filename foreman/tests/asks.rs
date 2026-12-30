@@ -998,6 +998,155 @@ fn a_reviewer_is_given_nothing_and_leaves_nothing() {
 	assert!(starts("Mend", &mend, None).is_some());
 }
 
+/// A type of agent that is to come to a piece with fresh eyes is given nothing of
+/// what is there, nor is whom it starts, and it settles no note of another's.
+#[test]
+fn a_type_may_be_kept_apart_from_the_notes() {
+	let desk = Desk::new();
+	desk.start("side");
+	fs::create_dir_all(desk.home().join(".claude")).expect("it is made");
+	fs::write(
+		desk.home().join(".claude/foreman.toml"),
+		"[agents]\nwithout_notes = [\"newcomer\"]\n",
+	)
+	.expect("it is written");
+	let bin = desk.home().join(".claude/foreman/bin");
+	fs::create_dir_all(&bin).expect("it is made");
+	fs::write(bin.join("foreman"), "").expect("it is written");
+	let starts = |kind: &str, parent: Option<&str>| {
+		let given = json!({"title": "Try it", "task": "W-01", "kind": kind,
+			"parent": parent});
+		let answer = desk.ask("starting", &given).expect("it is answered");
+		answer["text"].as_str().map(str::to_owned)
+	};
+	let file = desk.ground.folder.join("a1.jsonl");
+	let said = json!({"type": "assistant", "message": {"content": [
+		{"type": "text", "text": "Line 7 is still wrong."}]}});
+	fs::write(&file, said.to_string()).expect("it is written");
+	let told = json!({"told": [
+		{"what": "began", "id": "a1", "title": "Write", "task": "W-01",
+			"kind": "writer"},
+		{"what": "transcript", "id": "a1", "path": file},
+		{"what": "ended", "id": "a1", "how": "stopped", "has_reported": false},
+		{"what": "began", "id": "n1", "title": "Try it", "task": "W-01",
+			"kind": "newcomer"},
+		{"what": "began", "id": "n2", "title": "Look", "task": "W-01",
+			"kind": "general-purpose", "parent": "n1"},
+		{"what": "ended", "id": "n2", "how": "completed",
+			"has_reported": true, "report": "I looked."},
+		{"what": "ended", "id": "n1", "how": "completed",
+			"has_reported": true, "report": "I got lost."},
+	]});
+	desk.ask("agents", &told).expect("it is told");
+	assert_eq!(starts("newcomer", None), None);
+	assert_eq!(starts("docs:newcomer", None), None);
+	assert_eq!(starts("general-purpose", Some("n1")), None);
+	let text = starts("writer", None).expect("it is told");
+	assert!(text.contains("Line 7 is still wrong."), "{text}");
+	assert!(!text.contains("I got lost") && !text.contains("I looked"));
+}
+
+/// What a review or a run of the wave would find late is said as the one begins,
+/// and once a piece was merged into its wave: once for each state of it.
+#[test]
+fn a_piece_without_its_quick_checks_is_named_early() {
+	let desk = Desk::new();
+	let side = desk.start("side");
+	let wave = desk.ground.worktree("wave");
+	desk.tool(
+		"piece",
+		&json!({"action": "start_wave", "name": "one",
+		"branch": "wave"}),
+	)
+	.expect("it is there");
+	let begins = |at: &std::path::Path| {
+		let answer = desk.ask("unchecked", &json!({"at": at}));
+		let answer = answer.expect("it is answered");
+		answer["text"].as_str().map(str::to_owned)
+	};
+	let said = begins(&side).expect("it lacks them");
+	assert!(said.contains("W-01 has no quick checks yet"), "{said}");
+	assert_eq!(begins(&desk.home()), None);
+	let news = || {
+		let answer = desk.ask("landed", &json!({})).expect("it is answered");
+		answer["news"].as_str().map(str::to_owned)
+	};
+	desk.tool(
+		"piece",
+		&json!({"action": "change", "piece": "W-01",
+		"wave": "one"}),
+	)
+	.expect("it is in it");
+	common::commit(&side, "a.txt", "a");
+	assert_eq!(news(), None, "it is not merged");
+	common::git(&wave, &["merge", "-q", "--no-ff", "-m", "Take it", "side"]);
+	let said = news().expect("it lacks them");
+	assert!(said.contains("W-01 has no quick checks yet"), "{said}");
+	assert_eq!(news(), None, "it is told once");
+	common::commit(&wave, "b.txt", "b");
+	assert_eq!(news(), None, "the piece is as it was");
+	desk.tool(
+		"piece",
+		&json!({"action": "change", "piece": "W-01",
+		"leave_out": {"quick": "nothing to check"}}),
+	)
+	.expect("it does without");
+	assert_eq!(begins(&side), None);
+	common::commit(&side, "c.txt", "c");
+	common::git(&wave, &["merge", "-q", "--no-ff", "-m", "Again", "side"]);
+	assert_eq!(news(), None);
+}
+
+/// What was approved for work that is all done is marked, and still stands. One
+/// that names nothing is not.
+#[test]
+fn an_approval_is_marked_once_all_that_it_names_is_done() {
+	let desk = Desk::new();
+	desk.start("side");
+	desk.start("other");
+	desk.tool(
+		"piece",
+		&json!({"action": "change", "piece": "W-02",
+		"waits_for": []}),
+	)
+	.expect("it is there");
+	let project = desk.ground.project();
+	let keep = |id: &str, question: &str| {
+		let mut store = desk.ground.store();
+		let write = store.write().expect("it writes");
+		write
+			.execute(
+				"INSERT INTO approvals (project, decision, session, question,
+					answer, given_at, marked_at)
+				 VALUES (?1, ?2, 'one', ?3, 'Yes', 1, 1)",
+				[&*project, id, question],
+			)
+			.expect("it is written");
+		write.commit().expect("it is kept");
+	};
+	keep("D-1", "Build W-01 and W-02?");
+	keep("D-2", "Try things on the other computer?");
+	let marked = |id: &str| {
+		let page = desk.page();
+		let line = page.lines().find(|it| it.contains(&format!(": {id} ")));
+		line.expect("it stands")
+			.contains("all that it names is done")
+	};
+	assert!(!marked("D-1") && !marked("D-2"));
+	let drop = |piece: &str| {
+		desk.tool(
+			"piece",
+			&json!({"action": "drop", "piece": piece,
+			"why": "not needed"}),
+		)
+		.expect("it is dropped");
+	};
+	drop("W-01");
+	assert!(!marked("D-1"), "W-02 is open");
+	drop("W-02");
+	assert!(marked("D-1") && !marked("D-2"));
+}
+
 /// Whoever goes on with a piece starts with what the last one left, and one that
 /// works on none is left alone.
 #[test]
