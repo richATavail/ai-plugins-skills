@@ -340,16 +340,43 @@ fn add(
 		&& about.is_file()
 	{
 		all.push(Source {
-			path,
 			size: about.len(),
-			made: about
-				.created()
-				.or_else(|_| about.modified())
-				.unwrap_or(SystemTime::UNIX_EPOCH),
+			made: made(&path, &about),
 			chat: chat.to_owned(),
 			agent: agent.to_owned(),
+			path,
 		});
 	}
+}
+
+/// When a file was made, or else when it was last changed. Linux is asked by
+/// itself: Rust does not know of the call in a program that is built with musl,
+/// as the released one is.
+fn made(path: &Path, about: &fs::Metadata) -> SystemTime {
+	#[cfg(target_os = "linux")]
+	if let Some(at) = made_on_linux(path) {
+		return at;
+	}
+	#[cfg(not(target_os = "linux"))]
+	let _ = path;
+	let made = about.created().or_else(|_| about.modified());
+	made.unwrap_or(SystemTime::UNIX_EPOCH)
+}
+
+/// When Linux says that a file was made; `None` where its disk does not keep
+/// that.
+#[cfg(target_os = "linux")]
+fn made_on_linux(path: &Path) -> Option<SystemTime> {
+	use rustix::fs::{AtFlags, CWD, StatxFlags, statx};
+	let about = statx(CWD, path, AtFlags::empty(), StatxFlags::BTIME).ok()?;
+	if about.stx_mask & StatxFlags::BTIME.bits() == 0 {
+		return None;
+	}
+	let since = Duration::new(
+		u64::try_from(about.stx_btime.tv_sec).ok()?,
+		about.stx_btime.tv_nsec,
+	);
+	SystemTime::UNIX_EPOCH.checked_add(since)
 }
 
 /// All files of chats and their agents, those first that were made longest

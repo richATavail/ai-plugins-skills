@@ -74,7 +74,7 @@ impl Desk {
 	/// What is known of the cost.
 	fn known(&self) -> costs::Costs {
 		let store = Store::open(&ask::record(&self.home())).expect("it opens");
-		let project = self.ground.root.to_string_lossy();
+		let project = self.ground.project();
 		costs::known(store.read(), &self.home(), &project, Moment::now())
 			.expect("it is read")
 			.expect("it is billed")
