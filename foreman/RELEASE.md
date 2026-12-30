@@ -2,6 +2,13 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.11.1**
+
+- **`foreman computer add` works where the login shell on the other computer is nushell.** It failed there with ``The `uname` command doesn't have flag `-s` ``, since nushell has a `uname` of its own. Jobs on other computers are now tested with sh, bash, zsh, tcsh, fish and nushell as the login shell.
+- **Two lines of jobs on one computer** were possible already, and the README now says how: add it twice, under two names and with two folders. A long job and small ones then run beside each other. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#jobs-on-another-computer).
+
+Nothing else changed. After the update, type `/reload-plugins` in every open chat.
+
 **New in 0.11.0**
 
 **Before you take foreman off another computer, update.** Up to 0.10.0 `foreman computer remove` deleted the folders `code` and `.claude` beside foreman's program there with all that was in them. In foreman's usual place only its own files are there. If you gave `--folder` a folder that you had already, yours could be among them. Now it deletes only what foreman made.

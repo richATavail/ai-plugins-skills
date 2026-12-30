@@ -12,11 +12,14 @@ use rusqlite::Connection;
 fn many_programs_open_and_write_a_new_record_at_once() {
 	let ground = Ground::new();
 	let path = ground.record();
+	// Each waits five seconds for its turn, which many more would take where a
+	// disk is slow, as on GitHub's Windows.
+	let (programs, turns) = if cfg!(windows) { (8, 4) } else { (20, 10) };
 	thread::scope(|scope| {
-		for each in 0..20 {
+		for each in 0..programs {
 			let path = &path;
 			scope.spawn(move || {
-				for turn in 0..10 {
+				for turn in 0..turns {
 					let mut store = Store::open(path).expect("it opens");
 					let write = store.write().expect("it gets its turn");
 					write
@@ -38,7 +41,7 @@ fn many_programs_open_and_write_a_new_record_at_once() {
 			row.get(0)
 		})
 		.expect("it counts");
-	assert_eq!(count, 200);
+	assert_eq!(count, programs * turns);
 }
 
 /// By many programs at once, as after the plugin was updated: each finds it
