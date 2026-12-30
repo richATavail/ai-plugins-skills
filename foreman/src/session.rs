@@ -238,9 +238,12 @@ pub fn name(write: &Connection, id: &str, name: &str) -> Result<()> {
 	Ok(())
 }
 
-/// A project's sessions, those heard of last first, as Claude Code calls them
-/// now. Of those not heard for long it is looked up whether their Claude Code
-/// still runs.
+/// A project's sessions as Claude Code calls them now. Of those not heard for
+/// long it is looked up whether their Claude Code still runs.
+///
+/// Those that are there come first, in the order they began: each tells of
+/// itself every few seconds, and by that they would change places all the time
+/// before the person's eyes. Then come the others, those heard of last first.
 ///
 /// # Errors
 /// That they could not be read.
@@ -263,6 +266,11 @@ pub fn all(
 		session.still_runs =
 			session.is_unheard(now) && its.any(running::Running::is_there);
 	}
+	// What is equal in this keeps its place.
+	all.sort_by_key(|it| match it.is_gone(now) {
+		false => (false, it.began_at.0),
+		true => (true, 0),
+	});
 	Ok(all)
 }
 

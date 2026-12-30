@@ -1175,6 +1175,31 @@ fn work_is_named_by_its_chat_where_there_are_several() {
 	shown.quit();
 }
 
+/// Each chat tells of itself every few seconds, and the lines of two of them
+/// changed places each time.
+#[test]
+fn chats_keep_their_places_while_they_are_there() {
+	let project = of_two_chats();
+	let root = project.ground.project();
+	let order = || -> Vec<String> {
+		let store = project.ground.store();
+		let now = foreman::text::Moment::now();
+		foreman::session::all(store.read(), &project.home(), &root, now)
+			.expect("they are read")
+			.into_iter()
+			.map(|it| it.id)
+			.collect()
+	};
+	for last in ["two", "one", "two"] {
+		thread::sleep(Duration::from_millis(5));
+		project.ask(last, "tick", &json!({}));
+		assert_eq!(order(), ["one", "two"], "{last} was heard of last");
+	}
+	// One that ended goes below those that are there.
+	project.ask("one", "ended", &json!({"session": "one"}));
+	assert_eq!(order(), ["two", "one"]);
+}
+
 /// Where there is one, its name says nothing that is not known.
 #[test]
 fn the_only_chat_is_not_named_with_its_work() {
