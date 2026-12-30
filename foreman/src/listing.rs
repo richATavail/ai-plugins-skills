@@ -157,6 +157,15 @@ fn about(path: &[&str]) -> Option<&'static str> {
 			"Whether each worktree has a folder of its own there. Off, all of a \
 			 project share one."
 		}
+		["computers", _, "run_in"] => {
+			"What each command of a job there is run with, such as a container."
+		}
+		["computers", _, "stop_with"] => {
+			"What ends there what a job left in that."
+		}
+		["computers", _, "low_priority"] => {
+			"Whether jobs there give way to all else that runs."
+		}
 		["open", "editor"] => "The program that files are opened with.",
 		["open", "with"] => "Programs for some files only.",
 		["open", "with", _] => "The program that such files are opened with.",

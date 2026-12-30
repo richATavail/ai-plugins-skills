@@ -10,6 +10,7 @@
 pub mod afar;
 mod each;
 pub mod processes;
+pub mod wrap;
 
 use std::{
 	env,
@@ -42,6 +43,7 @@ use crate::{
 	watcher::{self, Watching},
 };
 use processes::{Family, Gauge, MARK, Used};
+use wrap::Wrap;
 
 /// How much a job is reckoned with that says nothing and never ran before.
 pub(crate) const USUAL_BYTES: u64 = 8 * GB;
@@ -134,9 +136,17 @@ pub struct Order {
 	pub token: Option<String>,
 	/// The job in line that this runner does, where one was ordered before.
 	pub job: Option<i64>,
+	/// What its commands are run with, by the word of the foreman that asks for
+	/// it from another computer.
+	pub wrap: Wrap,
+	/// Whether it only tries another computer, and is for nothing.
+	pub is_try: bool,
 	/// All words of it as they were given.
 	pub words: Vec<String>,
 }
+
+/// What a job is for that only tries another computer, as the person reads it.
+const TRY: &str = "a try, for no piece";
 
 /// One command of a job.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,8 +158,18 @@ enum Step {
 }
 
 impl Step {
-	/// The command that runs it.
-	fn command(&self) -> Command {
+	/// The command that runs it, with these words before it.
+	fn command(&self, run_in: &[String]) -> Command {
+		if let Some((program, rest)) = run_in.split_first() {
+			let mut command = Command::new(program);
+			command.args(rest);
+			match self {
+				Self::Program(words) => command.args(words),
+				// The shell of what it runs in, which may be another system.
+				Self::Line(line) => command.args(["sh", "-c", line]),
+			};
+			return command;
+		}
 		match self {
 			Self::Program(words) => {
 				let mut command = Command::new(&words[0]);
@@ -226,6 +246,8 @@ struct Running {
 	left: Vec<String>,
 	/// The process that ends the job if this one is ended.
 	guard: Option<(Child, ChildStdin)>,
+	/// What its commands are run with.
+	wrap: Wrap,
 }
 
 /// What a job was asked for, checked.
@@ -646,6 +668,9 @@ fn subject_of(
 	order: &Order,
 ) -> Result<(String, Subject)> {
 	let Some(id) = order.job else {
+		if order.is_try {
+			return Ok((project::of(here)?, Subject::Wave(TRY.to_owned())));
+		}
 		if let Some(name) = &order.there {
 			return Ok((project::of(here)?, Subject::Wave(name.clone())));
 		}
@@ -712,7 +737,22 @@ fn plan(
 			 itself: run the command without foreman",
 		);
 	}
-	let Some(kind) = JobKind::named(&order.kind) else {
+	if order.is_try {
+		let is_for_one = order.piece.is_some() || order.wave.is_some();
+		let is_handed = order.then.is_some() || order.if_failed.is_some();
+		if is_for_one || is_handed || order.host.is_none() {
+			return refused(
+				"--try is for another computer, given with --on, and for no \
+				 piece and no wave; it is not handed over",
+			);
+		}
+	}
+	let kind = if order.is_try && order.kind.is_empty() {
+		JobKind::Measure.name()
+	} else {
+		&order.kind
+	};
+	let Some(kind) = JobKind::named(kind) else {
 		return refused(
 			"give --as build, quick, full, system, break or measure",
 		);
@@ -786,6 +826,12 @@ fn plan(
 		.host
 		.as_ref()
 		.and_then(|name| computers.find(|it| it.name == *name));
+	if order.is_try && computer.is_none() {
+		return refused(
+			"--try is for a computer that foreman computer lists: give that \
+			 with --on",
+		);
+	}
 	if !order.bring.is_empty() {
 		if computer.is_none() {
 			return refused(
@@ -808,6 +854,7 @@ fn plan(
 	// is there already is not known here.
 	if counts
 		&& !order.is_anyway
+		&& !order.is_try
 		&& (order.host.is_none() || computer.is_some())
 		&& order.job.is_none()
 		&& order.there.is_none()
@@ -959,6 +1006,8 @@ fn place(
 	usual: Option<line::Usual>,
 ) -> Result<i64> {
 	let host = order.host.clone().unwrap_or_default();
+	// Of what runs in a container only its own command was measured.
+	let usual = usual.filter(|_| order.wrap.run_in.is_empty());
 	let last = usual.map(|it| it.peak).filter(|&peak| peak > 0);
 	let cores = order.cores.or(usual.map(|it| it.cores)).unwrap_or(0);
 	let most_bytes = (plan.kind == JobKind::Break).then(|| {
@@ -1049,7 +1098,6 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 		store,
 		home: home.to_owned(),
 		id,
-		mark,
 		kind: plan.kind,
 		is_elsewhere: !job.host.is_empty(),
 		is_begun_there: false,
@@ -1067,6 +1115,18 @@ fn do_job(home: &Path, here: &Path, order: &Order, id: i64) -> Result<i32> {
 		spared: plan.settings.leaves_running.clone(),
 		left: Vec::new(),
 		guard,
+		wrap: order.wrap.filled(wrap::Of {
+			mark: &mark,
+			folder: &plan.folder,
+			here,
+			gb: expects.div_ceil(GB).max(1),
+			cores: if job.cores > 0 {
+				job.cores
+			} else {
+				processes::cores()
+			},
+		}),
+		mark,
 	};
 	let done = has_guard
 		.then_some(())
@@ -1351,28 +1411,28 @@ fn touch(store: &mut Store, id: i64, now: Moment) -> Result<()> {
 /// Has a command wait until it is let go on; see [`begin`]. On Windows the job
 /// object ends it with the runner from the start.
 #[cfg(unix)]
-fn gated(command: Command) -> Command {
+fn gated(command: Command, is_low: bool) -> Command {
 	let Ok(own) = env::current_exe() else {
 		return command;
 	};
 	let mut gated = Command::new(own);
 	gated
-		.arg("begin")
+		.arg(if is_low { "begin-low" } else { "begin" })
 		.arg(command.get_program())
 		.args(command.get_args());
 	gated
 }
 
-/// On Windows a command needs no gate.
+/// On Windows a command needs no gate, and [`start`] sees to its priority.
 #[cfg(windows)]
-fn gated(command: Command) -> Command {
+fn gated(command: Command, _: bool) -> Command {
 	command
 }
 
 /// Starts a process away from this one's session, so that a signal to this one's
 /// group does not reach it.
 #[cfg(unix)]
-fn start(command: Command) -> io::Result<Box<dyn ChildWrapper>> {
+fn start(command: Command, _: bool) -> io::Result<Box<dyn ChildWrapper>> {
 	CommandWrap::from(command)
 		.wrap(process_wrap::std::ProcessSession)
 		.spawn()
@@ -1380,12 +1440,15 @@ fn start(command: Command) -> io::Result<Box<dyn ChildWrapper>> {
 
 /// Starts a process in a job object, which ends all in it once nobody holds it.
 #[cfg(windows)]
-fn start(command: Command) -> io::Result<Box<dyn ChildWrapper>> {
+fn start(command: Command, is_low: bool) -> io::Result<Box<dyn ChildWrapper>> {
 	use process_wrap::std::{CreationFlags, JobObject, KillOnDrop};
 	/// `CREATE_NO_WINDOW`: a console of its own, which is not shown.
 	const OWN_CONSOLE: u32 = 0x0800_0000;
+	/// `BELOW_NORMAL_PRIORITY_CLASS`, which all that it starts has too.
+	const LOW: u32 = 0x4000;
+	let low = if is_low { LOW } else { 0 };
 	CommandWrap::from(command)
-		.wrap(CreationFlags(OWN_CONSOLE))
+		.wrap(CreationFlags(OWN_CONSOLE | low))
 		.wrap(KillOnDrop)
 		.wrap(JobObject)
 		.spawn()
@@ -1428,9 +1491,10 @@ fn guard() -> Option<(Child, ChildStdin)> {
 
 /// Begins a job on behalf of its runner: waits until the runner says that the
 /// job is known to the guard and the record, and then becomes the command. So
-/// nothing of a job ever runs that nobody would end.
+/// nothing of a job ever runs that nobody would end. One that `is_low` gives way
+/// to all else that runs, and so does all that it starts.
 #[cfg(unix)]
-pub fn begin(words: &[std::ffi::OsString]) -> i32 {
+pub fn begin(words: &[std::ffi::OsString], is_low: bool) -> i32 {
 	use std::os::unix::process::CommandExt;
 	let mut told = [0; 1];
 	if io::stdin().lock().read_exact(&mut told).is_err() {
@@ -1439,6 +1503,10 @@ pub fn begin(words: &[std::ffi::OsString]) -> i32 {
 	let Some((program, rest)) = words.split_first() else {
 		return 126;
 	};
+	if is_low {
+		// It is no reason not to run where the system does not let it.
+		let _ = rustix::process::nice(10);
+	}
 	let error = Command::new(program).args(rest).stdin(Stdio::null()).exec();
 	eprintln!("{} did not start: {error}", program.to_string_lossy());
 	match error.kind() {
@@ -1452,6 +1520,7 @@ pub fn begin(words: &[std::ffi::OsString]) -> i32 {
 pub fn stand_guard(told: impl Read + Send + 'static) {
 	let (mut mark, mut root) = (String::new(), 0);
 	let mut known = Vec::new();
+	let mut stop_with: Vec<String> = Vec::new();
 	let (tell, heard) = std::sync::mpsc::channel();
 	thread::spawn(move || {
 		let lines = io::BufReader::new(told).lines();
@@ -1477,6 +1546,10 @@ pub fn stand_guard(told: impl Read + Send + 'static) {
 			}
 		};
 		silent = 0;
+		if let Some(words) = line.strip_prefix("stop ") {
+			stop_with = serde_json::from_str(words).unwrap_or_default();
+			continue;
+		}
 		let mut words = line.split(' ');
 		match words.next() {
 			Some("over") => {
@@ -1497,10 +1570,11 @@ pub fn stand_guard(told: impl Read + Send + 'static) {
 			_ => {}
 		}
 	}
-	if root != 0
-		&& let Some(mut family) = Family::of(root, &mark, &known)
-	{
-		family.end(false, &[]);
+	if root != 0 {
+		if let Some(mut family) = Family::of(root, &mark, &known) {
+			family.end(false, &[]);
+		}
+		wrap::end_with(&stop_with, || ());
 	}
 }
 
@@ -1627,7 +1701,8 @@ impl Running {
 				.map(Stdio::from)
 				.map_err(failed)
 		};
-		let mut command = gated(step.command());
+		let is_low = self.wrap.is_low;
+		let mut command = gated(step.command(&self.wrap.run_in), is_low);
 		command
 			.current_dir(here)
 			.env(MARK, &self.mark)
@@ -1638,7 +1713,7 @@ impl Running {
 			})
 			.stdout(output()?)
 			.stderr(output()?);
-		let mut child = match start(command) {
+		let mut child = match start(command, is_low) {
 			Ok(child) => child,
 			Err(error) => {
 				let mut file = file;
@@ -1653,6 +1728,10 @@ impl Running {
 		};
 		let root = child.id();
 		let mark = self.mark.clone();
+		if !self.wrap.stop_with.is_empty() {
+			let words = serde_json::to_string(&self.wrap.stop_with);
+			self.tell_guard(&format!("stop {}", words.unwrap_or_default()));
+		}
 		self.tell_guard(&format!("job {mark} {root}"));
 		let Some(mut family) = Family::of(root, &mark, &[]) else {
 			let _ = child.start_kill();
@@ -1679,6 +1758,9 @@ impl Running {
 			let _ = gate.write_all(b"1");
 		}
 		let ended = self.watch(&mut family, child.as_mut(), log);
+		let stop_with = self.wrap.stop_with.clone();
+		// The guard would else take this runner for gone.
+		wrap::end_with(&stop_with, || self.tell_guard("beat"));
 		self.cpu_before = self.cpu_ms;
 		self.tell_guard("over");
 		// What had to be ended is not waited for by anyone else.
@@ -2047,8 +2129,17 @@ impl Running {
 			.iter()
 			.map(|one| format!("failed: {one}\n"))
 			.collect();
+		let caught = (plan.kind == JobKind::Break)
+			.then(|| each::caught(log))
+			.flatten();
 		let how = match (ended.by, has_passed) {
 			(Some(by), _) => by.words().to_owned(),
+			_ if caught == Some(true) => {
+				"ended: the fault was caught, as its log says".into()
+			}
+			_ if caught == Some(false) => {
+				"ended: the fault was not caught, as its log says".into()
+			}
 			// Whether what it broke was noticed, only its own words say.
 			(None, true) if plan.kind == JobKind::Break => {
 				"ended, and nothing failed: the fault was not caught, unless \

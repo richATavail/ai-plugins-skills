@@ -110,7 +110,9 @@ the command itself changes into another folder does not count.
   --alone           it wants the computer to itself
   --minutes <n>     the longest the whole command may take, with what it builds
                     first, once it is its turn
-  --why <text>      with break: what is broken, and to see what
+  --why <text>      with break: what is broken, and to see what. A command that
+                    finds out itself whether the fault was caught says so in a
+                    line of its own: foreman-break: caught, or missed
   --in-copy         with break: you say that your command puts the fault into a
                     copy of its own, never into this folder, which is then not
                     said to perhaps hold it; foreman makes no copy, and does
@@ -125,6 +127,8 @@ the command itself changes into another folder does not count.
                     name only takes turns for that computer: the command runs
                     here, and the result counts once it prints which commit was
                     there, whole, in a line of its own: foreman-code: <commit>
+  --try             with --on: only to see how that computer does, for no piece
+                    and no wave; it counts for nothing, and needs no --as
   --bring <path>    with --on: a file or a folder that the command leaves there,
                     from the project's folder on, is brought here beside the
                     log; the result says where. May be given several times
@@ -198,6 +202,10 @@ fn order(words: &[&str]) -> Result<Order, String> {
 			order.is_anyway = true;
 			continue;
 		}
+		if word == "--try" {
+			order.is_try = true;
+			continue;
+		}
 		if word == "--alone" {
 			order.is_alone = true;
 			continue;
@@ -230,6 +238,12 @@ fn order(words: &[&str]) -> Result<Order, String> {
 			"--then" => order.then = Some(value()?.into()),
 			"--if-failed" => order.if_failed = Some(value()?.into()),
 			"--there" => order.there = Some(value()?),
+			"--wrap" => {
+				order.wrap =
+					serde_json::from_str(&value()?).map_err(|why| {
+						format!("--wrap is not understood: {why}")
+					})?;
+			}
 			"--job" => {
 				order.job = i64::try_from(number()?).ok();
 			}
@@ -935,8 +949,10 @@ fn run(arguments: &[String]) -> Result<String, String> {
 fn main() -> ExitCode {
 	let given: Vec<OsString> = env::args_os().skip(1).collect();
 	#[cfg(unix)]
-	if given.first().is_some_and(|it| it == "begin") {
-		let code = runner::begin(&given[1..]);
+	if let Some(first) = given.first()
+		&& (first == "begin" || first == "begin-low")
+	{
+		let code = runner::begin(&given[1..], first == "begin-low");
 		return u8::try_from(code).map_or(ExitCode::FAILURE, ExitCode::from);
 	}
 	let mut arguments = Vec::new();

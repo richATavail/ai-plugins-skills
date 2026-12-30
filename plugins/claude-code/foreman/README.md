@@ -382,6 +382,8 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
 - **`break` is for tests that break something on purpose.** They are stopped at 6 GB and 10 minutes, and need `--why`, which
   you see while they run. Until all is checked again, the folder is said to perhaps still hold the fault. Where a test breaks things only
   in a copy, the session can say so with `--in-copy`, and the view shows that it was said.
+  A script that finds out itself whether the fault was caught prints `foreman-break: caught`, or `missed`, in a line of its own, and
+  the result says that, whatever the exit code.
 - Any other job has 3 hours, or `--minutes`, which counts what the command builds first, and not the time in line.
 - **`foreman stop 197`** has a session take back a job of its own work, in line or running. It is told when a full run still waits though
   its branch has newer commits. You stop any job with `x` in the view.
@@ -473,6 +475,10 @@ foreman run --on windows --piece W-09 --as system -- cargo test
   still go there one at a time.
 - **Nothing is deleted there by itself,** also not when a worktree here is removed. `foreman computer clean windows` lists the folders there with
   their sizes and what each is a copy of, and which of those are gone here. With the names of some it deletes them, after your `y`.
+- **A try for no piece:** `foreman run --try --on windows -- cargo --version` shows how that computer does. It sends the files like any job, and counts for
+  nothing.
+- **Giving way:** with `low_priority = true` under the computer, jobs there leave the processor to whatever else runs.
+- **In a container,** or whatever else you want around each job: see [below](#jobs-in-a-container-there).
 - **The command runs in the same folder of the project** as the one you order it in.
 - **The job goes on when the connection is cut,** or when your Mac sleeps or restarts. The view says since when there is no answer, and foreman asks again until
   there is one. A stop that you ask for meanwhile is carried out then.
@@ -481,6 +487,29 @@ foreman run --on windows --piece W-09 --as system -- cargo test
 - `foreman computer` lists your computers and whether each answers. `m` in the view shows them too. `foreman computer remove windows` takes
   foreman away from there again, with all that it made. After an update of the plugin, foreman brings the program there up to
   date before the next job.
+
+#### Jobs in a container there
+
+foreman runs a job there as you, with your files and the network. Where you want a wall around it, name what each command is run with, in your own
+`~/.claude/foreman.toml`:
+
+```toml
+[computers.linux]               # beside its ssh and program
+run_in = ["docker", "run", "--rm", "--init", "--name", "{id}", "--network", "none", "--memory", "{gb}g", "--cpus", "{cores}",
+          "--user", "1000:1000", "--volume", "{folder}:{folder}", "--workdir", "{here}", "my-build-image"]
+stop_with = ["docker", "kill", "{id}"]
+```
+
+- **What foreman puts in:** `{id}` is a name for the job that no other has, `{folder}` the folder with its code, `{here}` the one it runs in,
+  `{gb}` and `{cores}` what was said with `--gb` and `--cores`. Without those it is 8 GB, or what a `break` may take, and all cores.
+- **`stop_with` is needed for a container,** since that is no child of the command that starts it: foreman runs it after each command, however that ended, so
+  that nothing goes on once a job is stopped or over its time.
+- **The limit of memory is the container's to keep.** foreman sees only the command that starts it, so what it says of memory and cores is that command's.
+- **Files have to stay yours:** give your own user and group, or a job's files belong to root, and the next code cannot be put in place.
+- **It keeps accidents in, not an agent that means to get out:** one that may use SSH here can run anything there without foreman.
+- The commands of `--each` are run by the `sh` in the container. foreman sends no job where the foreman there is too old to heed this.
+
+It is tried in tests with a program that stands for a container, and not with Docker itself.
 
 **What it is safe from, and what not.** It uses only the SSH that you have: it opens no port, keeps no key, and connects only to a computer
 that SSH knows already. Only your own `~/.claude/foreman.toml` can name one; a project cannot, and an agent cannot add one, since that asks

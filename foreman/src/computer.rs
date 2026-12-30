@@ -53,7 +53,26 @@ pub struct Computer {
 	/// Whether each worktree has a folder of its own there, and not all of a
 	/// project one.
 	pub worktree_folders: bool,
+	/// The words of a command that each command of a job is run with there,
+	/// before its own, such as a container's; see
+	/// [`crate::runner::wrap::Wrap`]. None for as it is.
+	pub run_in: Vec<String>,
+	/// The command that ends there what the job left in that; none for none.
+	pub stop_with: Vec<String>,
+	/// Whether jobs there give way to all else that runs.
+	pub low_priority: bool,
 }
+
+/// The settings that a computer has.
+pub const KEYS: [&str; 7] = [
+	"ssh",
+	"program",
+	"free_disk_gb",
+	"worktree_folders",
+	"run_in",
+	"stop_with",
+	"low_priority",
+];
 
 /// How much of the disk there has to be free where nobody said, in GB.
 pub const FREE_DISK_GB: u64 = 10;

@@ -65,6 +65,36 @@ pub(super) fn quoted(word: &str) -> String {
 /// The commit or tree that a command on another computer said it ran on, in a
 /// line `foreman-code: <id>`.
 pub(super) fn code_named(log: &Path) -> Option<String> {
+	last_said(log, "foreman-code:", |id| {
+		let is_id = (40..=64).contains(&id.len())
+			&& id.bytes().all(|byte| byte.is_ascii_hexdigit());
+		is_id.then(|| id.to_owned())
+	})
+}
+
+/// Whether what a command broke was noticed, as it said in a line
+/// `foreman-break: caught` or `foreman-break: missed`. Of several faults one
+/// that was missed counts.
+pub(super) fn caught(log: &Path) -> Option<bool> {
+	let mut has_missed = false;
+	let last = last_said(log, "foreman-break:", |word| match word {
+		"caught" => Some(true),
+		"missed" => {
+			has_missed = true;
+			Some(false)
+		}
+		_ => None,
+	});
+	last.map(|_| !has_missed)
+}
+
+/// What a command said last in a line of its own that begins with `key`, of
+/// what `read_it` takes for it.
+fn last_said<T>(
+	log: &Path,
+	key: &str,
+	mut read_it: impl FnMut(&str) -> Option<T>,
+) -> Option<T> {
 	/// The most that is read of a line. One that says it is shorter.
 	const MOST: u64 = 256;
 	let mut log = BufReader::new(File::open(log).ok()?);
@@ -84,14 +114,11 @@ pub(super) fn code_named(log: &Path) -> Option<String> {
 			}
 		}
 	});
-	let ids = lines.filter_map(|line| {
+	let all = lines.filter_map(|line| {
 		let line = String::from_utf8_lossy(&line).into_owned();
-		let id = line.trim().strip_prefix("foreman-code:")?.trim().to_owned();
-		let is_id = (40..=64).contains(&id.len())
-			&& id.bytes().all(|byte| byte.is_ascii_hexdigit());
-		is_id.then_some(id)
+		read_it(line.trim().strip_prefix(key)?.trim())
 	});
-	ids.last()
+	all.last()
 }
 
 /// How much memory, for a person: `5.4 GB` or `120 MB`.
@@ -121,6 +148,24 @@ mod tests {
 		] {
 			fs::write(&log, text).expect("it is written");
 			assert_eq!(code_named(&log), found.then(|| id.clone()));
+		}
+	}
+
+	#[test]
+	fn whether_a_fault_was_caught_is_read_likewise() {
+		let folder = tempfile::tempdir().expect("a folder is made");
+		let log = folder.path().join("log");
+		for (text, says) in [
+			("one\n", None),
+			("foreman-break: perhaps\n", None),
+			("one\nforeman-break: caught\r\ntwo\n", Some(true)),
+			(
+				"foreman-break: missed\nforeman-break: caught\n",
+				Some(false),
+			),
+		] {
+			fs::write(&log, text).expect("it is written");
+			assert_eq!(caught(&log), says, "{text}");
 		}
 	}
 

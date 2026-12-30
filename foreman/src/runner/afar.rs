@@ -14,7 +14,7 @@ use std::{
 
 use rusqlite::params;
 
-use super::{Ended, Order, Plan, Running, Step, signed};
+use super::{Ended, Order, Plan, Running, Step, signed, wrap::Wrap};
 use crate::{
 	code::{self, Code},
 	computer::{Computer, Line, Lost, SOON},
@@ -213,6 +213,15 @@ impl Running {
 						}
 					}
 					computer.assert_has_disk(hello.room)?;
+					if !computer.run_in.is_empty() && !hello.has_wraps {
+						return refused(format!(
+							"foreman {} is on {}, which would run this without \
+							 your run_in: nothing was sent. foreman computer \
+							 remove and add put this one there",
+							crate::text::line(&hello.version),
+							computer.name
+						));
+					}
 					return Ok(Ok(line));
 				}
 				Err(Lost::No(why)) => {
@@ -385,6 +394,11 @@ impl Running {
 			minutes: plan.seconds.div_ceil(60),
 			command,
 			each,
+			wrap: Wrap {
+				run_in: computer.run_in.clone(),
+				stop_with: computer.stop_with.clone(),
+				is_low: computer.low_priority,
+			},
 		};
 		let came = self.follow(
 			computer,
@@ -888,6 +902,7 @@ impl Running {
 			spared: Vec::new(),
 			left: Vec::new(),
 			guard: None,
+			wrap: Wrap::default(),
 		}
 	}
 }

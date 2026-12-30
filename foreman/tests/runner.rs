@@ -882,6 +882,26 @@ fn a_fault_is_told_of_until_all_checks_pass_with_the_same_files() {
 	assert!(tells());
 }
 
+/// Whether a fault was caught, the command may say itself, whatever its exit
+/// code.
+#[test]
+fn a_command_says_whether_the_fault_was_caught() {
+	let yard = Yard::new();
+	for (says, exit, told) in [
+		("caught", 0, "the fault was caught, as its log says"),
+		("missed", 1, "the fault was not caught, as its log says"),
+		("nothing", 0, "not caught, unless its log says so"),
+	] {
+		let line = format!("echo foreman-break: {says}; exit {exit}");
+		let words = ["run", "--as", "break", "--why", "a fault", "--"];
+		let mut words = words.to_vec();
+		words.extend(["sh", "-c", &line]);
+		let (code, text) = done(&mut yard.runner(&yard.tree, "", &words[1..]));
+		assert_eq!(code, exit, "{text}");
+		assert!(text.contains(told), "{text}");
+	}
+}
+
 /// Checks of a whole wave are shown, and do for the pieces that are in it.
 #[test]
 fn quick_checks_of_a_wave_do_for_what_is_in_it() {

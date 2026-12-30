@@ -152,6 +152,15 @@ impl Yard {
 		self.foreman(&self.tree, &words)
 	}
 
+	/// Has a job stopped by its session.
+	fn stop(&self, id: i64) {
+		let (code, text) = done(
+			self.foreman(&self.tree, &["stop", &id.to_string()])
+				.env("CLAUDE_CODE_SESSION_ID", "one"),
+		);
+		assert_eq!(code, 0, "{text}");
+	}
+
 	/// The jobs, first to last.
 	fn jobs(&self) -> Vec<Job> {
 		let store = self.ground.store();
@@ -760,6 +769,194 @@ fn a_worktree_has_a_folder_of_its_own_there() {
 	let (code, text) = run(&yard.tree, build);
 	assert_eq!(code, 0, "{text}");
 	assert_eq!(folders(), all);
+}
+
+/// What stands for a container's command: it has a program elsewhere do the
+/// work, which is no child of it, and ends that only when it is asked to.
+const BOX: &str = "#!/bin/sh
+cd 'FAR/box' || exit 9
+what=$1 id=$2
+if [ \"$what\" = kill ]; then
+	[ -e \"$id.pid\" ] || exit 1
+	pid=$(cat \"$id.pid\")
+	pkill -P \"$pid\"; kill \"$pid\"
+	echo \"$id\" >> killed
+	exit
+fi
+printf '%s' \"$3\" > \"$id.folder\"
+echo \"$4 $5\" >> limits
+shift 5
+{
+	printf 'exec env IN_BOX=yes'
+	for word; do
+		printf \" '%s'\" \"$(printf '%s' \"$word\" | sed \"s/'/'\\\\\\\\''/g\")\"
+	done
+} > \"$id.args\"
+: > \"$id.job\"
+while [ ! -e \"$id.exit\" ]; do sleep 0.05; done
+cat \"$id.out\"
+code=$(cat \"$id.exit\")
+rm -f \"$id\".*
+exit \"$code\"
+";
+
+/// The program that does it.
+const BOXES: &str = "cd 'FAR/box' || exit 9
+while [ -d 'FAR/box' ] && [ ! -e over ]; do
+	for job in *.job; do
+		[ -e \"$job\" ] || continue
+		id=${job%.job}
+		rm \"$job\"
+		(
+			dir=$PWD
+			cd \"$(cat \"$id.folder\")\" || exit
+			sh \"$dir/$id.args\" > \"$dir/$id.out\" 2>&1 &
+			echo $! > \"$dir/$id.pid\"
+			wait $!
+			code=$?
+			rm -f \"$dir/$id.pid\"
+			echo $code > \"$dir/$id.exit\"
+		) &
+	done
+	sleep 0.05
+done
+";
+
+/// Where the person set that, each command runs within another one, such as a
+/// container's, and what goes on in that is ended with the job.
+#[test]
+fn a_job_runs_there_in_what_the_person_set() {
+	let yard = Yard::new();
+	let place = yard.far.path().to_str().expect("it is text");
+	fs::create_dir(yard.mark("box")).expect("it is made");
+	let program = yard.mark("box/box");
+	fs::write(&program, BOX.replace("FAR", place)).expect("it is written");
+	fs::set_permissions(&program, fs::Permissions::from_mode(0o755))
+		.expect("it may be run");
+	let mut boxes = Command::new("sh")
+		.args(["-c", &BOXES.replace("FAR", place)])
+		.stdout(Stdio::null())
+		.stderr(Stdio::null())
+		.spawn()
+		.expect("it starts");
+	let own = yard.home().join(".claude/foreman.toml");
+	let set = fs::read_to_string(&own).expect("it reads");
+	let program = program.display();
+	fs::write(
+		&own,
+		format!(
+			"{set}run_in = [\"{program}\", \"run\", \"{{id}}\", \
+			 \"{{folder}}\", \"{{gb}}\", \"{{cores}}\"]\n\
+			 stop_with = [\"{program}\", \"kill\", \"{{id}}\"]\n"
+		),
+	)
+	.expect("it is written");
+	let words = ["--gb", "3", "--cores", "2"];
+	let line = "echo \"in a box: $IN_BOX\"; cat a.txt; exit 4";
+	let (code, text) = done(&mut yard.there(line, &words));
+	assert_eq!(code, 4, "{text}");
+	assert!(
+		yard.log(0).contains("in a box: yes\na\n"),
+		"{}",
+		yard.log(0)
+	);
+	let limits = fs::read_to_string(yard.mark("box/limits")).expect("reads");
+	assert_eq!(limits, "3 2\n");
+	// Without a word on it, by what a job is reckoned with, and not by what the
+	// container's own command held the last time.
+	let list = yard.ground.folder.join("list");
+	fs::write(&list, "echo $IN_BOX > one\ncat one\n").expect("written");
+	let list = list.to_str().expect("it is text");
+	let each = ["run", "--as", "system", "--on", "pc", "--each", list];
+	let (code, text) = done(&mut yard.foreman(&yard.tree, &each));
+	assert_eq!(code, 0, "{text}");
+	assert!(yard.log(1).contains("cat one\nyes\n"), "{}", yard.log(1));
+	let limits = fs::read_to_string(yard.mark("box/limits")).expect("reads");
+	assert!(limits.lines().skip(1).all(|it| it.starts_with("8 ")));
+	let page = yard.tool("state", json!({}));
+	assert!(page.contains("within the person's"), "{page}");
+
+	// One that is stopped goes on nowhere, nor one whose runner is gone.
+	let beats = |name: &str| {
+		let beat = yard.mark(name);
+		format!("while :; do echo x >> {}; sleep 0.1; done", beat.display())
+	};
+	let is_still = |name: &str| {
+		let size = || fs::metadata(yard.mark(name)).map_or(0, |it| it.len());
+		let before = size();
+		thread::sleep(Duration::from_millis(600));
+		size() == before
+	};
+	let child = yard.there(&beats("one"), &[]).spawn().expect("it starts");
+	until("it began", || yard.mark("one").exists());
+	assert!(!is_still("one"));
+	yard.stop(3);
+	let (code, text) = ends(child);
+	assert_eq!(code, 143, "{text}");
+	assert!(is_still("one"), "it goes on in its box");
+	let child = yard.there(&beats("two"), &[]).spawn().expect("it starts");
+	until("it began", || yard.mark("two").exists());
+	let runner: String = yard
+		.far_record()
+		.query_row(
+			"SELECT runner FROM jobs WHERE ended_at IS NULL",
+			[],
+			|row| row.get(0),
+		)
+		.expect("it has one");
+	let pid = runner.split(':').next().expect("it begins with that");
+	let killed = Command::new("kill").args(["-9", pid]).status();
+	assert!(killed.expect("it runs").success());
+	until("it is ended by the guard", || is_still("two"));
+	let _ = ends(child);
+	fs::write(yard.mark("box/over"), "").expect("it is written");
+	boxes.wait().expect("it ends");
+}
+
+/// Jobs give way there to all else where the person set that.
+#[test]
+fn a_job_has_a_low_priority_there() {
+	let yard = Yard::new();
+	let own = yard.home().join(".claude/foreman.toml");
+	let set = fs::read_to_string(&own).expect("it reads");
+	let nice = || {
+		let line = "sh -c 'ps -o nice= -p $$'";
+		let (code, text) = done(&mut yard.there(line, &[]));
+		assert_eq!(code, 0, "{text}");
+		let log = yard.log(yard.jobs().len() - 1);
+		let last = log.lines().last().expect("it says something");
+		last.trim().parse::<i32>().expect("it is a number")
+	};
+	let before = nice();
+	fs::write(&own, format!("{set}low_priority = true\n")).expect("written");
+	assert_eq!(nice(), (before + 10).min(19));
+}
+
+/// Another computer can be tried without a piece, for nothing that counts.
+#[test]
+fn a_computer_is_tried_without_a_piece() {
+	let yard = Yard::new();
+	let run = |words: &[&str]| {
+		let mut all = vec!["run"];
+		all.extend(words);
+		all.extend(["--", "sh", "-c", "cat a.txt; exit 6"]);
+		done(&mut yard.foreman(&yard.tree, &all))
+	};
+	let (code, text) = run(&["--try", "--on", "pc"]);
+	assert_eq!(code, 6, "{text}");
+	assert!(text.contains("a try, for no piece on pc is done"), "{text}");
+	assert!(yard.log(0).contains("a\n"), "{}", yard.log(0));
+	let page = yard.tool("state", json!({}));
+	assert!(!page.contains("a try"), "{page}");
+	for wrong in [
+		&["--try"][..],
+		&["--try", "--on", "elsewhere"],
+		&["--try", "--on", "pc", "--piece", "W-01"],
+	] {
+		let (code, text) = run(wrong);
+		assert_eq!(code, 2, "{text}");
+		assert!(text.contains("--try is for"), "{text}");
+	}
 }
 
 /// Several commands are one job there, and those that failed are named.

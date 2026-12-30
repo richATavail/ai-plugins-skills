@@ -205,6 +205,30 @@ pub(crate) fn newer() -> Option<String> {
 	newer_at(&path)
 }
 
+/// The newest version of the plugin that Claude Code has beside the one that
+/// this program is of, where that is a newer one: a chat goes on with the old
+/// one until the person loads its plugins anew. Claude Code has each version in
+/// a folder of its name. One that lacks the program for here is not whole yet.
+pub(crate) fn newer_plugin() -> Option<String> {
+	newer_beside(&env::current_exe().ok()?)
+}
+
+/// What [`newer_plugin`] gives for the program at `path`.
+fn newer_beside(path: &Path) -> Option<String> {
+	let own = path.ancestors().find(|it| {
+		it.file_name().is_some_and(|name| name == VERSION)
+			&& it.join(".claude-plugin/plugin.json").is_file()
+	})?;
+	let within = path.strip_prefix(own).ok()?;
+	let beside = fs::read_dir(own.parent()?).ok()?.flatten();
+	let versions = beside
+		.filter(|it| it.path().join(within).is_file())
+		.filter_map(|it| it.file_name().into_string().ok());
+	versions
+		.filter(|it| is_newer(it, VERSION))
+		.max_by_key(|it| parts(it))
+}
+
 /// Whether a version is newer than another.
 pub(crate) fn is_newer(one: &str, other: &str) -> bool {
 	matches!((parts(one), parts(other)), (Some(one), Some(other)) if one > other)
@@ -369,6 +393,36 @@ mod tests {
 
 	/// A view that stayed open over an update tells of it.
 	#[cfg(unix)]
+	#[test]
+	fn a_newer_version_of_the_plugin_beside_this_one_is_known() {
+		let cache = tempfile::tempdir().expect("a folder is made");
+		let program = "programs/here/foreman";
+		let add = |version: &str, is_whole: bool| {
+			let folder = cache.path().join(version);
+			for file in [".claude-plugin/plugin.json", program] {
+				if is_whole || file != program {
+					let file = folder.join(file);
+					let above = file.parent().expect("it is in a folder");
+					fs::create_dir_all(above).expect("it is made");
+					fs::write(file, "").expect("it is written");
+				}
+			}
+			folder.join(program)
+		};
+		let own = add(VERSION, true);
+		add("0.1.0", true);
+		add("notes", true);
+		assert_eq!(newer_beside(&own), None);
+		add("900.10.0", false);
+		assert_eq!(newer_beside(&own), None, "it is not whole yet");
+		add("900.9.0", true);
+		add("900.10.0", true);
+		assert_eq!(newer_beside(&own).as_deref(), Some("900.10.0"));
+		// One that somebody built stands in no version's folder.
+		let other = cache.path().join("target/foreman");
+		assert_eq!(newer_beside(&other), None);
+	}
+
 	#[test]
 	fn a_newer_program_in_its_place_is_known() {
 		let held = tempfile::tempdir().expect("a folder can be made");

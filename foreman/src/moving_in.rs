@@ -15,7 +15,7 @@ use std::{
 use tool_screen::settings::{Origin, change};
 
 use crate::{
-	computer::{Computer, Line, Lost},
+	computer::{Computer, KEYS, Line, Lost},
 	git, install,
 	settings::Settings,
 	store::Store,
@@ -701,7 +701,7 @@ impl Leaving {
 /// The settings without a computer.
 fn without(text: &str, name: &str) -> Result<String> {
 	let mut after = text.to_owned();
-	for key in ["ssh", "program", "free_disk_gb", "worktree_folders"] {
+	for key in KEYS {
 		let path = ["computers", name, key].map(str::to_owned);
 		let has = after.parse::<toml::Table>().is_ok_and(|all| {
 			let its = all.get("computers").and_then(|it| it.get(name));

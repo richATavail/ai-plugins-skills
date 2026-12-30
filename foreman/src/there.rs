@@ -29,7 +29,7 @@ use crate::{
 	ask, code, git,
 	job::{self, EndedBy, Job, RanOn},
 	line,
-	runner::{self, Order, processes},
+	runner::{self, Order, processes, wrap::Wrap},
 	store::Store,
 	text::Moment,
 	trouble::{Result, Trouble, refused},
@@ -128,6 +128,9 @@ pub struct Start {
 	pub command: Vec<String>,
 	/// In place of that, commands for that computer's shell.
 	pub each: Vec<String>,
+	/// What they are run with; see [`Hello::has_wraps`].
+	#[serde(default)]
+	pub wrap: Wrap,
 }
 
 /// Which program and computer it is.
@@ -141,6 +144,10 @@ pub struct Hello {
 	pub sum: String,
 	/// Its system and processor, `windows-x86_64`.
 	pub system: String,
+	/// Whether it heeds [`Start::wrap`]: a foreman before 0.10.0 would run the
+	/// job without what is to contain it, and not say so.
+	#[serde(default)]
+	pub has_wraps: bool,
 	/// What there is of the computer.
 	pub room: Room,
 }
@@ -546,6 +553,10 @@ fn start(own: &Path, given: &Start) -> Result<()> {
 	if let Some(cores) = given.cores {
 		say("--cores", &cores.to_string());
 	}
+	if !given.wrap.is_none() {
+		let wrap = serde_json::to_string(&given.wrap).unwrap_or_default();
+		say("--wrap", &wrap);
+	}
 	let mut each = None;
 	if given.each.is_empty() {
 		words.push("--".into());
@@ -571,6 +582,7 @@ fn start(own: &Path, given: &Start) -> Result<()> {
 		cores: given.cores,
 		each: each.clone(),
 		command: given.command.clone(),
+		wrap: given.wrap.clone(),
 		words,
 		..Order::default()
 	};
@@ -761,6 +773,7 @@ fn answer(own: &Path, asked: &str, room: Room) -> Result<serde_json::Value> {
 				version: env!("CARGO_PKG_VERSION").to_owned(),
 				sum: program.unwrap_or_default(),
 				system: format!("{}-{}", env::consts::OS, env::consts::ARCH),
+				has_wraps: true,
 				room: Room {
 					disk: size::left(own),
 					..room

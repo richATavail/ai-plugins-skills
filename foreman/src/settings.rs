@@ -378,26 +378,47 @@ impl Reading<'_> {
 		let mut wrong = Vec::new();
 		for (key, value) in table {
 			let text = value.as_str().map(str::to_owned);
-			if key == "free_disk_gb" {
-				let count = value.as_integer();
-				match count.and_then(|it| u64::try_from(it).ok()) {
-					Some(it) => one.free_disk_gb = Some(it),
-					None => wrong.push(format!(
-						"computers.{name}.free_disk_gb has to be a whole number, \
-						 0 for no matter how much"
-					)),
+			let mut is_not = |what: &str| {
+				wrong.push(format!("computers.{name}.{key} has to be {what}"));
+			};
+			match key.as_str() {
+				"free_disk_gb" => {
+					let count = value.as_integer();
+					match count.and_then(|it| u64::try_from(it).ok()) {
+						Some(it) => one.free_disk_gb = Some(it),
+						None => {
+							is_not("a whole number, 0 for no matter how much");
+						}
+					}
+					continue;
 				}
-				continue;
-			}
-			if key == "worktree_folders" {
-				match value.as_bool() {
-					Some(it) => one.worktree_folders = it,
-					None => wrong.push(format!(
-						"computers.{name}.worktree_folders has to be true or \
-						 false"
-					)),
+				"worktree_folders" | "low_priority" => {
+					let into = if key == "low_priority" {
+						&mut one.low_priority
+					} else {
+						&mut one.worktree_folders
+					};
+					match value.as_bool() {
+						Some(it) => *into = it,
+						None => is_not("true or false"),
+					}
+					continue;
 				}
-				continue;
+				"run_in" | "stop_with" => {
+					let into = if key == "run_in" {
+						&mut one.run_in
+					} else {
+						&mut one.stop_with
+					};
+					match words_of(value) {
+						Some(it) => *into = it,
+						None => is_not(
+							"a list of texts, the first of which is a program",
+						),
+					}
+					continue;
+				}
+				_ => {}
 			}
 			match (key.as_str(), text) {
 				("ssh", Some(it)) if Computer::is_address(&it) => one.ssh = it,
@@ -868,8 +889,12 @@ impl Settings {
 			let least = it.free_disk_gb.unwrap_or(FREE_DISK_GB);
 			format!(
 				"\n[computers.{name}]\nssh = {ssh}\nprogram = {program}\n\
-				 free_disk_gb = {least}\nworktree_folders = {}",
-				it.worktree_folders
+				 free_disk_gb = {least}\nworktree_folders = {}\nrun_in = {}\n\
+				 stop_with = {}\nlow_priority = {}",
+				it.worktree_folders,
+				Value::from(it.run_in.clone()),
+				Value::from(it.stop_with.clone()),
+				it.low_priority
 			)
 		}));
 		lines.extend(self.screens.iter().map(|it| {
@@ -940,6 +965,16 @@ impl Settings {
 			.get(kind.name())
 			.map_or_else(|| kind.usual_steps(), Vec::as_slice)
 	}
+}
+
+/// The words of a command, or none at all; `None` where it is no such list.
+fn words_of(value: &Value) -> Option<Vec<String>> {
+	let all: Option<Vec<String>> = value
+		.as_array()?
+		.iter()
+		.map(|it| it.as_str().map(line))
+		.collect();
+	all.filter(|all| all.first().is_none_or(|it| !it.is_empty()))
 }
 
 #[cfg(test)]

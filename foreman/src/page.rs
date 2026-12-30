@@ -492,6 +492,7 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 	page.add("plan", state.plan.as_ref().map(crate::plan_page::in_line));
 	page.add("jobs", job_lines(state));
 	page.add("elsewhere", elsewhere_line(state));
+	page.add("update", crate::install::newer_plugin().map(update_line));
 	page.add(
 		"read",
 		(!state.settings.read.is_empty())
@@ -607,6 +608,15 @@ pub fn text(state: &State, knows_answers: bool) -> String {
 	page.0.join("\n")
 }
 
+/// That a newer foreman is installed than the one that the chat has.
+fn update_line(newer: String) -> String {
+	format!(
+		"foreman {newer} is installed, and this chat still has {}: ask the \
+		 person to type /reload-plugins in it",
+		env!("CARGO_PKG_VERSION")
+	)
+}
+
 /// The other computers that jobs may run on, and how.
 fn elsewhere_line(state: &State) -> Option<String> {
 	let all = state.settings.computers.iter().filter(|it| it.is_whole());
@@ -620,7 +630,12 @@ fn elsewhere_line(state: &State) -> Option<String> {
 					said(&it.name),
 					since.label(state.now)
 				),
-				None => said(&it.name),
+				None if it.run_in.is_empty() => said(&it.name),
+				None => format!(
+					"{} (each command within the person's {})",
+					said(&it.name),
+					said(&it.run_in[0])
+				),
 			}
 		})
 		.collect();
