@@ -263,6 +263,28 @@ told by `REVIEW_REPOSITORY` and `REVIEW_PROGRAM` where their files are there. *F
 others:* a faster way than GitHub to try a change, and no substitute for it before a
 release.
 
+### Run the tests on the PC before a push
+
+foreman's own tests run on a Windows 11 PC as a job of foreman's (2026-12-30), from the `foreman` folder:
+`foreman run --on windows --try -- "C:/Program Files/Git/bin/sh.exe" -c 'cargo test --locked --no-fail-fast'`. Git's `bin/sh.exe` is
+named whole, since git's installer puts only `git` on the `PATH`, and it brings the other Unix programs that some
+tests use, as GitHub's machines have them. On 4 cores the first build takes 4 to 6 minutes, and the tests 5. They found on the first day what
+GitHub's machines had not shown: the next entry. *For the others:* the same command, from their folder.
+
+### Give a slow computer time before calling something stuck
+
+A look at all processes took up to 2.6 seconds on that PC while it built, and twice over 10. foreman's guard, which ends a
+job whose runner has stopped, took 8 seconds without a sign for that. It ended two healthy jobs, one process after
+another, and they were told as failed with exit code 1, with no word of why. That is so in all versions up to 0.10.0. The sign of life now comes from a thread of its own, for as long as the
+runner is at one thing for less than a minute, and a job that the guard ended is called cut off. *For the others:* a
+sign of life that hangs on the work itself says how fast the computer is, not whether the program lives.
+
+### What git's shell takes for unwritable
+
+The `sh` of Git for Windows takes a file that was opened only to be appended to for one that cannot be written, and what it
+prints is lost without an error. foreman opened its logs so until 0.9.0; since 0.10.0 it opens them to write, and all
+that writes shares the one open file (2026-12-29). *For the others:* the same for whatever a shell is to print into.
+
 ### Shared cases where two programs follow one rule
 
 While a rule is in two languages, both run the same cases (`contract/ledger-pane`).
