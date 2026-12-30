@@ -809,7 +809,10 @@ fn a_job_goes_on_while_its_runner_is_slow() {
 	let job = yard.jobs().remove(0);
 	assert_eq!((code, job.ended_by), (0, None), "{said}");
 	// Only a few seconds of so long a look are counted.
-	assert!(job.ran_ms < 9_000, "{job:#?}");
+	let ended = job.ended_at.expect("it is over").0;
+	let lasted = ended - job.began_at.expect("it began").0;
+	let left_out = lasted - i64::try_from(job.ran_ms).expect("a length");
+	assert!(left_out > 4_000, "{job:#?}");
 }
 
 #[test]
