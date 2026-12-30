@@ -486,7 +486,7 @@ home folder there. `--folder` names another. That computer also needs git. Then 
 foreman run --on windows --piece W-09 --as system -- cargo test
 ```
 
-You can add as many computers as you like, each under a name that you choose: `foreman computer add linux mini-linux`, and a session says
+You can add as many computers as you like, each under a name that you choose: `foreman computer add linux my-linux-pc`, and a session says
 `--on linux`. The settings screen, `,` in the view, has the command too, and `C` copies it. Each has its own part in `~/.claude/foreman.toml`, with settings of its own, and its own line of jobs, so jobs on two of them run at the same time.
 
 - **The files of the folder here are sent by themselves,** also those that are not committed, and the result counts for exactly them. What
