@@ -10,8 +10,8 @@
       "description": "Has an independent agent review your change, or code you already have, and keeps each finding until it is dealt with.",
       "source": {
         "source": "archive",
-        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/adversarial-review-0.25.0/adversarial-review.zip",
-        "sha256": "5b4fe460fe51ef42558ea5e92a0c16b42bd713142e1ba4c912f4ec66e514ab7a"
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/adversarial-review-0.25.1/adversarial-review.zip",
+        "sha256": "6aa23b580fb6048ed09102e4e2573107dbc7508aec165f581e50984799dad271"
       }
     },
     {
@@ -24,8 +24,8 @@
       "description": "For work with many agents: see in a terminal where each piece stands, keep a plan that updates as work lands, and have builds and tests take turns within your computer's memory. Brings ledger-pane and adversarial-review with it.",
       "source": {
         "source": "archive",
-        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/foreman-0.10.0/foreman.zip",
-        "sha256": "df737baf147eb46a8c9ec6bd0529632863437d84602ec49265396502be66a97b"
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/foreman-0.11.0/foreman.zip",
+        "sha256": "785b92daa2b98f945391d3dd4d05211082e17c17d4269f1dca6f9888f8e9ced8"
       }
     },
     {
@@ -33,8 +33,8 @@
       "description": "Keeps the decisions Claude asks you for, and your tickets from any tracker, across sessions: in a pane beside the chat and in any terminal.",
       "source": {
         "source": "archive",
-        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/ledger-pane-3.11.0/ledger-pane.zip",
-        "sha256": "c74676b0aa061e96b5e0048b0023f5082159e1f7fdce3938ae9c10fac00a6875"
+        "url": "https://github.com/richATavail/ai-plugins-skills/releases/download/ledger-pane-3.12.0/ledger-pane.zip",
+        "sha256": "dee414e3f74ec51b29c2066d8ebcea1e2cad96644b3f120ee6fdace83c986373"
       }
     }
   ]
