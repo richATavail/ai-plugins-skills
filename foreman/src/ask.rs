@@ -2091,7 +2091,8 @@ impl Asking {
 				line(&it.name)
 			));
 		}
-		let (warned, over) = crate::handover::news(&write, whose, self.now)?;
+		let (warned, over) =
+			crate::handover::news(&write, &self.home, whose, self.now)?;
 		news.extend(warned);
 		let landed = crate::landing::question(&write, whose, self.now)?;
 		let has_landed = landed.is_some();

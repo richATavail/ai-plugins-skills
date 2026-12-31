@@ -516,6 +516,48 @@ pub fn of(
 	Ok(Some(flow))
 }
 
+/// The flow that has a piece in hand: one that goes. A piece that landed or was
+/// dropped is in nobody's, whatever stands there, for nothing looks at it again.
+///
+/// # Errors
+/// That it could not be read.
+pub fn in_hand(
+	read: &Connection,
+	project: &str,
+	id: PieceId,
+) -> Result<Option<Flow>> {
+	if piece::find(read, project, id)?.is_finished() {
+		return Ok(None);
+	}
+	Ok(of(read, project, id)?.filter(|it| it.state == State::Goes))
+}
+
+/// Ends the steps of a piece that landed, as far as the record goes. What still
+/// runs of them is left to end by itself, and whoever coordinates hears how a
+/// worker did: no step tells them any more.
+///
+/// # Errors
+/// That it could not be read or written.
+pub(crate) fn has_landed(
+	write: &Connection,
+	project: &str,
+	id: PieceId,
+) -> Result<()> {
+	const WHY: &str = "the piece landed";
+	// Not when it landed, which may be before the step began.
+	let now = Moment::now();
+	let Some(flow) = of(write, project, id)? else {
+		return Ok(());
+	};
+	if let Some(run) = flow.running() {
+		close(write, run.id, Outcome::Unknown, WHY, now)?;
+	}
+	if flow.state == State::Goes {
+		set(write, project, id, (State::Stopped, Some(WHY)), true, now)?;
+	}
+	Ok(())
+}
+
 /// The flows of the pieces that are not finished.
 ///
 /// # Errors
@@ -979,15 +1021,18 @@ pub(crate) fn has_said_how(report: &str) -> bool {
 	["passed", "failed"].contains(&&*word.to_lowercase())
 }
 
-/// Whether a worker does a step of a workflow that is not over. One that goes
-/// on by hand after its step does none.
+/// Whether a worker does a step of a workflow, by what it was told last. So one
+/// still does whose step ended before it, as where the piece landed meanwhile;
+/// and one that goes on by hand after its step does none.
 ///
 /// # Errors
 /// That it could not be read.
 pub(crate) fn is_at_step(read: &Connection, worker: i64) -> Result<bool> {
 	Ok(read.query_row(
 		"SELECT EXISTS (SELECT 1 FROM flow_runs
-			WHERE worker = ?1 AND ended_at IS NULL)",
+				JOIN workers ON workers.id = worker
+			WHERE worker = ?1 AND (flow_runs.ended_at IS NULL
+				OR flow_runs.ended_at > COALESCE(said_at, workers.began_at)))",
 		[worker],
 		|row| row.get(0),
 	)?)

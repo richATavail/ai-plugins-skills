@@ -4,8 +4,10 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **New in 0.14.2**
 
-- **A step that ends with `failed` ends, also where its report asks something.** Claude Code takes a worker whose last words are a question for one that waits for you, and foreman did so too: the piece stood still, and the session was told to leave it to you. Now the last line of a step's worker, `passed` or `failed`, decides. A worker that waits for a permission or an answer still waits for you.
-- **A job that a worker waited for is no longer told to the session as one that nobody waited for.** Nor is the session told while the worker that ran it is at work, or while a step of the piece runs. Where nobody did ask for the result, the message names the worker and says where its report is, and tells the session to start nobody beside one that is at work.
+- **A step that ends with `failed` ends, also where its report asks something.** Claude Code takes a worker whose last words are a question for one that waits for you, and foreman did so too: the piece stood still, and the session was told to leave it to you. Now the last line of a step's worker, `passed` or `failed`, decides. A worker that waits for a permission or an answer still waits for you, and so does one that left something running which may need you.
+- **A step also ends where Claude Code still calls its worker working,** though its report is there and nothing of it runs any more. The piece stood still then, and nobody was told. A worker that ended without `passed` or `failed` counts as over after five minutes; how the step went is then not known, and the session gets the report.
+- **A job that a worker waited for is no longer told to the session as one that nobody waited for.** Nor is the session told while the worker that ran it is at work, or while a step of the piece runs. Another worker on the piece has five minutes to ask for the result. Where nobody did, the message names the worker that ran the job and says where to read what it did, and tells the session to start nobody beside one that is at work. A job that the session ran itself is put on no worker.
+- **A piece that lands while one of its steps runs ends its steps.** You still hear of a job for it that fails after that, and of how the worker ended.
 
 After the update, type `/reload-plugins` in every open chat, and open the view anew.
 

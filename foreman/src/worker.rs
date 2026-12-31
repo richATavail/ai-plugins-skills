@@ -195,11 +195,11 @@ fn last_text(transcript: &str) -> Option<String> {
 	})
 }
 
-/// What a session said at the end of its turn, by the end of its transcript;
-/// `None` where it was told something since, or stands before a tool that it
-/// wants to use, as while it waits for a permission: what it said before that
-/// is older.
-fn end_of_turn(transcript: &str) -> Option<String> {
+/// What a session said at the end of its turn, and when, by the end of its
+/// transcript; `None` where it was told something since, or stands before a tool
+/// that it wants to use, as while it waits for a permission: what it said before
+/// that is older.
+fn end_of_turn(transcript: &str) -> Option<(String, Option<Moment>)> {
 	for text in transcript.lines().rev().filter(|it| !it.is_empty()) {
 		// Half a line may be anything.
 		let entry: Value = serde_json::from_str(text).ok()?;
@@ -217,7 +217,8 @@ fn end_of_turn(transcript: &str) -> Option<String> {
 		if last["type"] == "thinking" {
 			continue;
 		}
-		return last["text"].as_str().map(str::to_owned);
+		let at = entry["timestamp"].as_str().and_then(Moment::written);
+		return last["text"].as_str().map(|it| (it.to_owned(), at));
 	}
 	None
 }
@@ -321,6 +322,31 @@ impl Worker {
 			words: words.map(|it| clip(&line(&it), WHOLE)),
 			waits,
 		})
+	}
+}
+
+impl Worker {
+	/// The latest words of it and where its log is, each as a sentence after a
+	/// space: all that a session can read of one that foreman only watches.
+	fn known(&self, words: Option<String>) -> String {
+		let latest = words
+			.map(|words| clip(&words, SHOWN))
+			.map(|words| format!(" The latest known of it: \"{words}\"."));
+		let log = self.log.as_ref().map(|at| format!(" Log: {at}."));
+		latest.unwrap_or_default() + &log.unwrap_or_default()
+	}
+
+	/// The same with the words as they are now.
+	///
+	/// # Errors
+	/// That the notes on its piece could not be read.
+	pub(crate) fn known_now(
+		&self,
+		read: &Connection,
+		project: &str,
+		home: &Path,
+	) -> Result<String> {
+		Ok(self.known(self.latest(read, project, home)?.words))
 	}
 }
 
@@ -808,12 +834,7 @@ pub fn news(
 			continue;
 		}
 		let Latest { words, waits } = it.latest(write, project, home)?;
-		let latest = words
-			.map(|words| clip(&words, SHOWN))
-			.map(|words| format!(" The latest known of it: \"{words}\"."))
-			.unwrap_or_default();
-		let log = it.log.as_ref();
-		let log = log.map(|at| format!(" Log: {at}.")).unwrap_or_default();
+		let known = it.known(words);
 		if let Some(at) = it.ended_at {
 			let ran = lasting(at.seconds_since(it.began_at));
 			let how = match (it.is_done, &it.done) {
@@ -828,7 +849,7 @@ pub fn news(
 				),
 			};
 			news.push(format!(
-				"{who}, started outside this chat, {how}.{latest}{log}"
+				"{who}, started outside this chat, {how}.{known}"
 			));
 			write.execute(
 				"UPDATE workers SET told_at = ?2 WHERE id = ?1",
@@ -854,7 +875,7 @@ pub fn news(
 			};
 			news.push(format!(
 				"{who} has given no sign for {quiet}{process}. See whether it \
-				 still works.{latest}{log}"
+				 still works.{known}"
 			));
 			write.execute(
 				"UPDATE workers SET silence_told_at = ?2 WHERE id = ?1",
@@ -1029,15 +1050,24 @@ mod tests {
 			"content":[{"type":"text","text":"a\npassed"}]}}"#
 			.replace('\n', "");
 		let noted = r#"{"type":"system","subtype":"turn_duration"}"#;
-		let of = |lines: &[&str]| end_of_turn(&lines.join("\n"));
+		let of = |lines: &[&str]| {
+			end_of_turn(&lines.join("\n")).map(|(text, _)| text)
+		};
 		assert_eq!(of(&[&end, noted, ""]).as_deref(), Some("a\npassed"));
 		let more = r#"{"type":"user","message":{"content":"More."}}"#;
 		let tool = r#"{"type":"assistant","message":{"stop_reason":"tool_use",
 			"content":[{"type":"tool_use","name":"Bash"}]}}"#
 			.replace('\n', "");
-		for after in [more, &tool, r#"{"type":"assis"#] {
+		let parts = r#"{"type":"user","message":{"content":[
+			{"type":"text","text":"More."}]}}"#
+			.replace('\n', "");
+		for after in [more, &parts, &tool, r#"{"type":"assis"#] {
 			assert_eq!(of(&[&end, after, noted]), None, "{after}");
 		}
+		let thought = r#"{"type":"assistant","message":{"stop_reason":
+			"end_turn","content":[{"type":"thinking","thinking":"b"}]}}"#
+			.replace('\n', "");
+		assert_eq!(of(&[&end, &thought]).as_deref(), Some("a\npassed"));
 		assert_eq!(of(&[]), None);
 	}
 

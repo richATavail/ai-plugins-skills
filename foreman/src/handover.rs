@@ -335,19 +335,24 @@ impl Handed {
 		worker::that_ran(read, project, of, self.created_at)
 	}
 
-	/// The worker that ran its job, where it can only be the one.
+	/// The worker that ran its job, where it can only be the one. `whose` is the
+	/// session that has the work, and is no worker.
 	fn worker(
 		&self,
 		read: &Connection,
-		project: &str,
+		(project, session): (&str, &str),
 	) -> Result<Option<Worker>> {
 		Ok(match self.ran(read, project)? {
 			Ran::By(it) => Some(*it),
-			// It was named so where nobody else was on the piece.
-			Ran::Perhaps(all) => all.into_iter().find(|it| {
-				self.agent.is_none() && self.name.as_ref() == Some(&it.name)
-			}),
+			Ran::Perhaps(_) if self.session.as_deref() == Some(session) => None,
+			Ran::Perhaps(all) => all.into_iter().find(|it| self.is_named(it)),
 		})
+	}
+
+	/// Whether it has the name of this worker, which it got where nobody else
+	/// was on the piece, whoever ordered the job.
+	fn is_named(&self, worker: &Worker) -> bool {
+		self.agent.is_none() && self.name.as_ref() == Some(&line(&worker.name))
 	}
 }
 
@@ -433,6 +438,7 @@ pub fn has_told(write: &Connection, ids: &[i64], now: Moment) -> Result<()> {
 /// That the record could not be read or written.
 pub fn news(
 	write: &Connection,
+	home: &Path,
 	whose @ (project, session): (&str, &str),
 	now: Moment,
 ) -> Result<(Vec<String>, Vec<Over>)> {
@@ -453,6 +459,7 @@ pub fn news(
 	has_told(write, &gone, now)?;
 	all.retain(|it| !gone.contains(&it.id));
 	let open = agent::open(write, project)?;
+	let workers = worker::open(write, project)?;
 	let mut nobodys = Vec::new();
 	let mut idle = Vec::new();
 	for it in all.iter().filter(|it| it.notes.is_empty()) {
@@ -460,8 +467,12 @@ pub fn news(
 		if is_settled(write, project, it, &job)? {
 			idle.push(it.id);
 		} else if !is_in_hand(write, project, &it.subject)?
-			&& is_left(it, &job, (&open, &it.ran(write, project)?), now)
-		{
+			&& is_left(
+				it,
+				&job,
+				(&open, &workers, &it.ran(write, project)?),
+				now,
+			) {
 			nobodys.push(it.id);
 		}
 	}
@@ -487,7 +498,12 @@ pub fn news(
 		}
 		over.push(Over {
 			ids: its.iter().map(|(it, _)| it.id).collect(),
-			text: words(write, project, &its, &who(write, whose, &its, now)?)?,
+			text: words(
+				write,
+				(home, whose),
+				&its,
+				&who(write, whose, &its, now)?,
+			)?,
 		});
 	}
 	Ok((news, over))
@@ -538,33 +554,38 @@ fn is_in_hand(
 	let Some(id) = subject.parts().0 else {
 		return Ok(false);
 	};
-	let flow = flow::of(read, project, id)?;
+	let flow = flow::in_hand(read, project, id)?;
 	Ok(flow.is_some_and(|it| it.is_at_work()))
 }
 
 /// Whether nobody will ask for the result of a job whose runner in the terminal
 /// stopped watching, and which nobody left notes for: the agent or the worker
-/// that ran it is gone. Where it is not known which that was, whoever wants the
-/// result has had the time to ask for it.
+/// that ran it is gone. Where it is not known which that was, or a worker is at
+/// work on the piece, which may wait for a job that another ordered, whoever
+/// wants the result has had the time to ask for it.
 fn is_left(
 	it: &Handed,
 	job: &job::Job,
-	(open, ran): (&[agent::Agent], &Ran),
+	(open, workers, ran): (&[agent::Agent], &[Worker], &Ran),
 	now: Moment,
 ) -> bool {
 	let Some(ended_at) = job.ended_at else {
 		return false;
 	};
-	let perhaps = match ran {
-		Ran::By(worker) => return worker.ended_at.is_some(),
-		Ran::Perhaps(all) => all,
-	};
-	if let Some(own) = &it.agent {
-		return !open.iter().any(|agent| agent.id == *own);
+	let has_had_time = now.seconds_since(ended_at) > COLD_AFTER;
+	let piece = it.subject.parts().0;
+	let is_on_it = |worker: &Worker| piece.is_some() && worker.piece == piece;
+	let may_ask = workers.iter().any(is_on_it);
+	if let Ran::By(worker) = ran {
+		return worker.ended_at.is_some() && (!may_ask || has_had_time);
 	}
-	let may_ask = open.iter().any(|agent| agent.began_at <= it.created_at)
-		|| perhaps.iter().any(|worker| worker.ended_at.is_none());
-	!may_ask || now.seconds_since(ended_at) > COLD_AFTER
+	if let Some(own) = &it.agent {
+		return !open.iter().any(|agent| agent.id == *own)
+			&& (!may_ask || has_had_time);
+	}
+	let may_ask =
+		may_ask || open.iter().any(|agent| agent.began_at <= it.created_at);
+	!may_ask || has_had_time
 }
 
 /// The agents that began on a piece since a job for it was handed over, once.
@@ -654,7 +675,7 @@ fn of_code(it: &Handed, job: &job::Job) -> String {
 /// job over itself, and another agent may be on the piece by now.
 fn who(
 	read: &Connection,
-	(project, session): (&str, &str),
+	whose @ (project, session): (&str, &str),
 	its: &[(&Handed, job::Job)],
 	now: Moment,
 ) -> Result<String> {
@@ -666,13 +687,12 @@ fn who(
 		let workers = worker::there_at(read, project, it.created_at)?;
 		had_any |= !workers.is_empty()
 			|| agent::was_any(read, project, it.created_at)?;
-		had_agent |= it.worker(read, project)?.is_some();
+		had_agent |= it.worker(read, whose)?.is_some();
 		let Subject::Piece(id) = it.subject else {
 			// Which agent works for a wave as a whole is not known.
 			continue;
 		};
-		let flow = flow::of(read, project, id)?;
-		if flow.is_some_and(|it| it.state == flow::State::Goes) {
+		if flow::in_hand(read, project, id)?.is_some() {
 			return Ok(format!(
 				"mind that {id} goes through its steps by itself: put nobody \
 				 beside that, and change nothing in its worktree. To go on by \
@@ -688,7 +708,9 @@ fn who(
 				format!("{}, last heard of {ago} ago", worker_words(it))
 			})
 			.collect();
-		had_agent |= workers.iter().any(|it| it.piece == Some(id));
+		// Where it is known who ordered it, no other worker is to blame.
+		had_agent |= it.session.is_none()
+			&& workers.iter().any(|it| it.piece == Some(id));
 		let agents = agent::left_by(read, session)?;
 		at_work.extend(
 			agents
@@ -731,19 +753,42 @@ fn worker_words(it: &Worker) -> String {
 }
 
 /// Who left a job running without notes, and where to read what they did.
-fn left_by(read: &Connection, project: &str, it: &Handed) -> Result<String> {
+fn left_by(
+	read: &Connection,
+	(home, whose @ (project, session)): (&Path, (&str, &str)),
+	(it, job): (&Handed, &job::Job),
+) -> Result<String> {
 	const LEFT: &str = "left it running and did not say what comes next";
-	let Some(worker) = it.worker(read, project)? else {
+	let Some(worker) = it.worker(read, whose)? else {
+		// The name may be that of a worker which was only on the piece.
+		let there = worker::there_at(read, project, it.created_at)?;
+		let is_known = it.session.is_some();
+		if is_known && there.iter().any(|worker| it.is_named(worker)) {
+			let by = if it.session.as_deref() == Some(session) {
+				"this session, or an agent of it,"
+			} else {
+				"another session"
+			};
+			return Ok(format!(
+				"{by} {LEFT}. See what it was for before anything follows."
+			));
+		}
 		let by = line(it.name.as_deref().unwrap_or("whoever ran it"));
 		return Ok(format!(
 			"{by} {LEFT}. See its report before anything follows."
 		));
 	};
-	let report = own::reported_on(read, project, &worker)?;
+	// One from before the job says nothing of it.
+	let report = own::reported_on(read, project, &worker, job.asked_at)?;
 	let then = match report {
 		Some(piece) => format!(
 			"Its report is to be read before anything follows: foreman notes \
 			 {piece} --agents"
+		),
+		None if worker.own.is_none() => format!(
+			"foreman only watches it and keeps no report of it: see what it \
+			 did before anything follows.{}",
+			worker.known_now(read, project, home)?
 		),
 		None if worker.ended_at.is_none() => "It has not reported yet.".into(),
 		None => {
@@ -759,7 +804,7 @@ fn left_by(read: &Connection, project: &str, it: &Handed) -> Result<String> {
 /// That the record could not be read.
 fn words(
 	read: &Connection,
-	project: &str,
+	whose: (&Path, (&str, &str)),
 	its: &[(&Handed, job::Job)],
 	who: &str,
 ) -> Result<String> {
@@ -810,7 +855,7 @@ fn words(
 			text += &format!(
 				"\nThere are no notes on job {}: {}\n",
 				job.id,
-				left_by(read, project, it)?
+				left_by(read, whose, (it, job))?
 			);
 			continue;
 		}

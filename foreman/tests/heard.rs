@@ -275,5 +275,203 @@ fn a_job_is_not_told_of_while_a_step_runs() {
 		told.contains("no notes on job 1: worker 1 \"build\""),
 		"{told}"
 	);
-	assert!(told.contains("no notes on job 2"), "{told}");
+	assert!(
+		told.contains("no notes on job 2: this session, or an agent of it"),
+		"{told}"
+	);
+}
+
+/// Between two steps nothing ends that would say what matters, and what holds
+/// up the next one may take days.
+#[test]
+fn a_job_is_told_of_while_the_next_step_is_held_up() {
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site);
+	leaves_a_job(&site, Some("a0-0000"));
+	let limits = json!([{"kind": "seven_day", "percentUsed": 95,
+		"resetsAt": "2099-01-01T00:00:00Z"}]);
+	site.ask("one", "tick", &json!({"limits": limits}))
+		.expect("it is heard");
+	ends(&site, "a0", "passed");
+	let told = over(&site);
+	assert_eq!(site.file("args.a1"), "", "look is held up");
+	assert!(told.contains("no notes on job 1: worker 1"), "{told}");
+	assert!(told.contains("goes through its steps by itself"), "{told}");
+}
+
+/// The session ran it, so the worker that was on the piece is not to blame, and
+/// its report says nothing of it.
+#[test]
+fn a_job_that_the_session_ran_is_put_on_no_worker() {
+	let site = Site::new();
+	site.set(LET_GO);
+	site.start().expect("it is started");
+	leaves_a_job(&site, Some("one"));
+	ends(&site, "a0", "Done.");
+	let told = over(&site);
+	assert!(told.contains("this session, or an agent of it"), "{told}");
+	assert!(!told.contains("Build it"), "{told}");
+	assert!(
+		told.contains("go on yourself where you handed it"),
+		"{told}"
+	);
+	assert!(!told.contains("report"), "{told}");
+}
+
+/// The same of a job of another chat, which is no worker either.
+#[test]
+fn a_job_that_another_chat_ran_is_put_on_no_worker() {
+	let site = Site::new();
+	site.set(LET_GO);
+	site.start().expect("it is started");
+	leaves_a_job(&site, Some("two"));
+	ends(&site, "a0", "Done.");
+	let told = over(&site);
+	assert!(told.contains("another session left it"), "{told}");
+	assert!(!told.contains("Build it"), "{told}");
+}
+
+/// Whoever ordered a job, the worker on the piece may wait for it, and is given
+/// the time to ask again before anybody is told; and no longer than that.
+#[test]
+fn a_worker_on_the_piece_may_wait_for_the_job_of_another() {
+	for orders in ["one", "a0-0000"] {
+		let site = Site::new();
+		site.set(LET_GO);
+		site.start().expect("it is started");
+		if orders == "one" {
+			leaves_a_job(&site, Some(orders));
+		} else {
+			leaves_a_job(&site, Some(orders));
+			ends(&site, "a0", "Done.");
+			site.news("one");
+			site.start().expect("another is started");
+		}
+		assert_eq!(over(&site), "", "{orders}: it may ask");
+		long_after(&site);
+		let told = over(&site);
+		assert!(told.contains("nobody waited for"), "{orders}: {told}");
+		assert!(told.contains("start no other agent"), "{orders}: {told}");
+	}
+}
+
+/// foreman keeps no report of one that it only watches, and so cannot say that
+/// there is none: it names what it knows, as with its end.
+#[test]
+fn of_a_watched_worker_its_log_and_last_words_are_named() {
+	let site = Site::new();
+	site.set(LET_GO);
+	let mut works = Command::new("sleep").arg("600").spawn().expect("it runs");
+	let log = site.tree.join("w.log");
+	fs::write(&log, "Built.").expect("it is written");
+	let log = log.to_str().expect("it is text");
+	site.says("w0", "My report: two tests fail.");
+	let pid = works.id().to_string();
+	let words = ["worker", "add", "--pid", &pid, "--piece", "W-01"];
+	let more = ["--name", "Watched", "--session", "w0-0000", "--log", log];
+	let (code, said) =
+		foreman(&site, Some("one"), &[&words[..], &more].concat());
+	assert_eq!(code, 0, "{said}");
+	leaves_a_job(&site, Some("w0-0000"));
+	works.kill().expect("it is ended");
+	works.wait().expect("it is over");
+	let told = over(&site);
+	assert!(told.contains("worker 1 \"Watched\" left it"), "{told}");
+	assert!(!told.contains("left no report"), "{told}");
+	assert!(told.contains("two tests fail."), "{told}");
+	assert!(told.contains("w.log"), "{told}");
+}
+
+/// A report from before the job says nothing of it.
+#[test]
+fn a_report_that_is_older_than_the_job_is_not_named() {
+	let site = Site::new();
+	site.set(LET_GO);
+	site.start().expect("it is started");
+	ends(&site, "a0", "First report.");
+	assert!(site.news("one").contains("First report."));
+	site.tell("Now run the checks.").expect("it is told");
+	leaves_a_job(&site, Some("a0-0000"));
+	site.does("a0", "failed");
+	let told = over(&site);
+	assert!(told.contains("It left no report"), "{told}");
+	assert!(!told.contains("--agents"), "{told}");
+}
+
+/// A worker that another session coordinates may order a job for this work, and
+/// that the result came to it helps nobody here.
+#[test]
+fn a_worker_of_other_work_hears_nothing_for_what_it_ordered() {
+	let site = Site::new();
+	site.set(LET_GO);
+	let other = site.ground.worktree("other");
+	let input = json!({"action": "start", "name": "Else", "worktree": other});
+	site.tool("two", "piece", &input).expect("it is started");
+	let input = json!({"action": "start", "piece": "W-02", "name": "Else",
+		"task": "Something else.", "prompt": "You do one piece."});
+	site.tool("two", "worker", &input).expect("it is started");
+	leaves_a_job(&site, Some("a0-0000"));
+	assert_eq!(foreman(&site, Some("a0-0000"), &["wait", "1"]).0, 0);
+	ends(&site, "a0", "Done.");
+	let told = over(&site);
+	assert!(told.contains("that nobody waited for"), "{told}");
+}
+
+/// Has W-01 have landed while its first step runs, and a job fail after that
+/// which the step's worker let go of. `lands` has it land.
+fn fails_after_landing(lands: impl Fn(&Site)) -> Site {
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site);
+	let words = ["run", "--as", "quick", "--piece", "W-01", "--"];
+	let words = [&words[..], &["sh", "-c", "sleep 4; exit 1"]].concat();
+	assert_eq!(foreman(&site, Some("a0-0000"), &words).0, 75);
+	lands(&site);
+	thread::sleep(Duration::from_secs(5));
+	site
+}
+
+/// Nothing looks at the steps of a piece that landed, so its last run may stand
+/// open for good, as one of an older foreman does. That holds up no word of a
+/// failure.
+#[test]
+fn a_piece_that_landed_is_in_nobodys_hand() {
+	let site = fails_after_landing(|site| {
+		site.sql(
+			"UPDATE pieces SET landed_at = (SELECT MAX(asked_at) + 1500
+				FROM jobs), landed_commit = 'abcdef1234', is_told = 1",
+		);
+	});
+	ends(&site, "a0", "passed");
+	let told = over(&site);
+	assert!(told.contains("exit 1"), "{told}");
+	assert!(!told.contains("goes through its steps"), "{told}");
+}
+
+/// Its steps end as it lands, and the session hears how the worker ended that
+/// was at the last, whose line still says that it did.
+#[test]
+fn a_piece_that_lands_ends_its_steps() {
+	let site = fails_after_landing(|site| {
+		let input = json!({"action": "landed", "piece": "W-01",
+			"commit": "HEAD"});
+		site.tool("one", "piece", &input).expect("it is kept");
+	});
+	let count = |what: &str| {
+		rusqlite::Connection::open(site.ground.record())
+			.expect("it opens")
+			.query_row(what, [], |row| row.get::<_, i64>(0))
+			.expect("it counts")
+	};
+	let runs = "SELECT COUNT(*) FROM flow_runs WHERE ended_at IS NULL";
+	assert_eq!(count(runs), 0);
+	assert_eq!(count("SELECT COUNT(*) FROM flows WHERE state = 'goes'"), 0);
+	site.says("a0", "Shall I go on?\npassed");
+	site.does("a0", "blocked");
+	let told = site.ask("one", "tick", &json!({})).expect("it looks");
+	let told = told.to_string();
+	assert!(told.contains("is done after"), "{told}");
+	assert!(!told.contains("waits for the person"), "{told}");
+	assert!(told.contains("exit 1"), "{told}");
 }

@@ -855,19 +855,128 @@ fn a_blocked_worker_without_a_process_has_ended_as_it_said() {
 }
 
 /// What it left running may still change the code, so its step is not over; and
-/// nobody has to answer it.
+/// that may be what waits for a permission, which nobody else would tell of.
 #[test]
-fn a_blocked_worker_that_left_something_running_is_at_work() {
+fn a_blocked_worker_that_left_something_running_waits_for_the_person() {
+	for in_flight in [json!({"tasks": 1}), json!({"tasks": 0, "queued": 1})] {
+		let site = Site::new();
+		site.set(STEPS);
+		go(&site).expect("it goes");
+		let needs = "permission to use Bash";
+		site.keeps("a0", &json!({"needs": needs, "inFlight": in_flight}));
+		ends_as_blocked(&site, "a0", "Which one?\nfailed");
+		let told = news(&site);
+		let words = format!("waits for the person: {needs}");
+		assert!(told.contains(&words), "{in_flight}: {told}");
+		let page = site.tool("one", "state", &json!({})).expect("a page");
+		assert!(page.contains("▶ build"), "{page}");
+		site.keeps("a0", &json!({"inFlight": {"tasks": 0, "queued": 0}}));
+		until(&site, "stopped: build failed");
+	}
+}
+
+/// Claude Code goes by how the words sound, and calls one at work whose report
+/// says that something is still to come. Its last line ends the step at once.
+#[test]
+fn a_worker_whose_turn_is_over_has_ended_though_it_is_called_working() {
+	let site = looked_at();
+	site.is_idle("a1");
+	site.says("a1", "The review is still to come.\n\nfailed");
+	assert_eq!(until(&site, "build mends what look found"), "");
+	assert!(
+		site.file("args.a2")
+			.contains("The review is still to come.")
+	);
+	site.is_idle("a2");
+	site.says("a2", "Waiting on its report.\npassed");
+	assert_eq!(until(&site, "▶ look"), "");
+}
+
+/// It is taken for done only where all says so: what Claude Code keeps, which
+/// may be of another form, and the conversation, whichever was written first.
+#[test]
+fn a_worker_that_may_still_do_something_is_at_work() {
+	let idle =
+		|| json!({"tempo": "idle", "inFlight": {"tasks": 0, "queued": 0}});
+	let with = |key: &str, value: Value| {
+		let mut all = idle();
+		all[key] = value;
+		all
+	};
+	let user = json!({"type": "user", "message":
+		{"content": [{"type": "text", "text": "And the log?"}]}});
+	let tool = json!({"type": "assistant", "message":
+		{"stop_reason": "tool_use",
+			"content": [{"type": "tool_use", "name": "Bash"}]}});
 	let site = Site::new();
 	site.set(STEPS);
 	go(&site).expect("it goes");
-	site.keeps("a0", &json!({"inFlight": {"tasks": 1}}));
-	ends_as_blocked(&site, "a0", "Which one?\nfailed");
+	for (what, kept, more) in [
+		("nothing is kept", Value::Null, None),
+		("no tempo", with("tempo", Value::Null), None),
+		("in its turn", with("tempo", json!("active")), None),
+		("no word of what runs", with("inFlight", Value::Null), None),
+		(
+			"an agent runs",
+			with("inFlight", json!({"tasks": 1, "queued": 0})),
+			None,
+		),
+		(
+			"it is to hear more",
+			with("inFlight", json!({"tasks": 0, "queued": 1})),
+			None,
+		),
+		("a new turn", idle(), Some(user)),
+		("a tool", idle(), Some(tool)),
+	] {
+		site.keeps("a0", &kept);
+		site.said("a0", "It is built.\npassed", 3600);
+		if let Some(more) = more {
+			site.adds("a0", &[more]);
+		}
+		assert_eq!(news(&site) + &news(&site), "", "{what}");
+		let page = site.tool("one", "state", &json!({})).expect("a page");
+		assert!(page.contains("▶ build"), "{what}: {page}");
+	}
+}
+
+/// One that forgot the line goes on no more either. That is said only after a
+/// while, since it may still be about to begin with something.
+#[test]
+fn a_worker_that_forgot_its_line_has_ended_after_five_minutes() {
+	let site = Site::new();
+	site.set(STEPS);
+	go(&site).expect("it goes");
+	site.is_idle("a0");
+	site.said("a0", "Waiting on the report.", 4 * 60);
 	assert_eq!(news(&site) + &news(&site), "");
 	let page = site.tool("one", "state", &json!({})).expect("a page");
 	assert!(page.contains("▶ build"), "{page}");
-	site.keeps("a0", &json!({"inFlight": {"tasks": 0}}));
-	until(&site, "stopped: build failed");
+	site.said("a0", "Waiting on the report.", 5 * 60 + 5);
+	let told = until(&site, "stopped: how build ended is not known");
+	assert!(told.contains("Waiting on the report."), "{told}");
+}
+
+/// One whose process is gone in the middle of its work was cut off, whatever it
+/// had said before; and so was what one had left running.
+#[test]
+fn a_worker_that_was_cut_off_has_not_ended_as_it_said() {
+	for (state, kept) in [
+		(
+			"working",
+			json!({"tempo": "active", "inFlight": {"tasks": 0, "queued": 0}}),
+		),
+		("blocked", json!({"inFlight": {"tasks": 1}})),
+	] {
+		let site = Site::new();
+		site.set(STEPS);
+		go(&site).expect("it goes");
+		site.keeps("a0", &kept);
+		site.says("a0", "It is built.\npassed");
+		site.does("a0", state);
+		fs::remove_file(site.claude().join("there.a0")).expect("it is gone");
+		until(&site, "stopped: the worker of build was stopped");
+	}
 }
 
 /// One that really needs an answer waits for the person: where its last words

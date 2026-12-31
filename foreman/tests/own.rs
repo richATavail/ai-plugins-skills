@@ -149,6 +149,18 @@ fn one_of_no_step_waits_whatever_its_last_line() {
 	assert!(site.start().is_err(), "it is at work");
 }
 
+/// Nor is one done that Claude Code calls working, where foreman asked it for
+/// no such line.
+#[test]
+fn one_of_no_step_works_as_long_as_it_is_said_to() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	site.is_idle("a0");
+	site.said("a0", "It is built.\n\npassed", 3600);
+	assert_eq!(site.news("one"), "");
+	assert!(site.start().is_err(), "it is at work");
+}
+
 /// One goes on when the chat that started it is over, and another chat that
 /// takes the work hears of it.
 #[test]

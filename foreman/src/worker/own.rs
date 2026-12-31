@@ -61,6 +61,11 @@ const UNASKED_MS: i64 = 5 * 60 * 1000;
 /// have it open. What was said stays, and it can go on from there.
 const IDLE_MS: i64 = 10 * 60 * 1000;
 
+/// How long after the end of its turn one that does a step is over where it
+/// never said how that went: Claude Code calls it working, and it might still be
+/// about to begin with something.
+const SILENT_END_MS: i64 = 5 * 60 * 1000;
+
 /// For how long after its beginning one is put into the topic of the ledger that
 /// whoever started it is in: it is there only from its first prompt on.
 const JOINS_MS: i64 = 5 * 60 * 1000;
@@ -109,7 +114,8 @@ pub enum Does {
 	/// It works.
 	Works,
 	/// It waits for the person: for a permission, or an answer. One that does a
-	/// step and said how that went is done, whatever else it asked.
+	/// step, said how that went and has nothing running is done, whatever else
+	/// it asked.
 	Waits,
 	/// It is done with what it was told.
 	Done,
@@ -1096,6 +1102,23 @@ pub fn stop(
 	))
 }
 
+/// Whether nothing speaks against it that one is over which Claude Code has as
+/// `blocked` or `working`: nothing of it runs or is still to reach it. One that
+/// is called working has to be idle too, and all of that has to be written:
+/// another version may keep something else. Whether its turn is over is for its
+/// conversation to say, for this is written before or after it.
+fn may_be_over(state: &str, known: &Value) -> bool {
+	let count = |what: &str| known["inFlight"][what].as_u64();
+	let all = [count("tasks"), count("queued")];
+	match state {
+		"blocked" => all.iter().all(|it| it.unwrap_or(0) == 0),
+		"working" => {
+			known["tempo"] == "idle" && all.iter().all(|it| *it == Some(0))
+		}
+		_ => false,
+	}
+}
+
 /// Brings what is known of these up to date by what Claude Code says; without an
 /// answer all stays as it was.
 pub(super) fn update(
@@ -1173,12 +1196,25 @@ pub(super) fn update(
 		let is_busy = known["inFlight"]["tasks"].as_u64() > Some(0);
 		// Claude Code goes by how its last words sound, also where it said how
 		// its step went; and by the process, which may be gone since.
-		let is_ended = found.is_some_and(|it| it.state == "blocked")
+		let state = found.map_or("", |it| &*it.state);
+		let end = if may_be_over(state, &known)
 			&& flow::is_at_step(read, worker.id)?
-			&& worker.has_said_how(home);
+		{
+			worker.end_of_turn(home)
+		} else {
+			None
+		};
+		let has_said_how =
+			end.as_ref().is_some_and(|(it, _)| flow::has_said_how(it));
+		let is_long_over = state == "working"
+			&& end
+				.and_then(|(_, at)| at)
+				.is_some_and(|at| now.0 - at.0 >= SILENT_END_MS);
 		let does = match does {
-			Does::Waits if is_ended => Does::Done,
-			Does::Stopped if is_ended && !is_busy => Does::Done,
+			Does::Waits | Does::Works | Does::Stopped if has_said_how => {
+				Does::Done
+			}
+			Does::Works if is_long_over => Does::Done,
 			does => does,
 		};
 		own.does = match does {
@@ -1214,15 +1250,10 @@ impl Worker {
 }
 
 impl Worker {
-	/// Whether it ended its turn with the word that says how its step went.
-	fn has_said_how(&self, home: &Path) -> bool {
-		let file = self
-			.claude
-			.as_deref()
-			.and_then(|it| transcript_of(home, it));
-		file.and_then(|it| super::tail(&it))
-			.and_then(|it| super::end_of_turn(&it))
-			.is_some_and(|it| flow::has_said_how(&it))
+	/// What it ended its turn with, and when; `None` while it is in one.
+	fn end_of_turn(&self, home: &Path) -> Option<(String, Option<Moment>)> {
+		let file = transcript_of(home, self.claude.as_deref()?)?;
+		super::end_of_turn(&super::tail(&file)?)
 	}
 
 	/// What one said last, or else what is left on it.
@@ -1257,8 +1288,8 @@ pub(super) fn keep_report(
 	Ok(())
 }
 
-/// The piece on which the report of a worker is kept, where one is: that of one
-/// which was stopped or only watched is not.
+/// The piece on which a report of a worker is kept that is not older than a
+/// moment, where one is: that of one which was stopped or only watched is not.
 ///
 /// # Errors
 /// That it could not be read.
@@ -1266,12 +1297,14 @@ pub(crate) fn reported_on(
 	read: &Connection,
 	project: &str,
 	worker: &Worker,
+	since: Moment,
 ) -> Result<Option<PieceId>> {
 	Ok(read
 		.query_row(
 			"SELECT piece FROM agent_notes WHERE project = ?1 AND agent = ?2
-				AND kind = ?3 AND piece IS NOT NULL ORDER BY id DESC LIMIT 1",
-			params![project, worker.claude, NoteKind::Report.name()],
+				AND kind = ?3 AND at >= ?4 AND piece IS NOT NULL
+			 ORDER BY id DESC LIMIT 1",
+			params![project, worker.claude, NoteKind::Report.name(), since.0],
 			|row| row.get(0).map(PieceId),
 		)
 		.optional()?)

@@ -158,10 +158,18 @@ impl Site {
 
 	/// Has a session say this.
 	pub fn says(&self, id: &str, text: &str) {
+		self.said(id, text, 0);
+	}
+
+	/// Has a session have said this so many seconds ago.
+	pub fn said(&self, id: &str, text: &str, seconds: i64) {
 		let folder = self.home().join(".claude/projects/it");
 		fs::create_dir_all(&folder).expect("it is made");
-		let said = json!({"type": "assistant",
-			"message": {"content": [{"type": "text", "text": text}]}});
+		let at =
+			jiff::Timestamp::now() - jiff::SignedDuration::from_secs(seconds);
+		let said = json!({"type": "assistant", "timestamp": at.to_string(),
+			"message": {"stop_reason": "end_turn",
+				"content": [{"type": "text", "text": text}]}});
 		fs::write(folder.join(format!("{id}-0000.jsonl")), said.to_string())
 			.expect("it is written");
 	}
@@ -177,6 +185,15 @@ impl Site {
 			text += &format!("\n{line}");
 		}
 		fs::write(file, text).expect("it is written");
+	}
+
+	/// Has Claude Code keep of a session that its turn is over and nothing of it
+	/// runs, whatever its list calls that.
+	pub fn is_idle(&self, id: &str) {
+		self.keeps(
+			id,
+			&json!({"tempo": "idle", "inFlight": {"tasks": 0, "queued": 0}}),
+		);
 	}
 
 	/// Has Claude Code keep this of a session beside its list.
