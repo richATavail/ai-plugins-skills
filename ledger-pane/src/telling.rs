@@ -27,8 +27,12 @@ pub struct Given {
 
 /// Takes the questions that wait for a chat and that it has not been told, the
 /// oldest first, and notes them as told to it: those written to it, and of the
-/// others those of its topic, and those of none. One that another open chat was given is left to that. There are
-/// none where the ledger has another form than this program's.
+/// others those of its topic, and those of none. One that another open chat was
+/// given is left to that, unless nobody uses that chat. There are none for a
+/// chat that nobody uses ([`Chat::is_attended`]), and none where the ledger has
+/// another form than this program's.
+///
+/// [`Chat::is_attended`]: chats::Chat::is_attended
 ///
 /// # Errors
 /// That the ledger cannot be read or written.
@@ -51,6 +55,10 @@ pub fn take(
 	let mut open = chats::open_in(database, project);
 	let own = open.iter().position(|one| one.id == chat);
 	let own = own.map(|at| open.swap_remove(at));
+	if own.as_ref().is_some_and(|own| !own.is_attended) {
+		return Ok(Vec::new());
+	}
+	open.retain(|one| one.is_attended);
 	let gets_for = |id: &str| {
 		id == chat || own.as_ref().is_some_and(|own| own.gets_for(id))
 	};

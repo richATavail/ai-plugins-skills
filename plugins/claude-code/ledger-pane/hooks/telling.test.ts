@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { Question } from '../types'
-import { dueFor, newFrom, readSign, toldText, waitsFor } from './telling.ts'
+import { dueFor, isAnothers, newFrom, readSign, toldText, waitsFor } from './telling.ts'
 import type { ChatSign } from './telling.ts'
 
 const AT = '2026-10-22T12:00:00.000Z'
@@ -24,7 +24,7 @@ const question = (overrides: Partial<Question> = {}): Question => ({
   closedAt: null,
   ...overrides,
 })
-const chat = (id: string, overrides: Partial<ChatSign> = {}): ChatSign => ({ id, project: '/work/app', at: 0, carries: [], topic: 'T-0001', used: 5, leads: false, since: null, ...overrides })
+const chat = (id: string, overrides: Partial<ChatSign> = {}): ChatSign => ({ id, project: '/work/app', at: 0, carries: [], topic: 'T-0001', used: 5, leads: false, since: null, attended: true, ...overrides })
 
 describe('which chat gets a question', () => {
   const me = chat('me')
@@ -82,6 +82,25 @@ describe('which chat gets a question', () => {
     expect(isDue({ toldTo: 'other', isTold: true })).toBe(true)
   })
 
+  test('is never one in the background that nobody has come to', () => {
+    const worker = chat('worker', { used: 9, leads: true, attended: false })
+    expect(isDue({}, [worker])).toBe(true)
+    expect(isAnothers(me, [worker], question())).toBe(false)
+    // What it was told goes to one that the person uses, though it is open.
+    expect(isDue({ toldTo: 'worker', isTold: true }, [worker])).toBe(true)
+    expect(isDue({ toldTo: 'worker', isTold: false }, [worker])).toBe(true)
+    expect(newFrom(question({ toldTo: 'worker', told: 1 }), chat('me', { since: AT }), new Set())).toBe(0)
+    // It is due nothing itself, whatever it was told or was written to it.
+    for (const one of [{}, { toldTo: 'worker', isTold: true }, { chat: 'worker' }]) expect(isDue(one, [], worker, ['Q-4KD2'])).toBe(false)
+    expect(waitsFor(question(), worker, [], new Map())).toContain('a chat that the person uses, not for you')
+    expect(waitsFor(question({ chat: 'worker' }), worker, [], new Map())).toContain('a chat that the person uses, not for you')
+    // One written to it waits for it alone.
+    expect(isDue({ chat: 'worker' }, [worker])).toBe(false)
+    // A plugin that does not say has its chat count as used.
+    expect(isDue({}, [chat('other', { used: 9, attended: null })])).toBe(false)
+    expect(isDue({}, [], chat('me', { attended: null }))).toBe(true)
+  })
+
   test('may look one up and have it, or is told for whom it waits', () => {
     const names = new Map([['T-0001', 'export']])
     const whose = (overrides: Partial<Question>, others: readonly ChatSign[] = [], own: ChatSign = me) => waitsFor(question(overrides), own, others, names)
@@ -95,11 +114,12 @@ describe('which chat gets a question', () => {
 
   test('is told by its sign, while that is new and whole', () => {
     const text = JSON.stringify({ project: '/work/app', at: 1_000, carries: ['x'], topic: 'T-0001', used: 5, leads: true, since: AT })
-    expect(readSign('a', text, 50_000)).toEqual({ id: 'a', project: '/work/app', at: 1_000, carries: ['x'], topic: 'T-0001', used: 5, leads: true, since: AT })
+    expect(readSign('a', text, 50_000)).toEqual({ id: 'a', project: '/work/app', at: 1_000, carries: ['x'], topic: 'T-0001', used: 5, leads: true, since: AT, attended: null })
     expect(readSign('a', text, 101_000)).toBeNull()
     expect(readSign('a', '{', 1_000)).toBeNull()
     // From a plugin that tells no more than that it is open.
-    expect(readSign('a', '{"project":"/work/app","at":1000}', 1_000)).toMatchObject({ used: null, leads: false, topic: null, since: null })
+    expect(readSign('a', '{"project":"/work/app","at":1000}', 1_000)).toMatchObject({ used: null, leads: false, topic: null, since: null, attended: null })
+    expect(readSign('a', '{"project":"/work/app","at":1000,"attended":false}', 1_000)).toMatchObject({ attended: false })
   })
 })
 

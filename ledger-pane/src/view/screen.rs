@@ -716,6 +716,7 @@ impl LedgerScreen {
 				one.id == now.id
 					&& one.carries == now.carries
 					&& one.is_used == now.is_used
+					&& one.is_attended == now.is_attended
 			});
 		// One may record its first item later.
 		if is_same && known.iter().all(|it| it.session.is_some()) {

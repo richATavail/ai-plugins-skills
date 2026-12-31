@@ -45,6 +45,10 @@ pub struct Chat {
 	///
 	/// [`Item::created_at`]: crate::item::Item::created_at
 	pub since: Option<String>,
+	/// Whether the person uses it. One that works in the background, and that
+	/// they have not come to, is given no question and keeps none from the
+	/// others. An older plugin does not say, and its chat counts as used.
+	pub is_attended: bool,
 }
 
 impl Chat {
@@ -75,6 +79,9 @@ struct Sign {
 	/// See [`Chat::since`].
 	#[serde(default)]
 	since: Option<String>,
+	/// See [`Chat::is_attended`].
+	#[serde(default)]
+	attended: Option<bool>,
 	/// When it was written, in milliseconds since 1970.
 	at: u64,
 }
@@ -110,6 +117,7 @@ pub fn open_in(database: &Path, project: &str) -> Vec<Chat> {
 				leads: sign.leads,
 				works: sign.works,
 				since: sign.since,
+				is_attended: sign.attended.unwrap_or(true),
 			})
 		})
 		.collect();
@@ -142,5 +150,23 @@ mod tests {
 		let open = open_in(&database, "/work/app");
 		assert_eq!(open.len(), 1);
 		assert!(open[0].gets_for("one") && !open[0].gets_for("old"));
+	}
+
+	#[test]
+	fn a_chat_counts_as_used_unless_its_sign_says_otherwise() {
+		let folder = tempfile::TempDir::new().expect("a folder");
+		let database = folder.path().join("ledger.db");
+		let chats = folder.path().join(FOLDER);
+		fs::create_dir(&chats).expect("it is made");
+		let now = SystemTime::now().duration_since(UNIX_EPOCH);
+		let now = now.expect("a clock").as_millis();
+		let is_attended = |more: &str| {
+			let text = format!(r#"{{"project":"/work/app","at":{now}{more}}}"#);
+			fs::write(chats.join("one.json"), text).expect("it is written");
+			open_in(&database, "/work/app")[0].is_attended
+		};
+		assert!(is_attended(""));
+		assert!(is_attended(r#","attended":true"#));
+		assert!(!is_attended(r#","attended":false"#));
 	}
 }

@@ -402,6 +402,12 @@ has the links in their sentences, and shows under the mouse where each leads.
 along with the next message in the chat, or once the chat has been idle for two minutes, answers in the ledger, and you find it there
 after a compaction and in another session too. A question that begins with `!` goes to it at once, also while it works.
 
+A session in the background (`claude --bg`, or one you sent there with `/bg`) gets no question until you have come to it: typed
+something in its prompt, written to it from your phone, opened it in an app or answered in its pane. So what you write reaches a chat
+that you use, and not a worker that another chat or program started; where none is open, it waits. A session you have typed in counts
+as yours until it ends, and may then get a question before another chat does. Decisions are not affected: you are told of
+those that a background session asks, and your answer goes to the session that asked.
+
 On a question, `r` replies to the answer, as in a thread, `e` edits your last message as long as no agent has it (it is held back meanwhile), `c` closes it, `!` makes it urgent or takes that back, and `p` makes a bead of it after a
 `y`. Only you can close one. In a project's view `n` makes a topic, so press `l` first there.
 [Which chat gets it](../../../ledger-pane/README.md#ask-the-agent-something-for-later), and the same list in a terminal.

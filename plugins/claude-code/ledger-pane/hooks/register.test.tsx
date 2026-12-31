@@ -2871,6 +2871,39 @@ describe('answering a decision from the pane', () => {
     await ui.unmount()
   })
 
+  // What such a chat asked reaches nobody else who could act on the answer.
+  test('a chat in the background that nobody has come to is sent the answers to what it asked, and reminded', async ($, on) => {
+    const ledger = waiting('one', 'two')
+    const { clock } = lookingAt(on, ledger, { env: { CLAUDE_JOB_DIR: '/home/pat/.claude/jobs/3f0c12ab' } })
+    const seen = promptBox(on)
+    await start($)
+    await clock.advance(LOOK_MS)
+    expect(said(seen)).toEqual(['one+two'])
+    await begin($)
+    await end($)
+    await clock.advance(LOOK_MS)
+    await begin($)
+    await end($)
+    await clock.advance(LOOK_MS)
+    expect(seen.submitted).toHaveLength(2)
+    expect(seen.submitted[1]?.text).toContain('D-A9Z6')
+  })
+
+  test('who answers in the pane of a chat in the background has come to it', async ($, on) => {
+    const signs: [string, string][] = []
+    const { clock } = lookingAt(on, waiting(), { env: { CLAUDE_JOB_DIR: '/home/pat/.claude/jobs/3f0c12ab' }, signs })
+    promptBox(on)
+    await start($)
+    const ui = await expandedPane($)
+    const attended = () => signs.filter(([path]) => path.includes('/chats/')).map(([, text]) => (JSON.parse(text) as { attended: boolean }).attended)
+    await clock.advance(LOOK_MS)
+    expect(attended()).toEqual([false])
+    await ui.press({ key: OPTION_B })
+    await clock.advance(LOOK_MS)
+    expect(attended()).toEqual([false, true])
+    await ui.unmount()
+  })
+
   // Saved before it is sent, so that nothing that stops it can lose it.
   test('an option Claude Code will not take waits, and the person is told so', async ($, on) => {
     const ledger = waiting()
@@ -5084,6 +5117,13 @@ describe('a notification on the phone', () => {
     expect(pushed.length).toBe(1)
   })
 
+  test('of what a chat in the background asks the person is told as well', async ($, on) => {
+    const { clock, pushed } = await asking($, on, () => AWAY, undefined, undefined, { env: { CLAUDE_JOB_DIR: '/home/pat/.claude/jobs/3f0c12ab' } })
+    expect((await callLedger($, { action: 'open', title: 'a' })).result).toContain('PushNotification')
+    await clock.advance(62_000)
+    expect(pushed).toHaveLength(1)
+  })
+
   // The person's own condition: sending one must never hold Claude up.
   test('Claude goes on while one is never answered', async ($, on) => {
     const { clock, pushed } = await asking($, on, () => new Promise(() => undefined))
@@ -5851,7 +5891,7 @@ describe('the questions for the agent in the pane', () => {
   }
 
   /** Opens the pane at the questions, with this one in the ledger; what is written of it is not carried out. */
-  const listed = async ($: Engine, on: On, held: Record<string, unknown> = waiting, bd: (argv: readonly string[]) => string | Promise<string> = () => 'ws-9\n') => {
+  const listed = async ($: Engine, on: On, held: Record<string, unknown> = waiting, bd: (argv: readonly string[]) => string | Promise<string> = () => 'ws-9\n', env: Record<string, string> = {}) => {
     mock.clock(on)
     const toasts: string[] = []
     on('ui.toast', (_$, e) => {
@@ -5865,6 +5905,9 @@ describe('the questions for the agent in the pane', () => {
         return sql.startsWith('UPDATE questions') ? '[{"id":"Q-4KD2"}]' : unasked(sql)
       },
       bd,
+      undefined,
+      undefined,
+      { files: {}, env },
     )
     await start($)
     const ui = await openPane($)
@@ -5891,6 +5934,18 @@ describe('the questions for the agent in the pane', () => {
     // Back at the items, the same key is there too.
     await ui.press({ key: 'switch-questions' })
     expect(await ui.find({ key: 'ask-agent' })).toBeDefined()
+    await ui.unmount()
+  })
+
+  test('in the background nobody is told that this chat gets one, until somebody has come to it', async ($, on) => {
+    const { toasts, ui } = await listed($, on, waiting, undefined, { CLAUDE_JOB_DIR: '/home/pat/.claude/jobs/3f0c12ab' })
+    await ui.press({ key: 'ask-agent' })
+    await type($, 'Why?')
+    expect(toasts.at(-1)).toContain('A chat of this project gets it')
+    await $.session.attach({ surface: 'desktop', clientId: 'desktop-2' })
+    await ui.press({ key: 'ask-agent' })
+    await type($, 'And how?')
+    expect(toasts.at(-1)).toContain('This chat gets it')
     await ui.unmount()
   })
 
@@ -6368,6 +6423,99 @@ describe('the questions for the agent, given to it', () => {
     await turn.ends()
     await wait(140)
     expect(submitted).toHaveLength(2)
+  })
+
+  describe('in the background', () => {
+    const env = { CLAUDE_JOB_DIR: '/home/pat/.claude/jobs/3f0c12ab' }
+    /** The chat's own last sign, among the files written. */
+    const last = (signs: [string, string][]): object => JSON.parse(signs.filter(([path]) => path === signOf('s1')).at(-1)?.[1] ?? '{}')
+    /** What `claude --bg` begins it with, which Claude Code says was typed. */
+    const begin = ($: Engine) => $.prompt.submit({ text: 'Build it.', origin: { kind: 'composer' } } as never)
+    /** The person types a letter in the prompt box. */
+    const type = ($: Engine) => $.prompt.edit({ origin: { kind: 'composer' }, text: '', cursor: 0, start: 0, end: 0, inputText: 'a' } as never)
+
+    test('a chat that nobody has come to is given nothing, and says so', async ($, on) => {
+      const signs: [string, string][] = []
+      const { came, chat, submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001' }, { id: 'Q-0002', isUrgent: 1 }], undefined, env, { signs })
+      await begin($)
+      await turn.begins()
+      await wait(20)
+      await turn.ends()
+      await wait(300)
+      await $.prompt.submit({ text: 'It landed.', origin: { kind: 'task-notification' } } as never)
+      expect([submitted, came]).toEqual([[], []])
+      expect(last(signs)).toMatchObject({ used: null, attended: false })
+      expect((await callQuery($, { id: 'Q-0001' })).result).toContain('a chat that the person uses, not for you')
+      expect(chat.rows.map(one => one.toldTo ?? null)).toEqual([null, null])
+    })
+
+    test('it is given what waits once the person types there', async ($, on) => {
+      on('prompt.edit', (_$, e) => ({ text: e.text + e.inputText, cursor: 1 }))
+      const signs: [string, string][] = []
+      const { submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env, { signs })
+      await begin($)
+      await turn.begins()
+      await turn.ends()
+      await wait(140)
+      expect(submitted).toEqual([])
+      expect(await type($)).toMatchObject({ text: 'a' })
+      await wait(4)
+      expect(submitted).toHaveLength(1)
+      expect(last(signs)).toMatchObject({ used: expect.any(Number), attended: true })
+    })
+
+    test('it is given it with a message from the phone, or once an app has attached', async ($, on) => {
+      const { came, chat } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env)
+      await $.prompt.submit({ text: 'And now?', origin: { kind: 'bridge' } } as never)
+      expect(came).toHaveLength(1)
+      // The next chat after a /clear is one that nobody has come to yet.
+      await $.session.end({ reason: 'clear', sessionId: 's1' } as never)
+      chat.id = 's2'
+      chat.rows.push({ id: 'Q-0002' })
+      chat.wrote += 1
+      await begin($)
+      expect(came).toHaveLength(1)
+      await $.session.attach({ surface: 'desktop', clientId: 'desktop-2' })
+      await begin($)
+      expect(came).toHaveLength(2)
+    })
+
+    test('loaded again, it goes on as the person’s', async ($, on) => {
+      const { sign, submitted, wait } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env)
+      sign('s1', { used: 1, attended: true })
+      await start($)
+      await wait(140)
+      expect(submitted).toHaveLength(1)
+    })
+
+    test('loaded again before its first turn, it is still the person’s', async ($, on) => {
+      const { came, sign } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env)
+      sign('s1', { used: null, attended: true })
+      await start($)
+      await begin($)
+      expect(came).toHaveLength(1)
+    })
+
+    test('a sign of an older plugin does not make it the person’s', async ($, on) => {
+      const { sign, submitted, wait } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env)
+      sign('s1', { used: 1 })
+      await start($)
+      await wait(300)
+      expect(submitted).toEqual([])
+    })
+  })
+
+  test('a chat in the background keeps none from this one', async ($, on) => {
+    const { chat, sign, submitted, turn, wait } = await waiting($, on, [{ id: 'Q-0001' }, { id: 'Q-0002', toldTo: 's9', isTold: 1 }])
+    await turn.begins()
+    await turn.ends()
+    for (let at = 0; at < 3; at += 1) {
+      sign('s9', { leads: true, used: null, attended: false })
+      await wait(50)
+    }
+    expect(submitted).toHaveLength(1)
+    expect(submitted[0]).toContain('2 questions')
+    expect(chat.rows.map(one => one.toldTo)).toEqual(['s1', 's1'])
   })
 
   test('loaded again, the plugin goes on from the sign it gave', async ($, on) => {

@@ -1853,6 +1853,13 @@ impl State {
 				.any(|it| it.gets_for(item.raiser.as_str()))
 	}
 
+	/// The open chats that the person uses. What they write goes to none in the
+	/// background that they have not come to, but for the answers to what that
+	/// one asked itself.
+	pub(crate) fn used_chats(&self) -> impl Iterator<Item = &Chat> {
+		self.chats.iter().filter(|it| it.is_attended)
+	}
+
 	/// How a chat is named for the person: its ledger session, and the topic
 	/// that is in.
 	pub(crate) fn chat_name(&self, session: Option<&str>) -> String {
@@ -1884,9 +1891,10 @@ impl State {
 		if !self.is_left(&item) {
 			return;
 		}
-		if self.chats.is_empty() {
+		if self.used_chats().next().is_none() {
 			self.say(
-				"No Claude chat is open in this project to give it to.",
+				"No Claude chat that you use is open in this project to give \
+				 it to.",
 				true,
 			);
 			return;
@@ -1907,7 +1915,7 @@ impl State {
 			id: item.id,
 			all,
 			is_all: false,
-			chats: self.chats.iter().take(9).cloned().collect(),
+			chats: self.used_chats().take(9).cloned().collect(),
 		}));
 	}
 
@@ -2465,6 +2473,44 @@ mod tests {
 			.unwrap_or_else(|| panic!("no row {name}"));
 		state.close();
 		state.saw(state.seen);
+	}
+
+	/// An open chat of this ID.
+	fn chat(id: &str, is_attended: bool) -> Chat {
+		Chat {
+			id: id.to_owned(),
+			session: None,
+			carries: Vec::new(),
+			is_used: is_attended,
+			used_at: 0,
+			leads: false,
+			works: Some(false),
+			since: None,
+			is_attended,
+		}
+	}
+
+	/// An answer reaches such a chat all the same, so its own decisions are not
+	/// left; but nobody else's is given to it.
+	#[test]
+	fn a_chat_in_the_background_is_given_no_decision_but_keeps_its_own() {
+		let mut state = view();
+		pick(&mut state, "D-1");
+		state.chats = vec![chat("chat", false)];
+		let item = state.item().expect("it is selected").clone();
+		assert!(!state.is_left(&item));
+		state.chats = vec![chat("worker", false)];
+		assert!(state.is_left(&item));
+		tap(&mut state, 'g');
+		assert!(!matches!(state.mode, Mode::Giving(_)));
+		state.chats.push(chat("theirs", true));
+		tap(&mut state, 'g');
+		let Mode::Giving(giving) = &state.mode else {
+			panic!("it is asked which chat gets it");
+		};
+		let ids: Vec<&str> =
+			giving.chats.iter().map(|it| it.id.as_str()).collect();
+		assert_eq!(ids, ["theirs"]);
 	}
 
 	/// The name of the selected row.

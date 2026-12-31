@@ -4,8 +4,9 @@ ledger-pane keeps the decisions and tickets waiting on you when you work with AI
 
 - **Claude now sends the notification that a decision waits.** Those that the plugin sent did not reach the phone. Claude is asked to send it as it records the decision. If it did not, it is woken for it a minute later, once, if the decision still waits, you wrote nothing in the chat and you are not at the terminal. This costs a little usage, and a turn where Claude has to be woken. As before, you need Remote Control and "Push when Claude decides" in Claude Code's `/config`, and `/ledger notifications off` turns them off. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/ledger-pane/README.md#being-told-on-your-phone).
 - **`/ledger notifications` says of each** whether Claude was asked, sent it or was woken for it, what Claude Code answered, and whether it was let go.
+- **Your questions no longer go to a worker in the background.** A session started with `claude --bg`, such as foreman's workers, could be given a question you had put down, and the chat you use heard nothing of it. Now such a session gets none until you have typed something in it, written to it from your phone, or opened it in an app. A thread that a worker was given goes to the chat you use, with all that was said on it. Your answers to decisions still go to the session that asked. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/ledger-pane/README.md#asking-claude-something-for-later).
 
-After the update, type `/reload-plugins` in every open chat.
+After the update, type `/reload-plugins` in every open chat, and open the view anew. A background session that still runs an older version goes on taking questions until it has ended or loaded the plugin again.
 
 **New in 3.15.1**
 

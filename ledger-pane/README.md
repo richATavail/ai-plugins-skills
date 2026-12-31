@@ -61,7 +61,7 @@ your editor's own terminal: Zed, VS Code and the JetBrains IDEs each have one.
 | `x` | Lets go of what `m` took up, which then stays where it was |
 | `b` | Begins a batch: what you answer is held, and no agent sees it. Pressed again, it sends all of it, in every project |
 | `w` | Takes back the answer held to the selected decision, or, on a project, topic or session, all those in it, after a `y` |
-| `g` | Gives the selected decision, or all of its chat's, to an open chat of the project, with the answers that wait. It is there when the Claude chat that asked is closed |
+| `g` | Gives the selected decision, or all of its chat's, to an open chat of the project that you use, with the answers that wait. It is there when the Claude chat that asked is closed |
 | Esc | Goes back a step: out of the details, then up; back to foreman where that opened the view |
 | `u`, Backspace | Goes up at once |
 | `>`, `<` | Goes to the next tab, or the one before: all, decisions, beads, or other tickets |
@@ -142,6 +142,9 @@ until you close it.
 - **Which chat:** one that is open in the question's topic. Of several, the one whose agents work for it, else the one you
   used last. With none open, the next one there. The field and each question say who gets it, and
   whether that chat works now; Tab in the field changes the topic.
+- **Not a session in the background** (`claude --bg`) that you have not come to, such as a worker that another chat started:
+  it gets questions only once you have typed something in it, written to it from your phone, or opened it in an app. The answer to a decision that such a
+  session asked still goes to it.
 - **To write to one chat,** pick that chat in [foreman's view](../plugins/claude-code/foreman/README.md#several-chats-in-one-project)
   (`T`) and press `n`: it goes to that one, whatever topic it is in. If that chat is closed, the thread waits until it is open again,
   or `g` on the thread has it go by its topic. When the chat's work goes to another in foreman, so do its threads, but one that it
