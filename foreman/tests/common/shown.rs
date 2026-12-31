@@ -203,6 +203,11 @@ impl Shown {
 				return text;
 			}
 			std::thread::sleep(Duration::from_millis(1500));
+			// That may have been said to an earlier key.
+			self.settle();
+			if self.text().contains(wanted) {
+				continue;
+			}
 			self.press(key);
 		}
 	}

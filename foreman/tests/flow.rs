@@ -253,7 +253,7 @@ fn the_person_sees_it_stops_it_and_has_it_go_on() {
 	let mut shown = Shown::of(&site.ground, (128, 44), None);
 	shown.see("by itself · step 1 of 3");
 	shown.click("Retry it");
-	shown.press_for("\r", "▶ build  · quick  · look");
+	shown.see("▶ build  · quick  · look");
 	shown.click("by itself · step 1 of 3");
 	shown.press_for("x", "Have W-01 not go on by itself");
 	shown.press_for("y", "stopped: you stopped it in the view");

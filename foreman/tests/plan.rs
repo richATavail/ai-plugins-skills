@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::{fs, path::PathBuf, thread};
+use std::{fs, path::PathBuf};
 
 use common::{Ground, commit, git};
 use foreman::ask;
@@ -1743,7 +1743,7 @@ fn a_closed_list_takes_no_other_answer() {
 		)
 	};
 	step("close", "D-7KQ2").expect("they said so");
-	thread::sleep(std::time::Duration::from_millis(5));
+	std::thread::sleep(std::time::Duration::from_millis(5));
 	let mut all = vec![
 		("D-2222", "Does Index go into 1.0?", "No, leave it out"),
 		("D-3333", "Which color has the button?", "Blue"),
