@@ -5,6 +5,7 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 **New in 0.14.2**
 
 - **The state page no longer tells a worker that your questions are its to answer.** It says that they wait for the session that you use, whoever asks for the page. With ledger-pane 3.15.2 a worker in the background is not given them, nor can it answer one.
+- **foreman gives your questions only to a session that is known to be yours.** It passes them on when something landed, and a worker that had begun a moment before could get one. Now a session that the ledger does not know of yet gets none from foreman; the ledger gives them to it a little later, if you use it.
 
 After the update, type `/reload-plugins` in every open chat, and open the view anew.
 

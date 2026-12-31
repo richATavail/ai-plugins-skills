@@ -86,6 +86,16 @@ struct Sign {
 	at: u64,
 }
 
+/// Whether any chat ever gave a sign beside this ledger. None did where the
+/// plugin never ran, as with foreman alone; then nothing says who uses which
+/// chat. Where that cannot be told, one may have.
+#[must_use]
+pub fn ever_signed(database: &Path) -> bool {
+	database
+		.parent()
+		.is_some_and(|it| it.join(FOLDER).try_exists().unwrap_or(true))
+}
+
 /// The chats that are open in a project, by the ledger they use, without their
 /// ledger sessions. One whose file cannot be read is left out.
 #[must_use]

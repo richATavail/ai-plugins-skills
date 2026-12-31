@@ -183,10 +183,11 @@ fn a_chat_takes_what_waits_for_it_once() {
 	let now = now.expect("a clock").as_millis();
 	let sign = format!(r#"{{"project":"{ROOT}","at":{now}}}"#);
 	fs::write(signs.join("one.json"), &sign).expect("it is written");
+	fs::write(signs.join("two.json"), &sign).expect("it is written");
 	assert_eq!(take("two").0, Vec::<String>::new());
 	fs::remove_file(signs.join("one.json")).expect("it is gone");
 	assert_eq!(take("two").0, [ids[1].clone()]);
-	fs::write(signs.join("two.json"), sign).expect("it is written");
+	fs::write(signs.join("one.json"), sign).expect("it is written");
 	// Written on, it is told again: whole, as the chat does not say what it
 	// still has.
 	held.ledger()
@@ -258,6 +259,48 @@ fn a_chat_that_nobody_uses_takes_none_and_keeps_none() {
 	assert_eq!(take("worker"), (false, vec![]));
 	sign_with(&held, "worker", r#","attended":true"#);
 	assert_eq!(take("worker").1, [0]);
+}
+
+/// One without a sign may be a worker that has just begun: it is given nothing
+/// until its sign says otherwise, and nothing is noted as told to it.
+#[test]
+fn a_chat_that_gave_no_sign_yet_takes_none() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	let id = put(&mut ledger, "Why?");
+	let take = |chat: &str| {
+		let taken = telling::take(&held.path, ROOT, chat).expect("it reads");
+		taken.len()
+	};
+	sign(&held, "one");
+	assert_eq!(take("worker"), 0);
+	// Nor where its last sign is from before the computer slept.
+	let chats = held.path.with_file_name("chats");
+	let old = format!(r#"{{"project":"{ROOT}","at":1,"attended":true}}"#);
+	fs::write(chats.join("worker.json"), old).expect("it is written");
+	assert_eq!(take("worker"), 0);
+	// Nor where every other chat has gone, and taken its sign along.
+	for chat in ["one", "worker"] {
+		let file = chats.join(format!("{chat}.json"));
+		fs::remove_file(file).expect("it is gone");
+	}
+	assert_eq!(take("worker"), 0);
+	let one = all(&mut ledger).remove(0);
+	assert_eq!((one.id, one.told_to), (id, None));
+	// It is still there once the chat says that the person uses it.
+	sign_with(&held, "worker", r#","attended":true"#);
+	assert_eq!(take("worker"), 1);
+}
+
+/// With foreman alone no chat signs, and the person's questions go out still.
+#[test]
+fn where_no_chat_ever_signed_one_is_given_what_waits() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	put(&mut ledger, "Why?");
+	assert!(!held.path.with_file_name("chats").exists());
+	let taken = telling::take(&held.path, ROOT, "one").expect("it reads");
+	assert_eq!(taken.len(), 1);
 }
 
 /// The person picked the chat it is for, which says more than the topic.

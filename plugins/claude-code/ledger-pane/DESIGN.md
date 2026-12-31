@@ -214,7 +214,16 @@ ledger Enter on an open question leads to that row, and `n` on foreman's board b
   and counts as no. As `used` says nothing there, the sign has the time of the last turn in `lastTurn` too,
   for this chat alone: without it a chat forgot that it had turns and what it was told, and once the person
   typed there it was given nothing at a pause. The terminal view says of a chat without a turn that a question
-  comes with its next message. Once the process is started anew, it is unattended until they type again. Answers to decisions,
+  comes with its next message.
+  Whoever types `/clear` or resumes another chat there is there, so a process that they came to stays theirs until it
+  ends; started anew, it is unattended until they come again. An app that stays attached is not attached anew when the
+  plugin is loaded again, so the surfaces are asked for then: any but the terminal, which a session in the background has
+  too, shows the person. The sign says that they came at once and not at the next look: a reload before that forgot it.
+  The program that gives questions for foreman (`telling.rs`) knows a chat by its sign alone, and gives one without a
+  current sign nothing: it may be a worker that began a moment ago. The chat gets them from the plugin, at its next message
+  or pause. Only where no chat ever signed, so where there is no folder of signs, does it give them without one: with
+  foreman alone nobody else would. Where the plugin ran once and is gone, the folder stays, and foreman gives none.
+  Answers to decisions,
   the reminder of those left open and the notifications go by the chat that asked, and so do reach a
   worker: nobody else could act on them. When it is closed they wait for it, or go to another by `g` (§5.6).
 - One that the person wrote to a certain chat goes to that one alone, whatever topic either is in.

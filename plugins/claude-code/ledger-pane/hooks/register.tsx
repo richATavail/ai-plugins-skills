@@ -285,7 +285,8 @@ let isInteractive = false
 // Whether this process works in the background (`isInBackground`), and whether
 // the person has come to its chat: typed in its prompt box, written from the
 // phone, attached an app, or answered in the pane. Until they do, the chat is
-// given none of their questions (`isUnattended`).
+// given none of their questions (`isUnattended`). Then it is theirs until the
+// process ends, through a `/clear` and a resume too: whoever does that is there.
 let isBackground = false
 let hasCome = false
 // Whether the pane lets the terminal's own background show through: the
@@ -334,6 +335,9 @@ let isLooking = false
 // The last sign this chat gave of being open, the project of its root, and
 // what else it said there.
 let signed: { id: string; root: string; project: string; at: number; more: string } | null = null
+// The latest writing of that sign, for the next to wait on: an older one that
+// ended later would undo it.
+let signing: Promise<unknown> = Promise.resolve()
 // What the chat is to a question of the person's: when its last turn began and
 // when it ended, whether agents have worked for it, and its topic. Null for a
 // chat nobody has used yet, and while a turn runs.
@@ -1169,6 +1173,18 @@ const isInBackground = async ($: EngineInterface): Promise<boolean> => ((await $
 const isUnattended = (): boolean => isBackground && !hasCome
 
 /**
+ * Notes that the person has come to this chat. The first time a chat in the
+ * background says so in its sign at once: loaded again before the next look, the
+ * plugin would take it for one that nobody uses. Not waited for, and it never
+ * fails, as it hangs on what the person does.
+ */
+function noteCome($: EngineInterface): void {
+  if (hasCome) return
+  hasCome = true
+  if (isBackground) void renewSign($).catch((error: unknown) => $.ui.log(`ledger-pane: saying that the person came: ${String(error)}`, { to: 'debug' }))
+}
+
+/**
  * Acts on the person's answer to the topic question: the ledger session is
  * filed under the topic named, made when the project has none of that
  * name; null leaves it in Unsorted. An archived topic is not attached to.
@@ -1922,7 +1938,7 @@ async function saveAnswer($: EngineInterface, decision: AsRead, answer: store.Se
  */
 async function sendAtOnce($: EngineInterface): Promise<void> {
   isInteractive = true
-  hasCome = true
+  noteCome($)
   // A look may have begun before the press, and is soon over unless it waits for a turn to end.
   if (sending !== null) await Promise.race([sending, $.clock.sleep(SENT_WITHIN_MS)])
   isHeldBack = false
@@ -3093,8 +3109,16 @@ async function giveSign($: EngineInterface): Promise<void> {
   if (!isNew && signed?.more === more && at - (signed?.at ?? 0) < SIGN_MS) return
   const root = await rootOf($)
   const project = signed !== null && signed.root === root ? signed.project : (await projectAt($, root)).root
-  signed = { id, root, project, at, more }
-  await $.fs.write(`${signs(dbPath)}/${id}.json`, JSON.stringify({ project, at, carries, ...about }))
+  const before = signed
+  const own = { id, root, project, at, more }
+  signed = own
+  try {
+    await $.fs.write(`${signs(dbPath)}/${id}.json`, JSON.stringify({ project, at, carries, ...about }))
+  } catch (error) {
+    // It is not said yet: the next look tries again.
+    if (signed === own) signed = before
+    throw error
+  }
   if (!isNew) return
   // Those of chats that ended without a word, as when the computer went off.
   for (const file of await $.fs.list(signs(dbPath))) {
@@ -3102,10 +3126,21 @@ async function giveSign($: EngineInterface): Promise<void> {
   }
 }
 
-/** Forgets what was known of the chat the pane was beside: another begins, or the plugin was loaded again. */
+/** Gives the sign once the one before is written, so that the newest stands. */
+function renewSign($: EngineInterface): Promise<void> {
+  const given = signing.then(() => giveSign($))
+  signing = given.catch(() => undefined)
+
+  return given
+}
+
+/**
+ * Forgets what was known of the chat the pane was beside: another begins, or
+ * the plugin was loaded again. That the person has come stays (`hasCome`).
+ */
 function leaveChat(): void {
   usedAt = quietSince = ownTopic = keepsSince = asked = null
-  hasLed = isCompacted = hasCome = false
+  hasLed = isCompacted = false
   lost.clear()
 }
 
@@ -3304,7 +3339,7 @@ async function look($: EngineInterface, timer: Timer): Promise<void> {
     seeToWaiting($, files)
     await holdBack($)
     seeToAsked($, files)
-    await giveSign($)
+    await renewSign($)
   } catch (error) {
     $.ui.log(`ledger-pane: looking for changes to the ledger: ${String(error)}`, { to: 'debug' })
   } finally {
@@ -3802,8 +3837,11 @@ export const register: Register = (on, options) => {
 
       return next(e)
     }
-    // A desktop app or a phone may have been attached since before the plugin was loaded again.
-    isInteractive = e.isInteractive || (await isAdapterChat($)) || (await $.session.surfaces()).length > 0
+    // A desktop app or a phone may have been attached since before the plugin was loaded again, and is not attached anew.
+    hasCome = false
+    const surfaces = await $.session.surfaces()
+    if (surfaces.some(surface => surface !== 'terminal')) hasCome = true
+    isInteractive = e.isInteractive || surfaces.length > 0 || (await isAdapterChat($))
     isBackground = await isInBackground($)
     await $.command.register({ name: 'ledger', description: 'Show or hide the ledger of decisions and tickets, by project, topic and session, print the open decisions here (decisions, decisions all), be told on your phone when one waits (notifications on, off), or turn it off or on (off, on)' })
     await $.command.register({ name: 'ledger-background', description: 'Switch the ledger pane between an opaque and a transparent background for this session' })
@@ -3867,7 +3905,7 @@ export const register: Register = (on, options) => {
     // A spare may have read the ledger long ago.
     if (!isInteractive) void reload($).then(() => noteBatch($)).catch(() => undefined)
     isInteractive = true
-    hasCome = true
+    noteCome($)
     keepLooking($)
     if (untold.size > 0) keepTelling($)
 
@@ -3876,8 +3914,8 @@ export const register: Register = (on, options) => {
 
   // How the person shows in a chat in the background: a terminal that is attached
   // to one raises nothing. This runs on every key, so it waits for nothing.
-  on('prompt.edit', (_$, e, next) => {
-    hasCome = true
+  on('prompt.edit', ($, e, next) => {
+    noteCome($)
 
     return next(e)
   })
@@ -3979,7 +4017,7 @@ export const register: Register = (on, options) => {
   on('prompt.submit', async ($, e, next) => {
     if (dbPath === null) return next(e)
     // What is typed at the computer has shown in the prompt box already.
-    if (e.origin?.kind === 'bridge' || e.origin?.kind === 'slack-ping') hasCome = true
+    if (e.origin?.kind === 'bridge' || e.origin?.kind === 'slack-ping') noteCome($)
     // Whoever writes here has seen what was asked before.
     if (isFromPerson(e.origin)) callOff($, [...new Set([...untold.keys(), ...beingTold, ...(woken?.ids ?? [])])], 'you wrote in the chat')
     let context: string[] = []

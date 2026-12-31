@@ -29,8 +29,9 @@ pub struct Given {
 /// oldest first, and notes them as told to it: those written to it, and of the
 /// others those of its topic, and those of none. One that another open chat was
 /// given is left to that, unless nobody uses that chat. There are none for a
-/// chat that nobody uses ([`Chat::is_attended`]), and none where the ledger has
-/// another form than this program's.
+/// chat that nobody uses ([`Chat::is_attended`]), nor for one that has no
+/// current sign, unless no chat ever signed ([`chats::ever_signed`]). And there
+/// are none where the ledger has another form than this program's.
 ///
 /// [`Chat::is_attended`]: chats::Chat::is_attended
 ///
@@ -55,7 +56,12 @@ pub fn take(
 	let mut open = chats::open_in(database, project);
 	let own = open.iter().position(|one| one.id == chat);
 	let own = own.map(|at| open.swap_remove(at));
-	if own.as_ref().is_some_and(|own| !own.is_attended) {
+	// One without a sign may be one in the background that has just begun. It
+	// signs within seconds, and is given what waits at its next pause.
+	let is_used = own
+		.as_ref()
+		.map_or_else(|| !chats::ever_signed(database), |own| own.is_attended);
+	if !is_used {
 		return Ok(Vec::new());
 	}
 	open.retain(|one| one.is_attended);

@@ -85,6 +85,8 @@ type Machine = {
   stating?: () => Promise<void>
   // What this chat wrote of being open, by path, in the order it did.
   signs?: [path: string, text: string][]
+  // What the plugin wrote to the log.
+  logged?: string[]
   // What the host says it runs on; without this, a Mac.
   machine?: { sysname: string; machine: string }
   // What the ledger's program says of a folder's project, which is asked on Windows.
@@ -127,7 +129,10 @@ function world(
   const files = new Set(Object.keys(machine.files))
   on('session.start', (_$, e) => ({ cwd: e.cwd }))
   on('session.attach', (_$, e) => ({ clientId: e.clientId }))
-  on('ui.log', () => ({ value: undefined }))
+  on('ui.log', (_$, e) => {
+    machine.logged?.push(String(e.text))
+    return { value: undefined }
+  })
   on('session.id', () => ({ value: machine.id?.() ?? 's1' }))
   on('session.cwd', () => ({ value: machine.cwd?.() ?? rootOf() }))
   // The host reads the repository the shell is in, wherever the root is.
@@ -6791,20 +6796,19 @@ describe('the questions for the agent, given to it', () => {
       expect(last(signs)).toMatchObject({ used: expect.any(Number), attended: true })
     })
 
-    test('it is given it with a message from the phone, or once an app has attached', async ($, on) => {
-      const { came, chat } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env)
+    test('it is given it with a message from the phone', async ($, on) => {
+      const { came } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env)
       await $.prompt.submit({ text: 'And now?', origin: { kind: 'bridge' } } as never)
       expect(came).toHaveLength(1)
-      // The next chat after a /clear is one that nobody has come to yet.
-      await $.session.end({ reason: 'clear', sessionId: 's1' } as never)
-      chat.id = 's2'
-      chat.rows.push({ id: 'Q-0002' })
-      chat.wrote += 1
+    })
+
+    test('it is given it once an app has attached', async ($, on) => {
+      const { came } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env)
       await begin($)
-      expect(came).toHaveLength(1)
+      expect(came).toEqual([])
       await $.session.attach({ surface: 'desktop', clientId: 'desktop-2' })
       await begin($)
-      expect(came).toHaveLength(2)
+      expect(came).toHaveLength(1)
     })
 
     test('a message from Slack makes it the person’s too', async ($, on) => {
@@ -6847,6 +6851,101 @@ describe('the questions for the agent, given to it', () => {
       await start($)
       await begin($)
       expect(came).toHaveLength(1)
+    })
+
+    test('an app that was there before the plugin was loaded again shows the person', async ($, on) => {
+      const { sign, submitted, wait } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env, { surfaces: ['terminal', 'desktop'] })
+      sign('s1', { used: 1 })
+      await start($)
+      await wait(140)
+      expect(submitted).toHaveLength(1)
+    })
+
+    test('a terminal alone does not show the person', async ($, on) => {
+      const { came } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env, { surfaces: ['terminal'] })
+      await begin($)
+      expect(came).toEqual([])
+    })
+
+    for (const reason of ['clear', 'resume']) {
+      test(`after a ${reason} it is the person's still, and a worker is one still`, async ($, on) => {
+        on('prompt.edit', (_$, e) => ({ text: e.text + e.inputText, cursor: 1 }))
+        const { came, chat } = await waiting($, on, [{ id: 'Q-0001' }], undefined, env)
+        const goesOn = async (id: string) => {
+          await $.session.end({ reason, sessionId: chat.id } as never)
+          chat.id = id
+          chat.wrote += 1
+        }
+        await goesOn('s2')
+        await begin($)
+        expect(came).toEqual([])
+        await type($)
+        await goesOn('s3')
+        await begin($)
+        expect(came).toHaveLength(1)
+      })
+    }
+
+    /** Each way in which the person comes, but for the pane's. */
+    const ways: [string, ($: Engine) => Promise<unknown>][] = [
+      ['types', type],
+      ['writes from the phone', $ => $.prompt.submit({ text: 'And now?', origin: { kind: 'bridge' } } as never)],
+      ['attaches an app', $ => $.session.attach({ surface: 'desktop', clientId: 'desktop-2' })],
+    ]
+    for (const [way, come] of ways) {
+      test(`its sign says so at once when the person ${way}`, async ($, on) => {
+        on('prompt.edit', (_$, e) => ({ text: e.text + e.inputText, cursor: 1 }))
+        const signs: [string, string][] = []
+        const { clock, wait } = await waiting($, on, [], undefined, env, { signs })
+        await wait(4)
+        expect(last(signs)).toMatchObject({ attended: false })
+        const count = signs.length
+        await come($)
+        await clock.settle()
+        expect(last(signs)).toMatchObject({ attended: true })
+        await type($)
+        await clock.settle()
+        expect(signs).toHaveLength(count + 1)
+      })
+    }
+
+    test('a sign that is being written does not undo the one that says so', async ($, on) => {
+      on('prompt.edit', (_$, e) => ({ text: e.text + e.inputText, cursor: 1 }))
+      const signs: [string, string][] = []
+      let go = (): void => undefined
+      let held: Promise<void> | null = new Promise(done => (go = done))
+      // The first to be written takes long.
+      const touching = async (path: string, doing: string): Promise<void> => {
+        if (doing !== 'write' || path !== signOf('s1') || held === null) return
+        const first = held
+        held = null
+        await first
+      }
+      const { clock, wait } = await waiting($, on, [], undefined, env, { signs, touching })
+      await wait(4)
+      await type($)
+      await clock.settle()
+      go()
+      await clock.settle()
+      expect(last(signs)).toMatchObject({ attended: true })
+    })
+
+    test('a sign that cannot be written keeps no key from the prompt box', async ($, on) => {
+      on('prompt.edit', (_$, e) => ({ text: e.text + e.inputText, cursor: 1 }))
+      const signs: [string, string][] = []
+      const logged: string[] = []
+      let isFull = false
+      const touching = (path: string): Promise<void> => (isFull && path === signOf('s1') ? Promise.reject(new Error('disk full')) : Promise.resolve())
+      const { clock, wait } = await waiting($, on, [], undefined, env, { signs, touching, logged })
+      await wait(4)
+      isFull = true
+      expect(await type($)).toMatchObject({ text: 'a' })
+      await clock.settle()
+      expect(last(signs)).toMatchObject({ attended: false })
+      expect(logged.filter(text => text.includes('saying that the person came'))).toHaveLength(1)
+      isFull = false
+      await wait(4)
+      expect(last(signs)).toMatchObject({ attended: true })
     })
 
     test('a sign of an older plugin does not make it the person’s', async ($, on) => {
