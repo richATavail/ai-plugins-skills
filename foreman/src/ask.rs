@@ -1037,7 +1037,7 @@ impl Asking {
 			 action go_on has it go on",
 			if begins {
 				"the step that was just beginning is ended as soon as it is \
-				 there: until then nobody else can be started on it"
+				 there"
 			} else {
 				"nobody works on it"
 			}
@@ -2472,21 +2472,23 @@ impl Asking {
 		let mut said = String::new();
 		match call.step.as_deref() {
 			None | Some("show") => {}
-			Some(step @ ("close" | "open")) => {
+			Some("open") => {
+				return refused(
+					"only the person opens a closed list again, with c in the \
+					 plan of foreman's view. For single rows ask them in the \
+					 ledger, by a decision that names the release and the rows",
+				);
+			}
+			Some("close") => {
 				let id = wanted(
 					call.decision.clone(),
 					"the decision by which the person said so",
 				)?;
 				let decision = self.decision(&id)?;
 				let answer = release::yes_of(&decision, &name)?;
-				let list = if step == "close" {
-					release::List::Closed
-				} else {
-					release::List::Open
-				};
 				let write = self.store.write()?;
 				let plan = plan::current(&write, &project, &sessions)?;
-				let how = (list, Some(&decision));
+				let how = (release::List::Closed, Some(&decision));
 				let whose = (&*project, &plan);
 				release::set_list(&write, whose, &name, how, now)?;
 				write.commit()?;

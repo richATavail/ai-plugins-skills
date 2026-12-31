@@ -498,3 +498,67 @@ fn an_older_program_cannot_end_one() {
 	site.does("a0", "done");
 	assert!(site.news("one").contains("is done after "));
 }
+
+/// Where telling it one thing fails, what was kept meanwhile is told next.
+#[test]
+fn a_kept_text_outlives_a_telling_that_failed() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	site.does("a0", "done");
+	site.news("one");
+	fs::write(site.claude().join("slow.--resume"), "2").expect("it is written");
+	thread::scope(|scope| {
+		let first = scope.spawn(|| site.tell("One."));
+		thread::sleep(Duration::from_millis(900));
+		site.tell("Two.").expect("it is kept");
+		// It has a process again, so Claude Code would start a copy.
+		fs::write(site.claude().join("there.a0"), "").expect("it is there");
+		first.join().expect("it ran").expect_err("it did not go on");
+	});
+	site.news("one");
+	site.news("one");
+	assert_eq!(site.file("told.a0"), "Two.");
+}
+
+/// That a text did not reach it is told, whatever it is told in between.
+#[test]
+fn it_is_told_what_did_not_reach_it() {
+	let site = Site::new();
+	site.start().expect("it is started");
+	site.tell("One.").expect("it is kept");
+	site.does("a0", "done");
+	site.set("on = false");
+	assert_eq!(site.news("one"), "");
+	site.set("on = true");
+	site.tell("Two.").expect("it is told, or kept");
+	site.news("one");
+	site.news("one");
+	assert_eq!(site.file("told.a0"), "Two.");
+	site.does("a0", "done");
+	let news = site.news("one");
+	assert!(news.contains("was not told"), "{news}");
+	assert!(news.contains("One."), "{news}");
+	// Once is enough.
+	site.tell("Three.").expect("it is told");
+	site.does("a0", "done");
+	let news = site.news("one");
+	assert!(news.contains("is done after "), "{news}");
+	assert!(!news.contains("One."), "{news}");
+}
+
+/// Whoever starts one while the computer sleeps does not end it when a look
+/// found it at work first.
+#[test]
+fn one_that_was_found_first_goes_on() {
+	let site = Site::new();
+	fs::write(site.claude().join("slow.agents"), "3").expect("it is written");
+	thread::scope(|scope| {
+		let first = scope.spawn(|| site.start());
+		thread::sleep(Duration::from_millis(1200));
+		site.waits_long_enough();
+		site.news("one");
+		first.join().expect("it ran").expect("it is started");
+	});
+	assert_eq!(site.at_work(), 1);
+	assert_eq!(calls(&site, "stop"), 0);
+}

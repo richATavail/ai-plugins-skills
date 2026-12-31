@@ -546,11 +546,26 @@ pub fn stop_running(
 	id: PieceId,
 	now: Moment,
 ) -> Result<bool> {
+	let settings = Settings::of(at.0, Path::new(at.1));
 	let write = store.write()?;
-	let flow = of(&write, at.1, id)?;
-	let Some(run) = flow.as_ref().and_then(Flow::running) else {
+	let Some(flow) = of(&write, at.1, id)? else {
 		return Ok(false);
 	};
+	let Some(mut run) = flow.running().cloned() else {
+		return Ok(false);
+	};
+	if run.worker.is_none() && run.job.is_none() {
+		// Whoever ordered its job may be gone.
+		let looked = Looked {
+			home: at.0,
+			project: at.1,
+			settings,
+			piece: piece::find(&write, at.1, id)?,
+			flow,
+			now,
+		};
+		run.job = looked.job_since(&write, &run)?;
+	}
 	close(&write, run.id, Outcome::Unknown, "it was stopped", now)?;
 	write.commit()?;
 	end(store, at, id, (run.worker, run.job), now)?;
@@ -1280,7 +1295,11 @@ pub fn tend_one(
 		if let Err(why) = done {
 			let why = clip(&why.to_string(), 600);
 			let of = of(&write, project, id)?;
-			if of.is_some_and(|it| it.state == State::Goes) {
+			if of.as_ref().is_some_and(|it| it.state == State::Goes) {
+				// What runs all the same is no step any more: its end is told.
+				if let Some(run) = of.as_ref().and_then(Flow::running) {
+					close(&write, run.id, Outcome::Unknown, &why, now)?;
+				}
 				let state = (State::Stopped, Some(&*why));
 				set(&write, project, id, state, false, now)?;
 			}

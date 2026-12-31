@@ -623,8 +623,13 @@ pub fn launch(
 				return Ok(false);
 			};
 			let name = called(ready.piece.id, &ready.name);
+			let is_late = why.to_string().contains(link::TOO_LONG);
 			let whose = (&*ready.folder, &*name, now);
 			let Some(it) = unnoted(store.read(), &listed, whose)? else {
+				if is_late {
+					// It may still come.
+					return Ok(false);
+				}
 				give_up(store, id, now)?;
 				return Err(why);
 			};
@@ -646,7 +651,7 @@ pub fn launch(
 		}
 	};
 	let begun = begun.filter(|it| !it.is_empty());
-	settle(store, home, settings, (id, &job, begun.as_deref()))?;
+	settle(store, home, settings, (id, &job, begun.as_deref()), None)?;
 	Ok(true)
 }
 
@@ -663,7 +668,8 @@ fn give_up(store: &mut Store, id: i64, now: Moment) -> Result<()> {
 }
 
 /// Notes that one that was started, or told something, is at work now; or ends
-/// it, where somebody stopped it meanwhile.
+/// it, where somebody stopped it meanwhile. `notice` is what whoever coordinates
+/// has still to hear of it.
 ///
 /// # Errors
 /// That it was stopped.
@@ -672,17 +678,25 @@ fn settle(
 	home: &Path,
 	settings: &Settings,
 	(id, job, claude_session): (i64, &str, Option<&str>),
+	notice: Option<&str>,
 ) -> Result<()> {
 	let now = Moment::now();
 	let write = store.write()?;
 	let is_at_work = write.execute(
 		"UPDATE workers SET state = 'works', claude = COALESCE(?2, claude),
-			seen_at = ?3, said = NULL, turn = turn + 1
+			seen_at = ?3, said = ?4, turn = turn + 1
 		 WHERE id = ?1 AND state = 'begins'",
-		params![id, claude_session, now.0],
+		params![id, claude_session, now.0, notice],
 	)? > 0;
+	// A look may have found it at work first, as after the computer slept.
+	let is_found = write.query_row(
+		"SELECT ended_at IS NULL AND state IN ('works', 'waits')
+			OR state = 'done' FROM workers WHERE id = ?1",
+		[id],
+		|row| row.get::<_, bool>(0),
+	)?;
 	write.commit()?;
-	if is_at_work {
+	if is_at_work || is_found {
 		return Ok(());
 	}
 	claude(home, settings, home, &["stop", job])?;
@@ -851,6 +865,8 @@ pub fn tell(
 		open_piece(&write, project, &piece.to_string())?;
 		assert_free(&write, project, piece)?;
 	}
+	let notice = notice(&write, id)?;
+	let notice = notice.as_deref();
 	// From here on it is at work for all that look, and nobody else starts one
 	// or tells it something beside this.
 	write.execute(
@@ -858,18 +874,23 @@ pub fn tell(
 			state = 'begins', needs = NULL, waits_told_at = NULL, seen_at = ?2,
 			silence_told_at = NULL, said = ?3, said_at = ?2, is_there = 1,
 			to_say = NULL, turn = turn + 1 WHERE id = ?1",
-		params![id, now.0, cut_off(text)],
+		params![id, now.0, cut_off(text, notice)],
 	)?;
 	write.commit()?;
-	let told = go_on(store, (home, project), &settings, (&worker, text), now);
+	let whose = (home, project);
+	let what = (text, notice);
+	let told = go_on(store, whose, &settings, (&worker, what), now);
 	if let Err(why) = told {
-		// Whoever wanted it told hears it now.
+		// Whoever wanted it told hears it now. What came meanwhile is handed over
+		// next: it is not over before that.
 		let write = store.write()?;
 		write.execute(
-			"UPDATE workers SET ended_at = ?2, told_at = ?2, state = ?3,
-				said = NULL, is_done = ?4, turn = turn + 1
+			"UPDATE workers SET state = ?3, said = ?5, is_done = ?4,
+				ended_at = CASE WHEN to_say IS NULL THEN ?2 END,
+				told_at = CASE WHEN to_say IS NULL AND ?5 IS NULL THEN ?2 END,
+				turn = turn + 1
 			 WHERE id = ?1 AND state = 'begins'",
-			params![id, now.0, own.does.word(), worker.is_done],
+			params![id, now.0, own.does.word(), worker.is_done, notice],
 		)?;
 		write.commit()?;
 		return Err(why);
@@ -877,13 +898,29 @@ pub fn tell(
 	Ok(format!("worker {id} \"{name}\" goes on with that"))
 }
 
+/// How it begins that a text may not have reached one.
+const CUT_OFF: &str = "foreman was cut off while it told it something";
+
+/// How it begins that a text did not.
+const NOT_TOLD: &str = "it was not told what was kept for it";
+
 /// What stands on one while it is told something, and stays there where whoever
-/// tells it is cut off.
-fn cut_off(text: &str) -> String {
-	format!(
-		"foreman was cut off while it told it something, so see whether that \
-		 reached it: \"{text}\""
-	)
+/// tells it is cut off. `notice` is what stood there and nobody heard yet.
+fn cut_off(text: &str, notice: Option<&str>) -> String {
+	let before = notice.map_or_else(String::new, |it| format!("{it} Then "));
+	format!("{before}{CUT_OFF}, so see whether that reached it: \"{text}\"")
+}
+
+/// What stands on one of a text that did not reach it, or may not have, as long
+/// as whoever coordinates did not hear of it.
+fn notice(write: &Connection, id: i64) -> Result<Option<String>> {
+	let said: Option<String> = write.query_row(
+		"SELECT said FROM workers WHERE id = ?1 AND told_at IS NULL
+			UNION ALL SELECT NULL LIMIT 1",
+		[id],
+		|row| row.get(0),
+	)?;
+	Ok(said.filter(|it| it.contains(CUT_OFF) || it.contains(NOT_TOLD)))
 }
 
 /// Has one that is done go on with a text. It is noted as beginning already.
@@ -895,7 +932,7 @@ fn go_on(
 	store: &mut Store,
 	(home, project): (&Path, &str),
 	settings: &Settings,
-	(worker, text): (&Worker, &str),
+	(worker, (text, notice)): (&Worker, (&str, Option<&str>)),
 	now: Moment,
 ) -> Result<()> {
 	let folder = worker.folder.as_ref().map_or(home, Path::new);
@@ -926,11 +963,15 @@ fn go_on(
 			};
 			let it = all.iter().find(|it| it.id == own.job);
 			if it.is_none_or(|it| it.does().is_over()) {
+				if why.to_string().contains(link::TOO_LONG) {
+					// It may still go on: a later look finds out.
+					return Ok(());
+				}
 				return Err(why);
 			}
 		}
 	}
-	settle(store, home, settings, (worker.id, &own.job, None))?;
+	settle(store, home, settings, (worker.id, &own.job, None), notice)?;
 	let write = store.write()?;
 	let on = (worker.piece, None);
 	happened::note(&write, project, on, now, "worker told", text)?;
@@ -1040,8 +1081,13 @@ pub(super) fn update(
 			if let Some(it) = unnoted(read, &listed, whose)? {
 				own.job.clone_from(&it.id);
 			} else {
-				own.does = Does::Failed;
-				worker.said = Some(NEVER.into());
+				// Whoever stopped it is not to see it begun anew.
+				if own.does == Does::Ends {
+					own.does = Does::Stopped;
+				} else {
+					own.does = Does::Failed;
+					worker.said = Some(NEVER.into());
+				}
 				worker.own = Some(own);
 				continue;
 			}
@@ -1077,12 +1123,16 @@ pub(super) fn update(
 }
 
 impl Worker {
+	/// Whether somebody began something with it of which it is not known what
+	/// came of it, whether they are still at it or gone.
+	pub(super) fn is_between(&self) -> bool {
+		self.own.as_ref().is_some_and(|own| own.does.is_between())
+	}
+
 	/// Whether somebody is starting it, stopping it as it starts, or telling it
 	/// something, who alone knows how it does.
 	pub(super) fn is_begun_by_somebody(&self, now: Moment) -> bool {
-		let own = self.own.as_ref();
-		own.is_some_and(|own| own.does.is_between())
-			&& now.0 - self.seen_at.0 < BEGINS_MS
+		self.is_between() && now.0 - self.seen_at.0 < BEGINS_MS
 	}
 }
 
@@ -1172,12 +1222,16 @@ pub fn tend(
 		else {
 			continue;
 		};
+		// One before it may have taken a while.
+		let now = Moment::now();
 		let write = store.write()?;
+		let notice = notice(&write, worker.id)?;
+		let notice = notice.as_deref();
 		let is_mine = write.execute(
 			"UPDATE workers SET to_say = NULL, state = 'begins', seen_at = ?3,
 				said = ?4, said_at = ?3, turn = turn + 1
 			 WHERE id = ?1 AND turn = ?5 AND to_say = ?2 AND ended_at IS NULL",
-			params![worker.id, text, now.0, cut_off(text), own.turn],
+			params![worker.id, text, now.0, cut_off(text, notice), own.turn],
 		)? > 0;
 		write.commit()?;
 		if !is_mine {
@@ -1185,16 +1239,16 @@ pub fn tend(
 		}
 		let told = assert_may(home, &settings, now).and_then(|()| {
 			let whose = (home, project);
-			go_on(store, whose, &settings, (worker, text), now)
+			go_on(store, whose, &settings, (worker, (text, notice)), now)
 		});
 		if let Err(why) = told {
 			// It is over with the next look, and whoever coordinates hears
 			// that this did not reach it.
 			let write = store.write()?;
-			let words = format!(
-				"it was not told what was kept for it: {why}. That was: \
-				 \"{text}\""
-			);
+			let before =
+				notice.map_or_else(String::new, |it| format!("{it} Then "));
+			let words =
+				format!("{before}{NOT_TOLD}: {why}. That was: \"{text}\"");
 			write.execute(
 				"UPDATE workers SET said = ?2, said_at = ?3, state = ?4,
 					turn = turn + 1 WHERE id = ?1 AND state = 'begins'",

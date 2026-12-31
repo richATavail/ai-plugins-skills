@@ -412,10 +412,55 @@ fn a_worker_that_nobody_noted_is_stopped_too() {
 	assert_eq!((started(&site), site.at_work()), (1, 1));
 	site.waits_long_enough();
 	for _ in 0..4 {
+		// It works on meanwhile.
+		site.says("a0", "I am at it.");
 		news(&site);
 	}
 	assert_eq!((started(&site), site.at_work()), (2, 1));
 	assert!(site.file("calls").contains("stop a0"));
+}
+
+/// One that somebody stopped is not begun anew, also where it never began.
+#[test]
+fn a_stopped_step_is_not_begun_anew() {
+	let site = Site::new();
+	site.set(STEPS);
+	starts_slowly(&site, "2");
+	fs::write(site.claude().join("refuses"), "").expect("it is written");
+	site.cut_off("tool", &going());
+	fs::remove_file(site.claude().join("refuses")).expect("it is gone");
+	let stop = json!({"action": "stop", "worker": 1});
+	site.tool("one", "worker", &stop).expect("it is heard");
+	site.waits_long_enough();
+	until(&site, "stopped: the worker of build was stopped");
+	assert_eq!(started(&site), 1);
+}
+
+/// The job of a step whose starter was cut off ends with the piece.
+#[test]
+fn a_job_that_nobody_noted_is_stopped_too() {
+	let site = Site::new();
+	site.set(
+		"on = true
+[workflows.code]
+steps = [\"quick\"]
+[steps.quick]
+command = \"sleep 30; test -e done.txt\"
+",
+	);
+	go(&site).expect("it goes");
+	site.sql("UPDATE flow_runs SET job = NULL; UPDATE flows SET busy_at = 1");
+	piece(&site, &json!({"action": "stop", "piece": "W-01"})).expect("it is");
+	let begun = Instant::now();
+	loop {
+		let page = site.tool("one", "state", &json!({"piece": "W-01"}));
+		let page = page.expect("a page");
+		if page.contains("quick checks: ended") || page.contains("stopped by") {
+			break;
+		}
+		assert!(begun.elapsed() < Duration::from_secs(20), "{page}");
+		thread::sleep(Duration::from_millis(200));
+	}
 }
 
 /// Where none was started, the step is begun anew, and what others run on the

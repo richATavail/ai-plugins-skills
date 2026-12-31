@@ -107,6 +107,10 @@ pub(crate) fn has_plugin(home: &Path, name: &str) -> bool {
 	home.join(format!(".claude/{name}")).is_dir() || of_any()
 }
 
+/// How it is said that a program was ended since it took too long. What it was
+/// asked for may have been done all the same.
+pub(crate) const TOO_LONG: &str = "it took longer than";
+
 /// What a command prints, given `patience` to do it.
 ///
 /// # Errors
@@ -143,7 +147,7 @@ pub(crate) fn said(
 				let _ = child.kill();
 				let _ = child.wait();
 				return Err(format!(
-					"it took longer than {} seconds",
+					"{TOO_LONG} {} seconds",
 					patience.as_secs()
 				));
 			}

@@ -220,7 +220,7 @@ that you have to tell the session.
 - **`c` in a release closes its list,** or opens it again. While it is open, the session changes it too. Once it is closed, the session has to
   ask you, in the ledger, before anything goes in or out, also as a part of a row that is in it. Its question has to name the release and
   the rows, and only an answer that begins with "yes" counts, given after the list was closed: foreman does not guess what other words mean.
-  Your answer stays with the row.
+  Your answer stays with the row. Only you open a closed list again.
 - **"Build and release version 1.0" approves the list as it is closed,** that one release and nothing after it. If the list is still open, the
   session shows it to you and asks once.
 - **A small fault that is mended on the way** needs no question. The release lists it under "Also mended". New features are always asked about.

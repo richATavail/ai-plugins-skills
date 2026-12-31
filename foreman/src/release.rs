@@ -370,12 +370,6 @@ fn is_named_in(text: &str, name: &str) -> bool {
 		})
 }
 
-/// Whether the question of a decision or one of its choices has a name in it.
-fn names(decision: &Decision, is_in: impl Fn(&str) -> bool) -> bool {
-	let mut asked = [&decision.title].into_iter().chain(&decision.options);
-	asked.any(|it| is_in(it))
-}
-
 /// What the person answered to a decision by which they had the list of a release
 /// closed, opened or changed. Only a yes counts: foreman cannot read what other
 /// words mean, and says so in place of guessing.
@@ -387,10 +381,14 @@ pub fn yes_of(decision: &Decision, release: &str) -> Result<String> {
 	let (answer, _) = approval::answered(decision)?;
 	let id = line(&decision.id);
 	let name = release.to_lowercase();
-	if !names(decision, |it| is_named_in(&it.to_lowercase(), &name)) {
+	let asked = [&*decision.title, answer];
+	if !asked
+		.iter()
+		.any(|it| is_named_in(&it.to_lowercase(), &name))
+	{
 		return refused(format!(
-			"{id} does not name {}, neither in its question nor in its \
-			 choices: ask the person about that release",
+			"{id} does not name {}, neither in its question nor in the \
+			 answer: ask the person about that release",
 			line(release)
 		));
 	}
@@ -413,17 +411,21 @@ pub fn yes_of(decision: &Decision, release: &str) -> Result<String> {
 }
 
 /// Refuses a decision that does not name a row which it is to put into a closed
-/// list, or take out: by its title, its label or its number.
+/// list, or take out: by its title, its label or its number. Where the answer
+/// names rows, only those are meant, and not all that the question names.
 fn assert_names(decision: &Decision, plan: &Plan, row: &Row) -> Result<()> {
-	let title = row.title.to_lowercase();
-	let number = format!("{}.{}", plan.id, row.number);
-	let label = row.label.as_deref().unwrap_or_default();
-	let is_in = |text: &str| {
+	let is_in = |text: &str, row: &Row| {
+		let title = row.title.to_lowercase();
+		let number = format!("{}.{}", plan.id, row.number);
+		let label = row.label.as_deref().unwrap_or_default();
 		is_named_in(&text.to_lowercase(), &title)
 			|| is_named_in(text, &number)
 			|| is_named_in(text, label)
 	};
-	if names(decision, is_in) {
+	let (answer, _) = approval::answered(decision)?;
+	let is_choice = plan.rows.iter().any(|it| is_in(answer, it));
+	let asked = if is_choice { answer } else { &decision.title };
+	if is_in(asked, row) {
 		return Ok(());
 	}
 	refused(format!(
@@ -536,6 +538,43 @@ pub enum List {
 	Open,
 }
 
+/// Refuses to close a list by a decision that the person settled before it was
+/// opened again, or before a row of it was added or changed: they did not see it
+/// as it is.
+fn assert_as_answered(
+	read: &Connection,
+	(project, plan): (&str, &Plan),
+	name: &str,
+	decision: &Decision,
+) -> Result<()> {
+	let Some(at) = decision.settled.as_ref().map(|it| it.at) else {
+		return Ok(());
+	};
+	let rows = rows_of(plan, name);
+	let mut asked = read.prepare(
+		"SELECT row, what FROM plan_changes
+		 WHERE project = ?1 AND plan = ?2 AND at > ?3",
+	)?;
+	let since = asked.query_map(params![project, plan.id.0, at.0], |row| {
+		Ok((row.get::<_, Option<u32>>(0)?, row.get::<_, String>(1)?))
+	})?;
+	let opened = format!("list opened: {name}");
+	for change in since {
+		let (row, what) = change?;
+		let is_of_list = row.is_some_and(|it| rows.contains(&it))
+			&& matches!(&*what, "added" | "changed");
+		if is_of_list || what == opened {
+			return refused(format!(
+				"the list of {} was changed or opened since the person settled \
+				 {}: show it to them as it is, and ask anew",
+				line(name),
+				line(&decision.id)
+			));
+		}
+	}
+	Ok(())
+}
+
 /// Closes the list of a release, or opens it again. `by` is the decision with
 /// which the person said so; `None` where they did it themselves in the view.
 /// Gives the name as it is kept.
@@ -554,9 +593,8 @@ pub fn set_list(
 	if known.is_some_and(|it| it.released_at.is_some()) {
 		return refused(format!("{name} is released: its list stays"));
 	}
-	let is_closed = known.filter(|it| it.closed_at.is_some());
-	if let (List::Open, Some(it), Some(by)) = (list, is_closed, by) {
-		assert_since(it, by)?;
+	if let (List::Closed, Some(by)) = (list, by) {
+		assert_as_answered(write, (project, plan), &name, by)?;
 	}
 	let by = by.map(|it| &*it.id);
 	let has_rows = plan.rows.iter().any(|row| {

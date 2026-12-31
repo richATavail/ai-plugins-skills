@@ -28,6 +28,8 @@ at=$(dirname "$0")
 printf '%s\n' "$*" >>"$at/calls"
 state() { cat "$at/state.$1"; }
 if mv "$at/slow.$1" "$at/slowed" 2>/dev/null; then
+	# Whoever started this may be gone when it says something.
+	trap '' PIPE
 	trap 'rm -f "$at/under-way"' EXIT
 	: >"$at/under-way"
 	sleep "$(cat "$at/slowed")"

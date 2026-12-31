@@ -1782,9 +1782,55 @@ fn a_closed_list_takes_no_other_answer() {
 	decided(&it, &all);
 	let no = puts("D-7KQ2").expect_err("it closed the list");
 	assert!(no.contains("the list was closed with it"), "{no}");
-	step("open", "D-7KQ2").expect_err("nor does it open it again");
+	step("open", "D-7KQ2").expect_err("only the person opens it");
 	decided(&it, &[("D-1212", "Does Index go into v1.0?", "Yes")]);
 	puts("D-1212").expect("that is a yes");
+}
+
+/// What the person picked counts, and not what else they could have picked; and
+/// they close a list as they saw it.
+#[cfg(unix)]
+#[test]
+fn a_yes_is_of_what_was_picked_and_seen() {
+	let it = Planned::new(&json!([
+		{"label": "A1", "title": "Refunds", "target": "1.0"},
+		{"label": "C1", "title": "Index"},
+		{"label": "S1", "title": "Search"}]));
+	let close = json!({"action": "release", "target": "1.0", "step": "close",
+		"decision": "D-7KQ2"});
+	let put = |row: &str, decision: Option<&str>| {
+		let mut input = json!({"action": "change",
+			"rows": [{"row": row, "target": "1.0"}]});
+		if let Some(id) = decision {
+			input["decision"] = id.into();
+		}
+		it.call("plan", &input)
+	};
+	std::thread::sleep(std::time::Duration::from_millis(5));
+	answered(&it, &["D-7KQ2"]);
+	std::thread::sleep(std::time::Duration::from_millis(5));
+	put("C1", None).expect("the list is open");
+	let no = it.call("plan", &close).expect_err("they did not see that");
+	assert!(no.contains("ask anew"), "{no}");
+	std::thread::sleep(std::time::Duration::from_millis(5));
+	answered(&it, &["D-7KQ2"]);
+	it.call("plan", &close).expect("they said so");
+	std::thread::sleep(std::time::Duration::from_millis(5));
+	decided(
+		&it,
+		&[("D-1212", "Out of 1.0: Index or Refunds?", "Yes, Index")],
+	);
+	let out = |row: &str| {
+		it.call(
+			"plan",
+			&json!({"action": "change", "decision": "D-1212",
+				"rows": [{"row": row, "target": ""}]}),
+		)
+	};
+	let no = out("A1").expect_err("they picked the other");
+	assert!(no.contains("does not name"), "{no}");
+	out("C1").expect("that is what they picked");
+	put("S1", None).expect_err("it is closed");
 }
 
 /// A part of what is in a closed list is in it too.

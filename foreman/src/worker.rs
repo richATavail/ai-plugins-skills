@@ -642,8 +642,12 @@ pub fn look(
 			worker.is_done = worker.has_finished();
 			worker.is_done || !alive.contains(&worker.process)
 		};
+		// Its own signs are not those of whoever began it.
+		let is_between = worker.is_between();
 		if is_over {
 			worker.ended_at = Some(now);
+		} else if is_between {
+			// See `own::tend`.
 		} else if let Some(at) = worker.last_sign(home) {
 			// Not of a file that says it is of tomorrow.
 			worker.seen_at = worker.seen_at.max(at.min(now));
