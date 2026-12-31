@@ -271,7 +271,7 @@ Claude records decisions with the `record_decision` tool:
 
 | Action | Input | Effect |
 |---|---|---|
-| `open` | `title`, optional `options` | Adds an `open` decision to this session's ledger session; returns its ID |
+| `open` | `title`, optional `options` | Adds an `open` decision to this session's ledger session; returns its ID and, mostly, a request to notify the person (below) |
 | `edit` | `id`, `title` and/or `options`, optional `project` | Changes an `open` decision's wording in place, keeping its ID; `options` replaces the list whole |
 | `resolve` | `id`, `resolution`, optional `project` | Marks it `resolved` |
 | `drop` | `id`, optional `reason`, optional `project` | Marks it `dropped` |
@@ -331,6 +331,33 @@ question is asked for through the prompt instead (§6.2), since it is
 wanted once, not in every system prompt. The section also names
 `query_ledger` as the way to see what the ledger holds, and
 `record_ticket` (§4.5) for tickets of trackers other than `bd`.
+
+**Telling the person.** Whoever is away is told on their phone that a decision
+waits, by Claude Code's own notification, the tool `PushNotification`. Claude
+sends it, in up to three steps:
+
+1. **Asked as it records.** What `open` returns goes on with a request to call
+   that tool once, with the message to send. Claude is not asked where
+   notifications are off, in a chat in the background, for a decision that an agent
+   recorded, while it is sending one, or within ten minutes of the last.
+   Whether they are off is asked for a limited time, so recording is never held up.
+2. **The plugin looks a minute later.** A `tool.call` hook sees what Claude sent,
+   and changes nothing of it. Where Claude sent none and the decision still waits,
+   the plugin calls the tool itself, since the answer shows whether the person is at the
+   terminal. While they are, it tries again each minute. Where nothing can send one,
+   it is let go.
+3. **Woken, once.** Else the plugin submits a prompt that asks for it, which enters a
+   running turn. It cannot be taken back, and Claude may have followed the first
+   request before it reads this one, so it names the decisions and says that nothing
+   is to be done if they were told of. What Claude does not send then is let go,
+   also where the person had come back in between.
+
+A message of the person's calls off what is not sent yet. Where no notification goes out
+because it was called off, or Claude could not be woken, no ten minutes begin.
+`/ledger notifications` shows the steps of the last ones.
+
+The plugin's own call does not do in place of Claude's: Claude Code answers that
+it was sent, and it does not reach the phone. The cause is not known.
 
 ### 4.4 Reading the ledger back, for Claude
 
@@ -1075,7 +1102,7 @@ tool for it.
 | `/ledger` | Open or close the pane | none | `Ledger opened.` / `Ledger closed.` | Any time |
 | `/ledger-background` | Switch the pane between opaque and transparent for this session | none | `Ledger background: transparent for this session.` / `… opaque …` | Any time |
 | `/ledger-terminal` | Put the `ledger-pane` program where the person can start its terminal view (§8) | none | The line that starts it, and how to give it a short name; or why it could not be put there | Any time, also when the ledger cannot be opened |
-| `record_decision` | Claude records and settles decisions | §4.3 | The decision's ID, or a confirmation | Before and after asking the person to choose in prose |
+| `record_decision` | Claude records and settles decisions | §4.3 | The decision's ID, with a request to notify the person where one is due, or a confirmation | Before and after asking the person to choose in prose |
 | `record_ticket` | Claude records or updates a ticket of any tracker | §4.5 | `Tracking jira PROJ-41. It is in this session, in the topic "Parser".` / `Updated jira PROJ-41.` | After creating, changing or closing a ticket in a tracker other than `bd` |
 | `query_ledger` | Claude lists tickets and decisions | §4.4 | A heading with counts, then one item to a line; or one item in full | To see what a topic, session or project holds, such as after compaction |
 
@@ -1084,6 +1111,12 @@ Example: Claude asks in prose whether to keep the flat layout.
 ```
 record_decision {"action": "open", "title": "Keep the flat layout?", "options": ["Flat", "Nested"]}
 → Opened D-M41C. Resolve it with this id once the person answers.
+
+  Now tell the person that it waits: call the tool PushNotification once, with the status "proactive" and exactly the message below. If you know only the name of that tool, load it first.
+
+  A decision waits for you: Keep the flat layout? · Type /ledger decisions
+
+  If you record several decisions together, send only one, after the last, with the message given for that one. Then go on with your work.
 record_decision {"action": "resolve", "id": "D-M41C", "resolution": "Flat"}
 → Resolved D-M41C.
 ```

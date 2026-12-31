@@ -150,9 +150,13 @@ export const askText = (message: string): string =>
   `Now tell the person that it waits: ${sendWords(message)}` +
   'If you record several decisions together, send only one, after the last, with the message given for that one. Then go on with your work.'
 
-/** What wakes Claude where it sent none. */
-export const wakeText = (message: string): string =>
-  `The person has not been told yet that a decision waits for them. Send this notification now: ${sendWords(message)}` +
+/**
+ * What wakes Claude where it sent none for these decisions. It cannot be taken
+ * back, and may be read only after Claude sent the one it was asked for first,
+ * so it says when nothing is to be done.
+ */
+export const wakeText = (message: string, ids: readonly string[]): string =>
+  `The person may not know yet that a decision waits for them. Send a notification now, unless you sent one with the message below, or for ${ids.join(', ')}, since ${ids.length === 1 ? 'it was' : 'they were'} recorded: then nothing is to be done. To send it, ${sendWords(message)}` +
   'Nothing else is to be done for it. If you were at work, go on with it.'
 
 /** What became of one: it was sent; the person is at the terminal, so it is tried again; or nothing sends it here. */

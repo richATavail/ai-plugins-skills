@@ -3362,7 +3362,7 @@ async function tellAway($: EngineInterface): Promise<void> {
     }
     toTell = left.map(({ id }) => id)
     if (isClaudeSending(askedAt)) tryAgain(toTell)
-    else await wakeClaude($, left)
+    else if (!(await wakeClaude($, left))) noneWent()
   } catch (error) {
     noteStep($, toTell, `Failed: ${plainReason(error instanceof Error ? error.message : String(error))}`)
     failed()
@@ -3409,9 +3409,10 @@ const waitingAmong = (items: readonly Item[], ids: readonly string[], isRead: bo
 
 /**
  * Wakes Claude to send one, once: what it does not send then is let go. In the
- * middle of a turn, which may be a long one, it is told in that turn.
+ * middle of a turn, which may be a long one, it is told in that turn. Returns
+ * whether the prompt went in: where it did not, no ten minutes begin.
  */
-async function wakeClaude($: EngineInterface, waiting: readonly { id: string; title: string }[]): Promise<void> {
+async function wakeClaude($: EngineInterface, waiting: readonly { id: string; title: string }[]): Promise<boolean> {
   // Of one before it, in a turn that still runs, no more is awaited.
   letGoOfWoken($)
   const waking = { ids: waiting.map(({ id }) => id), isIn: false }
@@ -3422,11 +3423,11 @@ async function wakeClaude($: EngineInterface, waiting: readonly { id: string; ti
   let reason: string
   try {
     const isEntering = isTurnRunning || isTurnAwaited
-    const sent = await $.prompt.submit({ text: wakeText(message), ...(isEntering ? { wait: false } : {}) })
+    const sent = await $.prompt.submit({ text: wakeText(message, waking.ids), ...(isEntering ? { wait: false } : {}) })
     if (sent.drop === undefined) {
       waking.isIn = true
       if (!isEntering) isTurnAwaited = true
-      return
+      return true
     }
     reason = sent.drop
   } catch (error) {
@@ -3434,6 +3435,8 @@ async function wakeClaude($: EngineInterface, waiting: readonly { id: string; ti
   }
   if (woken === waking) woken = null
   noteStep($, waking.ids, `Let go: Claude could not be woken: ${reason}`)
+
+  return false
 }
 
 /** Lets go of those that Claude was woken for and did not send, if there are any. */
