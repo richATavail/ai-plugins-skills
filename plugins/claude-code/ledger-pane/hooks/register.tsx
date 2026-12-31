@@ -94,6 +94,7 @@ import type { Program } from './program.ts'
 import { decisionsIn, decisionsText, isByNumber, typedAnswers, typedNote } from './decisions.ts'
 import type { Asked, Taken, Typed } from './decisions.ts'
 import {
+  AGAIN,
   GAP_MS,
   MOST_TRIES,
   NO_NOTIFICATIONS_FILE,
@@ -1247,7 +1248,8 @@ async function serveTool(
         failedTries = 0
         noteStep($, [id], RECORDED)
         keepTelling($)
-        await reload($)
+        // It is written, so Claude is told so, also where the ledger never answers this.
+        await within($, reload($), false)
         return { result: `Opened ${id}. Resolve it with this id once the person answers.` }
       }
       case 'edit': {
@@ -3242,7 +3244,8 @@ async function look($: EngineInterface, timer: Timer): Promise<void> {
  * Tells the person on their phone, once it is due, which of this chat's new
  * decisions still wait for them. Claude Code sends it, and knows whether they are
  * at the terminal: then it is tried again, in case they leave without an answer.
- * So it is where the ledger could not be read, or sending failed, a few times.
+ * So it is where sending failed, a few times. Where the ledger cannot be read, it
+ * goes at once by what is known of them.
  */
 async function tellAway($: EngineInterface): Promise<void> {
   const at = await $.clock.now()
@@ -3267,7 +3270,9 @@ async function tellAway($: EngineInterface): Promise<void> {
   const tryAgain = (ids: Iterable<string>): void => {
     lastTold = { at, restMs: WAIT_MS }
     if (timesHere !== seen) return
-    for (const id of ids) untold.set(id, asked.get(id) ?? at)
+    const again = [...ids]
+    for (const id of again) untold.set(id, asked.get(id) ?? at)
+    noteStep($, again, AGAIN)
     keepTelling($)
   }
   try {
@@ -3306,8 +3311,8 @@ async function tellAway($: EngineInterface): Promise<void> {
     if (sent === 'later') tryAgain(ids)
     else if (sent === 'never') lastTold = before
   } catch (error) {
-    failed()
     noteStep($, asked.keys(), `Failed: ${plainReason(error instanceof Error ? error.message : String(error))}`)
+    failed()
     throw error
   }
 }
@@ -3332,7 +3337,12 @@ const stepsFile = ($: EngineInterface, chat: string): Promise<string | null> => 
 
 /** What `asked` comes to, or `other` where it takes longer than anything here should: a call that never ends must not keep a notification. */
 async function within<T, O>($: EngineInterface, asked: Promise<T>, other: O): Promise<T | O> {
-  return Promise.race([asked, $.clock.sleep(LONGEST_WAIT_MS).then(() => other)])
+  const over = $.clock.sleep(LONGEST_WAIT_MS).then(
+    () => other,
+    () => new Promise<O>(() => undefined),
+  )
+
+  return Promise.race([asked, over])
 }
 
 /** Whether the person turned the notifications off. Where that file would be is not known without a home folder, so nothing is sent. */
@@ -3350,8 +3360,16 @@ async function areNotificationsOff($: EngineInterface): Promise<boolean> {
  * place of the one before.
  */
 function noteStep($: EngineInterface, decisions: Iterable<string>, what: string): void {
-  const about = [...decisions]
-  const chat = recorded.get(about[0] ?? '')?.chat ?? sessionId
+  const byChat = new Map<string, string[]>()
+  for (const id of decisions) {
+    const chat = recorded.get(id)?.chat ?? sessionId
+    byChat.set(chat, [...(byChat.get(chat) ?? []), id])
+  }
+  for (const [chat, about] of byChat) noteIn($, chat, about, what)
+}
+
+/** Notes it in the steps of one chat. */
+function noteIn($: EngineInterface, chat: string, about: readonly string[], what: string): void {
   const own = stepsOf.get(chat) ?? { steps: [], isRead: false }
   stepsOf.set(chat, own)
   own.steps = [...own.steps.filter(one => one.what !== what || one.decisions.join() !== about.join()), { at: Date.now(), decisions: about, what }].slice(-STEPS_KEPT)
@@ -3394,7 +3412,7 @@ async function sayLastSteps($: EngineInterface): Promise<string> {
     const steps = [...before, ...own.steps]
     // Of what waited as the plugin was loaded again nobody is told any more.
     const last = new Map(steps.flatMap(({ decisions, what }) => decisions.map(id => [id, what] as const)))
-    const lost = [...last].filter(([id, what]) => (what === RECORDED || what === WAITS) && !untold.has(id)).map(([id]) => id)
+    const lost = [...last].filter(([id, what]) => [RECORDED, WAITS, AGAIN].includes(what) && !untold.has(id)).map(([id]) => id)
 
     return stepsWords(steps) + (lost.length === 0 ? '' : `\n- No longer waiting: ${lost.join(', ')}. The plugin was loaded again meanwhile.`)
   } catch (error) {

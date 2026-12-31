@@ -5124,7 +5124,7 @@ describe('a notification on the phone', () => {
     await clock.advance(62_000)
     expect(pushed).toEqual(['A decision waits for you: a · Type /ledger decisions'])
     expect(came()).toContain('The ledger did not answer, so this goes by what is known of it.')
-    expect(came().at(-1)).toMatch(/^Failed: /)
+    expect(came().at(-2)).toMatch(/^Failed: /)
     isUnread = false
     isFailing = false
     await clock.advance(62_000)
@@ -5156,6 +5156,7 @@ describe('a notification on the phone', () => {
       'Due.',
       'Handed to Claude Code.',
       'Claude Code answered: Not sent: you are here.',
+      'Is tried again in a minute.',
     ])
   })
 
@@ -5242,7 +5243,7 @@ describe('a notification on the phone', () => {
   })
 
   test('what waited as the plugin was loaded again is said to wait no more', async ($, on) => {
-    const steps = JSON.stringify([{ at: 1, decisions: ['D-AAAA'], what: 'Recorded.' }])
+    const steps = JSON.stringify([{ at: 1, decisions: ['D-AAAA'], what: 'Is tried again in a minute.' }])
     await asking($, on, () => AWAY, new Set(), () => false, { files: { '/home/pat/.claude/ledger-pane/notifications/s1.json': steps } })
     expect(await said($)).toContain('No longer waiting: D-AAAA')
   })
@@ -5259,6 +5260,13 @@ describe('a notification on the phone', () => {
     await clock.advance(5 * 60_000)
     expect(signs.some(([path]) => path.endsWith('/notifications/s2.json'))).toBe(false)
     expect(await said($)).toContain('recorded no decision')
+    // One of this chat is told of together with it, and each chat hears of its own.
+    await callLedger($, { action: 'open', title: 'b' })
+    await clock.advance(5 * 60_000)
+    const here = await said($)
+    expect(here).toContain('Claude Code answered')
+    expect(here).not.toContain('No longer waiting')
+    expect(here).not.toMatch(/D-\w+, D-/)
     id = 's0'
     expect(await said($)).toContain('D-AAAA: Due.')
   })
@@ -5272,6 +5280,17 @@ describe('a notification on the phone', () => {
     await clock.advance(4_000)
     id = 's0'
     expect(await said($)).toContain('recorded no decision')
+  })
+
+  test('one recorded once the ledger answers no more is sent, and Claude is not kept waiting for ever', async ($, on) => {
+    let isHanging = false
+    const { clock, pushed } = await asking($, on, () => AWAY, new Set(), () => (isHanging ? new Promise<never>(() => undefined) : false))
+    isHanging = true
+    let result: unknown = null
+    void callLedger($, { action: 'open', title: 'a' }).then(answer => (result = answer.result))
+    await clock.advance(90_000)
+    expect(pushed).toEqual(['A decision waits for you: a · Type /ledger decisions'])
+    expect(result).toMatch(/^Opened D-/)
   })
 
   // In a chat of days none ever came, while in each new one they did.

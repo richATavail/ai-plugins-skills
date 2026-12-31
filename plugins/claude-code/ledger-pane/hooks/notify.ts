@@ -55,9 +55,10 @@ export const readSteps = (text: string): readonly Step[] => {
   })
 }
 
-/** The steps before one is due. */
+/** The steps after which one is still to be sent. */
 export const RECORDED = 'Recorded.'
 export const WAITS = 'Waits for its minute, or for ten after the one before it.'
+export const AGAIN = 'Is tried again in a minute.'
 
 /** What Claude Code answered, in its own words where it gave any. */
 export const answerWords = (answer: unknown): string => {
