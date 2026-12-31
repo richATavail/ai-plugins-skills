@@ -952,6 +952,21 @@ describe('telling Claude', () => {
     expect(calls.sql.some(sql => sql.includes("name_source = 'prompt'"))).toBe(false)
     expect(calls.sql.some(sql => sql.includes('topic_asked_at = COALESCE'))).toBe(true)
   })
+
+  // `claude --bg` starts one as if a person were at it, and it would wait for
+  // an answer that nobody gives.
+  test('a session in the background is not asked, nor taken for one that was', async ($, on) => {
+    const env = { CLAUDE_JOB_DIR: '/home/pat/.claude/jobs/3f0c12ab' }
+    const calls = world(on, unasked, undefined, undefined, undefined, { files: {}, env })
+    on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+    await start($)
+
+    const entered = await $.prompt.submit({ text: 'Update the parser', wait: false, origin: { kind: 'composer' } })
+    const context = 'drop' in entered ? [] : (entered.context ?? [])
+    expect(context.some(text => text.includes('Which ledger topic should this session belong to?'))).toBe(false)
+    expect(calls.sql.some(sql => sql.includes('topic_asked_at = COALESCE'))).toBe(false)
+    expect(calls.sql.find(sql => sql.includes('SET first_prompt'))).toMatch(/"prompt":"Update the parser"/)
+  })
 })
 
 /** Whether any script registered `root` as a project. */

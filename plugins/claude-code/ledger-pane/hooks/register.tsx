@@ -1077,6 +1077,14 @@ async function isAdapterChat($: EngineInterface): Promise<boolean> {
 }
 
 /**
+ * Whether Claude Code runs this session in the background, as `claude --bg`
+ * starts one. It calls such a session interactive, but nobody need be looking,
+ * and a question would hold up its work until somebody does. Known by a
+ * variable that is not documented: without it the session is asked as a chat is.
+ */
+const isInBackground = async ($: EngineInterface): Promise<boolean> => ((await $.env.get('CLAUDE_JOB_DIR')) ?? '') !== ''
+
+/**
  * Acts on the person's answer to the topic question: the ledger session is
  * filed under the topic named, made when the project has none of that
  * name; null leaves it in Unsorted. An archived topic is not attached to.
@@ -1477,7 +1485,7 @@ async function promptContext($: EngineInterface, prompt: string): Promise<string
   // A session linked since the last read (after a `/clear`) is read in first.
   const session = (await own()) ?? (await reload($), await own())
   if (session !== undefined && session.firstPrompt === null) await store.keepFirstPrompt(run, current, prompt, now())
-  if (isInteractive && session !== undefined && session.topic === null && session.topicAskedAt === null) {
+  if (isInteractive && session !== undefined && session.topic === null && session.topicAskedAt === null && !(await isInBackground($))) {
     const ledger = await ledgerOf($)
     context.push(topicInstruction(recentTopics(ledger, current.project).map(topic => topic.name)))
     await store.markTopicAsked(run, current, now())

@@ -235,7 +235,8 @@ or choose none and add it to a topic later with `t` in the pane, then the number
 beside a topic. The plugin acts on your answer; Claude never files a session on
 its own. A conversation that Claude Code carries on under a new session ID
 begins in the topic it was in, without asking. A Claude chat in an IDE such as
-Zed is asked in the same way.
+Zed is asked in the same way. A session in the background (`claude --bg`) is
+not asked, since it would wait until somebody looks: add it to a topic with `t`.
 
 ![code ledger](./readme-assets/code-topic.jpg)
 
