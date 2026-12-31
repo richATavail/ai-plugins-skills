@@ -70,6 +70,12 @@ let telling: Promise<void> | undefined
 // The messages on jobs that were handed over, by what they are of. The program gives each again until it hears that the
 // session has it: the notes in it stand nowhere else.
 let over = new Map<string, { ids: number[]; text: string; isTold: boolean }>()
+// What agents are still to be told in their own conversations, by agent, and whether that goes in just now.
+let reminders = new Map<string, { text: string; isGoing: boolean }>()
+// The agents to whose tasks foreman added nothing: one of them would take a reminder for foreign.
+let wordless = new Set<string>()
+// The agents that were compacted since the look under way, or the last one, began.
+let compactedSince = new Set<string>()
 let isTicking = false
 let watch = new Watch()
 let meter = new Meter()
@@ -111,6 +117,8 @@ async function isAnother($: EngineInterface): Promise<boolean> {
   untold = []
   toTell = []
   over = new Map()
+  reminders = new Map()
+  wordless = new Set()
   watch = new Watch()
   meter = new Meter()
 
@@ -285,6 +293,39 @@ async function deliver($: EngineInterface): Promise<void> {
   }
 }
 
+/** Whether an agent is at work, if only waiting for what it started. */
+const isAtWork = ({ status }: { status: string }): boolean => status === 'running' || status === 'waiting' || status === 'pending'
+
+/**
+ * Reminds agents in their own conversations, which costs the session no turn.
+ * What does not go in, as while an agent waits, is tried at the next look until
+ * the agent has ended. An older Claude Code may not do it at all: then there is
+ * no reminder, and nothing else is lost.
+ */
+async function remindAgents($: EngineInterface): Promise<void> {
+  const mineNow = reminders
+  if (mineNow.size === 0) return
+  try {
+    const atWorkNow = new Set((await $.agent.list()).filter(isAtWork).map(({ id }) => id))
+    for (const [id, reminder] of [...mineNow]) {
+      if (!atWorkNow.has(id)) mineNow.delete(id)
+      // It may have been compacted, or the session have changed, since this began.
+      if (reminder.isGoing || mineNow !== reminders || mineNow.get(id) !== reminder) continue
+      reminder.isGoing = true
+      try {
+        const { deny } = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: reminder.text }] }, agentId: id })
+        if (deny !== undefined) throw new Error(deny)
+        if (mineNow.get(id) === reminder) mineNow.delete(id)
+      } catch (error) {
+        reminder.isGoing = false
+        note($, 'reminding an agent of its notes', error)
+      }
+    }
+  } catch (error) {
+    note($, 'reminding agents of their notes', error)
+  }
+}
+
 /** The messages on jobs that the session has not got. */
 const jobsOver = () => [...over.values()].filter(({ isTold }) => !isTold)
 
@@ -327,12 +368,13 @@ const limits = (kept: number | null): { reserve?: number; window?: number } => (
 
 /** The agents that are at work: after a reload of the plugin all go on, and none after Claude Code was started. */
 const atWork = async ($: EngineInterface): Promise<string[]> =>
-  (await $.agent.list()).filter(({ status }) => status === 'running' || status === 'waiting' || status === 'pending').map(({ id }) => id)
+  (await $.agent.list()).filter(isAtWork).map(({ id }) => id)
 
 /** Asks what is new, for a session that coordinates work. */
 async function tick($: EngineInterface, isStart = false): Promise<void> {
   if (isTicking) return
   isTicking = true
+  compactedSince = new Set()
   const whose = mine
   try {
     await learnWindow($)
@@ -342,7 +384,7 @@ async function tick($: EngineInterface, isStart = false): Promise<void> {
       const listed = await $.agent.list()
       await tell($, [...watch.look(listed, await $.clock.now()), ...(meter.isBilled ? watch.costs(listed) : [])])
     }
-    const { orchestrates, is_known, news, over: jobs, has_plan, size: words, workers, toast } = (await ask($, 'tick', { is_start: isStart, ...(isStart ? { agents: await atWork($) } : {}) })) as { orchestrates: boolean; is_known?: boolean; news: string[]; over?: { ids: number[]; text: string }[]; has_plan?: boolean; size?: string | null; workers?: number[] | null; toast?: string | null }
+    const { orchestrates, is_known, news, over: jobs, remind, has_plan, size: words, workers, toast } = (await ask($, 'tick', { is_start: isStart, ...(isStart ? { agents: await atWork($) } : {}) })) as { orchestrates: boolean; is_known?: boolean; news: string[]; over?: { ids: number[]; text: string }[]; remind?: { id: string; text: string }[]; has_plan?: boolean; size?: string | null; workers?: number[] | null; toast?: string | null }
     if (typeof toast === 'string') $.ui.toast(toast)
     if (whose !== mine) return
     isOn = orchestrates
@@ -354,6 +396,12 @@ async function tick($: EngineInterface, isStart = false): Promise<void> {
       const key = job.ids.join()
       if (!over.has(key)) over.set(key, { ...job, isTold: false })
     }
+    for (const { id, text } of remind ?? []) {
+      // What this look found may be of before a compaction. The agent is reminded again once it fills up anew.
+      if (!wordless.has(id) && !compactedSince.has(id)) reminders.set(id, { text, isGoing: false })
+    }
+    // Not waited for: nothing says how long it takes.
+    void remindAgents($)
     // At once: until then the page would not have them.
     if (isStart && isOn) await followThose($)
     if (has_plan === true) await askPlan($, whose)
@@ -386,18 +434,32 @@ async function askPlan($: EngineInterface, whose: string): Promise<void> {
   if (typeof failed === 'string') note($, 'looking for what landed or began', failed)
 }
 
+/** Has the program know how full each agent is at this moment, before it says so to the session. It answers without that too. */
+async function tellSizes($: EngineInterface): Promise<void> {
+  if (!isOn) return
+  try {
+    const listed = await $.agent.list()
+    await tell($, listed.flatMap(agent => watch.size(agent)))
+  } catch (error) {
+    note($, 'how full the agents are', error)
+  }
+}
+
 /** Passes a call of one of Claude's tools on. */
 async function serve($: EngineInterface, tool: ToolName, call: unknown): Promise<{ result: string } | { deny: string }> {
   const { tool: _tool, tool_use_id: _id, agentId, consent: _consent, requestMeta: _meta, ...input } = call as Record<string, unknown>
   try {
     if (tool === 'compact') {
       if (agentId !== undefined) return { deny: 'only the session itself is compacted by this' }
+      // The answer says how full the agent is.
+      if (input['agent'] !== undefined) await tellSizes($)
       const { text, is_for_agent } = (await ask($, 'compacting', input)) as { text: string; is_for_agent?: boolean }
       if (is_for_agent === true) return { result: text }
       toKeep = String(input['keep'])
 
       return { result: text }
     }
+    if (tool === 'state') await tellSizes($)
     // What foreman's own type is told is kept here alone, for the agents of a chat too.
     const starts = (tool === 'worker' && input['action'] === 'start') || (tool === 'piece' && input['task'] !== undefined)
     const given = starts ? { ...input, prompt: PROMPT } : input
@@ -440,6 +502,17 @@ async function withUnchecked<T extends { deny?: string; isError?: true; context?
   }
 }
 
+/** The size of an agent as Claude Code gives it; undefined where it is not known. */
+async function tokensOf($: EngineInterface, id: string): Promise<number | undefined> {
+  try {
+    return (await $.agent.list()).find(agent => agent.id === id)?.tokenCount
+  } catch (error) {
+    note($, 'how full an agent is', error)
+
+    return undefined
+  }
+}
+
 /** What the summary of an agent is to keep; empty where nothing can be said, since it is compacted all the same. */
 async function agentKeeps($: EngineInterface, id: string): Promise<string> {
   try {
@@ -453,6 +526,7 @@ async function agentKeeps($: EngineInterface, id: string): Promise<string> {
 
 /** The state page for a session that was compacted; empty where it coordinates nothing. */
 async function pageAfter($: EngineInterface, trigger: string): Promise<string> {
+  await tellSizes($)
   try {
     return ((await ask($, 'compacted', { trigger })) as { text: string } | null)?.text ?? ''
   } catch (error) {
@@ -654,6 +728,7 @@ export const register: Register = on => {
     const started = await next(more === '' ? e : { ...e, prompt: `${e.prompt}\n\n${more}` })
     if (isOn && 'agentId' in started && started.agentId !== undefined) {
       const id = started.agentId
+      if (more === '') wordless.add(id)
       watch.began(id, await $.clock.now())
       const itself = (await $.agent.list()).find(agent => agent.id === id)
       const folder = itself?.cwd
@@ -728,9 +803,14 @@ export const register: Register = on => {
     if (e.agentId !== undefined) {
       const id = e.agentId
       const words = isOn ? await agentKeeps($, id) : ''
+      const tokens = isOn ? await tokensOf($, id) : undefined
       const done = await next(words === '' ? e : { ...e, instructions: [e.instructions, words].filter(Boolean).join('\n\n') })
       // One that is made ahead is put in place by a later one.
       if (done.skip === undefined && e.trigger !== 'precompute') {
+        // Before anything is waited for: a look meanwhile would bring the old size back.
+        watch.compacted(id, tokens)
+        reminders.delete(id)
+        compactedSince.add(id)
         await tell($, [{ what: 'compacted', id, ...(done.tokensBefore === undefined ? {} : { before: done.tokensBefore }) }])
       }
 

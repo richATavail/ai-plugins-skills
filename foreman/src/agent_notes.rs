@@ -365,7 +365,9 @@ pub fn for_next(
 			 is needed as you begin, nor at the end, where your report says \
 			 it. In a shell: {COMMAND} note --piece {piece} '<text>', or \
 			 --file <file> in place of the text. If that is refused, go on \
-			 without it."
+			 without it. foreman may remind you once as your context fills up, \
+			 in a line that begins with `foreman:` behind the result of a tool: \
+			 keep one then."
 		));
 	}
 	let others = notes.len() - stand.len();
@@ -413,6 +415,23 @@ pub fn for_next(
 			parts.join("\n\n")
 		)
 	}))
+}
+
+/// What an agent whose context fills up is told in its own conversation: it
+/// does not see how full it is, and its summary may leave out what it found.
+/// [`for_next`] announces it, since an agent takes no orders from a line that
+/// nobody told it of.
+#[must_use]
+pub fn reminder(agent: &agent::Agent, piece: PieceId, now: Moment) -> String {
+	format!(
+		"foreman: your context is {}% full (as of {}), and is compacted by \
+		 itself soon. Keep your note now, as the words that foreman added to \
+		 your task say: what is done, what is left, what you found. In a \
+		 shell: {COMMAND} note --piece {piece} '<text>'. Then go on with your \
+		 task.",
+		agent.percent().unwrap_or_default(),
+		now.label(now)
+	)
 }
 
 /// All notes on a piece or a wave as text for a terminal, the newest last,

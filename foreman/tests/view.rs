@@ -61,6 +61,14 @@ impl Project {
 		said["text"].as_str().expect("it is text").to_owned()
 	}
 
+	/// What a session is told at a look, but for the one question on what landed.
+	fn news(&self, session: &str) -> String {
+		let all = self.ask(session, "tick", &json!({}))["news"].take();
+		let mut all: Vec<String> = serde_json::from_value(all).expect("texts");
+		all.retain(|it| !it.starts_with("Landed: "));
+		all.join("\n")
+	}
+
 	/// Starts a piece on a worktree of its own with some commits.
 	fn piece(&self, name: &str, branch: &str, commits: usize) -> PathBuf {
 		let tree = self.ground.worktree(branch);
@@ -985,8 +993,9 @@ fn the_ledgers_box_has_a_tab_for_each_kind() {
 	shown.quit();
 }
 
-/// In the view at any size; on the page once there is something to do about it;
-/// and with its end, to look back on.
+/// In the view and on the page at any size, and with its end, to look back on.
+/// No session is told of it: a prompt is a turn over all it knows, and the
+/// answer was always to let the agent go on.
 #[test]
 fn how_full_an_agent_is_is_shown_where_it_helps() {
 	let project = Project::at_work();
@@ -999,28 +1008,21 @@ fn how_full_an_agent_is_is_shown_where_it_helps() {
 			["text"]
 			.to_string()
 	};
-	let tick = || project.ask("one", "tick", &json!({}))["news"].to_string();
+	let tick = || project.news("one");
 	let page = size(690_000);
 	assert!(page.contains("context 144k of 200k (72%)"), "{page}");
 	assert!(page.contains("context 690k of 1M (69%)"), "{page}");
-	// One was full from the start. The other is news once it is, and once.
-	assert!(tick().contains("Fix 3 findings"));
-	assert_eq!(tick(), "[]");
+	// One was full from the start, and the other becomes it.
+	assert_eq!(tick(), "");
 	size(700_000);
-	let news = tick();
-	assert!(
-		news.contains("Write it") && news.contains("(70%)"),
-		"{news}"
-	);
-	size(710_000);
-	assert_eq!(tick(), "[]");
+	assert_eq!(tick(), "");
 	let compacted = json!({"told": [{"what": "compacted", "id": "a2"}]});
 	project.ask("one", "agents", &compacted);
+	assert_eq!(tick(), "");
 	let page = size(40_000);
 	assert!(page.contains("40k of 1M (4%), compacted 1×"), "{page}");
-	assert_eq!(tick(), "[]");
 	size(700_000);
-	assert!(tick().contains("(70%), compacted 1× already"));
+	assert_eq!(tick(), "");
 	let mut shown = Shown::new(&project, (90, 40));
 	shown.see("Search index");
 	shown.press(DOWN);
@@ -1034,6 +1036,55 @@ fn how_full_an_agent_is_is_shown_where_it_helps() {
 	shown.press("e");
 	shown.see("Write it: completed, 700k of 1M, compacted 1×");
 	shown.quit();
+}
+
+/// Once, and only the session that started it: that an agent forgets for the
+/// third time may be worth a turn, and each time after it is not.
+#[test]
+fn a_session_is_told_once_of_an_agent_compacted_for_the_third_time() {
+	let project = Project::at_work();
+	// Another session that coordinates work of its own in the same project.
+	let tree = project.ground.worktree("other");
+	let input = json!({"action": "start", "name": "Other", "worktree": tree});
+	let call = json!({"tool": "piece", "input": input});
+	project.ask("two", "tool", &call);
+	let told = |what: &str| {
+		let more = json!({"what": what, "id": "a2", "how": "completed",
+			"has_reported": true});
+		project.ask("one", "agents", &json!({"told": [more]}));
+	};
+	let tick = |session: &str| project.news(session);
+	for _ in 0..2 {
+		told("compacted");
+		assert_eq!(tick("one"), "");
+	}
+	told("compacted");
+	assert_eq!(tick("two"), "");
+	let news = tick("one");
+	for words in ["Write it", "on W-05 (a2)", "compacted 3 times", "as of "] {
+		assert!(news.contains(words), "no {words}: {news}");
+	}
+	assert_eq!(tick("one"), "");
+	told("compacted");
+	assert_eq!(tick("one"), "");
+	told("ended");
+	told("woke");
+	assert_eq!(tick("one"), "");
+}
+
+/// The record of an earlier version has agents that were compacted more often
+/// before anybody was told so, and one that ended is of no use to tell of.
+#[test]
+fn an_agent_compacted_more_often_before_is_told_of_if_it_is_at_work() {
+	let project = Project::at_work();
+	let mut all = vec![json!({"what": "compacted", "id": "a1"}); 4];
+	all.extend(vec![json!({"what": "compacted", "id": "a2"}); 3]);
+	all.push(json!({"what": "ended", "id": "a2", "how": "completed",
+		"has_reported": true}));
+	project.ask("one", "agents", &json!({"told": all}));
+	let news = project.news("one");
+	assert!(news.contains("compacted 4 times"), "{news}");
+	assert!(!news.contains("(a2)"), "{news}");
 }
 
 /// Before its first piece a session's agents are not followed, and it is not
@@ -2023,23 +2074,33 @@ fn an_agent_is_as_full_as_its_own_limit_says() {
 	common::git(&tree, &["add", "-A"]);
 	common::git(&tree, &["commit", "-qm", "Its own"]);
 	fs::write(tree.join("next.txt"), "1").expect("it is written");
-	let news = project.ask("one", "tick", &json!({}))["news"].to_string();
-	assert!(news.contains("90k, compacts at 120k (75%)"), "{news}");
+	let thrice = |id: &str| {
+		agents(json!(vec![json!({"what": "compacted", "id": id}); 3]));
+		project.news("one")
+	};
+	let news = thrice("b2");
+	assert!(news.contains("(b2) has been compacted 3 times"), "{news}");
 	// What was there before it began is not its own.
 	assert!(news.contains("Since it began there are "), "{news}");
 	assert!(news.contains(" and 1 file not committed. If"), "{news}");
-	agents(
-		json!([{"what": "began", "id": "b9", "title": "Look", "task": "",
-		"kind": "foreman:worker-120k", "reserve": 33_000},
-		{"what": "sizes", "sizes": [
-			{"id": "b9", "tokens": 90_000, "window": 1_000_000}]}]),
-	);
-	let news = project.ask("one", "tick", &json!({}))["news"].to_string();
+	// Nothing came since this one began, whatever lies there.
+	let folder = project.piece("Look around", "look", 1);
+	fs::write(folder.join("old.txt"), "1").expect("it is written");
+	thread::sleep(Duration::from_millis(1100));
+	agents(json!([{"what": "began", "id": "b9", "title": "Look",
+		"task": "W-06"}]));
+	let news = thrice("b9");
 	assert!(
-		news.contains("It has changed nothing in the worktree yet"),
+		news.contains("Nothing in the worktree has changed since it began"),
 		"{news}"
 	);
 	assert!(!news.contains("(b2)"), "{news}");
+	// Of one that works on no piece, foreman cannot say that.
+	agents(json!([{"what": "began", "id": "b8", "title": "Look",
+		"task": ""}]));
+	let news = thrice("b8");
+	assert!(news.contains("(b8)"), "{news}");
+	assert!(!news.contains("in the worktree has changed"), "{news}");
 	// What the person set for all counts for each, unless its own is less.
 	let mut all = began("b4", "general-purpose");
 	all["window"] = json!(200_000);
@@ -2084,6 +2145,8 @@ fn an_agents_summary_is_told_what_to_keep() {
 	let words = json!({"agent": "a1", "keep": "The lock-order rule."});
 	let said = project.ask("one", "compacting", &words);
 	assert_eq!(said["is_for_agent"], true);
+	let text = said["text"].as_str().expect("it says");
+	assert!(text.contains("144k of 200k as of "), "{text}");
 	assert!(keeps().contains("above all:\nThe lock-order rule."));
 	// Only for an agent of its own that is there; and nothing is said of one
 	// that nobody knows.

@@ -89,7 +89,7 @@ pub struct Settings {
 	/// The file of the project that says how a release of it is made.
 	pub release_how: Option<String>,
 	/// From which part of its context window on, in percent, an agent is nearly
-	/// full, and the orchestrator told so.
+	/// full: it is reminded to keep a note, and shown in another color.
 	pub full_percent: u64,
 	/// At how many percent of a limit of the subscription a session is told.
 	pub limits_percent: u64,
