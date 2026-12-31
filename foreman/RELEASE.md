@@ -2,6 +2,13 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.14.0**
+
+- **For when you are away from the computer:** with ledger-pane 3.15.0, which comes with this, `/ledger decisions` prints the open decisions in the chat, and your phone tells you when one waits. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/ledger-pane/README.md#on-your-phone).
+- **`/foreman notifications off`** turns those notifications off in all your projects, and `/foreman notifications on` turns them on again. Both work from the phone.
+
+After the update, type `/reload-plugins` in every open chat, and open the view anew.
+
 **New in 0.13.1**
 
 - **Workers in the background start where Claude Code lies in your own folder,** as its installer has it in `~/.local/bin`. foreman 0.13.0 did not take it from there. In a chat of a terminal it found another way, and in a chat inside an editor it did not: such a start said only that Claude Code "did not say yet whether it began", nothing came of it, and the piece was not free any more. foreman now takes `claude` from the search path, and looks where it is usually installed too, since an app that is opened from the Dock has a short one.
