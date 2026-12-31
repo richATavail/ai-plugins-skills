@@ -95,6 +95,7 @@ import { decisionsIn, decisionsText, isByNumber, typedAnswers, typedNote } from 
 import type { Asked, Taken, Typed } from './decisions.ts'
 import {
   AGAIN,
+  DUE,
   GAP_MS,
   MOST_TRIES,
   NO_NOTIFICATIONS_FILE,
@@ -176,6 +177,8 @@ const CHECKS_AT_ONCE = 4
 const DAY_MS = 86_400_000
 /** The longest a notification waits for one answer; the ledger's program is stopped before. */
 const LONGEST_WAIT_MS = 20_000
+/** The longest Claude waits for a read of the ledger beside what it asked for: twice this is less than the 10 seconds after which some builds of Claude Code end a hook. */
+const LONGEST_READ_MS = 4_000
 /** How long a session goes between two looks for what other sessions and tools wrote. */
 const LOOK_MS = 2_000
 
@@ -377,6 +380,8 @@ let typedAsking = ''
 // The decisions of this chat that the person is to be told of on their phone, with
 // when each was first seen by a look, null before; and when that was last done or tried.
 const untold = new Map<string, number | null>()
+// Those of them that a notification under way is about.
+const beingTold = new Set<string>()
 // How often the person was seen here: what a notification under way took out of
 // `untold` is not put back once they were.
 let timesHere = 0
@@ -1201,11 +1206,14 @@ async function projectOf(
   here: string,
 ): Promise<{ root: string } | { refusal: string }> {
   if (given === null) return { root: here }
-  await reload($)
+  await readBeside($)
   const roots = [...new Set((await read($, sessionsAtom)).map(session => session.project))]
 
   return projectNamed(given, roots)
 }
+
+/** Reads the ledger again beside what Claude asked for. What was written is written, so Claude is told so, also where this never ends. */
+const readBeside = async ($: EngineInterface): Promise<unknown> => within($, reload($), false, LONGEST_READ_MS)
 
 /** Serves one call of the `record_decision` tool: its answer, or a refusal. */
 async function serveTool(
@@ -1248,8 +1256,7 @@ async function serveTool(
         failedTries = 0
         noteStep($, [id], RECORDED)
         keepTelling($)
-        // It is written, so Claude is told so, also where the ledger never answers this.
-        await within($, reload($), false)
+        await readBeside($)
         return { result: `Opened ${id}. Resolve it with this id once the person answers.` }
       }
       case 'edit': {
@@ -1257,7 +1264,7 @@ async function serveTool(
         if ('refusal' in project) return { deny: project.refusal }
         const key = { project: project.root, tracker: '', id: request.id }
         const outcome = await store.editDecision(run, key, { title: request.title, options: request.options }, sessionId, now())
-        await reload($)
+        await readBeside($)
         const where = project.root === current.project ? 'this project' : projectName(project.root)
         switch (outcome) {
           case 'edited':
@@ -1280,7 +1287,7 @@ async function serveTool(
         if ('refusal' in project) return { deny: project.refusal }
         const key = { project: project.root, tracker: '', id: request.id }
         const outcome = await store.settleDecision(run, key, settlement, 'agent', sessionId, now())
-        await reload($)
+        await readBeside($)
         const where = project.root === current.project ? 'this project' : projectName(project.root)
         switch (outcome.kind) {
           case 'settled':
@@ -3256,12 +3263,15 @@ async function tellAway($: EngineInterface): Promise<void> {
   if (!isDue(at, Math.min(...asked.values()), lastTold)) return
   // Before anything is waited for, so that no other look sends it too.
   untold.clear()
+  for (const id of asked.keys()) beingTold.add(id)
+  // Those that are still to be told, once it is known which.
+  let toTell = [...asked.keys()]
   const before = lastTold
   const seen = timesHere
   lastTold = { at, restMs: GAP_MS }
   const failed = (): void => {
     failedTries++
-    if (failedTries < MOST_TRIES) tryAgain(asked.keys())
+    if (failedTries < MOST_TRIES) tryAgain(toTell)
     else {
       failedTries = 0
       lastTold = before
@@ -3276,7 +3286,7 @@ async function tellAway($: EngineInterface): Promise<void> {
     keepTelling($)
   }
   try {
-    noteStep($, asked.keys(), 'Due.')
+    noteStep($, asked.keys(), DUE)
     const isOff = await within($, areNotificationsOff($), null)
     if (isOff === null) throw new Error('Claude Code did not say whether the file is there that turns them off')
     if (isOff) {
@@ -3301,6 +3311,7 @@ async function tellAway($: EngineInterface): Promise<void> {
       return
     }
     const ids = waiting.map(({ id }) => id)
+    toTell = ids
     const gone = [...asked.keys()].filter(id => !ids.includes(id))
     if (gone.length > 0) noteStep($, gone, 'Not sent: answered or settled meanwhile.')
     noteStep($, ids, 'Handed to Claude Code.')
@@ -3311,9 +3322,11 @@ async function tellAway($: EngineInterface): Promise<void> {
     if (sent === 'later') tryAgain(ids)
     else if (sent === 'never') lastTold = before
   } catch (error) {
-    noteStep($, asked.keys(), `Failed: ${plainReason(error instanceof Error ? error.message : String(error))}`)
+    noteStep($, toTell, `Failed: ${plainReason(error instanceof Error ? error.message : String(error))}`)
     failed()
     throw error
+  } finally {
+    for (const id of asked.keys()) beingTold.delete(id)
   }
 }
 
@@ -3336,8 +3349,8 @@ function keepTelling($: EngineInterface): void {
 const stepsFile = ($: EngineInterface, chat: string): Promise<string | null> => inLedgerFolder($, `${STEPS_FOLDER}/${chat}.json`)
 
 /** What `asked` comes to, or `other` where it takes longer than anything here should: a call that never ends must not keep a notification. */
-async function within<T, O>($: EngineInterface, asked: Promise<T>, other: O): Promise<T | O> {
-  const over = $.clock.sleep(LONGEST_WAIT_MS).then(
+async function within<T, O>($: EngineInterface, asked: Promise<T>, other: O, mostMs = LONGEST_WAIT_MS): Promise<T | O> {
+  const over = $.clock.sleep(mostMs).then(
     () => other,
     () => new Promise<O>(() => undefined),
   )
@@ -3412,7 +3425,7 @@ async function sayLastSteps($: EngineInterface): Promise<string> {
     const steps = [...before, ...own.steps]
     // Of what waited as the plugin was loaded again nobody is told any more.
     const last = new Map(steps.flatMap(({ decisions, what }) => decisions.map(id => [id, what] as const)))
-    const lost = [...last].filter(([id, what]) => [RECORDED, WAITS, AGAIN].includes(what) && !untold.has(id)).map(([id]) => id)
+    const lost = [...last].filter(([id, what]) => [RECORDED, WAITS, AGAIN, DUE].includes(what) && !untold.has(id) && !beingTold.has(id)).map(([id]) => id)
 
     return stepsWords(steps) + (lost.length === 0 ? '' : `\n- No longer waiting: ${lost.join(', ')}. The plugin was loaded again meanwhile.`)
   } catch (error) {

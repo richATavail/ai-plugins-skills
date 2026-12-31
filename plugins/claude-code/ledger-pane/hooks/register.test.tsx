@@ -5243,9 +5243,72 @@ describe('a notification on the phone', () => {
   })
 
   test('what waited as the plugin was loaded again is said to wait no more', async ($, on) => {
-    const steps = JSON.stringify([{ at: 1, decisions: ['D-AAAA'], what: 'Is tried again in a minute.' }])
+    const waited = [
+      ['D-AAAA', 'Is tried again in a minute.'],
+      ['D-BBBB', 'Recorded.'],
+      ['D-CCCC', 'Waits for its minute, or for ten after the one before it.'],
+      ['D-DDDD', 'Due.'],
+      ['D-EEEE', 'Handed to Claude Code.'],
+    ]
+    const steps = JSON.stringify(waited.map(([id, what]) => ({ at: 1, decisions: [id], what })))
     await asking($, on, () => AWAY, new Set(), () => false, { files: { '/home/pat/.claude/ledger-pane/notifications/s1.json': steps } })
-    expect(await said($)).toContain('No longer waiting: D-AAAA')
+    expect(await said($)).toContain('No longer waiting: D-AAAA, D-BBBB, D-CCCC, D-DDDD. ')
+  })
+
+  test('one that is being sent is not said to wait no more', async ($, on) => {
+    let isHanging = false
+    const { clock } = await asking($, on, () => AWAY, new Set(), () => (isHanging ? new Promise<never>(() => undefined) : false))
+    await callLedger($, { action: 'open', title: 'a' })
+    isHanging = true
+    await clock.advance(64_000)
+    const words = await said($)
+    expect(words).toMatch(/: Due\.$/)
+  })
+
+  test('of two, only the one that still waits is tried again where sending failed', async ($, on) => {
+    const settled = new Set<string>()
+    const failing = () => {
+      throw new Error('no such tool')
+    }
+    const { clock } = await asking($, on, failing, settled)
+    await callLedger($, { action: 'open', title: 'a' })
+    await callLedger($, { action: 'open', title: 'b' })
+    settled.add('a')
+    await clock.advance(64_000)
+    expect(await said($)).toMatch(/- .*?: Is tried again in a minute\.$/)
+    expect(await said($)).not.toMatch(/D-\w+, D-\w+: (Failed|Is tried)/)
+  })
+
+  test('the last steps are said, or none, though their file never answers', async ($, on) => {
+    let isHanging = false
+    const touching = (path: string): Promise<void> => (isHanging && /notifications\//.test(path) ? new Promise(() => undefined) : Promise.resolve())
+    const { clock } = await asking($, on, () => AWAY, new Set(), () => false, { touching })
+    isHanging = true
+    let words = ''
+    void said($).then(text => (words = text))
+    await clock.advance(22_000)
+    expect(words).toContain('recorded no decision')
+  })
+
+  // Some builds of Claude Code end a hook after 10 seconds.
+  test('Claude hears of whatever it recorded, changed or settled within 10 seconds, though the ledger is read no more', async ($, on) => {
+    let isHanging = false
+    const { clock } = await asking($, on, () => AWAY, new Set(), () => (isHanging ? new Promise<never>(() => undefined) : false))
+    isHanging = true
+    for (const input of [
+      { action: 'open', title: 'a' },
+      { action: 'edit', id: 'D-AAAA', title: 'b' },
+      { action: 'resolve', id: 'D-AAAA', resolution: 'yes' },
+      { action: 'drop', id: 'D-AAAA', reason: 'gone', project: ROOT },
+    ]) {
+      let isAnswered = false
+      void callLedger($, input).then(
+        () => (isAnswered = true),
+        () => (isAnswered = true),
+      )
+      await clock.advance(9_000)
+      expect(isAnswered).toBe(true)
+    }
   })
 
   test('one goes on under the chat it was recorded in, and what other chats noted stays', async ($, on) => {
