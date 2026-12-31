@@ -1,5 +1,5 @@
-//! Taking a job back: a session stops one of its own work, and is told of a
-//! full run in line whose code has changed since.
+//! Taking a job back: a session stops one that it ordered or that is of its own
+//! work, and is told of a full run in line whose code has changed since.
 
 use std::path::Path;
 
@@ -26,8 +26,23 @@ pub(crate) fn owner(read: &Connection, job: &Job) -> Option<(String, String)> {
 	}
 }
 
-/// Has a job stopped for the session whose work it is for, or that ordered it
-/// for none, and says what comes of it. The person can stop any in the view.
+/// Whether a job is a session's to stop: it coordinates the work that the job is
+/// for, ordered the job, or coordinates the worker that did.
+fn is_its(read: &Connection, job: &Job, session: &str) -> Result<bool> {
+	if owner(read, job).is_some_and(|(_, own)| own == session) {
+		return Ok(true);
+	}
+	Ok(read.query_row(
+		"SELECT EXISTS (SELECT 1 FROM jobs WHERE id = ?1 AND (session = ?2
+			OR session IN (SELECT claude FROM workers
+				WHERE workers.session = ?2 AND workers.project = jobs.project)))",
+		params![job.id, session],
+		|row| row.get(0),
+	)?)
+}
+
+/// Has a job stopped for a session that it belongs to, and says what comes of
+/// it. The person can stop any in the view.
 ///
 /// # Errors
 /// That there is none such, that it is over, or that it is not the session's.
@@ -44,18 +59,11 @@ pub fn ask(
 			 the selected one",
 		);
 	};
-	// What is for no work of anybody's, as a try, is of whoever ordered it.
-	let by: Option<String> = write.query_row(
-		"SELECT session FROM jobs WHERE id = ?1",
-		[id],
-		|row| row.get(0),
-	)?;
-	let own = owner(write, &job).map(|(_, own)| own).or(by);
-	if own.is_none_or(|own| own != session) {
+	if !is_its(write, &job, session)? {
 		// What it is stays with that session.
 		return refused(format!(
 			"job {id} is of another session's work. The person can stop it in \
-			 the view"
+			 foreman's view: x on the job with the number {id}"
 		));
 	}
 	let title = format!("job {id}, {}", line(&job.title()));

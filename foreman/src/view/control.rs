@@ -1728,8 +1728,8 @@ impl Control {
 			(KeyCode::Char('x'), Some(Key::Job(id))) => {
 				let job = found.state.jobs.iter().find(|job| job.id == id)?;
 				let question = format!(
-					"Stop \"{}\" with all it started? The orchestrator is told \
-					 that you did.",
+					"Stop job {id}, \"{}\", with all it started? The orchestrator \
+					 is told that you did.",
 					job.title()
 				);
 				self.ask(question, Act::Stop(id));

@@ -573,6 +573,50 @@ fn a_question_is_answered_by_a_click_and_not_by_the_one_before_it() {
 	shown.quit();
 }
 
+/// Many jobs leave the boards their room; what runs is seen first, and each has
+/// its number.
+#[test]
+fn many_jobs_leave_the_boards_their_room() {
+	let project = Project::at_work();
+	let mut run = std::process::Command::new(env!("CARGO_BIN_EXE_foreman"))
+		.env_remove("FOREMAN_JOB")
+		.args(["run", "--piece", "W-05", "--as", "measure", "--"])
+		.args(["sleep", "20"])
+		.current_dir(&project.ground.root)
+		.env("HOME", project.home())
+		.stdout(std::process::Stdio::null())
+		.spawn()
+		.expect("it starts");
+	let mut shown = Shown::new(&project, (128, 40));
+	shown.see("▶ 1 measurement");
+	let mut store = project.ground.store();
+	let write = store.write().expect("it writes");
+	// Asked for before it, so that they stand before it in the line.
+	for _ in 0..12 {
+		write
+			.execute_batch(
+				"INSERT INTO jobs (project, piece, kind, command, folder,
+					expects, is_alone, most_seconds, asked_at, waits_seen_at,
+					runner, watcher)
+				 SELECT project, piece, kind, command, folder, expects, 1,
+					most_seconds, asked_at - 1000, waits_seen_at, runner, watcher
+				 FROM jobs WHERE id = 1",
+			)
+			.expect("it is there");
+	}
+	write.commit().expect("it is kept");
+	drop(store);
+	let text = shown.see("1 running, 12 waiting");
+	let rows = text.lines().filter(|it| it.contains(" measurement, W-05"));
+	let rows: Vec<&str> = rows.collect();
+	assert_eq!(rows.len(), 5, "{text}");
+	assert!(rows[0].contains("▶ 1 measurement"), "{text}");
+	assert!(rows[1].contains("⧗ 2 measurement"), "{text}");
+	run.kill().expect("it is ended");
+	run.wait().expect("it ends");
+	shown.quit();
+}
+
 #[test]
 fn a_job_is_stopped_after_a_yes() {
 	let project = Project::at_work();
@@ -605,6 +649,7 @@ fn a_job_is_stopped_after_a_yes() {
 		shown.press(DOWN);
 	}
 	shown.press("x");
+	shown.see("Stop job 1, \"");
 	shown.see("with all it started?");
 	shown.press("y");
 	shown.see("It is being stopped");

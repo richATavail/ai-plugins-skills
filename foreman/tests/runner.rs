@@ -1496,6 +1496,72 @@ fn a_session_stops_a_job_of_its_own() {
 	assert!(stop("2", Some("one")).1.contains("is over already"));
 }
 
+/// Whoever ordered a job takes it back though another session coordinates the
+/// piece, as with a worker of it; so does whoever coordinates that worker. Nobody
+/// else does. Several go at once, and one that cannot be stopped keeps none.
+#[test]
+fn whoever_ordered_a_job_stops_it_too() {
+	let yard = Yard::new();
+	let stop = |ids: &[&str], session: &str| {
+		let mut stop = Command::new(env!("CARGO_BIN_EXE_foreman"));
+		stop.env_remove("FOREMAN_JOB")
+			.arg("stop")
+			.args(ids)
+			.current_dir(&yard.tree)
+			.env("HOME", yard.home())
+			.env("USERPROFILE", yard.home())
+			.env("CLAUDE_CODE_SESSION_ID", session);
+		done(&mut stop)
+	};
+	let mut first = yard
+		.act("stay first", &["--as", "build", "--alone"])
+		.spawn()
+		.expect("it starts");
+	yard.until("runs", |jobs| {
+		jobs.first().is_some_and(|job| job.process.is_some())
+	});
+	let words = ["--piece", "W-1", "--as", "measure", "--", "git", "status"];
+	let mut waiting: Vec<Child> = (2..=4)
+		.map(|count| {
+			let one = yard
+				.runner(&yard.tree, "", &words)
+				.env("CLAUDE_CODE_SESSION_ID", "worker")
+				.spawn()
+				.expect("it starts");
+			yard.until("waits", |jobs| jobs.len() == count);
+			one
+		})
+		.collect();
+	yard.sql(
+		"INSERT INTO workers (project, session, name, process, claude,
+			began_at, seen_at)
+		 SELECT project, 'boss', 'w', 'p', 'worker', 1, 1 FROM jobs WHERE id = 1",
+	);
+	let (code, text) = stop(&["2", "3"], "other");
+	assert_eq!(code, 1, "{text}");
+	assert!(text.contains("x on the job with the number 2"), "{text}");
+	assert!(text.contains("x on the job with the number 3"), "{text}");
+	// One of them is of nobody that it knows.
+	let (code, text) = stop(&["2", "99", "3"], "worker");
+	assert_eq!(code, 1, "{text}");
+	assert_eq!(text.matches("out of the line").count(), 2, "{text}");
+	assert!(text.contains("99"), "{text}");
+	let (code, text) = stop(&["4"], "boss");
+	assert!(code == 0 && text.contains("out of the line"), "{text}");
+	let last = waiting.pop().expect("there are three");
+	for mut one in waiting {
+		assert_eq!(one.wait().expect("it ends").code(), Some(143));
+	}
+	// It was said that the same waits twice already.
+	let output = last.wait_with_output().expect("it ends");
+	assert_eq!(output.status.code(), Some(143));
+	let text = said(&output);
+	assert!(text.contains("as 2 jobs in line already: 2, 3."), "{text}");
+	assert!(text.contains("foreman stop 2 3"), "{text}");
+	assert_eq!(stop(&["1"], "one").0, 0);
+	assert_eq!(first.wait().expect("it ends").code(), Some(143));
+}
+
 /// Where a project names its quick checks, one that names none of them does for
 /// none, and full ones say what this code lacks. Nothing is refused for it.
 #[test]

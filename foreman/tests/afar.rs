@@ -388,7 +388,7 @@ fn a_job_there_is_stopped_once_it_answers() {
 		}
 		let (code, text) = ends(child);
 		assert_eq!(code, 143, "{text}");
-		assert!(text.contains("stopped by the session"), "{text}");
+		assert!(text.contains("stopped by a Claude session"), "{text}");
 		until("its process is gone", || !lives());
 	}
 }

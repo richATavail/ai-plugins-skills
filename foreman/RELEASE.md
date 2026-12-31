@@ -5,6 +5,9 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 **New in 0.14.1**
 
 - It comes with ledger-pane 3.15.1. In some chats its notifications never reached the phone: they now have a timer of their own, and `/ledger notifications` says step by step what became of the last ones.
+- **Jobs that nobody wants any more no longer pile up.** Whichever session ordered a job can now stop it, also a worker, and so can the session that coordinates that worker. Until now only the one that coordinates the piece could. `foreman stop 81 82 83` stops several, and a session that orders the same again is told of those that still wait.
+- **Each job shows its number in the view,** so that you and Claude can name the same one.
+- **The Jobs box shows five at once,** those that run first, and leaves the boards their room. Go down in it for the others.
 
 After the update, type `/reload-plugins` in every open chat, and open the view anew.
 

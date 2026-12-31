@@ -773,6 +773,9 @@ fn waiting(found: &Found, room: Room, pick: &Pick) -> Vec<Row> {
 /// board its room.
 const IN_LEDGER: usize = 6;
 
+/// How many rows the box of the jobs has at most, for the same reason.
+const IN_JOBS: usize = 5;
+
 /// The same for the work of a row of the plan, above what else is told of it.
 const IN_ROW: usize = 12;
 
@@ -865,7 +868,7 @@ fn ledger_box(
 	}
 }
 
-/// A job's row: what it is, how far, and what it takes.
+/// A job's row: its number, what it is, how far, and what it takes.
 fn job_row(job: &Job, found: &Found, room: Room) -> Row {
 	let state = &found.state;
 	let is_break = job.kind == JobKind::Break;
@@ -878,7 +881,11 @@ fn job_row(job: &Job, found: &Found, room: Room) -> Row {
 		(Some(why), _) if is_break => format!("breaking: {why}"),
 		_ => job.title(),
 	};
-	let mut left = vec![part(sign, &[tag]), bare(format!("{name}  "))];
+	let mut left = vec![
+		part(sign, &[tag]),
+		muted(format!("{} ", job.id)),
+		bare(format!("{name}  ")),
+	];
 	if job.project != state.project {
 		let project = project_name(&job.project);
 		left.push(muted(format!("of {project}  ")));
@@ -1879,12 +1886,22 @@ fn board(found: &Found, room: Room, (tab, pick): (Tab, &Pick)) -> Vec<Band> {
 		..panel("Landed", Tag::Landed, hint, rows)
 	});
 	bands.push(Band::Boxes(boxes));
-	let jobs: Vec<Row> = state
+	let mut jobs: Vec<&Job> = state
 		.jobs
 		.iter()
 		.filter(|job| !found.alone.as_ref().is_some_and(|it| it.hides(job)))
-		.map(|job| job_row(job, found, room))
 		.collect();
+	// Of a long line, what runs is seen without scrolling.
+	jobs.sort_by_key(|job| job.began_at.is_none());
+	let run = jobs.iter().filter(|job| job.began_at.is_some()).count();
+	let hint = if jobs.len() > IN_JOBS {
+		let wait = jobs.len() - run;
+		format!("{run} running, {wait} waiting · {}", in_use(found))
+	} else {
+		in_use(found)
+	};
+	let jobs: Vec<Row> =
+		jobs.iter().map(|job| job_row(job, found, room)).collect();
 	if is_low {
 		let more = jobs.len().saturating_sub(1);
 		if let Some(mut first) = jobs.into_iter().next() {
@@ -1894,7 +1911,10 @@ fn board(found: &Found, room: Room, (tab, pick): (Tab, &Pick)) -> Vec<Band> {
 			bands.push(Band::Bare(first));
 		}
 	} else if !jobs.is_empty() {
-		let one = panel("Jobs", Tag::Heading, in_use(found), jobs);
+		let one = Panel {
+			most: Some(IN_JOBS),
+			..panel("Jobs", Tag::Heading, hint, jobs)
+		};
 		bands.push(Band::Boxes(vec![one]));
 	}
 	bands
@@ -2958,6 +2978,7 @@ fn job_here(job: &Job, state: &State, load: &Load, column: usize) -> Row {
 	let project = line(&project_name(&job.project));
 	let mut left = vec![
 		part(format!("{project:<column$}  "), &[Tag::Heading]),
+		muted(format!("{} ", job.id)),
 		bare(line(&job.title())),
 	];
 	let key = Key::Job(job.id);

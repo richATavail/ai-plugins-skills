@@ -108,7 +108,7 @@ pub enum EndedBy {
 	Share,
 	/// The person stopped it.
 	Person,
-	/// The session whose work it is for took it back.
+	/// A session that ordered it, or whose work it is for, took it back.
 	Session,
 	/// Its runner is gone, as after the computer was restarted.
 	CutOff,
@@ -167,7 +167,7 @@ impl EndedBy {
 				 is to share, and it was furthest over what it expected"
 			}
 			Self::Person => "stopped by the person",
-			Self::Session => "stopped by the session that it was for",
+			Self::Session => "stopped by a Claude session",
 			Self::CutOff => {
 				"cut off: its runner was ended or stood still, by no limit"
 			}

@@ -464,8 +464,11 @@ foreman run --piece W-12 --as break --why "the lock left out" -- cargo test lock
   A script that finds out itself whether the fault was caught prints `foreman-break: caught`, or `missed`, in a line of its own, and
   the result says that, whatever the exit code.
 - Any other job has 3 hours, or `--minutes`, which counts what the command builds first, and not the time in line.
-- **`foreman stop 197`** has a session take back a job of its own work, in line or running. It is told when a full run still waits though
-  its branch has newer commits. You stop any job with `x` in the view.
+- **`foreman stop 197`** has a session take back a job that it or one of its workers ordered, or that is of its own work, in line or
+  running; `foreman stop 81 82 83` takes back several. It is told when a full run still waits though its branch has newer commits, and
+  when the same command already waits for the same work.
+- **You stop any job with `x` in the view.** Each has its number there, so that you and Claude can name the same one: "stop job 81". The
+  box shows five at once, those that run first; go down in it for the others.
 - **foreman says early which quick checks the code lacks:** before full checks and those on another system, as a review of the piece
   begins, and once the piece was merged into its wave, which the session hears at the end of its turn. It refuses nothing. If your project has several quick checks,
   name them under `[quick] parts`, and run each with `--part`: a quick check without a name, such as the tests of one repair, then does for

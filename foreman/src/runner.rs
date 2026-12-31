@@ -1304,6 +1304,11 @@ fn join(
 		.map(|id| job::find(&write, id))
 		.collect::<Result<_>>()?;
 	let kept = line::left(&same).first().copied();
+	let others: Vec<String> = same
+		.iter()
+		.filter(|it| Some(it.id) != kept)
+		.map(|it| it.id.to_string())
+		.collect();
 	// Else nobody but the person could take a try back.
 	let session = env::var("CLAUDE_CODE_SESSION_ID").ok();
 	let id = if let Some(id) = kept {
@@ -1375,6 +1380,17 @@ fn join(
 		],
 	)?;
 	write.commit()?;
+	if !others.is_empty() {
+		// It may be meant so, as with a measurement that is made three times.
+		eprintln!(
+			"foreman: job {id} is the same command for the same work as {} in \
+			 line already: {}. Take back what is not wanted any more: foreman \
+			 stop {}",
+			counted(others.len(), "job"),
+			others.join(", "),
+			others.join(" ")
+		);
+	}
 	Ok(id)
 }
 
