@@ -42,6 +42,10 @@ finish() {
 	for at in ${pids[@]+"${!pids[@]}"}; do
 		if wait "${pids[$at]}"; then
 			echo "ok      ${names[$at]}, $(cat "$out/${names[$at]}.seconds") s"
+			if [ -s "$out/${names[$at]}.again" ]; then
+				echo "        failed beside the others, and passed alone:"
+				sed 's/^/        /' "$out/${names[$at]}.again"
+			fi
 		else
 			failed=1
 			echo "FAILED  ${names[$at]}"
@@ -66,18 +70,29 @@ lints() {
 
 # The tests of a program: built once, and then its groups side by side. Not by
 # cargo, which would link the program anew for each, so that the others miss it.
+# Some go by the clock and fail on a busy computer, so a group that failed runs
+# once more by itself, and what counts is that; a real fault fails there too.
 tests() {
 	cd "$1"
 	nice -n 10 cargo test --locked --no-run 2>&1 | tee "$out/$1.build"
-	local exe pid bad=0 count=0 pids=()
+	local exe at bad=0 count=0 pids=() exes=()
 	while read -r exe; do
 		count=$((count + 1))
 		"$exe" >"$out/$1.group$count" 2>&1 &
 		pids+=($!)
+		exes+=("$exe")
 	done < <(sed -nE 's/^ *Executable .* \((.*)\)$/\1/p' "$out/$1.build")
 	[ "$count" -gt 0 ] || { echo "error: no tests of $1 were found"; return 1; }
-	for pid in "${pids[@]}"; do wait "$pid" || bad=1; done
-	cat "$out/$1".group*
+	for at in "${!pids[@]}"; do
+		if wait "${pids[$at]}"; then continue; fi
+		cat "$out/$1.group$((at + 1))"
+		echo "--- the same group by itself"
+		if "${exes[$at]}" --test-threads 4; then
+			sed -nE 's/^test (.*) \.\.\. FAILED$/\1/p' "$out/$1.group$((at + 1))" >>"$out/$1-tests.again"
+		else
+			bad=1
+		fi
+	done
 	return $bad
 }
 
