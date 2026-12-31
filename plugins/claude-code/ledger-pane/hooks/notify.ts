@@ -3,6 +3,7 @@
  * notification. Pure, so `notify.test.ts` covers it without a session;
  * `register.tsx` looks when one is due and sends it, with nobody waiting.
  */
+import type { PromptOrigin } from 'claude-code'
 import type { DecisionItem } from '../types'
 import { labels } from './links.ts'
 import { clip, isHeld } from './model.ts'
@@ -38,6 +39,14 @@ export const notificationsWords = (isOn: boolean): string =>
 /** Whether to look now: `since` is when the first of those that wait was asked, `last` when one was sent or tried, with how long to leave it after that. */
 export const isDue = (now: number, since: number, last: { at: number; restMs: number } | null): boolean =>
   now - since >= WAIT_MS && (last === null || now - last.at >= last.restMs)
+
+/**
+ * Whether the person wrote a prompt themselves. Claude Code sends many others: that
+ * a background task ended, a scheduled prompt, another session's message. Those
+ * show nothing of the person being there, and answer nothing in their name.
+ */
+export const isFromPerson = (origin: PromptOrigin | undefined): boolean =>
+  origin?.kind === 'composer' || origin?.kind === 'bridge' || origin?.kind === 'sdk' || origin?.kind === 'slack-ping'
 
 /** Whether a decision still waits for the person. */
 export const isWaiting = (item: DecisionItem): boolean => item.status === 'open' && item.answer === null && !isHeld(item)

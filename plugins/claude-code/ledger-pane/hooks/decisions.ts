@@ -111,11 +111,16 @@ export type Typed = { item: DecisionItem; said: SentAnswer }
 /** The ID of a decision and a colon, as a line of an answer begins. */
 const LEAD = /^[ \t]*(D-[0-9A-Z]{4})[ \t]*:[ \t]*/i
 
+/** The option whose number a match found; undefined where it found none, or the decision has no such option. */
+const optionOf = (item: DecisionItem, found: RegExpExecArray | null): string | undefined =>
+  found === null ? undefined : item.options[Number(found[1]) - 1]
+
 /**
  * The answers in a prompt that begins as {@link decisionsText} says: `D-7KQ2: 1`,
  * or the ID and words of their own, with a line for each of several. What
- * follows on further lines is of the answer above it. A prompt that begins
- * otherwise only speaks of a decision, and has none.
+ * follows on further lines is of the answer above it; after a number alone on
+ * its line it is no answer, but something else for Claude to read. A prompt
+ * that begins otherwise only speaks of a decision, and has none.
  */
 export const typedAnswers = (prompt: string, items: readonly Item[], project: string): Typed[] => {
   const lines = prompt.trim().split(/\r\n|[\r\n]/)
@@ -132,28 +137,42 @@ export const typedAnswers = (prompt: string, items: readonly Item[], project: st
     const item = open.find(one => one.id === id)
     const text = words.join('\n').trim()
     if (item === undefined || text === '') return []
-    const number = /^(\d{1,3})\.?$/.exec(text)
-    const option = number === null ? undefined : item.options[Number(number[1]) - 1]
+    const option = optionOf(item, /^(\d{1,3})\.?[ \t]*(?:\n|$)/.exec(text))
 
     return [{ item, said: option === undefined ? { kind: 'reply', text } : { kind: 'option', option } }]
   })
 }
 
 /**
- * What Claude is told of answers the person typed by a number, which it could
- * read otherwise than they did; null where none was. `isChanged` says of which
- * the question or the options are others than the person was shown.
+ * What became of one: it is in the ledger; it was reworded, and they may have
+ * read it as it was; or the ledger did not take it, since it was settled or
+ * reworded just then.
  */
-export const typedNote = (typed: readonly Typed[], isChanged: (item: DecisionItem) => boolean): string | null => {
-  const lines = typed.flatMap(({ item, said }) => {
-    if (isChanged(item)) {
-      return [`${item.id}: it was reworded after it was listed for them, so their answer may be to what it said before. Ask them again.`]
+export type Taken = 'recorded' | 'reworded' | 'refused'
+
+/**
+ * What Claude is told of answers the person typed by a number, which it could
+ * read otherwise than they did, and of those that were not recorded; null where
+ * there is nothing to say. Of their own words that begin with a number it is
+ * told what the number stands for, and judges itself whether they meant that.
+ */
+export const typedNote = (typed: readonly (Typed & { taken: Taken })[]): string | null => {
+  const lines = typed.flatMap(({ item, said, taken }) => {
+    if (taken === 'reworded') {
+      return [`${item.id}: it was reworded, and they may have read it as it was before, so their answer is not recorded. Ask them again.`]
     }
-    if (said.kind !== 'option') return []
+    if (taken === 'refused') {
+      return [`${item.id}: their answer is not recorded, since it was settled or reworded just now. Look at it with query_ledger, and ask them again if it is open.`]
+    }
+    if (said.kind !== 'option') {
+      const meant = optionOf(item, /^(\d{1,3})\b(?![.,:-]?\d)/.exec(said.text))
+
+      return meant === undefined ? [] : [`${item.id}: their words begin with a number, and the option of that number is ${JSON.stringify(meant)}.`]
+    }
     const whose = isRaisedElsewhere(item) ? ' Another agent raised it and gets the answer: leave it open.' : ''
 
     return [`${item.id} ${JSON.stringify(item.title)}: they chose ${JSON.stringify(said.option)}.${whose}`]
   })
 
-  return lines.length === 0 ? null : ['From the ledger, on the numbers in this message:', ...lines].join('\n')
+  return lines.length === 0 ? null : ['From the ledger, on the answers in this message:', ...lines].join('\n')
 }

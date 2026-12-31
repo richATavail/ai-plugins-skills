@@ -4096,7 +4096,23 @@ describe('answering a decision from the pane', () => {
   // The number is the person's, by what they were shown; Claude lists options
   // without one.
   test('a number typed for one is recorded as that option, and Claude is told which it is', async ($, on) => {
-    const calls = world(on, holding(decisionRow('open')))
+    const calls = world(on, sql => (sql.includes(LOGGED) ? '[{"item_id":"D-A9Z6"}]' : holding(decisionRow('open'))(sql)))
+    const submitted: string[] = []
+    on('prompt.submit', (_$, e) => {
+      submitted.push((e.context ?? []).join('\n'))
+      return { text: e.text }
+    })
+    await start($)
+    // Another session's message answers nothing in the person's name.
+    await $.prompt.submit({ text: 'D-A9Z6: 1', origin: { kind: 'peer' }, wait: true })
+    expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(false)
+    await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind: 'bridge' }, wait: true })
+    expect(calls.sql.find(sql => sql.includes(LOGGED))).toContain('"action":"answered","detail":"(b) Down"')
+    expect(submitted.join()).toContain('they chose "(b) Down"')
+  })
+
+  test('one that the ledger does not take is not told as chosen', async ($, on) => {
+    world(on, sql => (sql.includes(LOGGED) ? '[]' : holding(decisionRow('open'))(sql)))
     const submitted: string[] = []
     on('prompt.submit', (_$, e) => {
       submitted.push((e.context ?? []).join('\n'))
@@ -4104,8 +4120,25 @@ describe('answering a decision from the pane', () => {
     })
     await start($)
     await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind: 'bridge' }, wait: true })
-    expect(calls.sql.find(sql => sql.includes(LOGGED))).toContain('"action":"answered","detail":"(b) Down"')
-    expect(submitted.join()).toContain('they chose "(b) Down"')
+    expect(submitted.join()).toContain('not recorded')
+    expect(submitted.join()).not.toContain('they chose')
+  })
+
+  // As after a reload of the plugins: the list is still in the chat, and what it said is not known.
+  test('a number for one that was ever reworded, and not listed since the start, is not recorded', async ($, on) => {
+    const calls = world(on, holding(decisionRow('open').replace(/}$/, ',"edited_at":"2026-12-31T12:00:00.000Z"}')))
+    const submitted: string[] = []
+    on('prompt.submit', (_$, e) => {
+      submitted.push((e.context ?? []).join('\n'))
+      return { text: e.text }
+    })
+    await start($)
+    await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind: 'bridge' }, wait: true })
+    expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(false)
+    expect(submitted.join()).toContain('Ask them again')
+    await typed($, 'decisions')
+    await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind: 'bridge' }, wait: true })
+    expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(true)
   })
 
   test('a number typed for one that was reworded since it was listed is not recorded', async ($, on) => {
@@ -4974,7 +5007,7 @@ describe('a notification on the phone', () => {
   const PRESENT = { result: { pushSent: false, localSent: false, disabledReason: 'user_present' } }
 
   /** A chat whose decisions are kept, by their titles; `answer` is what Claude Code says to a push, and `settled` holds the titles of those that wait no more. */
-  const asking = async ($: Engine, on: On, answer: () => unknown, settled: ReadonlySet<string> = new Set()) => {
+  const asking = async ($: Engine, on: On, answer: () => unknown, settled: ReadonlySet<string> = new Set(), isUnread = () => false) => {
     const clock = mock.clock(on)
     const pushed: string[] = []
     on('tool.call', { tool: 'PushNotification' }, (_$, e) => {
@@ -4987,6 +5020,7 @@ describe('a notification on the phone', () => {
       const opened = /"title":"([^"]*)".*?"id":"(D-[0-9A-Z]{4})"/.exec(sql)
       if (sql.includes('INSERT INTO items') && opened !== null) kept.push({ title: opened[1] ?? '', id: opened[2] ?? '' })
       if (!isItemsLoad(sql)) return unasked(sql)
+      if (isUnread()) return null
       const open = kept.filter(({ title }) => !settled.has(title))
       return JSON.stringify(open.map(({ id, title }) => ({ ...ticketRow('', id, { reported_at: null }), kind: 'decision', title, status: 'open' })))
     })
@@ -5030,6 +5064,46 @@ describe('a notification on the phone', () => {
     expect(pushed.length).toBe(2)
     await clock.advance(30 * 60_000)
     expect(pushed.length).toBe(2)
+  })
+
+  // Most of what comes into a chat that coordinates agents is not the person's.
+  test('what a task, a schedule or another session sends keeps nobody from being told', async ($, on) => {
+    const { clock, pushed } = await asking($, on, () => AWAY)
+    await callLedger($, { action: 'open', title: 'a' })
+    await clock.advance(10_000)
+    for (const kind of ['task-notification', 'scheduled-trigger', 'peer'] as const) await $.prompt.submit({ text: 'done', origin: { kind }, wait: true })
+    await clock.advance(60_000)
+    expect(pushed.length).toBe(1)
+  })
+
+  test('one is sent later where the ledger could not be read, or sending failed', async ($, on) => {
+    let isUnread = false
+    let isFailing = true
+    const answer = () => {
+      if (isFailing) throw new Error('no answer')
+      return AWAY
+    }
+    const { clock, pushed } = await asking($, on, answer, new Set(), () => isUnread)
+    await callLedger($, { action: 'open', title: 'a' })
+    isUnread = true
+    await clock.advance(62_000)
+    expect(pushed).toEqual([])
+    isUnread = false
+    await clock.advance(62_000)
+    expect(pushed.length).toBe(1)
+    isFailing = false
+    await clock.advance(62_000)
+    expect(pushed.length).toBe(2)
+    await clock.advance(30 * 60_000)
+    expect(pushed.length).toBe(2)
+  })
+
+  test('nobody is told of what they had printed', async ($, on) => {
+    const { clock, pushed } = await asking($, on, () => AWAY)
+    await callLedger($, { action: 'open', title: 'a' })
+    await $.command.run({ command: 'ledger', args: 'decisions all', origin: { kind: 'bridge' }, presentation: { isFullscreen: false, columns: 80 } } as Parameters<Engine['command']['run']>[0])
+    await clock.advance(70_000)
+    expect(pushed).toEqual([])
   })
 
   test('nobody is told who wrote since, of what is settled, or who turned them off', async ($, on) => {

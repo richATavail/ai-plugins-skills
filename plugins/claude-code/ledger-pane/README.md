@@ -359,8 +359,8 @@ D-7KQ2: 1
 ```
 
 Send that line with the number you want, or with your own words after the colon. Several go into one message, a line for each. The
-answer is recorded in the ledger, and Claude is told which option the number is. If the decision was reworded after it was
-printed, Claude asks you again.
+answer is recorded in the ledger, and Claude is told which option the number is. What you write below a number, on lines of its own, is
+for Claude and no part of the answer. If the decision was reworded after it was printed, Claude asks you again.
 
 `/ledger decisions all` prints those of the whole project. Claude reads nothing of what is printed, so it costs no usage; your answer
 is a message like any other. While Claude works, the command waits for the end of its turn. It works in the terminal too.
@@ -371,7 +371,7 @@ When Claude records a decision and you are away, your phone tells you that it wa
 and, in Claude Code's `/config`, "Push when Claude decides". Without Remote Control the terminal shows it, where it can.
 
 - It comes a minute after the decision was recorded, if that still waits and you wrote nothing in the chat since. Several become one, and
-  there is at most one in ten minutes. While you are at the terminal none is sent; it follows if you leave without an answer.
+  each chat sends at most one in ten minutes. While you are at the terminal none is sent; it follows if you leave without an answer.
 - Claude is not held up by it, sees nothing of it and spends no usage on it.
 - Your phone shows the question itself, also on its lock screen if you let it.
 - `/ledger notifications off` turns them off for all your projects at once, `/ledger notifications on` turns them on again, and

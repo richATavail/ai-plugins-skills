@@ -2,6 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import type { DecisionItem, LedgerSession, Topic } from '../types'
 import { decisionsIn, decisionsText, typedAnswers, typedNote } from './decisions.ts'
+import type { Taken } from './decisions.ts'
 import type { Ledger } from './store.ts'
 
 const HERE = '/work/here'
@@ -133,6 +134,9 @@ describe('the list', () => {
 
 describe('an answer that is typed', () => {
   const items = [decision('D-AAAA'), decision('D-BBBB', { options: [] }), decision('D-DDDD', { status: 'resolved', settledAt: AT })]
+  /** What Claude is told of the answers in this prompt, once that became of them. */
+  const note = (prompt: string, taken: Taken = 'recorded', from: readonly DecisionItem[] = items) =>
+    typedNote(typedAnswers(prompt, from, HERE).map(one => ({ ...one, taken })))
   const read = (prompt: string) => typedAnswers(prompt, items, HERE).map(({ item, said }) => [item.id, said.kind === 'option' ? said.option : `"${said.text}"`])
 
   test('a number is the option at that place, and all else is their own words', () => {
@@ -142,6 +146,15 @@ describe('an answer that is typed', () => {
     expect(read('D-AAAA: 0')).toEqual([['D-AAAA', '"0"']])
     expect(read('D-AAAA: 2 but later')).toEqual([['D-AAAA', '"2 but later"']])
     expect(read('D-BBBB: 1')).toEqual([['D-BBBB', '"1"']])
+  })
+
+  test('a number alone on its line is the option, whatever is said below it', () => {
+    expect(read('D-AAAA: 2\n\nThen run the tests.')).toEqual([['D-AAAA', 'Down']])
+    expect(read('D-AAAA: 2 \r\nThen run the tests.')).toEqual([['D-AAAA', 'Down']])
+    expect(read('D-BBBB: Neither.\nD-AAAA: 1\nThanks')).toEqual([
+      ['D-BBBB', '"Neither."'],
+      ['D-AAAA', 'Up'],
+    ])
   })
 
   test('several may be answered at once, each with further lines of its own', () => {
@@ -161,14 +174,24 @@ describe('an answer that is typed', () => {
   })
 
   test('Claude is told what a number means, and nothing of plain words', () => {
-    expect(typedNote(typedAnswers('D-AAAA: 2', items, HERE), () => false)).toBe('From the ledger, on the numbers in this message:\nD-AAAA "Which way for D-AAAA?": they chose "Down".')
-    expect(typedNote(typedAnswers('D-BBBB: Neither', items, HERE), () => false)).toBeNull()
-    expect(typedNote([], () => true)).toBeNull()
+    expect(note('D-AAAA: 2')).toBe('From the ledger, on the answers in this message:\nD-AAAA "Which way for D-AAAA?": they chose "Down".')
+    expect(note('D-BBBB: Neither')).toBeNull()
+    expect(typedNote([])).toBeNull()
+  })
+
+  test('of words that begin with a number, Claude is told which option has it', () => {
+    expect(note('D-AAAA: 2 but later')).toContain('the option of that number is "Down"')
+    for (const other of ['3 but later', '2.5 seconds', '1-2 days', '2nd one', '12 of them', 'Neither 2']) expect(note(`D-AAAA: ${other}`)).toBeNull()
+  })
+
+  test('one that the ledger did not take is never told as chosen', () => {
+    expect(note('D-AAAA: 2', 'refused')).toContain('not recorded')
+    expect(note('D-AAAA: 2', 'refused')).not.toContain('they chose')
   })
 
   test('one that was reworded since is asked again, and one of another agent is left to that', () => {
-    expect(typedNote(typedAnswers('D-AAAA: 2', items, HERE), () => true)).toContain('Ask them again')
+    expect(note('D-AAAA: 2', 'reworded')).toContain('Ask them again')
     const other = [decision('D-AAAA', { sessionId: 'mcp:zed' })]
-    expect(typedNote(typedAnswers('D-AAAA: 2', other, HERE), () => false)).toContain('leave it open')
+    expect(note('D-AAAA: 2', 'recorded', other)).toContain('leave it open')
   })
 })

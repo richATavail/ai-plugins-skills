@@ -91,8 +91,8 @@ import { buildFor, homeFrom, isWindows, noBuildFor, programOf } from './program.
 import { goalsOf, labels } from './links.ts'
 import type { Program } from './program.ts'
 import { decisionsIn, decisionsText, typedAnswers, typedNote } from './decisions.ts'
-import type { Asked } from './decisions.ts'
-import { GAP_MS, NO_NOTIFICATIONS_FILE, WAIT_MS, isDue, isWaiting, notificationsIn, notificationsWords, pushText, sentBy } from './notify.ts'
+import type { Asked, Taken, Typed } from './decisions.ts'
+import { GAP_MS, NO_NOTIFICATIONS_FILE, WAIT_MS, isDue, isFromPerson, isWaiting, notificationsIn, notificationsWords, pushText, sentBy } from './notify.ts'
 import { QUERY_SCHEMA, lookupAnswer, queryAnswer, queryRequest } from './query.ts'
 import * as store from './store.ts'
 import type { Ledger, Runner, TicketState } from './store.ts'
@@ -354,6 +354,9 @@ let typedAsking = ''
 // The decisions of this chat that the person is to be told of on their phone, with
 // when each was first seen by a look, null before; and when that was last done or tried.
 const untold = new Map<string, number | null>()
+// How often the person was seen here: what a notification under way took out of
+// `untold` is not put back once they were.
+let timesHere = 0
 let lastTold: { at: number; restMs: number } | null = null
 // The decisions that were printed in this chat, with when each had last been
 // edited: the number of an option says nothing once the options are others.
@@ -1510,12 +1513,12 @@ async function promptContext($: EngineInterface, prompt: string): Promise<string
 /**
  * A prompt the person sent that opens as a pane answer does is a reply they
  * drafted from `Something else…`: it is recorded as their answer to that
- * decision, which stays open for Claude to settle. A plugin's prompt is
- * never taken for one, so an answer the pane sent itself is recorded once,
- * when it was sent.
+ * decision, which stays open for Claude to settle. A prompt they did not write
+ * is never taken for one: a plugin's, so an answer the pane sent itself is
+ * recorded once, when it was sent; nor another session's.
  */
 async function recordDraftedReply($: EngineInterface, prompt: string, origin: PromptOrigin | undefined): Promise<void> {
-  if (origin?.kind === 'plugin') return
+  if (!isFromPerson(origin)) return
   const reply = draftedReply(prompt, await read($, itemsAtom))
   if (reply === null) return
   await store.logAnswer(runner($), reply.key, { kind: 'reply', text: reply.text }, sessionId, now())
@@ -1525,22 +1528,29 @@ async function recordDraftedReply($: EngineInterface, prompt: string, origin: Pr
 /**
  * Records what the person answered by typing `D-7KQ2: 1`, as `/ledger decisions`
  * tells them to, and gives what Claude is to know of it: which option a number
- * is. One that was reworded since they were shown it is not recorded. Null
- * where they answered none so, or by their own words alone.
+ * is. One that was reworded since they were shown it is not recorded; nor is a
+ * number for one that was ever reworded, where this process did not list it and
+ * so cannot know which options they saw. Null where there is nothing to say.
  */
 async function takeTypedAnswers($: EngineInterface, prompt: string, origin: PromptOrigin | undefined): Promise<string | null> {
   const project = link?.key.project
-  if (origin?.kind === 'plugin' || project === undefined) return null
+  if (!isFromPerson(origin) || project === undefined) return null
   const typed = typedAnswers(prompt, await read($, itemsAtom), project)
   if (typed.length === 0) return null
-  const isChanged = (item: DecisionItem): boolean => listed.has(item.id) && listed.get(item.id) !== item.editedAt
-  for (const { item, said } of typed.filter(one => !isChanged(one.item))) {
-    const key = { project: item.project, tracker: item.tracker, id: item.id }
-    await store.logAnswer(runner($), key, said, sessionId, now(), { editedAt: item.editedAt })
+  const isChanged = ({ item, said }: Typed): boolean =>
+    listed.has(item.id) ? listed.get(item.id) !== item.editedAt : said.kind === 'option' && item.editedAt !== null
+  const taken: (Typed & { taken: Taken })[] = []
+  for (const one of typed) {
+    const { project, tracker, id, editedAt } = one.item
+    if (isChanged(one)) taken.push({ ...one, taken: 'reworded' })
+    else {
+      const isIn = await store.logAnswer(runner($), { project, tracker, id }, one.said, sessionId, now(), { editedAt })
+      taken.push({ ...one, taken: isIn ? 'recorded' : 'refused' })
+    }
   }
   await reload($)
 
-  return typedNote(typed, isChanged)
+  return typedNote(taken)
 }
 
 /** /ledger decisions: the open ones as text, for the person alone. */
@@ -1555,7 +1565,11 @@ async function listDecisions($: EngineInterface, asked: Asked): Promise<string> 
   if (!(await reload($))) return `The ledger could not be read: ${(await read($, readErrorAtom)) ?? 'the database did not answer'}.`
   const ledger = await ledgerOf($)
   const { text, shown } = decisionsText(ledger, current, asked)
-  for (const item of shown) listed.set(item.id, item.editedAt)
+  // Whoever reads them here need not be told of them.
+  for (const item of shown) {
+    listed.set(item.id, item.editedAt)
+    untold.delete(item.id)
+  }
 
   return text
 }
@@ -3185,6 +3199,7 @@ async function look($: EngineInterface, timer: Timer): Promise<void> {
  * Tells the person on their phone, once it is due, which of this chat's new
  * decisions still wait for them. Claude Code sends it, and knows whether they are
  * at the terminal: then it is tried again, in case they leave without an answer.
+ * So it is where the ledger could not be read, or sending failed.
  */
 async function tellAway($: EngineInterface): Promise<void> {
   const at = await $.clock.now()
@@ -3194,23 +3209,36 @@ async function tellAway($: EngineInterface): Promise<void> {
   // Before anything is waited for, so that no other look sends it too.
   untold.clear()
   const before = lastTold
+  const seen = timesHere
   lastTold = { at, restMs: GAP_MS }
-  const file = await inLedgerFolder($, NO_NOTIFICATIONS_FILE)
-  if (file === null || (await $.fs.exists(file)) || !(await reload($))) {
-    lastTold = before
-    return
+  const tryAgain = (ids: Iterable<string>): void => {
+    lastTold = { at, restMs: WAIT_MS }
+    if (timesHere === seen) for (const id of ids) untold.set(id, asked.get(id) ?? at)
   }
-  const project = link?.key.project
-  const items = await read($, itemsAtom)
-  const waiting = items.filter((item): item is DecisionItem => item.kind === 'decision' && item.project === project && asked.has(item.id) && isWaiting(item))
-  if (waiting.length === 0) {
-    lastTold = before
-    return
+  try {
+    const file = await inLedgerFolder($, NO_NOTIFICATIONS_FILE)
+    if (file === null || (await $.fs.exists(file))) {
+      lastTold = before
+      return
+    }
+    if (!(await reload($))) {
+      tryAgain(asked.keys())
+      return
+    }
+    const project = link?.key.project
+    const items = await read($, itemsAtom)
+    const waiting = items.filter((item): item is DecisionItem => item.kind === 'decision' && item.project === project && asked.has(item.id) && isWaiting(item))
+    if (waiting.length === 0 || timesHere !== seen) {
+      lastTold = before
+      return
+    }
+    const sent = sentBy(await $.tool.call({ tool: 'PushNotification', message: pushText(waiting), status: 'proactive' }))
+    if (sent === 'later') tryAgain(waiting.map(({ id }) => id))
+    else if (sent === 'never') lastTold = before
+  } catch (error) {
+    tryAgain(asked.keys())
+    throw error
   }
-  const sent = sentBy(await $.tool.call({ tool: 'PushNotification', message: pushText(waiting), status: 'proactive' }))
-  if (sent === 'sent') return
-  lastTold = sent === 'later' ? { at, restMs: WAIT_MS } : before
-  if (sent === 'later') for (const { id } of waiting) untold.set(id, asked.get(id) ?? at)
 }
 
 /** /ledger notifications: turns them on or off for good, in every chat at once, or says how it stands. */
@@ -3520,7 +3548,10 @@ export const register: Register = (on, options) => {
   on('prompt.submit', async ($, e, next) => {
     if (dbPath === null) return next(e)
     // Whoever writes here has seen what was asked before.
-    if (e.origin?.kind !== 'plugin') untold.clear()
+    if (isFromPerson(e.origin)) {
+      timesHere++
+      untold.clear()
+    }
     let context: string[] = []
     try {
       context = await promptContext($, e.text)

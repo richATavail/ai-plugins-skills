@@ -3,7 +3,7 @@ ledger-pane keeps the decisions and tickets waiting on you when you work with AI
 **New in 3.15.0**
 
 - **Your open decisions in the chat, also on your phone:** `/ledger decisions` prints those of the chat's topic, each with its options by number and a line to copy. Send that line, such as `D-7KQ2: 1`, and it is your answer: the ledger records it, and Claude is told which option the number is. `/ledger decisions all` prints those of the whole project. Claude reads nothing of what is printed, so it costs no usage. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/ledger-pane/README.md#on-your-phone).
-- **Your phone tells you when a decision waits,** if you are away and wrote nothing in the chat for a minute. Several become one notification, with at most one in ten minutes, and Claude is never held up by it. It needs Remote Control and "Push when Claude decides" in Claude Code's `/config`. `/ledger notifications off` turns them off in all your projects. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/ledger-pane/README.md#being-told-on-your-phone).
+- **Your phone tells you when a decision waits,** if you are away and wrote nothing in the chat for a minute. Several become one notification, with at most one in ten minutes from each chat, and Claude is never held up by it. It needs Remote Control and "Push when Claude decides" in Claude Code's `/config`. `/ledger notifications off` turns them off in all your projects. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/ledger-pane/README.md#being-told-on-your-phone).
 
 After the update, type `/reload-plugins` in every open chat.
 

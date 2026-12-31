@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { DecisionItem } from '../types'
-import { GAP_MS, WAIT_MS, isDue, isWaiting, notificationsIn, notificationsWords, pushText, sentBy } from './notify.ts'
+import { GAP_MS, WAIT_MS, isDue, isFromPerson, isWaiting, notificationsIn, notificationsWords, pushText, sentBy } from './notify.ts'
 
 /** An open decision with this question. */
 const decision = (title: string, overrides: Partial<DecisionItem> = {}): DecisionItem =>
@@ -19,6 +19,15 @@ test('one is due after a while, and the next long after it', () => {
   expect(isDue(WAIT_MS, 0, null)).toBe(true)
   expect(isDue(WAIT_MS * 2, WAIT_MS, { at: 0, restMs: GAP_MS })).toBe(false)
   expect(isDue(GAP_MS, WAIT_MS, { at: 0, restMs: GAP_MS })).toBe(true)
+})
+
+test('only what the person wrote themselves is theirs', () => {
+  for (const kind of ['composer', 'bridge', 'sdk', 'slack-ping'] as const) expect(isFromPerson({ kind })).toBe(true)
+  for (const kind of ['task-notification', 'scheduled-trigger', 'peer', 'peer-send-message', 'coordinator', 'unclassified'] as const) {
+    expect(isFromPerson({ kind })).toBe(false)
+  }
+  expect(isFromPerson({ kind: 'plugin', name: 'other', asUser: true })).toBe(false)
+  expect(isFromPerson(undefined)).toBe(false)
 })
 
 describe('what the phone shows', () => {
