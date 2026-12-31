@@ -177,8 +177,10 @@ const CHECKS_AT_ONCE = 4
 const DAY_MS = 86_400_000
 /** The longest a notification waits for one answer; the ledger's program is stopped before. */
 const LONGEST_WAIT_MS = 20_000
-/** The longest Claude waits for a read of the ledger beside what it asked for: twice this is less than the 10 seconds after which some builds of Claude Code end a hook. */
+/** The longest Claude waits for a read of the ledger beside what it asked for. */
 const LONGEST_READ_MS = 4_000
+/** From when on after it asked no such read is waited for: some builds of Claude Code end a hook after 10 seconds. */
+const LAST_READ_MS = 8_000
 /** How long a session goes between two looks for what other sessions and tools wrote. */
 const LOOK_MS = 2_000
 
@@ -1198,28 +1200,38 @@ async function captureQuestions(
  * The project an `edit`, `resolve` or `drop` acts in: the session's own, `here`,
  * when the call names none, else the ledger project `given` names, read
  * from the ledger as it stands so a project first seen by another session
- * since this one last read is found.
+ * since this one last read is found. Where it cannot be read in time, one that
+ * was known before by its whole path is taken, and of any other it is said that
+ * it is not known.
  */
 async function projectOf(
   $: EngineInterface,
   given: string | null,
   here: string,
+  late: Promise<false>,
 ): Promise<{ root: string } | { refusal: string }> {
   if (given === null) return { root: here }
-  await readBeside($)
+  const isRead = await readBeside($, late)
   const roots = [...new Set((await read($, sessionsAtom)).map(session => session.project))]
+  if (isRead || roots.includes(given)) return projectNamed(given, roots)
 
-  return projectNamed(given, roots)
+  return { refusal: `The ledger could not be read just now, so it is not known whether it has the project ${given}. Nothing was changed; try it again.` }
 }
 
-/** Reads the ledger again beside what Claude asked for. What was written is written, so Claude is told so, also where this never ends. */
-const readBeside = async ($: EngineInterface): Promise<unknown> => within($, reload($), false, LONGEST_READ_MS)
+/**
+ * Reads the ledger again beside what Claude asked for, and says whether it could
+ * in time: `late` is false once it is too late for all of it. What was written is
+ * written, so Claude is told so, also where this never ends.
+ */
+const readBeside = async ($: EngineInterface, late: Promise<false>): Promise<boolean> =>
+  within($, Promise.race([reload($), late]), false, LONGEST_READ_MS)
 
 /** Serves one call of the `record_decision` tool: its answer, or a refusal. */
 async function serveTool(
   $: EngineInterface,
   input: Readonly<Record<string, unknown>>,
 ): Promise<{ result: string } | { deny: string }> {
+  const late = within($, new Promise<never>(() => undefined), false as const, LAST_READ_MS)
   let current: SessionKey | null = null
   try {
     current = await ensureCurrent($)
@@ -1256,15 +1268,15 @@ async function serveTool(
         failedTries = 0
         noteStep($, [id], RECORDED)
         keepTelling($)
-        await readBeside($)
+        await readBeside($, late)
         return { result: `Opened ${id}. Resolve it with this id once the person answers.` }
       }
       case 'edit': {
-        const project = await projectOf($, request.project, current.project)
+        const project = await projectOf($, request.project, current.project, late)
         if ('refusal' in project) return { deny: project.refusal }
         const key = { project: project.root, tracker: '', id: request.id }
         const outcome = await store.editDecision(run, key, { title: request.title, options: request.options }, sessionId, now())
-        await readBeside($)
+        await readBeside($, late)
         const where = project.root === current.project ? 'this project' : projectName(project.root)
         switch (outcome) {
           case 'edited':
@@ -1283,11 +1295,11 @@ async function serveTool(
           request.action === 'resolve'
             ? { status: 'resolved', resolution: request.resolution }
             : { status: 'dropped', resolution: request.reason }
-        const project = await projectOf($, request.project, current.project)
+        const project = await projectOf($, request.project, current.project, late)
         if ('refusal' in project) return { deny: project.refusal }
         const key = { project: project.root, tracker: '', id: request.id }
         const outcome = await store.settleDecision(run, key, settlement, 'agent', sessionId, now())
-        await readBeside($)
+        await readBeside($, late)
         const where = project.root === current.project ? 'this project' : projectName(project.root)
         switch (outcome.kind) {
           case 'settled':
@@ -3421,8 +3433,9 @@ async function sayLastSteps($: EngineInterface): Promise<string> {
   try {
     const chat = await $.session.id()
     const own = stepsOf.get(chat) ?? { steps: [], isRead: false }
-    const before = own.isRead ? [] : await within($, stepsFile($, chat).then(file => stepsBefore($, file)), [])
-    const steps = [...before, ...own.steps]
+    const before = own.isRead ? [] : await within($, stepsFile($, chat).then(file => stepsBefore($, file)), null)
+    if (before === null && own.steps.length === 0) throw new Error('their file did not answer')
+    const steps = [...(before ?? []), ...own.steps]
     // Of what waited as the plugin was loaded again nobody is told any more.
     const last = new Map(steps.flatMap(({ decisions, what }) => decisions.map(id => [id, what] as const)))
     const lost = [...last].filter(([id, what]) => [RECORDED, WAITS, AGAIN, DUE].includes(what) && !untold.has(id) && !beingTold.has(id)).map(([id]) => id)

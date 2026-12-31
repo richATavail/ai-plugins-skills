@@ -5279,7 +5279,7 @@ describe('a notification on the phone', () => {
     expect(await said($)).not.toMatch(/D-\w+, D-\w+: (Failed|Is tried)/)
   })
 
-  test('the last steps are said, or none, though their file never answers', async ($, on) => {
+  test('that the last steps cannot be read is said where their file never answers', async ($, on) => {
     let isHanging = false
     const touching = (path: string): Promise<void> => (isHanging && /notifications\//.test(path) ? new Promise(() => undefined) : Promise.resolve())
     const { clock } = await asking($, on, () => AWAY, new Set(), () => false, { touching })
@@ -5287,28 +5287,43 @@ describe('a notification on the phone', () => {
     let words = ''
     void said($).then(text => (words = text))
     await clock.advance(22_000)
-    expect(words).toContain('recorded no decision')
+    expect(words).toContain('could not be read: their file did not answer')
   })
 
   // Some builds of Claude Code end a hook after 10 seconds.
-  test('Claude hears of whatever it recorded, changed or settled within 10 seconds, though the ledger is read no more', async ($, on) => {
+  test('Claude hears within 10 seconds what came of whatever it asked for, though the ledger is read no more', async ($, on) => {
+    const clock = mock.clock(on)
     let isHanging = false
-    const { clock } = await asking($, on, () => AWAY, new Set(), () => (isHanging ? new Promise<never>(() => undefined) : false))
+    let isSlow = false
+    let write: () => void = () => undefined
+    world(on, sql => {
+      if (isItemsLoad(sql)) return isHanging ? new Promise<never>(() => undefined) : ''
+      const done = sql.includes('CREATE TEMP TABLE given') ? '[{"settled":1,"status":"resolved","resolution":null}]' : sql.includes("'edited',") ? '[{"outcome":"edited"}]' : null
+      if (done === null) return unasked(sql)
+      return isSlow ? new Promise<string>(resolve => (write = () => resolve(done))) : done
+    })
+    await start($)
+    await callLedger($, { action: 'open', title: 'a' })
     isHanging = true
-    for (const input of [
-      { action: 'open', title: 'a' },
-      { action: 'edit', id: 'D-AAAA', title: 'b' },
-      { action: 'resolve', id: 'D-AAAA', resolution: 'yes' },
-      { action: 'drop', id: 'D-AAAA', reason: 'gone', project: ROOT },
-    ]) {
-      let isAnswered = false
-      void callLedger($, input).then(
-        () => (isAnswered = true),
-        () => (isAnswered = true),
-      )
-      await clock.advance(9_000)
-      expect(isAnswered).toBe(true)
+    const said = async (input: Readonly<Record<string, unknown>>): Promise<string> => {
+      let words = 'nothing yet'
+      void callLedger($, input).then(({ result, deny }) => (words = String(result ?? deny)))
+      await clock.advance(7_000)
+      write()
+      await clock.advance(2_000)
+      return words
     }
+    for (const project of [undefined, ROOT]) {
+      const where = project === undefined ? {} : { project }
+      expect(await said({ action: 'edit', id: 'D-AAAA', title: 'b', ...where })).toBe('Edited D-AAAA; it keeps its id.')
+      expect(await said({ action: 'resolve', id: 'D-AAAA', resolution: 'yes', ...where })).toBe('Resolved D-AAAA.')
+      expect(await said({ action: 'drop', id: 'D-AAAA', reason: 'gone', ...where })).toBe('Dropped D-AAAA.')
+    }
+    expect(await said({ action: 'open', title: 'c' })).toMatch(/^Opened D-/)
+    // The write takes its time too, and all of it together no longer.
+    isSlow = true
+    expect(await said({ action: 'drop', id: 'D-AAAA', reason: 'gone', project: ROOT })).toBe('Dropped D-AAAA.')
+    expect(await said({ action: 'drop', id: 'D-AAAA', reason: 'gone', project: '/work/late' })).toContain('it is not known whether it has the project /work/late')
   })
 
   test('one goes on under the chat it was recorded in, and what other chats noted stays', async ($, on) => {
