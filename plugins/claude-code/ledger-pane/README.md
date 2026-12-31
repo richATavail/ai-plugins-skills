@@ -96,6 +96,7 @@ one that is a `.cmd` or `.bat` file, as many tools installed with `npm` are, may
 Work with Claude as you do. What it asks you and the beads it creates go into the ledger by themselves.
 
 - `/ledger` opens [the pane](#the-pane) beside the chat, and closes it. Press `h` in it for what each key does.
+- `/ledger decisions` prints [what waits for you](#on-your-phone) in the chat, also on your phone.
 - `/ledger-terminal`, once, gives you the same [in any terminal](#in-any-terminal).
 - "Add my open GitHub issues in this repository to the ledger" has Claude [add tickets](#adding-tickets).
 
@@ -340,6 +341,29 @@ All answers that wait go to Claude in one message. If it leaves one of several o
 it, it is reminded once. After you stop Claude with Esc, an answer you give in the pane still goes at once. One given in
 the terminal waits: Claude Code takes nothing from a plugin then until you do something in the chat, and the answer
 goes with the next you give in the pane, or once Claude's next turn has ended.
+
+### On your phone
+
+The Claude app has no pane. Type `/ledger decisions` there, in a chat that you use by Remote Control, and the open decisions of the
+chat's topic are printed in it, each with its options by number and an answer to copy:
+
+```
+2 decisions wait for you in "Parser"
+
+D-7KQ2 · Which store?
+
+1. SQLite
+2. plugin store
+
+D-7KQ2: 1
+```
+
+Send that line with the number you want, or with your own words after the colon. Several go into one message, a line for each. The
+answer is recorded in the ledger, and Claude is told which option the number is. If the decision was reworded after it was
+printed, Claude asks you again.
+
+`/ledger decisions all` prints those of the whole project. Claude reads nothing of what is printed, so it costs no usage; your answer
+is a message like any other. While Claude works, the command waits for the end of its turn. It works in the terminal too.
 
 ### Links
 

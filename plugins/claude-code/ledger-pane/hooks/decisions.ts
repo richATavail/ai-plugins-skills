@@ -1,0 +1,159 @@
+/**
+ * `/ledger decisions`: the open decisions, printed in the chat for a person who
+ * has no pane, as on a phone, and what they type to answer one. Pure, so
+ * `decisions.test.ts` covers it without a session.
+ */
+import type { DecisionItem, Item, LedgerSession, SessionKey } from '../types'
+import { labels } from './links.ts'
+import { isHeld, isRaisedElsewhere } from './model.ts'
+import type { Ledger, SentAnswer } from './store.ts'
+
+/** What `/ledger decisions` lists: those of this chat's topic, or of the whole project. */
+export type Asked = 'topic' | 'project'
+
+/** What the person typed after `/ledger` asks to list; null when it is something else. */
+export const decisionsIn = (args: string): Asked | null => {
+  const [what, which, ...rest] = args.trim().toLowerCase().split(/\s+/)
+  if ((what !== 'decisions' && what !== 'decision') || rest.length > 0) return null
+  if (which === undefined) return 'topic'
+
+  return which === 'all' ? 'project' : null
+}
+
+/**
+ * Text on one line, a link by its words alone: a phone cannot open a file of
+ * this computer. What is no code keeps its signs, since `<main>` would be
+ * taken for HTML and `*` for a mark, and go.
+ */
+const shown = (text: string): string =>
+  labels(text)
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(/(`[^`]+`)/)
+    .map((part, at) => (at % 2 === 1 ? part : part.replace(/[\\<*_~[]/g, '\\$&')))
+    .join('')
+
+/** `1 decision waits`, `2 decisions wait`. */
+const waiting = (count: number): string => (count === 1 ? '1 decision waits' : `${count} decisions wait`)
+
+/** The open decisions of this project, in the ledger's order, the newest first. */
+const openIn = (items: readonly Item[], project: string): DecisionItem[] =>
+  items.filter((item): item is DecisionItem => item.kind === 'decision' && item.project === project && item.status === 'open')
+
+/** That the person answered already, which waits for whoever raised it, or for them to send their batch; null when they have not. */
+const answered = (item: DecisionItem): string | null => {
+  const answer = isHeld(item) ? item.held : item.answer
+  if (answer === null) return null
+  const words = shown(answer.kind === 'option' ? answer.option : answer.text)
+
+  return isHeld(item) ? `You answered: ${words}. It is held with your batch, and not sent yet.` : `You answered: ${words}. It is not settled yet.`
+}
+
+/** One decision: its question, its options by number, and an answer to copy, which a phone shows with a button for that. */
+const entry = (item: DecisionItem): string => {
+  const said = answered(item)
+  const whose = isRaisedElsewhere(item) ? ' (asked by another agent)' : ''
+
+  return [
+    `**${item.id}** · ${shown(item.title)}${whose}`,
+    ...(item.options.length === 0 ? [] : [item.options.map((option, at) => `${at + 1}. ${shown(option)}`).join('\n')]),
+    ...(said === null ? [] : [said]),
+    ...(said === null ? [`\`\`\`\n${item.id}: ${item.options.length === 0 ? 'your answer' : '1'}\n\`\`\``] : []),
+  ].join('\n\n')
+}
+
+/** How an answer is given, once under the list. */
+const HOW = 'To answer, copy the line under it and send it, with the number of the option you want, or with your own words after the colon.'
+
+/**
+ * The open decisions as Markdown, which the terminal and the phone draw. In a
+ * topic, it says how many more the project has, since they would be missed.
+ *
+ * ```
+ * **1 decision waits for you** in "Parser"
+ *
+ * **D-7KQ2** · Which store?
+ *
+ * 1. SQLite
+ * 2. plugin store
+ * ```
+ *
+ * @returns The text, and the decisions that are in it.
+ */
+export const decisionsText = (ledger: Ledger, current: SessionKey, asked: Asked): { text: string; shown: readonly DecisionItem[] } => {
+  const all = openIn(ledger.items, current.project)
+  const sessions = new Map(ledger.sessions.filter(one => one.project === current.project).map(one => [one.id, one]))
+  const topics = new Map(ledger.topics.filter(one => one.project === current.project).map(one => [one.id, one.name]))
+  const topicOf = (session: LedgerSession | undefined): string | null => session?.topic ?? null
+  const own = topicOf(sessions.get(current.session))
+  // Without a topic, a chat has its own ledger session to itself.
+  const isHere = (item: DecisionItem): boolean =>
+    own === null ? item.ledgerSession === current.session : topicOf(sessions.get(item.ledgerSession)) === own
+  const listed = asked === 'project' ? all : all.filter(isHere)
+  const more = all.length - listed.length
+  const where = asked === 'project' ? 'this project' : own === null ? 'this chat' : JSON.stringify(topics.get(own) ?? own)
+  const others = more === 0 ? [] : [`${waiting(more)} elsewhere in this project: /ledger decisions all`]
+  if (listed.length === 0) return { text: [`No decision waits for you in ${where}.`, ...others].join('\n\n'), shown: [] }
+
+  // Those that wait for the person before those that wait for an agent.
+  const open = listed.filter(item => answered(item) === null)
+  const given = listed.filter(item => answered(item) !== null)
+  const head = open.length === 0 ? `**No decision waits for you** in ${where}` : `**${waiting(open.length)} for you** in ${where}`
+
+  const text = [head, ...[...open, ...given].map(entry), ...(open.length === 0 ? [] : [HOW]), ...others].join('\n\n')
+
+  return { text, shown: listed }
+}
+
+/** An answer the person typed, to a decision that is open. */
+export type Typed = { item: DecisionItem; said: SentAnswer }
+
+/** The ID of a decision and a colon, as a line of an answer begins. */
+const LEAD = /^[ \t]*(D-[0-9A-Z]{4})[ \t]*:[ \t]*/i
+
+/**
+ * The answers in a prompt that begins as {@link decisionsText} says: `D-7KQ2: 1`,
+ * or the ID and words of their own, with a line for each of several. What
+ * follows on further lines is of the answer above it. A prompt that begins
+ * otherwise only speaks of a decision, and has none.
+ */
+export const typedAnswers = (prompt: string, items: readonly Item[], project: string): Typed[] => {
+  const lines = prompt.trim().split(/\r\n|[\r\n]/)
+  if (!LEAD.test(lines[0] ?? '')) return []
+  const parts: { id: string; words: string[] }[] = []
+  for (const line of lines) {
+    const lead = LEAD.exec(line)
+    if (lead === null) parts.at(-1)?.words.push(line)
+    else parts.push({ id: (lead[1] ?? '').toUpperCase(), words: [line.slice(lead[0].length)] })
+  }
+  const open = openIn(items, project)
+
+  return parts.flatMap(({ id, words }): Typed[] => {
+    const item = open.find(one => one.id === id)
+    const text = words.join('\n').trim()
+    if (item === undefined || text === '') return []
+    const number = /^(\d{1,3})\.?$/.exec(text)
+    const option = number === null ? undefined : item.options[Number(number[1]) - 1]
+
+    return [{ item, said: option === undefined ? { kind: 'reply', text } : { kind: 'option', option } }]
+  })
+}
+
+/**
+ * What Claude is told of answers the person typed by a number, which it could
+ * read otherwise than they did; null where none was. `isChanged` says of which
+ * the question or the options are others than the person was shown.
+ */
+export const typedNote = (typed: readonly Typed[], isChanged: (item: DecisionItem) => boolean): string | null => {
+  const lines = typed.flatMap(({ item, said }) => {
+    if (isChanged(item)) {
+      return [`${item.id}: it was reworded after it was listed for them, so their answer may be to what it said before. Ask them again.`]
+    }
+    if (said.kind !== 'option') return []
+    const whose = isRaisedElsewhere(item) ? ' Another agent raised it and gets the answer: leave it open.' : ''
+
+    return [`${item.id} ${JSON.stringify(item.title)}: they chose ${JSON.stringify(said.option)}.${whose}`]
+  })
+
+  return lines.length === 0 ? null : ['From the ledger, on the numbers in this message:', ...lines].join('\n')
+}

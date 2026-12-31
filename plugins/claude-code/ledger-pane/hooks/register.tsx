@@ -90,6 +90,8 @@ import { isWholePath, windowsPath } from './paths.ts'
 import { buildFor, homeFrom, isWindows, noBuildFor, programOf } from './program.ts'
 import { goalsOf, labels } from './links.ts'
 import type { Program } from './program.ts'
+import { decisionsIn, decisionsText, typedAnswers, typedNote } from './decisions.ts'
+import type { Asked } from './decisions.ts'
 import { QUERY_SCHEMA, lookupAnswer, queryAnswer, queryRequest } from './query.ts'
 import * as store from './store.ts'
 import type { Ledger, Runner, TicketState } from './store.ts'
@@ -348,6 +350,9 @@ let foundNone: string | null = null
 const beingMade = new Set<string>()
 // What is typed in the field of a question, as `typedReply` is for a reply.
 let typedAsking = ''
+// The decisions that were printed in this chat, with when each had last been
+// edited: the number of an option says nothing once the options are others.
+const listed = new Map<string, string | null>()
 // The message that is held back, as the person is changing it, and since when;
 // and the end of what was last done about that.
 let heldMessage: { key: QuestionKey; before: string; at: number } | null = null
@@ -1508,6 +1513,44 @@ async function recordDraftedReply($: EngineInterface, prompt: string, origin: Pr
   if (reply === null) return
   await store.logAnswer(runner($), reply.key, { kind: 'reply', text: reply.text }, sessionId, now())
   await reload($)
+}
+
+/**
+ * Records what the person answered by typing `D-7KQ2: 1`, as `/ledger decisions`
+ * tells them to, and gives what Claude is to know of it: which option a number
+ * is. One that was reworded since they were shown it is not recorded. Null
+ * where they answered none so, or by their own words alone.
+ */
+async function takeTypedAnswers($: EngineInterface, prompt: string, origin: PromptOrigin | undefined): Promise<string | null> {
+  const project = link?.key.project
+  if (origin?.kind === 'plugin' || project === undefined) return null
+  const typed = typedAnswers(prompt, await read($, itemsAtom), project)
+  if (typed.length === 0) return null
+  const isChanged = (item: DecisionItem): boolean => listed.has(item.id) && listed.get(item.id) !== item.editedAt
+  for (const { item, said } of typed.filter(one => !isChanged(one.item))) {
+    const key = { project: item.project, tracker: item.tracker, id: item.id }
+    await store.logAnswer(runner($), key, said, sessionId, now(), { editedAt: item.editedAt })
+  }
+  await reload($)
+
+  return typedNote(typed, isChanged)
+}
+
+/** /ledger decisions: the open ones as text, for the person alone. */
+async function listDecisions($: EngineInterface, asked: Asked): Promise<string> {
+  let current: SessionKey | null = null
+  try {
+    current = await ensureCurrent($)
+  } catch (error) {
+    await fail($, 'linking the session', error)
+  }
+  if (current === null) return `The ledger is unavailable: ${(await read($, errorAtom)) ?? 'it has not started'}.`
+  if (!(await reload($))) return `The ledger could not be read: ${(await read($, readErrorAtom)) ?? 'the database did not answer'}.`
+  const ledger = await ledgerOf($)
+  const { text, shown } = decisionsText(ledger, current, asked)
+  for (const item of shown) listed.set(item.id, item.editedAt)
+
+  return text
 }
 
 /** A ticket's expanded text. A failure's reason comes first, in the line the pane colors, then what the ledger holds. */
@@ -3256,7 +3299,7 @@ export const register: Register = (on, options) => {
     }
     // A desktop app or a phone may have been attached since before the plugin was loaded again.
     isInteractive = e.isInteractive || (await isAdapterChat($)) || (await $.session.surfaces()).length > 0
-    await $.command.register({ name: 'ledger', description: 'Show or hide the ledger of decisions and tickets, by project, topic and session, or turn it off or on (off, on)' })
+    await $.command.register({ name: 'ledger', description: 'Show or hide the ledger of decisions and tickets, by project, topic and session, print the open decisions here (decisions, decisions all), or turn it off or on (off, on)' })
     await $.command.register({ name: 'ledger-background', description: 'Switch the ledger pane between an opaque and a transparent background for this session' })
     await $.command.register({ name: 'ledger-terminal', description: 'Put the ledger’s terminal view on this computer and show how to start it' })
     await $.tool.register({
@@ -3350,6 +3393,9 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'ledger' }, async ($, e) => {
     const to = switchIn(e.args)
     if (to !== null) return { text: await turn($, to) }
+    const asked = decisionsIn(e.args)
+    // Of no use to Claude, which has them, and it would pay for them with each turn.
+    if (asked !== null && !isTurnedOff) return { text: await listDecisions($, asked), isTextDisplayOnly: true }
 
     return { text: isTurnedOff ? OFF_WORDS : await togglePane($) }
   })
@@ -3422,6 +3468,12 @@ export const register: Register = (on, options) => {
       await recordDraftedReply($, e.text, e.origin)
     } catch (error) {
       await fail($, 'recording a reply to a decision', error)
+    }
+    try {
+      const chosen = await takeTypedAnswers($, e.text, e.origin)
+      if (chosen !== null) context.push(chosen)
+    } catch (error) {
+      await fail($, 'recording an answer to a decision', error)
     }
 
     // What a slash command is to do has no room for it.

@@ -4069,6 +4069,60 @@ describe('answering a decision from the pane', () => {
     const logged = calls.sql.find(sql => sql.includes(LOGGED))
     expect(logged).toContain('"action":"replied","detail":"sideways"')
   })
+
+  /** Types `/ledger` with these words. */
+  const typed = ($: Engine, args: string) =>
+    $.command.run({ command: 'ledger', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } } as Parameters<Engine['command']['run']>[0])
+
+  // On a phone there is no pane. Claude has the decisions already, and would
+  // pay for the text with every turn.
+  test('/ledger decisions prints them for the person alone, and opens no pane', async ($, on) => {
+    const pane: PaneSurface = { isUp: false, painted: [] }
+    world(on, holding(decisionRow('open')), undefined, undefined, pane)
+    await start($)
+    const said = await typed($, 'decisions')
+    expect(said.text).toContain('**D-A9Z6** · Which way?')
+    expect(said.text).toContain('D-A9Z6: 1')
+    expect(said.isTextDisplayOnly).toBe(true)
+    expect(pane.isUp).toBe(false)
+  })
+
+  test('/ledger decisions says why it can list none', async ($, on) => {
+    world(on, () => null)
+    await start($)
+    expect((await typed($, 'decisions')).text).toMatch(/unavailable/)
+  })
+
+  // The number is the person's, by what they were shown; Claude lists options
+  // without one.
+  test('a number typed for one is recorded as that option, and Claude is told which it is', async ($, on) => {
+    const calls = world(on, holding(decisionRow('open')))
+    const submitted: string[] = []
+    on('prompt.submit', (_$, e) => {
+      submitted.push((e.context ?? []).join('\n'))
+      return { text: e.text }
+    })
+    await start($)
+    await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind: 'bridge' }, wait: true })
+    expect(calls.sql.find(sql => sql.includes(LOGGED))).toContain('"action":"answered","detail":"(b) Down"')
+    expect(submitted.join()).toContain('they chose "(b) Down"')
+  })
+
+  test('a number typed for one that was reworded since it was listed is not recorded', async ($, on) => {
+    let editedAt: string | null = null
+    const calls = world(on, sql => holding(decisionRow('open').replace(/}$/, `,"edited_at":${JSON.stringify(editedAt)}}`))(sql))
+    const submitted: string[] = []
+    on('prompt.submit', (_$, e) => {
+      submitted.push((e.context ?? []).join('\n'))
+      return { text: e.text }
+    })
+    await start($)
+    await typed($, 'decisions')
+    editedAt = '2026-12-31T12:00:00.000Z'
+    await $.prompt.submit({ text: 'D-A9Z6: 2', origin: { kind: 'bridge' }, wait: true })
+    expect(calls.sql.some(sql => sql.includes(LOGGED))).toBe(false)
+    expect(submitted.join()).toContain('Ask them again')
+  })
 })
 
 describe('the pane’s background', () => {
