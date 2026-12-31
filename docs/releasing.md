@@ -7,7 +7,7 @@ For a session that is told to build and release a version. Each plugin has its o
 
 1. Everything that belongs to it is committed, and an independent review of all since the last release has no finding open.
 2. The version is raised in `<name>/Cargo.toml`, in its `Cargo.lock` and in `plugins/claude-code/<name>/.claude-plugin/plugin.json`; for ledger-pane and
-   adversarial-review in foreman's `Cargo.lock` too.
+   adversarial-review in the `Cargo.lock` of foreman and of `plugin-tests` too.
 3. `<name>/RELEASE.md` says what is new, for somebody who uses it. The READMEs, the setup prompt and the pictures of the tour are up to date:
    `bash foreman/demo.sh --pictures docs/tour`, and the same with `itself` at the end.
 4. The tests, lints and formats of all four crates pass, and so do `claude plugin test .` and `claude plugin validate .` in each plugin.
@@ -23,4 +23,5 @@ For a session that is told to build and release a version. Each plugin has its o
    `CLAUDE_CONFIG_DIR`, and only then push `main`.
 5. Update the plugins here, close the tickets, and mark the rows of the plan.
 
-A tag that was pushed is never moved. What is wrong with a published version is mended in the next one.
+The tag of a published version is never moved: what is wrong with it is mended in the next one. Where the tests on GitHub
+failed and neither a release nor a draft was made, the tag is set to the mended commit and pushed again.
