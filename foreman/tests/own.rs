@@ -10,7 +10,7 @@ mod shown;
 #[path = "common/standin.rs"]
 mod standin;
 
-use std::{fs, thread, time::Duration};
+use std::{fs, os::unix::fs::PermissionsExt as _, thread, time::Duration};
 
 use serde_json::json;
 use shown::Shown;
@@ -390,6 +390,60 @@ fn one_that_never_began_is_told_of() {
 	let news = site.news("one");
 	assert!(news.contains("it never began"), "{news}");
 	fs::remove_file(site.claude().join("refuses")).expect("it is gone");
+	site.start().expect("the piece is free");
+}
+
+/// An app that is opened from the Dock has a short `PATH`, and so has a chat in
+/// it: Claude Code is found where it is installed, and where it is not there
+/// that is said at once.
+#[test]
+fn claude_code_is_found_though_the_path_is_short() {
+	let site = Site::new();
+	let settings = site.home().join(".claude/foreman.toml");
+	// The usual folders of the system may have a real one.
+	let none = "[background]\non = true\nprogram = \"no-such-claude\"\n";
+	fs::write(&settings, none).expect("it is written");
+	let input = json!({"action": "start", "piece": "W-01", "name": "Build it",
+		"task": "Build the retry."});
+	let start = || site.with_short_path(&input);
+	let why = start().expect_err("there is none");
+	assert!(why.contains("there is no program no-such-claude"), "{why}");
+	assert_eq!(site.news("one"), "", "whoever started it knows");
+	let folder = site.home().join(".local/bin");
+	fs::create_dir_all(&folder).expect("it is made");
+	let program = folder.join("claude");
+	let real = site.claude().join("claude");
+	let script = format!("#!/bin/sh\nexec {real:?} \"$@\"\n");
+	fs::write(&program, script).expect("it is written");
+	let runs = fs::Permissions::from_mode(0o755);
+	fs::set_permissions(&program, runs).expect("it may run");
+	fs::write(&settings, "[background]\non = true\n").expect("it is written");
+	let said = start().expect("the piece is free, and it is found");
+	assert!(said.contains("works on W-01"), "{said}");
+}
+
+/// Where Claude Code cannot be asked for long whether one began, that is told
+/// with the reason, and the piece is free.
+#[test]
+fn one_of_which_nothing_can_be_learned_is_told_of() {
+	let site = Site::new();
+	fs::write(site.claude().join("slow.--bg"), "1").expect("it is written");
+	fs::write(site.claude().join("refuses"), "").expect("it is written");
+	let input = json!({"action": "start", "piece": "W-01", "name": "Build it",
+		"task": "Build the retry."});
+	site.cut_off("tool", &json!({"tool": "worker", "input": input}));
+	fs::remove_file(site.claude().join("refuses")).expect("it is gone");
+	let program = site.claude().join("claude");
+	let away = site.claude().join("away");
+	fs::rename(&program, &away).expect("it is away");
+	site.waits_long_enough();
+	assert_eq!(site.news("one"), "", "it may be there again in a moment");
+	site.waits_long_enough();
+	site.waits_long_enough();
+	let news = site.news("one");
+	assert!(news.contains("cannot be asked"), "{news}");
+	assert!(news.contains("there is no program"), "{news}");
+	fs::rename(&away, &program).expect("it is back");
 	site.start().expect("the piece is free");
 }
 

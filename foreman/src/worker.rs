@@ -815,12 +815,18 @@ pub fn news(
 		};
 		let quiet = now.seconds_since(it.seen_at) / 60;
 		if quiet >= most {
-			let process =
-				it.pid().map_or_else(String::new, |it| format!(" {it}"));
+			let quiet = counted(usize::try_from(quiet).unwrap_or(0), "minute");
+			// Of one that foreman started nobody saw a process.
+			let process = if it.own.is_some() {
+				String::new()
+			} else {
+				let pid = it.pid();
+				let pid = pid.map_or_else(String::new, |it| format!(" {it}"));
+				format!(", though its process{pid} is there")
+			};
 			news.push(format!(
-				"{who} has given no sign for {}, though its process{process} is \
-				 there. See whether it still works.{latest}{log}",
-				counted(usize::try_from(quiet).unwrap_or(0), "minute")
+				"{who} has given no sign for {quiet}{process}. See whether it \
+				 still works.{latest}{log}"
 			));
 			write.execute(
 				"UPDATE workers SET silence_told_at = ?2 WHERE id = ?1",

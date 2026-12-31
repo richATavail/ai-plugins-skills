@@ -2,6 +2,13 @@ foreman is for a Claude Code session that coordinates agents, and for you: it sh
 
 **In development.** This is the first version, and is marked as such: expect changes, and please [report](https://github.com/richATavail/ai-plugins-skills/issues) what goes wrong.
 
+**New in 0.13.1**
+
+- **Workers in the background start where `claude` is not on the search path,** as in a chat inside an editor that was opened from the Dock. In 0.13.0 such a start said only that Claude Code "did not say yet whether it began", nothing came of it, and the piece was not free any more. foreman now looks too where Claude Code is usually installed, and where a start fails it says why at once. One of which nothing can be learned for five minutes is told of, with the reason, and its piece is free.
+- **Ready to merge means that the code as it is passed every step.** In 0.13.0 only the step that had failed was done again after a mend, so a mend for the full checks was not reviewed. Now the checks and reviews that had passed before the mend are done again too, where it changed the code. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#pieces-that-go-by-themselves).
+
+A worker that hangs since 0.13.0 is told of soon after the update, and can be stopped with `x`. After the update, type `/reload-plugins` in every open chat, and open the view anew. The record gets two new columns.
+
 **New in 0.13.0**
 
 - **Pieces go through their steps by themselves,** if you say so. In your own settings you name the steps of a kind of work, such as build, check, review and full checks, and what does each: an agent or a command. foreman starts one after another, reads how each ended, and has what a check or a review finds mended once. The session is told when a piece is ready to merge, or when it needs a look. foreman merges nothing. [More](https://github.com/richATavail/ai-plugins-skills/blob/main/plugins/claude-code/foreman/README.md#pieces-that-go-by-themselves).

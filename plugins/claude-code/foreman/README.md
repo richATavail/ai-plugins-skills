@@ -640,9 +640,9 @@ on = true
 - **Its questions in the ledger** stand in the topic of the chat that started it.
 - **None is started** once 90% of a usage limit is used, or as much as `until_percent` says.
 
-Claude Code starts one only in a project that you trust; the worktrees of such a project count too. If foreman does not find
-Claude Code, name it with `program` under `[background]`. All this is tried with Claude Code 2.1.358 on macOS. A worker that a usage
-limit cut off has not been tried yet.
+Claude Code starts one only in a project that you trust; the worktrees of such a project count too. foreman looks for `claude` on the
+search path of the chat and where it is usually installed. If it is elsewhere, name it with `program` under `[background]`. All this is
+tried with Claude Code 2.1.358 on macOS. A worker that a usage limit cut off has not been tried yet.
 
 ### Pieces that go by themselves
 

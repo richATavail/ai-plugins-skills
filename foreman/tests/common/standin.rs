@@ -199,6 +199,35 @@ impl Site {
 		)
 	}
 
+	/// Has the program itself call the tool `worker` as the session, with no more
+	/// on its `PATH` than an app has that was opened from the Dock.
+	pub fn with_short_path(&self, input: &Value) -> Result<String, String> {
+		let given = json!({"session": "one", "folder": self.ground.root,
+			"tool": "worker", "input": input});
+		let mut asked = Command::new(env!("CARGO_BIN_EXE_foreman"))
+			.args(["plugin", "tool"])
+			.env_clear()
+			.env("HOME", self.home())
+			.env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+			.stdin(Stdio::piped())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped())
+			.spawn()
+			.expect("it starts");
+		let mut input = asked.stdin.take().expect("it is open");
+		input
+			.write_all(given.to_string().as_bytes())
+			.expect("it is written");
+		drop(input);
+		let said = asked.wait_with_output().expect("it ends");
+		let text = String::from_utf8_lossy(&said.stdout).into_owned();
+		if said.status.success() {
+			Ok(text)
+		} else {
+			Err(text + &String::from_utf8_lossy(&said.stderr))
+		}
+	}
+
 	/// Tells the first worker something.
 	pub fn tell(&self, text: &str) -> Result<String, String> {
 		let input = json!({"action": "tell", "worker": 1, "task": text});

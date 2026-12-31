@@ -50,6 +50,10 @@ const APPEARS_MS: i64 = 15 * 1000;
 /// and Claude Code's list says what came of it.
 const BEGINS_MS: i64 = 2 * 60 * 1000;
 
+/// For how long one may be beginning while Claude Code cannot be asked for it:
+/// that may be so for a moment only, as while it is brought up to date.
+const UNASKED_MS: i64 = 5 * 60 * 1000;
+
 /// How long after one is done its process is stopped: until then the person may
 /// have it open. What was said stays, and it can go on from there.
 const IDLE_MS: i64 = 10 * 60 * 1000;
@@ -69,9 +73,11 @@ const TYPE: &str = "foreman-worker";
 
 /// What marks a session as one that another started, or has it write to that
 /// one: a worker is a session of its own.
-const NOT_ITS_OWN: [&str; 14] = [
+const NOT_ITS_OWN: [&str; 19] = [
 	"CLAUDECODE",
+	"CLAUDE_AGENT_SDK_VERSION",
 	"CLAUDE_CODE_AGENT",
+	"CLAUDE_CODE_BRIDGE_SESSION_ID",
 	"CLAUDE_CODE_CHILD_NOTES_DIR",
 	"CLAUDE_CODE_CHILD_SESSION",
 	"CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS",
@@ -79,8 +85,11 @@ const NOT_ITS_OWN: [&str; 14] = [
 	"CLAUDE_CODE_MESSAGING_SOCKET",
 	"CLAUDE_CODE_MESSAGING_TOKEN",
 	"CLAUDE_CODE_PLUGIN_DIRS",
+	"CLAUDE_CODE_SDK_READS_SESSION_STATE",
 	"CLAUDE_CODE_SESSION_ATTENDED",
 	"CLAUDE_CODE_SESSION_ID",
+	"CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS",
+	"CLAUDE_CODE_STARTUP_FAILURE_RESULTS",
 	"CLAUDE_EFFORT",
 	"CLAUDE_JOB_DIR",
 	"CLAUDE_PID",
@@ -202,6 +211,22 @@ impl Listed {
 	}
 }
 
+/// Where Claude Code is installed, by its own installer, by an older one, and by
+/// others. An app that is opened from the Dock or a menu does not have the
+/// person's `PATH`, and neither has a chat in it.
+fn installed(home: &Path) -> Option<PathBuf> {
+	let name = if cfg!(windows) {
+		"claude.exe"
+	} else {
+		"claude"
+	};
+	let own = [".local/bin", ".claude/local"].map(|it| home.join(it));
+	let all = ["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from);
+	let all = all.into_iter().filter(|_| cfg!(unix));
+	let mut files = own.into_iter().chain(all).map(|it| it.join(name));
+	files.find(|it| it.is_file())
+}
+
 /// Claude Code's program, as the person set it, or as it is found.
 fn program(home: &Path, settings: &Settings) -> Result<PathBuf> {
 	let places = Places::here(Some(home.to_path_buf()));
@@ -211,7 +236,8 @@ fn program(home: &Path, settings: &Settings) -> Result<PathBuf> {
 		// A chat says which program it runs itself.
 		Err(_) if settings.background_program.is_none() => {
 			let own = env::var_os("CLAUDE_CODE_EXECPATH").map(PathBuf::from);
-			own.filter(|it| it.is_file()).map_or_else(
+			let own = own.filter(|it| it.is_file());
+			installed(home).or(own).map_or_else(
 				|| {
 					refused(
 						"Claude Code's program is not found: the person can \
@@ -359,7 +385,10 @@ pub fn ended(
 		Does::Failed if worker.said.as_deref() == Some(NEVER) => {
 			Ended::NeverBegan
 		}
-		Does::Failed => Ended::Failed(report()),
+		// One that has no conversation left something else, if anything.
+		Does::Failed => {
+			Ended::Failed(worker.report_or_said(home).unwrap_or_default())
+		}
 		_ if worker.said.as_deref() == Some(BY_PERSON) => {
 			Ended::Stopped(" by the person")
 		}
@@ -619,11 +648,16 @@ pub fn launch(
 		Ok(job) => job,
 		// It may have begun all the same, as where it took too long.
 		Err(why) => {
+			let is_late = why.to_string().contains(link::TOO_LONG);
 			let Ok(listed) = listed(home, settings) else {
-				return Ok(false);
+				if is_late {
+					return Ok(false);
+				}
+				// It was refused, or there is no such program.
+				give_up(store, id, now)?;
+				return Err(why);
 			};
 			let name = called(ready.piece.id, &ready.name);
-			let is_late = why.to_string().contains(link::TOO_LONG);
 			let whose = (&*ready.folder, &*name, now);
 			let Some(it) = unnoted(store.read(), &listed, whose)? else {
 				if is_late {
@@ -1065,8 +1099,25 @@ pub(super) fn update(
 		return Ok(());
 	}
 	let settings = Settings::of(home, Path::new(project));
-	let Ok(listed) = listed(home, &settings) else {
-		return Ok(());
+	let listed = match listed(home, &settings) {
+		Ok(listed) => listed,
+		Err(why) => {
+			let is_lost = |it: &&mut Worker| {
+				it.is_between()
+					&& it.own.as_ref().is_some_and(|own| own.job.is_empty())
+					&& now.0 - it.seen_at.0 >= UNASKED_MS
+			};
+			for worker in all.iter_mut().filter(is_lost) {
+				if let Some(own) = &mut worker.own {
+					own.does = Does::Failed;
+				}
+				worker.said = Some(format!(
+					"Claude Code cannot be asked whether it began: {why}. See \
+					 with \"claude agents\" whether it is there"
+				));
+			}
+			return Ok(());
+		}
 	};
 	for worker in all.iter_mut().filter(|it| is_due(it)) {
 		let Some(mut own) = worker.own.clone() else {
@@ -1133,6 +1184,13 @@ impl Worker {
 	/// something, who alone knows how it does.
 	pub(super) fn is_begun_by_somebody(&self, now: Moment) -> bool {
 		self.is_between() && now.0 - self.seen_at.0 < BEGINS_MS
+	}
+}
+
+impl Worker {
+	/// What one said last, or else what is left on it.
+	fn report_or_said(&self, home: &Path) -> Option<String> {
+		report(home, self).or_else(|| self.said.clone())
 	}
 }
 
