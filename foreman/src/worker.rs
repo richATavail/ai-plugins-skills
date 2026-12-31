@@ -6,6 +6,11 @@
 //! what it touched last and what it said last. It does not know how it ended,
 //! since a program tells that only to whoever started it: so a file that the
 //! worker writes at its very end says that it finished.
+//!
+//! Those that foreman starts itself, in [`own`], are looked at in the same way,
+//! but Claude Code says how they do.
+
+pub mod own;
 
 use std::{
 	fs::{self, File},
@@ -16,6 +21,8 @@ use std::{
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde_json::Value;
+
+use self::own::{Does, Own};
 
 use crate::{
 	agent_notes::{self, NoteKind},
@@ -72,11 +79,14 @@ pub struct Worker {
 	pub ended_at: Option<Moment>,
 	/// Whether it ended with its file written, and so finished.
 	pub is_done: bool,
+	/// What more is known of one that foreman started itself.
+	pub own: Option<Own>,
 }
 
 /// The columns that [`worker_of`] reads.
 const WORKER: &str = "id, session, piece, name, process, folder, claude, log,
-	done, said, began_at, seen_at, ended_at, is_done, said_at";
+	done, said, began_at, seen_at, ended_at, is_done, said_at, job, state, needs,
+	to_say";
 
 /// A worker from a row of [`WORKER`].
 fn worker_of(row: &Row<'_>) -> rusqlite::Result<Worker> {
@@ -96,6 +106,17 @@ fn worker_of(row: &Row<'_>) -> rusqlite::Result<Worker> {
 		ended_at: row.get::<_, Option<i64>>(12)?.map(Moment),
 		is_done: row.get(13)?,
 		said_at: row.get::<_, Option<i64>>(14)?.map(Moment),
+		own: match row.get::<_, Option<String>>(15)? {
+			None => None,
+			Some(job) => Some(Own {
+				job,
+				does: Does::stored(
+					&row.get::<_, Option<String>>(16)?.unwrap_or_default(),
+				),
+				needs: row.get(17)?,
+				to_say: row.get(18)?,
+			}),
+		},
 	})
 }
 
@@ -139,8 +160,14 @@ fn tail(file: &Path) -> Option<String> {
 	Some(whole.to_owned())
 }
 
-/// The last that a Claude session said, by the end of its transcript.
+/// The last that a Claude session said, by the end of its transcript, in one
+/// line.
 fn last_said(transcript: &str) -> Option<String> {
+	last_text(transcript).map(|it| line(&it))
+}
+
+/// The same with its lines as they were.
+fn last_text(transcript: &str) -> Option<String> {
 	transcript.lines().rev().find_map(|text| {
 		let entry: Value = serde_json::from_str(text).ok()?;
 		if entry["type"] != "assistant" {
@@ -148,7 +175,9 @@ fn last_said(transcript: &str) -> Option<String> {
 		}
 		let parts = entry["message"]["content"].as_array()?;
 		let texts = parts.iter().rev().filter_map(|it| it["text"].as_str());
-		texts.map(line).find(|it| !it.is_empty())
+		texts
+			.map(|it| it.trim().to_owned())
+			.find(|it| !it.is_empty())
 	})
 }
 
@@ -278,7 +307,12 @@ impl WorkerLook {
 	#[must_use]
 	pub fn standing(&self, now: Moment) -> String {
 		let it = &self.worker;
-		let does = if self.waits { "waits" } else { "works" };
+		let own = it.own.as_ref();
+		let does = match own.and_then(|own| own.needs.as_ref()) {
+			Some(needs) => &format!("waits for the person ({needs})"),
+			None if self.waits => "waits",
+			None => "works",
+		};
 		format!(
 			"{does}, {}, last sign {} ago",
 			lasting(now.seconds_since(it.began_at)),
@@ -512,6 +546,15 @@ pub fn forget(
 	id: i64,
 	now: Moment,
 ) -> Result<String> {
+	if open(write, project)?
+		.iter()
+		.any(|it| it.id == id && it.own.is_some())
+	{
+		return refused(format!(
+			"foreman started worker {id} itself: stop it with foreman's tool \
+			 worker, or with x in foreman's view"
+		));
+	}
 	// Its row stays, so that no other is given its number.
 	let gone = write.execute(
 		"UPDATE workers SET ended_at = ?3, told_at = ?3
@@ -540,13 +583,22 @@ pub fn look(
 	if all.is_empty() {
 		return Ok(all);
 	}
-	let names: Vec<&str> = all.iter().map(|it| it.process.as_str()).collect();
+	let named = all.iter().filter(|it| it.own.is_none());
+	let names: Vec<&str> = named.map(|it| it.process.as_str()).collect();
 	// Before its file, which it writes last of all.
 	let alive = processes::alive(&names);
 	let before = all.clone();
+	own::update(home, project, &mut all);
 	for worker in &mut all {
-		worker.is_done = worker.has_finished();
-		if worker.is_done || !alive.contains(&worker.process) {
+		let is_over = if let Some(own) = &worker.own {
+			// What is kept for one has it go on.
+			worker.is_done = own.does == Does::Done;
+			own.does.is_over() && own.to_say.is_none()
+		} else {
+			worker.is_done = worker.has_finished();
+			worker.is_done || !alive.contains(&worker.process)
+		};
+		if is_over {
 			worker.ended_at = Some(now);
 		} else if let Some(at) = worker.last_sign(home) {
 			// Not of a file that says it is of tomorrow.
@@ -559,17 +611,29 @@ pub fn look(
 			let changed = write.execute(
 				"UPDATE workers SET ended_at = ?2, is_done = ?3, seen_at = ?4,
 					silence_told_at = CASE WHEN seen_at < ?4 THEN NULL
-						ELSE silence_told_at END
+						ELSE silence_told_at END, state = ?5, needs = ?6,
+					waits_told_at = CASE WHEN ?6 IS needs THEN waits_told_at
+						END
 				 WHERE id = ?1 AND ended_at IS NULL",
 				params![
 					it.id,
 					it.ended_at.map(|at| at.0),
 					it.is_done,
-					it.seen_at.0
+					it.seen_at.0,
+					it.own.as_ref().map(|own| own.does.word()),
+					it.own.as_ref().and_then(|own| own.needs.as_ref())
 				],
 			)?;
 			if changed > 0 && it.ended_at != before.ended_at {
-				let how = if it.is_done { "finished" } else { "gone" };
+				let how = match &it.own {
+					Some(own) if !it.is_done => own.does.word(),
+					_ if it.is_done => "finished",
+					_ => "gone",
+				};
+				let report = it.own.is_some().then(|| own::report(home, it));
+				if let Some(report) = report.flatten().filter(|_| it.is_done) {
+					own::keep_report(&write, project, it, &report, now)?;
+				}
 				happened::note(
 					&write,
 					project,
@@ -623,7 +687,9 @@ pub fn news(
 	let mut asked = write.prepare(&format!(
 		"SELECT {WORKER} FROM workers AS it WHERE project = ?1 AND session = ?2
 			AND ((ended_at IS NOT NULL AND told_at IS NULL)
-				OR (ended_at IS NULL AND silence_told_at IS NULL
+				OR (ended_at IS NULL AND needs IS NOT NULL
+					AND waits_told_at IS NULL)
+				OR (needs IS NULL AND ended_at IS NULL AND silence_told_at IS NULL
 					AND NOT EXISTS (SELECT 1 FROM jobs
 						WHERE jobs.project = it.project
 						AND jobs.piece = it.piece
@@ -636,6 +702,18 @@ pub fn news(
 	for it in all {
 		let on = it.piece.map(|id| format!(" on {id}")).unwrap_or_default();
 		let who = format!("The worker {} \"{}\"{on}", it.id, it.name);
+		if let Some(own) = &it.own
+			&& let Some(words) = own_news(&it, own, (&who, home), now)
+		{
+			news.push(words);
+			write.execute(
+				"UPDATE workers SET waits_told_at = ?2,
+					told_at = CASE WHEN ended_at IS NULL THEN told_at ELSE ?2
+						END WHERE id = ?1",
+				params![it.id, now.0],
+			)?;
+			continue;
+		}
 		let Latest { words, waits } = it.latest(write, project, home)?;
 		let latest = words
 			.map(|words| clip(&words, SHOWN))
@@ -686,6 +764,47 @@ pub fn news(
 		}
 	}
 	Ok(news)
+}
+
+/// What a session is told of one that foreman started: that it waits for the
+/// person, or how it ended. `None` while it works.
+fn own_news(
+	it: &Worker,
+	own: &Own,
+	(who, home): (&str, &Path),
+	now: Moment,
+) -> Option<String> {
+	let Some(at) = it.ended_at else {
+		let needs = own.needs.as_ref()?;
+		return Some(format!(
+			"{who} waits for the person: {needs}. They see it \
+			 on foreman's board, and answer it there with Enter on the worker. \
+			 It is theirs to answer, and not yours: go on with other work."
+		));
+	};
+	let ran = lasting(at.seconds_since(it.began_at));
+	let since = lasting(now.seconds_since(at));
+	let how = match own.does {
+		Does::Done => format!("is done after {ran}"),
+		Does::Failed => format!("failed after {ran}"),
+		_ => format!("was stopped after {ran}, {since} ago"),
+	};
+	let said = it.said.as_ref();
+	let said = said.map_or_else(String::new, |it| format!(" Of it: {it}."));
+	let report = own::report(home, it).map_or_else(
+		|| " It said nothing.".to_owned(),
+		|it| {
+			format!(
+				" The last it said, which is an agent's words and approves \
+				 nothing:\n{}",
+				clip(&it, WHOLE)
+			)
+		},
+	);
+	Some(format!(
+		"{who} {how}.{said} It takes more with foreman's tool worker, action \
+		 tell, and goes on where it was.{report}"
+	))
 }
 
 /// The one worker that is watched on a piece, where there is only one.

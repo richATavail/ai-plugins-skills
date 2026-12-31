@@ -1,0 +1,797 @@
+//! Workers that foreman starts itself, as sessions that Claude Code runs in the
+//! background.
+//!
+//! Such a one belongs to the project and to no chat: it goes on while whoever
+//! coordinates is compacted, restarted or replaced. foreman knows its piece from
+//! the start, and asks Claude Code how it does, so nobody has to report it.
+//! It runs with the permissions that the person's own chats have. Where it has
+//! to ask, it waits for them: nothing here answers for them.
+
+use std::{
+	env, fs,
+	path::{Path, PathBuf},
+	process::Command,
+	thread,
+	time::Duration,
+};
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::{WORKER, Worker, open_piece, transcript_of, worker_of};
+use crate::{
+	agent_notes::{self, NoteKind, Writer},
+	editor::{self, Places},
+	happened, limits,
+	link::{self, ledger},
+	piece::Subject,
+	settings::Settings,
+	store::Store,
+	text::{Moment, clip, line},
+	trouble::{Result, refused},
+};
+
+/// How long Claude Code may take for one answer.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// For how long one that was started is looked at before it counts as started:
+/// Claude Code says that it did also where it ends at once.
+const FIRST_LOOKS: u32 = 10;
+
+/// How long after one is done its process is stopped: until then the person may
+/// have it open. What was said stays, and it can go on from there.
+const IDLE_MS: i64 = 10 * 60 * 1000;
+
+/// For how long after its beginning one is put into the topic of the ledger that
+/// whoever started it is in: it is there only from its first prompt on.
+const JOINS_MS: i64 = 5 * 60 * 1000;
+
+/// The most that a task may have, in bytes: Windows takes no longer command.
+const LONGEST: usize = 24_000;
+
+/// How many tokens before its limit Claude Code compacts.
+const RESERVE: u64 = 33_000;
+
+/// What foreman's own type is called for Claude Code.
+const TYPE: &str = "foreman-worker";
+
+/// What marks a session as one that another started, or has it write to that
+/// one: a worker is a session of its own.
+const NOT_ITS_OWN: [&str; 14] = [
+	"CLAUDECODE",
+	"CLAUDE_CODE_AGENT",
+	"CLAUDE_CODE_CHILD_NOTES_DIR",
+	"CLAUDE_CODE_CHILD_SESSION",
+	"CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS",
+	"CLAUDE_CODE_ENTRYPOINT",
+	"CLAUDE_CODE_MESSAGING_SOCKET",
+	"CLAUDE_CODE_MESSAGING_TOKEN",
+	"CLAUDE_CODE_PLUGIN_DIRS",
+	"CLAUDE_CODE_SESSION_ATTENDED",
+	"CLAUDE_CODE_SESSION_ID",
+	"CLAUDE_EFFORT",
+	"CLAUDE_JOB_DIR",
+	"CLAUDE_PID",
+];
+
+/// How one does, as Claude Code has it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Does {
+	/// It works.
+	Works,
+	/// It waits for the person: for a permission, or an answer.
+	Waits,
+	/// It is done with what it was told.
+	Done,
+	/// It was stopped, by somebody or with the computer.
+	Stopped,
+	/// It ended by a fault.
+	Failed,
+}
+
+impl Does {
+	/// The word for it in the record.
+	pub(super) const fn word(self) -> &'static str {
+		match self {
+			Self::Works => "works",
+			Self::Waits => "waits",
+			Self::Done => "done",
+			Self::Stopped => "stopped",
+			Self::Failed => "failed",
+		}
+	}
+
+	/// Reads that.
+	pub(super) fn stored(word: &str) -> Self {
+		match word {
+			"waits" => Self::Waits,
+			"done" => Self::Done,
+			"stopped" => Self::Stopped,
+			"failed" => Self::Failed,
+			_ => Self::Works,
+		}
+	}
+
+	/// Whether nothing more comes of it by itself.
+	pub(super) const fn is_over(self) -> bool {
+		matches!(self, Self::Done | Self::Stopped | Self::Failed)
+	}
+}
+
+/// What is known of one that foreman started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Own {
+	/// Claude Code's short ID of it, by which it is opened and stopped.
+	pub job: String,
+	/// How it does.
+	pub does: Does,
+	/// What it waits for, in Claude Code's words.
+	pub needs: Option<String>,
+	/// What it is to be told once it is done with what it is at.
+	pub to_say: Option<String>,
+}
+
+/// One of the sessions in the background, as `claude agents --json` has them.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Listed {
+	/// Its short ID. Those that are no background sessions have none.
+	#[serde(default)]
+	id: String,
+	/// The whole one.
+	#[serde(default)]
+	session_id: String,
+	/// Its process, while it has one.
+	pid: Option<u32>,
+	/// How it does.
+	#[serde(default)]
+	state: String,
+	/// What it waits for.
+	waiting_for: Option<String>,
+}
+
+impl Listed {
+	/// How it does.
+	fn does(&self) -> Does {
+		match &*self.state {
+			"done" => Does::Done,
+			"stopped" => Does::Stopped,
+			"failed" => Does::Failed,
+			// It had no time to say how it ended, as when the computer is
+			// started anew.
+			_ if self.pid.is_none() => Does::Stopped,
+			"blocked" => Does::Waits,
+			_ => Does::Works,
+		}
+	}
+}
+
+/// Claude Code's program, as the person set it, or as it is found.
+fn program(home: &Path, settings: &Settings) -> Result<PathBuf> {
+	let places = Places::here(Some(home.to_path_buf()));
+	let name = settings.background_program.as_deref().unwrap_or("claude");
+	match editor::program(home, name, &places) {
+		Ok(path) => Ok(path),
+		// A chat says which program it runs itself.
+		Err(_) if settings.background_program.is_none() => {
+			let own = env::var_os("CLAUDE_CODE_EXECPATH").map(PathBuf::from);
+			own.filter(|it| it.is_file()).map_or_else(
+				|| {
+					refused(
+						"Claude Code's program is not found: the person can \
+						 name it with program under [background] in their \
+						 ~/.claude/foreman.toml",
+					)
+				},
+				Ok,
+			)
+		}
+		Err(why) => refused(format!("{name}: {why}")),
+	}
+}
+
+/// Runs Claude Code's program in a folder, and gives what it printed.
+fn claude(
+	home: &Path,
+	settings: &Settings,
+	folder: &Path,
+	words: &[&str],
+) -> Result<String> {
+	let mut command = Command::new(program(home, settings)?);
+	command.args(words).current_dir(folder);
+	for name in NOT_ITS_OWN {
+		command.env_remove(name);
+	}
+	match link::said(command, PATIENCE) {
+		Ok(said) => Ok(String::from_utf8_lossy(&said).into_owned()),
+		Err(why) => refused(format!("Claude Code said: {}", line(&why))),
+	}
+}
+
+/// The sessions in the background that Claude Code knows of.
+fn listed(home: &Path, settings: &Settings) -> Result<Vec<Listed>> {
+	let said = claude(home, settings, home, &["agents", "--json", "--all"])?;
+	match serde_json::from_str(&said) {
+		Ok(all) => Ok(all),
+		Err(_) => refused("Claude Code's list of sessions cannot be read"),
+	}
+}
+
+/// What Claude Code keeps of one beside that, where it can be read: it is
+/// documented nowhere, so nothing rests on it.
+fn kept(home: &Path, job: &str) -> Value {
+	let is_plain = job.chars().all(|it| it.is_ascii_alphanumeric());
+	let file = home.join(".claude/jobs").join(job).join("state.json");
+	let text = is_plain.then(|| fs::read_to_string(file).ok()).flatten();
+	text.and_then(|it| serde_json::from_str(&it).ok())
+		.unwrap_or(Value::Null)
+}
+
+/// The short ID in what `claude --bg` prints: `backgrounded · 3cefc2e6 · name`.
+fn id_in(said: &str) -> Option<String> {
+	let (_, rest) = said.split_once("backgrounded")?;
+	let id: String = rest
+		.chars()
+		.skip_while(|it| !it.is_ascii_alphanumeric())
+		.take_while(char::is_ascii_alphanumeric)
+		.collect();
+	(!id.is_empty()).then_some(id)
+}
+
+/// Refuses where the person did not switch such workers on, or little is left of
+/// a limit.
+fn assert_may(home: &Path, settings: &Settings, now: Moment) -> Result<()> {
+	if !settings.background {
+		return refused(
+			"the person has not switched on workers in the background: they do \
+			 so with on = true under [background] in their own \
+			 ~/.claude/foreman.toml, or in foreman's settings. Until then start \
+			 an agent of this chat",
+		);
+	}
+	let most = settings.background_percent;
+	let known = limits::known(home, now);
+	if let Some(limit) = known.iter().find(|it| it.percent() >= most) {
+		return refused(format!(
+			"no worker is started in the background while a limit is used by \
+			 {most}% or more: {}",
+			limit.words(now)
+		));
+	}
+	Ok(())
+}
+
+/// A worker that is to be started.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Wanted {
+	/// The piece that it works on.
+	pub piece: String,
+	/// What it does, in a few words.
+	pub name: String,
+	/// What it is told to do.
+	pub task: String,
+	/// Its type: one of foreman's workers by size, or one of Claude Code's or
+	/// the project's.
+	pub kind: Option<String>,
+	/// Its model, where it is not to have the person's usual one.
+	pub model: Option<String>,
+	/// How foreman's own type is told to work.
+	pub prompt: String,
+}
+
+/// The size in a type such as `worker-120k`, where it is one of foreman's.
+fn size_in(kind: &str) -> Option<u64> {
+	kind.trim_start_matches("foreman:")
+		.strip_prefix("worker-")?
+		.strip_suffix('k')?
+		.parse()
+		.ok()
+}
+
+/// Starts a worker on a piece, in its worktree, and gives what whoever asked for
+/// it is told.
+///
+/// # Errors
+/// That the person did not switch it on, that a limit is nearly used up, that
+/// the piece has no worktree or a worker already, or what Claude Code said.
+pub fn start(
+	store: &mut Store,
+	(home, project): (&Path, &str),
+	session: &str,
+	wanted: &Wanted,
+	now: Moment,
+) -> Result<String> {
+	let settings = Settings::of(home, Path::new(project));
+	assert_may(home, &settings, now)?;
+	let (name, task) = (line(&wanted.name), wanted.task.trim());
+	if name.is_empty() || task.is_empty() {
+		return refused("give its name, a few words, and its task");
+	}
+	let piece = open_piece(store.read(), project, &wanted.piece)?;
+	let Some(folder) = piece.worktree.as_ref().map(PathBuf::from) else {
+		return refused(format!(
+			"{} has no worktree, and a worker needs a folder of its own",
+			piece.id
+		));
+	};
+	let all = super::open(store.read(), project)?;
+	if let Some(other) = all.iter().find(|it| it.piece == Some(piece.id)) {
+		return refused(format!(
+			"worker {} \"{}\" is at work on {}, and two in one folder would be \
+			 in each other's way: tell it, or stop it first",
+			other.id, other.name, piece.id
+		));
+	}
+	let left = agent_notes::for_next(
+		store.read(),
+		project,
+		piece.id,
+		home.join(".claude/foreman/bin").is_dir(),
+		now,
+	)?;
+	let task = format!(
+		"{task}\n\n{}You work in the background on {}, and nobody watches: a \
+		 question, or a command that needs a permission, holds you up until the \
+		 person looks. Ask none that you can do without, also not about a \
+		 topic of the ledger. Your last message is your report to whoever \
+		 coordinates.",
+		left.map(|it| format!("{it}\n\n")).unwrap_or_default(),
+		piece.id
+	);
+	if task.len() > LONGEST {
+		return refused(format!(
+			"the task is too long to be handed over so: put it into a file and \
+			 name that. It may have {LONGEST} bytes with what foreman adds"
+		));
+	}
+	let called = format!("{} {name}", piece.id);
+	let mut words: Vec<String> =
+		vec!["--bg".into(), "--name".into(), called.clone()];
+	let size = match wanted.kind.as_deref().map(str::trim) {
+		None | Some("") => Some(settings.workers.first().copied()),
+		Some(kind) => size_in(kind).map(Some),
+	};
+	if let Some(size) = size {
+		// The types of a plugin are not known yet when such a session starts.
+		let types = json!({TYPE: {"description": "Does one piece of work.",
+			"prompt": wanted.prompt}});
+		words.extend(["--agents".into(), types.to_string()]);
+		words.extend(["--agent".into(), TYPE.into()]);
+		if let Some(size) = size {
+			let window = (size * 1000 + RESERVE).max(100_000).to_string();
+			let own =
+				json!({"env": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": window}});
+			words.extend(["--settings".into(), own.to_string()]);
+		}
+	} else if let Some(kind) = &wanted.kind {
+		words.extend(["--agent".into(), line(kind)]);
+	}
+	if let Some(model) = &wanted.model {
+		words.extend(["--model".into(), line(model)]);
+	}
+	words.extend(["--".into(), task]);
+	let words: Vec<&str> = words.iter().map(String::as_str).collect();
+	let said = claude(home, &settings, &folder, &words)?;
+	let Some(job) = id_in(&said) else {
+		return refused(format!(
+			"Claude Code did not say which session it started: {}",
+			clip(&line(&said), 300)
+		));
+	};
+	let begun = first_looks(home, &settings, &job)?;
+	let write = store.write()?;
+	write.execute(
+		"INSERT INTO workers (project, session, piece, name, process, folder,
+			claude, began_at, seen_at, job, state, is_there)
+		 VALUES (?1, ?2, ?3, ?4, '', ?5, ?6, ?7, ?7, ?8, 'works', 1)",
+		params![
+			project,
+			session,
+			piece.id.0,
+			name,
+			piece.worktree,
+			begun.session_id,
+			now.0,
+			job
+		],
+	)?;
+	let id = write.last_insert_rowid();
+	let on = (Some(piece.id), None);
+	happened::note(&write, project, on, now, "worker started", &name)?;
+	write.commit()?;
+	Ok(format!(
+		"worker {id} \"{name}\" works on {} in the background, also when this \
+		 chat ends. You are told when it is done, fails, or waits for the \
+		 person: do not look after it until then",
+		piece.id
+	))
+}
+
+/// Looks at one that was just started for a moment, and gives what Claude Code
+/// says of it, or why it ended at once.
+fn first_looks(home: &Path, settings: &Settings, job: &str) -> Result<Listed> {
+	let mut last = None;
+	for _ in 0..FIRST_LOOKS {
+		let all = listed(home, settings)?;
+		last = all.into_iter().find(|it| it.id == job).or(last);
+		if last.as_ref().is_some_and(|it| it.does() == Does::Failed) {
+			let why = kept(home, job);
+			let why = why["detail"].as_str().unwrap_or("it does not say why");
+			return refused(format!(
+				"Claude Code started it, and it ended at once: {}",
+				clip(&line(why), 400)
+			));
+		}
+		// It has said or done something, so it is past its beginning.
+		let has_begun = last
+			.as_ref()
+			.is_some_and(|it| transcript_of(home, &it.session_id).is_some());
+		if has_begun {
+			break;
+		}
+		thread::sleep(Duration::from_millis(250));
+	}
+	last.map_or_else(
+		|| refused(format!("Claude Code does not know the session {job}")),
+		Ok,
+	)
+}
+
+/// One that foreman started, by its number, also where it is over.
+fn find(read: &Connection, project: &str, id: i64) -> Result<(Worker, Own)> {
+	let found = read
+		.query_row(
+			&format!(
+				"SELECT {WORKER} FROM workers WHERE project = ?1 AND id = ?2"
+			),
+			params![project, id],
+			worker_of,
+		)
+		.optional()?;
+	let Some(worker) = found else {
+		return refused(format!("there is no worker {id} here"));
+	};
+	match worker.own.clone() {
+		Some(own) => Ok((worker, own)),
+		None => refused(format!(
+			"worker {id} was started by somebody else: foreman only watches it"
+		)),
+	}
+}
+
+/// Tells one something more: at once where it is done, and else as soon as it
+/// is. It goes on in the same conversation.
+///
+/// # Errors
+/// That there is none, that its piece is finished, or what Claude Code said.
+pub fn tell(
+	store: &mut Store,
+	(home, project): (&Path, &str),
+	id: i64,
+	text: &str,
+	now: Moment,
+) -> Result<String> {
+	let settings = Settings::of(home, Path::new(project));
+	let text = text.trim();
+	if text.is_empty() || text.len() > LONGEST {
+		return refused("give a text to tell it, of 24000 bytes at most");
+	}
+	super::look(store, (home, project), now)?;
+	let (worker, own) = find(store.read(), project, id)?;
+	if worker.ended_at.is_none() {
+		let write = store.write()?;
+		write.execute(
+			"UPDATE workers SET to_say = CASE WHEN to_say IS NULL THEN ?2
+				ELSE to_say || char(10) || char(10) || ?2 END WHERE id = ?1",
+			params![id, text],
+		)?;
+		write.commit()?;
+		return Ok(format!(
+			"worker {id} \"{}\" {}: it gets this once it is done with that, and \
+			 no sooner. If it cannot wait, stop the worker, and tell it then",
+			worker.name,
+			if own.does == Does::Waits {
+				"waits for the person"
+			} else {
+				"is at work"
+			}
+		));
+	}
+	assert_may(home, &settings, now)?;
+	if let Some(piece) = worker.piece {
+		open_piece(store.read(), project, &piece.to_string())?;
+		let all = super::open(store.read(), project)?;
+		if all.iter().any(|it| it.piece == Some(piece)) {
+			return refused(format!("another worker is at work on {piece}"));
+		}
+	}
+	go_on(
+		store,
+		(home, project),
+		&settings,
+		(&worker, &own, text),
+		now,
+	)?;
+	Ok(format!("worker {id} \"{}\" goes on with that", worker.name))
+}
+
+/// Has one that is done go on with a text.
+fn go_on(
+	store: &mut Store,
+	(home, project): (&Path, &str),
+	settings: &Settings,
+	(worker, own, text): (&Worker, &Own, &str),
+	now: Moment,
+) -> Result<()> {
+	let folder = worker.folder.as_ref().map_or(home, Path::new);
+	let Some(session) = &worker.claude else {
+		return refused("Claude Code never said which conversation it is");
+	};
+	// While its process is there, Claude Code would start a copy.
+	let _ = claude(home, settings, folder, &["stop", &own.job]);
+	// Options would do so too: it has those that it began with.
+	let words = ["--resume", session, "--bg", text];
+	let said = claude(home, settings, folder, &words)?;
+	let job = id_in(&said).unwrap_or_default();
+	if job != own.job {
+		if !job.is_empty() {
+			let _ = claude(home, settings, folder, &["stop", &job]);
+		}
+		return refused(format!(
+			"Claude Code did not go on with the same conversation: {}",
+			clip(&line(&said), 300)
+		));
+	}
+	let write = store.write()?;
+	write.execute(
+		"UPDATE workers SET ended_at = NULL, told_at = NULL, is_done = 0,
+			state = 'works', needs = NULL, waits_told_at = NULL, seen_at = ?2,
+			silence_told_at = NULL, said = NULL, is_there = 1 WHERE id = ?1",
+		params![worker.id, now.0],
+	)?;
+	let on = (worker.piece, None);
+	happened::note(&write, project, on, now, "worker told", text)?;
+	write.commit()?;
+	Ok(())
+}
+
+/// Stops one. What it said stays, and it can be told to go on.
+///
+/// # Errors
+/// That there is none at work, or what Claude Code said.
+pub fn stop(
+	store: &mut Store,
+	(home, project): (&Path, &str),
+	id: i64,
+	is_by_person: bool,
+	now: Moment,
+) -> Result<String> {
+	let (worker, own) = find(store.read(), project, id)?;
+	if worker.ended_at.is_some() {
+		return refused(format!("worker {id} is not at work any more"));
+	}
+	let settings = Settings::of(home, Path::new(project));
+	claude(home, &settings, home, &["stop", &own.job])?;
+	let write = store.write()?;
+	// Whoever stopped it knows; the other side is told.
+	write.execute(
+		"UPDATE workers SET ended_at = ?2, state = 'stopped', is_there = 0,
+			told_at = CASE WHEN ?3 THEN NULL ELSE ?2 END,
+			said = CASE WHEN ?3 THEN 'the person stopped it' ELSE said END,
+			said_at = ?2, to_say = NULL
+		 WHERE id = ?1",
+		params![id, now.0, is_by_person],
+	)?;
+	let by = if is_by_person {
+		"by you"
+	} else {
+		"by the session"
+	};
+	let words = format!("{}: stopped {by}", worker.name);
+	let on = (worker.piece, None);
+	happened::note(&write, project, on, now, "worker ended", &words)?;
+	write.commit()?;
+	Ok(format!(
+		"worker {id} \"{}\" is stopped. Its conversation stays",
+		worker.name
+	))
+}
+
+/// Brings what is known of these up to date by what Claude Code says; without an
+/// answer all stays as it was.
+pub(super) fn update(home: &Path, project: &str, all: &mut [Worker]) {
+	if all.iter().all(|it| it.own.is_none()) {
+		return;
+	}
+	let settings = Settings::of(home, Path::new(project));
+	let Ok(listed) = listed(home, &settings) else {
+		return;
+	};
+	for worker in all {
+		let Some(own) = &mut worker.own else { continue };
+		let found = listed.iter().find(|it| it.id == own.job);
+		let does = found.map_or(Does::Stopped, Listed::does);
+		let known = kept(home, &own.job);
+		// What it left running is of its work too.
+		let is_busy = known["inFlight"]["tasks"].as_u64() > Some(0);
+		own.does = if does == Does::Done && is_busy {
+			Does::Works
+		} else {
+			does
+		};
+		own.needs = (own.does == Does::Waits).then(|| {
+			let words = known["needs"].as_str().map(line);
+			let listed = found.and_then(|it| it.waiting_for.clone());
+			let words = words.filter(|it| !it.is_empty()).or(listed);
+			clip(&words.unwrap_or_else(|| "an answer".into()), 300)
+		});
+	}
+}
+
+/// What one said last, whole, once it is over.
+pub(super) fn report(home: &Path, worker: &Worker) -> Option<String> {
+	let file = transcript_of(home, worker.claude.as_deref()?)?;
+	super::last_text(&super::tail(&file)?)
+}
+
+/// Keeps the report of one that is done on its piece, as an agent's is.
+pub(super) fn keep_report(
+	write: &Connection,
+	project: &str,
+	worker: &Worker,
+	report: &str,
+	now: Moment,
+) -> Result<()> {
+	let Some(piece) = worker.piece else {
+		return Ok(());
+	};
+	let by = Writer {
+		agent: worker.claude.clone(),
+		name: Some(worker.name.clone()),
+	};
+	let whose = (&Subject::Piece(piece), &by);
+	agent_notes::keep(write, project, whose, (NoteKind::Report, report), now)?;
+	Ok(())
+}
+
+/// Does what is due for those that foreman started: gives what was kept for one
+/// that is done by now, stops the processes of those that are over for a while,
+/// and has new ones join the topic of whoever started them in the ledger. Only a
+/// chat that coordinates does this, now and then, since it may take seconds.
+///
+/// # Errors
+/// That the record could not be read or written.
+pub fn tend(
+	store: &mut Store,
+	(home, project): (&Path, &str),
+	now: Moment,
+) -> Result<()> {
+	let mut asked = store.read().prepare(&format!(
+		"SELECT {WORKER} FROM workers WHERE project = ?1 AND job IS NOT NULL
+			AND (ended_at IS NULL OR (is_there AND ended_at < ?2))"
+	))?;
+	let rows = asked.query_map(params![project, now.0 - IDLE_MS], worker_of)?;
+	let all = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+	drop(asked);
+	if all.is_empty() {
+		return Ok(());
+	}
+	let settings = Settings::of(home, Path::new(project));
+	for worker in &all {
+		let Some(own) = &worker.own else { continue };
+		if worker.ended_at.is_some() {
+			// Only one of several that look does it.
+			let write = store.write()?;
+			let is_mine = write.execute(
+				"UPDATE workers SET is_there = 0 WHERE id = ?1 AND is_there",
+				[worker.id],
+			)? > 0;
+			write.commit()?;
+			if is_mine {
+				let _ = claude(home, &settings, home, &["stop", &own.job]);
+			}
+			continue;
+		}
+		if settings.reads_ledger
+			&& now.0 - worker.began_at.0 < JOINS_MS
+			&& let Some(chat) = &worker.claude
+		{
+			ledger::join_topic(home, project, (chat, &worker.session));
+		}
+		let Some(text) = own.to_say.as_deref().filter(|_| own.does.is_over())
+		else {
+			continue;
+		};
+		let write = store.write()?;
+		let is_mine = write.execute(
+			"UPDATE workers SET to_say = NULL WHERE id = ?1 AND to_say = ?2",
+			params![worker.id, text],
+		)? > 0;
+		write.commit()?;
+		if !is_mine {
+			continue;
+		}
+		let told = assert_may(home, &settings, now).and_then(|()| {
+			let whose = (home, project);
+			go_on(store, whose, &settings, (worker, own, text), now)
+		});
+		if let Err(why) = told {
+			// It is over with the next look, and whoever coordinates hears
+			// that this did not reach it.
+			let write = store.write()?;
+			let words = format!("it was not told what was kept for it: {why}");
+			write.execute(
+				"UPDATE workers SET said = ?2, said_at = ?3 WHERE id = ?1",
+				params![worker.id, words, now.0],
+			)?;
+			write.commit()?;
+		}
+	}
+	Ok(())
+}
+
+/// Whether a session is a worker that foreman started: it works for another and
+/// keeps no record of its own.
+///
+/// # Errors
+/// That it could not be read.
+pub fn is_one(read: &Connection, session: &str) -> Result<bool> {
+	Ok(read.query_row(
+		"SELECT EXISTS (SELECT 1 FROM workers
+			WHERE claude = ?1 AND job IS NOT NULL)",
+		[session],
+		|row| row.get(0),
+	)?)
+}
+
+/// The command that opens one in a terminal, for the person to see what it does
+/// and to answer it.
+///
+/// # Errors
+/// That there is none, or that Claude Code's program is not found.
+pub fn attach(
+	read: &Connection,
+	(home, project): (&Path, &str),
+	id: i64,
+) -> Result<Command> {
+	let (worker, own) = find(read, project, id)?;
+	let settings = Settings::of(home, Path::new(project));
+	let mut command = Command::new(program(home, &settings)?);
+	command.args(["attach", &own.job]);
+	command.current_dir(worker.folder.as_ref().map_or(home, Path::new));
+	Ok(command)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_id_is_read_from_what_claude_prints() {
+		let said = "backgrounded · 3cefc2e6 · probe-one\n  claude agents";
+		assert_eq!(id_in(said).as_deref(), Some("3cefc2e6"));
+		assert_eq!(id_in("backgrounded · 9e31\n").as_deref(), Some("9e31"));
+		assert_eq!(id_in("Workspace not trusted."), None);
+	}
+
+	#[test]
+	fn a_size_is_read_from_foremans_own_types() {
+		assert_eq!(size_in("foreman:worker-120k"), Some(120));
+		assert_eq!(size_in("worker-67k"), Some(67));
+		assert_eq!(size_in("general-purpose"), None);
+	}
+
+	#[test]
+	fn one_without_a_process_does_not_work_any_more() {
+		let of = |text: &str| {
+			serde_json::from_str::<Listed>(text)
+				.expect("it reads")
+				.does()
+		};
+		assert_eq!(of(r#"{"id":"a","pid":1,"state":"working"}"#), Does::Works);
+		assert_eq!(of(r#"{"id":"a","pid":1,"state":"blocked"}"#), Does::Waits);
+		assert_eq!(of(r#"{"id":"a","state":"working"}"#), Does::Stopped);
+		assert_eq!(of(r#"{"id":"a","state":"done"}"#), Does::Done);
+	}
+}

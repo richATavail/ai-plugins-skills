@@ -272,6 +272,16 @@ pub fn pass_questions(home: &Path, project: &str, (from, to): (&str, &str)) {
 	}
 }
 
+/// Has a chat that foreman started join the topic of the ledger that another is
+/// in, so that its questions stand where the person looks. One that is in a
+/// topic stays there. Where the ledger cannot be reached, all is left as it is.
+pub fn join_topic(home: &Path, project: &str, (chat, of): (&str, &str)) {
+	let project = project_named(project);
+	if let Ok(Some(mut ledger)) = Ledger::open_as_it_is(&database(home)) {
+		let _ = ledger.join_topic(&project, chat, of);
+	}
+}
+
 /// Has the person's questions that became beads show the row of the plan each
 /// is in: `rows` gives, for these beads, what each row is called, or `None`
 /// where that is not known now, and then all is left as it is. So it is where

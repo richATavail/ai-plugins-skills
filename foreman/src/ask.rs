@@ -47,6 +47,7 @@ use crate::{
 	switch::Tool,
 	text::{Moment, counted, line},
 	trouble::{Result, Trouble, refused},
+	worker::own,
 	worktrees,
 };
 
@@ -88,6 +89,29 @@ struct PlanCall {
 	step: Option<String>,
 	/// Something small that was mended for a release on the way.
 	mended: Option<String>,
+}
+
+/// What the tool `worker` is called with.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkerCall {
+	/// What to do.
+	action: String,
+	/// The piece that it is to work on.
+	piece: Option<String>,
+	/// What it does, in a few words.
+	name: Option<String>,
+	/// What it is told.
+	task: Option<String>,
+	/// Its type.
+	#[serde(rename = "type")]
+	kind: Option<String>,
+	/// Its model.
+	model: Option<String>,
+	/// Which one, by its number.
+	worker: Option<i64>,
+	/// How foreman's own type is told to work: the plugin adds it.
+	prompt: Option<String>,
 }
 
 /// What a session is told that takes over the work of another.
@@ -662,7 +686,8 @@ impl Asking {
 			agent: Option<String>,
 		}
 		let Call { tool, input, agent } = read(given)?;
-		let is_agent = agent.is_some();
+		let is_agent =
+			agent.is_some() || own::is_one(self.store.read(), &self.session)?;
 		if tool != "state" && is_agent {
 			return refused(
 				"only the session that coordinates the work changes the \
@@ -675,6 +700,7 @@ impl Asking {
 			"state" => self.state(&input, is_agent)?,
 			"piece" => self.piece(read(&input)?)?,
 			"follow_up" => self.follow_up(read(&input)?)?,
+			"worker" => self.worker(read(&input)?)?,
 			"plan" => {
 				let said = self.plan(read(&input)?)?;
 				let whose = (&*self.home, &*self.project);
@@ -691,6 +717,40 @@ impl Asking {
 			_ => return refused(format!("there is no tool {tool}")),
 		};
 		Ok(json!({"text": text}))
+	}
+
+	/// The tool `worker`: starts one in the background, tells it something, or
+	/// stops it.
+	fn worker(&mut self, call: WorkerCall) -> Result<String> {
+		let now = self.now;
+		let at = (&*self.home, &*self.project);
+		let id = |id: Option<i64>| {
+			id.map_or_else(|| refused("say which worker, by its number"), Ok)
+		};
+		match call.action.as_str() {
+			"start" => {
+				let wanted = own::Wanted {
+					piece: call.piece.unwrap_or_default(),
+					name: call.name.unwrap_or_default(),
+					task: call.task.unwrap_or_default(),
+					kind: call.kind,
+					model: call.model,
+					prompt: call.prompt.unwrap_or_default(),
+				};
+				own::start(&mut self.store, at, &self.session, &wanted, now)
+			}
+			"tell" => {
+				let text = call.task.unwrap_or_default();
+				own::tell(&mut self.store, at, id(call.worker)?, &text, now)
+			}
+			"stop" => {
+				own::stop(&mut self.store, at, id(call.worker)?, false, now)
+			}
+			other => refused(format!(
+				"action is start, tell or stop, not {}",
+				line(other)
+			)),
+		}
 	}
 
 	/// The tool `state`.
@@ -1885,6 +1945,7 @@ impl Asking {
 		// These ask git, and no other session is to wait for that.
 		let at = (&*self.home, &*self.project);
 		crate::worker::look(&mut self.store, at, self.now)?;
+		own::tend(&mut self.store, at, self.now)?;
 		let outdated = crate::stop::outdated(self.store.read(), whose)?;
 		// Told once that its work went to another.
 		let write = self.store.write()?;

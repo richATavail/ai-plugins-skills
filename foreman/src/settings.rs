@@ -84,6 +84,13 @@ pub struct Settings {
 	pub full_percent: u64,
 	/// At how many percent of a limit of the subscription a session is told.
 	pub limits_percent: u64,
+	/// Whether a session that coordinates may have workers started in the
+	/// background. Only the person's own files switch it on.
+	pub background: bool,
+	/// At how many percent of a limit of the subscription none is started.
+	pub background_percent: u64,
+	/// Claude Code's program, where it is not found by its name.
+	pub background_program: Option<String>,
 	/// Whether a session that a limit cut off is woken once that starts anew.
 	pub wakes: bool,
 	/// What all work may cost a day, in dollars, before the person and the
@@ -157,6 +164,9 @@ impl Default for Settings {
 			watch_seconds: 240,
 			full_percent: 70,
 			limits_percent: 85,
+			background: false,
+			background_percent: 90,
+			background_program: None,
 			wakes: true,
 			day_dollars: None,
 			month_dollars: None,
@@ -729,6 +739,29 @@ impl Reading<'_> {
 					}
 				}
 			}
+			("background", "on") if self.may(&name) => match value.as_bool() {
+				Some(is_on) => self.into.background = is_on,
+				None => {
+					self.wrong(&format!("{name} has to be true or false"));
+				}
+			},
+			("background", "until_percent") if self.may(&name) => {
+				match self.number(&name, value) {
+					Some(it @ 1..=100) => self.into.background_percent = it,
+					Some(_) => self.wrong(&format!(
+						"{name} has to be a number from 1 to 100"
+					)),
+					None => {}
+				}
+			}
+			("background", "program") if self.may(&name) => {
+				match value.as_str().map(str::trim) {
+					Some(program) if !program.is_empty() => {
+						self.into.background_program = Some(program.to_owned());
+					}
+					_ => self.wrong(&format!("{name} has to be a program")),
+				}
+			}
 			("agents", "workers") if self.may(&name) => {
 				let sizes = value.as_array().and_then(|all| {
 					all.iter()
@@ -802,12 +835,13 @@ impl Reading<'_> {
 			)),
 			(
 				"machine" | "context" | "agents" | "links" | "after_landing"
-				| "subscription" | "quick" | "cost" | "worktrees",
+				| "subscription" | "quick" | "cost" | "worktrees"
+				| "background",
 				"share_gb" | "cores" | "wait_minutes" | "tell_at_percent"
 				| "silent_minutes" | "waiting_minutes" | "full_percent"
 				| "workers" | "ledger" | "ignore" | "reviews" | "do"
 				| "dollars_a_day" | "dollars_a_month" | "build_folders"
-				| "wake",
+				| "wake" | "on" | "until_percent" | "program",
 			) if self.is_tracked => {}
 			_ => self.wrong(&format!("there is no {name}")),
 		}
@@ -1073,6 +1107,13 @@ impl Settings {
 			format!("full_percent = {}", self.full_percent),
 			format!("workers = {:?}", self.workers),
 			format!("without_notes = {}", list(&self.without_notes)),
+			"\n[background]".into(),
+			format!("on = {}", self.background),
+			format!("until_percent = {}", self.background_percent),
+			self.background_program.as_ref().map_or_else(
+				|| "# program: claude, as it is found".into(),
+				|it| format!("program = {}", Value::from(it.as_str())),
+			),
 			"\n[subscription]".into(),
 			format!("tell_at_percent = {}", self.limits_percent),
 			format!("wake = {}", self.wakes),

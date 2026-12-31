@@ -198,6 +198,10 @@ pub(crate) enum Act {
 	Close(PieceId),
 	/// To stop a job.
 	Stop(i64),
+	/// To open a worker in this terminal, by its number.
+	Attach(i64),
+	/// To stop one.
+	StopWorker(i64),
 	/// To end a standing approval.
 	End(String),
 	/// To call off a follow-up.
@@ -957,6 +961,7 @@ impl Control {
 			Key::Question(name) | Key::Ticket(name) => {
 				return Some(Act::Answer(name));
 			}
+			Key::Worker(id) => return Some(Act::Attach(id)),
 			Key::Piece(id) | Key::Flag(id) => self.go(Screen::Piece(id)),
 			Key::PlanRow(number) => self.go(Screen::PlanRow(number)),
 			Key::Release(name) => self.go(Screen::Release(name)),
@@ -1674,6 +1679,16 @@ impl Control {
 					return Some(Act::Close(id));
 				}
 				self.say(format!("There is no open flag on {id}."), true);
+			}
+			(KeyCode::Char('x'), Some(Key::Worker(id))) => {
+				let mut all = found.state.workers.iter();
+				let it = all.find(|it| it.worker.id == id)?;
+				let question = format!(
+					"Stop \"{}\"? The orchestrator is told that you did. What \
+					 it said stays, and it can be told to go on.",
+					line(&it.worker.name)
+				);
+				self.ask(question, Act::StopWorker(id));
 			}
 			(KeyCode::Char('x'), Some(Key::Job(id))) => {
 				let job = found.state.jobs.iter().find(|job| job.id == id)?;

@@ -8,7 +8,7 @@
 export const USUAL_RESERVE = 33_000
 
 /** What such an agent is told. It takes the place of Claude Code's own words, of which nothing else says how to work. */
-const PROMPT = `You are an agent that does one piece of work for another session, which coordinates it with others.
+export const PROMPT = `You are an agent that does one piece of work for another session, which coordinates it with others.
 
 Do what the task says, all of it and no more. Where it names files to read first, read them. Where it leaves something open that matters, take the choice that is easiest to undo, and say so in your report; do not widen the task.
 

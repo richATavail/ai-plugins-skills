@@ -9,7 +9,7 @@ import { TOOLS } from './tools.ts'
 import type { ToolName } from './tools.ts'
 import { Watch, hasLeft, isEmptyWait, runsOf } from './watch.ts'
 import type { Doing, Told } from './watch.ts'
-import { USUAL_RESERVE, workerOf } from './workers.ts'
+import { PROMPT, USUAL_RESERVE, workerOf } from './workers.ts'
 
 /** How often a session that coordinates work asks what is new. */
 const TICK_MS = 5000
@@ -397,7 +397,9 @@ async function serve($: EngineInterface, tool: ToolName, call: unknown): Promise
 
       return { result: text }
     }
-    const { text } = (await ask($, 'tool', { tool, input, ...(agentId === undefined ? {} : { agent: agentId }) })) as { text: string }
+    // What foreman's own type is told is kept here alone, for the agents of a chat too.
+    const given = tool === 'worker' && input['action'] === 'start' ? { ...input, prompt: PROMPT } : input
+    const { text } = (await ask($, 'tool', { tool, input: given, ...(agentId === undefined ? {} : { agent: agentId }) })) as { text: string }
     // It may be this session's first piece.
     if (agentId === undefined && tool !== 'state' && !isOn) isOn = true
 
@@ -769,6 +771,7 @@ export const register: Register = on => {
   on('tool.call', { tool: /^mcp__foreman__piece$/ }, async ($, e) => serve($, 'piece', e))
   on('tool.call', { tool: /^mcp__foreman__follow_up$/ }, async ($, e) => serve($, 'follow_up', e))
   on('tool.call', { tool: /^mcp__foreman__plan$/ }, async ($, e) => serve($, 'plan', e))
+  on('tool.call', { tool: /^mcp__foreman__worker$/ }, async ($, e) => serve($, 'worker', e))
   on('tool.call', { tool: /^mcp__foreman__compact$/ }, async ($, e) => serve($, 'compact', e))
   // The session waits for what runs in the background, with its turn open. Only listened to.
   on('tool.call', { tool: 'Yield' }, async ($, e, next) => {

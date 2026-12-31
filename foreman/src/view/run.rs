@@ -66,6 +66,7 @@ use crate::{
 	store::Store,
 	text::{Moment, counted, line},
 	trouble::{Result, Trouble, refused},
+	worker::own,
 	worktrees::removal::{self, Removal, What},
 };
 
@@ -950,6 +951,30 @@ impl Running {
 		Ok(())
 	}
 
+	/// Opens a worker that foreman started in this terminal, for as long as the
+	/// person stays with it. It goes on after that.
+	fn attach(
+		&mut self,
+		id: i64,
+		terminal: &mut DefaultTerminal,
+	) -> io::Result<()> {
+		let at = (&*self.home, &*self.wanted.project);
+		let command = Store::open(&self.record)
+			.and_then(|store| own::attach(store.read(), at, id));
+		let why = match command {
+			Ok(mut command) => {
+				self.has_lent = true;
+				went(lend(terminal, &mut command, &self.is_away)?).err()
+			}
+			Err(why) => Some(format!("was not opened: {why}")),
+		};
+		if let Some(why) = why {
+			self.control.say(format!("The worker {why}"), true);
+		}
+		self.want();
+		Ok(())
+	}
+
 	/// The topic to show an item of the ledger in; none where the board shows
 	/// every topic.
 	fn topic(&self, item: &str) -> Option<String> {
@@ -1088,6 +1113,12 @@ impl Running {
 				)?;
 				Ok("It is being stopped".into())
 			}),
+			Act::StopWorker(id) => {
+				let at = (&*self.home, &*self.wanted.project);
+				Store::open(&self.record).and_then(|mut store| {
+					own::stop(&mut store, at, id, true, Moment::now())
+				})
+			}
 			Act::End(id) => self.change(|write, project, now| {
 				approval::end(write, project, &id, now)?;
 				Ok(format!("{id} counts for nothing from now on"))
@@ -1200,6 +1231,10 @@ impl Running {
 					.find(|(id, _)| Some(id) == picked.as_ref());
 				let to = To::Ask { about, topic, chat };
 				self.tabs.come(At::Ledger, &to);
+				return Ok(true);
+			}
+			Act::Attach(id) => {
+				self.attach(id, terminal)?;
 				return Ok(true);
 			}
 			Act::Reviews { ids, folder } => {

@@ -135,11 +135,11 @@ const turn = async ($: Engine, agentId?: string) => {
 /** What the program was told of agents. */
 const told = (it: World) => it.asks.filter(({ what }) => what === 'agents').flatMap(({ given }) => given['told'] as { what: string }[])
 
-test('Claude gets four tools, of which only the state is always there', async ($, on) => {
+test('Claude gets its tools, of which only the state is always there', async ($, on) => {
   const it = world()
   stand(on, it)
   await start($)
-  expect(it.tools).toEqual(['state', 'piece, when needed', 'follow_up, when needed', 'plan, when needed', 'compact, when needed'])
+  expect(it.tools).toEqual(['state', 'piece, when needed', 'follow_up, when needed', 'plan, when needed', 'worker, when needed', 'compact, when needed'])
 })
 
 test('a call goes to the program with who asks, and its refusal comes back as it is', async ($, on) => {

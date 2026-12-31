@@ -42,7 +42,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 ///   session was told that it is nearly full, `compacts_at` the size at which
 ///   it compacts where that is less than its model's window, and `keep` what
 ///   its session wants kept then.
-/// - `workers` are programs that were started outside of a chat and named to
+/// - `workers` are those with a `job` that foreman had Claude Code start in the
+///   background, and programs that were started outside of a chat and named to
 ///   foreman, which only watches them.
 /// - `jobs` are the runner's commands, each its own result once it ended;
 ///   `holds` says why an older result still counts.
@@ -526,6 +527,12 @@ PRAGMA user_version = 15;
 ",
 	"
 ALTER TABLE sessions ADD COLUMN waits_since INTEGER;
+ALTER TABLE workers ADD COLUMN job TEXT;
+ALTER TABLE workers ADD COLUMN state TEXT;
+ALTER TABLE workers ADD COLUMN needs TEXT;
+ALTER TABLE workers ADD COLUMN to_say TEXT;
+ALTER TABLE workers ADD COLUMN waits_told_at INTEGER;
+ALTER TABLE workers ADD COLUMN is_there INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE plan_releases (
   project TEXT NOT NULL,
   plan INTEGER NOT NULL,

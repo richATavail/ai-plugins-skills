@@ -295,6 +295,41 @@ fn sign(held: &Held, chat: &str) {
 	fs::write(chats.join(format!("{chat}.json")), text).expect("written");
 }
 
+/// A chat that another started joins that one's topic, and only from none: where
+/// the person put it stays.
+#[test]
+fn a_chat_joins_the_topic_of_the_one_that_started_it() {
+	let held = Held::new();
+	let mut ledger = held.ledger();
+	put(&mut ledger, "So that the project is there");
+	let raw = rusqlite::Connection::open(&held.path).expect("it opens");
+	raw.execute_batch(&format!(
+		"INSERT INTO topics (project, id, name, created_at, updated_at) VALUES
+			('{ROOT}', 'T-AAAA', 'Shop', '1', '1'),
+			('{ROOT}', 'T-BBBB', 'Till', '1', '1');
+		 INSERT INTO sessions (project, id, topic, name, name_source,
+			created_at, updated_at) VALUES
+			('{ROOT}', 'S-AAAA', 'T-AAAA', 'one', 'date', '1', '1'),
+			('{ROOT}', 'S-BBBB', NULL, 'two', 'date', '1', '1'),
+			('{ROOT}', 'S-CCCC', 'T-BBBB', 'three', 'date', '1', '1');
+		 INSERT INTO session_links (claude_session, project, ledger_session,
+			linked_at) VALUES ('one', '{ROOT}', 'S-AAAA', '1'),
+			('two', '{ROOT}', 'S-BBBB', '1'),
+			('three', '{ROOT}', 'S-CCCC', '1');"
+	))
+	.expect("they are there");
+	let mut join = |chat: &str, of: &str| {
+		ledger.join_topic(ROOT, chat, of).expect("it is written")
+	};
+	assert!(!join("two", "two") && !join("two", "nobody"));
+	assert!(!join("nobody", "one"));
+	assert!(join("two", "one"));
+	assert!(!join("two", "one") && !join("three", "one"));
+	let topic = |chat: &str| ledger.topic_of_chat(ROOT, chat).expect("read");
+	assert_eq!(topic("two").as_deref(), Some("T-AAAA"));
+	assert_eq!(topic("three").as_deref(), Some("T-BBBB"));
+}
+
 /// The questions that wait for a chat, by ID, and are given to it now.
 fn given(ledger: &mut Ledger, chat: &str) -> Vec<String> {
 	let waiting = ledger.questions_waiting(ROOT, None).expect("it reads");

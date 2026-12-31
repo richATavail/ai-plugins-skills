@@ -614,6 +614,34 @@ Jobs still run any command, and foreman can no longer update itself there: remov
 
 It is tried from a Mac with Windows 11 and with Ubuntu 26.04. macOS as the other computer has only been tried in tests on one and the same machine.
 
+### Workers in the background
+
+An agent of a chat ends with that chat. A worker in the background belongs to the project: it goes on while the chat that started it is
+compacted, restarted or gone, and whoever takes over the work hears of it. Nobody has to report it, since foreman starts it itself: it
+knows the piece, and asks Claude Code how the worker does.
+
+**It is off until you switch it on,** in your own `~/.claude/foreman.toml` or in foreman's settings. A file of the project cannot do that:
+
+```toml
+[background]
+on = true
+```
+
+- **The session starts one** with foreman's tool `worker`: on a piece with a worktree, one worker at a time. It gets its task, how
+  foreman's workers work, and what earlier agents left on the piece. It can be one of foreman's sizes, or an agent type of the project.
+- **It may do what your own chats may do.** It has your permission mode and rules, and foreman gives it no more. Where it has to ask, it
+  waits, the board says "waits for you", and the session is told that this is yours to answer.
+- **Enter on it opens it** in your terminal, as `claude attach` does: see what it does, or answer it. **`x` stops it.** What it said stays.
+- **When it is done,** the session gets its report, which is also kept on the piece. Told something more, it goes on in the same
+  conversation. A worker in the middle of its work gets that once it is done.
+- **After a restart of the computer** it counts as stopped, and goes on when the session tells it to.
+- **Its questions in the ledger** stand in the topic of the chat that started it.
+- **None is started** once 90% of a usage limit is used, or as much as `until_percent` says.
+
+Claude Code starts one only in a project that you trust; the worktrees of such a project count too. If foreman does not find
+Claude Code, name it with `program` under `[background]`. All this is tried with Claude Code 2.1.358 on macOS. A worker that a usage
+limit cut off has not been tried yet.
+
 ### Workers outside a chat
 
 Claude Code tells foreman of the agents that a chat starts. It tells nothing of a `claude -p` that a session leaves running by
@@ -714,6 +742,11 @@ watch_seconds = 240             # how long an agent watches a job before it is l
 workers = [120, 250]            # thousands of tokens at which the workers compact, each 67 or more; [] for none
 without_notes = ["newcomer"]    # types of agent that get none of what earlier ones left on their piece, and are not asked to leave anything; without it, none
 full_percent = 70               # how full an agent's context may get before the session is told
+
+[background]
+on = false                      # whether sessions may start workers that go on in the background
+until_percent = 90              # none is started once a usage limit is used this far
+# program = "/path/to/claude"   # where Claude Code is, if it is not found by its name
 
 [subscription]
 tell_at_percent = 85            # how much of a limit of yours may be used before a session is told

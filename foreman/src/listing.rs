@@ -21,7 +21,7 @@ use crate::{
 };
 
 /// Those that nothing is set for to begin with, each with what that means.
-const UNSET: [(&str, &str, Form); 8] = [
+const UNSET: [(&str, &str, Form); 9] = [
 	(
 		"machine.share_gb",
 		"three quarters of the memory",
@@ -29,6 +29,7 @@ const UNSET: [(&str, &str, Form); 8] = [
 	),
 	("machine.cores", "all there are", Form::Number),
 	("release.how", "no file", Form::Text),
+	("background.program", "claude, as it is found", Form::Text),
 	("cost.dollars_a_day", "no budget", Form::Number),
 	("cost.dollars_a_month", "no budget", Form::Number),
 	(
@@ -65,6 +66,7 @@ pub fn goes(tool: &str, path: &[&str]) -> Goes {
 			| "full_percent" | "workers",
 		]
 		| ["subscription", "tell_at_percent" | "wake"]
+		| ["background", "until_percent"]
 		| ["links", "ledger" | "reviews"] => Goes::Along,
 		["after_landing", "do"]
 		| ["release", "how"]
@@ -78,7 +80,10 @@ pub fn goes(tool: &str, path: &[&str]) -> Goes {
 		}
 		["machine", _] | ["computers", ..] => Goes::COMPUTER,
 		["cost", _] => Goes::COSTS,
-		["open", ..] | ["screens"] => Goes::PROGRAM,
+		["open", ..] | ["screens"] | ["background", "program"] => Goes::PROGRAM,
+		["background", "on"] => {
+			Goes::Stays("it uses up a subscription, so each switches it on")
+		}
 		_ => Goes::UNKNOWN,
 	}
 }
@@ -148,6 +153,13 @@ fn about(path: &[&str]) -> Option<&'static str> {
 		["agents", "workers"] => {
 			"The sizes of worker that are offered, in thousands of tokens."
 		}
+		["background", "on"] => {
+			"Whether sessions may start workers that go on in the background."
+		}
+		["background", "until_percent"] => {
+			"How much of a limit is used when no worker is started any more."
+		}
+		["background", "program"] => "Claude Code's program.",
 		["subscription", "tell_at_percent"] => {
 			"How much of a limit is used when a session is told."
 		}

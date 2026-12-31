@@ -4,7 +4,7 @@
  */
 
 /** The tools' names; Claude calls one as `mcp__foreman__<name>`. */
-export type ToolName = 'state' | 'piece' | 'follow_up' | 'plan' | 'compact'
+export type ToolName = 'state' | 'piece' | 'follow_up' | 'plan' | 'worker' | 'compact'
 
 /** One of the tools. */
 export type Tool = {
@@ -157,6 +157,25 @@ export const TOOLS: readonly Tool[] = [
         step: oneOf(['show', 'close', 'open', 'begin', 'out'], "release: show it, which is the default; close or open its list, with the person's decision; begin once they said to build and release it; out once it is published"),
         mended: text('release: a small fault that you mended on the way, which is in no row; one line'),
         file: text('import: a file that foreman plan --export wrote'),
+      },
+      ['action'],
+    ),
+  },
+  {
+    name: 'worker',
+    isDeferred: true,
+    description:
+      'Starts a worker on a piece that goes on in the background, in the worktree of the piece, also when this chat ends or is compacted; for short work an agent of this chat is better. The person switches such workers on in their own settings. ' +
+      'start gives it a task that has to stand by itself, as with an agent. foreman knows its piece, watches it, and tells you once it is done, failed, or waits for the person: do not look after it, and do not record it. tell has it go on in the same conversation with something more; one at work gets that once it is done. stop ends it, and it can be told to go on after that.',
+    inputSchema: object(
+      {
+        action: oneOf(['start', 'tell', 'stop'], 'what to do'),
+        piece: text('start: the piece, W-12; it needs a worktree, and has one worker at a time'),
+        name: text('start: what it does, in a few words that the person will recognize'),
+        task: text('start: what it is told to do. tell: what it is told now'),
+        type: text("start: worker-120k or another of foreman's sizes, by how much the work has to hold at once; or a type of agent of the project. The smallest of foreman's where it is left out"),
+        model: text("start: its model, such as sonnet; the person's usual one where it is left out"),
+        worker: { type: 'integer', description: 'tell, stop: its number' },
       },
       ['action'],
     ),

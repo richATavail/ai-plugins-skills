@@ -40,6 +40,8 @@ pub(crate) enum Key {
 	Wave(String),
 	/// A job that runs or waits.
 	Job(i64),
+	/// A worker that foreman started, by its number.
+	Worker(i64),
 	/// A step of the piece that is shown, by its place, or a part of it.
 	Step(usize, Option<String>),
 	/// A review, by its ID.

@@ -611,6 +611,35 @@ impl Ledger {
 		Ok(found.flatten())
 	}
 
+	/// Has the ledger session of a chat join the topic that another chat's is
+	/// in, where it is in none itself: the one was started by the other. Says
+	/// whether it did.
+	///
+	/// # Errors
+	/// When the file cannot be read or written.
+	pub fn join_topic(
+		&mut self,
+		project: &str,
+		chat: &str,
+		of: &str,
+	) -> Result<bool> {
+		if chat == of || self.topic_of_chat(project, chat)?.is_some() {
+			return Ok(false);
+		}
+		let Some(topic) = self.topic_of_chat(project, of)? else {
+			return Ok(false);
+		};
+		let transaction = self.write()?;
+		let count = transaction.execute(
+			"UPDATE sessions SET topic = ?3 WHERE project = ?1 AND topic IS NULL
+			   AND id = (SELECT ledger_session FROM session_links
+				 WHERE project = ?1 AND claude_session = ?2)",
+			(project, chat, topic),
+		)?;
+		transaction.commit()?;
+		Ok(count > 0)
+	}
+
 	/// What a topic is called; `None` where it is gone.
 	///
 	/// # Errors

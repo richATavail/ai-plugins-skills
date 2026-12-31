@@ -142,6 +142,11 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 		} else {
 			""
 		};
+		let own = ["job", "state", "needs", "to_say", "waits_told_at"]
+			.into_iter()
+			.chain(["is_there"])
+			.map(|it| format!("ALTER TABLE workers DROP COLUMN {it};"))
+			.collect::<String>();
 		let fifteenth = if version < 15 {
 			"DROP TABLE step_reports; DROP INDEX agents_on;
 			 ALTER TABLE agents DROP COLUMN began_tree;"
@@ -149,7 +154,7 @@ fn a_record_of_an_earlier_version_is_brought_up_to_date() {
 			""
 		};
 		raw.execute_batch(&format!(
-			"ALTER TABLE sessions DROP COLUMN waits_since;
+			"ALTER TABLE sessions DROP COLUMN waits_since; {own}
 			 DROP TABLE plan_releases; DROP TABLE plan_mended;
 			 {fifteenth} {fourteenth} {without}
 			 INSERT INTO agents (id, project, session, title, task, began_at,

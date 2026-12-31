@@ -157,7 +157,12 @@ fn worker(agent: &Agent, now: Moment) -> String {
 /// A worker from outside a chat, and for how long, in a few words for a card.
 fn outside(look: &WorkerLook, now: Moment) -> String {
 	let it = &look.worker;
-	let waits = if look.waits { ", waits" } else { "" };
+	let needs = it.own.as_ref().and_then(|own| own.needs.as_ref());
+	let waits = match needs {
+		Some(_) => ", waits for you",
+		None if look.waits => ", waits",
+		None => "",
+	};
 	format!("{}, {}{waits}", clip(&it.name, 40), since(it.began_at, now))
 }
 
@@ -173,6 +178,21 @@ fn worker_line(look: &WorkerLook, now: Moment) -> Vec<Part> {
 
 /// The lines beneath that: the latest that is known of it, and what it is.
 fn worker_more(look: &WorkerLook) -> [Vec<Part>; 2] {
+	let own = look.worker.own.as_ref();
+	if let Some(own) = own {
+		let words = own.needs.as_ref().map_or_else(
+			|| muted("  in the background"),
+			|needs| part(format!("  needs you: {needs}"), &[Tag::Waiting]),
+		);
+		let said = look.latest.as_ref();
+		let said = said.map_or_else(String::new, |it| format!(" · {it}"));
+		let to_say = own.to_say.as_ref();
+		let more = to_say.map_or("", |_| " · gets more once it is done");
+		return [
+			vec![words, muted(said)],
+			vec![muted(format!("  Enter opens it, x stops it{more}"))],
+		];
+	}
 	let words = look.latest.as_deref().unwrap_or("it said nothing yet");
 	let pid = look.worker.pid();
 	let pid = pid.map_or_else(String::new, |it| format!(", process {it}"));
@@ -2004,7 +2024,12 @@ fn now_panel(look: &PieceLook, found: &Found) -> Panel {
 		]);
 	}
 	for worker in found.state.workers_on(Some(look.piece.id)) {
-		rows.push(Row::plain(worker_line(worker, now)));
+		let its = worker_line(worker, now);
+		rows.push(if worker.worker.own.is_some() {
+			Row::of(&Key::Worker(worker.worker.id), its, Vec::new())
+		} else {
+			Row::plain(its)
+		});
 		let [latest, what] = worker_more(worker);
 		let whole = worker.whole.clone().unwrap_or_default();
 		let key = Key::Whole("The latest of the worker", whole);
