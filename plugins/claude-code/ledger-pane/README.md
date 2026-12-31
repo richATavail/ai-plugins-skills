@@ -375,8 +375,9 @@ and, in Claude Code's `/config`, "Push when Claude decides". Without Remote Cont
   in the chat since, Claude is woken for it, once, also in the middle of its work. If it does not send it then either, it is let go.
 - While you are at the terminal none is sent, and Claude is not woken. If you leave without an answer, it is woken for it then. Claude
   Code goes by whether the chat's window has the focus, so click on another window before you go.
-- Several become one, and the plugin asks for at most one in ten minutes from each chat. A message of yours in the chat calls off what is
-  not sent yet. After `/reload-plugins`, nobody sees any more to what still waited; `/ledger notifications` names it.
+- A message of yours in the chat calls off the waking. One that Claude was already asked for may still come.
+- Several become one, and the plugin asks for at most one in ten minutes from each chat; one that you called off does not count. After
+  `/reload-plugins`, nobody sees any more to what still waited; `/ledger notifications` names it.
 - It costs a little usage, as Claude makes the call, and a turn where it has to be woken. The plugin never keeps Claude
   waiting for it.
 - Before it wakes Claude, the plugin tries to send one itself, which shows whether you are at the terminal. Those do not reach the phone,

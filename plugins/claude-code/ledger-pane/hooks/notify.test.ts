@@ -58,8 +58,8 @@ describe('what the phone shows', () => {
 })
 
 test('one that Claude sends is known by how it ends', () => {
-  for (const message of [pushText([decision('a')]), pushText([decision('a'), decision('b')]), 'Is it a? Type /ledger decisions\n']) expect(isOurs(message)).toBe(true)
-  for (const other of ['The build is done', 'Type /ledger decisions, then go on', '', undefined, 7]) expect(isOurs(other)).toBe(false)
+  for (const message of [pushText([decision('a')]), pushText([decision('a'), decision('b')]), 'Is it a? Type /ledger decisions\n', ...['.', '"', "'", '`', '”', '.”\n'].map(end => `Is it a? Type /ledger decisions${end}`), 'Is it a? Type `/ledger decisions`.']) expect(isOurs(message)).toBe(true)
+  for (const other of ['The build is done', 'Type /ledger decisions, then go on', 'Type /ledger decisions. Then go on.', '', undefined, 7]) expect(isOurs(other)).toBe(false)
 })
 
 test('Claude is given the message by itself, as it is asked and as it is woken', () => {

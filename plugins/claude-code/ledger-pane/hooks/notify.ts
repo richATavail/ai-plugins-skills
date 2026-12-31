@@ -26,6 +26,9 @@ export const WAIT_MS = 60_000
 /** How long after one notification the next may come. */
 export const GAP_MS = 10 * 60_000
 
+/** How many of the requests that Claude was given last are kept, to know which one it follows. */
+export const REQUESTS_KEPT = 20
+
 /** How often one is tried in a row that fails, as where Claude Code has no such tool, before it is let go. */
 export const MOST_TRIES = 5
 
@@ -113,7 +116,7 @@ export const isFromPerson = (origin: PromptOrigin | undefined): boolean =>
 /** Whether a decision still waits for the person. */
 export const isWaiting = (item: DecisionItem): boolean => item.status === 'open' && item.answer === null && !isHeld(item)
 
-/** What each ends with, by which one that Claude sends is known: it may put the rest in words of its own. */
+/** What each ends with, by which one that Claude sends is known: it may put the rest in words of its own, and a full stop or quotation marks around it. */
 const HOW = 'Type /ledger decisions'
 
 /** What the phone shows: the question of one, and of several how many. */
@@ -125,8 +128,18 @@ export const pushText = (waiting: readonly { title: string }[]): string => {
   return `${lead}${clip(labels(only.title).replace(/\s+/g, ' ').trim(), LONGEST - lead.length - HOW.length - 3)} · ${HOW}`
 }
 
+/** A message without its quotation marks and backticks and the full stops after it, which Claude may add to the words it was given. */
+const bare = (message: string): string => message.replace(/["'`“”‘’]/g, '').replace(/[\s.]+$/, '').trimStart()
+
 /** Whether a notification with this message tells of the decisions that wait. */
-export const isOurs = (message: unknown): boolean => typeof message === 'string' && message.trimEnd().endsWith(HOW)
+export const isOurs = (message: unknown): boolean => typeof message === 'string' && bare(message).endsWith(HOW)
+
+/** What Claude was given to send, as it recorded a decision or was woken, and which decisions it tells of. */
+export type Request = { message: string; ids: readonly string[] }
+
+/** Which of these, the newest last, Claude followed with this message: the one whose words it has, or else the last. */
+export const requestFor = (requests: readonly Request[], message: string): Request | undefined =>
+  requests.findLast(one => bare(one.message) === bare(message)) ?? requests.at(-1)
 
 /** How Claude is to send one. Its tool may be known by its name alone, and cannot be called then. */
 const sendWords = (message: string): string =>
